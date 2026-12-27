@@ -129500,7 +129500,7 @@ index e0903afff74518a85c235ce632310a255f0f8c9f..04c1072b7e22ce544300048629eb7153
      return factories;
  }
 diff --git a/Source/WebCore/platform/mediarecorder/MediaRecorderPrivateGStreamer.cpp b/Source/WebCore/platform/mediarecorder/MediaRecorderPrivateGStreamer.cpp
-index fe80879cb540a61b42f832c701b2643bfca64340..d89fd593ea1753b0ea6737f7aa239aca8d03ebd9 100644
+index fe80879cb540a61b42f832c701b2643bfca64340..8154b4d0e4abfe06b5890a67d8c305d6c5a3e498 100644
 --- a/Source/WebCore/platform/mediarecorder/MediaRecorderPrivateGStreamer.cpp
 +++ b/Source/WebCore/platform/mediarecorder/MediaRecorderPrivateGStreamer.cpp
 @@ -107,10 +107,30 @@ String MediaRecorderPrivateGStreamer::mimeType() const
@@ -129534,7 +129534,62 @@ index fe80879cb540a61b42f832c701b2643bfca64340..d89fd593ea1753b0ea6737f7aa239aca
          isSupported = false;
      return isSupported;
  }
-@@ -282,8 +302,115 @@ void MediaRecorderPrivateBackend::fetchData(MediaRecorderPrivate::FetchDataCallb
+@@ -213,6 +233,17 @@ void MediaRecorderPrivateBackend::stopRecording(CompletionHandler<void()>&& comp
+         return;
+     }
+ 
++#if USE(SUMMIT)
++    if (webkitMediaStreamSrcWaitsForPictureSummit(WEBKIT_MEDIA_STREAM_SRC(m_src.get()))) {
++        // Nothing is written yet: also a paused recording still gets the sound from before its pause.
++        Locker locker { m_timeLock };
++        m_isPaused = false;
++    }
++    if (!webkitMediaStreamSrcEndRecordingSummit(WEBKIT_MEDIA_STREAM_SRC(m_src.get()))) {
++        GST_DEBUG_OBJECT(m_pipeline.get(), "A track has no data, no need to send EOS event");
++        return;
++    }
++#else
+     if (!webkitMediaStreamSrcHasPrerolled(WEBKIT_MEDIA_STREAM_SRC(m_src.get()))) {
+         GST_DEBUG_OBJECT(m_pipeline.get(), "Source element hasn't prerolled yet, no need to send EOS event");
+         return;
+@@ -223,6 +254,7 @@ void MediaRecorderPrivateBackend::stopRecording(CompletionHandler<void()>&& comp
+         GST_WARNING_OBJECT(m_pipeline.get(), "EOS event wasn't handled");
+         return;
+     }
++#endif
+ 
+     if (gst_app_sink_is_eos(GST_APP_SINK(m_sink.get()))) {
+         GST_DEBUG_OBJECT(m_pipeline.get(), "Sink received EOS already");
+@@ -232,12 +264,28 @@ void MediaRecorderPrivateBackend::stopRecording(CompletionHandler<void()>&& comp
+     // Data fetches wait for the EOS event to reach the sink, so that they include the last fragment.
+     GST_DEBUG_OBJECT(m_pipeline.get(), "Waiting for EOS event");
+     m_waitingForEOS = true;
++#if USE(SUMMIT)
++    {
++        Locker locker { m_dataLock };
++        m_sizeAtLastEOSCheck = m_data.size();
++    }
++#endif
+     // The EOS event sometimes never reaches the sink, see https://bugs.webkit.org/show_bug.cgi?id=293124.
+     m_eosTimer.startOneShot(2_s);
+ }
+ 
+ void MediaRecorderPrivateBackend::eosTimerFired()
+ {
++#if USE(SUMMIT)
++    {
++        // Long sound that waited for a picture is still being written.
++        Locker locker { m_dataLock };
++        if (m_data.size() > std::exchange(m_sizeAtLastEOSCheck, m_data.size())) {
++            m_eosTimer.startOneShot(2_s);
++            return;
++        }
++    }
++#endif
+     GST_WARNING_OBJECT(m_pipeline.get(), "EOS hasn't reached the sink after 2 seconds of waiting");
+     didReachEOS();
+ }
+@@ -282,8 +330,119 @@ void MediaRecorderPrivateBackend::fetchData(MediaRecorderPrivate::FetchDataCallb
      });
  }
  
@@ -129566,6 +129621,7 @@ index fe80879cb540a61b42f832c701b2643bfca64340..d89fd593ea1753b0ea6737f7aa239aca
 +{
 +    static constexpr GstClockTime smallestGap = 40 * GST_MSECOND;
 +    static constexpr GstClockTime largestGap = 10 * GST_SECOND;
++    static constexpr GstClockTime longestBeforePicture = 90 * GST_SECOND; // The source keeps 60 s.
 +
 +    auto* buffer = GST_PAD_PROBE_INFO_BUFFER(info);
 +    if (!GST_BUFFER_PTS_IS_VALID(buffer))
@@ -129596,6 +129652,9 @@ index fe80879cb540a61b42f832c701b2643bfca64340..d89fd593ea1753b0ea6737f7aa239aca
 +
 +        auto& track = m_trackTimes.add(pad, TrackTime { }).iterator->value;
 +        bool isFirst = !GST_CLOCK_TIME_IS_VALID(track.last);
++        // Sound from before the first picture belongs to the file. Each track has its own thread, so the picture can be here first.
++        if (isFirst && isAudio && timestamp < m_timeOrigin && m_timeOrigin - timestamp <= longestBeforePicture)
++            moveTimeOrigin(timestamp);
 +        if (isAudio && timestamp + duration <= m_timeOrigin)
 +            return GST_PAD_PROBE_DROP;
 +        time = timestamp > m_timeOrigin ? timestamp - m_timeOrigin : 0;
@@ -129650,7 +129709,7 @@ index fe80879cb540a61b42f832c701b2643bfca64340..d89fd593ea1753b0ea6737f7aa239aca
      GST_INFO_OBJECT(m_pipeline.get(), "Pausing");
      if (m_pipeline)
          gst_element_set_state(m_pipeline.get(), GST_STATE_PAUSED);
-@@ -294,10 +421,21 @@ void MediaRecorderPrivateBackend::pauseRecording(CompletionHandler<void()>&& com
+@@ -294,10 +453,21 @@ void MediaRecorderPrivateBackend::pauseRecording(CompletionHandler<void()>&& com
      if (RefPtr videoTrack = selectedTracks.videoTrack.get())
          videoTrack->setMuted(true);
      completionHandler();
@@ -129660,19 +129719,19 @@ index fe80879cb540a61b42f832c701b2643bfca64340..d89fd593ea1753b0ea6737f7aa239aca
  void MediaRecorderPrivateBackend::resumeRecording(CompletionHandler<void()>&& completionHandler)
  {
 +#if USE(SUMMIT)
++    if (m_src)
++        webkitMediaStreamSrcSetRecordingPausedSummit(WEBKIT_MEDIA_STREAM_SRC(m_src.get()), false);
 +    {
 +        Locker locker { m_timeLock };
 +        m_isPaused = false;
 +        m_didResume = true;
 +    }
-+    if (m_src)
-+        webkitMediaStreamSrcSetRecordingPausedSummit(WEBKIT_MEDIA_STREAM_SRC(m_src.get()), false);
 +    completionHandler();
 +#else
      GST_INFO_OBJECT(m_pipeline.get(), "Resuming");
      auto selectedTracks = MediaRecorderPrivate::selectTracks(stream());
      if (RefPtr audioTrack = selectedTracks.audioTrack.get())
-@@ -308,6 +446,7 @@ void MediaRecorderPrivateBackend::resumeRecording(CompletionHandler<void()>&& co
+@@ -308,6 +478,7 @@ void MediaRecorderPrivateBackend::resumeRecording(CompletionHandler<void()>&& co
          gst_element_set_state(m_pipeline.get(), GST_STATE_PLAYING);
      m_positionTimer.startRepeating(100_ms);
      completionHandler();
@@ -129680,7 +129739,23 @@ index fe80879cb540a61b42f832c701b2643bfca64340..d89fd593ea1753b0ea6737f7aa239aca
  }
  
  GRefPtr<GstEncodingContainerProfile> MediaRecorderPrivateBackend::containerProfile()
-@@ -407,7 +546,11 @@ GRefPtr<GstEncodingContainerProfile> MediaRecorderPrivateBackend::containerProfi
+@@ -376,7 +547,15 @@ GRefPtr<GstEncodingContainerProfile> MediaRecorderPrivateBackend::containerProfi
+             m_videoCodec = codecs.first();
+         auto [_, videoCaps] = GStreamerCodecUtilities::capsFromCodecString(m_videoCodec, { });
+         GST_DEBUG("Creating video encoding profile for caps %" GST_PTR_FORMAT, videoCaps.get());
++#if USE(SUMMIT)
++        // Otherwise GStreamer takes the gap between the first two pictures for the frame rate of all. After a late or slow
++        // second picture that left one picture every few seconds, and the last one after the recording's end.
++        auto* videoProfile = gst_encoding_video_profile_new(videoCaps.get(), nullptr, nullptr, 1);
++        gst_encoding_video_profile_set_variableframerate(videoProfile, TRUE);
++        gst_encoding_container_profile_add_profile(profile.get(), GST_ENCODING_PROFILE(videoProfile));
++#else
+         gst_encoding_container_profile_add_profile(profile.get(), GST_ENCODING_PROFILE(gst_encoding_video_profile_new(videoCaps.get(), nullptr, nullptr, 1)));
++#endif
+     }
+ 
+     if (RefPtr audioTrack = selectedTracks.audioTrack.get()) {
+@@ -407,7 +586,11 @@ GRefPtr<GstEncodingContainerProfile> MediaRecorderPrivateBackend::containerProfi
              // appears to be an unexpected behaviour from the encoding profile "restriction" API.
              // https://gitlab.freedesktop.org/gstreamer/gstreamer/-/issues/4054
              auto sampleRate = audioCapsName == "audio/x-opus"_s ? 48000 : settings.sampleRate();
@@ -129693,10 +129768,22 @@ index fe80879cb540a61b42f832c701b2643bfca64340..d89fd593ea1753b0ea6737f7aa239aca
              GRefPtr restrictionCaps = adoptGRef(gst_caps_new_simple("audio/x-raw", "rate", G_TYPE_INT, sampleRate, nullptr));
              GST_DEBUG("Setting audio restriction caps to %" GST_PTR_FORMAT, restrictionCaps.get());
              gst_encoding_profile_set_restriction(m_audioEncodingProfile.get(), restrictionCaps.leakRef());
-@@ -427,6 +570,16 @@ void MediaRecorderPrivateBackend::setSource(GstElement* element)
+@@ -423,10 +606,28 @@ void MediaRecorderPrivateBackend::setSource(GstElement* element)
+ {
+     auto selectedTracks = MediaRecorderPrivate::selectTracks(stream());
+     auto* src = WEBKIT_MEDIA_STREAM_SRC(element);
++#if USE(SUMMIT)
++    // Before the sound: a first piece of it that finds no video track would go ahead of the sound that waits for a picture.
++    if (RefPtr videoTrack = selectedTracks.videoTrack.get())
++        webkitMediaStreamSrcAddTrack(src, videoTrack.get());
++    if (RefPtr audioTrack = selectedTracks.audioTrack.get())
++        webkitMediaStreamSrcAddTrack(src, audioTrack.get());
++#else
+     if (RefPtr audioTrack = selectedTracks.audioTrack.get())
          webkitMediaStreamSrcAddTrack(src, audioTrack.get());
      if (RefPtr videoTrack = selectedTracks.videoTrack.get())
          webkitMediaStreamSrcAddTrack(src, videoTrack.get());
++#endif
 +#if USE(SUMMIT)
 +    g_signal_connect(element, "pad-added", G_CALLBACK(+[](GstElement*, GstPad* pad, MediaRecorderPrivateBackend* recorder) {
 +        if (GST_PAD_IS_SRC(pad))
@@ -129710,7 +129797,7 @@ index fe80879cb540a61b42f832c701b2643bfca64340..d89fd593ea1753b0ea6737f7aa239aca
      if (m_selectTracksCallback) {
          auto& callback = *m_selectTracksCallback;
          callback(selectedTracks);
-@@ -550,6 +703,18 @@ bool MediaRecorderPrivateBackend::preparePipeline()
+@@ -550,6 +751,18 @@ bool MediaRecorderPrivateBackend::preparePipeline()
              return;
          }
  
@@ -129730,7 +129817,7 @@ index fe80879cb540a61b42f832c701b2643bfca64340..d89fd593ea1753b0ea6737f7aa239aca
          auto classifiers = elementClass.split('/');
          if (classifiers.contains("Audio"_s) && classifiers.contains("Codec"_s) && classifiers.contains("Encoder"_s))
 diff --git a/Source/WebCore/platform/mediarecorder/MediaRecorderPrivateGStreamer.h b/Source/WebCore/platform/mediarecorder/MediaRecorderPrivateGStreamer.h
-index 6e6dd90888e3c68b0fc531eff19aa8648eb5cf93..08fa40a67dd2d56064a680729fe190d82a28b8a2 100644
+index 6e6dd90888e3c68b0fc531eff19aa8648eb5cf93..74b38e227e3859faee0b180e8935e922c5b77dee 100644
 --- a/Source/WebCore/platform/mediarecorder/MediaRecorderPrivateGStreamer.h
 +++ b/Source/WebCore/platform/mediarecorder/MediaRecorderPrivateGStreamer.h
 @@ -28,6 +28,7 @@
@@ -129754,10 +129841,14 @@ index 6e6dd90888e3c68b0fc531eff19aa8648eb5cf93..08fa40a67dd2d56064a680729fe190d8
  
      GRefPtr<GstEncodingProfile> m_audioEncodingProfile;
      String m_videoCodec;
-@@ -89,6 +96,20 @@ private:
+@@ -88,6 +95,23 @@ private:
+     SharedBufferBuilder m_data WTF_GUARDED_BY_LOCK(m_dataLock);
      MediaTime m_position WTF_GUARDED_BY_LOCK(m_dataLock) { MediaTime::invalidTime() };
      double m_timeCode WTF_GUARDED_BY_LOCK(m_dataLock) { 0 };
- 
++#if USE(SUMMIT)
++    size_t m_sizeAtLastEOSCheck WTF_GUARDED_BY_LOCK(m_dataLock) { 0 };
++#endif
++
 +#if USE(SUMMIT)
 +    Lock m_timeLock;
 +    bool m_isPaused WTF_GUARDED_BY_LOCK(m_timeLock) { false };
@@ -129771,10 +129862,9 @@ index 6e6dd90888e3c68b0fc531eff19aa8648eb5cf93..08fa40a67dd2d56064a680729fe190d8
 +    HashMap<GstPad*, TrackTime> m_trackTimes WTF_GUARDED_BY_LOCK(m_timeLock);
 +    GRefPtr<GstElement> m_muxer WTF_GUARDED_BY_LOCK(m_timeLock);
 +#endif
-+
+ 
      MediaStreamPrivate& m_stream;
      const MediaRecorderPrivateOptions& m_options;
-     String m_mimeType;
 diff --git a/Source/WebCore/platform/mediarecorder/MediaRecorderPrivateHaiku.cpp b/Source/WebCore/platform/mediarecorder/MediaRecorderPrivateHaiku.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..84c42baff739d325783bb66d055e6901d9369db4
@@ -132576,20 +132666,23 @@ index cb0faac6841dbb16dcbcd00587e08febc34c49c7..685a9d4e39cea9ac4b06f4eb82f1da25
  }
  
 diff --git a/Source/WebCore/platform/mediastream/gstreamer/GStreamerMediaStreamSource.cpp b/Source/WebCore/platform/mediastream/gstreamer/GStreamerMediaStreamSource.cpp
-index 205a281fbb6f6a857f79404db47600657f19fcc8..954461539d77e9825faeffb21228fecd99b37e72 100644
+index 205a281fbb6f6a857f79404db47600657f19fcc8..0d6065a19b172227bb257e0fa484e91cddb37440 100644
 --- a/Source/WebCore/platform/mediastream/gstreamer/GStreamerMediaStreamSource.cpp
 +++ b/Source/WebCore/platform/mediastream/gstreamer/GStreamerMediaStreamSource.cpp
-@@ -38,6 +38,9 @@
+@@ -38,6 +38,12 @@
  #include <gst/base/gstbasesrc.h>
  #include <gst/base/gstflowcombiner.h>
  #include <wtf/CheckedRef.h>
 +#if USE(SUMMIT)
 +#include <atomic>
++#include <wtf/Deque.h>
++#include <wtf/Lock.h>
++#include <wtf/RunLoop.h>
 +#endif
  #include <wtf/HashMap.h>
  #include <wtf/TZoneMallocInlines.h>
  #include <wtf/ThreadSafeWeakPtr.h>
-@@ -144,6 +147,9 @@ private:
+@@ -144,6 +150,9 @@ private:
  };
  
  static void webkitMediaStreamSrcEnsureStreamCollectionPosted(WebKitMediaStreamSrc*, bool isEmpty = false);
@@ -132599,7 +132692,52 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..954461539d77e9825faeffb21228fecd
  
  
  class InternalSource final : public MediaStreamTrackPrivateObserver,
-@@ -289,9 +295,65 @@ public:
+@@ -205,6 +214,14 @@ public:
+         else if (m_track->isVideo())
+             m_track->source().addVideoFrameObserver(*this);
+         m_isObserving = true;
++#if USE(SUMMIT)
++        if (isRecordedVideoSummit()) {
++            m_stillPictureTimerSummit = makeUnique<RunLoop::Timer>(RunLoop::mainSingleton(), "InternalSource::StillPictureTimer"_s, [this] {
++                repeatPictureSummit();
++            });
++            m_stillPictureTimerSummit->startRepeating(500_ms);
++        }
++#endif
+     }
+ 
+     void stopObserving()
+@@ -217,6 +234,9 @@ public:
+ 
+         GST_DEBUG_OBJECT(m_src.get(), "Stopping observation of track %s", m_track->id());
+         m_isObserving = false;
++#if USE(SUMMIT)
++        m_stillPictureTimerSummit = nullptr;
++#endif
+ 
+         if (m_track->isAudio())
+             m_track->source().removeAudioSampleObserver(*this);
+@@ -258,8 +278,19 @@ public:
+     void pushSample(const GRefPtr<GstSample>& sample, [[maybe_unused]] const ASCIILiteral logMessage)
+     {
+         ASSERT(m_src);
++#if USE(SUMMIT)
++        // Sound that waits for the first picture is recorded also when its track has ended in the meantime.
++        if (!m_src || (!m_isObserving && (m_consumerIsVideoPlayer || !m_isEnded)))
++            return;
++        if (isRecordedVideoSummit()) {
++            assertIsHeld(m_pictureLockSummit);
++            m_lastPictureTimeSummit = GST_BUFFER_PTS(gst_sample_get_buffer(sample.get()));
++            m_pushedPictureAtSummit = MonotonicTime::now();
++        }
++#else
+         if (!m_src || !m_isObserving)
+             return;
++#endif
+ 
+         GST_TRACE_OBJECT(m_src.get(), "%s", logMessage.characters());
+ 
+@@ -289,9 +320,65 @@ public:
          }
  
          m_hasPushedInitialSample = true;
@@ -132642,8 +132780,8 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..954461539d77e9825faeffb21228fecd
 +            if (RefPtr protectedThis = weakThis.get())
 +                protectedThis->startAgainSummit();
 +        });
-+    }
-+
+     }
+ 
 +    void startAgainSummit()
 +    {
 +        ASSERT(isMainThread());
@@ -132653,8 +132791,8 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..954461539d77e9825faeffb21228fecd
 +        m_enoughData = false;
 +        m_needsDiscont = true;
 +        flush();
-     }
- 
++    }
++
 +    bool isPlayingSummit()
 +    {
 +        auto locker = GstObjectLocker(m_src.get());
@@ -132665,11 +132803,19 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..954461539d77e9825faeffb21228fecd
      void trackStarted(MediaStreamTrackPrivate&) final { };
      void trackMutedChanged(MediaStreamTrackPrivate&) final { };
      void trackSettingsChanged(MediaStreamTrackPrivate&) final { };
-@@ -306,7 +368,11 @@ public:
+@@ -304,15 +391,29 @@ public:
+             return;
+ 
          GST_INFO_OBJECT(m_src.get(), "Track ended, parent: %" GST_PTR_FORMAT, parent.get());
++#if USE(SUMMIT)
++        if (isRecordedVideoSummit())
++            pushBlackFirstPictureSummit(GST_CLOCK_TIME_NONE); // No picture comes any more, and the sound waits for one.
++#endif
          sourceStopped();
          m_isEnded = true;
 +#if USE(SUMMIT)
++        if (!m_consumerIsVideoPlayer)
++            endRecordedTrackSummit();
 +        webkitMediaStreamSrcPostStreamCollectionWhenPlaying(WEBKIT_MEDIA_STREAM_SRC(parent.get()));
 +#else
          webkitMediaStreamSrcEnsureStreamCollectionPosted(WEBKIT_MEDIA_STREAM_SRC(parent.get()));
@@ -132677,7 +132823,17 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..954461539d77e9825faeffb21228fecd
      }
  
      void sourceStopped() final
-@@ -333,7 +399,11 @@ public:
+     {
+         GST_DEBUG_OBJECT(m_src.get(), "Source stopped");
+         stopObserving();
++#if USE(SUMMIT)
++        if (!m_consumerIsVideoPlayer)
++            return; // What waits in the track is still recorded, see endRecordedTrackSummit().
++#endif
+ 
+         {
+             auto locker = GstObjectLocker(m_src.get());
+@@ -333,7 +434,11 @@ public:
  
          createGstStream();
          if (auto parent = m_parent.get())
@@ -132689,14 +132845,26 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..954461539d77e9825faeffb21228fecd
  
          if (track.isVideo()) {
              m_enoughData = false;
-@@ -362,8 +432,20 @@ public:
+@@ -349,7 +454,10 @@ public:
+         if (!parent || !m_isObserving)
+             return;
+ 
+-        updateFirstVideoSampleSeenFlag();
++#if USE(SUMMIT)
++        if (m_consumerIsVideoPlayer) // A recorder's sound waits until the picture has gone through, see webkitMediaStreamSrcChain().
++#endif
++            updateFirstVideoSampleSeenFlag();
+ 
+         auto videoFrameSize = videoFrame.presentationSize();
+         IntSize captureSize(videoFrameSize.width(), videoFrameSize.height());
+@@ -362,7 +470,19 @@ public:
              captureSize.setWidth(roundUpToMultipleOf(2, captureSize.width()));
              captureSize.setHeight(roundUpToMultipleOf(2, captureSize.height()));
              sample = gstVideoFrame->resizedSample(captureSize);
 +            if (!sample)
 +                return;
-         }
- 
++        }
++
 +#if USE(SUMMIT)
 +        // Received pictures can come without a time on the clock that the sound uses. They come when they are due,
 +        // so a recording takes that moment. The buffer is not ours alone: a player may have it too.
@@ -132704,52 +132872,129 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..954461539d77e9825faeffb21228fecd
 +            GRefPtr buffer = adoptGRef(gst_buffer_copy(gst_sample_get_buffer(sample.get())));
 +            GST_BUFFER_PTS(buffer.get()) = GST_BUFFER_DTS(buffer.get()) = gst_util_get_timestamp();
 +            sample = adoptGRef(gst_sample_new(buffer.get(), gst_sample_get_caps(sample.get()), gst_sample_get_segment(sample.get()), nullptr));
-+        }
+         }
 +#endif
-+
+ 
+         if (!m_track)
+             return;
+@@ -397,6 +517,11 @@ public:
+             m_lastKnownSize = m_configuredSize;
+         }
+ 
++#if USE(SUMMIT)
++        Locker locker { m_pictureLockSummit };
++        if (isRecordedVideoSummit())
++            m_lastPictureSummit = sample;
++#endif
+         if (m_track->enabled()) {
+             pushSample(sample, "Pushing video frame from enabled track"_s);
+             return;
+@@ -414,11 +539,23 @@ public:
          if (!m_track)
              return;
  
-@@ -417,6 +499,11 @@ public:
++#if !USE(SUMMIT)
          if (receivedAudioSampleBeforeVideo())
              return;
++#endif
  
+         const auto& data = static_cast<const GStreamerAudioData&>(audioData);
 +#if USE(SUMMIT)
-+        if (!m_consumerIsVideoPlayer && m_trackSource && isFromBeforeResumeSummit())
++        if (!m_consumerIsVideoPlayer && m_trackSource && isFromBeforeResumeSummit(data))
 +            return;
 +#endif
-+
-         const auto& data = static_cast<const GStreamerAudioData&>(audioData);
          GRefPtr<GstSample> sample = data.getSample();
++#if USE(SUMMIT)
++        if (receivedAudioSampleBeforeVideo()) {
++            if (m_consumerIsVideoPlayer || !m_track->enabled() || keepSoundUntilFirstPictureSummit(sample))
++                return;
++        }
++#endif
          if (m_track->enabled()) {
-@@ -448,6 +535,9 @@ public:
+             pushSample(sample, "Pushing audio sample from enabled track"_s);
+             return;
+@@ -447,7 +584,19 @@ public:
+     GstStream* stream() const { return m_stream.get(); }
  
      void updateFirstVideoSampleSeenFlag();
++#if USE(SUMMIT)
++    bool isRecordedVideoSummit() const { return m_isVideoTrack && !m_consumerIsVideoPlayer; }
++    bool hasPushedInitialSampleSummit() const { return m_hasPushedInitialSample; }
++    void pushBlackFirstPictureSummit(GstClockTime);
++    void endRecordedTrackSummit();
++    void repeatPictureSummit();
++#endif
      bool receivedAudioSampleBeforeVideo();
 +#if USE(SUMMIT)
-+    bool isFromBeforeResumeSummit();
++    bool keepSoundUntilFirstPictureSummit(GRefPtr<GstSample>&);
++    bool isFromBeforeResumeSummit(const GStreamerAudioData&);
++    static void pushSoundBeforePictureSummit(struct _WebKitMediaStreamSrcPrivate*);
 +#endif
  
  private:
      InternalSource(GstElement* parent, MediaStreamTrackPrivate& track, const String& padName, bool consumerIsVideoPlayer)
-@@ -653,6 +743,9 @@ private:
+@@ -488,6 +637,10 @@ private:
+             "do-timestamp", isCaptureTrack, "handle-segment-change", TRUE, nullptr);
+         if (track.isVideo())
+             g_object_set(m_src.get(), "max-bytes", static_cast<guint64>(2 * MB), nullptr);
++#if USE(SUMMIT)
++        else if (!m_consumerIsVideoPlayer) // Room for the sound that was kept until the first picture came.
++            g_object_set(m_src.get(), "max-bytes", static_cast<guint64>(32 * MB), nullptr);
++#endif
+         gst_base_src_set_automatic_eos(GST_BASE_SRC_CAST(m_src.get()), FALSE);
+ 
+         static GstAppSrcCallbacks callbacks = {
+@@ -650,9 +803,21 @@ private:
+     const RefPtr<RealtimeMediaSource> m_trackSource;
+     GRefPtr<GstElement> m_src;
+     bool m_hasPushedInitialTags { false };
++#if USE(SUMMIT)
++    std::atomic<bool> m_hasPushedInitialSample { false };
++#else
      bool m_hasPushedInitialSample { false };
++#endif
      bool m_enoughData { false };
      bool m_needsDiscont { false };
 +#if USE(SUMMIT)
 +    MonotonicTime m_refusedSinceSummit;
++    std::unique_ptr<RunLoop::Timer> m_stillPictureTimerSummit;
++    Lock m_pictureLockSummit; // Pictures come from the source's thread, and from the main thread when they stand still.
++    GRefPtr<GstSample> m_lastPictureSummit WTF_GUARDED_BY_LOCK(m_pictureLockSummit);
++    GstClockTime m_lastPictureTimeSummit WTF_GUARDED_BY_LOCK(m_pictureLockSummit) { GST_CLOCK_TIME_NONE };
++    MonotonicTime m_pushedPictureAtSummit WTF_GUARDED_BY_LOCK(m_pictureLockSummit);
 +#endif
      String m_padName;
      bool m_isObserving { false };
      const RefPtr<AudioTrackPrivateMediaStream> m_audioTrack;
-@@ -718,9 +811,17 @@ struct _WebKitMediaStreamSrcPrivate {
+@@ -664,7 +829,11 @@ private:
+     GRefPtr<GstBuffer> m_silentBuffer;
+     VideoFrame::Rotation m_videoRotation { VideoFrame::Rotation::None };
+     bool m_videoMirrored { false };
++#if USE(SUMMIT)
++    std::atomic<bool> m_isEnded { false };
++#else
+     bool m_isEnded { false };
++#endif
+     Condition m_eosCondition;
+     Lock m_eosLock;
+     bool m_eosPending WTF_GUARDED_BY_LOCK(m_eosLock) { false };
+@@ -718,9 +887,26 @@ struct _WebKitMediaStreamSrcPrivate {
      Atomic<unsigned> audioPadCounter;
      Atomic<unsigned> videoPadCounter;
      unsigned groupId;
 +#if USE(SUMMIT)
-+    std::atomic<GstClockTime> resumedAt { GST_CLOCK_TIME_NONE };
-+#endif
++    std::atomic<bool> firstVideoSampleSeen { false };
++    std::atomic<MonotonicTime> resumedAt { MonotonicTime { } };
++    Lock soundBeforePictureLock;
++    Deque<std::pair<ThreadSafeWeakPtr<InternalSource>, GRefPtr<GstSample>>> soundBeforePicture WTF_GUARDED_BY_LOCK(soundBeforePictureLock);
++    bool isRecordingPaused WTF_GUARDED_BY_LOCK(soundBeforePictureLock) { false };
++    bool didResumeRecording WTF_GUARDED_BY_LOCK(soundBeforePictureLock) { false };
++    bool pictureWaitsForSound WTF_GUARDED_BY_LOCK(soundBeforePictureLock) { false };
++    bool didAskForBlackPicture WTF_GUARDED_BY_LOCK(soundBeforePictureLock) { false };
++    bool isRecordingEnding WTF_GUARDED_BY_LOCK(soundBeforePictureLock) { false };
++#else
      bool firstVideoSampleSeen { false };
++#endif
      Vector<RefPtr<PadProbeHandle<PadProbeData>>> probes;
      Vector<RefPtr<PadProbeData>> probeData;
 +#if USE(SUMMIT)
@@ -132760,34 +133005,254 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..954461539d77e9825faeffb21228fecd
  };
  
  enum {
-@@ -739,6 +840,26 @@ void InternalSource::updateFirstVideoSampleSeenFlag()
+@@ -736,9 +922,246 @@ void InternalSource::updateFirstVideoSampleSeenFlag()
+         return;
+ 
+     auto src = WEBKIT_MEDIA_STREAM_SRC_CAST(parent.get());
++#if USE(SUMMIT)
++    if (m_consumerIsVideoPlayer) {
++        src->priv->firstVideoSampleSeen = true;
++        return;
++    }
++    if (src->priv->firstVideoSampleSeen)
++        return;
++    // Under the lock, so that newer sound waits until the kept sound has gone ahead of it.
++    Locker locker { src->priv->soundBeforePictureLock };
++    if (!src->priv->isRecordingEnding && (src->priv->isRecordingPaused || (src->priv->didResumeRecording && !src->priv->soundBeforePicture.isEmpty()))) {
++        // The recorder takes nothing in a pause. The kept sound follows with the first sound after it, which tells how far to move it.
++        src->priv->pictureWaitsForSound = true;
++        return;
++    }
++    pushSoundBeforePictureSummit(src->priv);
++#else
      src->priv->firstVideoSampleSeen = true;
++#endif
++}
++
++#if USE(SUMMIT)
++void InternalSource::pushSoundBeforePictureSummit(WebKitMediaStreamSrcPrivate* priv)
++{
++    assertIsHeld(priv->soundBeforePictureLock);
++    for (auto& [weakSource, sample] : std::exchange(priv->soundBeforePicture, { })) {
++        if (RefPtr source = weakSource.get())
++            source->pushSample(sample, "Pushing audio sample from before the first video frame"_s);
++    }
++    for (auto& source : priv->sources.values()) {
++        if (!source->isRecordedVideoSummit() && (priv->isRecordingEnding || source->isEnded()))
++            source->signalEndOfStream();
++    }
++    priv->firstVideoSampleSeen = true;
  }
  
-+#if USE(SUMMIT)
++// Tells the file's writer that nothing more comes in this track: it would hold back the other one until the end.
++void InternalSource::endRecordedTrackSummit()
++{
++    ASSERT(isMainThread());
++    if (isRecordedVideoSummit()) {
++        Locker locker { m_pictureLockSummit };
++        m_lastPictureSummit = nullptr;
++    }
++    auto parent = m_parent.get();
++    if (!parent)
++        return;
++
++    auto* priv = WEBKIT_MEDIA_STREAM_SRC_CAST(parent.get())->priv;
++    Locker locker { priv->soundBeforePictureLock };
++    if (isRecordedVideoSummit() ? hasPushedInitialSampleSummit() : (priv->firstVideoSampleSeen || priv->soundBeforePicture.isEmpty()))
++        signalEndOfStream();
++}
++
++// A canvas that is not drawn again gives no more pictures, and neither does a muted camera. An MP4 file's writer waits
++// for the next one, and the sound with it, until its queue is full and the rest is lost. So a still picture comes again.
++void InternalSource::repeatPictureSummit()
++{
++    Locker locker { m_pictureLockSummit };
++    auto elapsed = MonotonicTime::now() - m_pushedPictureAtSummit;
++    if (elapsed < 1_s || !m_isObserving || !m_track || !GST_CLOCK_TIME_IS_VALID(m_lastPictureTimeSummit))
++        return;
++
++    auto timestamp = m_lastPictureTimeSummit + static_cast<GstClockTime>(elapsed.nanoseconds());
++    if (!m_track->enabled() || !m_lastPictureSummit) {
++        pushBlackFrame(timestamp);
++        return;
++    }
++    GRefPtr buffer = adoptGRef(gst_buffer_copy(gst_sample_get_buffer(m_lastPictureSummit.get())));
++    GST_BUFFER_PTS(buffer.get()) = GST_BUFFER_DTS(buffer.get()) = timestamp;
++    pushSample(adoptGRef(gst_sample_new(buffer.get(), gst_sample_get_caps(m_lastPictureSummit.get()), gst_sample_get_segment(m_lastPictureSummit.get()), nullptr)), "Pushing the still picture again"_s);
++}
++
++// Stands in for a first picture that does not come. GST_CLOCK_TIME_NONE: at the start of the kept sound, if there is any.
++void InternalSource::pushBlackFirstPictureSummit(GstClockTime timestamp)
++{
++    ASSERT(isMainThread());
++    auto parent = m_parent.get();
++    if (!parent || !m_track)
++        return;
++
++    auto* priv = WEBKIT_MEDIA_STREAM_SRC_CAST(parent.get())->priv;
++    if (priv->firstVideoSampleSeen)
++        return;
++    if (!GST_CLOCK_TIME_IS_VALID(timestamp)) {
++        Locker locker { priv->soundBeforePictureLock };
++        if (priv->soundBeforePicture.isEmpty())
++            return;
++        timestamp = GST_BUFFER_PTS(gst_sample_get_buffer(priv->soundBeforePicture.first().second.get()));
++    }
++    Locker locker { m_pictureLockSummit };
++    if (m_lastKnownSize.isEmpty()) {
++        // The size of the pictures that may still come: a file keeps the size of its first one.
++        const auto& settings = m_track->settings();
++        m_lastKnownSize = { static_cast<int>(settings.width()) & ~1, static_cast<int>(settings.height()) & ~1 };
++    }
++    pushBlackFrame(timestamp);
++    m_lastPictureTimeSummit = gst_util_get_timestamp(); // The next one counts from now, not from the start of the sound.
++    if (m_isEnded)
++        signalEndOfStream();
++}
++
 +void webkitMediaStreamSrcSetRecordingPausedSummit(WebKitMediaStreamSrc* self, bool isPaused)
 +{
 +    if (!isPaused)
-+        self->priv->resumedAt = gst_util_get_timestamp();
++        self->priv->resumedAt = MonotonicTime::now();
++    Locker locker { self->priv->soundBeforePictureLock };
++    self->priv->isRecordingPaused = isPaused;
++    if (!isPaused)
++        self->priv->didResumeRecording = true;
 +}
 +
-+// What a microphone delivers right after a pause was still heard during it.
-+bool InternalSource::isFromBeforeResumeSummit()
++bool webkitMediaStreamSrcWaitsForPictureSummit(WebKitMediaStreamSrc* self)
 +{
-+    static constexpr GstClockTime microphoneDelay = 150 * GST_MSECOND; // Up to 115 ms were measured.
++    Locker locker { self->priv->soundBeforePictureLock };
++    return !self->priv->firstVideoSampleSeen && !self->priv->soundBeforePicture.isEmpty();
++}
++
++// Ends the tracks behind what waits in them, which an EOS event for the pipeline would throw away.
++// Returns false when a track has nothing to end.
++bool webkitMediaStreamSrcEndRecordingSummit(WebKitMediaStreamSrc* self)
++{
++    ASSERT(isMainThread());
++    auto* priv = self->priv;
++    RefPtr<InternalSource> video;
++    for (auto& source : priv->sources.values()) {
++        if (source->isRecordedVideoSummit())
++            video = source;
++    }
++
++    GstClockTime start = GST_CLOCK_TIME_NONE;
++    {
++        Locker locker { priv->soundBeforePictureLock };
++        if (!priv->firstVideoSampleSeen && !priv->soundBeforePicture.isEmpty()) {
++            start = GST_BUFFER_PTS(gst_sample_get_buffer(priv->soundBeforePicture.first().second.get()));
++            priv->isRecordingEnding = true;
++            if (!video)
++                InternalSource::pushSoundBeforePictureSummit(priv);
++        }
++    }
++    if (GST_CLOCK_TIME_IS_VALID(start)) {
++        // The sound and its end follow when the picture has gone through.
++        if (video) {
++            video->pushBlackFirstPictureSummit(start);
++            video->signalEndOfStream();
++        }
++        return true;
++    }
++
++    for (auto& source : priv->sources.values()) {
++        if (!source->hasPushedInitialSampleSummit())
++            return false;
++    }
++    for (auto& source : priv->sources.values())
++        source->signalEndOfStream();
++    return true;
++}
++
++// A microphone can deliver a whole queue of sound after resume. Its capture
++// pipeline maps the start of each buffer into our monotonic clock. Discard a
++// buffer straddling the boundary too, before it can enter the first-picture queue.
++bool InternalSource::isFromBeforeResumeSummit(const GStreamerAudioData& data)
++{
++    auto parent = m_parent.get();
++    if (!parent)
++        return true;
++    auto resumedAt = WEBKIT_MEDIA_STREAM_SRC_CAST(parent.get())->priv->resumedAt.load();
++    if (!resumedAt)
++        return false;
++    if (auto captured = data.captureTime())
++        return *captured < resumedAt;
++    // A source with no usable segment or timestamp has no capture clock.
++    return MonotonicTime::now() - resumedAt < 150_ms;
++}
++
++// The first picture can take a while: a camera starts, or a canvas is drawn for the first time. A player skips the
++// sound until then, to stay live. A recording would lose its beginning, so it gets this sound with the first picture.
++// Returns false when the picture has come in the meantime: this piece then goes its usual way.
++bool InternalSource::keepSoundUntilFirstPictureSummit(GRefPtr<GstSample>& sample)
++{
++    static constexpr GstClockTime longest = 60 * GST_SECOND; // Less than 32 MB, what appsrc takes at once.
++    static constexpr GstClockTime longestWait = 30 * GST_SECOND; // Then a black picture stands in for the first one.
 +
 +    auto parent = m_parent.get();
 +    if (!parent)
++        return true;
++
++    DisableMallocRestrictionsForCurrentThreadScope disableMallocRestrictions;
++    // Microphones leave the time to appsrc, which would take the time of the first picture for all of it.
++    auto now = gst_util_get_timestamp();
++    if (!GST_BUFFER_PTS_IS_VALID(gst_sample_get_buffer(sample.get()))) {
++        GRefPtr buffer = adoptGRef(gst_buffer_copy(gst_sample_get_buffer(sample.get())));
++        GST_BUFFER_PTS(buffer.get()) = GST_BUFFER_DTS(buffer.get()) = now;
++        sample = adoptGRef(gst_sample_new(buffer.get(), gst_sample_get_caps(sample.get()), gst_sample_get_segment(sample.get()), nullptr));
++    }
++
++    auto* priv = WEBKIT_MEDIA_STREAM_SRC_CAST(parent.get())->priv;
++    Locker locker { priv->soundBeforePictureLock };
++    if (priv->firstVideoSampleSeen)
 +        return false;
-+    GstClockTime resumedAt = WEBKIT_MEDIA_STREAM_SRC_CAST(parent.get())->priv->resumedAt;
-+    return GST_CLOCK_TIME_IS_VALID(resumedAt) && gst_util_get_timestamp() < resumedAt + microphoneDelay;
++    if (priv->isRecordingPaused || priv->isRecordingEnding)
++        return true;
++    auto time = GST_BUFFER_PTS(gst_sample_get_buffer(sample.get()));
++    if (std::exchange(priv->didResumeRecording, false) && !priv->soundBeforePicture.isEmpty()) {
++        // Leave the pause out: what was kept before it moves up to what comes now.
++        auto* last = gst_sample_get_buffer(priv->soundBeforePicture.last().second.get());
++        auto end = GST_BUFFER_PTS(last) + (GST_BUFFER_DURATION_IS_VALID(last) ? GST_BUFFER_DURATION(last) : 0);
++        for (auto& [_, kept] : priv->soundBeforePicture) {
++            if (time <= end)
++                break;
++            GRefPtr buffer = adoptGRef(gst_buffer_copy(gst_sample_get_buffer(kept.get())));
++            GST_BUFFER_PTS(buffer.get()) += time - end;
++            GST_BUFFER_DTS(buffer.get()) = GST_BUFFER_PTS(buffer.get());
++            kept = adoptGRef(gst_sample_new(buffer.get(), gst_sample_get_caps(kept.get()), gst_sample_get_segment(kept.get()), nullptr));
++        }
++    }
++    if (std::exchange(priv->pictureWaitsForSound, false)) {
++        pushSoundBeforePictureSummit(priv);
++        return false;
++    }
++    while (!priv->soundBeforePicture.isEmpty() && GST_BUFFER_PTS(gst_sample_get_buffer(priv->soundBeforePicture.first().second.get())) + longest < time)
++        priv->soundBeforePicture.removeFirst();
++    priv->soundBeforePicture.append({ ThreadSafeWeakPtr { *this }, sample });
++    if (!priv->didAskForBlackPicture && GST_BUFFER_PTS(gst_sample_get_buffer(priv->soundBeforePicture.first().second.get())) + longestWait < time) {
++        priv->didAskForBlackPicture = true;
++        callOnMainThread([weakParent = GThreadSafeWeakPtr<GstElement>(parent.get())] mutable {
++            auto parent = weakParent.get();
++            if (!parent)
++                return;
++            for (auto& source : WEBKIT_MEDIA_STREAM_SRC_CAST(parent.get())->priv->sources.values()) {
++                if (source->isRecordedVideoSummit()) {
++                    source->pushBlackFirstPictureSummit(GST_CLOCK_TIME_NONE);
++                    break;
++                }
++            }
++        });
++    }
++    return true;
 +}
 +#endif
 +
  bool InternalSource::receivedAudioSampleBeforeVideo()
  {
      auto parent = m_parent.get();
-@@ -768,7 +889,11 @@ void WebKitMediaStreamObserver::activeStatusChanged()
+@@ -768,7 +1191,11 @@ void WebKitMediaStreamObserver::activeStatusChanged()
      GST_DEBUG_OBJECT(element, "MediaStream active status changed to %s", boolForPrinting(isActive));
      if (isActive)
          return;
@@ -132799,7 +133264,7 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..954461539d77e9825faeffb21228fecd
  }
  
  static void webkitMediaStreamSrcCleanup(WebKitMediaStreamSrc* self, const RefPtr<InternalSource>& source)
-@@ -949,6 +1074,15 @@ static void webkitMediaStreamSrcDispose(GObject* object)
+@@ -949,6 +1376,15 @@ static void webkitMediaStreamSrcDispose(GObject* object)
      // This can be called from a thread with malloc restrictions and callOnMainThread implies a
      // malloc when creating the Function parameter.
      DisableMallocRestrictionsForCurrentThreadScope disableMallocRestrictions;
@@ -132815,7 +133280,7 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..954461539d77e9825faeffb21228fecd
      callOnMainThreadAndWait([self] {
          auto priv = self->priv;
  
-@@ -979,8 +1113,19 @@ static GstStateChangeReturn webkitMediaStreamSrcChangeState(GstElement* element,
+@@ -979,8 +1415,19 @@ static GstStateChangeReturn webkitMediaStreamSrcChangeState(GstElement* element,
      switch (transition) {
      case GST_STATE_CHANGE_READY_TO_PAUSED: {
          noPreroll = true;
@@ -132823,19 +133288,19 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..954461539d77e9825faeffb21228fecd
 +        auto locker = GstObjectLocker(self);
 +        self->priv->isPaused = true;
 +#endif
-         break;
-     }
++        break;
++    }
 +#if USE(SUMMIT)
 +    case GST_STATE_CHANGE_PLAYING_TO_PAUSED: {
 +        auto locker = GstObjectLocker(self);
 +        self->priv->isPaused = true;
-+        break;
-+    }
+         break;
+     }
 +#endif
      default:
          break;
      }
-@@ -992,8 +1137,30 @@ static GstStateChangeReturn webkitMediaStreamSrcChangeState(GstElement* element,
+@@ -992,8 +1439,30 @@ static GstStateChangeReturn webkitMediaStreamSrcChangeState(GstElement* element,
      }
  
      switch (transition) {
@@ -132866,7 +133331,27 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..954461539d77e9825faeffb21228fecd
          gst_flow_combiner_reset(self->priv->flowCombiner.get());
          break;
      }
-@@ -1124,6 +1291,37 @@ static void webkitMediaStreamSrcEnsureStreamCollectionPosted(WebKitMediaStreamSr
+@@ -1088,6 +1557,19 @@ static GstFlowReturn webkitMediaStreamSrcChain(GstPad* pad, GstObject*, GstBuffe
+     GstFlowReturn chainResult = gst_proxy_pad_chain_default(pad, GST_OBJECT_CAST(element), buffer);
+     GstFlowReturn result = gst_flow_combiner_update_pad_flow(self->priv->flowCombiner.get(), pad, chainResult);
+ 
++#if USE(SUMMIT)
++    // The first buffer of a track makes uritranscodebin link one more input. It doesn't lock that: sound and picture that
++    // came at the same moment took the same input, and the file stayed empty. So the sound starts after the first picture.
++    if (!self->priv->firstVideoSampleSeen) {
++        for (auto& source : self->priv->sources.values()) {
++            if (source->stream() == data->stream.get() && source->isRecordedVideoSummit()) {
++                source->updateFirstVideoSampleSeenFlag();
++                break;
++            }
++        }
++    }
++#endif
++
+     if (result == GST_FLOW_FLUSHING)
+         return chainResult;
+ 
+@@ -1124,6 +1606,37 @@ static void webkitMediaStreamSrcEnsureStreamCollectionPosted(WebKitMediaStreamSr
      GST_DEBUG_OBJECT(self, "Stream collection posted");
  }
  
@@ -132904,16 +133389,34 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..954461539d77e9825faeffb21228fecd
  void webkitMediaStreamSrcAddTrack(WebKitMediaStreamSrc* self, MediaStreamTrackPrivate* track, bool consumerIsVideoPlayer)
  {
      ASCIILiteral sourceType;
+@@ -1149,10 +1662,15 @@ void webkitMediaStreamSrcAddTrack(WebKitMediaStreamSrc* self, MediaStreamTrackPr
+     gst_bin_add(GST_BIN_CAST(self), element);
+ 
+     GRefPtr stream = source->stream();
++#if USE(SUMMIT)
++    self->priv->tracks.append(track); // First: the sound's thread reads this list from its first piece on.
++#endif
+     source->startObserving();
+     auto sourceId = source->padName();
+     self->priv->sources.add(WTF::move(sourceId), WTF::move(source));
++#if !USE(SUMMIT)
+     self->priv->tracks.append(track);
++#endif
+ 
+     GRefPtr pad = adoptGRef(gst_element_get_static_pad(element, "src"));
+     auto collection = webkitMediaStreamSrcCreateStreamCollection(self);
 diff --git a/Source/WebCore/platform/mediastream/gstreamer/GStreamerMediaStreamSource.h b/Source/WebCore/platform/mediastream/gstreamer/GStreamerMediaStreamSource.h
-index d95d127fed4956bc1d7b0e2927d57e3050b6b54b..56a3fa4fc438d261b4598b786651f7e19c39b32d 100644
+index d95d127fed4956bc1d7b0e2927d57e3050b6b54b..4a4cd611f521b230e44590a7c1d87f8984c0debe 100644
 --- a/Source/WebCore/platform/mediastream/gstreamer/GStreamerMediaStreamSource.h
 +++ b/Source/WebCore/platform/mediastream/gstreamer/GStreamerMediaStreamSource.h
-@@ -57,5 +57,8 @@ void webkitMediaStreamSrcAddTrack(WebKitMediaStreamSrc*, WebCore::MediaStreamTra
+@@ -57,5 +57,10 @@ void webkitMediaStreamSrcAddTrack(WebKitMediaStreamSrc*, WebCore::MediaStreamTra
  void webkitMediaStreamSrcConfigureAudioTracks(WebKitMediaStreamSrc*, float volume, bool isMuted, bool isPlaying);
  bool webkitMediaStreamSrcSignalEndOfStream(WebKitMediaStreamSrc*);
  bool webkitMediaStreamSrcHasPrerolled(WebKitMediaStreamSrc*);
 +#if USE(SUMMIT)
 +void webkitMediaStreamSrcSetRecordingPausedSummit(WebKitMediaStreamSrc*, bool isPaused);
++bool webkitMediaStreamSrcWaitsForPictureSummit(WebKitMediaStreamSrc*);
++bool webkitMediaStreamSrcEndRecordingSummit(WebKitMediaStreamSrc*);
 +#endif
  
  #endif // ENABLE(VIDEO) && ENABLE(MEDIA_STREAM) && USE(GSTREAMER)

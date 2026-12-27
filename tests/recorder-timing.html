@@ -1,0 +1,140 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>MediaRecorder clocks</title>
+<h1>MediaRecorder clocks</h1>
+<p>Use localhost. Reload before testing the first canvas recording.
+For the microphone test, select a virtual microphone that monitors the output.
+Use a virtual sink with speakers disconnected.</p>
+<select id="format"><option>webm</option><option>mp4</option></select>
+<button data-mode="canvas">First canvas</button>
+<button data-mode="call">Loopback call</button>
+<button data-mode="microphone">Pause microphone</button>
+<pre id="status"></pre>
+<canvas width="320" height="180"></canvas>
+<video controls width="320"></video>
+<p>Expect a four-second canvas clip with an early high beep, or an eight-second
+call with sound and picture together. The microphone clip should last four
+seconds and contain only the 1 kHz tone. Check for 3 kHz at seconds 1 and 2.</p>
+<script>
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+const statusLine = document.querySelector("#status");
+const canvas = document.querySelector("canvas");
+const video = document.querySelector("video");
+async function description(peer) {
+    await peer.setLocalDescription();
+    while (peer.iceGatheringState !== "complete")
+        await delay(50);
+    return peer.localDescription;
+}
+
+async function run(mode) {
+    const audio = new AudioContext();
+    const input = audio.createMediaStreamDestination();
+    const tone = audio.createOscillator();
+    const gain = audio.createGain();
+    gain.gain.value = 0.15;
+    tone.frequency.value = 1000;
+    const mic = mode === "microphone";
+    tone.connect(gain).connect(mic ? audio.destination : input);
+    const peers = [];
+    let timer;
+    let stream;
+    try {
+        await audio.resume();
+        if (mic) {
+            stream = await navigator.mediaDevices.getUserMedia({audio: true});
+            tone.start();
+            await delay(1000);
+        } else {
+            stream = canvas.captureStream(30);
+            stream.addTrack(input.stream.getAudioTracks()[0]);
+            const ctx = canvas.getContext("2d");
+            const then = performance.now();
+            timer = setInterval(() => {
+                ctx.fillStyle = "navy";
+                ctx.fillRect(0, 0, 320, 180);
+                ctx.fillStyle = "white";
+                ctx.font = "30px sans-serif";
+                ctx.fillText(((performance.now() - then) / 1000).toFixed(2), 80, 95);
+            }, 33);
+        }
+        let recorded = stream;
+        if (mode === "call") {
+            const sender = new RTCPeerConnection();
+            const receiver = new RTCPeerConnection();
+            peers.push(sender, receiver);
+            recorded = new MediaStream();
+            receiver.ontrack = event => recorded.addTrack(event.track);
+            for (const track of stream.getTracks())
+                sender.addTrack(track, stream);
+            tone.start();
+            await receiver.setRemoteDescription(await description(sender));
+            await sender.setRemoteDescription(await description(receiver));
+            await delay(3000);
+            if (recorded.getTracks().length !== 2)
+                throw Error("Expected two remote tracks");
+        }
+        const format = document.querySelector("#format").value;
+        const recorder = new MediaRecorder(recorded, {mimeType: (mic ? "audio/" : "video/") + format});
+        const parts = [];
+        recorder.ondataavailable = event => parts.push(event.data);
+        const stopped = new Promise((resolve, reject) => {
+            recorder.onstop = resolve;
+            recorder.onerror = event => reject(event.error);
+        });
+        statusLine.textContent = "Recording";
+        recorder.start();
+        if (mode === "canvas") {
+            tone.start();
+            tone.frequency.setValueAtTime(3000, audio.currentTime + 0.15);
+            tone.frequency.setValueAtTime(1000, audio.currentTime + 0.30);
+        }
+        if (mic) {
+            for (let i = 0; i < 2; ++i) {
+                await delay(1000);
+                recorder.pause();
+                tone.frequency.value = 3000;
+                await delay(1800);
+                tone.frequency.value = 1000;
+                await delay(200);
+                recorder.resume();
+            }
+        }
+        await delay(mic ? 2000 : mode === "call" ? 8000 : 4000);
+        recorder.stop();
+        await stopped;
+        const file = new Blob(parts, {type: recorder.mimeType});
+        if (!file.size)
+            throw Error("Empty recording");
+        if (video.src)
+            URL.revokeObjectURL(video.src);
+        video.src = URL.createObjectURL(file);
+        const link = document.createElement("a");
+        link.href = video.src;
+        link.download = mode + "." + format;
+        link.textContent = "Save " + link.download + " (" + file.size + " bytes)";
+        statusLine.replaceChildren(link);
+    } finally {
+        clearInterval(timer);
+        for (const peer of peers)
+            peer.close();
+        for (const track of stream?.getTracks() || [])
+            track.stop();
+        await audio.close();
+    }
+}
+const buttons = document.querySelectorAll("button");
+for (const button of buttons) {
+    button.onclick = async () => {
+        for (const item of buttons) item.disabled = true;
+        statusLine.textContent = "Starting";
+        try {
+            await run(button.dataset.mode);
+        } catch (error) {
+            statusLine.textContent = String(error);
+        } finally {
+            for (const item of buttons) item.disabled = false;
+        }
+    };
+}
+</script>
