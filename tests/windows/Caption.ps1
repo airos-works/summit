@@ -9,6 +9,11 @@ using System;
 using System.Runtime.InteropServices;
 public static class CaptionTest {
     [DllImport("user32.dll")] static extern IntPtr SendMessageW(IntPtr window, uint msg, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr window);
+    public static void DoubleClick(IntPtr window, int x, int y) {
+        if (Hit(window, x, y) != 2) throw new Exception("Expected HTCAPTION");
+        SendMessageW(window, 0xA3, (IntPtr)2, (IntPtr)((y << 16) | (x & 65535)));
+    }
     public static int Hit(IntPtr window, int x, int y) {
         return (int)SendMessageW(window, 0x84, IntPtr.Zero, (IntPtr)((y << 16) | (x & 65535)));
     }
@@ -40,4 +45,12 @@ function Check-Caption([string]$Name) {
 Check-Caption 'Maximize'
 Check-Caption 'Restore'
 $null = Check-Button 'Maximize' 9
-'PASS caption buttons, hit tests, maximize and restore'
+# WM_NCLBUTTONDBLCLK must still reach the standard window procedure.
+# The free strip moves when the window maximizes. Re-read both coordinates.
+foreach ($expected in $true, $false) {
+    $left = (Check-Button 'Minimize' 8).Current.BoundingRectangle
+    [CaptionTest]::DoubleClick($window, $left.X - $left.Width / 4, $left.Y + $left.Height / 2)
+    Start-Sleep -Milliseconds 800
+    if ([CaptionTest]::IsZoomed($window) -ne $expected) { throw 'Double-click on the strip did not change the window state' }
+}
+'PASS caption buttons, hit tests, maximize and restore by button and double-click'
