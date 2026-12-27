@@ -128,17 +128,21 @@ Open the APK on the device and allow installing from that app, or `adb install s
 
 | Measure | Summit | For comparison |
 | --- | --- | --- |
-| Interop 2026, every labelled test on current WPT (21 Nov) | **99.94** | |
-| Interop 2025, same run | **96.85** | |
-| Interop 2024 (25 Nov) | **99.13** | Safari Technology Preview 257: 98.35 on the same tests |
+| Interop 2026, [28 Dec](docs/interop-2023-2026-2026-12-28.md) | **99.92** | |
+| Interop 2025, [28 Dec](docs/interop-2023-2026-2026-12-28.md) | **99.79** | |
+| Interop 2024, [28 Dec](docs/interop-2023-2026-2026-12-28.md) | **99.01** | |
+| Interop 2023, [28 Dec](docs/interop-2023-2026-2026-12-28.md) | **94.80** | |
 | [HTML5test](docs/html5test-2026-11-18.md) (18 Nov) | **565 / 588**; 577 with [sensors](docs/sensors.md#html5test) (28 Nov) | Chrome 158: 572, Firefox 160: 547 |
 | [BrowserAudit](docs/browseraudit-2026-12-06.md) security tests (6 Dec) | **389 passed, 0 critical** of 431 | Chrome 158: 396 passed, 0 critical |
 | [Speedometer 3.1](docs/performance.md) with profile-guided optimization (7 Nov) | 10.2 on a Threadripper 1950X; 5.89 on a ROCK 5 | 8.6 and 4.8 without it |
 
-The Interop runs and what is left are in
+The [Interop report](docs/interop-2023-2026-2026-12-28.md) covers
+9,923 URLs on x86_64 air/OS. The annual scores use the better result
+for each URL after one retry of failures on the patched build.
+The report includes first-run scores and the published build's results.
+Earlier runs are in
 [#243](https://github.com/airos-works/summit/issues/243) and
-[#279](https://github.com/airos-works/summit/issues/279); most of the
-remaining 2025 points are Storage Access and WebRTC tests. Summit is
+[#279](https://github.com/airos-works/summit/issues/279). Summit is
 tested on x86_64 (NVIDIA through NVK and Zink, AMD and Intel graphics,
 desktops and laptops) and arm64 boards (ROCK 5, Raspberry Pi 4, Cubie A7S).
 

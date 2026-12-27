@@ -17,6 +17,21 @@ URLs, about 8 minutes on 4 VMs) scored **98.71** after two engine fixes
 (CI build 1123.0038: 98.01). Safari TP 257 scores 98.35 on the same tests.
 Results and open issues: [#279](https://github.com/airos-works/summit/issues/279).
 
+## Interop 2023 through 2026
+
+The [December 28 report](../../docs/interop-2023-2026-2026-12-28.md)
+uses one list for all four years. For a quick check of the eight cases
+fixed in that run, use the same WPT checkout and test profile.
+
+```sh
+python3 "$KIT/labels.py" wpt-metadata . --interop-data interop-data.json \
+    --year 2023 --year 2024 --year 2025 --year 2026
+"$KIT/run.sh" "$KIT/december-regressions.txt" december-regressions
+```
+
+All eight URLs should pass, including all subtests. Run the entire list with
+`"$KIT/run.sh" all.txt all-years`. Keep the first report separate from retries.
+
 ## Pieces
 
 | File | What it does |
