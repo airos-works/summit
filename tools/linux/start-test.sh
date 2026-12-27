@@ -94,13 +94,21 @@ canvas.onclick = async () => {
         const recorder = new MediaRecorder(new MediaStream([...canvas.captureStream(20).getTracks(), ...sound.stream.getTracks()]), { mimeType: 'video/mp4' });
         const parts = [], stopped = new Promise(done => recorder.onstop = done);
         recorder.ondataavailable = event => parts.push(event.data);
+        const started = performance.now();
         recorder.start(); setTimeout(() => recorder.state === 'inactive' || recorder.stop(), 3000);
         await within(stopped, 60, 'not stopped');
+        const elapsed = (performance.now() - started) / 1000;
         const file = new Blob(parts, { type: recorder.mimeType });
         if (!file.size) throw 'an empty file';
         const shown = new Promise((yes, no) => { video.onloadeddata = yes; video.onerror = () => no(video.error.message); });
+        // The whole file was delivered at once. The initial metadata must
+        // describe all three seconds, even before playback advances (#1110).
+        let initialDuration;
+        video.onloadedmetadata = () => { initialDuration = video.duration; };
         video.src = URL.createObjectURL(file);
         await within(shown, 60, 'no picture');
+        if (!(initialDuration >= 2 && initialDuration < elapsed + 1))
+            throw `initial length ${initialDuration} s for ${elapsed} s of recording`;
         say(video.videoWidth === 320 && video.audioTracks.length === 1 ? 'right' : `${video.videoWidth} wide, ${video.audioTracks.length} sounds`);
     } catch (error) { say(String(error)); }
 };
