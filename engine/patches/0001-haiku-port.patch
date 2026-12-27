@@ -82100,7 +82100,7 @@ index 6e63e89c1f1061f1817ac6ae2c353ff95b06e187..e662e57487e9592ac1e1c00429f9214a
      else
          types = GStreamerRegistryScanner().mimeTypeSet(GStreamerRegistryScanner::Configuration::Decoding);
 diff --git a/Source/WebCore/platform/graphics/gstreamer/GStreamerVideoFrameConverter.cpp b/Source/WebCore/platform/graphics/gstreamer/GStreamerVideoFrameConverter.cpp
-index 65c52787ad7b81e89a2c898127fa8407d529fa06..1371a2320e4a8aff18b7b7ba50bc443ee45ea4b3 100644
+index 65c52787ad7b81e89a2c898127fa8407d529fa06..eb5f01d8809a76f4b154050fa3be891178d7e95e 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/GStreamerVideoFrameConverter.cpp
 +++ b/Source/WebCore/platform/graphics/gstreamer/GStreamerVideoFrameConverter.cpp
 @@ -33,7 +33,14 @@
@@ -82359,7 +82359,7 @@ index 65c52787ad7b81e89a2c898127fa8407d529fa06..1371a2320e4a8aff18b7b7ba50bc443e
      auto scopeExit = WTF::makeScopeExit([&] {
          gst_element_set_state(m_pipeline.get(), GST_STATE_NULL);
      });
-@@ -133,19 +335,110 @@ GRefPtr<GstSample> GStreamerVideoFrameConverter::Pipeline::run(const GRefPtr<Gst
+@@ -133,20 +335,111 @@ GRefPtr<GstSample> GStreamerVideoFrameConverter::Pipeline::run(const GRefPtr<Gst
      gst_app_src_push_sample(GST_APP_SRC_CAST(m_src.get()), sample.get());
  
      GRefPtr bus = adoptGRef(gst_element_get_bus(m_pipeline.get()));
@@ -82419,8 +82419,8 @@ index 65c52787ad7b81e89a2c898127fa8407d529fa06..1371a2320e4a8aff18b7b7ba50bc443e
 +    GRefPtr<GstGLContext> context;
 +    g_object_get(m_download.get(), "context", &context.outPtr(), nullptr);
 +    return !context || takeGLErrorOfContext(context.get());
-+}
-+
+ }
+ 
 +GRefPtr<GstSample> GStreamerVideoFrameConverter::Pipeline::convertInRunningPipeline(const GRefPtr<GstSample>& sample, Seconds timeout)
 +{
 +    static constexpr auto failures = static_cast<GstMessageType>(GST_MESSAGE_ERROR | GST_MESSAGE_WARNING);
@@ -82468,11 +82468,12 @@ index 65c52787ad7b81e89a2c898127fa8407d529fa06..1371a2320e4a8aff18b7b7ba50bc443e
 +    m_timedOut = true;
 +    stop();
 +    return nullptr;
- }
++}
 +#endif
- 
++
  GStreamerVideoFrameConverter& GStreamerVideoFrameConverter::singleton()
  {
+     static NeverDestroyed<GStreamerVideoFrameConverter> sharedInstance;
 @@ -175,8 +468,13 @@ GStreamerVideoFrameConverter::Pipeline& GStreamerVideoFrameConverter::ensurePipe
      if (features && gst_caps_features_contains(features, GST_CAPS_FEATURE_MEMORY_DMABUF))
          return ensure(m_dmabufMemoryPipeline, Pipeline::Type::DMABufMemory);
@@ -82530,20 +82531,46 @@ index 65c52787ad7b81e89a2c898127fa8407d529fa06..1371a2320e4a8aff18b7b7ba50bc443e
      releaseIfUnused(m_dmabufMemoryPipeline);
  #endif
  
-@@ -234,7 +559,12 @@ GRefPtr<GstSample> GStreamerVideoFrameConverter::convert(const GRefPtr<GstSample
+@@ -227,6 +552,16 @@ void GStreamerVideoFrameConverter::releaseUnusedPipelinesTimerFired()
+     m_isReleaseUnusedPipelinesTimerScheduled = false;
+ }
+ 
++#if USE(SUMMIT)
++// The wanted format tells who gets no picture: BGRA and BGRx are for a page or a canvas, I420 and the like mostly for an encoder.
++static void logMissingFrame(GstSample* sample, GstCaps* destinationCaps)
++{
++    auto* buffer = gst_sample_get_buffer(sample);
++    GST_ERROR("No picture of the video frame at %" GST_TIME_FORMAT ", which is %" GST_PTR_FORMAT "; wanted %" GST_PTR_FORMAT,
++        GST_TIME_ARGS(buffer ? GST_BUFFER_PTS(buffer) : GST_CLOCK_TIME_NONE), gst_sample_get_caps(sample), destinationCaps);
++}
++#endif
++
+ GRefPtr<GstSample> GStreamerVideoFrameConverter::convert(const GRefPtr<GstSample>& sample, const GRefPtr<GstCaps>& destinationCaps)
+ {
+     auto inputCaps = gst_sample_get_caps(sample.get());
+@@ -234,9 +569,20 @@ GRefPtr<GstSample> GStreamerVideoFrameConverter::convert(const GRefPtr<GstSample
          return GRefPtr(sample);
  
      Locker locker { m_lock };
 -    auto outputSample = ensurePipeline(inputCaps).run(sample, destinationCaps.get());
+-    if (!outputSample)
 +    auto& pipeline = ensurePipeline(inputCaps);
 +#if USE(SUMMIT) && OS(ANDROID)
-+    if (pipeline.isPaused())
++    if (pipeline.isPaused()) {
++        logMissingFrame(sample.get(), destinationCaps.get());
 +        return nullptr;
++    }
 +#endif
 +    auto outputSample = pipeline.run(sample, destinationCaps.get());
-     if (!outputSample)
++    if (!outputSample) {
++#if USE(SUMMIT)
++        logMissingFrame(sample.get(), destinationCaps.get());
++#endif
          return nullptr;
++    }
  
+     GRefPtr convertedSample = adoptGRef(gst_sample_make_writable(outputSample.leakRef()));
+     gst_sample_set_caps(convertedSample.get(), destinationCaps.get());
 diff --git a/Source/WebCore/platform/graphics/gstreamer/GStreamerVideoFrameConverter.h b/Source/WebCore/platform/graphics/gstreamer/GStreamerVideoFrameConverter.h
 index ac12acb7c880110cfd8a69d675a4e9a2d61f0491..913980e8d31497c9ab523dfb3fbce6edfc07fb80 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/GStreamerVideoFrameConverter.h
