@@ -2107,6 +2107,31 @@ Compare the screen with the reference strip and check that the time label
 changes at each of the 16 seeks. A canvas read can itself update the video
 texture and hide a failure.
 
+### Checking streaming and offscreen video
+
+Serve `tests/fixtures/android-mse-switch.html` beside these clips (#1190).
+
+```sh
+for size in 320x180 640x360
+do
+    ffmpeg -f lavfi -i "color=blue:size=$size:rate=25" -f lavfi -i anullsrc=r=48000:cl=mono \
+        -t 2 -c:v libx264 -preset ultrafast -level 3.0 -g 10 -pix_fmt yuv420p -c:a aac \
+        -movflags +frag_keyframe+empty_moov+default_base_moof "$size.mp4"
+done
+```
+
+Each of 200 starts seeks across a resolution change as soon as metadata
+arrives. Check the progress from outside the page. A blocked main thread
+cannot report its own timeout. With `?report=run1`, each step also POSTs
+its result prefixed with `run1` to `/report`.
+
+For #1251, serve `tests/fixtures/android-video-suspend.html` alongside
+`seek.mp4` from the ten-player test below. It scrolls four muted players
+out of view for 13 seconds, then checks that all four resume. Use
+`?report` for one progress report per second. Check Android's media log
+for the decoders used. A pass with software decoding only exercises the
+fallback path.
+
 ## Status and plan
 
 Done:

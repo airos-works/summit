@@ -1,0 +1,52 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>MSE format changes during seeks</title>
+<video muted playsinline width="300"></video>
+<pre></pre>
+<script>
+// Serve with 320x180.mp4 and 640x360.mp4 (see docs/android.md).
+const video = document.querySelector('video');
+const params = new URLSearchParams(location.search);
+function report(message) {
+    document.querySelector('pre').textContent = message;
+    if (params.has('report'))
+        fetch('/report', {method: 'POST', body: params.get('report') + ' ' + message});
+}
+const once = (target, name) => new Promise(resolve => target.addEventListener(name, resolve, {once: true}));
+
+async function run() {
+    const clips = await Promise.all(['320x180', '640x360'].map(async size =>
+        (await fetch(size + '.mp4')).arrayBuffer()));
+    for (let i = 0; i < 200; i++) {
+        const media = new MediaSource();
+        video.src = URL.createObjectURL(media);
+        await once(media, 'sourceopen');
+        URL.revokeObjectURL(video.src);
+        const metadata = once(video, 'loadedmetadata');
+        const buffer = media.addSourceBuffer('video/mp4; codecs="avc1.42C01E, mp4a.40.2"');
+        for (let part = 0; part < 2; ++part) {
+            buffer.timestampOffset = part * 2;
+            buffer.appendBuffer(clips[(i + part) % 2]);
+            await once(buffer, 'updateend');
+        }
+        media.endOfStream();
+        const playing = video.play();
+        await metadata;
+        const seek = once(video, 'seeked');
+        video.currentTime = 2.4;
+        await Promise.all([playing, seek]);
+        const width = i % 2 ? 320 : 640;
+        while (video.videoWidth !== width || video.currentTime < 2.45) {
+            if (video.ended || video.error)
+                throw Error('No frame at width ' + width);
+            await new Promise(resolve => setTimeout(resolve, 20));
+        }
+        video.pause();
+        report('completed ' + (i + 1));
+    }
+    report('PASS');
+}
+video.onerror = () => report('media error ' + video.error.message);
+run().catch(error => report('FAIL ' + error));
+</script>

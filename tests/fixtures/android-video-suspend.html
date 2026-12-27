@@ -1,0 +1,48 @@
+<!doctype html>
+<meta name="viewport" content="width=device-width">
+<title>Releasing offscreen decoders (#1251)</title>
+<style>
+body { margin: 0; height: 300vh }
+video { width: 45vw; height: 25vh }
+output { position: fixed; bottom: 10px; background: white }
+</style>
+<output></output>
+<script>
+// Serve with seek.mp4 from android-video-seeks.html. Monitor the heartbeat
+// externally because the page cannot report a blocked main thread.
+const options = new URLSearchParams(location.search)
+const players = Array.from({length: 4}, () => {
+    const video = document.createElement('video')
+    video.muted = video.playsInline = video.loop = true
+    video.src = 'seek.mp4'
+    document.body.append(video)
+    return video
+})
+function report(message) {
+    document.querySelector('output').textContent = message
+    if (options.has('report'))
+        fetch('/report', {method: 'POST', body: 'suspend ' + message})
+}
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
+async function run() {
+    const heartbeat = setInterval(() => report(players.map(v => v.currentTime.toFixed(2)).join(' ')), 1000)
+    try {
+        await Promise.all(players.map(v => v.play()))
+        for (let n = 0; n < 3; ++n) {
+            await wait(1500)
+            scrollTo(0, innerHeight * 2)
+            await wait(13000)
+            const times = players.map(v => v.currentTime)
+            scrollTo(0, 0)
+            await wait(4000)
+            if (players.some((v, i) => v.currentTime === times[i]))
+                throw Error('A player did not resume')
+        }
+        report('PASS')
+    } finally {
+        clearInterval(heartbeat)
+        players.forEach(v => v.pause())
+    }
+}
+run().catch(e => report('FAIL ' + e))
+</script>
