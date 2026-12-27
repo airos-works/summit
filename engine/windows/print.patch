@@ -133,3 +133,19 @@
 +    DrawPagesForPrintingSummit(WebCore::FrameIdentifier frameID, struct WebKit::PrintInfo printInfo, bool printBackgrounds) -> (std::optional<WebCore::SharedMemory::Handle> data, uint32_t pageCount) AllowedWhenWaitingForSyncReply
  #endif
  #if PLATFORM(GTK)
+diff --git a/Source/WebCore/platform/win/MIMETypeRegistryWin.cpp b/Source/WebCore/platform/win/MIMETypeRegistryWin.cpp
+--- a/Source/WebCore/platform/win/MIMETypeRegistryWin.cpp
++++ b/Source/WebCore/platform/win/MIMETypeRegistryWin.cpp
+@@ -74,6 +74,12 @@ String MIMETypeRegistry::mimeTypeForExtension(StringView string)
+     if (string.isEmpty())
+         return String();
+ 
++#if USE(SUMMIT) && ENABLE(MHTML)
++    // Windows can associate both extensions with message/rfc822. WebKit
++    // recognizes this archive type and limits MHTML to local URLs.
++    if (equalLettersIgnoringASCIICase(string, "mhtml"_s) || equalLettersIgnoringASCIICase(string, "mht"_s))
++        return "application/x-mimearchive"_s;
++#endif
+     auto ext = string.toString();
+     static HashMap<String, String> mimetypeMap;
+     if (mimetypeMap.isEmpty()) {
