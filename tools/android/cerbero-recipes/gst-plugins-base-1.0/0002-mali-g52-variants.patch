@@ -1,3 +1,4 @@
+From 71d33917b24293a66c926e2f8cbcb635306b2f94 Mon Sep 17 00:00:00 2001
 From: Summit <summit@localhost>
 Subject: [PATCH] gl: also apply the Mali-G52 timer query quirk to MC variants
 
