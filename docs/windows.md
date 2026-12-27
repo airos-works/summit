@@ -825,6 +825,10 @@ Since Last Visit, Shortcuts, History and data, Compatibility, and Developer. A c
   if the hosts require different proxy servers. Tor windows always use Tor.
   Both `ws://` and `wss://` use CONNECT through an HTTP proxy. If the proxy asks for
   credentials only when opening the tunnel, Summit asks once and retries that tunnel.
+  **Another proxy for private windows** accepts an HTTP server or a
+  `socks5://` server. Leave it empty to follow the ordinary proxy. A separate
+  server replaces the ordinary proxy and its exceptions in private windows.
+  It does not affect Tor windows, ordinary tabs or background services.
   [The loopback fixture](../tests/windows/socket-proxy.py) also checks SOCKS and bypass rules (#1001).
   A proxy from Settings also keeps calls behind relays; Windows' own does not.
   `SummitUpdate.exe` reads the choice from the profile and resolves scripts

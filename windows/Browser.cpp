@@ -422,6 +422,9 @@ WKWebsiteDataStoreRef Application::dataStore(bool privateMode, bool torMode)
     }
     if (privateMode && !privateStore) {
         privateStore = adopt(WKWebsiteDataStoreCreateNonPersistentDataStore());
+        // The curl proxy belongs to the network process. A private change
+        // must never reroute ordinary pages, even after the last window closes.
+        WKSummitWebsiteDataStoreUseOwnNetworkProcess(privateStore.get());
         applyProxy();
         applyTracking();
     }

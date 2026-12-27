@@ -735,25 +735,36 @@ PreferencePage network(Application& app)
                   app.applyProxy();
                   app.schedule();
               } } }));
-    const auto server = !proxy.socks.empty() ? "socks5://" + proxy.socks : !proxy.https.empty() ? proxy.https : proxy.http;
-    rows.push_back(text("proxy-server", L"Proxy server", server, L"proxy.example:8080", [&app](const std::wstring& typed) -> std::wstring {
-        auto value = Trim(utf8(typed));
-        bool socks = false;
-        for (std::string_view scheme : { "socks5h://", "socks5://", "http://" })
-            if (value.starts_with(scheme)) {
-                socks = scheme.starts_with("socks");
-                value.erase(0, scheme.size());
-                break;
+    const auto server = [](const network::ProxySettings& proxy) {
+        return !proxy.socks.empty() ? "socks5://" + proxy.socks : !proxy.https.empty() ? proxy.https : proxy.http;
+    };
+    auto setServer = [&app](bool separate) {
+        return [&app, separate](const std::wstring& typed) -> std::wstring {
+            auto value = Trim(utf8(typed));
+            bool socks = false;
+            for (std::string_view scheme : { "socks5h://", "socks5://", "http://" })
+                if (value.starts_with(scheme)) {
+                    socks = scheme.starts_with("socks");
+                    value.erase(0, scheme.size());
+                    break;
+                }
+            while (value.ends_with("/")) value.pop_back();
+            if (!value.empty() && !network::ValidHostPort(value)) return L"Enter the server’s name and port, such as proxy.example:8080 or socks5://proxy.example:1080.";
+            auto& proxy = separate ? app.profile.privateProxy : app.profile.network.proxy;
+            if (separate) {
+                proxy = {};
+                proxy.mode = value.empty() ? "system" : "manual";
+                proxy.bypass.clear();
             }
-        while (value.ends_with("/")) value.pop_back();
-        if (!value.empty() && !network::ValidHostPort(value)) return L"Enter the server’s name and port, such as proxy.example:8080 or socks5://proxy.example:1080.";
-        auto& proxy = app.profile.network.proxy;
-        proxy.http = proxy.https = socks ? "" : value;
-        proxy.socks = socks ? value : "";
-        app.applyProxy();
-        app.schedule();
-        return {};
-    }, L"An HTTP proxy, or socks5:// for a SOCKS proxy (it looks names up too)."));
+            proxy.http = proxy.https = socks ? "" : value;
+            proxy.socks = socks ? value : "";
+            app.applyProxy();
+            app.schedule();
+            return {};
+        };
+    };
+    rows.push_back(text("proxy-server", L"Proxy server", server(proxy), L"proxy.example:8080", setServer(false),
+        L"An HTTP proxy, or socks5:// for a SOCKS proxy (it looks names up too)."));
     rows.back().enabled = proxy.mode == "manual";
     rows.push_back(text("proxy-bypass", L"No proxy for", proxy.bypass, L"localhost, .example.com", [&app](const std::wstring& typed) -> std::wstring {
         app.profile.network.proxy.bypass = Trim(utf8(typed));
@@ -762,6 +773,8 @@ PreferencePage network(Application& app)
         return {};
     }));
     rows.back().enabled = proxy.mode == "manual";
+    rows.push_back(text("proxy-private", L"Another proxy for private windows", server(app.profile.privateProxy), L"proxy.example:8080", setServer(true),
+        L"Leave blank to use the ordinary proxy. Otherwise use only this HTTP or socks5:// server in private windows, even if it fails. Tor always uses Tor."));
     auto& dns = app.profile.network.dns;
     std::vector<std::wstring> modes { L"Off", L"Automatic" };
     int selected = dns.mode == "automatic" ? 1 : 0;
@@ -1587,15 +1600,21 @@ void Application::applyProxy()
             if (auto* shown = window->tab()) window->translationChanged(*shown);
         refreshPreferences();
     }
-    const auto& proxy = proxyApplied;
-    // The engine has one for http and https.
-    auto route = network::RouteFor(proxy, {}, "https:");
-    if (route.proxy.empty()) route = network::RouteFor(proxy, {}, "http:");
     std::vector<WKWebsiteDataStoreRef> stores { store.get(), privateStore.get() };
     const auto visits = openVisits();
     for (const auto& visit : visits) stores.push_back(visit->store.get());
     for (auto* data : stores) {
         if (!data) continue;
+        // A separate private server overrides the ordinary proxy, including its
+        // exceptions and PAC. Never silently fall back to the ordinary route.
+        const bool separate = data == privateStore.get() && profile.OwnPrivateProxy();
+        const auto& proxy = separate ? profile.privateProxy : proxyApplied;
+        auto route = network::RouteFor(proxy, {}, "https:");
+        if (route.proxy.empty()) route = network::RouteFor(proxy, {}, "http:");
+        if (separate) {
+            route.noProxy.clear();
+            if (route.proxy.empty()) route.proxy = network::kNoRoute;
+        }
         auto url = adopt(route.proxy.empty() ? nullptr : WKURLCreateWithUTF8CString(route.proxy.c_str()));
         WKSummitSetNetworkRoute(data, url.get(), wkString(wide(route.noProxy)).get(), proxy.mode != "none",
             wkString(wide(dnsApplied.url)).get(), wkString(wide(network::CurlResolveEntry(dnsApplied))).get(), dnsApplied.mode == "automatic",

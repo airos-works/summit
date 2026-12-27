@@ -948,7 +948,8 @@ void Tab::fail(WKErrorRef reason)
         // (#1016). Not in a Tor window, which asks before http.
         record.url = window.tor ? url : AddressToTryAgain(asked, url);
         explainFailure(domain, code, url, string(adopt(WKErrorCopyLocalizedDescription(reason)).get()));
-        proxyScriptFailed = !window.tor && window.app.proxyApplied.mode == "pac" && code == CURLE_URL_MALFORMAT;
+        proxyScriptFailed = !window.tor && !(window.privateMode && window.app.profile.OwnPrivateProxy())
+            && window.app.proxyApplied.mode == "pac" && code == CURLE_URL_MALFORMAT;
         if (proxyScriptFailed) {
             errorTitle = L"The proxy script couldn’t run";
             error = L"Windows couldn’t load or run the proxy script. Check your network settings and try again.";
