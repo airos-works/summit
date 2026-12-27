@@ -1,5 +1,6 @@
 // Printing (#940): the engine lays a page or frame out for the paper and
 // draws it into a PDF; window.print(). Kotlin: works.airos.summit.browser.PrintNative.
+#include "core/PrintPaper.h"
 #include <dlfcn.h>
 #include <glib.h>
 #include <jni.h>
@@ -50,6 +51,25 @@ void Call(jmethodID method, Arguments... arguments)
 } // namespace
 
 #define PRINT_JNI(ret, name) extern "C" JNIEXPORT ret JNICALL Java_works_airos_summit_browser_PrintNative_##name
+
+PRINT_JNI(jstring, paperScript)(JNIEnv* env, jclass)
+{
+    return env->NewStringUTF(summit::printing::kPaperScript);
+}
+
+PRINT_JNI(jintArray, paperMils)(JNIEnv* env, jclass, jstring hint, jint width, jint height)
+{
+    const char* value = env->GetStringUTFChars(hint, nullptr);
+    if (!value) return nullptr;
+    struct { double width, height; } paper { width * .072, height * .072 };
+    const bool applied = summit::printing::ApplySize(value, paper);
+    env->ReleaseStringUTFChars(hint, value);
+    if (!applied) return nullptr;
+    jint dimensions[] { static_cast<jint>(paper.width / .072 + .5), static_cast<jint>(paper.height / .072 + .5) };
+    auto result = env->NewIntArray(2);
+    if (result) env->SetIntArrayRegion(result, 0, 2, dimensions);
+    return result;
+}
 
 // False with an engine that cannot print. The calls come on the main thread.
 PRINT_JNI(jboolean, attach)(JNIEnv* env, jclass bridge)

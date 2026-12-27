@@ -14,8 +14,14 @@ import android.print.PrintDocumentInfo
 import android.print.PrintManager
 import kotlin.concurrent.thread
 
+// WebKit paginates in whole CSS pixels. Fractional sizes can spill a
+// sliver of the page background onto a blank final sheet. Keep margins exact.
+internal fun sheetPoints(mils: Int) = kotlin.math.round(mils * 96.0 / 1000) * 0.75
+
 /** PrintJni.cpp: a page as a PDF, and window.print() of the pages. */
 internal object PrintNative {
+  @JvmStatic external fun paperScript(): String
+  @JvmStatic external fun paperMils(hint: String, width: Int, height: Int): IntArray?
   @JvmStatic external fun attach(): Boolean
   @JvmStatic external fun draw(view: Long, frame: Long, request: Long, width: Double, height: Double,
     top: Double, right: Double, bottom: Double, left: Double)
@@ -76,12 +82,54 @@ class Printing(private val browser: Browser, private val context: Context) {
     // Android shows the name in its list of jobs, also after a private tab is closed.
     val name = if (tab.private || tab.tor) "Private page" else tab.title.ifBlank { "Page" }.take(100)
     open = true
-    browser.leftForResult = true
-    return runCatching { manager.print(name, Pages(tab, frame, name.replace(Regex("[/\\\\:\\p{Cntrl}]"), "-") + ".pdf"), null) }
-      .onFailure {
+    val page = tab.page!!
+    val document = tab.mediaDocument
+    var pending = true
+    fun present(hint: String): Boolean {
+      if (!pending) return false
+      pending = false
+      if (tab !== browser.visibleTab || tab.page !== page || page.isDestroyed || document != tab.mediaDocument ||
+        browser.host !== activity || (tab.private && browser.privateLocked)) {
         open = false
-        browser.leftForResult = false
-      }.isSuccess
+        return false
+      }
+      browser.leftForResult = true
+      return runCatching { manager.print(name, Pages(tab, frame, name.replace(Regex("[/\\\\:\\p{Cntrl}]"), "-") + ".pdf"), attributes(hint)) }
+        .onFailure {
+          open = false
+          browser.leftForResult = false
+        }.isSuccess
+    }
+    // A subframe has its own rules. Never borrow the containing page's paper.
+    if (frame != 0L) return present("")
+    val fallback = Runnable { present("") }
+    handler.postDelayed(fallback, 1500)
+    page.evaluateJavascriptInWorld("summit-print", PrintNative.paperScript()) { result ->
+      handler.removeCallbacks(fallback)
+      present(result.orEmpty().trim('"'))
+    }
+    return true
+  }
+
+  /** Only suggest the initial sheet. Each onLayout uses the person's selection. */
+  private fun attributes(hint: String): PrintAttributes? {
+    if (hint.isEmpty()) return null
+    val country = context.resources.configuration.locales[0].country
+    val usual = if (country in setOf("US", "CA", "MX", "PH")) PrintAttributes.MediaSize.NA_LETTER else PrintAttributes.MediaSize.ISO_A4
+    val (width, height) = PrintNative.paperMils(hint, usual.widthMils, usual.heightMils) ?: return null
+    // Android rounds some ISO sheet sizes to hundredths of an inch. Use its
+    // identifiers so the spooler can match the hint to the printer's sizes.
+    val standard = listOf(
+      PrintAttributes.MediaSize.ISO_A3, PrintAttributes.MediaSize.ISO_A4, PrintAttributes.MediaSize.ISO_A5,
+      PrintAttributes.MediaSize.ISO_B4, PrintAttributes.MediaSize.ISO_B5, PrintAttributes.MediaSize.JIS_B4,
+      PrintAttributes.MediaSize.JIS_B5, PrintAttributes.MediaSize.NA_LETTER, PrintAttributes.MediaSize.NA_LEGAL,
+      PrintAttributes.MediaSize.NA_TABLOID
+    ).find {
+      kotlin.math.abs(it.widthMils - minOf(width, height)) <= 10 &&
+        kotlin.math.abs(it.heightMils - maxOf(width, height)) <= 10
+    }
+    val size = standard ?: PrintAttributes.MediaSize("summit-page", "Page size", width, height)
+    return PrintAttributes.Builder().setMediaSize(if (width > height) size.asLandscape() else size.asPortrait()).build()
   }
 
   private inner class Pages(private val tab: Tab, private val frame: Long, private val file: String) : PrintDocumentAdapter() {
@@ -93,7 +141,7 @@ class Printing(private val browser: Browser, private val context: Context) {
 
     override fun onLayout(old: PrintAttributes?, new: PrintAttributes, cancel: CancellationSignal, callback: LayoutResultCallback, extras: Bundle?) {
       val size = new.mediaSize ?: PrintAttributes.MediaSize.ISO_A4
-      val wanted = points(size.widthMils) to points(size.heightMils)
+      val wanted = sheetPoints(size.widthMils) to sheetPoints(size.heightMils)
       val least = new.minMargins ?: PrintAttributes.Margins.NO_MARGINS
       val around = listOf(least.leftMils, least.topMils, least.rightMils, least.bottomMils).map { maxOf(points(it), MARGIN) }
       if (document != 0L && wanted == paper && around == margins) return callback.onLayoutFinished(info(), false)
