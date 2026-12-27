@@ -28,3 +28,20 @@
  #endif
          auto type = (result == CURLE_OPERATION_TIMEDOUT && timeoutInterval()) ? ResourceError::Type::Timeout : ResourceError::Type::General;
          auto resourceError = ResourceError(result, m_request.url(), type);
+diff --git a/Source/WebKit/NetworkProcess/NetworkResourceLoader.cpp b/Source/WebKit/NetworkProcess/NetworkResourceLoader.cpp
+--- a/Source/WebKit/NetworkProcess/NetworkResourceLoader.cpp
++++ b/Source/WebKit/NetworkProcess/NetworkResourceLoader.cpp
+@@ -2895,6 +2895,13 @@
+ 
+ void NetworkResourceLoader::continueWillSendRedirectedRequestAfterContentFiltering(ResourceRequest&& request, ResourceRequest&& redirectRequest, ResourceResponse&& redirectResponse, IsFromServiceWorker isFromServiceWorker, CompletionHandler<void(WebCore::ResourceRequest&&)>&& completionHandler)
+ {
++#if USE(SUMMIT)
++    // The internal 307 for an unsent form has no responding connection.
++    // Only the HTTPS attempt failed. The new HTTP connection still goes
++    // through the normal pre-send and response address-space checks.
++    if (m_repeatsFormOverHTTPSummit)
++        return continueWillSendRedirectedRequestAfterLocalNetworkAccessCheck(WTF::move(request), WTF::move(redirectRequest), WTF::move(redirectResponse), isFromServiceWorker, WTF::move(completionHandler));
++#endif
+     // A redirect never reaches didReceiveResponse, so this hop needs its own check, judged against the
+     // connection that served the 302 rather than the one the request started on.
+     // The check gets a copy: the completion moves redirectRequest, which the

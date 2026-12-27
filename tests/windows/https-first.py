@@ -9,6 +9,14 @@ both times. Open http://slow.test/slow. Expect Secure after ten seconds.
 Repeat via https://slow.test/to-silent and https://slow.test/to-slow.
 Finally open https://silent.test/explicit and check for a timeout error
 with no Plain request for /explicit in the log.
+
+For #1018 also point closed.test to 127.0.0.3 (nothing on its port 443).
+Open https://slow.test/forms and submit each form, going back in between.
+Expect exactly one POST with user=me and its URL-encoded content type per
+click. Closed and Silent arrive by HTTP, Slow by HTTPS even though it takes
+six seconds. Drop reads the HTTPS body and disconnects. Expect an error
+page, with no second POST. Repeat Closed and Silent after a few visits to
+the secure page to exercise the learned timeout.
 """
 import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -26,6 +34,22 @@ class Silent(BaseRequestHandler):
 
 
 class Page(BaseHTTPRequestHandler):
+    def do_POST(self):
+        secure = isinstance(self.connection, ssl.SSLSocket)
+        body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        mime = self.headers.get_content_type()
+        print(time.monotonic(), "HTTPS" if secure else "HTTP", "POST",
+              self.headers.get("Host"), self.path, mime, body, flush=True)
+        if self.path == "/drop" and secure:
+            self.close_connection = True
+            return
+        if self.path == "/wait" and secure:
+            time.sleep(6)
+        valid = body == b"user=me" and mime == "application/x-www-form-urlencoded"
+        self.send_response(200 if valid else 400)
+        self.end_headers()
+        self.wfile.write(b"Delivered" if valid else b"Incorrect form data")
+
     def do_GET(self):
         scheme = "Secure" if isinstance(self.connection, ssl.SSLSocket) else "Plain"
         print(time.monotonic(), scheme, self.headers.get("Host"), self.path, flush=True)
@@ -40,6 +64,12 @@ class Page(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
         self.end_headers()
+        if self.path == "/forms":
+            for label, host, path in (("Closed", args.closed, "closed"), ("Silent", args.silent, "silent"),
+                                      ("Slow", args.slow, "wait"), ("Drop", args.slow, "drop")):
+                self.wfile.write((f'<form method="post" action="http://{host}/{path}">'
+                                  f'<input type="hidden" name="user" value="me"><button>{label}</button></form>').encode())
+            return
         self.wfile.write(f"<title>{scheme}</title>{scheme}".encode())
 
 
@@ -49,6 +79,7 @@ if __name__ == "__main__":
     parser.add_argument("key")
     parser.add_argument("--slow", default="slow.test")
     parser.add_argument("--silent", default="silent.test")
+    parser.add_argument("--closed", default="closed.test")
     args = parser.parse_args()
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(args.cert, args.key)
@@ -56,6 +87,6 @@ if __name__ == "__main__":
     tls.socket = context.wrap_socket(tls.socket, server_side=True)
     silent = ThreadingTCPServer(("127.0.0.1", 443), Silent)
     silent.daemon_threads = True
-    for server in (tls, silent, ThreadingHTTPServer(("127.0.0.1", 80), Page)):
+    for server in (tls, silent, ThreadingHTTPServer(("127.0.0.1", 80), Page), ThreadingHTTPServer(("127.0.0.3", 80), Page)):
         Thread(target=server.serve_forever, daemon=True).start()
     ThreadingHTTPServer(("127.0.0.2", 80), Page).serve_forever()
