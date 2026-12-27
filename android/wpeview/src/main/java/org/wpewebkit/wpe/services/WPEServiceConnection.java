@@ -61,6 +61,9 @@ public final class WPEServiceConnection implements ServiceConnection {
     /** See WebContext.setCaptureForeground(). */
     public static void setCaptureForeground(boolean foreground) { RendererCapture.setForeground(foreground); }
 
+    /** See WebContext.setMicrophoneInBackground(). */
+    public static void setMicrophoneInBackground(boolean on) { RendererCapture.setMicrophoneInBackground(on); }
+
     public WPEServiceConnection(@NonNull Context context, long pid, @NonNull WPEProcessType processType,
                                 @NonNull ParcelFileDescriptor parcelFd, @NonNull WPEServiceConnectionListener listener) {
         this.context = context;

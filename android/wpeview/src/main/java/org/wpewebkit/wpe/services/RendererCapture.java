@@ -57,8 +57,12 @@ final class RendererCapture {
     // before continues when that has ended.
     private static final Map<String, List<Camera>> cameras = new HashMap<>();
 
-    // Nothing sees or hears the person while the app is in the background: neither a page's camera nor its microphone.
+    // Nothing sees the person while the app is in the background, and nothing hears them, except a page that had the
+    // microphone before, when the app shows that it goes on.
     private static volatile boolean foreground = true;
+    private static volatile boolean microphoneInBackground;
+
+    static void setMicrophoneInBackground(boolean on) { microphoneInBackground = on; }
 
     static void setForeground(boolean on) {
         synchronized (cameras) {
@@ -176,8 +180,10 @@ final class RendererCapture {
                 noise.setEnabled(true);
             byte[] sound = new byte[SAMPLE_RATE / 100 * 2];
             byte[] silence = new byte[sound.length * 10];
+            boolean heard = false; // While the person saw the app.
             for (;;) {
-                if (!foreground) {
+                heard |= foreground;
+                if (!foreground && !(heard && microphoneInBackground)) {
                     if (recorder.getRecordingState() == AudioRecord.RECORDSTATE_RECORDING)
                         recorder.stop();
                     out.write(silence);

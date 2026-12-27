@@ -1183,12 +1183,17 @@ emulator with a debug build. Run `tools/android/test-spaces.py` with
     goes beside it as a number; nothing is copied to turn it.
   - Android gives a camera to one client. The page that asked last has it; the
     one before continues when that one ends.
-  - While Summit is in the background no page has the camera or the
-    microphone: the devices are closed, the page's tracks stay without
-    pictures and silent, and go on when Summit is back. A call that shall
-    keep its microphone in the background needs a foreground service with a
-    notification, which Summit doesn't have. Picture in Picture counts as the
-    foreground.
+  - Leaving Summit pauses the camera. It resumes when Summit returns.
+    Picture in Picture counts as foreground.
+  - With notifications enabled, an active microphone continues when the
+    screen turns off or another app opens (#986). A microphone foreground
+    service shows **Microphone in use** and **Stop Microphone**. It names
+    the site only for a single ordinary tab. Private, Tor and off-the-record
+    calls stay anonymous. Stop ends microphone use across all tabs and
+    blocks another request until the next interaction with Summit.
+    Without notification permission, or if the service cannot start,
+    leaving Summit silences the microphone. Capture started in the
+    background is silent until Summit returns.
   - A mark in the address field and in the tab lists says that a page uses
     them; pressing it in the address field stops both at once.
   - Web processes in Android's isolated mode get neither: the app can't

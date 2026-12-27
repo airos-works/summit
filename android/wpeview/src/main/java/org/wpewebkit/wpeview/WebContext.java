@@ -180,6 +180,14 @@ public class WebContext {
     }
 
     /**
+     * Whether a microphone that a page had before the app went to the background goes on there. The app needs a
+     * foreground service of the type "microphone" for as long.
+     */
+    public static void setMicrophoneInBackground(boolean on) {
+        org.wpewebkit.wpe.services.WPEServiceConnection.setMicrophoneInBackground(on);
+    }
+
+    /**
      * Enable WebKit's remote inspector server. Must be called before any {@link WebContext} is created.
      * Delegates to {@link WPERuntime#enableRemoteInspector(int, boolean)}.
      */

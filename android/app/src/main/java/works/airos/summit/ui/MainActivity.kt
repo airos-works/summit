@@ -525,6 +525,11 @@ open class MainActivity : ComponentActivity() {
       intent.removeExtra(works.airos.summit.browser.PlaybackService.SHOW_TAB)
       return browser.systemMedia.showTab()
     }
+    // The notification of a call (#986).
+    if (intent.getBooleanExtra(works.airos.summit.browser.CallService.SHOW_TAB, false)) {
+      intent.removeExtra(works.airos.summit.browser.CallService.SHOW_TAB)
+      return browser.callMicrophone.showTab()
+    }
     if (intent.action in HomeScreen.actions) return browser.openEmptyTab(private = intent.action == HomeScreen.NEW_PRIVATE_TAB)
     val text = when (intent.action) {
       Intent.ACTION_VIEW -> intent.dataString

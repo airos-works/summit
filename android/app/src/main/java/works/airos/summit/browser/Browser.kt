@@ -234,6 +234,7 @@ class Browser private constructor(private val appContext: Context) {
   val downloads = Downloads(appContext)
   val transfers = Transfers(appContext, this)
   val systemMedia = SystemMedia(appContext, this)
+  val callMicrophone = CallMicrophone(appContext, this)
   val crashReports = CrashReports(appContext)
   var showDownloads: (() -> Unit)? = null
   /** Summit's WebExtensions (the same engine code as air/OS's). */
@@ -545,6 +546,7 @@ class Browser private constructor(private val appContext: Context) {
   /** The app went to the background: save, and let go of pages after a while. */
   fun onBackground() {
     WebContext.setCaptureForeground(false)
+    callMicrophone.left()
     updateCheck.pause()
     archive.pause()
     energySaver.foreground(false)
@@ -628,6 +630,7 @@ class Browser private constructor(private val appContext: Context) {
   fun onForeground() {
     transfers.returned()
     WebContext.setCaptureForeground(true)
+    callMicrophone.returned()
     translation.background(false)
     syncForeground = true
     tellSaving()
@@ -2053,6 +2056,7 @@ class Browser private constructor(private val appContext: Context) {
         if (page === tab.page) {
           tab.capture = devices
           hiddenPages.schedule()
+          callMicrophone.changed()
         }
       }
 
@@ -2643,6 +2647,7 @@ class Browser private constructor(private val appContext: Context) {
     works.airos.summit.core.SignIns.cancel(page.engineHandle)
     permissionPrompts.removeAll { it.tab === tab }
     signIns.closed(tab)
+    callMicrophone.closed(tab)
     secureFiles.closed(tab)
     externalLinks.closed(tab)
     contentBlocker.pageClosed(extensions.pageIdOf(tab))
@@ -2657,6 +2662,7 @@ class Browser private constructor(private val appContext: Context) {
     tab.editedForm = null
     tab.playingAudio = false
     tab.capture = 0
+    callMicrophone.changed()
     tab.heardAt = 0
     systemMedia.changed()
     tab.loading = false
@@ -2929,6 +2935,7 @@ class Browser private constructor(private val appContext: Context) {
       request.deny()
       return
     }
+    if ("microphone" in permissions && callMicrophone.refuses(tab)) return request.deny()
     // Saved, timed and this visit's answers (#344, Permissions.kt).
     when (Permissions.get(this).answer(tab, origin, permissions)) {
       "allow" -> grantSystem(permissions) { granted -> if (granted) request.grant() else request.deny() }
