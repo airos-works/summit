@@ -132,6 +132,10 @@ foreach(library avcodec avformat avutil swscale swresample)
 endforeach()
 add_executable(DecoderBench "${root}/tools/windows/DecoderBench.cpp" "${root}/tools/windows/VideoAdapters.cpp")
 target_link_libraries(DecoderBench PRIVATE summit_decoder "${ENGINE}/lib/JavaScriptCore.lib" dxgi dxguid d3d11 user32)
+# Windows' H.264 and AAC encoders as MediaRecorder uses them (#878), alone.
+add_executable(RecorderEncodersTest "${root}/tools/windows/RecorderEncodersTest.cpp" "${root}/engine/windows/platform/RecorderEncodersWin.cpp")
+target_include_directories(RecorderEncodersTest PRIVATE "${platform}")
+target_link_libraries(RecorderEncodersTest PRIVATE mf mfplat mfuuid ole32 strmiids)
 # Guard the video worker's SIMD output against rounding changes when Skia moves.
 add_executable(ScaleTests "${root}/tests/windows/ScaleTests.cpp")
 target_include_directories(ScaleTests PRIVATE "${ENGINE}/Skia/Headers/top"

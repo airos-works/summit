@@ -13,6 +13,8 @@ foreach (option
         CMAKE_EXPORT_COMPILE_COMMANDS)
     set(${option} ON CACHE BOOL "" FORCE)
 endforeach ()
+# MediaRecorder (#878, recorder.patch).
+set(ENABLE_MEDIA_RECORDER ON CACHE BOOL "" FORCE)
 foreach (option ENABLE_API_TESTS ENABLE_LAYOUT_TESTS ENABLE_MINIBROWSER ENABLE_BACK_FORWARD_LIST_SWIFT)
     set(${option} OFF CACHE BOOL "" FORCE)
 endforeach ()
