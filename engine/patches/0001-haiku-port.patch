@@ -74200,7 +74200,7 @@ index 2f8e00eed9a5e2da8ac305978de9c7a2cdac09ad..f52c91a01d120789abae3d34025edacf
 -#endif // USE(COORDINATED_GRAPHICS) && USE(SKIA)
 +#endif // USE(COORDINATED_GRAPHICS) && USE(SKIA) && !USE(TEXTURE_MAPPER)
 diff --git a/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBufferVideo.cpp b/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBufferVideo.cpp
-index ffda754c2aeed38e66877d76572630e0af1697cc..f8e6dc301ce3c57f19bb34ab5af54db790c51737 100644
+index ffda754c2aeed38e66877d76572630e0af1697cc..3d8442f33d4ad611b7c9f543ee4d6a6b16f34247 100644
 --- a/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBufferVideo.cpp
 +++ b/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBufferVideo.cpp
 @@ -282,6 +282,29 @@ void CoordinatedPlatformLayerBufferVideo::createSkiaImageForGLMemory(GstGLMemory
@@ -74233,7 +74233,7 @@ index ffda754c2aeed38e66877d76572630e0af1697cc..f8e6dc301ce3c57f19bb34ab5af54db7
  void CoordinatedPlatformLayerBufferVideo::createSkiaImageForSinglePlaneGLMemory(GstGLMemory* glMemory, std::unique_ptr<GstMappedFrame>&& mappedFrame, const sk_sp<GrContextThreadSafeProxy>& threadSafeGrContext, Origin origin)
  {
      const bool isExternal = gst_gl_memory_get_texture_target(glMemory) == GST_GL_TEXTURE_TARGET_EXTERNAL_OES;
-@@ -293,6 +316,14 @@ void CoordinatedPlatformLayerBufferVideo::createSkiaImageForSinglePlaneGLMemory(
+@@ -293,6 +316,18 @@ void CoordinatedPlatformLayerBufferVideo::createSkiaImageForSinglePlaneGLMemory(
          toSkiaOrigin(origin), kRGBA_8888_SkColorType, toSkiaAlphaType(m_alphaMode), SkColorSpace::MakeSRGB(),
          +[](void* userData) -> sk_sp<GrPromiseImageTexture> {
              auto& mappedFrame = *static_cast<GstMappedFrame*>(userData);
@@ -74241,14 +74241,18 @@ index ffda754c2aeed38e66877d76572630e0af1697cc..f8e6dc301ce3c57f19bb34ab5af54db7
 +            // The compositor's GL context shares GStreamer's, so it waits for the frame on the GPU (glWaitSync)
 +            // instead of on its thread: the CPU wait held the compositor ~4 ms a frame on the Find N2 (Skia's flush
 +            // of a 1080p video 4.4 ms against 0.65 for a CSS animation), and late frames missed their refresh.
-+            if (auto* meta = gst_buffer_get_gl_sync_meta(mappedFrame.get()->buffer); meta && meta->data)
++            // What MediaCodec's own texture carries is no fence, and waiting for it here held films up: the first picture
++            // is waited for before it gets here, the next ones come while the video plays (#1249, #1285).
++            bool isDecoderTexture = gst_gl_memory_get_texture_target(GST_GL_MEMORY_CAST(gst_buffer_peek_memory(mappedFrame.get()->buffer, 0))) == GST_GL_TEXTURE_TARGET_EXTERNAL_OES;
++            auto* meta = gst_buffer_get_gl_sync_meta(mappedFrame.get()->buffer);
++            if (!isDecoderTexture && meta && meta->data)
 +                glWaitSync(static_cast<GLsync>(meta->data), 0, GL_TIMEOUT_IGNORED);
-+            else
++            else if (!isDecoderTexture)
 +#endif
              mappedFrame.waitForCPUSyncIfNeeded();
  
              auto* memory = GST_GL_MEMORY_CAST(gst_buffer_peek_memory(mappedFrame.get()->buffer, 0));
-@@ -303,6 +334,13 @@ void CoordinatedPlatformLayerBufferVideo::createSkiaImageForSinglePlaneGLMemory(
+@@ -303,6 +338,13 @@ void CoordinatedPlatformLayerBufferVideo::createSkiaImageForSinglePlaneGLMemory(
              return GrPromiseImageTexture::Make(GrBackendTextures::MakeGL(mappedFrame.width(), mappedFrame.height(), skgpu::Mipmapped::kNo, externalTexture));
          },
          +[](void* userData) {
@@ -82058,10 +82062,71 @@ index ac12acb7c880110cfd8a69d675a4e9a2d61f0491..913980e8d31497c9ab523dfb3fbce6ed
  #endif
      bool m_isReleaseUnusedPipelinesTimerScheduled WTF_GUARDED_BY_LOCK(m_lock) { false };
 diff --git a/Source/WebCore/platform/graphics/gstreamer/GStreamerVideoSinkCommon.cpp b/Source/WebCore/platform/graphics/gstreamer/GStreamerVideoSinkCommon.cpp
-index 67cc8ebd6fc78636f97f3d5d526e8e659dc4270f..8f24dce3df24351e169ee9ba400a8e785b158c87 100644
+index 67cc8ebd6fc78636f97f3d5d526e8e659dc4270f..05eda6c8561cbe3d7379df5e6fa3324f65ccd05d 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/GStreamerVideoSinkCommon.cpp
 +++ b/Source/WebCore/platform/graphics/gstreamer/GStreamerVideoSinkCommon.cpp
-@@ -130,6 +130,9 @@ GstPadProbeReturn WebKitVideoSinkProbeOwner::doProbe([[maybe_unused]] const GRef
+@@ -23,12 +23,60 @@
+ 
+ #include "MediaPlayerPrivateGStreamer.h"
+ #include <gst/app/gstappsink.h>
++#if USE(SUMMIT) && OS(ANDROID) && USE(GSTREAMER_GL)
++#include <epoxy/gl.h>
++#include <gst/gl/gl.h>
++#include <wtf/threads/BinarySemaphore.h>
++#endif
+ 
+ GST_DEBUG_CATEGORY(webkit_gst_video_sink_common_debug);
+ #define GST_CAT_DEFAULT webkit_gst_video_sink_common_debug
+ 
+ namespace WebCore {
+ 
++#if USE(SUMMIT) && OS(ANDROID) && USE(GSTREAMER_GL)
++// MediaCodec's decoder has one texture for all pictures, and puts a picture into it when somebody waits for that
++// picture, or when the one before is freed. While a video plays, the second does it. After a seek of a paused video
++// nothing does, and the page showed whatever the texture had (#1249, #1285). So the first picture is waited for here,
++// on the streaming thread; the compositor would miss its frames. Not for long: a decoder may hang (#1251).
++static void putPrerolledPictureIntoTextureSummit(const GRefPtr<GstSample>& sample)
++{
++    static constexpr auto longestWait = 100_ms;
++
++    auto* buffer = sample ? gst_sample_get_buffer(sample.get()) : nullptr;
++    auto* memory = buffer && gst_buffer_n_memory(buffer) ? gst_buffer_peek_memory(buffer, 0) : nullptr;
++    if (!memory || !gst_is_gl_memory(memory) || gst_gl_memory_get_texture_target(GST_GL_MEMORY_CAST(memory)) != GST_GL_TEXTURE_TARGET_EXTERNAL_OES
++        || !gst_buffer_get_gl_sync_meta(buffer))
++        return;
++
++    struct Task : public ThreadSafeRefCounted<Task> {
++        GRefPtr<GstSample> sample;
++        GRefPtr<GstGLContext> context;
++        BinarySemaphore done;
++    };
++    Ref task = adoptRef(*new Task);
++    task->sample = sample;
++    task->context = GST_GL_BASE_MEMORY_CAST(memory)->context;
++    auto* window = gst_gl_context_get_window(task->context.get());
++    if (!window)
++        return;
++
++    gst_gl_window_send_message_async(window, +[](gpointer data) {
++        auto& task = *static_cast<Task*>(data);
++        auto* context = task.context.get();
++        gst_gl_sync_meta_wait_cpu(gst_buffer_get_gl_sync_meta(gst_sample_get_buffer(task.sample.get())), context);
++        // The compositor sees the new content once this context's commands are on their way.
++        glFlush();
++        task.done.signal();
++    }, &task.copyRef().leakRef(), +[](gpointer data) {
++        static_cast<Task*>(data)->deref();
++    });
++    gst_object_unref(window);
++    if (!task->done.waitFor(longestWait))
++        GST_WARNING("The decoder did not give the first picture in time");
++}
++#endif
++
+ void WebKitVideoSinkProbeOwner::handleFlushEvent([[maybe_unused]] const GRefPtr<GstPad>& pad, GstPadProbeInfo* info)
+ {
+     // We need to operate from the main thread, this is a requirement for usage of
+@@ -130,6 +178,9 @@ GstPadProbeReturn WebKitVideoSinkProbeOwner::doProbe([[maybe_unused]] const GRef
      // We are also not supposed to keep the original frame after a flush.
      if (info->type & GST_PAD_PROBE_TYPE_QUERY_DOWNSTREAM && GST_QUERY_TYPE(GST_PAD_PROBE_INFO_QUERY(info)) == GST_QUERY_DRAIN) {
          GST_DEBUG_OBJECT(pad.get(), "Flushing current buffer in response to %" GST_PTR_FORMAT, info->data);
@@ -82071,6 +82136,16 @@ index 67cc8ebd6fc78636f97f3d5d526e8e659dc4270f..8f24dce3df24351e169ee9ba400a8e78
          player->flushCurrentBuffer();
      }
  #endif
+@@ -182,6 +233,9 @@ WebKitVideoSinkSignalIdentifiers webKitVideoSinkSetMediaPlayerPrivate(GstElement
+         if (!player)
+             return GST_FLOW_OK;
+ 
++#if USE(SUMMIT) && OS(ANDROID) && USE(GSTREAMER_GL)
++        putPrerolledPictureIntoTextureSummit(sample);
++#endif
+         player->triggerRepaint(WTF::move(sample));
+         return GST_FLOW_OK;
+     }), new MediaPlayerPrivateNotifier { player }, MediaPlayerPrivateNotifier::destruct, static_cast<GConnectFlags>(0));
 diff --git a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
 index 25c5744816ddb47f35a0556914e303ce64fb4013..7b46c093e11675fc7d46ee24cb5bd77556a93b19 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp

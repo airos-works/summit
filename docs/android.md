@@ -2046,6 +2046,33 @@ without the #306 engine changes gave the same score as the median of the
 three repetitions for every URL. The first-pass percentages above include
 all twelve original results.
 
+### Checking paused video (#1285)
+
+MediaCodec uses one external texture for successive pictures. Its sync
+metadata tells the decoder to update that texture. Treating the metadata
+as a GL fence left the previous picture on screen after a seek. The sink
+now asks for the preroll picture on GStreamer's GL thread before handing
+it to the compositor. Only preroll waits, for up to 100 ms on the streaming
+thread. Playback keeps its usual path.
+
+To check, make two 25 fps clips in a temporary folder with a copy of
+`tests/fixtures/android-paused-video.html`. Each picture has its own color.
+
+```sh
+python3 - <<'PY' | ffmpeg -f rawvideo -pix_fmt rgb24 -s 480x320 -r 25 -i - -c:v libx264 -preset ultrafast -pix_fmt yuv420p -level 3.0 -g 25 -crf 12 -movflags +faststart jump.mp4
+import sys
+for i in range(400):
+    color = bytes((30 + 46 * (i % 5), 30 + 46 * (i // 5 % 5), 30 + 13 * (i // 25)))
+    sys.stdout.buffer.write(color * (480 * 320))
+PY
+ffmpeg -i jump.mp4 -c copy -movflags +frag_keyframe+empty_moov+default_base_moof mse.mp4
+```
+
+Serve the folder on localhost. Open the page, then open it with `?mse`.
+Compare the screen with the reference strip and check that the time label
+changes at each of the 16 seeks. A canvas read can itself update the video
+texture and hide a failure.
+
 ## Status and plan
 
 Done:
