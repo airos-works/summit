@@ -481,7 +481,9 @@ void Extensions::checkPendingRules()
         if (answer.value("rulesInForce", false) && answer.value("rulesChanging", false))
             fRulesFollowed.insert(rules.first);
         // An older engine does not know the question.
-        const bool work = answer.value("rulesInForce", false) || answer.contains("rulesFailed") || answer.contains("error");
+        if (answer.contains("rulesFailed") || answer.contains("error"))
+            return true;
+        const bool work = answer.value("rulesInForce", false);
         if (work && rules.second.loaded && now - rules.second.loaded >= 1000000)
             std::fprintf(stderr, "Summit: an extension's blocking rules work %lld ms after it loaded\n", static_cast<long long>((now - rules.second.loaded) / 1000));
         return work;
@@ -552,15 +554,15 @@ bool Extensions::pagesWaitForRules(bool inPrivate)
 
 // The windows say so as long as an extension that blocks does not block yet:
 // without a list from the last run, compiling one can take minutes (#1213).
-void Extensions::expectRules(const std::string& identifier, bool atStart)
+void Extensions::expectRules(const std::string& identifier, bool beforeLoad)
 {
     const gint64 now = g_get_monotonic_time();
     auto& rules = fRulesPending.try_emplace(identifier).first->second;
     if (!rules.since) {
         rules.since = now;
-        rules.pagesWait = atStart;
+        rules.pagesWait = beforeLoad;
     }
-    if (!atStart && !rules.loaded) {
+    if (!beforeLoad && !rules.loaded) {
         rules.loaded = now;
         rules.clock = summit::RulesClock(now / 1000);
     }
@@ -4268,7 +4270,7 @@ void Extensions::reportExtensionChange(const char* event, const Installed& exten
         call({ { "op", "extensionsChanged" }, { "event", event }, { "extension", extension.identifier }, { "json", managementInfo(extension).dump() } });
 }
 
-void Extensions::setEnabled(const std::string& identifier, bool enabled, std::function<void(bool)> done)
+void Extensions::setEnabled(std::string identifier, bool enabled, std::function<void(bool)> done)
 {
     auto* extension = findInstalled(identifier);
     std::string error;
@@ -4283,6 +4285,8 @@ void Extensions::setEnabled(const std::string& identifier, bool enabled, std::fu
             if (auto* extension = findInstalled(identifier)) {
                 extension->loaded = false;
                 extension->error = "Turned off";
+                fRulesPending.erase(identifier);
+                fRulesFollowed.erase(identifier);
                 reportExtensionChange("disabled", *extension);
             }
             notifyChanged();
@@ -4292,6 +4296,13 @@ void Extensions::setEnabled(const std::string& identifier, bool enabled, std::fu
         return;
     }
     reloadCatalog();
+    // The load may wait for hundreds of restored tabs to be named (#1311).
+    // Count the wait from the switch, before even reading the package (#1072).
+    if (auto* current = findInstalled(identifier)) {
+        current->error.clear(); // "Turned off" would end the wait
+        if (summit::MayHaveBlockingRules(current->entry.permissions) || HasKeptRules(fRoot / "storage" / identifier))
+            expectRules(identifier, true);
+    }
     loadInstalled(identifier, [this, identifier, done] {
         auto* extension = findInstalled(identifier);
         if (extension && extension->loaded)

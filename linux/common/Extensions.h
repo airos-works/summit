@@ -117,7 +117,7 @@ public:
     // start (#1072), after installing it, turning it on or an update (#1213).
     // inPrivate: only those private windows have.
     bool blockingRulesPending(bool inPrivate);
-    // Whether pages wait for them: only after a start, and for a limited time
+    // Whether pages wait for them after a start or turning one on, for a limited time
     // (summit::PagesWaitForRules). When that ends without rules, the log says so.
     bool pagesWaitForRules(bool inPrivate);
     // A line for the site panel while an extension's changed rules are being
@@ -387,7 +387,7 @@ private:
     // tabs.group/ungroup and tabGroups.update/move, as air/OS's TabGroupsCommand.
     void tabGroupsCommand(const nlohmann::json& fields, Respond);
     nlohmann::json managementInfo(const Installed&) const;
-    void setEnabled(const std::string& identifier, bool enabled, std::function<void(bool done)>);
+    void setEnabled(std::string identifier, bool enabled, std::function<void(bool done)>);
     void reportExtensionChange(const char* event, const Installed&);
     void openDownload(const nlohmann::json& fields);
     void refreshActions(Window&);
@@ -479,7 +479,7 @@ private:
         int64_t waited = 0; // since then, in milliseconds, without the time in which the window was blocked
         summit::RulesClock clock { 0 };
         std::optional<bool> compiling; // whether the engine compiles them; nothing from an older one
-        bool pagesWait = false; // expected since the start
+        bool pagesWait = false; // expected before loading the extension
         gint64 lastTurn = 0; // when its time was over: what then waited for the main thread goes first
         summit::RulesProgress progress(gint64 now) const
         {
@@ -497,7 +497,7 @@ private:
     // The engine's answer to "rulesInForce". True for a new state.
     bool noteBlockingFault(const Installed&, const nlohmann::json& answer);
     std::vector<summit::BlockingFault> blockingFaults(bool inPrivate, bool dismissed) const;
-    void expectRules(const std::string& identifier, bool atStart = false);
+    void expectRules(const std::string& identifier, bool beforeLoad = false);
     void checkPendingRules();
     void followRules();
     void updateRulesNotice();

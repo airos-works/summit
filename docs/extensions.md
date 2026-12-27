@@ -633,8 +633,9 @@ immediately. The window reports the delay and the extension popup shows
 
 The tab shows loading while a page waits, and Stop cancels it. Local pages
 and Tor windows skip this wait. Private windows wait only for extensions
-allowed there. Windows also waits after a blocker is installed, updated or
-turned on. See `summit::PagesWaitForRules` in `src/core/BlockingRules.h`.
+allowed there. GNOME, KDE and Windows also wait when a blocker is turned
+back on. Windows waits after an installation or update too. See
+`summit::PagesWaitForRules` in `src/core/BlockingRules.h`.
 
 On GNOME and KDE each tab that isn't loaded needs a placeholder page before the
 first extension loads, so that the extension finds every tab. With hundreds of
@@ -642,6 +643,11 @@ tabs that takes seconds. Summit makes them a few milliseconds at a time, the tab
 in front first, so the windows answer meanwhile; the extensions load when the
 last one is there (#1311). Not where an extension may choose the first page: the
 windows open only after it.
+
+The Linux test `linux/tests/extension-blocking.py` turns a blocker back on
+while 600 tabs are being restored. A local server checks which requests
+arrive on the first page and on a site with an exception. The test also
+checks the log when Summit refuses a list with a duplicate rule ID.
 
 After an update, the previous list can stay in force until its replacement
 is ready if the person's choices still match. Cleanup preserves a list
