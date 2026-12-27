@@ -2161,6 +2161,20 @@ out of view for 13 seconds, then checks that all four resume. Use
 for the decoders used. A pass with software decoding only exercises the
 fallback path.
 
+For the repeated page loads in #1251, open the same page with
+`?reload&report` in Summit and Chrome. Keep it in the foreground without
+scrolling. Each of ten loads requests four muted videos with only the
+first in view. The visible video must keep playing across the ten-second
+offscreen timeout. A hidden player can decode its first frame without
+advancing its playback time. Sample `adb shell dumpsys media.resource_manager`
+once a second for the number of active hardware decoders. Save
+`adb shell dumpsys media.metrics` before the log rolls over and check
+the codec records for errors, especially during a flush. Navigate away
+and check that the decoders are released before stopping the app.
+If a browser uses software for the small clip, repeat with
+`size=1920x1080` in the command that makes `seek.mp4`. Use a fresh URL
+for the new clip to avoid a cached copy.
+
 To test the race with a slow decoder, run
 `python3 tests/fixtures/android-video-late.py /path/to/seek.mp4` and
 `adb reverse tcp:18415 tcp:18415`. Open `http://127.0.0.1:18415/` in a
