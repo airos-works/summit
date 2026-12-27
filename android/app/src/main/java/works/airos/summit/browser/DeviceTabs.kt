@@ -26,7 +26,7 @@ class DeviceTabs(private val browser: Browser) {
       val list = JSONArray()
       for (tab in browser.tabs) {
         // Private and Tor tabs, off-the-record visits; a page that has not said yet whether it becomes one.
-        if (tab.private || tab.tor || tab.visit != null || browser.offTheRecord.asking(tab)) continue
+        if (!tab.recorded || tab.container in browser.ownHistories || browser.offTheRecord.asking(tab)) continue
         val url = tab.lastCommittedUrl.ifEmpty { tab.url }
         list.put(JSONArray().put(url).put(tab.title).put(tab.lastUsed))
       }
@@ -45,7 +45,7 @@ class DeviceTabs(private val browser: Browser) {
   }
 
   /** Whether Send to Device is offered for a page or a link in this tab. */
-  fun offered(tab: Tab, url: String) = !tab.private && !tab.tor && tab.visit == null && DeviceTabsNative.canSend(url)
+  fun offered(tab: Tab, url: String) = tab.recorded && tab.container !in browser.ownHistories && DeviceTabsNative.canSend(url)
 
   fun send(device: Device, url: String, title: String) {
     val wrong = DeviceTabsNative.send(device.id, url, title)

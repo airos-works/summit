@@ -48,7 +48,7 @@ fun ContainerPicker(link: Boolean, outside: Boolean, dismiss: () -> Unit, open: 
     title = { Text(if (link) "Open link in container" else "New container tab") },
     text = {
       Column(Modifier.verticalScroll(rememberScrollState())) {
-        Text("Each container has separate cookies and site data. History and bookmarks belong to your profile.",
+        Text("Each container has separate cookies and site data. Bookmarks are shared. In History and data you can give a container its own history.",
           style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(bottom = 8.dp))
         for (container in Container.entries) {
           Row(Modifier.fillMaxWidth().clickable { open(container) }.padding(vertical = 12.dp)) {

@@ -32,7 +32,7 @@ object PrivacyNative {
   @JvmStatic external fun safeBrowsingThreat(url: String): String?
   @JvmStatic external fun settings(): String
   @JvmStatic external fun setSetting(key: String, value: String): Boolean
-  @JvmStatic external fun forgetHistorySince(since: Long, until: Long): Int
+  @JvmStatic external fun forgetHistorySince(since: Long, until: Long, includeContainers: Boolean = true): Int
   @JvmStatic external fun siteUses(visited: String, until: Long): String
   @JvmStatic external fun sitesToClear(uses: String, found: String, since: Long, until: Long, usedBefore: Boolean): String
   @JvmStatic external fun forgetSite(url: String): String
@@ -400,12 +400,28 @@ class Privacy private constructor(private val appContext: Context, private val b
   fun formsSyncedText(): String = PrivacyNative.formsSyncedText()
 
   /** One page of the history. */
-  fun removeHistory(url: String) {
-    SummitCore.removeHistory(url)
+  fun removeHistory(url: String, container: Int) {
+    SummitCore.removeHistory(url, container)
+    if (container != 0) {
+      SummitCore.save(wait = true)
+      return
+    }
     browser.hardened.refreshFamiliarHosts()
     browser.saveSession()
     saveAndScrub("page", url)
     clearIcons()
+  }
+
+  /** Clear only the history chosen in the Library. Other browsing data stays. */
+  fun clearHistoryOf(source: Int, seconds: Long) {
+    val since = if (seconds > 0) System.currentTimeMillis() / 1000 - seconds else 0
+    if (source > 0) SummitCore.clearOwnHistory(source, since)
+    else {
+      PrivacyNative.forgetHistorySince(since, Long.MAX_VALUE, includeContainers = false)
+      browser.hardened.refreshFamiliarHosts()
+      saveAndScrub("history", since.toString())
+    }
+    browser.searchSuggestions.stop(forget = true)
   }
 
   /** An extension removed pages from the history. */

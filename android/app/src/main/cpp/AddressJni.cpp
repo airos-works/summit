@@ -4,13 +4,13 @@
 // the person's own (#721, core/SiteSearch.h), and the search engine's
 // suggestions (#825, core/SearchSuggest.h). Kotlin:
 // works.airos.summit.browser.AddressNative.
+#include "ContainerHistoryJni.h"
 #include "core/Address.h"
 #include "core/AddressField.h"
 #include "core/Commands.h"
 #include "core/OwnConnections.h"
 #include "core/OwnRequest.h"
 #include "core/PageAddress.h"
-#include "core/Profile.h"
 #include "core/SearchSuggest.h"
 #include "core/SiteSearch.h"
 
@@ -84,11 +84,11 @@ ADDRESS_JNI(void, typed)(JNIEnv* env, jclass, jlong tab, jstring url) { gTyped.T
 ADDRESS_JNI(jstring, wordAddress)(JNIEnv* env, jclass, jstring text) { return ToJava(env, json::array({ summit::WordAddress(ToString(env, text)) })); }
 ADDRESS_JNI(void, forgetTyped)(JNIEnv*, jclass, jlong tab) { gTyped.Closed(tab); }
 
-ADDRESS_JNI(jboolean, committed)(JNIEnv* env, jclass, jlong tab, jstring url, jstring title)
+ADDRESS_JNI(jboolean, committed)(JNIEnv* env, jclass, jlong tab, jstring url, jstring title, jint container)
 {
     const auto led = gTyped.Committed(tab, ToString(env, url), ToString(env, title), Milliseconds());
     std::lock_guard lock(gLock);
-    return led && gProfile.RememberTypedRedirect(*led, std::time(nullptr));
+    return led && ChangeHistory(container, [&](auto& records) { return records.RememberTypedRedirect(*led, std::time(nullptr)); });
 }
 
 ADDRESS_JNI(jboolean, reloadLoads)(JNIEnv* env, jclass, jstring asked, jboolean noPage, jstring url)
@@ -96,11 +96,11 @@ ADDRESS_JNI(jboolean, reloadLoads)(JNIEnv* env, jclass, jstring asked, jboolean 
     return !summit::AddressToLoad(ToString(env, asked), noPage, ToString(env, url)).empty();
 }
 
-ADDRESS_JNI(jboolean, titled)(JNIEnv* env, jclass, jlong tab, jstring url, jstring title)
+ADDRESS_JNI(jboolean, titled)(JNIEnv* env, jclass, jlong tab, jstring url, jstring title, jint container)
 {
     const auto led = gTyped.Titled(tab, ToString(env, url), ToString(env, title), Milliseconds());
     std::lock_guard lock(gLock);
-    return led && gProfile.RememberTypedRedirect(*led, std::time(nullptr));
+    return led && ChangeHistory(container, [&](auto& records) { return records.RememberTypedRedirect(*led, std::time(nullptr)); });
 }
 
 // ---- Searching one site (#721) ----
@@ -154,7 +154,7 @@ json SuggestRows(const std::vector<std::string>& searches)
 } // namespace
 
 // The text in the field changed, in an ordinary tab: {"rows", "request", "wait": milliseconds until suggestDue}.
-ADDRESS_JNI(jstring, suggestTyped)(JNIEnv* env, jclass, jstring text)
+ADDRESS_JNI(jstring, suggestTyped)(JNIEnv* env, jclass, jstring text, jint container)
 {
     gSuggestAsked = 0;
     std::lock_guard lock(gLock);
@@ -163,8 +163,8 @@ ADDRESS_JNI(jstring, suggestTyped)(JNIEnv* env, jclass, jstring text)
         gSuggestions.Clear();
     else if (summit::OwnConnectionAllowed("search-suggestions")) {
         gSuggestEngine = summit::SuggestionSearchEngine(false);
-        step = gSuggestions.Typed(ToString(env, text), gSuggestEngine, Milliseconds(), [](std::string_view word) {
-            return gProfile.bookmarks.ResolveKeyword(word).has_value() || summit::StartsLocalName(gProfile.history, word)
+        step = gSuggestions.Typed(ToString(env, text), gSuggestEngine, Milliseconds(), [container](std::string_view word) {
+            return gProfile.bookmarks.ResolveKeyword(word).has_value() || summit::StartsLocalName(HistoryFor(container).history, word)
                 || summit::StartsLocalName(gProfile.bookmarks.Pages(), word);
         });
     }

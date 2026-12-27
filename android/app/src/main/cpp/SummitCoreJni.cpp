@@ -7,6 +7,7 @@
 #include "AppNetwork.h"
 #include "SinceLastVisitJni.h"
 #include "SyncJni.h"
+#include "ContainerHistoryJni.h"
 #include "core/OwnConnections.h"
 #include "core/PageLinks.h"
 #include "core/Address.h"
@@ -33,7 +34,6 @@
 #include "core/AddressField.h"
 #include "core/Commands.h"
 #include "core/MemorySaver.h"
-#include "core/Profile.h"
 #include "core/SidebarImport.h"
 #include "core/ReaderScripts.h"
 #include "core/LinkPrivacy.h"
@@ -71,6 +71,18 @@ using nlohmann::json;
 std::mutex gLock;
 summit::Profile gProfile;
 summit::ProfileWriter gProfileWriter;
+std::unique_ptr<summit::ContainerHistories> gOwnHistories;
+
+const summit::Profile& HistoryFor(uint32_t container)
+{
+    if (auto* own = gOwnHistories->Find(container)) return *own;
+    return gProfile;
+}
+
+bool ChangeHistory(uint32_t container, const std::function<bool(summit::Profile&)>& change)
+{
+    return gOwnHistories->Has(container) ? gOwnHistories->Change(container, change) : change(gProfile);
+}
 
 namespace {
 std::filesystem::path gProfilePath;
@@ -215,17 +227,17 @@ static void TellSavingTrouble(JNIEnv* env)
     static JavaVM* vm = nullptr;
     static jclass core = nullptr;
     static jmethodID told = nullptr;
-    if (vm)
-        return;
-    jclass found = env->FindClass("works/airos/summit/core/SummitCore");
-    told = found ? env->GetStaticMethodID(found, "savingTrouble", "(Ljava/lang/String;)V") : nullptr;
-    if (!told) {
-        env->ExceptionClear();
-        return;
+    if (!vm) {
+        jclass found = env->FindClass("works/airos/summit/core/SummitCore");
+        told = found ? env->GetStaticMethodID(found, "savingTrouble", "(Ljava/lang/String;)V") : nullptr;
+        if (!told) {
+            env->ExceptionClear();
+            return;
+        }
+        core = static_cast<jclass>(env->NewGlobalRef(found));
+        env->GetJavaVM(&vm);
     }
-    core = static_cast<jclass>(env->NewGlobalRef(found));
-    env->GetJavaVM(&vm);
-    gProfileWriter.OnTrouble([](const std::string& reason) {
+    auto notify = [](const std::string& reason) {
         JNIEnv* env = nullptr;
         const bool attach = vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) == JNI_EDETACHED;
         if (attach && vm->AttachCurrentThread(&env, nullptr) != JNI_OK)
@@ -238,7 +250,9 @@ static void TellSavingTrouble(JNIEnv* env)
             env->ExceptionClear();
         if (attach)
             vm->DetachCurrentThread();
-    });
+    };
+    gProfileWriter.OnTrouble(notify);
+    gOwnHistories->OnTrouble(notify);
 }
 
 // The encodings of bookmark keywords (#760): SummitCore.inCharset. Only the app's own calls ask, on threads Java knows.
@@ -285,19 +299,21 @@ static void ConvertCharsetsWithJava(JNIEnv* env)
 
 // Opens (or restores from its backups) <dir>/profile.json. Returns JSON
 // {"error": "...", "restoredFrom": "...", "writable": bool}.
-SUMMIT_JNI(jstring, open)(JNIEnv* env, jclass, jstring directory, jstring helper)
+SUMMIT_JNI(jstring, open)(JNIEnv* env, jclass, jstring directory, jstring helper, jstring containers)
 {
     std::lock_guard lock(gLock);
     std::filesystem::path dir = ToString(env, directory);
     std::error_code ignored;
     std::filesystem::create_directories(dir, ignored);
     gProfileWriter.Flush();
-    TellSavingTrouble(env);
     ConvertCharsetsWithJava(env);
     gProfilePath = dir / "profile.json";
     summit::ProfileLoad load = summit::Profile::LoadOrRestore(gProfilePath);
     gProfile = std::move(load.profile);
     gWritable = load.writable;
+    gOwnHistories = std::make_unique<summit::ContainerHistories>(ToString(env, containers),
+        std::vector<uint32_t> { 1, 2, 3, 4 }, gWritable);
+    TellSavingTrouble(env);
     gPreview.reset();
     gImported = {};
     summit::LoadPins(gProfile, ContainerName);
@@ -325,7 +341,36 @@ SUMMIT_JNI(jstring, save)(JNIEnv* env, jclass, jboolean wait)
         return ToJava(env, "profile is read-only");
     gProfileWriter.Schedule(gProfile, gProfilePath);
     KeepQuitNote();
-    return ToJava(env, wait ? gProfileWriter.Flush() : std::string());
+    if (!wait) return ToJava(env, "");
+    auto error = gProfileWriter.Flush();
+    auto ownError = gOwnHistories->Flush();
+    return ToJava(env, error.empty() ? ownError : error);
+}
+
+SUMMIT_JNI(jboolean, hasOwnHistory)(JNIEnv*, jclass, jint container)
+{
+    std::lock_guard lock(gLock);
+    return gOwnHistories->Has(container);
+}
+
+SUMMIT_JNI(jstring, setOwnHistory)(JNIEnv* env, jclass, jint container, jboolean on, jboolean merge)
+{
+    std::lock_guard lock(gLock);
+    if (!gWritable || ContainerName(container).empty()) return ToJava(env, "Cannot change this container.");
+    if (on) return ToJava(env, gOwnHistories->TurnOn(container));
+    if (merge && gOwnHistories->Has(container)) {
+        // Keep the original until the shared profile is safely on disk.
+        auto merged = gProfile;
+        gOwnHistories->Merge(container, merged, nullptr);
+        gProfileWriter.Schedule(merged, gProfilePath);
+        if (auto error = gProfileWriter.Flush(); !error.empty()) {
+            gProfileWriter.Schedule(gProfile, gProfilePath);
+            return ToJava(env, error);
+        }
+        gProfile.history = std::move(merged.history);
+        gProfile.typedRedirects = std::move(merged.typedRedirects);
+    }
+    return ToJava(env, gOwnHistories->TurnOff(container));
 }
 
 // A tab's back/forward list (#627, PageRecord::sessionState): its "state", WPE's serialized session state as base64.
@@ -511,7 +556,7 @@ summit::Address ResolveTyped(const std::string& text, bool privateMode)
 // A name typed without a scheme goes the way of an http link (#1016): https
 // first, http when https fails there. "http" is that address, or "" for one that
 // is loaded as it is; "secure" is set when the history knows the host with https.
-static void AddHttpAddress(json& result, const summit::Address& address)
+static void AddHttpAddress(json& result, const summit::Address& address, uint32_t container = 0)
 {
     const std::string http = summit::AddressToLoad(address, true);
     if (http == address.url)
@@ -520,7 +565,7 @@ static void AddHttpAddress(json& result, const summit::Address& address)
     std::string known = address.url;
     if (g_autofree gchar* ascii = g_hostname_to_ascii(summit::AddressHost(http).c_str()))
         known = std::string("https://") + ascii;
-    result["secure"] = gProfile.OpenedOverHttps(known);
+    result["secure"] = HistoryFor(container).OpenedOverHttps(known);
 }
 
 // What "Try Again" loads after failed did not open, when asked was asked for.
@@ -537,7 +582,7 @@ SUMMIT_JNI(jstring, secureHostText)(JNIEnv* env, jclass, jstring url, jboolean d
 }
 
 // {"url": ..., "search": bool, "terms": ..., "error": ..., and AddHttpAddress's} for what was typed in the address field.
-SUMMIT_JNI(jstring, resolveAddress)(JNIEnv* env, jclass, jstring input, jboolean privateMode)
+SUMMIT_JNI(jstring, resolveAddress)(JNIEnv* env, jclass, jstring input, jboolean privateMode, jint container)
 {
     std::lock_guard lock(gLock);
     std::string text = ToString(env, input);
@@ -547,7 +592,7 @@ SUMMIT_JNI(jstring, resolveAddress)(JNIEnv* env, jclass, jstring input, jboolean
     }
     summit::Address address = ResolveTyped(text, privateMode);
     json result = {{"url", address.url}, {"search", address.search}, {"terms", address.terms}, {"error", address.error}};
-    AddHttpAddress(result, address);
+    AddHttpAddress(result, address, container);
     return ToJava(env, result.dump());
 }
 
@@ -603,7 +648,7 @@ SUMMIT_JNI(jlong, stepRecentTab)(JNIEnv* env, jclass, jlongArray order, jlongArr
 // Keep the address, pages and commands in one snapshot. Android shows
 // alternative engines in a single strip and bang completions as buttons.
 SUMMIT_JNI(jstring, matchAddress)(JNIEnv* env, jclass, jstring typed, jint limit, jboolean complete,
-    jstring tabList, jboolean privateMode, jboolean tor, jstring supported, jboolean page, jboolean site)
+    jstring tabList, jboolean privateMode, jboolean tor, jstring supported, jboolean page, jboolean site, jint container)
 {
     using What = summit::AddressRow::What;
     using Kind = summit::Suggestion::Kind;
@@ -613,8 +658,9 @@ SUMMIT_JNI(jstring, matchAddress)(JNIEnv* env, jclass, jstring typed, jint limit
     parts.typed = text;
     parts.provider = summit::SuggestionSearchEngine(tor, privateMode);
     const std::vector<summit::PageRecord> empty;
+    const auto& records = HistoryFor(container);
     auto& matches = parts.matches;
-    matches = summit::MatchAddress(privateMode || tor ? empty : gProfile.history, gProfile.bookmarks.Pages(), text, Now(),
+    matches = summit::MatchAddress(privateMode || tor ? empty : records.history, gProfile.bookmarks.Pages(), text, Now(),
         static_cast<size_t>(limit), complete);
     std::string resultBangTerms;
     json engines = json::array(), bangs = json::array(), pages = json::array();
@@ -645,7 +691,7 @@ SUMMIT_JNI(jstring, matchAddress)(JNIEnv* env, jclass, jstring typed, jint limit
                 tab.value("title", ""), tab.value("label", "")});
         }
         // Where a typed site leads, and an e-mail address's site (#722).
-        if (!privateMode && !tor) summit::AddTypedRedirects(matches, gProfile.typedRedirects, text, limit, complete);
+        if (!privateMode && !tor) summit::AddTypedRedirects(matches, records.typedRedirects, text, limit, complete);
         summit::AddEmailSite(matches, text, limit);
         summit::AddOpenTabs(matches, tabs, text, limit);
         if (gProfile.openTabFirst) summit::PreferOpenTab(matches, tabs, text, limit);
@@ -698,35 +744,44 @@ SUMMIT_JNI(jstring, matchAddress)(JNIEnv* env, jclass, jstring typed, jint limit
     return ToJava(env, result.dump());
 }
 
-SUMMIT_JNI(jlong, visit)(JNIEnv* env, jclass, jstring url, jstring title)
+SUMMIT_JNI(jlong, visit)(JNIEnv* env, jclass, jstring url, jstring title, jint container)
 {
     std::lock_guard lock(gLock);
     summit::PageRecord page;
     page.url = ToString(env, url);
     page.title = ToString(env, title);
     const auto time = summit::HistoryNowMicroseconds();
-    return gProfile.VisitWithTransitionAt(page, 0, time) ? time : 0;
+    return ChangeHistory(container, [&](auto& records) { return records.VisitWithTransitionAt(page, 0, time); }) ? time : 0;
 }
 
-SUMMIT_JNI(void, setVisitTitle)(JNIEnv* env, jclass, jstring url, jlong time, jstring title)
+SUMMIT_JNI(void, setVisitTitle)(JNIEnv* env, jclass, jstring url, jlong time, jstring title, jint container)
 {
     std::lock_guard lock(gLock);
-    summit::SetVisitTitle(gProfile.history, ToString(env, url), time, ToString(env, title));
+    ChangeHistory(container, [&](auto& records) {
+        return summit::SetVisitTitle(records.history, ToString(env, url), time, ToString(env, title));
+    });
 }
 
-// History, newest first: [{"url", "title", "visited"}].
-SUMMIT_JNI(jstring, history)(JNIEnv* env, jclass, jint limit)
+// -1 for all, 0 for shared (including extension queries), otherwise one container.
+SUMMIT_JNI(jstring, history)(JNIEnv* env, jclass, jint limit, jint source)
 {
     std::lock_guard lock(gLock);
-    std::vector<const summit::PageRecord*> pages;
-    for (const auto& page : gProfile.history)
-        pages.push_back(&page);
-    std::stable_sort(pages.begin(), pages.end(), [](auto* a, auto* b) { return a->visited > b->visited; });
+    struct Row { const summit::PageRecord* page; uint32_t container; };
+    std::vector<Row> pages;
+    auto add = [&](uint32_t container) {
+        if (source >= 0 && container != static_cast<uint32_t>(source)) return;
+        for (const auto& page : HistoryFor(container).history)
+            pages.push_back({ &page, container });
+    };
+    add(0);
+    for (auto container : gOwnHistories->Containers()) add(container);
+    std::stable_sort(pages.begin(), pages.end(), [](auto& a, auto& b) { return a.page->visited > b.page->visited; });
     json result = json::array();
-    for (auto* page : pages) {
-        if (limit > 0 && static_cast<jint>(result.size()) >= limit)
-            break;
-        result.push_back(PageJson(*page));
+    for (const auto& row : pages) {
+        if (limit > 0 && static_cast<jint>(result.size()) >= limit) break;
+        auto page = PageJson(*row.page);
+        if (row.container) page["container"] = row.container;
+        result.push_back(std::move(page));
     }
     return ToJava(env, result.dump());
 }
@@ -738,23 +793,23 @@ void RemovePage(summit::Profile& profile, const std::string& url)
     profile.ForgetClosedPages([&](const summit::PageRecord& page, int64_t) { return isIt(page); });
 }
 
-SUMMIT_JNI(void, removeHistory)(JNIEnv* env, jclass, jstring url)
+SUMMIT_JNI(void, removeHistory)(JNIEnv* env, jclass, jstring url, jint container)
 {
     std::lock_guard lock(gLock);
-    RemovePage(gProfile, ToString(env, url));
+    const auto address = ToString(env, url);
+    if (!container) RemovePage(gProfile, address);
+    else gOwnHistories->Clear([&](auto& records) { RemovePage(records, address); }, container);
 }
 
-// Forgets visits since `since` (seconds since the epoch; 0 clears everything).
-SUMMIT_JNI(jint, clearHistory)(JNIEnv*, jclass, jlong since)
+// A filtered History list, or all separate histories for browsingData.remove.
+SUMMIT_JNI(void, clearOwnHistory)(JNIEnv*, jclass, jint container, jlong since)
 {
     std::lock_guard lock(gLock);
-    summit::android::ForgetSinceLastVisit(since);
-    if (since <= 0) {
-        jint count = static_cast<jint>(gProfile.history.size());
-        gProfile.ClearHistory();
-        return count;
-    }
-    return static_cast<jint>(gProfile.ForgetVisitsSince(since));
+    gOwnHistories->Clear([&](auto& records) {
+        if (since) records.ForgetVisitsSince(since);
+        else records.ClearHistory();
+    }, container > 0 ? std::optional<uint32_t>(container) : std::nullopt);
+    gOwnHistories->Flush();
 }
 
 SUMMIT_JNI(jboolean, isBookmarked)(JNIEnv* env, jclass, jstring url)
@@ -1884,6 +1939,8 @@ public:
         std::lock_guard lock(gLock);
         summit::android::ForgetSinceLastVisit(0);
         gProfile.ClearHistory();
+        gOwnHistories->Clear([](auto& records) { records.ClearHistory(); });
+        gOwnHistories->Flush();
         if (gOpen && gWritable) {
             gProfileWriter.Schedule(gProfile, gProfilePath);
             gProfileWriter.Flush();

@@ -21,6 +21,7 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
   class Visit(val id: Long, val site: String, val context: org.wpewebkit.wpeview.WebContext)
   // A private link opened from a container must never inherit a persistent store.
   val container = container.takeUnless { private || tor || visit != null }
+  val containerId get() = container?.id ?: 0
   // Tabs in a separate store must never be reported as the extension's
   // default cookie store, including when they have been discarded.
   val isolated get() = tor || visit != null || container != null

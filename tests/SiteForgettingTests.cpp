@@ -276,6 +276,13 @@ int main()
         Expect(ClearsPermission(includingOlder, "https://kept.test https://www.example.org"), "embedded origin selected");
         Expect(ClearsPermission(recent, "https://new.example.com https://other.test"), "top-level origin selected");
         Expect(!ClearsPermission(includingOlder, "https://keep.test"), "kept grants survive opt-in");
+        // A visit in a different container still counts when clearing every store.
+        auto combined = uses;
+        AddUsesOf(combined, { page("https://work.example.com/", { before }), page("https://edge.test/", {}),
+            page("https://only-work.test/", { within }) });
+        Expect(SitesToClearSince(combined, since, false, kept) == Sites { "only-work.test" },
+            "range: earlier and untimed visits in a separate history protect shared sites");
+        Expect(combined.at("example.com").last == within + 5, "range: adding an older history keeps the latest visit");
         // A cookie set before the range shows an earlier use after the history
         // was cleared; one of an unknown date may be as old.
         uses["example.com"].At(before);

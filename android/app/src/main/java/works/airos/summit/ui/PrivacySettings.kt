@@ -1,6 +1,10 @@
 package works.airos.summit.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import works.airos.summit.browser.Browser
 import works.airos.summit.browser.Privacy
+import works.airos.summit.browser.Container
 
 // Settings and dialogs for clearing and forgetting, link tracking protection and HTTPS-Only (#529), with air/OS's and
 // Linux's words.
@@ -95,7 +100,69 @@ fun HistoryAndDataSettings(browser: Browser) {
       } else Text(label)
     }
   }
+  ContainerHistorySettings(browser)
   if (clearing) ClearBrowsingDataDialog(browser, onDismiss = { clearing = false })
+}
+
+@Composable
+private fun ContainerHistorySettings(browser: Browser) {
+  var ending by remember { mutableStateOf<Container?>(null) }
+  var error by remember { mutableStateOf("") }
+  fun change(container: Container, on: Boolean, merge: Boolean = false) {
+    ending = null
+    error = browser.setOwnHistory(container, on, merge)
+  }
+  Column(Modifier.padding(horizontal = 16.dp)) {
+    Text("Own history", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
+    Text("Start with an empty history, separate address suggestions and often visited sites. " +
+      "History and open tabs in these containers won’t sync. Bookmarks and Android autofill stay shared.",
+      style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    for (container in Container.entries) {
+      val on = container in browser.ownHistories
+      Row(Modifier.fillMaxWidth().toggleable(on, role = Role.Switch) {
+        if (it) change(container, true) else ending = container
+      }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) { ContainerBadge(container) }
+        Switch(checked = on, onCheckedChange = null)
+      }
+    }
+  }
+  ending?.let { container ->
+    AlertDialog(onDismissRequest = { ending = null },
+      title = { Text("Turn off own history for ${container.title}?") },
+      text = { Text("New visits will go into shared history. Merge existing visits into shared history or delete them?") },
+      confirmButton = { TextButton(onClick = { change(container, false, merge = true) }) { Text("Merge") } },
+      dismissButton = {
+        TextButton(onClick = { change(container, false) }) { Text("Delete") }
+        TextButton(onClick = { ending = null }) { Text("Cancel") }
+      })
+  }
+  if (error.isNotEmpty()) AlertDialog(onDismissRequest = { error = "" },
+    title = { Text("Couldn’t change history") }, text = { Text(error) },
+    confirmButton = { TextButton(onClick = { error = "" }) { Text("OK") } })
+}
+
+/** Clearing from a filtered History list affects that history alone. */
+@Composable
+internal fun ClearSelectedHistory(browser: Browser, source: Int, label: String, dismiss: () -> Unit, cleared: () -> Unit) {
+  var seconds by remember { mutableLongStateOf(3600L) }
+  AlertDialog(onDismissRequest = dismiss, title = { Text("Clear history · $label") },
+    text = {
+      Column(Modifier.verticalScroll(rememberScrollState())) {
+        for ((span, name) in Privacy.RANGES) {
+          Row(Modifier.fillMaxWidth().clickable { seconds = span }, verticalAlignment = Alignment.CenterVertically) {
+            RadioButton(selected = seconds == span, onClick = null, modifier = Modifier.padding(8.dp))
+            Text(name)
+          }
+        }
+      }
+    },
+    confirmButton = { TextButton(onClick = {
+      browser.privacy.clearHistoryOf(source, seconds)
+      cleared()
+      dismiss()
+    }) { Text("Clear") } },
+    dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } })
 }
 
 /** Beside a choice that clears form values: while they are synced, they go from the other devices too (#1321). */
@@ -128,7 +195,7 @@ fun ClearBrowsingDataDialog(browser: Browser, onDismiss: () -> Unit, historyOnly
     onDismissRequest = onDismiss,
     title = { Text("Clear Browsing Data") },
     text = {
-      Column {
+      Column(Modifier.verticalScroll(rememberScrollState())) {
         Text("Clear what was saved in:", style = MaterialTheme.typography.labelLarge)
         for ((span, label) in Privacy.RANGES) {
           Row(Modifier.fillMaxWidth().clickable { seconds = span }, verticalAlignment = Alignment.CenterVertically) {
@@ -150,6 +217,9 @@ fun ClearBrowsingDataDialog(browser: Browser, onDismiss: () -> Unit, historyOnly
             Checkbox(checked = value, onCheckedChange = null, modifier = Modifier.padding(4.dp))
             if (label == HISTORY_AND_FORMS) Column {
               Text(label)
+              val count = browser.ownHistories.size
+              if (count > 0) Text(if (count == 1) "Includes 1 separate container history" else "Includes $count separate container histories",
+                style = MaterialTheme.typography.bodySmall)
               FormsSynced(browser)
             } else Text(label)
           }

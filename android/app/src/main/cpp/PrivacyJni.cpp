@@ -9,6 +9,7 @@
 // works.airos.summit.browser.PrivacyNative.
 #include "SinceLastVisitJni.h"
 #include "SyncJni.h"
+#include "ContainerHistoryJni.h"
 #include "core/OwnConnections.h"
 #include "core/ContentBlockerService.h"
 #include "core/HttpsOnly.h"
@@ -16,7 +17,6 @@
 #include "core/SafeBrowsingUpdate.h"
 #include "core/LoadError.h"
 #include "core/PrivacyStats.h"
-#include "core/Profile.h"
 #include "core/ProfileWriter.h"
 #include "core/QuitClearing.h"
 #include "core/SiteForgetting.h"
@@ -201,9 +201,12 @@ SUMMIT_PRIVACY_JNI(jboolean, setSetting)(JNIEnv* env, jclass, jstring keyString,
 // Clear History for a time range (#529, as air/OS's and Linux's ranges): the
 // visits from since on (seconds since 1970; 0 all of them) and the recently
 // closed tabs of that time. Returns how many pages went.
-SUMMIT_PRIVACY_JNI(jint, forgetHistorySince)(JNIEnv*, jclass, jlong since, jlong until)
+SUMMIT_PRIVACY_JNI(jint, forgetHistorySince)(JNIEnv*, jclass, jlong since, jlong until, jboolean includeContainers)
 {
     std::lock_guard lock(gLock);
+    // A clearing resumed on the next start still has its original end time.
+    if (includeContainers)
+        gOwnHistories->Clear([&](auto& records) { records.ForgetVisitsSince(since > 0 ? since : 0, until); });
     const size_t before = gProfile.history.size();
     gProfile.ForgetVisitsSince(since > 0 ? since : 0, until);
     // The tabs saved keep no way back to the pages (#915). Those open are saved anew by the app.
@@ -228,6 +231,14 @@ SUMMIT_PRIVACY_JNI(jstring, formsSyncedText)(JNIEnv* env, jclass)
     return ToJava(env, summit::android::FormsSyncedText());
 }
 
+static summit::forgetting::SiteUses HistorySiteUses()
+{
+    auto uses = summit::forgetting::UsesOf(gProfile.history);
+    for (auto container : gOwnHistories->Containers())
+        summit::forgetting::AddUsesOf(uses, HistoryFor(container).history);
+    return uses;
+}
+
 // Clearing the cookies and data of a time range goes by site (#1007,
 // core/SiteForgetting). When the sites were used, as the history says it: taken
 // before that is cleared. visited: what it said before it was, for a clearing
@@ -237,7 +248,7 @@ SUMMIT_PRIVACY_JNI(jstring, siteUses)(JNIEnv* env, jclass, jstring visitedJson, 
     const auto visited = json::parse(ToString(env, visitedJson), nullptr, false);
     json uses = json::object();
     std::lock_guard lock(gLock);
-    auto known = summit::forgetting::UsesOf(gProfile.history);
+    auto known = HistorySiteUses();
     if (visited.is_array())
         for (const auto& site : visited)
             known[site.get<std::string>()].At(until);
@@ -316,6 +327,7 @@ SUMMIT_PRIVACY_JNI(jstring, forgetSite)(JNIEnv* env, jclass, jstring url)
     {
         std::lock_guard lock(gLock);
         gProfile.ForgetSiteHistory(site);
+        gOwnHistories->ForgetSite(site);
         gProfile.ForgetSite(site);
         ForgetCertificates(gProfile, site);
         summit::android::ForgetFormsOfSite(site);
@@ -480,7 +492,7 @@ SUMMIT_PRIVACY_JNI(jlong, clearingStarted)(JNIEnv* env, jclass, jstring forget, 
     std::lock_guard lock(gLock);
     // The history's word for these sites goes at once.
     if (since > 0 && clearing.kinds.contains("cookies"))
-        for (const auto& [site, use] : summit::forgetting::UsesOf(gProfile.history))
+        for (const auto& [site, use] : HistorySiteUses())
             if (use.last >= since)
                 clearing.visited.insert(site);
     return gPendingClearings ? static_cast<jlong>(gPendingClearings->Started(std::move(clearing))) : 0;

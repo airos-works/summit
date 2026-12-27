@@ -15,6 +15,7 @@ android {
 
   defaultConfig {
     applicationId = "works.airos.summit"
+    testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     // Android 13; targetSdk follows Google Play's requirement
     // (https://developer.android.com/google/play/requirements/target-sdk).
     minSdk = 33

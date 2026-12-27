@@ -23,7 +23,7 @@ object SummitCore {
   @JvmStatic external fun beginDeletingProfile(directory: String, id: String): String
   @JvmStatic external fun eraseProfile(directory: String, id: String, folders: Array<String>, keysGone: Boolean): Boolean
   /** Opens <directory>/profile.json, restoring a backup when it is damaged. */
-  @JvmStatic external fun open(directory: String, syncHelper: String): String
+  @JvmStatic external fun open(directory: String, syncHelper: String, containers: String): String
   @JvmStatic external fun syncTick(): Int
   @JvmStatic external fun savedSignIns(): String?
   @JvmStatic external fun forgetSignIn(handle: Long): Boolean
@@ -49,7 +49,7 @@ object SummitCore {
     activateHighlight: Boolean, keepLast: Boolean): LongArray
   /** Where the bundled !bang list is (assets/bangs, #624): read when a bang is first typed. */
   @JvmStatic external fun useAssets(assets: android.content.res.AssetManager)
-  @JvmStatic external fun resolveAddress(input: String, privateMode: Boolean): String
+  @JvmStatic external fun resolveAddress(input: String, privateMode: Boolean, container: Int): String
   @JvmStatic external fun isExtensionPageURL(url: String): Boolean
   @JvmStatic external fun resolveExternalAddress(input: String): String
   @JvmStatic external fun addressToTryAgain(asked: String, failed: String): String
@@ -60,12 +60,14 @@ object SummitCore {
   @JvmStatic external fun searchOnce(id: String, text: String, privateMode: Boolean): String
   @JvmStatic external fun stepRecentTab(order: LongArray, eligible: LongArray, current: Long, reverse: Boolean): Long
   @JvmStatic external fun matchAddress(typed: String, limit: Int, complete: Boolean, tabs: String, privateMode: Boolean,
-    tor: Boolean, supported: String, page: Boolean, site: Boolean): String
-  @JvmStatic external fun visit(url: String, title: String): Long
-  @JvmStatic external fun setVisitTitle(url: String, time: Long, title: String)
-  @JvmStatic external fun history(limit: Int): String
-  @JvmStatic external fun removeHistory(url: String)
-  @JvmStatic external fun clearHistory(since: Long): Int
+    tor: Boolean, supported: String, page: Boolean, site: Boolean, container: Int): String
+  @JvmStatic external fun visit(url: String, title: String, container: Int): Long
+  @JvmStatic external fun setVisitTitle(url: String, time: Long, title: String, container: Int)
+  @JvmStatic external fun hasOwnHistory(container: Int): Boolean
+  @JvmStatic external fun setOwnHistory(container: Int, on: Boolean, merge: Boolean): String
+  @JvmStatic external fun history(limit: Int, source: Int): String
+  @JvmStatic external fun removeHistory(url: String, container: Int)
+  @JvmStatic external fun clearOwnHistory(container: Int, since: Long)
   /** Called by the profile's writer, on its thread: why saving fails, once, and "" when it works again (#837). */
   @JvmStatic fun savingTrouble(reason: String) {
     android.os.Handler(android.os.Looper.getMainLooper()).post { works.airos.summit.browser.Browser.instanceOrNull()?.savingTrouble(reason) }
@@ -207,7 +209,7 @@ object SummitCore {
     /** The site of a typed e-mail address (#722). */
     val site: Boolean = false,
     /** The search engine's (#825); [label] says which. */
-    val search: Boolean = false)
+    val search: Boolean = false, val container: Int = 0)
   /** A !bang being typed ("!g" offers "!gh"): [fill] is the text with it in place. */
   data class Bang(val trigger: String, val name: String, val host: String, val fill: String)
   /** [go] names the address or search shown for Enter. A preferred page or command takes its place. */
@@ -222,8 +224,8 @@ object SummitCore {
   }
 
   /** Typed text's address; [privateMode] searches with private tabs' engine. */
-  fun resolve(input: String, privateMode: Boolean = false): Resolved {
-    val o = JSONObject(resolveAddress(input, privateMode))
+  fun resolve(input: String, privateMode: Boolean = false, container: Int = 0): Resolved {
+    val o = JSONObject(resolveAddress(input, privateMode, container))
     return Resolved(o.optString("url"), o.optBoolean("search"), o.optString("error"), o.optString("terms"), o.optString("http"), o.optBoolean("secure"))
   }
 
@@ -234,8 +236,8 @@ object SummitCore {
   }
 
   fun match(typed: String, limit: Int = 8, complete: Boolean = true, tabs: String = "[]",
-    privateMode: Boolean = false, tor: Boolean = false, supported: String = "{}", page: Boolean = false, site: Boolean = false): Matches {
-    val o = JSONObject(matchAddress(typed, limit, complete, tabs, privateMode, tor, supported, page, site))
+    privateMode: Boolean = false, tor: Boolean = false, supported: String = "{}", page: Boolean = false, site: Boolean = false, container: Int = 0): Matches {
+    val o = JSONObject(matchAddress(typed, limit, complete, tabs, privateMode, tor, supported, page, site, container))
     val fill = o.getJSONObject("fill")
     val engine = o.optString("engine")
     val go = o.optJSONObject("bang")?.let {
@@ -252,7 +254,7 @@ object SummitCore {
         Bang(it.getString("trigger"), it.getString("name"), it.getString("host"), it.getString("fill")) }, o.optInt("late", o.getJSONArray("pages").length()))
   }
 
-  fun historyPages(limit: Int = 400): List<Page> = pages(JSONArray(history(limit)))
+  fun historyPages(limit: Int, source: Int): List<Page> = pages(JSONArray(history(limit, source)))
 
   fun readingListPages(): List<Page> = pages(JSONArray(readingList()))
 
@@ -300,6 +302,6 @@ object SummitCore {
     val p = array.getJSONObject(it)
     Page(p.optString("url"), p.optString("title"), p.optLong("visited"), p.optBoolean("bookmark"),
       p.optLong("tabID"), p.optString("label"), command = p.optString("command"), preferred = p.optBoolean("preferred"),
-      site = p.optBoolean("site"), search = p.optBoolean("search"))
+      site = p.optBoolean("site"), search = p.optBoolean("search"), container = p.optInt("container"))
   }
 }

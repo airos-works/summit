@@ -1181,10 +1181,10 @@ private fun Suggestions(browser: Browser, tab: Tab?, input: AddressInput) {
     }
   }
   val page = tab != null && tab.live && (tab.url.startsWith("https://") || tab.url.startsWith("http://"))
-  val matches = remember(typed, tabs, tab?.id, input.site, page) {
+  val matches = remember(typed, tabs, tab?.id, input.site, page, browser.ownHistories) {
     if (typed.isBlank()) null
     else SummitCore.match(input.site?.let { it.second + " " + typed } ?: typed, 8, false, tabs, tab?.private == true, tab?.tor == true,
-      browser.commands.supported, page, input.site != null)
+      browser.commands.supported, page, input.site != null, tab?.containerId ?: 0)
   }
   // Tab's work on a keyboard: search the site whose name is typed (#721).
   val hint = remember(typed, matches, input.site) {

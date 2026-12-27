@@ -894,9 +894,18 @@ emulator with a debug build. Run `tools/android/test-spaces.py` with
   Popups and links opened in a new tab inherit the container. Choose
   **Outside containers** for a link to open with the profile's regular
   cookies. Private tabs, including Tor and off-the-record visits, never use
-  a container's persistent store. History, bookmarks, permissions and
-  network settings belong to the profile. Clear Browsing Data, Forget and
-  clear on quit cover every store in it, including unopened containers.
+  a container's persistent store. Bookmarks, permissions, Android autofill
+  and network settings stay shared.
+  - In **Settings › History and data › Own history**, switch on a container
+    to give it an empty history. Its address suggestions, typed redirects and
+    often visited sites use that history. Sync skips its history and open
+    tabs. Extensions see only the shared history. The list of recently closed
+    tabs stays shared.
+  - **History** shows all visits by default. Filter it to clear just one
+    history. Clear Browsing Data, Forget This Site and clear on quit include
+    unopened containers. Turning the switch off offers Merge, Delete or Cancel.
+    The shared core saves each history under the profile’s
+    `Containers/<number>/own.json`. Earlier versions only use shared history.
   - In **Settings › Profile › Manage**, create another profile or choose
     one to switch to. **Switch and quit** saves the old profile, applies
     its clear-on-quit choices and closes private tabs. Reopen Summit to
@@ -917,6 +926,9 @@ emulator with a debug build. Run `tools/android/test-spaces.py` with
     The shared `BrowserProfiles` registry
     supplies the identifiers. Android downloads published to the system's
     Downloads folder and device permissions remain shared.
+  - The Android instrumentation test for #1318 uses a temporary profile.
+    With the x86_64 debug and test APKs installed on an emulator, run
+    `adb shell am instrument -w -e class works.airos.summit.browser.ContainerHistoryTest works.airos.summit.test/androidx.test.runner.AndroidJUnitRunner`.
   - For a manual test, write different persistent cookies and local storage
     values on the same site outside containers and in Work and Banking.
     Check a popup, discard and reopen a tab, restart Summit and verify all

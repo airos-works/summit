@@ -1958,6 +1958,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
       if (since > 0) range.put("startTime", sinceMillis).put("endTime", System.currentTimeMillis() + 86_400_000.0)
       val answer = JSONObject(SummitCore.browserData("history", if (since > 0) "deleteRange" else "deleteAll", range.toString()))
       browser.hardened.refreshFamiliarHosts()
+      if (since > 0) SummitCore.clearOwnHistory(-1, since)
       browser.privacy.historyRemoved(all = since <= 0)
       val events = answer.optJSONArray("historyEvents") ?: JSONArray()
       for (i in 0 until events.length()) {
@@ -2004,7 +2005,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
 
   /** The hosts of the pages visited since (seconds since the epoch), from the history. */
   private fun hostsVisitedSince(since: Long): List<String> {
-    val pages = JSONArray(SummitCore.history(0))
+    val pages = JSONArray(SummitCore.history(0, -1))
     return (0 until pages.length()).map { pages.getJSONObject(it) }.filter { it.optLong("visited") >= since }
       .mapNotNull { android.net.Uri.parse(it.optString("url")).host }.distinct()
   }

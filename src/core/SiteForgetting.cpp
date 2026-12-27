@@ -175,6 +175,12 @@ void SiteUse::At(int64_t time)
 SiteUses UsesOf(const std::vector<PageRecord>& history)
 {
     SiteUses uses;
+    AddUsesOf(uses, history);
+    return uses;
+}
+
+void AddUsesOf(SiteUses& uses, const std::vector<PageRecord>& history)
+{
     for (const auto& page : history) {
         const auto site = RegistrableDomain(page.url);
         if (site.empty()) continue;
@@ -185,7 +191,6 @@ SiteUses UsesOf(const std::vector<PageRecord>& history)
         // visit's time was kept.
         if (times.empty() || (times.size() >= kRecentHistoryVisits && HistoryVisitCount(page) > int(times.size()))) use.At(0);
     }
-    return uses;
 }
 
 std::vector<std::string> SitesToClearSince(const SiteUses& uses, int64_t since, bool usedBeforeToo, const std::set<std::string>& kept)

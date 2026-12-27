@@ -43,6 +43,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import works.airos.summit.browser.BookmarkEdit
 import works.airos.summit.browser.Browser
+import works.airos.summit.browser.Container
 import works.airos.summit.core.SummitCore
 import java.text.DateFormat
 import java.util.Calendar
@@ -59,12 +60,17 @@ fun LibraryScreen(browser: Browser, initialSection: Int = 0, onOpen: (String) ->
   val searching = query.isNotBlank()
   val archived = remember(section, browser.archive.version) { if (section == 2) browser.archive.pages().size else 0 }
   val syncsTabs = remember(section) { section == 2 && browser.deviceTabs.devices() != null }
+  val separate = browser.ownHistories
+  var source by remember(separate) { mutableIntStateOf(-1) }
+  val sources = remember(separate) {
+    mapOf(-1 to "All", 0 to "Without own history") + separate.associate { it.id to it.title }
+  }
   // History lists the latest 400 visits; a search looks through all of them.
-  val all = remember(section, revision, searching) {
+  val all = remember(section, revision, searching, source, separate) {
     when (section) {
       0 -> emptyList() // BookmarkList
       1 -> SummitCore.readingListPages()
-      else -> SummitCore.historyPages(if (searching) 0 else 400)
+      else -> SummitCore.historyPages(if (searching) 0 else 400, source)
     }
   }
   val pages = remember(all, query) {
@@ -77,6 +83,18 @@ fun LibraryScreen(browser: Browser, initialSection: Int = 0, onOpen: (String) ->
     PanelTitle(listOf("Bookmarks", "Reading List", "History")[section], onDone) {
       if (section == 0) BookmarkFilesMenu(browser) { browser.bookmarkEdit.newFolder(folder) }
       if (section == 2) TextButton(onClick = { confirmClear = true }) { Text("Clear") }
+    }
+    if (section == 2 && separate.isNotEmpty()) {
+      var expanded by remember { mutableStateOf(false) }
+      Box {
+        TextButton(onClick = { expanded = true }) { Text("Show · ${sources.getValue(source)} ▾") }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+          for ((id, label) in sources) DropdownMenuItem(text = { Text(label) }, onClick = {
+            source = id
+            expanded = false
+          })
+        }
+      }
     }
     LibrarySearch(query, listOf("Search bookmarks", "Search the reading list", "Search history")[section]) { query = it }
     if (section == 0) BookmarkList(browser, query, folder, Modifier.weight(1f), { folder = it }, onOpen)
@@ -116,9 +134,18 @@ fun LibraryScreen(browser: Browser, initialSection: Int = 0, onOpen: (String) ->
           }
         }
         item {
-        Row(Modifier.fillMaxWidth().clickable { onOpen(page.url) }.padding(start = 16.dp, top = 8.dp, bottom = 8.dp),
+        val container = Container.find(page.container)
+        Row(Modifier.fillMaxWidth().containerMark(container).clickable {
+          // Visiting a history row must not copy it to a different history.
+          val active = browser.selected?.container?.takeIf { it in separate }
+          if (section == 2 && active != container && browser.selected?.recorded != false) {
+            browser.newTab(page.url, container = container)
+            onDone()
+          } else onOpen(page.url)
+        }.padding(start = 16.dp, top = 8.dp, bottom = 8.dp),
           verticalAlignment = Alignment.CenterVertically) {
           Column(Modifier.weight(1f)) {
+            if (container != null) ContainerBadge(container)
             Text(page.title.ifBlank { page.url }, maxLines = 1, overflow = TextOverflow.Ellipsis,
               style = MaterialTheme.typography.bodyLarge)
             val detail = if (section == 2 && page.visited > 0)
@@ -130,7 +157,7 @@ fun LibraryScreen(browser: Browser, initialSection: Int = 0, onOpen: (String) ->
           }
           if (section == 2) {
             IconButton(onClick = {
-              browser.privacy.removeHistory(page.url)
+              browser.privacy.removeHistory(page.url, page.container)
               revision++
             }) { Icon(SummitIcons.Close, "Remove") }
           }
@@ -148,7 +175,8 @@ fun LibraryScreen(browser: Browser, initialSection: Int = 0, onOpen: (String) ->
 
   // Clear History for a time range, and the other browsing data if wanted (#529).
   if (confirmClear) {
-    ClearBrowsingDataDialog(browser, onDismiss = { confirmClear = false }, historyOnly = true, onCleared = { revision++ })
+    if (source < 0) ClearBrowsingDataDialog(browser, onDismiss = { confirmClear = false }, historyOnly = true, onCleared = { revision++ })
+    else ClearSelectedHistory(browser, source, sources.getValue(source), { confirmClear = false }) { revision++ }
   }
 }
 

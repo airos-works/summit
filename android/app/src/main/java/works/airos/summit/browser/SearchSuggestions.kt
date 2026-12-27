@@ -30,7 +30,7 @@ class SearchSuggestions {
     stop()
     // The tab's address stands there before anything is typed.
     if (tab == null || !tab.recorded || site || text.isBlank() || text == tab.url) return
-    val step = JSONObject(AddressNative.suggestTyped(text))
+    val step = JSONObject(AddressNative.suggestTyped(text, tab.containerId))
     show(text, step.getJSONArray("rows"))
     val request = step.getLong("request")
     if (request == 0L) return

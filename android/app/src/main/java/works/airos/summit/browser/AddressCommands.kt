@@ -11,8 +11,8 @@ internal object AddressNative {
   // Where typed sites lead (#722).
   @JvmStatic external fun typed(tab: Long, url: String)
   @JvmStatic external fun forgetTyped(tab: Long)
-  @JvmStatic external fun committed(tab: Long, url: String, title: String): Boolean
-  @JvmStatic external fun titled(tab: Long, url: String, title: String): Boolean
+  @JvmStatic external fun committed(tab: Long, url: String, title: String, container: Int): Boolean
+  @JvmStatic external fun titled(tab: Long, url: String, title: String, container: Int): Boolean
   /** Whether Reload loads [url], the tab's address, and not the page it shows (#812, #821). */
   @JvmStatic external fun reloadLoads(asked: String, noPage: Boolean, url: String): Boolean
   // Searching one site, and engines of the person's own (#721).
@@ -21,7 +21,7 @@ internal object AddressNative {
   @JvmStatic external fun siteSearchURL(text: String): String
   @JvmStatic external fun siteSearchLeave()
   // Suggestions from the search engine (#825): SearchSuggestions.
-  @JvmStatic external fun suggestTyped(text: String): String
+  @JvmStatic external fun suggestTyped(text: String, container: Int): String
   @JvmStatic external fun suggestDue(request: Long): String
   @JvmStatic external fun suggestAsk(request: Long, url: String)
   @JvmStatic external fun suggestAnswered(request: Long): String

@@ -119,6 +119,8 @@ struct SiteUse {
 using SiteUses = std::map<std::string, SiteUse>; // by registrable domain
 // The visits of the history. Take them before the history is cleared.
 SiteUses UsesOf(const std::vector<PageRecord>& history);
+// Include a separate history when clearing cookies and site data across stores.
+void AddUsesOf(SiteUses&, const std::vector<PageRecord>& history);
 // The sites to clear for the range from since (above 0) on. usedBeforeToo: also
 // those used before it that were used within it, and those of which nothing is
 // known. kept: the sites kept signed in (hosts or sites), which stay in any case.

@@ -1,10 +1,10 @@
 // The Android app's bridge to the shared rules for tabs (docs/tabs-and-links.md):
 // names and icons (#712), groups, Tidy Tabs and archived tabs (#741, #723), the tab that already shows a link (#731). Kotlin: works.airos.summit.browser.TabRules.
+#include "ContainerHistoryJni.h"
 #include "core/ChangeStack.h"
 #include "core/EnergySaver.h"
 #include "core/FrequentSites.h"
 #include "core/MemorySaver.h"
-#include "core/Profile.h"
 #include "core/TabGroups.h"
 #include "core/TabHygiene.h"
 #include "core/TabOrganizer.h"
@@ -153,11 +153,11 @@ TABS_JNI(jlong, findOpenTab)(JNIEnv* env, jclass, jstring list, jstring url, jin
         summit::ParseSwitchToOpen(gProfile.tabPreferences.switchToOpen));
 }
 
-TABS_JNI(jstring, frequentSites)(JNIEnv* env, jclass, jint limit)
+TABS_JNI(jstring, frequentSites)(JNIEnv* env, jclass, jint limit, jint container)
 {
     json sites = json::array();
     std::lock_guard lock(gLock);
-    for (const auto& site : summit::FrequentSites(gProfile.history, summit::TabUseNow(), limit))
+    for (const auto& site : summit::FrequentSites(HistoryFor(container).history, summit::TabUseNow(), limit))
         sites.push_back({ { "title", site.title }, { "url", site.url } });
     return ToJava(env, sites);
 }

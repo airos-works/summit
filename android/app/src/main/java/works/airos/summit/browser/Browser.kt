@@ -128,6 +128,24 @@ class Browser private constructor(private val appContext: Context) {
     fun instanceOrNull(): Browser? = instance
   }
 
+  var ownHistories by mutableStateOf(emptyList<Container>())
+    private set
+
+  private fun readOwnHistories() {
+    ownHistories = Container.entries.filter { SummitCore.hasOwnHistory(it.id) }
+  }
+
+  fun setOwnHistory(container: Container, on: Boolean, merge: Boolean): String {
+    val error = SummitCore.setOwnHistory(container.id, on, merge)
+    readOwnHistories()
+    // A redirect being followed when the switch changed belongs to the old history.
+    tabs.filter { it.container == container }.forEach { AddressNative.forgetTyped(it.id) }
+    searchSuggestions.stop(forget = true)
+    if (merge) hardened.refreshFamiliarHosts()
+    pumpSync()
+    return error
+  }
+
   val tabs = mutableStateListOf<Tab>()
   val spaces = Spaces(this)
   /** The tabs of Summit's own window: not those of the apps from the Home screen (#951). */
@@ -340,7 +358,8 @@ class Browser private constructor(private val appContext: Context) {
     }
     works.airos.summit.core.SignIns.initialize(appContext)
     val result = JSONObject(SummitCore.open(Profiles.directory(appContext).absolutePath,
-      appContext.applicationInfo.nativeLibraryDir + "/libsummit_rclone.so"))
+      appContext.applicationInfo.nativeLibraryDir + "/libsummit_rclone.so", Profiles.files(appContext).resolve("Containers").path))
+    readOwnHistories()
     if (result.optString("error").isNotEmpty()) Log.w(TAG, "profile: ${result.optString("error")}")
     handler.postDelayed({
       works.airos.summit.core.SignIns.checkList {
@@ -1312,7 +1331,7 @@ class Browser private constructor(private val appContext: Context) {
   /** Alt+Enter (#824): as [go], in a new tab beside [tab], of its kind and container. */
   fun goBeside(text: String, tab: Tab, typed: Boolean) {
     val address = if (tab.tor) torAddress(text.trim()) else null
-    val result = if (address == null) SummitCore.resolve(text.trim(), tab.private) else null
+    val result = if (address == null) SummitCore.resolve(text.trim(), tab.private, tab.containerId) else null
     val opened = openBeside(address ?: addressToLoad(result!!, tab), tab) ?: return
     opened.httpOffer = httpOffer(result, tab)
     if (typed && result?.search == false && !opened.private && !opened.tor) AddressNative.typed(opened.id, signIns.take(null, result.url))
@@ -1345,7 +1364,7 @@ class Browser private constructor(private val appContext: Context) {
   fun go(text: String, tab: Tab? = selected, typed: Boolean = false, privateEngine: Boolean = tab?.private == true) {
     val target = tab ?: newTab()
     val address = (if (target.tor) torAddress(text.trim()) else null)
-    val result = if (address == null) SummitCore.resolve(text.trim(), privateEngine) else null
+    val result = if (address == null) SummitCore.resolve(text.trim(), privateEngine, target.containerId) else null
     val resolved = address ?: addressToLoad(result!!, target).ifEmpty { return }
     navigateResolved(target, resolved)
     target.httpOffer = httpOffer(result, target)
@@ -1822,12 +1841,14 @@ class Browser private constructor(private val appContext: Context) {
         tab.progress = 100
         // A failed load and its error page are no visit: they would fill History and the address suggestions with
         // "Can't connect" and "Secure connection failed" under the address.
-        if (arrived && !tab.private && !tab.awaitingResponse && !offTheRecord.asking(tab) && url.startsWith("http") && url != tab.failedLoad
+        if (arrived && tab.recorded && !tab.awaitingResponse && !offTheRecord.asking(tab) && url.startsWith("http") && url != tab.failedLoad
           && !tab.readerActive) {
-          val time = SummitCore.visit(url, tab.title)
+          val time = SummitCore.visit(url, tab.title, tab.containerId)
           if (!page.hasDocumentTitle() && page.url == url) visitAwaitingTitle = time
-          hardened.refreshFamiliarHosts()
-          extensions.historyVisited(url)
+          if (tab.container !in ownHistories) {
+            hardened.refreshFamiliarHosts()
+            extensions.historyVisited(url)
+          }
         }
         tab.storeOfferShown = false
         extensions.updateStoreOffer(tab)
@@ -1928,7 +1949,7 @@ class Browser private constructor(private val appContext: Context) {
           tab.committedDocument = tab.mediaDocument
           pictureInPicture.pageGone(tab)
         }
-        if (!tab.private && AddressNative.committed(tab.id, url, tab.title)) SummitCore.save()
+        if (tab.recorded && AddressNative.committed(tab.id, url, tab.title, tab.containerId)) SummitCore.save()
         tab.canGoBack = PageHistory.has(tab, page, forward = false)
         tab.canGoForward = PageHistory.has(tab, page, forward = true)
         siteStopping.committed(tab)
@@ -2025,11 +2046,11 @@ class Browser private constructor(private val appContext: Context) {
       override fun onReceivedTitle(page: WebPage, title: String) {
         if (visitAwaitingTitle != 0L && page.hasDocumentTitle()) {
           if (tab.page === page && !tab.private && !page.isDestroyed)
-            SummitCore.setVisitTitle(tab.committedUrl, visitAwaitingTitle, title)
+            SummitCore.setVisitTitle(tab.committedUrl, visitAwaitingTitle, title, tab.containerId)
           visitAwaitingTitle = 0L
         }
         tab.title = title
-        if (!tab.private && AddressNative.titled(tab.id, tab.committedUrl, title)) SummitCore.save()
+        if (tab.recorded && AddressNative.titled(tab.id, tab.committedUrl, title, tab.containerId)) SummitCore.save()
         // The document is committed: the lock can show before the page has finished loading.
         if (tab.connection == null && tab.arriving.isEmpty() && !tab.appLoad) tab.connection = Connection.parse(page.getTLSInfo())
         // The card names the extension from the store page's title.
