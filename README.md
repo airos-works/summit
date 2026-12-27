@@ -277,8 +277,8 @@ desktops and laptops) and arm64 boards (ROCK 5, Raspberry Pi 4, Cubie A7S).
   folder packages, and the web extension inside a Safari extension's
   `.app`, are also supported.
 - [Chrome Web Store tests in December 2026](docs/extensions.md#tested-store-extensions)
-  covered published GNOME, KDE and Windows builds and an air/OS development
-  build. Bitwarden filled saved logins before and after restart. uBlock
+  covered published GNOME, KDE, Windows, air/OS and Haiku builds.
+  Bitwarden filled saved logins before and after restart. uBlock
   Origin Lite blocked requests once ready, but missed some first pages on
   Windows and air/OS. Dark Reader darkened pages, though some new tabs
   stayed light on Linux under load.

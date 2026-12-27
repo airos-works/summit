@@ -217,10 +217,23 @@ give the controls and counts for each test (#1045).
 | GNOME and KDE, published `0.1.0.git20261225.0911` | 25 Dec 2026 | Filled before and after restart. Save prompt sometimes late. | Blocked all five requests, including on the first page in five restarts per desktop. | Darkened the page and kept settings after restart. Some new tabs stayed light under load. |
 | air/OS, development build | 25 Dec 2026 | Filled before and after restart. | Blocked all four requests once ready. The first page in **all five restarts** was unprotected. | Darkened the page and kept settings after restart. Some inline colours needed a reload. |
 | Windows 11, published `0.1.822.1` | 26 Dec 2026 | Filled before and after restart. Sign-in had stalled in `0.1.776.1`. | Blocked all four requests once ready. The first page in **four of twelve restarts** was unprotected. Popup had an empty strip. | Darkened the page and kept settings after restart. The first page could briefly appear light. |
+| air/OS, published `0.1.0~git20261227.0300-1` | 27 Dec 2026 | Filled both fields before and after restart. | Blocked all four requests once ready. Both restarts let all four through on the first page. | Background changed from light to dark and stayed dark after restart. |
+| Haiku R1/beta6, published `0.1.0~git20261227.0300-1` | 27 Dec 2026 | Filled both fields before and after restart. | Blocked all four requests, including on the first page after one restart. | Background changed from light to dark and stayed dark after restart. |
 
-The air/OS test used a virtual machine. A published air/OS package and
-stock Haiku were not tested in this series. These results predate the
-startup changes in [#1314](https://github.com/airos-works/summit/issues/1314).
+### Published air/OS and Haiku packages, 27 December 2026
+
+In separate virtual machines we checked clean store installs and repeated
+the functional tests with a saved store profile and a local Bitwarden test
+vault. Summit trusted the vault's test certificate for these runs. Without
+extensions the server saw four of five requests on each system. The fifth
+host (Google Analytics) failed even in that control, so we excluded it.
+On air/OS both later test pages sent zero requests. On Haiku the first
+page, the restart and the later page each sent zero. On both systems
+Dark Reader changed the article background from RGB (220, 218, 215)
+to (24, 26, 27).
+
+These builds predate the startup changes in
+[#1314](https://github.com/airos-works/summit/issues/1314).
 
 ### Linux, published package `0.1.0.git20261225.0911`, 25 December 2026
 
