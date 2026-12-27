@@ -122,6 +122,8 @@ when the proxy or the network changes (`engine/windows/connections.patch`,
 * Ctrl+Shift+A opens [Manage extensions](#extensions) in a regular window
   (Ctrl+Shift+X until December 2026: 1Password and Proton Pass open with it).
   Alt+X opens the toolbar menu with actions for the current tab.
+  **Sidebar** in the main menu lists [extension panels](webextensions-sidebar.md#windows).
+  F6 reaches **Close sidebar**, where Left and Right resize the panel.
 * **Summit Sync** in the toolbar menu connects your normal profile to an
   [encrypted vault on your drive](sync.md). You can opt in to addresses,
   form history, website passwords and eligible Summit passkeys. Hardware

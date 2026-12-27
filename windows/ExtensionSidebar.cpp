@@ -394,10 +394,14 @@ bool ExtensionSidebars::key(Window& window, const MSG& msg)
         else window.focusAddress();
     };
     if (msg.wParam == VK_F6) {
-        // Address field, tabs, panel, page.
-        if (in && shift) window.command(FocusStrip);
+        // Stop on the native button too. The extension's web view owns
+        // its Tab order, so Tab alone cannot reach the resize keys.
+        if (onButton && shift) window.command(FocusStrip);
+        else if (onButton) SetFocus(shown->inner());
+        else if (in && shift) SetFocus(shown->button);
         else if (in) leave();
-        else if (msg.hwnd == window.hwnd ? window.focusInStrip && !shift : shift && window.tab() && window.tab()->child && (msg.hwnd == window.tab()->child || IsChild(window.tab()->child, msg.hwnd)))
+        else if (msg.hwnd == window.hwnd && window.focusInStrip && !shift) SetFocus(shown->button);
+        else if (shift && window.tab() && window.tab()->child && (msg.hwnd == window.tab()->child || IsChild(window.tab()->child, msg.hwnd)))
             SetFocus(shown->inner());
         else return false;
         return true;
