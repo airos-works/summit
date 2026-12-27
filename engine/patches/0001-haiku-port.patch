@@ -264623,10 +264623,10 @@ index 0000000000000000000000000000000000000000..750e60825e1e49086b8fedbd93d825c6
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextDeclarativeNetRequestHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextDeclarativeNetRequestHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..03e45720cc6b18963ff0b3950d27b321eeefdaa0
+index 0000000000000000000000000000000000000000..40fd7f0b8c63ec941f144cd3400e3f20a3549d80
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextDeclarativeNetRequestHaiku.cpp
-@@ -0,0 +1,1828 @@
+@@ -0,0 +1,1833 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "WebExtensionContext.h"
@@ -265066,7 +265066,7 @@ index 0000000000000000000000000000000000000000..03e45720cc6b18963ff0b3950d27b321
 +}
 +
 +// Every list with its rules' key. Not on the main thread, as all of the three below.
-+Vector<std::pair<String, KeptList>> keptLists(const String& basePath)
++Vector<std::pair<String, KeptList>> keptLists(const String& basePath, bool* foundInfo = nullptr)
 +{
 +    Vector<std::pair<String, KeptList>> lists;
 +    auto prefix = makeString(String(FileSystem::pathFileName(basePath.impl())), '.');
@@ -265074,6 +265074,8 @@ index 0000000000000000000000000000000000000000..03e45720cc6b18963ff0b3950d27b321
 +        String name { entry.get() };
 +        if (!name.startsWith(prefix) || !name.endsWith(keptInfoSuffix))
 +            continue;
++        if (foundInfo)
++            *foundInfo = true;
 +        auto key = name.substring(prefix.length(), name.length() - prefix.length() - keptInfoSuffix.length());
 +        if (auto list = readKeptList(basePath, keptInfoPath(basePath, key)))
 +            lists.append({ WTF::move(key), WTF::move(*list) });
@@ -266061,8 +266063,11 @@ index 0000000000000000000000000000000000000000..03e45720cc6b18963ff0b3950d27b321
 +            static NeverDestroyed<Ref<WorkQueue>> queue(WorkQueue::create("WebKit DNR startup check"_s, WorkQueue::QOS::UserInitiated));
 +            auto load = ruleLoads().find(identifier())->value.newest;
 +            queue.get()->dispatch([id = identifier(), load, basePath = basePath.isolatedCopy()] {
-+                auto lists = keptLists(basePath);
-+                if (lists.isEmpty())
++                // A truncated metadata file is damage too. Distinguish
++                // that from the first run, when there was no saved list.
++                bool foundInfo = false;
++                auto lists = keptLists(basePath, &foundInfo);
++                if (!foundInfo)
 +                    return;
 +                for (auto& candidate : lists) {
 +                    auto& list = candidate.second;
