@@ -21,6 +21,34 @@ platform has what is in each issue.
 
 `Profile::ForgetSite` removes a site from the muted sites, the start pages, the link rules and the rewritten hosts.
 
+## Sharing tabs between windows (#1037)
+
+Turn on **Show the same tabs in every window** under **Tabs** in the
+desktop settings. It starts off and is saved on this device. A new
+ordinary window shows the existing tabs. Each window can select a different
+tab. When two windows show the same tab, the active window has the live
+page. Click the picture in the other window to continue there. The
+picture can lag behind changes to the live page.
+
+Opening, closing, reordering or pinning a tab changes the shared strip.
+Closing a window passes its pages to the remaining ordinary windows.
+The session saves one copy of the strip. Private and Tor windows, web
+apps and small windows keep their own tabs.
+
+### Checking a handover
+
+1. Open a page with an input field and type a few words. Leave the form
+   unsent and open another ordinary window.
+2. Type in the second window. Activate the first window and check that
+   both edits are present. Pin the page and check each strip for duplicates.
+3. Open another tab, drag it to a different position and check both
+   windows. Close the window with the live form and check the survivor.
+4. Open a private window and check that the shared pages are absent.
+   Restart with session restore enabled and count the tabs.
+
+On Linux run the regular startup test with `SUMMIT_TEST_SHARED_TABS=1`
+to check document identity, tab ownership and pinning in both shells.
+
 ## Tab names and icons
 
 A name shows in place of the page's title in the strip, the lists of tabs, the tab search and the window's title. It
