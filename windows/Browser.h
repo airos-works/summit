@@ -6,6 +6,7 @@
 #include "../linux/common/Responsive.h"
 #include "core/ExternalLinks.h"
 #include "core/QuitClearing.h"
+#include "core/SiteForgetting.h"
 #include "core/Address.h"
 #include "core/AddressField.h"
 #include "core/ChangeStack.h"
@@ -1285,7 +1286,9 @@ struct Application {
     network::ProxySettings proxyApplied;
     void applyTracking();
     void redrawWindows();
-    void clearSiteData(bool everything);
+    // Asks from when on, then clears what sites keep and the cache, or the cache alone.
+    void askToClearSiteData(HWND owner, bool everything);
+    void clearSitesSince(int64_t since, int64_t until, bool usedBefore, forgetting::SiteUses, std::function<void()> done);
     // History, recently closed tabs and what goes with them, all or since a
     // time (seconds since 1970); false when that is not saved.
     bool forgetHistory(int64_t since = 0);

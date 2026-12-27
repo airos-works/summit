@@ -1,0 +1,122 @@
+diff --git a/Source/WebKit/UIProcess/API/C/WKWebsiteDataStoreRef.cpp b/Source/WebKit/UIProcess/API/C/WKWebsiteDataStoreRef.cpp
+--- a/Source/WebKit/UIProcess/API/C/WKWebsiteDataStoreRef.cpp
++++ b/Source/WebKit/UIProcess/API/C/WKWebsiteDataStoreRef.cpp
+@@ -907,3 +907,118 @@ extern "C" WK_EXPORT void WKSummitRemoveWebsiteData(WKWebsiteDataStoreRef dataSt
+     });
+ }
+ #endif
++
++#if USE(SUMMIT) && PLATFORM(WIN)
++// Clearing a time range goes by site (#1007, #1162). What says when a site was
++// first used, as strings: "host<tab>milliseconds" for each cookie (when it was
++// set first, 0: not known) and "host" for whatever else has data. done is
++// called once and the array is gone after it.
++extern "C" WK_EXPORT void WKSummitFetchSites(WKWebsiteDataStoreRef dataStoreRef, void* context, void (*done)(void*, WKArrayRef))
++{
++    using WebKit::WebsiteDataType;
++    Ref store = *WebKit::toImpl(dataStoreRef);
++    protect(store->cookieStore())->cookies([store, context, done](Vector<WebCore::Cookie>&& cookies) {
++        Vector<RefPtr<API::Object>> hosts;
++        for (auto& cookie : cookies) {
++            auto host = cookie.domain.startsWith('.') ? cookie.domain.substring(1) : cookie.domain;
++            hosts.append(API::String::create(makeString(host, '\t', std::isfinite(cookie.created) && cookie.created > 0 ? static_cast<uint64_t>(cookie.created) : 0)));
++        }
++        const OptionSet<WebsiteDataType> types { WebsiteDataType::LocalStorage, WebsiteDataType::IndexedDBDatabases, WebsiteDataType::ServiceWorkerRegistrations,
++            WebsiteDataType::DOMCache, WebsiteDataType::FileSystem, WebsiteDataType::BackgroundFetchStorage, WebsiteDataType::MediaKeys,
++            WebsiteDataType::HSTSCache, WebsiteDataType::ResourceLoadStatistics, WebsiteDataType::DeviceIdHashSalt };
++        store->fetchData(types, { }, [context, done, hosts = WTF::move(hosts)](Vector<WebKit::WebsiteDataRecord> records) mutable {
++            HashSet<String> others;
++            for (auto& record : records) {
++                for (auto& origin : record.origins) {
++                    if (!origin.protocol().endsWith("-extension"_s) && !origin.host().isEmpty())
++                        others.add(origin.host());
++                }
++                for (auto& host : record.HSTSCacheHostNames)
++                    others.add(host);
++                for (auto& domain : record.resourceLoadStatisticsRegistrableDomains)
++                    others.add(domain.string());
++            }
++            for (auto& host : others) {
++                if (!host.isEmpty())
++                    hosts.append(API::String::create(host));
++            }
++            Ref all = API::Array::create(WTF::move(hosts));
++            done(context, WebKit::toAPI(all.ptr()));
++        });
++    });
++}
++
++// Removes the cookies and all other data of these sites (registrable domains,
++// or hosts that have none), but not the caches, then calls done once.
++extern "C" WK_EXPORT void WKSummitRemoveDataOfSites(WKWebsiteDataStoreRef dataStoreRef, WKArrayRef sitesRef, void* context, void (*done)(void*))
++{
++    using WebKit::WebsiteDataType;
++    Ref store = *WebKit::toImpl(dataStoreRef);
++    auto finished = CallbackAggregator::create([context, done] {
++        done(context);
++    });
++    HashSet<String> sites;
++    if (RefPtr array = WebKit::toImpl(sitesRef)) {
++        for (auto&& site : array->elementsOfType<API::String>()) {
++            if (!site->string().isEmpty())
++                sites.add(site->string().convertToASCIILowercase());
++        }
++    }
++    if (sites.isEmpty())
++        return;
++    const OptionSet<WebsiteDataType> types { WebsiteDataType::Cookies, WebsiteDataType::LocalStorage, WebsiteDataType::SessionStorage,
++        WebsiteDataType::IndexedDBDatabases, WebsiteDataType::ServiceWorkerRegistrations, WebsiteDataType::DOMCache, WebsiteDataType::FileSystem,
++        WebsiteDataType::BackgroundFetchStorage, WebsiteDataType::MediaKeys, WebsiteDataType::HSTSCache, WebsiteDataType::ResourceLoadStatistics,
++        WebsiteDataType::DeviceIdHashSalt, WebsiteDataType::Credentials };
++    store->fetchData(types, { }, [store, types, sites = WTF::move(sites), finished](Vector<WebKit::WebsiteDataRecord> records) {
++        // By host, as WKSummitForgetSite does.
++        auto wanted = [&sites](const String& host) {
++            auto rest = host.convertToASCIILowercase();
++            while (!rest.isEmpty()) {
++                if (sites.contains(rest))
++                    return true;
++                auto dot = rest.find('.');
++                if (dot == notFound)
++                    return false;
++                rest = rest.substring(dot + 1);
++            }
++            return false;
++        };
++        WebKit::WebsiteDataRecord own;
++        own.displayName = *sites.begin();
++        for (auto& site : sites) {
++            own.addCookieHostName(site);
++            own.addCookieHostName(makeString('.', site));
++        }
++        for (auto& record : records) {
++            own.types.add(record.types);
++            for (auto& origin : record.origins) {
++                if (!origin.protocol().endsWith("-extension"_s) && wanted(origin.host()))
++                    own.origins.add(origin);
++            }
++            for (auto& host : record.cookieHostNames) {
++                if (wanted(host))
++                    own.addCookieHostName(host);
++            }
++            for (auto& host : record.HSTSCacheHostNames) {
++                if (wanted(host))
++                    own.addHSTSCacheHostname(host);
++            }
++            for (auto& domain : record.resourceLoadStatisticsRegistrableDomains) {
++                if (wanted(domain.string()))
++                    own.addResourceLoadStatisticsRegistrableDomain(domain);
++            }
++        }
++        store->removeData(types, { WTF::move(own) }, [finished] { });
++    });
++}
++
++// Removes what the caches have taken in since then (seconds since 1970).
++extern "C" WK_EXPORT void WKSummitRemoveCachesSince(WKWebsiteDataStoreRef dataStoreRef, double since, void* context, void (*done)(void*))
++{
++    using WebKit::WebsiteDataType;
++    protect(WebKit::toImpl(dataStoreRef))->removeData({ WebsiteDataType::DiskCache, WebsiteDataType::MemoryCache }, WallTime::fromRawSeconds(since), [context, done] {
++        done(context);
++    });
++}
++#endif

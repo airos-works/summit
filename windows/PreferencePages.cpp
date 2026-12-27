@@ -1096,10 +1096,8 @@ PreferencePage data(Application& app)
     PreferencePage page { "data", L"History and data", L"\uE81C" };
     auto& rows = page.rows;
     rows.push_back(action("clear-history", L"Clear history", L"The pages you visited, recently closed tabs and what you typed into forms, of the last hour up to everything, and the downloads list. Bookmarks and files stay.", { { L"Clear history…", [&app](int) { ordinary(app)->command(ClearHistory); } } }));
-    rows.push_back(action("clear-cache", L"Clear the cache", L"Files kept from sites to show them faster.", { { L"Clear cache", [&app](int) { app.clearSiteData(false); } } }));
-    rows.push_back(action("clear-site-data", L"Clear cookies and site data", L"Signs you out of every site and deletes what sites keep here, offline pages too.", { { L"Clear…", [&app](int) {
-        if (askQuestion(owner(), L"Clear cookies and site data", L"This signs you out of every site and deletes what sites keep on this computer. It cannot be undone.", L"Clear")) app.clearSiteData(true);
-    } } }));
+    rows.push_back(action("clear-cache", L"Clear the cache", L"Files kept from sites to show them faster.", { { L"Clear cache…", [&app](int) { app.askToClearSiteData(owner(), false); } } }));
+    rows.push_back(action("clear-site-data", L"Clear cookies and site data", L"Choose a time range. Clearing a site signs you out and removes its stored data, including offline pages.", { { L"Clear…", [&app](int) { app.askToClearSiteData(owner(), true); } } }));
     std::vector<TrustedCertificate> trusted;
     std::vector<std::wstring> trustedNames;
     for (const auto& one : app.profile.trustedCertificates) {
@@ -1468,18 +1466,5 @@ void Application::applyProxy()
         } else if (proxy.mode == "none") WKWebsiteDataStoreDisableNetworkProxySettings(data);
         else WKWebsiteDataStoreEnableDefaultNetworkProxySettings(data);
     }
-}
-
-void Application::clearSiteData(bool everything)
-{
-    if (!store) return;
-    // Before the engine is asked: a quit or a crash right after this loses nothing.
-    const auto note = noteClear({ .kinds = everything ? std::set<std::string> { "cache", "cookies" } : std::set<std::string> { "cache" } });
-    if (!removeSiteData(everything, true, {}, [everything, note] {
-        if (!shared) return;
-        shared->clearDone(note);
-        if (shared->windows.empty()) return; // Summit quits
-        showMessage(preferencesWindow(), everything ? L"Cookies and site data are deleted." : L"The cache is cleared.", L"Summit", MB_ICONINFORMATION);
-    })) clearDone(note);
 }
 }

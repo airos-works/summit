@@ -209,6 +209,11 @@ keystrokes.
   IndexedDB, service workers) keeps no times, so it is removed for the sites the
   history saw in that time, by registrable domain: clear cookies and site data
   before the history of the same time. Extensions' storage is kept.
+  On Windows (#1162, `windows/Clearing.cpp`) each of the three buttons asks for
+  the range. Cookies and site data go by site, as on Linux and Android (#1007):
+  a site first used within the range loses all of it, one used before or kept
+  signed in keeps it, and a box beside the ranges clears the sites used before
+  too. The cache goes by the time each file was stored.
 - **Site data** in the same tab lists the sites that keep data, largest first,
   with their size and a total (`FetchWebsiteDataSizes`); Remove deletes a
   site's data, its cookies included (`RemoveWebsiteDataOfSites`). Extensions'

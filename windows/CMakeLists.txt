@@ -177,6 +177,7 @@ target_sources(Summit PRIVATE ResponsiveDesign.cpp ../linux/common/Responsive.cp
 target_sources(Summit PRIVATE PageSource.cpp)
 target_sources(Summit PRIVATE SavePage.cpp)
 target_sources(Summit PRIVATE DragFile.cpp RecentlyCleaned.cpp DialogLook.cpp MenuLook.cpp Spaces.cpp SpaceMenus.cpp SpaceThemes.cpp SpaceFoot.cpp SideMedia.cpp AddressInside.cpp)
+target_sources(Summit PRIVATE "${core}/SiteForgetting.cpp")
 target_sources(Summit PRIVATE JumpList.cpp ExportBookmarks.cpp SearchSuggestions.cpp LoadErrors.cpp FilterLists.cpp BlockElement.cpp Connection.cpp FieldList.cpp HttpsOnly.cpp SecureFiles.cpp CrashNotes.cpp Bookmarks.cpp BookmarkBar.cpp)
 target_sources(Summit PRIVATE SiteWarnings.cpp "${core}/BeforeContact.cpp" "${core}/SafeBrowsing.cpp" "${core}/SafeBrowsingUpdater.cpp")
 target_sources(Summit PRIVATE OffTheRecord.cpp "${core}/RequestOtr.cpp")

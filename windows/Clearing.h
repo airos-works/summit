@@ -12,6 +12,9 @@ namespace summit::win {
 // cannot; otherwise `done` is called once.
 bool removeSiteData(bool siteData, bool caches, const std::set<std::string>& kept, std::function<void()> done);
 
+// What the caches took in since then (seconds since 1970).
+void clearCachesSince(int64_t since, std::function<void()> done);
+
 // Clear History's question: from when on (seconds since 1970; 0 for
 // everything), and whether the downloads list goes too. None when cancelled.
 struct ClearQuestion {
