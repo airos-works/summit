@@ -200,6 +200,20 @@ for tab in tabs():
     if tab not in first: call('tab_control', tab=tab, action='close')
 if not wait(lambda: len(processes()) <= 4, 60): sys.exit(f'{len(processes())} web processes (of {most}) still run after {TABS} tabs were closed')
 print(f'web processes: {most} with {TABS} more tabs, {len(processes())} after they were closed')
+if os.environ.get('SUMMIT_TEST_SHARED_TABS'):
+    def evaluate(tab, script):
+        return json.loads(call('evaluate', tab=tab, script=script))['value']
+    if len(first) != 1: sys.exit(f'unexpected starting tab list {first}')
+    marker = evaluate(first[0], "globalThis.sharedMarker = Math.random().toString(36)")
+    other = json.loads(call('open_window'))['id']
+    if first[0].split('.')[0] == other.split('.')[0]: sys.exit('did not open a second window')
+    if not wait(lambda: tabs() == [other], 10): sys.exit(f'shared page listed more than once: {tabs()}')
+    if evaluate(other, 'globalThis.sharedMarker') != marker: sys.exit('the page reloaded on handover')
+    call('tab_control', tab=other, action='pin')
+    listed = [tab for window in json.loads(call('tabs')) for tab in window['tabs']]
+    if len(listed) != 1 or not listed[0]['pinned']: sys.exit(f'pin duplicated or lost: {listed}')
+    call('tab_control', tab=other, action='unpin')
+    print('shared tab kept one live document through handover and pinning')
 P
 # The windows on the X server, which has no window manager here: those of the
 # root window that a program shows as windows, not as menus or tooltips.
@@ -280,8 +294,10 @@ for shell in gnome kde; do
     export XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share" XDG_CACHE_HOME="$HOME/.cache"
     mkdir -p "$XDG_CONFIG_HOME/summit" "$XDG_RUNTIME_DIR"
     chmod 700 "$XDG_RUNTIME_DIR"
+    shared=false
+    if [ -n "${SUMMIT_TEST_SHARED_TABS:-}" ]; then shared=true; fi
     cat > "$XDG_CONFIG_HOME/summit/profile.json" <<J
-{"version": 1, "bookmarks": [], "history": [], "tabs": [], "mcp": {"enabled": true, "port": 7791, "network": false, "askClients": false, "token": "start-test"}, "windows": [{"selected": 0, "tabs": [{"title": "Came back", "url": "http://$HOST:$PORT/$shell"}]}]}
+{"version": 1, "bookmarks": [], "history": [], "tabs": [], "tabPreferences": {"shareAcrossWindows": $shared}, "mcp": {"enabled": true, "port": 7791, "network": false, "askClients": false, "token": "start-test"}, "windows": [{"selected": 0, "tabs": [{"title": "Came back", "url": "http://$HOST:$PORT/$shell"}]}]}
 J
     python3 -I "$WORK/extension.py" "$XDG_DATA_HOME/summit/extensions/catalog" $shell $HOST "$PORT"
     program="$SUMMIT_APP_BUILD/summit-$shell"

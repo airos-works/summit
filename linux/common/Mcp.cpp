@@ -255,6 +255,7 @@ Tab& ResolveTab(Browser& browser, const std::string& id)
             continue;
         // (A pin without a tab in the window gets it, #1030.)
         if (Tab* tab = windowId || window.get() == FrontWindow(browser) ? window->listedTab(tabId) : window->find(tabId)) {
+            if (tab->mirror()) continue;
             if (window->isPrivate() && !gPrivateAllowed)
                 throw ToolError("That tab is in a private window, which the tools do not reach (Preferences › Developer).");
             return Acted(*tab);
@@ -1145,7 +1146,7 @@ void McpService::registerTools()
             Json info = Sync([&browser, self] {
                 size_t tabs = 0;
                 for (const auto& window : browser.windows())
-                    tabs += window->tabs().size();
+                    tabs += std::count_if(window->tabs().begin(), window->tabs().end(), [](auto& tab) { return !tab->mirror(); });
                 return Json { { "version", SUMMIT_VERSION }, { "pid", getpid() },
                     { "engine", std::to_string(webkit_get_major_version()) + "." + std::to_string(webkit_get_minor_version()) + "."
                             + std::to_string(webkit_get_micro_version()) },
@@ -1172,6 +1173,7 @@ void McpService::registerTools()
                     Json tabs = Json::array();
                     for (const auto& listed : window->listedTabs(false)) {
                         if (listed.tab) {
+                            if (listed.tab->mirror()) continue;
                             tabs.push_back(TabJson(*window, *listed.tab));
                             continue;
                         }
@@ -1279,8 +1281,10 @@ void McpService::registerTools()
                                      : !isPrivate ? browser.newNormalWindow() : browser.windowFactory ? browser.windowFactory(true) : nullptr;
                 if (!window)
                     throw ToolError("Could not open a window.");
-                Tab& tab = window->tabs().empty() ? window->newTab({}) : *window->tabs().front();
-                if (!url.empty())
+                const bool shared = !window->isPrivate() && browser.profile().tabPreferences.shareAcrossWindows;
+                Tab& tab = shared ? window->newTab(url)
+                    : window->tabs().empty() ? window->newTab({}) : *window->tabs().front();
+                if (!shared && !url.empty())
                     window->go(url, &tab);
                 if (window->delegate())
                     window->delegate()->presentWindow();
