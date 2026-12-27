@@ -97,6 +97,11 @@ when the proxy or the network changes (`engine/windows/connections.patch`,
 * Ctrl+D toggles a bookmark, Ctrl+Shift+O shows all of them and Ctrl+Shift+B the
   [bookmarks bar](#bookmarks-936-931). Ctrl+F finds text and
   F11 switches to full screen. Ctrl+J opens the [downloads](#downloads).
+* **Print** (Ctrl+P) and a page’s own print button open the Windows print
+  dialog. **Save as PDF** writes the page directly, with selectable text,
+  web links and links within the document (#934). It uses the system’s
+  usual paper size. For a different size or a range of pages, choose
+  **Microsoft Print to PDF** in the print dialog.
 * Ctrl+S saves the page with its images and styles in one MHTML file, or saves just the source or text. A picture or a PDF is saved as the file it is. Ctrl+U shows
   the page's source with line numbers in a tab of its own (#944); it stays in memory, so after a restart the tab
   says that it is no longer kept.
@@ -710,7 +715,7 @@ then: the menu itself must fit on a small laptop's screen at 150 %.
   frames and Web Audio have only Mute tab.
 * **What plays behind the tab on show** (#1044, `windows/SideMedia.cpp`) has a card at the foot of the vertical tabs:
   title, artist or site, how far it is, and play or pause, mute, Picture in Picture for a page with one video, and the
-  track before and after where the page offers them (these two only once the engine has Media Session's actions, #828). A
+  track before and after where the page offers Media Session handlers (#828). A
   click on the card shows its tab, its cross hides it until it plays again. It comes after a second of sound, stays while
   the player is paused, and is not there with icons only.
 * **Windows' media controls** (#828, `windows/SystemMedia.cpp`): the panel beside the volume, the lock screen and the media
@@ -822,7 +827,10 @@ Since Last Visit, Shortcuts, History and data, Compatibility, and Developer. A c
   credentials only when opening the tunnel, Summit asks once and retries that tunnel.
   [The loopback fixture](../tests/windows/socket-proxy.py) also checks SOCKS and bypass rules (#1001).
   A proxy from Settings also keeps calls behind relays; Windows' own does not.
-  `SummitUpdate.exe` reads the choice from the profile and goes through WinHTTP only with **Windows' proxy**, a script too.
+  `SummitUpdate.exe` reads the choice from the profile and resolves scripts
+  on each request, including redirects. Run [proxy-script.py](../tests/windows/proxy-script.py)
+  on the test PC and pass the URL it prints to `AutoProxyTests.exe` to check
+  per-host routes, missing scripts and sync without changing Windows settings.
 
 `windows/Preferences.cpp` is the window: rows of ordinary Win32 controls, so that screen readers and high contrast
 work. `windows/PreferencePages.cpp` has the settings, one row each with the id of `src/core/SettingsIndex`. A setting
@@ -2160,6 +2168,21 @@ first frame.
 ```sh
 python3 tests/windows/results.py /tmp/summit-results.jsonl local --play av1 --stream --seek
 ```
+
+#### Software playback quality (#1011)
+
+[Fixed video](../tests/windows/fixed-video.html) measures the same H.264
+stream across browsers. Serve it with a 24-second fragmented 1080p60
+`hd.mp4` on loopback. Use `SUMMIT_VIDEO_DECODER=software` and
+`SUMMIT_GRAPHICS_MODE=local` for a software run. Keep the window visible.
+The page queries Media Capabilities before and after the timed interval.
+Append `?busy` to delay paints on purpose.
+
+For software Media Source video, a two-second sample missing over a fifth
+of its frames makes the corresponding size, codec and frame rate report
+`smooth: false`. A slower rendition stays eligible. The observation expires
+after six seconds or on recovery, flush or teardown. The player chooses
+whether to change streams.
 
 #### Media Source tests (#603)
 
