@@ -136,6 +136,9 @@ function(engine_fixture name script)
     set_tests_properties(engine_fixture_${name} PROPERTIES FIXTURES_SETUP ${name})
 endfunction()
 
+add_executable(engine_mdns_tests ${SUMMIT}/tests/EngineMDNS.cpp)
+add_test(NAME engine_mdns COMMAND engine_mdns_tests)
+
 add_executable(engine_footprint_tests ${SUMMIT}/tests/EngineFootprintPolicy.cpp)
 target_include_directories(engine_footprint_tests PRIVATE ${WTF})
 add_test(NAME engine_footprint COMMAND engine_footprint_tests)

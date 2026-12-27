@@ -2,6 +2,7 @@
 // downloaded extension sends, as fuzz targets (see tests/fuzz).
 #include "config.h"
 #include "FuzzTargets.h"
+#include "../../engine/windows/platform/MDNSAnswer.h"
 #include "BluetoothGATTHaiku.h"
 #include "DashPlaybackHaiku.h"
 #include "HLSPlaylistHaiku.h"
@@ -321,6 +322,15 @@ void Brotli(std::string_view input)
         Expect(whole == pieces, "Brotli output is independent of stream chunk sizes");
 }
 
+void MDNS(std::string_view input)
+{
+    for (bool legacy : { false, true }) {
+        const auto answer = SummitMDNS::answer(Bytes(input), "12345678-1234-4567-8910-123456789abc.local",
+            { 192, 0, 2, 17 }, legacy);
+        Expect(answer.size <= answer.bytes.size(), "an answer fits its packet");
+    }
+}
+
 void ExtensionCrx(std::string_view input)
 {
     const auto bytes = Bytes(input);
@@ -342,6 +352,7 @@ const std::vector<Target>& Targets()
         { "dash-manifest", DashManifest },
         { "extension-crx", ExtensionCrx },
         { "hls-playlist", HlsPlaylist },
+        { "mdns", MDNS },
         { "mp4", Mp4 },
         { "mpeg-audio", MpegAudio },
         { "mpeg-ts", MpegTs },

@@ -421,13 +421,31 @@ Host candidates' names:
   so tabs of different processes reach each other without the network.
 - `getaddrinfo()` asks the network for the names of other computers (multicast
   DNS), so Summit reaches a peer there that answers for its own.
-- Summit does not answer for its names on the network. `DnsServiceRegister`
-  announces a service and its host's name, but Windows answers no question for
-  that host's address (asked from a second computer, where it did answer for its
-  own name and for the service). A responder of our own makes Windows ask the
-  user about its firewall, and it hears nothing until they allow it. The peer
-  still gets connected when Summit reaches it first; two Windows computers with
-  Summit in one network connect through their public address or a relay.
+- For an IPv4 host candidate, the network process joins the multicast group
+  on that interface. It answers single questions for active, random
+  `<uuid>.local` names from peers on the same subnet. It sends no list of
+  names. The reply socket is bound to the candidate address so the reply stays
+  on that interface. Removing its last registration closes both sockets.
+  See [MDNSResponderWin.h](../engine/windows/platform/MDNSResponderWin.h).
+- Windows may ask for firewall access on first use. Summit adds no firewall
+  rules. If incoming questions are blocked, same-browser resolution still
+  works. A peer on another computer may need a public address or relay.
+
+[The data channel test](../tests/windows/pair.html) connects two tabs. For
+two computers, transfer the offer and answer using the text areas on the
+page. Run with no camera or microphone permission. The page checks candidate
+events, session descriptions and connection statistics for exposed addresses.
+Both pages should receive a message without STUN or TURN. On a computer
+connected to two networks, check that only the network of the candidate
+carries its multicast answer.
+
+On two Windows 11 guests with a shared IPv4 network and separate NAT
+adapters, the 0.1.868.1 engine connected two tabs. Across guests, both
+sent queries and neither answered. With the responder and Windows firewall
+access allowed, both guests received the message in two runs. Each page
+reported four masked host candidates. Only the shared network carried
+replies. Closing the last test tab released both sockets while Summit
+remained open. The two-tab test passed with this engine too.
 
 With a proxy (Preferences > Network, or Windows' own) WebRTC does what it does
 on air/OS (#339): no UDP, no lookup on this computer, and TURN over TCP or TLS
@@ -440,10 +458,9 @@ socket is refused is finished even without a STUN server (it stayed in progress
 for good), and a TURN server over UDP whose name was not found fails at once
 instead of after 40 seconds. air/OS has the same two waits still.
 
-Not on Windows yet: H.264 (calls use VP8 or VP9), MediaRecorder, answering for
-host names on the network (above), system or tab audio with a shared screen, and a
-choice of camera or microphone in the permission dialog (the page's own
-device picker or the first one).
+Windows calls use VP8 or VP9. Windows still lacks H.264 for calls, MediaRecorder,
+IPv6 multicast answers, system or tab audio with a shared screen, and a choice
+of camera or microphone in the permission dialog.
 
 Checked on 19 December 2026 in a Windows 11 virtual machine (6 CPUs, no
 camera: `SUMMIT_TEST_CAMERA=1` and the VM's "Line In" microphone), with

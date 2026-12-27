@@ -67,17 +67,18 @@ diff --git a/Source/WebCore/platform/network/curl/DNSResolveQueueCurl.cpp b/Sour
 diff --git a/Source/WebKit/NetworkProcess/webrtc/NetworkMDNSRegister.cpp b/Source/WebKit/NetworkProcess/webrtc/NetworkMDNSRegister.cpp
 --- a/Source/WebKit/NetworkProcess/webrtc/NetworkMDNSRegister.cpp
 +++ b/Source/WebKit/NetworkProcess/webrtc/NetworkMDNSRegister.cpp
-@@ -30,6 +30,9 @@
+@@ -30,6 +30,10 @@
  
  #include "Logging.h"
  #include "NetworkConnectionToWebProcess.h"
 +#if PLATFORM(WIN) && USE(SUMMIT)
++#include "MDNSResponderWin.h"
 +#include <WebCore/DNS.h>
 +#endif
  #include <wtf/UUID.h>
  #include <wtf/text/MakeString.h>
  
-@@ -115,8 +118,26 @@
+@@ -115,8 +119,28 @@
  }
  #endif
  
@@ -98,14 +99,16 @@ diff --git a/Source/WebKit/NetworkProcess/webrtc/NetworkMDNSRegister.cpp b/Sourc
 +#if PLATFORM(WIN) && USE(SUMMIT)
 +NetworkMDNSRegister::~NetworkMDNSRegister()
 +{
-+    for (auto& name : m_registeredNames.keys())
++    for (auto& name : m_registeredNames.keys()) {
++        MDNSResponderWin::singleton().remove(name);
 +        registeredNamesSummit().remove(name);
++    }
 +}
 +#elif PLATFORM(HAIKU)
  NetworkMDNSRegister::~NetworkMDNSRegister()
  {
      // The web process is gone: its names stop being answered now rather than
-@@ -141,7 +162,11 @@
+@@ -141,7 +165,11 @@
  
  String NetworkMDNSRegister::registeredAddress(const String& name) const
  {
@@ -117,28 +120,30 @@ diff --git a/Source/WebKit/NetworkProcess/webrtc/NetworkMDNSRegister.cpp b/Sourc
  }
  
  #if ENABLE_MDNS
-@@ -260,6 +285,8 @@
+@@ -260,6 +288,9 @@
          unregisterFromMDNSServer(name);
  #elif USE(SUMMIT) && OS(ANDROID)
          MDNSResponderSummit::unregisterName(name);
 +#elif PLATFORM(WIN) && USE(SUMMIT)
++        MDNSResponderWin::singleton().remove(name);
 +        registeredNamesSummit().remove(name);
  #endif
          m_registeredNames.remove(name);
      }
-@@ -303,8 +330,24 @@
+@@ -303,8 +334,25 @@
  {
      auto name = makeString(WTF::UUID::createVersion4(), ".local"_s);
  
 +#if PLATFORM(WIN) && USE(SUMMIT)
-+    // Known to this browser only: nothing on Windows answers for the name on
-+    // the network without a question from its firewall (summit#808).
++    // The process-local route works even when the Windows firewall
++    // denies the LAN responder access to multicast questions (#808).
 +    if (!WebCore::IPAddress::fromString(ipAddress)) {
 +        MDNS_RELEASE_LOG("registerMDNSName: not an address");
 +        completionHandler(name, WebCore::MDNSRegisterError::BadParameter);
 +        return;
 +    }
 +    registeredNamesSummit().set(name, ipAddress);
++    MDNSResponderWin::singleton().add(name, ipAddress);
 +    m_registeredNames.add(name, ipAddress);
 +    m_perDocumentRegisteredNames.ensure(documentIdentifier, [] {
 +        return Vector<String>();
