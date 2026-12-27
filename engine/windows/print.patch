@@ -149,3 +149,76 @@ diff --git a/Source/WebCore/platform/win/MIMETypeRegistryWin.cpp b/Source/WebCor
      auto ext = string.toString();
      static HashMap<String, String> mimetypeMap;
      if (mimetypeMap.isEmpty()) {
+diff --git a/Source/WebCore/platform/graphics/skia/GraphicsContextSkia.h b/Source/WebCore/platform/graphics/skia/GraphicsContextSkia.h
+--- a/Source/WebCore/platform/graphics/skia/GraphicsContextSkia.h
++++ b/Source/WebCore/platform/graphics/skia/GraphicsContextSkia.h
+@@ -55,6 +55,12 @@
+ 
+     bool hasPlatformContext() const final;
+     SkCanvas* platformContext() const final;
++#if USE(SUMMIT) && PLATFORM(WIN)
++    bool supportsInternalLinks() const final { return true; }
++    void setURLForRect(const URL&, const FloatRect&) final;
++    void setDestinationForRect(const String&, const FloatRect&) final;
++    void addDestinationAtPoint(const String&, const FloatPoint&) final;
++#endif
+ 
+     const ColorSpace& colorSpace() const final;
+ 
+diff --git a/Source/WebCore/platform/graphics/skia/GraphicsContextSkia.cpp b/Source/WebCore/platform/graphics/skia/GraphicsContextSkia.cpp
+--- a/Source/WebCore/platform/graphics/skia/GraphicsContextSkia.cpp
++++ b/Source/WebCore/platform/graphics/skia/GraphicsContextSkia.cpp
+@@ -56,8 +56,15 @@
+ #include <wtf/MonotonicTime.h>
+ #include <wtf/NeverDestroyed.h>
+ #include <wtf/Vector.h>
++#if PLATFORM(WIN)
++#include <wtf/URL.h>
++#endif
+ #endif
+ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
++#if USE(SUMMIT) && PLATFORM(WIN)
++#include <skia/core/SkAnnotation.h>
++#include <skia/core/SkData.h>
++#endif
+ #include <skia/core/SkColorFilter.h>
+ #include <skia/core/SkImage.h>
+ #include <skia/core/SkBlurTypes.h>
+@@ -1710,6 +1717,37 @@
+     return m_renderingMode;
+ }
+ 
++#if USE(SUMMIT) && PLATFORM(WIN)
++// PrintContext paints with the page transform already installed. SkPDF
++// transforms the annotation too, but the link must stay inside this page.
++static SkRect clippedLink(SkCanvas& canvas, const FloatRect& rect)
++{
++    auto bounds = SkRect::MakeXYWH(rect.x(), rect.y(), rect.width(), rect.height());
++    return bounds.intersect(canvas.getLocalClipBounds()) ? bounds : SkRect::MakeEmpty();
++}
++
++void GraphicsContextSkia::setURLForRect(const URL& url, const FloatRect& rect)
++{
++    if (!url.isValid() || !(url.protocolIsInHTTPFamily() || url.protocolIs("mailto"_s) || url.protocolIs("tel"_s)))
++        return;
++    auto bounds = clippedLink(m_canvas, rect);
++    if (!bounds.isEmpty())
++        SkAnnotateRectWithURL(&m_canvas, bounds, SkData::MakeWithCString(makeUTF8CString(url.string()).legacyCStringPointer()).get());
++}
++
++void GraphicsContextSkia::setDestinationForRect(const String& name, const FloatRect& rect)
++{
++    auto bounds = clippedLink(m_canvas, rect);
++    if (!bounds.isEmpty())
++        SkAnnotateLinkToDestination(&m_canvas, bounds, SkData::MakeWithCString(makeUTF8CString(name).legacyCStringPointer()).get());
++}
++
++void GraphicsContextSkia::addDestinationAtPoint(const String& name, const FloatPoint& point)
++{
++    SkAnnotateNamedDestination(&m_canvas, { point.x(), point.y() }, SkData::MakeWithCString(makeUTF8CString(name).legacyCStringPointer()).get());
++}
++#endif
++
+ } // namespace WebCore
+ 
+ #endif // USE(SKIA)
