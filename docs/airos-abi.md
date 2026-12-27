@@ -47,6 +47,10 @@ declaration of the private, nonvirtual `BMessage::_ClearBody()` helper
 message format unchanged. Neither architecture imports the helper. The
 20261227.0754 packages passed the import checks against both 5087 SDKs.
 
+The time-range cookie clearing code also uses the indexed overload of
+`BMessage::GetInt64`. Both the arm64 and x86_64 libbe.so in the 4896
+updates export `_ZNK8BMessage8GetInt64EPKcil` at `LIBBE_BASE`.
+
 On the published x86_64 image of exactly 4896, pkgman installed all three
 packages rebuilt from the published payloads with the new requirement.
 It also updated Brotli. Summit launched and read a Desktop file through a

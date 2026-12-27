@@ -1962,6 +1962,7 @@ libbe.so _ZNK8BMessage8FindSizeEPKcP5BSize@LIBBE_BASE
 libbe.so _ZNK8BMessage8GetFloatEPKcf@LIBBE_BASE
 libbe.so _ZNK8BMessage8GetInt32EPKci@LIBBE_BASE
 libbe.so _ZNK8BMessage8GetInt32EPKcii@LIBBE_BASE
+libbe.so _ZNK8BMessage8GetInt64EPKcil@LIBBE_BASE
 libbe.so _ZNK8BMessage8GetInt64EPKcl@LIBBE_BASE
 libbe.so _ZNK8BMessage8GetPointEPKcRK6BPoint@LIBBE_BASE
 libbe.so _ZNK8BMessage8HasInt32EPKci@LIBBE_BASE
