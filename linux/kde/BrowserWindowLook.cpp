@@ -7,6 +7,8 @@
 #include "NavigationIcon.h"
 
 #include <QCheckBox>
+#include <QScrollArea>
+#include <QScreen>
 #include <QComboBox>
 #include <QFontDatabase>
 #include <QFrame>
@@ -123,7 +125,13 @@ void BrowserWindow::showTweaksPanel()
     panel->setAttribute(Qt::WA_DeleteOnClose);
     panel->setFrameShape(QFrame::StyledPanel);
     panel->setMinimumWidth(360);
-    auto* layout = new QVBoxLayout(panel);
+    auto* frame = new QVBoxLayout(panel);
+    auto* scroll = new QScrollArea(panel);
+    scroll->setWidgetResizable(true);
+    auto* content = new QWidget(scroll);
+    scroll->setWidget(content);
+    frame->addWidget(scroll);
+    auto* layout = new QVBoxLayout(content);
     auto* site = new QLabel(host.empty() ? QStringLiteral("Page Tweaks are for websites (http and https pages).") : qt(host), panel);
     QFont heading = site->font();
     heading.setBold(true);
@@ -131,7 +139,7 @@ void BrowserWindow::showTweaksPanel()
     site->setFont(heading);
     layout->addWidget(site);
     auto show = [&] {
-        panel->adjustSize();
+        panel->resize(480, std::min(760, screen()->availableGeometry().height() - 96));
         QWidget* anchor = m_tweaksButton && m_tweaksButton->isVisible() ? static_cast<QWidget*>(m_tweaksButton) : static_cast<QWidget*>(m_toolbar);
         panel->move(anchor->mapToGlobal(QPoint(anchor->width() - panel->width(), anchor->height())));
         panel->show();
@@ -228,6 +236,32 @@ void BrowserWindow::showTweaksPanel()
     css->setMaximumHeight(110);
     css->setReadOnly(!saved);
     layout->addWidget(css);
+    layout->addWidget(new QLabel(QStringLiteral("JavaScript for this site (only use code you trust)"), panel));
+    auto* script = new QPlainTextEdit(qt(tweak.script), panel);
+    script->setFont(css->font());
+    script->setMaximumHeight(110);
+    script->setReadOnly(!saved);
+    layout->addWidget(script);
+    auto* enable = new QCheckBox(QStringLiteral("Run on this device"), panel);
+    auto* inPrivate = new QCheckBox(QStringLiteral("Also in private windows"), panel);
+    enable->setChecked(tweak.runScript);
+    inPrivate->setChecked(tweak.runInPrivate);
+    enable->setEnabled(saved);
+    inPrivate->setEnabled(saved);
+    layout->addWidget(enable);
+    layout->addWidget(inPrivate);
+    auto* run = new QPushButton(QStringLiteral("Apply script"), panel);
+    run->setEnabled(saved);
+    connect(run, &QPushButton::clicked, panel, [this, host, script, enable, inPrivate] {
+        if (auto* tab = m_model ? m_model->find(m_tweaksTab) : nullptr)
+            browser().look().saveSiteScript(*tab, host, script->toPlainText().toStdString(), enable->isChecked(), inPrivate->isChecked());
+    });
+    layout->addWidget(run);
+    auto* error = new QLabel(panel);
+    error->setTextFormat(Qt::PlainText);
+    error->setObjectName(QStringLiteral("scriptError"));
+    error->setWordWrap(true);
+    layout->addWidget(error);
     auto* buttons = new QHBoxLayout;
     auto* reset = new QPushButton(QStringLiteral("Reset Site"), panel);
     reset->setEnabled(saved);
@@ -261,6 +295,10 @@ void BrowserWindow::refreshTweaksPanel()
     Tab* tab = m_model ? m_model->find(m_tweaksTab) : nullptr;
     if (!m_tweaksPanel || !tab)
         return;
+    if (auto* error = m_tweaksPanel->findChild<QLabel*>(QStringLiteral("scriptError"))) {
+        error->setText(qt(browser().look().scriptError(*tab)));
+        error->setVisible(!error->text().isEmpty());
+    }
     if (m_tweaksEdit)
         m_tweaksEdit->setText(browser().look().editingText(*tab) ? QStringLiteral("Stop Editing") : QStringLiteral("Edit Text"));
     if (!m_tweaksHidden)

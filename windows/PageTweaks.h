@@ -13,6 +13,7 @@ void closePageTweaksOfPrivate(); // when its windows are locked
 void pageTweaksGone(const Tab&);
 // Another page, or its text can be changed now or no longer.
 void pageTweaksArrived(Tab&);
+void runSiteScript(Tab&);
 // The site's text size, beside the page's zoom.
 double tweakTextFactor(const Tab&);
 }

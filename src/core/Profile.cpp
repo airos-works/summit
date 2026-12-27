@@ -997,6 +997,16 @@ Profile Profile::FromJSON(const json& j, std::string& error)
                 if (host.empty() || host != name) continue;
                 if (auto tweak = PageTweakFromJson(item); tweak && !tweak->Empty()) profile.pageTweaks[host] = std::move(*tweak);
             }
+        // Keep grants out of the portable pageTweaks records, including
+        // when a malformed record tries to supply its own permission.
+        if (auto grants = j.find("localPageScripts"); grants != j.end() && grants->is_object())
+            for (auto& [host, tweak] : profile.pageTweaks) {
+                auto grant = grants->find(host);
+                if (!tweak.script.empty() && grant != grants->end() && grant->is_boolean()) {
+                    tweak.runScript = true;
+                    tweak.runInPrivate = grant->get<bool>();
+                }
+            }
         if (auto size = j.find("minimumFontSize"); size != j.end() && size->is_number_integer())
             profile.minimumFontSize = std::clamp(size->get<int>(), 0, 72);
         if (auto language = j.find("spellingLanguage"); language != j.end() && language->is_string() && language->get<std::string>().size() < 64)
@@ -2562,6 +2572,11 @@ std::string Profile::Serialize(uint64_t count) const
                 json hosts = json::object();
                 for (const auto& [host, tweak] : pageTweaks) if (!tweak.Empty()) hosts[host] = PageTweakJson(tweak);
                 return hosts;
+            }()}, {"localPageScripts", [&] {
+                json grants = json::object();
+                for (const auto& [host, tweak] : pageTweaks)
+                    if (tweak.runScript && !tweak.script.empty()) grants[host] = tweak.runInPrivate;
+                return grants;
             }()}, {"spellingLanguage", spellingLanguage}, {"restoreSession", restoreSession},
             {"recentTabOrder", recentTabOrder},
             {"tabPreferences", {{"pinnedClose", tabPreferences.pinnedClose}, {"unreadBadges", tabPreferences.unreadBadges},

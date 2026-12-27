@@ -258,6 +258,8 @@ struct Tab {
     bool returning = false; // restored with its list, the page is not there yet
     bool failed = false, proxyScriptFailed = false;
     double progress = 0;
+    std::string tweakError;
+    uint64_t tweakRequest = 0;
     double zoom = 1, textFactor = 1; // the text's: its site's Page Tweaks
     // What the page's place says after a failed load (LoadErrors.cpp), and
     // that it is loaded again once there is a network.

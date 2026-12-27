@@ -452,6 +452,51 @@ double Look::textFactor(const std::string& url) const
     return host.empty() ? 1 : tweak(host).textSize / 100.0;
 }
 
+std::string Look::scriptError(const Tab& tab) const
+{
+    const auto found = fTabs.find(tab.id());
+    return found != fTabs.end() && found->second.scriptURL == tab.url() ? found->second.scriptError : std::string();
+}
+
+void Look::saveSiteScript(Tab& tab, const std::string& host, const std::string& source, bool enabled, bool inPrivate)
+{
+    if (tab.unrecorded() || host.empty() || host != summit::PageTweakHost(tab.url())) return;
+    if (summit::ValidTweakScript(source) && changeTweak(tab, [&](summit::PageTweak& tweak) {
+        tweak.script = source;
+        tweak.runScript = enabled;
+        tweak.runInPrivate = inPrivate;
+    })) {
+        runSiteScript(tab);
+        return;
+    }
+    auto& current = state(tab);
+    current.scriptURL = tab.url();
+    current.scriptError = summit::ValidTweakScript(source) ? "Too many sites with tweaks." : "A script can be at most 32 KB.";
+    if (auto* delegate = tab.window().delegate()) delegate->pageTweaksChanged();
+}
+
+void Look::runSiteScript(Tab& tab)
+{
+    auto& current = state(tab);
+    const auto request = ++current.scriptRequest;
+    current.scriptURL = tab.url();
+    current.scriptError.clear();
+    const auto host = summit::PageTweakHost(tab.url());
+    const auto program = summit::TweakProgram(tweak(host), host, tab.isPrivate(), tab.isTor() || tab.offTheRecord());
+    if (!tab.view() || program.empty()) {
+        if (auto* delegate = tab.window().delegate()) delegate->pageTweaksChanged();
+        return;
+    }
+    EvaluateText(tab.view(), program, "summit-site-script",
+        [alive = fAlive, id = tab.id(), request, this](std::optional<std::string> error) {
+            if (!*alive) return;
+            auto* tab = findTab(id);
+            if (!tab || state(*tab).scriptRequest != request) return;
+            state(*tab).scriptError = error.value_or("Could not run this script in an isolated world.");
+            if (auto* delegate = tab->window().delegate()) delegate->pageTweaksChanged();
+        });
+}
+
 void Look::toggleEditText(Tab& tab)
 {
     if (!tab.view())

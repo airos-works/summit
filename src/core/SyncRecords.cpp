@@ -202,7 +202,14 @@ void CopyPreferences(const Profile& from, Profile& to)
     to.pinsKept = from.pinsKept;
     to.pinsJoined = from.pinsJoined;
     to.spaceThemesLost = from.spaceThemesLost;
+    const auto previous = std::move(to.pageTweaks);
     VisitPreferences(from, to, [](const char*, auto& src, auto& dst) { dst = src; });
+    for (auto& [host, tweak] : to.pageTweaks) {
+        auto local = previous.find(host);
+        const bool same = local != previous.end() && !tweak.script.empty() && local->second.script == tweak.script;
+        tweak.runScript = same && local->second.runScript;
+        tweak.runInPrivate = tweak.runScript && local->second.runInPrivate;
+    }
 }
 
 bool EqualPreferences(const Profile& a, const Profile& b)

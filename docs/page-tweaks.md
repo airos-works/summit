@@ -17,6 +17,7 @@ Summit's own.
 | **Edit Text** | `document.designMode` on or off for the page that is shown, until it is loaded again. Not kept. |
 | **Hidden elements** | The site's element-hiding rules from Block Element… (My filters in the content blocker, #320), with how many elements each matches on the page now; **Show Again** removes a rule. |
 | **Custom CSS** | Any CSS for the site, after the tweaks above. For safety it cannot load anything: `url()`, `image-set()`, `image()`, `cross-fade()`, `element()`, `src()` and `expression()` become `none`, and `@import`, backslashes (escapes) and NUL characters are removed. At most 32 KB. |
+| **JavaScript** | Code to run in the top document after the page loads. The limit is 32 KiB. |
 
 **Reset Site** removes all of the site's tweaks (hidden elements stay: they
 are My filters' rules). On air/OS the button then says **Undo Reset** until the
@@ -30,11 +31,27 @@ its frames for the style sheet and in the main frame for the scripts. Other
 sites are not touched and pay nothing: the engine gives each host's style
 sheet and script only to pages whose address matches `*://host/*`.
 
+## Site scripts
+
+Only use scripts you trust. A script has a separate JavaScript world, but
+can still read and change the page, including form fields. It can make
+network requests. Check the host and review the entire script before
+selecting **Run on this device** and **Apply script**. Apply runs enabled
+code on the current page. A syntax error or an exception thrown during
+that call appears in the panel. Reload to undo changes to the document
+after disabling a script.
+
+Sync carries the source. Each device keeps its own approval for that host
+and that exact source. A new or changed script from Sync stays off until
+you approve it here. **Also in private** opts in on this device only.
+Scripts never run in Tor windows or on off-the-record visits requested
+by a site.
+
 ## Kept and synced
 
 Tweaks are kept in the profile (`pageTweaks` in profile.json, by host) and
 travel with Sync as a setting. Forget This Site removes the site's tweaks.
-Private windows and off-the-record visits apply the tweaks already kept
+Private windows and off-the-record visits apply the other tweaks already kept
 but do not change them (the panel says so). Tor windows apply none: a look
 of the user's own (a font, events a page never receives) is something a
 site could notice, and it would tie a Tor visit to the usual profile. At
@@ -43,7 +60,7 @@ most 2000 sites.
 ## Without a flash
 
 The style sheet is a user style sheet that the engine adds to the page
-before its first style resolution, and the scripts run at document start,
+before its first style resolution, and the built-in scripts run at document start,
 so a site with Dark on is dark from its first paint, with no flash of the
 light page (checked on air/OS with screen grabs 10 ms apart: the test
 page's first frame is already dark). The text size is set on the tab when

@@ -52,6 +52,11 @@ private:
     BListView* fHidden;
     BButton* fRemoveHidden;
     BTextView* fCSS;
+    BTextView* fScript;
+    BButton* fApplyScript;
+    BCheckBox *fRun, *fPrivate;
+    std::string fShownScript;
+    bool fShownRun = false, fShownPrivate = false;
     BButton* fApplyCSS;
     BButton* fReset;
     BStringView* fNote;

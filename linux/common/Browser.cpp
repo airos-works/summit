@@ -9190,6 +9190,8 @@ void Browser::configurePage(Tab& tab)
             browser.fPages->tabLoaded(*tab);
             // The feeds the page lists: the feed button (Feeds.h).
             browser.fFeeds->tabLoaded(*tab);
+            if (showed && !tab->fErrorPage && (tab->fSafetyToken.empty() || tab->fSafetyURL != uri))
+                browser.look().runSiteScript(*tab);
             // The page's language: the translate button and offer (Translation.h).
             browser.fTranslation->tabLoaded(*tab);
             break;

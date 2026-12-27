@@ -12361,6 +12361,9 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
     if (message.FindUInt64("loadSuccessSequence", &successSequence) == B_OK
         && successSequence > tab->loadSuccessSequence) {
         tab->loadSuccessSequence = successSequence;
+#if SUMMIT_MODERN_WEBKIT
+        RunSiteScript(*tab);
+#endif
         const char* successURL = nullptr;
         const char* successTitle = nullptr;
         if (message.FindString("loadSuccessURL", &successURL) == B_OK && successURL && *successURL
