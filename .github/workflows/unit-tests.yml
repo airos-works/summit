@@ -33,7 +33,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: Linux x86_64, os: ubuntu-24.04 }
+          - { name: Linux x86_64, os: ubuntu-24.04, sync: true, args: -DSUMMIT_SYNC_BIN=build-sync }
           - { name: Linux arm64, os: ubuntu-24.04-arm }
           - { name: Linux x86_64 with sanitizers, os: ubuntu-24.04, args: -DSUMMIT_SANITIZE=ON }
     name: ${{ matrix.name }}
@@ -45,8 +45,19 @@ jobs:
       - name: Tools
         run: |
           apt-get update -q
-          apt-get install -qy --no-install-recommends ca-certificates cmake g++ git libssl-dev ninja-build nodejs python3
+          apt-get install -qy --no-install-recommends ca-certificates cmake g++ git libssl-dev ninja-build nodejs patch python3 util-linux
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # The other jobs run the core sync tests without the Go transport.
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        if: matrix.sync
+        with:
+          go-version: '1.26.x'
+          cache: false
+      - name: Build and test the sync transport and loopback WebDAV fixture
+        if: matrix.sync
+        env:
+          SUMMIT_SYNC_TESTS: '1'
+        run: tools/sync/build-rclone.sh linux x86_64 "$PWD/build-sync/summit-rclone"
       - name: Build
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"

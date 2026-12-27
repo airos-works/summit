@@ -314,6 +314,10 @@ cmake --build build-sync/host
 ctest --test-dir build-sync/host -R 'summit_sync_|summit_saved_details' --output-on-failure
 ```
 
+The Linux x86_64 job in the unit test workflow runs the Go transport tests
+and `summit_sync_service`. The latter starts its own WebDAV server on the
+loopback interface with a temporary directory for the drive.
+
 Release builds include the helper and notices. For a native Haiku
 development bundle, build the helper on Linux with air/OS Go and pass
 its path to the [VM build](VM.md). Use the architecture of the test system.
