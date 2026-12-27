@@ -68,9 +68,16 @@ $capabilities = (Get-ItemProperty 'HKCU:\Software\RegisteredApplications').Summi
 $files = Get-ItemProperty "HKCU:\$capabilities\FileAssociations"
 $urls = Get-ItemProperty "HKCU:\$capabilities\URLAssociations"
 if ($files.'.htm' -ne 'SummitHTML' -or $files.'.html' -ne 'SummitHTML' -or
+    $files.'.xhtml' -ne 'SummitHTML' -or $files.'.mhtml' -ne 'SummitHTML' -or $files.'.mht' -ne 'SummitHTML' -or
+    $files.'.svg' -ne 'SummitSVG' -or $files.'.pdf' -ne 'SummitPDF' -or
     $urls.http -ne 'SummitHTML' -or $urls.https -ne 'SummitHTML' -or
     (Get-Item "$handler\shell\open\command").GetValue('') -ne ('"' + $install + '\Summit.exe" "%1"')) {
     throw 'The HTML or web link registration does not use the launcher.'
+}
+foreach ($kind in 'SummitSVG', 'SummitPDF') {
+    if ((Get-Item "HKCU:\Software\Classes\$kind\shell\open\command").GetValue('') -ne ('"' + $install + '\Summit.exe" "%1"')) {
+        throw "The $kind registration does not use the launcher."
+    }
 }
 foreach ($exe in 'Summit.exe', "app-$Version\Summit.exe", "app-$Version\SummitUpdate.exe") {
     if ((Get-Item (Join-Path $install $exe)).VersionInfo.FileVersion -ne $Version) {
@@ -215,6 +222,7 @@ $before = (Get-FileHash $profileFile).Hash
 $process = Start-Process -FilePath "$install\Uninstall.exe" -ArgumentList '/S' -Wait -PassThru
 if ($process.ExitCode -ne 0 -or (Test-Path $key) -or (Test-Path "$install\Summit.exe") -or (Test-Path $cli) -or
     (Test-Path $appsKey) -or (Test-Path $shortcut) -or (Test-Path $handler) -or
+    (Test-Path 'HKCU:\Software\Classes\SummitSVG') -or (Test-Path 'HKCU:\Software\Classes\SummitPDF') -or
     (Test-Path "HKCU:\$capabilities") -or (Get-ItemProperty 'HKCU:\Software\RegisteredApplications').Summit -or
     (Test-Path "$install\app-$Version") -or (Get-FileHash $profileFile).Hash -ne $before) {
     throw 'Uninstall failed or the profile changed.'

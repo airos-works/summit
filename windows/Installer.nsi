@@ -158,7 +158,7 @@ Section "Summit"
     WriteRegStr HKCU "${UNINSTALL}" "QuietUninstallString" '"$INSTDIR\Uninstall.exe" /S'
     WriteRegDWORD HKCU "${UNINSTALL}" "NoModify" 1
     WriteRegDWORD HKCU "${UNINSTALL}" "NoRepair" 1
-    ; Offer HTTP(S), HTML, SVG and PDF in Default apps (externalURL() in
+    ; Offer HTTP(S), HTML, MHTML, SVG and PDF in Default apps (externalURL() in
     ; Browser.cpp opens them). Windows keeps the user's choice.
     WriteRegStr HKCU "Software\Classes\SummitHTML" "" "Summit HTML Document"
     WriteRegStr HKCU "Software\Classes\SummitHTML\DefaultIcon" "" '"$INSTDIR\Summit.exe",0'
@@ -179,6 +179,8 @@ Section "Summit"
     WriteRegStr HKCU "${CLIENT}\Capabilities\FileAssociations" ".html" "SummitHTML"
     WriteRegStr HKCU "${CLIENT}\Capabilities\FileAssociations" ".htm" "SummitHTML"
     WriteRegStr HKCU "${CLIENT}\Capabilities\FileAssociations" ".xhtml" "SummitHTML"
+    WriteRegStr HKCU "${CLIENT}\Capabilities\FileAssociations" ".mhtml" "SummitHTML"
+    WriteRegStr HKCU "${CLIENT}\Capabilities\FileAssociations" ".mht" "SummitHTML"
     WriteRegStr HKCU "${CLIENT}\Capabilities\FileAssociations" ".svg" "SummitSVG"
     WriteRegStr HKCU "${CLIENT}\Capabilities\FileAssociations" ".pdf" "SummitPDF"
     WriteRegStr HKCU "Software\RegisteredApplications" "Summit" "${CLIENT}\Capabilities"

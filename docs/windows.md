@@ -11,8 +11,8 @@ cached pages continue to work while the website updates.
 The development preview targets Windows 10 and 11 on x64. Run Setup as the
 Windows user who will use Summit. Setup installs WebKit, the browser and the
 runtime libraries together under `%LOCALAPPDATA%\Programs\Summit`. It adds
-a Start menu shortcut and offers Summit as a handler for web links and HTML
-files in Default apps. You choose whether to make it your default. For an
+a Start menu shortcut and offers Summit as a handler for web links, HTML,
+XHTML, MHTML (.mhtml and .mht), SVG and PDF files in Default apps. You choose whether to make it your default. For an
 unattended installation pass `/S` to Setup.
 
 **The current preview is unsigned in Windows.** An unknown publisher
@@ -97,7 +97,7 @@ when the proxy or the network changes (`engine/windows/connections.patch`,
 * Ctrl+D toggles a bookmark, Ctrl+Shift+O shows all of them and Ctrl+Shift+B the
   [bookmarks bar](#bookmarks-936-931). Ctrl+F finds text and
   F11 switches to full screen. Ctrl+J opens the [downloads](#downloads).
-* Ctrl+S saves the page: its source, or its text alone. A picture or a PDF is saved as the file it is. Ctrl+U shows
+* Ctrl+S saves the page with its images and styles in one MHTML file, or saves just the source or text. A picture or a PDF is saved as the file it is. Ctrl+U shows
   the page's source with line numbers in a tab of its own (#944); it stays in memory, so after a restart the tab
   says that it is no longer kept.
 * Ctrl+Shift+N opens a private window with a separate, ephemeral data store.
