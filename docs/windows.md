@@ -2443,6 +2443,21 @@ Automatic selection (D3D11VA first, which this adapter does not offer) gave
 3,805 and 910 ms with 0.1.9402.1. HEVC Main 10 started in 291 to 461 ms in
 all runs, because by then the process has its device.
 
+For UHD files (#1147) the reader can queue 24 MiB or 1,152 compressed
+packets, up from 8 MiB or 384. A 4K60 HEVC film at 16 Mbit/s consumes a
+1 MiB range in about half a second. Under load we saw that range take
+1.79 seconds on loopback. The larger queue lets the reader use the time
+before copying begins. It does not allocate any extra decoded surfaces.
+
+To repeat, put a 12-second 4K60 HEVC file named `uhd60.mp4` and
+`tests/windows/copy-playback.html` in the clips directory of
+`tests/windows/serve.py`. Open the page on loopback and click the picture.
+Compare runs without copying and while copying the program folder on
+disk and receiving 120 MB of program files over the network. The server
+logs dropped frames and maximum gaps in both animation and video callbacks.
+Set `SUMMIT_MEDIA_TRACE` to a writable log path before launching Summit to
+compare range completion times with an empty packet queue.
+
 The file reader used to ask for the next 1 MiB range only when the demuxer
 needed its bytes. With the CPUs busy decoding, each range took 0.2 to 1.1
 seconds to arrive although the server sent it in a few milliseconds, and the
