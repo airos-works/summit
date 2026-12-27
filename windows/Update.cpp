@@ -136,17 +136,13 @@ summit::network::ProxySettings ReadProxy()
     Require(profile.is_object(), "Could not read Summit’s network settings.");
     const auto network = profile.find("network");
     const auto chosen = network == profile.end() ? summit::network::ProxySettings {} : summit::network::FromJSON(*network).proxy;
-    auto proxy = ProxyInForce(chosen);
-    // Windows' set-up script: WinHTTP follows it.
-    if (proxy.mode == "pac" && chosen.mode != "pac") proxy.mode = "system";
-    return proxy;
+    return ProxyInForce(chosen);
 }
 
 using Sink = std::function<void(const char*, DWORD)>;
 
 // The files of the release. libcurl asks for them, as for all of Summit's own
-// requests. Only where Windows has no fixed proxy WinHTTP does, which follows
-// Windows' set-up script.
+// requests. Use WinHTTP directly for the default system connection.
 class Source {
 public:
     explicit Source(summit::network::ProxySettings settings)
@@ -190,7 +186,9 @@ void Source::ThroughProxy(const std::wstring& name, size_t limit, const Sink& wr
     for (const auto* part : { release, name.c_str() })
         for (; *part; ++part) url += static_cast<char>(*part);
     summit::network::OwnRequest request(url, [this](CURL* easy, const std::string& address, bool& proxied) {
-        const auto route = summit::network::RouteFor(proxy, {}, address);
+        auto resolved = WindowsRequestRoute(proxy, address);
+        if (!resolved) return false;
+        const auto& route = *resolved;
         proxied = !route.proxy.empty();
         return curl_easy_setopt(easy, CURLOPT_PROXY, route.proxy.c_str()) == CURLE_OK
             && curl_easy_setopt(easy, CURLOPT_NOPROXY, route.noProxy.c_str()) == CURLE_OK;

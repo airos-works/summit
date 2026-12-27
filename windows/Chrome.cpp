@@ -371,7 +371,7 @@ std::optional<TranslationNotice> Window::translationNotice() const
     if (auto http = httpNotice()) return http;
     if (auto warning = warningNotice()) return warning;
     if (auto certificate = certificateNotice()) return certificate;
-    if (!tor)
+    if (!tor && current->failed && current->proxyScriptFailed)
         if (auto script = app.scriptNotice()) return script;
     if (app.captures)
         if (auto capture = app.captures->notice(*current)) return capture;

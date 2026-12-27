@@ -122,6 +122,9 @@ target_include_directories(MP4AudioTests PRIVATE "${platform}" "${ENGINE}/../web
 add_executable(AudioTempoTests "${root}/tests/windows/AudioTempoTests.cpp" "${platform}/SummitTempo.cpp")
 target_include_directories(AudioTempoTests PRIVATE "${platform}" "${media}/include")
 target_link_libraries(AudioTempoTests PRIVATE "${media}/lib/avfilter.lib" "${media}/lib/avutil.lib")
+add_executable(AutoProxyTests "${root}/tests/windows/AutoProxyTests.cpp")
+target_include_directories(AutoProxyTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(AutoProxyTests PRIVATE summit_requests advapi32)
 add_executable(PlaybackTimerTests "${root}/tests/windows/PlaybackTimerTests.cpp")
 target_include_directories(PlaybackTimerTests PRIVATE "${platform}")
 add_library(summit_decoder STATIC "${platform}/SummitDecoder.cpp")
@@ -149,7 +152,7 @@ target_include_directories(summit_trust PUBLIC "${platform}" "${DEPS}/include")
 target_link_libraries(summit_trust PUBLIC crypt32 "${DEPS}/lib/libcrypto.lib" "${DEPS}/lib/libssl.lib" "${DEPS}/lib/libcurl.lib")
 # The requests Summit makes itself.
 add_library(summit_requests STATIC "${core}/OwnRequest.cpp" "${core}/ExtensionStoreDownload.cpp")
-target_link_libraries(summit_requests PUBLIC summit_core summit_trust)
+target_link_libraries(summit_requests PUBLIC summit_core summit_trust winhttp)
 target_link_libraries(Summit PRIVATE summit_requests)
 target_link_libraries(SummitUpdate PRIVATE summit_requests)
 # The proxy that both programs use (#875).

@@ -252,7 +252,7 @@ struct Tab {
     bool loading = false;
     bool waitingForExtensions = false;
     bool returning = false; // restored with its list, the page is not there yet
-    bool failed = false;
+    bool failed = false, proxyScriptFailed = false;
     double progress = 0;
     double zoom = 1, textFactor = 1; // the text's: its site's Page Tweaks
     // What the page's place says after a failed load (LoadErrors.cpp), and

@@ -1,0 +1,135 @@
+diff --git a/Source/WebCore/platform/network/curl/CurlProxySettings.h b/Source/WebCore/platform/network/curl/CurlProxySettings.h
+--- a/Source/WebCore/platform/network/curl/CurlProxySettings.h
++++ b/Source/WebCore/platform/network/curl/CurlProxySettings.h
+@@ -71,6 +71,8 @@
+ #if USE(SUMMIT) && PLATFORM(WIN)
+     // Apply the proxy and resolver together, including when the network
+     // process restarts and is given its sessions again.
++    void setProxyScript(String script) { m_proxyScript = WTF::move(script); }
++    const String& proxyScript() const LIFETIME_BOUND { return m_proxyScript; }
+     void setSecureDNS(String url, String addresses, bool automatic)
+     {
+         m_dnsURL = WTF::move(url);
+@@ -93,7 +95,8 @@
+     WEBCORE_EXPORT static CurlProxySettings fromIPCData(IPCData&&);
+ 
+ #if USE(SUMMIT) && PLATFORM(WIN)
+-    WEBCORE_EXPORT static CurlProxySettings fromIPCData(IPCData&&, String&&, String&&, bool);
++    WEBCORE_EXPORT static CurlProxySettings fromIPCData(IPCData&&, String&&, String&&, bool, String&&);
++    String m_proxyScript;
+     String m_dnsURL;
+     String m_dnsAddresses;
+     bool m_dnsAutomatic { false };
+diff --git a/Source/WebCore/platform/network/curl/CurlProxySettings.cpp b/Source/WebCore/platform/network/curl/CurlProxySettings.cpp
+--- a/Source/WebCore/platform/network/curl/CurlProxySettings.cpp
++++ b/Source/WebCore/platform/network/curl/CurlProxySettings.cpp
+@@ -102,9 +102,10 @@
+ }
+ 
+ #if USE(SUMMIT) && PLATFORM(WIN)
+-CurlProxySettings CurlProxySettings::fromIPCData(IPCData&& ipcData, String&& url, String&& addresses, bool automatic)
++CurlProxySettings CurlProxySettings::fromIPCData(IPCData&& ipcData, String&& url, String&& addresses, bool automatic, String&& script)
+ {
+     auto settings = fromIPCData(WTF::move(ipcData));
++    settings.setProxyScript(WTF::move(script));
+     settings.setSecureDNS(WTF::move(url), WTF::move(addresses), automatic);
+     return settings;
+ }
+diff --git a/Source/WebKit/Shared/curl/WebCoreArgumentCodersCurl.serialization.in b/Source/WebKit/Shared/curl/WebCoreArgumentCodersCurl.serialization.in
+--- a/Source/WebKit/Shared/curl/WebCoreArgumentCodersCurl.serialization.in
++++ b/Source/WebKit/Shared/curl/WebCoreArgumentCodersCurl.serialization.in
+@@ -28,6 +28,7 @@
+     String dnsURL();
+     String dnsAddresses();
+     bool dnsAutomatic();
++    String proxyScript();
+ #endif
+ };
+ 
+diff --git a/Source/WebKit/UIProcess/API/C/curl/WKWebsiteDataStoreRefCurl.cpp b/Source/WebKit/UIProcess/API/C/curl/WKWebsiteDataStoreRefCurl.cpp
+--- a/Source/WebKit/UIProcess/API/C/curl/WKWebsiteDataStoreRefCurl.cpp
++++ b/Source/WebKit/UIProcess/API/C/curl/WKWebsiteDataStoreRefCurl.cpp
+@@ -55,11 +55,12 @@
+ }
+ 
+ #if USE(SUMMIT) && PLATFORM(WIN)
+-extern "C" WK_EXPORT void WKSummitSetNetworkRoute(WKWebsiteDataStoreRef store, WKURLRef proxy, WKStringRef bypass, bool system, WKStringRef provider, WKStringRef addresses, bool automatic)
++extern "C" WK_EXPORT void WKSummitSetNetworkRoute(WKWebsiteDataStoreRef store, WKURLRef proxy, WKStringRef bypass, bool system, WKStringRef provider, WKStringRef addresses, bool automatic, WKStringRef script)
+ {
+     using Settings = WebCore::CurlProxySettings;
+     auto settings = proxy ? Settings(URL { toWTFString(proxy).impl() }, toWTFString(bypass))
+         : Settings(system ? Settings::Mode::Default : Settings::Mode::NoProxy);
++    settings.setProxyScript(toWTFString(script));
+     settings.setSecureDNS(toWTFString(provider), toWTFString(addresses), automatic);
+     toImpl(store)->setNetworkProxySettings(WTF::move(settings));
+ }
+diff --git a/Source/WebCore/platform/network/curl/CurlContext.h b/Source/WebCore/platform/network/curl/CurlContext.h
+--- a/Source/WebCore/platform/network/curl/CurlContext.h
++++ b/Source/WebCore/platform/network/curl/CurlContext.h
+@@ -471,6 +471,7 @@
+     // Released after curl_easy_cleanup() in the destructor's body: a share
+     // handle must outlive the easy handles that use it.
+     RefPtr<CurlSessionShareWin> m_sessionShareWin;
++    std::optional<String> m_scriptProxyWin;
+ #endif
+ #if PLATFORM(HAIKU) && USE(SUMMIT)
+     // Released after curl_easy_cleanup (the destructor's body): a share
+diff --git a/Source/WebCore/platform/network/curl/CurlContext.cpp b/Source/WebCore/platform/network/curl/CurlContext.cpp
+--- a/Source/WebCore/platform/network/curl/CurlContext.cpp
++++ b/Source/WebCore/platform/network/curl/CurlContext.cpp
+@@ -26,6 +26,9 @@
+ 
+ #include "config.h"
+ #include "CurlContext.h"
++#if USE(SUMMIT) && PLATFORM(WIN)
++#include "AutoProxyWin.h"
++#endif
+ 
+ #if PLATFORM(HAIKU) && USE(SUMMIT)
+ #include "CurlNetworkSettingsHaiku.h"
+@@ -783,6 +786,7 @@
+ {
+     const auto& now = m_proxySettings;
+     const bool same = now.mode() == settings.mode() && now.url() == settings.url() && now.ignoreHosts() == settings.ignoreHosts()
++        && now.proxyScript() == settings.proxyScript()
+         && now.dnsURL() == settings.dnsURL() && now.dnsAddresses() == settings.dnsAddresses() && now.dnsAutomatic() == settings.dnsAutomatic()
+         && now.user() == settings.user() && now.password() == settings.password();
+     {
+@@ -813,6 +817,26 @@
+ 
+     // Remove any fragment part, otherwise curl will send it as part of the request.
+     curlUrl.removeFragmentIdentifier();
++#if USE(SUMMIT) && PLATFORM(WIN)
++    // Only now do we have the destination. The initial handle has a
++    // blocking proxy until this URL (including each redirect) is resolved.
++    String script;
++    {
++        Locker locker { secureDNSLock };
++        script = CurlContext::singleton().proxySettings().proxyScript().isolatedCopy();
++    }
++    if (!script.isEmpty() && curlUrl.protocolIsInHTTPFamily()) {
++        auto destination = curlUrl;
++        destination.removeCredentials();
++        auto route = SummitAutoProxy::resolve(script.wideCharacters().span().data(), WTF::wideCharacters(destination.string()).span().data());
++        if (!route || curl_easy_setopt(m_handle, CURLOPT_NOPROXY, "") != CURLE_OK
++            || curl_easy_setopt(m_handle, CURLOPT_PROXY, route->c_str()) != CURLE_OK) {
++            curl_easy_setopt(m_handle, CURLOPT_URL, "");
++            return;
++        }
++        m_scriptProxyWin = String::fromUTF8(route->c_str());
++    }
++#endif
+ 
+     // Remove any query part sent to a local file.
+     if (curlUrl.protocolIsFile()) {
+@@ -1361,6 +1385,10 @@
+ 
+ std::optional<String> CurlHandle::getProxyUrl()
+ {
++#if USE(SUMMIT) && PLATFORM(WIN)
++    if (m_scriptProxyWin)
++        return *m_scriptProxyWin;
++#endif
+ #if PLATFORM(HAIKU) && USE(SUMMIT)
+     if (m_usesProxyHaiku)
+         return m_proxyURLHaiku;

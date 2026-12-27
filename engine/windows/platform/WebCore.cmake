@@ -13,7 +13,7 @@ list(APPEND WebCore_PRIVATE_INCLUDE_DIRECTORIES
 )
 list(APPEND WebCore_SOURCES "${SUMMIT_WINDOWS_PORT}/WindowsTrust.cpp")
 set_source_files_properties("${SUMMIT_WINDOWS_PORT}/WindowsTrust.cpp" PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
-list(APPEND WebCore_LIBRARIES xaudio2 "${SUMMIT_DEPS}/lib/libyuv.lib")
+list(APPEND WebCore_LIBRARIES winhttp xaudio2 "${SUMMIT_DEPS}/lib/libyuv.lib")
 foreach (library avcodec avfilter avformat avutil swresample swscale)
     list(APPEND WebCore_LIBRARIES "${SUMMIT_MEDIA_ROOT}/lib/${library}.lib")
 endforeach ()

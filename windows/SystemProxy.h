@@ -1,6 +1,6 @@
 #pragma once
 
-#include "core/NetworkSettings.h"
+#include "core/RequestRoute.h"
 
 #include <functional>
 
@@ -15,7 +15,11 @@ std::string InternetSetting(const wchar_t* name);
 void WatchInternetSettings(std::function<void()> changed);
 
 // The person's proxy, or Windows' when they follow that. A set-up script (PAC)
-// cannot be followed yet (#879): mode "pac". One field stands for http and
+// uses mode "pac", with "wpad:" for automatic discovery (#879). One field stands for http and
 // https, as in the engine: with only an HTTP proxy, https addresses go through
 // it too (#875). The saved settings stay as they are.
 summit::network::ProxySettings ProxyInForce(summit::network::ProxySettings chosen);
+
+// These can block on a setup script. Call them on the request's thread.
+std::optional<summit::network::RequestRoute> WindowsRequestRoute(const summit::network::ProxySettings&, const std::string& url);
+summit::sync::HelperNetwork WindowsSyncRoute(const summit::network::ProxySettings&, const summit::network::ResolvedDNS&, const std::vector<std::string>& hosts);

@@ -931,7 +931,7 @@ void Window::command(unsigned id)
                 }
                 break;
             }
-            if (!tor && app.scriptNotice()) app.scriptCommand(*this, chosen);
+            if (!tor && tab()->failed && tab()->proxyScriptFailed && app.scriptNotice()) app.scriptCommand(*this, chosen);
             else if (app.captures && app.captures->notice(*tab())) app.captures->command(*tab(), chosen);
             else if (app.translation && app.translation->notice(*tab())) app.translation->command(*tab(), chosen);
             else if (chosen == kCrashReport || chosen == kNoCrashReports) crashReportAnswer(*this, chosen == kCrashReport);

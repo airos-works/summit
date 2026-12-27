@@ -1,6 +1,7 @@
 #include "SystemProxy.h"
 
 #include <windows.h>
+#include "AutoProxyWin.h"
 
 using namespace summit;
 
@@ -65,13 +66,61 @@ network::ProxySettings ProxyInForce(network::ProxySettings chosen)
     // "This server" without one yet: still Windows'.
     if (chosen.mode == "manual" && !chosen.Manual()) chosen.mode = "system";
     if (chosen.mode != "system") return forBoth(std::move(chosen));
+    auto script = InternetSetting(L"AutoConfigURL");
+    if (!script.empty() && script != chosen.withoutScript) {
+        chosen.mode = "pac";
+        chosen.pacURL = std::move(script);
+        return chosen;
+    }
     DWORD on = 0, size = sizeof(on);
     if (RegGetValueW(HKEY_CURRENT_USER, settings, L"ProxyEnable", RRF_RT_REG_DWORD, nullptr, &on, &size)) on = 0;
     if (on)
         if (auto proxy = network::ProxyFromWindows(InternetSetting(L"ProxyServer"), InternetSetting(L"ProxyOverride")); proxy.Manual()) return forBoth(std::move(proxy));
-    if (auto script = InternetSetting(L"AutoConfigURL"); !script.empty() && script != chosen.withoutScript) {
-        chosen.mode = "pac";
-        chosen.pacURL = std::move(script);
+    WINHTTP_CURRENT_USER_IE_PROXY_CONFIG config { };
+    if (script.empty() && chosen.withoutScript != "wpad:" && WinHttpGetIEProxyConfigForCurrentUser(&config)) {
+        if (config.fAutoDetect) {
+            chosen.mode = "pac";
+            chosen.pacURL = "wpad:";
+        }
+        GlobalFree(config.lpszProxy);
+        GlobalFree(config.lpszProxyBypass);
+        GlobalFree(config.lpszAutoConfigUrl);
     }
     return chosen;
+}
+
+std::optional<network::RequestRoute> WindowsRequestRoute(const network::ProxySettings& proxy, const std::string& url)
+{
+    if (proxy.mode != "pac") return network::RouteFor(proxy, {}, url);
+    const auto asWide = [](const std::string& text) {
+        int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.c_str(), -1, nullptr, 0);
+        std::wstring value(count, 0);
+        if (count) MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.c_str(), -1, value.data(), count);
+        return value;
+    };
+    auto resolved = SummitAutoProxy::resolve(asWide(proxy.pacURL).c_str(), asWide(url).c_str());
+    if (!resolved) return std::nullopt;
+    network::RequestRoute route;
+    route.proxy = *resolved;
+    return route;
+}
+
+sync::HelperNetwork WindowsSyncRoute(const network::ProxySettings& proxy, const network::ResolvedDNS& dns, const std::vector<std::string>& hosts)
+{
+    if (proxy.mode != "pac" || hosts.empty()) return network::HelperNetworkFor(proxy, dns, hosts);
+    network::ProxySettings direct;
+    direct.mode = "none";
+    auto helper = network::HelperNetworkFor(direct, dns, hosts);
+    // The helper takes a single proxy and a list of direct hosts.
+    for (const auto& host : hosts) {
+        const auto address = host.find(':') == host.npos ? host : "[" + host + "]";
+        auto route = WindowsRequestRoute(proxy, "https://" + address + "/");
+        if (!route || (!route->proxy.empty() && !helper.proxy.empty() && route->proxy != helper.proxy)) {
+            helper.refuse = "Sync couldn’t follow the Windows proxy script.";
+            return helper;
+        }
+        if (route->proxy.empty()) helper.direct.push_back(host);
+        else helper.proxy = route->proxy;
+    }
+    return helper;
 }

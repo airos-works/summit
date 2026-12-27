@@ -1,4 +1,5 @@
 #include "Browser.h"
+#include <curl/curl.h>
 #include "OffTheRecord.h"
 #include "PageTweaks.h"
 #include "Bookmarks.h"
@@ -944,8 +945,10 @@ void Tab::fail(WKErrorRef reason)
         // (#1016). Not in a Tor window, which asks before http.
         record.url = window.tor ? url : AddressToTryAgain(asked, url);
         explainFailure(domain, code, url, string(adopt(WKErrorCopyLocalizedDescription(reason)).get()));
-        if (!window.tor && window.app.proxyApplied.mode == "pac") {
-            error = L"Nothing was sent: Windows uses a proxy script.";
+        proxyScriptFailed = !window.tor && window.app.proxyApplied.mode == "pac" && code == CURLE_URL_MALFORMAT;
+        if (proxyScriptFailed) {
+            errorTitle = L"The proxy script couldn’t run";
+            error = L"Windows couldn’t load or run the proxy script. Check your network settings and try again.";
             errorDetail.clear();
             offline = false;
         }

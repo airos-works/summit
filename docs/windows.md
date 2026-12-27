@@ -810,9 +810,11 @@ Since Last Visit, Shortcuts, History and data, Compatibility, and Developer. A c
 * **Network → Proxy** counts for pages, in private windows too, and for sync, updates, filter lists, language files and
   live folders. A proxy that fails is an error; nothing goes out without it instead. Windows' proxy
   is the server and the exceptions of Settings → Network & internet → Proxy; a change there
-  counts at once, whichever program made it and whether or not Summit is in front. A set-up script there is not followed yet (#879): Summit says so in the window and in Settings, and
-  loads nothing until the person goes on without it or gives a server. That holds for this script only: another one is
-  asked about, a proxy set in Windows is followed, and Settings takes the choice back. Tor windows always use Tor.
+  counts at once, whichever program made it and whether or not Summit is in front. WinHTTP runs a setup script for each address
+  (#879) or discovers one automatically if enabled and no server or script was specified. A script error
+  stops the request. The error page offers to skip this script, and Settings can undo that choice.
+  Summit uses the first HTTP proxy returned. Sync checks each storage host before connecting and stops
+  if the hosts require different proxy servers. Tor windows always use Tor.
   Both `ws://` and `wss://` use CONNECT through an HTTP proxy. If the proxy asks for
   credentials only when opening the tunnel, Summit asks once and retries that tunnel.
   [The loopback fixture](../tests/windows/socket-proxy.py) also checks SOCKS and bypass rules (#1001).

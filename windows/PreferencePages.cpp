@@ -54,7 +54,7 @@
 #include <WebKit/WKWebsiteDataStoreRef.h>
 
 extern "C" __declspec(dllimport) void WKSummitSetNetworkRoute(WKWebsiteDataStoreRef, WKURLRef proxy, WKStringRef bypass,
-    bool system, WKStringRef provider, WKStringRef addresses, bool automatic);
+    bool system, WKStringRef provider, WKStringRef addresses, bool automatic, WKStringRef script);
 
 // engine/windows/tor.patch.
 extern "C" __declspec(dllimport) void WKSummitWebsiteDataStoreSetCrossSiteCookieSites(WKWebsiteDataStoreRef, WKArrayRef hosts);
@@ -724,9 +724,9 @@ PreferencePage network(Application& app)
     PreferencePage page { "network", L"Network", L"\uE839" };
     auto& rows = page.rows;
     rows.push_back(names(app, "proxy-manual", L"Proxy", proxy.mode, { { "system", L"Windows’ proxy" }, { "none", L"No proxy" }, { "manual", L"This server" } },
-        app.proxyApplied.mode == "pac" ? L"Windows uses a proxy script, which Summit can’t follow: nothing loads until you go on without it or give a server. Tor windows always use Tor."
+        app.proxyApplied.mode == "pac" ? L"Windows chooses a proxy for each address. If its script fails, loading stops. Tor windows always use Tor."
             : L"For pages, sync, updates, filter lists and language files. Tor windows always use Tor.", &Application::applyProxy));
-    if (proxy.mode == "system" && !proxy.withoutScript.empty() && app.proxyApplied.mode == "system" && proxy.withoutScript == InternetSetting(L"AutoConfigURL"))
+    if (proxy.mode == "system" && !proxy.withoutScript.empty() && app.proxyApplied.mode == "system" && (proxy.withoutScript == "wpad:" || proxy.withoutScript == InternetSetting(L"AutoConfigURL")))
         rows.push_back(action("proxy-script", L"Windows’ proxy script is not followed", wide(proxy.withoutScript) + L"\nPages load without a proxy.",
             { { L"Stop loading without it", [&app](int) {
                   app.profile.network.proxy.withoutScript.clear();
@@ -1435,7 +1435,7 @@ std::map<std::string, std::pair<std::string, std::string>> ownProxySignIns;
 
 bool ownWay(CURL* curl, const std::string& url, bool& proxied)
 {
-    std::lock_guard lock(ownProxyLock);
+    std::unique_lock lock(ownProxyLock);
     if (ownDNS.mode != "system") {
         if (curl_easy_setopt(curl, CURLOPT_DOH_URL, ownDNS.url.c_str()) != CURLE_OK) return false;
         if (auto entry = network::CurlResolveEntry(ownDNS); !entry.empty()) {
@@ -1450,7 +1450,12 @@ bool ownWay(CURL* curl, const std::string& url, bool& proxied)
     // Of the environment, which null gives back to a handle that had another.
     if (ownProxy.mode == "system")
         return curl_easy_setopt(curl, CURLOPT_PROXY, nullptr) == CURLE_OK && curl_easy_setopt(curl, CURLOPT_NOPROXY, nullptr) == CURLE_OK;
-    const auto route = network::RouteFor(ownProxy, {}, url);
+    const auto proxy = ownProxy;
+    lock.unlock();
+    auto resolved = WindowsRequestRoute(proxy, url);
+    lock.lock();
+    if (!resolved || ownProxy != proxy) return false;
+    const auto& route = *resolved;
     proxied = !route.proxy.empty();
     if (curl_easy_setopt(curl, CURLOPT_PROXY, route.proxy.c_str()) != CURLE_OK
         || curl_easy_setopt(curl, CURLOPT_NOPROXY, route.noProxy.c_str()) != CURLE_OK) return false;
@@ -1464,8 +1469,7 @@ bool ownWay(CURL* curl, const std::string& url, bool& proxied)
 
 }
 
-// The engine by itself knows only the environment's proxy. With a set-up script
-// nothing goes out until the person chooses (#879).
+// Give the same Windows settings to the engine and our own requests.
 network::ProxySettings Application::proxyInForce() const
 {
     return ProxyInForce(profile.network.proxy);
@@ -1490,9 +1494,17 @@ void Application::takeProxy()
     });
     network::SetOwnRequestWay(ownWay);
     sync::SetHelperNetworkSource([](const std::vector<std::string>& hosts) -> std::optional<sync::HelperNetwork> {
-        std::lock_guard lock(ownProxyLock);
+        std::unique_lock lock(ownProxyLock);
         if (ownProxy.mode == "system" && ownDNS.mode == "system") return std::nullopt;
-        auto helper = network::HelperNetworkFor(ownProxy, ownDNS, hosts);
+        const auto proxy = ownProxy;
+        const auto dns = ownDNS;
+        lock.unlock();
+        auto helper = WindowsSyncRoute(proxy, dns, hosts);
+        lock.lock();
+        if (ownProxy != proxy) {
+            helper.refuse = "The proxy changed. Try syncing again.";
+            return helper;
+        }
         if (const auto known = ownProxySignIns.find(network::ProxyServer(helper.proxy)); known != ownProxySignIns.end())
             std::tie(helper.proxyUser, helper.proxyPassword) = known->second;
         return helper;
@@ -1523,7 +1535,7 @@ void Application::watchProxy()
 std::optional<TranslationNotice> Application::scriptNotice() const
 {
     if (proxyApplied.mode != "pac") return std::nullopt;
-    return TranslationNotice { "Windows uses a proxy script, which Summit can’t follow. Nothing loads until you choose.",
+    return TranslationNotice { "Windows couldn’t select a proxy for this address.",
         { { "Go on without a proxy", "proxy-none" }, { "Network settings…", "proxy-settings" } } };
 }
 
@@ -1531,7 +1543,8 @@ void Application::scriptCommand(Window& window, const std::string& command)
 {
     if (command == "proxy-settings") return showPreferences("network", "proxy-manual");
     if (command != "proxy-none") return;
-    profile.network.proxy.withoutScript = proxyApplied.pacURL;
+    if (profile.network.proxy.mode == "system") profile.network.proxy.withoutScript = proxyApplied.pacURL;
+    else profile.network.proxy.mode = "none";
     applyProxy();
     schedule();
     refreshPreferences();
@@ -1583,7 +1596,8 @@ void Application::applyProxy()
         if (!data) continue;
         auto url = adopt(route.proxy.empty() ? nullptr : WKURLCreateWithUTF8CString(route.proxy.c_str()));
         WKSummitSetNetworkRoute(data, url.get(), wkString(wide(route.noProxy)).get(), proxy.mode != "none",
-            wkString(wide(dnsApplied.url)).get(), wkString(wide(network::CurlResolveEntry(dnsApplied))).get(), dnsApplied.mode == "automatic");
+            wkString(wide(dnsApplied.url)).get(), wkString(wide(network::CurlResolveEntry(dnsApplied))).get(), dnsApplied.mode == "automatic",
+            wkString(wide(proxy.mode == "pac" ? proxy.pacURL : std::string())).get());
     }
 }
 }
