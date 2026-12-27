@@ -6,7 +6,8 @@ class Recipe(custom.GStreamer):
     btype = BuildType.MESON
     tarball_checksum = 'ade70e3381fcbb024f1f20aa9ede9b5654aeed39d5bd70b1a98f53015e501117'
     # Summit (tools/android/cerbero-recipes): cerbero's recipe plus this.
-    patches = ['gst-plugins-base-1.0/0001-decodebin-late-errors.patch']
+    patches = ['gst-plugins-base-1.0/0001-decodebin-late-errors.patch',
+               'gst-plugins-base-1.0/0002-mali-g52-variants.patch']
     meson_options = {# enabled plugins
                      'gl': 'enabled',
                      'gl-graphene': 'enabled',

@@ -1,0 +1,100 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Video readback during playback and after EOS</title>
+<video muted playsinline width="300"></video>
+<pre></pre>
+<script>
+// Serve with the following clips. Open ?vp8, ?mp4 and ?mse.
+// ffmpeg -f lavfi -i color=blue:size=480x320:rate=25 -t 5 -c:v libvpx blue.webm
+// ffmpeg -f lavfi -i color=blue:size=480x320:rate=25 -t 5 -c:v libx264 -profile:v baseline -level 3.0 -g 25 -movflags +frag_keyframe+empty_moov+default_base_moof blue.mp4
+// Use a solid blue clip with no audio. Check pixels, not just image sizes.
+const options = new URLSearchParams(location.search);
+const video = document.querySelector('video');
+const once = (target, type) => new Promise(resolve => target.addEventListener(type, resolve, {once: true}));
+function report(message) {
+    document.querySelector('pre').textContent += message + '\n';
+    if (options.has('report'))
+        fetch('/report', {method: 'POST', body: 'pixels ' + message});
+}
+
+function canvasPixel(image, cpu) {
+    const canvas = document.createElement('canvas');
+    const context = canvas.getContext('2d', {willReadFrequently: cpu});
+    context.drawImage(image, 0, 0, 16, 16);
+    return context.getImageData(8, 8, 1, 1).data;
+}
+
+function texturePixel(version, subImage) {
+    const canvas = document.createElement('canvas');
+    const gl = canvas.getContext(version);
+    gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+    if (subImage) {
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, video.videoWidth, video.videoHeight, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, video);
+    } else
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, gl.createFramebuffer());
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, gl.getParameter(gl.TEXTURE_BINDING_2D), 0);
+    const pixel = new Uint8Array(4);
+    gl.readPixels(8, 8, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return pixel;
+}
+
+let failures = 0;
+async function check(stage) {
+    const bitmap = async image => {
+        const result = canvasPixel(image, true);
+        image.close();
+        return result;
+    };
+    const tests = {
+        canvas: () => canvasPixel(video, false),
+        cpu: () => canvasPixel(video, true),
+        bitmap: async () => bitmap(await createImageBitmap(video)),
+        webgl: () => texturePixel('webgl', false),
+        webgl2: () => texturePixel('webgl2', false),
+        subImage: () => texturePixel('webgl', true),
+        frame: () => bitmap(new VideoFrame(video)),
+    };
+    for (const [name, read] of Object.entries(tests)) {
+        const start = performance.now();
+        const [r, g, b, a] = await read();
+        report(stage + ' ' + name + ' ' + [r, g, b, a] + ' ' + Math.round(performance.now() - start) + 'ms');
+        if (r > 30 || g > 30 || b < 220 || a < 250)
+            ++failures;
+    }
+}
+
+async function run() {
+    if (options.has('mse')) {
+        const media = new MediaSource();
+        video.src = URL.createObjectURL(media);
+        await once(media, 'sourceopen');
+        const buffer = media.addSourceBuffer('video/mp4; codecs="avc1.42C01E"');
+        buffer.appendBuffer(await (await fetch('blue.mp4')).arrayBuffer());
+        await once(buffer, 'updateend');
+        media.endOfStream();
+    } else
+        video.src = options.has('vp8') ? 'blue.webm' : 'blue.mp4';
+    await video.play();
+    await check('playing');
+    if (video.ended)
+        throw Error('Use a longer clip');
+    video.pause();
+    await check('paused');
+    const ended = once(video, 'ended');
+    await video.play();
+    await ended;
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    await check('ended');
+    const seeked = once(video, 'seeked');
+    video.currentTime = 1;
+    await seeked;
+    await check('seeked');
+    report(failures ? 'FAIL ' + failures + ' pixel checks' : 'PASS');
+}
+video.onerror = () => report('FAIL ' + video.error.message);
+run().catch(error => report('FAIL ' + error));
+</script>
