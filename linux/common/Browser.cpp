@@ -407,6 +407,11 @@ Tab* Window::find(uint64_t id) const
 Tab& Window::newTab(const std::string& url, bool select, Tab* after, uint64_t openerCommand, uint32_t container,
     const std::string& savedTitle, const std::string& sessionState)
 {
+    if (fTabs.empty() && fBrowser->share(*this) && fSelected && url.empty() && sessionState.empty()) {
+        const auto id = fSelected->id();
+        select(*fSelected);
+        return *find(id);
+    }
     // A small window has one page (#716).
     if (fSmall && !fTabs.empty()) {
         if (Window& home = tabHome(); &home != this) {
@@ -468,6 +473,13 @@ void Window::selectAfterRemoval(Tab& fallback)
 
 void Window::select(Tab& tab, const std::set<Tab*>& highlighted)
 {
+    if (fBrowser->fSharing || &tab.window() != this) return;
+    if (tab.mirror()) {
+        if (auto* live = fBrowser->takePage(tab)) select(*live, highlighted);
+        return;
+    }
+    if (fBrowser->fShared.Contains(id()) && fBrowser->fShared.Owner(tab.id()))
+        fBrowser->fShared.Select(id(), tab.id());
     // Not a link preview's page (#645): it is in no tab until kept.
     if (&tab.window() != this || &tab == fPreview.get())
         return;
@@ -589,6 +601,7 @@ void Window::closeTabs(const std::vector<uint64_t>& ids, bool clearHighlightsOnA
         if (position == fTabs.rend() || position->get() == fRemoving)
             continue;
         size_t index = std::distance(fTabs.begin(), position.base()) - 1;
+        if ((*position)->mirror() && !fBrowser->takePage(**position)) continue;
         Tab& tab = **position;
         // A whole closing window already has a single sessions record; the
         // clean-up's tabs go to Recently Cleaned (#633).
@@ -641,6 +654,7 @@ void Window::closeTabs(const std::vector<uint64_t>& ids, bool clearHighlightsOnA
         } else if (selectedIndex && index < *selectedIndex)
             --*selectedIndex;
         fTabs.erase(fTabs.begin() + index);
+        if (!fClosing && fBrowser->fShared.Close(this->id(), id)) fBrowser->publish(*this);
         removed = true;
     }
     if (!removed)
@@ -1186,6 +1200,7 @@ void Window::move(Tab& tab, size_t index)
             groupMovedTab(tab, index);
         normalizeGroups();
     }
+    fBrowser->publish(*this);
     if (fBrowser->fExtensions)
         fBrowser->fExtensions->syncTabs(this, &tab);
     fBrowser->saveSoon();
@@ -1221,6 +1236,7 @@ const Window::TabGroup* Window::group(int64_t id) const
 void Window::groupsChanged()
 {
     normalizeGroups();
+    fBrowser->publish(*this);
     if (fDelegate)
         fDelegate->tabGroupsChanged();
     if (fBrowser->fExtensions)
@@ -3763,11 +3779,15 @@ void Browser::saveSession()
         return;
     }
     std::vector<summit::WindowSession> windows;
+    bool savedShared = false;
     for (auto& window : fWindows) {
         if (window->isPrivate() || window->tabs().empty() || !window->webApp().empty() || window->fSmall)
             continue;
+        if (fShared.Contains(window->id()) && std::exchange(savedShared, true)) continue;
         summit::WindowSession session;
-        for (auto& tab : window->tabs()) {
+        for (auto& row : window->tabs()) {
+            auto* tab = row->mirror() ? findTab(row->id()) : row.get();
+            if (!tab) continue;
             summit::PageRecord page;
             // An off-the-record tab (#345) is kept as a new tab: its site is recorded nowhere.
             // One of the profile's pins is kept as that, at the pin's own page.
@@ -3785,7 +3805,7 @@ void Browser::saveSession()
             session.tabs.push_back(page);
             session.containers.push_back(tab->fContainer);
             session.lastUsed.push_back(tab->fLastUsed);
-            if (tab.get() == window->selected())
+            if (row.get() == window->selected())
                 session.selected = session.tabs.size() - 1;
             if (tab->fPinned) {
                 ++session.pinned;
@@ -4039,6 +4059,8 @@ Window& Browser::newWindow(bool isPrivate, WindowDelegate* delegate, bool tor)
 void Browser::windowFocused(Window& window)
 {
     window.setAttention(false);
+    if (window.selected() && window.selected()->mirror() && !fSharing)
+        window.select(*window.selected());
     if (fFocused == &window)
         return;
     fFocused = &window;
@@ -4091,7 +4113,8 @@ void Browser::closeWindow(Window& window)
         }
         saveSession();
     }
-    if (!window.isPrivate() && !fQuitting && !window.tabs().empty()) {
+    const bool retained = releasePages(window);
+    if (!retained && !window.isPrivate() && !fQuitting && !window.tabs().empty()) {
         std::vector<summit::PageRecord> pages;
         std::vector<uint32_t> containers;
         for (auto& tab : window.tabs()) {
@@ -4527,6 +4550,7 @@ Tab& Browser::insertTab(Window& window, std::unique_ptr<Tab> owned, size_t index
     if (!tab.fStripKey)
         tab.fStripKey = tab.fId;
     window.fTabs.insert(window.fTabs.begin() + index, std::move(owned));
+    publish(window);
     if (window.fDelegate)
         window.fDelegate->tabInserted(tab, index);
     if (select || !window.fSelected)
@@ -4686,7 +4710,7 @@ WebKitWebView* Browser::makeView(bool isPrivate, bool tor, uint32_t container, W
 void Browser::ensurePlaceholder(Tab& tab)
 {
     // Tor windows' tabs are no extension's (#556): no placeholder names them.
-    if (tab.fView || tab.fPlaceholder || tab.isTor())
+    if (tab.mirror() || tab.fView || tab.fPlaceholder || tab.isTor())
         return;
     if (fExtensions)
         fExtensions->preparePage(std::string());
@@ -5515,7 +5539,7 @@ void Browser::setSiteHardened(Tab& tab, bool on)
 void Browser::ensurePage(Tab& tab)
 {
     // A window that gets its tabs back shows none of them yet.
-    if (tab.fView || tab.window().fRestoring)
+    if (tab.mirror() || tab.fView || tab.window().fRestoring)
         return;
     // Back within half an hour of its unloading: Memory Saver spares it for a while.
     if (const int64_t now = NowMs(); tab.fUnloadedAt && now - std::exchange(tab.fUnloadedAt, 0) < 30 * 60000)
@@ -5525,6 +5549,7 @@ void Browser::ensurePage(Tab& tab)
 
 void Browser::createPage(Tab& tab, WebKitWebView* related)
 {
+    if (tab.mirror()) return;
     tab.fImported = 0;
     WebKitWebView* view;
     if (related) {
@@ -5789,6 +5814,15 @@ bool Browser::transferTab(Tab& tab, Window& target, size_t index)
     Window& source = tab.window();
     if (&source == &target)
         return true;
+    if (fShared.Contains(source.id())) {
+        share(target);
+        if (auto* same = target.find(tab.id())) {
+            target.move(*same, index);
+            target.select(*same);
+            return true;
+        }
+        return false;
+    }
     if (source.fPrivate != target.fPrivate || source.fTor != target.fTor || target.fClosing || source.fClosing)
         return false;
     auto position = source.indexOf(tab);
@@ -6087,6 +6121,14 @@ void Browser::enforceBudget()
 
 void Browser::changed(Tab& tab, unsigned changes)
 {
+    if (!fSharing && !tab.mirror() && fShared.Owner(tab.id()) && (changes & (AddressChanged | TitleChanged | IconChanged))) {
+        for (auto& window : fWindows) {
+            auto* row = window->find(tab.id());
+            if (!row || !row->mirror()) continue;
+            copyRow(*row, tab);
+            if (window->fDelegate) window->fDelegate->tabChanged(*row, changes);
+        }
+    }
     if ((changes & (AddressChanged | CrashedChanged)) && tab.window().selected() == &tab && tab.window().delegate())
         tab.window().delegate()->dismissNotice(kSeekNotice);
     if (changes & (AudioChanged | CaptureChanged)) {

@@ -30,6 +30,7 @@ public:
     void tabSelected(summit::desktop::Tab&) override;
     void tabChanged(summit::desktop::Tab&, unsigned changes) override;
     void pageCreated(summit::desktop::Tab&) override;
+    void pagePicture(summit::desktop::Tab&, const summit::desktop::Icon*) override;
     void setPagesOccluded(bool) override;
     void pageDestroying(summit::desktop::Tab&) override;
     void tabMoved(summit::desktop::Tab&, size_t index) override;

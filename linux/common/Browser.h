@@ -12,6 +12,8 @@
 // GLib's), so the engine's callbacks arrive on the interface's thread.
 #pragma once
 
+#include "core/SharedTabs.h"
+
 #include "core/BeforeContact.h"
 #include "core/ContentBlockerService.h"
 #include "core/TabSelection.h"
@@ -204,6 +206,7 @@ public:
     // When the tab was last used (#633, TabUseNow): seconds since the epoch.
     int64_t lastUsed() const { return fLastUsed; }
     // No page (never shown yet, or unloaded): lists of tabs draw it faded.
+    bool mirror() const { return fMirror; }
     bool unloaded() const { return !fView; }
     bool loading() const { return fLoading; }
     double progress() const { return fProgress; }
@@ -280,6 +283,7 @@ private:
     bool canDiscard() const;
 
     Window* fWindow;
+    bool fMirror = false;
     uint64_t fId;
     bool fPrivate;
     uint32_t fContainer = 0;
@@ -565,6 +569,7 @@ public:
     virtual void tabChanged(Tab&, unsigned changes) = 0;
     // The tab got its page (tab.view()): the interface makes its widget.
     virtual void pageCreated(Tab&) = 0;
+    virtual void pagePicture(Tab&, const Icon*) { }
     // Whether the window's pages are drawn (#619, Browser::setWindowCovered):
     // occluded, every page view of the window is treated as not shown (the
     // engine's view unmapped; the widget keeps showing its last frame) until
@@ -1669,6 +1674,8 @@ public:
     void closeWindow(Window&);
     // The interface's window became the active one.
     void windowFocused(Window&);
+    void sharingChanged();
+    void updatePictures(Tab&, const Icon*);
     Window* focusedWindow() const { return fFocused; }
     // Show in Folder (ShowInFolder.h); a window says when nothing opened.
     void showInFolder(const std::string& path);
@@ -2982,6 +2989,15 @@ private:
     std::pair<uint64_t, uint64_t> fNetworkDownloadsID;
     // The windows' tabs changed (extensions learn of it soon).
     void tabsChanged();
+    summit::SharedTabs fShared;
+    bool fSharing = false;
+    bool share(Window&);
+    Tab* takePage(Tab&);
+    void copyRow(Tab&, const Tab&);
+    void publish(Window&);
+    void followShared(Window&);
+    bool releasePages(Window&);
+    summit::TabStrip stripOf(const Window&) const;
     // The keys held with a click (Control, Shift, Alt and Meta of its
     // WPEModifiers), and whether they are exactly link preview's (#645,
     // tabPreferences.linkPreviewClick).

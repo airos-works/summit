@@ -84,6 +84,7 @@ void Browser::openStartPages(Window& window, const std::vector<std::string>& pag
 void Browser::showRestored(Window& window, Tab& shown)
 {
     window.fRestoring = false;
+    share(window);
     window.select(shown);
     window.fitPinTabs();
     // Selected before: its page, and those tiled with it.

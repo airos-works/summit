@@ -340,6 +340,10 @@ void showPreferences(QWidget* parent, const std::string& page)
         };
         toggle(QStringLiteral("Cycle through recently used tabs with Ctrl+Tab"), profile.recentTabOrder,
             [](bool on) { Browser::shared().profile().recentTabOrder = on; });
+        toggle(QStringLiteral("Show the same tabs in every window"), preferences.shareAcrossWindows, [](bool on) {
+            Browser::shared().profile().tabPreferences.shareAcrossWindows = on;
+            Browser::shared().sharingChanged();
+        });
         toggle(QStringLiteral("Open new tabs next to the current tab"), preferences.newTabsNextToCurrent,
             [](bool on) { Browser::shared().profile().tabPreferences.newTabsNextToCurrent = on; });
         toggle(QStringLiteral("Return to the opener when closing a tab"), preferences.returnToOpener,

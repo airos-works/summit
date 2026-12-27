@@ -4620,6 +4620,21 @@ void BrowserWindow::tabChanged(Tab& tab, unsigned changes)
         showStatus(QStringLiteral("This page stopped working. Reload it to try again."), 10000);
 }
 
+void BrowserWindow::pagePicture(Tab& tab, const summit::desktop::Icon* icon)
+{
+    auto* box = container(tab);
+    if (!box || !tab.mirror()) return;
+    delete box->findChild<QLabel*>(QStringLiteral("summit-shared-picture"));
+    if (!icon || icon->empty()) return;
+    auto* picture = new QLabel(box);
+    picture->setObjectName(QStringLiteral("summit-shared-picture"));
+    picture->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
+    picture->setScaledContents(true);
+    QImage image(icon->pixels.data(), icon->width, icon->height, icon->stride, QImage::Format_ARGB32_Premultiplied);
+    picture->setPixmap(QPixmap::fromImage(image.copy()));
+    box->layout()->addWidget(picture);
+}
+
 void BrowserWindow::pageCreated(Tab& tab)
 {
     auto* box = container(tab);

@@ -1496,7 +1496,7 @@ void Extensions::listTabsToName()
         if (window->isTor())
             continue;
         for (const auto& tab : window->tabs()) {
-            if (!pageOf(*tab))
+            if (!tab->mirror() && !pageOf(*tab))
                 (tab.get() == window->selected() ? front : others).push_back(tab->id());
         }
     }

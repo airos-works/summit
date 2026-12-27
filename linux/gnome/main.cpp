@@ -718,6 +718,10 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
         };
         toggle("Cycle through recently used tabs with Ctrl+Tab", profile.recentTabOrder,
             [](bool on) { Browser::shared().profile().recentTabOrder = on; });
+        toggle("Show the same tabs in every window", preferences.shareAcrossWindows, [](bool on) {
+            Browser::shared().profile().tabPreferences.shareAcrossWindows = on;
+            Browser::shared().sharingChanged();
+        });
         toggle("Open new tabs next to the current tab", preferences.newTabsNextToCurrent,
             [](bool on) { Browser::shared().profile().tabPreferences.newTabsNextToCurrent = on; });
         toggle("Return to the opener when closing a tab", preferences.returnToOpener,

@@ -4774,6 +4774,24 @@ void BrowserWindow::updateCrashNote(Tab& tab)
     adw_toast_overlay_add_toast(ADW_TOAST_OVERLAY(g_object_get_data(G_OBJECT(fWindow), "summit-toasts")), toast);
 }
 
+void BrowserWindow::pagePicture(Tab& tab, const summit::desktop::Icon* icon)
+{
+    auto* box = tabContainer(tab);
+    if (!box || !tab.mirror()) return;
+    auto* old = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(box), "summit-shared-picture"));
+    if (old) {
+        g_object_set_data(G_OBJECT(box), "summit-shared-picture", nullptr);
+        gtk_box_remove(GTK_BOX(box), old);
+    }
+    if (!icon || icon->empty()) return;
+    g_autoptr(GdkTexture) texture = IconTexture(*icon);
+    auto* picture = gtk_picture_new_for_paintable(GDK_PAINTABLE(texture));
+    gtk_widget_set_vexpand(picture, TRUE);
+    gtk_widget_set_hexpand(picture, TRUE);
+    gtk_box_append(GTK_BOX(box), picture);
+    g_object_set_data(G_OBJECT(box), "summit-shared-picture", picture);
+}
+
 void BrowserWindow::pageCreated(Tab& tab)
 {
     auto* container = tabContainer(tab);

@@ -258,6 +258,7 @@ void Window::dropTabs(const std::vector<uint64_t>& ids)
 
 bool Window::needsNoTab(const Tab& tab) const
 {
+    if (tab.mirror()) return false;
     if (!pinsOn() || !tab.fPinned || tab.fPinID.empty())
         return false;
     summit::PinnedTab about;
@@ -523,6 +524,7 @@ bool Window::pinTab(Tab& tab, bool pinned, const std::string& space)
         StripChange change(*this, "Unpin Tab");
         // First, so that it does not close with its pin.
         leavePin(tab, false);
+        fBrowser->publish(*this);
         fBrowser->changed(tab, TitleChanged); // its page's now
         if (mayPin(tab))
             changePins("Unpin Tab", [&](auto& pins, const auto& spaces) { return !summit::RemovePin(pins, spaces, pin).empty(); });
@@ -557,6 +559,7 @@ bool Window::pinTab(Tab& tab, bool pinned, const std::string& space)
     }
     fBrowser->markPinned(tab, true, target);
     tab.fPinID = made;
+    fBrowser->publish(*this);
     fBrowser->pinsChanged();
     return true;
 }

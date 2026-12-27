@@ -352,7 +352,7 @@ std::string Translation::languageName(const std::string& code)
 Tab* Translation::findTab(uint64_t id) const
 {
     for (const auto& window : fBrowser.windows())
-        if (Tab* tab = window->find(id))
+        if (Tab* tab = window->find(id); tab && !tab->mirror())
             return tab;
     return nullptr;
 }
