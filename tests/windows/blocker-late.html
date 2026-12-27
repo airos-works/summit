@@ -1,0 +1,21 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Late content blocker lists (#977)</title>
+<!-- Serve this as http://standard.example/late and http://free.example/late
+     using a loopback test proxy that also answers other.example. Set shields
+     down on free.example. Put /b21probe*$image in My filters. In a test
+     build shorten holdNavigation's timeout to 100 ms and start without a
+     compiled Store in the disposable profile. Open both pages before the
+     rules finish compiling. Count the requests in the server log. Initially
+     all four pairs should load. Afterwards only requests from standard.example
+     to other.example should stop, without a reload. -->
+<p>Request numbers sent to both hosts</p>
+<output></output>
+<script>
+let number = 0;
+setInterval(() => {
+    document.querySelector("output").value = ++number;
+    for (const host of [location.host, "other.example"])
+        new Image().src = "http://" + host + "/b21probe/" + location.host + "/" + number;
+}, 500);
+</script>
