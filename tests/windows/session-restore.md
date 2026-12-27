@@ -42,3 +42,9 @@ On Windows 10 at 200% scaling the extension saw all 400 tabs in order at
 the five-second sample, with 399 discarded. The test build created one
 tooltip window, down from 402 with the 0.1.868.1 engine. Browser CPU time
 over 40 seconds was about 1.9 seconds in both runs.
+
+To measure responsiveness, send the main window a `WM_NULL` message with
+`SendMessageTimeoutW` every 25 ms for 40 seconds after it appears. In one
+run per build, the longest wait fell from 172 ms to 33 ms. These are
+individual observations on the test PC. Repeat on the same machine with
+the same saved session when comparing builds.

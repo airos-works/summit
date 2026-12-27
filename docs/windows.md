@@ -689,7 +689,9 @@ then: the menu itself must fit on a small laptop's screen at 150 %.
 ### Touch (#906)
 
 [touch.html](../tests/windows/touch.html) shows page and inner scroll positions, zoom, pointer type,
-clicks and cancellations. The Windows 10 tests used injected contacts at 200% display scaling.
+clicks and cancellations. The Windows 10 tests used injected touch and pen input at 200% display
+scaling. A 320-pixel drag scrolled the page by 145 CSS pixels without clicking. The test also
+covered dragging a card after a long press. A physical touchscreen and pen remain untested.
 
 * **One finger** scrolls and glides on after a flick. The innermost box that can go that way has the whole drag. At
   its end the next drag moves what is around it, unless `overscroll-behavior` keeps it there. A box with scroll
