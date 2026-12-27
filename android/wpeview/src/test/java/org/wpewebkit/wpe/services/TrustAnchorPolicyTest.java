@@ -66,10 +66,10 @@ public class TrustAnchorPolicyTest {
         write(user, "ddd.0", userRoot);
 
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        assertEquals(1, TrustAnchorPolicy.write(shipped, out, system, removed, null));
+        assertEquals(1, TrustAnchorPolicy.write(shipped, out, system, false, removed, null));
         assertEquals(cutoff + one, out.toString("US-ASCII"));
         out.reset();
-        assertEquals(2, TrustAnchorPolicy.write(shipped, out, system, removed, user));
+        assertEquals(2, TrustAnchorPolicy.write(shipped, out, system, false, removed, user));
         assertEquals(cutoff + one + userRoot, out.toString("US-ASCII"));
     }
 
@@ -77,12 +77,12 @@ public class TrustAnchorPolicyTest {
         File system = temp.newFolder();
         write(system, "aaa.0", pem("YWJj"));
         assertThrows(IOException.class, () ->
-            TrustAnchorPolicy.write(pem("Y2E="), new ByteArrayOutputStream(), system, null, null));
+            TrustAnchorPolicy.write(pem("Y2E="), new ByteArrayOutputStream(), system, false, null, null));
     }
 
     private static String common(String shipped, File system, File removed) throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        TrustAnchorPolicy.write(shipped, out, system, removed, null);
+        TrustAnchorPolicy.write(shipped, out, system, false, removed, null);
         return out.toString("US-ASCII");
     }
 
@@ -148,7 +148,29 @@ public class TrustAnchorPolicyTest {
         String shipped = pem(NEW) + pem(OTHER_KEY);
         assertEquals(pem(OTHER_KEY), common(shipped, system, removed));
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        assertEquals(2, TrustAnchorPolicy.write(shipped, out, system, removed, user));
+        assertEquals(2, TrustAnchorPolicy.write(shipped, out, system, false, removed, user));
         assertEquals(pem(OTHER_KEY) + pem(OLD), out.toString("US-ASCII"));
+    }
+
+    private static String frozen(String shipped, File system, File removed) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        TrustAnchorPolicy.write(shipped, out, system, true, removed, null);
+        return out.toString("US-ASCII");
+    }
+
+    // Android 13: what its list lacks counts, what only it has doesn't, and what is switched off stays off.
+    @Test public void frozenSystemList() throws IOException {
+        File system = temp.newFolder(), removed = temp.newFolder();
+        String cutoff = "# Summit-Distrust-After digest 20260415235959Z\n";
+        write(system, "aaa.0", pem(OLD));
+        write(system, "bbb.0", pem("Y2Nk"));
+        assertEquals(cutoff + pem(NEW) + pem(OTHER_NAME), frozen(pem(NEW) + cutoff + pem(OTHER_NAME), system, removed));
+        // Only the older copy is there to be switched off.
+        write(removed, "aaa.0", pem(OLD));
+        assertEquals(pem(OTHER_NAME), frozen(pem(NEW) + pem(OTHER_NAME), system, removed));
+        assertThrows(IOException.class, () -> frozen(pem(NEW), system, removed));
+        // The folder's copy says nothing: the system's of that name does.
+        write(removed, "aaa.0", "");
+        assertEquals(pem(OTHER_NAME), frozen(pem(NEW) + pem(OTHER_NAME), system, removed));
     }
 }

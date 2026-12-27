@@ -15,7 +15,10 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 
-/** Public anchors must be trusted by both this build of Summit and Android. */
+/**
+ * Public anchors must be trusted by both this build of Summit and Android. Where Android's list can't be updated,
+ * Mozilla's alone counts, but for what the person switched off.
+ */
 final class TrustAnchorPolicy {
     private static final String BEGIN = "-----BEGIN CERTIFICATE-----";
     private static final String END = "-----END CERTIFICATE-----";
@@ -42,7 +45,8 @@ final class TrustAnchorPolicy {
         }
     }
 
-    static int write(String bundle, OutputStream out, File system, File removed, File user) throws IOException {
+    /** systemIsFrozen: Android's list is as old as the system image, so what it lacks says nothing. */
+    static int write(String bundle, OutputStream out, File system, boolean systemIsFrozen, File removed, File user) throws IOException {
         // Mozilla's certificates, by their base64 DER.
         Map<String, String> allowed = new LinkedHashMap<>();
         for (String part : bundle.split(BEGIN)) {
@@ -54,9 +58,9 @@ final class TrustAnchorPolicy {
             if (line.startsWith("# Summit-Distrust-After "))
                 out.write((line + "\n").getBytes(StandardCharsets.US_ASCII));
         }
-        int count = appendCommon(out, system, removed, allowed);
+        int count = appendPublic(out, system, systemIsFrozen, removed, allowed);
         if (count == 0)
-            throw new IOException("No common public trust anchors");
+            throw new IOException("No public trust anchors");
         if (user != null)
             count += append(out, user);
         return count;
@@ -84,8 +88,9 @@ final class TrustAnchorPolicy {
         return start < 0 || end <= start + BEGIN.length() ? null : encoded(pem.substring(start + BEGIN.length(), end));
     }
 
-    /** The system's authorities that Mozilla has too, but for those the person switched off, in whichever copy. */
-    private static int appendCommon(OutputStream out, File system, File removed, Map<String, String> allowed) throws IOException {
+    /** Mozilla's authorities that the system has too, or all where its list is frozen, but for those the person switched
+     *  off, in whichever copy. */
+    private static int appendPublic(OutputStream out, File system, boolean systemIsFrozen, File removed, Map<String, String> allowed) throws IOException {
         Set<String> off = switchedOff(removed);
         Set<String> same = new HashSet<>();
         Set<String> others = new HashSet<>();
@@ -98,7 +103,7 @@ final class TrustAnchorPolicy {
             if (removed != null && new File(removed, file.getName()).exists()) {
                 if (encoded != null)
                     off.add(identity(encoded));
-            } else if (encoded != null)
+            } else if (!systemIsFrozen && encoded != null)
                 (allowed.containsKey(encoded) ? same : others).add(encoded);
         }
         off.remove("");
@@ -110,10 +115,12 @@ final class TrustAnchorPolicy {
         int count = 0;
         // Mozilla's copy is the one written: its limits name that one.
         for (Map.Entry<String, String> entry : allowed.entrySet()) {
-            boolean isSame = same.contains(entry.getKey());
-            if (isSame ? !off.isEmpty() && off.contains(identity(entry.getKey()))
-                       : identities.isEmpty() || !identities.contains(identity(entry.getKey())) || off.contains(identity(entry.getKey())))
-                continue;
+            boolean requireIdentity = !systemIsFrozen && !same.contains(entry.getKey());
+            if (requireIdentity || !off.isEmpty()) {
+                String id = identity(entry.getKey());
+                if (off.contains(id) || (requireIdentity && !identities.contains(id)))
+                    continue;
+            }
             out.write(entry.getValue().getBytes(StandardCharsets.US_ASCII));
             out.write('\n');
             count++;

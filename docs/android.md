@@ -710,15 +710,18 @@ profile format matches the compiler's.
   on where the site allows none (HSTS), and frames and what a page embeds never
   ask. One removed from the list is refused again once Summit restarts: the
   engine keeps it until then.
-- **Certificates** (#408, #480, #415). A public root must appear in both
-  Summit's Mozilla bundle and Android's enabled system authorities.
+- **Certificates** (#408, #480, #415, #1305). On Android 14 and later a
+  public root must appear in both Summit's Mozilla bundle and Android's
+  enabled system authorities. On Android 13 the system image can lack newer
+  authorities, so Summit accepts the Mozilla bundle except for authorities
+  disabled in Android.
   When the network process starts it compares the DER certificates in the
   APK with the updatable Conscrypt module's roots
   (`/apex/com.android.conscrypt/cacerts`, where available). Where the bytes
   differ, the same subject name and the same public key together are the
   same authority: some are issued again, and Android 13 has the older
   certificates of Google's roots. An authority the person turned off is
-  skipped in every copy. It writes Mozilla's certificates of those common roots and
+  skipped in every copy. It writes Mozilla's copies of the selected roots and
   the Mozilla issuance cutoffs to `cache/tls-anchors.pem` (wpeview's
   `TrustAnchors`), and its native start makes that the TLS backend's default
   database (`g_tls_backend_set_default_database`, `EntryPoint.cpp`). Before,
