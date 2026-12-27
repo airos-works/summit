@@ -48123,6 +48123,67 @@ index 57d757115adc6c9122da90a0df6450b8d73b2cbe..07db30bab31b44dbb07ee600bc158e62
      return { text(), direction };
  }
  
+diff --git a/Source/WebCore/html/MediaElementSession.cpp b/Source/WebCore/html/MediaElementSession.cpp
+index 849c6352c8d801b0a5063a4254cdd176bbd793d7..a615a7b194e189fc3ab739cb8ae3286bdafe12bd 100644
+--- a/Source/WebCore/html/MediaElementSession.cpp
++++ b/Source/WebCore/html/MediaElementSession.cpp
+@@ -51,6 +51,9 @@
+ #include "Navigator.h"
+ #include "NowPlayingInfo.h"
+ #include "Page.h"
++#if USE(SUMMIT)
++#include "SummitPageFreezing.h"
++#endif
+ #include "PlatformMediaSessionManager.h"
+ #include "RenderBoxInlines.h"
+ #include "RenderMediaInlines.h"
+@@ -745,7 +748,18 @@ bool MediaElementSession::canShowControlsManager(PlaybackControlsPurpose purpose
+     if (!element)
+         return false;
+ 
++#if USE(SUMMIT)
++    // A media key is a user action. Keep a previously playing, paused
++    // track eligible for Now Playing when background autoplay permission
++    // expires. Only Summit's own tab freeze can be undone by the key.
++    const bool pausedTrack = purpose == PlaybackControlsPurpose::NowPlaying && element->paused()
++        && element->hasEverNotifiedAboutPlaying() && element->hasSource() && !element->ended() && !element->error();
++    RefPtr page = element->document().page();
++    const bool frozenTrack = pausedTrack && page && summitPageIsFrozen(*page);
++    if ((element->isSuspended() && !frozenTrack) || !element->inActiveDocument()) {
++#else
+     if (element->isSuspended() || !element->inActiveDocument()) {
++#endif
+         INFO_LOG(LOGIDENTIFIER, "returning FALSE: isSuspended()");
+         return false;
+     }
+@@ -811,6 +825,12 @@ bool MediaElementSession::canShowControlsManager(PlaybackControlsPurpose purpose
+         return false;
+     }
+ 
++#if USE(SUMMIT)
++    // This affects display only. Actual playback still goes through the
++    // usual permission checks when the media command is delivered.
++    if (pausedTrack && page && !page->isVisible())
++        return true;
++#endif
+     if (!playbackStateChangePermitted(MediaPlaybackState::Playing)) {
+         INFO_LOG(LOGIDENTIFIER, "returning FALSE: playback not permitted");
+         return false;
+@@ -1566,6 +1586,14 @@ void MediaElementSession::didReceiveRemoteControlCommand(RemoteControlCommandTyp
+     if (!element)
+         return;
+ 
++#if USE(SUMMIT)
++    // Resume before selecting the element or dispatching the site's own
++    // handler. The normal wake timer keeps a page playing audio awake.
++    if (commandType != RemoteControlCommandType::NoCommand) {
++        if (RefPtr page = element->document().page())
++            summitWakeFrozenPage(*page);
++    }
++#endif
+     RefPtr session = mediaSession();
+     if (!session || !session->hasActiveActionHandlers()) {
+ #if ENABLE(MEDIA_STREAM)
 diff --git a/Source/WebCore/html/HTMLVideoElement.cpp b/Source/WebCore/html/HTMLVideoElement.cpp
 index 5523ad633c7627dd79e7b8ae059a393ae4adeb71..3fad0570cb4241b028314687436cb13395694035 100644
 --- a/Source/WebCore/html/HTMLVideoElement.cpp
@@ -65252,7 +65313,7 @@ index 08a4f6c8141b5c4c9376eb37ed48dea73992d0a5..4be3ec7f3af23cb2d3ff0a63ddadc760
  {
      notImplemented();
 diff --git a/Source/WebCore/platform/audio/glib/MediaSessionGLib.cpp b/Source/WebCore/platform/audio/glib/MediaSessionGLib.cpp
-index 4b0830fb7f7e4819681503c701f085ffd9b6874c..d983c49ef37f78525bc39209517587176bd7836f 100644
+index 4b0830fb7f7e4819681503c701f085ffd9b6874c..a8d29956144dd4d24a992bef0c7e756adeb84af5 100644
 --- a/Source/WebCore/platform/audio/glib/MediaSessionGLib.cpp
 +++ b/Source/WebCore/platform/audio/glib/MediaSessionGLib.cpp
 @@ -23,7 +23,17 @@
@@ -65391,6 +65452,34 @@ index 4b0830fb7f7e4819681503c701f085ffd9b6874c..d983c49ef37f78525bc3920951758717
  
      GVariantBuilder artistBuilder;
      g_variant_builder_init(&artistBuilder, G_VARIANT_TYPE("as"));
+@@ -330,12 +428,25 @@ GVariant* MediaSessionGLib::getMetadataAsGVariant(std::optional<NowPlayingInfo>
+ GVariant* MediaSessionGLib::getPlaybackStatusAsGVariant(std::optional<const PlatformMediaSessionInterface*> session)
+ {
+     auto state = [this, session = WTF::move(session)]() -> PlatformMediaSession::State {
++        auto playbackState = [](const PlatformMediaSessionInterface& player) {
++#if USE(SUMMIT)
++            // Hiding an already paused tab interrupts silent playback.
++            // Report the paused track consistently to MPRIS subscribers
++            // and property readers, without ending the interruption.
++            if (player.state() == PlatformMediaSession::State::Interrupted
++                && player.interruptionType() == PlatformMediaSession::InterruptionType::EnteringBackground
++                && player.stateToRestore() == PlatformMediaSession::State::Paused
++                && player.isNowPlayingEligible())
++                return PlatformMediaSession::State::Paused;
++#endif
++            return player.state();
++        };
+         if (session)
+-            return session.value()->state();
++            return playbackState(*session.value());
+ 
+         auto nowPlayingSession = m_manager.nowPlayingEligibleSession();
+         if (nowPlayingSession)
+-            return nowPlayingSession->state();
++            return playbackState(*nowPlayingSession);
+ 
+         return PlatformMediaSession::State::Idle;
+     }();
 diff --git a/Source/WebCore/platform/audio/glib/MediaSessionGLib.h b/Source/WebCore/platform/audio/glib/MediaSessionGLib.h
 index 999c04cce2eac33fff2c71be1487aecc75904f5f..0516837f579b5b6824edbdad16aadb5fd9dc2de6 100644
 --- a/Source/WebCore/platform/audio/glib/MediaSessionGLib.h

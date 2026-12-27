@@ -2601,6 +2601,16 @@ GNOME's message tray and KDE's media player show what a page plays, and their
 buttons reach the page (MPRIS). They get the title, the artist, the album and
 the picture from the page's media session.
 
+When a track is paused in a hidden tab, the desktop keeps its title. Play
+wakes the frozen tab before WebKit dispatches the command to the page or
+the player. To check this on both desktops with the x86-64 build and its
+media plugins, run
+`SUMMIT_LINUX_NETWORK=none tools/linux/run.sh tools/linux/test-mpris.sh`.
+Add `--handlers` to exercise the page's own Media Session callbacks or
+`--pause-first` to switch tabs after pausing the track. The test
+uses a local audio page, sets the freeze delay to a minute, and checks that
+playback continues past the temporary wake period.
+
 The picture is Summit's own copy of what the page has loaded. The page's web
 process, which can write no files, makes a PNG of at most 512 pixels a side
 and sends it to the browser (`linux/common/PlayerPicture.cpp`). The browser
