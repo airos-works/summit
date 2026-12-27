@@ -2485,6 +2485,9 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     }
     RefreshBookmarks();
 #if SUMMIT_MODERN_WEBKIT
+    fShareReady = !fPrivate && !fTor && !fSmall && !fPopup && !fExtensionPopup && fWebApp.empty() && !fMobile;
+    fSharePlaceholder = fTabPrefs.shareAcrossWindows && options.urls.empty() && options.session.tabs.empty() && !options.newPage && !options.empty;
+    PublishSharedTabs();
     // Before it is shown: its pages are laid out once.
     if (options.session.maximized && !options.frame.IsValid() && !fMobile && !fSmall && !fPopup) BWindow::Zoom();
 #endif
@@ -3734,6 +3737,11 @@ void BrowserWindow::SelectAfterRemoval(int64 fallback)
 void BrowserWindow::SelectTab(int64 id, bool forClose, const std::set<int64>& highlighted)
 {
 #if SUMMIT_MODERN_WEBKIT
+    if (auto* row = FindTabByID(id); row && row->mirror) {
+        fTakeShared = row->sharedID;
+        PublishSharedTabs();
+        return;
+    }
     if (!UsePin(id)) return;
     if (fPreviewPage && id != fPreview.page && FindTabByID(id))
         FinishLinkPreview(fPreview.page, false, false);
@@ -3924,6 +3932,11 @@ void BrowserWindow::CloseTab(int64 id)
 {
 #if SUMMIT_MODERN_WEBKIT
     if (fClosingWindow) return;
+    if (auto* row = FindTabByID(id); row && row->mirror) {
+        fCloseShared = fTakeShared = row->sharedID;
+        PublishSharedTabs();
+        return;
+    }
     if (fPreviewPage && id == fPreview.page) {
         FinishLinkPreview(id, false);
         return;
@@ -4364,6 +4377,8 @@ void BrowserWindow::FinishCloseTab(int64 id)
 #endif
 #if SUMMIT_MODERN_WEBKIT
         const std::string closedPin = fTabs[i].pinID;
+        if (fShareJoined && fTabs[i].sharedID && !fClosingWindow) fSharedClosed.push_back(fTabs[i].sharedID);
+        RemoveSharedPicture(fTabs[i]);
 #endif
         fTabs.erase(fTabs.begin() + i);
 #if SUMMIT_MODERN_WEBKIT
@@ -5068,13 +5083,13 @@ void BrowserWindow::SyncBrowserWindow(const std::vector<int64>& moved)
     for (auto& tab : fTabs) {
         // An off-the-record visit's page (#345) is in a session of its own,
         // which extensions are not told of.
-        if (tab.offTheRecord) continue;
+        if (tab.offTheRecord || tab.mirror) continue;
         views.push_back(tab.view);
         if (tab.highlighted)
             highlightedViews.push_back(tab.view);
     }
     auto* active = FindTabByID(SelectedTabID());
-    if (active && active->offTheRecord) active = nullptr;
+    if (active && (active->mirror || active->offTheRecord)) active = nullptr;
     // The window's type and state, and its tabs' hidden and split view
     // state, before the tabs: windows.onCreated and tabs.onCreated see them.
     ReportExtensionTabProperties();
@@ -6296,6 +6311,13 @@ void BrowserWindow::WindowActivated(bool active)
     BrowserWindowBase::WindowActivated(active);
     UpdatePulse();
 #if SUMMIT_MODERN_WEBKIT
+    if (fShareJoined) {
+        if (auto* tab = FindTabByID(fSelected)) {
+            if (active && tab->mirror) fTakeShared = tab->sharedID;
+            if (!active && !tab->mirror) RequestTabPicture(fSelected);
+        }
+        PublishSharedTabs();
+    }
     if (!active && fTabCycle.Active()) { fTabCycle.Cancel(); HideTabSwitcher(); fStatus->SetText(""); }
     if (!active && fCardTab && !fCardFocused) CloseTabCard();
     if (!active) {
@@ -6371,6 +6393,7 @@ void BrowserWindow::RefreshChrome()
 {
 #if SUMMIT_MODERN_WEBKIT
     if (fManyTabs) return;
+    PublishSharedTabs();
     PublishOpenTabs();
     PlaceLiveFolders();
     if (fPreviewPage) {
@@ -8602,7 +8625,7 @@ void BrowserWindow::ExitPageFullScreen()
 void BrowserWindow::SaveSession()
 {
 #if SUMMIT_MODERN_WEBKIT
-    if (fClosingWindow) return;
+    if (fClosingWindow || fShareRetired || (fShareJoined && !fSaveShared)) return;
 #endif
     // Private windows are not reopened, nor are web apps' (their launchers
     // do), nor extensions' popup windows (a wallet's confirmation), nor small

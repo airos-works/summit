@@ -7,6 +7,7 @@
 #include "ui/LinkPrivacyService.h"
 #include "core/ClosedPipe.h"
 #include "core/TabHygiene.h"
+#include "core/SharedTabs.h"
 #include "core/TabOrganizer.h"
 #include "core/SiteForgetting.h"
 #include "core/SiteDefaults.h"
@@ -1277,6 +1278,9 @@ public:
             auto record = std::find_if(fWindows.begin(), fWindows.end(), [&](const WindowRecord& window) { return window.messenger == sender; });
             if (record == fWindows.end()) return;
             const uint64 key = record->key;
+#if SUMMIT_MODERN_WEBKIT
+            fSharedStrip.Leave(key);
+#endif
             const bool privateWindow = record->privateBrowsing && !record->tor;
             const bool torWindow = record->tor;
             fWindows.erase(record);
@@ -1343,7 +1347,15 @@ public:
         if (message->what == summit::kCloseWindowRequest) {
             BMessenger sender;
             if (fQuitting || message->FindMessenger("window", &sender) != B_OK) return;
-            if (AskBeforeWindowCloses(sender, message->GetInt32("tabs", 0))) return;
+            bool retained = false;
+            for (auto& current : fWindows) {
+                if (current.messenger != sender || !fSharedStrip.Contains(current.key)) continue;
+                retained = std::any_of(fWindows.begin(), fWindows.end(), [&](const auto& peer) {
+                    return peer.key != current.key && fSharedStrip.Contains(peer.key);
+                });
+                if (retained && !ShareTabs(*message, current.key)) return;
+            }
+            if (!retained && AskBeforeWindowCloses(sender, message->GetInt32("tabs", 0))) return;
             // Closing the last window quits, which keeps its tabs for next
             // time; not other profiles' Summits (#157).
             if (fWindows.size() <= 1) {
@@ -1767,6 +1779,7 @@ public:
                 if (message->HasBool("tabs_next_to_current")) {
                     auto& tabs = profile.tabPreferences;
                     const auto before = tabs;
+                    tabs.shareAcrossWindows = message->GetBool("share_tabs", tabs.shareAcrossWindows);
                     tabs.newTabsNextToCurrent = message->GetBool("tabs_next_to_current", false);
                     tabs.returnToOpener = message->GetBool("tabs_return_to_opener", false);
                     tabs.hoverCards = message->GetBool("tabs_hover_cards", tabs.hoverCards);
@@ -1910,6 +1923,10 @@ public:
         }
         if (message->what == summit::kOpenInMainWindow) {
             if (!fQuitting) OpenInMainWindow(*message);
+            return;
+        }
+        if (message->what == summit::kShareTabs) {
+            if (!fQuitting) ShareTabs(*message);
             return;
         }
         if (message->what == summit::kTransferTab) {
@@ -3023,6 +3040,28 @@ private:
     };
     // Most recently active first.
     std::vector<WindowRecord> fWindows;
+#if SUMMIT_MODERN_WEBKIT
+    summit::SharedTabs fSharedStrip;
+    // Do not wait on another looper while holding a window lock. If one
+    // is busy the application tries the entire operation on its next turn.
+    bool ShareTabs(const BMessage& request, uint64 closing = 0)
+    {
+        std::vector<summit::BrowserWindow*> windows;
+        for (auto& record : fWindows) {
+            if (record.privateBrowsing || record.tor || !record.webApp.empty() || record.onePage) continue;
+            if (record.messenger.LockTargetWithTimeout(0) != B_OK) {
+                for (auto* window : windows) window->Unlock();
+                BMessageRunner::StartSending(BMessenger(this), &request, 20000, 1);
+                return false;
+            }
+            windows.push_back(record.window);
+        }
+        summit::BrowserWindow::ShareTabs(fSharedStrip, windows, request.GetUInt64("source", 0), closing);
+        for (auto* window : windows) window->Unlock();
+        // A page that couldn't leave its original window must stay open.
+        return !closing || !fSharedStrip.Contains(closing);
+    }
+#endif
     // What the window says about a profile that cannot be saved, while it can't.
     std::string fSavingNotice;
     uint64 fNextWindowKey = 1;
@@ -6093,6 +6132,7 @@ private:
         state.recentTabOrder = fShared->Read([](const summit::Profile& profile) { return profile.recentTabOrder; });
         {
             const auto tabs = fShared->Read([](const summit::Profile& profile) { return profile.tabPreferences; });
+            state.shareAcrossWindows = tabs.shareAcrossWindows;
             state.newTabsNextToCurrent = tabs.newTabsNextToCurrent;
             state.returnToOpener = tabs.returnToOpener;
             state.unreadBadges = tabs.unreadBadges;
@@ -6198,6 +6238,7 @@ private:
             state.AddBool("website_colors", profile.useWebsiteColors);
             state.AddBool("restore_session", profile.restoreSession);
             state.AddBool("recent_tab_order", profile.recentTabOrder);
+            state.AddBool("share_tabs", profile.tabPreferences.shareAcrossWindows);
             state.AddBool("tabs_next_to_current", profile.tabPreferences.newTabsNextToCurrent);
             state.AddBool("tabs_return_to_opener", profile.tabPreferences.returnToOpener);
             state.AddBool("tabs_unread_badges", profile.tabPreferences.unreadBadges);

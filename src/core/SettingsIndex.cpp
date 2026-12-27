@@ -60,6 +60,7 @@ const std::vector<Setting> kSettings {
         "Show light pages dark in the dark appearance", "", "", "", "appearance"},
     {"scroll-toolbar", "Hide the toolbar while scrolling down", "general", "auto-hide toolbar, auto hide, hide address bar, more room, compact", All4, "", "", "", "", "appearance"},
     {"tab-cards", "Show a card with the page when pointing at a tab", "general", "hover card, thumbnail, preview, memory use", All4, "", "", "", "", "tabs"},
+    {"tabs-shared", "Show the same tabs in every window", "general", "shared tabs, multiple windows, mirror", All4, "", "", "", "", "tabs"},
     {"tabs-next", "Open new tabs next to the current tab", "general", "new tab position, tab order", All4, "", "", "", "", "tabs"},
     {"tabs-opener", "Return to the opener when closing a tab", "general", "close tab, parent tab", All4, "Closing a tab goes back to the tab that opened it", "", "", "", "tabs"},
     {"switch-open-field", "Switch to the tab that has a link's page open", "general", "duplicate tabs, already open, reuse tab, focus open tab, same page", All4,

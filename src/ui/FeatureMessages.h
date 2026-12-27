@@ -87,6 +87,7 @@ constexpr uint32 kGroupPanelPick = 'gppk';
 // or "target" (that window). kDetachTab, to the window with the tab:
 // "id", "target" (the window it goes to). kAdoptTab, to that window: "tab"
 // (a pointer to the detached tab, which it then owns) and "index".
+constexpr uint32 kShareTabs = 'shTb';
 constexpr uint32 kTransferTab = 'ttrn';
 constexpr uint32 kDetachTab = 'tdet';
 // Open in Small Window, and in one Open in Main Window (#716); kTransferTab's

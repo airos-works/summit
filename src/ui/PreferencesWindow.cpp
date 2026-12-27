@@ -165,6 +165,8 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
         new BMessage(recentTabOrderToggled));
     fRecentTabOrder->SetValue(state.recentTabOrder ? B_CONTROL_ON : B_CONTROL_OFF);
     // Tabs (#632, #633, #645).
+    fShareTabs = new BCheckBox("tabs-shared", "Show the same tabs in every window", new BMessage(tabPreferenceChanged));
+    fShareTabs->SetValue(state.shareAcrossWindows ? B_CONTROL_ON : B_CONTROL_OFF);
     fTabsNextToCurrent = new BCheckBox("tabs-next", "Open new tabs next to the current tab", new BMessage(tabPreferenceChanged));
     fTabsNextToCurrent->SetValue(state.newTabsNextToCurrent ? B_CONTROL_ON : B_CONTROL_OFF);
     fReturnToOpener = new BCheckBox("tabs-opener", "Closing a tab goes back to the tab that opened it",
@@ -373,6 +375,7 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
             .Add(fRecentTabOrder)
             .Add(fHoverCards)
             .Add(fSwitcherCards)
+            .Add(fShareTabs)
             .Add(fTabsNextToCurrent)
             .Add(fReturnToOpener)
 #if SUMMIT_MODERN_WEBKIT
@@ -1952,6 +1955,7 @@ void PreferencesWindow::SendTabPreferences()
         return item && item->Message() ? item->Message()->GetString("value", "") : "";
     };
     BMessage changed(kPreferencesChanged);
+    changed.AddBool("share_tabs", fShareTabs->Value() == B_CONTROL_ON);
     changed.AddBool("tabs_next_to_current", fTabsNextToCurrent->Value() == B_CONTROL_ON);
     changed.AddBool("tabs_return_to_opener", fReturnToOpener->Value() == B_CONTROL_ON);
     changed.AddBool("tabs_unread_badges", fUnreadBadges->Value() == B_CONTROL_ON);
@@ -1971,6 +1975,7 @@ void PreferencesWindow::ShowTabPreferences(const BMessage& message)
             if (item->Message() && value == item->Message()->GetString("value", "")) item->SetMarked(true);
     };
     bool flag = false;
+    if (message.FindBool("share_tabs", &flag) == B_OK) fShareTabs->SetValue(flag ? B_CONTROL_ON : B_CONTROL_OFF);
     if (message.FindBool("tabs_next_to_current", &flag) == B_OK) fTabsNextToCurrent->SetValue(flag ? B_CONTROL_ON : B_CONTROL_OFF);
     if (message.FindBool("tabs_return_to_opener", &flag) == B_OK) fReturnToOpener->SetValue(flag ? B_CONTROL_ON : B_CONTROL_OFF);
     if (message.FindBool("tabs_unread_badges", &flag) == B_OK) fUnreadBadges->SetValue(flag ? B_CONTROL_ON : B_CONTROL_OFF);

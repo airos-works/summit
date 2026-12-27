@@ -4,6 +4,8 @@
 // pop-ups (#73), app links from redirects (#64), Picture in Picture (#74),
 // spelling (#66), saved passwords (#67) and printing (#65).
 #include "BrowserWindow.h"
+#include "core/SharedTabs.h"
+#include <Bitmap.h>
 #include "PageCover.h"
 #include "CloseQuestionWindow.h"
 #include "core/SiteDefaults.h"
@@ -611,6 +613,265 @@ void BrowserWindow::TabDraggedOut(int64 id, BPoint where)
     transfer.AddBool("tor", fTor);
     transfer.AddBool("last", fTabs.size() == 1);
     be_app->PostMessage(&transfer);
+}
+
+// The application looper serialises changes to a shared strip. It holds the
+// ordinary windows only after non-blocking locks on all of them succeed.
+// Never send a synchronous request to another looper during a handover.
+namespace {
+class SharedPicture final : public BView {
+public:
+    SharedPicture(BRect frame, std::shared_ptr<const BBitmap> picture)
+        : BView(frame, "shared-page", B_FOLLOW_ALL, B_WILL_DRAW | B_FULL_UPDATE_ON_RESIZE), fPicture(std::move(picture)) { }
+    void Draw(BRect) override
+    {
+        if (fPicture) DrawBitmap(fPicture.get(), fPicture->Bounds(), Bounds());
+        else DrawString("Click to show this page", BPoint(24, 40));
+    }
+    void MouseDown(BPoint) override
+    {
+        if (Window()) Window()->PostMessage(kSelectTab);
+    }
+private:
+    std::shared_ptr<const BBitmap> fPicture;
+};
+}
+
+void BrowserWindow::PublishSharedTabs()
+{
+    if (!fShareReady || fSharing || fSharePending || fClosingWindow
+        || (!fShareJoined && !fTabPrefs.shareAcrossWindows)) return;
+    BMessage change(kShareTabs);
+    change.AddUInt64("source", fKey);
+    fSharePending = be_app->PostMessage(&change) == B_OK;
+}
+
+void BrowserWindow::RemoveSharedPicture(Tab& tab)
+{
+    if (auto* picture = std::exchange(tab.sharedPicture, nullptr)) {
+        picture->RemoveSelf();
+        delete picture;
+    }
+}
+
+// Only a mirror or the untouched home page of a new window.
+void BrowserWindow::EraseSharedTab(size_t i)
+{
+    auto& tab = fTabs[i];
+    RemoveSharedPicture(tab);
+    if (tab.id == fSelected) fSelected = 0;
+    tab.view->RemoveSelf();
+    delete tab.view;
+    fTabs.erase(fTabs.begin() + i);
+}
+
+void BrowserWindow::ShareTabs(SharedTabs& strip, const std::vector<BrowserWindow*>& windows, uint64 source, uint64 closing)
+{
+    static int64 next = 1; // The application looper alone allocates these.
+    const auto at = [&](uint64 key) -> BrowserWindow* {
+        for (auto* window : windows)
+            if (window->fKey == key) return window;
+        return nullptr;
+    };
+    auto* editor = at(source);
+    if (editor) editor->fSharePending = false;
+    if (editor && !editor->fTabPrefs.shareAcrossWindows) {
+        for (auto* window : windows) {
+            if (!window->fShareJoined) continue;
+            window->fShareJoined = window->fSaveShared = false;
+            for (size_t i = window->fTabs.size(); i--;) {
+                auto& tab = window->fTabs[i];
+                if (tab.mirror) window->EraseSharedTab(i);
+                else tab.sharedID = 0;
+            }
+            window->fSharedClosed.clear();
+            window->fTakeShared = window->fCloseShared = 0;
+            if (window->fTabs.empty()) window->CreateTab(window->HomeAddress());
+            else if (!window->fSelected) window->SelectTab(window->fTabs.front().id);
+            window->RefreshChrome();
+            window->SaveSession();
+        }
+        strip = {};
+        return;
+    }
+    if (!closing && (!editor || !editor->fShareReady || editor->fClosingWindow)) return;
+    const auto find = [](BrowserWindow* window, int64 key) -> Tab* {
+        if (window && key)
+            for (auto& tab : window->fTabs)
+                if (tab.sharedID == key) return &tab;
+        return nullptr;
+    };
+    auto rowOf = [](Tab& tab) {
+        if (!tab.sharedID) tab.sharedID = next++;
+        return TabStrip::Tab { tab.sharedID, tab.pinned, tab.group, tab.pinFolder };
+    };
+    if (editor) {
+        // A peer can receive the profile's pin change before it has seen
+        // the shared strip. Only the owner supplies a row's pin state.
+        for (auto& tab : editor->fTabs) {
+            if (!tab.mirror) continue;
+            auto* owner = at(strip.Owner(tab.sharedID));
+            if (auto* live = find(owner, tab.sharedID)) {
+                tab.pinned = live->pinned;
+                tab.pinID = live->pinID;
+                tab.pinTarget = live->pinTarget;
+                tab.pinTitle = live->pinTitle;
+            }
+        }
+        std::stable_partition(editor->fTabs.begin(), editor->fTabs.end(), [](const auto& tab) { return tab.pinned; });
+        TabStrip local;
+        int64 selected = 0;
+        if (!editor->fShareJoined) {
+            if (editor->fSharePlaceholder && editor->fTabs.size() == 1 && !strip.Strip().tabs.empty()
+                && editor->fTabs.front().url == editor->HomeAddress() && !editor->fTabs.front().pinned) {
+                editor->EraseSharedTab(0);
+                for (auto* peer : windows) {
+                    if (!strip.Contains(peer->fKey)) continue;
+                    selected = strip.Selected(peer->fKey);
+                    editor->fSpace = peer->fSpace;
+                    break;
+                }
+                editor->fTakeShared = selected;
+            }
+            editor->fSharePlaceholder = false;
+        }
+        for (auto& tab : editor->fTabs) {
+            local.tabs.push_back(rowOf(tab));
+            if (tab.id == editor->fSelected) selected = tab.sharedID;
+        }
+        if (!editor->fShareJoined) {
+            if (!strip.Join(editor->fKey, BrowsingKind::Ordinary, local, selected)) return;
+            editor->fShareJoined = true;
+        } else {
+            for (auto id : editor->fSharedClosed) strip.Close(editor->fKey, id);
+            editor->fSharedClosed.clear();
+            strip.Publish(editor->fKey, strip.Revision(), std::move(local));
+            if (selected) strip.Select(editor->fKey, selected);
+        }
+    }
+    for (auto* window : windows)
+        if (window->fShareJoined) window->fSharing = true;
+    for (auto* window : windows) {
+        if (!window->fShareJoined) continue;
+        for (size_t i = window->fTabs.size(); i--;)
+            if (window->fTabs[i].mirror && !strip.Owner(window->fTabs[i].sharedID)) window->EraseSharedTab(i);
+        size_t index = 0;
+        for (auto& row : strip.Strip().tabs) {
+            auto* owner = at(strip.Owner(row.id));
+            auto* live = find(owner, row.id);
+            if (!live) continue;
+            auto* tab = find(window, row.id);
+            if (!tab) {
+                auto* view = new BWebKitView(window->PageCardFrame(), "shared-tab", BMessenger(window),
+                    B_FOLLOW_ALL, window->fWebKitContext);
+                if (view->InitCheck() != B_OK) { delete view; continue; }
+                window->fCards->AddView(view);
+                Tab picture {};
+                picture.id = window->fNextID++;
+                picture.sharedID = row.id;
+                picture.mirror = true;
+                picture.view = view;
+                picture.messenger = BMessenger(view);
+                window->fTabs.push_back(std::move(picture));
+                tab = &window->fTabs.back();
+            }
+            if (tab->mirror) {
+                tab->url = live->offTheRecord ? std::string() : live->url;
+                tab->title = live->offTheRecord ? std::string() : live->title;
+                tab->space = live->space;
+                tab->pinned = live->pinned;
+                tab->pinID = live->pinID;
+                tab->pinTitle = live->pinTitle;
+                tab->pinTarget = live->pinTarget;
+                tab->sessionState = live->offTheRecord ? std::string() : live->sessionState;
+            }
+            auto here = tab - window->fTabs.data();
+            if (size_t(here) > index)
+                std::rotate(window->fTabs.begin() + index, window->fTabs.begin() + here, window->fTabs.begin() + here + 1);
+            ++index;
+        }
+    }
+    const auto take = [&](SharedTabs::Transfer move) {
+        auto* from = at(move.from);
+        auto* to = at(move.to);
+        auto* live = find(from, move.tab);
+        auto* picture = find(to, move.tab);
+        if (!live || !picture || live->mirror || !picture->mirror || live->closeRequested || live->offTheRecord) return false;
+        if (!strip.Adopt(move)) return false;
+        if (from->fFullScreenTab == live->id) from->ExitPageFullScreen();
+        if (from->fPictureInPictureTab == live->id) from->EndPictureInPicture();
+        from->DropTabAuthentications(live->id);
+        from->CloseDeveloperTools(*live, true);
+        from->RemoveUnloadedPage(*live);
+        from->RemoveCrashView(*live);
+        from->RemoveLoadErrorView(*live, false);
+        to->RemoveSharedPicture(*picture);
+        const BMessenger before(live->view);
+        live->view->RemoveSelf();
+        picture->view->RemoveSelf();
+        std::swap(*live, *picture);
+        std::swap(live->id, picture->id); // local IDs name strip positions
+        const auto attach = [](BrowserWindow* window, Tab& tab) {
+            window->fCards->AddView(tab.view);
+            tab.messenger = BMessenger(tab.view);
+            tab.view->SetNotificationTarget(BMessenger(window));
+            tab.card = tab.view;
+        };
+        attach(from, *live);
+        attach(to, *picture);
+        BMessage moved(kPageMoved);
+        moved.AddMessenger("view", before);
+        moved.AddMessenger("to", picture->messenger);
+        be_app->PostMessage(&moved);
+        return true;
+    };
+    if (closing) {
+        auto* leaving = at(closing);
+        for (auto move : strip.BeforeClose(closing)) take(move);
+        if (leaving && strip.Leave(closing)) {
+            leaving->fShareRetired = true;
+            leaving->fShareReady = leaving->fShareJoined = leaving->fSharing = false;
+            leaving->fShared->RemoveWindowSession(closing);
+        }
+    } else if (editor && editor->fTakeShared) {
+        const int64 key = std::exchange(editor->fTakeShared, 0);
+        const auto owner = strip.Owner(key);
+        if (owner == int64(editor->fKey) || take({ key, owner, int64(editor->fKey) })) {
+            if (auto* live = find(editor, key)) {
+                strip.Select(editor->fKey, key);
+                BMessage select(editor->fCloseShared == key ? kCloseTab : editor->fPinShared ? kPinTab : kSelectTab);
+                if (editor->fPinShared) select.AddBool("pinned", *editor->fPinShared);
+                select.AddInt64("id", live->id);
+                editor->PostMessage(&select);
+            }
+        }
+        editor->fPinShared.reset();
+        editor->fCloseShared = 0;
+    }
+    bool saved = false;
+    for (auto* window : windows) {
+        if (!window->fShareJoined) continue;
+        window->fSaveShared = !std::exchange(saved, true);
+        if (!window->fSaveShared) window->fShared->RemoveWindowSession(window->fKey);
+        if (!window->fSelected) {
+            if (auto* tab = find(window, strip.Selected(window->fKey))) window->fSelected = tab->id;
+        }
+        if (auto* tab = window->FindTabByID(window->fSelected)) {
+            if (tab->mirror) {
+                auto* owner = at(strip.Owner(tab->sharedID));
+                if (auto* live = find(owner, tab->sharedID)) {
+                    window->RemoveSharedPicture(*tab);
+                    tab->sharedPicture = new SharedPicture(window->PageCardFrame(), owner->TabPicture(*live));
+                    window->fCards->AddView(tab->sharedPicture);
+                }
+            }
+            window->ApplyTiling();
+        }
+        window->ListUnusedPins();
+        window->RefreshChrome();
+        window->SaveSession();
+        window->fSharing = false;
+    }
 }
 
 void BrowserWindow::DetachTab(int64 id, const BMessenger& target, int32 index, uint64 command)

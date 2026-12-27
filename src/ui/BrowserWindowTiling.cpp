@@ -163,6 +163,7 @@ bool BrowserWindow::TabOnScreen(int64 tab) const
 
 BView* BrowserWindow::TabCard(const Tab& tab)
 {
+    if (tab.sharedPicture) return tab.sharedPicture;
     // ShowCard's choice while that card is still the tab's; else what
     // SelectTab would show.
     if (tab.card && (tab.card == tab.view || tab.card == tab.crashView || tab.card == tab.errorView || tab.card == tab.safetyView

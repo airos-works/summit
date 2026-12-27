@@ -66,6 +66,7 @@ struct PreferencesState {
     bool backgroundNotifications = true;
     bool recentTabOrder = false;
     // Tabs (#632, #633, #645): Profile::TabPreferences.
+    bool shareAcrossWindows = false;
     bool newTabsNextToCurrent = false, returnToOpener = false, unreadBadges = true, hoverCards = true, switcherCards = true;
     int closeUnusedHours = 0;
     std::string pinnedClose = "reset", linkPreviewClick = "shift", switchToOpen = "off";
@@ -201,6 +202,7 @@ private:
     BMenuField* fPrivateSearchEngine;
     BCheckBox* fRecentTabOrder;
     // Tabs (#632, #633, #645).
+    BCheckBox* fShareTabs = nullptr;
     BCheckBox* fTabsNextToCurrent = nullptr;
     BCheckBox* fReturnToOpener = nullptr;
     BCheckBox* fUnreadBadges = nullptr;

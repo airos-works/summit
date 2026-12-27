@@ -364,6 +364,7 @@ void Window::remove(const std::vector<int64_t>& ids, bool record)
     for (auto id : ids) {
         const auto index = indexOf(id);
         if (index >= tabs.size()) continue;
+        if (tabs[index]->mirror && !app.takePage(*this, id)) continue;
         auto* target = tabs[index].get();
         if (fullscreenTab == target) toggleFullscreen();
         dropSiteQuestions(*target, {}); // refused, with the tab

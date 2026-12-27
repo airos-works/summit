@@ -30,7 +30,7 @@ constexpr int64 kPictureBudget = 8 * 1024 * 1024;
 
 bool BrowserWindow::WantsTabPictures() const
 {
-    return !fPrivate && !fMobile && !fPopup && fWebApp.empty() && (fTabPrefs.hoverCards || fTabPrefs.switcherCards);
+    return !fPrivate && !fMobile && !fPopup && fWebApp.empty() && (fTabPrefs.hoverCards || fTabPrefs.switcherCards || fTabPrefs.shareAcrossWindows);
 }
 
 void BrowserWindow::RequestTabPicture(int64 id)
@@ -75,6 +75,7 @@ void BrowserWindow::TabPictureTaken(const BMessage& message)
         std::memcpy(static_cast<uint8*>(picture->Bits()) + row * picture->BytesPerRow(), static_cast<const uint8*>(pixels) + row * width * 4, width * 4);
     tab->picture = std::move(picture);
     tab->pictureURL = tab->url;
+    PublishSharedTabs();
     tab->pictureOrder = ++fPictureOrder;
     int64 bytes = 0;
     for (const auto& page : fTabs) if (page.picture) bytes += page.picture->BitsLength();

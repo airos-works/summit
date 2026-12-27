@@ -301,7 +301,7 @@ void BrowserWindow::PublishOpenTabs()
     std::vector<LoadedTab> tabs;
     if (share)
         for (const auto& tab : fTabs)
-            if (!tab.offTheRecord && tab.id != fPreview.page) tabs.push_back({ tab.id, tab.ShownURL(), tab.container, false, int64_t(tab.lastUsed) });
+            if (!tab.mirror && !tab.offTheRecord && tab.id != fPreview.page) tabs.push_back({ tab.id, tab.ShownURL(), tab.container, false, int64_t(tab.lastUsed) });
     std::lock_guard lock(sOpenTabsLock);
     if (share) sOpenTabs[fKey] = { BMessenger(this), std::move(tabs) };
     else sOpenTabs.erase(fKey);

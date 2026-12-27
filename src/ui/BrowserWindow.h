@@ -82,6 +82,7 @@ class BWebDownload;
 #endif
 
 namespace summit {
+class SharedTabs;
 class FrameHistory;
 class FeedService;
 class ToolButton;
@@ -169,6 +170,7 @@ class BrowserWindow : public BrowserWindowBase {
 public:
 #if SUMMIT_MODERN_WEBKIT
     // Command and the wheel zoom the page (#740). The window's thread.
+    static void ShareTabs(SharedTabs&, const std::vector<BrowserWindow*>&, uint64 source, uint64 closing);
     bool WheelZooms() const { return fMouse.wheelZoom; }
     BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string startURL, const BrowserWindowOptions& options,
         std::shared_ptr<BWebKitContext> context, bool extensionsEnabled = false);
@@ -541,6 +543,9 @@ private:
         // Mobile view: a picture of the page for the tab switcher, taken when
         // the tab was last on show, and whether the page asked for the
         // desktop site (the desktop user agent) rather than the mobile one.
+        int64 sharedID = 0;
+        bool mirror = false;
+        BView* sharedPicture = nullptr;
         std::shared_ptr<BBitmap> picture;
         std::string pictureURL;
         // The address a picture was last asked for (desktop, TabCards.h).
@@ -1850,6 +1855,14 @@ private:
     // is held (#714) and their pictures of pages: small, in memory only, at
     // most 8 MB a window, never of private or Tor windows
     // (BrowserWindowTabCards.cpp, TabCards.h).
+    void PublishSharedTabs();
+    void RemoveSharedPicture(Tab&);
+    void EraseSharedTab(size_t);
+    bool fShareReady = false, fSharePending = false, fShareJoined = false, fSharing = false;
+    bool fSharePlaceholder = false, fSaveShared = false, fShareRetired = false;
+    std::optional<bool> fPinShared;
+    int64 fTakeShared = 0, fCloseShared = 0;
+    std::vector<int64> fSharedClosed;
     bool WantsTabPictures() const;
     void RequestTabPicture(int64 id);
     void TabLeft(int64 id);

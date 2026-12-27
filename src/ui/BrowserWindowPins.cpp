@@ -286,6 +286,14 @@ void BrowserWindow::PinTab(int64 id, bool pinned, const std::string& space)
 {
     auto* tab = FindTabByID(id);
     if (!tab) return;
+    // A picture must not create an independent pin, even when selected
+    // from the context menu of a background tab.
+    if (tab->mirror) {
+        fPinShared = pinned;
+        fTakeShared = tab->sharedID;
+        PublishSharedTabs();
+        return;
+    }
     // The profile keeps nothing of a tab that is off the record.
     if (pinned && tab->offTheRecord) return;
     if (pinned) {

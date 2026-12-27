@@ -463,9 +463,6 @@ void Window::dropped(POINT point, const std::vector<fs::path>& files, const std:
     if (privateMode || !app.extensions) showToast(L"Extensions can be installed in ordinary windows only.");
     else app.extensions->install(*this, package);
 }
-}
-
-namespace summit::win {
 namespace {
 void copySharedRow(Tab& target, const Tab& owner)
 {
