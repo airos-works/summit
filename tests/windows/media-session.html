@@ -1,0 +1,35 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Media Session fixture</title>
+<!-- Serve beside card.mp4 (a video with sound). Press Play then switch tabs. -->
+<button autofocus>Play</button>
+<video controls loop width="480"></video>
+<pre></pre>
+<script>
+const video = document.querySelector('video');
+video.onerror = () => document.title = video.error.message || 'Media error ' + video.error.code;
+fetch('card.mp4').then(r => r.blob()).then(blob => {
+    video.src = URL.createObjectURL(blob);
+    document.title = 'Ready ' + blob.size;
+}).catch(e => document.title = e.message);
+const session = navigator.mediaSession;
+const art = document.createElement('canvas');
+art.width = art.height = 128;
+art.getContext('2d').fillRect(16, 16, 96, 96);
+let track = 1;
+function update(action) {
+    session.metadata = new MediaMetadata({title:'Track ' + track, artist:'Summit fixture',
+        artwork:[{src:art.toDataURL(), sizes:'128x128', type:'image/png'}]});
+    document.querySelector('pre').textContent = document.title = action + ' track ' + track;
+}
+document.querySelector('button').onclick = async () => {
+    try { await video.play(); } catch (e) { return document.title = e.message; }
+    if (!session || 'summitActions' in session || 'summitArtwork' in session)
+        return document.title = 'Unexpected Media Session API';
+    if (!location.search.includes('single')) {
+        session.setActionHandler('previoustrack', () => { --track; update('Previous'); });
+        session.setActionHandler('nexttrack', () => { ++track; update('Next'); });
+    }
+    update('Playing');
+};
+</script>
