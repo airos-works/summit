@@ -1,0 +1,72 @@
+<!doctype html>
+<meta name="viewport" content="width=device-width">
+<title>WebGL context lifetime</title>
+<pre></pre>
+<script>
+const options = new URLSearchParams(location.search);
+const run = Number(options.get('run') || 1);
+let round = 0;
+
+function report(message) {
+    document.querySelector('pre').textContent = message;
+    if (options.has('report'))
+        fetch('/report', {method: 'POST', body: run + ' ' + message});
+}
+
+function draw(doc = document) {
+    const canvas = doc.createElement('canvas');
+    canvas.width = canvas.height = 16;
+    const gl = canvas.getContext('webgl');
+    if (!gl)
+        throw new Error('WebGL unavailable');
+    gl.clearColor(1, 0, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.finish();
+    return gl;
+}
+
+async function exercise() {
+    for (round = 1; round <= 10; ++round) {
+        for (const navigate of [false, true]) {
+            const frame = document.createElement('iframe');
+            document.body.append(frame);
+            draw(frame.contentDocument);
+            if (navigate) {
+                await new Promise(resolve => {
+                    frame.onload = resolve;
+                    frame.srcdoc = 'new document';
+                });
+            }
+            frame.remove();
+        }
+
+        // Retain enough contexts to exercise eviction, then leave them for GC.
+        const contexts = Array.from({length: 24}, () => draw());
+        contexts.length = 0;
+        draw();
+
+        const gl = draw();
+        const extension = gl.getExtension('WEBGL_lose_context');
+        await new Promise(resolve => {
+            gl.canvas.addEventListener('webglcontextlost', event => {
+                event.preventDefault();
+                setTimeout(() => extension.restoreContext(), 50);
+            });
+            gl.canvas.addEventListener('webglcontextrestored', resolve);
+            extension.loseContext();
+        });
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        if (gl.getError() !== gl.NO_ERROR)
+            throw new Error('Restored context failed');
+    }
+}
+
+const heartbeat = setInterval(() => report('round ' + round), 1000);
+exercise().then(() => {
+    report('PASS');
+    if (run < Number(options.get('runs'))) {
+        options.set('run', run + 1);
+        setTimeout(() => location.replace('?' + options), 500);
+    }
+}, error => report('FAIL ' + error)).finally(() => clearInterval(heartbeat));
+</script>
