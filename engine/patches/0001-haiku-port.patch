@@ -50799,7 +50799,7 @@ index 02b7e08be26021d346c42ff30292e1c29f587dc3..2dcee2f3143d237de0aeca8d20dcbc90
  }
  
 diff --git a/Source/WebCore/html/canvas/WebGLRenderingContextBase.cpp b/Source/WebCore/html/canvas/WebGLRenderingContextBase.cpp
-index 16ea026892e462abaca9a7f4e333d18930069c3d..39c1da1326ad3b985e455c5b2238043e61b4ad3e 100644
+index 16ea026892e462abaca9a7f4e333d18930069c3d..afe634eab8c75eac5b3f34fd0baec351217fee3b 100644
 --- a/Source/WebCore/html/canvas/WebGLRenderingContextBase.cpp
 +++ b/Source/WebCore/html/canvas/WebGLRenderingContextBase.cpp
 @@ -26,12 +26,23 @@
@@ -50850,7 +50850,50 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..39c1da1326ad3b985e455c5b2238043e
      willUpdateCanvasContents();
  }
  
-@@ -2073,6 +2088,50 @@ WebGLAny WebGLRenderingContextBase::getParameter(GCGLenum pname)
+@@ -1110,6 +1125,10 @@ void WebGLRenderingContextBase::activeTexture(GCGLenum texture)
+         synthesizeGLError(GraphicsContextGL::INVALID_ENUM, "activeTexture"_s, "texture unit out of range"_s);
+         return;
+     }
++#if USE(SUMMIT)
++    if (m_activeTextureUnit == texture - GraphicsContextGL::TEXTURE0)
++        return;
++#endif
+     m_activeTextureUnit = texture - GraphicsContextGL::TEXTURE0;
+     protect(graphicsContextGL())->activeTexture(texture);
+ }
+@@ -1261,12 +1280,31 @@ void WebGLRenderingContextBase::bindTexture(GCGLenum target, WebGLTexture* textu
+     }
+     auto& textureUnit = m_textureUnits[m_activeTextureUnit];
+     if (target == GraphicsContextGL::TEXTURE_2D) {
++#if USE(SUMMIT)
++        // A deleted texture may still have attachments that delay its
++        // deletion in GL. Forward explicit unbinds even if WebGL has
++        // already cleared the binding.
++        if (texture && textureUnit.texture2DBinding == texture)
++            return;
++#endif
+         textureUnit.texture2DBinding = texture;
+     } else if (target == GraphicsContextGL::TEXTURE_CUBE_MAP) {
++#if USE(SUMMIT)
++        if (texture && textureUnit.textureCubeMapBinding == texture)
++            return;
++#endif
+         textureUnit.textureCubeMapBinding = texture;
+     } else if (isWebGL2() && target == GraphicsContextGL::TEXTURE_2D_ARRAY) {
++#if USE(SUMMIT)
++        if (texture && textureUnit.texture2DArrayBinding == texture)
++            return;
++#endif
+         textureUnit.texture2DArrayBinding = texture;
+     } else if (isWebGL2() && target == GraphicsContextGL::TEXTURE_3D) {
++#if USE(SUMMIT)
++        if (texture && textureUnit.texture3DBinding == texture)
++            return;
++#endif
+         textureUnit.texture3DBinding = texture;
+     } else {
+         synthesizeGLError(GraphicsContextGL::INVALID_ENUM, "bindTexture"_s, "invalid target"_s);
+@@ -2073,6 +2111,50 @@ WebGLAny WebGLRenderingContextBase::getParameter(GCGLenum pname)
      if (isContextLost())
          return nullptr;
  
@@ -50901,7 +50944,7 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..39c1da1326ad3b985e455c5b2238043e
      switch (pname) {
      case GraphicsContextGL::ACTIVE_TEXTURE:
          return getUnsignedIntParameter(pname);
-@@ -2295,8 +2354,13 @@ WebGLAny WebGLRenderingContextBase::getParameter(GCGLenum pname)
+@@ -2295,8 +2377,13 @@ WebGLAny WebGLRenderingContextBase::getParameter(GCGLenum pname)
          synthesizeGLError(GraphicsContextGL::INVALID_ENUM, "getParameter"_s, "invalid parameter name, OES_standard_derivatives not enabled"_s);
          return nullptr;
      case WebGLDebugRendererInfo::UNMASKED_RENDERER_WEBGL:
@@ -50916,7 +50959,7 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..39c1da1326ad3b985e455c5b2238043e
          synthesizeGLError(GraphicsContextGL::INVALID_ENUM, "getParameter"_s, "invalid parameter name, WEBGL_debug_renderer_info not enabled"_s);
          return nullptr;
      case WebGLDebugRendererInfo::UNMASKED_VENDOR_WEBGL:
-@@ -2570,6 +2634,14 @@ RefPtr<WebGLShaderPrecisionFormat> WebGLRenderingContextBase::getShaderPrecision
+@@ -2570,6 +2657,14 @@ RefPtr<WebGLShaderPrecisionFormat> WebGLRenderingContextBase::getShaderPrecision
          return nullptr;
      }
  
@@ -50931,7 +50974,7 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..39c1da1326ad3b985e455c5b2238043e
      std::array<GCGLint, 2> range = { };
      GCGLint precision = 0;
      protect(graphicsContextGL())->getShaderPrecisionFormat(shaderType, precisionType, range, &precision);
-@@ -3167,6 +3239,51 @@ void WebGLRenderingContextBase::polygonOffset(GCGLfloat factor, GCGLfloat units)
+@@ -3167,6 +3262,51 @@ void WebGLRenderingContextBase::polygonOffset(GCGLfloat factor, GCGLfloat units)
      protect(graphicsContextGL())->polygonOffset(factor, units);
  }
  
@@ -50983,7 +51026,7 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..39c1da1326ad3b985e455c5b2238043e
  void WebGLRenderingContextBase::readPixels(GCGLint x, GCGLint y, GCGLsizei width, GCGLsizei height, GCGLenum format, GCGLenum type, RefPtr<ArrayBufferView>&& maybePixels)
  {
      if (isContextLost())
-@@ -3209,12 +3326,80 @@ void WebGLRenderingContextBase::readPixels(GCGLint x, GCGLint y, GCGLsizei width
+@@ -3209,11 +3349,79 @@ void WebGLRenderingContextBase::readPixels(GCGLint x, GCGLint y, GCGLsizei width
              return;
          clearIfComposited(CallerTypeOther);
      }
@@ -51036,8 +51079,8 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..39c1da1326ad3b985e455c5b2238043e
 +        return salt;
 +    m_exemptReadbackPixels += pixels;
 +    return std::nullopt;
- }
- 
++}
++
 +ReadbackElement WebGLRenderingContextBase::readbackElementForType(GCGLenum type)
 +{
 +    switch (type) {
@@ -51058,13 +51101,12 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..39c1da1326ad3b985e455c5b2238043e
 +    default:
 +        return ReadbackElement::Int;
 +    }
-+}
+ }
 +#endif
-+
+ 
  void WebGLRenderingContextBase::renderbufferStorage(GCGLenum target, GCGLenum internalformat, GCGLsizei width, GCGLsizei height)
  {
-     auto functionName = "renderbufferStorage"_s;
-@@ -4652,6 +4837,16 @@ RefPtr<NativeImage> WebGLRenderingContextBase::drawImageIntoBuffer(const Drawabl
+@@ -4652,6 +4860,16 @@ RefPtr<NativeImage> WebGLRenderingContextBase::drawImageIntoBuffer(const Drawabl
  
  RefPtr<NativeImage> WebGLRenderingContextBase::videoFrameToNativeImage(HTMLVideoElement& video, ASCIILiteral functionName)
  {
@@ -51081,7 +51123,7 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..39c1da1326ad3b985e455c5b2238043e
      RefPtr<ImageBuffer> imageBuffer;
      // FIXME: When texImage2D is passed an HTMLVideoElement, implementations
      // interoperably use the native RGB color values of the video frame (e.g.
-@@ -5180,10 +5375,33 @@ bool WebGLRenderingContextBase::isContextUnrecoverablyLost() const
+@@ -5180,10 +5398,33 @@ bool WebGLRenderingContextBase::isContextUnrecoverablyLost() const
      return isContextLost() && !m_contextLostState->restoreRequested;
  }
  
@@ -51116,7 +51158,7 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..39c1da1326ad3b985e455c5b2238043e
      return protect(graphicsContextGL())->layerContentsDisplayDelegate();
  }
  
-@@ -5802,6 +6020,15 @@ void WebGLRenderingContextBase::maybeRestoreContext()
+@@ -5802,6 +6043,15 @@ void WebGLRenderingContextBase::maybeRestoreContext()
          return;
  
      if (auto context = graphicsClient->createGraphicsContextGL(resolveGraphicsContextGLAttributes(m_creationAttributes, isWebGL2(), *scriptExecutionContext))) {
@@ -51132,7 +51174,7 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..39c1da1326ad3b985e455c5b2238043e
          bool initialized = initializeNewContext(context.releaseNonNull());
          updateMemoryCost();
          if (initialized) {
-@@ -6203,6 +6430,30 @@ Lock& WebGLRenderingContextBase::objectGraphLock()
+@@ -6203,6 +6453,30 @@ Lock& WebGLRenderingContextBase::objectGraphLock()
      return m_objectGraphLock;
  }
  
@@ -51163,7 +51205,7 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..39c1da1326ad3b985e455c5b2238043e
  void WebGLRenderingContextBase::prepareForDisplay()
  {
      if (!m_context || !m_compositingResultsNeedUpdating)
-@@ -6216,6 +6467,7 @@ void WebGLRenderingContextBase::prepareForDisplay()
+@@ -6216,6 +6490,7 @@ void WebGLRenderingContextBase::prepareForDisplay()
      m_defaultFramebuffer->markAllUnpreservedBuffersDirty();
  
      m_compositingResultsNeedUpdating = false;
@@ -78369,10 +78411,10 @@ index 81fa7808e3851ecb4c1a415e66a02b2c1299324e..c00fe40f5a285d8606688b630ea0fb71
  
 diff --git a/Source/WebCore/platform/graphics/egl/GraphicsContextGLThreadedSummit.cpp b/Source/WebCore/platform/graphics/egl/GraphicsContextGLThreadedSummit.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..2bad0be8dd94ce0d500a1da9de2e4b73b37056e7
+index 0000000000000000000000000000000000000000..db3d9ce2ac583ac1455e333f523461ea007ccb75
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/egl/GraphicsContextGLThreadedSummit.cpp
-@@ -0,0 +1,711 @@
+@@ -0,0 +1,721 @@
 +/*
 + * Copyright (C) 2026 air/OS. All rights reserved.
 + *
@@ -78449,10 +78491,10 @@ index 0000000000000000000000000000000000000000..2bad0be8dd94ce0d500a1da9de2e4b73
 +
 +    Queue()
 +    {
-+        m_writeBlock = m_readBlock = newBlock(blockSize);
-+        m_thread = Thread::create("WebGL"_s, [this] {
++        m_writeBlock = newBlock(blockSize);
++        m_thread = Thread::create("WebGL"_s, [this, block = m_writeBlock] {
 +            s_isWebGLThread = true;
-+            run();
++            run(block);
 +        }, ThreadType::Graphics, Thread::QOS::UserInteractive);
 +    }
 +
@@ -78471,7 +78513,7 @@ index 0000000000000000000000000000000000000000..2bad0be8dd94ce0d500a1da9de2e4b73
 +            auto* next = newBlock(std::max(blockSize, size));
 +            m_writeBlock->next = next;
 +            m_writeBlock->sealed.store(true, std::memory_order_seq_cst);
-+            wakeReader(Wake::Now);
++            wakeReader();
 +            m_writeBlock = next;
 +            m_writeOffset = 0;
 +        }
@@ -78490,12 +78532,23 @@ index 0000000000000000000000000000000000000000..2bad0be8dd94ce0d500a1da9de2e4b73
 +        auto size = reinterpret_cast<Command*>(command)->size;
 +        m_writeOffset += size;
 +        m_unwokenBytes += size;
-+        m_writeBlock->written.store(m_writeOffset, std::memory_order_seq_cst);
-+        wakeReader(wake);
++        // An active reader acquires written before invoking the commands.
++        // Only a wake needs ordering against the reader going to sleep.
++        if (wake == Wake::Batched && m_unwokenBytes < wakeBatchBytes) {
++            m_writeBlock->written.store(m_writeOffset, std::memory_order_release);
++            return;
++        }
++        flush();
 +    }
 +
 +    // Has everything queued run soon, as when nothing will wait for it.
-+    void flush() { wakeReader(Wake::Now); }
++    void flush()
++    {
++        // Like sealing a block, publish before checking m_readerSleeping.
++        // The reader sets that flag before its final hasWork() check.
++        m_writeBlock->written.store(m_writeOffset, std::memory_order_seq_cst);
++        wakeReader();
++    }
 +
 +    void runAndWait(GraphicsContextGL* context, const Function<void(GraphicsContextGL*)>& function)
 +    {
@@ -78536,8 +78589,10 @@ index 0000000000000000000000000000000000000000..2bad0be8dd94ce0d500a1da9de2e4b73
 +    }
 +
 +private:
-+    static constexpr size_t blockSize = 1024 * 1024;
-+    static constexpr unsigned maximumBlocksInFlight = 16;
++    // Keep about 1 MiB of ordinary commands in flight even if the writer
++    // outruns ANGLE. A larger upload still gets a block of its own.
++    static constexpr size_t blockSize = 256 * 1024;
++    static constexpr unsigned maximumBlocksInFlight = 4;
 +    static constexpr size_t wakeBatchBytes = 32 * 1024;
 +    static constexpr size_t alignment = alignof(std::max_align_t);
 +    static size_t roundUp(size_t size) { return (size + alignment - 1) & ~(alignment - 1); }
@@ -78582,10 +78637,8 @@ index 0000000000000000000000000000000000000000..2bad0be8dd94ce0d500a1da9de2e4b73
 +        fastFree(block);
 +    }
 +
-+    void wakeReader(Wake wake)
++    void wakeReader()
 +    {
-+        if (wake == Wake::Batched && m_unwokenBytes < wakeBatchBytes)
-+            return;
 +        m_unwokenBytes = 0;
 +        if (!m_readerSleeping.load(std::memory_order_seq_cst))
 +            return;
@@ -78593,31 +78646,33 @@ index 0000000000000000000000000000000000000000..2bad0be8dd94ce0d500a1da9de2e4b73
 +        m_readerCondition.notifyOne();
 +    }
 +
-+    bool hasWork()
++    void run(Block* readBlock)
 +    {
-+        return m_readOffset < m_readBlock->written.load(std::memory_order_seq_cst) || m_readBlock->sealed.load(std::memory_order_seq_cst);
-+    }
++        // Keep the consumer cursor off the cache line the producer updates
++        // on every command. Only the WebGL thread ever uses it.
++        size_t readOffset = 0;
++        auto hasWork = [&] {
++            return readOffset < readBlock->written.load(std::memory_order_seq_cst) || readBlock->sealed.load(std::memory_order_seq_cst);
++        };
 +
-+    void run()
-+    {
 +        while (true) {
-+            size_t written = m_readBlock->written.load(std::memory_order_acquire);
-+            if (m_readOffset < written) {
++            size_t written = readBlock->written.load(std::memory_order_acquire);
++            if (readOffset < written) {
 +                do {
-+                    auto& command = *reinterpret_cast<Command*>(m_readBlock->data + m_readOffset);
++                    auto& command = *reinterpret_cast<Command*>(readBlock->data + readOffset);
 +                    auto size = command.size;
 +                    command.invoke(command, command.context);
-+                    m_readOffset += size;
-+                } while (m_readOffset < written);
++                    readOffset += size;
++                } while (readOffset < written);
 +                continue;
 +            }
-+            if (m_readBlock->sealed.load(std::memory_order_acquire)) {
-+                if (m_readOffset < m_readBlock->written.load(std::memory_order_acquire))
++            if (readBlock->sealed.load(std::memory_order_acquire)) {
++                if (readOffset < readBlock->written.load(std::memory_order_acquire))
 +                    continue;
-+                auto* next = m_readBlock->next;
-+                recycle(m_readBlock);
-+                m_readBlock = next;
-+                m_readOffset = 0;
++                auto* next = readBlock->next;
++                recycle(readBlock);
++                readBlock = next;
++                readOffset = 0;
 +                continue;
 +            }
 +            // Nothing to do: spin a little, as the page usually sends more
@@ -78647,9 +78702,6 @@ index 0000000000000000000000000000000000000000..2bad0be8dd94ce0d500a1da9de2e4b73
 +    bool m_draining { false };
 +    size_t m_unwokenBytes { 0 };
 +    std::atomic<unsigned> m_blocksInFlight { 0 };
-+    // The WebGL thread's.
-+    Block* m_readBlock { nullptr };
-+    size_t m_readOffset { 0 };
 +
 +    Lock m_lock;
 +    Condition m_readerCondition;

@@ -1,0 +1,105 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>WebGL command throughput</title>
+<canvas width="4" height="4"></canvas>
+<pre id="out"></pre>
+<script>
+"use strict";
+// Measure submission and replay together, independent of display refresh.
+// Reuse (and overwrite) the same input array to check the queued copy.
+function uniforms(gl) {
+    const program = gl.createProgram();
+    function attach(type, source) {
+        const shader = gl.createShader(type);
+        gl.shaderSource(shader, source);
+        gl.compileShader(shader);
+        if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS))
+            throw new Error(gl.getShaderInfoLog(shader));
+        gl.attachShader(program, shader);
+    }
+    attach(gl.VERTEX_SHADER, `
+        uniform mat4 transform;
+        void main() {
+            gl_Position = transform * vec4(0., 0., 0., 1.);
+            gl_PointSize = 1.;
+        }`);
+    attach(gl.FRAGMENT_SHADER, `
+        precision mediump float;
+        uniform vec4 color;
+        void main() { gl_FragColor = color; }`);
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS))
+        throw new Error(gl.getProgramInfoLog(program));
+    gl.useProgram(program);
+    const transform = gl.getUniformLocation(program, "transform");
+    const color = gl.getUniformLocation(program, "color");
+    const matrix = new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]);
+
+    return function batch(count, round) {
+        const start = performance.now();
+        for (let i = 0; i < count; ++i) {
+            matrix[12] = i + round;
+            gl.uniformMatrix4fv(transform, false, matrix);
+            gl.uniform4f(color, i % 2, 0, 0, 1);
+        }
+        matrix[12] = -1;
+        // Synchronous queries include the tail of the batch in the timing.
+        const last = gl.getUniform(program, transform);
+        const red = gl.getUniform(program, color);
+        const elapsed = performance.now() - start;
+        if (gl.getError() !== gl.NO_ERROR || last[12] !== count - 1 + round || red[0] !== (count - 1) % 2)
+            throw new Error("Wrong uniform after " + count + " pairs");
+        return elapsed;
+    };
+}
+
+// With one call per binding every pair changes state. With four calls,
+// three out of four pairs select the texture that is already bound.
+function bindings(gl, repeats) {
+    const textures = [gl.createTexture(), gl.createTexture()];
+    const filters = [gl.NEAREST, gl.LINEAR];
+    textures.forEach((texture, i) => {
+        gl.bindTexture(gl.TEXTURE_2D, texture);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filters[i]);
+    });
+    return function batch(count, round) {
+        const start = performance.now();
+        for (let i = 0; i < count; ++i) {
+            const group = Math.floor(i / repeats);
+            gl.activeTexture(gl.TEXTURE0 + (group & 1));
+            gl.bindTexture(gl.TEXTURE_2D, textures[((group >> 1) + round) & 1]);
+        }
+        const filter = gl.getTexParameter(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER);
+        const elapsed = performance.now() - start;
+        const lastGroup = Math.floor((count - 1) / repeats);
+        if (gl.getError() !== gl.NO_ERROR || filter !== filters[((lastGroup >> 1) + round) & 1])
+            throw new Error("Wrong texture after " + count + " pairs");
+        return elapsed;
+    };
+}
+
+function measure(mode) {
+    const gl = document.querySelector("canvas").getContext("webgl", { antialias: false });
+    if (!gl)
+        throw new Error("WebGL unavailable");
+    const batch = mode === "uniforms" ? uniforms(gl) : bindings(gl, mode === "changing" ? 1 : 4);
+    batch(10000, 0);
+    const pairs = 50000;
+    const samplesMs = Array.from({ length: 9 }, (_, i) => batch(pairs, i + 1));
+    const medianMs = [...samplesMs].sort((a, b) => a - b)[4];
+    return { pairs, samplesMs, medianMs };
+}
+
+const mode = new URLSearchParams(location.search).get("mode") || "uniforms";
+const result = { page: "webgl-commands", mode, userAgent: navigator.userAgent };
+try {
+    if (!["uniforms", "changing", "repeated"].includes(mode))
+        throw new Error("Unknown mode " + mode);
+    Object.assign(result, measure(mode));
+} catch (error) {
+    result.exception = String(error);
+}
+document.getElementById("out").textContent = JSON.stringify(result, null, 2);
+document.title = "WebGL command probe done";
+fetch("/__bench/probe", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(result) }).catch(() => {});
+</script>

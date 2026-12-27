@@ -1,0 +1,39 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Queued WebGL uploads</title>
+<script>
+try {
+    const gl = document.createElement("canvas").getContext("webgl2");
+    if (!gl)
+        throw new Error("WebGL 2 unavailable");
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+
+    // Reuse one source across block boundaries, then send an upload larger
+    // than a block. The synchronous read must see every copy in order.
+    const chunk = new Uint8Array(4096);
+    const count = 128;
+    const size = count * chunk.length;
+    const tail = new Uint8Array(size + 1);
+    gl.bufferData(gl.ARRAY_BUFFER, size + tail.length, gl.STREAM_DRAW);
+    for (let i = 0; i < count; ++i) {
+        chunk.fill(i);
+        gl.bufferSubData(gl.ARRAY_BUFFER, i * chunk.length, chunk);
+    }
+    chunk.fill(0);
+    tail.fill(255);
+    gl.bufferSubData(gl.ARRAY_BUFFER, size, tail);
+    tail.fill(0);
+
+    const data = new Uint8Array(size + tail.length);
+    gl.getBufferSubData(gl.ARRAY_BUFFER, 0, data);
+    if (gl.getError() !== gl.NO_ERROR)
+        throw new Error("buffer readback");
+    for (let i = 0; i < data.length; ++i) {
+        if (data[i] !== (i < size ? Math.floor(i / chunk.length) : 255))
+            throw new Error("wrong byte at " + i);
+    }
+    document.title = "PASS";
+} catch (error) {
+    document.title = "FAIL " + error;
+}
+</script>

@@ -1,0 +1,86 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>WebGL texture bindings</title>
+<script>
+function check(condition, message) {
+    if (!condition)
+        throw new Error(message);
+}
+
+function test(kind) {
+    const gl = document.createElement("canvas").getContext(kind);
+    check(gl, kind + " unavailable");
+    const first = gl.createTexture();
+    const second = gl.createTexture();
+    const cube = gl.createTexture();
+    const target = gl.TEXTURE_2D;
+    function bind(unit, texture) {
+        for (let i = 0; i < 2; ++i) {
+            gl.activeTexture(unit);
+            gl.bindTexture(target, texture);
+        }
+        check(gl.getParameter(gl.ACTIVE_TEXTURE) === unit, "active texture");
+        check(gl.getParameter(gl.TEXTURE_BINDING_2D) === texture, "2D binding");
+    }
+    function upload(red) {
+        gl.texImage2D(target, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE,
+            new Uint8Array([red, 0, 0, 255]));
+    }
+
+    bind(gl.TEXTURE0, first);
+    bind(gl.TEXTURE1, second);
+    gl.bindTexture(gl.TEXTURE_CUBE_MAP, cube);
+    gl.bindTexture(gl.TEXTURE_CUBE_MAP, cube);
+    bind(gl.TEXTURE1, second);
+    upload(192);
+    check(gl.getParameter(gl.TEXTURE_BINDING_CUBE_MAP) === cube, "cube binding");
+    bind(gl.TEXTURE0, first);
+    upload(32);
+    check(gl.getError() === gl.NO_ERROR, "setup");
+
+    // Check the actual images as well as WebGL's record of the bindings.
+    gl.bindFramebuffer(gl.FRAMEBUFFER, gl.createFramebuffer());
+    for (const [texture, red] of [[first, 32], [second, 192]]) {
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, target, texture, 0);
+        const pixel = new Uint8Array(4);
+        gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+        check(Math.abs(pixel[0] - red) <= 1, "wrong texture updated");
+    }
+    check(gl.getError() === gl.NO_ERROR, "readback");
+    gl.activeTexture(gl.TEXTURE0 - 1);
+    check(gl.getError() === gl.INVALID_ENUM, "invalid unit");
+    gl.bindTexture(gl.TEXTURE_CUBE_MAP, first);
+    check(gl.getError() === gl.INVALID_OPERATION, "changed target");
+    gl.bindTexture(0, null);
+    check(gl.getError() === gl.INVALID_ENUM, "invalid target");
+
+    bind(gl.TEXTURE0, second);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.deleteTexture(second);
+    bind(gl.TEXTURE0, null);
+    bind(gl.TEXTURE1, null);
+    check(gl.getError() === gl.NO_ERROR, "unbind");
+    upload(64);
+    check(gl.getError() === gl.INVALID_OPERATION, "upload after unbind");
+    gl.bindTexture(target, second);
+    check(gl.getError() === gl.INVALID_OPERATION, "deleted texture");
+
+    if (kind === "webgl2") {
+        for (const [type, binding] of [[gl.TEXTURE_3D, gl.TEXTURE_BINDING_3D],
+            [gl.TEXTURE_2D_ARRAY, gl.TEXTURE_BINDING_2D_ARRAY]]) {
+            const texture = gl.createTexture();
+            gl.bindTexture(type, texture);
+            gl.bindTexture(type, texture);
+            gl.texImage3D(type, 0, gl.RGBA8, 1, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+            check(gl.getParameter(binding) === texture && gl.getError() === gl.NO_ERROR, "3D binding");
+        }
+    }
+}
+try {
+    test("webgl");
+    test("webgl2");
+    document.title = "PASS";
+} catch (error) {
+    document.title = "FAIL " + error;
+}
+</script>

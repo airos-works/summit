@@ -128,6 +128,73 @@ SUMMIT_BENCH_HOST=workstation python3 tools/bench/run-probe.py \
     --env __EGL_VENDOR_LIBRARY_FILENAMES=/boot/home/summit-mesa/prefix-20260930/data/glvnd/egl_vendor.d/50_mesa.json
 ```
 
+## WebGL command costs (28 December 2026)
+
+Summit checks the texture unit and binding that WebGL already tracks
+before sending a command. Repeating an active unit or a non-null binding
+on the same unit and target does no driver or IPC work. The usual
+validation runs first. Unbinding still reaches GL, since a texture that
+WebGL has deleted can still be attached to a framebuffer.
+
+On Android's command thread, the reader now keeps its position on its
+own stack. The writer publishes each command with a release store for
+the reader's acquire load. A flush, full block or wake still uses
+sequential consistency so a reader going to sleep cannot miss the wake.
+The wake interval stays at 32 KiB. Letting the faster writer run ahead
+with the old queue raised median peak web process RSS by 4 MiB in the
+uniform test. The queue now drains at four 256 KiB blocks instead of
+sixteen 1 MiB blocks. A larger upload gets its own block.
+
+### Measurement
+
+Serve [webgl-commands.html](../tools/bench/pages/webgl-commands.html)
+with `tools/bench/run-probe.py --page webgl-commands.html` or open
+the page directly. The default mode sends a matrix and a color.
+`?mode=changing` switches texture units and changes the binding on each
+pair. `?mode=repeated` issues each pair four times. Each batch ends with
+a synchronous query that checks the resulting state and includes replay
+in the elapsed time.
+
+On the shared Xeon E5-2650 v4 build server, we relinked the affected
+WebCore objects into a Linux WPE development build with software GL.
+We ran the binding tests on the normal headless path. To exercise the
+Android queue we enabled it in both test builds only and checked the
+threaded path ran. We alternated the two builds in groups of four
+(ABBA or BAAB). Each row gives the median of eight run medians per
+version, with nine timed batches of 50,000 pairs per run after warm-up.
+Memory is the median peak RSS of the web process.
+
+| Workload | Before | After | Before MiB | After MiB |
+| --- | ---: | ---: | ---: | ---: |
+| Repeated bindings | 10.5 ms | 6.5 ms | 231.3 | 231.8 |
+| Changing bindings | 9 ms | 9.5 ms | 230.3 | 230.3 |
+| Uniforms on the command thread | 35.5 ms | 27.5 ms | 243.7 | 242.2 |
+
+The changing-binding control showed no consistent trend. With the
+binding change alone and the run order reversed, its median went from
+12 to 10 ms. The improvement for repeated bindings held in both tests
+(9.5 to 7 ms with the binding change alone).
+
+The process figures varied between runs. In an earlier test of just
+the queue change, uniforms took 43.5 then 37 ms and peak RSS rose
+from 243.6 to 246.6 MiB. In the same test, 64 consecutive 512 KiB
+buffer uploads and a readback took 7 ms either way.
+
+To isolate the queue's own memory, we counted live block allocations
+including recycled blocks in a two-thread test with alternating records
+of 48 and 112 bytes. The reader paused 200 µs every 2,000 commands. A burst
+of two million commands peaked at 16 MiB before and 1 MiB after, with
+5 MiB and 1 MiB respectively left after draining. Oversized uploads can
+exceed those figures.
+
+The 400-cube probe passed both triangle checks. In two runs per
+version, rates overlapped at 19–21 fps on software GL. The measurements
+establish command costs only. Frame rate on a phone still needs a
+device run. Both builds passed the 45 packing and 52 main-thread
+frame checks. As in the
+Android results below, the worker could not create its WebGL 2 context
+on the command-thread path.
+
 ## Process comparison (16 December 2026, X399, GTX 1070)
 
 With the same engine, driver and 1024 × 1024 Aquarium canvas, both
