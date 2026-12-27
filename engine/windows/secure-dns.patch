@@ -91,11 +91,17 @@ diff --git a/Source/WebKit/UIProcess/API/C/curl/WKWebsiteDataStoreRefCurl.cpp b/
 diff --git a/Source/WebCore/platform/network/curl/CurlContext.cpp b/Source/WebCore/platform/network/curl/CurlContext.cpp
 --- a/Source/WebCore/platform/network/curl/CurlContext.cpp
 +++ b/Source/WebCore/platform/network/curl/CurlContext.cpp
-@@ -746,12 +746,43 @@
+@@ -746,12 +746,49 @@
          static_cast<CurlSessionShareWin*>(userData)->m_locks[data].unlock();
  }
  
 +static Lock secureDNSLock;
++
++bool CurlHandle::canRetrySecureDNSWin()
++{
++    Locker locker { secureDNSLock };
++    return CurlContext::singleton().proxySettings().dnsAutomatic();
++}
 +
 +// Curl requests and WebSockets share this path. libcurl resolves only
 +// direct connections here. A proxy resolves the destinations it carries.
@@ -139,11 +145,12 @@ diff --git a/Source/WebCore/platform/network/curl/CurlContext.cpp b/Source/WebCo
 diff --git a/Source/WebCore/platform/network/curl/CurlContext.h b/Source/WebCore/platform/network/curl/CurlContext.h
 --- a/Source/WebCore/platform/network/curl/CurlContext.h
 +++ b/Source/WebCore/platform/network/curl/CurlContext.h
-@@ -327,6 +327,9 @@
+@@ -327,6 +327,10 @@
      void enableShareHandle();
  
      void setURL(const URL&, LocalhostAlias);
 +#if USE(SUMMIT) && PLATFORM(WIN)
++    static bool canRetrySecureDNSWin();
 +    bool useSecureDNSWin(bool retry = false);
 +#endif
      void enableSSL();
@@ -179,7 +186,7 @@ diff --git a/Source/WebCore/platform/network/curl/CurlRequest.cpp b/Source/WebCo
      }
  #if PLATFORM(WIN)
 +    if (result == CURLE_COULDNT_RESOLVE_HOST && m_dnsMayRetryWin && !m_didReceiveResponse && !m_totalReceivedSize
-+        && CurlContext::singleton().proxySettings().dnsAutomatic()) {
++        && CurlHandle::canRetrySecureDNSWin()) {
 +        m_dnsRetriedWin = true;
 +        finalizeTransfer();
 +        m_response = CurlResponse { };
@@ -211,7 +218,7 @@ diff --git a/Source/WebCore/platform/network/curl/CurlStream.cpp b/Source/WebCor
  
      auto errorCode = m_curlHandle->perform();
  #if PLATFORM(WIN) && USE(SUMMIT)
-+    if (errorCode == CURLE_COULDNT_RESOLVE_HOST && dnsMayRetry && CurlContext::singleton().proxySettings().dnsAutomatic()) {
++    if (errorCode == CURLE_COULDNT_RESOLVE_HOST && dnsMayRetry && CurlHandle::canRetrySecureDNSWin()) {
 +        curl_easy_setopt(m_curlHandle->handle(), CURLOPT_DOH_URL, nullptr);
 +        errorCode = m_curlHandle->perform();
 +    }
