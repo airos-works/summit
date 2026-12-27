@@ -140,6 +140,7 @@ class Browser private constructor(private val appContext: Context) {
   val visibleTab get() = preview ?: selected
   /** Unloads unused pages (#735). */
   val memorySaver by lazy { MemorySaver(this, handler, appContext) }
+  val hiddenPages by lazy { HiddenPages(this, handler) }
   /** Muted sites (#730). */
   val siteSound = SiteSound(this)
   val linkRules = LinkRules(this, appContext)
@@ -328,6 +329,7 @@ class Browser private constructor(private val appContext: Context) {
       }
     }
     downloads.onBegan = { transfers.began() }
+    downloads.onActivityChanged = { hiddenPages.schedule() }
     downloads.askPlace = { name, type, done -> placePicker?.pick(name, type, done) != null }
     downloads.confirmOpen = { name, site, open ->
       ask(Question("Open $name?", (if (site.isNotEmpty()) "It came from $site. " else "") +
@@ -546,6 +548,7 @@ class Browser private constructor(private val appContext: Context) {
     archive.pause()
     energySaver.foreground(false)
     memorySaver.stop()
+    hiddenPages.foreground(false)
     translation.background(true)
     searchSuggestions.stop()
     syncForeground = false
@@ -638,6 +641,7 @@ class Browser private constructor(private val appContext: Context) {
     visibleTab?.let { show(it) }
     if (tabs.isNotEmpty()) archive.run()
     memorySaver.start()
+    hiddenPages.foreground(true)
   }
 
   fun onTrimMemory(level: Int) {
@@ -1521,6 +1525,7 @@ class Browser private constructor(private val appContext: Context) {
     val pinnedCount = tabs.count { it.pinned }
     tabs.add(pinnedCount.coerceAtMost(tabs.size), tab)
     sessionChanged(tab)
+    hiddenPages.schedule()
     extensions.syncTabs(tab)
   }
 
@@ -1569,12 +1574,15 @@ class Browser private constructor(private val appContext: Context) {
     if (textSelection?.tab !== tab) textSelection?.end()
     forms.shown(tab)
     tab.lastShown = SystemClock.uptimeMillis()
+    tab.editedForm = null
     scheduleBudgetCheck()
     val v = view ?: return
     memorySaver.shown(tab, loading = !tab.live)
     if (!tab.live) makeRoomFor(tab)
     val page = tab.page ?: createPage(tab).also { memorySaver.schedule() }
     if (v.page !== page) v.setPage(page)
+    // WebPage::setActivityState resumes a visible page before drawing. Check the other tabs off the switching path.
+    hiddenPages.schedule()
     giveCover(page)
     if (tab !== preview) translation.selected(tab)
     if (tab === selected && host?.isInPictureInPictureMode != true) pictureInPicture.shown(tab)
@@ -1729,6 +1737,8 @@ class Browser private constructor(private val appContext: Context) {
     page.setClient(object : WebPageClient() {
       override fun onPageStarted(page: WebPage, url: String) {
         tab.mediaDocument++
+        tab.editedForm = null
+        hiddenPages.schedule()
         // The error page of a failed load starts at the failed address; any other load ends the failure.
         val errorPage = tab.errorPageComing && url == tab.failedLoad
         if (errorPage) tab.errorPageComing = false
@@ -2007,13 +2017,17 @@ class Browser private constructor(private val appContext: Context) {
       override fun onPlayingAudioChanged(page: WebPage, isPlayingAudio: Boolean) {
         if (page !== tab.page) return
         tab.playingAudio = isPlayingAudio
+        hiddenPages.schedule()
         if (isPlayingAudio) tab.heardAt = SystemClock.uptimeMillis()
         systemMedia.changed()
         scheduleBudgetCheck()
       }
 
       override fun onCaptureChanged(page: WebPage, devices: Int) {
-        if (page === tab.page) tab.capture = devices
+        if (page === tab.page) {
+          tab.capture = devices
+          hiddenPages.schedule()
+        }
       }
 
       override fun onCloseWindow(page: WebPage) {
@@ -2557,7 +2571,9 @@ class Browser private constructor(private val appContext: Context) {
   }
 
   /** The page uses the camera, the microphone or the screen, sends a file, or its video is in the floating picture. */
-  private fun inUse(tab: Tab) = pictureInPicture.tab === tab || sending(tab) || tab.page?.let { EnergyNative.capturing(it.engineHandle) } == true
+  internal fun inUse(tab: Tab) = pictureInPicture.tab === tab || sending(tab) || tab.page?.let { EnergyNative.capturing(it.engineHandle) } == true
+
+  internal fun heldByMedia(tab: Tab) = systemMedia.holds(tab)
 
   /** The page sends a file. */
   fun sending(tab: Tab) = tab.page?.let { EnergyNative.sending(it.engineHandle) } == true
@@ -2609,8 +2625,10 @@ class Browser private constructor(private val appContext: Context) {
     if (keepState) tab.state = tab.pageState()
     tab.formRefused = false
     tab.page = null
+    hiddenPages.schedule()
     tab.askedToUnload = false
     tab.formKeptUntil = 0
+    tab.editedForm = null
     tab.playingAudio = false
     tab.capture = 0
     tab.heardAt = 0
@@ -2837,13 +2855,13 @@ class Browser private constructor(private val appContext: Context) {
           val waiting = heldDownloads.remove(asked).orEmpty()
           if (allow) multipleDownloadSites += asked
           for ((owner, item) in waiting) {
-            if (allow) downloads.start(item, owner.private, owner.tor, owner.url, owner.recorded) else item.cancel()
+            if (allow) downloads.start(item, owner.private, owner.tor, owner.url, owner.recorded, owner.id) else item.cancel()
           }
         })
         return
       }
     }
-    downloads.start(download, tab.private, tab.tor, tab.url, tab.recorded)
+    downloads.start(download, tab.private, tab.tor, tab.url, tab.recorded, tab.id)
   }
 
   // ---------------------------------------------------------------- permissions

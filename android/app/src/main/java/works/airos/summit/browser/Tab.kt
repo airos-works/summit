@@ -211,6 +211,8 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
   internal var formRefused = false
   /** The page stays loaded until then (uptime): a form has changes, or the page did not answer. */
   internal var formKeptUntil = 0L
+  /** Whether something was typed in the page, as it said since the tab was last shown (HiddenPages). */
+  internal var editedForm: Boolean? = null
   /** The page is being asked for changed forms, and goes when it has none (MemorySaver.unload). */
   internal var askedToUnload = false
   /** Uptime when the tab was last on screen, for choosing which pages to discard. */

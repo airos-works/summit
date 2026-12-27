@@ -1304,6 +1304,11 @@ page stopped". WebKit then reports the progress 0, which is not a load: the
 button offers Reload, not Stop. The notice goes with Reload and as soon as
 another address is entered (#1284).
 
+**Freeze tabs left in the background for 5 minutes** (#1105, Settings ›
+Tabs and appearance) pauses work in hidden pages while Summit is in front.
+Their scripts resume when shown, with their state intact. See
+[tab freezing](tab-discarding.md) for the exceptions and measurements.
+
 **Memory Saver** (#735, Settings › Tabs and appearance) unloads tabs sooner,
 by the shared rules ([tab discarding](tab-discarding.md)) with a phone's
 numbers (`PhoneBudgetFor`): the pages kept and the minutes unused depend on

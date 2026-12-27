@@ -210,8 +210,48 @@ Summit's own and extension pages, the notification permission). The switch is
 **Preferences → Tabs → Freeze tabs left in the background for 5 minutes**;
 `SUMMIT_FREEZE_TRACE` names a file the answers are added to.
 
-Android: not wired. It keeps only 2-8 pages loaded and discards the rest
-(android.md › Tabs and memory).
+On Android (#1105), `HiddenPages.kt` uses the same `TabFreezer` while Summit
+is in front. Android can suspend the app's processes when it goes into the
+background. The switch is **Settings → Tabs and appearance → Freeze tabs
+left in the background for 5 minutes**.
+
+Summit keeps pinned tabs, the reader, previews, picture in picture, its own
+pages and extension pages awake. The same goes for pages playing sound,
+holding the media controls, capturing sound or video, uploading, downloading
+or allowed to send notifications. Before freezing a page, Summit checks for
+edited forms. A page with unsaved input keeps running.
+
+### Android measurements (#1105)
+
+On 27 December 2026 an Android 13 x86_64 emulator with 8.5 GiB of RAM
+kept six tabs loaded. The visible tab was idle. Two hidden pages each ran
+20 timers at 100 ms intervals, two immediately fetched another small local
+file after every response, and one worker spent 20 ms of every 100 ms busy.
+The table sums user and system CPU time across all nine Summit processes
+over a minute, as a percentage of one core.
+
+| While Summit was in front | CPU |
+| --- | ---: |
+| Before Android used the freezer | 180.3% |
+| After five minutes, timers and worker frozen, both fetch loops still loading | 63.8% |
+| After eight minutes, all five frozen | 0.8% |
+
+The three-minute grace period for small requests starts when the engine
+first refuses a freeze. The server saw both loops stop. Showing the worker
+tab resumed the same document. The host load varied between runs, so these
+numbers describe this workload, not an estimate of battery life.
+
+In separate runs an edited form and a page producing sound stayed awake.
+An 8 MB upload and a 384 KiB download both finished while hidden and their
+tabs froze afterwards. A connected WebRTC data channel kept delivering
+messages while hidden on Android 16 (`SUMMIT_FREEZE_AFTER_S=7`).
+
+On Android 13, switching between a worker tab and an idle tab with a
+seven-second freeze delay, the median time from issuing the tap on the
+worker's card to its `visibilitychange` reaching a local server was 183 ms
+frozen and 180 ms awake. Ten switches each, alternating after one warm-up
+switch. This includes input delivery and the request. It measures when the
+page responds, not when the screen presents the frame.
 
 ### Measured (air/OS VM)
 

@@ -59,6 +59,7 @@ class Downloads(private val context: Context) {
     /** A page's download: its number for chrome.downloads (0 for extensions' own), and what it reports there. */
     var id = 0L
     internal var download: WPEDownload? = null
+    internal var tabId: Long? = null
     var finalUrl = ""
     var mimeType = ""
     /**
@@ -209,21 +210,22 @@ class Downloads(private val context: Context) {
   }
 
   fun start(download: WPEDownload, private: Boolean = false, tor: Boolean = false, referrer: String = "",
-            recorded: Boolean = !private) {
+            recorded: Boolean = !private, tabId: Long? = null) {
     val name = safeName(download.suggestedFileName.ifBlank { download.url.lastPathSegment ?: "download" })
     val asked = works.airos.summit.core.SummitCore.flag("askDownloadPlace") && askPlace?.invoke(name, download.mimeType) { place ->
-      if (place == null) download.cancel() else begin(download, name, private, tor, referrer, recorded, place)
+      if (place == null) download.cancel() else begin(download, name, private, tor, referrer, recorded, tabId, place)
     } == true
-    if (!asked) begin(download, name, private, tor, referrer, recorded, null)
+    if (!asked) begin(download, name, private, tor, referrer, recorded, tabId, null)
   }
 
   private fun begin(download: WPEDownload, name: String, private: Boolean, tor: Boolean, referrer: String, recorded: Boolean,
-                    place: Uri?) {
+                    tabId: Long?, place: Uri?) {
     val dir = File(Profiles.cache(context), "downloads").apply { mkdirs() }
     val partial = File(dir, "${System.nanoTime()}-$name")
     val item = Item(name, (download.requestedUrl ?: download.url).toString(), private, tor)
     item.id = nextId++
     item.download = download
+    item.tabId = tabId
     item.finalUrl = download.url.toString()
     item.mimeType = download.mimeType
     item.total = download.contentLength.coerceAtLeast(0)
@@ -241,6 +243,7 @@ class Downloads(private val context: Context) {
     item.started = System.currentTimeMillis() / 1000
     items.add(0, item)
     active.add(item)
+    onActivityChanged?.invoke()
     onBegan?.invoke()
     if (recorded) save()
     // In the bar its end replaces: a toast stayed over that bar for a quick download.
@@ -312,6 +315,7 @@ class Downloads(private val context: Context) {
   }
 
   var onBegan: (() -> Unit)? = null
+  internal var onActivityChanged: (() -> Unit)? = null
 
   /** The downloads that are not in the shared Downloads yet, also those a private window's end took from the list. */
   fun running(): List<Item> = active
@@ -398,6 +402,7 @@ class Downloads(private val context: Context) {
   var onLeftEnded: ((tor: Boolean) -> Unit)? = null
 
   private fun ended(item: Item) {
+    onActivityChanged?.invoke()
     if (!item.leaves) return
     forget(item)
     // Not within the engine's report: the session may end with it.

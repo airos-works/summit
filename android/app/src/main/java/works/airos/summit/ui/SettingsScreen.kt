@@ -152,6 +152,7 @@ private fun SettingsContent(browser: Browser, page: SettingsPage, onFilterLists:
       ArchiveSettings(browser)
       Toggle("Reduce motion", "reduceMotion")
       Toggle("Unload tabs when memory is low", "unloadWhenMemoryIsLow")
+      Toggle("Freeze tabs left in the background for 5 minutes", "freezeHiddenTabs") { browser.hiddenPages.schedule() }
       MemorySaverSettings(browser)
       HorizontalDivider(Modifier.padding(vertical = 8.dp))
       EnergySettings(browser)

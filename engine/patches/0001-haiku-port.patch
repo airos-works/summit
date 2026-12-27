@@ -203412,7 +203412,7 @@ index 0000000000000000000000000000000000000000..1bdbfd2efdb174eb1e559269af6583c9
 +    set_source_files_properties(NetworkProcess/webtransport/haiku/WebTransportQuicConnectionHaiku.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 +endif ()
 diff --git a/Source/WebKit/PlatformWPE.cmake b/Source/WebKit/PlatformWPE.cmake
-index 6ea2ea1999ac27cadef881b9a3be8605fd55e272..eecf6a2b1ad4f931342a1d4d7c1111805a16bc37 100644
+index 6ea2ea1999ac27cadef881b9a3be8605fd55e272..1e31f7496daf13cbe3735c22b166cce2d57756d9 100644
 --- a/Source/WebKit/PlatformWPE.cmake
 +++ b/Source/WebKit/PlatformWPE.cmake
 @@ -8,6 +8,11 @@ include(InspectorGResources.cmake)
@@ -203427,7 +203427,7 @@ index 6ea2ea1999ac27cadef881b9a3be8605fd55e272..eecf6a2b1ad4f931342a1d4d7c111180
  if (ENABLE_PDFJS)
      include(PdfJSGResources.cmake)
  endif ()
-@@ -447,6 +452,145 @@ endif ()
+@@ -447,6 +452,146 @@ endif ()
  
  if (ANDROID)
      list(APPEND WebKit_PRIVATE_LIBRARIES Intl::Intl)
@@ -203468,6 +203468,8 @@ index 6ea2ea1999ac27cadef881b9a3be8605fd55e272..eecf6a2b1ad4f931342a1d4d7c111180
 +if (SUMMIT_WPE)
 +    # Summit on Android and Linux: the preferences Summit gives web pages, as on air/OS.
 +    list(APPEND WebKit_SOURCES Platform/summit/SummitWebPagePreferences.cpp)
++    # Freezing hidden tabs (#617, #1105).
++    list(APPEND WebKit_SOURCES UIProcess/API/wpe/SummitFreezingWPE.cpp)
 +    # Web Push (Summit #148) on Linux: air/OS's push service (subscriptions,
 +    # Mozilla's push service), with libsoup's WebSocket client.
 +    if (SUMMIT_LINUX)
@@ -203481,7 +203483,6 @@ index 6ea2ea1999ac27cadef881b9a3be8605fd55e272..eecf6a2b1ad4f931342a1d4d7c111180
 +            Shared/haiku/ProcessDiagnosticsHaiku.cpp
 +            Shared/wpe/ProcessDiagnosticsReceiver.cpp
 +            UIProcess/API/wpe/SummitDiagnosticsWPE.cpp
-+            UIProcess/API/wpe/SummitFreezingWPE.cpp
 +            UIProcess/API/wpe/SummitNetworkProcessWPE.cpp
 +            WebProcess/haiku/WebProcessDiagnosticsHaiku.cpp
 +        )
@@ -228613,10 +228614,10 @@ index 0000000000000000000000000000000000000000..f666ec818ce5930ccdb2f5d33b736f3a
 +#endif // USE(SUMMIT_DIAGNOSTICS)
 diff --git a/Source/WebKit/UIProcess/API/wpe/SummitFreezingWPE.cpp b/Source/WebKit/UIProcess/API/wpe/SummitFreezingWPE.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..8f520325420f35e2f177c2bc2e7efaff9eab79a8
+index 0000000000000000000000000000000000000000..ed74011b742ebcfa4ee4d6013038218933ba0547
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/wpe/SummitFreezingWPE.cpp
-@@ -0,0 +1,48 @@
+@@ -0,0 +1,49 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +// Summit for Linux: freezing a hidden tab's page (#617), as BWebKitView::
@@ -228627,6 +228628,7 @@ index 0000000000000000000000000000000000000000..8f520325420f35e2f177c2bc2e7efaff
 +
 +#if USE(SUMMIT)
 +
++#include "WKDeclarationSpecifiers.h"
 +#include "WebKitWebViewPrivate.h"
 +#include "WebPageMessages.h"
 +#include "WebPageProxy.h"

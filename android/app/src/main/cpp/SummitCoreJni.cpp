@@ -918,6 +918,7 @@ SUMMIT_JNI(jstring, setting)(JNIEnv* env, jclass, jstring keyString)
     else if (key == "switchToOpen") value = flag(gProfile.tabPreferences.switchToOpen != "off");
     else if (key == "closeUnusedHours") value = std::to_string(summit::CloseUnusedHours(gProfile.tabPreferences.closeUnusedHours));
     else if (key == "unloadWhenMemoryIsLow") value = flag(gProfile.unloadWhenMemoryIsLow);
+    else if (key == "freezeHiddenTabs") value = flag(gProfile.freezeHiddenTabs);
     else if (key == "spellChecking") value = flag(gProfile.spellChecking);
     else if (key == "minimumFontSize") value = std::to_string(gProfile.minimumFontSize);
     else if (key == "fingerprintingProtection") value = flag(gProfile.fingerprintingProtection);
@@ -1039,6 +1040,7 @@ SUMMIT_JNI(jboolean, setSetting)(JNIEnv* env, jclass, jstring keyString, jstring
     else if (key == "switchToOpen") gProfile.tabPreferences.switchToOpen = on ? "all" : "off";
     else if (key == "closeUnusedHours") gProfile.tabPreferences.closeUnusedHours = summit::CloseUnusedHours(std::atoi(value.c_str()));
     else if (key == "unloadWhenMemoryIsLow") gProfile.unloadWhenMemoryIsLow = on;
+    else if (key == "freezeHiddenTabs") gProfile.freezeHiddenTabs = on;
     else if (key == "spellChecking") gProfile.spellChecking = on;
     else if (key == "minimumFontSize") gProfile.minimumFontSize = std::atoi(value.c_str());
     else if (key == "fingerprintingProtection") gProfile.fingerprintingProtection = on;
