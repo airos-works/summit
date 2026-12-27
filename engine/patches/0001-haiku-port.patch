@@ -63149,7 +63149,7 @@ index 8ff19c6f0bb4a4c879409ba5be5f5a5c9ee536a7..46f630606185fc2d81d27935735299a6
  };
  
 diff --git a/Source/WebCore/platform/ScrollAnimationKinetic.cpp b/Source/WebCore/platform/ScrollAnimationKinetic.cpp
-index dd2f0588852684a249ac7b175a1e775ad35bbd2b..b5abf3d44ba1de93ac07063a4a79ebad54c2724f 100644
+index dd2f0588852684a249ac7b175a1e775ad35bbd2b..2292854137e9bab1effb7332f13dcc597cd826b9 100644
 --- a/Source/WebCore/platform/ScrollAnimationKinetic.cpp
 +++ b/Source/WebCore/platform/ScrollAnimationKinetic.cpp
 @@ -31,6 +31,11 @@
@@ -63234,7 +63234,7 @@ index dd2f0588852684a249ac7b175a1e775ad35bbd2b..b5abf3d44ba1de93ac07063a4a79ebad
  ScrollAnimationKinetic::PerAxisData::PerAxisData(double lower, double upper, double initialOffset, double initialVelocity)
      : m_lower(lower)
      , m_upper(upper)
-@@ -83,14 +151,57 @@ ScrollAnimationKinetic::PerAxisData::PerAxisData(double lower, double upper, dou
+@@ -83,14 +151,89 @@ ScrollAnimationKinetic::PerAxisData::PerAxisData(double lower, double upper, dou
      , m_offset(clampTo(initialOffset, lower, upper))
      , m_velocity(initialOffset < lower || initialOffset > upper ? 0 : initialVelocity)
  {
@@ -63245,8 +63245,40 @@ index dd2f0588852684a249ac7b175a1e775ad35bbd2b..b5abf3d44ba1de93ac07063a4a79ebad
 +        m_splineDuration = AndroidFling::duration(m_velocity);
 +    }
 +#endif
++}
++
++#if OS(ANDROID) && USE(SUMMIT)
++double ScrollAnimationKinetic::PerAxisData::destination() const
++{
++    return clampTo(m_initialOffset + m_splineDistance, m_lower, m_upper);
  }
  
++void ScrollAnimationKinetic::PerAxisData::setDestination(double destination)
++{
++    static constexpr Seconds shortest = 200_ms;
++    static constexpr Seconds longest = 700_ms;
++
++    destination = clampTo(destination, m_lower, m_upper);
++    double distance = destination - m_initialOffset;
++    if (std::abs(destination - this->destination()) < 1) {
++        // The glide goes there by itself, or on to the end of the page.
++        if (m_velocity && this->destination() == m_initialOffset + m_splineDistance)
++            m_splineDistance = distance;
++        return;
++    }
++
++    // The glide begins with the finger's speed where that takes it there in good time.
++    auto duration = shortest;
++    if (m_velocity && std::signbit(m_velocity) == std::signbit(distance)) {
++        double initialSlope = (AndroidFling::splinePositions()[1] - AndroidFling::splinePositions()[0]) * AndroidFling::samples;
++        duration = std::clamp(Seconds(initialSlope * distance / m_velocity), shortest, longest);
++    }
++    m_splineDistance = distance;
++    m_splineDuration = duration;
++    m_velocity = distance / duration.value();
++}
++#endif
++
  bool ScrollAnimationKinetic::PerAxisData::animateScroll(Seconds elapsedTime)
  {
 +#if PLATFORM(HAIKU)
@@ -63278,7 +63310,7 @@ index dd2f0588852684a249ac7b175a1e775ad35bbd2b..b5abf3d44ba1de93ac07063a4a79ebad
 +    m_offset = m_initialOffset + distanceCoefficient * m_splineDistance;
 +    m_velocity = velocityCoefficient * m_splineDistance / m_splineDuration.value();
 +    // A glide stops at the end of the page.
-+    if (m_offset <= m_lower || m_offset >= m_upper) {
++    if ((m_splineDistance < 0 && m_offset <= m_lower) || (m_splineDistance > 0 && m_offset >= m_upper)) {
 +        m_offset = clampTo(m_offset, m_lower, m_upper);
 +        m_velocity = 0;
 +    }
@@ -63292,7 +63324,7 @@ index dd2f0588852684a249ac7b175a1e775ad35bbd2b..b5abf3d44ba1de93ac07063a4a79ebad
      double exponentialPart = exp(-decelFriction * m_elapsedTime.value());
      m_offset = m_coef1 + m_coef2 * exponentialPart;
      m_velocity = -decelFriction * m_coef2 * exponentialPart;
-@@ -148,9 +259,55 @@ FloatSize ScrollAnimationKinetic::computeVelocity()
+@@ -148,9 +291,55 @@ FloatSize ScrollAnimationKinetic::computeVelocity()
          accumDelta += FloatPoint(scrollEvent.deltaX(), scrollEvent.deltaY());
  
      // FIXME: It's odd that computeVelocity() has the side effect of clearing history.
@@ -63348,11 +63380,44 @@ index dd2f0588852684a249ac7b175a1e775ad35bbd2b..b5abf3d44ba1de93ac07063a4a79ebad
  }
  
  bool ScrollAnimationKinetic::startAnimatedScrollWithInitialVelocity(const FloatPoint& initialOffset, const FloatSize& velocity, const FloatSize& previousVelocity, bool mayHScroll, bool mayVScroll)
+@@ -199,6 +388,21 @@ bool ScrollAnimationKinetic::startAnimatedScrollWithInitialVelocity(const FloatP
+     return true;
+ }
+ 
++#if OS(ANDROID) && USE(SUMMIT)
++bool ScrollAnimationKinetic::startAnimatedScrollWithInitialVelocity(const FloatPoint& initialOffset, const FloatSize& velocity, bool mayHScroll, bool mayVScroll, NOESCAPE const Function<FloatPoint(const FloatPoint&)>& modifier)
++{
++    if (!startAnimatedScrollWithInitialVelocity(initialOffset, velocity, { }, mayHScroll, mayVScroll))
++        return false;
++
++    auto destination = modifier(FloatPoint(m_horizontalData ? m_horizontalData->destination() : initialOffset.x(), m_verticalData ? m_verticalData->destination() : initialOffset.y()));
++    if (m_horizontalData)
++        m_horizontalData->setDestination(destination.x());
++    if (m_verticalData)
++        m_verticalData->setDestination(destination.y());
++    return true;
++}
++#endif
++
+ bool ScrollAnimationKinetic::retargetActiveAnimation(const FloatPoint&)
+ {
+     if (!isActive())
 diff --git a/Source/WebCore/platform/ScrollAnimationKinetic.h b/Source/WebCore/platform/ScrollAnimationKinetic.h
-index a5adff5ba13c14934332a70692533931804527a8..ea851c33212ff0b793836c5cd170ee2fd3a68cbb 100644
+index a5adff5ba13c14934332a70692533931804527a8..c26d05138aae35ca49984859db36691314eef519 100644
 --- a/Source/WebCore/platform/ScrollAnimationKinetic.h
 +++ b/Source/WebCore/platform/ScrollAnimationKinetic.h
-@@ -53,6 +53,13 @@ private:
+@@ -47,12 +47,24 @@ private:
+ 
+         bool animateScroll(Seconds timeDelta);
+ 
++#if OS(ANDROID) && USE(SUMMIT)
++        double destination() const;
++        void setDestination(double);
++#endif
++
+     private:
+         double m_lower { 0 };
+         double m_upper { 0 };
  
          double m_coef1 { 0 };
          double m_coef2 { 0 };
@@ -63366,6 +63431,18 @@ index a5adff5ba13c14934332a70692533931804527a8..ea851c33212ff0b793836c5cd170ee2f
  
          Seconds m_elapsedTime;
          double m_offset { 0 };
+@@ -64,6 +76,11 @@ public:
+     NODELETE virtual ~ScrollAnimationKinetic();
+ 
+     bool startAnimatedScrollWithInitialVelocity(const FloatPoint& initialOffset, const FloatSize& velocity, const FloatSize& previousVelocity, bool mayHScroll, bool mayVScroll);
++#if OS(ANDROID) && USE(SUMMIT)
++    // A flick on a page with scroll snapping: modifier gets the place where the glide would come to rest and returns
++    // the one where it shall.
++    bool startAnimatedScrollWithInitialVelocity(const FloatPoint& initialOffset, const FloatSize& velocity, bool mayHScroll, bool mayVScroll, NOESCAPE const Function<FloatPoint(const FloatPoint&)>& modifier);
++#endif
+     bool retargetActiveAnimation(const FloatPoint& newOffset) final;
+ 
+     void appendToScrollHistory(const PlatformWheelEvent&);
 diff --git a/Source/WebCore/platform/ScrollAnimationSmooth.cpp b/Source/WebCore/platform/ScrollAnimationSmooth.cpp
 index 3ac7b3be1f8b15db841971609f437d6f3fa39574..3eceba2ff1dac8bb9edf92023f5c0f089ff5840e 100644
 --- a/Source/WebCore/platform/ScrollAnimationSmooth.cpp
@@ -63827,10 +63904,67 @@ index a160424a2cbed2d1562892b8500407c8f2d342e1..4d8c15c1c51fa90a6c143eacebc77883
  WTF_MAKE_TZONE_ALLOCATED_IMPL(ScrollbarsController);
  
 diff --git a/Source/WebCore/platform/ScrollingEffectsController.cpp b/Source/WebCore/platform/ScrollingEffectsController.cpp
-index d6898fb676cd602efa50472dbf3d8ef202d43109..14e27bae13657aac7c0aca340163b1e247185b5e 100644
+index d6898fb676cd602efa50472dbf3d8ef202d43109..88a86b4dac0c2912bfc69142d1fc031c4fe3c33e 100644
 --- a/Source/WebCore/platform/ScrollingEffectsController.cpp
 +++ b/Source/WebCore/platform/ScrollingEffectsController.cpp
-@@ -405,10 +405,15 @@ void ScrollingEffectsController::adjustDeltaForSnappingIfNeeded(float& deltaX, f
+@@ -365,8 +365,13 @@ bool ScrollingEffectsController::processWheelEventForKineticScrolling(const Plat
+         m_previousKineticAnimationInfo.initialVelocity = FloatSize();
+     }
+ 
++#if OS(ANDROID) && USE(SUMMIT)
++    if (usesScrollSnap())
++        return startSnappingGlide(event);
++#else
+     if (usesScrollSnap())
+         return false;
++#endif
+ 
+     if (!m_currentAnimation)
+         m_currentAnimation = makeUnique<ScrollAnimationKinetic>(*this);
+@@ -395,6 +400,42 @@ bool ScrollingEffectsController::processWheelEventForKineticScrolling(const Plat
+     ASSERT_NOT_REACHED();
+     return false;
+ }
++
++#if OS(ANDROID) && USE(SUMMIT)
++// #793: a flick goes to the snap position that its speed and direction lead to. Snapping from where the finger left
++// the page brought a short flick back to where it came from.
++bool ScrollingEffectsController::startSnappingGlide(const PlatformWheelEvent& event)
++{
++    static constexpr float slowestFlick = 50; // ViewConfiguration.getMinimumFlingVelocity(), in dp per second.
++
++    m_previousKineticAnimationInfo.initialVelocity = FloatSize();
++    if (!m_currentAnimation)
++        m_currentAnimation = makeUnique<ScrollAnimationKinetic>(*this);
++
++    CheckedRef kineticAnimation = downcast<ScrollAnimationKinetic>(*m_currentAnimation);
++    kineticAnimation->clearScrollHistory();
++    while (!m_scrollHistory.isEmpty())
++        kineticAnimation->appendToScrollHistory(m_scrollHistory.takeFirst());
++
++    auto velocity = kineticAnimation->computeVelocity();
++    if (event.isTransitioningToMomentumScroll())
++        velocity = event.swipeVelocity();
++    if (!m_client.allowsHorizontalScrolling() || std::abs(velocity.width()) < slowestFlick)
++        velocity.setWidth(0);
++    if (!m_client.allowsVerticalScrolling() || std::abs(velocity.height()) < slowestFlick)
++        velocity.setHeight(0);
++    if (velocity.isZero())
++        return false; // To the nearest snap position.
++
++    auto offset = m_client.scrollOffset();
++    return kineticAnimation->startAnimatedScrollWithInitialVelocity(offset, velocity, m_client.allowsHorizontalScrolling(), m_client.allowsVerticalScrolling(), [&](const FloatPoint& destination) {
++        return FloatPoint {
++            adjustedScrollDestination(ScrollEventAxis::Horizontal, destination, velocity.width(), offset.x()),
++            adjustedScrollDestination(ScrollEventAxis::Vertical, destination, velocity.height(), offset.y())
++        };
++    });
++}
++#endif
+ #endif
+ 
+ void ScrollingEffectsController::adjustDeltaForSnappingIfNeeded(float& deltaX, float& deltaY)
+@@ -405,10 +446,15 @@ void ScrollingEffectsController::adjustDeltaForSnappingIfNeeded(float& deltaX, f
          auto extents = m_client.scrollExtents();
  
          auto originalOffset = LayoutPoint(scrollOffset.x() / scale, scrollOffset.y() / scale);
@@ -63849,7 +63983,7 @@ index d6898fb676cd602efa50472dbf3d8ef202d43109..14e27bae13657aac7c0aca340163b1e2
  
          deltaX = (offsetX - originalOffset.x()) * scale;
          deltaY = (offsetY - originalOffset.y()) * scale;
-@@ -419,8 +424,13 @@ void ScrollingEffectsController::updateGestureInProgressState(const PlatformWhee
+@@ -419,8 +465,13 @@ void ScrollingEffectsController::updateGestureInProgressState(const PlatformWhee
  {
  #if ENABLE(KINETIC_SCROLLING)
      // A touch that may begin a scroll isn't one yet, and nothing ends it if it turns out to be a tap.
@@ -63864,7 +63998,7 @@ index d6898fb676cd602efa50472dbf3d8ef202d43109..14e27bae13657aac7c0aca340163b1e2
  
      m_inScrollGesture = wheelEvent.hasPreciseScrollingDeltas() && !wheelEvent.isEndOfNonMomentumScroll() && !wheelEvent.isTransitioningToMomentumScroll();
  #else
-@@ -478,6 +488,23 @@ bool ScrollingEffectsController::handleWheelEvent(const PlatformWheelEvent& whee
+@@ -478,6 +529,23 @@ bool ScrollingEffectsController::handleWheelEvent(const PlatformWheelEvent& whee
          return false;
  
  #if ENABLE(SMOOTH_SCROLLING)
@@ -63888,7 +64022,7 @@ index d6898fb676cd602efa50472dbf3d8ef202d43109..14e27bae13657aac7c0aca340163b1e2
      if (m_client.scrollAnimationEnabled() && !m_inScrollGesture) {
          if (!retargetAnimatedScrollBy({ deltaX, deltaY }))
              startAnimatedScrollToDestination(scrollOffset, scrollOffset + FloatSize { deltaX, deltaY });
-@@ -509,6 +536,14 @@ bool ScrollingEffectsController::isUserScrollInProgress() const
+@@ -509,6 +577,14 @@ bool ScrollingEffectsController::isUserScrollInProgress() const
      return m_inScrollGesture;
  }
  
@@ -63904,7 +64038,7 @@ index d6898fb676cd602efa50472dbf3d8ef202d43109..14e27bae13657aac7c0aca340163b1e2
  {
      if (!usesScrollSnap())
 diff --git a/Source/WebCore/platform/ScrollingEffectsController.h b/Source/WebCore/platform/ScrollingEffectsController.h
-index 060c39a0fa45261b010ca5cef195cac632d3452d..3fd71ba67714cfded3ff41e17db7e04279714cbe 100644
+index 060c39a0fa45261b010ca5cef195cac632d3452d..5460db5c1150978b70fc065293a02c3af5e12b35 100644
 --- a/Source/WebCore/platform/ScrollingEffectsController.h
 +++ b/Source/WebCore/platform/ScrollingEffectsController.h
 @@ -42,6 +42,11 @@
@@ -63929,6 +64063,16 @@ index 060c39a0fa45261b010ca5cef195cac632d3452d..3fd71ba67714cfded3ff41e17db7e042
  
  #if PLATFORM(MAC)
      // Stops a running spring animation, or ignores the rest of a momentum scroll while one runs. Called before the wheel event
+@@ -288,6 +296,9 @@ private:
+ #if ENABLE(KINETIC_SCROLLING) && !PLATFORM(MAC)
+     // Returns true if handled.
+     bool processWheelEventForKineticScrolling(const PlatformWheelEvent&);
++#if OS(ANDROID) && USE(SUMMIT)
++    bool startSnappingGlide(const PlatformWheelEvent&);
++#endif
+ 
+     Deque<PlatformWheelEvent> m_scrollHistory;
+ 
 diff --git a/Source/WebCore/platform/SharedBuffer.cpp b/Source/WebCore/platform/SharedBuffer.cpp
 index a9479a86907c59643e221dd52e1f6450c49bf1a5..6513f9656cac96743b3cfd59ce13bd23bd1af083 100644
 --- a/Source/WebCore/platform/SharedBuffer.cpp
