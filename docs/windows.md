@@ -167,17 +167,23 @@ Right-click a tab, a group or the empty part of the strip for their menus. The t
 commands for the current tab. The rules are the shared ones of [browser-ui.md](browser-ui.md) (#743); the order of
 the strip is `src/core/TabStrip`.
 
-* **Pinned tabs** stay in front as icons. Closing one (Ctrl+W, the middle button) unloads it and goes to the next
-  tab. **Edit pin…** changes its name and page, **Separate from pin** moves the page it has wandered to into a tab of
-  its own. The number a mail or chat page puts in its title shows as a badge.
+* **Pinned tabs** belong to the profile and are the same in every ordinary window (#1030, `windows/Pins.cpp`,
+  `PinStrip.cpp`, `PinMenus.cpp`; the rules are `src/core/Pins`). **Favorites** show in every space, as tiles in the
+  vertical tabs; the pinned tabs of the space on show are rows below them, in folders that can hold folders. Across the
+  top all are icons, in at most half of the row; the others are behind **More pinned tabs**. A pin has a tab only once
+  it is used in a window. Closing one (Ctrl+W, the middle button) ends or unloads its tab and keeps the pin; only
+  **Unpin tab** removes it. **Edit pin…** (F2) changes its name and page, **Page → Separate from pin** moves the page it
+  has wandered to into a tab of its own. The number a mail or chat page puts in its title shows as a badge. Tabs of
+  private and Tor windows are pinned in that window only, and a tab that is off the record can't be pinned.
 * **Groups** have a name and one of nine colors. Click the header to collapse or expand; drag a tab in or out, or
   drag the header to move all of it. A closed group shows its header and, when one of its tabs is selected, that tab.
 * **Groups in groups** (#736), three deep: **Add to group → New group inside this one…** in a tab's menu, **Move group
   into** in a group's, or in the vertical tabs a header dragged onto another one. The vertical tabs indent them; across
   the top each is a group of its own called "Outer / Inner". What is done to a group (close, unload, move) is done to
   those inside it. **Sort tabs** in a group's menu sorts its own tabs only.
-* **Folders of pinned tabs** (#736): **Move to folder** in a pinned tab's menu, or in the vertical tabs a pinned tab
-  dropped on a folder. There a folder is one tile with its first four icons; across the top its tabs stay side by side.
+* **Folders of pinned tabs**: **Move → To a new folder…** in a pinned tab's menu, **New folder of pinned tabs…** in the
+  strip's, or a pin dropped on a folder. A folder's menu names it, changes its icon and color, makes one inside it,
+  moves it to another space, takes it apart or deletes it, which **Undo** takes back.
 * Rest the pointer on a closed group's header or a folder's tile for a panel of its tabs with a filter
   (`windows/GroupPanel.cpp`). Clicking a folder, or Enter on it, opens it with the keyboard in the filter: the arrow
   keys choose, Enter opens the tab, Shift+F10 has its menu.
@@ -657,7 +663,9 @@ nothing is read before you press **Import**. What was there stays as it is.
 * A running Chrome or Edge keeps its cookies to itself. Close it first.
 * Where the other browser searches with something else, the last page says so and offers it, as **Use Kagi** for example.
   Only that button changes Summit's search engine, and private windows keep theirs (#827).
-* Arc's favorites, pinned tabs and folders come with the bookmarks, the tabs below them with **Open tabs** (#827).
+* Choose **Arc, from a file** to import spaces, folders, favorites, pinned tabs and open tabs
+  from `StorableSidebar.json`. The bookmarks import skips this file. Use **Undo import** to remove
+  unchanged items and close imported tabs that you haven't used.
 * **Import from a file…** also takes an exported bookmarks page, a `Bookmarks` file or a `places.sqlite`.
 
 What is read and what is left out is in [bookmarks.md](bookmarks.md#passwords-cookies-and-open-tabs-from-another-browser-726).

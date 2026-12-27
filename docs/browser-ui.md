@@ -290,8 +290,8 @@ On air/OS and on Linux (GNOME and KDE). The rules are shared in
 
 - Closing a pinned tab (Command+W or Ctrl+W, a middle click, **Close Tab**)
   unloads it and takes it back to its pinned page. It keeps its place and
-  waits, faded, until it is selected. Closing it again while it is unloaded
-  at its page removes it. Preferences › Tabs › **Closing a pinned tab**:
+  waits, faded, until it is selected. Closing its tab keeps the pin in
+  the profile. **Unpin Tab** removes it. Preferences › Tabs › **Closing a pinned tab** offers
   *Unloads it and goes back to its page* (the default), *Unloads it* (the
   page it showed stays) or *Closes it*. A tab that cannot be unloaded (with
   Developer Tools open, for example) goes back to its page loaded. A pinned

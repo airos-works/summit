@@ -1,6 +1,6 @@
 // Summit for Linux: Arc's sidebar from its file (#1039), for the page of the
 // GNOME and KDE import windows. What is in the file and where it goes is
-// core/SidebarImport's. Not for everybody yet: only with the profile's pins
+// core/SidebarImport's. Available with the profile's pins
 // (#1030). Nothing is stored, loaded or fetched before store(); the file is
 // opened once, to read, and neither its path nor what is in it is logged.
 #pragma once
