@@ -41,6 +41,12 @@ virtual slots. BView's private _CreateSelf changed parameters and BStringFormat
 gained a nonvirtual copy constructor. The packages import neither changed
 method. The other tracked headers matched.
 
+From SDK 5073 to 5087 (0692778572), the only tracked change was the
+declaration of the private, nonvirtual `BMessage::_ClearBody()` helper
+(6a7cd93367). It leaves the object layout, virtual slots and flattened
+message format unchanged. Neither architecture imports the helper. The
+20261227.0754 packages passed the import checks against both 5087 SDKs.
+
 On the published x86_64 image of exactly 4896, pkgman installed all three
 packages rebuilt from the published payloads with the new requirement.
 It also updated Brotli. Summit launched and read a Desktop file through a
