@@ -416,3 +416,19 @@ diff --git a/Source/WebKit/WebProcess/WebPage/win/WebPageWin.cpp b/Source/WebKit
          modifiers |= CtrlKey;
  
      if (evt->type() == eventNames().keydownEvent) {
+diff --git a/Source/WebCore/page/NavigatorBase.h b/Source/WebCore/page/NavigatorBase.h
+--- a/Source/WebCore/page/NavigatorBase.h
++++ b/Source/WebCore/page/NavigatorBase.h
+@@ -34,10 +34,9 @@
+ #include <wtf/Vector.h>
+ #include <wtf/WeakPtr.h>
+ 
+-// navigator.platform and navigator.vendor agree with the user agent. Not yet on
+-// Windows: pages told it is a Mac need Control as metaKey there too.
+-#define SUMMIT_NAVIGATOR_FOLLOWS_USER_AGENT (USE(SUMMIT) && !PLATFORM(WIN))
++// WebPageWin maps Control to metaKey for sites given a Mac user agent.
++#define SUMMIT_NAVIGATOR_FOLLOWS_USER_AGENT USE(SUMMIT)
+ 
+ namespace WebCore {
+ 
+ class GPU;
