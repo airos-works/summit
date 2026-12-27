@@ -409,7 +409,7 @@ Tab& Window::newTab(const std::string& url, bool select, Tab* after, uint64_t op
 {
     if (fTabs.empty() && fBrowser->share(*this) && fSelected && url.empty() && sessionState.empty()) {
         const auto id = fSelected->id();
-        select(*fSelected);
+        this->select(*fSelected);
         return *find(id);
     }
     // A small window has one page (#716).

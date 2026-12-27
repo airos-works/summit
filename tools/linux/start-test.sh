@@ -219,6 +219,8 @@ if os.environ.get('SUMMIT_TEST_SHARED_TABS'):
         return json.loads(call('evaluate', tab=tab, script=script))['value']
     if len(first) != 1: sys.exit(f'unexpected starting tab list {first}')
     marker = evaluate(first[0], "globalThis.sharedMarker = Math.random().toString(36)")
+    import windows
+    before = windows.shown()
     other = json.loads(call('open_window'))['id']
     if first[0].split('.')[0] == other.split('.')[0]: sys.exit('did not open a second window')
     if not wait(lambda: tabs() == [other], 10): sys.exit(f'shared page listed more than once: {tabs()}')
@@ -227,7 +229,12 @@ if os.environ.get('SUMMIT_TEST_SHARED_TABS'):
     listed = [tab for window in json.loads(call('tabs')) for tab in window['tabs']]
     if len(listed) != 1 or not listed[0]['pinned']: sys.exit(f'pin duplicated or lost: {listed}')
     call('tab_control', tab=other, action='unpin')
-    print('shared tab kept one live document through handover and pinning')
+    new = lambda: [window for window in windows.shown() if window not in before]
+    if not wait(new, 10): sys.exit('no second window on screen')
+    windows.close(new()[0])
+    if not wait(lambda: tabs() == first and not new(), 10): sys.exit(f'tabs after closing second window: {tabs()}')
+    if evaluate(first[0], 'globalThis.sharedMarker') != marker: sys.exit('closing a window reloaded the page')
+    print('shared tab kept one live document through handover, pinning and window close')
 P
 # The windows on the X server, which has no window manager here: those of the
 # root window that a program shows as windows, not as menus or tooltips.
@@ -323,7 +330,7 @@ J
     [ -z "$INSTALLED" ] || { program="$INSTALLED/bin/summit"; export SUMMIT_SHELL=$shell SUMMIT_START_TEST_MEDIA=1; }
     [ -z "$APPIMAGE" ] || { program="$WORK/squashfs-root/AppRun"; export SUMMIT_SHELL=$shell SUMMIT_START_TEST_RECORDS=1 SUMMIT_START_TEST_MEDIA=1; }
     unset SUMMIT_START_TEST_FILES
-    if [ $shell = gnome ] && [ -z "$APPIMAGE" ]; then
+    if [ $shell = gnome ] && [ -z "$APPIMAGE" ] && [ "$shared" = false ]; then
         export GDK_BACKEND=broadway BROADWAY_DISPLAY=:7
         gtk4-broadwayd :7 >"$WORK/broadway.log" 2>&1 & DISPLAY_PID=$!
         sleep 1
@@ -353,7 +360,7 @@ J
     # With NVIDIA's driver Summit starts once more after a crash (StartGuard.cpp).
     if grep -q "crashed while starting" "$WORK/$shell.log"; then status=1; fi
     if [ $status = 0 ]; then
-        echo "summit-$shell: starts, brings its tab back and ends ($(grep "came back after" "$WORK/$shell.log"); $(grep "^an extension" "$WORK/$shell.log"); ${APPIMAGE:+$(grep "^picture and" "$WORK/$shell.log"); }${SUMMIT_START_TEST_MEDIA:+$(grep "^a JPEG XL" "$WORK/$shell.log"); }${SUMMIT_START_TEST_FILES:+$(grep "^a click on" "$WORK/$shell.log"); }$(grep "^web processes" "$WORK/$shell.log"))"
+        echo "summit-$shell: starts, brings its tab back and ends ($(grep "came back after" "$WORK/$shell.log"); $(grep "^an extension" "$WORK/$shell.log"); ${APPIMAGE:+$(grep "^picture and" "$WORK/$shell.log"); }${SUMMIT_START_TEST_MEDIA:+$(grep "^a JPEG XL" "$WORK/$shell.log"); }${SUMMIT_START_TEST_FILES:+$(grep "^a click on" "$WORK/$shell.log"); }${SUMMIT_TEST_SHARED_TABS:+$(grep "^shared tab" "$WORK/$shell.log"); }$(grep "^web processes" "$WORK/$shell.log"))"
     else
         echo "summit-$shell: FAILED"
         tail -40 "$WORK/$shell.log"
