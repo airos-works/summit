@@ -717,9 +717,12 @@ void Application::save()
     if (!writable || restoring) return;
     if (PinsWanted()) std::erase_if(profile.windows, [](const auto& window) { return window.onlyPins; });
     std::vector<WindowSession> sessions;
+    bool savedShared = false;
     for (const auto& window : windows)
-        if (!window->privateMode && !window->compact && !window->closing && !window->tabs.empty())
+        if (!window->privateMode && !window->compact && !window->closing && !window->tabs.empty()) {
+            if (sharedTabs.Contains(window->id) && std::exchange(savedShared, true)) continue;
             sessions.push_back(window->session());
+        }
     if (keepSession) {
         // As it was before Safe Mode.
     } else if (!profile.restoreSession) {

@@ -1369,7 +1369,7 @@ struct WinExtensions::Impl {
         QueryPerformanceFrequency(&frequency);
         QueryPerformanceCounter(&start);
         for (const auto& tab : window.tabs) {
-            if (tab->page || tab->placeholder.page || tab->unrecorded()) continue;
+            if (tab->mirror || tab->page || tab->placeholder.page || tab->unrecorded()) continue;
             QueryPerformanceCounter(&now);
             if ((now.QuadPart - start.QuadPart) * 1000 > frequency.QuadPart * placeholderTime) {
                 // A timer lets the keyboard, the mouse and painting go first.
@@ -1398,6 +1398,7 @@ struct WinExtensions::Impl {
         const bool more = placeholders(window);
         json pages = json::array();
         for (const auto& tab : window.tabs) {
+            if (tab->mirror) continue;
             const auto id = tab->extensionID();
             // The unloaded tabs all at once, when each has its page.
             if (!id || (!tab->page && more && tab->toldUnloaded.empty())) continue;

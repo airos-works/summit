@@ -59,6 +59,7 @@ void Tab::keepSession()
 
 void Tab::load()
 {
+    if (mirror) return;
     if (page || record.url.empty() || record.url == "summit:home") return;
     const auto saved = record;
     const bool again = loadStart == LoadStart::Person;
@@ -168,6 +169,7 @@ void Window::follow()
     if (!staysPut) revealSelected = true;
     layout();
     if (untiled) showPages();
+    app.publish(*this);
     invalidate();
     if (panel) panel->refresh();
     if (app.extensions) app.extensions->changed(*this);
@@ -372,6 +374,7 @@ void Window::remove(const std::vector<int64_t>& ids, bool record)
             app.profile.RecordClosedSession({ std::move(page) }, false, index, ids.size() > 1 ? &batch : nullptr);
         }
         openerReturn.Forget(id);
+        if (app.sharedTabs.Contains(this->id) && !app.sharingTabs) app.sharedTabs.Close(this->id, id);
         strip.Remove(id);
         const auto stays = tab() ? tab()->id : 0;
         // The page's own callbacks may ask the window for its tabs.
@@ -380,6 +383,7 @@ void Window::remove(const std::vector<int64_t>& ids, bool record)
         active = std::min(indexOf(stays), tabs.empty() ? 0 : tabs.size() - 1);
         removed.reset();
     }
+    app.publish(*this);
     if (tabs.empty()) return;
     if (next) {
         active = indexOf(next);

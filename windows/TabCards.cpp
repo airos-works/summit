@@ -155,6 +155,9 @@ void PagePictures::taken(const uint8_t* pixels, int width, int height, int strid
     ReleaseDC(nullptr, screen);
     if (picture.image) DeleteObject(picture.image);
     picture = { asked->url, image, GetTickCount64(), 0 };
+    for (auto& window : app->windows)
+        if (auto* current = window->tab(); current && current->mirror && current->id == asked->tab)
+            window->invalidate();
     // The oldest go first, and those of closed tabs.
     std::erase_if(all, [](auto& each) {
         if (tabWithID(each.first)) return false;

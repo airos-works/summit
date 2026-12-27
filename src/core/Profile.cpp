@@ -1050,6 +1050,7 @@ Profile Profile::FromJSON(const json& j, std::string& error)
             text("linkPreviewClick", prefs.linkPreviewClick);
             text("switchToOpen", prefs.switchToOpen);
             flag("unreadBadges", prefs.unreadBadges);
+            flag("shareAcrossWindows", prefs.shareAcrossWindows);
             flag("newTabsNextToCurrent", prefs.newTabsNextToCurrent);
             flag("returnToOpener", prefs.returnToOpener);
             flag("hoverCards", prefs.hoverCards);
@@ -2565,7 +2566,7 @@ std::string Profile::Serialize(uint64_t count) const
             {"recentTabOrder", recentTabOrder},
             {"tabPreferences", {{"pinnedClose", tabPreferences.pinnedClose}, {"unreadBadges", tabPreferences.unreadBadges},
                 {"unreadBadgesOff", tabPreferences.unreadBadgesOff}, {"closeUnusedHours", tabPreferences.closeUnusedHours},
-                {"newTabsNextToCurrent", tabPreferences.newTabsNextToCurrent}, {"returnToOpener", tabPreferences.returnToOpener},
+                {"shareAcrossWindows", tabPreferences.shareAcrossWindows}, {"newTabsNextToCurrent", tabPreferences.newTabsNextToCurrent}, {"returnToOpener", tabPreferences.returnToOpener},
                 {"linkPreviewClick", tabPreferences.linkPreviewClick}, {"switchToOpen", tabPreferences.switchToOpen},
                 {"hoverCards", tabPreferences.hoverCards}, {"switcherCards", tabPreferences.switcherCards}}},
             {"selectionSearchButton", selectionSearchButton}, {"hideToolbarWhileScrolling", hideToolbarWhileScrolling}, {"pullToReload", pullToReload},

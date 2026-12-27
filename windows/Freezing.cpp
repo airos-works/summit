@@ -53,7 +53,7 @@ bool Tab::playingAudio() const
 Tab* Application::findTab(int64_t id) const
 {
     for (auto& window : windows)
-        if (auto* tab = window->findTab(id)) return tab;
+        if (auto* tab = window->findTab(id); tab && !tab->mirror) return tab;
     return nullptr;
 }
 

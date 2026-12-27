@@ -2,6 +2,7 @@
 #include "Extensions.h"
 #include "MainThread.h"
 #include "Menu.h"
+#include "TabCards.h"
 #include "PictureInPicture.h"
 #include "Sync.h"
 #include "core/TabHygiene.h"
@@ -17,7 +18,8 @@ namespace summit::win {
 // Never between ordinary, private and Tor windows.
 bool Window::takesTabsOf(const Window& other) const
 {
-    return this != &other && webApp.empty() && other.webApp.empty() && !closing && !other.closing && (!compact || blankTab) && privateMode == other.privateMode && tor == other.tor && !tabs.empty() && !other.tabs.empty();
+    return !(app.sharedTabs.Contains(id) && app.sharedTabs.Contains(other.id))
+        && this != &other && webApp.empty() && other.webApp.empty() && !closing && !other.closing && (!compact || blankTab) && privateMode == other.privateMode && tor == other.tor && !tabs.empty() && !other.tabs.empty();
 }
 
 // The same tab, with its id and its page, for another window. This one is
@@ -460,5 +462,156 @@ void Window::dropped(POINT point, const std::vector<fs::path>& files, const std:
     if (package.empty()) return;
     if (privateMode || !app.extensions) showToast(L"Extensions can be installed in ordinary windows only.");
     else app.extensions->install(*this, package);
+}
+}
+
+namespace summit::win {
+namespace {
+void copySharedRow(Tab& target, const Tab& owner)
+{
+    target.mirror = true;
+    target.record = owner.unrecorded() ? PageRecord {} : owner.record;
+    target.pin = owner.pin;
+    target.pinTarget = owner.pinTarget;
+    target.pinTitle = owner.pinTitle;
+    target.space = owner.space;
+    target.lastUsed = owner.lastUsed;
+}
+}
+
+void Application::share(Window& window, bool fresh)
+{
+    if (!profile.tabPreferences.shareAcrossWindows || window.kind() != BrowsingKind::Ordinary
+        || window.compact || !window.webApp.empty() || window.closing || sharedTabs.Contains(window.id)) return;
+    int64_t selected = window.tab() ? window.tab()->id : 0;
+    if (fresh && !sharedTabs.Strip().tabs.empty()) {
+        // The empty page created by Window::create is a placeholder.
+        window.tabs.clear();
+        window.strip = {};
+        selected = sharedTabs.Strip().tabs.front().id;
+        for (auto& peer : windows)
+            if (sharedTabs.Contains(peer->id) && peer->tab()) {
+                selected = peer->tab()->id;
+                window.space = peer->space;
+                if (GetForegroundWindow() == peer->hwnd) break;
+            }
+    }
+    if (!sharedTabs.Join(window.id, window.kind(), window.strip, selected)) return;
+    repaintShared();
+}
+
+void Application::sharingChanged()
+{
+    if (profile.tabPreferences.shareAcrossWindows) {
+        for (auto& window : windows) share(*window);
+        return;
+    }
+    sharingTabs = true;
+    for (auto& window : windows) {
+        if (!sharedTabs.Contains(window->id)) continue;
+        auto selected = window->tab() ? window->tab()->id : 0;
+        std::erase_if(window->tabs, [&](auto& tab) {
+            if (!tab->mirror) return false;
+            window->strip.Remove(tab->id);
+            return true;
+        });
+        if (window->tabs.empty()) window->open({});
+        window->tilingsChanged();
+        window->select(window->findTab(selected) ? window->indexOf(selected) : 0);
+    }
+    sharedTabs = {};
+    sharingTabs = false;
+}
+
+void Application::publish(Window& window)
+{
+    if (sharingTabs || !sharedTabs.Contains(window.id) || window.closing) return;
+    if (sharedTabs.Publish(window.id, sharedTabs.Revision(), window.strip)) repaintShared();
+}
+
+void Application::repaintShared()
+{
+    if (sharingTabs) return;
+    sharingTabs = true;
+    const auto& strip = sharedTabs.Strip();
+    for (auto& ptr : windows) {
+        auto& window = *ptr;
+        if (!sharedTabs.Contains(window.id) || window.closing) continue;
+        const auto selected = sharedTabs.Selected(window.id);
+        bool changed = false;
+        if (window.strip.tabs != strip.tabs || window.strip.groups != strip.groups || window.strip.folders != strip.folders) {
+            std::vector<std::unique_ptr<Tab>> next;
+            for (auto& row : strip.tabs) {
+                const auto i = std::ranges::find_if(window.tabs, [&](auto& item) { return item && item->id == row.id; });
+                if (i != window.tabs.end()) next.push_back(std::move(*i));
+                else {
+                    auto picture = std::make_unique<Tab>(window, PageRecord {}, row.id);
+                    picture->mirror = true;
+                    next.push_back(std::move(picture));
+                }
+            }
+            window.tabs.swap(next);
+            window.strip = strip;
+            window.active = window.findTab(selected) ? window.indexOf(selected) : 0;
+            changed = true;
+        }
+        for (auto& item : window.tabs) {
+            if (!item->mirror) continue;
+            auto* owner = findTab(item->id);
+            if (!owner) continue;
+            if (item->record != owner->record || item->pin != owner->pin || item->space != owner->space
+                || item->pinTitle != owner->pinTitle || item->pinTarget != owner->pinTarget) {
+                copySharedRow(*item, *owner);
+                changed = true;
+            }
+        }
+        if (changed && window.tab()) {
+            window.followSpace();
+            window.layout();
+            window.showPages();
+            window.chrome();
+            window.invalidate();
+        }
+    }
+    sharingTabs = false;
+}
+
+bool Application::takePage(Window& target, int64_t id)
+{
+    auto* owner = findTab(id);
+    auto* row = target.findTab(id);
+    if (!owner || !row || !row->mirror || owner->offTheRecord || owner->popped || sharingTabs) return false;
+    auto& source = owner->window;
+    if (!sharedTabs.Adopt({ id, source.id, target.id })) return false;
+    sharingTabs = true;
+    if (source.fullscreenTab == owner) source.toggleFullscreen();
+    if (source.tab() == owner) source.closeFind();
+    if (pictures) pictures->ask(*owner);
+    auto moved = owner->moved(target);
+    owner->mirror = true;
+    owner->visible = false;
+    target.tabs[target.indexOf(id)] = std::move(moved);
+    if (extensions) {
+        extensions->changed(target);
+        extensions->changed(source);
+    }
+    source.showPages();
+    source.invalidate();
+    target.showPages();
+    target.invalidate();
+    sharingTabs = false;
+    return true;
+}
+
+bool Application::retainPages(Window& source)
+{
+    for (auto transfer : sharedTabs.BeforeClose(source.id)) {
+        const auto to = std::ranges::find_if(windows, [&](auto& peer) { return peer->id == transfer.to; });
+        if (to == windows.end() || !takePage(**to, transfer.tab)) {
+            source.showToast(L"Could not move all tabs. The window is still open.");
+            return false;
+        }
+    }
+    return true;
 }
 }

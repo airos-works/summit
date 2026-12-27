@@ -1,5 +1,6 @@
 #include "SinceLastVisit.h"
 #include "Browser.h"
+#include "TabCards.h"
 #include "Extensions.h"
 #include "ExtensionSidebar.h"
 #include "SiteWarnings.h"
@@ -525,6 +526,21 @@ void Window::paintStart(HDC buffer, const Colors& color, Tab& shown, RECT area, 
 {
     const auto [ink, soft, faint, bar, input, strip, over, accent, page] = color;
     const Painter painter { buffer };
+    if (shown.mirror) {
+        painter.fill(area, page);
+        auto* owner = app.findTab(shown.id);
+        const auto image = owner && app.pictures ? app.pictures->find(*owner) : nullptr;
+        if (image) {
+            auto dc = CreateCompatibleDC(buffer);
+            auto old = SelectObject(dc, image);
+            SetStretchBltMode(buffer, HALFTONE);
+            StretchBlt(buffer, area.left, area.top, area.right - area.left, area.bottom - area.top,
+                dc, 0, 0, PagePictures::kWidth, PagePictures::kHeight, SRCCOPY);
+            SelectObject(dc, old);
+            DeleteDC(dc);
+        } else painter.text(area, font, ink, L"Click to use this tab here");
+        return;
+    }
     if (shown.popped) {
         const int middle = (area.top + area.bottom) / 2;
         painter.fill(area, page);

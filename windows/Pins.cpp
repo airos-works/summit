@@ -241,7 +241,7 @@ void Window::tidyPins()
             std::vector<int64_t> unused;
             for (const auto& item : window->tabs) {
                 const auto* entry = window->strip.Find(item->id);
-                if (!entry || !entry->pinned || item->pin.empty() || item->unrecorded()) continue;
+                if (!entry || !entry->pinned || item->mirror || item->pin.empty() || item->unrecorded()) continue;
                 PinnedTab about;
                 about.atPin = item->record.url == item->pinTarget;
                 about.onScreen = window->onScreen(*item);
@@ -425,6 +425,7 @@ bool Window::pinTab(Tab& target, bool on, const std::string& where)
         // the tab leaves: the pin stays.
         if (may) changePins([&](auto& pins, const auto& spaces) { return !RemovePin(pins, spaces, pin).empty(); });
         leavePin(target, false);
+        app.publish(*this);
         app.pinsChanged();
         follow();
         return true;
@@ -453,6 +454,9 @@ bool Window::pinTab(Tab& target, bool on, const std::string& where)
     target.pinTitle.clear();
     target.pinTarget = app.profile.pins.at(made).url; // as the profile has it: without a password
     if (&target == tab()) revealSelected = true;
+    // A peer refresh can publish its old order. Share this tab's new
+    // identity and position before the other windows reconcile their pins.
+    app.publish(*this);
     app.pinsChanged();
     // Pinned, it stays awake.
     app.updateFreezing();

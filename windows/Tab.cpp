@@ -109,6 +109,7 @@ Tab::Tab(Window& owner, PageRecord data, int64_t number)
 
 Tab::~Tab()
 {
+    if (mirror) return;
     if (window.app.captures) onMain([] {
         if (Application::shared && Application::shared->captures) Application::shared->captures->tidy();
     });
@@ -117,6 +118,7 @@ Tab::~Tab()
 
 void Tab::release()
 {
+    if (mirror) return;
     if (window.app.signIns) window.app.signIns->closed(id);
     if (window.app.feeds) window.app.feeds->removed(id);
     pageKeysForgotten(*this);

@@ -33,6 +33,7 @@
 #include "core/TabFreezing.h"
 #include "core/TabHygiene.h"
 #include "core/TabStrip.h"
+#include "core/SharedTabs.h"
 #include "core/TabTiling.h"
 #include <windows.h>
 #include <WebKit/WKBase.h>
@@ -188,6 +189,9 @@ struct Tab {
     Window& window;
     // Unique in the process and the same while the tab is open (answers that come later find it by this).
     const int64_t id;
+    // A second window can show a picture of the page. The tab with its
+    // WebKit view and all global callbacks lives in exactly one window.
+    bool mirror = false;
     PageRecord record;
     // Seconds since the epoch (TabUseNow), and the tab a page opened it from.
     int64_t lastUsed = 0, opener = 0;
@@ -301,7 +305,7 @@ struct Tab {
     explicit Tab(Window&, PageRecord, int64_t id = newID());
     ~Tab();
     // An address without a page: restored, unloaded or not yet shown.
-    bool unloaded() const { return !page && !failed && !record.url.empty() && record.url != "summit:home"; }
+    bool unloaded() const { return !mirror && !page && !failed && !record.url.empty() && record.url != "summit:home"; }
     // Its record's page, with its back list when that is known.
     void load();
     void restoreList(const PageRecord&);
@@ -1223,6 +1227,14 @@ struct Application {
     bool profileBack = false, startAgain = false;
     UINT_PTR profileTimer = 0;
     std::vector<std::unique_ptr<Window>> windows;
+    SharedTabs sharedTabs;
+    bool sharingTabs = false;
+    void sharingChanged();
+    void share(Window&, bool fresh = false);
+    void publish(Window&);
+    void repaintShared();
+    bool takePage(Window&, int64_t);
+    bool retainPages(Window&);
     Owned<WKContextRef> context;
     Owned<WKPreferencesRef> preferences, privatePreferences;
     Owned<WKWebsiteDataStoreRef> store, privateStore;

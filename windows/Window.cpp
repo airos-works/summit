@@ -217,7 +217,12 @@ bool Window::create(const WindowSession* session)
         tabs.front()->space = newTabSpace();
         strip.Insert(tabs.front()->id, 0);
     }
-    select(session ? std::min(session->selected, tabs.size() - 1) : 0);
+    const auto start = session ? std::min(session->selected, tabs.size() - 1) : 0;
+    if (app.profile.tabPreferences.shareAcrossWindows && !privateMode && !tor && !compact && webApp.empty()) {
+        active = start;
+        app.share(*this, !session);
+        select(active);
+    } else select(start);
     ShowWindow(hwnd, session && session->maximized && !compact ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL);
     UpdateWindow(hwnd);
     if (!tab()->page || tab()->failed) focusAddress();
@@ -232,8 +237,9 @@ WindowSession Window::session() const
     strip.Save(result);
     result.tilings = sessionTilings();
     for (const auto& item : tabs) {
-        item->keepSession();
-        auto value = item->record;
+        auto* owner = item->mirror ? app.findTab(item->id) : item.get();
+        if (owner) owner->keepSession();
+        auto value = owner && (!item->mirror || !owner->unrecorded()) ? owner->record : PageRecord {};
         if (item->offTheRecord || (!privateMode && item->unrecorded())) value = {};
         // A pin that went off the record is at its own page again.
         if (value.url.empty() && !item->pin.empty() && pinsOn()) value.url = item->pinTarget;
@@ -300,6 +306,7 @@ void Window::insertTab(std::unique_ptr<Tab> created, Tab* opener)
     index = strip.Index(added->id);
     if (index <= active && !tabs.empty()) ++active;
     tabs.insert(tabs.begin() + std::ptrdiff_t(index), std::move(created));
+    app.publish(*this);
 }
 
 Tab* Window::open(PageRecord data, bool activate, WKPageConfigurationRef config, Tab* opener)
@@ -370,6 +377,10 @@ void Window::select(size_t index)
     showBars();
     if (preview.frame && tabs[index]->id != preview.source) closePreview();
     active = index;
+    if (app.sharedTabs.Contains(id)) {
+        app.sharedTabs.Select(id, tab()->id);
+        if (tab()->mirror && !app.sharingTabs) app.takePage(*this, tab()->id);
+    }
     followSpace();
     editing = false;
     palette->leaveSite();
@@ -1383,6 +1394,9 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
             if (panel && !panel->focused() && reinterpret_cast<HWND>(l) != panel->hwnd()) closePanel();
         }
         else {
+            if (tab() && tab()->mirror && !app.sharingTabs) {
+                if (app.takePage(*this, tab()->id)) select(active);
+            }
             shareReturned(*this);
             app.checkProxy();
             showSiteQuestions();
@@ -1607,6 +1621,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         return TRUE;
     }
     case refreshPage:
+        if (app.sharedTabs.Contains(id)) app.repaintShared();
         pendingRefresh = false;
         if (tab() && !closing) {
             fitPins();
@@ -1641,16 +1656,20 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         app.save();
         app.writer.Flush();
         return TRUE;
-    case WM_CLOSE:
+    case WM_CLOSE: {
         if (closing) return 0;
+        const bool retain = app.sharedTabs.Contains(id) && std::ranges::any_of(app.windows, [this](const auto& peer) {
+            return peer.get() != this && app.sharedTabs.Contains(peer->id) && !peer->closing;
+        });
+        if (retain && !app.retainPages(*this)) return 0;
         // w: closed by a command that says so itself (End Tor session).
-        if (!w && !askToClose()) {
+        if (!retain && !w && !askToClose()) {
             app.startAgain = false;
             return 0;
         }
         app.save();
         // Reopen Closed Tab brings a window back while another stays.
-        if (!privateMode && std::ranges::any_of(app.windows, [this](auto& other) { return other.get() != this && !other->privateMode && !other->closing; })) {
+        if (!retain && !privateMode && std::ranges::any_of(app.windows, [this](auto& other) { return other.get() != this && !other->privateMode && !other->closing; })) {
             auto closed = session().tabs;
             for (size_t i = 0; i < closed.size() && i < tabs.size(); ++i) {
                 auto place = *closedPlace(*tabs[i]);
@@ -1661,6 +1680,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
             const bool several = closed.size() > 1;
             app.profile.RecordClosedSession(std::move(closed), several, several ? 0 : 512);
         }
+        app.sharedTabs.Leave(id);
         closing = true;
         RevokeDragDrop(hwnd);
         if (app.extensions) app.extensions->closed(*this);
@@ -1682,6 +1702,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         WTSUnRegisterSessionNotification(hwnd);
         DestroyWindow(hwnd);
         return 0;
+    }
     }
     return DefWindowProcW(hwnd, msg, w, l);
 }

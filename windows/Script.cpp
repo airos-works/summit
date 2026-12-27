@@ -23,7 +23,7 @@ void answered(WKTypeRef result, WKErrorRef error, void* data)
 Tab* tabWithID(int64_t id)
 {
     for (const auto& window : Application::shared->windows)
-        if (auto* tab = window->findTab(id)) return tab;
+        if (auto* tab = window->findTab(id); tab && !tab->mirror) return tab;
     return nullptr;
 }
 

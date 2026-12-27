@@ -535,6 +535,7 @@ struct Profile {
         bool unreadBadges = true;
         std::set<std::string> unreadBadgesOff;
         int closeUnusedHours = 0;
+        bool shareAcrossWindows = false;
         bool newTabsNextToCurrent = false;
         bool returnToOpener = false;
         std::string linkPreviewClick = "shift";

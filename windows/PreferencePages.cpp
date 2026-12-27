@@ -492,6 +492,8 @@ PreferencePage tabs(Application& app)
     rows.push_back(toggle(app, "tab-cards", L"Show a card with the page when pointing at a tab", tabs.hoverCards, L"Its address, memory use and, except in private windows, a picture of the page."));
     rows.push_back(toggle(app, "tab-switcher", L"Show cards of the tabs while Ctrl+Tab is held", tabs.switcherCards));
     rows.push_back(toggle(app, "recent-tabs", L"Cycle through recently used tabs with Ctrl+Tab", profile.recentTabOrder));
+    rows.push_back(toggle(app, "tabs-shared", L"Show the same tabs in every window", tabs.shareAcrossWindows,
+        L"Click a picture to take over the page. Private and Tor windows keep their own tabs.", &Application::sharingChanged));
     rows.push_back(toggle(app, "tabs-next", L"Open new tabs next to the current tab", tabs.newTabsNextToCurrent));
     rows.push_back(toggle(app, "tabs-opener", L"Return to the opener when closing a tab", tabs.returnToOpener));
     std::vector<std::wstring> ages;
