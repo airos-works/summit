@@ -463,8 +463,8 @@ elements sampled on each page used a font family containing “icon”,
     functions, which is air/OS from 4236e95d9f: CI's air/OS SDKs (x86_64,
     arm64) have them, the stock Haiku SDKs (R1/beta6, the arm64 nightly) do
     not. A binary that imports them does not load on a libroot without them
-    ("Could not resolve symbol '__sprintf_chk'"), so stock builds have none;
-    air/OS packages require the SDK's Haiku revision or later anyway.
+    ("Could not resolve symbol '__sprintf_chk'"), so stock builds have none.
+    The [minimum air/OS revision](airos-abi.md) includes those functions.
   - CI checks the staged packages (airos-ci `summit/check-hardening.py`, a few
     seconds): every ELF file built with Summit's flags must have RELRO,
     BIND_NOW and a non-executable stack, Summit's own binaries (libWebKit,

@@ -104,8 +104,8 @@ a few hours older for a while, or longer when only the build for Haiku failed.
   (`r1~beta6_hrev59866_79`, `r1~beta6_hrev60523` on arm64), so the
   packages install on any Haiku R1/beta6 or later: the release, Haiku's
   nightlies and other systems built on Haiku that number their revisions
-  differently (#554). The air/OS packages still require the air/OS
-  revision they were built against (#192). They have no post-install
+  differently (#554). The air/OS packages have their own
+  [audited minimum revision](airos-abi.md) (#192, #1223). They have no post-install
   script, and they never go into the air/OS package pool that images are
   made from.
 

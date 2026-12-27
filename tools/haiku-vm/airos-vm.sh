@@ -6,9 +6,7 @@
 # image's tag in DIR/image. Does nothing when DIR has that image already.
 # Boot it with run-stock-vm.sh.
 #
-# Summit's air/OS packages require at least the revision of the SDK that
-# built them (`haiku >= r1~beta6_hrevN_M`), so an older machine cannot
-# install them.
+# The minimum system revision for air/OS is in tools/release/airos-minimum.
 #
 # Needs gh (GH_TOKEN), xz and a Haiku host build of bfs_shell (BFS_SHELL, or
 # where make-stock-vm.sh looks for one).
