@@ -42,7 +42,7 @@ bool Tab::takePlaceholder()
 uint64_t Tab::extensionID() const
 {
     const auto known = page ? page : placeholder.page;
-    return known && !apart() ? WKSummitExtensionsPageIdentifier(known) : 0;
+    return known && !unrecorded() ? WKSummitExtensionsPageIdentifier(known) : 0;
 }
 
 } // namespace summit::win

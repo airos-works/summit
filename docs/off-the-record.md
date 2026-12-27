@@ -217,3 +217,20 @@ whole-app observations, including the different load paths.
   Off the Record.
 - Not tested on hardware: Tor windows (same code path as private windows), a
   container tab's visit, downloads in a visit.
+
+## Checking before contact on Windows
+
+In a disposable profile put `[{"include":["http://127.0.0.2/*"]}]` in
+`request-otr.json` before starting Summit. Run
+`python tests/privacy/request-otr.py --listed`. Open
+`http://127.0.0.2:8931/`. The server must report no connection until a
+choice is made. From the address field, Tab should focus **Visit Off the
+Record**. Inspect its name and button role with Windows UI Automation.
+Press Enter. Check the mask and storage with the sibling link as above.
+A private window should open the same URL without a question.
+
+Close Summit, remove the test list, restart and close again. Search the
+whole profile, including backups and the website data directory, for
+`127.0.0.2`, `Visit fixture`, `otr-fixture` and the identifiers from the
+two visits in UTF-8 and UTF-16. Do this before opening the HTTPS fixture
+in a normal tab, which intentionally stores some of the same strings.
