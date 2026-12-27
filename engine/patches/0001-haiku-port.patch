@@ -142926,7 +142926,7 @@ index 1373e6e9b7b3e517f8570d11022f02a40ce42c27..97f95743448a1c0b9baa0c092916ac81
  }
  
 diff --git a/Source/WebCore/platform/network/curl/CookieJarDB.cpp b/Source/WebCore/platform/network/curl/CookieJarDB.cpp
-index 640d3c35f2e86d0413c5594863ecac400548b024..7c5e1eb95a8b88a3483dc8437b1bec44fc185924 100644
+index 640d3c35f2e86d0413c5594863ecac400548b024..51ae24e87b55c2b367b055390f2fcb8eb0e78f4d 100644
 --- a/Source/WebCore/platform/network/curl/CookieJarDB.cpp
 +++ b/Source/WebCore/platform/network/curl/CookieJarDB.cpp
 @@ -33,10 +33,12 @@
@@ -143042,7 +143042,38 @@ index 640d3c35f2e86d0413c5594863ecac400548b024..7c5e1eb95a8b88a3483dc8437b1bec44
      closeDatabase();
      m_database.setDidBeginCheckedPtrDeletion();
  }
-@@ -128,10 +167,13 @@ bool CookieJarDB::openDatabase()
+@@ -112,6 +151,13 @@ void CookieJarDB::open()
+ {
+     if (!m_database.isOpen()) {
+         checkDatabaseCorruptionAndRemoveIfNeeded();
++#if USE(SUMMIT)
++        // A new profile has nothing to read. Create the file on the first
++        // write so the first request need not wait for SQLite (#797).
++        m_creationDeferred = !isOnMemory() && !FileSystem::fileExists(m_databasePath.impl());
++        if (m_creationDeferred)
++            return;
++#endif
+         openDatabase();
+     }
+ }
+@@ -121,17 +167,30 @@ bool CookieJarDB::openDatabase()
+     if (m_database.isOpen())
+         return true;
+ 
++#if USE(SUMMIT)
++    m_creationDeferred = false;
++#endif
+     auto result = tryOpenDatabase();
++#if USE(SUMMIT)
++    // An unsupported version or a failed migration can still be a valid
++    // jar. Leave the original file intact, as with other open failures.
++    if (!result && result.error() == DatabaseError::Corrupt && !isOnMemory()) {
++        LOG_ERROR("Cookie database is corrupt, attempting to recreate the database");
++#else
+     if (!result && result.error() != DatabaseError::Unavailable && !isOnMemory()) {
+         LOG_ERROR("Cookie database is corrupt or has an invalid schema, attempting to recreate the database");
++#endif
+         deleteAllDatabaseFiles();
          result = tryOpenDatabase();
      }
  
@@ -143058,7 +143089,7 @@ index 640d3c35f2e86d0413c5594863ecac400548b024..7c5e1eb95a8b88a3483dc8437b1bec44
  }
  
  std::expected<void, CookieJarDB::DatabaseError> CookieJarDB::tryOpenDatabase()
-@@ -174,8 +216,12 @@ std::expected<void, CookieJarDB::DatabaseError> CookieJarDB::tryOpenDatabase()
+@@ -174,8 +233,12 @@ std::expected<void, CookieJarDB::DatabaseError> CookieJarDB::tryOpenDatabase()
  
      m_database.setSynchronous(SQLiteDatabase::SyncNormal);
  
@@ -143072,7 +143103,7 @@ index 640d3c35f2e86d0413c5594863ecac400548b024..7c5e1eb95a8b88a3483dc8437b1bec44
          if (auto result = createPrepareStatement(sql); !result)
              return result;
      }
-@@ -231,33 +277,52 @@ std::expected<void, CookieJarDB::DatabaseError> CookieJarDB::verifySchemaVersion
+@@ -231,33 +294,52 @@ std::expected<void, CookieJarDB::DatabaseError> CookieJarDB::verifySchemaVersion
      int version = statement->columnInt(0);
      statement = nullptr;
      if (version == schemaVersion) {
@@ -143144,7 +143175,7 @@ index 640d3c35f2e86d0413c5594863ecac400548b024..7c5e1eb95a8b88a3483dc8437b1bec44
      return { };
  }
  
-@@ -400,6 +465,85 @@ bool CookieJarDB::hasCookies(const URL& url)
+@@ -400,6 +482,85 @@ bool CookieJarDB::hasCookies(const URL& url)
      return statement.step() == SQLITE_ROW;
  }
  
@@ -143230,7 +143261,7 @@ index 640d3c35f2e86d0413c5594863ecac400548b024..7c5e1eb95a8b88a3483dc8437b1bec44
  std::optional<Vector<Cookie>> CookieJarDB::searchCookies(const URL& firstParty, const SameSiteInfo& sameSiteInfo, const URL& requestUrl, const std::optional<bool>& httpOnly, const std::optional<bool>& secure, const std::optional<bool>& session)
  {
      if (!isEnabled() || !m_database.isOpen())
-@@ -418,13 +562,29 @@ std::optional<Vector<Cookie>> CookieJarDB::searchCookies(const URL& firstParty,
+@@ -418,13 +579,29 @@ std::optional<Vector<Cookie>> CookieJarDB::searchCookies(const URL& firstParty,
  
      RegistrableDomain registrableDomain { requestUrl };
  
@@ -143263,7 +143294,7 @@ index 640d3c35f2e86d0413c5594863ecac400548b024..7c5e1eb95a8b88a3483dc8437b1bec44
      if (!pstmt)
          return std::nullopt;
  
-@@ -438,14 +598,18 @@ std::optional<Vector<Cookie>> CookieJarDB::searchCookies(const URL& firstParty,
+@@ -438,14 +615,18 @@ std::optional<Vector<Cookie>> CookieJarDB::searchCookies(const URL& firstParty,
          pstmt->bindNull(6);
      else
          pstmt->bindText(6, makeString("*."_s, registrableDomain.string()));
@@ -143285,7 +143316,7 @@ index 640d3c35f2e86d0413c5594863ecac400548b024..7c5e1eb95a8b88a3483dc8437b1bec44
          String cookieName = pstmt->columnText(0);
          String cookieValue = pstmt->columnText(1);
          String cookieDomain = pstmt->columnText(2).convertToASCIILowercase();
-@@ -454,7 +618,8 @@ std::optional<Vector<Cookie>> CookieJarDB::searchCookies(const URL& firstParty,
+@@ -454,7 +635,8 @@ std::optional<Vector<Cookie>> CookieJarDB::searchCookies(const URL& firstParty,
          bool cookieHttpOnly = (pstmt->columnInt(5) == 1);
          bool cookieSecure = (pstmt->columnInt(6) == 1);
          bool cookieSession = (pstmt->columnInt(7) == 1);
@@ -143295,7 +143326,7 @@ index 640d3c35f2e86d0413c5594863ecac400548b024..7c5e1eb95a8b88a3483dc8437b1bec44
  
          if (!sameSiteInfo.isSameSite) {
              if (cookieSameSite == Cookie::SameSitePolicy::Strict)
-@@ -484,7 +649,9 @@ std::optional<Vector<Cookie>> CookieJarDB::searchCookies(const URL& firstParty,
+@@ -484,7 +666,9 @@ std::optional<Vector<Cookie>> CookieJarDB::searchCookies(const URL& firstParty,
          cookie.httpOnly = cookieHttpOnly;
          cookie.secure = cookieSecure;
          cookie.session = cookieSession;
@@ -143305,7 +143336,7 @@ index 640d3c35f2e86d0413c5594863ecac400548b024..7c5e1eb95a8b88a3483dc8437b1bec44
          results.append(WTF::move(cookie));
      }
  
-@@ -497,10 +664,11 @@ Vector<Cookie> CookieJarDB::getAllCookies()
+@@ -497,10 +681,11 @@ Vector<Cookie> CookieJarDB::getAllCookies()
      if (!isEnabled() || !m_database.isOpen())
          return result;
  
@@ -143318,7 +143349,7 @@ index 640d3c35f2e86d0413c5594863ecac400548b024..7c5e1eb95a8b88a3483dc8437b1bec44
      while (pstmt->step() == SQLITE_ROW) {
          Cookie cookie;
          cookie.name = pstmt->columnText(0);
-@@ -513,19 +681,24 @@ Vector<Cookie> CookieJarDB::getAllCookies()
+@@ -513,19 +698,24 @@ Vector<Cookie> CookieJarDB::getAllCookies()
          cookie.httpOnly = (pstmt->columnInt(5) == 1);
          cookie.secure = (pstmt->columnInt(6) == 1);
          cookie.session = (pstmt->columnInt(7) == 1);
@@ -143348,7 +143379,7 @@ index 640d3c35f2e86d0413c5594863ecac400548b024..7c5e1eb95a8b88a3483dc8437b1bec44
  
      return statement.step() == SQLITE_ROW;
  }
-@@ -544,11 +717,20 @@ static bool checkSecureCookie(const Cookie& cookie)
+@@ -544,11 +734,20 @@ static bool checkSecureCookie(const Cookie& cookie)
  
  bool CookieJarDB::canAcceptCookie(const Cookie& cookie, const URL& firstParty, const URL& url, CookieJarDB::Source source)
  {
@@ -143370,7 +143401,7 @@ index 640d3c35f2e86d0413c5594863ecac400548b024..7c5e1eb95a8b88a3483dc8437b1bec44
          return false;
  
      if (!CookieUtil::domainMatch(cookie.domain, url.host().convertToASCIILowercase()))
-@@ -560,29 +742,226 @@ bool CookieJarDB::canAcceptCookie(const Cookie& cookie, const URL& firstParty, c
+@@ -560,48 +759,279 @@ bool CookieJarDB::canAcceptCookie(const Cookie& cookie, const URL& firstParty, c
      return true;
  }
  
@@ -143527,6 +143558,10 @@ index 640d3c35f2e86d0413c5594863ecac400548b024..7c5e1eb95a8b88a3483dc8437b1bec44
 +bool CookieJarDB::setCookieWithResult(const Cookie& cookie, std::optional<Cookie>& storedCookie)
 +{
 +    storedCookie = std::nullopt;
++#if USE(SUMMIT)
++    if (isEnabled() && m_creationDeferred)
++        openDatabase();
++#endif
      if (!isEnabled() || !m_database.isOpen())
          return false;
 -
@@ -143614,7 +143649,14 @@ index 640d3c35f2e86d0413c5594863ecac400548b024..7c5e1eb95a8b88a3483dc8437b1bec44
  }
  
  bool CookieJarDB::setCookie(const URL& firstParty, const URL& url, const String& body, CookieJarDB::Source source, std::optional<Seconds> cappedLifetime)
-@@ -593,15 +972,41 @@ bool CookieJarDB::setCookie(const URL& firstParty, const URL& url, const String&
+ {
++#if USE(SUMMIT)
++    if (isEnabled() && m_creationDeferred)
++        openDatabase();
++#endif
+     if (!isEnabled() || !m_database.isOpen())
+         return false;
+ 
      if (url.isEmpty() || body.isEmpty())
          return false;
  
@@ -143657,7 +143699,18 @@ index 640d3c35f2e86d0413c5594863ecac400548b024..7c5e1eb95a8b88a3483dc8437b1bec44
  
      if (cookie->path.isEmpty())
          cookie->path = CookieUtil::defaultPathForURL(url);
-@@ -633,6 +1038,16 @@ HashSet<String> CookieJarDB::allDomains()
+@@ -621,6 +1051,10 @@ bool CookieJarDB::setCookie(const URL& firstParty, const URL& url, const String&
+ 
+ HashSet<String> CookieJarDB::allDomains()
+ {
++#if USE(SUMMIT)
++    if (!m_database.isOpen())
++        return { };
++#endif
+     auto statement = m_database.prepareStatement(SELECT_ALL_DOMAINS_SQL);
+     if (!statement)
+         return { };
+@@ -633,6 +1067,16 @@ HashSet<String> CookieJarDB::allDomains()
      return domains;
  }
  
@@ -143674,7 +143727,7 @@ index 640d3c35f2e86d0413c5594863ecac400548b024..7c5e1eb95a8b88a3483dc8437b1bec44
  bool CookieJarDB::deleteCookie(const String& url, const String& name)
  {
      if (!isEnabled() || !m_database.isOpen())
-@@ -654,12 +1069,55 @@ bool CookieJarDB::deleteCookie(const String& url, const String& name)
+@@ -654,12 +1098,55 @@ bool CookieJarDB::deleteCookie(const String& url, const String& name)
  
  bool CookieJarDB::deleteCookieInternal(const String& name, const String& domain, const String& path)
  {
@@ -143736,7 +143789,7 @@ index 640d3c35f2e86d0413c5594863ecac400548b024..7c5e1eb95a8b88a3483dc8437b1bec44
  }
  
  bool CookieJarDB::deleteCookies(const String&)
-@@ -671,20 +1129,48 @@ bool CookieJarDB::deleteCookies(const String&)
+@@ -671,20 +1158,48 @@ bool CookieJarDB::deleteCookies(const String&)
  
  bool CookieJarDB::deleteCookiesForHostname(const String& hostname, IncludeHttpOnlyCookies includeHttpOnlyCookies)
  {
@@ -143794,7 +143847,7 @@ index 640d3c35f2e86d0413c5594863ecac400548b024..7c5e1eb95a8b88a3483dc8437b1bec44
  
  std::expected<void, CookieJarDB::DatabaseError> CookieJarDB::createPrepareStatement(ASCIILiteral sql)
 diff --git a/Source/WebCore/platform/network/curl/CookieJarDB.h b/Source/WebCore/platform/network/curl/CookieJarDB.h
-index fea7c8ba3d80f93e8186881c916223c806326e14..99c64fe60c2d05099b1b42fba1c3393894c5e295 100644
+index fea7c8ba3d80f93e8186881c916223c806326e14..5d41aa955ea583ce59ceca329617f336381da6ca 100644
 --- a/Source/WebCore/platform/network/curl/CookieJarDB.h
 +++ b/Source/WebCore/platform/network/curl/CookieJarDB.h
 @@ -24,14 +24,18 @@
@@ -143858,7 +143911,17 @@ index fea7c8ba3d80f93e8186881c916223c806326e14..99c64fe60c2d05099b1b42fba1c33938
  
      WEBCORE_EXPORT CookieJarDB(const String& databasePath);
      WEBCORE_EXPORT ~CookieJarDB();
-@@ -108,7 +132,17 @@ private:
+@@ -83,6 +107,9 @@ private:
+     CookieAcceptPolicy m_acceptPolicy { CookieAcceptPolicy::Always };
+     String m_databasePath;
+ 
++#if USE(SUMMIT)
++    bool m_creationDeferred { false };
++#endif
+     bool m_detectedDatabaseCorruption { false };
+ 
+     bool isOnMemory() const { return m_databasePath == ":memory:"_s; };
+@@ -108,7 +135,17 @@ private:
      std::expected<void, DatabaseError> executeSQLStatement(std::unique_ptr<SQLiteStatement>&&);
  
      bool deleteCookieInternal(const String& name, const String& domain, const String& path);
