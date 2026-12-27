@@ -971,6 +971,7 @@ void BrowserWindow::RefreshNoticeBar()
             fNoticeBar->SetNotice(HostOf(tab->url) + " is not part of " + fWebAppName + ".",
                 {{"Open in Summit", new BMessage(kOpenInBrowser)}});
         else if (TranslationNotice(*tab)) return;
+        else if (!fBlockingNotice.empty()) fNoticeBar->SetNotice(fBlockingNotice, {});
         else if (fSoftwareRenderingNoticePending)
             showSoftwareRenderingNotice();
         else fNoticeBar->Clear();
@@ -1101,6 +1102,11 @@ void BrowserWindow::RefreshNoticeBar()
         }
         if (buttons.empty()) buttons.emplace_back("OK", new BMessage(kDismissWindowNotice));
         fNoticeBar->SetNotice(fWindowNotice, std::move(buttons));
+        return;
+    }
+    // It goes by itself when the rules work.
+    if (!fBlockingNotice.empty()) {
+        fNoticeBar->SetNotice(fBlockingNotice, {});
         return;
     }
     if (fSoftwareRenderingNoticePending) {

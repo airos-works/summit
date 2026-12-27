@@ -1803,6 +1803,7 @@ class Browser private constructor(private val appContext: Context) {
         }
         tab.storeOfferShown = false
         extensions.updateStoreOffer(tab)
+        extensions.lookForBlockingFaults()
         onionLocationReceived(tab, page, url)
         if (tab === selected) translation.selected(tab)
         reader.pageFinished(tab, page, url)

@@ -9956,6 +9956,12 @@ void BrowserWindow::MessageReceived(BMessage* message)
             RefreshNoticeBar();
             break;
         }
+        case kBlockingNotice:
+            if (const std::string text = message->GetString("text", ""); text != fBlockingNotice) {
+                fBlockingNotice = text;
+                RefreshNoticeBar();
+            }
+            break;
         case kDismissSoftwareRenderingNotice:
             fSoftwareRenderingNoticePending = false;
             RefreshNoticeBar();

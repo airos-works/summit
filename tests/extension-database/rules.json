@@ -1,0 +1,5 @@
+[{
+  "id": 1,
+  "action": {"type": "block"},
+  "condition": {"urlFilter": "/blocked-from-package.js|", "resourceTypes": ["script"]}
+}]

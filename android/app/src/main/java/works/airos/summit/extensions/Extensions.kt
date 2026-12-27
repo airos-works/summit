@@ -44,9 +44,13 @@ object ExtensionsNative {
   @JvmStatic external fun removePackage(pkg: String): String
   @JvmStatic external fun startupURL(manifest: String): String
   @JvmStatic external fun mayHaveBlockingRules(permissions: String): Boolean
-  @JvmStatic external fun blockingSoonText(names: String): String
-  @JvmStatic external fun blockingRulesWait(): Long
+  @JvmStatic external fun blockingSoonText(names: String, delay: Int): String
+  @JvmStatic external fun pagesWaitForRules(sinceStart: Long, sinceLoaded: Long, compiling: Int): Boolean
+  @JvmStatic external fun rulesTurn(last: Long, now: Long): Long
+  @JvmStatic external fun blockingDelay(sinceStart: Long, sinceLoaded: Long, compiling: Int): Int
   @JvmStatic external fun blockingNoticeAfter(): Long
+  @JvmStatic external fun blockingFaultText(names: String, faults: String, earlier: BooleanArray): String
+  @JvmStatic external fun blockingFaultReason(fault: String, earlier: Boolean): String
   @JvmStatic external fun isStartupPage(url: String, startupURL: String): Boolean
   @JvmStatic external fun mayOverrideStartup(): Boolean
   @JvmStatic external fun updateSearchProvider(identifier: String, manifest: String, baseURL: String): String
@@ -147,9 +151,15 @@ class Extensions(private val context: Context, private val browser: Browser) {
     var error by mutableStateOf<String?>(null)
     /** Turned off (management.setEnabled): it stays installed and does not load. */
     var enabled by mutableStateOf(entry.optBoolean("enabled", true))
+    /** Why its blocking rules are not in force (#1276); null when they are, or are still to come. */
+    var blockingFault by mutableStateOf<BlockingFault?>(null)
+    val blockingFaultReason get() = blockingFault?.takeIf { enabled && error == null }?.let { ExtensionsNative.blockingFaultReason(it.reason, it.earlierRulesApply) }.orEmpty()
     /** Its pages' address (chrome-extension://ID/ ...), once loaded. */
     var baseURL = ""
   }
+
+  /** The engine's word for it ("too-many"), and whether earlier rules of the extension still block. */
+  data class BlockingFault(val reason: String, val earlierRulesApply: Boolean)
 
   /** An extension's toolbar action (browser_action, action, page_action). */
   class Action(val extension: String, val name: String, val loadIdentifier: String, val hasPopup: Boolean, val badge: String)
@@ -300,6 +310,9 @@ class Extensions(private val context: Context, private val browser: Browser) {
     ready = ExtensionsNative.initialize(sessionHandle, storage.absolutePath, catalog.absolutePath)
     if (!ready) return
     call(JSONObject().put("op", "askPermissions"))
+    // Rules this engine refused are not tried again at each start (#1276). It comes with the app.
+    val installedAt = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime }.getOrDefault(0L)
+    if (installedAt != 0L) call(JSONObject().put("op", "rulesVersion").put("version", "${works.airos.summit.BuildConfig.VERSION_NAME} $installedAt"))
     updateWebRTCPolicy()
     if (privateSession != 0L) ExtensionsNative.attachPrivateSession(privateSession)
     watchScreenLock()
@@ -320,7 +333,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
     // One turned off (management.setEnabled) stays installed and unloaded.
     val enabled = installed.filter { it.enabled }
     // One installed before Summit noted permissions: by the rules kept from the last run.
-    for (extension in enabled) expectRules(extension, File(storage, extension.identifier).list().orEmpty().any {
+    for (extension in enabled) expectRules(extension, atStart = true, kept = File(storage, extension.identifier).list().orEmpty().any {
       it.startsWith(KEPT_RULES) && it.endsWith(".json")
     })
     // Those that block first: the first pages wait for them.
@@ -503,49 +516,165 @@ class Extensions(private val context: Context, private val browser: Browser) {
   private val startupQueue = ArrayDeque<Installed>()
   private var startupLoading = 0
 
-  // Extensions that may block, until their rules work: since when. The engine compiles a list it has not kept, as
-  // after an update of Summit, which can take minutes (core/BlockingRules.h).
-  private val rulesPending = LinkedHashMap<String, Long>()
+  /** An extension that may block, until its rules work (core/BlockingRules.h): times of SystemClock.uptimeMillis(). */
+  private class PendingRules(val since: Long, var pagesWait: Boolean) {
+    var loaded = 0L // when it had loaded; 0 while it loads at a start
+    var waited = 0L // since then, without the time in which the main thread was blocked
+    var looked = 0L
+    var compiling = -1 // 1 or 0; -1 when the engine does not say
+    var lastTurn = 0L // when its time was over: what then waited for the main thread goes first
+    var turnOver = false
+    val sinceLoaded get() = if (loaded != 0L) waited else -1L
+  }
+  private val rulesPending = LinkedHashMap<String, PendingRules>()
   private var rulesLooked = false
-  private val startedAt = SystemClock.uptimeMillis()
+  /** Earlier rules are in force, and what becomes of the newest is still to come (#1276). */
+  private val rulesFollowed = mutableSetOf<String>()
+  private var dismissedFaults = emptyMap<String, BlockingFault>()
+  private var faultsLooked = 0L
 
-  private fun expectRules(extension: Installed, kept: Boolean = false) {
-    if (!kept && !ExtensionsNative.mayHaveBlockingRules((extension.entry.optJSONArray("permissions") ?: JSONArray()).toString())) return
-    rulesPending[extension.identifier] = SystemClock.uptimeMillis()
+  private fun mayBlock(extension: Installed) =
+    ExtensionsNative.mayHaveBlockingRules((extension.entry.optJSONArray("permissions") ?: JSONArray()).toString())
+
+  private fun expectRules(extension: Installed, atStart: Boolean = false, kept: Boolean = false) {
+    if (!kept && !mayBlock(extension)) return
+    val now = SystemClock.uptimeMillis()
+    val rules = rulesPending.getOrPut(extension.identifier) { PendingRules(now, atStart) }
+    if (!atStart) hasLoaded(rules, now)
     if (rulesLooked) return
     rulesLooked = true
     handler.postDelayed(::lookForRules, RULES_LOOK_MS)
   }
 
-  private fun checkRules() {
-    rulesPending.keys.removeAll { identifier ->
+  private fun hasLoaded(rules: PendingRules, now: Long) {
+    if (rules.loaded != 0L) return
+    rules.loaded = now
+    rules.looked = now
+  }
+
+  internal fun popupPreparingRules(identifier: String): Boolean {
+    val answer = call(JSONObject().put("op", "rulesInForce").put("extension", identifier))
+    return !answer.has("rulesFailed") && (answer.optBoolean("rulesCompiling") || answer.optBoolean("rulesChanging"))
+  }
+
+  private fun askForRules(extension: Installed): JSONObject {
+    val answer = call(JSONObject().put("op", "rulesInForce").put("extension", extension.identifier))
+    val reason = answer.optString("rulesFailed")
+    val fault = if (reason.isEmpty()) null else BlockingFault(reason, answer.optBoolean("earlierRulesApply"))
+    if (fault == null) dismissedFaults = dismissedFaults - extension.identifier
+    else if (fault != extension.blockingFault) Log.w(TAG, "an extension's blocking rules are not in force" +
+      (if (fault.earlierRulesApply) ", earlier ones are" else "") + ": $reason")
+    extension.blockingFault = fault
+    return answer
+  }
+
+  private fun followRules() {
+    rulesFollowed.removeAll { identifier ->
       val extension = installed.firstOrNull { it.identifier == identifier }
-      if (extension == null || !extension.enabled || extension.error != null) return@removeAll true
-      val answer = call(JSONObject().put("op", "rulesInForce").put("extension", identifier))
-      // An older engine does not know the question.
-      (answer.optBoolean("rulesInForce") || answer.has("error")).also {
-        if (it) Log.i(TAG, "an extension's rules work after ${SystemClock.uptimeMillis() - rulesPending.getValue(identifier)} ms")
-      }
+      extension == null || !extension.enabled || extension.error != null || !askForRules(extension).optBoolean("rulesChanging")
     }
   }
 
-  /** The first pages of a start wait for the extensions' blocking rules, for a few seconds at most (#1072). */
+  /** A page came: an extension may have changed its rules since. Asked every few seconds at most. */
+  fun lookForBlockingFaults() {
+    val now = SystemClock.uptimeMillis()
+    if (!ready || faultsLooked != 0L && now - faultsLooked < 5000) return
+    faultsLooked = now
+    for (extension in installed) if (extension.enabled && extension.loaded && extension.error == null && mayBlock(extension)) askForRules(extension)
+    updateBlockingNotice()
+  }
+
+  /** The person closed the notice: for this run, until there is another fault. */
+  fun dismissBlockingFaults() {
+    dismissedFaults = installed.mapNotNull { extension -> extension.blockingFault?.let { extension.identifier to it } }.toMap()
+    updateBlockingNotice()
+  }
+
+  /** For the shield's panel, also when the notice was closed. */
+  fun blockingFaultText(privateTab: Boolean) = blockingFaultText(installed.filter { !privateTab || it.allowPrivateBrowsing })
+
+  private fun blockingFaultText(of: List<Installed>): String {
+    val faults = of.filter { it.enabled && it.error == null }.mapNotNull { extension -> extension.blockingFault?.let { extension.name to it } }
+    if (faults.isEmpty()) return ""
+    return ExtensionsNative.blockingFaultText(JSONArray(faults.map { it.first }).toString(), JSONArray(faults.map { it.second.reason }).toString(),
+      faults.map { it.second.earlierRulesApply }.toBooleanArray())
+  }
+
+  private fun checkRules() {
+    val now = SystemClock.uptimeMillis()
+    rulesPending.entries.removeAll { (identifier, rules) ->
+      val extension = installed.firstOrNull { it.identifier == identifier }
+      if (extension == null || !extension.enabled || extension.error != null) return@removeAll true
+      if (rules.loaded != 0L) {
+        rules.waited += ExtensionsNative.rulesTurn(rules.looked, now)
+        rules.looked = now
+      }
+      val answer = askForRules(extension)
+      if (answer.optBoolean("rulesInForce") && answer.optBoolean("rulesChanging")) rulesFollowed += identifier
+      // An older engine does not know the question, or not whether it compiles them.
+      val inForce = answer.optBoolean("rulesInForce") || answer.has("rulesFailed") || answer.has("error")
+      if (answer.has("rulesCompiling")) rules.compiling = if (answer.optBoolean("rulesCompiling")) 1 else 0
+      if (inForce && extension.blockingFault == null) Log.i(TAG, "an extension's rules work ${now - rules.since} ms after the extensions began to load")
+      else if (!inForce && rules.pagesWait) rules.pagesWait = pagesStillWait(rules, now)
+      inForce
+    }
+  }
+
+  private fun pagesStillWait(rules: PendingRules, now: Long): Boolean {
+    if (ExtensionsNative.pagesWaitForRules(now - rules.since, rules.sinceLoaded, rules.compiling)) return true
+    // That can take minutes (#1072).
+    if (rules.compiling == 1) {
+      Log.i(TAG, "an extension's rules are being compiled; pages load without them")
+      return false
+    }
+    // Its rules may work already, with the news still behind other work: that is done first, for a second at most,
+    // and then the engine asked again.
+    if (rules.lastTurn == 0L) {
+      rules.lastTurn = now
+      Looper.myQueue().addIdleHandler {
+        rules.turnOver = true
+        false
+      }
+    }
+    if (!rules.turnOver && now - rules.lastTurn < 1000) return true
+    Log.i(TAG, "an extension's rules are not ready " + (if (rules.loaded != 0L) "${now - rules.loaded} ms after it loaded"
+      else "and it has not loaded in ${now - rules.since} ms") + "; pages load without them")
+    return false
+  }
+
+  /** After a start, pages wait for the blocking rules of the extensions, for a limited time (summit::PagesWaitForRules, #1314). */
   fun rulesAwaited(privateTab: Boolean): Boolean {
-    if (rulesPending.isEmpty() || SystemClock.uptimeMillis() - startedAt >= ExtensionsNative.blockingRulesWait()) return false
+    if (rulesPending.values.none { it.pagesWait }) return false
     checkRules()
-    return rulesPending.keys.any { identifier -> !privateTab || installed.any { it.identifier == identifier && it.allowPrivateBrowsing } }
+    return rulesPending.any { (identifier, rules) ->
+      rules.pagesWait && (!privateTab || installed.any { it.identifier == identifier && it.allowPrivateBrowsing })
+    }
   }
 
   private fun lookForRules() {
+    followRules()
     checkRules()
-    val late = rulesPending.filterValues { SystemClock.uptimeMillis() - it >= ExtensionsNative.blockingNoticeAfter() }.keys
-      .mapNotNull { identifier -> installed.firstOrNull { it.identifier == identifier } }
-    fun text(list: List<Installed>) = ExtensionsNative.blockingSoonText(JSONArray(list.map { it.name }).toString())
-    browser.blockingNotice = text(late) to text(late.filter { it.allowPrivateBrowsing })
+    updateBlockingNotice()
     browser.loadWaiting()
-    rulesLooked = rulesPending.isNotEmpty()
-    val starting = SystemClock.uptimeMillis() - startedAt < ExtensionsNative.blockingRulesWait()
-    if (rulesLooked) handler.postDelayed(::lookForRules, if (starting) RULES_LOOK_MS else 500)
+    rulesLooked = rulesPending.isNotEmpty() || rulesFollowed.isNotEmpty()
+    if (rulesLooked) handler.postDelayed(::lookForRules, if (rulesPending.values.any { it.pagesWait }) RULES_LOOK_MS else 500)
+  }
+
+  private fun updateBlockingNotice() {
+    val now = SystemClock.uptimeMillis()
+    // Why each does not block yet; those with the first of the reasons are named.
+    val delayed = rulesPending.filterValues { !it.pagesWait && now - it.since >= ExtensionsNative.blockingNoticeAfter() }
+      .mapNotNull { (identifier, rules) ->
+        installed.firstOrNull { it.identifier == identifier }
+          ?.let { it to ExtensionsNative.blockingDelay(now - rules.since, rules.sinceLoaded, rules.compiling) }
+      }
+    fun text(shown: (Installed) -> Boolean): String {
+      blockingFaultText(installed.filter { shown(it) && it.blockingFault != dismissedFaults[it.identifier] }).let { if (it.isNotEmpty()) return it }
+      val some = delayed.filter { (extension, _) -> shown(extension) }
+      val delay = some.minOfOrNull { it.second } ?: return ""
+      return ExtensionsNative.blockingSoonText(JSONArray(some.filter { it.second == delay }.map { it.first.name }).toString(), delay)
+    }
+    browser.blockingNotice = text { true } to text { it.allowPrivateBrowsing }
   }
 
   private var openAtStartup: ((String) -> Unit)? = null
@@ -594,6 +723,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
       startupLoading++
       loadInstalled(extension) {
         startupLoading--
+        rulesPending[extension.identifier]?.let { hasLoaded(it, SystemClock.uptimeMillis()) }
         loadNextAtStartup()
         finishStartup()
       }
@@ -659,6 +789,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
       val forgotten = ExtensionsNative.forget(extension.identifier)
       reloadCatalog()
       refreshActions()
+      updateBlockingNotice()
       if (forgotten.isNotEmpty()) {
         status = "${extension.name} could not be removed: $forgotten"
         done?.invoke(false)
@@ -1672,6 +1803,8 @@ class Extensions(private val context: Context, private val browser: Browser) {
       return done(false)
     }
     extension.enabled = enabled
+    extension.blockingFault = null
+    updateBlockingNotice()
     if (enabled) {
       extension.error = null
       loadInstalled(extension) {

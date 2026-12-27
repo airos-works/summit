@@ -7,6 +7,10 @@ For the microphone test, select a virtual microphone that monitors the output.
 Use a virtual sink with speakers disconnected.</p>
 <select id="format"><option>webm</option><option>mp4</option></select>
 <button data-mode="canvas">First canvas</button>
+<button data-mode="still">Still canvas</button>
+<button data-mode="silent">Suspended audio</button>
+<button data-mode="resume">Resume audio</button>
+<button data-mode="race">100 short recordings</button>
 <button data-mode="call">Loopback call</button>
 <button data-mode="microphone">Pause microphone</button>
 <pre id="status"></pre>
@@ -15,6 +19,10 @@ Use a virtual sink with speakers disconnected.</p>
 <p>Expect a four-second canvas clip with an early high beep, or an eight-second
 call with sound and picture together. The microphone clip should last four
 seconds and contain only the 1 kHz tone. Check for 3 kHz at seconds 1 and 2.</p>
+<p>Check both formats. Still canvas should have 20 seconds of continuous sound.
+Suspended audio should produce six seconds of moving video with silence.
+Resume audio should play a tone only in the last three of six seconds.
+Every short recording should produce a nonempty file.</p>
 <script>
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const statusLine = document.querySelector("#status");
@@ -40,7 +48,10 @@ async function run(mode) {
     let timer;
     let stream;
     try {
-        await audio.resume();
+        if (mode === "silent" || mode === "resume")
+            await audio.suspend();
+        else
+            await audio.resume();
         if (mic) {
             stream = await navigator.mediaDevices.getUserMedia({audio: true});
             tone.start();
@@ -50,13 +61,16 @@ async function run(mode) {
             stream.addTrack(input.stream.getAudioTracks()[0]);
             const ctx = canvas.getContext("2d");
             const then = performance.now();
-            timer = setInterval(() => {
+            const draw = () => {
                 ctx.fillStyle = "navy";
                 ctx.fillRect(0, 0, 320, 180);
                 ctx.fillStyle = "white";
                 ctx.font = "30px sans-serif";
                 ctx.fillText(((performance.now() - then) / 1000).toFixed(2), 80, 95);
-            }, 33);
+            };
+            draw();
+            if (mode !== "still")
+                timer = setInterval(draw, 33);
         }
         let recorded = stream;
         if (mode === "call") {
@@ -75,37 +89,48 @@ async function run(mode) {
                 throw Error("Expected two remote tracks");
         }
         const format = document.querySelector("#format").value;
-        const recorder = new MediaRecorder(recorded, {mimeType: (mic ? "audio/" : "video/") + format});
-        const parts = [];
-        recorder.ondataavailable = event => parts.push(event.data);
-        const stopped = new Promise((resolve, reject) => {
-            recorder.onstop = resolve;
-            recorder.onerror = event => reject(event.error);
-        });
-        statusLine.textContent = "Recording";
-        recorder.start();
-        if (mode === "canvas") {
-            tone.start();
-            tone.frequency.setValueAtTime(3000, audio.currentTime + 0.15);
-            tone.frequency.setValueAtTime(1000, audio.currentTime + 0.30);
-        }
-        if (mic) {
-            for (let i = 0; i < 2; ++i) {
-                await delay(1000);
-                recorder.pause();
-                tone.frequency.value = 3000;
-                await delay(1800);
-                tone.frequency.value = 1000;
-                await delay(200);
-                recorder.resume();
+        const count = mode === "race" ? 100 : 1;
+        let file;
+        for (let i = 0; i < count; ++i) {
+            const recorder = new MediaRecorder(recorded, {mimeType: (mic ? "audio/" : "video/") + format});
+            const parts = [];
+            recorder.ondataavailable = event => parts.push(event.data);
+            const stopped = new Promise((resolve, reject) => {
+                recorder.onstop = resolve;
+                recorder.onerror = event => reject(event.error);
+            });
+            statusLine.textContent = "Recording " + (i + 1) + " of " + count;
+            recorder.start();
+            if (!i && ["race", "still", "silent", "resume"].includes(mode))
+                tone.start();
+            if (mode === "resume") {
+                await delay(3000);
+                await audio.resume();
             }
+            if (mode === "canvas") {
+                tone.start();
+                tone.frequency.setValueAtTime(3000, audio.currentTime + 0.15);
+                tone.frequency.setValueAtTime(1000, audio.currentTime + 0.30);
+            }
+            if (mic) {
+                for (let i = 0; i < 2; ++i) {
+                    await delay(1000);
+                    recorder.pause();
+                    tone.frequency.value = 3000;
+                    await delay(1800);
+                    tone.frequency.value = 1000;
+                    await delay(200);
+                    recorder.resume();
+                }
+            }
+            const duration = { microphone: 2000, call: 8000, still: 20000, silent: 6000, resume: 3000, race: 1000 };
+            await delay(duration[mode] || 4000);
+            recorder.stop();
+            await stopped;
+            file = new Blob(parts, {type: recorder.mimeType});
+            if (!file.size)
+                throw Error("Empty recording " + (i + 1));
         }
-        await delay(mic ? 2000 : mode === "call" ? 8000 : 4000);
-        recorder.stop();
-        await stopped;
-        const file = new Blob(parts, {type: recorder.mimeType});
-        if (!file.size)
-            throw Error("Empty recording");
         if (video.src)
             URL.revokeObjectURL(video.src);
         video.src = URL.createObjectURL(file);

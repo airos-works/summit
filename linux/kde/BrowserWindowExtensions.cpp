@@ -315,8 +315,23 @@ void BrowserWindow::openExtensionPopup(const Extensions::Popup& popup)
     auto* layout = new QVBoxLayout(frame);
     layout->setContentsMargins(1, 1, 1, 1);
     auto* view = new WebViewWidget(popup.view, frame);
+    auto* notice = new QLabel(QString::fromUtf8(summit::kPreparingRules), frame);
+    notice->setObjectName(QStringLiteral("rulesNotice"));
+    notice->setAlignment(Qt::AlignCenter);
+    notice->setVisible(browser().extensions().popupPreparingRules());
+    layout->setSpacing(0);
+    layout->addWidget(notice);
     layout->addWidget(view);
-    frame->resize(362, 122);
+    auto* timer = new QTimer(frame);
+    connect(timer, &QTimer::timeout, frame, [frame, notice] {
+        bool preparing = browser().extensions().popupPreparingRules();
+        if (preparing == !notice->isHidden())
+            return;
+        notice->setVisible(preparing);
+        frame->resize(frame->width(), frame->height() + (preparing ? 1 : -1) * notice->sizeHint().height());
+    });
+    timer->start(500);
+    frame->resize(362, 122 + (notice->isHidden() ? 0 : notice->sizeHint().height()));
     // Under the action's button, right edges aligned.
     QWidget* anchor = m_actionBar;
     for (auto* bar : { m_actionBar, m_tabActions, m_bookmarkActions })
@@ -348,6 +363,8 @@ void BrowserWindow::resizeExtensionPopup(const Extensions::Popup&, int width, in
         return;
     // The page gets this size: what the frame draws and keeps free comes on top.
     const QMargins frame = m_popup->contentsMargins() + m_popup->layout()->contentsMargins();
+    if (auto* notice = m_popup->findChild<QLabel*>(QStringLiteral("rulesNotice")); notice && !notice->isHidden())
+        height += notice->sizeHint().height();
     const QSize size = QSize(width, height).grownBy(frame);
     if (m_popup->size() == size)
         return;
@@ -447,15 +464,16 @@ std::function<void()> BrowserWindow::askExtensionAccess(const std::string& headi
     };
 }
 
-void BrowserWindow::blockingNotice(const std::string& text)
+void BrowserWindow::blockingNotice(const std::string& text, bool closable)
 {
     if (text.empty()) {
-        m_blockingNotice->hide();
+        m_blockingBar->hide();
         return;
     }
-    const bool changed = m_blockingNotice->isHidden() || m_blockingNotice->text() != qt(text);
+    const bool changed = m_blockingBar->isHidden() || m_blockingNotice->text() != qt(text);
     m_blockingNotice->setText(qt(text));
-    m_blockingNotice->show();
+    m_blockingClose->setVisible(closable);
+    m_blockingBar->show();
     if (changed)
         announce(this, qt(text));
 }
@@ -515,6 +533,10 @@ void BrowserWindow::showExtensions()
     layout->addWidget(status);
     m_extensionsList = new QListWidget(dialog);
     m_extensionsList->setAlternatingRowColors(true);
+    // What is wrong with an extension can be a long line.
+    m_extensionsList->setWordWrap(true);
+    m_extensionsList->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_extensionsList->setResizeMode(QListView::Adjust);
     layout->addWidget(m_extensionsList, 1);
     auto* row = new QHBoxLayout;
     auto* add = new QPushButton(QIcon::fromTheme(QStringLiteral("list-add")), QStringLiteral("Add from File…"), dialog);
@@ -801,6 +823,8 @@ void BrowserWindow::fillExtensionsList()
             detail += QStringLiteral(" — ") + qt(extension.error);
         else if (!extension.loaded)
             detail += QStringLiteral(" — starting…");
+        else if (const auto reason = extensions.blockingFaultReason(extension.identifier); !reason.empty())
+            detail += QStringLiteral(" — ") + qt(reason);
         if (extension.entry.allowPrivateBrowsing)
             detail += QStringLiteral(" — runs in private windows");
         if (auto* waiting = extensions.waitingUpdate(extension.identifier)) {

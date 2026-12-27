@@ -104,9 +104,12 @@ private fun BlockingNotice(browser: Browser, modifier: Modifier) {
       .semantics { if (first) liveRegion = LiveRegionMode.Polite },
     // It can last for minutes, over the foot of the page.
     dismissAction = {
-      IconButton(onClick = { closedNotice = text }) { Icon(SummitIcons.Close, contentDescription = "Close") }
+      IconButton(onClick = {
+        closedNotice = text
+        browser.extensions.dismissBlockingFaults()
+      }) { Icon(SummitIcons.Close, contentDescription = "Close") }
     },
-  ) { Text(text, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+  ) { Text(text, maxLines = 6, overflow = TextOverflow.Ellipsis) }
 }
 
 private var saidNotice = ""

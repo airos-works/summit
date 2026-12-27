@@ -225,6 +225,8 @@ constexpr uint32 kDismissWindowNotice = 'wntd';
 // "allow" bool.
 constexpr uint32 kOwnConnectionsAnswer = 'ocan';
 constexpr uint32 kDismissSoftwareRenderingNotice = 'srnd';
+// Extensions whose blocking rules do not work yet (#1213): "text", empty for none.
+constexpr uint32 kBlockingNotice = 'blkn';
 }
 namespace summit {
 // Web apps (#75). kWebAppInstalled, to the window that installed it: the

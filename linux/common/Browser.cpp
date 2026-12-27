@@ -9044,6 +9044,8 @@ void Browser::configurePage(Tab& tab)
             tab->fCommitted = true;
             tab->fNetworkAnswers.clear();
             tab->fRefused.clear();
+            if (browser.fExtensions)
+                browser.fExtensions->lookForBlockingFaults();
             browser.refusePrompts(*tab, true);
             tab->fHttpsOnlyRounds.Reset();
             {

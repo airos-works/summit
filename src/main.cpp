@@ -832,6 +832,14 @@ public:
             fExtensions = std::make_unique<summit::ExtensionController>(fWebKitContext, fProfile / "Extensions",
                 [this] { RefreshExtensions(); });
             AddHandler(fExtensions.get());
+            fExtensions->SetBlockingNoticeObserver([this](const std::string& normal, const std::string& inPrivate) {
+                for (const auto& record : fWindows) {
+                    BMessage notice(summit::kBlockingNotice);
+                    // No extension works in a Tor window.
+                    notice.AddString("text", record.tor ? "" : (record.privateBrowsing ? inPrivate : normal).c_str());
+                    record.messenger.SendMessage(&notice);
+                }
+            });
             // Not in Safe Mode until the user turns them back on (#628).
             if (!fSafeModeExtensionsOff) fExtensions->Start();
             fInstaller = std::make_unique<summit::ExtensionInstaller>(fWebKitContext, fProfile / "Extensions",

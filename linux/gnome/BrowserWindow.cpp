@@ -1353,6 +1353,9 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     fBlockingBanner = adw_banner_new("");
     adw_banner_set_use_markup(ADW_BANNER(fBlockingBanner), FALSE);
     gtk_widget_set_visible(fBlockingBanner, FALSE);
+    g_signal_connect(fBlockingBanner, "button-clicked", G_CALLBACK(+[](AdwBanner*, BrowserWindow* self) {
+        desktop::Browser::shared().extensions().dismissBlockingFaults();
+    }), this);
     adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(fToolbarView), fBlockingBanner);
     // The extension sidebar's place, left of the pages (#389, as air/OS's).
     fSidebarBox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);

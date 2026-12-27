@@ -82,7 +82,15 @@ bool applies(const JSON::Object& trigger, const Load& load)
                 for (auto& pattern : *more)
                     all->pushString(pattern->asString());
             }
-            result &= matches(all, load.request, trigger.getBoolean("url-filter-is-case-sensitive"_s).value_or(false));
+            auto subject = load.request;
+            if (text(String(entry.value->asString())).starts_with("^~d:")) {
+                std::smatch parts;
+                if (!std::regex_search(subject, parts, std::regex("^[^:]+://(?:[^/?#@]*@)?([^:/?#@]+)")))
+                    return false;
+                auto host = parts[1].str();
+                subject = "~d:" + std::string(host.rbegin(), host.rend()) + ".";
+            }
+            result &= matches(all, subject, trigger.getBoolean("url-filter-is-case-sensitive"_s).value_or(false));
         } else if (key == "url-filter-alternatives")
             continue;
         else if (key == "resource-type")
@@ -246,6 +254,28 @@ void testAllow()
     sitesAllowing("allow, a domain that only looks like it", { allow("\"requestDomains\":[\"ne.test\"]") }, "");
 }
 
+void testHostGroups()
+{
+    auto json = "[" + block("one", 1) + "," + block("two", 2) + ","
+        + block("three", 3, 2) + "," + rule(4, 1, "allow", "\"urlFilter\":\"||safe.one.test^\"") + "]";
+    RefPtr value = JSON::Value::parseJSON(String::fromUTF8(json.c_str()));
+    Vector<WebExtensionDeclarativeNetRequestRulesetHaiku> lists;
+    lists.append({ "static"_s, *value->asArray(), true });
+    auto merged = translateDeclarativeNetRequestRulesHaiku(lists);
+    check(merged && merged->ruleCount == 4 && merged->identifiers.get("static"_s).size() == 4, "grouped rules retain their IDs and count");
+    if (!merged)
+        return;
+    auto output = JSON::Value::parseJSON(merged->json)->asArray();
+    check(output->length() == 5, "only equivalent block rules share actions");
+    for (auto& url : { one, two, std::string("https://sub.two.test:8888/a"), std::string("https://user@sub.one.test/") })
+        check(!goesThrough(*output, { one, one, url }), "host group blocks " + url);
+    for (auto url : { "https://safe.one.test/", "https://one.test.invalid/", "https://nottwo.test/", "https://two.test@else.test/", "https://one.test./", "https://else.test/two.test/" })
+        check(goesThrough(*output, { one, one, url }), std::string("host group allows ") + url);
+    auto reports = translateDeclarativeNetRequestRulesHaiku(lists, { }, true);
+    check(reports && JSON::Value::parseJSON(reports->json)->asArray()->length() == 7, "matched rule reports stay separate");
+    check(!translateDeclarativeNetRequestRulesHaiku(lists, { 3 }), "grouping does not bypass the rule limit");
+}
+
 void testTabs()
 {
     auto named = allowAll("\"requestDomains\":[\"site.test\"],\"tabIds\":[7]");
@@ -265,6 +295,7 @@ int main()
     testFrames();
     testAllow();
     testTabs();
+    testHostGroups();
     printf("%d failures\n", failures);
     return !!failures;
 }

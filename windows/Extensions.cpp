@@ -195,11 +195,13 @@ struct WinExtensions::Impl {
         ULONGLONG since = 0; // it began to load
         std::optional<RulesClock> clock; // since it runs; nothing while it is loading
         std::optional<bool> compiling; // nothing from an engine that does not say
+        bool updating = false;
         bool kept = false; // a list from the last run was there at the start
         bool turned = false; // asked once more after its time, with no message left waiting
         bool said = false; // pages went without them
     };
     std::map<std::string, AwaitedRules> awaited;
+    std::map<std::string, BlockingFault> blockingFaults;
     UINT_PTR rulesTimer = 0;
     bool rulesSaid = false; // to a screen reader
     HWND rulesFront = nullptr;
@@ -258,6 +260,9 @@ struct WinExtensions::Impl {
     Owned<WKViewRef> popupView;
     json popupDetails;
     extensionpopup::Fitting popupFit;
+    extensionpopup::Size popupSize;
+    HWND popupNotice { nullptr };
+    bool popupPreparing { false };
     POINT popupCorner {}; // its upper right one, on the screen
     bool popupRightwards = false; // its upper left one, from a button in the sidebar (#1036)
     HWND popupFocus = nullptr; // what had the focus before it
@@ -316,6 +321,14 @@ struct WinExtensions::Impl {
             if (entry == entries.end() || !entry->enabled || failures.contains(identifier)) return true;
             const auto answer = call({ { "op", "rulesInForce" }, { "extension", identifier } });
             if (answer.contains("rulesCompiling")) rules.second.compiling = answer.value("rulesCompiling", false);
+            auto fault = ParseRulesFault(answer.value("rulesFailed", ""));
+            if (fault != RulesFault::None) {
+                blockingFaults[identifier] = { DisplayText(entry->name, 60), fault, answer.value("earlierRulesApply", false) };
+                return true;
+            }
+            blockingFaults.erase(identifier);
+            rules.second.updating = answer.value("rulesInForce", false) && answer.value("rulesChanging", false);
+            if (rules.second.updating) return false;
             // An older engine does not know the question.
             return answer.value("rulesInForce", false) || answer.contains("error");
         });
@@ -342,6 +355,7 @@ struct WinExtensions::Impl {
         if (awaited.empty() || !rulesPending()) return false;
         bool waits = false;
         for (auto& [identifier, rules] : awaited) {
+            if (rules.updating) continue;
             if (pagesWaitFor(rules)) {
                 waits = true;
                 continue;
@@ -401,9 +415,16 @@ struct WinExtensions::Impl {
 
     std::string rulesText() const
     {
+        std::vector<BlockingFault> faults;
+        for (const auto& [id, fault] : blockingFaults) {
+            if (running.contains(id))
+                faults.push_back(fault);
+        }
+        if (!faults.empty())
+            return BlockingFaultText(faults);
         std::vector<std::string> names;
         for (const auto& [identifier, rules] : awaited)
-            if (GetTickCount64() - rules.since >= ULONGLONG(kBlockingNoticeAfterMs))
+            if (!rules.updating && GetTickCount64() - rules.since >= ULONGLONG(kBlockingNoticeAfterMs))
                 if (const auto entry = std::ranges::find(entries, identifier, &InstalledExtension::identifier); entry != entries.end())
                     names.push_back(DisplayText(entry->name, 60));
         return BlockingSoonText(names);
@@ -1622,17 +1643,32 @@ struct WinExtensions::Impl {
     static constexpr int kPopupEdge = 1; // a line around the page
 
     // Its size in pixels, under its button and on the screen.
+    void updatePopupNotice()
+    {
+        auto window = popup;
+        const auto answer = call({ { "op", "rulesInForce" }, { "extension", popupDetails.at("extension") } });
+        if (!popup || popup != window) return;
+        const bool preparing = ShowPreparingRules(answer.value("rulesCompiling", false), answer.value("rulesChanging", false), answer.contains("rulesFailed"));
+        if (std::exchange(popupPreparing, preparing) == preparing) return;
+        placePopup(popupSize);
+        ShowWindow(popupNotice, preparing ? SW_SHOWNA : SW_HIDE);
+    }
+
     void placePopup(extensionpopup::Size size)
     {
+        popupSize = size;
         MONITORINFO monitor { sizeof(monitor) };
         if (!GetMonitorInfoW(MonitorFromPoint(popupCorner, MONITOR_DEFAULTTONEAREST), &monitor)) return;
         const auto& area = monitor.rcWork;
         const auto dpi = GetDpiForWindow(popup);
         const auto pixels = [&](int length) { return LONG((length * dpi + 95) / 96) + 2 * kPopupEdge; };
-        const LONG width = std::min(pixels(size.width), area.right - area.left), height = std::min(pixels(size.height), area.bottom - area.top);
+        const LONG notice = popupPreparing ? pixels(28) : 0;
+        const LONG width = std::min(pixels(popupPreparing ? std::max(size.width, 260) : size.width), area.right - area.left);
+        const LONG height = std::min(pixels(size.height) + notice, area.bottom - area.top);
+        if (notice) SetWindowPos(popupNotice, nullptr, kPopupEdge, kPopupEdge, width - 2 * kPopupEdge, notice, SWP_NOZORDER | SWP_NOACTIVATE);
         SetWindowPos(popup, nullptr, std::clamp(popupRightwards ? popupCorner.x : popupCorner.x - width, area.left, area.right - width), std::clamp(popupCorner.y, area.top, area.bottom - height),
             width, height, SWP_NOZORDER | SWP_NOACTIVATE);
-        if (popupView) SetWindowPos(WKViewGetWindow(popupView.get()), nullptr, kPopupEdge, kPopupEdge, width - 2 * kPopupEdge, height - 2 * kPopupEdge, SWP_NOZORDER | SWP_NOACTIVATE);
+        if (popupView) SetWindowPos(WKViewGetWindow(popupView.get()), nullptr, kPopupEdge, kPopupEdge + notice, width - 2 * kPopupEdge, height - 2 * kPopupEdge - notice, SWP_NOZORDER | SWP_NOACTIVATE);
         InvalidateRect(popup, nullptr, TRUE);
     }
 
@@ -1664,6 +1700,10 @@ struct WinExtensions::Impl {
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
         }
         if (self && self->popup == hwnd) {
+            if (message == WM_TIMER && w == 1) {
+                self->updatePopupNotice();
+                return 0;
+            }
             if (message == WM_ACTIVATE && LOWORD(w) == WA_INACTIVE) PostMessageW(hwnd, WM_CLOSE, 0, 0);
             if (message == WM_CLOSE) {
                 self->closePopup();
@@ -1704,6 +1744,7 @@ struct WinExtensions::Impl {
         ClientToScreen(owner->hwnd, &popupCorner);
         popupFocus = GetFocus();
         popupFit = {};
+        popupPreparing = false;
         popup = CreateWindowExW(WS_EX_TOOLWINDOW, type.lpszClassName, line(ExtensionField(fields, "title")).c_str(), WS_POPUP | WS_CLIPCHILDREN,
             popupCorner.x, popupCorner.y, 0, 0, owner->hwnd, nullptr, type.hInstance, this);
         if (!popup) return;
@@ -1724,6 +1765,9 @@ struct WinExtensions::Impl {
             { "page", std::to_string(WKSummitExtensionsPageIdentifier(target)) } };
         if (call(popupDetails).contains("error")) return closePopup(false);
         popupDetails["op"] = "popupClosed";
+        popupNotice = CreateWindowExW(0, L"STATIC", wide(kPreparingRules).c_str(), WS_CHILD | SS_CENTER | SS_CENTERIMAGE,
+            0, 0, 0, 0, popup, nullptr, type.hInstance, nullptr);
+        if (popupNotice) SetTimer(popup, 1, 500, nullptr);
         WKPageUIClientV13 ui {};
         ui.base = { 13, popup };
         ui.close = [](WKPageRef, const void* data) {

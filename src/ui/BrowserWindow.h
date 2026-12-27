@@ -2274,6 +2274,8 @@ private:
     // shown in the notice bar until dismissed, and its buttons when it has
     // its own (labels and the messages they send the application).
     std::string fWindowNotice;
+    // An extension whose blocking rules do not work yet (#1213).
+    std::string fBlockingNotice;
     std::vector<std::pair<std::string, BMessage>> fWindowNoticeButtons;
     bool fSoftwareRenderingNoticeShown = false;
     // What this window last told the Deskbar capture indicator (#439).

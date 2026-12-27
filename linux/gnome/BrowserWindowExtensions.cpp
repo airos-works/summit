@@ -448,7 +448,19 @@ void BrowserWindow::openExtensionPopup(const Extensions::Popup& popup)
     auto* view = summit_web_view_widget_new(popup.view);
     installPageDrops(view);
     gtk_widget_set_size_request(view, 360, 120);
-    gtk_popover_set_child(GTK_POPOVER(fPopup), view);
+    auto* column = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    auto* notice = gtk_label_new(summit::kPreparingRules);
+    gtk_widget_set_visible(notice, browser().extensions().popupPreparingRules());
+    gtk_box_append(GTK_BOX(column), notice);
+    gtk_box_append(GTK_BOX(column), view);
+    gtk_popover_set_child(GTK_POPOVER(fPopup), column);
+    auto timer = g_timeout_add(500, [](gpointer label) -> gboolean {
+        gtk_widget_set_visible(GTK_WIDGET(label), browser().extensions().popupPreparingRules());
+        return G_SOURCE_CONTINUE;
+    }, notice);
+    g_object_set_data_full(G_OBJECT(notice), "rulesTimer", GUINT_TO_POINTER(timer), [](gpointer id) {
+        g_source_remove(GPOINTER_TO_UINT(id));
+    });
     gtk_widget_add_css_class(fPopup, "menu");
     g_signal_connect(fPopup, "closed", G_CALLBACK(+[](GtkPopover* popover, BrowserWindow* self) {
         // The person clicked elsewhere or pressed Escape: the popup goes
@@ -466,8 +478,8 @@ void BrowserWindow::resizeExtensionPopup(const Extensions::Popup&, int width, in
 {
     if (!fPopup)
         return;
-    if (auto* view = gtk_popover_get_child(GTK_POPOVER(fPopup)))
-        gtk_widget_set_size_request(view, width, height);
+    if (auto* column = gtk_popover_get_child(GTK_POPOVER(fPopup)))
+        gtk_widget_set_size_request(gtk_widget_get_last_child(column), width, height);
 }
 
 void BrowserWindow::closeExtensionPopup(const Extensions::Popup&)
@@ -616,7 +628,7 @@ void BrowserWindow::confirmWithOption(const std::string& title, const std::strin
     adw_dialog_present(ADW_DIALOG(dialog), fWindow);
 }
 
-void BrowserWindow::blockingNotice(const std::string& text)
+void BrowserWindow::blockingNotice(const std::string& text, bool closable)
 {
     // Hidden, too: a banner that only slid away is still there for screen readers.
     if (text.empty()) {
@@ -626,6 +638,7 @@ void BrowserWindow::blockingNotice(const std::string& text)
     }
     const bool changed = !gtk_widget_get_visible(fBlockingBanner) || text != adw_banner_get_title(ADW_BANNER(fBlockingBanner));
     adw_banner_set_title(ADW_BANNER(fBlockingBanner), text.c_str());
+    adw_banner_set_button_label(ADW_BANNER(fBlockingBanner), closable ? "_Dismiss" : nullptr);
     gtk_widget_set_visible(fBlockingBanner, TRUE);
     adw_banner_set_revealed(ADW_BANNER(fBlockingBanner), TRUE);
     if (changed)
@@ -862,6 +875,8 @@ void BrowserWindow::fillExtensionsList()
             subtitle += " — " + extension.error;
         else if (!extension.loaded)
             subtitle += " — starting…";
+        else if (const auto reason = extensions.blockingFaultReason(extension.identifier); !reason.empty())
+            subtitle += " — " + reason;
         gchar* escaped = g_markup_escape_text(subtitle.c_str(), -1);
         adw_action_row_set_subtitle(ADW_ACTION_ROW(row), escaped);
         g_free(escaped);

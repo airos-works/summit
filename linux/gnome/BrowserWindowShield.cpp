@@ -49,6 +49,10 @@ std::string Summary(Tab& tab, const std::string& site)
         summary = protections.Stopped() ? Blocked(protections.Stopped()) + "." : std::string("Nothing was blocked on this page.");
     if (!choices.shields.off && !choices.shields.compatibility && protections.cookieNoticeHidden)
         summary += " A cookie notice was hidden.";
+    if (!choices.shields.compatibility && !tab.isTor()) {
+        if (const auto change = browser().extensions().blockingChangeText(tab.isPrivate()); !change.empty())
+            summary += "\n" + change;
+    }
     return summary;
 }
 

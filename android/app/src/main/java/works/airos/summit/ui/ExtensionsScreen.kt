@@ -104,6 +104,9 @@ fun ExtensionsScreen(extensions: Extensions, onAddFromFile: () -> Unit, onDone: 
               },
               style = MaterialTheme.typography.bodySmall,
               color = if (extension.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+            extension.blockingFaultReason.takeIf { it.isNotEmpty() }?.let {
+              Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            }
             extensions.updateNotes[extension.identifier]?.let {
               Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -282,6 +285,16 @@ fun ExtensionPopupSheet(extensions: Extensions) {
     }
     // A new popup gets a new view.
     key(popup) {
+      var preparing by remember { mutableStateOf(false) }
+      LaunchedEffect(popup) {
+        while (extensions.popup === popup) {
+          preparing = extensions.popupPreparingRules(popup.extension)
+          kotlinx.coroutines.delay(500)
+        }
+      }
+      if (preparing) {
+        Text("Preparing blocking rules…", modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+      }
       AndroidView(
         factory = {
           popup.viewAttached = true

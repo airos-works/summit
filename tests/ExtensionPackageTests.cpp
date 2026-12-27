@@ -209,6 +209,52 @@ int main(int argc, char** argv)
         check(BlockingSoonText({ "Block" }) == "Blocking by Block starts in a moment.", "one extension's rules");
         check(BlockingSoonText({ "Block", "Other" }) == "Blocking by 2 extensions starts in a moment.", "several extensions' rules");
         check(BlockingSoonText({ "" }) == "Blocking by an extension starts in a moment.", "one without a name");
+        check(BlockingSoonText({ }, BlockingDelay::Preparing).empty(), "nothing is being prepared");
+        check(BlockingSoonText({ "Block" }, BlockingDelay::Preparing) == "Block is preparing its rules. Until then, pages load without its blocking.", "one extension's rules are being prepared");
+        check(BlockingSoonText({ "Block", "Other" }, BlockingDelay::Preparing) == "2 extensions are preparing their rules. Until then, pages load without their blocking.", "several extensions' rules are being prepared");
+        check(BlockingSoonText({ "" }, BlockingDelay::Preparing) == "An extension is preparing its rules. Until then, pages load without its blocking.", "one without a name is preparing");
+        check(BlockingSoonText({ }, BlockingDelay::NotStarted).empty(), "nothing has yet to start");
+        check(BlockingSoonText({ "Block" }, BlockingDelay::NotStarted) == "Block hasn't started yet. Until then, pages load without its blocking.", "one extension has not started");
+        check(BlockingSoonText({ "Block", "Other" }, BlockingDelay::NotStarted) == "2 extensions haven't started yet. Until then, pages load without their blocking.", "several extensions have not started");
+        check(BlockingSoonText({ "" }, BlockingDelay::NotStarted) == "An extension hasn't started yet. Until then, pages load without its blocking.", "one without a name has not started");
+        auto delay = [](int64_t sinceStart, std::optional<int64_t> sinceLoaded, std::optional<bool> compiling = { }) {
+            return BlockingDelayOf({ sinceStart, sinceLoaded, false, compiling });
+        };
+        check(delay(29999, { }) == BlockingDelay::Soon && delay(30000, { }) == BlockingDelay::NotStarted, "it has not started when the pages' wait is over");
+        check(delay(30000, { }, false) == BlockingDelay::NotStarted && delay(30000, { }, true) == BlockingDelay::Preparing, "one whose rules are being compiled prepares them");
+        check(delay(40000, 0) == BlockingDelay::Soon && delay(40000, 9999) == BlockingDelay::Soon, "one that started late blocks soon");
+        check(delay(40000, 10000) == BlockingDelay::Preparing && delay(1000, 0, true) == BlockingDelay::Preparing, "rules that take long are being prepared");
+        check(BlockingChangeText({ }).empty(), "no change to say");
+        check(BlockingChangeText({ "Block" }) == "A change in Block's blocking takes effect in a moment.", "one extension's change");
+        check(BlockingChangeText({ "Block", "Other" }) == "A change in 2 extensions' blocking takes effect in a moment.", "several extensions' changes");
+        check(BlockingChangeText({ "" }) == "A change in an extension's blocking takes effect in a moment.", "a change in one without a name");
+        // Rules that are not in force, and will not be (#1276).
+        check(ParseRulesFault("") == RulesFault::None && ParseRulesFault("too-large") == RulesFault::TooLarge && ParseRulesFault("too-many") == RulesFault::TooMany
+            && ParseRulesFault("invalid") == RulesFault::Invalid && ParseRulesFault("storage") == RulesFault::Storage && ParseRulesFault("news") == RulesFault::Other, "the engine's words");
+        check(RefusedForGood(RulesFault::TooLarge) && RefusedForGood(RulesFault::TooMany) && RefusedForGood(RulesFault::Invalid)
+            && !RefusedForGood(RulesFault::Storage) && !RefusedForGood(RulesFault::Other) && !RefusedForGood(RulesFault::None), "a full disk is not for good");
+        check(ShowPreparingRules(true, false, false) && ShowPreparingRules(false, true, false)
+            && !ShowPreparingRules(false, false, false) && !ShowPreparingRules(false, true, true), "popup reports preparation and subsequent updates only");
+        check(ParseRulesFault("dynamic") == RulesFault::Dynamic
+            && BlockingFaultText({ { "Block", RulesFault::Dynamic, true } }).find("Some rules are active") != std::string::npos,
+            "a failed dynamic read is distinct from losing all blocking");
+        check(BlockingFaultText({ }).empty() && BlockingFaultReason({ "Block" }).empty(), "no fault to say");
+        check(BlockingFaultText({ { "Block", RulesFault::TooMany } })
+            == "Blocking by Block does not work: it has more rules than Summit can use. Turn off some of its lists.", "too many rules");
+        check(BlockingFaultText({ { "Block", RulesFault::TooLarge, true } })
+            == "Blocking by Block uses its earlier rules only: it has more rules than Summit can use. Turn off some of its lists.", "too many, and earlier ones work");
+        check(BlockingFaultReason({ "Block", RulesFault::Storage })
+            == "Its blocking does not work: its rules could not be saved. Check that the disk has room, then start Summit again.", "a full disk");
+        for (auto fault : { RulesFault::TooLarge, RulesFault::TooMany, RulesFault::Invalid, RulesFault::Storage, RulesFault::Other }) {
+            check(BlockingFaultReason({ "Block", fault, true }).find("does not work") == std::string::npos, "earlier rules: not that nothing is blocked");
+            check(BlockingFaultReason({ "Block", fault }).find("does not work") != std::string::npos, "none: said");
+            // Only what another start can cure is to be tried that way.
+            check((BlockingFaultReason({ "Block", fault }).find("start Summit again") != std::string::npos
+                || BlockingFaultReason({ "Block", fault }).find("Start Summit again") != std::string::npos) != RefusedForGood(fault), "what helps");
+        }
+        check(BlockingFaultText({ { "Block", RulesFault::TooMany }, { "Other", RulesFault::Storage } })
+            == "Blocking by 2 extensions does not work as it should. Extensions says why.", "two extensions");
+        check(BlockingFaultText({ { "", RulesFault::Invalid } }) == "Blocking by an extension does not work: Summit does not understand its rules.", "a fault of one without a name");
     }
     std::cout << checks << " extension package checks passed\n";
 }

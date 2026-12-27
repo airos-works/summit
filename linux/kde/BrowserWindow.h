@@ -218,7 +218,8 @@ public:
     void extensionsChanged() override;
     void extensionActionsChanged() override;
     void extensionStatus(const std::string&) override;
-    void blockingNotice(const std::string&) override;
+    void blockingNotice(const std::string&, bool closable) override;
+    void blockingChange() override { updateShield(); }
     void updateAvailable(const std::string& version, const std::string& page) override;
     void showCrashReport(const char* title, const std::string& report, const std::string& form) override;
     void showExtensionPopup(const summit::desktop::Extensions::Popup&) override;
@@ -811,6 +812,8 @@ private:
     QWidget* m_actionBar = nullptr; // the extensions' actions
     QLabel* m_notice = nullptr; // messages about extensions, over the page
     QLabel* m_blockingNotice = nullptr; // blockingNotice()
+    QFrame* m_blockingBar = nullptr;
+    QPushButton* m_blockingClose = nullptr;
     QTimer* m_noticeTimer = nullptr;
     QPointer<QWidget> m_popup; // an action's popup
     QWidget* m_popupClosing = nullptr; // the popup this window closes (not the person)

@@ -188,19 +188,59 @@ SUMMIT_EXT_JNI(jboolean, mayHaveBlockingRules)(JNIEnv* env, jclass, jstring perm
     return summit::MayHaveBlockingRules(Strings(env, permissions));
 }
 
-SUMMIT_EXT_JNI(jstring, blockingSoonText)(JNIEnv* env, jclass, jstring names)
+SUMMIT_EXT_JNI(jstring, blockingSoonText)(JNIEnv* env, jclass, jstring names, jint delay)
 {
-    return ToJava(env, summit::BlockingSoonText(Strings(env, names)));
+    return ToJava(env, summit::BlockingSoonText(Strings(env, names), static_cast<summit::BlockingDelay>(delay)));
 }
 
-SUMMIT_EXT_JNI(jlong, blockingRulesWait)(JNIEnv*, jclass)
+// sinceLoaded: -1 while the extension is still loading. compiling: 1 or 0, and -1 when the engine does not say.
+static summit::RulesProgress Progress(jlong sinceStart, jlong sinceLoaded, jint compiling)
 {
-    return summit::kRulesWaitMs;
+    summit::RulesProgress progress { sinceStart };
+    if (sinceLoaded >= 0)
+        progress.sinceLoadedMs = sinceLoaded;
+    if (compiling >= 0)
+        progress.compiling = compiling > 0;
+    return progress;
+}
+
+SUMMIT_EXT_JNI(jboolean, pagesWaitForRules)(JNIEnv*, jclass, jlong sinceStart, jlong sinceLoaded, jint compiling)
+{
+    return summit::PagesWaitForRules(Progress(sinceStart, sinceLoaded, compiling));
+}
+
+// Why it does not block yet (summit::BlockingDelay). The notice names the extensions with the smallest number.
+SUMMIT_EXT_JNI(jint, blockingDelay)(JNIEnv*, jclass, jlong sinceStart, jlong sinceLoaded, jint compiling)
+{
+    return static_cast<jint>(summit::BlockingDelayOf(Progress(sinceStart, sinceLoaded, compiling)));
+}
+
+// What the time from one look at the rules to the next counts (summit::RulesClock).
+SUMMIT_EXT_JNI(jlong, rulesTurn)(JNIEnv*, jclass, jlong last, jlong now)
+{
+    return summit::RulesClock(last).Look(now);
 }
 
 SUMMIT_EXT_JNI(jlong, blockingNoticeAfter)(JNIEnv*, jclass)
 {
     return summit::kBlockingNoticeAfterMs;
+}
+
+// Rules that are not in force, and will not be (#1276): the engine's words, one of each for every extension.
+SUMMIT_EXT_JNI(jstring, blockingFaultText)(JNIEnv* env, jclass, jstring names, jstring faults, jbooleanArray earlier)
+{
+    const auto extensions = Strings(env, names), reasons = Strings(env, faults);
+    std::vector<jboolean> apply(env->GetArrayLength(earlier));
+    env->GetBooleanArrayRegion(earlier, 0, static_cast<jsize>(apply.size()), apply.data());
+    std::vector<summit::BlockingFault> all;
+    for (size_t i = 0; i < extensions.size() && i < reasons.size() && i < apply.size(); ++i)
+        all.push_back({ extensions[i], summit::ParseRulesFault(reasons[i]), apply[i] == JNI_TRUE });
+    return ToJava(env, summit::BlockingFaultText(all));
+}
+
+SUMMIT_EXT_JNI(jstring, blockingFaultReason)(JNIEnv* env, jclass, jstring fault, jboolean earlier)
+{
+    return ToJava(env, summit::BlockingFaultReason({ { }, summit::ParseRulesFault(ToString(env, fault)), earlier == JNI_TRUE }));
 }
 
 // Whether a tab at url shows the page an extension sets for the start: it, or another one of its site.

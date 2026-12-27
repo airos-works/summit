@@ -32,7 +32,9 @@
 #include "core/StoreOffer.h"
 #include "core/TabSelection.h"
 
+#include <dlfcn.h>
 #include <gio/gio.h>
+#include <link.h>
 #include <zlib.h>
 
 #include <algorithm>
@@ -387,6 +389,8 @@ Extensions::~Extensions()
         g_source_remove(fRulesLastTurn);
     if (fNameSource)
         g_source_remove(fNameSource);
+    if (fChangeSource)
+        g_source_remove(fChangeSource);
     if (fBus) {
         for (guint id : fBusSignals)
             g_dbus_connection_signal_unsubscribe(fBus, id);
@@ -409,6 +413,57 @@ static bool HasKeptRules(const fs::path& storage)
     return false;
 }
 
+// The build ID of the engine's library: another one with every engine, while
+// SUMMIT_VERSION is the same in all packages. Empty without one.
+static std::string EngineBuild()
+{
+    struct Search {
+        ElfW(Addr) within;
+        std::string build;
+    } search { reinterpret_cast<ElfW(Addr)>(&webkit_get_major_version), { } };
+    // The address of a function here can be the program's own (its entry in
+    // the procedure linkage table): the dynamic linker knows the library's.
+    if (void* function = dlsym(RTLD_DEFAULT, "webkit_get_major_version"))
+        search.within = reinterpret_cast<ElfW(Addr)>(function);
+    dl_iterate_phdr([](dl_phdr_info* library, size_t, void* data) {
+        auto& search = *static_cast<Search*>(data);
+        const auto* begin = library->dlpi_phdr;
+        const auto* end = begin + library->dlpi_phnum;
+        const bool found = std::any_of(begin, end, [&](const auto& part) {
+            const auto start = library->dlpi_addr + part.p_vaddr;
+            return part.p_type == PT_LOAD && search.within >= start && search.within - start < part.p_memsz;
+        });
+        if (!found)
+            return 0;
+        const auto padded = [](size_t size) { return (size + 3) & ~size_t(3); };
+        for (const auto* part = begin; part != end; ++part) {
+            if (part->p_type != PT_NOTE)
+                continue;
+            const auto* note = reinterpret_cast<const unsigned char*>(library->dlpi_addr + part->p_vaddr);
+            for (size_t left = part->p_memsz; left >= sizeof(ElfW(Nhdr));) {
+                ElfW(Nhdr) header;
+                std::memcpy(&header, note, sizeof(header));
+                const size_t size = sizeof(header) + padded(header.n_namesz) + padded(header.n_descsz);
+                if (size > left)
+                    break;
+                const auto* name = note + sizeof(header);
+                if (header.n_type == NT_GNU_BUILD_ID && header.n_namesz == 4 && !std::memcmp(name, "GNU", 4)) {
+                    for (size_t i = 0; i < header.n_descsz; ++i) {
+                        char digits[3];
+                        g_snprintf(digits, sizeof(digits), "%02x", name[4 + i]);
+                        search.build += digits;
+                    }
+                    return 1;
+                }
+                note += size;
+                left -= size;
+            }
+        }
+        return 1;
+    }, &search);
+    return search.build;
+}
+
 void Extensions::checkPendingRules()
 {
     const gint64 now = g_get_monotonic_time();
@@ -420,11 +475,28 @@ void Extensions::checkPendingRules()
         if (rules.second.loaded)
             rules.second.waited = rules.second.clock.Look(now / 1000);
         const json answer = call({ { "op", "rulesInForce" }, { "extension", rules.first } });
+        if (answer.contains("rulesCompiling"))
+            rules.second.compiling = answer.value("rulesCompiling", false);
+        noteBlockingFault(*extension, answer);
+        if (answer.value("rulesInForce", false) && answer.value("rulesChanging", false))
+            fRulesFollowed.insert(rules.first);
         // An older engine does not know the question.
-        const bool work = answer.value("rulesInForce", false) || answer.contains("error");
+        const bool work = answer.value("rulesInForce", false) || answer.contains("rulesFailed") || answer.contains("error");
         if (work && rules.second.loaded && now - rules.second.loaded >= 1000000)
             std::fprintf(stderr, "Summit: an extension's blocking rules work %lld ms after it loaded\n", static_cast<long long>((now - rules.second.loaded) / 1000));
         return work;
+    });
+}
+
+void Extensions::followRules()
+{
+    std::erase_if(fRulesFollowed, [&](const std::string& identifier) {
+        auto* extension = findInstalled(identifier);
+        if (!extension || !extension->entry.enabled || !extension->error.empty())
+            return true;
+        const json answer = call({ { "op", "rulesInForce" }, { "extension", identifier } });
+        noteBlockingFault(*extension, answer);
+        return !answer.value("rulesChanging", false);
     });
 }
 
@@ -444,16 +516,15 @@ bool Extensions::pagesWaitForRules(bool inPrivate)
     for (auto& [identifier, rules] : fRulesPending) {
         if (!rules.pagesWait)
             continue;
-        summit::RulesProgress progress { (now - rules.since) / 1000 };
-        if (rules.loaded)
-            progress.sinceLoadedMs = rules.waited;
-        // TEMPORARY (#1314), until the engine says "compiling" (#1072): a list from
-        // the last run nearly always still fits. After an update that makes it
-        // useless, pages wait ten seconds for nothing, with the notice.
-        if (rules.kept)
-            progress.compiling = false;
+        const auto progress = rules.progress(now);
         if (summit::PagesWaitForRules(progress)) {
             wait = wait || !inPrivate || findInstalled(identifier)->entry.allowPrivateBrowsing;
+            continue;
+        }
+        // That can take minutes (#1072).
+        if (rules.compiling.value_or(false)) {
+            rules.pagesWait = false;
+            std::fprintf(stderr, "Summit: an extension's blocking rules are being compiled; pages load without them\n");
             continue;
         }
         // Its rules may work already, with the news still behind other work: that
@@ -481,14 +552,13 @@ bool Extensions::pagesWaitForRules(bool inPrivate)
 
 // The windows say so as long as an extension that blocks does not block yet:
 // without a list from the last run, compiling one can take minutes (#1213).
-void Extensions::expectRules(const std::string& identifier, bool atStart, bool kept)
+void Extensions::expectRules(const std::string& identifier, bool atStart)
 {
     const gint64 now = g_get_monotonic_time();
     auto& rules = fRulesPending.try_emplace(identifier).first->second;
     if (!rules.since) {
         rules.since = now;
         rules.pagesWait = atStart;
-        rules.kept = kept;
     }
     if (!atStart && !rules.loaded) {
         rules.loaded = now;
@@ -497,9 +567,10 @@ void Extensions::expectRules(const std::string& identifier, bool atStart, bool k
     if (!fRulesSource) {
         fRulesSource = g_timeout_add(500, [](gpointer data) -> gboolean {
             auto& self = *static_cast<Extensions*>(data);
+            self.followRules();
             self.checkPendingRules();
             self.updateRulesNotice();
-            if (!self.fRulesPending.empty())
+            if (!self.fRulesPending.empty() || !self.fRulesFollowed.empty())
                 return G_SOURCE_CONTINUE;
             self.fRulesSource = 0;
             return G_SOURCE_REMOVE;
@@ -507,20 +578,144 @@ void Extensions::expectRules(const std::string& identifier, bool atStart, bool k
     }
 }
 
+std::string Extensions::blockingChangeText(bool inPrivate)
+{
+    std::vector<std::string> names;
+    bool changing = false;
+    for (const auto& extension : fInstalled) {
+        if (!extension.entry.enabled || !extension.error.empty() || !summit::MayHaveBlockingRules(extension.entry.permissions))
+            continue;
+        // An older engine does not say.
+        const json answer = call({ { "op", "rulesInForce" }, { "extension", extension.identifier } });
+        noteBlockingFault(extension, answer);
+        if (!answer.value("rulesChanging", false))
+            continue;
+        changing = true;
+        if (!inPrivate || extension.entry.allowPrivateBrowsing)
+            names.push_back(extension.name);
+    }
+    if (changing && !fChangeSource) {
+        fChangeSource = g_timeout_add_seconds(1, [](gpointer data) -> gboolean {
+            auto& self = *static_cast<Extensions*>(data);
+            // An open panel asks again, which starts the next wait.
+            self.fChangeSource = 0;
+            for (auto& window : self.fBrowser.windows()) {
+                if (window->delegate())
+                    window->delegate()->blockingChange();
+            }
+            return G_SOURCE_REMOVE;
+        }, this);
+    }
+    auto text = summit::BlockingChangeText(names);
+    // Also when its notice was closed.
+    if (const auto fault = summit::BlockingFaultText(blockingFaults(inPrivate, true)); !fault.empty())
+        text += (text.empty() ? "" : "\n") + fault;
+    return text;
+}
+
+bool Extensions::noteBlockingFault(const Installed& extension, const json& answer)
+{
+    const auto fault = summit::ParseRulesFault(answer.value("rulesFailed", ""));
+    auto known = fBlockingFaults.find(extension.identifier);
+    if (fault == summit::RulesFault::None) {
+        if (known == fBlockingFaults.end())
+            return false;
+        fBlockingFaults.erase(known);
+        fDismissedFaults.erase(extension.identifier);
+        return true;
+    }
+    const summit::BlockingFault now { extension.name, fault, answer.value("earlierRulesApply", false) };
+    if (known != fBlockingFaults.end() && known->second == now)
+        return false;
+    fBlockingFaults[extension.identifier] = now;
+    g_warning("Summit: extension %s: blocking rules not in force%s: %s (%s)", log::Plain(extension.name),
+        now.earlierRulesApply ? ", earlier ones are" : "", log::Plain(answer.value("rulesFailed", "")), log::Private(answer.value("rulesFailedText", "")));
+    return true;
+}
+
+std::vector<summit::BlockingFault> Extensions::blockingFaults(bool inPrivate, bool dismissed) const
+{
+    std::vector<summit::BlockingFault> faults;
+    for (const auto& extension : fInstalled) {
+        const auto fault = fBlockingFaults.find(extension.identifier);
+        if (fault == fBlockingFaults.end() || !extension.entry.enabled || !extension.error.empty() || (inPrivate && !extension.entry.allowPrivateBrowsing))
+            continue;
+        const auto closed = fDismissedFaults.find(extension.identifier);
+        if (dismissed || closed == fDismissedFaults.end() || closed->second != fault->second)
+            faults.push_back(fault->second);
+    }
+    return faults;
+}
+
+std::string Extensions::blockingFaultReason(const std::string& identifier) const
+{
+    const auto fault = fBlockingFaults.find(identifier);
+    return fault == fBlockingFaults.end() ? std::string() : summit::BlockingFaultReason(fault->second);
+}
+
+void Extensions::dismissBlockingFaults()
+{
+    fDismissedFaults = fBlockingFaults;
+    updateRulesNotice();
+}
+
+void Extensions::lookForBlockingFaults()
+{
+    const auto now = g_get_monotonic_time();
+    if (!fReady || (fFaultsLooked && now - fFaultsLooked < 5 * G_USEC_PER_SEC))
+        return;
+    fFaultsLooked = now;
+    bool changed = false;
+    for (const auto& extension : fInstalled) {
+        if (extension.entry.enabled && extension.loaded && extension.error.empty() && summit::MayHaveBlockingRules(extension.entry.permissions))
+            changed |= noteBlockingFault(extension, call({ { "op", "rulesInForce" }, { "extension", extension.identifier } }));
+    }
+    if (changed)
+        updateRulesNotice();
+}
+
 void Extensions::updateRulesNotice()
 {
-    std::vector<std::string> all, inPrivate;
+    // Their rows in an open list say it, too.
+    if (fBlockingFaults != fShownFaults) {
+        fShownFaults = fBlockingFaults;
+        for (auto& window : fBrowser.windows()) {
+            if (window->delegate())
+                window->delegate()->extensionsChanged();
+        }
+    }
+    // The windows name those of the first kind that there is.
+    struct Names { std::vector<std::string> all, inPrivate; };
+    std::map<summit::BlockingDelay, Names> delayed;
+    const gint64 now = g_get_monotonic_time();
     for (const auto& [identifier, rules] : fRulesPending) {
         auto* extension = findInstalled(identifier);
-        if (!extension || g_get_monotonic_time() - rules.since < summit::kBlockingNoticeAfterMs * 1000)
+        // Not while pages wait for a kept list; an older engine does not say
+        // which it is, and then the notice comes as before.
+        if (!extension || now - rules.since < summit::kBlockingNoticeAfterMs * 1000
+            || (rules.pagesWait && rules.compiling && !*rules.compiling))
             continue;
-        all.push_back(extension->name);
+        auto& names = delayed[summit::BlockingDelayOf(rules.progress(now))];
+        names.all.push_back(extension->name);
         if (extension->entry.allowPrivateBrowsing)
-            inPrivate.push_back(extension->name);
+            names.inPrivate.push_back(extension->name);
     }
     for (auto& window : fBrowser.windows()) {
-        if (window->delegate())
-            window->delegate()->blockingNotice(window->isTor() ? std::string() : summit::BlockingSoonText(window->isPrivate() ? inPrivate : all));
+        if (!window->delegate())
+            continue;
+        if (const auto fault = window->isTor() ? std::string() : summit::BlockingFaultText(blockingFaults(window->isPrivate(), false)); !fault.empty()) {
+            window->delegate()->blockingNotice(fault, true);
+            continue;
+        }
+        std::string text;
+        if (!window->isTor()) {
+            for (const auto& [delay, names] : delayed) {
+                text = summit::BlockingSoonText(window->isPrivate() ? names.inPrivate : names.all, delay);
+                if (!text.empty())
+                    break;
+            }
+        }
+        window->delegate()->blockingNotice(text, false);
     }
 }
 
@@ -538,6 +733,9 @@ void Extensions::start(WebKitNetworkSession* session, const fs::path& storage, c
     webkit_summit_extensions_initialize(session, storage.c_str(), &Extensions::sink, this);
     fReady = true;
     call({ { "op", "askPermissions" } }); // an older engine does not know it
+    // Rules this engine refused are not tried again at each start (#1276).
+    if (const auto build = EngineBuild(); !build.empty())
+        call({ { "op", "rulesVersion" }, { "version", build } });
     updateWebRTCPolicy();
     // Compatibility mode's sites (#628): no extension runs there.
     for (const auto& site : fBrowser.profile().CompatibilitySites())
@@ -618,9 +816,8 @@ void Extensions::start(WebKitNetworkSession* session, const fs::path& storage, c
         else if (extension.entry.enabled) {
             fStartupQueue.push_back(extension.identifier);
             // Installed before Summit noted permissions: by the list of the last run.
-            const bool kept = HasKeptRules(storage / extension.identifier);
-            if (kept || summit::MayHaveBlockingRules(extension.entry.permissions))
-                expectRules(extension.identifier, true, kept);
+            if (summit::MayHaveBlockingRules(extension.entry.permissions) || HasKeptRules(storage / extension.identifier))
+                expectRules(extension.identifier, true);
         } else
             extension.error = "Turned off";
     }
@@ -2283,6 +2480,14 @@ void Extensions::performCommand(const std::string& extension, const std::string&
 
 // An action's popup (ExtensionActionPopupWPE.h): the engine asks for it, the
 // browser makes its page and shows it over the window.
+bool Extensions::popupPreparingRules()
+{
+    if (!fPopup)
+        return false;
+    const auto reply = call({ { "op", "rulesInForce" }, { "extension", fPopup->extension } });
+    return summit::ShowPreparingRules(reply.value("rulesCompiling", false), reply.value("rulesChanging", false), reply.contains("rulesFailed"));
+}
+
 void Extensions::showPopup(const json& fields)
 {
     closePopup();

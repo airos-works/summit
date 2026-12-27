@@ -1,12 +1,16 @@
 #pragma once
 #if SUMMIT_MODERN_WEBKIT
+#include "core/BlockingRules.h"
 #include "core/ExtensionCatalog.h"
 #include <Handler.h>
 #include <functional>
+#include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
+class BMessageRunner;
 class BWebKitContext;
 namespace summit {
 // {"colors": ...} with Firefox's theme colours of the browser's windows
@@ -66,6 +70,10 @@ public:
     bool ApplyUpdate(std::unique_ptr<Update>, std::function<void(bool, std::string)> done);
     // Change an installation's catalog record (update details) and the entry.
     bool ModifyInstallation(const std::string& identifier, const std::function<void(InstalledExtension&)>&);
+    // Hears what the windows are to say about extensions whose blocking rules
+    // do not work yet (#1213): in normal windows, and in private ones. Again
+    // twice a second until they do (for windows opened meanwhile), then empty.
+    void SetBlockingNoticeObserver(std::function<void(const std::string& normal, const std::string& inPrivate)> observer) { fBlockingNotice = std::move(observer); }
     // Hears what happened to an extension, for chrome.management's events:
     // "installed" (an update too), "enabled", "disabled" and "uninstalled"
     // (the entry as it was).
@@ -75,7 +83,11 @@ public:
     const std::string& RemovalError() const { return fRemovalError; }
     void AddLoaded(InstalledExtension, std::string baseURL, std::string error = {}, bool installed = true,
         std::string newTabURL = {}, std::string sidebarURL = {}, std::string sidebarTitle = {}, const BMessage* loaded = nullptr);
+    ~ExtensionController() override;
 private:
+    void ExpectRules(const Entry&);
+    void CheckRules();
+    void AwaitRules();
     enum class Pending { None, Prepare, Load, Unload, RemoveData, SiteAccess };
     enum class Operation { None, Enable, Disable, Remove, Update };
     void Next();
@@ -96,6 +108,12 @@ private:
     ExtensionCatalog fCatalog;
     std::function<void()> fChanged;
     std::function<void(const char*, const Entry&)> fLifecycle;
+    std::function<void(const std::string&, const std::string&)> fBlockingNotice;
+    // Extensions whose blocking rules are awaited: since when, and the time since they have loaded.
+    struct AwaitedRules { bigtime_t since; std::optional<RulesClock> loaded; };
+    std::map<std::string, AwaitedRules> fRulesPending;
+    bool fSortEntries = false; // They are in the order for loading.
+    std::unique_ptr<BMessageRunner> fRulesRunner;
     // SetEnabled(true) is running (not the restart of a failed update).
     bool fUserEnable = false;
     std::vector<Entry> fEntries;

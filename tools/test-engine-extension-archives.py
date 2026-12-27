@@ -63,7 +63,7 @@ for flag in raw_flags:
 flags = ['-I' + str(OUTPUT), '-I' + str(headers), '-iquote', str(OUTPUT), *flags,
     '-include', str(ENGINE / 'Source/WebKit/WebKitPrefix.h'), '-fdiagnostics-color=never', '-fmax-errors=5']
 sources = [OUTPUT / 'WebExtensionArchiveHaiku.cpp', ROOT / 'tests/EngineExtensionArchiveTests.cpp']
-source_hashes = {str(path): digest(path) for path in sources + [OUTPUT / 'WebExtensionArchiveHaiku.h', OUTPUT / 'WebExtensionResourcePathsHaiku.h']}
+source_hashes = {str(path): digest(path) for path in sources + [OUTPUT / 'WebExtensionArchiveHaiku.h', OUTPUT / 'WebExtensionPackageSnapshotHaiku.h', OUTPUT / 'WebExtensionResourcePathsHaiku.h']}
 objects = []
 for source in sources:
     obj = OUTPUT / (source.stem + '.o')

@@ -653,7 +653,7 @@ index 11df95d9bf..2ad145fe20 100644
 +    String fingerprint;
 +    auto archive = extractWebExtensionArchiveHaiku(path, limits, temporaryParent, &fingerprint);
 +    if (!archive || fingerprint.isEmpty())
-+        return std::unexpected(WebExtensionPackageErrorHaiku::InvalidArchive);
++        return std::unexpected(archive ? WebExtensionPackageErrorHaiku::InvalidArchive : extensionArchiveFailure(archive.error()));
 +    return WebExtensionPackageSnapshotHaiku(archive->release(), WTF::move(fingerprint), String(archive->verifiedCRXIdentifier()));
 +}
 +

@@ -68,6 +68,10 @@ QString Summary(Tab& tab, const std::string& site)
         summary = protections.Stopped() ? Blocked(protections.Stopped()) + QLatin1Char('.') : QStringLiteral("Nothing was blocked on this page.");
     if (!choices.shields.off && !choices.shields.compatibility && protections.cookieNoticeHidden)
         summary += QStringLiteral(" A cookie notice was hidden.");
+    if (!choices.shields.compatibility && !tab.isTor()) {
+        if (const auto change = browser().extensions().blockingChangeText(tab.isPrivate()); !change.empty())
+            summary += QLatin1Char('\n') + qt(change);
+    }
     return summary;
 }
 
@@ -100,7 +104,10 @@ void BrowserWindow::updateShield()
             : count ? QStringLiteral("Shields — ") + Blocked(count) : QStringLiteral("Shields — nothing blocked on this page"));
     // The open panel follows the page (a reload after a change in it).
     if (m_shieldSummary && tab && site == m_shieldPanelSite) {
-        m_shieldSummary->setText(Summary(*tab, site));
+        if (const QString summary = Summary(*tab, site); summary != m_shieldSummary->text()) {
+            m_shieldSummary->setText(summary);
+            m_shieldSummary->parentWidget()->adjustSize();
+        }
         const auto text = qt(tab->protections().ReadersText());
         if (text != m_shieldReaders->toPlainText()) {
             m_shieldReaders->setPlainText(text);

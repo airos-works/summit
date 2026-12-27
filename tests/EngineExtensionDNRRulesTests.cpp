@@ -91,14 +91,14 @@ template<typename T> static unsigned count(const Vector<DeserializedAction>& act
 
 using namespace WebKit;
 static std::expected<WebExtensionDeclarativeNetRequestTranslationHaiku, String> translate(const String& input,
-    WebExtensionDeclarativeNetRequestLimitsHaiku limits = { })
+    WebExtensionDeclarativeNetRequestLimitsHaiku limits = { }, bool isStatic = false)
 {
     auto parsed = JSON::Value::parseJSON(input);
     auto array = parsed ? parsed->asArray() : nullptr;
     if (!array)
         return makeUnexpected("Invalid test input"_s);
     Vector<WebExtensionDeclarativeNetRequestRulesetHaiku> sources;
-    sources.append({ "rules"_s, array.releaseNonNull() });
+    sources.append({ "rules"_s, array.releaseNonNull(), isStatic });
     auto before = sources[0].rules->toJSONString();
     auto result = translateDeclarativeNetRequestRulesHaiku(sources, limits);
     check(before == sources[0].rules->toJSONString(), "translation preserves source rules");
@@ -108,7 +108,7 @@ static RefPtr<MemoryRules> compileDNR(const String& input)
 {
     auto result = translate(input);
     check(!!result, "native DNR translation accepts valid rules");
-    if (!result) { printf("DNR error: %s\n", result.error().utf8().legacyCStringPointer()); return nullptr; }
+    if (!result) { printf("DNR error: %s\n", makeUTF8CString(result.error()).legacyCStringPointer()); return nullptr; }
     return compile(result->json);
 }
 int main()
@@ -117,6 +117,21 @@ int main()
     WTF::initializeMainThread();
     JSRetainPtr context(Adopt, JSGlobalContextCreate(nullptr));
     ContentExtensionsBackend backend;
+    auto hosts = translate(R"JSON([
+        {"id":1,"action":{"type":"block"},"condition":{"urlFilter":"||ads.test^","resourceTypes":["script"]}},
+        {"id":2,"action":{"type":"block"},"condition":{"urlFilter":"||other.test^","resourceTypes":["script"]}},
+        {"id":3,"action":{"type":"allow"},"condition":{"urlFilter":"||safe.ads.test^"}}
+    ])JSON"_s, { }, true);
+    if (!hosts) return 1;
+    auto hostRules = compile(hosts->json);
+    if (!hostRules) return 1;
+    backend.addContentExtension("hosts"_s, hostRules.releaseNonNull(), URL { }, ContentExtension::ShouldCompileCSS::No);
+    for (auto url : { "https://ads.test/", "https://user@sub.ads.test/", "http://other.test:8181/" })
+        check(count<BlockLoadAction>(actions(backend, url)) == 1, "static host lookup includes subdomains and ignores credentials and ports");
+    for (auto url : { "https://safe.ads.test/", "https://notads.test/", "https://ads.test@site.test/", "https://example.test/ads.test" })
+        check(actions(backend, url).isEmpty(), "static host lookup respects allow rules and host boundaries");
+    check(actions(backend, "https://ads.test/", nullptr, nullptr, ResourceType::Image).isEmpty(), "static host lookup preserves resource flags");
+    backend.removeAllContentExtensions();
     auto rules = compileDNR(R"JSON([
         {"id":1,"priority":1,"action":{"type":"block"},"condition":{"urlFilter":"||ads.test^","resourceTypes":["script"]}},
         {"id":2,"priority":2,"action":{"type":"allow"},"condition":{"urlFilter":"||ads.test/safe","resourceTypes":["script"]}},

@@ -31,8 +31,9 @@ browser reads its owned copy; changes to the original source no longer affect it
 The copy is owned by the browser process, not protected against other programs
 running as the same operating-system user.
 
-The snapshot uses the archive adapter's existing bounds: 10,000 entries, 64 MiB
-per file, 256 MiB total copied file data, 1,024 path bytes and 32 path components.
+The engine limits a snapshot to 10,000 entries, 64 MiB per file, 1 GiB of
+copied data, 1,024 path bytes and 32 path components. The browser caps
+directory imports at 256 MiB before taking a snapshot.
 Aliases count toward expansion limits. Copying and verification are synchronous;
 the eventual installer should perform this work outside the UI event loop.
 

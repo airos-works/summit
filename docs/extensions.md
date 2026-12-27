@@ -380,6 +380,9 @@ record says more):
   backreferences. The air/OS x86_64 and arm64 fixture checks parser and fetch requests
   on a tab opened immediately after a session rule update
   ([webextensions-dnr-downloads.md](webextensions-dnr-downloads.md)).
+  - Summit keeps a compiled list without session rules for the next start.
+    Changing a site's filtering mode can reuse the compiled rules when the
+    exception has priority over the list. See [startup](#pages-wait-for-the-extensions-that-block-1072-1314).
 - **webRequest:** Chrome extensions receive `onActionIgnored` when another
   extension wins a conflicting request change. A subframe request carries
   the parent document ID reported by `webNavigation`. A nonblocking
@@ -594,24 +597,20 @@ container on GNOME and KDE (#398). Beyond air/OS's limits:
 
 ### Pages wait for the extensions that block (#1072, #1314)
 
-After a start, a page of the web waits while an enabled extension with
-`declarativeNetRequest` rules is still loading, whenever the page comes. The
-extensions that block load first. Once such an extension has loaded, pages wait
-for its rules:
+Summit loads enabled blockers first. Web pages wait while an extension
+with blocking rules loads, even if the first page opens later in startup.
+After the extension loads, pages wait up to ten seconds for a saved list
+or four seconds if the engine cannot report the list's status. Time when
+the window cannot process events is excluded from those two intervals.
+There is a 30-second limit from the start of loading extensions.
+When the engine reports that it needs to compile a list, pages can load
+immediately. The window reports the delay and the extension popup shows
+“Preparing blocking rules…” while the first list or an update is being made.
 
-- up to ten seconds when the profile has a compiled list from the last run
-- up to four seconds when it has none
-- 30 seconds at most in all, from when the extensions begin to load
-
-Time in which Summit's window is blocked, as in a start with very many tabs,
-doesn't count towards the four or ten seconds. When the time is over, the page
-loads without the rules, the window says "Blocking by ... starts in a moment",
-and a line goes to the log. While it waits, the tab shows that it is loading, and
-Stop works. Nothing waits without such an extension, in a Tor window, or in a
-private window the extension isn't allowed in. The rule is
-`summit::PagesWaitForRules` in `src/core/BlockingRules.h`, for every platform.
-On Windows, where extensions never run in private windows, pages also wait after
-an extension that blocks was installed, updated or turned on.
+The tab shows loading while a page waits, and Stop cancels it. Local pages
+and Tor windows skip this wait. Private windows wait only for extensions
+allowed there. Windows also waits after a blocker is installed, updated or
+turned on. See `summit::PagesWaitForRules` in `src/core/BlockingRules.h`.
 
 On GNOME and KDE each tab that isn't loaded needs a placeholder page before the
 first extension loads, so that the extension finds every tab. With hundreds of
@@ -620,9 +619,22 @@ in front first, so the windows answer meanwhile; the extensions load when the
 last one is there (#1311). Not where an extension may choose the first page: the
 windows open only after it.
 
-For now the engine doesn't say whether a kept list still fits. After an update
-that makes it useless, pages can wait the full ten seconds once although the
-rules are being compiled anew, which can take minutes.
+After an update, the previous list can stay in force until its replacement
+is ready if the person's choices still match. Cleanup preserves a list
+being prepared for the next start and removes abandoned partial files.
+
+### Extension storage and packages
+
+A lock on an extension database delays the first read on its storage queue.
+Writes to that store wait behind the read. If the dynamic rule store is
+unavailable, Summit can load the package rules independently and retry
+the saved rules. The window reports a failed read or a failed compilation.
+Summit puts a corrupt SQLite database aside with a `.damaged` suffix.
+A lock, a permissions failure or a full disk leaves the database in place.
+
+Extension archives can expand to 1 GiB, subject to a 200-to-1 aggregate
+expansion limit, 10,000 entries and 64 MiB per file. Extraction checks
+available space including a 64 MiB reserve before writing the files.
 
 ## Android
 

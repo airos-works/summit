@@ -67,7 +67,8 @@ public:
     void extensionsChanged() override;
     void extensionActionsChanged() override;
     void extensionStatus(const std::string&) override;
-    void blockingNotice(const std::string&) override;
+    void blockingNotice(const std::string&, bool closable) override;
+    void blockingChange() override { updateShield(); }
     void updateAvailable(const std::string& version, const std::string& page) override;
     void showCrashReport(const char* title, const std::string& report, const std::string& form) override;
     void showExtensionPopup(const summit::desktop::Extensions::Popup&) override;

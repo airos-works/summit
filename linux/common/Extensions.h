@@ -28,6 +28,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -119,6 +120,19 @@ public:
     // Whether pages wait for them: only after a start, and for a limited time
     // (summit::PagesWaitForRules). When that ends without rules, the log says so.
     bool pagesWaitForRules(bool inPrivate);
+    // A line for the site panel while an extension's changed rules are being
+    // compiled and the old ones still apply (#1072); empty otherwise. The
+    // windows' blockingChange() is called until it is over.
+    std::string blockingChangeText(bool inPrivate);
+    // Why an extension's blocking rules are not in force (#1276): for its row
+    // in the list; empty when they are.
+    std::string blockingFaultReason(const std::string& identifier) const;
+    // The person closed the windows' notice of it. For this run, until there
+    // is another fault.
+    void dismissBlockingFaults();
+    // A page came: what the rules' state is now. An extension may have changed
+    // them since; asked every few seconds at most.
+    void lookForBlockingFaults();
     bool offForSafeMode() const { return fSafeModeOff; }
     void turnOnAfterSafeMode();
     // A synchronous request of the extension host (the browser's own
@@ -192,6 +206,7 @@ public:
     // The actions of a window's shown tab, as the engine last reported them.
     const std::vector<Action>& actions(const Window&) const;
     const std::optional<Pending>& pending() const { return fPending; }
+    bool popupPreparingRules();
     const Popup* popup() const { return fPopup.get(); }
 
     // Extension sidebars (#389, as air/OS's): one a window, beside its pages
@@ -463,14 +478,28 @@ private:
         gint64 loaded = 0; // when it had loaded; 0 while it loads at a start
         int64_t waited = 0; // since then, in milliseconds, without the time in which the window was blocked
         summit::RulesClock clock { 0 };
+        std::optional<bool> compiling; // whether the engine compiles them; nothing from an older one
         bool pagesWait = false; // expected since the start
-        bool kept = false; // a list from the last run was there then
         gint64 lastTurn = 0; // when its time was over: what then waited for the main thread goes first
+        summit::RulesProgress progress(gint64 now) const
+        {
+            return { (now - since) / 1000, loaded ? std::optional(waited) : std::nullopt, false, compiling };
+        }
     };
     std::map<std::string, PendingRules> fRulesPending; // blockingRulesPending()
+    // Earlier rules are in force, and what becomes of the newest is still to
+    // come (#1276).
+    std::set<std::string> fRulesFollowed;
     guint fRulesSource = 0, fRulesLastTurn = 0;
-    void expectRules(const std::string& identifier, bool atStart = false, bool kept = false);
+    guint fChangeSource = 0; // blockingChangeText()
+    std::map<std::string, summit::BlockingFault> fBlockingFaults, fDismissedFaults, fShownFaults;
+    gint64 fFaultsLooked = 0;
+    // The engine's answer to "rulesInForce". True for a new state.
+    bool noteBlockingFault(const Installed&, const nlohmann::json& answer);
+    std::vector<summit::BlockingFault> blockingFaults(bool inPrivate, bool dismissed) const;
+    void expectRules(const std::string& identifier, bool atStart = false);
     void checkPendingRules();
+    void followRules();
     void updateRulesNotice();
     int fStartupLoading = 0;
     // The tabs still without a placeholder at a start, the next one last, and

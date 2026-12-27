@@ -1507,15 +1507,23 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
             m_model->undoClose();
     });
     layout->addWidget(m_notice);
-    m_blockingNotice = new QLabel(central);
+    m_blockingBar = new QFrame(central);
+    m_blockingBar->setAutoFillBackground(true);
+    m_blockingBar->setBackgroundRole(QPalette::ToolTipBase);
+    auto* blocking = new QHBoxLayout(m_blockingBar);
+    blocking->setContentsMargins(10, 6, 10, 6);
+    m_blockingNotice = new QLabel(m_blockingBar);
     m_blockingNotice->setTextFormat(Qt::PlainText);
     m_blockingNotice->setWordWrap(true);
-    m_blockingNotice->setContentsMargins(10, 6, 10, 6);
-    m_blockingNotice->setAutoFillBackground(true);
-    m_blockingNotice->setBackgroundRole(QPalette::ToolTipBase);
     m_blockingNotice->setForegroundRole(QPalette::ToolTipText);
-    m_blockingNotice->setVisible(false);
-    layout->addWidget(m_blockingNotice);
+    blocking->addWidget(m_blockingNotice, 1);
+    // In words: an icon for it is not in every theme, nor always seen on this color.
+    m_blockingClose = new QPushButton(QStringLiteral("Dismiss"), m_blockingBar);
+    m_blockingClose->setFocusPolicy(Qt::TabFocus);
+    connect(m_blockingClose, &QPushButton::clicked, this, [this] { browser().extensions().dismissBlockingFaults(); });
+    blocking->addWidget(m_blockingClose);
+    m_blockingBar->setVisible(false);
+    layout->addWidget(m_blockingBar);
     // Translation's offer and progress, over the page.
     m_translationBar = new QFrame(central);
     m_translationBar->setFrameShape(QFrame::StyledPanel);

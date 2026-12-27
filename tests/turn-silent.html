@@ -1,0 +1,38 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Gathering on a silent TURN connection</title>
+<p>Serve on localhost. Run this listener in a separate terminal, then start the test.</p>
+<pre>python3 -c 'import socket,time
+s = socket.create_server(("127.0.0.1", 3478))
+clients = [s.accept() for _ in range(2)]
+time.sleep(90)'</pre>
+<button>Test TCP and TLS</button>
+<pre id="result"></pre>
+<script>
+async function test(scheme) {
+    const urls = scheme + ":127.0.0.1:3478?transport=tcp";
+    const pc = new RTCPeerConnection({iceTransportPolicy: "relay",
+        iceServers: [{urls, username: "test", credential: "test"}]});
+    let error = false, end = false;
+    try {
+        pc.createDataChannel("test");
+        pc.onicecandidateerror = e => { if (e.errorCode === 701) error = true; };
+        pc.onicecandidate = e => { if (!e.candidate) end = true; };
+        await pc.setLocalDescription(await pc.createOffer());
+        for (let i = 0; i < 600; ++i) {
+            if (pc.iceGatheringState === "complete" && error && end)
+                return scheme + " PASS";
+            await new Promise(resolve => setTimeout(resolve, 100));
+        }
+        return scheme + " FAIL " + JSON.stringify({state: pc.iceGatheringState, error, end});
+    } finally {
+        pc.close();
+    }
+}
+document.querySelector("button").onclick = async () => {
+    const result = document.querySelector("#result");
+    result.textContent = "Gathering…";
+    result.textContent = (await Promise.allSettled(["turn", "turns"].map(test)))
+        .map(item => item.value || item.reason).join("\n");
+};
+</script>

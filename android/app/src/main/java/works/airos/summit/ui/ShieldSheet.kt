@@ -152,6 +152,7 @@ fun ShieldSheet(browser: Browser, tab: Tab, onDismiss: () -> Unit, onSettings: (
           }
         }
       }
+      if (!tab.tor) browser.extensions.blockingFaultText(tab.private).takeIf { it.isNotEmpty() }?.let { Note(it) }
       protections.optJSONArray("readers")?.let { readers ->
         if (readers.length() > 0) {
           HorizontalDivider(Modifier.padding(vertical = 8.dp))

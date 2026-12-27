@@ -636,7 +636,9 @@ public:
     virtual void extensionStatus(const std::string&) { }
     // Extensions whose blocking does not work yet, as a line that stays until
     // the next call ("" takes it away, #1213).
-    virtual void blockingNotice(const std::string&) { }
+    virtual void blockingNotice(const std::string&, bool /* closable, by Extensions::dismissBlockingFaults() */) { }
+    // Extensions::blockingChangeText() may have changed: for an open site panel.
+    virtual void blockingChange() { }
     // An action's popup: show its view over the window, by the action's button.
     virtual void showExtensionPopup(const Extensions::Popup&) { }
     // The window's extension sidebar (#389): show view (the interface takes

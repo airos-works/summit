@@ -2,11 +2,14 @@
 #include "core/ExtensionPackage.h"
 #include "ExtensionTiming.h"
 #if SUMMIT_MODERN_WEBKIT
+#include "core/BlockingRules.h"
+#include "core/ExtensionShortcut.h"
 #include "core/ExtensionUpdate.h"
 #include "core/ExtensionUpdateCheck.h"
 #include <WebKit/WebKitContext.h>
 #include <InterfaceDefs.h>
 #include <Message.h>
+#include <MessageRunner.h>
 #include <Messenger.h>
 #include <nlohmann/json.hpp>
 #include <algorithm>
@@ -14,10 +17,12 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <map>
 #include <utility>
 
 namespace summit {
 namespace {
+constexpr uint32 kCheckRules = 'xrul';
 std::string field(const BMessage& message, const char* name)
 {
     const char* value = nullptr;
@@ -41,6 +46,84 @@ ExtensionController::ExtensionController(std::shared_ptr<BWebKitContext> context
     std::filesystem::path root, std::function<void()> changed)
     : BHandler("Summit extension controller"), fContext(std::move(context)), fCatalog(std::move(root))
     , fChanged(std::move(changed)) { }
+ExtensionController::~ExtensionController() = default;
+
+// The windows say so as long as an extension that blocks does not block yet:
+// without a list from the last run, compiling one can take minutes (#1213).
+void ExtensionController::ExpectRules(const Entry& entry)
+{
+    // Installed before Summit noted permissions: it may have rules.
+    if (!entry.installation.permissions.empty() && !MayHaveBlockingRules(entry.installation.permissions)) return;
+    fRulesPending.emplace(entry.installation.identifier, AwaitedRules { system_time(), { } });
+    if (!fRulesRunner) {
+        BMessage check(kCheckRules);
+        fRulesRunner = std::make_unique<BMessageRunner>(BMessenger(this), &check, 500000);
+    }
+}
+// The first pages of a start wait for the rules the engine kept, and not for
+// those it has to compile (#1072).
+void ExtensionController::AwaitRules()
+{
+    std::vector<std::string> all, inPrivate;
+    for (const auto& entry : fEntries) {
+        if (!fRulesPending.contains(entry.installation.identifier)) continue;
+        all.push_back(entry.installation.identifier);
+        if (entry.installation.allowPrivateBrowsing) inPrivate.push_back(entry.installation.identifier);
+    }
+    fContext->AwaitExtensionRules(all, inPrivate, kKeptRulesWaitMs, kExtensionRulesLimitMs);
+}
+void ExtensionController::CheckRules()
+{
+    // Those with a list from the last run, and those that prepare one, which
+    // can take minutes. The windows name those of the first kind that there is.
+    struct Names { std::vector<std::string> all, inPrivate; };
+    std::map<BlockingDelay, Names> delayed;
+    std::vector<BlockingFault> faults, privateFaults;
+    for (const auto& entry : fEntries) {
+        const auto pending = fRulesPending.find(entry.installation.identifier);
+        if (pending == fRulesPending.end()) continue;
+        if (fStopping || !entry.installation.enabled || (!entry.loaded && !entry.error.empty())) {
+            fRulesPending.erase(pending);
+            continue;
+        }
+        const auto* id = entry.installation.identifier.c_str();
+        const bool active = fContext->ExtensionRulesInForce(id);
+        const auto failure = ParseRulesFault(fContext->ExtensionRulesFailure(id));
+        if (failure != RulesFault::None) {
+            faults.push_back({ ExtensionDisplayText(entry.installation.name), failure, active });
+            if (entry.installation.allowPrivateBrowsing) privateFaults.push_back(faults.back());
+            continue;
+        }
+        if (active) {
+            if (fContext->ExtensionRulesChanging(id)) continue;
+            fRulesPending.erase(pending);
+            continue;
+        }
+        auto& [since, loaded] = pending->second;
+        const int64_t now = system_time() / 1000;
+        if (entry.loaded && !loaded) loaded.emplace(now);
+        RulesProgress rules { now - since / 1000, { }, false, fContext->ExtensionRulesCompiling(entry.installation.identifier.c_str()) };
+        if (loaded) rules.sinceLoadedMs = loaded->Look(now);
+        // A page that still waits shows that it loads.
+        if (rules.sinceStartMs < kBlockingNoticeAfterMs || PagesWaitForRules(rules)) continue;
+        auto& names = delayed[BlockingDelayOf(rules)];
+        names.all.push_back(ExtensionDisplayText(entry.installation.name));
+        if (entry.installation.allowPrivateBrowsing) names.inPrivate.push_back(names.all.back());
+    }
+    // Removed ones are in no entry.
+    std::erase_if(fRulesPending, [&](const auto& pending) {
+        return std::none_of(fEntries.begin(), fEntries.end(), [&](const auto& entry) { return entry.installation.identifier == pending.first; });
+    });
+    if (fRulesPending.empty()) fRulesRunner.reset();
+    const auto text = [&](std::vector<std::string> Names::* which) {
+        if (auto fault = BlockingFaultText(which == &Names::all ? faults : privateFaults); !fault.empty()) return fault;
+        for (const auto& [delay, names] : delayed) {
+            if (auto text = BlockingSoonText(names.*which, delay); !text.empty()) return text;
+        }
+        return std::string();
+    };
+    if (fBlockingNotice) fBlockingNotice(text(&Names::all), text(&Names::inPrivate));
+}
 
 void ExtensionController::Start()
 {
@@ -53,6 +136,12 @@ void ExtensionController::Start()
         return;
     }
     for (auto& entry : installed) fEntries.push_back({ std::move(entry), false, { }, { }, true, { }, { } });
+    for (const auto& entry : fEntries)
+        if (entry.installation.enabled) ExpectRules(entry);
+    AwaitRules();
+    // They load one after the other, and pages wait for those that may block: these first (#1314).
+    std::stable_partition(fEntries.begin(), fEntries.end(), [this](const Entry& entry) { return fRulesPending.contains(entry.installation.identifier); });
+    fSortEntries = true;
     Changed();
     Next();
 }
@@ -73,6 +162,8 @@ void ExtensionController::Fail(const std::string& error)
     std::fprintf(stderr, "Summit extension %s: %s\n", entry.installation.identifier.c_str(), error.c_str());
     DiscardToken();
     fPending = Pending::None;
+    // No page waits for one that does not run.
+    if (!entry.loaded && fRulesPending.erase(entry.installation.identifier)) AwaitRules();
     Advance();
 }
 void ExtensionController::Advance()
@@ -107,6 +198,7 @@ void ExtensionController::AddLoaded(InstalledExtension entry, std::string baseUR
         fEntries.back().defaultActionArea = field(*loaded, "default_action_area");
     }
     if (!fStopping) fIndex = fEntries.size();
+    if (!fStopping) ExpectRules(fEntries.back());
     if (fLifecycle) fLifecycle("installed", fEntries.back());
     Changed();
     if (fStopping) Next();
@@ -341,6 +433,7 @@ void ExtensionController::CommitUpdate(const BMessage& loaded)
     }
     if (auto done = std::exchange(fUpdateDone, {})) done(saved, saved ? previous : error);
     fUpdate.reset();
+    ExpectRules(entry);
     if (fLifecycle) fLifecycle("installed", entry);
 }
 void ExtensionController::Next()
@@ -379,10 +472,17 @@ void ExtensionController::Next()
         if (status != B_OK) Fail(std::strerror(status));
         return;
     }
+    // Back to the order in which they were installed.
+    if (std::exchange(fSortEntries, false))
+        std::ranges::stable_sort(fEntries, { }, [](const Entry& entry) { return entry.installation.installationOrder; });
     Changed();
 }
 void ExtensionController::MessageReceived(BMessage* message)
 {
+    if (message->what == kCheckRules) {
+        CheckRules();
+        return;
+    }
     uint32 expected = fPending == Pending::Prepare ? B_WEBKIT_EXTENSION_PACKAGE_PREPARED
         : fPending == Pending::Load ? B_WEBKIT_EXTENSION_LOADED
         : fPending == Pending::Unload ? B_WEBKIT_EXTENSION_UNLOADED
@@ -505,8 +605,10 @@ void ExtensionController::MessageReceived(BMessage* message)
     entry.newTabURL = entry.loaded ? field(*message, "new_tab_url") : std::string();
     entry.sidebarURL = entry.loaded ? field(*message, "sidebar_url") : std::string();
     entry.sidebarTitle = entry.loaded ? field(*message, "sidebar_title") : std::string();
-    if (entry.loaded) ReadLoaded(entry, *message);
-    else { entry.optionsURL.clear(); entry.omniboxKeyword.clear(); }
+    if (entry.loaded) {
+        ReadLoaded(entry, *message);
+        ExpectRules(entry);
+    } else { entry.optionsURL.clear(); entry.omniboxKeyword.clear(); }
     entry.error.clear();
     if (entry.loaded) {
         entry.notice = field(*message, "recovered");
