@@ -76,6 +76,8 @@ git -C "$checkout" apply "$repo/engine/windows/socket-tunnel.patch"
 git -C "$checkout" apply "$repo/engine/windows/spelling.patch"
 git -C "$checkout" apply "$repo/engine/windows/tooltips.patch"
 git -C "$checkout" apply "$repo/engine/windows/touch.patch"
+git -C "$checkout" apply "$repo/engine/windows/web-audio-stream.patch"
+git -C "$checkout" apply "$repo/engine/windows/element-sound.patch"
 
 mkdir -p "$src"
 touch "$root/.summit-windows-source"

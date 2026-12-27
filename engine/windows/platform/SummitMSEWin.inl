@@ -634,6 +634,9 @@ public:
     void setTabAudioEndpoint(RefPtr<TabAudioEndpoint>&&) { }
 #endif
     void setPreservesPitch(bool value) { m_preservesPitch = value; wake(); }
+#if ENABLE(WEB_AUDIO)
+    void setElementSound(Ref<ElementSoundWin>&& sound) { m_elementSound = WTF::move(sound); }
+#endif
     void playbackRateChanged() { wake(); }
     void outputFormatChanged() { }
     Ref<JSON::Object> diagnostics() const
@@ -643,6 +646,7 @@ public:
         result->setInteger("sampleRate"_s, SummitMedia::Output::rate);
         result->setInteger("writtenFrames"_s, m_frames.load());
         result->setBoolean("unavailable"_s, m_unavailable.load());
+        result->setBoolean("intoPage"_s, intoPage());
         return result;
     }
 
@@ -652,6 +656,10 @@ public:
         m_tempo.reset();
         m_tempoFailed = false;
         if (m_generation != m_queue.generation()) {
+#if ENABLE(WEB_AUDIO)
+            if (intoPage())
+                m_elementSound->discard();
+#endif
             m_output.reset();
             m_unavailable = false;
             m_generation = m_queue.generation();
@@ -662,10 +670,14 @@ public:
     {
         if (!m_tempo.active())
             return;
-        if (m_output && current(generation) && m_tempo.finish()) {
+        if (intoPage()) {
+            m_output.reset();
+            if (current(generation) && m_mode == Mode::Playing && !m_muted && m_tempo.finish())
+                write(m_tempo.samples(), 1);
+        } else if (m_output && current(generation) && m_tempo.finish()) {
             while (current(generation) && m_mode == Mode::Playing && !m_muted && !m_output->failed()) {
                 if (m_output->writable()) {
-                    write(m_tempo.samples());
+                    write(m_tempo.samples(), 1);
                     break;
                 }
             }
@@ -680,7 +692,13 @@ public:
         while (current(generation)) {
             double rate = m_clock.rate();
             auto mode = m_mode.load();
-            if (m_output) {
+            const bool page = intoPage();
+            if (page) {
+                // The page's graph plays it. Give the device back.
+                m_output.reset();
+                if (m_preparedGeneration.exchange(generation) != generation && mode == Mode::Preparing)
+                    tellPrepared();
+            } else if (m_output) {
                 m_output->setPlaying(mode == Mode::Playing);
                 m_output->setVolume(m_muted ? 0.f : m_volume.load());
             } else if (mode != Mode::Paused && !m_muted && !m_unavailable && rate >= .25 && rate <= 4) {
@@ -694,12 +712,8 @@ public:
                 // invalidates this generation even if open() is still busy.
                 m_preparedGeneration = generation;
                 m_openingOutput = false;
-                if (mode == Mode::Preparing) {
-                    callOnMainThread([weak = m_weakPlayer] {
-                        if (RefPtr player = weak.get())
-                            player->audioOutputPrepared();
-                    });
-                }
+                if (mode == Mode::Preparing)
+                    tellPrepared();
                 continue;
             }
             if (mode != Mode::Playing || !m_clock.isRunning() || rate <= 0) {
@@ -716,20 +730,22 @@ public:
                 waitForPresentation(delay - lead, generation);
                 continue;
             }
-            if (m_muted || m_unavailable || delay < -120000 || rate < .25 || rate > 4) {
+            if (m_muted || (m_unavailable && !page) || delay < -120000 || rate < .25 || rate > 4) {
                 if (m_tempo.active())
                     m_tempo.reset();
                 return true;
             }
-            if (!m_output)
-                continue;
-            if (m_output->failed()) {
-                m_unavailable = true;
-                m_output.reset();
-                return true;
+            if (!page) {
+                if (!m_output)
+                    continue;
+                if (m_output->failed()) {
+                    m_unavailable = true;
+                    m_output.reset();
+                    return true;
+                }
+                if (!m_output->writable())
+                    continue;
             }
-            if (!m_output->writable())
-                continue;
             constexpr auto hz = SummitMedia::Output::rate;
             static_assert(hz == SummitMedia::AudioTempo::sampleRate);
             if (!m_converter->convert(&decoder.frame(), hz, 2, m_pcm))
@@ -752,19 +768,47 @@ public:
                     m_tempoFailed = true;
                 }
             }
-            m_output->setRate(static_cast<float>(rate));
+            if (!page)
+                m_output->setRate(static_cast<float>(rate));
             if (current(generation))
-                write(pcm);
+                write(pcm, rate);
             return true;
         }
         return true;
     }
 
 private:
-    void write(std::span<const float> pcm)
+    void tellPrepared()
+    {
+        callOnMainThread([weak = m_weakPlayer] {
+            if (RefPtr player = weak.get())
+                player->audioOutputPrepared();
+        });
+    }
+
+    // The page takes the sound over (createMediaElementSource(), summit#959).
+    bool intoPage() const
+    {
+#if ENABLE(WEB_AUDIO)
+        return m_elementSound && m_elementSound->connected();
+#else
+        return false;
+#endif
+    }
+
+    void write(std::span<const float> pcm, double rate)
     {
         if (pcm.empty())
             return;
+#if ENABLE(WEB_AUDIO)
+        if (!m_output) {
+            m_elementSound->write(pcm, m_volume, rate);
+            m_frames += static_cast<unsigned>(pcm.size() / 2);
+            return;
+        }
+#else
+        UNUSED_PARAM(rate);
+#endif
         if (!m_output->write(pcm)) {
             m_unavailable = true;
             m_output.reset();
@@ -785,6 +829,9 @@ private:
     std::atomic<unsigned> m_frames { 0 };
     unsigned m_generation { 0 };
     std::unique_ptr<SummitMedia::Output> m_output;
+#if ENABLE(WEB_AUDIO)
+    RefPtr<ElementSoundWin> m_elementSound;
+#endif
     std::unique_ptr<SummitMedia::AudioConverter> m_converter;
     std::vector<float> m_pcm;
 };

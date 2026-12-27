@@ -1,0 +1,83 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Web Audio call</title>
+<style>body { font: 22px system-ui; min-height: 90vh }</style>
+<body>Click for a Web Audio call without camera or microphone permission.
+<script>
+// #957 and #808. No STUN, TURN or getUserMedia. ?element uses an audio
+// element instead of the oscillator. Read both ends of the same call.
+const context = new AudioContext();
+const caller = new RTCPeerConnection(), listener = new RTCPeerConnection();
+let host = 0, exposed = 0;
+function candidates(from, to) {
+    from.onicecandidate = async ({candidate}) => {
+        if (!candidate) return;
+        if (candidate.type === "host") {
+            host++;
+            if (!candidate.address?.endsWith(".local")) exposed++;
+        }
+        await to.addIceCandidate(candidate);
+    };
+}
+function meter(stream) {
+    const analyser = context.createAnalyser();
+    context.createMediaStreamSource(stream).connect(analyser);
+    const samples = new Float32Array(analyser.fftSize);
+    return () => {
+        analyser.getFloatTimeDomainData(samples);
+        return Math.hypot(...samples) / Math.sqrt(samples.length);
+    };
+}
+const source = new Audio("tone.flac"), sink = new Audio();
+async function test() {
+    await context.resume();
+    const output = context.createMediaStreamDestination();
+    const local = meter(output.stream);
+    let remote = () => 0;
+    if (location.search === "?element") {
+        source.loop = true;
+        context.createMediaElementSource(source).connect(output);
+        await source.play();
+    } else {
+        const tone = context.createOscillator(), gain = context.createGain();
+        gain.gain.value = .15;
+        tone.connect(gain).connect(output);
+        tone.start();
+    }
+    candidates(caller, listener);
+    candidates(listener, caller);
+    listener.ontrack = ({track}) => {
+        const stream = new MediaStream([track]);
+        sink.srcObject = stream;
+        sink.volume = .01;
+        sink.play();
+        remote = meter(stream);
+    };
+    caller.addTrack(output.stream.getAudioTracks()[0], output.stream);
+    await caller.setLocalDescription(await caller.createOffer());
+    await listener.setRemoteDescription(caller.localDescription);
+    await listener.setLocalDescription(await listener.createAnswer());
+    await caller.setRemoteDescription(listener.localDescription);
+    let attempts = 0;
+    const timer = setInterval(async () => {
+        let sent = 0;
+        for (const stat of (await caller.getStats()).values())
+            if (stat.type === "outbound-rtp") sent += stat.packetsSent || 0;
+        const state = caller.iceConnectionState, input = local(), received = remote();
+        const pass = input > .001 && received > .001 && sent && host && !exposed;
+        document.body.textContent = JSON.stringify({state, input, received, sent, host, exposed});
+        if (++attempts >= 30 || pass) {
+            document.title = (pass ? "PASS " : "FAIL ") + document.body.textContent;
+            clearInterval(timer);
+            caller.close();
+            listener.close();
+            source.pause();
+            context.close();
+        }
+    }, 500);
+}
+onclick = () => {
+    onclick = null;
+    test().catch(e => document.title = "FAIL " + e);
+};
+</script>

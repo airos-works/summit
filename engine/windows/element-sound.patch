@@ -1,0 +1,69 @@
+diff --git a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.cpp b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.cpp
+--- a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.cpp
++++ b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.cpp
+@@ -2782,6 +2782,9 @@
+         m_audioRenderer->setMuted(m_muted);
+ #if USE(SUMMIT) && PLATFORM(WIN)
+         m_audioRenderer->setPreservesPitch(m_preservesPitch);
++#if ENABLE(WEB_AUDIO)
++        m_audioRenderer->setElementSound(m_elementSound.copyRef());
++#endif
+ #endif
+         m_audioRenderer->setPlaying(m_clock.isRunning());
+     }
+@@ -2848,6 +2851,11 @@
+         RefPtr self = weakThis.get();
+         if (!self || !self->m_dash) return;
+ #if USE(SUMMIT) && PLATFORM(WIN)
++#if ENABLE(WEB_AUDIO)
++        // The response may have come from another site: before its sound can
++        // reach a page's graph (summit#959).
++        self->m_elementSound->checkOrigin();
++#endif
+         if (success) {
+             auto length = self->m_dashLoader->resourceLength();
+             if (length < 0)
+diff --git a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.h b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.h
+--- a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.h
++++ b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.h
+@@ -46,6 +46,7 @@
+ #include "WebMParserHaiku.h"
+ #endif
+ #if USE(SUMMIT) && PLATFORM(WIN)
++#include "ElementSoundWin.h"
+ #include "VideoLayerWin.h"
+ #endif
+ #include <atomic>
+@@ -207,11 +208,21 @@
+ 
+ class MediaPlayerPrivateHaikuMSE final
+     : public MediaPlayerPrivateInterface
++#if USE(SUMMIT) && PLATFORM(WIN)
++    // Web Audio's render thread asks for audioSourceProvider().
++    , public ThreadSafeRefCounted<MediaPlayerPrivateHaikuMSE, WTF::DestructionThread::MainRunLoop>
++#else
+     , public RefCounted<MediaPlayerPrivateHaikuMSE>
++#endif
+     , public CanMakeWeakPtr<MediaPlayerPrivateHaikuMSE> {
+ public:
++#if USE(SUMMIT) && PLATFORM(WIN)
++    void ref() const final { ThreadSafeRefCounted::ref(); }
++    void deref() const final { ThreadSafeRefCounted::deref(); }
++#else
+     void ref() const final { RefCounted::ref(); }
+     void deref() const final { RefCounted::deref(); }
++#endif
+ 
+     explicit MediaPlayerPrivateHaikuMSE(MediaPlayer&);
+     ~MediaPlayerPrivateHaikuMSE();
+@@ -306,6 +317,10 @@
+     void setMuted(bool) final;
+ #if USE(SUMMIT) && PLATFORM(WIN)
+     void setPreservesPitch(bool) final;
++#if ENABLE(WEB_AUDIO)
++    AudioSourceProvider* audioSourceProvider() final { return m_elementSound.ptr(); }
++    const Ref<ElementSoundWin> m_elementSound { ElementSoundWin::create() };
++#endif
+ #endif
+     MediaPlayer::NetworkState networkState() const final { return m_networkState; }
+     MediaPlayer::ReadyState readyState() const final;

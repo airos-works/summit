@@ -1279,6 +1279,11 @@ by the filter when scheduling audio against the video clock. A page
 can opt out of pitch preservation. Rates outside 0.25× to 4× mute the
 sound.
 
+When a page connects a media element to Web Audio, the player supplies stereo samples to the
+graph. The graph can send them to a WebRTC call through `createMediaStreamDestination()` (#957).
+Use [rtc.html](../tests/windows/rtc.html) with and without `?element` to measure both ends of a call
+using a FLAC file or an oscillator. The test needs a click and uses no camera or microphone.
+
 The audio worker opens XAudio2 while the video decoder prepares the
 first picture. The playback clock waits up to one second for both.
 When playing audio alone, the worker gets up to five seconds if the
