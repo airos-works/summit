@@ -906,6 +906,7 @@ void Tab::finished()
         window.app.schedule();
     }
     changed();
+    if (!failed && !readerActive) runSiteScript(*this);
     window.app.bookmarkPages->finished(*this);
     if (window.app.feeds) window.app.feeds->loaded(*this);
     if (window.app.readingList) window.app.readingList->loaded(*this);

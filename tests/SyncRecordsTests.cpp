@@ -371,6 +371,30 @@ static void DifferentVersions()
     CHECK(a.checkpoint.baseline.at(name) == Hash("true"));
 }
 
+static void PageScripts()
+{
+    Client a, b;
+    a.groups = b.groups = Preferences;
+    Archive drive;
+    auto& first = a.data.profile.pageTweaks;
+    auto& second = b.data.profile.pageTweaks;
+    first["one.test"].script = "document.title = 'one'";
+    first["one.test"].runScript = first["one.test"].runInPrivate = true;
+    a.run(drive);
+    b.run(drive);
+    CHECK(second.at("one.test").script == first.at("one.test").script);
+    CHECK(!second.at("one.test").runScript && !second.at("one.test").runInPrivate);
+    second.at("one.test").runScript = true;
+    first.at("one.test").dark = true;
+    a.run(drive);
+    b.run(drive);
+    CHECK(second.at("one.test").dark && second.at("one.test").runScript && !second.at("one.test").runInPrivate);
+    first.at("one.test").script += "; document.title += ' changed'";
+    a.run(drive);
+    b.run(drive);
+    CHECK(!second.at("one.test").runScript && !second.at("one.test").runInPrivate);
+}
+
 static void IndependentSites()
 {
     Client a, b;
@@ -1151,6 +1175,7 @@ int main()
     LateHistoryTitle();
     PhoneAndWindowsStore();
     NewListOfSignIns();
+    PageScripts();
     IndependentSites();
     DifferentVersions();
     Spaces();

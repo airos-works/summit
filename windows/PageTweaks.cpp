@@ -87,6 +87,8 @@ public:
     bool shows(const Tab& tab) const { return tab.id == tabID && PageTweakHost(tab.record.url) == host; }
     bool of(const Tab& tab) const { return tab.id == tabID; }
     bool ofPrivate() const { return !kept; }
+    void report(const std::string& error) { SetWindowTextW(item(Note), wide(error).c_str()); }
+
     // The page loaded again: nobody edits it, and its elements are others.
     void arrived()
     {
@@ -96,7 +98,7 @@ public:
     }
 
 private:
-    enum { Head = 10, Dark, FontLabel, Font, SizeLabel, Size, Sticky, Copy, Edit, EditNote, HiddenLabel, Hidden, Again, StyleLabel, Style, Reset, Apply, Note };
+    enum { Head = 10, Dark, FontLabel, Font, SizeLabel, Size, Sticky, Copy, Edit, EditNote, HiddenLabel, Hidden, Again, StyleLabel, Style, Reset, Apply, Note, ScriptLabel, ScriptBody, Enabled, PrivateScript, ApplyScript };
 
     HWND create() override
     {
@@ -132,11 +134,25 @@ private:
         for (const auto letter : wide(tweak.css)) css += letter == L'\n' ? std::wstring(L"\r\n") : letter == L'\r' ? std::wstring() : std::wstring(1, letter);
         const auto style = add(L"EDIT", css, WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL | (kept ? 0 : ES_READONLY), Style, WS_EX_CLIENTEDGE);
         SendMessageW(style, EM_SETLIMITTEXT, kMaximumTweakCSS, 0);
+        add(L"STATIC", L"JavaScript for this site (only use code you trust)", SS_NOPREFIX, ScriptLabel);
+        std::wstring source;
+        for (auto ch : wide(tweak.script)) {
+            if (ch == L'\n') source += L'\r';
+            if (ch != L'\r') source += ch;
+        }
+        auto* script = add(L"EDIT", source, WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL
+            | (kept ? 0 : ES_READONLY), ScriptBody, WS_EX_CLIENTEDGE);
+        // Leave room for CRLF and detect oversized input on Apply.
+        SendMessageW(script, EM_SETLIMITTEXT, 2 * kMaximumTweakScript + 1, 0);
+        Button_SetCheck(add(L"BUTTON", L"Run on this &device", WS_TABSTOP | BS_AUTOCHECKBOX | off, Enabled), tweak.runScript);
+        Button_SetCheck(add(L"BUTTON", L"Also in &private", WS_TABSTOP | BS_AUTOCHECKBOX | off, PrivateScript), tweak.runInPrivate);
+        add(L"BUTTON", L"Apply &script", WS_TABSTOP | off, ApplyScript);
         add(L"STATIC", kept ? L"" : L"Tweaks are not changed from private windows.", SS_NOPREFIX, Note);
         add(L"BUTTON", L"&Reset site", WS_TABSTOP | off, Reset);
         add(L"BUTTON", L"&Apply CSS", WS_TABSTOP | off, Apply);
         add(L"BUTTON", L"Close", WS_TABSTOP | BS_DEFPUSHBUTTON, IDCANCEL);
         SendMessageW(hwnd, DM_SETDEFID, IDCANCEL, 0);
+        if (auto* tab = tabWithID(tabID); tab && !tab->tweakError.empty()) report(tab->tweakError);
         count();
         return kept ? first : item(Edit);
     }
@@ -168,9 +184,18 @@ private:
         place(Again, margin + inside - again, y, again, px(28));
         y += px(72) + gap;
         row(StyleLabel, px(20));
-        const int buttons = height - margin - px(28), note = kept ? 0 : px(24);
-        place(Style, margin, y, inside, std::max(px(40), buttons - note - gap - y));
-        place(Note, margin, buttons - note, inside, note);
+        const int buttons = height - margin - px(28);
+        const int editor = std::max(px(40), (buttons - y - px(110)) / 2);
+        row(Style, editor);
+        y += gap;
+        row(ScriptLabel, px(22));
+        row(ScriptBody, editor);
+        const int run = buttonWidth(ApplyScript);
+        place(Enabled, margin, y, px(152), px(28));
+        place(PrivateScript, margin + px(156), y, px(130), px(28));
+        place(ApplyScript, margin + inside - run, y, run, px(28));
+        y += px(30);
+        place(Note, margin, y, inside, std::max(px(24), buttons - y));
         const int close = buttonWidth(IDCANCEL), apply = buttonWidth(Apply);
         place(Reset, margin, buttons, buttonWidth(Reset), px(28));
         place(IDCANCEL, width - margin - close, buttons, close, px(28));
@@ -208,8 +233,36 @@ private:
             std::erase(typed, L'\r');
             return set([css = utf8(typed)](PageTweak& tweak) { tweak.css = css; });
         }
+        case ApplyScript: {
+            auto* tab = tabWithID(tabID);
+            if (!kept || !tab || !shows(*tab) || tab->unrecorded()) return;
+            std::wstring typed(size_t(GetWindowTextLengthW(item(ScriptBody))) + 1, 0);
+            typed.resize(size_t(GetWindowTextW(item(ScriptBody), typed.data(), int(typed.size()))));
+            std::erase(typed, L'\r');
+            const std::string source = utf8(typed);
+            if (!ValidTweakScript(source)) return report("A script can be at most 32 KB.");
+            if (!change(app, host, [&](PageTweak& tweak) {
+                tweak.script = source;
+                tweak.runScript = checked(Enabled);
+                tweak.runInPrivate = checked(PrivateScript);
+            })) return report("There are too many sites with tweaks.");
+            const auto saved = tweakOf(app, host);
+            Button_SetCheck(item(Enabled), saved.runScript);
+            Button_SetCheck(item(PrivateScript), saved.runInPrivate);
+            report({});
+            runSiteScript(*tab);
+            return;
+        }
         case Reset:
+            SetWindowTextW(item(ScriptBody), L"");
+            Button_SetCheck(item(Enabled), BST_UNCHECKED);
+            Button_SetCheck(item(PrivateScript), BST_UNCHECKED);
+            report({});
             set([](PageTweak& tweak) { tweak = {}; });
+            if (auto* tab = tabWithID(tabID); tab && shows(*tab)) {
+                ++tab->tweakRequest;
+                tab->tweakError.clear();
+            }
             for (int box : { Dark, Sticky, Copy }) Button_SetCheck(item(box), BST_UNCHECKED);
             ComboBox_SetCurSel(item(Font), 0);
             ComboBox_SetCurSel(item(Size), int(std::ranges::find(kSizes, 100) - std::begin(kSizes)));
@@ -311,7 +364,7 @@ void showPageTweaks(Tab& tab)
     if (shown && shown->shows(tab)) return shown->toFront();
     if (shown) shown->close();
     auto* panel = shown = new TweaksPanel(tab.window.app, tab);
-    if (panel->open(L"Page Tweaks", 440, 600, true) || shown != panel) return;
+    if (panel->open(L"Page Tweaks", 482, 728, true) || shown != panel) return;
     shown = nullptr;
     delete panel;
 }
@@ -325,8 +378,28 @@ double tweakTextFactor(const Tab& tab)
     return tweakOf(tab.window.app, PageTweakHost(tab.record.url)).textSize / 100.;
 }
 
+void runSiteScript(Tab& tab)
+{
+    const auto request = ++tab.tweakRequest;
+    tab.tweakError.clear();
+    const auto host = PageTweakHost(tab.record.url);
+    const auto source = TweakProgram(tweakOf(tab.window.app, host), host, tab.window.privateMode,
+        tab.window.tor || tab.offTheRecord || tab.failed || tab.readerActive);
+    if (!tab.page || source.empty()) return;
+    auto done = [host, request](Tab& tab, std::optional<std::string> error) {
+        if (request != tab.tweakRequest || host != PageTweakHost(tab.record.url)) return;
+        tab.tweakError = error.value_or("Could not run this script in an isolated world.");
+        if (shown && shown->shows(tab)) shown->report(tab.tweakError);
+    };
+    // askWorld falls back to the page in older engines. Never do that here.
+    if (!ownWorlds()) return done(tab, std::nullopt);
+    askWorld(tab, L"summit-site-script", source, std::move(done));
+}
+
 void pageTweaksArrived(Tab& tab)
 {
+    ++tab.tweakRequest;
+    tab.tweakError.clear();
     if (shown && shown->of(tab)) {
         if (shown->shows(tab)) shown->arrived();
         else shown->close();

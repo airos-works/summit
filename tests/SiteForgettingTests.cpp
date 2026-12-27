@@ -134,7 +134,7 @@ int main()
     // here until it is put in one list or the other.
     const std::set<std::string> perSite = { "history", "typedRedirects", "siteZoom", "trustedCertificates", "sitePermissions", "crossSiteCookieSites",
         "contentBlockingOff", "siteShields", "fingerprintingOff", "protocolHandlers", "declinedProtocolHandlers", "passwordNever",
-        "translation", "sinceLastVisit", "externalApplications", "closedSessions", "containerRules", "recentlyCleaned", "tabPreferences", "energySaver", "pageTweaks",
+        "translation", "sinceLastVisit", "externalApplications", "closedSessions", "containerRules", "recentlyCleaned", "tabPreferences", "energySaver", "pageTweaks", "localPageScripts",
         "mutedSites", "autoPictureInPicture", "darkPages", "darkPageSites", "startPages", "linkRouting", "liveFolders", "sentTabs" };
     const std::set<std::string> notPerSite = { "version", "windows", "tabs", "selected", "bookmarks", "bookmarkTree", "readingList", "homeURL",
         "showBookmarksBar", "verticalTabs", "verticalTabsCollapsed", "verticalTabsWidth", "extensionSidebarWidth", "addressInSidebar", "pins", "pinsJoined", "spaces", "spaceThemes", "spaceThemesLost", "spaceContainers", "compactMode", "showVpnButton", "spellingLanguage", "zoomTextOnly", "caretBrowsing", "reduceMotion", "increaseContrast",

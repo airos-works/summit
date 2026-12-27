@@ -86,6 +86,9 @@ public:
     bool changeTweak(Tab&, const std::function<void(summit::PageTweak&)>&);
     // Reset Site: all of them go, which can be undone for a while.
     void resetTweak(Tab&);
+    void saveSiteScript(Tab&, const std::string& host, const std::string& source, bool enabled, bool inPrivate);
+    void runSiteScript(Tab&);
+    std::string scriptError(const Tab&) const;
     // The text size the tab's page gets (1 for none), multiplied into its zoom.
     double textFactor(const std::string& url) const;
     // Edit Text: the page's designMode on or off (this page only).
@@ -115,6 +118,8 @@ private:
         double time = -1, duration = -1;
         bool paused = true, session = false, video = false;
         bool editing = false;
+        uint64_t scriptRequest = 0;
+        std::string scriptError, scriptURL;
         std::string editingURL;
         std::string counts, countsURL;
     };

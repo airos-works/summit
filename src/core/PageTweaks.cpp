@@ -126,11 +126,36 @@ int TweakTextSize(int percent)
     return percent >= kMinimumTweakTextSize && percent <= kMaximumTweakTextSize ? percent : 100;
 }
 
+bool ValidTweakScript(std::string_view source)
+{
+    // Never truncate executable code. In particular, don't run a prefix of
+    // what the person reviewed if the editor and the file use different units.
+    return source.size() <= kMaximumTweakScript && source.find('\0') == source.npos;
+}
+
+std::string TweakProgram(const PageTweak& tweak, const std::string& host, bool privateWindow, bool restricted)
+{
+    if (restricted || !tweak.runScript || (privateWindow && !tweak.runInPrivate)
+        || tweak.script.empty() || !ValidTweakScript(tweak.script) || host.empty()
+        || PageTweakHost("https://" + host + "/") != host) return {};
+    // Check again inside the document. A navigation can have committed
+    // between the host lookup and dispatch to the web process. Quote the
+    // entire body as data, so even a syntax error cannot escape the guard.
+    const auto quote = [](const std::string& value) { return nlohmann::json(value).dump(-1, ' ', true); };
+    return "(() => { if (self !== top || self.origin === 'null' || "
+        "(location.protocol !== 'https:' && location.protocol !== 'http:') || location.hostname !== "
+        + quote(host) + ") return ''; try { (new Function(" + quote(tweak.script)
+        + "))(); return ''; } catch (e) { return String(e).replace(/[\\u0000-\\u001f]/g,' ').slice(0,240) || 'Script failed'; } })()";
+}
+
 PageTweak SanitizedTweak(PageTweak tweak)
 {
     tweak.font = TweakFontFamily(tweak.font);
     tweak.textSize = TweakTextSize(tweak.textSize);
     tweak.css = SanitizeTweakCSS(tweak.css);
+    if (!ValidTweakScript(tweak.script)) tweak.script.clear();
+    if (tweak.script.empty()) tweak.runScript = false;
+    if (!tweak.runScript) tweak.runInPrivate = false;
     return tweak;
 }
 
@@ -261,6 +286,7 @@ nlohmann::json PageTweakJson(const PageTweak& tweak)
     if (tweak.hideSticky) item["hideSticky"] = true;
     if (tweak.allowCopy) item["allowCopy"] = true;
     if (!tweak.css.empty()) item["css"] = tweak.css;
+    if (!tweak.script.empty() && ValidTweakScript(tweak.script)) item["script"] = tweak.script;
     return item;
 }
 
@@ -277,6 +303,8 @@ std::optional<PageTweak> PageTweakFromJson(const nlohmann::json& item)
     if (auto font = item.find("font"); font != item.end() && font->is_string()) tweak.font = TweakFontFamily(font->get<std::string>());
     if (auto size = item.find("textSize"); size != item.end() && size->is_number_integer())
         tweak.textSize = TweakTextSize(static_cast<int>(std::clamp<int64_t>(size->get<int64_t>(), -1, 1000)));
+    if (auto script = item.find("script"); script != item.end() && script->is_string()
+        && ValidTweakScript(script->get_ref<const std::string&>())) tweak.script = script->get<std::string>();
     if (auto css = item.find("css"); css != item.end() && css->is_string()) tweak.css = SanitizeTweakCSS(css->get<std::string>());
     return tweak;
 }

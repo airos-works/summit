@@ -396,6 +396,49 @@ GtkWidget* BrowserWindow::buildTweaksPanel()
     gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(cssScroll), 80);
     gtk_widget_add_css_class(cssScroll, "card");
     gtk_box_append(GTK_BOX(box), cssScroll);
+    auto* script = gtk_text_view_new();
+    auto* label = gtk_label_new("JavaScript for this site (only use code you trust)");
+    gtk_label_set_wrap(GTK_LABEL(label), TRUE);
+    gtk_label_set_xalign(GTK_LABEL(label), 0);
+    gtk_box_append(GTK_BOX(box), label);
+    gtk_text_view_set_monospace(GTK_TEXT_VIEW(script), TRUE);
+    gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(script), GTK_WRAP_WORD_CHAR);
+    gtk_text_view_set_editable(GTK_TEXT_VIEW(script), saved);
+    gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(script)), tweak.script.c_str(), -1);
+    auto* code = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(code), script);
+    gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(code), 80);
+    gtk_box_append(GTK_BOX(box), code);
+    auto* enable = gtk_check_button_new_with_label("Run on this device");
+    auto* inPrivate = gtk_check_button_new_with_label("Also in private windows");
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(enable), tweak.runScript);
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(inPrivate), tweak.runInPrivate);
+    auto* run = gtk_button_new_with_label("Apply script");
+    for (auto* control : { enable, inPrivate, run }) {
+        gtk_widget_set_sensitive(control, saved);
+        gtk_box_append(GTK_BOX(box), control);
+    }
+    auto* error = gtk_label_new(nullptr);
+    gtk_label_set_wrap(GTK_LABEL(error), TRUE);
+    gtk_label_set_wrap_mode(GTK_LABEL(error), PANGO_WRAP_WORD_CHAR);
+    gtk_box_append(GTK_BOX(box), error);
+    g_object_set_data(G_OBJECT(popover), "summit-script-error", error);
+    g_object_set_data(G_OBJECT(run), "body", script);
+    g_object_set_data(G_OBJECT(run), "enabled", enable);
+    g_object_set_data(G_OBJECT(run), "private", inPrivate);
+    g_object_set_data_full(G_OBJECT(run), "host", g_strdup(host.c_str()), g_free);
+    g_signal_connect(run, "clicked", G_CALLBACK(+[](GtkButton* button, BrowserWindow* self) {
+        auto get = [button](const char* key) { return g_object_get_data(G_OBJECT(button), key); };
+        auto* buffer = gtk_text_view_get_buffer(GTK_TEXT_VIEW(get("body")));
+        GtkTextIter start;
+        GtkTextIter end;
+        gtk_text_buffer_get_bounds(buffer, &start, &end);
+        g_autofree char* text = gtk_text_buffer_get_text(buffer, &start, &end, FALSE);
+        if (auto* tab = self->fModel ? self->fModel->find(self->fTweaksTab) : nullptr)
+            browser().look().saveSiteScript(*tab, static_cast<const char*>(get("host")), text ? text : "",
+                gtk_check_button_get_active(GTK_CHECK_BUTTON(get("enabled"))),
+                gtk_check_button_get_active(GTK_CHECK_BUTTON(get("private"))));
+    }), this);
     auto* buttons = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     auto* reset = gtk_button_new_with_label("Reset Site");
     gtk_widget_add_css_class(reset, "destructive-action");
@@ -449,6 +492,11 @@ void BrowserWindow::refreshTweaksPanel()
     Tab* tab = fModel ? fModel->find(fTweaksTab) : nullptr;
     if (!popover || !tab)
         return;
+    if (auto* error = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(popover), "summit-script-error"))) {
+        const auto message = browser().look().scriptError(*tab);
+        gtk_label_set_text(GTK_LABEL(error), message.c_str());
+        gtk_widget_set_visible(error, !message.empty());
+    }
     if (auto* edit = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(popover), "summit-edit")))
         gtk_button_set_label(GTK_BUTTON(edit), browser().look().editingText(*tab) ? "Stop Editing" : "Edit Text");
     auto* hidden = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(popover), "summit-hidden"));

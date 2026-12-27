@@ -323,6 +323,7 @@ private:
         double tweakTextZoom = 1;
         // The load whose document Edit Text turned editable (-1: none).
         int64 editingGeneration = -1;
+        std::string tweakError;
         float progress = 0;
         // For summit:history and summit:bookmarks, the page revision shown.
         uint64 pageRevision = 0;
@@ -825,6 +826,7 @@ private:
     void SendPageTweaksState();
     void ApplyPageTweaks(BWebKitView* view);
     void ApplyTweakTextSize(Tab& tab);
+    void RunSiteScript(Tab&);
     void PageTweakChange(const BMessage& message);
     BMessenger fTweaksPanel;
     BButton* fTweaksButton = nullptr;
