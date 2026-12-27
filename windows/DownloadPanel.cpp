@@ -478,6 +478,15 @@ LRESULT DownloadPanel::handle(UINT msg, WPARAM w, LPARAM l)
             info->lpszText = text.data();
         }
         return 0;
+    case WM_GESTURENOTIFY:
+        TouchPan::enable(fHwnd);
+        break;
+    case WM_GESTURE:
+        if (auto delta = pan.move(l, px(kRow))) {
+            scrollTo(fFirst + *delta);
+            return 0;
+        }
+        break;
     case WM_MOUSEWHEEL:
         scrollTo(fFirst - GET_WHEEL_DELTA_WPARAM(w) / WHEEL_DELTA);
         return 0;

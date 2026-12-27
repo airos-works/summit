@@ -1,3 +1,4 @@
+#include "TouchPan.h"
 #include "Menu.h"
 #include "DialogLook.h"
 #include "Sync.h"
@@ -21,6 +22,7 @@ struct Settings {
     std::wstring said; // the problem that a screen reader was told
     HWND dialog = nullptr;
     HFONT normal = nullptr, bold = nullptr;
+    TouchPan pan;
     int top = 0, height = 0, maxHeight = 0;
     bool confirming = false;
 
@@ -260,6 +262,15 @@ struct Settings {
             if (!self->authorize.empty()) EndDialog(dialog, IDOK);
             else self->update();
             return TRUE;
+        case WM_GESTURENOTIFY:
+            TouchPan::enable(dialog);
+            break;
+        case WM_GESTURE:
+            if (auto delta = self->pan.move(l)) {
+                self->scroll(self->top + *delta);
+                return TRUE;
+            }
+            break;
         case WM_MOUSEWHEEL:
             self->scroll(self->top - GET_WHEEL_DELTA_WPARAM(w) * self->px(65) / WHEEL_DELTA);
             return TRUE;

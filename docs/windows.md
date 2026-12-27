@@ -677,6 +677,29 @@ then: the menu itself must fit on a small laptop's screen at 150 %.
 * A toolbar menu opens at its button. Each letter is underlined once in a menu (`src/core/AccessKeys.h`), and menus and
   tips show the keys chosen under Settings → Shortcuts (`windows/MenuLook.cpp`).
 
+### Touch (#906)
+
+[touch.html](../tests/windows/touch.html) shows page and inner scroll positions, zoom, pointer type,
+clicks and cancellations. The Windows 10 tests used injected contacts at 200% display scaling.
+
+* **One finger** scrolls and glides on after a flick. The innermost box that can go that way has the whole drag. At
+  its end the next drag moves what is around it, unless `overscroll-behavior` keeps it there. A box with scroll
+  snapping comes to rest at a snap point. A new finger stops the glide, and that tap clicks nothing.
+* **A tap** clicks, two quick ones double-click. **A long press** selects the word under the finger, which can then
+  go on to select more. The page's menu comes when the finger is lifted, elsewhere than on text too.
+* **Two fingers** zoom the page up to five times about the point between them, and move it. Ctrl+0 undoes it.
+* **A pen** uses Windows' mouse handling for clicks, selection and dragging. Pointer events identify the pen.
+* Swipe the **tab strip** horizontally or the **sidebar** vertically. A tap selects on release.
+  Settings, Sync, download rows and field suggestions use Windows pan gestures.
+
+Pages get pointer events of type `touch` and a `pointercancel` when scrolling begins. The window
+recognizes the gesture in `engine/windows/platform/TouchInputWin.cpp`. The page reports what
+`touch-action` allows and handles scrolling in `TouchPageWin.cpp`.
+
+Windows builds keep `ENABLE_TOUCH_EVENTS` off. Pages that rely on `touchstart` and related events
+can use pointer events instead. A drag on a slider, map or carousel that keeps the gesture can
+also deliver mouse movement without a click on release.
+
 ## Settings
 
 Ctrl+comma, **Settings** in the toolbar menu or a settings row of the address field opens the window (#746). It
@@ -1014,7 +1037,7 @@ and attempt. Each build performs these steps.
    [its patch](../engine/windows/graphics-end.patch), applied after the others). [Printing](../engine/windows/print.patch)
    takes the PDF of the pages that Linux uses (#934). Then apply
    [a new profile's first page on a slow disk](../engine/windows/first-start.patch)
-   (#797).
+   (#797) and [touch](../engine/windows/touch.patch) (#906).
 2. Bootstrap the pinned Windows SDK, x64 C++ runtime, LLVM support
    library, WebKit's vcpkg dependencies and the media libraries. The
    SDK download cache has a list of package hashes. The overlay OpenSSL

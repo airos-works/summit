@@ -197,12 +197,57 @@ bool Window::scrollStrip(int delta, POINT screen)
 {
     ScreenToClient(hwnd, &screen);
     if (!PtInRect(&stripRect, screen)) return false;
+    scrollStripTo(stripScroll - MulDiv(delta, px(90), WHEEL_DELTA));
+    return true;
+}
+
+void Window::scrollStripTo(int position)
+{
     const int view = vertical() ? stripRect.bottom - stripRect.top : stripRect.right - stripRect.left;
-    const int next = std::clamp(stripScroll - MulDiv(delta, px(90), WHEEL_DELTA), 0, std::max(0, stripLength - view));
+    const int next = std::clamp(position, 0, std::max(0, stripLength - view));
     if (next != stripScroll) {
         stripScroll = next;
         layoutStrip();
         invalidate();
+    }
+}
+
+// Wait for release before selecting a tab. A finger that moves is scrolling
+// the row or sidebar, even when it started over a close button (#906).
+bool Window::touchStrip(UINT message, WPARAM w, LPARAM l)
+{
+    const auto id = GET_POINTERID_WPARAM(w);
+    POINT point { GET_X_LPARAM(l), GET_Y_LPARAM(l) };
+    ScreenToClient(hwnd, &point);
+    if (message == WM_POINTERDOWN) {
+        POINTER_INPUT_TYPE type;
+        if (!PtInRect(&stripRect, point) || !GetPointerType(id, &type) || type != PT_TOUCH) return false;
+        if (stripTouch.id) {
+            stripTouch.moved = true;
+            return true;
+        }
+        closeCard();
+        stripTouch = { id, point, stripScroll, GetTickCount64() };
+        return true;
+    }
+    if (!stripTouch.id || id != stripTouch.id) return false;
+    if (message == WM_POINTERCAPTURECHANGED || IS_POINTER_CANCELED_WPARAM(w)) {
+        stripTouch = {};
+        return true;
+    }
+    const int dx = point.x - stripTouch.start.x, dy = point.y - stripTouch.start.y;
+    if (std::max(std::abs(dx), std::abs(dy)) > px(6)) stripTouch.moved = true;
+    if (stripTouch.moved) scrollStripTo(stripTouch.scroll - (vertical() ? dy : dx));
+    if (message == WM_POINTERUP) {
+        const auto touch = std::exchange(stripTouch, {});
+        if (!touch.moved && PtInRect(&stripRect, touch.start)) {
+            if (GetTickCount64() - touch.time >= 550)
+                stripMouse(WM_RBUTTONUP, touch.start);
+            else {
+                stripMouse(WM_LBUTTONDOWN, touch.start);
+                stripMouse(WM_LBUTTONUP, touch.start);
+            }
+        }
     }
     return true;
 }

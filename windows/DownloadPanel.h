@@ -1,5 +1,6 @@
 #pragma once
 
+#include "TouchPan.h"
 #include "Downloads.h"
 
 namespace summit::win {
@@ -46,6 +47,7 @@ private:
     Window& fWindow;
     HWND fHwnd = nullptr, fTip = nullptr, fScroll = nullptr, fClear = nullptr, fFolder = nullptr;
     RECT fAnchor {};
+    TouchPan pan;
     int fDpi = 96, fFirst = 0;
     bool fQuiet = false, fAsking = false;
     std::vector<Row> fRows;

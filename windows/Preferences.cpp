@@ -1,3 +1,4 @@
+#include "TouchPan.h"
 #include "Preferences.h"
 #include "DialogLook.h"
 #include "Browser.h"
@@ -76,6 +77,7 @@ private:
     size_t current = 0;
     std::vector<Control> controls;
     std::vector<RECT> cards, rowRects;
+    TouchPan pan;
     int offset = 0, height = 0;
     std::string marked;
     // An entry that was not taken (#839): it stays, with the reason under its
@@ -1068,6 +1070,15 @@ LRESULT PreferencesWindow::panelMessage(UINT msg, WPARAM w, LPARAM l)
         }
         return 0;
     }
+    case WM_GESTURENOTIFY:
+        TouchPan::enable(panel);
+        break;
+    case WM_GESTURE:
+        if (auto delta = pan.move(l)) {
+            scroll(offset + *delta);
+            return 0;
+        }
+        break;
     case WM_MOUSEWHEEL: {
         UINT lines = 3;
         SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);

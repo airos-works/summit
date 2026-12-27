@@ -534,6 +534,13 @@ struct Window {
     std::vector<StripItem> stripItems;
     RECT stripRect {}, sideRect {}, liveLine {};
     int stripScroll = 0, stripLength = 0;
+    struct {
+        UINT32 id = 0;
+        POINT start {};
+        int scroll = 0;
+        ULONGLONG time = 0;
+        bool moved = false;
+    } stripTouch;
     bool revealSelected = true;
     int64_t hoverItem = 0;
     // After a close by the mouse the tabs keep their width while the pointer is
@@ -1064,6 +1071,8 @@ struct Window {
     void dropPlace(POINT, bool rested = false);
     void endDrag(bool drop);
     bool scrollStrip(int delta, POINT screen);
+    void scrollStripTo(int position);
+    bool touchStrip(UINT, WPARAM, LPARAM);
     void setVertical(bool);
 
     // Mcp.cpp: while a debugging client uses Summit (docs/mcp.md), the texts of

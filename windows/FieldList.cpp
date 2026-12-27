@@ -243,6 +243,16 @@ LRESULT CALLBACK FieldList::procedure(HWND hwnd, UINT message, WPARAM w, LPARAM 
         self->hover = -1;
         InvalidateRect(hwnd, nullptr, FALSE);
         return 0;
+    case WM_GESTURENOTIFY:
+        TouchPan::enable(hwnd);
+        break;
+    case WM_GESTURE:
+        if (auto delta = self->pan.move(l, self->rowHeight())) {
+            self->first = std::clamp(self->first + *delta, 0, std::max(0, int(self->rows.size()) - kMost));
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        }
+        break;
     case WM_MOUSEWHEEL: {
         self->wheel += GET_WHEEL_DELTA_WPARAM(w);
         const int steps = self->wheel / WHEEL_DELTA;

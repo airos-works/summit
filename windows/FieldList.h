@@ -1,5 +1,6 @@
 #pragma once
 
+#include "TouchPan.h"
 #include "Browser.h"
 #include <functional>
 
@@ -47,6 +48,7 @@ private:
     std::vector<Row> rows;
     std::wstring one, many;
     Actions actions;
+    TouchPan pan;
     int selected = -1, hover = -1, first = 0, wheel = 0;
     ULONGLONG opened = 0;
 };
