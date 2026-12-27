@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -11,6 +12,30 @@ TOOLS = Path(__file__).resolve().parents[1] / "tools" / "interop2026"
 
 
 class InteropReportTests(unittest.TestCase):
+    def test_profile_trusts_the_checkout_certificate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            base = root / "base.json"
+            base.write_text('{"updates": {}}')
+            hosts = root / "hosts.txt"
+            hosts.write_text("10.0.2.2 web-platform.test\n10.0.2.2 www.web-platform.test\n")
+            profile = root / "profile.json"
+            cert = root / "wpt/tools/certs/web-platform.test.pem"
+            cert.parent.mkdir(parents=True)
+            subprocess.run(["openssl", "req", "-new", "-x509", "-newkey", "ec",
+                            "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes",
+                            "-subj", "/CN=web-platform.test", "-keyout", root / "key",
+                            "-out", cert], check=True, capture_output=True)
+            der = subprocess.check_output(["openssl", "x509", "-in", cert, "-outform", "DER"])
+            # WPT includes the human-readable dump before the PEM block.
+            cert.write_text("Certificate:\n" + cert.read_text())
+            subprocess.run([sys.executable, TOOLS / "make-profile.py", base, hosts, profile],
+                           env=dict(os.environ, INTEROP_ROOT=directory), check=True)
+            trusted = json.loads(profile.read_text())["trustedCertificates"]
+            self.assertEqual([entry["host"] for entry in trusted],
+                             ["web-platform.test", "www.web-platform.test"])
+            self.assertEqual({entry["sha256"] for entry in trusted}, {hashlib.sha256(der).hexdigest()})
+
     def test_overlapping_focus_areas_and_years(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

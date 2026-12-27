@@ -80,7 +80,10 @@ On the test machine (`SUMMIT_REMOTE_DIR`, default `/boot/home/interop`):
 3. Start that Summit once with `--profile` on an empty folder, copy its
    `profile.json` back, and make the test profile from it:
    `make-profile.py base.json hosts.txt profile.json.seed`; copy the seed to
-   `$SUMMIT_REMOTE_DIR/profile.json.seed`.
+   `$SUMMIT_REMOTE_DIR/profile.json.seed`. Run the script on the build host
+   with OpenSSL installed. It reads `wpt/tools/certs/web-platform.test.pem`
+   under `INTEROP_ROOT` (defaulting to the directory containing `hosts.txt`).
+   Regenerate the seed whenever the WPT certificate changes.
 4. Copy `x399/size.sh` and `x399/noblank.sh` there; start `noblank.sh` for the
    duration of the runs (a blanked desktop changes how frames are presented).
 
