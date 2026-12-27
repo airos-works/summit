@@ -1,0 +1,84 @@
+diff --git a/Source/WebKit/UIProcess/API/C/WKDownloadRef.cpp b/Source/WebKit/UIProcess/API/C/WKDownloadRef.cpp
+--- a/Source/WebKit/UIProcess/API/C/WKDownloadRef.cpp
++++ b/Source/WebKit/UIProcess/API/C/WKDownloadRef.cpp
+@@ -40,6 +40,9 @@
+ #include "WebProcessPool.h"
+ #include "WebsiteDataStore.h"
+ #include <WebCore/HTTPHeaderNames.h>
++#include <WebCore/OriginAccessPatterns.h>
++#include <WebCore/RegistrableDomain.h>
++#include <WebCore/SecurityPolicy.h>
+ #include <wtf/text/MakeString.h>
+ #endif
+ 
+@@ -73,6 +76,32 @@
+     WebCore::ResourceRequest request { URL { toWTFString(url).impl() } };
+     request.setHTTPHeaderField(WebCore::HTTPHeaderName::Range, makeString("bytes="_s, offset, '-'));
+     request.setHTTPHeaderField(WebCore::HTTPHeaderName::IfRange, check);
++    return toAPILeakingRef(protect(toImpl(context))->download(*protect(toImpl(dataStore)), nullptr, request, std::nullopt));
++}
++
++// A download as the page would make it (#1220): a file that the page at `page`
++// (may be null) links to, or one from an earlier start. It is asked for as if
++// the person went to its address, so the site's own cookies go with it, and
++// SameSite=Strict ones when the page is of the same site. With an offset it
++// goes on as WKSummitResumeDownload does. The caller owns the result.
++extern "C" WK_EXPORT WKDownloadRef WKSummitStartDownloadOfPage(WKContextRef context, WKWebsiteDataStoreRef dataStore, WKURLRef url, WKStringRef page, uint64_t offset, WKStringRef validator)
++{
++    WebCore::ResourceRequest request { URL { toWTFString(url).impl() } };
++    request.setFirstPartyForCookies(URL { request.url() });
++    request.setIsTopSite(true);
++    request.setIsSameSite(false);
++    if (URL from { toWTFString(page).impl() }; from.protocolIsInHTTPFamily()) {
++        request.setIsSameSite(from.protocol() == request.url().protocol() && WebCore::areRegistrableDomainsEqual(from, request.url()));
++        if (auto referrer = WebCore::SecurityPolicy::generateReferrerHeader(WebCore::ReferrerPolicy::StrictOriginWhenCrossOrigin, request.url(), from, WebCore::EmptyOriginAccessPatterns::singleton()); !referrer.isEmpty())
++            request.setHTTPReferrer(WTF::move(referrer));
++    }
++    if (offset) {
++        auto check = toWTFString(validator);
++        if (check.isEmpty() || !check.containsOnlyASCII() || check.contains([](char16_t c) { return c < 0x20 || c == 0x7f; }))
++            return nullptr;
++        request.setHTTPHeaderField(WebCore::HTTPHeaderName::Range, makeString("bytes="_s, offset, '-'));
++        request.setHTTPHeaderField(WebCore::HTTPHeaderName::IfRange, check);
++    }
+     return toAPILeakingRef(protect(toImpl(context))->download(*protect(toImpl(dataStore)), nullptr, request, std::nullopt));
+ }
+ 
+diff --git a/Source/WebKit/UIProcess/WebPageProxy.cpp b/Source/WebKit/UIProcess/WebPageProxy.cpp
+--- a/Source/WebKit/UIProcess/WebPageProxy.cpp
++++ b/Source/WebKit/UIProcess/WebPageProxy.cpp
+@@ -17763,7 +17763,13 @@
+     }
+ 
+     if (downloadInfo) {
+-        Ref download = protect(m_configuration->processPool())->download(protect(this->websiteDataStore()), this, URL { downloadInfo->url.impl() }, frameInfo, downloadInfo->suggestedFilename);
++        ResourceRequest request { URL { downloadInfo->url.impl() } };
++#if USE(SUMMIT) && PLATFORM(WIN)
++        // A link explicitly saved from the menu uses the same first-party
++        // cookie rules as a navigation. WebsiteDataStore supplies the site.
++        request.setIsTopSite(true);
++#endif
++        Ref download = protect(m_configuration->processPool())->download(protect(this->websiteDataStore()), this, request, frameInfo, downloadInfo->suggestedFilename);
+         download->setDidStartCallback([weakThis = WeakPtr { *this }] (auto* download) {
+             RefPtr protectedThis = weakThis.get();
+             if (!protectedThis || !download)
+diff --git a/Source/WebKit/NetworkProcess/Downloads/DownloadManager.cpp b/Source/WebKit/NetworkProcess/Downloads/DownloadManager.cpp
+--- a/Source/WebKit/NetworkProcess/Downloads/DownloadManager.cpp
++++ b/Source/WebKit/NetworkProcess/Downloads/DownloadManager.cpp
+@@ -72,8 +72,14 @@
+ #if USE(SUMMIT) && USE(CURL)
+     // curl only sends cookies with Use. The network session here is the
+     // originating window's, including its separate in-memory private jar.
+-    bool savedLink = request.isTopSite() && request.url().protocolIsInHTTPFamily() && request.firstPartyForCookies() == request.url();
+-    parameters.storedCredentialsPolicy = sessionID.isEphemeral() && !savedLink ? StoredCredentialsPolicy::DoNotUse : StoredCredentialsPolicy::Use;
++    bool useCookies = request.isTopSite() && request.url().protocolIsInHTTPFamily() && request.firstPartyForCookies() == request.url();
++#if PLATFORM(WIN)
++    // A page's own download may be the one that prompts for multiple
++    // files. Keep same-origin downloads in the private session too (#1220).
++    if (request.url().protocolIsInHTTPFamily() && protocolHostAndPortAreEqual(request.firstPartyForCookies(), request.url()))
++        useCookies = true;
++#endif
++    parameters.storedCredentialsPolicy = sessionID.isEphemeral() && !useCookies ? StoredCredentialsPolicy::DoNotUse : StoredCredentialsPolicy::Use;
+ #else
+     parameters.storedCredentialsPolicy = sessionID.isEphemeral() ? StoredCredentialsPolicy::DoNotUse : StoredCredentialsPolicy::Use;
+ #endif

@@ -85,6 +85,7 @@ git -C "$checkout" apply "$repo/engine/windows/fingerprinting.patch"
 git -C "$checkout" apply "$repo/engine/windows/recorder.patch"
 git -C "$checkout" apply "$repo/engine/windows/extension-data.patch"
 git -C "$checkout" apply "$repo/engine/windows/secure-dns.patch"
+git -C "$checkout" apply "$repo/engine/windows/own-downloads.patch"
 
 mkdir -p "$src"
 touch "$root/.summit-windows-source"

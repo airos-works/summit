@@ -185,15 +185,15 @@ void DownloadList::begin(uint64_t id)
         // Only its name was missing.
         item.saving = true;
     } else {
-        const auto url = adopt(WKURLCreateWithUTF8CString((item.secure ? item.secure->Start(fApp.httpsOnly) : item.record.requestURL).c_str()));
+        const auto url = item.secure ? item.secure->Start(fApp.httpsOnly) : item.record.requestURL;
         const auto store = visit ? visit->store.get() : fApp.dataStore(item.isPrivate, item.isTor);
-        auto download = offset ? adopt(WKSummitResumeDownload(fApp.context.get(), store, url.get(), offset, wkString(wide(item.record.validator)).get())) : Owned<WKDownloadRef>();
+        auto download = offset ? startDownload(store, url, item.page, offset, item.record.validator) : Owned<WKDownloadRef>();
         if (!download) {
             offset = 0;
-            download = adopt(WKSummitStartDownload(fApp.context.get(), store, url.get()));
+            download = startDownload(store, url, item.page);
         }
         if (!download) return;
-        track(download.get(), item.isPrivate, item.isTor, item.secure, nullptr, visit);
+        track(download.get(), item.isPrivate, item.isTor, item.secure, nullptr, visit, item.page);
         fAsking.erase(download.get());
         item.handle = std::move(download);
     }

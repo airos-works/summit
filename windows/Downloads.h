@@ -18,6 +18,12 @@ extern "C" __declspec(dllimport) WKStringRef WKSummitURLResponseCopyRangeValidat
 struct ITaskbarList3;
 
 namespace summit::win {
+// A download as the page at `page` would make it, with the site's cookies
+// (#1220); from the byte `offset` on as WKSummitResumeDownload.
+Owned<WKDownloadRef> startDownload(WKWebsiteDataStoreRef, const std::string& url, const std::string& page, uint64_t offset = 0, const std::string& validator = {});
+}
+
+namespace summit::win {
 struct Tab;
 
 // The downloads of all windows, as the downloads panel (DownloadPanel.h)
@@ -31,6 +37,7 @@ public:
         DownloadRecord record;
         bool isPrivate = false, isTor = false;
         int64_t tab = 0; // whose page began it
+        std::string page; // the address of the page it came from (#1220), never saved
         std::optional<std::weak_ptr<OffTheRecordVisit>> visit; // #902
         // Over https first (SecureFiles.cpp): a Tor window's.
         std::shared_ptr<SecureFile> secure;
@@ -80,12 +87,13 @@ public:
     // began it; a second one without a click or key in between waits for the
     // question about multiple files (#436).
     void track(WKDownloadRef, bool isPrivate, bool isTor, std::shared_ptr<SecureFile> = nullptr, Tab* from = nullptr,
-        std::shared_ptr<OffTheRecordVisit> = nullptr); // from's, without it
+        std::shared_ptr<OffTheRecordVisit> = nullptr, const std::string& page = {}); // from's, without them
     uint64_t fromExtension(WKDownloadRef, WKStringRef filename, bool saveAs);
-    // A file nobody has asked for yet, not of a Tor window (startSecure).
-    bool start(const std::string& url, bool isPrivate, const std::shared_ptr<OffTheRecordVisit>& = nullptr);
+    // A file nobody has asked for yet, not of a Tor window (startSecure). page:
+    // the address of the page that links to it.
+    bool start(const std::string& url, const std::string& page, bool isPrivate, const std::shared_ptr<OffTheRecordVisit>& = nullptr);
     // One that comes over https first (#343), a Tor window's always.
-    bool startSecure(std::shared_ptr<SecureFile>, const std::shared_ptr<OffTheRecordVisit>& = nullptr);
+    bool startSecure(std::shared_ptr<SecureFile>, const std::string& page, const std::shared_ptr<OffTheRecordVisit>& = nullptr);
     // Newest first.
     const std::vector<std::unique_ptr<Item>>& items() const { return fItems; }
     Item* find(uint64_t id) const;
@@ -167,12 +175,14 @@ private:
         std::string site; // a page's second download by itself: its site
         HWND owner = nullptr;
         int64_t tab = 0;
+        std::string page;
         std::optional<std::weak_ptr<OffTheRecordVisit>> visit;
     };
     bool mayFollow(WKDownloadRef); // asks
     // Until Summit ends; private and Tor windows' sites apart. A visit has its own.
     PerBrowsingKind<std::map<std::string, bool>> fSites;
-    PerBrowsingKind<std::map<std::string, std::vector<std::string>>> fHeld; // while the question shows
+    // While the question shows: the files' addresses, each with its page's.
+    PerBrowsingKind<std::map<std::string, std::vector<std::pair<std::string, std::string>>>> fHeld;
     std::map<WKDownloadRef, Asking> fAsking;
     uint64_t fNext = 1;
     std::unique_ptr<Check> fCheck;

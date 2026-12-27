@@ -315,7 +315,7 @@ void Tab::connect()
     };
     nav.contextMenuDidCreateDownload = [](WKPageRef, WKDownloadRef download, const void* info) {
         const auto& tab = from(info);
-        tab.window.app.downloads->track(download, tab.apart(), tab.window.tor, nullptr, nullptr, tab.offTheRecord);
+        tab.window.app.downloads->track(download, tab.apart(), tab.window.tor, nullptr, nullptr, tab.offTheRecord, tab.record.url);
     };
     WKPageSetPageNavigationClient(page, &nav.base);
 

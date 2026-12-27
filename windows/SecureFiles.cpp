@@ -46,14 +46,13 @@ void DownloadList::dropEnded()
     if (fApp.tor && fApp.tor->running() && !windowOpen(true) && !runsInTor()) fApp.tor->stop();
 }
 
-bool DownloadList::startSecure(std::shared_ptr<SecureFile> file, const std::shared_ptr<OffTheRecordVisit>& visit)
+bool DownloadList::startSecure(std::shared_ptr<SecureFile> file, const std::string& page, const std::shared_ptr<OffTheRecordVisit>& visit)
 {
     const bool isTor = file->From() == BrowsingKind::Tor, isPrivate = file->From() != BrowsingKind::Ordinary;
     if (isTor && !torOpen()) return false;
-    auto url = adopt(WKURLCreateWithUTF8CString(file->Start(fApp.httpsOnly).c_str()));
-    auto download = adopt(WKSummitStartDownload(fApp.context.get(), visit ? visit->store.get() : fApp.dataStore(isPrivate, isTor), url.get()));
+    auto download = startDownload(visit ? visit->store.get() : fApp.dataStore(isPrivate, isTor), file->Start(fApp.httpsOnly), page);
     if (!download) return false;
-    track(download.get(), isPrivate, isTor, std::move(file), nullptr, visit);
+    track(download.get(), isPrivate, isTor, std::move(file), nullptr, visit, page);
     WKRetain(download.get());
     fAsking[download.get()].handle.reset(download.get());
     return true;

@@ -48,7 +48,7 @@ std::string Tab::overHttps(const std::string& url) const
 
 void Tab::startFile(const std::string& url)
 {
-    window.app.downloads->startSecure(std::make_shared<SecureFile>(url, kind(), true), offTheRecord);
+    window.app.downloads->startSecure(std::make_shared<SecureFile>(url, kind(), true), record.url, offTheRecord);
 }
 
 // A link, a script or a redirect to an http address: its https one comes, or
