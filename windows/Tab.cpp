@@ -14,6 +14,7 @@
 #include "ExtensionCommands.h"
 #include "Menu.h"
 #include "PageFocus.h"
+#include "PageKeys.h"
 #include "PageTools.h"
 #include "ReplaceBar.h"
 #include "PageCaptures.h"
@@ -117,6 +118,7 @@ void Tab::release()
 {
     if (window.app.signIns) window.app.signIns->closed(id);
     if (window.app.feeds) window.app.feeds->removed(id);
+    pageKeysForgotten(*this);
     dropForm();
     loadStart = LoadStart::Page;
     if (window.app.readingList) window.app.readingList->removed(id);
@@ -302,6 +304,7 @@ void Tab::connect()
             from(info).fail(error);
         };
     nav.webProcessDidTerminate = [](WKPageRef, WKProcessTerminationReason, const void* info) {
+        pageKeysEnded(from(info));
         from(info).fail(nullptr);
     };
     nav.navigationActionDidBecomeDownload = [](WKPageRef, WKNavigationActionRef, WKDownloadRef download, const void* info) {

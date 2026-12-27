@@ -12,6 +12,7 @@
 #include "BusyTabs.h"
 #include "Mcp.h"
 #include "Preferences.h"
+#include "PageKeys.h"
 #include "PageTools.h"
 #include "PictureInPicture.h"
 #include "MediaPanel.h"
@@ -1010,6 +1011,8 @@ bool Window::handle(MSG& msg)
     // The registry's commands, with the keys the profile gives them.
     if (ctrl)
         if (auto number = commandNumber(shortcuts::CommandWith(app.profile.shortcuts, pressedKeys(msg)))) {
+            // Find, Save, Print and the like: the page first.
+            if (offerKey(*this, number, msg)) return false;
             command(number);
             return true;
         }
@@ -1031,7 +1034,10 @@ bool Window::handle(MSG& msg)
         case 'K': if (!shift) id = AddressBar; break;
         case 'W': if (shift) id = Exit; break;
         case 'R': if (shift) id = RefreshFromOrigin; break;
-        case 'G': id = shift ? FindPrev : FindNext; break;
+        case 'G':
+            id = shift ? FindPrev : FindNext;
+            if (offerKey(*this, id, msg)) return false;
+            break;
         case 'O': id = OpenFile; break;
         case VK_NEXT: id = shift ? MoveTabForward : NextTab; break;
         case VK_PRIOR: id = shift ? MoveTabBack : PreviousTab; break;

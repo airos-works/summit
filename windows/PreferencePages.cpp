@@ -23,6 +23,7 @@
 #include "Sync.h"
 #include "Translation.h"
 #include "Palette.h"
+#include "PageKeys.h"
 #include "core/Commands.h"
 #include "core/ContentBlockerService.h"
 #include "core/EnergySaver.h"
@@ -1093,6 +1094,26 @@ PreferencePage shortcutsPage(Application& app)
             }, true },
             { L"Remove keys", [keys, change](int item) { change(keys[size_t(item)], std::string()); }, true },
             { L"Reset", [keys, change](int item) { change(keys[size_t(item)], std::nullopt); }, true } }));
+    }
+    if (pageKeysAnswered()) {
+        rows.push_back(heading(L"When a page uses the same keys"));
+        // Search in Settings goes to the first.
+        static constexpr const char* rowIds[] = { "", "shortcuts-policy-reload", "shortcuts-policy-zoom-in", "shortcuts-policy-zoom-out",
+            "shortcuts-policy-actual-size", "shortcuts-policy-save-page", "shortcuts-policy-print" };
+        static constexpr shortcuts::Policy policies[] = { shortcuts::Policy::Page, shortcuts::Policy::Ask, shortcuts::Policy::Browser };
+        static_assert(std::size(rowIds) == pageKeyCount);
+        const auto commands = pageKeyCommands();
+        for (size_t i = 0; i < commands.size(); ++i) {
+            const auto* command = commands::Find(commands[i]);
+            const auto at = std::ranges::find(policies, shortcuts::PolicyFor(app.profile.shortcuts, commands[i])) - std::begin(policies);
+            auto row = choice(rowIds[i], L"", { L"The page\u2019s", L"Press again for Summit\u2019s", L"Summit\u2019s command" }, int(at), [&app, id = commands[i]](int chosen) {
+                shortcuts::SetPolicy(app.profile.shortcuts, id, policies[chosen]);
+                app.schedule();
+            }, i ? L"" : L"Online editors have their own Find, Save and Print. F3 and F5 are always Summit\u2019s.");
+            if (!i) row.id = "shortcuts-policy";
+            row.title = wide(std::string(command->label));
+            rows.push_back(std::move(row));
+        }
     }
     rows.push_back(heading(L"Mouse"));
     auto& settings = app.profile.mouse;

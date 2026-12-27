@@ -756,6 +756,12 @@ Since Last Visit, Shortcuts, History and data, Compatibility, and Developer. A c
 * **Shortcuts → Change…** records the keys you press and says which command loses them.
   Ctrl and Alt on the left type what AltGr types, "ń" with Ctrl+Alt+N on a Polish keyboard for example. Where they type a
   character in the layout in use they are no shortcut of Summit or an extension, and cannot be chosen (#1302).
+* **When a page uses the same keys** (#1308) lets you choose whether a page or Summit gets a shortcut first.
+  By default, a focused page gets Ctrl+F, Ctrl+G, Ctrl+Shift+G, Ctrl+R, Save, Print and zoom first.
+  Summit runs the command if the page leaves the key alone, takes more than a second to answer or loses its process.
+  You can also set a command to run on a second press. F3 and F5 always go to Summit, along with the address
+  field and tab and window shortcuts. Extension commands keep their own shortcuts. The address and Find fields
+  keep their usual editing keys.
 * **Network → Proxy** counts for pages, in private windows too, and for sync, updates, filter lists, language files and
   live folders. A proxy that fails is an error; nothing goes out without it instead. Windows' proxy
   is the server and the exceptions of Settings → Network & internet → Proxy; a change there

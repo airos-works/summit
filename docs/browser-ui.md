@@ -640,7 +640,7 @@ On Linux (GNOME and KDE, [linux.md](linux.md) "Keyboard shortcuts") the
 same page and keys, kept in the same profile entry. There a page gets only
 the keys of Find (Find Next and Previous go with it), Reload, zoom, Save
 (Save as PDF goes with it) and Print first, with the same per-command choice
-(#1224). All others are always Summit's, Focus Address included.
+(#1224); on Windows too (#1308). All others are always Summit's, Focus Address included.
 
 ## How it works
 
