@@ -339,7 +339,7 @@ rejects separate tracking-prevention requests for automatic partitioning.
 
 ### Linux (#780)
 
-libsoup 3.6 does not know `Partitioned`: it kept such cookies as ordinary
+libsoup 3.8 does not know `Partitioned`: it kept such cookies as ordinary
 ones, or refused them where cross-site cookies are blocked. The engine now
 keeps them itself (`PartitionedCookiesSummit`): one libsoup jar for each
 top-level site, so libsoup's rules for domains, paths, name prefixes, expiry

@@ -4,12 +4,12 @@ from cerbero.tools.libtool import LibtoolLibrary
 
 class Recipe(recipe.Recipe):
     name = 'libsoup'
-    version = '3.6.6'
+    version = '3.8.2'
     licenses = [License.LGPLv2Plus]
     stype = SourceType.TARBALL
     btype = BuildType.MESON
     url = 'gnome://'
-    tarball_checksum = '51ed0ae06f9d5a40f401ff459e2e5f652f9a510b7730e1359ee66d14d4872740'
+    tarball_checksum = '9e15633566bf262f052a7cd5b873538df83477b966ac5c7ca9705b2d0bad9570'
     meson_options = {'vapi': 'disabled', 'tls_check': 'false', 'tests' : 'false'}
     # Summit (tools/android/cerbero-recipes): cerbero's recipe plus these.
     patches = ['libsoup/0001-no-misdirected-retry-of-streamed-bodies.patch',
@@ -20,36 +20,11 @@ class Recipe(recipe.Recipe):
                'libsoup/0006-cookie-write-time.patch',
                'libsoup/0007-cookie-expiry.patch',
                'libsoup/0008-http2-broken-body-error.patch',
-               'libsoup/0009-proxy-asks-again.patch',
-               'libsoup/0010-a-sign-in-for-each-proxy.patch',
-               'libsoup/0011-forget-the-sign-ins-of-some-hosts.patch',
-               'libsoup/0012-a-proxys-password-is-tried-once.patch',
+               'libsoup/0009-proxy-sign-in-and-credential-clearing.patch',
+               'libsoup/0010-preserve-dates-on-loading.patch',
                'libsoup/0013-samesite-none-after-a-restart.patch',
                'libsoup/0014-release-the-connection-of-an-ended-stream.patch',
-               'libsoup/0015-upstream-end-an-uploads-read-with-its-stream.patch',
-               'libsoup/0016-upstream-keep-the-uploads-cancellable.patch',
-               'libsoup/0017-upstream-free-the-uploads-cancellable.patch',
-               'libsoup/0018-upstream-send-no-more-than-asked-for.patch',
-               'libsoup/0019-upstream-keep-the-message-while-reading.patch',
-               'libsoup/0020-upstream-multipart-a-very-long-boundary.patch',
-               'libsoup/0021-upstream-multipart-less-than-a-boundary.patch',
                'libsoup/0022-keep-an-uploads-buffer-until-its-read-is-over.patch',
-               'libsoup/0023-upstream-no-cookies-for-the-proxy.patch',
-               'libsoup/0024-upstream-release-the-proxys-connection.patch',
-               'libsoup/0025-upstream-one-content-length.patch',
-               'libsoup/0026-upstream-headers-buffer-limit.patch',
-               'libsoup/0027-upstream-websocket-total-size.patch',
-               'libsoup/0028-upstream-websocket-total-size-test.patch',
-               'libsoup/0029-upstream-websocket-total-size-server.patch',
-               'libsoup/0030-upstream-websocket-total-size-tests.patch',
-               'libsoup/0031-upstream-websocket-unmasked-frame.patch',
-               'libsoup/0032-upstream-websocket-control-frames.patch',
-               'libsoup/0033-upstream-websocket-inflated-size.patch',
-               'libsoup/0034-upstream-websocket-frame-size.patch',
-               'libsoup/0035-upstream-websocket-pong-type.patch',
-               'libsoup/0036-upstream-websocket-deflated-size.patch',
-               'libsoup/0037-upstream-websocket-message-size.patch',
-               'libsoup/0038-upstream-websocket-queued-pongs.patch',
                'libsoup/0039-send-a-refused-request-again-in-order.patch',
                'libsoup/0040-cookie-domain-in-small-letters.patch',
                'libsoup/0041-end-a-cancelled-http2-request-at-once.patch',

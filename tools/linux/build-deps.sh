@@ -12,7 +12,7 @@
 #   ngtcp2, nghttp3 static: WebTransport over HTTP/3, as on air/OS and Android.
 #   libzip 1.11     extension archives (the engine needs 1.11; Ubuntu 24.04 has
 #                   1.7). Shipped in /opt/summit/lib.
-#   libsoup 3.6.6  the same fixes as on Android, including cancelling a
+#   libsoup 3.8.2  the same fixes as on Android, including cancelling a
 #                   local request before its HTTP/2 headers are sent (#544).
 #   libcurl 8       static, HTTPS only, for the shared core's extension store
 #                   downloads (src/core/ExtensionStoreDownload): distributions'
@@ -110,8 +110,8 @@ fi
 # SoupMessage::starting must be able to stop even a reused HTTP/2 connection
 # before any headers go out. Use the Android patches for that (#544) and cookie dates (#541).
 if ! built libsoup; then
-    tarball=$(fetch https://download.gnome.org/sources/libsoup/3.6/libsoup-3.6.6.tar.xz \
-        51ed0ae06f9d5a40f401ff459e2e5f652f9a510b7730e1359ee66d14d4872740)
+    tarball=$(fetch https://download.gnome.org/sources/libsoup/3.8/libsoup-3.8.2.tar.xz \
+        9e15633566bf262f052a7cd5b873538df83477b966ac5c7ca9705b2d0bad9570)
     unpack "$tarball" "$WORK/soup-src"
     for fix in "$SUMMIT_REPO"/tools/android/cerbero-recipes/libsoup/00[0-9][0-9]-*.patch; do
         patch -d "$WORK/soup-src" -p1 < "$fix"

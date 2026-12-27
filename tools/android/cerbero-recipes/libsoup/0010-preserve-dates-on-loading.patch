@@ -1,0 +1,44 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Summit <summit@localhost>
+Date: Wed, 16 Dec 2026 13:38:07 +1100
+Subject: [PATCH] cookies: preserve write times when loading the database
+
+3.8 calls the parent constructor before loading the jar. Enable write
+notifications only after loading so reopening a profile never changes
+cookie timestamps.
+
+---
+diff --git a/libsoup/cookies/soup-cookie-jar-db.c b/libsoup/cookies/soup-cookie-jar-db.c
+index e5e7060..333ca60 100644
+--- a/libsoup/cookies/soup-cookie-jar-db.c
++++ b/libsoup/cookies/soup-cookie-jar-db.c
+@@ -503,19 +503,22 @@ open_db (SoupCookieJar *jar, GError **error)
+ static void
+ soup_cookie_jar_db_constructed (GObject *object)
+ {
+-	G_OBJECT_CLASS (soup_cookie_jar_db_parent_class)->constructed (object);
+-
+ 	SoupCookieJarDB *jar = SOUP_COOKIE_JAR_DB (object);
+ 	SoupCookieJarDBPrivate *priv = soup_cookie_jar_db_get_instance_private (jar);
+ 
+-	if (!open_db (SOUP_COOKIE_JAR (object), &priv->init_error))
++	/* Load before the parent enables change notifications and write
++	 * timestamps, so reopening the database preserves the stored times. */
++	gboolean opened = open_db (SOUP_COOKIE_JAR (object), &priv->init_error);
++	if (opened) {
++		priv->is_initializing = TRUE;
++		exec_query_with_try_create_table (priv->db, QUERY_ALL, callback, jar);
++		priv->is_initializing = FALSE;
++	}
++	G_OBJECT_CLASS (soup_cookie_jar_db_parent_class)->constructed (object);
++	if (!opened)
+ 		return;
+ 
+-	priv->is_initializing = TRUE;
+-	exec_query_with_try_create_table (priv->db, QUERY_ALL, callback, jar);
+-	priv->is_initializing = FALSE;
+-
+ 	if (!soup_cookie_jar_db_get_default_page_size (jar, &priv->init_error))
+ 		return;
+ 
+ 	if (!soup_cookie_jar_db_get_default_max_page_count (jar, &priv->init_error))

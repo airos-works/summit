@@ -708,7 +708,7 @@ settings above reach them differently:
   p90 11-18 ms) for its check; the median fetch was 420-448 ms against
   379-423 ms without CT. `SUMMIT_CT_TRACE=1` prints each check, its time,
   each handshake's and, for a worker's check, how long the request waited.
-- Summit's libsoup 3.6.6 has no Alt-Svc cache or HTTP/3 connection pool.
+- Summit's libsoup 3.8.2 has no Alt-Svc cache or HTTP/3 connection pool.
 
 ### Extension proxy API (#329)
 

@@ -13,9 +13,10 @@ Ours, not in 3.8.2. Upstream works on it in a branch
 
 ---
 diff --git a/libsoup/cookies/soup-cookie.c b/libsoup/cookies/soup-cookie.c
+index e50d20e..ee25734 100644
 --- a/libsoup/cookies/soup-cookie.c
 +++ b/libsoup/cookies/soup-cookie.c
-@@ -241,8 +241,12 @@
+@@ -241,8 +241,12 @@ parse_one_cookie (const char *header, GUri *origin)
                              g_free (new_domain);
                              continue;
                          }
@@ -27,5 +28,5 @@ diff --git a/libsoup/cookies/soup-cookie.c b/libsoup/cookies/soup-cookie.c
 +			cookie->domain = g_ascii_strdown (new_domain, -1);
 +			g_free (new_domain);
  			if (!*cookie->domain) {
- 				g_free (cookie->domain);
- 				cookie->domain = NULL;
+ 				g_clear_pointer (&cookie->domain, g_free);
+ 			}

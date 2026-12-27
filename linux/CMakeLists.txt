@@ -23,7 +23,7 @@ find_package(PkgConfig REQUIRED)
 # WPE's GLib dependencies can put the system library directory ahead of
 # Summit's patched libsoup. Resolve libsoup first, including on a sysroot
 # build. A separate group name also invalidates the old cached selection.
-pkg_check_modules(SUMMIT_WPE REQUIRED IMPORTED_TARGET libsoup-3.0>=3.6.6 wpe-webkit-2.0 wpe-platform-2.0)
+pkg_check_modules(SUMMIT_WPE REQUIRED IMPORTED_TARGET libsoup-3.0>=3.8.2 wpe-webkit-2.0 wpe-platform-2.0)
 if(NOT "${CMAKE_SYSROOT}/opt/summit-deps/lib/libsoup-3.0.so" IN_LIST SUMMIT_WPE_LINK_LIBRARIES)
     message(FATAL_ERROR "Summit needs the patched libsoup from tools/linux/build-deps.sh")
 endif()

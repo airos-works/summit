@@ -13,7 +13,7 @@ Ours, not in 3.6.6.
 
 ---
 diff --git a/libsoup/http2/soup-client-message-io-http2.c b/libsoup/http2/soup-client-message-io-http2.c
-index bd26aec..ed1b9fd 100644
+index 2c32d80..f954c6d 100644
 --- a/libsoup/http2/soup-client-message-io-http2.c
 +++ b/libsoup/http2/soup-client-message-io-http2.c
 @@ -92,6 +92,7 @@ typedef struct {
@@ -24,8 +24,8 @@ index bd26aec..ed1b9fd 100644
          gboolean in_io_try_sniff_content;
  
          /* Request body */
-@@ -313,6 +314,16 @@ soup_http2_message_data_can_be_restarted (SoupHTTP2MessageData *data,
-                 SOUP_METHOD_IS_IDEMPOTENT (soup_message_get_method (data->msg));
+@@ -279,6 +280,16 @@ soup_http2_message_data_destroy_check_status_idle_source (SoupHTTP2MessageData *
+         g_clear_pointer (&data->check_status_idle_source, g_source_unref);
  }
  
 +static void
@@ -41,7 +41,7 @@ index bd26aec..ed1b9fd 100644
  static void
  soup_http2_message_data_check_status (SoupHTTP2MessageData *data)
  {
-@@ -323,7 +334,7 @@ soup_http2_message_data_check_status (SoupHTTP2MessageData *data)
+@@ -294,7 +305,7 @@ soup_http2_message_data_check_status (SoupHTTP2MessageData *data)
  
          if (g_cancellable_set_error_if_cancelled (g_task_get_cancellable (task), &error)) {
                  io->pending_io_messages = g_list_remove (io->pending_io_messages, data);
@@ -50,7 +50,7 @@ index bd26aec..ed1b9fd 100644
                  soup_client_message_io_http2_finished ((SoupClientMessageIO *)io, msg);
                  g_task_return_error (task, error);
                  g_object_unref (task);
-@@ -345,7 +356,7 @@ soup_http2_message_data_check_status (SoupHTTP2MessageData *data)
+@@ -316,7 +327,7 @@ soup_http2_message_data_check_status (SoupHTTP2MessageData *data)
                  } else
                          soup_message_set_metrics_timestamp (data->msg, SOUP_MESSAGE_METRICS_RESPONSE_END);
                  io->pending_io_messages = g_list_remove (io->pending_io_messages, data);
@@ -59,7 +59,7 @@ index bd26aec..ed1b9fd 100644
                  soup_client_message_io_http2_finished ((SoupClientMessageIO *)io, msg);
  
                  g_task_return_error (task, error);
-@@ -360,11 +371,32 @@ soup_http2_message_data_check_status (SoupHTTP2MessageData *data)
+@@ -331,11 +342,32 @@ soup_http2_message_data_check_status (SoupHTTP2MessageData *data)
                  return;
  
          io->pending_io_messages = g_list_remove (io->pending_io_messages, data);
@@ -91,9 +91,9 @@ index bd26aec..ed1b9fd 100644
 +}
 +
  static gboolean
- io_write (SoupClientMessageIOHTTP2 *io,
-           gboolean                  blocking,
-@@ -1627,6 +1659,7 @@ soup_http2_message_data_close (SoupHTTP2MessageData *data)
+ check_status_idle_source_cb (SoupHTTP2MessageData *data)
+ {
+@@ -1702,6 +1734,7 @@ soup_http2_message_data_close (SoupHTTP2MessageData *data)
  
          g_clear_error (&data->error);
  
@@ -101,7 +101,7 @@ index bd26aec..ed1b9fd 100644
          data->completion_cb = NULL;
          data->completion_data = NULL;
  }
-@@ -2092,6 +2125,13 @@ soup_client_message_io_http2_run_until_read_async (SoupClientMessageIO *iface,
+@@ -2179,6 +2212,13 @@ soup_client_message_io_http2_run_until_read_async (SoupClientMessageIO *iface,
          g_task_set_source_tag (data->task, soup_client_message_io_http2_run_until_read_async);
          g_task_set_priority (data->task, io_priority);
          io->pending_io_messages = g_list_prepend (io->pending_io_messages, data);
