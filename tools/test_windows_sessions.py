@@ -33,7 +33,7 @@ REFUSALS = {'void Tab::refuse(': 1, 'bool Application::dropNavigations(': 1, 'vo
     'void giveUp(': 1}
 refused = {name: 0 for name in REFUSALS}
 found = {name: [0, 0, 0] for name in KNOWN}
-own = 0
+own = []
 failures = []
 for path in sorted((ROOT / 'windows').rglob('*')):
     if path.suffix not in ('.cpp', '.h'):
@@ -50,7 +50,8 @@ for path in sorted((ROOT / 'windows').rglob('*')):
                 refused[place] += 1
             else:
                 failures.append(f'{path.relative_to(ROOT)}:{number}: {line.strip()}')
-        own += OWN in line and 'extern' not in line
+        if OWN in line and 'extern' not in line:
+            own.append(line.split(OWN, 1)[1].split('.', 1)[0])
         for kind, pattern in enumerate((MAKES, SETS, PAGES)):
             if pattern.search(line) and not line.startswith('extern "C"'):
                 if function:
@@ -63,7 +64,10 @@ for name, counts in KNOWN.items():
 for name, count in REFUSALS.items():
     if refused[name] != count:
         failures.append(f'{name}...): refuses {refused[name]} navigations, expected {count} (use Tab::refuse)')
-if own != 2:
-    failures.append(f'{own} stores with a network process of their own, expected 2 (Tor, the translator)')
+# Count each one by name. A missing private process can silently reroute
+# ordinary pages through the private proxy even after the window closes.
+expected = ['privateStore', 'store', 'torStore']  # private windows, translator, Tor
+if sorted(own) != expected:
+    failures.append(f'stores with their own network process: {sorted(own)}, expected {expected}')
 print('\n'.join(failures) or f'{sum(map(sum, found.values()))} calls, all in the known places')
 sys.exit(bool(failures))
