@@ -4,13 +4,13 @@
 <video muted autoplay playsinline style="width:90vw"></video>
 <pre id="log"></pre>
 <script>
-// No permissions or signalling server needed. Change size mid-call, including
+// Default run needs no camera or microphone. Change size mid-call, including
 // widths whose I420 chroma rows need padding (#811, #1021, #1028).
 const video = document.querySelector('video');
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 function log(message) {
     document.querySelector('#log').textContent += message + '\n';
-    if (location.search === '?report')
+    if (new URLSearchParams(location.search).has('report'))
         fetch('/report', {method: 'POST', body: message});
 }
 async function run(codec) {
@@ -27,6 +27,81 @@ async function run(codec) {
     paint();
     const timer = setInterval(paint, 50);
     const stream = canvas.captureStream(20);
+    try {
+        return await call(stream, codec, async (sender, receiver) => {
+            let good = true;
+            for (const [w, h] of [[640,480], [960,720], [322,242], [1280,720], [320,180], [640,480]]) {
+                canvas.width = w;
+                canvas.height = h;
+                paint();
+                const deadline = performance.now() + 10000;
+                let matrix, error;
+                const samples = [];
+                // The dimensions can change before the new surface has a frame.
+                // Ignore empty surfaces and take a median to reduce keyframe quantization noise.
+                while (performance.now() < deadline) {
+                    await pause(150);
+                    if (video.videoWidth !== w || video.videoHeight !== h || video.readyState < 2) continue;
+                    let frame;
+                    try {
+                        frame = new VideoFrame(video);
+                        if (frame.displayWidth !== w || frame.displayHeight !== h) continue;
+                        const options = {format: 'RGBA'};
+                        const data = new Uint8Array(frame.allocationSize(options));
+                        const [plane] = await frame.copyTo(data, options);
+                        const offset = plane.offset + plane.stride * 100 + 400;
+                        const sample = data.slice(offset, offset + 3);
+                        if (!sample.some(channel => channel > 0)) continue;
+                        samples.push(sample);
+                        matrix = frame.colorSpace.matrix;
+                        if (samples.length === 3) break;
+                    } catch (e) { error = e; }
+                    finally { frame?.close(); }
+                }
+                if (samples.length < 3) throw error || Error('no ' + w + 'x' + h + ' picture');
+                const rgb = [0,1,2].map(i => samples.map(s => s[i]).sort((a,b) => a-b)[1]);
+                const ok = [200,60,40].every((v, i) => Math.abs(v - rgb[i]) <= 10);
+                log(codec + ' ' + w + 'x' + h + ' ' + rgb + ' ' + matrix + (ok ? '' : ' wrong colour'));
+                good &&= ok;
+            }
+            const stats = await sender.getStats();
+            const out = [...stats.values()].find(s => s.type === 'outbound-rtp' && s.kind === 'video');
+            const incoming = [...(await receiver.getStats()).values()].find(s => s.type === 'inbound-rtp' && s.kind === 'video');
+            log(codec + ' sent ' + out?.framesSent + ' decoded ' + incoming?.framesDecoded);
+            if (!out?.framesSent || !incoming?.framesDecoded || stats.get(out.codecId)?.mimeType !== 'video/' + codec)
+                throw Error('codec or frame count');
+            return good;
+        });
+    } finally {
+        clearInterval(timer);
+    }
+}
+
+// ?devices on a phone, served from localhost or HTTPS. Both peers are on
+// this page. The receiver is muted to avoid feeding the mic back (#832).
+async function deviceCall(side) {
+    const stream = await navigator.mediaDevices.getUserMedia({
+        video: {facingMode: {exact: side}, width: {ideal: 640}, height: {ideal: 480}},
+        audio: {echoCancellation: true}
+    });
+    return call(stream, null, async (_, receiver) => {
+        const settings = stream.getVideoTracks()[0].getSettings();
+        if (settings.facingMode !== side) throw Error('wrong camera: ' + settings.facingMode);
+        for (let i = 0; i < 20; ++i) {
+            await pause(500);
+            const incoming = [...(await receiver.getStats()).values()].filter(s => s.type === 'inbound-rtp');
+            const audio = incoming.find(s => s.kind === 'audio');
+            const video = incoming.find(s => s.kind === 'video');
+            if (audio?.totalSamplesReceived > 0 && audio.totalAudioEnergy > 0 && video?.framesDecoded >= 30) {
+                log(side + ' decoded ' + video.framesDecoded + ' frames and ' + audio.totalSamplesReceived + ' audio samples');
+                return true;
+            }
+        }
+        throw Error('missing video or silent microphone');
+    });
+}
+
+async function call(stream, codec, check) {
     const sender = new RTCPeerConnection();
     const receiver = new RTCPeerConnection();
     try {
@@ -38,58 +113,18 @@ async function run(codec) {
             };
         }
         receiver.ontrack = event => { video.srcObject = event.streams[0]; };
-        sender.addTrack(stream.getVideoTracks()[0], stream);
-        const preferred = RTCRtpSender.getCapabilities('video').codecs.filter(c => c.mimeType === 'video/' + codec);
-        if (!preferred.length) throw Error('codec not available');
-        sender.getTransceivers()[0].setCodecPreferences(preferred);
+        for (const track of stream.getTracks()) sender.addTrack(track, stream);
+        if (codec) {
+            const preferred = RTCRtpSender.getCapabilities('video').codecs.filter(c => c.mimeType === 'video/' + codec);
+            if (!preferred.length) throw Error('codec not available');
+            sender.getTransceivers()[0].setCodecPreferences(preferred);
+        }
         await sender.setLocalDescription(await sender.createOffer());
         await receiver.setRemoteDescription(sender.localDescription);
         await receiver.setLocalDescription(await receiver.createAnswer());
         await sender.setRemoteDescription(receiver.localDescription);
-        let good = true;
-        for (const [w, h] of [[640,480], [960,720], [322,242], [1280,720], [320,180], [640,480]]) {
-            canvas.width = w;
-            canvas.height = h;
-            paint();
-            const deadline = performance.now() + 10000;
-            let matrix, error;
-            const samples = [];
-            // The dimensions can change before the new surface has a frame.
-            // Ignore empty surfaces and take a median to reduce keyframe quantization noise.
-            while (performance.now() < deadline) {
-                await pause(150);
-                if (video.videoWidth !== w || video.videoHeight !== h || video.readyState < 2) continue;
-                let frame;
-                try {
-                    frame = new VideoFrame(video);
-                    if (frame.displayWidth !== w || frame.displayHeight !== h) continue;
-                    const options = {format: 'RGBA'};
-                    const data = new Uint8Array(frame.allocationSize(options));
-                    const [plane] = await frame.copyTo(data, options);
-                    const offset = plane.offset + plane.stride * 100 + 400;
-                    const sample = data.slice(offset, offset + 3);
-                    if (!sample.some(channel => channel > 0)) continue;
-                    samples.push(sample);
-                    matrix = frame.colorSpace.matrix;
-                    if (samples.length === 3) break;
-                } catch (e) { error = e; }
-                finally { frame?.close(); }
-            }
-            if (samples.length < 3) throw error || Error('no ' + w + 'x' + h + ' picture');
-            const rgb = [0,1,2].map(i => samples.map(s => s[i]).sort((a,b) => a-b)[1]);
-            const ok = [200,60,40].every((v, i) => Math.abs(v - rgb[i]) <= 10);
-            log(codec + ' ' + w + 'x' + h + ' ' + rgb + ' ' + matrix + (ok ? '' : ' wrong colour'));
-            good &&= ok;
-        }
-        const stats = await sender.getStats();
-        const out = [...stats.values()].find(s => s.type === 'outbound-rtp' && s.kind === 'video');
-        const incoming = [...(await receiver.getStats()).values()].find(s => s.type === 'inbound-rtp' && s.kind === 'video');
-        log(codec + ' sent ' + out?.framesSent + ' decoded ' + incoming?.framesDecoded);
-        if (!out?.framesSent || !incoming?.framesDecoded || stats.get(out.codecId)?.mimeType !== 'video/' + codec)
-            throw Error('codec or frame count');
-        return good;
+        return await check(sender, receiver);
     } finally {
-        clearInterval(timer);
         stream.getTracks().forEach(track => track.stop());
         sender.close();
         receiver.close();
@@ -98,9 +133,10 @@ async function run(codec) {
 }
 (async () => {
     let ok = true;
-    for (const codec of ['VP8', 'VP9', 'H264']) {
-        try { if (!await run(codec)) ok = false; }
-        catch (e) { log(codec + ' ' + e); ok = false; }
+    const devices = new URLSearchParams(location.search).has('devices');
+    for (const name of devices ? ['user', 'environment'] : ['VP8', 'VP9', 'H264']) {
+        try { if (!await (devices ? deviceCall(name) : run(name))) ok = false; }
+        catch (e) { log(name + ' ' + e); ok = false; }
     }
     log(ok ? 'PASS' : 'FAIL');
 })();

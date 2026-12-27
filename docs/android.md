@@ -1151,6 +1151,10 @@ profile format matches the compiler's.
   (`IWPEServiceHost.openCapture`). There `CaptureDevices.cpp` has them as
   GStreamer elements and devices, so the engine's capture code is Linux's.
   The page is asked about first: site permission, then Android's own.
+  - To check a phone, serve `tests/fixtures/android-video-call.html?devices`
+    on localhost or HTTPS. Allow camera and microphone and make a sound.
+    Two local WebRTC peers check the received audio and decoded frames
+    with each camera. No recording is saved.
   - Cameras are listed front ones first, with their side in the name and in
     `facingMode` (`"user"`, `"environment"`), at the sizes that the camera has
     up to 1920 x 1088. Pictures turn with the device. The picture's turn
