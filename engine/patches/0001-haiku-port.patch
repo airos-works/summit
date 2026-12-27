@@ -264387,10 +264387,10 @@ index 0000000000000000000000000000000000000000..750e60825e1e49086b8fedbd93d825c6
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextDeclarativeNetRequestHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextDeclarativeNetRequestHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..4f26efe76517fbcf6f0a4ab35004d2b55e42eb79
+index 0000000000000000000000000000000000000000..03e45720cc6b18963ff0b3950d27b321eeefdaa0
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextDeclarativeNetRequestHaiku.cpp
-@@ -0,0 +1,1798 @@
+@@ -0,0 +1,1828 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "WebExtensionContext.h"
@@ -265814,6 +265814,36 @@ index 0000000000000000000000000000000000000000..4f26efe76517fbcf6f0a4ab35004d2b5
 +        rulesFailures().set(identifier(), ExtensionRulesFailureHaiku { reason, message });
 +        recordErrorIfNeeded(createError(Error::Unknown, message));
 +    };
++#if USE(SUMMIT)
++    // A damaged list can cost two trips through the translation queue before
++    // the first page learns there is nothing to wait for (#1290). Check the
++    // saved files while the rules are being read. This is only a negative
++    // hint. The normal lookup still checks and installs every usable list.
++    if (!m_nativeDNRRules && m_nativeDNRTabRules.isEmpty() && !rulesInstalled().contains(identifier())) {
++        auto basePath = declarativeNetRequestContentRuleListFilePath();
++        if (!basePath.isEmpty()) {
++            static NeverDestroyed<Ref<WorkQueue>> queue(WorkQueue::create("WebKit DNR startup check"_s, WorkQueue::QOS::UserInitiated));
++            auto load = ruleLoads().find(identifier())->value.newest;
++            queue.get()->dispatch([id = identifier(), load, basePath = basePath.isolatedCopy()] {
++                auto lists = keptLists(basePath);
++                if (lists.isEmpty())
++                    return;
++                for (auto& candidate : lists) {
++                    auto& list = candidate.second;
++                    // Legacy digests need the full lookup. Never give up on a
++                    // good alternative just because the preferred list failed.
++                    if (list.digest.length() != 32 || API::ContentRuleListStore::compiledPartDigestSummit(list.file) == list.digest)
++                        return;
++                }
++                RunLoop::mainSingleton().dispatch([id, load] {
++                    auto active = ruleLoads().find(id);
++                    if (active != ruleLoads().end() && active->value.newest == load && !rulesInstalled().contains(id))
++                        rulesCompiling().add(id);
++                });
++            });
++        }
++    }
++#endif
 +    auto sources = std::make_shared<Vector<RulesetSource>>();
 +    auto readError = std::make_shared<String>();
 +    auto regexIDs = std::make_shared<RegexRuleIDs>();
