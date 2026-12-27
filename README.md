@@ -276,13 +276,12 @@ desktops and laptops) and arm64 boards (ROCK 5, Raspberry Pi 4, Cubie A7S).
   restoration of approved extensions across restarts. Local CRX, ZIP/XPI and
   folder packages, and the web extension inside a Safari extension's
   `.app`, are also supported.
-- What works is written down per extension, version and date. Current
-  Bitwarden, uBlock Origin Lite and Dark Reader from the Chrome Web Store were
-  tried on Linux, Windows and air/OS in December 2026, and
-  [the table](docs/extensions.md#tested-store-extensions) says what works and
-  what does not. On all three Bitwarden signs in, fills and saves logins (on
-  Windows since 0.1.822.1), uBlock Origin Lite blocks and Dark Reader darkens
-  pages; the table has their limits.
+- [Chrome Web Store tests in December 2026](docs/extensions.md#tested-store-extensions)
+  covered published GNOME, KDE and Windows builds and an air/OS development
+  build. Bitwarden filled saved logins before and after restart. uBlock
+  Origin Lite blocked requests once ready, but missed some first pages on
+  Windows and air/OS. Dark Reader darkened pages, though some new tabs
+  stayed light on Linux under load.
 - On air/OS, earlier versions of uBlock Origin and Dark Reader passed native
   runtime suites. 1Password signs in to an account, shows its icon in login
   fields and has

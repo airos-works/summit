@@ -206,10 +206,21 @@ script opened it or its history has one entry. Tried on GNOME, KDE and Android.
 
 ## Tested store extensions
 
-A password manager, a content blocker and a page changer, taken from the
-Chrome Web Store as anybody gets them and used on a test page and a test
-account (#1045). A cell says what was seen, with that version, on that day.
-"Not tested" means exactly that. This is no promise for other extensions.
+We installed these versions from their Chrome Web Store pages and opened
+all three popups on each desktop below. We checked the login fields with a
+test account, counted requests at the server and read the page's background
+colour. The table includes the restart tests. The detailed results below
+give the controls and counts for each test (#1045).
+
+| Desktop and Summit build | Tested | Bitwarden 2026.11.2 | uBlock Origin Lite 2026.1223.54 | Dark Reader 4.9.138 |
+| --- | --- | --- | --- | --- |
+| GNOME and KDE, published `0.1.0.git20261225.0911` | 25 Dec 2026 | Filled before and after restart. Save prompt sometimes late. | Blocked all five requests, including on the first page in five restarts per desktop. | Darkened the page and kept settings after restart. Some new tabs stayed light under load. |
+| air/OS, development build | 25 Dec 2026 | Filled before and after restart. | Blocked all four requests once ready. The first page in **all five restarts** was unprotected. | Darkened the page and kept settings after restart. Some inline colours needed a reload. |
+| Windows 11, published `0.1.822.1` | 26 Dec 2026 | Filled before and after restart. Sign-in had stalled in `0.1.776.1`. | Blocked all four requests once ready. The first page in **four of twelve restarts** was unprotected. Popup had an empty strip. | Darkened the page and kept settings after restart. The first page could briefly appear light. |
+
+The air/OS test used a virtual machine. A published air/OS package and
+stock Haiku were not tested in this series. These results predate the
+startup changes in [#1314](https://github.com/airos-works/summit/issues/1314).
 
 ### Linux, published package `0.1.0.git20261225.0911`, 25 December 2026
 
