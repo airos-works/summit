@@ -16,6 +16,7 @@
 #include "core/SharedTabs.h"
 
 #include "core/BeforeContact.h"
+#include "core/BlockingRules.h"
 #include "core/ContentBlockerService.h"
 #include "core/TabSelection.h"
 #include "core/TabFreezing.h"
@@ -1972,9 +1973,15 @@ public:
     // What Safe Mode still keeps off, with a button for each ("Restore Last
     // Session", "Turn Extensions Back On"), in window's notice bar.
     void showSafeModeNotice(Window&);
-    // The interface makes the windows of a saved session (Safe Mode's
-    // Restore Last Session).
-    std::function<void(const std::vector<summit::WindowSession>&)> sessionWindowsOpener;
+    // The interface makes a window of a saved session.
+    std::function<void(const summit::WindowSession&)> sessionWindowOpener;
+    // The windows of a saved session; false: it has none with a tab. step: with
+    // very many tabs the one in front opens at once and the others after it,
+    // one at a time, so that the window answers meanwhile (#1311).
+    bool openSessionWindows(std::vector<summit::WindowSession> session, bool step);
+    bool restoringWindows() const { return !fWindowsToRestore.empty(); }
+    // Those that are left, at once: for what counts on all of them.
+    void finishRestoring();
     // The session when it was made already (null otherwise).
     WebKitNetworkSession* existingSession(bool isPrivate) const { return isPrivate ? fPrivateSession : fSession; }
     WebKitNetworkSession* existingTorSession() const { return fTorSession; }
@@ -2992,6 +2999,13 @@ private:
     bool fSafeMode = false, fSafeModeTaken = false, fKeepSavedSession = false;
     // The saved session is this run's: its windows opened, or others were saved.
     bool fSessionTaken = false;
+    // The session's windows still to open, in their order (openSessionWindows).
+    std::vector<summit::WindowSession> fWindowsToRestore;
+    size_t fWindowsRestored = 0; // in front of the first of them
+    uint64_t fRestoredFront = 0; // the window that opened first, their last
+    guint fRestoreSource = 0;
+    bool fRestoringNext = false;
+    void restoreNextWindow();
     // The folder for downloads in the network process's sandbox, as it was
     // at the start; empty without the sandbox.
     std::filesystem::path fNetworkDownloads;
@@ -3157,6 +3171,7 @@ private:
     std::vector<HeldNavigation> fHeld;
     unsigned fHeldTimer = 0;
     int64_t fListsWaitSince = 0, fStartedAt = 0;
+    summit::RulesClock fListsClock { 0 }; // from fListsWaitSince
     bool fListsWaitOver = false, fListsSeenReady = false;
     std::unique_ptr<Passwords> fPasswords;
     std::unique_ptr<Passkeys> fPasskeys;

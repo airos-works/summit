@@ -21,23 +21,25 @@ inline constexpr int kKeptRulesWaitMs = 10000;
 // And in all, from when the extensions began to load.
 inline constexpr int kExtensionRulesLimitMs = 30000;
 
-// The time since an extension has loaded, for RulesProgress::sinceLoadedMs. The
-// application hears on its main thread that the rules work, so the time in which
-// that thread was blocked, as in a start with many tabs, does not count.
+// The time since an extension has loaded, for RulesProgress::sinceLoadedMs, or
+// since a page waits for the blocker's own lists. The application hears on its
+// main thread that the rules work, so the time in which that thread was blocked,
+// as in a start with many tabs, does not count.
 class RulesClock {
 public:
     // The application looks at least twice a second.
     static constexpr int64_t kLongestTurnMs = 500;
-    explicit RulesClock(int64_t nowMs) : fLast(nowMs) { }
+    // longestTurnMs: for one that looks more often.
+    explicit RulesClock(int64_t nowMs, int64_t longestTurnMs = kLongestTurnMs) : fLast(nowMs), fLongestTurn(std::max<int64_t>(0, longestTurnMs)) { }
     int64_t Look(int64_t nowMs)
     {
-        fCounted += std::clamp<int64_t>(nowMs - fLast, 0, kLongestTurnMs);
+        fCounted += std::clamp<int64_t>(nowMs - fLast, 0, fLongestTurn);
         fLast = nowMs;
         return fCounted;
     }
 
 private:
-    int64_t fLast, fCounted = 0;
+    int64_t fLast, fLongestTurn, fCounted = 0;
 };
 
 // Where an installed, enabled extension with blocking rules stands.

@@ -205,6 +205,8 @@ int main(int argc, char** argv)
         RulesClock clock(1000);
         check(clock.Look(1005) == 5 && clock.Look(1505) == 505, "time in which the application looks counts in full");
         check(clock.Look(9000) == 1005 && clock.Look(9100) == 1105, "time in which it was blocked does not");
+        RulesClock often(1000, 50);
+        check(often.Look(1005) == 5 && often.Look(1700) == 55 && often.Look(1710) == 65, "one that looks more often counts less of a block");
         check(BlockingSoonText({ }).empty(), "nothing to say");
         check(BlockingSoonText({ "Block" }) == "Blocking by Block starts in a moment.", "one extension's rules");
         check(BlockingSoonText({ "Block", "Other" }) == "Blocking by 2 extensions starts in a moment.", "several extensions' rules");

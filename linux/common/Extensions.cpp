@@ -1470,7 +1470,7 @@ void Extensions::nameTabsAtStartup()
         return;
     fTabsListed = false;
     // After the windows' events and their drawing (GTK draws at 120), before
-    // idle work. At a start the last session's windows are open by the first turn.
+    // idle work.
     fNameSource = g_idle_add_full(G_PRIORITY_HIGH_IDLE + 30, [](gpointer data) -> gboolean {
         auto& self = *static_cast<Extensions*>(data);
         if (self.nameNextTabs())
@@ -1489,6 +1489,11 @@ void Extensions::nameTabsAtStartup()
         }
         return G_SOURCE_REMOVE;
     }, this, nullptr);
+}
+
+bool Extensions::anyLoaded() const
+{
+    return std::any_of(fInstalled.begin(), fInstalled.end(), [](const auto& extension) { return extension.loaded; });
 }
 
 void Extensions::listTabsToName()
@@ -1510,6 +1515,8 @@ void Extensions::listTabsToName()
 bool Extensions::nameNextTabs()
 {
     constexpr gint64 kTurn = 5000; // microseconds
+    if (fBrowser.restoringWindows())
+        return true; // all of the last session's windows first
     if (!std::exchange(fTabsListed, true))
         listTabsToName();
     const gint64 start = g_get_monotonic_time();
@@ -1958,7 +1965,7 @@ void Extensions::reportTabs(Window* first, Tab* moved, bool placeholders)
         return;
     // Tabs without a live page are tabs too: while extensions run, such a tab
     // has a placeholder page (never loaded) that names it.
-    bool running = std::any_of(fInstalled.begin(), fInstalled.end(), [](auto& extension) { return extension.loaded; });
+    const bool running = anyLoaded();
     Window* focused = currentWindow();
     std::vector<Window*> order;
     if (first)

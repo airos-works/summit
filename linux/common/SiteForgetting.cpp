@@ -64,7 +64,7 @@ std::set<std::string> SiteForgetting::openSites() const
     // The last session's tabs come back with the next window of a session: a
     // web app's or a small window opened first, after a crash too, does not
     // end the wait. Safe Mode's saved ones come when it is left.
-    if (!any || fBrowser.fKeepSavedSession)
+    if (!any || fBrowser.fKeepSavedSession || fBrowser.restoringWindows())
         open.merge(sessionSites());
     return open;
 }

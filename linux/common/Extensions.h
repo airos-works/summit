@@ -161,6 +161,7 @@ public:
 
     const ExtensionTheme& defaultTheme() const { return fDefaultTheme; }
     const std::vector<Installed>& installed() const { return fInstalled; }
+    bool anyLoaded() const;
     // Looks for newer versions of the extensions from the Chrome Web Store and
     // Firefox Add-ons now (also done a few minutes after start, then daily).
     void checkForUpdates() { updateRound(true); }

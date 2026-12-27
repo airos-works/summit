@@ -434,6 +434,8 @@ void Browser::removeUnusedTemporaryContainers()
     // and while no normal window is open: running in the background, or
     // before the restored windows open at the start.
     const bool normalWindow = std::any_of(fWindows.begin(), fWindows.end(), [](auto& window) { return !window->isPrivate() && window->webApp().empty(); });
+    for (const auto& window : fWindowsToRestore)
+        held.emplace_back(window.containers.begin(), window.containers.end());
     if (fKeepSavedSession || fAutomation || !normalWindow) {
         std::set<uint32_t> kept;
         for (const auto& window : fProfile.windows)
@@ -699,8 +701,9 @@ bool Browser::takeSafeModeStart()
 
 bool Browser::openLastSessionFirst()
 {
+    finishRestoring();
     // Safe Mode keeps the session until it is asked for.
-    if (fAutomation || fKeepSavedSession || !sessionWindowsOpener)
+    if (fAutomation || fKeepSavedSession || !sessionWindowOpener)
         return false;
     // The windows saveSession() saves.
     auto anyNormal = [this] {
@@ -708,11 +711,11 @@ bool Browser::openLastSessionFirst()
     };
     if (anyNormal())
         return false;
-    const auto session = savedSession();
+    auto session = savedSession();
     if (session.empty())
         return false;
     fSessionTaken = true;
-    sessionWindowsOpener(session);
+    openSessionWindows(std::move(session), false);
     return anyNormal();
 }
 
@@ -789,8 +792,7 @@ void Browser::showSafeModeNotice(Window& window)
             // session is the windows open from now on.
             const auto windows = browser.openableSession();
             browser.fKeepSavedSession = false;
-            if (browser.sessionWindowsOpener)
-                browser.sessionWindowsOpener(windows);
+            browser.openSessionWindows(windows, false);
             browser.saveSoon();
             // The windows hold their temporary containers now.
             browser.scheduleTemporaryCheck();

@@ -112,7 +112,8 @@ BrowserWindow* NewWindow(GApplication* application, bool isPrivate, const char* 
 
 void ShowPreferences(GtkApplication* application, const std::string& page = {});
 void Quit(GApplication* application);
-bool OpenSessionWindows(GApplication* application, const std::vector<summit::WindowSession>& session);
+
+void OpenSessionWindow(GApplication* application, const summit::WindowSession& saved);
 
 // A web app's window (#75): brought forward when open, else made.
 void OpenWebApp(GApplication* application, const std::string& id)
@@ -208,9 +209,7 @@ void Startup(GApplication* application, gpointer)
     Browser::shared().fontFamilies = summit::gnome::FontFamilies;
     Browser::shared().preferencesOpener = [application](const std::string& page) { ShowPreferences(GTK_APPLICATION(application), page); };
     // Safe Mode's Restore Last Session (#628).
-    Browser::shared().sessionWindowsOpener = [application](const std::vector<summit::WindowSession>& session) {
-        OpenSessionWindows(application, session);
-    };
+    Browser::shared().sessionWindowOpener = [application](const summit::WindowSession& saved) { OpenSessionWindow(application, saved); };
     Browser::shared().inspectorWindow = InspectorWindow;
     // Extensions' windows.create.
     Browser::shared().canKeepAbove = summit::gnome::CanKeepAbove();
@@ -486,35 +485,28 @@ void Quit(GApplication* app)
 // 0 none, 1 a new window, 2 a private window.
 int gFirstWindowAsked;
 
-// The windows of a saved session; false when it had none.
-bool OpenSessionWindows(GApplication* application, const std::vector<summit::WindowSession>& session)
+// A window of a saved session (Browser::openSessionWindows).
+void OpenSessionWindow(GApplication* application, const summit::WindowSession& saved)
 {
-    bool opened = false;
-    for (auto& saved : session) {
-        if (saved.tabs.empty())
-            continue;
-        auto* window = BrowserWindow::create(ADW_APPLICATION(application), false);
-        auto& model = window->window();
-        model.beginRestoring();
-        for (size_t i = 0; i < saved.tabs.size(); ++i) {
-            // In its container again (#528), unless that is gone.
-            auto& tab = model.newTab(saved.tabs[i].url, false, nullptr, 0,
-                i < saved.containers.size() ? saved.containers[i] : 0, saved.tabs[i].title, saved.tabs[i].sessionState);
-            // Pinned, with its page and name; its last use (#632, #633).
-            Browser::shared().restoreTab(tab, saved, i);
-        }
-        model.restoreSpaces(saved);
-        model.restoreChrome(saved);
-        model.restoreFrame(saved);
-        model.restoreTilings(saved.tilings);
-        model.restoreGroups(saved.groups, saved.tabGroups);
-        model.restorePinFolders(saved);
-        Browser::shared().extensions().restoreSidebar(model, saved.sidebar);
-        Browser::shared().selectRestored(model, saved.selected);
-        window->present();
-        opened = true;
+    auto* window = BrowserWindow::create(ADW_APPLICATION(application), false);
+    auto& model = window->window();
+    model.beginRestoring();
+    for (size_t i = 0; i < saved.tabs.size(); ++i) {
+        // In its container again (#528), unless that is gone.
+        auto& tab = model.newTab(saved.tabs[i].url, false, nullptr, 0,
+            i < saved.containers.size() ? saved.containers[i] : 0, saved.tabs[i].title, saved.tabs[i].sessionState);
+        // Pinned, with its page and name; its last use (#632, #633).
+        Browser::shared().restoreTab(tab, saved, i);
     }
-    return opened;
+    model.restoreSpaces(saved);
+    model.restoreChrome(saved);
+    model.restoreFrame(saved);
+    model.restoreTilings(saved.tilings);
+    model.restoreGroups(saved.groups, saved.tabGroups);
+    model.restorePinFolders(saved);
+    Browser::shared().extensions().restoreSidebar(model, saved.sidebar);
+    Browser::shared().selectRestored(model, saved.selected);
+    window->present();
 }
 
 // Safe Mode (#628): the first normal window says so, with what can be
@@ -536,10 +528,10 @@ void OpenFirstWindows(GApplication* application)
         return;
     }
     // The first window: the last session's windows, or the home page.
-    const auto session = Browser::shared().savedSession();
+    auto session = Browser::shared().savedSession();
     if (!session.empty())
         Browser::shared().savedSessionOpened();
-    if (!OpenSessionWindows(application, session)) {
+    if (!Browser::shared().openSessionWindows(std::move(session), true)) {
         const auto pages = Browser::shared().takeStartPages();
         auto* window = NewWindow(application, false, pages.empty() ? nullptr : pages.front().c_str());
         Browser::shared().openStartPages(window->window(), pages, 1, false);

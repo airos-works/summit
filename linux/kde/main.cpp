@@ -91,28 +91,21 @@ BrowserWindow* newWindow(bool isPrivate, const std::string& url = {})
     return window;
 }
 
-// The windows of a saved session; false when it had none.
-bool openSessionWindows(const std::vector<summit::WindowSession>& session)
+// A window of a saved session (Browser::openSessionWindows).
+void openSessionWindow(const summit::WindowSession& saved)
 {
-    bool opened = false;
-    for (auto& saved : session) {
-        if (saved.tabs.empty())
-            continue;
-        auto* window = new BrowserWindow(false);
-        auto& model = window->window();
-        window->restoreTabs(saved);
-        model.restoreSpaces(saved);
-        model.restoreChrome(saved);
-        model.restoreFrame(saved);
-        model.restoreTilings(saved.tilings);
-        model.restoreGroups(saved.groups, saved.tabGroups);
-        model.restorePinFolders(saved);
-        Browser::shared().extensions().restoreSidebar(model, saved.sidebar);
-        Browser::shared().selectRestored(model, saved.selected);
-        window->show();
-        opened = true;
-    }
-    return opened;
+    auto* window = new BrowserWindow(false);
+    auto& model = window->window();
+    window->restoreTabs(saved);
+    model.restoreSpaces(saved);
+    model.restoreChrome(saved);
+    model.restoreFrame(saved);
+    model.restoreTilings(saved.tilings);
+    model.restoreGroups(saved.groups, saved.tabGroups);
+    model.restorePinFolders(saved);
+    Browser::shared().extensions().restoreSidebar(model, saved.sidebar);
+    Browser::shared().selectRestored(model, saved.selected);
+    window->show();
 }
 
 // Safe Mode (#628): the first normal window says so, with what can be
@@ -134,10 +127,10 @@ void openFirstWindows()
         Browser::shared().showSafeModeNotice(window->window());
         return;
     }
-    const auto session = Browser::shared().savedSession();
+    auto session = Browser::shared().savedSession();
     if (!session.empty())
         Browser::shared().savedSessionOpened();
-    if (!openSessionWindows(session)) {
+    if (!Browser::shared().openSessionWindows(std::move(session), true)) {
         const auto pages = Browser::shared().takeStartPages();
         auto* window = newWindow(false, pages.empty() ? std::string() : pages.front());
         Browser::shared().openStartPages(window->window(), pages, 1, false);
@@ -846,7 +839,7 @@ int main(int argc, char** argv)
     Browser::shared().fontFamilies = summit::kde::FontFamilies;
     Browser::shared().preferencesOpener = [](const std::string& page) { summit::kde::showPreferences(activeWindow(), page); };
     // Safe Mode's Restore Last Session (#628).
-    Browser::shared().sessionWindowsOpener = [](const std::vector<summit::WindowSession>& session) { openSessionWindows(session); };
+    Browser::shared().sessionWindowOpener = [](const summit::WindowSession& saved) { openSessionWindow(saved); };
     Browser::shared().inspectorWindow = InspectorWindow::event;
     Browser::shared().preferencesName = "Settings › Configure Summit";
     // Extensions' windows.create.

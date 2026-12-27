@@ -3776,13 +3776,17 @@ void Browser::saveSession()
     bool anyNormal = std::any_of(fWindows.begin(), fWindows.end(), [](auto& w) { return !w->isPrivate() && w->webApp().empty() && !w->fSmall; });
     // A WebDriver run's windows are never the profile's session, nor Safe
     // Mode's until the last session is restored (#628).
-    if (fQuitting || !anyNormal || fAutomation || fKeepSavedSession) {
+    // A window that is being restored has a part of its tabs.
+    if (fQuitting || !anyNormal || fAutomation || fKeepSavedSession || fRestoringNext) {
         saveProfile();
         return;
     }
     std::vector<summit::WindowSession> windows;
     bool savedShared = false;
     for (auto& window : fWindows) {
+        // Those still to open have their place before the one in front.
+        if (window->id() == fRestoredFront)
+            windows.insert(windows.end(), fWindowsToRestore.begin(), fWindowsToRestore.end());
         if (window->isPrivate() || window->tabs().empty() || !window->webApp().empty() || window->fSmall)
             continue;
         if (fShared.Contains(window->id()) && std::exchange(savedShared, true)) continue;
@@ -3987,6 +3991,8 @@ void Browser::quit()
     }
     saveSession();
     fQuitting = true;
+    if (fRestoreSource)
+        g_source_remove(std::exchange(fRestoreSource, 0));
     DropPlayerPictures();
     // The threads that end here do not wait for the network settings.
     summit::network::SetOwnRequestWay([](CURL*, const std::string&, bool&) { return false; });
@@ -4106,6 +4112,9 @@ void Browser::tabsChanged()
 
 void Browser::closeWindow(Window& window)
 {
+    // Not the last one while others are still to open.
+    if (!window.isPrivate())
+        finishRestoring();
     // The session keeps the last normal window's tabs when it closes.
     bool lastNormal = !window.isPrivate()
         && std::count_if(fWindows.begin(), fWindows.end(), [](auto& w) { return !w->isPrivate(); }) == 1;
@@ -10428,6 +10437,7 @@ bool Browser::holdForLists(Tab& tab, WebKitWebView* view, WebKitPolicyDecision* 
     }
     if (!fListsWaitSince) {
         fListsWaitSince = NowMs();
+        fListsClock = summit::RulesClock(fListsWaitSince, 50);
         // The tracker hosts are looked for from now on too, and what waits for
         // them waits no longer than from now on (#865).
         summit::ContentBlockerService::Shared().PageLoadStarted();
@@ -10436,6 +10446,7 @@ bool Browser::holdForLists(Tab& tab, WebKitWebView* view, WebKitPolicyDecision* 
         fHeldTimer = g_timeout_add(5, [](gpointer) -> gboolean {
             auto& browser = Browser::shared();
             const int64_t waited = NowMs() - browser.fListsWaitSince;
+            const int64_t counted = browser.fListsClock.Look(NowMs());
             // Ten seconds at most, for an engine that does not answer.
             if (browser.fHoldForClearing && waited < 10000)
                 return G_SOURCE_CONTINUE;
@@ -10447,7 +10458,9 @@ bool Browser::holdForLists(Tab& tab, WebKitWebView* view, WebKitPolicyDecision* 
                 // lists on this one. So a turn later.
                 if (ready && !std::exchange(browser.fListsSeenReady, true))
                     return G_SOURCE_CONTINUE;
-                browser.fListsWaitOver = ready || waited >= 2000;
+                // Two seconds, without those in which this thread was blocked
+                // (#1311, #1314); ten in all.
+                browser.fListsWaitOver = ready || counted >= 2000 || waited >= 10000;
                 if (!ready && browser.fListsWaitOver)
                     std::fprintf(stderr, "Summit: content blocker: lists not ready after %lld ms; pages load without them\n", static_cast<long long>(waited));
             }

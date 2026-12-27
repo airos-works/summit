@@ -644,8 +644,16 @@ in front first, so the windows answer meanwhile; the extensions load when the
 last one is there (#1311). Not where an extension may choose the first page: the
 windows open only after it.
 
+When 100 or more tabs span several windows, Summit opens the last saved
+window first and restores the others one at a time. Shared tab strips,
+configured startup pages and extensions already running need the original
+window order. Saving during restoration preserves windows still to open.
+Summit's own blocker counts up to 50 ms per turn of the event loop toward
+its two-second wait, with an overall limit of ten seconds.
+
 The Linux test `linux/tests/extension-blocking.py` turns a blocker back on
-while 600 tabs are being restored. A local server checks which requests
+while 600 tabs are being restored. It also checks all 903 tabs after a
+three-window restore and after quitting during it. A local server checks which requests
 arrive on the first page and on a site with an exception. The test also
 checks the log when Summit refuses a list with a duplicate rule ID.
 

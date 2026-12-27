@@ -75,8 +75,9 @@ def wait(process, condition, description):
     until = time.monotonic() + 60
     while process.poll() is None and time.monotonic() < until:
         try:
-            if condition():
-                return
+            result = condition()
+            if result:
+                return result
         except ConnectionError:
             pass
         except urllib.error.URLError as error:
@@ -103,11 +104,12 @@ def check(binary, home, server):
     # Keep the placeholder work going even when the blocker starts disabled.
     other = install(catalog, "otherext")
 
-    def start(entries, count, **options):
+    def start(entries, count, windows=1, **options):
         server.requests = set()
         (catalog / "catalog.json").write_text(json.dumps({"format": 1, "extensions": entries}))
-        tabs = [dict(title=f"Tab {i}", url=site + f"/tab{i}") for i in range(count)]
-        profile = dict(version=1, bookmarks=[], history=[], tabs=[], contentBlocking="off", windows=[dict(selected=0, tabs=tabs)],
+        session = [dict(selected=0, tabs=[dict(title=f"Tab {i}", url=site + f"/{w}/tab{i}") for i in range(count)])
+                   for w in range(windows)]
+        profile = dict(version=1, bookmarks=[], history=[], tabs=[], contentBlocking="off", windows=session,
                        mcp=dict(enabled=True, port=7791, network=False, askClients=False, token="start-test"))
         (config / "profile.json").write_text(json.dumps(profile))
         return subprocess.Popen([binary, "--testing", "--no-first-run"], env=env, **options)
@@ -139,6 +141,29 @@ def check(binary, home, server):
         finally:
             process.terminate()
             process.wait(timeout=30)
+
+    # The front window answers while the others wait (#1311). Neither
+    # quitting then nor finishing the restore should lose or reorder tabs.
+    blocker["enabled"] = True
+    count = 301
+    expected = [[site + f"/{w}/tab{i}" for i in range(count)] for w in range(3)]
+    for early in (True, False):
+        process = start([blocker, other], count, windows=3)
+        try:
+            first = wait(process, lambda: call("tabs"), "the first window")
+            if len(first) == 3 or first[-1]["tabs"][0]["url"] != expected[-1][0]:
+                raise RuntimeError("The front window did not answer during restore")
+            if not early:
+                wait(process, lambda: all(f"/{w}/tab0-control.js" in server.requests for w in range(3)),
+                     "the three restored pages")
+                if any(path.endswith("-blocked.js") for path in server.requests):
+                    raise RuntimeError("A restored page loaded before the blocker")
+        finally:
+            process.terminate()
+            process.wait(timeout=30)
+        saved = json.loads((config / "profile.json").read_text())["windows"]
+        if [[tab["url"] for tab in window["tabs"]] for window in saved] != expected:
+            raise RuntimeError("The restored session lost or reordered tabs")
 
     # A duplicate ID at the end of a long list. After a second of waiting
     # the log used to announce success even for a failed translation.
