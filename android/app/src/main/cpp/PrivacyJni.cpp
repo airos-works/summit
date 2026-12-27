@@ -273,20 +273,14 @@ SUMMIT_PRIVACY_JNI(jstring, sitesToClear)(JNIEnv* env, jclass, jstring usesJson,
         if (shields.keepSignedIn)
             kept.insert(site);
     }
-    const auto first = summit::forgetting::SitesToClearSince(uses, since, false, kept);
+    const auto sites = summit::forgetting::SitesToClearSince(uses, since, usedBefore, kept);
     for (auto& [permission, origins] : gProfile.sitePermissions) {
         std::erase_if(origins, [&](const auto& entry) {
-            // "storage-access" names two sites: "top embedded".
-            const auto space = entry.first.find(' ');
-            for (const auto& origin : { entry.first.substr(0, space), space == std::string::npos ? std::string() : entry.first.substr(space + 1) }) {
-                if (!origin.empty() && std::binary_search(first.begin(), first.end(), summit::RegistrableDomain(origin)))
-                    return true;
-            }
-            return false;
+            return summit::forgetting::ClearsPermission(sites, entry.first);
         });
     }
     std::erase_if(gProfile.sitePermissions, [](const auto& entry) { return entry.second.empty(); });
-    return ToJava(env, json(usedBefore ? summit::forgetting::SitesToClearSince(uses, since, true, kept) : first).dump());
+    return ToJava(env, json(sites).dump());
 }
 
 // The certificates that were accepted for the site's hosts (#938).

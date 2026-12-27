@@ -265,6 +265,8 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
         ranges->AddItem(item);
     }
     fClearRange = new BMenuField("clear-range", "Clear what was saved in:", ranges);
+    fClearUsedBefore = new BCheckBox("clear-used-before", "Also for sites you already used before", nullptr);
+    fClearUsedBefore->SetEnabled(false);
     fSiteData = new BColumnListView("site-data", B_NAVIGABLE, B_FANCY_BORDER, true);
     fSiteData->AddColumn(new BStringColumn("Site", Scaled(300), Scaled(80), Scaled(600), B_TRUNCATE_MIDDLE), 0);
     fSiteData->AddColumn(new BSizeColumn("Size", Scaled(100), Scaled(60), Scaled(200)), 1);
@@ -456,6 +458,7 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
         .SetInsets(18)
         .Add(SectionTitle("data-title", "History and data"))
         .AddGroup(B_HORIZONTAL, 0).SetInsets(12, 0, 0, 0).Add(fClearRange).AddGlue().End()
+        .AddGroup(B_HORIZONTAL, 0).SetInsets(12, 0, 0, 0).Add(fClearUsedBefore).AddGlue().End()
         .AddGrid(10, 6).SetInsets(12, 0, 0, 0)
             .Add(fHistoryInfo, 0, 0)
             .Add(clearButton("clear-history", "Clear history…", clearHistory), 1, 0)
@@ -1481,7 +1484,8 @@ void PreferencesWindow::MessageReceived(BMessage* message)
         }
 #endif
         case 'pcrg':
-            // The menu marks its own choice; nothing to do until a Clear.
+            // The menu marks its own choice. Only a time range spares sites.
+            fClearUsedBefore->SetEnabled(ClearSince() > 0);
             break;
         case clearHistory: {
             std::string text = ClearSince() ? "Clear your history of " + ClearRangeText() + "?\n\nThe pages you visited "
@@ -1513,9 +1517,11 @@ void PreferencesWindow::MessageReceived(BMessage* message)
             break;
         }
         case clearSiteData: {
-            const std::string text = ClearSince() ? "Clear the cookies and site data of " + ClearRangeText() + "?\n\nCookies "
-                "set then are deleted, and the data of the sites you visited then. You may be signed "
-                "out of them. Extensions keep their own data." : std::string("Clear cookies and site data?\n\nYou will be signed "
+            const std::string text = ClearSince() ? "Clear the cookies and site data of " + ClearRangeText() + "?\n\n"
+                + (fClearUsedBefore->Value() == B_CONTROL_ON
+                    ? "Sites you used during this time lose their cookies, data and permissions, even if you used them earlier."
+                    : "Only sites you first used during this time lose their cookies, data and permissions.")
+                + " Sites you chose to keep signed in and extensions keep their data." : std::string("Clear cookies and site data?\n\nYou will be signed "
                 "out of websites, and the data they keep on this computer is deleted. Extensions "
                 "keep their own data.");
             auto* alert = LossAlert("Clear cookies and site data", text.c_str(),
@@ -1529,6 +1535,7 @@ void PreferencesWindow::MessageReceived(BMessage* message)
             {
                 BMessage request(kClearSiteDataRequest);
                 request.AddInt64("since", ClearSince());
+                request.AddBool("used_before", fClearUsedBefore->Value() == B_CONTROL_ON);
                 fOwner.SendMessage(&request);
             }
             break;

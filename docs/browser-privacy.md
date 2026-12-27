@@ -204,16 +204,14 @@ keystrokes.
   in:** the last hour, 24 hours, 7 days, 4 weeks or all time, for Clear History,
   Clear Cache and Clear Cookies and Site Data. History forgets the visits of
   that time (a page falls back to its last visit of an earlier day, or goes);
-  cookies and caches are removed by their own times
-  (`BWebKitContext::RemoveWebsiteDataSince`); site storage (local storage,
-  IndexedDB, service workers) keeps no times, so it is removed for the sites the
-  history saw in that time, by registrable domain: clear cookies and site data
-  before the history of the same time. Extensions' storage is kept.
-  On Windows (#1162, `windows/Clearing.cpp`) each of the three buttons asks for
-  the range. Cookies and site data go by site, as on Linux and Android (#1007):
-  a site first used within the range loses all of it, one used before or kept
-  signed in keeps it, and a box beside the ranges clears the sites used before
-  too. The cache goes by the time each file was stored.
+  caches are removed by their own times (`BWebKitContext::RemoveWebsiteDataSince`).
+  Cookies and site data go by site (#1007, `src/core/SiteForgetting.h`): a site
+  first used in that time loses all of them, with its permissions. One used
+  before keeps them. Select **Also for sites you already used before** to clear
+  older sites too. Sites marked to stay signed in remain exempt. Summit checks
+  both visit history and cookie dates to determine first use (`FetchWebsiteDataUses`).
+  Extensions' storage is kept.
+  Windows asks for the range separately for each button (#1162).
 - **Site data** in the same tab lists the sites that keep data, largest first,
   with their size and a total (`FetchWebsiteDataSizes`); Remove deletes a
   site's data, its cookies included (`RemoveWebsiteDataOfSites`). Extensions'

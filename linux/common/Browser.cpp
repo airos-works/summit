@@ -9980,19 +9980,11 @@ void Browser::clearSitesSince(int64_t since, int64_t until, bool usedBefore, sum
             if (shields.keepSignedIn)
                 kept.insert(site);
         }
-        // What a site first used within the range was allowed goes with it.
-        const auto first = summit::forgetting::SitesToClearSince(all.uses, since, false, kept);
+        const auto sites = summit::forgetting::SitesToClearSince(all.uses, since, usedBefore, kept);
         for (const auto& saved : savedPermissions()) {
-            // "storage-access" names two sites: "top embedded".
-            const auto space = saved.origin.find(' ');
-            for (const auto& origin : { saved.origin.substr(0, space), space == std::string::npos ? std::string() : saved.origin.substr(space + 1) }) {
-                if (!origin.empty() && std::binary_search(first.begin(), first.end(), summit::RegistrableDomain(origin))) {
-                    removeSavedPermission(saved.permission, saved.origin);
-                    break;
-                }
-            }
+            if (summit::forgetting::ClearsPermission(sites, saved.origin))
+                removeSavedPermission(saved.permission, saved.origin);
         }
-        const auto sites = usedBefore ? summit::forgetting::SitesToClearSince(all.uses, since, true, kept) : first;
         if (sites.empty())
             done({ });
         else

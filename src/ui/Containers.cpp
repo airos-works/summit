@@ -99,6 +99,8 @@ std::optional<StoreRequests::Request> StoreRequests::Reply(const BMessage& messa
     const char* site = nullptr;
     for (int32 i = 0; message.FindString("site", i, &site) == B_OK; ++i)
         request->sizes[site] += message.GetUInt64("size", i, 0);
+    for (int32 i = 0; message.FindString("cookieDomain", i, &site) == B_OK; ++i)
+        request->cookies.emplace_back(site, message.GetInt64("cookieDate", i, 0));
     if (--request->remaining > 0) return std::nullopt;
     return *request;
 }

@@ -7,6 +7,7 @@
 #include <nlohmann/json.hpp>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace summit { struct PageRecord; }
@@ -122,5 +123,9 @@ SiteUses UsesOf(const std::vector<PageRecord>& history);
 // those used before it that were used within it, and those of which nothing is
 // known. kept: the sites kept signed in (hosts or sites), which stay in any case.
 std::vector<std::string> SitesToClearSince(const SiteUses&, int64_t since, bool usedBeforeToo, const std::set<std::string>& kept);
+
+// The same sorted list as the data store. A storage-access grant names
+// both the top-level and embedded origin, separated by a space.
+bool ClearsPermission(const std::vector<std::string>& sites, std::string_view origin);
 
 } // namespace summit::forgetting

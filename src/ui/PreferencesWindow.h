@@ -231,6 +231,7 @@ private:
     BStringView* fDataStatus;
     // What the three Clear buttons take: the last this many seconds, 0 all time.
     BMenuField* fClearRange;
+    BCheckBox* fClearUsedBefore; // For a time range (#1007).
     int64 ClearSince() const;
     std::string ClearRangeText() const;
     std::filesystem::path fWebKitDirectory;

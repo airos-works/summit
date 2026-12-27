@@ -114,6 +114,9 @@ public:
         int remaining = 0;
         std::string error;
         std::map<std::string, uint64> sizes;
+        // FetchWebsiteDataUses: a cookie's domain and when it was set, in
+        // seconds since the epoch (0: not known).
+        std::vector<std::pair<std::string, int64>> cookies;
     };
     // Calls issue for the profile's context and each container's, each with
     // an identifier of its own; key names the request to the caller.

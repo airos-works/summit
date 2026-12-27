@@ -269,6 +269,13 @@ int main()
         Expect(SitesToClearSince(uses, since, false, kept) == Sites { "edge.test", "example.com" }, "range: only sites first used within it");
         Expect(SitesToClearSince(uses, since, true, kept) == Sites { "edge.test", "example.com", "example.net", "example.org" },
             "range with the sites used before: those used within it, not the kept, untouched and untimed ones");
+        const auto recent = SitesToClearSince(uses, since, false, kept);
+        const auto includingOlder = SitesToClearSince(uses, since, true, kept);
+        Expect(!ClearsPermission(recent, "https://old.example.net"), "range keeps older grants");
+        Expect(ClearsPermission(includingOlder, "https://old.example.net"), "opt-in removes older grants");
+        Expect(ClearsPermission(includingOlder, "https://kept.test https://www.example.org"), "embedded origin selected");
+        Expect(ClearsPermission(recent, "https://new.example.com https://other.test"), "top-level origin selected");
+        Expect(!ClearsPermission(includingOlder, "https://keep.test"), "kept grants survive opt-in");
         // A cookie set before the range shows an earlier use after the history
         // was cleared; one of an unknown date may be as old.
         uses["example.com"].At(before);

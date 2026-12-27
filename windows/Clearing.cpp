@@ -207,21 +207,16 @@ void Application::clearSitesSince(int64_t since, int64_t until, bool usedBefore,
         std::set<std::string> kept;
         for (const auto& [site, shields] : profile.siteShields)
             if (shields.keepSignedIn) kept.insert(site);
-        // What a site first used within the range was allowed goes with it.
-        const auto first = forgetting::SitesToClearSince(uses, since, false, kept);
+        const auto sites = forgetting::SitesToClearSince(uses, since, usedBefore, kept);
         bool changed = false;
         for (auto& [permission, origins] : profile.sitePermissions)
             changed |= std::erase_if(origins, [&](const auto& entry) {
-                // "storage-access" names two sites: "top embedded".
-                const auto space = entry.first.find(' ');
-                return std::ranges::binary_search(first, RegistrableDomain(entry.first.substr(0, space)))
-                    || (space != std::string::npos && std::ranges::binary_search(first, RegistrableDomain(entry.first.substr(space + 1))));
+                return forgetting::ClearsPermission(sites, entry.first);
             }) > 0;
         if (changed) {
             schedule();
             refreshPreferences();
         }
-        const auto sites = usedBefore ? forgetting::SitesToClearSince(uses, since, true, kept) : first;
         if (!sites.empty()) {
             auto names = adopt(WKMutableArrayCreate());
             for (const auto& site : sites) WKArrayAppendItem(names.get(), adopt(WKStringCreateWithUTF8CString(site.c_str())).get());

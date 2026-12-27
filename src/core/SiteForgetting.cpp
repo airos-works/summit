@@ -205,4 +205,13 @@ std::vector<std::string> SitesToClearSince(const SiteUses& uses, int64_t since, 
     return sites;
 }
 
+bool ClearsPermission(const std::vector<std::string>& sites, std::string_view origin)
+{
+    const auto space = origin.find(' ');
+    auto selected = [&](std::string_view part) {
+        return !part.empty() && std::binary_search(sites.begin(), sites.end(), RegistrableDomain(part));
+    };
+    return selected(origin.substr(0, space)) || (space != std::string_view::npos && selected(origin.substr(space + 1)));
+}
+
 } // namespace summit::forgetting

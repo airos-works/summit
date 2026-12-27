@@ -266,6 +266,7 @@ const std::vector<Setting> kSettings {
     {"clear-history", "Clear history", "data", "delete history, clear browsing data, erase", All4, "Clear history",
         "Clear History and Website Data", "Clear History and Website Data", "Clear history"},
     {"clear-range", "How far back history and data are cleared", "data", "last hour, today, all time, period", D, "Clear what was saved in", "Clear History and Website Data", "Clear History and Website Data"},
+    {"clear-used-before", "Clear a time range also for sites used before", "data", "sites you know, older sites, last hour, stay signed in", kAirOS, "Also for sites you already used before"},
     {"clear-cache", "Clear the cache", "data", "delete cache, cached files", All4, "Clear cache", "Clear History and Website Data", "Clear History and Website Data"},
     {"clear-site-data", "Clear cookies and site data", "data", "delete cookies, website data, storage, sign out everywhere", All4, "Clear cookies and site data", "Clear History and Website Data", "Clear History and Website Data"},
     {"quit-history", "When Summit quits, clear", "data", "clear on exit, delete on close, clear cookies on quit, forget history, forgetting", All4, "History", {}, {}, "History"},

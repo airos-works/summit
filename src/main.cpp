@@ -2116,6 +2116,22 @@ public:
                 if (quitting) QuitClearingAnswered();
                 return;
             }
+            if (auto range = fSiteRanges.find(request->key); range != fSiteRanges.end()) {
+                auto asked = std::move(range->second);
+                fSiteRanges.erase(range);
+                // Without the cookies' dates a site used before may look new.
+                if (!request->error.empty()) {
+                    BMessage cleared(summit::kDataCleared);
+                    cleared.AddInt32("kind", summit::kClearSiteDataRequest);
+                    cleared.AddString("error", request->error.c_str());
+                    fPreferences.SendMessage(&cleared);
+                    return;
+                }
+                for (const auto& [site, size] : request->sizes) asked.uses.try_emplace(summit::RegistrableDomain(site));
+                for (const auto& [domain, date] : request->cookies) asked.uses[summit::RegistrableDomain(domain)].At(date);
+                ClearSiteRange(asked);
+                return;
+            }
             if (request->key == fQuitSizesKey && fQuitSizesKey) {
                 fQuitSizesKey = 0;
                 std::vector<std::string> withData;
@@ -2155,6 +2171,16 @@ public:
             for (int32 i = 0; message->FindString("site", i, &site) == B_OK; ++i) sites.push_back(site);
             const int64 since = message->GetInt64("since", 0);
             // What was typed into forms stays: it goes with the history (#1321).
+            // A time range goes by site (#1007): what is known of the sites
+            // first, then ClearSiteRange.
+            if (message->what == summit::kClearSiteDataRequest && sites.empty() && since > 0) {
+                fSiteRanges[++fNextDataRequest] = { since, message->GetBool("used_before", false),
+                    fShared->Read([](const summit::Profile& profile) { return summit::forgetting::UsesOf(profile.history); }) };
+                fStoreRequests.Issue(fNextDataRequest, fWebKitContext, [this](BWebKitContext& context, uint64 identifier) {
+                    context.FetchWebsiteDataUses(BMessenger(this), identifier);
+                });
+                return;
+            }
             if (message->what == summit::kClearSiteDataRequest) {
                 // Since Last Visit's pages are site data: a page's scripts see its marks.
                 fShared->SinceLastVisit().ForgetSiteData(sites, sites.empty() ? since * 1000 : 0);
@@ -2656,13 +2682,16 @@ public:
             // finished at the next start.
             // The same for what was being cleared already (Clear).
             if (fQuitClearing == QuitClearing::None) StartQuitClearing();
-            if (fQuitClearing == QuitClearing::Started || !fClearings.empty() || !fBounceClearings.empty()) {
-                if (!fQuitClearDeadline) fQuitClearDeadline = system_time() + 800000;
+            if (fQuitClearing == QuitClearing::Started || !fClearings.empty() || !fBounceClearings.empty() || !fSiteRanges.empty()) {
+                if (!fQuitClearDeadline) fQuitClearDeadline = system_time() + (fSiteRanges.empty() ? 800000 : 5000000);
                 if (system_time() < fQuitClearDeadline) {
                     fWaitingForNativeUI = true;
                     SetPulseRate(100000);
                     return false;
                 }
+                // An older cookie may predate the earliest visit. Never infer
+                // which sites are new from history alone if the store timed out.
+                fSiteRanges.clear();
                 // The rest stays noted, whatever is answered from here on.
                 fClearings.clear();
                 fSiteNotes.clear();
@@ -4878,6 +4907,46 @@ private:
         { "local-storage", B_WEBKIT_DATA_LOCAL_STORAGE }, { "indexed-db", B_WEBKIT_DATA_INDEXED_DB },
         { "service-workers", B_WEBKIT_DATA_SERVICE_WORKERS }, { "tracking-records", B_WEBKIT_DATA_TRACKING_RECORDS } };
     // Noted for the next start until the engine has answered.
+    // The cookies and data of a time range, by site (SiteForgetting.h): what
+    // the history says of the sites, and once the engine answered, their
+    // cookies' dates and the sites that have data. One decision for the
+    // profile and every container.
+    struct SiteRange {
+        int64 since = 0;
+        bool usedBefore = false;
+        summit::forgetting::SiteUses uses;
+    };
+    void ClearSiteRange(const SiteRange& range)
+    {
+        auto [kept, permissions] = fShared->Read([](const summit::Profile& profile) {
+            std::set<std::string> kept;
+            for (const auto& [site, shields] : profile.siteShields)
+                if (shields.keepSignedIn) kept.insert(site);
+            std::vector<std::pair<std::string, std::string>> permissions;
+            for (const auto& [permission, origins] : profile.sitePermissions)
+                for (const auto& [origin, allowed] : origins) permissions.emplace_back(permission, origin);
+            return std::pair(std::move(kept), std::move(permissions));
+        });
+        const auto sites = summit::forgetting::SitesToClearSince(range.uses, range.since, range.usedBefore, kept);
+        for (const auto& [permission, saved] : permissions) {
+            if (summit::forgetting::ClearsPermission(sites, saved))
+                SaveSitePermission(permission, saved, std::nullopt);
+        }
+        if (sites.empty()) {
+            ClearBounces(range.since);
+            BMessage cleared(summit::kDataCleared);
+            cleared.AddInt32("kind", summit::kClearSiteDataRequest);
+            fPreferences.SendMessage(&cleared);
+            return;
+        }
+        fShared->SinceLastVisit().ForgetSiteData(sites, 0);
+        for (const auto& site : sites) fBounces.Remove(site);
+        fBouncesDirty = true;
+        SaveBounces();
+        Clear(summit::kClearSiteDataRequest, { B_WEBKIT_DATA_COOKIES | B_WEBKIT_DATA_CACHE | B_WEBKIT_DATA_LOCAL_STORAGE | B_WEBKIT_DATA_INDEXED_DB
+            | B_WEBKIT_DATA_SERVICE_WORKERS | B_WEBKIT_DATA_TRACKING_RECORDS, sites, 0, {} });
+        fClearBouncesAfter[fNextDataRequest] = range.since;
+    }
     void Clear(uint32 kind, const EngineClearing& clearing, bool note = true)
     {
         fDataRequests[++fNextDataRequest] = kind;
@@ -5393,6 +5462,7 @@ private:
     std::optional<summit::quitclearing::Note> fQuitNote;
     std::optional<summit::quitclearing::Pending> fPendingClears;
     std::map<uint64, uint64> fClearings;            // a request -> its note
+    std::map<uint64, SiteRange> fSiteRanges;        // a request for the sites' uses -> the time range
     std::map<std::string, uint64> fSiteNotes;       // Forget This Site, until its pages load again
     bool fLeftOver = false, fHoldForClearing = false, fQuitClearFailed = false, fClearingGivenUp = false;
     std::unique_ptr<BMessageRunner> fLeftOverDue;

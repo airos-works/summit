@@ -220218,17 +220218,19 @@ index 0000000000000000000000000000000000000000..574ed16658f0c14b1aa2e63208e990b8
 +#define WEBKIT_ENGINE_VERSION_HAIKU "@WebKit_HAIKU_MAJOR_VERSION@.@WebKit_HAIKU_MINOR_VERSION@.@WebKit_HAIKU_TINY_VERSION@"
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitContext.cpp b/Source/WebKit/UIProcess/API/haiku/WebKitContext.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..d11c5d44c56eb64f8dc72019aaaf830cc33003c2
+index 0000000000000000000000000000000000000000..1bec8afbaed73810194a928fbd5b933cc684a291
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitContext.cpp
-@@ -0,0 +1,2233 @@
+@@ -0,0 +1,2284 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
 +#include <unordered_set>
 +#include "WebKitContext.h"
 +
++#include "APIHTTPCookieStore.h"
 +#include "APIPageConfiguration.h"
++#include <WebCore/Cookie.h>
 +#include "BrowserCommandBrokerHaiku.h"
 +#include "BrowserTabRegistryHaiku.h"
 +#include "ContextualIdentitiesHaiku.h"
@@ -222141,6 +222143,55 @@ index 0000000000000000000000000000000000000000..d11c5d44c56eb64f8dc72019aaaf830c
 +        RunLoop::mainSingleton().dispatch(WTF::move(operation));
 +}
 +
++void BWebKitContext::FetchWebsiteDataUses(const BMessenger& reply, uint64 identifier)
++{
++    if (m_status != B_OK) {
++        BMessage message(B_WEBKIT_WEBSITE_DATA_SIZES);
++        message.AddUInt64("identifier", identifier);
++        message.AddString("error", "The website data could not be opened");
++        reply.SendMessage(&message, static_cast<BHandler*>(nullptr), 0);
++        return;
++    }
++    auto operation = [context = m_context, reply, identifier] {
++        Ref store = context->dataStore();
++        beginContainerDataOperationHaiku(context);
++        store->fetchData(websiteDataTypesHaiku(B_WEBKIT_DATA_ALL), { }, [context, reply, identifier](Vector<WebKit::WebsiteDataRecord> records) mutable {
++            Ref store = context->dataStore();
++            store->cookieStore().cookies([context, reply, identifier, records = WTF::move(records)](Vector<WebCore::Cookie>&& cookies) mutable {
++                endContainerDataOperationHaiku(context);
++                BMessage message(B_WEBKIT_WEBSITE_DATA_SIZES);
++                message.AddUInt64("identifier", identifier);
++                for (auto& record : records) {
++                    if (record.displayName.isEmpty() || !websiteRecordWithoutExtensionsHaiku(record))
++                        continue;
++                    message.AddString("site", makeUTF8CString(record.displayName).legacyCStringPointer());
++                    message.AddUInt64("size", 0);
++                }
++                // Milliseconds; 0 where the jar does not know.
++                HashMap<String, double> oldest;
++                for (auto& cookie : cookies) {
++                    auto domain = cookie.domain.startsWith('.') ? cookie.domain.substring(1) : cookie.domain;
++                    if (domain.isEmpty())
++                        continue;
++                    double date = std::isfinite(cookie.created) && cookie.created > 0 ? cookie.created : 0;
++                    auto added = oldest.add(domain, date);
++                    if (!added.isNewEntry)
++                        added.iterator->value = std::min(added.iterator->value, date);
++                }
++                for (auto& [domain, date] : oldest) {
++                    message.AddString("cookieDomain", makeUTF8CString(domain).legacyCStringPointer());
++                    message.AddInt64("cookieDate", static_cast<int64>(date / 1000));
++                }
++                reply.SendMessage(&message, static_cast<BHandler*>(nullptr), 0);
++            });
++        });
++    };
++    if (RunLoop::isMain())
++        operation();
++    else
++        RunLoop::mainSingleton().dispatch(WTF::move(operation));
++}
++
 +void BWebKitContext::SetNetworkSettings(const char* json)
 +{
 +    if (m_status != B_OK)
@@ -222457,10 +222508,10 @@ index 0000000000000000000000000000000000000000..d11c5d44c56eb64f8dc72019aaaf830c
 +}
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitContext.h b/Source/WebKit/UIProcess/API/haiku/WebKitContext.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..22bff958a007bf78f55ce753f696fb53d78ae5ad
+index 0000000000000000000000000000000000000000..ac9423b6e75ea262c4b656720386f92ec1a274ab
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitContext.h
-@@ -0,0 +1,1207 @@
+@@ -0,0 +1,1210 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -223490,6 +223541,9 @@ index 0000000000000000000000000000000000000000..22bff958a007bf78f55ce753f696fb53
 +    // The sites that keep B_WEBKIT_DATA_* data and how much, as
 +    // B_WEBKIT_WEBSITE_DATA_SIZES to reply. Extensions' own data is left out.
 +    void FetchWebsiteDataSizes(uint32 types, const BMessenger& reply, uint64 identifier);
++    // As FetchWebsiteDataSizes, with zero sizes and the oldest cookie
++    // creation time for each domain, in seconds. No names or values.
++    void FetchWebsiteDataUses(const BMessenger& reply, uint64 identifier);
 +    // Removes the B_WEBKIT_DATA_* data of the sites named as
 +    // FetchWebsiteDataSizes names them, their cookies included, and answers
 +    // B_WEBKIT_WEBSITE_DATA_REMOVED.
@@ -224052,10 +224106,10 @@ index 0000000000000000000000000000000000000000..443b286cf82b996d98a351878811062f
 +};
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitEmbedding.h b/Source/WebKit/UIProcess/API/haiku/WebKitEmbedding.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..ec6f814b05dfad30f32738ff135b9b240aed56b9
+index 0000000000000000000000000000000000000000..de95b53793fea5d33872548cf1695e684fcce7e7
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitEmbedding.h
-@@ -0,0 +1,94 @@
+@@ -0,0 +1,96 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -224113,6 +224167,8 @@ index 0000000000000000000000000000000000000000..ec6f814b05dfad30f32738ff135b9b24
 +    // Answers FetchWebsiteDataSizes(): "identifier", and for each site with
 +    // data repeated "site" (as WebKit names it: the registrable domain) and
 +    // "size" (uint64, bytes; cookies count for nothing). "error" on failure.
++    // FetchWebsiteDataUses adds paired cookieDomain (string) and
++    // cookieDate (int64 seconds since epoch, zero if unknown) fields.
 +    B_WEBKIT_WEBSITE_DATA_SIZES = 'wdsz'
 +};
 +
