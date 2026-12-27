@@ -1,0 +1,220 @@
+diff --git a/Source/WebCore/platform/network/curl/CurlProxySettings.h b/Source/WebCore/platform/network/curl/CurlProxySettings.h
+--- a/Source/WebCore/platform/network/curl/CurlProxySettings.h
++++ b/Source/WebCore/platform/network/curl/CurlProxySettings.h
+@@ -68,6 +68,20 @@
+     const String user() const { return m_url.user(); }
+     const String password() const { return m_url.password(); }
+ 
++#if USE(SUMMIT) && PLATFORM(WIN)
++    // Apply the proxy and resolver together, including when the network
++    // process restarts and is given its sessions again.
++    void setSecureDNS(String url, String addresses, bool automatic)
++    {
++        m_dnsURL = WTF::move(url);
++        m_dnsAddresses = WTF::move(addresses);
++        m_dnsAutomatic = automatic;
++    }
++    const String& dnsURL() const LIFETIME_BOUND { return m_dnsURL; }
++    const String& dnsAddresses() const LIFETIME_BOUND { return m_dnsAddresses; }
++    bool dnsAutomatic() const { return m_dnsAutomatic; }
++#endif
++
+     void setDefaultAuthMethod() { m_authMethod = kCURLAUTH_ANY; }
+     void setAuthMethod(long);
+     long authMethod() const { return m_authMethod; }
+@@ -78,6 +92,12 @@
+     WEBCORE_EXPORT IPCData toIPCData() const;
+     WEBCORE_EXPORT static CurlProxySettings fromIPCData(IPCData&&);
+ 
++#if USE(SUMMIT) && PLATFORM(WIN)
++    WEBCORE_EXPORT static CurlProxySettings fromIPCData(IPCData&&, String&&, String&&, bool);
++    String m_dnsURL;
++    String m_dnsAddresses;
++    bool m_dnsAutomatic { false };
++#endif
+     Mode m_mode { Mode::Default };
+     URL m_url;
+     String m_ignoreHosts;
+diff --git a/Source/WebCore/platform/network/curl/CurlProxySettings.cpp b/Source/WebCore/platform/network/curl/CurlProxySettings.cpp
+--- a/Source/WebCore/platform/network/curl/CurlProxySettings.cpp
++++ b/Source/WebCore/platform/network/curl/CurlProxySettings.cpp
+@@ -101,6 +101,15 @@
+     }
+ }
+ 
++#if USE(SUMMIT) && PLATFORM(WIN)
++CurlProxySettings CurlProxySettings::fromIPCData(IPCData&& ipcData, String&& url, String&& addresses, bool automatic)
++{
++    auto settings = fromIPCData(WTF::move(ipcData));
++    settings.setSecureDNS(WTF::move(url), WTF::move(addresses), automatic);
++    return settings;
++}
++#endif
++
+ CurlProxySettings CurlProxySettings::fromIPCData(CurlProxySettings::IPCData&& ipcData)
+ {
+     return WTF::switchOn(WTF::move(ipcData),
+diff --git a/Source/WebKit/Shared/curl/WebCoreArgumentCodersCurl.serialization.in b/Source/WebKit/Shared/curl/WebCoreArgumentCodersCurl.serialization.in
+--- a/Source/WebKit/Shared/curl/WebCoreArgumentCodersCurl.serialization.in
++++ b/Source/WebKit/Shared/curl/WebCoreArgumentCodersCurl.serialization.in
+@@ -24,6 +24,11 @@
+ 
+ [CreateUsing=fromIPCData] class WebCore::CurlProxySettings {
+     Variant<WebCore::CurlProxySettings::DefaultData, WebCore::CurlProxySettings::NoProxyData, WebCore::CurlProxySettings::CustomData> toIPCData();
++#if USE(SUMMIT) && PLATFORM(WIN)
++    String dnsURL();
++    String dnsAddresses();
++    bool dnsAutomatic();
++#endif
+ };
+ 
+ [Nested] struct WebCore::CurlProxySettings::DefaultData {
+diff --git a/Source/WebKit/UIProcess/API/C/curl/WKWebsiteDataStoreRefCurl.cpp b/Source/WebKit/UIProcess/API/C/curl/WKWebsiteDataStoreRefCurl.cpp
+--- a/Source/WebKit/UIProcess/API/C/curl/WKWebsiteDataStoreRefCurl.cpp
++++ b/Source/WebKit/UIProcess/API/C/curl/WKWebsiteDataStoreRefCurl.cpp
+@@ -55,6 +55,15 @@
+ }
+ 
+ #if USE(SUMMIT) && PLATFORM(WIN)
++extern "C" WK_EXPORT void WKSummitSetNetworkRoute(WKWebsiteDataStoreRef store, WKURLRef proxy, WKStringRef bypass, bool system, WKStringRef provider, WKStringRef addresses, bool automatic)
++{
++    using Settings = WebCore::CurlProxySettings;
++    auto settings = proxy ? Settings(URL { toWTFString(proxy).impl() }, toWTFString(bypass))
++        : Settings(system ? Settings::Mode::Default : Settings::Mode::NoProxy);
++    settings.setSecureDNS(toWTFString(provider), toWTFString(addresses), automatic);
++    toImpl(store)->setNetworkProxySettings(WTF::move(settings));
++}
++
+ // Summit's Tor windows (#609): the store gets a network process of its own,
+ // launched when it first needs one, so that its proxy (tor's SOCKS port), TLS
+ // sessions and connections never meet the other sessions'. False when the store
+diff --git a/Source/WebCore/platform/network/curl/CurlContext.cpp b/Source/WebCore/platform/network/curl/CurlContext.cpp
+--- a/Source/WebCore/platform/network/curl/CurlContext.cpp
++++ b/Source/WebCore/platform/network/curl/CurlContext.cpp
+@@ -746,12 +746,43 @@
+         static_cast<CurlSessionShareWin*>(userData)->m_locks[data].unlock();
+ }
+ 
++static Lock secureDNSLock;
++
++// Curl requests and WebSockets share this path. libcurl resolves only
++// direct connections here. A proxy resolves the destinations it carries.
++bool CurlHandle::useSecureDNSWin(bool retry)
++{
++    Locker locker { secureDNSLock };
++    auto& route = CurlContext::singleton().proxySettings();
++    if (route.dnsURL().isEmpty() || (retry && route.dnsAutomatic()))
++        return false;
++    auto host = m_url.host().convertToASCIILowercase();
++    if (!host.contains('.') || host.endsWith(".localhost"_s) || host.endsWith(".local"_s)
++        || host.endsWith(".internal"_s) || host.endsWith(".home.arpa"_s) || host.endsWith(".lan"_s))
++        return false;
++    if (!route.dnsAddresses().isEmpty()) {
++        m_localhostAlias.append(makeUTF8CString(route.dnsAddresses()));
++        curl_easy_setopt(m_handle, CURLOPT_RESOLVE, m_localhostAlias.head());
++    }
++    // Only automatic mode may fall back to the system resolver.
++    if (curl_easy_setopt(m_handle, CURLOPT_DOH_URL, makeUTF8CString(route.dnsURL()).legacyCStringPointer()) != CURLE_OK) {
++        if (!route.dnsAutomatic())
++            curl_easy_setopt(m_handle, CURLOPT_URL, "");
++        return false;
++    }
++    return route.dnsAutomatic();
++}
++
+ void CurlContext::setProxySettings(const CurlProxySettings& settings)
+ {
+     const auto& now = m_proxySettings;
+     const bool same = now.mode() == settings.mode() && now.url() == settings.url() && now.ignoreHosts() == settings.ignoreHosts()
++        && now.dnsURL() == settings.dnsURL() && now.dnsAddresses() == settings.dnsAddresses() && now.dnsAutomatic() == settings.dnsAutomatic()
+         && now.user() == settings.user() && now.password() == settings.password();
+-    m_proxySettings = settings;
++    {
++        Locker locker { secureDNSLock };
++        m_proxySettings = settings;
++    }
+     if (!same)
+         CurlSessionShareWin::forgetAll();
+ }
+diff --git a/Source/WebCore/platform/network/curl/CurlContext.h b/Source/WebCore/platform/network/curl/CurlContext.h
+--- a/Source/WebCore/platform/network/curl/CurlContext.h
++++ b/Source/WebCore/platform/network/curl/CurlContext.h
+@@ -327,6 +327,9 @@
+     void enableShareHandle();
+ 
+     void setURL(const URL&, LocalhostAlias);
++#if USE(SUMMIT) && PLATFORM(WIN)
++    bool useSecureDNSWin(bool retry = false);
++#endif
+     void enableSSL();
+ 
+     void appendRequestHeaders(const HTTPHeaderMap&);
+diff --git a/Source/WebCore/platform/network/curl/CurlRequest.h b/Source/WebCore/platform/network/curl/CurlRequest.h
+--- a/Source/WebCore/platform/network/curl/CurlRequest.h
++++ b/Source/WebCore/platform/network/curl/CurlRequest.h
+@@ -292,6 +292,10 @@
+ 
+     CurlResponse m_response;
+     bool m_didReceiveResponse { false };
++#if USE(SUMMIT) && PLATFORM(WIN)
++    bool m_dnsMayRetryWin { false };
++    bool m_dnsRetriedWin { false };
++#endif
+     bool m_didNotifyResponse { false };
+     bool m_didReturnFromNotify { false };
+     bool m_mustInvokeCancelTransfer { false };
+diff --git a/Source/WebCore/platform/network/curl/CurlRequest.cpp b/Source/WebCore/platform/network/curl/CurlRequest.cpp
+--- a/Source/WebCore/platform/network/curl/CurlRequest.cpp
++++ b/Source/WebCore/platform/network/curl/CurlRequest.cpp
+@@ -1062,6 +1062,7 @@
+ 
+     m_curlHandle->setURL(m_request.url(), m_localhostAlias);
+ #if PLATFORM(WIN) && USE(SUMMIT)
++    m_dnsMayRetryWin = m_curlHandle->useSecureDNSWin(m_dnsRetriedWin);
+     // The rest of a download (WKSummitResumeDownload): as it is stored, since a
+     // part of a coded file cannot be decoded, and over a new connection, since
+     // the one it came over may be dead.
+@@ -1656,6 +1657,21 @@
+             result = CURLE_GOT_NOTHING;
+     }
+ #if PLATFORM(WIN)
++    if (result == CURLE_COULDNT_RESOLVE_HOST && m_dnsMayRetryWin && !m_didReceiveResponse && !m_totalReceivedSize
++        && CurlContext::singleton().proxySettings().dnsAutomatic()) {
++        m_dnsRetriedWin = true;
++        finalizeTransfer();
++        m_response = CurlResponse { };
++        m_requestHeaderSize = 0;
++        m_requestHeaders = { };
++        runOnMainThread([this, protectedThis = Ref { *this }] {
++            if (isCancelled())
++                didCancelTransfer();
++            else
++                startWithJobManager();
++        });
++        return;
++    }
+     if (sendsAgainAfterLostConnectionSummit(result))
+         return;
+ #endif
+diff --git a/Source/WebCore/platform/network/curl/CurlStream.cpp b/Source/WebCore/platform/network/curl/CurlStream.cpp
+--- a/Source/WebCore/platform/network/curl/CurlStream.cpp
++++ b/Source/WebCore/platform/network/curl/CurlStream.cpp
+@@ -106,6 +106,7 @@
+     // WebKit sends the upgrade itself. Ask curl for a tunnel even for ws:
+     // otherwise CONNECT_ONLY hands us the HTTP proxy socket (#1001).
+     curl_easy_setopt(m_curlHandle->handle(), CURLOPT_HTTPPROXYTUNNEL, 1L);
++    bool dnsMayRetry = m_curlHandle->useSecureDNSWin();
+     auto proxy = m_curlHandle->getProxyUrl();
+ #endif
+ 
+@@ -132,6 +133,10 @@
+ 
+     auto errorCode = m_curlHandle->perform();
+ #if PLATFORM(WIN) && USE(SUMMIT)
++    if (errorCode == CURLE_COULDNT_RESOLVE_HOST && dnsMayRetry && CurlContext::singleton().proxySettings().dnsAutomatic()) {
++        curl_easy_setopt(m_curlHandle->handle(), CURLOPT_DOH_URL, nullptr);
++        errorCode = m_curlHandle->perform();
++    }
+     // A proxy may require authentication only for tunnels. Only a 407
+     // from CONNECT counts, never a response to the origin's upgrade.
+     if (proxy && !proxy->isEmpty() && m_curlHandle->getHttpConnectCode() == 407) {

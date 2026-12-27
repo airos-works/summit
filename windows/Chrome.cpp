@@ -571,10 +571,7 @@ void Window::paintStart(HDC buffer, const Colors& color, Tab& shown, RECT area, 
         RECT limits { px(40), y + px(156), width - px(40), y + px(232) };
         SelectObject(buffer, smallFont);
         SetTextColor(buffer, soft);
-        DrawTextW(buffer, kFingerprintingProtection
-            ? L"Summit isn’t Tor Browser: sites can tell it apart from Tor Browser users. Use Tor Browser when your safety depends on it."
-            : L"Tor hides your address. On Windows, sites can still recognise this computer by how it draws, and tell Summit apart from Tor Browser. "
-              L"Use Tor Browser when your safety depends on it.",
+        DrawTextW(buffer, L"Summit isn’t Tor Browser: sites can tell it apart from Tor Browser users. Use Tor Browser when your safety depends on it.",
             -1, &limits, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX | DT_END_ELLIPSIS);
     } else if (shown.failed) {
         auto taken = paintFailure(buffer, color, shown, area.top, area.bottom, width);

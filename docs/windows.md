@@ -773,9 +773,38 @@ work. `windows/PreferencePages.cpp` has the settings, one row each with the id o
 belongs in the index with `W` too, or the test `summit_settings_index` and the address field do not know that Windows
 has it.
 
-Not on Windows, because the engine's Windows port does not enforce it yet: secure DNS, fingerprinting protection,
-containers and more than one profile.
-The first setup and the Tor page say nothing else: `kFingerprintingProtection` in `windows/Browser.h` chooses their texts.
+### Secure DNS (#949)
+
+In **Network → Secure DNS**, Automatic upgrades a recognized Windows resolver to DNS over HTTPS.
+If the lookup fails it can retry with the system resolver. Off keeps the system resolver.
+Choosing Cloudflare, Cloudflare with malware blocking, Quad9, Mullvad, Google, NextDNS or a custom
+HTTPS endpoint uses that resolver without fallback for public hostnames. NextDNS needs its
+configuration ID and Custom needs a valid address before the selection takes effect.
+Local names still use the system resolver. Proxies resolve the names they carry and Tor keeps its own route.
+
+The Windows app uses the shared provider list in `src/core/NetworkSettings.cpp`. It passes
+the endpoint and bootstrap addresses to each ordinary and private store and disables speculative
+lookups while secure DNS is active. The same route is supplied to Summit's own transfers and sync.
+
+Containers, multiple profiles and spaces are separate Windows work.
+
+### Fingerprinting protection (#949)
+
+**Privacy → Protect against fingerprinting** is the protection of [fingerprinting.md](fingerprinting.md): the same noise,
+reduced values and known scripts, and a list of sites without it. Private windows, Tor windows and off-the-record visits
+protect every site, whatever the setting and the list say. A change holds for a page when it loads again.
+
+`windows/Fingerprinting.cpp` gives each session its choices (`WKSummitSetFingerprintingSite`), and
+`engine/windows/fingerprinting.patch` adds the protection and the site's salt to each main-frame navigation. Every
+session has a secret of its own, so the same site reads other values in a private window.
+
+On a page that is told it runs on a Mac, Control arrives as `metaKey`, as on Linux: such pages wait for the Command key.
+Editing keeps the same keys, and AltGr still types.
+
+Protected pages can use common Windows system fonts and downloaded web fonts. The font filter
+also covers CSS local sources. **Blend in** sends the Safari on macOS user agent to protected
+pages unless you selected a compatibility preset. It uses US English across the process pool,
+including sites on the exceptions list. Reload open pages after changing it.
 
 ### HTTPS only and Global Privacy Control (#949)
 

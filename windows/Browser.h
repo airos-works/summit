@@ -58,11 +58,6 @@ namespace fs = std::filesystem;
 // firstProfile: the one they were of.
 void tidyEngineFolders(const fs::path& localAppData, const fs::path& data, bool firstProfile);
 
-// Whether pages get noise in place of what a drawing looks like (#949). Not
-// yet: no text of Summit for Windows may promise it, and the Tor page says so.
-// Goes, with what it chooses between, once the engine does it.
-inline constexpr bool kFingerprintingProtection = false;
-
 template<typename T> struct Release {
     void operator()(T ref) const { WKRelease(ref); }
 };
@@ -1288,7 +1283,13 @@ struct Application {
     void watchProxy();
     network::ProxySettings proxyInForce() const;
     network::ProxySettings proxyApplied;
+    network::ResolvedDNS dnsApplied;
     void applyTracking();
+    void applyFingerprinting();
+    bool blendInLanguage { false };
+    void setFingerprintingOff(const std::string& site, bool off);
+    bool fingerprintingScriptsGiven = false;
+    std::map<std::string, int> fingerprintingGiven; // what the ordinary session was told, by site
     void redrawWindows();
     // Asks from when on, then clears what sites keep and the cache, or the cache alone.
     void askToClearSiteData(HWND owner, bool everything);

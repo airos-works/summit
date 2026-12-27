@@ -11,7 +11,7 @@ set(core "${root}/src/core")
 set(sources CloudSync SyncPanel SyncRecords SyncTabs SyncTransport SyncVault SavedDetails LocalSignIns LocalCards PaymentCards PasswordHealth PasswordReport PasswordSuggestion AutoFill FormHistory ExtensionPrivacy
     ExtensionArchiveInstall ExtensionBlocklist ExtensionCatalog ExtensionIdentity ExtensionManagement ExtensionPackage
     ExtensionStore ExtensionUpdate ExtensionUpdateCheck StoreOffer WebAppManifest
-    FindReplace AutoPictureInPicture DarkPages PageCapture PageSelection ScrollChrome SelectionSearch
+    FindReplace AutoPictureInPicture DarkPages Fingerprinting PageCapture PageSelection ScrollChrome SelectionSearch
     Address AddressField Bangs BeforeContact BookmarkIO BookmarkKeywords BookmarkQueries Bookmarks BrowserImport BrowserImportChromium BrowserImportFirefox BrowserImportArc BrowserImportZen BrowserImportArdia SidebarImport BrowserImportStore EngineCookies ContentBlocker ContentBlockerService FilterListText BlockElement Connection DownloadHistory DownloadPlace DownloadText CrashReport EnergySaver
     Favicon HistoryVisits ImportDatabase InternalPages LinkPrivacy ListsManifest LoadError LogText NetworkSettings RequestRoute PrivacyStats Profile ProfileWriter ProxyScript Protocol
     PageTweaks ReadingList ReleaseSignature SinceLastVisit SinceLastVisitScript Suggest Tor UpdateCheck UserAgent Zoom
@@ -168,6 +168,7 @@ target_sources(Summit PRIVATE ExternalLinks.cpp)
 target_sources(Summit PRIVATE Share.cpp)
 target_sources(Summit PRIVATE BusyTabs.cpp)
 target_sources(Summit PRIVATE Clearing.cpp)
+target_sources(Summit PRIVATE Fingerprinting.cpp)
 target_sources(Summit PRIVATE FocusMode.cpp EnergySaver.cpp WebsiteColors.cpp PrivateLock.cpp)
 target_sources(Summit PRIVATE SmallCommands.cpp TaskManager.cpp Processes.cpp)
 target_sources(Summit PRIVATE PageTweaks.cpp)

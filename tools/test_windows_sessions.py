@@ -12,7 +12,7 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 MAKES = re.compile(r'WKWebsiteDataStore(?:Create\w*DataStore|CreateWithConfiguration|GetDefaultDataStore)\s*\(')
-SETS = re.compile(r'WKWebsiteDataStore(?:Enable(?:Custom|Default)|Disable)NetworkProxySettings\s*\(')
+SETS = re.compile(r'(?:WKWebsiteDataStore(?:Enable(?:Custom|Default)|Disable)NetworkProxySettings|WKSummitSetNetworkRoute)\s*\(')
 PAGES = re.compile(r'WKPageConfigurationCreate\s*\(')
 # The function, how often it makes a store, sets a proxy, and makes a page's
 # configuration (which has the engine's own store until it is given one).
@@ -20,7 +20,7 @@ KNOWN = {
     'WKWebsiteDataStoreRef Application::dataStore(': (3, 0, 0),
     'Owned<WKPageConfigurationRef> Application::configuration(': (0, 0, 1),
     'void Application::setTorProxy(': (0, 1, 0),
-    'void Application::applyProxy(': (0, 3, 0),
+    'void Application::applyProxy(': (0, 1, 0),
     'void Translation::startPage(': (1, 1, 1),
     'void Tab::visitOffTheRecord(': (1, 0, 0), # and applyProxy
 }
@@ -52,7 +52,7 @@ for path in sorted((ROOT / 'windows').rglob('*')):
                 failures.append(f'{path.relative_to(ROOT)}:{number}: {line.strip()}')
         own += OWN in line and 'extern' not in line
         for kind, pattern in enumerate((MAKES, SETS, PAGES)):
-            if pattern.search(line):
+            if pattern.search(line) and not line.startswith('extern "C"'):
                 if function:
                     found[function][kind] += 1
                 else:

@@ -936,6 +936,7 @@ void Window::command(unsigned id)
         else if (id >= ChooseTab && id < ChoosePage) select(id - ChooseTab);
         else if (id >= AgentProvider && id - AgentProvider < UserAgentPresets().size()) {
             profile.userAgent = UserAgentPresets()[id - AgentProvider].id;
+            app.applyFingerprinting();
             for (auto& window : app.windows)
                 for (auto& item : window->tabs) item->applyUserAgent();
             app.schedule();

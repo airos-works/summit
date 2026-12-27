@@ -39,6 +39,9 @@
 #include <map>
 #include <mutex>
 #include <shellapi.h>
+#include <iphlpapi.h>
+#include <ws2tcpip.h>
+
 #include <sstream>
 #include <tuple>
 #include <WebKit/WKArray.h>
@@ -48,6 +51,9 @@
 #include <WebKit/WKURL.h>
 #include <WebKit/WKWebsiteDataStoreRefCurl.h>
 #include <WebKit/WKWebsiteDataStoreRef.h>
+
+extern "C" __declspec(dllimport) void WKSummitSetNetworkRoute(WKWebsiteDataStoreRef, WKURLRef proxy, WKStringRef bypass,
+    bool system, WKStringRef provider, WKStringRef addresses, bool automatic);
 
 // engine/windows/tor.patch.
 extern "C" __declspec(dllimport) void WKSummitWebsiteDataStoreSetCrossSiteCookieSites(WKWebsiteDataStoreRef, WKArrayRef hosts);
@@ -667,6 +673,20 @@ PreferencePage privacy(Application& app)
             app.schedule();
         }, true } }));
     rows.back().words = L"third-party cookies, cookie exceptions";
+    rows.push_back(toggle(app, "fingerprinting-protection", L"Protect against fingerprinting", profile.fingerprintingProtection,
+        L"Pages read canvas, WebGL and audio with a little noise, and see fewer details of this computer. Always on in private windows.", &Application::applyFingerprinting));
+    rows.push_back(toggle(app, "fingerprinting-blend-in", L"Blend in: tell protected sites this is Safari on a Mac", profile.fingerprintingBlendIn,
+        L"Pages use US English, including sites on the exceptions list. Reload open pages after changing this.", &Application::applyFingerprinting));
+    rows.back().enabled = profile.fingerprintingProtection;
+    std::vector<std::string> readable(profile.fingerprintingOff.begin(), profile.fingerprintingOff.end());
+    items.clear();
+    for (const auto& site : readable) items.push_back(wide(site));
+    rows.push_back(list("fingerprinting-sites", L"Sites without fingerprinting protection", L"For sites that do not work with it. A site includes its subdomains; reload its pages.", items, {
+        { L"Add…", [&app](int) {
+            if (const auto site = askSite(L"No fingerprinting protection on a site"); !site.empty()) app.setFingerprintingOff(site, true);
+        } },
+        { L"Remove", [&app, readable](int item) { app.setFingerprintingOff(readable[size_t(item)], false); }, true } }));
+    rows.back().words = L"canvas, webgl, fingerprinting exceptions, resist fingerprinting";
     rows.push_back(toggle(app, "https-only", L"Always use HTTPS", profile.httpsOnly,
         L"Warn before loading a page over http. Always on in Tor windows.", nullptr));
     rows.push_back(toggle(app, "global-privacy-control", L"Tell websites not to sell or share my data", profile.network.gpc,
@@ -739,6 +759,43 @@ PreferencePage network(Application& app)
         return {};
     }));
     rows.back().enabled = proxy.mode == "manual";
+    auto& dns = app.profile.network.dns;
+    std::vector<std::wstring> modes { L"Off", L"Automatic" };
+    int selected = dns.mode == "automatic" ? 1 : 0;
+    for (const auto& provider : network::SecureDNSProviders()) {
+        if (dns.mode == "provider" && dns.provider == provider.id) selected = int(modes.size());
+        modes.push_back(wide(provider.name));
+    }
+    if (dns.mode == "custom") selected = int(modes.size());
+    modes.push_back(L"Custom address");
+    rows.push_back(choice("secure-dns", L"Secure DNS", std::move(modes), selected, [&app](int index) {
+        auto& chosen = app.profile.network.dns;
+        const auto& providers = network::SecureDNSProviders();
+        chosen.mode = !index ? "off" : index == 1 ? "automatic" : size_t(index - 2) < providers.size() ? "provider" : "custom";
+        if (chosen.mode == "provider") chosen.provider = providers[size_t(index - 2)].id;
+        app.applyProxy();
+        app.schedule();
+        refreshPreferences();
+    }, (L"Automatic uses your name server over HTTPS when possible. Until you enter a valid NextDNS ID or custom address, Windows resolves names. Configured providers never fall back. Current resolver: "
+        + wide(app.dnsApplied.description)).c_str()));
+    rows.push_back(text("secure-dns-nextdns", L"NextDNS configuration ID", dns.nextDNSId, L"abcdef", [&app](const std::wstring& typed) -> std::wstring {
+        const auto value = Trim(utf8(typed));
+        if (value.empty() || value.find_first_not_of("0123456789abcdefABCDEF") != value.npos) return L"Enter the hexadecimal ID from NextDNS.";
+        app.profile.network.dns.nextDNSId = value;
+        app.applyProxy();
+        app.schedule();
+        return {};
+    }));
+    rows.back().enabled = dns.mode == "provider" && dns.provider == "nextdns";
+    rows.push_back(text("secure-dns-custom", L"DNS over HTTPS address", dns.customURL, L"https://resolver.example/dns-query", [&app](const std::wstring& typed) -> std::wstring {
+        const auto value = Trim(utf8(typed));
+        if (!network::ValidDoHURL(value)) return L"Enter a DNS over HTTPS address starting with https://.";
+        app.profile.network.dns.customURL = value;
+        app.applyProxy();
+        app.schedule();
+        return {};
+    }));
+    rows.back().enabled = dns.mode == "custom";
     std::vector<std::wstring> bridges;
     std::vector<std::string> ids;
     int chosen = -1;
@@ -1285,7 +1342,7 @@ void Application::applyPreferences()
         const bool isPrivate = pages == privatePreferences.get();
         WKPreferencesSetVideoPlaybackRequiresUserGesture(pages, profile.autoplay == "block");
         WKPreferencesSetAudioPlaybackRequiresUserGesture(pages, profile.autoplay != "allow");
-        const bool ahead = profile.preloadPages && !isPrivate && profile.contentBlocking != "aggressive";
+        const bool ahead = dnsApplied.mode == "system" && profile.preloadPages && !isPrivate && profile.contentBlocking != "aggressive";
         for (auto key : { L"LinkPrefetchEnabled", L"SpeculationRulesPrefetchEnabled", L"LinkPreconnect", L"LinkPreconnectEarlyHintsEnabled" }) set(key, ahead);
         WKPreferencesSetMinimumFontSize(pages, uint32_t(std::max(0, profile.minimumFontSize)));
         set(L"CaretBrowsingEnabled", profile.caretBrowsing);
@@ -1323,12 +1380,52 @@ namespace {
 // What Summit's own requests go through: read on their threads.
 std::mutex ownProxyLock;
 network::ProxySettings ownProxy;
+network::ResolvedDNS ownDNS;
+
+// The active adapters in Windows' preferred order. Never send a probe to
+// discover the provider. Automatic only upgrades a known resolver.
+std::vector<std::string> nameServers()
+{
+    ULONG size = 16384;
+    std::vector<BYTE> bytes;
+    ULONG result = ERROR_BUFFER_OVERFLOW;
+    for (int tries = 0; result == ERROR_BUFFER_OVERFLOW && tries < 4; ++tries) {
+        bytes.resize(size);
+        result = GetAdaptersAddresses(AF_UNSPEC, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_UNICAST | GAA_FLAG_SKIP_FRIENDLY_NAME,
+            nullptr, reinterpret_cast<IP_ADAPTER_ADDRESSES*>(bytes.data()), &size);
+    }
+    std::vector<std::string> addresses;
+    if (result != NO_ERROR) return addresses;
+    for (auto* adapter = reinterpret_cast<IP_ADAPTER_ADDRESSES*>(bytes.data()); adapter; adapter = adapter->Next) {
+        if (adapter->OperStatus != IfOperStatusUp || adapter->IfType == IF_TYPE_SOFTWARE_LOOPBACK) continue;
+        for (auto* dns = adapter->FirstDnsServerAddress; dns; dns = dns->Next) {
+            auto* address = dns->Address.lpSockaddr;
+            if (!address) continue;
+            char host[INET6_ADDRSTRLEN];
+            if (!getnameinfo(address, dns->Address.iSockaddrLength, host, sizeof(host), nullptr, 0, NI_NUMERICHOST))
+                addresses.emplace_back(host);
+        }
+    }
+    return addresses;
+}
+
 // The names and passwords typed for proxies in ordinary windows, by "host:port".
 std::map<std::string, std::pair<std::string, std::string>> ownProxySignIns;
 
 bool ownWay(CURL* curl, const std::string& url, bool& proxied)
 {
     std::lock_guard lock(ownProxyLock);
+    if (ownDNS.mode != "system") {
+        if (curl_easy_setopt(curl, CURLOPT_DOH_URL, ownDNS.url.c_str()) != CURLE_OK) return false;
+        if (auto entry = network::CurlResolveEntry(ownDNS); !entry.empty()) {
+            // libcurl borrows this list through the transfer, including if
+            // Preferences change meanwhile. Only preset providers have one.
+            static std::map<std::string, std::shared_ptr<curl_slist>> lists;
+            auto& list = lists[entry];
+            if (!list) list.reset(curl_slist_append(nullptr, entry.c_str()), curl_slist_free_all);
+            if (!list || curl_easy_setopt(curl, CURLOPT_RESOLVE, list.get()) != CURLE_OK) return false;
+        }
+    }
     // Of the environment, which null gives back to a handle that had another.
     if (ownProxy.mode == "system")
         return curl_easy_setopt(curl, CURLOPT_PROXY, nullptr) == CURLE_OK && curl_easy_setopt(curl, CURLOPT_NOPROXY, nullptr) == CURLE_OK;
@@ -1355,14 +1452,16 @@ network::ProxySettings Application::proxyInForce() const
 
 // Before anything can send: Summit's own requests, and sync's helper. Where
 // the person follows Windows and it has none, the environment's counts, as in
-// the engine. Windows has no secure DNS of Summit's own: names go to the
-// proxy or to the system.
+// the engine. Direct connections follow the same resolver as pages.
 void Application::takeProxy()
 {
     proxyApplied = proxyInForce();
+    const auto& dns = profile.network.dns;
+    dnsApplied = network::ResolveSecureDNS(dns, dns.mode == "automatic" ? nameServers() : std::vector<std::string> { });
     {
         std::lock_guard lock(ownProxyLock);
         ownProxy = proxyApplied;
+        ownDNS = dnsApplied;
     }
     network::SetProxyRefused([] {
         std::lock_guard lock(ownProxyLock);
@@ -1371,8 +1470,8 @@ void Application::takeProxy()
     network::SetOwnRequestWay(ownWay);
     sync::SetHelperNetworkSource([](const std::vector<std::string>& hosts) -> std::optional<sync::HelperNetwork> {
         std::lock_guard lock(ownProxyLock);
-        if (ownProxy.mode == "system") return std::nullopt;
-        auto helper = network::HelperNetworkFor(ownProxy, {}, hosts);
+        if (ownProxy.mode == "system" && ownDNS.mode == "system") return std::nullopt;
+        auto helper = network::HelperNetworkFor(ownProxy, ownDNS, hosts);
         if (const auto known = ownProxySignIns.find(network::ProxyServer(helper.proxy)); known != ownProxySignIns.end())
             std::tie(helper.proxyUser, helper.proxyPassword) = known->second;
         return helper;
@@ -1439,13 +1538,14 @@ void Application::applyTracking()
     for (auto* data : { privateStore.get(), torStore.get() })
         if (data) WKWebsiteDataStoreSetResourceLoadStatisticsEnabled(data, true);
     for (const auto& visit : openVisits()) WKWebsiteDataStoreSetResourceLoadStatisticsEnabled(visit->store.get(), true);
+    applyFingerprinting(); // for a session that is new
 }
 
 void Application::applyProxy()
 {
-    applyPreferences(); // a proxy keeps WebRTC to relays
     const bool script = proxyApplied.mode == "pac";
     takeProxy();
+    applyPreferences(); // proxy keeps WebRTC to relays, secure DNS disables speculative lookups
     if (script != (proxyApplied.mode == "pac")) {
         for (const auto& window : windows)
             if (auto* shown = window->tab()) window->translationChanged(*shown);
@@ -1460,11 +1560,9 @@ void Application::applyProxy()
     for (const auto& visit : visits) stores.push_back(visit->store.get());
     for (auto* data : stores) {
         if (!data) continue;
-        if (!route.proxy.empty()) {
-            auto url = adopt(WKURLCreateWithUTF8CString(route.proxy.c_str()));
-            WKWebsiteDataStoreEnableCustomNetworkProxySettings(data, url.get(), wkString(wide(route.noProxy)).get());
-        } else if (proxy.mode == "none") WKWebsiteDataStoreDisableNetworkProxySettings(data);
-        else WKWebsiteDataStoreEnableDefaultNetworkProxySettings(data);
+        auto url = adopt(route.proxy.empty() ? nullptr : WKURLCreateWithUTF8CString(route.proxy.c_str()));
+        WKSummitSetNetworkRoute(data, url.get(), wkString(wide(route.noProxy)).get(), proxy.mode != "none",
+            wkString(wide(dnsApplied.url)).get(), wkString(wide(network::CurlResolveEntry(dnsApplied))).get(), dnsApplied.mode == "automatic");
     }
 }
 }

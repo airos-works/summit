@@ -11,7 +11,8 @@ each site and each session, or the same on every Summit install.
 It is Brave's approach for read-back (#322) and Safari's for the plain values
 (#323), built on WebKit's own advanced privacy protections.
 
-Summit for Windows does not have it yet (#949).
+On Windows, the installed font list uses common Windows families. See
+[Windows fingerprinting protection](windows.md#fingerprinting-protection-949) for Blend in and language settings.
 
 ## What the user sees
 

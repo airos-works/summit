@@ -79,6 +79,8 @@ int main(int argc, char** argv)
     }
     Expect(Lists("typos", si::kWindows, "spell-checking"), "Windows spelling switch");
     Expect(Lists("dictionary", si::kWindows, "spelling-language"), "Windows spelling languages");
+    Expect(Lists("blend in", si::kWindows, "fingerprinting-blend-in"), "Windows Blend in");
+    Expect(First("doh", si::kWindows) == "secure-dns", "Windows secure DNS choices");
     constexpr si::Platform kPlatforms[] = {si::kAirOS, si::kGNOME, si::kKDE, si::kWindows};
     std::set<std::string_view> ids;
     for (const auto& setting : si::All()) {

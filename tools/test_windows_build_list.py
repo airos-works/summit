@@ -14,7 +14,6 @@ NOT_BUILT = {
     'DevTools': "the developer tools are the engine's own on Windows",
     'DevToolsElements': 'as DevTools',
     'DevToolsFormat': 'as DevTools',
-    'Fingerprinting': 'Windows has no fingerprinting protection yet',
     'FrequentSites': "Android's start page",
     'McpInspector': 'as DevTools',
     'PrivacyTest': 'Windows has no privacy self-test yet',
