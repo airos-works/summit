@@ -367,17 +367,32 @@ Speedometer 3.1 and everyday pages:
 SUMMIT_ANDROID_PGO=generate SUMMIT_ENGINE_BUILD_DIR=$SUMMIT_ANDROID_ROOT/build/engine-arm64-pgogen \
     tools/android/build-engine.sh arm64 install          # instrumented engine
 tools/android/stage-engine.py arm64 && (cd android && ./gradlew :app:assembleDebug)
-# install it, put JSC_numberOfGCMarkers=1 in files/summit.env, run
-# https://browserbench.org/Speedometer3.1/?startAutomatically=true twice and some sites, then:
-adb exec-out "run-as works.airos.summit tar cf - files/pgo" | tar xf - -C /tmp/pgo
-$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-profdata merge -o summit.profdata /tmp/pgo/files/pgo/*.profraw
-# (*.profraw only: a .profraw.writing is a write cut off when Android ended the process)
-SUMMIT_ANDROID_PGO=use:summit.profdata tools/android/build-engine.sh arm64 install
+# Install the debug APK on the training phone. Use a separate app ID or test device.
+ANDROID_SERIAL=DEVICE tools/android/record-profile.py training --package works.airos.summit \
+    --speedometer .cache/speedometer-3.1 \
+    --llvm-profdata "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-profdata"
+SUMMIT_ANDROID_PGO=use:training/summit.profdata tools/android/build-engine.sh arm64 install
 ```
+
+Use a new output folder and keep the phone unlocked. The recorder stops
+the selected app, runs two full Speedometer passes and scrolls the six
+sites in `tools/pgo/workload.json`. It uses the shared benchmark server
+over adb reverse. It refuses to overwrite an existing `files/summit.env`.
+Only complete counter files are merged. `tools/pgo/check-capture.py`
+checks for web, network and UI activity before the profile is accepted.
+Keep the unmerged counters and benchmark results for diagnosis.
+
+To measure drift, run `tools/pgo/check-fit.py` on the optimized arm64
+build directory with `--llvm-profdata` and `--llvm-nm` from the same NDK.
+It recompiles a sample of translation units. See [profile checks](pgo.md).
+Compare optimized builds on the same engine revision in alternating
+runs on one phone. Scores from the instrumented build include the cost of
+collecting counts.
 
 Android ends app processes without running exit handlers, so each process of
 the instrumented engine writes its counters itself every 10 seconds
-(`files/pgo/<pid>.profraw`, `WTF::initialize`). The targets of indirect calls
+(`files/pgo/<pid>.profraw` by default, `files/pgo-PORT/<pid>.profraw`
+with the recorder, in `WTF::initialize`). The targets of indirect calls
 are profiled, so the optimized engine calls the hot targets of indirect and
 virtual calls directly (after a check) and can inline them; memcpy/memset
 sizes are not (`-pgo-instr-memop=false`). With every value profiled and

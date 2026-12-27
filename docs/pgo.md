@@ -256,7 +256,9 @@ resemble real use, so the arm64 engine has no profile yet.
 
 ## Android and Windows
 
-The workload is the same. On Android serve it on the host and forward the
+For Android arm64, [record-profile.py](android.md#profile-guided-optimization-arm64)
+automates two Speedometer runs and the six scrolled sites on a phone.
+To train with the full workload by hand, serve it on the host and forward the
 port (`adb reverse tcp:8940 tcp:8940`), open
 `http://127.0.0.1:8940/__pgo/segment/NAME` in the instrumented app, wait
 for `OUT/serve/NAME.done`, then stop the app, collect and clear `files/pgo`
@@ -322,14 +324,28 @@ compiles about fifty units with hot code again, with the compiler's warnings
 about the profile on, and prints how many functions have changed or are new
 and what share of the counts the changed ones held. It needs a
 configured Clang build that uses a profile, writes nothing into it and takes
-about eight minutes with four jobs on a busy server. It was tried on Linux
-x86_64 only; the cross-build for Windows has other compiler options and is not
-supported. On Linux:
+about eight minutes with four jobs on a busy server. It has been tried on Linux
+x86_64 and Android arm64. The Windows cross-build uses different compiler
+options and is unsupported. For Linux, run
 
 ```sh
 . tools/linux/env.sh
 tools/linux/run.sh python3 tools/pgo/check-fit.py "$SUMMIT_LINUX_ROOT/build/engine-x86_64"
 ```
+
+For Android, use the same host paths as the build and the NDK's tools.
+
+```sh
+LLVM="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+tools/pgo/check-fit.py "$SUMMIT_ANDROID_ROOT/build/engine-arm64" \
+    --llvm-profdata "$LLVM/llvm-profdata" --llvm-nm "$LLVM/llvm-nm"
+```
+
+On 27 December 2026, 47 sampled units covered 12.2 % of the Android
+profile of 13 December. Of 12,186 functions, 592 had changed, including
+54 of the 500 hottest. They accounted for 21 % of counts in the sample.
+The sample measures coverage loss. Compare alternating runs on a phone
+to measure the effect on speed.
 
 On 25 December 2026 the Linux x86_64 profile of 18 December, made before the
 merge of upstream WebKit on the 19th, had lost 29 % of the counts in that
