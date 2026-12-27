@@ -201414,10 +201414,10 @@ index 0000000000000000000000000000000000000000..d3820297b3485b7ea4aa71daf78b19e4
 +#endif
 diff --git a/Source/WebKit/Platform/summit/SummitBytecodeCache.cpp b/Source/WebKit/Platform/summit/SummitBytecodeCache.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..591f69b09f564a841a5a0dba45fe797247b0fd2d
+index 0000000000000000000000000000000000000000..70d66de7d71e511e693b8c1e4d797e989828dff0
 --- /dev/null
 +++ b/Source/WebKit/Platform/summit/SummitBytecodeCache.cpp
-@@ -0,0 +1,255 @@
+@@ -0,0 +1,277 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -201444,7 +201444,7 @@ index 0000000000000000000000000000000000000000..591f69b09f564a841a5a0dba45fe7972
 +#include <utime.h>
 +#include <wtf/FileSystem.h>
 +#include <wtf/NeverDestroyed.h>
-+#include <wtf/Threading.h>
++#include <wtf/MonotonicTime.h>
 +#include <wtf/WorkQueue.h>
 +#include <wtf/text/MakeString.h>
 +
@@ -201453,8 +201453,13 @@ index 0000000000000000000000000000000000000000..591f69b09f564a841a5a0dba45fe7972
 +
 +using namespace WebCore;
 +
-+static constexpr uint64_t directoryLimit = 320 * MB;
-+static constexpr uint64_t directoryTarget = 240 * MB;
++// Include space the cache can reclaim, so filling it doesn't shrink its budget.
++static uint64_t directoryLimit(const String& path, uint64_t used)
++{
++    auto free = FileSystem::volumeFreeSpace(path.impl()).value_or(0);
++    return std::clamp<uint64_t>((free + used) / 100, 16 * MB, 320 * MB);
++}
++
 +// YouTube's file is 44 MB.
 +static constexpr uint64_t fileLimit = 128 * MB;
 +
@@ -201474,61 +201479,75 @@ index 0000000000000000000000000000000000000000..591f69b09f564a841a5a0dba45fe7972
 +    return base && *base == '/' && !(setting && !strcmp(setting, "0"));
 +}
 +
-+// Oldest files first, until the directory is under its target; other
-+// builds' directories go whole. Once per process, well after it starts.
++// Writes go to a thread of their own: the file is synced before it replaces
++// the old one, since BFS journals only metadata and after a power cut a
++// renamed file could hold stale blocks, which JavaScriptCore would decode.
++static WorkQueue& writerQueue()
++{
++    static NeverDestroyed<Ref<WorkQueue>> queue = WorkQueue::create("Bytecode cache writer"_s, WorkQueue::QOS::Utility);
++    return queue.get();
++}
++
++// Run on the writer queue so a scan never races a pending rename.
++static void prune(const String& current)
++{
++    struct Entry {
++        UTF8CString path;
++        uint64_t size;
++        time_t time;
++    };
++    Vector<Entry> entries;
++    uint64_t total = 0;
++    time_t now = time(nullptr);
++    for (auto& siteName : FileSystem::listDirectory(current.impl())) {
++        String site = FileSystem::pathByAppendingComponent(current, siteName);
++        // Files of builds before the site folders (summit#461).
++        if (FileSystem::fileType(site.impl()) != FileSystem::FileType::Directory) {
++            FileSystem::deleteFile(site.impl());
++            continue;
++        }
++        unsigned files = 0;
++        for (auto& name : FileSystem::listDirectory(site.impl())) {
++            auto path = makeUTF8CString(FileSystem::pathByAppendingComponent(site, name));
++            struct stat info;
++            if (stat(path.legacyCStringPointer(), &info) || !S_ISREG(info.st_mode))
++                continue;
++            ++files;
++            // A write that never finished.
++            if (endsWith(name, ".tmp"_s)) {
++                if (now - info.st_mtime > 60)
++                    unlink(path.legacyCStringPointer());
++                continue;
++            }
++            entries.append({ WTF::move(path), static_cast<uint64_t>(info.st_size), info.st_mtime });
++            total += info.st_size;
++        }
++        if (!files)
++            FileSystem::deleteEmptyDirectory(site.impl());
++    }
++    auto limit = directoryLimit(current, total);
++    if (total <= limit)
++        return;
++    std::sort(entries.begin(), entries.end(), [](auto& a, auto& b) { return a.time < b.time; });
++    for (auto& entry : entries) {
++        if (total <= limit * 3 / 4)
++            break;
++        if (!unlink(entry.path.legacyCStringPointer()))
++            total -= entry.size;
++    }
++}
++
++// Only the initial scan needs to look for folders from older builds.
 +static void pruneDirectories(const String& base, const String& current)
 +{
-+    Thread::create("Bytecode cache pruning"_s, [base = base.isolatedCopy(), current = current.isolatedCopy()] {
-+        sleep(30_s);
++    writerQueue().dispatchAfter(30_s, [base = base.isolatedCopy(), current = current.isolatedCopy()] {
 +        for (auto& name : FileSystem::listDirectory(base.impl())) {
 +            String path = FileSystem::pathByAppendingComponent(base, name);
 +            if (path != current && FileSystem::fileType(path.impl()) == FileSystem::FileType::Directory)
 +                FileSystem::deleteNonEmptyDirectory(path.impl());
 +        }
-+        struct Entry {
-+            UTF8CString path;
-+            uint64_t size;
-+            time_t time;
-+        };
-+        Vector<Entry> entries;
-+        uint64_t total = 0;
-+        time_t now = time(nullptr);
-+        for (auto& siteName : FileSystem::listDirectory(current.impl())) {
-+            String site = FileSystem::pathByAppendingComponent(current, siteName);
-+            // Files of builds before the site folders (summit#461).
-+            if (FileSystem::fileType(site.impl()) != FileSystem::FileType::Directory) {
-+                FileSystem::deleteFile(site.impl());
-+                continue;
-+            }
-+            unsigned files = 0;
-+            for (auto& name : FileSystem::listDirectory(site.impl())) {
-+                auto path = makeUTF8CString(FileSystem::pathByAppendingComponent(site, name));
-+                struct stat info;
-+                if (stat(path.legacyCStringPointer(), &info) || !S_ISREG(info.st_mode))
-+                    continue;
-+                ++files;
-+                // A write that never finished.
-+                if (endsWith(name, ".tmp"_s)) {
-+                    if (now - info.st_mtime > 60)
-+                        unlink(path.legacyCStringPointer());
-+                    continue;
-+                }
-+                entries.append({ WTF::move(path), static_cast<uint64_t>(info.st_size), info.st_mtime });
-+                total += info.st_size;
-+            }
-+            if (!files)
-+                FileSystem::deleteEmptyDirectory(site.impl());
-+        }
-+        if (total <= directoryLimit)
-+            return;
-+        std::sort(entries.begin(), entries.end(), [](auto& a, auto& b) { return a.time < b.time; });
-+        for (auto& entry : entries) {
-+            if (total <= directoryTarget)
-+                break;
-+            if (!unlink(entry.path.legacyCStringPointer()))
-+                total -= entry.size;
-+        }
-+    }, ThreadType::Unknown, ThreadQOS::Background)->detach();
++        prune(current);
++    });
 +}
 +
 +// Cached bytecode can only be read by the JavaScriptCore that wrote it. Its
@@ -201606,15 +201625,6 @@ index 0000000000000000000000000000000000000000..591f69b09f564a841a5a0dba45fe7972
 +    return true;
 +}
 +
-+// Writes go to a thread of their own: the file is synced before it replaces
-+// the old one, since BFS journals only metadata and after a power cut a
-+// renamed file could hold stale blocks, which JavaScriptCore would decode.
-+static WorkQueue& writerQueue()
-+{
-+    static NeverDestroyed<Ref<WorkQueue>> queue = WorkQueue::create("Bytecode cache writer"_s, WorkQueue::QOS::Utility);
-+    return queue.get();
-+}
-+
 +void write(PAL::SessionID sessionID, const RegistrableDomain& site, const String& name, uint64_t replacing, SharedMemory::Handle&& handle)
 +{
 +    auto path = pathFor(sessionID, site, name);
@@ -201627,7 +201637,13 @@ index 0000000000000000000000000000000000000000..591f69b09f564a841a5a0dba45fe7972
 +    // A burst of modules can queue many mappings behind a slow fsync().
 +    memory->closeMappingDescriptorHaiku();
 +#endif
-+    writerQueue().dispatch([path = path.isolatedCopy(), memory = memory.releaseNonNull(), replacing] {
++    writerQueue().dispatch([path = path.isolatedCopy(), memory = memory.releaseNonNull(), replacing, folder = directory().isolatedCopy()] {
++        // Only the serial writer reads or changes these counters (#1272).
++        static uint64_t writtenSinceScan = 0;
++        static auto lastScan = MonotonicTime::now();
++        auto limit = directoryLimit(folder, 0);
++        if (memory->size() > limit / 2)
++            return;
 +        auto start = MonotonicTime::now();
 +        auto pathUTF8 = makeUTF8CString(path);
 +        // Another web process may have replaced the file since this one read it.
@@ -201647,6 +201663,12 @@ index 0000000000000000000000000000000000000000..591f69b09f564a841a5a0dba45fe7972
 +        }
 +        if (trace())
 +            fprintf(stderr, "bytecode cache: network process wrote %zu bytes in %.1f ms to %s\n", memory->size(), (MonotonicTime::now() - start).milliseconds(), pathUTF8.legacyCStringPointer());
++        writtenSinceScan += memory->size();
++        if (writtenSinceScan >= limit / 8 || MonotonicTime::now() - lastScan >= 5_min) {
++            prune(folder);
++            writtenSinceScan = 0;
++            lastScan = MonotonicTime::now();
++        }
 +    });
 +}
 +
