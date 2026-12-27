@@ -1,5 +1,53 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 26 December 2026 — Inserted rules and listeners no longer restyle the whole page (#1264, #1265)
+
+Two small changes by a script made WebKit compute the style of every element
+again:
+
+- **`insertRule()`**, which CSS-in-JS libraries call for each rule they add. Now
+  only the elements that the new rules can concern are restyled, as for a new
+  `<style>` element. Everything is restyled as before when that can't be told.
+- **The first or last touch or wheel listener on the document.** WebKit keeps the
+  kinds of listeners in the style, as an inherited value. Now this value alone is
+  passed on to the elements below, without computing their styles.
+
+Style and layout after the change, on a page of 3,000 elements (POCO C95 Pro,
+Android 16, medians):
+
+| Change | Before | Now | Chrome |
+|---|---|---|---|
+| `insertRule()`, rule concerns no element | 20 to 22 ms | 0 to 2 ms | 1.3 to 2.6 ms |
+| touch or wheel listener on the document | 26 to 28 ms | 0 ms | 0.1 ms |
+
+To repeat the microbenchmarks, load `tests/style-mutations.html` and
+compare the medians with the environment switches below. On an x86-64
+air/OS machine with the 27 December release, inserting first and last both
+took 7 ms with full restyling and less than the clock resolution with the
+optimization. The new style element and listener tests read 0 ms in both
+modes on this machine.
+
+nytimes.com with both changes off and on in turn, medians of 23 and 24 loads.
+The phone's hardware video decoder didn't work at the time (#1251), in both modes
+alike:
+
+| | Off | On |
+|---|---|---|
+| DOMContentLoaded | 3,846 ms | 3,425 ms (p 0.02) |
+| First picture | 856 ms | 734 ms (no difference shown, p 0.08) |
+
+Checked on the same phone: `tests/insert-rule.html` (64 cases),
+`tests/insert-rule-random.html` (random insertions, deletions and class changes
+compared with a page that had the rules from the start),
+`tests/document-touch-listeners.html` (28 cases with real swipes), 38 cases of
+`touch-action`, sheets of an extension, and 669 test files of WPT with the same
+results in both modes. The random test found styles that were wrong with and
+without the change: that is #1315.
+
+`SUMMIT_INSERT_RULE_RESTYLE=all` and `SUMMIT_LISTENER_RESTYLE=all` restyle
+everything as before. `SUMMIT_INSERT_RULE_RESTYLE=verify` restyles everything
+after each insertion and logs what differs.
+
 ## 26 December 2026 — Memory across 20 Linux tabs (#753)
 
 With Mesa software drawing on GNOME, [be8ea0446](https://github.com/airos-works/summit/commit/be8ea0446)

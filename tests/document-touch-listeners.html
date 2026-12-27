@@ -1,0 +1,26 @@
+<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width"><title>Touch listeners on the document</title>
+<!-- Summit #1265. Swipe up over the middle of the page, again and again, at least 2 s apart (or: adb shell input swipe 360 1000 360 700 250).
+     Each swipe tests one case: which listeners get the touch, and whether the page may still scroll. The page ends with "wrong: 0". -->
+<style>body{margin:0;font:14px sans-serif;height:9000px}#o{position:fixed;top:0;left:0;right:0;background:#ffd;white-space:pre-wrap;z-index:9;pointer-events:none}
+#in{position:absolute;top:0;left:0;right:0;height:9000px;background:linear-gradient(#def,#fed)}#box{position:fixed;inset:120px 0 0 0;display:none;overflow:auto;background:#efe}#box div{height:5000px}
+#lay{position:fixed;inset:120px 0 0 0;display:none;background:#fee;will-change:transform}iframe{position:fixed;inset:120px 0 0 0;width:100%;height:100%;border:0;display:none;background:#eef}</style>
+<div id=in></div><div id=box><div>box</div></div><div id=lay>layer</div><iframe id=fr srcdoc="<!doctype html><body style='margin:0;height:5000px'>frame"></iframe><p id=o>swipe up</p><script>
+const $=i=>document.getElementById(i),log=[],wrong=[];let hits=0,cancelable=0;
+const stop=e=>{hits++;if(e.cancelable){cancelable++;e.preventDefault()}},see=e=>{hits++};
+const on=(t,f,p)=>()=>t().addEventListener("touchmove",f,{passive:p}),off=(t,f)=>()=>t().removeEventListener("touchmove",f);
+const doc=()=>document,win=()=>window,inn=()=>$("in"),box=()=>$("box"),lay=()=>$("lay"),fd=()=>$("fr").contentDocument;
+const show=(e,v)=>()=>{$(e).style.display=v?"block":"none"};
+// [name, what to do before the swipe, listener called, page (or box, frame) scrolls]
+const C=[["nothing",[],0,1],["document, not passive",[on(doc,stop,false)],1,0],["removed",[off(doc,stop)],0,1],["document, passive",[on(doc,see,true)],1,1],["passive one removed",[off(doc,see)],0,1],
+["window, not passive",[on(win,stop,false)],1,0],["window and document",[on(doc,see,true)],1,0],["window's removed",[off(win,stop)],1,1],["none again",[off(doc,see)],0,1],
+["element, not passive",[on(inn,stop,false)],1,0],["and document, passive",[on(doc,see,true)],1,0],["element's removed",[off(inn,stop)],1,1],["none left",[off(doc,see)],0,1],
+["box that scrolls, document not passive",[show("box",1),on(doc,stop,false)],1,0,box],["box, nothing",[off(doc,stop)],0,1,box],["box's own, not passive",[on(box,stop,false)],1,0,box],["box's removed",[off(box,stop),show("box",0)],0,1],
+["own layer, document not passive",[show("lay",1),on(doc,stop,false)],1,0],["own layer, nothing",[off(doc,stop)],0,1],["own layer's, not passive",[on(lay,stop,false)],1,0],["own layer added after the listener",[off(lay,stop),show("lay",0),on(doc,stop,false),show("lay",1)],1,0],["layer gone",[off(doc,stop),show("lay",0)],0,1],
+["frame, its document not passive",[show("fr",1),()=>fd().addEventListener("touchmove",stop,{passive:false})],1,0,()=>fd().scrollingElement],["frame, listener of the page only",[()=>fd().removeEventListener("touchmove",stop),on(doc,stop,false)],0,1,()=>fd().scrollingElement],["frame gone",[show("fr",0)],1,0],["end",[off(doc,stop)],0,1],
+["page styles rebuilt with a listener",[on(doc,stop,false),()=>{document.documentElement.style.writingMode="horizontal-tb";document.head.append(Object.assign(document.createElement("style"),{textContent:"body{color:#111}@font-face{font-family:q;src:local(q)}"}))}],1,0],["and without",[off(doc,stop)],0,1]];
+let i=-1,before=0,busy=1;const sc=()=>C[i][4]?C[i][4]().scrollTop:scrollY;
+const next=()=>{if(++i>=C.length){o.textContent="cases: "+C.length+", wrong: "+wrong.length+"\n"+wrong.join("\n");window.result=wrong;if(window.report)report(C.length,wrong,log);return}
+ scrollTo(0,300);C[i][1].forEach(f=>f());if(C[i][4])C[i][4]().scrollTop=100;hits=cancelable=0;o.textContent=(i+1)+"/"+C.length+" "+C[i][0]+" (wrong so far: "+wrong.length+")";setTimeout(()=>{before=sc();busy=0;if(window.ready)ready(i)},700)};
+const done=()=>{if(busy)return;busy=1;setTimeout(()=>{const [n,,h,s]=C[i],H=+(hits>0),S=+(Math.abs(sc()-before)>20);log.push([n,hits,cancelable,Math.round(sc()-before)]);if(H!=h||S!=s)wrong.push(n+": listener "+(H?"called":"not called")+", "+(S?"scrolled":"did not scroll"));next()},900)};
+const watch=w=>{w.addEventListener("pointerup",done,true);w.addEventListener("pointercancel",done,true)};watch(window);onload=()=>{watch($("fr").contentWindow);setTimeout(next,300)};
+</script>
