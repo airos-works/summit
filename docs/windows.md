@@ -3297,11 +3297,38 @@ a particular decoder.
 In a window the corresponding 1080p60 counts were 29, 16, 24 and 15, 6, 4.
 The HEVC 1080p30 clip played all 150 frames in a window both ways.
 
-Frame loss at 4K remains. Repeat the decoder comparisons above on the
-physical adapter, recording the driver and supported formats. Test at
-125% and across two monitors, including canvas reads, seeking and resizing.
-Compare **Video Decode** activity before, during and after playback and
-check sound against picture on the physical output.
+**Decoder tests on 28 December.** Windows 10, Intel UHD 8086:46d1,
+driver 31.0.101.4502, one attached 3840×2160 output at 192 DPI (200%).
+At both 1080p and 2160p the driver offered nine H.264 configurations,
+six each for HEVC Main and Main 10, and five each for VP9 and AV1 profile 0.
+DecoderBench ran on the interactive desktop with the 0.1.761.1 DLLs.
+
+Each cell gives **automatic / forced D3D11VA / software** for the first
+pass of one run with `--repeat`. Automatic selected D3D11VA for these four
+clips. All three modes decoded every frame on both passes.
+
+| Clip | Frames | Frames/s | Process CPU (s) | First frame (ms) |
+| --- | ---: | --- | --- | --- |
+| H.264 1080p60 | 360 | 71.5 / 69.6 / 419.0 | 2.156 / 2.781 / 2.891 | 98.5 / 164.5 / 17.4 |
+| HEVC 1080p30 | 150 | 64.6 / 87.0 / 406.9 | 0.641 / 0.625 / 1.234 | 155.6 / 86.8 / 19.7 |
+| H.264 2160p60 | 180 | 25.3 / 24.2 / 104.8 | 2.078 / 2.172 / 5.562 | 720.1 / 675.0 / 60.5 |
+| HEVC Main 10 2160p30 | 90 | 31.1 / 30.3 / 71.6 | 1.031 / 1.109 / 4.609 | 236.8 / 220.4 / 100.5 |
+
+Sampled RGB sums matched across all passes and modes for the first
+three clips (285861987, 118776189, 570095576). Main 10 gave 283131786
+on the GPU and 283238115 in software, as on the P4. The 640×360 AV1
+clip fell back to libdav1d (90 frames, sum 7221481 on both passes).
+Forcing D3D11VA there returned 8 despite the advertised profiles at
+larger sizes.
+
+Readback and conversion alone took 35.7 ms per automatic 4K H.264
+frame. That exceeds the 16.7 ms budget for 60 Hz. During a separate
+forced run the Video Decode counter rose from 0 to 23–25% and read
+0% in all three one-second samples after exit. One sample at process
+teardown was invalid. This measures the standalone decoder. Browser
+frame loss, seeking, canvas reads, resizing, sound sync, activity after
+closing the video and 125% and multiple-display presentation still need
+a browser session on the physical output.
 
 ##### Other decoder and scaling benchmarks
 
