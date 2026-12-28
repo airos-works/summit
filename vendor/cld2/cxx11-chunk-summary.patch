@@ -1,0 +1,32 @@
+--- a/internal/scoreonescriptspan.cc
++++ b/internal/scoreonescriptspan.cc
+@@ -1138,3 +1138,3 @@ void ScoreEntireScriptSpan(const LangSpan& scriptspan,
+   int score = bytes;
+-  int reliability = 100;
++  const int reliability = 100;
+   // doc_tote uses full languages
+@@ -1146,4 +1146,5 @@ void ScoreEntireScriptSpan(const LangSpan& scriptspan,
+       1, 0,
+-      one_one_lang, UNKNOWN_LANGUAGE, score, 1,
+-      bytes, 0, scriptspan.ulscript, reliability, reliability
++      static_cast<uint16>(one_one_lang), UNKNOWN_LANGUAGE,
++      static_cast<uint16>(score), 1, static_cast<uint16>(bytes), 0,
++      static_cast<uint16>(scriptspan.ulscript), reliability, reliability
+     };
+--- a/internal/scoreonescriptspan.h
++++ b/internal/scoreonescriptspan.h
+@@ -116,3 +116,3 @@ typedef struct {
+ // Context for boosting several languages
+-typedef struct {
++typedef struct LangBoosts {
+    int32 n;
+@@ -131,3 +131,3 @@ typedef struct {
+ // ScoringContext also has read-only scoring tables mapping grams to qprobs
+-typedef struct {
++typedef struct ScoringContext {
+   FILE* debug_file;                   // Non-NULL if debug output wanted
+@@ -185,3 +185,3 @@ typedef struct {
+ // Holds arrays of scoring-table lookup hits for (part of) a scriptspan
+-typedef struct {
++typedef struct ScoringHitBuffer {
+   ULScript ulscript;        // langprobs below are with respect to this script

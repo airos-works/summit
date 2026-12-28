@@ -16,8 +16,7 @@ set(SUMMIT_IMPORTED "${SUMMIT_ROOT}/android/wpeview/src/main/cpp/imported")
 file(STRINGS "${SUMMIT_ROOT}/vendor/cld2/sources.list" SUMMIT_CLD2_SOURCES)
 list(TRANSFORM SUMMIT_CLD2_SOURCES PREPEND "${SUMMIT_ROOT}/vendor/cld2/")
 add_library(summit_cld2 STATIC ${SUMMIT_CLD2_SOURCES})
-# CLD2 is C++98-era code: GCC (air/OS) only warns about its narrowing initializers, Clang refuses them.
-target_compile_options(summit_cld2 PRIVATE -w -Wno-c++11-narrowing)
+target_compile_options(summit_cld2 PRIVATE -w)
 
 file(GLOB SUMMIT_CORE_SOURCES CONFIGURE_DEPENDS "${SUMMIT_ROOT}/src/core/*.cpp")
 # air/OS's page scripts (plain text): the click-to-load placeholders (#469).

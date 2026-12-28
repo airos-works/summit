@@ -25,11 +25,7 @@ find_package(Threads REQUIRED)
 file(STRINGS ${CMAKE_SOURCE_DIR}/vendor/cld2/sources.list SUMMIT_CLD2_SOURCES)
 list(TRANSFORM SUMMIT_CLD2_SOURCES PREPEND "vendor/cld2/")
 add_library(summit_cld2 STATIC ${SUMMIT_CLD2_SOURCES})
-# CLD2 is C++98-era code: GCC only warns about its narrowing initializers, Clang
-# refuses them. It also shifts negative values left, which C++20 defines.
-if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-    target_compile_options(summit_cld2 PRIVATE -Wno-c++11-narrowing)
-endif()
+# CLD2 shifts negative values left, which C++20 defines.
 if(SUMMIT_SANITIZE)
     target_compile_options(summit_cld2 PRIVATE -fno-sanitize=shift)
 endif()

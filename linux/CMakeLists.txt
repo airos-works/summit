@@ -42,7 +42,7 @@ find_path(SUMMIT_CURL_INCLUDE curl/curl.h PATHS /opt/summit-deps/include REQUIRE
 file(STRINGS "${SUMMIT_ROOT}/vendor/cld2/sources.list" SUMMIT_CLD2_SOURCES)
 list(TRANSFORM SUMMIT_CLD2_SOURCES PREPEND "${SUMMIT_ROOT}/vendor/cld2/")
 add_library(summit_cld2 STATIC ${SUMMIT_CLD2_SOURCES})
-target_compile_options(summit_cld2 PRIVATE -w -Wno-c++11-narrowing)
+target_compile_options(summit_cld2 PRIVATE -w)
 set_target_properties(summit_cld2 PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # Every file, as air/OS's Makefile and Android's CMakeLists build it.

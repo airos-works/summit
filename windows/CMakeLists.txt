@@ -28,7 +28,7 @@ target_link_libraries(summit_core PUBLIC "${DEPS}/lib/libcrypto.lib" "${DEPS}/li
 file(STRINGS "${root}/vendor/cld2/sources.list" SUMMIT_CLD2_SOURCES)
 list(TRANSFORM SUMMIT_CLD2_SOURCES PREPEND "${root}/vendor/cld2/")
 add_library(summit_cld2 STATIC ${SUMMIT_CLD2_SOURCES})
-target_compile_options(summit_cld2 PRIVATE -w -Wno-c++11-narrowing)
+target_compile_options(summit_cld2 PRIVATE -w)
 target_link_libraries(summit_core PRIVATE summit_cld2)
 
 set(SUMMIT_VERSION "0.1.0.0" CACHE STRING "Windows release version")
