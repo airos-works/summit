@@ -1879,7 +1879,28 @@ What still keeps isolation opt-in:
   draw it on the GPU. Only drawing canvases in the GPU process (WebKit's
   remote canvas, not built for WPE) would close that gap.
 
-Isolation stays opt-in, in debug builds only.
+For matched device runs after staging the engine, run
+`./gradlew :app:assembleRelease :app:assembleIsolated` in `android/`.
+The `isolated` variant inherits release optimization and enables isolated
+renderers before starting WPE. It is for device testing only. The Play
+and sideload builds still use ordinary renderers. Use a test device and
+sign both APKs with the same test key. They share an application ID, so
+install one at a time and use the same profile conditions.
+
+Immediately after loading a page, run
+`tools/android/check-renderers.py isolated` or
+`tools/android/check-renderers.py release` from the repository root
+with `ANDROID_SERIAL` set. The isolated check needs readable thread
+status files and the startup logs for each renderer.
+
+On December 29, on the Android 16 x86_64 emulator, the optimized
+candidate had three distinct isolated renderer UIDs. All 81 threads
+sampled had no-new-privileges and seccomp filtering. Each renderer
+logged filter installation. Network and GPU services kept the app UID.
+The ordinary build used the app UID for its renderers. Both builds
+returned green from a WebGL pixel read on a loopback page. This check
+measures neither frame rate nor power use.
+
 [Issue #708](https://github.com/airos-works/summit/issues/708) tracks enabling
 it by default in release builds and the performance targets above.
 

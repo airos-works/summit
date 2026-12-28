@@ -15,6 +15,7 @@ android {
 
   defaultConfig {
     applicationId = "works.airos.summit"
+    buildConfigField("boolean", "ISOLATE_WEB_PROCESSES", "false")
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     // Android 13; targetSdk follows Google Play's requirement
     // (https://developer.android.com/google/play/requirements/target-sdk).
@@ -41,6 +42,13 @@ android {
     release {
       isMinifyEnabled = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+    }
+    // Non-publishing release candidate for the matched device runs in #708.
+    // Keep the release optimizer, service definitions and app ID identical.
+    create("isolated") {
+      initWith(getByName("release"))
+      matchingFallbacks += "release"
+      buildConfigField("boolean", "ISOLATE_WEB_PROCESSES", "true")
     }
     // Only the downloadable APKs can ask Android to install a verified update.
     // The Play bundle stays on release, with no install permission.
