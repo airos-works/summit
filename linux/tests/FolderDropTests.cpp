@@ -1,6 +1,7 @@
 // Drive the desktop drop bridge against a real WPE page and a loopback upload.
 // Build with the Linux app and run as for summit-web-tests.
 #include "common/PageDrops.h"
+#include "common/WorldScripts.h"
 #include <wpe/headless/wpe-headless.h>
 #include <libsoup/soup.h>
 #include <algorithm>
@@ -13,6 +14,7 @@
 namespace {
 namespace fs = std::filesystem;
 using summit::desktop::PageDrops;
+using summit::desktop::HeldWorld;
 
 constexpr char page[] = R"HTML(<!doctype html><style>body{height:400px}</style>
 <input type=file webkitdirectory hidden>
@@ -125,7 +127,7 @@ bool run(WPEDisplay* display, const fs::path& root, bool ephemeral, Target kind,
                 document.body.dispatchEvent(new DragEvent('drop', { bubbles: true, dataTransfer: data }));
             };
             input.click();
-        )JS", -1, nullptr, "test", nullptr, nullptr, nullptr, nullptr);
+        )JS", -1, nullptr, HeldWorld("test"), nullptr, nullptr, nullptr, nullptr);
     } else {
         PageDrops::drop(view, 20, 20, { { folder, (root / "one").string() } }, [&](bool accepted) {
             done = true;

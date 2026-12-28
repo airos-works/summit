@@ -16,6 +16,10 @@ KNOWN = {
     # The same runner compares private and ordinary downloads on loopback.
     # Its ordinary profile lives in a new temporary directory.
     ('linux/tests/WebTests.cpp', 'g_autoptr(WebKitNetworkSession) ordinary = webkit_network_session_new(folder, folder);'),
+    # FolderDropTests runs a standalone upload on loopback in a temporary
+    # profile, once with a private session and once with a persistent one.
+    ('linux/tests/FolderDropTests.cpp', 'g_autoptr(WebKitNetworkSession) session = ephemeral ? webkit_network_session_new_ephemeral()'),
+    ('linux/tests/FolderDropTests.cpp', ': webkit_network_session_new(root.c_str(), root.c_str());'),
 }
 failures = []
 made = 0
