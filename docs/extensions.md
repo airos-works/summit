@@ -404,6 +404,12 @@ record says more):
   backreferences. The air/OS x86_64 and arm64 fixture checks parser and fetch requests
   on a tab opened immediately after a session rule update
   ([webextensions-dnr-downloads.md](webextensions-dnr-downloads.md)).
+  - Static block and allow rules that match host suffixes can share a
+    trigger when their priorities and other conditions agree (#1276).
+    With match reporting, groups contain at most 128 hosts from one ruleset.
+    Summit resolves the request host against the group in declaration order,
+    including subdomains at a label boundary. The extension receives the
+    original rule and ruleset IDs. Disabled rules stay out of the group.
   - Summit keeps a compiled list without session rules for the next start.
     Changing a site's filtering mode can reuse the compiled rules when the
     exception has priority over the list. See [startup](#pages-wait-for-the-extensions-that-block-1072-1314).

@@ -272663,10 +272663,10 @@ index 0000000000000000000000000000000000000000..760405acc242fa75609bcba391bfdc1c
 +#endif
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionDeclarativeNetRequestRulesHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionDeclarativeNetRequestRulesHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..db6ffddb7cbc5835f36a9118f6fb76bc1b74ac5f
+index 0000000000000000000000000000000000000000..1256dc94315fb03b996499fcd12d6a1657736dfe
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionDeclarativeNetRequestRulesHaiku.cpp
-@@ -0,0 +1,827 @@
+@@ -0,0 +1,830 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "WebExtensionDeclarativeNetRequestRulesHaiku.h"
@@ -273074,7 +273074,10 @@ index 0000000000000000000000000000000000000000..db6ffddb7cbc5835f36a9118f6fb76bc
 +            alternatives->pushString(filter->patterns[index].impl());
 +        trigger->setArray("url-filter-alternatives"_s, WTF::move(alternatives));
 +    }
-+    trigger->setBoolean("url-filter-is-case-sensitive"_s, filter->caseSensitive);
++    // False is WebCore's default. Repeating it for both the action and its
++    // stop costs over four MiB on Ghostery's static lists (#1276).
++    if (filter->caseSensitive)
++        trigger->setBoolean("url-filter-is-case-sensitive"_s, true);
 +    trigger->setArray("resource-type"_s, WTF::move(*types));
 +
 +    if (auto domainType = condition->getString("domainType"_s)) {

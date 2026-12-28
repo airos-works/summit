@@ -267,6 +267,7 @@ void testHostGroups()
         return;
     auto output = JSON::Value::parseJSON(merged->json)->asArray();
     check(output->length() == 5, "only equivalent block rules share actions");
+    check(!merged->json.contains("url-filter-is-case-sensitive"_s), "default case matching costs no output bytes");
     for (auto& url : { one, two, std::string("https://sub.two.test:8888/a"), std::string("https://user@sub.one.test/") })
         check(!goesThrough(*output, { one, one, url }), "host group blocks " + url);
     for (auto url : { "https://safe.one.test/", "https://one.test.invalid/", "https://nottwo.test/", "https://two.test@else.test/", "https://one.test./", "https://else.test/two.test/" })
