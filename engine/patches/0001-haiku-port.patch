@@ -59947,13 +59947,16 @@ index 0000000000000000000000000000000000000000..fb13d04fd602531d082bb7eeab718951
 +
 +#endif
 diff --git a/Source/WebCore/page/Performance.cpp b/Source/WebCore/page/Performance.cpp
-index 0be569fe41552638366980580aaa5c92ae7b5837..807eb4487dda21564d05963a9e6a4681b183e25d 100644
+index 0be569fe41552638366980580aaa5c92ae7b5837..700228cbce8b41a7d988a5d08bb6a5b099a087e6 100644
 --- a/Source/WebCore/page/Performance.cpp
 +++ b/Source/WebCore/page/Performance.cpp
-@@ -32,6 +32,13 @@
+@@ -32,6 +32,16 @@
  
  #include "config.h"
  #include "Performance.h"
++#if USE(SUMMIT)
++#include "../style/SummitRenderingCounters.h"
++#endif
 +#if USE(SUMMIT)
 +#include "AdvancedPrivacyProtections.h"
 +#include <cstdlib>
@@ -59964,7 +59967,7 @@ index 0be569fe41552638366980580aaa5c92ae7b5837..807eb4487dda21564d05963a9e6a4681
  
  #include "ContextDestructionObserverInlines.h"
  #include "CrossOriginMode.h"
-@@ -176,12 +183,33 @@ ReducedResolutionSeconds Performance::reduceTimeResolution(Seconds seconds) cons
+@@ -176,12 +186,33 @@ ReducedResolutionSeconds Performance::reduceTimeResolution(Seconds seconds) cons
      return ReducedResolutionSeconds::reduce(seconds, timeResolution());
  }
  
@@ -60000,7 +60003,7 @@ index 0be569fe41552638366980580aaa5c92ae7b5837..807eb4487dda21564d05963a9e6a4681
  }
  
  Seconds Performance::timeResolution() const
-@@ -374,10 +402,11 @@ void Performance::processEventEntry(const PerformanceEventTimingCandidate& candi
+@@ -374,10 +405,11 @@ void Performance::processEventEntry(const PerformanceEventTimingCandidate& candi
          return;
  
      auto entry = PerformanceEventTiming::create(candidate);
@@ -60014,7 +60017,7 @@ index 0be569fe41552638366980580aaa5c92ae7b5837..807eb4487dda21564d05963a9e6a4681
  }
  
  void Performance::clearResourceTimings()
-@@ -531,6 +560,31 @@ std::optional<uint64_t> Performance::signpostTime(DOMHighResTimeStamp relativeTi
+@@ -531,6 +563,35 @@ std::optional<uint64_t> Performance::signpostTime(DOMHighResTimeStamp relativeTi
  #endif
  }
  
@@ -60036,17 +60039,21 @@ index 0be569fe41552638366980580aaa5c92ae7b5837..807eb4487dda21564d05963a9e6a4681
 +    auto now = MonotonicTime::now();
 +    auto thread = CPUTime::forCurrentThread();
 +    auto process = CPUTime::get();
-+    WTFLogAlways("SummitMarkCPU pid=%d origin=%lld wall=%lld thread=%lld process=%lld name=%s\n",
++    static SummitRenderingCounters counters;
++    summitRenderingCounters = &counters;
++    WTFLogAlways("SummitMarkCPU pid=%d origin=%lld wall=%lld thread=%lld process=%lld elements=%llu lookups=%llu full=%llu partial=%llu blocks=%llu repeated=%llu name=%s\n",
 +        static_cast<int>(getCurrentProcessID()), origin.secondsSinceEpoch().microsecondsAs<long long>(),
 +        now.secondsSinceEpoch().microsecondsAs<long long>(), thread.microsecondsAs<long long>(),
-+        process ? (process->userTime + process->systemTime).microsecondsAs<long long>() : -1LL, makeUTF8CString(name).legacyCStringPointer());
++        process ? (process->userTime + process->systemTime).microsecondsAs<long long>() : -1LL,
++        counters.elementResolutions, counters.declarationLookups, counters.fullHits, counters.partialHits,
++        counters.blockLayouts, counters.repeatedChildLayouts, makeUTF8CString(name).legacyCStringPointer());
 +}
 +#endif
 +
  ExceptionOr<Ref<PerformanceMark>> Performance::mark(JSC::JSGlobalObject& globalObject, const String& markName, std::optional<PerformanceMarkOptions>&& markOptions)
  {
      if (!m_userTiming)
-@@ -549,6 +603,14 @@ ExceptionOr<Ref<PerformanceMark>> Performance::mark(JSC::JSGlobalObject& globalO
+@@ -549,6 +610,14 @@ ExceptionOr<Ref<PerformanceMark>> Performance::mark(JSC::JSGlobalObject& globalO
  
      addToEntryBuffer(mark.returnValue().get());
      queueEntry(mark.returnValue().get());
@@ -60061,7 +60068,7 @@ index 0be569fe41552638366980580aaa5c92ae7b5837..807eb4487dda21564d05963a9e6a4681
      return mark.releaseReturnValue();
  }
  
-@@ -637,7 +699,7 @@ void Performance::unregisterPerformanceObserver(PerformanceObserver& observer)
+@@ -637,7 +706,7 @@ void Performance::unregisterPerformanceObserver(PerformanceObserver& observer)
      m_observers.remove(observer);
  }
  
@@ -60070,7 +60077,7 @@ index 0be569fe41552638366980580aaa5c92ae7b5837..807eb4487dda21564d05963a9e6a4681
  {
      bool shouldScheduleTask = false;
      for (auto& observer : m_observers) {
-@@ -645,6 +707,15 @@ void Performance::queueEntry(PerformanceEntry& entry)
+@@ -645,6 +714,15 @@ void Performance::queueEntry(PerformanceEntry& entry)
          if (entry.performanceEntryType() == PerformanceEntry::Type::Event && entry.duration() < observer->durationThreshold().milliseconds())
              isObserverInterested = false;
  
@@ -164115,10 +164122,20 @@ index 4c58569315249e8fcf9e1bbff6ba11aceb7f9e3b..731e0ebc8bea6ef4ebc7b647d541a237
          // A flex-basis used as the main size, where `auto` means the width property rather than the width this box would otherwise take.
          std::tie(minContentLogicalWidth, maxContentLogicalWidth) = logicalWidthContributionsForSize(styleToUse->logicalWidth(), minContentLogicalWidth, maxContentLogicalWidth);
 diff --git a/Source/WebCore/rendering/RenderBlockFlow.cpp b/Source/WebCore/rendering/RenderBlockFlow.cpp
-index e897f800d153b7481234afd5b7898744e6ad12b8..74ca6e68ca97a623a30a36c841e0c4ba99fc359e 100644
+index e897f800d153b7481234afd5b7898744e6ad12b8..3207445447148338f312c3c235c7ed1c25080fa1 100644
 --- a/Source/WebCore/rendering/RenderBlockFlow.cpp
 +++ b/Source/WebCore/rendering/RenderBlockFlow.cpp
-@@ -76,6 +76,7 @@
+@@ -24,6 +24,9 @@
+ 
+ #include "config.h"
+ #include "RenderBlockFlow.h"
++#if USE(SUMMIT)
++#include "../style/SummitRenderingCounters.h"
++#endif
+ 
+ #include "AXObjectCache.h"
+ #include "BlockStepSizing.h"
+@@ -76,6 +79,7 @@
  #include "RenderMultiColumnFlow.h"
  #include "RenderMultiColumnSet.h"
  #include "RenderMultiColumnSpannerPlaceholder.h"
@@ -164126,7 +164143,7 @@ index e897f800d153b7481234afd5b7898744e6ad12b8..74ca6e68ca97a623a30a36c841e0c4ba
  #include "RenderObjectInlines.h"
  #include "RenderTableCellInlines.h"
  #include "RenderText.h"
-@@ -88,15 +89,30 @@
+@@ -88,15 +92,30 @@
  #include "TextBoxTrimmer.h"
  #include "TextUtil.h"
  #include "VisiblePosition.h"
@@ -164157,7 +164174,34 @@ index e897f800d153b7481234afd5b7898744e6ad12b8..74ca6e68ca97a623a30a36c841e0c4ba
  namespace WebCore {
  
  WTF_MAKE_TZONE_ALLOCATED_IMPL(RenderBlockFlow);
-@@ -801,8 +817,184 @@ static bool formattingContextRootIntrinsicLogicalWidthsDependOnOwnHeight(const R
+@@ -250,6 +269,15 @@ void RenderBlockFlow::rebuildPlacedFloatsFromIntrudingFloats()
+         return;
+     }
+ 
++#if USE(SUMMIT)
++    // The first child has no preceding sibling to supply intrusive floats.
++    // Keep the normal cleanup if this block has any old float state.
++    if (!m_placedFloats && !previousSibling()) {
++        if (auto* parentBlock = dynamicDowncast<RenderBlockFlow>(parent()); parentBlock && !parentBlock->m_placedFloats)
++            return;
++    }
++#endif
++
+     auto mayHaveStalePlacedFloats = [&] {
+         if (style().isSkippedRootOrSkippedContent())
+             return true;
+@@ -552,6 +580,10 @@ void RenderBlockFlow::layoutBlockWithNoChildren()
+ 
+ void RenderBlockFlow::layoutBlock(RelayoutChildren relayoutChildren, LayoutUnit pageLogicalHeight)
+ {
++#if USE(SUMMIT)
++    if (summitRenderingCounters) [[unlikely]]
++        ++summitRenderingCounters->blockLayouts;
++#endif
+     ASSERT(needsLayout());
+ 
+     if (relayoutChildren == RelayoutChildren::No && simplifiedLayout())
+@@ -801,8 +833,184 @@ static bool formattingContextRootIntrinsicLogicalWidthsDependOnOwnHeight(const R
      return false;
  }
  
@@ -164342,7 +164386,56 @@ index e897f800d153b7481234afd5b7898744e6ad12b8..74ca6e68ca97a623a30a36c841e0c4ba
      // Let's not dirty the height percentage descendant when it has an absolutely positioned containing block ancestor. We should be able to dirty such boxes through the regular invalidation logic.
      for (CheckedPtr ancestor = descendant.containingBlock(); ancestor && ancestor != this; ancestor = ancestor->containingBlock()) {
          if (ancestor->isOutOfFlowPositioned())
-@@ -1454,12 +1646,29 @@ void RenderBlockFlow::layoutBlockChild(RenderBox& child, MarginInfo& marginInfo,
+@@ -1352,6 +1560,15 @@ void RenderBlockFlow::layoutBlockChild(RenderBox& child, MarginInfo& marginInfo,
+     estimateFragmentRangeForBoxChild(child);
+ 
+     auto* childBlockFlow = dynamicDowncast<RenderBlockFlow>(child);
++#if USE(SUMMIT)
++    // Only a block flow can use this result. Test for an overlap before
++    // asking whether the child establishes a formatting context. A float
++    // from the previous layout can still matter after the last one is gone.
++    bool markDescendantsWithFloats = childBlockFlow && (logicalTopEstimate.mightBeSaturated()
++        || (logicalTopEstimate != oldLogicalTop && childBlockFlow->containsFloats() && !child.avoidsFloats())
++        || ((previousFloatLogicalBottom > logicalTopEstimate || lowestFloatLogicalBottom() > logicalTopEstimate)
++            && (!child.avoidsFloats() || child.shrinkToAvoidFloats())));
++#else
+     bool markDescendantsWithFloats = false;
+     if (logicalTopEstimate != oldLogicalTop && !child.avoidsFloats() && childBlockFlow && childBlockFlow->containsFloats())
+         markDescendantsWithFloats = true;
+@@ -1368,6 +1585,7 @@ void RenderBlockFlow::layoutBlockChild(RenderBox& child, MarginInfo& marginInfo,
+         if (fb > logicalTopEstimate)
+             markDescendantsWithFloats = true;
+     }
++#endif
+ 
+     if (childBlockFlow) {
+         if (markDescendantsWithFloats)
+@@ -1416,7 +1634,11 @@ void RenderBlockFlow::layoutBlockChild(RenderBox& child, MarginInfo& marginInfo,
+         }
+         
+         if (childBlockFlow) {
++#if USE(SUMMIT)
++            if (childBlockFlow->containsFloats() && !child.avoidsFloats())
++#else
+             if (!child.avoidsFloats() && childBlockFlow->containsFloats())
++#endif
+                 childBlockFlow->markAllDescendantsWithFloatsForLayout();
+             child.markForPaginationRelayoutIfNeeded();
+         }
+@@ -1425,6 +1647,12 @@ void RenderBlockFlow::layoutBlockChild(RenderBox& child, MarginInfo& marginInfo,
+     if (updateFragmentRangeForBoxChild(child))
+         child.setNeedsLayout(MarkingBehavior::OnlyThis);
+ 
++#if USE(SUMMIT)
++    // Count a second layout only when this call already laid the child out
++    // at its estimated position.
++    if (summitRenderingCounters && childNeededLayout && child.needsLayout()) [[unlikely]]
++        ++summitRenderingCounters->repeatedChildLayouts;
++#endif
+     // In case our guess was wrong, relayout the child.
+     child.layoutIfNeeded();
+ 
+@@ -1454,12 +1682,29 @@ void RenderBlockFlow::layoutBlockChild(RenderBox& child, MarginInfo& marginInfo,
          // If the child moved, we have to repaint it as well as any floating/positioned
          // descendants. An exception is if we need a layout. In this case, we know we're going to
          // repaint ourselves (and the child) anyway.
@@ -164373,7 +164466,31 @@ index e897f800d153b7481234afd5b7898744e6ad12b8..74ca6e68ca97a623a30a36c841e0c4ba
  
      if (paginated) {
          if (CheckedPtr fragmentedFlow = enclosingFragmentedFlow())
-@@ -4295,7 +4504,23 @@ bool RenderBlockFlow::layoutSimpleBlockContentInInline(MarginInfo& marginInfo)
+@@ -1526,7 +1771,11 @@ void RenderBlockFlow::determineLogicalLeftPositionForChild(RenderBox& child, App
+ 
+     LayoutUnit positionToAvoidFloats;
+     
++#if USE(SUMMIT)
++    if (containsFloats() && child.avoidsFloats())
++#else
+     if (child.avoidsFloats() && containsFloats())
++#endif
+         positionToAvoidFloats = startOffsetForLine(logicalTopForChild(child), logicalHeightForChild(child));
+ 
+     // If the child has an offset from the content edge to avoid floats then use that, otherwise let any negative
+@@ -2279,7 +2528,11 @@ LayoutUnit RenderBlockFlow::adjustBlockChildForPagination(LayoutUnit logicalTopA
+         }
+         
+         if (childRenderBlock) {
++#if USE(SUMMIT)
++            if (childRenderBlock->containsFloats() && !child.avoidsFloats())
++#else
+             if (!child.avoidsFloats() && childRenderBlock->containsFloats())
++#endif
+                 downcast<RenderBlockFlow>(*childRenderBlock).markAllDescendantsWithFloatsForLayout();
+             child.markForPaginationRelayoutIfNeeded();
+         }
+@@ -4295,7 +4548,23 @@ bool RenderBlockFlow::layoutSimpleBlockContentInInline(MarginInfo& marginInfo)
                  marginBoxLogicalTop -= std::max(marginInfo.positiveMargin(), marginValues.positiveMarginBefore()) - std::max(marginInfo.negativeMargin(), marginValues.negativeMarginBefore());
              }
  
@@ -164397,7 +164514,7 @@ index e897f800d153b7481234afd5b7898744e6ad12b8..74ca6e68ca97a623a30a36c841e0c4ba
              auto shouldFallbackToNormalInlineLayout = [&] {
                  if (logicalHeight != blockRenderer->logicalHeight())
                      return true;
-@@ -4377,6 +4602,58 @@ std::pair<float, float> RenderBlockFlow::inlineContentTopAndBottomIncludingInkOv
+@@ -4377,6 +4646,58 @@ std::pair<float, float> RenderBlockFlow::inlineContentTopAndBottomIncludingInkOv
  
  RenderBlockFlow::InlineContentStatus RenderBlockFlow::markInlineContentDirtyForLayout(RelayoutChildren relayoutChildren)
  {
@@ -164456,7 +164573,7 @@ index e897f800d153b7481234afd5b7898744e6ad12b8..74ca6e68ca97a623a30a36c841e0c4ba
      auto contentNeedsNormalChildLayoutOnly = std::optional<bool> { };
      auto hasInFlowBlockLevelElement = false;
      auto hasDirtyInFlowBlockLevelElement = false;
-@@ -4389,7 +4666,78 @@ RenderBlockFlow::InlineContentStatus RenderBlockFlow::markInlineContentDirtyForL
+@@ -4389,7 +4710,78 @@ RenderBlockFlow::InlineContentStatus RenderBlockFlow::markInlineContentDirtyForL
          auto isInFlowBlockLevelElement = box && box->isBlockLevelBox() && box->isInFlow();
          hasInFlowBlockLevelElement |= isInFlowBlockLevelElement;
          hasDirtyInFlowBlockLevelElement |= (isInFlowBlockLevelElement && box->needsLayout());
@@ -164536,7 +164653,7 @@ index e897f800d153b7481234afd5b7898744e6ad12b8..74ca6e68ca97a623a30a36c841e0c4ba
          auto childNeedsIntrinsicWidthComputation = !renderer.isExcludedFromNormalLayout() && relayoutChildren == RelayoutChildren::Yes && box && box->shouldInvalidateContentWidths();
  
          if (childNeedsLayout)
-@@ -4447,6 +4795,10 @@ RenderBlockFlow::InlineContentStatus RenderBlockFlow::markInlineContentDirtyForL
+@@ -4447,6 +4839,10 @@ RenderBlockFlow::InlineContentStatus RenderBlockFlow::markInlineContentDirtyForL
              cache->onTextRunsChanged(renderer);
  #endif
      }
@@ -170357,7 +170474,7 @@ index 80b88bff793b143723b641e675d336a3ab0edb56..b0fc0adf973f7c956e04786c81dd8c77
      WTF::BitSet<cssPropertyIDEnumValueCount> m_inProgressProperties;
      WTF::BitSet<cssPropertyIDEnumValueCount> m_invalidAtComputedValueTimeProperties;
 diff --git a/Source/WebCore/style/StyleDifference.cpp b/Source/WebCore/style/StyleDifference.cpp
-index 7967199a489d40f292424dd08f89247dbb4dae15..a3e22efc300172505867db3f94f0dc1cc89c9d63 100644
+index 7967199a489d40f292424dd08f89247dbb4dae15..92595f4907b8b81aff1b735f2517d2f20dfdb5ac 100644
 --- a/Source/WebCore/style/StyleDifference.cpp
 +++ b/Source/WebCore/style/StyleDifference.cpp
 @@ -30,6 +30,9 @@
@@ -170419,6 +170536,24 @@ index 7967199a489d40f292424dd08f89247dbb4dae15..a3e22efc300172505867db3f94f0dc1c
                  return true;
  
              SUPPRESS_UNCOUNTED_ARG if (a.nonInheritedData().rareData.ptr() != b.nonInheritedData().rareData.ptr()
+@@ -552,6 +576,17 @@ public:
+         if (aHasFirstLineStyle != b.hasPseudoStyle(PseudoElementType::FirstLine))
+             return true;
+ 
++#if USE(SUMMIT)
++        // A nested block can have a resolved ::first-line from its ancestor
++        // without matching a first-line selector itself. Its own line boxes
++        // still need layout when that style appears, changes or disappears.
++        if (!aHasFirstLineStyle && (a.hasPseudoElementStyles() || b.hasPseudoElementStyles())) {
++            CheckedPtr oldLine = a.pseudoElementStyle({ PseudoElementType::FirstLine });
++            CheckedPtr newLine = b.pseudoElementStyle({ PseudoElementType::FirstLine });
++            if (oldLine && newLine ? *oldLine != *newLine : oldLine != newLine)
++                return true;
++        }
++#endif
+         if (aHasFirstLineStyle) {
+             CheckedPtr aFirstLineStyle = a.pseudoElementStyle({ PseudoElementType::FirstLine });
+             if (!aFirstLineStyle)
 diff --git a/Source/WebCore/style/StyleDocumentScope.cpp b/Source/WebCore/style/StyleDocumentScope.cpp
 index 940f08feb1ea72d752eb91bc5e1a2b469d5b03d9..b19711639540f6c0d5d96c965a740d02ebe9a956 100644
 --- a/Source/WebCore/style/StyleDocumentScope.cpp
@@ -170806,19 +170941,22 @@ index 7649e942d5e0eadfde2bf7fafc45b7f3a600ba84..0b833ff14d6fc482168874dd2e9062f0
          fontDescription.setKeywordSizeFromIdentifier(CSSValueID::Medium);
          int size = fontSizeForKeyword(CSSValueID::Medium, false, document);
 diff --git a/Source/WebCore/style/StyleResolver.cpp b/Source/WebCore/style/StyleResolver.cpp
-index 4437723e3b2c7d7a2103591f9542469747bd3326..2d54ef4f2f522d759da62773476cd3cd7a2a1d24 100644
+index 4437723e3b2c7d7a2103591f9542469747bd3326..d40b8cd4cd5107181068afff6b628e3027c7f705 100644
 --- a/Source/WebCore/style/StyleResolver.cpp
 +++ b/Source/WebCore/style/StyleResolver.cpp
-@@ -30,6 +30,8 @@
+@@ -29,6 +29,11 @@
+ 
  #include "config.h"
  #include "StyleResolver.h"
- 
-+#include "AdvancedPrivacyProtections.h"
++#if USE(SUMMIT)
++#include "SummitRenderingCounters.h"
++#endif
 +
++#include "AdvancedPrivacyProtections.h"
+ 
  #include "BlendingKeyframes.h"
  #include "CSSCustomPropertyValue.h"
- #include "CSSFontSelector.h"
-@@ -222,9 +224,9 @@ void Resolver::addCurrentSVGFontFaceRules()
+@@ -222,9 +227,9 @@ void Resolver::addCurrentSVGFontFaceRules()
      }
  }
  
@@ -170830,7 +170968,7 @@ index 4437723e3b2c7d7a2103591f9542469747bd3326..2d54ef4f2f522d759da62773476cd3cd
  
      if (CheckedPtr renderView = document().renderView())
          renderView->style().fontCascade().update(&protect(document())->fontSelector());
-@@ -729,6 +731,16 @@ std::unique_ptr<Style::ComputedStyle> Resolver::defaultStyleForElement(const Ele
+@@ -729,6 +734,16 @@ std::unique_ptr<Style::ComputedStyle> Resolver::defaultStyleForElement(const Ele
      fontDescription.setUsedSize(usedFontSize.size, usedFontSize.zoomFactor);
  
      fontDescription.setShouldAllowUserInstalledFonts(settings().shouldAllowUserInstalledFonts() ? AllowUserInstalledFonts::Yes : AllowUserInstalledFonts::No);
@@ -170847,7 +170985,33 @@ index 4437723e3b2c7d7a2103591f9542469747bd3326..2d54ef4f2f522d759da62773476cd3cd
      style->setFontDescription(WTF::move(fontDescription));
  
      return style;
-@@ -835,6 +847,10 @@ void Resolver::applyMatchedProperties(State& state, const MatchResult& matchResu
+@@ -792,6 +807,10 @@ void Resolver::applyMatchedProperties(State& state, const MatchResult& matchResu
+     unsigned cacheHash = MatchedDeclarationsCache::computeHash(matchResult, inheritedCustomProperties);
+ 
+     auto cacheResult = matchedDeclarationsCache->find(cacheHash, matchResult, inheritedCustomProperties, parentStyle);
++#if USE(SUMMIT)
++    if (summitRenderingCounters) [[unlikely]]
++        ++summitRenderingCounters->declarationLookups;
++#endif
+ 
+     auto hasUsableEntry = cacheResult && MatchedDeclarationsCache::isCacheable(element.get(), style, parentStyle);
+     if (hasUsableEntry) {
+@@ -826,6 +845,14 @@ void Resolver::applyMatchedProperties(State& state, const MatchResult& matchResu
+         if (!matchResult.nonCacheablePropertyIds.isEmpty())
+             includedProperties.types.add(PropertyCascade::PropertyType::NonCacheable);
+ 
++#if USE(SUMMIT)
++        if (summitRenderingCounters) [[unlikely]] {
++            if (includedProperties.isEmpty())
++                ++summitRenderingCounters->fullHits;
++            else
++                ++summitRenderingCounters->partialHits;
++        }
++#endif
+         if (includedProperties.isEmpty())
+             return;
+     }
+@@ -835,6 +862,10 @@ void Resolver::applyMatchedProperties(State& state, const MatchResult& matchResu
      if (builder.state().isBuildingHighlightStyle())
          builder.applyHighlightInheritance();
  
@@ -170858,7 +171022,7 @@ index 4437723e3b2c7d7a2103591f9542469747bd3326..2d54ef4f2f522d759da62773476cd3cd
      // Top priority properties may affect resolution of high priority ones.
      builder.applyTopPriorityProperties();
  
-@@ -849,6 +865,10 @@ void Resolver::applyMatchedProperties(State& state, const MatchResult& matchResu
+@@ -849,6 +880,10 @@ void Resolver::applyMatchedProperties(State& state, const MatchResult& matchResu
      }
  
      builder.applyNonHighPriorityProperties();
@@ -171335,10 +171499,20 @@ index d5954f2c38a336d286dc59c40e4a8356743eaa58..c4719f0db609677d8c96558034a59fcf
  
      const SingleThreadWeakRef<Resolver> m_styleResolver;
 diff --git a/Source/WebCore/style/StyleTreeResolver.cpp b/Source/WebCore/style/StyleTreeResolver.cpp
-index fc7c180e78eb4c67b3f69fbf919859013e00b3d8..15c8582a7722ae770f8adee71e95e0e9f948a36d 100644
+index fc7c180e78eb4c67b3f69fbf919859013e00b3d8..f07248a1e14f54a9fd4295fefe62688d65600289 100644
 --- a/Source/WebCore/style/StyleTreeResolver.cpp
 +++ b/Source/WebCore/style/StyleTreeResolver.cpp
-@@ -34,6 +34,7 @@
+@@ -25,6 +25,9 @@
+ 
+ #include "config.h"
+ #include "StyleTreeResolver.h"
++#if USE(SUMMIT)
++#include "SummitRenderingCounters.h"
++#endif
+ 
+ #include "AXObjectCache.h"
+ #include "AnchorPositionEvaluator.h"
+@@ -34,6 +37,7 @@
  #include "CSSSerializationContext.h"
  #include "ComposedTreeAncestorIterator.h"
  #include "ComposedTreeIterator.h"
@@ -171346,7 +171520,7 @@ index fc7c180e78eb4c67b3f69fbf919859013e00b3d8..15c8582a7722ae770f8adee71e95e0e9
  #include "Document.h"
  #include "DocumentPage.h"
  #include "DocumentQuirks.h"
-@@ -76,6 +77,7 @@
+@@ -76,6 +80,7 @@
  #include "StylePositionTryFallbackTactic.h"
  #include "StyleResolver.h"
  #include "StyleTreeResolverInlines.h"
@@ -171354,7 +171528,7 @@ index fc7c180e78eb4c67b3f69fbf919859013e00b3d8..15c8582a7722ae770f8adee71e95e0e9
  #include "SVGElement.h"
  #include "Text.h"
  #include "TypedElementDescendantIteratorInlines.h"
-@@ -84,6 +86,164 @@
+@@ -84,6 +89,164 @@
  #include "WebAnimationUtilities.h"
  #include <ranges>
  
@@ -171519,7 +171693,7 @@ index fc7c180e78eb4c67b3f69fbf919859013e00b3d8..15c8582a7722ae770f8adee71e95e0e9
  namespace WebCore::Style {
  
  DEFINE_ALLOCATOR_WITH_HEAP_IDENTIFIER(TreeResolverScope);
-@@ -368,6 +528,9 @@ auto TreeResolver::resolveElement(Element& element, const Style::ComputedStyle*
+@@ -368,6 +531,9 @@ auto TreeResolver::resolveElement(Element& element, const Style::ComputedStyle*
  {
      if (m_didSeePendingStylesheet && !element.renderOrDisplayContentsStyle() && !m_document->isIgnoringPendingStylesheets()) {
          m_document->setHasNodesWithMissingStyle();
@@ -171529,7 +171703,47 @@ index fc7c180e78eb4c67b3f69fbf919859013e00b3d8..15c8582a7722ae770f8adee71e95e0e9
          return { };
      }
  
-@@ -1014,6 +1177,10 @@ ElementUpdate TreeResolver::createAnimatedElementUpdate(ResolvedStyle&& resolved
+@@ -381,6 +547,10 @@ auto TreeResolver::resolveElement(Element& element, const Style::ComputedStyle*
+     auto resolutionContext = makeResolutionContext();
+ 
+     Styleable styleable { element, { } };
++#if USE(SUMMIT)
++    if (summitRenderingCounters) [[unlikely]]
++        ++summitRenderingCounters->elementResolutions;
++#endif
+     auto resolvedStyle = styleForStyleable(styleable, resolutionType, resolutionContext, existingStyle);
+ 
+     updateForPositionVisibility(protect(*resolvedStyle.style), styleable);
+@@ -430,6 +600,16 @@ auto TreeResolver::resolveElement(Element& element, const Style::ComputedStyle*
+         HostElementStyle { element, *update.style });
+ 
+     auto resolveAndAddPseudoElementStyle = [&](const PseudoElementIdentifier& pseudoElementIdentifier) {
++#if USE(SUMMIT)
++        // An old pseudo style still needs removal. First-line and first-letter
++        // can also come from an ancestor, including across a UA shadow boundary.
++        if ((!existingStyle || !existingStyle->hasPseudoElementStyles()) && !update.style->hasPseudoStyle(pseudoElementIdentifier.type)) {
++            if (pseudoElementIdentifier.type != PseudoElementType::FirstLine && pseudoElementIdentifier.type != PseudoElementType::FirstLetter)
++                return OptionSet<Change> { };
++            if (!element.isInUserAgentShadowTree() && !(pseudoElementIdentifier.type == PseudoElementType::FirstLine ? scope().resolver->usesFirstLineRules() : scope().resolver->usesFirstLetterRules()))
++                return OptionSet<Change> { };
++        }
++#endif
+         CheckedPtr<const Style::ComputedStyle> existingPseudoStyle = existingStyle ? existingStyle->pseudoElementStyle(pseudoElementIdentifier) : nullptr;
+         auto pseudoElementUpdate = resolvePseudoElement(element, pseudoElementIdentifier, update, parent().isInDisplayNoneTree, existingPseudoStyle.get());
+ 
+@@ -441,7 +621,11 @@ auto TreeResolver::resolveElement(Element& element, const Style::ComputedStyle*
+                     return { };
+                 return { Change::NonInherited };
+             }
++#if USE(SUMMIT)
++            if (!existingPseudoStyle)
++#else
+             if (!existingStyle || !existingStyle->pseudoElementStyle(pseudoElementIdentifier))
++#endif
+                 return { };
+             // If ::first-letter goes aways rebuild the renderers.
+             if (pseudoElementIdentifier.type == PseudoElementType::FirstLetter)
+@@ -1014,6 +1198,10 @@ ElementUpdate TreeResolver::createAnimatedElementUpdate(ResolvedStyle&& resolved
  
          auto animationImpact = styleable.applyKeyframeEffects(*animatedStyle, animatedProperties, previousLastStyleChangeEventStyle.get(), resolutionContext);
  
@@ -171540,7 +171754,7 @@ index fc7c180e78eb4c67b3f69fbf919859013e00b3d8..15c8582a7722ae770f8adee71e95e0e9
          if (*resolvedStyle.style == *animatedStyle && animationImpact.isEmpty() && previousLastStyleChangeEventStyle)
              return { WTF::move(resolvedStyle.style), animationImpact };
  
-@@ -1090,7 +1257,8 @@ ElementUpdate TreeResolver::createAnimatedElementUpdate(ResolvedStyle&& resolved
+@@ -1090,7 +1278,8 @@ ElementUpdate TreeResolver::createAnimatedElementUpdate(ResolvedStyle&& resolved
  
      styleable.setHasDisplayAffectedByAnimations(animationsAffectedDisplay);
  
@@ -171550,6 +171764,90 @@ index fc7c180e78eb4c67b3f69fbf919859013e00b3d8..15c8582a7722ae770f8adee71e95e0e9
  
      auto mayNeedRebuildRoot = [&, newStyle = newStyle.get()] {
          if (changes.contains(Change::Renderer))
+@@ -2007,6 +2196,12 @@ std::optional<ResolvedStyle> TreeResolver::tryChoosePositionOption(const Styleab
+ {
+     // https://drafts.csswg.org/css-anchor-position-1/#fallback-apply
+ 
++#if USE(SUMMIT)
++    // Looking up a Styleable constructs a WeakStyleable key and can allocate
++    // weak pointer storage on the element. Most trees have no position tries.
++    if (m_positionOptions.isEmpty())
++        return { };
++#endif
+     auto optionIt = m_positionOptions.find(styleable);
+     if (optionIt == m_positionOptions.end())
+         return { };
+@@ -2135,6 +2330,10 @@ const Style::ComputedStyle* TreeResolver::beforeResolutionStyle(const Element& e
+         return style->pseudoElementStyle(*pseudo);
+     };
+ 
++#if USE(SUMMIT)
++    if (m_savedBeforeResolutionStylesForInterleaving.isEmpty())
++        return resolvePseudoStyle(element.renderOrDisplayContentsStyle());
++#endif
+     auto it = m_savedBeforeResolutionStylesForInterleaving.find(element);
+     if (it != m_savedBeforeResolutionStylesForInterleaving.end())
+         return resolvePseudoStyle(it->value.get());
+@@ -2149,6 +2348,10 @@ void TreeResolver::saveBeforeResolutionStyleForInterleaving(const Element& eleme
+ 
+ bool TreeResolver::hasUnresolvedAnchorPosition(const Styleable& styleable) const
+ {
++#if USE(SUMMIT)
++    if (m_treeResolutionState->anchorPositionedStates.isEmpty())
++        return false;
++#endif
+     auto* anchorPositionedState = m_treeResolutionState->anchorPositionedStates.get(styleable);
+     if (anchorPositionedState && anchorPositionedState->stage < AnchorPositionResolutionStage::Resolved)
+         return true;
+@@ -2158,6 +2361,10 @@ bool TreeResolver::hasUnresolvedAnchorPosition(const Styleable& styleable) const
+ 
+ bool TreeResolver::hasResolvedAnchorPosition(const Styleable& styleable) const
+ {
++#if USE(SUMMIT)
++    if (m_treeResolutionState->anchorPositionedStates.isEmpty())
++        return false;
++#endif
+     auto* anchorPositionedState = m_treeResolutionState->anchorPositionedStates.get(styleable);
+     if (anchorPositionedState && anchorPositionedState->stage >= AnchorPositionResolutionStage::Resolved)
+         return true;
+@@ -2167,6 +2374,10 @@ bool TreeResolver::hasResolvedAnchorPosition(const Styleable& styleable) const
+ 
+ bool TreeResolver::isTryingPositionOption(const Styleable& styleable) const
+ {
++#if USE(SUMMIT)
++    if (m_positionOptions.isEmpty())
++        return false;
++#endif
+     if (auto it = m_positionOptions.find(styleable); it != m_positionOptions.end())
+         return !it->value.chosen;
+ 
+diff --git a/Source/WebCore/style/SummitRenderingCounters.h b/Source/WebCore/style/SummitRenderingCounters.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..04f996c91475f40f70e212a82f170d5be1a83547
+--- /dev/null
++++ b/Source/WebCore/style/SummitRenderingCounters.h
+@@ -0,0 +1,21 @@
++#pragma once
++
++#if USE(SUMMIT)
++namespace WebCore {
++
++// Style, layout and top-document marks all run on the web main thread.
++// Count across frames, just like the thread CPU clock. Take differences at
++// the marks so nested work is counted without logging individual elements.
++struct SummitRenderingCounters {
++    unsigned long long elementResolutions { 0 };
++    unsigned long long declarationLookups { 0 };
++    unsigned long long fullHits { 0 };
++    unsigned long long partialHits { 0 };
++    unsigned long long blockLayouts { 0 };
++    unsigned long long repeatedChildLayouts { 0 };
++};
++
++inline SummitRenderingCounters* summitRenderingCounters { nullptr };
++
++} // namespace WebCore
++#endif
 diff --git a/Source/WebCore/style/computed/StyleComputedStyleBase+GettersInlines.h b/Source/WebCore/style/computed/StyleComputedStyleBase+GettersInlines.h
 index 627f7ae7736c2fb729152db637ae32c291764ff2..55a1e2f1f8a29ddb3276fa95cd07adc5a5438ec0 100644
 --- a/Source/WebCore/style/computed/StyleComputedStyleBase+GettersInlines.h

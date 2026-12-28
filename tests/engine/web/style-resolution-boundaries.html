@@ -1,0 +1,75 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>FAIL</title>
+<style>
+#row { width: 200px; line-height: 20px }
+.generated::before, .generated::after { display: block; height: 8px; content: "item" }
+#first { font: 16px/normal sans-serif }
+#first.large::first-line { font-size: 44px }
+#first.larger::first-line { font-size: 66px }
+#first.initial::first-letter { font-size: 58px }
+#panel { position: relative; width: 200px; height: 150px; overflow: hidden }
+#reference { position: absolute; top: 120px; left: 10px; width: 20px; height: 20px }
+#popup { position: absolute; width: 40px; height: 40px; top: 7px; left: 0 }
+#panel.linked #reference { anchor-name: --reference }
+#panel.linked #popup {
+    position-anchor: --reference;
+    left: anchor(left);
+    top: anchor(bottom);
+    position-try-fallbacks: flip-block;
+}
+</style>
+<div id="row">Label</div>
+<section id="first"><div><div>Text</div></div></section>
+<div id="panel"><div id="reference"></div><div id="popup"></div></div>
+<script>
+"use strict";
+function check(value, message) {
+    if (!value)
+        throw new Error(message);
+}
+try {
+    const row = document.getElementById("row");
+    for (let i = 0; i < 3; ++i) {
+        row.className = "generated";
+        check(row.offsetHeight === 36, "new pseudo boxes");
+        row.className = "";
+        check(row.offsetHeight === 20, "stale pseudo boxes");
+    }
+    const first = document.getElementById("first");
+    const original = first.offsetHeight;
+    for (const cls of ["large", "initial"]) {
+        first.className = cls;
+        check(first.offsetHeight > original, "ancestor pseudo " + cls);
+        if (cls === "large") {
+            const large = first.offsetHeight;
+            first.className = "larger";
+            check(first.offsetHeight > large, "changed ancestor first line");
+        }
+        first.className = "";
+        check(first.offsetHeight === original, "removed ancestor pseudo " + cls);
+    }
+    const host = document.body.appendChild(document.createElement("div"));
+    const shadow = host.attachShadow({mode: "open"});
+    shadow.innerHTML = '<style>:host(.on) div::after { display: block; height: 13px; content: "" }</style><div></div>';
+    check(!host.offsetHeight, "empty shadow");
+    host.className = "on";
+    check(host.offsetHeight === 13, "shadow pseudo");
+    host.className = "";
+    check(!host.offsetHeight, "removed shadow pseudo");
+
+    const panel = document.getElementById("panel");
+    const reference = document.getElementById("reference");
+    const popup = document.getElementById("popup");
+    check(popup.offsetTop === 7, "initial position");
+    panel.className = "linked";
+    check(popup.offsetLeft === 10 && popup.offsetTop === 80, "fallback " + popup.offsetTop);
+    reference.style.top = "4px";
+    check(popup.offsetTop === 24, "moved anchor " + popup.offsetTop);
+    panel.className = "";
+    check(popup.offsetTop === 7 && popup.offsetLeft === 0, "removed anchor");
+    document.title = "PASS";
+} catch (error) {
+    document.title = "FAIL " + error.message;
+}
+</script>

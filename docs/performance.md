@@ -1,5 +1,111 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 28 December 2026 — Style recalculation and block layout
+
+Style resolution skips building weak keys for empty CSS anchor and
+position fallback tables. It also skips pseudo-element lookups when
+there is neither a matching rule nor an old style to remove. Ancestor
+first-line and first-letter styles and user-agent shadow trees still
+get checked.
+
+The [style test](../tests/engine/web/style-resolution-boundaries.html)
+exposed an existing problem. Changing an ancestor's `::first-line`
+could leave the line height of a nested block unchanged. The descendant
+had a resolved style without a local selector match. Layout now checks
+that resolved style when it appears, changes or disappears.
+
+Block layout checks for float overlap before asking whether a child
+establishes a formatting context. A first child can skip collecting
+intruding floats if neither it nor its direct block-flow parent has
+float state. The [float test](../tests/engine/web/block-float-relayout.html)
+moves and removes floats, changes their size and checks clearance
+across siblings, negative margins and formatting contexts.
+
+### Work inside the marks
+
+The [CPU report](#read-the-report) now measures the work done even
+in passes shorter than 5 ms. In one ten-iteration Speedometer 3.1
+trace, the measured steps averaged 27,449 element resolutions and
+10,665 block layouts per iteration. No block had to lay out a child
+twice at the position correction site. In a separate check with
+1,500 changes to float placement, writing mode, margins and generated
+content, the counter recorded 31 repeats. All nine boxes had identical
+offsets and sizes between builds after every change.
+
+| Per iteration | Element resolutions | Declaration lookups | Full hits | Partial hits | Block layouts |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| All measured steps | 27,449 | 25,464 | 73.7% | 19.0% | 10,665 |
+| TodoMVC | 10,176 | 10,215 | 94.5% | 0.1% | 6,662 |
+| TodoMVC adding, async | 7,289 | 7,322 | 93.7% | 0.1% | 5,567 |
+| TodoMVC completing, async | 2,853 | 2,855 | 97.4% | 0.0% | 955 |
+| Charts-observable-plot | 4,719 | 4,719 | 30.7% | 68.3% | 17 |
+| React-Stockcharts-SVG | 4,813 | 1,661 | 26.5% | 69.1% | 17 |
+
+The two chart suites account for about 90% of partial hits. A useful
+next measurement would separate differences in inherited properties,
+explicit inheritance and properties that bypass caching.
+
+### Focused comparisons
+
+The [layout page](../tools/bench/pages/block-float-layout.html) changes
+the width of 1,000 rows four times per batch and checks the last
+child's width each time. The [CSS page](../tools/bench/pages/matching-rule-buckets.html)
+changes classes on 6,000 elements and checks computed color. The
+numbers below are main-thread CPU milliseconds from local copies
+with marks around each batch. Each browser contributes the median
+of nine batches. Lower is faster.
+
+Ten pairs alternated the two builds on CPU 10. Nested layout won
+nine pairs, but the average savings of 2.78 ms had a paired standard
+error of 6.57 ms. Class changes with an ancestor selector won all
+ten pairs, averaging 74.14 ms versus 85.64 ms. With server load
+changing, we repeated the comparison with both browsers sharing
+CPU 21 at the same time, alternating which launched first.
+
+The table gives the means of 12 completed pairs and the standard
+error of the savings in milliseconds. Incomplete pairs were rerun.
+For the last three pairs a local copy of the test runner allowed
+30 seconds per page after both builds hit its ten-second limit.
+
+| Same CPU | Before | After | Paired standard error | Faster pairs |
+| --- | ---: | ---: | ---: | ---: |
+| Simple blocks | 64.00 | 60.66 | 0.94 | 9/12 |
+| Nested blocks | 132.17 | 120.40 | 2.50 | 12/12 |
+| Separate formatting contexts | 65.12 | 62.42 | 0.84 | 9/12 |
+| Rows with floats | 121.30 | 121.64 | 1.84 | 4/12 |
+| Class | 86.27 | 83.42 | 0.74 | 11/12 |
+| Ancestor selector | 81.33 | 77.07 | 0.80 | 11/12 |
+| Attribute selector | 84.64 | 80.91 | 1.01 | 11/12 |
+| Scoped rule | 103.95 | 100.65 | 3.78 | 9/12 |
+
+### Speedometer comparison
+
+Both builds used the same incremental Linux x86-64 WPE development
+tree with software rendering and the DOM and rule matching work in
+c4059786d. They omit unrelated media, authentication, bytecode cache
+and extension changes. The final source patch and Windows patch
+series were checked separately against the pinned WebKit revision.
+Each pair ran concurrently on CPUs 0–7 and 12–19, swapping groups
+after each pair. Each score is a valid ten-iteration run with
+profiling off. The server was under heavy load. Compare within pairs.
+
+| Run | Before | After |
+| --- | ---: | ---: |
+| Pair 1 | 5.19 ± 0.38 | 5.31 ± 0.49 |
+| Pair 2 | 4.61 ± 0.28 | 4.78 ± 0.35 |
+| Pair 3 | 4.86 ± 0.37 | 4.31 ± 0.50 |
+| Pair 4 | 4.39 ± 0.56 | 5.46 ± 0.58 |
+| Mean | 4.76 | 4.97 |
+
+In the last two pairs every suite ran faster on CPUs 0–7, whichever
+build ran there. The mean score rose 4.3%, but the two large swings
+in opposite directions make the size of any overall gain uncertain.
+The clearest improvement was in the focused tests, where nested
+layout used 8.9% less CPU and ancestor-selector restyling 5.2% less.
+Rows with floats took about the same time.
+
+Local results are in `.vm/bench/speedometer-20261228-style/`.
+
 ## 28 December 2026 — Editing HTML lists and matching CSS rules
 
 ### Fragment construction
@@ -281,6 +387,24 @@ python3 tools/bench/mark-cpu.py result.json marks.log --csv steps.csv
   iterations. Tests with the same name are grouped. This weights suites
   equally like Speedometer's geometric mean. It estimates where to look,
   without predicting the score change from a patch.
+- The CPU marks also snapshot six counters on the web main thread.
+  Each CSV row gives the difference inside that phase, including work
+  in subframes. Older engines leave those columns blank. The text
+  report groups by test and phase and divides totals by iterations.
+  There is no duration threshold for these counts.
+  - `element_resolutions` counts element style resolutions, including
+    fast inheritance and animation updates. One element can count more
+    than once.
+  - `declaration_lookups` counts matched declaration cache searches,
+    including pseudo styles, uncacheable inputs and retries. A
+    `full_hits` entry skips the style builder. A `partial_hits` entry
+    still needs some properties applied and can lead to a retry.
+    The full hit rate uses all lookups as the denominator.
+  - `block_layouts` counts calls to `RenderBlockFlow::layoutBlock`,
+    including simplified layouts. `repeated_child_layouts` counts a
+    second layout of the same child in one `layoutBlockChild` call
+    after positioning it at an estimated logical top. Other causes
+    of repeated layout are outside this counter.
 - Rendering mode associates slow style and document layout records with
   the interval where they finish. Those logs have a 5 ms threshold.
   The CSV keeps the longest style pass and the largest layout component

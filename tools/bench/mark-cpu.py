@@ -14,7 +14,9 @@ from pathlib import Path
 from typing import NamedTuple
 
 
-MARK = re.compile(r'SummitMarkCPU pid=(\d+) origin=(\d+) wall=(\d+) thread=(\d+) process=(-?\d+) name=(.+)$')
+MARK = re.compile(r'SummitMarkCPU pid=(\d+) origin=(\d+) wall=(\d+) thread=(\d+) process=(-?\d+) '
+                  r'(?:elements=(\d+) lookups=(\d+) full=(\d+) partial=(\d+) blocks=(\d+) repeated=(\d+) )?'
+                  r'name=(.+)$')
 STYLE = re.compile(r'Summit style phases: wall=\S+ document=\S+ total=(\d+(?:\.\d+)?) ')
 LAYOUT = re.compile(r'Summit document layout: wall=\S+ document=\S+ total=\S+ style=\S+ layout=(\d+(?:\.\d+)?) ')
 RASTER = re.compile(r'Summit raster sync pid=(\d+) main=1 start=(\d+) end=(\d+) '
@@ -45,6 +47,12 @@ class Step(NamedTuple):
     resume_ms: float | None = None
     max_raster_probe_ms: float | None = None
     raster_timeouts: int = 0
+    element_resolutions: int | None = None
+    declaration_lookups: int | None = None
+    full_hits: int | None = None
+    partial_hits: int | None = None
+    block_layouts: int | None = None
+    repeated_child_layouts: int | None = None
 
 
 def steps(result, lines):
@@ -100,7 +108,7 @@ def steps(result, lines):
                     if event := pattern.search(line):
                         peaks[i] = max(peaks[i] or 0, float(event[1]))
             continue
-        pid, origin, wall, thread, process, name = match.groups()
+        pid, origin, wall, thread, process, *work, name = match.groups()
         if name not in expected and name not in ('iteration-start', 'iteration-end'):
             continue
         if source is None:
@@ -108,7 +116,13 @@ def steps(result, lines):
         if (pid, origin) != source:
             raise ValueError('marks from multiple processes or documents')
         stamp = int(wall), int(thread), int(process)
-        if previous and any(0 <= new < old for old, new in zip(previous, stamp)):
+        if work[0] is not None:
+            stamp += tuple(map(int, work))
+        if previous and len(previous) != len(stamp):
+            raise ValueError(f'inconsistent rendering counters at {name}')
+        if previous and any(b < a for a, b in zip(previous[3:], stamp[3:])):
+            raise ValueError(f'rendering counter decreased at {name}')
+        if previous and any(0 <= new < old for old, new in zip(previous[:3], stamp[:3])):
             raise ValueError(f'clock moved backwards at {name}')
         previous = stamp
         if name == 'iteration-start':
@@ -132,7 +146,7 @@ def steps(result, lines):
             raise ValueError(f'out-of-order or duplicate mark {name}')
         if not marks:
             rendering = [[None, None], [None, None]]
-            raster = [(), ()]
+            raster = [None, None]
             probe_ms = [None, None]
             timeouts = [0, 0]
         current = label
@@ -142,12 +156,15 @@ def steps(result, lines):
         suite, test = tests[label]
         for i, phase in enumerate(('Sync', 'Async')):
             start, end = marks[2 * i:2 * i + 2]
-            elapsed, cpu, total = [(b - a) / 1000 for a, b in zip(start, end)]
+            elapsed, cpu, total = [(b - a) / 1000 for a, b in zip(start[:3], end[:3])]
+            counts = [b - a for a, b in zip(start[3:], end[3:])]
+            if counts and counts[2] + counts[3] > counts[1]:
+                raise ValueError(f'more declaration hits than lookups in {label}')
             other = None if start[2] < 0 or end[2] < 0 else total - cpu
             measured = metrics[f'{suite}/{test}/{phase}']['values'][iteration]
             rows.append(Step(iteration + 1, suite, test, phase, measured, elapsed, cpu, elapsed - cpu, other,
-                             int(pid), start[0], end[0], *rendering[i], *raster[i],
-                             max_raster_probe_ms=probe_ms[i], raster_timeouts=timeouts[i]))
+                             int(pid), start[0], end[0], *rendering[i], *(raster[i] or (None,) * 5),
+                             probe_ms[i], timeouts[i], *counts))
         completed.add(label)
         marks = []
     if not source:
@@ -208,6 +225,25 @@ def report(rows):
             layout = sum((r.max_layout_ms or 0) >= 5 for r in group)
             if style or layout:
                 print(f'  {phase} {test}: style {style}/{len(group)}, layout {layout}/{len(group)}')
+    if rows[0].element_resolutions is not None:
+        print('Rendering work per iteration inside marks, including subframes')
+        groups = defaultdict(list)
+        for row in rows:
+            groups[row.phase, row.test].append(row)
+        for (phase, test), group in sorted(groups.items()):
+            n = len({r.iteration for r in group})
+            elements = sum(r.element_resolutions for r in group)
+            lookups = sum(r.declaration_lookups for r in group)
+            full = sum(r.full_hits for r in group)
+            partial = sum(r.partial_hits for r in group)
+            blocks = sum(r.block_layouts for r in group)
+            repeats = sum(r.repeated_child_layouts for r in group)
+            if not (elements or lookups or blocks or repeats):
+                continue
+            rate = f'{100 * full / lookups:.1f}%' if lookups else 'n/a'
+            print(f'  {phase} {test}: elements {elements/n:.0f}, declaration lookups {lookups/n:.0f},'
+                  f' full hits {rate}, partial {partial/n:.0f}, block layouts {blocks/n:.0f},'
+                  f' repeated child layouts {repeats/n:.0f}')
     waits = [r for r in rows if r.max_raster_sync_ms]
     if waits:
         print('Longest synchronous canvas raster calls in ms, at most one per step')

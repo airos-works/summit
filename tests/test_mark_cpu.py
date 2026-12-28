@@ -1,4 +1,6 @@
 """Offline checks for the Speedometer mark CPU report."""
+import contextlib
+import io
 import json
 from pathlib import Path
 import re
@@ -76,6 +78,48 @@ class MarkCPUTests(unittest.TestCase):
         self.assertEqual((sync.max_raster_probe_ms, sync.raster_timeouts), (None, 0))
         self.assertEqual((other.max_raster_probe_ms, other.raster_timeouts), (5.5, 2))
         self.assertIsNone(other.max_raster_sync_ms)
+
+    def counter_log(self):
+        counts = [(0, 0, 0, 0, 0, 0), (4, 3, 1, 0, 3, 0), (10, 8, 4, 1, 9, 2),
+                  (20, 11, 5, 2, 20, 3), (22, 11, 5, 2, 25, 4), (22, 11, 5, 2, 25, 4)]
+        return [line.replace(' name=', (' elements=%d lookups=%d full=%d partial=%d blocks=%d repeated=%d name=' % values))
+                for line, values in zip(self.log, counts)]
+
+    def test_rendering_counters_exclude_gaps_and_support_older_engines(self):
+        self.assertIsNone(steps(self.result, self.log)[0].element_resolutions)
+        sync, other = steps(self.result, self.counter_log())
+        self.assertEqual(sync[-6:], (6, 5, 3, 1, 6, 2))
+        self.assertEqual(other[-6:], (2, 0, 0, 0, 5, 1))
+        self.assertIsNone(sync.max_raster_sync_ms)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            PROFILE['report']([sync, other])
+        self.assertIn('full hits 60.0%', out.getvalue())
+        self.assertIn('full hits n/a', out.getvalue())
+
+    def test_rendering_counters_with_raster_events(self):
+        log = self.counter_log()
+        log[4:4] = [
+            'Summit raster probe pid=3 main=1 start=5500 end=5600 timeout=1',
+            'Summit raster sync pid=3 main=1 start=5600 end=11100 '
+            'queue=0.250 context=0.500 task=4.500 resume=0.250',
+        ]
+        other = steps(self.result, log)[1]
+        self.assertEqual((other.max_raster_sync_ms, other.task_ms), (5.5, 4.5))
+        self.assertEqual((other.max_raster_probe_ms, other.raster_timeouts), (0.1, 1))
+        self.assertEqual(other[-6:], (2, 0, 0, 0, 5, 1))
+
+    def test_inconsistent_counters(self):
+        for before, after, message in [('blocks=9', 'blocks=1', 'decreased'),
+                                       ('lookups=8', 'lookups=6', 'more declaration hits')]:
+            log = self.counter_log()
+            log[2] = log[2].replace(before, after)
+            with self.assertRaisesRegex(ValueError, message):
+                steps(self.result, log)
+        log = self.counter_log()
+        log[1] = self.log[1]
+        with self.assertRaisesRegex(ValueError, 'inconsistent rendering'):
+            steps(self.result, log)
 
     def test_equal_suite_weights(self):
         # 3 of 10 ms and 10 of 100 ms contribute equally to the average.

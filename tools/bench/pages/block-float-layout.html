@@ -1,0 +1,49 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Block layout with and without floats</title>
+<style>
+#list { display: flow-root }
+.row { display: flow-root }
+.content { height: 12px }
+.isolated .content { display: flow-root }
+.floats .content { display: flow-root }
+.floats .side { float: left; width: 30px; height: 15px }
+</style>
+<h1>Block layout with and without floats</h1>
+<p>Median time over nine batches to resize 1,000 rows four times and
+read the last child's width after each resize. Lower is faster.</p>
+<pre>Running…</pre>
+<div id="list"></div>
+<script>
+"use strict";
+const results = {};
+const list = document.getElementById("list");
+const content = '<div class="content"></div>';
+for (const [name, markup] of Object.entries({
+    simple: content,
+    nested: '<div><div>' + content + '</div></div>',
+    isolated: content,
+    floats: '<div class="side"></div>' + content
+})) {
+    list.className = name;
+    list.style.width = "480px";
+    list.innerHTML = ('<div class="row">' + markup + '</div>').repeat(1000);
+    const last = list.lastElementChild.querySelector(".content");
+    const times = [];
+    list.offsetWidth;
+    for (let batch = 0; batch < 9; ++batch) {
+        const start = performance.now();
+        for (const width of [370, 480, 370, 480]) {
+            list.style.width = width + "px";
+            if (last.offsetWidth !== width - (name === "floats" ? 30 : 0))
+                throw new Error("Unexpected width for " + name);
+        }
+        times.push(performance.now() - start);
+    }
+    results[name] = times.sort((a, b) => a - b)[4];
+}
+list.remove();
+document.querySelector("pre").textContent = Object.entries(results)
+    .map(([name, ms]) => name + "  " + ms.toFixed(2) + " ms").join("\n");
+document.title = JSON.stringify(results);
+</script>
