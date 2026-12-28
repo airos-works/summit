@@ -1,0 +1,50 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Descendant selector invalidation in small and large rows</title>
+<body>
+<script>
+"use strict";
+function check(container) {
+    container.innerHTML = `<style>
+        .list .enabled .subject { opacity: .5 }
+        .enabled .subject::before { content: "on" }
+        [data-on] .subject:has(> i) { letter-spacing: 2px }
+        .row:not(.disabled) .subject { padding-left: 3px }
+    </style><div class="list"><section class="row"></section></div>`;
+    const row = container.querySelector(".row");
+    for (const size of [0, 1, 8, 9, 100]) {
+        row.innerHTML = size ? '<div class="subject"></div>' : "empty";
+        const subject = row.firstElementChild;
+        if (size > 1)
+            subject.innerHTML = "<i></i>".repeat(size - 1);
+        function verify(on, disabled, attr) {
+            if (!size) {
+                row.offsetWidth;
+                return;
+            }
+            const style = getComputedStyle(subject);
+            if (style.opacity !== (on ? "0.5" : "1")
+                || getComputedStyle(subject, "::before").content !== (on ? '"on"' : "none")
+                || style.letterSpacing !== (attr && size > 1 ? "2px" : "normal")
+                || style.paddingLeft !== (disabled ? "0px" : "3px"))
+                throw new Error(`size ${size}, enabled ${on}, root ${container.nodeName}`);
+        }
+        verify(false, false, false);
+        for (const on of [true, false]) {
+            row.classList.toggle("enabled", on);
+            verify(on, !on, !on);
+            row.classList.toggle("disabled", on);
+            verify(on, on, !on);
+            row.toggleAttribute("data-on", on);
+            verify(on, on, on);
+        }
+    }
+}
+try {
+    check(document.body.appendChild(document.createElement("div")));
+    check(document.body.appendChild(document.createElement("div")).attachShadow({ mode: "open" }));
+    document.title = "PASS";
+} catch (error) {
+    document.title = "FAIL " + error;
+}
+</script>

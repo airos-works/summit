@@ -19,6 +19,7 @@ STYLE = re.compile(r'Summit style phases: wall=\S+ document=\S+ total=(\d+(?:\.\
 LAYOUT = re.compile(r'Summit document layout: wall=\S+ document=\S+ total=\S+ style=\S+ layout=(\d+(?:\.\d+)?) ')
 RASTER = re.compile(r'Summit raster sync pid=(\d+) main=1 start=(\d+) end=(\d+) '
                     r'queue=([\d.]+) context=([\d.]+) task=([\d.]+) resume=([\d.]+)')
+PROBE = re.compile(r'Summit raster probe pid=(\d+) main=1 start=(\d+) end=(\d+) timeout=([01])')
 SUFFIXES = ('-start', '-sync-end', '-async-start', '-async-end')
 
 
@@ -42,6 +43,8 @@ class Step(NamedTuple):
     context_ms: float | None = None
     task_ms: float | None = None
     resume_ms: float | None = None
+    max_raster_probe_ms: float | None = None
+    raster_timeouts: int = 0
 
 
 def steps(result, lines):
@@ -88,6 +91,11 @@ def steps(result, lines):
                         duration = (end - start) / 1000
                         if not raster[phase_index] or duration > raster[phase_index][0]:
                             raster[phase_index] = (duration, *map(float, wait.groups()[3:]))
+                if probe := PROBE.search(line):
+                    start, end = int(probe[2]), int(probe[3])
+                    if probe[1] == source[0] and marks[-1][0] <= start <= end:
+                        probe_ms[phase_index] = max(probe_ms[phase_index] or 0, (end - start) / 1000)
+                        timeouts[phase_index] += int(probe[4])
                 for i, pattern in enumerate((STYLE, LAYOUT)):
                     if event := pattern.search(line):
                         peaks[i] = max(peaks[i] or 0, float(event[1]))
@@ -125,6 +133,8 @@ def steps(result, lines):
         if not marks:
             rendering = [[None, None], [None, None]]
             raster = [(), ()]
+            probe_ms = [None, None]
+            timeouts = [0, 0]
         current = label
         marks.append(stamp)
         if index != 3:
@@ -136,7 +146,8 @@ def steps(result, lines):
             other = None if start[2] < 0 or end[2] < 0 else total - cpu
             measured = metrics[f'{suite}/{test}/{phase}']['values'][iteration]
             rows.append(Step(iteration + 1, suite, test, phase, measured, elapsed, cpu, elapsed - cpu, other,
-                             int(pid), start[0], end[0], *rendering[i], *raster[i]))
+                             int(pid), start[0], end[0], *rendering[i], *raster[i],
+                             max_raster_probe_ms=probe_ms[i], raster_timeouts=timeouts[i]))
         completed.add(label)
         marks = []
     if not source:
@@ -203,6 +214,11 @@ def report(rows):
         for r in sorted(waits, key=lambda r: -r.max_raster_sync_ms)[:5]:
             print(f'  {r.iteration} {r.suite}/{r.test}/{r.phase} {r.max_raster_sync_ms:.2f}'
                   f'  queue {r.queue_ms:.2f}  context {r.context_ms:.2f}  task {r.task_ms:.2f}  resume {r.resume_ms:.2f}')
+    probes = [r for r in rows if r.max_raster_probe_ms is not None]
+    if probes:
+        print('Longest canvas allocation probes in ms and CPU fallbacks per step')
+        for r in sorted(probes, key=lambda r: -r.max_raster_probe_ms)[:5]:
+            print(f'  {r.iteration} {r.suite}/{r.test}/{r.phase} {r.max_raster_probe_ms:.2f}  fallbacks {r.raster_timeouts}')
     print('Off CPU = wall minus main CPU, including waits and scheduling delays.')
     print('Other CPU = web process CPU minus main CPU. It can overlap the main thread.')
 

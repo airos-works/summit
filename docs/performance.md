@@ -1,5 +1,107 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 28 December 2026 — Canvas queue waits and style updates in small subtrees
+
+### Canvas allocation
+
+When the Skia canvas raster queue has asynchronous work outstanding,
+Summit puts a marker behind it before allocating a new Canvas 2D surface.
+All creators waiting on the same marker share a 50 ms deadline. If the
+marker is still pending at the deadline, the new canvas uses Skia's CPU
+bitmap path. Later requests can use the raster thread again once the
+marker runs. Existing surfaces keep their original queue, including the
+waits required for pixel reads, copies and context recovery.
+
+This limits the wait for the marker. Scheduling delays, subsequent GPU
+work and allocation itself can still take longer. A canvas that falls
+back may cost more main-thread time for later draws. Always using CPU
+canvases increased mean time for the two chart suites after the first
+iteration from 915 to 1,231 ms in an exploratory pair on a busy server.
+
+With [rendering traces](#capture-a-profile), `max_raster_probe_ms`
+records the longest allocation check in a step. Checks taking at least
+5 ms and all timeouts are logged. `raster_timeouts` counts decisions to
+fall back, including requests that found an already expired deadline.
+The [pixel test](../tests/engine/web/canvas-independent-surfaces.html)
+starts a second canvas while the first draws and copies pixels between
+them. On fast hardware the queue can drain before the check.
+
+We profiled Chart.js and Perf-Dashboard twice on headless Linux x86-64
+WPE with Mesa software rendering before adding the probe log. Times
+are milliseconds inside the measured Speedometer 3.1 steps. Each pair
+ran concurrently on CPUs 0–7 and 12–19, swapping groups for the second
+pair. The baseline was ae79db1ad. The change also includes the style
+optimization below.
+
+| Measured interval | Pair 1 before | Pair 1 after | Pair 2 before | Pair 2 after |
+| --- | ---: | ---: | ---: | ---: |
+| First dashboard Render, sync | 501 | 96 | 533 | 97 |
+| First iteration, both suites | 921 | 644 | 940 | 697 |
+| Mean over iterations 2–10, both suites | 348 | 355 | 344 | 332 |
+
+Six new surfaces took the CPU path in each first dashboard render.
+The main thread spent about 50 ms off CPU in that step. Waiting for
+the previous draw in the baseline took 454 and 476 ms. Later iterations
+showed no consistent change. These numbers depend on the driver and
+the workload. Hardware GPU timings still need checking.
+
+In a paired profile of the full benchmark, the first synchronous
+dashboard render fell from 635 to 105 ms. The baseline waited 583 ms
+on the queue. The new probe took 50.08 ms for the first canvas and at
+most 0.001 ms each for the next five. These six were the only timeouts
+in the 1,160 measured intervals.
+
+### Descendant selectors
+
+When an ancestor changes, WebKit can build a filter by walking up the
+tree and hashing ancestor tags, classes, IDs and attribute names. For
+one invalidation rule set with up to four rules and at most eight
+descendant elements, Summit checks those descendants directly with
+the existing selector matcher. It looks ahead at most eight elements
+before deciding. Larger trees keep the filter. The [web test](../tests/engine/web/descendant-invalidation.html)
+covers both sides of the cutoff in light and shadow DOM.
+
+[Row timing page](../tools/bench/pages/descendant-invalidation.html).
+Toggle a class on 2,000 rows inside five wrapper elements, then
+read the last label's computed color. The table gives main-thread CPU
+milliseconds from native marks around each phase in a local copy of
+the page. The page itself displays elapsed time. Each number is the
+mean of 12 fresh browsers' medians of nine batches, alternating which
+engine ran first. The style code was identical to the final build.
+
+| Descendants per row | Class changes before | After | Including style before | After |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 4.67 | 3.27 | 22.74 | 21.05 |
+| 7 | 6.13 | 4.47 | 25.47 | 24.49 |
+| 9 | 6.64 | 7.03 | 27.60 | 27.44 |
+| 32 | 13.24 | 13.44 | 43.92 | 43.84 |
+
+The two small cases used less CPU for class changes in all 12 pairs.
+The controls had slightly higher means for class changes alone and
+similar totals. A separate test with the list directly under the body
+showed no clear total saving.
+
+### Full Speedometer 3.1 runs
+
+With tracing off, we ran the baseline and the changed engine side by
+side on the same two CPU groups, swapping groups for the second pair.
+Each run had a fresh browser, a 1280 × 900 viewport and ten iterations.
+Both engines were built from ae79db1ad with ThinLTO and no PGO. The
+independent capture and playback changes in fd3e0e8e6 landed while
+these tests were underway.
+
+| Pair | Score before | Score after | First dashboard Render, sync, ms before | After |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 6.46 ± 0.58 | 6.68 ± 0.47 | 483 | 101 |
+| 2 | 6.90 ± 0.43 | 6.68 ± 0.48 | 435 | 99 |
+
+Across the 20 iterations per build, Perf-Dashboard averaged 231 ms
+before and 210 ms after. Chart.js averaged 136 and 138 ms. Mean overall
+scores were 6.68 for both builds. The first-render saving was repeatable.
+The paired runs did not establish a change in overall score. A separate
+run of the changed engine alone on CPUs 0–7 scored 6.30 ± 0.48 with
+a first synchronous dashboard render of 117 ms.
+
 ## 28 December 2026 — Where Speedometer spends a measured step
 
 Speedometer 3.1 already calls `performance.mark()` around the synchronous

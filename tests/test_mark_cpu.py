@@ -67,6 +67,16 @@ class MarkCPUTests(unittest.TestCase):
         self.assertEqual(other.max_raster_sync_ms, 5.5)
         self.assertEqual(other.task_ms, 4.5)
 
+    def test_probe_waits_and_fallbacks_are_separate_from_raster_work(self):
+        probe = 'Summit raster probe pid=3 main=1 start=5500 end=11000 timeout=0'
+        expired = 'Summit raster probe pid=3 main=1 start=11100 end=11100 timeout=1'
+        log = self.log[:4] + [probe, expired, expired.replace('pid=3', 'pid=4'),
+                              expired.replace('main=1', 'main=0'), expired] + self.log[4:]
+        sync, other = steps(self.result, log)
+        self.assertEqual((sync.max_raster_probe_ms, sync.raster_timeouts), (None, 0))
+        self.assertEqual((other.max_raster_probe_ms, other.raster_timeouts), (5.5, 2))
+        self.assertIsNone(other.max_raster_sync_ms)
+
     def test_equal_suite_weights(self):
         # 3 of 10 ms and 10 of 100 ms contribute equally to the average.
         sync, other = steps(self.result, self.log)
