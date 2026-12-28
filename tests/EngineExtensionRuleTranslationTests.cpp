@@ -272,8 +272,68 @@ void testHostGroups()
     for (auto url : { "https://safe.one.test/", "https://one.test.invalid/", "https://nottwo.test/", "https://two.test@else.test/", "https://one.test./", "https://else.test/two.test/" })
         check(goesThrough(*output, { one, one, url }), std::string("host group allows ") + url);
     auto reports = translateDeclarativeNetRequestRulesHaiku(lists, { }, true);
-    check(reports && JSON::Value::parseJSON(reports->json)->asArray()->length() == 7, "matched rule reports stay separate");
+    check(reports && JSON::Value::parseJSON(reports->json)->asArray()->length() == 5, "feedback keeps equivalent hosts grouped");
+    if (reports) {
+        auto actions = JSON::Value::parseJSON(reports->json)->asArray();
+        unsigned groups = 0;
+        for (auto& action : *actions) {
+            auto item = action->asObject();
+            auto id = item->getValue("_identifier"_s);
+            if (!id || id->asDouble() != 0)
+                continue;
+            ++groups;
+            auto matched = [&](StringView host) {
+                double identifier = 0;
+                String ruleset = item->getString("_rulesetIdentifier"_s);
+                return resolveHostRuleHaiku(host, identifier, ruleset) && ruleset == "static"_s ? identifier : 0;
+            };
+            check(matched("one.test"_s) == 1, "report the first host");
+            check(matched("sub.TWO.test"_s) == 2, "report the original rule for a subdomain");
+            check(!matched("nottwo.test"_s), "a host suffix must start at a label boundary");
+        }
+        check(groups == 1, "only the shared block action needs a group report");
+    }
     check(!translateDeclarativeNetRequestRulesHaiku(lists, { 3 }), "grouping does not bypass the rule limit");
+}
+
+void testLargeHostReports()
+{
+    // Enabling feedback used to expand the whole list again (#1276).
+    std::string json = "[";
+    for (int id = 1; id <= 4097; ++id) {
+        if (id > 1)
+            json += ",";
+        json += block("host" + std::to_string(id), id);
+    }
+    json += "]";
+    auto rules = JSON::Value::parseJSON(String::fromUTF8(json.c_str()))->asArray();
+    Vector<WebExtensionDeclarativeNetRequestRulesetHaiku> lists;
+    lists.append({ "large"_s, *rules, true, { 4096 } });
+    auto extra = JSON::Value::parseJSON(String::fromUTF8(("[" + block("other", 1) + "]").c_str()))->asArray();
+    lists.append({ "extra"_s, *extra, true });
+    auto reports = translateDeclarativeNetRequestRulesHaiku(lists, { 5000, 512 * 1024 }, true);
+    check(reports && reports->ruleCount == 4097, "a large list with reports fits the translation budget");
+    if (!reports)
+        return;
+    auto actions = JSON::Value::parseJSON(reports->json)->asArray();
+    check(actions->length() == 66, "reports have bounded groups of 128 hosts and a separate ruleset");
+    unsigned last = 0;
+    for (auto& action : *actions) {
+        auto item = action->asObject();
+        auto id = item->getValue("_identifier"_s);
+        if (!id)
+            continue;
+        double identifier = id->asDouble().value_or(-1);
+        String ruleset = item->getString("_rulesetIdentifier"_s);
+        if (identifier) {
+            check(identifier == 1 && ruleset == "extra"_s, "ordinary reports retain the ruleset and ID");
+            continue;
+        }
+        check(!resolveHostRuleHaiku("host4096.test"_s, identifier, ruleset), "disabled host is absent");
+        if (resolveHostRuleHaiku("host4097.test"_s, identifier, ruleset) && identifier == 4097 && ruleset == "large"_s)
+            ++last;
+    }
+    check(last == 1, "the last rule in the last group reports once");
 }
 
 void testTabs()
@@ -296,6 +356,7 @@ int main()
     testAllow();
     testTabs();
     testHostGroups();
+    testLargeHostReports();
     printf("%d failures\n", failures);
     return !!failures;
 }

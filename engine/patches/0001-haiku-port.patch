@@ -38377,7 +38377,7 @@ index 0d65e0d5e9730706c721966600843b3360331b3a..5eccd6293ba07a2042bbaa1c4ddbf920
          client.writeTopURLFiltersBytecode(WTF::move(bytecode));
      });
 diff --git a/Source/WebCore/contentextensions/ContentExtensionParser.cpp b/Source/WebCore/contentextensions/ContentExtensionParser.cpp
-index 0fa686644e8fe611cd30534ece09a16819c0b629..5796cc52f3b68b4152164638ecad8f25300829c6 100644
+index 0fa686644e8fe611cd30534ece09a16819c0b629..f7075a4e26dcf68f4c60f4d6ea014cf8953ef1cd 100644
 --- a/Source/WebCore/contentextensions/ContentExtensionParser.cpp
 +++ b/Source/WebCore/contentextensions/ContentExtensionParser.cpp
 @@ -128,6 +128,15 @@ static std::expected<Trigger, std::error_code> loadTrigger(const JSON::Object& r
@@ -38502,7 +38502,7 @@ index 0fa686644e8fe611cd30534ece09a16819c0b629..5796cc52f3b68b4152164638ecad8f25
 +        if (ruleIdentifier && !ruleIdentifier->has_value())
              return makeUnexpected(ruleIdentifier->error());
 -        ruleList.append(WTF::move(ruleIdentifier->value()));
-+#if PLATFORM(HAIKU)
++#if USE(SUMMIT)
 +        // A rule that stops the ones after it (a declarativeNetRequest allow
 +        // rule) is reported before it, or it would stop its own report too.
 +        if (ruleIdentifier && std::holds_alternative<IgnoreFollowingRulesAction>(rule->value().action().data())) {
@@ -255171,10 +255171,10 @@ index 0000000000000000000000000000000000000000..b79cbfbf206d2281813491e540edc996
 +
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIDeclarativeNetRequestHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIDeclarativeNetRequestHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..edae0977ecaaef7f0e74ea04db463968083a773d
+index 0000000000000000000000000000000000000000..b1ea47e498d58ea01a6512bcf98ad7051dcf7ab6
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIDeclarativeNetRequestHaiku.cpp
-@@ -0,0 +1,630 @@
+@@ -0,0 +1,638 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "WebExtensionContext.h"
@@ -255509,7 +255509,11 @@ index 0000000000000000000000000000000000000000..edae0977ecaaef7f0e74ea04db463968
 +        RefPtr tab = context->getTab(pageIdentifier);
 +        if (!tab)
 +            return;
-+        context->declarativeNetRequestRuleMatchedHaiku(*tab, matchedRule.rule.ruleId, matchedRule.rule.rulesetId, URL { matchedRule.request.url.impl() });
++        URL url { matchedRule.request.url.impl() };
++        auto rule = matchedRule.rule;
++        if (!resolveHostRuleHaiku(url.host(), rule.ruleId, rule.rulesetId))
++            return;
++        context->declarativeNetRequestRuleMatchedHaiku(*tab, rule.ruleId, rule.rulesetId, url);
 +
 +        // onRuleMatchedDebug, for extensions with declarativeNetRequestFeedback
 +        // (Chrome: unpacked ones only). The rules report their matches once
@@ -255517,7 +255521,7 @@ index 0000000000000000000000000000000000000000..edae0977ecaaef7f0e74ea04db463968
 +        if (!context->hasPermission(WebExtensionPermission::declarativeNetRequestFeedback()))
 +            return;
 +        auto type = WebExtensionEventListenerType::DeclarativeNetRequestOnRuleMatchedDebugHaiku;
-+        auto json = ruleMatchedDebugInfoHaiku(pageIdentifier, *tab, matchedRule);
++        auto json = ruleMatchedDebugInfoHaiku(pageIdentifier, *tab, { WTF::move(rule), matchedRule.request });
 +        context->wakeUpBackgroundContentIfNecessaryToFireEvents({ type }, [context, type, json = WTF::move(json)] {
 +            context->sendToProcessesForEvent(type, Messages::WebExtensionContextProxy::DispatchDeclarativeNetRequestRuleMatchedDebugEventHaiku(json));
 +        });
@@ -255763,11 +255767,15 @@ index 0000000000000000000000000000000000000000..edae0977ecaaef7f0e74ea04db463968
 +                    // Each rule carries its id and ruleset when its matches are
 +                    // reported (ReportIdentifierAction).
 +                    if (auto* report = std::get_if<ReportIdentifierAction>(&action.data())) {
-+                        if (!seen.add(makeString(report->identifier, '/', report->string)).isNewEntry)
++                        auto identifier = report->identifier;
++                        auto ruleset = report->string;
++                        if (!resolveHostRuleHaiku(url.host(), identifier, ruleset))
++                            continue;
++                        if (!seen.add(makeString(identifier, '/', ruleset)).isNewEntry)
 +                            continue;
 +                        Ref rule = JSON::Object::create();
-+                        rule->setDouble("ruleId"_s, report->identifier);
-+                        rule->setString("rulesetId"_s, report->string.impl());
++                        rule->setDouble("ruleId"_s, identifier);
++                        rule->setString("rulesetId"_s, ruleset.impl());
 +                        // Firefox's MatchedRule.extensionId: for another extension's rule.
 +                        if (context.ptr() != protectedThis.get())
 +                            rule->setString("extensionId"_s, context->uniqueIdentifier().impl());
@@ -266317,10 +266325,10 @@ index 0000000000000000000000000000000000000000..750e60825e1e49086b8fedbd93d825c6
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextDeclarativeNetRequestHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextDeclarativeNetRequestHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..40fd7f0b8c63ec941f144cd3400e3f20a3549d80
+index 0000000000000000000000000000000000000000..df2c00c6c22a0edaf45ecb5503a789e470a738dc
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextDeclarativeNetRequestHaiku.cpp
-@@ -0,0 +1,1833 @@
+@@ -0,0 +1,1835 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "WebExtensionContext.h"
@@ -266443,6 +266451,8 @@ index 0000000000000000000000000000000000000000..40fd7f0b8c63ec941f144cd3400e3f20
 +//
 +// This has to go up when the same rules are translated differently (WebExtensionDeclarativeNetRequestRulesHaiku.cpp).
 +constexpr unsigned translationVersion = 2;
++// Match reports for static host groups carry the original rule IDs (#1276).
++constexpr unsigned reportingTranslationVersion = 3;
 +// The same for rules with allowAllRequests alone: lists without them stay as they are. 2: a rule for some sites allowed
 +// everything on all sites.
 +constexpr unsigned allowAllRequestsVersion = 2;
@@ -266943,7 +266953,7 @@ index 0000000000000000000000000000000000000000..40fd7f0b8c63ec941f144cd3400e3f20
 +        else
 +            digest.addBytes(asBytes(text.span16()));
 +    };
-+    addNumber(*rules, translationVersion);
++    addNumber(*rules, reportMatchedRules ? reportingTranslationVersion : translationVersion);
 +    if (std::ranges::any_of(sources, [](auto& source) { return source.json.contains("allowAllRequests"_s); })) {
 +        addNumber(*rules, allowAllRequestsVersion);
 +        // Nor is an earlier list of them used until the new one is ready.
@@ -272653,10 +272663,10 @@ index 0000000000000000000000000000000000000000..760405acc242fa75609bcba391bfdc1c
 +#endif
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionDeclarativeNetRequestRulesHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionDeclarativeNetRequestRulesHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..ca6bb9b803214d01d4bbbb370b4ad63bf983dd45
+index 0000000000000000000000000000000000000000..db6ffddb7cbc5835f36a9118f6fb76bc1b74ac5f
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionDeclarativeNetRequestRulesHaiku.cpp
-@@ -0,0 +1,781 @@
+@@ -0,0 +1,827 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "WebExtensionDeclarativeNetRequestRulesHaiku.h"
@@ -272878,6 +272888,7 @@ index 0000000000000000000000000000000000000000..ca6bb9b803214d01d4bbbb370b4ad63b
 +    size_t declaration;
 +    Vector<Ref<JSON::Object>> triggers; // a union: every trigger carries the same action
 +    RefPtr<JSON::Object> action; // WebKit action for redirect / modify-headers
++    RefPtr<JSON::Array> hostReports;
 +    size_t ruleset { 0 }; // index of its ruleset
 +    // Chrome's tabIds and excludedTabIds (session rules only; -1: requests
 +    // that are not a tab's).
@@ -273213,12 +273224,41 @@ index 0000000000000000000000000000000000000000..ca6bb9b803214d01d4bbbb370b4ad63b
 +        return types && !types->length();
 +    });
 +
-+    Rule rule { *identifier, *priority, kind, declaration, WTF::move(triggers), WTF::move(webKitAction), 0, WTF::move(*tabIds), WTF::move(*excludedTabIds) };
++    Rule rule { *identifier, *priority, kind, declaration, WTF::move(triggers), WTF::move(webKitAction), nullptr, 0, WTF::move(*tabIds), WTF::move(*excludedTabIds) };
 +    rule.responseHeaders = WTF::move(*responseHeaders);
 +    rule.excludedResponseHeaders = WTF::move(*excludedResponseHeaders);
 +    return rule;
 +}
++// Limit the work and message size for one match. The metadata travels with
++// its compiled action, including through a restart or a rule-list replacement.
++constexpr unsigned hostsPerReport = 128;
 +} // namespace
++
++bool resolveHostRuleHaiku(StringView host, double& identifier, String& ruleset)
++{
++    if (identifier)
++        return true;
++    RefPtr payload = JSON::Value::parseJSON(ruleset);
++    RefPtr entries = payload ? payload->asArray() : nullptr;
++    if (!entries || entries->length() < 3 || entries->length() > 1 + 2 * hostsPerReport || !(entries->length() % 2))
++        return false;
++
++    // [ruleset, host, id, ...] in declaration order, as in the ungrouped list.
++    for (unsigned i = 1; i < entries->length(); i += 2) {
++        String suffix = entries->get(i)->asString();
++        if (suffix.isEmpty() || !host.endsWithIgnoringASCIICase(suffix))
++            continue;
++        if (host.length() != suffix.length() && host[host.length() - suffix.length() - 1] != '.')
++            continue;
++        auto id = positiveInteger(entries->get(i + 1).ptr());
++        if (!id)
++            return false;
++        identifier = *id;
++        ruleset = entries->get(0)->asString();
++        return !ruleset.isEmpty();
++    }
++    return false;
++}
 +
 +std::expected<WebExtensionDeclarativeNetRequestTranslationHaiku, String> translateDeclarativeNetRequestRulesHaiku(
 +    const Vector<WebExtensionDeclarativeNetRequestRulesetHaiku>& rulesets, WebExtensionDeclarativeNetRequestLimitsHaiku limits, bool reportMatchedRules,
@@ -273242,12 +273282,14 @@ index 0000000000000000000000000000000000000000..ca6bb9b803214d01d4bbbb370b4ad63b
 +    WebExtensionDeclarativeNetRequestTranslationHaiku result;
 +    Vector<Rule> rules;
 +    // Static hosts with the same action, priority and conditions can share
-+    // an action. Keep each ID distinct when a caller asks for match reports.
++    // an action. Match reports also keep each original host and ID (#1276).
 +    HashMap<String, size_t> hostGroups;
 +    size_t ruleCount = 0;
 +    for (auto& ruleset : rulesets) {
 +        if (ruleset.identifier.isEmpty() || ruleset.identifier.contains('\0') || result.identifiers.contains(ruleset.identifier))
 +            return makeUnexpected("Ruleset identifiers must be non-empty and unique."_s);
++        if (reportMatchedRules)
++            hostGroups.clear();
 +        HashSet<double> identifiers;
 +        for (auto& value : ruleset.rules.get()) {
 +            if (ruleCount >= limits.maximumRules)
@@ -273319,19 +273361,28 @@ index 0000000000000000000000000000000000000000..ca6bb9b803214d01d4bbbb370b4ad63b
 +                    auto& trigger = parsed->triggers.first().get();
 +                    trigger.remove("url-filter-alternatives"_s);
 +                    trigger.remove("url-filter"_s);
-+                    if (!reportMatchedRules) {
-+                        auto key = makeString(static_cast<uint32_t>(parsed->priority), ':', rank(parsed->kind), ':', trigger.toJSONString());
-+                        auto group = hostGroups.add(WTF::move(key), rules.size());
-+                        if (!group.isNewEntry) {
-+                            auto& first = rules[group.iterator->value].triggers.first().get();
-+                            RefPtr alternatives = first.getArray("url-filter-alternatives"_s);
-+                            if (!alternatives) {
-+                                alternatives = JSON::Array::create();
-+                                first.setArray("url-filter-alternatives"_s, Ref { *alternatives });
-+                            }
-+                            alternatives->pushString(pattern.toString().impl());
-+                            continue;
++                    auto key = makeString(static_cast<uint32_t>(parsed->priority), ':', rank(parsed->kind), ':', trigger.toJSONString());
++                    auto group = hostGroups.add(WTF::move(key), rules.size());
++                    auto& owner = group.isNewEntry ? *parsed : rules[group.iterator->value];
++                    if (reportMatchedRules) {
++                        if (!owner.hostReports) {
++                            owner.hostReports = JSON::Array::create();
++                            owner.hostReports->pushString(ruleset.identifier.impl());
 +                        }
++                        owner.hostReports->pushString(filter.substring(2, filter.length() - 3).impl());
++                        owner.hostReports->pushDouble(parsed->identifier);
++                        if (owner.hostReports->length() == 1 + 2 * hostsPerReport)
++                            hostGroups.remove(group.iterator);
++                    }
++                    if (!group.isNewEntry) {
++                        auto& first = owner.triggers.first().get();
++                        RefPtr alternatives = first.getArray("url-filter-alternatives"_s);
++                        if (!alternatives) {
++                            alternatives = JSON::Array::create();
++                            first.setArray("url-filter-alternatives"_s, Ref { *alternatives });
++                        }
++                        alternatives->pushString(pattern.toString().impl());
++                        continue;
 +                    }
 +                    trigger.setString("url-filter"_s, pattern.toString().impl());
 +                }
@@ -273353,8 +273404,13 @@ index 0000000000000000000000000000000000000000..ca6bb9b803214d01d4bbbb370b4ad63b
 +    auto append = [&](const JSON::Object& trigger, Ref<JSON::Object>&& action, const Rule* reported = nullptr) -> bool {
 +        Ref item = JSON::Object::create();
 +        if (reported && reportMatchedRules) {
-+            item->setDouble("_identifier"_s, reported->identifier);
-+            item->setString("_rulesetIdentifier"_s, rulesets[reported->ruleset].identifier.impl());
++            if (reported->hostReports && reported->hostReports->length() > 3) {
++                item->setDouble("_identifier"_s, 0);
++                item->setString("_rulesetIdentifier"_s, reported->hostReports->toJSONString().impl());
++            } else {
++                item->setDouble("_identifier"_s, reported->identifier);
++                item->setString("_rulesetIdentifier"_s, rulesets[reported->ruleset].identifier.impl());
++            }
 +        }
 +        Ref triggerCopy = JSON::Object::create();
 +        for (auto& entry : trigger)
@@ -273440,10 +273496,10 @@ index 0000000000000000000000000000000000000000..ca6bb9b803214d01d4bbbb370b4ad63b
 +#endif
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionDeclarativeNetRequestRulesHaiku.h b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionDeclarativeNetRequestRulesHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..9ae9ba888d0ac79fd856e46af088b53200e1588a
+index 0000000000000000000000000000000000000000..304d47f067231ac03d5a40afba1dc4bf84fde5fa
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionDeclarativeNetRequestRulesHaiku.h
-@@ -0,0 +1,77 @@
+@@ -0,0 +1,81 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#pragma once
 +#if ENABLE(WK_WEB_EXTENSIONS) && ENABLE(CONTENT_EXTENSIONS)
@@ -273498,6 +273554,10 @@ index 0000000000000000000000000000000000000000..9ae9ba888d0ac79fd856e46af088b532
 +std::expected<WebExtensionDeclarativeNetRequestTranslationHaiku, String> translateDeclarativeNetRequestRulesHaiku(
 +    const Vector<WebExtensionDeclarativeNetRequestRulesetHaiku>&, WebExtensionDeclarativeNetRequestLimitsHaiku = { }, bool reportMatchedRules = false,
 +    const std::optional<Vector<String>>& hostAccessPatterns = std::nullopt, std::optional<double> tab = std::nullopt);
++
++// Resolve an internal host-group report to the original ruleset and rule ID.
++// Zero is reserved for groups. Real rule IDs are always positive.
++bool resolveHostRuleHaiku(StringView requestHost, double& identifier, String& ruleset);
 +
 +// Whether an extension's rules are in force, a kept older list of them
 +// included, or its first load of them is over. Until then a browser that knows
