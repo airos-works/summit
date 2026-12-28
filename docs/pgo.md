@@ -261,6 +261,14 @@ Return `results/arm64/merged.profdata` to the cross-builder. Compare the
 baseline, profile alone and profile with `SUMMIT_LINUX_LTO=thin` using
 `measure` on the same board before pinning a `linux-arm64` profile. The
 training script checks the engine architecture before starting Docker.
+For the comparison, install the three engines in separate directories
+with the same dependencies. On the native host, run the command below
+with a new output directory. It rotates the first build each round,
+keeps all raw reports and writes the paired scores to `scores.csv` (#1341).
+
+```sh
+SUMMIT_PGO_CPUS=0-3 tools/pgo/compare-linux.py baseline pgo pgo-thin results/paired
+```
 
 Clang names a function local to its file by the path of the file compiled,
 so a profile only fits an engine built from the same source and build
