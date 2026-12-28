@@ -1,6 +1,6 @@
 // Run against Summit's libsoup in the Linux build container:
 // export PKG_CONFIG_PATH=/opt/summit-deps/lib/pkgconfig
-// clang++ -std=c++20 linux/tests/Authentication.cpp \
+// clang++ -std=c++20 tests/linux/Authentication.cpp \
 //     $(pkg-config --cflags --libs libsoup-3.0) -o ./authentication
 // LD_LIBRARY_PATH=/opt/summit-deps/lib ./authentication
 #include <libsoup/soup.h>

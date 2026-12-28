@@ -188,3 +188,7 @@ target_link_libraries(summit-frame-fence-tests PRIVATE summit_desktop)
 # Local engine regression pages, scripts and rendering references.
 add_executable(summit-web-tests EXCLUDE_FROM_ALL tests/WebTests.cpp)
 target_link_libraries(summit-web-tests PRIVATE PkgConfig::SUMMIT_WPE)
+
+# Three loopback messages sharing one HTTP sign-in challenge (#1269).
+add_executable(summit-authentication-tests EXCLUDE_FROM_ALL ../tests/linux/Authentication.cpp)
+target_link_libraries(summit-authentication-tests PRIVATE PkgConfig::SUMMIT_WPE)
