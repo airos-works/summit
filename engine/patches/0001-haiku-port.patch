@@ -47655,7 +47655,7 @@ index c6562f24007e5eedeffee8298a5aeededb4ba63d..3612d02b9bb22582cf13793edd8fff9c
      void initializeStyleSheet(Ref<StyleSheetContents>&&, const CachedCSSStyleSheet&, const CSSParserContext&);
  
 diff --git a/Source/WebCore/html/HTMLMediaElement.cpp b/Source/WebCore/html/HTMLMediaElement.cpp
-index c52a643487ad2b056576b4a0a37f4f0b1a06581c..1f80cd69d1e9569cdf50dc45bdede8d6c846e848 100644
+index c52a643487ad2b056576b4a0a37f4f0b1a06581c..91c8455faf81143c1a827b8b76817155eb4103ed 100644
 --- a/Source/WebCore/html/HTMLMediaElement.cpp
 +++ b/Source/WebCore/html/HTMLMediaElement.cpp
 @@ -26,6 +26,9 @@
@@ -47751,7 +47751,34 @@ index c52a643487ad2b056576b4a0a37f4f0b1a06581c..1f80cd69d1e9569cdf50dc45bdede8d6
      MediaEngineSupportParameters parameters {
          .type = MIMEType::parse(mimeType),
          .supportsLimitedMatroska = limitedMatroskaSupportEnabled(),
-@@ -1963,7 +2010,28 @@ void HTMLMediaElement::selectMediaResource()
+@@ -1686,6 +1733,26 @@ void HTMLMediaElement::load()
+     if (m_videoFullscreenMode == VideoFullscreenModePictureInPicture && protect(document())->quirks().requiresUserGestureToLoadInPictureInPicture() && !protect(document())->processingUserGestureForMedia())
+         return;
+ 
++#if USE(SUMMIT) && ENABLE(MEDIA_SOURCE)
++    // Some HLS players call load() to start a preload=none video after
++    // their streaming library has already populated the managed source.
++    // Reselecting that same blob silently orphans the library's buffers
++    // and it downloads the same segment on every failed append.
++    if (isVideo() && m_paused && m_firstTimePlaying && !m_seeking && !m_error
++        && m_preload == MediaPlayer::Preload::None && m_loadState == LoadingFromSourceElement
++        && !m_mediaProvider && !hasAttributeWithoutSynchronization(srcAttr) && hasManagedMediaSource()) {
++        RefPtr source = m_currentSourceNode;
++        if (source && source->parentNode() == this && !Traversal<HTMLSourceElement>::previousSibling(*source)
++            && !Traversal<HTMLSourceElement>::nextSibling(*source) && !source->hasAttributeWithoutSynchronization(mediaAttr)
++            && source->attributeWithoutSynchronization(typeAttr) == "video/mp4"_s
++            && equal(source->attributeWithoutSynchronization(srcAttr).impl(), m_currentSrc.string())) {
++            RefPtr mediaSource = MediaSource::lookup(m_currentSrc.string());
++            if (mediaSource && mediaSource->isOpen() && mediaSource->sourceBuffers()->length())
++                return;
++        }
++    }
++#endif
++
+     prepareForLoad(IsExplicitLoad::Yes);
+     queueCancellableTaskKeepingObjectAlive(*this, TaskSource::MediaElement, m_resourceSelectionTaskCancellationGroup, [](auto& element) { element.prepareToPlay(); });
+ }
+@@ -1963,7 +2030,28 @@ void HTMLMediaElement::selectMediaResource()
  
  void HTMLMediaElement::queueSelectMediaResourceTask()
  {
@@ -47781,7 +47808,7 @@ index c52a643487ad2b056576b4a0a37f4f0b1a06581c..1f80cd69d1e9569cdf50dc45bdede8d6
          HTMLMEDIAELEMENT_RELEASE_LOG_WITH_THIS(&element, SelectMediaResourceLambdaTaskFired);
          // 5. If the media element’s blocked-on-parser flag is false, then populate the list of pending text tracks.
          // HTMLMediaElement::textTracksAreReady will need "... the text tracks whose mode was not in the
-@@ -2099,6 +2167,11 @@ void HTMLMediaElement::queueSelectMediaResourceTask()
+@@ -2099,6 +2187,11 @@ void HTMLMediaElement::queueSelectMediaResourceTask()
              // No type or key system information is available when the url comes
              // from the 'src' attribute so MediaPlayer
              // will have to pick a media engine based on the file extension.
@@ -47793,7 +47820,7 @@ index c52a643487ad2b056576b4a0a37f4f0b1a06581c..1f80cd69d1e9569cdf50dc45bdede8d6
              std::optional<MIMEType> mimeType;
              element.loadResource(absoluteURL, mimeType);
              HTMLMEDIAELEMENT_RELEASE_LOG_WITH_THIS(&element, SelectMediaResourceUsingSrcAttributeUrl);
-@@ -3233,7 +3306,13 @@ void HTMLMediaElement::mediaLoadingFailedFatally(MediaPlayer::NetworkState error
+@@ -3233,7 +3326,13 @@ void HTMLMediaElement::mediaLoadingFailedFatally(MediaPlayer::NetworkState error
          ASSERT_NOT_REACHED();
  
  #if ENABLE(MEDIA_SOURCE)
@@ -47808,7 +47835,7 @@ index c52a643487ad2b056576b4a0a37f4f0b1a06581c..1f80cd69d1e9569cdf50dc45bdede8d6
  #endif
  
      // 3 - Set the element's networkState attribute to the NETWORK_IDLE value.
-@@ -3865,7 +3944,15 @@ void HTMLMediaElement::mediaPlayerInitializationDataEncountered(const String& in
+@@ -3865,7 +3964,15 @@ void HTMLMediaElement::mediaPlayerInitializationDataEncountered(const String& in
      // 4. If the media data is CORS-same-origin and not mixed content, run the following steps:
      //   4.1. Let initDataType be the string representing the Initialization Data Type of the Initialization Data.
      //   4.2. Let initData be the Initialization Data.
@@ -47825,7 +47852,7 @@ index c52a643487ad2b056576b4a0a37f4f0b1a06581c..1f80cd69d1e9569cdf50dc45bdede8d6
  
      // 5. Queue a task to create an event named encrypted that does not bubble and is not cancellable using the
      //    MediaEncryptedEvent interface with its type attribute set to encrypted and its isTrusted attribute
-@@ -3875,7 +3962,7 @@ void HTMLMediaElement::mediaPlayerInitializationDataEncountered(const String& in
+@@ -3875,7 +3982,7 @@ void HTMLMediaElement::mediaPlayerInitializationDataEncountered(const String& in
      //      initData = initData
      auto initializer = MediaEncryptedEvent::Init {
          { false, false, false },
@@ -47834,7 +47861,7 @@ index c52a643487ad2b056576b4a0a37f4f0b1a06581c..1f80cd69d1e9569cdf50dc45bdede8d6
          WTF::move(initData)
      };
      scheduleEvent(MediaEncryptedEvent::create(eventNames().encryptedEvent, WTF::move(initializer), Event::IsTrusted::Yes));
-@@ -6516,7 +6603,7 @@ void HTMLMediaElement::handlePlaybackPositionChanged()
+@@ -6516,7 +6623,7 @@ void HTMLMediaElement::handlePlaybackPositionChanged()
      bool canReachEnd = true;
  #if ENABLE(MEDIA_SOURCE)
      if (m_mediaSource)
@@ -47843,7 +47870,7 @@ index c52a643487ad2b056576b4a0a37f4f0b1a06581c..1f80cd69d1e9569cdf50dc45bdede8d6
  #endif
  
      // When the current playback position reaches the end of the media resource then the user agent must follow these steps:
-@@ -7015,8 +7102,17 @@ bool HTMLMediaElement::endedPlayback() const
+@@ -7015,8 +7122,17 @@ bool HTMLMediaElement::endedPlayback() const
      // of playback is forwards, Either the media element does not have a loop attribute specified,
      // or the media element has a current media controller.
      MediaTime now = currentMediaTime();
@@ -47862,7 +47889,7 @@ index c52a643487ad2b056576b4a0a37f4f0b1a06581c..1f80cd69d1e9569cdf50dc45bdede8d6
  
      // or the current playback position is the earliest possible position and the direction
      // of playback is backwards
-@@ -7518,6 +7614,16 @@ void HTMLMediaElement::suspend(ReasonForSuspension reason)
+@@ -7518,6 +7634,16 @@ void HTMLMediaElement::suspend(ReasonForSuspension reason)
          }
          break;
      case ReasonForSuspension::PageWillBeSuspended:
@@ -47879,7 +47906,7 @@ index c52a643487ad2b056576b4a0a37f4f0b1a06581c..1f80cd69d1e9569cdf50dc45bdede8d6
      case ReasonForSuspension::JavaScriptDebuggerPaused:
      case ReasonForSuspension::WillDeferLoading:
          // Do nothing, we don't pause media playback in these cases.
-@@ -7645,11 +7751,33 @@ bool HTMLMediaElement::elementIsHidden() const
+@@ -7645,11 +7771,33 @@ bool HTMLMediaElement::elementIsHidden() const
      if (m_videoFullscreenMode != VideoFullscreenModeNone)
          return false;
  
@@ -47913,7 +47940,7 @@ index c52a643487ad2b056576b4a0a37f4f0b1a06581c..1f80cd69d1e9569cdf50dc45bdede8d6
      bool elementIsHidden = this->elementIsHidden();
      if (elementIsHidden == m_elementIsHidden)
          return;
-@@ -9240,7 +9368,7 @@ static inline bool isRemoteMediaStreamVideoTrack(const Ref<MediaStreamTrack>& it
+@@ -9240,7 +9388,7 @@ static inline bool isRemoteMediaStreamVideoTrack(const Ref<MediaStreamTrack>& it
  
  HTMLMediaElement::SleepType HTMLMediaElement::shouldDisableSleep() const
  {

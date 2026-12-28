@@ -165,6 +165,22 @@ JW Player's AES-128 test stream (`oceans_aes.m3u8`) plays through hls.js
 (21.6 s in, 518 frames, 8 dropped). A video with a typed HLS `<source>` and an
 MP4 one still tries the HLS one first.
 
+### A second load before playback
+
+Some players call `video.load()` after hls.js has created a buffer for a
+paused video with `preload="none"`. Reselecting the same managed source
+detaches the buffer. The next append throws `InvalidStateError` and the
+player can repeatedly download the same segment.
+
+Summit ignores this startup load when the single `<source type="video/mp4">`
+still names the same open `ManagedMediaSource` with a buffer. To start over
+before playback, remove or replace the source before calling `load()`.
+After playback starts, `load()` resets the video as usual.
+
+Run `python3 tools/bench/run-probe.py --page mse-startup-load.html` with a
+test bundle. The probe appends two local MP4 fragments across the extra
+load, checks that playback advances and exercises the reset cases.
+
 ## Native HLS (#115, 30 October)
 
 A plain `src` or typed `<source>` HLS playlist (`.m3u8`, or a server type of
