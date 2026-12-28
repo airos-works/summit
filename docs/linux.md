@@ -1456,6 +1456,14 @@ input and drawing updates (#1289). The saved session still includes
 windows waiting to open. Shared tab strips, configured start pages and
 already running extensions require the complete session at once.
 
+To check KDE's sidebar after restore (#1289), save three windows with
+301 tabs each, including the same four pins. Select the third tab from
+the end in each window and restart with vertical tabs. Once the windows
+have settled, shorten the front window by one row. The selected tab
+should stay fully visible even if a notice takes another row. Scroll up
+until the selected tab is out of sight and shorten the window again.
+The sidebar should stay where you scrolled.
+
 `Closing.cpp` asks before closing a window or a group with several tabs and
 before quitting while files download (core's `CloseQuestions.h`), once: Cancel
 is the default, and "Don't ask again" turns the question off, as the switches

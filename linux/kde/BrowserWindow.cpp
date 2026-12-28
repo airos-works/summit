@@ -1465,9 +1465,21 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
         // Tabs that no longer fit bring a scroll bar, which takes its width
         // from them. (Not from within the layout that finds it out.)
         connect(m_tabScroll->verticalScrollBar(), &QScrollBar::actionTriggered, this, [this] { m_revealing = QDeadlineTimer(); });
-        connect(m_tabScroll->verticalScrollBar(), &QScrollBar::rangeChanged, this, [this, shown = false](int, int last) mutable {
+        connect(m_tabScroll->verticalScrollBar(), &QScrollBar::rangeChanged, this, [this, shown = false, height = 0](int, int last) mutable {
+            const int previousHeight = std::exchange(height, m_tabScroll->viewport()->height());
             if (!m_revealing.hasExpired())
                 revealSelectedTab();
+            else if (m_model && m_groups && height < previousHeight && m_tabBar->vertical()) {
+                // A notice can arrive after restore and take a row from the
+                // sidebar (#1289). Keep a visible selection in view, without
+                // jumping back if the user has already scrolled away.
+                const int index = m_tabBar->currentIndex();
+                if (index >= 0 && m_tabBar->isTabVisible(index)) {
+                    const QRect row = this->tabRow(index).translated(0, m_tabBar->y() - m_tabScroll->verticalScrollBar()->value());
+                    if (row.top() >= 0 && row.bottom() < previousHeight && row.bottom() >= height)
+                        revealSelectedTab();
+                }
+            }
             if (shown == (last > 0))
                 return;
             shown = last > 0;
