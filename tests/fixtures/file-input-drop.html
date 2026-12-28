@@ -1,0 +1,31 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>File input drop</title>
+<style>
+  input { width: 360px; height: 42px; font: 16px sans-serif; }
+  input::file-selector-button { width: 160px; height: 40px; }
+  fieldset { border: 0; padding: 0; margin: 0; }
+  section { margin: 10px 0; }
+</style>
+<h1>Drop files on a file button</h1>
+<p>Drop on the button text, the edge and the filename label. The page should stay open and list the selected files below.
+Disabled fields should ignore the drop. Try a <a href="#link">link</a> on the button text too.</p>
+<section><input type="file" id="single"> One file</section>
+<section><input type="file" id="multiple" multiple> Several files</section>
+<section><input type="file" id="disabled" disabled> Disabled</section>
+<fieldset disabled><input type="file" id="inherited"> Disabled by fieldset</fieldset>
+<section id="host"></section>
+<pre id="report"></pre>
+<script>
+const shadow = document.getElementById('host').attachShadow({mode: 'open'});
+shadow.append(document.querySelector('style').cloneNode(true));
+const field = document.getElementById('multiple').cloneNode();
+field.id = 'nested';
+shadow.append(field, ' Inside a shadow tree');
+for (const input of [...document.querySelectorAll('input'), field]) {
+    input.onchange = () => {
+        const files = Array.from(input.files, file => file.name);
+        document.getElementById('report').textContent += input.id + ' received ' + files.join(', ') + '\n';
+    };
+}
+</script>

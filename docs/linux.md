@@ -468,7 +468,15 @@ hardware where the machine can:
   `SUMMIT_NVIDIA_VP9_8BIT_ONLY=1` puts 10 bits on the CPU there too, `=0`
   uses NVDEC on Pascal.
 - **WebRTC** uses the same encoders and decoders, and PipeWire for cameras and
-  screen sharing (through the desktop portal).
+  screen sharing (through the desktop portal). A call or recording that uses
+  `canvas.captureStream()` still gets frames when the page stops painting
+  in the background, as long as the page keeps drawing. To check this, serve
+  `tests/fixtures/canvas-background-call.html` on localhost, wait for the
+  two peers to connect and switch tabs. Repeat with `?webgl` (#1095).
+- **MediaRecorder** writes the duration of a completed MP4 or WebM into its
+  header before delivering the recording in one piece. The duration excludes
+  pauses. If a timeslice or `requestData()` already delivered the header,
+  the player can still discover the duration in stages (#1110).
 
 ## Privacy
 

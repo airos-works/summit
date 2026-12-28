@@ -20717,6 +20717,140 @@ index 92406212107f06cef9d702fc788d9a9913d2c84c..45aaa9aa403b2fb08c83180676e269f7
  
      attribute EventHandler onaddsourcebuffer;
      attribute EventHandler onremovesourcebuffer;
+diff --git a/Source/WebCore/Modules/mediastream/CanvasCaptureMediaStreamTrack.h b/Source/WebCore/Modules/mediastream/CanvasCaptureMediaStreamTrack.h
+index ce2ea3ee0ef62f0071b8772f2ab60a8453b4a465..8e5bc80eddd67aa0ca574f976a84738a2a65467e 100644
+--- a/Source/WebCore/Modules/mediastream/CanvasCaptureMediaStreamTrack.h
++++ b/Source/WebCore/Modules/mediastream/CanvasCaptureMediaStreamTrack.h
+@@ -93,6 +93,9 @@ private:
+         void scheduleCaptureCanvas();
+         void captureCanvas();
+         NODELETE void requestFrameTimerFired();
++#if USE(SUMMIT)
++        void prepareCanvasTimerFiredSummit();
++#endif
+         CaptureDevice::DeviceType deviceType() const final { return CaptureDevice::DeviceType::Canvas; }
+         double observedFrameRate() const final { return m_frameRateMonitor.observedFrameRate(); }
+ 
+@@ -100,6 +103,12 @@ private:
+         std::optional<double> m_frameRequestRate;
+         Timer m_requestFrameTimer;
+         Timer m_captureCanvasTimer;
++#if USE(SUMMIT)
++        // Summit: a covered or hidden page has no rendering updates, which
++        // prepare its canvases (#1095).
++        Timer m_prepareCanvasTimerSummit;
++        bool m_withoutRenderingUpdatesSummit { false };
++#endif
+         FrameRateMonitor m_frameRateMonitor { [](auto) { } };
+         std::optional<RealtimeMediaSourceSettings> m_currentSettings;
+         WeakPtr<HTMLCanvasElement, WeakPtrImplWithEventTargetData> m_canvas;
+diff --git a/Source/WebCore/Modules/mediastream/CanvasCaptureMediaStreamTrack.cpp b/Source/WebCore/Modules/mediastream/CanvasCaptureMediaStreamTrack.cpp
+index 03df3ef0d3165637a71eeba9192a9e6dc10fd7b9..58535813b7750b50da96bc2072a24ad7548691d0 100644
+--- a/Source/WebCore/Modules/mediastream/CanvasCaptureMediaStreamTrack.cpp
++++ b/Source/WebCore/Modules/mediastream/CanvasCaptureMediaStreamTrack.cpp
+@@ -27,6 +27,11 @@
+ 
+ #if ENABLE(MEDIA_STREAM)
+ 
++#if USE(SUMMIT)
++#include "CanvasRenderingContext.h"
++#include "Document.h"
++#include "NodeDocument.h"
++#endif
+ #include "ContextDestructionObserverInlines.h"
+ #include "GraphicsContext.h"
+ #include "HTMLCanvasElement.h"
+@@ -94,6 +99,9 @@ CanvasCaptureMediaStreamTrack::Source::Source(HTMLCanvasElement& canvas, std::op
+     , m_frameRequestRate(WTF::move(frameRequestRate))
+     , m_requestFrameTimer(*this, &Source::requestFrameTimerFired)
+     , m_captureCanvasTimer(*this, &Source::captureCanvas)
++#if USE(SUMMIT)
++    , m_prepareCanvasTimerSummit(*this, &Source::prepareCanvasTimerFiredSummit)
++#endif
+     , m_canvas(&canvas)
+ {
+ }
+@@ -117,6 +125,10 @@ void CanvasCaptureMediaStreamTrack::Source::startProducingData()
+ void CanvasCaptureMediaStreamTrack::Source::stopProducingData()
+ {
+     m_requestFrameTimer.stop();
++#if USE(SUMMIT)
++    m_prepareCanvasTimerSummit.stop();
++    m_withoutRenderingUpdatesSummit = false;
++#endif
+ 
+     RefPtr canvas = m_canvas.get();
+     if (!canvas)
+@@ -178,12 +190,57 @@ void CanvasCaptureMediaStreamTrack::Source::canvasContentsWillChange(CanvasBase&
+ {
+     // If canvas needs preparation, the capture will be scheduled once document prepares the canvas.
+     RefPtr canvas = m_canvas.get();
+-    if (!canvas || canvas->needsPreparationForDisplay())
++#if USE(SUMMIT)
++    if (!canvas)
+         return;
++    if (canvas->needsPreparationForDisplay()) {
++        // Summit: a page that is covered by another window, or in a tab in the
++        // background, has no rendering update; what it draws is still sent
++        // (#1095). The first wait is long enough for a slow page in front; the
++        // next ones are longer than a frame, so that rendering updates take over
++        // again when they are back. Only if somebody takes the frames: a call or a
++        // recording, not a video element that nobody sees either.
++        if (!m_prepareCanvasTimerSummit.isActive() && hasVideoFrameConsumersSummit())
++            m_prepareCanvasTimerSummit.startOneShot(m_withoutRenderingUpdatesSummit ? 20_ms : 100_ms);
++        return;
++    }
+ 
++    // The same without a preparation. Draws that cover the same area aren't
++    // reported again until the document has let go of the canvas. As long as they
++    // are reported, there are rendering updates, and the timer starts anew.
++    if (hasVideoFrameConsumersSummit())
++        m_prepareCanvasTimerSummit.startOneShot(m_withoutRenderingUpdatesSummit ? 20_ms : 100_ms);
++#else
++    if (!canvas || canvas->needsPreparationForDisplay())
++        return;
++#endif
+     scheduleCaptureCanvas();
+ }
+ 
++#if USE(SUMMIT)
++void CanvasCaptureMediaStreamTrack::Source::prepareCanvasTimerFiredSummit()
++{
++    RefPtr canvas = m_canvas.get();
++    if (!canvas || !isProducingData() || !hasVideoFrameConsumersSummit())
++        return;
++    // Follow Document::prepareCanvasesForDisplayOrFlushIfNeeded() for this canvas alone.
++    RefPtr context = canvas->renderingContext();
++    if (!context || !context->isInPreparationForDisplayOrFlush()) {
++        m_withoutRenderingUpdatesSummit = false;
++        return;
++    }
++    protect(canvas->document())->removeCanvasNeedingPreparationForDisplayOrFlush(*context);
++    if (context->hasDeferredOperations())
++        context->flushDeferredOperations();
++    if (canvas->needsPreparationForDisplay()) {
++        // (Calls canvasDisplayBufferPrepared.)
++        canvas->prepareForDisplay();
++    } else
++        scheduleCaptureCanvas();
++    m_withoutRenderingUpdatesSummit = true;
++}
++#endif
++
+ void CanvasCaptureMediaStreamTrack::Source::scheduleCaptureCanvas()
+ {
+     // FIXME: We should try to generate the frame at the time the screen is being updated.
+@@ -195,6 +252,10 @@ void CanvasCaptureMediaStreamTrack::Source::scheduleCaptureCanvas()
+ void CanvasCaptureMediaStreamTrack::Source::canvasDisplayBufferPrepared(CanvasBase& canvas)
+ {
+     ASSERT_UNUSED(canvas, m_canvas == &canvas);
++#if USE(SUMMIT)
++    m_prepareCanvasTimerSummit.stop();
++    m_withoutRenderingUpdatesSummit = false;
++#endif
+     // FIXME: Here we should capture the image instead.
+     // However, submitting the sample to the receiver might cause layout,
+     // and currently the display preparation is done after layout.
 diff --git a/Source/WebCore/Modules/mediastream/MediaDeviceInfo.cpp b/Source/WebCore/Modules/mediastream/MediaDeviceInfo.cpp
 index 97dd11bf0f75b3e26a1c6f6c6909bbf63b91689b..4917b55365f3bd001f27b2ca2be5ef7c8d6fbc14 100644
 --- a/Source/WebCore/Modules/mediastream/MediaDeviceInfo.cpp
@@ -22220,6 +22354,39 @@ index 0000000000000000000000000000000000000000..d261dfd820c23510d86381587029d930
 +    required DOMString uri;
 +    required RTCRtpTransceiverDirection direction;
 +};
+diff --git a/Source/WebCore/Modules/mediastream/RTCRtpSenderBackend.h b/Source/WebCore/Modules/mediastream/RTCRtpSenderBackend.h
+index 16d9c3dfe7b34af15e65ca94108d221ca885cfe5..c6c4e0ab215cef767d23e6cb291f435effb7cc5b 100644
+--- a/Source/WebCore/Modules/mediastream/RTCRtpSenderBackend.h
++++ b/Source/WebCore/Modules/mediastream/RTCRtpSenderBackend.h
+@@ -55,6 +55,12 @@ public:
+     virtual void setMediaStreamIds(const FixedVector<String>&) = 0;
+     virtual std::unique_ptr<RTCDtlsTransportBackend> dtlsTransportBackend() = 0;
+ 
++#if USE(SUMMIT)
++    // The call has ended, or this sender's part of it: its track's frames are
++    // not taken any longer.
++    virtual void stopSummit() { }
++#endif
++
+     virtual bool isLibWebRTCRtpSenderBackend() const { return false; }
+ };
+ 
+diff --git a/Source/WebCore/Modules/mediastream/RTCRtpSender.cpp b/Source/WebCore/Modules/mediastream/RTCRtpSender.cpp
+index 7565eca8dd6063a298f0a19c83977609337754db..23e416024ad27e6ed9f653c3ce433a70d19e2264 100644
+--- a/Source/WebCore/Modules/mediastream/RTCRtpSender.cpp
++++ b/Source/WebCore/Modules/mediastream/RTCRtpSender.cpp
+@@ -100,6 +100,11 @@ void RTCRtpSender::stop()
+ 
+     m_trackId = { };
+     m_isStopped = true;
++#if USE(SUMMIT)
++    // A page can keep a closed connection alive. Release its camera or canvas
++    // observer now so the source can stop producing frames (#1095).
++    backend().stopSummit();
++#endif
+ }
+ 
+ void RTCRtpSender::setTrack(Ref<MediaStreamTrack>&& trackMoveIn)
 diff --git a/Source/WebCore/Modules/mediastream/RTCRtpTransceiver.cpp b/Source/WebCore/Modules/mediastream/RTCRtpTransceiver.cpp
 index 3d2949932b3945320db743611f67f1dc8f28a0cf..51cccfa8ee8dc66ff7587489fc40ba82bb704b72 100644
 --- a/Source/WebCore/Modules/mediastream/RTCRtpTransceiver.cpp
@@ -23015,6 +23182,20 @@ index 31a911dc5879e90aca1b8d5254914a333ae9e19d..f040531874b70d1221966e113a413508
  }
  
  static inline RTCRtpContributingSource toRTCRtpContributingSource(const webrtc::RtpSource& rtcSource, double webrtcToWallTimeOffset, Seconds timeResolution)
+diff --git a/Source/WebCore/Modules/mediastream/libwebrtc/LibWebRTCRtpSenderBackend.h b/Source/WebCore/Modules/mediastream/libwebrtc/LibWebRTCRtpSenderBackend.h
+index bcb794a6f6b52faafb58e80679222324ca375b86..bf0da999ce48a119219ba8ec140c50ceef74b000 100644
+--- a/Source/WebCore/Modules/mediastream/libwebrtc/LibWebRTCRtpSenderBackend.h
++++ b/Source/WebCore/Modules/mediastream/libwebrtc/LibWebRTCRtpSenderBackend.h
+@@ -77,6 +77,9 @@ private:
+     Ref<RTCRtpTransformBackend> rtcRtpTransformBackend() final;
+     std::unique_ptr<RTCDtlsTransportBackend> dtlsTransportBackend() final;
+     void setMediaStreamIds(const FixedVector<String>&) final;
++#if USE(SUMMIT)
++    void stopSummit() final { stopSource(); }
++#endif
+ 
+     void startSource();
+     void stopSource();
 diff --git a/Source/WebCore/Modules/mediastream/libwebrtc/LibWebRTCRtpTransceiverBackend.cpp b/Source/WebCore/Modules/mediastream/libwebrtc/LibWebRTCRtpTransceiverBackend.cpp
 index 3d4bd9978f65935ca9ff5ef550322d967972b56b..fbf170d304fb68b36cc1d485f0c50dd4c6c020f1 100644
 --- a/Source/WebCore/Modules/mediastream/libwebrtc/LibWebRTCRtpTransceiverBackend.cpp
@@ -83044,7 +83225,7 @@ index 67cc8ebd6fc78636f97f3d5d526e8e659dc4270f..05eda6c8561cbe3d7379df5e6fa3324f
          return GST_FLOW_OK;
      }), new MediaPlayerPrivateNotifier { player }, MediaPlayerPrivateNotifier::destruct, static_cast<GConnectFlags>(0));
 diff --git a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
-index 25c5744816ddb47f35a0556914e303ce64fb4013..dd0c36c8bc17b46f4d9246b0b02a75da656577ad 100644
+index 25c5744816ddb47f35a0556914e303ce64fb4013..ce26c1252e5813c0a23eaf8bf1da3103054651a3 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
 +++ b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
 @@ -25,6 +25,9 @@
@@ -83517,7 +83698,20 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..dd0c36c8bc17b46f4d9246b0b02a75da
  #if ENABLE(ENCRYPTED_MEDIA) && ENABLE(THUNDER)
      if (CDMFactoryThunder::singleton().supportedKeySystems().isEmpty())
          return;
-@@ -3054,7 +3317,14 @@ void MediaPlayerPrivateGStreamer::configureElement(GstElement* element)
+@@ -3042,6 +3305,12 @@ void MediaPlayerPrivateGStreamer::configureElement(GstElement* element)
+     if (gst_check_version(1, 22, 0) && startsWith(name.span(), "urisourcebin"_s) && (isBlob || isMediaSource() || isMediaStreamPlayer()))
+         g_object_set(element, "use-buffering", FALSE, "parse-streams", TRUE, nullptr);
+ 
++#if USE(SUMMIT)
++    // Only watch the MP4 reader. A paused task can be normal for other demuxers.
++    if (!isMediaSource() && !isMediaStreamPlayer() && startsWith(name.span(), "qtdemux"_s))
++        watchMP4DemuxerSummit(GRefPtr<GstElement> { element }, false);
++#endif
++
+     if (startsWith(name.span(), "parsebin"_s))
+         configureParsebin(element);
+ 
+@@ -3054,7 +3323,14 @@ void MediaPlayerPrivateGStreamer::configureElement(GstElement* element)
      // mode. Some demuxers (matroskademux) don't work as well in push mode.
      if (startsWith(name.span(), "urisourcebin"_s) && !m_isLegacyPlaybin && m_preload == MediaPlayer::Preload::Auto) {
          m_urisourceBin = element;
@@ -83533,7 +83727,52 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..dd0c36c8bc17b46f4d9246b0b02a75da
              g_object_set(element, "ring-buffer-max-size", static_cast<guint64>(2 * MB), nullptr);
          else if (!isMediaSource() && !isMediaStreamPlayer())
              g_object_set(element, "download", TRUE, nullptr);
-@@ -3219,6 +3489,10 @@ void MediaPlayerPrivateGStreamer::finishSeek()
+@@ -3104,6 +3380,44 @@ void MediaPlayerPrivateGStreamer::configureElement(GstElement* element)
+         g_object_set(G_OBJECT(element), "high-watermark", 0.10, nullptr);
+ }
+ 
++#if USE(SUMMIT)
++// decodebin and parsebin hold back the errors of a demuxer while they set it up, and then forget them. A file that
++// ends without a stream (an MP4 cut off before its index) can be read to its end by then, and its page heard nothing.
++// A demuxer that reads the file by itself sees no end of stream on its pad; its task pauses there.
++void MediaPlayerPrivateGStreamer::watchMP4DemuxerSummit(GRefPtr<GstElement>&& element, bool wasAtEnd)
++{
++    RunLoop::mainSingleton().dispatchAfter(1_s, [weakPlayer = ThreadSafeWeakPtr { *this }, element = WTF::move(element), wasAtEnd] mutable {
++        if (RefPtr player = weakPlayer.get())
++            player->checkMP4DemuxerSummit(WTF::move(element), wasAtEnd);
++    });
++}
++
++void MediaPlayerPrivateGStreamer::checkMP4DemuxerSummit(GRefPtr<GstElement>&& element, bool wasAtEnd)
++{
++    if (m_didErrorOccur || m_readyState != MediaPlayer::ReadyState::HaveNothing || !m_pipeline)
++        return;
++    // A previous load may have been replaced while the timer was pending.
++    if (!gst_object_has_as_ancestor(GST_OBJECT_CAST(element.get()), GST_OBJECT_CAST(m_pipeline.get())))
++        return;
++    GST_OBJECT_LOCK(element.get());
++    const bool hasStreams = element->numsrcpads;
++    GST_OBJECT_UNLOCK(element.get());
++    if (hasStreams)
++        return;
++    auto pad = adoptGRef(gst_element_get_static_pad(element.get(), "sink"));
++    if (!pad)
++        return;
++    const auto endOfStream = adoptGRef(gst_pad_get_sticky_event(pad.get(), GST_EVENT_EOS, 0));
++    const bool atEnd = endOfStream || gst_pad_get_task_state(pad.get()) == GST_TASK_PAUSED;
++    if (!atEnd || !wasAtEnd) {
++        watchMP4DemuxerSummit(WTF::move(element), atEnd);
++        return;
++    }
++    GST_WARNING_OBJECT(pipeline(), "%s got to the end of the file and has no stream", GST_ELEMENT_NAME(element.get()));
++    loadingFailed(MediaPlayer::NetworkState::FormatError, MediaPlayer::ReadyState::HaveNothing, true);
++}
++#endif
++
+ void MediaPlayerPrivateGStreamer::configureElementPlatformQuirks(GstElement* element)
+ {
+     GST_DEBUG_OBJECT(pipeline(), "Element set-up for %s", GST_ELEMENT_NAME(element));
+@@ -3219,6 +3533,10 @@ void MediaPlayerPrivateGStreamer::finishSeek()
      if (auto seekPromise = std::exchange(m_seekPromise, std::nullopt))
          seekPromise->resolve(m_seekTarget.time);
  
@@ -83544,7 +83783,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..dd0c36c8bc17b46f4d9246b0b02a75da
      // Complete a data flow suspension that was deferred because of this seek.
      suspendDataFlowIfNeeded();
  }
-@@ -3307,6 +3581,17 @@ void MediaPlayerPrivateGStreamer::updateStates()
+@@ -3307,6 +3625,17 @@ void MediaPlayerPrivateGStreamer::updateStates()
              } else if (m_didDownloadFinish || isLooping) {
                  m_readyState = MediaPlayer::ReadyState::HaveEnoughData;
                  m_networkState = MediaPlayer::NetworkState::Loaded;
@@ -83562,7 +83801,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..dd0c36c8bc17b46f4d9246b0b02a75da
              } else if (!isMediaStreamPlayer() && !m_isLegacyPlaybin && m_readyState < MediaPlayer::ReadyState::HaveFutureData) {
                  // playbin3 download buffering support is not as flexible as in playbin2, so we
                  // need to manually dispatch ready/network state changes sequentially here.
-@@ -3328,6 +3613,10 @@ void MediaPlayerPrivateGStreamer::updateStates()
+@@ -3328,6 +3657,10 @@ void MediaPlayerPrivateGStreamer::updateStates()
          }
  
          bool shouldPauseForBuffering = false;
@@ -83573,7 +83812,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..dd0c36c8bc17b46f4d9246b0b02a75da
          // Sync states where needed.
          if (m_currentState == GST_STATE_PAUSED) {
              if (!m_areVolumeAndMuteInitialized) {
-@@ -3336,8 +3625,17 @@ void MediaPlayerPrivateGStreamer::updateStates()
+@@ -3336,8 +3669,17 @@ void MediaPlayerPrivateGStreamer::updateStates()
                  m_areVolumeAndMuteInitialized = true;
              }
  
@@ -83592,7 +83831,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..dd0c36c8bc17b46f4d9246b0b02a75da
                  m_playbackRatePausedState = PlaybackRatePausedState::Playing;
                  GST_INFO_OBJECT(pipeline(), "[Buffering] Restarting playback (because of buffering or resuming from zero playback rate)");
                  changePipelineState(GST_STATE_PLAYING);
-@@ -3346,6 +3644,13 @@ void MediaPlayerPrivateGStreamer::updateStates()
+@@ -3346,6 +3688,13 @@ void MediaPlayerPrivateGStreamer::updateStates()
              m_isPaused = false;
  
              shouldPauseForBuffering = (!m_wasBuffering && m_isBuffering && !m_isLiveStream.value_or(false));
@@ -83606,7 +83845,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..dd0c36c8bc17b46f4d9246b0b02a75da
              if (!m_playbackRate) {
                  GST_INFO_OBJECT(pipeline(), "[Buffering] Pausing stream because of zero playback rate.");
                  m_playbackRatePausedState = PlaybackRatePausedState::RatePaused;
-@@ -3385,6 +3690,9 @@ void MediaPlayerPrivateGStreamer::updateStates()
+@@ -3385,6 +3734,9 @@ void MediaPlayerPrivateGStreamer::updateStates()
          // Emitting this notification in more cases triggers unwanted code paths
          // and test timeouts.
          if (stateReallyChanged && (m_oldState != m_currentState) && (m_oldState == GST_STATE_PAUSED && m_currentState == GST_STATE_PLAYING) && !shouldPauseForBuffering
@@ -83616,7 +83855,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..dd0c36c8bc17b46f4d9246b0b02a75da
              && !m_isSeeking) {
              GST_INFO_OBJECT(pipeline(), "Playback state changed from %s to %s. Notifying the media player client", gst_state_get_name(m_oldState), gst_state_get_name(m_currentState));
              shouldUpdatePlaybackState = true;
-@@ -3628,6 +3936,12 @@ void MediaPlayerPrivateGStreamer::recalculateDurationIfNeeded() const
+@@ -3628,6 +3980,12 @@ void MediaPlayerPrivateGStreamer::recalculateDurationIfNeeded() const
  
  void MediaPlayerPrivateGStreamer::didEnd()
  {
@@ -83629,7 +83868,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..dd0c36c8bc17b46f4d9246b0b02a75da
      RefPtr player = m_player.get();
      if (!player) [[unlikely]]
          return;
-@@ -3667,6 +3981,10 @@ void MediaPlayerPrivateGStreamer::didEnd()
+@@ -3667,6 +4025,10 @@ void MediaPlayerPrivateGStreamer::didEnd()
          auto& quirksManager = GStreamerQuirksManager::singleton();
          auto eosState = quirksManager.eosMediaPlayerState();
          GST_DEBUG_OBJECT(pipeline(), "Setting EOS state to %s", gst_state_get_name(eosState));
@@ -83640,7 +83879,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..dd0c36c8bc17b46f4d9246b0b02a75da
          changePipelineState(eosState);
  
          m_didDownloadFinish = false;
-@@ -3780,7 +4098,24 @@ void MediaPlayerPrivateGStreamer::updateDownloadBufferingFlag()
+@@ -3780,7 +4142,24 @@ void MediaPlayerPrivateGStreamer::updateDownloadBufferingFlag()
      };
  
      RefPtr player = m_player.get();
@@ -83665,7 +83904,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..dd0c36c8bc17b46f4d9246b0b02a75da
          // See also: https://gitlab.freedesktop.org/gstreamer/gstreamer/-/issues/3129
          GST_DEBUG_OBJECT(pipeline(), "Media is looping. Disabling deadlock-prone on-disk buffering");
          disableDownloading();
-@@ -3846,8 +4181,17 @@ void MediaPlayerPrivateGStreamer::setPlaybackFlags(bool isMediaStream)
+@@ -3846,8 +4225,17 @@ void MediaPlayerPrivateGStreamer::setPlaybackFlags(bool isMediaStream)
      hasNativeAudio &= additionalFlags;
  
      if (!m_isUsingFallbackVideoSink) {
@@ -83683,7 +83922,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..dd0c36c8bc17b46f4d9246b0b02a75da
          hasSoftwareColorBalance = 0;
          hasDeinterlace = 0;
      }
-@@ -4048,6 +4392,21 @@ void MediaPlayerPrivateGStreamer::configureAudioDecoder(GstElement* decoder)
+@@ -4048,6 +4436,21 @@ void MediaPlayerPrivateGStreamer::configureAudioDecoder(GstElement* decoder)
  void MediaPlayerPrivateGStreamer::configureVideoDecoder(GstElement* decoder)
  {
      auto name = GMallocString::unsafeAdoptFromUTF8(gst_element_get_name(decoder));
@@ -83705,7 +83944,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..dd0c36c8bc17b46f4d9246b0b02a75da
      if (startsWith(name.span(), "v4l2"_s))
          m_videoDecoderPlatform = GstVideoDecoderPlatform::Video4Linux;
      else if (startsWith(name.span(), "imxvpudec"_s))
-@@ -4160,6 +4519,15 @@ void MediaPlayerPrivateGStreamer::isLoopingChanged()
+@@ -4160,6 +4563,15 @@ void MediaPlayerPrivateGStreamer::isLoopingChanged()
  void MediaPlayerPrivateGStreamer::setPlatformLayerBufferProxy(Ref<CoordinatedPlatformLayerBufferProxy>&& proxy)
  {
      m_contentsBufferProxy = WTF::move(proxy);
@@ -83721,7 +83960,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..dd0c36c8bc17b46f4d9246b0b02a75da
      // Push any pending frame if needed.
      if (isHolePunchRenderingEnabled())
          pushNextHolePunchBuffer(IsInitialBuffer::Yes);
-@@ -4167,6 +4535,42 @@ void MediaPlayerPrivateGStreamer::setPlatformLayerBufferProxy(Ref<CoordinatedPla
+@@ -4167,6 +4579,42 @@ void MediaPlayerPrivateGStreamer::setPlatformLayerBufferProxy(Ref<CoordinatedPla
          pushTextureToCompositor(IsDuplicateSample::Yes, IsInitialBuffer::Yes);
  }
  
@@ -83764,7 +84003,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..dd0c36c8bc17b46f4d9246b0b02a75da
  RefPtr<CoordinatedPlatformLayerBufferProxy> MediaPlayerPrivateGStreamer::platformLayerBufferProxy() const
  {
      return m_contentsBufferProxy;
-@@ -4424,7 +4828,20 @@ void MediaPlayerPrivateGStreamer::triggerRepaint(GRefPtr<GstSample>&& sample)
+@@ -4424,7 +4872,20 @@ void MediaPlayerPrivateGStreamer::triggerRepaint(GRefPtr<GstSample>&& sample)
          auto* caps = gst_sample_get_caps(sample.get());
          if (caps && (!m_videoInfo || !m_sample || caps != gst_sample_get_caps(m_sample.get())))
              m_videoInfo = VideoFrameGStreamer::infoFromCaps(GRefPtr(caps));
@@ -83785,7 +84024,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..dd0c36c8bc17b46f4d9246b0b02a75da
      }
  
      if (shouldTriggerResize) {
-@@ -4505,8 +4922,16 @@ void MediaPlayerPrivateGStreamer::repaintCancelledCallback(MediaPlayerPrivateGSt
+@@ -4505,8 +4966,16 @@ void MediaPlayerPrivateGStreamer::repaintCancelledCallback(MediaPlayerPrivateGSt
  void MediaPlayerPrivateGStreamer::flushCurrentBuffer()
  {
      Locker sampleLocker { m_sampleMutex };
@@ -83803,7 +84042,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..dd0c36c8bc17b46f4d9246b0b02a75da
          // Allocate a new copy of the sample which has to be released. The copy is necessary so that
          // the video dimensions can still be fetched and also for canvas rendering. The release is
          // necessary because the sample might have been allocated by a hardware decoder and memory
-@@ -4555,6 +4980,50 @@ void MediaPlayerPrivateGStreamer::setViewportVisibility(ViewportVisibility visib
+@@ -4555,6 +5024,50 @@ void MediaPlayerPrivateGStreamer::setViewportVisibility(ViewportVisibility visib
      managePlayerSuspend();
  }
  
@@ -83854,7 +84093,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..dd0c36c8bc17b46f4d9246b0b02a75da
  void MediaPlayerPrivateGStreamer::managePlayerSuspend()
  {
      if (!m_pipeline || isMediaStreamPlayer())
-@@ -4572,6 +5041,9 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
+@@ -4572,6 +5085,9 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
  
      bool muted = isMuted();
      bool shouldBeSuspended = (player && player->isVideoPlayer()) && muted && !m_isVisibleInViewport && !allowPlaybackOfInvisibleVideos;
@@ -83864,7 +84103,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..dd0c36c8bc17b46f4d9246b0b02a75da
      GST_INFO_OBJECT(m_pipeline.get(), "%s %s player %svisible in viewport", muted ? "Muted" : "Un-muted", (player && player->isVideoPlayer()) ? "video" : "audio", m_isVisibleInViewport ? "" : "not ");
  
      if (shouldBeSuspended && !isSuspended()) {
-@@ -4580,6 +5052,24 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
+@@ -4580,6 +5096,24 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
          GstState actualState = pendingState != GST_STATE_VOID_PENDING ? pendingState : currentState;
          m_isSuspended = true;
          auto targetState = suspendTargetState();
@@ -83889,7 +84128,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..dd0c36c8bc17b46f4d9246b0b02a75da
          // Suspending must never raise the state: an MSE pipeline still in GST_STATE_NULL has no URI yet,
          // so setting it to GST_STATE_PAUSED fails and breaks the later preroll.
          if (actualState <= targetState) {
-@@ -4597,6 +5087,9 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
+@@ -4597,6 +5131,9 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
          m_isPipelinePlaying = false;
      } else if (!shouldBeSuspended && isSuspended()) {
          m_isSuspended = false;
@@ -83899,7 +84138,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..dd0c36c8bc17b46f4d9246b0b02a75da
  
          if (m_stateToResume == GST_STATE_VOID_PENDING)
              return;
-@@ -4610,6 +5103,35 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
+@@ -4610,6 +5147,35 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
      }
  }
  
@@ -83935,7 +84174,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..dd0c36c8bc17b46f4d9246b0b02a75da
  void MediaPlayerPrivateGStreamer::setPresentationSize(const IntSize& size)
  {
      m_size = size;
-@@ -4620,6 +5142,10 @@ void MediaPlayerPrivateGStreamer::paint(GraphicsContext& context, const FloatRec
+@@ -4620,6 +5186,10 @@ void MediaPlayerPrivateGStreamer::paint(GraphicsContext& context, const FloatRec
      if (context.paintingDisabled())
          return;
  
@@ -83946,7 +84185,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..dd0c36c8bc17b46f4d9246b0b02a75da
      if (!m_pageIsVisible || isSuspended())
          return;
  
-@@ -4628,6 +5154,10 @@ void MediaPlayerPrivateGStreamer::paint(GraphicsContext& context, const FloatRec
+@@ -4628,6 +5198,10 @@ void MediaPlayerPrivateGStreamer::paint(GraphicsContext& context, const FloatRec
      // state change.
      GRefPtr<GstSample> sample;
      std::optional<VideoFrameGStreamer::Info> videoInfo;
@@ -83957,7 +84196,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..dd0c36c8bc17b46f4d9246b0b02a75da
      {
          Locker sampleLocker { m_sampleMutex };
          if (!GST_IS_SAMPLE(m_sample.get()))
-@@ -4635,6 +5165,10 @@ void MediaPlayerPrivateGStreamer::paint(GraphicsContext& context, const FloatRec
+@@ -4635,6 +5209,10 @@ void MediaPlayerPrivateGStreamer::paint(GraphicsContext& context, const FloatRec
  
          sample = m_sample;
          videoInfo = m_videoInfo;
@@ -83968,7 +84207,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..dd0c36c8bc17b46f4d9246b0b02a75da
      }
  
      if (!GST_IS_BUFFER(gst_sample_get_buffer(sample.get()))) {
-@@ -4648,9 +5182,92 @@ void MediaPlayerPrivateGStreamer::paint(GraphicsContext& context, const FloatRec
+@@ -4648,9 +5226,92 @@ void MediaPlayerPrivateGStreamer::paint(GraphicsContext& context, const FloatRec
          return;
  
      Ref frame = VideoFrameGStreamer::create(WTF::move(sample), { IntSize(*presentationSize), WTF::move(videoInfo) });
@@ -84061,7 +84300,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..dd0c36c8bc17b46f4d9246b0b02a75da
  ColorSpace MediaPlayerPrivateGStreamer::colorSpace()
  {
      return ColorSpace::SRGB();
-@@ -4658,6 +5275,10 @@ ColorSpace MediaPlayerPrivateGStreamer::colorSpace()
+@@ -4658,6 +5319,10 @@ ColorSpace MediaPlayerPrivateGStreamer::colorSpace()
  
  RefPtr<VideoFrame> MediaPlayerPrivateGStreamer::videoFrameForCurrentTime()
  {
@@ -84072,7 +84311,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..dd0c36c8bc17b46f4d9246b0b02a75da
      Locker sampleLocker { m_sampleMutex };
  
      if (!GST_IS_SAMPLE(m_sample.get()))
-@@ -4671,7 +5292,11 @@ RefPtr<VideoFrame> MediaPlayerPrivateGStreamer::videoFrameForCurrentTime()
+@@ -4671,7 +5336,11 @@ RefPtr<VideoFrame> MediaPlayerPrivateGStreamer::videoFrameForCurrentTime()
      GRefPtr<GstSample> convertedSample;
      if (contentHint == VideoFrameContentHint::WebRTC) {
          auto colorSpace = frame->nativeColorSpace();
@@ -84084,7 +84323,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..dd0c36c8bc17b46f4d9246b0b02a75da
      } else
          convertedSample = frame->downloadSample(GST_VIDEO_FORMAT_BGRA);
  
-@@ -4687,6 +5312,12 @@ bool MediaPlayerPrivateGStreamer::setVideoSourceOrientation(ImageOrientation ori
+@@ -4687,6 +5356,12 @@ bool MediaPlayerPrivateGStreamer::setVideoSourceOrientation(ImageOrientation ori
      if (m_videoSourceOrientation == orientation)
          return false;
  
@@ -84097,7 +84336,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..dd0c36c8bc17b46f4d9246b0b02a75da
      m_videoSourceOrientation = orientation;
      return true;
  }
-@@ -4725,8 +5356,19 @@ GstElement* MediaPlayerPrivateGStreamer::createVideoSinkGL()
+@@ -4725,8 +5400,19 @@ GstElement* MediaPlayerPrivateGStreamer::createVideoSinkGL()
          return nullptr;
      }
  
@@ -84117,7 +84356,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..dd0c36c8bc17b46f4d9246b0b02a75da
      webKitGLVideoSinkSetMediaPlayerPrivate(WEBKIT_GL_VIDEO_SINK(sink), this);
  
      return sink;
-@@ -5062,7 +5704,15 @@ InitData MediaPlayerPrivateGStreamer::parseInitDataFromProtectionMessage(GstMess
+@@ -5062,7 +5748,15 @@ InitData MediaPlayerPrivateGStreamer::parseInitDataFromProtectionMessage(GstMess
  
      String systemId;
      SharedBufferBuilder payloadBuilder;
@@ -84133,7 +84372,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..dd0c36c8bc17b46f4d9246b0b02a75da
          const char* eventKeySystemId = nullptr;
          GstBuffer* data = nullptr;
          gst_event_parse_protection(event.get(), &eventKeySystemId, &data, nullptr);
-@@ -5149,6 +5799,15 @@ void MediaPlayerPrivateGStreamer::cdmInstanceAttached(CDMInstance& instance)
+@@ -5149,6 +5843,15 @@ void MediaPlayerPrivateGStreamer::cdmInstanceAttached(CDMInstance& instance)
          m_cdmContext = adoptGRef(gst_context_new("drm-cdm-proxy", TRUE));
          GstStructure* contextStructure = gst_context_writable_structure(m_cdmContext.get());
          gst_structure_set(contextStructure, "cdm-proxy", G_TYPE_POINTER, m_cdmInstance->proxy().get(), nullptr);
@@ -84149,7 +84388,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..dd0c36c8bc17b46f4d9246b0b02a75da
      }
      gst_element_set_context(GST_ELEMENT(m_pipeline.get()), m_cdmContext.get());
  
-@@ -5205,6 +5864,39 @@ void MediaPlayerPrivateGStreamer::handleProtectionEvent(GstEvent* event)
+@@ -5205,6 +5908,39 @@ void MediaPlayerPrivateGStreamer::handleProtectionEvent(GstEvent* event)
      initializationDataEncountered({ GStreamerEMEUtilities::uuidToKeySystem(UTF8CStringView::unsafeFromUTF8(eventKeySystemUUID)), initData });
  }
  
@@ -84189,7 +84428,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..dd0c36c8bc17b46f4d9246b0b02a75da
  bool MediaPlayerPrivateGStreamer::waitingForKey() const
  {
      if (!m_pipeline || !m_cdmInstance)
-@@ -5219,7 +5911,11 @@ bool MediaPlayerPrivateGStreamer::supportsKeySystem(const String& keySystem, [[m
+@@ -5219,7 +5955,11 @@ bool MediaPlayerPrivateGStreamer::supportsKeySystem(const String& keySystem, [[m
      bool result = false;
  
  #if ENABLE(ENCRYPTED_MEDIA)
@@ -84201,7 +84440,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..dd0c36c8bc17b46f4d9246b0b02a75da
  #endif
  
      GST_DEBUG("checking for KeySystem support with %s and type %s: %s", keySystem, mimeType, boolForPrinting(result));
-@@ -5379,6 +6075,9 @@ void MediaPlayerPrivateGStreamer::suspendDataFlowIfNeeded()
+@@ -5379,6 +6119,9 @@ void MediaPlayerPrivateGStreamer::suspendDataFlowIfNeeded()
          return;
  
      m_isDataFlowSuspensionPending = false;
@@ -84212,7 +84451,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..dd0c36c8bc17b46f4d9246b0b02a75da
  }
  
 diff --git a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.h b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.h
-index 9d820fdaf039b6e22b77e687f38b30c9205defaa..b07d240978080fc0719b12fa99696ca0653e438c 100644
+index 9d820fdaf039b6e22b77e687f38b30c9205defaa..aa2255641834dffc3e8b77c2865bf8fd007813e3 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.h
 +++ b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.h
 @@ -160,8 +160,25 @@ public:
@@ -84347,7 +84586,18 @@ index 9d820fdaf039b6e22b77e687f38b30c9205defaa..b07d240978080fc0719b12fa99696ca0
      bool didPassCORSAccessCheck() const override;
      bool canSaveMediaData() const override;
  
-@@ -670,6 +736,22 @@ private:
+@@ -623,6 +689,10 @@ private:
+     void configureUriDecodebin2(GstElement*);
+ 
+     void configureElementPlatformQuirks(GstElement*);
++#if USE(SUMMIT)
++    void watchMP4DemuxerSummit(GRefPtr<GstElement>&&, bool wasAtEnd);
++    void checkMP4DemuxerSummit(GRefPtr<GstElement>&&, bool wasAtEnd);
++#endif
+ 
+     std::optional<int> queryBufferingPercentage();
+ 
+@@ -670,6 +740,22 @@ private:
      Lock m_drawLock;
      RunLoop::Timer m_drawTimer WTF_GUARDED_BY_LOCK(m_drawLock);
      RunLoop::Timer m_eosTimerHandler;
@@ -84370,7 +84620,7 @@ index 9d820fdaf039b6e22b77e687f38b30c9205defaa..b07d240978080fc0719b12fa99696ca0
  #if USE(COORDINATED_GRAPHICS)
      RefPtr<CoordinatedPlatformLayerBufferProxy> m_contentsBufferProxy;
  #endif
-@@ -695,6 +777,9 @@ private:
+@@ -695,6 +781,9 @@ private:
      bool m_isMuted { false };
  
      bool m_isVisibleInViewport { true };
@@ -84380,7 +84630,7 @@ index 9d820fdaf039b6e22b77e687f38b30c9205defaa..b07d240978080fc0719b12fa99696ca0
  
      // Whether the page containing the HTMLMediaElement is visible, reflects: setPageIsVisible()
      bool m_pageIsVisible { false };
-@@ -753,6 +838,11 @@ private:
+@@ -753,6 +842,11 @@ private:
      // Specific to MediaStream playback.
      MediaTime m_startTime;
      std::optional<MediaTime> m_pausedTime;
@@ -84392,7 +84642,7 @@ index 9d820fdaf039b6e22b77e687f38b30c9205defaa..b07d240978080fc0719b12fa99696ca0
  
      void setupCodecProbe(GstElement*);
      Lock m_decoderConfigurationLock;
-@@ -786,6 +876,9 @@ private:
+@@ -786,6 +880,9 @@ private:
      // Whether the client paused this player (pause()) or never started it, as opposed to playback paused
      // for buffering or a zero rate. m_isPaused doesn't track this in this class (see its FIXME).
      bool m_isPausedByClient { true };
@@ -106219,10 +106469,10 @@ index 0000000000000000000000000000000000000000..251ff2db1cc687ff07d216f101d030ab
 +#endif // ENABLE(MEDIA_STREAM) && (PLATFORM(HAIKU) || PLATFORM(WIN))
 diff --git a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateMediaStreamHaiku.h b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateMediaStreamHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..29499957fff151be8f0839142ec9fe181882bb2b
+index 0000000000000000000000000000000000000000..0bc3af709dc3c2c99a3b479d45efe1ed834a7d02
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateMediaStreamHaiku.h
-@@ -0,0 +1,157 @@
+@@ -0,0 +1,160 @@
 +/*
 + * Copyright (C) 2026 Summit contributors.
 + *
@@ -106341,6 +106591,9 @@ index 0000000000000000000000000000000000000000..29499957fff151be8f0839142ec9fe18
 +
 +    // RealtimeMediaSource::VideoFrameObserver, on the source's thread.
 +    void videoFrameAvailable(VideoFrame&, VideoFrameTimeMetadata) final;
++#if USE(SUMMIT)
++    bool onlyShowsFramesSummit() const final { return true; }
++#endif
 +
 +    void updateTracks();
 +    void updateActiveVideoTrack();
@@ -130503,10 +130756,21 @@ index 691f441f1497fcfe5060e1c9345999ef400755a4..b6b507432d84d61ce7f44b887301e87b
      void trackEnabledChanged(MediaStreamTrackPrivate& track) { checkTrackState(track); }
  
 diff --git a/Source/WebCore/platform/mediarecorder/MediaRecorderPrivateGStreamer.cpp b/Source/WebCore/platform/mediarecorder/MediaRecorderPrivateGStreamer.cpp
-index fe80879cb540a61b42f832c701b2643bfca64340..3610fc5ba9e67823dde7233a35dedd5fbb4269e0 100644
+index fe80879cb540a61b42f832c701b2643bfca64340..94cd8a5a9c0aee0f85db84bd28fa9415f00b1cfa 100644
 --- a/Source/WebCore/platform/mediarecorder/MediaRecorderPrivateGStreamer.cpp
 +++ b/Source/WebCore/platform/mediarecorder/MediaRecorderPrivateGStreamer.cpp
-@@ -107,10 +107,30 @@ String MediaRecorderPrivateGStreamer::mimeType() const
+@@ -31,6 +31,10 @@
+ #include "MediaRecorderPrivateOptions.h"
+ #include "MediaStreamPrivate.h"
+ #include "VideoEncoderPrivateGStreamer.h"
++#if USE(SUMMIT)
++#include "FourCC.h"
++#include <bit>
++#endif
+ #include <wtf/Scope.h>
+ #include <wtf/TZoneMallocInlines.h>
+ #include <wtf/glib/GUniquePtr.h>
+@@ -107,10 +111,30 @@ String MediaRecorderPrivateGStreamer::mimeType() const
  bool MediaRecorderPrivateGStreamer::isTypeSupported(const MIMEType& mimeType)
  {
      auto& scanner = GStreamerRegistryScanner::singleton();
@@ -130537,7 +130801,7 @@ index fe80879cb540a61b42f832c701b2643bfca64340..3610fc5ba9e67823dde7233a35dedd5f
          isSupported = false;
      return isSupported;
  }
-@@ -205,6 +225,11 @@ void MediaRecorderPrivateBackend::stopRecording(CompletionHandler<void()>&& comp
+@@ -205,6 +229,11 @@ void MediaRecorderPrivateBackend::stopRecording(CompletionHandler<void()>&& comp
      });
  
      m_positionTimer.stop();
@@ -130549,7 +130813,7 @@ index fe80879cb540a61b42f832c701b2643bfca64340..3610fc5ba9e67823dde7233a35dedd5f
  
      GstState state = GST_STATE_VOID_PENDING;
      gst_element_get_state(m_pipeline.get(), &state, nullptr, GST_CLOCK_TIME_NONE);
-@@ -213,6 +238,17 @@ void MediaRecorderPrivateBackend::stopRecording(CompletionHandler<void()>&& comp
+@@ -213,6 +242,17 @@ void MediaRecorderPrivateBackend::stopRecording(CompletionHandler<void()>&& comp
          return;
      }
  
@@ -130567,7 +130831,7 @@ index fe80879cb540a61b42f832c701b2643bfca64340..3610fc5ba9e67823dde7233a35dedd5f
      if (!webkitMediaStreamSrcHasPrerolled(WEBKIT_MEDIA_STREAM_SRC(m_src.get()))) {
          GST_DEBUG_OBJECT(m_pipeline.get(), "Source element hasn't prerolled yet, no need to send EOS event");
          return;
-@@ -223,6 +259,7 @@ void MediaRecorderPrivateBackend::stopRecording(CompletionHandler<void()>&& comp
+@@ -223,21 +263,41 @@ void MediaRecorderPrivateBackend::stopRecording(CompletionHandler<void()>&& comp
          GST_WARNING_OBJECT(m_pipeline.get(), "EOS event wasn't handled");
          return;
      }
@@ -130575,7 +130839,12 @@ index fe80879cb540a61b42f832c701b2643bfca64340..3610fc5ba9e67823dde7233a35dedd5f
  
      if (gst_app_sink_is_eos(GST_APP_SINK(m_sink.get()))) {
          GST_DEBUG_OBJECT(m_pipeline.get(), "Sink received EOS already");
-@@ -232,12 +269,28 @@ void MediaRecorderPrivateBackend::stopRecording(CompletionHandler<void()>&& comp
++#if USE(SUMMIT)
++        m_isComplete = true;
++#endif
+         return;
+     }
+ 
      // Data fetches wait for the EOS event to reach the sink, so that they include the last fragment.
      GST_DEBUG_OBJECT(m_pipeline.get(), "Waiting for EOS event");
      m_waitingForEOS = true;
@@ -130604,7 +130873,187 @@ index fe80879cb540a61b42f832c701b2643bfca64340..3610fc5ba9e67823dde7233a35dedd5f
      GST_WARNING_OBJECT(m_pipeline.get(), "EOS hasn't reached the sink after 2 seconds of waiting");
      didReachEOS();
  }
-@@ -282,8 +335,119 @@ void MediaRecorderPrivateBackend::fetchData(MediaRecorderPrivate::FetchDataCallb
+@@ -251,6 +311,167 @@ void MediaRecorderPrivateBackend::didReachEOS()
+         fetchData(WTF::move(callback));
+ }
+ 
++#if USE(SUMMIT)
++// A muxer that cannot go back in its output leaves the length of a recording out, and players then take the length
++// of the part they have read so far. A recording that is handed out in one piece gets its length here.
++
++static uint64_t readBigEndian(std::span<const uint8_t> data, size_t position, size_t size)
++{
++    uint64_t value = 0;
++    for (auto byte : data.subspan(position, size))
++        value = value << 8 | byte;
++    return value;
++}
++
++static void writeBigEndian(std::span<uint8_t> data, size_t position, size_t size, uint64_t value)
++{
++    for (size_t i = size; i--; value >>= 8)
++        data[position + i] = value;
++}
++
++struct FileElement {
++    size_t begin; // Of its contents.
++    size_t end;
++};
++
++static std::optional<FileElement> findBox(std::span<const uint8_t> data, FileElement parent, FourCC type)
++{
++    for (size_t position = parent.begin; parent.end - position >= 8;) {
++        size_t size = readBigEndian(data, position, 4);
++        if (size < 8 || size > parent.end - position)
++            return std::nullopt;
++        if (readBigEndian(data, position + 4, 4) == type.value)
++            return FileElement { position + 8, position + size };
++        position += size;
++    }
++    return std::nullopt;
++}
++
++static bool writeMP4Length(Vector<uint8_t>& head, GstClockTime length)
++{
++    auto moov = findBox(head.span(), { 0, head.size() }, std::span<const char, 5> { "moov" });
++    auto mvhd = moov ? findBox(head.span(), *moov, std::span<const char, 5> { "mvhd" }) : std::nullopt;
++    auto mvex = moov ? findBox(head.span(), *moov, std::span<const char, 5> { "mvex" }) : std::nullopt;
++    auto mehd = mvex ? findBox(head.span(), *mvex, std::span<const char, 5> { "mehd" }) : std::nullopt;
++    if (!mvhd || mvhd->end - mvhd->begin < 24 || !mehd || mehd->end - mehd->begin < 8)
++        return false;
++    auto timescale = readBigEndian(head.span(), mvhd->begin + (head[mvhd->begin] ? 20 : 12), 4);
++    size_t size = head[mehd->begin] ? 8 : 4;
++    if (!timescale || mehd->end - mehd->begin < 4 + size)
++        return false;
++    auto duration = gst_util_uint64_scale_round(length, timescale, GST_SECOND);
++    if (size == 4 && duration > std::numeric_limits<uint32_t>::max())
++        return false;
++    writeBigEndian(head.mutableSpan(), mehd->begin + 4, size, duration);
++    return true;
++}
++
++struct EBMLNumber {
++    uint64_t value;
++    size_t size;
++};
++
++static std::optional<EBMLNumber> readEBMLNumber(std::span<const uint8_t> data, size_t position, bool keepsMarker)
++{
++    if (position >= data.size() || !data[position])
++        return std::nullopt;
++    size_t size = std::countl_zero(data[position]) + 1;
++    if (size > data.size() - position)
++        return std::nullopt;
++    auto value = readBigEndian(data, position, size);
++    return EBMLNumber { keepsMarker ? value : value & ((1ULL << 7 * size) - 1), size };
++}
++
++static bool writeWebMLength(Vector<uint8_t>& head, GstClockTime length)
++{
++    static constexpr uint64_t segmentID = 0x18538067;
++    static constexpr uint64_t infoID = 0x1549a966;
++    static constexpr uint64_t clusterID = 0x1f43b675;
++    static constexpr uint64_t seekHeadID = 0x114d9b74;
++    static constexpr uint64_t cuesID = 0x1c53bb6b;
++    static constexpr uint64_t timestampScaleID = 0x2ad7b1;
++    static constexpr uint64_t durationID = 0x4489;
++    static constexpr size_t durationSize = 11;
++
++    size_t infoSizePosition = 0;
++    std::optional<EBMLNumber> infoSize;
++    uint64_t scale = 1000000;
++    size_t end = head.size();
++    for (size_t position = 0; position < end;) {
++        auto id = readEBMLNumber(head.span(), position, true);
++        auto size = id ? readEBMLNumber(head.span(), position + id->size, false) : std::nullopt;
++        if (!size || id->value == clusterID || id->value == durationID)
++            return false;
++        // These hold positions in the file, which the insertion would change.
++        if (id->value == seekHeadID || id->value == cuesID)
++            return false;
++        size_t contents = position + id->size + size->size;
++        if (id->value == segmentID) {
++            // A known size of the whole file would have to change as well. The muxer writes one only if it can go back.
++            if (size->value != (1ULL << 7 * size->size) - 1)
++                return false;
++            position = contents;
++            continue;
++        }
++        if (contents > end || size->value > end - contents)
++            return false;
++        if (id->value == infoID) {
++            infoSizePosition = position + id->size;
++            infoSize = size;
++            position = contents;
++            end = contents + size->value;
++            continue;
++        }
++        if (infoSize && id->value == timestampScaleID && size->value && size->value <= 8)
++            scale = readBigEndian(head.span(), contents, size->value);
++        position = contents + size->value;
++    }
++    if (!infoSize || !scale || infoSize->value + durationSize >= (1ULL << 7 * infoSize->size) - 1)
++        return false;
++
++    std::array<uint8_t, durationSize> duration { 0x44, 0x89, 0x88 };
++    writeBigEndian(duration, 3, 8, std::bit_cast<uint64_t>(static_cast<double>(length) / scale));
++    head.insertSpan(end, std::span<const uint8_t> { duration });
++    writeBigEndian(head.mutableSpan(), infoSizePosition, infoSize->size, (infoSize->value + durationSize) | 1ULL << 7 * infoSize->size);
++    return true;
++}
++
++Ref<FragmentedSharedBuffer> MediaRecorderPrivateBackend::writeLength(Ref<FragmentedSharedBuffer>&& recording)
++{
++    static constexpr size_t largestHead = 64 * KB;
++
++    GstClockTime length = 0;
++    {
++        Locker locker { m_timeLock };
++        for (auto& track : m_trackTimes.values())
++            length = std::max(length, track.end);
++    }
++    if (!length || recording->isEmpty())
++        return WTF::move(recording);
++
++    size_t headSize = std::min(recording->size(), largestHead);
++    Vector<uint8_t> head { recording->getContiguousData(0, headSize)->span() };
++    bool isWebM = m_mimeType.containsIgnoringASCIICase("webm"_s);
++    if (!(isWebM ? writeWebMLength(head, length) : writeMP4Length(head, length))) {
++        GST_DEBUG_OBJECT(m_pipeline.get(), "No place for the length in the recording");
++        return WTF::move(recording);
++    }
++
++    SharedBufferBuilder builder;
++    builder.append(WTF::move(head));
++    size_t position = 0;
++    recording->forEachSegmentAsSharedBuffer([&](Ref<SharedBuffer>&& segment) {
++        size_t size = segment->size();
++        if (position >= headSize)
++            builder.append(segment.get());
++        else if (position + size > headSize)
++            builder.append(segment->span().subspan(headSize - position));
++        position += size;
++    });
++    return builder.takeBuffer();
++}
++#endif
++
+ void MediaRecorderPrivateBackend::fetchData(MediaRecorderPrivate::FetchDataCallback&& completionHandler)
+ {
+     if (m_waitingForEOS) {
+@@ -273,6 +494,11 @@ void MediaRecorderPrivateBackend::fetchData(MediaRecorderPrivate::FetchDataCallb
+             buffer = m_data.takeBuffer();
+             timeCode = m_timeCode;
+         }
++#if USE(SUMMIT)
++        if (m_isComplete && !m_didHandOutData)
++            buffer = writeLength(buffer.releaseNonNull());
++        m_didHandOutData |= !buffer->isEmpty();
++#endif
+         completionHandler(buffer.releaseNonNull(), mimeType, timeCode);
+         {
+             Locker locker { m_dataLock };
+@@ -282,8 +508,119 @@ void MediaRecorderPrivateBackend::fetchData(MediaRecorderPrivate::FetchDataCallb
      });
  }
  
@@ -130724,7 +131173,7 @@ index fe80879cb540a61b42f832c701b2643bfca64340..3610fc5ba9e67823dde7233a35dedd5f
      GST_INFO_OBJECT(m_pipeline.get(), "Pausing");
      if (m_pipeline)
          gst_element_set_state(m_pipeline.get(), GST_STATE_PAUSED);
-@@ -294,10 +458,21 @@ void MediaRecorderPrivateBackend::pauseRecording(CompletionHandler<void()>&& com
+@@ -294,10 +631,21 @@ void MediaRecorderPrivateBackend::pauseRecording(CompletionHandler<void()>&& com
      if (RefPtr videoTrack = selectedTracks.videoTrack.get())
          videoTrack->setMuted(true);
      completionHandler();
@@ -130746,7 +131195,7 @@ index fe80879cb540a61b42f832c701b2643bfca64340..3610fc5ba9e67823dde7233a35dedd5f
      GST_INFO_OBJECT(m_pipeline.get(), "Resuming");
      auto selectedTracks = MediaRecorderPrivate::selectTracks(stream());
      if (RefPtr audioTrack = selectedTracks.audioTrack.get())
-@@ -308,6 +483,7 @@ void MediaRecorderPrivateBackend::resumeRecording(CompletionHandler<void()>&& co
+@@ -308,6 +656,7 @@ void MediaRecorderPrivateBackend::resumeRecording(CompletionHandler<void()>&& co
          gst_element_set_state(m_pipeline.get(), GST_STATE_PLAYING);
      m_positionTimer.startRepeating(100_ms);
      completionHandler();
@@ -130754,7 +131203,7 @@ index fe80879cb540a61b42f832c701b2643bfca64340..3610fc5ba9e67823dde7233a35dedd5f
  }
  
  GRefPtr<GstEncodingContainerProfile> MediaRecorderPrivateBackend::containerProfile()
-@@ -376,7 +552,15 @@ GRefPtr<GstEncodingContainerProfile> MediaRecorderPrivateBackend::containerProfi
+@@ -376,7 +725,15 @@ GRefPtr<GstEncodingContainerProfile> MediaRecorderPrivateBackend::containerProfi
              m_videoCodec = codecs.first();
          auto [_, videoCaps] = GStreamerCodecUtilities::capsFromCodecString(m_videoCodec, { });
          GST_DEBUG("Creating video encoding profile for caps %" GST_PTR_FORMAT, videoCaps.get());
@@ -130770,7 +131219,7 @@ index fe80879cb540a61b42f832c701b2643bfca64340..3610fc5ba9e67823dde7233a35dedd5f
      }
  
      if (RefPtr audioTrack = selectedTracks.audioTrack.get()) {
-@@ -402,16 +586,26 @@ GRefPtr<GstEncodingContainerProfile> MediaRecorderPrivateBackend::containerProfi
+@@ -402,16 +759,26 @@ GRefPtr<GstEncodingContainerProfile> MediaRecorderPrivateBackend::containerProfi
          m_audioEncodingProfile = adoptGRef(GST_ENCODING_PROFILE(gst_encoding_audio_profile_new(audioCaps.get(), nullptr, nullptr, 1)));
  
          auto& settings = audioTrack->settings();
@@ -130798,7 +131247,7 @@ index fe80879cb540a61b42f832c701b2643bfca64340..3610fc5ba9e67823dde7233a35dedd5f
  
          gst_encoding_container_profile_add_profile(profile.get(), m_audioEncodingProfile.ref());
      }
-@@ -423,10 +617,28 @@ void MediaRecorderPrivateBackend::setSource(GstElement* element)
+@@ -423,10 +790,28 @@ void MediaRecorderPrivateBackend::setSource(GstElement* element)
  {
      auto selectedTracks = MediaRecorderPrivate::selectTracks(stream());
      auto* src = WEBKIT_MEDIA_STREAM_SRC(element);
@@ -130827,7 +131276,7 @@ index fe80879cb540a61b42f832c701b2643bfca64340..3610fc5ba9e67823dde7233a35dedd5f
      if (m_selectTracksCallback) {
          auto& callback = *m_selectTracksCallback;
          callback(selectedTracks);
-@@ -532,6 +744,12 @@ bool MediaRecorderPrivateBackend::preparePipeline()
+@@ -532,6 +917,12 @@ bool MediaRecorderPrivateBackend::preparePipeline()
          RefPtr self = recorder.get();
          if (!self)
              return;
@@ -130840,7 +131289,7 @@ index fe80879cb540a61b42f832c701b2643bfca64340..3610fc5ba9e67823dde7233a35dedd5f
          self->notifyEOS();
      });
  
-@@ -550,6 +768,18 @@ bool MediaRecorderPrivateBackend::preparePipeline()
+@@ -550,6 +941,18 @@ bool MediaRecorderPrivateBackend::preparePipeline()
              return;
          }
  
@@ -130859,7 +131308,7 @@ index fe80879cb540a61b42f832c701b2643bfca64340..3610fc5ba9e67823dde7233a35dedd5f
          String elementClass = String::fromLatin1(unsafeSpan(gst_element_get_metadata(element, GST_ELEMENT_METADATA_KLASS)));
          auto classifiers = elementClass.split('/');
          if (classifiers.contains("Audio"_s) && classifiers.contains("Codec"_s) && classifiers.contains("Encoder"_s))
-@@ -570,6 +800,18 @@ void MediaRecorderPrivateBackend::processSample(GRefPtr<GstSample>&& sample)
+@@ -570,12 +973,28 @@ void MediaRecorderPrivateBackend::processSample(GRefPtr<GstSample>&& sample)
      m_data.append(buffer.span<uint8_t>());
  }
  
@@ -130878,8 +131327,19 @@ index fe80879cb540a61b42f832c701b2643bfca64340..3610fc5ba9e67823dde7233a35dedd5f
  void MediaRecorderPrivateBackend::notifyEOS()
  {
      GST_DEBUG_OBJECT(m_pipeline.get(), "EOS received");
+     callOnMainThread([weakThis = ThreadSafeWeakPtr { *this }] {
+-        if (RefPtr protectedThis = weakThis.get())
++        if (RefPtr protectedThis = weakThis.get()) {
++#if USE(SUMMIT)
++            protectedThis->m_isComplete = true;
++#endif
+             protectedThis->didReachEOS();
++        }
+     });
+ }
+ 
 diff --git a/Source/WebCore/platform/mediarecorder/MediaRecorderPrivateGStreamer.h b/Source/WebCore/platform/mediarecorder/MediaRecorderPrivateGStreamer.h
-index 6e6dd90888e3c68b0fc531eff19aa8648eb5cf93..2d65f765afda0fcc45e14d1336b33eb0634c8ed4 100644
+index 6e6dd90888e3c68b0fc531eff19aa8648eb5cf93..b83d9242b0dd5a026c4152bbe6561f7324b6fd26 100644
 --- a/Source/WebCore/platform/mediarecorder/MediaRecorderPrivateGStreamer.h
 +++ b/Source/WebCore/platform/mediarecorder/MediaRecorderPrivateGStreamer.h
 @@ -28,6 +28,7 @@
@@ -130900,7 +131360,7 @@ index 6e6dd90888e3c68b0fc531eff19aa8648eb5cf93..2d65f765afda0fcc45e14d1336b33eb0
      void setSelectTracksCallback(SelectTracksCallback&& callback) { m_selectTracksCallback = WTF::move(callback); }
  
  private:
-@@ -77,6 +81,13 @@ private:
+@@ -77,6 +81,14 @@ private:
      void didReachEOS();
      void eosTimerFired();
      void positionUpdated();
@@ -130910,11 +131370,12 @@ index 6e6dd90888e3c68b0fc531eff19aa8648eb5cf93..2d65f765afda0fcc45e14d1336b33eb0
 +    GstPadProbeReturn setRecordingTime(GstPad*, GstPadProbeInfo*, MayAddSilence = MayAddSilence::Yes);
 +    void didFail();
 +    void moveTimeOrigin(GstClockTime) WTF_REQUIRES_LOCK(m_timeLock);
++    Ref<FragmentedSharedBuffer> writeLength(Ref<FragmentedSharedBuffer>&&);
 +#endif
  
      GRefPtr<GstEncodingProfile> m_audioEncodingProfile;
      String m_videoCodec;
-@@ -88,6 +99,23 @@ private:
+@@ -88,6 +100,25 @@ private:
      SharedBufferBuilder m_data WTF_GUARDED_BY_LOCK(m_dataLock);
      MediaTime m_position WTF_GUARDED_BY_LOCK(m_dataLock) { MediaTime::invalidTime() };
      double m_timeCode WTF_GUARDED_BY_LOCK(m_dataLock) { 0 };
@@ -130933,12 +131394,14 @@ index 6e6dd90888e3c68b0fc531eff19aa8648eb5cf93..2d65f765afda0fcc45e14d1336b33eb0
 +        GstClockTime end { 0 };
 +    };
 +    HashMap<GstPad*, TrackTime> m_trackTimes WTF_GUARDED_BY_LOCK(m_timeLock);
++    bool m_isComplete { false };
++    bool m_didHandOutData { false };
 +    GRefPtr<GstElement> m_muxer WTF_GUARDED_BY_LOCK(m_timeLock);
 +#endif
  
      MediaStreamPrivate& m_stream;
      const MediaRecorderPrivateOptions& m_options;
-@@ -97,6 +125,10 @@ private:
+@@ -97,6 +128,10 @@ private:
      Vector<MediaRecorderPrivate::FetchDataCallback> m_fetchDataCallbacksPendingEOS;
      Timer m_eosTimer;
      Timer m_positionTimer;
@@ -130949,7 +131412,7 @@ index 6e6dd90888e3c68b0fc531eff19aa8648eb5cf93..2d65f765afda0fcc45e14d1336b33eb0
  };
  
  class MediaRecorderPrivateGStreamer final : public MediaRecorderPrivate {
-@@ -105,7 +137,12 @@ class MediaRecorderPrivateGStreamer final : public MediaRecorderPrivate {
+@@ -105,7 +140,12 @@ class MediaRecorderPrivateGStreamer final : public MediaRecorderPrivate {
  public:
      static std::unique_ptr<MediaRecorderPrivateGStreamer> create(MediaStreamPrivate&, const MediaRecorderPrivateOptions&);
      explicit MediaRecorderPrivateGStreamer(Ref<MediaRecorderPrivateBackend>&&);
@@ -132506,7 +132969,7 @@ index 0000000000000000000000000000000000000000..140f0de336ccb53f52af17c0ed95576b
 +
 +#endif
 diff --git a/Source/WebCore/platform/mediastream/RealtimeMediaSource.cpp b/Source/WebCore/platform/mediastream/RealtimeMediaSource.cpp
-index 3438a742b0c539a8c7009974b05e07ebc7ea6c38..db18ab6a4c0ae33cd6cb0022365befabbd93ef50 100644
+index 3438a742b0c539a8c7009974b05e07ebc7ea6c38..30eec008b7d03abd891a9e2a53cd9b66ab3ba0b9 100644
 --- a/Source/WebCore/platform/mediastream/RealtimeMediaSource.cpp
 +++ b/Source/WebCore/platform/mediastream/RealtimeMediaSource.cpp
 @@ -55,6 +55,10 @@
@@ -132540,7 +133003,26 @@ index 3438a742b0c539a8c7009974b05e07ebc7ea6c38..db18ab6a4c0ae33cd6cb0022365befab
          return RealtimeMediaSource::Type::Audio;
      case CaptureDevice::DeviceType::Camera:
      case CaptureDevice::DeviceType::Canvas:
-@@ -325,6 +335,9 @@ static RefPtr<VideoFrame> adaptVideoFrame(VideoFrameAdaptor& adaptor, VideoFrame
+@@ -185,6 +195,18 @@ void RealtimeMediaSource::addVideoFrameObserver(VideoFrameObserver& observer, In
+     ++m_videoFrameObserversWithAdaptors;
+ }
+ 
++#if USE(SUMMIT)
++bool RealtimeMediaSource::hasVideoFrameConsumersSummit() const
++{
++    Locker locker { m_videoFrameObserversLock };
++    for (auto* observer : m_videoFrameObservers.keys()) {
++        if (!observer->onlyShowsFramesSummit())
++            return true;
++    }
++    return false;
++}
++#endif
++
+ void RealtimeMediaSource::removeVideoFrameObserver(VideoFrameObserver& observer)
+ {
+     ASSERT(isMainThread());
+@@ -325,6 +347,9 @@ static RefPtr<VideoFrame> adaptVideoFrame(VideoFrameAdaptor& adaptor, VideoFrame
  #elif USE(GSTREAMER)
      UNUSED_PARAM(adaptor);
      return reinterpret_cast<VideoFrameGStreamer&>(videoFrame).resizeTo(desiredSize);
@@ -132551,7 +133033,7 @@ index 3438a742b0c539a8c7009974b05e07ebc7ea6c38..db18ab6a4c0ae33cd6cb0022365befab
      UNUSED_PARAM(adaptor);
      UNUSED_PARAM(videoFrame);
 diff --git a/Source/WebCore/platform/mediastream/RealtimeMediaSource.h b/Source/WebCore/platform/mediastream/RealtimeMediaSource.h
-index 5ddd5942c0fe70c2172a69db6815c89371a06ace..efb7798fdbe52e3749e9a63a108eb4e9504f7f8f 100644
+index 5ddd5942c0fe70c2172a69db6815c89371a06ace..1a07bf4dc40d0bb4c4080bc1021e9be70a8ce2d9 100644
 --- a/Source/WebCore/platform/mediastream/RealtimeMediaSource.h
 +++ b/Source/WebCore/platform/mediastream/RealtimeMediaSource.h
 @@ -59,6 +59,9 @@
@@ -132580,7 +133062,19 @@ index 5ddd5942c0fe70c2172a69db6815c89371a06ace..efb7798fdbe52e3749e9a63a108eb4e9
  #if !RELEASE_LOG_DISABLED
      , public LoggerHelper
  #endif
-@@ -160,6 +170,10 @@ public:
+@@ -134,6 +144,11 @@ public:
+ 
+         // May be called on a background thread.
+         virtual void videoFrameAvailable(VideoFrame&, VideoFrameTimeMetadata) = 0;
++
++#if USE(SUMMIT)
++        // Summit: a media element, which needs no frames in a hidden page (#1095).
++        virtual bool onlyShowsFramesSummit() const { return false; }
++#endif
+     };
+ 
+     virtual ~RealtimeMediaSource();
+@@ -160,6 +175,10 @@ public:
      void endImmediatly() { end(nullptr); }
      virtual void requestToEnd(RealtimeMediaSourceObserver& callingObserver);
      bool isEnded() const { return m_isEnded; }
@@ -132591,7 +133085,17 @@ index 5ddd5942c0fe70c2172a69db6815c89371a06ace..efb7798fdbe52e3749e9a63a108eb4e9
  
      bool muted() const { return m_muted; }
      virtual void setMuted(bool);
-@@ -358,6 +372,9 @@ protected:
+@@ -353,11 +372,19 @@ protected:
+     void setName(const String&);
+     void setPersistentId(const String&);
+ 
++#if USE(SUMMIT)
++    // A call or recorder still needs frames when rendering updates stop
++    // in a hidden page (#1095).
++    bool hasVideoFrameConsumersSummit() const;
++#endif
+     bool hasSeveralVideoFrameObserversWithAdaptors() const { return m_videoFrameObserversWithAdaptors > 1; }
+ 
      OwnerCallback m_registerOwnerCallback;
  
  private:
@@ -133870,7 +134374,7 @@ index cb0faac6841dbb16dcbcd00587e08febc34c49c7..744284e3c50b9ad7fcfe1045dd831c3e
  }
  
 diff --git a/Source/WebCore/platform/mediastream/gstreamer/GStreamerMediaStreamSource.cpp b/Source/WebCore/platform/mediastream/gstreamer/GStreamerMediaStreamSource.cpp
-index 205a281fbb6f6a857f79404db47600657f19fcc8..4ad95dccf7596ac4e762dfdb70f9456b7bf5dd66 100644
+index 205a281fbb6f6a857f79404db47600657f19fcc8..e8f865ffb5ced751cef2598f8c77bd651dce5c36 100644
 --- a/Source/WebCore/platform/mediastream/gstreamer/GStreamerMediaStreamSource.cpp
 +++ b/Source/WebCore/platform/mediastream/gstreamer/GStreamerMediaStreamSource.cpp
 @@ -29,6 +29,9 @@
@@ -134070,10 +134574,14 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..4ad95dccf7596ac4e762dfdb70f9456b
  
          if (track.isVideo()) {
              m_enoughData = false;
-@@ -343,13 +462,52 @@ public:
+@@ -343,13 +462,56 @@ public:
          }
      }
  
++#if USE(SUMMIT)
++    bool onlyShowsFramesSummit() const final { return m_consumerIsVideoPlayer; }
++#endif
++
 +#if USE(SUMMIT)
 +    // A shared screen's pictures can be in the graphics card's memory (DMA-BUF). The recorder's elements do not take those,
 +    // so the whole recording stayed empty. Without a picture that can be read, the page is told.
@@ -134124,7 +134632,7 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..4ad95dccf7596ac4e762dfdb70f9456b
  
          auto videoFrameSize = videoFrame.presentationSize();
          IntSize captureSize(videoFrameSize.width(), videoFrameSize.height());
-@@ -357,12 +515,39 @@ public:
+@@ -357,13 +519,40 @@ public:
          auto gstVideoFrame = static_cast<VideoFrameGStreamer*>(&videoFrame);
          GRefPtr<GstSample> sample = gstVideoFrame->sample();
  
@@ -134150,8 +134658,8 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..4ad95dccf7596ac4e762dfdb70f9456b
 +#endif
 +            if (!sample)
 +                return;
-+        }
-+
+         }
+ 
 +#if USE(SUMMIT)
 +        // Received pictures can come without a time on the clock that the sound uses. They come when they are due,
 +        // so a recording takes that moment. The buffer is not ours alone: a player may have it too.
@@ -134159,12 +134667,13 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..4ad95dccf7596ac4e762dfdb70f9456b
 +            GRefPtr buffer = adoptGRef(gst_buffer_copy(gst_sample_get_buffer(sample.get())));
 +            GST_BUFFER_PTS(buffer.get()) = GST_BUFFER_DTS(buffer.get()) = gst_util_get_timestamp();
 +            sample = adoptGRef(gst_sample_new(buffer.get(), gst_sample_get_caps(sample.get()), gst_sample_get_segment(sample.get()), nullptr));
-         }
++        }
 +#endif
- 
++
          if (!m_track)
              return;
-@@ -397,6 +582,11 @@ public:
+ 
+@@ -397,6 +586,11 @@ public:
              m_lastKnownSize = m_configuredSize;
          }
  
@@ -134176,7 +134685,7 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..4ad95dccf7596ac4e762dfdb70f9456b
          if (m_track->enabled()) {
              pushSample(sample, "Pushing video frame from enabled track"_s);
              return;
-@@ -414,11 +604,26 @@ public:
+@@ -414,11 +608,26 @@ public:
          if (!m_track)
              return;
  
@@ -134203,7 +134712,7 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..4ad95dccf7596ac4e762dfdb70f9456b
          if (m_track->enabled()) {
              pushSample(sample, "Pushing audio sample from enabled track"_s);
              return;
-@@ -447,7 +652,25 @@ public:
+@@ -447,7 +656,25 @@ public:
      GstStream* stream() const { return m_stream.get(); }
  
      void updateFirstVideoSampleSeenFlag();
@@ -134229,7 +134738,7 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..4ad95dccf7596ac4e762dfdb70f9456b
  
  private:
      InternalSource(GstElement* parent, MediaStreamTrackPrivate& track, const String& padName, bool consumerIsVideoPlayer)
-@@ -488,6 +711,10 @@ private:
+@@ -488,6 +715,10 @@ private:
              "do-timestamp", isCaptureTrack, "handle-segment-change", TRUE, nullptr);
          if (track.isVideo())
              g_object_set(m_src.get(), "max-bytes", static_cast<guint64>(2 * MB), nullptr);
@@ -134240,7 +134749,7 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..4ad95dccf7596ac4e762dfdb70f9456b
          gst_base_src_set_automatic_eos(GST_BASE_SRC_CAST(m_src.get()), FALSE);
  
          static GstAppSrcCallbacks callbacks = {
-@@ -650,9 +877,25 @@ private:
+@@ -650,9 +881,25 @@ private:
      const RefPtr<RealtimeMediaSource> m_trackSource;
      GRefPtr<GstElement> m_src;
      bool m_hasPushedInitialTags { false };
@@ -134266,7 +134775,7 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..4ad95dccf7596ac4e762dfdb70f9456b
      String m_padName;
      bool m_isObserving { false };
      const RefPtr<AudioTrackPrivateMediaStream> m_audioTrack;
-@@ -664,7 +907,11 @@ private:
+@@ -664,7 +911,11 @@ private:
      GRefPtr<GstBuffer> m_silentBuffer;
      VideoFrame::Rotation m_videoRotation { VideoFrame::Rotation::None };
      bool m_videoMirrored { false };
@@ -134278,7 +134787,7 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..4ad95dccf7596ac4e762dfdb70f9456b
      Condition m_eosCondition;
      Lock m_eosLock;
      bool m_eosPending WTF_GUARDED_BY_LOCK(m_eosLock) { false };
-@@ -718,9 +965,28 @@ struct _WebKitMediaStreamSrcPrivate {
+@@ -718,9 +969,28 @@ struct _WebKitMediaStreamSrcPrivate {
      Atomic<unsigned> audioPadCounter;
      Atomic<unsigned> videoPadCounter;
      unsigned groupId;
@@ -134307,7 +134816,7 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..4ad95dccf7596ac4e762dfdb70f9456b
  };
  
  enum {
-@@ -736,9 +1002,342 @@ void InternalSource::updateFirstVideoSampleSeenFlag()
+@@ -736,9 +1006,342 @@ void InternalSource::updateFirstVideoSampleSeenFlag()
          return;
  
      auto src = WEBKIT_MEDIA_STREAM_SRC_CAST(parent.get());
@@ -134650,7 +135159,7 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..4ad95dccf7596ac4e762dfdb70f9456b
  bool InternalSource::receivedAudioSampleBeforeVideo()
  {
      auto parent = m_parent.get();
-@@ -768,7 +1367,11 @@ void WebKitMediaStreamObserver::activeStatusChanged()
+@@ -768,7 +1371,11 @@ void WebKitMediaStreamObserver::activeStatusChanged()
      GST_DEBUG_OBJECT(element, "MediaStream active status changed to %s", boolForPrinting(isActive));
      if (isActive)
          return;
@@ -134662,7 +135171,7 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..4ad95dccf7596ac4e762dfdb70f9456b
  }
  
  static void webkitMediaStreamSrcCleanup(WebKitMediaStreamSrc* self, const RefPtr<InternalSource>& source)
-@@ -949,6 +1552,15 @@ static void webkitMediaStreamSrcDispose(GObject* object)
+@@ -949,6 +1556,15 @@ static void webkitMediaStreamSrcDispose(GObject* object)
      // This can be called from a thread with malloc restrictions and callOnMainThread implies a
      // malloc when creating the Function parameter.
      DisableMallocRestrictionsForCurrentThreadScope disableMallocRestrictions;
@@ -134678,7 +135187,7 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..4ad95dccf7596ac4e762dfdb70f9456b
      callOnMainThreadAndWait([self] {
          auto priv = self->priv;
  
-@@ -979,8 +1591,19 @@ static GstStateChangeReturn webkitMediaStreamSrcChangeState(GstElement* element,
+@@ -979,8 +1595,19 @@ static GstStateChangeReturn webkitMediaStreamSrcChangeState(GstElement* element,
      switch (transition) {
      case GST_STATE_CHANGE_READY_TO_PAUSED: {
          noPreroll = true;
@@ -134686,19 +135195,19 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..4ad95dccf7596ac4e762dfdb70f9456b
 +        auto locker = GstObjectLocker(self);
 +        self->priv->isPaused = true;
 +#endif
-+        break;
-+    }
+         break;
+     }
 +#if USE(SUMMIT)
 +    case GST_STATE_CHANGE_PLAYING_TO_PAUSED: {
 +        auto locker = GstObjectLocker(self);
 +        self->priv->isPaused = true;
-         break;
-     }
++        break;
++    }
 +#endif
      default:
          break;
      }
-@@ -992,8 +1615,30 @@ static GstStateChangeReturn webkitMediaStreamSrcChangeState(GstElement* element,
+@@ -992,8 +1619,30 @@ static GstStateChangeReturn webkitMediaStreamSrcChangeState(GstElement* element,
      }
  
      switch (transition) {
@@ -134729,7 +135238,7 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..4ad95dccf7596ac4e762dfdb70f9456b
          gst_flow_combiner_reset(self->priv->flowCombiner.get());
          break;
      }
-@@ -1088,6 +1733,19 @@ static GstFlowReturn webkitMediaStreamSrcChain(GstPad* pad, GstObject*, GstBuffe
+@@ -1088,6 +1737,19 @@ static GstFlowReturn webkitMediaStreamSrcChain(GstPad* pad, GstObject*, GstBuffe
      GstFlowReturn chainResult = gst_proxy_pad_chain_default(pad, GST_OBJECT_CAST(element), buffer);
      GstFlowReturn result = gst_flow_combiner_update_pad_flow(self->priv->flowCombiner.get(), pad, chainResult);
  
@@ -134749,7 +135258,7 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..4ad95dccf7596ac4e762dfdb70f9456b
      if (result == GST_FLOW_FLUSHING)
          return chainResult;
  
-@@ -1124,6 +1782,37 @@ static void webkitMediaStreamSrcEnsureStreamCollectionPosted(WebKitMediaStreamSr
+@@ -1124,6 +1786,37 @@ static void webkitMediaStreamSrcEnsureStreamCollectionPosted(WebKitMediaStreamSr
      GST_DEBUG_OBJECT(self, "Stream collection posted");
  }
  
@@ -134787,7 +135296,7 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..4ad95dccf7596ac4e762dfdb70f9456b
  void webkitMediaStreamSrcAddTrack(WebKitMediaStreamSrc* self, MediaStreamTrackPrivate* track, bool consumerIsVideoPlayer)
  {
      ASCIILiteral sourceType;
-@@ -1149,10 +1838,15 @@ void webkitMediaStreamSrcAddTrack(WebKitMediaStreamSrc* self, MediaStreamTrackPr
+@@ -1149,10 +1842,15 @@ void webkitMediaStreamSrcAddTrack(WebKitMediaStreamSrc* self, MediaStreamTrackPr
      gst_bin_add(GST_BIN_CAST(self), element);
  
      GRefPtr stream = source->stream();

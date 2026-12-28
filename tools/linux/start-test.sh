@@ -61,11 +61,9 @@ file.oncancel = () => fetch(location.pathname + 'said?cancel');
 </script>'''
         if self.path.endswith('-media'):
             with open(sys.argv[1] + '/media.html', 'rb') as page: body = page.read()
-            if sys.argv[3]:
-                with open(os.path.join(os.path.dirname(sys.argv[2]), 'start-test-hevc.mp4'), 'rb') as film:
-                    body = body.replace(b'HEVC_DATA', base64.b64encode(film.read()))
-            else:
-                body = body.replace(b'HEVC_DATA', b'')
+            with open(os.path.join(os.path.dirname(sys.argv[2]), 'start-test-hevc.mp4'), 'rb') as film:
+                body = body.replace(b'HEVC_DATA', base64.b64encode(film.read()))
+            body = body.replace(b'CHECK_HEVC', b'true' if sys.argv[3] else b'false')
         kind = 'text/html'
         if self.path == '/film.m3u8':
             kind, body = 'application/vnd.apple.mpegurl', b'#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:3\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXTINF:3.0,\nfilm.ts\n#EXT-X-ENDLIST\n'
@@ -94,13 +92,21 @@ canvas.onclick = async () => {
         const recorder = new MediaRecorder(new MediaStream([...canvas.captureStream(20).getTracks(), ...sound.stream.getTracks()]), { mimeType: 'video/mp4' });
         const parts = [], stopped = new Promise(done => recorder.onstop = done);
         recorder.ondataavailable = event => parts.push(event.data);
+        const started = performance.now();
         recorder.start(); setTimeout(() => recorder.state === 'inactive' || recorder.stop(), 3000);
         await within(stopped, 60, 'not stopped');
+        const elapsed = (performance.now() - started) / 1000;
         const file = new Blob(parts, { type: recorder.mimeType });
         if (!file.size) throw 'an empty file';
         const shown = new Promise((yes, no) => { video.onloadeddata = yes; video.onerror = () => no(video.error.message); });
+        // The whole file was delivered at once. The initial metadata must
+        // describe all three seconds, even before playback advances (#1110).
+        let initialDuration;
+        video.onloadedmetadata = () => { initialDuration = video.duration; };
         video.src = URL.createObjectURL(file);
         await within(shown, 60, 'no picture');
+        if (!(initialDuration >= 2 && initialDuration < elapsed + 1))
+            throw `initial length ${initialDuration} s for ${elapsed} s of recording`;
         say(video.videoWidth === 320 && video.audioTracks.length === 1 ? 'right' : `${video.videoWidth} wide, ${video.audioTracks.length} sounds`);
     } catch (error) { say(String(error)); }
 };
@@ -129,7 +135,7 @@ const green = seen => seen[1] > 120 && seen[0] < 60 && seen[2] < 110;
         // AppImage only. Two seconds of solid green, encoded with x265
         // at 64x48 and 10 fps, with the MP4 index at the end (#1248, #1271).
         const film = 'HEVC_DATA';
-        if (film) {
+        if (CHECK_HEVC) {
             what = 'HEVC';
             const contentType = 'video/mp4; codecs="hvc1.1.6.L30.B0"';
             const info = await navigator.mediaCapabilities.decodingInfo({ type: 'file',
@@ -142,20 +148,22 @@ const green = seen => seen[1] > 120 && seen[0] < 60 && seen[2] < 110;
             video.src = 'data:video/mp4;base64,' + film;
             await within(frame, 30, 'no picture');
             if (video.videoWidth !== 64 || !green(color(video))) throw `${video.videoWidth} wide, ${color(video)}`;
-            what = 'truncated MP4';
-            const cut = new Blob([Uint8Array.from(atob(film.slice(0, 400)), ch => ch.charCodeAt(0))], { type: 'video/mp4' });
-            // The demuxer can finish before its error filter is removed.
-            for (let i = 0; i < 8; ++i) {
-                const failed = new Promise((yes, no) => {
-                    video.onerror = yes;
-                    video.onloadeddata = () => no('unexpected picture');
-                });
-                const url = URL.createObjectURL(cut);
-                video.src = url;
-                video.play().catch(() => {});
-                await within(failed, 15, 'no error');
-                URL.revokeObjectURL(url);
-            }
+        }
+        // The system GStreamer in .deb and .rpm installs can also lose an
+        // early demuxer error. No HEVC decoder is needed to reject this file.
+        what = 'truncated MP4';
+        const bytes = Uint8Array.from(atob(film), ch => ch.charCodeAt(0));
+        for (let i = 0; i < 8; ++i) {
+            const cut = new Blob([bytes.slice(0, bytes.length * (i % 2 ? 0.2 : 0.6))], { type: 'video/mp4' });
+            const failed = new Promise((yes, no) => {
+                video.onerror = yes;
+                video.onloadeddata = () => no('unexpected picture');
+            });
+            const url = URL.createObjectURL(cut);
+            video.src = url;
+            const rejected = video.play().then(() => { throw 'unexpected playback'; }, () => {});
+            await within(Promise.all([failed, rejected]), 15, 'missing error or play() rejection');
+            URL.revokeObjectURL(url);
         }
         say('right');
     } catch (error) { say(`${what}: ${error}`); }
