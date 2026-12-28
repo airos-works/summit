@@ -127,7 +127,8 @@ std::string SharedProfile::EndOwnHistory(uint32_t container, bool merge)
             std::lock_guard lock(fMutex);
             history = fProfile.history;
             redirects = fProfile.typedRedirects;
-            fContainerHistories->Merge(container, fProfile, fForms.get());
+            if (!fContainerHistories->Merge(container, fProfile, fForms.get()))
+                return "could not merge the form history. The container still has its own history.";
             ++fRevision;
             fUnsavedOtherChanges = true;
         }

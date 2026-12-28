@@ -2,6 +2,7 @@
 // also when its file is damaged, its folder lost or the disk full.
 #include "core/ContainerHistory.h"
 #include "core/Suggest.h"
+#include "TestPosix.h"
 #include <algorithm>
 #include <csignal>
 #include <cstdlib>
@@ -11,7 +12,6 @@
 #include <nlohmann/json.hpp>
 #ifndef _WIN32
 #include <sys/resource.h>
-#include <unistd.h>
 #endif
 
 using namespace summit;
@@ -47,8 +47,9 @@ static bool Has(const Profile* profile, const std::string& url)
 
 int main()
 {
-    const auto folder = fs::temp_directory_path() / ("summit-container-history-" + std::to_string(std::rand()) + "-"
-        + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())) / "containers";
+    const auto home = MakeTestFolder("summit-container-history");
+    Check(!home.empty(), "test folder");
+    const auto folder = fs::path(home) / "containers";
     const std::vector<uint32_t> containers { 1, 2, 3 };
     constexpr int64_t now = 1700000000;
     const auto visit = [&](ContainerHistories& all, uint32_t container, const std::string& name, int64_t at) {
@@ -220,7 +221,17 @@ int main()
         profile.RememberTypedRedirect({ "https://typed.example/", "https://early.example/", "" }, now);
         FormHistory forms(folder.parent_path() / "form-history.json", true);
         forms.Remember("a.example", { { "city", "Utopia" } }, now - 50);
-        for (int time = 0; time < 2; ++time) all.Merge(2, profile, &forms);
+        // Block the destination after loading it. A failed form write must
+        // leave the original available for a retry before TurnOff deletes it.
+        const auto shared = folder.parent_path() / "form-history.json";
+        forms.Flush();
+        fs::remove(shared);
+        fs::create_directory(shared);
+        Check(!all.Merge(2, profile, &forms) && !Has(&profile, "https://own.example/")
+            && all.Forms(2)->Count() == 2 && all.Has(2), "failed merge keeps own history");
+        fs::remove(shared);
+        for (int time = 0; time < 2; ++time) Check(all.Merge(2, profile, &forms), "merge succeeds after retry");
+        Check(FormHistory(shared, true).Count() == 2, "merged form values saved before switching off");
         Check(profile.history.size() == 2 && Has(&profile, "https://own.example/"), "merged");
         const auto both = std::find_if(profile.history.begin(), profile.history.end(), [](const auto& page) { return page.url == "https://both.example/"; });
         Check(both->visitTimes.size() == 2 && both->visited == now, "both visits, once");

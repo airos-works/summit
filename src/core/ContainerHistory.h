@@ -60,7 +60,8 @@ public:
     // is left of the files goes.
     void Removed(uint32_t container);
     // Adds a container's to the profile's, which keep their limits.
-    void Merge(uint32_t container, Profile& profile, FormHistory* forms) const;
+    // On false, keep the container and its files. The form merge failed.
+    bool Merge(uint32_t container, Profile& profile, FormHistory* forms) const;
 
     // A visit, a title...: change says whether it did anything. Saved soon.
     bool Change(uint32_t container, const std::function<bool(Profile&)>& change);

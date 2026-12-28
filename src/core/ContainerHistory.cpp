@@ -283,21 +283,12 @@ void ContainerHistories::Removed(uint32_t container)
     SaveList(stores); // its number is not used again: it may stay there
 }
 
-void ContainerHistories::Merge(uint32_t container, Profile& profile, FormHistory* forms) const
+static bool MergeForms(const FormHistory& source, FormHistory& destination)
 {
-    if (!Has(container)) return;
-    const auto& entry = Loaded(container);
-    profile.ImportHistory(entry.records.history);
-    auto& known = profile.typedRedirects;
-    for (const auto& redirect : entry.records.typedRedirects) {
-        auto same = std::find_if(known.begin(), known.end(), [&](const auto& other) { return other.url == redirect.url; });
-        if (same == known.end()) known.push_back(redirect);
-        else if (same->visited < redirect.visited) *same = redirect;
-    }
-    std::stable_sort(known.begin(), known.end(), [](const auto& a, const auto& b) { return a.visited > b.visited; });
-    if (known.size() > kMaxTypedRedirects) known.resize(kMaxTypedRedirects);
     std::vector<FormHistoryEntry> own, before;
-    if (!forms || !entry.forms->Snapshot(own) || own.empty() || !forms->Snapshot(before)) return;
+    if (!source.Snapshot(own)) return false;
+    if (own.empty()) return true;
+    if (!destination.Snapshot(before)) return false;
     auto merged = before;
     for (const auto& value : own) {
         auto same = std::find_if(merged.begin(), merged.end(),
@@ -314,7 +305,27 @@ void ContainerHistories::Merge(uint32_t container, Profile& profile, FormHistory
         }
     }
     // Decode has the limits.
-    forms->Replace(before, FormHistory::Decode(FormHistory::Encode(merged)));
+    return destination.Replace(before, FormHistory::Decode(FormHistory::Encode(merged)));
+}
+
+bool ContainerHistories::Merge(uint32_t container, Profile& profile, FormHistory* forms) const
+{
+    if (!Has(container)) return true;
+    const auto& entry = Loaded(container);
+    // Replace also checks that the values reached disk. Keep the original
+    // files available for another attempt if either history was unreadable,
+    // a concurrent edit won, or the write failed.
+    if (forms && !MergeForms(*entry.forms, *forms)) return false;
+    profile.ImportHistory(entry.records.history);
+    auto& known = profile.typedRedirects;
+    for (const auto& redirect : entry.records.typedRedirects) {
+        auto same = std::find_if(known.begin(), known.end(), [&](const auto& other) { return other.url == redirect.url; });
+        if (same == known.end()) known.push_back(redirect);
+        else if (same->visited < redirect.visited) *same = redirect;
+    }
+    std::stable_sort(known.begin(), known.end(), [](const auto& a, const auto& b) { return a.visited > b.visited; });
+    if (known.size() > kMaxTypedRedirects) known.resize(kMaxTypedRedirects);
+    return true;
 }
 
 bool ContainerHistories::Change(uint32_t container, const std::function<bool(Profile&)>& change)
