@@ -14,7 +14,9 @@ on:
       - '!artifacts/**'
       - '!android/**'
       - '!tools/android/**'
+      # Inputs shared with Android (tools/linux/ci-sdk.py).
       - 'tools/android/cerbero-recipes/libsoup/*.patch'
+      - 'tools/android/cerbero-recipes/gst-plugins-base-1.0/0001-decodebin-late-errors.patch'
       - '!legacy/**'
       - '!windows/**'
       - '!engine/windows/**'
@@ -51,7 +53,9 @@ jobs:
       name: ${{ steps.sdk.outputs.name }}
       artifact: ${{ steps.sdk.outputs.artifact }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout
+        name: Check out Summit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Test SDK selection and application-only builds
@@ -89,9 +93,7 @@ jobs:
       SUMMIT_LINUX_MEMORY: '56g'
       SUMMIT_LINUX_CI_ATTEMPT: ${{ github.run_id }}-${{ github.run_attempt }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
       - name: Build WebKit and archive the installed libraries and headers
         id: build
         run: |
@@ -103,7 +105,8 @@ jobs:
         if: (failure() || cancelled()) && steps.build.outcome != 'skipped'
         timeout-minutes: 1
         run: tools/linux/ci-stop-engine.sh
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - name: Upload Linux SDK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: upload
         with:
           name: ${{ needs.plan.outputs.name }}
@@ -127,9 +130,7 @@ jobs:
     outputs:
       attempt: ${{ steps.build.outputs.attempt }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
       - name: Make room for Docker, the two application trees and Go modules
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
@@ -148,7 +149,8 @@ jobs:
       - name: Date for the image
         id: today
         run: echo "date=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Cache toolchain image
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: image
         with:
           path: ${{ runner.temp }}/linux-image.tar.zst
@@ -165,11 +167,13 @@ jobs:
             tools/linux/run.sh true
             docker save "$SUMMIT_LINUX_IMAGE" | zstd -T2 -1 -o "$RUNNER_TEMP/linux-image.tar.zst"
           fi
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+      - name: Set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version: '1.26.x'
           cache: false
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Cache application objects
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/summit-linux/ccache
           key: linux-app-v1-${{ github.sha }}
@@ -180,7 +184,8 @@ jobs:
           read -r -a args <<< "$ARCHITECTURES"
           tools/linux/ci-build.sh --app-only "$RUNNER_TEMP/linux" "${args[@]}"
           echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - name: Upload Linux packages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: summit-linux-packages-${{ github.run_attempt }}
           path: ${{ runner.temp }}/linux
@@ -198,8 +203,10 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - name: Check out Summit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Download packages for publication
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: summit-linux-packages-${{ needs.packages.outputs.attempt }}
           path: ${{ runner.temp }}/linux-${{ github.run_id }}-${{ github.run_attempt }}

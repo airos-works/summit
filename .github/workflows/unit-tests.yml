@@ -46,9 +46,12 @@ jobs:
         run: |
           apt-get update -q
           apt-get install -qy --no-install-recommends ca-certificates cmake g++ git libssl-dev ninja-build nodejs patch python3 util-linux
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout
+        name: Check out Summit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The other jobs run the core sync tests without the Go transport.
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+      - name: Set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         if: matrix.sync
         with:
           go-version: '1.26.x'
@@ -74,7 +77,7 @@ jobs:
       # The fixtures and lists, byte for byte.
       - name: Keep fixture line endings
         run: git config --global core.autocrlf false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - *checkout
       - name: Build
         shell: cmd
         run: |
@@ -94,7 +97,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - *checkout
       # The engine's tests that need Haiku but no engine.
       - name: Engine headers
         run: |
@@ -150,8 +153,9 @@ jobs:
       # The same path here and on the device, so the tests find their fixtures.
       TREE: /data/local/tmp/summit
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - *checkout
+      - name: Cache OpenSSL for Android
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: openssl
         with:
           path: ~/openssl-android

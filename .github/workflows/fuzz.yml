@@ -31,13 +31,16 @@ jobs:
         run: |
           apt-get update -q
           apt-get install -qy --no-install-recommends ca-certificates git cmake ninja-build clang libclang-rt-dev llvm g++ libssl-dev libsqlite3-0 > /dev/null
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout
+        name: Check out Summit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build
         run: |
           cmake -S . -B build-fuzz -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_COMPILER=clang++ -DSUMMIT_FUZZ=ON
           cmake --build build-fuzz --target summit_fuzz summit_fuzz_corpus_tests
       # What earlier runs found interesting, so each starts where the last ended.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Cache core corpus
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: found
           key: fuzz-core-${{ github.run_id }}
@@ -47,7 +50,8 @@ jobs:
         env:
           SECONDS_EACH: ${{ inputs.seconds || '600' }}
         run: tools/ci/fuzz.sh build-fuzz/summit_fuzz found crashes "$SECONDS_EACH"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - name: Upload core crashes
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure() && hashFiles('crashes/**') != ''
         with:
           name: crashes
@@ -64,14 +68,15 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -qy --no-install-recommends clang-19 libclang-rt-19-dev llvm-19 ninja-build libavformat-dev libavcodec-dev \
             libavutil-dev libopus-dev libssl-dev libxml2-dev libbrotli-dev > /dev/null
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - *checkout
       - name: Engine files
         run: tools/ci/engine-sources.sh .cache/engine-tests
       - name: Build
         run: |
           cmake -S tests/engine -B build-fuzz -G Ninja -DCMAKE_CXX_COMPILER=clang++-19 -DSUMMIT_FUZZ=ON
           cmake --build build-fuzz --target engine_fuzz
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Cache engine corpus
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: found
           key: fuzz-engine-${{ github.run_id }}
@@ -83,7 +88,8 @@ jobs:
           CORPUS: tests/engine/corpus
           ASAN_SYMBOLIZER_PATH: /usr/bin/llvm-symbolizer-19
         run: tools/ci/fuzz.sh build-fuzz/engine_fuzz found crashes "$SECONDS_EACH"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - name: Upload engine crashes
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure() && hashFiles('crashes/**') != ''
         with:
           name: engine-crashes

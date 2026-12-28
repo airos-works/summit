@@ -40,7 +40,8 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -qy --no-install-recommends ninja-build ffmpeg libavformat-dev libavcodec-dev libavutil-dev \
             libopus-dev libssl-dev libxml2-dev libbrotli-dev libicu-dev ruby python3-cryptography > /dev/null
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check out Summit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Engine files and test media
         run: tools/ci/engine-sources.sh .cache/engine-tests
       - name: Build
