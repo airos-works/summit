@@ -59064,6 +59064,30 @@ index 3a3a2dce928bf6a0c747afdc132c1001e0592fc6..ba1b991e9050462001932763ce7f344e
  }
  
  void LocalFrameViewLayoutContext::runOrScheduleAsynchronousTasks(bool canDeferUpdateLayerPositions)
+diff --git a/Source/WebCore/page/MemoryRelease.cpp b/Source/WebCore/page/MemoryRelease.cpp
+index dcd75996b94514c53fc6b33ed082183d1bd65acd..0f67591ad86f54296cae4d22a036385656fa45bb 100644
+--- a/Source/WebCore/page/MemoryRelease.cpp
++++ b/Source/WebCore/page/MemoryRelease.cpp
+@@ -25,6 +25,9 @@
+ 
+ #include "config.h"
+ #include "MemoryRelease.h"
++#if USE(SUMMIT) && USE(SKIA)
++#include "ImageBufferSkiaAcceleratedBackend.h"
++#endif
+ 
+ #include "AsyncNodeDeletionQueueInlines.h"
+ #include "BackForwardCache.h"
+@@ -85,6 +88,9 @@ namespace WebCore {
+ 
+ static void releaseNoncriticalMemory(MaintainMemoryCache maintainMemoryCache)
+ {
++#if USE(SUMMIT) && USE(SKIA)
++    releaseStillCanvasesSummit();
++#endif
+     RenderTheme::singleton().purgeCaches();
+ 
+     onMainThenDispatchToAllWorkerOrWorkletThreads([] {
 diff --git a/Source/WebCore/page/Navigator.cpp b/Source/WebCore/page/Navigator.cpp
 index 431782fd3609e78d0206e6e7cd07e6c9582ba491..77a8736f20880483a294a05b96e9b5a39b125c4a 100644
 --- a/Source/WebCore/page/Navigator.cpp
@@ -112682,19 +112706,24 @@ index 60eeda8d6c095b39c87be6f15e4c35276f25dad6..69d4f07f95743b350784a81eddd9871d
      std::unique_ptr<SkiaImageAtlasLayoutBuilder> m_atlasLayoutBuilder;
      const ColorSpace m_colorSpace;
 diff --git a/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp b/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp
-index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..ff963582677e3e0d3954edc3b3a1f52467abcba6 100644
+index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..89b66e1a5121ad7eb11500c0796b1039bd93d0bf 100644
 --- a/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp
 +++ b/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp
-@@ -38,18 +38,41 @@
+@@ -38,18 +38,46 @@
  #include "PlatformDisplay.h"
  #include "ProcessCapabilities.h"
  #include "SkiaRecordingResult.h"
 +#if USE(SUMMIT)
 +#include "SkiaCanvasRasterQueue.h"
++#include <wtf/HashMap.h>
++#include <wtf/NeverDestroyed.h>
 +#endif
  #include "SkiaUtilities.h"
  WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
  #include <skia/core/SkBBHFactory.h>
++#if USE(SUMMIT)
++#include <skia/core/SkBitmap.h>
++#endif
  #include <skia/core/SkPixmap.h>
  #include <skia/gpu/ganesh/GrBackendSurface.h>
  #include <skia/gpu/ganesh/SkSurfaceGanesh.h>
@@ -112727,7 +112756,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..ff963582677e3e0d3954edc3b3a1f524
  #include "GraphicsLayerContentsDisplayDelegateCoordinated.h"
  #endif
  
-@@ -95,6 +118,25 @@ static inline bool shouldEnableDynamicMSAA()
+@@ -95,6 +123,25 @@ static inline bool shouldEnableDynamicMSAA()
      return enableDynamicMSAA;
  }
  
@@ -112753,7 +112782,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..ff963582677e3e0d3954edc3b3a1f524
  std::unique_ptr<ImageBufferSkiaAcceleratedBackend> ImageBufferSkiaAcceleratedBackend::create(const ImageBufferParameters& parameters, const ImageBufferCreationContext& creationContext)
  {
      IntSize backendSize = calculateSafeBackendSize(parameters);
-@@ -112,6 +154,57 @@ std::unique_ptr<ImageBufferSkiaAcceleratedBackend> ImageBufferSkiaAcceleratedBac
+@@ -112,6 +159,57 @@ std::unique_ptr<ImageBufferSkiaAcceleratedBackend> ImageBufferSkiaAcceleratedBac
          return nullptr;
  #endif
  
@@ -112811,7 +112840,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..ff963582677e3e0d3954edc3b3a1f524
      auto* glContext = PlatformDisplay::sharedDisplay().skiaGLContext();
      if (!glContext || !glContext->makeContextCurrent())
          return nullptr;
-@@ -134,6 +227,12 @@ std::unique_ptr<ImageBufferSkiaAcceleratedBackend> ImageBufferSkiaAcceleratedBac
+@@ -134,6 +232,12 @@ std::unique_ptr<ImageBufferSkiaAcceleratedBackend> ImageBufferSkiaAcceleratedBac
      auto surface = SkSurfaces::RenderTarget(grContext, skgpu::Budgeted::kYes, imageInfo, msaaSampleCount, kTopLeft_GrSurfaceOrigin, &properties);
      if (!surface || !surface->getCanvas())
          return nullptr;
@@ -112824,7 +112853,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..ff963582677e3e0d3954edc3b3a1f524
  
      auto backend = create(parameters, creationContext, WTF::move(surface));
      backend->m_usesMSAA = msaaSampleCount > 0;
-@@ -149,6 +248,10 @@ std::unique_ptr<ImageBufferSkiaAcceleratedBackend> ImageBufferSkiaAcceleratedBac
+@@ -149,6 +253,10 @@ std::unique_ptr<ImageBufferSkiaAcceleratedBackend> ImageBufferSkiaAcceleratedBac
  
  ImageBufferSkiaAcceleratedBackend::ImageBufferSkiaAcceleratedBackend(const ImageBufferParameters& parameters, sk_sp<SkSurface>&& surface)
      : ImageBufferSkiaSurfaceBackend(parameters, WTF::move(surface), RenderingMode::Accelerated)
@@ -112835,20 +112864,103 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..ff963582677e3e0d3954edc3b3a1f524
  {
  #if USE(COORDINATED_GRAPHICS)
      // Use a content layer for canvas.
-@@ -164,10 +267,112 @@ ImageBufferSkiaAcceleratedBackend::~ImageBufferSkiaAcceleratedBackend()
+@@ -164,10 +272,208 @@ ImageBufferSkiaAcceleratedBackend::~ImageBufferSkiaAcceleratedBackend()
      // Unwind the surface context's save/restore stack before destruction
      if (m_canvasRecordingContext)
          m_canvasRecordingContext->unwindStateStack();
 +#if USE(SUMMIT)
++    forgetStillCanvasSummit();
 +    // The surface dies on the raster thread, after what was posted for it.
 +    if (m_rasterThreadHaiku)
 +        SkiaCanvasRasterQueue::release(WTF::move(m_surface));
 +#endif
++}
++
++#if USE(SUMMIT)
++// Opt-in until the cost and the frequency of driver resets are known
++// (#933). Only the raster queue touches the map, including eviction and
++// recovery. A queued read never captures the backend or its page.
++static bool keepStillCanvasesSummit()
++{
++    static const bool enabled = [] {
++        auto* value = std::getenv("SUMMIT_KEEP_STILL_CANVASES");
++        return value && !std::strcmp(value, "1");
++    }();
++    return enabled;
  }
  
-+#if USE(SUMMIT)
++struct StillCanvasesSummit {
++    HashMap<uint64_t, SkBitmap> images;
++    size_t bytes { 0 };
++};
++
++static StillCanvasesSummit& stillCanvasesSummit()
++{
++    static NeverDestroyed<StillCanvasesSummit> cache;
++    return cache;
++}
++
++void releaseStillCanvasesSummit()
++{
++    if (keepStillCanvasesSummit() && SkiaCanvasRasterQueue::isEnabled()) {
++        SkiaCanvasRasterQueue::dispatch([](GrDirectContext*) {
++            auto& cache = stillCanvasesSummit();
++            cache.images.clear();
++            cache.bytes = 0;
++        });
++    }
++}
++
++void ImageBufferSkiaAcceleratedBackend::forgetStillCanvasSummit()
++{
++    if (!m_stillIdentifier)
++        return;
++    SkiaCanvasRasterQueue::dispatch([identifier = std::exchange(m_stillIdentifier, 0)](GrDirectContext*) {
++        auto& cache = stillCanvasesSummit();
++        if (auto image = cache.images.take(identifier); !image.isNull())
++            cache.bytes -= image.computeByteSize();
++    });
++}
++
++void ImageBufferSkiaAcceleratedBackend::noteCanvasUseSummit()
++{
++    if (!m_rasterThreadHaiku || !keepStillCanvasesSummit())
++        return;
++    forgetStillCanvasSummit();
++    if (!m_stillTimer)
++        m_stillTimer = makeUnique<Timer>(*this, &ImageBufferSkiaAcceleratedBackend::saveStillCanvasSummit);
++    m_stillTimer->startOneShot(1_s);
++}
++
++void ImageBufferSkiaAcceleratedBackend::saveStillCanvasSummit()
++{
++    if (m_lostContentsSummit || m_rasterGenerationHaiku != SkiaCanvasRasterQueue::contextGeneration())
++        return;
++    flushContextOnRasterThreadHaiku();
++    static std::atomic<uint64_t> nextIdentifier;
++    m_stillIdentifier = ++nextIdentifier;
++    SkiaCanvasRasterQueue::dispatch([surface = m_surface, identifier = m_stillIdentifier](GrDirectContext* context) mutable {
++        auto heldSurface = WTF::move(surface);
++        if (!SkiaCanvasRasterQueue::contextForSurface(*heldSurface, context))
++            return;
++        auto& cache = stillCanvasesSummit();
++        auto info = heldSurface->imageInfo();
++        auto bytes = info.computeMinByteSize();
++        if (bytes > 8 * 1024 * 1024 || bytes > 32 * 1024 * 1024 - cache.bytes || cache.images.size() >= 256)
++            return;
++        SkBitmap pixels;
++        if (!pixels.tryAllocPixels(info) || !heldSurface->readPixels(pixels.pixmap(), 0, 0))
++            return;
++        cache.bytes += pixels.computeByteSize();
++        cache.images.add(identifier, WTF::move(pixels));
++    });
++}
++
 +bool ImageBufferSkiaAcceleratedBackend::hasLostContentsSummit() const
 +{
++    // A loss notification can precede the first access to the new context.
++    if (m_stillIdentifier && m_rasterGenerationHaiku != SkiaCanvasRasterQueue::contextGeneration())
++        const_cast<ImageBufferSkiaAcceleratedBackend&>(*this).ensureRasterSurfaceAfterContextLossHaiku();
 +    if (m_lostContentsSummit || (m_surfaceStateHaiku && m_surfaceStateHaiku->isLost()))
 +        return true;
 +    return m_rasterThreadHaiku && m_rasterGenerationHaiku != SkiaCanvasRasterQueue::contextGeneration();
@@ -112864,6 +112976,8 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..ff963582677e3e0d3954edc3b3a1f524
 +    if (m_rasterGenerationHaiku == SkiaCanvasRasterQueue::contextGeneration())
 +        return true;
 +    sk_sp<SkSurface> surface;
++    bool restored = false;
++    RefPtr<GLContextState> rasterState;
 +    unsigned generation = m_rasterGenerationHaiku;
 +    SkiaCanvasRasterQueue::dispatchSync([&](GrDirectContext* rasterContext) {
 +        generation = SkiaCanvasRasterQueue::contextGeneration();
@@ -112872,10 +112986,19 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..ff963582677e3e0d3954edc3b3a1f524
 +        bool dynamicMSAA = m_surface->props().flags() & SkSurfaceProps::kDynamicMSAA_Flag;
 +        surface = SkSurfaces::RenderTarget(rasterContext, skgpu::Budgeted::kYes, m_surface->imageInfo(),
 +            dynamicMSAA ? 1 : PlatformDisplay::sharedDisplay().msaaSampleCount(), kTopLeft_GrSurfaceOrigin, &m_surface->props());
-+        if (surface && surface->getCanvas())
-+            surface->getCanvas()->clear(SkColors::kTransparent);
-+        else
++        if (!surface || !surface->getCanvas()) {
 +            surface = nullptr;
++            return;
++        }
++        rasterState = GLContext::currentState();
++        if (m_stillIdentifier) {
++            auto& images = stillCanvasesSummit().images;
++            auto found = images.find(m_stillIdentifier);
++            if (found != images.end())
++                restored = surface->getCanvas()->writePixels(found->value, 0, 0);
++        }
++        if (!restored)
++            surface->getCanvas()->clear(SkColors::kTransparent);
 +    });
 +    if (!surface)
 +        return true;
@@ -112884,7 +113007,8 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..ff963582677e3e0d3954edc3b3a1f524
 +    m_context = nullptr;
 +    SkiaCanvasRasterQueue::release(WTF::move(m_surface));
 +    m_surface = WTF::move(surface);
-+    m_lostContentsSummit = true;
++    m_lostContentsSummit = !restored;
++    m_surfaceStateHaiku = WTF::move(rasterState);
 +    m_rasterGenerationHaiku = generation;
 +    m_context = makeUnique<GraphicsContextSkia>(*m_surface->getCanvas(), RenderingMode::Accelerated, purpose());
 +    m_context->applyDeviceScaleFactor(resolutionScale());
@@ -112944,11 +113068,12 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..ff963582677e3e0d3954edc3b3a1f524
  {
 +#if USE(SUMMIT)
 +    ensureSurfaceAfterContextLossHaiku();
++    noteCanvasUseSummit();
 +#endif
      if (purpose() != RenderingPurpose::Canvas)
          return ImageBufferSkiaSurfaceBackend::context();
  
-@@ -207,17 +412,61 @@ SkCanvas* ImageBufferSkiaAcceleratedBackend::beginPictureRecording()
+@@ -207,17 +513,61 @@ SkCanvas* ImageBufferSkiaAcceleratedBackend::beginPictureRecording()
      return m_pictureRecorder.beginRecording(size().width(), size().height(), m_needsSurfaceSwitch || !m_spareSurfaces.isEmpty() ? &rtreeFactory : nullptr);
  }
  
@@ -113013,7 +113138,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..ff963582677e3e0d3954edc3b3a1f524
  
      ASSERT(grContext == PlatformDisplay::sharedDisplay().skiaGrContext());
  
-@@ -235,7 +484,22 @@ void ImageBufferSkiaAcceleratedBackend::replayCanvasRecordingContextIfNeeded()
+@@ -235,7 +585,22 @@ void ImageBufferSkiaAcceleratedBackend::replayCanvasRecordingContextIfNeeded()
      auto* surfaceCanvas = m_surface->getCanvas();
      auto surfaceSaveCount = surfaceCanvas->getSaveCount();
  
@@ -113036,7 +113161,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..ff963582677e3e0d3954edc3b3a1f524
  
      // Undo unbalanced saves from the picture playback on the surface canvas.
      surfaceCanvas->restoreToCount(surfaceSaveCount);
-@@ -250,7 +514,22 @@ void ImageBufferSkiaAcceleratedBackend::replayCanvasRecordingContextIfNeeded()
+@@ -250,7 +615,22 @@ void ImageBufferSkiaAcceleratedBackend::replayCanvasRecordingContextIfNeeded()
  
  void ImageBufferSkiaAcceleratedBackend::flushContext()
  {
@@ -113059,7 +113184,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..ff963582677e3e0d3954edc3b3a1f524
  
      auto* grContext = this->grContext();
      if (!grContext)
-@@ -261,20 +540,40 @@ void ImageBufferSkiaAcceleratedBackend::flushContext()
+@@ -261,20 +641,40 @@ void ImageBufferSkiaAcceleratedBackend::flushContext()
  
      ASSERT(grContext == PlatformDisplay::sharedDisplay().skiaGrContext());
      grContext->flushAndSubmit(m_surface.get(), GrSyncCpu::kNo);
@@ -113102,7 +113227,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..ff963582677e3e0d3954edc3b3a1f524
  
      auto* grContext = this->grContext();
      if (!grContext)
-@@ -285,10 +584,16 @@ void ImageBufferSkiaAcceleratedBackend::prepareForDisplay()
+@@ -285,10 +685,16 @@ void ImageBufferSkiaAcceleratedBackend::prepareForDisplay()
  
      ASSERT(grContext == PlatformDisplay::sharedDisplay().skiaGrContext());
  
@@ -113119,7 +113244,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..ff963582677e3e0d3954edc3b3a1f524
  
      // Re-enable recording mode for subsequent drawing operations.
      // This allows batching to occur again after each prepareForDisplay() cycle.
-@@ -376,6 +681,14 @@ RefPtr<NativeImage> ImageBufferSkiaAcceleratedBackend::copyNativeImage()
+@@ -376,6 +782,14 @@ RefPtr<NativeImage> ImageBufferSkiaAcceleratedBackend::copyNativeImage()
  
  RefPtr<NativeImage> ImageBufferSkiaAcceleratedBackend::createNativeImageReference()
  {
@@ -113134,7 +113259,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..ff963582677e3e0d3954edc3b3a1f524
      replayCanvasRecordingContextIfNeeded();
  
      auto* grContext = this->grContext();
-@@ -393,6 +706,22 @@ RefPtr<NativeImage> ImageBufferSkiaAcceleratedBackend::createNativeImageReferenc
+@@ -393,6 +807,22 @@ RefPtr<NativeImage> ImageBufferSkiaAcceleratedBackend::createNativeImageReferenc
  
  void ImageBufferSkiaAcceleratedBackend::getPixelBuffer(const IntRect& srcRect, PixelBuffer& destination)
  {
@@ -113157,13 +113282,14 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..ff963582677e3e0d3954edc3b3a1f524
      if (!PlatformDisplay::sharedDisplay().skiaGLContext()->makeContextCurrent())
          return;
  
-@@ -404,6 +733,22 @@ void ImageBufferSkiaAcceleratedBackend::getPixelBuffer(const IntRect& srcRect, P
+@@ -404,6 +834,23 @@ void ImageBufferSkiaAcceleratedBackend::getPixelBuffer(const IntRect& srcRect, P
  
  void ImageBufferSkiaAcceleratedBackend::putPixelBuffer(const PixelBufferSourceView& pixelBuffer, const IntRect& srcRect, const IntPoint& destPoint, AlphaPremultiplication destFormat)
  {
 +#if USE(SUMMIT)
 +    if (m_rasterThreadHaiku) {
 +        ensureRasterSurfaceAfterContextLossHaiku();
++        noteCanvasUseSummit();
 +        SkiaCanvasRasterQueue::dispatchSync([&, recording = takeRasterRecordingHaiku()](GrDirectContext* grContext) mutable {
 +            grContext = SkiaCanvasRasterQueue::contextForSurface(*m_surface, grContext);
 +            replayOnRasterThreadHaiku(*m_surface, grContext, WTF::move(recording));
@@ -113180,7 +113306,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..ff963582677e3e0d3954edc3b3a1f524
      if (!PlatformDisplay::sharedDisplay().skiaGLContext()->makeContextCurrent())
          return;
  
-@@ -413,6 +758,154 @@ void ImageBufferSkiaAcceleratedBackend::putPixelBuffer(const PixelBufferSourceVi
+@@ -413,6 +860,154 @@ void ImageBufferSkiaAcceleratedBackend::putPixelBuffer(const PixelBufferSourceVi
      ImageBufferSkiaSurfaceBackend::putPixelBuffer(pixelBuffer, srcRect, destPoint, destFormat);
  }
  
@@ -113336,14 +113462,15 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..ff963582677e3e0d3954edc3b3a1f524
  RefPtr<GraphicsLayerContentsDisplayDelegate> ImageBufferSkiaAcceleratedBackend::layerContentsDisplayDelegate()
  {
 diff --git a/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.h b/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.h
-index 2dbd8821e275cf69128a5d9332ebfb5960537792..6779bf84a6ff6b96f59844c360ec1d160adfaafb 100644
+index 2dbd8821e275cf69128a5d9332ebfb5960537792..8a1ddbd14b5073cd5a061721a664a0b6ca723708 100644
 --- a/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.h
 +++ b/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.h
-@@ -41,6 +41,13 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
+@@ -41,6 +41,14 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
  class GrDirectContext;
  
  namespace WebCore {
 +#if USE(SUMMIT)
++void releaseStillCanvasesSummit();
 +class GLContextState;
 +class GLFence;
 +#if !USE(TEXTURE_MAPPER)
@@ -113353,11 +113480,16 @@ index 2dbd8821e275cf69128a5d9332ebfb5960537792..6779bf84a6ff6b96f59844c360ec1d16
  
  class GraphicsContextSkia;
  class SkiaSwitchableCanvas;
-@@ -72,12 +79,41 @@ private:
+@@ -72,12 +80,46 @@ private:
      void putPixelBuffer(const PixelBufferSourceView&, const IntRect& srcRect, const IntPoint& destPoint, AlphaPremultiplication destFormat) final;
  
      GrDirectContext* grContext() const;
 +#if USE(SUMMIT)
++    void noteCanvasUseSummit();
++    void saveStillCanvasSummit();
++    void forgetStillCanvasSummit();
++    std::unique_ptr<Timer> m_stillTimer;
++    uint64_t m_stillIdentifier { 0 };
 +    bool ensureSurfaceAfterContextLossHaiku();
 +    bool ensureRasterSurfaceAfterContextLossHaiku();
 +    bool hasLostContentsSummit() const final;

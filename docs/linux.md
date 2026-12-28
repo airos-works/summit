@@ -363,6 +363,19 @@ hardware where the machine can:
     one that prevents the default of `contextlost` keeps a lost canvas. A canvas
     made with `willReadFrequently` is not on the graphics card and keeps its pixels.
 
+  Set `SUMMIT_KEEP_STILL_CANVASES=1` to keep a copy of a still 2D canvas
+  on the raster thread (#933). After a second without drawing, that thread
+  reads the pixels back once. A new drawing discards the copy. A successful
+  restore leaves the pixels in place without a loss event. Recent drawings,
+  failed readbacks and canvases without a copy keep the event behaviour above.
+
+  This option is off by default because each copy costs a GPU readback and
+  memory. Copies are limited to 8 MiB each and 32 MiB or 256 copies per
+  process. Memory pressure clears them. To check recovery, open
+  [canvas-still-loss.html](../tests/fixtures/canvas-still-loss.html) in a
+  fresh process with the option and `SUMMIT_CANVAS_RASTER_LOSE_AFTER=40`.
+  Look for the forced loss in the log and PASS on the page.
+
   A context that is lost while a frame is being drawn (a canvas's raster thread
   shares its objects) starts the repair right after that frame (#867). Before,
   the frame was never finished, and the page stood still for good. The
