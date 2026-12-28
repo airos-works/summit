@@ -1878,7 +1878,9 @@ name, and says where the frame goes.
 - *GPU process.* For a canvas whose renderer asked for it, it copies each
   finished frame into a hardware buffer of a small pool, sends the buffer
   (once) and the frame (context, version, draw fence) to the UI process,
-  and then answers the renderer with the version alone. A buffer is drawn
+  and then answers the renderer with the version, opacity and a duplicate
+  draw fence. The renderer uses the fence for [WebGL pacing](linux.md#webgl-in-the-gpu-process-475)
+  without receiving the hardware buffer (#783). A buffer is drawn
   into again only after the UI process gave it back, behind the display's
   release fence. With no free buffer, a context the copy cannot serve
   (straight alpha) or `SUMMIT_DIRECT_CANVAS=0`, it answers with the

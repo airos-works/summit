@@ -3285,6 +3285,20 @@ Use `SUMMIT_PREF_OFF=UseGPUProcessForWebGL` to compare the two paths.
 On installed builds this override and `WEBKIT_WEBGL_DISABLE_GBM` require
 `--testing`. Other entries in `SUMMIT_PREF_OFF` keep their usual effect.
 
+For each WebGL canvas that exports draw fences, the web process keeps
+a duplicate of the last fence (#783). After submitting the next frame,
+it waits up to 100 ms for that older fence. Normally this allows two
+frames in flight. The timeout lets a stalled driver fall behind that
+target. The shared GPU queue stays available to other pages, and the
+compositor still receives the original fence. This does not limit work
+inside a single frame or offscreen draws that never reach presentation.
+
+To exercise the limit, serve [webgl-queue.html](../tools/bench/pages/webgl-queue.html)
+from two different sites. Open the first URL with `?busy` and the other
+without it within five seconds. Tile the windows so both animate.
+Compare peak outstanding syncs, frame intervals and frame counts. Discard
+runs where either context was lost or a window was hidden.
+
 When the network process cannot start, as with a bubblewrap that is broken or
 may not make namespaces, every window says so after the third failure in a row
 (#848), with **Try Again** and **Copy Details**: what the process or bubblewrap

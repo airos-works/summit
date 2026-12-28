@@ -175339,7 +175339,7 @@ index 100570798d1116a04c0111d7de8f2c9a5dfde9fe..d3c6d6d6439c38617f36052dcba29805
  {
      assertIsCurrent(workQueue());
 diff --git a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.h b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.h
-index 4b705294cee8fcd605b66cf9f59c94103febca86..4213fa862a95143910c14dd8915ec970d6ac57b3 100644
+index 4b705294cee8fcd605b66cf9f59c94103febca86..231c3a7f5d3d2e9f4d014601a91e0d9b74f03e8b 100644
 --- a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.h
 +++ b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.h
 @@ -54,6 +54,12 @@
@@ -175400,8 +175400,8 @@ index 4b705294cee8fcd605b66cf9f59c94103febca86..4213fa862a95143910c14dd8915ec970
 +#if OS(ANDROID)
 +    void prepareForDisplay(bool, CompletionHandler<void(std::optional<WebCore::ShareableBitmap::Handle>&&)>&&);
 +    void prepareForDisplayAsync(uint8_t, CompletionHandler<void(std::optional<WebCore::ShareableBitmap::Handle>&&, bool, std::optional<RefPtr<AHardwareBuffer>>&&, UnixFileDescriptor&&)>&&);
-+    // The frame goes to the UI process, only its version to the renderer (#708).
-+    void prepareForDisplayDirectSummit(CompletionHandler<void(std::optional<WebCore::ShareableBitmap::Handle>&&, uint64_t, bool)>&&);
++    // The frame goes to the UI process, its version and a draw fence to the renderer (#708).
++    void prepareForDisplayDirectSummit(CompletionHandler<void(std::optional<WebCore::ShareableBitmap::Handle>&&, uint64_t, bool, UnixFileDescriptor&&)>&&);
 +    void directFramesGoneSummit();
 +#else
 +    void prepareForDisplay(CompletionHandler<void(std::optional<WebCore::ShareableBitmap::Handle>&&)>&&);
@@ -175442,7 +175442,7 @@ index 4b705294cee8fcd605b66cf9f59c94103febca86..4213fa862a95143910c14dd8915ec970
  
  
 diff --git a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.messages.in b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.messages.in
-index 87600333b868794ebeff986cd01a515f21ed3f15..4f39285aba5fac308f8984d299abb9b8e06e9ae8 100644
+index 87600333b868794ebeff986cd01a515f21ed3f15..eebf3e22120052b85d498363b8398461aa1e9002 100644
 --- a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.messages.in
 +++ b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.messages.in
 @@ -40,7 +40,18 @@ messages -> RemoteGraphicsContextGL Stream {
@@ -175453,7 +175453,7 @@ index 87600333b868794ebeff986cd01a515f21ed3f15..4f39285aba5fac308f8984d299abb9b8
 +#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && !USE(GBM)
 +#if OS(ANDROID)
 +    void PrepareForDisplay(bool present) -> (std::optional<WebCore::ShareableBitmapHandle> image) Synchronous NotStreamEncodableReply
-+    void PrepareForDisplayDirectSummit() -> (std::optional<WebCore::ShareableBitmapHandle> image, uint64_t version, bool isOpaque) ReplyCanDispatchOutOfOrder NotStreamEncodableReply
++    void PrepareForDisplayDirectSummit() -> (std::optional<WebCore::ShareableBitmapHandle> image, uint64_t version, bool isOpaque, UnixFileDescriptor fenceFD) ReplyCanDispatchOutOfOrder NotStreamEncodableReply
 +    void PrepareForDisplayAsync(uint8_t slot) -> (std::optional<WebCore::ShareableBitmapHandle> image, bool accelerated, std::optional<RefPtr<AHardwareBuffer>> buffer, UnixFileDescriptor fenceFD) ReplyCanDispatchOutOfOrder NotStreamEncodableReply
 +#endif
 +#if !OS(ANDROID)
@@ -175610,10 +175610,10 @@ index 330d739dc64b6b3af5341fd842bdcfd5d2ff16cc..b9a55ad926094a8aa333c506df3ea9e2
  
 diff --git a/Source/WebKit/GPUProcess/graphics/android/RemoteGraphicsContextGLDirectSummit.cpp b/Source/WebKit/GPUProcess/graphics/android/RemoteGraphicsContextGLDirectSummit.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..5e041c36c360fdcfa2ae0fa68b8b11ef1fc8eca0
+index 0000000000000000000000000000000000000000..59a183df4b4c4f970e486dc626ce0764011eda87
 --- /dev/null
 +++ b/Source/WebKit/GPUProcess/graphics/android/RemoteGraphicsContextGLDirectSummit.cpp
-@@ -0,0 +1,107 @@
+@@ -0,0 +1,110 @@
 +/*
 + * Copyright (C) 2026 Summit contributors
 + *
@@ -175666,7 +175666,7 @@ index 0000000000000000000000000000000000000000..5e041c36c360fdcfa2ae0fa68b8b11ef
 +    return enabled;
 +}
 +
-+void RemoteGraphicsContextGL::prepareForDisplayDirectSummit(CompletionHandler<void(std::optional<ShareableBitmap::Handle>&&, uint64_t, bool)>&& completionHandler)
++void RemoteGraphicsContextGL::prepareForDisplayDirectSummit(CompletionHandler<void(std::optional<ShareableBitmap::Handle>&&, uint64_t, bool, UnixFileDescriptor&&)>&& completionHandler)
 +{
 +    assertIsCurrent(workQueue());
 +    Ref context = *m_context;
@@ -175681,12 +175681,15 @@ index 0000000000000000000000000000000000000000..5e041c36c360fdcfa2ae0fa68b8b11ef
 +            std::optional<RefPtr<AHardwareBuffer>> newBuffer;
 +            if (frame->newBuffer)
 +                newBuffer = WTF::move(frame->newBuffer);
++            // The compositor still owns the draw fence. The renderer can
++            // wait on a copy without ever receiving the hardware buffer.
++            auto pacingFence = frame->fence.duplicate();
 +            protect(GPUProcess::singleton().parentProcessConnection())->send(Messages::GPUProcessProxy::DirectCanvasFrameSummit(*m_directProcessSummit, m_identifier, version, frame->bufferID, WTF::move(newBuffer), frame->size, frame->isOpaque, WTF::move(frame->fence)), 0);
-+            return completionHandler(std::nullopt, version, frame->isOpaque);
++            return completionHandler(std::nullopt, version, frame->isOpaque, WTF::move(pacingFence));
 +        }
 +    }
 +    prepareForDisplay(false, [completionHandler = WTF::move(completionHandler)](std::optional<ShareableBitmap::Handle>&& image) mutable {
-+        completionHandler(WTF::move(image), 0, false);
++        completionHandler(WTF::move(image), 0, false, { });
 +    });
 +}
 +
@@ -356382,10 +356385,10 @@ index 0f6d109600de050765f95e4d3398448d0d29ef0e..c8eb339f622b9639cb1fb2611e1514fb
      RefPtr<WebCore::Element> m_element;
      WeakPtr<WebCore::Element, WebCore::WeakPtrImplWithEventTargetData> m_elementToRestore;
 diff --git a/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.cpp b/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.cpp
-index 2541ced76c686d1b10ee6b2f9976385526d88186..b3d5e49567fc8e3a18d76f6cdea62fee3b573ba7 100644
+index 2541ced76c686d1b10ee6b2f9976385526d88186..40969857c3b3b98e33580c23c18aceca073f147e 100644
 --- a/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.cpp
 +++ b/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.cpp
-@@ -40,10 +40,30 @@
+@@ -40,10 +40,31 @@
  #include "WebPage.h"
  #include "WebProcess.h"
  #include <WebCore/BitmapImage.h>
@@ -356397,6 +356400,7 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..b3d5e49567fc8e3a18d76f6cdea62fee
 +#include <WebCore/CoordinatedPlatformLayerBufferSkiaImage.h>
 +#if OS(ANDROID)
 +#include <WebCore/GraphicsContextGLCoordinated.h>
++#include "WebGLFramePacerSummit.h"
 +#include <android/hardware_buffer.h>
 +#endif
 +#endif
@@ -356416,7 +356420,7 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..b3d5e49567fc8e3a18d76f6cdea62fee
  #include <wtf/StdLibExtras.h>
  #include <wtf/text/ParsingUtilities.h>
  
-@@ -83,6 +103,217 @@ std::optional<size_t> estimatedMemoryCostFromIPC(std::optional<uint64_t> memoryC
+@@ -83,6 +104,220 @@ std::optional<size_t> estimatedMemoryCostFromIPC(std::optional<uint64_t> memoryC
  
  }
  
@@ -356516,15 +356520,16 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..b3d5e49567fc8e3a18d76f6cdea62fee
 +
 +#if OS(ANDROID)
 +    // An isolated renderer cannot receive a hardware buffer. The GPU process
-+    // sends the frame to the UI process, and its version here (#708).
++    // sends the frame to the UI process, and its version and draw fence here (#708).
 +    void prepareForDisplayDirect()
 +    {
-+        m_pendingDisplayReply = displayConnection()->sendWithAsyncReply(Messages::RemoteGraphicsContextGL::PrepareForDisplayDirectSummit(), [weakThis = WeakPtr { *this }](std::optional<ShareableBitmap::Handle>&& handle, uint64_t version, bool isOpaque) {
++        m_pendingDisplayReply = displayConnection()->sendWithAsyncReply(Messages::RemoteGraphicsContextGL::PrepareForDisplayDirectSummit(), [weakThis = WeakPtr { *this }](std::optional<ShareableBitmap::Handle>&& handle, uint64_t version, bool isOpaque, UnixFileDescriptor&& fence) {
 +            RefPtr context = weakThis.get();
 +            if (!context || context->isContextLost())
 +                return;
 +            context->m_pendingDisplayReply.reset();
 +            if (version) {
++                context->m_framePacer.submitted(WTF::move(fence));
 +                context->m_directFrameSummit = DirectCanvasFrameSummit { context->m_identifier.toUInt64(), version, context->getInternalFramebufferSize(), isOpaque };
 +                // Whoever wants the pixels asks for them (copyNativeImage()).
 +                context->m_displayImage = nullptr;
@@ -356556,6 +356561,7 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..b3d5e49567fc8e3a18d76f6cdea62fee
 +    uint64_t directContextSummit() const final { return m_wantsDirectFrames || m_directFrameSummit ? m_identifier.toUInt64() : 0; }
 +    void setWantsDirectFramesSummit(bool wants) final { m_wantsDirectFrames = wants; }
 +    bool m_wantsDirectFrames { false };
++    WebGLFramePacerSummit m_framePacer;
 +
 +    std::array<RefPtr<CoordinatedWebGLTextureWrapper>, GraphicsContextGLCoordinated::androidBufferCount> m_androidBuffers;
 +
@@ -356579,6 +356585,7 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..b3d5e49567fc8e3a18d76f6cdea62fee
 +            markContextLost();
 +            return;
 +        }
++        m_framePacer.submitted(fence.duplicate());
 +        wrapper->setAndroidFence(WTF::move(fence));
 +        auto buffer = CoordinatedPlatformLayerBufferSkiaImage::create(Ref { *wrapper }, size, CoordinatedPlatformLayerBuffer::AlphaMode::Premultiplied, nullptr, m_delegate->threadSafeGrContext());
 +        if (!buffer) {
@@ -356634,7 +356641,7 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..b3d5e49567fc8e3a18d76f6cdea62fee
  RefPtr<RemoteGraphicsContextGLProxy> RemoteGraphicsContextGLProxy::create(const WebCore::GraphicsContextGLAttributes& attributes, WebPage& page)
  {
      return RemoteGraphicsContextGLProxy::create(attributes, protect(page.ensureRemoteRenderingBackendProxy()), RunLoop::mainSingleton());
-@@ -128,6 +359,9 @@ void RemoteGraphicsContextGLProxy::initializeIPC(Ref<IPC::StreamClientConnection
+@@ -128,6 +363,9 @@ void RemoteGraphicsContextGLProxy::initializeIPC(Ref<IPC::StreamClientConnection
          Ref gpuProcessConnection = WebProcess::singleton().ensureGPUProcessConnection();
          gpuProcessConnection->createGraphicsContextGL(m_identifier, contextAttributes(), renderingBackend, WTF::move(serverHandle));
          m_gpuProcessConnection = gpuProcessConnection.get();
@@ -356644,7 +356651,7 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..b3d5e49567fc8e3a18d76f6cdea62fee
          lazyInitialize(m_sharedResourceCache, gpuProcessConnection->sharedResourceCache());
  #if ENABLE(VIDEO)
          lazyInitialize(m_videoFrameObjectHeapProxy, Ref { gpuProcessConnection->videoFrameObjectHeapProxy() });
-@@ -186,6 +420,15 @@ void RemoteGraphicsContextGLProxy::reshape(int width, int height)
+@@ -186,6 +424,15 @@ void RemoteGraphicsContextGLProxy::reshape(int width, int height)
          return;
      if (m_currentWidth == width && m_currentHeight == height)
          return;
@@ -356660,7 +356667,7 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..b3d5e49567fc8e3a18d76f6cdea62fee
      m_hasPreparedForDisplay = false;
      m_currentWidth = width;
      m_currentHeight = height;
-@@ -196,6 +439,10 @@ void RemoteGraphicsContextGLProxy::reshape(int width, int height)
+@@ -196,6 +443,10 @@ void RemoteGraphicsContextGLProxy::reshape(int width, int height)
  
  RefPtr<NativeImage> RemoteGraphicsContextGLProxy::copyNativeImage(SurfaceBuffer buffer)
  {
@@ -356671,7 +356678,7 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..b3d5e49567fc8e3a18d76f6cdea62fee
      if (isContextLost()) [[unlikely]]
          return nullptr;
      RefPtr renderingBackend = m_renderingBackend.get();
-@@ -209,6 +456,25 @@ RefPtr<NativeImage> RemoteGraphicsContextGLProxy::copyNativeImage(SurfaceBuffer
+@@ -209,6 +460,25 @@ RefPtr<NativeImage> RemoteGraphicsContextGLProxy::copyNativeImage(SurfaceBuffer
          return nullptr;
      if (buffer == SurfaceBuffer::DisplayBuffer && !m_hasPreparedForDisplay) [[unlikely]]
          return nullptr;
@@ -356697,7 +356704,7 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..b3d5e49567fc8e3a18d76f6cdea62fee
      auto attributes = contextAttributes();
      // The image contents will be published in the shared resource cache by the GPU process. Adopt it
      // into this backend's cache right away, so that drawing it needs no further set up.
-@@ -242,6 +508,11 @@ RefPtr<WebCore::VideoFrame> RemoteGraphicsContextGLProxy::surfaceBufferToVideoFr
+@@ -242,6 +512,11 @@ RefPtr<WebCore::VideoFrame> RemoteGraphicsContextGLProxy::surfaceBufferToVideoFr
      if (!pixelBuffer)
          return nullptr;
      return VideoFrame::createFromPixelBuffer(pixelBuffer.releaseNonNull(), { });
@@ -356949,6 +356956,44 @@ index 9b50b4a784bd0c45dbfe9a19cb8cf2351617b728..6760dc2332f8d56030019b39b64a1898
      void ensureGPUProcessConnection();
      void ensureCurrentGPUProcessConnection();
      // Calls gpuProcessConnectionDidClose() in a task of its own, so that it can be called while painting.
+diff --git a/Source/WebKit/WebProcess/GPU/graphics/WebGLFramePacerSummit.h b/Source/WebKit/WebProcess/GPU/graphics/WebGLFramePacerSummit.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..3fe9e02d87368513ae9dcb77a09e9438c4a27194
+--- /dev/null
++++ b/Source/WebKit/WebProcess/GPU/graphics/WebGLFramePacerSummit.h
+@@ -0,0 +1,32 @@
++#pragma once
++
++#if USE(SUMMIT)
++
++#include <poll.h>
++#include <wtf/unix/UnixFileDescriptor.h>
++
++namespace WebKit {
++
++// One per canvas, in the web process. Once frame N is submitted, let the
++// driver work on it while we wait for N-1. Waiting on the GPU process's
++// shared command queue here would also stall every other page (#783).
++class WebGLFramePacerSummit {
++public:
++    void submitted(UnixFileDescriptor&& fence)
++    {
++        if (m_previous) {
++            // A missing or broken fence must not hang a page. The compositor
++            // has the original fence and still synchronizes the actual draw.
++            pollfd previous { m_previous.value(), POLLIN, 0 };
++            poll(&previous, 1, 100);
++        }
++        m_previous = WTF::move(fence);
++    }
++
++private:
++    UnixFileDescriptor m_previous;
++};
++
++} // namespace WebKit
++
++#endif // USE(SUMMIT)
 diff --git a/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteCompositorIntegrationProxy.cpp b/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteCompositorIntegrationProxy.cpp
 index c7ee1af689eaf8faf32a015bb9da547f6498d235..23799b96213cc26ae1f508aac8ca89965d34c9fc 100644
 --- a/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteCompositorIntegrationProxy.cpp
@@ -357078,6 +357123,40 @@ index 046ba383b3f4ea965eb01fc43a0b7bd04a9b3c81..747bc251712e0f742fe79b70b75840ff
  }
  
  void RemotePresentationContextProxy::renderBufferWasReplaced(uint32_t frameIndex)
+diff --git a/Source/WebKit/WebProcess/GPU/graphics/gbm/RemoteGraphicsContextGLProxyGBM.cpp b/Source/WebKit/WebProcess/GPU/graphics/gbm/RemoteGraphicsContextGLProxyGBM.cpp
+index 7ce7f70aa55bf1fabcb68d5855635615766a2b60..be60b87470c46d64d938baca146b7f1313b8ef70 100644
+--- a/Source/WebKit/WebProcess/GPU/graphics/gbm/RemoteGraphicsContextGLProxyGBM.cpp
++++ b/Source/WebKit/WebProcess/GPU/graphics/gbm/RemoteGraphicsContextGLProxyGBM.cpp
+@@ -29,6 +29,9 @@
+ #if ENABLE(GPU_PROCESS) && ENABLE(WEBGL) && USE(COORDINATED_GRAPHICS) && USE(GBM)
+ #include <WebCore/CoordinatedPlatformLayerBufferDMABuf.h>
+ #include <WebCore/DMABufBuffer.h>
++#if USE(SUMMIT)
++#include "WebGLFramePacerSummit.h"
++#endif
+ #include <WebCore/GraphicsLayerContentsDisplayDelegateCoordinated.h>
+ 
+ namespace WebKit {
+@@ -54,6 +57,9 @@ private:
+ 
+     const Ref<GraphicsLayerContentsDisplayDelegate> m_layerContentsDisplayDelegate;
+     HashMap<uint64_t, Ref<DMABufBuffer>> m_buffers;
++#if USE(SUMMIT)
++    WebGLFramePacerSummit m_framePacer;
++#endif
+ };
+ 
+ void RemoteGraphicsContextGLProxyGBM::prepareForDisplay()
+@@ -89,6 +95,9 @@ void RemoteGraphicsContextGLProxyGBM::prepareForDisplay()
+     if (!displayBuffer)
+         return;
+ 
++#if USE(SUMMIT)
++    m_framePacer.submitted(fenceFD.duplicate());
++#endif
+     auto alphaMode = contextAttributes().alpha ? CoordinatedPlatformLayerBuffer::AlphaMode::Premultiplied : CoordinatedPlatformLayerBuffer::AlphaMode::Opaque;
+     auto origin = CoordinatedPlatformLayerBuffer::Origin::BottomLeft;
+     m_layerContentsDisplayDelegate->setDisplayBuffer(CoordinatedPlatformLayerBufferDMABuf::create(protect(*displayBuffer), alphaMode, origin, WTF::move(fenceFD), m_layerContentsDisplayDelegate->threadSafeGrContext()));
 diff --git a/Source/WebKit/WebProcess/GPU/media/MediaPlayerPrivateRemote.cpp b/Source/WebKit/WebProcess/GPU/media/MediaPlayerPrivateRemote.cpp
 index 21c14f6760984b731f0e918dce1ab62e2aef4f66..80bb6f530a2db4a5e7b1db478638a83f2440fc9b 100644
 --- a/Source/WebKit/WebProcess/GPU/media/MediaPlayerPrivateRemote.cpp
