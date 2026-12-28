@@ -50,7 +50,7 @@ bool Known(const std::string& id)
 // Derives the vault keys from the sync password, or takes the keys that
 // a platform key store kept from an earlier unlock (Stores::protect).
 struct Keys {
-    std::string_view passphrase, local, cloud;
+    std::string_view passphrase, local{}, cloud{};
     bool remembered = false;
     void Apply(VaultKey& key, std::string_view vault, std::string_view salt, bool device) const
     {

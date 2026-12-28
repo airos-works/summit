@@ -62,9 +62,10 @@ bool Take(const json& document, Profile& records)
     std::string error;
     auto read = Profile::FromJSON(small, error);
     if (!error.empty()) return false;
-    records = {};
-    records.history = std::move(read.history);
-    records.typedRedirects = std::move(read.typedRedirects);
+    Profile fresh;
+    fresh.history = std::move(read.history);
+    fresh.typedRedirects = std::move(read.typedRedirects);
+    records = std::move(fresh);
     return true;
 }
 

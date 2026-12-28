@@ -38,7 +38,7 @@ std::vector<TranslationModel> ReadTranslationModels(const std::string& registry)
         for (const auto& record : list) {
             if (!record.is_object()) return {};
             TranslationModel model {record.at("from").get<std::string>(), record.at("to").get<std::string>(),
-                record.at("precision").get<std::string>(), {}};
+                record.at("precision").get<std::string>(), {}, {}};
             if (!LanguageCode(model.from) || !LanguageCode(model.to) || model.from == model.to
                 || !seen.emplace(model.from, model.to).second) return {};
             if (model.precision != "int8shiftAlphaAll" && model.precision != "int8shiftAll") return {};

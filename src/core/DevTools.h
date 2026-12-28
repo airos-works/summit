@@ -210,7 +210,7 @@ enum class StorageKind { Local, Session, Cookies, IndexedDB, CacheStorage };
 struct StorageItem {
     std::string key, value;
     // A cached response's cache and request.
-    std::string cache, url, method;
+    std::string cache{}, url{}, method{};
 };
 struct Cookie {
     std::string name, value, domain, path;
@@ -443,7 +443,7 @@ private:
         // Properties: the object. CachePromise: a Cache Storage read
         // (serial 0) or change (1) whose promise is to be awaited.
         StorageKind storage = StorageKind::Local;
-        std::string origin;
+        std::string origin{};
     };
     Request* Find(uint64_t serial);
     Request* Find(const std::string& target, const std::string& id);
