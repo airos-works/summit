@@ -214,4 +214,5 @@ class MirrorTests(unittest.TestCase):
 
 
 if __name__ == '__main__':
-    unittest.main()
+    # Keep simulated publisher failures out of live Actions annotations.
+    unittest.main(buffer=True)
