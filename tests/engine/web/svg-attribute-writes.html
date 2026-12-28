@@ -1,0 +1,69 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="require-trusted-types-for 'script'">
+<title>FAIL</title>
+<svg width="100" height="100"></svg>
+<script>
+"use strict";
+function check(condition, detail) {
+    if (!condition)
+        throw new Error(detail);
+}
+function shape(tag, properties) {
+    const svg = document.querySelector("svg");
+    const node = document.createElementNS(svg.namespaceURI, tag);
+    for (const [name, value] of Object.entries(properties))
+        node.setAttribute(name, value);
+    svg.append(node);
+    return node;
+}
+try {
+    const rect = shape("rect", {x: 2, y: 3, width: "50%", height: 10, rx: 2});
+    check(rect.getBBox().width === 50, "initial width");
+    const observer = new MutationObserver(() => {});
+    observer.observe(rect, {attributes: true, attributeOldValue: true});
+    rect.setAttributeNS("urn:example", "test:width", "72");
+    rect.setAttributeNS(null, "width", 17);
+    rect.setAttribute("width", "17");
+    const records = observer.takeRecords();
+    check(records.length === 3 && records[0].attributeNamespace === "urn:example"
+        && records[1].oldValue === "50%" && records[2].oldValue === "17", "mutation records");
+    check(rect.getAttributeNS("urn:example", "width") === "72" && rect.getBBox().width === 17, "namespace");
+    rect.removeAttribute("rx");
+    rect.setAttribute("ry", "5");
+    check(rect.rx.baseVal.value === 0 && rect.ry.baseVal.value === 5, "radii");
+    const circle = shape("circle", {cx: 20, cy: 20, r: 4});
+    check(circle.getBBox().width === 8, "initial radius");
+    circle.setAttribute("r", {toString() { circle.setAttribute("cx", 25); return "7"; }});
+    check(circle.getBBox().x === 18 && circle.getBBox().width === 14, "object conversion");
+    const line = shape("line", {x1: 5, y1: 6, x2: 8, y2: 10, pathLength: 10});
+    check(line.getTotalLength() === 5 && line.pathLength.baseVal === 10, "line");
+    line.setAttribute("x2", 5);
+    check(line.getTotalLength() === 4, "line update");
+    const path = shape("path", {d: "M0 0H10", transform: "translate(2 3)"});
+    check(path.getTotalLength() === 10 && path.getCTM().e === 2, "initial path");
+    path.setAttributeNS(null, "d", "M0 0V20");
+    path.setAttribute("transform", "translate(5 6)");
+    check(path.getTotalLength() === 20 && path.getCTM().e === 5, "path update");
+    if (window.trustedTypes) {
+        const script = document.createElement("script");
+        for (const write of [
+            () => script.setAttribute("src", "example.js"),
+            () => script.setAttributeNS(null, "src", "example.js"),
+            () => rect.setAttribute("onclick", "void 0")
+        ]) {
+            let blocked = false;
+            try { write(); } catch (e) { blocked = e instanceof TypeError; }
+            check(blocked, "trusted types enforcement");
+        }
+        const policy = trustedTypes.createPolicy("test", {createScriptURL: value => value});
+        const url = policy.createScriptURL("example.js");
+        script.setAttribute("src", url);
+        rect.setAttributeNS(null, "data-url", url);
+        check(script.getAttribute("src") === "example.js" && rect.getAttribute("data-url") === "example.js", "trusted object");
+    }
+    document.title = "PASS";
+} catch (error) {
+    document.title = "FAIL " + error.message;
+}
+</script>

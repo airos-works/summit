@@ -44753,7 +44753,7 @@ index fbdcf22bb187bf378cbd279b18fb784bdabceb0f..eac6826c0930209f9e1efc1c2274fc29
  #if ENABLE(VIDEO)
          if (eventType == EventType::Change) {
 diff --git a/Source/WebCore/dom/Element.cpp b/Source/WebCore/dom/Element.cpp
-index cc9c78beeb71655e813c358b36c9efad6d150dda..8d504ede058bf585568bcda2f0dd6896616c7f7c 100644
+index cc9c78beeb71655e813c358b36c9efad6d150dda..7876c7d2f1c656e26c8857846cc068e790b0644e 100644
 --- a/Source/WebCore/dom/Element.cpp
 +++ b/Source/WebCore/dom/Element.cpp
 @@ -24,6 +24,11 @@
@@ -44818,7 +44818,22 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..8d504ede058bf585568bcda2f0dd6896
  
      if (quads.isEmpty())
          return std::nullopt;
-@@ -2547,6 +2575,52 @@ bool Element::isElementsArrayReflectionAttribute(const QualifiedName& name)
+@@ -2442,6 +2470,14 @@ ExceptionOr<void> Element::setAttribute(const AtomString& qualifiedName, const T
+         AttributeTypeAndSink type;
+         if (protect(document().contextDocument())->requiresTrustedTypes())
+             type = trustedTypeForAttribute(nodeName(), name.localName(), this->namespaceURI(), name.namespaceURI());
++#if USE(SUMMIT)
++        // With no required type the conversion returns this same atom.
++        // Keep the full conversion for sinks and Trusted Type objects.
++        if (type.attributeType.isNull() && WTF::holdsAlternative<AtomString>(value)) {
++            setAttributeInternal(index, name, std::get<AtomString>(value), InSynchronizationOfLazyAttribute::No);
++            return { };
++        }
++#endif
+         auto compliantValue = trustedTypesCompliantAttributeValue(protect(document().contextDocument()), type.attributeType, value, type.sink);
+ 
+         if (compliantValue.hasException())
+@@ -2547,6 +2583,52 @@ bool Element::isElementsArrayReflectionAttribute(const QualifiedName& name)
      return false;
  }
  
@@ -44871,7 +44886,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..8d504ede058bf585568bcda2f0dd6896
  void Element::setUserInfo(JSC::JSGlobalObject& globalObject, JSC::JSValue userInfo)
  {
      auto throwScope = DECLARE_THROW_SCOPE(globalObject.vm());
-@@ -2555,9 +2629,55 @@ void Element::setUserInfo(JSC::JSGlobalObject& globalObject, JSC::JSValue userIn
+@@ -2555,9 +2637,55 @@ void Element::setUserInfo(JSC::JSGlobalObject& globalObject, JSC::JSValue userIn
      if (throwScope.exception())
          return;
  
@@ -44927,7 +44942,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..8d504ede058bf585568bcda2f0dd6896
  String Element::userInfo() const
  {
      if (!hasRareData())
-@@ -2599,6 +2719,16 @@ void Element::parserNotifyAttributeAdded(const QualifiedName& name, const AtomSt
+@@ -2599,6 +2727,16 @@ void Element::parserNotifyAttributeAdded(const QualifiedName& name, const AtomSt
      notifyAttributeChangedCommon(name, nullAtom(), value, reason);
  }
  
@@ -44944,7 +44959,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..8d504ede058bf585568bcda2f0dd6896
  void Element::attributeChanged(const QualifiedName& name, const AtomString& oldValue, const AtomString& newValue, AttributeModificationReason reason)
  {
      if (oldValue == newValue)
-@@ -2607,6 +2737,9 @@ void Element::attributeChanged(const QualifiedName& name, const AtomString& oldV
+@@ -2607,6 +2745,9 @@ void Element::attributeChanged(const QualifiedName& name, const AtomString& oldV
      switch (name.nodeName()) {
      case AttributeNames::classAttr:
          classAttributeChanged(newValue, reason);
@@ -44954,7 +44969,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..8d504ede058bf585568bcda2f0dd6896
          break;
      case AttributeNames::idAttr: {
          AtomString oldId = elementData()->idForStyleResolution();
-@@ -2618,6 +2751,9 @@ void Element::attributeChanged(const QualifiedName& name, const AtomString& oldV
+@@ -2618,6 +2759,9 @@ void Element::attributeChanged(const QualifiedName& name, const AtomString& oldV
          if (newId != newValue)
              m_elementData->setIdOrClassMayBeFoldedForQuirksMode(true);
  
@@ -44964,7 +44979,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..8d504ede058bf585568bcda2f0dd6896
          if (CheckedPtr observerRegistry = treeScope().idTargetObserverRegistryIfExists()) {
              if (!oldValue.isEmpty())
                  observerRegistry->notifyObservers(*this, oldValue);
-@@ -3415,6 +3551,9 @@ Node::NeedsPostConnectionSteps Element::insertionSteps(InsertionType insertionTy
+@@ -3415,6 +3559,9 @@ Node::NeedsPostConnectionSteps Element::insertionSteps(InsertionType insertionTy
      }
  
      if (insertionType.connectedToDocument) {
@@ -44974,7 +44989,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..8d504ede058bf585568bcda2f0dd6896
          if (isCustomElementUpgradeCandidate()) [[unlikely]] {
              ASSERT(isConnected());
              if (usesNullCustomElementRegistry() || !CustomElementReactionQueue::tryToUpgradeElement(*this))
-@@ -3574,6 +3713,9 @@ void Element::removingSteps(RemovalType removalType, ContainerNode& oldParentOfR
+@@ -3574,6 +3721,9 @@ void Element::removingSteps(RemovalType removalType, ContainerNode& oldParentOfR
  void Element::movingSteps(MovingType movingType, ContainerNode& oldParent, Node& subtreeRoot)
  {
      ContainerNode::movingSteps(movingType, oldParent, subtreeRoot);
@@ -44984,7 +44999,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..8d504ede058bf585568bcda2f0dd6896
  
      RefPtr htmlDocument = dynamicDowncast<HTMLDocument>(document());
      if (movingType.didRemoveFromOldTreeScope) {
-@@ -4034,11 +4176,13 @@ void Element::childrenChanged(const ChildChange& change)
+@@ -4034,11 +4184,13 @@ void Element::childrenChanged(const ChildChange& change)
          } else {
              // No light DOM dir=auto ancestor, but this element may be slotted
              // into a dir=auto slot whose direction depends on slotted content.
@@ -44999,7 +45014,22 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..8d504ede058bf585568bcda2f0dd6896
                  }
              }
          }
-@@ -4436,6 +4580,10 @@ static bool isProgramaticallyFocusable(Element& element)
+@@ -4290,6 +4442,14 @@ ExceptionOr<void> Element::setAttributeNS(const AtomString& namespaceURI, const
+         AttributeTypeAndSink type;
+         if (protect(document().contextDocument())->requiresTrustedTypes())
+             type = trustedTypeForAttribute(nodeName(), parsedAttributeName.localName(), this->namespaceURI(), parsedAttributeName.namespaceURI());
++#if USE(SUMMIT)
++        // With no required type the conversion returns this same atom.
++        // Keep the full conversion for sinks and Trusted Type objects.
++        if (type.attributeType.isNull() && WTF::holdsAlternative<AtomString>(value)) {
++            setAttribute(parsedAttributeName, std::get<AtomString>(value));
++            return { };
++        }
++#endif
+         auto compliantValue = trustedTypesCompliantAttributeValue(protect(document().contextDocument()), type.attributeType, value, type.sink);
+ 
+         if (compliantValue.hasException())
+@@ -4436,6 +4596,10 @@ static bool isProgramaticallyFocusable(Element& element)
      if (element.document().haveStylesheetsLoaded()) {
          if (!element.isFocusable())
              return false;
@@ -45010,7 +45040,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..8d504ede058bf585568bcda2f0dd6896
      }
      return element.supportsFocus();
  }
-@@ -4529,6 +4677,14 @@ void Element::focus(const FocusOptions& options)
+@@ -4529,6 +4693,14 @@ void Element::focus(const FocusOptions& options)
      if (renderer() && document->haveStylesheetsLoaded())
          document->updateStyleIfNeeded();
  
@@ -45025,7 +45055,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..8d504ede058bf585568bcda2f0dd6896
      if (&newTarget->document() != document.ptr())
          return;
  
-@@ -4570,6 +4726,14 @@ void Element::focus(const FocusOptions& options)
+@@ -4570,6 +4742,14 @@ void Element::focus(const FocusOptions& options)
      }
  
      newTarget->findTargetAndUpdateFocusAppearance(options.selectionRestorationMode, options.preventScroll ? SelectionRevealMode::DoNotReveal : SelectionRevealMode::Reveal);
@@ -45040,7 +45070,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..8d504ede058bf585568bcda2f0dd6896
  }
  
  void Element::focusForBindings(FocusOptions&& options)
-@@ -5936,7 +6100,13 @@ bool Element::isSpellCheckingEnabled() const
+@@ -5936,7 +6116,13 @@ bool Element::isSpellCheckingEnabled() const
  
  bool Element::computedWritingSuggestionsValue() const
  {
@@ -45054,7 +45084,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..8d504ede058bf585568bcda2f0dd6896
          auto& value = ancestor->attributeWithoutSynchronization(HTMLNames::writingsuggestionsAttr);
          if (value.isNull())
              continue;
-@@ -6312,8 +6482,15 @@ void Element::detachAllAttrNodesFromElement()
+@@ -6312,8 +6498,15 @@ void Element::detachAllAttrNodesFromElement()
  
  void Element::resetComputedStyle()
  {
@@ -173449,8 +173479,101 @@ index 1ada599db89109ee14b8da7e1920b474ad875a4d..56ae1a8aafd7fb19af47d566d2eefe0e
      NODELETE static bool propertyCreatesStackingContext(CSSPropertyID);
      NODELETE static bool propertyTriggersCompositing(CSSPropertyID);
      NODELETE static bool propertyTriggersCompositingOnBoxesOnly(CSSPropertyID);
+diff --git a/Source/WebCore/svg/SVGCircleElement.cpp b/Source/WebCore/svg/SVGCircleElement.cpp
+index fab80d80a1139fe74aeeb7fdcaee5dab5b25da94..e27d611a91e27da96cc2726996a1303e2ce03b97 100644
+--- a/Source/WebCore/svg/SVGCircleElement.cpp
++++ b/Source/WebCore/svg/SVGCircleElement.cpp
+@@ -91,7 +91,14 @@ void SVGCircleElement::attributeChanged(const QualifiedName& name, const AtomStr
+ 
+ void SVGCircleElement::svgAttributeChanged(const QualifiedName& attrName)
+ {
++#if USE(SUMMIT)
++    bool isOwnAttribute = attrName == SVGNames::cxAttr || attrName == SVGNames::cyAttr || attrName == SVGNames::rAttr
++        || (attrName.hasPrefix() && PropertyRegistry::isKnownAttribute(attrName));
++    ASSERT(isOwnAttribute == PropertyRegistry::isKnownAttribute(attrName));
++    if (isOwnAttribute) {
++#else
+     if (PropertyRegistry::isKnownAttribute(attrName)) {
++#endif
+         InstanceInvalidationGuard guard(*this);
+         invalidatePresentationalHintStyle(attrName);
+         invalidateResourceImageBuffersIfNeeded();
+diff --git a/Source/WebCore/svg/SVGGeometryElement.cpp b/Source/WebCore/svg/SVGGeometryElement.cpp
+index d5c3191b2a2054c48a327a47c32d71ec6e3d3799..776e6d482fff6db597052d2e13da10bba08d1a32 100644
+--- a/Source/WebCore/svg/SVGGeometryElement.cpp
++++ b/Source/WebCore/svg/SVGGeometryElement.cpp
+@@ -152,7 +152,13 @@ void SVGGeometryElement::attributeChanged(const QualifiedName& name, const AtomS
+ 
+ void SVGGeometryElement::svgAttributeChanged(const QualifiedName& attrName)
+ {
++#if USE(SUMMIT)
++    bool isOwnAttribute = attrName.matches(SVGNames::pathLengthAttr);
++    ASSERT(isOwnAttribute == PropertyRegistry::isKnownAttribute(attrName));
++    if (isOwnAttribute) {
++#else
+     if (PropertyRegistry::isKnownAttribute(attrName)) {
++#endif
+         ASSERT(attrName == SVGNames::pathLengthAttr);
+         InstanceInvalidationGuard guard(*this);
+         updateSVGRendererForElementChange();
+diff --git a/Source/WebCore/svg/SVGGraphicsElement.cpp b/Source/WebCore/svg/SVGGraphicsElement.cpp
+index 8a8d9faab5997ea14d2eb08585224d84f11e3b86..f39a060000fa534b11638b0cbee7c4f90da9a0d1 100644
+--- a/Source/WebCore/svg/SVGGraphicsElement.cpp
++++ b/Source/WebCore/svg/SVGGraphicsElement.cpp
+@@ -239,7 +239,13 @@ void SVGGraphicsElement::attributeChanged(const QualifiedName& name, const AtomS
+ 
+ void SVGGraphicsElement::svgAttributeChanged(const QualifiedName& attrName)
+ {
++#if USE(SUMMIT)
++    bool isOwnAttribute = attrName.matches(SVGNames::transformAttr);
++    ASSERT(isOwnAttribute == PropertyRegistry::isKnownAttribute(attrName));
++    if (isOwnAttribute) {
++#else
+     if (PropertyRegistry::isKnownAttribute(attrName)) {
++#endif
+         ASSERT(attrName == SVGNames::transformAttr);
+         InstanceInvalidationGuard guard(*this);
+ 
+diff --git a/Source/WebCore/svg/SVGLineElement.cpp b/Source/WebCore/svg/SVGLineElement.cpp
+index 355e12d6ee26ce4297f377e1e427c5e326a55083..5396db575db0121e9e3e141f48fe06d1acd0e861 100644
+--- a/Source/WebCore/svg/SVGLineElement.cpp
++++ b/Source/WebCore/svg/SVGLineElement.cpp
+@@ -84,7 +84,15 @@ void SVGLineElement::attributeChanged(const QualifiedName& name, const AtomStrin
+ 
+ void SVGLineElement::svgAttributeChanged(const QualifiedName& attrName)
+ {
++#if USE(SUMMIT)
++    bool isOwnAttribute = attrName == SVGNames::x1Attr || attrName == SVGNames::y1Attr || attrName == SVGNames::x2Attr
++        || attrName == SVGNames::y2Attr
++        || (attrName.hasPrefix() && PropertyRegistry::isKnownAttribute(attrName));
++    ASSERT(isOwnAttribute == PropertyRegistry::isKnownAttribute(attrName));
++    if (isOwnAttribute) {
++#else
+     if (PropertyRegistry::isKnownAttribute(attrName)) {
++#endif
+         InstanceInvalidationGuard guard(*this);
+         updateRelativeLengthsInformation();
+ 
+diff --git a/Source/WebCore/svg/SVGPathElement.cpp b/Source/WebCore/svg/SVGPathElement.cpp
+index e5d7ea2305212655d143a90e8f6aa0a7eceb0d13..913340bf95507d5cc832b0de8ba9a236f3b838b9 100644
+--- a/Source/WebCore/svg/SVGPathElement.cpp
++++ b/Source/WebCore/svg/SVGPathElement.cpp
+@@ -140,7 +140,13 @@ void SVGPathElement::clearCache()
+ 
+ void SVGPathElement::svgAttributeChanged(const QualifiedName& attrName)
+ {
++#if USE(SUMMIT)
++    bool isOwnAttribute = attrName.matches(SVGNames::dAttr);
++    ASSERT(isOwnAttribute == PropertyRegistry::isKnownAttribute(attrName));
++    if (isOwnAttribute) {
++#else
+     if (PropertyRegistry::isKnownAttribute(attrName)) {
++#endif
+         ASSERT(attrName == SVGNames::dAttr);
+         InstanceInvalidationGuard guard(*this);
+         invalidatePathDependencies();
 diff --git a/Source/WebCore/svg/SVGRectElement.cpp b/Source/WebCore/svg/SVGRectElement.cpp
-index 83192e422366989968bbb3398a10b7c682d5522a..626f0a1152773a331d3e66b19816b16cd372e52d 100644
+index 83192e422366989968bbb3398a10b7c682d5522a..bafae8e8a433c66190447e2012a429538ff3f30d 100644
 --- a/Source/WebCore/svg/SVGRectElement.cpp
 +++ b/Source/WebCore/svg/SVGRectElement.cpp
 @@ -39,6 +39,77 @@ namespace WebCore {
@@ -173591,6 +173714,22 @@ index 83192e422366989968bbb3398a10b7c682d5522a..626f0a1152773a331d3e66b19816b16c
      case AttributeNames::widthAttr:
          Ref { m_width }->setBaseValInternal(SVGLengthValue::construct(SVGLengthMode::Width, newValue, parseError, SVGLengthNegativeValuesMode::Forbid));
          break;
+@@ -110,7 +208,15 @@ void SVGRectElement::attributeChanged(const QualifiedName& name, const AtomStrin
+ 
+ void SVGRectElement::svgAttributeChanged(const QualifiedName& attrName)
+ {
++#if USE(SUMMIT)
++    bool isOwnAttribute = attrName == SVGNames::xAttr || attrName == SVGNames::yAttr || attrName == SVGNames::widthAttr
++        || attrName == SVGNames::heightAttr || attrName == SVGNames::rxAttr || attrName == SVGNames::ryAttr
++        || (attrName.hasPrefix() && PropertyRegistry::isKnownAttribute(attrName));
++    ASSERT(isOwnAttribute == PropertyRegistry::isKnownAttribute(attrName));
++    if (isOwnAttribute) {
++#else
+     if (PropertyRegistry::isKnownAttribute(attrName)) {
++#endif
+         InstanceInvalidationGuard guard(*this);
+         invalidatePresentationalHintStyle(attrName);
+         invalidateResourceImageBuffersIfNeeded();
 diff --git a/Source/WebCore/svg/SVGRectElement.h b/Source/WebCore/svg/SVGRectElement.h
 index 59cc47d6791ddd2a4fc97b9a9fdc8cdbd32ca102..0ddec2c70ab427d67f9ca989bf34aa8e2c41e165 100644
 --- a/Source/WebCore/svg/SVGRectElement.h

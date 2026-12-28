@@ -1,5 +1,42 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 29 December 2026 — Attribute writes from JavaScript
+
+Both chart suites showed time in `Element::setAttribute` and conversion
+of JavaScript values to interned strings. When no Trusted Type is
+required and the value is already an atom, Summit now passes that atom
+straight to the existing mutation code. The check runs after WebKit
+determines the required type. Trusted objects and typed sinks keep
+the conversion path. SVG shapes check common geometry and transform
+names directly, with assertions against the property registry in
+debug builds.
+
+The [attribute test](../tests/engine/web/svg-attribute-writes.html)
+covers namespaced writes, mutation records, live geometry, reentrant
+conversion and Trusted Types. The [benchmark](../tools/bench/pages/svg-attributes.html)
+performs six writes per detached element across 2,000 elements.
+The update case reuses rectangles. The other cases include creation.
+The table uses native marks around each batch in a local copy. Both
+browsers shared CPU 21 with alternating start order. Numbers are means
+of 18 paired runs in main-thread CPU ms, each using the median of nine
+batches after a warm-up.
+
+| Case | Before | After | Paired standard error | Faster pairs |
+| --- | ---: | ---: | ---: | ---: |
+| New rectangles | 17.00 | 16.04 | 0.19 | 17/18 |
+| Rectangle updates | 10.47 | 9.47 | 0.16 | 16/18 |
+| New circles | 15.81 | 14.69 | 0.15 | 18/18 |
+| HTML divs | 8.98 | 8.52 | 0.10 | 17/18 |
+
+The first two ten-iteration chart profiles changed from 610 to 597
+and 631 to 638 ms of main-thread CPU per iteration. Two full pairs
+of valid Speedometer 3.1 runs without instrumentation went from
+3.24 ± 0.48 to 3.38 ± 0.51 and 3.69 ± 0.38 to 3.44 ± 0.44. The
+shared server was compiling WebKit during these tests. The browsers
+swapped the two sets of eight logical CPUs between pairs. The focused
+tests show savings in attribute writes. The full runs were inconclusive.
+We used the Linux WPE development tree described below.
+
 ## 29 December 2026 — Painting SVG shapes
 
 A ten-iteration sample of Charts-observable-plot and React-Stockcharts-SVG

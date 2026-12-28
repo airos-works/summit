@@ -1,0 +1,60 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>SVG attributes</title>
+<h1>SVG attributes</h1>
+<p>Median time over nine batches of 2,000 detached elements, with six
+attribute writes per element. Lower times are faster. The score is 1,000
+divided by the geometric mean of the four medians.</p>
+<pre>Running…</pre>
+<script>
+"use strict";
+const ns = "http://www.w3.org/2000/svg";
+const parts = {};
+const times = {};
+function update(element, i) {
+    element.setAttribute("x", i % 600);
+    element.setAttribute("y", i % 300);
+    element.setAttribute("width", i % 30 + 1);
+    element.setAttribute("height", i / 11);
+    element.setAttribute("fill", i % 2 ? "red" : "blue");
+    element.setAttribute("opacity", "0.75");
+}
+function create(tag) {
+    return Array.from({length: 2000}, () => document.createElementNS(ns, tag));
+}
+for (const name of ["rect", "update", "circle", "html"]) {
+    let elements = name === "update" ? create("rect") : null;
+    if (elements)
+        elements.forEach(update);
+    const samples = [];
+    for (let batch = 0; batch < 10; ++batch) {
+        const start = performance.now();
+        if (name !== "update")
+            elements = name === "html" ? Array.from({length: 2000}, () => document.createElement("div")) : create(name);
+        for (let i = 0; i < elements.length; ++i) {
+            const element = elements[i], n = i + batch + 1;
+            if (name === "circle") {
+                element.setAttribute("cx", n % 600);
+                element.setAttribute("cy", n % 300);
+                element.setAttribute("r", n / 11);
+                element.setAttribute("stroke", "blue");
+                element.setAttribute("stroke-width", 2);
+                element.setAttribute("fill", "none");
+            } else
+                update(element, n);
+        }
+        const elapsed = performance.now() - start;
+        if (elements.at(-1).getAttribute(name === "circle" ? "cx" : "x") !== String((2000 + batch) % 600))
+            throw new Error("Invalid attribute in " + name);
+        if (batch)
+            samples.push(elapsed);
+    }
+    times[name] = samples;
+    parts[name] = [...samples].sort((a, b) => a - b)[4];
+}
+const values = Object.values(parts);
+const score = 1000 / Math.exp(values.reduce((sum, ms) => sum + Math.log(ms), 0) / values.length);
+window.summitBenchResult = {score, parts, times};
+document.querySelector("pre").textContent = JSON.stringify(window.summitBenchResult, null, 2);
+document.title = JSON.stringify(parts);
+</script>
