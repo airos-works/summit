@@ -169877,6 +169877,94 @@ index 54ac95fdb3eab49073afbcb4e17dd56158baa0e1..3b9d5d67abf60c8d514e09de8a8d55bf
      auto preferredFilterModes = protect(renderer.page())->preferredFilterRenderingModes(*context, IsRenderingSVGFilter::Yes);
      auto renderingOptions(renderer.settings().showDebugBorders() ? std::make_optional(FilterRenderingOption::ShowDebugOverlay) : std::nullopt);
  
+diff --git a/Source/WebCore/rendering/svg/legacy/LegacyRenderSVGShape.cpp b/Source/WebCore/rendering/svg/legacy/LegacyRenderSVGShape.cpp
+index a55ed85b35fc8a9380b56e8dc536a9b2dd24a5d6..b94b763d22bf6245100de2028149522de16f7d43 100644
+--- a/Source/WebCore/rendering/svg/legacy/LegacyRenderSVGShape.cpp
++++ b/Source/WebCore/rendering/svg/legacy/LegacyRenderSVGShape.cpp
+@@ -52,6 +52,9 @@
+ #include "SVGURIReference.h"
+ #include "SVGVisitedRendererTracking.h"
+ #include "StyleComputedStyle+GettersInlines.h"
++#if USE(SUMMIT)
++#include "StylePrimitiveNumericTypes+Evaluation.h"
++#endif
+ #include <wtf/StackStats.h>
+ #include <wtf/TZoneMallocInlines.h>
+ 
+@@ -288,6 +291,40 @@ void LegacyRenderSVGShape::paint(PaintInfo& paintInfo, const LayoutPoint&)
+     if (!SVGRenderSupport::paintInfoIntersectsRepaintRect(boundingBox, m_localTransform, paintInfo))
+         return;
+ 
++#if USE(SUMMIT)
++    // Without transforms, resources or layers we can use the caller's
++    // paint info directly. Strokes still need the full graphics state.
++    auto& shapeStyle = style();
++    if (!hasCachedSVGResource() && m_localTransform.isIdentity()
++        && (shapeStyle.fill().isColor() || shapeStyle.fill().isNone())
++        && (shapeStyle.stroke().isNone() || shapeStyle.stroke().isColor())
++        && !shapeStyle.hasMarkers() && !shapeStyle.hasOutline()
++        && shapeStyle.opacity().isOpaque() && shapeStyle.usedBlendMode() == BlendMode::Normal
++        && shapeStyle.isolation() == Isolation::Auto && !shapeStyle.hasPositionedMask()
++        && shapeStyle.clipPath().isNone() && shapeStyle.filter().isNone()
++        && shapeStyle.shapeRendering() != ShapeRendering::CrispEdges) {
++        auto& context = paintInfo.context();
++        if (!shapeStyle.stroke().isNone()) {
++            GraphicsContextStateSaver stateSaver(context);
++            fillStrokeMarkers(paintInfo);
++            return;
++        }
++
++        // The solid paint server only changes the brush, alpha and winding
++        // rule. Use it even for fill:none, which can paint in a clip path.
++        auto brush = context.fillBrush();
++        auto alpha = context.alpha();
++        auto rule = context.fillRule();
++        fillShape(shapeStyle, context);
++        context.setFillBrush(brush);
++        if (alpha != context.alpha())
++            context.setAlpha(alpha);
++        if (rule != context.fillRule())
++            context.setFillRule(rule);
++        return;
++    }
++#endif
++
+     PaintInfo childPaintInfo(paintInfo);
+     GraphicsContextStateSaver stateSaver(childPaintInfo.context());
+     childPaintInfo.applyTransform(m_localTransform);
+@@ -516,6 +553,13 @@ FloatRect LegacyRenderSVGShape::decoratedBoundingBox() const
+ 
+ float LegacyRenderSVGShape::strokeWidth() const
+ {
++#if USE(SUMMIT)
++    // Fixed lengths don't need the viewport or a weak reference to the element.
++    if (auto fixed = style().strokeWidth().value.tryFixed()) {
++        auto width = Style::evaluate<float>(*fixed, style().usedZoomForLength());
++        return std::isnan(width) ? 0 : width;
++    }
++#endif
+     Ref graphicsElement = this->graphicsElement();
+     SVGLengthContext lengthContext(graphicsElement.ptr());
+     auto strokeWidth = lengthContext.valueForLength(style().strokeWidth(), style().usedZoomForLength());
+diff --git a/Source/WebCore/rendering/svg/legacy/SVGResources.cpp b/Source/WebCore/rendering/svg/legacy/SVGResources.cpp
+index e6a46b7f2a4ceae4e9d754ed00b37b8f3d36b1d4..4590f66ad227367d6ae6db404d4b200638c9c8c8 100644
+--- a/Source/WebCore/rendering/svg/legacy/SVGResources.cpp
++++ b/Source/WebCore/rendering/svg/legacy/SVGResources.cpp
+@@ -230,6 +230,14 @@ std::unique_ptr<SVGResources> SVGResources::buildCachedResources(const RenderEle
+     if (!renderer.element())
+         return nullptr;
+ 
++#if USE(SUMMIT)
++    // Shapes cannot chain resources. Avoid the tree-scope lookup and tag
++    // tables if no property can reference a resource, even a pending one.
++    if (renderer.isLegacyRenderSVGShape() && !style.fill().hasURL() && !style.stroke().hasURL()
++        && !style.hasMarkers() && style.clipPath().isNone() && style.filter().isNone() && !style.hasPositionedMask())
++        return nullptr;
++#endif
++
+     Ref element = downcast<SVGElement>(*renderer.element());
+ 
+     Ref treeScope = element->treeScopeForSVGReferences();
 diff --git a/Source/WebCore/rendering/updating/RenderTreeBuilder.cpp b/Source/WebCore/rendering/updating/RenderTreeBuilder.cpp
 index adf11936ec19f3bb2b135b71ae094f2e0d1e6611..21f5903c538c86e1a2d7580932ff6eaaf4effb17 100644
 --- a/Source/WebCore/rendering/updating/RenderTreeBuilder.cpp

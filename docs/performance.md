@@ -1,5 +1,86 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 29 December 2026 — Painting SVG shapes
+
+A ten-iteration sample of Charts-observable-plot and React-Stockcharts-SVG
+spent 310 of 435 main-thread CPU milliseconds per iteration in synchronous
+steps. Only part of the remaining 125 ms is painting. We measured repeated
+drawing separately to distinguish paint costs from chart construction.
+
+Summit's legacy SVG renderer skips the resource lookup for shapes whose
+style cannot reference a resource. It evaluates fixed stroke widths
+directly when computing bounds and hit tests. Percentages and calculations
+still use the element's SVG length context.
+
+For solid shapes with no local transform, outline, markers or effects,
+the renderer reuses the caller's paint information. Strokes retain a full
+graphics-state save. A fill alone saves the brush, alpha and winding rule
+that the solid paint server can change. Clipping, masks, gradients,
+filters and crisp edges retain WebKit's usual setup.
+
+The [pixel test](../tests/engine/web/svg-shape-paint.html) checks 28
+points, including clip content with no fill, paint order, markers,
+percentage widths and non-scaling strokes. A separate comparison of
+24 images (96 × 80) matched every RGBA byte between the builds.
+
+### Focused results
+
+The [SVG painting page](../tools/bench/pages/svg-paint.html) draws a
+decoded 1,500-shape SVG at four sizes, reading back a pixel each time.
+Use `--benchmark page --page svg-paint.html` with `compare-builds.py`.
+The page reports elapsed time. For the table we put native CPU marks
+around the batches in a local copy and ran one browser at a time on
+CPU 21, alternating order. Values are mean main-thread CPU milliseconds
+over 20 pairs, using the median of nine batches per browser.
+
+| Case | Before | After | Paired standard error | Faster pairs |
+| --- | ---: | ---: | ---: | ---: |
+| Solid bars | 7.91 | 6.17 | 0.38 | 18/20 |
+| Solid circles | 31.11 | 29.08 | 1.04 | 15/20 |
+| Stroked paths | 23.40 | 22.55 | 0.95 | 16/20 |
+| Gradient bars | 32.01 | 32.28 | 1.24 | 12/20 |
+
+Bars used 22% less CPU and circles 6.5% less. Strokes and gradients
+had smaller differences than their standard errors. In the first
+12 pairs, where both browsers shared a CPU concurrently, solid bars
+and circles improved by 18% and 5.7%, while gradient bars took 3.6%
+longer. A follow-up with gradients alone on CPU 23, using 15 batches
+per browser, measured 33.30 vs 33.27 ms over 16 pairs. Each build
+was faster in eight pairs.
+
+In a separate 12-pair test, revealing 3,000 shapes and reading their
+bounding box and computed style changed by less than 0.4 ms in each
+case, within the paired standard errors.
+
+### Speedometer 3.1
+
+Across six paired profiles of just the two chart suites, main-thread
+CPU went from 502 to 512 ms per iteration (paired standard error
+6 ms). The first two pairs overlapped another benchmark on the same
+CPUs. In four further pairs run one browser at a time on CPUs 0–7,
+we alternated run order and measured 419 vs 421 ms per iteration
+(paired standard error 4.4 ms). Neither comparison establishes a
+chart-wide CPU improvement.
+
+The full uninstrumented runs each completed ten valid iterations.
+We swapped the two groups of eight logical CPUs between pairs. The
+first pair overlapped the end of an earlier test.
+
+| Run | Before | After |
+| --- | ---: | ---: |
+| Pair 1 | 5.87 ± 0.41 | 6.11 ± 0.46 |
+| Pair 2 | 6.28 ± 0.36 | 6.20 ± 0.35 |
+
+Observable Plot took 3.9% and 4.1% less time in the full runs.
+React Stockcharts took 1.2% more and 1.9% less. The mean score went
+from 6.07 to 6.15, with no consistent improvement across pairs.
+
+Both sides used the same Linux x86-64 WPE development tree as the SVG
+presentation comparison below, with software rendering. That tree lacks
+some unrelated mainline changes, including the frozen-page fix. We
+checked the integrated patch against pinned WebKit and the Windows
+patch series. Local results are in `.vm/bench/speedometer-20261229-paint/`.
+
 ## 29 December 2026 — SVG presentation attributes
 
 In ten iterations of Speedometer's two SVG chart suites, a local
