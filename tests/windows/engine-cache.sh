@@ -10,6 +10,17 @@ if command -v ccache >/dev/null && command -v clang-cl-20 >/dev/null; then
     real_clang=$(command -v clang-cl-20)
     export real_clang
 fi
+# OptionsWin defaults only affect fresh builds. TouchPageWin.cpp also
+# needs WebTouchEvent on builders configured before touch support landed.
+cat >"$work/touch.cmake" <<'EOF'
+set(ENABLE_TOUCH_EVENTS OFF CACHE BOOL "Pre-touch build")
+include("${REPO}/tools/windows/engine-options.cmake")
+if (NOT ENABLE_TOUCH_EVENTS)
+    message(FATAL_ERROR "Incremental build still has touch events disabled")
+endif ()
+EOF
+cmake -DREPO="$repo" -P "$work/touch.cmake"
+
 export PATH="$work/bin:$PATH"
 mkdir -p "$work"/{bin,tools,engine/patches}
 cp -r "$repo/tools/windows" "$work/tools/"
