@@ -116014,7 +116014,7 @@ index c2d6ac748ed19ad7daf8887b9678a32eef10e3f5..fe37d9cd2eb6e86e800aa4a139872616
  
  } // namespace WebCore
 diff --git a/Source/WebCore/platform/graphics/skia/SkiaPaintingEngine.cpp b/Source/WebCore/platform/graphics/skia/SkiaPaintingEngine.cpp
-index 6af9c6c7a11c143eb292c9085153d301ff599970..402a62c9868fc1c855ed944f39da692bf7f4a58d 100644
+index 6af9c6c7a11c143eb292c9085153d301ff599970..950bedfe37aac2f43d0c09456110908021e05d4c 100644
 --- a/Source/WebCore/platform/graphics/skia/SkiaPaintingEngine.cpp
 +++ b/Source/WebCore/platform/graphics/skia/SkiaPaintingEngine.cpp
 @@ -31,6 +31,9 @@
@@ -116053,7 +116053,7 @@ index 6af9c6c7a11c143eb292c9085153d301ff599970..402a62c9868fc1c855ed944f39da692b
  #include <wtf/SystemTracing.h>
  #include <wtf/text/StringToIntegerConversion.h>
  
-@@ -61,6 +81,161 @@ namespace WebCore {
+@@ -61,6 +81,166 @@ namespace WebCore {
  
  WTF_MAKE_TZONE_ALLOCATED_IMPL(SkiaPaintingEngine);
  
@@ -116061,6 +116061,14 @@ index 6af9c6c7a11c143eb292c9085153d301ff599970..402a62c9868fc1c855ed944f39da692b
 +static bool canPerformAcceleratedRendering()
 +{
 +    if (!ProcessCapabilities::canUseAcceleratedBuffers())
++        return false;
++    // Remote tiles are sent as pixels. Even asking for skiaGLContext()
++    // can initialize the renderer's driver, so decide before that (#475).
++    static const bool remoteTiles = [] {
++        const char* value = getenv("SUMMIT_GPU_PROCESS_COMPOSITING");
++        return value && !strcmp(value, "1");
++    }();
++    if (remoteTiles)
 +        return false;
 +    // No shared display when EGL could not be set up (the process paints on
 +    // the CPU, initializePlatformDisplayIfNeededHaiku): sharedDisplay() would
@@ -116076,9 +116084,6 @@ index 6af9c6c7a11c143eb292c9085153d301ff599970..402a62c9868fc1c855ed944f39da692b
 +    // measured: the ROCK 5's panfrost gained nothing, radeonsi is unmeasured.
 +    // SUMMIT_GPU_TILES=1 or 0 chooses.
 +    static const bool gpuTiles = [skiaGLContext] {
-+        // Tiles go to a compositor in the GPU process as pixels (#475).
-+        if (const char* remote = getenv("SUMMIT_GPU_PROCESS_COMPOSITING"); remote && !strcmp(remote, "1"))
-+            return false;
 +        const char* value = getenv("SUMMIT_GPU_TILES");
 +        if (value && *value)
 +            return !strcmp(value, "1");
@@ -116215,7 +116220,7 @@ index 6af9c6c7a11c143eb292c9085153d301ff599970..402a62c9868fc1c855ed944f39da692b
  SkiaPaintingEngine::SkiaPaintingEngine(sk_sp<GrContextThreadSafeProxy>&& threadSafeGrContext)
      : m_threadSafeGrContext(WTF::move(threadSafeGrContext))
  {
-@@ -68,6 +243,16 @@ SkiaPaintingEngine::SkiaPaintingEngine(sk_sp<GrContextThreadSafeProxy>&& threadS
+@@ -68,6 +248,16 @@ SkiaPaintingEngine::SkiaPaintingEngine(sk_sp<GrContextThreadSafeProxy>&& threadS
  
  SkiaPaintingEngine::~SkiaPaintingEngine() = default;
  
@@ -116232,7 +116237,7 @@ index 6af9c6c7a11c143eb292c9085153d301ff599970..402a62c9868fc1c855ed944f39da692b
  std::unique_ptr<SkiaPaintingEngine> SkiaPaintingEngine::create(sk_sp<GrContextThreadSafeProxy>&& threadSafeGrContext)
  {
      return makeUnique<SkiaPaintingEngine>(WTF::move(threadSafeGrContext));
-@@ -89,7 +274,18 @@ void SkiaPaintingEngine::paintIntoGraphicsContext(const GraphicsLayer& layer, Gr
+@@ -89,7 +279,18 @@ void SkiaPaintingEngine::paintIntoGraphicsContext(const GraphicsLayer& layer, Gr
  
      context.translate(-dirtyRect.x(), -dirtyRect.y());
      context.scale(contentsScale);
@@ -116251,7 +116256,7 @@ index 6af9c6c7a11c143eb292c9085153d301ff599970..402a62c9868fc1c855ed944f39da692b
  }
  
  RefPtr<SkiaGPUAtlas> SkiaPaintingEngine::createAtlas(const SkiaImageAtlasLayout& layout, AtlasUploadCondition& uploadCondition)
-@@ -204,12 +400,25 @@ Ref<SkiaRecordingResult> SkiaPaintingEngine::record(const GraphicsLayerCoordinat
+@@ -204,12 +405,25 @@ Ref<SkiaRecordingResult> SkiaPaintingEngine::record(const GraphicsLayerCoordinat
      return result;
  }
  
@@ -116277,7 +116282,7 @@ index 6af9c6c7a11c143eb292c9085153d301ff599970..402a62c9868fc1c855ed944f39da692b
      auto replayPicture = [](const sk_sp<SkPicture>& picture, SkCanvas* canvas, const IntRect& recordRect, const IntRect& tileRect, const IntRect& dirtyRect, bool isAcceleratedBuffer) {
          canvas->save();
          if (isAcceleratedBuffer) {
-@@ -224,8 +433,16 @@ void SkiaPaintingEngine::replay(const Ref<CoordinatedTileBuffer>& buffer, const
+@@ -224,8 +438,16 @@ void SkiaPaintingEngine::replay(const Ref<CoordinatedTileBuffer>& buffer, const
          canvas->restore();
      };
  
@@ -116294,7 +116299,7 @@ index 6af9c6c7a11c143eb292c9085153d301ff599970..402a62c9868fc1c855ed944f39da692b
  
      WTFBeginSignpost(canvas, PaintTile, "Skia/%s threaded, dirty region %ix%i+%i+%i, distance %u", isAcceleratedBuffer ? "GPU" : "CPU", dirtyRect.x(), dirtyRect.y(), dirtyRect.width(), dirtyRect.height(), buffer->distance());
  
-@@ -238,8 +455,55 @@ void SkiaPaintingEngine::replay(const Ref<CoordinatedTileBuffer>& buffer, const
+@@ -238,8 +460,55 @@ void SkiaPaintingEngine::replay(const Ref<CoordinatedTileBuffer>& buffer, const
      } else
          replayPicture(recording->picture(), canvas, recording->recordRect(), tileRect, dirtyRect, isAcceleratedBuffer);
      WTFEndSignpost(canvas, PaintTile);
@@ -382448,10 +382453,10 @@ index 0000000000000000000000000000000000000000..a150bd67553ae6f1864c655cd04be661
 +} // namespace WebKit
 diff --git a/Source/WebKit/WebProcess/haiku/WebProcessHaiku.cpp b/Source/WebKit/WebProcess/haiku/WebProcessHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..9f52bedefc14c468a3cc41fa9d6af0282ee66e39
+index 0000000000000000000000000000000000000000..14c16f206d526c6c64e9ddea06b46ce3a3c4ef75
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/haiku/WebProcessHaiku.cpp
-@@ -0,0 +1,336 @@
+@@ -0,0 +1,351 @@
 +/*
 + * Copyright (C) 2014,2019 Haiku, Inc.
 + *
@@ -382547,6 +382552,19 @@ index 0000000000000000000000000000000000000000..9f52bedefc14c468a3cc41fa9d6af028
 +    return enabled;
 +}
 +
++#if USE(COORDINATED_GRAPHICS)
++// A spare has no page. With remote compositing it has no local tiles
++// to accelerate either. Leave EGL to the first actual user (#475).
++static bool prewarmLocalGraphicsHaiku()
++{
++    static const bool enabled = [] {
++        const char* value = getenv("SUMMIT_GPU_PROCESS_COMPOSITING");
++        return !value || strcmp(value, "1");
++    }();
++    return enabled;
++}
++#endif
++
 +// The UI process made this process as the spare (prewarmed) one: the
 +// launcher passes --prewarmed (ProcessLauncherHaiku.cpp).
 +static bool s_isPrewarmedHaiku;
@@ -382578,7 +382596,7 @@ index 0000000000000000000000000000000000000000..9f52bedefc14c468a3cc41fa9d6af028
 +    // on the first page's creation otherwise, which waits for it.
 +    // Its GL limit lets the next page's compositor make its own context
 +    // without the page waiting (ThreadedCompositor::noteMaxTextureSizeHaiku).
-+    if (auto* display = WebCore::PlatformDisplay::sharedDisplayIfExists()) {
++    if (auto* display = WebCore::PlatformDisplay::sharedDisplayIfExists(); display && prewarmLocalGraphicsHaiku()) {
 +        if (auto sharing = display->sharingGLContext()) {
 +            WebCore::GLContext::ScopedGLContextCurrent current(*sharing);
 +            GLint maxTextureSize = 0;
@@ -382623,7 +382641,7 @@ index 0000000000000000000000000000000000000000..9f52bedefc14c468a3cc41fa9d6af028
 +        const char* value = getenv("SUMMIT_PREWARM_GPU_TILES");
 +        return !value || strcmp(value, "0");
 +    }();
-+    if (prewarmGPU)
++    if (prewarmGPU && prewarmLocalGraphicsHaiku())
 +        WebCore::SkiaPaintingEngine::prewarmGPUPaintingThreadsHaiku(bodyFont ? &bodyFont->platformData().skFont() : nullptr);
 +    if (getenv("SUMMIT_NAV_TRACE"))
 +        fprintf(stderr, "Summit nav: spare web process %d warmed up in %.1f ms (fonts %.1f ms, GPU painting %.1f ms)\n", getpid(), (MonotonicTime::now() - start).milliseconds(), (gpuStart - fontsStart).milliseconds(), (MonotonicTime::now() - gpuStart).milliseconds());
@@ -382634,9 +382652,11 @@ index 0000000000000000000000000000000000000000..9f52bedefc14c468a3cc41fa9d6af028
 +    SUMMIT_STARTUP_TRACE("initializing the web process");
 +    applyProcessCreationParameters(WTF::move(parameters.auxiliaryProcessParameters));
 +#if ENABLE(VIDEO)
-+    // The Media Kit's list of file formats, read on a thread of its own
-+    // before a page asks for it (MediaPlayerPrivateHaiku.cpp).
-+    WebCore::prepareMediaEngineTypesHaiku();
++    // Enumerating formats loads Media Kit add-ons into the process.
++    // Under the web account, leave that to mimeTypeCache() on the first
++    // media query. Spares and workers may never need them (#524).
++    if (!getenv("SUMMIT_REQUIRE_WEB_USER"))
++        WebCore::prepareMediaEngineTypesHaiku();
 +#endif
 +#if USE(COORDINATED_GRAPHICS)
 +    // The GPU display (EGL, zink, the Vulkan device and its queue threads)
@@ -382651,7 +382671,7 @@ index 0000000000000000000000000000000000000000..9f52bedefc14c468a3cc41fa9d6af028
 +    }();
 +    if (gpuDisplayTraceHaiku())
 +        fprintf(stderr, "Summit GPU display: web process %d starts%s\n", getpid(), s_isPrewarmedHaiku ? " as the spare" : "");
-+    if (s_isPrewarmedHaiku || eager)
++    if (eager || (s_isPrewarmedHaiku && prewarmLocalGraphicsHaiku()))
 +        initializePlatformDisplayIfNeededHaiku();
 +#endif
 +    // The spare process takes the next new tab, whose first layout would

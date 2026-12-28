@@ -278,6 +278,20 @@ the switch. Steps 5, 6 and 7 are to do.
 | `in-process` | step 1: each frame's layer changes are encoded, decoded and applied in the web process, then composited there |
 | `1` | step 2: composited in the GPU process; `in-process` when the web process gets no GPU process |
 
+On air/OS with `1`, a spare renderer skips EGL display initialization,
+sharing context warm-up and the GPU painting pool. An explicit
+`SUMMIT_EAGER_GPU_DISPLAY=1` still requests a display. Remote tile
+selection happens before asking Skia for a GL context. To verify, set
+`SUMMIT_GPU_DISPLAY_TRACE=1` and compare the spare PID at startup with
+the PID that creates a display on the first page. That page still needs
+the local display for canvas and fallback paths.
+
+With `SUMMIT_REQUIRE_WEB_USER` set, the renderer also leaves Media Kit
+add-on discovery to the first media type query. Check the spare before
+and after `video.canPlayType("audio/mp4")`. The first query can now pay
+the enumeration cost. Playback, font access and device restrictions remain
+open in #524.
+
 `SUMMIT_GPU_PROCESS_COMPOSITING_TRACE=1` prints once a second what the
 encoding and the frames cost.
 
