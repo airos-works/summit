@@ -159,6 +159,68 @@ overall speedup on this shared host.
 compares the resulting tree with the full parser in a form. It also checks
 input initialization and independent state after a repeated tag.
 
+## 28 December 2026 — Frequent canvas reads (#798)
+
+[canvas-readback.html](../tools/bench/pages/canvas-readback.html) draws
+into a 600 × 300 canvas. These are medians in milliseconds of script
+time over the last ten of 40 frames, one run each, **rule off → on**.
+A zero is below the page timer's resolution.
+
+| Work per frame | GNOME, Tesla P4 | air/OS, QEMU |
+| --- | ---: | ---: |
+| Small draw and 100 one-pixel reads | 12 → 0 | 28 → 1 |
+| 20 large rectangles and 100 reads | 16 → 6 | 32 → 14 |
+| 100 reads starting at frame 16 | 12 → 0 | 57 → 1 |
+| One read | 2 → 2 | 5 → 4 |
+| 100 reads under a saved clip | 14 → 12 | 45 → 26 |
+
+Both engines kept the transform, line dash, global alpha, font and fill
+style. No channel changed in an untouched 8 × 8 sample. The sample
+cannot establish whole-image equality. GNOME logged three moves with
+the rule. The saved clip and the occasional read are controls. Timing
+alone, especially in the VM, cannot tell whether a canvas moved.
+
+The runs forced the accelerated path with `SUMMIT_GPU_CANVAS=1` on
+NVIDIA and `SUMMIT_SKIA_GL_CONTEXT=1` on the VM's software GL driver.
+Use `SUMMIT_CANVAS_READ_LOG=1` and compare the default with
+`SUMMIT_CANVAS_READ_RULE=0` in a new browser process.
+
+### Benchmarks with the same engine
+
+Desktop-compare alternated the order on the P4 host. MotionMark 1.3.1
+on GNOME with GPU canvases forced scored 1268 and 933 with the rule,
+535 and 189 without it. **No migration was logged during MotionMark.**
+The card also ran WebGL tests and the second round exceeded the CPU
+load limit. These numbers cannot be attributed to the rule.
+
+Speedometer 3.1 ran with software rendering on KDE, Summit engine
+10a50131, with eight logical CPUs. Both rounds exceeded the 25% limit
+for other work, so these are diagnostic scores only.
+
+| Configuration | First round | Reverse order |
+| --- | ---: | ---: |
+| Default | 8.282 | 8.444 |
+| Canvas rule off | 7.954 | 7.924 |
+| Initial spare off (#754) | 7.651 | 8.228 |
+| Ardia 0.2.53~nightly.3 | 8.951 | 8.782 |
+
+The harness records each browser's switches and marks busy rounds in
+`samples.jsonl`. Use `--same-engine` and a separate overlay for each
+setting, with e.g. `--browser-env summit@off:SUMMIT_CANVAS_READ_RULE=0`.
+A quiet repeat is needed to estimate small differences.
+
+## 28 December 2026 — Sharing WebGL between windows (#783)
+
+The [two-window test](../tools/bench/pages/webgl-queue.html) ran on KDE
+with the GPU process on a Tesla P4. With 350 blended draws per frame,
+the busy page saw up to three outstanding syncs in each baseline run
+(engine 4f68c8b1) and two with pacing (f464e630). The two alternating
+rounds gave 334 and 338 busy frames before, 337 and 336 after. The
+smaller page's median intervals were 48 and 50 ms before, 50 and 48 ms
+after. Both windows kept their contexts. The machine was busy. This
+demonstrates the queue limit on this driver. It does not show a consistent
+improvement in another page's latency or test Android startup.
+
 ## 28 December 2026 — External links and a spare process (#754)
 
 [50b487b19](https://github.com/airos-works/summit/commit/50b487b19) starts
