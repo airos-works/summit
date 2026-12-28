@@ -45,6 +45,32 @@ class LibraryInventoryTests(unittest.TestCase):
             self.assertEqual(result.stdout.count("not checked (offline)"), len(items))
             self.assertNotIn("none known", result.stdout)
 
+    def test_external_recipe_pins_follow_contents_across_runners(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "forks").mkdir()
+            (root / "forks/forks.json").write_text('{"components":[]}')
+            (root / "forks/forks.lock.json").write_text('{}')
+            (root / "deps/recipes").mkdir(parents=True)
+            script = root / "deps/recipes/nghttp3.sh"
+            script.write_text("VERSION=1.18.0\n")
+            for runner in ("one", "two"):
+                recipe = root / runner / "recipes/libepoxy.recipe"
+                recipe.parent.mkdir(parents=True)
+                recipe.write_text("version = '1.5.10'\n")
+
+            def pins(runner):
+                return {row["name"]: row["pins"] for row in watch.collect(root, root / runner)
+                        if row["name"] in ("nghttp3", "libepoxy")}
+
+            first = pins("one")
+            self.assertEqual(first, pins("two"))
+            self.assertTrue(all(first["nghttp3"]))
+            script.write_text("VERSION=1.18.0\n# changed\n")
+            recipe.write_text("version = '1.5.10'\n# changed\n")
+            for library in first:
+                self.assertNotEqual(first[library], pins("two")[library])
+
     def test_android_ffmpeg_recipe_is_not_a_build_input(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -31,8 +31,9 @@ jobs:
         run: |
           url=$(sed -n 's/^CERBERO_URL=//p' tools/android/build-deps.sh)
           rev=$(sed -n 's/^CERBERO_REV=//p' tools/android/build-deps.sh)
-          git clone -q --filter=blob:none --no-checkout "$url" "$RUNNER_TEMP/cerbero"
-          git -C "$RUNNER_TEMP/cerbero" checkout -q "$rev" -- recipes
+          git init -q "$RUNNER_TEMP/cerbero"
+          git -C "$RUNNER_TEMP/cerbero" fetch -q --depth=1 "$url" "$rev"
+          git -C "$RUNNER_TEMP/cerbero" checkout -q FETCH_HEAD -- recipes
       - name: Check and file issues
         env:
           GH_TOKEN: ${{ github.token }}

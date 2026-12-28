@@ -44,6 +44,25 @@
       }
     }
   },
+  "highway": {
+    "tag": "1.2.0",
+    "pins": [
+      "https://github.com/airos-works/highway.git@457c891775a7397bdb0376bb1031e6e027af1c48"
+    ],
+    "files": {},
+    "coverage": "https://github.com/google/highway/security/advisories",
+    "reason": "2026-12-28: OSV and Debian have no history for this library. Upstream lists no published GitHub advisories. The fork matches upstream 1.2.0."
+  },
+  "libepoxy": {
+    "tag": "1.5.10",
+    "pins": [
+      "https://github.com/airos-works/libepoxy.git@c84bc9459357a40e46e2fec0408d04fbdde2c973",
+      "libepoxy.recipe sha256:1bbbc862577e2cd6a8fbdb104f90403c239790120aaf1669bbbf3938b0037770"
+    ],
+    "files": {},
+    "coverage": "https://github.com/anholt/libepoxy/security/advisories",
+    "reason": "2026-12-28: OSV and Debian have no history for this library. Upstream lists no published GitHub advisories. The fork and Cerbero recipe use upstream 1.5.10."
+  },
   "libheif": {
     "tag": "v1.23.7",
     "pins": [
@@ -89,6 +108,18 @@
       }
     }
   },
+  "nghttp3": {
+    "tag": "v1.18.0",
+    "pins": [
+      "nghttp3.sh sha256:f48f67019342bf46daeee4b6e16808413b6624c35d53eae2abc6c7086b1a5f40",
+      "tools/android/cerbero-recipes/nghttp3.recipe"
+    ],
+    "files": {
+      "tools/android/cerbero-recipes/nghttp3.recipe": "372155873e5d017a19fbebb7f24151a5c80d63bcae2370fff05abfbd4fa57060"
+    },
+    "coverage": "https://github.com/ngtcp2/nghttp3/security/advisories",
+    "reason": "2026-12-28: OSV and Debian have no history for this library. Upstream lists no published GitHub advisories. Both recipes pin the same upstream v1.18.0 archive and SHA-256."
+  },
   "openssl": {
     "tag": "openssl-4.0.4",
     "pins": [
@@ -103,5 +134,17 @@
         "content": "86ef0f5e3dbbdf67e82e7e9004e205020381905afdedd86a00fe82862836c834"
       }
     }
+  },
+  "woff2": {
+    "tag": "v1.0.2",
+    "pins": [
+      "https://github.com/airos-works/woff2.git@1bccf208bca986e53a647dfe4811322adb06ecf8",
+      "tools/android/cerbero-recipes/woff2.recipe"
+    ],
+    "files": {
+      "tools/android/cerbero-recipes/woff2.recipe": "6b016fc4bb0fd3c2501920bb9a3522455773f9c0540f43f49b9f5f9dd94dd656"
+    },
+    "coverage": "https://github.com/google/woff2/security/advisories",
+    "reason": "2026-12-28: OSV and Debian have no history for this library. Upstream lists no published GitHub advisories. The fork and Android recipe use upstream v1.0.2."
   }
 }

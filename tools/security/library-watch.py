@@ -123,6 +123,12 @@ def android_ffmpeg(build, staging, recipes):
                 or any(dependency.search(recipe) for recipe in recipes))
 
 
+def recipe_pin(path):
+    # External recipe paths vary by runner. A changed recipe at the same
+    # upstream version must invalidate its coverage review.
+    return f"{Path(path).name} sha256:{hashlib.sha256(Path(path).read_bytes()).hexdigest()}"
+
+
 def collect(airos_ci, cerbero):
     """[{name, version, tag, repo, where}]"""
     libraries = {}
@@ -141,8 +147,8 @@ def collect(airos_ci, cerbero):
             return
         libraries[key] = {"name": name, "version": version, "tag": tag, "repo": repo, "where": [where], "pins": [pin]}
 
-    forks = json.load(open(os.path.join(airos_ci, "forks/forks.json")))
-    lock = json.load(open(os.path.join(airos_ci, "forks/forks.lock.json")))
+    forks = json.loads((Path(airos_ci) / "forks/forks.json").read_text())
+    lock = json.loads((Path(airos_ci) / "forks/forks.lock.json").read_text())
     for component in forks["components"]:
         used = component.get("used_by", "")
         name = component["name"]
@@ -166,27 +172,27 @@ def collect(airos_ci, cerbero):
     for recipe in ("openssl", "curl", "nghttp2", "nghttp3", "ngtcp2"):
         path = os.path.join(airos_ci, "deps/recipes", recipe + ".sh")
         if os.path.exists(path):
-            match = re.search(r"^VERSION=(\S+)", open(path).read(), re.M)
+            match = re.search(r"^VERSION=(\S+)", Path(path).read_text(), re.M)
             if match:
                 location = f"airos-ci deps/recipes/{recipe}.sh (image)"
                 if recipe in ("curl", "nghttp3", "ngtcp2"):
                     location += " and Summit's private build"
-                add(recipe, match.group(1), location)
+                add(recipe, match.group(1), location, pin=recipe_pin(path))
     # Summit's own OpenSSL 4 (ECH, #353): summit/build-deps.sh's OPENSSL4_URL.
     path = os.path.join(airos_ci, "summit/build-deps.sh")
     if os.path.exists(path):
-        script = open(path).read()
+        script = Path(path).read_text()
         match = re.search(r"^OPENSSL4_URL=\S*/openssl-(\d[\w.]*)\.tar", script, re.M)
         if match:
             add("openssl", match.group(1), "airos-ci summit/build-deps.sh (Summit's own OpenSSL, libssl.so.4)",
                 pin=openssl4_pin(airos_ci, script))
-    engine = os.path.join(ROOT, "engine")
+    engine = Path(ROOT) / "engine"
     for name in ("icu", "libzip"):
-        data = json.load(open(os.path.join(engine, name + ".lock.json")))
+        data = json.loads((engine / (name + ".lock.json")).read_text())
         add(name, data["version"], f"engine/{name}.lock.json")
-    data = json.load(open(os.path.join(engine, "ffmpeg-headers.lock.json")))
+    data = json.loads((engine / "ffmpeg-headers.lock.json").read_text())
     add("ffmpeg", data["version"], "engine/ffmpeg-headers.lock.json (headers Summit builds against)")
-    for name, source in json.load(open(os.path.join(engine, "image-codecs.lock.json")))["sources"].items():
+    for name, source in json.loads((engine / "image-codecs.lock.json").read_text())["sources"].items():
         if name.endswith("-patches"):
             continue
         add(name, source["version"], "engine/image-codecs.lock.json", pin="sha256:" + source["sha256"])
@@ -211,10 +217,12 @@ def collect(airos_ci, cerbero):
         name = os.path.basename(path)[: -len(".recipe")]
         if name not in KNOWN:
             continue  # only the libraries the table knows (others are build tools or have no upstream tags)
-        match = re.search(r"^\s*version\s*=\s*'([^']+)'", open(path).read(), re.M)
+        match = re.search(r"^\s*version\s*=\s*'([^']+)'", Path(path).read_text(), re.M)
         if match:
-            where = "Android: Summit's cerbero recipe" if "/tools/android/" in path else "Android: wpe-android-cerbero recipe"
-            add(name, match.group(1), where, pin=os.path.relpath(path, ROOT))
+            if Path(path).parent == Path(android) / "cerbero-recipes":
+                add(name, match.group(1), "Android: Summit's cerbero recipe", pin=os.path.relpath(path, ROOT))
+            else:
+                add(name, match.group(1), "Android: wpe-android-cerbero recipe", pin=recipe_pin(path))
     return sorted(libraries.values(), key=lambda item: (item["name"], version_key(item["version"])))
 
 
@@ -543,13 +551,16 @@ def main():
     table = report(libraries)
     print(table)
     if options.json:
-        json.dump(libraries, open(options.json, "w"), indent=1)
+        Path(options.json).write_text(json.dumps(libraries, indent=1))
     if options.issues:
         sync_issues(options.issues, libraries, table)
     if not options.offline:
         for item in libraries:
             for error in item["errors"]:
                 print(f"{item['name']}: {error}", file=sys.stderr)
+            if item.get("covered") is False and not item.get("coverage_review"):
+                print(f"{item['name']} {item['tag']}: no OSV or Debian history. "
+                      "Review these pins in tools/security/library-reviews.json.", file=sys.stderr)
         return int(any(incomplete(item) for item in libraries))
 
 
