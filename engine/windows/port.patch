@@ -2014,10 +2014,10 @@ index d4285a89b6..9618401140 100644
  #include <cstdio>
  #include <cstring>
 diff --git a/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp b/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp
-index 31aab270fe..48e5a088d5 100644
+index 89b66e1a51..0c755eb23f 100644
 --- a/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp
 +++ b/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp
-@@ -778,4 +778,7 @@ void ImageBufferSkiaAcceleratedBackend::prepareForDisplayOnRasterThreadHaiku()
+@@ -928,4 +928,7 @@ void ImageBufferSkiaAcceleratedBackend::prepareForDisplayOnRasterThreadHaiku()
      ensureRasterSurfaceAfterContextLossHaiku();
      COUNT_CANVAS_EVENT_HAIKU(Prepare);
 +#if !USE(COORDINATED_GRAPHICS)
@@ -2025,12 +2025,14 @@ index 31aab270fe..48e5a088d5 100644
 +#else
      if (!m_layerContentsDisplayDelegate) {
          COUNT_CANVAS_EVENT_HAIKU(PrepareNoDelegate);
-@@ -818,4 +821,5 @@ void ImageBufferSkiaAcceleratedBackend::prepareForDisplayOnRasterThreadHaiku()
+@@ -974,6 +977,7 @@ void ImageBufferSkiaAcceleratedBackend::prepareForDisplayOnRasterThreadHaiku()
+         m_layerContentsDisplayDelegate->setDisplayBuffer(makeUnique<CoordinatedPlatformLayerBufferSkiaImage>(WTF::move(image), alphaMode, WTF::move(frame)));
      }
  #endif
-+#endif
++#endif // USE(COORDINATED_GRAPHICS)
  }
  
+ RefPtr<NativeImage> ImageBufferSkiaAcceleratedBackend::createNativeImageReferenceOnRasterThreadHaiku()
 diff --git a/Source/WebCore/platform/graphics/texmap/TextureMapperLayer.cpp b/Source/WebCore/platform/graphics/texmap/TextureMapperLayer.cpp
 index 6087643573..70627ec0ee 100644
 --- a/Source/WebCore/platform/graphics/texmap/TextureMapperLayer.cpp
