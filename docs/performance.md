@@ -159,6 +159,56 @@ overall speedup on this shared host.
 compares the resulting tree with the full parser in a form. It also checks
 input initialization and independent state after a repeated tag.
 
+## 28 December 2026 — External links and a spare process (#754)
+
+[50b487b19](https://github.com/airos-works/summit/commit/50b487b19) starts
+a spare after the first load on Linux, with a delay of one second on
+a website and two on Home. Another loading page or memory pressure
+defers it. The [original paired runs](https://github.com/airos-works/summit/issues/754)
+compared the default with `SUMMIT_PREWARM_PROCESS=0` on a busy host
+with software drawing. Each cell gives **off → on**.
+
+| Median | GNOME | KDE |
+| --- | ---: | ---: |
+| First external link, ms | 1293 → 1007 | 1257 → 989 |
+| Link after a cross-site navigation, ms | 1061 → 1010 | 976 → 984 |
+| First page on startup, ms | 2706 → 2689 | 2207 → 2193 |
+| One tab, total PSS in MiB | 507 → 521 | 515 → 531 |
+| 20 tabs, total PSS in MiB | 2459 → 2472 | 2331 → 2348 |
+
+There were ten timing pairs per desktop. Memory had ten on KDE and
+eight on GNOME after two missing page loads. Extra work in the spare
+itself gave no consistent link gain and remains disabled. Windows starts
+the process for a restored non-Home page early. On a fresh Home start
+its pool still enables automatic warming at the first process swap.
+
+## 28 December 2026 — Repeat of the Linux desktop timings (#748)
+
+Two alternating GNOME rounds passed the desktop-compare load check.
+All three KDE rounds exceeded it, so the KDE columns below show only
+the raw medians for diagnosis. The same Tesla P4 host ran Summit's
+27 December package (eaa50dd, loaded engine 10a50131) and Ardia
+0.2.53~nightly.3 with eight logical CPUs and 1280 × 800 headless
+Wayland. Times are milliseconds. The second pair of columns uses a
+separate run of Ardia on the same desktop as the KDE build.
+
+| Median | GNOME | Ardia | KDE, busy | Ardia, busy |
+| --- | ---: | ---: | ---: | ---: |
+| Returning profile to window | 1052 | 1146 | 800 | 1491 |
+| Returning profile to first page | 1426 | 2053 | 1233 | 2274 |
+| External links | 601 | 298 | 678 | 347 |
+| Links after a cross-site navigation | 607 | 287 | 678 | 375 |
+| Tab switch | 24 | 21 | 22 | 21 |
+| New tab, last frame | 213 | 191 | 43 | 193 |
+| New window, last frame | 121 | 230 | 79 | 272 |
+| Quit | 650 | 205 | 587 | 224 |
+
+Links before and after a process swap are now close on both desktops.
+The remaining gap to Ardia affects both sets. Closing the whole process
+tree also took longer in Summit. Two pairs cannot establish a small
+difference in tab switching. See the 22 December comparison below for
+the workload and the earlier idle and memory readings.
+
 ## 26 December 2026 — Inserted rules and listeners no longer restyle the whole page (#1264, #1265)
 
 Two small changes by a script made WebKit compute the style of every element
