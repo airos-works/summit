@@ -192,6 +192,29 @@ Keep all scores and report their spread. Publish verified counter archives
 under unique names in the [PGO release](https://github.com/airos-works/summit/releases/tag/pgo-profiles)
 and verify each download against its checksum before updating the manifest.
 
+### Checking the air/OS x86_64 Clang candidate (#776)
+
+The candidate in [3b1d50658](https://github.com/airos-works/summit/commit/3b1d50658)
+uses the 23 December air/OS capture, with paths rewritten for CI.
+The compressed file is `summit-pgo-x86_64-20261223.profdata.zst`.
+Check its digest against that revision before unpacking it.
+
+```sh
+set -e
+archive=summit-pgo-x86_64-20261223.profdata.zst
+expected=$(git show 3b1d50658:engine/pgo.json | python3 -c 'import json,sys; print(json.load(sys.stdin)["x86_64"]["sha256"])')
+printf '%s  %s\n' "$expected" "$archive" | sha256sum --check -
+zstd -dc "$archive" > candidate.profdata
+python3 tools/pgo/check-capture.py clang candidate.profdata --merged --llvm-profdata llvm-profdata-20
+```
+
+On 28 December the candidate matched the digest and all capture checks
+passed with 106,623 functions carrying counts. This verifies the training
+data. Before changing the compiler in the shipping manifest, build and
+test a current package with that profile, including the hardware run
+in [#776](https://github.com/airos-works/summit/issues/776), and verify the
+profile is downloadable from the pinned release URL.
+
 ## Linux (Clang)
 
 `tools/linux/build-engine.sh` builds an instrumented engine with
