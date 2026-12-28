@@ -625,7 +625,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Haiku" AND NOT SUMMIT_TESTS_ONLY)
         src/ui/Profiles.cpp src/ui/BrowserWindowProfiles.cpp src/ui/BrowserWindowReadingList.cpp src/ui/ExtensionNamespaces.cpp
         src/ui/FingerprintingPreferences.cpp src/ui/ScrollingPanel.cpp
         src/ui/LinkPrivacyService.cpp src/ui/AppNetwork.cpp src/ui/LinkPrivacyPreferences.cpp src/ui/NetworkPreferences.cpp
-        src/ui/ContainerPreferences.cpp src/ui/BrowserWindowContainers.cpp
+        src/ui/ContainerPreferences.cpp src/ui/ContainerHistory.cpp src/ui/BrowserWindowContainers.cpp
         src/ui/ForgettingPreferences.cpp src/ui/PrivateWindowLock.cpp src/ui/SecretVault.cpp
         src/ui/PrivacyStatsService.cpp src/ui/BrowserWindowPrivacy.cpp src/ui/ShieldPanel.cpp src/ui/BrowserWindowShields.cpp src/ui/BrowserWindowSiteStopping.cpp src/ui/ProtectionEvents.cpp
         src/ui/TorService.cpp src/ui/BrowserWindowTor.cpp src/ui/TorPreferences.cpp src/ui/BrowserWindowOffTheRecord.cpp

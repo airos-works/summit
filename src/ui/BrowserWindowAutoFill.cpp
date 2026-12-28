@@ -333,7 +333,9 @@ void BrowserWindow::AutoFillScriptMessage(Tab& tab, const BMessage& message)
         // address has anything for it. Private windows offer them too, as
         // they do saved addresses; they only never add to them.
         if (fAutoFill->entries.empty() && !historyName.empty() && formHistory) {
-            fAutoFill->entries = autofill::HistoryEntries(fShared->Forms().Values(historyName, fAutoFill->site));
+            fAutoFill->entries = autofill::HistoryEntries(fShared->WithForms(tab.container, [&](const FormHistory& forms) {
+                return forms.Values(historyName, fAutoFill->site);
+            }));
             fAutoFill->history = historyName;
             fAutoFill->kind = "history";
         }
@@ -360,7 +362,7 @@ void BrowserWindow::AutoFillScriptMessage(Tab& tab, const BMessage& message)
             if (values.size() >= 50) break;
         }
         if (!values.empty()) {
-            fShared->Forms().Remember(autofill::HostOf(origin), values, std::time(nullptr));
+            fShared->WithForms(tab.container, [&](FormHistory& forms) { forms.Remember(autofill::HostOf(origin), values, std::time(nullptr)); });
             std::fprintf(stderr, "Summit: form history noted %zu value%s\n", values.size(), values.size() == 1 ? "" : "s");
         }
     }
@@ -652,7 +654,8 @@ bool BrowserWindow::AutoFillKey(const BMessage& message)
         if (!(modifiers & B_SHIFT_KEY) || fAutoFill->history.empty() || row < 0 || row >= static_cast<int32>(fAutoFill->shown.size()))
             return false;
         const size_t index = fAutoFill->shown[row];
-        fShared->Forms().Remove(fAutoFill->history, fAutoFill->entries[index].match);
+        const auto* tab = FindTabByID(fAutoFill->tab);
+        fShared->WithForms(tab ? tab->container : 0, [&](FormHistory& forms) { forms.Remove(fAutoFill->history, fAutoFill->entries[index].match); });
         std::fprintf(stderr, "Summit: form history value removed\n");
         fAutoFill->entries.erase(fAutoFill->entries.begin() + index);
         RefreshAutoFillList();

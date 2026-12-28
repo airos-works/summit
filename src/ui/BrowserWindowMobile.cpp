@@ -907,16 +907,27 @@ void BrowserWindow::RefreshMobileList()
             title = "History";
             table->SetEmptyText(fPrivate ? "Private windows keep no history." : "No history");
             if (fPrivate) break;
-            std::vector<PageRecord> pages = fShared->Read([](const Profile& profile) { return profile.history; });
-            std::stable_sort(pages.begin(), pages.end(), [](const PageRecord& a, const PageRecord& b) { return a.visited > b.visited; });
-            if (pages.size() > 400) pages.resize(400);
+            // Of all histories; a container's own (#1318) with its name.
+            struct Visited { PageRecord page; uint32 container; std::string name; };
+            std::vector<Visited> pages = fShared->ReadHistories([](const auto& sources) {
+                std::vector<std::pair<const PageRecord*, const HistorySource*>> all;
+                for (const auto& source : sources)
+                    for (const auto& page : *source.history) all.emplace_back(&page, &source);
+                std::stable_sort(all.begin(), all.end(), [](const auto& a, const auto& b) { return a.first->visited > b.first->visited; });
+                if (all.size() > 400) all.resize(400);
+                std::vector<Visited> pages;
+                for (const auto& [page, source] : all) pages.push_back({*page, source->container, source->name});
+                return pages;
+            });
             std::string day;
-            for (const auto& page : pages) {
+            for (const auto& [page, container, name] : pages) {
                 if (const std::string heading = DayHeading(page.visited); heading != day) {
                     header(heading);
                     day = heading;
                 }
-                auto* item = row(kHistoryRow, page.title.empty() ? page.url : page.title, HostOf(page.url), 0, page.url);
+                auto* item = row(kHistoryRow, page.title.empty() ? page.url : page.title,
+                    HostOf(page.url) + (name.empty() ? "" : " · " + name), 0, page.url);
+                item->DeleteMessage()->AddUInt32("container", container);
                 if (auto icon = fFavicons->Icon(page.url)) item->SetIcon(icon.get());
                 else item->SetGlyph(B_GLYPH_CLOCK);
             }
@@ -937,10 +948,7 @@ void BrowserWindow::RefreshMobileList()
 // the home page, privacy switches and clearing; the rest in All Settings.
 void BrowserWindow::AskMobileClearHistory()
 {
-    std::string text = "Remove every page from your history, what you typed in forms and the privacy statistics?\n\n"
-        "Bookmarks and open tabs are kept.";
-    if (const auto synced = fShared->FormsSyncedText(); !synced.empty()) text += "\n\n" + synced;
-    auto* alert = LossAlert("Clear history", text.c_str(), "Clear history");
+    auto* alert = LossAlert("Clear history", ClearHistoryQuestion().c_str(), "Clear history");
     alert->Go(new BInvoker(new BMessage(kMobileClearHistory), this));
 }
 void BrowserWindow::RefreshMobileSettings()
@@ -1398,13 +1406,13 @@ bool BrowserWindow::MobileMessage(BMessage& message)
                 ReadingListCommand(remove);
             } else if (kind == kHistoryRow) {
                 const std::string url = message.GetString("url", "");
+                const uint32 container = message.GetUInt32("container", 0);
                 bool erased = false;
-                fShared->Change([&](Profile& profile) -> uint32 {
-                    erased = std::erase_if(profile.history, [&](const PageRecord& page) { return page.url == url; }) > 0;
-                    return erased ? SharedProfile::kHistoryChanged : 0;
-                }, BMessenger(this), false);
+                fShared->ChangeHistory(container, [&](Profile& records) {
+                    return erased = std::erase_if(records.history, [&](const PageRecord& page) { return page.url == url; }) > 0;
+                }, BMessenger(this));
 #if SUMMIT_MODERN_WEBKIT
-                if (erased)
+                if (erased && !fShared->HasOwnHistory(container))
                     fWebKitContext->NotifyHistoryChanged("removed", nlohmann::json({{"allHistory", false}, {"urls", {url}}}).dump().c_str());
 #endif
             }

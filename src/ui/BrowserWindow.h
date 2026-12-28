@@ -681,6 +681,16 @@ private:
     bool Unrecorded(const Tab&) const { return fPrivate; }
     bool Unrecorded(const Tab*) const { return fPrivate; }
 #endif
+    // Whose history a tab's pages are (SharedProfile::ReadFor(), #1318), and
+    // the active tab's.
+#if SUMMIT_MODERN_WEBKIT
+    static uint32 HistoryContainer(const Tab& tab) { return tab.container; }
+#else
+    static uint32 HistoryContainer(const Tab&) { return 0; }
+#endif
+    uint32 HistoryContainer() { const auto* tab = ActiveTab(); return tab ? HistoryContainer(*tab) : 0; }
+    // Clear History's question: what goes.
+    std::string ClearHistoryQuestion() const;
     // Whose answers count for the tab (a warning passed over, for instance).
     BrowsingKind KindOf(const Tab& tab) const { return BrowsingKindOf(Unrecorded(tab), fTor); }
 #if SUMMIT_MODERN_WEBKIT
@@ -779,8 +789,12 @@ private:
     // Look-alike sites (#423): the sites the user visits often, by
     // registrable domain, read from the history now and then.
     void CheckLookAlike(Tab& tab);
-    std::vector<std::string> fFrequentSites;
-    bigtime_t fFrequentSitesAt = 0;
+    // By container, for those with a history of their own (#1318; else 0).
+    struct FrequentSites {
+        std::vector<std::string> sites;
+        bigtime_t read = 0;
+    };
+    std::map<uint32, FrequentSites> fFrequentSites;
     // A download's page, for its SUMMIT:referrer attribute (#436).
     std::map<uint64, std::string> fDownloadPages;
     // Downloads held as automatic (#436) and cancelled: a blob: or data:
@@ -2060,12 +2074,13 @@ private:
     void TabGroupsChanged(const std::vector<int64>& moved = { });
     // What extensions are told of this window's groups (SetBrowserWindowTabGroups).
     void ReportTabGroups();
-    // Records a visit in the profile's history; outside private windows,
-    // extensions hear of it (history.onVisited).
+    // Records a visit in the history the tab's pages belong to; outside
+    // private windows, and unless it is a container's own, extensions hear of
+    // it (history.onVisited).
     // transition: the visit's Firefox type (Tab::nextTransition), 0 unknown.
     // referrer: the visit (microseconds) it came from, 0 unknown. Answers
     // the time of the visit recorded, 0 when none was.
-    int64 RecordVisit(const PageRecord& visit, uint32 transition = 0, int64 referrer = 0);
+    int64 RecordVisit(const Tab& tab, const PageRecord& visit, uint32 transition = 0, int64 referrer = 0);
     // An extension's chrome.history call (B_WEBKIT_BROWSER_HISTORY).
     void HistoryCommand(const BMessage& message, uint64 identifier);
     // An extension's chrome.bookmarks call (B_WEBKIT_BROWSER_BOOKMARKS).

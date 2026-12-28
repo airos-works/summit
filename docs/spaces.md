@@ -52,8 +52,9 @@ On [Android](android.md#spaces-and-pins), open the tab screen.
   opens in the space's container when it has one, else in the container
   chosen in Preferences › Containers. Links opened from a page keep that
   page's container, and addresses from other programs follow the container
-  rules, as without spaces. On GNOME and KDE a container can have a history of
-  its own (Preferences › Containers); the spaces that use it share that one.
+  rules, as without spaces. A container can have a history of its own
+  (Preferences › Containers, not on Windows yet); the spaces that use it share
+  that one.
   A new space starts with the container of the tab on show and a colour no
   other space has.
 - **Switching** shows the tab of that space selected last, or opens a new

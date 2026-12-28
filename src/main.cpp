@@ -790,6 +790,12 @@ public:
         PrepareTemporaryContainers();
         if (fWebKitContext->SetContainerListener(BMessenger(this)) == B_OK)
             summit::Containers::Shared().Sync(fWebKitContext);
+        // Those with a history of their own (#1318), before anything is
+        // visited or cleared.
+        std::vector<uint32_t> lasting;
+        for (const auto& info : summit::Containers::Shared().List())
+            if (!info.temporary) lasting.push_back(info.id);
+        fShared->OpenContainerHistories(lasting);
         ResolveContainerRules();
         // The profile's pins (#1030), with the containers' names.
         fShared->LoadPins(&summit::ContainerNameOf);
@@ -2056,11 +2062,16 @@ public:
             const int64 since = message->GetInt64("since", 0);
             // And what was typed in forms then (#149), first: the change
             // announced below shows it in Preferences.
-            fShared->Forms().Clear(since);
-            if (since > 0) fShared->ForgetHistorySince(since, BMessenger());
-            else fShared->ClearHistory(BMessenger());
+            // "container" (#1318): only its own history, or with 0 only the
+            // shared one.
+            const std::optional<uint32_t> only = message->HasUInt32("container")
+                ? std::optional<uint32_t>(message->GetUInt32("container", 0)) : std::nullopt;
+            fShared->ClearForms(since, only);
+            if (only.value_or(0)) fShared->ClearOwnHistory(*only, since, BMessenger());
+            else if (since > 0) fShared->ForgetHistorySince(since, BMessenger(), !only);
+            else fShared->ClearHistory(BMessenger(), true, !only);
 #if SUMMIT_MODERN_WEBKIT
-            ClearBounces(since);
+            if (!only.value_or(0)) ClearBounces(since);
 #endif
             BMessage cleared(summit::kDataCleared);
             cleared.AddInt32("kind", summit::kClearHistoryRequest);
@@ -3300,12 +3311,10 @@ private:
         if (BMessenger view; message.what == B_WEBKIT_DOWNLOAD_STARTED && !privateBrowsing && message.FindMessenger("view", &view) == B_OK)
             container = summit::Containers::Shared().ContainerOf(view);
         if (auto change = summit::DownloadList::Default().Update(message, privateBrowsing, tor, session, active, container); change && fShared) {
-            fShared->Change([&](summit::Profile& profile) -> uint32 {
-                const bool changed = change->newVisit
-                    ? profile.VisitDownload({change->url, change->title}, change->started)
-                    : profile.SetDownloadTitle(change->url, change->started, change->title);
-                return changed ? uint32(summit::SharedProfile::kHistoryChanged) : 0;
-            }, BMessenger(), false);
+            fShared->ChangeHistory(change->container, [&](summit::Profile& records) {
+                return change->newVisit ? records.VisitDownload({change->url, change->title}, change->started)
+                    : records.SetDownloadTitle(change->url, change->started, change->title);
+            }, BMessenger());
             fShared->SaveSoon();
         }
         if (message.what == B_WEBKIT_DOWNLOAD_FINISHED
@@ -4036,6 +4045,7 @@ private:
     {
         if (!container) return;
         fTemporaryMade.erase(container);
+        fShared->ForgetContainerHistory(container);
         std::vector<summit::ContainerRule> rules;
         std::set<uint32> temporary;
         fShared->Change([&](summit::Profile& profile) -> uint32 {
@@ -4191,7 +4201,7 @@ private:
         result["containers"] = json::array();
         for (const auto& info : summit::Containers::Shared().List())
             result["containers"].push_back({{"id", info.id}, {"name", info.name}, {"color", info.color}, {"icon", info.icon},
-                {"temporary", info.temporary}});
+                {"temporary", info.temporary}, {"ownHistory", fShared->HasOwnHistory(info.id)}});
         result["held"] = json::array();
         for (const auto& held : summit::Containers::Shared().Held()) result["held"].push_back(held);
         summit::McpReply(message, result);
@@ -4277,6 +4287,12 @@ private:
             summit::Containers::Shared().SetTemporary(temporary, BMessenger(this));
         } else if (action == "remove") {
             report(fWebKitContext->RemoveContainer(container));
+        } else if (action == "own_history" || action == "end_own_history") {
+            const auto error = action == "own_history" ? fShared->GiveOwnHistory(container)
+                : fShared->EndOwnHistory(container, message.GetBool("merge", false));
+            if (!error.empty())
+                (new BAlert("Containers", ("Summit could not change the container's history: " + error).c_str(), "OK", nullptr, nullptr,
+                    B_WIDTH_AS_USUAL, B_WARNING_ALERT))->Go(nullptr);
         } else if (action == "rule") {
             const std::string host = summit::ContainerRuleHost(message.GetString("host", ""));
             if (host.empty()) return;
@@ -5297,8 +5313,8 @@ private:
     {
         if (work.Has("history")) fShared->ClearHistory(BMessenger());
         if (work.Has("forms")) {
-            fShared->Forms().Clear(0);
-            fShared->Forms().Flush(); // before the note of it goes
+            fShared->ClearForms(0);
+            fShared->FlushForms(); // before the note of it goes
         }
         if (work.Has("downloads")) summit::DownloadList::Default().ClearFinished(false);
         const uint32 types = summit::forgetting::QuitDataTypes(work.choices);
@@ -6205,6 +6221,7 @@ private:
                 profile.mcpEnabled, profile.mcpPort, profile.mcpLocalOnly, profile.checkForUpdates,
                 profile.lastUpdateCheck, profile.autoplay, profile.spellChecking, profile.savePasswords };
         });
+        state.historyCount = HistoryCount();
         state.webKitDirectory = fProfile / "WebKit";
         state.recentTabOrder = fShared->Read([](const summit::Profile& profile) { return profile.recentTabOrder; });
         {
@@ -6302,11 +6319,21 @@ private:
                 state.AddBool("site_allowed", true);
             }
     }
+    // The pages of the shared history and the containers' own.
+    size_t HistoryCount() const
+    {
+        return fShared->ReadHistories([](const auto& sources) {
+            size_t count = 0;
+            for (const auto& source : sources) count += source.history->size();
+            return count;
+        });
+    }
     void SendPreferencesState(bool serverOnly = false)
     {
         if (!fPreferences.IsValid()) return;
         BMessage state(summit::kPreferencesState);
         if (!serverOnly) state.AddString("forms_synced", fShared->FormsSyncedText().c_str());
+        if (!serverOnly) state.AddInt32("history_count", static_cast<int32>(HistoryCount()));
         if (!serverOnly) fShared->Read([&](const summit::Profile& profile) {
             state.AddString("home_url", profile.homeURL.c_str());
             state.AddBool("vertical_tabs", profile.verticalTabs);
@@ -6331,7 +6358,6 @@ private:
             state.AddString("private_search_engine", profile.privateSearchEngine.c_str());
             state.AddBool("bangs", profile.bangs);
             state.AddBool("bangs_ai", profile.bangsAI);
-            state.AddInt32("history_count", static_cast<int32>(profile.history.size()));
             state.AddInt32("trusted_certificates", static_cast<int32>(profile.trustedCertificates.size()));
             state.AddBool("mcp_enabled", profile.mcpEnabled);
             state.AddInt32("mcp_port", profile.mcpPort);
@@ -6745,7 +6771,7 @@ private:
         }
 #endif
         if (action == "preferences") {
-            json preferences = fShared->Read([](const summit::Profile& profile) {
+            json preferences = fShared->Read([ownHistories = fShared->OwnHistories()](const summit::Profile& profile) {
                 json sites = json::object();
                 // Timed answers (#344) as {"allowed", "until"}.
                 for (const auto& [permission, origins] : profile.sitePermissions)
@@ -6760,7 +6786,7 @@ private:
                 for (const auto& certificate : profile.trustedCertificates) certificates.push_back(certificate.host);
                 return json{{"homeURL", profile.homeURL}, {"searchEngine", profile.searchEngine}, {"restoreSession", profile.restoreSession},
                     {"interfaceStyle", profile.interfaceStyle}, {"verticalTabs", profile.verticalTabs}, {"showBookmarksBar", profile.showBookmarksBar},
-                    {"bookmarks", profile.bookmarks.Count()}, {"history", profile.history.size()}, {"siteZoom", profile.siteZoom},
+                    {"bookmarks", profile.bookmarks.Count()}, {"history", profile.history.size()}, {"containersWithOwnHistory", ownHistories}, {"siteZoom", profile.siteZoom},
                     {"sitePermissions", sites}, {"protocolHandlers", handlers}, {"trustedCertificates", certificates},
                     {"privacy", {{"preventCrossSiteTracking", profile.preventCrossSiteTracking},
                         {"crossSiteCookieSites", profile.crossSiteCookieSites},

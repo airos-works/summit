@@ -260,12 +260,13 @@ const std::vector<Setting> kSettings {
         "New container", "New Container", "New Container"},
     {"container-sites", "Sites that always open in a container", "containers", "assign site, always opens here", D, "Always opens here",
         "Add a site that always opens here", "Add Site"},
-    {"container-history", "Own history of a container", "containers", "separate history, suggestions, form values, keep apart", L, {}, "New Container", "New Container"},
+    {"container-history", "Own history of a container", "containers", "separate history, suggestions, form values, keep apart", D, "Own history", "New Container", "New Container"},
 
     // History and data.
     {"clear-history", "Clear history", "data", "delete history, clear browsing data, erase", All4, "Clear history",
         "Clear History and Website Data", "Clear History and Website Data", "Clear history"},
     {"clear-range", "How far back history and data are cleared", "data", "last hour, today, all time, period", D, "Clear what was saved in", "Clear History and Website Data", "Clear History and Website Data"},
+    {"clear-which", "History to clear", "data", "shared history, own history, container", A},
     {"clear-used-before", "Clear a time range also for sites used before", "data", "sites you know, older sites, last hour, stay signed in", kAirOS, "Also for sites you already used before"},
     {"clear-cache", "Clear the cache", "data", "delete cache, cached files", All4, "Clear cache", "Clear History and Website Data", "Clear History and Website Data"},
     {"clear-site-data", "Clear cookies and site data", "data", "delete cookies, website data, storage, sign out everywhere", All4, "Clear cookies and site data", "Clear History and Website Data", "Clear History and Website Data"},

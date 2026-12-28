@@ -310,8 +310,8 @@ void BrowserWindow::PageScriptMessage(BMessage& message)
         if (token && tab && message.GetBool("main_frame", false)
             && InternalPageLocation(kHistoryPage) == message.GetString("frame_url", "")) {
             if (auto query = ParseHistoryPageQuery(message.GetString("body", ""))) {
-                const auto page = fShared->Read([&](const Profile& profile) {
-                    return SelectHistoryPage(profile.history, *query, [](const std::string& text) {
+                const auto page = fShared->ReadHistories([&](const auto& sources) {
+                    return SelectHistoryOf(sources, *query, [](const std::string& text) {
                         std::string folded;
                         folded.reserve(text.size());
                         for (const char* at = text.c_str(); *at;) {
@@ -1991,25 +1991,26 @@ void BrowserWindow::WebAppInstalled(const BMessage& message)
 }
 
 // chrome.history (#106). Times are milliseconds since the epoch, as in Chrome.
-int64 BrowserWindow::RecordVisit(const PageRecord& visit, uint32 transition, int64 referrer)
+int64 BrowserWindow::RecordVisit(const Tab& tab, const PageRecord& visit, uint32 transition, int64 referrer)
 {
     // Onion sites (#331) never go into history, whatever window.
     if (tor::IsOnionURL(visit.url)) return 0;
     std::optional<PageRecord> recorded;
     std::optional<std::string> oldTitle;
     const std::string stored = WithoutUserInfo(visit.url);
-    fShared->Change([&](Profile& profile) -> uint32 {
-        for (const auto& page : profile.history) {
+    fShared->ChangeHistory(HistoryContainer(tab), [&](Profile& records) {
+        for (const auto& page : records.history) {
             if (page.url == stored) { oldTitle = page.title; break; }
         }
-        if (!(transition ? profile.VisitWithTransition(visit, transition, referrer) : profile.Visit(visit))) return 0;
-        for (const auto& page : profile.history) {
+        if (!(transition ? records.VisitWithTransition(visit, transition, referrer) : records.Visit(visit))) return false;
+        for (const auto& page : records.history) {
             if (page.url == stored) { recorded = page; break; }
         }
-        return SharedProfile::kHistoryChanged;
-    }, BMessenger(this), false);
+        return true;
+    }, BMessenger(this));
 #if SUMMIT_MODERN_WEBKIT
-    if (recorded && !fPrivate) {
+    // Extensions know the profile's history only.
+    if (recorded && !fPrivate && !fShared->HasOwnHistory(tab.container)) {
         fWebKitContext->NotifyHistoryChanged("visited", HistoryItemJSON(*recorded).dump().c_str());
         // history.onTitleChanged (#386): a page of the history got another title.
         if (oldTitle && !recorded->title.empty() && *oldTitle != recorded->title) {
@@ -2196,7 +2197,7 @@ void BrowserWindow::BrowsingDataCommand(const BMessage& message, uint64 identifi
             });
         else DownloadList::Default().ClearFinished(false);
     }
-    if (formData) fShared->Forms().Clear(since);
+    if (formData) fShared->ClearForms(since);
     // Since Last Visit's pages are the sites' data as their cookies are.
     if (request.types & B_WEBKIT_DATA_COOKIES)
         fShared->SinceLastVisit().ForgetSiteData(request.hosts, filtered ? 0 : since * 1000,

@@ -231,7 +231,7 @@ void AutoFillPreferences::AttachedToWindow()
 void AutoFillPreferences::ShowFormHistoryCount()
 {
     // Read on first use: a file of at most a few hundred kilobytes.
-    const size_t count = fProfile ? fProfile->Forms().Count() : 0;
+    const size_t count = fProfile ? fProfile->FormCount() : 0;
     fFormHistoryStatus->SetText(count == 0 ? "Nothing remembered." : count == 1 ? "1 value remembered."
         : (std::to_string(count) + " values remembered.").c_str());
     fClearFormHistory->SetEnabled(count > 0);
@@ -363,14 +363,14 @@ void AutoFillPreferences::MessageReceived(BMessage* message)
     }
     case clearFormHistoryConfirmed:
         if (message->GetInt32("which", 0) != 1 || !fProfile) return;
-        fProfile->Forms().Clear(0);
+        fProfile->ClearForms(0);
         ShowFormHistoryCount();
         fFormHistoryStatus->SetText("Form history cleared.");
         return;
     case kProfileChanged:
         if (message->GetUInt32("changes", 0) & SharedProfile::kSettingsChanged) ShowAddresses();
         // History cleared elsewhere (Clear History… clears the form history).
-        if (message->GetUInt32("changes", 0) & SharedProfile::kHistoryCleared) ShowFormHistoryCount();
+        if (message->GetUInt32("changes", 0) & (SharedProfile::kHistoryCleared | SharedProfile::kOwnHistoryCleared)) ShowFormHistoryCount();
         return;
     case addressSelected:
         fEditAddress->SetEnabled(!selectedAddress().empty());

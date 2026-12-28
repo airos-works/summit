@@ -70,7 +70,7 @@ void BrowserWindow::SearchSuggestionsFor(const std::string& typed, const SearchE
 {
     const auto* tab = ActiveTab();
     SearchSuggestions::Step step;
-    fShared->Read([&](const Profile& profile) {
+    fShared->ReadFor(HistoryContainer(), [&](const Profile& profile, const Profile& records) {
         if (!profile.searchSuggestions) {
             fSearchSuggestions.Clear();
             return;
@@ -78,7 +78,7 @@ void BrowserWindow::SearchSuggestionsFor(const std::string& typed, const SearchE
         if (fPrivate || fTor || !tab || Unrecorded(*tab) || !OwnConnectionAllowed("search-suggestions")) return;
         const auto pages = profile.bookmarks.Pages();
         step = fSearchSuggestions.Typed(typed, engine, Now(), [&](std::string_view word) {
-            return profile.bookmarks.ResolveKeyword(word).has_value() || StartsLocalName(profile.history, word) || StartsLocalName(pages, word);
+            return profile.bookmarks.ResolveKeyword(word).has_value() || StartsLocalName(records.history, word) || StartsLocalName(pages, word);
         });
     });
     fSuggestEngine = engine;
@@ -177,9 +177,9 @@ void BrowserWindow::TypedAddressLanded(const Tab& tab, const std::string& url, c
     if (Unrecorded(tab)) return;
     auto redirect = retitled ? fTypedWatch.Titled(tab.id, url, title, Now()) : fTypedWatch.Committed(tab.id, url, title, Now());
     if (!redirect) return;
-    fShared->Change([&](Profile& profile) -> uint32 {
-        return profile.RememberTypedRedirect(std::move(*redirect), std::time(nullptr)) ? SharedProfile::kHistoryChanged : 0;
-    }, BMessenger(this), false);
+    fShared->ChangeHistory(tab.container, [&](Profile& records) {
+        return records.RememberTypedRedirect(std::move(*redirect), std::time(nullptr));
+    }, BMessenger(this));
 }
 
 // Site search. The hint for the first row's end: what Tab does.
@@ -232,8 +232,9 @@ void BrowserWindow::ShowSiteSuggestions(const std::string& typed)
     first.url = fSiteSearch.URL(typed);
     first.fill = typed;
     rows.push_back(std::move(first));
-    const auto pages = fShared->Read([&](const Profile& profile) {
-        return SuggestPages(profile.history, profile.bookmarks.Pages(), fSiteSearch.Host() + " " + typed, std::time(nullptr), 7);
+    const auto pages = fShared->ReadFor(HistoryContainer(), [&](const Profile& profile, const Profile& records) {
+        const std::vector<PageRecord> empty;
+        return SuggestPages(fPrivate || fTor ? empty : records.history, profile.bookmarks.Pages(), fSiteSearch.Host() + " " + typed, std::time(nullptr), 7);
     });
     for (const auto& page : pages) {
         SuggestionRow row;

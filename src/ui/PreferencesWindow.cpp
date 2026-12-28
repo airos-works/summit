@@ -31,6 +31,8 @@
 #include "LinkRulesPreferences.h"
 #include "NetworkPreferences.h"
 #include "ContainerPreferences.h"
+#include "Containers.h"
+#include "SharedProfile.h"
 #include "ForgettingPreferences.h"
 #include "LinkPrivacyPreferences.h"
 #include "NetworkPreferences.h"
@@ -267,6 +269,8 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     fClearRange = new BMenuField("clear-range", "Clear what was saved in:", ranges);
     fClearUsedBefore = new BCheckBox("clear-used-before", "Also for sites you already used before", nullptr);
     fClearUsedBefore->SetEnabled(false);
+    fProfile = state.profile;
+    fClearWhich = new BMenuField("clear-which", "History to clear:", new BPopUpMenu("clear-which"));
     fSiteData = new BColumnListView("site-data", B_NAVIGABLE, B_FANCY_BORDER, true);
     fSiteData->AddColumn(new BStringColumn("Site", Scaled(300), Scaled(80), Scaled(600), B_TRUNCATE_MIDDLE), 0);
     fSiteData->AddColumn(new BSizeColumn("Size", Scaled(100), Scaled(60), Scaled(200)), 1);
@@ -462,15 +466,16 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
         .AddGrid(10, 6).SetInsets(12, 0, 0, 0)
             .Add(fHistoryInfo, 0, 0)
             .Add(clearButton("clear-history", "Clear history…", clearHistory), 1, 0)
-            .Add(fCacheInfo, 0, 1)
-            .Add(clearButton("clear-cache", "Clear cache", clearCache), 1, 1)
-            .Add(dataInfo, 0, 2)
-            .Add(clearButton("clear-site-data", "Clear cookies and site data…", clearSiteData), 1, 2)
-            .Add(dataHint, 0, 3, 2, 1)
-            .Add(fCertificatesInfo, 0, 4)
+            .Add(fClearWhich, 0, 1, 2, 1)
+            .Add(fCacheInfo, 0, 2)
+            .Add(clearButton("clear-cache", "Clear cache", clearCache), 1, 2)
+            .Add(dataInfo, 0, 3)
+            .Add(clearButton("clear-site-data", "Clear cookies and site data…", clearSiteData), 1, 3)
+            .Add(dataHint, 0, 4, 2, 1)
+            .Add(fCertificatesInfo, 0, 5)
             .Add(fForgetCertificates = clearButton("forget-certificates", "Forget trusted certificates…",
-                forgetCertificates), 1, 4)
-            .Add(fDataStatus, 0, 5, 2, 1)
+                forgetCertificates), 1, 5)
+            .Add(fDataStatus, 0, 6, 2, 1)
         .End()
         .AddStrut(6)
         // Forgetting sites (#328).
@@ -867,7 +872,7 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     // Proxy and secure DNS (#329, #338).
     AddSection("network", fNetwork = new NetworkPreferences(fOwner));
     // Containers without an extension (#634, #635).
-    AddSection("containers", new ContainerPreferences(fOwner));
+    AddSection("containers", new ContainerPreferences(fOwner, state.profile));
 #endif
     AddSection("data", data);
     AddSection("sites", sites);
@@ -1149,9 +1154,40 @@ void PreferencesWindow::ShowProtocolHandlers(const std::vector<std::pair<std::st
 
 void PreferencesWindow::ShowHistoryCount(size_t count)
 {
-    const std::string text = count == 0 ? "History is empty"
+    std::string text = count == 0 ? "History is empty"
         : "History: " + std::to_string(count) + (count == 1 ? " page" : " pages");
+    ShowHistories();
+    // Without the choice of all of them.
+    if (count && !fHistories.empty()) text += " in " + std::to_string(fHistories.size() - 1) + " histories";
     fHistoryInfo->SetText(text.c_str());
+}
+
+void PreferencesWindow::ShowHistories()
+{
+    auto histories = fProfile ? fProfile->ClearHistoryChoices() : decltype(fHistories)();
+    if (fHistories != histories || !fClearWhich->Menu()->CountItems()) {
+        const auto chosen = HistoryToClear();
+        auto* menu = fClearWhich->Menu();
+        while (menu->CountItems()) delete menu->RemoveItem(int32(0));
+        for (const auto& [container, label] : histories) {
+            auto* message = new BMessage('pcwh');
+            if (container) message->AddUInt32("container", *container);
+            auto* item = new BMenuItem(label.c_str(), message);
+            item->SetMarked(container == chosen);
+            menu->AddItem(item);
+        }
+        if (!menu->FindMarked() && menu->ItemAt(0)) menu->ItemAt(0)->SetMarked(true);
+        fHistories = std::move(histories);
+    }
+    if (fClearWhich->IsHidden(fClearWhich) != fHistories.empty()) fHistories.empty() ? fClearWhich->Hide() : fClearWhich->Show();
+}
+
+std::optional<uint32> PreferencesWindow::HistoryToClear() const
+{
+    const BMenuItem* item = fClearWhich->Menu()->FindMarked();
+    uint32 container = 0;
+    if (!item || !item->Message() || item->Message()->FindUInt32("container", &container) != B_OK) return std::nullopt;
+    return container;
 }
 
 void PreferencesWindow::RequestSiteData()
@@ -1487,17 +1523,29 @@ void PreferencesWindow::MessageReceived(BMessage* message)
             // The menu marks its own choice. Only a time range spares sites.
             fClearUsedBefore->SetEnabled(ClearSince() > 0);
             break;
+        case 'pcwh':
+            break;
         case clearHistory: {
             std::string text = ClearSince() ? "Clear your history of " + ClearRangeText() + "?\n\nThe pages you visited "
                 "then are forgotten, what you typed in forms then and the privacy statistics of those days. Bookmarks and open "
                 "tabs are kept." : std::string("Clear your history?\n\nEvery page you have visited is forgotten, with the icons "
                 "of sites you have not bookmarked, what you typed in forms and the privacy statistics. Bookmarks and open tabs "
                 "are kept.");
-            text += " Back and Forward lists in open tabs are cleared.";
-            if (!fFormsSynced.empty()) text += "\n\n" + fFormsSynced;
+            const auto which = HistoryToClear();
+            const auto name = which.value_or(0) ? ContainerNameOf(*which) : std::string();
+            if (which.value_or(0))
+                text = "Clear the history of “" + name + (ClearSince() ? "” of " + ClearRangeText() : "”") + "?\n\nThe pages visited in "
+                    "the container's tabs" + (ClearSince() ? " then" : "") + " are forgotten, and what was typed into forms there. Other "
+                    "histories, bookmarks and open tabs are kept.";
+            else if (which) text += "\n\nOnly the shared history is cleared. Containers with a history of their own keep it.";
+            else if (const auto all = fProfile ? fProfile->ClearsHistoriesText() : std::string(); !all.empty()) text += "\n\n" + all;
+            if (!which.value_or(0)) text += " Back and Forward lists in open tabs are cleared.";
+            if (!fFormsSynced.empty() && !which.value_or(0)) text += "\n\n" + fFormsSynced;
             auto* alert = LossAlert("Clear history", text.c_str(),
                 "Clear history");
-            alert->Go(new BInvoker(new BMessage(clearHistoryConfirmed), this));
+            auto* confirmed = new BMessage(clearHistoryConfirmed);
+            if (which) confirmed->AddUInt32("container", *which);
+            alert->Go(new BInvoker(confirmed, this));
             break;
         }
         case clearHistoryConfirmed:
@@ -1506,6 +1554,7 @@ void PreferencesWindow::MessageReceived(BMessage* message)
             {
                 BMessage request(kClearHistoryRequest);
                 request.AddInt64("since", ClearSince());
+                if (message->HasUInt32("container")) request.AddUInt32("container", message->GetUInt32("container", 0));
                 fOwner.SendMessage(&request);
             }
             break;

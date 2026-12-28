@@ -33,7 +33,8 @@ buttons and a list) is gone; each of its jobs moved somewhere else.
   Today, Yesterday, then e.g. "Tuesday, 22 September 2026" — with each page's
   icon, address and time, and a search field. Entries saved before visits were
   timed are grouped under "Earlier". The History menu lists the 15 most recent
-  pages and has Clear History….
+  pages (in a container with a history of its own, #1318, that one's) and has
+  Clear History….
 - **Favicons** appear on tabs, the bookmarks bar and both built-in pages. A
   loading tab keeps its icon with a dot on its corner.
 

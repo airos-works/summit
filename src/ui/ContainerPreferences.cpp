@@ -6,9 +6,12 @@
 #include "Chrome.h"
 #include "LossAlert.h"
 #include "Messages.h"
+#include "SharedProfile.h"
 #include "core/ContainerRules.h"
 #include <Alert.h>
 #include <Button.h>
+#include <CheckBox.h>
+#include <ControlLook.h>
 #include <Invoker.h>
 #include <LayoutBuilder.h>
 #include <MenuField.h>
@@ -26,7 +29,8 @@ namespace summit {
 
 namespace {
 constexpr uint32 kSelected = 'cpsl', kSave = 'cpsv', kCreate = 'cpcr', kDelete = 'cpdl', kClear = 'cpcl', kAddSite = 'cpas',
-    kRemoveSite = 'cprs', kSiteSelected = 'cpss', kSiteEdited = 'cpse', kNewTabs = 'cpnt', kChoice = 'cpch', kDeleteConfirmed = 'cpdc', kClearConfirmed = 'cpcc';
+    kRemoveSite = 'cprs', kSiteSelected = 'cpss', kSiteEdited = 'cpse', kNewTabs = 'cpnt', kChoice = 'cpch', kDeleteConfirmed = 'cpdc', kClearConfirmed = 'cpcc',
+    kHistory = 'cphi', kHistoryEnds = 'cphe';
 // Firefox's palette and icons (contextualIdentities), as the engine keeps them.
 constexpr const char* kColors[] = { "blue", "turquoise", "green", "yellow", "orange", "red", "pink", "purple", "toolbar" };
 constexpr uint32 kColorCodes[] = { 0x37adff, 0x00c79a, 0x51cd00, 0xffcb00, 0xff9f00, 0xff613d, 0xff4bda, 0xaf51f5, 0x7c7c7d };
@@ -66,9 +70,10 @@ void Mark(BPopUpMenu* menu, const std::string& value)
 }
 }
 
-ContainerPreferences::ContainerPreferences(BMessenger owner)
+ContainerPreferences::ContainerPreferences(BMessenger owner, std::shared_ptr<SharedProfile> profile)
     : BGroupView("Containers", B_VERTICAL, 8)
     , fOwner(owner)
+    , fProfile(std::move(profile))
 {
     auto* title = new BStringView("containers-title", "Containers");
     title->SetFont(be_bold_font);
@@ -106,6 +111,9 @@ ContainerPreferences::ContainerPreferences(BMessenger owner)
     fDelete = new BButton("container-delete", "Delete…", new BMessage(kDelete));
     fClear = new BButton("container-clear", "Clear website data…", new BMessage(kClear));
     fData = new BStringView("container-data", "");
+    fHistory = new BCheckBox("container-history", "Own history", new BMessage(kHistory));
+    fHistoryHint = new BStringView("container-history-hint", " \n ");
+    fHistoryHint->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
     fSites = new BColumnListView("container-sites", B_NAVIGABLE, B_FANCY_BORDER, true);
     fSites->AddColumn(new BStringColumn("Always opens here", Scaled(400), Scaled(80), Scaled(800), B_TRUNCATE_MIDDLE), 0);
     // Rows stay in the rules' order: Remove goes by the row's index.
@@ -141,6 +149,11 @@ ContainerPreferences::ContainerPreferences(BMessenger owner)
             .Add(fData)
             .Add(fClear)
         .End()
+        .Add(fHistory)
+        .AddGroup(B_HORIZONTAL, 0)
+            .SetInsets(be_control_look->DefaultLabelSpacing() * 3, 0, 0, 0)
+            .Add(fHistoryHint)
+        .End()
         .Add(fSites)
         .AddGroup(B_HORIZONTAL, 8)
             .Add(fSite)
@@ -163,6 +176,7 @@ void ContainerPreferences::AttachedToWindow()
     fList->SetTarget(this);
     fSites->SetTarget(this);
     fSite->SetTarget(this);
+    fHistory->SetTarget(this);
 }
 
 void ContainerPreferences::Send(const char* action, BMessage&& fields)
@@ -287,14 +301,54 @@ void ContainerPreferences::ShowSelected()
         fData->SetText(!fSizesKnown ? "" : size == fSizes.end() || !size->second ? "No website data"
             : ("Website data: " + Size(size->second)).c_str());
     } else fData->SetText("");
+    // It would go with its container.
+    const bool lasting = entry && !entry->temporary && fProfile;
+    fHistory->SetEnabled(lasting);
+    fHistory->SetValue(lasting && fProfile->HasOwnHistory(entry->id) ? B_CONTROL_ON : B_CONTROL_OFF);
+    fHistoryHint->SetText(lasting ? fProfile->OwnHistoryText(entry->id).c_str() : " \n ");
     fSite->SetEnabled(entry != nullptr);
     fAddSite->SetEnabled(entry != nullptr && *fSite->Text());
     fRemoveSite->SetEnabled(entry != nullptr && fSites->CurrentSelection() != nullptr);
 }
 
+// Off, with something in it: what becomes of its pages is asked first.
+void ContainerPreferences::HistorySwitched()
+{
+    const auto* entry = Selected();
+    if (!entry || !fProfile) return;
+    BMessage fields;
+    fields.AddUInt32("container", entry->id);
+    if (fHistory->Value() == B_CONTROL_ON) {
+        Send("own_history", std::move(fields));
+        return;
+    }
+    const auto question = fProfile->EndOwnHistoryText(entry->id);
+    if (question.empty()) {
+        Send("end_own_history", std::move(fields));
+        return;
+    }
+    // It stays on until the answer.
+    fHistory->SetValue(B_CONTROL_ON);
+    const auto text = "Turn off own history for “" + entry->name + "”?\n\n" + question;
+    auto* alert = LossAlert("Turn off own history", text.c_str(), "Delete history", "Add to shared history");
+    auto* answer = new BMessage(kHistoryEnds);
+    answer->AddUInt32("container", entry->id);
+    alert->Go(new BInvoker(answer, this));
+}
+
 void ContainerPreferences::MessageReceived(BMessage* message)
 {
     switch (message->what) {
+        case kHistory: HistorySwitched(); break;
+        case kHistoryEnds: {
+            const int32 which = message->GetInt32("which", 0);
+            if (which != 1 && which != 2) break;
+            BMessage fields;
+            fields.AddUInt32("container", message->GetUInt32("container", 0));
+            fields.AddBool("merge", which == 2);
+            Send("end_own_history", std::move(fields));
+            break;
+        }
         case kSelected: {
             auto* row = fList->CurrentSelection();
             const int32 index = row ? fList->IndexOf(row) : -1;
@@ -331,8 +385,7 @@ void ContainerPreferences::MessageReceived(BMessage* message)
         case kDelete: {
             // Asked first: its tabs close and its data goes.
             if (const auto* entry = Selected()) {
-                const auto text = "Delete the container “" + entry->name
-                    + "”? Its tabs close, and its cookies and website data are deleted.";
+                const auto text = "Delete the container “" + entry->name + "”? " + fProfile->DeleteContainerText(entry->id);
                 auto* alert = LossAlert("Delete container", text.c_str(), "Delete");
                 auto* answer = new BMessage(kDeleteConfirmed);
                 answer->AddUInt32("container", entry->id);

@@ -110,7 +110,8 @@ like an address) use it. Saved as `searchEngine` in `profile.json`.
 - **History: N pages — Clear History…** asks, then forgets every visited page,
   the History page file written from them, recently closed tabs in every
   window, and the icons of sites that are not bookmarked. (History › Clear
-  History… does the same.)
+  History… does the same.) While a container has a history of its own (#1318),
+  the pages are counted together and **History to clear** chooses all of them or one.
 - **Cache: size — Clear Cache** removes WebKit's disk and memory caches at
   once. The size is measured from `<profile>/WebKit/Cache` on a separate thread.
 - **Cookies and site data — Clear Cookies and Site Data…** asks, then removes

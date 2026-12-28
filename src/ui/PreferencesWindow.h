@@ -193,6 +193,13 @@ private:
     // What the Home page field last told the browser, until that answers with it.
     std::optional<std::string> fHomeSent;
     std::string fFormsSynced; // SharedProfile::FormsSyncedText()
+    std::shared_ptr<SharedProfile> fProfile;
+    // Which history Clear history takes, while a container has its own
+    // (#1318): "container" in the marked item's message, none for all.
+    void ShowHistories();
+    std::optional<uint32> HistoryToClear() const;
+    BMenuField* fClearWhich = nullptr;
+    std::vector<std::pair<std::optional<uint32>, std::string>> fHistories;
     bool fHomeAsked = false;    // Use Current Page, until the text changes
     BStringView* fHint;
     BMenuField* fSearchEngine;

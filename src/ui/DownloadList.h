@@ -79,6 +79,7 @@ public:
         std::string url, title;
         int64_t started = 0; // microseconds
         bool newVisit = false;
+        uint32 container = 0; // of the tab it began in
     };
     // A public download may add a visit or fill its initially missing title.
     // Private windows (and off-the-record visits) and Tor windows (both

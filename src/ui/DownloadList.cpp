@@ -167,10 +167,10 @@ std::optional<DownloadList::HistoryChange> DownloadList::Update(const BMessage& 
             if (!entry->historyRecorded && !url.empty()) {
                 entry->historyRecorded = true;
                 entry->historyTitlePending = entry->filename.empty();
-                history = HistoryChange{url, entry->filename, entry->historyStarted, true};
+                history = HistoryChange{url, entry->filename, entry->historyStarted, true, entry->container};
             } else if (entry->historyTitlePending && !entry->filename.empty()) {
                 entry->historyTitlePending = false;
-                history = HistoryChange{url, entry->filename, entry->historyStarted, false};
+                history = HistoryChange{url, entry->filename, entry->historyStarted, false, entry->container};
             }
         }
         // What resuming needs, once the server has answered.

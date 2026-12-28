@@ -526,7 +526,7 @@ bool BrowserWindow::MediaTookOverLoad(Tab& tab, const BMessage& message, uint64 
     const char* title = message.GetString("title", "");
     if (!Unrecorded(tab)) {
         const PageRecord visit { url, *title ? title : url };
-        RecordVisit(visit);
+        RecordVisit(tab, visit);
     }
     return true;
 }

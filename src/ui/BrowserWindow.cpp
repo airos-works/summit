@@ -4768,14 +4768,14 @@ void BrowserWindow::ShowSuggestions(const std::string& typed, bool complete)
     std::optional<BookmarkNavigation> keyword;
     bool openTabFirst = false;
     const bool recorded = !fPrivate && !fTor && ActiveTab() && !Unrecorded(*ActiveTab());
-    auto matches = fShared->Read([&](const Profile& profile) {
+    auto matches = fShared->ReadFor(HistoryContainer(), [&](const Profile& profile, const Profile& records) {
         keyword = profile.bookmarks.ResolveKeyword(typed);
         if (keyword && !keyword->error.empty()) return AddressMatches{};
         openTabFirst = profile.openTabFirst;
         const std::vector<PageRecord> empty;
-        auto found = MatchAddress(fPrivate || fTor ? empty : profile.history, profile.bookmarks.Pages(), typed, std::time(nullptr), 8, complete && !keyword);
+        auto found = MatchAddress(fPrivate || fTor ? empty : records.history, profile.bookmarks.Pages(), typed, std::time(nullptr), 8, complete && !keyword);
         // Where typed addresses led (#722).
-        if (!keyword && recorded) AddTypedRedirects(found, profile.typedRedirects, typed, 8, complete);
+        if (!keyword && recorded) AddTypedRedirects(found, records.typedRedirects, typed, 8, complete);
         return found;
     });
     if (keyword && !keyword->error.empty()) { HideSuggestions(); return; }
@@ -6585,6 +6585,16 @@ void BrowserWindow::RefreshChrome()
     ShowZoom();
 }
 
+std::string BrowserWindow::ClearHistoryQuestion() const
+{
+    std::string text = "Remove every page from your history, what you typed in forms and the privacy statistics?";
+    // Preferences can clear one of them (#1318).
+    if (const auto all = fShared->ClearsHistoriesText(); !all.empty()) text += "\n\n" + all + " To clear only one, use Settings › History and data.";
+    text += "\n\nBookmarks and open tabs are kept. Back and Forward lists in open tabs are cleared.";
+    if (const auto synced = fShared->FormsSyncedText(); !synced.empty()) text += "\n\n" + synced;
+    return text;
+}
+
 BrowserWindow::Tab* BrowserWindow::FindTabByID(int64 id)
 {
 #if SUMMIT_MODERN_WEBKIT
@@ -6635,9 +6645,10 @@ void BrowserWindow::ProfileChanged(const BMessage& message)
         ReportHeldContainers();
         fSearchSuggestions.Clear();
 #endif
-        // So are the privacy statistics of the time cleared (#342).
-        if (auto* tab = ActiveTab(); tab && (tab->url == kHistoryPage || tab->url == kPrivacyReportPage)) RefreshInternalPage(*tab);
     }
+    // So are the privacy statistics of the time cleared (#342).
+    if (changes & (SharedProfile::kHistoryCleared | SharedProfile::kOwnHistoryCleared))
+        if (auto* tab = ActiveTab(); tab && (tab->url == kHistoryPage || tab->url == kPrivacyReportPage)) RefreshInternalPage(*tab);
     if (changes & SharedProfile::kZoomChanged && message.GetBool("private", false) == fPrivate) {
         // The same site in other tabs and windows follows, as in Firefox.
         const std::string key = message.GetString("zoom_key", "");
@@ -7896,7 +7907,7 @@ void BrowserWindow::InternalPageResource(const BMessage& message)
     // back/forward. No copy survives in the window when the tab closes.
     std::string generated;
     if (history) {
-        const auto page = fShared->Read([](const Profile& profile) { return SelectHistoryPage(profile.history); });
+        const auto page = fShared->ReadHistories([](const auto& sources) { return SelectHistoryOf(sources); });
         generated = RenderHistoryDocument(page, std::time(nullptr),
             [this](const std::string& url) { return fFavicons->DataURL(url); });
     }
@@ -7914,7 +7925,7 @@ bool BrowserWindow::WriteInternalPage(const std::string& url, int64 bookmarkQuer
         std::filesystem::remove(InternalPagePath(url), ignored);
         return true; // InternalPageResource renders the selected visits.
 #else
-        const auto page = fShared->Read([](const Profile& profile) { return SelectHistoryPage(profile.history); });
+        const auto page = fShared->ReadHistories([](const auto& sources) { return SelectHistoryOf(sources); });
         html = RenderHistoryDocument(page, std::time(nullptr), icons);
 #endif
     } else if (url == kPrivacyReportPage) {
@@ -8137,8 +8148,10 @@ void BrowserWindow::RebuildDynamicMenus()
     bool bookmarked = false;
     // Both folders, for submenus that are filled when they open.
     auto roots = std::make_shared<BookmarkButton>();
-    fShared->Read([&](const Profile& profile) {
-        history.assign(profile.history.begin(), profile.history.begin() + std::min<size_t>(profile.history.size(), 15));
+    // The pages open in this tab: they are those of its container (#1318).
+    const uint32 container = HistoryContainer();
+    fShared->ReadFor(container, [&](const Profile& profile, const Profile& records) {
+        history.assign(records.history.begin(), records.history.begin() + std::min<size_t>(records.history.size(), 15));
         roots->children = {BookmarkButtons(profile.bookmarks, profile.history, profile.bookmarks.Bar()),
             BookmarkButtons(profile.bookmarks, profile.history, profile.bookmarks.Other())};
         bookmarked = tab && profile.bookmarks.Contains(tab->url);
@@ -8188,8 +8201,18 @@ void BrowserWindow::RebuildDynamicMenus()
     // Recently visited pages, then every bookmark, as in Safari's menus.
     clear(fHistoryMenu, fHistoryMenuFixed);
     if (!history.empty()) fHistoryMenu->AddSeparatorItem();
+#if SUMMIT_MODERN_WEBKIT
+    if (const auto info = Containers::Shared().Find(container); info && !history.empty() && fShared->HasOwnHistory(container)) {
+        auto* heading = new BMenuItem(("Visited in “" + info->name + "”").c_str(), nullptr);
+        heading->SetEnabled(false);
+        fHistoryMenu->AddItem(heading);
+    }
+#endif
     for (const auto& page : history) add(fHistoryMenu, page);
-    if (auto* item = fHistoryMenu->FindItem(kClearHistory)) item->SetEnabled(!history.empty());
+    if (auto* item = fHistoryMenu->FindItem(kClearHistory))
+        item->SetEnabled(fShared->ReadHistories([](const auto& sources) {
+            return std::any_of(sources.begin(), sources.end(), [](const auto& source) { return !source.history->empty(); });
+        }));
     clear(fBookmarksMenu, fBookmarksMenuFixed);
     // The bar's as a submenu, then Other Bookmarks' own, as in Firefox.
     fBookmarksMenu->AddSeparatorItem();
@@ -10374,10 +10397,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             }
             break;
         case kClearHistory: {
-            std::string text = "Remove every page from your history, what you typed in forms and the privacy statistics?\n\n"
-                "Bookmarks and open tabs are kept. Back and Forward lists in open tabs are cleared.";
-            if (const auto synced = fShared->FormsSyncedText(); !synced.empty()) text += "\n\n" + synced;
-            auto* alert = LossAlert("Clear history", text.c_str(), "Clear history");
+            auto* alert = LossAlert("Clear history", ClearHistoryQuestion().c_str(), "Clear history");
             alert->Go(new BInvoker(new BMessage(kClearHistoryReply), this));
             break;
         }
@@ -10387,7 +10407,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kClearHistoryReply:
             if (message->GetInt32("which", 0) != 1) break;
             // Form history goes with it (#149), as Firefox's and Safari's do.
-            fShared->Forms().Clear(0);
+            fShared->ClearForms(0);
             fShared->ClearHistory(BMessenger(this));
             fStatus->SetText("History cleared");
             break;
@@ -11783,18 +11803,19 @@ void BrowserWindow::CheckLookAlike(Tab& tab)
         if (tab.id == fSelected) RefreshNoticeBar();
     }
     if (fPrivate || !(tab.url.starts_with("https://") || tab.url.starts_with("http://"))) return;
-    if (!fFrequentSitesAt || system_time() - fFrequentSitesAt > 10 * 60 * 1000000LL) {
-        fFrequentSitesAt = system_time();
+    auto& frequent = fFrequentSites[fShared->HasOwnHistory(HistoryContainer(tab)) ? HistoryContainer(tab) : 0];
+    if (!frequent.read || system_time() - frequent.read > 10 * 60 * 1000000LL) {
+        frequent.read = system_time();
         std::map<std::string, int> visits;
-        fShared->Read([&](const Profile& profile) {
-            for (const auto& page : profile.history) visits[RegistrableDomain(page.url)] += std::max(page.visits, 1);
+        fShared->ReadFor(HistoryContainer(tab), [&](const Profile&, const Profile& records) {
+            for (const auto& page : records.history) visits[RegistrableDomain(page.url)] += std::max(page.visits, 1);
         });
-        fFrequentSites.clear();
+        frequent.sites.clear();
         for (const auto& [site, count] : visits)
-            if (count >= 3 && !site.empty()) fFrequentSites.push_back(site);
+            if (count >= 3 && !site.empty()) frequent.sites.push_back(site);
     }
     const std::string host = linkprivacy::HostOf(tab.url);
-    const std::string similar = LookAlikeOf(host, fFrequentSites);
+    const std::string similar = LookAlikeOf(host, frequent.sites);
     if (similar.empty()) return;
     std::fprintf(stderr, "Summit: look-alike site notice shown\n");
     tab.lookAlike = similar;
@@ -12392,7 +12413,7 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
             if (!Unrecorded(*tab) && tab->readerURL != successURL) {
                 // A link (not a typed address or a bookmark) came from the tab's last page.
                 const uint32 type = transition ? transition : 1;
-                const int64 recorded = RecordVisit(visit, type, type == 1 ? tab->lastVisit : 0);
+                const int64 recorded = RecordVisit(*tab, visit, type, type == 1 ? tab->lastVisit : 0);
                 if (recorded) tab->lastVisit = recorded;
             }
             internalPageLoaded = stored == kHistoryPage || stored == kBookmarksPage || stored == kReadingListPage
@@ -12411,20 +12432,20 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
         TitlePinOf(*tab);
         const std::string url = WithoutUserInfo(tab->url), title = tab->title; // as the history keeps it
         std::optional<PageRecord> retitled;
-        fShared->Change([&](Profile& profile) -> uint32 {
-            uint32 changes = 0;
-            for (auto& page : profile.history)
+        fShared->ChangeHistory(HistoryContainer(*tab), [&](Profile& records) {
+            bool changed = false;
+            for (auto& page : records.history)
                 if (page.url == url && page.title != title) {
                     // Not for the address shown until the page has a title.
                     if (!title.empty() && title != url && !retitled) retitled = page;
                     page.title = title;
-                    changes = SharedProfile::kHistoryChanged;
+                    changed = true;
                 }
-            return changes;
-        }, BMessenger(this), false, true);
+            return changed;
+        }, BMessenger(this), true);
         // history.onTitleChanged (#386): pages set their title after the
         // visit is recorded, so it is sent from here, as Firefox does.
-        if (retitled) {
+        if (retitled && !fShared->HasOwnHistory(HistoryContainer(*tab))) {
             retitled->title = title;
             const auto item = HistoryItemJSON(*retitled);
             fWebKitContext->NotifyHistoryChanged("titleChanged",
@@ -12968,7 +12989,7 @@ void BrowserWindow::LoadFinished(const BString& url, BWebView* view)
         tab->url = StoredURL(url);
         UpdateBookmarkQueryLocation(*tab, url);
         const PageRecord visit { tab->url, tab->title };
-        RecordVisit(visit);
+        RecordVisit(*tab, visit);
         RefreshInternalPage(*tab);
     }
     RefreshChrome();
