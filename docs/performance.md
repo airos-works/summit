@@ -1,5 +1,100 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 28 December 2026 — Where Speedometer spends a measured step
+
+Speedometer 3.1 already calls `performance.mark()` around the synchronous
+and asynchronous parts of each test. The [CPU report](../tools/bench/mark-cpu.py)
+pairs those boundaries with three native clocks in the web process. It
+leaves page preparation out. A full trace has 20 suites, 58 tests and
+1,160 intervals across ten iterations.
+
+### Capture a profile
+
+Use only a trusted local benchmark. Mark names appear in the log and
+the optional rendering trace includes URLs. On Linux use the same native
+engine, dependencies and checkout as for [PGO measurements](pgo.md).
+Give each run its own output directory.
+
+```sh
+tools/pgo/linux.sh profile "$ENGINE_DIR" "$OUT/cpu"
+tools/pgo/linux.sh profile "$ENGINE_DIR" "$OUT/render" --rendering
+```
+
+Both print the report and save `profile/marks.log`, `profile/steps.csv`
+and `profile/speedometer-1.json` under the chosen output directory.
+The results are marked `instrumented`. For a score use a fresh process
+with `tools/pgo/linux.sh measure "$ENGINE_DIR" "$OUT/score" speedometer`.
+
+On other ports set `SUMMIT_MARK_CPU_TRACE=1` in the web process at
+launch. For the rendering details also set `SUMMIT_PAGE_UPDATE_TRACE=3`
+and, on Skia, `SUMMIT_CANVAS_TRACE=1`. Save the engine log for a single
+run and use the matching result from `tools/pgo/serve.py --instrumented`
+or the VM collector. The analyzer accepts either result format.
+
+```sh
+python3 tools/bench/mark-cpu.py result.json marks.log --csv steps.csv
+```
+
+### Read the report
+
+- Bench is the benchmark's time. Wall is the monotonic interval between
+  native marks and includes logging overhead. The CSV gives its process
+  ID and bounds in microseconds for correlation with a system trace.
+- Main CPU counts execution on the page thread. Off CPU is wall minus
+  main CPU and includes both blocking and scheduling delays. Other CPU
+  is the rest of the web process. It can run in parallel, so these three
+  columns cannot be summed to recover wall time. Small signed differences
+  can reflect clock precision. A missing process clock yields a blank.
+- The ranking divides main CPU for each test phase by its suite's marked
+  wall time in that iteration, then averages across all suites and
+  iterations. Tests with the same name are grouped. This weights suites
+  equally like Speedometer's geometric mean. It estimates where to look,
+  without predicting the score change from a patch.
+- Rendering mode associates slow style and document layout records with
+  the interval where they finish. Those logs have a 5 ms threshold.
+  The CSV keeps the longest style pass and the largest layout component
+  of a reported document update. They can overlap. Use an isolated
+  browser, since the style and layout log lines lack process IDs.
+- For synchronous Skia canvas raster calls of at least 5 ms, the CSV
+  gives the longest call per interval. Its four timings cover dispatch
+  until the queue starts the task, acquiring the graphics context, running
+  the callback and resuming the caller. Blank fields mean no matching record.
+
+### First measurements
+
+On the shared Linux x86-64 server, headless WPE with Mesa software
+rendering and eight logical CPUs, a CPU trace averaged 3,468 ms of marked
+time per iteration. The page thread used 3,351 ms of CPU (97%). The
+first iteration spent 542 ms off CPU, compared with a mean of 69 ms
+in iterations 2–10. Server contention varies, and tracing adds overhead.
+Use these numbers to choose experiments.
+
+The twelve TodoMVC suites' `Adding100Items` steps accounted for 17.4%
+of equally weighted suite time on the main thread in Sync and 14.6%
+in Async. In a separate rendering trace, 109 of the 120 async additions
+included a style pass of at least 5 ms and 83 included a layout component
+that long. When completing items, 105 of 120 steps included a slow style
+pass but only four had a long layout component. A useful next experiment
+is to count how many elements each insertion or class change restyles
+and which invalidations caused it.
+
+The first synchronous Perf-Dashboard render spent 421 ms off CPU in the
+CPU trace, against a median of 0.64 ms on later iterations. A local
+Linux wait trace placed the block in `clearRect()` acquiring the canvas
+backing store through `SkiaCanvasRasterQueue::dispatchSync`. A rendering
+trace with the queue timers then showed 412 ms before the task started,
+with less than 0.1 ms in context acquisition and the callback combined.
+A repeat on the final build with the server under heavier load showed
+583 ms in the queue. In that run the main thread was off CPU for 2,508
+of 8,025 ms per iteration (31%). This is why we report both clocks.
+
+In another diagnostic run, sampling the busy CanvasRaster thread every
+2 ms during a 649 ms queue wait found 285 of 329 samples in LLVM,
+including code generation. This points to software graphics compilation
+on this host. Check the same queue timings on hardware graphics before
+changing canvas policy. The queue timings are available on Summit's Skia
+ports. The Linux stack and instruction sampling were separate local probes.
+
 ## 28 December 2026 — Boolean and null properties in JSON.parse
 
 The JavaScript TodoMVC stores repeatedly parse arrays of similarly shaped

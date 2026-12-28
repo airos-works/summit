@@ -59668,20 +59668,24 @@ index 0000000000000000000000000000000000000000..fb13d04fd602531d082bb7eeab718951
 +
 +#endif
 diff --git a/Source/WebCore/page/Performance.cpp b/Source/WebCore/page/Performance.cpp
-index 0be569fe41552638366980580aaa5c92ae7b5837..c969e9d28d42cce21ca93a5ce529be9547af4009 100644
+index 0be569fe41552638366980580aaa5c92ae7b5837..807eb4487dda21564d05963a9e6a4681b183e25d 100644
 --- a/Source/WebCore/page/Performance.cpp
 +++ b/Source/WebCore/page/Performance.cpp
-@@ -32,6 +32,9 @@
+@@ -32,6 +32,13 @@
  
  #include "config.h"
  #include "Performance.h"
 +#if USE(SUMMIT)
 +#include "AdvancedPrivacyProtections.h"
++#include <cstdlib>
++#include <wtf/ASCIICType.h>
++#include <wtf/CPUTime.h>
++#include <wtf/ProcessID.h>
 +#endif
  
  #include "ContextDestructionObserverInlines.h"
  #include "CrossOriginMode.h"
-@@ -176,12 +179,33 @@ ReducedResolutionSeconds Performance::reduceTimeResolution(Seconds seconds) cons
+@@ -176,12 +183,33 @@ ReducedResolutionSeconds Performance::reduceTimeResolution(Seconds seconds) cons
      return ReducedResolutionSeconds::reduce(seconds, timeResolution());
  }
  
@@ -59717,7 +59721,7 @@ index 0be569fe41552638366980580aaa5c92ae7b5837..c969e9d28d42cce21ca93a5ce529be95
  }
  
  Seconds Performance::timeResolution() const
-@@ -374,10 +398,11 @@ void Performance::processEventEntry(const PerformanceEventTimingCandidate& candi
+@@ -374,10 +402,11 @@ void Performance::processEventEntry(const PerformanceEventTimingCandidate& candi
          return;
  
      auto entry = PerformanceEventTiming::create(candidate);
@@ -59731,7 +59735,54 @@ index 0be569fe41552638366980580aaa5c92ae7b5837..c969e9d28d42cce21ca93a5ce529be95
  }
  
  void Performance::clearResourceTimings()
-@@ -637,7 +662,7 @@ void Performance::unregisterPerformanceObserver(PerformanceObserver& observer)
+@@ -531,6 +560,31 @@ std::optional<uint64_t> Performance::signpostTime(DOMHighResTimeStamp relativeTi
+ #endif
+ }
+ 
++#if USE(SUMMIT)
++// Trusted test pages only. Sample at the call, even if the author supplied
++// a startTime. Keep the native clocks out of the web-visible mark.
++static void traceMarkCPU(ScriptExecutionContext* context, MonotonicTime origin, const String& name)
++{
++    RefPtr document = dynamicDowncast<Document>(context);
++    if (!document || !document->isTopDocument() || name.isEmpty() || name.length() > 160)
++        return;
++
++    // A page controls the label. Keep it to one short, printable log field.
++    for (unsigned i = 0; i < name.length(); ++i) {
++        auto c = name[i];
++        if (!isASCIIAlphanumeric(c) && c != '-' && c != '_' && c != '.' && c != ' ')
++            return;
++    }
++    auto now = MonotonicTime::now();
++    auto thread = CPUTime::forCurrentThread();
++    auto process = CPUTime::get();
++    WTFLogAlways("SummitMarkCPU pid=%d origin=%lld wall=%lld thread=%lld process=%lld name=%s\n",
++        static_cast<int>(getCurrentProcessID()), origin.secondsSinceEpoch().microsecondsAs<long long>(),
++        now.secondsSinceEpoch().microsecondsAs<long long>(), thread.microsecondsAs<long long>(),
++        process ? (process->userTime + process->systemTime).microsecondsAs<long long>() : -1LL, makeUTF8CString(name).legacyCStringPointer());
++}
++#endif
++
+ ExceptionOr<Ref<PerformanceMark>> Performance::mark(JSC::JSGlobalObject& globalObject, const String& markName, std::optional<PerformanceMarkOptions>&& markOptions)
+ {
+     if (!m_userTiming)
+@@ -549,6 +603,14 @@ ExceptionOr<Ref<PerformanceMark>> Performance::mark(JSC::JSGlobalObject& globalO
+ 
+     addToEntryBuffer(mark.returnValue().get());
+     queueEntry(mark.returnValue().get());
++#if USE(SUMMIT)
++    static const bool traceCPU = [] {
++        const char* value = std::getenv("SUMMIT_MARK_CPU_TRACE");
++        return value && StringView::fromLatin1(value) == "1"_s;
++    }();
++    if (traceCPU) [[unlikely]]
++        traceMarkCPU(scriptExecutionContext(), m_timeOrigin, markName);
++#endif
+     return mark.releaseReturnValue();
+ }
+ 
+@@ -637,7 +699,7 @@ void Performance::unregisterPerformanceObserver(PerformanceObserver& observer)
      m_observers.remove(observer);
  }
  
@@ -59740,7 +59791,7 @@ index 0be569fe41552638366980580aaa5c92ae7b5837..c969e9d28d42cce21ca93a5ce529be95
  {
      bool shouldScheduleTask = false;
      for (auto& observer : m_observers) {
-@@ -645,6 +670,15 @@ void Performance::queueEntry(PerformanceEntry& entry)
+@@ -645,6 +707,15 @@ void Performance::queueEntry(PerformanceEntry& entry)
          if (entry.performanceEntryType() == PerformanceEntry::Type::Event && entry.duration() < observer->durationThreshold().milliseconds())
              isObserverInterested = false;
  
@@ -113420,10 +113471,10 @@ index 68e3d190b6221c8097d2a5f8f9a1f5e97560106e..64a4ae2af0ab012be7ff335b86a12293
 +#endif // USE(COORDINATED_GRAPHICS) && USE(SKIA) && !USE(TEXTURE_MAPPER)
 diff --git a/Source/WebCore/platform/graphics/skia/SkiaCanvasRasterQueue.cpp b/Source/WebCore/platform/graphics/skia/SkiaCanvasRasterQueue.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..e0b061e11f765ad2786ce3ae46d2c6086bd12078
+index 0000000000000000000000000000000000000000..6610b9bc6e10c44319a7005ee1d9d9cad155b5f3
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/skia/SkiaCanvasRasterQueue.cpp
-@@ -0,0 +1,665 @@
+@@ -0,0 +1,692 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors.
 + *
@@ -113468,10 +113519,13 @@ index 0000000000000000000000000000000000000000..e0b061e11f765ad2786ce3ae46d2c608
 +#include <atomic>
 +#include <cstring>
 +#include <mutex>
++#include <wtf/MainThread.h>
 +#include <wtf/MonotonicTime.h>
++#include <wtf/ProcessID.h>
 +#include <wtf/NeverDestroyed.h>
 +#include <wtf/Vector.h>
 +#include <wtf/WorkQueue.h>
++#include <wtf/text/StringView.h>
 +
 +WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
 +#include <skia/core/SkColorSpace.h>
@@ -113575,6 +113629,30 @@ index 0000000000000000000000000000000000000000..e0b061e11f765ad2786ce3ae46d2c608
 +
 +void dispatchSync(Function<void(GrDirectContext*)>&& function)
 +{
++    static const bool trace = [] {
++        auto* value = std::getenv("SUMMIT_CANVAS_TRACE");
++        return value && StringView::fromLatin1(value) == "1"_s;
++    }();
++    if (trace) [[unlikely]] {
++        // dispatchSync waits for completion, so the caller can read the
++        // raster thread's timestamps once it returns.
++        auto start = MonotonicTime::now();
++        MonotonicTime entered, ready, finished;
++        queue().dispatchSync([&] {
++            entered = MonotonicTime::now();
++            auto* context = currentContext();
++            ready = MonotonicTime::now();
++            function(context);
++            finished = MonotonicTime::now();
++        });
++        auto end = MonotonicTime::now();
++        if (end - start >= 5_ms)
++            WTFLogAlways("Summit raster sync pid=%d main=%d start=%lld end=%lld queue=%.3f context=%.3f task=%.3f resume=%.3f\n",
++                static_cast<int>(getCurrentProcessID()), static_cast<int>(isMainThread()),
++                start.secondsSinceEpoch().microsecondsAs<long long>(), end.secondsSinceEpoch().microsecondsAs<long long>(),
++                (entered - start).milliseconds(), (ready - entered).milliseconds(), (finished - ready).milliseconds(), (end - finished).milliseconds());
++        return;
++    }
 +    queue().dispatchSync([&function] {
 +        function(currentContext());
 +    });
