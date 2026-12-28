@@ -188,9 +188,11 @@ comes before Summit's own addresses stops such buttons without any error
 After building the x86_64 dependencies, start an x86_64 emulator and run
 `ANDROID_SERIAL=emulator-5554 tools/android/test-network.sh` with its serial.
 The script needs adb, OpenSSL, Node.js and pkg-config. It uses the NDK from
-Cerbero and local servers on ports 18922–18929. It checks the following
+Cerbero and maps local servers to emulator ports 18922–18929. It checks the following
 behaviour in the same shared libraries the APK packages.
 
+- Giving up one of three requests awaiting a shared server sign-in leaves
+  the other two able to use one answer (#1269).
 - Host-only cookies on a public suffix such as httpbin.org survive a cookie
   database reopen and stay confined to that host (#574).
 - Replacing a cookie records a new write time. Reopening the database

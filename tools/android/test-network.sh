@@ -27,6 +27,9 @@ export PKG_CONFIG_LIBDIR="$SUMMIT_DIST/lib/pkgconfig"
 "$llvm/bin/x86_64-linux-android33-clang" -Wall -O2 -I"$SUMMIT_DIST/include" \
     "$SUMMIT_REPO/tests/AndroidNetworkTests.c" -o device/test-network \
     $(pkg-config --cflags --libs libsoup-3.0) -lssl -lcrypto -Wl,-rpath-link,"$SUMMIT_DIST/lib"
+"$llvm/bin/x86_64-linux-android33-clang++" -std=c++20 -Wall -O2 -I"$SUMMIT_DIST/include" \
+    "$SUMMIT_REPO/tests/linux/Authentication.cpp" -o device/test-authentication \
+    $(pkg-config --cflags --libs libsoup-3.0) -Wl,-rpath-link,"$SUMMIT_DIST/lib"
 cp -L "$llvm/sysroot/usr/lib/x86_64-linux-android/libc++_shared.so" device/
 cp -L "$SUMMIT_DIST/lib/gio/modules/libgioopenssl.so" device/gio/
 # Follow NEEDED so the test loads the prefix's libraries, including versioned sonames.
@@ -40,8 +43,10 @@ copy_deps() {
     done < <(LC_ALL=C readelf -d "$1" | sed -n 's/.*(NEEDED).*\[\(.*\)\].*/\1/p')
 }
 copy_deps device/test-network
+copy_deps device/test-authentication
 copy_deps device/gio/libgioopenssl.so
 adb push device/. "$remote/"
+timeout 30 adb shell "cd $remote && LD_LIBRARY_PATH=\$PWD ./test-authentication"
 
 # A syntactically valid SCT with a dummy log id and signature. This tests
 # delivery to WebCore's checker, which does its own log/signature verification.
@@ -75,11 +80,20 @@ server.on('stream', (stream, headers) => {
     if (headers[':path'] === '/blocked') fs.writeFileSync('unexpected-request', 'blocked request sent');
     stream.end(String(stream.session.id));
 });
-server.listen(18925, '127.0.0.1');
+server.listen(0, '127.0.0.1', () => fs.writeFileSync('http2-port', String(server.address().port)));
 NODE
 servers+=("$!")
+# The emulator expects 18925. The host may already have a listener there.
+for attempt in {1..100}; do
+    [[ -s http2-port ]] && break
+    kill -0 "$!"
+    sleep 0.05
+done
+http2_port=$(<http2-port)
 for port in {18922..18929}; do
-    adb reverse --no-rebind tcp:"$port" tcp:"$port"
+    host_port=$port
+    if [[ $port == 18925 ]]; then host_port=$http2_port; fi
+    adb reverse --no-rebind tcp:"$port" tcp:"$host_port"
     ports+=("$port")
 done
 for pid in "${servers[@]}"; do kill -0 "$pid"; done
