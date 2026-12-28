@@ -10028,7 +10028,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
                 const int64 folder = profile.bookmarks.AddFolder(kOtherBookmarksFolder, name);
                 if (!folder) return 0;
                 for (const auto& page : fTabs)
-                    if (IsBookmarkableURL(page.url) && profile.bookmarks.Add({page.url, page.title}, folder)) ++added;
+                    if (IsBookmarkableURL(page.url) && profile.bookmarks.Add({page.url, page.httpStatus < 400 ? page.title : ""}, folder)) ++added;
                 if (!added) profile.bookmarks.Remove(folder);
                 return SharedProfile::kBookmarksChanged;
             });
@@ -10221,7 +10221,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             const char* url = nullptr;
             const std::string target = message->FindString("url", &url) == B_OK && url ? url : tab ? tab->url : "";
             if (!Bookmarkable(target)) break;
-            const std::string title = tab && tab->url == target ? tab->title : "";
+            const std::string title = tab && tab->httpStatus < 400 && tab->url == target ? tab->title : "";
             const uint32 what = message->what;
             const char* status = nullptr;
             // Every window hears of the change (ProfileChanged) and redraws its bar and star.
@@ -12182,6 +12182,7 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
         if (generation != tab->loadGeneration && fSwipeOwner == tab->id) FinishSwipe(false);
 #endif
         tab->loadGeneration = generation;
+        tab->httpStatus = message.GetInt32("httpStatus", 0);
         fAutoPipControl.PageGone(uint64_t(tab->id));
         if (tab->id == fSelected) {
             ReplacePageChanged();
@@ -12288,7 +12289,7 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
         tab->title = *value ? value : tab->url == "summit:home" ? "Start page"
             : tab->url == "about:blank" && message.FindBool("loading", &loads) == B_OK && loads ? "Loading…" : WithoutUserInfo(tab->url);
 #if SUMMIT_MODERN_WEBKIT
-        if (tab->title != before && *value) TypedAddressLanded(*tab, tab->url, tab->title, true);
+        if (tab->httpStatus < 400 && tab->title != before && *value) TypedAddressLanded(*tab, tab->url, tab->title, true);
 #endif
         if (tab->title != before && tab->devTools.IsValid()) {
             BMessage page(kDeveloperToolsPage);
@@ -12405,8 +12406,10 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
         if (message.FindString("loadSuccessURL", &successURL) == B_OK && successURL && *successURL
             && message.FindString("loadSuccessTitle", &successTitle) == B_OK && successTitle) {
             const auto stored = StoredURL(successURL);
-            const PageRecord visit { stored, successTitle };
-            TypedAddressLanded(*tab, stored, successTitle, false);
+            const bool errorDocument = message.GetInt32("loadSuccessHTTPStatus", 0) >= 400;
+            const PageRecord visit { stored, errorDocument ? "" : successTitle };
+            if (errorDocument) fTypedWatch.Closed(tab->id);
+            else TypedAddressLanded(*tab, stored, successTitle, false);
             // Private windows leave no history. A navigation the window did
             // not start (a link, the page's own) is a link visit.
             const uint32 transition = std::exchange(tab->nextTransition, 0);
@@ -12423,7 +12426,7 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
     const char* successfulURL = nullptr;
     if (!Unrecorded(*tab) && !tab->readerActive && tab->loadOutcome == "succeeded"
         && message.FindString("loadSuccessURL", &successfulURL) == B_OK && successfulURL
-        && StoredURL(successfulURL) == tab->url
+        && tab->httpStatus < 400 && StoredURL(successfulURL) == tab->url
         // Every later state message of the page (progress, audio, a script's
         // title) came here and walked the whole history under the profile
         // lock: only a new address or title is looked up (#217).

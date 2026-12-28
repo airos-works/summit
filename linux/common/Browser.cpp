@@ -6833,7 +6833,7 @@ bool Browser::toggleBookmark(const Tab& tab)
     } else {
         summit::PageRecord page;
         page.url = tab.fUrl;
-        page.title = tab.fTitle;
+        if (tab.fHTTPStatus < 400) page.title = tab.fTitle;
         fProfile.AddBookmark(page, false);
         bookmarked = true;
     }
@@ -7201,7 +7201,7 @@ std::pair<size_t, std::string> Browser::bookmarkTabs(const Window& window)
     for (const auto& tab : window.tabs()) {
         summit::PageRecord page;
         page.url = tab->url();
-        page.title = tab->title();
+        if (tab->fHTTPStatus < 400) page.title = tab->title();
         if (summit::IsBookmarkableURL(page.url) && fProfile.bookmarks.Add(page, folder))
             ++added;
     }
@@ -9217,6 +9217,9 @@ void Browser::configurePage(Tab& tab)
             // What the tab shows (website rules, #635: a tab that showed
             // nothing closes when a rule moves its page away).
             tab->fCommittedPage = tab->fUrl;
+            auto* resource = webkit_web_view_get_main_resource(view);
+            auto* response = resource ? webkit_web_resource_get_response(resource) : nullptr;
+            tab->fHTTPStatus = response ? webkit_uri_response_get_status_code(response) : 0;
             if (browser.fSiteForgetting)
                 browser.fSiteForgetting->look();
             tab->fErrorPage = !tab->fUrl.empty() && std::exchange(tab->fErrorPageComes, {}) == tab->fUrl;
@@ -9283,10 +9286,10 @@ void Browser::configurePage(Tab& tab)
             if (showed && !tab->fErrorPage && !tab->unrecorded() && g_str_has_prefix(uri, "http") && (tab->fSafetyToken.empty() || tab->fSafetyURL != uri)) {
                 summit::PageRecord page;
                 page.url = uri;
-                page.title = tab->fTitle;
+                if (tab->fHTTPStatus < 400) page.title = tab->fTitle;
                 if (browser.changeHistory(*tab, [&](summit::Profile& records) { return records.Visit(page, NowSeconds()); })) {
                     browser.updateFamiliarHosts();
-                    if (page.title.empty() || page.title == uri)
+                    if (tab->fHTTPStatus < 400 && (page.title.empty() || page.title == uri))
                         tab->fAwaitingHistoryTitle = uri;
                 }
                 // Extensions know the profile's history only.

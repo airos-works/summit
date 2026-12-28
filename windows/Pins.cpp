@@ -436,7 +436,7 @@ bool Window::pinTab(Tab& target, bool on, const std::string& where)
     }
     Pin pin;
     pin.url = target.record.url;
-    pin.pageTitle = target.record.title;
+    if (target.httpStatus < 400) pin.pageTitle = target.record.title;
     // (An agent or an extension may pin one that is not on show.)
     pin.space = !where.empty() ? where : inSpace(target, activeSpace().id) ? activeSpace().id : spaceOf(target).id;
     std::string made;
@@ -467,7 +467,7 @@ bool Window::pinTab(Tab& target, bool on, const std::string& where)
 void Window::titlePin(const Tab& target)
 {
     if (target.pin.empty() || target.record.title.empty() || target.failed || !mayPin(target) || tabOfPin(target.pin) != &target) return;
-    if (TitlePin(app.profile.pins, target.pin, target.record.url, target.record.title)) app.pinsChanged();
+    if (TitlePin(app.profile.pins, target.pin, target.record.url, target.record.title, target.httpStatus)) app.pinsChanged();
 }
 
 // Edit pin… (title: its own name) and Use current page as pin (pageTitle).
@@ -482,7 +482,7 @@ bool Window::changePin(Tab& target, const char* what, const std::string& url, co
         // Another page: its title comes when it has loaded (titlePin).
         if (!url.empty() && found->second.url != url) {
             found->second.url = url;
-            found->second.pageTitle = pageTitle;
+            found->second.pageTitle = target.httpStatus < 400 ? pageTitle : std::string();
         }
         if (title) found->second.title = *title;
         NormalizePins(pins);

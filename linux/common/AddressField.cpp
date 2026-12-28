@@ -234,7 +234,7 @@ void Browser::typedCommitted(Tab& tab)
 {
     const std::string url = tab.showsPage() ? tab.fUrl : std::string();
     // A warning in the page's place is not where the address led.
-    if (tab.unrecorded() || url.empty() || (!tab.fSafetyToken.empty() && tab.fSafetyURL == url)) {
+    if (tab.unrecorded() || tab.fHTTPStatus >= 400 || url.empty() || (!tab.fSafetyToken.empty() && tab.fSafetyURL == url)) {
         fTypedRedirects.Closed(static_cast<int64_t>(tab.id()));
         return;
     }

@@ -406,6 +406,7 @@ private:
     bool fExtensionPage = false;
     bool fStoreOfferShown = false;
     // The page is Summit's own about a load that failed, or the next one is.
+    int fHTTPStatus = 0; // Main document, including late title changes.
     bool fErrorPage = false;
     std::string fErrorPageComes; // its address
     std::string fStoreOfferDismissed;

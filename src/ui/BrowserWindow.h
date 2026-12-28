@@ -353,6 +353,7 @@ private:
         // (system_time), such as a passkey request no extension answered.
         std::string notice { };
         bigtime_t noticeUntil = 0;
+        int32 httpStatus = 0;
         std::string loadOutcome { "idle" };
         int32 loadErrorCode = 0;
         bool loadErrorProvisional = false;

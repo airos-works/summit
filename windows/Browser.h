@@ -257,6 +257,8 @@ struct Tab {
     bool loading = false;
     bool waitingForExtensions = false;
     bool returning = false; // restored with its list, the page is not there yet
+    int pendingHTTPStatus = 0, httpStatus = 0;
+    PageRecord savedPage() const { return httpStatus >= 400 ? PageRecord { record.url, {} } : record; }
     bool failed = false, proxyScriptFailed = false;
     double progress = 0;
     std::string tweakError;

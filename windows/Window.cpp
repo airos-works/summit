@@ -711,7 +711,7 @@ void Window::command(unsigned id)
     case Home: navigate(profile.homeURL); break;
     case Star:
         if (page && !tab()->failed) {
-            if (!profile.RemoveBookmark(tab()->record.url)) profile.AddBookmark(tab()->record, false);
+            if (!profile.RemoveBookmark(tab()->record.url)) profile.AddBookmark(tab()->savedPage(), false);
             app.bookmarksChanged();
         }
         break;

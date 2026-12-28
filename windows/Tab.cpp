@@ -275,7 +275,10 @@ void Tab::connect()
         else if (WKURLResponseIsAttachment(reply.get())
             || (!WKNavigationResponseCanShowMIMEType(response) && WKFrameInfoGetIsMainFrame(frame.get())))
             WKFramePolicyListenerDownload(listener);
-        else WKFramePolicyListenerUse(listener);
+        else {
+            if (WKFrameInfoGetIsMainFrame(frame.get())) from(info).pendingHTTPStatus = status;
+            WKFramePolicyListenerUse(listener);
+        }
     };
     nav.didReceiveAuthenticationChallenge = [](WKPageRef, WKAuthenticationChallengeRef challenge, const void* info) {
         auto& tab = from(info);
@@ -292,6 +295,7 @@ void Tab::connect()
         if (tab.window.app.signIns) tab.window.app.signIns->started(tab);
         tab.dropForm();
         tab.loading = true;
+        tab.pendingHTTPStatus = 0;
         tab.provisional = GetTickCount64();
         tab.awaitingTitle.clear();
         tab.failed = false;
@@ -403,7 +407,7 @@ void Tab::connect()
         }
         tab.changed();
         if (tab.unrecorded()) return;
-        tab.window.titlePin(tab);
+        if (!tab.loading) tab.window.titlePin(tab);
         if (tab.window.app.extensions) tab.window.app.extensions->offer(tab);
         if (auto redirect = tab.window.app.typedWatch.Titled(tab.id, tab.arrivedURL(), tab.record.title,
                 int64_t(GetTickCount64())))
@@ -864,6 +868,7 @@ void Tab::addressChanged()
 
 void Tab::committed()
 {
+    httpStatus = std::exchange(pendingHTTPStatus, 0);
     provisional = 0;
     httpsRounds.Reset();
     httpsSent.clear();
@@ -878,7 +883,8 @@ void Tab::committed()
     postPage = std::exchange(posting, false);
     loadStart = LoadStart::Page;
     formRefused = false;
-    if (!unrecorded())
+    if (httpStatus >= 400) window.app.typedWatch.Closed(id);
+    else if (!unrecorded())
         if (auto redirect = window.app.typedWatch.Committed(id, record.url, {}, int64_t(GetTickCount64())))
             if (window.app.profile.RememberTypedRedirect(*redirect, std::time(nullptr))) window.app.schedule();
     sessionChanged = true;
@@ -916,7 +922,8 @@ void Tab::finished()
     probeReader();
     if (window.app.translation) window.app.translation->loaded(*this);
     if (!failed && !unrecorded() && !readerActive) {
-        if (window.app.profile.Visit(record) && (record.title.empty() || record.title == record.url))
+        window.titlePin(*this);
+        if (window.app.profile.Visit(savedPage()) && httpStatus < 400 && (record.title.empty() || record.title == record.url))
             awaitingTitle = record.url;
         if (window.app.profile.hardenUnfamiliar) window.app.applyHardened(); // may be familiar now
         if (auto* commands = window.app.extensions ? window.app.extensions->commands() : nullptr) commands->historyVisited(record.url);

@@ -99,7 +99,9 @@ private:
 // A page of a pin's tab was loaded, or got another title: a pin that was made
 // before its page had one takes the first, once. No step of Undo. Not every
 // title: "(3) Inbox" would change, and sync, all day.
-bool TitlePin(PinMap&, const std::string& id, const std::string& url, const std::string& title);
+// HTTP error documents can have a title of their own. Never keep it as
+// the name of the requested page. Zero is a load without an HTTP response.
+bool TitlePin(PinMap&, const std::string& id, const std::string& url, const std::string& title, int httpStatus = 0);
 // Into another folder (empty: to the top of the space) or another place. What
 // a folder holds moves with it.
 bool CanMovePin(const PinMap&, const std::vector<SpaceEntry>&, const std::string& id, const std::string& space, const std::string& parent);

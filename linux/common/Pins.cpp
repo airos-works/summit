@@ -540,7 +540,7 @@ bool Window::pinTab(Tab& tab, bool pinned, const std::string& space)
     }
     summit::Pin pin;
     pin.url = tab.restorableURL();
-    pin.pageTitle = tab.fTitle;
+    if (tab.fHTTPStatus < 400) pin.pageTitle = tab.fTitle;
     // (An agent or an extension may pin one that is not on show.)
     pin.space = !space.empty() ? space : inSpace(tab, activeSpace().id) ? activeSpace().id : spaceOf(tab).id;
     pin.container = fBrowser->containerName(tab.fContainer);
@@ -573,7 +573,7 @@ void Window::titlePin(const Tab& tab)
     const auto pin = fBrowser->profile().pins.find(tab.fPinID);
     if (pin == fBrowser->profile().pins.end() || summit::PinLabel(pin->second) == tab.fTitle)
         return;
-    if (summit::TitlePin(fBrowser->profile().pins, tab.fPinID, tab.fUrl, tab.fTitle))
+    if (summit::TitlePin(fBrowser->profile().pins, tab.fPinID, tab.fUrl, tab.fTitle, tab.fHTTPStatus))
         fBrowser->pinsChanged();
 }
 
@@ -589,7 +589,7 @@ bool Window::changePin(const Tab& tab, const std::string& what, const std::strin
         // Another page: its title comes when it has loaded (titlePin).
         if (!url.empty() && found->second.url != url) {
             found->second.url = url;
-            found->second.pageTitle = pageTitle;
+            found->second.pageTitle = tab.fHTTPStatus < 400 ? pageTitle : std::string();
         }
         if (title)
             found->second.title = *title;

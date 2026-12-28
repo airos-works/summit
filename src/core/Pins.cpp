@@ -294,8 +294,9 @@ bool ManyPins::Add(const std::string& id, Pin pin)
     return true;
 }
 
-bool TitlePin(PinMap& pins, const std::string& id, const std::string& url, const std::string& title)
+bool TitlePin(PinMap& pins, const std::string& id, const std::string& url, const std::string& title, int httpStatus)
 {
+    if (httpStatus >= 400) return false;
     const auto found = pins.find(id);
     if (found == pins.end() || found->second.folder || !found->second.pageTitle.empty() || found->second.url != url) return false;
     found->second.pageTitle = title;

@@ -77,6 +77,7 @@ void Browser::sharingChanged()
 void Browser::copyRow(Tab& tab, const Tab& live)
 {
     tab.fUrl = live.unrecorded() ? std::string() : live.fUrl;
+    tab.fHTTPStatus = live.fHTTPStatus;
     tab.fTitle = live.unrecorded() ? std::string() : live.fTitle;
     tab.fIcon = live.unrecorded() ? Icon() : live.fIcon;
     tab.fName = live.fName;

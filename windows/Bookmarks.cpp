@@ -436,7 +436,7 @@ void bookmarkTabs(Window& window)
     auto& app = window.app;
     std::vector<PageRecord> pages;
     for (const auto& tab : window.tabs)
-        if (IsBookmarkableURL(tab->record.url)) pages.push_back(tab->record);
+        if (IsBookmarkableURL(tab->record.url)) pages.push_back(tab->savedPage());
     if (pages.empty()) return window.showToast(L"None of these tabs can be bookmarked.");
     char name[64] = "Tabs";
     const auto now = std::time(nullptr);

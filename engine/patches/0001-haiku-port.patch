@@ -312052,10 +312052,10 @@ index 0000000000000000000000000000000000000000..638c14c0e12f050e1731766bb41fb0f6
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebView.cpp b/Source/WebKit/UIProcess/haiku/WebView.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..4077c7cff84c6f242221fa6690a7ed46e7cbacde
+index 0000000000000000000000000000000000000000..903bd154b91b4c6b5119a4a01aa452d490c80bf7
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebView.cpp
-@@ -0,0 +1,4909 @@
+@@ -0,0 +1,4921 @@
 +/*
 + * Copyright (C) 2013 Intel Corporation. All rights reserved.
 + *
@@ -312582,6 +312582,7 @@ index 0000000000000000000000000000000000000000..4077c7cff84c6f242221fa6690a7ed46
 +    load.pending = true;
 +    load.stopped = false;
 +    load.committed = false;
++    load.pendingHTTPStatus = 0;
 +    load.sameDocumentIdentifier = std::nullopt;
 +    load.sameDocumentURL = { };
 +    load.outcome = "loading";
@@ -312685,6 +312686,7 @@ index 0000000000000000000000000000000000000000..4077c7cff84c6f242221fa6690a7ed46
 +        ++load.successSequence;
 +        load.successURL = page.pageLoadState().url().string();
 +        load.successTitle = page.pageLoadState().title();
++        load.successHTTPStatus = load.httpStatus;
 +    }
 +    notifyLoadStateHaiku(state);
 +}
@@ -313805,9 +313807,13 @@ index 0000000000000000000000000000000000000000..4077c7cff84c6f242221fa6690a7ed46
 +        else if (navigation->request().url().protocolIsInHTTPFamily()
 +            && (attachment || (mainFrame && !navigation->canShowMIMEType())))
 +            listener->download();
-+        else if (navigation->canShowMIMEType())
++        else if (navigation->canShowMIMEType()) {
++            if (mainFrame) {
++                if (auto state = m_state.lock())
++                    state->load.pendingHTTPStatus = response.httpStatusCode();
++            }
 +            listener->use();
-+        else
++        } else
 +            listener->ignore();
 +    }
 +
@@ -313915,8 +313921,10 @@ index 0000000000000000000000000000000000000000..4077c7cff84c6f242221fa6690a7ed46
 +            ++navigationTraceCommitsHaiku()[page.identifier().toUInt64()];
 +            SUMMIT_NAV_TRACE("committed in web process %d", page.legacyMainFrameProcess().processID());
 +        }
-+        if (auto state = m_state.lock(); state && matchesLoadHaiku(*state, navigation))
++        if (auto state = m_state.lock(); state && matchesLoadHaiku(*state, navigation)) {
 +            state->load.committed = true;
++            state->load.httpStatus = std::exchange(state->load.pendingHTTPStatus, 0);
++        }
 +        // A link of the same address on the new page is reported again.
 +        if (auto state = m_state.lock())
 +            state->hoveredLink = { };
@@ -314028,8 +314036,10 @@ index 0000000000000000000000000000000000000000..4077c7cff84c6f242221fa6690a7ed46
 +        if (auto state = m_state.lock()) {
 +            state->documentIdentifier = frame.documentID ? std::optional { *frame.documentID } : std::nullopt;
 +            navigationChangedHaiku(state);
-+            if (!state->load.identified)
++            if (!state->load.identified) {
 +                state->load.committed = true;
++                state->load.httpStatus = std::exchange(state->load.pendingHTTPStatus, 0);
++            }
 +        }
 +    }
 +
@@ -315754,6 +315764,8 @@ index 0000000000000000000000000000000000000000..4077c7cff84c6f242221fa6690a7ed46
 +        message.AddDouble("loadErrorCertificateValidFrom", certificate->validFrom);
 +        message.AddDouble("loadErrorCertificateValidUntil", certificate->validUntil);
 +    }
++    message.AddInt32("httpStatus", load.httpStatus);
++    message.AddInt32("loadSuccessHTTPStatus", load.successHTTPStatus);
 +    message.AddUInt64("loadSuccessSequence", load.successSequence);
 +    message.AddString("loadSuccessURL", makeUTF8CString(load.successURL).legacyCStringPointer());
 +    message.AddString("loadSuccessTitle", makeUTF8CString(load.successTitle).legacyCStringPointer());
@@ -318434,10 +318446,10 @@ index 0000000000000000000000000000000000000000..c246f029be732026da804060bd183a78
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebViewStateHaiku.h b/Source/WebKit/UIProcess/haiku/WebViewStateHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..c7e393f960d2794c6368a48d8f42cf5ec9bdacc5
+index 0000000000000000000000000000000000000000..9b588d32536f97f0a690d2553b0a1b3aedc01a19
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebViewStateHaiku.h
-@@ -0,0 +1,346 @@
+@@ -0,0 +1,349 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -318690,6 +318702,9 @@ index 0000000000000000000000000000000000000000..c7e393f960d2794c6368a48d8f42cf5e
 +        uint64_t successSequence { 0 };
 +        String successURL;
 +        String successTitle;
++        int pendingHTTPStatus { 0 };
++        int httpStatus { 0 };
++        int successHTTPStatus { 0 };
 +    } load;
 +    // Certificates this view's requests rejected lately (main thread): the
 +    // challenge carries the certificate, the failed load only an error code.

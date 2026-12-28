@@ -561,7 +561,13 @@ static void Titles()
     AddPinChange(change, before, pins);
     CHECK(!TitlePin(pins, id, "https://example.com/b", "Elsewhere") && !TitlePin(pins, "none", page.url, "A"));
     CHECK(!TitlePin(pins, id, page.url, page.url) && !TitlePin(pins, id, page.url, ""));
-    CHECK(TitlePin(pins, id, page.url, "A page") && !TitlePin(pins, id, page.url, "(1) A page") && pins.at(id).pageTitle == "A page");
+    for (int status : { 400, 404, 500, 503 }) {
+        CHECK(!TitlePin(pins, id, page.url, "Not found", status));
+        CHECK(pins.at(id).pageTitle.empty());
+    }
+    auto local = pins;
+    CHECK(TitlePin(local, id, page.url, "Local", 0));
+    CHECK(TitlePin(pins, id, page.url, "A page", 200) && !TitlePin(pins, id, page.url, "(1) A page") && pins.at(id).pageTitle == "A page");
     // The title is no change of anybody's: Undo still takes the pin back.
     PinChange name;
     auto named = pins;
