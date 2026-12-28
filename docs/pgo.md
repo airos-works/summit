@@ -204,7 +204,7 @@ x86_64 ([linux.md](linux.md#building)). CI fetches the profile
 its check in the build log: how many functions with counts each hot group
 has.
 
-Train in the build container on the build server, x86_64 only:
+For x86_64, build and train in the Linux build container on the same machine.
 
 ```sh
 export SUMMIT_LINUX_ROOT=... SUMMIT_PGO_BENCH=$PWD/.cache SUMMIT_PGO_CPUS=40-47
@@ -221,6 +221,23 @@ weighted `merged.profdata`. The instrumented processes write their counters
 every 10 seconds; the trainer waits 25 seconds at the end of each segment for
 the last write. `tools/pgo/linux.sh measure ENGINE_DIR OUT` runs one
 Speedometer, JetStream and MotionMark and the page loads on any engine.
+
+For arm64, cross-build with the same generate command and an `arm64`
+argument. Copy `engine/arm64` and `deps/arm64` together under a private
+`SUMMIT_LINUX_ROOT` on an arm64 Linux machine. Use the same Summit checkout
+and benchmark versions there. Build the native training container and run
+the workload on the board, choosing CPUs available on it.
+
+```sh
+. tools/linux/env.sh
+docker build -t "$SUMMIT_LINUX_IMAGE" -f tools/linux/Dockerfile tools/linux
+SUMMIT_PGO_CPUS=0-3 tools/pgo/linux.sh train "$SUMMIT_LINUX_ROOT/engine/arm64" results/arm64
+```
+
+Return `results/arm64/merged.profdata` to the cross-builder. Compare the
+baseline, profile alone and profile with `SUMMIT_LINUX_LTO=thin` using
+`measure` on the same board before pinning a `linux-arm64` profile. The
+training script checks the engine architecture before starting Docker.
 
 Clang names a function local to its file by the path of the file compiled,
 so a profile only fits an engine built from the same source and build

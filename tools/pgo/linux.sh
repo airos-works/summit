@@ -19,8 +19,8 @@
 # checkouts of speedometer-3.1, jetstream-3.0 and motionmark-1.3.1 (serve.py);
 # SUMMIT_PGO_CPUS (default 0-7) and SUMMIT_PGO_MEMORY (16g) confine the
 # container. The engine runs headless with Mesa's software renderer, web
-# processes without their sandbox (Docker forbids user namespaces). x86_64
-# only: an arm64 engine would run under emulation.
+# processes without their sandbox (Docker forbids user namespaces). Run on
+# the engine's own architecture. Emulation changes benchmark and JIT timing.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 if [ "${1:-}" != inside ]; then
@@ -29,12 +29,21 @@ if [ "${1:-}" != inside ]; then
     engine="$(realpath "${2:?engine directory}")" out="$(realpath -m "${3:?output directory}")"
     shift 3
     bench="$(realpath "${SUMMIT_PGO_BENCH:-$SUMMIT_REPO/.cache}")"
+    summit_linux_arch "$(uname -m)"
+    # Refuse binfmt emulation, including an image containing a foreign
+    # compiler. The small trainer and the engine must both be native.
+    machine=$(LC_ALL=C readelf -h "$engine/lib/libWPEWebKit-2.0.so" | sed -n 's/^ *Machine: *//p')
+    case "$SUMMIT_ARCH:$machine" in
+        x86_64:*X86-64|arm64:AArch64) ;;
+        *) echo "Need a native $machine host to run this engine (found $SUMMIT_ARCH)" >&2; exit 1 ;;
+    esac
+    deps="$(realpath -e "$SUMMIT_LINUX_ROOT/deps/$SUMMIT_ARCH")"
     mkdir -p "$out"
-    docker run --rm --init --user "$(id -u):$(id -g)" --shm-size 2g \
+    docker run --rm --init --platform "linux/$SUMMIT_DEB_ARCH" --user "$(id -u):$(id -g)" --shm-size 2g \
         --memory "${SUMMIT_PGO_MEMORY:-16g}" --memory-swap "${SUMMIT_PGO_MEMORY:-16g}" --cpuset-cpus "${SUMMIT_PGO_CPUS:-0-7}" \
         --label "works.airos.summit.user=$(id -un)" \
         -v "$SUMMIT_REPO:/repo:ro" -v "$bench:/bench:ro" -v "$engine:/opt/summit:ro" \
-        -v "$(realpath "$SUMMIT_LINUX_ROOT/deps/x86_64"):/opt/summit-deps:ro" -v "$out:/out" -w /out \
+        -v "${deps}:/opt/summit-deps:ro" -v "$out:/out" -w /out \
         "$SUMMIT_LINUX_IMAGE" /repo/tools/pgo/linux.sh inside "$mode" "$@"
     exit
 fi

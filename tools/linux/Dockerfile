@@ -30,7 +30,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # Clang 21, as the Android engine (NDK r29) builds the same tree.
 RUN curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | gpg --dearmor -o /usr/share/keyrings/llvm.gpg \
- && echo 'deb [arch=amd64 signed-by=/usr/share/keyrings/llvm.gpg] http://apt.llvm.org/noble/ llvm-toolchain-noble-21 main' \
+ && echo 'deb [signed-by=/usr/share/keyrings/llvm.gpg] http://apt.llvm.org/noble/ llvm-toolchain-noble-21 main' \
     > /etc/apt/sources.list.d/llvm.list \
  && apt-get update && apt-get install -y --no-install-recommends \
     clang-21 lld-21 llvm-21 llvm-21-dev libclang-rt-21-dev \
@@ -59,7 +59,8 @@ RUN apt-get update \
 # own, and the packages are unpacked into it. Absolute symbolic links are made
 # relative so that they resolve inside the sysroot.
 COPY make-sysroot.sh /usr/local/bin/make-sysroot.sh
-RUN /usr/local/bin/make-sysroot.sh arm64 /opt/sysroot-arm64 $LIBS
+# A native arm64 training host uses its own libraries (tools/pgo/linux.sh).
+RUN if [ "$(dpkg --print-architecture)" = amd64 ]; then /usr/local/bin/make-sysroot.sh arm64 /opt/sysroot-arm64 $LIBS; fi
 
 # The engine's configure runs bubblewrap (its sandbox) to check its version;
 # libwebrtc's x86 assembly (libvpx, dav1d) needs nasm.
