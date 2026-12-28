@@ -6,7 +6,7 @@
  
 +// Summit: preserve the generated table's modulo-256 byte values when built
 +// with C++11 or later. Negative entries encode signed relative state offsets.
-+#if defined(__GNUC__)
++#if defined(__GNUC__) || defined(__clang__)
 +#pragma GCC diagnostic push
 +#pragma GCC diagnostic ignored "-Wnarrowing"
 +#endif
@@ -17,7 +17,7 @@
    0,  0,  0,  0,  0,  0,  0,  0,   0,  0,  0,  0,  0,  0,  0,  0,
  
  };
-+#if defined(__GNUC__)
++#if defined(__GNUC__) || defined(__clang__)
 +#pragma GCC diagnostic pop
 +#endif
  

@@ -58,7 +58,7 @@ static const unsigned int cld_generated_CjkUni_HIADD = 0x00000000;
 
 // Summit: preserve the generated table's modulo-256 byte values when built
 // with C++11 or later. Negative entries encode signed relative state offsets.
-#if defined(__GNUC__)
+#if defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wnarrowing"
 #endif
@@ -7093,7 +7093,7 @@ X__,X__,X__,X__,X__,X__,X__,X__, X__,X__,X__,X__,X__,X__,X__,X__,
   0,  0,  0,  0,  0,  0,  0,  0,   0,  0,  0,  0,  0,  0,  0,  0,
 
 };
-#if defined(__GNUC__)
+#if defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic pop
 #endif
 
