@@ -1,5 +1,53 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 28 December 2026 — Boolean and null properties in JSON.parse
+
+The JavaScript TodoMVC stores repeatedly parse arrays of similarly shaped
+objects with a boolean `completed` property. When JavaScriptCore already
+recognizes a property name, it can now read `true`, `false` and `null`
+directly, including after the space that `JSON.stringify` adds in indented
+output. The parser still checks the delimiter and uses the lexer for other
+tokens. The existing string and number paths run first. Parsing with a
+reviver is unchanged.
+
+[Parser timings](../tools/bench/pages/json-literals.html) on the shared
+Linux x86-64 server. The baseline was the engine at f2b9dbf97. Each fresh
+headless WPE browser reported the median time for nine batches of 100,000
+records each. The table gives the mean of those medians over 24 pairs,
+alternating which engine ran first. The last column includes the paired
+95% t interval. Positive values mean time saved.
+
+| Records | Before (ms) | After (ms) | Saved (ms) |
+| --- | ---: | ---: | ---: |
+| Booleans and null | 22.88 | 18.13 | 4.75 ± 3.00 |
+| Same records, indented | 28.50 | 22.17 | 6.33 ± 2.39 |
+| Tasks | 49.58 | 51.54 | −1.96 ± 3.89 |
+| Tasks with Japanese titles | 49.08 | 46.46 | 2.63 ± 4.26 |
+| Numbers | 25.04 | 23.38 | 1.67 ± 2.64 |
+
+The flag records took 21–22% less time. The measurements do not establish
+a change for the mixed task records or the numeric control.
+
+In a separate check, the JSC GLib API ran the same batches in the two
+WPE libraries. Measuring the calling thread's CPU time around each batch
+over 20 pairs gave 14.85 to 12.31 ms for compact flags and 20.88 to
+15.70 ms for indented flags. Neither the number nor the string controls
+showed a clear change.
+
+Full Speedometer 3.1 used fresh headless WPE browsers with ThinLTO,
+no PGO, software rendering, a 1280 × 900 viewport and all ten iterations.
+Two simultaneous pairs, swapping CPUs 0–7 and 12–19 after the first,
+scored 4.34 and 4.66 before, 4.18 and 4.71 after. The shared server
+was busy. Neither pair establishes an improvement in the full score.
+
+Three consecutive runs of the changed engine on CPUs 0–7 scored
+5.57, 5.88 and 6.64 (mean 6.03).
+A final back-to-back pair on those CPUs scored 6.97 before and 6.92
+after. In that pair TodoMVC JavaScript ES5 took 179.0 and 164.1 ms,
+and ES6 Webpack Complex DOM took 155.6 and 148.3 ms. A single pair
+cannot establish a speedup in either suite. The overall score remains
+below 7.75.
+
 ## 28 December 2026 — Exact attribute selectors
 
 TodoMVC's JavaScript implementations repeatedly look up a row by its

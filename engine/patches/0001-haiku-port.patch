@@ -3856,6 +3856,35 @@ index 2fecc6b1029aa0e1b53dc9b3dc181028394dbf83..4fe3656be2d0468025c1f08d44f0a0c0
      }
      String result = Stringifier::stringify(globalObject, value, replacer, space);
  #if FAST_STRINGIFY_LOG_USAGE
+diff --git a/Source/JavaScriptCore/runtime/LiteralParser.cpp b/Source/JavaScriptCore/runtime/LiteralParser.cpp
+index c64d230dad1d6069cad3fdfbb5e2401981187ae5..6daa9e658379c10aecc6a73028d9a31007b51c21 100644
+--- a/Source/JavaScriptCore/runtime/LiteralParser.cpp
++++ b/Source/JavaScriptCore/runtime/LiteralParser.cpp
+@@ -1859,6 +1859,24 @@ JSValue LiteralParser<CharType, reviverMode>::parseRecursively(VM& vm, uint8_t*
+                                 value = jsNumber(WTF::parseDoubleFromDecimalDigits(decimal->mantissa, decimal->exponent, decimal->digitCount));
+                                 cursor = decimal->end;
+                             }
++#if USE(SUMMIT)
++                        } else {
++                            // Match the same literals as Lexer::lex, including the space
++                            // after a colon in indented JSON. The common code below
++                            // checks the delimiter or resumes lexing at cursor.
++                            if (*cursor == ' ' && cursor + 1 < end)
++                                ++cursor;
++                            if (*cursor == 'f' && end - cursor >= 5 && compareCharacters(cursor + 1, 'a', 'l', 's', 'e')) {
++                                value = jsBoolean(false);
++                                cursor += 5;
++                            } else if (*cursor == 't' && end - cursor >= 4 && compareCharacters(cursor + 1, 'r', 'u', 'e')) {
++                                value = jsBoolean(true);
++                                cursor += 4;
++                            } else if (*cursor == 'n' && end - cursor >= 4 && compareCharacters(cursor + 1, 'u', 'l', 'l')) {
++                                value = jsNull();
++                                cursor += 4;
++                            }
++#endif
+                         }
+                     }
+ 
 diff --git a/Source/JavaScriptCore/runtime/MachineContext.h b/Source/JavaScriptCore/runtime/MachineContext.h
 index c2b4c676a5b16ba7f5ae09f74f64d7d52a4f1bb9..ce7cc590f96812da779b9029ec5e4bb72c98ab38 100644
 --- a/Source/JavaScriptCore/runtime/MachineContext.h
