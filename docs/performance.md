@@ -1,5 +1,61 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 28 December 2026 — Exact attribute selectors
+
+TodoMVC's JavaScript implementations repeatedly look up a row by its
+`data-id` when completing or deleting items. For a selector such as
+`[data-id="42"]`, a document's first search records the first element
+with a `data-id`, even if the value differs. Once the document has that
+starting point, or when searching a subtree, Summit compares the stored
+attribute values first. Only a matching value needs the name, namespace
+and HTML case checks. The traversal keeps the root alive and takes a
+reference only for elements added to a static result list. It uses the
+existing eligibility checks for exact matches that need no synchronization.
+
+[Selector timings](../tools/bench/pages/exact-attribute-selectors.html)
+on a tree with 1,000 rows. Each fresh browser reported the median of nine
+batches. The table gives the means of those medians over 20 pairs in
+alternating order and the paired 95% t interval for the time saved.
+Batches ran 500 queries, or 50,000 for the early match.
+
+| Search | Before (ms) | After (ms) | Saved (ms) |
+| --- | ---: | ---: | ---: |
+| First row | 14.70 | 12.80 | 1.90 ± 0.34 |
+| Document, rows 999 to 500 | 25.75 | 22.50 | 3.25 ± 0.98 |
+| Subtree, all matches | 32.25 | 29.35 | 2.90 ± 1.09 |
+| Value common under other names | 31.50 | 29.10 | 2.40 ± 1.07 |
+
+The full Speedometer 3.1 runs used the same Linux x86-64 development build
+settings as the fragment parser measurements below, with a new headless
+browser and all ten iterations each time. The server was shared. Each build
+had eight logical CPUs. A is the engine at 50bdb381f and B adds only the
+selector change.
+
+| Order and CPUs | A scores | B scores |
+| --- | --- | --- |
+| ABBA, 12–19 | 6.51, 6.73 | 6.19, 6.43 |
+| BAAB, 0–7 | 7.23, 7.20 | 6.82, 7.50 |
+| Simultaneous, swapping groups after pairs 1 and 3 | 7.21, 6.62, 4.42, 5.68 | 6.86, 6.94, 5.02, 5.02 |
+
+The fastest run scored 7.50 ± 0.55. The sequential pairs averaged 6.92
+before and 6.73 after. The simultaneous pairs averaged 5.98 and 5.96,
+or 6.92 and 6.90 for the first two before load rose. Across all eight
+pairs the change was −0.10 points (95% paired t interval −0.47 to +0.27).
+The selector scans are faster. The full score shows no clear improvement.
+
+After integrating the media changes through 292cbf114, the rebuilt engine
+with the selector change scored **7.33, 7.31 and 7.27** (mean **7.31**)
+in three consecutive runs on CPUs 0–7. All three were valid full runs.
+There was no paired baseline for this last build. The results show that
+the build can sustain 7.2 across these runs, and server load matters when
+comparing them with the earlier scores.
+
+Two JavaScriptCore experiments on the original build also gave no gain.
+Limiting garbage collector markers to three, baseline compiler threads to
+three and FTL threads to two averaged 6.92 against 6.97 in four pairs.
+Doubling DFG and FTL warm-up and soon thresholds averaged 6.46 against
+6.51 in two pairs. All these settings retain their defaults.
+
 ## 28 December 2026 — Parsing repeated HTML attributes
 
 A list built with `innerHTML` can have the same classes and input types on

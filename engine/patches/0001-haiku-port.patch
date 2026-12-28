@@ -46008,7 +46008,7 @@ index 6c508506bd1da5362ef880eb6090d33409e7c23c..3b335e7fac032ab62b4edca7832bd886
  }
  
 diff --git a/Source/WebCore/dom/SelectorQuery.cpp b/Source/WebCore/dom/SelectorQuery.cpp
-index 31ff82977a228e1de21182bae84bff479b9b243a..183ec6843a2c7062e43c0f709600bae7c87b2176 100644
+index 31ff82977a228e1de21182bae84bff479b9b243a..fedb02e125c89a5dad5ee964df3615f6be306cf6 100644
 --- a/Source/WebCore/dom/SelectorQuery.cpp
 +++ b/Source/WebCore/dom/SelectorQuery.cpp
 @@ -83,8 +83,10 @@ template<typename Output> static ALWAYS_INLINE void appendOutputForElement(Outpu
@@ -46023,6 +46023,38 @@ index 31ff82977a228e1de21182bae84bff479b9b243a..183ec6843a2c7062e43c0f709600bae7
  }
  
  NODELETE static IdMatchingType findIdMatchingType(const CSSSelector& firstSelector)
+@@ -427,6 +429,31 @@ ALWAYS_INLINE void SelectorDataList::executeSingleAttributeExactSelectorData(con
+     bool documentIsHTML = rootNode.document().isHTMLDocument();
+ 
+     auto elementDescendants = descendantsOfType<Element>(const_cast<ContainerNode&>(rootNode));
++#if USE(SUMMIT)
++    // A document's first lookup must cache the first occurrence of the name,
++    // even if the value differs. Once we have that starting point, or for a
++    // subtree, reject by value before loading the attribute's qualified name.
++    // execute() keeps the root alive and this path needs no synchronization.
++    if (cachedContainer || !rootNode.isDocumentNode()) {
++        for (auto it = cachedContainer ? elementDescendants.beginAt(*cachedContainer) : elementDescendants.begin(); it; ++it) {
++            auto* data = it->elementData();
++            if (!data)
++                continue;
++            for (auto& attribute : data->attributes()) {
++                if (attribute.value() != selectorValue)
++                    continue;
++                const auto& name = documentIsHTML && it->isHTMLElement() ? localNameLowercase : localName;
++                if (!attribute.matches(prefix, name, namespaceURI))
++                    continue;
++                appendOutputForElement(output, *it);
++                if constexpr (std::is_same_v<OutputType, Element*>)
++                    return;
++                break;
++            }
++        }
++        return;
++    }
++#endif
+     for (auto it = cachedContainer ? elementDescendants.beginAt(*cachedContainer) : elementDescendants.begin(); it; ++it) {
+         Ref element = *it;
+         if (!element->hasAttributesWithoutUpdate())
 diff --git a/Source/WebCore/dom/SlotAssignment.cpp b/Source/WebCore/dom/SlotAssignment.cpp
 index d6ff20f7eabc59860f043f9d3566b60c3b70369f..19fa7f66336137438cda919db022f0fa24b89160 100644
 --- a/Source/WebCore/dom/SlotAssignment.cpp

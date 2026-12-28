@@ -1,0 +1,56 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Exact attribute selectors</title>
+<body>
+<script>
+"use strict";
+function check(root, selector, ...expected) {
+    const first = root.querySelector(selector);
+    const all = root.querySelectorAll(selector);
+    if (first !== (expected[0] ?? null) || all.length !== expected.length
+        || !expected.every((item, i) => all[i] === item))
+        throw new Error(selector + " in " + root.nodeName);
+    return all;
+}
+
+try {
+    const root = document.body.appendChild(document.createElement("div"));
+    root.innerHTML = '<i data-key="first"></i><b title="last"></b>'
+        + '<span data-key="last"></span><i data-key="last"></i>';
+    const [first, wrongName, second, third] = root.children;
+    // The first element with the name does not have the first value queried.
+    check(document, '[data-key="last"]', second, third);
+    check(document, '[data-key="first"]', first);
+    check(root, '[DATA-KEY="last"]', second, third);
+    check(root, '[data-key="LAST"]');
+    check(root, '[data-key="LAST" i]', second, third);
+
+    const byAttribute = check(root, '[data-key="last"]', second, third);
+    root.prepend(third);
+    second.remove();
+    check(document, '[data-key="last"]', third);
+    if (byAttribute.length !== 2 || byAttribute[0] !== second || byAttribute[1] !== third)
+        throw new Error("static query results changed");
+
+    third.removeAttribute("data-key");
+    check(document, '[data-key="first"]', first);
+    wrongName.setAttribute("data-key", "last");
+    check(document, '[data-key="last"]', wrongName);
+
+    root.remove();
+    first.setAttribute("data-key", "");
+    check(root, '[data-key=""]', first);
+    const shadow = root.attachShadow({ mode: "open" });
+    shadow.innerHTML = '<svg><g data-key="last"/></svg>';
+    const group = shadow.querySelector("g");
+    check(shadow, '[data-key="last"]', group);
+    check(shadow, '[DATA-KEY="last"]');
+    check(root, '[data-key="last"]', wrongName);
+    group.setAttributeNS("urn:test", "t:key", "last");
+    check(shadow, '[key="last"]');
+    check(shadow, '[*|key="last"]', group);
+    document.title = "PASS";
+} catch (error) {
+    document.title = "FAIL " + error.message;
+}
+</script>
