@@ -1052,6 +1052,9 @@ int main()
         CHECK(at(4, 4)[3] == 0);                                   // above the picture
         CHECK(at(4, 16)[0] == 255 && at(4, 16)[3] == 255);           // red
         CHECK(at(24, 16)[3] == 0);                                  // right half empty
+        // An incomplete matrix must not repeat the preceding translation.
+        CHECK(RasterizeSvg(R"svg(<svg viewBox="0 0 32 32"><rect width="8" height="8" transform="translate(8) matrix(1)"/></svg>)svg", 32, vector));
+        CHECK(at(12, 4)[3] == 255 && at(20, 4)[3] == 0);
         CHECK(!RasterizeSvg("<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>", 32, vector) && vector.Empty());
         CHECK(!RasterizeSvg("<svg", 32, vector) && !RasterizeSvg(svg, 0, vector));
         CHECK(!RasterizeSvg("<svg viewBox=\"0 0 16 16\"><path d=\"M1 1h1e30v1e30z\"/></svg>", 32, vector) && vector.Empty());
