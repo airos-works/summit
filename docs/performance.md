@@ -1,5 +1,134 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 28 December 2026 — Editing HTML lists and matching CSS rules
+
+### Fragment construction
+
+The fast fragment parser can reuse both ends of a cached list when an
+edit changes the length or content of the middle. It compares whole
+children from the end without overlapping the prefix. The reused tail
+must cover at least 512 code units and start with an element at the
+beginning of the input or after whitespace or `>`. The changed part
+still has to parse completely. The cache records the new offsets so
+that the next edit can move the boundary again. Reuse always creates
+fresh nodes.
+
+The [fragment test](../tests/engine/web/fragment-list-edits.html)
+compares with parsing inside a form, which forces WebKit's full parser.
+It also covers a bug in the old exact-match and append cases. Cloning
+a form control could carry an edited value, checkedness or an
+indeterminate checkbox into the new tree. These paths now check for
+live state too.
+
+A child-list observer anywhere in the document used to trigger a weak
+map entry and a mutation accumulator for each insertion into the
+isolated fragment. Summit asks WebKit's existing observer lookup first.
+Actual replacements on the host and mutations in removed subtrees
+still deliver records.
+
+### Rule matching
+
+The collector skips empty rule sets and checks whether there are
+focus, focus-visible or fullscreen rules before testing those states.
+Scope searches and container query evaluation stay out of the inner
+loop's stack frame. On this Linux x86-64 build, the stack reservation
+in `collectMatchingRulesForListSlow` fell from 840 to 136 bytes.
+Lists of two matched rules use one comparison with the existing
+cascade comparator. The [CSS test](../tests/engine/web/matching-rule-buckets.html)
+covers source order, specificity, layers, scope, container sizes,
+pseudo-elements and changes to focus rules.
+
+### Measurements
+
+The [list page](../tools/bench/pages/fragment-list-edits.html) replaces
+120 rows 60 times per batch. Add `?observe` to attach a child-list
+observer. The [CSS page](../tools/bench/pages/matching-rule-buckets.html)
+toggles a class on 6,000 elements and reads the last computed color.
+The pages show elapsed time. For these tables we put native marks
+around the timed regions in local copies and measured main-thread CPU
+milliseconds. Each entry averages the median of nine batches in each
+fresh browser, alternating which build ran first on CPUs 8–11.
+
+The DOM-only build first saved about 14% on edits to the first row
+and 5% on the middle row over eight pairs. Full rewrites cost about
+6% more in that run. In a repeat with 12 pairs the first and middle
+row changes took 36.01 and 36.02 ms, down from 41.94 and 39.03 ms.
+Full rewrites took 41.72 ms versus 41.68 ms, and appends 34.95 ms
+versus 35.11 ms. That repeat used only the parser changes.
+
+The combined engine was tested in 24 pairs without an observer and
+eight pairs with one. The last column gives the standard error of
+the paired savings in milliseconds. First-row edits won all 24 pairs
+and middle edits won 20. Without an observer, rewrites of every row
+averaged 4.5% slower. With an observer all four cases improved in
+every pair.
+
+| List edit | Before | After | Paired standard error |
+| --- | ---: | ---: | ---: |
+| First row | 38.31 | 32.79 | 0.45 |
+| Middle row | 33.93 | 31.27 | 0.52 |
+| Append and remove | 30.00 | 30.74 | 0.48 |
+| Every row | 35.49 | 37.07 | 0.60 |
+| First row, observed | 73.18 | 55.14 | 0.78 |
+| Middle row, observed | 69.00 | 54.28 | 1.22 |
+| Append and remove, observed | 66.88 | 52.97 | 1.21 |
+| Every row, observed | 72.98 | 60.97 | 1.45 |
+
+In a separate check on CPU 10 alone after Speedometer finished,
+the first and middle edits won all 12 unobserved pairs, taking
+29.17 and 29.22 ms versus 34.73 and 32.69 ms. The slowdown on
+unobserved rewrites did not reproduce here. Rewrites took 35.04
+versus 34.95 ms and appends 29.11 versus 29.32 ms.
+
+The first CSS comparison used eight pairs with the DOM-only build
+as the baseline. Ancestor selectors improved in all eight pairs.
+A second comparison used ten pairs against that same baseline,
+this time including the observer change. A separate 14-pair check
+against the original engine showed no consistent gain on this page.
+The smaller stack frame is measurable, but the timing effect depends
+on the workload.
+
+| Selector | DOM only | With CSS changes | DOM only, repeat | Combined |
+| --- | ---: | ---: | ---: | ---: |
+| Class | 55.80 | 52.77 | 62.13 | 59.56 |
+| Ancestor | 56.98 | 54.62 | 61.65 | 59.69 |
+| Attribute | 56.07 | 57.36 | 57.50 | 59.11 |
+| Scoped | 66.56 | 62.97 | 68.68 | 69.77 |
+
+### BrowserBench
+
+We ran the unmodified Speedometer 3.1 workload on headless Linux
+x86-64 WPE with software rendering on a shared server. Each pair ran
+concurrently on CPUs 0–7 and 12–19, swapping groups after each pair.
+All runs used ten iterations without instrumentation and scored as valid.
+
+| Run | Before | After |
+| --- | ---: | ---: |
+| Pair 1 | 6.45 ± 0.30 | 6.45 ± 0.36 |
+| Pair 2 | 6.94 ± 0.43 | 7.01 ± 0.44 |
+| Pair 3 | 7.02 ± 0.47 | 6.99 ± 0.44 |
+| Pair 4 | 7.22 ± 0.44 | 7.19 ± 0.41 |
+| Mean of the four scores | 6.91 | 6.91 |
+
+TodoMVC-jQuery finished faster in every pair. Its mean time fell
+from 487 to 477 ms across the 40 iterations. In a separate
+full profile, main-thread CPU time summed over the TodoMVC steps
+averaged 1,806 versus 1,800 ms per iteration. These results give no
+clear overall speedup. The clearest gains are in the isolated list
+workloads, particularly with observers.
+
+An experiment moving observer handling into a separate function
+and testing for connected subframes at each insertion site scored
+7.06 against 7.13 over four more pairs. Charts-observable-plot took
+longer in each of those pairs. We left those extra changes out.
+
+The comparison uses the same local incremental development engine
+on both sides, with the canvas and invalidation changes from
+4294884d5. It excludes unrelated media changes from fd3e0e8e6
+and changes that landed while benchmarking. The final patch was
+checked against the updated pinned sources and Windows patch series.
+Local runs are under `.vm/bench/speedometer-20261228-dom/`.
+
 ## 28 December 2026 — Canvas queue waits and style updates in small subtrees
 
 ### Canvas allocation

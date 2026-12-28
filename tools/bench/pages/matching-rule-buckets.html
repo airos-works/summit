@@ -1,0 +1,44 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>CSS rule matching</title>
+<h1>CSS rule matching</h1>
+<p>Median time over nine batches to restyle 6,000 elements by toggling a
+class on each and reading computed style. Lower is faster.</p>
+<pre>Running…</pre>
+<section class="list"></section>
+<script>
+"use strict";
+const results = {};
+const list = document.querySelector(".list");
+const style = document.head.appendChild(document.createElement("style"));
+const rules = {
+    simple: ".item { color: red } .selected { color: green }",
+    ancestor: ".list .item { color: red } section.list > .selected { color: green }",
+    attributes: "[data-row] { color: red } .selected[data-row] { color: green }",
+    scope: "@scope (.list) { .item { color: red } .selected { color: green } }"
+};
+list.innerHTML = Array.from({length: 6000}, (_, i) =>
+    '<span class="item" data-row="' + i + '">' + i + '</span>').join("");
+const items = Array.from(list.children);
+for (const [name, css] of Object.entries(rules)) {
+    style.textContent = css;
+    for (const item of items)
+        item.className = "item";
+    list.offsetWidth;
+    const times = [];
+    for (let batch = 0; batch < 9; ++batch) {
+        const start = performance.now();
+        for (const item of items)
+            item.classList.toggle("selected");
+        const color = getComputedStyle(list.lastElementChild).color;
+        times.push(performance.now() - start);
+        if (color !== (batch % 2 ? "rgb(255, 0, 0)" : "rgb(0, 128, 0)"))
+            throw new Error("Unexpected color for " + name + " " + color);
+    }
+    results[name] = times.sort((a, b) => a - b)[4];
+}
+list.remove();
+document.querySelector("pre").textContent = Object.entries(results)
+    .map(([name, ms]) => name + "  " + ms.toFixed(2) + " ms").join("\n");
+document.title = JSON.stringify(results);
+</script>

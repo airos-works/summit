@@ -1,0 +1,52 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>HTML list edits</title>
+<h1>HTML list edits</h1>
+<p>Median time to replace a detached list 60 times over nine batches.
+Each list has 120 rows before edits. Lower is faster.</p>
+<p>Run <a href="?observe">with a child-list observer</a> or
+<a href="?plain">without an observer</a> on the list.</p>
+<pre>Running…</pre>
+<script>
+"use strict";
+const host = document.createElement("ul");
+const results = {};
+const observe = new URLSearchParams(location.search).has("observe");
+const observer = new MutationObserver(() => {});
+if (observe)
+    observer.observe(host, {childList: true, subtree: true});
+function row(i, state) {
+    return '<li class="item ' + state + '"><div class="view"><input class="toggle" type="checkbox">' +
+        '<label title="Mark &amp; read">Item ' + i + '</label><button class="remove"></button></div></li>\n';
+}
+const rows = Array.from({length: 120}, (_, i) => row(i, "open"));
+const initial = rows.join("");
+const edits = {
+    first: row(0, "complete") + rows.slice(1).join(""),
+    middle: rows.slice(0, 60).join("") + row(60, "complete") + rows.slice(61).join(""),
+    append: initial + row(120, "open"),
+    all: rows.map((_, i) => row(i, "complete")).join("")
+};
+for (const [name, changed] of Object.entries(edits)) {
+    host.innerHTML = initial;
+    observer.takeRecords();
+    const times = [];
+    for (let batch = 0; batch < 9; ++batch) {
+        const start = performance.now();
+        for (let i = 0; i < 30; ++i) {
+            host.innerHTML = changed;
+            host.innerHTML = initial;
+        }
+        times.push(performance.now() - start);
+        if (observe && observer.takeRecords().length !== 60)
+            throw new Error("Unexpected child-list record count");
+        if (host.childElementCount !== 120 || host.lastElementChild.textContent !== "Item 119")
+            throw new Error("Bad list for " + name);
+    }
+    results[name] = times.sort((a, b) => a - b)[4];
+}
+observer.disconnect();
+document.querySelector("pre").textContent = (observe ? "Observed" : "Unobserved") + "\n" + Object.entries(results)
+    .map(([name, ms]) => name + "  " + ms.toFixed(2) + " ms").join("\n");
+document.title = JSON.stringify(results);
+</script>

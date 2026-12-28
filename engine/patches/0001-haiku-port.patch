@@ -43207,7 +43207,7 @@ index 624fb5b85a5aeea5c069e0c48c738e2eaee68281..98f704405fbb5de03622631735d6831e
  }
  
 diff --git a/Source/WebCore/dom/ContainerNode.cpp b/Source/WebCore/dom/ContainerNode.cpp
-index d5f8f6bf856d3e60b2ed5b838b2d048e32809dfd..fc61881a7a9a748e2df58743effc1e1c212d9490 100644
+index d5f8f6bf856d3e60b2ed5b838b2d048e32809dfd..e314930f2bbf9662963a73d0cbd10b313837f01e 100644
 --- a/Source/WebCore/dom/ContainerNode.cpp
 +++ b/Source/WebCore/dom/ContainerNode.cpp
 @@ -30,6 +30,9 @@
@@ -43220,7 +43220,34 @@ index d5f8f6bf856d3e60b2ed5b838b2d048e32809dfd..fc61881a7a9a748e2df58743effc1e1c
  #include "ContainerNodeAlgorithms.h"
  #include "ContainerNodeInlines.h"
  #include "CustomElementReactionQueue.h"
-@@ -723,6 +726,15 @@ static inline ExceptionOr<void> checkPreReplacementValidity(ContainerNode& newPa
+@@ -52,6 +55,9 @@
+ #include "LabelsNodeList.h"
+ #include "LocalFrameView.h"
+ #include "MutationEvent.h"
++#if USE(SUMMIT)
++#include "MutationObserver.h"
++#endif
+ #include "Node.h"
+ #include "NodeRareData.h"
+ #include "NodeRenderStyle.h"
+@@ -484,7 +490,16 @@ static ALWAYS_INLINE void executeParserNodeInsertionIntoIsolatedTreeWithoutNotif
+             containerNode.containingShadowRoot()->resolveSlotsBeforeNodeInsertionOrRemoval();
+ 
+         doNodeInsertion();
++#if USE(SUMMIT)
++        // A child-list observer anywhere in the document would create a weak
++        // map entry and accumulator per insertion, even in a fresh fragment.
++        // Ask the normal observer lookup first, including transient observers.
++        if (containerNode.document().hasMutationObserversOfType(MutationObserverOptionType::ChildList)
++            && !containerNode.registeredMutationObservers(MutationObserverOptionType::ChildList, nullptr).isEmpty()) [[unlikely]]
++            ChildListMutationScope(containerNode).childAdded(child);
++#else
+         ChildListMutationScope(containerNode).childAdded(child);
++#endif
+     }
+     containerNode.setHasHeldBackChildrenChanged();
+ }
+@@ -723,6 +738,15 @@ static inline ExceptionOr<void> checkPreReplacementValidity(ContainerNode& newPa
      return checkAcceptChild(newParent, newChild, &oldChild, AcceptChildOperation::Replace, shouldValidateChildParent);
  }
  
@@ -43236,7 +43263,7 @@ index d5f8f6bf856d3e60b2ed5b838b2d048e32809dfd..fc61881a7a9a748e2df58743effc1e1c
  ExceptionOr<void> ContainerNode::insertBefore(Node& newChild, RefPtr<Node>&& refChildMoveIn)
  {
      RefPtr refChild = WTF::move(refChildMoveIn);
-@@ -745,6 +757,19 @@ ExceptionOr<void> ContainerNode::insertBefore(Node& newChild, RefPtr<Node>&& ref
+@@ -745,6 +769,19 @@ ExceptionOr<void> ContainerNode::insertBefore(Node& newChild, RefPtr<Node>&& ref
      Ref<ContainerNode> protectedThis(*this);
      Ref next = refChild.releaseNonNull();
  
@@ -43256,7 +43283,7 @@ index d5f8f6bf856d3e60b2ed5b838b2d048e32809dfd..fc61881a7a9a748e2df58743effc1e1c
      uint64_t beforeScriptExecutionCount = ScriptController::scriptExecutionCount();
  
      NodeVector targets;
-@@ -1080,6 +1105,19 @@ ExceptionOr<void> ContainerNode::appendChildWithoutPreInsertionValidityCheck(Nod
+@@ -1080,6 +1117,19 @@ ExceptionOr<void> ContainerNode::appendChildWithoutPreInsertionValidityCheck(Nod
  {
      Ref protectedThis { *this };
  
@@ -43276,7 +43303,7 @@ index d5f8f6bf856d3e60b2ed5b838b2d048e32809dfd..fc61881a7a9a748e2df58743effc1e1c
      uint64_t beforeScriptExecutionCount = ScriptController::scriptExecutionCount();
  
      NodeVector targets;
-@@ -1582,6 +1620,12 @@ static void runMovingStepsForShadowIncludingInclusiveDescendants(Node& root, Con
+@@ -1582,6 +1632,12 @@ static void runMovingStepsForShadowIncludingInclusiveDescendants(Node& root, Con
                  CustomElementReactionQueue::enqueueConnectedMoveCallbackIfNeeded(*element);
          }
          inclusiveDescendant->movingSteps(movingType, oldParent, subtreeRoot);
@@ -43289,7 +43316,7 @@ index d5f8f6bf856d3e60b2ed5b838b2d048e32809dfd..fc61881a7a9a748e2df58743effc1e1c
  
          if (RefPtr shadowRoot = inclusiveDescendant->shadowRoot())
              runMovingStepsForShadowIncludingInclusiveDescendants(*shadowRoot, oldParent, subtreeRoot, newParentIsConnected, { });
-@@ -1653,6 +1697,21 @@ ExceptionOr<void> ContainerNode::moveBefore(Node& node, RefPtr<Node>&& refChild)
+@@ -1653,6 +1709,21 @@ ExceptionOr<void> ContainerNode::moveBefore(Node& node, RefPtr<Node>&& refChild)
          node.notifyMutationObserversNodeWillDetach();
          nodeDocument->nodeWillBeMoved(node);
  
@@ -43311,7 +43338,7 @@ index d5f8f6bf856d3e60b2ed5b838b2d048e32809dfd..fc61881a7a9a748e2df58743effc1e1c
          {
              Style::ChildChangeInvalidation styleInvalidation(*oldParent, removalChildChange);
  
-@@ -1678,7 +1737,19 @@ ExceptionOr<void> ContainerNode::moveBefore(Node& node, RefPtr<Node>&& refChild)
+@@ -1678,7 +1749,19 @@ ExceptionOr<void> ContainerNode::moveBefore(Node& node, RefPtr<Node>&& refChild)
              node.setParentNode(nullptr);
          }
  
@@ -43331,7 +43358,7 @@ index d5f8f6bf856d3e60b2ed5b838b2d048e32809dfd..fc61881a7a9a748e2df58743effc1e1c
  
          insertionChildChange.emplace(makeChildChangeForMoveInsertion(*this, node, refChild.get()));
          {
-@@ -1692,6 +1763,15 @@ ExceptionOr<void> ContainerNode::moveBefore(Node& node, RefPtr<Node>&& refChild)
+@@ -1692,6 +1775,15 @@ ExceptionOr<void> ContainerNode::moveBefore(Node& node, RefPtr<Node>&& refChild)
              InspectorInstrumentation::didInsertDOMNode(protect(document()), node);
  
              node.setTreeScopeRecursivelyToMatch(*this);
@@ -51654,7 +51681,7 @@ index 64e4af0a40ac3927ca28dbab857f08d5a4955d4a..7000a0199ff0bb55510adde1f432e26a
  
      // Temporary holder for both ImageBuffer and NativeImage requests.
 diff --git a/Source/WebCore/html/parser/HTMLDocumentParserFastPath.cpp b/Source/WebCore/html/parser/HTMLDocumentParserFastPath.cpp
-index 7c8dd82adeda9f46a1bfca19f99831d402297bc2..5350ad86d4f08ad330ab1adb7bfa27a0d8629dfa 100644
+index 7c8dd82adeda9f46a1bfca19f99831d402297bc2..927833f12a8a25c3ece3440a7670d6577777bef1 100644
 --- a/Source/WebCore/html/parser/HTMLDocumentParserFastPath.cpp
 +++ b/Source/WebCore/html/parser/HTMLDocumentParserFastPath.cpp
 @@ -46,6 +46,8 @@
@@ -51678,7 +51705,7 @@ index 7c8dd82adeda9f46a1bfca19f99831d402297bc2..5350ad86d4f08ad330ab1adb7bfa27a0
  
  NODELETE unsigned maxCachedSetInnerHTMLStringSize()
  {
-@@ -113,6 +118,78 @@ enum class FragmentReuseResult : uint8_t {
+@@ -113,6 +118,83 @@ enum class FragmentReuseResult : uint8_t {
      ParseFailure
  };
  
@@ -51736,8 +51763,13 @@ index 7c8dd82adeda9f46a1bfca19f99831d402297bc2..5350ad86d4f08ad330ab1adb7bfa27a0
 +static bool NODELETE subtreeHasOnlyMarkupState(Node& node)
 +{
 +    auto hasOnlyMarkupState = [](Element& element) {
-+        if (auto* input = dynamicDowncast<HTMLInputElement>(element))
++        if (auto* input = dynamicDowncast<HTMLInputElement>(element)) {
++#if USE(SUMMIT)
++            if (input->indeterminate())
++                return false;
++#endif
 +            return !input->hasDirtyValue() && !input->dirtyCheckedness() && !input->isFileUpload();
++        }
 +        return !is<HTMLSelectElement>(element) && !is<HTMLOptionElement>(element);
 +    };
 +    RefPtr element = dynamicDowncast<Element>(node);
@@ -51757,7 +51789,7 @@ index 7c8dd82adeda9f46a1bfca19f99831d402297bc2..5350ad86d4f08ad330ab1adb7bfa27a0
  ALWAYS_INLINE static bool isCachedSubtreeValid(Node& cachedContainer)
  {
      return !cachedContainer.hasDidMutateSubtreeAfterSetInnerHTML();
-@@ -144,7 +221,30 @@ NODELETE static bool isCachedPrefixMatch(const CachedSetInnerHTML& cache, std::s
+@@ -144,7 +226,30 @@ NODELETE static bool isCachedPrefixMatch(const CachedSetInnerHTML& cache, std::s
  }
  
  template<typename CharacterType>
@@ -51789,7 +51821,7 @@ index 7c8dd82adeda9f46a1bfca19f99831d402297bc2..5350ad86d4f08ad330ab1adb7bfa27a0
  {
      Ref destinationParentDocument = destinationParent.document();
      auto& cache = destinationParentDocument->cachedSetInnerHTML();
-@@ -157,7 +257,7 @@ static FragmentReuseResult tryAvoidParsingByCloningExistingSubtree(std::span<con
+@@ -157,7 +262,7 @@ static FragmentReuseResult tryAvoidParsingByCloningExistingSubtree(std::span<con
      }
  
      if (!isCachedPrefixMatch<CharacterType>(cache, source, contextElement.elementName()))
@@ -51798,10 +51830,19 @@ index 7c8dd82adeda9f46a1bfca19f99831d402297bc2..5350ad86d4f08ad330ab1adb7bfa27a0
  
      // Only allow prefix reuse if cached string ends with '>' or whitespace to avoid splitting text/entities.
      // Example: "<br>&apos", then "<br>&apos;" would incorrectly split the entity into "&apos" and ";".
-@@ -167,17 +267,25 @@ static FragmentReuseResult tryAvoidParsingByCloningExistingSubtree(std::span<con
+@@ -167,32 +272,144 @@ static FragmentReuseResult tryAvoidParsingByCloningExistingSubtree(std::span<con
              return FragmentReuseResult::CannotReuse;
      }
  
++#if USE(SUMMIT)
++    // Setting a form control property need not mutate the DOM. The exact
++    // match and append paths must reject live state just like partial reuse.
++    for (RefPtr child = cachedContainer->firstChild(); child; child = child->nextSibling()) {
++        if (!subtreeHasOnlyMarkupState(*child))
++            return FragmentReuseResult::CannotReuse;
++    }
++#endif
++
 +    // The cloned children are all of the cached container's; their ends come from the cached string's record.
 +    auto cachedSpan = cachedSourceSpan<CharacterType>(cache.source);
 +    if (auto* record = findRecordedFastParse(cachedSpan.data(), cachedSpan.size()); record && record->childEnds.size() == childCount(*cachedContainer)) {
@@ -51814,20 +51855,30 @@ index 7c8dd82adeda9f46a1bfca19f99831d402297bc2..5350ad86d4f08ad330ab1adb7bfa27a0
 +    return cloneCachedPrefixAndParseSuffix(unparsedSuffix, destinationParent, contextElement, cachedContainer.get(), haveChildEnds ? &childEnds : nullptr, cache.source.length());
  }
  
- template<typename CharacterType>
+-template<typename CharacterType>
 -static FragmentReuseResult cloneCachedPrefixAndParseSuffix(std::span<const CharacterType> unparsedSuffix, ContainerNode& destinationParent, Element& contextElement, Node* cachedContainer)
-+static FragmentReuseResult cloneCachedPrefixAndParseSuffix(std::span<const CharacterType> unparsedSuffix, ContainerNode& destinationParent, Element& contextElement, Node* cachedContainer, Vector<TopLevelChildEnd>* childEnds, unsigned suffixOffset, std::optional<unsigned> childLimit)
++static void cloneCachedChildren(ContainerNode& destinationParent, Node* firstChildToClone, std::optional<unsigned> childLimit = std::nullopt)
  {
++    ASSERT(firstChildToClone);
  
-     ASSERT(cachedContainer->hasChildNodes());
- 
+-    ASSERT(cachedContainer->hasChildNodes());
+-
 -    for (RefPtr nodeToClone = cachedContainer->firstChild(); nodeToClone; nodeToClone = nodeToClone->nextSibling()) {
 +    unsigned cloned = 0;
-+    for (RefPtr nodeToClone = cachedContainer->firstChild(); nodeToClone && (!childLimit || cloned < *childLimit); nodeToClone = nodeToClone->nextSibling(), ++cloned) {
++    for (RefPtr nodeToClone = firstChildToClone; nodeToClone && (!childLimit || cloned < *childLimit); nodeToClone = nodeToClone->nextSibling(), ++cloned) {
          Ref<Node> clonedChild = nodeToClone->cloneNodeInternal(protect(destinationParent.document()), Node::CloningOperation::SelfWithShadowTree, nullptr);
          if (RefPtr nodeToCloneAsContainer = dynamicDowncast<ContainerNode>(*nodeToClone))
              nodeToCloneAsContainer->cloneSubtreeForFastParser(protect(destinationParent.document()), downcast<ContainerNode>(clonedChild), 0);
-@@ -188,11 +296,55 @@ static FragmentReuseResult cloneCachedPrefixAndParseSuffix(std::span<const Chara
+         destinationParent.parserAppendChildIntoIsolatedTree(clonedChild.get());
+     }
++}
++
++template<typename CharacterType>
++static FragmentReuseResult cloneCachedPrefixAndParseSuffix(std::span<const CharacterType> unparsedSuffix, ContainerNode& destinationParent, Element& contextElement, Node* cachedContainer, Vector<TopLevelChildEnd>* childEnds, unsigned suffixOffset, std::optional<unsigned> childLimit)
++{
++    cloneCachedChildren(destinationParent, cachedContainer->firstChild(), childLimit);
+ 
+     if (unparsedSuffix.empty())
          return FragmentReuseResult::Success;
  
      HTMLFastPathParser<CharacterType> parser { unparsedSuffix, destinationParent.document(), destinationParent };
@@ -51857,8 +51908,13 @@ index 7c8dd82adeda9f46a1bfca19f99831d402297bc2..5350ad86d4f08ad330ab1adb7bfa27a0
 +    auto limit = std::min(cachedSpan.size(), source.size());
 +    auto mismatch = std::mismatch(cachedSpan.begin(), cachedSpan.begin() + limit, source.begin());
 +    size_t commonLength = mismatch.first - cachedSpan.begin();
++#if USE(SUMMIT)
++    if (commonLength < s_minimumReusedLeadingLength)
++        commonLength = 0;
++#else
 +    if (commonLength < s_minimumReusedLeadingLength)
 +        return FragmentReuseResult::CannotReuse;
++#endif
 +
 +    unsigned reusedChildren = 0;
 +    unsigned reusedLength = 0;
@@ -51872,6 +51928,48 @@ index 7c8dd82adeda9f46a1bfca19f99831d402297bc2..5350ad86d4f08ad330ab1adb7bfa27a0
 +            reusedLength = end.offset;
 +        }
 +    }
++#if USE(SUMMIT)
++    // An edit near the front can leave most of the list unchanged. Compare whole
++    // children backwards, without crossing either copy of the reusable prefix.
++    auto& ends = record->childEnds;
++    if (source.size() - reusedLength >= s_minimumReusedLeadingLength && !ends.isEmpty() && ends.last().offset == cachedSpan.size()) {
++        RefPtr<Node> firstTrailingChild;
++        size_t firstTrailingIndex = ends.size();
++        size_t split = source.size();
++        size_t i = ends.size();
++        for (RefPtr child = cachedContainer.lastChild(); i > reusedChildren; child = child->previousSibling()) {
++            --i;
++            unsigned start = i ? ends[i - 1].offset : 0;
++            size_t length = cachedSpan.size() - start;
++            if (length > source.size() - reusedLength)
++                break;
++            size_t offset = source.size() - length;
++            if (!std::equal(cachedSpan.begin() + start, cachedSpan.begin() + ends[i].offset, source.begin() + offset) || !subtreeHasOnlyMarkupState(*child))
++                break;
++
++            // Start with a tag, never part of a text node. Require a delimiter
++            // before it so truncating the middle cannot split an entity or tag.
++            if (ends[i].isElement && (!offset || source[offset - 1] == '>' || isASCIIWhitespace(source[offset - 1]))) {
++                firstTrailingChild = child;
++                firstTrailingIndex = i;
++                split = offset;
++            }
++        }
++        if (source.size() - split >= s_minimumReusedLeadingLength) {
++            childEnds.append(ends.span().first(reusedChildren));
++            auto result = cloneCachedPrefixAndParseSuffix(source.subspan(reusedLength, split - reusedLength), destinationParent, contextElement, &cachedContainer, &childEnds, reusedLength, reusedChildren);
++            if (result != FragmentReuseResult::Success)
++                return result;
++
++            // Record offsets in the new string, including after insertions and deletions.
++            for (auto& end : ends.span().subspan(firstTrailingIndex))
++                childEnds.append({ static_cast<unsigned>(source.size() - (cachedSpan.size() - end.offset)), end.isElement });
++            haveChildEnds = true;
++            cloneCachedChildren(destinationParent, firstTrailingChild.get());
++            return FragmentReuseResult::Success;
++        }
++    }
++#endif
 +    if (reusedLength < s_minimumReusedLeadingLength)
 +        return FragmentReuseResult::CannotReuse;
 +
@@ -51883,7 +51981,7 @@ index 7c8dd82adeda9f46a1bfca19f99831d402297bc2..5350ad86d4f08ad330ab1adb7bfa27a0
  // Captures the potential outcomes for fast path html parser.
  enum class HTMLFastPathResult : uint8_t {
      Succeeded,
-@@ -324,6 +476,11 @@ public:
+@@ -324,6 +541,11 @@ public:
          , m_destinationParent(destinationParent)
          , m_parsingBuffer(source)
      {
@@ -51895,7 +51993,7 @@ index 7c8dd82adeda9f46a1bfca19f99831d402297bc2..5350ad86d4f08ad330ab1adb7bfa27a0
      }
  
      bool parse(Element& contextElement)
-@@ -353,7 +510,24 @@ public:
+@@ -353,7 +575,24 @@ public:
  
      NODELETE HTMLFastPathResult parseResult() const { return m_parseResult; }
  
@@ -51920,7 +52018,7 @@ index 7c8dd82adeda9f46a1bfca19f99831d402297bc2..5350ad86d4f08ad330ab1adb7bfa27a0
      const Ref<Document> m_document;
      const Ref<ContainerNode> m_destinationParent;
  
-@@ -370,6 +544,18 @@ private:
+@@ -370,6 +609,18 @@ private:
      Vector<char16_t> m_ucharBuffer;
      // The inline capacity matches HTMLToken::AttributeList.
      Vector<Attribute, 10> m_attributeBuffer;
@@ -51939,7 +52037,7 @@ index 7c8dd82adeda9f46a1bfca19f99831d402297bc2..5350ad86d4f08ad330ab1adb7bfa27a0
      Vector<AtomStringImpl*> m_attributeNames;
  
      struct ScanTextResult {
-@@ -914,10 +1100,13 @@ private:
+@@ -914,10 +1165,13 @@ private:
              if (parsingFailed())
                  return;
  
@@ -51955,7 +52053,7 @@ index 7c8dd82adeda9f46a1bfca19f99831d402297bc2..5350ad86d4f08ad330ab1adb7bfa27a0
  
              if (m_parsingBuffer.atEnd())
                  return;
-@@ -934,11 +1123,63 @@ private:
+@@ -934,11 +1188,63 @@ private:
              if (parsingFailed())
                  return;
              ASSERT(child);
@@ -52019,7 +52117,7 @@ index 7c8dd82adeda9f46a1bfca19f99831d402297bc2..5350ad86d4f08ad330ab1adb7bfa27a0
          m_attributeBuffer.shrink(0);
          m_attributeNames.shrink(0);
  
-@@ -970,12 +1211,31 @@ private:
+@@ -970,12 +1276,31 @@ private:
                  skipWhile<isASCIIWhitespace>(m_parsingBuffer);
              } else
                  attributeValue = emptyAtom();
@@ -52051,7 +52149,7 @@ index 7c8dd82adeda9f46a1bfca19f99831d402297bc2..5350ad86d4f08ad330ab1adb7bfa27a0
          parent.parserSetAttributes(m_attributeBuffer, Element::AttributeModificationReason::ParserFastPath);
          if (hasDuplicateAttributes) [[unlikely]]
              parent.setHasDuplicateAttribute(true);
-@@ -1127,14 +1387,30 @@ static bool canUseFastPath(Element& contextElement, OptionSet<ParserContentPolic
+@@ -1127,14 +1452,30 @@ static bool canUseFastPath(Element& contextElement, OptionSet<ParserContentPolic
  template<typename CharacterType>
  static bool tryFastParsingHTMLFragmentImpl(std::span<const CharacterType> source, Document& document, ContainerNode& destinationParent, Element& contextElement)
  {
@@ -169529,7 +169627,7 @@ index 75e86f25addedbd99002a48bb5dce0b06c3b16ef..676e87e57dbf013b6757f94fb8f51dec
  
      if (wasFixed) {
 diff --git a/Source/WebCore/style/ElementRuleCollector.cpp b/Source/WebCore/style/ElementRuleCollector.cpp
-index 9545aadf27d67a607507aaeabb700567710229b9..29ec7564891af7549cad31e8b53df727611399e9 100644
+index 9545aadf27d67a607507aaeabb700567710229b9..58fa069db14819b79c6c46b2f32dc3207c78d4a6 100644
 --- a/Source/WebCore/style/ElementRuleCollector.cpp
 +++ b/Source/WebCore/style/ElementRuleCollector.cpp
 @@ -103,6 +103,9 @@ ElementRuleCollector::ElementRuleCollector(const Element& element, const ScopeRu
@@ -169558,6 +169656,83 @@ index 9545aadf27d67a607507aaeabb700567710229b9..29ec7564891af7549cad31e8b53df727
          break;
  
      case DeclarationOrigin::Quirk:
+@@ -232,6 +244,10 @@ void ElementRuleCollector::collectMatchingRules(const RuleSet& ruleSet, const Ma
+ {
+     ASSERT_WITH_MESSAGE(!(m_mode == SelectorChecker::Mode::StyleInvalidation && m_pseudoElementRequest), "When in StyleInvalidation or SharingRules, SelectorChecker does not try to match the pseudo ID. While ElementRuleCollector supports matching a particular pseudoId in this case, this would indicate a error at the call site since matching a particular element should be unnecessary.");
+ 
++#if USE(SUMMIT)
++    if (!ruleSet.ruleCount())
++        return;
++#endif
+     auto& element = this->element();
+     if (element.isInUserAgentShadowTree())
+         collectMatchingUserAgentPartRules(ruleSet, matchRequest);
+@@ -266,6 +282,19 @@ void ElementRuleCollector::collectMatchingRules(const RuleSet& ruleSet, const Ma
+ 
+     if (element.isLink())
+         collectMatchingRulesForList(ruleSet.linkPseudoClassRules(), ruleSet, matchRequest);
++#if USE(SUMMIT)
++    // Avoid consulting the inspector, shadow tree and frame for absent selectors.
++    if (!ruleSet.focusPseudoClassRules().isEmpty() && matchesFocusPseudoClass(element))
++        collectMatchingRulesForListSlow(ruleSet.focusPseudoClassRules(), ruleSet, matchRequest);
++    if (!ruleSet.focusVisiblePseudoClassRules().isEmpty() && matchesFocusVisiblePseudoClass(element))
++        collectMatchingRulesForListSlow(ruleSet.focusVisiblePseudoClassRules(), ruleSet, matchRequest);
++#if ENABLE(FULLSCREEN_API)
++    if (!ruleSet.fullscreenPseudoClassRules().isEmpty()) {
++        if (auto* fullscreen = element.document().fullscreenIfExists(); fullscreen && fullscreen->isFullscreen())
++            collectMatchingRulesForListSlow(ruleSet.fullscreenPseudoClassRules(), ruleSet, matchRequest);
++    }
++#endif
++#else
+     if (matchesFocusPseudoClass(element))
+         collectMatchingRulesForList(ruleSet.focusPseudoClassRules(), ruleSet, matchRequest);
+     if (matchesFocusVisiblePseudoClass(element))
+@@ -273,6 +302,7 @@ void ElementRuleCollector::collectMatchingRules(const RuleSet& ruleSet, const Ma
+ #if ENABLE(FULLSCREEN_API)
+     if (auto* fullscreen = element.document().fullscreenIfExists(); fullscreen && fullscreen->isFullscreen())
+         collectMatchingRulesForList(ruleSet.fullscreenPseudoClassRules(), ruleSet, matchRequest);
++#endif
+ #endif
+     if (&element == element.document().documentElement())
+         collectMatchingRulesForList(ruleSet.rootElementRules(), ruleSet, matchRequest);
+@@ -752,6 +782,11 @@ void ElementRuleCollector::collectMatchingRulesForListSlow(const RuleSet::RuleDa
+     }
+ }
+ 
++#if USE(SUMMIT)
++// Keep the evaluator and scope search out of the per-list stack frame.
++// Most lists never use either, including during style invalidation.
++NEVER_INLINE
++#endif
+ bool ElementRuleCollector::containerQueriesMatch(const RuleData& ruleData, const RuleSet& ruleSet, const MatchRequest& matchRequest)
+ {
+     auto queries = ruleSet.containerQueriesFor(ruleData);
+@@ -779,6 +814,9 @@ bool ElementRuleCollector::containerQueriesMatch(const RuleData& ruleData, const
+     return true;
+ }
+ 
++#if USE(SUMMIT)
++NEVER_INLINE
++#endif
+ std::pair<bool, std::optional<Vector<ElementRuleCollector::ScopingRootWithDistance>>> ElementRuleCollector::scopeRulesMatch(const RuleData& ruleData, const RuleSet& ruleSet, const MatchRequest& matchRequest)
+ {
+     auto scopeRules = ruleSet.scopeRulesFor(ruleData);
+@@ -976,6 +1014,15 @@ NODELETE static inline bool compareRules(MatchedRule r1, MatchedRule r2)
+ 
+ void ElementRuleCollector::sortMatchedRules()
+ {
++#if USE(SUMMIT)
++    if (m_matchedRules.size() < 2)
++        return;
++    if (m_matchedRules.size() == 2) {
++        if (compareRules(m_matchedRules[1], m_matchedRules[0]))
++            std::swap(m_matchedRules[0], m_matchedRules[1]);
++        return;
++    }
++#endif
+     std::ranges::sort(m_matchedRules, compareRules);
+ }
+ 
 diff --git a/Source/WebCore/style/ElementRuleCollector.h b/Source/WebCore/style/ElementRuleCollector.h
 index af1667aaa5ab46c7a3330cd80a4628374227c38c..7acd6f77e66e610ecfec59a148a7dae73206b9c8 100644
 --- a/Source/WebCore/style/ElementRuleCollector.h

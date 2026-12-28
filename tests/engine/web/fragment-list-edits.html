@@ -1,0 +1,80 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>FAIL</title>
+<script>
+"use strict";
+try {
+    const host = document.createElement("div");
+    // The form ancestor forces the reference through the full fragment parser.
+    const reference = document.createElement("form").appendChild(document.createElement("div"));
+    function render(html, label) {
+        const oldChild = host.lastChild;
+        host.innerHTML = html;
+        reference.innerHTML = html;
+        if (!host.isEqualNode(reference) || (oldChild && oldChild.parentNode))
+            throw new Error(label + " tree or node identity");
+        for (const input of host.querySelectorAll("input")) {
+            if (input.indeterminate || input.checked !== input.defaultChecked || input.value !== input.defaultValue)
+                throw new Error(label + " retained control state");
+        }
+    }
+
+    for (const word of ["café", "東京"]) {
+        const rows = Array.from({ length: 48 }, (_, i) =>
+            '<div class="item"><span title="&amp;">' + word + i + '</span></div>\n  ');
+        const controls = '<div><input type="checkbox" value="yes" checked><input value="fresh"></div>';
+        const head = rows.slice(0, 21).join("");
+        const tail = rows.slice(21).join("") + controls;
+        const original = head + tail;
+        render(original, "initial");
+        render(tail, "delete leading rows");
+        render(original, "insert leading rows");
+        render(head + "<b>new</b>\n  " + tail, "insert middle");
+        render(head + "<i>replacement</i>\n  " + tail, "replace middle");
+        render(head + tail, "delete middle");
+        render(head + "more &amp; text " + tail, "text boundary");
+        render("a&#38;" + tail, "entity boundary");
+        render("<div>" + tail, "unclosed container");
+        render("<span title='unfinished >" + tail, "unclosed attribute");
+        render(original, "restore");
+
+        for (const [label, html] of [
+            ["unchanged", original],
+            ["append", original + "<br>"],
+            ["replace first", "<b>changed</b>" + tail],
+            ["replace last", original + "<span>end</span>"]
+        ]) {
+            render(label === "replace last" ? original + "<br>" : original, "reset");
+            const [box, field] = host.querySelectorAll("input");
+            box.checked = false;
+            box.indeterminate = true;
+            field.value = "edited";
+            render(html, label);
+        }
+        render(original, "reset checkbox");
+        host.querySelector("input").indeterminate = true;
+        render("<b>other</b>" + tail, "indeterminate only");
+        host.lastChild.firstChild.remove();
+        render(original, "mutated subtree");
+    }
+    // The replacement is observable, construction inside the temporary
+    // fragment is not. Detached descendants retain transient registrations.
+    const observer = new MutationObserver(() => {});
+    observer.observe(host, {childList: true, subtree: true});
+    const first = "<div><span>one</span></div>";
+    const rest = "<i>two</i>".repeat(80);
+    host.innerHTML = first + rest;
+    observer.takeRecords();
+    const removed = host.firstChild;
+    host.innerHTML = "<div>changed</div>" + rest;
+    removed.appendChild(document.createElement("b"));
+    const records = observer.takeRecords();
+    if (records.length !== 2 || records[0].target !== host || records[0].addedNodes.length !== 81
+        || records[0].removedNodes[0] !== removed || records[1].target !== removed)
+        throw new Error("child-list notifications");
+    observer.disconnect();
+    document.title = "PASS";
+} catch (error) {
+    document.title = "FAIL " + error.message;
+}
+</script>
