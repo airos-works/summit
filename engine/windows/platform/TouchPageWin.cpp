@@ -1,12 +1,14 @@
 // The page's side of touch on Windows (#906): pointer events of the type
 // "touch", scrolling with a glide, zoom about the fingers and the word under
 // a long press. The page's window (TouchInputWin.cpp) recognizes the gesture.
-// Touch events (touchstart and the like) are not built.
+// Dispatch pointer events first, followed by the page's TouchEvents (#910).
 #include "config.h"
 #include "WebPage.h"
 
 #include "TouchTargetWin.h"
 #include "WebEventConversion.h"
+#include "WebTouchEvent.h"
+#include <WebCore/PlatformTouchEvent.h>
 #include <WebCore/ContainerNodeInlines.h>
 #include <WebCore/Document.h>
 #include <WebCore/Editor.h>
@@ -27,6 +29,7 @@
 #include <WebCore/PlatformMouseEvent.h>
 #include <WebCore/PointerCaptureController.h>
 #include <WebCore/PointerEventTypeNames.h>
+#include <WebCore/RemoteFrameGeometryTransformer.h>
 #include <WebCore/RenderBoxInlines.h>
 #include <WebCore/RenderLayer.h>
 #include <WebCore/RenderLayerScrollableArea.h>
@@ -95,6 +98,8 @@ private:
     FloatSize m_velocity;
     MonotonicTime m_glideTime;
     FloatPoint m_last;
+    Vector<WebPlatformTouchPoint> m_contacts;
+    bool dispatchTouch(LocalFrame&, uint8_t phase, PointerID, FloatPoint, OptionSet<WebEventModifier>);
     VisibleSelection m_word;
 };
 
@@ -175,6 +180,39 @@ bool TouchPage::moves(const Scroller& scroller, FloatSize delta) const
     return scrolls(scroller, ScrollEventAxis::Vertical) && (delta.height() > 0 ? position.y() < area->maximumScrollPosition().y() : position.y() > area->minimumScrollPosition().y());
 }
 
+// WM_POINTER reports one contact at a time. WebCore uses the complete
+// snapshot to keep touches and targetTouches, including stationary fingers.
+bool TouchPage::dispatchTouch(LocalFrame& frame, uint8_t phase, PointerID id, FloatPoint point, OptionSet<WebEventModifier> modifiers)
+{
+    using namespace SummitTouch;
+    using State = WebPlatformTouchPoint::State;
+    RefPtr view = frame.view();
+    if (!view)
+        return false;
+    auto index = m_contacts.findIf([&](auto& contact) { return contact.id() == id; });
+    if (phase != Began && index == notFound)
+        return false;
+
+    auto screen = view->contentsToScreen(IntRect { view->windowToContents(flooredIntPoint(point)), IntSize { } }).location();
+    auto state = phase == Began ? State::Pressed : phase == Moved ? State::Moved : phase == Ended ? State::Released : State::Cancelled;
+    WebPlatformTouchPoint changed { static_cast<uint32_t>(id), state, DoublePoint { screen }, DoublePoint { point.x(), point.y() }, DoubleSize { 1, 1 }, 0, phase == Ended || phase == Cancelled ? 0.f : 0.5f };
+    if (index == notFound) {
+        index = m_contacts.size();
+        m_contacts.append(changed);
+    } else
+        m_contacts[index] = changed;
+    WebTouchEventData data;
+    data.touchPoints = m_contacts;
+    if (phase == Ended || phase == Cancelled)
+        m_contacts.removeAt(index);
+    else
+        m_contacts[index] = WebPlatformTouchPoint { changed.id(), State::Stationary, changed.screenPosition(), changed.position(), changed.radius(), 0, changed.force() };
+
+    auto type = phase == Began ? WebEventType::TouchStart : phase == Moved ? WebEventType::TouchMove : phase == Ended ? WebEventType::TouchEnd : WebEventType::TouchCancel;
+    Ref event = WebTouchEvent::create({ type, modifiers, MonotonicTime::now() }, WTF::move(data));
+    return frame.eventHandler().handleTouchEvent(platform(event.get())).value_or(false);
+}
+
 uint8_t TouchPage::pointer(uint8_t phase, PointerID id, bool primary, FloatPoint point, OptionSet<WebEventModifier> modifiers)
 {
     using namespace SummitTouch;
@@ -188,6 +226,7 @@ uint8_t TouchPage::pointer(uint8_t phase, PointerID id, bool primary, FloatPoint
     if (phase == Began) {
         if (primary) {
             controller.forgetTouchesSummit();
+            m_contacts.clear();
             if (m_timer.isActive()) {
                 endScroll();
                 answer |= StoppedFling;
@@ -199,6 +238,7 @@ uint8_t TouchPage::pointer(uint8_t phase, PointerID id, bool primary, FloatPoint
     auto documentPoint = mainFrame->view()->windowToContents(flooredIntPoint(point));
     if (phase == Cancelled) {
         controller.cancelPointer(id, documentPoint);
+        dispatchTouch(*mainFrame, phase, id, point, modifiers);
         return 0;
     }
 
@@ -253,8 +293,11 @@ uint8_t TouchPage::pointer(uint8_t phase, PointerID id, bool primary, FloatPoint
         target = captured;
         document = &target->document();
     }
-    if (!target || !document)
+    if (!target || !document) {
+        if (phase != Began && dispatchTouch(*mainFrame, phase, id, point, modifiers))
+            answer |= TouchPrevented;
         return answer;
+    }
 
     std::optional<UserGestureIndicator> gesture;
     if (phase == Ended)
@@ -270,6 +313,8 @@ uint8_t TouchPage::pointer(uint8_t phase, PointerID id, bool primary, FloatPoint
     Ref mouse = MouseEvent::create(phase == Began ? names.mousedownEvent : phase == Ended ? names.mouseupEvent : names.mousemoveEvent, document->windowProxy(), event, { }, { }, 0, nullptr);
     if (controller.dispatchTouchSummit(*target, mouse, id, primary) && phase == Began)
         answer |= Prevented;
+    if (dispatchTouch(*mainFrame, phase, id, point, modifiers))
+        answer |= TouchPrevented;
     return answer;
 }
 

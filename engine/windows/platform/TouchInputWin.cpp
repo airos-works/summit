@@ -3,9 +3,7 @@
 // The page is asked with every finger that comes down, since touch-action
 // decides whether a drag scrolls. Then:
 //   a drag that may scroll     pointercancel, and the page moves
-//   a drag that may not        pointer events, and mouse events beside them:
-//                              there are no touch events for the pages that
-//                              would otherwise listen to those
+//   a drag the page takes     pointer and touch events, no native scroll
 //   a tap                      pointer events, then the mouse events and the click
 //   a long press               the word, or the menu when the finger goes
 #include "config.h"
@@ -100,22 +98,40 @@ bool TouchInput::handle(UINT message, WPARAM wParam, LPARAM lParam)
     return true;
 }
 
-void TouchInput::send(uint8_t phase, Contact& contact, bool primary)
+void TouchInput::send(uint8_t phase, Contact& contact, bool primary, Gesture& gesture, bool tapAfter)
 {
     Ref page = m_page.get();
     if (!contact.announced || !page->hasRunningProcess())
         return;
-    page->legacyMainFrameProcess().sendWithAsyncReply(Messages::WebPage::TouchPointerSummit(phase, contact.id, primary, contact.now, modifiers()), [weakThis = WeakPtr { *this }, gesture = m_gesture, id = contact.id, phase](uint8_t target) {
+    // Wait through the move that crosses the threshold. A busy page may
+    // always have newer moves in flight, even when it lets the drag scroll.
+    bool decidingMove = phase == Moved && !gesture.crossedSlop && (gesture.mode == Mode::Press || gesture.mode == Mode::Held);
+    if (decidingMove) {
+        ++gesture.pendingMoves;
+        gesture.crossedSlop = gesture.two
+            ? std::abs(spread(gesture) - gesture.spread) > kZoomSlop || (middle(gesture) - gesture.last).diagonalLength() > kSlop
+            : (contact.now - contact.start).diagonalLength() > kSlop;
+    }
+    page->legacyMainFrameProcess().sendWithAsyncReply(Messages::WebPage::TouchPointerSummit(phase, contact.id, primary, contact.now, modifiers()), [weakThis = WeakPtr { *this }, gesture = Ref { gesture }, id = contact.id, phase, decidingMove, tapAfter](uint8_t target) {
         RefPtr protectedThis = weakThis.get();
-        if (phase != Began || !protectedThis || !gesture)
+        if (!protectedThis)
             return;
-        for (auto& contact : gesture->contacts) {
-            if (contact.id == id)
-                contact.target = target & kAllTargets;
-        }
-        if (target & StoppedFling)
-            gesture->stoppedFling = true;
-        protectedThis->decide(*gesture);
+        if (target & TouchPrevented)
+            gesture->touchPrevented = true;
+        if (tapAfter && !gesture->touchPrevented)
+            protectedThis->tap(gesture);
+        if (decidingMove)
+            --gesture->pendingMoves;
+        else if (phase == Began) {
+            for (auto& contact : gesture->contacts) {
+                if (contact.id == id)
+                    contact.target = target & kAllTargets;
+            }
+            if (target & StoppedFling)
+                gesture->stoppedFling = true;
+        } else
+            return;
+        protectedThis->decide(gesture);
     }, page->webPageIDInMainFrameProcess());
 }
 
@@ -141,6 +157,7 @@ void TouchInput::down(UINT32 system, FloatPoint point)
     gesture->contacts.append(contact);
     gesture->samples.append({ MonotonicTime::now(), point });
     if (!first) {
+        gesture->crossedSlop = false;
         gesture->two = gesture->contacts.size() == 2 && gesture->contacts[0].down;
         gesture->spread = spread(gesture);
         gesture->last = middle(gesture);
@@ -148,7 +165,7 @@ void TouchInput::down(UINT32 system, FloatPoint point)
         if (gesture->mode == Mode::Scroll && gesture->two)
             gesture->zooms = gesture->contacts[0].target.value_or(0) & Zoom;
     }
-    send(Began, gesture->contacts.last(), first);
+    send(Began, gesture->contacts.last(), first, gesture);
 }
 
 FloatPoint TouchInput::middle(const Gesture& gesture) const
@@ -189,11 +206,11 @@ void TouchInput::move(Gesture& gesture, Contact& contact, FloatPoint point)
     switch (gesture.mode) {
     case Mode::Press:
     case Mode::Held:
-        send(Moved, contact, primary);
+        send(Moved, contact, primary, gesture);
         decide(gesture);
         break;
     case Mode::Page:
-        send(Moved, contact, primary);
+        send(Moved, contact, primary, gesture);
         if (primary && gesture.draggingMouse)
             mouse(WebEventType::MouseMove, false, contact.now, contact.id, 1, true);
         break;
@@ -227,6 +244,15 @@ void TouchInput::decide(Gesture& gesture)
         if (!contact.target)
             return;
     }
+    // The finger can cross the threshold before the web process answers.
+    // A passive listener cannot cancel the event and never takes this path.
+    if (gesture.touchPrevented) {
+        stopTimer(gesture);
+        giveToPage(gesture);
+        return;
+    }
+    if (gesture.pendingMoves)
+        return;
     auto& first = gesture.contacts.first();
     auto target = *first.target;
 
@@ -242,7 +268,7 @@ void TouchInput::decide(Gesture& gesture)
         bool zooms = first.down && second.down && target & Zoom && *second.target & Zoom;
         bool pans = (target & (PanX | PanY)) && (*second.target & (PanX | PanY));
         if (!zooms && !pans) {
-            pageHasBoth(gesture);
+            giveToPage(gesture);
             return;
         }
         bool apart = std::abs(spread(gesture) - gesture.spread) > kZoomSlop;
@@ -251,8 +277,8 @@ void TouchInput::decide(Gesture& gesture)
             gesture.zooms = zooms;
             beginScroll(gesture);
         } else if (!first.down && !second.down) {
-            send(Ended, first, true);
-            send(Ended, second, false);
+            send(Ended, first, true, gesture);
+            send(Ended, second, false, gesture);
             gesture.mode = Mode::Done;
         }
         return;
@@ -289,11 +315,9 @@ void TouchInput::decide(Gesture& gesture)
         stopTimer(gesture);
         bool held = gesture.mode == Mode::Held;
         gesture.mode = Mode::Done;
-        send(Ended, first, true);
+        send(Ended, first, true, gesture, !held && !gesture.stoppedFling);
         if (held)
             menu(first.now, first.id);
-        else if (!gesture.stoppedFling)
-            tap(gesture);
         return;
     }
     if (gesture.pressedLong && gesture.mode == Mode::Press)
@@ -310,7 +334,7 @@ void TouchInput::stopTimer(const Gesture& gesture)
 void TouchInput::cancelPointers(Gesture& gesture)
 {
     for (auto& contact : gesture.contacts) {
-        send(Cancelled, contact, &contact == &gesture.contacts.first());
+        send(Cancelled, contact, &contact == &gesture.contacts.first(), gesture);
         contact.announced = false;
     }
 }
@@ -414,7 +438,7 @@ void TouchInput::beginPage(Gesture& gesture, bool atOnce)
             mouse(WebEventType::MouseMove, false, first.now, first.id, 1, true);
     }
     if (!first.down) {
-        send(Ended, first, true);
+        send(Ended, first, true, gesture);
         if (std::exchange(gesture.draggingMouse, false))
             mouse(WebEventType::MouseUp, false, first.now, first.id, 1, true);
         gesture.mode = Mode::Done;
@@ -423,14 +447,14 @@ void TouchInput::beginPage(Gesture& gesture, bool atOnce)
 
 // A map zooms with two fingers by itself. Fingers that went before the page
 // had answered are reported now.
-void TouchInput::pageHasBoth(Gesture& gesture)
+void TouchInput::giveToPage(Gesture& gesture)
 {
     gesture.mode = Mode::Page;
     bool any = false;
     for (auto& contact : gesture.contacts) {
         any = any || contact.down;
         if (!contact.down)
-            send(Ended, contact, &contact == &gesture.contacts.first());
+            send(Ended, contact, &contact == &gesture.contacts.first(), gesture);
     }
     if (!any)
         gesture.mode = Mode::Done;
@@ -451,13 +475,13 @@ void TouchInput::up(Gesture& gesture, Contact& contact)
         // The release of a finger the page has not answered waits for the
         // answer: a flick can be over before, and must end in pointercancel.
         if (gesture.contacts.size() > 1 && contact.target) {
-            send(Ended, contact, primary);
+            send(Ended, contact, primary, gesture);
             contact.announced = false;
         }
         decide(gesture);
         break;
     case Mode::Page:
-        send(Ended, contact, primary);
+        send(Ended, contact, primary, gesture);
         if (primary && std::exchange(gesture.draggingMouse, false))
             mouse(WebEventType::MouseUp, false, contact.now, contact.id, 1, true);
         if (last)
@@ -526,7 +550,7 @@ void TouchInput::longPress()
     if (!gesture || gesture->mode != Mode::Press || gesture->contacts.size() != 1 || !gesture->contacts.first().down)
         return;
     gesture->pressedLong = true;
-    if (!gesture->contacts.first().target)
+    if (!gesture->contacts.first().target || gesture->pendingMoves)
         return;
     gesture->mode = Mode::Held;
     ::SetFocus(m_window);

@@ -72,6 +72,9 @@ private:
         bool vertical { true };
         bool pressedLong { false };
         bool stoppedFling { false };
+        bool touchPrevented { false };
+        bool crossedSlop { false };
+        unsigned pendingMoves { 0 };
         bool draggingMouse { false }; // the page also has a mouse button down
         WebCore::FloatSize waiting;
         double waitingZoom { 1 };
@@ -87,12 +90,12 @@ private:
     void decide(Gesture&);
     void beginScroll(Gesture&);
     void beginPage(Gesture&, bool atOnce);
-    void pageHasBoth(Gesture&);
+    void giveToPage(Gesture&);
     void follow(Gesture&);
     void flush(Gesture&, uint8_t phase, WebCore::FloatSize velocity = { });
     void tap(Gesture&);
     void menu(WebCore::FloatPoint, WebCore::PointerID);
-    void send(uint8_t phase, Contact&, bool primary);
+    void send(uint8_t phase, Contact&, bool primary, Gesture&, bool tapAfter = false);
     void cancelPointers(Gesture&);
     void stopTimer(const Gesture&);
     void mouse(WebEventType, bool right, WebCore::FloatPoint, WebCore::PointerID, int clicks, bool ofDrag);

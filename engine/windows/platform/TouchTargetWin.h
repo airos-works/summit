@@ -12,8 +12,9 @@ enum Target : uint8_t {
     Zoom = 1 << 2,          // touch-action allows two fingers to zoom
     MouseNow = 1 << 3,      // a scroll bar: the finger is the mouse from the start
     StoppedFling = 1 << 4,  // the finger stopped a page that was still gliding
-    Draggable = 1 << 6,    // a long press and move can start a drag
     Prevented = 1 << 5,     // the page prevented pointerdown: no mouse events
+    Draggable = 1 << 6,    // a long press and move can start a drag
+    TouchPrevented = 1 << 7, // a non-passive touch listener took the gesture
 };
 constexpr uint8_t kAllTargets = PanX | PanY | Zoom | MouseNow | StoppedFling | Prevented | Draggable;
 

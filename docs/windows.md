@@ -126,6 +126,9 @@ when the proxy or the network changes (`engine/windows/connections.patch`,
   a notice with a **Stop** button shows what it uses. The toolbar menu's
   **Forget camera and microphone choice for this site** revokes a saved
   answer. Tor windows can't use cameras, microphones, screens or WebRTC.
+  For TURN over TLS, WebRTC uses the installed Windows server authorities
+  and checks the Windows list of distrusted certificates (#1057). The
+  verification callback makes no separate network requests to fetch roots.
 * Ctrl+Shift+A opens [Manage extensions](#extensions) in a regular window
   (Ctrl+Shift+X until December 2026: 1Password and Proton Pass open with it).
   Alt+X opens the toolbar menu with actions for the current tab.
@@ -742,7 +745,7 @@ then: the menu itself must fit on a small laptop's screen at 150 %.
 * A toolbar menu opens at its button. Each letter is underlined once in a menu (`src/core/AccessKeys.h`), and menus and
   tips show the keys chosen under Settings → Shortcuts (`windows/MenuLook.cpp`).
 
-### Touch (#906)
+### Touch (#906, #910)
 
 [touch.html](../tests/windows/touch.html) shows page and inner scroll positions, zoom, pointer type,
 clicks and cancellations. The Windows 10 tests used injected touch and pen input at 200% display
@@ -763,9 +766,14 @@ Pages get pointer events of type `touch` and a `pointercancel` when scrolling be
 recognizes the gesture in `engine/windows/platform/TouchInputWin.cpp`. The page reports what
 `touch-action` allows and handles scrolling in `TouchPageWin.cpp`.
 
-Windows builds keep `ENABLE_TOUCH_EVENTS` off. Pages that rely on `touchstart` and related events
-can use pointer events instead. A drag on a slider, map or carousel that keeps the gesture can
-also deliver mouse movement without a click on release.
+Windows also sends touch events after the corresponding pointer events. A non-passive listener
+can prevent scrolling during `touchstart` or `touchmove`. Once scrolling starts, the page gets
+`pointercancel` and `touchcancel`. Preventing `touchend` suppresses the tap's click. Add
+`?prevent=touchmove` to the test page and drag outside the boxes, then repeat with
+`?prevent=touchmove&passive` to compare the two behaviours.
+
+The Windows digitizer determines whether pages see `ontouchstart` and the maximum number of
+contacts in `navigator.maxTouchPoints`. Tor windows always report zero and hide the attribute.
 
 ## Settings
 
