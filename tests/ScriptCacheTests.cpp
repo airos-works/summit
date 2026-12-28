@@ -116,10 +116,10 @@ int main()
         Check(!fs::exists(files.a), "and none is kept");
     }
     {
-        setenv("SUMMIT_BYTECODE_CACHE", "1", 1);
+        unsetenv("SUMMIT_BYTECODE_CACHE");
         Start(gRoot);
         const char* folder = std::getenv("WEBKIT_HAIKU_BYTECODE_CACHE");
-        Check(folder && folder == (gRoot / "compiled-scripts").string(), "the engine is told the folder");
+        Check(folder && folder == (gRoot / "compiled-scripts").string(), "the default gives the engine a folder");
         const auto file = File("compiled-scripts/e1/a.example-1/one.script");
         Remove({ 0, { "a.example" }, { }, 0 });
         Check(!fs::exists(file), "Remove() works in that folder");
@@ -139,9 +139,13 @@ int main()
         Start(gRoot);
         Check(!fs::exists(other), "also when the run ended between the two steps");
         File("compiled-scripts/e1/a.example-1/one.script");
-        unsetenv("SUMMIT_BYTECODE_CACHE");
+        setenv("SUMMIT_BYTECODE_CACHE", "0", 1);
         Start(gRoot);
         Check(!std::getenv("WEBKIT_HAIKU_BYTECODE_CACHE") && !fs::exists(gRoot / "compiled-scripts"), "off: no folder, and what was there goes");
+        setenv("SUMMIT_BYTECODE_CACHE", "1", 1);
+        Start(gRoot);
+        Check(std::getenv("WEBKIT_HAIKU_BYTECODE_CACHE"), "can explicitly enable caching again");
+        unsetenv("SUMMIT_BYTECODE_CACHE");
     }
     fs::remove_all(gRoot);
     if (!gFailures)

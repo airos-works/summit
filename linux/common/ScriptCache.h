@@ -24,8 +24,8 @@ struct Removal {
 };
 
 // Before the first page: tells the engine the folder, in the profile's cache.
-// Only with SUMMIT_BYTECODE_CACHE=1 as long as #1074 is not decided. What an
-// earlier start left goes when it is off.
+// SUMMIT_BYTECODE_CACHE=0 turns it off and removes what an
+// earlier start left.
 void Start(const std::filesystem::path& cacheFolder);
 
 // Of the folder Start() was given; nothing before that.

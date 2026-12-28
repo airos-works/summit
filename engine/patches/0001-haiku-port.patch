@@ -203212,10 +203212,10 @@ index 0000000000000000000000000000000000000000..d3820297b3485b7ea4aa71daf78b19e4
 +#endif
 diff --git a/Source/WebKit/Platform/summit/SummitBytecodeCache.cpp b/Source/WebKit/Platform/summit/SummitBytecodeCache.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..70d66de7d71e511e693b8c1e4d797e989828dff0
+index 0000000000000000000000000000000000000000..7466c8fa143dd7f975e68ce0275d9b4bc995b465
 --- /dev/null
 +++ b/Source/WebKit/Platform/summit/SummitBytecodeCache.cpp
-@@ -0,0 +1,277 @@
+@@ -0,0 +1,305 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -203225,6 +203225,9 @@ index 0000000000000000000000000000000000000000..70d66de7d71e511e693b8c1e4d797e98
 +
 +#include "NetworkConnectionToWebProcessMessages.h"
 +#include "NetworkProcessConnection.h"
++#if USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID)
++#include "NetworkCacheKey.h"
++#endif
 +#include "WebProcess.h"
 +#include <JavaScriptCore/JSCBytecodeCacheVersion.h>
 +#include <WebCore/ScriptBytecodeCacheStore.h>
@@ -203297,12 +203300,11 @@ index 0000000000000000000000000000000000000000..70d66de7d71e511e693b8c1e4d797e98
 +    Vector<Entry> entries;
 +    uint64_t total = 0;
 +    time_t now = time(nullptr);
-+    for (auto& siteName : FileSystem::listDirectory(current.impl())) {
-+        String site = FileSystem::pathByAppendingComponent(current, siteName);
++    auto scanSite = [&](const String& site) {
 +        // Files of builds before the site folders (summit#461).
 +        if (FileSystem::fileType(site.impl()) != FileSystem::FileType::Directory) {
 +            FileSystem::deleteFile(site.impl());
-+            continue;
++            return;
 +        }
 +        unsigned files = 0;
 +        for (auto& name : FileSystem::listDirectory(site.impl())) {
@@ -203322,6 +203324,22 @@ index 0000000000000000000000000000000000000000..70d66de7d71e511e693b8c1e4d797e98
 +        }
 +        if (!files)
 +            FileSystem::deleteEmptyDirectory(site.impl());
++    };
++    for (auto& entry : FileSystem::listDirectory(current.impl())) {
++        String folder = FileSystem::pathByAppendingComponent(current, entry);
++#if USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID)
++        // The Linux shells clear sites by their HTTP cache partition name
++        // under each session (linux/common/ScriptCache.cpp, #1074).
++        if (FileSystem::fileType(folder.impl()) != FileSystem::FileType::Directory) {
++            FileSystem::deleteFile(folder.impl());
++            continue;
++        }
++        for (auto& site : FileSystem::listDirectory(folder.impl()))
++            scanSite(FileSystem::pathByAppendingComponent(folder, site));
++        FileSystem::deleteEmptyDirectory(folder.impl());
++#else
++        scanSite(folder);
++#endif
 +    }
 +    auto limit = directoryLimit(current, total);
 +    if (total <= limit)
@@ -203392,7 +203410,17 @@ index 0000000000000000000000000000000000000000..70d66de7d71e511e693b8c1e4d797e98
 +    auto& base = directory();
 +    if (base.isNull() || sessionID.isEphemeral() || site.isEmpty() || site.string().contains('/') || site.string().startsWith('.') || !isValidName(name))
 +        return { };
++#if USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID)
++    // Don't put the names of the sites visited in Linux cache paths. Use
++    // the HTTP cache's naming scheme with a salt of our own.
++    static const auto salt = FileSystem::readOrMakeSalt(FileSystem::pathByAppendingComponent(FileSystem::parentPath(base.impl()), "salt"_s).get());
++    if (!salt)
++        return { };
++    auto sessionDirectory = FileSystem::pathByAppendingComponent(base, makeString(hex(sessionID.toUInt64())));
++    auto siteDirectory = FileSystem::pathByAppendingComponent(sessionDirectory, NetworkCache::Key::partitionToPartitionHashAsString(site.string(), *salt));
++#else
 +    auto siteDirectory = FileSystem::pathByAppendingComponent(base, makeString(site.string(), '-', hex(sessionID.toUInt64())));
++#endif
 +    return FileSystem::pathByAppendingComponent(siteDirectory, name);
 +}
 +

@@ -123,7 +123,8 @@ void Start(const fs::path& cacheFolder)
     auto sealed = folder;
     sealed += kSealed;
     std::error_code ignored;
-    if (!setting || std::strcmp(setting, "1")) {
+    if (setting && std::strcmp(setting, "1")) {
+        gFolder.clear();
         unsetenv(kFolderVariable);
         fs::remove_all(folder, ignored);
         fs::remove_all(sealed, ignored);

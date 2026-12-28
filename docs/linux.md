@@ -1037,6 +1037,19 @@ certificate exceptions and bounce tracking protection.
   To"); a connection a newer version adds waits for Allow or Keep Off there,
   and the first window says so in a notice (docs/browser-privacy.md).
 
+### Compiled JavaScript (#1074)
+
+GNOME and KDE keep compiled scripts between visits in the profile's
+`compiled-scripts` cache. Private and Tor windows use ephemeral sessions
+and never read or write those files. Each container has its own folder
+and each top-level site has a salted partition name. Clearing the cache
+and forgetting a site also remove its compiled scripts.
+
+The network process checks the cache budget during writes and after
+startup. It targets 1% of available space, bounded between 16 and 320 MiB,
+and evicts the oldest files first. Set `SUMMIT_BYTECODE_CACHE=0` before
+starting Summit to disable the cache and remove previously saved scripts.
+
 ## History, bookmarks, the reading list and tabs
 
 The pages are air/OS's (`core/InternalPages`), served on the `summit:` scheme
@@ -1436,6 +1449,12 @@ process starts without an address. **Open Summit at login** writes
 `~/.config/autostart/works.airos.Summit.desktop` (`DefaultBrowser.cpp`), from
 the installed desktop file's program or the AppImage, whose path is put right
 when the AppImage was moved; the desktop's own switch for it is honoured.
+
+For a saved session of at least 100 tabs across multiple windows, Summit
+can open the front window first and restore each remaining window between
+input and drawing updates (#1289). The saved session still includes
+windows waiting to open. Shared tab strips, configured start pages and
+already running extensions require the complete session at once.
 
 `Closing.cpp` asks before closing a window or a group with several tabs and
 before quitting while files download (core's `CloseQuestions.h`), once: Cancel
