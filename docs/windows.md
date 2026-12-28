@@ -3105,6 +3105,20 @@ advance at the narrower size and again at the original size.
 python3 tests/windows/results.py /tmp/summit-results.jsonl narrow --play file --resize
 ```
 
+For the physical display check, keep page zoom at 100% and use a fresh
+run name for each clip with `&resize=1`. Move the playing window from a
+100% screen to a 125% screen and back. Leave it on each screen until the
+picture advances. The probe records the device pixel ratio on video frame
+callbacks even when the CSS viewport stays the same.
+
+```sh
+python3 tests/windows/results.py /tmp/summit-results.jsonl monitors --play file --scales 100 125 100
+```
+
+For a single 125% display use `--scales 125`. Add `--resize` only when
+also testing narrowing and restoring the window. Record audio sync and
+the Video Decode counter separately.
+
 #### Display adapters and decoder selection
 
 Copy **DecoderBench.exe** from `$SUMMIT_WINDOWS_ROOT/app` to a test directory

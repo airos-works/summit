@@ -11,7 +11,7 @@ STREAM_CLIPS = {'mp4', 'av1', 'webm', 'hevc'}
 
 
 def validate(data, clips, seek, bench, drop_limit, gap_limit=None, fullscreen=False, stream=False,
-             background=False, network=False, capture=False, rate=None, splice=False, resize=False):
+             background=False, network=False, capture=False, rate=None, splice=False, resize=False, scales=None):
     errors = []
 
     def check(name, predicate):
@@ -80,6 +80,20 @@ def validate(data, clips, seek, bench, drop_limit, gap_limit=None, fullscreen=Fa
                         and first['time'] < size['time'] < last['time']
                         for size in sizes[1:-1]))
 
+    def scaled(intervals):
+        # Several resize events can accompany a single monitor change.
+        # Require a presented frame at each new scale, in order (#604).
+        observed = []
+        previous = -1
+        for sample in intervals['sizes']:
+            scale = round(sample['dpr'] * 100)
+            if not observed or scale != observed[-1]:
+                if sample['time'] <= previous or min(sample['videoWidth'], sample['videoHeight']) <= 0:
+                    return False
+                observed.append(scale)
+                previous = sample['time']
+        return observed == scales
+
     for name, dimensions in clips.items():
         check(name + '-start', lambda v: (v['width'], v['height']) == dimensions)
         if rate is not None:
@@ -104,7 +118,9 @@ def validate(data, clips, seek, bench, drop_limit, gap_limit=None, fullscreen=Fa
             check(name + '-intervals', lambda v: v['fullscreen'] == list(dimensions))
         if resize:
             check(name + '-intervals', resized)
-        if gap_limit is not None or name == 'long' or fullscreen or resize or rate is not None:
+        if scales:
+            check(name + '-intervals', scaled)
+        if scales or gap_limit is not None or name == 'long' or fullscreen or resize or rate is not None:
             samples = data.get(name + '-intervals', {})
             for kind in ('animation', 'video'):
                 timing = samples.get(kind) or {}
@@ -145,6 +161,8 @@ def main():
     parser.add_argument('--long', action='store_true')
     parser.add_argument('--video-fullscreen', action='store_true')
     parser.add_argument('--resize', action='store_true', help='Require video frames before, during and after narrowing the window')
+    parser.add_argument('--scales', type=int, nargs='+', metavar='PERCENT',
+                        help='Expected display scales in playback order, e.g. 100 125 100. Add &resize=1 to the URL.')
     parser.add_argument('--rate', type=float, help='Expected accelerated playback rate')
     parser.add_argument('--max-gap-ms', type=float, help='Optional maximum animation and video frame interval')
     parser.add_argument('--play', help='Comma-separated clip names, as in the URL')
@@ -171,10 +189,10 @@ def main():
         clips = {}
     if args.stream and args.seek and STREAM_CLIPS.isdisjoint(clips):
         parser.error('Choose at least one streaming clip from mp4, av1, webm and hevc')
-    if args.resize and not clips:
+    if (args.resize or args.scales) and not clips:
         parser.error('Choose a clip with --play for the window resize test')
     errors = validate(data, clips, args.seek, args.bench, args.max_drop_percent, args.max_gap_ms,
-                      args.video_fullscreen, args.stream, args.background, args.network, args.capture, args.rate, args.splice, args.resize)
+                      args.video_fullscreen, args.stream, args.background, args.network, args.capture, args.rate, args.splice, args.resize, args.scales)
     if errors:
         raise SystemExit('Failed checks\n' + '\n'.join(errors))
     print(f'{args.run} passed with {len(clips)} clips.' if clips else f'{args.run} passed.')
