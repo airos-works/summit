@@ -45138,6 +45138,58 @@ index 8921699f33c91c53e72f3de77f4473fca3971842..17fa4a47c3d80c3604777f88c9cbed04
      "webkitplaybacktargetavailabilitychanged": { },
      "webkitpresentationmodechanged": { },
      "webkitprojectionchanged": { },
+diff --git a/Source/WebCore/dom/EventSender.h b/Source/WebCore/dom/EventSender.h
+index 7f28ab45d0dca1b4ac4bcbfe18a3384758bd39eb..24ec0005c9800e43d7ff90ff619c09363ae08381 100644
+--- a/Source/WebCore/dom/EventSender.h
++++ b/Source/WebCore/dom/EventSender.h
+@@ -26,6 +26,12 @@
+ #pragma once
+ 
+ #include "Timer.h"
++#if USE(SUMMIT)
++#include "DocumentPage.h"
++#include "SummitPageFreezing.h"
++#include "TaskSource.h"
++#include <wtf/WeakHashSet.h>
++#endif
+ #include <WebCore/NodeDocument.h>
+ #include <wtf/CheckedPtr.h>
+ #include <wtf/Vector.h>
+@@ -59,6 +65,9 @@ public:
+ private:
+     void timerFired() { dispatchPendingEvents(nullptr); }
+ 
++#if USE(SUMMIT)
++    WeakHashSet<Document, WeakPtrImplWithEventTargetData> m_waitingForResume;
++#endif
+     Timer m_timer;
+     struct DispatchTask {
+         WeakPtr<T, WeakPtrImpl> sender;
+@@ -134,6 +143,24 @@ template<typename T, typename WeakPtrImpl> void EventSender<T, WeakPtrImpl>::dis
+         if (!weakSender)
+             continue;
+         RefPtr sender = std::exchange(weakSender, nullptr);
++#if USE(SUMMIT)
++        // The singleton's timer runs even when one of its pages is frozen
++        // (#801). Keep these events cancellable, without polling or holding
++        // up other pages. One task per document restarts delivery on wake.
++        Ref document = sender->document();
++        if (document->activeDOMObjectsAreSuspended() && document->page() && summitPageIsFrozen(*document->page())) {
++            m_dispatchSoonList.append(DispatchTask { *sender, eventType });
++            if (m_waitingForResume.add(document.get()).isNewEntry) {
++                document->queueTask(TaskSource::Networking, [this, weakDocument = WeakPtr { document.get() }] {
++                    if (RefPtr document = weakDocument.get())
++                        m_waitingForResume.remove(*document);
++                    if (!m_timer.isActive())
++                        m_timer.startOneShot(0_s);
++                });
++            }
++            continue;
++        }
++#endif
+         if (!page || sender->document().page() == page)
+             sender->dispatchPendingEvent(this, eventType);
+         else
 diff --git a/Source/WebCore/dom/EventTarget.cpp b/Source/WebCore/dom/EventTarget.cpp
 index 81ce9a3185c13a64c4f747c2bd3f6ada91a7f3b6..c1365644c5d542a13aff05f2502227be749650de 100644
 --- a/Source/WebCore/dom/EventTarget.cpp
@@ -54978,7 +55030,7 @@ index 8b6dc646d6c105dce41dd8da8b7474854f783201..3b3fd476f6261e4d5d685288f46cf3f6
      // Just iterate over the rest, looking for frames to navigate.
      for (Ref childItem : copyToVector(item.children())) {
 diff --git a/Source/WebCore/loader/ImageLoader.cpp b/Source/WebCore/loader/ImageLoader.cpp
-index 145cd3f4400bf623559e88ff690ef86368252a28..3974dfb51ad031f9a4661bef973d178c7d0722eb 100644
+index 145cd3f4400bf623559e88ff690ef86368252a28..f0faf39ff5015e324fd8ba8fde19868e8d5efbeb 100644
 --- a/Source/WebCore/loader/ImageLoader.cpp
 +++ b/Source/WebCore/loader/ImageLoader.cpp
 @@ -24,6 +24,10 @@
@@ -55056,7 +55108,7 @@ index 145cd3f4400bf623559e88ff690ef86368252a28..3974dfb51ad031f9a4661bef973d178c
          LOG_WITH_STREAM(LazyLoading, stream << "ImageLoader " << this << " updateFromElement " << element.get() << " - state changed from " << oldState << " to " << m_lazyImageLoadState << ", loading is " << imageLoading << " new image " << newImage.get());
      }
  
-@@ -738,6 +777,39 @@ void ImageLoader::dispatchPendingLoadEvent()
+@@ -738,6 +777,40 @@ void ImageLoader::dispatchPendingLoadEvent()
          return;
      if (!m_image)
          return;
@@ -55083,7 +55135,8 @@ index 145cd3f4400bf623559e88ff690ef86368252a28..3974dfb51ad031f9a4661bef973d178c
 +                        if (it == repeatedImageErrorsHaiku().end())
 +                            return;
 +                        it->value.dispatchNow = true;
-+                        dispatchPendingLoadEvent();
++                        // The page may have frozen during the backoff.
++                        loadEventSenderSingleton().dispatchEventSoon(*this, eventNames().loadEvent);
 +                    });
 +                }
 +                state.timer->startOneShot(std::min(10_ms * (1u << std::min(state.count - 4, 7u)), 1_s));

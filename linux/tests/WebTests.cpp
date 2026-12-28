@@ -15,6 +15,9 @@
 using WheelObserver = void (*)(double, double, gboolean, gboolean, gboolean, gboolean, gpointer);
 extern "C" void webkit_summit_web_view_set_wheel_observer(WebKitWebView*, WheelObserver, gpointer);
 
+using FrozenReply = void (*)(WebKitWebView*, gboolean, const char*, gpointer);
+extern "C" void webkit_summit_web_view_set_frozen(WebKitWebView*, gboolean, FrozenReply, gpointer);
+
 namespace {
 namespace fs = std::filesystem;
 
@@ -395,6 +398,40 @@ struct Page {
         return result;
     }
 
+    std::string FreezeAndResume(unsigned& requests, bool& unexpected)
+    {
+        auto* target = webkit_web_view_get_wpe_view(view);
+        wpe_view_unmap(target);
+        wpe_view_set_visible(target, FALSE);
+        while (g_strcmp0(webkit_web_view_get_title(view), "Hidden"))
+            g_main_context_iteration(nullptr, TRUE);
+        int answer = -1;
+        webkit_summit_web_view_set_frozen(view, TRUE, [](WebKitWebView*, gboolean frozen, const char* blocker, gpointer data) {
+            if (blocker)
+                std::fprintf(stderr, "Freeze blocked by %s\n", blocker);
+            *static_cast<int*>(data) = frozen;
+        }, &answer);
+        while (answer < 0)
+            g_main_context_iteration(nullptr, TRUE);
+        if (answer) {
+            while (requests < 3)
+                g_main_context_iteration(nullptr, TRUE);
+            bool elapsed = false;
+            g_timeout_add(350, [](gpointer data) -> gboolean {
+                *static_cast<bool*>(data) = true;
+                return G_SOURCE_REMOVE;
+            }, &elapsed);
+            while (!elapsed)
+                g_main_context_iteration(nullptr, TRUE);
+            webkit_summit_web_view_set_frozen(view, FALSE, nullptr, nullptr);
+        }
+        wpe_view_set_visible(target, TRUE);
+        wpe_view_map(target);
+        if (!answer)
+            return "Page did not freeze";
+        return unexpected ? "Handler made a request during freeze" : CheckTitle();
+    }
+
     std::string RunHTTP(const fs::path& path, const char* fragment = "")
     {
         g_autofree char* source = nullptr;
@@ -409,13 +446,31 @@ struct Page {
 
         // Each test gets its own loopback origin. Only the test page and
         // specific test endpoints are served, with no filesystem routing.
+        struct State {
+            const char* source;
+            unsigned requests = 0;
+            bool unexpected = false;
+        } state { source };
         g_autoptr(SoupServer) server = soup_server_new(nullptr, nullptr);
         soup_server_add_handler(server, nullptr, [](SoupServer*, SoupServerMessage* message,
             const char* path, GHashTable*, gpointer data) {
             const char* body = nullptr;
             const char* type = "text/html; charset=utf-8";
+            auto& state = *static_cast<State*>(data);
             if (g_str_equal(path, "/"))
-                body = static_cast<const char*>(data);
+                body = state.source;
+            else if (g_str_equal(path, "/picture")) {
+                ++state.requests;
+                type = "image/svg+xml";
+                body = "<svg xmlns='http://www.w3.org/2000/svg' width='1' height='1'/>";
+            } else if (g_str_equal(path, "/style")) {
+                ++state.requests;
+                type = "text/css";
+                body = "body { color: green }";
+            } else if (g_str_equal(path, "/missing"))
+                ++state.requests;
+            else if (g_str_equal(path, "/unexpected"))
+                state.unexpected = true;
             else if (g_str_equal(path, "/echo-header")) {
                 type = "application/octet-stream";
                 body = soup_message_headers_get_one(soup_server_message_get_request_headers(message), "X-Summit-Test");
@@ -433,14 +488,14 @@ struct Page {
             }
             soup_server_message_set_status(message, SOUP_STATUS_OK, nullptr);
             soup_server_message_set_response(message, type, SOUP_MEMORY_COPY, body, std::strlen(body));
-        }, source, nullptr);
+        }, &state, nullptr);
         if (!soup_server_listen_local(server, 0, SOUP_SERVER_LISTEN_IPV4_ONLY, &error))
             return error->message;
         GSList* addresses = soup_server_get_uris(server);
         g_autofree char* uri = g_uri_to_string(static_cast<GUri*>(addresses->data));
         g_slist_free_full(addresses, [](gpointer data) { g_uri_unref(static_cast<GUri*>(data)); });
         Load((std::string(uri) + fragment).c_str());
-        auto result = CheckTitle();
+        auto result = path.filename() == "frozen-load.http.html" ? FreezeAndResume(state.requests, state.unexpected) : CheckTitle();
         soup_server_disconnect(server);
         return result;
     }

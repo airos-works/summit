@@ -1,0 +1,29 @@
+<!doctype html>
+<title>Waiting to freeze</title>
+<script>
+// Start the requests inside freeze so they cannot block the initial freeze.
+// The server also counts requests made from handlers while the page sleeps.
+let resumed = false, finished = 0;
+document.addEventListener("visibilitychange", () => { if (document.hidden) document.title = "Hidden"; });
+document.addEventListener('resume', () => resumed = true);
+document.addEventListener('freeze', () => {
+    function done() {
+        if (!resumed) {
+            document.title = 'FAIL event delivered while frozen';
+            new Image().src = '/unexpected';
+        } else if (++finished === 3)
+            document.title = 'PASS';
+    }
+    const image = new Image();
+    image.onload = done;
+    image.src = '/picture';
+    const broken = new Image();
+    broken.onerror = done;
+    broken.src = '/missing';
+    const link = document.createElement('link');
+    link.rel = 'stylesheet';
+    link.onload = done;
+    link.href = '/style';
+    document.head.append(link);
+});
+</script>
