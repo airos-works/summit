@@ -1,0 +1,47 @@
+<!doctype html>
+<title>Recording</title>
+<canvas width="160" height="120"></canvas>
+<script>
+const canvas = document.querySelector('canvas');
+const context = canvas.getContext('2d');
+let frame = 0;
+function paint() {
+    context.fillStyle = frame++ % 2 ? 'red' : 'blue';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+}
+paint();
+const timer = setInterval(paint, 50);
+
+async function record(action) {
+    const stream = canvas.captureStream(20);
+    const [track] = stream.getTracks();
+    const recorder = new MediaRecorder(stream);
+    const events = [];
+    let bytes = 0;
+    recorder.onerror = event => events.push(event.error.name);
+    recorder.ondataavailable = event => {
+        events.push('data');
+        bytes += event.data.size;
+    };
+    const stopped = new Promise(resolve => recorder.onstop = resolve);
+    try {
+        recorder.start();
+        await new Promise(resolve => setTimeout(resolve, 1300));
+        if (action === 'end') track.stop();
+        if (action === 'remove') stream.removeTrack(track);
+        if (action === 'add') stream.addTrack(track.clone());
+        await stopped;
+        const expected = action === 'end' ? 'data' : 'InvalidModificationError,data';
+        if (events.join() !== expected || !bytes || recorder.state !== 'inactive')
+            throw Error(action + ' produced ' + events + ' then stop with ' + bytes + ' bytes');
+    } finally {
+        track.stop();
+        stream.getTracks().forEach(t => t.stop());
+    }
+}
+
+(async () => {
+    for (const action of ['end', 'remove', 'add']) await record(action);
+    document.title = 'PASS';
+})().catch(error => document.title = 'FAIL ' + error).finally(() => clearInterval(timer));
+</script>
