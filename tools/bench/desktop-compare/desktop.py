@@ -50,6 +50,7 @@ class Browser:
 
     def __init__(self, name, command, folders, package):
         self.name, self.command, self.folders, self.package = name, command, folders, package
+        self.env = {}
         self.engine = None  # the build ID that its processes must show, see check_engine
 
     def prepare(self, home):
@@ -327,7 +328,7 @@ xwayland disable
         """Runs the browser's command; returns the moment before."""
         install(browser)
         t = now()
-        process = as_user([*browser.command, *arguments], self.env, stdin=subprocess.DEVNULL, stdout=self.log,
+        process = as_user([*browser.command, *arguments], {**self.env, **browser.env}, stdin=subprocess.DEVNULL, stdout=self.log,
                           stderr=self.log, start_new_session=True)
         self.started = self.started | {process.pid}
         threading.Thread(target=process.wait, daemon=True).start()

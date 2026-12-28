@@ -19,6 +19,7 @@ memory    Pss of every process of the browser with 1 and with 20 tabs, after 30 
 idle      CPU time and wakeups (voluntary context switches of every thread) over 60 s, 1 and 20 tabs
 background  memory and idle, and again after 10 minutes on a workspace that is not shown, with the 20 tabs
 speedometer  Speedometer 3.1 from tools/bench/serve-speedometer.py, one run in a new session of a copy of the template
+motionmark  MotionMark 1.3.1, using the same start and result collection as tools/pgo/serve.py
 size      the installed files
 
 The machine's other work: "others" is what other processes used of this container's CPUs while a session ran, "stalled"
@@ -50,12 +51,20 @@ class Measurement:
         self.desk = D.Desktop(args.size, args.renderer, self.log)
         self.screen = self.desk.screen
         self.browsers = [D.browser(name) for name in args.browsers.split(',')]
+        for option in getattr(args, 'browser_env', []):
+            name, _, setting = option.partition(':')
+            key, equals, value = setting.partition('=')
+            browser = next((b for b in self.browsers if b.name == name), None)
+            if not browser or not equals or not key.startswith('SUMMIT_') or not key.isascii() or not key.isidentifier():
+                raise ValueError(f'expected BROWSER:SUMMIT_KEY=VALUE for a selected browser, got {option}')
+            browser.env[key] = value
         self.samples, self.name, self.turn = [], '-', -1
         self.engines = {}
         self.check_builds()
         versions = subprocess.run(['dpkg-query', '-W', '-f', '${Package} ${Version}\n', 'summit-browser', 'ardia', 'sway'],
                                   capture_output=True, text=True).stdout.split('\n')
         self.write([{'what': 'conditions', 'value': None, 'date': time.strftime('%Y-%m-%d'), 'versions': [v for v in versions if v],
+                     'switches': {b.name: b.env for b in self.browsers if b.env},
                      'size': args.size, 'cpus': len(os.sched_getaffinity(0)), 'kernel': os.uname().release}])
 
     def check_builds(self):
@@ -297,27 +306,43 @@ class Measurement:
         self.desk.shot(f'/out/{self.what}-{self.name}.png'.replace('@', '-')) if self.turn == 0 else None
         self.desk.stop()
 
-    def speedometer(self, browser):
+    def benchmark(self, browser):
         port = 8931
-        folder = f'/out/speedometer/{self.turn}-{browser.name}'
-        server = subprocess.Popen(['python3', '-B', '/src/tools/bench/serve-speedometer.py', '--source', '/speedometer', '--port', str(port),
-                                   '--out-dir', folder], stdout=self.log, stderr=self.log)
+        name = self.args.what
+        folder = f'/out/{name}/{self.turn}-{browser.name}'
+        if name == 'motionmark':
+            command = ['/src/tools/pgo/serve.py', folder, '--motionmark', '/motionmark']
+            path, result = '__pgo/segment/motionmark', 'motionmark-1.json'
+        else:
+            command = ['/src/tools/bench/serve-speedometer.py', '--source', '/speedometer', '--out-dir', folder]
+            path, result = '?startAutomatically=true', 'result.json'
+        filename = f'{folder}/{result}'
+        if os.path.exists(filename):
+            raise FileExistsError(filename)
+        server = subprocess.Popen(['python3', '-B', *command, '--port', str(port)], stdout=self.log, stderr=self.log)
         self.desk.own.add(server.pid)
-        self.start(browser, self.template(browser))
-        time.sleep(5)
-        self.desk.run(browser, f'http://127.0.0.1:{port}/?startAutomatically=true')
-        end = time.monotonic() + 900
-        while time.monotonic() < end and not os.path.exists(f'{folder}/result.json'):
-            time.sleep(1)
-        time.sleep(0.5)
-        if not os.path.exists(f'{folder}/result.json'):
-            self.fail('no Speedometer result')
-        with open(f'{folder}/result.json') as f:
-            payload = json.load(f)['payload']
-        self.add('speedometer', payload['score']['mean'], viewport=[payload['environment']['innerWidth'], payload['environment']['innerHeight']])
-        self.desk.stop()
-        server.terminate()
-        server.wait()
+        try:
+            self.start(browser, self.template(browser))
+            time.sleep(5)
+            self.desk.run(browser, f'http://127.0.0.1:{port}/{path}')
+            end = time.monotonic() + 900
+            while time.monotonic() < end and not os.path.exists(filename) and server.poll() is None:
+                time.sleep(1)
+            if not os.path.exists(filename):
+                self.fail(f'no {name} result')
+            time.sleep(0.5)
+            with open(filename) as f:
+                data = json.load(f)
+            if name == 'motionmark':
+                self.add(name, data['score'], frameRate=data['frameRate'])
+            else:
+                payload = data['payload']
+                self.add(name, payload['score']['mean'], viewport=[payload['environment']['innerWidth'], payload['environment']['innerHeight']])
+            self.desk.stop()
+        finally:
+            server.terminate()
+            server.wait()
+            self.desk.own.discard(server.pid)
 
     def size(self):
         for browser in self.browsers:
@@ -339,6 +364,7 @@ def main():
     parser.add_argument('--quiet-wait', type=float, default=1)
     parser.add_argument('--repeats', type=int, default=10)
     parser.add_argument('--expect', action='append', default=[], metavar='BROWSER=BUILDID')
+    parser.add_argument('--browser-env', action='append', default=[])
     parser.add_argument('--same-engine', action='store_true')
     parser.add_argument('--warm-up', type=float, default=90,
                         help='seconds the first start of a new profile runs on: both prepare their filter lists then')
@@ -348,7 +374,7 @@ def main():
     if args.what == 'size':
         m.size()
     else:
-        m.rounds({'times': m.times, 'speedometer': m.speedometer}.get(args.what, m.resources))
+        m.rounds({'times': m.times, 'speedometer': m.benchmark, 'motionmark': m.benchmark}.get(args.what, m.resources))
 
 
 if __name__ == '__main__':

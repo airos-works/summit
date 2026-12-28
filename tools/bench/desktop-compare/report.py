@@ -9,7 +9,7 @@ import pathlib
 import statistics
 import sys
 
-UNITS = {'memory': 'MiB', 'size': 'MiB', 'idle.cpu': '% of a CPU', 'idle.wakeups': '/s', 'speedometer': 'score', 'background': ''}
+UNITS = {'memory': 'MiB', 'size': 'MiB', 'idle.cpu': '% of a CPU', 'idle.wakeups': '/s', 'speedometer': 'score', 'motionmark': 'score', 'background': ''}
 
 
 def statistics_of_builds():
@@ -56,7 +56,14 @@ def main(folders):
             print(f"{c['browser']}: engine {c['engine']} in {', '.join(c['processes'])}")
             continue
         print(f"{c['date']}: {', '.join(c['versions'])}; {c['size']}, {c['cpus']} CPUs")
+        if c.get('switches'):
+            print('Browser switches', c['switches'])
     names = list(dict.fromkeys(b for by in values.values() for b in by))
+    if not names:
+        print(f'No usable samples ({loaded} rounds excluded for load)')
+        for reason in failed:
+            print(f'Failed session: {reason}')
+        return 1
     names.sort(key=lambda n: (n.startswith('ardia'), n))
     print('| Measure | n | ' + ' | '.join(names) + ' | ' + ' | '.join(f'{names[0]} against {n}' for n in names[1:]) + ' |')
     print('| --- | --- |' + ' ---: |' * (2 * len(names) - 1))

@@ -12,6 +12,8 @@ browsers, no debugging port is open, and both get the same keys, pages, window s
   python3 tools/bench/desktop-compare/run.py idle   --out results/idle --rounds 3
   python3 tools/bench/desktop-compare/run.py background --out results/background
   python3 tools/bench/desktop-compare/run.py speedometer --out results/speedometer --rounds 5 --speedometer CHECKOUT
+  python3 tools/bench/desktop-compare/run.py motionmark --out results/mm --motionmark CHECKOUT --rounds 3 \
+      --browsers summit,summit@off --overlay off=EMPTY_DIR --same-engine --browser-env summit@off:SUMMIT_CANVAS_READ_RULE=0
   python3 tools/bench/desktop-compare/run.py report results/*    # the tables, from samples.jsonl
 
 What is measured (measure.py does it, desktop.py has the desktop, fixtures.py the pages): see measure.py.
@@ -62,7 +64,7 @@ def nvidia(root):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('what', choices=['times', 'memory', 'idle', 'background', 'speedometer', 'size', 'report', 'script'])
+    parser.add_argument('what', choices=['times', 'memory', 'idle', 'background', 'speedometer', 'motionmark', 'size', 'report', 'script'])
     parser.add_argument('folders', nargs='*', help='report: the result folders; script: a Python file to run inside')
     parser.add_argument('--out', type=pathlib.Path)
     parser.add_argument('--image', default='summit-desktop-compare:3')
@@ -81,6 +83,9 @@ def main():
     parser.add_argument('--expect', action='append', default=[], metavar='BROWSER=BUILDID', help='stop unless this browser has this engine (from 8 digits on)')
     parser.add_argument('--same-engine', action='store_true', help='two browsers may have the same engine: a switch is compared')
     parser.add_argument('--speedometer', type=pathlib.Path, help='a pristine Speedometer 3.1 checkout')
+    parser.add_argument('--motionmark', type=pathlib.Path, help='a pristine MotionMark 1.3.1 checkout')
+    parser.add_argument('--browser-env', action='append', default=[], metavar='BROWSER:SUMMIT_KEY=VALUE',
+                        help='set a switch just for this browser, including warm-up (recorded in samples.jsonl)')
     parser.add_argument('--env', action='append', default=[], help='environment for the measurement')
     args = parser.parse_args()
     if args.what == 'report':
@@ -89,6 +94,8 @@ def main():
         return report.main(args.folders)
     if not args.out:
         parser.error('--out')
+    if args.what in ('speedometer', 'motionmark') and not getattr(args, args.what):
+        parser.error(f'{args.what} requires --{args.what}')
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
     command = ['docker', 'run', '--rm', '--init', '--name', args.name, '--network', 'none', '--memory', args.memory, '--shm-size', '2g',
@@ -110,6 +117,8 @@ def main():
         command += ['-v', f'{pathlib.Path(folder).resolve()}:/overlay/{name}:ro']
     if args.speedometer:
         command += ['-v', f'{args.speedometer.resolve()}:/speedometer:ro', '-v', f'{HERE.parent}:/src/tools/bench:ro']
+    if args.motionmark:
+        command += ['-v', f'{args.motionmark.resolve()}:/motionmark:ro', '-v', f'{HERE.parents[1]}/pgo:/src/tools/pgo:ro']
     for pair in args.env:
         command += ['-e', pair]
     if args.what == 'script':
@@ -119,6 +128,8 @@ def main():
         command += [args.image, 'python3', '-Bu', '/kit/measure.py', args.what, '--browsers', args.browsers, '--rounds', str(args.rounds),
                     '--size', args.size, '--max-others', str(args.max_others), '--repeats', str(args.repeats),
                     '--quiet-wait', str(args.quiet_wait)]
+        for pair in args.browser_env:
+            command += ['--browser-env', pair]
         for pair in args.expect:
             command += ['--expect', pair]
         if args.same_engine:
