@@ -124,6 +124,8 @@ if(SUMMIT_NODE AND NOT CMAKE_CROSSCOMPILING)
         ${CMAKE_SOURCE_DIR}/tests/sync/focus.js $<TARGET_FILE:summit_saved_detail_tests>)
     add_test(NAME summit_translation_order COMMAND ${SUMMIT_NODE}
         ${CMAKE_SOURCE_DIR}/tests/translation/order.js ${CMAKE_SOURCE_DIR}/resources/translation/document.js)
+    add_test(NAME summit_picture_window COMMAND ${SUMMIT_NODE}
+        ${CMAKE_SOURCE_DIR}/tests/picture-window.js $<TARGET_FILE:summit_saved_detail_tests>)
     add_test(NAME summit_saved_details_start COMMAND ${SUMMIT_NODE}
         ${CMAKE_SOURCE_DIR}/tests/sync/start.js $<TARGET_FILE:summit_saved_detail_tests>)
 endif()

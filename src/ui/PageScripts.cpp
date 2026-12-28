@@ -336,8 +336,26 @@ if (Video) {
   const watch = () => {
     apply(listen, window, ['enterpictureinpicture', entered, true]);
     apply(listen, window, ['leavepictureinpicture', left, true]);
+    apply(listen, window, ['resize', resized]);
   };
-  const pipWindow = { width: 0, height: 0, onresize: null, addEventListener() {}, removeEventListener() {}, dispatchEvent() { return true; } };
+  // Windows moves the view into the floating window. Its viewport is
+  // the video area in CSS pixels, excluding the window's control strip.
+  const pipWindow = new EventTarget();
+  const Resize = Event;
+  let onresize = null;
+  put(pipWindow, {
+    get width() { return current ? window.innerWidth : 0; },
+    get height() { return current ? window.innerHeight : 0; },
+    get onresize() { return onresize; },
+    set onresize(listener) {
+      if (onresize) apply(unlisten, pipWindow, ['resize', onresize]);
+      onresize = typeof listener === 'function' ? listener : null;
+      if (onresize) apply(listen, pipWindow, ['resize', onresize]);
+    }
+  });
+  const resized = () => {
+    if (current) apply(dispatchEvent, pipWindow, [new Resize('resize')]);
+  };
   put(Document.prototype, {
     get pictureInPictureEnabled() { return true; },
     get pictureInPictureElement() { return current && current.isConnected && current.ownerDocument === this ? current : null; },

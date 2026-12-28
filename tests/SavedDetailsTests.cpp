@@ -12,6 +12,10 @@ using namespace summit::sync;
 
 int main(int argc, char** argv)
 {
+    if (argc == 2 && std::string_view(argv[1]) == "--picture") {
+        std::cout << StandInsForPages(false, false, true, "testchannel").page;
+        return 0;
+    }
     if (argc == 2 && std::string_view(argv[1]) == "--scripts") {
         // The fourth: WhenUserStarts (#614) around two probes, the second failing (tests/sync/start.js).
         std::cout << Json::array({SavedDetailsScript(true), SavedDetailsScript(false), kAutoFillScript,
