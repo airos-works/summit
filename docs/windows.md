@@ -486,7 +486,7 @@ The icon opens the site's panel (`windows/SitePanel.cpp`):
   forms, its finished downloads in the list and all its choices are removed. Its saved passwords stay.
 
 Private and Tor windows show the connection and the count only. The choices that the other desktops have and Windows
-does not follow yet are not in the panel: fingerprinting protection, scripts, hardened mode, tracking
+does not follow yet are not in the panel: fingerprinting protection, scripts, tracking
 parameters, the user agent and web fonts of one site. The engine's part is `engine/windows/site-panel.patch`.
 
 A page on the lists of fraudulent and malicious sites, and one that the filter lists block whole, does not open (#901,
@@ -875,6 +875,16 @@ Protected pages can use common Windows system fonts and downloaded web fonts. Th
 also covers CSS local sources. **Blend in** sends the Safari on macOS user agent to protected
 pages unless you selected a compatibility preset. It uses US English across the process pool,
 including sites on the exceptions list. Reload open pages after changing it.
+
+### Hardened mode (#1297)
+
+**Privacy → Hardened mode** has the three choices of [hardening.md](hardening.md#hardened-mode-456): only sites I
+choose, unfamiliar sites, every site. The site's panel switches it on or off for one site. Private windows and
+off-the-record visits follow the same choices, but know no familiar sites; Tor windows are always hardened. A change
+holds for a page when it loads again; the site's workers end at once.
+
+`windows/Hardened.cpp` gives each session its choices (`WKSummitSetHardenedSite`, `engine/windows/hardened-sites.patch`).
+A hardened page gets a process of its own that starts with `-lockdown` (`engine/windows/hardened.patch`).
 
 ### HTTPS only and Global Privacy Control (#949)
 

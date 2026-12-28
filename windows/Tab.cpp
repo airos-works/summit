@@ -918,6 +918,7 @@ void Tab::finished()
     if (!failed && !unrecorded() && !readerActive) {
         if (window.app.profile.Visit(record) && (record.title.empty() || record.title == record.url))
             awaitingTitle = record.url;
+        if (window.app.profile.hardenUnfamiliar) window.app.applyHardened(); // may be familiar now
         if (auto* commands = window.app.extensions ? window.app.extensions->commands() : nullptr) commands->historyVisited(record.url);
         window.app.schedule();
     }

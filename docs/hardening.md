@@ -357,6 +357,8 @@ moving it out). The Linux GPU path requires GBM and buffer import.
 
 Android passes the mode through its web service launcher (#519, `android.md`).
 
+Windows has the same choices in Settings and the site's panel (#1297, `windows.md`).
+
 Linux uses the same Preferences choices and profile fields, with a per-site
 menu item (`linux.md` › Sandbox). The engine's WPE navigation policies
 (`summitHardenedNavigationPolicies`, beside fingerprinting's) and the GLib

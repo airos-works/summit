@@ -345,6 +345,7 @@ void BookmarkPages::act(Tab& tab, const BookmarkPageLink& link)
 void Application::bookmarksChanged()
 {
     schedule();
+    applyHardened(); // a bookmarked site is familiar
     for (auto& window : windows) {
         if (window->closing) continue;
         window->endBarDrag();

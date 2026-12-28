@@ -104,7 +104,10 @@ public:
         if (!function(fApp.profile)) return;
         fApp.schedule();
         if (kind == Kind::Bookmarks) fApp.bookmarksChanged();
-        else if (kind == Kind::History && fApp.profile.history.size() < pages) forgetIcons();
+        else if (kind == Kind::History && fApp.profile.history.size() < pages) {
+            forgetIcons();
+            fApp.applyHardened();
+        }
     }
     void ClearHistory() override { fApp.forgetHistory(); }
 

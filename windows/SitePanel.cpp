@@ -226,7 +226,7 @@ public:
     bool forget = false;
 
 private:
-    enum { Site = 10, Text, Certificate, Blocked, Compatibility, Shields, Level, Cookies, Notices, Https, Media, Reader, SignedIn, Answers, Remove, Note, Forget };
+    enum { Site = 10, Text, Certificate, Blocked, Compatibility, Shields, Level, Cookies, Notices, Https, Hardened, Media, Reader, SignedIn, Answers, Remove, Note, Forget };
     Tab* tab() const { return tabWithID(id); }
     SiteShieldChoices choices() const { return app.profile.ShieldChoices(site); }
 
@@ -266,6 +266,9 @@ private:
             choose(Media, L"Media that &play by themselves", { L"Default (" + media + L")", L"Allow", L"Block" }, !play ? 0 : *play ? 1 : 2);
             check(Notices, L"&Hide cookie notices", !now.shields.cookieNoticesShown);
             check(Https, L"Onl&y HTTPS: ask before a page comes over http", app.siteHttpsOnly("http://" + site));
+            // It protects the computer, not privacy: shields down leave it.
+            const auto hardening = shown ? app.hardeningFor(*shown) : Profile::Hardening {};
+            check(Hardened, hardening.unfamiliar ? L"Har&dened for an unfamiliar site (uncheck to trust)" : L"Har&dened mode: no JIT, WebAssembly, WebGL or WebRTC", hardening.enabled);
             check(Reader, L"&Always use Reader on this site", now.shields.readerAlways);
             check(SignedIn, L"Stay signed &in when Summit clears data as it quits", now.shields.keepSignedIn);
             add(L"STATIC", L"P&ermissions", 0, Answers + 100);
@@ -364,6 +367,7 @@ private:
             pick(Media);
             box(Notices);
             box(Https);
+            box(Hardened);
             box(Reader);
             box(SignedIn);
             y += px(4);
@@ -399,6 +403,10 @@ private:
         case Notices: return change("cookie-notices", on ? -1 : 0);
         // Back to Preferences' answer where that is what was asked for.
         case Https: return change("https-only", on == app.profile.httpsOnly ? -1 : on);
+        case Hardened: {
+            const auto before = app.hardeningFor(*shown);
+            return change("hardened", on == before.defaultOn ? -1 : on);
+        }
         case Reader: return change("reader", on ? 1 : -1);
         case SignedIn: return change("forget-on-close", on ? 0 : -1);
         case Level: {
@@ -607,7 +615,7 @@ void Window::showSiteInfo()
     const auto site = RegistrableDomain(siteOf(*shown));
     const bool ordinary = !siteOf(*shown).empty() && !shown->unrecorded();
     SiteDialog dialog(*shown, connectionShown);
-    dialog.run(hwnd, connectionName, 440, ordinary ? 555 : 230);
+    dialog.run(hwnd, connectionName, 440, ordinary ? 580 : 230);
     if (!dialog.forget) return;
     const auto& folders = app.profile.liveFolders;
     const bool live = std::ranges::any_of(folders, [&](const auto& folder) { return RegistrableDomain(summit::live::PageURL(folder)) == site; });

@@ -477,6 +477,9 @@ Owned<WKPageConfigurationRef> Application::configuration(bool privateMode, bool 
         WKPreferencesSetPeerConnectionEnabled(torPreferences.get(), false);
         WKPreferencesSetMediaDevicesEnabled(torPreferences.get(), false);
         WKPreferencesSetBoolValueForKeyForTesting(torPreferences.get(), false, wkString(L"ScreenCaptureEnabled").get());
+        // Hardened mode for every page and its workers, as on air/OS (#456): no
+        // JIT, WebAssembly, WebGL, WebGPU or service workers.
+        WKPreferencesSetBoolValueForKeyForTesting(torPreferences.get(), true, wkString(L"ForceLockdownMode").get());
         // Another program would get the page's address (#816).
         for (auto key : { L"WebShareEnabled", L"WebShareFileAPIEnabled" })
             WKPreferencesSetBoolValueForKeyForTesting(torPreferences.get(), false, wkString(key).get());

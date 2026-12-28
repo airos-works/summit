@@ -1452,6 +1452,9 @@ struct Application {
     bool blendInLanguage { false };
     void setFingerprintingOff(const std::string& site, bool off);
     bool fingerprintingScriptsGiven = false;
+    void applyHardened();
+    Profile::Hardening hardeningFor(const Tab&) const;
+    std::map<std::string, int> hardenedChoices, hardenedGiven; // what the engine was told, by site; the second with the ordinary session's familiar hosts
     std::map<std::string, int> fingerprintingGiven; // what the ordinary session was told, by site
     void redrawWindows();
     // Asks from when on, then clears what sites keep and the cache, or the cache alone.

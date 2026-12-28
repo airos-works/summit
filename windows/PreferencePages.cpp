@@ -690,6 +690,14 @@ PreferencePage privacy(Application& app)
         } },
         { L"Remove", [&app, readable](int item) { app.setFingerprintingOff(readable[size_t(item)], false); }, true } }));
     rows.back().words = L"canvas, webgl, fingerprinting exceptions, resist fingerprinting";
+    rows.push_back(choice("hardened-field", L"Hardened mode", { L"Only sites I choose", L"Unfamiliar sites", L"Every site" },
+        profile.hardenedEverywhere ? 2 : profile.hardenUnfamiliar ? 1 : 0, [&app](int mode) {
+            app.profile.hardenedEverywhere = mode == 2;
+            app.profile.hardenUnfamiliar = mode == 1;
+            app.applyHardened();
+            app.schedule();
+        }, L"Limits scripts, graphics and fonts. Bookmark a site or visit it on two days to make it familiar. Private windows treat all sites as unfamiliar."));
+    rows.back().words = L"lockdown, security, jit, webassembly, webgl";
     rows.push_back(toggle(app, "https-only", L"Always use HTTPS", profile.httpsOnly,
         L"Warn before loading a page over http. Always on in Tor windows.", nullptr));
     rows.push_back(toggle(app, "global-privacy-control", L"Tell websites not to sell or share my data", profile.network.gpc,
@@ -1589,6 +1597,7 @@ void Application::applyTracking()
         if (data) WKWebsiteDataStoreSetResourceLoadStatisticsEnabled(data, true);
     for (const auto& visit : openVisits()) WKWebsiteDataStoreSetResourceLoadStatisticsEnabled(visit->store.get(), true);
     applyFingerprinting(); // for a session that is new
+    applyHardened();
 }
 
 void Application::applyProxy()

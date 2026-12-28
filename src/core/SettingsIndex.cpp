@@ -199,7 +199,7 @@ const std::vector<Setting> kSettings {
         "Always use HTTPS: warn before loading a page over http", "", "", "", "security"},
     {"local-authorities", "Trust certificate authorities added to this computer", "privacy",
         "certificate, root certificate, ca, company network, inspection, own server, self-signed, update-ca-certificates", L, "", "", "", "", "security"},
-    {"hardened-field", "Hardened mode", "privacy", "lockdown mode, jit, javascript hardening, security", D},
+    {"hardened-field", "Hardened mode", "privacy", "lockdown mode, jit, javascript hardening, security", All4},
     {"preload-pages", "Preload pages and connect to sites ahead of time", "privacy", "prefetch, prerender, preconnect, faster pages", All4},
     {"device-access", "Let websites ask to use USB, HID and Bluetooth devices", "privacy", "webusb, webhid, web bluetooth", A},
     {"webrtc-ip-policy-field", "WebRTC may use", "privacy", "webrtc leak, ip address, calls, local address", All4},

@@ -534,6 +534,7 @@ void WinSync::tick()
         app.setBlocker();
     }
     if (changed & sync::Preferences) app.tools->changed();
+    if (changed & (sync::Preferences | sync::History)) app.applyHardened();
     if (changed & sync::Bookmarks) app.bookmarksChanged();
     if (changed & sync::ReadingList) app.bookmarkPages->reload(kReadingListPage);
     if (changed & sync::kProfileData) app.refreshSpaces();

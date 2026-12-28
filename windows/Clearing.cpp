@@ -283,6 +283,7 @@ bool Application::forgetHistory(int64_t since)
     clearTabLists();
     typedWatch.Clear();
     forgetIcons();
+    applyHardened(); // sites are familiar by their visits
     if (sinceLastVisit) sinceLastVisit->forgetSince(since);
     if (privacyReport) privacyReport->forget(since);
     if (!writable) return false;
