@@ -3281,12 +3281,27 @@ the decoder. At 4K the hardware path dropped fewer frames and had much
 shorter gaps. Repeat both comparisons on an idle host before drawing
 conclusions about 1080p.
 
-To finish the physical check, run these controls on an attached D3D11
-display adapter. Record its supported formats, the selected decoder and
-the same timing and pixel measurements. On the GPU's **Video Decode**
-graph compare the idle baseline, playback and the period after closing
-the last video. Check sound and picture together on the real output.
-These hardware results remain open.
+##### Physical Intel UHD display at 4K (#604)
+
+The [desktop runs reported in #604](https://github.com/airos-works/summit/issues/604#issuecomment-8067924136)
+used the CI engine from a308dad12, a test-profile application from the
+same revision and 100% scaling. Three trials per setting ran in random
+order. The switch controlled presentation. These trials did not force
+a particular decoder.
+
+| Full-screen playback | Frames dropped with the change off | With it on |
+| --- | ---: | ---: |
+| 2160p60, 720 frames | 311, 303, 301 | 40, 29, 42 |
+| 1080p60, 360 frames | 139, 103, 101 | 19, 19, 19 |
+
+In a window the corresponding 1080p60 counts were 29, 16, 24 and 15, 6, 4.
+The HEVC 1080p30 clip played all 150 frames in a window both ways.
+
+Frame loss at 4K remains. Repeat the decoder comparisons above on the
+physical adapter, recording the driver and supported formats. Test at
+125% and across two monitors, including canvas reads, seeking and resizing.
+Compare **Video Decode** activity before, during and after playback and
+check sound against picture on the physical output.
 
 ##### Other decoder and scaling benchmarks
 
