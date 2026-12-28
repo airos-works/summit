@@ -2791,6 +2791,8 @@ test `kit/ui/steps/wd.txt` (`wd.py`).
 
 On Linux, `SUMMIT_SITE_ISOLATION=1` and `--testing` request WebKit's
 unstable `SiteIsolationEnabled` feature when creating the page settings.
+They also disable `SiteIsolationSharedProcess` so unrelated frame sites
+cannot be assigned to the same process just because both are public.
 Leave this off for browsing (see the thresholds below). The default
 retains process swaps on top-level site changes. This switch is separate from those swaps and does not
 enable remote frames on air/OS or Android.
@@ -2992,16 +2994,23 @@ The rendering that differs is `iframe-transform-2d-rotate`, and only by pixels
 on the rotated frame's edges: the compositor clips a rotated frame without
 antialiasing.
 
-**Limit: cross-site frames are isolated from the page, but not from each
-other.** The frames of a page that are on public addresses share one process,
-whatever their number and sites. A frame that takes over its process can
-therefore read the other cross-site frames of that page, including one of a
-site the user is signed in to; it cannot read the page itself. WebKit gives a
-process of its own only to a site it knows to be of value to the user, and
-Summit does not record which are (`isolatedSiteStoreUserSignalsEnabled`). In
-return the busy page stays within 1.06 to 1.16 times the default's memory.
-Sites on the loopback address and the local network each get a process, about
-32 MiB for a small frame, of which 23 MiB are its own.
+The December 23 public-address measurements above used one shared process
+for unrelated frame sites. Numeric loopback sites already got separate
+processes, so testing only with IP addresses missed the sharing.
+
+To check the current experiment, map `frame0.test` through `frame7.test`
+to 127.0.0.1 in the test container. Set `SUMMIT_SITE_ISOLATION` to the
+same value on the driver and on the test process. Run
+`python3 linux/tests/site-isolation.py --memory sites /opt/summit/bin/summit-gnome`
+and repeat for KDE. Each frame must send its ready message. With the
+switch on, the test also requires enough web processes for the main page
+and all eight frame sites.
+
+On December 29, in fresh x86_64 Xvfb containers with software rendering,
+the old switch gave three web processes on GNOME, including the spare.
+Both desktops now gave ten with isolation and two without. A single
+run per setting measured 443.9 vs 262.1 MiB PSS on GNOME and 456.1 vs
+270.2 MiB on KDE. Both ratios are about 1.69, above the 1.5 target (#1344).
 
 With isolation off, this engine and the release of 21 December both have 613
 full passes and the same 102 timeouts in total; three or so tests come and go.
@@ -3017,25 +3026,21 @@ the session then timed out.
 
 Thresholds for turning the switch on by default on Linux:
 
-- WPT `html/browsers`: at least the default's full passes, with no new timeouts
-  or crashes. Met for the count (622 against 613). Not met for timeouts:
-  `popups-crash.https.html` times out (as it mostly does with isolation off),
-  and `forward-triggers-hashchange.html` stops answering WebDriver in
-  about a quarter of the runs, which the runner reports as a crash. No process
-  crashes. It never happened in eight runs with isolation off.
+- WPT `html/browsers` should match or exceed the default pass count
+  with no new timeouts or crashes. The December 25 comparison passed
+  625 vs 616 with no crashes. After 8940d120, the former
+  `forward-triggers-hashchange.html` hang passed 180 of 180 runs.
+  Repeat the comparison with separate frame processes (#1345).
 - `LayoutTests/http/tests/site-isolation` renderings matching isolation off:
   12 of the 13 sampled, the other but for its edges.
 - At most about 40 MiB PSS per added frame process: met (25 to 32).
 - No idle spares counted per frame: met (one spare, whatever the number of frames).
-- Busy-site tab memory at most 1.5 times the default: met for frames on public
-  addresses (at most 1.16). Eight sites with a process each take 1.48 to 1.73
-  times.
+- Busy-site tab memory at most 1.5 times the default. The eight-site
+  result above exceeds the target.
 
-The switch stays off by default. Known gaps with it on: the limits of touch (see
-above), and the hang in going forward. A page whose cross-site frame steps the
-history every 2 ms can still be moved itself: on KDE in one of three runs. Not
-tested: DMA-BUF buffers (a real GPU) with the current engine, arm64 and scales
-other than 1 and 1.25.
+The switch stays off by default. Outstanding checks include touch,
+rotated frame edges, DMA-BUF on real GPUs, arm64 and scales beyond
+1 and 1.25 (#1345).
 Video in a cross-site frame, downloads, file inputs, pop-ups, context menus,
 find, copy and paste, and keyboard scrolling work as with isolation off on both
 desktops. So do permission prompts on GNOME; on KDE the location prompt appears,

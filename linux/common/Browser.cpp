@@ -4301,9 +4301,6 @@ void Browser::stopTorUnlessUsed()
         fTor->stop();
 }
 
-// WPE exposes WebKit's unstable SiteIsolationEnabled preference as
-// SiteIsolation. Apply it before constructing any page, including popups,
-// automation windows and tabs with their own user agent (#455).
 // A lean tab's (#648): no images, and media waits for a click.
 static void LeanSettings(WebKitSettings* settings, bool lean)
 {
@@ -4327,9 +4324,10 @@ static bool setPageFeature(WebKitSettings* settings, const char* name, bool on)
         }
         webkit_feature_list_unref(features);
     }
-    if (found->second && settings)
-        webkit_settings_set_feature_enabled(settings, found->second, on);
-    return found->second;
+    if (!found->second || !settings)
+        return found->second;
+    webkit_settings_set_feature_enabled(settings, found->second, on);
+    return !!webkit_settings_get_feature_enabled(settings, found->second) == on;
 }
 
 constexpr const char* kAutoscrollFeature = "MiddleClickAutoscrollSummit";
@@ -4340,17 +4338,11 @@ static WebKitSettings* newPageSettings()
     if (g_strcmp0(g_getenv("SUMMIT_SITE_ISOLATION"), "1"))
         return settings;
 
-    bool enabled = false;
-    WebKitFeatureList* features = webkit_settings_get_all_features();
-    for (guint i = 0; i < webkit_feature_list_get_length(features); ++i) {
-        WebKitFeature* feature = webkit_feature_list_get(features, i);
-        if (g_strcmp0(webkit_feature_get_identifier(feature), "SiteIsolation"))
-            continue;
-        webkit_settings_set_feature_enabled(settings, feature, TRUE);
-        enabled = webkit_settings_get_feature_enabled(settings, feature);
-        break;
-    }
-    webkit_feature_list_unref(features);
+    // The default shared process puts unrelated public sites together.
+    // Request both settings before creating any page, including popups
+    // and tabs with their own user agent. Loopback alone misses this (#455).
+    bool enabled = setPageFeature(settings, "SiteIsolationSharedProcess", false)
+        && setPageFeature(settings, "SiteIsolation", true);
     static bool reported = false;
     if (!reported || !enabled)
         g_message("Summit: experimental site isolation %s", enabled ? "requested" : "unavailable");
