@@ -226104,10 +226104,10 @@ index 0000000000000000000000000000000000000000..d28a6cad6339adf79b155cf974e85bfd
 +
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitView.cpp b/Source/WebKit/UIProcess/API/haiku/WebKitView.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..ae42be9bb1d9de8aaae75aabd70c03070622d833
+index 0000000000000000000000000000000000000000..ed311452342be08334c1be903fc15d32d128c8f8
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitView.cpp
-@@ -0,0 +1,1674 @@
+@@ -0,0 +1,1676 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -226187,9 +226187,11 @@ index 0000000000000000000000000000000000000000..ae42be9bb1d9de8aaae75aabd70c0307
 +    return function;
 +}
 +
-+static bool devicePixelBitmapsHaiku()
++static float screenScaleHaiku(DeviceScaleFunctionHaiku deviceScale)
 +{
-+    return deviceScaleFunctionHaiku();
++    BScreen screen;
++    float scale = deviceScale(&screen);
++    return std::isfinite(scale) && scale >= 1 && scale <= 4 ? scale : 1;
 +}
 +
 +// Older air/OS releases: app_server draws a scaled desktop at the density of its
@@ -226232,11 +226234,8 @@ index 0000000000000000000000000000000000000000..ae42be9bb1d9de8aaae75aabd70c0307
 +    }();
 +    if (forced)
 +        return forced;
-+    if (auto deviceScale = deviceScaleFunctionHaiku()) {
-+        BScreen screen;
-+        float scale = deviceScale(&screen);
-+        return std::isfinite(scale) && scale >= 1 && scale <= 4 ? scale : 1;
-+    }
++    if (auto deviceScale = deviceScaleFunctionHaiku())
++        return screenScaleHaiku(deviceScale);
 +    // A geometry update runs on every Draw(); the layout is an app_server round
 +    // trip, so it is asked again at most once a second.
 +    static std::atomic<float> cached { 0 };
@@ -227099,7 +227098,10 @@ index 0000000000000000000000000000000000000000..ae42be9bb1d9de8aaae75aabd70c0307
 +        if (visible.IsValid()) {
 +            float scale = frame->scale > 0 ? frame->scale : 1;
 +            BRect bounds = frame->image->Bounds();
-+            if (scale > 1 && devicePixelBitmapsHaiku() && std::fabs(scale - displayScaleFactorHaiku()) < 0.001f) {
++            // SUMMIT_DEVICE_SCALE_FACTOR changes the page's resolution only.
++            // A one-to-one copy needs the density app_server actually uses.
++            auto deviceScale = deviceScaleFunctionHaiku();
++            if (scale > 1 && deviceScale && std::fabs(scale - screenScaleHaiku(deviceScale)) < 0.001f) {
 +                // The frame's pixels are the screen's: at 125, 150 and 175
 +                // percent a logical pixel is one buffer pixel in some places and
 +                // two in others, and app_server scaled the frame to fit, softly
