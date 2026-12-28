@@ -1,5 +1,60 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 28 December 2026 — Parsing repeated HTML attributes
+
+A list built with `innerHTML` can have the same classes and input types on
+every row. In Speedometer 3.1 this happens in TodoMVC, especially jQuery,
+even when the text and the IDs change. The fast fragment parser now remembers
+up to eight short attribute lists for the duration of one parse. The second
+occurrence saves the parsed names and values. Later occurrences must match
+the entire original text through the closing `>`. Each element still gets
+its own initialization. Fragments under 128 code units skip the cache.
+It never stores lists with duplicate attributes and stops checking after
+32 consecutive misses. A tag without attributes needs no scan, but
+an input still needs its default type initialized.
+
+[Fragment timings](../tools/bench/pages/fragment-attributes.html) change
+the start of the input on each assignment so the existing prefix cache
+cannot supply the rows. Medians in milliseconds per batch across 24 fresh
+runs per build on Linux x86-64, alternating order. Each run reports the
+median of nine batches.
+
+| Fragment | Before | After |
+| --- | ---: | ---: |
+| Repeated attributes | 26 | 23 |
+| Repeated attributes with Unicode text | 31 | 26 |
+| Unique attributes | 28 | 29 |
+| No attributes | 24 | 23 |
+| Single span | 34 | 34 |
+
+The one-millisecond increase with unique values was within the scatter.
+The mean paired change was +0.42 ms (95% t interval from -0.60 to +1.44 ms).
+With 160 assignments per batch instead of 32, six more pairs gave medians
+of 137 and 137.5 ms.
+
+For Speedometer 3.1, both builds used the same x86-64 Linux release settings
+with ThinLTO and no PGO. Each run used a new headless WPE browser with
+software rendering, a 1280 × 900 viewport and ten iterations. The full runs
+used [the Linux measurement script](../tools/pgo/linux.sh) with the local
+release/3.1 checkout at 1386415. Both builds ran together on separate groups
+of eight logical CPUs, swapping groups in the second and fourth pairs.
+
+Across four pairs the full score averaged 6.48 before and 6.63 after (95%
+paired t interval for the difference -0.48 to +0.77 points). One slow
+baseline run accounts for the increase. The first three pairs averaged
+6.72 and 6.68, the last pair 5.76 and 6.49.
+
+Running just the jQuery, JavaScript-ES5 and JavaScript-ES6-Webpack-Complex-DOM
+TodoMVC suites on four logical CPUs gave 4.49 and 4.48 over four pairs.
+Each build went first twice.
+Both comparisons varied in direction. The parser savings were measurable
+in the fragment timings. Neither Speedometer comparison established an
+overall speedup on this shared host.
+
+[The web test](../tests/engine/web/repeated-fragment-attributes.html)
+compares the resulting tree with the full parser in a form. It also checks
+input initialization and independent state after a repeated tag.
+
 ## 26 December 2026 — Inserted rules and listeners no longer restyle the whole page (#1264, #1265)
 
 Two small changes by a script made WebKit compute the style of every element

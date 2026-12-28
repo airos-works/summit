@@ -1,0 +1,47 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>FAIL</title>
+<script>
+function check(condition, message) {
+    if (!condition)
+        throw new Error(message);
+}
+
+try {
+    const host = document.createElement("div");
+    // A form ancestor forces the full fragment parser for comparison.
+    const reference = document.createElement("form").appendChild(document.createElement("div"));
+    for (const word of ["café", "東京"]) {
+        const item = `<span CLASS="entry" title="a > b &amp; ${word}" data-key=one>${word}</span>`;
+        const toggle = '<input class="flag" type="checkbox" checked>';
+        const html = item.repeat(4)
+            + item.replace('data-key=one', 'data-key=two')
+            + item.replace('data-key=one', 'data-key=one hidden')
+            + item.replace('data-key=one', 'data-key=one DATA-KEY=two').repeat(2)
+            + toggle.repeat(3) + '<input><input disabled /><input disabled />'
+            + `<div title="${word.repeat(140)}"></div>`.repeat(2)
+            + item;
+        host.innerHTML = html;
+        reference.innerHTML = html;
+        check(host.isEqualNode(reference), "attribute mismatch for " + word);
+        const inputs = host.querySelectorAll("input");
+        check(inputs.length === 6 && inputs[3].type === "text" && inputs[5].disabled, "input initialization");
+        inputs[0].checked = false;
+        check(inputs[1].checked && inputs[2].checked, "independent checkedness");
+        host.firstChild.title = "changed";
+        check(host.children[1].title === "a > b & " + word, "independent attribute values");
+        // A long run of misses retires the cache. Later identical lists
+        // still need to initialize their elements from the new markup.
+        const unique = Array.from({length: 40}, (_, i) => `<div id="row-${i}"></div>`).join("");
+        host.innerHTML = toggle.repeat(4) + unique + toggle.repeat(4);
+        reference.innerHTML = toggle.repeat(4) + unique + toggle.repeat(4);
+        check(host.isEqualNode(reference) && host.lastChild.checked, "after unique IDs");
+        host.innerHTML = item.repeat(3) + '<span class="entry" title="unfinished';
+        reference.innerHTML = item.repeat(3) + '<span class="entry" title="unfinished';
+        check(host.isEqualNode(reference), "truncated final tag");
+    }
+    document.title = "PASS";
+} catch (error) {
+    document.title = "FAIL " + error.message;
+}
+</script>

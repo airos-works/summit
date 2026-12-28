@@ -51289,7 +51289,7 @@ index 64e4af0a40ac3927ca28dbab857f08d5a4955d4a..7000a0199ff0bb55510adde1f432e26a
  
      // Temporary holder for both ImageBuffer and NativeImage requests.
 diff --git a/Source/WebCore/html/parser/HTMLDocumentParserFastPath.cpp b/Source/WebCore/html/parser/HTMLDocumentParserFastPath.cpp
-index 7c8dd82adeda9f46a1bfca19f99831d402297bc2..0fc15521059c9e1d76b38181b9c749e64439f143 100644
+index 7c8dd82adeda9f46a1bfca19f99831d402297bc2..5350ad86d4f08ad330ab1adb7bfa27a0d8629dfa 100644
 --- a/Source/WebCore/html/parser/HTMLDocumentParserFastPath.cpp
 +++ b/Source/WebCore/html/parser/HTMLDocumentParserFastPath.cpp
 @@ -46,6 +46,8 @@
@@ -51518,7 +51518,19 @@ index 7c8dd82adeda9f46a1bfca19f99831d402297bc2..0fc15521059c9e1d76b38181b9c749e6
  // Captures the potential outcomes for fast path html parser.
  enum class HTMLFastPathResult : uint8_t {
      Succeeded,
-@@ -353,7 +505,24 @@ public:
+@@ -324,6 +476,11 @@ public:
+         , m_destinationParent(destinationParent)
+         , m_parsingBuffer(source)
+     {
++#if USE(SUMMIT)
++        // Avoid constructing the cache for small, often single-element fragments.
++        if (source.size() >= 128)
++            m_attributeCache.emplace();
++#endif
+     }
+ 
+     bool parse(Element& contextElement)
+@@ -353,7 +510,24 @@ public:
  
      NODELETE HTMLFastPathResult parseResult() const { return m_parseResult; }
  
@@ -51543,7 +51555,26 @@ index 7c8dd82adeda9f46a1bfca19f99831d402297bc2..0fc15521059c9e1d76b38181b9c749e6
      const Ref<Document> m_document;
      const Ref<ContainerNode> m_destinationParent;
  
-@@ -914,10 +1083,13 @@ private:
+@@ -370,6 +544,18 @@ private:
+     Vector<char16_t> m_ucharBuffer;
+     // The inline capacity matches HTMLToken::AttributeList.
+     Vector<Attribute, 10> m_attributeBuffer;
++#if USE(SUMMIT)
++    // Repeated markup often differs only in its text. Each entry refers to
++    // this parse's immutable input, including the terminating '>'. Remember
++    // the spelling first and keep atoms only once the list actually repeats.
++    static constexpr size_t maxCachedAttributes = 3;
++    struct AttributeCacheEntry {
++        CharacterSpan source;
++        Vector<Attribute, maxCachedAttributes> attributes;
++    };
++    std::optional<std::array<AttributeCacheEntry, 8>> m_attributeCache;
++    unsigned m_consecutiveAttributeCacheMisses { 0 };
++#endif
+     Vector<AtomStringImpl*> m_attributeNames;
+ 
+     struct ScanTextResult {
+@@ -914,10 +1100,13 @@ private:
              if (parsingFailed())
                  return;
  
@@ -51559,7 +51590,7 @@ index 7c8dd82adeda9f46a1bfca19f99831d402297bc2..0fc15521059c9e1d76b38181b9c749e6
  
              if (m_parsingBuffer.atEnd())
                  return;
-@@ -934,9 +1106,35 @@ private:
+@@ -934,11 +1123,63 @@ private:
              if (parsingFailed())
                  return;
              ASSERT(child);
@@ -51594,8 +51625,36 @@ index 7c8dd82adeda9f46a1bfca19f99831d402297bc2..0fc15521059c9e1d76b38181b9c749e6
 +
      void parseAttributes(HTMLElement& parent)
      {
++#if USE(SUMMIT)
++        if (skipExactly(m_parsingBuffer, '>')) {
++            // With no attributes, only inputs need parser initialization.
++            if (is<HTMLInputElement>(parent))
++                parent.parserSetAttributes({ }, Element::AttributeModificationReason::ParserFastPath);
++            return;
++        }
++
++        auto start = m_parsingBuffer.span();
++        AttributeCacheEntry* entry = nullptr;
++        bool repeated = false;
++        if (m_attributeCache) {
++            // Sample past common names like class to separate uses of one tag.
++            unsigned key = static_cast<unsigned>(parent.elementName());
++            if (start.size() > 7)
++                key ^= static_cast<unsigned>(start[7]);
++            entry = &(*m_attributeCache)[key % m_attributeCache->size()];
++            repeated = !entry->source.empty() && spanHasPrefix(start, entry->source);
++            if (repeated && !entry->attributes.isEmpty()) {
++                m_consecutiveAttributeCacheMisses = 0;
++                m_parsingBuffer.advanceBy(entry->source.size());
++                parent.parserSetAttributes(entry->attributes, Element::AttributeModificationReason::ParserFastPath);
++                return;
++            }
++        }
++#endif
          m_attributeBuffer.shrink(0);
-@@ -970,7 +1168,11 @@ private:
+         m_attributeNames.shrink(0);
+ 
+@@ -970,12 +1211,31 @@ private:
                  skipWhile<isASCIIWhitespace>(m_parsingBuffer);
              } else
                  attributeValue = emptyAtom();
@@ -51607,7 +51666,27 @@ index 7c8dd82adeda9f46a1bfca19f99831d402297bc2..0fc15521059c9e1d76b38181b9c749e6
                  hasDuplicateAttributes = true;
                  continue;
              }
-@@ -1127,14 +1329,30 @@ static bool canUseFastPath(Element& contextElement, OptionSet<ParserContentPolic
+             m_attributeBuffer.append(Attribute { WTF::move(attributeName), WTF::move(attributeValue) });
+         }
++#if USE(SUMMIT)
++        if (entry && !hasDuplicateAttributes && !m_attributeBuffer.isEmpty() && m_attributeBuffer.size() <= maxCachedAttributes) {
++            auto length = start.size() - m_parsingBuffer.lengthRemaining();
++            if (repeated)
++                entry->attributes = m_attributeBuffer;
++            else if (length <= 128) {
++                entry->source = start.first(length);
++                entry->attributes.shrink(0);
++            }
++        }
++        // Unique IDs and values may leave nothing to reuse. Stop probing
++        // after four times the number of slots without a hit.
++        if (entry && ++m_consecutiveAttributeCacheMisses == 4 * m_attributeCache->size())
++            m_attributeCache.reset();
++#endif
+         parent.parserSetAttributes(m_attributeBuffer, Element::AttributeModificationReason::ParserFastPath);
+         if (hasDuplicateAttributes) [[unlikely]]
+             parent.setHasDuplicateAttribute(true);
+@@ -1127,14 +1387,30 @@ static bool canUseFastPath(Element& contextElement, OptionSet<ParserContentPolic
  template<typename CharacterType>
  static bool tryFastParsingHTMLFragmentImpl(std::span<const CharacterType> source, Document& document, ContainerNode& destinationParent, Element& contextElement)
  {
