@@ -15,7 +15,7 @@ from typing import NamedTuple
 
 
 MARK = re.compile(r'SummitMarkCPU pid=(\d+) origin=(\d+) wall=(\d+) thread=(\d+) process=(-?\d+) '
-                  r'(?:elements=(\d+) lookups=(\d+) full=(\d+) partial=(\d+) blocks=(\d+) repeated=(\d+) )?'
+                  r'(?:elements=(\d+) lookups=(\d+) full=(\d+) partial=(\d+) blocks=(\d+) repeated=(\d+) (?:svg=(\d+) )?)?'
                   r'name=(.+)$')
 STYLE = re.compile(r'Summit style phases: wall=\S+ document=\S+ total=(\d+(?:\.\d+)?) ')
 LAYOUT = re.compile(r'Summit document layout: wall=\S+ document=\S+ total=\S+ style=\S+ layout=(\d+(?:\.\d+)?) ')
@@ -53,6 +53,7 @@ class Step(NamedTuple):
     partial_hits: int | None = None
     block_layouts: int | None = None
     repeated_child_layouts: int | None = None
+    direct_svg_hits: int | None = None
 
 
 def steps(result, lines):
@@ -117,7 +118,7 @@ def steps(result, lines):
             raise ValueError('marks from multiple processes or documents')
         stamp = int(wall), int(thread), int(process)
         if work[0] is not None:
-            stamp += tuple(map(int, work))
+            stamp += tuple(int(value) for value in work if value is not None)
         if previous and len(previous) != len(stamp):
             raise ValueError(f'inconsistent rendering counters at {name}')
         if previous and any(b < a for a, b in zip(previous[3:], stamp[3:])):
@@ -160,6 +161,8 @@ def steps(result, lines):
             counts = [b - a for a, b in zip(start[3:], end[3:])]
             if counts and counts[2] + counts[3] > counts[1]:
                 raise ValueError(f'more declaration hits than lookups in {label}')
+            if len(counts) == 7 and counts[6] > counts[3]:
+                raise ValueError(f'more direct SVG hits than partial hits in {label}')
             other = None if start[2] < 0 or end[2] < 0 else total - cpu
             measured = metrics[f'{suite}/{test}/{phase}']['values'][iteration]
             rows.append(Step(iteration + 1, suite, test, phase, measured, elapsed, cpu, elapsed - cpu, other,
@@ -241,8 +244,11 @@ def report(rows):
             if not (elements or lookups or blocks or repeats):
                 continue
             rate = f'{100 * full / lookups:.1f}%' if lookups else 'n/a'
+            direct = ''
+            if group[0].direct_svg_hits is not None:
+                direct = f' (direct SVG {sum(r.direct_svg_hits for r in group)/n:.0f})'
             print(f'  {phase} {test}: elements {elements/n:.0f}, declaration lookups {lookups/n:.0f},'
-                  f' full hits {rate}, partial {partial/n:.0f}, block layouts {blocks/n:.0f},'
+                  f' full hits {rate}, partial {partial/n:.0f}{direct}, block layouts {blocks/n:.0f},'
                   f' repeated child layouts {repeats/n:.0f}')
     waits = [r for r in rows if r.max_raster_sync_ms]
     if waits:

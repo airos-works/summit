@@ -85,11 +85,15 @@ class MarkCPUTests(unittest.TestCase):
         return [line.replace(' name=', (' elements=%d lookups=%d full=%d partial=%d blocks=%d repeated=%d name=' % values))
                 for line, values in zip(self.log, counts)]
 
+    def rendering_counts(self, step):
+        return (step.element_resolutions, step.declaration_lookups, step.full_hits, step.partial_hits,
+                step.block_layouts, step.repeated_child_layouts)
+
     def test_rendering_counters_exclude_gaps_and_support_older_engines(self):
         self.assertIsNone(steps(self.result, self.log)[0].element_resolutions)
         sync, other = steps(self.result, self.counter_log())
-        self.assertEqual(sync[-6:], (6, 5, 3, 1, 6, 2))
-        self.assertEqual(other[-6:], (2, 0, 0, 0, 5, 1))
+        self.assertEqual(self.rendering_counts(sync), (6, 5, 3, 1, 6, 2))
+        self.assertEqual(self.rendering_counts(other), (2, 0, 0, 0, 5, 1))
         self.assertIsNone(sync.max_raster_sync_ms)
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
@@ -107,7 +111,23 @@ class MarkCPUTests(unittest.TestCase):
         other = steps(self.result, log)[1]
         self.assertEqual((other.max_raster_sync_ms, other.task_ms), (5.5, 4.5))
         self.assertEqual((other.max_raster_probe_ms, other.raster_timeouts), (0.1, 1))
-        self.assertEqual(other[-6:], (2, 0, 0, 0, 5, 1))
+        self.assertEqual(self.rendering_counts(other), (2, 0, 0, 0, 5, 1))
+
+    def test_direct_svg_hits_are_a_subset_of_partial_hits(self):
+        self.assertIsNone(steps(self.result, self.counter_log())[0].direct_svg_hits)
+        log = [line.replace(' name=', f' svg={value} name=')
+               for line, value in zip(self.counter_log(), [0, 0, 1, 1, 1, 1])]
+        rows = steps(self.result, log)
+        self.assertEqual([r.direct_svg_hits for r in rows], [1, 0])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            PROFILE['report'](rows)
+        self.assertIn('partial 1 (direct SVG 1)', out.getvalue())
+        with self.assertRaisesRegex(ValueError, 'more direct SVG hits'):
+            steps(self.result, [line.replace('svg=1', 'svg=2') for line in log])
+        log[2] = self.counter_log()[2]
+        with self.assertRaisesRegex(ValueError, 'inconsistent rendering'):
+            steps(self.result, log)
 
     def test_inconsistent_counters(self):
         for before, after, message in [('blocks=9', 'blocks=1', 'decreased'),

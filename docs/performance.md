@@ -1,5 +1,92 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 29 December 2026 — SVG presentation attributes
+
+In ten iterations of Speedometer's two SVG chart suites, a local
+diagnostic build classified 43,629 partial declaration cache hits.
+In 33,437 the remaining work came from presentation attributes.
+In 10,192 the parent's inherited style differed, including 10,070
+hits on `<title>` elements. The diagnostic logged individual hits
+and was used only to identify the work.
+
+Summit can now keep the current parent's inherited style on a cache
+hit where only user-agent rules matched an SVG element and there
+are no inherited or explicitly inherited properties to reapply.
+WebKit still checks the cached style's font, zoom and length
+dependencies before accepting the result.
+
+For SVG shapes, the matched property IDs can be identical while
+the coordinates and paint differ on every element. When the only
+author declaration block consists of supported presentation hints,
+Summit applies the current values through WebKit's generated property
+setters. It skips constructing a property cascade. Additional author
+rules, important user-agent declarations, user styles, links, CSS-wide
+keywords and substitutions keep the existing cascade path.
+
+The [regression test](../tests/engine/web/svg-presentation-cache.html)
+checks geometry, inheritance, variable substitution, overriding rules
+and viewport changes. A separate comparison of computed styles and
+bounding boxes matched on all 2,880 samples across the two builds.
+
+### Work in the SVG suites
+
+Two paired ten-iteration profiles of Charts-observable-plot and
+React-Stockcharts-SVG each saw 6,380 declaration lookups per iteration.
+The share that skipped cascade construction went from 30.0% to 97.7%
+in the first pair and from 29.9% to 97.6% in the second. About 3,301
+lookups per iteration applied presentation attributes directly.
+Main-thread CPU time for the two suites combined went from 996 to
+958 ms in one pair and from 887 to 911 ms in the other.
+
+Across the full 1,160 measured steps of a separate ten-iteration
+profile, the fraction of lookups skipping the cascade rose from
+73.7% to 90.7%. Both profiled processes shared CPUs 0–7. In that
+trace, main-thread CPU time summed over the two chart suites was
+essentially unchanged at 840 ms per iteration. These counts describe
+one part of style resolution. They do not measure drawing or scripting
+costs in the charts.
+
+### Focused SVG comparison
+
+The [SVG page](../tools/bench/pages/svg-presentation.html) reveals
+3,000 existing shapes, then reads computed style on the last shape.
+The override case has author rules for radius and fill, so it uses
+the regular cascade. We placed native marks around each timed
+region in a local copy. The table shows mean main-thread CPU
+milliseconds over 12 pairs, taking the median of nine batches per
+browser. Both browsers shared CPU 21 and alternated launch order.
+
+| Case | Before | After | Paired standard error | Faster pairs |
+| --- | ---: | ---: | ---: | ---: |
+| Circles | 50.60 | 44.09 | 0.81 | 12/12 |
+| Bars | 60.66 | 52.51 | 1.02 | 12/12 |
+| Paths | 50.33 | 45.53 | 0.58 | 12/12 |
+| Circles with overrides | 53.50 | 51.74 | 1.06 | 9/12 |
+
+### Speedometer 3.1
+
+We ran two pairs without instrumentation on a heavily loaded Linux
+x86-64 WPE server with software rendering. Each run completed ten
+iterations and scored as valid. Each browser had eight logical CPUs,
+split across both sockets. The pairs swapped the even and odd CPUs
+in the ranges 0–7 and 12–19.
+
+| Run | Before | After |
+| --- | ---: | ---: |
+| Pair 1 | 4.27 ± 0.39 | 4.69 ± 0.41 |
+| Pair 2 | 3.53 ± 0.72 | 3.55 ± 0.71 |
+| Mean | 3.90 | 4.12 |
+
+The second pair was nearly even. These scores give no reliable
+estimate of an overall improvement. The focused cases for circles,
+bars and paths used 9.5–13.4% less main-thread CPU.
+
+Both builds used the incremental development tree from the 28 December
+style comparison. It also predates the freeze, canvas recovery and
+folder upload changes through 1e1b4cda5. We checked the integrated
+patch against the pinned WebKit tree and the Windows patch series.
+Local results are in `.vm/bench/speedometer-20261229-svg/`.
+
 ## 28 December 2026 — Style recalculation and block layout
 
 Style resolution skips building weak keys for empty CSS anchor and
@@ -387,7 +474,7 @@ python3 tools/bench/mark-cpu.py result.json marks.log --csv steps.csv
   iterations. Tests with the same name are grouped. This weights suites
   equally like Speedometer's geometric mean. It estimates where to look,
   without predicting the score change from a patch.
-- The CPU marks also snapshot six counters on the web main thread.
+- The CPU marks also snapshot seven counters on the web main thread.
   Each CSV row gives the difference inside that phase, including work
   in subframes. Older engines leave those columns blank. The text
   report groups by test and phase and divides totals by iterations.
@@ -397,9 +484,13 @@ python3 tools/bench/mark-cpu.py result.json marks.log --csv steps.csv
     than once.
   - `declaration_lookups` counts matched declaration cache searches,
     including pseudo styles, uncacheable inputs and retries. A
-    `full_hits` entry skips the style builder. A `partial_hits` entry
-    still needs some properties applied and can lead to a retry.
-    The full hit rate uses all lookups as the denominator.
+    `full_hits` entry needs no further declarations applied. A
+    `partial_hits` entry still needs some properties applied and can
+    lead to a retry. The full hit rate uses all lookups as the denominator.
+  - `direct_svg_hits` is the subset of partial hits that applied SVG
+    presentation attributes without building the cascade. Add this
+    count to full hits to count lookups that skipped the cascade.
+    Older six-counter traces leave this column blank.
   - `block_layouts` counts calls to `RenderBlockFlow::layoutBlock`,
     including simplified layouts. `repeated_child_layouts` counts a
     second layout of the same child in one `layoutBlockChild` call

@@ -60286,7 +60286,7 @@ index 0000000000000000000000000000000000000000..fb13d04fd602531d082bb7eeab718951
 +
 +#endif
 diff --git a/Source/WebCore/page/Performance.cpp b/Source/WebCore/page/Performance.cpp
-index 0be569fe41552638366980580aaa5c92ae7b5837..700228cbce8b41a7d988a5d08bb6a5b099a087e6 100644
+index 0be569fe41552638366980580aaa5c92ae7b5837..8f7b1b8a57fc65fe57acdaa4a8da3c5c2d8f5f22 100644
 --- a/Source/WebCore/page/Performance.cpp
 +++ b/Source/WebCore/page/Performance.cpp
 @@ -32,6 +32,16 @@
@@ -60380,12 +60380,12 @@ index 0be569fe41552638366980580aaa5c92ae7b5837..700228cbce8b41a7d988a5d08bb6a5b0
 +    auto process = CPUTime::get();
 +    static SummitRenderingCounters counters;
 +    summitRenderingCounters = &counters;
-+    WTFLogAlways("SummitMarkCPU pid=%d origin=%lld wall=%lld thread=%lld process=%lld elements=%llu lookups=%llu full=%llu partial=%llu blocks=%llu repeated=%llu name=%s\n",
++    WTFLogAlways("SummitMarkCPU pid=%d origin=%lld wall=%lld thread=%lld process=%lld elements=%llu lookups=%llu full=%llu partial=%llu blocks=%llu repeated=%llu svg=%llu name=%s\n",
 +        static_cast<int>(getCurrentProcessID()), origin.secondsSinceEpoch().microsecondsAs<long long>(),
 +        now.secondsSinceEpoch().microsecondsAs<long long>(), thread.microsecondsAs<long long>(),
 +        process ? (process->userTime + process->systemTime).microsecondsAs<long long>() : -1LL,
 +        counters.elementResolutions, counters.declarationLookups, counters.fullHits, counters.partialHits,
-+        counters.blockLayouts, counters.repeatedChildLayouts, makeUTF8CString(name).legacyCStringPointer());
++        counters.blockLayouts, counters.repeatedChildLayouts, counters.directSVGHits, makeUTF8CString(name).legacyCStringPointer());
 +}
 +#endif
 +
@@ -171474,7 +171474,7 @@ index 7649e942d5e0eadfde2bf7fafc45b7f3a600ba84..0b833ff14d6fc482168874dd2e9062f0
          fontDescription.setKeywordSizeFromIdentifier(CSSValueID::Medium);
          int size = fontSizeForKeyword(CSSValueID::Medium, false, document);
 diff --git a/Source/WebCore/style/StyleResolver.cpp b/Source/WebCore/style/StyleResolver.cpp
-index 4437723e3b2c7d7a2103591f9542469747bd3326..d40b8cd4cd5107181068afff6b628e3027c7f705 100644
+index 4437723e3b2c7d7a2103591f9542469747bd3326..b35e75c3fb49fffb56b72763b5bb714574194237 100644
 --- a/Source/WebCore/style/StyleResolver.cpp
 +++ b/Source/WebCore/style/StyleResolver.cpp
 @@ -29,6 +29,11 @@
@@ -171489,7 +171489,18 @@ index 4437723e3b2c7d7a2103591f9542469747bd3326..d40b8cd4cd5107181068afff6b628e30
  
  #include "BlendingKeyframes.h"
  #include "CSSCustomPropertyValue.h"
-@@ -222,9 +227,9 @@ void Resolver::addCurrentSVGFontFaceRules()
+@@ -77,6 +82,10 @@
+ #include "SharedStringHash.h"
+ #include "StyleAdjuster.h"
+ #include "StyleBuilder.h"
++#if USE(SUMMIT)
++#include "CSSWideKeyword.h"
++#include "StyleBuilderGenerated.h"
++#endif
+ #include "StyleBuilderStateInlines.h"
+ #include "StyleComputedStyle+GettersInlines.h"
+ #include "StyleComputedStyle+SettersInlines.h"
+@@ -222,9 +231,9 @@ void Resolver::addCurrentSVGFontFaceRules()
      }
  }
  
@@ -171501,7 +171512,7 @@ index 4437723e3b2c7d7a2103591f9542469747bd3326..d40b8cd4cd5107181068afff6b628e30
  
      if (CheckedPtr renderView = document().renderView())
          renderView->style().fontCascade().update(&protect(document())->fontSelector());
-@@ -729,6 +734,16 @@ std::unique_ptr<Style::ComputedStyle> Resolver::defaultStyleForElement(const Ele
+@@ -729,6 +738,16 @@ std::unique_ptr<Style::ComputedStyle> Resolver::defaultStyleForElement(const Ele
      fontDescription.setUsedSize(usedFontSize.size, usedFontSize.zoomFactor);
  
      fontDescription.setShouldAllowUserInstalledFonts(settings().shouldAllowUserInstalledFonts() ? AllowUserInstalledFonts::Yes : AllowUserInstalledFonts::No);
@@ -171518,7 +171529,92 @@ index 4437723e3b2c7d7a2103591f9542469747bd3326..d40b8cd4cd5107181068afff6b628e30
      style->setFontDescription(WTF::move(fontDescription));
  
      return style;
-@@ -792,6 +807,10 @@ void Resolver::applyMatchedProperties(State& state, const MatchResult& matchResu
+@@ -779,6 +798,84 @@ void Resolver::clearCachedDeclarationsAffectedByViewportUnits()
+     protect(m_matchedDeclarationsCache)->clearEntriesAffectedByViewportUnits();
+ }
+ 
++#if USE(SUMMIT)
++// A partial hit keeps the new parent's inherited style. If only UA rules
++// matched and none supplies an inherited property, there is nothing to
++// cascade over it. This is common for SVG children such as <title>.
++static bool hasOnlyNonInheritedUARules(const MatchResult& match)
++{
++    if (!match.authorDeclarations.isEmpty() || !match.userDeclarations.isEmpty() || !match.quirkDeclarations.isEmpty())
++        return false;
++    for (auto& declaration : match.userAgentDeclarations) {
++        for (auto property : declaration.properties.get()) {
++            if (property.id() == CSSPropertyID::Custom || CSSProperty::isInheritedProperty(property.id()))
++                return false;
++        }
++    }
++    return true;
++}
++
++// The cache matched the property IDs, not the values. When the only
++// remaining author declaration is a block of independent SVG hints,
++// each is already the winner. Check the entire block before applying any.
++static bool canApplySVGHintsDirectly(const MatchResult& match)
++{
++    if (match.authorDeclarations.size() != 1 || !match.userDeclarations.isEmpty() || !match.quirkDeclarations.isEmpty())
++        return false;
++    auto& hints = match.authorDeclarations.first();
++    if (hints.isCacheable != IsCacheable::Partially || hints.cascadeLayerPriority != RuleSet::cascadeLayerPriorityForPresentationalHints)
++        return false;
++    for (auto& declaration : match.userAgentDeclarations) {
++        for (auto property : declaration.properties.get()) {
++            if (property.isImportant())
++                return false;
++        }
++    }
++    for (auto property : hints.properties.get()) {
++        switch (property.id()) {
++        case CSSPropertyID::X:
++        case CSSPropertyID::Y:
++        case CSSPropertyID::Cx:
++        case CSSPropertyID::Cy:
++        case CSSPropertyID::R:
++        case CSSPropertyID::Rx:
++        case CSSPropertyID::Ry:
++        case CSSPropertyID::Width:
++        case CSSPropertyID::Height:
++        case CSSPropertyID::D:
++        case CSSPropertyID::Fill:
++        case CSSPropertyID::FillOpacity:
++        case CSSPropertyID::Stroke:
++        case CSSPropertyID::StrokeOpacity:
++        case CSSPropertyID::StrokeWidth:
++            break;
++        default:
++            return false;
++        }
++        if (property.value()->hasSubstitutionFunctions() || isCSSWideKeyword(valueID(*property.value())))
++            return false;
++    }
++    return true;
++}
++
++static void applySVGHintsDirectly(BuilderState& state, const MatchedProperties& hints)
++{
++    // Keep normal conversion and dependency tracking, including SVG zoom,
++    // relative units, invalid values and author property bookkeeping.
++    ScriptDisallowedScope::InMainThread scriptDisallowedScope;
++    for (auto hint : hints.properties.get()) {
++        auto id = hint.id();
++        PropertyCascade::Property property { id, PropertyCascade::Origin::Author, hints.styleScopeOrdinal, hints.cascadeLayerPriority, hints.fromStyleAttribute, { }, { } };
++        BuilderStatePropertyScope scope(state, &property);
++        Ref value = *hint.value();
++        BuilderGenerated::applyProperty(id, state, value, ApplyValueType::Value);
++        state.didApplyAuthorProperty(id);
++        if (state.isCurrentPropertyInvalidAtComputedValueTime())
++            BuilderGenerated::applyProperty(id, state, value, CSSProperty::isInheritedProperty(id) ? ApplyValueType::Inherit : ApplyValueType::Initial);
++    }
++}
++#endif
++
+ void Resolver::applyMatchedProperties(State& state, const MatchResult& matchResult)
+ {
+     CheckedRef style = *state.style();
+@@ -792,6 +889,10 @@ void Resolver::applyMatchedProperties(State& state, const MatchResult& matchResu
      unsigned cacheHash = MatchedDeclarationsCache::computeHash(matchResult, inheritedCustomProperties);
  
      auto cacheResult = matchedDeclarationsCache->find(cacheHash, matchResult, inheritedCustomProperties, parentStyle);
@@ -171529,22 +171625,36 @@ index 4437723e3b2c7d7a2103591f9542469747bd3326..d40b8cd4cd5107181068afff6b628e30
  
      auto hasUsableEntry = cacheResult && MatchedDeclarationsCache::isCacheable(element.get(), style, parentStyle);
      if (hasUsableEntry) {
-@@ -826,6 +845,14 @@ void Resolver::applyMatchedProperties(State& state, const MatchResult& matchResu
+@@ -826,6 +927,28 @@ void Resolver::applyMatchedProperties(State& state, const MatchResult& matchResu
          if (!matchResult.nonCacheablePropertyIds.isEmpty())
              includedProperties.types.add(PropertyCascade::PropertyType::NonCacheable);
  
 +#if USE(SUMMIT)
++        if (!inheritedEqual && !hasExplicitlyInherited && element->isSVGElement()
++            && hasOnlyNonInheritedUARules(matchResult) && cacheEntry.isUsableAfterHighPriorityProperties(style.get()))
++            includedProperties = { };
++
 +        if (summitRenderingCounters) [[unlikely]] {
 +            if (includedProperties.isEmpty())
 +                ++summitRenderingCounters->fullHits;
 +            else
 +                ++summitRenderingCounters->partialHits;
 +        }
++        if (includedProperties.types == PropertyCascade::PropertyType::NonCacheable
++            && element->isSVGElement() && style->insideLink() == InsideLink::NotInside && !style->pseudoElementType()
++            && canApplySVGHintsDirectly(matchResult) && cacheEntry.isUsableAfterHighPriorityProperties(style.get())) {
++            auto hintState = BuilderState::create(style.get(), builderContext(state));
++            applySVGHintsDirectly(hintState, matchResult.authorDeclarations.first());
++            setGlobalStateAfterApplyingProperties(hintState);
++            if (summitRenderingCounters) [[unlikely]]
++                ++summitRenderingCounters->directSVGHits;
++            return;
++        }
 +#endif
          if (includedProperties.isEmpty())
              return;
      }
-@@ -835,6 +862,10 @@ void Resolver::applyMatchedProperties(State& state, const MatchResult& matchResu
+@@ -835,6 +958,10 @@ void Resolver::applyMatchedProperties(State& state, const MatchResult& matchResu
      if (builder.state().isBuildingHighlightStyle())
          builder.applyHighlightInheritance();
  
@@ -171555,7 +171665,7 @@ index 4437723e3b2c7d7a2103591f9542469747bd3326..d40b8cd4cd5107181068afff6b628e30
      // Top priority properties may affect resolution of high priority ones.
      builder.applyTopPriorityProperties();
  
-@@ -849,6 +880,10 @@ void Resolver::applyMatchedProperties(State& state, const MatchResult& matchResu
+@@ -849,6 +976,10 @@ void Resolver::applyMatchedProperties(State& state, const MatchResult& matchResu
      }
  
      builder.applyNonHighPriorityProperties();
@@ -172356,10 +172466,10 @@ index fc7c180e78eb4c67b3f69fbf919859013e00b3d8..f07248a1e14f54a9fd4295fefe62688d
  
 diff --git a/Source/WebCore/style/SummitRenderingCounters.h b/Source/WebCore/style/SummitRenderingCounters.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..04f996c91475f40f70e212a82f170d5be1a83547
+index 0000000000000000000000000000000000000000..a554a3e9f5b3ad49e4bd6967889ad9f7f92febae
 --- /dev/null
 +++ b/Source/WebCore/style/SummitRenderingCounters.h
-@@ -0,0 +1,21 @@
+@@ -0,0 +1,22 @@
 +#pragma once
 +
 +#if USE(SUMMIT)
@@ -172375,6 +172485,7 @@ index 0000000000000000000000000000000000000000..04f996c91475f40f70e212a82f170d5b
 +    unsigned long long partialHits { 0 };
 +    unsigned long long blockLayouts { 0 };
 +    unsigned long long repeatedChildLayouts { 0 };
++    unsigned long long directSVGHits { 0 };
 +};
 +
 +inline SummitRenderingCounters* summitRenderingCounters { nullptr };
