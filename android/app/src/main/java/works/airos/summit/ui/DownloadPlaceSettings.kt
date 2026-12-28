@@ -38,7 +38,7 @@ internal fun DownloadPlaceSettings(browser: Browser) {
       folder = null
     }) { Text("Use Downloads") }
     TextButton(onClick = {
-      browser.folderPicker?.pick { chosen ->
+      browser.folderPicker?.pick(null) { chosen ->
         if (chosen != null) downloads.setFolder(chosen)
         folder = downloads.folder
       }

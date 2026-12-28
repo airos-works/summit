@@ -3,6 +3,11 @@
 
 #include "core/Address.h"
 #include "core/TestingSwitches.h"
+#include "core/UploadFolder.h"
+#include "UploadFolders.h"
+
+#include <dlfcn.h>
+#include <thread>
 
 #include <algorithm>
 #include <memory>
@@ -98,9 +103,18 @@ for (const type of ['dragenter', 'dragover', 'drop'])
 const into = (() => {
 const transfer = (offer, files) => {
     const data = new DataTransfer();
-    if (files)
-        files.forEach(file => data.items.add(file));
-    else if (offer.files)
+    if (files) {
+        // One entry per dropped folder. WebKit attaches the following
+        // files to it by their relative paths, without reopening a path.
+        let previous = '';
+        for (const file of files) {
+            const folder = file.webkitRelativePath?.split('/')[0] || '';
+            if (folder && folder !== previous)
+                data.items.add(new File([], folder, { type: 'application/x-summit-folder' }));
+            data.items.add(file);
+            previous = folder;
+        }
+    } else if (offer.files)
         offer.files.split('\n').forEach(type => data.items.add(new File([], '', { type })));
     for (const [type, value] of [['text/uri-list', offer.uris], ['text/plain', offer.text], ['text/html', offer.html]])
         if (value)
@@ -136,7 +150,10 @@ const put = (element, what, offer, files) => {
         return;
     if (what === 'files') {
         const list = new DataTransfer();
-        (element.multiple ? files : files.slice(0, 1)).forEach(file => list.items.add(file));
+        const chosen = files.filter(file => !!file.webkitRelativePath === !!element.webkitdirectory);
+        if (!chosen.length)
+            return;
+        (element.multiple || element.webkitdirectory ? chosen : chosen.slice(0, 1)).forEach(file => list.items.add(file));
         element.files = list.files;
         element.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
         element.dispatchEvent(new Event('change', { bubbles: true }));
@@ -215,7 +232,7 @@ const step = async offer => {
 // The dropped files, as the engine makes them for a file field: Summit
 // answers this field's question for files itself.
 const fields = new Set();
-const choose = token => new Promise(done => {
+const choose = offer => new Promise(done => {
     const field = document.createElement('input');
     const end = files => {
         fields.delete(field);
@@ -224,7 +241,8 @@ const choose = token => new Promise(done => {
     fields.add(field);
     field.type = 'file';
     field.multiple = true;
-    field.accept = 'application/x-summit-drop-' + token;
+    field.webkitdirectory = offer.files.split('\n').includes('inode/directory');
+    field.accept = 'application/x-summit-drop-' + offer.token;
     field.onchange = () => end([...field.files]);
     field.oncancel = () => end([]);
     field.click();
@@ -232,7 +250,7 @@ const choose = token => new Promise(done => {
 const drop = async offer => {
     if (offer.kind !== 'drop')
         return step(offer);
-    const files = offer.files ? choose(offer.token) : [];
+    const files = offer.files ? choose(offer) : [];
     if (await step({ ...offer, kind: 'over' })) {
         const given = await files;
         if (given.length || !offer.files)
@@ -290,6 +308,7 @@ struct Dropped {
     std::vector<std::string> files;
     std::function<void(bool)> done;
     guint timeout = 0;
+    std::atomic<bool> stop { false };
 };
 std::shared_ptr<Dropped> gDropped;
 
@@ -301,8 +320,10 @@ struct Dragged {
 Dragged gDragged;
 WebKitWebView* gAway = nullptr; // to compare
 
-// A page cannot look into a folder: its process has no way to the files. It
-// would upload an empty file with the folder's name.
+// An older engine cannot register the individual files of a drop.
+using SelectDrop = void (*)(WebKitFileChooserRequest*, const char* const*, const char* const*);
+const auto kSelectDrop = reinterpret_cast<SelectDrop>(dlsym(RTLD_DEFAULT, "webkit_summit_file_chooser_request_select_drop"));
+
 bool HasFolder(const PageDrop& drop)
 {
     return std::any_of(drop.files.begin(), drop.files.end(), [](const auto& file) { return g_file_test(file.c_str(), G_FILE_TEST_IS_DIR); });
@@ -312,6 +333,10 @@ std::string Types(const std::vector<std::string>& files)
 {
     std::string types;
     for (const auto& file : files) {
+        if (g_file_test(file.c_str(), G_FILE_TEST_IS_DIR)) {
+            types += types.empty() ? "inode/directory" : "\ninode/directory";
+            continue;
+        }
         g_autofree char* content = g_content_type_guess(file.c_str(), nullptr, 0, nullptr);
         g_autofree char* mime = content ? g_content_type_get_mime_type(content) : nullptr;
         types += (types.empty() ? "" : "\n") + std::string(mime ? mime : "application/octet-stream");
@@ -359,10 +384,11 @@ void Ask(Over::Place place)
     });
 }
 
-void Finish(const std::shared_ptr<Dropped>& dropped, bool taken)
+void Finish(std::shared_ptr<Dropped> dropped, bool taken)
 {
     if (!dropped->done)
         return;
+    dropped->stop = true;
     if (dropped->timeout)
         g_source_remove(std::exchange(dropped->timeout, 0));
     if (gDropped == dropped)
@@ -428,7 +454,7 @@ void PageDrops::pageCreated(WebKitWebView* view)
 
 bool PageDrops::over(WebKitWebView* view, double x, double y, const PageDrop& offer)
 {
-    if (HasFolder(offer)) {
+    if (!kSelectDrop && HasFolder(offer)) {
         left();
         return false;
     }
@@ -456,7 +482,7 @@ void PageDrops::left()
 
 void PageDrops::drop(WebKitWebView* view, double x, double y, PageDrop what, std::function<void(bool)> done)
 {
-    if (HasFolder(what)) {
+    if (!kSelectDrop && HasFolder(what)) {
         left();
         g_idle_add_once([](gpointer data) {
             std::unique_ptr<std::function<void(bool)>> done(static_cast<std::function<void(bool)>*>(data));
@@ -470,7 +496,11 @@ void PageDrops::drop(WebKitWebView* view, double x, double y, PageDrop what, std
     gOver = { .serial = gOver.serial + 1 };
     if (gDropped)
         Finish(gDropped, false);
-    auto dropped = std::make_shared<Dropped>(Dropped { webkit_web_view_get_user_content_manager(view), NewToken(), what.files, std::move(done) });
+    auto dropped = std::make_shared<Dropped>();
+    dropped->manager = webkit_web_view_get_user_content_manager(view);
+    dropped->token = NewToken();
+    dropped->files = what.files;
+    dropped->done = std::move(done);
     gDropped = dropped;
     dropped->timeout = g_timeout_add_seconds_full(G_PRIORITY_DEFAULT, kAnswerSeconds, [](gpointer data) -> gboolean {
         auto dropped = *static_cast<std::shared_ptr<Dropped>*>(data);
@@ -481,12 +511,76 @@ void PageDrops::drop(WebKitWebView* view, double x, double y, PageDrop what, std
     Call(view, "drop", dropped->token, x, y, what, [dropped](bool taken) { Finish(dropped, taken); });
 }
 
-bool PageDrops::chooseFiles(WebKitWebView*, WebKitFileChooserRequest* request)
+namespace {
+
+struct FolderDrop {
+    std::shared_ptr<Dropped> drop;
+    WebKitFileChooserRequest* request;
+    std::vector<std::string> paths, relative;
+    bool complete = true;
+};
+
+void ReadDrop(FolderDrop* read)
+{
+    // Only after the pointer was released. Never expose a partial tree.
+    for (const auto& path : read->drop->files) {
+        if (read->drop->stop || g_file_test(path.c_str(), G_FILE_TEST_IS_SYMLINK)) {
+            read->complete = false;
+            break;
+        }
+        if (!g_file_test(path.c_str(), G_FILE_TEST_IS_DIR)) {
+            if (read->paths.size() == kMostUploadFiles) {
+                read->complete = false;
+                break;
+            }
+            read->paths.push_back(path);
+            read->relative.emplace_back();
+            continue;
+        }
+        g_autofree char* name = g_path_get_basename(path.c_str());
+        if (!g_strcmp0(name, "/")) {
+            read->complete = false;
+            break;
+        }
+        auto folder = summit::ReadUploadFolder(path, kMostUploadFiles - read->paths.size(), &read->drop->stop);
+        if (folder.more) {
+            read->complete = false;
+            break;
+        }
+        for (auto& file : folder.files) {
+            read->paths.push_back(path + '/' + file);
+            read->relative.push_back(std::string(name) + '/' + file);
+        }
+    }
+    g_idle_add_once([](gpointer data) {
+        std::unique_ptr<FolderDrop> read(static_cast<FolderDrop*>(data));
+        if (read->complete && read->drop == gDropped && !read->paths.empty()) {
+            std::vector<const char*> paths, relative;
+            for (const auto& file : read->paths)
+                paths.push_back(file.c_str());
+            for (const auto& name : read->relative)
+                relative.push_back(name.c_str());
+            paths.push_back(nullptr);
+            relative.push_back(nullptr);
+            kSelectDrop(read->request, paths.data(), relative.data());
+        } else
+            webkit_file_chooser_request_cancel(read->request);
+        g_object_unref(read->request);
+    }, read);
+}
+
+} // namespace
+
+bool PageDrops::chooseFiles(WebKitWebView* view, WebKitFileChooserRequest* request)
 {
     const char* const* types = webkit_file_chooser_request_get_mime_types(request);
     if (!types || !types[0] || !g_str_has_prefix(types[0], kFieldType))
         return false;
-    if (gDropped && !types[1] && types[0] + strlen(kFieldType) == gDropped->token && !gDropped->files.empty()) {
+    if (gDropped && gDropped->manager == webkit_web_view_get_user_content_manager(view) && !types[1] && types[0] + strlen(kFieldType) == gDropped->token && !gDropped->files.empty()) {
+        if (kSelectDrop && WantsFolder(request)) {
+            std::thread(ReadDrop, new FolderDrop { gDropped, WEBKIT_FILE_CHOOSER_REQUEST(g_object_ref(request)), {}, {} }).detach();
+            return true;
+        }
         std::vector<const char*> files;
         for (const auto& file : gDropped->files)
             files.push_back(file.c_str());

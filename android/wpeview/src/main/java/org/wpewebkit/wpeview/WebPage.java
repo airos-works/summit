@@ -2006,7 +2006,7 @@ public final class WebPage {
         WebPageChromeClient.FileChooserParams params = new WebPageChromeClient.FileChooserParams(
             selectMultiple ? WebPageChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE
                            : WebPageChromeClient.FileChooserParams.MODE_OPEN,
-            mimeTypes, webKitWebView.fileChooserCapture(requestPtr));
+            mimeTypes, webKitWebView.fileChooserCapture(requestPtr), webKitWebView.folderRequest(requestPtr));
         FileChooserResult result = new FileChooserResult(requestPtr);
         fileChooser = result;
         boolean taken = false;

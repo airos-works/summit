@@ -2,6 +2,8 @@ package works.airos.summit.browser
 
 import android.content.Context
 import android.net.Uri
+import android.provider.DocumentsContract
+import android.provider.DocumentsContract.Document
 import android.provider.OpenableColumns
 import android.util.Log
 import java.io.File
@@ -40,6 +42,46 @@ object Uploads {
         dir.deleteRecursively()
       }.getOrNull()
       main.post { done(paths) }
+    }
+  }
+
+  /** Walk only the granted tree. Do not open any of the documents until the person agrees. */
+  internal fun listFolder(context: Context, uri: Uri, done: (UploadTree?) -> Unit) {
+    worker.execute {
+      val tree = runCatching {
+        val root = DocumentsContract.getTreeDocumentId(uri)
+        val result = UploadTree(displayName(context, DocumentsContract.buildDocumentUriUsingTree(uri, root)), root)
+        val columns = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE)
+        while (true) {
+          val (path, id) = result.nextDirectory() ?: break
+          val children = DocumentsContract.buildChildDocumentsUriUsingTree(uri, id)
+          context.contentResolver.query(children, columns, null, null, null)!!.use { cursor ->
+            check(!cursor.extras.getBoolean(DocumentsContract.EXTRA_LOADING))
+            while (cursor.moveToNext())
+              result.add(path, cursor.getString(1), cursor.getString(0), cursor.getString(2) == Document.MIME_TYPE_DIR)
+          }
+        }
+        result
+      }.getOrNull()
+      main.post { done(tree) }
+    }
+  }
+
+  internal fun copyFolder(context: Context, uri: Uri, tree: UploadTree, owner: Long, done: (String?) -> Unit) {
+    worker.execute {
+      val dir = File(File(root(context), owner.toString()), System.nanoTime().toString())
+      val path = runCatching {
+        val folder = File(dir, tree.name)
+        for ((relative, id) in tree.files) {
+          val target = File(folder, relative)
+          target.parentFile!!.mkdirs()
+          check(target.createNewFile())
+          val document = DocumentsContract.buildDocumentUriUsingTree(uri, id)
+          context.contentResolver.openInputStream(document)!!.use { input -> target.outputStream().use { input.copyTo(it) } }
+        }
+        folder.absolutePath
+      }.onFailure { dir.deleteRecursively() }.getOrNull()
+      main.post { done(path) }
     }
   }
 

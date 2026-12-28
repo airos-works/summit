@@ -278,10 +278,15 @@ open class MainActivity : ComponentActivity() {
       places.addLast(Triple(name, type, done))
       if (places.size == 1) askForPlace()
     }
-    browser.folderPicker = Browser.FolderPicker { done ->
+    browser.folderPicker = Browser.FolderPicker { start, done ->
+      if (folderDone != null) return@FolderPicker done(null)
       folderDone = done
       browser.leftForResult = true
-      pickFolder.launch(browser.downloads.folder)
+      runCatching { pickFolder.launch(start ?: browser.downloads.folder) }.onFailure {
+        browser.leftForResult = false
+        folderDone = null
+        done(null)
+      }
     }
     browser.filePicker = Browser.FilePicker { mimeTypes, multiple, done ->
       filesDone?.invoke(null)

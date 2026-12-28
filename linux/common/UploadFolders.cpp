@@ -13,10 +13,6 @@ namespace summit::desktop {
 
 namespace {
 
-// The engine holds files outside the home folder open for the page, and a
-// process may have 65536 of them at most.
-constexpr size_t kMostFiles = 50000;
-
 template<typename Function> Function Engine(const char* name)
 {
     return reinterpret_cast<Function>(dlsym(RTLD_DEFAULT, name));
@@ -60,7 +56,7 @@ void Read(const std::shared_ptr<Chosen>& chosen)
     if (chosen->files.files.empty())
         return Give(*chosen);
     if (chosen->files.more) {
-        delegate->askQuestion(summit::UploadFolderTooBig(chosen->name, kMostFiles), [chosen](bool another) {
+        delegate->askQuestion(summit::UploadFolderTooBig(chosen->name, kMostUploadFiles), [chosen](bool another) {
             auto* tab = another ? Browser::shared().findTab(chosen->tab) : nullptr;
             if (auto* delegate = tab ? tab->window().delegate() : nullptr)
                 delegate->showFileChooser(*tab, chosen->request.get());
@@ -90,7 +86,7 @@ void GiveFolder(uint64_t tab, WebKitFileChooserRequest* request, const std::stri
     g_autofree char* name = g_filename_display_basename(folder.c_str());
     auto chosen = std::make_shared<Chosen>(Chosen { tab, Request(WEBKIT_FILE_CHOOSER_REQUEST(g_object_ref(request)), g_object_unref), folder, name, { } });
     std::thread([chosen = std::move(chosen)]() mutable {
-        chosen->files = summit::ReadUploadFolder(chosen->folder, kMostFiles);
+        chosen->files = summit::ReadUploadFolder(chosen->folder, kMostUploadFiles);
         // The request goes on the main thread too.
         g_idle_add_once([](gpointer data) {
             std::unique_ptr<std::shared_ptr<Chosen>> chosen(static_cast<std::shared_ptr<Chosen>*>(data));

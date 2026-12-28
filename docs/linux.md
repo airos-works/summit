@@ -1440,8 +1440,11 @@ both with a script in every frame, in the world of its script for selections:
   shadow trees and into frames of other sites) and tells whether the page took it. File fields and text fields take drops
   without the page's help; a file field that is disabled takes nothing, and the files don't open in tabs. While a drag is only over the page, the page learns the kinds of data, not what they are. The files
   are the engine's own, of any size: the script opens a file field, and Summit answers that field's question for files with what
-  was dropped. The field's type has a token that is new for each drop, so no page can ask for them. What the page does not take,
-  and any drop with a folder in it (the page's process cannot read one), goes to the window.
+  was dropped. The field's type has a token that is new for each drop, so no page can ask for them.
+  A folder goes to the page as one directory entry. A folder input gets
+  the individual files with their paths inside the folder. What the page
+  does not take goes to the window. Older engines without
+  `webkit_summit_file_chooser_request_select_drop` send folders to the window.
 - **Out of a page.** When the engine starts a drag, Summit starts the desktop's with the link, picture (its address and markup)
   or text. Over the page it came from, the pointer goes on to the engine, so that the page sees one drag. A page's own data is
   offered as it set it, but only http and https addresses: no page can hand out the address of a file (the downloads list can). A drag the page allows
@@ -3487,6 +3490,14 @@ outside it):
   it is. Links and hidden files are left out, and a folder with more than 50,000
   files is refused. With an engine without
   `webkit_summit_file_chooser_request_select_folder` the dialog offers files.
+
+  A drop uses the same file limit and link exclusions. The browser starts
+  reading the tree on a worker after release. The network process gets
+  each file separately. Directory lookups in the web process use only the
+  supplied files, so a page cannot request a sibling by name. Empty
+  subfolders are omitted. Build the `summit-folder-drop-tests` target to
+  exercise mixed drops, folder fields and direct directory entries in
+  ordinary and private WPE sessions.
 - **GPU access remains**. Web processes still paint and composite with the
   GPU, and decode video in GStreamer. Their GPU nodes can only go when
   compositing and decoding move to the GPU process (#475). `/dev/nvidia-uvm`

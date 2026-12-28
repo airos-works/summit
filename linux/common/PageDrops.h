@@ -38,8 +38,7 @@ public:
     // page answered last, which is about the place before this one.
     static bool over(WebKitWebView*, double x, double y, const PageDrop&);
     static void left();
-    // Dropped: done(false) when the page does not want it, or cannot have it
-    // (a folder).
+    // Dropped: done(false) when the page does not want it, or the drop failed.
     static void drop(WebKitWebView*, double x, double y, PageDrop, std::function<void(bool taken)> done);
     // run-file-chooser: true when it was the script's, for a drop.
     static bool chooseFiles(WebKitWebView*, WebKitFileChooserRequest*);

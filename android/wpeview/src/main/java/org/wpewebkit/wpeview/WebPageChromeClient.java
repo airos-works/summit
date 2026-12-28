@@ -283,11 +283,13 @@ public class WebPageChromeClient {
         private final @Mode int mode;
         private final @NonNull String[] acceptTypes;
         private final int capture;
+        private final @Nullable String folderSite;
 
-        FileChooserParams(@Mode int mode, @NonNull String[] acceptTypes, int capture) {
+        FileChooserParams(@Mode int mode, @NonNull String[] acceptTypes, int capture, @Nullable String folderSite) {
             this.mode = mode;
             this.acceptTypes = acceptTypes;
             this.capture = capture;
+            this.folderSite = folderSite;
         }
 
         public @Mode int getMode() { return mode; }
@@ -297,6 +299,9 @@ public class WebPageChromeClient {
          * or none if the field takes any file. The file name extensions in that attribute are not given.
          */
         public @NonNull String[] getAcceptTypes() { return acceptTypes.clone(); }
+
+        /** For a folder request, the host to show at confirmation. Null for single or multiple files. */
+        public @Nullable String getFolderSite() { return folderSite; }
 
         /** Whether the field has the capture attribute: a new picture or recording is wanted, not a file. */
         public boolean isCaptureEnabled() { return capture != 0; }

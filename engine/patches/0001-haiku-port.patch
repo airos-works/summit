@@ -9051,7 +9051,7 @@ index f029a2b79657be4c7292cd458cf79db90a51b25b..3f3fead01465d9b81a47c3888d9e74ef
      if (!source)
          return false;
 diff --git a/Source/WTF/wtf/FileSystem.cpp b/Source/WTF/wtf/FileSystem.cpp
-index 913ceb5f1e54f510a8570163f4e6698b63a7ddac..18101754d842074ee300f93c45358f217d12df47 100644
+index 913ceb5f1e54f510a8570163f4e6698b63a7ddac..9917b40f7a95950c08fc0da6c04fb550900e4780 100644
 --- a/Source/WTF/wtf/FileSystem.cpp
 +++ b/Source/WTF/wtf/FileSystem.cpp
 @@ -39,6 +39,9 @@
@@ -9127,7 +9127,27 @@ index 913ceb5f1e54f510a8570163f4e6698b63a7ddac..18101754d842074ee300f93c45358f21
      std::error_code ec;
      auto modificationTime = std::filesystem::last_write_time(toStdFileSystemPath(path), ec);
      if (ec)
-@@ -853,17 +886,15 @@ RefPtr<StringImpl> pathByAppendingComponents(StringView path, std::span<const St
+@@ -684,6 +717,9 @@ static std::optional<FileType> fileTypePotentiallyFollowingSymLinks(StringImpl*
+     switch (status.type()) {
+     case std::filesystem::file_type::directory:
+         return FileType::Directory;
++#if USE(SUMMIT) && OS(WINDOWS) && defined(_MSC_VER)
++    case std::filesystem::file_type::junction:
++#endif
+     case std::filesystem::file_type::symlink:
+         return FileType::SymbolicLink;
+     default:
+@@ -793,6 +829,9 @@ void traverseDirectory(StringImpl* path, NOESCAPE const Function<void(StringImpl
+         case std::filesystem::file_type::directory:
+             function(fileName, FileType::Directory);
+             break;
++#if USE(SUMMIT) && OS(WINDOWS) && defined(_MSC_VER)
++        case std::filesystem::file_type::junction:
++#endif
+         case std::filesystem::file_type::symlink:
+             function(fileName, FileType::SymbolicLink);
+             break;
+@@ -853,17 +892,15 @@ RefPtr<StringImpl> pathByAppendingComponents(StringView path, std::span<const St
  RefPtr<StringImpl> createTemporaryDirectory()
  {
      std::error_code ec;
@@ -19329,10 +19349,154 @@ index 0562ccf90efb1555021301c24aec5601ff48f3d9..397ae6f06019a8bb414bc50d6a9f1ac8
      request->setAllowCallback([keySystem, supportedConfigurations = WTF::move(supportedConfigurations), weakDocument = WeakPtr { document }, logger = WTF::move(logger), identifier = WTF::move(identifier)](String&& mediaKeysHashSalt, RefPtr<DeferredPromise>&& promiseMoveIn) mutable {
          RefPtr promise = WTF::move(promiseMoveIn);
 diff --git a/Source/WebCore/Modules/entriesapi/DOMFileSystem.cpp b/Source/WebCore/Modules/entriesapi/DOMFileSystem.cpp
-index e4cc57906ac839a9e31b5378f73e155c72064c03..988a96e6f68883a6d3a592b84a3463e4919d3a0b 100644
+index e4cc57906ac839a9e31b5378f73e155c72064c03..c28c1b130508c558af52812d8e0bb5846edbee77 100644
 --- a/Source/WebCore/Modules/entriesapi/DOMFileSystem.cpp
 +++ b/Source/WebCore/Modules/entriesapi/DOMFileSystem.cpp
-@@ -343,6 +343,15 @@ void DOMFileSystem::getFile(ScriptExecutionContext& context, FileSystemFileEntry
+@@ -36,6 +36,7 @@
+ #include <wtf/Borrow.h>
+ #include <wtf/CrossThreadCopier.h>
+ #include <wtf/FileSystem.h>
++#include <wtf/HashMap.h>
+ #include <wtf/TZoneMallocInlines.h>
+ #include <wtf/UUID.h>
+ #include <wtf/text/MakeString.h>
+@@ -148,6 +149,38 @@ static bool isValidVirtualPath(StringView virtualPath)
+     return isValidRelativeVirtualPath(virtualPath);
+ }
+ 
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++// Index only the files approved by the browser. All queries, including
++// absolute paths and "..", stay in this virtual tree (#887).
++struct DOMFileSystem::DroppedFolder {
++    WTF_MAKE_TZONE_ALLOCATED_INLINE(DroppedFolder);
++public:
++    HashMap<String, Vector<String>> children;
++    HashMap<String, Ref<File>> files;
++};
++
++Ref<FileSystemEntry> DOMFileSystem::createEntryForFolderSummit(ScriptExecutionContext& context, Ref<File>&& folder, const Vector<Ref<File>>& files)
++{
++    auto fs = adoptRef(*new DOMFileSystem(WTF::move(folder)));
++    fs->m_folder = makeUnique<DroppedFolder>();
++    auto& tree = *fs->m_folder;
++    for (auto& file : files) {
++        auto path = makeString('/', file->relativePath());
++        if (!tree.files.add(path, file.copyRef()).isNewEntry)
++            continue;
++        while (path != "/"_s) {
++            auto parent = path.left(std::max<size_t>(1, path.reverseFind('/')));
++            auto result = tree.children.add(parent, Vector<String> { });
++            result.iterator->value.append(path);
++            if (!result.isNewEntry)
++                break;
++            path = WTF::move(parent);
++        }
++    }
++    return fs->fileAsEntry(context);
++}
++
++#endif
+ DOMFileSystem::DOMFileSystem(Ref<File>&& file)
+     : m_name(createVersion4UUIDString())
+     , m_file(WTF::move(file))
+@@ -166,6 +199,10 @@ Ref<FileSystemDirectoryEntry> DOMFileSystem::root(ScriptExecutionContext& contex
+ 
+ Ref<FileSystemEntry> DOMFileSystem::fileAsEntry(ScriptExecutionContext& context)
+ {
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++    if (m_folder)
++        return FileSystemDirectoryEntry::create(context, *this, makeString('/', m_file->name()));
++#endif
+     if (m_file->isDirectory())
+         return FileSystemDirectoryEntry::create(context, *this, makeString('/', m_file->name()));
+     return FileSystemFileEntry::create(context, *this, makeString('/', m_file->name()));
+@@ -242,6 +279,18 @@ void DOMFileSystem::listDirectory(ScriptExecutionContext& context, FileSystemDir
+     ASSERT(&directory.filesystem() == this);
+ 
+     auto directoryVirtualPath = directory.virtualPath();
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++    if (m_folder) {
++        auto it = m_folder->children.find(directoryVirtualPath);
++        if (it == m_folder->children.end())
++            return completionHandler(Exception { ExceptionCode::NotFoundError });
++        return completionHandler(it->value.map([&](auto& path) -> Ref<FileSystemEntry> {
++            if (m_folder->files.contains(path))
++                return FileSystemFileEntry::create(context, *this, path);
++            return FileSystemDirectoryEntry::create(context, *this, path);
++        }));
++    }
++#endif
+     auto fullPath = evaluatePath(directoryVirtualPath);
+     if (fullPath == m_rootPath) {
+         Vector<Ref<FileSystemEntry>> children;
+@@ -266,6 +315,10 @@ void DOMFileSystem::getParent(ScriptExecutionContext& context, FileSystemEntry&
+     ASSERT(&entry.filesystem() == this);
+ 
+     auto virtualPath = resolveRelativeVirtualPath(entry.virtualPath(), ".."_s);
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++    if (m_folder)
++        return completionCallback(FileSystemDirectoryEntry::create(context, *this, virtualPath));
++#endif
+     ASSERT(virtualPath[0] == '/');
+     auto fullPath = evaluatePath(virtualPath);
+ 
+@@ -305,6 +358,25 @@ void DOMFileSystem::getEntry(ScriptExecutionContext& context, FileSystemDirector
+ 
+     auto resolvedVirtualPath = resolveRelativeVirtualPath(directory.virtualPath(), virtualPath);
+     ASSERT(resolvedVirtualPath[0] == '/');
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++    if (m_folder) {
++        if (m_folder->children.contains(resolvedVirtualPath))
++            return completionCallback(Ref<FileSystemEntry> { FileSystemDirectoryEntry::create(context, *this, resolvedVirtualPath) });
++        if (m_folder->files.contains(resolvedVirtualPath))
++            return completionCallback(Ref<FileSystemEntry> { FileSystemFileEntry::create(context, *this, resolvedVirtualPath) });
++        return completionCallback(Exception { ExceptionCode::NotFoundError });
++    }
++#endif
++#if USE(SUMMIT)
++    // The virtual root lists just the dropped entry. Resolving a name
++    // directly must give no more access than walking that list (#887).
++    if (resolvedVirtualPath != "/"_s) {
++        auto selected = makeString('/', m_file->name());
++        if ((resolvedVirtualPath != selected && !resolvedVirtualPath.startsWith(makeString(selected, '/')))
++            || m_file->name() != String { FileSystem::pathFileName(m_file->path().impl()) })
++            return completionCallback(Exception { ExceptionCode::NotFoundError });
++    }
++#endif
+     auto fullPath = evaluatePath(resolvedVirtualPath);
+     if (fullPath == m_rootPath) {
+         callOnMainThread([this, protectedThis = Ref { *this }, context = Ref { context }, completionCallback = WTF::move(completionCallback)]() mutable {
+@@ -318,6 +390,18 @@ void DOMFileSystem::getEntry(ScriptExecutionContext& context, FileSystemDirector
+ 
+     m_workQueue->dispatch([protectedThis = Ref { *this }, context = Ref { context }, fullPath = crossThreadCopy(WTF::move(fullPath)), resolvedVirtualPath = crossThreadCopy(WTF::move(resolvedVirtualPath)), completionCallback = WTF::move(completionCallback)]() mutable {
+         auto entryType = fileTypeIgnoringHiddenFiles(fullPath);
++#if USE(SUMMIT)
++        // Direct lookups can skip several levels. Check the intermediate
++        // directories too, including links the directory reader left out.
++        String ancestor = fullPath;
++        for (size_t i = resolvedVirtualPath.length(); entryType && i > 1; --i) {
++            if (resolvedVirtualPath[i - 1] != '/')
++                continue;
++            ancestor = FileSystem::parentPath(ancestor.impl());
++            if (fileTypeIgnoringHiddenFiles(ancestor) != FileSystem::FileType::Directory)
++                entryType = std::nullopt;
++        }
++#endif
+         callOnMainThread([protectedThis = WTF::move(protectedThis), context = WTF::move(context), resolvedVirtualPath = crossThreadCopy(WTF::move(resolvedVirtualPath)), entryType, completionCallback = WTF::move(completionCallback)]() mutable {
+             if (!entryType) {
+                 completionCallback(Exception { ExceptionCode::NotFoundError, "Cannot find entry at given path"_s });
+@@ -340,9 +424,26 @@ void DOMFileSystem::getEntry(ScriptExecutionContext& context, FileSystemDirector
+ 
+ void DOMFileSystem::getFile(ScriptExecutionContext& context, FileSystemFileEntry& fileEntry, GetFileCallback&& completionCallback)
+ {
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++    if (m_folder) {
++        auto it = m_folder->files.find(fileEntry.virtualPath());
++        if (it == m_folder->files.end())
++            return completionCallback(Exception { ExceptionCode::NotFoundError });
++        return completionCallback(it->value.copyRef());
++    }
++#endif
      if (m_rootPath.isEmpty())
          return completionCallback(Exception { ExceptionCode::NotFoundError, "Path does not exist"_s });
      auto virtualPath = fileEntry.virtualPath();
@@ -19348,6 +19512,31 @@ index e4cc57906ac839a9e31b5378f73e155c72064c03..988a96e6f68883a6d3a592b84a3463e4
      auto fullPath = evaluatePath(virtualPath);
      m_workQueue->dispatch([fullPath = crossThreadCopy(WTF::move(fullPath)), virtualPath = crossThreadCopy(WTF::move(virtualPath)), context = Ref { context }, completionCallback = WTF::move(completionCallback)]() mutable {
          auto validatedVirtualPath = validatePathIsExpectedType(fullPath, WTF::move(virtualPath), FileSystem::FileType::Regular);
+diff --git a/Source/WebCore/Modules/entriesapi/DOMFileSystem.h b/Source/WebCore/Modules/entriesapi/DOMFileSystem.h
+index 3fa4195d4eaebc6f93948ccb67a52aa3e5003af9..60f434086e05c7517f450bdbc4c29fce60f51db2 100644
+--- a/Source/WebCore/Modules/entriesapi/DOMFileSystem.h
++++ b/Source/WebCore/Modules/entriesapi/DOMFileSystem.h
+@@ -48,6 +48,9 @@ public:
+         return fileSystem->fileAsEntry(context);
+     }
+ 
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++    static Ref<FileSystemEntry> createEntryForFolderSummit(ScriptExecutionContext&, Ref<File>&&, const Vector<Ref<File>>&);
++#endif
+     ~DOMFileSystem();
+ 
+     const String& name() const LIFETIME_BOUND { return m_name; }
+@@ -71,6 +74,10 @@ private:
+     String evaluatePath(StringView virtualPath);
+     Ref<FileSystemEntry> fileAsEntry(ScriptExecutionContext&);
+ 
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++    struct DroppedFolder;
++    std::unique_ptr<DroppedFolder> m_folder;
++#endif
+     String m_name;
+     const Ref<File> m_file;
+     String m_rootPath;
 diff --git a/Source/WebCore/Modules/entriesapi/FileSystemDirectoryReader.cpp b/Source/WebCore/Modules/entriesapi/FileSystemDirectoryReader.cpp
 index 68a1a29246098cfc9419873ff8c97d5683e89bc3..f57b77f9c687600922678c45e550bb0cfda0f536 100644
 --- a/Source/WebCore/Modules/entriesapi/FileSystemDirectoryReader.cpp
@@ -43520,8 +43709,70 @@ index 48d0bb062c75ba2901aed00871d754d27ef93d69..f6d53d38a84628f1b5e11ad7f09b2a57
      bool hasFileOfType(const String&);
      bool hasStringOfType(Document&, const String&);
  
+diff --git a/Source/WebCore/dom/DataTransferItem.cpp b/Source/WebCore/dom/DataTransferItem.cpp
+index 8edaec577eec496568a50b048ace6415d0644ec4..8724448e53e21e3f5c3ca805ece1857d18e206f1 100644
+--- a/Source/WebCore/dom/DataTransferItem.cpp
++++ b/Source/WebCore/dom/DataTransferItem.cpp
+@@ -123,12 +123,33 @@ File* DataTransferItem::getAsFile() const
+     return m_file;
+ }
+ 
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++// PageDrops puts a zero-byte folder item before its files. This only
++// groups File objects already in the caller's possession. Neither the name
++// nor any relative path is ever used to open something on disk.
++bool DataTransferItem::appendToDroppedFolder(File& file)
++{
++    if (!m_file || m_type != "application/x-summit-folder"_s || m_file->size())
++        return false;
++    auto& path = file.relativePath();
++    auto slash = path.find('/');
++    if (!slash || slash == notFound || StringView { path }.left(slash) != m_file->name())
++        return false;
++    m_folderFiles.append(file);
++    return true;
++}
++
++#endif
+ RefPtr<FileSystemEntry> DataTransferItem::getAsEntry(ScriptExecutionContext& context) const
+ {
+     RefPtr file = getAsFile();
+     if (!file)
+         return nullptr;
+ 
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++    if (!m_folderFiles.isEmpty())
++        return DOMFileSystem::createEntryForFolderSummit(context, file.releaseNonNull(), m_folderFiles);
++#endif
+     return DOMFileSystem::createEntryForFile(context, file.releaseNonNull());
+ }
+ 
+diff --git a/Source/WebCore/dom/DataTransferItem.h b/Source/WebCore/dom/DataTransferItem.h
+index 71d4eb731bcc5eb610e221cead49c1123e48c44a..4993944bed12b384e3231b60d25b81a410a41655 100644
+--- a/Source/WebCore/dom/DataTransferItem.h
++++ b/Source/WebCore/dom/DataTransferItem.h
+@@ -63,6 +63,9 @@ public:
+     NODELETE String type() const;
+     void getAsString(Document&, RefPtr<StringCallback>&&) const;
+     NODELETE File* getAsFile() const;
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++    bool appendToDroppedFolder(File&);
++#endif
+     RefPtr<FileSystemEntry> getAsEntry(ScriptExecutionContext&) const;
+ 
+ private:
+@@ -74,6 +77,9 @@ private:
+     WeakPtr<DataTransferItemList> m_list;
+     const String m_type;
+     Kind m_kind { Kind::String };
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++    Vector<Ref<File>> m_folderFiles;
++#endif
+     const RefPtr<File> m_file;
+ };
+ 
 diff --git a/Source/WebCore/dom/DataTransferItemList.cpp b/Source/WebCore/dom/DataTransferItemList.cpp
-index 8467c45a08a7d5602ea2c9a3a1cb0a6e43711da2..f2b999d816beb38b3167bc60cc730810d6aef460 100644
+index 8467c45a08a7d5602ea2c9a3a1cb0a6e43711da2..fba24b388c48db55e54e38de90d6fbb035ac71b7 100644
 --- a/Source/WebCore/dom/DataTransferItemList.cpp
 +++ b/Source/WebCore/dom/DataTransferItemList.cpp
 @@ -69,9 +69,9 @@ RefPtr<DataTransferItem> DataTransferItemList::item(unsigned index)
@@ -43545,7 +43796,18 @@ index 8467c45a08a7d5602ea2c9a3a1cb0a6e43711da2..f2b999d816beb38b3167bc60cc730810
          return nullptr;
  
      dataTransfer->setDataFromItemList(document, lowercasedType, data);
-@@ -161,7 +161,7 @@ Vector<Ref<DataTransferItem>>& DataTransferItemList::ensureItems() const
+@@ -103,6 +103,10 @@ RefPtr<DataTransferItem> DataTransferItemList::add(Ref<File>&& fileMoveIn)
+     if (!dataTransfer->canWriteData())
+         return nullptr;
+ 
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++    if (!file->relativePath().isEmpty() && m_items && !m_items->isEmpty() && m_items->last()->appendToDroppedFolder(file))
++        return m_items->last().ptr();
++#endif
+     ensureItems().append(DataTransferItem::create(*this, file->type(), file.copyRef()));
+     dataTransfer->didAddFileToItemList();
+     return m_items->last().ptr();
+@@ -161,7 +165,7 @@ Vector<Ref<DataTransferItem>>& DataTransferItemList::ensureItems() const
      Vector<Ref<DataTransferItem>> items;
      for (auto& type : dataTransfer->typesForItemList(document)) {
          auto lowercasedType = type.convertToASCIILowercase();
@@ -220140,7 +220402,7 @@ index 532620cf18e3c9df549d19ad76c6d7d69ebaced1..39f282aa1c7e0d6eb8cac3f64dd92951
  void webkitDownloadSetResponse(WebKitDownload*, WebKitURIResponse*);
  void webkitDownloadNotifyProgress(WebKitDownload*, guint64 bytesReceived);
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitFileChooserRequest.cpp b/Source/WebKit/UIProcess/API/glib/WebKitFileChooserRequest.cpp
-index 7d509824dcf55e53b9aa07761d3891940876e190..b47d682765321577dda35e59b182534cd3b32216 100644
+index 7d509824dcf55e53b9aa07761d3891940876e190..368d4b69b27cfa3ca0e5f337f6a0b07b8b691a70 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitFileChooserRequest.cpp
 +++ b/Source/WebKit/UIProcess/API/glib/WebKitFileChooserRequest.cpp
 @@ -24,6 +24,7 @@
@@ -220161,7 +220423,7 @@ index 7d509824dcf55e53b9aa07761d3891940876e190..b47d682765321577dda35e59b182534c
  
  using namespace WebKit;
  using namespace WebCore;
-@@ -300,6 +304,60 @@ gboolean webkit_file_chooser_request_get_select_multiple(WebKitFileChooserReques
+@@ -300,6 +304,87 @@ gboolean webkit_file_chooser_request_get_select_multiple(WebKitFileChooserReques
      return request->priv->parameters->allowMultipleFiles();
  }
  
@@ -220180,6 +220442,30 @@ index 7d509824dcf55e53b9aa07761d3891940876e190..b47d682765321577dda35e59b182534c
 +    return path;
 +}
 +
++// A desktop drop can contain both individual files and folders. The
++// browser has enumerated the latter, just as for a chosen folder.
++extern "C" WEBKIT_API void webkit_summit_file_chooser_request_select_drop(WebKitFileChooserRequest* request, const char* const* files, const char* const* relative)
++{
++    g_return_if_fail(WEBKIT_IS_FILE_CHOOSER_REQUEST(request));
++    g_return_if_fail(files && relative);
++    HashMap<String, UTF8CString> namesOnDisk;
++    Vector<String> paths;
++    Vector<String> names;
++    auto relativePaths = span(relative);
++    for (auto* path : span(files)) {
++        g_return_if_fail(paths.size() < relativePaths.size());
++        const char* name = relativePaths[paths.size()];
++        names.append(*name ? String::fromUTF8ReplacingInvalidSequences(byteCast<char8_t>(unsafeSpan(name))) : String());
++        paths.append(shownPathSummit(path, namesOnDisk));
++    }
++    request->priv->listener->setNamesOnDiskSummit(WTF::move(namesOnDisk));
++    request->priv->listener->chooseFolderSummit(paths, names);
++    request->priv->handledRequest = true;
++}
++
++#endif
++
++#if USE(SUMMIT)
 +// #887: whether the page asks for a whole folder, and its answer. The browser goes through the folder, as the page's
 +// process does not see it. files: the paths of the files inside it, without links. The page gets the folder's name and
 +// those paths, not where the folder is.
@@ -220197,6 +220483,9 @@ index 7d509824dcf55e53b9aa07761d3891940876e190..b47d682765321577dda35e59b182534c
 +    return frame ? gStrdup(makeUTF8CString(frame->url().string())) : nullptr;
 +}
 +
++#endif
++
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
 +extern "C" WEBKIT_API void webkit_summit_file_chooser_request_select_folder(WebKitFileChooserRequest* request, const char* folder, const char* const* files)
 +{
 +    g_return_if_fail(WEBKIT_IS_FILE_CHOOSER_REQUEST(request));
@@ -220222,7 +220511,7 @@ index 7d509824dcf55e53b9aa07761d3891940876e190..b47d682765321577dda35e59b182534c
  /**
   * webkit_file_chooser_request_select_files:
   * @request: a #WebKitFileChooserRequest
-@@ -317,13 +375,24 @@ void webkit_file_chooser_request_select_files(WebKitFileChooserRequest* request,
+@@ -317,13 +402,24 @@ void webkit_file_chooser_request_select_files(WebKitFileChooserRequest* request,
      GRefPtr<GPtrArray> selectedFiles = adoptGRef(g_ptr_array_new_with_free_func(g_free));
      Vector<String> chosenFiles;
  
@@ -220247,7 +220536,7 @@ index 7d509824dcf55e53b9aa07761d3891940876e190..b47d682765321577dda35e59b182534c
      // Select the files in WebCore and update local private attributes.
      request->priv->listener->chooseFiles(chosenFiles);
      request->priv->selectedFiles = WTF::move(selectedFiles);
-@@ -393,3 +462,22 @@ void webkit_file_chooser_request_cancel(WebKitFileChooserRequest* request)
+@@ -393,3 +489,22 @@ void webkit_file_chooser_request_cancel(WebKitFileChooserRequest* request)
      request->priv->listener->cancel();
      request->priv->handledRequest = true;
  }
@@ -310187,10 +310476,10 @@ index 0000000000000000000000000000000000000000..3b6bd0d9d011c797c2a2e6deb3e2bbbd
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/OpenPanelHaiku.cpp b/Source/WebKit/UIProcess/haiku/OpenPanelHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..10ff020e8786733d16becffb57660779ecf8e2f7
+index 0000000000000000000000000000000000000000..a4f85e7b8344e35f884407b2821602570f2934aa
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/OpenPanelHaiku.cpp
-@@ -0,0 +1,164 @@
+@@ -0,0 +1,225 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -310200,6 +310489,10 @@ index 0000000000000000000000000000000000000000..10ff020e8786733d16becffb57660779
 +#include "APIOpenPanelParameters.h"
 +#include "APIString.h"
 +#include "WebOpenPanelResultListenerProxy.h"
++#include "WebFrameProxy.h"
++#include <Alert.h>
++#include <Directory.h>
++#include <String.h>
 +#include <Application.h>
 +#include <Entry.h>
 +#include <FilePanel.h>
@@ -310208,9 +310501,13 @@ index 0000000000000000000000000000000000000000..10ff020e8786733d16becffb57660779
 +#include <Messenger.h>
 +#include <Path.h>
 +#include <memory>
++#include <string>
++#include <vector>
++#include <wtf/WorkQueue.h>
 +// struct stat_beos, which BRefFilter::Filter() receives.
 +#include <compat/sys/stat.h>
 +#include <wtf/RunLoop.h>
++#include <wtf/text/StringView.h>
 +
 +namespace WebKit {
 +
@@ -310257,6 +310554,43 @@ index 0000000000000000000000000000000000000000..10ff020e8786733d16becffb57660779
 +    const Vector<String> m_extensions;
 +};
 +
++// Count on a worker, off the application looper. As in DirectoryFileListCreator,
++// skip hidden names and never follow links. BAlert waits on this worker too.
++bool confirmFolder(const char* path, const char* site)
++{
++    BEntry root(path, false);
++    if (!root.IsDirectory())
++        return false;
++    std::vector<std::string> pending { path };
++    int32 files = 0;
++    while (!pending.empty()) {
++        BDirectory directory(pending.back().c_str());
++        pending.pop_back();
++        if (directory.InitCheck() != B_OK)
++            continue;
++        BEntry child;
++        while (directory.GetNextEntry(&child, false) == B_OK) {
++            BPath childPath;
++            if (child.GetPath(&childPath) != B_OK || childPath.Leaf()[0] == '.')
++                continue;
++            if (child.IsDirectory())
++                pending.emplace_back(childPath.Path());
++            else if (child.IsFile() && ++files > 50000) {
++                (new BAlert("Upload folder", "This folder holds more than 50000 files. Choose a smaller folder.", "OK"))->Go();
++                return false;
++            }
++        }
++    }
++    if (!files)
++        return false;
++    BString message("Upload ");
++    message << files << (files == 1 ? " file" : " files") << " from “" << BPath(path).Leaf()
++            << "” to " << (*site ? site : "this page") << "? The page gets their names and folders.";
++    auto* alert = new BAlert("Upload folder", message.String(), "Cancel", "Upload");
++    alert->SetShortcut(0, B_ESCAPE);
++    return alert->Go() == 1;
++}
++
 +// Receives the panel's answer on the application looper, which is the WebKit
 +// main thread, and deletes itself (and the panel) once the listener has it.
 +class OpenPanelHandlerHaiku final : public BHandler {
@@ -310268,13 +310602,16 @@ index 0000000000000000000000000000000000000000..10ff020e8786733d16becffb57660779
 +    {
 +    }
 +
-+    bool show(bool directories, bool multiple)
++    bool show(bool directories, bool multiple, WebFrameProxy* frame)
 +    {
++        m_directory = directories;
++        if (directories && frame)
++            m_site = frame->url().host().toString();
 +        BMessenger target(this);
 +        if (!target.IsValid())
 +            return false;
 +        m_panel = std::make_unique<BFilePanel>(B_OPEN_PANEL, &target, nullptr,
-+            directories ? B_DIRECTORY_NODE : B_FILE_NODE, multiple, nullptr, m_filter.get(), true, true);
++            directories ? B_DIRECTORY_NODE : B_FILE_NODE, multiple && !directories, nullptr, m_filter.get(), true, true);
 +        m_panel->Show();
 +        return true;
 +    }
@@ -310290,12 +310627,22 @@ index 0000000000000000000000000000000000000000..10ff020e8786733d16becffb57660779
 +                if (path.InitCheck() == B_OK)
 +                    paths.append(String::fromUTF8(path.Path()));
 +            }
-+            finish(WTF::move(paths));
++            if (m_directory && paths.size() == 1 && !m_confirming) {
++                m_confirming = true;
++                WorkQueue::create("UploadFolder"_s)->dispatch([this, path = paths[0].isolatedCopy(), site = m_site.isolatedCopy()] {
++                    bool agreed = confirmFolder(makeUTF8CString(path).legacyCStringPointer(), makeUTF8CString(site).legacyCStringPointer());
++                    WTF::RunLoop::mainSingleton().dispatch([this, agreed, path = path.isolatedCopy()] {
++                        finish(agreed ? Vector<String> { path } : Vector<String> { });
++                    });
++                });
++            } else if (!m_confirming)
++                finish(m_directory ? Vector<String> { } : WTF::move(paths));
 +            break;
 +        }
 +        case B_CANCEL:
 +            // Also sent when a panel that already answered is hidden.
-+            finish({ });
++            if (!m_confirming)
++                finish({ });
 +            break;
 +        default:
 +            BHandler::MessageReceived(message);
@@ -310322,6 +310669,9 @@ index 0000000000000000000000000000000000000000..10ff020e8786733d16becffb57660779
 +        });
 +    }
 +
++    bool m_directory { false };
++    bool m_confirming { false };
++    String m_site;
 +    RefPtr<WebOpenPanelResultListenerProxy> m_listener;
 +    std::unique_ptr<BRefFilter> m_filter;
 +    std::unique_ptr<BFilePanel> m_panel;
@@ -310329,7 +310679,7 @@ index 0000000000000000000000000000000000000000..10ff020e8786733d16becffb57660779
 +
 +} // namespace
 +
-+bool runOpenPanelHaiku(API::OpenPanelParameters* parameters, WebOpenPanelResultListenerProxy* listener)
++bool runOpenPanelHaiku(API::OpenPanelParameters* parameters, WebOpenPanelResultListenerProxy* listener, WebFrameProxy* frame)
 +{
 +    if (!parameters || !listener || !be_app)
 +        return false;
@@ -310343,7 +310693,7 @@ index 0000000000000000000000000000000000000000..10ff020e8786733d16becffb57660779
 +    }
 +    be_app->AddHandler(handler);
 +    be_app->UnlockLooper();
-+    if (!handler->show(parameters->allowDirectories(), parameters->allowMultipleFiles())) {
++    if (!handler->show(parameters->allowDirectories(), parameters->allowMultipleFiles(), frame)) {
 +        if (be_app->LockLooper()) {
 +            be_app->RemoveHandler(handler);
 +            be_app->UnlockLooper();
@@ -310357,10 +310707,10 @@ index 0000000000000000000000000000000000000000..10ff020e8786733d16becffb57660779
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/OpenPanelHaiku.h b/Source/WebKit/UIProcess/haiku/OpenPanelHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..2a7dce4b39408427387bd97eeea95026c3971c4c
+index 0000000000000000000000000000000000000000..dcf8f316e5085fb2d9f1e0714fb6191e0b665803
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/OpenPanelHaiku.h
-@@ -0,0 +1,19 @@
+@@ -0,0 +1,20 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -310371,13 +310721,14 @@ index 0000000000000000000000000000000000000000..2a7dce4b39408427387bd97eeea95026
 +
 +namespace WebKit {
 +
++class WebFrameProxy;
 +class WebOpenPanelResultListenerProxy;
 +
 +// Answers an <input type=file> with a native Tracker file panel: files or a
 +// directory, one or several, filtered by the input's accept list. The listener
 +// gets the chosen paths, or a cancellation when the panel is closed. Main
 +// thread only; returns false when no panel could be shown.
-+bool runOpenPanelHaiku(API::OpenPanelParameters*, WebOpenPanelResultListenerProxy*);
++bool runOpenPanelHaiku(API::OpenPanelParameters*, WebOpenPanelResultListenerProxy*, WebFrameProxy*);
 +
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/RemoteWebInspectorProxyHaiku.cpp b/Source/WebKit/UIProcess/haiku/RemoteWebInspectorProxyHaiku.cpp
@@ -314131,10 +314482,10 @@ index 0000000000000000000000000000000000000000..638c14c0e12f050e1731766bb41fb0f6
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebView.cpp b/Source/WebKit/UIProcess/haiku/WebView.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..903bd154b91b4c6b5119a4a01aa452d490c80bf7
+index 0000000000000000000000000000000000000000..3e943dfad3de2b81fae254a8a91999593192c120
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebView.cpp
-@@ -0,0 +1,4921 @@
+@@ -0,0 +1,4922 @@
 +/*
 + * Copyright (C) 2013 Intel Corporation. All rights reserved.
 + *
@@ -316616,9 +316967,9 @@ index 0000000000000000000000000000000000000000..903bd154b91b4c6b5119a4a01aa452d4
 +    }
 +
 +    // <input type=file> gets a native file panel.
-+    bool runOpenPanel(WebPageProxy&, WebFrameProxy*, FrameInfoData&&, API::OpenPanelParameters* parameters, WebOpenPanelResultListenerProxy* listener) override
++    bool runOpenPanel(WebPageProxy&, WebFrameProxy* frame, FrameInfoData&&, API::OpenPanelParameters* parameters, WebOpenPanelResultListenerProxy* listener) override
 +    {
-+        return runOpenPanelHaiku(parameters, listener);
++        return runOpenPanelHaiku(parameters, listener, frame);
 +    }
 +
 +    bool canRunBeforeUnloadConfirmPanel() const override { return true; }
@@ -317211,6 +317562,7 @@ index 0000000000000000000000000000000000000000..903bd154b91b4c6b5119a4a01aa452d4
 +    // WebKitGTK (Safari leaves links to Option-Tab); it is how keyboard and
 +    // screen reader users move through a page (#226).
 +    configuration->preferences().setTabsToLinks(true);
++    configuration->preferences().setDirectoryUploadEnabled(true);
 +#if USE(COORDINATED_GRAPHICS)
 +    // The coordinated layer tree is the whole point of this configuration: it
 +    // is what paints tiles, and SkiaPaintingEngine paints those on a worker

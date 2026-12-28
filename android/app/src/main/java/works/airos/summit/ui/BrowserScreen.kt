@@ -2,6 +2,8 @@ package works.airos.summit.ui
 
 import android.content.Intent
 import android.view.ViewGroup
+import android.provider.DocumentsContract
+import android.view.DragEvent
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -710,7 +712,22 @@ private fun PageHost(browser: Browser) {
   val view = browser.view
   AndroidView(
     modifier = Modifier.fillMaxSize(),
-    factory = { context -> FrameLayout(context) },
+    factory = { context ->
+      FrameLayout(context).apply {
+        setOnDragListener { _, event ->
+          when (event.action) {
+            DragEvent.ACTION_DRAG_STARTED -> event.clipDescription?.hasMimeType(DocumentsContract.Document.MIME_TYPE_DIR) == true
+            DragEvent.ACTION_DROP -> {
+              val clip = event.clipData
+              val uri = if (clip != null && clip.itemCount == 1) clip.getItemAt(0).uri else null
+              uri != null && uri.scheme == "content" && width > 0 && height > 0 &&
+                browser.dropFolder(uri, event.x / width, event.y / height)
+            }
+            else -> true
+          }
+        }
+      }
+    },
     update = { container ->
       if (container.childCount == 1 && container.getChildAt(0) === view) return@AndroidView
       container.removeAllViews()

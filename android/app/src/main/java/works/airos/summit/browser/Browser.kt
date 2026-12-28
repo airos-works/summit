@@ -2109,6 +2109,40 @@ class Browser private constructor(private val appContext: Context) {
 
       override fun onShowFileChooser(page: WebPage, fileChooserParams: FileChooserParams,
         filePathCallback: org.wpewebkit.wpeview.WPECallback<Array<String>>): Boolean {
+        val drop = folderDrop?.takeIf { it.page === page && fileChooserParams.acceptTypes.singleOrNull() == it.type }
+        if (drop != null) folderDrop = null
+        val site = fileChooserParams.folderSite ?: drop?.let { android.net.Uri.parse(page.url).host.orEmpty() }
+        if (site != null) {
+          val picker = folderPicker ?: return false
+          fun cancel() = filePathCallback.onResult(null)
+          picker.pick(drop?.uri) { uri ->
+            if (uri == null || tab !in tabs) return@pick cancel()
+            Uploads.listFolder(appContext, uri) { tree ->
+              if (tab !in tabs) return@listFolder cancel()
+              if (tree == null || tree.files.isEmpty()) {
+                showBarMessage(BarMessage(if (tree == null) "The folder could not be read" else "This folder has no files to upload"))
+                return@listFolder cancel()
+              }
+              val count = tree.files.size
+              val from = site.ifEmpty { "This page" }
+              ask(Question("Upload this folder?", "$from will receive $count " +
+                (if (count == 1) "file" else "files") + " from “${tree.name}”, including their names and folders.",
+                "Upload", "Cancel", closed = { it == tab }, over = { it == tab }) { yes ->
+                if (!yes || tab !in tabs) cancel()
+                else Uploads.copyFolder(appContext, uri, tree, tab.id) { path ->
+                  if (tab !in tabs) {
+                    Uploads.release(appContext, tab.id)
+                    cancel()
+                  } else if (path == null) {
+                    showBarMessage(BarMessage("Not all of the files could be read"))
+                    cancel()
+                  } else filePathCallback.onResult(arrayOf(path))
+                }
+              })
+            }
+          }
+          return true
+        }
         val picker = filePicker ?: return false
         val multiple = fileChooserParams.mode == FileChooserParams.MODE_OPEN_MULTIPLE
         val accept = fileChooserParams.acceptTypes.toList()
@@ -2764,7 +2798,18 @@ class Browser private constructor(private val appContext: Context) {
   /** Android's picker for a new file (#954), and for a folder; null when the person chose none. */
   fun interface PlacePicker { fun pick(name: String, type: String, done: (android.net.Uri?) -> Unit) }
   var placePicker: PlacePicker? = null
-  fun interface FolderPicker { fun pick(done: (android.net.Uri?) -> Unit) }
+  fun interface FolderPicker { fun pick(start: android.net.Uri?, done: (android.net.Uri?) -> Unit) }
+  private var folderDrop: FolderDrop? = null
+
+  internal fun dropFolder(uri: android.net.Uri, x: Float, y: Float): Boolean {
+    val page = visibleTab?.page ?: return false
+    val drop = FolderDrop(page, uri)
+    folderDrop = drop
+    handler.postDelayed({ if (folderDrop === drop) folderDrop = null }, 5000)
+    drop.dispatch(x, y)
+    return true
+  }
+
   var folderPicker: FolderPicker? = null
 
   // ---------------------------------------------------------------- context menus

@@ -915,6 +915,11 @@ public final class WebKitWebView {
             nativeFileChooserSelect(requestPtr, paths);
     }
 
+    /** The host of the frame asking for a folder, empty if unknown, null for a regular file request. */
+    public @Nullable String folderRequest(long requestPtr) {
+        return fileChoosers.contains(requestPtr) ? nativeFolderRequest(requestPtr) : null;
+    }
+
     /** The capture attribute of a field that asks: 0 without it, 1 for user, 2 for environment. */
     public int fileChooserCapture(long requestPtr) {
         return fileChoosers.contains(requestPtr) ? nativeFileChooserCapture(requestPtr) : 0;
@@ -1235,6 +1240,7 @@ public final class WebKitWebView {
     private native void nativeFileChooserSelect(long requestPtr, @NonNull String[] paths);
     private native void nativeFileChooserCancel(long requestPtr);
     private native int nativeFileChooserCapture(long requestPtr);
+    private native @Nullable String nativeFolderRequest(long requestPtr);
     private native void nativeColorChooserSetColor(long requestPtr, float red, float green, float blue, float alpha);
     private native void nativeColorChooserFinish(long requestPtr);
     private native void nativeColorChooserCancel(long requestPtr);

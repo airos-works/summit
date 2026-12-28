@@ -1699,6 +1699,21 @@ for those three). Still to do:
    on air/OS. Safari web extensions themselves install from an `.ipa` or a
    zipped `.app` (`docs/extension-crx.md`).
 
+## Uploading a folder (#887)
+
+A `webkitdirectory` field opens Android's folder picker. Summit counts
+the documents on a worker and asks before copying files into the tab's
+upload cache. The question names the host of the requesting frame when
+available. Hidden entries and directory cycles are skipped. The limit
+is 50,000 files. Closing the tab removes the copies.
+
+For a single directory dropped onto a page, Summit checks that the
+target takes drops or is a folder field. The system picker opens at
+the dropped document so the person can grant access to its children.
+This requires a drag source that advertises Android's directory MIME
+type. The drop targets the top document. The page gets a directory
+entry or a list of files with paths relative to the chosen folder.
+
 ## Isolated renderers
 
 In a debug build, put `SUMMIT_ISOLATE_WEB_PROCESSES=1` in

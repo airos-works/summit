@@ -101,6 +101,8 @@ extern "C" __attribute__((weak)) void webkit_summit_web_view_set_scroll_handler(
 // The capture attribute of a file field: 0 without, 1 for the camera at the person, 2 for the one at what is in front
 // of them. Weak, as above.
 extern "C" __attribute__((weak)) int webkit_summit_file_chooser_request_get_capture(WebKitFileChooserRequest*);
+extern "C" __attribute__((weak)) gboolean webkit_summit_file_chooser_request_wants_folder(WebKitFileChooserRequest*);
+extern "C" __attribute__((weak)) char* webkit_summit_file_chooser_request_dup_address(WebKitFileChooserRequest*);
 // How much of the view's bottom the browser's toolbars cover, in logical pixels (the view keeps its full height while
 // they slide). Weak, as above.
 extern "C" __attribute__((weak)) void webkit_summit_web_view_set_obscured_bottom(WebKitWebView*, double);
@@ -554,6 +556,7 @@ public:
             JNI::NativeMethod<void(jlong, jstringArray)>("nativeFileChooserSelect", nativeFileChooserSelect),
             JNI::NativeMethod<void(jlong)>("nativeFileChooserCancel", nativeFileChooserCancel),
             JNI::NativeMethod<jint(jlong)>("nativeFileChooserCapture", nativeFileChooserCapture),
+            JNI::NativeMethod<jstring(jlong)>("nativeFolderRequest", nativeFolderRequest),
             JNI::NativeMethod<void(jlong, jfloat, jfloat, jfloat, jfloat)>(
                 "nativeColorChooserSetColor", nativeColorChooserSetColor),
             JNI::NativeMethod<void(jlong)>("nativeColorChooserFinish", nativeColorChooserFinish),
@@ -767,6 +770,7 @@ private:
     static void nativeFileChooserSelect(JNIEnv*, jobject, jlong requestPtr, jstringArray pathsArray);
     static void nativeFileChooserCancel(JNIEnv*, jobject, jlong requestPtr);
     static jint nativeFileChooserCapture(JNIEnv*, jobject, jlong requestPtr);
+    static jstring nativeFolderRequest(JNIEnv*, jobject, jlong requestPtr);
     static void nativeColorChooserSetColor(
         JNIEnv*, jobject, jlong requestPtr, jfloat red, jfloat green, jfloat blue, jfloat alpha);
     static void nativeColorChooserFinish(JNIEnv*, jobject, jlong requestPtr);
@@ -3465,6 +3469,18 @@ void JNIWebKitWebViewCache::nativeFileChooserCancel(JNIEnv*, jobject, jlong requ
 }
 
 // 0 with an engine that does not tell.
+jstring JNIWebKitWebViewCache::nativeFolderRequest(JNIEnv* env, jobject, jlong requestPtr)
+{
+    auto* request = JNI::from_jlong<WebKitFileChooserRequest>(requestPtr);
+    if (!webkit_summit_file_chooser_request_wants_folder || !webkit_summit_file_chooser_request_wants_folder(request))
+        return nullptr;
+    g_autofree char* address = webkit_summit_file_chooser_request_dup_address
+        ? webkit_summit_file_chooser_request_dup_address(request) : nullptr;
+    // Only the host of the requesting frame is needed for the prompt.
+    g_autoptr(GUri) uri = address ? g_uri_parse(address, G_URI_FLAGS_NONE, nullptr) : nullptr;
+    return env->NewStringUTF(uri && g_uri_get_host(uri) ? g_uri_get_host(uri) : "");
+}
+
 jint JNIWebKitWebViewCache::nativeFileChooserCapture(JNIEnv*, jobject, jlong requestPtr)
 {
     return webkit_summit_file_chooser_request_get_capture
