@@ -378371,7 +378371,7 @@ index 0000000000000000000000000000000000000000..aacfeeceba168012ea90e271790c58db
 +
 +#endif // USE(SUMMIT) && PLATFORM(WPE)
 diff --git a/Source/WebKit/WebProcess/WebProcess.cpp b/Source/WebKit/WebProcess/WebProcess.cpp
-index ed68aa2b250744a3dbf63fea2e1e9193396c2958..760082047809c535214674d9d4485de013c89f0b 100644
+index ed68aa2b250744a3dbf63fea2e1e9193396c2958..a234d4a2fdb5da90e7175e4db37041eeca5ce452 100644
 --- a/Source/WebKit/WebProcess/WebProcess.cpp
 +++ b/Source/WebKit/WebProcess/WebProcess.cpp
 @@ -26,6 +26,14 @@
@@ -378487,7 +378487,7 @@ index ed68aa2b250744a3dbf63fea2e1e9193396c2958..760082047809c535214674d9d4485de0
  namespace WebKit {
  using namespace WebCore;
  
-@@ -323,10 +389,207 @@ WTF_MAKE_TZONE_ALLOCATED_IMPL(WebProcess);
+@@ -323,10 +389,218 @@ WTF_MAKE_TZONE_ALLOCATED_IMPL(WebProcess);
  #if !PLATFORM(GTK) && !PLATFORM(WPE)
  [[noreturn]] static void callExit(IPC::Connection*)
  {
@@ -378500,7 +378500,7 @@ index ed68aa2b250744a3dbf63fea2e1e9193396c2958..760082047809c535214674d9d4485de0
  }
  #endif
  
-+#if OS(HAIKU)
++#if USE(SUMMIT)
 +// Hidden tabs stay in their window on Haiku (the browser's card layout only
 +// hides their views), so pageWillLeaveWindow() and the cleanup WebKit gives a
 +// process with nothing on screen never ran for them. A process none of whose
@@ -378508,19 +378508,21 @@ index ed68aa2b250744a3dbf63fea2e1e9193396c2958..760082047809c535214674d9d4485de0
 +// one does (WebProcess::releaseMemory: a full collection, JIT code, caches,
 +// every thread's free malloc pages), and again every ten minutes while it
 +// stays hidden; not while a page plays sound or captures.
++// Windows and WPE also keep loaded background pages. On WPE leave
++// memory pressure handling to the port, including Android's system signals.
 +// SUMMIT_HIDDEN_PROCESS_RELEASE_S sets the first delay (0 turns this off);
 +// SUMMIT_HIDDEN_PROCESS_TRACE=1 logs each release.
-+static void hiddenProcessReleaseFiredHaiku();
++static void hiddenProcessReleaseFiredSummit();
 +
 +// When this process last released memory for being hidden (the timer below,
 +// or a memory warning promoted to critical in the low-memory handler).
-+static MonotonicTime& lastHiddenProcessReleaseHaiku()
++static MonotonicTime& lastHiddenProcessReleaseSummit()
 +{
 +    static MonotonicTime time;
 +    return time;
 +}
 +
-+static bool hiddenProcessTraceHaiku()
++static bool hiddenProcessTraceSummit()
 +{
 +    static const bool trace = [] {
 +        const char* value = getenv("SUMMIT_HIDDEN_PROCESS_TRACE");
@@ -378529,29 +378531,31 @@ index ed68aa2b250744a3dbf63fea2e1e9193396c2958..760082047809c535214674d9d4485de0
 +    return trace;
 +}
 +
++#if OS(HAIKU) || PLATFORM(WIN)
 +// A memory warning (90% of the RAM in use) reaches every process every few
 +// seconds while memory stays that full, and a critical release is a full
 +// collection and the JIT code thrown away: a hidden-only process treats a
 +// warning as critical at most once every ten minutes.
-+static bool shouldPromoteMemoryWarningHaiku()
++static bool shouldPromoteMemoryWarningSummit()
 +{
 +    auto now = MonotonicTime::now();
-+    auto& last = lastHiddenProcessReleaseHaiku();
++    auto& last = lastHiddenProcessReleaseSummit();
 +    if (last && now - last < 600_s)
 +        return false;
 +    last = now;
-+    if (hiddenProcessTraceHaiku())
-+        fprintf(stderr, "Summit hidden process %d: memory warning released as critical\n", getpid());
++    if (hiddenProcessTraceSummit())
++        fprintf(stderr, "Summit hidden process %d: memory warning released as critical\n", static_cast<int>(getCurrentProcessID()));
 +    return true;
 +}
++#endif
 +
-+static RunLoop::Timer& hiddenProcessReleaseTimerHaiku()
++static RunLoop::Timer& hiddenProcessReleaseTimerSummit()
 +{
-+    static NeverDestroyed<RunLoop::Timer> timer(RunLoop::mainSingleton(), "WebProcess::HiddenProcessReleaseHaiku"_s, hiddenProcessReleaseFiredHaiku);
++    static NeverDestroyed<RunLoop::Timer> timer(RunLoop::mainSingleton(), "WebProcess::HiddenProcessReleaseSummit"_s, hiddenProcessReleaseFiredSummit);
 +    return timer;
 +}
 +
-+static Seconds hiddenProcessReleaseDelayHaiku()
++static Seconds hiddenProcessReleaseDelaySummit()
 +{
 +    static const Seconds delay = [] {
 +        const char* value = getenv("SUMMIT_HIDDEN_PROCESS_RELEASE_S");
@@ -378560,18 +378564,18 @@ index ed68aa2b250744a3dbf63fea2e1e9193396c2958..760082047809c535214674d9d4485de0
 +    return delay;
 +}
 +
-+static void updateHiddenProcessReleaseHaiku(bool hidden)
++static void updateHiddenProcessReleaseSummit(bool hidden)
 +{
-+    if (!hiddenProcessReleaseDelayHaiku())
++    if (!hiddenProcessReleaseDelaySummit())
 +        return;
-+    auto& timer = hiddenProcessReleaseTimerHaiku();
++    auto& timer = hiddenProcessReleaseTimerSummit();
 +    if (!hidden)
 +        timer.stop();
 +    else if (!timer.isActive())
-+        timer.startOneShot(hiddenProcessReleaseDelayHaiku());
++        timer.startOneShot(hiddenProcessReleaseDelaySummit());
 +}
 +
-+static void hiddenProcessReleaseFiredHaiku()
++static void hiddenProcessReleaseFiredSummit()
 +{
 +    // A process without pages counts too: a service worker's process (Slack's
 +    // held 347 MiB on the laptop) or one kept for later.
@@ -378588,21 +378592,22 @@ index ed68aa2b250744a3dbf63fea2e1e9193396c2958..760082047809c535214674d9d4485de0
 +    if (shown)
 +        return;
 +    if (busy) {
-+        hiddenProcessReleaseTimerHaiku().startOneShot(600_s);
++        hiddenProcessReleaseTimerSummit().startOneShot(600_s);
 +        return;
 +    }
 +    // A memory warning released it lately.
-+    auto sinceLast = MonotonicTime::now() - lastHiddenProcessReleaseHaiku();
-+    if (lastHiddenProcessReleaseHaiku() && sinceLast < 600_s) {
-+        hiddenProcessReleaseTimerHaiku().startOneShot(600_s - sinceLast);
++    auto sinceLast = MonotonicTime::now() - lastHiddenProcessReleaseSummit();
++    if (lastHiddenProcessReleaseSummit() && sinceLast < 600_s) {
++        hiddenProcessReleaseTimerSummit().startOneShot(600_s - sinceLast);
 +        return;
 +    }
-+    const bool trace = hiddenProcessTraceHaiku();
-+    lastHiddenProcessReleaseHaiku() = MonotonicTime::now();
++    const bool trace = hiddenProcessTraceSummit();
++    lastHiddenProcessReleaseSummit() = MonotonicTime::now();
++    auto started = MonotonicTime::now();
++#if OS(HAIKU)
 +    ProcessMemoryStatus before;
 +    if (trace)
 +        currentProcessMemoryStatus(before);
-+    auto started = MonotonicTime::now();
 +    WebProcess::singleton().releaseMemory([trace, before, started] {
 +        if (!trace)
 +            return;
@@ -378611,7 +378616,13 @@ index ed68aa2b250744a3dbf63fea2e1e9193396c2958..760082047809c535214674d9d4485de0
 +        fprintf(stderr, "Summit hidden process %d: released memory in %.0f ms, resident %.1f -> %.1f MiB\n", getpid(),
 +            (MonotonicTime::now() - started).milliseconds(), before.resident / 1048576.0, after.resident / 1048576.0);
 +    });
-+    hiddenProcessReleaseTimerHaiku().startOneShot(600_s);
++#else
++    WebProcess::singleton().releaseMemory([trace, started] {
++        if (trace)
++            fprintf(stderr, "Summit hidden process %d: released memory in %.0f ms\n", static_cast<int>(getCurrentProcessID()), (MonotonicTime::now() - started).milliseconds());
++    });
++#endif
++    hiddenProcessReleaseTimerSummit().startOneShot(600_s);
 +}
 +#endif
 +
@@ -378695,7 +378706,7 @@ index ed68aa2b250744a3dbf63fea2e1e9193396c2958..760082047809c535214674d9d4485de0
  #if PLATFORM(GTK) || PLATFORM(WPE)
  static void crashAfter10Seconds(IPC::Connection*)
  {
-@@ -412,7 +675,7 @@ WebProcess::WebProcess()
+@@ -412,7 +686,7 @@ WebProcess::WebProcess()
      addSupplement<WebMediaKeyStorageManager>();
  #endif
  
@@ -378704,7 +378715,7 @@ index ed68aa2b250744a3dbf63fea2e1e9193396c2958..760082047809c535214674d9d4485de0
      addSupplementWithoutRefCountedCheck<UserMediaCaptureManager>();
  #endif
  
-@@ -473,6 +736,29 @@ void WebProcess::initializeProcess(const AuxiliaryProcessInitializationParameter
+@@ -473,6 +747,29 @@ void WebProcess::initializeProcess(const AuxiliaryProcessInitializationParameter
      Inspector::IdentifiersFactory::setIdentifierPrefix(String::number(parameters.processIdentifier->toUInt64()));
  }
  
@@ -378734,7 +378745,7 @@ index ed68aa2b250744a3dbf63fea2e1e9193396c2958..760082047809c535214674d9d4485de0
  void WebProcess::initializeConnection(IPC::Connection* connection)
  {
      AuxiliaryProcess::initializeConnection(connection);
-@@ -494,6 +780,12 @@ void WebProcess::initializeConnection(IPC::Connection* connection)
+@@ -494,6 +791,12 @@ void WebProcess::initializeConnection(IPC::Connection* connection)
  #endif
  
      protect(eventDispatcher())->initializeConnection(*connection);
@@ -378747,7 +378758,7 @@ index ed68aa2b250744a3dbf63fea2e1e9193396c2958..760082047809c535214674d9d4485de0
  #if ENABLE(UI_SIDE_COMPOSITING)
      Ref { m_viewUpdateDispatcher }->initializeConnection(*connection);
  #endif
-@@ -515,6 +807,82 @@ static void scheduleLogMemoryStatistics(LogMemoryStatisticsReason reason)
+@@ -515,6 +818,82 @@ static void scheduleLogMemoryStatistics(LogMemoryStatisticsReason reason)
      });
  }
  
@@ -378830,7 +378841,7 @@ index ed68aa2b250744a3dbf63fea2e1e9193396c2958..760082047809c535214674d9d4485de0
  void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters, CompletionHandler<void(ProcessIdentity)>&& completionHandler)
  {
      TraceScope traceScope(InitializeWebProcessStart, InitializeWebProcessEnd);
-@@ -525,6 +893,10 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
+@@ -525,6 +904,10 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
  
      m_isPrintProcess = parameters.isPrintProcess;
  
@@ -378841,33 +378852,33 @@ index ed68aa2b250744a3dbf63fea2e1e9193396c2958..760082047809c535214674d9d4485de0
      if (parameters.websiteDataStoreParameters)
          setWebsiteDataStoreParameters(WTF::move(*parameters.websiteDataStoreParameters));
  
-@@ -539,6 +911,12 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
+@@ -539,6 +922,12 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
      // Match the QoS of the UIProcess and the scrolling thread but use a slightly lower priority.
      WTF::Thread::setCurrentThreadIsUserInteractive(-1);
  
-+#if OS(HAIKU)
++#if USE(SUMMIT) && !PLATFORM(WPE)
 +    // No page is shown yet: a process that never shows one (a service
 +    // worker's, a spare) is released like a hidden tab's.
-+    updateHiddenProcessReleaseHaiku(!hasVisibleWebPage());
++    updateHiddenProcessReleaseSummit(!hasVisibleWebPage());
 +#endif
 +
      m_suppressMemoryPressureHandler = parameters.shouldSuppressMemoryPressureHandler;
      if (!m_suppressMemoryPressureHandler) {
          auto& memoryPressureHandler = MemoryPressureHandler::singleton();
-@@ -546,7 +924,12 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
+@@ -546,7 +935,12 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
              // If this process contains only non-visible content (e.g. only contains background
              // tabs), then treat the memory warning as if it was a critical warning to maximize the
              // amount of memory released for foreground apps to use.
 +            // (On Haiku hidden tabs stay in their windows: count what is shown.)
-+#if OS(HAIKU)
-+            if (!hasVisibleWebPage() && critical == Critical::No && shouldPromoteMemoryWarningHaiku())
++#if USE(SUMMIT) && (OS(HAIKU) || PLATFORM(WIN))
++            if (!hasVisibleWebPage() && critical == Critical::No && shouldPromoteMemoryWarningSummit())
 +#else
              if (m_pagesInWindows.isEmpty() && critical == Critical::No)
 +#endif
                  critical = Critical::Yes;
  
              if (JSC::Options::dumpHeapOnLowMemory()) [[unlikely]]
-@@ -657,6 +1040,12 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
+@@ -657,6 +1051,12 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
      if (!parameters.timeZoneOverride.isEmpty())
          setTimeZoneOverride(parameters.timeZoneOverride);
  
@@ -378880,7 +378891,7 @@ index ed68aa2b250744a3dbf63fea2e1e9193396c2958..760082047809c535214674d9d4485de0
      if (!parameters.overrideLanguages.isEmpty()) {
          LOG_WITH_STREAM(Language, stream << "Web Process initialization is setting overrideLanguages: " << parameters.overrideLanguages);
          overrideUserPreferredLanguages(WTF::map(parameters.overrideLanguages, [](auto& language) -> RefPtr<StringImpl> {
-@@ -838,6 +1227,10 @@ void WebProcess::setWebsiteDataStoreParameters(WebProcessDataStoreParameters&& p
+@@ -838,6 +1238,10 @@ void WebProcess::setWebsiteDataStoreParameters(WebProcessDataStoreParameters&& p
  {
      ASSERT(!m_sessionID);
      m_sessionID = parameters.sessionID;
@@ -378891,7 +378902,7 @@ index ed68aa2b250744a3dbf63fea2e1e9193396c2958..760082047809c535214674d9d4485de0
  
  #if ENABLE(VIDEO)
      if (!parameters.mediaCacheDirectory.isEmpty())
-@@ -1047,9 +1440,79 @@ void WebProcess::setDisableFontSubpixelAntialiasingForTesting(bool disable)
+@@ -1047,9 +1451,79 @@ void WebProcess::setDisableFontSubpixelAntialiasingForTesting(bool disable)
      WebCore::Font::setDisableFontSubpixelAntialiasingForTesting(disable);
  }
  
@@ -378971,7 +378982,7 @@ index ed68aa2b250744a3dbf63fea2e1e9193396c2958..760082047809c535214674d9d4485de0
      overrideUserPreferredLanguages(WTF::map(languages, [](auto& language) -> RefPtr<StringImpl> {
          return language.impl();
      }));
-@@ -1104,6 +1567,12 @@ WebPage* WebProcess::webPage(PageIdentifier pageID) const
+@@ -1104,6 +1578,12 @@ WebPage* WebProcess::webPage(PageIdentifier pageID) const
  
  void WebProcess::createWebPage(PageIdentifier pageID, WebPageCreationParameters&& parameters)
  {
@@ -378984,7 +378995,7 @@ index ed68aa2b250744a3dbf63fea2e1e9193396c2958..760082047809c535214674d9d4485de0
      m_hasEverHadAnyWebPages = true;
  
      // Read before the parameters are moved from.
-@@ -1140,12 +1609,21 @@ void WebProcess::createWebPage(PageIdentifier pageID, WebPageCreationParameters&
+@@ -1140,12 +1620,23 @@ void WebProcess::createWebPage(PageIdentifier pageID, WebPageCreationParameters&
  #endif
  
          // Balanced by an enableTermination in removeWebPage.
@@ -378999,14 +379010,16 @@ index ed68aa2b250744a3dbf63fea2e1e9193396c2958..760082047809c535214674d9d4485de0
          HighPriorityThreads::singleton().setEnabled(hasVisibleWebPage());
 +#elif OS(HAIKU)
 +        updateProcessPriorityHaiku(m_pageMap);
-+        updateHiddenProcessReleaseHaiku(!hasVisibleWebPage());
++#endif
++#if USE(SUMMIT)
++        updateHiddenProcessReleaseSummit(!hasVisibleWebPage());
 +#endif
 +#if OS(ANDROID)
 +        s_hasVisibleWebPageAndroid.store(hasVisibleWebPage(), std::memory_order_relaxed);
  #endif
      } else
          page->reinitializeWebPage(WTF::move(parameters));
-@@ -1208,6 +1686,9 @@ void WebProcess::removeWebPage(PageIdentifier pageID)
+@@ -1208,6 +1699,9 @@ void WebProcess::removeWebPage(PageIdentifier pageID)
  #if ENABLE(WEBDRIVER_BIDI)
      m_pendingBidiPreloadScripts.remove(pageID);
  #endif
@@ -379016,20 +379029,26 @@ index ed68aa2b250744a3dbf63fea2e1e9193396c2958..760082047809c535214674d9d4485de0
  
      enableTermination();
      updateCPULimit();
-@@ -1215,6 +1696,12 @@ void WebProcess::removeWebPage(PageIdentifier pageID)
+@@ -1215,6 +1709,18 @@ void WebProcess::removeWebPage(PageIdentifier pageID)
  
  #if OS(LINUX)
      HighPriorityThreads::singleton().setEnabled(hasVisibleWebPage());
 +#elif OS(HAIKU)
 +    updateProcessPriorityHaiku(m_pageMap);
-+    updateHiddenProcessReleaseHaiku(!hasVisibleWebPage());
++#endif
++#if USE(SUMMIT)
++#if PLATFORM(WPE)
++    updateHiddenProcessReleaseSummit(!m_pageMap.isEmpty() && !hasVisibleWebPage());
++#else
++    updateHiddenProcessReleaseSummit(!hasVisibleWebPage());
++#endif
 +#endif
 +#if OS(ANDROID)
 +    s_hasVisibleWebPageAndroid.store(hasVisibleWebPage(), std::memory_order_relaxed);
  #endif
  }
  
-@@ -1978,8 +2465,18 @@ void WebProcess::pageActivityStateDidChange(PageIdentifier, OptionSet<WebCore::A
+@@ -1978,8 +2484,20 @@ void WebProcess::pageActivityStateDidChange(PageIdentifier, OptionSet<WebCore::A
          updateCPUMonitorState(CPUMonitorUpdateReason::VisibilityHasChanged);
  #if OS(LINUX)
          HighPriorityThreads::singleton().setEnabled(hasVisibleWebPage());
@@ -379042,13 +379061,15 @@ index ed68aa2b250744a3dbf63fea2e1e9193396c2958..760082047809c535214674d9d4485de0
 +    // A hidden tab that starts playing sound gets its priority back too.
 +    if (changed.containsAny({ WebCore::ActivityState::IsVisible, WebCore::ActivityState::IsAudible, WebCore::ActivityState::IsCapturingMedia }))
 +        updateProcessPriorityHaiku(m_pageMap);
++#endif
++#if USE(SUMMIT)
 +    if (changed & WebCore::ActivityState::IsVisible)
-+        updateHiddenProcessReleaseHaiku(!hasVisibleWebPage());
++        updateHiddenProcessReleaseSummit(!hasVisibleWebPage());
 +#endif
  }
  
  void WebProcess::releaseMemory(CompletionHandler<void()>&& completionHandler)
-@@ -2397,6 +2894,20 @@ void WebProcess::prefetchDNS(const String& hostname)
+@@ -2397,6 +2915,20 @@ void WebProcess::prefetchDNS(const String& hostname)
      m_dnsPrefetchHystereris.impulse();
  }
  
@@ -379069,7 +379090,7 @@ index ed68aa2b250744a3dbf63fea2e1e9193396c2958..760082047809c535214674d9d4485de0
  bool WebProcess::hasVisibleWebPage() const
  {
      for (auto& page : m_pageMap.values()) {
-@@ -2414,6 +2925,10 @@ void WebProcess::setBackForwardCacheCapacity(unsigned capacity)
+@@ -2414,6 +2946,10 @@ void WebProcess::setBackForwardCacheCapacity(unsigned capacity)
  void WebProcess::clearCachedPage(BackForwardFrameItemIdentifier backForwardFrameItemID, CompletionHandler<void()>&& completionHandler)
  {
      BackForwardCache::singleton().remove(backForwardFrameItemID);
@@ -379080,7 +379101,7 @@ index ed68aa2b250744a3dbf63fea2e1e9193396c2958..760082047809c535214674d9d4485de0
      completionHandler();
  }
  
-@@ -2865,6 +3380,8 @@ bool WebProcess::shouldUseRemoteRenderingForWebGL() const
+@@ -2865,6 +3401,8 @@ bool WebProcess::shouldUseRemoteRenderingForWebGL() const
  #if USE(COORDINATED_GRAPHICS)
  #if USE(GBM)
      return m_useGPUProcessForWebGL && WebCore::GraphicsContextGLGBM::checkRequirements();

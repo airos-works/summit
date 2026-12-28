@@ -270,6 +270,30 @@ in parallel on a busy host, with eight separate logical CPUs each and one
 shared card. Several changes went into the newer package. This comparison
 does not isolate any one of them.
 
+### Releasing memory in loaded background tabs, 28 December (#753)
+
+With the shared hidden-page timer, a web process with no visible pages
+can release memory two minutes after it goes into the background. It
+checks again every ten minutes. Playing sound or capturing media defers
+the release. This keeps the page loaded. Memory Saver can still unload
+tabs separately. On WPE the timer leaves the empty spare process alone.
+
+| Total PSS in MiB | Timer disabled | Timer enabled |
+| --- | ---: | ---: |
+| One tab | 357.7 | 357.3 |
+| 20 tabs, 60 seconds after the last opened | 2,832.2 | 2,829.1 |
+| 20 tabs, ten minutes on another workspace | 2,812.4 | 2,747.3 |
+
+One pair ran side by side on the busy Tesla P4 host above, using the same
+sandboxed GNOME development engine (build ID 4f68c8b1), 1280 × 800 and
+the local articles in desktop-compare. Both had
+`SUMMIT_HIDDEN_PROCESS_TRACE=1`. With the default delay 19 processes
+reported a release. With `SUMMIT_HIDDEN_PROCESS_RELEASE_S=0` none did.
+Private memory after ten minutes was 2,656.8 and 2,590.6 MiB respectively
+in table order. The roughly 65 MiB saving in this pair leaves most of the
+per-site cost above. The timer frees unused allocations while live pages,
+their graphics contexts and their libraries remain.
+
 ## 26 December 2026 — The content blocker's selector table (#761)
 
 The compact table in 064a0f292 stores the selector text once and looks up
