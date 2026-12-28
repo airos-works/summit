@@ -171,7 +171,7 @@ func storage(t *testing.T, seen *record) string {
 	return s.Listener.Addr().String()
 }
 
-// Knows every name but missing.test, at 127.0.0.1.
+// Only storage.test exists. A runner may retry missing.test with a DNS search suffix.
 func dnsServer(t *testing.T, seen *record, status int) string {
 	s := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
@@ -192,7 +192,7 @@ func dnsServer(t *testing.T, seen *record, status int) string {
 		}
 		// The same question back, with one address or none.
 		reply := append([]byte{body[0], body[1], 0x81, 0x80, 0, 1, 0, 0, 0, 0, 0, 0}, body[12:end]...)
-		if name == "missing.test" {
+		if name != "storage.test" {
 			reply[3] |= 3
 		} else if body[end-3] == 1 {
 			reply[7] = 1

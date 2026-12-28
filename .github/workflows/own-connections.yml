@@ -5,7 +5,7 @@ name: Own connections
 on:
   push:
     branches: [main]
-    paths:
+    paths: &paths
       - 'src/**'
       - 'linux/**'
       - 'android/app/src/main/**'
@@ -13,13 +13,7 @@ on:
       - 'tools/own-connections-named.txt'
       - '.github/workflows/own-connections.yml'
   pull_request:
-    paths:
-      - 'src/**'
-      - 'linux/**'
-      - 'android/app/src/main/**'
-      - 'tools/test_own_connections.py'
-      - 'tools/own-connections-named.txt'
-      - '.github/workflows/own-connections.yml'
+    paths: *paths
   workflow_dispatch:
 permissions:
   contents: read
@@ -29,7 +23,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Scan for hosts that are not Summit's own connections

@@ -1,40 +1,26 @@
-# Builds Summit's engine (summit_webkit) and the browser (summit) as air/OS
-# packages on every push to main, and nightly at 13:17 UTC, two hours before
-# the image nightly, so every image has the latest main. Publishes them to the
-# rolling "latest" release with links in the README (a nightly run of a commit
-# already released only refreshes the package pool). The engine build is
-# incremental; the first one takes hours. The pipeline itself lives in
-# airos-works/airos-ci (summit/, .github/workflows/summit.yml).
-#
-# air/OS comes first: built, checked in an air/OS virtual machine and
-# published. Then the same commit for stock Haiku ("latest-haiku"), which has
-# the older Summit until that is done; a failure there leaves the air/OS
-# release alone.
-#
-# Publishing recreates the release, so the links summitbrowser.works had to
-# the build before stop working: the build then pushes the new ones to
-# airos-works/summit-website (data/releases.json), which deploys the site.
-# SUMMIT_WEBSITE_DEPLOY_KEY is a deploy key of that repository.
+# Publish air/OS first, then stock Haiku. The nightly run also refreshes
+# the package pool before the image build. The shared workflow handles
+# VM checks, rolling releases, README links and the download site.
 name: air/OS build
 
 on:
   push:
     branches: [main]
     # Shared engine changes and src/core still build on every desktop port.
-    paths-ignore:
-      - 'docs/**'
-      - 'artifacts/**'
-      - 'android/**'
-      - 'tools/android/**'
-      - '.github/workflows/android.yml'
-      - 'linux/**'
-      - 'tools/linux/**'
-      - '.github/workflows/linux.yml'
-      - 'windows/**'
-      - 'engine/windows/**'
-      - 'tools/windows/**'
-      - 'tests/windows/**'
-      - '.github/workflows/windows.yml'
+    paths:
+      - '**'
+      - '!.github/**'
+      - '.github/workflows/airos.yml'
+      - '!docs/**'
+      - '!artifacts/**'
+      - '!android/**'
+      - '!tools/android/**'
+      - '!linux/**'
+      - '!tools/linux/**'
+      - '!windows/**'
+      - '!engine/windows/**'
+      - '!tools/windows/**'
+      - '!tests/windows/**'
   schedule:
     - cron: '17 13 * * *'
   workflow_dispatch:

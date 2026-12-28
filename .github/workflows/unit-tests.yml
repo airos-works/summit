@@ -46,7 +46,7 @@ jobs:
         run: |
           apt-get update -q
           apt-get install -qy --no-install-recommends ca-certificates cmake g++ git libssl-dev ninja-build nodejs patch python3 util-linux
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The other jobs run the core sync tests without the Go transport.
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         if: matrix.sync
@@ -72,8 +72,9 @@ jobs:
     timeout-minutes: 60
     steps:
       # The fixtures and lists, byte for byte.
-      - run: git config --global core.autocrlf false
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Keep fixture line endings
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build
         shell: cmd
         run: |
@@ -93,7 +94,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The engine's tests that need Haiku but no engine.
       - name: Engine headers
         run: |
@@ -101,36 +102,40 @@ jobs:
           git -C .cache/WebKit apply --whitespace=nowarn --include='*/haiku/DownloadFilenameHaiku.h' --include='*/haiku/API/DownloadFilename.h' \
             --include='Source/WebKit/UIProcess/Launcher/haiku/HaikuProcess.h' \
             --include='Source/WebCore/Modules/speech/haiku/*' "$PWD/engine/patches/0001-haiku-port.patch"
-      - uses: cross-platform-actions/action@30cde56b87a128507bebea9531205087890ee360 # v1.8.0
+      - name: Start Haiku R1/beta6
+        uses: cross-platform-actions/action@30cde56b87a128507bebea9531205087890ee360 # v1.8.0
         with:
           operating_system: haiku
           version: r1beta6
           architecture: x86-64
           cpu_count: 4
           memory: 12G
-          sync_files: runner-to-vm
-          run: |
-            uname -a
-            pkgman install -y cmake ninja openssl3_devel sqlite || pkgman search -a openssl
-            cmake -S . -B build-host -G Ninja -DCMAKE_BUILD_TYPE=Release -DSUMMIT_TESTS_ONLY=ON
-            cmake --build build-host -- -k 0 -j 4
-            # A crashed program would wait for an answer to an alert: save a report instead.
-            mkdir -p ~/config/settings/system/debug_server
-            echo "default_action report" > ~/config/settings/system/debug_server/settings
-            # A group: this script comes through standard input, and a test that read from there would take the rest of it.
-            {
-              failed=
-              ctest --test-dir build-host --output-on-failure --no-tests=error --timeout 600 -j 4 -LE loopback || failed=1
-              # Connections to the machine itself get lost where its processors' clocks differ (one-processor.cpp).
-              g++ -std=c++20 tools/haiku-vm/one-processor.cpp -o build-host/one-processor && build-host/one-processor || failed=1
-              ctest --test-dir build-host --output-on-failure --no-tests=error --timeout 600 -L loopback || failed=1
-              [ -z "$failed" ] || {
-                for report in ~/Desktop/*.report; do
-                  [ ! -f "$report" ] || { echo "== $report"; sed '/Registers:/,/^Protection Flags/d' "$report"; }
-                done
-                exit 1
-              }
-            } < /dev/null
+      - name: Build and test in Haiku
+        shell: cpa.sh {0} --sync-files runner-to-vm
+        run: |
+          set -e
+          uname -a
+          pkgman install -y cmake ninja openssl3_devel sqlite
+          cmake -S . -B build-host -G Ninja -DCMAKE_BUILD_TYPE=Release -DSUMMIT_TESTS_ONLY=ON
+          cmake --build build-host -- -k 0 -j 4
+          # A crashed program would wait for an answer to an alert: save a report instead.
+          mkdir -p ~/config/settings/system/debug_server
+          echo "default_action report" > ~/config/settings/system/debug_server/settings
+          # A group: this script comes through standard input, and a test that read from there would take the rest of it.
+          {
+            failed=
+            ctest --test-dir build-host --output-on-failure --no-tests=error --timeout 600 -j 4 -LE loopback || failed=1
+            # Connections to the machine itself get lost where its processors' clocks differ (one-processor.cpp).
+            g++ -std=c++20 tools/haiku-vm/one-processor.cpp -o build-host/one-processor
+            build-host/one-processor || failed=1
+            ctest --test-dir build-host --output-on-failure --no-tests=error --timeout 600 -L loopback || failed=1
+            [ -z "$failed" ] || {
+              for report in ~/Desktop/*.report; do
+                [ ! -f "$report" ] || { echo "== $report"; sed '/Registers:/,/^Protection Flags/d' "$report"; }
+              done
+              exit 1
+            }
+          } < /dev/null
 
   android:
     name: Android x86_64
@@ -145,12 +150,12 @@ jobs:
       # The same path here and on the device, so the tests find their fixtures.
       TREE: /data/local/tmp/summit
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: openssl
         with:
           path: ~/openssl-android
-          key: openssl-android-x86_64-33-${{ env.OPENSSL_VERSION }}
+          key: openssl-android-x86_64-${{ env.API }}-${{ env.OPENSSL_VERSION }}
       - name: OpenSSL for Android
         if: steps.openssl.outputs.cache-hit != 'true'
         run: |
@@ -160,7 +165,7 @@ jobs:
           cd "$RUNNER_TEMP/openssl-$OPENSSL_VERSION"
           export ANDROID_NDK_ROOT=$ANDROID_NDK_LATEST_HOME
           export PATH="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
-          ./Configure android-x86_64 -D__ANDROID_API__=$API no-shared no-tests no-docs no-apps --prefix="$HOME/openssl-android" --libdir=lib
+          ./Configure android-x86_64 -D__ANDROID_API__="$API" no-shared no-tests no-docs no-apps --prefix="$HOME/openssl-android" --libdir=lib
           make -j4 build_libs > /dev/null
           make install_dev > /dev/null
       - name: Build
@@ -171,7 +176,7 @@ jobs:
           cd "$TREE"
           cmake -S . -B build-android -G Ninja -DCMAKE_BUILD_TYPE=Release \
               -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_LATEST_HOME/build/cmake/android.toolchain.cmake" \
-              -DANDROID_ABI=x86_64 -DANDROID_PLATFORM=android-$API -DANDROID_STL=c++_static \
+              -DANDROID_ABI=x86_64 -DANDROID_PLATFORM=android-"$API" -DANDROID_STL=c++_static \
               -DCMAKE_CROSSCOMPILING_EMULATOR="$TREE/tools/android/run-on-device.sh" \
               -DOPENSSL_INCLUDE_DIR="$HOME/openssl-android/include" -DOPENSSL_CRYPTO_LIBRARY="$HOME/openssl-android/lib/libcrypto.a"
           cmake --build build-android -- -k 0
@@ -187,6 +192,8 @@ jobs:
           (yes || true) | "$tools/sdkmanager" --install emulator "$image" > /dev/null
           echo no | "$tools/avdmanager" create avd -n tests -k "$image"
           nohup "$ANDROID_HOME/emulator/emulator" -avd tests -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -partition-size 8192 > emulator.log 2>&1 &
+          # Read sys.boot_completed on the emulator.
+          # shellcheck disable=SC2016
           timeout 300 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done' || { tail -40 emulator.log; exit 1; }
       - name: Test
         run: |
