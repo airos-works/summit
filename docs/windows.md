@@ -3119,6 +3119,29 @@ For a single 125% display use `--scales 125`. Add `--resize` only when
 also testing narrowing and restoring the window. Record audio sync and
 the Video Decode counter separately.
 
+For #1342, start the test profile with an empty tab and keep it open.
+Use the PID of that Summit window's main process. In a separate Windows
+PowerShell window, start the sampler, wait for three samples, play the
+clip, then close just the video tab and collect at least three more.
+Save the probe JSONL, the decoder name from the player trace, display
+inventory, times of the moves and tab close, and audible sync observations
+with the CSV. Record the test profile's PID separately from any other
+Summit session.
+
+```powershell
+.\tests\windows\VideoDecode.ps1 -BrowserId $testBrowser.Id -Seconds 30 |
+    Export-Csv -NoTypeInformation -Path monitors-file.csv
+```
+
+The counter path uses English Windows names. The interval is approximately
+one second plus query time. The sampler checks for new child processes and
+engines each time. Compare the same adapter and engine over time. Status
+0 or 1 with a numeric value is a reading. A missing instance or unavailable
+sample cannot establish zero utilisation. In a standalone control, starting
+a D3D11VA decoder under an already sampled process produced 23.8–26.0%
+on one decode engine. Its counters disappeared when the decoder exited.
+The browser tab-close test still needs a physical two-display session.
+
 #### Display adapters and decoder selection
 
 Copy **DecoderBench.exe** from `$SUMMIT_WINDOWS_ROOT/app` to a test directory
