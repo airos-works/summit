@@ -264,9 +264,13 @@ WebGL, WebGPU when on, capture, and recovery after the GPU process exits.
    (DMA-BUF targets, memfd tiles).
 7. GPU tile painting in the GPU process where it measures faster (NVK).
 
-Status, 23 December 2026: steps 1 and 2, damage, step 3 (tested on NVK, see
-the end), step 4 for WebGL and tiles that follow an animation are in, behind
-the switch. Steps 5, 6 and 7 are to do.
+As of 29 December 2026, steps 1 through 4, damage and tiles that follow
+an animation run behind the switch on air/OS. Frame identifiers avoid
+sending the same pixels back to the compositor. Only eligible WebGL
+textures can avoid readback altogether. Step 5 includes video planes and
+CPU canvas layers. Accelerated 2D canvas in the GPU process is still on
+the `issue-475-remote-canvas` branch. Hardware decoding, the default switch,
+Linux compositing and remote GPU tile painting remain open.
 
 ## Steps 1 and 2: what is in
 
@@ -648,7 +652,7 @@ app_server waits for their copies and reads back everything they changed.
 **WebGL frames by identifier (step 4).** `PrepareForDisplayAsync` returns
 a version with the frame's bitmap. While the web process has a compositor
 in the GPU process, `RemoteGraphicsContextGL` keeps the last two frames of
-each context there (`RemoteCompositorHaiku::addWebGLDisplay`), and the web
+each context there (`RemoteCompositorHaiku::addDisplay`), and the web
 process names the frame it shows by context and version instead of
 sending its pixels (`CoordinatedPlatformLayerBuffer::remoteDisplaySummit`).
 The compositor can wrap the bitmap without copying it (or take the newer
@@ -746,6 +750,45 @@ The [400-cube scene](../tools/bench/pages/webgl.html) cost 41.8% and
 both Iris and Zink retained frame 120 and reached 240 in the original tab.
 A 25-second suspension of the GPU process also recovered on the three-canvas
 page. These tests used one Intel GPU. They do not simulate a hardware reset.
+
+**WebGPU presentation.** WebGPU still requires `SUMMIT_WEBGPU=1`.
+Dawn reads the display texture through a mapped buffer. For a GPU process
+presenting an opaque or premultiplied canvas, it can now convert the
+padded rows straight into a shared bitmap. The web process maps it
+read-only for snapshots and recovery. With remote compositing on air/OS,
+the compositor can take the same bitmap by identifier. Each context keeps
+at most two versions. The key includes the web process and the API, so
+equal WebGL and WebGPU numbers cannot name each other's frames. A new
+compositor starts with pixels. This path still reads back the GPU texture
+and uploads pixels to the compositor.
+
+Set `SUMMIT_WEBGPU_READ_INTO_BITMAP=0` to restore the extra image copy
+or `SUMMIT_WEBGPU_DISPLAY_IDS=0` to send pixels back to the compositor.
+Serve [webgpu-frames.html](../tests/fixtures/gpu/webgpu-frames.html) on
+localhost or HTTPS with remote compositing and `SUMMIT_GPU_DISPLAY_TRACE=1`.
+Run the device check with `--webgpu-frames --require-bitmap-conversion
+--require-webgpu-identifier`. It checks six canvases, odd widths, resizes,
+both alpha modes and all three display formats. Add `?mixed` for three
+WebGL canvases too. End just the test instance's GPU process and repeat
+with `--after-gpu-restart`. The page must acquire a new device and draw
+the sequence again in the same web process.
+
+The Detachable ran [webgpu-display.html](../tools/bench/pages/webgpu-display.html)
+at `?height=720`, `?height=1080` and `?height=1440`, with remote compositing,
+graphics devices denied to the web process and the preferred canvas
+format. These are medians of four five-second runs in rotating order. CPU
+is the sum of web and GPU processes in percent of one core.
+
+| Drawing buffer | Extra copy and resend | Direct bitmap only | Identifier only | Both |
+| --- | ---: | ---: | ---: | ---: |
+| 1280 × 720 | 52.0% | 42.6% | 45.2% | 34.9% |
+| 1920 × 1080 | 93.5% | 76.1% | 77.2% | 62.4% |
+| 2560 × 1440 | 118.6% | 121.3% | 102.1% | 87.5% |
+| 2560 × 1440, fps | 46.8 | 58.5 | 51.3 | 59.9 |
+
+All settings stayed close to 60 fps at the two lower resolutions.
+The mixed test passed on Iris and Zink before and after a GPU process
+restart.
 
 **Tiles that follow an animation.** In the GPU process each layer with a
 `CoordinatedAnimatedBackingStoreClient` gets a client that only records

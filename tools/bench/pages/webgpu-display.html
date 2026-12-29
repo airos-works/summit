@@ -1,0 +1,68 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Starting WebGPU</title>
+<style>
+body { margin: 0; background: #123; color: white }
+canvas { width: 800px; height: 450px }
+</style>
+<canvas></canvas><pre></pre>
+<script>
+// Serve over HTTPS or from localhost with SUMMIT_WEBGPU=1. Vary the
+// backing size of a simple animated WebGPU canvas on a fixed-size page.
+const options = new URLSearchParams(location.search);
+const canvas = document.querySelector('canvas');
+const output = document.querySelector('pre');
+const colors = [[1,0,0,1], [0,1,0,1], [0,0,1,1], [1,1,0,1]];
+const height = Number(options.get('height'));
+canvas.height = [360, 720, 1080, 1440].includes(height) ? height : 1080;
+canvas.width = canvas.height * 16 / 9;
+let frames = 0, initial = 0, start = 0, last = 0, lost = false;
+function begin() {
+    initial = frames;
+    start = performance.now();
+    return 1;
+}
+function measurement() {
+    const elapsed = (performance.now() - start) / 1000;
+    return { frames: frames - initial, elapsed, fps: (frames - initial) / elapsed,
+        width: canvas.width, height: canvas.height, lost };
+}
+function fail(error) {
+    lost = true;
+    document.title = 'FAIL';
+    output.textContent = String(error);
+}
+async function run() {
+    const adapter = await navigator.gpu.requestAdapter();
+    if (!adapter)
+        throw new Error('No adapter');
+    const device = await adapter.requestDevice();
+    device.addEventListener('uncapturederror', event => fail(event.error.message));
+    device.lost.then(info => fail(info.reason));
+    const context = canvas.getContext('webgpu');
+    context.configure({ device, format: options.get('format') || navigator.gpu.getPreferredCanvasFormat(),
+        alphaMode: options.has('opaque') ? 'opaque' : 'premultiplied' });
+    function animate(now) {
+        if (lost)
+            return;
+        try {
+            const draw = device.createCommandEncoder();
+            draw.beginRenderPass({ colorAttachments: [{ view: context.getCurrentTexture().createView(),
+                loadOp: 'clear', storeOp: 'store', clearValue: colors[frames % 4] }] }).end();
+            device.queue.submit([draw.finish()]);
+            ++frames;
+            if (now - last > 1000) {
+                output.textContent = JSON.stringify(measurement());
+                last = now;
+            }
+            requestAnimationFrame(animate);
+        } catch (error) {
+            fail(error);
+        }
+    }
+    document.title = 'Running';
+    begin();
+    requestAnimationFrame(animate);
+}
+run().catch(fail);
+</script>
