@@ -36,6 +36,7 @@ git apply --whitespace=nowarn \
     --include='Source/WebCore/html/canvas/CanvasReadbacksSummit.h' \
     --include='Source/WebCore/platform/bluetooth/haiku/*' \
     --include='Source/WebCore/platform/graphics/CanvasDisplayPixelsSummit.h' \
+    --include='Source/WebCore/platform/graphics/CanvasSnapshotDelaySummit.h' \
     --include='Source/WebCore/platform/graphics/haiku/CencCryptoHaiku.*' \
     --include='Source/WebCore/platform/graphics/haiku/Dash*Haiku.*' \
     --include='Source/WebCore/platform/graphics/haiku/FragmentedMP4ParserHaiku.*' \

@@ -52593,7 +52593,7 @@ index 7911417c63c22dce74190abb3d8cfb6fdc5f0a3f..a06fb562a86b83d618701da0c5cf5cae
      if (auto fontCascade = Style::resolveForUnresolvedFont(*unresolvedFont, WTF::move(fontDescription), context)) {
          ASSERT(context->cssFontSelector());
 diff --git a/Source/WebCore/html/canvas/PlaceholderRenderingContext.cpp b/Source/WebCore/html/canvas/PlaceholderRenderingContext.cpp
-index 8a18d0201ddd7fd38bbb81cb293d42600a20cde9..d261b1c8208ae53825fe87312b3455a127bce92f 100644
+index 8a18d0201ddd7fd38bbb81cb293d42600a20cde9..8c535567e7a7ea5d65e17559ce7ffbca81944a5e 100644
 --- a/Source/WebCore/html/canvas/PlaceholderRenderingContext.cpp
 +++ b/Source/WebCore/html/canvas/PlaceholderRenderingContext.cpp
 @@ -39,6 +39,17 @@
@@ -52604,7 +52604,7 @@ index 8a18d0201ddd7fd38bbb81cb293d42600a20cde9..d261b1c8208ae53825fe87312b3455a1
 +#include "CoordinatedPlatformLayerBufferNativeImage.h"
 +#include "GraphicsContext.h"
 +#include "RenderBox.h"
-+#include <algorithm>
++#include <wtf/MonotonicTime.h>
 +#include <cstdlib>
 +#include <cstring>
 +#include <skia/core/SkImage.h>
@@ -52781,7 +52781,7 @@ index 8a18d0201ddd7fd38bbb81cb293d42600a20cde9..d261b1c8208ae53825fe87312b3455a1
      auto layerID = m_layerContents->attach(layer, m_bufferIsStale ? nullptr : protect(m_buffer).get(), m_opaque, m_frame);
      if (m_layerID.asOptional() == layerID)
          return;
-@@ -292,11 +412,139 @@ void PlaceholderRenderingContext::setPlaceholderBuffer(Ref<ImageBuffer>&& newBuf
+@@ -292,11 +412,136 @@ void PlaceholderRenderingContext::setPlaceholderBuffer(Ref<ImageBuffer>&& newBuf
      m_opaque = opaque;
      updateMemoryCost(newBuffer->memoryCost());
      m_buffer = WTF::move(newBuffer);
@@ -52830,15 +52830,12 @@ index 8a18d0201ddd7fd38bbb81cb293d42600a20cde9..d261b1c8208ae53825fe87312b3455a1
 +    updateMemoryCost(newSize.unclampedArea() * 4);
 +    m_buffer = nullptr;
 +    m_workerFrameSummit = WTF::move(workerFrame);
++    // Include the periodic recovery bitmaps in the interval. Ignoring
++    // those frames would report a hitch at every recovery copy.
++    if (m_workerFrameSummit || m_workerSnapshotDelaySummit.observing())
++        m_workerSnapshotDelaySummit.didPresent(MonotonicTime::now().secondsSinceEpoch().seconds());
 +    if (m_workerFrameSummit) {
 +        m_bufferNativeImage = nullptr;
-+        // Keep a short history of slow frames. A worker that alternates
-+        // one and two refresh intervals should not trigger a read every
-+        // other frame. A worker that stops should get a backup promptly.
-+        auto now = MonotonicTime::now();
-+        auto interval = now - m_previousWorkerFrameSummit;
-+        m_workerSnapshotDelaySummit = std::clamp(std::max(interval * 1.5, m_workerSnapshotDelaySummit * 0.875), 25_ms, 100_ms);
-+        m_previousWorkerFrameSummit = now;
 +        scheduleWorkerSnapshotSummit();
 +    } else
 +        m_bufferNativeImage = WTF::move(image);
@@ -52872,7 +52869,7 @@ index 8a18d0201ddd7fd38bbb81cb293d42600a20cde9..d261b1c8208ae53825fe87312b3455a1
 +    ASSERT(isMainThread());
 +    if (!m_workerFrameSummit || m_frame.next() != lastFrame)
 +        return;
-+    m_previousWorkerFrameSummit = { };
++    m_workerSnapshotDelaySummit.finish();
 +    scheduleWorkerSnapshotSummit();
 +}
 +
@@ -52883,8 +52880,8 @@ index 8a18d0201ddd7fd38bbb81cb293d42600a20cde9..d261b1c8208ae53825fe87312b3455a1
 +{
 +    if (m_workerSnapshotStateSummit == WorkerSnapshotState::Reading)
 +        return;
-+    auto remaining = m_workerSnapshotDelaySummit - (MonotonicTime::now() - m_previousWorkerFrameSummit);
-+    if (!m_previousWorkerFrameSummit || remaining <= 0_s)
++    Seconds remaining { m_workerSnapshotDelaySummit.remaining(MonotonicTime::now().secondsSinceEpoch().seconds()) };
++    if (remaining <= 0_s)
 +        return readWorkerSnapshotSummit();
 +    if (m_workerSnapshotStateSummit == WorkerSnapshotState::Scheduled)
 +        return;
@@ -52921,7 +52918,7 @@ index 8a18d0201ddd7fd38bbb81cb293d42600a20cde9..d261b1c8208ae53825fe87312b3455a1
  void PlaceholderRenderingContext::setPlaceholderFrameWithoutBuffer(const IntSize& size, PlaceholderFrameIdentifier frame, bool originClean, bool opaque)
  {
      if (frame <= m_frame)
-@@ -307,6 +555,9 @@ void PlaceholderRenderingContext::setPlaceholderFrameWithoutBuffer(const IntSize
+@@ -307,6 +552,9 @@ void PlaceholderRenderingContext::setPlaceholderFrameWithoutBuffer(const IntSize
      updateMemoryCost(0);
      m_buffer = nullptr;
      m_bufferNativeImage = nullptr;
@@ -52931,7 +52928,7 @@ index 8a18d0201ddd7fd38bbb81cb293d42600a20cde9..d261b1c8208ae53825fe87312b3455a1
      m_bufferIsStale = true;
      updateCanvasForFrame(size, originClean);
  }
-@@ -323,6 +574,10 @@ void PlaceholderRenderingContext::updateCanvasForFrame(const IntSize& size, bool
+@@ -323,6 +571,10 @@ void PlaceholderRenderingContext::updateCanvasForFrame(const IntSize& size, bool
  
  void PlaceholderRenderingContext::requestFrameBuffersIfStale()
  {
@@ -52942,7 +52939,7 @@ index 8a18d0201ddd7fd38bbb81cb293d42600a20cde9..d261b1c8208ae53825fe87312b3455a1
      if (m_bufferIsStale)
          m_layerContents->requestFrameBuffers();
  }
-@@ -337,6 +592,16 @@ PixelFormat PlaceholderRenderingContext::pixelFormat() const
+@@ -337,6 +589,16 @@ PixelFormat PlaceholderRenderingContext::pixelFormat() const
  RefPtr<ImageBuffer> PlaceholderRenderingContext::surfaceBufferToImageBuffer(SurfaceBuffer)
  {
      requestFrameBuffersIfStale();
@@ -52959,7 +52956,7 @@ index 8a18d0201ddd7fd38bbb81cb293d42600a20cde9..d261b1c8208ae53825fe87312b3455a1
      if (!m_buffer) {
          // Transparent black bitmaps are not cached.
          return protect(canvas())->createTransparentBlackImageBuffer();
-@@ -364,6 +629,10 @@ RefPtr<NativeImage> PlaceholderRenderingContext::surfaceBufferToNativeImage(Surf
+@@ -364,6 +626,10 @@ RefPtr<NativeImage> PlaceholderRenderingContext::surfaceBufferToNativeImage(Surf
  
  bool PlaceholderRenderingContext::isSurfaceBufferTransparentBlack(SurfaceBuffer) const
  {
@@ -52971,7 +52968,7 @@ index 8a18d0201ddd7fd38bbb81cb293d42600a20cde9..d261b1c8208ae53825fe87312b3455a1
  }
  
 diff --git a/Source/WebCore/html/canvas/PlaceholderRenderingContext.h b/Source/WebCore/html/canvas/PlaceholderRenderingContext.h
-index cac7a02ca17917ddadcc8071f41a8c516f5aa8a4..3e6700bbf349d8b3b7e84d70ea4da404098fb796 100644
+index cac7a02ca17917ddadcc8071f41a8c516f5aa8a4..622a515ea7b7a82776f1b16e67e2e93a6e397bfd 100644
 --- a/Source/WebCore/html/canvas/PlaceholderRenderingContext.h
 +++ b/Source/WebCore/html/canvas/PlaceholderRenderingContext.h
 @@ -33,12 +33,18 @@
@@ -52979,7 +52976,7 @@ index cac7a02ca17917ddadcc8071f41a8c516f5aa8a4..3e6700bbf349d8b3b7e84d70ea4da404
  #include <atomic>
  #include <wtf/Markable.h>
 +#if USE(SUMMIT) && USE(SKIA) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
-+#include <wtf/MonotonicTime.h>
++#include "CanvasSnapshotDelaySummit.h"
 +#endif
  #include <wtf/TZoneMalloc.h>
  
@@ -53005,7 +53002,7 @@ index cac7a02ca17917ddadcc8071f41a8c516f5aa8a4..3e6700bbf349d8b3b7e84d70ea4da404
      void setPlaceholderFrameWithoutBuffer(const IntSize&, PlaceholderFrameIdentifier, bool originClean, bool opaque);
      void updateNeedsFrameNotifications();
  
-@@ -104,12 +115,24 @@ private:
+@@ -104,12 +115,23 @@ private:
      bool isOpaque() const final { return m_opaque; }
      void updateCanvasForFrame(const IntSize&, bool originClean);
      void requestFrameBuffersIfStale();
@@ -53024,8 +53021,7 @@ index cac7a02ca17917ddadcc8071f41a8c516f5aa8a4..3e6700bbf349d8b3b7e84d70ea4da404
 +    RefPtr<WorkerWebGLFrameSummit> m_workerFrameSummit;
 +    enum class WorkerSnapshotState : uint8_t { Idle, Scheduled, Reading };
 +    WorkerSnapshotState m_workerSnapshotStateSummit { WorkerSnapshotState::Idle };
-+    MonotonicTime m_previousWorkerFrameSummit;
-+    Seconds m_workerSnapshotDelaySummit { 100_ms };
++    CanvasSnapshotDelaySummit m_workerSnapshotDelaySummit;
 +#endif
      bool m_opaque { false };
      bool m_bufferIsStale { false };
@@ -65851,10 +65847,10 @@ index 0000000000000000000000000000000000000000..0f65a5e658ad0d8d150edf7bf5bc64df
 +
 +} // namespace WebCore
 diff --git a/Source/WebCore/platform/CoordinatedGraphics.cmake b/Source/WebCore/platform/CoordinatedGraphics.cmake
-index 89c40415bbc5df158fd7481f2c4927c82dbc0e48..71ae2952caf06aa023550a9ba081a740cc0a2d57 100644
+index 89c40415bbc5df158fd7481f2c4927c82dbc0e48..af94f3f2acb336cf01df284d2a8cbac96f627a57 100644
 --- a/Source/WebCore/platform/CoordinatedGraphics.cmake
 +++ b/Source/WebCore/platform/CoordinatedGraphics.cmake
-@@ -51,12 +51,15 @@ if (USE_TEXTURE_MAPPER)
+@@ -51,12 +51,16 @@ if (USE_TEXTURE_MAPPER)
          platform/graphics/texmap/coordinated/CoordinatedImageBackingStoreTextureMapper.cpp
          platform/graphics/texmap/coordinated/CoordinatedPlatformLayerBufferNativeImage.cpp
          platform/graphics/texmap/coordinated/CoordinatedPlatformLayerBufferRGB.cpp
@@ -65863,6 +65859,7 @@ index 89c40415bbc5df158fd7481f2c4927c82dbc0e48..71ae2952caf06aa023550a9ba081a740
      )
  
      list(APPEND WebCore_PRIVATE_FRAMEWORK_HEADERS
++        platform/graphics/CanvasSnapshotDelaySummit.h
          platform/graphics/texmap/coordinated/CoordinatedBackingStore.h
          platform/graphics/texmap/coordinated/CoordinatedBackingStoreTile.h
 +        platform/graphics/texmap/coordinated/CoordinatedLayerCommitHaiku.h
@@ -73516,6 +73513,58 @@ index 0000000000000000000000000000000000000000..8738416eedca1c165d662380e4785806
 +}
 +
 +} // namespace WebCore::CanvasDisplayPixelsSummit
++
++#endif // USE(SUMMIT)
+diff --git a/Source/WebCore/platform/graphics/CanvasSnapshotDelaySummit.h b/Source/WebCore/platform/graphics/CanvasSnapshotDelaySummit.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..d107c3903ab5659829bfe22c2388191f0c25d618
+--- /dev/null
++++ b/Source/WebCore/platform/graphics/CanvasSnapshotDelaySummit.h
+@@ -0,0 +1,46 @@
++/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#pragma once
++
++#if USE(SUMMIT)
++
++#include <algorithm>
++
++namespace WebCore {
++
++// One recovery copy after a texture animation stops. Keep a short
++// history of long intervals so alternating one and two refreshes
++// between frames does not start a copy on every other frame.
++// All times are monotonic, in seconds.
++class CanvasSnapshotDelaySummit {
++public:
++    bool observing() const { return m_lastFrame >= 0; }
++
++    void didPresent(double now)
++    {
++        if (observing())
++            m_delay = std::clamp(std::max((now - m_lastFrame) * 1.5, m_delay * 0.875), minimumDelay, maximumDelay);
++        else
++            m_delay = maximumDelay;
++        m_lastFrame = now;
++    }
++
++    void finish() { m_lastFrame = -1; }
++
++    double remaining(double now) const
++    {
++        if (!observing())
++            return 0;
++        return std::max(0., m_delay - (now - m_lastFrame));
++    }
++
++private:
++    static constexpr double minimumDelay = 0.025;
++    static constexpr double maximumDelay = 0.100;
++    double m_lastFrame { -1 };
++    double m_delay { maximumDelay };
++};
++
++} // namespace WebCore
 +
 +#endif // USE(SUMMIT)
 diff --git a/Source/WebCore/platform/graphics/Color.h b/Source/WebCore/platform/graphics/Color.h
@@ -364033,7 +364082,7 @@ index 0f6d109600de050765f95e4d3398448d0d29ef0e..c8eb339f622b9639cb1fb2611e1514fb
      RefPtr<WebCore::Element> m_element;
      WeakPtr<WebCore::Element, WebCore::WeakPtrImplWithEventTargetData> m_elementToRestore;
 diff --git a/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.cpp b/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.cpp
-index 2541ced76c686d1b10ee6b2f9976385526d88186..307cf1d1d213180f7401b74475c7bb5ed07221cd 100644
+index 2541ced76c686d1b10ee6b2f9976385526d88186..26df39e8f1a2f84e35fc4f79f19308ed87ee3889 100644
 --- a/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.cpp
 +++ b/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.cpp
 @@ -29,7 +29,13 @@
@@ -364050,14 +364099,16 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..307cf1d1d213180f7401b74475c7bb5e
  #include "RemoteGraphicsContextGLInitializationState.h"
  #include "RemoteGraphicsContextGLMessages.h"
  #include "RemoteGraphicsContextGLProxyMessages.h"
-@@ -40,10 +46,31 @@
+@@ -40,10 +46,33 @@
  #include "WebPage.h"
  #include "WebProcess.h"
  #include <WebCore/BitmapImage.h>
 +#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && !USE(GBM)
 +#include <WebCore/GLFence.h>
 +#if USE(TEXTURE_MAPPER)
++#include <WebCore/CanvasSnapshotDelaySummit.h>
 +#include <WebCore/CoordinatedPlatformLayerBufferNativeImage.h>
++#include <wtf/MonotonicTime.h>
 +#else
 +#include <WebCore/CoordinatedPlatformLayerBufferSkiaImage.h>
 +#if OS(ANDROID)
@@ -364082,7 +364133,7 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..307cf1d1d213180f7401b74475c7bb5e
  #include <wtf/StdLibExtras.h>
  #include <wtf/text/ParsingUtilities.h>
  
-@@ -83,6 +110,366 @@ std::optional<size_t> estimatedMemoryCostFromIPC(std::optional<uint64_t> memoryC
+@@ -83,6 +112,387 @@ std::optional<size_t> estimatedMemoryCostFromIPC(std::optional<uint64_t> memoryC
  
  }
  
@@ -364334,38 +364385,59 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..307cf1d1d213180f7401b74475c7bb5e
 +    // a resize, a new frame or context loss.
 +    void scheduleSnapshot()
 +    {
-+        if (m_snapshotScheduled)
++        if (m_snapshotScheduled || !m_textureVersion || !m_hasPreparedForDisplay || m_pendingDisplayReply || isContextLost())
 +            return;
 +        m_snapshotScheduled = true;
-+        RunLoop::mainSingleton().dispatchAfter(100_ms, [weakThis = WeakPtr { *this }, version = m_textureVersion] {
++        Seconds remaining { m_snapshotDelay.remaining(MonotonicTime::now().secondsSinceEpoch().seconds()) };
++        if (remaining > 0_s) {
++            RunLoop::mainSingleton().dispatchAfter(remaining, [weakThis = WeakPtr { *this }] {
++                if (RefPtr context = weakThis.get()) {
++                    context->m_snapshotScheduled = false;
++                    context->scheduleSnapshot();
++                }
++            });
++            return;
++        }
++        // A new frame may arrive during this copy. Let the reply
++        // schedule its backup without adding a second read in flight.
++        auto sent = displayConnection()->sendWithAsyncReply(Messages::RemoteGraphicsContextGL::PrepareForDisplayAsync(false), [weakThis = WeakPtr { *this }, version = m_textureVersion](std::optional<ShareableBitmap::Handle>&& handle, uint64_t snapshotVersion) {
 +            RefPtr context = weakThis.get();
-+            if (!context || context->isContextLost())
++            if (!context)
 +                return;
 +            context->m_snapshotScheduled = false;
-+            if (!context->m_textureVersion || !context->m_hasPreparedForDisplay || context->m_pendingDisplayReply)
++            if (context->isContextLost() || !context->m_hasPreparedForDisplay || context->m_pendingDisplayReply)
 +                return;
 +            if (context->m_textureVersion != version)
 +                return context->scheduleSnapshot();
-+            context->displayConnection()->sendWithAsyncReply(Messages::RemoteGraphicsContextGL::PrepareForDisplayAsync(false), [weakThis, version](std::optional<ShareableBitmap::Handle>&& handle, uint64_t snapshotVersion) {
-+                RefPtr context = weakThis.get();
-+                if (!context || context->isContextLost() || !handle || !context->m_hasPreparedForDisplay || context->m_pendingDisplayReply
-+                    || context->m_textureVersion != version || snapshotVersion != version)
-+                    return;
-+                context->setDisplayBuffer(WTF::move(handle), version);
-+                if (!context->isContextLost() && context->m_client)
-+                    context->m_client->displayBufferReadySummit();
-+            }, context->m_identifier);
-+        });
++            if (!handle || snapshotVersion != version)
++                return;
++            context->setDisplayBuffer(WTF::move(handle), version);
++            if (!context->isContextLost() && context->m_client) {
++                context->m_client->displayBufferReadySummit();
++                static const bool traced = [] {
++                    const char* value = std::getenv("SUMMIT_GPU_DISPLAY_TRACE");
++                    if (value && !std::strcmp(value, "1"))
++                        WTFLogAlways("Summit WebGL: saved an idle canvas texture");
++                    return true;
++                }();
++                UNUSED_VARIABLE(traced);
++            }
++        }, m_identifier);
++        if (!sent)
++            m_snapshotScheduled = false;
 +    }
 +
 +    RefPtr<NativeImage> m_lastDisplayImage;
 +    uint64_t m_textureVersion { 0 };
++    CanvasSnapshotDelaySummit m_snapshotDelay;
 +    bool m_snapshotScheduled { false };
 +#endif
 +
 +    void setDisplayBuffer(std::optional<ShareableBitmap::Handle>&& handle, uint64_t displayVersion = 0)
 +    {
 +#if USE(TEXTURE_MAPPER) && !OS(ANDROID)
++        if (isMainThread() && displayVersion && displayVersion != m_textureVersion && (!handle || m_snapshotDelay.observing()))
++            m_snapshotDelay.didPresent(MonotonicTime::now().secondsSinceEpoch().seconds());
 +        m_textureVersion = 0;
 +        if (!handle && displayVersion) {
 +#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && USE(SKIA) && USE(LIBEPOXY) && !USE(GBM) && !OS(ANDROID)
@@ -364449,7 +364521,7 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..307cf1d1d213180f7401b74475c7bb5e
  RefPtr<RemoteGraphicsContextGLProxy> RemoteGraphicsContextGLProxy::create(const WebCore::GraphicsContextGLAttributes& attributes, WebPage& page)
  {
      return RemoteGraphicsContextGLProxy::create(attributes, protect(page.ensureRemoteRenderingBackendProxy()), RunLoop::mainSingleton());
-@@ -128,6 +515,9 @@ void RemoteGraphicsContextGLProxy::initializeIPC(Ref<IPC::StreamClientConnection
+@@ -128,6 +538,9 @@ void RemoteGraphicsContextGLProxy::initializeIPC(Ref<IPC::StreamClientConnection
          Ref gpuProcessConnection = WebProcess::singleton().ensureGPUProcessConnection();
          gpuProcessConnection->createGraphicsContextGL(m_identifier, contextAttributes(), renderingBackend, WTF::move(serverHandle));
          m_gpuProcessConnection = gpuProcessConnection.get();
@@ -364459,7 +364531,7 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..307cf1d1d213180f7401b74475c7bb5e
          lazyInitialize(m_sharedResourceCache, gpuProcessConnection->sharedResourceCache());
  #if ENABLE(VIDEO)
          lazyInitialize(m_videoFrameObjectHeapProxy, Ref { gpuProcessConnection->videoFrameObjectHeapProxy() });
-@@ -186,6 +576,15 @@ void RemoteGraphicsContextGLProxy::reshape(int width, int height)
+@@ -186,6 +599,15 @@ void RemoteGraphicsContextGLProxy::reshape(int width, int height)
          return;
      if (m_currentWidth == width && m_currentHeight == height)
          return;
@@ -364475,7 +364547,7 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..307cf1d1d213180f7401b74475c7bb5e
      m_hasPreparedForDisplay = false;
      m_currentWidth = width;
      m_currentHeight = height;
-@@ -196,6 +595,10 @@ void RemoteGraphicsContextGLProxy::reshape(int width, int height)
+@@ -196,6 +618,10 @@ void RemoteGraphicsContextGLProxy::reshape(int width, int height)
  
  RefPtr<NativeImage> RemoteGraphicsContextGLProxy::copyNativeImage(SurfaceBuffer buffer)
  {
@@ -364486,7 +364558,7 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..307cf1d1d213180f7401b74475c7bb5e
      if (isContextLost()) [[unlikely]]
          return nullptr;
      RefPtr renderingBackend = m_renderingBackend.get();
-@@ -209,6 +612,24 @@ RefPtr<NativeImage> RemoteGraphicsContextGLProxy::copyNativeImage(SurfaceBuffer
+@@ -209,6 +635,24 @@ RefPtr<NativeImage> RemoteGraphicsContextGLProxy::copyNativeImage(SurfaceBuffer
          return nullptr;
      if (buffer == SurfaceBuffer::DisplayBuffer && !m_hasPreparedForDisplay) [[unlikely]]
          return nullptr;
@@ -364511,7 +364583,7 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..307cf1d1d213180f7401b74475c7bb5e
      auto attributes = contextAttributes();
      // The image contents will be published in the shared resource cache by the GPU process. Adopt it
      // into this backend's cache right away, so that drawing it needs no further set up.
-@@ -242,6 +663,11 @@ RefPtr<WebCore::VideoFrame> RemoteGraphicsContextGLProxy::surfaceBufferToVideoFr
+@@ -242,6 +686,11 @@ RefPtr<WebCore::VideoFrame> RemoteGraphicsContextGLProxy::surfaceBufferToVideoFr
      if (!pixelBuffer)
          return nullptr;
      return VideoFrame::createFromPixelBuffer(pixelBuffer.releaseNonNull(), { });

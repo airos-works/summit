@@ -634,20 +634,20 @@ the copy must both display that frame in the same web process. The
 trace must show that the page copied the texture. For the ordinary
 bitmap path omit `--require-shared-texture`.
 
-A kill can still race the final read. In 24 runs at 1080p on Iris and
-Zink the test requested termination 0, 6 or 30 ms after observing
-**Awaiting read**. All 16 delayed requests passed.
-An immediate request on Zink with `?stop` lost the last frame. Allow
+A kill can still race the final read. In a new series at 1080p the test
+requested termination 0, 6 or 30 ms after observing **Awaiting read**.
+All 24 runs passed across Iris and Zink with both `?stop` and `?exit`.
+An immediate request lost the last frame in an earlier trial. Allow
 time for the copy to complete when checking the steady state.
 
 A quiet worker may still be alive. The page waits for a gap in its
 frames, allowing for recent slow frames, before requesting a backup.
 This delay ranges from 25 to 100 ms. On the Detachable the live worker
-test (`?idle&large`) used two trials on each driver at each of four
-delays. The test requested GPU termination 0, 30, 60 or 120 ms after
+test (`?idle&large`) used four trials at each of four delays.
+The test requested GPU termination 0, 30, 60 or 120 ms after
 observing **Awaiting read**. The previous 100 ms polling loop preserved
 the frame only at 120 ms, in 4 of 16 trials. The new delay preserved it
-in 14. Both misses were on Iris with no additional wait. This still
+in 14. Both misses were with no additional wait. This still
 leaves a window before the copy completes.
 
 **WebGPU in a dedicated worker.** With Dawn, a dedicated worker can
@@ -1090,7 +1090,7 @@ process. The web process only gets a frame identifier and recovery pixels.
   frame. A reply for a superseded frame is discarded. A GPU process killed
   during animation can leave an older frame visible until drawing resumes.
   On the Detachable the six canvases were one to six frames behind in two
-  such tests. Stopped canvases retained the exact frame on both drivers.
+  such tests. A canvas left still for a second retained the exact frame.
 
 On [webgl-frames.html](../tests/fixtures/gpu/webgl-frames.html), use
 `SUMMIT_GPU_DISPLAY_TRACE=1` and run the device check with
@@ -1107,6 +1107,38 @@ On [webgl-retained.html](../tests/fixtures/gpu/webgl-retained.html), run
 then run `--webgl-retained --after-gpu-restart`. It checks the colour and
 frame number on six canvases at frame 120, after restoration and again at
 frame 240. Use a view at least 768 × 288 CSS pixels.
+
+When drawing stops on the page, the backup request now waits for a gap
+of 25 to 100 ms, as on a worker. A long interval increases the wait
+immediately. Several shorter intervals bring it down again. Include
+periodic recovery bitmaps in those intervals so an ordinary copy does
+not appear to be a dropped frame. Only one delayed request or read can
+be pending for the canvas. A late reply for an older picture gives the
+latest texture another chance to be saved.
+
+To exercise the race, watch `window.retained.frame` on each animation
+frame. When it reaches 120, record `performance.now()` and signal the
+test harness. End just that test GPU process 0, 35, 75 or 150 ms after
+observing the signal. Run the after-restart check. On the Detachable,
+two trials per delay on each of Iris and Zink gave these counts. Each
+trial required all six frame numbers to be correct.
+
+| Extra wait, ms | Previous timer | Adaptive timer |
+| ---: | ---: | ---: |
+| 0 | 0/4 | 2/4 |
+| 35 | 0/4 | 4/4 |
+| 75 | 0/4 | 4/4 |
+| 150 | 4/4 | 4/4 |
+
+Even without an extra wait, requesting termination took 30 to 51 ms
+from the last update. A GPU process can still end before the backup
+arrives. The ordinary bitmap control passed at the shortest delay.
+
+At 1080p on the same machine, the trace showed no idle backup while
+drawing continuously at 10, 15, 20, 24, 30, 40 or 60 frames per second
+on either driver. In a second run, drawing stopped and the test ended
+the GPU process after 180 ms. A moving stripe appeared at its last
+position in all 14 cases.
 
 On the Detachable with Iris and remote compositing, the WebGL display
 test above gave the following medians of three alternating five-second
