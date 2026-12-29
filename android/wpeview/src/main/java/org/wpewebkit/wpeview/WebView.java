@@ -63,6 +63,7 @@ import org.wpewebkit.wpe.WPEInputSource;
 import org.wpewebkit.wpe.WPEInputHints;
 import org.wpewebkit.wpe.WPEInputMethodContext;
 import org.wpewebkit.wpe.WPEInputPurpose;
+import org.wpewebkit.wpe.WPEClipboard;
 import org.wpewebkit.wpe.WPERuntime;
 import org.wpewebkit.wpe.WPEScreen;
 import org.wpewebkit.wpe.WPEToplevel;
@@ -1708,6 +1709,10 @@ public class WebView extends FrameLayout {
         private long lastMotion;
         private boolean trackingPress;
         private int pendingPressId = MotionEvent.INVALID_POINTER_ID;
+        // As in Chrome and Safari, a page that cancels the touch down gets no long press, and one that is still busy
+        // with it is waited for (summit#960).
+        private long pressDownTime = -1;
+        private boolean pressAnswered, pressCancelled;
         private final Runnable confirmPress = new Runnable() {
             @Override
             public void run() {
@@ -1718,12 +1723,26 @@ public class WebView extends FrameLayout {
                     postDelayed(this, remaining);
                     return;
                 }
+                if (!pressAnswered)
+                    return; // onTouchDownAnswered() goes on.
                 int id = pendingPressId;
                 pendingPressId = MotionEvent.INVALID_POINTER_ID;
                 trackingPress = false;
-                dispatchLongPress(id);
+                if (!pressCancelled)
+                    dispatchLongPress(id);
             }
         };
+
+        void onTouchDownAnswered(long downTime, boolean cancelled) {
+            if (downTime != pressDownTime || pressAnswered)
+                return;
+            pressAnswered = true;
+            pressCancelled = cancelled;
+            if (pendingPressId != MotionEvent.INVALID_POINTER_ID) {
+                removeCallbacks(confirmPress);
+                confirmPress.run();
+            }
+        }
 
         private void trackPress(MotionEvent event) {
             int action = event.getActionMasked();
@@ -1733,6 +1752,8 @@ public class WebView extends FrameLayout {
                 downY = anchorY = event.getY();
                 lastMotion = 0;
                 trackingPress = true;
+                pressDownTime = toTouchTime(event.getEventTime());
+                pressAnswered = pressCancelled = false;
             } else if (trackingPress && action == MotionEvent.ACTION_MOVE
                        && Math.hypot(event.getX() - downX, event.getY() - downY) <= touchSlop) {
                 if (Math.hypot(event.getX() - anchorX, event.getY() - anchorY) >= touchSlop / 8) {
@@ -1974,12 +1995,40 @@ public class WebView extends FrameLayout {
             showSoftInput();
     }
 
-    // WPE has the times of touch events in 32 bits.
-    private static long toTouchTime(long time) { return time & 0xffffffffL; }
+    // Package-private: called by the page.
+    void onTouchDownAnswered(long downTime, boolean cancelled) {
+        if (surfaceView != null)
+            surfaceView.onTouchDownAnswered(downTime, cancelled);
+    }
+
+    // WPE has the times of touch events in 32 bits. Package-private: called by the surface inner class.
+    static long toTouchTime(long time) { return time & 0xffffffffL; }
 
     // Whether an input connection made while the view showed its page of that generation still goes to it.
     // Package-private: called by WPEInputConnection.
     boolean isInputConnectionCurrent(int generation) { return generation == pageGeneration && platformView != null; }
+
+    // Whether text of the input method is for the page: not once another view took the focus, as the address field of
+    // a browser does, although the input method can still send some to the connection it had.
+    boolean takesInput(int generation) { return isInputConnectionCurrent(generation) && hasFocus(); }
+
+    /** Gets what the input method sends for the page, instead of the page. */
+    public interface InputHolder {
+        /** Text to be added; the composing text so far, which each call replaces, when it may still change. */
+        void onText(@NonNull String text, boolean composing);
+        void onKeyEvent(@NonNull KeyEvent event);
+    }
+
+    /**
+     * Holds the input method's text and keys back from the page while another view is about to take the focus: the
+     * input method also gets the keys of a hardware keyboard first, and sends on to the page until it has the other
+     * view. null: the page gets them again.
+     */
+    public void setInputHolder(@Nullable InputHolder holder) { inputHolder = holder; }
+
+    // Package-private: called by WPEInputConnection.
+    @Nullable
+    InputHolder getInputHolder() { return inputHolder; }
 
     int getPageGeneration() { return pageGeneration; }
 
@@ -2006,7 +2055,17 @@ public class WebView extends FrameLayout {
             imeRestartPending = false;
         } else if (getWindowToken() != null && (keyboardRequested || isKeyboardShown())) {
             keyboardRequested = false;
-            inputMethodManager.hideSoftInputFromWindow(getWindowToken(), 0);
+            if (hasFocus()) {
+                inputMethodManager.hideSoftInputFromWindow(getWindowToken(), 0);
+                return;
+            }
+            // Another view took the focus. The keyboard is that one's when it is for text, which it may tell a little
+            // later; else no one needs it.
+            postDelayed(() -> {
+                View owner = getRootView().findFocus();
+                if (getWindowToken() != null && !hasFocus() && (owner == null || !owner.onCheckIsTextEditor()))
+                    inputMethodManager.hideSoftInputFromWindow(getWindowToken(), 0);
+            }, KEYBOARD_OWNER_DELAY_MS);
         }
     }
 
@@ -2165,6 +2224,11 @@ public class WebView extends FrameLayout {
     // screen held Summit at 60 Hz (Chrome got 90). ColorOS only takes the request of a window that already made one
     // when it was added, which the app does (MainActivity.onCreate).
     private static final long RELAX_REFRESH_RATE_MS = 1000;
+
+    // How long another view that took the focus may need to say that it is for text.
+    private static final long KEYBOARD_OWNER_DELAY_MS = 300;
+
+    private @Nullable InputHolder inputHolder;
     private final Runnable relaxRefreshRate = () -> setWindowRefreshRateFast(false);
     private final WPEScreen.SyncActivityListener syncActivityListener = active -> {
         removeCallbacks(relaxRefreshRate);
@@ -2225,6 +2289,8 @@ public class WebView extends FrameLayout {
     @Override
     public void onWindowFocusChanged(boolean hasWindowFocus) {
         super.onWindowFocusChanged(hasWindowFocus);
+        if (hasWindowFocus)
+            WPEClipboard.refresh();
         // The list of the autofill service takes the window's focus as it shows below the field (Android 16), but the
         // field keeps the keyboard and its text, as an EditText does, so that the person can type on or pick a fill.
         if (!hasWindowFocus && autofill != null && autofill.listShowing()) {
@@ -2325,6 +2391,22 @@ public class WebView extends FrameLayout {
         }
     }
 
+    // With Ctrl or Meta Android knows no character, but the page is told the key's, as "v" with Ctrl+V: its shortcuts
+    // and WebKit's own go by it. A layout without Latin letters gives the letter that Android has for the key. Alt may
+    // choose another character.
+    public static int characterOf(@NonNull KeyEvent event) {
+        int controls = KeyEvent.META_CTRL_MASK | KeyEvent.META_META_MASK;
+        int state = event.getMetaState() & ~controls;
+        int character = event.getUnicodeChar(state);
+        if (character == 0)
+            character = event.getUnicodeChar(state & ~KeyEvent.META_ALT_MASK);
+        int keyCode = event.getKeyCode();
+        if (character > 0x7f && (event.getMetaState() & controls) != 0 && !event.isAltPressed()
+            && keyCode >= KeyEvent.KEYCODE_A && keyCode <= KeyEvent.KEYCODE_Z)
+            return (event.isShiftPressed() ? 'A' : 'a') + keyCode - KeyEvent.KEYCODE_A;
+        return character;
+    }
+
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         if (platformView == null || isKeyForAndroid(event.getKeyCode()))
@@ -2339,7 +2421,7 @@ public class WebView extends FrameLayout {
         else
             return super.dispatchKeyEvent(event);
 
-        platformView.dispatchKeyEvent(event.getEventTime(), type, event.getKeyCode(), event.getUnicodeChar(),
+        platformView.dispatchKeyEvent(event.getEventTime(), type, event.getKeyCode(), characterOf(event),
                                       event.getMetaState());
         return true;
     }

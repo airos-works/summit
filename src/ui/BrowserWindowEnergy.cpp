@@ -112,8 +112,8 @@ bool BrowserWindow::BusyNotice()
     };
     const std::string text = DisplayText(fBusyWarning->site, 60) + " is using a lot of power in a background tab ("
         + energy::CpuText(fBusyWarning->cores) + " of a processor core for two minutes).";
-    fNoticeBar->SetNotice(text, {{"Keep Running", answer("keep")}, {"Always for This Site", answer("always")},
-        {tabs.size() > 1 ? "Unload Tabs" : "Unload Tab", answer("unload")}});
+    fNoticeBar->SetNotice(text, {{"Keep running", answer("keep")}, {"Always for this site", answer("always")},
+        {tabs.size() > 1 ? "Unload tabs" : "Unload tab", answer("unload")}});
     return true;
 }
 
@@ -221,7 +221,7 @@ bool BrowserWindow::EnergyFormResult(const BMessage& message)
     const std::string title = tab->title;
     if (const auto error = DiscardTab(id); error.empty()) {
         std::fprintf(stderr, "Summit: Energy Saver unloaded a tab unused for %d minutes\n", minutes);
-        fStatus->SetText(("Energy Saver unloaded “" + DisplayText(title, 60) + "”, unused for "
+        fStatus->SetText(("Energy saver unloaded “" + DisplayText(title, 60) + "”, unused for "
             + energy::UnloadLabel(minutes) + "; it loads again when you select it.").c_str());
     }
     return true;
@@ -284,7 +284,7 @@ bool BrowserWindow::MemorySaverFormResult(const BMessage& message)
     const int64 id = tab->id;
     if (!DiscardTab(id).empty()) return true;
     if (Tab* unloaded = FindTabByID(id)) unloaded->savedAt = now;
-    fStatus->SetText(("Memory Saver unloaded “" + title + "”; it loads again when you select it.").c_str());
+    fStatus->SetText(("Memory saver unloaded “" + title + "”; it loads again when you select it.").c_str());
     return true;
 }
 

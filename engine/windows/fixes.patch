@@ -1,0 +1,227 @@
+diff --git a/Source/WTF/wtf/win/MemoryPressureHandlerWin.cpp b/Source/WTF/wtf/win/MemoryPressureHandlerWin.cpp
+index 3e22c2c414..eb2dc2bed8 100644
+--- a/Source/WTF/wtf/win/MemoryPressureHandlerWin.cpp
++++ b/Source/WTF/wtf/win/MemoryPressureHandlerWin.cpp
+@@ -57,4 +57,9 @@ void MemoryPressureHandler::beginWaitingForLowMemoryNotification()
+ void MemoryPressureHandler::windowsLowMemoryNotificationFired()
+ {
++#if USE(SUMMIT)
++    // A wait that ran once still has to be given back.
++    if (m_lowMemoryWaitHandle)
++        ::UnregisterWaitEx(m_lowMemoryWaitHandle, nullptr);
++#endif
+     m_lowMemoryWaitHandle = nullptr;
+ 
+@@ -67,4 +72,12 @@ void MemoryPressureHandler::windowsLowMemoryNotificationFired()
+         setMemoryPressureStatus(SystemMemoryPressureStatus::Critical);
+         releaseMemory(Critical::Yes);
++#if USE(SUMMIT)
++        // The notification stays signaled for as long as memory is low.
++        // Waiting for it again now would come straight back here, for ever:
++        // every process used a whole core, and took millions of handles. The
++        // measurement timer looks each minute, and waits again once there is
++        // memory.
++        return;
++#endif
+     }
+     beginWaitingForLowMemoryNotification();
+@@ -82,4 +95,7 @@ void MemoryPressureHandler::windowsMeasurementTimerFired()
+         return;
+     }
++#if USE(SUMMIT)
++    beginWaitingForLowMemoryNotification();
++#endif
+ 
+ #if CPU(X86)
+diff --git a/Source/WebCore/platform/graphics/displaylists/DisplayListItems.cpp b/Source/WebCore/platform/graphics/displaylists/DisplayListItems.cpp
+index 63e76b6a3a..f5ebd1d815 100644
+--- a/Source/WebCore/platform/graphics/displaylists/DisplayListItems.cpp
++++ b/Source/WebCore/platform/graphics/displaylists/DisplayListItems.cpp
+@@ -330,4 +330,9 @@ void DrawGlyphs::dump(TextStream& ts, OptionSet<AsTextFlag>) const
+ void DrawTextBlob::apply(GraphicsContext& context) const
+ {
++#if USE(SUMMIT)
++    // A context that only records what is painted has no canvas to draw to.
++    if (!context.hasPlatformContext())
++        return;
++#endif
+     if (m_textBlob)
+         static_cast<GraphicsContextSkia*>(&context)->drawSkiaText(m_textBlob, SkFloatToScalar(m_localAnchor.x()), SkFloatToScalar(m_localAnchor.y()), m_enableAntialiasing, m_isVertical);
+diff --git a/Source/WebCore/platform/graphics/skia/FontSkia.cpp b/Source/WebCore/platform/graphics/skia/FontSkia.cpp
+index d9a40ddb1a..27c6878d8b 100644
+--- a/Source/WebCore/platform/graphics/skia/FontSkia.cpp
++++ b/Source/WebCore/platform/graphics/skia/FontSkia.cpp
+@@ -295,4 +295,9 @@ bool FontBase::enableAntialiasing(FontSmoothingMode smoothingMode) const
+ void FontBase::drawGlyphs(GraphicsContext& graphicsContext, std::span<const GlyphBufferGlyph> glyphs, std::span<const GlyphBufferAdvance> advances, const FloatPoint& position, FontSmoothingMode smoothingMode) const
+ {
++#if USE(SUMMIT)
++    // A context that only records what is painted has no canvas to draw to.
++    if (!graphicsContext.hasPlatformContext())
++        return;
++#endif
+     auto blob = buildTextBlob(glyphs, advances, smoothingMode);
+     if (!blob)
+diff --git a/Source/WebCore/rendering/GlyphDisplayListCache.cpp b/Source/WebCore/rendering/GlyphDisplayListCache.cpp
+index 9721722946..c7ba590465 100644
+--- a/Source/WebCore/rendering/GlyphDisplayListCache.cpp
++++ b/Source/WebCore/rendering/GlyphDisplayListCache.cpp
+@@ -44,6 +44,9 @@ struct GlyphDisplayListCacheKey {
+         , scaleFactor(context.scaleFactor())
+         , fontCascadeGeneration(font.generation())
+         , shouldSubpixelQuantizeFonts(context.shouldSubpixelQuantizeFonts())
++#if USE(SUMMIT)
++        , hasPlatformContext(context.hasPlatformContext())
++#endif
+     {
+     }
+ 
+@@ -51,6 +54,9 @@ struct GlyphDisplayListCacheKey {
+     const FloatSize scaleFactor;
+     const unsigned fontCascadeGeneration;
+     const bool shouldSubpixelQuantizeFonts;
++#if USE(SUMMIT)
++    const bool hasPlatformContext;
++#endif
+ };
+ 
+ NODELETE static void add(Hasher& hasher, const GlyphDisplayListCacheKey& key)
+@@ -72,7 +78,11 @@ struct GlyphDisplayListCacheKeyTranslator {
+         return entry.m_textRun == key.textRun
+             && entry.m_scaleFactor == key.scaleFactor
+             && entry.m_fontCascadeGeneration == key.fontCascadeGeneration
+-            && entry.m_shouldSubpixelQuantizeFont == key.shouldSubpixelQuantizeFonts;
++            && entry.m_shouldSubpixelQuantizeFont == key.shouldSubpixelQuantizeFonts
++#if USE(SUMMIT)
++            && entry.m_hasPlatformContext == key.hasPlatformContext
++#endif
++            ;
+     }
+ };
+ 
+@@ -106,8 +116,20 @@ RefPtr<const DisplayList::DisplayList> GlyphDisplayListCache::get(const InlineDi
+     if (font.isLoadingCustomFonts() || !font.fonts())
+         return nullptr;
+ 
++#if USE(SUMMIT)
++    // The same text can be painted for the page, in the GPU process, and to a canvas of this
++    // process: an SVG image as a canvas pattern, a cursor or an icon.
++    if (box.isInGlyphDisplayListCache()) {
++        if (RefPtr entry = m_entriesForBox.get(&box)) {
++            if (entry->isFor(context))
++                return &entry->displayList();
++            m_entriesForBox.remove(&box);
++        }
++    }
++#else
+     if (RefPtr result = getIfExists(box))
+         return result;
++#endif
+ 
+     bool isFrequentlyPainted = paintInfo.enclosingSelfPaintingLayer()->paintingFrequently();
+     if (!isFrequentlyPainted && !m_forceUseGlyphDisplayListForTesting) {
+diff --git a/Source/WebCore/rendering/GlyphDisplayListCache.h b/Source/WebCore/rendering/GlyphDisplayListCache.h
+index d7e7081893..eef7ac09c9 100644
+--- a/Source/WebCore/rendering/GlyphDisplayListCache.h
++++ b/Source/WebCore/rendering/GlyphDisplayListCache.h
+@@ -61,11 +61,21 @@ public:
+         return m_textRun == other.m_textRun
+             && m_scaleFactor == other.m_scaleFactor
+             && m_fontCascadeGeneration == other.m_fontCascadeGeneration
+-            && m_shouldSubpixelQuantizeFont == other.m_shouldSubpixelQuantizeFont;
++            && m_shouldSubpixelQuantizeFont == other.m_shouldSubpixelQuantizeFont
++#if USE(SUMMIT)
++            && m_hasPlatformContext == other.m_hasPlatformContext
++#endif
++            ;
+     }
+ 
+     const DisplayList::DisplayList& displayList() const LIFETIME_BOUND { return m_displayList.get(); }
+ 
++#if USE(SUMMIT)
++    // A list made for a canvas holds text blobs. Only a canvas can draw them, not a recorder
++    // that sends its items to the GPU process.
++    bool isFor(const GraphicsContext& context) const { return m_hasPlatformContext == context.hasPlatformContext(); }
++#endif
++
+ private:
+     GlyphDisplayListCacheEntry(Ref<const DisplayList::DisplayList>&& displayList, const TextRun& textRun, const FontCascade& font, GraphicsContext& context)
+         : m_displayList(WTF::move(displayList))
+@@ -73,6 +83,9 @@ private:
+         , m_scaleFactor(context.scaleFactor())
+         , m_fontCascadeGeneration(font.generation())
+         , m_shouldSubpixelQuantizeFont(context.shouldSubpixelQuantizeFonts())
++#if USE(SUMMIT)
++        , m_hasPlatformContext(context.hasPlatformContext())
++#endif
+     {
+     }
+ 
+@@ -82,6 +95,9 @@ private:
+     FloatSize m_scaleFactor;
+     unsigned m_fontCascadeGeneration;
+     bool m_shouldSubpixelQuantizeFont;
++#if USE(SUMMIT)
++    bool m_hasPlatformContext;
++#endif
+ };
+ 
+ NODELETE inline void add(Hasher& hasher, const GlyphDisplayListCacheEntry& entry)
+diff --git a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
+index 3905cfbe41..8cfcc18bf2 100644
+--- a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
++++ b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
+@@ -441,5 +441,13 @@ void NetworkDataTaskCurl::curlDidReceiveData(CurlRequest&, Ref<SharedBuffer>&& b
+             bytesWritten += segment.segment->size();
+         }
++#if USE(SUMMIT)
++        // The browser's progress meter needs the totals. A server that does
++        // not say how much is coming leaves the second one at 0.
++        m_downloadBytesWritten += bytesWritten;
++        auto expected = m_response.expectedContentLength();
++        download->didReceiveData(bytesWritten, m_downloadBytesWritten, expected > 0 ? static_cast<uint64_t>(expected) : 0);
++#else
+         download->didReceiveData(bytesWritten, 0, 0);
++#endif
+         return;
+     }
+diff --git a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.h b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.h
+index 6029d2c780..72123b5503 100644
+--- a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.h
++++ b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.h
+@@ -148,4 +148,7 @@ private:
+     bool m_allowOverwriteDownload { false };
+     FileSystem::FileHandle m_downloadDestinationFile;
++#if USE(SUMMIT)
++    uint64_t m_downloadBytesWritten { 0 };
++#endif
+ 
+     bool m_blockingCookies { false };
+diff --git a/Source/WebKit/NetworkProcess/curl/NetworkSessionCurl.cpp b/Source/WebKit/NetworkProcess/curl/NetworkSessionCurl.cpp
+index 62f7545..1b2f324 100644
+--- a/Source/WebKit/NetworkProcess/curl/NetworkSessionCurl.cpp
++++ b/Source/WebKit/NetworkProcess/curl/NetworkSessionCurl.cpp
+@@ -45,6 +45,11 @@ NetworkSessionCurl::NetworkSessionCurl(const NetworkSessionCreationParameters& p
+     if (auto* storageSession = networkStorageSession()) {
+         if (!parameters.cookiePersistentStorageFile.isEmpty())
+             storageSession->setCookieDatabase(makeUniqueRef<CookieJarDB>(parameters.cookiePersistentStorageFile));
++#if PLATFORM(WIN) && USE(SUMMIT)
++        // The proxy is the whole process's. A session made without one (a
++        // web archive's) keeps what the others were given.
++        if (parameters.proxySettings.mode() != CurlProxySettings::Mode::Default)
++#endif
+         storageSession->setProxySettings(parameters.proxySettings);
+     }
+ 
+diff --git a/Source/WebKit/PlatformWin.cmake b/Source/WebKit/PlatformWin.cmake
+--- a/Source/WebKit/PlatformWin.cmake
++++ b/Source/WebKit/PlatformWin.cmake
+@@ -196,6 +196,9 @@
+     # optional codecs and ANGLE off their startup path. The package step
+     # checks delayed imports as well. Leave libpng on the normal path,
+     # since delaying it can break decoding the first PNG in a web process.
++    # DelayLoadWin.cpp stands in for the C runtime's helper, with which the
++    # first call into such a DLL can lose its floating point arguments.
++    list(APPEND WebKit_SOURCES "${SUMMIT_WINDOWS_PORT}/DelayLoadWin.cpp")
+     list(APPEND WebKit_PRIVATE_LIBRARIES delayimp)
+     foreach (dll avcodec-63 avfilter-12 avformat-63 avutil-61 swresample-7 swscale-10 opus xaudio2_9
+         avif jxl libwebp libwebpdemux libwebpmux libEGL libGLESv2)

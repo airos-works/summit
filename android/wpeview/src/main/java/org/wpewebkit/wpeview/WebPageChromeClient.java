@@ -85,6 +85,9 @@ public class WebPageChromeClient {
     /** Tells the app that the page started or stopped playing sound, as {@link WebPage#isPlayingAudio()} returns it. */
     public void onPlayingAudioChanged(@NonNull WebPage page, boolean isPlayingAudio) {}
 
+    /** Tells the app which devices the page uses now, also while it is muted: 1 the camera, 2 the microphone, 3 both. */
+    public void onCaptureChanged(@NonNull WebPage page, int devices) {}
+
     /**
      * Tells the app that the icon of the page changed, as {@link WebPage#getFavicon} returns it: the page loaded its
      * icons, or got those kept for its address, or a new page committed. It comes again when a page loads the same
@@ -279,10 +282,14 @@ public class WebPageChromeClient {
 
         private final @Mode int mode;
         private final @NonNull String[] acceptTypes;
+        private final int capture;
+        private final @Nullable String folderSite;
 
-        FileChooserParams(@Mode int mode, @NonNull String[] acceptTypes) {
+        FileChooserParams(@Mode int mode, @NonNull String[] acceptTypes, int capture, @Nullable String folderSite) {
             this.mode = mode;
             this.acceptTypes = acceptTypes;
+            this.capture = capture;
+            this.folderSite = folderSite;
         }
 
         public @Mode int getMode() { return mode; }
@@ -292,6 +299,15 @@ public class WebPageChromeClient {
          * or none if the field takes any file. The file name extensions in that attribute are not given.
          */
         public @NonNull String[] getAcceptTypes() { return acceptTypes.clone(); }
+
+        /** For a folder request, the host to show at confirmation. Null for single or multiple files. */
+        public @Nullable String getFolderSite() { return folderSite; }
+
+        /** Whether the field has the capture attribute: a new picture or recording is wanted, not a file. */
+        public boolean isCaptureEnabled() { return capture != 0; }
+
+        /** Whether that is of the person, with {@code capture="user"}. */
+        public boolean isCaptureOfUser() { return capture == 1; }
     }
 
     /** Answers the request of a color field, given to {@link #onShowColorChooser}, once. */

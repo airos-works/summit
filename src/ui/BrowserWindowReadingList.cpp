@@ -121,8 +121,8 @@ void BrowserWindow::ReadingListCommand(const BMessage& message)
                 std::erase_if(list, [&](const ReadingListItem& item) { return item.id == id; });
                 return list.size() != size ? SharedProfile::kReadingListChanged : 0;
             }, BMessenger(this));
-            if (IsReadingListID(id)) std::remove((ReadingListDirectory() / ReadingListArchiveName(id)).c_str());
-            fStatus->SetText("Removed from the Reading List");
+            RemoveReadingListArchive(ReadingListDirectory(), id);
+            fStatus->SetText("Removed from the reading list");
             break;
         }
         case kShowReadingList: ShowInternalPage(kReadingListPage); break;
@@ -134,7 +134,7 @@ void BrowserWindow::ReadingListCommand(const BMessage& message)
                 return std::string();
             });
             if (url.empty() || !PrepareTabNavigation(*tab)) break;
-            tab->view->LoadURL(url.c_str());
+            LoadIn(*tab, url);
             break;
         }
     }
@@ -146,7 +146,7 @@ void BrowserWindow::AddToReadingList(const std::string& url, const std::string& 
     // visit's (#345).
     if (fPrivate || (archiveFrom && archiveFrom->offTheRecord)) return;
     if (!IsReadingListURL(url)) {
-        fStatus->SetText("The Reading List keeps web pages (http and https addresses).");
+        fStatus->SetText("The reading list keeps web pages (http and https addresses).");
         return;
     }
     std::string id;
@@ -156,9 +156,9 @@ void BrowserWindow::AddToReadingList(const std::string& url, const std::string& 
         return id.empty() ? 0 : SharedProfile::kReadingListChanged;
     }, BMessenger(this));
     for (const auto& gone : dropped)
-        if (IsReadingListID(gone)) std::remove((ReadingListDirectory() / ReadingListArchiveName(gone)).c_str());
+        RemoveReadingListArchive(ReadingListDirectory(), gone);
     if (id.empty()) return;
-    fStatus->SetText("Added to the Reading List");
+    fStatus->SetText("Added to the reading list");
     if (!archiveFrom) return;
     // The page as it is now (a newer copy for an item added again); one still
     // loading is saved once it has loaded.
@@ -252,7 +252,7 @@ bool BrowserWindow::ReadingListArchiveReceived(const BMessage& message)
     }, BMessenger(this));
     // Removed while it was being saved.
     if (!kept) std::remove(path.c_str());
-    else fStatus->SetText("Saved in the Reading List for reading offline");
+    else fStatus->SetText("Saved in the reading list for reading offline");
     return true;
 }
 
@@ -300,7 +300,7 @@ bool BrowserWindow::ShowReadingListCopy(Tab& tab)
     std::error_code error;
     if (!std::filesystem::is_regular_file(path, error) || !PrepareTabNavigation(tab)) return false;
     tab.view->LoadURL(FileURL(path.string()).c_str());
-    if (tab.id == fSelected) fStatus->SetText("The page could not be loaded: showing its offline copy from the Reading List");
+    if (tab.id == fSelected) fStatus->SetText("The page could not be loaded: showing its offline copy from the reading list");
     return true;
 }
 
@@ -314,12 +314,12 @@ bool BrowserWindow::ReadingListNotice(Tab& tab)
     });
     if (!item) return false;
     const std::string title = item->title.empty() ? item->url : item->title;
-    std::string text = "This is the offline copy of “" + ShortTitle(title, 60) + "” from your Reading List";
+    std::string text = "This is the offline copy of “" + ShortTitle(title, 60) + "” from your reading list";
     if (item->archived) text += ", saved on " + DayText(item->archived);
     text += ".";
     auto* live = new BMessage(kLoadLivePage);
     live->AddInt64("tab", tab.id);
-    fNoticeBar->SetNotice(text, {{"Load Live Page", live}, {"Show Reading List", new BMessage(kShowReadingList)}});
+    fNoticeBar->SetNotice(text, {{"Load live page", live}, {"Show reading list", new BMessage(kShowReadingList)}});
     return true;
 }
 
@@ -342,7 +342,7 @@ void BrowserWindow::RefreshReadingListMenu()
     });
     fReadingListMenu->AddSeparatorItem();
     if (unread.empty()) {
-        auto* none = new BMenuItem("No Unread Pages", nullptr);
+        auto* none = new BMenuItem("No unread pages", nullptr);
         none->SetEnabled(false);
         fReadingListMenu->AddItem(none);
     }
@@ -354,7 +354,7 @@ void BrowserWindow::RefreshReadingListMenu()
         fReadingListMenu->AddItem(entry);
     }
     if (count > unread.size()) {
-        auto* more = new BMenuItem(("All " + std::to_string(count) + " Unread Pages…").c_str(), new BMessage(kShowReadingList));
+        auto* more = new BMenuItem(("All " + std::to_string(count) + " Unread pages…").c_str(), new BMessage(kShowReadingList));
         more->SetTarget(this);
         fReadingListMenu->AddItem(more);
     }
@@ -386,7 +386,7 @@ bool BrowserWindow::ReadingListPageRequest(Tab& tab, const std::string& source, 
             std::erase_if(list, [](const ReadingListItem& item) { return item.read != 0; });
             return gone.empty() ? 0 : SharedProfile::kReadingListChanged;
         }, BMessenger(this));
-        for (const auto& id : gone) std::remove((ReadingListDirectory() / ReadingListArchiveName(id)).c_str());
+        for (const auto& id : gone) RemoveReadingListArchive(ReadingListDirectory(), id);
         return true;
     }
     if (command.what) ReadingListCommand(command);

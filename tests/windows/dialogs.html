@@ -1,0 +1,27 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Windows dialogs</title>
+<style>body, button { font: 18px "Segoe UI", sans-serif }</style>
+<p>Open each dialog in light, dark and high contrast. Check the capture question at 100% and 150%.</p>
+<button id="alertButton">Alert (A)</button>
+<button id="promptButton">Prompt (P)</button>
+<button id="cameraButton">Camera and microphone (C)</button>
+<p role="status" id="result"></p>
+<script>
+alertButton.onclick = () => alert("The page has a message for you.");
+promptButton.onclick = () => prompt("Choose a name", "Test");
+cameraButton.onclick = async () => {
+    result.textContent = "";
+    try {
+        const stream = await navigator.mediaDevices.getUserMedia({video: true, audio: true});
+        stream.getTracks().forEach(track => track.stop());
+        result.textContent = "Allowed. Capture stopped.";
+    } catch (error) {
+        result.textContent = error.name;
+    }
+};
+document.onkeydown = event => {
+    if (!event.repeat && !event.altKey && !event.ctrlKey && !event.metaKey)
+        ({a: alertButton, p: promptButton, c: cameraButton})[event.key]?.click();
+};
+</script>

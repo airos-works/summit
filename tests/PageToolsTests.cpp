@@ -6,6 +6,7 @@
 #include "core/SelectionSearch.h"
 #include "core/Commands.h"
 #include "core/Profile.h"
+#include "core/PullToReload.h"
 #include <cstdio>
 #include <string>
 static int failures = 0;
@@ -127,6 +128,18 @@ static void TestSettings()
     profile.selectionSearchButton = profile.hideToolbarWhileScrolling = true;
     profile = summit::Profile::FromJSON(nlohmann::json::parse(profile.Serialize()), error);
     CHECK(profile.selectionSearchButton && profile.hideToolbarWhileScrolling);
+
+    // Pull to reload (#969).
+    using namespace summit;
+    CHECK(profile.pullToReload);
+    CHECK(MayPullToReload({ }) && !MayPullToReload({ .enabled = false }) && !MayPullToReload({ .fullScreen = true })
+        && !MayPullToReload({ .selectingText = true }) && !MayPullToReload({ .reloading = true }));
+    CHECK(PullSign(0) == 0 && PullSign(-5) == 0 && PullSign(kPullStarts) == 0 && PullSign(kPullReloads) == kPullRest);
+    CHECK(!PullReloads(kPullReloads - 1) && PullReloads(kPullReloads));
+    for (double way = 0, out = 0; way < 3000; way += 7) {
+        CHECK(PullSign(way) >= out && PullSign(way) <= kPullRest + kPullFollows);
+        out = PullSign(way);
+    }
     CHECK(profile.popUps == "default" && profile.PopUpsAsTabs(true) && !profile.PopUpsAsTabs(false));
     profile.popUps = "tabs";
     profile = summit::Profile::FromJSON(nlohmann::json::parse(profile.Serialize()), error);

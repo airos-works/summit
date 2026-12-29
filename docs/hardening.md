@@ -305,7 +305,10 @@ team N (WebProcess), thread N: refused read of PATH`); `=test` also checks, in
 each process after it restricted itself, that it cannot open a profile file
 (web; under the summitweb account, list the profile folder), list the user's
 settings folder, write the registrar's port, `load_image()` or make a socket
-(web), and prints the result.
+(web), and prints the result. In `=test` only, `SUMMIT_TEST_WEB_NO_GPU=1`
+also leaves graphics and decoder devices out of the web process's list and
+checks that it cannot open them. See the [GPU process device test](gpu-process.md#steps-1-and-2-what-is-in)
+for the required graphics settings.
 
 Limits: ports have no owner-level access control on Haiku, so a listed server
 is reachable on all its ports (a compromised web process can still ask
@@ -327,7 +330,8 @@ nodes' modes (the OS tree's `docs/airos/DEVICE-PERMISSIONS.md`).
 
 Preferences › Privacy › Hardened mode offers “Only sites I choose” (the
 default), “Unfamiliar sites” and “Every site”. The shield controls individual
-sites. Tor windows on air/OS always use hardened mode. A hardened page
+sites. Tor windows on air/OS and Linux and Tor tabs on Android always use
+hardened mode: no setting and no choice for a site changes that. A hardened page
 loads in a web process of its
 own started with `--lockdown` (`ProcessLauncherHaiku.cpp`,
 `AuxiliaryProcessMain.cpp`): no JIT (interpreter only), no WebAssembly, no
@@ -355,6 +359,8 @@ in the web process ([GPU process](gpu-process.md) has the design for
 moving it out). The Linux GPU path requires GBM and buffer import.
 
 Android passes the mode through its web service launcher (#519, `android.md`).
+
+Windows has the same choices in Settings and the site's panel (#1297, `windows.md`).
 
 Linux uses the same Preferences choices and profile fields, with a per-site
 menu item (`linux.md` › Sandbox). The engine's WPE navigation policies
@@ -462,8 +468,8 @@ elements sampled on each page used a font family containing “icon”,
     functions, which is air/OS from 4236e95d9f: CI's air/OS SDKs (x86_64,
     arm64) have them, the stock Haiku SDKs (R1/beta6, the arm64 nightly) do
     not. A binary that imports them does not load on a libroot without them
-    ("Could not resolve symbol '__sprintf_chk'"), so stock builds have none;
-    air/OS packages require the SDK's Haiku revision or later anyway.
+    ("Could not resolve symbol '__sprintf_chk'"), so stock builds have none.
+    The [minimum air/OS revision](airos-abi.md) includes those functions.
   - CI checks the staged packages (airos-ci `summit/check-hardening.py`, a few
     seconds): every ELF file built with Summit's flags must have RELRO,
     BIND_NOW and a non-executable stack, Summit's own binaries (libWebKit,
@@ -539,6 +545,11 @@ nobody watches keeps its holes after upstream fixed them.
 - To review local pins, run `python3 tools/security/library-watch.py --offline
   --airos-ci ../airos-ci --cerbero ../cerbero`. This mode skips network
   checks and cannot publish results or close issues.
+- `tools/security/library-reviews.json` holds reports that were looked at for
+  the exact sources Summit builds (tag, pins, file digests). A changed pin or
+  report comes back for review. The pin of Summit's own OpenSSL 4 is its
+  tarball together with airos-ci's patches on it, so a fix taken from upstream
+  ahead of a release counts from the airos-ci commit that has it (#506).
 - `.github/workflows/library-watch.yml` runs it every night at 04:41 UTC and
   on demand (Actions › Library watch › Run workflow), on a GitHub-hosted
   runner, with only `issues: write`.

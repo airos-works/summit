@@ -1,3 +1,4 @@
+#include "core/LogText.h"
 #include "core/SafeBrowsingUpdate.h"
 #include "core/OwnConnections.h"
 #include "SafeBrowsing.h"
@@ -98,7 +99,7 @@ void SafeBrowsing::start(const std::filesystem::path& directory)
                 }
             }
             if (fDatabase.AddTestEntry(threat, word))
-                g_message("Summit: safe browsing test entry (%s): %s", summit::safebrowsing::ThreatName(threat), word.c_str());
+                g_message("Summit: safe browsing test entry (%s): %s", log::Plain(summit::safebrowsing::ThreatName(threat)), log::Private(word));
         }
     }
     lock.unlock();
@@ -106,11 +107,21 @@ void SafeBrowsing::start(const std::filesystem::path& directory)
     fThread = std::thread([this] { run(); });
 }
 
-Threat SafeBrowsing::check(std::string_view url) const
+Threat SafeBrowsing::check(std::string_view url, summit::BrowsingKind kind) const
 {
     if (!fEnabled || fStopping)
         return Threat::None;
-    return fDatabase.Check(url);
+    // The first pages of a start: the lists on disk are still being read. A
+    // page is not contacted before they were asked, within reason.
+    if (!fRead) {
+        const auto since = std::chrono::steady_clock::now();
+        std::unique_lock lock(fReadMutex);
+        const bool read = fReadDone.wait_for(lock, std::chrono::milliseconds(500), [this] { return fRead || !fThread.joinable(); });
+        const auto waited = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - since).count();
+        if (!read || waited >= 20)
+            g_message("Summit: safe browsing: a page waited %lld ms for the lists%s", static_cast<long long>(waited), read ? "" : ", which are not read yet");
+    }
+    return fDatabase.Check(url, kind);
 }
 
 void SafeBrowsing::setEnabled(bool enabled)
@@ -200,11 +211,11 @@ bool SafeBrowsing::updateFeed(Feed& feed, ListMirror& mirror, std::string& error
     auto source = safebrowsing::UpdateFeed(next, fDirectory, fDatabase, mirror, DownloadBlockList, fStopping, error);
     if (!source) return false;
     if (source->empty()) {
-        g_message("Summit: safe browsing %s list unchanged", feed.name);
+        g_message("Summit: safe browsing %s list unchanged", log::Plain(feed.name));
         return true;
     }
     g_message("Summit: safe browsing %s list updated from %s: %zu entries",
-        feed.name, source->c_str(), fDatabase.Count(feed.list));
+        log::Plain(feed.name), log::Plain(source->c_str()), fDatabase.Count(feed.list));
     std::lock_guard lock(fMutex);
     feed = std::move(next);
     return true;
@@ -217,6 +228,11 @@ void SafeBrowsing::run()
         if (auto list = summit::safebrowsing::HashList::Load(safebrowsing::ListPath(fDirectory, feed), error))
             fDatabase.SetList(feed.list, std::move(*list));
     }
+    {
+        std::lock_guard ready(fReadMutex);
+        fRead = true;
+    }
+    fReadDone.notify_all();
     const bool complete = std::all_of(fFeeds.begin(), fFeeds.end(), [this](const Feed& feed) {
         return fDatabase.Count(feed.list) != 0;
     });
@@ -231,6 +247,12 @@ void SafeBrowsing::run()
             return fStopping || fUpdateRequested || (fEnabled && Now() >= next) || Now() >= certificates;
         });
         if (fStopping) break;
+        // Only Tor windows (#831).
+        if (summit::ScheduledConnectionsWait()) {
+            const auto later = Now() + summit::kScheduledConnectionWait;
+            if (next <= Now()) next = later;
+            if (certificates <= Now()) certificates = later;
+        }
         const bool warnings = fUpdateRequested || (fEnabled && Now() >= next);
         if (!warnings && Now() < certificates) continue;
         fUpdateRequested = false;
@@ -241,7 +263,7 @@ void SafeBrowsing::run()
             std::string failure;
             certificates = safebrowsing::UpdateRevocations(fDirectory, mirror, DownloadBlockList, fStopping, failure);
             if (!failure.empty() && !fStopping)
-                g_message("Summit: certificate revocations: %s", failure.c_str());
+                g_message("Summit: certificate revocations: %s", log::Plain(failure));
         }
         if (!warnings || fStopping) {
             lock.lock();
@@ -273,7 +295,7 @@ void SafeBrowsing::run()
             fLastUpdate = Now();
         fLastError = error;
         if (!error.empty())
-            g_message("Summit: safe browsing: %s", error.c_str());
+            g_message("Summit: safe browsing: %s", log::Plain(error));
         next = Now() + (succeeded ? kUpdateInterval : kRetryInterval);
         saveSettings();
     }

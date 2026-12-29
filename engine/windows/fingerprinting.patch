@@ -1,0 +1,434 @@
+diff --git a/Source/WebCore/platform/graphics/skia/FontCacheSkia.cpp b/Source/WebCore/platform/graphics/skia/FontCacheSkia.cpp
+--- a/Source/WebCore/platform/graphics/skia/FontCacheSkia.cpp
++++ b/Source/WebCore/platform/graphics/skia/FontCacheSkia.cpp
+@@ -828,6 +828,32 @@
+ }
+ #endif
+ 
++#if USE(SUMMIT) && PLATFORM(WIN)
++// The families that every Windows 10 and 11 has, in any language. Those of a newer Windows, of Windows' additional
++// languages, of Office and of the person's own do not count.
++static bool isWindowsFamily(const String& name)
++{
++    static constexpr std::array families { "arial"_s, "arial black"_s, "bahnschrift"_s, "calibri"_s, "cambria"_s, "cambria math"_s, "candara"_s,
++        "comic sans ms"_s, "consolas"_s, "constantia"_s, "corbel"_s, "courier new"_s, "ebrima"_s, "franklin gothic medium"_s, "gabriola"_s, "gadugi"_s,
++        "georgia"_s, "impact"_s, "ink free"_s, "javanese text"_s, "leelawadee ui"_s, "lucida console"_s, "lucida sans unicode"_s, "malgun gothic"_s,
++        "microsoft himalaya"_s, "microsoft jhenghei"_s, "microsoft jhenghei ui"_s, "microsoft new tai lue"_s, "microsoft phagspa"_s, "microsoft sans serif"_s,
++        "microsoft tai le"_s, "microsoft yahei"_s, "microsoft yahei ui"_s, "microsoft yi baiti"_s, "mingliu-extb"_s, "mongolian baiti"_s, "ms gothic"_s,
++        "ms pgothic"_s, "ms ui gothic"_s, "mv boli"_s, "myanmar text"_s, "nirmala ui"_s, "nsimsun"_s, "palatino linotype"_s, "segoe mdl2 assets"_s,
++        "segoe print"_s, "segoe script"_s, "segoe ui"_s, "segoe ui emoji"_s, "segoe ui historic"_s, "segoe ui symbol"_s, "simsun"_s, "simsun-extb"_s,
++        "sitka banner"_s, "sitka display"_s, "sitka heading"_s, "sitka small"_s, "sitka subheading"_s, "sitka text"_s, "sylfaen"_s, "symbol"_s, "tahoma"_s,
++        "times new roman"_s, "trebuchet ms"_s, "verdana"_s, "webdings"_s, "wingdings"_s, "yu gothic"_s, "yu gothic ui"_s };
++    static constexpr std::array faces { " light"_s, " semilight"_s, " semibold"_s, " bold"_s, " black"_s, " medium"_s };
++    StringView family = name;
++    for (auto face : faces) {
++        if (family.endsWithIgnoringASCIICase(face)) {
++            if (std::ranges::any_of(families, [&](auto known) { return equalIgnoringASCIICase(family.left(family.length() - face.length()), known); }))
++                return true;
++        }
++    }
++    return std::ranges::any_of(families, [&](auto known) { return equalIgnoringASCIICase(family, known); });
++}
++#endif
++
+ std::unique_ptr<FontPlatformData> FontCache::createFontPlatformData(const FontDescription& fontDescription, const AtomString& family, const FontCreationContext& fontCreationContext, OptionSet<FontLookupOptions> options)
+ {
+     if (isUnsupportedFamilyFont(family))
+@@ -874,6 +900,11 @@
+     }
+     auto typeface = matchFamilyStyle(familyName, skFontStyle);
+ #else
++#if USE(SUMMIT) && PLATFORM(WIN)
++    // Fingerprinting protection (Summit #949): also for local() sources. Web fonts do not pass through here.
++    if (fontDescription.shouldAllowUserInstalledFonts() == AllowUserInstalledFonts::No && !isWindowsFamily(familyName))
++        return nullptr;
++#endif
+     auto typeface = matchFamilyStyle(familyName, skFontStyle);
+ #endif
+     if (!typeface)
+diff --git a/Source/WebKit/Platform/summit/SummitFingerprintingWin.cpp b/Source/WebKit/Platform/summit/SummitFingerprintingWin.cpp
+new file mode 100644
+--- /dev/null
++++ b/Source/WebKit/Platform/summit/SummitFingerprintingWin.cpp
+@@ -0,0 +1,183 @@
++/*
++ * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
++ */
++
++#include "config.h"
++#include "SummitFingerprintingWin.h"
++
++#if USE(SUMMIT) && PLATFORM(WIN)
++
++#include "APIArray.h"
++#include "APINavigationAction.h"
++#include "APIPageConfiguration.h"
++#include "APIString.h"
++#include "APIURL.h"
++#include "APIWebsitePolicies.h"
++#include "RemoteWorkerSessionsSummit.h"
++#include "SummitFingerprinting.h"
++#include "WKAPICast.h"
++#include "WKArray.h"
++#include "WKWebsiteDataStoreRef.h"
++#include "WebFrameProxy.h"
++#include "WebPageProxy.h"
++#include "WebProcessPool.h"
++#include "WebsiteDataStore.h"
++#include <WebCore/AdvancedPrivacyProtections.h>
++#include <WebCore/RegistrableDomain.h>
++#include <wtf/HashMap.h>
++#include <wtf/NeverDestroyed.h>
++#include <wtf/RunLoop.h>
++#include <wtf/text/StringHash.h>
++
++namespace WebKit {
++
++namespace {
++
++// A session's choices and secret, as SummitFingerprintingWPE.cpp keeps them with the network session.
++struct SessionFingerprinting {
++    // "*" (the default) and sites (lower-case host names, covering their subdomains): 1 protected, 0 not.
++    HashMap<String, int32_t> sites;
++    std::optional<SummitFingerprintingSecret> secret;
++    String blendInUserAgent;
++
++    bool protects(const String& host) const
++    {
++        String name = host.convertToASCIILowercase();
++        while (!name.isEmpty()) {
++            if (auto found = sites.find(name); found != sites.end())
++                return found->value > 0;
++            auto dot = name.find('.');
++            if (dot == notFound)
++                break;
++            name = name.substring(dot + 1);
++        }
++        return sites.get("*"_s) > 0;
++    }
++
++    uint64_t saltFor(const URL& url)
++    {
++        if (!secret)
++            secret = makeSummitFingerprintingSecret();
++        return summitFingerprintingSalt(*secret, url);
++    }
++};
++
++HashMap<PAL::SessionID, SessionFingerprinting>& sessions()
++{
++    ASSERT(RunLoop::isMain());
++    static NeverDestroyed<HashMap<PAL::SessionID, SessionFingerprinting>> sessions;
++    return sessions;
++}
++
++constexpr OptionSet<WebCore::AdvancedPrivacyProtections> protections { WebCore::AdvancedPrivacyProtections::FingerprintingProtections, WebCore::AdvancedPrivacyProtections::ScriptTrackingPrivacy };
++
++// For a worker that starts without a page of its site: its host is not known, one protected host of the site is enough.
++ServiceWorkerDefaultsSummit serviceWorkerDefaults(PAL::SessionID sessionID, const URL& site)
++{
++    auto state = sessions().find(sessionID);
++    if (state == sessions().end())
++        return { };
++    auto domain = WebCore::RegistrableDomain::uncheckedCreateFromHost(site.host().toString());
++    bool isProtected = state->value.protects(site.host().toString());
++    ServiceWorkerDefaultsSummit defaults;
++    for (auto& [name, value] : state->value.sites) {
++        if (name != "*"_s && WebCore::RegistrableDomain::uncheckedCreateFromHost(name) != domain)
++            continue;
++        defaults.choices.set(name, value > 0);
++        isProtected |= value > 0 && name != "*"_s;
++    }
++    if (isProtected) {
++        defaults.advancedPrivacyProtections = protections;
++        defaults.noiseInjectionHashSalt = state->value.saltFor(site);
++        defaults.userAgent = state->value.blendInUserAgent;
++    }
++    return defaults;
++}
++
++} // namespace
++
++RefPtr<API::WebsitePolicies> summitFingerprintingNavigationPolicies(WebPageProxy& page, API::NavigationAction& action, RefPtr<API::WebsitePolicies>&& policies)
++{
++    // Main-frame http(s) navigations; never an extension's pages, nor WebDriver's, whose tests compare exact values.
++    // Frames and workers read with their top-level page's salt.
++    if (!action.targetFrame() || !action.targetFrame()->isMainFrame() || page.isControlledByAutomation())
++        return WTF::move(policies);
++#if ENABLE(WK_WEB_EXTENSIONS)
++    if (!page.configuration().requiredWebExtensionBaseURL().isEmpty())
++        return WTF::move(policies);
++#endif
++    const auto& url = action.request().url();
++    auto host = url.host().toString();
++    auto state = sessions().find(page.sessionID());
++    if (!url.protocolIsInHTTPFamily() || host.isEmpty() || state == sessions().end() || !state->value.protects(host))
++        return WTF::move(policies);
++    // A copy: the policies the application gave may be shared.
++    Ref result = policies ? policies->copy() : page.configuration().defaultWebsitePolicies().copy();
++    result->setAdvancedPrivacyProtections(result->advancedPrivacyProtections() | protections);
++    result->setNoiseInjectionHashSalt(state->value.saltFor(url));
++    if (!state->value.blendInUserAgent.isEmpty())
++        result->setCustomUserAgent(String { state->value.blendInUserAgent });
++    return result;
++}
++
++} // namespace WebKit
++
++using namespace WebKit;
++
++// Fingerprinting protection for the pages of a data store (#949), from their next main-frame navigation: site "*" sets
++// the default (1 protected, 0 not; none: not protected), a host name, which covers its subdomains, its own choice; a
++// negative value forgets the choice. As webkit_summit_fingerprinting_set_site_policy on Linux. Main thread.
++extern "C" WK_EXPORT void WKSummitSetFingerprintingSite(WKWebsiteDataStoreRef store, WKStringRef site, int value)
++{
++    if (!store || !site)
++        return;
++    auto sessionID = toImpl(store)->sessionID();
++    auto name = toWTFString(site).trim(isASCIIWhitespace<char16_t>).convertToASCIILowercase();
++    if (name.isEmpty())
++        return;
++    if (sessions().add(sessionID, SessionFingerprinting { }).isNewEntry) {
++        setServiceWorkerDefaultsSummit(sessionID, [sessionID](const URL& url) {
++            return serviceWorkerDefaults(sessionID, url);
++        });
++    }
++    auto& state = sessions().find(sessionID)->value;
++    bool wasProtected = state.protects(name);
++    if (value < 0)
++        state.sites.remove(name);
++    else
++        state.sites.set(name, value);
++    updateRemoteWorkerSiteDefaultsSummit(sessionID);
++    // Workers that started without the protection the site has now.
++    if (!wasProtected && state.protects(name))
++        endRemoteWorkersSummit(sessionID, name);
++}
++
++extern "C" WK_EXPORT void WKSummitSetBlendIn(WKWebsiteDataStoreRef store, WKStringRef userAgent)
++{
++    auto sessionID = toImpl(store)->sessionID();
++    auto state = sessions().find(sessionID);
++    if (state == sessions().end() || state->value.blendInUserAgent == toWTFString(userAgent))
++        return;
++    state->value.blendInUserAgent = toWTFString(userAgent);
++    updateRemoteWorkerSiteDefaultsSummit(sessionID);
++    endRemoteWorkersSummit(sessionID, "*"_s);
++}
++
++extern "C" WK_EXPORT void WKSummitSetBlendInLanguage(WKContextRef context, bool enabled)
++{
++    Vector<String> languages;
++    if (enabled)
++        languages.append("en-US"_s);
++    toImpl(context)->setOverrideLanguages(WTF::move(languages));
++}
++
++// The sites of the known fingerprinting scripts (resources/fingerprinting/script-sites.txt), for every web process.
++extern "C" WK_EXPORT void WKSummitSetFingerprintingScriptHosts(WKArrayRef hosts)
++{
++    Vector<String> list;
++    for (size_t i = 0, size = hosts ? WKArrayGetSize(hosts) : 0; i < size; ++i)
++        list.append(toWTFString(static_cast<WKStringRef>(WKArrayGetItemAtIndex(hosts, i))));
++    setSummitFingerprintingScriptHosts(list);
++}
++
++#endif // USE(SUMMIT) && PLATFORM(WIN)
+diff --git a/Source/WebKit/Platform/summit/SummitFingerprintingWin.h b/Source/WebKit/Platform/summit/SummitFingerprintingWin.h
+new file mode 100644
+--- /dev/null
++++ b/Source/WebKit/Platform/summit/SummitFingerprintingWin.h
+@@ -0,0 +1,26 @@
++/*
++ * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
++ */
++
++#pragma once
++
++#if USE(SUMMIT) && PLATFORM(WIN)
++
++#include <wtf/RefPtr.h>
++
++namespace API {
++class NavigationAction;
++class WebsitePolicies;
++}
++
++namespace WebKit {
++
++class WebPageProxy;
++
++// The policies of a navigation with fingerprinting protection on top, where the page's session protects its site
++// (WKSummitSetFingerprintingSite); else as given. The noise is the site's own and another one in each session.
++RefPtr<API::WebsitePolicies> summitFingerprintingNavigationPolicies(WebPageProxy&, API::NavigationAction&, RefPtr<API::WebsitePolicies>&&);
++
++} // namespace WebKit
++
++#endif // USE(SUMMIT) && PLATFORM(WIN)
+diff --git a/Source/WebKit/Platform/summit/SummitMacModifiersWPE.h b/Source/WebKit/Platform/summit/SummitMacModifiersWPE.h
+--- a/Source/WebKit/Platform/summit/SummitMacModifiersWPE.h
++++ b/Source/WebKit/Platform/summit/SummitMacModifiersWPE.h
+@@ -4,7 +4,7 @@
+ 
+ #pragma once
+ 
+-#if USE(SUMMIT) && PLATFORM(WPE)
++#if USE(SUMMIT) && (PLATFORM(WPE) || PLATFORM(WIN))
+ 
+ #include <WebCore/Document.h>
+ #include <WebCore/FrameLoader.h>
+@@ -32,4 +32,4 @@
+ 
+ } // namespace WebKit
+ 
+-#endif // USE(SUMMIT) && PLATFORM(WPE)
++#endif // USE(SUMMIT) && (PLATFORM(WPE) || PLATFORM(WIN))
+diff --git a/Source/WebKit/PlatformWin.cmake b/Source/WebKit/PlatformWin.cmake
+--- a/Source/WebKit/PlatformWin.cmake
++++ b/Source/WebKit/PlatformWin.cmake
+@@ -30,6 +30,8 @@
+     endif ()
+     list(APPEND WebKit_PRIVATE_INCLUDE_DIRECTORIES "${WEBKIT_DIR}/Platform/summit")
+     list(APPEND WebKit_SOURCES
++        Platform/summit/SummitFingerprinting.cpp
++        Platform/summit/SummitFingerprintingWin.cpp
+         Platform/summit/SummitWebPagePreferences.cpp
+         Platform/summit/SummitSpareProcess.cpp
+         WebProcess/WebPage/summit/WebPagePrintSummitWPE.cpp)
+diff --git a/Source/WebKit/UIProcess/API/C/WKFramePolicyListener.cpp b/Source/WebKit/UIProcess/API/C/WKFramePolicyListener.cpp
+--- a/Source/WebKit/UIProcess/API/C/WKFramePolicyListener.cpp
++++ b/Source/WebKit/UIProcess/API/C/WKFramePolicyListener.cpp
+@@ -30,6 +30,7 @@
+ #if USE(SUMMIT) && PLATFORM(WIN) && ENABLE(CONTENT_EXTENSIONS)
+ #include "APINavigationAction.h"
+ #include "SummitContentBlockerWPE.h"
++#include "SummitFingerprintingWin.h"
+ #include "WebPageProxy.h"
+ #endif
+ #include "WKAPICast.h"
+@@ -54,14 +55,14 @@
+ #if USE(SUMMIT) && PLATFORM(WIN) && ENABLE(CONTENT_EXTENSIONS)
+ extern "C" WK_EXPORT void WKSummitUsePolicy(WKPageRef page, WKNavigationActionRef action, WKFramePolicyListenerRef listener)
+ {
+-    auto policies = SummitContentBlockerWPE::singleton().navigationPolicies(*toImpl(page), *toImpl(action), nullptr);
++    auto policies = summitFingerprintingNavigationPolicies(*toImpl(page), *toImpl(action), SummitContentBlockerWPE::singleton().navigationPolicies(*toImpl(page), *toImpl(action), nullptr));
+     protect(toImpl(listener))->use(policies.get());
+ }
+ 
+ // The same, on top of policies of the application's own (a site's autoplay answer, Summit #730).
+ extern "C" WK_EXPORT void WKSummitUsePolicyWith(WKPageRef page, WKNavigationActionRef action, WKFramePolicyListenerRef listener, WKWebsitePoliciesRef websitePolicies)
+ {
+-    auto policies = SummitContentBlockerWPE::singleton().navigationPolicies(*toImpl(page), *toImpl(action), protect(toImpl(websitePolicies)).get());
++    auto policies = summitFingerprintingNavigationPolicies(*toImpl(page), *toImpl(action), SummitContentBlockerWPE::singleton().navigationPolicies(*toImpl(page), *toImpl(action), protect(toImpl(websitePolicies)).get()));
+     protect(toImpl(listener))->use(policies.get());
+ }
+ #endif
+diff --git a/Source/WebKit/UIProcess/win/WebProcessPoolWin.cpp b/Source/WebKit/UIProcess/win/WebProcessPoolWin.cpp
+--- a/Source/WebKit/UIProcess/win/WebProcessPoolWin.cpp
++++ b/Source/WebKit/UIProcess/win/WebProcessPoolWin.cpp
+@@ -27,6 +27,9 @@
+ #include "config.h"
+ #include "WebProcessPool.h"
+ 
++#if USE(SUMMIT)
++#include "SummitFingerprinting.h"
++#endif
+ #include "WebMemoryPressureHandler.h"
+ #include "WebProcessCreationParameters.h"
+ #include <WebCore/NotImplemented.h>
+@@ -82,9 +85,15 @@
+     notImplemented();
+ }
+ 
+-void WebProcessPool::platformInitializeWebProcess(const WebProcessProxy&, WebProcessCreationParameters&)
++void WebProcessPool::platformInitializeWebProcess(const WebProcessProxy&, WebProcessCreationParameters& parameters)
+ {
++#if USE(SUMMIT)
++    // Known fingerprinting scripts, WKSummitSetFingerprintingScriptHosts().
++    parameters.scriptTrackingPrivacyRules = summitFingerprintingScriptRules();
++#else
++    UNUSED_PARAM(parameters);
+     notImplemented();
++#endif
+ }
+ 
+ void WebProcessPool::platformInvalidateContext()
+diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.cpp b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
+--- a/Source/WebKit/WebProcess/WebPage/WebPage.cpp
++++ b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
+@@ -563,7 +563,7 @@
+ #if USE(SUMMIT) && PLATFORM(HAIKU)
+ #include "EditingCommandsHaiku.h"
+ #endif
+-#if USE(SUMMIT) && PLATFORM(WPE)
++#if USE(SUMMIT) && (PLATFORM(WPE) || PLATFORM(WIN))
+ #include "SummitMacModifiersWPE.h"
+ #endif
+ 
+@@ -5088,13 +5088,18 @@
+         auto keyboard = keyboardEventRefMoveIn->keyboardData();
+         keyboardEventRefMoveIn = WebKeyboardEvent::create(WTF::move(data), WTF::move(keyboard));
+     }
+-#elif USE(SUMMIT) && PLATFORM(WPE)
+-    // Linux and Android (#472, as air/OS's #531): a page told it runs on a Mac gets
++#elif USE(SUMMIT) && (PLATFORM(WPE) || PLATFORM(WIN))
++    // Linux, Android and Windows (#472, as air/OS's #531): a page told it runs on a Mac gets
+     // Control as metaKey (Command's part) and Super as ctrlKey
+     // (SummitMacModifiersWPE.h).
+     if (RefPtr webFrame = WebProcess::singleton().webFrame(frameID); webFrame && frameSeesMacSummit(webFrame->coreLocalFrame())) {
+         auto native = keyboardEventRefMoveIn->modifiers();
+-        if (native.containsAny({ WebEventModifier::ControlKey, WebEventModifier::MetaKey })) {
++        bool swaps = native.containsAny({ WebEventModifier::ControlKey, WebEventModifier::MetaKey });
++#if PLATFORM(WIN)
++        // Control and Alt together are AltGr, which types characters.
++        swaps &= !native.containsAll({ WebEventModifier::ControlKey, WebEventModifier::AltKey });
++#endif
++        if (swaps) {
+             auto data = keyboardEventRefMoveIn->eventData();
+             data.modifiers = native - OptionSet { WebEventModifier::ControlKey, WebEventModifier::MetaKey };
+             if (native.contains(WebEventModifier::ControlKey))
+diff --git a/Source/WebKit/WebProcess/WebPage/win/WebPageWin.cpp b/Source/WebKit/WebProcess/WebPage/win/WebPageWin.cpp
+--- a/Source/WebKit/WebProcess/WebPage/win/WebPageWin.cpp
++++ b/Source/WebKit/WebProcess/WebPage/win/WebPageWin.cpp
+@@ -56,6 +56,10 @@
+ #include <WebCore/WindowsKeyboardCodes.h>
+ #include <array>
+ 
++#if USE(SUMMIT)
++#include "SummitMacModifiersWPE.h"
++#endif
++
+ namespace WebKit {
+ using namespace WebCore;
+ 
+@@ -266,7 +270,13 @@
+         modifiers |= ShiftKey;
+     if (evt->altKey())
+         modifiers |= AltKey;
+-    if (evt->ctrlKey())
++    bool control = evt->ctrlKey();
++#if USE(SUMMIT)
++    // A page told it runs on a Mac has Control as metaKey (WebPage::keyEvent): the same keys edit text.
++    if (!control && frameSeesMacSummit(downcast<Node>(evt->target())->document().frame()))
++        control = evt->metaKey();
++#endif
++    if (control)
+         modifiers |= CtrlKey;
+ 
+     if (evt->type() == eventNames().keydownEvent) {
+diff --git a/Source/WebCore/page/NavigatorBase.h b/Source/WebCore/page/NavigatorBase.h
+--- a/Source/WebCore/page/NavigatorBase.h
++++ b/Source/WebCore/page/NavigatorBase.h
+@@ -34,10 +34,9 @@
+ #include <wtf/Vector.h>
+ #include <wtf/WeakPtr.h>
+ 
+-// navigator.platform and navigator.vendor agree with the user agent. Not yet on
+-// Windows: pages told it is a Mac need Control as metaKey there too.
+-#define SUMMIT_NAVIGATOR_FOLLOWS_USER_AGENT (USE(SUMMIT) && !PLATFORM(WIN))
++// WebPageWin maps Control to metaKey for sites given a Mac user agent.
++#define SUMMIT_NAVIGATOR_FOLLOWS_USER_AGENT USE(SUMMIT)
+ 
+ namespace WebCore {
+ 
+ class GPU;

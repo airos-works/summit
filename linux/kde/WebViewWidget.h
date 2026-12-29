@@ -8,16 +8,13 @@
 // its EGL integration, and Wayland always is EGL.
 #pragma once
 
-// libepoxy before Qt's OpenGL headers, which would include GL/gl.h.
-#include <epoxy/egl.h>
-#include <epoxy/gl.h>
+#include "PageCanvas.h"
 
-#include <QOpenGLFunctions>
-#include <QOpenGLTextureBlitter>
-#include <QOpenGLWidget>
 #include <QPointF>
 #include <QRect>
 #include <QSize>
+#include <QTimer>
+#include <QWidget>
 
 #include <wpe/webkit.h>
 #include <wpe/wpe-platform.h>
@@ -35,7 +32,7 @@ namespace summit::kde {
 // with it ("display" property).
 WPEDisplay* wpeDisplayQt();
 
-class WebViewWidget final : public QOpenGLWidget, protected QOpenGLFunctions {
+class WebViewWidget final : public QWidget, private PageCanvas::Painter {
     Q_OBJECT
 public:
     // The widget showing web_view, which must have been made on wpeDisplayQt().
@@ -76,11 +73,10 @@ public:
 Q_SIGNALS:
     // What a gesture or an extra mouse button runs (#717, core/Commands).
     void commandChosen(const QString& id);
+    // Escape without other keys, before the page gets it (#821).
+    void escapePressed();
 
 protected:
-    void initializeGL() override;
-    void paintGL() override;
-    void resizeGL(int width, int height) override;
     bool event(QEvent*) override;
     void mousePressEvent(QMouseEvent*) override;
     void mouseReleaseEvent(QMouseEvent*) override;
@@ -105,16 +101,20 @@ private:
     void queueFrame(WPEBuffer*);
     void flushPending();
     void keepPending();
-    void frameSwapped();
+    void paintCanvas(PageCanvas&) override;
+    void canvasSwapped() override;
+    void takeCanvas();
+    void dropCanvas();
+    void updateCanvas();
     void flushRendered();
     void sendButton(QMouseEvent*, bool down);
     void sendClick(const summit::desktop::PageMouse::Release&, QMouseEvent*);
     void showTrail();
+    void endScroll();
     void dragOut();
     void sendDrag(QPointF page, bool up);
     void endDrag(QPointF page);
     void bindToplevel();
-    unsigned textureForBuffer(WPEBuffer*);
     // The page's size and place in the widget now; a point of the widget as
     // the page's.
     QRect pageRect() const;
@@ -125,7 +125,7 @@ private:
     bool m_holdsView = false; // a reference to m_view (no web view keeps it)
     void setUp();
     WPEView* m_view = nullptr;
-    QOpenGLTextureBlitter m_blitter;
+    PageCanvas* m_canvas = nullptr; // while it is shown
     summit::desktop::frames::FrameFence m_fence {};
     // The frame shown, the one to show next, and the one shown before
     // (released once the next is on screen).
@@ -133,12 +133,15 @@ private:
     WPEBuffer* m_pending = nullptr;
     WPEBuffer* m_renderedPending = nullptr;
     WPEBuffer* m_previous = nullptr;
-    unsigned m_texture = 0;
-    WPEBuffer* m_textureBuffer = nullptr;
     QPointF m_lastPointer; // the widget's coordinates
+    // Ends the scroll of a touchpad that does not say when the fingers leave it.
+    QTimer m_scrollEnd;
+    guint32 m_scrollTime = 0; // its last event's
     summit::desktop::PageMouse m_mouse; // gestures and extra buttons (#717)
     QWidget* m_trail = nullptr;
     bool m_pointerInside = false;
+    bool m_menuOpen = false; // a menu took the keys: the page kept its focus
+    double m_padScale = 1; // of the pinch on a touchpad (#921)
     bool m_dragDropped = false; // its own drag ended here
     QSize m_pageSize;
     WPEInputMethodContext* m_imContext = nullptr;

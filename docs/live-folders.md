@@ -9,7 +9,7 @@ the answer and the schedule. The front end makes the request and draws the
 rows. `tests/LiveFoldersTests.cpp` covers the core.
 
 On air/OS the folders are below the vertical tabs (`src/ui/LiveFoldersView`):
-**View › New Live Folder…** adds one and turns the vertical tabs on. A click
+**File › New Live Folder…** adds one and turns the vertical tabs on. A click
 opens a row's page or goes to its tab; the right-click menu refreshes, edits
 and removes a folder. The collapsed sidebar and private windows show none.
 
@@ -38,6 +38,9 @@ how many there are. Newest change first.
 - At most every five minutes, and only while a window that shows the folder is
   visible. After a failure the wait doubles, up to an hour. Refresh in the
   folder's menu asks at once, at most every ten seconds.
+- On air/OS, a GitLab server with a certificate of its own works when you
+  accepted that certificate on one of its pages: the folder accepts exactly
+  that one, for the same week.
 - Never in private or Tor windows. No redirects are followed; answers over
   2 MiB are refused.
 - Listed as "Live folders" in Summit's own connections, where it can be

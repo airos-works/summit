@@ -1,19 +1,29 @@
 // Summit for GNOME: a browser window (BrowserWindow.h).
 #include "BrowserWindow.h"
+#include "SpaceThemes.h"
+#include "KeepAbove.h"
 #include "Announce.h"
+#include "Closer.h"
+#include "AddressEntry.h"
 #include "SlidePane.h"
 #include "ui/RemoteControlIcon.h"
 #include "Preferences.h"
+#include "PrivateDialogs.h"
 #include "core/BookmarkQueries.h"
+#include "core/LogText.h"
 #include "core/WebAppManifest.h"
+#include "common/PageKeys.h"
 #include "common/Secrets.h"
+#include "common/UploadFolders.h"
 
 #include "TaskManagerWindow.h"
 #include "TileArea.h"
 #include "WebViewWidget.h"
 #include "core/Address.h"
-#include "core/Bangs.h"
+#include "core/CrashReport.h"
+#include "common/AddressList.h"
 #include "core/Commands.h"
+#include "core/Shortcuts.h"
 #include "core/SettingsIndex.h"
 #include "core/PageLinks.h"
 #include "core/ReadingList.h"
@@ -38,6 +48,7 @@
 using summit::desktop::Browser;
 using summit::desktop::Capture;
 using summit::desktop::ContextMenuInfo;
+using summit::desktop::PermissionAnswer;
 using summit::desktop::PermissionPrompt;
 using summit::desktop::Tab;
 
@@ -62,6 +73,8 @@ Browser& browser()
 // The bookmark a bookmarks bar button drag carries (0: none), so a drop on a
 // bar moves it rather than adding its page again.
 int64_t sDraggedBookmark = 0;
+
+} // namespace
 
 GdkTexture* IconTexture(const summit::desktop::Icon& icon)
 {
@@ -126,8 +139,6 @@ GdkTexture* TabIconTexture(const summit::desktop::Icon& given, bool faded, bool 
 // A container's mark (#528): a dot of its colour ("#rrggbb"), the tab's
 // indicator, as Firefox marks a container's tabs with its colour; a
 // temporary container's (#634) is a ring.
-} // namespace
-
 GdkTexture* ContainerDot(const std::string& code, bool ring)
 {
     constexpr int size = 32;
@@ -258,11 +269,9 @@ AdwTabPage* BrowserWindow::pageForTab(const Tab& tab) const
 
 // ---------------------------------------------------------------- building
 
-namespace {
-
 // A key press as an extension command's keys (Ctrl is Command, Alt is
 // Control, as Linux browsers read the commands API's "Ctrl" and "Alt").
-std::optional<summit::ExtensionShortcutKeys> ExtensionKeys(guint keyval, GdkModifierType state)
+std::optional<summit::ExtensionShortcutKeys> ExtensionKeys(guint keyval, guint keycode, GdkModifierType state)
 {
     using Keys = summit::ExtensionShortcutKeys;
     unsigned modifiers = 0;
@@ -290,12 +299,16 @@ std::optional<summit::ExtensionShortcutKeys> ExtensionKeys(guint keyval, GdkModi
             if (keyval == gdk)
                 key = ours;
         }
+        if (!key)
+            key = summit::ShortcutKeyByPlace(keycode, gdk_keyval_to_unicode(keyval), modifiers);
     }
     // Media keys work alone; the others need Ctrl or Alt.
     if (!key || (key < Keys::MediaNextTrack && !(modifiers & (Keys::Command | Keys::Control))))
         return std::nullopt;
     return Keys { key, modifiers };
 }
+
+namespace {
 
 // Menu › Keyboard Shortcuts (win.show-help-overlay): the shortcuts window.
 // Each entry names its action, whose keys GTK reads from the application.
@@ -304,6 +317,7 @@ GtkWidget* ShortcutsWindow()
     struct Entry {
         const char* title;
         const char* action;
+        const char* keys = nullptr; // for one that is no action
     };
     struct Group {
         const char* title;
@@ -322,7 +336,9 @@ GtkWidget* ShortcutsWindow()
         { "Navigation", {
             { "Back", "win.back" }, { "Forward", "win.forward" }, { "Home", "win.home" }, { "Reload", "win.reload" },
             { "Reload Without the Cache", "win.reload-bypass-cache" }, { "Stop", "win.stop" },
-            { "Go to the Address Field", "win.focus-address" } } },
+            { "Go to the Address Field", "win.focus-address" },
+            { "In the Address Field: Open in a New Tab", nullptr, "<Alt>Return" },
+            { "In the Address Field: Add www. and .com to a Word", nullptr, "<Control>Return" } } },
         { "Page", {
             { "Find", "win.find" }, { "Find Next", "win.find-next" }, { "Find Previous", "win.find-previous" },
             { "Zoom In", "win.zoom-in" }, { "Zoom Out", "win.zoom-out" }, { "Actual Size", "win.zoom-reset" },
@@ -343,7 +359,8 @@ GtkWidget* ShortcutsWindow()
         xml += "<child><object class=\"GtkShortcutsGroup\"><property name=\"title\">" + summit::EscapeHTML(group.title) + "</property>";
         for (const auto& entry : group.entries) {
             xml += "<child><object class=\"GtkShortcutsShortcut\"><property name=\"title\">" + summit::EscapeHTML(entry.title)
-                + "</property><property name=\"action-name\">" + entry.action + "</property></object></child>";
+                + "</property><property name=\"" + (entry.action ? "action-name" : "accelerator") + "\">"
+                + (entry.action ? std::string(entry.action) : summit::EscapeHTML(entry.keys)) + "</property></object></child>";
         }
         xml += "</object></child>";
     }
@@ -356,14 +373,41 @@ GtkWidget* ShortcutsWindow()
 
 // The vertical tabs' sidebar's widths (logical pixels): collapsed, the
 // expanded one's range and default, and the edge drag that collapses or
-// expands it (as Arc's).
+// expands it.
 constexpr int kCollapsedTabWidth = 64;
+constexpr guint kListWidgets = 200; // GTK_LIST_VIEW_MAX_LIST_ITEMS
+constexpr int kListTries = 5; // to have rows where the list is looked at
 constexpr int kMinimumTabWidth = 150;
 constexpr int kMaximumTabWidth = 480;
 constexpr int kDefaultTabWidth = 220;
 constexpr int kCollapseTabWidth = 120;
+// The suggestions' width at least, with the address field in the sidebar.
+constexpr int kSideSuggestions = 440;
 
 } // namespace
+
+// The strip's menu for a tab, at a place of the widget that shows it.
+void PopUpTabMenu(GtkWidget* row, AdwTabView* view, AdwTabPage* page, double x, double y)
+{
+    g_signal_emit_by_name(view, "setup-menu", page);
+    auto* menu = gtk_popover_menu_new_from_model(adw_tab_view_get_menu_model(view));
+    gtk_widget_set_parent(menu, row);
+    GdkRectangle point { int(x), int(y), 1, 1 };
+    gtk_popover_set_pointing_to(GTK_POPOVER(menu), &point);
+    g_signal_connect_object(menu, "closed", G_CALLBACK(+[](GtkWidget* menu, AdwTabView* view) {
+        g_signal_emit_by_name(view, "setup-menu", nullptr);
+        // After its item (if one was chosen) has run, which may have
+        // closed or moved the tab: the row stays until then.
+        g_object_ref(gtk_widget_get_parent(menu));
+        g_idle_add_once([](gpointer data) {
+            auto* menu = GTK_WIDGET(data);
+            auto* row = gtk_widget_get_parent(menu);
+            gtk_widget_unparent(menu);
+            g_object_unref(row);
+        }, menu);
+    }), view, G_CONNECT_DEFAULT);
+    gtk_popover_popup(GTK_POPOVER(menu));
+}
 
 // The secondary-button menu, middle click, drag and drop of a vertical tab
 // row or a pinned tab's tile (its "page" data), as the tab bar has them.
@@ -382,24 +426,7 @@ void AttachTabControls(GtkWidget* widget, AdwTabView* view)
         if (button != GDK_BUTTON_SECONDARY)
             return;
         gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_CLAIMED);
-        g_signal_emit_by_name(view, "setup-menu", page);
-        auto* menu = gtk_popover_menu_new_from_model(adw_tab_view_get_menu_model(view));
-        gtk_widget_set_parent(menu, row);
-        GdkRectangle point { int(x), int(y), 1, 1 };
-        gtk_popover_set_pointing_to(GTK_POPOVER(menu), &point);
-        g_signal_connect_object(menu, "closed", G_CALLBACK(+[](GtkWidget* menu, AdwTabView* view) {
-            g_signal_emit_by_name(view, "setup-menu", nullptr);
-            // After its item (if one was chosen) has run, which may have
-            // closed or moved the tab: the row stays until then.
-            g_object_ref(gtk_widget_get_parent(menu));
-            g_idle_add_once([](gpointer data) {
-                auto* menu = GTK_WIDGET(data);
-                auto* row = gtk_widget_get_parent(menu);
-                gtk_widget_unparent(menu);
-                g_object_unref(row);
-            }, menu);
-        }), view, G_CONNECT_DEFAULT);
-        gtk_popover_popup(GTK_POPOVER(menu));
+        PopUpTabMenu(row, view, page, x, y);
     })), view);
     gtk_widget_add_controller(widget, GTK_EVENT_CONTROLLER(click));
 
@@ -408,6 +435,11 @@ void AttachTabControls(GtkWidget* widget, AdwTabView* view)
     auto* content = gdk_content_provider_new_typed(ADW_TYPE_TAB_PAGE, g_object_get_data(G_OBJECT(widget), "page"));
     gtk_drag_source_set_content(drag, content);
     g_object_unref(content);
+    g_signal_connect(drag, "drag-begin", G_CALLBACK(+[](GtkDragSource* source, GdkDrag*, gpointer) {
+        auto* page = ADW_TAB_PAGE(g_object_get_data(G_OBJECT(gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(source))), "page"));
+        BrowserWindow::tabDragged(GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(adw_tab_page_get_child(page)), kTabIdKey)));
+    }), nullptr);
+    g_signal_connect(drag, "drag-end", G_CALLBACK(+[](GtkDragSource*, GdkDrag*, gboolean, gpointer) { BrowserWindow::tabDragged(0); }), nullptr);
     gtk_widget_add_controller(widget, GTK_EVENT_CONTROLLER(drag));
     auto* drop = gtk_drop_target_new(ADW_TYPE_TAB_PAGE, GDK_ACTION_MOVE);
     g_signal_connect(drop, "drop", G_CALLBACK(+[](GtkDropTarget* target, const GValue* value, double, double, AdwTabView* view) -> gboolean {
@@ -433,6 +465,13 @@ void BindPageIcon(AdwTabView* view, AdwTabPage* page, GtkWidget* image)
             g_value_set_object(result, icon ? icon : adw_tab_view_get_default_icon(ADW_TAB_VIEW(view)));
             return TRUE;
         }, nullptr, view, nullptr);
+    // A page's own icon is grey and faded while the tab is not loaded
+    // (TabIconTexture); the one that stands for it fades here.
+    auto faded = +[](AdwTabPage* page, GParamSpec*, GtkWidget* image) {
+        gtk_widget_set_opacity(image, g_object_get_data(G_OBJECT(page), "summit-faded") && !adw_tab_page_get_icon(page) ? 0.6 : 1);
+    };
+    faded(page, nullptr, image);
+    g_signal_connect_object(page, "notify::icon", G_CALLBACK(faded), image, G_CONNECT_DEFAULT);
 }
 
 // The page's indicator (audio, muted, group, container), a button while it
@@ -489,6 +528,9 @@ GtkWidget* VerticalTab(AdwTabView* view, AdwTabPage* page, GtkListItem* item, GO
         gtk_list_item_set_accessible_label(item, gtk_label_get_text(label));
     }), item, G_CONNECT_DEFAULT);
     BindExpanded(collapsed, title);
+    // Without its title the icon is in the middle of the row.
+    g_object_bind_property(title, "visible", icon, "hexpand",
+        static_cast<GBindingFlags>(G_BINDING_SYNC_CREATE | G_BINDING_INVERT_BOOLEAN));
     g_object_bind_property(page, "title", title, "label", G_BINDING_SYNC_CREATE);
     g_object_bind_property(page, "tooltip", row, "tooltip-markup", G_BINDING_SYNC_CREATE);
     // An unloaded tab's title is dimmed, as its icon (updateTabPage).
@@ -522,7 +564,7 @@ GtkWidget* VerticalTab(AdwTabView* view, AdwTabPage* page, GtkListItem* item, GO
     return row;
 }
 
-// A pinned tab in the sidebar's grid (Arc's favourites): its site's icon on
+// A pinned tab in the sidebar's grid: its site's icon on
 // a rounded tile, highlighted while selected, its indicator as a badge.
 GtkWidget* PinnedTile(AdwTabView* view, AdwTabPage* page)
 {
@@ -588,7 +630,8 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     fModel = &browser().newWindow(isPrivate, this, tor);
     isPrivate = fModel->isPrivate();
     fWindow = adw_application_window_new(GTK_APPLICATION(application));
-    gtk_window_set_default_size(GTK_WINDOW(fWindow), 1280, 860);
+    setFrame(fModel->frame());
+    addBreakpoints();
     gtk_window_set_title(GTK_WINDOW(fWindow), "Summit");
     gtk_window_set_icon_name(GTK_WINDOW(fWindow), "works.airos.Summit");
     {
@@ -652,7 +695,12 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     // field takes the keys. They never have Summit's own shortcuts.
     auto* keys = gtk_event_controller_key_new();
     gtk_event_controller_set_propagation_phase(keys, GTK_PHASE_CAPTURE);
-    g_signal_connect(keys, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey*, guint keyval, guint, GdkModifierType state, BrowserWindow* self) -> gboolean {
+    g_signal_connect(keys, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey* keys, guint keyval, guint keycode, GdkModifierType state, BrowserWindow* self) -> gboolean {
+        // While an input method composes in the page, every key is its own:
+        // Escape gives the text up, Up, Down and Enter choose in its list.
+        if (auto* focus = gtk_root_get_focus(GTK_ROOT(self->fWindow)); focus && SUMMIT_IS_WEB_VIEW_WIDGET(focus)
+            && !(state & (GDK_CONTROL_MASK | GDK_ALT_MASK | GDK_SUPER_MASK)) && summit_web_view_widget_is_composing(SUMMIT_WEB_VIEW_WIDGET(focus)))
+            return FALSE;
         // Slash is text in the address bar and in Preferences (including
         // storage URLs and passwords), and the page's own key: its text
         // fields need it.
@@ -691,8 +739,21 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
             if (auto* tab = self->selectedTab(); tab && tab->loading())
                 browser().stop(*tab);
         }
-        auto shortcut = ExtensionKeys(keyval, state);
-        return shortcut && self->fModel && browser().extensions().handleShortcut(*shortcut, *self->fModel);
+        const auto shortcut = ExtensionKeys(keyval, keycode, state);
+        if (shortcut && self->fModel && browser().extensions().handleShortcut(*shortcut, *self->fModel))
+            return TRUE;
+        // Find, Save, Print and the like: the page first (#1224).
+        if (auto* focus = gtk_root_get_focus(GTK_ROOT(self->fWindow)); focus && SUMMIT_IS_WEB_VIEW_WIDGET(focus)
+            && self->offerKey(focus, gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(keys)), keyval, state)) {
+            gtk_event_controller_key_forward(keys, focus);
+            return TRUE;
+        }
+        if (!shortcut || !self->fModel)
+            return FALSE;
+        const auto tab = keyval < '0' || keyval > '9' ? summit::TabOfShortcut(*shortcut) : 0;
+        if (tab)
+            self->fModel->selectNumber(int(tab));
+        return tab != 0;
     }), this);
     g_signal_connect(keys, "key-released", G_CALLBACK(+[](GtkEventControllerKey*, guint key, guint, GdkModifierType, BrowserWindow* self) {
         if (self->fModel && (key == GDK_KEY_Control_L || key == GDK_KEY_Control_R)) self->fModel->endCycle(false);
@@ -735,6 +796,10 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
                 ".summit-address.remote-control { background-image: repeating-linear-gradient(135deg,"
                 " transparent 0px, transparent 8px, rgba(255, 159, 10, 0.20) 8px, rgba(255, 159, 10, 0.20) 16px); }"
                 ".summit-bookmark:checked { color: @accent_color; }"
+                ".summit-zoom-row { padding: 0 4px 0 12px; }"
+                ".summit-zoom-row button { min-height: 28px; min-width: 28px; padding: 0; }"
+                ".summit-zoom-row button.numeric { min-width: 52px; font-weight: normal; }"
+                ".summit-zoom-row separator { margin: 6px; }"
                 ".summit-bookmarks-bar button { min-height: 20px; padding: 2px 8px; }"
                 ".summit-bookmarks-bar separator { margin-top: 4px; margin-bottom: 4px; }");
             gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(provider),
@@ -767,12 +832,16 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
         }), this);
         gtk_widget_add_controller(button, GTK_EVENT_CONTROLLER(hold));
     }
-    adw_header_bar_pack_start(ADW_HEADER_BAR(header), fBack);
-    adw_header_bar_pack_start(ADW_HEADER_BAR(header), fForward);
-    adw_header_bar_pack_start(ADW_HEADER_BAR(header), fReload);
-
+    // The parts that go to the sidebar with the address field (#1036,
+    // placeAddress), else in the toolbar.
+    fNavigation = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    gtk_box_append(GTK_BOX(fNavigation), fBack);
+    gtk_box_append(GTK_BOX(fNavigation), headerSlot(fForward, 2));
+    gtk_box_append(GTK_BOX(fNavigation), fReload);
+    fToolbarEnd = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    adw_header_bar_pack_start(ADW_HEADER_BAR(header), fNavigation);
     adw_header_bar_pack_start(ADW_HEADER_BAR(header), buildShieldButton());
-    fAddress = gtk_entry_new();
+    fAddress = NewAddressEntry();
     gtk_widget_add_css_class(fAddress, "summit-address");
     auto* pasteMenu = g_menu_new();
     g_menu_append(pasteMenu, "Paste and Go", "win.paste-and-go");
@@ -785,7 +854,11 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     gtk_editable_set_width_chars(GTK_EDITABLE(fAddress), 8);
     gtk_editable_set_max_width_chars(GTK_EDITABLE(fAddress), 120);
     gtk_entry_set_placeholder_text(GTK_ENTRY(fAddress), "Search or enter an address");
+    NameField(fAddress, "Address and search");
     gtk_entry_set_input_purpose(GTK_ENTRY(fAddress), GTK_INPUT_PURPOSE_URL);
+    // An input method is not to learn from a private window.
+    if (fModel->isPrivate())
+        gtk_entry_set_input_hints(GTK_ENTRY(fAddress), GTK_INPUT_HINT_PRIVATE);
     // The selected tab's container (#528), before the address as Firefox
     // shows it in the address bar.
     fContainerChip = gtk_label_new(nullptr);
@@ -840,230 +913,43 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     adw_clamp_set_tightening_threshold(ADW_CLAMP(clamp), 900);
     adw_clamp_set_child(ADW_CLAMP(clamp), addressBox);
     gtk_widget_set_hexpand(clamp, TRUE);
+    fAddressArea = clamp;
     adw_header_bar_set_title_widget(ADW_HEADER_BAR(header), clamp);
 
-    auto* menu = g_menu_new();
-    auto* section = g_menu_new();
-    g_menu_append(section, "New Tab", "win.new-tab");
-    // Containers (#528): none in private and Tor windows.
-    // Filled again as extensions change them (containersChanged).
-    if (!fModel->isPrivate()) {
-        fContainersMenu = g_menu_new();
-        containersChanged();
-        g_menu_append_submenu(section, "New Container Tab", G_MENU_MODEL(fContainersMenu));
-        g_object_unref(fContainersMenu);
-    }
-    g_menu_append(section, "New Window", "app.new-window");
-    g_menu_append(section, "New Private Window", "app.new-private-window");
-    g_menu_append(section, "New Private Window with Tor", "app.new-tor-window");
-    if (!fModel->isTor())
-        g_menu_append(section, "New Small Window", "win.new-small-window");
-    g_menu_append(section, "Lock Private Windows", "win.lock-private-windows");
-    if (fModel->isTor())
-        g_menu_append(section, "New Tor Connection for This Site", "win.new-tor-connection");
-    g_menu_append(section, "Reopen Closed Tab", "win.reopen-tab");
-    g_menu_append(section, "Open File…", "win.open-file");
-    g_menu_append(section, "Share…", "win.share");
-    g_menu_append(section, "E-mail Page Address", "win.email-page");
-    g_menu_append_section(menu, nullptr, G_MENU_MODEL(section));
-    g_object_unref(section);
-    section = g_menu_new();
-    auto* zoom = g_menu_new();
-    g_menu_append(zoom, "Zoom In", "win.zoom-in");
-    g_menu_append(zoom, "Zoom Out", "win.zoom-out");
-    g_menu_append(zoom, "Actual Size", "win.zoom-reset");
-    g_menu_append_section(section, nullptr, G_MENU_MODEL(zoom));
-    g_object_unref(zoom);
-    // Accessibility aids, as air/OS's View menu (Browser::setAid).
-    auto* aids = g_menu_new();
-    g_menu_append(aids, "Caret Browsing", "win.aid-caret-browsing");
-    g_menu_append(aids, "Zoom Text Only", "win.aid-zoom-text-only");
-    g_menu_append(aids, "Reduce Motion", "win.aid-reduce-motion");
-    g_menu_append(aids, "Increase Contrast", "win.aid-increase-contrast");
-    g_menu_append(aids, "Override Page Colours", "win.aid-override-colors");
-    auto* viewMenu = g_menu_new();
-    g_menu_append(viewMenu, "Vertical Tabs", "win.vertical-tabs");
-    g_menu_append(viewMenu, "Collapse Sidebar", "win.collapse-tabs");
-    if (!isPrivate)
-        g_menu_append(viewMenu, "New Live Folder…", "win.new-live-folder");
-    g_menu_append(viewMenu, "Bookmarks Bar", "win.bookmarks-bar");
-    g_menu_append(viewMenu, "Compact Mode", "win.compact-mode");
-    g_menu_append(viewMenu, "Focus Mode", "win.focus-mode");
-    fSpacesMenu = g_menu_new();
-    g_menu_append_section(viewMenu, nullptr, G_MENU_MODEL(fSpacesMenu));
-    g_object_unref(fSpacesMenu);
-    g_menu_append(viewMenu, "Page Tweaks…", "win.page-tweaks");
-    g_menu_append(viewMenu, "Dark Pages", "win.dark-pages");
-    g_menu_append(viewMenu, "Dark Page on This Site", "win.dark-page-site");
-    g_menu_append(viewMenu, "Automatic Picture in Picture on This Site", "win.auto-pip-site");
-    g_menu_append_submenu(section, "View", G_MENU_MODEL(viewMenu));
-    g_object_unref(viewMenu);
-    g_menu_append_submenu(section, "Accessibility", G_MENU_MODEL(aids));
-    g_object_unref(aids);
-    g_menu_append(section, "Find…", "win.find");
-    g_menu_append(section, "Find and Replace…", "win.find-replace");
-    auto* selection = g_menu_new();
-    g_menu_append(selection, "Use Selection for Find", "win.find-selection");
-    g_menu_append(selection, "Jump to Selection", "win.jump-to-selection");
-    g_menu_append_submenu(section, "Selection", G_MENU_MODEL(selection));
-    g_object_unref(selection);
-    // The page's largest video (as air/OS's View menu).
-    AppendItem(section, "Picture in Picture", "win.picture-in-picture", "largest");
-    auto* speech = g_menu_new();
-    g_menu_append(speech, "Start Speaking", "win.start-speaking");
-    g_menu_append(speech, "Stop Speaking", "win.stop-speaking");
-    g_menu_append_submenu(section, "Speech", G_MENU_MODEL(speech));
-    g_object_unref(speech);
-    // As air/OS's Edit menu (also Preferences › General).
-    g_menu_append(section, "Check Spelling While Typing", "win.spell-checking");
-    g_menu_append(section, "Reader View", "win.reader");
-    g_menu_append(section, "Print…", "win.print");
-    g_menu_append(section, "Save as PDF…", "win.save-pdf");
-    g_menu_append(section, "Save Page As…", "win.save-page");
-    auto* capture = g_menu_new();
-    g_menu_append(capture, "Capture Visible Page", "win.capture-visible");
-    g_menu_append(capture, "Capture Full Page", "win.capture-page");
-    g_menu_append(capture, "Capture Area", "win.capture-area");
-    g_menu_append_submenu(section, "Capture", G_MENU_MODEL(capture));
-    g_object_unref(capture);
-    g_menu_append(section, "Copy Clean Link", "win.copy-clean-link");
-    g_menu_append(section, "Copy Address", "win.copy-address");
-    g_menu_append(section, "Copy as Markdown", "win.copy-markdown");
-    g_menu_append(section, "Copy Link with Highlight", "win.copy-highlight-link");
-    g_menu_append(section, "Hardened Mode for This Site", "win.hardened");
-    g_menu_append_section(menu, nullptr, G_MENU_MODEL(section));
-    g_object_unref(section);
-    section = g_menu_new();
-    g_menu_append(section, "Home", "win.home");
-    g_menu_append(section, "History", "win.history");
-    if (!isPrivate) {
-        g_menu_append(section, "Tabs from Other Devices", "win.device-tabs");
-        // Send to Device for this page, filled as the menu opens (#725).
-        fSendPageMenu = g_menu_new();
-        g_menu_append_section(section, nullptr, G_MENU_MODEL(fSendPageMenu));
-        g_object_unref(fSendPageMenu);
-    }
-    // Tabs the clean-up closed (#633), filled as the menu opens.
-    if (!isPrivate) {
-        fCleanedMenu = g_menu_new();
-        g_menu_append_submenu(section, "Recently Cleaned", G_MENU_MODEL(fCleanedMenu));
-        g_object_unref(fCleanedMenu);
-    }
-    // As air/OS's and KDE's Bookmarks menu: its commands, then the
-    // bookmarks; and the Reading List's unread pages (fillMainMenus).
-    fBookmarksMenu = g_menu_new();
-    g_menu_append_submenu(section, "Bookmarks", G_MENU_MODEL(fBookmarksMenu));
-    fReadingMenu = g_menu_new();
-    g_menu_append_submenu(section, "Reading List", G_MENU_MODEL(fReadingMenu));
-    g_menu_append(section, "Feeds", "win.feeds");
-    g_menu_append(section, "Translate Page…", "win.translate-page");
-    g_menu_append(section, "Translate Text…", "win.translate-text");
-    g_menu_append(section, "Install as App…", "win.install-app");
-    g_menu_append(section, "Open in Summit", "win.open-in-browser");
-    g_menu_append_section(menu, nullptr, G_MENU_MODEL(section));
-    g_object_unref(section);
-    section = g_menu_new();
-    g_menu_append(section, "Downloads", "win.downloads");
-    g_menu_append(section, "Extensions", "win.extensions");
-    // View › Sidebar on air/OS: the extensions' sidebars (#389).
-    fSidebarMenu = g_menu_new();
-    g_menu_append_submenu(section, "Sidebar", G_MENU_MODEL(fSidebarMenu));
-    g_object_unref(fSidebarMenu);
-    g_menu_append(section, "Privacy Report", "win.privacy-report");
-    g_menu_append(section, "Task Manager", "win.task-manager");
-    g_menu_append(section, "Clear History and Website Data…", "app.clear-data");
-    g_menu_append(section, "Import from Another Browser…", "win.import-browser");
-    g_menu_append(section, "Export Bookmarks…", "win.export-bookmarks");
-    g_menu_append(section, "View Page Source", "win.view-source");
-    g_menu_append(section, "Web Inspector", "win.inspector");
-    g_menu_append(section, "Responsive Design Mode", "win.responsive-design");
-    g_menu_append_section(menu, nullptr, G_MENU_MODEL(section));
-    g_object_unref(section);
-    // Tab tiling (#336).
-    section = g_menu_new();
-    {
-        auto* tiling = g_menu_new();
-        auto* part = g_menu_new();
-        g_menu_append(part, "Tile with Previous Tab", "win.tile-previous-tab");
-        g_menu_append(part, "Untile", "win.untile");
-        g_menu_append_section(tiling, nullptr, G_MENU_MODEL(part));
-        g_object_unref(part);
-        part = g_menu_new();
-        AppendItem(part, "Side by Side", "win.tile-arrange", "side-by-side");
-        AppendItem(part, "Stacked", "win.tile-arrange", "stacked");
-        AppendItem(part, "Grid", "win.tile-arrange", "grid");
-        g_menu_append_section(tiling, nullptr, G_MENU_MODEL(part));
-        g_object_unref(part);
-        part = g_menu_new();
-        g_menu_append(part, "Next Tile", "win.next-tile");
-        g_menu_append(part, "Previous Tile", "win.previous-tile");
-        g_menu_append(part, "Follower Mode", "win.tile-follower");
-        g_menu_append_section(tiling, nullptr, G_MENU_MODEL(part));
-        g_object_unref(part);
-        g_menu_append_submenu(section, "Tiling", G_MENU_MODEL(tiling));
-        g_object_unref(tiling);
-    }
-    g_menu_append_section(menu, nullptr, G_MENU_MODEL(section));
-    g_object_unref(section);
-    // Profiles (#157): each opens a window of its own Summit.
-    section = g_menu_new();
-    fProfilesMenu = g_menu_new();
-    g_menu_append_submenu(section, "Profiles", G_MENU_MODEL(fProfilesMenu));
-    g_menu_append_section(menu, nullptr, G_MENU_MODEL(section));
-    g_object_unref(section);
-    section = g_menu_new();
-    g_menu_append(section, "Preferences", "app.preferences");
-    g_menu_append(section, "Keyboard Shortcuts", "win.show-help-overlay");
-    g_menu_append(section, "Check for Updates…", "win.check-updates");
-    g_menu_append(section, "Run Setup Again…", "win.run-setup");
-    g_menu_append(section, "About Summit", "app.about");
-    g_menu_append(section, "Close Window", "win.close-window");
-    g_menu_append(section, "Quit", "app.quit");
-    g_menu_append_section(menu, nullptr, G_MENU_MODEL(section));
-    g_object_unref(section);
-    auto* menuButton = gtk_menu_button_new();
-    fMenuButton = menuButton;
-    gtk_menu_button_set_icon_name(GTK_MENU_BUTTON(menuButton), "open-menu-symbolic");
-    gtk_menu_button_set_menu_model(GTK_MENU_BUTTON(menuButton), G_MENU_MODEL(menu));
-    gtk_menu_button_set_primary(GTK_MENU_BUTTON(menuButton), TRUE);
-    gtk_widget_set_tooltip_text(menuButton, "Main Menu");
-    g_object_unref(menu);
+    fMenuButton = buildMainMenu();
     fillMainMenus();
-    g_signal_connect(menuButton, "notify::active", G_CALLBACK(+[](GtkMenuButton* button, GParamSpec*, BrowserWindow* self) {
-        if (gtk_menu_button_get_active(button))
-            self->fillMainMenus();
-    }), this);
-    adw_header_bar_pack_end(ADW_HEADER_BAR(header), menuButton);
-    adw_header_bar_pack_end(ADW_HEADER_BAR(header), buildDownloadsButton());
+    adw_header_bar_pack_end(ADW_HEADER_BAR(header), fMenuButton);
+    adw_header_bar_pack_end(ADW_HEADER_BAR(header), fToolbarEnd);
+    gtk_box_prepend(GTK_BOX(fToolbarEnd), buildDownloadsButton());
     fBookmark = gtk_toggle_button_new();
     gtk_button_set_icon_name(GTK_BUTTON(fBookmark), "non-starred-symbolic");
     gtk_widget_set_tooltip_text(fBookmark, "Bookmark This Page");
     gtk_actionable_set_action_name(GTK_ACTIONABLE(fBookmark), "win.bookmark");
     gtk_widget_add_css_class(fBookmark, "summit-bookmark");
     // Page Tweaks (#637) and what other tabs play (#646).
-    adw_header_bar_pack_end(ADW_HEADER_BAR(header), buildTweaksButton());
-    adw_header_bar_pack_end(ADW_HEADER_BAR(header), buildMediaButton());
+    gtk_box_prepend(GTK_BOX(fToolbarEnd), headerSlot(buildTweaksButton(), 1));
+    gtk_box_prepend(GTK_BOX(fToolbarEnd), headerSlot(buildMediaButton(), 1));
     // The VPN button (#333), left of the shield.
-    adw_header_bar_pack_end(ADW_HEADER_BAR(header), buildVpnButton());
+    gtk_box_prepend(GTK_BOX(fToolbarEnd), headerSlot(buildVpnButton(), 2));
     // Reader view, shown for pages with an article.
     fReader = gtk_toggle_button_new();
     gtk_button_set_icon_name(GTK_BUTTON(fReader), "view-paged-symbolic");
     gtk_widget_set_tooltip_text(fReader, "Show Reader View");
     gtk_actionable_set_action_name(GTK_ACTIONABLE(fReader), "win.reader");
     gtk_widget_set_visible(fReader, FALSE);
-    adw_header_bar_pack_end(ADW_HEADER_BAR(header), fReader);
+    gtk_box_prepend(GTK_BOX(fToolbarEnd), headerSlot(fReader, 2));
     // The capture button (#439): shown while the page uses the camera,
     // microphone or screen; its menu pauses or stops each.
     // The page's feeds (#335): one opens its preview, more a menu of them.
     fFeed = gtk_button_new_from_icon_name("application-rss+xml-symbolic");
     gtk_actionable_set_action_name(GTK_ACTIONABLE(fFeed), "win.feed");
     gtk_widget_set_visible(fFeed, FALSE);
-    adw_header_bar_pack_end(ADW_HEADER_BAR(header), fFeed);
+    gtk_box_prepend(GTK_BOX(fToolbarEnd), headerSlot(fFeed, 2));
     // A site's .onion address (Onion-Location, #556): opens it with Tor.
     fOnion = gtk_button_new_with_label(".onion");
     gtk_actionable_set_action_name(GTK_ACTIONABLE(fOnion), "win.onion-location");
     gtk_widget_set_visible(fOnion, FALSE);
-    adw_header_bar_pack_end(ADW_HEADER_BAR(header), fOnion);
+    gtk_box_prepend(GTK_BOX(fToolbarEnd), headerSlot(fOnion, 1));
     // An off-the-record tab (#345): the mask, whose menu names the site and
     // ends the visit (as air/OS's address-field indicator).
     fOffTheRecord = gtk_menu_button_new();
@@ -1071,20 +957,20 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     gtk_menu_button_set_always_show_arrow(GTK_MENU_BUTTON(fOffTheRecord), FALSE);
     gtk_widget_add_css_class(fOffTheRecord, "accent");
     gtk_widget_set_visible(fOffTheRecord, FALSE);
-    adw_header_bar_pack_end(ADW_HEADER_BAR(header), fOffTheRecord);
+    gtk_box_prepend(GTK_BOX(fToolbarEnd), fOffTheRecord);
     // Translation (#334): shown for a page in another language; its menu
     // translates, restores and sets the rules.
     // The window's profile, once there is more than one (#157).
     fProfileLabel = gtk_label_new(nullptr);
     gtk_widget_set_margin_start(fProfileLabel, 6);
     gtk_widget_set_visible(fProfileLabel, FALSE);
-    adw_header_bar_pack_end(ADW_HEADER_BAR(header), fProfileLabel);
+    gtk_box_prepend(GTK_BOX(fToolbarEnd), headerSlot(fProfileLabel, 1));
     if (fModel->isTor()) {
         auto* badge = gtk_label_new("Tor");
         gtk_widget_add_css_class(badge, "summit-tor-badge");
         gtk_widget_set_valign(badge, GTK_ALIGN_CENTER);
         gtk_widget_set_tooltip_text(badge, "A private window with Tor: its pages go through the Tor network");
-        adw_header_bar_pack_end(ADW_HEADER_BAR(header), badge);
+        gtk_box_prepend(GTK_BOX(fToolbarEnd), badge);
     }
     profilesChanged();
     // An MCP client in control of the tab (#648): Stop ends its session.
@@ -1097,31 +983,37 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
         if (!self->fAgentSession.empty())
             browser().mcp().stop(self->fAgentSession);
     }), this);
-    adw_header_bar_pack_end(ADW_HEADER_BAR(header), fStopAgent);
+    gtk_box_prepend(GTK_BOX(fToolbarEnd), fStopAgent);
     fTranslate = gtk_toggle_button_new();
     gtk_button_set_icon_name(GTK_BUTTON(fTranslate),
         gtk_icon_theme_has_icon(gtk_icon_theme_get_for_display(gdk_display_get_default()), "translate-symbolic")
             ? "translate-symbolic" : "preferences-desktop-locale-symbolic");
     gtk_actionable_set_action_name(GTK_ACTIONABLE(fTranslate), "win.translate-menu");
     gtk_widget_set_visible(fTranslate, FALSE);
-    adw_header_bar_pack_end(ADW_HEADER_BAR(header), fTranslate);
+    gtk_box_prepend(GTK_BOX(fToolbarEnd), headerSlot(fTranslate, 2));
     fCapture = gtk_menu_button_new();
     gtk_menu_button_set_icon_name(GTK_MENU_BUTTON(fCapture), "camera-web-symbolic");
     gtk_widget_set_visible(fCapture, FALSE);
-    adw_header_bar_pack_end(ADW_HEADER_BAR(header), fCapture);
+    gtk_box_prepend(GTK_BOX(fToolbarEnd), fCapture);
     // Extension actions.
     fActionButtons = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-    adw_header_bar_pack_end(ADW_HEADER_BAR(header), fActionButtons);
+    gtk_box_prepend(GTK_BOX(fToolbarEnd), fActionButtons);
     fActionMenuButton = gtk_menu_button_new();
     gtk_menu_button_set_icon_name(GTK_MENU_BUTTON(fActionMenuButton), "view-more-symbolic");
-    gtk_widget_set_tooltip_text(fActionMenuButton, "Extension actions");
+    gtk_widget_set_tooltip_text(fActionMenuButton, "Extension Actions");
     auto* actionPanel = gtk_popover_new();
     fMenuActions = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
-    gtk_popover_set_child(GTK_POPOVER(actionPanel), fMenuActions);
+    // It scrolls where it is too long: a popover with no room does not open.
+    auto* actionScroll = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(actionScroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_propagate_natural_width(GTK_SCROLLED_WINDOW(actionScroll), TRUE);
+    gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(actionScroll), TRUE);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(actionScroll), fMenuActions);
+    gtk_popover_set_child(GTK_POPOVER(actionPanel), actionScroll);
     gtk_menu_button_set_popover(GTK_MENU_BUTTON(fActionMenuButton), actionPanel);
-    adw_header_bar_pack_end(ADW_HEADER_BAR(header), fActionMenuButton);
+    gtk_box_prepend(GTK_BOX(fToolbarEnd), fActionMenuButton);
     gtk_widget_set_visible(fActionMenuButton, FALSE);
-    adw_header_bar_pack_end(ADW_HEADER_BAR(header), fBookmark);
+    gtk_box_prepend(GTK_BOX(fToolbarEnd), headerSlot(fBookmark, 2));
 
     fTabView = GTK_WIDGET(adw_tab_view_new());
     fTabBar = GTK_WIDGET(adw_tab_bar_new());
@@ -1175,6 +1067,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     fFindBar = gtk_search_bar_new();
     auto* findBox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     fFindEntry = gtk_search_entry_new();
+    NameField(fFindEntry, "Find in page");
     gtk_widget_set_size_request(fFindEntry, 280, -1);
     auto* previous = gtk_button_new_from_icon_name("go-up-symbolic");
     gtk_actionable_set_action_name(GTK_ACTIONABLE(previous), "win.find-previous");
@@ -1249,7 +1142,9 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
                 GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
             g_object_unref(provider);
         }
-        auto* drop = gtk_drop_target_new(ADW_TYPE_TAB_PAGE, GDK_ACTION_MOVE);
+        auto* drop = gtk_drop_target_new(G_TYPE_INVALID, GDK_ACTION_MOVE);
+        GType types[] = { ADW_TYPE_TAB_PAGE, pinDragType() };
+        gtk_drop_target_set_gtypes(drop, types, 2);
         gtk_drop_target_set_preload(drop, TRUE);
         gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(drop), GTK_PHASE_CAPTURE);
         auto motion = +[](GtkDropTarget* target, double x, double y, BrowserWindow* self) -> GdkDragAction {
@@ -1267,11 +1162,12 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
             gtk_widget_set_visible(self->fTileDropPanel, FALSE);
             if (self->foreignDraggedTab(value))
                 return self->dropForeignTab(value);
-            Tab* tab = G_VALUE_HOLDS(value, ADW_TYPE_TAB_PAGE) ? self->tabForPage(ADW_TAB_PAGE(g_value_get_object(value))) : nullptr;
+            Tab* tab = self->draggedToPage(value);
             if (!tab)
                 return FALSE;
             // The tab bar's drag ends here: no new window.
-            self->fPageAreaDrop = true;
+            if (G_VALUE_HOLDS(value, ADW_TYPE_TAB_PAGE))
+                self->fPageAreaDrop = true;
             // Dropped where it cannot tile: the page goes back to its place.
             if (auto drop = self->fModel->tileDropAt(*tab, static_cast<float>(x), static_cast<float>(y))) {
                 self->fTileDropTab = tab->id();
@@ -1316,7 +1212,15 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     auto* noticeClose = gtk_button_new_from_icon_name("window-close-symbolic");
     gtk_widget_add_css_class(noticeClose, "flat");
     gtk_widget_set_tooltip_text(noticeClose, "Close");
-    g_signal_connect(noticeClose, "clicked", G_CALLBACK(+[](GtkButton*, BrowserWindow* self) { self->closeActionNotice(); }), this);
+    g_signal_connect(noticeClose, "clicked", G_CALLBACK(+[](GtkButton*, BrowserWindow* self) {
+        std::function<void()> closed;
+        for (auto& action : self->fNoticeActions)
+            if (action.label.empty())
+                closed = std::move(action.run);
+        self->closeActionNotice();
+        if (closed)
+            closed();
+    }), this);
     gtk_action_bar_pack_end(GTK_ACTION_BAR(fActionNotice), noticeClose);
     gtk_action_bar_pack_end(GTK_ACTION_BAR(fActionNotice), fActionNoticeButtons);
     gtk_action_bar_set_revealed(GTK_ACTION_BAR(fActionNotice), FALSE);
@@ -1446,6 +1350,13 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(fToolbarView), fTitleBar);
     adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(fToolbarView), header);
     adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(fToolbarView), fBookmarksRow);
+    fBlockingBanner = adw_banner_new("");
+    adw_banner_set_use_markup(ADW_BANNER(fBlockingBanner), FALSE);
+    gtk_widget_set_visible(fBlockingBanner, FALSE);
+    g_signal_connect(fBlockingBanner, "button-clicked", G_CALLBACK(+[](AdwBanner*, BrowserWindow* self) {
+        desktop::Browser::shared().extensions().dismissBlockingFaults();
+    }), this);
+    adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(fToolbarView), fBlockingBanner);
     // The extension sidebar's place, left of the pages (#389, as air/OS's).
     fSidebarBox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_widget_set_size_request(fSidebarBox, 180, -1);
@@ -1476,7 +1387,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     gtk_paned_set_shrink_start_child(GTK_PANED(fSidebarPaned), FALSE);
     gtk_paned_set_shrink_end_child(GTK_PANED(fSidebarPaned), FALSE);
     gtk_paned_set_position(GTK_PANED(fSidebarPaned), 300);
-    // The vertical tabs' sidebar (Arc's layout), from top to bottom: a fixed
+    // The vertical tabs' sidebar, from top to bottom: a fixed
     // header (the sidebar toggle; New Tab, the extensions' tab-strip actions
     // and List All Tabs at its end), then, scrolling together, the pinned
     // tabs' tiles, the bookmarks bar's items, a divider and the other tabs.
@@ -1488,6 +1399,9 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
             gtk_css_provider_load_from_string(provider,
                 ".summit-tab-sidebar-header { padding: 4px 6px; }"
                 ".summit-tab-sidebar-header button { min-width: 28px; min-height: 28px; padding: 2px; }"
+                ".summit-side-toolbar { padding: 4px 6px 0 6px; border-spacing: 2px; }"
+                ".summit-side-toolbar button { min-width: 28px; min-height: 28px; padding: 2px; }"
+                ".summit-side-toolbar windowcontrols > button { min-width: 22px; min-height: 22px; padding: 3px; }"
                 ".summit-pinned-grid { padding: 4px 8px 2px 8px; }"
                 ".summit-pinned-grid > flowboxchild { padding: 2px; background: none; }"
                 "button.summit-pinned-tile { min-width: 36px; min-height: 32px; padding: 0; border-radius: 8px;"
@@ -1531,6 +1445,29 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     gtk_box_append(GTK_BOX(fTabHeader), fCollapseTabs);
     gtk_box_append(GTK_BOX(fTabHeader), fTabHeaderSpace);
     gtk_box_append(GTK_BOX(fTabHeader), fAllTabsButton);
+    // Above it, with the address field in the sidebar: the window's buttons,
+    // Back, Forward, Reload and the main menu; then the field.
+    fSideBar = gtk_window_handle_new();
+    {
+        auto* row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+        gtk_widget_add_css_class(row, "toolbar");
+        gtk_widget_add_css_class(row, "summit-side-toolbar");
+        auto* space = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+        gtk_widget_set_hexpand(space, TRUE);
+        auto* start = gtk_window_controls_new(GTK_PACK_START);
+        auto* end = gtk_window_controls_new(GTK_PACK_END);
+        for (auto* controls : { start, end })
+            g_object_bind_property(controls, "empty", controls, "visible", static_cast<GBindingFlags>(G_BINDING_SYNC_CREATE | G_BINDING_INVERT_BOOLEAN));
+        gtk_box_append(GTK_BOX(row), start);
+        gtk_box_append(GTK_BOX(row), space);
+        gtk_box_append(GTK_BOX(row), end);
+        gtk_window_handle_set_child(GTK_WINDOW_HANDLE(fSideBar), row);
+    }
+    fSideAddress = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_widget_add_css_class(fSideAddress, "toolbar");
+    gtk_widget_add_css_class(fSideAddress, "summit-side-toolbar");
+    gtk_widget_set_visible(fSideBar, FALSE);
+    gtk_widget_set_visible(fSideAddress, FALSE);
 
     // Not a pin inside a folder, nor a tab of a closed group (#736).
     fPinnedFilter = GTK_FILTER(gtk_custom_filter_new(+[](gpointer page, gpointer self) -> gboolean {
@@ -1558,16 +1495,19 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     // pinned, in a selection kept in step with the view's).
     auto* factory = gtk_signal_list_item_factory_new();
     g_signal_connect(factory, "bind", G_CALLBACK(+[](GtkListItemFactory*, GtkListItem* item, gpointer data) {
-        auto* page = ADW_TAB_PAGE(gtk_list_item_get_item(item));
         auto* self = static_cast<BrowserWindow*>(data);
+        if (self->bindPin(item))
+            return;
+        auto* page = ADW_TAB_PAGE(gtk_list_item_get_item(item));
         auto* row = self->sidebarRow(page, VerticalTab(ADW_TAB_VIEW(self->fTabView), page, item,
             G_OBJECT(g_action_map_lookup_action(G_ACTION_MAP(self->fWindow), "collapse-tabs"))));
         gtk_list_item_set_child(item, row);
         self->fillSidebarRow(row);
     }), this);
-    g_signal_connect(factory, "unbind", G_CALLBACK(+[](GtkListItemFactory*, GtkListItem* item, gpointer) {
+    g_signal_connect(factory, "unbind", G_CALLBACK(+[](GtkListItemFactory*, GtkListItem* item, BrowserWindow* self) {
+        self->unbindPin(item);
         gtk_list_item_set_child(item, nullptr);
-    }), nullptr);
+    }), this);
     fTabList = gtk_list_view_new(nullptr, factory);
     gtk_widget_add_css_class(fTabList, "navigation-sidebar");
     auto* sections = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
@@ -1580,8 +1520,16 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(fTabSections), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(fTabSections), sections);
     gtk_widget_set_vexpand(fTabSections, TRUE);
-    fTabColumn = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    auto* sectionsScroll = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(fTabSections));
+    g_signal_connect_swapped(sectionsScroll, "value-changed", G_CALLBACK(+[](BrowserWindow* self) {
+        self->fTabListTries = 0;
+        self->followTabListSoon();
+    }), this);
+    g_signal_connect_swapped(sectionsScroll, "changed", G_CALLBACK(+[](BrowserWindow* self) { self->followTabListSoon(); }), this);
+    fTabColumn = NewThemeColumn();
     gtk_widget_add_css_class(fTabColumn, "summit-tab-sidebar");
+    gtk_box_append(GTK_BOX(fTabColumn), fSideBar);
+    gtk_box_append(GTK_BOX(fTabColumn), fSideAddress);
     gtk_box_append(GTK_BOX(fTabColumn), fTabHeader);
     gtk_box_append(GTK_BOX(fTabColumn), fTabSections);
     // The media and call cards (#646) at the sidebar's foot.
@@ -1615,10 +1563,12 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
         gtk_event_controller_set_propagation_phase(release, GTK_PHASE_CAPTURE);
         g_signal_connect(release, "event", G_CALLBACK(+[](GtkEventControllerLegacy*, GdkEvent* event, BrowserWindow* self) -> gboolean {
             const auto type = gdk_event_get_event_type(event);
-            if (type == GDK_BUTTON_PRESS || type == GDK_TOUCH_BEGIN)
+            if (type == GDK_BUTTON_PRESS || type == GDK_TOUCH_BEGIN) {
                 self->fTabPanePressed = true;
-            else if (type == GDK_BUTTON_RELEASE || type == GDK_TOUCH_END || type == GDK_TOUCH_CANCEL) {
+                self->limitTabPane();
+            } else if (type == GDK_BUTTON_RELEASE || type == GDK_TOUCH_END || type == GDK_TOUCH_CANCEL) {
                 self->fTabPanePressed = false;
+                self->limitTabPane();
                 self->tabPaneDragEnded();
             }
             return FALSE;
@@ -1674,11 +1624,11 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
         g_idle_add_once([](gpointer data) {
             auto* fill = static_cast<Fill*>(data);
             auto* self = fill->self;
-            if (self->fTypedAddress.size() <= fill->text.size() && fill->text.compare(0, self->fTypedAddress.size(), self->fTypedAddress) == 0
+            if (self->fEditingAddress && self->addressHasFocus() && self->fTypedAddress.size() <= fill->text.size() && fill->text.compare(0, self->fTypedAddress.size(), self->fTypedAddress) == 0
                 && static_cast<long>(g_utf8_strlen(self->fTypedAddress.c_str(), -1)) == fill->typed) {
                 self->fSettingAddress = true;
                 gtk_editable_set_text(GTK_EDITABLE(self->fAddress), fill->text.c_str());
-                gtk_editable_select_region(GTK_EDITABLE(self->fAddress), fill->typed, -1);
+                self->selectAddressFrom(int(fill->typed));
                 self->fSettingAddress = false;
             }
             delete fill;
@@ -1691,6 +1641,30 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
             return self->escapeAddress();
         if (self->siteSearchKey(keyval, state))
             return TRUE;
+        // Ctrl+Enter: www. and .com around one word; Alt+Enter: in a new tab
+        // (#824). The two go together.
+        if ((state & (GDK_CONTROL_MASK | GDK_ALT_MASK)) && (keyval == GDK_KEY_Return || keyval == GDK_KEY_KP_Enter || keyval == GDK_KEY_ISO_Enter)) {
+            self->fModel->setGoInNewTab(state & GDK_ALT_MASK);
+            const bool chosen = gtk_widget_get_visible(self->fSuggestions) && gtk_list_box_get_selected_row(GTK_LIST_BOX(self->fSuggestionList));
+            // Not what was filled in after the typed letters (selected).
+            int start = 0;
+            int end = 0;
+            const bool filled = gtk_editable_get_selection_bounds(GTK_EDITABLE(self->fAddress), &start, &end) && start > 0
+                && end == static_cast<int>(gtk_entry_get_text_length(GTK_ENTRY(self->fAddress)));
+            g_autofree char* typed = gtk_editable_get_chars(GTK_EDITABLE(self->fAddress), 0, filled ? start : -1);
+            const auto word = (state & GDK_CONTROL_MASK) && !chosen && !self->fModel->siteSearch().Active()
+                ? summit::WordAddress(typed) : std::string();
+            if (word.empty())
+                self->activateAddress();
+            else {
+                self->hideSuggestions();
+                self->fEditingAddress = false;
+                self->fModel->goTyped(word);
+                self->focusPage();
+            }
+            self->fModel->setGoInNewTab(false);
+            return TRUE;
+        }
         if ((keyval == GDK_KEY_Down || keyval == GDK_KEY_Up) && gtk_widget_get_visible(self->fSuggestions)) {
             auto* list = GTK_LIST_BOX(self->fSuggestionList);
             auto* row = gtk_list_box_get_selected_row(list);
@@ -1720,22 +1694,60 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     gtk_widget_add_controller(fAddress, addressKeys);
     auto* addressFocus = gtk_event_controller_focus_new();
     g_signal_connect(addressFocus, "leave", G_CALLBACK(+[](GtkEventControllerFocus*, BrowserWindow* self) {
-        if (self->downloadsClosing())
+        if (self->fMovingAddress || self->downloadsClosing())
             return;
         self->hideSuggestions();
         self->fEditingAddress = false;
         self->updateAddress(true);
     }), this);
     g_signal_connect(addressFocus, "enter", G_CALLBACK(+[](GtkEventControllerFocus*, BrowserWindow* self) {
-        if (self->downloadsClosing())
+        if (self->fMovingAddress || self->downloadsClosing())
             return;
         // Select it all, as other browsers do, once GTK has placed the cursor.
-        g_idle_add_once([](gpointer data) {
+        // Not what was typed since: on a busy computer letters come before
+        // the idle callback, and the next key would replace them all.
+        g_clear_handle_id(&self->fSelectAddress, g_source_remove);
+        self->fSelectAddress = g_idle_add_once([](gpointer data) {
             auto* self = static_cast<BrowserWindow*>(data);
+            self->fSelectAddress = 0;
+            if (self->fEditingAddress)
+                return;
             gtk_editable_select_region(GTK_EDITABLE(self->fAddress), 0, -1);
         }, self);
     }), this);
     gtk_widget_add_controller(fAddress, addressFocus);
+    // A double click selects the word at the text cursor (GtkText), which the
+    // selection above has put at the end: under the pointer with it, first.
+    // Nor does that selection come after the word's, on a busy computer.
+    if (auto* text = gtk_editable_get_delegate(GTK_EDITABLE(fAddress)); GTK_IS_TEXT(text)) {
+        auto* wordClick = gtk_gesture_click_new();
+        gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(wordClick), GTK_PHASE_CAPTURE);
+        g_signal_connect(wordClick, "pressed", G_CALLBACK(+[](GtkGestureClick* gesture, int presses, double x, double, BrowserWindow* self) {
+            if (presses != 2)
+                return;
+            g_clear_handle_id(&self->fSelectAddress, g_source_remove);
+            auto* text = GTK_TEXT(gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(gesture)));
+            // The last place that is not right of the pointer.
+            int from = 0;
+            for (int to = gtk_entry_buffer_get_length(gtk_text_get_buffer(text)); from < to;) {
+                const int middle = (from + to + 1) / 2;
+                graphene_rect_t place;
+                gtk_text_compute_cursor_extents(text, middle, &place, nullptr);
+                if (place.origin.x <= x)
+                    from = middle;
+                else
+                    to = middle - 1;
+            }
+            // In front of a word's first letter GTK takes the sign before it
+            // too: behind that letter then.
+            const char* address = gtk_editable_get_text(GTK_EDITABLE(text));
+            const char* letter = g_utf8_offset_to_pointer(address, from);
+            if (from > 0 && *letter && g_unichar_isalnum(g_utf8_get_char(letter)) && !g_unichar_isalnum(g_utf8_get_char(g_utf8_prev_char(letter))))
+                ++from;
+            gtk_editable_set_position(GTK_EDITABLE(text), from);
+        }), this);
+        gtk_widget_add_controller(GTK_WIDGET(text), GTK_EVENT_CONTROLLER(wordClick));
+    }
 
     // Tabs.
     g_signal_connect(fTabView, "notify::selected-page", G_CALLBACK(+[](AdwTabView* view, GParamSpec*, BrowserWindow* self) {
@@ -1761,97 +1773,14 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     g_signal_connect(fTabView, "page-reordered", G_CALLBACK(+[](AdwTabView*, AdwTabPage* page, int position, BrowserWindow* self) {
         // The strip's places are those of its tabs alone (#685).
         if (auto* tab = self->fSyncingStrip ? nullptr : self->tabForPage(page); tab && self->stripPosition(*tab) != position)
-            self->fModel->move(*tab, self->fModel->indexForStrip(position, tab));
+            self->fModel->moveByUser(*tab, self->fModel->indexForStrip(position, tab));
     }), this);
     g_signal_connect(fTabView, "indicator-activated", G_CALLBACK(+[](AdwTabView*, AdwTabPage* page, BrowserWindow* self) {
         if (auto* tab = self->tabForPage(page))
             browser().setMuted(*tab, !tab->muted());
     }), this);
     // The tab menu (a right click on a tab): for the tab it opened on.
-    auto* tabMenu = g_menu_new();
-    auto* tabSection = g_menu_new();
-    g_menu_append(tabSection, "Reload", "win.tab-reload");
-    g_menu_append(tabSection, "Duplicate Tab", "win.tab-duplicate");
-    g_menu_append(tabSection, "Pin Tab", "win.tab-pinned");
-    fPinMenu = g_menu_new();
-    g_menu_append_section(tabSection, nullptr, G_MENU_MODEL(fPinMenu));
-    g_object_unref(fPinMenu);
-    g_menu_append(tabSection, "Mute Tab", "win.tab-muted");
-    fMuteMenu = g_menu_new();
-    g_menu_append_section(tabSection, nullptr, G_MENU_MODEL(fMuteMenu));
-    g_object_unref(fMuteMenu);
-    // As air/OS's tab menu: frees what the page holds (it loads again when
-    // selected), and Forget This Site… for the tab's site (#328).
-    g_menu_append(tabSection, "Unload Tab", "win.tab-unload");
-    g_menu_append(tabSection, "Unload Other Tabs", "win.tab-unload-others");
-    // Copy Address, or Copy Addresses for highlighted tabs (#633): the
-    // label is set as the menu opens.
-    fCopyAddressMenu = g_menu_new();
-    g_menu_append_section(tabSection, nullptr, G_MENU_MODEL(fCopyAddressMenu));
-    g_object_unref(fCopyAddressMenu);
-    fSendTabMenu = g_menu_new();
-    g_menu_append_section(tabSection, nullptr, G_MENU_MODEL(fSendTabMenu));
-    g_object_unref(fSendTabMenu);
-    if (!fModel->isPrivate())
-        g_menu_append(tabSection, "Forget This Site…", "win.tab-forget-site");
-    g_menu_append_section(tabMenu, nullptr, G_MENU_MODEL(tabSection));
-    g_object_unref(tabSection);
-    // The tab's name and icon (#712), Tidy Tabs and Undo (#723, #724):
-    // filled as the menu opens (fillTabNameMenu).
-    fTabNameMenu = g_menu_new();
-    g_menu_append_section(tabMenu, nullptr, G_MENU_MODEL(fTabNameMenu));
-    g_object_unref(fTabNameMenu);
-    fTabUndoMenu = g_menu_new();
-    // Off the record (#345): filled as the menu opens.
-    fOtrSection = g_menu_new();
-    g_menu_append_section(tabMenu, nullptr, G_MENU_MODEL(fOtrSection));
-    // Containers (#634, #635): Reopen in ▸ and Always Open This Site in ▸,
-    // filled as the menu opens; none in private and Tor windows.
-    fContainerSection = g_menu_new();
-    g_menu_append_section(tabMenu, nullptr, G_MENU_MODEL(fContainerSection));
-    // Tab tiling (#336): the window's other tabs, filled as the menu opens.
-    tabSection = g_menu_new();
-    fTileWithMenu = g_menu_new();
-    g_menu_append_submenu(tabSection, "Tile with", G_MENU_MODEL(fTileWithMenu));
-    g_menu_append(tabSection, "Untile Tab", "win.tab-untile");
-    g_menu_append_section(tabMenu, nullptr, G_MENU_MODEL(tabSection));
-    g_object_unref(tabSection);
-    // Tab groups, as air/OS's: a new one or one of the window's; for a
-    // grouped tab, its group's items too. Filled as the menu opens.
-    tabSection = g_menu_new();
-    fGroupMenu = g_menu_new();
-    g_menu_append_submenu(tabSection, "Add Tab to Group", G_MENU_MODEL(fGroupMenu));
-    g_menu_append(tabSection, "Remove from Group", "win.tab-group-remove");
-    g_menu_append_section(tabMenu, nullptr, G_MENU_MODEL(tabSection));
-    g_object_unref(tabSection);
-    fGroupSection = g_menu_new();
-    g_menu_append_section(tabMenu, nullptr, G_MENU_MODEL(fGroupSection));
-    fTabSpaceSection = g_menu_new();
-    g_menu_append_section(tabMenu, nullptr, G_MENU_MODEL(fTabSpaceSection));
-    g_object_unref(fTabSpaceSection);
-    fTabMoveMenu = g_menu_new();
-    g_menu_append_section(tabMenu, nullptr, G_MENU_MODEL(fTabMoveMenu));
-    g_object_unref(fTabMoveMenu);
-    tabSection = g_menu_new();
-    g_menu_append(tabSection, "Close Tab", "win.tab-close");
-    g_menu_append(tabSection, "Close Other Tabs", "win.tab-close-others");
-    g_menu_append(tabSection, "Close Tabs to the Left", "win.tab-close-left");
-    g_menu_append(tabSection, "Close Tabs to the Right", "win.tab-close-right");
-    // Tab hygiene (#633).
-    g_menu_append(tabSection, "Close Duplicate Tabs", "win.tab-close-duplicates");
-    {
-        auto* sort = g_menu_new();
-        AppendItem(sort, "By Site", "win.tab-sort", "site");
-        AppendItem(sort, "By Title", "win.tab-sort", "title");
-        g_menu_append_submenu(tabSection, "Sort Tabs", G_MENU_MODEL(sort));
-        g_object_unref(sort);
-    }
-    g_menu_append(tabSection, "Bookmark All Tabs", "win.bookmark-all-tabs");
-    g_menu_append(tabSection, "Reopen Closed Tab", "win.reopen-tab");
-    g_menu_append_section(tabMenu, nullptr, G_MENU_MODEL(fTabUndoMenu));
-    g_object_unref(fTabUndoMenu);
-    g_menu_append_section(tabMenu, nullptr, G_MENU_MODEL(tabSection));
-    g_object_unref(tabSection);
+    auto* tabMenu = buildTabMenu();
     adw_tab_view_set_menu_model(ADW_TAB_VIEW(fTabView), G_MENU_MODEL(tabMenu));
     g_object_unref(tabMenu);
     g_signal_connect(fTabView, "setup-menu", G_CALLBACK(+[](AdwTabView*, AdwTabPage* page, BrowserWindow* self) {
@@ -1872,7 +1801,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
                 g_simple_action_set_state(G_SIMPLE_ACTION(action), g_variant_new_boolean(on));
         };
         state("tab-pinned", tab->pinned());
-        self->fillTabNameMenu();
+        self->fillTabChangeMenus();
         g_menu_remove_all(self->fPinMenu);
         if (tab->pinned() && !tab->offTheRecord() && tab->url() != tab->pinTarget()) {
             if (!tab->pinTarget().empty())
@@ -1900,15 +1829,19 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
         if (!tab->unrecorded())
             self->appendSendToDevice(self->fSendTabMenu, tab->url(), tab->title());
         state("tab-muted", tab->muted());
-        g_menu_remove_all(self->fTileWithMenu);
+        g_menu_remove_all(self->fTileWithSection);
+        auto* others = g_menu_new();
         for (const Tab* other : self->fModel->stripTabs()) {
             if (other == tab)
                 continue;
             std::string label = other->displayTitle();
             if (label.size() > 60)
                 label = label.substr(0, 57) + "…";
-            AppendItem(self->fTileWithMenu, label.c_str(), "win.tab-tile-with", std::to_string(other->id()));
+            AppendItem(others, label.c_str(), "win.tab-tile-with", std::to_string(other->id()));
         }
+        if (g_menu_model_get_n_items(G_MENU_MODEL(others)))
+            g_menu_append_submenu(self->fTileWithSection, "Tile with", G_MENU_MODEL(others));
+        g_object_unref(others);
         if (auto* action = g_action_map_lookup_action(G_ACTION_MAP(self->fWindow), "tab-untile"))
             g_simple_action_set_enabled(G_SIMPLE_ACTION(action), self->fModel->tilingOf(*tab) != nullptr);
         self->fillTabContainerMenus(*tab);
@@ -1927,14 +1860,12 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
         };
         enable("tab-move-window", self->fModel->tabs().size() > 1);
         enable("tab-group-remove", tab->group() != 0);
-        const auto strip = self->fModel->stripTabs();
-        enable("tab-close-others", strip.size() > 1);
-        enable("tab-close-right", !strip.empty() && strip.back() != tab);
-        enable("tab-close-left", std::any_of(strip.begin(), strip.end(),
-            [tab, before = true](auto* other) mutable { return (before = before && other != tab) && !other->pinned(); }));
+        enable("tab-close-others", !self->fModel->tabsBeside(*tab, summit::desktop::Window::Beside::Both).empty());
+        enable("tab-close-right", !self->fModel->tabsBeside(*tab, summit::desktop::Window::Beside::Right).empty());
+        enable("tab-close-left", !self->fModel->tabsBeside(*tab, summit::desktop::Window::Beside::Left).empty());
         enable("tab-copy-address", !tab->url().empty());
         enable("tab-unload", tab->view() && !self->fModel->onScreen(*tab));
-        enable("tab-forget-site", !Browser::shieldSite(*tab).empty());
+        enable("tab-forget-site", !Browser::siteToForget(*tab).empty());
     }), this);
     g_signal_connect(fTabView, "page-attached", G_CALLBACK(+[](AdwTabView*, AdwTabPage* page, int position, BrowserWindow* self) {
         if (!self->fSyncingStrip)
@@ -1974,6 +1905,16 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     auto stateChanged = +[](GObject*, GParamSpec*, BrowserWindow* self) { self->reportWindowState(); };
     g_signal_connect(fWindow, "notify::maximized", G_CALLBACK(stateChanged), this);
     g_signal_connect(fWindow, "notify::fullscreened", G_CALLBACK(stateChanged), this);
+    // Its normal size (#916): GTK leaves this one alone while the window is
+    // maximized, full screen or tiled.
+    auto sizeChanged = +[](GObject*, GParamSpec*, BrowserWindow* self) {
+        int width = 0, height = 0;
+        gtk_window_get_default_size(GTK_WINDOW(self->fWindow), &width, &height);
+        if (self->fModel && !self->fSettingFrame)
+            self->fModel->frameChanged(0, 0, width, height);
+    };
+    g_signal_connect(fWindow, "notify::default-width", G_CALLBACK(sizeChanged), this);
+    g_signal_connect(fWindow, "notify::default-height", G_CALLBACK(sizeChanged), this);
     g_signal_connect(fWindow, "realize", G_CALLBACK(+[](GtkWidget* widget, BrowserWindow* self) {
         if (GdkSurface* surface = gtk_native_get_surface(GTK_NATIVE(widget)))
             g_signal_connect(surface, "notify::state", G_CALLBACK(+[](GObject*, GParamSpec*, BrowserWindow* self) { self->reportWindowState(); }), self);
@@ -2088,6 +2029,9 @@ void BrowserWindow::closed()
     setExtensionTheme({ });
     // The model's tabs go now; the window's widgets with the window.
     browser().closeWindow(*model);
+    // The messages can go after this object.
+    g_clear_weak_pointer(&fZoomToast);
+    g_clear_weak_pointer(&fCrashToast);
     g_object_set_data(G_OBJECT(fWindow), "summit-browser-window", nullptr);
     // GTK destroys the window after this returns, and that fires signals
     // connected with this object: the surface's state, focus leaving the
@@ -2098,6 +2042,12 @@ void BrowserWindow::closed()
     disconnectHandlers(fWindow, this);
     if (fBarsBack)
         g_source_remove(std::exchange(fBarsBack, 0));
+    if (fSelectAddressAgain)
+        g_source_remove(std::exchange(fSelectAddressAgain, 0));
+    if (fSelectAddress)
+        g_source_remove(std::exchange(fSelectAddress, 0));
+    if (GdkFrameClock* clock = gtk_widget_get_frame_clock(fWindow))
+        g_signal_handlers_disconnect_by_data(clock, this);
     // And the window's actions (a shortcut while it goes).
     if (gchar** names = g_action_group_list_actions(G_ACTION_GROUP(fWindow))) {
         for (gchar** name = names; *name; ++name) {
@@ -2169,8 +2119,8 @@ void BrowserWindow::installActions()
             if (!SearchInPreferences(GTK_WINDOW(self->fWindow))) self->showFindBar(true);
         } },
         { "find-replace", [](BrowserWindow* self, GVariant*) { self->showReplaceBar(true); } },
-        { "find-next", [](BrowserWindow* self, GVariant*) { self->find(true, true); } },
-        { "find-previous", [](BrowserWindow* self, GVariant*) { self->find(false, true); } },
+        { "find-next", [](BrowserWindow* self, GVariant*) { self->findAgain(true); } },
+        { "find-previous", [](BrowserWindow* self, GVariant*) { self->findAgain(false); } },
         { "zoom-in", [](BrowserWindow* self, GVariant*) {
             if (auto* tab = self->selectedTab())
                 browser().zoom(*tab, 1);
@@ -2370,20 +2320,17 @@ void BrowserWindow::installActions()
             if (auto* tab = self->selectedTab(); tab && arrangement)
                 self->fModel->arrangeTiling(*tab, *arrangement);
         }, "s" },
-        { "next-tile", [](BrowserWindow* self, GVariant*) {
-            auto* tab = self->selectedTab();
-            const auto* tiling = tab ? self->fModel->tilingOf(*tab) : nullptr;
-            if (tiling)
-                if (auto* next = self->fModel->find(static_cast<uint64_t>(summit::NextTile(*tiling, static_cast<int64_t>(tab->id())))))
-                    self->fModel->select(*next);
+        { "next-tile", [](BrowserWindow* self, GVariant*) { self->fModel->stepTile(1); } },
+        { "previous-tile", [](BrowserWindow* self, GVariant*) { self->fModel->stepTile(-1); } },
+        { "split-view", [](BrowserWindow* self, GVariant*) {
+            if (auto error = self->fModel->toggleSplit(); !error.empty())
+                self->toast(error);
         } },
-        { "previous-tile", [](BrowserWindow* self, GVariant*) {
-            auto* tab = self->selectedTab();
-            const auto* tiling = tab ? self->fModel->tilingOf(*tab) : nullptr;
-            if (tiling)
-                if (auto* next = self->fModel->find(static_cast<uint64_t>(summit::NextTile(*tiling, static_cast<int64_t>(tab->id()), -1))))
-                    self->fModel->select(*next);
+        { "duplicate-tab", [](BrowserWindow* self, GVariant*) {
+            if (auto* tab = self->selectedTab(); tab && !tab->url().empty())
+                self->fModel->newTab(tab->url(), true, tab, 0, tab->container());
         } },
+        { "media-controls", [](BrowserWindow* self, GVariant*) { self->showMediaControls(); } },
         { "open-profile", [](BrowserWindow* self, GVariant* parameter) {
             if (auto error = browser().openProfile(g_variant_get_string(parameter, nullptr)); !error.empty())
                 self->toast(error);
@@ -2396,6 +2343,12 @@ void BrowserWindow::installActions()
         { "open-in-browser", [](BrowserWindow* self, GVariant*) {
             if (auto* tab = self->selectedTab(); tab && !tab->url().empty())
                 browser().openInBrowser(tab->url());
+        } },
+        { "vpn", [](BrowserWindow* self, GVariant*) {
+            if (gtk_widget_get_visible(self->fVpn))
+                self->withChrome([self] {
+                    self->revealSlot(self->fVpn, [self] { gtk_menu_button_popup(GTK_MENU_BUTTON(self->fVpn)); });
+                });
         } },
         { "onion-location", [](BrowserWindow* self, GVariant*) {
             if (auto* tab = self->selectedTab())
@@ -2431,14 +2384,15 @@ void BrowserWindow::installActions()
             GtkWidget* popover = gtk_popover_menu_new_from_model(G_MENU_MODEL(menu));
             g_object_unref(menu);
             gtk_widget_set_parent(popover, self->fFeed);
-            g_signal_connect(popover, "closed", G_CALLBACK(+[](GtkWidget* popover, gpointer) {
+            g_signal_connect(popover, "closed", G_CALLBACK(+[](GtkWidget* popover, BrowserWindow* self) {
+                self->hideRevealed(self->fFeed);
                 // After the item's action ran.
                 g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, [](gpointer data) -> gboolean {
                     gtk_widget_unparent(GTK_WIDGET(data));
                     return G_SOURCE_REMOVE;
                 }, g_object_ref(popover), g_object_unref);
-            }), nullptr);
-            gtk_popover_popup(GTK_POPOVER(popover));
+            }), self);
+            self->revealSlot(self->fFeed, [popover] { gtk_popover_popup(GTK_POPOVER(popover)); });
         } },
         { "feed-open", [](BrowserWindow* self, GVariant* parameter) {
             std::string url = g_variant_get_string(parameter, nullptr);
@@ -2486,6 +2440,8 @@ void BrowserWindow::installActions()
                 browser().newTorConnection(*tab);
         } },
         { "open-new-window", [](BrowserWindow* self, GVariant* parameter) {
+            if (!self->fModel->isPrivate())
+                browser().openWaitingSession(); // (from an app's window, #978)
             auto* application = ADW_APPLICATION(gtk_window_get_application(GTK_WINDOW(self->fWindow)));
             auto* window = BrowserWindow::create(application, self->fModel->isPrivate(), self->fModel->isTor());
             window->window().newTab(g_variant_get_string(parameter, nullptr));
@@ -2495,10 +2451,8 @@ void BrowserWindow::installActions()
             gdk_clipboard_set_text(gtk_widget_get_clipboard(self->fWindow), g_variant_get_string(parameter, nullptr));
         }, "s" },
         { "download", [](BrowserWindow* self, GVariant* parameter) {
-            if (auto* tab = self->selectedTab(); tab && tab->view()) {
-                browser().noteUserGesture();
-                webkit_web_view_download_uri(tab->view(), g_variant_get_string(parameter, nullptr));
-            }
+            if (auto* tab = self->selectedTab())
+                browser().downloadAddress(*tab, g_variant_get_string(parameter, nullptr));
         }, "s" },
         { "lock-private-windows", [](BrowserWindow*, GVariant*) { browser().lockPrivateWindows(); } },
         { "save-link-as", [](BrowserWindow* self, GVariant* parameter) {
@@ -2546,7 +2500,7 @@ void BrowserWindow::installActions()
         } },
         { "print", [](BrowserWindow* self, GVariant*) {
             if (auto* tab = self->selectedTab())
-                self->printTab(*tab, 0);
+                browser().printTab(*tab, 0);
         } },
         { "sidebar", [](BrowserWindow* self, GVariant* parameter) {
             browser().extensions().toggleSidebar(*self->fModel, g_variant_get_string(parameter, nullptr));
@@ -2569,8 +2523,10 @@ void BrowserWindow::installActions()
         } },
         { "copy-clean-link", [](BrowserWindow* self, GVariant*) {
             // The page's address without its tracking parameters (#324).
-            if (auto* tab = self->selectedTab(); tab && !tab->url().empty())
+            if (auto* tab = self->selectedTab(); tab && !tab->url().empty()) {
                 gdk_clipboard_set_text(gtk_widget_get_clipboard(self->fWindow), browser().protections().cleanForSharing(tab->url()).c_str());
+                self->toast("Copied a clean link to the page");
+            }
         } },
         // Copy Address, Copy as Markdown and Copy Link with Highlight (#644).
         { "copy-address", [](BrowserWindow* self, GVariant*) {
@@ -2585,7 +2541,7 @@ void BrowserWindow::installActions()
             const auto address = tab ? browser().sharingAddress(*tab, false) : std::string();
             if (address.empty())
                 return;
-            gdk_clipboard_set_text(gtk_widget_get_clipboard(self->fWindow), summit::MarkdownLink(tab->title(), address).c_str());
+            gdk_clipboard_set_text(gtk_widget_get_clipboard(self->fWindow), summit::MarkdownLink(tab->title(), address, tab->url()).c_str());
             self->toast("Copied the page as a Markdown link");
         } },
         { "copy-highlight-link", [](BrowserWindow* self, GVariant*) {
@@ -2612,8 +2568,8 @@ void BrowserWindow::installActions()
         { "open-bookmark-folder", [](BrowserWindow* self, GVariant* parameter) {
             browser().openFolderInTabs(*self->fModel, std::strtoll(g_variant_get_string(parameter, nullptr), nullptr, 10));
         }, "s" },
-        { "delete-bookmark", [](BrowserWindow*, GVariant* parameter) {
-            browser().deleteBookmark(std::strtoll(g_variant_get_string(parameter, nullptr), nullptr, 10));
+        { "delete-bookmark", [](BrowserWindow* self, GVariant* parameter) {
+            browser().askDeleteBookmark(std::strtoll(g_variant_get_string(parameter, nullptr), nullptr, 10), self);
         }, "s" },
         { "remove-from-bar", [](BrowserWindow* self, GVariant* parameter) {
             const auto message = browser().removeFromBookmarksBar(std::strtoll(g_variant_get_string(parameter, nullptr), nullptr, 10));
@@ -2821,12 +2777,12 @@ void BrowserWindow::installActions()
                 self->fModel->closeTabsToRight(*tab);
         } },
         { "tab-unload", [](BrowserWindow* self, GVariant*) {
-            if (auto* tab = self->menuTab(); tab && !self->fModel->onScreen(*tab))
-                browser().discard(*tab);
+            if (auto* tab = self->menuTab())
+                browser().unloadByUser({ tab->id() });
         } },
         { "tab-forget-site", [](BrowserWindow* self, GVariant*) {
             auto* tab = self->menuTab();
-            const std::string site = tab ? Browser::shieldSite(*tab) : std::string();
+            const std::string site = tab ? Browser::siteToForget(*tab) : std::string();
             if (site.empty() || self->fModel->isPrivate())
                 return;
             self->confirm("Forget " + site + "?",
@@ -2928,7 +2884,7 @@ void BrowserWindow::installActions()
         auto* show = g_simple_action_new_stateful("show-tab", G_VARIANT_TYPE_STRING, g_variant_new_string(""));
         g_signal_connect(show, "activate", G_CALLBACK(+[](GSimpleAction*, GVariant* parameter, BrowserWindow* self) {
             const auto id = std::strtoull(g_variant_get_string(parameter, nullptr), nullptr, 10);
-            if (Tab* tab = self->fModel->find(id))
+            if (Tab* tab = self->fModel->listedTab(id))
                 self->fModel->select(*tab);
         }), this);
         g_action_map_add_action(G_ACTION_MAP(fWindow), G_ACTION(show));
@@ -3013,6 +2969,59 @@ void BrowserWindow::notice(const std::string& text)
         toast(text);
 }
 
+bool BrowserWindow::offerKey(GtkWidget* focus, GdkEvent* event, guint keyval, GdkModifierType state)
+{
+    auto* tab = selectedTab();
+    auto* view = summit_web_view_widget_get_web_view(SUMMIT_WEB_VIEW_WIDGET(focus));
+    if (!event || !(state & GDK_CONTROL_MASK) || !tab || !view || tab->view() != view)
+        return false;
+    // The actions, and the command whose choice in Preferences counts.
+    static constexpr std::pair<const char*, const char*> actions[] = {
+        { "win.find", "find" }, { "win.find-next", "find" }, { "win.find-previous", "find" }, { "win.reload", "reload" },
+        { "win.zoom-in", "zoom-in" }, { "win.zoom-out", "zoom-out" }, { "win.zoom-reset", "actual-size" },
+        { "win.save-page", "save-page" }, { "win.save-pdf", "save-page" }, { "win.print", "print" },
+    };
+    auto* application = gtk_window_get_application(GTK_WINDOW(fWindow));
+    for (const auto& [action, command] : actions) {
+        g_auto(GStrv) accels = application ? gtk_application_get_accels_for_action(application, action) : nullptr;
+        for (char** accel = accels; accel && *accel; ++accel) {
+            guint key = 0;
+            GdkModifierType modifiers {};
+            if (!gtk_accelerator_parse(*accel, &key, &modifiers) || gdk_key_event_matches(event, key, modifiers) == GDK_KEY_MATCH_NONE)
+                continue;
+            summit::desktop::PageKey offer;
+            offer.keyval = keyval;
+            offer.command = command;
+            g_autofree char* label = gtk_accelerator_get_label(key, modifiers);
+            offer.keysLabel = label ? label : "";
+            const auto* entry = summit::commands::Find(command);
+            offer.label = entry ? std::string(entry->label) : std::string();
+            // Only while the page is still the one that is shown.
+            auto window = std::shared_ptr<GWeakRef>(new GWeakRef, [](GWeakRef* ref) { g_weak_ref_clear(ref); delete ref; });
+            g_weak_ref_init(window.get(), fWindow);
+            offer.run = [window, action, view] {
+                auto* widget = static_cast<GtkWidget*>(g_weak_ref_get(window.get()));
+                if (!widget)
+                    return;
+                auto* self = static_cast<BrowserWindow*>(g_object_get_data(G_OBJECT(widget), "summit-browser-window"));
+                if (auto* tab = self ? self->selectedTab() : nullptr; tab && tab->view() == view)
+                    gtk_widget_activate_action(widget, action, nullptr);
+                g_object_unref(widget);
+            };
+            offer.notice = [window](const std::string& text) {
+                auto* widget = static_cast<GtkWidget*>(g_weak_ref_get(window.get()));
+                if (!widget)
+                    return;
+                if (auto* self = static_cast<BrowserWindow*>(g_object_get_data(G_OBJECT(widget), "summit-browser-window")))
+                    self->notice(text);
+                g_object_unref(widget);
+            };
+            return summit::desktop::OfferKey(view, std::move(offer));
+        }
+    }
+    return false;
+}
+
 void BrowserWindow::offerUndoClose(const std::string& text)
 {
     auto* toast = adw_toast_new(text.c_str());
@@ -3020,6 +3029,17 @@ void BrowserWindow::offerUndoClose(const std::string& text)
     adw_toast_set_action_name(toast, "win.undo-close");
     adw_toast_set_timeout(toast, 8);
     g_set_weak_pointer(&fUndoToast, toast);
+    adw_toast_overlay_add_toast(ADW_TOAST_OVERLAY(g_object_get_data(G_OBJECT(fWindow), "summit-toasts")), toast);
+}
+
+void BrowserWindow::offerUndo(const std::string& text, std::function<void()> undo)
+{
+    auto* toast = adw_toast_new(text.c_str());
+    adw_toast_set_button_label(toast, "Undo");
+    adw_toast_set_timeout(toast, 8);
+    adw_toast_set_use_markup(toast, FALSE);
+    g_signal_connect_data(toast, "button-clicked", G_CALLBACK(+[](AdwToast*, std::function<void()>* undo) { (*undo)(); }),
+        new std::function<void()>(std::move(undo)), +[](gpointer undo, GClosure*) { delete static_cast<std::function<void()>*>(undo); }, G_CONNECT_DEFAULT);
     adw_toast_overlay_add_toast(ADW_TOAST_OVERLAY(g_object_get_data(G_OBJECT(fWindow), "summit-toasts")), toast);
 }
 
@@ -3129,10 +3149,12 @@ void BrowserWindow::editPin(uint64_t id)
     // The page's title as the strip shows it, without an unread count.
     const std::string pageTitle = summit::ParseUnreadTitle(tab->title()).title;
     gtk_entry_set_placeholder_text(GTK_ENTRY(title), pageTitle.empty() ? "Title" : pageTitle.c_str());
+    NameField(title, "Title");
     gtk_editable_set_text(GTK_EDITABLE(title), tab->pinTitle().c_str());
     gtk_entry_set_activates_default(GTK_ENTRY(title), TRUE);
     auto* address = gtk_entry_new();
     gtk_entry_set_placeholder_text(GTK_ENTRY(address), "Address");
+    NameField(address, "Address");
     gtk_editable_set_text(GTK_EDITABLE(address), tab->pinTarget().c_str());
     gtk_entry_set_activates_default(GTK_ENTRY(address), TRUE);
     gtk_box_append(GTK_BOX(box), gtk_label_new("Title"));
@@ -3143,7 +3165,7 @@ void BrowserWindow::editPin(uint64_t id)
         if (GTK_IS_LABEL(child))
             gtk_label_set_xalign(GTK_LABEL(child), 0);
     adw_alert_dialog_set_extra_child(ADW_ALERT_DIALOG(dialog), box);
-    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "Cancel", "save", "Save", nullptr);
+    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "_Cancel", "save", "_Save", nullptr);
     adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "save", ADW_RESPONSE_SUGGESTED);
     adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "save");
     adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
@@ -3165,12 +3187,11 @@ void BrowserWindow::editPin(uint64_t id)
         if (Tab* tab = self->fModel->find(GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(dialog), "summit-tab"))); tab && !url.empty())
             self->fModel->editPin(*tab, gtk_editable_get_text(title), url);
     }), this);
-    adw_dialog_present(ADW_DIALOG(dialog), GTK_WIDGET(fWindow));
-    adw_dialog_set_focus(ADW_DIALOG(dialog), title);
+    PresentWithField(ADW_DIALOG(dialog), GTK_WIDGET(fWindow), title);
 }
 
 void BrowserWindow::chooseFile(const std::string& title, bool save, const std::string& suggestedName,
-    std::function<void(const std::string&)> answer)
+    std::function<void(const std::string&)> answer, bool unrecorded)
 {
     auto* dialog = gtk_file_dialog_new();
     gtk_file_dialog_set_title(dialog, title.c_str());
@@ -3192,6 +3213,12 @@ void BrowserWindow::chooseFile(const std::string& title, bool save, const std::s
             gtk_file_dialog_set_initial_name(dialog, suggestedName.c_str());
     }
     auto* callback = new std::function<void(const std::string&)>(std::move(answer));
+    if (auto quiet = PrivateDialogs::For(fModel->isPrivate() || unrecorded))
+        *callback = [quiet, answer = std::move(*callback)](const std::string& path) {
+            g_autoptr(GFile) file = path.empty() ? nullptr : g_file_new_for_path(path.c_str());
+            quiet->chose(file);
+            answer(path);
+        };
     GAsyncReadyCallback done = [](GObject* source, GAsyncResult* result, gpointer data) {
         std::unique_ptr<std::function<void(const std::string&)>> answer(static_cast<std::function<void(const std::string&)>*>(data));
         auto* dialog = GTK_FILE_DIALOG(source);
@@ -3347,10 +3374,19 @@ void BrowserWindow::updateTranslation()
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(fTranslate), button.active);
     g_signal_handlers_unblock_matched(fTranslate, G_SIGNAL_MATCH_DATA, 0, 0, nullptr, nullptr, this);
     const auto notice = tab ? browser().translation().notice(*tab) : std::nullopt;
-    while (auto* child = gtk_widget_get_first_child(fNoticeButtons))
-        gtk_box_remove(GTK_BOX(fNoticeButtons), child);
-    if (notice) {
+    // A translated page says every second whether it has new text. Buttons
+    // that stay the same stay in place: a new one would lose the click that is
+    // under way, and the keyboard's focus.
+    const auto buttons = notice ? notice->buttons : decltype(notice->buttons) {};
+    const bool same = buttons == fNoticeShown;
+    if (!same) {
+        fNoticeShown = buttons;
+        while (auto* child = gtk_widget_get_first_child(fNoticeButtons))
+            gtk_box_remove(GTK_BOX(fNoticeButtons), child);
+    }
+    if (notice)
         gtk_label_set_text(GTK_LABEL(fNoticeLabel), notice->text.c_str());
+    if (notice && !same) {
         bool first = true;
         for (const auto& [label, command] : notice->buttons) {
             auto* button = gtk_button_new_with_label(label.c_str());
@@ -3399,6 +3435,7 @@ void BrowserWindow::showBlockElement(const summit::desktop::ElementPicker::Reque
     gtk_box_append(GTK_BOX(box), scroller);
     auto* entry = gtk_entry_new();
     gtk_editable_set_text(GTK_EDITABLE(entry), rules->empty() ? (request.host + "##").c_str() : rules->front().c_str());
+    NameField(entry, "Rule");
     gtk_box_append(GTK_BOX(box), entry);
     auto* row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     auto* note = gtk_label_new(ElementPicker::idleNote().c_str());
@@ -3629,10 +3666,19 @@ void BrowserWindow::pageAttached(AdwTabPage* page, int position)
     }, new Back { ADW_TAB_PAGE(g_object_ref(page)), fModel->id(), source->fModel->id(), static_cast<int>(index.value_or(0)) });
 }
 
+// What is dragged over the page: a tab of this window, or a pin's, which has
+// one from then on.
+Tab* BrowserWindow::draggedToPage(const GValue* value)
+{
+    if (value && G_VALUE_HOLDS(value, ADW_TYPE_TAB_PAGE))
+        return tabForPage(ADW_TAB_PAGE(g_value_get_object(value)));
+    return value && G_VALUE_HOLDS(value, pinDragType()) ? draggedPinTab() : nullptr;
+}
+
 bool BrowserWindow::showTileDrop(GtkDropTarget* target, double x, double y)
 {
     const GValue* value = gtk_drop_target_get_value(target);
-    Tab* tab = value && G_VALUE_HOLDS(value, ADW_TYPE_TAB_PAGE) ? tabForPage(ADW_TAB_PAGE(g_value_get_object(value))) : nullptr;
+    Tab* tab = draggedToPage(value);
     auto drop = tab ? fModel->tileDropAt(*tab, static_cast<float>(x), static_cast<float>(y)) : std::nullopt;
     if (!drop) {
         gtk_widget_set_visible(fTileDropPanel, FALSE);
@@ -3689,13 +3735,19 @@ void BrowserWindow::roundTorSize()
         { screenWidth - chromeWidth - 10, screenHeight - chromeHeight - 40 });
     if (size.width == pageWidth && size.height == pageHeight)
         return;
-    g_message("Summit: Tor: window page %dx%d rounded to %dx%d", pageWidth, pageHeight, size.width, size.height);
+    if (log::Names())
+        g_message("Summit: Tor: window page %dx%d rounded to %dx%d", pageWidth, pageHeight, size.width, size.height);
     gtk_window_set_default_size(GTK_WINDOW(fWindow), size.width + chromeWidth, size.height + chromeHeight);
 }
 
 void BrowserWindow::showTorSettings()
 {
     g_action_group_activate_action(G_ACTION_GROUP(gtk_window_get_application(GTK_WINDOW(fWindow))), "preferences", nullptr);
+}
+
+void BrowserWindow::showClearData()
+{
+    ShowClearDataDialog(fWindow);
 }
 
 void BrowserWindow::profilesChanged()
@@ -3711,7 +3763,7 @@ void BrowserWindow::profilesChanged()
         g_autofree char* markup = g_strdup_printf("<span background=\"%s\" foreground=\"%s\" weight=\"bold\">  %s  </span>", color,
             dark ? "#ffffff" : "#1e1e1e", name);
         gtk_label_set_markup(GTK_LABEL(fProfileLabel), markup);
-        gtk_widget_set_tooltip_text(fProfileLabel, ("This window is the profile " + label.name + "'s (main menu › Profiles)").c_str());
+        gtk_widget_set_tooltip_text(fProfileLabel, ("This window is the profile " + label.name + "'s (main menu › More Tools › Profiles)").c_str());
     }
     if (!fProfilesMenu)
         return;
@@ -3738,6 +3790,7 @@ void BrowserWindow::showNewBookmarkFolder(int64_t parent)
     auto* dialog = adw_alert_dialog_new("New Folder", nullptr);
     auto* entry = gtk_entry_new();
     gtk_editable_set_text(GTK_EDITABLE(entry), "New Folder");
+    NameField(entry, "Name");
     gtk_entry_set_activates_default(GTK_ENTRY(entry), TRUE);
     adw_alert_dialog_set_extra_child(ADW_ALERT_DIALOG(dialog), entry);
     adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "_Cancel", "create", "C_reate", nullptr);
@@ -3755,8 +3808,8 @@ void BrowserWindow::showNewBookmarkFolder(int64_t parent)
         if (!error.empty())
             self->toast(error);
     }), this);
+    adw_dialog_set_focus(ADW_DIALOG(dialog), entry);
     adw_dialog_present(ADW_DIALOG(dialog), fWindow);
-    gtk_widget_grab_focus(entry);
     gtk_editable_select_region(GTK_EDITABLE(entry), 0, -1);
 }
 
@@ -3766,6 +3819,7 @@ void BrowserWindow::showNewProfile()
         "A profile has its own history, bookmarks, settings, extensions, cookies and website data, in windows of its own.");
     auto* entry = gtk_entry_new();
     gtk_entry_set_placeholder_text(GTK_ENTRY(entry), "Name, such as Work");
+    NameField(entry, "Name");
     gtk_entry_set_activates_default(GTK_ENTRY(entry), TRUE);
     adw_alert_dialog_set_extra_child(ADW_ALERT_DIALOG(dialog), entry);
     adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "_Cancel", "create", "C_reate and Open", nullptr);
@@ -3784,8 +3838,8 @@ void BrowserWindow::showNewProfile()
         if (!error.empty())
             self->toast(error);
     }), this);
+    adw_dialog_set_focus(ADW_DIALOG(dialog), entry);
     adw_dialog_present(ADW_DIALOG(dialog), fWindow);
-    gtk_widget_grab_focus(entry);
 }
 
 void BrowserWindow::closeBlockElement(uint64_t session)
@@ -3849,13 +3903,14 @@ void BrowserWindow::showTranslateMenu()
     GtkWidget* popover = gtk_popover_menu_new_from_model_full(G_MENU_MODEL(menu), GTK_POPOVER_MENU_NESTED);
     g_object_unref(menu);
     gtk_widget_set_parent(popover, fTranslate);
-    g_signal_connect(popover, "closed", G_CALLBACK(+[](GtkWidget* popover, gpointer) {
+    g_signal_connect(popover, "closed", G_CALLBACK(+[](GtkWidget* popover, BrowserWindow* self) {
+        self->hideRevealed(self->fTranslate);
         g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, [](gpointer data) -> gboolean {
             gtk_widget_unparent(GTK_WIDGET(data));
             return G_SOURCE_REMOVE;
         }, g_object_ref(popover), g_object_unref);
-    }), nullptr);
-    gtk_popover_popup(GTK_POPOVER(popover));
+    }), this);
+    revealSlot(fTranslate, [popover] { gtk_popover_popup(GTK_POPOVER(popover)); });
 }
 
 void BrowserWindow::updateToolbar()
@@ -3917,8 +3972,11 @@ void BrowserWindow::updateToolbar()
     gtk_entry_set_progress_fraction(GTK_ENTRY(fAddress), loading ? std::max(0.1, tab->progress()) : 0);
     const char* security = nullptr;
     const char* securityTip = nullptr;
+    // Beside an address the person entered, nothing about the page before it.
+    if (tab && tab->entering())
+        ;
     // An onion site in a Tor window: end to end encrypted by tor, http or not.
-    if (tab && tab->isTor() && summit::tor::IsOnionURL(tab->url())) {
+    else if (tab && tab->isTor() && summit::tor::IsOnionURL(tab->url())) {
         security = "channel-secure-symbolic";
         securityTip = "Onion site: the connection is encrypted by Tor end to end";
     } else if (tab && g_str_has_prefix(tab->url().c_str(), "https:"))
@@ -3956,26 +4014,58 @@ bool BrowserWindow::windowIsActive() const
 
 void BrowserWindow::updateAddress(bool force)
 {
-    if (fEditingAddress && !force)
-        return;
     Tab* tab = selectedTab();
-    std::string url = tab ? tab->url() : std::string();
+    std::string url = tab ? tab->addressShown() : std::string();
     if (url == "about:blank")
         url.clear();
+    const auto step = force ? summit::AddressFieldStep::Show
+        : summit::NextAddressFieldStep(url, gtk_editable_get_text(GTK_EDITABLE(fAddress)), addressHasFocus(), fEditingAddress);
+    if (step == summit::AddressFieldStep::Keep)
+        return;
     leaveSiteSearch();
     fSettingAddress = true;
     gtk_editable_set_text(GTK_EDITABLE(fAddress), url.c_str());
+    if (step == summit::AddressFieldStep::ShowSelected)
+        selectAddressFrom(0);
+    else
+        gtk_editable_set_position(GTK_EDITABLE(fAddress), 0);
     fSettingAddress = false;
     fTypedAddress = url;
+}
+
+// Selects the end of a text that was just set. A new text gives up the X11
+// selection the old one had, and the server's word on that comes after the
+// new text has taken it: GtkText then drops the new selection, and the next
+// letter goes before the address instead of replacing it. So look again once
+// that word is in.
+void BrowserWindow::selectAddressFrom(int start)
+{
+    auto* field = GTK_EDITABLE(fAddress);
+    gtk_editable_select_region(field, start, -1);
+    if (!CanKeepAbove()) // not X11
+        return;
+    gdk_display_sync(gtk_widget_get_display(fAddress));
+    fSelectedAddress = gtk_editable_get_text(field);
+    fSelectedAddressFrom = start;
+    if (fSelectAddressAgain)
+        return;
+    fSelectAddressAgain = g_idle_add_once([](gpointer data) {
+        auto* self = static_cast<BrowserWindow*>(data);
+        auto* field = GTK_EDITABLE(self->fAddress);
+        self->fSelectAddressAgain = 0;
+        if (self->addressHasFocus() && self->fSelectedAddress == gtk_editable_get_text(field) && !gtk_editable_get_selection_bounds(field, nullptr, nullptr))
+            gtk_editable_select_region(field, self->fSelectedAddressFrom, -1);
+    }, this);
 }
 
 void BrowserWindow::updatePasswords()
 {
     Tab* tab = selectedTab();
-    const bool show = tab && !browser().passwords().accounts(*tab).empty();
+    const bool saved = tab && !browser().passwords().accounts(*tab).empty();
+    const bool show = saved || (tab && !browser().passwords().suggestion(*tab).empty());
     gtk_entry_set_icon_from_icon_name(GTK_ENTRY(fAddress), GTK_ENTRY_ICON_SECONDARY, show ? "dialog-password-symbolic" : nullptr);
     if (show) {
-        gtk_entry_set_icon_tooltip_text(GTK_ENTRY(fAddress), GTK_ENTRY_ICON_SECONDARY, "Fill a Saved Password");
+        gtk_entry_set_icon_tooltip_text(GTK_ENTRY(fAddress), GTK_ENTRY_ICON_SECONDARY, saved ? "Fill a Saved Password" : "Use a Strong Password");
         gtk_entry_set_icon_activatable(GTK_ENTRY(fAddress), GTK_ENTRY_ICON_SECONDARY, TRUE);
     }
 }
@@ -3988,13 +4078,37 @@ void BrowserWindow::showPasswordMenu()
     if (!tab)
         return;
     const auto& accounts = browser().passwords().accounts(*tab);
-    if (accounts.empty())
+    const std::string suggestion = browser().passwords().suggestion(*tab);
+    if (accounts.empty() && suggestion.empty())
         return;
     auto* popover = gtk_popover_new();
     auto* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+    if (!suggestion.empty()) {
+        // It goes to the field and its repetition, and is saved when the
+        // form is sent (#953).
+        auto* text = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+        gtk_box_append(GTK_BOX(text), gtk_label_new("Use a Strong Password"));
+        auto* value = gtk_label_new(suggestion.c_str());
+        gtk_widget_add_css_class(value, "monospace");
+        gtk_widget_add_css_class(value, "dim-label");
+        gtk_box_append(GTK_BOX(text), value);
+        auto* button = gtk_button_new();
+        gtk_button_set_child(GTK_BUTTON(button), text);
+        gtk_button_set_has_frame(GTK_BUTTON(button), FALSE);
+        gtk_accessible_update_property(GTK_ACCESSIBLE(button), GTK_ACCESSIBLE_PROPERTY_LABEL, "Use a Strong Password", -1);
+        g_object_set_data(G_OBJECT(button), "summit-popover", popover);
+        g_object_set_data(G_OBJECT(button), kTabIdKey, GSIZE_TO_POINTER(tab->id()));
+        g_signal_connect(button, "clicked", G_CALLBACK(+[](GtkButton* button, BrowserWindow* self) {
+            if (Tab* tab = self->window().find(static_cast<uint64_t>(GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(button), kTabIdKey)))))
+                browser().passwords().fillSuggestion(*tab);
+            gtk_popover_popdown(GTK_POPOVER(g_object_get_data(G_OBJECT(button), "summit-popover")));
+        }), this);
+        gtk_box_append(GTK_BOX(box), button);
+    }
     auto* title = gtk_label_new(("Saved passwords for " + browser().passwords().site(*tab)).c_str());
     gtk_widget_add_css_class(title, "dim-label");
     gtk_widget_set_margin_bottom(title, 4);
+    gtk_widget_set_visible(title, !accounts.empty());
     gtk_box_append(GTK_BOX(box), title);
     for (const auto& user : accounts) {
         auto* button = gtk_button_new_with_label(user.empty() ? "(no user name)" : user.c_str());
@@ -4105,6 +4219,7 @@ void BrowserWindow::updateTabPage(Tab& tab)
         g_object_unref(dot);
     } else
         adw_tab_page_set_indicator_icon(page, nullptr);
+    updatePin(tab);
 }
 
 // ---------------------------------------------------------------- address field
@@ -4113,13 +4228,16 @@ void BrowserWindow::activateAddress()
 {
     std::string text = gtk_editable_get_text(GTK_EDITABLE(fAddress));
     auto* row = gtk_list_box_get_selected_row(GTK_LIST_BOX(fSuggestionList));
-    // The first row is what Enter does: the calculator's result, or a
-    // command chosen for this text before (#631).
-    if (!row && gtk_widget_get_visible(fSuggestions))
-        if (auto* first = gtk_list_box_get_row_at_index(GTK_LIST_BOX(fSuggestionList), 0);
-            first && (g_object_get_data(G_OBJECT(first), "summit-result") || g_object_get_data(G_OBJECT(first), "summit-command")
-                || g_object_get_data(G_OBJECT(first), "summit-preferred")))
+    if (!row && gtk_widget_get_visible(fSuggestions)) {
+        auto* first = gtk_list_box_get_row_at_index(GTK_LIST_BOX(fSuggestionList), 0);
+        const auto* typed = first ? static_cast<const char*>(g_object_get_data(G_OBJECT(first), "summit-enter")) : nullptr;
+        const auto* fill = first ? static_cast<const char*>(g_object_get_data(G_OBJECT(first), "summit-completion")) : nullptr;
+        // Enter can beat the idle callback that inserts the completion.
+        if (typed && (text == typed || (fill && text == fill)))
             row = first;
+        else if (fill && (text == fTypedAddress || text == fill))
+            text = static_cast<const char*>(g_object_get_data(G_OBJECT(first), "summit-url"));
+    }
     if (row && gtk_widget_get_visible(fSuggestions)) {
         if (auto* result = static_cast<const char*>(g_object_get_data(G_OBJECT(row), "summit-result"))) {
             gdk_clipboard_set_text(gtk_widget_get_clipboard(fWindow), result);
@@ -4161,6 +4279,31 @@ void BrowserWindow::activateAddress()
     focusPage();
 }
 
+static GtkWidget* AddSuggestionRow(GtkListBox* list, const std::string& title, const std::string& detail, const std::string& url, const char* icon,
+    int position)
+{
+    auto* box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+    gtk_box_append(GTK_BOX(box), gtk_image_new_from_icon_name(icon));
+    auto* label = gtk_label_new(title.c_str());
+    gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_END);
+    gtk_label_set_xalign(GTK_LABEL(label), 0);
+    gtk_widget_set_hexpand(label, TRUE);
+    gtk_box_append(GTK_BOX(box), label);
+    if (!detail.empty()) {
+        auto* address = gtk_label_new(detail.c_str());
+        gtk_label_set_ellipsize(GTK_LABEL(address), PANGO_ELLIPSIZE_MIDDLE);
+        gtk_label_set_max_width_chars(GTK_LABEL(address), 50);
+        gtk_widget_add_css_class(address, "dim-label");
+        gtk_box_append(GTK_BOX(box), address);
+    }
+    auto* row = gtk_list_box_row_new();
+    gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(row), box);
+    g_object_set_data_full(G_OBJECT(row), "summit-url", g_strdup(url.c_str()), g_free);
+    g_object_set_data_full(G_OBJECT(row), "summit-said", g_strdup((detail.empty() ? title : title + ", " + detail).c_str()), g_free);
+    gtk_list_box_insert(list, row, position);
+    return row;
+}
+
 std::string BrowserWindow::updateSuggestions(bool complete)
 {
     auto* list = GTK_LIST_BOX(fSuggestionList);
@@ -4171,101 +4314,38 @@ std::string BrowserWindow::updateSuggestions(bool complete)
         if (summit::Trim(text).empty())
             return {};
     }
-    auto& profile = browser().profile();
     auto matches = fModel->addressMatches(text, complete);
-    // The search for the text first, as other browsers do.
-    auto addRow = [list](const std::string& title, const std::string& detail, const std::string& url, const char* icon, int position = -1) {
-        auto* box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
-        gtk_box_append(GTK_BOX(box), gtk_image_new_from_icon_name(icon));
-        auto* label = gtk_label_new(title.c_str());
-        gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_END);
-        gtk_label_set_xalign(GTK_LABEL(label), 0);
-        gtk_widget_set_hexpand(label, TRUE);
-        gtk_box_append(GTK_BOX(box), label);
-        if (!detail.empty()) {
-            auto* address = gtk_label_new(detail.c_str());
-            gtk_label_set_ellipsize(GTK_LABEL(address), PANGO_ELLIPSIZE_MIDDLE);
-            gtk_label_set_max_width_chars(GTK_LABEL(address), 50);
-            gtk_widget_add_css_class(address, "dim-label");
-            gtk_box_append(GTK_BOX(box), address);
-        }
-        auto* row = gtk_list_box_row_new();
-        gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(row), box);
-        g_object_set_data_full(G_OBJECT(row), "summit-url", g_strdup(url.c_str()), g_free);
-        g_object_set_data_full(G_OBJECT(row), "summit-said", g_strdup((detail.empty() ? title : title + ", " + detail).c_str()), g_free);
-        gtk_list_box_insert(list, row, position);
-        return row;
-    };
-    std::string trimmed = summit::Trim(text);
-    // One site is searched (#721): that search and the site's pages.
-    const bool site = fModel->siteSearch().Active();
-    const auto provider = fModel->searchEngine();
-    const bool keyword = !site && profile.bookmarks.ResolveKeyword(trimmed).has_value();
-    // A !bang (#624): where it goes, first; and bangs being typed.
-    if (const auto resolved = keyword || site ? summit::Address{} : fModel->resolve(trimmed); !resolved.bang.empty())
-        addRow(resolved.bang, resolved.search ? "Search " + provider.name + " · " + resolved.terms
-            : "Bang · " + summit::ShortAddress(resolved.url), trimmed, "system-search-symbolic");
-    addRow(trimmed, site ? fModel->siteSearch().Label() : std::string("Search ") + provider.name,
-        site ? fModel->siteSearch().URL(trimmed) : provider.URL(trimmed), "system-search-symbolic");
-    // What Tab does with the text, completed as the field will have it.
-    const std::string whole = matches.fill.Empty() ? trimmed : matches.fill.text;
-    if (const auto hint = fModel->siteSearchHint(whole); !hint.empty())
-        g_object_set_data_full(G_OBJECT(addRow(hint, "Tab", whole, "system-search-symbolic")), "summit-site", g_strdup(whole.c_str()), g_free);
-    if (!keyword && !site)
-        for (const auto& bang : summit::bangs::Suggest(trimmed, 8))
-            if (bang.fill != trimmed)
-                addRow("!" + bang.trigger, bang.name + " · " + bang.host, bang.fill, "system-search-symbolic");
-    for (const auto& engine : site ? std::vector<summit::SearchEngine>() : fModel->searchChoices(trimmed)) {
-        auto* row = addRow("Search with " + engine.name, trimmed, trimmed, "system-search-symbolic");
-        g_object_set_data_full(G_OBJECT(row), "summit-engine", g_strdup(engine.id.c_str()), g_free);
+    if (addressHasFocus())
+        fModel->askSearchSuggestions(text, matches);
+    auto options = desktop::MakeAddressList(*fModel, browser().profile(), text, std::move(matches),
+        [this](std::string_view id) { return hasCommand(id); },
+        [this](std::string_view id) { return commandShortcut(id); });
+    fLateSearchPlace = static_cast<int>(options.lateSearchPlace);
+    for (const auto& choice : options.choices) {
+        auto* row = G_OBJECT(AddSuggestionRow(list, choice.title, choice.detail, choice.target, choice.gnomeIcon, -1));
+        auto set = [row](const char* key, const std::string& value) {
+            if (!value.empty())
+                g_object_set_data_full(row, key, g_strdup(value.c_str()), g_free);
+        };
+        set("summit-site", choice.site);
+        set("summit-engine", choice.engine);
+        set("summit-result", choice.calculation);
+        set("summit-command", choice.command);
+        if (choice.tabID)
+            g_object_set_data(row, "summit-tab", GSIZE_TO_POINTER(choice.tabID));
+        if (choice.enter)
+            set("summit-enter", text);
+        if (&choice == &options.choices.front())
+            set("summit-completion", options.completion);
     }
-    // The open tab Return goes to is the first row (#722).
-    int preferred = 0;
-    for (auto& page : matches.pages) {
-        if (page.tabID) {
-            auto* row = addRow("Switch to " + page.label + " · " + page.title, summit::ShortAddress(page.url), page.url, "tab-new-symbolic",
-                page.preferred ? 0 : -1);
-            g_object_set_data(G_OBJECT(row), "summit-tab", GSIZE_TO_POINTER(page.tabID));
-            if (page.preferred) {
-                g_object_set_data(G_OBJECT(row), "summit-preferred", GINT_TO_POINTER(1));
-                preferred = 1;
-            }
-            continue;
-        }
-        addRow(page.title.empty() ? summit::ShortAddress(page.url) : page.title, summit::ShortAddress(page.url), page.url,
-            page.kind == summit::Suggestion::Kind::Bookmark ? "starred-symbolic"
-                : page.kind == summit::Suggestion::Kind::Site ? "web-browser-symbolic" : "document-open-recent-symbolic");
-    }
-    // The command palette (#631): the calculator's result first, a command
-    // chosen for this text before first too, the others after the search.
-    if (!keyword && !site && !trimmed.starts_with("!")) {
-        int at = 1 + preferred, calculated = 0;
-        for (const auto& found : fModel->commandRows(trimmed, [this](std::string_view id) { return hasCommand(id); },
-                 [this](std::string_view id) { return commandShortcut(id); })) {
-            if (found.kind == summit::Suggestion::Kind::Calculator) {
-                auto* row = addRow(found.title, "Enter copies " + found.url, trimmed, "accessories-calculator-symbolic", 0);
-                g_object_set_data_full(G_OBJECT(row), "summit-result", g_strdup(found.url.c_str()), g_free);
-                calculated = 1;
-                ++at;
-            } else if (found.kind == summit::Suggestion::Kind::QuickCreate) {
-                addRow(found.title, summit::ShortAddress(found.url), found.url, "document-new-symbolic", at++);
-            } else {
-                const auto* command = summit::commands::Find(found.command);
-                auto* row = addRow(found.title, command && summit::commands::IsSettings(*command) ? "Preferences" : found.label, trimmed,
-                    command && summit::commands::IsSettings(*command) ? "preferences-system-symbolic" : "system-run-symbolic",
-                    found.preferred ? calculated : at);
-                ++at;
-                g_object_set_data_full(G_OBJECT(row), "summit-command", g_strdup(found.command.c_str()), g_free);
-            }
-        }
-    }
-    gtk_widget_set_size_request(fSuggestions, gtk_widget_get_width(fAddress), -1);
+    // Under a field in the sidebar they go on over the page.
+    gtk_widget_set_size_request(fSuggestions, std::max(gtk_widget_get_width(fAddress), fAddressAside ? kSideSuggestions : 0), -1);
     if (addressHasFocus())
         gtk_popover_popup(GTK_POPOVER(fSuggestions));
     // Shown already, it keeps the height of a longer list until it is placed again.
     if (gtk_widget_get_mapped(fSuggestions))
         gtk_popover_present(GTK_POPOVER(fSuggestions));
-    return std::move(matches.fill.text);
+    return std::move(options.completion);
 }
 
 std::string BrowserWindow::commandAction(std::string_view id) const
@@ -4295,7 +4375,8 @@ std::string_view CommandAction(std::string_view id)
         {"install-app", "win.install-app"}, {"vertical-tabs", "win.vertical-tabs"}, {"bookmarks-bar", "win.bookmarks-bar"},
         {"compact-mode", "win.compact-mode"}, {"focus-mode", "win.focus-mode"}, {"task-manager", "win.task-manager"},
         {"lock-private-windows", "win.lock-private-windows"}, {"preferences", "app.preferences"},
-        {"next-tab", "win.next-tab"}, {"previous-tab", "win.previous-tab"}, {"back", "win.back"}, {"forward", "win.forward"},
+        {"next-tab", "win.next-tab"}, {"previous-tab", "win.previous-tab"},
+        {"next-space", "win.next-space"}, {"previous-space", "win.previous-space"}, {"back", "win.back"}, {"forward", "win.forward"},
         {"rename-tab", "win.rename-tab"}, {"tab-icon", "win.tab-icon"}, {"tidy-tabs", "win.tidy-tabs"},
         {"new-small-window", "win.new-small-window"}, {"small-window", "win.small-window"},
         {"scroll-top", "win.scroll-top"}, {"scroll-bottom", "win.scroll-bottom"},
@@ -4303,6 +4384,8 @@ std::string_view CommandAction(std::string_view id)
         {"add-search-engine", "win.add-search-engine"},
         {"device-tabs", "win.device-tabs"}, {"import-browser", "win.import-browser"},
         {"new-live-folder", "win.new-live-folder"},
+        {"duplicate-tab", "win.duplicate-tab"}, {"split-view", "win.split-view"},
+        {"next-pane", "win.next-tile"}, {"previous-pane", "win.previous-tile"}, {"media-controls", "win.media-controls"},
     };
     for (const auto& [command, action] : actions)
         if (command == id) return action;
@@ -4386,8 +4469,60 @@ bool BrowserWindow::addressHasFocus() const
     return focus && (focus == fAddress || gtk_widget_is_ancestor(focus, fAddress));
 }
 
+void BrowserWindow::showCrashReport(const char* title, const std::string& report, const std::string& form)
+{
+    auto* dialog = adw_alert_dialog_new(title, summit::crash::kQuestion);
+    auto* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+    auto* text = gtk_text_view_new();
+    gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(text)), report.c_str(), -1);
+    gtk_text_view_set_editable(GTK_TEXT_VIEW(text), FALSE);
+    gtk_text_view_set_monospace(GTK_TEXT_VIEW(text), TRUE);
+    gtk_text_view_set_accepts_tab(GTK_TEXT_VIEW(text), FALSE);
+    NameField(text, "Report");
+    auto* scrolled = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scrolled), text);
+    gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(scrolled), 180);
+    gtk_widget_set_size_request(scrolled, 420, -1);
+    gtk_widget_add_css_class(scrolled, "card");
+    gtk_box_append(GTK_BOX(box), scrolled);
+    auto* never = gtk_check_button_new_with_label(summit::crash::kNeverAsk);
+    gtk_box_append(GTK_BOX(box), never);
+    adw_alert_dialog_set_extra_child(ADW_ALERT_DIALOG(dialog), box);
+    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "no", summit::crash::kDontSend, "form", summit::crash::kSend, nullptr);
+    adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "no");
+    adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "no");
+    g_object_set_data(G_OBJECT(dialog), "summit-never", never);
+    g_object_set_data_full(G_OBJECT(dialog), "summit-form", g_strdup(form.c_str()), g_free);
+    g_signal_connect(dialog, "response", G_CALLBACK(+[](AdwAlertDialog* dialog, const char* response, gpointer window) {
+        if (gtk_check_button_get_active(GTK_CHECK_BUTTON(g_object_get_data(G_OBJECT(dialog), "summit-never"))))
+            browser().neverAskAfterCrash();
+        auto* self = BrowserWindow::fromWindowId(GPOINTER_TO_SIZE(window));
+        if (self && !strcmp(response, "form"))
+            self->fModel->newTab(static_cast<const char*>(g_object_get_data(G_OBJECT(dialog), "summit-form")));
+    }), GSIZE_TO_POINTER(static_cast<gsize>(fModel->id())));
+    adw_dialog_present(ADW_DIALOG(dialog), GTK_WIDGET(fWindow));
+}
+
+void BrowserWindow::searchSuggestionsArrived(const std::vector<summit::Suggestion>& rows)
+{
+    if (!addressHasFocus() || !gtk_widget_get_visible(fSuggestions))
+        return;
+    auto* list = GTK_LIST_BOX(fSuggestionList);
+    auto* selected = gtk_list_box_get_selected_row(list);
+    bool append = selected && gtk_list_box_row_get_index(selected) >= fLateSearchPlace;
+    for (auto* child = gtk_widget_get_first_child(fSuggestionList); child && !append; child = gtk_widget_get_next_sibling(child)) {
+        if (GTK_IS_LIST_BOX_ROW(child) && gtk_widget_get_state_flags(child) & GTK_STATE_FLAG_PRELIGHT)
+            append = gtk_list_box_row_get_index(GTK_LIST_BOX_ROW(child)) >= fLateSearchPlace;
+    }
+    for (const auto& row : rows)
+        AddSuggestionRow(list, row.title, row.label, row.url, "system-search-symbolic", append ? -1 : fLateSearchPlace++);
+    gtk_popover_present(GTK_POPOVER(fSuggestions));
+}
+
 void BrowserWindow::hideSuggestions()
 {
+    if (fModel)
+        fModel->stopSearchSuggestions();
     if (gtk_widget_get_visible(fSuggestions))
         gtk_popover_popdown(GTK_POPOVER(fSuggestions));
 }
@@ -4419,6 +4554,15 @@ void BrowserWindow::useForFind(const std::string& text)
 {
     fFindQuietly = text;
     gtk_editable_set_text(GTK_EDITABLE(fFindEntry), text.c_str());
+}
+
+// Find Next and Previous with nothing to look for yet: the bar, as in Chrome.
+void BrowserWindow::findAgain(bool forward)
+{
+    if (*gtk_editable_get_text(GTK_EDITABLE(fFindEntry)))
+        find(forward, true);
+    else
+        showFindBar(true);
 }
 
 void BrowserWindow::find(bool forward, bool again)
@@ -4479,17 +4623,20 @@ void BrowserWindow::tabInserted(Tab& tab, size_t index)
     gtk_widget_set_focusable(container, FALSE);
     g_object_set_data(G_OBJECT(container), kTabIdKey, GSIZE_TO_POINTER(tab.id()));
     tab.interfaceData = container;
-    // A tab opened in another space waits with that space's (#685).
-    if (fModel->inStrip(tab)) {
-        auto* view = ADW_TAB_VIEW(fTabView);
-        const int place = std::clamp(stripPosition(tab), adw_tab_view_get_n_pinned_pages(view), adw_tab_view_get_n_pages(view));
-        adw_tab_view_insert(view, container, place);
-    } else
-        adw_tab_view_append(ADW_TAB_VIEW(fParkedView), container);
+    // A tab opened in another space waits with that space's (#685). One that
+    // is pinned already (a pin's, or from another window by Merge All
+    // Windows) goes in as such: the tab bar would make it twice.
+    auto* view = ADW_TAB_VIEW(fTabView);
+    if (!fModel->inStrip(tab))
+        (tab.pinned() ? adw_tab_view_append_pinned : adw_tab_view_append)(ADW_TAB_VIEW(fParkedView), container);
+    else if (tab.pinned())
+        adw_tab_view_insert_pinned(view, container, std::clamp(stripPosition(tab), 0, adw_tab_view_get_n_pinned_pages(view)));
+    else
+        adw_tab_view_insert(view, container, std::clamp(stripPosition(tab), adw_tab_view_get_n_pinned_pages(view), adw_tab_view_get_n_pages(view)));
     updateTabPage(tab);
-    // Pinned already: it comes from another window (Merge All Windows).
     if (tab.pinned()) {
-        tabPinnedChanged(tab);
+        if (!fModel->restoring())
+            syncTabSelection();
         tabMoved(tab, index);
     }
 }
@@ -4498,6 +4645,8 @@ void BrowserWindow::tabRemoving(Tab& tab)
 {
     tabCardRemoved(tab);
     updateSidebarRowsSoon();
+    if (tab.pinned())
+        updatePinsSoon();
     // Moved to another window by its tab bar: the page is gone from here.
     if (gAdoptedContainer && tabContainer(tab) == gAdoptedContainer) {
         tab.interfaceData = nullptr;
@@ -4525,6 +4674,7 @@ void BrowserWindow::tabSelected(Tab& tab)
 {
     if (fAutoFill)
         browser().autoFill().dismiss();
+    updateCrashNote(tab);
     if (auto* page = pageForTab(tab); page && adw_tab_view_get_selected_page(ADW_TAB_VIEW(fTabView)) != page)
         adw_tab_view_set_selected_page(ADW_TAB_VIEW(fTabView), page);
     fEditingAddress = false;
@@ -4541,8 +4691,9 @@ void BrowserWindow::tabSelected(Tab& tab)
         websiteColorChanged();
     mediaCardsChanged();
     updateSidebarRowsSoon();
+    markPins();
     // The page takes the keyboard, unless the address field should.
-    if (tab.view() && !tab.url().empty() && tab.url() != "about:blank") {
+    if (!fKeepFocus && tab.view() && !tab.url().empty() && tab.url() != "about:blank") {
         if (auto* widget = webWidget(tab))
             gtk_widget_grab_focus(widget);
     }
@@ -4580,23 +4731,66 @@ void BrowserWindow::tabChanged(Tab& tab, unsigned changes)
     if (changes & PasswordsChanged)
         updatePasswords();
     if (changes & HoverChanged) {
-        gtk_label_set_text(GTK_LABEL(fStatus), tab.hoveredLink().c_str());
-        gtk_widget_set_visible(fStatus, !tab.hoveredLink().empty() && fModel->chromeShown().status);
+        const auto& status = tab.swipeLabel().empty() ? tab.hoveredLink() : tab.swipeLabel();
+        gtk_label_set_text(GTK_LABEL(fStatus), status.c_str());
+        gtk_widget_set_visible(fStatus, !tab.swipeLabel().empty() || (!status.empty() && fModel->chromeShown().status));
     }
     if (changes & ZoomChanged) {
-        if (!summit::IsDefaultZoom(tab.zoom())) {
-            auto* toast = adw_toast_new(("Zoom " + summit::ZoomLabel(tab.zoom())).c_str());
+        updateZoomRow();
+        // The menu's row says it, or one message for all steps: messages that
+        // wait for each other would lag behind the page.
+        const auto text = "Zoom " + summit::ZoomLabel(tab.zoom());
+        if (fMenuButton && gtk_menu_button_get_active(GTK_MENU_BUTTON(fMenuButton))) {
+        } else if (fZoomToast)
+            adw_toast_set_title(fZoomToast, text.c_str());
+        else if (!summit::IsDefaultZoom(tab.zoom())) {
+            auto* toast = adw_toast_new(text.c_str());
+            fZoomToast = toast;
+            g_object_add_weak_pointer(G_OBJECT(toast), reinterpret_cast<gpointer*>(&fZoomToast));
             adw_toast_set_timeout(toast, 1);
             adw_toast_overlay_add_toast(ADW_TOAST_OVERLAY(g_object_get_data(G_OBJECT(fWindow), "summit-toasts")), toast);
         }
     }
-    if (changes & CrashedChanged && tab.crashed()) {
-        auto* toast = adw_toast_new("This page stopped working");
-        adw_toast_set_button_label(toast, "Reload");
-        adw_toast_set_action_name(toast, "win.reload");
-        adw_toast_set_timeout(toast, 0);
-        adw_toast_overlay_add_toast(ADW_TOAST_OVERLAY(g_object_get_data(G_OBJECT(fWindow), "summit-toasts")), toast);
+    if (changes & CrashedChanged)
+        updateCrashNote(tab);
+}
+
+// The note stays until the page works again, and its button reloads the selected tab: it goes with another tab.
+void BrowserWindow::updateCrashNote(Tab& tab)
+{
+    if (tab.crashed() == !!fCrashToast)
+        return;
+    if (fCrashToast) {
+        auto* toast = fCrashToast;
+        g_clear_weak_pointer(&fCrashToast);
+        adw_toast_dismiss(toast);
+        return;
     }
+    auto* toast = adw_toast_new("This page stopped working");
+    fCrashToast = toast;
+    g_object_add_weak_pointer(G_OBJECT(toast), reinterpret_cast<gpointer*>(&fCrashToast));
+    adw_toast_set_button_label(toast, "Reload");
+    adw_toast_set_action_name(toast, "win.reload");
+    adw_toast_set_timeout(toast, 0);
+    adw_toast_overlay_add_toast(ADW_TOAST_OVERLAY(g_object_get_data(G_OBJECT(fWindow), "summit-toasts")), toast);
+}
+
+void BrowserWindow::pagePicture(Tab& tab, const summit::desktop::Icon* icon)
+{
+    auto* box = tabContainer(tab);
+    if (!box || !tab.mirror()) return;
+    auto* old = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(box), "summit-shared-picture"));
+    if (old) {
+        g_object_set_data(G_OBJECT(box), "summit-shared-picture", nullptr);
+        gtk_box_remove(GTK_BOX(box), old);
+    }
+    if (!icon || icon->empty()) return;
+    g_autoptr(GdkTexture) texture = IconTexture(*icon);
+    auto* picture = gtk_picture_new_for_paintable(GDK_PAINTABLE(texture));
+    gtk_widget_set_vexpand(picture, TRUE);
+    gtk_widget_set_hexpand(picture, TRUE);
+    gtk_box_append(GTK_BOX(box), picture);
+    g_object_set_data(G_OBJECT(box), "summit-shared-picture", picture);
 }
 
 void BrowserWindow::pageCreated(Tab& tab)
@@ -4612,7 +4806,7 @@ void BrowserWindow::pageCreated(Tab& tab)
         responsiveChanged(tab);
     if (fModel->tilingOf(tab))
         applyTiling();
-    if (&tab == selectedTab() && !tab.url().empty() && tab.url() != "about:blank" && !addressHasFocus())
+    if (!fKeepFocus && &tab == selectedTab() && !tab.url().empty() && tab.url() != "about:blank" && !addressHasFocus())
         gtk_widget_grab_focus(widget);
 }
 
@@ -4660,6 +4854,8 @@ void BrowserWindow::tabPinnedChanged(Tab& tab)
 // The view's pinned pages as the grid's tiles, a folder of them as one.
 void BrowserWindow::bindPinnedTiles()
 {
+    if (bindFavorites())
+        return;
     auto* pages = adw_tab_view_get_pages(ADW_TAB_VIEW(fTabView));
     auto* pinned = gtk_filter_list_model_new(G_LIST_MODEL(pages), GTK_FILTER(g_object_ref(fPinnedFilter)));
     gtk_flow_box_bind_model(GTK_FLOW_BOX(fPinnedGrid), G_LIST_MODEL(pinned), +[](gpointer page, gpointer data) -> GtkWidget* {
@@ -4675,33 +4871,138 @@ void BrowserWindow::bindPinnedTiles()
     g_object_unref(pinned);
 }
 
+// GTK's list has widgets for 200 rows only, around its anchor, which its own
+// scrolling moves. The sections scroll here instead: the anchor follows, in the
+// next frame, when the list has its place.
+void BrowserWindow::followTabListSoon()
+{
+    if (fTabListSoon || !fTabSelection || g_list_model_get_n_items(G_LIST_MODEL(fTabSelection)) <= kListWidgets)
+        return;
+    fTabListSoon = true;
+    gtk_widget_add_tick_callback(fTabList, +[](GtkWidget*, GdkFrameClock*, gpointer data) -> gboolean {
+        auto* self = static_cast<BrowserWindow*>(data);
+        self->fTabListSoon = false;
+        self->followTabList();
+        return G_SOURCE_REMOVE;
+    }, this, nullptr);
+}
+
+void BrowserWindow::followTabList()
+{
+    // In the sections, not in their view: that has the new value of the scroll
+    // bar only after the next layout.
+    graphene_rect_t bounds;
+    if (!fTabSelection || g_list_model_get_n_items(G_LIST_MODEL(fTabSelection)) <= kListWidgets
+        || !gtk_widget_compute_bounds(fTabList, gtk_widget_get_parent(fTabList), &bounds) || bounds.size.height < 1)
+        return;
+    // Rows are needed for the view and half of its height around it.
+    auto* adjustment = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(fTabSections));
+    const double page = gtk_adjustment_get_page_size(adjustment);
+    const double height = bounds.size.height, middle = std::clamp(gtk_adjustment_get_value(adjustment) + page / 2 - bounds.origin.y, 0.0, height);
+    const double last = std::min(middle + page, height);
+    double covered = std::max(middle - page, 0.0);
+    constexpr double kGap = 24; // between two rows, the pins' line among them
+    for (GtkWidget* row = gtk_widget_get_first_child(fTabList); row; row = gtk_widget_get_next_sibling(row))
+        if (graphene_rect_t place; gtk_widget_compute_bounds(row, fTabList, &place) && place.origin.y <= covered + kGap)
+            covered = std::max<double>(covered, place.origin.y + place.size.height);
+    if (covered + kGap >= last) {
+        fTabListTries = 0;
+        // The rows have their real heights now.
+        if (fRevealAgain)
+            revealSelectedTab();
+        return;
+    }
+    if (++fTabListTries > kListTries)
+        return;
+    const auto ends = tabListHeights();
+    showTabListAround(std::lower_bound(ends.begin(), ends.end(), middle / height * ends.back()) - ends.begin(), ends);
+    followTabListSoon();
+}
+
+// Where each row of the list ends, in rows: those of closed groups have no
+// height.
+std::vector<double> BrowserWindow::tabListHeights() const
+{
+    std::vector<double> ends;
+    double height = 0;
+    const guint count = g_list_model_get_n_items(G_LIST_MODEL(fTabSelection));
+    for (guint i = 0; i < count; ++i) {
+        auto* item = g_list_model_get_item(G_LIST_MODEL(fTabSelection), i);
+        const Tab* tab = ADW_IS_TAB_PAGE(item) ? tabForPage(ADW_TAB_PAGE(item)) : nullptr;
+        g_object_unref(item);
+        const auto row = tab ? fSidebarRows.find(tab->id()) : fSidebarRows.end();
+        ends.push_back(height += row == fSidebarRows.end() ? 1 : row->second.headers.size() + row->second.shown);
+    }
+    return ends;
+}
+
+void BrowserWindow::showTabListAround(guint row, const std::vector<double>& ends)
+{
+    const guint count = ends.size();
+    if (count <= kListWidgets)
+        return;
+    const guint first = std::min(row < kListWidgets / 2 ? 0 : row - kListWidgets / 2, count - kListWidgets);
+    // Of the 200, as many are before the anchor as its place in the list says.
+    guint anchor = first;
+    while (anchor + 1 < count && anchor - std::min<double>(anchor, kListWidgets * ends[anchor] / ends.back()) < first)
+        ++anchor;
+    gtk_widget_activate_action(fTabList, "list.scroll-to-item", "u", anchor);
+}
+
 void BrowserWindow::revealSelectedTab()
 {
     // The selected tab's row, scrolled into the sidebar's view (the list
     // does not scroll itself: the sections scroll together).
     auto* page = adw_tab_view_get_selected_page(ADW_TAB_VIEW(fTabView));
-    if (!page || !gtk_widget_get_visible(fTabSidebar) || adw_tab_page_get_pinned(page))
+    if (!page || !gtk_widget_get_visible(fTabSidebar) || (adw_tab_page_get_pinned(page) && !fPinItems))
         return;
+    const bool again = std::exchange(fRevealAgain, false);
+    auto* pin = pinOfPage(page);
     for (GtkWidget* item = gtk_widget_get_first_child(fTabList); item; item = gtk_widget_get_next_sibling(item)) {
         GtkWidget* row = gtk_widget_get_first_child(item);
-        if (row)
+        if (row && !(pin && row == pin))
             row = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(row), "summit-tab-part"));
-        if (!row || g_object_get_data(G_OBJECT(row), "page") != page)
+        if (!row || (row != pin && g_object_get_data(G_OBJECT(row), "page") != page))
             continue;
-        auto* viewport = gtk_scrolled_window_get_child(GTK_SCROLLED_WINDOW(fTabSections));
         graphene_rect_t bounds;
-        if (!viewport || !gtk_widget_compute_bounds(item, viewport, &bounds))
+        if (!gtk_widget_compute_bounds(item, gtk_widget_get_parent(fTabList), &bounds))
             return;
+        if (!gtk_widget_get_height(item) && ++fRevealTries <= kListTries) {
+            // It has no place yet: after the next layout.
+            gtk_widget_add_tick_callback(fTabList, +[](GtkWidget*, GdkFrameClock*, gpointer self) -> gboolean {
+                static_cast<BrowserWindow*>(self)->revealSelectedTab();
+                return G_SOURCE_REMOVE;
+            }, this, nullptr);
+            return;
+        }
         auto* adjustment = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(fTabSections));
         const double value = gtk_adjustment_get_value(adjustment), size = gtk_adjustment_get_page_size(adjustment);
-        // Bounds in the viewport's coordinates, which scroll with the value.
-        const double top = bounds.origin.y + value, bottom = top + bounds.size.height;
+        const double top = bounds.origin.y, bottom = top + bounds.size.height;
         if (top < value)
             gtk_adjustment_set_value(adjustment, top);
         else if (bottom > value + size)
             gtk_adjustment_set_value(adjustment, bottom - size);
+        fRevealTries = 0;
+        // Once more when the rows around it have their real heights.
+        fRevealAgain = !again && g_list_model_get_n_items(G_LIST_MODEL(fTabSelection)) > kListWidgets;
+        followTabListSoon();
         return;
     }
+    // It has no widget yet: to where it should be, and followTabList() makes
+    // the rows there.
+    const guint at = fTabSelection ? gtk_single_selection_get_selected(GTK_SINGLE_SELECTION(fTabSelection)) : GTK_INVALID_LIST_POSITION;
+    if (at == GTK_INVALID_LIST_POSITION || g_list_model_get_n_items(G_LIST_MODEL(fTabSelection)) <= kListWidgets || ++fRevealTries > kListTries) {
+        fRevealTries = 0;
+        return;
+    }
+    fRevealAgain = true;
+    graphene_rect_t bounds;
+    if (const auto ends = tabListHeights(); at < ends.size() && ends.back() > 0
+        && gtk_widget_compute_bounds(fTabList, gtk_widget_get_parent(fTabList), &bounds)) {
+        auto* adjustment = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(fTabSections));
+        gtk_adjustment_set_value(adjustment, bounds.origin.y + bounds.size.height * ends[at] / ends.back() - gtk_adjustment_get_page_size(adjustment) / 2);
+    }
+    followTabListSoon();
 }
 
 void BrowserWindow::syncTabSelection()
@@ -4715,8 +5016,9 @@ void BrowserWindow::syncTabSelection()
     const guint count = g_list_model_get_n_items(G_LIST_MODEL(fTabSelection));
     for (guint i = 0; page && i < count; ++i) {
         auto* item = g_list_model_get_item(G_LIST_MODEL(fTabSelection), i);
+        const bool found = item == page || isPinOfPage(item, page);
         g_object_unref(item);
-        if (item == page) {
+        if (found) {
             position = i;
             break;
         }
@@ -4744,8 +5046,8 @@ void BrowserWindow::tabPanePositionChanged()
         fSettingTabWidth = false;
     };
     fTabWidthDragged = true;
-    if (browser().profile().verticalTabsCollapsed) {
-        if (position > kCollapseTabWidth) {
+    if (sidebarCollapsed()) {
+        if (position > kCollapseTabWidth && fNarrow < 2) {
             // Wider than the threshold: expanded, following the pointer.
             fExpandedTabWidth = std::clamp(position, kMinimumTabWidth, kMaximumTabWidth);
             browser().setVerticalTabsCollapsed(false);
@@ -4767,7 +5069,7 @@ void BrowserWindow::tabPaneDragEnded()
         return;
     fTabWidthDragged = false;
     // The expanded width is remembered when the drag ends.
-    if (!browser().profile().verticalTabsCollapsed)
+    if (!sidebarCollapsed())
         browser().setVerticalTabsWidth(fExpandedTabWidth);
 }
 
@@ -4778,9 +5080,9 @@ void BrowserWindow::fillAllTabsMenu()
     auto* menu = g_menu_new();
     auto* pinned = g_menu_new();
     auto* others = g_menu_new();
-    for (const auto& tab : fModel->tabs()) {
-        g_autofree char* label = g_utf8_substring(tab->displayTitle().c_str(), 0, 60);
-        AppendItem(tab->pinned() ? pinned : others, label, "win.show-tab", std::to_string(tab->id()));
+    for (const auto& tab : fModel->listedTabs(false)) {
+        g_autofree char* label = g_utf8_substring(tab.title.c_str(), 0, 60);
+        AppendItem(tab.pinned ? pinned : others, label, "win.show-tab", std::to_string(tab.id));
     }
     g_menu_append_section(menu, nullptr, G_MENU_MODEL(pinned));
     g_menu_append_section(menu, nullptr, G_MENU_MODEL(others));
@@ -4800,16 +5102,19 @@ void BrowserWindow::updateTabLayout()
         return;
     const bool shown = fModel && fModel->type() != "popup" && fModel->webApp().empty() && !fFullscreenPage;
     const bool vertical = browser().profile().verticalTabs;
-    const bool collapsed = browser().profile().verticalTabsCollapsed;
+    const bool collapsed = sidebarCollapsed();
     if (auto* action = g_action_map_lookup_action(G_ACTION_MAP(fWindow), "vertical-tabs"))
         g_simple_action_set_state(G_SIMPLE_ACTION(action), g_variant_new_boolean(vertical));
     if (auto* action = g_action_map_lookup_action(G_ACTION_MAP(fWindow), "collapse-tabs")) {
-        g_simple_action_set_enabled(G_SIMPLE_ACTION(action), vertical);
+        g_simple_action_set_enabled(G_SIMPLE_ACTION(action), vertical && fNarrow < 2);
         g_simple_action_set_state(G_SIMPLE_ACTION(action), g_variant_new_boolean(collapsed));
     }
+    // A window too narrow for the expanded sidebar has nothing to expand.
+    gtk_widget_set_visible(fCollapseTabs, fNarrow < 2);
     const char* description = collapsed ? "Expand Sidebar" : "Collapse Sidebar";
     gtk_accessible_update_property(GTK_ACCESSIBLE(fCollapseTabs), GTK_ACCESSIBLE_PROPERTY_LABEL, description, -1);
     gtk_widget_set_tooltip_text(fCollapseTabs, description);
+    placeAddress();
     // Collapsed: the header's icons stacked, one column of tiles, icons only.
     if (collapsed)
         gtk_widget_add_css_class(fTabColumn, "collapsed");
@@ -4831,9 +5136,13 @@ void BrowserWindow::updateTabLayout()
         vertical && collapsed ? GTK_ORIENTATION_VERTICAL : GTK_ORIENTATION_HORIZONTAL);
     // The strip has the window's buttons; without it, the toolbar has them.
     gtk_widget_set_visible(fTitleBar, shown && !vertical);
+    gtk_widget_set_visible(fToolbar, !fAddressAside);
     adw_header_bar_set_show_start_title_buttons(ADW_HEADER_BAR(fToolbar), !shown || vertical);
     adw_header_bar_set_show_end_title_buttons(ADW_HEADER_BAR(fToolbar), !shown || vertical);
     gtk_widget_set_visible(fTabSidebar, shown && vertical && fModel->chromeShown().side);
+    refocusAddress();
+    if (std::exchange(fPinsNarrow, collapsed) != collapsed && vertical && fTabSelection)
+        pinsChanged();
     if (vertical != !!fTabSelection) {
         if (vertical) {
             // The view's pages: the pinned ones as the grid's tiles, the
@@ -4841,26 +5150,33 @@ void BrowserWindow::updateTabLayout()
             bindPinnedTiles();
             auto* pages = adw_tab_view_get_pages(ADW_TAB_VIEW(fTabView));
             auto* unpinned = gtk_filter_list_model_new(G_LIST_MODEL(pages), GTK_FILTER(g_object_ref(fUnpinnedFilter)));
-            auto* selection = gtk_single_selection_new(G_LIST_MODEL(unpinned));
+            auto* selection = gtk_single_selection_new(sidebarModel(G_LIST_MODEL(unpinned)));
             gtk_single_selection_set_autoselect(selection, FALSE);
             gtk_single_selection_set_can_unselect(selection, TRUE);
             fTabSelection = GTK_SELECTION_MODEL(selection);
             g_signal_connect(selection, "notify::selected-item", G_CALLBACK(+[](GtkSingleSelection* selection, GParamSpec*, BrowserWindow* self) {
                 if (self->fSyncingTabSelection)
                     return;
-                auto* page = ADW_TAB_PAGE(gtk_single_selection_get_selected_item(selection));
+                auto* item = gtk_single_selection_get_selected_item(selection);
+                if (self->selectPin(item))
+                    return;
+                auto* page = ADW_TAB_PAGE(item);
                 if (page && page != adw_tab_view_get_selected_page(ADW_TAB_VIEW(self->fTabView)))
                     adw_tab_view_set_selected_page(ADW_TAB_VIEW(self->fTabView), page);
                 else if (!page)
                     self->syncTabSelection();
             }), this);
             g_signal_connect_after(selection, "items-changed", G_CALLBACK(+[](GListModel*, guint, guint, guint, BrowserWindow* self) {
+                self->fTabListTries = 0;
+                self->followTabListSoon();
                 self->syncTabSelection();
                 self->updateSidebarRowsSoon();
             }), this);
             g_object_set_data_full(G_OBJECT(fWindow), "summit-tab-selection", fTabSelection, g_object_unref);
             syncTabSelection();
             gtk_list_view_set_model(GTK_LIST_VIEW(fTabList), fTabSelection);
+            followTabListSoon();
+            pinsChanged();
         } else {
             closeGroupPanel();
             fSidebarRows.clear();
@@ -4946,6 +5262,13 @@ void BrowserWindow::requestClose()
         fModel->closeWithoutAsking();
     // A tab removal can request this from inside a GTK signal.
     g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, [](gpointer data) -> gboolean {
+        // An open question would take the close for itself, and a window
+        // without tabs would stay.
+        while (auto* dialog = adw_application_window_get_visible_dialog(ADW_APPLICATION_WINDOW(data))) {
+            adw_dialog_force_close(dialog);
+            if (adw_application_window_get_visible_dialog(ADW_APPLICATION_WINDOW(data)) == dialog)
+                break;
+        }
         gtk_window_close(GTK_WINDOW(data));
         return G_SOURCE_REMOVE;
     }, g_object_ref(fWindow), g_object_unref);
@@ -4967,10 +5290,11 @@ void BrowserWindow::fullscreenChanged(Tab&, bool fullscreen)
 void BrowserWindow::showPermissionPrompt(PermissionPrompt& prompt)
 {
     auto* dialog = adw_alert_dialog_new(PermissionQuestion(prompt).c_str(), prompt.detail.empty() ? nullptr : prompt.detail.c_str());
-    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "deny", "Don't Allow", "allow", "Allow", nullptr);
+    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "deny", "_Don't Allow", "allow", "_Allow", nullptr);
     adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "allow", ADW_RESPONSE_SUGGESTED);
     adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "allow");
-    adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "deny");
+    // Esc and closing are no answer (#1278).
+    adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "not-now");
     GtkWidget* remember = nullptr;
     if (prompt.rememberable) {
         // Unticked (#485): one click must not grant a site a device for ever.
@@ -4979,20 +5303,43 @@ void BrowserWindow::showPermissionPrompt(PermissionPrompt& prompt)
         gtk_widget_set_halign(remember, GTK_ALIGN_CENTER);
         adw_alert_dialog_set_extra_child(ADW_ALERT_DIALOG(dialog), remember);
     }
-    auto answer = new std::function<void(bool, bool)>(prompt.answer);
+    using Answer = std::function<void(PermissionAnswer, bool)>;
+    auto answer = new Answer(prompt.answer);
     g_object_set_data(G_OBJECT(dialog), "summit-remember", remember);
-    g_object_set_data_full(G_OBJECT(dialog), "summit-answer", answer, [](gpointer data) { delete static_cast<std::function<void(bool, bool)>*>(data); });
+    g_object_set_data_full(G_OBJECT(dialog), "summit-answer", answer, [](gpointer data) { delete static_cast<Answer*>(data); });
     g_object_set_data(G_OBJECT(dialog), "summit-prompt", &prompt);
     g_signal_connect(dialog, "response", G_CALLBACK(+[](AdwAlertDialog* dialog, const char* response, BrowserWindow* self) {
         auto* remember = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(dialog), "summit-remember"));
-        auto* answer = static_cast<std::function<void(bool, bool)>*>(g_object_get_data(G_OBJECT(dialog), "summit-answer"));
+        auto* answer = static_cast<Answer*>(g_object_get_data(G_OBJECT(dialog), "summit-answer"));
         if (self->fPrompt == g_object_get_data(G_OBJECT(dialog), "summit-prompt"))
             self->fPrompt = nullptr;
         if (answer && *answer)
-            (*answer)(!g_strcmp0(response, "allow"), remember && gtk_check_button_get_active(GTK_CHECK_BUTTON(remember)));
+            (*answer)(!g_strcmp0(response, "allow") ? PermissionAnswer::Allow
+                    : !g_strcmp0(response, "deny") ? PermissionAnswer::DontAllow
+                                                   : PermissionAnswer::NotNow,
+                remember && gtk_check_button_get_active(GTK_CHECK_BUTTON(remember)));
     }), this);
     fPrompt = &prompt;
     g_object_set_data(G_OBJECT(fWindow), "summit-prompt-dialog", dialog);
+    // A click, Enter or Esc meant for the page answers nothing.
+    for (const char* response : { "allow", "deny" })
+        adw_alert_dialog_set_response_enabled(ADW_ALERT_DIALOG(dialog), response, FALSE);
+    adw_dialog_set_can_close(ADW_DIALOG(dialog), FALSE);
+    if (remember)
+        gtk_widget_set_sensitive(remember, FALSE);
+    g_timeout_add_full(G_PRIORITY_DEFAULT, summit::desktop::kPromptSettles, [](gpointer dialog) -> gboolean {
+        if (!gtk_widget_get_root(GTK_WIDGET(dialog)))
+            return G_SOURCE_REMOVE; // hidden meanwhile, with all that is in it
+        for (const char* response : { "allow", "deny" })
+            adw_alert_dialog_set_response_enabled(ADW_ALERT_DIALOG(dialog), response, TRUE);
+        adw_dialog_set_can_close(ADW_DIALOG(dialog), TRUE);
+        if (auto* remember = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(dialog), "summit-remember")))
+            gtk_widget_set_sensitive(remember, TRUE);
+        // Allow could not take the focus before: Enter answers from here on.
+        if (auto* allow = adw_dialog_get_default_widget(ADW_DIALOG(dialog)))
+            gtk_widget_grab_focus(allow);
+        return G_SOURCE_REMOVE;
+    }, g_object_ref(dialog), g_object_unref);
     adw_dialog_present(ADW_DIALOG(dialog), fWindow);
 }
 
@@ -5169,6 +5516,7 @@ void BrowserWindow::showPasskeyPrompt(const summit::desktop::PasskeyPromptFields
             auto* row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
             gtk_box_append(GTK_BOX(row), gtk_label_new("Again:"));
             again = gtk_password_entry_new();
+            NameField(again, "PIN again");
             g_object_set(again, "activates-default", TRUE, nullptr);
             gtk_widget_set_hexpand(again, TRUE);
             gtk_box_append(GTK_BOX(row), again);
@@ -5236,10 +5584,10 @@ void BrowserWindow::showPasskeyPrompt(const summit::desktop::PasskeyPromptFields
         passkeys.confirm(fields.identifier, account);
     }), this);
     fPasskeyDialog = GTK_WIDGET(dialog);
-    adw_dialog_present(ADW_DIALOG(dialog), fWindow);
     if (pin)
-        gtk_widget_grab_focus(pin);
-    else if (glyph && fields.confirm.empty()) {
+        adw_dialog_set_focus(ADW_DIALOG(dialog), pin);
+    adw_dialog_present(ADW_DIALOG(dialog), fWindow);
+    if (!pin && glyph && fields.confirm.empty()) {
         // While the reader waits, Return must not reach Cancel.
         gtk_widget_set_focusable(glyph, TRUE);
         gtk_widget_grab_focus(glyph);
@@ -5410,7 +5758,7 @@ bool BrowserWindow::autoFillKey(guint keyval)
 void BrowserWindow::offerToSaveAddress(const summit::desktop::AddressSaveOffer& offer)
 {
     const std::string explanation = offer.explanation.empty()
-        ? "Summit fills it into forms when you choose it in the list under a field. Preferences › Privacy › AutoFill lists what is saved."
+        ? "Summit fills it into forms when you choose it in the list under a field. Preferences › Passwords and AutoFill lists what is saved."
         : offer.explanation;
     auto* dialog = adw_alert_dialog_new(offer.heading.empty() ? "Save this address for AutoFill?" : offer.heading.c_str(),
         (offer.summary + (offer.summary.empty() ? "" : "\n\n") + explanation).c_str());
@@ -5460,16 +5808,16 @@ bool BrowserWindow::showScriptDialog(Tab& tab, WebKitScriptDialog* scriptDialog)
     auto* dialog = adw_alert_dialog_new(heading.c_str(), message);
     switch (type) {
     case WEBKIT_SCRIPT_DIALOG_ALERT:
-        adw_alert_dialog_add_response(ADW_ALERT_DIALOG(dialog), "ok", "OK");
+        adw_alert_dialog_add_response(ADW_ALERT_DIALOG(dialog), "ok", "_OK");
         adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "ok");
         break;
     case WEBKIT_SCRIPT_DIALOG_BEFORE_UNLOAD_CONFIRM:
-        adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "Stay", "ok", "Leave", nullptr);
+        adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "_Stay", "ok", "_Leave", nullptr);
         adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "ok", ADW_RESPONSE_DESTRUCTIVE);
         adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
         break;
     default:
-        adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "Cancel", "ok", "OK", nullptr);
+        adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "_Cancel", "ok", "_OK", nullptr);
         adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "ok", ADW_RESPONSE_SUGGESTED);
         adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
         break;
@@ -5478,6 +5826,7 @@ bool BrowserWindow::showScriptDialog(Tab& tab, WebKitScriptDialog* scriptDialog)
     if (type == WEBKIT_SCRIPT_DIALOG_PROMPT) {
         auto* entry = gtk_entry_new();
         gtk_editable_set_text(GTK_EDITABLE(entry), webkit_script_dialog_prompt_get_default_text(scriptDialog));
+        NameField(entry, "Answer");
         gtk_entry_set_activates_default(GTK_ENTRY(entry), TRUE);
         adw_alert_dialog_set_extra_child(ADW_ALERT_DIALOG(dialog), entry);
         g_object_set_data(G_OBJECT(dialog), "summit-entry", entry);
@@ -5500,7 +5849,38 @@ bool BrowserWindow::showScriptDialog(Tab& tab, WebKitScriptDialog* scriptDialog)
     return true;
 }
 
-bool BrowserWindow::showFileChooser(Tab&, WebKitFileChooserRequest* request)
+void BrowserWindow::askQuestion(const summit::UploadFolderQuestion& words, std::function<void(bool)> answer)
+{
+    auto* dialog = adw_alert_dialog_new(words.title.c_str(), words.text.c_str());
+    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", words.cancel.c_str(), "confirm", words.confirm.c_str(), nullptr);
+    adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "confirm", ADW_RESPONSE_SUGGESTED);
+    adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "cancel");
+    adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
+    g_signal_connect_data(dialog, "response", G_CALLBACK(+[](AdwAlertDialog*, const char* response, gpointer data) {
+        (*static_cast<std::function<void(bool)>*>(data))(!g_strcmp0(response, "confirm"));
+    }), new std::function<void(bool)>(std::move(answer)), [](gpointer data, GClosure*) {
+        delete static_cast<std::function<void(bool)>*>(data);
+    }, GConnectFlags(0));
+    adw_dialog_present(ADW_DIALOG(dialog), fWindow);
+}
+
+std::function<void()> BrowserWindow::askToSendFormAgain(const summit::FormResendQuestion& words, std::function<void(bool)> answer)
+{
+    auto* dialog = adw_alert_dialog_new(words.title.c_str(), words.text.c_str());
+    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", words.cancel.c_str(), "send", words.confirm.c_str(), nullptr);
+    adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "send", ADW_RESPONSE_DESTRUCTIVE);
+    adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "cancel");
+    adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
+    g_signal_connect_data(dialog, "response", G_CALLBACK(+[](AdwAlertDialog*, const char* response, gpointer data) {
+        (*static_cast<std::function<void(bool)>*>(data))(!g_strcmp0(response, "send"));
+    }), new std::function<void(bool)>(std::move(answer)), [](gpointer data, GClosure*) {
+        delete static_cast<std::function<void(bool)>*>(data);
+    }, GConnectFlags(0));
+    adw_dialog_present(ADW_DIALOG(dialog), fWindow);
+    return CloserOf(ADW_DIALOG(dialog));
+}
+
+bool BrowserWindow::showFileChooser(Tab& tab, WebKitFileChooserRequest* request)
 {
     auto* dialog = gtk_file_dialog_new();
     gtk_file_dialog_set_modal(dialog, TRUE);
@@ -5527,7 +5907,28 @@ bool BrowserWindow::showFileChooser(Tab&, WebKitFileChooserRequest* request)
         g_object_unref(filter);
     }
     g_object_ref(request);
-    if (webkit_file_chooser_request_get_select_multiple(request)) {
+    if (auto quiet = PrivateDialogs::For(tab.unrecorded()))
+        g_object_set_data_full(G_OBJECT(dialog), "summit-private", new std::shared_ptr<PrivateDialogs>(quiet),
+            [](gpointer data) { delete static_cast<std::shared_ptr<PrivateDialogs>*>(data); });
+    static const auto chose = [](GObject* dialog, GFile* file) {
+        if (auto* quiet = static_cast<std::shared_ptr<PrivateDialogs>*>(g_object_get_data(dialog, "summit-private")))
+            (*quiet)->chose(file);
+    };
+    if (desktop::WantsFolder(request)) {
+        gtk_file_dialog_set_filters(dialog, nullptr);
+        g_object_set_data_full(G_OBJECT(dialog), "summit-tab", new uint64_t(tab.id()), [](gpointer data) { delete static_cast<uint64_t*>(data); });
+        gtk_file_dialog_select_folder(dialog, GTK_WINDOW(fWindow), nullptr, [](GObject* source, GAsyncResult* result, gpointer data) {
+            auto* request = WEBKIT_FILE_CHOOSER_REQUEST(data);
+            g_autoptr(GFile) folder = gtk_file_dialog_select_folder_finish(GTK_FILE_DIALOG(source), result, nullptr);
+            g_autofree char* path = folder ? g_file_get_path(folder) : nullptr;
+            chose(source, folder);
+            if (path)
+                desktop::GiveFolder(*static_cast<uint64_t*>(g_object_get_data(source, "summit-tab")), request, path);
+            else
+                webkit_file_chooser_request_cancel(request);
+            g_object_unref(request);
+        }, request);
+    } else if (webkit_file_chooser_request_get_select_multiple(request)) {
         gtk_file_dialog_open_multiple(dialog, GTK_WINDOW(fWindow), nullptr, [](GObject* source, GAsyncResult* result, gpointer data) {
             auto* request = WEBKIT_FILE_CHOOSER_REQUEST(data);
             GListModel* files = gtk_file_dialog_open_multiple_finish(GTK_FILE_DIALOG(source), result, nullptr);
@@ -5535,6 +5936,7 @@ bool BrowserWindow::showFileChooser(Tab&, WebKitFileChooserRequest* request)
                 GPtrArray* paths = g_ptr_array_new_with_free_func(g_free);
                 for (guint i = 0; i < g_list_model_get_n_items(files); ++i) {
                     GFile* file = G_FILE(g_list_model_get_item(files, i));
+                    chose(source, file);
                     if (char* path = g_file_get_path(file))
                         g_ptr_array_add(paths, path);
                     g_object_unref(file);
@@ -5552,6 +5954,7 @@ bool BrowserWindow::showFileChooser(Tab&, WebKitFileChooserRequest* request)
             auto* request = WEBKIT_FILE_CHOOSER_REQUEST(data);
             GFile* file = gtk_file_dialog_open_finish(GTK_FILE_DIALOG(source), result, nullptr);
             char* path = file ? g_file_get_path(file) : nullptr;
+            chose(source, file);
             if (path) {
                 const char* paths[] = { path, nullptr };
                 webkit_file_chooser_request_select_files(request, paths);
@@ -5636,6 +6039,32 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
         g_object_unref(part);
         return part;
     };
+    // The engine's items this menu has no match for: a misspelt word's, which
+    // come first as in other browsers, and Inspect Element at the end. The
+    // items themselves are kept: the engine empties its menu once the signal
+    // has been handled (WebKitWebView.cpp), and an emptied menu's items could
+    // not be chosen.
+    auto* chosen = g_ptr_array_new_with_free_func(g_object_unref);
+    g_object_set_data_full(G_OBJECT(fWindow), "summit-context-items", chosen, reinterpret_cast<GDestroyNotify>(g_ptr_array_unref));
+    auto engineItems = [&](WebKitContextMenuAction wanted, const char* label, guint most, GMenu* part) {
+        for (guint i = 0; info.menu && most && i < webkit_context_menu_get_n_items(info.menu); ++i) {
+            auto* item = webkit_context_menu_get_item_at_position(info.menu, i);
+            if (webkit_context_menu_item_get_stock_action(item) != wanted)
+                continue;
+            // A guess is its word (the item's title).
+            const char* title = webkit_context_menu_item_get_title(item);
+            GMenuItem* entry = g_menu_item_new(label ? label : title && *title ? title : "Spelling Suggestion", nullptr);
+            g_menu_item_set_action_and_target_value(entry, "win.context-item", g_variant_new_int32(chosen->len));
+            g_menu_append_item(part, entry);
+            g_object_unref(entry);
+            g_ptr_array_add(chosen, g_object_ref(item));
+            --most;
+        }
+    };
+    engineItems(WEBKIT_CONTEXT_MENU_ACTION_SPELLING_GUESS, nullptr, 5, section());
+    auto* spelling = section();
+    engineItems(WEBKIT_CONTEXT_MENU_ACTION_IGNORE_SPELLING, "Ignore Spelling", 1, spelling);
+    engineItems(WEBKIT_CONTEXT_MENU_ACTION_LEARN_SPELLING, "Add to Dictionary", 1, spelling);
     if (!info.linkUrl.empty()) {
         auto* part = section();
         AppendItem(part, "Open Link in New Tab", "win.open-new-tab", info.linkUrl);
@@ -5644,29 +6073,46 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
             "win.open-new-window", info.linkUrl);
         if (!fModel->isPrivate())
             AppendItem(part, "Open Link in New Private Window", "win.open-private-window", info.linkUrl);
+        // The other places, one level down: windows, tiles, containers.
+        auto* places = g_menu_new();
+        auto placesSection = [places] {
+            auto* group = g_menu_new();
+            g_menu_append_section(places, nullptr, G_MENU_MODEL(group));
+            g_object_unref(group);
+            return group;
+        };
+        auto* windows = placesSection();
         if (!fModel->isTor() && fModel->webApp().empty())
-            AppendItem(part, "Open Link in Small Window", "win.open-small-window", info.linkUrl);
+            AppendItem(windows, "Small Window", "win.open-small-window", info.linkUrl);
+        if (!fModel->isTor() && (g_str_has_prefix(info.linkUrl.c_str(), "http://") || g_str_has_prefix(info.linkUrl.c_str(), "https://")))
+            AppendItem(windows, "New Tor Window", "win.open-tor-window", info.linkUrl);
+        auto* tiles = placesSection();
+        AppendItem(tiles, "Tiled Tab", "win.open-link-tiled", info.linkUrl);
+        AppendItem(tiles, "Tiled Follower Tab", "win.open-link-follower", info.linkUrl);
         // Containers (#528): not offered in private and Tor windows, which have none.
-        if (!fModel->isPrivate() && fModel->webApp().empty())
-            AppendItem(part, "Open Link in New Temporary Container", "win.open-container-tab", "t " + info.linkUrl);
-        if (!fModel->isPrivate() && !browser().containers().empty()) {
-            auto* containers = g_menu_new();
+        if (!fModel->isPrivate()) {
+            auto* containers = placesSection();
+            if (fModel->webApp().empty())
+                AppendItem(containers, "New Temporary Container", "win.open-container-tab", "t " + info.linkUrl);
             for (const auto& container : browser().containers())
                 AppendItem(containers, container.name.c_str(), "win.open-container-tab", std::to_string(container.id) + " " + info.linkUrl);
-            g_menu_append_submenu(part, "Open Link in New Container Tab", G_MENU_MODEL(containers));
-            g_object_unref(containers);
         }
-        AppendItem(part, "Open Link in Tiled Tab", "win.open-link-tiled", info.linkUrl);
-        AppendItem(part, "Open Link in Tiled Follower Tab", "win.open-link-follower", info.linkUrl);
+        g_menu_append_submenu(part, "Open Link in", G_MENU_MODEL(places));
+        g_object_unref(places);
         // Link preview (#645), for the selected tab's links.
         if (info.tab == selectedTab() && !fModel->preview() && !summit::WebActionURL(info.linkUrl).empty())
             AppendItem(part, "Preview Link", "win.preview-link", info.linkUrl);
-        if (!fModel->isTor() && (g_str_has_prefix(info.linkUrl.c_str(), "http://") || g_str_has_prefix(info.linkUrl.c_str(), "https://")))
-            AppendItem(part, "Open Link in New Tor Window", "win.open-tor-window", info.linkUrl);
+        part = section();
         AppendItem(part, "Download Linked File", "win.download", info.linkUrl);
         AppendItem(part, "Save Linked File As…", "win.save-link-as", info.linkUrl);
-        AppendItem(part, "Copy Link", "win.copy-text", info.linkUrl);
-        if (auto clean = browser().protections().cleanForSharing(info.linkUrl); clean != info.linkUrl)
+        part = section();
+        // As every copied address (#822), and the other one of the two where
+        // they differ: with its tracking parameters, or without (#324).
+        const auto copied = browser().copiedAddress(info.linkUrl, fModel->isPrivate());
+        AppendItem(part, "Copy Link", "win.copy-text", copied);
+        if (copied != info.linkUrl)
+            AppendItem(part, "Copy Original Link", "win.copy-text", info.linkUrl);
+        else if (auto clean = browser().protections().cleanForSharing(info.linkUrl); clean != info.linkUrl)
             AppendItem(part, "Copy Clean Link", "win.copy-text", clean);
         // As air/OS's: the link, titled with its text.
         auto linkItem = [&](const char* label, const char* action) {
@@ -5687,6 +6133,8 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
         AppendItem(part, "Open Image in New Tab", "win.open-new-tab", info.imageUrl);
         AppendItem(part, "Save Image As…", "win.save-link-as", info.imageUrl);
         AppendItem(part, "Download Image", "win.download", info.imageUrl);
+        // The picture itself, as the page has it: nothing is loaded again (#954).
+        engineItems(WEBKIT_CONTEXT_MENU_ACTION_COPY_IMAGE_TO_CLIPBOARD, "Copy Image", 1, part);
         AppendItem(part, "Copy Image Address", "win.copy-text", info.imageUrl);
     }
     if (!info.mediaUrl.empty()) {
@@ -5763,10 +6211,13 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
         if (browser().sinceLastVisit().canTrack(*info.tab))
             g_menu_append(page, browser().sinceLastVisit().tracked(*info.tab) ? "Stop Tracking Changes" : "Track Changes",
                 browser().sinceLastVisit().tracked(*info.tab) ? "win.untrack-changes" : "win.track-changes");
+        const auto copied = browser().copiedAddress(url, fModel->isPrivate());
         if (!url.empty())
-            AppendItem(page, "Copy Page Address", "win.copy-text", url);
-        if (g_str_has_prefix(url.c_str(), "https://") || g_str_has_prefix(url.c_str(), "http://"))
-            g_menu_append(page, "Copy Clean Link", "win.copy-clean-link");
+            AppendItem(page, "Copy Page Address", "win.copy-text", copied);
+        if (copied != url)
+            AppendItem(page, "Copy Original Address", "win.copy-text", url);
+        else if (const auto clean = browser().protections().cleanForSharing(url); clean != url)
+            AppendItem(page, "Copy Clean Link", "win.copy-text", clean);
         AppendItem(page, "Select All", "win.editing", WEBKIT_EDITING_COMMAND_SELECT_ALL);
         auto* more = section();
         g_menu_append(more, "Save Page As…", "win.save-page");
@@ -5779,36 +6230,7 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
         snprintf(point, sizeof(point), "%.1f,%.1f", info.x, info.y);
         AppendItem(section(), "Block Element…", "win.block-element", point);
     }
-    // The engine's items the menu above has no match for (spelling guesses,
-    // Inspect Element, ...).
-    if (info.menu) {
-        auto* part = section();
-        // The items themselves: the engine empties its menu once the signal
-        // has been handled (WebKitWebView.cpp), and an emptied menu's items
-        // could not be chosen.
-        auto* chosen = g_ptr_array_new_with_free_func(g_object_unref);
-        for (guint i = 0; i < webkit_context_menu_get_n_items(info.menu); ++i) {
-            auto* item = webkit_context_menu_get_item_at_position(info.menu, i);
-            auto action = webkit_context_menu_item_get_stock_action(item);
-            bool wanted = action == WEBKIT_CONTEXT_MENU_ACTION_INSPECT_ELEMENT || action == WEBKIT_CONTEXT_MENU_ACTION_SPELLING_GUESS
-                || action == WEBKIT_CONTEXT_MENU_ACTION_IGNORE_SPELLING || action == WEBKIT_CONTEXT_MENU_ACTION_LEARN_SPELLING;
-            if (!wanted)
-                continue;
-            // A guess is its word (the item's title); the others as air/OS
-            // names them.
-            const char* title = webkit_context_menu_item_get_title(item);
-            const char* label = action == WEBKIT_CONTEXT_MENU_ACTION_INSPECT_ELEMENT ? "Inspect Element"
-                : action == WEBKIT_CONTEXT_MENU_ACTION_IGNORE_SPELLING ? "Ignore Spelling"
-                : action == WEBKIT_CONTEXT_MENU_ACTION_LEARN_SPELLING ? "Add to Dictionary"
-                : title && *title ? title : "Spelling Suggestion";
-            GMenuItem* entry = g_menu_item_new(label, nullptr);
-            g_menu_item_set_action_and_target_value(entry, "win.context-item", g_variant_new_int32(chosen->len));
-            g_menu_append_item(part, entry);
-            g_object_unref(entry);
-            g_ptr_array_add(chosen, g_object_ref(item));
-        }
-        g_object_set_data_full(G_OBJECT(fWindow), "summit-context-items", chosen, reinterpret_cast<GDestroyNotify>(g_ptr_array_unref));
-    }
+    engineItems(WEBKIT_CONTEXT_MENU_ACTION_INSPECT_ELEMENT, "Inspect Element", 1, section());
     if (!info.extensionMenus.empty())
         AppendExtensionMenus(section(), info.extensionMenus);
     double x, y;
@@ -5900,22 +6322,29 @@ bool BrowserWindow::showColorChooser(Tab&, WebKitColorChooserRequest* request)
     return true;
 }
 
-bool BrowserWindow::authenticate(Tab& tab, WebKitAuthenticationRequest* request)
+void BrowserWindow::authenticate(Tab& tab, WebKitAuthenticationRequest* request)
 {
     std::string host = webkit_authentication_request_get_host(request);
     const char* realm = webkit_authentication_request_get_realm(request);
-    std::string heading = "Sign in to " + host;
-    auto* dialog = adw_alert_dialog_new(heading.c_str(), realm && *realm ? realm : nullptr);
-    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "Cancel", "sign-in", "Sign In", nullptr);
+    const auto asked = Browser::signInRequest(request);
+    std::string text;
+    for (const auto& line : summit::httpsignin::Lines(asked))
+        text += (text.empty() ? "" : "\n\n") + line;
+    auto* dialog = adw_alert_dialog_new(summit::httpsignin::Heading(asked).c_str(), text.empty() ? nullptr : text.c_str());
+    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "_Cancel", "sign-in", "_Sign In", nullptr);
     adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "sign-in", ADW_RESPONSE_SUGGESTED);
     adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "sign-in");
     adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
     auto* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
     auto* user = gtk_entry_new();
     gtk_entry_set_placeholder_text(GTK_ENTRY(user), "User Name");
+    // The keyring fills in both fields: Enter signs in from here too.
+    gtk_entry_set_activates_default(GTK_ENTRY(user), TRUE);
+    NameField(user, "User Name");
     auto* password = gtk_password_entry_new();
     gtk_password_entry_set_show_peek_icon(GTK_PASSWORD_ENTRY(password), TRUE);
     g_object_set(password, "placeholder-text", "Password", "activates-default", TRUE, nullptr);
+    NameField(password, "Password");
     if (auto* proposed = webkit_authentication_request_get_proposed_credential(request)) {
         if (const char* name = webkit_credential_get_username(proposed))
             gtk_editable_set_text(GTK_EDITABLE(user), name);
@@ -5923,20 +6352,24 @@ bool BrowserWindow::authenticate(Tab& tab, WebKitAuthenticationRequest* request)
     }
     gtk_box_append(GTK_BOX(box), user);
     gtk_box_append(GTK_BOX(box), password);
-    // Sign-ins kept in the desktop's keyring (#487), never from private windows.
+    // Sign-ins kept in the desktop's keyring (#487), never from private windows,
+    // but for the proxy that Preferences give them (#952).
     GtkWidget* remember = nullptr;
     auto* signIn = new summit::desktop::HttpSignIn { host, webkit_authentication_request_get_port(request), realm ? realm : "" };
     g_object_set_data_full(G_OBJECT(dialog), "summit-sign-in", signIn, [](gpointer data) { delete static_cast<summit::desktop::HttpSignIn*>(data); });
-    if (!tab.isPrivate() && summit::desktop::SecretsAvailable()) {
+    if ((!tab.isPrivate() || (asked.proxy && browser().profile().OwnPrivateProxy())) && summit::desktop::SecretsAvailable()) {
         remember = gtk_check_button_new_with_label("Remember in the keyring");
         gtk_box_append(GTK_BOX(box), remember);
         // Kept until the keyring answers, however the dialog went.
         for (GObject* object : { G_OBJECT(dialog), G_OBJECT(user), G_OBJECT(password), G_OBJECT(remember) })
             g_object_ref(object);
-        summit::desktop::LookUpSignIn(*signIn, [dialog, user, password, remember](const std::string& name, const std::string& secret) {
+        summit::desktop::LookUpSignIn(*signIn, [dialog, user, password, remember, failed = asked.failed](const std::string& name, const std::string& secret) {
             if (!name.empty() && !*gtk_editable_get_text(GTK_EDITABLE(password))) {
                 gtk_editable_set_text(GTK_EDITABLE(user), name.c_str());
-                gtk_editable_set_text(GTK_EDITABLE(password), secret.c_str());
+                gtk_editable_select_region(GTK_EDITABLE(user), 0, -1); // Another name is typed over it.
+                // Not a password that was just refused.
+                if (!failed)
+                    gtk_editable_set_text(GTK_EDITABLE(password), secret.c_str());
                 gtk_check_button_set_active(GTK_CHECK_BUTTON(remember), TRUE);
                 g_object_set_data(G_OBJECT(dialog), "summit-saved", GINT_TO_POINTER(1));
             }
@@ -5945,14 +6378,19 @@ bool BrowserWindow::authenticate(Tab& tab, WebKitAuthenticationRequest* request)
         });
     }
     adw_alert_dialog_set_extra_child(ADW_ALERT_DIALOG(dialog), box);
+    // The cursor waits where there is something to type, not on Sign In.
+    adw_dialog_set_focus(ADW_DIALOG(dialog), *gtk_editable_get_text(GTK_EDITABLE(user)) ? password : user);
     g_object_set_data(G_OBJECT(dialog), "summit-user", user);
     g_object_set_data(G_OBJECT(dialog), "summit-password", password);
     g_object_set_data(G_OBJECT(dialog), "summit-remember", remember);
     g_object_set_data_full(G_OBJECT(dialog), "summit-request", g_object_ref(request), g_object_unref);
     g_signal_connect(dialog, "response", G_CALLBACK(+[](AdwAlertDialog* dialog, const char* response, gpointer) {
+        // The answer goes nowhere now.
+        if (g_object_get_data(G_OBJECT(dialog), "summit-hidden"))
+            return;
         auto* request = WEBKIT_AUTHENTICATION_REQUEST(g_object_get_data(G_OBJECT(dialog), "summit-request"));
         if (g_strcmp0(response, "sign-in")) {
-            webkit_authentication_request_cancel(request);
+            Browser::shared().cancelSignIn(request);
             return;
         }
         auto* user = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(dialog), "summit-user"));
@@ -5960,18 +6398,34 @@ bool BrowserWindow::authenticate(Tab& tab, WebKitAuthenticationRequest* request)
         auto* remember = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(dialog), "summit-remember"));
         auto* signIn = static_cast<summit::desktop::HttpSignIn*>(g_object_get_data(G_OBJECT(dialog), "summit-sign-in"));
         if (remember && gtk_check_button_get_active(GTK_CHECK_BUTTON(remember)))
-            summit::desktop::SaveSignIn(*signIn, gtk_editable_get_text(GTK_EDITABLE(user)), gtk_editable_get_text(GTK_EDITABLE(password)));
+            summit::desktop::SaveSignInWhenAccepted(request, *signIn, gtk_editable_get_text(GTK_EDITABLE(user)), gtk_editable_get_text(GTK_EDITABLE(password)));
         else if (remember && g_object_get_data(G_OBJECT(dialog), "summit-saved"))
             summit::desktop::SaveSignIn(*signIn, { }, { });
-        auto* credential = webkit_credential_new(gtk_editable_get_text(GTK_EDITABLE(user)),
-            gtk_editable_get_text(GTK_EDITABLE(password)), WEBKIT_CREDENTIAL_PERSISTENCE_FOR_SESSION);
-        webkit_authentication_request_authenticate(request, credential);
-        webkit_credential_free(credential);
+        Browser::shared().signIn(request, gtk_editable_get_text(GTK_EDITABLE(user)), gtk_editable_get_text(GTK_EDITABLE(password)));
     }), nullptr);
-    // The page went before an answer.
-    g_signal_connect_object(request, "cancelled", G_CALLBACK(adw_dialog_force_close), dialog, G_CONNECT_SWAPPED);
+    // A click or Enter meant for the page answers nothing.
+    for (const char* response : { "sign-in", "cancel" })
+        adw_alert_dialog_set_response_enabled(ADW_ALERT_DIALOG(dialog), response, FALSE);
+    g_timeout_add_full(G_PRIORITY_DEFAULT, summit::desktop::kPromptSettles, [](gpointer dialog) -> gboolean {
+        for (const char* response : { "sign-in", "cancel" })
+            adw_alert_dialog_set_response_enabled(ADW_ALERT_DIALOG(dialog), response, TRUE);
+        return G_SOURCE_REMOVE;
+    }, g_object_ref(dialog), g_object_unref);
     adw_dialog_present(ADW_DIALOG(dialog), fWindow);
-    return true;
+}
+
+void BrowserWindow::signInHidden(WebKitAuthenticationRequest* request)
+{
+    GListModel* dialogs = adw_application_window_get_dialogs(ADW_APPLICATION_WINDOW(fWindow));
+    for (guint i = g_list_model_get_n_items(dialogs); i--;) {
+        auto* dialog = static_cast<AdwDialog*>(g_list_model_get_item(dialogs, i));
+        if (g_object_get_data(G_OBJECT(dialog), "summit-request") == request) {
+            g_object_set_data(G_OBJECT(dialog), "summit-hidden", GINT_TO_POINTER(1));
+            adw_dialog_force_close(dialog);
+        }
+        g_object_unref(dialog);
+    }
+    g_object_unref(dialogs);
 }
 
 void BrowserWindow::showHistoryList(GtkWidget* button)
@@ -6143,8 +6597,8 @@ void BrowserWindow::fillTabContainerMenus(const Tab& tab)
             AppendItem(others, container.name.c_str(), "win.tab-reopen-in", std::to_string(container.id));
     g_menu_append_section(reopen, nullptr, G_MENU_MODEL(others));
     g_object_unref(others);
-    g_menu_append_submenu(fContainerSection, "Reopen in", G_MENU_MODEL(reopen));
-    g_object_unref(reopen);
+    g_menu_append_submenu(fContainerSection, "Reopen in Container", G_MENU_MODEL(reopen));
+    g_object_unref(reopen); // the menu keeps it
     // Always Open This Site in ▸: the lasting containers, the rule's
     // marked, and Any Container (no rule).
     if (Browser::containerRuleSite(tab).empty())
@@ -6162,7 +6616,10 @@ void BrowserWindow::fillTabContainerMenus(const Tab& tab)
     AppendItem(any, "Any Container", "win.tab-always-open", "0");
     g_menu_append_section(always, nullptr, G_MENU_MODEL(any));
     g_object_unref(any);
-    g_menu_append_submenu(fContainerSection, "Always Open This Site in", G_MENU_MODEL(always));
+    auto* rule = g_menu_new();
+    g_menu_append_submenu(rule, "Always Open This Site in", G_MENU_MODEL(always));
+    g_menu_append_section(reopen, nullptr, G_MENU_MODEL(rule));
+    g_object_unref(rule);
     g_object_unref(always);
 }
 
@@ -6175,6 +6632,8 @@ void BrowserWindow::actionNotice(const std::string& text, std::vector<summit::de
     fNoticeActions = std::move(actions);
     gtk_label_set_text(GTK_LABEL(fActionNoticeLabel), text.c_str());
     for (size_t i = 0; i < fNoticeActions.size(); ++i) {
+        if (fNoticeActions[i].label.empty())
+            continue;
         auto* button = gtk_button_new_with_label(fNoticeActions[i].label.c_str());
         if (i == 0)
             gtk_widget_add_css_class(button, "suggested-action");
@@ -6217,7 +6676,16 @@ void BrowserWindow::closeActionNotice()
 
 void BrowserWindow::fillMainMenus()
 {
+    updateZoomRow();
     fillSpacesMenu();
+    g_menu_remove_all(fPageOffersMenu);
+    if (fFeed && gtk_widget_get_visible(fFeed))
+        g_menu_append(fPageOffersMenu, "Feeds of This Page…", "win.feed");
+    if (fOnion && gtk_widget_get_visible(fOnion))
+        g_menu_append(fPageOffersMenu, "Open .onion Address", "win.onion-location");
+    g_menu_remove_all(fVpnMenu);
+    if (fVpn && gtk_widget_get_visible(fVpn))
+        g_menu_append(fVpnMenu, "VPN…", "win.vpn");
     if (fSendPageMenu) {
         g_menu_remove_all(fSendPageMenu);
         if (auto* tab = selectedTab(); tab && !tab->unrecorded())
@@ -6260,6 +6728,7 @@ void BrowserWindow::fillMainMenus()
         const auto* bar = browser().profile().bookmarks.Find(summit::kBookmarksBarFolder);
         const auto* other = browser().profile().bookmarks.Find(summit::kOtherBookmarksFolder);
         auto* folders = g_menu_new();
+        g_menu_append_submenu(folders, "Reading List and Feeds", G_MENU_MODEL(fReadingMenu));
         if (bar && !bar->children.empty()) {
             auto* sub = BookmarkFolderMenu(*bar, budget);
             g_menu_append_submenu(folders, "Bookmarks Bar", G_MENU_MODEL(sub));
@@ -6299,6 +6768,7 @@ void BrowserWindow::fillMainMenus()
         auto* commands = g_menu_new();
         g_menu_append(commands, "Add to Reading List", "win.add-reading-list");
         g_menu_append(commands, "Show Reading List", "win.reading-list");
+        g_menu_append(commands, "Show Feeds", "win.feeds");
         g_menu_append_section(fReadingMenu, nullptr, G_MENU_MODEL(commands));
         g_object_unref(commands);
         auto* unread = g_menu_new();
@@ -6316,6 +6786,7 @@ void BrowserWindow::fillMainMenus()
 
 void BrowserWindow::siteIconChanged(const std::string& url, const summit::desktop::Icon& icon)
 {
+    pinIconChanged(url);
     auto [first, last] = fBookmarkImages.equal_range(url);
     if (first == last)
         return;
@@ -6351,7 +6822,7 @@ void BrowserWindow::updateBookmarksBar()
         gtk_box_remove(GTK_BOX(fSidebarBookmarks), child);
     gtk_widget_set_visible(fSidebarBookmarks, sidebarShown && !bar.children.empty());
     if (sidebarShown) {
-        const bool collapsed = browser().profile().verticalTabsCollapsed;
+        const bool collapsed = sidebarCollapsed();
         for (const auto& item : bar.children)
             if (auto* row = sidebarBookmark(item, collapsed))
                 gtk_box_append(GTK_BOX(fSidebarBookmarks), row);
@@ -6599,7 +7070,7 @@ void BrowserWindow::showBookmarkMenu(GtkWidget* button, const summit::BookmarkNo
     } else if (node.id) {
         AppendItem(menu, "Open", "win.open-bookmark", node.url);
         AppendItem(menu, "Open in New Tab", "win.open-new-tab", node.url);
-        AppendItem(menu, "Copy Address", "win.copy-text", node.url);
+        AppendItem(menu, "Copy Address", "win.copy-text", browser().copiedAddress(node.url, fModel->isPrivate()));
         AppendItem(menu, "Edit Bookmark…", "win.edit-bookmark", id);
         AppendItem(menu, "Remove from Bookmarks Bar", "win.remove-from-bar", id);
         AppendItem(menu, "Delete Bookmark", "win.delete-bookmark", id);
@@ -6615,13 +7086,22 @@ void BrowserWindow::showBookmarkMenu(GtkWidget* button, const summit::BookmarkNo
     g_object_unref(menu);
 }
 
-void BrowserWindow::printTab(Tab& tab, uint64_t frame)
+void BrowserWindow::printTab(Tab& tab, uint64_t frame, double width, double height)
 {
     // As air/OS's Print…: the system's print dialog (printer, paper, copies,
     // pages), then the engine's PDF of the page on that paper, sent to the
     // printer by GTK's print job (CUPS, or Print to File).
     auto* dialog = gtk_print_unix_dialog_new("Print", GTK_WINDOW(fWindow));
     gtk_print_unix_dialog_set_embed_page_setup(GTK_PRINT_UNIX_DIALOG(dialog), TRUE);
+    if (width && height) {
+        auto* setup = gtk_page_setup_new();
+        auto* paper = gtk_paper_size_new_custom("summit-page", "Page size", std::min(width, height), std::max(width, height), GTK_UNIT_POINTS);
+        gtk_page_setup_set_paper_size_and_default_margins(setup, paper);
+        gtk_paper_size_free(paper);
+        gtk_page_setup_set_orientation(setup, width > height ? GTK_PAGE_ORIENTATION_LANDSCAPE : GTK_PAGE_ORIENTATION_PORTRAIT);
+        gtk_print_unix_dialog_set_page_setup(GTK_PRINT_UNIX_DIALOG(dialog), setup);
+        g_object_unref(setup);
+    }
     gtk_print_unix_dialog_set_manual_capabilities(GTK_PRINT_UNIX_DIALOG(dialog),
         static_cast<GtkPrintCapabilities>(GTK_PRINT_CAPABILITY_GENERATE_PDF | GTK_PRINT_CAPABILITY_COPIES | GTK_PRINT_CAPABILITY_COLLATE
             | GTK_PRINT_CAPABILITY_REVERSE | GTK_PRINT_CAPABILITY_PAGE_SET | GTK_PRINT_CAPABILITY_NUMBER_UP));
@@ -6630,10 +7110,30 @@ void BrowserWindow::printTab(Tab& tab, uint64_t frame)
         BrowserWindow* window;
         uint64_t tab, frame;
         std::string title;
+        // Print to File: a private window's file stays out of the lists too.
+        std::shared_ptr<PrivateDialogs> quiet;
+        guint looks = 0;
+        ~Request() { g_clear_handle_id(&looks, g_source_remove); }
     };
-    auto* request = new Request { this, tab.id(), frame, tab.title() };
+    auto* request = new Request { this, tab.id(), frame, tab.title(), PrivateDialogs::For(tab.unrecorded()) };
+    static const auto chose = [](Request& request, GtkPrintUnixDialog* dialog) {
+        g_autoptr(GtkPrintSettings) settings = gtk_print_unix_dialog_get_settings(dialog);
+        const char* uri = settings ? gtk_print_settings_get(settings, GTK_PRINT_SETTINGS_OUTPUT_URI) : nullptr;
+        g_autoptr(GFile) file = uri ? g_file_new_for_uri(uri) : nullptr;
+        request.quiet->chose(file);
+    };
+    // Its file is chosen in a dialog of its own, more than once if one likes.
+    if (request->quiet) {
+        g_object_set_data(G_OBJECT(dialog), "summit-request", request);
+        request->looks = g_timeout_add(50, [](gpointer dialog) -> gboolean {
+            chose(*static_cast<Request*>(g_object_get_data(G_OBJECT(dialog), "summit-request")), GTK_PRINT_UNIX_DIALOG(dialog));
+            return G_SOURCE_CONTINUE;
+        }, dialog);
+    }
     g_signal_connect(dialog, "response", G_CALLBACK(+[](GtkDialog* dialog, int response, Request* request) {
         std::unique_ptr<Request> owned(request);
+        if (request->quiet)
+            chose(*request, GTK_PRINT_UNIX_DIALOG(dialog));
         GtkPrinter* printer = gtk_print_unix_dialog_get_selected_printer(GTK_PRINT_UNIX_DIALOG(dialog));
         g_autoptr(GtkPrintSettings) settings = gtk_print_unix_dialog_get_settings(GTK_PRINT_UNIX_DIALOG(dialog));
         GtkPageSetup* setup = gtk_print_unix_dialog_get_page_setup(GTK_PRINT_UNIX_DIALOG(dialog));
@@ -6652,6 +7152,7 @@ void BrowserWindow::printTab(Tab& tab, uint64_t frame)
             }
             return;
         }
+        // (These follow the orientation chosen.)
         summit::desktop::Browser::Paper paper;
         paper.width = gtk_page_setup_get_paper_width(setup, GTK_UNIT_POINTS);
         paper.height = gtk_page_setup_get_paper_height(setup, GTK_UNIT_POINTS);
@@ -6659,9 +7160,6 @@ void BrowserWindow::printTab(Tab& tab, uint64_t frame)
         paper.right = gtk_page_setup_get_right_margin(setup, GTK_UNIT_POINTS);
         paper.bottom = gtk_page_setup_get_bottom_margin(setup, GTK_UNIT_POINTS);
         paper.left = gtk_page_setup_get_left_margin(setup, GTK_UNIT_POINTS);
-        if (gtk_page_setup_get_orientation(setup) == GTK_PAGE_ORIENTATION_LANDSCAPE
-            || gtk_page_setup_get_orientation(setup) == GTK_PAGE_ORIENTATION_REVERSE_LANDSCAPE)
-            std::swap(paper.width, paper.height);
         const bool backgrounds = gtk_print_settings_get_bool(settings, "summit-backgrounds");
         auto* window = request->window;
         const std::string title = request->title.empty() ? std::string("Summit") : request->title;
@@ -6706,7 +7204,7 @@ void BrowserWindow::printTab(Tab& tab, uint64_t frame)
                     g_unlink(static_cast<char*>(path));
                     g_free(path);
                     if (error)
-                        g_warning("Summit: printing failed: %s", error->message);
+                        g_warning("Summit: printing failed: %s", log::Private(error->message));
                 }, g_strdup(path), nullptr);
                 g_object_unref(job);
                 release();
@@ -6750,6 +7248,7 @@ void BrowserWindow::editBookmark(int64_t id, bool added)
         gtk_widget_set_valign(title, GTK_ALIGN_START);
         gtk_widget_set_margin_top(title, 6);
         gtk_widget_set_hexpand(widget, TRUE);
+        NameField(widget, label);
         gtk_grid_attach(GTK_GRID(grid), title, 0, row, 1, 1);
         gtk_grid_attach(GTK_GRID(grid), widget, 1, row, 1, 1);
         ++row;
@@ -6790,7 +7289,7 @@ void BrowserWindow::editBookmark(int64_t id, bool added)
     gtk_widget_add_css_class(scrolled, "card");
     add("Description", scrolled);
     adw_alert_dialog_set_extra_child(ADW_ALERT_DIALOG(dialog), grid);
-    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "Cancel", "save", "Save", nullptr);
+    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "_Cancel", "save", "_Save", nullptr);
     adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "save", ADW_RESPONSE_SUGGESTED);
     adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "save");
     adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
@@ -6829,9 +7328,7 @@ void BrowserWindow::editBookmark(int64_t id, bool added)
             editor->window->toast(message);
     };
     g_signal_connect(dialog, "response", G_CALLBACK(respond), nullptr);
-    adw_dialog_present(ADW_DIALOG(dialog), GTK_WIDGET(fWindow));
-    // The page keeps the keyboard otherwise (it had the focus).
-    adw_dialog_set_focus(ADW_DIALOG(dialog), name);
+    PresentWithField(ADW_DIALOG(dialog), GTK_WIDGET(fWindow), name);
 }
 
 void BrowserWindow::tabGroupsChanged()
@@ -6852,8 +7349,9 @@ void BrowserWindow::nameGroup(int64_t id)
     gtk_editable_set_text(GTK_EDITABLE(entry), (group->title.empty() ? fModel->suggestedGroupName(id) : group->title).c_str());
     gtk_entry_set_activates_default(GTK_ENTRY(entry), TRUE);
     gtk_entry_set_placeholder_text(GTK_ENTRY(entry), "Group name");
+    NameField(entry, "Group name");
     adw_alert_dialog_set_extra_child(ADW_ALERT_DIALOG(dialog), entry);
-    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "Cancel", "save", "Save", nullptr);
+    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "_Cancel", "save", "_Save", nullptr);
     adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "save", ADW_RESPONSE_SUGGESTED);
     adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "save");
     adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
@@ -6867,8 +7365,7 @@ void BrowserWindow::nameGroup(int64_t id)
         self->fModel->updateGroup(id, std::string(gtk_editable_get_text(GTK_EDITABLE(entry))), std::nullopt, std::nullopt);
     };
     g_signal_connect(dialog, "response", G_CALLBACK(respond), this);
-    adw_dialog_present(ADW_DIALOG(dialog), GTK_WIDGET(fWindow));
-    adw_dialog_set_focus(ADW_DIALOG(dialog), entry);
+    PresentWithField(ADW_DIALOG(dialog), GTK_WIDGET(fWindow), entry);
 }
 
 // ---------------------------------------------------------------- Responsive Design Mode

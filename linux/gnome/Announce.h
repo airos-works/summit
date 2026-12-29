@@ -1,4 +1,4 @@
-// Summit for GNOME: a message a screen reader reads out.
+// Summit for GNOME: a message a screen reader reads out, and a text field's name for it.
 
 #pragma once
 
@@ -19,6 +19,12 @@ inline void Announce(GtkAccessible* from, const char* text, GtkAccessibleAnnounc
     g_object_unref(context);
     if (heard)
         gtk_accessible_announce(from, text, priority);
+}
+
+// A placeholder is no name: without one a screen reader says only "text".
+inline void NameField(GtkWidget* field, const char* name)
+{
+    gtk_accessible_update_property(GTK_ACCESSIBLE(field), GTK_ACCESSIBLE_PROPERTY_LABEL, name, -1);
 }
 
 } // namespace summit::gnome

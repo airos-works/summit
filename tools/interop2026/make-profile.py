@@ -14,21 +14,29 @@ A Summit profile for running web-platform-tests:
 
 BASE_PROFILE.json is a profile.json written by the Summit under test (start it
 once with --profile on an empty folder), so the version and defaults match."""
-import json, sys
-
-# SHA-256 of tools/certs/web-platform.test.pem in wpt (valid until Oct 2027):
-# openssl x509 -in tools/certs/web-platform.test.pem -noout -fingerprint -sha256
-WPT_CERT_SHA256 = "bfc6f384d5e96ed58af80cae7a54e016c7191ed37e9c44b2fe4489810d383086"
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
 
 base, hosts_file, out = sys.argv[1:4]
 port = int(sys.argv[4]) if len(sys.argv) > 4 else 7841
 token = sys.argv[5] if len(sys.argv) > 5 else "interop26"
 
+# WPT rotates this certificate. Hash the leaf of the checkout being served,
+# ignoring the text dump before its PEM block.
+root = Path(os.environ.get("INTEROP_ROOT", Path(hosts_file).parent))
+cert = root / "wpt/tools/certs/web-platform.test.pem"
+der = subprocess.check_output(["openssl", "x509", "-in", cert, "-outform", "DER"])
+fingerprint = hashlib.sha256(der).hexdigest()
+
 profile = json.load(open(base))
 hosts = [line.split()[1] for line in open(hosts_file)
          if line.strip() and not line.startswith("#")]
 profile["trustedCertificates"] = [
-    {"host": host, "sha256": WPT_CERT_SHA256, "subject": "web-platform.test", "added": 1}
+    {"host": host, "sha256": fingerprint, "subject": "web-platform.test", "added": 1}
     for host in hosts]
 popups = {}
 for host in hosts:

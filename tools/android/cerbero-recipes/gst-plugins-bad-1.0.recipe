@@ -12,7 +12,19 @@ class Recipe(custom.GStreamer):
     tarball_checksum = '670d888bde8242579b0d8e91f60cf337aa7be20ca7c315ebfbdd6e5a9218d104'
     # Summit (tools/android/cerbero-recipes): cerbero's recipe plus this.
     patches = ['gst-plugins-bad-1.0/0001-androidmedia-encoder-level-not-profile.patch',
-               'gst-plugins-bad-1.0/0002-androidmedia-parse-adts-before-mediacodec.patch']
+               'gst-plugins-bad-1.0/0002-androidmedia-parse-adts-before-mediacodec.patch',
+               'gst-plugins-bad-1.0/0003-androidmedia-encode-by-the-codecs-layout.patch',
+               'gst-plugins-bad-1.0/0004-androidmedia-decode-odd-sizes.patch',
+               'gst-plugins-bad-1.0/0005-androidmedia-hevc-encoder-level-and-profile.patch',
+               'gst-plugins-bad-1.0/0006-androidmedia-leave-the-egl-display.patch',
+               'gst-plugins-bad-1.0/0007-androidmedia-a-new-decoder-when-the-codec-is-lost.patch',
+               'gst-plugins-bad-1.0/0008-upstream-h264parser-short-units.patch',
+               'gst-plugins-bad-1.0/0009-upstream-h265parser-hrd.patch',
+               'gst-plugins-bad-1.0/0010-upstream-h265parser-sps-extension.patch',
+               'gst-plugins-bad-1.0/0011-androidmedia-seeks-and-released-codecs.patch',
+               'gst-plugins-bad-1.0/0012-androidmedia-give-up-on-a-hanging-codec-service.patch',
+               'gst-plugins-bad-1.0/0013-androidmedia-pass-bt709-to-the-codec.patch',
+               'gst-plugins-bad-1.0/0014-androidmedia-stop-feeding-on-flush.patch']
     # Explicitly enable plugins that we provide dependencies for to ensure that
     # we error out if they weren't found.
     meson_options = {'gpl': 'enabled',

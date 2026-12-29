@@ -19,11 +19,18 @@ git remote add origin "$url"
 git sparse-checkout set --no-cone \
     /Source/ThirdParty/libwebrtc/Source/third_party/libwebm/ \
     /Source/ThirdParty/libwebrtc/Source/third_party/opus/src/include/ \
+    /Source/WTF/ \
+    /Source/bmalloc/ \
+    '/Source/JavaScriptCore/yarr/*.h' \
+    /Source/JavaScriptCore/runtime/JSExportMacros.h \
+    /Source/WebCore/contentextensions/ \
     /LayoutTests/imported/w3c/web-platform-tests/media-source/mp4/test.mp4
 git fetch -q --depth 1 --filter=blob:none origin "$commit"
 git checkout -q FETCH_HEAD
 git apply --whitespace=nowarn \
     --include='Source/ThirdParty/libwebrtc/Source/third_party/libwebm/*' \
+    --include='Source/JavaScriptCore/runtime/IntlLunisolar*.h' \
+    --include='Source/WebCore/Modules/compression/SummitBrotliStream.h' \
     --include='Source/WebCore/Modules/speech/haiku/*' \
     --include='Source/WebCore/platform/bluetooth/haiku/*' \
     --include='Source/WebCore/platform/graphics/haiku/CencCryptoHaiku.*' \
@@ -32,11 +39,17 @@ git apply --whitespace=nowarn \
     --include='Source/WebCore/platform/graphics/haiku/HLSPlaylistHaiku.*' \
     --include='Source/WebCore/platform/graphics/haiku/MPEG*ParserHaiku.*' \
     --include='Source/WebCore/platform/graphics/haiku/WebMParserHaiku.*' \
+    --include='Source/WTF/*' \
+    --include='Source/bmalloc/*' \
+    --include='Source/JavaScriptCore/yarr/*.h' \
+    --include='Source/WebCore/contentextensions/*' \
     --include='Source/WebKit/UIProcess/Extensions/haiku/WebExtensionCRXHaiku.*' \
+    --include='Source/WebKit/UIProcess/Extensions/haiku/WebExtensionDeclarativeNetRequestRulesHaiku.*' \
+    --include='Source/WebKit/UIProcess/Extensions/haiku/WebExtensionDeclarativeNetRequestURLFilter.*' \
     "$root/engine/patches/0001-haiku-port.patch"
 
 fetch() { # URL FILE
-    [ -s "$2" ] || curl -fsSL --retry 3 -o "$2" "$1"
+    [ -s "$2" ] || curl -fsSL --retry 8 --retry-all-errors --retry-max-time 600 -o "$2" "$1"
 }
 fetch https://github.com/shaka-project/shaka-packager/releases/download/v3.4.2/packager-linux-x64 "$out/packager"
 echo "7bdefe5a25fe84535c6c1a425f4c3c6b65fa85c441c2aeba01254b3c0f4b1956  $out/packager" | sha256sum -c --quiet

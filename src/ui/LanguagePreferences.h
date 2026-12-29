@@ -1,5 +1,7 @@
 #pragma once
 #if SUMMIT_MODERN_WEBKIT
+#include "core/TranslationModels.h"
+
 #include <GroupView.h>
 #include <memory>
 #include <string>
@@ -14,7 +16,6 @@ class BStringView;
 namespace summit {
 class SharedProfile;
 class PageTranslator;
-struct LanguagePack;
 // Preferences › Languages (#334): the language pages and text are
 // translated into, whether other pages are offered, the always and never
 // rules (Profile::translation, also set from the address field's translate
@@ -32,9 +33,6 @@ private:
     void ShowSettings();
     void ShowPacks();
     void UpdateButtons();
-    struct Rule {
-        std::string kind, value;
-    };
     std::shared_ptr<SharedProfile> fProfile;
     std::unique_ptr<PageTranslator> fTranslator;
     BMenuField* fTarget;
@@ -46,7 +44,7 @@ private:
     BButton* fDownload;
     BButton* fRemovePack;
     BStringView* fPackStatus;
-    std::vector<Rule> fRuleRows;
+    std::vector<TranslationRule> fRuleRows;
     std::vector<std::string> fPackCodes;
     // The pack being downloaded.
     std::string fDownloading;

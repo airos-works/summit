@@ -2,11 +2,15 @@
 // linux/common/Energy.cpp). Kotlin: works.airos.summit.browser.EnergyNative.
 #include "core/EnergySaver.h"
 #include "core/Profile.h"
+#include "core/TabFreezing.h"
 
+#include <android/log.h>
 #include <dlfcn.h>
 #include <jni.h>
 #include <nlohmann/json.hpp>
 
+#include <ctime>
+#include <map>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -99,6 +103,97 @@ SUMMIT_ENERGY_JNI(jstring, editedFormScript)(JNIEnv* env, jclass)
     return env->NewStringUTF(energy::kEditedFormScript);
 }
 
+// Freezing hidden tabs (#1105): one freezer per tab, all on the main thread.
+struct HiddenPage {
+    void* view = nullptr;
+    summit::TabFreezer freezer;
+    int64_t askedAt = 0;
+};
+static std::map<int64_t, HiddenPage> gHiddenPages;
+
+static int64_t UptimeMs()
+{
+    timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now); // SystemClock.uptimeMillis()
+    return int64_t(now.tv_sec) * 1000 + now.tv_nsec / 1000000;
+}
+
+static const summit::FreezeTimings& Timings()
+{
+    static const summit::FreezeTimings timings = summit::FreezeTimings::FromEnvironment();
+    return timings;
+}
+
+SUMMIT_ENERGY_JNI(jlongArray, freeze)(JNIEnv* env, jclass, jlongArray tabIds, jlongArray webViews, jbooleanArray shownTabs, jbooleanArray awakeTabs, jbooleanArray askedTabs, jlong now)
+{
+    using SetFrozen = void (*)(void*, int frozen, void (*answer)(void*, int frozen, const char* blocker, void*), void* userData);
+    const jsize count = env->GetArrayLength(tabIds);
+    if (!count) {
+        gHiddenPages.clear();
+        return env->NewLongArray(1);
+    }
+    static const auto setFrozen = reinterpret_cast<SetFrozen>(EngineSymbol("webkit_summit_web_view_set_frozen"));
+    std::vector<jlong> ids(count), views(count), answer { 0 };
+    std::vector<jboolean> shown(count), awake(count), asked(count);
+    env->GetLongArrayRegion(tabIds, 0, count, ids.data());
+    env->GetLongArrayRegion(webViews, 0, count, views.data());
+    env->GetBooleanArrayRegion(shownTabs, 0, count, shown.data());
+    env->GetBooleanArrayRegion(awakeTabs, 0, count, awake.data());
+    env->GetBooleanArrayRegion(askedTabs, 0, count, asked.data());
+    bool enabled;
+    {
+        std::lock_guard lock(gLock);
+        enabled = gProfile.freezeHiddenTabs;
+    }
+    std::map<int64_t, HiddenPage> kept;
+    for (jsize i = 0; setFrozen && i < count; ++i) {
+        auto& page = kept[ids[i]];
+        auto* view = reinterpret_cast<void*>(views[i]);
+        // A page that was unloaded and loaded again begins anew.
+        if (const auto found = gHiddenPages.find(ids[i]); found != gHiddenPages.end() && found->second.view == view)
+            page = found->second;
+        page.view = view;
+    }
+    gHiddenPages = std::move(kept);
+    for (jsize i = 0; setFrozen && i < count; ++i) {
+        auto& page = gHiddenPages[ids[i]];
+        if (shown[i])
+            page.askedAt = 0;
+        const auto before = page.freezer;
+        const auto action = page.freezer.Update({ enabled, bool(shown[i]), bool(awake[i]) }, now, Timings());
+        auto next = page.freezer.NextCheck();
+        if (action == summit::FreezeAction::Freeze && !asked[i]) {
+            // Whether it has a changed form comes first; the answer looks here again at once. Without one, the page is
+            // asked again after a minute.
+            page.freezer = before;
+            if (!page.askedAt || now - page.askedAt >= Timings().retryMs) {
+                page.askedAt = now;
+                answer.push_back(ids[i]);
+            }
+            next = page.askedAt + Timings().retryMs;
+        } else if (action != summit::FreezeAction::None) {
+            setFrozen(page.view, action == summit::FreezeAction::Freeze, +[](void* view, int frozen, const char* blocker, void* data) {
+                const auto id = int64_t(reinterpret_cast<intptr_t>(data));
+                const auto found = gHiddenPages.find(id);
+                if (found == gHiddenPages.end() || found->second.view != view)
+                    return;
+                found->second.freezer.Answered(frozen, blocker && *blocker, UptimeMs(), Timings());
+                __android_log_print(ANDROID_LOG_INFO, "Summit", "tab %lld is %s%s%s", static_cast<long long>(id), frozen ? "frozen" : "awake",
+                    blocker && *blocker ? ": " : "", blocker ? blocker : "");
+            }, reinterpret_cast<void*>(static_cast<intptr_t>(ids[i])));
+        }
+        // Uploads and changes to site permissions have no end notification.
+        if (enabled && awake[i] && !next)
+            next = now + Timings().retryMs;
+        if (next && (!answer[0] || next < answer[0]))
+            answer[0] = next;
+    }
+    const auto result = env->NewLongArray(jsize(answer.size()));
+    if (result)
+        env->SetLongArrayRegion(result, 0, jsize(answer.size()), answer.data());
+    return result;
+}
+
 // Whether a page uses the camera, the microphone or the screen.
 SUMMIT_ENERGY_JNI(jboolean, capturing)(JNIEnv*, jclass, jlong webView)
 {
@@ -113,6 +208,33 @@ SUMMIT_ENERGY_JNI(jboolean, capturing)(JNIEnv*, jclass, jlong webView)
             if (state && state(reinterpret_cast<void*>(webView)))
                 return true;
     return false;
+}
+
+// Whether a page sends a file.
+SUMMIT_ENERGY_JNI(jboolean, sending)(JNIEnv*, jclass, jlong webView)
+{
+    static const auto sending = reinterpret_cast<int (*)(void*)>(EngineSymbol("webkit_summit_web_view_is_sending"));
+    return webView && sending && sending(reinterpret_cast<void*>(webView));
+}
+
+// The message after a group's Unload Tabs (#919). kept: what each tab that stays awake would lose, of "form",
+// "unknown", "capture" and "sound".
+SUMMIT_ENERGY_JNI(jstring, unloadedText)(JNIEnv* env, jclass, jint unloaded, jstring keptJson)
+{
+    std::vector<energy::Losses> kept;
+    const auto list = json::parse(ToString(env, keptJson), nullptr, false);
+    if (list.is_array())
+        for (const auto& item : list) {
+            energy::Losses losses;
+            for (const auto& loss : item) {
+                if (loss == "form") losses.insert(energy::Loss::Form);
+                else if (loss == "unknown") losses.insert(energy::Loss::Unknown);
+                else if (loss == "capture") losses.insert(energy::Loss::Capture);
+                else if (loss == "sound") losses.insert(energy::Loss::Sound);
+            }
+            kept.push_back(std::move(losses));
+        }
+    return env->NewStringUTF(energy::UnloadedText(size_t(unloaded), kept).c_str());
 }
 
 // "Unload tabs not used for": [{"minutes", "label"}].

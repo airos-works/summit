@@ -42,13 +42,27 @@ constexpr size_t kHistoryPageSize = 100;
 struct HistoryPageQuery {
     size_t start = 0;
     std::string filter;
+    // Only the pages of this one (0: the profile's); none: of all.
+    std::optional<uint32_t> container {};
+};
+// The profile's history (container 0) or a container's own (#1318).
+struct HistorySource {
+    uint32_t container = 0;
+    std::string name, color; // color: "#37adff"
+    const std::vector<PageRecord>* history = nullptr;
 };
 struct HistoryPage {
     size_t start = 0, total = 0;
     std::vector<PageRecord> rows;
+    // With containers that have their own: all there are (without their pages),
+    // each row's, and the one asked for. Then the page has a choice of them.
+    std::vector<HistorySource> sources {};
+    std::vector<uint32_t> containers {};
+    std::optional<uint32_t> container {};
 };
 using HistoryLowercase = std::string (*)(const std::string&);
 std::optional<HistoryPageQuery> ParseHistoryPageQuery(std::string_view message);
+HistoryPage SelectHistoryOf(const std::vector<HistorySource>& sources, const HistoryPageQuery& = {}, HistoryLowercase = nullptr);
 HistoryPage SelectHistoryPage(const std::vector<PageRecord>& history, const HistoryPageQuery& = {}, HistoryLowercase = nullptr);
 std::string RenderHistoryResults(const HistoryPage&, int64_t now, const IconSource&);
 std::string RenderHistoryDocument(const HistoryPage&, int64_t now, const IconSource&);
@@ -107,4 +121,8 @@ std::optional<ReadingListPageLink> ParseReadingListPageLink(std::string_view url
 // What a private window's new tabs show: what private browsing keeps and
 // forgets, and a search field for the chosen engine (SearchEngines()).
 std::string RenderPrivateStartPage(const std::string& searchEngineName, const std::string& searchTemplate);
+
+// View Page Source: the source of the page at url (UTF-8) with line numbers.
+// Null: it is no longer kept, and the page says how to get it again.
+std::string RenderSourcePage(const std::string& url, const std::string* source);
 }

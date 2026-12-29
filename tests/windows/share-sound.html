@@ -1,0 +1,59 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Share sound fixture</title>
+<button autofocus>Choose a window</button>
+<pre></pre>
+<script>
+// Local check only. Play a quiet 440 Hz tone outside Summit and compare
+// with a 900 Hz tone from the calling page. The optional ?call connects two local peers with no ICE servers.
+const report = text => document.querySelector('pre').textContent = document.title = text;
+document.querySelector('button').onclick = async () => {
+    const ctx = new AudioContext();
+    let stream, caller, listener;
+    const sink = new Audio();
+    try {
+        stream = await navigator.mediaDevices.getDisplayMedia({video:true, audio:true});
+        const audio = stream.getAudioTracks().length;
+        const status = stream.getVideoTracks().length + ' video, ' + audio + ' audio';
+        report(status);
+        const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+        if (!audio) return await wait(5000);
+        const tone = ctx.createOscillator(), gain = ctx.createGain();
+        tone.frequency.value = 900;
+        gain.gain.value = 0.01;
+        tone.connect(gain).connect(ctx.destination);
+        tone.start();
+        const fft = ctx.createAnalyser();
+        if (location.search === '?call') {
+            caller = new RTCPeerConnection({iceServers:[]});
+            listener = new RTCPeerConnection({iceServers:[]});
+            caller.onicecandidate = event => event.candidate && listener.addIceCandidate(event.candidate);
+            listener.onicecandidate = event => event.candidate && caller.addIceCandidate(event.candidate);
+            listener.ontrack = ({track}) => {
+                sink.srcObject = new MediaStream([track]);
+                sink.volume = 0.01;
+                sink.play();
+                ctx.createMediaStreamSource(sink.srcObject).connect(fft);
+            };
+            caller.addTrack(stream.getAudioTracks()[0], stream);
+            await caller.setLocalDescription(await caller.createOffer());
+            await listener.setRemoteDescription(caller.localDescription);
+            await listener.setLocalDescription(await listener.createAnswer());
+            await caller.setRemoteDescription(listener.localDescription);
+        } else ctx.createMediaStreamSource(stream).connect(fft);
+        const data = new Float32Array(fft.frequencyBinCount);
+        const level = hz => Math.round(data[Math.round(hz * fft.fftSize / ctx.sampleRate)]);
+        for (let i = 0; i < 20; i++) {
+            await wait(500);
+            fft.getFloatFrequencyData(data);
+            report(status + ' ' + (listener?.iceConnectionState || 'local') + ' external ' + level(440) + ' call ' + level(900) + ' dB');
+        }
+    } catch (e) { report(e.toString()); }
+    finally {
+        if (stream) stream.getTracks().forEach(track => track.stop());
+        caller?.close();
+        listener?.close();
+        ctx.close();
+    }
+};
+</script>

@@ -1,0 +1,85 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Waiting for a peer</title>
+<style>body { font: 18px system-ui; max-width: 50em } textarea { width: 100% }</style>
+<h2>Local WebRTC data channel</h2>
+<p>Open this page in another tab and click Connect in one of the tabs.
+For two computers, copy the local description to the other computer, click Apply there,
+then copy its answer back and click Apply here. Use fresh tabs without camera or microphone permission.</p>
+<button id="connect">Connect</button>
+<p>Local description</p><textarea readonly id="local" rows="5"></textarea>
+<p>Remote description</p><textarea id="remote" rows="5"></textarea>
+<button id="apply">Apply</button>
+<pre id="statusText"></pre>
+<script>
+// #808. No media permission, STUN or relay. Signal only after gathering,
+// so a copy includes all the host candidates. Check the SDP as well as
+// the candidate events before sending it to another tab.
+const peer = new RTCPeerConnection({iceServers: []});
+const signal = new BroadcastChannel("summit-rtc-pair");
+let count = 0, failed = false, channel;
+function report(text) {
+    statusText.textContent = document.title = text + " (" + count + " host candidates)";
+}
+function fail(error) {
+    failed = true;
+    report("FAIL " + error);
+    peer.close();
+}
+peer.onicecandidate = ({candidate}) => {
+    if (!candidate || candidate.type !== "host") return;
+    if (!candidate.address?.endsWith(".local")) return fail("Unmasked address");
+    count++;
+};
+peer.oniceconnectionstatechange = () => {
+    if (!failed && channel?.readyState !== "open") report(peer.iceConnectionState);
+};
+function watch(data) {
+    channel = data;
+    data.onopen = () => data.send("hello");
+    data.onmessage = async event => {
+        if (failed || event.data !== "hello" || !count) return;
+        try {
+            for (const stat of (await peer.getStats()).values()) {
+                if (stat.type !== "local-candidate" && stat.type !== "remote-candidate") continue;
+                if (stat.address && !stat.address.endsWith(".local"))
+                    return fail("Unmasked address in getStats()");
+            }
+            if (!failed) report("PASS received hello");
+        } catch (error) {
+            fail(error);
+        }
+    };
+}
+peer.ondatachannel = event => watch(event.channel);
+async function send(description) {
+    const complete = new Promise(resolve => {
+        peer.onicegatheringstatechange = () => {
+            if (peer.iceGatheringState === "complete") resolve();
+        };
+    });
+    await peer.setLocalDescription(description);
+    if (peer.iceGatheringState !== "complete") await complete;
+    if (failed) return;
+    const sdp = peer.localDescription.sdp;
+    const hosts = sdp.split(/\r?\n/).filter(line => line.startsWith("a=candidate:") && line.includes(" typ host"));
+    if (!hosts.length || hosts.some(line => !line.split(" ")[4]?.endsWith(".local")))
+        return fail("Missing or unmasked host candidate");
+    local.value = JSON.stringify(peer.localDescription);
+    signal.postMessage(local.value);
+}
+async function receive(text) {
+    const description = JSON.parse(text);
+    connect.disabled = true;
+    await peer.setRemoteDescription(description);
+    if (description.type === "offer") await send(await peer.createAnswer());
+}
+signal.onmessage = event => receive(event.data).catch(fail);
+apply.onclick = () => receive(remote.value).catch(fail);
+connect.onclick = () => {
+    connect.disabled = true;
+    watch(peer.createDataChannel("test"));
+    peer.createOffer().then(send).catch(fail);
+};
+if (location.search === "?start") connect.click();
+</script>

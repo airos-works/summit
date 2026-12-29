@@ -1,0 +1,23 @@
+<!doctype html>
+<title>FAIL</title>
+<div id="outer"></div>
+<script>
+const outer = document.querySelector("#outer");
+const failures = [];
+function check(html, expected) {
+    outer.innerHTML = html;
+    if (outer.innerText !== expected || outer.outerText !== expected)
+        failures.push(JSON.stringify(outer.innerText) + " expected " + JSON.stringify(expected));
+}
+check("a<span style='float:left'>b</span>c", "a\nb\nc");
+check("a<span style='position:absolute'>b</span>c", "a\nb\nc");
+check("a<span style='position:relative'>b</span>c", "abc");
+check("<div style='overflow:hidden;width:0'>clipped</div>", "clipped");
+check("<div style='overflow:hidden;height:0'>abc<span hidden>no</span></div>", "abc");
+check("<div style='visibility:hidden;overflow:hidden;height:0'>no</div>", "");
+check("a<table style='display:inline-table'><tr><td>b<td>c<tr><td>d<td>e</table>f", "ab\tc\nd\tef");
+check("a<table style='display:inline-table'><tbody><tr><td>b<tbody><tr><td>c</table>d", "ab\ncd");
+check("<div style='white-space:pre-line'>a\n    b\n  <!-- -->\n c  d</div>", "a\nb\n\nc d");
+check("<div style='white-space:pre'>a\n   b</div>", "a\n   b");
+document.title = failures.length ? "FAIL " + failures.join(" | ") : "PASS";
+</script>

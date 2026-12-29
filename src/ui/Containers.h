@@ -30,6 +30,10 @@ struct ContainerInfo {
     // no closed tab holds it.
     bool temporary = false;
 };
+// The container of that name (0: none), and the other way; any thread. Not a
+// temporary one: its name is given again later to another.
+uint32 ContainerNumberOf(const std::string& name);
+std::string ContainerNameOf(uint32 id);
 class Containers {
 public:
     static Containers& Shared();
@@ -70,6 +74,10 @@ public:
     void MarkRouted(const BMessenger& view);
     bool RoutedNavigation(const BMessenger& view, bool userStarted, bool redirect);
     void ForgetRouted(const BMessenger& view);
+    // The container each tab's view was made in, kept after the tab closed:
+    // a link's new tab may be gone before its download is reported.
+    void NoteView(const BMessenger& view, uint32 container);
+    uint32 ContainerOf(const BMessenger& view) const;
     // A page that keeps trying to go to a site a rule sends elsewhere opens
     // one tab for it, not one per try: false within a few seconds of the
     // last move from the same view, unless the user started this one.
@@ -77,6 +85,10 @@ public:
 private:
     mutable std::mutex fLock;
     std::vector<ContainerInfo> fList;
+    // Kept when they are all forgotten (quitting): the last save needs them.
+    std::map<uint32, std::string> fNames;
+    friend uint32 ContainerNumberOf(const std::string&);
+    friend std::string ContainerNameOf(uint32);
     std::map<uint32, std::shared_ptr<BWebKitContext>> fContexts;
     std::function<void(BWebKitContext&, uint32)> fConfigure;
     std::set<uint32> fTemporary;
@@ -85,6 +97,7 @@ private:
     std::vector<ContainerRule> fRules;
     // Routed views, and whether their first navigation was seen.
     std::map<BMessenger, bool> fRouted;
+    std::map<BMessenger, uint32> fViews;
     // When a view's navigation last moved to another container.
     std::map<BMessenger, bigtime_t> fLastRoute;
 };
@@ -101,6 +114,9 @@ public:
         int remaining = 0;
         std::string error;
         std::map<std::string, uint64> sizes;
+        // FetchWebsiteDataUses: a cookie's domain and when it was set, in
+        // seconds since the epoch (0: not known).
+        std::vector<std::pair<std::string, int64>> cookies;
     };
     // Calls issue for the profile's context and each container's, each with
     // an identifier of its own; key names the request to the caller.

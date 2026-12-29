@@ -1,0 +1,17 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Android flick between full-height sections (#793)</title>
+<style>
+  html { scroll-snap-type: y mandatory; }
+  body { margin: 0; }
+  section { height: 100vh; scroll-snap-align: start; background: #cee5fc; font: 64px sans-serif; text-align: center; }
+  section:nth-child(even) { background: #ffdfb0; }
+</style>
+<body>
+<script>
+  // At 1080 x 2400, a 600 px flick in 250 ms or 300 px in 120 ms
+  // should go to the next section. A slow short drag with a rest stays.
+  for (let i = 0; i < 60; ++i)
+      document.write('<section>' + i + '</section>')
+</script>

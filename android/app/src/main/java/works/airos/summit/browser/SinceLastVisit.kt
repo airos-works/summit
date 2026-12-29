@@ -114,13 +114,17 @@ object SinceLastVisit {
   /**
    * The remembered pages are site data as the cookies are (a page's scripts can see what is marked on it): clearing
    * the sites' cookies forgets them. The [sites] given (registrable domains), else those visited since [since]
-   * (seconds; 0 for all), but not the [kept] sites'. [wait]: before returning (quitting).
+   * (seconds; 0 for all), but not the [kept] sites'. [wait]: before returning (quitting). [then]: on the main thread, once they
+   * are gone.
    */
   fun forgetSiteData(sites: Collection<String> = emptyList(), since: Long = 0, kept: Collection<String> = emptyList(),
-    wait: Boolean = false) {
+    wait: Boolean = false, then: (() -> Unit)? = null) {
     val sitesJson = org.json.JSONArray(sites.toList()).toString()
     val keptJson = org.json.JSONArray(kept.toList()).toString()
-    val task = worker.submit { SinceLastVisitNative.forgetSiteData(sitesJson, since, keptJson) }
+    val task = worker.submit {
+      SinceLastVisitNative.forgetSiteData(sitesJson, since, keptJson)
+      if (then != null) android.os.Handler(android.os.Looper.getMainLooper()).post(then)
+    }
     if (wait) runCatching { task.get(5, java.util.concurrent.TimeUnit.SECONDS) }
   }
 }

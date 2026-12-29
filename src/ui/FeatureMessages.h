@@ -40,10 +40,15 @@ constexpr uint32 kCheckFreezing = 'tfrz';
 // one-shot recheck.
 constexpr uint32 kCheckCoverage = 'tcov';
 constexpr uint32 kCoverageSettled = 'tcvs';
+// Composited desktops: look which windows cover this one (one-shot).
+constexpr uint32 kLookForCover = 'tcvl';
 // The page's context menu went ("serial" names it).
 constexpr uint32 kPageMenuClosed = 'pgmc';
 constexpr uint32 kPageMenuOpened = 'pgmo';
 constexpr uint32 kPinTab = 'tpin';
+// The profile's pins (#1030): "action" with the tab or folder "id", and where
+// it goes ("folder", "space") or its new "title" (BrowserWindowPinCommands.cpp).
+constexpr uint32 kPinCommand = 'pinc';
 constexpr uint32 kMoveTab = 'tmov';
 constexpr uint32 kTabDragOut = 'tdro';
 // A tab dragged out of the strip (#336): "id", "where" (a screen point) while
@@ -56,6 +61,7 @@ constexpr uint32 kTabDragHover = 'tdrh';
 // "arrangement" name), "follower" ("id", "on"), "next-tile",
 // "previous-tile", "link" ("url", "follower": Open Link in Tiled Tab).
 constexpr uint32 kTileCommand = 'tile';
+constexpr uint32 kShowDeviceTabs = 'shdt';
 constexpr uint32 kCloseTabsToRight = 'ctrt';
 // Tab groups. kAddTabToGroup: tab "id" into "group" (0: a new group).
 // kRemoveTabFromGroup: tab "id" out of its group. kTabGroupAction: "group"
@@ -81,6 +87,7 @@ constexpr uint32 kGroupPanelPick = 'gppk';
 // or "target" (that window). kDetachTab, to the window with the tab:
 // "id", "target" (the window it goes to). kAdoptTab, to that window: "tab"
 // (a pointer to the detached tab, which it then owns) and "index".
+constexpr uint32 kShareTabs = 'shTb';
 constexpr uint32 kTransferTab = 'ttrn';
 constexpr uint32 kDetachTab = 'tdet';
 // Open in Small Window, and in one Open in Main Window (#716); kTransferTab's
@@ -88,6 +95,14 @@ constexpr uint32 kDetachTab = 'tdet';
 // application: "url", "private", "tor", "background", "container".
 constexpr uint32 kSmallWindow = 'tsmw';
 constexpr uint32 kNewSmallWindow = 'tnsm'; // empty, to type in
+// Keep Above Other Windows (#841): the button, and a look at which window is
+// in front (KeptAboveWindowsLook).
+constexpr uint32 kKeepAbove = 'tkab';
+constexpr uint32 kLookAbove = 'tlab';
+// The search engine's suggestions (#825): the pause after a key is over
+// ("request"), and an answer is there ("request", "status", "body", "retry").
+constexpr uint32 kAskSearchSuggestions = 'sgak';
+constexpr uint32 kSearchSuggestionsAnswer = 'sgan';
 constexpr uint32 kOpenInMainWindow = 'tomw';
 // To the application: a link followed in a page, "url", that a rule sends
 // elsewhere (#715).
@@ -101,6 +116,7 @@ constexpr uint32 kTabTaken = 'ttkn';
 constexpr uint32 kPrint = 'prnt';
 constexpr uint32 kSaveAsPDF = 'spdf';
 constexpr uint32 kSaveAsPDFChosen = 'spdc';
+constexpr uint32 kPDFPaperTimeout = 'spdt';
 constexpr uint32 kPageSetup = 'pstp';
 // File › Save Page As… (#152): the panel's Format menu ("format", a
 // B_WEBKIT_PAGE_* value) and the file chosen ("tab"); the engine answers
@@ -183,6 +199,9 @@ namespace summit {
 // kPasswordSaved: "error" when saving failed.
 constexpr uint32 kPasswordChecked = 'pwck';
 constexpr uint32 kPasswordSaved = 'pwsv';
+// The key store asks the user something and a call waits for the answer
+// (#870); "asks" false: no longer.
+constexpr uint32 kKeyStoreAsks = 'ksas';
 }
 namespace summit {
 // A page that could not be loaded (#89): its error page's Try Again ("tab"),
@@ -191,6 +210,12 @@ constexpr uint32 kRetryFailedLoad = 'lerr';
 // HTTPS-Only's error page (#343): go on to the site's http page ("tab", "url").
 constexpr uint32 kContinueOverHttp = 'lhtp';
 constexpr uint32 kCheckNetwork = 'lenc';
+// The error page of a proxy script that cannot be loaded, to the application:
+// load it again, or go on "without" the "script", in normal or "private"
+// windows. The application answers those windows with kProxyScriptAgain once
+// the sessions know, and they load the pages that failed for it.
+constexpr uint32 kProxyScriptChoice = 'lpsc';
+constexpr uint32 kProxyScriptAgain = 'lpsa';
 // The application to a window: show "text" in the notice bar until the user
 // dismisses it (kDismissWindowNotice). A damaged profile was restored (#93).
 // Instead of OK, up to three "button" labels with their "reply" messages: a
@@ -202,6 +227,8 @@ constexpr uint32 kDismissWindowNotice = 'wntd';
 // "allow" bool.
 constexpr uint32 kOwnConnectionsAnswer = 'ocan';
 constexpr uint32 kDismissSoftwareRenderingNotice = 'srnd';
+// Extensions whose blocking rules do not work yet (#1213): "text", empty for none.
+constexpr uint32 kBlockingNotice = 'blkn';
 }
 namespace summit {
 // Web apps (#75). kWebAppInstalled, to the window that installed it: the

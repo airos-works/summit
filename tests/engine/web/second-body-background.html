@@ -1,0 +1,11 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Only the first body supplies the canvas background</title>
+<link rel="match" href="second-body-background-ref.html">
+<style>body { margin: 0; background: blue }</style>
+<body>
+<script>
+const second = document.createElement("body");
+second.style.cssText = "width: 80px; height: 80px; background: lime";
+document.documentElement.append(second);
+</script>

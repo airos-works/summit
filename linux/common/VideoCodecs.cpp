@@ -11,6 +11,7 @@
 #include "PictureInPicture.h"
 #include "VideoDrivers.h"
 #include "WorldScripts.h"
+#include "core/LogText.h"
 
 #include <gio/gio.h>
 #include <unistd.h>
@@ -88,7 +89,7 @@ void VideoCodecs::check(std::function<void()> done)
     g_autoptr(GError) error = nullptr;
     auto* process = g_subprocess_new(G_SUBPROCESS_FLAGS_STDOUT_PIPE, &error, "/proc/self/exe", "--video-codecs", nullptr);
     if (!process) {
-        g_warning("Summit: looking for video codecs: %s", error->message);
+        g_warning("Summit: looking for video codecs: %s", log::Plain(error->message));
         return;
     }
     g_subprocess_communicate_utf8_async(process, nullptr, nullptr, [](GObject* source, GAsyncResult* result, gpointer data) {
@@ -104,7 +105,7 @@ void VideoCodecs::check(std::function<void()> done)
             g_warning("Summit: the process that looks for video codecs gave no answer");
         else if (self.fCodecs != found) {
             self.fCodecs = found;
-            g_message("Summit: %s", codecs::ToLine(*found).c_str());
+            g_message("Summit: %s", log::Plain(codecs::ToLine(*found)));
             self.changed();
         }
         if (*done)
@@ -229,7 +230,7 @@ void VideoCodecs::install()
     g_autoptr(GError) error = nullptr;
     auto* process = g_subprocess_newv(arguments.data(), G_SUBPROCESS_FLAGS_STDOUT_SILENCE, &error);
     if (!process) {
-        g_warning("Summit: installing video codecs: %s", error->message);
+        g_warning("Summit: installing video codecs: %s", log::Plain(error->message));
         installed(-1);
         return;
     }

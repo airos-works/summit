@@ -10,6 +10,7 @@
 #include "FeatureMessages.h"
 #include "FeedService.h"
 #include "Messages.h"
+#include "PageTweaksPanel.h"
 #include "PageTranslation.h"
 #include "ResponsiveDesign.h"
 #include "SharedProfile.h"
@@ -20,6 +21,9 @@
 #include "core/Shortcuts.h"
 #include <OS.h>
 #include <cctype>
+#include <map>
+#include <set>
+#include <string>
 #include <tuple>
 #include <Application.h>
 #include <MenuBar.h>
@@ -39,6 +43,8 @@ struct Binding {
     // Not in a menu: the message is sent as it is (the toolbar's Reader
     // button, the tab menu's Duplicate Tab).
     bool menu = true;
+    // The message's "action", where several items share one (Tiling).
+    const char* action = nullptr;
 };
 constexpr Binding kBindings[] = {
     {"new-tab", kNewTab}, {"new-live-folder", kNewLiveFolder}, {"new-small-window", kNewSmallWindow}, {"small-window", kSmallWindow}, {"back", kBack, false}, {"forward", kForward, false},
@@ -57,9 +63,12 @@ constexpr Binding kBindings[] = {
     {"copy-clean-link", kCopyCleanLink}, {"copy-address", kCopyAddress}, {"copy-markdown", kCopyMarkdown},
     {"copy-highlight-link", kCopyLinkWithHighlight}, {"start-speaking", kStartSpeaking}, {"share", kSharePage},
     {"install-app", kInstallWebApp}, {"vertical-tabs", kToggleVerticalTabs}, {"bookmarks-bar", kToggleBookmarksBar},
-    {"compact-mode", kToggleCompactMode}, {"focus-mode", kToggleFocusMode}, {"task-manager", kShowTaskManager},
+    {"compact-mode", kToggleCompactMode}, {"page-tweaks", kTogglePageTweaks}, {"focus-mode", kToggleFocusMode}, {"task-manager", kShowTaskManager},
     {"mute-site", kToggleSiteMute}, {"next-tab", kNextTab}, {"previous-tab", kPreviousTab},
-    {"merge-windows", kMergeWindows}, {"rename-tab", kRenameTab}, {"tab-icon", kChangeTabIcon}, {"tidy-tabs", kTidyTabs}, {"undo-tabs", kUndoTabChange},
+    {"next-space", kSwitchSpace, true, "next"}, {"previous-space", kSwitchSpace, true, "previous"},
+    {"merge-windows", kMergeWindows}, {"rename-tab", kRenameTab}, {"tab-icon", kChangeTabIcon}, {"tidy-tabs", kTidyTabs},
+    {"split-view", kTileCommand, false, "toggle"}, {"next-pane", kTileCommand, true, "next-tile"}, {"previous-pane", kTileCommand, true, "previous-tile"},
+    {"device-tabs", kShowDeviceTabs, false}, {"undo-tabs", kUndoTabChange},
     {"import-browser", kImportFromBrowser}, {"media-controls", kMediaMenu}, {"add-search-engine", kAddSearchEngine},
     {"redo-tabs", kRedoTabChange},
     {"lock-private-windows", kLockPrivateWindows}, {"preferences", kShowPreferences},
@@ -72,24 +81,19 @@ const Binding* FindBinding(std::string_view id)
     return nullptr;
 }
 
-BMenuItem* FindItem(BMenu* menu, uint32 what)
+BMenuItem* FindItem(BMenu* menu, uint32 what, const char* action = nullptr)
 {
     if (!menu) return nullptr;
     for (int32 i = 0; auto* item = menu->ItemAt(i); ++i) {
         if (auto* submenu = item->Submenu()) {
-            if (auto* found = FindItem(submenu, what)) return found;
+            if (auto* found = FindItem(submenu, what, action)) return found;
             continue;
         }
         // Developer Tools itself, not Select Element in Page (a panel).
-        if (item->Message() && item->Message()->what == what && !item->Message()->HasString("panel")) return item;
+        if (item->Message() && item->Message()->what == what && !item->Message()->HasString("panel")
+            && (!action || std::string_view(item->Message()->GetString("action", "")) == action)) return item;
     }
     return nullptr;
-}
-
-std::string KeyText(char key)
-{
-    if (key >= 'a' && key <= 'z') return std::string(1, static_cast<char>(key - 'a' + 'A'));
-    return std::string(1, key);
 }
 
 // Keys menus can show (BMenuItem shortcuts are characters): the registry's
@@ -102,6 +106,15 @@ constexpr struct {
     {"Right", B_RIGHT_ARROW}, {"Home", B_HOME}, {"End", B_END}, {"PageUp", B_PAGE_UP}, {"PageDown", B_PAGE_DOWN},
     {"Delete", B_DELETE},
 };
+
+std::string KeyText(char key)
+{
+    for (const auto& named : kNamedKeys)
+        if (key == named.key) return named.name;
+    if (key >= 'a' && key <= 'z') return std::string(1, static_cast<char>(key - 'a' + 'A'));
+    return std::string(1, key);
+}
+
 constexpr uint32 kShortcutModifiers = B_SHIFT_KEY | B_OPTION_KEY | B_CONTROL_KEY;
 
 // "Mod+Shift+L" -> 'L' and B_SHIFT_KEY; false for keys a menu cannot have.
@@ -129,9 +142,7 @@ std::string RegistryKeys(char key, uint32 modifiers)
     keys.shift = modifiers & B_SHIFT_KEY;
     keys.option = modifiers & B_OPTION_KEY;
     keys.control = modifiers & B_CONTROL_KEY;
-    for (const auto& named : kNamedKeys)
-        if (key == named.key) keys.key = named.name;
-    if (keys.key.empty()) keys.key = KeyText(key);
+    keys.key = KeyText(key);
     return shortcuts::Format(keys);
 }
 
@@ -164,6 +175,11 @@ std::string ShortcutKeysLabel(const std::string& text)
     return label + ExtensionShortcuts::CommandKeyName() + "+" + keys->key;
 }
 
+bool HasShortcutRow(std::string_view command)
+{
+    return FindBinding(command);
+}
+
 bool ShortcutKeysForMenu(const std::string& text)
 {
     char key = 0;
@@ -180,14 +196,26 @@ void BrowserWindow::ApplyShortcutSettings()
     // The menus' own keys, once: the defaults, and the registry's for this
     // front end where they differ (air/OS's Copy Address).
     static bool defaultsSet = false;
-    std::map<std::string, std::string> frontEndDefaults;
+    // The spaces' menu has no items in a private window, which may be the
+    // first one.
+    std::map<std::string, std::string> frontEndDefaults {
+        {"next-space", RegistryKeys(kNextSpaceKey, kSwitchSpaceModifiers)},
+        {"previous-space", RegistryKeys(kPreviousSpaceKey, kSwitchSpaceModifiers)},
+    };
     // Items whose keys change get them in a second pass: BWindow keeps one
     // shortcut per key, and an item giving up its keys removes that key's
     // shortcut, which may already be the item that took the keys.
     std::vector<std::tuple<BMenuItem*, char, uint32>> changes;
+    // Keys somebody chose for a command are not a default's any more.
+    std::set<std::string> chosen;
+    for (const auto& [id, keys] : settings.keys) if (!keys.empty()) chosen.insert(keys);
+    // Commands without a menu item (Back, Duplicate Tab) have their chosen
+    // keys as the window's own shortcuts, set after the menus'.
+    for (const auto& [id, keys] : fWindowShortcuts) RemoveShortcut(keys.first, keys.second | B_COMMAND_KEY);
+    fWindowShortcuts.clear();
     for (const auto& binding : kBindings) {
         if (!binding.menu) continue;
-        auto* item = FindItem(bar, binding.what);
+        auto* item = FindItem(bar, binding.what, binding.action);
         if (!item) continue;
         auto [entry, added] = fMenuShortcutDefaults.try_emplace(std::string(binding.id));
         if (added) {
@@ -203,6 +231,7 @@ void BrowserWindow::ApplyShortcutSettings()
         if (auto custom = settings.keys.find(std::string(binding.id)); custom != settings.keys.end()
             && !MenuKeys(custom->second, key, modifiers))
             key = 0, modifiers = 0;
+        else if (custom == settings.keys.end() && chosen.contains(menuDefault)) key = 0, modifiers = 0;
         uint32 current = 0;
         const char now = item->Shortcut(&current);
         if (now != key || (current & kShortcutModifiers) != modifiers) {
@@ -212,21 +241,50 @@ void BrowserWindow::ApplyShortcutSettings()
     }
     for (const auto& [item, key, modifiers] : changes)
         if (key) item->SetShortcut(key, modifiers | B_COMMAND_KEY);
+    for (const auto& [id, keys] : settings.keys) {
+        const auto* binding = FindBinding(id);
+        char key = 0;
+        uint32 modifiers = 0;
+        if (!binding || binding->menu || keys.empty() || !MenuKeys(keys, key, modifiers) || !key) continue;
+        auto* run = new BMessage(kRunCommand);
+        run->AddString("command", id.c_str());
+        AddShortcut(key, modifiers | B_COMMAND_KEY, run);
+        fWindowShortcuts[id] = { key, modifiers };
+    }
     if (!defaultsSet && fWebApp.empty() && !fPopup) {
         defaultsSet = true;
         shortcuts::SetFrontEndDefaults(std::move(frontEndDefaults));
+        // The system's accessibility_keys filter (#1099): it takes S always,
+        // the others while the screen reader runs.
+        std::map<std::string, std::string> reader;
+        for (const char* key : { "S", "F", "W", "R", "X", "Up", "Down", "H", "K", "J", "L", "D" }) reader[std::string("Mod+Option+") + key] = "the screen reader";
+        for (const char* key : { "Up", "Down", "H", "K", "J", "L", "D" }) reader[std::string("Mod+Shift+Option+") + key] = "the screen reader";
+        shortcuts::SetFrontEndKept(std::move(reader));
     }
     fShortcutSettings = std::move(settings);
     fShortcutsApplied = true;
     fPressAgain.Clear();
     // Extensions' keys give way to Summit's (ExtensionShortcuts), now these.
-    if (fWebApp.empty() && !fPopup) {
+    // Not a Tor window's: its own command would take Command+Shift+U in every
+    // window (#1045).
+    if (fWebApp.empty() && !fPopup && !fTor) {
         std::vector<std::pair<ExtensionShortcutKeys, std::string>> shortcuts;
         CollectMenuShortcuts(bar, shortcuts);
         for (unsigned number = '1'; number <= '9'; ++number)
-            shortcuts.emplace_back(ExtensionShortcutKeys { number, ExtensionShortcutKeys::Command }, "Select Tab " + std::string(1, char(number)));
+            shortcuts.emplace_back(ExtensionShortcutKeys { number, ExtensionShortcutKeys::Command }, "Select tab " + std::string(1, char(number)));
         ExtensionShortcuts::Default().SetBrowserShortcuts(std::move(shortcuts));
     }
+}
+
+// An item of a menu that is filled again and again, before it is added: its
+// default keys, and the user's instead once they are known.
+void BrowserWindow::SetCommandKeys(BMenuItem* item, const std::string& id, char key, uint32 modifiers)
+{
+    fMenuShortcutDefaults.try_emplace(id, key, modifiers);
+    if (auto custom = fShortcutSettings.keys.find(id); fShortcutsApplied && custom != fShortcutSettings.keys.end()
+        && !MenuKeys(custom->second, key, modifiers))
+        key = 0, modifiers = 0;
+    item->SetShortcut(key, key ? modifiers | B_COMMAND_KEY : 0);
 }
 
 std::string BrowserWindow::CommandForKey(const BMessage& keyDown) const
@@ -236,13 +294,17 @@ std::string BrowserWindow::CommandForKey(const BMessage& keyDown) const
     BMenuBar* bar = const_cast<BrowserWindow*>(this)->KeyMenuBar();
     for (const auto& binding : kBindings) {
         if (!binding.menu) continue;
-        auto* item = FindItem(bar, binding.what);
+        auto* item = FindItem(bar, binding.what, binding.action);
+        // One space: nothing to switch to, and the keys are the page's.
+        if (binding.what == kSwitchSpace && item && !item->IsEnabled()) continue;
         uint32 modifiers = 0;
         const char key = item ? item->Shortcut(&modifiers) : 0;
         if (key && RegistryKeys(static_cast<char>(std::tolower(static_cast<unsigned char>(key))), modifiers & kShortcutModifiers)
             == keys)
             return std::string(binding.id);
     }
+    for (const auto& [id, shortcut] : fWindowShortcuts)
+        if (RegistryKeys(static_cast<char>(std::tolower(static_cast<unsigned char>(shortcut.first))), shortcut.second) == keys) return id;
     return {};
 }
 
@@ -302,14 +364,15 @@ BMenuItem* BrowserWindow::CommandMenuItem(std::string_view id) const
 {
     const auto* binding = FindBinding(id);
     if (!binding || !binding->menu) return nullptr;
-    return FindItem(const_cast<BrowserWindow*>(this)->KeyMenuBar(), binding->what);
+    return FindItem(const_cast<BrowserWindow*>(this)->KeyMenuBar(), binding->what, binding->action);
 }
 
 std::string BrowserWindow::CommandShortcut(std::string_view id) const
 {
     auto* item = CommandMenuItem(id);
     uint32 modifiers = 0;
-    const char key = item ? item->Shortcut(&modifiers) : 0;
+    char key = item ? item->Shortcut(&modifiers) : 0;
+    if (const auto own = fWindowShortcuts.find(id); own != fWindowShortcuts.end()) std::tie(key, modifiers) = own->second;
     if (!key) return {};
     // In the order ExtensionShortcutLabel names them (Haiku's menus).
     std::string text;
@@ -319,9 +382,9 @@ std::string BrowserWindow::CommandShortcut(std::string_view id) const
     return text + ExtensionShortcuts::CommandKeyName() + "+" + KeyText(key);
 }
 
-void BrowserWindow::AddCommandRows(const std::string& typed, std::vector<SuggestionRow>& rows)
+std::vector<Suggestion> BrowserWindow::CommandRows(const std::string& typed)
 {
-    if (fPopup || !fWebApp.empty()) return;
+    if (fPopup || !fWebApp.empty()) return {};
     const auto* tab = ActiveTab();
     const commands::Where where{tab && tab->view && (tab->url.starts_with("http://") || tab->url.starts_with("https://")
         || tab->url.starts_with("file:")), fPrivate, fTor};
@@ -331,45 +394,17 @@ void BrowserWindow::AddCommandRows(const std::string& typed, std::vector<Suggest
             const auto* setting = settings::Find(id.substr(8));
             return setting && (setting->platforms & settings::kAirOS);
         }
+        if (id == "split-view" && (fMobile || (fTabs.size() < 2 && !TilingOf(fSelected)))) return false;
+        if ((id == "next-pane" || id == "previous-pane") && !ShownTiling()) return false;
+        if ((id == "next-space" || id == "previous-space") && (!SpacesOn() || fSpaceList.size() < 2)) return false;
         const auto* binding = FindBinding(id);
         return binding && (!binding->menu || CommandMenuItem(id));
     };
     auto shortcut = [this](std::string_view id) { return CommandShortcut(id); };
     const int64_t now = std::time(nullptr);
-    auto found = fShared->Read([&](const Profile& profile) {
+    return fShared->Read([&](const Profile& profile) {
         return commands::Suggest(typed, where, profile.commandPicks, now, 5, supported, shortcut);
     });
-    size_t at = rows.empty() ? 0 : 1;
-    for (auto& found : found) {
-        SuggestionRow row;
-        row.fill = typed;
-        if (found.kind == Suggestion::Kind::Calculator) {
-            row.kind = SuggestionRow::Kind::Calculator;
-            row.title = found.title;
-            row.detail = "Enter copies " + found.url;
-            row.url = found.url;
-            rows.insert(rows.begin(), std::move(row));
-            ++at;
-            continue;
-        }
-        if (found.kind == Suggestion::Kind::QuickCreate) {
-            row.kind = SuggestionRow::Kind::Visit;
-            row.title = found.title;
-            row.detail = ShortAddress(found.url);
-            row.url = row.fill = found.url;
-        } else {
-            const auto* command = commands::Find(found.command);
-            row.kind = SuggestionRow::Kind::Command;
-            row.title = found.title;
-            row.detail = command && (commands::IsSettings(*command) || commands::IsSetting(*command)) ? "Preferences" : "";
-            row.command = found.command;
-            row.shortcut = found.label;
-        }
-        // Chosen for this text before: first (after a result), Enter's.
-        const bool calculated = !rows.empty() && rows.front().kind == SuggestionRow::Kind::Calculator;
-        rows.insert(rows.begin() + (found.preferred ? (calculated ? 1 : 0) : std::min(at, rows.size())), std::move(row));
-        ++at;
-    }
 }
 
 bool HasCommand(std::string_view id)
@@ -396,7 +431,7 @@ bool BrowserWindow::RunCommand(const std::string& id, const std::string& typed)
     if (auto* tab = ActiveTab()) {
         fAddressShown = DisplayURL(tab->ShownURL());
         fAddress->SetText(fAddressShown.c_str());
-        if (tab->view) tab->view->MakeFocus(true);
+        FocusShown(*tab);
     }
     return PerformCommand(id);
 }
@@ -428,7 +463,9 @@ bool BrowserWindow::PerformCommand(const std::string& id)
         return true;
     }
     if (const auto* binding = FindBinding(id); binding && !binding->menu) {
-        PostMessage(binding->what);
+        BMessage message(binding->what);
+        if (binding->action) message.AddString("action", binding->action);
+        PostMessage(&message);
         return true;
     }
     return false;

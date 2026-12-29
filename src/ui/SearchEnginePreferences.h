@@ -10,6 +10,7 @@
 
 class BButton;
 class BCheckBox;
+class BTextView;
 class BColumnListView;
 class BWebKitView;
 
@@ -32,6 +33,9 @@ private:
     const CustomEngine* Selected() const;
     std::shared_ptr<SharedProfile> fProfile;
     BCheckBox* fOpenTabFirst;
+    // Suggestions from the search engine (#825), and what goes to which.
+    BCheckBox* fSuggest;
+    BTextView* fSuggestNote;
     BColumnListView* fList;
     BButton* fEdit;
     BButton* fRemove;

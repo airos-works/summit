@@ -65,12 +65,22 @@ These direct sources were evaluated on 1 November 2026.
   `shared.example/SignIn?from=mail`. It leaves `shared.example/signin`,
   `shared.example/SignIn/other` and `sub.shared.example/SignIn` alone.
   Wildcards, exceptions and host-only rules in this feed are ignored.
-- `src/core/SafeBrowsingUpdate.h` handles signed updates for all three
+- `src/core/SafeBrowsingUpdater.{h,cpp}` (`tests/SafeBrowsingUpdaterTests.cpp`) keeps the lists, their schedule, the
+  switch and the lookup for Windows (#901), whose windows and texts are in `windows/SiteWarnings.cpp`. air/OS
+  (`src/ui/SafeBrowsingService`) and Linux (`linux/common/SafeBrowsing`) have their own code for the same.
+- `src/core/SafeBrowsingUpdate.h` handles signed updates for all
   ports. A production download with fewer than 1,000 distinct entries
   leaves the last good copy in place. Validators apply only to the first
   publisher and only after successfully loading the corresponding cache.
   `src/ui/SafeBrowsingService.{h,cpp}` supplies the air/OS transport,
   updater thread, `settings.json` and Preferences › Security.
+- Where a tab loads an address (`BrowserWindow::LoadIn`, `AskBeforeContact`),
+  Summit asks before the engine has it: the engine connects to an address at
+  once, before it asks about the navigation. The rule and the order of the
+  questions (off the record, dangerous, blocked by a filter list) are
+  `src/core/BeforeContact.h`'s. A listed address gets no connection and no
+  name lookup, neither typed, restored nor opened by an extension. The first
+  page of a start waits at most half a second for the lists kept from last time.
 - The engine (`BWebKitSetNavigationCheck`, `B_WEBKIT_HAS_NAVIGATION_CHECK` in
   `WebKitView.h`) asks the browser about every main-frame http(s)
   navigation and each of its server redirects in

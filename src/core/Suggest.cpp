@@ -334,9 +334,10 @@ std::vector<Suggestion> SuggestPages(const std::vector<PageRecord>& history, con
 
 std::string ShortAddress(std::string_view url)
 {
+    // Not the user name and password in front of the host.
+    const auto shown = DisplayAddress(url), lower = Lower(shown);
     Parts parts;
-    const auto lower = Lower(url);
-    if (!parts.Split(lower, url, true)) return std::string(url);
+    if (!parts.Split(lower, shown, true)) return shown;
     std::string result(WithoutWWW(parts.authority));
     if (parts.path != "/") result += parts.path;
     return result;

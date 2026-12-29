@@ -1,4 +1,7 @@
 #include "PreferencesWindow.h"
+#include "FontSize.h"
+#include "core/EntryProblems.h"
+#include "EntryProblem.h"
 #if SUMMIT_MODERN_WEBKIT
 #include "BrowsingPreferences.h"
 #include "Location.h"
@@ -6,6 +9,7 @@
 #include "AutoFillPreferences.h"
 #include "LanguagePreferences.h"
 // Preferences › Profiles (#157).
+#include "LossAlert.h"
 #include "Profiles.h"
 #include "SyncPreferences.h"
 #endif
@@ -27,6 +31,8 @@
 #include "LinkRulesPreferences.h"
 #include "NetworkPreferences.h"
 #include "ContainerPreferences.h"
+#include "Containers.h"
+#include "SharedProfile.h"
 #include "ForgettingPreferences.h"
 #include "LinkPrivacyPreferences.h"
 #include "NetworkPreferences.h"
@@ -114,17 +120,17 @@ BStringView* SectionTitle(const char* name, const char* text)
 }
 
 PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& state)
-    : BWindow(BRect(180, 150, 940, 730), "Preferences — Summit", B_TITLED_WINDOW,
+    : BWindow(BRect(180, 150, 940, 730), "Settings — Summit", B_TITLED_WINDOW,
         B_ASYNCHRONOUS_CONTROLS | B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE)
     , fOwner(owner)
     , fWebKitDirectory(state.webKitDirectory)
 {
     fDefaultInfo = new BStringView("default-browser-info", "Default browser: checking…");
-    fMakeDefault = new BButton("make-default-browser", "Make Summit the Default Browser", new BMessage(kMakeDefaultBrowser));
+    fMakeDefault = new BButton("make-default-browser", "Make Summit the default browser", new BMessage(kMakeDefaultBrowser));
     fMakeDefault->SetEnabled(false);
     fHome = new BTextControl("home-url", "Home page:", state.homeURL.c_str(), nullptr);
     fHome->SetModificationMessage(new BMessage(homeEdited));
-    fHome->SetExplicitMinSize(BSize(380, B_SIZE_UNSET));
+    fHome->SetExplicitMinSize(BSize(Scaled(380), B_SIZE_UNSET));
     fHint = new BStringView("home-hint", "");
     fHint->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
     auto* engines = new BPopUpMenu("search-engines");
@@ -161,6 +167,8 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
         new BMessage(recentTabOrderToggled));
     fRecentTabOrder->SetValue(state.recentTabOrder ? B_CONTROL_ON : B_CONTROL_OFF);
     // Tabs (#632, #633, #645).
+    fShareTabs = new BCheckBox("tabs-shared", "Show the same tabs in every window", new BMessage(tabPreferenceChanged));
+    fShareTabs->SetValue(state.shareAcrossWindows ? B_CONTROL_ON : B_CONTROL_OFF);
     fTabsNextToCurrent = new BCheckBox("tabs-next", "Open new tabs next to the current tab", new BMessage(tabPreferenceChanged));
     fTabsNextToCurrent->SetValue(state.newTabsNextToCurrent ? B_CONTROL_ON : B_CONTROL_OFF);
     fReturnToOpener = new BCheckBox("tabs-opener", "Closing a tab goes back to the tab that opened it",
@@ -197,7 +205,7 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     auto* closeUnusedField = new BMenuField("close-unused-field", "Close tabs not used for:", fCloseUnused);
     auto* pinnedCloseField = new BMenuField("pinned-close-field", "Closing a pinned tab:", fPinnedClose);
     auto* previewClickField = new BMenuField("preview-click-field", "Preview a link with:", fPreviewClick);
-    auto* tabsHint = new BStringView("tabs-hint", "Pinned, grouped, tiled and playing tabs stay. History › Recently Cleaned "
+    auto* tabsHint = new BStringView("tabs-hint", "Pinned, grouped, tiled and playing tabs stay. History › Recently cleaned "
         "has the tabs closed.");
     tabsHint->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
     // Push messages (#148) arrive only while Summit runs.
@@ -236,7 +244,7 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
         return message;
     };
     // Website colours (#643): off by default, keeping the Haiku look.
-    fWebsiteColors = new BCheckBox("website-colors", "Use website colours for the toolbar and the selected tab",
+    fWebsiteColors = new BCheckBox("website-colors", "Use website colors for the toolbar and the selected tab",
         new BMessage(websiteColorsToggled));
     fHaikuStyle = new BRadioButton("style-haiku", "Haiku: buttons and tabs like other Haiku applications", styleMessage("haiku"));
     fSafariStyle = new BRadioButton("style-safari", "Safari-like: a flat toolbar with the tabs underneath", styleMessage("safari"));
@@ -259,13 +267,17 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
         ranges->AddItem(item);
     }
     fClearRange = new BMenuField("clear-range", "Clear what was saved in:", ranges);
+    fClearUsedBefore = new BCheckBox("clear-used-before", "Also for sites you already used before", nullptr);
+    fClearUsedBefore->SetEnabled(false);
+    fProfile = state.profile;
+    fClearWhich = new BMenuField("clear-which", "History to clear:", new BPopUpMenu("clear-which"));
     fSiteData = new BColumnListView("site-data", B_NAVIGABLE, B_FANCY_BORDER, true);
-    fSiteData->AddColumn(new BStringColumn("Site", 300, 80, 600, B_TRUNCATE_MIDDLE), 0);
-    fSiteData->AddColumn(new BSizeColumn("Size", 100, 60, 200), 1);
+    fSiteData->AddColumn(new BStringColumn("Site", Scaled(300), Scaled(80), Scaled(600), B_TRUNCATE_MIDDLE), 0);
+    fSiteData->AddColumn(new BSizeColumn("Size", Scaled(100), Scaled(60), Scaled(200)), 1);
     fSiteData->SetSelectionMode(B_MULTIPLE_SELECTION_LIST);
     fSiteData->SetSelectionMessage(new BMessage('psdl'));
     fSiteData->SetSortColumn(fSiteData->ColumnAt(1), false, false);
-    fSiteData->SetExplicitMinSize(BSize(420, 120));
+    fSiteData->SetExplicitMinSize(ScaledListSize(420, 120));
     fSiteDataTotal = new BStringView("site-data-total", "Site data: measuring…");
     fSiteDataRemove = new BButton("site-data-remove", "Remove", new BMessage('psdr'));
     fSiteDataRemove->SetEnabled(false);
@@ -279,14 +291,14 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     };
     // Site Permissions: what sites asked for and were answered.
     fSites = new BColumnListView("site-permissions", B_NAVIGABLE, B_FANCY_BORDER, true);
-    fSites->AddColumn(new BStringColumn("Site", 240, 80, 600, B_TRUNCATE_MIDDLE), kSiteColumn);
-    fSites->AddColumn(new BStringColumn("Permission", 120, 60, 300, B_TRUNCATE_END), kPermissionColumn);
-    fSites->AddColumn(new BStringColumn("Setting", 200, 50, 300, B_TRUNCATE_END), kSettingColumn);
+    fSites->AddColumn(new BStringColumn("Site", Scaled(240), Scaled(80), Scaled(600), B_TRUNCATE_MIDDLE), kSiteColumn);
+    fSites->AddColumn(new BStringColumn("Permission", Scaled(120), Scaled(60), Scaled(300), B_TRUNCATE_END), kPermissionColumn);
+    fSites->AddColumn(new BStringColumn("Setting", Scaled(200), Scaled(50), Scaled(300), B_TRUNCATE_END), kSettingColumn);
     fSites->SetSelectionMessage(new BMessage(siteSelected));
     fSites->SetSelectionMode(B_SINGLE_SELECTION_LIST);
     // Rows stay in fSiteEntries' order, which the buttons rely on.
     fSites->SetSortingEnabled(false);
-    fSites->SetExplicitMinSize(BSize(470, 170));
+    fSites->SetExplicitMinSize(ScaledListSize(470, 170));
     fSiteAllow = new BButton("site-allow", "Allow", new BMessage(siteAllow));
     fSiteBlock = new BButton("site-block", "Block", new BMessage(siteBlock));
     fSiteRemove = new BButton("site-remove", "Remove", new BMessage(siteRemove));
@@ -324,8 +336,8 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
             .Add(fHome)
             .AddGroup(B_HORIZONTAL, 8)
                 .AddGlue()
-                .Add(new BButton("use-current", "Use Current Page", new BMessage(kPreferencesUseCurrentPage)))
-                .Add(new BButton("use-start", "Use Start Page", new BMessage(useStartPage)))
+                .Add(new BButton("use-current", "Use current page", new BMessage(kPreferencesUseCurrentPage)))
+                .Add(new BButton("use-start", "Use start page", new BMessage(useStartPage)))
             .End()
             .Add(fHint)
             .AddStrut(4)
@@ -354,7 +366,7 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
             .Add(backgroundHint)
         .End()
         .AddStrut(6)
-        .Add(SectionTitle("startup-title", "Starting and Closing"))
+        .Add(SectionTitle("startup-title", "Starting and closing"))
         .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
             .Add(new StartupPreferences(state.profile))
         .End()
@@ -369,15 +381,19 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
             .Add(fRecentTabOrder)
             .Add(fHoverCards)
             .Add(fSwitcherCards)
+            .Add(fShareTabs)
             .Add(fTabsNextToCurrent)
             .Add(fReturnToOpener)
 #if SUMMIT_MODERN_WEBKIT
-            .Add(new ProfileCheckBox("auto-picture", "Move playing videos to Picture in Picture when leaving their tab", state.profile,
+            .Add(new ProfileCheckBox("auto-picture", "Move playing videos to picture in picture when leaving their tab", state.profile,
                 [](const Profile& profile) { return profile.autoPictureInPicture.enabled; },
                 [](Profile& profile, bool on) { profile.autoPictureInPicture.enabled = on; }))
             .Add(new ProfileCheckBox("pop-ups-tabs", "Open pop-up windows as tabs", state.profile,
                 [](const Profile& profile) { return profile.PopUpsAsTabs(false); },
                 [](Profile& profile, bool on) { profile.popUps = on ? "tabs" : "windows"; }))
+            .Add(new ProfileCheckBox("small-windows-above", "Keep small windows above other windows", state.profile,
+                [](const Profile& profile) { return profile.smallWindowsAbove; },
+                [](Profile& profile, bool on) { profile.smallWindowsAbove = on; }))
 #endif
             .AddGroup(B_HORIZONTAL, 0)
                 .Add(switchToOpenField)
@@ -404,6 +420,14 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
             .Add(fHaikuStyle)
             .Add(fSafariStyle)
             .Add(fVerticalTabs)
+#if SUMMIT_MODERN_WEBKIT
+            .AddGroup(B_HORIZONTAL, 0).SetInsets(B_USE_BIG_INSETS, 0, 0, 0)
+                .Add(fAddressInSidebar = new ProfileCheckBox("address-in-sidebar", "Show the address field in the sidebar", state.profile,
+                    [](const Profile& profile) { return profile.addressInSidebar; },
+                    [](Profile& profile, bool on) { profile.addressInSidebar = on; }))
+                .AddGlue()
+            .End()
+#endif
             .Add(fWebsiteColors)
 #if SUMMIT_MODERN_WEBKIT
             .Add(new ProfileCheckBox("dark-pages", "Show light pages dark in the dark appearance", state.profile,
@@ -423,29 +447,35 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
             .AddGroup(B_HORIZONTAL, 8)
                 .Add(fCheckForUpdates)
                 .AddGlue()
-                .Add(new BButton("check-updates-now", "Check Now", new BMessage(kCheckForUpdates)))
+                .Add(new BButton("check-updates-now", "Check now", new BMessage(kCheckForUpdates)))
             .End()
             .Add(updatesHint)
             .Add(fUpdateInfo)
         .End()
         .AddGlue();
-    auto* data = new BGroupView("History and Data", B_VERTICAL, 10);
+#if SUMMIT_MODERN_WEBKIT
+    // It has a place there only with vertical tabs.
+    fAddressInSidebar->SetEnabled(state.verticalTabs);
+#endif
+    auto* data = new BGroupView("History and data", B_VERTICAL, 10);
     BLayoutBuilder::Group<>(data)
         .SetInsets(18)
-        .Add(SectionTitle("data-title", "History and Data"))
+        .Add(SectionTitle("data-title", "History and data"))
         .AddGroup(B_HORIZONTAL, 0).SetInsets(12, 0, 0, 0).Add(fClearRange).AddGlue().End()
+        .AddGroup(B_HORIZONTAL, 0).SetInsets(12, 0, 0, 0).Add(fClearUsedBefore).AddGlue().End()
         .AddGrid(10, 6).SetInsets(12, 0, 0, 0)
             .Add(fHistoryInfo, 0, 0)
-            .Add(clearButton("clear-history", "Clear History…", clearHistory), 1, 0)
-            .Add(fCacheInfo, 0, 1)
-            .Add(clearButton("clear-cache", "Clear Cache", clearCache), 1, 1)
-            .Add(dataInfo, 0, 2)
-            .Add(clearButton("clear-site-data", "Clear Cookies and Site Data…", clearSiteData), 1, 2)
-            .Add(dataHint, 0, 3, 2, 1)
-            .Add(fCertificatesInfo, 0, 4)
-            .Add(fForgetCertificates = clearButton("forget-certificates", "Forget Trusted Certificates…",
-                forgetCertificates), 1, 4)
-            .Add(fDataStatus, 0, 5, 2, 1)
+            .Add(clearButton("clear-history", "Clear history…", clearHistory), 1, 0)
+            .Add(fClearWhich, 0, 1, 2, 1)
+            .Add(fCacheInfo, 0, 2)
+            .Add(clearButton("clear-cache", "Clear cache", clearCache), 1, 2)
+            .Add(dataInfo, 0, 3)
+            .Add(clearButton("clear-site-data", "Clear cookies and site data…", clearSiteData), 1, 3)
+            .Add(dataHint, 0, 4, 2, 1)
+            .Add(fCertificatesInfo, 0, 5)
+            .Add(fForgetCertificates = clearButton("forget-certificates", "Forget trusted certificates…",
+                forgetCertificates), 1, 5)
+            .Add(fDataStatus, 0, 6, 2, 1)
         .End()
         .AddStrut(6)
         // Forgetting sites (#328).
@@ -460,15 +490,15 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
             .AddGroup(B_HORIZONTAL, 8).Add(fSiteDataTotal).AddGlue().Add(fSiteDataRemove).End()
         .End()
         .AddGlue();
-    auto* sites = new BGroupView("Site Permissions", B_VERTICAL, 8);
+    auto* sites = new BGroupView("Site permissions", B_VERTICAL, 8);
     BLayoutBuilder::Group<>(sites)
         .SetInsets(18)
-        .Add(SectionTitle("site-defaults-title", "For All Sites"))
+        .Add(SectionTitle("site-defaults-title", "For all sites"))
         .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
             .Add(new SiteDefaultsPreferences(fOwner, state.profile))
         .End()
         .AddStrut(6)
-        .Add(SectionTitle("sites-title", "Site Permissions"))
+        .Add(SectionTitle("sites-title", "Site permissions"))
         .Add(sitesIntro)
         .Add(fSites)
         .AddGroup(B_HORIZONTAL, 8)
@@ -482,18 +512,18 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
         .Add(pushHint)
         .Add(locationHint);
     fProtocols = new BColumnListView("link-handlers", B_NAVIGABLE, B_FANCY_BORDER, true);
-    fProtocols->AddColumn(new BStringColumn("Link scheme", 120, 80, 200, B_TRUNCATE_END), 0);
-    fProtocols->AddColumn(new BStringColumn("Opens with", 350, 100, 800, B_TRUNCATE_MIDDLE), 1);
+    fProtocols->AddColumn(new BStringColumn("Link scheme", Scaled(120), Scaled(80), Scaled(200), B_TRUNCATE_END), 0);
+    fProtocols->AddColumn(new BStringColumn("Opens with", Scaled(350), Scaled(100), Scaled(800), B_TRUNCATE_MIDDLE), 1);
     fProtocols->SetSelectionMessage(new BMessage(protocolSelected));
     fProtocols->SetSelectionMode(B_SINGLE_SELECTION_LIST);
     fProtocols->SetSortingEnabled(false);
-    fProtocols->SetExplicitMinSize(BSize(470, 170));
+    fProtocols->SetExplicitMinSize(ScaledListSize(470, 170));
     fProtocolRemove = new BButton("link-handler-remove", "Remove", new BMessage(protocolRemove));
     ShowProtocolHandlers({});
-    auto* protocols = new BGroupView("Link Handlers", B_VERTICAL, 8);
+    auto* protocols = new BGroupView("Link handlers", B_VERTICAL, 8);
     BLayoutBuilder::Group<>(protocols).SetInsets(18)
         .Add(new LinkRulesPreferences(state.profile))
-        .Add(SectionTitle("link-handlers-title", "Link Handlers"))
+        .Add(SectionTitle("link-handlers-title", "Link handlers"))
         .Add(new BStringView("link-handlers-intro", "Applications and websites chosen to open links."))
         .Add(fProtocols)
         .AddGroup(B_HORIZONTAL, 8)
@@ -520,7 +550,7 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     fMcpAskClients = new BCheckBox("mcp-ask", "Ask before a new client acts (clients from other computers are always asked)",
         new BMessage(mcpAskToggled));
     fMcpAskClients->SetValue(state.mcpAskClients ? B_CONTROL_ON : B_CONTROL_OFF);
-    fMcpForgetClients = new BButton("mcp-forget", "Forget Allowed Clients", new BMessage(mcpForgetClients));
+    fMcpForgetClients = new BButton("mcp-forget", "Forget allowed clients", new BMessage(mcpForgetClients));
     fMcpForgetClients->SetEnabled(state.mcpApprovedClients > 0);
     fAutomationAllowed = new BCheckBox("automation-allowed", "Allow remote automation (WebDriver) of this profile",
         new BMessage(automationToggled));
@@ -537,11 +567,11 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     fMcpStatus = new BStringView("mcp-status", "Status: off");
     fMcpEndpoint = new BStringView("mcp-endpoint", "");
     fMcpEndpoint->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
-    fMcpCopy = new BButton("mcp-copy", "Copy Client Configuration", new BMessage(mcpCopy));
-    fMcpNewToken = new BButton("mcp-new-token", "New Access Token…", new BMessage(mcpNewToken));
+    fMcpCopy = new BButton("mcp-copy", "Copy client configuration", new BMessage(mcpCopy));
+    fMcpNewToken = new BButton("mcp-new-token", "New access token…", new BMessage(mcpNewToken));
     auto* developer = new BGroupView("Developer", B_VERTICAL, 8);
     BLayoutBuilder::Group<>(developer).SetInsets(18)
-        .Add(SectionTitle("mcp-title", "Debugging Server"))
+        .Add(SectionTitle("mcp-title", "Debugging server"))
         .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
             .Add(fMcpEnabled)
             .Add(mcpHint)
@@ -627,7 +657,7 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
         "embedded frames) gets no cookies, so it cannot follow you from site to site.");
     trackingHint->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
     auto* trackingAsk = new BStringView("prevent-tracking-ask", "A frame you click in can ask for its cookies; "
-        "your answers are under Site Permissions.");
+        "your answers are under Site permissions.");
     trackingAsk->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
     fHttpsFirst = new BCheckBox("https-first", "Load pages over HTTPS when the site supports it", new BMessage(httpsFirstToggled));
     fHttpsFirst->SetValue(B_CONTROL_ON);
@@ -680,14 +710,14 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
         new BMessage(privacyStatsToggled));
     fShowPrivacyStats->SetValue(B_CONTROL_ON);
     auto* statsHint = new BStringView("show-privacy-stats-hint", "Trackers and ads blocked in the last 30 days; "
-        "History › Show Privacy Report has the details.");
+        "History › Show privacy report has the details.");
     statsHint->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
     fCookieSites = new BColumnListView("cross-site-cookie-sites", B_NAVIGABLE, B_FANCY_BORDER, true);
-    fCookieSites->AddColumn(new BStringColumn("Site", 440, 80, 800, B_TRUNCATE_MIDDLE), 0);
+    fCookieSites->AddColumn(new BStringColumn("Site", Scaled(440), Scaled(80), Scaled(800), B_TRUNCATE_MIDDLE), 0);
     fCookieSites->SetSelectionMessage(new BMessage(cookieSiteSelected));
     fCookieSites->SetSelectionMode(B_SINGLE_SELECTION_LIST);
     fCookieSites->SetSortingEnabled(false);
-    fCookieSites->SetExplicitMinSize(BSize(470, 110));
+    fCookieSites->SetExplicitMinSize(ScaledListSize(470, 110));
     fCookieSiteInput = new BTextControl("cross-site-cookie-site", "Site:", "", new BMessage(cookieSiteAdd));
     fCookieSiteInput->SetModificationMessage(new BMessage(cookieSiteEdited));
     fCookieSiteAdd = new BButton("cross-site-cookie-add", "Add", new BMessage(cookieSiteAdd));
@@ -732,7 +762,7 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
         fOwnPending->SetFont(be_bold_font);
         fOwnAllow = new BButton("own-connections-allow", "Allow", new BMessage(ownConnectionsAnswered));
         fOwnAllow->Message()->AddBool("allow", true);
-        fOwnKeepOff = new BButton("own-connections-keep-off", "Keep Off", new BMessage(ownConnectionsAnswered));
+        fOwnKeepOff = new BButton("own-connections-keep-off", "Keep off", new BMessage(ownConnectionsAnswered));
         fOwnKeepOff->Message()->AddBool("allow", false);
         fOwnPendingRow = BLayoutBuilder::Group<>(B_HORIZONTAL, 8).Add(fOwnPending).AddGlue().Add(fOwnKeepOff).Add(fOwnAllow).View();
         fOwnPendingRow->Hide();
@@ -760,7 +790,7 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
                 ownConnections->AddChild(name);
             }
             auto* hint = wrapped(std::string("own-connection-hint-") + connection.id, text);
-            hint->SetExplicitMinSize(BSize(400, B_SIZE_UNSET));
+            hint->SetExplicitMinSize(BSize(Scaled(400), B_SIZE_UNSET));
             BLayoutBuilder::Group<>(ownConnections).AddGroup(B_VERTICAL, 0).SetInsets(24, 0, 0, 4).Add(hint).End();
         }
     }
@@ -826,6 +856,7 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
                 .Add(fCookieSiteAdd)
                 .Add(fCookieSiteRemove)
             .End()
+            .Add(fCookieSiteProblem = new EntryProblem("cross-site-cookie-problem"))
             .Add(sitesHint)
         .End()
         .AddStrut(6)
@@ -841,14 +872,14 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     // Proxy and secure DNS (#329, #338).
     AddSection("network", fNetwork = new NetworkPreferences(fOwner));
     // Containers without an extension (#634, #635).
-    AddSection("containers", new ContainerPreferences(fOwner));
+    AddSection("containers", new ContainerPreferences(fOwner, state.profile));
 #endif
     AddSection("data", data);
     AddSection("sites", sites);
     AddSection("links", protocols);
     AddSection("developer", developer);
     fSections->ItemAt(0)->SetMarked(true);
-    fSearch = new SettingsSearch();
+    fSearch = new SettingsSearch(state.profile);
     pages->AddChild(fSearch);
     AddShortcut('F', B_COMMAND_KEY, new BMessage(kSettingsSearchFocus));
     BLayoutBuilder::Group<>(this, B_VERTICAL, 0)
@@ -959,6 +990,7 @@ void PreferencesWindow::SendMcpPort()
     const long port = std::strtol(fMcpPort->Text(), nullptr, 10);
     if (port <= 0 || port > 65535) {
         fMcpStatus->SetText("Status: the port must be between 1 and 65535");
+        AnnounceText("The port must be between 1 and 65535.");
         return;
     }
     BMessage changed(kPreferencesChanged);
@@ -1040,6 +1072,7 @@ void PreferencesWindow::ShowSitePermissions(const std::vector<SiteEntry>& entrie
             : entry.permission == "storage-access" ? "Cross-site cookies"
             : entry.permission == "local-network" ? "Local network devices"
             : entry.permission == "loopback-network" ? "Programs on this computer"
+            : entry.permission == "protected-media" ? "Protected video and audio"
             : entry.permission.starts_with("open-links:") ? ("Opens " + entry.permission.substr(11) + ": links in their application").c_str()
             : entry.permission.c_str()), kPermissionColumn);
         std::string setting = entry.allowed ? "Allowed" : entry.permission == "sound" ? "Muted" : "Blocked";
@@ -1088,6 +1121,7 @@ void PreferencesWindow::ShowCrossSiteCookieSites(const std::vector<std::string>&
 void PreferencesWindow::AddCrossSiteCookieSite()
 {
     const std::string site = CrossSiteCookieSite(fCookieSiteInput->Text());
+    if (*fCookieSiteInput->Text() && fCookieSiteProblem->Refuse(fCookieSiteInput, site.empty() ? desktop::kNotASite : "")) return;
     if (site.empty()) return;
     BMessage change(kSitePermissionChange);
     change.AddString("permission", "cross-site-cookies");
@@ -1120,9 +1154,40 @@ void PreferencesWindow::ShowProtocolHandlers(const std::vector<std::pair<std::st
 
 void PreferencesWindow::ShowHistoryCount(size_t count)
 {
-    const std::string text = count == 0 ? "History is empty"
+    std::string text = count == 0 ? "History is empty"
         : "History: " + std::to_string(count) + (count == 1 ? " page" : " pages");
+    ShowHistories();
+    // Without the choice of all of them.
+    if (count && !fHistories.empty()) text += " in " + std::to_string(fHistories.size() - 1) + " histories";
     fHistoryInfo->SetText(text.c_str());
+}
+
+void PreferencesWindow::ShowHistories()
+{
+    auto histories = fProfile ? fProfile->ClearHistoryChoices() : decltype(fHistories)();
+    if (fHistories != histories || !fClearWhich->Menu()->CountItems()) {
+        const auto chosen = HistoryToClear();
+        auto* menu = fClearWhich->Menu();
+        while (menu->CountItems()) delete menu->RemoveItem(int32(0));
+        for (const auto& [container, label] : histories) {
+            auto* message = new BMessage('pcwh');
+            if (container) message->AddUInt32("container", *container);
+            auto* item = new BMenuItem(label.c_str(), message);
+            item->SetMarked(container == chosen);
+            menu->AddItem(item);
+        }
+        if (!menu->FindMarked() && menu->ItemAt(0)) menu->ItemAt(0)->SetMarked(true);
+        fHistories = std::move(histories);
+    }
+    if (fClearWhich->IsHidden(fClearWhich) != fHistories.empty()) fHistories.empty() ? fClearWhich->Hide() : fClearWhich->Show();
+}
+
+std::optional<uint32> PreferencesWindow::HistoryToClear() const
+{
+    const BMenuItem* item = fClearWhich->Menu()->FindMarked();
+    uint32 container = 0;
+    if (!item || !item->Message() || item->Message()->FindUInt32("container", &container) != B_OK) return std::nullopt;
+    return container;
 }
 
 void PreferencesWindow::RequestSiteData()
@@ -1175,12 +1240,13 @@ void PreferencesWindow::MessageReceived(BMessage* message)
             break;
         }
         case homeEdited: {
+            fHomeAsked = false;
             ShowHomeHint();
             const auto text = Trim(fHome->Text());
             if (!text.empty() && !ResolveAddress(text).error.empty()) break;
             BMessage changed(kPreferencesChanged);
             changed.AddString("home_url", text.c_str());
-            fOwner.SendMessage(&changed);
+            if (fOwner.SendMessage(&changed) == B_OK) fHomeSent = text;
             break;
         }
         case useStartPage:
@@ -1251,7 +1317,8 @@ void PreferencesWindow::MessageReceived(BMessage* message)
             break;
         }
         case cookieSiteEdited:
-            fCookieSiteAdd->SetEnabled(!CrossSiteCookieSite(fCookieSiteInput->Text()).empty());
+            fCookieSiteProblem->Clear(fCookieSiteInput);
+            fCookieSiteAdd->SetEnabled(*fCookieSiteInput->Text());
             break;
         case cookieSiteAdd:
             AddCrossSiteCookieSite();
@@ -1351,10 +1418,8 @@ void PreferencesWindow::MessageReceived(BMessage* message)
             }
             break;
         case mcpNewToken: {
-            auto* alert = new BAlert("New Access Token", "Make a new access token?\n\nClients that use the old one can "
-                "no longer connect until they are given the new one.", "Cancel", "New Token", nullptr, B_WIDTH_AS_USUAL,
-                B_WARNING_ALERT);
-            alert->SetShortcut(0, B_ESCAPE);
+            auto* alert = LossAlert("New access token", "Make a new access token?\n\nClients that use the old one can "
+                "no longer connect until they are given the new one.", "New token");
             alert->Go(new BInvoker(new BMessage(mcpNewTokenConfirmed), this));
             break;
         }
@@ -1387,6 +1452,9 @@ void PreferencesWindow::MessageReceived(BMessage* message)
         case verticalTabsToggled: {
             BMessage changed(kPreferencesChanged);
             changed.AddBool("vertical_tabs", fVerticalTabs->Value() == B_CONTROL_ON);
+#if SUMMIT_MODERN_WEBKIT
+            fAddressInSidebar->SetEnabled(fVerticalTabs->Value() == B_CONTROL_ON);
+#endif
             fOwner.SendMessage(&changed);
             break;
         }
@@ -1452,18 +1520,32 @@ void PreferencesWindow::MessageReceived(BMessage* message)
         }
 #endif
         case 'pcrg':
-            // The menu marks its own choice; nothing to do until a Clear.
+            // The menu marks its own choice. Only a time range spares sites.
+            fClearUsedBefore->SetEnabled(ClearSince() > 0);
+            break;
+        case 'pcwh':
             break;
         case clearHistory: {
-            const std::string text = ClearSince() ? "Clear your history of " + ClearRangeText() + "?\n\nThe pages you visited "
+            std::string text = ClearSince() ? "Clear your history of " + ClearRangeText() + "?\n\nThe pages you visited "
                 "then are forgotten, what you typed in forms then and the privacy statistics of those days. Bookmarks and open "
                 "tabs are kept." : std::string("Clear your history?\n\nEvery page you have visited is forgotten, with the icons "
                 "of sites you have not bookmarked, what you typed in forms and the privacy statistics. Bookmarks and open tabs "
                 "are kept.");
-            auto* alert = new BAlert("Clear History", text.c_str(),
-                "Cancel", "Clear History", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
-            alert->SetShortcut(0, B_ESCAPE);
-            alert->Go(new BInvoker(new BMessage(clearHistoryConfirmed), this));
+            const auto which = HistoryToClear();
+            const auto name = which.value_or(0) ? ContainerNameOf(*which) : std::string();
+            if (which.value_or(0))
+                text = "Clear the history of “" + name + (ClearSince() ? "” of " + ClearRangeText() : "”") + "?\n\nThe pages visited in "
+                    "the container's tabs" + (ClearSince() ? " then" : "") + " are forgotten, and what was typed into forms there. Other "
+                    "histories, bookmarks and open tabs are kept.";
+            else if (which) text += "\n\nOnly the shared history is cleared. Containers with a history of their own keep it.";
+            else if (const auto all = fProfile ? fProfile->ClearsHistoriesText() : std::string(); !all.empty()) text += "\n\n" + all;
+            if (!which.value_or(0)) text += " Back and Forward lists in open tabs are cleared.";
+            if (!fFormsSynced.empty() && !which.value_or(0)) text += "\n\n" + fFormsSynced;
+            auto* alert = LossAlert("Clear history", text.c_str(),
+                "Clear history");
+            auto* confirmed = new BMessage(clearHistoryConfirmed);
+            if (which) confirmed->AddUInt32("container", *which);
+            alert->Go(new BInvoker(confirmed, this));
             break;
         }
         case clearHistoryConfirmed:
@@ -1472,6 +1554,7 @@ void PreferencesWindow::MessageReceived(BMessage* message)
             {
                 BMessage request(kClearHistoryRequest);
                 request.AddInt64("since", ClearSince());
+                if (message->HasUInt32("container")) request.AddUInt32("container", message->GetUInt32("container", 0));
                 fOwner.SendMessage(&request);
             }
             break;
@@ -1483,14 +1566,15 @@ void PreferencesWindow::MessageReceived(BMessage* message)
             break;
         }
         case clearSiteData: {
-            const std::string text = ClearSince() ? "Clear the cookies and site data of " + ClearRangeText() + "?\n\nCookies "
-                "set then are deleted, the data of the sites you visited then, and what you typed in forms then. You may be signed "
-                "out of them. Extensions keep their own data." : std::string("Clear cookies and site data?\n\nYou will be signed "
-                "out of websites, and the data they keep on this computer is deleted, with what you typed in forms. Extensions "
+            const std::string text = ClearSince() ? "Clear the cookies and site data of " + ClearRangeText() + "?\n\n"
+                + (fClearUsedBefore->Value() == B_CONTROL_ON
+                    ? "Sites you used during this time lose their cookies, data and permissions, even if you used them earlier."
+                    : "Only sites you first used during this time lose their cookies, data and permissions.")
+                + " Sites you chose to keep signed in and extensions keep their data." : std::string("Clear cookies and site data?\n\nYou will be signed "
+                "out of websites, and the data they keep on this computer is deleted. Extensions "
                 "keep their own data.");
-            auto* alert = new BAlert("Clear Cookies and Site Data", text.c_str(),
-                "Cancel", "Clear", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
-            alert->SetShortcut(0, B_ESCAPE);
+            auto* alert = LossAlert("Clear cookies and site data", text.c_str(),
+                "Clear");
             alert->Go(new BInvoker(new BMessage(clearSiteDataConfirmed), this));
             break;
         }
@@ -1500,14 +1584,14 @@ void PreferencesWindow::MessageReceived(BMessage* message)
             {
                 BMessage request(kClearSiteDataRequest);
                 request.AddInt64("since", ClearSince());
+                request.AddBool("used_before", fClearUsedBefore->Value() == B_CONTROL_ON);
                 fOwner.SendMessage(&request);
             }
             break;
         case forgetCertificates: {
-            auto* alert = new BAlert("Forget Trusted Certificates", "Forget the certificates you chose to trust?\n\n"
+            auto* alert = LossAlert("Forget trusted certificates", "Forget the certificates you chose to trust?\n\n"
                 "Sites whose certificate Summit cannot verify, such as a router's own, will show the warning again.",
-                "Cancel", "Forget", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
-            alert->SetShortcut(0, B_ESCAPE);
+                "Forget");
             alert->Go(new BInvoker(new BMessage(forgetCertificatesConfirmed), this));
             break;
         }
@@ -1531,6 +1615,8 @@ void PreferencesWindow::MessageReceived(BMessage* message)
             fCacheInfo->SetText(("Cache: " + SizeLabel(message->GetUInt64("bytes", 0))).c_str());
             break;
         case kPreferencesUseCurrentPage:
+            fHomeSent.reset();
+            fHomeAsked = true;
             fOwner.SendMessage(kPreferencesUseCurrentPage);
             break;
         case kPreferencesState: {
@@ -1550,9 +1636,17 @@ void PreferencesWindow::MessageReceived(BMessage* message)
 #endif
             // The browser changed a setting (the current page, or View › Bookmarks Bar).
             const char* home = nullptr;
-            if (message->FindString("home_url", &home) == B_OK && home && Trim(fHome->Text()) != home) {
-                fHome->SetText(home);
-                ShowHomeHint();
+            if (message->FindString("home_url", &home) == B_OK && home) {
+                // While somebody types here only a click on Use Current Page
+                // replaces the text; an answer to what was typed a moment
+                // ago never does (#1100).
+                const bool typing = fHome->TextView()->IsFocus() && !fHomeAsked;
+                const bool older = fHomeSent && *fHomeSent != home;
+                if (!older) fHomeSent.reset();
+                if (!older && !typing && Trim(fHome->Text()) != home) {
+                    fHome->SetText(home);
+                    ShowHomeHint();
+                }
             }
             bool mcp = false;
             if (message->FindBool("mcp_enabled", &mcp) == B_OK) {
@@ -1582,8 +1676,12 @@ void PreferencesWindow::MessageReceived(BMessage* message)
             if (bool website = false; message->FindBool("website_colors", &website) == B_OK)
                 fWebsiteColors->SetValue(website ? B_CONTROL_ON : B_CONTROL_OFF);
             bool vertical = false;
-            if (message->FindBool("vertical_tabs", &vertical) == B_OK)
+            if (message->FindBool("vertical_tabs", &vertical) == B_OK) {
                 fVerticalTabs->SetValue(vertical ? B_CONTROL_ON : B_CONTROL_OFF);
+#if SUMMIT_MODERN_WEBKIT
+                fAddressInSidebar->SetEnabled(vertical);
+#endif
+            }
             bool bar = false;
             if (message->FindBool("show_bookmarks_bar", &bar) == B_OK)
                 fBookmarksBar->SetValue(bar ? B_CONTROL_ON : B_CONTROL_OFF);
@@ -1649,6 +1747,7 @@ void PreferencesWindow::MessageReceived(BMessage* message)
             if (fLinkPrivacy) fLinkPrivacy->ShowState(*message);
             if (fNetwork) fNetwork->ShowState(*message);
             if (fForgetting) fForgetting->ShowState(*message);
+            if (const char* synced = nullptr; message->FindString("forms_synced", &synced) == B_OK) fFormsSynced = synced;
             if (bool show = true; fShowPrivacyStats && message->FindBool("show_privacy_stats", &show) == B_OK)
                 fShowPrivacyStats->SetValue(show ? B_CONTROL_ON : B_CONTROL_OFF);
             if (fCookieSites && message->GetBool("has_cross_site_cookie_sites", false)) {
@@ -1730,6 +1829,7 @@ void PreferencesWindow::MessageReceived(BMessage* message)
                 // keyring prompt can end up behind the new window and block
                 // Sync. Load the selected list here, including recent imports.
                 if (fBrowsing && std::strcmp(tab, "browsing") == 0) fBrowsing->ShowAccounts();
+                if (auto* containers = dynamic_cast<ContainerPreferences*>(fSectionContents[index])) containers->MeasureData();
                 if (fAutoFill && std::strcmp(tab, "autofill") == 0) fAutoFill->ShowCards();
 #endif
             }
@@ -1849,8 +1949,9 @@ void PreferencesWindow::SearchMessage(BMessage* message)
     }
     case kSettingsSearchChosen: {
         const std::string id = message->GetString("id", "");
+        const std::string command = message->GetString("command", "");
         const auto* setting = settings::Find(id);
-        if (!setting) {
+        if (!setting && command.empty()) {
             // From the list itself.
             if (id.empty()) fSearch->ChooseCurrent();
             break;
@@ -1858,18 +1959,26 @@ void PreferencesWindow::SearchMessage(BMessage* message)
         if (const auto* before = settings::Find(fRevealing); before)
             if (const int32 index = sectionIndex(settings::SectionOn(*before, settings::kAirOS)); index >= 0)
                 HighlightInPanel(fSectionContents[index], nullptr);
-        const auto section = settings::SectionOn(*setting, settings::kAirOS);
+        const std::string_view section = setting ? settings::SectionOn(*setting, settings::kAirOS) : "shortcuts";
         if (sectionIndex(section) < 0) break;
         BMessage show(kShowPreferences);
         show.AddString("tab", std::string(section).c_str());
         PostMessage(&show);
         // The window takes the section's size first.
         fRevealing = id;
+        fRevealingCommand = command;
         BMessage reveal(kSettingsSearchReveal);
         fRevealRunner = std::make_unique<BMessageRunner>(BMessenger(this), &reveal, 150000, 1);
         break;
     }
     case kSettingsSearchReveal: case kSettingsSearchSeen: {
+#if SUMMIT_MODERN_WEBKIT
+        if (!fRevealingCommand.empty()) {
+            if (fShortcuts) fShortcuts->ShowCommand(fRevealingCommand);
+            fRevealingCommand.clear();
+            break;
+        }
+#endif
         const auto* setting = settings::Find(fRevealing);
         const int32 index = setting ? sectionIndex(settings::SectionOn(*setting, settings::kAirOS)) : -1;
         if (index < 0) break;
@@ -1902,6 +2011,7 @@ void PreferencesWindow::SendTabPreferences()
         return item && item->Message() ? item->Message()->GetString("value", "") : "";
     };
     BMessage changed(kPreferencesChanged);
+    changed.AddBool("share_tabs", fShareTabs->Value() == B_CONTROL_ON);
     changed.AddBool("tabs_next_to_current", fTabsNextToCurrent->Value() == B_CONTROL_ON);
     changed.AddBool("tabs_return_to_opener", fReturnToOpener->Value() == B_CONTROL_ON);
     changed.AddBool("tabs_unread_badges", fUnreadBadges->Value() == B_CONTROL_ON);
@@ -1921,6 +2031,7 @@ void PreferencesWindow::ShowTabPreferences(const BMessage& message)
             if (item->Message() && value == item->Message()->GetString("value", "")) item->SetMarked(true);
     };
     bool flag = false;
+    if (message.FindBool("share_tabs", &flag) == B_OK) fShareTabs->SetValue(flag ? B_CONTROL_ON : B_CONTROL_OFF);
     if (message.FindBool("tabs_next_to_current", &flag) == B_OK) fTabsNextToCurrent->SetValue(flag ? B_CONTROL_ON : B_CONTROL_OFF);
     if (message.FindBool("tabs_return_to_opener", &flag) == B_OK) fReturnToOpener->SetValue(flag ? B_CONTROL_ON : B_CONTROL_OFF);
     if (message.FindBool("tabs_unread_badges", &flag) == B_OK) fUnreadBadges->SetValue(flag ? B_CONTROL_ON : B_CONTROL_OFF);

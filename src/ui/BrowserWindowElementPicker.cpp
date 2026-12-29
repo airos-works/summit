@@ -53,7 +53,7 @@ void BrowserWindow::StartElementPicker(Tab& tab, BPoint where)
     BMessage tick(kElementPickerTick);
     fPickerTimer = std::make_unique<BMessageRunner>(BMessenger(this), &tick, kPickerPoll);
     // The picker's keys (Esc, Enter, the arrows) go to the page.
-    tab.view->MakeFocus(true);
+    FocusShown(tab);
     fStatus->SetText(kPickerHint);
 }
 
@@ -151,7 +151,7 @@ bool BrowserWindow::ElementPickerResult(const BMessage& message)
     const bool started = action == "start" && result.is_boolean() && result.get<bool>();
     if (message.HasString("error") || (!started && !result.is_object())) {
         // The page would not run it (a page that is not HTML, an error page).
-        if (action == "start") fStatus->SetText("Block Element does not work on this page.");
+        if (action == "start") fStatus->SetText("Block element does not work on this page.");
         StopElementPicker(action != "start");
         return true;
     }

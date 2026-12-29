@@ -1,5 +1,6 @@
 #include "config.h"
 #include "WebExtensionArchiveHaiku.h"
+#include "WebExtensionPackageSnapshotHaiku.h"
 #include "WebExtensionResourcePathsHaiku.h"
 
 #include <Application.h>
@@ -56,7 +57,7 @@ int main(int argc, char** argv)
             if (!result)
                 continue;
             extractedPath = result->path();
-            auto path = std::filesystem::path(extractedPath.utf8().legacyCStringPointer());
+            auto path = std::filesystem::path(makeUTF8CString(extractedPath).legacyCStringPointer());
             check(std::filesystem::is_regular_file(path / "manifest.json"), "manifest stays at the archive resource root");
             struct stat rootStatus { }, manifestStatus { };
             stat(path.c_str(), &rootStatus);
@@ -74,7 +75,7 @@ int main(int argc, char** argv)
                 check(!WebKit::resolveWebExtensionResourceURLHaiku(base, "icons/icon.png"_s).isEmpty(), "extracted resources use the production contained resolver");
             }
         }
-        check(!FileSystem::fileExists(extractedPath) && emptyOutput(), "unconsumed archive directory is removed on destruction");
+        check(!FileSystem::fileExists(extractedPath.impl()) && emptyOutput(), "unconsumed archive directory is removed on destruction");
     }
 
     for (const char* name : { "parent.zip", "nested-parent.zip", "absolute.zip", "windows-drive.zip", "unc.zip", "backslash.zip", "dot.zip", "empty-component.zip", "colon.zip", "symlink.zip", "symlink-child.zip", "fifo.zip", "socket.zip", "character.zip", "block.zip", "duplicate.zip", "directory-file.zip", "directory-data.zip", "long-name.zip", "truncated.zip", "crc.zip", "encrypted.zip", "empty.zip", "missing-manifest.zip", "wrapped-manifest.zip", "crx-wrapper.crx", "self-extracting.zip", "not-zip.zip", "hardlink.tar", "nul-collision.zip" }) {
@@ -86,7 +87,7 @@ int main(int argc, char** argv)
         auto result = extract("nul.zip");
         check(result.has_value(), "libzip's NUL-to-space filename normalization remains contained");
         if (result) {
-            auto path = std::filesystem::path(result->path().utf8().legacyCStringPointer());
+            auto path = std::filesystem::path(makeUTF8CString(result->path()).legacyCStringPointer());
             check(read(path / "name tail") == "nul" && !std::filesystem::exists(path / "name"),
                 "embedded NUL cannot truncate a resource filename");
         }
@@ -97,8 +98,22 @@ int main(int argc, char** argv)
         check(!result && result.error() == WebKit::WebExtensionArchiveErrorHaiku::ExpansionLimit, description);
         check(emptyOutput(), "expansion-limit failure removes partial resources");
     };
+    auto explains = [&](const char* name, const char* reason, WebExtensionArchiveLimitsHaiku limits = { }) {
+        auto result = extract(name, limits);
+        check(!result && std::string(WebKit::extensionPackageFailureText(WebKit::extensionArchiveFailure(result.error()))).find(reason) != std::string::npos, reason);
+    };
+    explains("missing-manifest.zip", "not an extension");
+    explains("truncated.zip", "damaged");
     WebExtensionArchiveLimitsHaiku limits;
-    limits.archiveBytes = 1;
+    check(limits.expandedBytes == 1024ULL * 1024 * 1024, "large published extensions fit");
+    limits.reserveBytes = UINT64_MAX;
+    explains("small.zip", "free disk space", limits);
+    auto noSpace = extract("small.zip", limits);
+    check(!noSpace && noSpace.error() == WebKit::WebExtensionArchiveErrorHaiku::NoSpace && emptyOutput(), "reserve checked before extraction");
+    limits = { }; limits.expansionRatio = 0;
+    limited("small.zip", limits, "aggregate expansion ratio is enforced");
+    limits = { }; limits.archiveBytes = 1;
+    explains("small.zip", "too large", limits);
     limited("small.zip", limits, "compressed input size is bounded");
     limits = { }; limits.fileBytes = 32;
     limited("small.zip", limits, "per-file expanded size is bounded");
@@ -129,9 +144,9 @@ int main(int argc, char** argv)
             return 2;
         movedPath = result->path();
         auto moved = WTF::move(result.value());
-        check(result->path().isEmpty() && FileSystem::fileExists(moved.path()), "moving directory ownership clears the previous owner");
+        check(result->path().isEmpty() && FileSystem::fileExists(moved.path().impl()), "moving directory ownership clears the previous owner");
     }
-    check(!FileSystem::fileExists(movedPath), "moved ownership removes resources exactly once");
+    check(!FileSystem::fileExists(movedPath.impl()), "moved ownership removes resources exactly once");
     String releasedPath;
     {
         auto result = extract("small.zip");
@@ -139,8 +154,8 @@ int main(int argc, char** argv)
             return 2;
         releasedPath = result->release();
     }
-    check(FileSystem::fileExists(releasedPath), "release transfers ownership for the existing WebExtension destructor");
-    FileSystem::deleteNonEmptyDirectory(releasedPath);
+    check(FileSystem::fileExists(releasedPath.impl()), "release transfers ownership for the existing WebExtension destructor");
+    FileSystem::deleteNonEmptyDirectory(releasedPath.impl());
     check(emptyOutput(), "transferred resources are removable by the existing cleanup operation");
     check(read(root / "outside.txt") == "unchanged outside resource", "outside files remain untouched across every archive case");
     std::filesystem::remove_all(root);

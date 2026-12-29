@@ -24,7 +24,7 @@ const std::vector<ProfileColor>& ProfileColors()
     static const std::vector<ProfileColor> colors {
         {"blue", "Blue", 26, 115, 232}, {"red", "Red", 217, 48, 37}, {"green", "Green", 30, 142, 62},
         {"purple", "Purple", 161, 66, 244}, {"orange", "Orange", 250, 144, 62}, {"pink", "Pink", 208, 24, 132},
-        {"cyan", "Cyan", 0, 123, 131}, {"yellow", "Yellow", 249, 171, 0}, {"grey", "Grey", 95, 99, 104},
+        {"cyan", "Cyan", 0, 123, 131}, {"yellow", "Yellow", 249, 171, 0}, {"grey", "Gray", 95, 99, 104},
     };
     return colors;
 }
@@ -94,8 +94,15 @@ BrowserProfiles BrowserProfiles::Load(const std::filesystem::path& base)
                 if (entry.name.empty()) entry.name = entry.id == kDefaultID ? "Personal" : entry.id;
                 result.entries.push_back(std::move(entry));
             }
+            if (const auto left = document.find("deleting"); left != document.end() && left->is_array())
+                for (const auto& id : *left) {
+                    // Never one that is in the list.
+                    if (!id.is_string() || result.deleting.size() >= kMaximumProfiles) continue;
+                    if (ValidID(id.get<std::string>()) && id != kDefaultID && seen.insert(id.get<std::string>()).second) result.deleting.push_back(id.get<std::string>());
+                }
         } catch (const std::exception&) {
             result.entries.clear();
+            result.deleting.clear();
         }
     }
     auto found = std::find_if(result.entries.begin(), result.entries.end(), [](const auto& entry) { return entry.id == kDefaultID; });
@@ -113,7 +120,9 @@ bool BrowserProfiles::Save(const std::filesystem::path& base, std::string& error
         if (entry.reopen) item["reopen"] = true;
         list.push_back(std::move(item));
     }
-    const std::string data = json({{"version", 1}, {"profiles", list}}).dump(2) + "\n";
+    json document = {{"version", 1}, {"profiles", list}};
+    if (!deleting.empty()) document["deleting"] = deleting;
+    const std::string data = document.dump(2) + "\n";
     const auto path = base / kFile;
     const auto temporary = base / (std::string(kFile) + ".new");
     const int fd = file::Open(temporary, true);
@@ -171,7 +180,8 @@ const BrowserProfile& BrowserProfiles::Add(const std::string& name, const std::s
     }
     if (stem.empty() || stem == kDefaultID) stem = "profile";
     std::string id = stem;
-    for (int number = 2; Find(id); ++number) id = stem + std::to_string(number);
+    const auto taken = [&] { return Find(id) || std::find(deleting.begin(), deleting.end(), id) != deleting.end(); };
+    for (int number = 2; taken(); ++number) id = stem + std::to_string(number);
     BrowserProfile entry {id, CleanName(name), FindProfileColor(color).name, false};
     if (entry.name.empty()) entry.name = "Profile";
     entries.push_back(std::move(entry));
@@ -184,6 +194,18 @@ bool BrowserProfiles::Remove(const std::string& id)
     const auto before = entries.size();
     entries.erase(std::remove_if(entries.begin(), entries.end(), [&](const auto& entry) { return entry.id == id; }), entries.end());
     return entries.size() != before;
+}
+
+bool BrowserProfiles::BeginDeleting(const std::string& id)
+{
+    if (!Remove(id)) return false;
+    deleting.push_back(id);
+    return true;
+}
+
+bool BrowserProfiles::FinishDeleting(const std::string& id)
+{
+    return std::erase(deleting, id) > 0;
 }
 
 std::string BrowserProfiles::UnusedColor() const

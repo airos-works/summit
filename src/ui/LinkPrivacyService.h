@@ -54,6 +54,8 @@ public:
     std::shared_ptr<BWebKitNavigationFilter> Filter(bool privateSession, uint32 container = 0);
     // Copy Clean Link, Share and Send Link (#324).
     std::string CleanForSharing(const std::string& url) const;
+    // What any other command that copies or sends an address gives (#822).
+    std::string Copied(const std::string& url, bool removeTrackingParameters, bool privateOrTor) const;
     // How many rules are loaded, and when the lists were last updated (0:
     // the built-in ones), for Preferences.
     struct Status {

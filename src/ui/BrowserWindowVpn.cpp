@@ -97,7 +97,7 @@ void BrowserWindow::ShowVpnMenu(const BMessage& message)
         else if (signedIn || !state.running) menu->AddItem(command("Connect", "connect"));
         // A country of the plan's (free plans connect to the fastest server).
         if (signedIn && state.countryChoice && !state.countries.empty()) {
-            auto* countries = new BMenu("Connect to Country");
+            auto* countries = new BMenu("Connect to country");
             for (const auto& [code, name] : state.countries) {
                 auto* item = command(name.c_str(), "connect", code);
                 item->SetMarked(state.Up() && code == state.exitCountry);
@@ -105,18 +105,18 @@ void BrowserWindow::ShowVpnMenu(const BMessage& message)
             }
             menu->AddItem(countries);
         }
-        menu->AddItem(command(state.running && state.answered && !state.loggedIn ? "Sign In to Proton VPN…" : "Open Proton VPN",
+        menu->AddItem(command(state.running && state.answered && !state.loggedIn ? "Sign in to Proton VPN…" : "Open Proton VPN",
             "show"));
         if (state.Up()) note("All of this computer's traffic goes through the VPN.");
     } else {
 #if SUMMIT_AIROS
         // Part of air/OS, so it is in the system's package repository.
-        menu->AddItem(command("Install the Proton VPN App…", "install"));
+        menu->AddItem(command("Install the Proton VPN app…", "install"));
 #endif
-        menu->AddItem(command("Get the Proton VPN Extension…", "extension"));
+        menu->AddItem(command("Get the Proton VPN extension…", "extension"));
     }
     menu->AddSeparatorItem();
-    menu->AddItem(command("Hide VPN Button", "hide"));
+    menu->AddItem(command("Hide VPN button", "hide"));
     menu->SetAsyncAutoDestruct(true);
     BRect button;
     if (message.FindRect("button", &button) == B_OK) menu->Go(where, true, false, button, true);

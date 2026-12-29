@@ -1,0 +1,15 @@
+{"spaces":[{"uuid":"work","name":"Work"},{"uuid":"home","name":"Home"},{"uuid":"locked","name":"Hidden","locked":true}],"folders":[{"id":"live","isLiveFolder":true,"workspaceId":"home"},{"id":"inner","parentId":"outer","name":"Development"},{"id":"outer","name":"Team","workspaceId":"work"}],"tabs":[
+{"zenWorkspace":"home","entries":[{"url":"https://home.example/","title":"Home"}]},
+{"zenWorkspace":"work","zenSyncId":"one","entries":[{"url":"https://old.example/"}]},
+{"zenWorkspace":"work","zenSyncId":"one","_zenIsActiveTab":true,"index":2,"entries":[{"url":"https://prior.example/"},{"url":"https://work.example/","title":"Current"},{"url":"https://next.example/"}]},
+{"zenWorkspace":"work","zenIsEmpty":true,"entries":[{"url":"https://placeholder.example/"}]},
+{"zenWorkspace":"work","zenIsGlance":true,"entries":[{"url":"https://glance.example/"}]},
+{"zenWorkspace":"home","zenLiveFolderItemId":"t1","entries":[{"url":"https://transient.example/"}]},
+{"zenWorkspace":"home","groupId":"live","pinned":true,"entries":[{"url":"https://live.example/"}]},
+{"zenWorkspace":"work","pinned":true,"zenStaticLabel":"Tracker","groupId":"inner","_zenPinnedInitialState":{"entry":{"url":"https://tracker.example/","title":"Issues"}},"entries":[{"url":"https://tracker.example/12","title":"Current issue"}]},
+{"zenEssential":"true","zenSyncId":"pin","_zenPinnedInitialState":{"entry":{"url":"https://mail.example/","title":"Mail"}}},
+{"zenWorkspace":"locked","pinned":true,"entries":[{"url":"https://locked.example/"}]},
+{"isPrivate":true,"entries":[{"url":"https://private.example/"}]},
+{"entries":[{"url":"about:newtab"}]},
+{"zenWorkspace":"work","entries":[{"url":"https://later.example/","title":"Last index"}]}
+]}

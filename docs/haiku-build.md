@@ -22,7 +22,7 @@ them.
 |---|---|---|
 | Page rendering | GL compositing on the GPU (NVIDIA through NVK and Zink, Panfrost on the ROCK 5, V3D on the Raspberry Pi 4) | in software on the CPU. Stock Haiku has no 3D drivers, and the engine declines GL compositing on a software renderer (llvmpipe) |
 | WebGL | on the GPU | on llvmpipe (the CPU): works, but slowly |
-| Presenting frames | straight into the screen (`B_DIRECT_DEVICE_PIXELS`, air/OS app_server) | through app_server |
+| Presenting frames | through window damage on a composited desktop, otherwise directly into the screen where supported | through app_server |
 | High-density screens | desktop and pages at the monitor's density, such as 200% ([hidpi.md](hidpi.md)) | 100%, with Haiku's font scaling |
 | Video decoding | hardware decoders where the machine has them: NVDEC (NVIDIA), UVD (AMD Radeon Pro WX 5100), Rockchip MPP (ROCK 5), MMAL (Raspberry Pi 4) | software decoding through the Media Kit's FFmpeg add-on |
 | Web Bluetooth | the air/OS Bluetooth LE stack ([bluetooth-transport.md](bluetooth-transport.md)) | not available: Haiku's Bluetooth stack has no LE connections |
@@ -61,8 +61,9 @@ are installed, and they are built against air/OS's newer system.
 ## How the Haiku build is made
 
 air/OS CI builds it after every air/OS build of Summit's `main` branch
-(`jmgasper/airos-ci`, `AIROS_TARGET=r1beta6`). It shares no binaries with
-the air/OS build.
+(`airos-works/airos-ci`, `AIROS_TARGET=r1beta6`). It shares no binaries with
+the air/OS build. The air/OS packages are published first, so this release is
+a few hours older for a while, or longer when only the build for Haiku failed.
 
 - **SDK** (`sdk/build-release-sdk.sh x86_64 r1beta6`): the sysroot is a
   fresh R1/beta6 installation. It holds every package of the release's ISO
@@ -103,8 +104,8 @@ the air/OS build.
   (`r1~beta6_hrev59866_79`, `r1~beta6_hrev60523` on arm64), so the
   packages install on any Haiku R1/beta6 or later: the release, Haiku's
   nightlies and other systems built on Haiku that number their revisions
-  differently (#554). The air/OS packages still require the air/OS
-  revision they were built against (#192). They have no post-install
+  differently (#554). The air/OS packages have their own
+  [audited minimum revision](airos-abi.md) (#192, #1223). They have no post-install
   script, and they never go into the air/OS package pool that images are
   made from.
 

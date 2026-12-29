@@ -1,7 +1,9 @@
 // Summit for GNOME: extensions in a browser window (linux/common/Extensions.h):
 // the actions' buttons in the header bar and their popups, adding an
 // extension (from a file or a store page), and the list of extensions.
+#include "Announce.h"
 #include "BrowserWindow.h"
+#include "PrivateDialogs.h"
 
 #include "WebViewWidget.h"
 
@@ -73,7 +75,17 @@ void InstallStyle()
     g_object_unref(provider);
 }
 
-void AppendItems(GMenu* menu, const std::vector<Extensions::MenuItem>& items)
+// GTK finds a menu's submenus by their labels, and a second one with the same
+// label ("Bitwarden" in "Bitwarden") cannot be opened: it gets a character
+// nobody sees.
+std::string SubmenuLabel(std::string label, std::set<std::string>& used)
+{
+    while (!used.insert(label).second)
+        label += "\u200B";
+    return label;
+}
+
+void AppendItems(GMenu* menu, const std::vector<Extensions::MenuItem>& items, std::set<std::string>& used)
 {
     GMenu* part = g_menu_new();
     auto flush = [&] {
@@ -90,7 +102,8 @@ void AppendItems(GMenu* menu, const std::vector<Extensions::MenuItem>& items)
         std::string label = MenuLabel((item.checkable && item.checked ? "✓ " : "") + item.title);
         if (!item.items.empty()) {
             GMenu* submenu = g_menu_new();
-            AppendItems(submenu, item.items);
+            label = SubmenuLabel(std::move(label), used);
+            AppendItems(submenu, item.items, used);
             g_menu_append_submenu(part, label.c_str(), G_MENU_MODEL(submenu));
             g_object_unref(submenu);
             continue;
@@ -150,7 +163,7 @@ void AddSiteAccessRows(GtkWidget* group, const Extensions::Installed& extension,
     auto* expander = adw_expander_row_new();
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(expander), "Site access");
     std::string summary = !state.error.empty() ? state.error
-        : !asks ? "It asks for no sites."
+        : !asks ? (state.granted.empty() ? "It asks for no sites." : "Only on the sites you allowed when it asked.")
         : mode == "click" ? "When you click it: it gets a site when you click its button there, until you leave the site."
         : mode == "sites" ? "Only on the sites listed. On others, click its button to let it in."
         : "On every site it asks for.";
@@ -163,27 +176,8 @@ void AddSiteAccessRows(GtkWidget* group, const Extensions::Installed& extension,
         else
             sSiteAccessOpen.erase(Identifier(row));
     }), nullptr);
-    if (asks) {
-        auto* choices = gtk_string_list_new(nullptr);
-        for (const char* label : { "When you click it", "On specific sites", "On all sites it asks for" })
-            gtk_string_list_append(choices, label);
-        auto* modeRow = adw_combo_row_new();
-        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(modeRow), "Can read and change sites");
-        adw_combo_row_set_model(ADW_COMBO_ROW(modeRow), G_LIST_MODEL(choices));
-        g_object_unref(choices);
-        for (guint i = 0; i < std::size(kSiteModes); ++i) {
-            if (mode == kSiteModes[i])
-                adw_combo_row_set_selected(ADW_COMBO_ROW(modeRow), i);
-        }
-        SetIdentifier(modeRow, extension.identifier);
-        g_signal_connect(modeRow, "notify::selected", G_CALLBACK(+[](AdwComboRow* row, GParamSpec*, gpointer) {
-            guint selected = adw_combo_row_get_selected(row);
-            if (selected >= std::size(kSiteModes))
-                return;
-            std::string identifier = Identifier(row);
-            Later([identifier, selected] { browser().extensions().setSiteAccessMode(identifier, kSiteModes[selected]); });
-        }), nullptr);
-        adw_expander_row_add_row(ADW_EXPANDER_ROW(expander), modeRow);
+    // Of one that asks only later (#1055) too.
+    auto addGranted = [&] {
         const double now = static_cast<double>(std::time(nullptr)) * 1000;
         for (auto& [origin, expires] : state.granted) {
             auto* site = adw_action_row_new();
@@ -207,6 +201,29 @@ void AddSiteAccessRows(GtkWidget* group, const Extensions::Installed& extension,
             adw_action_row_add_suffix(ADW_ACTION_ROW(site), remove);
             adw_expander_row_add_row(ADW_EXPANDER_ROW(expander), site);
         }
+    };
+    if (asks) {
+        auto* choices = gtk_string_list_new(nullptr);
+        for (const char* label : { "When you click it", "On specific sites", "On all sites it asks for" })
+            gtk_string_list_append(choices, label);
+        auto* modeRow = adw_combo_row_new();
+        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(modeRow), "Can read and change sites");
+        adw_combo_row_set_model(ADW_COMBO_ROW(modeRow), G_LIST_MODEL(choices));
+        g_object_unref(choices);
+        for (guint i = 0; i < std::size(kSiteModes); ++i) {
+            if (mode == kSiteModes[i])
+                adw_combo_row_set_selected(ADW_COMBO_ROW(modeRow), i);
+        }
+        SetIdentifier(modeRow, extension.identifier);
+        g_signal_connect(modeRow, "notify::selected", G_CALLBACK(+[](AdwComboRow* row, GParamSpec*, gpointer) {
+            guint selected = adw_combo_row_get_selected(row);
+            if (selected >= std::size(kSiteModes))
+                return;
+            std::string identifier = Identifier(row);
+            Later([identifier, selected] { browser().extensions().setSiteAccessMode(identifier, kSiteModes[selected]); });
+        }), nullptr);
+        adw_expander_row_add_row(ADW_EXPANDER_ROW(expander), modeRow);
+        addGranted();
         // A site to allow, always or for one day (as Safari).
         auto* add = adw_entry_row_new();
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(add), "Allow on a site (example.com)");
@@ -223,6 +240,27 @@ void AddSiteAccessRows(GtkWidget* group, const Extensions::Installed& extension,
             Later([identifier, site, oneDay] { browser().extensions().allowSite(identifier, site, oneDay); });
         }), nullptr);
         adw_expander_row_add_row(ADW_EXPANDER_ROW(expander), add);
+    }
+    if (!asks)
+        addGranted();
+    // What it asked for later and got: it can be taken back.
+    for (const auto& permission : state.added) {
+        auto* row = adw_action_row_new();
+        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), Escaped(Extensions::permissionText(permission)).c_str());
+        adw_action_row_set_subtitle(ADW_ACTION_ROW(row), "Allowed when it asked");
+        auto* remove = gtk_button_new_from_icon_name("list-remove-symbolic");
+        gtk_widget_set_tooltip_text(remove, "No Longer Allow");
+        gtk_widget_set_valign(remove, GTK_ALIGN_CENTER);
+        gtk_widget_add_css_class(remove, "flat");
+        SetIdentifier(remove, extension.identifier);
+        g_object_set_data_full(G_OBJECT(remove), "summit-permission", g_strdup(permission.c_str()), g_free);
+        g_signal_connect(remove, "clicked", G_CALLBACK(+[](GtkButton* button, gpointer) {
+            std::string identifier = Identifier(button);
+            std::string permission = static_cast<const char*>(g_object_get_data(G_OBJECT(button), "summit-permission"));
+            Later([identifier, permission] { browser().extensions().revokePermission(identifier, permission); });
+        }), nullptr);
+        adw_action_row_add_suffix(ADW_ACTION_ROW(row), remove);
+        adw_expander_row_add_row(ADW_EXPANDER_ROW(expander), row);
     }
     // userScripts: off until the person turns it on, as in Chrome and Firefox.
     if (state.userScriptsRequested) {
@@ -244,17 +282,20 @@ void AddSiteAccessRows(GtkWidget* group, const Extensions::Installed& extension,
 
 } // namespace
 
-// As other browsers: an extension with one item shows it in the menu itself,
-// one with more a submenu named after the extension.
+// As other browsers: an extension with one item shows it in the menu itself
+// (Bitwarden's has a submenu of its own), one with more a submenu named after
+// the extension.
 void AppendExtensionMenus(GMenu* menu, const std::vector<Extensions::ExtensionMenu>& menus)
 {
+    std::set<std::string> used;
     for (auto& extension : menus) {
-        if (extension.items.size() == 1 && extension.items.front().items.empty())
-            AppendItems(menu, extension.items);
+        if (extension.items.size() == 1)
+            AppendItems(menu, extension.items, used);
         else if (!extension.items.empty()) {
             GMenu* submenu = g_menu_new();
-            AppendItems(submenu, extension.items);
-            g_menu_append_submenu(menu, MenuLabel(extension.name).c_str(), G_MENU_MODEL(submenu));
+            const auto label = SubmenuLabel(MenuLabel(extension.name), used);
+            AppendItems(submenu, extension.items, used);
+            g_menu_append_submenu(menu, label.c_str(), G_MENU_MODEL(submenu));
             g_object_unref(submenu);
         }
     }
@@ -307,7 +348,7 @@ void BrowserWindow::extensionActionsChanged()
             box = fBookmarkActions;
             hasBookmarkAction = true;
         }
-        else if (action.area == "menupanel") box = fMenuActions;
+        else if (action.area == "menupanel" || narrow()) box = fMenuActions;
         auto* button = gtk_button_new();
         gtk_widget_add_css_class(button, "flat");
         gtk_widget_set_tooltip_text(button, action.title.c_str());
@@ -349,7 +390,7 @@ void BrowserWindow::extensionActionsChanged()
             std::string extension = static_cast<const char*>(g_object_get_data(G_OBJECT(button), kExtensionKey));
             for (auto& action : browser().extensions().actions(*self->fModel)) {
                 if (action.extension == extension) {
-                    if (action.area == "menupanel") gtk_menu_button_popdown(GTK_MENU_BUTTON(self->fActionMenuButton));
+                    if (gtk_widget_get_ancestor(GTK_WIDGET(button), GTK_TYPE_POPOVER)) gtk_menu_button_popdown(GTK_MENU_BUTTON(self->fActionMenuButton));
                     browser().extensions().activate(action, *self->fModel);
                     return;
                 }
@@ -390,6 +431,11 @@ void BrowserWindow::openExtensionPopup(const Extensions::Popup& popup)
         }
         if (anchor != fActionButtons) break;
     }
+    // Where the keys go again when it closes: not to a button of these bars.
+    auto* focus = gtk_window_get_focus(GTK_WINDOW(fWindow));
+    for (auto* box : { fActionButtons, fTabActions, fBookmarkActions, fMenuActions, fActionMenuButton })
+        if (focus && (focus == box || gtk_widget_is_ancestor(focus, box))) focus = nullptr;
+    g_set_weak_pointer(&fPopupFocus, focus);
     fPopup = gtk_popover_new();
     gtk_overlay_add_overlay(GTK_OVERLAY(fActionOverlay), fPopup);
     gtk_popover_set_position(GTK_POPOVER(fPopup), GTK_POS_BOTTOM);
@@ -402,13 +448,26 @@ void BrowserWindow::openExtensionPopup(const Extensions::Popup& popup)
     auto* view = summit_web_view_widget_new(popup.view);
     installPageDrops(view);
     gtk_widget_set_size_request(view, 360, 120);
-    gtk_popover_set_child(GTK_POPOVER(fPopup), view);
+    auto* column = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    auto* notice = gtk_label_new(summit::kPreparingRules);
+    gtk_widget_set_visible(notice, browser().extensions().popupPreparingRules());
+    gtk_box_append(GTK_BOX(column), notice);
+    gtk_box_append(GTK_BOX(column), view);
+    gtk_popover_set_child(GTK_POPOVER(fPopup), column);
+    auto timer = g_timeout_add(500, [](gpointer label) -> gboolean {
+        gtk_widget_set_visible(GTK_WIDGET(label), browser().extensions().popupPreparingRules());
+        return G_SOURCE_CONTINUE;
+    }, notice);
+    g_object_set_data_full(G_OBJECT(notice), "rulesTimer", GUINT_TO_POINTER(timer), [](gpointer id) {
+        g_source_remove(GPOINTER_TO_UINT(id));
+    });
     gtk_widget_add_css_class(fPopup, "menu");
     g_signal_connect(fPopup, "closed", G_CALLBACK(+[](GtkPopover* popover, BrowserWindow* self) {
         // The person clicked elsewhere or pressed Escape: the popup goes
         // (Extensions then asks this window to take its widget away).
         if (self->fPopup != GTK_WIDGET(popover))
             return;
+        self->fPopupLeft = true; // GTK has already given the keys to some other widget
         g_idle_add_once([](gpointer) { browser().extensions().closePopup(); }, nullptr);
     }), this);
     gtk_popover_popup(GTK_POPOVER(fPopup));
@@ -419,8 +478,8 @@ void BrowserWindow::resizeExtensionPopup(const Extensions::Popup&, int width, in
 {
     if (!fPopup)
         return;
-    if (auto* view = gtk_popover_get_child(GTK_POPOVER(fPopup)))
-        gtk_widget_set_size_request(view, width, height);
+    if (auto* column = gtk_popover_get_child(GTK_POPOVER(fPopup)))
+        gtk_widget_set_size_request(gtk_widget_get_last_child(column), width, height);
 }
 
 void BrowserWindow::closeExtensionPopup(const Extensions::Popup&)
@@ -430,7 +489,15 @@ void BrowserWindow::closeExtensionPopup(const Extensions::Popup&)
         return;
     auto* popover = fPopup;
     fPopup = nullptr;
+    auto* focus = gtk_window_get_focus(GTK_WINDOW(fWindow));
+    const bool had = std::exchange(fPopupLeft, false) || !focus || gtk_widget_is_ancestor(focus, popover);
     gtk_popover_popdown(GTK_POPOVER(popover));
+    if (had) {
+        gtk_window_set_focus(GTK_WINDOW(fWindow), nullptr);
+        if (!fPopupFocus || !gtk_widget_get_mapped(fPopupFocus) || !gtk_widget_grab_focus(fPopupFocus))
+            focusPage();
+    }
+    g_clear_weak_pointer(&fPopupFocus);
     g_idle_add_once([](gpointer data) {
         if (gtk_widget_get_parent(GTK_WIDGET(data)))
             gtk_widget_unparent(GTK_WIDGET(data));
@@ -464,7 +531,39 @@ void BrowserWindow::showExtensionApproval(const Extensions::Pending& pending)
     adw_dialog_present(ADW_DIALOG(dialog), fWindow);
 }
 
-void BrowserWindow::confirm(const std::string& title, const std::string& message, const std::string& accept, std::function<void(bool)> answer)
+std::function<void()> BrowserWindow::askExtensionAccess(const std::string& heading, const std::string& text, std::function<void(bool)> answer)
+{
+    auto* dialog = adw_alert_dialog_new(heading.c_str(), text.c_str());
+    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "deny", "_Don't Allow", "allow", "_Allow", nullptr);
+    adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "deny");
+    adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "deny");
+    using Answer = std::function<void(bool)>;
+    g_signal_connect_data(dialog, "response", G_CALLBACK(+[](AdwAlertDialog*, const char* response, gpointer data) {
+        if (auto once = std::exchange(*static_cast<Answer*>(data), { }))
+            once(!g_strcmp0(response, "allow"));
+    }), new Answer(std::move(answer)), [](gpointer data, GClosure*) {
+        // Without an answer (the window went away): no.
+        std::unique_ptr<Answer> answer(static_cast<Answer*>(data));
+        if (*answer)
+            (*answer)(false);
+    }, GConnectFlags(0));
+    present();
+    adw_dialog_present(ADW_DIALOG(dialog), fWindow);
+    auto* weak = g_new0(GWeakRef, 1);
+    g_weak_ref_init(weak, dialog);
+    std::shared_ptr<GWeakRef> held(weak, [](GWeakRef* weak) {
+        g_weak_ref_clear(weak);
+        g_free(weak);
+    });
+    return [held] {
+        if (auto* dialog = static_cast<GtkWidget*>(g_weak_ref_get(held.get()))) {
+            adw_dialog_force_close(ADW_DIALOG(dialog));
+            g_object_unref(dialog);
+        }
+    };
+}
+
+void ConfirmOver(GtkWidget* parent, const std::string& title, const std::string& message, const std::string& accept, std::function<void(bool)> answer)
 {
     auto* dialog = adw_alert_dialog_new(title.c_str(), message.c_str());
     adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "_Cancel", "accept", accept.c_str(), nullptr);
@@ -480,8 +579,13 @@ void BrowserWindow::confirm(const std::string& title, const std::string& message
             once(!g_strcmp0(response, "accept"));
         }
     }), callback, [](gpointer data, GClosure*) { delete static_cast<std::function<void(bool)>*>(data); }, GConnectFlags(0));
+    adw_dialog_present(ADW_DIALOG(dialog), parent);
+}
+
+void BrowserWindow::confirm(const std::string& title, const std::string& message, const std::string& accept, std::function<void(bool)> answer)
+{
     present();
-    adw_dialog_present(ADW_DIALOG(dialog), fWindow);
+    ConfirmOver(fWindow, title, message, accept, std::move(answer));
 }
 
 void BrowserWindow::confirmWithOption(const std::string& title, const std::string& message, const std::string& accept,
@@ -522,6 +626,23 @@ void BrowserWindow::confirmWithOption(const std::string& title, const std::strin
         gtk_menu_button_popdown(GTK_MENU_BUTTON(fDownloadsButton));
     present();
     adw_dialog_present(ADW_DIALOG(dialog), fWindow);
+}
+
+void BrowserWindow::blockingNotice(const std::string& text, bool closable)
+{
+    // Hidden, too: a banner that only slid away is still there for screen readers.
+    if (text.empty()) {
+        adw_banner_set_revealed(ADW_BANNER(fBlockingBanner), FALSE);
+        gtk_widget_set_visible(fBlockingBanner, FALSE);
+        return;
+    }
+    const bool changed = !gtk_widget_get_visible(fBlockingBanner) || text != adw_banner_get_title(ADW_BANNER(fBlockingBanner));
+    adw_banner_set_title(ADW_BANNER(fBlockingBanner), text.c_str());
+    adw_banner_set_button_label(ADW_BANNER(fBlockingBanner), closable ? "_Dismiss" : nullptr);
+    gtk_widget_set_visible(fBlockingBanner, TRUE);
+    adw_banner_set_revealed(ADW_BANNER(fBlockingBanner), TRUE);
+    if (changed)
+        Announce(GTK_ACCESSIBLE(fWindow), text.c_str(), GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_MEDIUM);
 }
 
 void BrowserWindow::extensionStatus(const std::string& status)
@@ -612,11 +733,16 @@ void BrowserWindow::showExtensions()
         gtk_file_dialog_set_default_filter(chooser, filter);
         g_object_unref(filters);
         g_object_unref(filter);
+        if (auto quiet = PrivateDialogs::For(self->fModel->isPrivate()))
+            g_object_set_data_full(G_OBJECT(chooser), "summit-private", new std::shared_ptr<PrivateDialogs>(quiet),
+                [](gpointer data) { delete static_cast<std::shared_ptr<PrivateDialogs>*>(data); });
         gtk_file_dialog_open(chooser, GTK_WINDOW(self->fWindow), nullptr, [](GObject* source, GAsyncResult* result, gpointer data) {
             auto* self = static_cast<BrowserWindow*>(data);
             GFile* file = gtk_file_dialog_open_finish(GTK_FILE_DIALOG(source), result, nullptr);
             if (!file)
                 return;
+            if (auto* quiet = static_cast<std::shared_ptr<PrivateDialogs>*>(g_object_get_data(source, "summit-private")))
+                (*quiet)->chose(file);
             if (char* path = g_file_get_path(file)) {
                 browser().extensions().install(path, self->fModel);
                 g_free(path);
@@ -749,6 +875,8 @@ void BrowserWindow::fillExtensionsList()
             subtitle += " — " + extension.error;
         else if (!extension.loaded)
             subtitle += " — starting…";
+        else if (const auto reason = extensions.blockingFaultReason(extension.identifier); !reason.empty())
+            subtitle += " — " + reason;
         gchar* escaped = g_markup_escape_text(subtitle.c_str(), -1);
         adw_action_row_set_subtitle(ADW_ACTION_ROW(row), escaped);
         g_free(escaped);
@@ -865,6 +993,27 @@ void BrowserWindow::setWindowState(const std::string& state)
         gtk_window_unfullscreen(window);
         gtk_window_unmaximize(window);
     }
+}
+
+void BrowserWindow::setFrame(const summit::desktop::WindowFrame& frame)
+{
+    // No larger than the largest screen: which one it opens on is the
+    // compositor's choice, as is its place.
+    int mostWidth = 0, mostHeight = 0;
+    GListModel* monitors = gdk_display_get_monitors(gtk_widget_get_display(fWindow));
+    for (guint i = 0; i < g_list_model_get_n_items(monitors); ++i) {
+        g_autoptr(GdkMonitor) monitor = GDK_MONITOR(g_list_model_get_item(monitors, i));
+        GdkRectangle area {};
+        gdk_monitor_get_geometry(monitor, &area);
+        mostWidth = std::max(mostWidth, area.width);
+        mostHeight = std::max(mostHeight, area.height);
+    }
+    fSettingFrame = true;
+    gtk_window_set_default_size(GTK_WINDOW(fWindow), mostWidth > 0 ? std::min(frame.width, mostWidth) : frame.width,
+        mostHeight > 0 ? std::min(frame.height, mostHeight) : frame.height);
+    fSettingFrame = false;
+    if (frame.maximized)
+        gtk_window_maximize(GTK_WINDOW(fWindow));
 }
 
 void BrowserWindow::setWindowSize(double width, double height)

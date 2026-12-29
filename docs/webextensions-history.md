@@ -2,6 +2,9 @@
 
 Extensions with the `history` permission use Summit's own history (the
 History tab and address-field suggestions). Private windows leave none.
+An extension never sees the pages of a container with a history of its own
+(#1318; it still sees its open tabs). `deleteAll` and `browsingData` clear
+those as well.
 
 | Call | Answer |
 | --- | --- |

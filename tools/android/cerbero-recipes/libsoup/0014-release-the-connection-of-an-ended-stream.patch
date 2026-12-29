@@ -1,0 +1,91 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Summit <summit@localhost>
+Date: Fri, 25 Dec 2026 00:00:00 +0000
+Subject: [PATCH] http2: release the connection of a stream that ended before
+ its reset
+
+A response that is given up while its stream is open gets an RST_STREAM, and
+its connection counts as in use until that frame is sent. When the end of the
+response arrives together with its headers (the answer to a CORS preflight,
+for example), the frame is queued while nghttp2 is still reading, and the
+stream closes before the frame's turn comes. nghttp2 1.71 then drops
+the frame, and on purpose doesn't even call on_frame_not_send_callback () for
+it. The connection stayed in use for ever.
+After six of them, the limit for one host, every request to that host that
+needs a connection of its own (a POST) waited without end.
+
+The stream's closing is always reported: it releases the connection now, if
+the sending of the frame hasn't.
+
+Ours, not upstream as of December 2026.
+
+---
+ libsoup/http2/soup-client-message-io-http2.c | 40 +++++++++++++-------
+ 1 file changed, 28 insertions(+), 12 deletions(-)
+
+diff --git a/libsoup/http2/soup-client-message-io-http2.c b/libsoup/http2/soup-client-message-io-http2.c
+--- a/libsoup/http2/soup-client-message-io-http2.c
++++ b/libsoup/http2/soup-client-message-io-http2.c
+@@ -1050,9 +1050,26 @@
+ static gboolean
+ remove_closed_stream (SoupHTTP2MessageData *data,
+                       gpointer              value,
+-                      nghttp2_frame        *frame)
++                      gpointer              stream_id)
+ {
+-        return data->stream_id == frame->hd.stream_id;
++        return data->stream_id == GPOINTER_TO_UINT (stream_id);
++}
++
++/* A stream whose message was given up is closed: its connection is free of it. */
++static void
++release_closed_stream (SoupClientMessageIOHTTP2 *io,
++                       guint32                   stream_id)
++{
++        SoupConnection *conn;
++
++        if (!g_hash_table_foreach_remove (io->closed_messages, (GHRFunc)remove_closed_stream, GUINT_TO_POINTER (stream_id)))
++                return;
++
++        conn = g_weak_ref_get (&io->conn);
++        if (conn) {
++                soup_connection_set_in_use (conn, FALSE);
++                g_object_unref (conn);
++        }
+ }
+ 
+ static gboolean
+@@ -1122,15 +1139,7 @@
+                 break;
+         case NGHTTP2_RST_STREAM:
+                 h2_debug (io, data, "[SEND] [RST_STREAM] stream_id=%u", frame->hd.stream_id);
+-                if (g_hash_table_foreach_remove (io->closed_messages, (GHRFunc)remove_closed_stream, (gpointer)frame)) {
+-                        SoupConnection *conn = g_weak_ref_get (&io->conn);
+-
+-                        if (conn) {
+-                                soup_connection_set_in_use (conn, FALSE);
+-                                g_object_unref (conn);
+-                        }
+-                }
+-
++                release_closed_stream (io, frame->hd.stream_id);
+                 break;
+         case NGHTTP2_GOAWAY:
+                 h2_debug (io, data, "[SEND] [%s]", soup_http2_frame_type_to_string (frame->hd.type));
+@@ -1209,8 +1218,15 @@
+         SoupHTTP2MessageData *data = nghttp2_session_get_stream_user_data (session, stream_id);
+ 
+         h2_debug (user_data, data, "[SESSION] Closed stream %u: %s", stream_id, nghttp2_http2_strerror (error_code));
+-        if (!data)
++        if (!data) {
++                SoupClientMessageIOHTTP2 *io = user_data;
++
++                /* Its RST_STREAM may never be sent, and nghttp2 does not say so. */
++                io->in_callback++;
++                release_closed_stream (io, stream_id);
++                io->in_callback--;
+                 return 0;
++        }
+ 
+         data->io->in_callback++;
+ 

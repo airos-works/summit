@@ -1,3 +1,4 @@
+#include "WatchedKeyStore.h"
 #include "SecretVault.h"
 #include "AutoFillStore.h"
 #include "FingerprintReader.h"
@@ -152,7 +153,7 @@ bool Derive(const std::string& password, const BMessage& record, Key& out)
 // remove, add, and put the old one back when adding fails).
 status_t ReadRecord(BMessage& record)
 {
-    BKeyStore store;
+    WatchedKeyStore store;
     BKey key;
     const status_t status = store.GetKey(kKeyring, B_KEY_TYPE_GENERIC, kVaultKey, key);
     if (status != B_OK) return status;
@@ -167,7 +168,7 @@ status_t WriteRecord(const BMessage& record)
     if (record.Flatten(&flat) != B_OK) return B_NO_MEMORY;
     BKey key(B_KEY_PURPOSE_GENERIC, kVaultKey, nullptr, static_cast<const uint8*>(flat.Buffer()), flat.BufferLength());
     OPENSSL_cleanse(const_cast<void*>(flat.Buffer()), flat.BufferLength());
-    BKeyStore store;
+    WatchedKeyStore store;
     store.AddKeyring(kKeyring);
     BKey old;
     const bool had = store.GetKey(kKeyring, B_KEY_TYPE_GENERIC, kVaultKey, old) == B_OK;
@@ -181,7 +182,7 @@ status_t WriteRecord(const BMessage& record)
 // keyrings (then the vault is made and they are sealed at once).
 bool AnyStoredSecrets()
 {
-    BKeyStore store;
+    WatchedKeyStore store;
     uint32 cookie = 0;
     BPasswordKey password;
     if (store.GetNextKey(kKeyring, B_KEY_TYPE_PASSWORD, B_KEY_PURPOSE_WEB, cookie, password) == B_OK) return true;
@@ -585,7 +586,7 @@ private:
 class PrimaryPasswordWindow final : public BWindow {
 public:
     PrimaryPasswordWindow()
-        : BWindow(BRect(0, 0, 440, 200), "Primary Password — Summit", B_TITLED_WINDOW_LOOK, B_FLOATING_APP_WINDOW_FEEL,
+        : BWindow(BRect(0, 0, 440, 200), "Primary password — Summit", B_TITLED_WINDOW_LOOK, B_FLOATING_APP_WINDOW_FEEL,
             B_NOT_ZOOMABLE | B_NOT_MINIMIZABLE | B_NOT_RESIZABLE | B_ASYNCHRONOUS_CONTROLS | B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE)
     {
         const bool has = HasPrimaryPassword();
@@ -604,7 +605,7 @@ public:
             .Add(Note("primary-3", "what is saved cannot be read again."));
         if (fCurrent) layout.Add(fCurrent);
         layout.Add(fNew).Add(fRepeat).Add(fStatus)
-            .AddGroup(B_HORIZONTAL).Add(fRemoveButton = new BButton("primary-remove", "Remove Primary Password", new BMessage(kRemove)))
+            .AddGroup(B_HORIZONTAL).Add(fRemoveButton = new BButton("primary-remove", "Remove primary password", new BMessage(kRemove)))
                 .AddGlue().Add(new BButton("primary-cancel", "Cancel", new BMessage(B_QUIT_REQUESTED)))
                 .Add(fSaveButton = new BButton("primary-save", has ? "Change" : "Set", new BMessage(kSave))).End();
         if (!has) fRemoveButton->Hide();

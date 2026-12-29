@@ -10,6 +10,8 @@
 #include "SharedProfile.h"
 #include "SourceView.h"
 #include "core/PageLinks.h"
+#include <Menu.h>
+#include <MenuItem.h>
 #include <Application.h>
 #include <File.h>
 #include <Resources.h>
@@ -42,23 +44,47 @@ bool WebAddress(const std::string& url)
 }
 }
 
-std::string BrowserWindow::SharingAddress(const Tab& tab, bool clean) const
+std::string BrowserWindow::CopiedAddress(const std::string& url, const Tab* tab) const
+{
+    return LinkPrivacyService::Shared().Copied(url, RemovesTrackingParameters(), Unrecorded(tab));
+}
+
+bool BrowserWindow::RemovesTrackingParameters() const
+{
+    return fShared->Read([](const Profile& profile) { return profile.removeTrackingParameters; });
+}
+
+std::string BrowserWindow::SharingAddress(const Tab& tab) const
 {
     if (!WebAddress(tab.url)) return DisplayURL(tab.url).empty() ? std::string() : tab.url;
-    clean = clean || fPrivate || fShared->Read([](const Profile& profile) { return profile.removeTrackingParameters; });
-    return clean ? LinkPrivacyService::Shared().CleanForSharing(tab.url) : tab.url;
+    return CopiedAddress(tab.url, &tab);
+}
+
+void BrowserWindow::AddCopyAddressItems(BMenu* menu, const Tab& tab, const std::string& url, bool link)
+{
+    auto item = [&](const char* label, const std::string& text) {
+        auto* copy = new BMessage(kCopyText);
+        copy->AddString("text", text.c_str());
+        menu->AddItem(new BMenuItem(label, copy));
+    };
+    const std::string copied = CopiedAddress(url, &tab), clean = LinkPrivacyService::Shared().CleanForSharing(url);
+    item(link ? "Copy link" : "Copy page address", copied);
+    // Without its tracking parameters (#324) while the setting leaves them
+    // in, and as it is where the copy is another address.
+    if (copied != clean) item("Copy clean link", clean);
+    if (copied != url) item(link ? "Copy original link" : "Copy original address", url);
 }
 
 void BrowserWindow::CopyPageLink(uint32 what)
 {
     const Tab* tab = ActiveTab();
-    const std::string address = tab ? SharingAddress(*tab, false) : std::string();
+    const std::string address = tab ? SharingAddress(*tab) : std::string();
     if (address.empty()) {
         fStatus->SetText("This page has no address to copy.");
         return;
     }
     if (what == kCopyMarkdown) {
-        CopyToClipboard(MarkdownLink(tab->ShownTitle(), address));
+        CopyToClipboard(MarkdownLink(tab->ShownTitle(), address, tab->url));
         fStatus->SetText("Copied the page as a Markdown link.");
     } else {
         CopyToClipboard(address);
@@ -70,7 +96,7 @@ void BrowserWindow::CopyLinkWithHighlight()
 {
     Tab* tab = ActiveTab();
     if (!tab || !tab->view || !WebAddress(tab->url) || tab->readerActive || tab->errorView || tab->safetyView) {
-        fStatus->SetText("Copy Link with Highlight works on a web page’s own text.");
+        fStatus->SetText("Copy link with highlight works on a web page’s own text.");
         return;
     }
     const auto& script = SelectionLinkScript();
@@ -91,7 +117,8 @@ bool BrowserWindow::HighlightLinkResult(const BMessage& message)
     if (!tab || message.GetUInt64("generation", 0) != tab->loadGeneration) return true;
     const auto result = nlohmann::json::parse(message.GetString("result", ""), nullptr, false);
     const std::string directive = result.is_object() ? result.value("directive", std::string()) : std::string();
-    const auto link = directive.empty() ? std::nullopt : WithTextDirective(SharingAddress(*tab, true), directive);
+    const auto link = directive.empty() ? std::nullopt : WithTextDirective(WebAddress(tab->url)
+        ? LinkPrivacyService::Shared().CleanForSharing(tab->url) : SharingAddress(*tab), directive);
     if (!link) {
         const std::string error = result.is_object() ? result.value("error", std::string()) : std::string();
         fStatus->SetText(error.empty() ? "Summit could not make a link to this selection." : error.c_str());

@@ -18,6 +18,7 @@
 #include <deque>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -57,6 +58,9 @@ int64_t BackgroundInterval(int64_t interval);
 // Example.com/inbox" -> "mail.example.com", "*.example.com" ->
 // "example.com"); empty when it names no host.
 std::string NormalizeSite(std::string_view input);
+// The rules in a line of them, with commas, semicolons or spaces between; the
+// first word that is no site goes into notASite.
+std::vector<std::string> SiteList(std::string_view text, std::string* notASite = nullptr);
 bool KeepAwake(const std::vector<std::string>& sites, std::string_view url);
 // The choices of "Unload tabs not used for": minutes, 0 for never.
 const std::vector<int>& UnloadChoices();
@@ -95,6 +99,25 @@ std::optional<int64_t> NextUnloadDue(const std::vector<Tab>&, int64_t now, int64
 // answers true when a text field, text area, check box, radio button or
 // list of the page differs from what the page loaded with.
 extern const char* const kEditedFormScript;
+
+// Unloading by hand (#919): everything that would end with the tab's page,
+// what cannot be made good first. The menu names it all and asks before it
+// unloads; several tabs at once (Unload Other Tabs, a group's) leave such tabs
+// awake and say how many. The automatic rules above are not used for it, nor
+// it by them. Not a running download: it goes on without its page.
+enum class Loss { Form, Unknown, Capture, Sound };
+using Losses = std::set<Loss>;
+// Form: Tab::editedForm, asked of the page just now, whatever else the tab
+// does. Unknown is the front end's, for a page that did not answer.
+Losses UnloadLosses(const Tab&);
+// The question for one or more tabs (with one entry for each, empty where
+// nothing is lost): its title, its text and its button.
+std::string UnloadQuestion(const std::vector<std::string>& titles);
+std::string UnloadWarning(const std::vector<Losses>& tabs);
+extern const char* const kUnloadAnyway;
+// The message after several: how many were unloaded, and why the others
+// stay awake (kept: one for each).
+std::string UnloadedText(size_t unloaded, const std::vector<Losses>& kept);
 
 // Busy background tabs (#640).
 class BusyMonitor {

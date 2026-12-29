@@ -1,0 +1,33 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Shortcut test</title>
+<style>
+body { font: 20px system-ui; margin: 2em }
+button { font: inherit; padding: .4em }
+</style>
+<h1>Page shortcuts</h1>
+<button onclick="mode('take')">Cancel shortcuts</button>
+<button onclick="mode('pass')">Leave shortcuts alone</button>
+<button onclick="mode('slow')">Wait three seconds</button>
+<p>Try Ctrl+F, Ctrl+G, Ctrl+Shift+G, Ctrl+S, Ctrl+P, Ctrl+R and zoom.
+F3, F5, Ctrl+L, Ctrl+T and Ctrl+W should stay with Summit in every mode.</p>
+<pre id="report"></pre>
+<script>
+let behavior;
+function mode(value) {
+    behavior = value;
+    document.title = 'Keys ' + value;
+}
+mode(location.search.slice(1) || 'take');
+addEventListener('keydown', e => {
+    if (['Control','Shift','Alt','Meta'].includes(e.key)) return;
+    const key = (e.ctrlKey ? 'Ctrl+' : '') + (e.shiftKey ? 'Shift+' : '') + e.key;
+    report.textContent += behavior + ' ' + key + '\n';
+    document.title = 'Keys ' + behavior + ' ' + key;
+    if (behavior === 'take') e.preventDefault();
+    if (behavior === 'slow') {
+        const end = performance.now() + 3000;
+        while (performance.now() < end) {}
+    }
+});
+</script>

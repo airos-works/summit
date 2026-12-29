@@ -1,4 +1,7 @@
 #include "FingerprintingPreferences.h"
+#include "FontSize.h"
+#include "core/EntryProblems.h"
+#include "EntryProblem.h"
 
 #include "Messages.h"
 #include "core/Profile.h"
@@ -34,11 +37,11 @@ FingerprintingPreferences::FingerprintingPreferences(BMessenger owner)
     fEnabled->SetValue(B_CONTROL_ON);
     fBlendIn = new BCheckBox("fingerprinting-blend-in", "Blend in: tell protected sites this is Safari on a Mac", new BMessage(kBlendToggled));
     fSites = new BColumnListView("fingerprinting-sites", B_NAVIGABLE, B_FANCY_BORDER, true);
-    fSites->AddColumn(new BStringColumn("Site", 440, 80, 800, B_TRUNCATE_MIDDLE), 0);
+    fSites->AddColumn(new BStringColumn("Site", Scaled(440), Scaled(80), Scaled(800), B_TRUNCATE_MIDDLE), 0);
     fSites->SetSelectionMessage(new BMessage(kSiteSelected));
     fSites->SetSelectionMode(B_SINGLE_SELECTION_LIST);
     fSites->SetSortingEnabled(false);
-    fSites->SetExplicitMinSize(BSize(470, 70));
+    fSites->SetExplicitMinSize(ScaledListSize(470, 70));
     fSiteInput = new BTextControl("fingerprinting-site", "Site:", "", new BMessage(kSiteAdd));
     fSiteInput->SetModificationMessage(new BMessage(kSiteEdited));
     fSiteAdd = new BButton("fingerprinting-add", "Add", new BMessage(kSiteAdd));
@@ -62,6 +65,7 @@ FingerprintingPreferences::FingerprintingPreferences(BMessenger owner)
             .Add(fSiteAdd)
             .Add(fSiteRemove)
         .End()
+        .Add(fSiteProblem = new EntryProblem("fingerprinting-site-problem"))
         .Add(hint("fingerprinting-sites-hint", "Add a site whose drawing, maps or games look wrong; it applies when "
             "its pages load again."));
 }
@@ -101,6 +105,7 @@ void FingerprintingPreferences::ShowState(const BMessage& state)
 void FingerprintingPreferences::AddSite()
 {
     const std::string site = CrossSiteCookieSite(fSiteInput->Text());
+    if (*fSiteInput->Text() && fSiteProblem->Refuse(fSiteInput, site.empty() ? desktop::kNotASite : "")) return;
     if (site.empty()) return;
     BMessage change(kSitePermissionChange);
     change.AddString("permission", "fingerprinting");
@@ -127,7 +132,8 @@ void FingerprintingPreferences::MessageReceived(BMessage* message)
         break;
     }
     case kSiteEdited:
-        fSiteAdd->SetEnabled(!CrossSiteCookieSite(fSiteInput->Text()).empty());
+        fSiteProblem->Clear(fSiteInput);
+        fSiteAdd->SetEnabled(*fSiteInput->Text());
         break;
     case kSiteAdd:
         AddSite();

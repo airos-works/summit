@@ -107,6 +107,9 @@ public final class WebKitDownload {
      */
     public boolean hasGesture() { return hasGesture; }
 
+    /** Whether it has ended with a failure. */
+    public boolean hasFailed() { return ended && errorDescription != null; }
+
     /** Whether the app asked for the download, with {@link WebKitWebView#downloadUri}. */
     public boolean isRequestedByApp() { return requestedUri != null; }
 

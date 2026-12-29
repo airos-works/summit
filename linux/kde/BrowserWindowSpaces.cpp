@@ -62,18 +62,13 @@ constexpr int kMark = 30;
 }
 
 // The sidebar, tinted with the space's colour.
-void TabSidebar::paintEvent(QPaintEvent*)
-{
-    if (tint.isValid())
-        QPainter(this).fillRect(rect(), Mix(palette().color(QPalette::Window), tint, 0.13));
-}
-
 // A space's mark at the sidebar's foot: its icon or first letter in a ring
 // of its colour, filled for the window's space; or the plus.
 class SpaceButton final : public QAbstractButton {
 public:
-    explicit SpaceButton(QWidget* parent)
+    SpaceButton(QWidget* parent, const TabSidebar* sidebar)
         : QAbstractButton(parent)
+        , m_sidebar(sidebar)
     {
         setFixedSize(kMark, kMark);
         setFocusPolicy(Qt::TabFocus);
@@ -94,24 +89,28 @@ protected:
         const bool focused = hasFocus() && window()->testAttribute(Qt::WA_KeyboardFocusChange);
         const QColor fill = color.isValid() ? color : Mix(text, base, 0.55);
         const bool active = isChecked();
+        // On a theme a colour mixed with the background is lost.
+        const bool themed = m_sidebar->themed();
+        QColor ring = text;
+        ring.setAlphaF(0.8);
         painter.setPen(Qt::NoPen);
         if (active || hot || focused) {
             painter.setBrush(plus ? Mix(base, text, 0.12) : Mix(base, fill, active ? 0.35 : 0.18));
             painter.drawEllipse(centre, 13, 13);
         }
         if (plus) {
-            painter.setPen(QPen(hot ? text : Mix(text, base, 0.35), 1.5));
+            painter.setPen(QPen(hot || themed ? text : Mix(text, base, 0.35), 1.5));
             painter.drawLine(centre - QPointF(5, 0), centre + QPointF(5, 0));
             painter.drawLine(centre - QPointF(0, 5), centre + QPointF(0, 5));
         } else {
             painter.setBrush(Qt::NoBrush);
-            painter.setPen(QPen(active ? fill : Mix(fill, base, 0.45), active ? 2 : 1.3));
+            painter.setPen(QPen(active ? fill : themed ? ring : Mix(fill, base, 0.45), active ? 2 : 1.3));
             painter.drawEllipse(centre, 11, 11);
             QFont font = this->font();
             font.setBold(active);
             font.setPixelSize(12);
             painter.setFont(font);
-            painter.setPen(active ? text : Mix(text, base, 0.3));
+            painter.setPen(active || themed ? text : Mix(text, base, 0.3));
             painter.drawText(rect(), Qt::AlignCenter, painter.fontMetrics().elidedText(this->text(), Qt::ElideRight, 20));
         }
         if (focused) {
@@ -125,6 +124,9 @@ protected:
         if (menu)
             menu(event->reason() == QContextMenuEvent::Mouse ? event->globalPos() : mapToGlobal(QPoint(width() / 2, 0)));
     }
+
+private:
+    const TabSidebar* m_sidebar;
 };
 
 void BrowserWindow::installSpaces()
@@ -151,7 +153,7 @@ void BrowserWindow::installSpaces()
 bool BrowserWindow::spaceSwipeEvent(QObject* object, QEvent* event)
 {
     if (event->type() != QEvent::Wheel || !m_tabScroll || !m_sidebarBookmarks || !m_model
-        || (object != m_tabSidebar && object != m_tabScroll->viewport() && object != m_sidebarBookmarks->viewport()))
+        || (object != m_tabSidebar && object != m_tabScroll->viewport() && object != m_sidebarBookmarks->viewport() && !isPinTree(object)))
         return false;
     auto* wheel = static_cast<QWheelEvent*>(event);
     if (wheel->phase() == Qt::ScrollBegin || wheel->phase() == Qt::ScrollEnd)
@@ -174,7 +176,8 @@ void BrowserWindow::spacesChanged()
     showStripTabs();
     updateSidebarRows();
     updatePinnedTiles();
-    revealSelectedTab();
+    if (const auto& space = m_model->activeSpace().id; std::exchange(m_revealedSpace, space) != space)
+        revealSelectedTab();
     fillSpacesMenu();
     fillSpaceFoot();
     liveFoldersChanged();
@@ -185,11 +188,9 @@ void BrowserWindow::fillSpaceFoot()
 {
     const bool on = m_model->spacesOn();
     m_spaceFoot->setVisible(on);
+    m_tabSidebar->setTheme(on ? m_model->activeSpace().space.theme : std::nullopt);
     const QColor tint = on ? SpaceColor(m_model->activeSpace().space) : QColor();
-    if (m_tabSidebar->tint != tint) {
-        m_tabSidebar->tint = tint;
-        m_tabSidebar->update();
-    }
+    m_tabSidebar->setTint(tint);
     if (!on)
         return;
     // Kept by the keyboard's focus: which mark had it.
@@ -220,7 +221,7 @@ void BrowserWindow::fillSpaceFoot()
         // Collapsed: the window's space alone, whose click lists them all.
         if (collapsed && entry.id != active)
             continue;
-        auto* button = new SpaceButton(m_spaceMarks);
+        auto* button = new SpaceButton(m_spaceMarks, m_tabSidebar);
         button->setProperty("summitSpace", qt("s" + entry.id));
         button->setText(qt(summit::SpaceMark(entry.space)));
         button->setToolTip(qt(entry.space.name));
@@ -247,7 +248,7 @@ void BrowserWindow::fillSpaceFoot()
             button->setFocus(Qt::OtherFocusReason);
     }
     if (!collapsed) {
-        auto* plus = new SpaceButton(m_spaceMarks);
+        auto* plus = new SpaceButton(m_spaceMarks, m_tabSidebar);
         plus->plus = true;
         plus->setProperty("summitSpace", QStringLiteral("+"));
         plus->setToolTip(QStringLiteral("New Space…"));
@@ -293,12 +294,12 @@ void BrowserWindow::fillSpaceMenu(QMenu* menu, const std::string& id)
     const auto& spaces = browser().spaces();
     const auto& entry = summit::ResolveSpace(spaces, id);
     connect(menu->addAction(QStringLiteral("Rename…")), &QAction::triggered, this, [this, id] { editSpace(id, false); });
-    auto* colors = menu->addMenu(QStringLiteral("Colour"));
+    auto* colors = menu->addMenu(QStringLiteral("Color"));
     auto* colorGroup = new QActionGroup(colors);
     auto color = [&](const QString& label, const std::string& name) {
         auto* action = colors->addAction(label, this, [id, name] { browser().setSpaceColor(id, name); });
         action->setCheckable(true);
-        action->setChecked(entry.space.color == name);
+        action->setChecked(entry.space.color == name && !entry.space.theme);
         colorGroup->addAction(action);
         return action;
     };
@@ -306,6 +307,7 @@ void BrowserWindow::fillSpaceMenu(QMenu* menu, const std::string& id)
         color(QString::fromUtf8(each.label), each.name)->setIcon(ColorIcon(QColor(QRgb(each.rgb))));
     colors->addSeparator();
     color(QStringLiteral("None"), {});
+    connect(menu->addAction(QStringLiteral("Theme…")), &QAction::triggered, this, [this, id] { editSpaceTheme(id); });
     // The container its new tabs open in.
     auto* containers = menu->addMenu(QStringLiteral("Container for New Tabs"));
     auto* containerGroup = new QActionGroup(containers);
@@ -330,7 +332,7 @@ void BrowserWindow::fillSpaceMenu(QMenu* menu, const std::string& id)
     earlier->setEnabled(spaces.front().id != entry.id);
     later->setEnabled(spaces.back().id != entry.id);
     menu->addSeparator();
-    menu->addAction(QStringLiteral("Delete Space"), this, [id] { browser().removeSpace(id); })->setEnabled(spaces.size() > 1);
+    menu->addAction(QStringLiteral("Delete Space"), this, [this, id] { browser().deleteSpace(*m_model, id); })->setEnabled(spaces.size() > 1);
 }
 
 // View › Spaces: the spaces, Next and Previous Space (whose actions stay,
@@ -367,7 +369,7 @@ void BrowserWindow::addTabSpaceMenu(QMenu& menu, const Tab& tab)
 {
     if (!m_model->spacesOn())
         return;
-    auto* spaces = menu.addMenu(QStringLiteral("Move Tab to Space"));
+    auto* spaces = menu.addMenu(QStringLiteral("Space"));
     const uint64_t id = tab.id();
     for (const auto& entry : browser().spaces()) {
         if (entry.id == m_model->spaceOf(tab).id)

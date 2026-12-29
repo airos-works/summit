@@ -105,13 +105,13 @@ void placeCard(Window& window, HWND card, int64_t key, int width, int height)
 
 bool PagePictures::possible(const Tab& tab)
 {
-    return takeSnapshot() && !tab.window.privateMode && !tab.failed && !tab.record.url.empty() && tab.record.url != "summit:home";
+    return takeSnapshot() && !tab.unrecorded() && !tab.failed && !tab.record.url.empty() && tab.record.url != "summit:home";
 }
 
 HBITMAP PagePictures::find(const Tab& tab) const
 {
     const auto found = fPictures.find(tab.id);
-    return found != fPictures.end() && !tab.window.privateMode && found->second.url == tab.record.url ? found->second.image : nullptr;
+    return found != fPictures.end() && !tab.unrecorded() && found->second.url == tab.record.url ? found->second.image : nullptr;
 }
 
 void PagePictures::ask(Tab& tab)
@@ -133,7 +133,7 @@ void PagePictures::taken(const uint8_t* pixels, int width, int height, int strid
     const std::unique_ptr<Asked> asked(static_cast<Asked*>(context));
     auto* tab = tabWithID(asked->tab);
     auto* app = Application::shared;
-    if (!app || !app->pictures || !tab || tab->record.url != asked->url || tab->window.privateMode) return;
+    if (!app || !app->pictures || !tab || tab->record.url != asked->url || tab->unrecorded()) return;
     auto& all = app->pictures->fPictures;
     auto& picture = all[asked->tab];
     picture.asked = 0;
@@ -155,6 +155,9 @@ void PagePictures::taken(const uint8_t* pixels, int width, int height, int strid
     ReleaseDC(nullptr, screen);
     if (picture.image) DeleteObject(picture.image);
     picture = { asked->url, image, GetTickCount64(), 0 };
+    for (auto& window : app->windows)
+        if (auto* current = window->tab(); current && current->mirror && current->id == asked->tab)
+            window->invalidate();
     // The oldest go first, and those of closed tabs.
     std::erase_if(all, [](auto& each) {
         if (tabWithID(each.first)) return false;
@@ -578,7 +581,7 @@ std::vector<int64_t> Window::cycleIDs() const
         });
     else {
         std::erase_if(list, [&](const Tab* each) {
-            return each != tab() && strip.Hidden(each->id);
+            return each != tab() && (!inStrip(*each) || strip.Hidden(each->id));
         });
         if (const auto at = std::ranges::find(list, tab()); at != list.end()) std::rotate(list.begin(), at, list.end());
     }

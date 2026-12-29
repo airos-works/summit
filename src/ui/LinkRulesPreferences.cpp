@@ -1,5 +1,7 @@
 #if SUMMIT_MODERN_WEBKIT
 #include "LinkRulesPreferences.h"
+#include "FontSize.h"
+#include "EntryProblem.h"
 
 #include "Containers.h"
 #include "LinkRouter.h"
@@ -27,7 +29,7 @@ namespace summit {
 namespace {
 constexpr uint32 kAdd = 'lrad', kEdit = 'lred', kRemove = 'lrrm', kUp = 'lrup', kDown = 'lrdn', kRuleSelected = 'lrsl', kFallback = 'lrfb',
     kAddRewrite = 'lrra', kRemoveRewrite = 'lrrr', kRewriteSelected = 'lrrs', kRewriteEdited = 'lrre', kTestEdited = 'lrte',
-    kRuleSaved = 'lrsv', kSave = 'lrok', kCancel = 'lrcn', kMatchChosen = 'lrmc', kChoice = 'lrch';
+    kRuleSaved = 'lrsv', kSave = 'lrok', kCancel = 'lrcn', kMatchChosen = 'lrmc', kTargetChosen = 'lrtc', kChoice = 'lrch';
 
 BStringView* Title(const char* name, const char* text)
 {
@@ -110,7 +112,7 @@ std::string Chosen(BMenuField* field)
 class LinkRuleWindow final : public BWindow {
 public:
     LinkRuleWindow(const BMessenger& target, int32 index, const routing::Rule& rule, const std::vector<SpaceEntry>& spaces)
-        : BWindow(BRect(0, 0, 100, 60), index < 0 ? "Add Link Rule" : "Edit Link Rule", B_TITLED_WINDOW_LOOK, B_MODAL_APP_WINDOW_FEEL,
+        : BWindow(BRect(0, 0, 100, 60), index < 0 ? "Add link rule" : "Edit link rule", B_TITLED_WINDOW_LOOK, B_MODAL_APP_WINDOW_FEEL,
             B_NOT_ZOOMABLE | B_NOT_MINIMIZABLE | B_NOT_V_RESIZABLE | B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE)
         , fTarget(target), fIndex(index)
     {
@@ -138,7 +140,7 @@ public:
         fPages = new BCheckBox("rule-pages", "Also links from one site to another in pages", nullptr);
         fPages->SetValue(rule.pages ? B_CONTROL_ON : B_CONTROL_OFF);
         fOpenIn = Choices("rule-target", "Open in:", { { "tab", "A new tab" }, { "window", "A new window" }, { "private", "A private window" },
-            { "small", "A small window" } }, rule.target == routing::Target::Default ? "tab" : routing::TargetName(rule.target));
+            { "small", "A small window" } }, rule.target == routing::Target::Default ? "tab" : routing::TargetName(rule.target), kTargetChosen);
         std::vector<std::pair<std::string, std::string>> containers { { "", "None" } }, spaceNames { { "", "The window's" } }, profiles { { "", "This one" } };
         for (const auto& container : Containers::Shared().List()) if (!container.temporary) containers.emplace_back(container.name, container.name);
         for (const auto& space : spaces) spaceNames.emplace_back(space.space.name, space.space.name);
@@ -166,9 +168,10 @@ public:
             .End()
             .Add(fProblem)
             .AddGroup(B_HORIZONTAL).AddGlue().Add(cancel).Add(save).End();
-        fText->SetExplicitMinSize(BSize(320, B_SIZE_UNSET));
+        fText->SetExplicitMinSize(BSize(Scaled(320), B_SIZE_UNSET));
         SetDefaultButton(save);
         ShowMatch();
+        ShowTarget();
         CenterOnScreen();
         fText->MakeFocus();
     }
@@ -176,6 +179,7 @@ public:
     {
         switch (message->what) {
         case kMatchChosen: ShowMatch(); break;
+        case kTargetChosen: ShowTarget(); break;
         case kCancel: PostMessage(B_QUIT_REQUESTED); break;
         case kSave: {
             routing::Rule rule;
@@ -194,6 +198,7 @@ public:
             rule = routing::Cleaned(rule);
             if (const auto problem = routing::Problem(rule); !problem.empty()) {
                 fProblem->SetText(problem.c_str());
+                AnnounceText(problem);
                 (rule.match == routing::Match::Any ? static_cast<BView*>(fSource) : fText)->MakeFocus();
                 break;
             }
@@ -219,6 +224,13 @@ private:
         fText->TextView()->SetToolTip(match == "pattern" ? "Such as *.example.com/docs/*" : nullptr);
         fProblem->SetText(match == "pattern" ? "A * stands for anything, as in *.example.com/docs/*." : "");
     }
+    // A private window is in no container and no space.
+    void ShowTarget()
+    {
+        const bool ordinary = Chosen(fOpenIn) != "private";
+        fContainer->SetEnabled(ordinary);
+        fSpace->SetEnabled(ordinary);
+    }
     BMessenger fTarget;
     int32 fIndex;
     BMenuField *fMatch, *fSource, *fOpenIn, *fContainer, *fSpace, *fProfileMenu;
@@ -233,27 +245,27 @@ LinkRulesPreferences::LinkRulesPreferences(std::shared_ptr<SharedProfile> profil
     , fProfile(std::move(profile))
 {
     fRules = new BColumnListView("link-rules-list", B_NAVIGABLE, B_FANCY_BORDER, true);
-    fRules->AddColumn(new BStringColumn("Links to", 210, 80, 600, B_TRUNCATE_MIDDLE), 0);
-    fRules->AddColumn(new BStringColumn("From", 150, 60, 400, B_TRUNCATE_END), 1);
-    fRules->AddColumn(new BStringColumn("Open in", 190, 80, 500, B_TRUNCATE_END), 2);
+    fRules->AddColumn(new BStringColumn("Links to", Scaled(210), Scaled(80), Scaled(600), B_TRUNCATE_MIDDLE), 0);
+    fRules->AddColumn(new BStringColumn("From", Scaled(150), Scaled(60), Scaled(400), B_TRUNCATE_END), 1);
+    fRules->AddColumn(new BStringColumn("Open in", Scaled(190), Scaled(80), Scaled(500), B_TRUNCATE_END), 2);
     fRules->SetSortingEnabled(false);
     fRules->SetSelectionMode(B_SINGLE_SELECTION_LIST);
     fRules->SetSelectionMessage(new BMessage(kRuleSelected));
     fRules->SetInvocationMessage(new BMessage(kEdit));
-    fRules->SetExplicitMinSize(BSize(470, 120));
+    fRules->SetExplicitMinSize(ScaledListSize(470, 120));
     fAdd = new BButton("link-rule-add", "Add…", new BMessage(kAdd));
     fEdit = new BButton("link-rule-edit", "Edit…", new BMessage(kEdit));
     fRemove = new BButton("link-rule-remove", "Remove", new BMessage(kRemove));
-    fUp = new BButton("link-rule-up", "Move Up", new BMessage(kUp));
-    fDown = new BButton("link-rule-down", "Move Down", new BMessage(kDown));
+    fUp = new BButton("link-rule-up", "Move up", new BMessage(kUp));
+    fDown = new BButton("link-rule-down", "Move down", new BMessage(kDown));
     fFallback = new BMenuField("link-fallback", "Other links from applications open in:", new BPopUpMenu("fallback"));
     fRewrites = new BColumnListView("link-rewrites", B_NAVIGABLE, B_FANCY_BORDER, true);
-    fRewrites->AddColumn(new BStringColumn("Instead of", 260, 80, 600, B_TRUNCATE_MIDDLE), 0);
-    fRewrites->AddColumn(new BStringColumn("Open", 260, 80, 600, B_TRUNCATE_MIDDLE), 1);
+    fRewrites->AddColumn(new BStringColumn("Instead of", Scaled(260), Scaled(80), Scaled(600), B_TRUNCATE_MIDDLE), 0);
+    fRewrites->AddColumn(new BStringColumn("Open", Scaled(260), Scaled(80), Scaled(600), B_TRUNCATE_MIDDLE), 1);
     fRewrites->SetSortingEnabled(false);
     fRewrites->SetSelectionMode(B_SINGLE_SELECTION_LIST);
     fRewrites->SetSelectionMessage(new BMessage(kRewriteSelected));
-    fRewrites->SetExplicitMinSize(BSize(470, 80));
+    fRewrites->SetExplicitMinSize(ScaledListSize(470, 80));
     fFrom = new BTextControl("rewrite-from", "Instead of:", "", new BMessage(kAddRewrite));
     fTo = new BTextControl("rewrite-to", "open:", "", new BMessage(kAddRewrite));
     fFrom->SetModificationMessage(new BMessage(kRewriteEdited));
@@ -267,7 +279,7 @@ LinkRulesPreferences::LinkRulesPreferences(std::shared_ptr<SharedProfile> profil
     fResult->SetTruncation(B_TRUNCATE_END);
     fResult->SetExplicitMinSize(BSize(0, B_SIZE_UNSET));
     BLayoutBuilder::Group<>(this)
-        .Add(Title("link-rules-title", "Where Links Open"))
+        .Add(Title("link-rules-title", "Where links open"))
         .Add(Hint("link-rules-hint", "The first rule that fits a link decides where it opens."))
         .Add(fRules)
         .AddGroup(B_HORIZONTAL, 8).Add(fAdd).Add(fEdit).Add(fRemove).AddGlue().Add(fUp).Add(fDown).End()
@@ -275,7 +287,7 @@ LinkRulesPreferences::LinkRulesPreferences(std::shared_ptr<SharedProfile> profil
         .Add(fTest)
         .Add(fResult)
         .AddStrut(6)
-        .Add(Title("link-rewrites-title", "Other Site Names"))
+        .Add(Title("link-rewrites-title", "Other site names"))
         .Add(fRewrites)
         .AddGroup(B_HORIZONTAL, 8).Add(fFrom).Add(fTo).Add(fAddRewrite).Add(fRemoveRewrite).End()
         .Add(fProblem)
@@ -444,6 +456,7 @@ void LinkRulesPreferences::MessageReceived(BMessage* message)
         auto problem = routing::Problem(rewrite);
         if (!problem.empty()) {
             fProblem->SetText(problem.c_str());
+            AnnounceText(problem);
             break;
         }
         change([&](routing::Rules& rules) {

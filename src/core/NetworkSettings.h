@@ -30,6 +30,10 @@ struct ProxySettings {
     // WPAD), or pacScript's text (an extension's pacScript.data).
     std::string mode = "system";
     std::string pacURL, pacScript;
+    // Mode "system": the desktop's own script (its address) that the person
+    // went on without because Summit cannot follow it (#879). Another script
+    // is asked about again, and a proxy set there is followed.
+    std::string withoutScript;
     // "host:port"; empty for none. A SOCKS proxy alone carries everything; with
     // an HTTP proxy too, it carries only what the others do not.
     std::string http, https, socks;
@@ -95,6 +99,11 @@ bool ValidDoHURL(std::string_view);
 // Whether text is a usable "host:port" (port optional).
 bool ValidHostPort(std::string_view);
 
+// A single server for private browsing. Blank inherits the ordinary route.
+// An invalid entry must leave the current route in force.
+std::optional<ProxySettings> PrivateProxy(std::string_view server);
+std::string PrivateProxyAddress(const ProxySettings&);
+
 // The engine's JSON for a session. A private session always sends GPC. A
 // proxy that resolves names (an HTTP proxy, SOCKS5 with socksResolves) turns
 // secure DNS off: the names go to the proxy.
@@ -110,6 +119,24 @@ std::string EngineSettingsJSON(const NetworkChoices&, const std::vector<std::str
 // system default (also under a PAC script, which only the engine runs).
 std::optional<std::string> ProxyFor(const ProxySettings&, std::string_view url);
 
+// A manual proxy for http pages alone (#875): pages with https, nearly all, go
+// directly then. The proxy to offer for them too, or "" when they have one
+// (HTTPS or SOCKS) or the settings are not "manual". Preferences says the text
+// beside the fields, with a button that puts the proxy into the HTTPS field;
+// nothing changes without it.
+std::string ProxyToOfferForHttps(const ProxySettings&);
+inline constexpr const char* kHttpsGoesDirectly = "Only the HTTP proxy is filled in: pages with https, nearly all, go directly.";
+inline constexpr const char* kUseProxyForHttps = "Use It for https Too";
+
+// GIO's address of a proxy ("direct://", "http://name:password@host:port",
+// "socks5://host:port", "socks://...") as libcurl's: "" for none, nullopt for
+// one that libcurl cannot use. A SOCKS proxy always looks the names up itself,
+// as GIO has it do.
+std::optional<std::string> CurlProxy(std::string_view gioAddress);
+// The entry for CURLOPT_RESOLVE with a DoH provider's known addresses
+// ("dns.quad9.net:443:9.9.9.9,[2620:fe::fe]"), or empty.
+std::string CurlResolveEntry(const ResolvedDNS&);
+
 // Only on request, on a worker thread. Return a zone, or empty if we
 // can't check through the manual proxy. No direct fallback.
 std::string CheckProxyTimeZone(const ProxySettings&);
@@ -117,8 +144,10 @@ std::string CheckProxyTimeZone(const ProxySettings&);
 // An extension's proxy.settings value (#329): Chrome's ({"mode": "direct" |
 // "system" | "fixed_servers", "rules": {...}}) or Firefox's ({"proxyType":
 // "none" | "system" | "manual" | "autoConfig" | "autoDetect", "http":
-// "host:port", ...}); PAC scripts and WPAD become mode "pac". nullopt for
-// what cannot be followed (nothing usable).
+// "host:port", ...}); PAC scripts and WPAD become mode "pac". nullopt leaves
+// Preferences' proxy in force: for what cannot be followed (nothing usable)
+// and for "system", which proxy.settings.get() answers while no extension has
+// set a proxy, so extensions put it back when they are done.
 std::optional<ProxySettings> ProxyFromExtension(const nlohmann::json&);
 // Windows' own proxy setting (Internet Settings' ProxyServer and
 // ProxyOverride): "host:port" for everything, or "http=…;https=…;socks=…";
@@ -142,7 +171,19 @@ void ApplyToCurl(void* curl, const std::string& url);
 // (#417). A failed setup cancels the transfer, including any mirror fallback.
 using UpdateCurlHook = bool (*)(void* curl);
 void SetUpdateCurlHook(UpdateCurlHook);
+bool HasUpdateCurlHook();
 bool ApplyToUpdateCurl(void* curl, const std::string& url);
+// Whether scheduled lists, store requests and update checks wait for a window
+// that is not Tor's (#831, ScheduledConnectionsWait()): not when they go
+// through Tor themselves. Feeds and live folders never do.
+bool ScheduledUpdatesWait();
+
+// Where Summit's own requests may be sent on to (CURLOPT_REDIR_PROTOCOLS_STR):
+// an https address only to https ones.
+const char* RedirectProtocols(std::string_view url);
+// Whether the address is this computer's or of a local network: 127.0.0.1,
+// 192.168.1.1, fe80::1. address: as text, without brackets.
+bool IsLocalAddress(std::string_view address);
 
 nlohmann::json ToJSON(const NetworkChoices&);
 NetworkChoices FromJSON(const nlohmann::json&);

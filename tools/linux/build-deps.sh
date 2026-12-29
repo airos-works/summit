@@ -12,14 +12,15 @@
 #   ngtcp2, nghttp3 static: WebTransport over HTTP/3, as on air/OS and Android.
 #   libzip 1.11     extension archives (the engine needs 1.11; Ubuntu 24.04 has
 #                   1.7). Shipped in /opt/summit/lib.
-#   libsoup 3.6.6  the same fixes as on Android, including cancelling a
+#   libsoup 3.8.2  the same fixes as on Android, including cancelling a
 #                   local request before its HTTP/2 headers are sent (#544).
 #   libcurl 8       static, HTTPS only, for the shared core's extension store
 #                   downloads (src/core/ExtensionStoreDownload): distributions'
 #                   libcurl.so.4 differ in symbol versions.
+#   libjxl          shared, shipped: Fedora and Debian have other sonames.
 #   libjpeg-turbo   static, hidden inside the engine (its version script
 #   libxml2 2.13    exports only the API): their sonames differ between the
-#   libxslt 1.1.43  distributions (libjpeg .so.8 on Ubuntu, .so.62 on Debian and
+#   libxslt 1.1.45  distributions (libjpeg .so.8 on Ubuntu, .so.62 on Debian and
 #                   Fedora; libxml2 .so.16 from 2.14), and a shared copy shipped
 #                   with Summit would take the place of the system's in the
 #                   libraries that load it beside the engine (GdkPixbuf, ...).
@@ -64,11 +65,22 @@ unpack() { # TARBALL DIR
 # rebuilds the static archives even when the compiler flags haven't changed.
 OPENSSL_VERSION=3.5.10
 CURL_VERSION=8.24.0
+LIBXSLT_VERSION=1.1.45
+HIGHWAY_VERSION=1.3.0
+LIBJXL_VERSION=0.13.0
+# A new SDK key must also invalidate the installed library on an incremental
+# builder, even when the patch filename and compiler flags stayed the same.
+SOUP_INPUTS=$(cd "$SUMMIT_REPO" && sha256sum tools/android/cerbero-recipes/libsoup/00[0-9][0-9]-*.patch | sha256sum)
+ICU_INPUTS=$(sha256sum < "$SUMMIT_REPO/engine/icu.lock.json")
 stamp() {
     local value="$CFLAGS | $LDFLAGS"
     case "$1" in
+        libsoup) value+=" | $SOUP_INPUTS" ;;
+        icu) value+=" | $ICU_INPUTS" ;;
         openssl) value+=" | $OPENSSL_VERSION" ;;
         curl) value+=" | $CURL_VERSION | $OPENSSL_VERSION" ;;
+        libxslt) value+=" | $LIBXSLT_VERSION" ;;
+        libjxl) value+=" | $LIBJXL_VERSION | $HIGHWAY_VERSION" ;;
     esac
     echo "$value"
 }
@@ -87,7 +99,7 @@ cmake_lib() { # SRC BUILD options...
 # OpenSSL at every job beside an engine build of air/OS's once left the server
 # without memory. With every library built, nothing waits.
 if [ -z "${SUMMIT_DEPS_LOCKED:-}" ] && [ -n "$SUMMIT_BUILD_LOCK" ] && [ -d "$(dirname "$SUMMIT_BUILD_LOCK")" ]; then
-    for lib in icu openssl nghttp3 ngtcp2 curl libjpeg libxml2 libxslt libzip libsoup-3.6.6-5; do
+    for lib in icu openssl nghttp3 ngtcp2 curl libjpeg libxml2 libxslt libjxl libzip libsoup; do
         if ! built "$lib"; then
             echo "waiting for $SUMMIT_BUILD_LOCK (another engine build)" >&2
             SUMMIT_DEPS_LOCKED=1 exec flock "$SUMMIT_BUILD_LOCK" "$0" "$@"
@@ -97,11 +109,11 @@ fi
 
 # SoupMessage::starting must be able to stop even a reused HTTP/2 connection
 # before any headers go out. Use the Android patches for that (#544) and cookie dates (#541).
-if ! built libsoup-3.6.6-5; then
-    tarball=$(fetch https://download.gnome.org/sources/libsoup/3.6/libsoup-3.6.6.tar.xz \
-        51ed0ae06f9d5a40f401ff459e2e5f652f9a510b7730e1359ee66d14d4872740)
+if ! built libsoup; then
+    tarball=$(fetch https://download.gnome.org/sources/libsoup/3.8/libsoup-3.8.2.tar.xz \
+        9e15633566bf262f052a7cd5b873538df83477b966ac5c7ca9705b2d0bad9570)
     unpack "$tarball" "$WORK/soup-src"
-    for fix in "$SUMMIT_REPO"/tools/android/cerbero-recipes/libsoup/000[1-8]-*.patch; do
+    for fix in "$SUMMIT_REPO"/tools/android/cerbero-recipes/libsoup/00[0-9][0-9]-*.patch; do
         patch -d "$WORK/soup-src" -p1 < "$fix"
     done
     rm -rf "$WORK/soup"
@@ -128,7 +140,7 @@ CROSSFILE
         --buildtype release --wrap-mode=nofallback -Dtests=false -Dtls_check=false \
         -Dintrospection=disabled -Dvapi=disabled -Ddocs=disabled
     ninja -C "$WORK/soup" -j "$SUMMIT_LINUX_JOBS" install
-    done_ libsoup-3.6.6-5
+    done_ libsoup
 fi
 
 # ICU
@@ -227,12 +239,30 @@ if ! built libxml2; then
     done_ libxml2
 fi
 if ! built libxslt; then
-    tarball=$(fetch https://download.gnome.org/sources/libxslt/1.1/libxslt-1.1.43.tar.xz \
-        5a3d6b383ca5afc235b171118e90f5ff6aa27e9fea3303065231a6d403f0183a)
+    tarball=$(fetch https://download.gnome.org/sources/libxslt/1.1/libxslt-$LIBXSLT_VERSION.tar.xz \
+        9acfe68419c4d06a45c550321b3212762d92f41465062ca4ea19e632ee5d216e)
     unpack "$tarball" "$WORK/libxslt"
     cmake_lib "$WORK/libxslt" "$WORK/libxslt/b" -DBUILD_SHARED_LIBS=OFF -DLIBXSLT_WITH_PYTHON=OFF \
         -DLIBXSLT_WITH_PROGRAMS=OFF -DLIBXSLT_WITH_TESTS=OFF -DLIBXSLT_WITH_CRYPTO=OFF -DLIBXSLT_WITH_MODULES=OFF
     done_ libxslt
+fi
+
+# libjxl (shared, shipped) with Highway (static, inside it); brotli and Little CMS are the system's
+if ! built libjxl; then
+    tarball=$(fetch "https://github.com/google/highway/releases/download/$HIGHWAY_VERSION/highway-$HIGHWAY_VERSION.tar.gz" \
+        e8d696900b45f4123be8a9d6866f4e7b6831bf599f4b9c178964d968e6a58a69)
+    unpack "$tarball" "$WORK/highway"
+    cmake_lib "$WORK/highway" "$WORK/highway/b" -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTING=OFF \
+        -DHWY_ENABLE_TESTS=OFF -DHWY_ENABLE_EXAMPLES=OFF -DHWY_ENABLE_CONTRIB=OFF
+    tarball=$(fetch "https://github.com/libjxl/libjxl/archive/refs/tags/v$LIBJXL_VERSION.tar.gz" \
+        24d18c9af2d1f5a17730b3f8d3f70a5c16e5ac303f5d9d5fe9dc00cf7ca82af2)
+    unpack "$tarball" "$WORK/libjxl"
+    cmake_lib "$WORK/libjxl" "$WORK/libjxl/b" -DBUILD_SHARED_LIBS=ON -DBUILD_TESTING=OFF \
+        -DJPEGXL_FORCE_SYSTEM_HWY=ON -DJPEGXL_FORCE_SYSTEM_BROTLI=ON -DJPEGXL_FORCE_SYSTEM_LCMS2=ON \
+        -DJPEGXL_ENABLE_SKCMS=OFF -DJPEGXL_BUNDLE_LIBPNG=OFF -DJPEGXL_ENABLE_TOOLS=OFF -DJPEGXL_ENABLE_DOXYGEN=OFF \
+        -DJPEGXL_ENABLE_MANPAGES=OFF -DJPEGXL_ENABLE_BENCHMARK=OFF -DJPEGXL_ENABLE_EXAMPLES=OFF -DJPEGXL_ENABLE_JNI=OFF \
+        -DJPEGXL_ENABLE_SJPEG=OFF -DJPEGXL_ENABLE_OPENEXR=OFF -DJPEGXL_ENABLE_PLUGINS=OFF
+    done_ libjxl
 fi
 
 echo "dependencies for $SUMMIT_ARCH in $SUMMIT_DEPS"

@@ -1,7 +1,11 @@
-// Preferences' search (SettingsSearch.h, #727).
+// Preferences' search (SettingsSearch.h, #727, #1275).
 #include "SettingsSearch.h"
 #include "ScrollingPanel.h"
+#include "SharedProfile.h"
+#include "ShortcutKeys.h"
+#include "core/Commands.h"
 #include "core/SettingsIndex.h"
+#include "core/Shortcuts.h"
 #include <LayoutBuilder.h>
 #include <ListView.h>
 #include <MenuBar.h>
@@ -16,11 +20,12 @@
 
 namespace summit {
 namespace {
-// The setting's name, and below it the section it is in.
-class SettingItem final : public BStringItem {
+// The setting's name, and below it the section it is in; or a command's name
+// and its keys.
+class FoundItem final : public BStringItem {
 public:
-    SettingItem(const settings::Setting& setting, std::string section)
-        : BStringItem(std::string(setting.label).c_str()), id(setting.id), fSection(std::move(section)) { }
+    FoundItem(const char* field, std::string_view id, std::string_view label, std::string detail)
+        : BStringItem(std::string(label).c_str()), field(field), id(id), fDetail(std::move(detail)) { }
 
     void DrawItem(BView* owner, BRect frame, bool) override
     {
@@ -41,7 +46,7 @@ public:
         draw(Text());
         at.y += fLine;
         owner->SetHighColor(mix_color(ink, back, 90));
-        draw(fSection.c_str());
+        draw(fDetail.c_str());
         owner->SetHighColor(ink);
     }
 
@@ -56,17 +61,59 @@ public:
         SetHeight(2 * fLine + fMargin);
     }
 
+    // What kSettingsSearchChosen names it by: "id" or "command".
+    const char* const field;
     const std::string id;
 
 private:
-    std::string fSection;
+    std::string fDetail;
     float fAscent = 0, fLine = 0, fMargin = 0;
+};
+
+// Above the commands; it can't be selected.
+class HeadingItem final : public BStringItem {
+public:
+    HeadingItem(const char* text) : BStringItem(text) { SetEnabled(false); }
+
+    void DrawItem(BView* owner, BRect frame, bool) override
+    {
+        const rgb_color back = ui_color(B_LIST_BACKGROUND_COLOR), ink = ui_color(B_LIST_ITEM_TEXT_COLOR);
+        owner->SetLowColor(back);
+        owner->SetHighColor(back);
+        owner->FillRect(frame);
+        owner->SetHighColor(ink);
+        BFont font;
+        owner->GetFont(&font);
+        owner->PushState();
+        font.SetFace(B_BOLD_FACE);
+        owner->SetFont(&font);
+        owner->DrawString(Text(), BPoint(frame.left + fMargin, frame.bottom - fMargin / 2 - fDescent));
+        owner->PopState();
+    }
+
+    void Update(BView* owner, const BFont* font) override
+    {
+        BStringItem::Update(owner, font);
+        font_height height;
+        font->GetHeight(&height);
+        fDescent = std::ceil(height.descent);
+        fMargin = std::ceil(font->Size() * 0.7f);
+        SetHeight(std::ceil(height.ascent) + fDescent + 2 * fMargin);
+    }
+
+private:
+    float fDescent = 0, fMargin = 0;
 };
 
 // One click is enough to go there.
 class FoundList final : public BListView {
 public:
     FoundList() : BListView("preferences-found") { }
+    void MouseDown(BPoint where) override
+    {
+        // A click on the heading keeps the selection.
+        if (auto* item = ItemAt(IndexOf(where)); !item || item->IsEnabled()) BListView::MouseDown(where);
+    }
     void MouseUp(BPoint where) override
     {
         BListView::MouseUp(where);
@@ -89,15 +136,15 @@ bool Shown(const std::vector<std::pair<std::string, BView*>>& sections, const se
 }
 }
 
-SettingsSearch::SettingsSearch()
-    : BGroupView("Search", B_VERTICAL, 0)
+SettingsSearch::SettingsSearch(std::shared_ptr<SharedProfile> profile)
+    : BGroupView("Search", B_VERTICAL, 0), fProfile(std::move(profile))
 {
     fField = new BTextControl("preferences-search", "Search:", "", nullptr);
     fField->SetModificationMessage(new BMessage(kSettingsSearchChanged));
     fField->SetExplicitMinSize(BSize(18 * be_plain_font->Size(), B_SIZE_UNSET));
     fList = new FoundList();
     fList->SetInvocationMessage(new BMessage(kSettingsSearchChosen));
-    fNone = new BStringView("preferences-found-none", "No settings found");
+    fNone = new BStringView("preferences-found-none", "Nothing found");
     fNone->SetAlignment(B_ALIGN_CENTER);
     fNone->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
     BLayoutBuilder::Group<>(this)
@@ -124,11 +171,23 @@ void SettingsSearch::Update(const std::vector<std::pair<std::string, BView*>>& s
     const auto found = settings::Search(fField->Text(), settings::kAirOS, 30,
         [&](const settings::Setting& setting) { return Shown(sections, setting); });
     for (const auto& row : found)
-        fList->AddItem(new SettingItem(*row.setting,
+        fList->AddItem(new FoundItem("id", row.setting->id, row.setting->label,
             std::string(settings::SectionName(settings::SectionOn(*row.setting, settings::kAirOS)))));
-    if (!found.empty()) fList->Select(0);
-    if (found.empty() != fNoneShown) {
-        fNoneShown = found.empty();
+#if SUMMIT_MODERN_WEBKIT
+    const auto commands = settings::SearchCommands(fField->Text(), 10, HasShortcutRow);
+    if (!commands.empty()) fList->AddItem(new HeadingItem("Commands"));
+    const auto keys = fProfile ? fProfile->Read([](const Profile& profile) { return profile.shortcuts; }) : Profile::ShortcutSettings();
+    for (const auto& row : commands) {
+        const auto now = shortcuts::ShortcutFor(keys, row.command->id);
+        fList->AddItem(new FoundItem("command", row.command->id, row.command->label,
+            now.empty() ? "No keys" : ShortcutKeysLabel(now)));
+    }
+#endif
+    // The first that is no heading.
+    const bool none = fList->IsEmpty();
+    if (!none) fList->Select(found.empty() ? 1 : 0);
+    if (none != fNoneShown) {
+        fNoneShown = none;
         if (fNoneShown) fNone->Show();
         else fNone->Hide();
     }
@@ -137,10 +196,10 @@ void SettingsSearch::Update(const std::vector<std::pair<std::string, BView*>>& s
 
 void SettingsSearch::ChooseCurrent()
 {
-    auto* item = dynamic_cast<SettingItem*>(fList->ItemAt(fList->CurrentSelection()));
+    auto* item = dynamic_cast<FoundItem*>(fList->ItemAt(fList->CurrentSelection()));
     if (!item || !Window()) return;
     BMessage chosen(kSettingsSearchChosen);
-    chosen.AddString("id", item->id.c_str());
+    chosen.AddString(item->field, item->id.c_str());
     Window()->PostMessage(&chosen);
 }
 
@@ -160,11 +219,17 @@ bool SettingsSearch::KeyDown(const BMessage& message)
         if (!Active()) return false;
         ChooseCurrent();
         return true;
-    case B_DOWN_ARROW: case B_UP_ARROW:
+    case B_DOWN_ARROW: case B_UP_ARROW: {
         if (!inField || !Active() || count == 0) return false;
-        fList->Select(std::clamp<int32>(fList->CurrentSelection() + (bytes[0] == B_DOWN_ARROW ? 1 : -1), 0, count - 1));
+        const int32 step = bytes[0] == B_DOWN_ARROW ? 1 : -1;
+        int32 index = fList->CurrentSelection() + step;
+        // Past the heading.
+        if (auto* item = fList->ItemAt(index); item && !item->IsEnabled()) index += step;
+        if (index < 0 || index >= count) return true;
+        fList->Select(index);
         fList->ScrollToSelection();
         return true;
+    }
     }
     return false;
 }

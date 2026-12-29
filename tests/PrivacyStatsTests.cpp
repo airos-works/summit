@@ -29,6 +29,14 @@ int main()
     CHECK(RegistrableDomain("about:blank").empty());
     CHECK(RegistrableDomain("").empty());
     CHECK(RegistrableDomain("https://exa mple.com/").empty());
+    // A dot at the end of the name.
+    CHECK(RegistrableDomain("https://news.bbc.co.uk./sport") == "bbc.co.uk");
+    CHECK(RegistrableDomain("https://www.example.com.:8443/") == "example.com");
+    CHECK(RegistrableDomain("a.someone.github.io.") == "someone.github.io");
+    CHECK(RegistrableDomain("co.uk.") == "co.uk" && RegistrableDomain("localhost.") == "localhost");
+    CHECK(RegistrableDomain("192.168.1.10.") == "192.168.1.10");
+    CHECK(RegistrableDomain(".").empty() && RegistrableDomain("..").empty() && RegistrableDomain("a..b.com.").empty());
+    CHECK(CrossSiteCookieSite("https://www.example.com./x") == "example.com" && CrossSiteCookieSite("www.") == "www");
 
     // Estimates and formatting.
     CHECK(EstimatedBytes("script") == 30 * 1024 && EstimatedBytes("image") == 15 * 1024);

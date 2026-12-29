@@ -1,8 +1,5 @@
 #include "Browser.h"
-#include "Extensions.h"
 #include "MainThread.h"
-#include "PictureInPicture.h"
-#include "Script.h"
 #include "core/MemorySaver.h"
 #include <psapi.h>
 #include <set>
@@ -103,17 +100,7 @@ void Application::checkMemory()
     for (const auto& window : windows) {
         for (const auto& tab : window->tabs) {
             memory::Tab entry;
-            entry.tab.id = uint64_t(tab->id);
-            entry.tab.url = tab->record.url;
-            entry.tab.lastUsed = tab->lastUsed * 1000;
-            entry.tab.shown = window->onScreen(*tab) || (window->preview.frame && window->preview.source == tab->id);
-            entry.tab.unloaded = !tab->page;
-            entry.tab.audible = tab->audible;
-            entry.tab.capturing = tab->captureKinds();
-            entry.tab.busy = tab->failed || tab->loading || tab->popped || tab->readerActive || window->fullscreenTab == tab.get() || (pip && pip->shows(*tab));
-            entry.tab.postPage = tab->postPage;
-            // What a private page holds is nowhere else.
-            entry.tab.offTheRecord = window->privateMode;
+            entry.tab = energyTab(*tab);
             if (tab->page) {
                 const auto pid = DWORD(WKPageGetProcessIdentifier(tab->page));
                 if (sharing[pid]) entry.memory = bytes[pid] / sharing[pid];
@@ -135,37 +122,7 @@ void Application::checkMemory()
     // What it takes for a tab to go still holds when its page has answered
     // whether a form on it was edited.
     const int64_t idle = pressure == memory::Pressure::Hard ? 60000 : pressure == memory::Pressure::Soft ? 300000 : budget.idle;
-    static const auto question = "String(" + std::string(energy::kEditedFormScript) + ")";
     for (const auto id : due)
-        if (auto* tab = tabWithID(int64_t(id)); tab && tab->page)
-            askWorld(*tab, L"summit-energy-saver", question, [idle, visit = tab->visit](Tab& tab, std::optional<std::string> edited) {
-                // No answer: a page that may hold something stays.
-                if (edited != "false" || tab.visit != visit || !tab.page || tab.loading || tab.audible || tab.captureKinds()
-                    || tab.window.onScreen(tab) || clockNow() - tab.lastUsed * 1000 < idle) return;
-                // Not inside its page's own answer.
-                onMain([id = tab.id, visit] {
-                    auto* tab = tabWithID(id);
-                    if (!tab || !tab->page || tab->visit != visit || tab->window.onScreen(*tab)) return;
-                    tab->unload();
-                    tab->unloadedAt = TabUseNow();
-                    tab->window.invalidate();
-                });
-            });
-}
-
-// Unload tabs in a group's menu.
-void Window::unloadGroup(int64_t id)
-{
-    size_t count = 0;
-    for (auto member : strip.Members(id)) {
-        auto* tab = findTab(member);
-        if (!tab || !tab->page || onScreen(*tab) || (tab->audible && !tab->muted) || tab->captureKinds()) continue;
-        tab->unload();
-        ++count;
-    }
-    if (app.extensions) app.extensions->changed(*this);
-    invalidate();
-    showToast(!count ? std::wstring(L"No tab of the group could be unloaded.")
-        : L"Unloaded " + std::to_wstring(count) + (count == 1 ? L" tab. It loads" : L" tabs. They load") + L" again when selected.");
+        if (auto* tab = tabWithID(int64_t(id)); tab && tab->page) unloadUnlessEdited(*tab, idle);
 }
 }

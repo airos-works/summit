@@ -1,4 +1,5 @@
 #include "Browser.h"
+#include "PageTweaks.h"
 #include "DeviceTabs.h"
 #include "Import.h"
 #include "LiveFolders.h"
@@ -30,15 +31,15 @@ struct Entry { std::string_view id; unsigned command; };
 constexpr Entry entries[] = {
     { "new-tab", NewTab }, { "new-window", NewWindow }, { "new-private-window", PrivateWindow }, { "new-tor-window", TorWindow },
     { "reopen-closed-tab", UndoClose }, { "close-tab", CloseTab }, { "duplicate-tab", DuplicateTab },
-    { "next-tab", NextTab }, { "previous-tab", PreviousTab }, { "undo-tabs", UndoTabs }, { "redo-tabs", RedoTabs },
+    { "next-tab", NextTab }, { "previous-tab", PreviousTab }, { "next-space", NextSpace }, { "previous-space", PreviousSpace }, { "undo-tabs", UndoTabs }, { "redo-tabs", RedoTabs },
     { "back", Back }, { "forward", Forward }, { "reload", Reload }, { "scroll-top", ScrollTop }, { "scroll-bottom", ScrollBottom },
-    { "focus-address", AddressBar }, { "find", Find }, { "find-replace", FindReplace }, { "developer-tools", Inspect },
+    { "focus-address", AddressBar }, { "find", Find }, { "find-replace", FindReplace }, { "capture-visible", CaptureVisible }, { "capture-page", CapturePage }, { "capture-area", CaptureArea }, { "developer-tools", Inspect },
     { "zoom-in", ZoomIn }, { "zoom-out", ZoomOut }, { "actual-size", ZoomReset }, { "bookmark", Star },
     { "device-tabs", OtherDevicesTabs }, { "import-browser", ImportBrowser }, { "new-live-folder", NewLiveFolder },
     { "new-small-window", NewSmallWindow }, { "small-window", OpenInSmallWindow },
-    { "show-bookmarks", BookmarksMenu }, { "show-history", HistoryMenu }, { "clear-history", ClearHistory }, { "downloads", Downloads },
+    { "show-bookmarks", ShowBookmarks }, { "add-reading-list", AddReading }, { "show-reading-list", ShowReading }, { "feeds", ShowFeeds }, { "install-app", InstallApp }, { "privacy-report", ShowPrivacyReport }, { "bookmarks-bar", BookmarksBar }, { "show-history", HistoryMenu }, { "clear-history", ClearHistory }, { "downloads", Downloads }, { "save-page", SavePage }, { "view-source", ViewSource }, { "print", PrintPage }, { "save-pdf", SavePDF }, { "copy-highlight-link", CopyHighlightLink }, { "start-speaking", ReadAloud }, { "task-manager", ShowTasks }, { "page-tweaks", ShowPageTweaks }, { "responsive-design", ResponsiveMode }, { "new-tor-circuit", TorNewConnection }, { "compact-mode", CompactModeOn }, { "focus-mode", FocusModeOn }, { "lock-private-windows", LockPrivate },
     { "extensions", ManageExtensions }, { "copy-address", CopyAddress }, { "copy-clean-link", CopyCleanLink },
-    { "copy-markdown", CopyMarkdown }, { "email-page", EmailPage }, { "vertical-tabs", VerticalTabs },
+    { "copy-markdown", CopyMarkdown }, { "email-page", EmailPage }, { "share", SharePage }, { "vertical-tabs", VerticalTabs },
     { "preferences", Preferences }, { "reader", ReaderView }, { "picture-in-picture", PopVideo }, { "media-controls", MediaMenu }, { "rename-tab", RenameTab }, { "tab-icon", TabIcon }, { "tidy-tabs", TidyTabs }, { "mute-site", MuteSite }, { "merge-windows", MergeWindows }, { "jump-to-selection", JumpToSelection }, { "find-selection", FindSelection }, { "translate-page", TranslatePage }, { "split-view", SplitView }, { "next-pane", NextPane }, { "previous-pane", PreviousPane }, { "add-search-engine", AddEngine },
 };
 
@@ -69,9 +70,14 @@ std::string builtIn(const wchar_t* name)
 void startCommands()
 {
     // Where Windows browsers have other keys than the registry.
-    shortcuts::SetFrontEndDefaults({ { "show-history", "Mod+H" }, { "extensions", "Mod+Shift+X" }, { "clear-history", "Mod+Shift+Delete" },
+    shortcuts::SetFrontEndDefaults({ { "show-history", "Mod+H" }, { "extensions", "Mod+Shift+A" }, { "responsive-design", "Mod+Shift+M" }, { "clear-history", "Mod+Shift+Delete" },
         { "next-tab", "Mod+Tab" }, { "previous-tab", "Mod+Shift+Tab" },
-        { "reader", "Mod+Option+R" }, { "next-pane", "Mod+Option+]" }, { "previous-pane", "Mod+Option+[" } });
+        // Ctrl+B is bold in every editor on the web.
+        { "show-bookmarks", "Mod+Shift+O" },
+        { "reader", "Mod+Option+R" }, { "next-pane", "Mod+Option+]" }, { "previous-pane", "Mod+Option+[" },
+        // None: Ctrl+Alt is AltGr here, and with Shift and L it types a letter
+        // on many keyboards (Polish, Portuguese, #1045).
+        { "copy-clean-link", "" } });
 }
 
 unsigned commandNumber(std::string_view id)
@@ -106,13 +112,28 @@ std::wstring shortcutLabel(std::string_view keys)
 
 std::wstring shortcutFor(std::string_view id) { return shortcutLabel(shortcuts::ShortcutFor(Application::shared->profile.shortcuts, id)); }
 
+bool typesCharacter(const MSG& msg)
+{
+    if (GetKeyState(VK_CONTROL) >= 0 || GetKeyState(VK_MENU) >= 0) return false;
+    if (GetKeyState(VK_RMENU) < 0) return true;
+    BYTE state[256];
+    if (!GetKeyboardState(state)) return false;
+    // 4: an accent waiting for its letter stays as it is (Windows 10 1607).
+    wchar_t text[8];
+    const int length = ToUnicodeEx(UINT(msg.wParam), UINT(msg.lParam >> 16 & 0xff), state, text, int(std::size(text)), 4, GetKeyboardLayout(0));
+    return length < 0 || (length > 0 && text[0] >= L' ' && text[0] != 0x7f);
+}
+
 std::string pressedKeys(const MSG& msg)
 {
     const bool ctrl = GetKeyState(VK_CONTROL) < 0, alt = GetKeyState(VK_MENU) < 0, shift = GetKeyState(VK_SHIFT) < 0;
     if (!ctrl) return {};
     const auto key = unsigned(msg.wParam);
     std::string name;
-    if ((key >= 'A' && key <= 'Z') || (key >= '0' && key <= '9')) name = char(key);
+    // Ctrl+- makes the page smaller also where the key is a digit's (the 6 on
+    // a French keyboard); every other digit key is its digit, with Shift or without.
+    if (key >= '0' && key <= '9' && !shift && (MapVirtualKeyW(key, MAPVK_VK_TO_CHAR) & 0x7fffffff) == '-') name = "-";
+    else if ((key >= 'A' && key <= 'Z') || (key >= '0' && key <= '9')) name = char(key);
     else if (key >= VK_F1 && key <= VK_F12) name = "F" + std::to_string(key - VK_F1 + 1);
     else if (key >= VK_NUMPAD0 && key <= VK_NUMPAD9) name = char('0' + key - VK_NUMPAD0);
     else switch (key) {
@@ -154,7 +175,7 @@ void copyText(HWND owner, const std::wstring& text)
 
 void Window::runScript(const char* script)
 {
-    if (tab() && tab()->page) WKPageEvaluateJavaScriptInMainFrame(tab()->page, wkString(wide(script)).get(), nullptr, nullptr);
+    if (tab()) askWorld(*tab(), L"summit-scroll", script, {});
 }
 
 bool Window::webPage() const
@@ -171,13 +192,21 @@ bool Window::available(std::string_view id) const
     const auto* command = commands::Find(id);
     if (!command || !commands::Available(*command, { webPage(), privateMode, tor })) return false;
     if (id == "small-window") return canBeSmall();
+    if (id == "install-app") return webApp.empty() && !unrecorded() && !tab()->record.url.starts_with("file:");
     if (compact && (id == "split-view" || id == "pin-tab" || id == "rename-tab" || id == "tab-icon" || id == "group-tab" || id == "next-tab" || id == "previous-tab")) return false;
+    if (id == "lock-private-windows") return std::ranges::any_of(app.windows, [](auto& window) { return window->privateMode; });
+    if (id == "add-reading-list") return !unrecorded() && !tab()->failed && IsReadingListURL(tab()->record.url);
+    if (id == "next-space" || id == "previous-space") return spacesOn() && app.spaces().size() > 1;
+    if (id == "compact-mode" || id == "focus-mode") return !compact;
     if (id == "merge-windows") return std::ranges::any_of(app.windows, [this](auto& window) { return takesTabsOf(*window); });
+    if (id == "new-tor-circuit") return app.torReady();
+    if (id == "responsive-design") return canBeResponsive();
+    if (id == "page-tweaks") return !PageTweakHost(tab()->record.url).empty();
     if (id == "mute-site") return canMuteSite(*tab());
-    if (id == "find-replace") return tab()->page && !tab()->popped;
+    if (id == "find-replace" || id.starts_with("capture-")) return tab()->page && !tab()->popped;
     if (id == "undo-tabs") return changes.CanUndo();
     if (id == "redo-tabs") return changes.CanRedo();
-    if (id == "back") return tab()->page && WKPageCanGoBack(tab()->page);
+    if (id == "back") return tab()->canGoBack();
     if (id == "forward") return tab()->page && WKPageCanGoForward(tab()->page);
     if (id == "reopen-closed-tab") return !privateMode && !app.profile.closedSessions.empty();
     if (id == "reader") return tab()->readerAvailable || tab()->readerActive;
@@ -225,8 +254,7 @@ addEventListener('keydown', event => {
     addEventListener('keydown', last);
 }, true);
 })())JS";
-    WKUserContentControllerAddUserScript(controller, adopt(WKUserScriptCreateWithSource(adopt(WKStringCreateWithUTF8CString(script)).get(), kWKInjectAtDocumentStart, false)).get());
-    WKUserContentControllerAddScriptMessageHandler(controller, adopt(WKStringCreateWithUTF8CString("summitTabKeys")).get(),
+    setWorldScript(controller, "summit-keys", "summitTabKeys", script,
         [](WKScriptMessageRef message, WKCompletionListenerRef listener, const void*) {
             if (listener) WKCompletionListenerComplete(listener, adopt(WKStringCreateWithUTF8CString("")).get());
             auto frame = WKScriptMessageGetFrameInfo(message);
@@ -234,13 +262,12 @@ addEventListener('keydown', event => {
             if (!page || !Application::shared) return;
             for (auto& window : Application::shared->windows) {
                 if (window->closing || !window->tab() || window->tab()->page != page) continue;
-                // The page's scripts can send this too: only for a key the
-                // person has just pressed.
+                // Only for a key the person has just pressed.
                 const auto key = std::exchange(window->undoKey, {});
                 if (key.time && GetTickCount64() - key.time < 2000) window->undoTabs(key.redo);
                 return;
             }
-        }, nullptr);
+        });
 }
 
 // Commands that are the same few lines everywhere; false for others.
@@ -255,8 +282,17 @@ bool Window::pageCommand(unsigned id)
     switch (id) {
     case Preferences: showPreferences(); return true;
     case SplitView: toggleSplit(); return true;
+    case SiteInfo: showSiteInfo(); return true;
     case ReaderView: current->toggleReader(); return true;
     case PopVideo: app.pip->toggle(*current); return true;
+    case AutoPicture: app.tools->allowPicture(*current, !app.tools->pictureAllowed(*current)); return true;
+    case DarkPage: app.tools->setDarkens(*current, !app.tools->darkens(*current)); return true;
+    case DarkPages:
+        app.profile.darkPages.enabled = !app.profile.darkPages.enabled;
+        app.applyPageTools();
+        app.schedule();
+        refreshPreferences();
+        return true;
     case TranslatePage: app.translation->translatePage(*current); return true;
     case TranslateText: translateText(); return true;
     case TranslateMenu: {
@@ -286,6 +322,7 @@ bool Window::pageCommand(unsigned id)
     case JumpToSelection: jumpToSelection(); return true;
     case FindSelection: findSelection(); return true;
     case FindReplace: showReplace(true); return true;
+    case CaptureVisible: case CapturePage: case CaptureArea: capturePage(id); return true;
     case MergeWindows: {
         const auto count = app.mergeWindows(*this);
         showToast(!count ? std::wstring(L"There is no other window to merge.") : L"Moved " + std::to_wstring(count) + (count == 1 ? L" tab here." : L" tabs here."));
@@ -302,8 +339,7 @@ bool Window::pageCommand(unsigned id)
     case ScrollBottom: runScript("window.scrollTo({top: (document.scrollingElement || document.documentElement).scrollHeight})"); return true;
     case CopyAddress:
         if (!webPage()) return true;
-        copyText(hwnd, wide(record.url));
-        showToast(L"Copied the address.");
+        copyAddress(*current);
         return true;
     case CopyCleanLink:
         if (!webPage()) return true;
@@ -312,19 +348,49 @@ bool Window::pageCommand(unsigned id)
         return true;
     case CopyMarkdown:
         if (!webPage()) return true;
-        copyText(hwnd, wide(MarkdownLink(record.title, record.url)));
+        copyText(hwnd, wide(MarkdownLink(record.title, copied(record.url), record.url)));
         showToast(L"Copied the page as a Markdown link.");
         return true;
     case OtherDevicesTabs: showDeviceTabs(*this); return true;
     case ImportBrowser: showImport(*this); return true;
+    case ExportBookmarksFile: exportBookmarks(); return true;
     case NewLiveFolder: editLiveFolder(*this); return true;
     case NewSmallWindow: app.openSmall(privateMode && !tor); return true;
     case OpenInSmallWindow: app.moveToSmall(*current); return true;
+    case KeepAbove:
+        setAbove(!above);
+        layout();
+        invalidate();
+        announce(above ? L"This window stays above other windows." : L"This window no longer stays above other windows.");
+        return true;
+    case InstallApp: app.webApps->install(*current); return true;
+    case RemoveApp:
+        if (askQuestion(hwnd, L"Remove “" + wide(webAppName) + L"”?", L"It leaves the Start menu and Windows’ list of installed apps. What the site keeps on this computer stays.", L"Remove"))
+            app.webApps->remove(std::string(webApp));
+        return true;
     case OpenInMainWindow:
+        if (!webApp.empty()) {
+            if (auto* home = app.outsideWindow()) {
+                home->open({ current->record.url });
+                if (IsIconic(home->hwnd)) ShowWindow(home->hwnd, SW_RESTORE);
+                SetForegroundWindow(home->hwnd);
+            }
+            return true;
+        }
         if (auto& home = tabHome(); &home != this) app.moveToWindow(*current, home);
         return true;
+    case SharePage: sharePage(); return true;
+    case CopyHighlightLink: copyHighlightLink(); return true;
+    case ReadAloud: readAloud(); return true;
+    case CompactModeOn: setModes(!compactMode, focusMode); return true;
+    case LockPrivate: app.lockPrivateWindows(); return true;
+    case FocusModeOn: setModes(compactMode, !focusMode); return true;
+    case ShowTasks: showTaskManager(app); return true;
+    case TorNewConnection: app.newTorConnection(*tab()); return true;
+    case ResponsiveMode: toggleResponsive(); return true;
+    case ShowPageTweaks: showPageTweaks(*tab()); return true;
     case EmailPage:
-        if (webPage()) ShellExecuteW(hwnd, L"open", wide("mailto:?subject=" + PercentEncode(record.title) + "&body=" + PercentEncode(record.url)).c_str(),
+        if (webPage()) ShellExecuteW(hwnd, L"open", wide("mailto:?subject=" + PercentEncode(record.title) + "&body=" + PercentEncode(copied(record.url))).c_str(),
             nullptr, nullptr, SW_SHOWNORMAL);
         return true;
     }

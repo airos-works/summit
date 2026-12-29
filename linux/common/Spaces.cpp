@@ -30,6 +30,9 @@ const summit::SpaceEntry& Window::spaceOf(const Tab& tab) const
 
 bool Window::inSpace(const Tab& tab, const std::string& space) const
 {
+    // The profile's pins say their space themselves (#1030).
+    if (tab.fPinned && !tab.fPinID.empty() && pinsOn())
+        return tab.fSpace == summit::kFavorites || summit::ResolveSpace(fBrowser->spaces(), tab.fSpace).id == space;
     return summit::TabInSpace(fBrowser->spaces(), space, tab.fSpace, tab.fPinned, tab.fContainer);
 }
 
@@ -66,22 +69,22 @@ size_t Window::indexForStrip(size_t stripIndex, const Tab* moving) const
 
 void Window::selectBeside(int direction)
 {
-    const auto strip = stripTabs();
-    const auto at = std::find(strip.begin(), strip.end(), fSelected);
+    const auto strip = listedTabs(true);
+    const auto at = std::find_if(strip.begin(), strip.end(), [&](const auto& listed) { return listed.tab == fSelected; });
     if (strip.size() < 2 || at == strip.end())
         return;
     const size_t index = at - strip.begin();
-    select(*strip[(index + (direction < 0 ? strip.size() - 1 : 1)) % strip.size()]);
+    if (Tab* tab = listedTab(strip[(index + (direction < 0 ? strip.size() - 1 : 1)) % strip.size()].id))
+        select(*tab);
 }
 
 void Window::selectNumber(int number)
 {
     // 9 is the last tab, as other browsers do.
-    const auto strip = stripTabs();
-    if (number >= 9 && !strip.empty())
-        select(*strip.back());
-    else if (number >= 1 && static_cast<size_t>(number) <= strip.size())
-        select(*strip[number - 1]);
+    const auto strip = listedTabs(true);
+    const size_t at = number >= 9 ? strip.size() : static_cast<size_t>(std::max(number, 0));
+    if (Tab* tab = at >= 1 && at <= strip.size() ? listedTab(strip[at - 1].id) : nullptr)
+        select(*tab);
 }
 
 Tab* Window::tabAfterClose(size_t index) const
@@ -115,7 +118,7 @@ void Window::followTabToSpace(const Tab& tab)
         return;
     std::string target = spaceOf(tab).id;
     // A pinned tab: the first space with its container.
-    if (tab.fPinned)
+    if (tab.fPinned && (tab.fPinID.empty() || !pinsOn()))
         for (const auto& entry : fBrowser->spaces())
             if (inSpace(tab, entry.id)) {
                 target = entry.id;
@@ -145,11 +148,13 @@ void Window::selectSpace(const std::string& id)
     fStripChanged = true;
     // Its tab selected last, before the pinned tabs it shares.
     Tab* best = nullptr;
+    // (The space's own pins are not shared.)
+    auto shared = [this](const Tab& tab) { return tab.fPinned && (tab.fPinID.empty() || !pinsOn() || tab.fSpace == summit::kFavorites); };
     for (const auto& tab : fTabs) {
         if (!inSpace(*tab, fSpace))
             continue;
-        if (!best || (best->fPinned && !tab->fPinned)
-            || (best->fPinned == tab->fPinned && tab->fSelectionOrder > best->fSelectionOrder))
+        if (!best || (shared(*best) && !shared(*tab))
+            || (shared(*best) == shared(*tab) && tab->fSelectionOrder > best->fSelectionOrder))
             best = tab.get();
     }
     if (best)
@@ -161,6 +166,7 @@ void Window::selectSpace(const std::string& id)
     }
     if (fStripChanged)
         stripChanged();
+    fitPinTabs();
     fBrowser->tabsChanged();
     fBrowser->saveSoon();
 }
@@ -182,6 +188,10 @@ bool Window::swipeSpaces(double dx, double dy, bool fingers)
 
 void Window::moveTabToSpace(Tab& tab, const std::string& space)
 {
+    if (spacesOn() && &tab.window() == this && !tab.fPinID.empty() && pinsOn()) {
+        pinCommand({ .what = PinCommand::Do::Space, .pin = tab.fPinID, .space = summit::ResolveSpace(fBrowser->spaces(), space).id });
+        return;
+    }
     if (!spacesOn() || &tab.window() != this || tab.fPinned)
         return;
     const std::string target = summit::ResolveSpace(fBrowser->spaces(), space).id;
@@ -253,6 +263,7 @@ void Window::restoreSpaces(const summit::WindowSession& saved)
     for (size_t i = 0; i < fTabs.size(); ++i)
         fTabs[i]->fSpace = summit::ResolveSpace(spaces, i < saved.tabSpaces.size() ? saved.tabSpaces[i] : std::string()).id;
     fSpace = summit::ResolveSpace(spaces, saved.space).id;
+    fClosedPins.insert(saved.closedPins.begin(), saved.closedPins.end());
     stripChanged();
 }
 
@@ -288,20 +299,14 @@ void Browser::refreshSpaces()
     // The tabs of the unsaved default space are in Home once it is a real
     // one; those of a deleted space (here or on another device) are the
     // first space's.
-    auto known = [&](const std::string& id) {
-        return std::any_of(fSpaces.begin(), fSpaces.end(), [&](const auto& entry) { return entry.id == id; });
-    };
-    auto now = [&](const std::string& id) {
-        if (known(id))
-            return id;
-        return id.empty() && known(summit::kDefaultSpaceID) ? std::string(summit::kDefaultSpaceID) : fSpaces.front().id;
-    };
     for (const auto& window : fWindows) {
         for (const auto& tab : window->fTabs)
-            tab->fSpace = now(tab->fSpace);
-        window->fSpace = now(window->fSpace);
+            if (tab->fSpace != summit::kFavorites)
+                tab->fSpace = summit::SpaceAfterChange(fSpaces, tab->fSpace);
+        window->fSpace = summit::SpaceAfterChange(fSpaces, window->fSpace);
         window->stripChanged();
     }
+    pinsChanged(); // they are in the spaces
     tabsChanged();
     saveSoon();
 }
@@ -334,6 +339,11 @@ bool Browser::setSpaceColor(const std::string& id, const std::string& color)
     return editSpace(id, [&](const std::string& key) { return summit::SetSpaceColor(fProfile.spaces, key, color); });
 }
 
+bool Browser::setSpaceTheme(const std::string& id, const summit::SpaceTheme& theme)
+{
+    return editSpace(id, [&](const std::string& key) { return summit::SetSpaceTheme(fProfile.spaces, key, theme); });
+}
+
 bool Browser::setSpaceContainer(const std::string& id, uint32_t container)
 {
     return editSpace(id, [&](const std::string& key) {
@@ -357,6 +367,37 @@ bool Browser::removeSpace(const std::string& id)
 {
     return editSpace(id, [&](const std::string& key) {
         return summit::RemoveSpace(fProfile.spaces, fProfile.spaceContainers, key);
+    });
+}
+
+void Browser::deleteSpace(Window& window, const std::string& id)
+{
+    const auto entry = summit::ResolveSpace(spaces(), id);
+    if (entry.id != id)
+        return;
+    std::vector<uint64_t> tabs;
+    for (const auto& each : fWindows)
+        for (const auto& tab : each->fTabs)
+            if (tab->fSpace == id)
+                tabs.push_back(tab->fId);
+    if (!removeSpace(id) || !window.delegate())
+        return;
+    window.delegate()->offerUndo("Deleted the space “" + entry.space.name + "”", [this, entry, tabs] {
+        // Its tabs are where the deletion put them, unless they were moved.
+        const std::string first = spaces().front().id;
+        if (!summit::RestoreSpace(fProfile.spaces, fProfile.spaceContainers, entry))
+            return;
+        refreshSpaces();
+        for (const auto& each : fWindows) {
+            for (const auto& tab : each->fTabs)
+                if (tab->fSpace == first && std::find(tabs.begin(), tabs.end(), tab->fId) != tabs.end())
+                    tab->fSpace = entry.id;
+            if (each->fSelected)
+                each->followTabToSpace(*each->fSelected);
+            each->stripChanged();
+        }
+        tabsChanged();
+        saveSoon();
     });
 }
 

@@ -1,4 +1,5 @@
 #include "ExtensionUpdate.h"
+#include "ExtensionStore.h"
 #include <algorithm>
 #include <cctype>
 #include <vector>
@@ -97,8 +98,8 @@ int CompareExtensionVersions(const std::string& a, const std::string& b)
 
 std::string ChromeUpdateCheckURL(const std::string& identifier)
 {
-    return "https://clients2.google.com/service/update2/crx?response=updatecheck&acceptformat=crx3&prodversion=130.0&x="
-        + percentEncode("id=" + identifier + "&uc");
+    return std::string("https://clients2.google.com/service/update2/crx?response=updatecheck&acceptformat=crx3&prodversion=")
+        + kChromeStoreVersion + "&x=" + percentEncode("id=" + identifier + "&uc");
 }
 
 std::optional<std::string> ChromeUpdateCheckVersion(const std::string& response, const std::string& identifier)

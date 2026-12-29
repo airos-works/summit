@@ -1,14 +1,17 @@
 #include "Protections.h"
+#include "core/LogText.h"
 #include "core/TestingSwitches.h"
 #include "core/ListsManifest.h"
 
 #include "Browser.h"
+#include "SiteForgetting.h"
 
 #include "core/ContentBlockerService.h"
 #include "core/ExtensionStoreDownload.h"
 #include "core/Fingerprinting.h"
 #include "core/LinkPrivacy.h"
 #include "core/NetworkSettings.h"
+#include "core/OwnRequest.h"
 #include "core/OwnConnections.h"
 #include "core/PrivacyStats.h"
 #include "core/Profile.h"
@@ -19,6 +22,7 @@
 
 #include <curl/curl.h>
 #include <glib.h>
+#include <malloc.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -48,6 +52,7 @@ typedef void (*WebKitSummitProtectionEventFunc)(guint64 page, const char* kind, 
     const char* cname, const char* pageURL, gpointer userData);
 void webkit_summit_content_blocker_set_event_handler(WebKitSummitProtectionEventFunc, gpointer userData);
 void webkit_summit_content_blocker_set_cloaked_tracker_hosts(const char* const* hosts, gsize count);
+void webkit_summit_content_blocker_cloaked_tracker_hosts_follow(void);
 void webkit_summit_fingerprinting_set_site_policy(WebKitNetworkSession*, const char* site, gint32 value);
 void webkit_summit_fingerprinting_set_script_hosts(const char* const* sites);
 void webkit_summit_fingerprinting_set_blend_in_user_agent(WebKitNetworkSession*, const char* userAgent);
@@ -138,6 +143,7 @@ public:
     {
         webkit_summit_content_blocker_look_up(store.c_str(), identifier.c_str(), request, Ready, nullptr);
     }
+    void ReturnFreeMemory() override { malloc_trim(0); }
     void Remove(const std::string& store, const std::string& identifier) override
     {
         webkit_summit_content_blocker_remove(store.c_str(), identifier.c_str());
@@ -153,6 +159,7 @@ public:
     // against the hosts of the tracker rules.
     bool UncloaksTrackers() const override { return true; }
     bool TrackerHostsAfterFirstLoad() const override { return true; }
+    void TrackerHostsFollow() override { webkit_summit_content_blocker_cloaked_tracker_hosts_follow(); }
     void SetCloakedTrackerHosts(const std::vector<std::string>& hosts) override
     {
         std::vector<const char*> names;
@@ -161,6 +168,7 @@ public:
             names.push_back(host.c_str());
         webkit_summit_content_blocker_set_cloaked_tracker_hosts(names.data(), names.size());
     }
+    std::string StoreName() const override { return "Compiled"; }
     // The package's (#747, tools/linux/prepare-lists.sh).
     std::filesystem::path PreparedLists() const override
     {
@@ -184,43 +192,22 @@ public:
     static Download FetchList(const std::string& url, const std::string& etag, const std::string& lastModified, bool plainHTTP,
         const std::atomic<bool>& stopping, std::string& error)
     {
-        static std::once_flag initialized;
-        std::call_once(initialized, [] { curl_global_init(CURL_GLOBAL_DEFAULT); });
         Transfer transfer { stopping };
-        std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
-        if (!curl) {
+        auto request = summit::network::OwnRequest::Update(url);
+        auto* handle = request.Handle();
+        if (!handle) {
             error = "libcurl did not start";
             return transfer.download;
         }
-        auto* handle = curl.get();
         const char* protocols = plainHTTP ? "http,https" : "https";
-        curl_easy_setopt(handle, CURLOPT_URL, url.c_str());
-        // Preferences' proxy, as for the extension store.
-        summit::network::ApplyToCurl(handle, url);
-        // The generic user agent and TLS 1.2 or later of all Summit's own requests (#417).
-        curl_easy_setopt(handle, CURLOPT_USERAGENT, summit::network::kBackgroundUserAgent);
-        curl_easy_setopt(handle, CURLOPT_SSLVERSION, static_cast<long>(CURL_SSLVERSION_TLSv1_2));
-        curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, 1L);
-        curl_easy_setopt(handle, CURLOPT_MAXREDIRS, 5L);
-        curl_easy_setopt(handle, CURLOPT_PROTOCOLS_STR, protocols);
-        curl_easy_setopt(handle, CURLOPT_REDIR_PROTOCOLS_STR, protocols);
+        request.Protocols(protocols, protocols, 5);
+        request.Body(WriteBody, &transfer);
+        request.TimeLimit(std::chrono::seconds(600));
         curl_easy_setopt(handle, CURLOPT_CONNECTTIMEOUT, 20L);
         curl_easy_setopt(handle, CURLOPT_LOW_SPEED_LIMIT, 256L);
         curl_easy_setopt(handle, CURLOPT_LOW_SPEED_TIME, 60L);
-        curl_easy_setopt(handle, CURLOPT_TIMEOUT, 600L);
-        curl_easy_setopt(handle, CURLOPT_NOSIGNAL, 1L);
-        // Summit's libcurl has no bundle path: the distribution's roots.
-        for (const char* bundle : { "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem",
-                 "/etc/ssl/cert.pem" }) {
-            if (access(bundle, R_OK) == 0) {
-                curl_easy_setopt(handle, CURLOPT_CAINFO, bundle);
-                break;
-            }
-        }
         // The lists compress about tenfold.
         curl_easy_setopt(handle, CURLOPT_ACCEPT_ENCODING, "");
-        curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, WriteBody);
-        curl_easy_setopt(handle, CURLOPT_WRITEDATA, &transfer);
         curl_easy_setopt(handle, CURLOPT_HEADERFUNCTION, WriteHeader);
         curl_easy_setopt(handle, CURLOPT_HEADERDATA, &transfer);
         curl_easy_setopt(handle, CURLOPT_XFERINFOFUNCTION, Progress);
@@ -234,14 +221,14 @@ public:
         std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> headers(list, curl_slist_free_all);
         if (list)
             curl_easy_setopt(handle, CURLOPT_HTTPHEADER, list);
-        const CURLcode result = curl_easy_perform(handle);
-        curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &transfer.download.status);
+        const CURLcode result = request.Perform();
+        transfer.download.status = request.Status();
         if (stopping.load())
             error = "stopped";
         else if (transfer.tooLarge)
             error = "the list was larger than expected";
         else if (result != CURLE_OK)
-            error = curl_easy_strerror(result);
+            error = request.Error();
         return std::move(transfer.download);
     }
 
@@ -367,10 +354,10 @@ void Protections::loadLinkRules()
                 continue;
             }
             if (!text.empty())
-                g_warning("Summit: updated link privacy list %s is not usable (%s); using the built-in one", name, error.c_str());
+                g_warning("Summit: updated link privacy list %s is not usable (%s); using the built-in one", log::Plain(name), log::Plain(error));
         }
         if (!AddLinkList(*rules, name, std::string(BuiltInResource(std::string("link-privacy/") + name)), &error))
-            g_warning("Summit: built-in link privacy list %s: %s", name, error.c_str());
+            g_warning("Summit: built-in link privacy list %s: %s", log::Plain(name), log::Plain(error));
     }
     rules->AddQueryFilter(BuiltInResource("link-privacy/summit-query-filter.json"));
     fRules = std::move(rules);
@@ -393,6 +380,11 @@ void Protections::updateLinkLists()
     // asked again in six hours.
     if (!summit::OwnConnectionAllowed("link-privacy")) {
         scheduleLinkListUpdate(6 * 3600);
+        return;
+    }
+    // Only Tor windows (#831).
+    if (summit::ScheduledConnectionsWait()) {
+        scheduleLinkListUpdate(summit::kScheduledConnectionWait);
         return;
     }
     const int64_t now = static_cast<int64_t>(time(nullptr));
@@ -447,7 +439,7 @@ void Protections::updateLinkLists()
                 gProtections->loadLinkRules();
                 gProtections->scheduleLinkListUpdate(24 * 3600);
             } else {
-                g_message("Summit: link privacy lists not updated: %s", error->c_str());
+                g_message("Summit: link privacy lists not updated: %s", log::Plain(error->c_str()));
                 gProtections->scheduleLinkListUpdate(6 * 3600);
             }
         }, message);
@@ -571,7 +563,7 @@ void Protections::embedsMessage(WebKitUserContentManager* manager, JSCValue* val
         // "Always" in a private window loads this page's embeds only.
         if (type == "always" && !tab->unrecorded()) {
             blocker.SetEmbedsAllowed(site, true);
-            g_message("Summit: embeds always load on %s", site.c_str());
+            g_message("Summit: embeds always load on %s", log::Site(site));
             changed = true;
         }
         if (auto frames = body.find("frames"); frames != body.end() && frames->is_array()) {
@@ -632,7 +624,7 @@ void Protections::protectionEvent(guint64 page, const char* kind, const char* ur
                     window->delegate()->tabChanged(*tab, ProtectionsChanged);
                 return;
             }
-            g_debug("Summit: %s %s (%s) on tab %" G_GUINT64_FORMAT, kind, url ? url : "", list ? list : "", tab->fId);
+            g_debug("Summit: %s %s (%s) on tab %" G_GUINT64_FORMAT, log::Plain(kind), log::Address(url), log::Plain(list), tab->fId);
             // The Privacy Report counts normal windows' pages only, as
             // air/OS's RecordForStatistics (ProtectionEvents.cpp).
             if (!tab->unrecorded()) {
@@ -674,7 +666,7 @@ void Protections::start(const std::filesystem::path& directory)
     // The privacy statistics (#342): a damaged file is not worth keeping.
     fStatsPath = directory.parent_path() / "privacy-stats.json";
     if (std::string error; !fStats.Load(fStatsPath, error))
-        g_message("Summit: privacy statistics not read (%s): starting afresh", error.c_str());
+        g_message("Summit: privacy statistics not read (%s): starting afresh", log::Plain(error));
     if (fStats.Prune(Now()))
         statisticsChanged();
 
@@ -690,12 +682,18 @@ void Protections::start(const std::filesystem::path& directory)
             std::stringstream text;
             text << file.rdbuf();
             fBounces = summit::forgetting::Bounces::FromJSON(nlohmann::json::parse(text.str(), nullptr, false));
+            // By host until #952; a site's data is its whole domain's.
+            std::set<std::string> visited;
+            for (const auto& page : fBrowser.profile().history)
+                visited.insert(summit::RegistrableDomain(page.url));
+            fBounces.HostsToSites(visited);
+            fBouncesDirty = true;
         } else {
             const int64_t now = Now();
             for (const auto& page : fBrowser.profile().history) {
                 if (page.visited > 0 && now - page.visited < summit::forgetting::Bounces::kInteractionSeconds
                     && !page.url.rfind("http", 0))
-                    fBounces.Interacted(summit::CrossSiteCookieSite(page.url), page.visited);
+                    fBounces.Interacted(summit::RegistrableDomain(page.url), page.visited);
             }
             fBouncesDirty = true;
         }
@@ -755,6 +753,11 @@ void Protections::start(const std::filesystem::path& directory)
         giveBlockerChoices(session);
 }
 
+bool Protections::pagesWaitForLists() const
+{
+    return fStarted && summit::ContentBlockerService::Shared().CurrentLevel() != blocker::Level::Off;
+}
+
 void Protections::navigationDecided(const std::string& source, const std::string& target, bool redirect, bool userGesture,
     bool formSubmission, bool browserInitiated)
 {
@@ -789,8 +792,15 @@ void Protections::interacted(const std::string& url)
 
 void Protections::forgetBouncesSite(const std::string& site)
 {
-    fBounces.Forgotten(site);
+    fBounces.Remove(site);
     fBouncesDirty = true;
+}
+
+void Protections::forgetBouncesSince(int64_t since, const std::set<std::string>& withData, int64_t usedAt)
+{
+    fBounces.ClearSince(since, withData, usedAt);
+    fBouncesDirty = true;
+    saveBounces();
 }
 
 void Protections::sweepBounces()
@@ -800,22 +810,20 @@ void Protections::sweepBounces()
     fBouncesDirty = true;
     auto& profile = fBrowser.profile();
     if (profile.forgetBounceTrackers) {
-        std::set<std::string> exempt(profile.crossSiteCookieSites.begin(), profile.crossSiteCookieSites.end());
+        std::set<std::string> used(profile.crossSiteCookieSites.begin(), profile.crossSiteCookieSites.end());
         for (const auto& [site, entry] : profile.siteShields) {
             if (entry.keepSignedIn)
-                exempt.insert(site);
+                used.insert(site);
         }
         for (const auto& window : fBrowser.windows()) {
             for (const auto& tab : window->tabs())
-                exempt.insert(Browser::webSite(tab->url()));
+                used.insert(Browser::webSite(tab->url()));
         }
-        for (const auto& site : fBounces.Due(now)) {
-            if (exempt.contains(site)) {
-                fBounces.Interacted(site, now);
-                continue;
-            }
+        // What the last session had open and may open again.
+        used.merge(fBrowser.siteForgetting().sessionSites());
+        for (const auto& site : fBounces.DueUnused(now, used)) {
             fBounces.Forgotten(site);
-            g_message("Summit: forgetting %s (a site only bounced through)", site.c_str());
+            g_message("Summit: forgetting %s (a site only bounced through)", log::Site(site));
             fBrowser.forgetSiteData(site);
         }
     }
@@ -956,7 +964,7 @@ void Protections::saveStatistics()
     if (fStats.Save(fStatsPath, error))
         fStatsDirty = false;
     else
-        g_warning("Summit: could not save the privacy statistics: %s", error.c_str());
+        g_warning("Summit: could not save the privacy statistics: %s", log::Plain(error));
 }
 
 void Protections::recordParametersStripped()
@@ -997,7 +1005,12 @@ std::string Protections::privacyReportPage()
 
 std::string Protections::cleanForSharing(const std::string& url) const
 {
-    return fRules ? fRules->CleanForSharing(url) : url;
+    return summit::linkprivacy::ForSharing(fRules.get(), url);
+}
+
+std::string Protections::copiedAddress(const std::string& url, bool removeTrackingParameters, bool isPrivate) const
+{
+    return linkprivacy::CopiedAddress(fRules.get(), url, removeTrackingParameters, isPrivate);
 }
 
 } // namespace summit::desktop

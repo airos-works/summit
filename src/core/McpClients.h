@@ -20,6 +20,10 @@ struct Caller {
     std::string session;
     std::string client;
     std::string address;
+    // While the user is asked about it (HttpOptions::approve): whether nobody
+    // waits for the answer any more, as the program ended its connection or
+    // was answered already. Any thread, also afterwards. Not set in tools.
+    std::function<bool()> gone {};
 };
 const Caller& CurrentCaller();
 void SetCurrentCaller(Caller);

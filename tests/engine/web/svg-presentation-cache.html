@@ -1,0 +1,69 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>FAIL</title>
+<style>
+svg { font-size: 10px; fill: green; --size: 23px }
+.override { x: 7px; inline-size: 41px; fill: purple !important }
+@layer shapes { .layered { fill: orange } }
+</style>
+<svg width="300" height="150"></svg>
+<script>
+"use strict";
+const svg = document.querySelector("svg");
+function add(tag, attributes, parent = svg) {
+    const node = document.createElementNS(svg.namespaceURI, tag);
+    for (const [key, value] of Object.entries(attributes))
+        node.setAttribute(key, value);
+    return parent.appendChild(node);
+}
+function check(actual, expected, label) {
+    if (actual !== expected)
+        throw new Error(label + " expected " + expected + " got " + actual);
+}
+function box(node, ...expected) {
+    const {x, y, width, height} = node.getBBox();
+    check([x, y, width, height].join(), expected.join(), node.localName);
+}
+try {
+    const colors = ["rgb(255, 0, 0)", "rgb(0, 0, 255)"];
+    for (let i = 0; i < 12; ++i) {
+        const fill = colors[i % 2];
+        const rect = add("rect", {x: i, y: i + 1, width: i + 3, height: "2em", fill});
+        const title = add("title", {}, rect);
+        title.textContent = "Value " + i;
+        const circle = add("circle", {cx: 40, cy: i + 10, r: i + 1, stroke: fill});
+        const path = add("path", {d: "M0 0 L" + (i + 5) + " 40", stroke: fill});
+        box(rect, i, i + 1, i + 3, 20);
+        box(circle, 39 - i, 9, 2 * i + 2, 2 * i + 2);
+        box(path, 0, 0, i + 5, 40);
+        check(getComputedStyle(title).fill, fill, "title inherits current fill");
+        check(getComputedStyle(circle).stroke, fill, "stroke");
+        check(getComputedStyle(path).stroke, fill, "path stroke");
+    }
+    const values = {x: 2, y: 3, width: 12, height: 15, fill: "red"};
+    const rect = add("rect", values);
+    box(rect, 2, 3, 12, 15);
+    rect.setAttribute("class", "override");
+    box(rect, 7, 3, 41, 15);
+    check(getComputedStyle(rect).fill, "rgb(128, 0, 128)", "important");
+    rect.setAttribute("class", "layered");
+    check(getComputedStyle(rect).fill, "rgb(255, 165, 0)", "layer");
+    rect.removeAttribute("class");
+    rect.setAttribute("width", "var(--size)");
+    rect.setAttribute("fill", "inherit");
+    box(rect, 2, 3, 23, 15);
+    check(getComputedStyle(rect).fill, "rgb(0, 128, 0)", "inherit");
+    rect.setAttribute("fill", "initial");
+    check(getComputedStyle(rect).fill, "rgb(0, 0, 0)", "initial");
+    rect.setAttribute("width", "50%");
+    rect.setAttribute("fill", "currentColor");
+    svg.style.color = "blue";
+    box(rect, 2, 3, 150, 15);
+    check(getComputedStyle(rect).fill, colors[1], "currentColor");
+    svg.setAttribute("width", "400");
+    box(rect, 2, 3, 200, 15);
+    document.title = "PASS";
+} catch (error) {
+    document.title = "FAIL " + error.message;
+}
+</script>

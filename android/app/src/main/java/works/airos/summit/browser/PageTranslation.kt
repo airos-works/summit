@@ -29,6 +29,11 @@ import works.airos.summit.core.SummitCore
 /** One selected page can run a translator. Translation state belongs to its
  * current document, and is never included in a saved tab or sent to a site. */
 internal class PageTranslation(private val context: Context, private val browser: Browser) {
+  companion object {
+    /** As much selected text as the translator takes at once. */
+    const val MAX_SELECTED = 20000
+  }
+
   enum class Phase { Checking, Offer, Working, Translated, Error, Original }
   class State {
     var phase by mutableStateOf(Phase.Checking)
@@ -47,6 +52,61 @@ internal class PageTranslation(private val context: Context, private val browser
     }
   }
 
+  /** Selected text and its translation (#951), in a dialog over the page (SelectionTranslationDialog). */
+  class Selected(val tab: Tab, val text: String) {
+    var phase by mutableStateOf(Phase.Working)
+    var message by mutableStateOf("")
+    var languages by mutableStateOf("")
+    var bytes by mutableStateOf(0L)
+  }
+  var selected by mutableStateOf<Selected?>(null)
+    private set
+  private var selectedJob: Job? = null
+
+  fun closeSelected() {
+    selectedJob?.cancel()
+    selected = null
+  }
+
+  /** On the device, as pages are. approved: the size of the language files the person agreed to download. */
+  fun translateSelected(tab: Tab, text: String, approved: Long = 0L) {
+    closeSelected()
+    val state = Selected(tab, text.trim().take(MAX_SELECTED))
+    selected = state
+    selectedJob = scope.launch {
+      try {
+        val plan = withContext(Dispatchers.Default) {
+          JSONObject(SummitCore.pageTranslation(state.text.toByteArray(), tab.url, target(tab, true), files.registry))
+        }
+        if (!plan.has("files")) {
+          state.message = "No translation available for this text."
+          state.phase = Phase.Error
+          return@launch
+        }
+        state.languages = plan.optString("fromName") + " \u2192 " + plan.optString("toName")
+        if (approved > 0) SummitCore.ownConnectionOff("translation-models").takeIf { it.isNotEmpty() }?.let {
+          state.message = it
+          state.phase = Phase.Error
+          return@launch
+        }
+        val models = files.files(plan)
+        files.prepare(models, privately(tab), approved)
+        TranslationWorker(context) { browser.extensions.quietSessionStarted(it, privately(tab)) }.use { worker ->
+          worker.start(files, models, plan.getString("specification"))
+          state.message = worker.translateText(state.text)
+        }
+        state.phase = Phase.Translated
+      } catch (missing: TranslationFiles.NeedsDownload) {
+        state.bytes = missing.bytes
+        state.phase = Phase.Offer
+      } catch (error: Exception) {
+        if (error is CancellationException && error !is TimeoutCancellationException) throw error
+        state.message = "Could not translate this text."
+        state.phase = Phase.Error
+      }
+    }
+  }
+
   private val files = TranslationFiles(context)
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
   private val world = "summit-translation"
@@ -57,6 +117,8 @@ internal class PageTranslation(private val context: Context, private val browser
   fun eligible(tab: Tab) = !tab.tor && !tab.extensionPage && !tab.loading && !tab.crashed && tab.live &&
     tab.progress == 100 && !(tab.private && browser.privateLocked) && !tab.awaitingResponse && !browser.askingOffTheRecord(tab) &&
     (tab.url.startsWith("http://") || tab.url.startsWith("https://"))
+
+  private fun privately(tab: Tab) = tab.private || tab.visit != null
 
   private fun target(tab: Tab, manual: Boolean) = SummitCore.translationTarget(
     context.resources.configuration.locales[0].toLanguageTag(), tab.private, manual)
@@ -92,7 +154,7 @@ internal class PageTranslation(private val context: Context, private val browser
     if (background || browser.selected !== tab || !eligible(tab) || job?.isActive == true) return
     val state = tab.translation
     if (state == null) probe(tab, false)
-    else if (state.phase == Phase.Translated) run(tab, state) { page -> translate(page, state, resume = true) }
+    else if (state.phase == Phase.Translated) run(tab, state) { page -> translate(tab, page, state, resume = true) }
   }
 
   private fun run(tab: Tab, state: State, action: suspend (WebPage) -> Unit) {
@@ -105,13 +167,13 @@ internal class PageTranslation(private val context: Context, private val browser
         action(page)
       } catch (missing: TranslationFiles.NeedsDownload) {
         if (tab.translation !== state || tab.page !== page) return@launch
-        page.evaluateJavascriptInWorld(world, "globalThis.__summitTranslation?.restore()", null)
+        inOwnTask(page, "globalThis.__summitTranslation?.restore()")
         state.bytes = missing.bytes
         state.show(Phase.Offer, "Download language files again?")
       } catch (error: Exception) {
         if (error is CancellationException && error !is TimeoutCancellationException) throw error
         if (tab.translation === state && tab.page === page) {
-          if (state.phase != Phase.Checking) page.evaluateJavascriptInWorld(world, "globalThis.__summitTranslation?.restore()", null)
+          if (state.phase != Phase.Checking) inOwnTask(page, "globalThis.__summitTranslation?.restore()")
           if (state.phase == Phase.Checking && state.message.isEmpty()) state.phase = Phase.Original
           else state.show(Phase.Error, "Could not translate this page.")
         }
@@ -119,11 +181,15 @@ internal class PageTranslation(private val context: Context, private val browser
     }
   }
 
-  private suspend fun evaluate(page: WebPage, script: String): JSONObject {
+  /** Runs the statements and gives the expression's value, apart from the call that starts them. */
+  private fun inOwnTask(page: WebPage, expression: String, statements: String = "", callback: WebPage.JavascriptCallback? = null) =
+    page.callAsyncJavascriptInWorld(world, SummitCore.scriptInOwnTask(statements, expression), callback)
+
+  private suspend fun evaluate(page: WebPage, expression: String, statements: String = ""): JSONObject {
     currentCoroutineContext().ensureActive()
     return withTimeout(15000) {
       val text = suspendCancellableCoroutine<String> { continuation ->
-        page.evaluateJavascriptInWorld(world, script) { if (continuation.isActive) continuation.resume(it) }
+        inOwnTask(page, expression, statements) { if (continuation.isActive) continuation.resume(it) }
       }
       check(text.length <= 1000000)
       JSONObject(text)
@@ -142,7 +208,7 @@ internal class PageTranslation(private val context: Context, private val browser
       page.addWorldScript(world, "summitTranslationWorld", "void 0") { _, reply -> reply.reply(null) }
       val script = withContext(Dispatchers.IO) { files.controller }
       val address = tab.url
-      var sample = evaluate(page, script + "\n;__summitTranslation.sample(16384," + JSONObject.quote(to) + ")")
+      var sample = evaluate(page, "__summitTranslation.sample(16384," + JSONObject.quote(to) + ")", script)
       if (sample.optBoolean("active")) {
         evaluate(page, "__summitTranslation.restore()")
         sample = evaluate(page, "__summitTranslation.sample(16384," + JSONObject.quote(to) + ")")
@@ -163,7 +229,7 @@ internal class PageTranslation(private val context: Context, private val browser
       state.plan = plan
       state.never = plan.optBoolean("never")
       try {
-        files.prepare(files.files(plan))
+        files.prepare(files.files(plan), privately(tab))
       } catch (missing: TranslationFiles.NeedsDownload) {
         state.bytes = missing.bytes
         if (manual || plan.optBoolean("offer")) {
@@ -176,7 +242,7 @@ internal class PageTranslation(private val context: Context, private val browser
         state.phase = Phase.Original
         return@run
       }
-      translate(page, state)
+      translate(tab, page, state)
     }
   }
 
@@ -184,14 +250,10 @@ internal class PageTranslation(private val context: Context, private val browser
     val state = tab.translation ?: return
     state.confirm = false
     if (state.phase != Phase.Offer || !eligible(tab) || browser.selected !== tab) return
-    if (!browser.extensions.canDownloadTranslation(tab.private)) {
-      state.show(Phase.Error, "Language downloads are unavailable with this proxy.")
-      return
-    }
-    run(tab, state) { page -> translate(page, state, download = true) }
+    run(tab, state) { page -> translate(tab, page, state, download = true) }
   }
 
-  private suspend fun translate(page: WebPage, state: State, download: Boolean = false, resume: Boolean = false) {
+  private suspend fun translate(tab: Tab, page: WebPage, state: State, download: Boolean = false, resume: Boolean = false) {
     val plan = checkNotNull(state.plan)
     val models = files.files(plan)
     if (download) SummitCore.ownConnectionOff("translation-models").takeIf { it.isNotEmpty() }?.let { off ->
@@ -200,7 +262,7 @@ internal class PageTranslation(private val context: Context, private val browser
     }
     if (!resume) {
       state.show(Phase.Working, if (download) "Downloading language files…" else "Preparing translation…")
-      if (download) files.prepare(models, state.bytes)
+      if (download) files.prepare(models, privately(tab), state.bytes)
     }
     var worker: TranslationWorker? = null
     var lastWork = 0L
@@ -231,8 +293,8 @@ internal class PageTranslation(private val context: Context, private val browser
         }
         state.show(Phase.Working, "Translating…")
         if (worker == null) {
-          if (resume || lastWork != 0L) files.prepare(models)
-          worker = TranslationWorker(context)
+          if (resume || lastWork != 0L) files.prepare(models, privately(tab))
+          worker = TranslationWorker(context) { browser.extensions.quietSessionStarted(it, privately(tab)) }
           worker.start(files, models, plan.getString("specification"))
         }
         val translator = checkNotNull(worker)
@@ -255,13 +317,13 @@ internal class PageTranslation(private val context: Context, private val browser
         val list = groups.getJSONObject(i).getJSONArray("ids")
         for (j in 0 until list.length()) ids.put(list.get(j))
       }
-      if (ids.length() > 0) page.evaluateJavascriptInWorld(world, "globalThis.__summitTranslation?.fail($epoch,$ids)", null)
+      if (ids.length() > 0) inOwnTask(page, "globalThis.__summitTranslation?.fail($epoch,$ids)")
     }
   }
 
   fun restore(tab: Tab) {
     if (owner === tab) cancel()
-    tab.page?.evaluateJavascriptInWorld(world, "globalThis.__summitTranslation?.restore()", null)
+    tab.page?.let { inOwnTask(it, "globalThis.__summitTranslation?.restore()") }
     tab.translation?.apply { phase = Phase.Original; confirm = false }
   }
 

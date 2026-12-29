@@ -248,6 +248,9 @@ Rule Cleaned(Rule rule)
         if (rule.text.starts_with("www.")) rule.text.erase(0, 4);
     }
     if (rule.match == Match::Contains) rule.text = Lower(WithoutScheme(rule.text));
+    // A private window is in no container and no space. With a name another
+    // device lacks, the link would open there in an ordinary tab.
+    if (rule.target == Target::PrivateWindow) rule.container.clear(), rule.space.clear();
     return rule;
 }
 

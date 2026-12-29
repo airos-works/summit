@@ -23,13 +23,16 @@ void Read(std::map<std::string, bool>& values, std::map<std::string, std::string
     controllers.clear();
     const auto json = nlohmann::json::parse(text, nullptr, false);
     if (!json.is_object()) return;
-    for (const auto& [name, value] : json.items()) {
-        if (value.is_boolean()) values[name] = value.get<bool>();
-        else if (value.is_string()) names[name] = value.get<std::string>();
-    }
     if (auto found = json.find("controllers"); found != json.end() && found->is_object())
         for (const auto& [name, value] : found->items())
             if (value.is_string()) controllers[name] = value.get<std::string>();
+    // A setting that no extension controls is the user's, whatever stands for
+    // it here: an engine that was not given the user's values has its own.
+    for (const auto& [name, value] : json.items()) {
+        if (!controllers.contains(name)) continue;
+        if (value.is_boolean()) values[name] = value.get<bool>();
+        else if (value.is_string()) names[name] = value.get<std::string>();
+    }
 }
 }
 
@@ -129,9 +132,9 @@ int WebRTCIPPolicyInForce(const Profile& profile, bool privateWindow)
         const auto& names = gNames[privateWindow ? 1 : 0];
         if (const auto found = names.find("network.webRTCIPHandlingPolicy"); found != names.end()) name = found->second;
     }
-    if (name.empty() || name == profile.webrtcIPPolicy) return profile.WebRTCIPPolicyValue();
+    if (name.empty() || name == profile.webrtcIPPolicy) return profile.WebRTCIPPolicyValue(privateWindow);
     // A manual proxy keeps WebRTC to relays whatever an extension says.
-    if (profile.network.proxy.Manual() || name == "disable_non_proxied_udp" || name == "proxy_only") return 3;
+    if (profile.network.proxy.Manual() || (privateWindow && profile.OwnPrivateProxy()) || name == "disable_non_proxied_udp" || name == "proxy_only") return 3;
     if (name == "default") return 0;
     if (name == "default_public_interface_only") return 2;
     return 1;

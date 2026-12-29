@@ -2,14 +2,20 @@
 // before closing (#729), the defaults for every site (#730) and Memory
 // Saver (#735).
 #include "BrowserWindow.h"
+#include "Announce.h"
+#include "EntryProblem.h"
 
 #include "common/DefaultBrowser.h"
+#include "core/EntryProblems.h"
 #include "core/MemorySaver.h"
 
+#include <QAbstractScrollArea>
 #include <QAbstractSpinBox>
+#include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QEvent>
+#include <QFileDialog>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -18,6 +24,7 @@
 #include <QListWidget>
 #include <QPushButton>
 #include <QSignalBlocker>
+#include <QSlider>
 
 using summit::desktop::Browser;
 using summit::desktop::StartChoice;
@@ -44,6 +51,18 @@ void FillMutedSites(QListWidget* list)
         list->addItem(QString::fromStdString(site));
 }
 
+// Whether the wheel over this control changes it where it could scroll.
+bool InTheWay(QObject* object)
+{
+    if (!qobject_cast<QComboBox*>(object) && !qobject_cast<QAbstractSpinBox*>(object) && !qobject_cast<QSlider*>(object))
+        return false;
+    auto* control = static_cast<QWidget*>(object);
+    for (auto* parent = control->isWindow() ? nullptr : control->parentWidget(); parent; parent = parent->isWindow() ? nullptr : parent->parentWidget())
+        if (qobject_cast<QAbstractScrollArea*>(parent))
+            return true;
+    return false;
+}
+
 class WheelGuard final : public QObject {
 public:
     using QObject::QObject;
@@ -51,26 +70,23 @@ public:
 protected:
     bool eventFilter(QObject* object, QEvent* event) override
     {
-        if (event->type() != QEvent::Wheel || static_cast<QWidget*>(object)->hasFocus())
-            return false;
-        event->ignore(); // the scroll area's
-        return true;
+        if (event->type() == QEvent::Polish && InTheWay(object)) {
+            // The wheel gave it the focus as well.
+            if (auto* control = static_cast<QWidget*>(object); control->focusPolicy() == Qt::WheelFocus)
+                control->setFocusPolicy(Qt::StrongFocus);
+        } else if (event->type() == QEvent::Wheel && InTheWay(object) && !static_cast<QWidget*>(object)->hasFocus()) {
+            event->ignore(); // the scroll area's
+            return true;
+        }
+        return false;
     }
 };
 
 } // namespace
 
-void keepFromWheel(QWidget* page)
+void keepControlsFromWheel()
 {
-    auto* guard = new WheelGuard(page);
-    auto keep = [guard](QWidget* control) {
-        control->setFocusPolicy(Qt::StrongFocus);
-        control->installEventFilter(guard);
-    };
-    for (auto* control : page->findChildren<QComboBox*>())
-        keep(control);
-    for (auto* control : page->findChildren<QAbstractSpinBox*>())
-        keep(control);
+    qApp->installEventFilter(new WheelGuard(qApp));
 }
 
 void addStartRows(QFormLayout* form, QWidget* parent)
@@ -90,13 +106,11 @@ void addStartRows(QFormLayout* form, QWidget* parent)
 
     auto* pages = new QLineEdit(QString::fromStdString(browser.startPagesText()), parent);
     pages->setPlaceholderText(QStringLiteral("example.com news.example.org"));
-    auto* problem = new QLabel(QStringLiteral("These are not all addresses. Put a space between them (20 at most)."), parent);
-    problem->setWordWrap(true);
+    auto* problem = new QLabel(parent);
     problem->setVisible(false);
     QObject::connect(pages, &QLineEdit::editingFinished, pages, [pages, problem] {
         const bool good = Browser::shared().setStartPages(pages->text().toStdString());
-        problem->setVisible(!good);
-        if (good)
+        if (!refuse(pages, good ? "" : summit::desktop::kStartPagesProblem, problem))
             pages->setText(QString::fromStdString(Browser::shared().startPagesText()));
     });
     form->addRow(QStringLiteral("Pages to open at every start:"), pages);
@@ -111,11 +125,64 @@ void addStartRows(QFormLayout* form, QWidget* parent)
         const auto error = summit::desktop::SetOpenAtLogin(on);
         loginProblem->setText(QString::fromStdString(error));
         loginProblem->setVisible(!error.empty());
+        if (!error.empty())
+            announce(login, loginProblem->text(), true);
         const QSignalBlocker quiet(login);
         login->setChecked(summit::desktop::OpensAtLogin());
     });
     form->addRow(login);
     form->addRow(loginProblem);
+}
+
+QGroupBox* downloadsGroup(QWidget* parent)
+{
+    auto* group = new QGroupBox(QStringLiteral("Downloads"), parent);
+    auto* form = new QFormLayout(group);
+    auto* folder = new QLabel(group);
+    folder->setTextFormat(Qt::PlainText);
+    folder->setWordWrap(true);
+    folder->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+    folder->setAccessibleName(QStringLiteral("Folder for downloads"));
+    auto* choose = new QPushButton(QStringLiteral("Choose…"), group);
+    choose->setAccessibleName(QStringLiteral("Choose a folder for downloads"));
+    auto* usual = new QPushButton(QStringLiteral("Use Downloads"), group);
+    usual->setAccessibleName(QStringLiteral("Use the Downloads folder again"));
+    const auto show = [folder, usual](const std::string& problem = { }) {
+        auto& browser = Browser::shared();
+        const auto& chosen = browser.profile().downloadFolder;
+        std::string text = problem;
+        if (text.empty()) {
+            text = chosen.empty() ? browser.usualDownloadDirectory() : chosen;
+            if (!chosen.empty()) {
+                if (const auto now = summit::downloads::FolderProblem(chosen); !now.empty())
+                    text += " (" + now + "; files go to " + browser.usualDownloadDirectory() + ")";
+            }
+        }
+        folder->setText(QString::fromStdString(text));
+        folder->setAccessibleDescription(folder->text());
+        usual->setVisible(!chosen.empty());
+        if (!problem.empty())
+            announce(folder, folder->text(), true);
+    };
+    QObject::connect(choose, &QPushButton::clicked, group, [group, show] {
+        const auto path = QFileDialog::getExistingDirectory(group->window(), QStringLiteral("Folder for Downloads"),
+            QString::fromStdString(Browser::shared().downloadDirectory()));
+        if (!path.isEmpty())
+            show(Browser::shared().setDownloadFolder(path.toStdString()));
+    });
+    QObject::connect(usual, &QPushButton::clicked, group, [show] {
+        Browser::shared().setDownloadFolder({ });
+        show();
+    });
+    show();
+    auto* row = new QHBoxLayout;
+    row->addWidget(folder, 1);
+    row->addWidget(usual);
+    row->addWidget(choose);
+    form->addRow(QStringLiteral("Folder for downloads:"), row);
+    form->addRow(Toggle(QStringLiteral("Ask where to save each file"), Browser::shared().profile().askDownloadPlace,
+        [](bool on) { Browser::shared().profile().askDownloadPlace = on; }, group));
+    return group;
 }
 
 QGroupBox* closingGroup(QWidget* parent)

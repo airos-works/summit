@@ -1,0 +1,24 @@
+<!doctype html>
+<style>
+body { font: 20px/24px monospace }
+ol { padding-left: 110px }
+li:nth-child(1)::marker { content: "5 " }
+li:nth-child(2)::marker { content: "5.2 " }
+li:nth-child(3)::marker { content: "7 " }
+li:nth-child(4)::marker { content: "20 " }
+li:nth-child(5)::marker { content: "22 " }
+.inside { list-style-position: inside }
+.inside li:nth-child(1)::marker { content: "8 " }
+.inside li:nth-child(2)::marker { content: "10 " }
+</style>
+<ol>
+    <li>first</li>
+    <li>5.2 nested</li>
+    <li>next</li>
+    <li>set</li>
+    <li>last</li>
+</ol>
+<ol class="inside">
+    <li>updated</li>
+    <li>next</li>
+</ol>

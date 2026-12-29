@@ -3,7 +3,9 @@
 #include "core/TabOrganizer.h"
 #include <fstream>
 #include <set>
+#include <wincodec.h>
 #include <wincrypt.h>
+#include <wrl/client.h>
 #include <d2d1.h>
 #include <d2d1helper.h>
 #include <dwrite.h>
@@ -13,19 +15,27 @@
 
 // The strip's site icons. The page fetches and draws its own icon, so that
 // images are decoded in its sandboxed process; the browser gets pixels. They
-// are kept per host: in memory, and for ordinary windows on disk too.
+// are kept per site or program in memory, and for ordinary windows on disk too.
 namespace summit::win {
 namespace {
 constexpr int kSide = 64;
 constexpr size_t kBytes = kSide * kSide * 4;
 
 struct SiteIcon {
+    uint64_t used = 0;
     std::vector<uint8_t> pixels; // straight RGBA, kSide square
     std::map<int, HBITMAP> bitmaps;
 };
-std::map<std::string, SiteIcon> icons;
-// Hosts read from disk or asked for this session.
-std::set<std::string> tried, asked;
+struct IconCache {
+    std::map<std::string, SiteIcon> icons;
+    std::set<std::string> tried, asked;
+    uint64_t generation = 0;
+    uint64_t clock = 0;
+    void clear();
+    SiteIcon* remember(const std::string&, std::vector<uint8_t>&&);
+};
+IconCache ordinary, temporary;
+unsigned writes = 0;
 fs::path folder;
 
 const char* kScript = R"JS(
@@ -182,18 +192,74 @@ HBITMAP colored(const std::wstring& text, int side)
     return nullptr;
 }
 
-struct Request { int64_t tab; HWND window; std::string key; bool save; };
-
-}
-
-void startIcons(const fs::path& directory) { folder = directory; }
-
-void forgetIcons()
+void IconCache::clear()
 {
+    ++generation;
     for (auto& [key, icon] : icons) drop(icon);
     icons.clear();
     tried.clear();
     asked.clear();
+}
+
+SiteIcon* IconCache::remember(const std::string& key, std::vector<uint8_t>&& pixels)
+{
+    // A menu can still hold a borrowed bitmap. Defer eviction until it closes.
+    GUITHREADINFO info { sizeof(info) };
+    const bool inMenu = GetGUIThreadInfo(GetCurrentThreadId(), &info) && (info.flags & GUI_INMENUMODE);
+    if (icons.size() >= 512 && !icons.contains(key)) {
+        if (inMenu) return nullptr;
+        auto oldest = std::ranges::min_element(icons, {}, [](const auto& item) { return item.second.used; });
+        tried.erase(oldest->first);
+        asked.erase(oldest->first);
+        drop(oldest->second);
+        icons.erase(oldest);
+    }
+    auto& icon = icons[key];
+    if (inMenu && !icon.bitmaps.empty()) return nullptr;
+    drop(icon);
+    icon.pixels = std::move(pixels);
+    icon.used = ++clock;
+    return &icon;
+}
+
+// Keep the newest 2,048 icons (32 MiB of pixels), with their exported PNGs.
+// Scan at startup and in batches so a navigation rarely needs a directory walk.
+void trimFiles()
+{
+    if (folder.empty()) return;
+    std::error_code error;
+    std::vector<std::pair<fs::file_time_type, fs::path>> files;
+    for (fs::directory_iterator it(folder, error), end; !error && it != end; it.increment(error)) {
+        if (it->path().extension() != L".rgba") continue;
+        std::error_code failed;
+        auto time = it->last_write_time(failed);
+        if (!failed) files.emplace_back(time, it->path());
+    }
+    if (files.size() <= 2048) return;
+    std::sort(files.begin(), files.end());
+    for (size_t i = 0; i < files.size() - 2048; ++i) {
+        auto& path = files[i].second;
+        fs::remove(path, error);
+        fs::remove(path.replace_extension(L".png"), error);
+    }
+}
+
+struct Request { int64_t tab; std::string key; IconCache& cache; uint64_t generation; };
+
+}
+
+void startIcons(const fs::path& directory)
+{
+    folder = directory;
+    trimFiles();
+}
+
+void forgetPrivateIcons() { temporary.clear(); }
+
+void forgetIcons()
+{
+    ordinary.clear();
+    forgetPrivateIcons();
     std::error_code error;
     if (!folder.empty()) fs::remove_all(folder, error);
 }
@@ -202,28 +268,45 @@ void requestIcon(Tab& tab)
 {
     const auto key = FaviconKey(tab.record.url);
     // Tor windows ask for nothing the page did not.
-    if (key.empty() || !tab.page || tab.window.tor || !asked.insert((tab.window.privateMode ? "p:" : "") + key).second) return;
-    auto* request = new Request { tab.id, tab.window.hwnd, key, !tab.window.privateMode };
+    if (key.empty() || !tab.page || tab.window.tor) return;
+    auto& cache = tab.unrecorded() ? temporary : ordinary;
+    if (cache.asked.size() >= 2048) cache.asked.clear();
+    if (!cache.asked.insert(key).second) return;
+    auto* request = new Request { tab.id, key, cache, cache.generation };
     auto arguments = adopt(WKMutableDictionaryCreate());
     WKPageCallAsyncJavaScriptWithoutUserGesture(tab.page, wkString(wide(kScript)).get(), arguments.get(), nullptr, request,
         [](WKTypeRef result, WKErrorRef error, void* data) {
             std::unique_ptr<Request> request(static_cast<Request*>(data));
+            auto& cache = request->cache;
+            if (request->generation != cache.generation) return;
+            auto* tab = tabWithID(request->tab);
+            if (!tab || tab->unrecorded() != (&cache == &temporary) || FaviconKey(tab->record.url) != request->key) {
+                cache.asked.erase(request->key);
+                return;
+            }
             if (error || !result || WKGetTypeID(result) != WKStringGetTypeID()) return;
             const auto text = string(static_cast<WKStringRef>(result));
             std::vector<uint8_t> pixels(kBytes);
             DWORD size = kBytes;
             if (text.empty() || text.size() > kBytes * 2 || !CryptStringToBinaryW(text.c_str(), DWORD(text.size()), CRYPT_STRING_BASE64,
                     pixels.data(), &size, nullptr, nullptr) || size != kBytes) return;
-            auto& icon = icons[request->key];
-            drop(icon);
-            icon.pixels = std::move(pixels);
-            if (request->save && !folder.empty()) {
+            auto* icon = cache.remember(request->key, std::move(pixels));
+            if (!icon) {
+                cache.asked.erase(request->key);
+                return;
+            }
+            if (&cache == &ordinary && !folder.empty()) {
                 std::error_code failed;
                 fs::create_directories(folder, failed);
                 std::ofstream file(folder / (wide(request->key) + L".rgba"), std::ios::binary | std::ios::trunc);
-                file.write(reinterpret_cast<const char*>(icon.pixels.data()), std::streamsize(icon.pixels.size()));
+                file.write(reinterpret_cast<const char*>(icon->pixels.data()), std::streamsize(icon->pixels.size()));
+                file.close();
+                if (++writes >= 64) {
+                    writes = 0;
+                    trimFiles();
+                }
             }
-            InvalidateRect(request->window, nullptr, FALSE);
+            InvalidateRect(tab->window.hwnd, nullptr, FALSE);
         });
 }
 
@@ -232,16 +315,44 @@ HBITMAP siteIcon(const std::string& url, int side, bool privateMode)
     const auto key = FaviconKey(url);
     if (key.empty()) return nullptr;
     // An icon a private window fetched is not looked up on disk or kept there.
-    if (!privateMode && !icons.contains(key) && tried.insert(key).second && !folder.empty()) {
+    auto& cache = privateMode ? temporary : ordinary;
+    auto& icons = cache.icons;
+    if (cache.tried.size() >= 2048) cache.tried.clear();
+    if (!privateMode && !icons.contains(key) && cache.tried.insert(key).second && !folder.empty()) {
         std::ifstream file(folder / (wide(key) + L".rgba"), std::ios::binary);
         std::vector<uint8_t> pixels(kBytes);
-        if (file.read(reinterpret_cast<char*>(pixels.data()), std::streamsize(pixels.size()))) icons[key].pixels = std::move(pixels);
+        if (file.read(reinterpret_cast<char*>(pixels.data()), std::streamsize(pixels.size()))) {
+            if (!cache.remember(key, std::move(pixels))) cache.tried.erase(key);
+        }
     }
     const auto it = icons.find(key);
     if (it == icons.end()) return nullptr;
+    it->second.used = ++cache.clock;
     auto& bitmap = it->second.bitmaps[side];
     if (!bitmap) bitmap = bitmapFrom(ScaleImage({ kSide, kSide, it->second.pixels }, side));
     return bitmap;
+}
+
+bool savePicture(HICON icon, HBITMAP bitmap, const std::wstring& path)
+{
+    Microsoft::WRL::ComPtr<IWICImagingFactory> factory;
+    Microsoft::WRL::ComPtr<IWICBitmap> source;
+    Microsoft::WRL::ComPtr<IWICStream> stream;
+    Microsoft::WRL::ComPtr<IWICBitmapEncoder> encoder;
+    Microsoft::WRL::ComPtr<IWICBitmapFrameEncode> frame;
+    return SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory)))
+        && SUCCEEDED(icon ? factory->CreateBitmapFromHICON(icon, &source) : factory->CreateBitmapFromHBITMAP(bitmap, nullptr, WICBitmapUsePremultipliedAlpha, &source))
+        && SUCCEEDED(factory->CreateStream(&stream)) && SUCCEEDED(stream->InitializeFromFilename(path.c_str(), GENERIC_WRITE))
+        && SUCCEEDED(factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder)) && SUCCEEDED(encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache))
+        && SUCCEEDED(encoder->CreateNewFrame(&frame, nullptr)) && SUCCEEDED(frame->Initialize(nullptr)) && SUCCEEDED(frame->WriteSource(source.Get(), nullptr))
+        && SUCCEEDED(frame->Commit()) && SUCCEEDED(encoder->Commit());
+}
+
+std::wstring siteIconFile(const std::string& url)
+{
+    const auto icon = folder.empty() ? nullptr : siteIcon(url, kSide, false);
+    const auto path = (folder / (wide(FaviconKey(url)) + L".png")).wstring();
+    return icon && savePicture(nullptr, icon, path) ? path : std::wstring();
 }
 
 HBITMAP chosenIcon(const std::string& icon, int side)
@@ -263,6 +374,11 @@ HBITMAP chosenIcon(const std::string& icon, int side)
 HBITMAP icon(Tab& tab, int side)
 {
     if (!tab.record.tabIcon.empty()) return chosenIcon(tab.record.tabIcon, side);
+    return pageIcon(tab.record.url, side, tab.unrecorded());
+}
+
+HBITMAP pageIcon(const std::string& url, int side, bool privateMode)
+{
     static std::map<std::string, HBITMAP> letters;
     if (letters.size() > 300) {
         for (auto& [text, bitmap] : letters) DeleteObject(bitmap);
@@ -273,12 +389,12 @@ HBITMAP icon(Tab& tab, int side)
         if (!bitmap) bitmap = drawn(wide(text), back, plain, side);
         return bitmap;
     };
-    const auto key = FaviconKey(tab.record.url);
+    const auto key = FaviconKey(url);
     if (key.empty()) return nullptr;
-    if (auto kept = siteIcon(tab.record.url, side, tab.window.privateMode)) return kept;
+    if (auto kept = siteIcon(url, side, privateMode)) return kept;
     static constexpr COLORREF palette[] = { RGB(32, 110, 160), RGB(150, 70, 120), RGB(40, 125, 90), RGB(170, 90, 40),
         RGB(95, 85, 170), RGB(160, 60, 60), RGB(70, 105, 115), RGB(115, 100, 40) };
-    const auto name = SiteName(tab.record.url);
+    const auto name = SiteName(url);
     unsigned hash = 0;
     for (unsigned char c : name) hash = hash * 31 + c;
     std::string letter = name.empty() ? "?" : name.substr(0, 1);

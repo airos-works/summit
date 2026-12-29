@@ -1,0 +1,26 @@
+<!doctype html>
+<style>
+body { font: 20px/24px monospace }
+ol { margin: 0; padding-left: 80px }
+#steps { counter-reset: reversed(step) }
+#steps span::before { counter-increment: step -1; content: counter(step) " " }
+#steps i { counter-reset: reversed(step) 8; font-style: normal }
+#items { list-style: none }
+#items li::before { content: counter(list-item) }
+</style>
+<div id="steps"><span></span><div style="display: inline"><i><span></span></i></div><span hidden></span></div>
+<ol reversed id="items"><li></li><li></li></ol>
+<ol reversed id="markers"><li>First<li>Second<li>Third</ol>
+<ol reversed style="counter-reset: list-item 3"><li>Fourth<li>Fifth</ol>
+<ol style="counter-reset: reversed(list-item) 0"><li>Minus one<li>Minus two</ol>
+<script>
+document.body.offsetHeight;
+const steps = document.getElementById("steps");
+steps.lastElementChild.hidden = false;
+const items = document.getElementById("items");
+items.appendChild(document.createElement("li"));
+document.body.offsetHeight;
+items.lastElementChild.style.counterIncrement = "list-item -2";
+const markers = document.getElementById("markers");
+markers.lastElementChild.value = 10;
+</script>

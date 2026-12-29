@@ -109,10 +109,10 @@ void ImportJob::read()
         fBookmarks = std::make_shared<BookmarkPart>();
         summit::BookmarkImportOptions options;
         options.sqliteLibrary = "libsqlite3.so.0";
-        fBookmarks->ok = summit::ReadImport(fSource.bookmarks, options, fBookmarks->read, fBookmarks->error);
-        if (fBookmarks->ok)
-            fBookmarks->read.source = fSource.browser;
+        fBookmarks->ok = ReadBookmarks(fSource, options, fBookmarks->read, fBookmarks->error, fReport.notes);
     }
+    if (!fCancelled)
+        fEngine = ReadSearchEngine(fSource);
     const uint32_t kinds = fKinds & (importing::Passwords | importing::Cookies | importing::OpenTabs);
     if (!kinds || fCancelled)
         return;
@@ -220,6 +220,12 @@ void ImportJob::store()
         NoteMissing(fSource, fKinds, *fImported, fReport.notes);
     // Wipes its passwords and cookies.
     fImported.reset();
+    if (!fEngine.note.empty())
+        fReport.notes.push_back(fEngine.note);
+    if (fEngine.engine && !UsesSearchEngine(Browser::shared().profile(), *fEngine.engine)) {
+        fReport.engine = fEngine.engine;
+        fReport.engineText = fSource.browser + " searches with " + fEngine.engine->name + ", Summit with " + summit::CurrentSearchEngine().name + ".";
+    }
     step();
 }
 
@@ -286,7 +292,7 @@ void ImportJob::openWindows()
     auto& browser = Browser::shared();
     size_t opened = 0, windows = 0;
     for (const auto& from : fImported->windows) {
-        auto* window = !from.tabs.empty() && browser.windowFactory ? browser.windowFactory(false) : nullptr;
+        auto* window = from.tabs.empty() ? nullptr : browser.newNormalWindow();
         if (!window)
             continue;
         ++windows;
@@ -304,8 +310,13 @@ void ImportJob::openWindows()
                     window->move(*made[i], i);
             }
         for (size_t i = 0; i < made.size(); ++i)
-            if (from.tabs[i].pinned)
-                browser.setPinned(*made[i], true);
+            if (from.tabs[i].pinned) {
+                // In every space, as in the other browser.
+                if (window->pinsOn())
+                    window->pinTab(*made[i], true, summit::kFavorites);
+                else
+                    browser.setPinned(*made[i], true);
+            }
         opened += made.size();
         fReport.window = window->id();
         if (window->delegate())
@@ -313,6 +324,15 @@ void ImportJob::openWindows()
     }
     if (opened)
         fReport.done.push_back("Opened " + importing::CountText(opened, "tab", "tabs") + " in " + importing::CountText(windows, "new window", "new windows") + ". Each loads when you go to it.");
+}
+
+std::string ImportJob::useEngine(const summit::importing::FoundEngine& engine)
+{
+    auto& browser = Browser::shared();
+    if (auto wrong = importing::UseSearchEngine(browser.profile(), engine); !wrong.empty())
+        return wrong;
+    browser.saveSoon();
+    return "Summit searches with " + engine.name + " now. Private windows keep their search engine.";
 }
 
 void ImportJob::step()

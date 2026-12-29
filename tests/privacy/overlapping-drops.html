@@ -1,0 +1,29 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Two file drops</title>
+<style>
+body { font: 18px sans-serif; }
+#take { padding: 2em; background: #def; }
+</style>
+<!-- Summit #1329. Use a disposable air/OS test profile and two local HTML
+     files with different titles. Pause that profile's NetworkProcess, drag
+     A.html and then B.html from Tracker, then resume NetworkProcess.
+     Repeat for each target and once with one drop on each target. -->
+<div id="take">Drop here to give the files to the page. Each file name should
+appear once, in the order dropped, without opening tabs.</div>
+<ol id="names"></ol>
+<p>Drop on the blank area below to open files in tabs. Check that both titles
+appear, each in its own tab.</p>
+<script>
+const target = document.getElementById("take");
+target.ondragover = event => event.preventDefault();
+target.ondrop = event => {
+    event.preventDefault();
+    for (const file of event.dataTransfer.files) {
+        const entry = document.createElement("li");
+        entry.textContent = file.name;
+        document.getElementById("names").append(entry);
+    }
+    document.title = Array.from(document.querySelectorAll("li"), item => item.textContent).join(", ");
+};
+</script>

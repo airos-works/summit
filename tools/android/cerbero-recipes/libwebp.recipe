@@ -1,0 +1,21 @@
+# -*- Mode: Python -*- vi:si:et:sw=4:sts=4:ts=4:syntax=python
+# Summit: cerbero's recipe with a current libwebp, which WebCore decodes WebP
+# images with. 1.3 split off libsharpyuv, which libwebp needs.
+# tools/android/build-deps.sh copies this into cerbero's recipes.
+
+
+class Recipe(recipe.Recipe):
+    name = 'libwebp'
+    version = '1.6.0'
+    licenses = [{License.BSD_3_Clause: ['COPYING']}]
+    stype = SourceType.TARBALL
+    btype = BuildType.AUTOTOOLS
+    # Signed by the WebP release key 6B0E 6B70 976D E303 EDF2 F601 F9C3 D6BD B823 2B5D.
+    url = 'https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-%(version)s.tar.gz'
+    tarball_checksum = 'e4ab7009bf0629fd11982d4c2aa83964cf244cffba7347ecd39019a9e38c4564'
+    allow_parallel_build = True
+    autoreconf = True
+
+    files_devel = ['include/webp', '%(libdir)s/pkgconfig/libwebp.pc', '%(libdir)s/pkgconfig/libwebpmux.pc',
+                   '%(libdir)s/pkgconfig/libwebpdemux.pc', '%(libdir)s/pkgconfig/libsharpyuv.pc']
+    files_libs = ['libwebp', 'libwebpmux', 'libwebpdemux', 'libsharpyuv']

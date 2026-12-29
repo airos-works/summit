@@ -1,18 +1,31 @@
 #include "Menu.h"
+#include "DialogLook.h"
+#include "MenuLook.h"
 #include "Browser.h"
 #include <algorithm>
+#include <cmath>
 #include <commctrl.h>
 #include <dwmapi.h>
+#include <map>
+#include <tuple>
 #include <uxtheme.h>
 
 namespace summit::win {
 
 void PopupMenu::add(const std::wstring& label, std::function<void()> action, bool enabled, bool checked, bool radio)
 {
-    fActions->push_back(std::move(action));
-    const auto id = UINT(fActions->size());
+    fActions->list.push_back(std::move(action));
+    const auto id = fActions->last();
     AppendMenuW(fMenu, MF_STRING | (enabled ? 0 : MF_GRAYED) | (checked ? MF_CHECKED : 0), id, label.c_str());
     if (checked && radio) CheckMenuRadioItem(fMenu, id, id, id, MF_BYCOMMAND);
+}
+
+void PopupMenu::icon(HBITMAP bitmap)
+{
+    MENUITEMINFOW item { sizeof(item) };
+    item.fMask = MIIM_BITMAP;
+    item.hbmpItem = bitmap;
+    if (bitmap) SetMenuItemInfoW(fMenu, fActions->last(), FALSE, &item);
 }
 
 PopupMenu PopupMenu::sub(const std::wstring& label, bool enabled)
@@ -42,12 +55,53 @@ std::wstring PopupMenu::plain(std::wstring text, size_t limit)
 
 bool PopupMenu::show(HWND owner, POINT point, UINT flags)
 {
+    tidyMenu(fMenu);
     const auto choice = TrackPopupMenuEx(fMenu, flags | TPM_RETURNCMD | TPM_RIGHTBUTTON, point.x, point.y, owner, nullptr);
-    if (choice <= 0 || size_t(choice) > fActions->size()) return false;
+    return choice > 0 && run(UINT(choice));
+}
+
+bool PopupMenu::run(UINT choice)
+{
+    if (choice <= fActions->first || choice > fActions->last()) return false;
     // The action may end the object that owns this menu.
-    auto action = std::move((*fActions)[size_t(choice) - 1]);
+    auto action = std::move(fActions->list[choice - fActions->first - 1]);
     if (action) action();
     return true;
+}
+
+HBITMAP colorDot(COLORREF ink, bool ring, int side, bool ticked, bool edged)
+{
+    static std::map<std::tuple<COLORREF, bool, int, bool, bool>, HBITMAP> made;
+    if (side <= 0) return nullptr;
+    auto& bitmap = made[{ ink, ring, side, ticked, edged }];
+    if (bitmap) return bitmap;
+    BITMAPINFO info {};
+    info.bmiHeader = { sizeof(BITMAPINFOHEADER), side, -side, 1, 32, BI_RGB };
+    void* bits = nullptr;
+    if (!(bitmap = CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, &bits, nullptr, 0))) return nullptr;
+    auto* out = static_cast<uint8_t*>(bits);
+    const double middle = side / 2.0, outer = middle - .5, inner = ring ? outer - std::max(1.5, side / 5.0) : -1;
+    const int tickInk = GetRValue(ink) * 299 + GetGValue(ink) * 587 + GetBValue(ink) * 114 > 150000 ? 0 : 255;
+    // How far a point is from a line; its ends are parts of the side.
+    const auto away = [side](double x, double y, double ax, double ay, double bx, double by) {
+        const double dx = (bx - ax) * side, dy = (by - ay) * side, along = std::clamp(((x - ax * side) * dx + (y - ay * side) * dy) / (dx * dx + dy * dy), 0., 1.);
+        return std::hypot(x - ax * side - along * dx, y - ay * side - along * dy);
+    };
+    for (int y = 0; y < side; ++y)
+        for (int x = 0; x < side; ++x, out += 4) {
+            const double from = std::hypot(x + .5 - middle, y + .5 - middle);
+            const double cover = std::clamp(outer + .5 - from, 0., 1.) * (inner > 0 ? std::clamp(from - inner + .5, 0., 1.) : 1);
+            // A tick, dark on a light color.
+            const double tick = ticked ? std::clamp(side * .07 + .5 - std::min(away(x + .5, y + .5, .27, .52, .43, .68), away(x + .5, y + .5, .43, .68, .73, .34)), 0., 1.) : 0;
+            // A grey that shows on white and on black.
+            const double edge = edged ? std::clamp(from - outer + side / 16.0 + .5, 0., 1.) : 0;
+            const auto part = [&](int value) { return uint8_t((value + (tickInk - value) * tick + (134 - value) * edge) * cover); };
+            out[0] = part(GetBValue(ink));
+            out[1] = part(GetGValue(ink));
+            out[2] = part(GetRValue(ink));
+            out[3] = uint8_t(255 * cover);
+        }
+    return bitmap;
 }
 
 // ---- Dark mode ----
@@ -81,12 +135,32 @@ void allowDarkMenus()
 
 static constexpr COLORREF darkBack = RGB(32, 36, 42), darkField = RGB(24, 27, 32), darkInk = RGB(233, 240, 242);
 
+void tipTheme(HWND tip, bool dark) { if (tip) setWindowTheme(tip, dark ? L"DarkMode_Explorer" : nullptr); }
+
 void setWindowTheme(HWND window, const wchar_t* name)
 {
     static auto function = reinterpret_cast<HRESULT(WINAPI*)(HWND, LPCWSTR, LPCWSTR)>(
         GetProcAddress(GetModuleHandleW(L"uxtheme.dll"), "SetWindowTheme"));
     if (function) function(window, name, nullptr);
 }
+
+// The dark theme leaves the text of a list's column titles black.
+static LRESULT CALLBACK headerProc(HWND list, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR)
+{
+    if (message == WM_NCDESTROY) RemoveWindowSubclass(list, headerProc, 8);
+    if (message == WM_NOTIFY) {
+        auto* draw = reinterpret_cast<NMCUSTOMDRAW*>(l);
+        if (draw->hdr.code == NM_CUSTOMDRAW && draw->hdr.hwndFrom == ListView_GetHeader(list)) {
+            if (draw->dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
+            if (draw->dwDrawStage == CDDS_ITEMPREPAINT) SetTextColor(draw->hdc, darkInk);
+            return CDRF_DODEFAULT;
+        }
+    }
+    return DefSubclassProc(list, message, w, l);
+}
+
+COLORREF dialogBack(bool dark) { return dark ? darkBack : GetSysColor(COLOR_3DFACE); }
+COLORREF dialogField(bool dark) { return dark ? darkField : GetSysColor(COLOR_WINDOW); }
 
 void themeDialog(HWND dialog, bool dark)
 {
@@ -97,14 +171,19 @@ void themeDialog(HWND dialog, bool dark)
         GetClassNameW(child, name, 64);
         // A field with a scroll bar needs the other theme: its bar stays light otherwise.
         const bool field = (!_wcsicmp(name, L"Edit") && !(GetWindowLongW(child, GWL_STYLE) & WS_VSCROLL)) || !_wcsicmp(name, L"ComboBox");
-        setWindowTheme(child, dark ? (field ? L"DarkMode_CFD" : L"DarkMode_Explorer") : nullptr);
+        const bool header = !_wcsicmp(name, WC_HEADERW);
+        setWindowTheme(child, dark ? (field ? L"DarkMode_CFD" : header ? L"DarkMode_ItemsView" : L"DarkMode_Explorer") : nullptr);
         if (!_wcsicmp(name, WC_LISTVIEWW)) {
             SendMessageW(child, LVM_SETBKCOLOR, 0, dark ? darkField : GetSysColor(COLOR_WINDOW));
             SendMessageW(child, LVM_SETTEXTBKCOLOR, 0, dark ? darkField : GetSysColor(COLOR_WINDOW));
             SendMessageW(child, LVM_SETTEXTCOLOR, 0, dark ? darkInk : GetSysColor(COLOR_WINDOWTEXT));
+            if (dark) SetWindowSubclass(child, headerProc, 8, 0);
+            else RemoveWindowSubclass(child, headerProc, 8);
         }
+        lookOfControl(child);
         return TRUE;
     }, dark);
+    lookOfButtons(dialog);
     InvalidateRect(dialog, nullptr, TRUE);
 }
 
@@ -168,7 +247,13 @@ struct Form {
     HFONT font = nullptr;
     UINT dpi = 96;
     HWND textControl = nullptr;
+    HWND* shown = nullptr;
+    ULONGLONG armed = 0; // no OK before
     void (*ready)(HWND dialog, HWND text) = nullptr;
+    std::function<FormProblem(const std::vector<std::wstring>&)> check;
+    FormProblem problem;
+    HWND problemControl = nullptr;
+    HFONT bold = nullptr;
 };
 constexpr int firstField = 100, optionID = 90, firstChoice = 1000;
 
@@ -197,13 +282,24 @@ void layoutForm(HWND dialog, Form& form)
         form.textControl = add(0, L"STATIC", form.text, SS_NOPREFIX, margin, y, width - 2 * margin, h, -1);
         y += h + px(14);
     }
+    const int whole = width - 2 * margin, half = (whole - px(12)) / 2;
     for (size_t i = 0; i < form.fields.size(); ++i) {
-        add(0, L"STATIC", form.fields[i].label, 0, margin, y, width - 2 * margin, px(20), -1);
-        y += px(21);
-        auto edit = add(WS_EX_CLIENTEDGE, L"EDIT", form.fields[i].value, WS_TABSTOP | ES_AUTOHSCROLL, margin, y, width - 2 * margin, px(26), firstField + int(i));
+        const bool beside = i && form.fields[i].beside, more = i + 1 < form.fields.size() && form.fields[i + 1].beside;
+        const int left = beside ? margin + whole - half : margin, wide = beside || more ? half : whole;
+        add(0, L"STATIC", form.fields[i].label, 0, left, y, wide, px(20), -1);
+        auto edit = add(WS_EX_CLIENTEDGE, L"EDIT", form.fields[i].value, WS_TABSTOP | ES_AUTOHSCROLL | (form.fields[i].secret ? ES_PASSWORD : 0),
+            left, y + px(21), wide, px(26), firstField + int(i));
         SendMessageW(edit, EM_SETLIMITTEXT, form.fields[i].limit, 0);
         setCue(edit, form.fields[i].hint);
-        y += px(36);
+        if (more) continue;
+        y += px(57);
+        if ((i == form.problem.field || (beside && i == form.problem.field + 1)) && !form.problem.text.empty()) {
+            const auto normal = std::exchange(form.font, form.bold);
+            const int h = height(form.problem.text);
+            form.problemControl = add(0, L"STATIC", form.problem.text, SS_NOPREFIX, margin, y - px(4), width - 2 * margin, h, -1);
+            form.font = normal;
+            y += h + px(6);
+        }
         // Nine in a row.
         const auto& choices = form.fields[i].choices;
         for (size_t c = 0; c < choices.size(); ++c)
@@ -227,9 +323,45 @@ void layoutForm(HWND dialog, Form& form)
     const int w = frame.right - frame.left, h = frame.bottom - frame.top;
     MONITORINFO monitor { sizeof(monitor) };
     GetMonitorInfoW(MonitorFromRect(&owner, MONITOR_DEFAULTTONEAREST), &monitor);
-    const auto x = std::clamp<LONG>((owner.left + owner.right - w) / 2, monitor.rcWork.left, std::max(monitor.rcWork.left, monitor.rcWork.right - w));
-    const auto top = std::clamp<LONG>(owner.top + (owner.bottom - owner.top - h) / 3, monitor.rcWork.top, std::max(monitor.rcWork.top, monitor.rcWork.bottom - h));
-    SetWindowPos(dialog, nullptr, x, top, w, h, SWP_NOZORDER);
+    if (form.problem.text.empty()) {
+        const auto at = dialogPlace(GetParent(dialog), { w, h });
+        SetWindowPos(dialog, nullptr, at.x, at.y, w, h, SWP_NOZORDER);
+        return;
+    }
+    // It grows where it stands.
+    RECT now;
+    GetWindowRect(dialog, &now);
+    SetWindowPos(dialog, nullptr, now.left, std::max<LONG>(monitor.rcWork.top, std::min<LONG>(now.top, monitor.rcWork.bottom - h)), w, h, SWP_NOZORDER);
+}
+
+void nameButtons(HWND dialog, const Form& form)
+{
+    SendMessageW(dialog, DM_SETDEFID, form.question ? IDCANCEL : IDOK, 0);
+    // The dialog manager marks OK as well: only the one Enter presses.
+    for (int id : { IDOK, IDCANCEL })
+        SendDlgItemMessageW(dialog, id, BM_SETSTYLE, (id == IDCANCEL) == form.question ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON, TRUE);
+}
+
+// The same dialog with the sentence under the field.
+void showProblem(HWND dialog, Form& form)
+{
+    for (size_t i = 0; i < form.fields.size(); ++i) form.fields[i].value = form.values[i];
+    form.problem.field = std::min(form.problem.field, form.fields.size() - 1);
+    form.values.clear();
+    SendMessageW(dialog, WM_SETREDRAW, FALSE, 0);
+    while (auto child = GetWindow(dialog, GW_CHILD)) DestroyWindow(child);
+    form.textControl = form.problemControl = nullptr;
+    layoutForm(dialog, form);
+    themeDialog(dialog, form.dark);
+    if (form.ready) form.ready(dialog, form.textControl);
+    nameButtons(dialog, form);
+    const auto field = GetDlgItem(dialog, firstField + int(form.problem.field));
+    SetFocus(field);
+    SendMessageW(field, EM_SETSEL, 0, -1);
+    SendMessageW(dialog, WM_SETREDRAW, TRUE, 0);
+    RedrawWindow(dialog, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+    MessageBeep(MB_ICONWARNING);
+    sayProblem(form.problemControl, form.problem.text);
 }
 
 INT_PTR CALLBACK formProc(HWND dialog, UINT message, WPARAM w, LPARAM l)
@@ -242,17 +374,19 @@ INT_PTR CALLBACK formProc(HWND dialog, UINT message, WPARAM w, LPARAM l)
         form->dpi = GetDpiForWindow(GetParent(dialog) ? GetParent(dialog) : dialog);
         form->font = CreateFontW(-MulDiv(12, form->dpi, 96), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
             OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+        if (form->check) form->bold = CreateFontW(-MulDiv(12, form->dpi, 96), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+            OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
         SetWindowTextW(dialog, form->title.c_str());
         layoutForm(dialog, *form);
         themeDialog(dialog, form->dark);
         if (form->ready) form->ready(dialog, form->textControl);
         auto first = GetDlgItem(dialog, form->fields.empty() ? (form->question ? IDCANCEL : IDOK) : firstField);
+        for (size_t i = 0; i < form->fields.size(); ++i)
+            if (form->fields[i].start) first = GetDlgItem(dialog, firstField + int(i));
         SetFocus(first);
+        if (form->shown) *form->shown = dialog;
         if (!form->fields.empty()) SendMessageW(first, EM_SETSEL, 0, -1);
-        SendMessageW(dialog, DM_SETDEFID, form->question ? IDCANCEL : IDOK, 0);
-        // The dialog manager marks OK as well: only the one Enter presses.
-        for (int id : { IDOK, IDCANCEL })
-            SendDlgItemMessageW(dialog, id, BM_SETSTYLE, (id == IDCANCEL) == form->question ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON, TRUE);
+        nameButtons(dialog, *form);
         return FALSE;
     }
     case WM_CTLCOLORDLG: case WM_CTLCOLORSTATIC: case WM_CTLCOLOREDIT: case WM_CTLCOLORBTN:
@@ -298,6 +432,7 @@ INT_PTR CALLBACK formProc(HWND dialog, UINT message, WPARAM w, LPARAM l)
             if (size_t(index % 100) < choices.size()) SetDlgItemTextW(dialog, firstField + index / 100, choices[size_t(index % 100)].first.c_str());
             return TRUE;
         }
+        if (LOWORD(w) == IDOK && GetTickCount64() < form->armed) return TRUE;
         if (LOWORD(w) == IDOK || LOWORD(w) == IDCANCEL) {
             if (LOWORD(w) == IDOK) {
                 for (size_t i = 0; i < form->fields.size(); ++i) {
@@ -306,6 +441,11 @@ INT_PTR CALLBACK formProc(HWND dialog, UINT message, WPARAM w, LPARAM l)
                     value.resize(size_t(GetWindowTextW(edit, value.data(), int(value.size()))));
                     form->values.push_back(std::move(value));
                 }
+                if (form->check && !form->fields.empty())
+                    if (form->problem = form->check(form->values); !form->problem.text.empty()) {
+                        showProblem(dialog, *form);
+                        return TRUE;
+                    }
                 if (form->optionText) form->option = IsDlgButtonChecked(dialog, optionID) == BST_CHECKED;
             }
             EndDialog(dialog, LOWORD(w));
@@ -313,7 +453,9 @@ INT_PTR CALLBACK formProc(HWND dialog, UINT message, WPARAM w, LPARAM l)
         }
         return FALSE;
     case WM_NCDESTROY:
+        if (form && form->shown) *form->shown = nullptr;
         if (form && form->font) DeleteObject(form->font);
+        if (form && form->bold) DeleteObject(form->bold);
         return FALSE;
     }
     return FALSE;
@@ -330,23 +472,28 @@ bool runForm(HWND owner, Form& form)
 }
 
 std::optional<std::vector<std::wstring>> askForm(HWND owner, const std::wstring& title, const std::vector<FormField>& fields,
-    const std::wstring& accept, const std::wstring& text)
+    const std::wstring& accept, const std::wstring& text, HWND* shown, std::function<FormProblem(const std::vector<std::wstring>&)> check)
 {
     Form form;
+    form.shown = shown;
     form.title = title;
     form.text = text;
     form.accept = accept;
     form.fields = fields;
+    form.check = std::move(check);
     if (!runForm(owner, form)) return std::nullopt;
     return std::move(form.values);
 }
 
-bool askQuestion(HWND owner, const std::wstring& title, const std::wstring& text, const std::wstring& accept, const wchar_t* optionText, bool* option)
+bool askQuestion(HWND owner, const std::wstring& title, const std::wstring& text, const std::wstring& accept, const wchar_t* optionText, bool* option,
+    HWND* shown, bool guarded)
 {
     Form form;
+    form.shown = shown;
+    if (guarded) form.armed = GetTickCount64() + 500;
     form.title = title;
     form.text = text;
-    form.accept = accept;
+    form.accept = accept.find(L'&') == std::wstring::npos ? L"&" + accept : accept;
     form.question = true;
     form.optionText = optionText;
     const bool accepted = runForm(owner, form);
@@ -361,6 +508,7 @@ struct Recorder {
     HWND dialog = nullptr, said = nullptr;
     std::string keys;
     std::function<std::wstring(const std::string&)> conflict;
+    ShortcutReader read;
 };
 // The field takes every key but Tab, Enter and Escape without Ctrl.
 LRESULT CALLBACK recorderProc(HWND edit, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data)
@@ -368,17 +516,20 @@ LRESULT CALLBACK recorderProc(HWND edit, UINT message, WPARAM w, LPARAM l, UINT_
     auto& recorder = *reinterpret_cast<Recorder*>(data);
     switch (message) {
     case WM_GETDLGCODE:
-        if (GetKeyState(VK_CONTROL) < 0) return DLGC_WANTALLKEYS;
+        if (GetKeyState(VK_CONTROL) < 0 || (recorder.read && GetKeyState(VK_MENU) < 0)) return DLGC_WANTALLKEYS;
         return DefSubclassProc(edit, message, w, l) & ~DLGC_HASSETSEL;
     case WM_KEYDOWN: case WM_SYSKEYDOWN: {
         MSG msg { edit, message, w, l };
-        const auto keys = pressedKeys(msg);
+        // Alt+F4 closes, as everywhere.
+        if (recorder.read && w == VK_F4 && GetKeyState(VK_MENU) < 0) break;
+        const auto [keys, label] = recorder.read ? recorder.read(msg) : std::pair(typesCharacter(msg) ? std::string() : pressedKeys(msg), std::wstring());
         if (keys.empty()) {
-            if (w != VK_CONTROL && w != VK_SHIFT && w != VK_MENU) SetWindowTextW(recorder.said, L"A shortcut has Ctrl and another key.");
+            if (typesCharacter(msg)) SetWindowTextW(recorder.said, L"These keys type a character on this keyboard. Choose others.");
+            else if (w != VK_CONTROL && w != VK_SHIFT && w != VK_MENU) SetWindowTextW(recorder.said, recorder.read ? L"A shortcut has Ctrl or Alt and another key." : L"A shortcut has Ctrl and another key.");
             return 0;
         }
         recorder.keys = keys;
-        SetWindowTextW(edit, shortcutLabel(keys).c_str());
+        SetWindowTextW(edit, recorder.read ? label.c_str() : shortcutLabel(keys).c_str());
         SetWindowTextW(recorder.said, recorder.conflict(keys).c_str());
         return 0;
     }
@@ -390,10 +541,11 @@ LRESULT CALLBACK recorderProc(HWND edit, UINT message, WPARAM w, LPARAM l, UINT_
 Recorder* recording;
 }
 
-std::optional<std::string> askShortcut(HWND owner, const std::wstring& command, std::function<std::wstring(const std::string&)> conflict)
+std::optional<std::string> askShortcut(HWND owner, const std::wstring& command, std::function<std::wstring(const std::string&)> conflict, ShortcutReader read)
 {
     Recorder recorder;
     recorder.conflict = std::move(conflict);
+    recorder.read = std::move(read);
     recording = &recorder;
     Form form;
     form.title = L"Shortcut for " + command;

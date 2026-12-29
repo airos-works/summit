@@ -50,6 +50,8 @@ class Connection(val errors: Int, val certificates: List<X509Certificate>) {
  * Settings that only Summit for Android has (not in the shared profile), kept in its own preferences file.
  */
 object AndroidSettings {
+  /** The site icons were cleared once, after the update that clears them with the history. */
+  const val ICONS_CLEARED = "iconsClearedOnce"
   const val SAFE_BROWSING = "safeBrowsing"
   /** #480: certificate authorities the person installed (Settings › Security › Encryption) are trusted for pages. */
   const val TRUST_USER_CAS = "trustUserCertificateAuthorities"

@@ -1,0 +1,29 @@
+<!doctype html>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pinch zoom across viewport changes (#989)</title>
+<style>
+body { margin: 0; height: 2500px; font: 18px sans-serif }
+input { display: block; margin: 330px 20px 0; width: 260px; height: 44px; font: inherit }
+output { display: block; font-size: 14px; white-space: pre }
+</style>
+<input value="Tap here after zooming">
+<output></output>
+<script>
+// Pinch out at the centre, tap the field, dismiss the keyboard and rotate
+// to landscape and back. Scale and left should stay at their zoomed values.
+const log = document.querySelector('output')
+let last
+function sample() {
+    const view = visualViewport
+    const state = [view.scale.toFixed(2), Math.round(view.pageLeft), Math.round(view.pageTop),
+        Math.round(view.width), Math.round(view.height)].join('  ')
+    if (state !== last) {
+        log.textContent = 'scale left top width height\n' + state
+        console.log(state)
+        last = state
+    }
+}
+visualViewport.addEventListener('scroll', sample)
+visualViewport.addEventListener('resize', sample)
+sample()
+</script>

@@ -344,7 +344,7 @@ new file mode 100644
 index 0000000000..70c1053217
 --- /dev/null
 +++ b/Source/WTF/wtf/win/SummitPGOWriter.h
-@@ -0,0 +1,82 @@
+@@ -0,0 +1,84 @@
 +/*
 + * Copyright (C) 2026 Summit contributors
 + *
@@ -402,15 +402,17 @@ index 0000000000..70c1053217
 +    }
 +    CreateDirectoryA(directory, nullptr);
 +    char path[MAX_PATH + 64];
-+    char writing[MAX_PATH + 80];
++    char writing[MAX_PATH + 96];
 +    snprintf(path, sizeof(path), "%s\\%lu-%s.profraw", directory, GetCurrentProcessId(), static_cast<const char*>(moduleName));
-+    snprintf(writing, sizeof(writing), "%s.writing", path);
-+    for (;;) {
++    // A new name each time: a helper process started during a write inherits
++    // the open file, which can then be neither moved nor deleted while the
++    // helper lives. The browser process wrote to one file for ever (#611).
++    for (unsigned number = 1;; ++number) {
 +        Sleep(10000);
-+        DeleteFileA(writing);
++        snprintf(writing, sizeof(writing), "%s.writing-%u", path, number);
 +        __llvm_profile_set_filename(writing);
-+        if (!__llvm_profile_write_file())
-+            MoveFileExA(writing, path, MOVEFILE_REPLACE_EXISTING);
++        if (__llvm_profile_write_file() || !MoveFileExA(writing, path, MOVEFILE_REPLACE_EXISTING))
++            DeleteFileA(writing);
 +    }
 +}
 +
@@ -1006,6 +1008,15 @@ index 0374c93615..86c1818bc9 100644
 +    eglContextAttributes.append(EGL_CONTEXT_VIRTUALIZATION_GROUP_ANGLE);
      eglContextAttributes.append(0);
  #endif
+@@ -457,5 +462,7 @@ bool GraphicsContextGLEGL::platformInitializeContext()
+     eglContextAttributes.append(EGL_NONE);
+ 
+-#if USE(SUMMIT)
++#if USE(SUMMIT) && !PLATFORM(WIN)
++    // (Not on Windows: there every WebGL context is the GPU process's, made
++    // and drawn on the thread that also composites, and has to share with it.)
+     if (!isMainThread() && !isWebGLThreadSummit()) {
+         // Worker OffscreenCanvas publishes CPU snapshots/ImageBitmaps. It has
 diff --git a/Source/WebCore/platform/graphics/haiku/DashResourceLoaderHaiku.cpp b/Source/WebCore/platform/graphics/haiku/DashResourceLoaderHaiku.cpp
 index ca5f86db29..c0803fae67 100644
 --- a/Source/WebCore/platform/graphics/haiku/DashResourceLoaderHaiku.cpp
@@ -2003,10 +2014,10 @@ index d4285a89b6..9618401140 100644
  #include <cstdio>
  #include <cstring>
 diff --git a/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp b/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp
-index 31aab270fe..48e5a088d5 100644
+index 89b66e1a51..0c755eb23f 100644
 --- a/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp
 +++ b/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp
-@@ -778,4 +778,7 @@ void ImageBufferSkiaAcceleratedBackend::prepareForDisplayOnRasterThreadHaiku()
+@@ -928,4 +928,7 @@ void ImageBufferSkiaAcceleratedBackend::prepareForDisplayOnRasterThreadHaiku()
      ensureRasterSurfaceAfterContextLossHaiku();
      COUNT_CANVAS_EVENT_HAIKU(Prepare);
 +#if !USE(COORDINATED_GRAPHICS)
@@ -2014,12 +2025,14 @@ index 31aab270fe..48e5a088d5 100644
 +#else
      if (!m_layerContentsDisplayDelegate) {
          COUNT_CANVAS_EVENT_HAIKU(PrepareNoDelegate);
-@@ -818,4 +821,5 @@ void ImageBufferSkiaAcceleratedBackend::prepareForDisplayOnRasterThreadHaiku()
+@@ -974,6 +977,7 @@ void ImageBufferSkiaAcceleratedBackend::prepareForDisplayOnRasterThreadHaiku()
+         m_layerContentsDisplayDelegate->setDisplayBuffer(makeUnique<CoordinatedPlatformLayerBufferSkiaImage>(WTF::move(image), alphaMode, WTF::move(frame)));
      }
  #endif
-+#endif
++#endif // USE(COORDINATED_GRAPHICS)
  }
  
+ RefPtr<NativeImage> ImageBufferSkiaAcceleratedBackend::createNativeImageReferenceOnRasterThreadHaiku()
 diff --git a/Source/WebCore/platform/graphics/texmap/TextureMapperLayer.cpp b/Source/WebCore/platform/graphics/texmap/TextureMapperLayer.cpp
 index 6087643573..70627ec0ee 100644
 --- a/Source/WebCore/platform/graphics/texmap/TextureMapperLayer.cpp
@@ -2468,16 +2481,18 @@ index 3ee53f4359..51aa5c74c2 100644
  // The compiled-script cache (SummitBytecodeCache.cpp, summit#461): only the
  // folders of sites this web process has loaded pages of, as for cookies.
 diff --git a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.h b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.h
-index abe9ca6a95..3905348eb4 100644
+index d2e4fcb9628dcdd11310d80d8bdf5f405c1ff4ba..47efc6deb5ded01228a884b9142a46d17ed0f747 100644
 --- a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.h
 +++ b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.h
-@@ -462,5 +462,5 @@ private:
- 
-     void createSocketChannel(const WebCore::ResourceRequest&, const String& protocol, WebCore::WebSocketIdentifier, WebPageProxyIdentifier, std::optional<WebCore::FrameIdentifier>, std::optional<WebCore::PageIdentifier>, IPC::Untrusted<WebCore::ClientOrigin>&&, bool hadMainFrameMainResourcePrivateRelayed, bool allowPrivacyProxy, OptionSet<WebCore::AdvancedPrivacyProtections>, WebCore::StoredCredentialsPolicy, WebCore::IsInitiatedByWorker, const WebCore::FetchingWorkerIdentifier&);
+@@ -495,7 +495,7 @@ private:
+     void mayReachCallServerSummit(const URL&, WebPageProxyIdentifier, WebCore::FrameIdentifier, IPC::Untrusted<WebCore::ClientOrigin>&&, WebCore::IPAddressSpace, bool localNetworkAllowed, bool loopbackNetworkAllowed, CompletionHandler<void(bool)>&&);
+ #endif
+     void createSocketChannel(const WebCore::ResourceRequest&, const String& protocol, WebCore::WebSocketIdentifier, WebPageProxyIdentifier, std::optional<WebCore::FrameIdentifier>, std::optional<WebCore::PageIdentifier>, IPC::Untrusted<WebCore::ClientOrigin>&&, bool hadMainFrameMainResourcePrivateRelayed, bool allowPrivacyProxy, OptionSet<WebCore::AdvancedPrivacyProtections>, WebCore::StoredCredentialsPolicy, WebCore::IsInitiatedByWorker, const WebCore::FetchingWorkerIdentifier&, WebCore::IPAddressSpace clientAddressSpace, bool localNetworkAllowedByPermissionsPolicy, bool loopbackNetworkAllowedByPermissionsPolicy);
 -#if USE(SUMMIT)
 +#if USE(SUMMIT) && OS(UNIX)
      void openBytecodeCacheSummit(IPC::Untrusted<WebCore::RegistrableDomain>&&, const String& name, CompletionHandler<void(UnixFileDescriptor&&)>&&);
      void writeBytecodeCacheSummit(IPC::Untrusted<WebCore::RegistrableDomain>&&, const String& name, uint64_t replacing, WebCore::SharedMemory::Handle&&);
+     bool bytecodeCacheSiteAllowedSummit(const WebCore::RegistrableDomain&) const;
 diff --git a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.messages.in b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.messages.in
 index 84917bbfc4..7e18c4a8eb 100644
 --- a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.messages.in
@@ -2490,26 +2505,31 @@ index 84917bbfc4..7e18c4a8eb 100644
      // Compiled scripts kept between visits (SummitBytecodeCache.cpp, summit#461).
      OpenBytecodeCacheSummit(IPC::Untrusted<WebCore::RegistrableDomain> site, String name) -> (UnixFileDescriptor file) Synchronous
 diff --git a/Source/WebKit/Platform/summit/SummitContentBlockerWPE.cpp b/Source/WebKit/Platform/summit/SummitContentBlockerWPE.cpp
-index db86a88d63..1709f2efa7 100644
+index 1d50d0a02f570aaff251dc332e5d5d648ed4ec33..6ccbff694dc9ae523db1a81c773666a6d6bd2811 100644
 --- a/Source/WebKit/Platform/summit/SummitContentBlockerWPE.cpp
 +++ b/Source/WebKit/Platform/summit/SummitContentBlockerWPE.cpp
-@@ -4,5 +4,5 @@
+@@ -3,7 +3,7 @@
+ #include "config.h"
  #include "SummitContentBlockerWPE.h"
  
 -#if ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT) && PLATFORM(WPE)
 +#if ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT) && (PLATFORM(WPE) || PLATFORM(WIN))
  
  #include "APIContentRuleList.h"
-@@ -13,5 +13,7 @@
+ #include "APIContentRuleListStore.h"
+@@ -13,7 +13,9 @@
  #include "APIWebsitePolicies.h"
  #include "NetworkProcessProxy.h"
+ #include "RemoteWorkerSessionsSummit.h"
 +#if USE(SOUP)
  #include "SummitSecureDNSSoup.h"
 +#endif
  #include "WebCompiledContentRuleList.h"
  #include "WebFrameProxy.h"
-@@ -23,5 +25,13 @@
+ #include "WebPageProxy.h"
+@@ -24,7 +26,15 @@
  #include <WebCore/ContentRuleListResults.h>
+ #include <WebCore/RegistrableDomain.h>
  #include <algorithm>
 +#if PLATFORM(WIN)
 +using guint64 = uint64_t;
@@ -2522,7 +2542,9 @@ index db86a88d63..1709f2efa7 100644
 +#endif
  #include <wtf/FastMalloc.h>
  #include <wtf/FileSystem.h>
-@@ -302,5 +312,7 @@ RefPtr<API::WebsitePolicies> SummitContentBlockerWPE::navigationPolicies(WebPage
+ #include <wtf/MonotonicTime.h>
+@@ -355,7 +365,9 @@ RefPtr<API::WebsitePolicies> SummitContentBlockerWPE::navigationPolicies(WebPage
+     bool contentBlockerOff = !blockingLevel;
      // The network process checks the page's requests for cloaked trackers
      // only while its blocker is on (#484).
 +#if USE(SOUP)
@@ -2530,7 +2552,9 @@ index db86a88d63..1709f2efa7 100644
 +#endif
      HashSet<String> off;
      for (auto& identifier : m_active) {
-@@ -375,5 +387,9 @@ void SummitContentBlockerWPE::setCloakedTrackerHosts(Vector<uint64_t>&& sortedHo
+         if (contentBlockerOff || (blockingLevel < 2 && identifier.endsWith("-aggressive"_s))
+@@ -427,7 +439,11 @@ void SummitContentBlockerWPE::networkEvent(WebPageProxy& page, const String& kin
+ void SummitContentBlockerWPE::setCloakedTrackerHosts(Vector<uint64_t>&& sortedHostHashes)
  {
      ASSERT(RunLoop::isMain());
 +#if USE(SOUP)
@@ -2540,7 +2564,9 @@ index db86a88d63..1709f2efa7 100644
 +#endif
  }
  
-@@ -399,5 +415,9 @@ typedef void (*WebKitSummitProtectionEventFunc)(guint64 page, const char* kind,
+ void SummitContentBlockerWPE::navigationCommitted(WebPageProxy& page, API::Navigation* navigation)
+@@ -451,7 +467,11 @@ typedef void (*WebKitSummitContentRuleListReadyFunc)(guint64 request, const char
+ typedef void (*WebKitSummitProtectionEventFunc)(guint64 page, const char* kind, const char* url, const char* list, const char* type,
      const char* cname, const char* pageURL, gpointer userData);
  // Exported by webkitglib-symbols.map (webkit_*).
 +#if PLATFORM(WIN)
@@ -2550,44 +2576,58 @@ index db86a88d63..1709f2efa7 100644
 +#endif
  extern "C" {
  SUMMIT_BLOCKER_EXPORT void webkit_summit_content_blocker_compile(const char* storePath, const char* identifier, const char* sourcePath, guint64 request,
-@@ -416,5 +436,7 @@ SUMMIT_BLOCKER_EXPORT void webkit_summit_content_blocker_set_event_handler(WebKi
+     WebKitSummitContentRuleListReadyFunc, gpointer userData);
+@@ -468,10 +488,12 @@ SUMMIT_BLOCKER_EXPORT void webkit_summit_content_blocker_set_session_site_policy
+ SUMMIT_BLOCKER_EXPORT void webkit_summit_content_blocker_set_event_handler(WebKitSummitProtectionEventFunc, gpointer userData);
  // CNAME uncloaking (#484): the hosts of the blocker's tracker rules (count
  // names; none turns it off).
 +#if USE(SOUP)
  SUMMIT_BLOCKER_EXPORT void webkit_summit_content_blocker_set_cloaked_tracker_hosts(const char* const* hosts, gsize count);
+ // They come within moments: requests of the first page to other hosts than its
+ // own wait for them, until 2 s after this at most (#865).
+ SUMMIT_BLOCKER_EXPORT void webkit_summit_content_blocker_cloaked_tracker_hosts_follow(void);
 +#endif
  }
  
-@@ -478,4 +500,5 @@ void webkit_summit_content_blocker_set_lists(const char* const* identifiers, gsi
+ static void onMainThreadWPE(Function<void()>&& operation)
+@@ -533,6 +555,7 @@ void webkit_summit_content_blocker_set_lists(const char* const* identifiers, gsi
+     });
  }
  
 +#if USE(SOUP)
  void webkit_summit_content_blocker_set_cloaked_tracker_hosts(const char* const* hosts, gsize count)
  {
-@@ -495,4 +518,6 @@ void webkit_summit_content_blocker_set_cloaked_tracker_hosts(const char* const*
+     // Only their hashes are kept (SummitSecureDNSSoup.h).
+@@ -557,6 +580,8 @@ void webkit_summit_content_blocker_cloaked_tracker_hosts_follow(void)
+     });
  }
  
 +#endif
 +
  void webkit_summit_content_blocker_set_site_policy(const char* policy, const char* site, gint32 value)
  {
-@@ -542,3 +567,3 @@ void webkit_summit_content_blocker_set_event_handler(WebKitSummitProtectionEvent
+     onMainThreadWPE([policy = fromC(policy), site = fromC(site), value] {
+@@ -604,4 +629,4 @@ void webkit_summit_content_blocker_set_event_handler(WebKitSummitProtectionEvent
+     });
  }
  
 -#endif // ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT) && PLATFORM(WPE)
 +#endif // ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT) && (PLATFORM(WPE) || PLATFORM(WIN))
 diff --git a/Source/WebKit/Platform/summit/SummitContentBlockerWPE.h b/Source/WebKit/Platform/summit/SummitContentBlockerWPE.h
-index f3e1b41fd5..2870992527 100644
+index e4a2ed8a61b8e48d2344b473a3574a384a7b8343..2e78816f5a03c5966b4daa5c75d30e85b066d621 100644
 --- a/Source/WebKit/Platform/summit/SummitContentBlockerWPE.h
 +++ b/Source/WebKit/Platform/summit/SummitContentBlockerWPE.h
-@@ -3,5 +3,5 @@
+@@ -2,7 +2,7 @@
+ 
  #pragma once
  
 -#if ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT) && PLATFORM(WPE)
 +#if ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT) && (PLATFORM(WPE) || PLATFORM(WIN))
  
+ #include <WebCore/RegistrableDomain.h>
  #include <pal/SessionID.h>
-@@ -112,3 +112,3 @@ private:
+@@ -122,4 +122,4 @@ private:
+ 
  } // namespace WebKit
  
 -#endif // ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT) && PLATFORM(WPE)
@@ -3508,7 +3548,7 @@ index 87c02caf12..0529a9dada 100644
 +
  set(USE_ANGLE_EGL ON)
  
-@@ -136,4 +139,52 @@ SET_AND_EXPOSE_TO_BUILD(HAVE_GL_FENCE ON)
+@@ -136,4 +139,61 @@ SET_AND_EXPOSE_TO_BUILD(HAVE_GL_FENCE ON)
  SET_AND_EXPOSE_TO_BUILD(ENABLE_DEVELOPER_MODE ${DEVELOPER_MODE})
  
 +# Profile-guided optimization with Clang, as Summit for Android has it
@@ -3521,13 +3561,22 @@ index 87c02caf12..0529a9dada 100644
 +if (SUMMIT_WINDOWS_PGO STREQUAL "generate")
 +    # Indirect-call targets are profiled (hot virtual calls become checked
 +    # direct calls); memcpy/memset sizes are not (see OptionsWPE.cmake).
-+    add_compile_options(-fprofile-generate "SHELL:-mllvm -pgo-instr-memop=false")
++    # C and C++ only: compile options reach the resource compiler too.
++    add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:-fprofile-generate;SHELL:-mllvm -pgo-instr-memop=false>")
 +    add_compile_definitions(SUMMIT_PGO_GENERATE)
 +    # lld-link is called directly, so name Clang's profile runtime, which
 +    # lives beside its builtins library.
 +    execute_process(COMMAND ${CMAKE_CXX_COMPILER} /clang:-print-libgcc-file-name /clang:--rtlib=compiler-rt
 +        OUTPUT_VARIABLE _summit_builtins OUTPUT_STRIP_TRAILING_WHITESPACE)
 +    string(REPLACE "clang_rt.builtins" "clang_rt.profile" _summit_profile_runtime "${_summit_builtins}")
++    # A Linux host's Clang has no Windows runtimes: tools/windows/build-engine.sh
++    # names the one of LLVM's Windows release.
++    set(SUMMIT_WINDOWS_PROFILE_RUNTIME "" CACHE FILEPATH "clang_rt.profile-x86_64.lib (empty: beside the compiler)")
++    if (SUMMIT_WINDOWS_PROFILE_RUNTIME)
++        set(_summit_profile_runtime "${SUMMIT_WINDOWS_PROFILE_RUNTIME}")
++        # Its objects ask for the runtime by the name a Linux Clang gives it.
++        add_link_options(/nodefaultlib:clang_rt.profile.lib)
++    endif ()
 +    if (NOT EXISTS "${_summit_profile_runtime}")
 +        message(FATAL_ERROR "Clang's profile runtime is missing: ${_summit_profile_runtime}")
 +    endif ()
@@ -3536,7 +3585,7 @@ index 87c02caf12..0529a9dada 100644
 +    if (NOT EXISTS "${SUMMIT_WINDOWS_PGO}")
 +        message(FATAL_ERROR "SUMMIT_WINDOWS_PGO: no such profile: ${SUMMIT_WINDOWS_PGO}")
 +    endif ()
-+    add_compile_options(-fprofile-use=${SUMMIT_WINDOWS_PGO} -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -Wno-backend-plugin)
++    add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:-fprofile-use=${SUMMIT_WINDOWS_PGO};-Wno-profile-instr-unprofiled;-Wno-profile-instr-out-of-date;-Wno-backend-plugin>")
 +endif ()
 +# ThinLTO (LTO_MODE=thin, WebKitCompilerFlags.cmake): lld-link's code
 +# generation threads each hold a slice of WebKit2.dll in memory, so cap them
@@ -3847,3 +3896,31 @@ index 359b9eea4568127d445d4dea8ab2faa397b77240..e0f3240662f246cc77d21fee5abccc61
 +
      return nullptr;
  }
+diff --git a/Source/WebKit/UIProcess/API/C/WKDownloadRef.cpp b/Source/WebKit/UIProcess/API/C/WKDownloadRef.cpp
+index a3a23dbb45..e763a1ad3a 100644
+--- a/Source/WebKit/UIProcess/API/C/WKDownloadRef.cpp
++++ b/Source/WebKit/UIProcess/API/C/WKDownloadRef.cpp
+@@ -36,4 +36,8 @@
+ #include "WKDownloadClient.h"
+ #include "WebPageProxy.h"
++#if USE(SUMMIT) && PLATFORM(WIN)
++#include "WebProcessPool.h"
++#include "WebsiteDataStore.h"
++#endif
+ 
+ namespace API {
+@@ -45,4 +49,14 @@ template<> struct ClientTraits<WKDownloadClientBase> {
+ using namespace WebKit;
+ 
++#if USE(SUMMIT) && PLATFORM(WIN)
++// Downloads a URL that no page asks for now, to try a failed download again.
++// The caller owns the result.
++extern "C" WK_EXPORT WKDownloadRef WKSummitStartDownload(WKContextRef context, WKWebsiteDataStoreRef dataStore, WKURLRef url)
++{
++    WebCore::ResourceRequest request { URL { toWTFString(url).impl() } };
++    return toAPILeakingRef(protect(toImpl(context))->download(*protect(toImpl(dataStore)), nullptr, request, std::nullopt));
++}
++#endif
++
+ WKTypeID WKDownloadGetTypeID()
+ {

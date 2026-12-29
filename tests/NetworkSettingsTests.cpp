@@ -1,4 +1,6 @@
+#include "core/ExtensionProxyStart.h"
 #include "core/NetworkSettings.h"
+#include "core/WebAppIcon.h"
 #include <iostream>
 
 using namespace summit::network;
@@ -69,6 +71,16 @@ int main()
     Expect(ResolveSecureDNS(custom, {}).mode == "system", "custom URL must be https");
     Expect(ResolveSecureDNS({ "off", "cloudflare", "", "" }, { "1.1.1.1" }).mode == "system", "off");
 
+    {
+        auto inherit = PrivateProxy("  ");
+        auto http = PrivateProxy(" http://proxy.example:3128/ ");
+        auto socks = PrivateProxy("socks5://[::1]:1080");
+        Expect(inherit && !inherit->Manual(), "blank private proxy follows the profile");
+        Expect(http && http->http == http->https && http->http == "proxy.example:3128" && http->bypass.empty(), "private HTTP server carries both schemes");
+        Expect(socks && socks->socksResolves && socks->bypass.empty() && PrivateProxyAddress(*socks) == "socks5://[::1]:1080", "private SOCKS server also looks up names");
+        for (auto bad : { "socks5://", "file:///tmp/pac", "http://user@host", "server:", "bad:70000", "bad/name" })
+            Expect(!PrivateProxy(bad), "a malformed private proxy is refused");
+    }
     Expect(ValidHostPort("proxy.example:3128") && ValidHostPort("10.0.0.1") && ValidHostPort("[::1]:1080"), "host:port");
     Expect(!ValidHostPort("") && !ValidHostPort("a b:1") && !ValidHostPort("x:99999") && !ValidHostPort("::1:80"), "bad host:port");
 
@@ -85,7 +97,22 @@ int main()
     Expect(ProxyFor(proxy, "https://a.example/") == std::optional<std::string>("socks5://127.0.0.1:9050"), "local DNS");
     proxy = { .mode = "manual", .http = "proxy.example:3128", .bypass = "" };
     Expect(ProxyFor(proxy, "https://a.example/") == std::optional<std::string>("http://proxy.example:3128"), "HTTP proxy for https");
+    Expect(ProxyToOfferForHttps(proxy) == "proxy.example:3128", "the HTTP proxy is offered for https");
+    Expect(proxy.https.empty(), "and not taken by itself");
+    proxy.mode = "none";
+    Expect(ProxyToOfferForHttps(proxy).empty(), "nothing to say while the fields are not used");
+    proxy.mode = "system";
+    Expect(ProxyToOfferForHttps(proxy).empty(), "nor with the system's settings");
+    proxy.mode = "manual";
+    proxy.socks = "127.0.0.1:9050";
+    Expect(ProxyToOfferForHttps(proxy).empty(), "SOCKS carries https already");
+    proxy.socks = " ";
+    Expect(!ProxyToOfferForHttps(proxy).empty(), "a blank is no proxy");
+    proxy.socks.clear();
+    Expect(ProxyToOfferForHttps({ .mode = "manual", .https = "secure.example:8443" }).empty(), "only HTTPS filled");
+    Expect(ProxyToOfferForHttps({ .mode = "manual" }).empty(), "nothing filled");
     proxy.https = "secure.example:8443";
+    Expect(ProxyToOfferForHttps(proxy).empty(), "https has its own");
     Expect(ProxyFor(proxy, "https://a.example/") == std::optional<std::string>("http://secure.example:8443"), "HTTPS proxy");
 
     NetworkChoices choices;
@@ -101,6 +128,7 @@ int main()
     Expect(!nlohmann::json::parse(EngineSettingsJSON(choices, {}, true, true)).contains("processDefault"), "a private session never is");
     Expect(!nlohmann::json::parse(EngineSettingsJSON(choices, {}, false)).contains("processDefault"), "a container's is not");
 
+    choices.proxy.withoutScript = "http://intranet.example/proxy.pac";
     const auto round = FromJSON(ToJSON(choices));
     Expect(round == choices, "profile round trip");
     Expect(FromJSON(nlohmann::json::parse(R"({"proxy":{"mode":"weird"},"secureDNS":{"mode":"x"}})")) == NetworkChoices(),
@@ -128,6 +156,8 @@ int main()
         Expect(FromJSON(ToJSON(tlsChoices)).proxy.tls, "TLS proxy round trip");
     }
     Expect(ProxyFromExtension(nlohmann::json::parse(R"({"mode":"direct"})"))->mode == "none", "Chrome direct");
+    Expect(!ProxyFromExtension(nlohmann::json::parse(R"({"mode":"system"})")) && !ProxyFromExtension(nlohmann::json::parse(R"({"proxyType":"system"})"))
+        && !ProxyFromExtension(nlohmann::json::parse(R"({"mode":"system","proxyType":"system"})")), "an extension's \"system\" leaves Preferences' proxy in force");
     chrome = ProxyFromExtension(nlohmann::json::parse(R"({"mode":"pac_script","pacScript":{"url":"http://x/p.pac"}})"));
     Expect(chrome && chrome->mode == "pac" && chrome->pacURL == "http://x/p.pac", "Chrome PAC URL");
     auto firefox = ProxyFromExtension(nlohmann::json::parse(R"({"proxyType":"manual","http":"http://proxy.example:3128","httpProxyAll":true,"passthrough":"localhost, .lan"})"));
@@ -147,6 +177,62 @@ int main()
     Expect(ProxyFromWindows("http://proxy.example/", "").https == "proxy.example:80", "Windows' proxy with a scheme and no port");
     Expect(ProxyFromWindows("socks5://127.0.0.1:9050", "").socks == "127.0.0.1:9050", "Windows' SOCKS proxy");
     Expect(ProxyFromWindows("", "*.x").mode == "none" && ProxyFromWindows("bad/host:1", "").mode == "none", "Windows without a usable proxy");
+
+    Expect(std::string(RedirectProtocols("HTTPS://a.example/")) == "https" && std::string(RedirectProtocols("http://a.example/")) == "http,https",
+        "https stays https");
+    for (const char* address : {"127.0.0.1", "10.1.2.3", "192.168.1.1", "172.16.0.1", "172.31.255.255", "169.254.1.1", "100.64.0.1", "0.0.0.0",
+             "224.0.0.1", "::1", "::", "fe80::1%eth0", "fd12::1", "ff02::1", "::ffff:192.168.1.1", "1.2.3", "x"})
+        Expect(IsLocalAddress(address), address);
+    for (const char* address : {"93.184.215.14", "172.15.0.1", "172.32.0.1", "100.63.0.1", "100.128.0.1", "11.0.0.1", "2606:4700::1111", "::ffff:8.8.8.8"})
+        Expect(!IsLocalAddress(address), address);
+    using summit::MayFetchForPage;
+    const std::string page = "https://site.example/app/";
+    Expect(MayFetchForPage(page, "https://cdn.example/i.png", "93.184.215.14") && MayFetchForPage(page, "https://cdn.example/i.png", ""), "a public icon");
+    Expect(!MayFetchForPage(page, "https://cdn.example/i.png", "192.168.1.1"), "a public name that leads to the local network");
+    for (const char* url : {"http://192.168.1.1/i.png", "http://localhost:8080/i.png", "http://router/i.png", "http://nas.local/i.png", "http://[::1]/i.png",
+             "http://0x7f.1/i.png", "http://2130706433/i.png"})
+        Expect(!MayFetchForPage(page, url, "") && MayFetchForPage("http://192.168.1.5:3000/", url, "192.168.1.1"), url);
+    Expect(MayFetchForPage(page, "https://site.example/i.png", "10.0.0.5"), "the page's own host");
+
+    Expect(CurlProxy("direct://") == "" && !CurlProxy("") && !CurlProxy("host:1") && !CurlProxy("http://") && !CurlProxy("quic://p.example:1"),
+        "no proxy, and proxies that cannot be used");
+    Expect(CurlProxy("http://name:pass%20word@p.example:3128/") == "http://name:pass%20word@p.example:3128" && CurlProxy("HTTPS://p.example:443") == "https://p.example:443",
+        "HTTP proxies");
+    Expect(CurlProxy("socks://p.example:1080") == "socks5h://p.example:1080" && CurlProxy("socks5://[::1]:1080") == "socks5h://[::1]:1080"
+            && CurlProxy("socks4://p.example:1080") == "socks4a://p.example:1080", "SOCKS proxies look the names up");
+    ResolvedDNS dns;
+    dns.url = "https://dns.quad9.net/dns-query";
+    Expect(CurlResolveEntry(dns).empty(), "no known addresses");
+    dns.bootstrap = { "9.9.9.9", "2620:fe::fe" };
+    Expect(CurlResolveEntry(dns) == "dns.quad9.net:443:9.9.9.9,[2620:fe::fe]", "a provider's known addresses");
+    dns.url = "https://dns.example:8443/q";
+    Expect(CurlResolveEntry(dns) == "dns.example:8443:9.9.9.9,[2620:fe::fe]", "a provider's port");
+
+    {
+        using State = SavedExtensionProxy::State;
+        const auto state = nlohmann::json::parse(R"({"PermissionGrants":{"version":1,"permissions":{"proxy":0}},"ProxySettings":{"value":{"mode":"direct"}}})");
+        Expect(SavedProxyValue(state).value("mode", "") == "direct", "the saved value");
+        auto without = state;
+        without["PermissionGrants"]["permissions"] = nlohmann::json::object();
+        Expect(SavedProxyValue(without).is_null() && SavedProxyValue(nlohmann::json(3)).is_null() && SavedProxyValue({}).is_null(), "no permission, no value");
+        const auto value = SavedProxyValue(state);
+        std::vector<SavedExtensionProxy> all { { "Old", 1, true, true, State::Waiting, value }, { "New", 2, true, false, State::Waiting, value } };
+        auto name = [&](bool privateSession, const char* running) {
+            const auto* saved = SavedProxyInForce(all, privateSession, running);
+            return saved ? saved->name : std::string();
+        };
+        Expect(name(false, "") == "New" && name(true, "") == "Old", "the newest one, and in private windows the newest allowed there");
+        all[0].state = State::Running;
+        Expect(name(false, "Old") == "New" && name(true, "Old").empty(), "an older one that runs does not replace it");
+        all[1].state = State::Failed;
+        Expect(name(false, "Old") == "New", "nor when the newer one cannot be loaded");
+        all[1].state = State::Running;
+        Expect(name(false, "New").empty() && name(false, "").empty(), "one that runs speaks for itself, also when it cleared its proxy");
+        all[0].state = State::Waiting;
+        Expect(name(false, "New").empty() && name(false, "") == "Old", "an older one counts when the newer has none");
+        all[0].enabled = false;
+        Expect(name(false, "").empty() && name(true, "").empty(), "one that was turned off does not");
+    }
 
     if (failures) {
         std::cerr << failures << " failure(s)\n";

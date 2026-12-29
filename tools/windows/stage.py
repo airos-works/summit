@@ -10,14 +10,35 @@ repo = pathlib.Path(__file__).resolve().parents[2]
 # Imports supplied by Windows 10/11. Missing third-party libraries fail the
 # build here, instead of giving the user a missing-DLL error at startup.
 system = set("""
-advapi32 avrt bcrypt bcryptprimitives comctl32 comdlg32 cfgmgr32 crypt32 cryptbase cryptui
+advapi32 avrt bcrypt bcryptprimitives comctl32 comdlg32 cfgmgr32 credui crypt32 cryptbase cryptui
 d2d1 d3d9 d3d11 d3d12 d3dcompiler_47 dbghelp dcomp dnsapi dwrite dwmapi dxgi dxva2
 evr gdi32 gdiplus glu32 imm32 iphlpapi kernel32 kernelbase mfuuid mf mfcore mfplat
 mfreadwrite mmdevapi msimg32 msvcrt ncrypt netapi32 normaliz ntdll ole32 oleaut32
-opengl32 powrprof propsys psapi rpcrt4 runtimeobject secur32 setupapi shell32 shlwapi
+opengl32 powrprof prntvpt propsys psapi rpcrt4 runtimeobject secur32 setupapi shell32 shlwapi
 shcore user32 userenv usp10 uxtheme version winhttp wininet winmm winspool wintrust
 winusb wsock32 ws2_32 wtsapi32 windowscodecs xinput1_4 xaudio2_9 combase rometadata urlmon
 """.split())
+
+# Libraries that unpack what a site sends, and the oldest version without a
+# known hole. A cached build must not bring an older one back: each DLL's own
+# version function is asked, before the installer is made.
+oldest = {
+    "brotlidec.dll": ("BrotliDecoderVersion", 0x1002001),  # CVE-2026-111497
+    "zstd.dll": ("ZSTD_versionNumber", 10600),
+    "jxl.dll": ("JxlDecoderVersion", 13000),
+    "libwebp.dll": ("WebPGetDecoderVersion", 0x10600),
+}
+
+
+def check_version(library):
+    function, wanted = oldest[library.name.lower()]
+    code = subprocess.check_output(["llvm-objdump-20", "-d", "--no-show-raw-insn", f"--disassemble-symbols={function}", library], text=True)
+    # The whole function returns a constant.
+    found = re.search(r"\bmovl\s+\$(0x[0-9a-f]+|\d+), %eax.*\n.*\bretq?\b", code)
+    if not found:
+        raise SystemExit(f"{library.name}: no version found in {function}")
+    if int(found[1], 0) < wanted:
+        raise SystemExit(f"{library.name} is too old: {function} gives {found[1]}, at least {wanted:#x} is needed.")
 
 
 def stage(root, dest, commit):
@@ -80,12 +101,20 @@ def stage(root, dest, commit):
         if symbol not in exports[library]:
             raise SystemExit(f"{library.name} does not export {symbol} required by {binary.name}")
 
+    staged = {library.name.lower(): library for library in seen}
+    for name in oldest:
+        if name not in staged:
+            raise SystemExit(f"{name} is not part of the package. Is it linked into another library now?")
+        check_version(staged[name])
+
     resources = engine / "WebKit.resources"
     for part in ("WebInspectorUI", "media-controls", "quirks", "icons"):
         if not (resources / part).is_dir():
             raise SystemExit(f"Missing WebKit resource directory: {part}")
     shutil.copytree(resources, dest / resources.name)
     shutil.copy2(repo / "resources/ct/logs.cnf", dest)
+    # The network process looks for it beside the program (NetworkSessionCurl.cpp).
+    shutil.copy2(repo / "resources/hsts/preload.bin", dest / "hsts-preload.bin")
     shutil.copytree(repo / "resources/content-blocker", dest / "content-blocker")
     licenses = dest / "Licenses"
     licenses.mkdir()

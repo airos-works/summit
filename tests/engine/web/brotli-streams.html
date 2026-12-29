@@ -1,0 +1,65 @@
+<!doctype html>
+<title>Testing Brotli streams</title>
+<script>
+async function exercise() {
+    const bytes = new Uint8Array([11, 1, 128, 97, 98, 99, 3]); // "abc"
+    const empty = new Uint8Array();
+    function convert(input, transform) {
+        const source = new ReadableStream({
+            start(controller) {
+                for (const chunk of input)
+                    controller.enqueue(chunk);
+                controller.close();
+            }
+        });
+        return new Response(source.pipeThrough(transform)).arrayBuffer().then(buffer => new Uint8Array(buffer));
+    }
+    function decode(...chunks) {
+        return convert(chunks, new DecompressionStream("brotli"));
+    }
+    for (let i = 0; i <= bytes.length; ++i) {
+        const plain = await decode(bytes.subarray(0, i), empty, bytes.subarray(i));
+        if (plain.join() !== "97,98,99")
+            throw new Error("Lost bytes at split " + i);
+    }
+    for (const input of [empty, new Uint8Array(95000).fill(33), Uint8Array.of(0, 254, 42)]) {
+        const compressed = await convert([empty, input.subarray(0, 100), input.subarray(100)], new CompressionStream("brotli"));
+        const result = await decode(compressed.subarray(0, 1), compressed.subarray(1));
+        if (result.length !== input.length || result.some((byte, i) => byte !== input[i]))
+            throw new Error("Round trip of " + input.length + " bytes failed");
+    }
+    for (const chunks of [[], [bytes.subarray(0, -1)], [Uint8Array.of(255, 255)], [bytes, bytes]]) {
+        try {
+            await decode(...chunks);
+            throw new Error("Accepted an invalid stream");
+        } catch (error) {
+            if (!(error instanceof TypeError))
+                throw error;
+        }
+    }
+    const ds = new DecompressionStream("brotli");
+    const reader = ds.readable.getReader();
+    const write = ds.writable.getWriter().write(Uint8Array.of(...bytes, 5)).catch(error => error);
+    if ((await reader.read()).value.join() !== "97,98,99" || !((await write) instanceof TypeError))
+        throw new Error("Trailing data handling failed");
+}
+
+async function run() {
+    await exercise();
+    const url = URL.createObjectURL(new Blob([
+        exercise.toString(),
+        'exercise().then(() => postMessage("PASS"), error => postMessage(String(error)))'
+    ], { type: "text/javascript" }));
+    const worker = new Worker(url);
+    try {
+        await new Promise((resolve, reject) => {
+            worker.onmessage = e => e.data === "PASS" ? resolve() : reject(new Error(e.data));
+            worker.onerror = e => reject(new Error(e.message));
+        });
+    } finally {
+        worker.terminate();
+        URL.revokeObjectURL(url);
+    }
+}
+run().then(() => document.title = "PASS", error => document.title = "FAIL " + error);
+</script>

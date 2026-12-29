@@ -223,14 +223,20 @@ void BrowserWindow::Zoom(BPoint origin, float width, float height)
     const BRect before = Frame();
     BrowserWindowBase::Zoom(origin, width, height);
     const BRect after = Frame();
-    fMaximizedFrame = after.Width() * after.Height() > before.Width() * before.Height() ? after : BRect();
+    const bool larger = after.Width() * after.Height() > before.Width() * before.Height();
+    fMaximizedFrame = larger ? after : BRect();
+    fNormalFrame = larger ? before : BRect();
     ReportExtensionTabProperties();
 }
 
 bool BrowserWindow::IsMaximized() const
 {
-    if (IsMinimized() || fFullScreenTab || !fMaximizedFrame.IsValid()) return false;
-    const BRect frame = Frame();
+    return !IsMinimized() && !fFullScreenTab && FillsScreen(Frame());
+}
+
+bool BrowserWindow::FillsScreen(const BRect& frame) const
+{
+    if (!fMaximizedFrame.IsValid()) return false;
     return std::fabs(frame.left - fMaximizedFrame.left) < 2 && std::fabs(frame.top - fMaximizedFrame.top) < 2
         && std::fabs(frame.Width() - fMaximizedFrame.Width()) < 2 && std::fabs(frame.Height() - fMaximizedFrame.Height()) < 2;
 }
@@ -288,13 +294,15 @@ size_t BrowserWindow::TabIndexForStrip(size_t stripIndex, int64 id) const
 {
     // fTabs without the moving tab, as MoveTabTo counts.
     size_t shown = 0, index = 0;
-    for (const auto& tab : fTabs) {
+    for (const auto* listed : ListedTabs(false)) {
+        const auto& tab = *listed;
         if (tab.id == id) continue;
         if (InStrip(tab)) {
             if (shown == stripIndex) return index;
             ++shown;
         }
-        ++index;
+        // A pin without a tab (#1030) is in the strip alone.
+        if (tab.view) ++index;
     }
     return index;
 }

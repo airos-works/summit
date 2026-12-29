@@ -73,10 +73,12 @@ int main()
     CHECK(refused([&] { review(wrong, true); }));
     wrong = prepared;
     wrong.erase("permission");
-    CHECK(refused([&] { review(wrong, true); }));
+    CHECK(review(wrong, true).unrecognized == std::vector<std::string> { "storage" } && review(wrong, true).entry.permissions.empty());
     wrong = prepared;
-    wrong["origin"] = { "file:///*" };
-    CHECK(refused([&] { review(wrong, true); }));
+    // Installed without the files of the computer, and the review says so.
+    wrong["origin"] = { "file:///*", "https://example.org/*" };
+    CHECK(review(wrong, true).asksForFiles && review(wrong, true).entry.origins == std::vector<std::string> { "https://example.org/*" });
+    CHECK(!review(prepared, true).asksForFiles && review(prepared, true).unrecognized.empty());
     wrong = prepared;
     wrong["error"] = { -1 };
     CHECK(refused([&] { review(wrong, true); }));

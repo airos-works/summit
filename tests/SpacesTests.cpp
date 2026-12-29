@@ -42,6 +42,9 @@ int main()
     Check(TabInSpace(list, "", "removed", false, 0), "unknown space is the first");
     Check(TabInSpace(list, work, work, false, 0) && !TabInSpace(list, play, work, false, 0), "a tab shows in its space alone");
 
+    Check(HasSpace(list, home) && HasSpace(list, play) && !HasSpace(list, "") && !HasSpace(list, "removed")
+        && !HasSpace(OrderedSpaces({}, {}), ""), "which ids name a space");
+
     // Pinned tabs: in every space while no space has their container, else
     // in the spaces with it.
     Check(TabInSpace(list, play, work, true, 0) && TabInSpace(list, work, "", true, 5), "pins everywhere without containers");
@@ -65,12 +68,33 @@ int main()
     list = OrderedSpaces(spaces, containers);
     Check(list[1].id == play && list[2].id == work, "reordered");
     Check(!MoveSpace(spaces, home, -1) && !MoveSpace(spaces, work, 1), "no move past the ends");
+    const auto deleted = ResolveSpace(list, play);
+    containers[play] = 7;
+    Check(RemoveSpace(spaces, containers, play) && RestoreSpace(spaces, containers, { play, deleted.space, 7 })
+        && OrderedSpaces(spaces, containers)[1].id == play && spaces[play] == deleted.space && containers[play] == 7, "a deletion undone");
+    Check(!RestoreSpace(spaces, containers, deleted), "not twice");
+    containers.erase(play);
     Check(RemoveSpace(spaces, containers, work) && !containers.contains(work) && spaces.size() == 2, "delete forgets its container");
     list = OrderedSpaces(spaces, containers);
     Check(TabInSpace(list, home, work, false, 0), "a deleted space's tabs go to the first");
     Check(RemoveSpace(spaces, containers, play) && !RemoveSpace(spaces, containers, home) && spaces.size() == 1, "never the last space");
     for (int i = 0; i < 40; ++i) AddSpace(spaces, "S" + std::to_string(i), "", "");
     Check(spaces.size() == kMaxSpaces, "at most kMaxSpaces");
+
+    // What a tab names once the list has changed.
+    {
+        SpaceMap map;
+        Check(SpaceAfterChange(OrderedSpaces(map, {}), "").empty() && SpaceAfterChange(OrderedSpaces(map, {}), "gone").empty(),
+            "without spaces: none");
+        const auto added = AddSpace(map, "Added", "", "");
+        // Home is a real space now, and need not stay the first.
+        Check(MoveSpace(map, added, -1) && OrderedSpaces(map, {})[0].id == added, "Home is second");
+        Check(SpaceAfterChange(OrderedSpaces(map, {}), "") == kDefaultSpaceID, "tabs from before are Home's, wherever it is");
+        Check(SpaceAfterChange(OrderedSpaces(map, {}), added) == added, "a space that is there stays");
+        Check(SpaceAfterChange(OrderedSpaces(map, {}), "gone") == added, "a deleted space's tabs go to the first");
+        Check(RemoveSpace(map, containers, kDefaultSpaceID) && SpaceAfterChange(OrderedSpaces(map, {}), "") == added
+            && SpaceAfterChange(OrderedSpaces(map, {}), kDefaultSpaceID) == added, "without Home: the first");
+    }
 
     // The profile keeps the list, the containers and Compact Mode; a
     // window keeps its tabs' spaces, its space and its modes.
@@ -99,6 +123,23 @@ int main()
     Check(read.windows.size() == 1 && read.windows[0].tabSpaces == window.tabSpaces && read.windows[0].space == office, "session spaces kept");
     Check(read.windows[0].focus && !read.windows[0].compact, "session modes kept");
     Check(read.webApps.size() == 1 && read.webApps[0].focusMode, "web app focus mode kept");
+
+    // What a newer Summit saved stays in the file when this one saves it.
+    {
+        auto newer = nlohmann::json::parse(profile.Serialize());
+        newer["fromTheFuture"] = { { "colors", { "#102030" } }, { "on", true } };
+        newer["alsoNew"] = 7;
+        auto older = Profile::FromJSON(newer, error);
+        Check(error.empty() && older.homeURL == profile.homeURL, "a profile with unknown names reads");
+        older.homeURL = "https://home.test/";
+        const auto saved = nlohmann::json::parse(older.Serialize());
+        Check(saved.at("fromTheFuture") == newer.at("fromTheFuture") && saved.at("alsoNew") == 7, "unknown names are kept");
+        Check(saved.at("homeURL") == "https://home.test/" && saved.at("spaces") == newer.at("spaces"), "known names are this version's");
+        Check(nlohmann::json::parse(profile.Serialize()).size() + 2 == saved.size(), "nothing else is added");
+        Check(profile.newerSettings.empty() && read.newerSettings.empty(), "own names are not taken for a newer version's");
+        newer["fromTheFuture"] = std::string(Profile::kMaxNewerSettings, 'x');
+        Check(Profile::FromJSON(newer, error).newerSettings.empty() && error.empty(), "too much of it is left out");
+    }
 
     // The sideways swipe over the sidebar: one space per swipe, not from a
     // scroll up or down.

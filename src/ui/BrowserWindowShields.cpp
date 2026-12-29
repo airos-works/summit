@@ -5,7 +5,9 @@
 #include "BrowserWindow.h"
 #if SUMMIT_MODERN_WEBKIT
 #include "core/ContentBlockerService.h"
+#include "DownloadList.h"
 #include "LinkPrivacyService.h"
+#include "LossAlert.h"
 #include "Messages.h"
 #include "PrivacyStatsService.h"
 #include "ProtectionEvents.h"
@@ -178,18 +180,15 @@ bool BrowserWindow::ShieldMessage(BMessage& message)
         if (message.GetInt32("which", 0) != 1 || site.empty()) return true;
         BMessage forget(kForgetSite);
         forget.AddString("site", site.c_str());
+        // Its name is then written nowhere.
+        forget.AddBool("private", fPrivate || std::any_of(fTabs.begin(), fTabs.end(),
+            [&](const Tab& tab) { return Unrecorded(tab) && ShieldSite(tab) == site; }));
         be_app->PostMessage(&forget);
-        // Its pages load again without what they kept.
-        for (const auto& tab : fTabs)
-            if (ShieldSite(tab) == site) {
-                BMessage reload(kReloadTab);
-                reload.AddInt64("id", tab.id);
-                PostMessage(&reload);
-            }
         return true;
     }
     case kShieldsApplied: {
         BMessage reload(kReloadTab);
+        reload.AddBool("automatic", true);
         reload.AddInt64("id", message.GetInt64("tab", 0));
         PostMessage(&reload);
         return true;
@@ -470,10 +469,16 @@ void BrowserWindow::AskToForgetSite(const std::string& site)
         return std::any_of(profile.liveFolders.begin(), profile.liveFolders.end(),
             [&](const auto& folder) { return RegistrableDomain(live::PageURL(folder)) == whole; });
     });
+    const auto downloads = DownloadList::Default().AllEntries();
+    const bool paused = std::any_of(downloads.begin(), downloads.end(), [&](const DownloadList::Entry& entry) {
+        return entry.state == DownloadStatus::State::Paused && !entry.privateBrowsing
+            && (RegistrableDomain(entry.url) == whole || RegistrableDomain(entry.requestURL) == whole);
+    });
     const std::string text = "Forget " + whole + "?\n\nIts cookies, stored data and cache, its pages in History, the values typed into its forms"
-        + (folders ? ", its live folders" : "") + " and its permissions and protection choices are removed. Saved passwords stay.";
-    auto* alert = new BAlert("Forget This Site", text.c_str(), "Cancel", "Forget", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
-    alert->SetShortcut(0, B_ESCAPE);
+        + (folders ? ", its live folders" : "") + " and its permissions and protection choices are removed."
+        + (paused ? " Paused downloads from it are cancelled." : "") + " Saved passwords stay."
+        + (fShared->FormsSyncedText().empty() ? std::string() : " " + fShared->FormsSyncedText());
+    auto* alert = LossAlert("Forget this site", text.c_str(), "Forget");
     BMessage* reply = new BMessage(kForgetSiteConfirmed);
     reply->AddString("site", site.c_str());
     alert->Go(new BInvoker(reply, this));

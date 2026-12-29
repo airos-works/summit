@@ -28,4 +28,12 @@ BookmarkQueryTarget ResolveBookmarkQueryTarget(const Bookmarks&, const std::vect
     int64_t id, unsigned section = 0);
 BookmarkQueryResult QueryBookmarks(std::string_view url, const Bookmarks& bookmarks,
     const std::vector<PageRecord>& history, const BookmarkOrigin& origin = {}, int64_t now = HistoryNowMicroseconds());
+// A bookmark folder as menus and bars show it: its smart folders (place:
+// queries) become folders of their live results, nested ones too, eight deep at
+// most and never in a circle. One without results holds an item without an
+// address that says so; a visit-time result's title ends with its time.
+BookmarkNode BookmarkMenuFolder(const BookmarkNode&, const Bookmarks&, const std::vector<PageRecord>& history);
+// Open All in Tabs of a smart folder: up to 50 of its direct page results (no
+// scripts, no nested queries).
+std::vector<std::string> SmartFolderPages(const BookmarkNode&, const Bookmarks&, const std::vector<PageRecord>& history);
 }

@@ -29,6 +29,15 @@ import org.wpewebkit.wpe.WebKitWebView;
  * the constants of {@link WPEResourceError}.
  */
 public class WebPageClient {
+    /**
+     * Summit (#912): the page, or a frame of it, is the answer to a sent form, and to show it the form is sent again.
+     * Return true to decide with {@link WebPage.FormResend#answer} later; false sends the form.
+     */
+    public boolean onFormResend(@NonNull WebPage page, @NonNull String uri, boolean mainFrame,
+                                @NonNull WebPage.FormResend resend) {
+        return false;
+    }
+
     /** Return true to stop an HTTP(S) page or frame before its request, including app loads and form submissions. */
     public boolean shouldCancelNavigation(@NonNull WebPage page, @NonNull String uri, @NonNull String method,
                                           boolean mainFrame) {
@@ -83,6 +92,9 @@ public class WebPageClient {
         /** Whether the server did not accept the credentials it was given for this load, and asks again. */
         boolean isRetry();
 
+        /** Whether the password itself is sent (Basic), which others can read on a connection that is not encrypted. */
+        boolean isBasic();
+
         /**
          * The scheme of the address that is loaded: "https" when the connection to the site is encrypted, "http" when
          * it is not. When a proxy asks, it is still the scheme of that address, as WebKit does not tell how the proxy
@@ -113,6 +125,16 @@ public class WebPageClient {
      * or cancels the download, now or later; destroying the page cancels it. By default it is cancelled.
      */
     public void onDownloadStart(@NonNull WebPage page, @NonNull WPEDownload download) { download.cancel(); }
+
+    /**
+     * Whether a download that the app asked for with {@link WebPage#downloadUrl} may go on to {@code url}, where its
+     * server sends it. When it may not, nothing is asked from there, and the download comes as failed.
+     *
+     * @param requestedUrl The address the app asked for, as it gave it.
+     */
+    public boolean onDownloadRedirect(@NonNull WebPage page, @NonNull String requestedUrl, @NonNull String url) {
+        return true;
+    }
 
     /** Tells the app that a page has started loading. */
     public void onPageStarted(@NonNull WebPage page, @NonNull String url) {}

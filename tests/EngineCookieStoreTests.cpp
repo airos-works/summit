@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <unistd.h>
+#include <wtf/FileSystem.h>
 #include <wtf/MainThread.h>
 #include <wtf/WallTime.h>
 #include <wtf/text/MakeString.h>
@@ -266,6 +267,8 @@ static void runChecks()
     {
         CookieJarDB database(path);
         database.open();
+        check(database.getAllCookies().isEmpty() && database.allDomains().isEmpty()
+            && !FileSystem::fileExists(path.impl()), "an empty profile reads no cookies without creating a database");
         check(database.setCookie(cookie), "a persistent cookie is written to a real database file");
     }
     {
@@ -322,7 +325,7 @@ static void runChecks()
     checkMigration(versionTwo, false, 2, true);
     for (auto& databasePath : { path, legacy, unversioned, failed, future, malformed, rejected, versionTwo }) {
         for (auto suffix : { ""_s, "-wal"_s, "-shm"_s })
-            unlink(makeString(databasePath, suffix).utf8().legacyCStringPointer());
+            FileSystem::deleteFile(makeString(databasePath, suffix).impl());
     }
     rmdir(created);
 }

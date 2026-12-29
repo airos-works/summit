@@ -1,7 +1,11 @@
 #include "BrowserWindow.h"
+#include "core/Wording.h"
+#include "FontSize.h"
 #include "CloseQuestionWindow.h"
+#include "LossAlert.h"
 #include "MemorySaverService.h"
 #include "LinkRouter.h"
+#include "core/PageAddress.h"
 #include "core/SiteDefaults.h"
 #include "core/RequestOtr.h"
 #include "AppNetwork.h"
@@ -36,16 +40,19 @@
 #include "LinkPrivacyService.h"
 #include "BookmarkEditor.h"
 #include "BookmarkImport.h"
+#include "FileWork.h"
 #include "BrowserImportWindow.h"
 #if SUMMIT_MODERN_WEBKIT
 #include "DevToolsWindow.h"
 #include "PageSourceWindow.h"
 #include "DownloadList.h"
+#include "DownloadPlaces.h"
 #include "DownloadsPanel.h"
 #include "core/ExtensionBrowserData.h"
 #include "core/ExtensionPrivacy.h"
 #include "core/ExtensionStoreDownload.h"
 #include "FrameHistory.h"
+#include "CompositedDesktop.h"
 #include "McpService.h"
 #include "RemoteControlIcon.h"
 #include "ExtensionNamespaces.h"
@@ -119,6 +126,7 @@
 #include "CertificateInfoWindow.h"
 #include "ReaderMode.h"
 #include "core/Bangs.h"
+#include "core/Commands.h"
 #include "PageScripts.h"
 #include "PageTranslation.h"
 #include "FeedService.h"
@@ -486,11 +494,11 @@ public:
         add("Cut", B_CUT, text, start != end && text->IsEditable());
         add("Copy", B_COPY, text, start != end);
         add("Paste", B_PASTE, text, text->IsEditable());
-        add("Paste and Go", kPasteAndGo, fControl.Window(), text->IsEditable());
-        add("Select All", B_SELECT_ALL, text, text->TextLength() > 0);
+        add("Paste and go", kPasteAndGo, fControl.Window(), text->IsEditable());
+        add("Select all", B_SELECT_ALL, text, text->TextLength() > 0);
         menu->AddSeparatorItem();
-        add("Copy Clean Link", kCopyCleanLink, fControl.Window(), true);
-        add("Add Search Engine…", kAddSearchEngine, fControl.Window(), true);
+        add("Copy clean link", kCopyCleanLink, fControl.Window(), true);
+        add("Add search engine…", kAddSearchEngine, fControl.Window(), true);
         menu->SetAsyncAutoDestruct(true);
         menu->Go(text->ConvertToScreen(where), true, true, true);
         return B_SKIP_MESSAGE;
@@ -649,12 +657,13 @@ public:
     bool Pasted() const { return fPasteFilter->fPasted; }
 
     // While it is not edited, the field dims all but the site's registrable
-    // domain and keeps that in view: a long host loses its start instead
-    // (#434). Editing shows the text plainly.
+    // domain (#434), and where the host has no room it draws a shorter one
+    // (DrawShort()). Editing shows the text plainly.
     void SetText(const char* text) override
     {
         BTextControl::SetText(text);
         Emphasize();
+        ShowStart();
         // The page's address, or a tab's: Undo goes back to it.
         if (auto* window = dynamic_cast<BrowserWindow*>(Window()); window && !TextView()->IsFocus()) window->AddressSet(text ? text : "");
     }
@@ -688,16 +697,65 @@ public:
         const auto [start, end] = AddressSiteSpan(text);
         if (start >= end) return;
         const rgb_color strong = FieldTextColor();
-        const rgb_color back = fMobile ? BMobileKit::CurrentSkin().fieldBackground : ui_color(B_DOCUMENT_BACKGROUND_COLOR);
-        auto mix = [](uint8 a, uint8 b) { return static_cast<uint8>((a * 55 + b * 45) / 100); };
-        const rgb_color dim = make_color(mix(strong.red, back.red), mix(strong.green, back.green), mix(strong.blue, back.blue));
+        const rgb_color dim = Dimmed(strong);
         BFont font;
         view->GetFontAndColor(0, &font);
         view->SetFontAndColor(0, view->TextLength(), &font, B_FONT_ALL, &dim);
         view->SetFontAndColor(static_cast<int32>(start), static_cast<int32>(end), &font, B_FONT_ALL, &strong);
         fEmphasized = true;
-        view->ScrollToOffset(0);
-        view->ScrollToOffset(static_cast<int32>(end));
+    }
+    // Another text, or another width: a button appeared, the window or the
+    // sidebar was resized.
+    void ShowStart()
+    {
+        BTextView* view = TextView();
+        if (view->IsFocus()) return;
+        view->ScrollTo(0, view->Bounds().top);
+        Invalidate();
+    }
+    // Over the text view, whose text stays the whole address: what is left of
+    // it where there is no room for the host (#1332), the site strong.
+    void DrawShort()
+    {
+        BTextView* view = TextView();
+        if (view->IsFocus()) return;
+        const std::string text = view->Text() ? view->Text() : "";
+        BFont font;
+        view->GetFontAndColor(0, &font);
+        const float room = view->Bounds().Width();
+        const auto shown = AddressForRoom(text, [&](std::string_view part) {
+            return font.StringWidth(part.data(), int32(part.size())) <= room;
+        });
+        if (shown == text) return;
+        // All of it, when its own name had to be cut.
+        const auto [first, last] = AddressSiteSpan(text);
+        size_t start = first < last ? shown.find(text.substr(first, last - first)) : std::string::npos, end = start + (last - first);
+        if (start == std::string::npos) start = 0, end = shown.size();
+        const BRect frame = view->Frame();
+        font_height height;
+        font.GetHeight(&height);
+        PushState();
+        ClipToRect(frame);
+        SetHighColor(view->ViewColor());
+        SetLowColor(view->ViewColor());
+        FillRect(frame);
+        SetFont(&font);
+        SetDrawingMode(B_OP_OVER);
+        MovePenTo(frame.left, frame.top + view->PointAt(0).y - view->Bounds().top + ceilf(height.ascent));
+        const rgb_color strong = FieldTextColor(), dim = Dimmed(strong);
+        SetHighColor(dim);
+        DrawString(shown.data(), int32(start));
+        SetHighColor(strong);
+        DrawString(shown.data() + start, int32(end - start));
+        SetHighColor(dim);
+        DrawString(shown.data() + end, int32(shown.size() - end));
+        PopState();
+    }
+    rgb_color Dimmed(rgb_color strong) const
+    {
+        const rgb_color back = fMobile ? BMobileKit::CurrentSkin().fieldBackground : ui_color(B_DOCUMENT_BACKGROUND_COLOR);
+        auto mix = [](uint8 a, uint8 b) { return static_cast<uint8>((a * 55 + b * 45) / 100); };
+        return make_color(mix(strong.red, back.red), mix(strong.green, back.green), mix(strong.blue, back.blue));
     }
 
 #if SUMMIT_MODERN_WEBKIT
@@ -717,6 +775,25 @@ public:
         fOffTheRecordShown = visible;
         SetButtonVisible(fOffTheRecord, visible && !fMobile);
     }
+    // In the sidebar (#1036) the buttons for what a page offers are in a line
+    // under the field: beside the text they would leave no room for the site.
+    // The shield, the lock and the capture icons stay.
+    void LendPageButtons(BGroupLayout* line)
+    {
+        for (auto* button : { fReader, fTranslate, fFeed, fOnionLocation }) {
+            button->RemoveSelf();
+            line->AddView(line->CountItems() - 1, button, 0);
+        }
+        InvalidateLayout();
+    }
+    void TakePageButtons()
+    {
+        for (auto* button : { fReader, fTranslate, fFeed, fOnionLocation }) {
+            button->RemoveSelf();
+            AddChild(button);
+        }
+        InvalidateLayout();
+    }
     ToolButton* TranslateButton() const { return fTranslate; }
     ToolButton* FeedButton() const { return fFeed; }
     void SetOnionLocation(bool visible, const char* tip)
@@ -731,9 +808,7 @@ public:
         if (!onion) return;
         fCertificate->SetIcon(Icon::Onion);
         fCertificate->SetToolTip("Onion site: the connection is end-to-end encrypted by Tor");
-        fCertificateShown = true;
-        fCertificateVerified = true;
-        SetButtonVisible(fCertificate, !fMobile);
+        SetButtonVisible(fCertificate, true);
     }
     // The capture icons (#439): on, paused for camera, microphone, screen.
     void SetCapture(const std::array<std::pair<bool, bool>, 3>& state)
@@ -791,16 +866,7 @@ public:
         fCertificate->SetIcon(verified && !insecure ? Icon::Lock : Icon::LockWarning);
         fCertificate->SetToolTip(insecure ? "Not secure: this page's connection is not encrypted"
             : verified ? "Encrypted connection — view certificate" : "Connection warning — view certificate");
-        if (fMobile && (visible != fCertificateShown || verified != fCertificateVerified)) {
-            fCertificateShown = visible;
-            fCertificateVerified = verified;
-            InvalidateLayout();
-            Layout(true);
-            Invalidate();
-        }
-        fCertificateShown = visible;
-        fCertificateVerified = verified;
-        SetButtonVisible(fCertificate, visible && !fMobile);
+        SetButtonVisible(fCertificate, visible);
     }
     void SetReader(bool visible, bool active, bool enabled)
     {
@@ -833,7 +899,7 @@ public:
     BRect MobileLockRect() const
     {
         const BRect plate = MobilePlate();
-        const float size = floorf(plate.Height() * 0.5f);
+        const float size = ToolIconSize();
         float left = plate.left + ceilf(plate.Height() * 0.25f);
         // After the shield and its count.
         if (fShieldShown) left = MobileShieldRect().right + ceilf(plate.Height() * 0.4f);
@@ -855,7 +921,7 @@ public:
             Window()->PostMessage(kToggleShieldPanel);
             return;
         }
-        if (fMobile && fCertificateShown && MobileLockRect().InsetByCopy(-8, -8).Contains(where)) {
+        if (fMobile && HasButton(fCertificate) && MobileLockRect().InsetByCopy(-8, -8).Contains(where)) {
             Window()->PostMessage(kShowCertificate);
             return;
         }
@@ -889,7 +955,6 @@ public:
         fMobile = mobile;
         SetButtonVisible(fOffTheRecord, fOffTheRecordShown && !mobile);
         SetButtonVisible(fShield, fShieldShown && !mobile);
-        SetButtonVisible(fCertificate, fCertificateShown && !mobile);
         SetButtonVisible(fReader, fReaderShown && !mobile);
         SetButtonVisible(fTranslate, fTranslateShown && !mobile);
         SetButtonVisible(fFeed, fFeedShown && !mobile);
@@ -906,6 +971,8 @@ public:
         const auto& skin = BMobileKit::CurrentSkin();
         const rgb_color background = ThemeColorFor(this, "toolbar_field", fMobile ? skin.fieldBackground : ui_color(B_DOCUMENT_BACKGROUND_COLOR));
         const rgb_color text = FieldTextColor();
+        // The same button as on the desktop, so the same signs.
+        fCertificate->SetField(fMobile ? std::optional(ToolButton::Field { background, text }) : std::nullopt);
         if (fMobile || background != ui_color(B_DOCUMENT_BACKGROUND_COLOR)) {
             TextView()->SetViewColor(background);
             TextView()->SetLowColor(background);
@@ -963,9 +1030,6 @@ public:
                 DrawShieldBadge(this, BRect(shield.left, shield.top - 5, shield.right + 10, shield.bottom), fShieldCount, fShieldDown);
                 PopState();
             }
-            if (fCertificateShown)
-                BMobileKit::DrawGlyph(this, BMobileKit::B_GLYPH_LOCK, MobileLockRect(),
-                    fCertificateVerified ? skin.fieldPlaceholder : rgb_color{214, 128, 0, 255});
             if (fReaderShown) {
                 // Safari's purple Reader pill.
                 const BRect pill = MobileReaderRect();
@@ -986,7 +1050,7 @@ public:
         }
         if (!HasButton(fSiteSearch) && !HasButton(fRemoteControl) && !HasButton(fOffTheRecord) && !HasButton(fShield) && !HasButton(fCertificate)
             && !HasButton(fReader) && !HasButton(fTranslate) && !HasButton(fFeed) && !HasButton(fOnionLocation)
-            && !HasButton(fCamera) && !HasButton(fMicrophone) && !HasButton(fScreen)) {
+            && !HasButton(fCamera) && !HasButton(fMicrophone) && !HasButton(fScreen) && !ThemeBehind(this)) {
             BTextControl::Draw(update);
             return;
         }
@@ -997,10 +1061,11 @@ public:
         if (TextView()->IsFocus() && Window()->IsActive()) flags |= BControlLook::B_FOCUSED;
         SetHighColor(TextView()->ViewColor());
         FillRect(frame.InsetByCopy(2, 2));
-        be_control_look->DrawTextControlBorder(this, frame, update, ViewColor(), flags);
+        be_control_look->DrawTextControlBorder(this, frame, update, ThemeBehind(this) ? ChromeColorsFor(this).panel : ViewColor(), flags);
     }
     void DrawAfterChildren(BRect) override
     {
+        DrawShort();
         if (fMobile || !HasButton(fRemoteControl)) return;
         // The native text view paints an opaque background. Tint the field
         // lightly, leaving the robot, security controls and focus border clear.
@@ -1026,7 +1091,12 @@ public:
             BRect text(plate.left + ceilf(plate.Height() / 4), floorf((plate.top + plate.bottom - line) / 2),
                 plate.right - ceilf(plate.Height() / 4), floorf((plate.top + plate.bottom + line) / 2));
             if (fShieldShown) text.left = MobileShieldRect().right + 12;
-            if (fCertificateShown) text.left = MobileLockRect().right + 6;
+            if (HasButton(fCertificate)) {
+                const BRect lock = MobileLockRect();
+                fCertificate->MoveTo(lock.left - 3, plate.top + 2);
+                fCertificate->ResizeTo(lock.Width() + 8, plate.Height() - 4);
+                text.left = lock.right + 6;
+            }
             if (fReaderShown) text.right = MobileReaderRect().left - 6;
             if (HasButton(fRemoteControl)) {
                 fRemoteControl->MoveTo(text.LeftTop());
@@ -1037,9 +1107,10 @@ public:
             TextView()->MoveTo(text.LeftTop());
             TextView()->ResizeTo(std::max(1.0f, text.Width()), text.Height());
             TextView()->SetTextRect(TextView()->Bounds());
+            ShowStart();
             return;
         } else fFullTextFrame = TextView()->Frame();
-        constexpr float width = 28;
+        const float width = Scaled(28);
         BRect text = fFullTextFrame;
         if (HasButton(fRemoteControl)) {
             fRemoteControl->MoveTo(text.LeftTop());
@@ -1092,6 +1163,7 @@ public:
         TextView()->MoveTo(text.LeftTop());
         TextView()->ResizeTo(std::max(1.0f, text.Width()), text.Height());
         TextView()->SetTextRect(TextView()->Bounds());
+        ShowStart();
     }
     // At most half of what is left for the text.
     void PlaceSiteSearch(BRect& text)
@@ -1116,7 +1188,7 @@ private:
     AddressEnterFilter* fFilter;
     AddressPasteFilter* fPasteFilter;
 #if SUMMIT_MODERN_WEBKIT
-    static bool HasButton(BView* button) { return button && !button->IsHidden(button); }
+    bool HasButton(BView* button) const { return button && button->Parent() == this && !button->IsHidden(button); }
     SiteSearchChip* fSiteSearch = nullptr;
     RemoteControlIcon* fRemoteControl = nullptr;
     ToolButton* fOffTheRecord = nullptr;
@@ -1137,7 +1209,6 @@ private:
     BRect fFullTextFrame;
     bool fMobile = false;
     bool fEmphasized = false, fWasFocused = false;
-    bool fCertificateShown = false, fCertificateVerified = false;
     bool fReaderShown = false, fReaderActive = false, fReaderEnabled = false;
     bool fShieldShown = false, fShieldDown = false;
     size_t fShieldCount = 0;
@@ -1237,6 +1308,14 @@ static std::string BookmarkAddress(const std::string& typed)
 {
     return NormalizeBookmarkAddress(typed);
 }
+#if SUMMIT_MODERN_WEBKIT
+// The folder of Preferences › Browsing, or the usual one (#954).
+static bool FindDownloads(SharedProfile& shared, BPath& path, std::string& error)
+{
+    const auto folder = DownloadFolderNow(shared.Read([](const Profile& profile) { return DownloadChoiceOf(profile); }), error);
+    return !folder.empty() && path.SetTo(folder.c_str()) == B_OK;
+}
+#else
 static bool FindDownloads(BPath& path, std::string& error)
 {
     status_t status = find_directory(B_USER_DIRECTORY, &path);
@@ -1253,6 +1332,7 @@ static bool FindDownloads(BPath& path, std::string& error)
     }
     return true;
 }
+#endif
 
 static void AddItem(BMenu* menu, const char* label, uint32 what, char key = 0, uint32 mods = 0)
 {
@@ -1428,7 +1508,7 @@ public:
             AddItem(none);
         }
         AddSeparatorItem();
-        auto* close = new BMenuItem("Close Sidebar", new BMessage(kCloseSidebar));
+        auto* close = new BMenuItem("Close sidebar", new BMessage(kCloseSidebar));
         close->SetEnabled(!shown.empty());
         AddItem(close);
         SetTargetForItems(Window());
@@ -1459,11 +1539,17 @@ static BRect DefaultWindowFrame(const BrowserWindowOptions& options)
 #define B_DIRECT_DEVICE_PIXELS 0x00000400
 #endif
 #if SUMMIT_MODERN_WEBKIT && SUMMIT_AIROS
-// Pages go straight into the screen where app_server lets a direct window
-// draw in frame buffer pixels (air/OS). SUMMIT_DIRECT_PRESENT=0 keeps every
-// frame going through app_server.
+// Older SDKs predate the constructor hint. Older libgame versions leave
+// it in Flags(), so clear it before subsequent SetFlags() calls.
+static constexpr uint32 kNoDirectConnection = 0x00000800;
+
+// A direct WebKit target names the physical display. A composited window
+// instead needs WebKit's shared frames, whose view updates carry the page's
+// damage rectangles.
 static uint32 DirectPresentFlags()
 {
+    if (CompositedDesktop())
+        return kNoDirectConnection;
     const char* value = std::getenv("SUMMIT_DIRECT_PRESENT");
     return value && !std::strcmp(value, "0") ? 0 : B_DIRECT_DEVICE_PIXELS;
 }
@@ -1506,6 +1592,10 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
       fShared(std::move(profile)), fKey(options.key), fPrivate(options.privateBrowsing || options.tor), fTor(options.tor), fStartURL(std::move(startURL))
 {
 #if SUMMIT_MODERN_WEBKIT
+#if SUMMIT_AIROS
+    if (Flags() & kNoDirectConnection)
+        SetFlags(Flags() & ~kNoDirectConnection);
+#endif
     if (options.tor && !options.torState.empty()) fTorState = nlohmann::json::parse(options.torState, nullptr, false);
 #endif
 #if SUMMIT_MODERN_WEBKIT
@@ -1573,6 +1663,7 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
         return std::make_tuple(profile.showBookmarksBar, profile.interfaceStyle, profile.verticalTabs, profile.verticalTabsCollapsed);
     });
     fVerticalTabsWidth = fShared->Read([](const Profile& profile) { return profile.verticalTabsWidth; });
+    fAddressInSidebar = fShared->Read([](const Profile& profile) { return profile.addressInSidebar; });
     // A private window shows icons it already knows but writes none.
     fFavicons = std::make_unique<FaviconCache>(fShared->Path().parent_path() / "Favicons", !fPrivate);
 #if SUMMIT_MODERN_WEBKIT
@@ -1582,69 +1673,76 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     auto* menu = new BMenuBar("menu");
     fDesktopMenu = menu;
     auto* file = new BMenu("File");
-    AddItem(file, "New Window", kNewWindow, 'N');
-    AddItem(file, "New Private Window", kNewPrivateWindow, 'N', B_SHIFT_KEY);
+    AddItem(file, "New window", kNewWindow, 'N');
+    AddItem(file, "New private window", kNewPrivateWindow, 'N', B_SHIFT_KEY);
 #if SUMMIT_MODERN_WEBKIT
     // Brave's Private Window with Tor (#330).
-    AddItem(file, "New Private Window with Tor", kNewTorWindow, 'N', B_SHIFT_KEY | B_OPTION_KEY);
-    if (fTor) AddItem(file, "New Tor Connection for This Site", kNewTorCircuit, 'U', B_SHIFT_KEY);
+    AddItem(file, "New private window with Tor", kNewTorWindow, 'N', B_SHIFT_KEY | B_OPTION_KEY);
+    if (fTor) AddItem(file, "New Tor connection for this site", kNewTorCircuit, 'U', B_SHIFT_KEY);
 #endif
 #if SUMMIT_MODERN_WEBKIT
     // Browser profiles (#157).
     if (fWebApp.empty()) AddProfileMenu(file);
 #endif
-    AddItem(file, "New Tab", kNewTab, 'T');
+    AddItem(file, "New tab", kNewTab, 'T');
 #if SUMMIT_MODERN_WEBKIT
     // Firefox's containers: filled with them when the menus open.
     if (!fPrivate && fWebApp.empty()) {
-        fContainerMenu = new BMenu("New Container Tab");
+        fContainerMenu = new BMenu("New container tab");
         file->AddItem(fContainerMenu);
     }
+    // Only main windows show live folders (#737).
+    if (fWebApp.empty()) {
+        auto* liveFolder = new BMenuItem("New live folder…", new BMessage(kNewLiveFolder));
+        liveFolder->SetEnabled(!fPrivate && !fPopup);
+        file->AddItem(liveFolder);
+    }
 #endif
-    AddItem(file, "Open File…", kOpenFile, 'O');
+    AddItem(file, "Open file…", kOpenFile, 'O');
 #if SUMMIT_MODERN_WEBKIT
     file->AddSeparatorItem();
     // Not in a Tor window: installing fetches the manifest and icons over
     // the profile's network.
-    if (fWebApp.empty() && !fTor) AddItem(file, "Install as App…", kInstallWebApp);
+    if (fWebApp.empty() && !fTor) AddItem(file, "Install as app…", kInstallWebApp);
     else AddItem(file, "Open in Summit", kOpenInBrowser);
     if (fWebApp.empty()) {
-        if (fSmall) AddItem(file, "Open in Main Window", kSmallWindow, 'N', B_OPTION_KEY);
+        if (fSmall) AddItem(file, "Open in main window", kSmallWindow, 'N', B_OPTION_KEY);
         else {
-            AddItem(file, "New Small Window", kNewSmallWindow, 'N', B_OPTION_KEY);
-            AddItem(file, "Open in Small Window", kSmallWindow);
+            AddItem(file, "New small window", kNewSmallWindow, 'N', B_OPTION_KEY);
+            AddItem(file, "Open in small window", kSmallWindow);
         }
     }
-    AddItem(file, "Save Page As…", kSavePage, 'S');
+    AddItem(file, "Save page as…", kSavePage, 'S');
     AddItem(file, "Share…", kSharePage);
-    AddItem(file, "E-mail Page Address", kEmailPage);
-    fSendPageMenu = new BMenu("Send Page to Device");
+    AddItem(file, "E-mail page address", kEmailPage);
+    fSendPageMenu = new BMenu("Send page to device");
     fSendPageMenu->SetEnabled(false);
     file->AddItem(fSendPageMenu);
     AddItem(file, "Save as PDF…", kSaveAsPDF, 'S', B_SHIFT_KEY);
-    auto* capture = new BMenu("Capture Page");
-    AddItem(capture, "Capture Visible Page", kCaptureVisible);
-    AddItem(capture, "Capture Full Page", kCapturePage);
-    AddItem(capture, "Capture Area", kCaptureArea);
+    auto* capture = new BMenu("Capture page");
+    AddItem(capture, "Capture visible page", kCaptureVisible);
+    AddItem(capture, "Capture full page", kCapturePage);
+    AddItem(capture, "Capture area", kCaptureArea);
     file->AddItem(capture);
-    AddItem(file, "Page Setup…", kPageSetup);
+    AddItem(file, "Page setup…", kPageSetup);
     AddItem(file, "Print…", kPrint, 'P');
 #endif
     file->AddSeparatorItem();
-    AddItem(file, "Import Bookmarks and History…", kImportBookmarks);
-    AddItem(file, "Import from Another Browser…", kImportFromBrowser);
-    AddItem(file, "Export Bookmarks…", kExportBookmarks);
+    AddItem(file, "Import bookmarks and history…", kImportBookmarks);
+    AddItem(file, "Import from another browser…", kImportFromBrowser);
+    AddItem(file, "Export bookmarks…", kExportBookmarks);
     file->AddSeparatorItem();
-    AddItem(file, "Close Window", kCloseWindow, 'W', B_SHIFT_KEY);
-    AddItem(file, "Close Tab", kCloseTab, 'W');
-    AddItem(file, "Reopen Closed Tab", kReopenTab, 'T', B_SHIFT_KEY);
+    AddItem(file, "Close window", kCloseWindow, 'W', B_SHIFT_KEY);
+    AddItem(file, "Close tab", kCloseTab, 'W');
+    AddItem(file, "Reopen closed tab", kReopenTab, 'T', B_SHIFT_KEY);
     file->AddSeparatorItem();
     AddItem(file, "About Summit", B_ABOUT_REQUESTED);
 #if SUMMIT_MODERN_WEBKIT
-    AddItem(file, "Check for Updates…", kCheckForUpdates);
+    AddItem(file, "Check for updates…", kCheckForUpdates);
     // First-run setup again (#647).
-    AddItem(file, "Run Setup Again…", kShowFirstRun);
+    AddItem(file, "Run setup again…", kShowFirstRun);
 #endif
+    file->AddSeparatorItem();
     AddItem(file, "Quit", B_QUIT_REQUESTED, 'Q');
     // Quit ends the application, with every window.
     file->FindItem(B_QUIT_REQUESTED)->SetTarget(be_app);
@@ -1656,97 +1754,58 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     AddItem(edit, "Cut", B_CUT, 'X');
     AddItem(edit, "Copy", B_COPY, 'C');
 #if SUMMIT_MODERN_WEBKIT
-    // The page's address without its tracking parameters (#324).
-    AddItem(edit, "Copy Clean Link", kCopyCleanLink, 'L', B_SHIFT_KEY);
+    // The page's address without its tracking parameters (#324). Not
+    // Command+Shift+L, with which Bitwarden fills a login (#1045), and with
+    // Option too L is the screen reader's (#1099).
+    AddItem(edit, "Copy clean link", kCopyCleanLink, 'U', B_OPTION_KEY | B_SHIFT_KEY);
     // Copy Address and Copy as Markdown (#644): Command+Shift+C selects an
     // element in the page here (View menu), so Option joins in.
-    AddItem(edit, "Copy Address", kCopyAddress, 'C', B_OPTION_KEY);
+    AddItem(edit, "Copy address", kCopyAddress, 'C', B_OPTION_KEY);
     AddItem(edit, "Copy as Markdown", kCopyMarkdown, 'C', B_OPTION_KEY | B_SHIFT_KEY);
-    AddItem(edit, "Copy Link with Highlight", kCopyLinkWithHighlight);
+    AddItem(edit, "Copy link with highlight", kCopyLinkWithHighlight);
 #endif
     AddItem(edit, "Paste", B_PASTE, 'V');
 #if SUMMIT_MODERN_WEBKIT && defined(B_WEBKIT_HAS_FORCE_PASTE)
     // Into a field whose page refuses pasting (#638): typed, not pasted.
-    AddItem(edit, "Force Paste", B_WEBKIT_FORCE_PASTE);
+    AddItem(edit, "Force paste", B_WEBKIT_FORCE_PASTE);
 #endif
-    AddItem(edit, "Select All", B_SELECT_ALL, 'A');
+    AddItem(edit, "Select all", B_SELECT_ALL, 'A');
     edit->AddSeparatorItem();
-    AddItem(edit, "Find in Page…", kFind, 'F');
-    AddItem(edit, "Find Next", kFindNext, 'G');
+    AddItem(edit, "Find in page…", kFind, 'F');
+    AddItem(edit, "Find next", kFindNext, 'G');
+    AddItem(edit, "Find previous", kFindPrevious, 'G', B_SHIFT_KEY);
 #if SUMMIT_MODERN_WEBKIT
-    AddItem(edit, "Find and Replace…", kFindReplace, 'F', B_OPTION_KEY);
-    AddItem(edit, "Use Selection for Find", kFindSelection, 'E');
-    AddItem(edit, "Jump to Selection", kJumpToSelection, 'J', B_OPTION_KEY);
+    AddItem(edit, "Find and replace…", kFindReplace, 'F', B_SHIFT_KEY | B_OPTION_KEY);
+    AddItem(edit, "Use selection for find", kFindSelection, 'E');
+    AddItem(edit, "Jump to selection", kJumpToSelection, 'J', B_SHIFT_KEY);
     edit->AddSeparatorItem();
-    fSpellingItem = new BMenuItem("Check Spelling While Typing", new BMessage(kToggleSpellChecking));
+    fSpellingItem = new BMenuItem("Check spelling while typing", new BMessage(kToggleSpellChecking));
     edit->AddItem(fSpellingItem);
     auto* speech = new BMenu("Speech");
-    AddItem(speech, "Start Speaking", kStartSpeaking);
-    AddItem(speech, "Stop Speaking", kStopSpeaking);
+    AddItem(speech, "Start speaking", kStartSpeaking);
+    AddItem(speech, "Stop speaking", kStopSpeaking);
     edit->AddItem(speech);
 #endif
     edit->AddSeparatorItem();
 #if SUMMIT_MODERN_WEBKIT
-    AddItem(edit, "Add Search Engine…", kAddSearchEngine);
+    AddItem(edit, "Add search engine…", kAddSearchEngine);
 #endif
-    AddItem(edit, "Preferences…", kShowPreferences, ',');
+    AddItem(edit, "Settings…", kShowPreferences, ',');
     menu->AddItem(edit);
+    // In View: what the window shows, the page's loading, zoom, what the
+    // page looks like and plays; aids and developer tools in menus of their
+    // own (#1049).
     auto* view = new BMenu("View");
-    fBookmarksBarItem = new BMenuItem("Hide Bookmarks Bar", new BMessage(kToggleBookmarksBar), 'B', B_SHIFT_KEY);
+    fBookmarksBarItem = new BMenuItem("Hide bookmarks bar", new BMessage(kToggleBookmarksBar), 'B', B_SHIFT_KEY);
     view->AddItem(fBookmarksBarItem);
 #if SUMMIT_MODERN_WEBKIT
-    fVerticalTabsItem = new BMenuItem("Vertical Tabs", new BMessage(kToggleVerticalTabs), 'V', B_OPTION_KEY);
-    fCollapseTabsItem = new BMenuItem("Collapse Sidebar", new BMessage(kCollapseVerticalTabs), 'B', B_OPTION_KEY);
+    fVerticalTabsItem = new BMenuItem("Vertical tabs", new BMessage(kToggleVerticalTabs), 'V', B_OPTION_KEY);
+    fCollapseTabsItem = new BMenuItem("Collapse sidebar", new BMessage(kCollapseVerticalTabs), 'B', B_OPTION_KEY);
     view->AddItem(fVerticalTabsItem);
     view->AddItem(fCollapseTabsItem);
-    // Only main windows show live folders (#737).
-    auto* liveFolder = new BMenuItem("New Live Folder…", new BMessage(kNewLiveFolder));
-    liveFolder->SetEnabled(!fPrivate && !fPopup && fWebApp.empty());
-    view->AddItem(liveFolder);
     // Spaces (#629): filled by RefreshSpacesMenu.
     fSpacesMenu = new BMenu("Spaces");
     view->AddItem(fSpacesMenu);
-    // #630: Command-Shift-S is Save as PDF; Command-Shift-F as in Orion.
-    fCompactItem = new BMenuItem("Compact Mode", new BMessage(kToggleCompactMode), 'S', B_OPTION_KEY);
-    fFocusItem = new BMenuItem("Focus Mode", new BMessage(kToggleFocusMode), 'F', B_SHIFT_KEY);
-    view->AddItem(fCompactItem);
-    view->AddItem(fFocusItem);
-#endif
-    view->AddSeparatorItem();
-    AddItem(view, "Focus Address", kFocusAddress, 'L');
-    AddItem(view, "Reload", kReload, 'R');
-    AddItem(view, "Home", kHome, 'H', B_SHIFT_KEY);
-    view->AddSeparatorItem();
-    AddItem(view, "Zoom In", kZoomIn, '+');
-    AddItem(view, "Zoom Out", kZoomOut, '-');
-    AddItem(view, "Actual Size", kZoomReset, '0');
-    fZoomTextOnlyItem = new BMenuItem("Zoom Text Only", new BMessage(kToggleZoomTextOnly));
-    view->AddItem(fZoomTextOnlyItem);
-    // '+' is Shift-= on most keyboards, and shortcuts match their modifiers exactly.
-    AddShortcut('+', B_SHIFT_KEY, new BMessage(kZoomIn));
-    AddShortcut('=', 0, new BMessage(kZoomIn));
-#if SUMMIT_MODERN_WEBKIT
-    // F7, as in Firefox and Chrome; a menu shortcut cannot be a function key.
-    fCaretBrowsingItem = new BMenuItem("Caret Browsing (F7)", new BMessage(kToggleCaretBrowsing));
-    fAids = ReadAccessibilityAids(*fShared, fPrivate);
-    ReadTabPreferences();
-    ReadLookPreferences();
-    fAppliedTweaks = WantedPageTweaks();
-    fCaretBrowsingItem->SetMarked(fAids.caretBrowsing);
-    view->AddItem(fCaretBrowsingItem);
-    // Pages' prefers-reduced-motion and prefers-contrast media queries.
-    fReducedMotionItem = new BMenuItem("Reduce Motion", new BMessage(kToggleReducedMotion));
-    fReducedMotionItem->SetMarked(fAids.reduceMotion);
-    view->AddItem(fReducedMotionItem);
-    fIncreasedContrastItem = new BMenuItem("Increase Contrast", new BMessage(kToggleIncreasedContrast));
-    fIncreasedContrastItem->SetMarked(fAids.increaseContrast);
-    view->AddItem(fIncreasedContrastItem);
-    fOverrideColorsItem = new BMenuItem("Override Page Colours", new BMessage(kToggleOverrideColors));
-    fOverrideColorsItem->SetMarked(fAids.overrideColors);
-    view->AddItem(fOverrideColorsItem);
-    // This site's look (#637).
-    if (!fPopup) view->AddItem(new BMenuItem("Page Tweaks…", new BMessage(kTogglePageTweaks)));
-    view->AddSeparatorItem();
     // Extensions' sidebars (Firefox's sidebar_action), listed when opened.
     if (!fPrivate && !fPopup) view->AddItem(new SidebarMenu(fShared, [this] { return fSidebarExtension; },
         [this](const std::string& extension) -> std::shared_ptr<const BBitmap> {
@@ -1759,26 +1818,73 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
                 std::memcpy(static_cast<uint8*>(bitmap->Bits()) + row * bitmap->BytesPerRow(), found->second.data() + row * 64, 64);
             return bitmap;
         }));
-    AddItem(view, "View Page Source", kViewPageSource, 'U');
-    AddItem(view, "Media Controls", kMediaMenu);
-    AddItem(view, "Picture in Picture", kPictureInPicture, 'P', B_SHIFT_KEY);
-    view->AddItem(fAutoPipItem = new BMenuItem("Automatic Picture in Picture on This Site", new BMessage(kToggleAutoPip)));
-    view->AddItem(fDarkPagesItem = new BMenuItem("Dark Pages", new BMessage(kToggleDarkPages)));
-    view->AddItem(fDarkSiteItem = new BMenuItem("Dark Page on This Site", new BMessage(kToggleDarkSite)));
+    // #630: Command-Shift-S is Save as PDF; Command-Shift-F as in Orion.
+    fCompactItem = new BMenuItem("Compact mode", new BMessage(kToggleCompactMode), 'S', B_SHIFT_KEY | B_OPTION_KEY);
+    fFocusItem = new BMenuItem("Focus mode", new BMessage(kToggleFocusMode), 'F', B_SHIFT_KEY);
+    view->AddItem(fCompactItem);
+    view->AddItem(fFocusItem);
+#endif
+    view->AddSeparatorItem();
+    AddItem(view, "Focus address", kFocusAddress, 'L');
+    AddItem(view, "Reload", kReload, 'R');
+    AddItem(view, "Stop", kStopLoading, 0);
+    AddItem(view, "Home", kHome, 'H', B_SHIFT_KEY);
+    view->AddSeparatorItem();
+    AddItem(view, "Zoom in", kZoomIn, '+');
+    AddItem(view, "Zoom out", kZoomOut, '-');
+    AddItem(view, "Actual size", kZoomReset, '0');
+    fZoomTextOnlyItem = new BMenuItem("Zoom text only", new BMessage(kToggleZoomTextOnly));
+    view->AddItem(fZoomTextOnlyItem);
+    // '+' is Shift-= on most keyboards, and shortcuts match their modifiers exactly.
+    AddShortcut('+', B_SHIFT_KEY, new BMessage(kZoomIn));
+    AddShortcut('=', 0, new BMessage(kZoomIn));
+#if SUMMIT_MODERN_WEBKIT
+    view->AddSeparatorItem();
+    view->AddItem(fDarkPagesItem = new BMenuItem("Dark pages", new BMessage(kToggleDarkPages)));
+    view->AddItem(fDarkSiteItem = new BMenuItem("Dark page on this site", new BMessage(kToggleDarkSite)));
+    // This site's look (#637).
+    if (!fPopup) view->AddItem(new BMenuItem("Page tweaks…", new BMessage(kTogglePageTweaks)));
     auto* translation = new BMessage(kTranslatePage);
     translation->AddBool("offer", true);
-    view->AddItem(new BMenuItem("Translate Page…", translation));
-    view->AddItem(new BMenuItem("Translate Text…", new BMessage(kShowTranslateWindow)));
+    view->AddItem(new BMenuItem("Translate page…", translation));
+    view->AddItem(new BMenuItem("Translate text…", new BMessage(kShowTranslateWindow)));
     view->AddSeparatorItem();
-    AddItem(view, "Developer Tools", kShowDeveloperTools, 'I', B_SHIFT_KEY);
+    AddItem(view, "Media controls", kMediaMenu);
+    AddItem(view, "Picture in picture", kPictureInPicture, 'P', B_SHIFT_KEY);
+    view->AddItem(fAutoPipItem = new BMenuItem("Automatic picture in picture on this site", new BMessage(kToggleAutoPip)));
+    view->AddSeparatorItem();
+    auto* aids = new BMenu("Accessibility");
+    // F7, as in Firefox and Chrome; a menu shortcut cannot be a function key.
+    fCaretBrowsingItem = new BMenuItem("Caret browsing (F7)", new BMessage(kToggleCaretBrowsing));
+    fAids = ReadAccessibilityAids(*fShared, fPrivate);
+    ReadTabPreferences();
+    ReadLookPreferences();
+    fAppliedTweaks = WantedPageTweaks();
+    fCaretBrowsingItem->SetMarked(fAids.caretBrowsing);
+    aids->AddItem(fCaretBrowsingItem);
+    // Pages' prefers-reduced-motion and prefers-contrast media queries.
+    fReducedMotionItem = new BMenuItem("Reduce motion", new BMessage(kToggleReducedMotion));
+    fReducedMotionItem->SetMarked(fAids.reduceMotion);
+    aids->AddItem(fReducedMotionItem);
+    fIncreasedContrastItem = new BMenuItem("Increase contrast", new BMessage(kToggleIncreasedContrast));
+    fIncreasedContrastItem->SetMarked(fAids.increaseContrast);
+    aids->AddItem(fIncreasedContrastItem);
+    fOverrideColorsItem = new BMenuItem("Override page colors", new BMessage(kToggleOverrideColors));
+    fOverrideColorsItem->SetMarked(fAids.overrideColors);
+    aids->AddItem(fOverrideColorsItem);
+    view->AddItem(aids);
+    auto* developer = new BMenu("Developer");
+    AddItem(developer, "View page source", kViewPageSource, 'U');
+    AddItem(developer, "Developer tools", kShowDeveloperTools, 'I', B_SHIFT_KEY);
     auto* pick = new BMessage(kShowDeveloperTools);
     pick->AddString("panel", "elements");
     pick->AddBool("pick", true);
-    view->AddItem(new BMenuItem("Select Element in Page", pick, 'C', B_SHIFT_KEY));
-    // Safari's Command-Option-R; Command-Shift-M is Chrome's and Firefox's.
-    fResponsiveItem = new BMenuItem("Enter Responsive Design Mode", new BMessage(kResponsiveDesign), 'R', B_OPTION_KEY);
-    view->AddItem(fResponsiveItem);
+    developer->AddItem(new BMenuItem("Select element in page", pick, 'C', B_SHIFT_KEY));
+    // Safari's Command-Option-R is the screen reader's (#1099); Command-Shift-M is Chrome's and Firefox's.
+    fResponsiveItem = new BMenuItem("Enter responsive design mode", new BMessage(kResponsiveDesign), 'R', B_SHIFT_KEY | B_OPTION_KEY);
+    developer->AddItem(fResponsiveItem);
     AddShortcut('M', B_SHIFT_KEY, new BMessage(kResponsiveDesign));
+    view->AddItem(developer);
 #endif
     menu->AddItem(view);
     fHistoryMenu = new BMenu("History");
@@ -1797,67 +1903,67 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
 #endif
     AddItem(fHistoryMenu, "Home", kHome);
     fHistoryMenu->AddSeparatorItem();
-    AddItem(fHistoryMenu, "Show History", kShowHistory, 'Y');
-    AddItem(fHistoryMenu, "Show Privacy Report", kShowPrivacyReport);
-    AddItem(fHistoryMenu, "Clear History…", kClearHistory);
+    AddItem(fHistoryMenu, "Show history", kShowHistory, 'Y');
+    AddItem(fHistoryMenu, "Show privacy report", kShowPrivacyReport);
+    AddItem(fHistoryMenu, "Clear history…", kClearHistory);
 #if SUMMIT_MODERN_WEBKIT
     // Tabs "Close tabs not used for" closed (#633), filled when the menus are.
-    fReopenWindowItem = new BMenuItem("Reopen Closed Window", new BMessage(kReopenClosedWindow));
+    fReopenWindowItem = new BMenuItem("Reopen closed window", new BMessage(kReopenClosedWindow));
     fReopenWindowItem->SetEnabled(false);
     fHistoryMenu->AddItem(fReopenWindowItem);
-    fRecentlyCleanedMenu = new BMenu("Recently Cleaned");
+    fRecentlyCleanedMenu = new BMenu("Recently cleaned");
     fHistoryMenu->AddItem(fRecentlyCleanedMenu);
-    fDeviceTabsMenu = new BMenu("Tabs from Other Devices");
+    fDeviceTabsMenu = new BMenu("Tabs from other devices");
     fHistoryMenu->AddItem(fDeviceTabsMenu);
 #endif
     fHistoryMenuFixed = fHistoryMenu->CountItems();
     menu->AddItem(fHistoryMenu);
     fBookmarksMenu = new BMenu("Bookmarks");
-    AddItem(fBookmarksMenu, "Bookmark This Page", kBookmark, 'D');
-    AddItem(fBookmarksMenu, "Add to Bookmarks Bar", kAddToBookmarksBar, 'D', B_SHIFT_KEY);
-    fEditBookmarkItem = new BMenuItem("Edit Bookmark…", new BMessage(kEditBookmark));
+    AddItem(fBookmarksMenu, "Bookmark this page", kBookmark, 'D');
+    AddItem(fBookmarksMenu, "Add to bookmarks bar", kAddToBookmarksBar, 'D', B_SHIFT_KEY);
+    fEditBookmarkItem = new BMenuItem("Edit bookmark…", new BMessage(kEditBookmark));
     fBookmarksMenu->AddItem(fEditBookmarkItem);
-    fRemoveBookmarkItem = new BMenuItem("Remove Bookmark", new BMessage(kRemoveBookmark));
+    fRemoveBookmarkItem = new BMenuItem("Remove bookmark", new BMessage(kRemoveBookmark));
     fBookmarksMenu->AddItem(fRemoveBookmarkItem);
     fBookmarksMenu->AddSeparatorItem();
-    AddItem(fBookmarksMenu, "New Folder…", kNewBookmarkFolder);
-    AddItem(fBookmarksMenu, "Show All Bookmarks", kShowBookmarks, 'B');
+    AddItem(fBookmarksMenu, "New folder…", kNewBookmarkFolder);
+    AddItem(fBookmarksMenu, "Show all bookmarks", kShowBookmarks, 'B');
 #if SUMMIT_MODERN_WEBKIT
     // Reading List (#156). Safari's Command-Shift-D is Add to Bookmarks Bar
-    // here, so Command-Option-D.
+    // here, and Command-Option-D is the screen reader's (#1099).
     fBookmarksMenu->AddSeparatorItem();
-    AddItem(fBookmarksMenu, "Add to Reading List", kAddToReadingList, 'D', B_OPTION_KEY);
-    fReadingListMenu = new BMenu("Reading List");
-    fReadingListMenu->AddItem(new BMenuItem("Show Reading List", new BMessage(kShowReadingList)));
+    AddItem(fBookmarksMenu, "Add to reading list", kAddToReadingList, 'A', B_SHIFT_KEY);
+    fReadingListMenu = new BMenu("Reading list");
+    fReadingListMenu->AddItem(new BMenuItem("Show reading list", new BMessage(kShowReadingList)));
     fReadingListMenuFixed = fReadingListMenu->CountItems();
     fBookmarksMenu->AddItem(fReadingListMenu);
     // Feeds (#335).
-    AddItem(fBookmarksMenu, "Show Feeds", kShowFeeds);
+    AddItem(fBookmarksMenu, "Show feeds", kShowFeeds);
 #endif
     fBookmarksMenuFixed = fBookmarksMenu->CountItems();
     menu->AddItem(fBookmarksMenu);
     fWindowMenu = new BMenu("Window");
-    AddItem(fWindowMenu, "Next Tab", kNextTab);
-    AddItem(fWindowMenu, "Previous Tab", kPreviousTab);
-    AddItem(fWindowMenu, "Move Tab to New Window", kMoveTabToNewWindow);
+    AddItem(fWindowMenu, "Next tab", kNextTab);
+    AddItem(fWindowMenu, "Previous tab", kPreviousTab);
+    AddItem(fWindowMenu, "Move tab to new window", kMoveTabToNewWindow);
 #if SUMMIT_MODERN_WEBKIT
     if (fWebApp.empty()) {
-        fMoveTabMenu = new BMenu("Move Tab to Window");
+        fMoveTabMenu = new BMenu("Move tab to window");
         fWindowMenu->AddItem(new BMenuItem(fMoveTabMenu));
-        AddItem(fWindowMenu, "Merge All Windows", kMergeWindows);
+        AddItem(fWindowMenu, "Merge all windows", kMergeWindows);
     }
     // Names, icons, sorting into groups and undoing changes (#712, #723, #724).
     if (fWebApp.empty()) {
-        AddItem(fWindowMenu, "Rename Tab…", kRenameTab);
-        AddItem(fWindowMenu, "Change Tab Icon…", kChangeTabIcon);
-        AddItem(fWindowMenu, "Show Tab Details", kShowTabCard);
-        AddItem(fWindowMenu, "Tidy Tabs", kTidyTabs);
-        AddItem(fWindowMenu, "Undo Tab Change", kUndoTabChange);
-        AddItem(fWindowMenu, "Redo Tab Change", kRedoTabChange);
+        AddItem(fWindowMenu, "Rename tab…", kRenameTab);
+        AddItem(fWindowMenu, "Change tab icon…", kChangeTabIcon);
+        AddItem(fWindowMenu, "Show tab details", kShowTabCard);
+        AddItem(fWindowMenu, "Tidy tabs", kTidyTabs);
+        AddItem(fWindowMenu, "Undo tab change", kUndoTabChange);
+        AddItem(fWindowMenu, "Redo tab change", kRedoTabChange);
         fWindowMenu->AddSeparatorItem();
     }
 #endif
-    AddItem(fWindowMenu, "Lock Private Windows", kLockPrivateWindows);
+    AddItem(fWindowMenu, "Lock private windows", kLockPrivateWindows);
 #if SUMMIT_MODERN_WEBKIT
     // Tab tiling (#336): for the selected tab (RefreshTilingMenu).
     fTilingMenu = new BMenu("Tiling");
@@ -1867,24 +1973,24 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
         if (arrangement) message->AddString("arrangement", arrangement);
         fTilingMenu->AddItem(new BMenuItem(label, message, key, modifiers));
     };
-    tiling("Tile with Previous Tab", "previous");
+    tiling("Tile with previous tab", "previous");
     tiling("Untile", "untile-all");
     fTilingMenu->AddSeparatorItem();
-    tiling("Side by Side", "arrange", 0, 0, "side-by-side");
+    tiling("Side by side", "arrange", 0, 0, "side-by-side");
     tiling("Stacked", "arrange", 0, 0, "stacked");
     tiling("Grid", "arrange", 0, 0, "grid");
-    tiling("Follower Mode", "follower");
+    tiling("Follower mode", "follower");
     fTilingMenu->AddSeparatorItem();
-    tiling("Next Tile", "next-tile", ']', B_OPTION_KEY);
-    tiling("Previous Tile", "previous-tile", '[', B_OPTION_KEY);
+    tiling("Next tile", "next-tile", ']', B_OPTION_KEY);
+    tiling("Previous tile", "previous-tile", '[', B_OPTION_KEY);
     fWindowMenu->AddItem(fTilingMenu);
 #endif
     fWindowMenu->AddSeparatorItem();
 #if SUMMIT_MODERN_WEBKIT
     AddItem(fWindowMenu, "Downloads", kToggleDownloadsPanel, 'J');
-    AddItem(fWindowMenu, "Show Downloads Folder", kShowDownloads);
+    AddItem(fWindowMenu, "Show Downloads folder", kShowDownloads);
     // #640: also Shift+Esc (DispatchMessage), as in Chrome.
-    AddItem(fWindowMenu, "Task Manager", kShowTaskManager);
+    AddItem(fWindowMenu, "Task manager", kShowTaskManager);
 #else
     AddItem(fWindowMenu, "Downloads", kShowDownloads, 'J');
 #endif
@@ -1897,7 +2003,7 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     menu->AddItem(fWindowMenu);
 
     fToolbar = new BGroupView(B_HORIZONTAL, 4);
-    auto* homeButton = new ToolButton("home", "Home", Icon::Home, kHome);
+    auto* homeButton = fHomeButton = new ToolButton("home", "Home", Icon::Home, kHome);
     fBack = new ToolButton("back", "Back", Icon::Back, kBack);
     fForward = new ToolButton("forward", "Forward", Icon::Forward, kForward);
 #if SUMMIT_MODERN_WEBKIT
@@ -1908,9 +2014,9 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     fBack->SetMenuMessage(backMenu);
     fForward->SetMenuMessage(forwardMenu);
 #endif
-    fReload = new ToolButton("reload", "Reload / stop", Icon::Reload, kReload);
+    fReload = new ToolButton("reload", "Reload / stop", Icon::Reload, kReloadOrStop);
     fAddress = new AddressControl;
-    fAddress->SetExplicitMinSize(BSize(fPopup ? 120 : 240, 30));
+    fAddress->SetExplicitMinSize(BSize(fPopup ? 120 : 240, Scaled(30)));
     static_cast<AddressControl*>(fAddress)->SetKeyHandler([this](char key) { return AddressKey(key); });
     fSuggestions = std::make_unique<AddressSuggestions>(this);
     fZoomButton = new ZoomButton;
@@ -1949,6 +2055,19 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     fMediaButton->Hide();
     fLiveFolders = new LiveFoldersView(fShared, [this] { return OrdinaryPage(); });
     static_cast<BGroupLayout*>(fTabRow->GetLayout())->AddView(1, fLiveFolders, 0);
+    fAddressRow = new SidebarTop("address-row", fTabStrip);
+    fTabStrip->SetTop(fAddressRow);
+    fAddressRow->GroupLayout()->SetInsets(Scaled(4), Scaled(4), Scaled(4), Scaled(4));
+    fAddressExtras = new BGroupView("address-extras", B_HORIZONTAL, Scaled(3));
+    fExtensionRow = new BGroupView("address-extensions", B_HORIZONTAL, 0);
+    for (auto* line : {fAddressExtras, fExtensionRow}) {
+        // Cut off, rather than making the sidebar wider.
+        line->SetExplicitMinSize(BSize(0, B_SIZE_UNSET));
+        line->GroupLayout()->AddItem(BSpaceLayoutItem::CreateGlue());
+        fAddressRow->GroupLayout()->AddView(line, 0);
+    }
+    static_cast<BGroupLayout*>(fTabRow->GetLayout())->AddView(0, fAddressRow, 0);
+    fAddressRow->Hide();
     fBookmarksRow = actionRow("bookmarks-row", fBookmarksBar, fBookmarkActions);
 #else
     fTabRow = fTabStrip;
@@ -1980,21 +2099,24 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
 #endif
     fPages->SetLayout(fCards);
     fPages->SetExplicitMinSize(fPopup ? BSize(160, 100) : BSize(320, 200));
-    fFindBar = new BGroupView(B_HORIZONTAL, 6);
+    fFindBar = new BGroupView(B_HORIZONTAL, B_USE_HALF_ITEM_SPACING);
     fFindText = new BTextControl("find", "Find:", "", new BMessage(kFindNext));
-    BLayoutBuilder::Group<>(fFindBar).SetInsets(8, 5, 8, 5)
+    BLayoutBuilder::Group<>(fFindBar).SetInsets(B_USE_SMALL_SPACING, B_USE_HALF_ITEM_SPACING, B_USE_SMALL_SPACING, B_USE_HALF_ITEM_SPACING)
         .Add(fFindText).Add(new BButton("previous", "Previous", new BMessage(kFindPrevious)))
         .Add(new BButton("next", "Next", new BMessage(kFindNext)))
         .Add(new BButton("done", "Done", new BMessage(kCloseFind)));
     fFindBar->Hide();
     fStatus = new BStringView("status", "Ready");
-    fStatus->SetExplicitMinSize(BSize(150, 21));
-    fStatus->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, 21));
+    font_height statusFont;
+    be_plain_font->GetHeight(&statusFont);
+    const float statusHeight = std::max(21.0f, std::ceil(statusFont.ascent + statusFont.descent) + 6);
+    fStatus->SetExplicitMinSize(BSize(150, statusHeight));
+    fStatus->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, statusHeight));
     fStatus->SetTruncation(B_TRUNCATE_MIDDLE);
     fStatusProgress = new BStatusBar("page-progress");
     fStatusProgress->SetExplicitMinSize(BSize(120, B_SIZE_UNSET));
-    fStatusProgress->SetExplicitMaxSize(BSize(160, 21));
-    fStatusProgress->SetBarHeight(10);
+    fStatusProgress->SetExplicitMaxSize(BSize(160, statusHeight));
+    fStatusProgress->SetBarHeight(Scaled(10));
     fStatusProgress->SetMaxValue(1.0f);
     auto* statusLine = new BGroupView(B_HORIZONTAL, 8);
     BLayoutBuilder::Group<>(statusLine).SetInsets(4, 0, 4, 0).Add(fStatus, 1).Add(fStatusProgress);
@@ -2006,7 +2128,7 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     fPreviewSite->SetExplicitMinSize(BSize(50, B_SIZE_UNSET));
     fPreviewSite->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
     fPreviewSite->SetTruncation(B_TRUNCATE_MIDDLE);
-    fKeepPreview = new BButton("preview-keep", "Open as Tab", nullptr);
+    fKeepPreview = new BButton("preview-keep", "Open as tab", nullptr);
     // #645: the live page as a tile beside the tab it came from.
     fSplitPreview = new BButton("preview-split", "Split", nullptr);
     fSplitPreview->SetToolTip("Show the page beside this tab");
@@ -2101,7 +2223,8 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
         .SetInsets(8, 7, 8, 7)
         .Add(fBack).Add(fForward).Add(homeButton)
         .Add(glue())
-        .Add(fAddress, 3).Add(fZoomButton).Add(fReload).Add(glue())
+        // The larger the text, the less of the room is left empty beside the field.
+        .Add(fAddress, 3 * FontScale() * FontScale()).Add(fZoomButton).Add(fReload).Add(glue())
         .Add(fBookmarkButton)
         .Add(downloadsButton)
 #if SUMMIT_MODERN_WEBKIT
@@ -2115,7 +2238,7 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     fPageActions->Hide();
     // Page Tweaks (#637): the paintbrush after the address field.
     if (fWebApp.empty() && !fPopup) {
-        fTweaksButton = new ToolButton("page-tweaks", "Page Tweaks: this site's look", Icon::Tweaks, kTogglePageTweaks);
+        fTweaksButton = new ToolButton("page-tweaks", "Page tweaks: this site's look", Icon::Tweaks, kTogglePageTweaks);
         fToolbar->GroupLayout()->AddView(fToolbar->GroupLayout()->IndexOfView(fAddress) + 1, fTweaksButton);
     }
     // The VPN button (#333), after the downloads button and before the
@@ -2131,7 +2254,10 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
 #if SUMMIT_MODERN_WEBKIT
     if (fSmall) {
         homeButton->Hide();
-        fToolbar->GroupLayout()->AddView(new BButton("open-in-main-window", "Open in Main Window", new BMessage(kSmallWindow)));
+        fToolbar->GroupLayout()->AddView(new BButton("open-in-main-window", "Open in main window", new BMessage(kSmallWindow)));
+        fKeepAboveButton = new ToolButton("keep-above", "Keep above other windows", Icon::Pin, kKeepAbove);
+        fToolbar->GroupLayout()->AddView(fKeepAboveButton);
+        if (fShared->Read([](const Profile& profile) { return profile.smallWindowsAbove; })) SetKeptAbove(true);
     }
 #endif
 #if SUMMIT_MODERN_WEBKIT
@@ -2149,13 +2275,17 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     ShowRemoteControl();
     // Opened while a client is using Summit: the indicator lapses here too.
     PostMessage(kAgentTabsChanged);
+#if SUMMIT_AIROS
+    // A window opened behind others is never deactivated.
+    PostMessage(kLookForCover);
+#endif
 #endif
     if (fPrivate) {
         BLayoutBuilder::Group<>(fToolbar).Add(new PrivateBadge(fTor));
         // Views that Summit does not draw itself take the private colours too.
         const auto colors = ChromeColorsFor(true, fTor);
         const rgb_color panel = colors.panel;
-        for (BView* view : std::initializer_list<BView*>{fToolbar, fAddress, statusLine, fStatus, fStatusProgress}) {
+        for (BView* view : std::initializer_list<BView*>{fToolbar, fAddress, fAddressRow, fAddressExtras, fExtensionRow, statusLine, fStatus, fStatusProgress}) {
             view->SetViewColor(panel);
             view->SetLowColor(panel);
         }
@@ -2169,7 +2299,7 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     ApplyInterfaceStyle();
     if (!fBookmarksBarVisible || !fWebApp.empty() || fPopup) {
         fBookmarksRow->Hide();
-        fBookmarksBarItem->SetLabel("Show Bookmarks Bar");
+        fBookmarksBarItem->SetLabel("Show bookmarks bar");
     }
 #if SUMMIT_MODERN_WEBKIT
     for (char number = '1'; number <= '9'; ++number) {
@@ -2214,11 +2344,7 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
             fStoreOfferToken += "0123456789abcdef"[byte & 15];
         }
     }
-    BPath downloadsPath;
-    std::string downloadsError;
-    if (!FindDownloads(downloadsPath, downloadsError)) ShowError(downloadsError);
-    else if (auto status = fWebKitContext->SetDownloadDirectory(downloadsPath.Path()); status != B_OK)
-        ShowError("Could not configure downloads: " + std::string(std::strerror(status)));
+    if (std::string downloadsError; UsualDownloadFolder(downloadsError).empty()) ShowError(downloadsError);
 #else
     BWebPage::SetDownloadListener(BMessenger(this));
 #endif
@@ -2245,6 +2371,9 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     RefreshSpaces();
     fSpace = ResolveSpace(fSpaceList, options.session.space).id;
     RefreshSpacesMenu();
+    // The profile's pins (#1030), before the tabs that are theirs.
+    fClosedPins.insert(options.session.closedPins.begin(), options.session.closedPins.end());
+    RefreshPins();
 #endif
     if (!options.empty) {
 #if SUMMIT_MODERN_WEBKIT
@@ -2272,7 +2401,7 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
                 if (const uint32 parent = options.session.groups[i].parent; parent && parent <= groupIDs.size())
                     fTabGroups[fTabGroups.size() - groupIDs.size() + i].parent = groupIDs[parent - 1];
             std::vector<int64> folderIDs;
-            for (const auto& folder : options.session.pinFolders) {
+            if (!PinsOn()) for (const auto& folder : options.session.pinFolders) {
                 folderIDs.push_back(NewPinFolderID());
                 fPinFolders.push_back({folderIDs.back(), folder.title, folder.icon, folder.color});
             }
@@ -2283,6 +2412,8 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
                 uint32 container = i < options.session.containers.size() ? options.session.containers[i] : 0;
                 if (container && !summit::Containers::Shared().Context(container)) container = 0;
                 const size_t before = fTabs.size();
+                if (PinsOn() && i < options.session.pinned && i < options.session.pinIDs.size() && !options.session.pinIDs[i].empty()
+                    && summit::IsExtensionPageURL(page.url)) fRestoredPins.push_back({ int32(before), options.session.pinIDs[i] });
                 const uint32 group = i < options.session.tabGroups.size() ? options.session.tabGroups[i] : 0;
                 fRestoringState = page.sessionState;
                 CreateTab(page.url, false, nullptr, -1, 0, 0, 0, container);
@@ -2305,11 +2436,14 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
                     tab->pinned = true;
                     tab->pinTarget = options.session.PinTarget(i);
                     tab->pinTitle = options.session.PinTitle(i);
+                    if (i < options.session.pinIDs.size()) tab->pinID = options.session.pinIDs[i];
                     if (i < options.session.pinFolderOf.size())
                         if (const uint32 folder = options.session.pinFolderOf[i]; folder && folder <= folderIDs.size()) tab->pinFolder = folderIDs[folder - 1];
                     fWebKitContext->SetBrowserTabPinned(tab->view, true);
                 }
             }
+            // Tabs of pins that are gone are ordinary ones (#1030).
+            RefreshPins(true);
             // When each was last used (#633); unknown: now.
             for (size_t i = 0; i < std::min(options.session.lastUsed.size(), restoredIDs.size()); ++i)
                 if (auto* tab = FindTabByID(restoredIDs[i]); tab && options.session.lastUsed[i] > 0)
@@ -2350,6 +2484,13 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
         if (fTabs.empty()) CreateTab("summit:home");
     }
     RefreshBookmarks();
+#if SUMMIT_MODERN_WEBKIT
+    fShareReady = !fPrivate && !fTor && !fSmall && !fPopup && !fExtensionPopup && fWebApp.empty() && !fMobile;
+    fSharePlaceholder = fTabPrefs.shareAcrossWindows && options.urls.empty() && options.session.tabs.empty() && !options.newPage && !options.empty;
+    PublishSharedTabs();
+    // Before it is shown: its pages are laid out once.
+    if (options.session.maximized && !options.frame.IsValid() && !fMobile && !fSmall && !fPopup) BWindow::Zoom();
+#endif
     // Saved again shortly after whatever changes it (ScheduleSessionSave).
     SaveSession();
     BMobileKit::PrepareWindow(this, [this](bool mobile) { SetMobileView(mobile); });
@@ -2686,11 +2827,11 @@ void BrowserWindow::ShowLinkPreview(Tab&& page, int64 source)
     fPreviewBar->Show();
     fAddress->SetText(DisplayURL(preview.url).c_str());
     ShowCard(preview.view);
-    preview.view->MakeFocus();
+    FocusShown(preview);
     ShowTabStatus(preview);
     RefreshNoticeBar();
     RefreshChrome();
-    preview.view->LoadURL(LoadableURL(preview.url).c_str());
+    LoadIn(preview, preview.url);
 }
 
 void BrowserWindow::FinishLinkPreview(int64 page, bool keep, bool select)
@@ -2714,6 +2855,18 @@ void BrowserWindow::FinishLinkPreview(int64 page, bool keep, bool select)
         SelectTab(next, false, highlighted);
     }
     if (keep) SaveSession();
+}
+
+// The tab shows another page: what the last one asked is over.
+void BrowserWindow::PageLeft(Tab& tab)
+{
+    fProtocolHandlers->TabLeft(tab.id);
+    for (const auto& url : tab.heldDownloads) fHeldDownloadPaths.erase(url);
+    if (!std::exchange(tab.heldDownloads, {}).empty() && tab.id == fSelected) RefreshNoticeBar();
+    if (!tab.view) return;
+    BMessage left(kPageLeft);
+    left.AddMessenger("view", BMessenger(tab.view));
+    be_app->PostMessage(&left);
 }
 
 void BrowserWindow::ReleasePage(Tab& tab)
@@ -2751,6 +2904,7 @@ void BrowserWindow::CreateTab(const std::string& input, bool select, BWebView* a
     };
     // A tab an off-the-record visit's page opened joins the visit (#345).
     const auto visit = std::exchange(fNewTabVisit, nullptr);
+    const bool waits = std::exchange(fNewTabWaits, false);
     // A restored or reopened tab's back/forward list (#627).
     const std::string restoredState = std::exchange(fRestoringState, {});
     if (fClosingWindow) { fail("The window is closing."); return; }
@@ -2773,10 +2927,12 @@ void BrowserWindow::CreateTab(const std::string& input, bool select, BWebView* a
 #if SUMMIT_MODERN_WEBKIT
     if (fPreviewPage) ++count;
 #endif
-    if (count >= 512) { fail("The session has reached its 512-tab limit."); return; }
+    if (count >= kMaxTabs) { fail("The session has reached its 512-tab limit."); return; }
 #if SUMMIT_MODERN_WEBKIT
     // The engine loads a page another page opened; its address is only shown.
     auto address = newPage ? Address { input, "", false } : ResolveAddress(input);
+    std::string httpOffer;
+    address.url = TypedAddressToLoad(address, httpOffer);
 #else
     auto address = ResolveAddress(input);
 #endif
@@ -2840,6 +2996,7 @@ void BrowserWindow::CreateTab(const std::string& input, bool select, BWebView* a
     }
     if (fAids != AccessibilityAids { }) ApplyAccessibilityAids(webView, fAids);
     ApplyAutoscroll(webView);
+    TakeDroppedFiles(webView);
 #else
     auto* webView = adopted ? adopted : new BWebView("web-page");
 #endif
@@ -2850,12 +3007,21 @@ void BrowserWindow::CreateTab(const std::string& input, bool select, BWebView* a
     const size_t position = index < 0 ? fTabs.size() : std::min(static_cast<size_t>(index), fTabs.size());
     fCards->AddView(static_cast<int32>(position), webView);
     Tab created { };
-    created.id = fNextID++;
+    const std::string pin = TakeRestoredPin(index, extensionPage ? address.url : "");
+    created.id = pin.empty() ? fNextID++ : PinNumber(pin);
+    if (!pin.empty()) {
+        created.pinned = true;
+        created.pinID = pin;
+        created.pinTarget = fPins.at(pin).url;
+    }
     created.view = webView;
     created.url = address.url;
-    created.title = address.url == "summit:home" ? "Start Page" : address.url == kHistoryPage ? "History"
-        : address.url == kBookmarksPage ? "Bookmarks" : address.url == kReadingListPage ? "Reading List"
-        : address.url == kPrivacyReportPage ? "Privacy Report" : address.url == kFeedsPage ? "Feeds" : "Loading…";
+    created.httpOffer = httpOffer;
+    created.title = address.url == "summit:home" ? "Start page" : address.url == kHistoryPage ? "History"
+        : address.url == kBookmarksPage ? "Bookmarks" : address.url == kReadingListPage ? "Reading list"
+        : address.url == kPrivacyReportPage ? "Privacy report" : address.url == kFeedsPage ? "Feeds" : "Loading…";
+    // A tab a page opened has a blank page until its own is there.
+    if (newPage) created.hasPage = address.url == "about:blank";
     created.pageRevision = fPagesRevision;
     created.lastSelected = system_time();
     created.lastUsed = TabUseNow();
@@ -2911,6 +3077,10 @@ void BrowserWindow::CreateTab(const std::string& input, bool select, BWebView* a
             fReopenedTabs[replaces] = createdID;
         }
     fTabs.insert(fTabs.begin() + position, std::move(created));
+    if (!pin.empty()) {
+        fWebKitContext->SetBrowserTabPinned(webView, true);
+        RefreshPins(true);
+    }
     // The tabs hidden by Compact or Focus Mode: a word that it opened (#630).
     if (!select && fSelected && !fRestoringSession && !extensionPage) NoticeBackgroundTab(AddressHost(address.url));
     if (select || fSelected == 0) SelectTab(createdID);
@@ -2921,16 +3091,17 @@ void BrowserWindow::CreateTab(const std::string& input, bool select, BWebView* a
     }
 #else
     fCards->AddView(webView);
-    fTabs.push_back({fNextID++, webView, address.url, address.url == "summit:home" ? "Start Page" : "Loading…"});
+    fTabs.push_back({fNextID++, webView, address.url, address.url == "summit:home" ? "Start page" : "Loading…"});
     if (select || fSelected == 0) SelectTab(fTabs.back().id);
 #endif
 #if SUMMIT_MODERN_WEBKIT
-    if (!newPage && !deferred) {
+    if (!newPage && !deferred && !waits) {
         auto* tab = FindTabByID(createdID);
         if (tab && !tab->sessionState.empty()) {
             tab->deferredURL = LoadableURL(address.url);
             LoadDeferredTab(*tab);
-        } else webView->LoadURL(LoadableURL(address.url).c_str());
+        } else if (tab) LoadIn(*tab, address.url);
+        else webView->LoadURL(LoadableURL(address.url).c_str());
     }
 #else
     if (!adopted) webView->LoadURL(LoadableURL(address.url).c_str(), select);
@@ -3010,6 +3181,7 @@ void BrowserWindow::AttachPageView(Tab& tab, BWebKitView* webView, bool extensio
     if (fOccluded) webView->SetOccluded(true);
     tab.extensionViewOrigin = extensionPage ? extensionOrigin(tab.url) : std::string_view { };
     tab.messenger = BMessenger(webView);
+    Containers::Shared().NoteView(tab.messenger, fPrivate || extensionPage || tab.offTheRecord ? 0 : tab.container);
     tab.frames = new FrameHistory();
     webView->AddFilter(tab.frames);
     webView->SetURLSchemeHandler("summit-reader", BMessenger(this));
@@ -3032,6 +3204,12 @@ void BrowserWindow::AttachPageView(Tab& tab, BWebKitView* webView, bool extensio
 #endif
     // Sites that ask for a name and password get a sign-in sheet (#87).
     if (!extensionPage) webView->SetAuthenticationRequests(true);
+#ifdef B_WEBKIT_HAS_WHEEL_OBSERVER
+    if (!extensionPage && fMouse.historySwipe) webView->SetWheelObserver(true);
+#endif
+#ifdef B_WEBKIT_HAS_FORM_RESEND
+    webView->SetFormResendRequests(true);
+#endif
     // Summit's own passkeys (#111): a page's WebAuthn request that no
     // extension takes asks the user (PasskeyPrompt). They are user-verifying
     // only where a finger confirms them (#422).
@@ -3076,18 +3254,41 @@ void BrowserWindow::UpdateSessionState(Tab& tab)
 #endif
 }
 
+void BrowserWindow::ForgetWaysBack()
+{
+    // Private windows and off-the-record visits are in no history: their
+    // lists go when they close.
+    if (fPrivate) return;
+    for (auto& tab : fTabs) {
+        if (Unrecorded(tab)) continue;
+        // A sleeping tab will load its current address. A busy view may
+        // time out when asked for a new list, so discard the old one first.
+        tab.sessionState.clear();
+        if (!tab.deferredURL.empty() || !tab.view) continue;
+        tab.view->ClearBackForwardList();
+        UpdateSessionState(tab);
+    }
+    RefreshChrome();
+    SaveSession();
+}
+
 void BrowserWindow::LoadDeferredTab(Tab& tab)
 {
     RemoveUnloadedPage(tab);
+    tab.imported = 0;
     // Wanted soon after Memory Saver unloaded it: it stays longer (#735).
     if (const bigtime_t saved = std::exchange(tab.savedAt, 0); saved && system_time() - saved < 1800000000LL) tab.reopenedAt = system_time();
     const std::string url = std::exchange(tab.deferredURL, {});
 #ifdef B_WEBKIT_HAS_SESSION_STATE
     // Back and Forward work as before, and the page returns to where it was.
+    SafeBrowsingService::Shared().WaitForLists(std::chrono::milliseconds(500));
+    LoadStarts(tab, LoadStart::Summit);
     if (!tab.sessionState.empty() && tab.view->RestoreSessionState(tab.sessionState.data(), tab.sessionState.size()) == B_OK)
         return;
-#endif
+    LoadIn(tab, url);
+#else
     tab.view->LoadURL(url.c_str());
+#endif
 }
 
 std::string BrowserWindow::DiscardTab(int64 id, bool force)
@@ -3116,6 +3317,7 @@ std::string BrowserWindow::DiscardTab(int64 id, bool force)
     if (tab->lean) ApplyLeanLoading(webView);
     if (fAids != AccessibilityAids { }) ApplyAccessibilityAids(webView, fAids);
     ApplyAutoscroll(webView);
+    TakeDroppedFiles(webView);
     webView->SetExplicitMinSize(fPopup ? BSize(160, 100) : BSize(320, 200));
     webView->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNLIMITED));
     if (!IsDefaultZoom(tab->pageZoom)) webView->SetZoomFactor(tab->pageZoom);
@@ -3137,6 +3339,8 @@ std::string BrowserWindow::DiscardTab(int64 id, bool force)
     tab->deferredURL = LoadableURL(tab->url);
     tab->loading = tab->back = tab->forward = false;
     tab->progress = 0;
+    tab->hasPage = false;
+    tab->askedURL.clear();
     tab->processID = 0;
     tab->pageIdentifier = 0;
     tab->processExited = tab->unresponsive = tab->waitedForPage = false;
@@ -3171,6 +3375,7 @@ bool BrowserWindow::MoveTabToSession(Tab& tab, std::shared_ptr<OffTheRecordVisit
     if (tab.lean) ApplyLeanLoading(webView);
     if (fAids != AccessibilityAids { }) ApplyAccessibilityAids(webView, fAids);
     ApplyAutoscroll(webView);
+    TakeDroppedFiles(webView);
     webView->SetExplicitMinSize(fPopup ? BSize(160, 100) : BSize(320, 200));
     webView->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNLIMITED));
     if (!IsDefaultZoom(tab.pageZoom)) webView->SetZoomFactor(tab.pageZoom);
@@ -3195,6 +3400,8 @@ bool BrowserWindow::MoveTabToSession(Tab& tab, std::shared_ptr<OffTheRecordVisit
     tab.deferredURL.clear();
     tab.loading = tab.back = tab.forward = false;
     tab.progress = 0;
+    tab.hasPage = false;
+    tab.askedURL.clear();
     tab.processID = 0;
     tab.pageIdentifier = 0;
     tab.processExited = tab.unresponsive = tab.waitedForPage = false;
@@ -3207,9 +3414,9 @@ bool BrowserWindow::MoveTabToSession(Tab& tab, std::shared_ptr<OffTheRecordVisit
     tab.historyTitleKey.clear();
     tab.lastVisit = 0;
     tab.nextTransition = 0;
-    if (PrepareTabNavigation(tab)) webView->LoadURL(LoadableURL(url).c_str());
+    if (PrepareTabNavigation(tab)) LoadIn(tab, url);
     if (auto* active = ActiveTab()) ShowCard(TabCard(*active));
-    if (focused || tab.id == fSelected) webView->MakeFocus();
+    if (focused || (tab.id == fSelected && !StripKeepsFocus())) FocusShown(tab);
     SyncBrowserWindow();
     RefreshChrome();
     return true;
@@ -3326,6 +3533,8 @@ bool BrowserWindow::FreezeExempt(const Tab& tab) const
     if (tab.devTools.IsValid() || tab.dialogWaiting || tab.readerActive || tab.closeQueued || tab.closeRequested
         || fPictureInPictureTab == tab.id || fFullScreenTab == tab.id || TilingOf(tab.id))
         return true;
+    // A page the user keeps at hand.
+    if (tab.pinned) return true;
     // A site allowed to send notifications.
     const std::string origin = summit::ProtocolOrigin(tab.url);
     return !origin.empty() && fShared->Read([&](const Profile& profile) {
@@ -3531,6 +3740,13 @@ void BrowserWindow::SelectAfterRemoval(int64 fallback)
 void BrowserWindow::SelectTab(int64 id, bool forClose, const std::set<int64>& highlighted)
 {
 #if SUMMIT_MODERN_WEBKIT
+    if (fSwipeOwner && fSwipeOwner != id) FinishSwipe(false);
+    if (auto* row = FindTabByID(id); row && row->mirror) {
+        fTakeShared = row->sharedID;
+        PublishSharedTabs();
+        return;
+    }
+    if (!UsePin(id)) return;
     if (fPreviewPage && id != fPreview.page && FindTabByID(id))
         FinishLinkPreview(fPreview.page, false, false);
     if (fFullScreenTab && fFullScreenTab != id) ExitPageFullScreen();
@@ -3557,6 +3773,8 @@ void BrowserWindow::SelectTab(int64 id, bool forClose, const std::set<int64>& hi
             fHoveredLink.clear();
             // Where the user left the page it hides (#627).
             if (auto* previous = FindTabByID(fSelected); previous && !forClose) UpdateSessionState(*previous);
+            DropFormQuestion(fSelected);
+            fProtocolHandlers->TabLeft(fSelected);
             // Left now: its last use (#633).
             if (auto* previous = FindTabByID(fSelected); previous && !fRestoringSession) previous->lastUsed = TabUseNow();
             CloseTabCard();
@@ -3589,7 +3807,7 @@ void BrowserWindow::SelectTab(int64 id, bool forClose, const std::set<int64>& hi
         if (fTabs[i].processExited && fTabs[i].exitedInBackground && !fTabs[i].crashReport.path.empty()) {
             fTabs[i].exitedInBackground = false;
             ShowCrashView(fTabs[i]);
-        } else if (fTabs[i].processExited && fTabs[i].exitedInBackground && !fRestoringSession) ReloadCrashedTab(fTabs[i]);
+        } else if (fTabs[i].processExited && fTabs[i].exitedInBackground && !fRestoringSession) ReloadCrashedTab(fTabs[i], LoadStart::Summit);
         else if (fTabs[i].crashView) ShowCard(fTabs[i].crashView);
 #endif
 #if !SUMMIT_MODERN_WEBKIT
@@ -3597,7 +3815,10 @@ void BrowserWindow::SelectTab(int64 id, bool forClose, const std::set<int64>& hi
         fTabs[i].view->WebPage()->ResendNotifications();
 #else
         ShowTabStatus(fTabs[i]);
-        if (!fRestoringSession && !fTabs[i].deferredURL.empty() && !HoldPage(fTabs[i])) {
+        // Not under a question about another address: Go Back loads it. Nor a
+        // tab that closes with the others: its first load would count as a
+        // page that went on, and the tab would stay.
+        if (!fRestoringSession && !fTabs[i].safetyView && !fTabs[i].closeQueued && !fTabs[i].deferredURL.empty() && !HoldPage(fTabs[i])) {
             LoadDeferredTab(fTabs[i]);
             fWebKitContext->SetBrowserTabDiscarded(fTabs[i].view, false);
         }
@@ -3611,20 +3832,28 @@ void BrowserWindow::SelectTab(int64 id, bool forClose, const std::set<int64>& hi
         fOpenerReturn.Selected(id);
         if (!forClose && !fRestoringSession && fTabs[i].certificate && !fTabs[i].certificate->asked)
             AskAboutCertificate(fTabs[i]);
+        PutAwaySheets();
         ShowAuthenticationPrompt();
         ShowPasskeyPrompt();
+        // Again once the address field shows this tab (WaitsBehind).
+        if (!fAuthentications.empty()) BMessenger(this).SendMessage(kAuthenticationBehind);
         ClosePasskeyAutofill();
         CloseAutoFill();
         ProbeReader(fTabs[i]);
         ProbeTranslation(fTabs[i]);
 #endif
-        fTabs[i].view->MakeFocus();
-        fAddress->SetText(DisplayURL(fTabs[i].ShownURL()).c_str());
 #if SUMMIT_MODERN_WEBKIT
+        // What stands in the page's place comes first: the focus goes to
+        // what is shown.
         if (fTabs[i].errorView) ShowLoadErrorView(fTabs[i]);
         ShowUnloadedPage(fTabs[i]);
         ShowSafetyWarningCard(fTabs[i]);
+        if (!StripKeepsFocus()) FocusShown(fTabs[i]);
+#else
+        fTabs[i].view->MakeFocus();
 #endif
+        fAddressOfPage = DisplayURL(fTabs[i].ShownURL());
+        fAddress->SetText(fAddressOfPage.c_str());
         RefreshInternalPage(fTabs[i]);
 #if SUMMIT_MODERN_WEBKIT
         // The dock shows this tab's tools, if they are docked.
@@ -3707,6 +3936,11 @@ void BrowserWindow::CloseTab(int64 id)
 {
 #if SUMMIT_MODERN_WEBKIT
     if (fClosingWindow) return;
+    if (auto* row = FindTabByID(id); row && row->mirror) {
+        fCloseShared = fTakeShared = row->sharedID;
+        PublishSharedTabs();
+        return;
+    }
     if (fPreviewPage && id == fPreview.page) {
         FinishLinkPreview(id, false);
         return;
@@ -3727,6 +3961,7 @@ void BrowserWindow::StartCloseRequest(Tab& tab)
     // Its back/forward list for Reopen Closed Tab (#627), while the page is
     // still there to ask.
     UpdateSessionState(tab);
+    DropFormQuestion(tab.id);
     tab.view->RequestClose();
 }
 
@@ -3739,16 +3974,23 @@ void BrowserWindow::ContinueTabCloses()
     if (std::any_of(fTabs.begin(), fTabs.end(), [](const Tab& tab) { return tab.closeRequested; })) return;
     // A page can request window.close while another approval is committing.
     // Keep that completed approval queued instead of requesting it again.
+    // Those that an import's Undo closes have no page to ask: all at once.
     for (const auto& tab : fTabs) {
         if (!tab.closeApproved) continue;
-        CommitTabCloses({ tab.id }, false);
+        std::vector<int64> together { tab.id };
+        if (tab.imported < 0)
+            for (const auto& other : fTabs) if (other.id != tab.id && other.closeApproved && other.imported < 0) together.push_back(other.id);
+        CommitTabCloses(together, false);
         return;
     }
     for (auto& tab : fTabs) {
         if (!tab.closeQueued) continue;
-        StartCloseRequest(tab);
+        if (tab.imported < 0) {
+            for (auto& other : fTabs) if (other.closeQueued && other.imported < 0) StartCloseRequest(other);
+        } else StartCloseRequest(tab);
         return;
     }
+    if (fImportUndone.IsValid()) TellImportDone(std::exchange(fImportUndone, {}));
 }
 
 BrowserWindow::CloseFocusState BrowserWindow::CaptureCloseFocus() const
@@ -3771,8 +4013,11 @@ void BrowserWindow::RestoreCloseFocus(const CloseFocusState& state)
     SelectTab(state.selected, true, state.highlighted);
     fAddress->SetText(state.address.c_str());
     BLooper* looper = nullptr;
-    if (auto* focus = dynamic_cast<BView*>(state.focus.Target(&looper)); focus && looper == this)
-        focus->MakeFocus();
+    if (auto* focus = dynamic_cast<BView*>(state.focus.Target(&looper)); focus && looper == this) {
+        auto* tab = ActiveTab();
+        if (tab && focus == tab->view) FocusShown(*tab);
+        else focus->MakeFocus();
+    }
     // BTextControl selects all text when its editor regains focus.
     fAddress->TextView()->Select(state.selectionStart, state.selectionEnd);
 }
@@ -3837,15 +4082,37 @@ void BrowserWindow::ContinueWindowClose()
         StartCloseRequest(*selected);
         return;
     }
+    // One at a time, as a page can ask about unsaved work. Tabs without a
+    // page have nothing to say: all of them at once, after the others.
+    const auto empty = [](const Tab& tab) { return !tab.hasPage && !tab.deferredURL.empty(); };
     for (auto& tab : fTabs) {
-        if (tab.closeApproved) continue;
+        if (tab.closeApproved || empty(tab)) continue;
         StartCloseRequest(tab);
         return;
     }
+    bool asked = false;
+    for (auto& tab : fTabs) {
+        if (tab.closeApproved) continue;
+        StartCloseRequest(tab);
+        asked = true;
+    }
+    if (asked) return;
     // The application asks about unfinished downloads before Summit quits.
     std::vector<int64> identifiers;
     for (const auto& tab : fTabs) identifiers.push_back(tab.id);
     CommitTabCloses(identifiers, true);
+}
+
+// Another page came after the tab was asked to close, such as the one that was
+// loading: that page is asked too. One that never stops going on stays.
+bool BrowserWindow::AskCloseAgain(Tab& tab)
+{
+    tab.closeOvertaken = false;
+    if (fCloseCommitPending || tab.closeRepeats >= 20) return false;
+    ++tab.closeRepeats;
+    tab.closeApproved = false;
+    StartCloseRequest(tab);
+    return true;
 }
 
 void BrowserWindow::InvalidateWindowClose()
@@ -3894,6 +4161,10 @@ void BrowserWindow::WebKitCloseCommitted(const BMessage& message)
     SUMMIT_QUIT_TRACE("close committed: %s", closed ? "closed" : "kept");
     if (fCommitWholeWindow) {
         if (!closed) {
+            bool again = false;
+            if (!fWindowCloseInvalidated)
+                for (auto& tab : fTabs) again |= tab.closeOvertaken && AskCloseAgain(tab);
+            if (again) return;
             CancelWindowClose();
             fStatus->SetText("Close cancelled");
             return;
@@ -3904,6 +4175,11 @@ void BrowserWindow::WebKitCloseCommitted(const BMessage& message)
             for (const auto& tab : fTabs) if (!tab.offTheRecord) {
                 closed.push_back({tab.url, tab.title});
                 closed.back().sessionState = tab.sessionState;
+                closed.back().tabName = tab.name;
+                closed.back().tabIcon = tab.icon;
+                ClosedPlace place = PlaceOf(tab);
+                place.selected = tab.id == fSelected;
+                closed.back().closedPlace = std::make_shared<const ClosedPlace>(std::move(place));
             }
             if (!fQuittingApp) RecordClosedSession(closed, closed.size() > 1, 0);
         }
@@ -3913,6 +4189,7 @@ void BrowserWindow::WebKitCloseCommitted(const BMessage& message)
             delete tab.view;
         }
         fTabs.clear();
+        be_app->PostMessage(kPagesReleased);
         fSelected = 0;
         --sOpenWindows;
         SUMMIT_QUIT_TRACE("window's views deleted");
@@ -3922,6 +4199,7 @@ void BrowserWindow::WebKitCloseCommitted(const BMessage& message)
         be_app->PostMessage(&ready);
         return;
     }
+    fManyTabs = identifiers.size() > 1;
     for (auto id : identifiers) {
         auto found = std::find_if(fTabs.begin(), fTabs.end(), [id](const Tab& tab) { return tab.id == id; });
         if (found == fTabs.end()) continue;
@@ -3929,13 +4207,21 @@ void BrowserWindow::WebKitCloseCommitted(const BMessage& message)
         const bool restoreFocus = focus && id == fSelected && focus->generation == fSelectionGeneration;
         if (closed)
             FinishCloseTab(id);
+        else if (!fWindowCloseQueued && found->closeOvertaken && AskCloseAgain(*found))
+            continue;
         else {
             found->closeApproved = found->closeRequested = found->closeQueued = false;
+            found->closeRepeats = 0;
+            found->imported = 0;
             found->closeFocus.reset();
             found->view->ResetCloseRequest();
             TabCloseSettled(id, false);
         }
         if (restoreFocus) RestoreCloseFocus(*focus);
+    }
+    if (std::exchange(fManyTabs, false)) {
+        SyncBrowserWindow();
+        RefreshChrome();
     }
     if (!closed) { SaveSession(); fStatus->SetText("Close cancelled"); }
     if (fWindowCloseQueued) BeginWindowClose();
@@ -3945,7 +4231,8 @@ void BrowserWindow::WebKitCloseCommitted(const BMessage& message)
 void BrowserWindow::CancelWindowClose()
 {
     for (auto& tab : fTabs) {
-        tab.closeQueued = tab.closeRequested = tab.closeApproved = false;
+        tab.closeQueued = tab.closeRequested = tab.closeApproved = tab.closeOvertaken = false;
+        tab.closeRepeats = 0;
         tab.closeFocus.reset();
         tab.view->ResetCloseRequest();
     }
@@ -3979,7 +4266,9 @@ void BrowserWindow::WebKitCloseResult(const BMessage& message)
     SUMMIT_QUIT_TRACE("tab %lld %s", static_cast<long long>(tab->id), message.what == B_WEBKIT_CLOSE_CANCELLED ? "stays" : "may close");
     if (message.what == B_WEBKIT_CLOSE_CANCELLED) {
         if (!tab->closeRequested) return;
+        if (tab->closeOvertaken && AskCloseAgain(*tab)) return;
         tab->closeRequested = false;
+        tab->closeRepeats = 0;
         if (!fClosingWindow) TabCloseSettled(tab->id, false);
         if (fClosingWindow)
             CancelWindowClose();
@@ -3987,13 +4276,18 @@ void BrowserWindow::WebKitCloseResult(const BMessage& message)
             auto focus = std::exchange(tab->closeFocus, std::nullopt);
             if (focus && tab->id == fSelected && focus->generation == fSelectionGeneration)
                 RestoreCloseFocus(*focus);
+            // Not loaded because it was to close.
+            if (tab = FindTab(sender); tab && tab->id == fSelected && !tab->safetyView && !tab->deferredURL.empty() && !HoldPage(*tab)) {
+                LoadDeferredTab(*tab);
+                fWebKitContext->SetBrowserTabDiscarded(tab->view, false);
+            }
             SaveSession();
             ContinueTabCloses();
         }
         fStatus->SetText("Close cancelled");
         return;
     }
-    tab->closeRequested = tab->closeQueued = false;
+    tab->closeRequested = tab->closeQueued = tab->closeOvertaken = false;
     if (fClosingWindow) {
         tab->closeApproved = true;
         ContinueWindowClose();
@@ -4001,6 +4295,20 @@ void BrowserWindow::WebKitCloseResult(const BMessage& message)
     }
     tab->closeApproved = true;
     ContinueTabCloses();
+}
+
+// Every tab of a big close can come back (#818). The older ones without
+// their back lists, once those take as much as the profile keeps of them.
+template<typename Closed, typename State> static void LimitClosed(std::vector<Closed>& tabs, State state)
+{
+    constexpr size_t kMostClosedTabs = 1024;
+    if (tabs.size() > kMostClosedTabs) tabs.erase(tabs.begin());
+    size_t bytes = 0;
+    for (auto tab = tabs.rbegin(); tab != tabs.rend(); ++tab) {
+        auto& data = state(*tab);
+        if (bytes + data.size() > kMaxSessionStateTotal) std::string().swap(data);
+        else bytes += data.size();
+    }
 }
 
 void BrowserWindow::FinishCloseTab(int64 id)
@@ -4014,7 +4322,7 @@ void BrowserWindow::FinishCloseTab(int64 id)
 #if SUMMIT_MODERN_WEBKIT
         // Undo Tab Change (#724): the tabs closed together are one change.
         if (const bool bulk = fBulkClose.pending.contains(id); !fRedoneCloses.erase(id) && (!bulk || !fBulkClose.noted)) {
-            NoteTabChange(!bulk ? "Close Tab" : fBulkClose.pending.size() == 1 ? "Close Tab" : "Close Tabs");
+            NoteTabChange(!bulk ? "Close tab" : fBulkClose.pending.size() == 1 ? "Close tab" : "Close tabs");
             fBulkClose.noted = bulk;
         }
         // A tile's neighbour takes its focus (#336).
@@ -4024,22 +4332,34 @@ void BrowserWindow::FinishCloseTab(int64 id)
         fOpenerReturn.Forget(id);
 #endif
         // An off-the-record visit's tab cannot be reopened (#345).
-        if (!fTabs[i].offTheRecord) {
+#if SUMMIT_MODERN_WEBKIT
+        const bool forgotten = fForgottenCloses.erase(id);
+#else
+        const bool forgotten = false;
+#endif
+        if (!fTabs[i].offTheRecord && !forgotten) {
 #if SUMMIT_MODERN_WEBKIT
             UpdateSessionState(fTabs[i]);
-            fClosedTabs.push_back({{fTabs[i].url, fTabs[i].title}, fTabs[i].container, system_time(), id});
+            fClosedTabs.push_back({{fTabs[i].url, fTabs[i].title}, fTabs[i].container, system_time(), id, i});
             fClosedTabs.back().page.sessionState = fTabs[i].sessionState;
             fClosedTabs.back().page.tabName = fTabs[i].name;
             fClosedTabs.back().page.tabIcon = fTabs[i].icon;
+            fClosedTabs.back().page.closedPlace = std::make_shared<const ClosedPlace>(PlaceOf(fTabs[i]));
             fClosedDetails.push_back({i, fTabs[i].url, fTabs[i].title, fTabs[i].sessionState, fTabs[i].group, fTabs[i].container, id,
                 fTabs[i].name, fTabs[i].icon, fTabs[i].space});
-            if (fClosedDetails.size() > 200) fClosedDetails.erase(fClosedDetails.begin());
+            LimitClosed(fClosedDetails, [](ClosedForUndo& closed) -> std::string& { return closed.sessionState; });
 #else
             fClosedTabs.push_back({{fTabs[i].url, fTabs[i].title}});
 #endif
-            if (fClosedTabs.size() > 25) fClosedTabs.erase(fClosedTabs.begin());
 #if SUMMIT_MODERN_WEBKIT
-            RecordClosedSession({fClosedTabs.back().page}, false, i);
+            LimitClosed(fClosedTabs, [](ClosedTab& closed) -> std::string& { return closed.page.sessionState; });
+#else
+            if (fClosedTabs.size() > 25) fClosedTabs.erase(fClosedTabs.begin());
+#endif
+#if SUMMIT_MODERN_WEBKIT
+            const auto called = fCommandCloses.extract(id);
+            RecordClosedSession({fClosedTabs.back().page}, false, i,
+                fBulkClose.pending.contains(id) ? &fBulkClose.batch : called ? called.mapped().get() : nullptr);
             // A temporary container's closed tab holds it a short while (#634).
             if (fClosedTabs.back().container && summit::Containers::Shared().IsTemporary(fClosedTabs.back().container)
                 && !fClosedTemporaryTimer) {
@@ -4059,7 +4379,21 @@ void BrowserWindow::FinishCloseTab(int64 id)
         webView->RemoveSelf();
         webView->Shutdown();
 #endif
+#if SUMMIT_MODERN_WEBKIT
+        const std::string closedPin = fTabs[i].pinID;
+        if (fShareJoined && fTabs[i].sharedID && !fClosingWindow) fSharedClosed.push_back(fTabs[i].sharedID);
+        RemoveSharedPicture(fTabs[i]);
+#endif
         fTabs.erase(fTabs.begin() + i);
+#if SUMMIT_MODERN_WEBKIT
+        // The space's pins stay (#1030): one of them is shown, and the
+        // window does not close with its last ordinary tab.
+        const int64 pin = selected && !fClosingWindow && !(nextTile && FindTabByID(nextTile)) && !(successor && FindTabByID(successor))
+            ? PinToSelect(closedPin) : 0;
+        if (fTabs.empty()) fSelected = 0;
+        if (pin) SelectAfterRemoval(pin);
+        else
+#endif
         if (fTabs.empty()) {
             fSelected = 0;
 #if SUMMIT_MODERN_WEBKIT
@@ -4067,7 +4401,13 @@ void BrowserWindow::FinishCloseTab(int64 id)
             if (!fClosingWindow && CountOpenWindows() > 1) PostMessage(B_QUIT_REQUESTED);
             else if (!fClosingWindow)
 #endif
+            {
                 CreateTab(fPrivate ? NewTabAddress() : HomeAddress());
+#if SUMMIT_MODERN_WEBKIT
+                fStandInTab = fTabs.empty() ? 0 : fTabs.back().id;
+                fStandInURL = fTabs.empty() ? "" : fTabs.back().url;
+#endif
+            }
         }
 #if SUMMIT_MODERN_WEBKIT
         else if (selected && nextTile && FindTabByID(nextTile)) SelectAfterRemoval(nextTile);
@@ -4107,13 +4447,34 @@ void BrowserWindow::RunBookmarklet(const std::string& url)
     fAddressTyped.clear();
     fAddressShown = DisplayURL(tab->ShownURL());
     fAddress->SetText(fAddressShown.c_str());
-    tab->view->MakeFocus(true);
+    FocusShown(*tab);
     tab->view->RunBookmarklet(url.c_str(), BMessenger(this), kBookmarkletQuery, tab->loadGeneration);
     fStatus->SetText("Running bookmarklet…");
 #else
     fStatus->SetText("Bookmarklets require Summit's modern engine.");
 #endif
 }
+#if SUMMIT_MODERN_WEBKIT
+// A new tab beside this one for what was entered in the address field, in the
+// same container. Not for what opens no page.
+void BrowserWindow::MakeTabForEntry(const std::string& text)
+{
+    const auto* tab = ActiveTab();
+    if (!tab || !fWebApp.empty() || fSmall || fMobile || IsClosing()) return;
+    const auto address = ResolveAddress(text, BookmarkKeywordOwns());
+    if (!address.error.empty() || IsBookmarkletURL(address.url) || IsBookmarkQueryURL(address.url)
+        || IsExternalScheme(URLScheme(address.url))) return;
+    LeaveSiteSearch();
+    // The tab keeps its own address in the field.
+    fAddress->SetText(DisplayURL(tab->ShownURL()).c_str());
+    int32 index = 0;
+    for (size_t i = 0; i < fTabs.size(); ++i) if (fTabs[i].id == tab->id) index = int32(i) + 1;
+    fNewTabVisit = tab->offTheRecord;
+    fNewTabWaits = true;
+    CreateTab("about:blank", true, nullptr, index, 0, 0, 0, tab->container);
+}
+#endif
+
 void BrowserWindow::Navigate(const std::string& text, bool resolved)
 {
     const auto keyword = resolved ? std::optional<BookmarkNavigation>() : fShared->Read([&](const Profile& profile) { return profile.bookmarks.ResolveKeyword(text); });
@@ -4138,6 +4499,10 @@ void BrowserWindow::Navigate(const std::string& text, bool resolved)
     // tab off the record uses too (#778).
     if (Unrecorded(ActiveTab()) && address.search) address.url = SearchURL(address.terms.empty() ? Trim(text) : address.terms, true);
     if (keyword && IsBookmarkletURL(address.url)) { RunBookmarklet(address.url); return; }
+#if SUMMIT_MODERN_WEBKIT
+    std::string httpOffer;
+    address.url = TypedAddressToLoad(address, httpOffer);
+#endif
     if (IsExternalScheme(URLScheme(address.url))) {
         if (auto* tab = ActiveTab()) fProtocolHandlers->Open(address.url, tab->id, tab->url);
         return;
@@ -4147,6 +4512,7 @@ void BrowserWindow::Navigate(const std::string& text, bool resolved)
 #endif
     if (auto* tab = ActiveTab()) {
 #if SUMMIT_MODERN_WEBKIT
+        tab->httpOffer = httpOffer;
         WatchTypedAddress(*tab, address.url, fNavigatingTyped && !keyword && !address.search && address.bang.empty());
         LeaveSiteSearch();
         // Browser-initiated navigation (including Home and protocol handlers)
@@ -4169,6 +4535,7 @@ void BrowserWindow::Navigate(const std::string& text, bool resolved)
         }
         if (keyword && keyword->post) {
 #if SUMMIT_MODERN_WEBKIT
+            if (AskBeforeContact(*tab, address.url)) return;
             if (tab->view->LoadForm(address.url.c_str(), keyword->postData.c_str()) != B_OK) {
                 ShowError("The bookmark's search request could not be opened.");
                 return;
@@ -4177,7 +4544,17 @@ void BrowserWindow::Navigate(const std::string& text, bool resolved)
             ShowError("POST bookmark searches require Summit's modern engine.");
             return;
 #endif
-        } else tab->view->LoadURL(LoadableURL(address.url).c_str());
+        } else {
+#if SUMMIT_MODERN_WEBKIT
+            if (!AskBeforeContact(*tab, address.url)) {
+                tab->view->LoadURL(LoadableURL(address.url).c_str());
+                tab->askedURL = address.url;
+                tab->askedGeneration = tab->loadGeneration;
+            }
+#else
+            tab->view->LoadURL(LoadableURL(address.url).c_str());
+#endif
+        }
         NavigationTrace("LoadURL returned");
         tab->pageRevision = fPagesRevision;
     }
@@ -4276,6 +4653,12 @@ void BrowserWindow::StepAddress(bool redo)
 {
 #if SUMMIT_MODERN_WEBKIT
     if (fSiteSearch.Active() || !fOmniboxExtension.empty()) return;
+    // All tabs were just closed: the empty tab's address has the focus, and
+    // nothing to take back but that (#920).
+    if (!redo && !AddressCanUndo() && fTabChanges.CanUndo() && fSelected && UnusedStandInTab() == fSelected) {
+        StepTabChange(false);
+        return;
+    }
 #endif
     const auto text = redo ? fAddressUndo.Redo() : fAddressUndo.Undo();
     if (!text) return;
@@ -4301,7 +4684,8 @@ std::vector<OpenTab> BrowserWindow::SuggestibleTabs()
     const auto* current = ActiveTab();
     if (!current) return tabs;
     size_t position = 0;
-    for (const auto& tab : fTabs) {
+    for (const auto* listed : ListedTabs(false)) {
+        const auto& tab = *listed;
 #if SUMMIT_MODERN_WEBKIT
         if (tab.hidden) continue;
 #endif
@@ -4357,8 +4741,11 @@ bool BrowserWindow::ChooseAddressAction(int32 index)
     const auto url = fTor ? std::string() : SearchOnce(row.engineID, row.fill, Unrecorded(ActiveTab()));
     HideSuggestions();
     if (!url.empty()) {
+#if SUMMIT_MODERN_WEBKIT
+        if (std::exchange(fEntryInNewTab, false)) MakeTabForEntry(url);
+#endif
         Navigate(url, true);
-        if (auto* tab = ActiveTab()) tab->view->MakeFocus();
+        if (auto* tab = ActiveTab()) FocusShown(*tab);
     } else fStatus->SetText("Search engine no longer available");
     return true;
 }
@@ -4366,6 +4753,7 @@ bool BrowserWindow::ChooseAddressAction(int32 index)
 void BrowserWindow::ShowSuggestions(const std::string& typed, bool complete)
 {
 #if SUMMIT_MODERN_WEBKIT
+    fSearchSuggestions.Stop();
     // An extension's keyword (omnibox, #391): its suggestions instead.
     if (fAddress->TextView()->IsFocus() && fSiteSearch.Active()) {
         ShowSiteSuggestions(typed);
@@ -4380,13 +4768,14 @@ void BrowserWindow::ShowSuggestions(const std::string& typed, bool complete)
     std::optional<BookmarkNavigation> keyword;
     bool openTabFirst = false;
     const bool recorded = !fPrivate && !fTor && ActiveTab() && !Unrecorded(*ActiveTab());
-    auto matches = fShared->Read([&](const Profile& profile) {
+    auto matches = fShared->ReadFor(HistoryContainer(), [&](const Profile& profile, const Profile& records) {
         keyword = profile.bookmarks.ResolveKeyword(typed);
         if (keyword && !keyword->error.empty()) return AddressMatches{};
         openTabFirst = profile.openTabFirst;
-        auto found = MatchAddress(profile.history, profile.bookmarks.Pages(), typed, std::time(nullptr), 8, complete && !keyword);
+        const std::vector<PageRecord> empty;
+        auto found = MatchAddress(fPrivate || fTor ? empty : records.history, profile.bookmarks.Pages(), typed, std::time(nullptr), 8, complete && !keyword);
         // Where typed addresses led (#722).
-        if (!keyword && recorded) AddTypedRedirects(found, profile.typedRedirects, typed, 8, complete);
+        if (!keyword && recorded) AddTypedRedirects(found, records.typedRedirects, typed, 8, complete);
         return found;
     });
     if (keyword && !keyword->error.empty()) { HideSuggestions(); return; }
@@ -4403,115 +4792,124 @@ void BrowserWindow::ShowSuggestions(const std::string& typed, bool complete)
         textView->Insert(typed.size(), fAutofill.text.c_str() + typed.size(), fAutofill.text.size() - typed.size());
         textView->Select(typed.size(), fAutofill.text.size());
     }
-    std::vector<SuggestionRow> rows;
-    // The first row is what Enter does with the text as it stands.
-    const auto address = ResolveAddress(typed, BookmarkKeywordOwns());
-    SuggestionRow search;
-    search.kind = SuggestionRow::Kind::Search;
-    search.title = Trim(typed);
     const auto provider = SuggestionSearchEngine(fTor, Unrecorded(ActiveTab()));
-    search.detail = std::string("Search with ") + provider.name;
-    search.url = provider.URL(typed);
-    search.fill = typed;
-    if (keyword) {
+    AddressListParts parts;
+    parts.typed = typed;
+    parts.provider = provider;
+    parts.matches = matches;
+    parts.limit = AddressSuggestions::kMaximumRows;
+    if (keyword)
+        parts.keyword = Suggestion { keyword->url, keyword->title, Suggestion::Kind::Bookmark };
+    else {
+        parts.address = ResolveAddress(typed, BookmarkKeywordOwns());
+        for (const auto& bang : bangs::Suggest(typed, 8))
+            if (bang.fill != Trim(typed))
+                parts.bangs.push_back({ bang.fill, "!" + bang.trigger, Suggestion::Kind::Search, 0, 0, bang.name + " · " + bang.host });
+        if (!fTor) parts.engines = SearchChoices(typed, Unrecorded(ActiveTab()));
+#if SUMMIT_MODERN_WEBKIT
+        if (parts.address.bang.empty()) parts.commands = CommandRows(typed);
+#endif
+    }
+    const auto ordered = AddressRows(std::move(parts));
+    std::vector<SuggestionRow> rows;
+    using What = AddressRow::What;
+    for (const auto& entry : ordered) {
+        const auto& page = entry.item;
         SuggestionRow row;
-        row.kind = SuggestionRow::Kind::Bookmark;
-        row.title = keyword->title.empty() ? ShortAddress(keyword->url) : keyword->title;
-        row.detail = "Bookmark shortcut · " + ShortAddress(keyword->url);
-        // Keep the shortcut text so selection/click also submits its POST data.
-        row.url = typed;
         row.fill = typed;
+        switch (entry.what) {
+        case What::Go:
+            row.kind = SuggestionRow::Kind::Visit;
+            row.title = "Go to " + ShortAddress(page.url);
+            row.detail = page.title;
+            row.url = page.url;
+            if (!fAutofill.Empty()) row.fill = fAutofill.text;
+            break;
+        case What::Keyword:
+            row.kind = SuggestionRow::Kind::Bookmark;
+            row.title = page.title.empty() ? ShortAddress(page.url) : page.title;
+            row.detail = "Bookmark shortcut · " + ShortAddress(page.url);
+            row.url = typed; // Keep the shortcut so a click submits its POST data.
+            break;
+        case What::Bang:
+            row.kind = SuggestionRow::Kind::Search;
+            row.title = page.title;
+            row.detail = "Bang · " + ShortAddress(page.url);
+            row.url = typed;
+            break;
+        case What::BangHint:
+        case What::Suggested:
+            row.kind = SuggestionRow::Kind::Search;
+            row.title = page.title;
+            row.detail = page.label;
+            row.url = row.fill = page.url;
+            break;
+        case What::Search:
+            row.kind = SuggestionRow::Kind::Search;
+            row.title = page.title;
+            row.detail = "Search with " + entry.engine.name;
+            row.url = entry.engine.URL(page.title);
+            break;
+        case What::Page:
+            row.kind = page.kind == Suggestion::Kind::Bookmark ? SuggestionRow::Kind::Bookmark : SuggestionRow::Kind::History;
+            row.title = page.title.empty() ? ShortAddress(page.url) : page.title;
+            row.detail = ShortAddress(page.url);
+            row.url = page.url;
+            row.fill = DisplayURL(page.url);
+            if (page.tabID) {
+                row.tabID = page.tabID;
+                row.title = "Switch to " + page.label + " · " + row.title;
+                row.url.clear(); // Selection uses the tab ID. Never preconnect.
+            }
+            if (page.kind == Suggestion::Kind::Site) {
+                row.kind = SuggestionRow::Kind::Site;
+                row.detail = "Visit";
+            }
+            row.icon = fFavicons->Icon(page.url);
+#if SUMMIT_MODERN_WEBKIT
+            // An unloaded tab faded (#632).
+            if (const auto* tab = page.tabID ? FindTabByID(page.tabID) : nullptr) row.icon = TabListIcon(*tab);
+#endif
+            if (entry.enter && page.tabID) {
+                row.fill = fAddressShown;
+                row.preferred = true;
+            }
+            break;
+        case What::Command:
+            if (page.kind == Suggestion::Kind::Calculator) {
+                row.kind = SuggestionRow::Kind::Calculator;
+                row.title = page.title;
+                row.detail = "Enter copies " + page.url;
+                row.url = page.url;
+            } else if (page.kind == Suggestion::Kind::QuickCreate) {
+                row.kind = SuggestionRow::Kind::Visit;
+                row.title = page.title;
+                row.detail = ShortAddress(page.url);
+                row.url = row.fill = page.url;
+            } else {
+                const auto* command = commands::Find(page.command);
+                row.kind = SuggestionRow::Kind::Command;
+                row.title = page.title;
+                row.detail = command && (commands::IsSettings(*command) || commands::IsSetting(*command)) ? "Settings" : "";
+                row.command = page.command;
+                row.shortcut = page.label;
+            }
+            break;
+        case What::Engine:
+            row.kind = SuggestionRow::Kind::Search;
+            row.title = "Search with " + entry.engine.name;
+            row.detail = typed;
+            row.engineID = entry.engine.id;
+            break;
+        case What::SiteSearch:
+            continue; // Tab is a hint on the first row on air/OS.
+        }
         rows.push_back(std::move(row));
-    } else if (!address.bang.empty()) {
-        // A !bang (#624): where it goes, without a search engine.
-        SuggestionRow bang;
-        bang.kind = SuggestionRow::Kind::Search;
-        bang.title = address.bang;
-        bang.detail = address.search ? "Search with " + provider.name + " · " + address.terms
-            : "Bang · " + ShortAddress(address.url);
-        bang.url = typed;
-        bang.fill = typed;
-        rows.push_back(std::move(bang));
-    } else if (!fAutofill.Empty()) {
-        SuggestionRow visit;
-        visit.kind = SuggestionRow::Kind::Visit;
-        visit.title = ShortAddress(fAutofill.url);
-        visit.detail = "Visit";
-        visit.url = fAutofill.url;
-        visit.fill = fAutofill.text;
-        rows.push_back(std::move(visit));
-    } else if (address.error.empty() && !address.search) {
-        SuggestionRow visit;
-        visit.kind = SuggestionRow::Kind::Visit;
-        visit.title = ShortAddress(address.url);
-        visit.detail = "Visit";
-        visit.url = address.url;
-        visit.fill = typed;
-        rows.push_back(std::move(visit));
-    } else if (address.search) {
-        rows.push_back(search);
     }
-    const std::string first = rows.empty() ? std::string() : rows.front().url;
 #if SUMMIT_MODERN_WEBKIT
-    // What Tab does (#721).
-    const auto hint = keyword ? std::string() : SiteSearchHint(fAddressShown);
-    if (!hint.empty() && !rows.empty()) rows.front().shortcut = hint;
-#endif
-    // A bang being typed ("!g"): the shortest that match, with their sites.
-    if (!keyword)
-        for (const auto& match : bangs::Suggest(typed, 8)) {
-            if (match.fill == Trim(typed)) continue;
-            SuggestionRow row;
-            row.kind = SuggestionRow::Kind::Search;
-            row.title = "!" + match.trigger;
-            row.detail = match.name + " · " + match.host;
-            row.url = row.fill = match.fill;
-            rows.push_back(std::move(row));
-        }
-    for (const auto& page : matches.pages) {
-        if ((!page.tabID && page.url == first) || rows.size() >= 8) continue;
-        SuggestionRow row;
-        row.kind = page.kind == Suggestion::Kind::Bookmark ? SuggestionRow::Kind::Bookmark : SuggestionRow::Kind::History;
-        row.title = page.title.empty() ? ShortAddress(page.url) : page.title;
-        row.detail = ShortAddress(page.url);
-        row.url = page.url;
-        row.fill = DisplayURL(page.url);
-        if (page.tabID) {
-            row.tabID = page.tabID;
-            row.title = "Switch to " + page.label + " · " + row.title;
-            row.url.clear(); // Selection uses the tab ID. Never preconnect.
-        }
-        if (page.kind == Suggestion::Kind::Site) {
-            row.kind = SuggestionRow::Kind::Site;
-            row.detail = "Visit";
-        }
-        row.icon = fFavicons->Icon(page.url);
-#if SUMMIT_MODERN_WEBKIT
-        // An unloaded tab faded (#632).
-        if (const auto* tab = page.tabID ? FindTabByID(page.tabID) : nullptr) row.icon = TabListIcon(*tab);
-#endif
-        // Return goes to this tab (#722): it comes before the address itself.
-        if (page.preferred && page.tabID) {
-            row.fill = fAddressShown;
-            row.preferred = true;
-            rows.insert(rows.begin(), std::move(row));
-        } else rows.push_back(std::move(row));
-    }
-    if (!keyword && !fTor && address.search) {
-        for (const auto& engine : SearchChoices(typed, Unrecorded(ActiveTab()))) {
-            SuggestionRow row;
-            row.kind = SuggestionRow::Kind::Search;
-            row.title = "Search with " + engine.name;
-            row.detail = row.fill = typed;
-            row.engineID = engine.id;
-            rows.push_back(std::move(row));
-        }
-    }
-    // A search stays one key away when the text reads as an address.
-    if (!address.search && search.url != first && !Trim(typed).empty()) rows.push_back(search);
-#if SUMMIT_MODERN_WEBKIT
-    // Commands, Preferences sections, quick create and the calculator (#631).
-    if (!keyword && address.bang.empty()) AddCommandRows(typed, rows);
+    fLateSearchPlace = LateSearchPlace(ordered, -1);
+    if (!keyword && !rows.empty() && rows.front().shortcut.empty())
+        rows.front().shortcut = SiteSearchHint(fAddressShown);
 #endif
     // Completing a page can warm its connection. Leave search providers
     // alone until the user has chosen one.
@@ -4522,10 +4920,16 @@ void BrowserWindow::ShowSuggestions(const std::string& typed, bool complete)
         return;
     }
     fSuggestions->Show(fAddress->ConvertToScreen(fAddress->Bounds()), std::move(rows));
+#if SUMMIT_MODERN_WEBKIT
+    SearchSuggestionsFor(typed, provider, std::move(matches));
+#endif
 }
 
 void BrowserWindow::HideSuggestions()
 {
+#if SUMMIT_MODERN_WEBKIT
+    fSearchSuggestions.Stop();
+#endif
     if (fSuggestions) fSuggestions->Hide();
 }
 
@@ -4544,6 +4948,8 @@ void BrowserWindow::PreconnectTo(const std::string& url)
     if (fPreconnected.size() > 64) fPreconnected.clear();
     bigtime_t& last = fPreconnected[origin];
     if (last && now - last < 10000000) return;
+    // Not where a question comes first.
+    if (QuestionFor(*tab, url) != ContactQuestion::None || QuestionFor(*tab, origin + "/") != ContactQuestion::None) return;
     last = now;
     tab->view->Preconnect((origin + "/").c_str());
 #else
@@ -4616,13 +5022,20 @@ bool BrowserWindow::AddressKey(char key)
         // A second Escape puts the page's address back.
         if (auto* tab = ActiveTab()) {
             fAutofill = { };
+#if SUMMIT_MODERN_WEBKIT
+            // With nothing typed to give up, Escape stops the page (#813).
+            if (tab->loading && textView->Text() == DisplayURL(tab->url)) PostMessage(kStopLoading);
+            fAddressOfPage = DisplayURL(tab->ShownURL());
+            fAddressTyped = fAddressShown = fAddressOfPage;
+#else
             fAddressTyped = fAddressShown = DisplayURL(tab->url);
+#endif
             show(fAddressShown, 0);
             fAddressUndo.Changed(fAddressShown);
 #if SUMMIT_MODERN_WEBKIT
             // With the chrome hidden (#630) the page has the keys again,
             // and the toolbar goes.
-            if (ChromeHides() && tab->view) tab->view->MakeFocus();
+            if (ChromeHides()) FocusShown(*tab);
 #endif
             return true;
         }
@@ -4659,6 +5072,7 @@ bool BrowserWindow::AddressKey(char key)
 #if SUMMIT_MODERN_WEBKIT
 void BrowserWindow::SyncBrowserWindow(const std::vector<int64>& moved)
 {
+    if (fManyTabs) return;
     NormalizeTabGroups();
     // Tabs on their way to another window: extensions know a tab by the same
     // identifier only when that window has it before it is gone from here.
@@ -4673,13 +5087,13 @@ void BrowserWindow::SyncBrowserWindow(const std::vector<int64>& moved)
     for (auto& tab : fTabs) {
         // An off-the-record visit's page (#345) is in a session of its own,
         // which extensions are not told of.
-        if (tab.offTheRecord) continue;
+        if (tab.offTheRecord || tab.mirror) continue;
         views.push_back(tab.view);
         if (tab.highlighted)
             highlightedViews.push_back(tab.view);
     }
     auto* active = FindTabByID(SelectedTabID());
-    if (active && active->offTheRecord) active = nullptr;
+    if (active && (active->mirror || active->offTheRecord)) active = nullptr;
     // The window's type and state, and its tabs' hidden and split view
     // state, before the tabs: windows.onCreated and tabs.onCreated see them.
     ReportExtensionTabProperties();
@@ -4701,6 +5115,22 @@ void BrowserWindow::SyncBrowserWindow(const std::vector<int64>& moved)
 void BrowserWindow::RespondToCommand(uint64 identifier, status_t status, const std::vector<BWebKitView*>& views, const char* error)
 {
     fWebKitContext->RespondToBrowserCommand(identifier, status, views, error);
+}
+
+void BrowserWindow::LoadForPage(Tab& tab, const std::string& url)
+{
+    if (AskBeforeContact(tab, url)) return;
+    if (!tab.deferredURL.empty()) {
+        // Instead of the page that waited in the tab.
+        tab.deferredURL.clear();
+        RemoveUnloadedPage(tab);
+        fWebKitContext->SetBrowserTabDiscarded(tab.view, false);
+    }
+#ifdef B_WEBKIT_HAS_LOAD_FOR_PAGE
+    tab.view->LoadURLForPage(url.c_str());
+#else
+    tab.view->LoadURL(url.c_str());
+#endif
 }
 
 bool BrowserWindow::PrepareTabNavigation(const Tab& tab)
@@ -4767,6 +5197,10 @@ void BrowserWindow::CloseTabsForCommand(uint64 identifier, const std::vector<int
     if (command.tabs.empty()) { RespondToCommand(identifier, B_OK); return; }
     const auto pending = command.tabs;
     fCloseCommands.push_back(std::move(command));
+    if (pending.size() > 1) {
+        const auto together = std::make_shared<uint64_t>(0);
+        for (auto id : pending) fCommandCloses[id] = together;
+    }
     // The usual asynchronous handshake runs beforeunload one tab at a time and
     // never blocks this looper; its outcome arrives through TabCloseSettled.
     for (auto id : pending) CloseTab(id);
@@ -4852,7 +5286,7 @@ void BrowserWindow::ShowRemoteControl()
     std::string tip;
     if (!description.empty())
         tip = (control.empty() ? control : control + "\n") + description
-            + "\nPrograms with access can read and control pages. See Preferences › Developer.";
+            + "\nPrograms with access can read and control pages. See Settings › Developer.";
     static_cast<AddressControl*>(fAddress)->SetRemoteControl(tip);
     // Stop stays with a client's own tab between its actions.
     if (fAgentSession.empty()) {
@@ -5055,15 +5489,14 @@ void BrowserWindow::BrowserCommand(const BMessage& message)
             }
             if (!PrepareTabNavigation(*tab)) { RespondToCommand(identifier, B_BUSY, { }, "The tab is closing."); return; }
             if (tab->id == fSelected) fAddress->SetText(DisplayURL(address.url).c_str());
-            tab->view->LoadURL(LoadableURL(address.url).c_str());
+            LoadIn(*tab, address.url);
             tab->pageRevision = fPagesRevision;
             RespondToCommand(identifier, B_OK);
             return;
         }
         case B_WEBKIT_BROWSER_RELOAD_TAB:
             if (!PrepareTabNavigation(*tab)) { RespondToCommand(identifier, B_BUSY, { }, "The tab is closing."); return; }
-            if (message.GetBool("bypass_cache", false)) tab->view->ReloadFromOrigin();
-            else tab->view->Reload();
+            ReloadPage(*tab, LoadStart::Page, message.GetBool("bypass_cache", false));
             RespondToCommand(identifier, B_OK);
             return;
         case B_WEBKIT_BROWSER_GO_BACK: case B_WEBKIT_BROWSER_GO_FORWARD: {
@@ -5073,6 +5506,7 @@ void BrowserWindow::BrowserCommand(const BMessage& message)
                 return;
             }
             if (!PrepareTabNavigation(*tab)) { RespondToCommand(identifier, B_BUSY, { }, "The tab is closing."); return; }
+            LoadStarts(*tab, LoadStart::Page);
             if (back) tab->view->GoBack(); else tab->view->GoForward();
             RespondToCommand(identifier, B_OK);
             return;
@@ -5254,9 +5688,10 @@ std::vector<int64> BrowserWindow::RecentTabIDs()
     const auto* current = ActiveTab();
     if (!current) return {};
     std::vector<const Tab*> tabs;
-    for (const auto& tab : fTabs)
-        if (!tab.hidden && !tab.closeQueued && !tab.closeRequested && tab.offTheRecord == current->offTheRecord)
-            tabs.push_back(&tab);
+    // A pin without a tab was never used: with the others of that kind, last.
+    for (const auto* tab : ListedTabs(false))
+        if (!tab->hidden && !tab->closeQueued && !tab->closeRequested && tab->offTheRecord == current->offTheRecord)
+            tabs.push_back(tab);
     std::stable_sort(tabs.begin(), tabs.end(), [](auto* a, auto* b) { return a->selectionOrder > b->selectionOrder; });
     std::vector<int64> ids;
     for (auto* tab : tabs) ids.push_back(tab->id);
@@ -5296,9 +5731,25 @@ bool BrowserWindow::CycleTabKey(const BMessage& message)
 }
 #endif
 
+// With Control a letter's character is a control character, and BWindow finds
+// no shortcut for that: Control+Command+K would do nothing, in a menu or
+// recorded in Preferences (#1099). The letter again, as on other systems.
+static void RestoreControlledLetter(BMessage& keyDown)
+{
+    constexpr int32 both = B_COMMAND_KEY | B_CONTROL_KEY;
+    if ((keyDown.GetInt32("modifiers", 0) & both) != both) return;
+    const char* bytes = keyDown.GetString("bytes", "");
+    const int32 raw = keyDown.GetInt32("raw_char", 0);
+    if (static_cast<unsigned char>(bytes[0]) >= 0x20 || (bytes[0] && bytes[1]) || raw <= 0x20 || raw >= 0x7f) return;
+    const char letter[] = { static_cast<char>(raw), 0 };
+    keyDown.SetString("bytes", letter);
+    keyDown.SetInt8("byte", letter[0]);
+}
+
 void BrowserWindow::DispatchMessage(BMessage* message, BHandler* handler)
 {
     summit::StallScope scope("window", message ? message->what : 0);
+    if (message && message->what == B_KEY_DOWN) RestoreControlledLetter(*message);
     // After the message, however it is handled: the session is saved soon,
     // and the caret's pulse follows the focus (#621).
     struct AfterDispatch {
@@ -5320,10 +5771,30 @@ void BrowserWindow::DispatchMessage(BMessage* message, BHandler* handler)
     }
     if (message && GestureMouse(*message, handler)) return;
     if (message && fSearchButtonShown && message->what == B_KEY_DOWN && message->GetString("bytes", "")[0] == B_ESCAPE) HideSearchButton();
+    // Escape in the page stops its loading, as in other browsers; the page gets
+    // the key too.
+    if (message && message->what == B_KEY_DOWN && message->GetString("bytes", "")[0] == B_ESCAPE && !fFullScreenTab
+        && !(message->GetInt32("modifiers", 0) & (B_SHIFT_KEY | B_COMMAND_KEY | B_CONTROL_KEY | B_OPTION_KEY)))
+        if (auto* tab = ActiveTab(); tab && tab->loading && handler == tab->view) PostMessage(kStopLoading);
     // The user clicked or typed: the page's next download is theirs (#436).
     if (message && (message->what == B_MOUSE_DOWN || message->what == B_KEY_DOWN) && dynamic_cast<BWebKitView*>(handler))
         if (auto* tab = ActiveTab(); tab && handler == tab->view) tab->downloadsSinceInput = 0;
     if (message && message->what == B_KEY_DOWN && RunExtensionShortcut(*message)) return;
+    // Command+1 to Command+9 where a digit needs Shift, as on a French keyboard:
+    // the key's place decides (#1012). The row's keys are 0x12 (1) to 0x1a (9).
+    if (message && message->what == B_KEY_DOWN
+        && (message->GetInt32("modifiers", 0) & (B_SHIFT_KEY | B_COMMAND_KEY | B_CONTROL_KEY | B_OPTION_KEY)) == B_COMMAND_KEY) {
+        const int32 place = message->GetInt32("key", 0) - 0x12;
+        const auto typed = static_cast<unsigned char>(message->GetString("bytes", "")[0]);
+        const auto command = summit::ExtensionShortcutKeys::Command;
+        if (const auto digit = place >= 0 && place < 9 ? summit::ShortcutKeyByPlace(place + 10, typed, command) : 0;
+            digit && CommandForKey(*message).empty()) {
+            BMessage select(kSelectTabNumber);
+            select.AddInt32("number", summit::TabOfShortcut({ digit, command }));
+            PostMessage(&select);
+            return;
+        }
+    }
     // The first key typed in full screen: the notice again, so that a page
     // asking for a password in full screen is seen to be the page (#439).
     if (message && message->what == B_KEY_DOWN && fFullScreenTab && !fFullScreenKeySeen) {
@@ -5383,6 +5854,13 @@ void BrowserWindow::DispatchMessage(BMessage* message, BHandler* handler)
         PostMessage(kToggleCaretBrowsing);
         return;
     }
+#if SUMMIT_MODERN_WEBKIT
+    // F6 and Shift+F6: the next part of the window, as in other browsers.
+    if (message && message->what == B_KEY_DOWN && message->GetString("bytes", "")[0] == B_FUNCTION_KEY
+        && message->GetInt32("key", 0) == B_F6_KEY
+        && !(message->GetInt32("modifiers", 0) & (B_COMMAND_KEY | B_CONTROL_KEY | B_OPTION_KEY))
+        && FocusNextPane(message->GetInt32("modifiers", 0) & B_SHIFT_KEY)) return;
+#endif
     // Media keys (#144): input_server sends a keyboard's consumer-page keys
     // as unmapped keys, (page 0x0c << 16) | usage. They go to the tab that is
     // playing sound (the selected one first), else to the selected tab: its
@@ -5508,6 +5986,9 @@ void BrowserWindow::ScheduleSessionSave(uint32 what)
     if (fSaveTimer || what == kSaveSession || what == B_MOUSE_MOVED || what == B_PULSE
 #if SUMMIT_MODERN_WEBKIT
         || what == kCheckMemory || what == kCheckFreezing || what == B_WEBKIT_FREEZE_CHANGED || what == kCheckCoverage || what == kCoverageSettled || fClosingWindow
+#if SUMMIT_AIROS
+        || what == kLookForCover
+#endif
 #endif
         )
         return;
@@ -5609,7 +6090,7 @@ void BrowserWindow::ShowExtensionActionMenu(const BMessage& message, const BMess
         }
         const auto patterns = ExtensionSiteGrantPatterns(origins, host);
         if (!patterns.empty()) {
-            auto* access = new BMenu("Site Access");
+            auto* access = new BMenu("Site access");
             auto add = [&](const std::string& label, nlohmann::json changes) {
                 auto* change = new BMessage(kExtensionSiteAccess);
                 change->AddString("extension_identifier", identity);
@@ -5625,13 +6106,13 @@ void BrowserWindow::ShowExtensionActionMenu(const BMessage& message, const BMess
             };
             const auto shownHost = ExtensionDisplayText(host);
             add("Allow on " + shownHost, grant(0));
-            add("Allow on " + shownHost + " for One Day", grant((static_cast<double>(std::time(nullptr)) + 86400) * 1000));
+            add("Allow on " + shownHost + " for one day", grant((static_cast<double>(std::time(nullptr)) + 86400) * 1000));
             access->AddSeparatorItem();
             nlohmann::json all;
             for (const auto& origin : origins)
                 if (origin.rfind("file:", 0) != 0) all["grant"].push_back({ { "origin", origin } });
-            add("Allow on All Sites It Asks For", all);
-            add("Only When Clicked, on Every Site", { { "revokeAll", true } });
+            add("Allow on all sites it asks for", all);
+            add("Only when clicked, on every site", { { "revokeAll", true } });
             menu->AddItem(access);
         }
     }
@@ -5646,7 +6127,7 @@ void BrowserWindow::ShowExtensionActionMenu(const BMessage& message, const BMess
         auto* unpin = new BMessage(kExtensionSetPinned);
         unpin->AddString("extension_identifier", identity);
         unpin->AddBool("pinned", false);
-        auto* item = new ExtensionActionMenuItem("Unpin from Toolbar", unpin);
+        auto* item = new ExtensionActionMenuItem("Unpin from toolbar", unpin);
         item->SetTarget(be_app_messenger);
         menu->AddItem(item);
     }
@@ -5715,6 +6196,8 @@ void BrowserWindow::DirectConnected(direct_buffer_info* info)
         return !value || std::strcmp(value, "flag");
     }();
     fDirectDaemon = find_thread(nullptr);
+    // An older libgame does not know kNoDirectConnection and still connects.
+    if (CompositedDesktop()) return;
     if (forward)
         BWebKitView::WindowDirectConnected(this, info);
     // An empty clip list: other windows cover this one entirely (#619).
@@ -5731,6 +6214,8 @@ void BrowserWindow::DirectConnected(direct_buffer_info* info)
 
 bool BrowserWindow::WaitForDirectConnection(bigtime_t timeout) const
 {
+    if (CompositedDesktop())
+        return false;
     const bigtime_t end = system_time() + timeout;
     while (!fDirectConnections.load() && system_time() < end)
         snooze(2000);
@@ -5781,15 +6266,47 @@ void BrowserWindow::ApplyExtensionColors()
         view->Invalidate();
         for (int32 i = 0; i < view->CountChildren(); ++i) view->ChildAt(i)->Invalidate();
     };
-    for (BView* view : std::initializer_list<BView*>{fToolbar, fAddress, fBookmarksRow, fBookmarksBar, fPageActions, fExtensionActions, fBookmarkActions})
+    // In the sidebar the toolbar's parts are on the tabs' ground (#1036).
+    const char* bar = AddressInSidebar() ? "frame" : "toolbar";
+    for (BView* view : std::initializer_list<BView*>{fToolbar, fAddress, fPageActions, fExtensionActions})
+        tint(view, bar);
+    for (BView* view : std::initializer_list<BView*>{fBookmarksRow, fBookmarksBar, fBookmarkActions})
         tint(view, "toolbar");
-    for (BView* view : std::initializer_list<BView*>{fTabRow, fTabActions, fTabStrip})
+    for (BView* view : std::initializer_list<BView*>{fTabRow, fAddressRow, fAddressExtras, fExtensionRow, fTabActions, fTabStrip})
         tint(view, "frame");
     for (int32 i = 0; i < fToolbar->CountChildren(); ++i) {
         auto* child = fToolbar->ChildAt(i);
-        if (child->Name() && !std::strcmp(child->Name(), "toolbar-glue")) tint(child, "toolbar");
+        if (child->Name() && !std::strcmp(child->Name(), "toolbar-glue")) tint(child, bar);
     }
     static_cast<AddressControl*>(fAddress)->ApplyMobileColors();
+    ThemeAddressRow();
+}
+
+// The space's theme is behind what is in the row over the tabs (#1035).
+void BrowserWindow::ThemeAddressRow()
+{
+    const bool themed = AddressInSidebar() && fTabStrip->ThemeShown();
+    if (!themed && !fAddressRowThemed) return;
+    if (themed) {
+        const std::function<void(BView*)> clear = [&](BView* view) {
+            if (view->ViewColor() != B_TRANSPARENT_COLOR) {
+                view->SetViewColor(B_TRANSPARENT_COLOR);
+                view->Invalidate();
+            }
+            // The field's own buttons are on the field.
+            if (view == fAddress) return;
+            for (int32 i = 0; i < view->CountChildren(); ++i) clear(view->ChildAt(i));
+        };
+        for (int32 i = 0; i < fAddressRow->CountChildren(); ++i) clear(fAddressRow->ChildAt(i));
+        // Called for every change of a title: drawn again when it looks different.
+        if (std::exchange(fAddressRowTheme, fTabStrip->ThemeSerial()) != fTabStrip->ThemeSerial()) fAddressRow->Invalidate();
+    } else {
+        fAddressRowTheme = 0;
+        // Every other view has its colour by ApplyExtensionColors.
+        fAddressRowThemed = false;
+        ApplyExtensionColors();
+    }
+    fAddressRowThemed = themed;
 }
 #endif
 
@@ -5798,13 +6315,25 @@ void BrowserWindow::WindowActivated(bool active)
     BrowserWindowBase::WindowActivated(active);
     UpdatePulse();
 #if SUMMIT_MODERN_WEBKIT
+    if (fShareJoined) {
+        if (auto* tab = FindTabByID(fSelected)) {
+            if (active && tab->mirror) fTakeShared = tab->sharedID;
+            if (!active && !tab->mirror) RequestTabPicture(fSelected);
+        }
+        PublishSharedTabs();
+    }
     if (!active && fTabCycle.Active()) { fTabCycle.Cancel(); HideTabSwitcher(); fStatus->SetText(""); }
     if (!active && fCardTab && !fCardFocused) CloseTabCard();
     if (!active) {
         CancelGesture();
+        FinishSwipe(false);
         HideSearchButton();
     }
     if (fTabStrip && fExtensionColors.HasUInt32("frame_inactive")) fTabStrip->Invalidate();
+#if SUMMIT_AIROS
+    LookForCover();
+    KeptAboveWindowsLook();
+#endif
 #endif
     SyncBrowserWindow();
     if (!active) HideSuggestions();
@@ -5868,6 +6397,8 @@ void BrowserWindow::SetLocked(bool locked)
 void BrowserWindow::RefreshChrome()
 {
 #if SUMMIT_MODERN_WEBKIT
+    if (fManyTabs) return;
+    PublishSharedTabs();
     PublishOpenTabs();
     PlaceLiveFolders();
     if (fPreviewPage) {
@@ -5933,14 +6464,17 @@ void BrowserWindow::RefreshChrome()
     for (const auto& group : fTabGroups)
         groupLabels.push_back({group.id, group.parent ? groups::FullTitle(CoreGroups(), group.id) : group.title, TabGroupColor(group.color),
             group.collapsed, group.parent, group.title});
-    std::vector<PinFolderLabel> folderLabels;
-    for (const auto& folder : fPinFolders) folderLabels.push_back({folder.id, PinFolderTitle(folder.id)});
-    fTabStrip->SetPinFolders(std::move(folderLabels));
+    if (!PinsOn()) {
+        std::vector<PinFolderLabel> folderLabels;
+        for (const auto& folder : fPinFolders) folderLabels.push_back({folder.id, PinFolderTitle(folder.id), ""});
+        fTabStrip->SetPinFolders(std::move(folderLabels));
+    }
 #endif
-    for (const auto& tab : fTabs) {
-        // Firefox's tabs.hide(), and other spaces' tabs (#629): not in the
-        // strip (the shown tab always is).
-        if (!InStrip(tab)) continue;
+    ListUnusedPins();
+    // Without Firefox's tabs.hide() and other spaces' tabs (#629): they are
+    // not in the strip (the shown tab always is).
+    for (const auto* listed : ListedTabs(true)) {
+        const auto& tab = *listed;
         labels.push_back({tab.id, tab.ShownTitle(), tab.loading, tab.errorView ? nullptr : fFavicons->Icon(tab.url),
             tab.capturingCamera || tab.capturingMicrophone || tab.capturingScreen});
 #if SUMMIT_MODERN_WEBKIT
@@ -5955,6 +6489,7 @@ void BrowserWindow::RefreshChrome()
         labels.back().dialog = tab.dialogWaiting && tab.id != fSelected;
 #if SUMMIT_MODERN_WEBKIT
         labels.back().pinned = tab.pinned;
+        labels.back().visit = tab.offTheRecord != nullptr;
         labels.back().group = tab.group;
         labels.back().pinFolder = tab.pinned ? tab.pinFolder : 0;
         labels.back().audio = tab.audioMuted ? TabAudio::Muted : tab.playingAudio ? TabAudio::Playing : TabAudio::None;
@@ -5987,6 +6522,7 @@ void BrowserWindow::RefreshChrome()
                 }
         }
     RefreshTilingMenu();
+    if (PinsOn()) LabelPins(labels);
 #endif
     fTabStrip->SetTabs(std::move(labels), SelectedTabID(), std::move(groupLabels));
     // Website colours (#643) and media cards (#646) follow the tabs.
@@ -6019,12 +6555,12 @@ void BrowserWindow::RefreshChrome()
 #else
         const std::string& shown = tab->ShownTitle();
 #endif
-        const std::string title = fLocked ? std::string(fTor ? "Summit Private Browsing with Tor (locked)" : "Summit Private Browsing (locked)") :
+        const std::string title = fLocked ? std::string(fTor ? "Summit private browsing with Tor (locked)" : "Summit private browsing (locked)") :
 #if SUMMIT_MODERN_WEBKIT
             (fWindowAttention ? "● " : "") + fTitlePreface + // Firefox's windows.update({titlePreface}).
 #endif
             (!fWebApp.empty() ? (shown.empty() || shown == fWebAppName ? fWebAppName
-            : shown + " — " + fWebAppName) : shown + (fTor ? " — Summit Private Browsing with Tor" : fPrivate ? " — Summit Private Browsing" : fAutomated ? " — Summit (Automated)" : " — Summit")
+            : shown + " — " + fWebAppName) : shown + (fTor ? " — Summit private browsing with Tor" : fPrivate ? " — Summit private browsing" : fAutomated ? " — Summit (automated)" : " — Summit")
 #if SUMMIT_MODERN_WEBKIT
             + fProfileTitle // Browser profiles (#157).
 #endif
@@ -6047,6 +6583,16 @@ void BrowserWindow::RefreshChrome()
         } else if (!fStatusProgress->IsHidden(fStatusProgress)) fStatusProgress->Hide();
     }
     ShowZoom();
+}
+
+std::string BrowserWindow::ClearHistoryQuestion() const
+{
+    std::string text = "Remove every page from your history, what you typed in forms and the privacy statistics?";
+    // Preferences can clear one of them (#1318).
+    if (const auto all = fShared->ClearsHistoriesText(); !all.empty()) text += "\n\n" + all + " To clear only one, use Settings › History and data.";
+    text += "\n\nBookmarks and open tabs are kept. Back and Forward lists in open tabs are cleared.";
+    if (const auto synced = fShared->FormsSyncedText(); !synced.empty()) text += "\n\n" + synced;
+    return text;
 }
 
 BrowserWindow::Tab* BrowserWindow::FindTabByID(int64 id)
@@ -6093,13 +6639,16 @@ void BrowserWindow::ProfileChanged(const BMessage& message)
         // Recently closed tabs are history too.
         fClosedTabs.clear();
 #if SUMMIT_MODERN_WEBKIT
+        ForgetWaysBack();
         ClearTabChanges();
         ForgetTabPictures();
         ReportHeldContainers();
+        fSearchSuggestions.Clear();
 #endif
-        // So are the privacy statistics of the time cleared (#342).
-        if (auto* tab = ActiveTab(); tab && (tab->url == kHistoryPage || tab->url == kPrivacyReportPage)) RefreshInternalPage(*tab);
     }
+    // So are the privacy statistics of the time cleared (#342).
+    if (changes & (SharedProfile::kHistoryCleared | SharedProfile::kOwnHistoryCleared))
+        if (auto* tab = ActiveTab(); tab && (tab->url == kHistoryPage || tab->url == kPrivacyReportPage)) RefreshInternalPage(*tab);
     if (changes & SharedProfile::kZoomChanged && message.GetBool("private", false) == fPrivate) {
         // The same site in other tabs and windows follows, as in Firefox.
         const std::string key = message.GetString("zoom_key", "");
@@ -6180,7 +6729,7 @@ void BrowserWindow::ProfileChanged(const BMessage& message)
         if (bar != fBookmarksBarVisible) {
             fBookmarksBarVisible = bar;
             UpdateBookmarksRow();
-            fBookmarksBarItem->SetLabel(bar ? "Hide Bookmarks Bar" : "Show Bookmarks Bar");
+            fBookmarksBarItem->SetLabel(bar ? "Hide bookmarks bar" : "Show bookmarks bar");
         }
         if (style != fInterfaceStyle || vertical != fVerticalTabs) {
             fVerticalTabs = vertical;
@@ -6199,9 +6748,17 @@ void BrowserWindow::ProfileChanged(const BMessage& message)
 #endif
         }
 #if SUMMIT_MODERN_WEBKIT
+        if (const bool wanted = fShared->Read([](const Profile& profile) { return profile.addressInSidebar; }); wanted != fAddressInSidebar) {
+            fAddressInSidebar = wanted;
+            PlaceAddress();
+        }
+#endif
+#if SUMMIT_MODERN_WEBKIT
         SetUpVpnButton();
-        // Spaces added, renamed, deleted here, in another window or by Sync (#629).
-        if (RefreshSpaces()) {
+        // Spaces added, renamed, deleted here, in another window or by Sync
+        // (#629), and pins (#1030), which are in them.
+        const bool spaces = RefreshSpaces();
+        if (RefreshPins() || spaces) {
             if (auto* active = ActiveTab()) FollowTabToSpace(*active);
             RefreshChrome();
             SaveSession();
@@ -6243,11 +6800,23 @@ void BrowserWindow::ShowTabMenu(const BMessage& message, const BMessage* items)
         return new BMenuItem(label, invocation);
     };
     if (IsClosing()) return;
+    // What belongs together is in a submenu, so that the menu fits a small
+    // screen (#1030). One without a command that can be used now is disabled.
+    auto addSubmenu = [this](BMenu* into, BMenu* submenu) {
+        if (!submenu->CountItems()) { delete submenu; return; }
+        bool enabled = false;
+        for (int32 i = 0; i < submenu->CountItems(); ++i)
+            if (auto* each = submenu->ItemAt(i); !dynamic_cast<BSeparatorItem*>(each)) enabled |= each->IsEnabled();
+        submenu->SetTargetForItems(this);
+        auto* entry = new BMenuItem(submenu);
+        entry->SetEnabled(enabled);
+        into->AddItem(entry);
+    };
     auto* menu = new CancellableMenu("tab", fMenusCancelled);
-    menu->AddItem(new BMenuItem("New Tab", new BMessage(kNewTab)));
+    menu->AddItem(new BMenuItem("New tab", new BMessage(kNewTab)));
     menu->AddSeparatorItem();
-    menu->AddItem(item("Reload Tab", kReloadTab));
-    menu->AddItem(item("Duplicate Tab", kDuplicateTab));
+    menu->AddItem(item("Reload tab", kReloadTab));
+    menu->AddItem(item("Duplicate tab", kDuplicateTab));
 #if SUMMIT_MODERN_WEBKIT
     const auto* clicked = FindTabByID(id);
     auto hygiene = [id](const char* label, const char* action) {
@@ -6261,41 +6830,51 @@ void BrowserWindow::ShowTabMenu(const BMessage& message, const BMessage* items)
         size_t selected = 0;
         for (const auto& tab : fTabs) if (tab.highlighted || tab.id == fSelected) ++selected;
         const bool several = clicked && (clicked->highlighted || id == fSelected) && selected > 1;
-        menu->AddItem(hygiene(several ? "Copy Addresses" : "Copy Address", "copy-addresses"));
+        menu->AddItem(hygiene(several ? "Copy addresses" : "Copy address", "copy-addresses"));
     }
     if (clicked && !Unrecorded(*clicked))
-        if (auto* send = SendToDeviceMenu("Send Tab to Device", clicked->url, clicked->title)) menu->AddItem(send);
-    auto* pin = item(clicked && clicked->pinned ? "Unpin Tab" : "Pin Tab", kPinTab);
+        if (auto* send = SendToDeviceMenu("Send tab to device", clicked->url, clicked->title)) menu->AddItem(send);
+    menu->AddSeparatorItem();
+    auto* pin = item(clicked && clicked->pinned ? "Unpin tab" : "Pin tab", kPinTab);
     pin->Message()->AddBool("pinned", !(clicked && clicked->pinned));
+    if (PinsOn() && clicked && clicked->offTheRecord && !clicked->pinned) pin->SetEnabled(false);
     menu->AddItem(pin);
-    menu->AddItem(item("Rename Tab…", kRenameTab));
-    menu->AddItem(item("Change Tab Icon…", kChangeTabIcon));
-    menu->AddItem(item("Show Tab Details", kShowTabCard));
+    // Of a pin that is off the record too: they are about the pin.
+    const bool pins = PinsOn() && clicked && (!clicked->offTheRecord || !clicked->pinID.empty());
+    if (pins) AddFavoriteItem(menu, id);
     if (clicked && clicked->pinned && !clicked->offTheRecord) {
         if (!clicked->pinTarget.empty() && clicked->pinTarget != clicked->url) {
-            const auto label = "Back to Pinned Page · " + AddressHost(clicked->pinTarget);
+            const auto label = "Back to pinned page · " + AddressHost(clicked->pinTarget);
             menu->AddItem(item(label.c_str(), kBackToPin));
         }
+        auto* page = new BMenu("Pinned page");
         if (clicked->pinTarget != clicked->url && !WebActionURL(clicked->url).empty())
-            menu->AddItem(item("Use Current Page as Pin", kUpdatePin));
+            page->AddItem(item("Use current page as pin", kUpdatePin));
         // Edit Pin…, Separate from Pin, Show Unread Count (#632).
-        AddTabHygieneItems(menu, id);
+        AddTabHygieneItems(page, id);
+        addSubmenu(menu, page);
     }
+    menu->AddItem(item("Rename tab…", kRenameTab));
+    menu->AddItem(item("Change tab icon…", kChangeTabIcon));
+    menu->AddItem(item("Show tab details", kShowTabCard));
+    menu->AddSeparatorItem();
     // Tor windows (#330): new circuits for the tab's site.
     if (fTor) {
-        auto* circuit = item("New Tor Connection for This Site", kNewTorCircuit);
+        auto* circuit = item("New Tor connection for this site", kNewTorCircuit);
         circuit->SetEnabled(clicked && (clicked->url.rfind("http://", 0) == 0 || clicked->url.rfind("https://", 0) == 0));
         menu->AddItem(circuit);
     }
     // Off-the-record visits (#345): the tab's site in a session of its own.
     if (!fPrivate) {
-        if (clicked && clicked->offTheRecord) menu->AddItem(item("End Off-the-Record Visit", kEndOffTheRecord));
+        if (clicked && clicked->offTheRecord) menu->AddItem(item("End off-the-record visit", kEndOffTheRecord));
         else {
-            auto* otr = item("Reload Off the Record", kReloadOffTheRecord);
+            auto* otr = item("Reload off the record", kReloadOffTheRecord);
             otr->SetEnabled(clicked && !requestotr::VisitSite(clicked->url).empty());
             menu->AddItem(otr);
         }
     }
+    // What is about its site, not this tab alone.
+    auto* site = new BMenu("This site");
     // Containers (#634, #635): the page again in another container, and
     // the site always in one.
     if (!fPrivate && fWebApp.empty() && clicked && !clicked->offTheRecord) {
@@ -6305,18 +6884,18 @@ void BrowserWindow::ShowTabMenu(const BMessage& message, const BMessage* items)
             auto* none = new BMessage(kReopenInContainer);
             none->AddInt64("id", id);
             none->AddUInt32("container", 0);
-            reopenIn->AddItem(new BMenuItem("No Container", none));
+            reopenIn->AddItem(new BMenuItem("No container", none));
         }
         BMessage then(kReopenInContainer);
         then.AddInt64("id", id);
-        reopenIn->AddItem(new BMenuItem("New Temporary Container", NewTemporaryContainerMessage(then)));
-        const auto site = ContainerRuleSite(clicked->url);
+        reopenIn->AddItem(new BMenuItem("New temporary container", NewTemporaryContainerMessage(then)));
+        const auto ruleSite = ContainerRuleSite(clicked->url);
         uint32 ruled = 0;
-        if (!site.empty()) {
+        if (!ruleSite.empty()) {
             const auto rules = Containers::Shared().Rules();
-            for (const auto& rule : rules) if (rule.host == site) ruled = rule.container;
+            for (const auto& rule : rules) if (rule.host == ruleSite) ruled = rule.container;
         }
-        auto* always = new BMenu("Always Open This Site in");
+        auto* always = new BMenu("Always open in");
         bool separated = false;
         for (const auto& container : list) {
             const rgb_color color = {uint8(container.rgb >> 16), uint8(container.rgb >> 8), uint8(container.rgb), 255};
@@ -6341,26 +6920,35 @@ void BrowserWindow::ShowTabMenu(const BMessage& message, const BMessage* items)
             auto* forget = new BMessage(kAlwaysOpenSiteIn);
             forget->AddInt64("id", id);
             forget->AddUInt32("container", 0);
-            always->AddItem(new BMenuItem("Any Container", forget));
+            always->AddItem(new BMenuItem("Any container", forget));
         }
         reopenIn->SetTargetForItems(this);
         always->SetTargetForItems(this);
         menu->AddItem(new BMenuItem(reopenIn));
         auto* alwaysItem = new BMenuItem(always);
-        alwaysItem->SetEnabled(!site.empty() && always->CountItems() > 0);
-        menu->AddItem(alwaysItem);
+        alwaysItem->SetEnabled(!ruleSite.empty() && always->CountItems() > 0);
+        site->AddItem(alwaysItem);
+    }
+    {
+        const bool muted = clicked && fShared->Read([&](const Profile& profile) { return SiteMuted(profile.mutedSites, clicked->url); });
+        auto* mute = item(muted ? "Unmute site" : "Mute site", kToggleSiteMute);
+        // It is remembered, so not for what must leave no trace.
+        mute->SetEnabled(clicked && !Unrecorded(*clicked) && !MuteSiteName(clicked->url).empty());
+        site->AddItem(mute);
     }
     // Forget This Site… (#328): the tab's site, after asking.
     if (!fPrivate) {
-        auto* forget = item("Forget This Site…", kForgetSiteFromTab);
+        auto* forget = item("Forget this site…", kForgetSiteFromTab);
         forget->SetEnabled(clicked && !ShieldSite(*clicked).empty());
-        menu->AddItem(forget);
+        site->AddItem(forget);
     }
+    addSubmenu(menu, site);
+    menu->AddSeparatorItem();
     // Tab groups: a new one, or one of the window's; pinned tabs are in none.
-    auto* groups = new BMenu("Add Tab to Group");
-    groups->AddItem(item("New Group", kAddTabToGroup));
+    auto* groups = new BMenu("Add tab to group");
+    groups->AddItem(item("New group", kAddTabToGroup));
     if (clicked && clicked->group && summit::groups::Path(CoreGroups(), clicked->group).size() < size_t(summit::groups::kMaxDepth)) {
-        auto* inside = item("New Group Inside This One", kAddTabToGroup);
+        auto* inside = item("New group inside this one", kAddTabToGroup);
         inside->Message()->AddInt64("inside", clicked->group);
         groups->AddItem(inside);
     }
@@ -6378,20 +6966,23 @@ void BrowserWindow::ShowTabMenu(const BMessage& message, const BMessage* items)
     addToGroup->SetEnabled(clicked && !clicked->pinned);
     menu->AddItem(addToGroup);
     if (clicked && clicked->group) {
-        menu->AddItem(item("Remove from Group", kRemoveTabFromGroup));
+        menu->AddItem(item("Remove from group", kRemoveTabFromGroup));
         // What its label's menu has, for the keyboard.
-        auto* group = new BMenu("Tab Group");
+        auto* group = new BMenu("Tab group");
         FillTabGroupMenu(group, clicked->group);
         menu->AddItem(group);
     }
-    if (clicked && clicked->pinned) AddPinFolderItems(menu, *clicked);
+    // Another place: in its strip, a space, a window.
+    auto* moves = new BMenu("Move");
+    if (pins) AddPinPlaceItems(moves, id);
+    else if (clicked && clicked->pinned) AddPinFolderItems(moves, *clicked);
     // Spaces (#629): the other spaces, or a new one; pinned tabs show by
     // their container instead.
     if (SpacesOn()) {
-        auto* spaces = new BMenu("Move Tab to Space");
+        auto* spaces = new BMenu("To space");
         const auto& current = clicked ? ResolveSpace(fSpaceList, clicked->space) : ActiveSpace();
         for (const auto& entry : fSpaceList) {
-            if (entry.id == current.id) continue;
+            if (entry.id == current.id && !(clicked && clicked->space == kFavorites)) continue;
             auto* move = new BMessage(kMoveTabToSpace);
             move->AddInt64("id", id);
             move->AddString("space", entry.id.c_str());
@@ -6401,20 +6992,22 @@ void BrowserWindow::ShowTabMenu(const BMessage& message, const BMessage* items)
         auto* fresh = new BMessage(kMoveTabToSpace);
         fresh->AddInt64("id", id);
         fresh->AddBool("new", true);
-        spaces->AddItem(new BMenuItem("New Space…", fresh));
+        spaces->AddItem(new BMenuItem("New space…", fresh));
         spaces->SetTargetForItems(this);
         auto* moveToSpace = new BMenuItem(spaces);
-        moveToSpace->SetEnabled(clicked && !clicked->pinned);
-        menu->AddItem(moveToSpace);
+        moveToSpace->SetEnabled(clicked && (!clicked->pinned || pins));
+        moves->AddItem(moveToSpace);
     }
-    menu->AddItem(item(clicked && clicked->audioMuted ? "Unmute Tab" : "Mute Tab", kToggleTabMute));
-    {
-        const bool muted = clicked && fShared->Read([&](const Profile& profile) { return SiteMuted(profile.mutedSites, clicked->url); });
-        auto* site = item(muted ? "Unmute Site" : "Mute Site", kToggleSiteMute);
-        // It is remembered, so not for what must leave no trace.
-        site->SetEnabled(clicked && !Unrecorded(*clicked) && !MuteSiteName(clicked->url).empty());
-        menu->AddItem(site);
-    }
+    auto* move = item("To new window", kMoveTabToNewWindow);
+    move->SetEnabled(fTabs.size() > 1);
+    if (moves->CountItems()) moves->AddSeparatorItem();
+    moves->AddItem(move);
+    if (clicked) AddMoveTabItems(moves, *clicked);
+    addSubmenu(menu, moves);
+    if (!pins && clicked) AddPinFolderMenu(menu, *clicked);
+    AddTilingItems(menu, id);
+    menu->AddSeparatorItem();
+    menu->AddItem(item(clicked && clicked->audioMuted ? "Unmute tab" : "Mute tab", kToggleTabMute));
     // Media controls for a tab playing sound (#144), through the page's Media
     // Session action handlers, as the media keys do.
     if (clicked && (clicked->playingAudio || !clicked->nowPlaying.empty())) {
@@ -6430,65 +7023,65 @@ void BrowserWindow::ShowTabMenu(const BMessage& message, const BMessage* items)
             menu->AddItem(invocation);
         };
         media(clicked->playingAudio ? "Pause" : "Play", clicked->playingAudio ? "pause" : "play");
-        media("Previous Track", "previous");
-        media("Next Track", "next");
+        media("Previous track", "previous");
+        media("Next track", "next");
         menu->AddSeparatorItem();
     }
     // Frees what the page holds; it loads again when selected (#116).
-    auto* unload = item("Unload Tab", kDiscardTab);
+    auto* unloads = new BMenu("Unload");
+    auto* unload = item("This tab", kDiscardTab);
     unload->SetEnabled(clicked && !TabOnScreen(id) && clicked->deferredURL.empty());
-    menu->AddItem(unload);
+    unloads->AddItem(unload);
     // #633: the others (not those on screen, playing or capturing).
-    auto* unloadOthers = hygiene("Unload Other Tabs", "unload-others");
+    auto* unloadOthers = hygiene("Other tabs", "unload-others");
     unloadOthers->SetEnabled(fTabs.size() > 1);
-    menu->AddItem(unloadOthers);
-#endif
-#if SUMMIT_MODERN_WEBKIT
-    menu->AddSeparatorItem();
-    AddTilingItems(menu, id);
-#endif
-    auto* move = item("Move Tab to New Window", kMoveTabToNewWindow);
+    unloads->AddItem(unloadOthers);
+    addSubmenu(menu, unloads);
+#else
+    auto* move = item("Move tab to new window", kMoveTabToNewWindow);
     move->SetEnabled(fTabs.size() > 1);
     menu->AddItem(move);
-#if SUMMIT_MODERN_WEBKIT
-    if (clicked) AddMoveTabItems(menu, *clicked);
 #endif
     menu->AddSeparatorItem();
-    menu->AddItem(item("Close Tab", kCloseTab));
-    auto* others = item("Close Other Tabs", kCloseOtherTabs);
+    menu->AddItem(item("Close tab", kCloseTab));
 #if SUMMIT_MODERN_WEBKIT
+    auto* closing = new BMenu("Close tabs");
+    auto* others = item("Other tabs", kCloseOtherTabs);
     // Tabs of other spaces and hidden ones are not on show, and stay.
     const auto closes = [&](const Tab& tab) { return tab.id != id && InStrip(tab); };
     others->SetEnabled(std::any_of(fTabs.begin(), fTabs.end(), [&](const Tab& tab) { return !tab.pinned && closes(tab); }));
 #else
+    auto* others = item("Close other tabs", kCloseOtherTabs);
     others->SetEnabled(fTabs.size() > 1);
-#endif
     menu->AddItem(others);
+#endif
 #if SUMMIT_MODERN_WEBKIT
-    auto* all = new BMenuItem("Bookmark All Tabs", new BMessage(kBookmarkAllTabs));
-    menu->AddItem(all);
+    closing->AddItem(others);
     // #633: pinned tabs stay.
-    auto* left = hygiene("Close Tabs to the Left", "close-left");
+    auto* left = hygiene("Tabs to the left", "close-left");
     const auto place = std::find_if(fTabs.begin(), fTabs.end(), [&](const Tab& tab) { return tab.id == id; });
     left->SetEnabled(std::any_of(fTabs.begin(), place, [&](const Tab& tab) { return !tab.pinned && closes(tab); })
         && !(clicked && clicked->pinned));
-    menu->AddItem(left);
-    auto* right = item("Close Tabs to the Right", kCloseTabsToRight);
+    closing->AddItem(left);
+    auto* right = item("Tabs to the right", kCloseTabsToRight);
     right->SetEnabled(std::any_of(place, fTabs.end(), closes));
-    menu->AddItem(right);
-    auto* duplicates = hygiene("Close Duplicate Tabs", "close-duplicates");
+    closing->AddItem(right);
+    auto* duplicates = hygiene("Duplicate tabs", "close-duplicates");
     duplicates->SetEnabled(!DuplicateTabs(HygieneTabs()).empty());
-    menu->AddItem(duplicates);
-    auto* sort = new BMenu("Sort Tabs");
-    sort->AddItem(hygiene("By Site", "sort-site"));
-    sort->AddItem(hygiene("By Title", "sort-title"));
-    sort->SetTargetForItems(this);
-    menu->AddItem(new BMenuItem(sort));
-    AddTabChangeItems(menu, false);
-    menu->AddSeparatorItem();
-    auto* reopen = new BMenuItem("Reopen Closed Tab", new BMessage(kReopenTab));
+    closing->AddItem(duplicates);
+    addSubmenu(menu, closing);
+    auto* reopen = new BMenuItem("Reopen closed tab", new BMessage(kReopenTab));
     reopen->SetEnabled(HasClosedTab());
     menu->AddItem(reopen);
+    menu->AddSeparatorItem();
+    menu->AddItem(new BMenuItem("Bookmark all tabs", new BMessage(kBookmarkAllTabs)));
+    auto* sort = new BMenu("Sort and tidy");
+    sort->AddItem(hygiene("Sort by site", "sort-site"));
+    sort->AddItem(hygiene("Sort by title", "sort-title"));
+    sort->AddSeparatorItem();
+    AddTidyItem(sort);
+    addSubmenu(menu, sort);
+    AddTabChangeItems(menu, false);
     // The extensions' items for the tab (menus context "tab", #374).
     if (items) {
         const int32 before = menu->CountItems();
@@ -6520,7 +7113,8 @@ void BrowserWindow::ShowTabListMenu(const BMessage& message)
     int64 previousGroup = 0;
     const auto listGroups = CoreGroups();
 #endif
-    for (const auto& tab : fTabs) {
+    for (const auto* listed : ListedTabs(false)) {
+        const auto& tab = *listed;
 #if SUMMIT_MODERN_WEBKIT
         // A group's tabs under its name (and colour), indented; a collapsed
         // group's too, so that they can be reached.
@@ -6547,7 +7141,7 @@ void BrowserWindow::ShowTabListMenu(const BMessage& message)
 #else
         std::string label = tab.ShownTitle();
 #endif
-        if (label.empty()) label = tab.url.empty() ? "New Tab" : tab.url;
+        if (label.empty()) label = tab.url.empty() ? "New tab" : tab.url;
         // BMenu does not truncate; cut long titles at a character boundary.
         if (label.size() > 70) {
             size_t cut = 70;
@@ -6680,8 +7274,7 @@ void BrowserWindow::SharePage()
     if (!tab || !(tab->url.starts_with("https://") || tab->url.starts_with("http://"))) return;
     BMessage share;
     share.AddString("title", tab->title.c_str());
-    // Shared without its tracking parameters (#324).
-    share.AddString("url", LinkPrivacyService::Shared().CleanForSharing(tab->url).c_str());
+    share.AddString("url", SharingAddress(*tab).c_str());
     share.AddInt64("tab", tab->id);
     ShowShareMenu(std::move(share));
 }
@@ -6698,10 +7291,10 @@ void BrowserWindow::ShowShareMenu(BMessage share)
         choice->AddString("action", action);
         menu->AddItem(new BMenuItem(label.c_str(), choice));
     };
-    if (!url.empty()) add("Copy Link", "link");
-    if (!text.empty()) add("Copy Text", "text");
+    if (!url.empty()) add("Copy link", "link");
+    if (!text.empty()) add("Copy text", "text");
     if (!url.empty() || !text.empty()) add("E-mail…", "email");
-    if (files) add(files == 1 ? std::string("Save File to Downloads") : "Save " + std::to_string(files) + " Files to Downloads", "files");
+    if (files) add(files == 1 ? std::string("Save file to Downloads") : "Save " + std::to_string(files) + " Files to Downloads", "files");
     if (!menu->CountItems()) {
         delete menu;
         if (identifier) BWebKitView::AnswerShareRequest(identifier, false);
@@ -6756,7 +7349,7 @@ bool BrowserWindow::SaveSharedFiles(const BMessage& share)
 {
     BPath downloads;
     std::string error;
-    if (!FindDownloads(downloads, error)) { ShowError(error); return false; }
+    if (!FindDownloads(*fShared, downloads, error)) { ShowError(error); return false; }
     BMessage file;
     int32 saved = 0;
     for (int32 index = 0; share.FindMessage("file", index, &file) == B_OK; ++index) {
@@ -6803,6 +7396,8 @@ void BrowserWindow::ApplyInterfaceStyle()
     fVerticalTabsItem->SetEnabled(!fPopup && fWebApp.empty());
     fVerticalTabsItem->SetMarked(vertical);
     UpdateTabSidebar();
+    // Arranged in the toolbar, then moved again.
+    PlaceAddress(false);
     static_cast<BGroupView*>(fTabRow)->GroupLayout()->SetOrientation(vertical ? B_VERTICAL : B_HORIZONTAL);
     if (vertical) {
         fTabSplit->AddChild(0, fTabRow, 0.23f);
@@ -6825,14 +7420,29 @@ void BrowserWindow::ApplyInterfaceStyle()
     BView* reload = fReload;
     reload->RemoveSelf();
     toolbar->AddView(haiku ? 2 : 5, reload);
+    // Tab goes by the views' own order, in which one that was added later is last.
+    std::vector<std::pair<BView*, float>> parts;
+    bool ordered = true;
+    for (int32 i = 0; i < toolbar->CountItems(); ++i)
+        if (auto* view = toolbar->ItemAt(i)->View()) {
+            ordered = ordered && fToolbar->ChildAt(parts.size()) == view;
+            parts.push_back({view, toolbar->ItemWeight(i)});
+        }
+    if (!ordered) {
+        for (const auto& [view, weight] : parts) view->RemoveSelf();
+        for (const auto& [view, weight] : parts) toolbar->AddView(view, weight);
+    }
     for (int32 i = 0; i < toolbar->CountItems(); ++i) {
         auto* view = toolbar->ItemAt(i)->View();
         if (view && !std::strcmp(view->Name(), "toolbar-glue")) show(view, !haiku);
     }
-    fAddress->SetExplicitMaxSize(BSize(haiku ? B_SIZE_UNLIMITED : 660, B_SIZE_UNSET));
+    fAddress->SetExplicitMaxSize(BSize(haiku ? B_SIZE_UNLIMITED : Scaled(660), B_SIZE_UNSET));
     fAddress->TextView()->SetAlignment(haiku ? B_ALIGN_LEFT : B_ALIGN_CENTER);
-    toolbar->SetInsets(haiku ? 5 : 8, haiku ? 4 : 7, haiku ? 5 : 8, haiku ? 4 : 7);
-    toolbar->SetSpacing(haiku ? 3 : 4);
+    toolbar->SetInsets(Scaled(haiku ? 5 : 8), Scaled(haiku ? 4 : 7), Scaled(haiku ? 5 : 8), Scaled(haiku ? 4 : 7));
+    toolbar->SetSpacing(Scaled(haiku ? 3 : 4));
+#if SUMMIT_MODERN_WEBKIT
+    PlaceAddress();
+#endif
     show(fProgress, !haiku);
     for (BView* view : std::initializer_list<BView*>{fToolbar, fTabStrip, fBookmarksBar, fProgress})
         view->Invalidate();
@@ -6879,6 +7489,7 @@ void BrowserWindow::ShowSidebar(const std::string& extension, const std::string&
     view->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNLIMITED));
     if (fAids != AccessibilityAids { }) ApplyAccessibilityAids(view, fAids);
     ApplyAutoscroll(view);
+    TakeDroppedFiles(view);
     fSidebar->GetLayout()->AddView(view);
     fSidebarView = view;
     fSidebarExtension = extension;
@@ -7006,7 +7617,7 @@ void BrowserWindow::UpdateTabSidebar()
     const bool vertical = fVerticalTabs && !fPopup && fWebApp.empty();
     const bool compact = vertical && fVerticalTabsCollapsed;
     fCollapseTabsItem->SetEnabled(vertical);
-    fCollapseTabsItem->SetLabel(compact ? "Expand Sidebar" : "Collapse Sidebar");
+    fCollapseTabsItem->SetLabel(compact ? "Expand sidebar" : "Collapse sidebar");
     if (!fTabStrip->Resizing()) {
         fTabStrip->SetSidebarWidth(fVerticalTabsWidth);
         fTabStrip->SetVertical(vertical, compact);
@@ -7017,8 +7628,107 @@ void BrowserWindow::UpdateTabSidebar()
     fTabStrip->SetSidebarBookmarks(vertical && fBookmarksBarVisible ? fBookmarksBar->Bookmarks() : nullptr);
     UpdateBookmarksRow();
     PlaceLiveFolders();
+    PlaceAddress();
     // The bookmarks toolbar's extension buttons move to the sidebar and back.
     if (changed && fExtensionActionRevision) RefreshExtensionActions();
+}
+#endif
+#if SUMMIT_MODERN_WEBKIT
+bool BrowserWindow::AddressInSidebar() const
+{
+    return fAddressRow && fAddress->Parent() == fAddressRow;
+}
+void BrowserWindow::PlaceAddress(bool allowed)
+{
+    if (fMobile || !fAddressRow) return;
+    const bool sidebar = allowed && fAddressInSidebar && fTabSidebar && !fVerticalTabsCollapsed && !fFocus && !fSmall;
+    if (sidebar == AddressInSidebar()) return;
+    ChromeLift lift(*this);
+    // What is being typed goes along.
+    auto* text = fAddress->TextView();
+    const bool focused = text->IsFocus();
+    int32 from = 0, to = 0;
+    text->GetSelection(&from, &to);
+    HideSuggestions();
+    auto* toolbar = fToolbar->GroupLayout();
+    auto* rows = fAddressRow->GroupLayout();
+    const bool haiku = fInterfaceStyle == "haiku";
+    BView* firstGlue = nullptr;
+    BView* lastGlue = nullptr;
+    for (int32 i = 0; i < fToolbar->CountChildren(); ++i)
+        if (auto* child = fToolbar->ChildAt(i); child->Name() && !std::strcmp(child->Name(), "toolbar-glue"))
+            (firstGlue ? lastGlue : firstGlue) = child;
+    // IsHidden(view): the window itself is still hidden while it is built.
+    auto show = [](BView* view, bool visible) {
+        if (view && visible == view->IsHidden(view)) visible ? view->Show() : view->Hide();
+    };
+    if (sidebar) {
+        // The toolbar that went with the scrolling has nowhere to go here.
+        fScrollToolbar.Show();
+        fToolbarOrder.clear();
+        for (int32 i = 0; i < toolbar->CountItems(); ++i)
+            if (auto* view = toolbar->ItemAt(i)->View()) fToolbarOrder.push_back({view, toolbar->ItemWeight(i)});
+        fToolbar->RemoveSelf();
+        fAddress->RemoveSelf();
+        // What a page offers, buttons that come and go, and what names the
+        // window have a line under the field, extensions' buttons the next
+        // one: the sidebar can be too narrow for all of them side by side.
+        auto* extras = fAddressExtras->GroupLayout();
+        static_cast<AddressControl*>(fAddress)->LendPageButtons(extras);
+        for (int32 i = 0; i < fToolbar->CountChildren();) {
+            auto* child = fToolbar->ChildAt(i);
+            const bool stays = child == fBack || child == fForward || child == fReload || child == firstGlue || child == lastGlue
+                || child == fBookmarkButton || child == fDownloadsButton || child == fHomeButton || child == fTweaksButton;
+            if (stays) { ++i; continue; }
+            child->RemoveSelf();
+            // Before the glue at the end.
+            if (child == fExtensionActions) fExtensionRow->GroupLayout()->AddView(0, child, 0);
+            else extras->AddView(extras->CountItems() - 1, child, 0);
+        }
+        // Again in the order they are seen in, which is Tab's.
+        for (const auto& part : fToolbarOrder) {
+            if (part.view->Parent() != fToolbar) continue;
+            part.view->RemoveSelf();
+            toolbar->AddView(part.view, part.weight);
+        }
+        fAddressExtras->RemoveSelf();
+        fExtensionRow->RemoveSelf();
+        for (BView* line : std::initializer_list<BView*>{fToolbar, fAddress, fAddressExtras, fExtensionRow}) rows->AddView(line, 0);
+        // The View menu has these two.
+        show(fHomeButton, false);
+        show(fTweaksButton, false);
+        show(firstGlue, false);
+        show(lastGlue, true);
+        toolbar->SetInsets(0, 0, 0, Scaled(4));
+        fAddress->SetExplicitMinSize(BSize(Scaled(80), Scaled(30)));
+        fAddress->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
+        fAddress->TextView()->SetAlignment(B_ALIGN_LEFT);
+    } else {
+        fToolbar->RemoveSelf();
+        fAddress->RemoveSelf();
+        for (const auto& part : fToolbarOrder) part.view->RemoveSelf();
+        for (const auto& part : fToolbarOrder) toolbar->AddView(part.view, part.weight);
+        fToolbarOrder.clear();
+        static_cast<AddressControl*>(fAddress)->TakePageButtons();
+        // Above the bookmarks bar, in both looks.
+        fLayout->AddView(fLayout->IndexOfView(fBookmarksRow), fToolbar);
+        show(fHomeButton, true);
+        show(fTweaksButton, true);
+        show(firstGlue, !haiku);
+        show(lastGlue, !haiku);
+        toolbar->SetInsets(Scaled(haiku ? 5 : 8), Scaled(haiku ? 4 : 7), Scaled(haiku ? 5 : 8), Scaled(haiku ? 4 : 7));
+        fAddress->SetExplicitMinSize(BSize(fPopup ? 120 : 240, Scaled(30)));
+        fAddress->SetExplicitMaxSize(BSize(haiku ? B_SIZE_UNLIMITED : Scaled(660), B_SIZE_UNSET));
+        fAddress->TextView()->SetAlignment(haiku ? B_ALIGN_LEFT : B_ALIGN_CENTER);
+    }
+    show(fAddressRow, sidebar);
+    // Its edge stops where the buttons need the room.
+    fTabStrip->SetMinimumWidth(sidebar ? fAddressRow->MinSize().Width() + 1 : 0);
+    ApplyExtensionColors();
+    if (focused) {
+        fAddress->MakeFocus();
+        text->Select(from, to);
+    }
 }
 #endif
 void BrowserWindow::UpdateBookmarksRow()
@@ -7197,7 +7907,7 @@ void BrowserWindow::InternalPageResource(const BMessage& message)
     // back/forward. No copy survives in the window when the tab closes.
     std::string generated;
     if (history) {
-        const auto page = fShared->Read([](const Profile& profile) { return SelectHistoryPage(profile.history); });
+        const auto page = fShared->ReadHistories([](const auto& sources) { return SelectHistoryOf(sources); });
         generated = RenderHistoryDocument(page, std::time(nullptr),
             [this](const std::string& url) { return fFavicons->DataURL(url); });
     }
@@ -7215,7 +7925,7 @@ bool BrowserWindow::WriteInternalPage(const std::string& url, int64 bookmarkQuer
         std::filesystem::remove(InternalPagePath(url), ignored);
         return true; // InternalPageResource renders the selected visits.
 #else
-        const auto page = fShared->Read([](const Profile& profile) { return SelectHistoryPage(profile.history); });
+        const auto page = fShared->ReadHistories([](const auto& sources) { return SelectHistoryOf(sources); });
         html = RenderHistoryDocument(page, std::time(nullptr), icons);
 #endif
     } else if (url == kPrivacyReportPage) {
@@ -7249,8 +7959,8 @@ bool BrowserWindow::WriteInternalPage(const std::string& url, int64 bookmarkQuer
     if (error || std::rename(temporary.c_str(), path.c_str()) != 0) {
         std::remove(temporary.c_str());
         fStatus->SetText(url == kHistoryPage ? "Could not write the History page."
-            : url == kReadingListPage ? "Could not write the Reading List page."
-            : url == kPrivacyReportPage ? "Could not write the Privacy Report."
+            : url == kReadingListPage ? "Could not write the reading list page."
+            : url == kPrivacyReportPage ? "Could not write the privacy report."
             : url == kFeedsPage ? "Could not write the Feeds page." : "Could not write the Bookmarks page.");
         return false;
     }
@@ -7400,11 +8110,15 @@ void BrowserWindow::MenusBeginning()
     for (const uint32 what : { kUndoTabChange, kRedoTabChange })
         if (auto* item = fWindowMenu->FindItem(what)) {
             const std::string change = what == kUndoTabChange ? fTabChanges.UndoName() : fTabChanges.RedoName();
-            const std::string label = (what == kUndoTabChange ? "Undo " : "Redo ") + (change.empty() ? "Tab Change" : change);
+            const std::string label = SentenceCase((what == kUndoTabChange ? "Undo " : "Redo ") + (change.empty() ? "tab change" : change));
             if (label != item->Label()) item->SetLabel(label.c_str());
             item->SetEnabled(!change.empty());
         }
     RefreshPageToolItems();
+    if (auto* stop = KeyMenuBar() ? KeyMenuBar()->FindItem(kStopLoading) : nullptr) {
+        const auto* tab = ActiveTab();
+        stop->SetEnabled(tab && tab->loading);
+    }
     if (fSpellingItem) fSpellingItem->SetMarked(fShared->Read([](const Profile& profile) { return profile.spellChecking; }));
     if (fZoomTextOnlyItem) fZoomTextOnlyItem->SetMarked(fShared->Read([](const Profile& profile) { return profile.zoomTextOnly; }));
 #endif
@@ -7412,17 +8126,17 @@ void BrowserWindow::MenusBeginning()
 void BrowserWindow::RebuildDynamicMenus()
 {
 #if SUMMIT_MODERN_WEBKIT
-    FillDeviceTabsMenu();
+    FillDeviceTabsMenu(fDeviceTabsMenu);
     FillSendPageMenu();
     if (fContainerMenu) {
         while (fContainerMenu->CountItems() > 0) delete fContainerMenu->RemoveItem(int32(0));
-        std::unique_ptr<BMenu> fresh(ContainerMenu("New Container Tab", kNewTab));
+        std::unique_ptr<BMenu> fresh(ContainerMenu("New container tab", kNewTab));
         while (fresh->CountItems() > 0) fContainerMenu->AddItem(fresh->RemoveItem(int32(0)));
         // Preferences › Containers (#635).
         fContainerMenu->AddSeparatorItem();
         auto* manage = new BMessage(kShowPreferences);
         manage->AddString("tab", "containers");
-        auto* manageItem = new BMenuItem("Manage Containers…", manage);
+        auto* manageItem = new BMenuItem("Manage containers…", manage);
         manageItem->SetTarget(this);
         fContainerMenu->AddItem(manageItem);
         fContainerMenu->SetEnabled(true);
@@ -7434,8 +8148,10 @@ void BrowserWindow::RebuildDynamicMenus()
     bool bookmarked = false;
     // Both folders, for submenus that are filled when they open.
     auto roots = std::make_shared<BookmarkButton>();
-    fShared->Read([&](const Profile& profile) {
-        history.assign(profile.history.begin(), profile.history.begin() + std::min<size_t>(profile.history.size(), 15));
+    // The pages open in this tab: they are those of its container (#1318).
+    const uint32 container = HistoryContainer();
+    fShared->ReadFor(container, [&](const Profile& profile, const Profile& records) {
+        history.assign(records.history.begin(), records.history.begin() + std::min<size_t>(records.history.size(), 15));
         roots->children = {BookmarkButtons(profile.bookmarks, profile.history, profile.bookmarks.Bar()),
             BookmarkButtons(profile.bookmarks, profile.history, profile.bookmarks.Other())};
         bookmarked = tab && profile.bookmarks.Contains(tab->url);
@@ -7485,8 +8201,18 @@ void BrowserWindow::RebuildDynamicMenus()
     // Recently visited pages, then every bookmark, as in Safari's menus.
     clear(fHistoryMenu, fHistoryMenuFixed);
     if (!history.empty()) fHistoryMenu->AddSeparatorItem();
+#if SUMMIT_MODERN_WEBKIT
+    if (const auto info = Containers::Shared().Find(container); info && !history.empty() && fShared->HasOwnHistory(container)) {
+        auto* heading = new BMenuItem(("Visited in “" + info->name + "”").c_str(), nullptr);
+        heading->SetEnabled(false);
+        fHistoryMenu->AddItem(heading);
+    }
+#endif
     for (const auto& page : history) add(fHistoryMenu, page);
-    if (auto* item = fHistoryMenu->FindItem(kClearHistory)) item->SetEnabled(!history.empty());
+    if (auto* item = fHistoryMenu->FindItem(kClearHistory))
+        item->SetEnabled(fShared->ReadHistories([](const auto& sources) {
+            return std::any_of(sources.begin(), sources.end(), [](const auto& source) { return !source.history->empty(); });
+        }));
     clear(fBookmarksMenu, fBookmarksMenuFixed);
     // The bar's as a submenu, then Other Bookmarks' own, as in Firefox.
     fBookmarksMenu->AddSeparatorItem();
@@ -7496,7 +8222,7 @@ void BrowserWindow::RebuildDynamicMenus()
     size_t shown = 0;
     for (const auto& child : snapshot->children[1].children) {
         if (shown++ == 60) {
-            auto* more = new BMenuItem("More Bookmarks…", new BMessage(kShowBookmarks));
+            auto* more = new BMenuItem("More bookmarks…", new BMessage(kShowBookmarks));
             more->SetTarget(this);
             fBookmarksMenu->AddItem(more);
             break;
@@ -7550,22 +8276,22 @@ void BrowserWindow::ShowBookmarkMenu()
     if (IsClosing()) return;
     auto* menu = new CancellableMenu("bookmark-page", fMenusCancelled);
     if (!bookmark.found) {
-        menu->AddItem(new BMenuItem("Add to Bookmarks Bar", new BMessage(kAddToBookmarksBar)));
-        menu->AddItem(new BMenuItem("Add to Bookmarks", new BMessage(kBookmark)));
-        menu->AddItem(new BMenuItem("Add to Folder…", new BMessage(kAddBookmarkToFolder)));
+        menu->AddItem(new BMenuItem("Add to bookmarks bar", new BMessage(kAddToBookmarksBar)));
+        menu->AddItem(new BMenuItem("Add to bookmarks", new BMessage(kBookmark)));
+        menu->AddItem(new BMenuItem("Add to folder…", new BMessage(kAddBookmarkToFolder)));
     } else {
         // Where it is, then what can be done with it.
         auto* where = new BMenuItem(MenuLabel({"", "In " + bookmark.folder}).c_str(), nullptr);
         where->SetEnabled(false);
         menu->AddItem(where);
         menu->AddSeparatorItem();
-        menu->AddItem(new BMenuItem("Edit Bookmark…", new BMessage(kEditBookmark)));
-        menu->AddItem(bookmark.onBar ? new BMenuItem("Remove from Bookmarks Bar", new BMessage(kRemoveFromBookmarksBar))
-            : new BMenuItem("Add to Bookmarks Bar", new BMessage(kAddToBookmarksBar)));
-        menu->AddItem(new BMenuItem("Remove Bookmark", new BMessage(kRemoveBookmark)));
+        menu->AddItem(new BMenuItem("Edit bookmark…", new BMessage(kEditBookmark)));
+        menu->AddItem(bookmark.onBar ? new BMenuItem("Remove from bookmarks bar", new BMessage(kRemoveFromBookmarksBar))
+            : new BMenuItem("Add to bookmarks bar", new BMessage(kAddToBookmarksBar)));
+        menu->AddItem(new BMenuItem("Remove bookmark", new BMessage(kRemoveBookmark)));
     }
     menu->AddSeparatorItem();
-    menu->AddItem(new BMenuItem("Show All Bookmarks", new BMessage(kShowBookmarks)));
+    menu->AddItem(new BMenuItem("Show all bookmarks", new BMessage(kShowBookmarks)));
     menu->SetTargetForItems(this);
     menu->SetAsyncAutoDestruct(true);
     const BRect frame = fBookmarkButton->ConvertToScreen(fBookmarkButton->Bounds());
@@ -7599,7 +8325,7 @@ void BrowserWindow::OpenNewBookmarkEditor(int64 folder, bool newFolder)
     BookmarkEditor::Fields fields;
     fields.mode = newFolder ? BookmarkEditor::kNewFolderMode : BookmarkEditor::kNewBookmarkMode;
     fields.folder = folder;
-    if (newFolder) fields.title = "New Folder";
+    if (newFolder) fields.title = "New folder";
     else {
         auto* tab = ActiveTab();
         if (!tab || !Bookmarkable(tab->url)) return;
@@ -7673,8 +8399,7 @@ void BrowserWindow::DeleteBookmark(int64 id, bool confirm)
     if (confirm && node.folder && node.bookmarks) {
         const std::string question = "Delete the folder “" + node.title + "” and the "
             + (node.bookmarks == 1 ? std::string("bookmark") : std::to_string(node.bookmarks) + " bookmarks") + " in it?";
-        auto* alert = new BAlert("Delete Folder", question.c_str(), "Cancel", "Delete", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
-        alert->SetShortcut(0, B_ESCAPE);
+        auto* alert = LossAlert("Delete folder", question.c_str(), "Delete");
         auto* reply = new BMessage(kDeleteBookmarkReply);
         reply->AddInt64("id", id);
         alert->Go(new BInvoker(reply, this));
@@ -7712,7 +8437,7 @@ bool BrowserWindow::BookmarkPageRequest(Tab& tab, const std::string& source, con
         const int64 parent = link->folder ? link->folder : kOtherBookmarksFolder;
         if (!link->hasTitle) OpenNewBookmarkEditor(parent, true);
         else {
-            const std::string title = Trim(link->title).empty() ? "New Folder" : Trim(link->title);
+            const std::string title = Trim(link->title).empty() ? "New folder" : Trim(link->title);
             fShared->Change([&](Profile& profile) -> uint32 {
                 return profile.bookmarks.AddFolder(parent, title, kBookmarkEnd, std::time(nullptr)) ? SharedProfile::kBookmarksChanged : 0;
             }, BMessenger(this));
@@ -7731,7 +8456,7 @@ bool BrowserWindow::BookmarkPageRequest(Tab& tab, const std::string& source, con
                 status = "Not saved: bookmarks keep web addresses (https://…), files (file://…), bookmarklets (javascript:…) and smart folders (place:…).";
                 return 0;
             }
-            changed = bookmarks.Edit(link->id, title.empty() ? (node->folder ? "Untitled Folder" : address) : title, address);
+            changed = bookmarks.Edit(link->id, title.empty() ? (node->folder ? "Untitled folder" : address) : title, address);
             if (link->hasDescription || link->hasTags || link->hasKeywords) {
                 auto metadata = node->metadata;
                 if (link->hasDescription) metadata.description = link->description;
@@ -7757,7 +8482,7 @@ void BrowserWindow::ExportBookmarks()
     if (!fExportPanel) {
         BMessenger target(this);
         fExportPanel = std::make_unique<BFilePanel>(B_SAVE_PANEL, &target, nullptr, 0, false, new BMessage(kExportBookmarksChosen));
-        fExportPanel->Window()->SetTitle("Summit: Export Bookmarks");
+        fExportPanel->Window()->SetTitle("Summit: Export bookmarks");
         BPath home;
         // The name before the folder: the panel looks at it then to enable Save.
         fExportPanel->SetSaveText("bookmarks.html");
@@ -7773,10 +8498,15 @@ void BrowserWindow::ExportBookmarksTo(const BMessage& message)
     if (message.FindRef("directory", &directory) != B_OK || message.FindString("name", &name) != B_OK || !name) return;
     BPath path(&directory);
     if (path.InitCheck() != B_OK || path.Append(name) != B_OK) return;
-    std::string error;
-    const size_t count = ExportBookmarksFile(*fShared, path.Path(), error);
-    if (!error.empty()) ShowError("Could not export the bookmarks: " + error);
-    else fStatus->SetText(("Exported " + std::to_string(count) + (count == 1 ? " bookmark to " : " bookmarks to ") + name).c_str());
+    auto [html, count] = BookmarksFile(*fShared);
+    fStatus->SetText((std::string("Exporting the bookmarks to ") + name + "…").c_str());
+    WorkOnFile(BMessenger(this), [html = std::move(html), count, path = std::string(path.Path()), name = std::string(name)] {
+        const auto error = WriteBookmarksFile(path, html);
+        BMessage done(kFileWorkDone);
+        if (!error.empty()) done.AddString("error", ("Could not export the bookmarks: " + error).c_str());
+        else done.AddString("text", ("Exported " + std::to_string(count) + (count == 1 ? " bookmark to " : " bookmarks to ") + name).c_str());
+        return done;
+    });
 }
 void BrowserWindow::IconLoaded(const BMessage& message)
 {
@@ -7889,7 +8619,7 @@ bool BrowserWindow::SetPageFullScreen(int64 tab, bool enter, bool byExtension)
         auto* active = ActiveTab();
         fFullScreenKeySeen = false;
         ShowFullScreenNotice(" is now full screen. Press Esc to exit.");
-        if (active) active->view->MakeFocus();
+        if (active) FocusShown(*active);
         // The page alone: the tiles beside it go (#336).
         ApplyTiling();
     } else if (fFullScreenTab == tab) {
@@ -7923,7 +8653,7 @@ void BrowserWindow::ExitPageFullScreen()
 void BrowserWindow::SaveSession()
 {
 #if SUMMIT_MODERN_WEBKIT
-    if (fClosingWindow) return;
+    if (fClosingWindow || fShareRetired || (fShareJoined && !fSaveShared)) return;
 #endif
     // Private windows are not reopened, nor are web apps' (their launchers
     // do), nor extensions' popup windows (a wallet's confirmation), nor small
@@ -7935,7 +8665,7 @@ void BrowserWindow::SaveSession()
         // An onion address a normal window refused (#331) is not written
         // into the session: its tab reopens on the home page.
         // Nor is an off-the-record visit's site (#345).
-        if (tor::IsOnionURL(fTabs[i].url) || Unrecorded(fTabs[i])) session.tabs.push_back({"summit:home", "New Tab"});
+        if (tor::IsOnionURL(fTabs[i].url) || Unrecorded(fTabs[i])) session.tabs.push_back({"summit:home", "New tab"});
         else {
             session.tabs.push_back({fTabs[i].url, fTabs[i].title});
 #if SUMMIT_MODERN_WEBKIT
@@ -7950,6 +8680,7 @@ void BrowserWindow::SaveSession()
             ++session.pinned;
             session.pinTargets.push_back(Unrecorded(fTabs[i]) || tor::IsOnionURL(fTabs[i].pinTarget) ? "" : fTabs[i].pinTarget);
             session.pinTitles.push_back(Unrecorded(fTabs[i]) ? "" : fTabs[i].pinTitle);
+            session.pinIDs.push_back(Unrecorded(fTabs[i]) ? "" : fTabs[i].pinID);
         }
         session.lastUsed.push_back(fTabs[i].lastUsed);
         session.containers.push_back(fTabs[i].container);
@@ -7965,6 +8696,7 @@ void BrowserWindow::SaveSession()
     while (!session.tabValues.empty() && session.tabValues.back().empty()) session.tabValues.pop_back();
     while (!session.tabSpaces.empty() && session.tabSpaces.back().empty()) session.tabSpaces.pop_back();
     session.space = fSpace;
+    for (const auto& folder : fClosedPins) if (fPins.contains(folder) || !PinsOn()) session.closedPins.push_back(folder);
     session.compact = fCompact;
     session.focus = fFocus;
     session.windowValues = fWindowSessionValues;
@@ -7982,7 +8714,9 @@ void BrowserWindow::SaveSession()
     session.sidebar = fSidebarExtension.empty() ? fRestoreSidebar : fSidebarExtension;
 #endif
 #if SUMMIT_MODERN_WEBKIT
-    const BRect frame = fMobile ? fDesktopFrame : fFullScreenTab ? fBeforeFullScreen : Frame();
+    BRect frame = fMobile ? fDesktopFrame : fFullScreenTab ? fBeforeFullScreen : Frame();
+    session.maximized = FillsScreen(frame);
+    if (session.maximized) frame = fNormalFrame;
 #else
     const BRect frame = fMobile ? fDesktopFrame : Frame();
 #endif
@@ -7993,8 +8727,6 @@ void BrowserWindow::SaveSession()
     // for the session check every 5 s.
     if (fShared->SetWindowSession(fKey, session)) fShared->SaveSoon();
     else fShared->SaveLater();
-    if (const auto error = fShared->SaveError(); !error.empty())
-        fStatus->SetText(("Could not save session: " + error).c_str());
 }
 void BrowserWindow::ShowError(const std::string& error)
 {
@@ -8013,7 +8745,8 @@ bool BrowserWindow::QuitRequested()
     return false;
 #else
     if (!fDownloads.empty()) {
-        auto* prompt = new BAlert("Downloads", "Downloads are still in progress. Quit and cancel them?", "Keep Browsing", "Quit");
+        auto* prompt = new BAlert("Downloads", "Downloads are still in progress. Quit and cancel them?", "Keep browsing", "Quit");
+        prompt->SetShortcut(0, B_ESCAPE);
         if (prompt->Go() == 0) return false;
         for (auto* download : fDownloads) download->Cancel();
     }
@@ -8085,9 +8818,17 @@ void BrowserWindow::MessageReceived(BMessage* message)
     if (OffTheRecordMessage(*message)) return;
     if (ResponsiveMessage(*message)) return;
     // The shield button, its panel and the page's protections (#319).
-    if (ShieldMessage(*message)) return;
+    if (ShieldMessage(*message) || SiteStoppingMessage(*message)) return;
     // Website colours, Page Tweaks and media cards (#643, #637, #646).
     if (LookMessage(*message)) return;
+#endif
+#if SUMMIT_MODERN_WEBKIT
+    // What needs the tab of a pin that has none yet (#1030).
+    switch (message->what) {
+        case kTabMenu: case kPinTab: case kRenameTab: case kChangeTabIcon: case kToggleTabMute: case kTabDragHover: case kTabDragOut:
+        case kDetachTab: case kPinFolderAction:
+            if (const int64 id = message->GetInt64("id", 0)) UsePin(id);
+    }
 #endif
     if (MobileMessage(*message)) return;
 #if SUMMIT_MODERN_WEBKIT
@@ -8213,7 +8954,22 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kNavigate: {
             const char* url = nullptr;
             const bool typed = message->FindString("url", &url) != B_OK;
-            if (typed && fSuggestions->IsShowing()) {
+#if SUMMIT_MODERN_WEBKIT
+            // Command+Enter opens it in a new tab, Control+Enter puts www. and
+            // .com around a word (#824); an extension's keyword has the keys.
+            const auto keys = typed && fOmniboxExtension.empty() ? static_cast<uint32>(message->GetInt32("modifiers", 0)) : 0;
+            const auto entered = [&] {
+                if (!typed || !(keys & B_CONTROL_KEY) || fSiteSearch.Active()
+                    || (fSuggestions->IsShowing() && fSuggestions->Selected() >= 0)) return std::string();
+                // Not what was filled in after the typed letters.
+                const std::string text = fAddress->Text();
+                return WordAddress(!fAutofill.Empty() && text == fAutofill.text ? fAddressTyped : text);
+            }();
+            fEntryInNewTab = keys & B_COMMAND_KEY;
+#else
+            const std::string entered;
+#endif
+            if (typed && entered.empty() && fSuggestions->IsShowing()) {
                 const auto index = fSuggestions->Selected();
                 if (index >= 0 && fSuggestions->Rows()[index].fill == fAddress->Text() && ChooseAddressAction(index)) break;
                 // The first row is what Enter does: the calculator's result,
@@ -8224,14 +8980,14 @@ void BrowserWindow::MessageReceived(BMessage* message)
                     && ChooseAddressAction(0))
                     break;
             }
-            std::string target = typed ? AddressTarget() : std::string(url);
+            std::string target = !entered.empty() ? entered : typed ? AddressTarget() : std::string(url);
 #if SUMMIT_MODERN_WEBKIT
             // A site is searched (#721), unless one of its pages is chosen.
             const bool siteSearch = typed && fSiteSearch.Active();
             if (siteSearch && target == fAddress->Text()) target = fSiteSearch.URL(target);
             // An address typed or completed, not a row of the list (#722).
             const int32 chosenRow = typed && fSuggestions->IsShowing() ? fSuggestions->Selected() : -1;
-            fNavigatingTyped = typed && !siteSearch
+            fNavigatingTyped = typed && !siteSearch && entered.empty()
                 && (chosenRow < 0 || fSuggestions->Rows()[chosenRow].kind == SuggestionRow::Kind::Visit);
 #endif
             NavigationTrace("window handles the address: %s", target.c_str());
@@ -8240,6 +8996,9 @@ void BrowserWindow::MessageReceived(BMessage* message)
             if (typed && EnterOmnibox(-1, static_cast<uint32>(message->GetInt32("modifiers", 0)))) break;
 #endif
             HideSuggestions();
+#if SUMMIT_MODERN_WEBKIT
+            if (std::exchange(fEntryInNewTab, false)) MakeTabForEntry(target);
+#endif
             if (auto* active = ActiveTab()) active->nextTransition = 2;
 #if SUMMIT_MODERN_WEBKIT
             Navigate(target, siteSearch);
@@ -8250,7 +9009,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             // As in other browsers, the page takes the focus once an address
             // is entered, so the field follows the page again.
             if (typed && fAddress->TextView()->IsFocus())
-                if (auto* tab = ActiveTab()) tab->view->MakeFocus();
+                if (auto* tab = ActiveTab()) FocusShown(*tab);
             break;
         }
         case kPasteAndGo: {
@@ -8274,7 +9033,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             fAddress->TextView()->Select(text.size(), text.size());
             if (auto url = WebActionURL(text); !url.empty()) {
                 Navigate(url, true);
-                if (auto* tab = ActiveTab()) tab->view->MakeFocus();
+                if (auto* tab = ActiveTab()) FocusShown(*tab);
             }
             break;
         }
@@ -8348,6 +9107,10 @@ void BrowserWindow::MessageReceived(BMessage* message)
             const int32 index = message->GetInt32("index", -1);
             if (index < 0 || size_t(index) >= fSuggestions->Rows().size()) break;
             const auto& row = fSuggestions->Rows()[index];
+#if SUMMIT_MODERN_WEBKIT
+            // A Command-click opens it in a new tab, as Command+Enter does.
+            fEntryInNewTab = fOmniboxExtension.empty() && (modifiers() & B_COMMAND_KEY);
+#endif
             if (row.tabID != message->GetInt64("tabID", 0) || row.engineID != message->GetString("engineID", "")
                 || row.command != message->GetString("command", "")
                 || row.fill != message->GetString("fill", "") || ChooseAddressAction(index)) break;
@@ -8362,12 +9125,15 @@ void BrowserWindow::MessageReceived(BMessage* message)
             const bool siteSearch = false;
 #endif
             HideSuggestions();
+#if SUMMIT_MODERN_WEBKIT
+            if (std::exchange(fEntryInNewTab, false)) MakeTabForEntry(target);
+#endif
             if (auto* active = ActiveTab()) active->nextTransition = 2;
             Navigate(target, siteSearch);
 #if SUMMIT_MODERN_WEBKIT
             fNavigatingTyped = false;
 #endif
-            if (auto* tab = ActiveTab()) tab->view->MakeFocus();
+            if (auto* tab = ActiveTab()) FocusShown(*tab);
             break;
         }
         case kNewTab: {
@@ -8420,7 +9186,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             if (!signIn && (!fMobile || !message->HasString("url"))) {
                 fAddress->MakeFocus();
                 fAddress->TextView()->SelectAll();
-            } else if (auto* opened = ActiveTab()) opened->view->MakeFocus();
+            } else if (auto* opened = ActiveTab()) FocusShown(*opened);
             if (fMobile) RefreshMobileEditing();
             break;
         }
@@ -8500,6 +9266,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             auto* target = FindTabByID(message->GetInt64("tab", 0));
             if (!target || !PrepareTabNavigation(*target)) break;
             LeaveLoadErrorView(*target);
+            LoadStarts(*target, LoadStart::Person);
             target->view->GoToBackForwardItem(message->GetUInt64("item", 0));
             break;
         }
@@ -8526,6 +9293,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             if (get_ref_for_path(message->GetString("path", ""), &ref) == B_OK) be_roster->Launch(&ref);
             break;
         }
+        case kRunCommand: PerformCommand(message->GetString("command", "")); break;
 #endif
         case kReloadTab: case kDuplicateTab: case kMoveTabToNewWindow: case kCloseOtherTabs: {
             int64 id;
@@ -8537,7 +9305,10 @@ void BrowserWindow::MessageReceived(BMessage* message)
             if (!target) break;
             if (message->what == kReloadTab) {
 #if SUMMIT_MODERN_WEBKIT
-                if (target->processExited || target->crashView) { ReloadCrashedTab(*target); break; }
+                if (target->processExited || target->crashView) {
+                    ReloadCrashedTab(*target, message->GetBool("automatic", false) ? LoadStart::Summit : LoadStart::Person);
+                    break;
+                }
                 if (target->errorView) { RetryFailedLoad(*target); break; }
                 if (!PrepareTabNavigation(*target)) break;
                 if (!target->deferredURL.empty()) {
@@ -8547,7 +9318,11 @@ void BrowserWindow::MessageReceived(BMessage* message)
                 }
 #endif
                 PrepareGeneratedPageReload(*target);
+#if SUMMIT_MODERN_WEBKIT
+                ReloadPage(*target, message->GetBool("automatic", false) ? LoadStart::Summit : LoadStart::Person);
+#else
                 target->view->Reload();
+#endif
             } else if (message->what == kDuplicateTab) {
                 int32 index = 0;
                 for (size_t i = 0; i < fTabs.size(); ++i) if (fTabs[i].id == id) index = int32(i) + 1;
@@ -8590,6 +9365,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             int64 id;
             if (message->FindInt64("id", &id) != B_OK) id = fSelected;
 #if SUMMIT_MODERN_WEBKIT
+            fStripFocusUntil = message->GetBool("keep_focus", false) ? system_time() + 1000000 : 0;
             // The user's close: a pinned tab unloads and resets (#632).
             if (message->what == kCloseTab) { UserCloseTab(id); break; }
 #endif
@@ -8601,12 +9377,14 @@ void BrowserWindow::MessageReceived(BMessage* message)
             if (tab && tab->errorView && LeaveLoadErrorView(*tab)) break;
             if (tab && tab->safetyView) { LeaveSafetyWarning(*tab); break; }
             if (!tab || !tab->back || !PrepareNavigation()) break;
+            LoadStarts(*tab, LoadStart::Person);
 #endif
             if (tab) tab->view->GoBack();
             break;
         case kForward:
 #if SUMMIT_MODERN_WEBKIT
             if (!tab || !tab->forward || !PrepareNavigation()) break;
+            LoadStarts(*tab, LoadStart::Person);
 #endif
             if (tab) tab->view->GoForward();
             break;
@@ -8615,25 +9393,39 @@ void BrowserWindow::MessageReceived(BMessage* message)
             if (tab->unloadedView) { LoadHeldPage(tab->id); break; }
             if (tab->processExited || tab->crashView) { ReloadCrashedTab(*tab); break; }
             if (tab->errorView && !tab->loading) { RetryFailedLoad(*tab); break; }
-            if (!tab->loading && !PrepareNavigation()) break;
+            if (!PrepareNavigation()) break;
 #endif
-            if (tab->loading) {
+            tab->nextTransition = 9;
+            PrepareGeneratedPageReload(*tab);
 #if SUMMIT_MODERN_WEBKIT
-                tab->view->Stop();
+            ReloadPage(*tab, LoadStart::Person);
 #else
-                tab->view->StopLoading();
+            tab->view->Reload();
 #endif
-            } else {
-                tab->nextTransition = 9;
-                PrepareGeneratedPageReload(*tab);
-                tab->view->Reload();
-            }
         } break;
+        case kReloadOrStop:
+            if (tab) PostMessage(tab->loading ? kStopLoading : kReload);
+            break;
+        case kStopLoading:
+            if (!tab || !tab->loading) break;
+#if SUMMIT_MODERN_WEBKIT
+            tab->view->Stop();
+#else
+            tab->view->StopLoading();
+#endif
+            break;
         case kHome: Navigate(HomeAddress()); break;
+#if SUMMIT_MODERN_WEBKIT
+        case kFocusPage: FocusPage(); break;
+        case kStripItemFocused:
+            if (const char* text = message->GetString("text", nullptr)) fStatus->SetText(text);
+            else if (tab) ShowTabStatus(*tab);
+            break;
+#endif
         case kFocusAddress:
 #if SUMMIT_MODERN_WEBKIT
-            // Compact and Focus Mode: the toolbar comes for it (#630).
-            RevealChrome(true, false);
+            // Compact and Focus Mode: the toolbar or the sidebar comes for it (#630).
+            RevealChrome(!AddressInSidebar(), AddressInSidebar());
 #endif
             fAddress->MakeFocus();
             fAddress->TextView()->SelectAll();
@@ -8692,7 +9484,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kTranslationStatus: TranslationStatus(*message); break;
         case kTranslationTick: TranslationTick(); break;
         case kTranslateButton: ShowTranslateMenu(); break;
-        case kFeedButton: case kFeedMenuCommand: case kShowFeeds: case kFeedsImportChosen: case kFeedsExportChosen:
+        case kFeedButton: case kFeedMenuCommand: case kShowFeeds: case kFeedsImportChosen: case kFeedsExportChosen: case kFeedsFileRead:
         case FeedService::kFeedsChanged: case FeedService::kPreviewFetched: case 'fdun':
             FeedsCommand(*message);
             break;
@@ -8716,7 +9508,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             break;
         case B_WEBKIT_JAVASCRIPT_RESULT:
 #if SUMMIT_MODERN_WEBKIT
-            if (McpIsolatedResult(*message)) break;
+            if (PDFPaperResult(*message) || McpIsolatedResult(*message)) break;
 #endif
             if (message->GetUInt64("identifier", 0) == kBookmarkletQuery) {
                 BMessenger view;
@@ -8754,7 +9546,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
                 // kLargestVideoScript: the page's largest video.
                 const char* token = nullptr;
                 if (message->FindString("result", &token) == B_OK && token && *token) StartPictureInPicture(token);
-                else fStatus->SetText("This page has no video for Picture in Picture.");
+                else fStatus->SetText("This page has no video for picture in picture.");
                 break;
             }
             ReaderResult(*message);
@@ -8784,6 +9576,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kPageSetup: PrintJob::ConfigurePage(); break;
         case kSaveAsPDF: SaveAsPDF(); break;
         case kSaveAsPDFChosen: SaveAsPDFChosen(*message); break;
+        case kPDFPaperTimeout: PDFPaperResult(*message); break;
         case kSavePage: SavePageAs(); break;
         case kSharePage: SharePage(); break;
         case kShareChosen: ShareChosen(*message); break;
@@ -8815,14 +9608,19 @@ void BrowserWindow::MessageReceived(BMessage* message)
             message->FindRect("margins", &margins);
             target->view->DrawFramePagesForPrinting(reply, message->GetUInt64("identifier", 0),
                 message->GetUInt64("frame_identifier", 0), message->GetUInt64("generation", 0), paper.width, paper.height, margins,
-                1, message->GetInt32("first", 0), message->GetInt32("count", 1), message->GetFloat("scale", 2), false);
+                message->GetFloat("page_scale", 1), message->GetInt32("first", 0), message->GetInt32("count", 1), message->GetFloat("scale", 2), false);
             break;
         }
         case kPictureInPicture: {
             if (!tab || tab->processExited) break;
             const char* token = nullptr;
             if (message->FindString("token", &token) == B_OK && token && *token) StartPictureInPicture(token);
-            else tab->view->EvaluateJavaScriptIsolated(kLargestVideoScript, BMessenger(this), kPictureInPictureQuery, tab->loadGeneration);
+            else {
+                // In the world that is kept: only that one marks the video
+                // where the page does not see it.
+                const std::string script = std::string(kVideoMarks) + "\n" + kLargestVideoScript;
+                tab->view->EvaluateJavaScriptIsolated(script.c_str(), BMessenger(this), kPictureInPictureQuery, tab->loadGeneration, true);
+            }
             break;
         }
         case kPictureInPictureCommand: PictureInPictureCommand(*message); break;
@@ -8838,6 +9636,9 @@ void BrowserWindow::MessageReceived(BMessage* message)
             fCoveredSince = system_time();
             UpdateCoverage();
             break;
+#if SUMMIT_AIROS
+        case kLookForCover: LookForCover(); break;
+#endif
         case kCoverageSettled:
             fCoverageRunner.reset();
             UpdateCoverage();
@@ -8882,10 +9683,10 @@ void BrowserWindow::MessageReceived(BMessage* message)
             if (!target) break;
             const std::string action = message->GetString("action", "");
             if (action == "unload") {
-                if (const auto error = DiscardTab(id); !error.empty()) fStatus->SetText(("Task Manager: " + error).c_str());
+                if (const auto error = DiscardTab(id); !error.empty()) fStatus->SetText(("Task manager: " + error).c_str());
             } else if (action == "reload") {
                 if (!target->deferredURL.empty()) SelectTab(id);
-                else if (target->view && PrepareTabNavigation(*target)) target->view->Reload();
+                else if (target->view && PrepareTabNavigation(*target)) ReloadPage(*target, LoadStart::Person);
             } else if (action == "show") {
                 SelectTab(id);
                 Activate();
@@ -8896,7 +9697,8 @@ void BrowserWindow::MessageReceived(BMessage* message)
             const int64 id = message->GetInt64("id", fSelected);
             auto* tab = FindTabByID(id);
             if (!tab || !tab->pinned || tab->offTheRecord) break;
-            if (message->what == kUpdatePin) {
+            if (message->what == kUpdatePin && PinsOn() && !tab->pinID.empty()) PinCurrentPage(id);
+            else if (message->what == kUpdatePin) {
                 const auto target = WebActionURL(tab->url);
                 if (!target.empty()) { tab->pinTarget = target; SaveSession(); }
             } else if (const auto target = tab->pinTarget; !target.empty() && target != tab->url) {
@@ -8905,6 +9707,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             }
             break;
         }
+        case kPinCommand: PinCommand(*message); break;
         case kPinTab: SetTabPinned(message->GetInt64("id", fSelected), message->GetBool("pinned", true)); break;
         case kMoveTab: {
 #if SUMMIT_MODERN_WEBKIT
@@ -8913,7 +9716,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             const int32 drag = message->GetInt32("drag", 0);
             const bool same = drag && drag == fNotedDrag;
             fNotedDrag = drag;
-            if (!same) NoteTabChange("Move Tab");
+            if (!same) NoteTabChange("Move tab");
             ++fTabChangeDepth;
 #endif
             // The strip's index: hidden tabs are not in it.
@@ -8934,12 +9737,13 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kSelectSpace: case kSwitchSpace: case kSpaceMenu: case kNewSpace: case kSpaceAction: case kMoveTabToSpace:
             SpaceMessage(message);
             break;
-        case kPinFolderMenu: case kPinFolderAction: case kGroupPanelTimer: case kShowGroupPanel: case kGroupPanelClosed: case kGroupPanelPick:
+        case kPinFolderMenu: case kPinFolderAction: case kTogglePinFolder: case kGroupPanelTimer: case kShowGroupPanel: case kGroupPanelClosed: case kGroupPanelPick:
             PinFolderMessage(*message);
             break;
         case kToggleTabGroup: case kAddTabToGroup: case kRemoveTabFromGroup: case kTabGroupAction: TabGroupMessage(*message); break;
 #if SUMMIT_MODERN_WEBKIT
         case kTileCommand: TilingCommand(message); break;
+        case kShowDeviceTabs: ShowDeviceTabs(); break;
         case kTabDragHover: {
             BPoint where;
             message->FindPoint("where", &where);
@@ -8973,6 +9777,14 @@ void BrowserWindow::MessageReceived(BMessage* message)
             break;
         }
         case kTabHygiene: TabHygieneCommand(*message); break;
+        case kImportedTabs: ImportedTabs(*message); break;
+        case kImportPlace: {
+            BMessage reply(B_REPLY);
+            reply.AddString("space", SpacesOn() ? ActiveSpace().id.c_str() : "");
+            reply.AddInt32("room", int32(kMaxTabs - std::min(kMaxTabs, fTabs.size() + (fPreviewPage ? 1 : 0))));
+            message->SendReply(&reply);
+            break;
+        }
         case kRenameTab: case kChangeTabIcon: ShowRenameTab(message->GetInt64("id", 0), message->what == kChangeTabIcon); break;
         case kTabNamed: TabNamed(*message); break;
         case kTabHover: case kTabCardTimer: case kTabCardClosed: case kShowTabCard: case kTabSwitcherTimer: case kTabSwitcherPick:
@@ -9011,11 +9823,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             const auto url = std::exchange(target->blockedPopup, {});
             target->blockedPopups = 0;
             RefreshNoticeBar();
-            if (!message->GetBool("dismiss", false) && !url.empty()) {
-                int32 index = 0;
-                for (size_t i = 0; i < fTabs.size(); ++i) if (fTabs[i].id == target->id) index = int32(i) + 1;
-                CreateTab(url, true, nullptr, index);
-            }
+            if (!message->GetBool("dismiss", false) && !url.empty()) OpenBlockedPopup(*target, url);
             break;
         }
         case kAllowSitePopups: {
@@ -9039,7 +9847,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             const auto popup = std::exchange(target->blockedPopup, {});
             target->blockedPopups = 0;
             RefreshNoticeBar();
-            if (!popup.empty()) CreateTab(popup, true);
+            if (!popup.empty()) OpenBlockedPopup(*target, popup);
             break;
         }
         case kWaitForPage: case kStopPage: {
@@ -9132,7 +9940,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             const std::string site = std::exchange(target->lookAlike, {});
             target->lookAlikeSite.clear();
             if (message->GetBool("go", false) && !site.empty() && target->view && PrepareTabNavigation(*target))
-                target->view->LoadURL(("https://" + site + "/").c_str());
+                LoadIn(*target, "https://" + site + "/");
             RefreshNoticeBar();
             break;
         }
@@ -9173,8 +9981,16 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kRetryFailedLoad:
             if (auto* target = FindTabByID(message->GetInt64("tab", 0))) RetryFailedLoad(*target);
             break;
+        case kProxyScriptAgain: RetryProxyScriptLoads(); break;
         case kContinueOverHttp:
-            if (auto* target = FindTabByID(message->GetInt64("tab", 0))) ContinueOverHttp(*target, message->GetString("url", ""));
+            if (auto* target = FindTabByID(message->GetInt64("tab", 0))) {
+                // The page of a host that has had https (#1016): over https
+                // first once more, now with the step back to http.
+                if (message->GetBool("offered", false)) {
+                    if (!PrepareTabNavigation(*target)) break;
+                    LoadIn(*target, std::exchange(target->httpOffer, { }));
+                } else ContinueOverHttp(*target, message->GetString("url", ""));
+            }
             break;
         case kCheckNetwork: CheckNetworkForErrorPages(); break;
         case summit::kCaptivePortalFound: OpenCaptivePortalTab(); break;
@@ -9192,6 +10008,12 @@ void BrowserWindow::MessageReceived(BMessage* message)
             RefreshNoticeBar();
             break;
         }
+        case kBlockingNotice:
+            if (const std::string text = message->GetString("text", ""); text != fBlockingNotice) {
+                fBlockingNotice = text;
+                RefreshNoticeBar();
+            }
+            break;
         case kDismissSoftwareRenderingNotice:
             fSoftwareRenderingNoticePending = false;
             RefreshNoticeBar();
@@ -9206,7 +10028,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
                 const int64 folder = profile.bookmarks.AddFolder(kOtherBookmarksFolder, name);
                 if (!folder) return 0;
                 for (const auto& page : fTabs)
-                    if (IsBookmarkableURL(page.url) && profile.bookmarks.Add({page.url, page.title}, folder)) ++added;
+                    if (IsBookmarkableURL(page.url) && profile.bookmarks.Add({page.url, page.httpStatus < 400 ? page.title : ""}, folder)) ++added;
                 if (!added) profile.bookmarks.Remove(folder);
                 return SharedProfile::kBookmarksChanged;
             });
@@ -9217,7 +10039,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kSelectTabNumber: {
             // The tabs in the strip (hidden ones are not).
             std::vector<int64> shown;
-            for (const auto& candidate : fTabs) if (InStrip(candidate)) shown.push_back(candidate.id);
+            for (const auto* candidate : ListedTabs(true)) shown.push_back(candidate->id);
             const int32 number = message->GetInt32("number", 0);
             if (number >= 9 && !shown.empty()) SelectTab(shown.back());
             else if (number >= 1 && size_t(number) <= shown.size()) SelectTab(shown[number - 1]);
@@ -9236,6 +10058,10 @@ void BrowserWindow::MessageReceived(BMessage* message)
                 BMessenger(), 0, tab->loadGeneration);
             break;
         case kNewSmallWindow: OpenSmallWindow({}); break;
+        case kKeepAbove: SetKeptAbove(!fKeptAbove); break;
+        case kLookAbove: LookAbove(); break;
+        case kAskSearchSuggestions: AskSearchSuggestions(message->GetUInt64("request", 0)); break;
+        case kSearchSuggestionsAnswer: SearchSuggestionsCame(*message); break;
         case kSmallWindow:
             if (const char* link = message->GetString("url", nullptr); link && *link) OpenSmallWindow(link);
             else SmallWindowCommand();
@@ -9243,7 +10069,10 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kOpenInBrowser:
             if (tab) {
                 RequestNewWindow({ tab->url }, fPrivate, fTor);
-                if (!fWebApp.empty() && tab->back) tab->view->GoBack();
+                if (!fWebApp.empty() && tab->back) {
+                    LoadStarts(*tab, LoadStart::Summit);
+                    tab->view->GoBack();
+                }
             }
             break;
         case kPasswordChecked: {
@@ -9269,14 +10098,42 @@ void BrowserWindow::MessageReceived(BMessage* message)
             RefreshNoticeBar();
             break;
         }
+#ifdef B_WEBKIT_HAS_COPY_IMAGE
+        case kCopyImage:
+            if (auto* target = FindTabByID(message->GetInt64("tab", 0)); target && target->view) target->view->CopyMenuImage();
+            break;
+#endif
+#ifdef B_WEBKIT_HAS_WHEEL_OBSERVER
+        case B_WEBKIT_WHEEL_RESULT: WheelResult(*message); break;
+        case kFinishHistorySwipe:
+            if (message->GetUInt64("serial", 0) == fSwipeSerial) FinishSwipe(true);
+            break;
+#endif
         case B_WEBKIT_AUTHENTICATION_REQUESTED: AuthenticationRequested(*message); break;
+#ifdef B_WEBKIT_HAS_FORM_RESEND
+        case B_WEBKIT_FORM_RESEND_REQUESTED: FormResendRequested(*message); break;
+        case kFormResendAnswer: AnswerFormQuestion(message->GetUInt64("identifier", 0), message->GetInt32("which", 0) == 1); break;
+#endif
         case kAuthenticationAccounts: AuthenticationAccounts(*message); break;
+        case kAuthenticationLate: AuthenticationLate(*message); break;
+        case kAuthenticationBehind:
+            fAuthenticationLook = false;
+            ShowAuthenticationPrompt();
+            break;
+        case kAuthenticationWaits: ProxyAuthentication(message->GetUInt64("identifier", 0)); break;
         case kAuthenticationAnswer: AuthenticationAnswered(*message); break;
+        case kAuthenticationWorked: SaveWorkingSignIns(); break;
         case B_WEBKIT_PASSKEY_REQUESTED: PasskeyRequested(*message); break;
         case kPasskeyAnswer: PasskeyAnswered(*message); break;
         case kPasskeyConditionalChosen: ConditionalPasskeyChosen(*message); break;
         case fingerprint::kEvent: AutofillFingerprintEvent(*message); break;
         case B_WEBKIT_PASSKEYS_CHANGED: PasskeysChanged(*message); break;
+        case kKeyStoreAsks: {
+            constexpr char kWaiting[] = "The key store waits for your answer; its window may be behind this one.";
+            if (message->GetBool("asks", false)) fStatus->SetText(kWaiting);
+            else if (!strcmp(fStatus->Text(), kWaiting)) fStatus->SetText("Ready");
+            break;
+        }
         case kPasswordSaved: {
             const std::string error = message->GetString("error", "");
             if (!error.empty()) ShowError("Could not save the password: " + error);
@@ -9364,7 +10221,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             const char* url = nullptr;
             const std::string target = message->FindString("url", &url) == B_OK && url ? url : tab ? tab->url : "";
             if (!Bookmarkable(target)) break;
-            const std::string title = tab && tab->url == target ? tab->title : "";
+            const std::string title = tab && tab->httpStatus < 400 && tab->url == target ? tab->title : "";
             const uint32 what = message->what;
             const char* status = nullptr;
             // Every window hears of the change (ProfileChanged) and redraws its bar and star.
@@ -9521,12 +10378,26 @@ void BrowserWindow::MessageReceived(BMessage* message)
 #endif
         case kExportBookmarks: ExportBookmarks(); break;
         case kExportBookmarksChosen: ExportBookmarksTo(*message); break;
+        case kFileWorkDone:
+            if (const char* error = message->GetString("error", nullptr)) {
+#if SUMMIT_MODERN_WEBKIT
+                if (auto* tab = ActiveTab()) ShowTabStatus(*tab); // no longer "Exporting…"
+#endif
+                ShowError(error);
+            } else {
+                fStatus->SetText(message->GetString("text", ""));
+#if SUMMIT_MODERN_WEBKIT
+                // The page's own status does not cover it at once.
+                if (auto* tab = ActiveTab(); tab && (tab->notice.empty() || tab->noticeUntil < system_time())) {
+                    tab->notice = message->GetString("text", "");
+                    tab->noticeUntil = system_time() + 10 * 1000000LL;
+                    ShowTabStatus(*tab);
+                }
+#endif
+            }
+            break;
         case kClearHistory: {
-            auto* alert = new BAlert("Clear History", "Remove every page from your history, what you typed in forms and "
-                "the privacy statistics?\n\n"
-                "Bookmarks and open tabs are kept.",
-                "Cancel", "Clear History", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
-            alert->SetShortcut(0, B_ESCAPE);
+            auto* alert = LossAlert("Clear history", ClearHistoryQuestion().c_str(), "Clear history");
             alert->Go(new BInvoker(new BMessage(kClearHistoryReply), this));
             break;
         }
@@ -9536,7 +10407,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kClearHistoryReply:
             if (message->GetInt32("which", 0) != 1) break;
             // Form history goes with it (#149), as Firefox's and Safari's do.
-            fShared->Forms().Clear(0);
+            fShared->ClearForms(0);
             fShared->ClearHistory(BMessenger(this));
             fStatus->SetText("History cleared");
             break;
@@ -9606,7 +10477,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
                 tab->view->HideFindUI();
                 fStatus->SetText(tab->loading ? "Loading…" : "Ready");
 #endif
-                tab->view->MakeFocus();
+                FocusShown(*tab);
             }
             break;
         case kFindNext: case kFindPrevious:
@@ -9639,13 +10510,12 @@ void BrowserWindow::MessageReceived(BMessage* message)
             break;
         case kNextTab: case kPreviousTab:
             // The next tab in the strip: hidden ones are passed over.
-            for (size_t i = 0; i < fTabs.size(); ++i) if (fTabs[i].id == fSelected) {
-                for (size_t step = 1; step < fTabs.size(); ++step) {
-                    const auto& next = fTabs[(i + (message->what == kNextTab ? step : fTabs.size() - step)) % fTabs.size()];
-                    if (InStrip(next)) { SelectTab(next.id); break; }
+            if (const auto shown = ListedTabs(true); shown.size() > 1)
+                for (size_t i = 0; i < shown.size(); ++i) if (shown[i]->id == fSelected) {
+                    SelectTab(shown[(i + (message->what == kNextTab ? 1 : shown.size() - 1)) % shown.size()]->id);
+                    break;
                 }
-                break;
-            } break;
+            break;
         case kReopenTab:
             if (!fClosedTabs.empty()) {
                 auto closed = fClosedTabs.back();
@@ -9658,7 +10528,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
                 const uint32 container = closed.container && ContainerContext(closed.container) ? closed.container : 0;
                 const int64 before = fNextID;
                 CreateTab(page.url, true, nullptr, -1, 0, 0, 0, container);
-                NameCreatedTab(before, page);
+                RestoreCreatedTab(before, page, closed.index);
                 // Undo Tab Change knows it as the tab it was.
                 if (closed.id && fNextID != before) fReopenedTabs[closed.id] = fNextID - 1;
 #else
@@ -9720,8 +10590,29 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kDownloadRetry: {
             const char* url = nullptr;
             auto* active = ActiveTab();
-            if (message->FindString("url", &url) != B_OK || !url || !*url || !active) break;
+            if (message->FindString("url", &url) != B_OK || !url || !*url || !active || !active->view) break;
+            const uint64 before = message->GetUInt64("identifier", 0);
+            // Only in the session it began in: a tab's page that is in
+            // another one is not asked for it.
+            if (const auto entry = DownloadList::Default().Find(before)) {
+                const auto session = entry->privateBrowsing || entry->tor ? entry->session.lock() : fPrivate ? nullptr : ContainerContext(entry->container);
+                if (!session) {
+                    fStatus->SetText(entry->tor ? "The download was not started: its Tor session has ended"
+                        : entry->privateBrowsing || fPrivate ? "The download was not started: its private session has ended"
+                        : "The download was not started: its container has been removed");
+                    break;
+                }
+                if (session != TabContext(*active)) {
+                    BMessage again(kDownloadResume);
+                    again.AddUInt64("identifier", before);
+                    again.AddMessenger("window", BMessenger(this));
+                    be_app->PostMessage(&again);
+                    break;
+                }
+            }
+            active->releasedDownloads.insert(url); // The person's own: not held as an automatic one.
             active->view->DownloadURL(url);
+            if (before) DownloadList::Default().Remove(before);
             break;
         }
         case kStoreItemResolved: StoreItemResolved(*message); break;
@@ -9729,7 +10620,12 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kShowDownloads: {
             BPath path;
             std::string error;
-            if (!FindDownloads(path, error)) { ShowError(error); break; }
+#if SUMMIT_MODERN_WEBKIT
+            const bool found = FindDownloads(*fShared, path, error);
+#else
+            const bool found = FindDownloads(path, error);
+#endif
+            if (!found) { ShowError(error); break; }
             entry_ref ref;
             status_t status = get_ref_for_path(path.Path(), &ref);
             if (status == B_OK) status = be_roster->Launch(&ref);
@@ -9752,7 +10648,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             fDownloads.push_back(download);
             download->SetProgressListener(BMessenger(this));
             download->Start(path);
-            fStatus->SetText("Downloading to your Downloads folder…"); break;
+            fStatus->SetText("Downloading…"); break;
         }
         case B_DOWNLOAD_PROGRESS: {
             int64 current = 0; message->FindInt64("current size", &current);
@@ -9804,12 +10700,12 @@ void BrowserWindow::MessageReceived(BMessage* message)
             // A download from a listed site (#435): stopped, as Chrome's
             // Safe Browsing stops one.
             if (const std::string url = message->GetString("url", ""); !url.empty()) {
-                const auto threat = SafeBrowsingService::Shared().Check(url);
+                BMessenger view;
+                Tab* tab = message->FindMessenger("view", &view) == B_OK ? FindTab(view) : nullptr;
+                if (!tab) tab = ActiveTab();
+                const auto threat = SafeBrowsingService::Shared().Check(url, tab ? KindOf(*tab) : BrowsingKindOf(fPrivate, fTor));
                 if (threat != safebrowsing::Threat::None) {
                     cancelDownload();
-                    BMessenger view;
-                    Tab* tab = message->FindMessenger("view", &view) == B_OK ? FindTab(view) : nullptr;
-                    if (!tab) tab = ActiveTab();
                     if (!Unrecorded(tab)) PrivacyStatsService::Shared().RecordDangerousBlocked();
                     if (tab) {
                         tab->notice = "Summit stopped a download from " + DisplayText(linkprivacy::HostOf(url), 80)
@@ -9843,7 +10739,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
                     // An off-the-record visit's download (#345) is a private
                     // one: listed in private windows only, never in History.
                     if (tab->offTheRecord) {
-                        tab->notice = "Downloading to your Downloads folder. Off-the-record downloads are not listed in Downloads.";
+                        tab->notice = "Downloading. Off-the-record downloads are not listed in Downloads.";
                         tab->noticeUntil = system_time() + 10 * 1000000LL;
                         if (tab->id == fSelected) ShowTabStatus(*tab);
                     }
@@ -9859,8 +10755,10 @@ void BrowserWindow::MessageReceived(BMessage* message)
                 }
             // A download manager extension turned this off (downloads.setUiOptions).
             if (fShared->DownloadUIHidden()) break;
-            fStatus->SetText("Downloading to your Downloads folder…");
-            // As in Firefox, a download started here shows the panel.
+            fStatus->SetText("Downloading…");
+            // As in Firefox, a download started here shows the panel; not when
+            // the question where to save it comes first.
+            if (fShared->Read([](const Profile& profile) { return profile.askDownloadPlace; })) break;
             if (IsActive() && !fDownloadsPanel.IsValid() && fDownloadsButton
                 && !fDownloadsButton->IsHidden(fDownloadsButton))
                 ToggleDownloadsPanel(true);
@@ -10016,6 +10914,12 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kPageMenuOpened: PageMenuOpened(*message); break;
         case kPageMenuClosed: PageMenuClosed(*message); break;
         case B_WEBKIT_NEW_PAGE_REQUESTED: NewPageRequested(*message); break;
+#if B_WEBKIT_HAS_PAGE_NOTICES
+        case B_WEBKIT_PAGE_NOTICE: PageNotice(*message); break;
+#ifdef B_WEBKIT_HAS_FILES_NOT_TAKEN
+        case B_WEBKIT_FILES_NOT_TAKEN: OpenFilesNotTaken(*message); break;
+#endif
+#endif
         case B_WEBKIT_LINK_OPEN_REQUESTED: LinkOpenRequested(*message); break;
         case B_WEBKIT_LINK_HOVERED: LinkHovered(*message); break;
         case kPreviewLink: {
@@ -10054,7 +10958,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
 #endif
             else if (message->what == kDownloadLink) {
                 if (tab) tab->view->DownloadURL(url);
-                fStatus->SetText("Downloading to your Downloads folder…");
+                fStatus->SetText("Downloading…");
             } else SaveLinkAs(url, message->GetString("filename", ""));
             break;
         }
@@ -10063,9 +10967,17 @@ void BrowserWindow::MessageReceived(BMessage* message)
             entry_ref directory;
             const char* name = nullptr;
             if (message->FindRef("directory", &directory) != B_OK || message->FindString("name", &name) != B_OK
-                || fSavePanelURL.empty() || !tab) break;
+                || fSavePanelURL.empty() || !tab || !tab->view) break;
             BPath path(&directory);
             if (path.InitCheck() != B_OK || path.Append(name) != B_OK) break;
+#if SUMMIT_MODERN_WEBKIT
+            // Another tab may be in front by now: only one of the same session.
+            if (const auto session = fSavePanelSession.lock(); !session || session != TabContext(*tab)) {
+                fStatus->SetText("Not saved: the link's tab is no longer open. Open it and save the link again.");
+                fSavePanelURL.clear();
+                break;
+            }
+#endif
             fSaveAsTargets[fSavePanelURL] = path.Path();
             tab->view->DownloadURL(fSavePanelURL.c_str());
             fStatus->SetText(("Saving " + std::string(name) + "…").c_str());
@@ -10390,7 +11302,7 @@ void BrowserWindow::ShowPageContextMenu(const BMessage& message)
             menu->AddItem(new BMenuItem(guess, replace));
         }
         if (!guesses) {
-            auto* none = new BMenuItem("No Guesses Found", nullptr);
+            auto* none = new BMenuItem("No guesses found", nullptr);
             none->SetEnabled(false);
             menu->AddItem(none);
         }
@@ -10400,23 +11312,23 @@ void BrowserWindow::ShowPageContextMenu(const BMessage& message)
             invocation->AddUInt32("command", command);
             return invocation;
         };
-        menu->AddItem(new BMenuItem("Ignore Spelling", spelling(B_WEBKIT_SPELLING_IGNORE)));
-        menu->AddItem(new BMenuItem("Add to Dictionary", spelling(B_WEBKIT_SPELLING_LEARN)));
+        menu->AddItem(new BMenuItem("Ignore spelling", spelling(B_WEBKIT_SPELLING_IGNORE)));
+        menu->AddItem(new BMenuItem("Add to dictionary", spelling(B_WEBKIT_SPELLING_LEARN)));
         menu->AddSeparatorItem();
     }
     if (!link.empty()) {
         const bool script = link.rfind("javascript:", 0) == 0;
-        auto* open = new BMenuItem("Open Link", withURL(kOpenLink, link));
+        auto* open = new BMenuItem("Open link", withURL(kOpenLink, link));
         open->SetEnabled(!script);
         menu->AddItem(open);
-        auto* tabItem = new BMenuItem("Open Link in New Tab", withURL(kOpenLinkInNewTab, link));
+        auto* tabItem = new BMenuItem("Open link in new tab", withURL(kOpenLinkInNewTab, link));
         tabItem->SetEnabled(!script);
         menu->AddItem(tabItem);
 #if SUMMIT_MODERN_WEBKIT
         if (!PreviewTarget(*tab, link).empty()) {
             auto* preview = withURL(kPreviewLink, link);
             preview->AddInt64("source", tab->id);
-            menu->AddItem(new BMenuItem("Preview Link", preview));
+            menu->AddItem(new BMenuItem("Preview link", preview));
         }
         // Tab tiling (#336): beside this page, or in its follower.
         if (!fMobile && !fPreviewPage && (link.starts_with("http://") || link.starts_with("https://"))) {
@@ -10427,88 +11339,91 @@ void BrowserWindow::ShowPageContextMenu(const BMessage& message)
                 message->AddBool("follower", follower);
                 menu->AddItem(new BMenuItem(label, message));
             };
-            tiled("Open Link in Tiled Tab", false);
+            tiled("Open link in tiled tab", false);
             const auto* tiling = TilingOf(tab->id);
-            tiled(tiling && FollowerOf(*tiling, tab->id) ? "Open Link in Follower Tile" : "Open Link in Tiled Follower Tab", true);
+            tiled(tiling && FollowerOf(*tiling, tab->id) ? "Open link in follower tile" : "Open link in tiled follower tab", true);
         }
 #endif
         if (!fPrivate && !script) {
             // A temporary container of its own (#634), or one of the containers.
             BMessage temporary(kOpenLinkInNewTab);
             temporary.AddString("url", link.c_str());
-            menu->AddItem(new BMenuItem("Open Link in New Temporary Container", NewTemporaryContainerMessage(temporary)));
-            auto* containers = ContainerMenu("Open Link in New Container Tab", kOpenLinkInNewTab, link, false);
+            menu->AddItem(new BMenuItem("Open link in new temporary container", NewTemporaryContainerMessage(temporary)));
+            auto* containers = ContainerMenu("Open link in new container tab", kOpenLinkInNewTab, link, false);
             if (containers->CountItems() > 0) menu->AddItem(containers);
             else delete containers;
         }
         // A private window's links open in private windows.
-        auto* windowItem = new BMenuItem(fTor ? "Open Link in New Tor Window" : fPrivate ? "Open Link in New Private Window" : "Open Link in New Window",
+        auto* windowItem = new BMenuItem(fTor ? "Open link in new Tor window" : fPrivate ? "Open link in new private window" : "Open link in new window",
             withURL(kOpenLinkInNewWindow, link));
         windowItem->SetEnabled(!script);
         menu->AddItem(windowItem);
-        auto* smallItem = new BMenuItem("Open Link in Small Window", withURL(kSmallWindow, link));
+        auto* smallItem = new BMenuItem("Open link in small window", withURL(kSmallWindow, link));
         smallItem->SetEnabled(!script);
         menu->AddItem(smallItem);
         if (!fPrivate) {
-            auto* privateItem = new BMenuItem("Open Link in New Private Window", withURL(kOpenLinkInNewPrivateWindow, link));
+            auto* privateItem = new BMenuItem("Open link in new private window", withURL(kOpenLinkInNewPrivateWindow, link));
             privateItem->SetEnabled(!script);
             menu->AddItem(privateItem);
         }
         if (!fTor) {
-            auto* torItem = new BMenuItem("Open Link in New Tor Window", withURL(kOpenLinkInNewTorWindow, link));
+            auto* torItem = new BMenuItem("Open link in new Tor window", withURL(kOpenLinkInNewTorWindow, link));
             torItem->SetEnabled(!script && (link.rfind("https://", 0) == 0 || link.rfind("http://", 0) == 0));
             menu->AddItem(torItem);
         }
         menu->AddSeparatorItem();
         const std::string filename = FileNameFor(link, message.GetString("link_filename", ""));
-        auto* download = new BMenuItem("Download Linked File", withURL(kDownloadLink, link));
+        auto* download = new BMenuItem("Download linked file", withURL(kDownloadLink, link));
         download->SetEnabled(web);
         menu->AddItem(download);
-        auto* saveAs = new BMenuItem("Save Linked File As…", withURL(kSaveLinkAs, link, filename.c_str()));
+        auto* saveAs = new BMenuItem("Save linked file as…", withURL(kSaveLinkAs, link, filename.c_str()));
         saveAs->SetEnabled(web);
         menu->AddItem(saveAs);
-        menu->AddItem(new BMenuItem("Copy Link", copy(link)));
-        // Without its tracking parameters (#324).
-        if (link.starts_with("https://") || link.starts_with("http://"))
-            menu->AddItem(new BMenuItem("Copy Clean Link", copy(LinkPrivacyService::Shared().CleanForSharing(link))));
+        AddCopyAddressItems(menu, *tab, link, true);
 #if SUMMIT_MODERN_WEBKIT
         if (!Unrecorded(tab))
-            if (auto* send = SendToDeviceMenu("Send Link to Device", link, ShortLabel(message.GetString("link_label", ""), 200))) menu->AddItem(send);
+            if (auto* send = SendToDeviceMenu("Send link to device", link, ShortLabel(message.GetString("link_label", ""), 200))) menu->AddItem(send);
 #endif
         if (Bookmarkable(link)) {
             auto* bookmark = withURL(kBookmarkLink, link);
             bookmark->AddString("title", ShortLabel(message.GetString("link_label", ""), 200).c_str());
-            menu->AddItem(new BMenuItem("Bookmark Link", bookmark));
+            menu->AddItem(new BMenuItem("Bookmark link", bookmark));
         }
         if (!Unrecorded(tab) && IsReadingListURL(link)) {
             // Reading List (#156): its offline copy is saved when it is first opened.
             auto* later = withURL(kAddToReadingList, link);
             later->AddString("title", ShortLabel(message.GetString("link_label", ""), 200).c_str());
-            menu->AddItem(new BMenuItem("Add Link to Reading List", later));
+            menu->AddItem(new BMenuItem("Add link to reading list", later));
         }
     }
     if (!image.empty()) {
         separate();
-        menu->AddItem(new BMenuItem("Open Image in New Tab", withURL(kOpenLinkInNewTab, image)));
+        menu->AddItem(new BMenuItem("Open image in new tab", withURL(kOpenLinkInNewTab, image)));
         const std::string filename = FileNameFor(image, message.GetString("image_filename", ""));
-        menu->AddItem(new BMenuItem("Save Image As…", withURL(kSaveLinkAs, image, filename.c_str())));
-        menu->AddItem(new BMenuItem("Download Image", withURL(kDownloadLink, image)));
-        menu->AddItem(new BMenuItem("Copy Image Address", copy(image)));
+        menu->AddItem(new BMenuItem("Save image as…", withURL(kSaveLinkAs, image, filename.c_str())));
+        menu->AddItem(new BMenuItem("Download image", withURL(kDownloadLink, image)));
+#ifdef B_WEBKIT_HAS_COPY_IMAGE
+        // The picture itself, as the page has it (#954).
+        auto* picture = new BMessage(kCopyImage);
+        picture->AddInt64("tab", tab->id);
+        menu->AddItem(new BMenuItem("Copy image", picture));
+#endif
+        menu->AddItem(new BMenuItem("Copy image address", copy(image)));
     }
     if (!tab->pipToken.empty()) {
         // The page's script named the video under the pointer (#74).
         separate();
         auto* picture = new BMessage(kPictureInPicture);
         picture->AddString("token", tab->pipToken.c_str());
-        menu->AddItem(new BMenuItem("Picture in Picture", picture));
+        menu->AddItem(new BMenuItem("Picture in picture", picture));
         tab->pipToken.clear();
     }
     if (!media.empty() && media.rfind("blob:", 0) != 0) {
         // Streamed (Media Source) video has a blob: address nothing else can open.
         separate();
-        menu->AddItem(new BMenuItem("Open Media in New Tab", withURL(kOpenLinkInNewTab, media)));
-        menu->AddItem(new BMenuItem("Save Media As…", withURL(kSaveLinkAs, media, FileNameFor(media, "").c_str())));
-        menu->AddItem(new BMenuItem("Copy Media Address", copy(media)));
+        menu->AddItem(new BMenuItem("Open media in new tab", withURL(kOpenLinkInNewTab, media)));
+        menu->AddItem(new BMenuItem("Save media as…", withURL(kSaveLinkAs, media, FileNameFor(media, "").c_str())));
+        menu->AddItem(new BMenuItem("Copy media address", copy(media)));
     }
     // Editing commands go to the page even when another view has the focus.
     auto edit = [menu](const char* label, uint32 what) {
@@ -10525,15 +11440,15 @@ void BrowserWindow::ShowPageContextMenu(const BMessage& message)
         edit("Copy", B_COPY);
         edit("Paste", B_PASTE);
 #if SUMMIT_MODERN_WEBKIT && defined(B_WEBKIT_HAS_FORCE_PASTE)
-        edit("Force Paste", B_WEBKIT_FORCE_PASTE);
+        edit("Force paste", B_WEBKIT_FORCE_PASTE);
 #endif
-        edit("Select All", B_SELECT_ALL);
+        edit("Select all", B_SELECT_ALL);
     } else if (!selection.empty()) {
         separate();
         menu->AddItem(new BMenuItem("Copy", copy(selection)));
         // A link that opens the page at this passage (#644).
         if (tab->url.starts_with("https://") || tab->url.starts_with("http://"))
-            menu->AddItem(new BMenuItem("Copy Link with Highlight", new BMessage(kCopyLinkWithHighlight)));
+            menu->AddItem(new BMenuItem("Copy link with highlight", new BMessage(kCopyLinkWithHighlight)));
     }
 #if SUMMIT_MODERN_WEBKIT
     if (!selection.empty()) menu->AddItem(new BMenuItem("Speak", new BMessage(kStartSpeaking)));
@@ -10546,7 +11461,7 @@ void BrowserWindow::ShowPageContextMenu(const BMessage& message)
         auto* translate = new BMessage(kTranslateSelection);
         translate->AddString("text", selection.substr(0, 20000).c_str());
         translate->AddPoint("where", tab->view->ConvertToScreen(where));
-        menu->AddItem(new BMenuItem("Translate Selection", translate));
+        menu->AddItem(new BMenuItem("Translate selection", translate));
 #endif
     }
     if (link.empty() && image.empty() && media.empty() && selection.empty() && !editable) {
@@ -10557,22 +11472,22 @@ void BrowserWindow::ShowPageContextMenu(const BMessage& message)
         auto* forward = new BMenuItem("Forward", new BMessage(kForward));
         forward->SetEnabled(tab->forward);
         menu->AddItem(forward);
-        menu->AddItem(new BMenuItem(tab->loading ? "Stop" : "Reload", new BMessage(kReload)));
+        menu->AddItem(new BMenuItem(tab->loading ? "Stop" : "Reload", new BMessage(tab->loading ? kStopLoading : kReload)));
 #if SUMMIT_MODERN_WEBKIT
         // Off-the-record visits (#345): any site, in a session of its own.
         if (!fPrivate) {
             auto* otr = new BMessage(tab->offTheRecord ? kEndOffTheRecord : kReloadOffTheRecord);
             otr->AddInt64("tab", tab->id);
-            auto* otrItem = new BMenuItem(tab->offTheRecord ? "End Off-the-Record Visit" : "Reload Off the Record", otr);
+            auto* otrItem = new BMenuItem(tab->offTheRecord ? "End off-the-record visit" : "Reload off the record", otr);
             otrItem->SetEnabled(tab->offTheRecord || !requestotr::VisitSite(tab->url).empty());
             menu->AddItem(otrItem);
         }
 #endif
         menu->AddSeparatorItem();
-        auto* bookmark = new BMenuItem("Bookmark This Page", new BMessage(kBookmark));
+        auto* bookmark = new BMenuItem("Bookmark this page", new BMessage(kBookmark));
         bookmark->SetEnabled(Bookmarkable(tab->url));
         menu->AddItem(bookmark);
-        auto* later = new BMenuItem("Add to Reading List", new BMessage(kAddToReadingList));
+        auto* later = new BMenuItem("Add to reading list", new BMessage(kAddToReadingList));
         later->SetEnabled(!Unrecorded(*tab) && IsReadingListURL(tab->url));
         menu->AddItem(later);
 #if SUMMIT_MODERN_WEBKIT
@@ -10582,37 +11497,36 @@ void BrowserWindow::ShowPageContextMenu(const BMessage& message)
             auto* track = new BMessage(kTrackChanges);
             track->AddInt64("tab", tab->id);
             track->AddBool("track", !tracked);
-            menu->AddItem(new BMenuItem(tracked ? "Stop Tracking Changes" : "Track Changes", track));
+            menu->AddItem(new BMenuItem(tracked ? "Stop tracking changes" : "Track changes", track));
         }
 #endif
-        auto* copyAddress = new BMenuItem("Copy Page Address", copy(tab->url));
-        copyAddress->SetEnabled(!DisplayURL(tab->url).empty());
-        menu->AddItem(copyAddress);
-        auto* copyClean = new BMenuItem("Copy Clean Link", copy(LinkPrivacyService::Shared().CleanForSharing(tab->url)));
-        copyClean->SetEnabled(tab->url.starts_with("https://") || tab->url.starts_with("http://"));
-        menu->AddItem(copyClean);
+        if (DisplayURL(tab->url).empty()) {
+            auto* copyAddress = new BMenuItem("Copy page address", copy(tab->url));
+            copyAddress->SetEnabled(false);
+            menu->AddItem(copyAddress);
+        } else AddCopyAddressItems(menu, *tab, tab->url, false);
         auto* share = new BMenuItem("Share…", new BMessage(kSharePage));
         share->SetEnabled(tab->url.starts_with("https://") || tab->url.starts_with("http://"));
         menu->AddItem(share);
-        edit("Select All", B_SELECT_ALL);
+        edit("Select all", B_SELECT_ALL);
         menu->AddSeparatorItem();
         menu->AddItem(new BMenuItem("Print…", new BMessage(kPrint)));
-        menu->AddItem(new BMenuItem("View Page Source", new BMessage(kViewPageSource)));
+        menu->AddItem(new BMenuItem("View page source", new BMessage(kViewPageSource)));
         menu->AddSeparatorItem();
-        menu->AddItem(new BMenuItem("Developer Tools", new BMessage(kShowDeveloperTools)));
+        menu->AddItem(new BMenuItem("Developer tools", new BMessage(kShowDeveloperTools)));
     }
     // The element under the pointer, in the Developer Tools.
     separate();
     auto* inspect = new BMessage(kShowDeveloperTools);
     inspect->AddString("panel", "elements");
     inspect->AddPoint("inspect", where);
-    menu->AddItem(new BMenuItem("Inspect Element", inspect));
+    menu->AddItem(new BMenuItem("Inspect element", inspect));
     // A rule of My filters that hides the element under the pointer (#320).
     if (tab->url.starts_with("https://") || tab->url.starts_with("http://")) {
         auto* block = new BMessage(kBlockElement);
         block->AddInt64("tab", tab->id);
         block->AddPoint("where", where);
-        menu->AddItem(new BMenuItem("Block Element…", block));
+        menu->AddItem(new BMenuItem("Block element…", block));
     }
     // menus.overrideContext without showDefaults (#374): the extension's
     // items alone.
@@ -10644,7 +11558,8 @@ void BrowserWindow::ShowPageContextMenu(const BMessage& message)
 void BrowserWindow::AddExtensionMenuItems(BMenu* menu, const BMessage& message, BHandler* target)
 {
     // Items extensions add with the menus API, under the extension's name
-    // unless it has just one (as Safari shows them).
+    // unless it has just one, with or without items below it, as in Chrome:
+    // Bitwarden has one "Bitwarden" with everything in it (#1045).
     auto separate = [menu] { if (menu->CountItems() && !dynamic_cast<BSeparatorItem*>(menu->ItemAt(menu->CountItems() - 1))) menu->AddSeparatorItem(); };
     std::function<void(BMenu*, const BMessage&)> addExtensionItems = [&](BMenu* into, const BMessage& from) {
         BMessage entry;
@@ -10671,8 +11586,7 @@ void BrowserWindow::AddExtensionMenuItems(BMenu* menu, const BMessage& message, 
     for (int32 i = 0; message.FindMessage("extension", i, &extension) == B_OK; ++i) {
         separate();
         BMessage only;
-        const bool single = extension.FindMessage("item", 1, &only) != B_OK && extension.FindMessage("item", 0, &only) == B_OK
-            && !only.HasMessage("item");
+        const bool single = extension.FindMessage("item", 1, &only) != B_OK && extension.FindMessage("item", 0, &only) == B_OK;
         if (single) addExtensionItems(menu, extension);
         else {
             auto* submenu = new BMenu(ShortLabel(extension.GetString("name", "Extension"), 40).c_str());
@@ -10855,11 +11769,20 @@ void BrowserWindow::SaveLinkAs(const std::string& url, const std::string& filena
         std::string error;
         // The name before the folder: the panel looks at it then to enable Save.
         fSavePanel->SetSaveText(filename.c_str());
-        if (FindDownloads(downloads, error)) fSavePanel->SetPanelDirectory(downloads.Path());
+#if SUMMIT_MODERN_WEBKIT
+        const bool found = FindDownloads(*fShared, downloads, error);
+#else
+        const bool found = FindDownloads(downloads, error);
+#endif
+        if (found) fSavePanel->SetPanelDirectory(downloads.Path());
     }
     fSavePanelURL = url;
+#if SUMMIT_MODERN_WEBKIT
+    const auto* active = ActiveTab();
+    fSavePanelSession = active ? TabContext(*active) : nullptr;
+#endif
     fSavePanel->SetSaveText(filename.c_str());
-    fSavePanel->Window()->SetTitle("Summit: Save As");
+    fSavePanel->Window()->SetTitle("Summit: Save as");
     fSavePanel->Show();
 }
 
@@ -10880,18 +11803,19 @@ void BrowserWindow::CheckLookAlike(Tab& tab)
         if (tab.id == fSelected) RefreshNoticeBar();
     }
     if (fPrivate || !(tab.url.starts_with("https://") || tab.url.starts_with("http://"))) return;
-    if (!fFrequentSitesAt || system_time() - fFrequentSitesAt > 10 * 60 * 1000000LL) {
-        fFrequentSitesAt = system_time();
+    auto& frequent = fFrequentSites[fShared->HasOwnHistory(HistoryContainer(tab)) ? HistoryContainer(tab) : 0];
+    if (!frequent.read || system_time() - frequent.read > 10 * 60 * 1000000LL) {
+        frequent.read = system_time();
         std::map<std::string, int> visits;
-        fShared->Read([&](const Profile& profile) {
-            for (const auto& page : profile.history) visits[RegistrableDomain(page.url)] += std::max(page.visits, 1);
+        fShared->ReadFor(HistoryContainer(tab), [&](const Profile&, const Profile& records) {
+            for (const auto& page : records.history) visits[RegistrableDomain(page.url)] += std::max(page.visits, 1);
         });
-        fFrequentSites.clear();
+        frequent.sites.clear();
         for (const auto& [site, count] : visits)
-            if (count >= 3 && !site.empty()) fFrequentSites.push_back(site);
+            if (count >= 3 && !site.empty()) frequent.sites.push_back(site);
     }
     const std::string host = linkprivacy::HostOf(tab.url);
-    const std::string similar = LookAlikeOf(host, fFrequentSites);
+    const std::string similar = LookAlikeOf(host, frequent.sites);
     if (similar.empty()) return;
     std::fprintf(stderr, "Summit: look-alike site notice shown\n");
     tab.lookAlike = similar;
@@ -11010,6 +11934,9 @@ void BrowserWindow::NewPageRequested(const BMessage& message)
     // opener fills in or sends somewhere later (sign-in, payment, printing).
     std::string url = message.GetString("url", "");
     if (url.empty()) url = "about:blank";
+    // What the new tab is called until its own page is there. (CreateTab turns
+    // another application's address away.)
+    const std::string shown = IsExternalScheme(URLScheme(url)) ? url : OpenedTabAddress(message.GetBool("opener", true), url);
     const int32 modifiers = message.GetInt32("modifiers", 0);
     const int32 button = message.GetInt32("button", 0);
     if (!opener || fClosingWindow || opener->id == fPreview.page) { BWebKitView::DeclineNewPage(identifier); return; }
@@ -11020,12 +11947,14 @@ void BrowserWindow::NewPageRequested(const BMessage& message)
         int32 index = -1;
         for (size_t i = 0; i < fTabs.size(); ++i) if (fTabs[i].id == opener->id) index = int32(i) + 1;
         fNewTabVisit = opener->offTheRecord;
-        CreateTab(url, true, nullptr, index, 0, 0, identifier, 0);
+        CreateTab(shown, true, nullptr, index, 0, 0, identifier, 0);
         return;
     }
+    // The engine says when only the page that it made will do.
+    const bool limited = message.GetBool("limited", false);
     // A link with a target clicked with the preview modifiers (#645): a
     // preview of it instead of the new page.
-    if (const uint32 preview = PreviewModifiers(); preview && !message.GetBool("popup", false) && message.GetBool("user_gesture", false)
+    if (const uint32 preview = PreviewModifiers(); preview && !limited && !message.GetBool("popup", false) && message.GetBool("user_gesture", false)
         && button == B_PRIMARY_MOUSE_BUTTON && uint32(modifiers & (B_SHIFT_KEY | B_COMMAND_KEY | B_CONTROL_KEY | B_OPTION_KEY)) == preview)
         if (const auto target = PreviewTarget(*opener, url); !target.empty()) {
             BWebKitView::DeclineNewPage(identifier);
@@ -11033,7 +11962,7 @@ void BrowserWindow::NewPageRequested(const BMessage& message)
             return;
         }
     // A clicked link that a rule sends elsewhere (#715).
-    if (!fPrivate && !opener->offTheRecord && button == B_PRIMARY_MOUSE_BUTTON && !message.GetBool("popup", false)
+    if (!limited && !fPrivate && !opener->offTheRecord && button == B_PRIMARY_MOUSE_BUTTON && !message.GetBool("popup", false)
         && message.GetBool("user_gesture", false) && RegistrableDomain(url) != RegistrableDomain(opener->url)
         && RoutesPageLink(url.c_str(), opener->url.c_str())) {
         BWebKitView::DeclineNewPage(identifier);
@@ -11052,7 +11981,7 @@ void BrowserWindow::NewPageRequested(const BMessage& message)
         BMessage request(kNewWindow);
         request.AddUInt64("new_page", identifier);
         bool sized = false;
-        request.AddString("new_page_url", url.c_str());
+        request.AddString("new_page_url", shown.c_str());
         // The page belongs to the opener's context, so it opens in a window of the same kind.
         request.AddBool("private", fPrivate);
         request.AddBool("tor", fTor);
@@ -11093,7 +12022,7 @@ void BrowserWindow::NewPageRequested(const BMessage& message)
     if (background && opener->id == fSelected) index = BackgroundTabIndex();
     // The engine names the opener's container; the page is already of it.
     const int64 openerID = opener->id, before = fNextID;
-    CreateTab(url, !background, nullptr, index, 0, 0, identifier, message.GetUInt32("container", opener->container));
+    CreateTab(shown, !background, nullptr, index, 0, 0, identifier, message.GetUInt32("container", opener->container));
     NoteOpener(before, openerID);
 }
 
@@ -11113,7 +12042,7 @@ void BrowserWindow::LinkOpenRequested(const BMessage& message)
         auto* page = FindTab(sender);
         if (!page) return;
         if (fPrivate || page->offTheRecord) {
-            page->view->LoadURL(url);
+            LoadForPage(*page, url);
             return;
         }
         BMessage route(kRouteLink);
@@ -11204,15 +12133,18 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
         tab->processError = message.FindInt32("error", &error) == B_OK && error != B_OK
             ? "Could not initialize the web page: " + std::string(std::strerror(error))
             : "The page process exited. Reload to try again.";
-        if (tab->id == fSelected) fStatus->SetText(tab->processError.c_str());
+        if (tab->id == fSelected && !tab->endedForSite) fStatus->SetText(tab->processError.c_str());
         RefreshChrome();
         return;
     }
     if (int32 process = 0; message.FindInt32("processID", &process) == B_OK) tab->processID = process;
     if (uint64 page = 0; message.FindUInt64("pageIdentifier", &page) == B_OK) tab->pageIdentifier = page;
     bool closeInvalidated = false;
-    if (message.FindBool("closeApprovalInvalidated", &closeInvalidated) == B_OK && closeInvalidated)
-        InvalidateWindowClose();
+    if (message.FindBool("closeApprovalInvalidated", &closeInvalidated) == B_OK) {
+        // Still being asked, or closing: the answer to that comes first.
+        if (tab->closeRequested || (tab->closeApproved && fCloseCommitPending)) tab->closeOvertaken = closeInvalidated;
+        else if (closeInvalidated && fClosingWindow && tab->closeApproved && !AskCloseAgain(*tab)) InvalidateWindowClose();
+    }
     const char* value = nullptr;
     uint64 generation;
     // Error fields are a copied snapshot, never a native pointer into WebKit.
@@ -11220,6 +12152,11 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
     // cannot restore a previous navigation's load error.
     if (message.FindUInt64("loadGeneration", &generation) == B_OK && generation >= tab->loadGeneration) {
         if (generation != tab->loadGeneration) {
+            tab->waitsSince = system_time();
+            tab->askedToSignIn = false;
+            // Not for http after an https try that the person left with Cancel.
+            if (const std::string to = message.GetString("url", ""); !to.starts_with("http://") || tab->url != "https://" + to.substr(7))
+                ForgetProxyCancel(tab->id);
             TypedLoadStarted(*tab, message.GetString("url", ""));
             CancelTranslation(*tab);
             tab->translation = {};
@@ -11235,9 +12172,17 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
             tab->drmKeySystem.clear();
             tab->pipToken.clear();
             tab->ResetMedia();
-            if (tab->id == fSelected) RefreshNoticeBar();
+            if (tab->id == fSelected) {
+                // The link under the pointer belonged to the page that goes.
+                fHoveredLink.clear();
+                RefreshNoticeBar();
+            }
         }
+#if SUMMIT_MODERN_WEBKIT
+        if (generation != tab->loadGeneration && fSwipeOwner == tab->id) FinishSwipe(false);
+#endif
         tab->loadGeneration = generation;
+        tab->httpStatus = message.GetInt32("httpStatus", 0);
         fAutoPipControl.PageGone(uint64_t(tab->id));
         if (tab->id == fSelected) {
             ReplacePageChanged();
@@ -11309,10 +12254,26 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
             }
         }
     }
-    if (message.FindString("url", &value) == B_OK && value && *value) {
+    // The engine has no address for the blank page of a tab a page opened: a
+    // load that was stopped or refused there leaves that page.
+    if (message.FindString("url", &value) == B_OK && value && !*value && tab->hasPage) value = "about:blank";
+    else if (message.FindString("url", &value) != B_OK) value = nullptr;
+    if (value && *value) {
         tab->readerActive = !tab->readerURL.empty() && tab->readerURL == value;
         const std::string before = tab->url;
         tab->url = StoredURL(value);
+        // Pointed at after the load began, on the page that is gone now. (A
+        // page that only changes its own address keeps its links.)
+        if (bool loading = false; tab->id == fSelected && tab->url != before
+            && message.FindBool("loading", &loading) == B_OK && loading)
+            fHoveredLink.clear();
+        // Once for a load: its page may change its own address afterwards.
+        if (bool loading = false; tab->questionGeneration != tab->loadGeneration
+            && tab->url.substr(0, tab->url.find('#')) != before.substr(0, before.find('#'))
+            && message.FindBool("loading", &loading) == B_OK && loading) {
+            tab->questionGeneration = tab->loadGeneration;
+            PageLeft(*tab);
+        }
         UpdateBookmarkQueryLocation(*tab, value);
         ApplySiteZoom(*tab);
         if (const std::string host = linkprivacy::HostOf(tab->url);
@@ -11324,9 +12285,11 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
     // An unloaded tab keeps the title it had until its page loads.
     if (message.FindString("title", &value) == B_OK && value && (*value || tab->deferredURL.empty())) {
         const auto before = tab->title;
-        tab->title = *value ? value : tab->url == "summit:home" ? "Start Page" : tab->url;
+        bool loads = false;
+        tab->title = *value ? value : tab->url == "summit:home" ? "Start page"
+            : tab->url == "about:blank" && message.FindBool("loading", &loads) == B_OK && loads ? "Loading…" : WithoutUserInfo(tab->url);
 #if SUMMIT_MODERN_WEBKIT
-        if (tab->title != before && *value) TypedAddressLanded(*tab, tab->url, tab->title, true);
+        if (tab->httpStatus < 400 && tab->title != before && *value) TypedAddressLanded(*tab, tab->url, tab->title, true);
 #endif
         if (tab->title != before && tab->devTools.IsValid()) {
             BMessage page(kDeveloperToolsPage);
@@ -11336,7 +12299,11 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
     }
     const bool wasLoading = tab->loading;
     message.FindBool("loading", &tab->loading);
-    if (tab->loading && !wasLoading) { tab->loadStartedAt = system_time(); tab->loadFinishedAt = 0; }
+    if (tab->loading && !wasLoading) {
+        tab->loadStartedAt = tab->waitsSince = system_time();
+        tab->loadFinishedAt = 0;
+        tab->askedToSignIn = false;
+    }
     else if (!tab->loading && wasLoading) {
         tab->loadFinishedAt = system_time();
 #if SUMMIT_MODERN_WEBKIT
@@ -11404,6 +12371,19 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
     double progress;
     if (message.FindDouble("progress", &progress) == B_OK && std::isfinite(progress))
         tab->progress = static_cast<float>(std::clamp(progress, 0.0, 1.0));
+#if SUMMIT_MODERN_WEBKIT
+    // The progress passes its first tenth when a page is committed.
+    if (const bool shown = tab->loading ? tab->progress > 0.11f : tab->loadOutcome == "succeeded" || tab->loadOutcome == "idle";
+        shown && *message.GetString("url", "")) tab->hasPage = true;
+    if (tab->loadGeneration > tab->askedGeneration && (!tab->loading || tab->progress > 0.11f)) tab->askedURL.clear();
+    if (tab->loadGeneration > tab->loadStartGeneration && (!tab->loading || tab->progress > 0.11f)) {
+        tab->loadStart = LoadStart::Page;
+        if (tab->hasPage && tab->loadOutcome != "failed" && tab->loadOutcome != "cancelled") {
+            tab->formRefused = false;
+            if (!tab->safetyView) tab->unsentForm.clear();
+        }
+    }
+#endif
     // pageZoom is the window's own: it sets every change, and the engine's
     // report can predate the latest one.
     if (tab->loading) {
@@ -11418,20 +12398,25 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
     if (message.FindUInt64("loadSuccessSequence", &successSequence) == B_OK
         && successSequence > tab->loadSuccessSequence) {
         tab->loadSuccessSequence = successSequence;
+#if SUMMIT_MODERN_WEBKIT
+        RunSiteScript(*tab);
+#endif
         const char* successURL = nullptr;
         const char* successTitle = nullptr;
         if (message.FindString("loadSuccessURL", &successURL) == B_OK && successURL && *successURL
             && message.FindString("loadSuccessTitle", &successTitle) == B_OK && successTitle) {
             const auto stored = StoredURL(successURL);
-            const PageRecord visit { stored, successTitle };
-            TypedAddressLanded(*tab, stored, successTitle, false);
+            const bool errorDocument = message.GetInt32("loadSuccessHTTPStatus", 0) >= 400;
+            const PageRecord visit { stored, errorDocument ? "" : successTitle };
+            if (errorDocument) fTypedWatch.Closed(tab->id);
+            else TypedAddressLanded(*tab, stored, successTitle, false);
             // Private windows leave no history. A navigation the window did
             // not start (a link, the page's own) is a link visit.
             const uint32 transition = std::exchange(tab->nextTransition, 0);
             if (!Unrecorded(*tab) && tab->readerURL != successURL) {
                 // A link (not a typed address or a bookmark) came from the tab's last page.
                 const uint32 type = transition ? transition : 1;
-                const int64 recorded = RecordVisit(visit, type, type == 1 ? tab->lastVisit : 0);
+                const int64 recorded = RecordVisit(*tab, visit, type, type == 1 ? tab->lastVisit : 0);
                 if (recorded) tab->lastVisit = recorded;
             }
             internalPageLoaded = stored == kHistoryPage || stored == kBookmarksPage || stored == kReadingListPage
@@ -11441,28 +12426,29 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
     const char* successfulURL = nullptr;
     if (!Unrecorded(*tab) && !tab->readerActive && tab->loadOutcome == "succeeded"
         && message.FindString("loadSuccessURL", &successfulURL) == B_OK && successfulURL
-        && StoredURL(successfulURL) == tab->url
+        && tab->httpStatus < 400 && StoredURL(successfulURL) == tab->url
         // Every later state message of the page (progress, audio, a script's
         // title) came here and walked the whole history under the profile
         // lock: only a new address or title is looked up (#217).
         && tab->historyTitleKey != tab->url + '\n' + tab->title) {
         tab->historyTitleKey = tab->url + '\n' + tab->title;
-        const std::string url = tab->url, title = tab->title;
+        TitlePinOf(*tab);
+        const std::string url = WithoutUserInfo(tab->url), title = tab->title; // as the history keeps it
         std::optional<PageRecord> retitled;
-        fShared->Change([&](Profile& profile) -> uint32 {
-            uint32 changes = 0;
-            for (auto& page : profile.history)
+        fShared->ChangeHistory(HistoryContainer(*tab), [&](Profile& records) {
+            bool changed = false;
+            for (auto& page : records.history)
                 if (page.url == url && page.title != title) {
                     // Not for the address shown until the page has a title.
                     if (!title.empty() && title != url && !retitled) retitled = page;
                     page.title = title;
-                    changes = SharedProfile::kHistoryChanged;
+                    changed = true;
                 }
-            return changes;
-        }, BMessenger(this), false, true);
+            return changed;
+        }, BMessenger(this), true);
         // history.onTitleChanged (#386): pages set their title after the
         // visit is recorded, so it is sent from here, as Firefox does.
-        if (retitled) {
+        if (retitled && !fShared->HasOwnHistory(HistoryContainer(*tab))) {
             retitled->title = title;
             const auto item = HistoryItemJSON(*retitled);
             fWebKitContext->NotifyHistoryChanged("titleChanged",
@@ -11481,11 +12467,20 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
     ReadingListTabUpdated(*tab);
     UpdateSafetyWarning(*tab);
     if (tab->id == fSelected) {
-        if (!fAddress->TextView()->IsFocus()) fAddress->SetText(DisplayURL(tab->ShownURL()).c_str());
+        // Also when it was stopped with Escape in the field: the address of
+        // the page that stays, not that of the one that did not come.
+        ShowPageAddress(tab->ShownURL());
         ShowTabStatus(*tab);
         if (tab->certificate && !tab->certificate->asked) AskAboutCertificate(*tab);
         ProbeReader(*tab);
         ProbeTranslation(*tab);
+#if SUMMIT_MODERN_WEBKIT
+        // It may show another tab's sign-in question, or not any longer.
+        if (!fAuthentications.empty()) {
+            PutAwaySheets();
+            ShowAuthenticationPrompt();
+        }
+#endif
     }
 #if SUMMIT_MODERN_WEBKIT
     ProbeFeeds(*tab);
@@ -11529,7 +12524,7 @@ void BrowserWindow::ProbeReader(Tab& tab)
 
 void BrowserWindow::RefreshDownloadsButton()
 {
-    if (fDownloadsButton) fDownloadsButton->SetSummary(DownloadList::Default().Summarize(fPrivate));
+    if (fDownloadsButton) fDownloadsButton->SetSummary(DownloadList::Default().Summarize(fPrivate, fTor));
 }
 
 void BrowserWindow::ToggleDownloadsPanel(bool open)
@@ -11661,7 +12656,7 @@ void BrowserWindow::UpdateStoreOffer(Tab& tab)
     if (wanted == tab.storeOffer) return;
     tab.storeOffer = wanted;
     const auto script = StoreOfferScript(offer ? &*offer : nullptr);
-    tab.view->EvaluateJavaScriptIsolated(script.c_str(), BMessenger(this), ++fReaderRequest, tab.loadGeneration);
+    tab.view->EvaluateJavaScriptIsolated(script.c_str(), BMessenger(this), ++fReaderRequest, tab.loadGeneration, true);
 }
 
 void BrowserWindow::StoreItemResolved(const BMessage& message)
@@ -11812,7 +12807,7 @@ void BrowserWindow::ShowCertificate()
     auto* tab = ActiveTab();
     if (!tab || fCertificateButton->IsHidden(fCertificateButton)) return;
     if (InsecurePage(tab->url)) {
-        auto* alert = new BAlert("Not Secure", ("Your connection to " + DisplayText(AddressHost(tab->url), 120) + " is not secure.\n\n"
+        auto* alert = new BAlert("Not secure", ("Your connection to " + DisplayText(AddressHost(tab->url), 120) + " is not secure.\n\n"
             "This page was sent without encryption (http). Others on the network can read and change it, and read what "
             "you type into it: don't enter passwords, card numbers or other private details. Summit does not save or fill "
             "in passwords on such pages.").c_str(), "OK");
@@ -11890,7 +12885,7 @@ void BrowserWindow::AskAboutCertificate(Tab& tab)
     if (!problem.names.empty()) text += "Valid for: " + DisplayText(problem.names, 400) + "\n";
     text += "Valid from " + date(problem.validFrom) + " to " + date(problem.validUntil) + "\n";
     if (!fingerprint.empty()) text += "SHA-256: " + fingerprint + "\n";
-    auto* alert = new BAlert(changed ? "Certificate Changed" : "Certificate Not Trusted", text.c_str(), "Go Back",
+    auto* alert = new BAlert(changed ? "Certificate changed" : "Certificate not trusted", text.c_str(), "Go back",
         ("Continue to " + problem.host).c_str(), nullptr, B_WIDTH_FROM_LABEL, B_STOP_ALERT);
     alert->SetShortcut(0, B_ESCAPE);
     alert->SetDefaultButton(alert->ButtonAt(0));
@@ -11918,7 +12913,7 @@ void BrowserWindow::CertificateDecision(const BMessage& message)
         found->offTheRecord->context->AllowServerCertificate(problem.host.c_str(), problem.sha256.c_str());
         found->certificate.reset();
         found->loadError.clear();
-        found->view->LoadURL(problem.url.c_str());
+        LoadForPage(*found, problem.url);
         if (found->id == fSelected) ShowTabStatus(*found);
         return;
     }
@@ -11932,7 +12927,7 @@ void BrowserWindow::CertificateDecision(const BMessage& message)
     be_app->PostMessage(&trust);
     found->certificate.reset();
     found->loadError.clear();
-    found->view->LoadURL(problem.url.c_str());
+    LoadForPage(*found, problem.url);
     if (found->id == fSelected) ShowTabStatus(*found);
 }
 
@@ -11997,7 +12992,7 @@ void BrowserWindow::LoadFinished(const BString& url, BWebView* view)
         tab->url = StoredURL(url);
         UpdateBookmarkQueryLocation(*tab, url);
         const PageRecord visit { tab->url, tab->title };
-        RecordVisit(visit);
+        RecordVisit(*tab, visit);
         RefreshInternalPage(*tab);
     }
     RefreshChrome();
@@ -12010,7 +13005,7 @@ void BrowserWindow::TitleChanged(const BString& title, BWebView* view)
 {
     if (auto* tab = FindTab(view)) {
         tab->title = title.String();
-        const std::string url = tab->url, title = tab->title;
+        const std::string url = WithoutUserInfo(tab->url), title = tab->title; // as the history keeps it
         fShared->Change([&](Profile& profile) -> uint32 {
             for (auto& page : profile.history) if (page.url == url) page.title = title;
             return 0;

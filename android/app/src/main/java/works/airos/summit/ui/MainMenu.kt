@@ -34,6 +34,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -62,10 +63,10 @@ import works.airos.summit.core.SummitCore
 internal fun canShare(browser: Browser, tab: Tab?) =
   tab != null && (tab.url.startsWith("https://") || tab.url.startsWith("http://")) && !(tab.private && browser.privateLocked)
 
-/** The toolbar's Share: the tab's address, without its tracking parameters (#529), straight to Android's share sheet. */
+/** The toolbar's Share: the tab's address, as every command gives it (#822), straight to Android's share sheet. */
 internal fun sharePage(context: Context, browser: Browser, tab: Tab) {
   val send = Intent(Intent.ACTION_SEND).setType("text/plain")
-    .putExtra(Intent.EXTRA_TEXT, browser.privacy.cleanLink(tab.url))
+    .putExtra(Intent.EXTRA_TEXT, browser.privacy.copiedAddress(tab, tab.url))
     .putExtra(Intent.EXTRA_SUBJECT, tab.title)
   runCatching { context.startActivity(Intent.createChooser(send, null)) }
 }
@@ -105,12 +106,13 @@ internal fun MainMenu(
     }
     return
   }
-  BackHandler(enabled = page != MenuPage.Main) { page = MenuPage.Main }
   fun run(action: () -> Unit): () -> Unit = {
     onDismiss()
     action()
   }
   MenuSheet(onDismiss, top) {
+    // Inside: a sheet has a window and a back gesture of its own.
+    BackHandler(enabled = page != MenuPage.Main) { page = MenuPage.Main }
     if (page == MenuPage.Media) {
       MediaControls(browser, tab, onBack = { page = MenuPage.Main }, onDismiss = onDismiss)
       return@MenuSheet
@@ -181,11 +183,8 @@ private fun PageItems(browser: Browser, tab: Tab, context: Context, onDismiss: (
   MenuCard {
     if (web) {
       val bookmarked = remember(tab.url) { SummitCore.isBookmarked(tab.url) }
-      MenuRow(if (bookmarked) SummitIcons.Star else SummitIcons.StarOutline, if (bookmarked) "Remove Bookmark" else "Add Bookmark",
-        onClick = run {
-          SummitCore.toggleBookmark(tab.url, tab.title)
-          browser.extensions.bookmarksChanged()
-        })
+      MenuRow(if (bookmarked) SummitIcons.Star else SummitIcons.StarOutline, if (bookmarked) "Edit Bookmark…" else "Add Bookmark",
+        onClick = run { browser.bookmarkEdit.star(tab) })
     }
     MenuRow(SummitIcons.Search, "Find on Page", onClick = run { browser.startFind() })
     translations.firstOrNull()?.let { (label, action) -> MenuRow(SummitIcons.Translate, label, onClick = run(action)) }
@@ -195,6 +194,11 @@ private fun PageItems(browser: Browser, tab: Tab, context: Context, onDismiss: (
       browser.reloadForLayout(tab)
       onDismiss()
     }
+    if (tab.live && !tab.crashed) MenuRowLayout(SummitIcons.Search, "Zoom", false, {
+      IconButton(onClick = { browser.stepZoom(tab, -1) }) { Icon(SummitIcons.Remove, "Zoom out") }
+      TextButton(onClick = { browser.stepZoom(tab, 0) }) { Text(SummitCore.zoomLabel(tab.zoom)) }
+      IconButton(onClick = { browser.stepZoom(tab, 1) }) { Icon(SummitIcons.Add, "Zoom in") }
+    }, Modifier)
     val extra = buildList<Triple<ImageVector, String, () -> Unit>> {
       if (web) add(Triple(SummitIcons.ReadingList, "Add to Reading List") { SummitCore.addToReadingList(tab.url, tab.title); Unit })
       // Since Last Visit: the next visit shows what changed since now.
@@ -204,16 +208,21 @@ private fun PageItems(browser: Browser, tab: Tab, context: Context, onDismiss: (
         if (slv.isTracked(tab)) add(Triple(SummitIcons.History, "Stop Tracking Changes") { slv.untrack(tab, tell) })
         else add(Triple(SummitIcons.History, "Track Changes") { slv.track(tab, tell) })
       }
-      // The address without its tracking parameters (#529, Copy Clean Link as on air/OS and Linux).
-      if (web) add(Triple(SummitIcons.Copy, "Copy Clean Link") {
-        context.getSystemService(android.content.ClipboardManager::class.java)
-          ?.setPrimaryClip(android.content.ClipData.newPlainText("Link", browser.privacy.cleanLink(tab.url)))
-      })
+      // By the one rule of all copied addresses (#822), and the other one of the two where they differ.
+      fun copyAddress(url: String) = works.airos.summit.browser.Clips.put(context, "Link", url)
+      if (web) add(Triple(SummitIcons.Copy, "Copy Address") { copyAddress(browser.privacy.copiedAddress(tab, tab.url)) })
+      if (web) browser.privacy.otherAddress(tab, tab.url)?.let { (original, url) ->
+        add(Triple(SummitIcons.Copy, if (original) "Copy Original Address" else "Copy Clean Link") { copyAddress(url) })
+      }
       if (web) add(Triple(SummitIcons.Copy, "Copy as Markdown") {
-        val link = SummitCore.markdownLink(tab.title, browser.privacy.sharingAddress(tab))
-        context.getSystemService(android.content.ClipboardManager::class.java)
-          ?.setPrimaryClip(android.content.ClipData.newPlainText("Link", link))
+        val link = SummitCore.markdownLink(tab.title, browser.privacy.copiedAddress(tab, tab.url), tab.url)
+        works.airos.summit.browser.Clips.put(context, "Link", link)
       })
+      if (web && !tab.private && browser.pictureInPicture.enabled) {
+        val on = browser.pictureInPicture.allowedOn(tab)
+        add(Triple(SummitIcons.Play, if (on) "No Automatic Picture in Picture Here" else "Automatic Picture in Picture Here") { browser.pictureInPicture.allow(tab, !on) })
+      }
+      if (works.airos.summit.browser.HomeScreen.offered(context, tab)) add(Triple(SummitIcons.Home, "Add to Home Screen…") { browser.homeScreenPage = tab })
       if (browser.darkPages.offered(tab)) {
         val dark = browser.darkPages.darkens(tab)
         add(Triple(SummitIcons.DarkMode, if (dark) "Don’t Darken This Site" else "Darken This Site") { browser.darkPages.setSite(tab, !dark) })
@@ -222,6 +231,8 @@ private fun PageItems(browser: Browser, tab: Tab, context: Context, onDismiss: (
         add(Triple(SummitIcons.Camera, "Capture Visible Page") { browser.capture.visible(tab) })
         add(Triple(SummitIcons.Camera, "Capture Full Page") { browser.capture.full(tab) })
       }
+      if (browser.printing.offered(tab)) add(Triple(SummitIcons.Print, "Print or Save as PDF…") { browser.printing.print(tab) })
+      if (web && tab.live && !tab.crashed) add(Triple(SummitIcons.Article, "View Page Source") { browser.viewSource(tab) })
       if (tab.visit != null) add(Triple(SummitIcons.Private, "End Off-the-Record Visit") { browser.leaveVisit(tab) })
       if (!tab.private && !tab.tor && !tab.extensionPage && tab.live && !tab.loading && web) {
         add(Triple(SummitIcons.Private, "Reload Off the Record") { browser.visitOffTheRecord(tab, tab.url) })
@@ -280,35 +291,28 @@ private fun cardColor(): Color {
 private fun MenuSheet(onDismiss: () -> Unit, top: Boolean, content: @Composable ColumnScope.() -> Unit) {
   val scheme = MaterialTheme.colorScheme
   val sheetColor = if (scheme.surface.luminance() < 0.5f) scheme.surfaceContainerLow else scheme.surfaceContainer
+  val cards: @Composable (Modifier) -> Unit = { modifier ->
+    Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = 12.dp).padding(bottom = 10.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
+  }
+  if (!top) {
+    BottomSheet(onDismiss, sheetColor) { cards(Modifier) }
+    return
+  }
   Box(
     Modifier.fillMaxSize().background(scheme.scrim.copy(alpha = 0.32f))
       .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismiss)
-      .statusBarsPadding().then(if (top) Modifier.navigationBarsPadding() else Modifier)
-      .padding(top = if (top) 56.dp else 24.dp),
-    contentAlignment = if (top) Alignment.TopEnd else Alignment.BottomCenter,
+      .statusBarsPadding().navigationBarsPadding().padding(top = 56.dp),
+    contentAlignment = Alignment.TopEnd,
   ) {
     Surface(
-      shape = if (top) RoundedCornerShape(20.dp) else RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+      shape = RoundedCornerShape(20.dp),
       color = sheetColor,
       tonalElevation = 3.dp,
-      shadowElevation = if (top) 8.dp else 0.dp,
-      modifier = Modifier.widthIn(max = if (top) 380.dp else 560.dp).fillMaxWidth().panelEntrance()
-        .then(if (top) Modifier.padding(end = 8.dp, bottom = 8.dp) else Modifier)
+      shadowElevation = 8.dp,
+      modifier = Modifier.widthIn(max = 380.dp).fillMaxWidth().panelEntrance().padding(end = 8.dp, bottom = 8.dp)
         .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
-    ) {
-      Column(
-        Modifier.then(if (top) Modifier else Modifier.navigationBarsPadding()).verticalScroll(rememberScrollState())
-          .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-      ) {
-        if (!top) {
-          Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            Box(Modifier.size(width = 32.dp, height = 4.dp).clip(RoundedCornerShape(2.dp)).background(scheme.onSurfaceVariant.copy(alpha = 0.4f)))
-          }
-        }
-        content()
-      }
-    }
+    ) { cards(Modifier.padding(top = 10.dp)) }
   }
 }
 
@@ -340,7 +344,7 @@ private fun MenuTile(icon: ImageVector, accent: Accent, label: String, modifier:
 }
 
 @Composable
-private fun MenuRow(
+internal fun MenuRow(
   icon: ImageVector?,
   label: String,
   destructive: Boolean = false,

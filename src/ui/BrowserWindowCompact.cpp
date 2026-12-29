@@ -8,6 +8,7 @@
 // over anything in the page's place. The page is laid out again on each
 // reveal, as when the bookmarks bar is shown.
 #include "BrowserWindow.h"
+#include "PageCover.h"
 #if SUMMIT_MODERN_WEBKIT
 #include "AddressSuggestions.h"
 #include "Chrome.h"
@@ -92,6 +93,8 @@ void BrowserWindow::SetFocusMode(bool on)
         ChromeLift lift(*this);
         fFocus = on;
         fRevealTop = fRevealSide = false;
+        // Focus Mode has no sidebar for it (#1036).
+        PlaceAddress();
     }
     if (fFocusItem) fFocusItem->SetMarked(on);
     // A web app's windows open as its last one was (#630).
@@ -130,7 +133,8 @@ void BrowserWindow::ConcealChrome()
     std::vector<BView*> wanted;
     if (hides && !fRevealTop) {
         for (BView* view : {static_cast<BView*>(fDesktopMenu), static_cast<BView*>(fToolbar), fBookmarksRow, static_cast<BView*>(fProgress)})
-            wanted.push_back(view);
+            // In the sidebar the toolbar comes and goes with it (#1036).
+            if (view != fToolbar || !AddressInSidebar()) wanted.push_back(view);
         if (!sidebar) wanted.push_back(fTabRow);
     }
     // Gone while the page is scrolled down (#732).
@@ -185,10 +189,72 @@ void BrowserWindow::RevealChrome(bool top, bool side)
     ConcealChrome();
 }
 
+bool BrowserWindow::StripKeepsFocus() const
+{
+    return fTabStrip->IsFocus() && system_time() < fStripFocusUntil;
+}
+
+void BrowserWindow::FocusPage()
+{
+    if (auto* tab = ActiveTab()) FocusShown(*tab);
+}
+
+// The focus to what the tab shows: its page or, where one of Summit's own
+// pages stands in its place, that one's button. Hiding a view leaves it the
+// focus, so a page that is covered would still get the keys.
+void BrowserWindow::FocusShown(Tab& tab)
+{
+    // The mobile grid stands over the pages: closing a card leaves it the keys.
+    if (FocusMobileGrid()) return;
+    if (auto* cover = dynamic_cast<PageCover*>(TabCard(tab))) cover->FocusButton();
+    else if (tab.view) tab.view->MakeFocus();
+}
+
+bool BrowserWindow::FocusNextPane(bool back)
+{
+    if (fMobile || fFullScreenTab) return false;
+    const bool sidebar = fTabRow->Parent() == static_cast<BView*>(fTabSplit);
+    // Shown, or it comes when it is asked for (Compact and Focus Mode, a
+    // toolbar gone with the scrolling); Focus Mode has no sidebar.
+    auto reachable = [&](BView* row, BView* view) {
+        const bool concealed = std::find(fConcealed.begin(), fConcealed.end(), row) != fConcealed.end();
+        return concealed ? view->IsHidden(view) == (view == row) && !(fFocus && sidebar && row == fTabRow) : !view->IsHidden();
+    };
+    const auto bookmarks = fBookmarksBar->Bookmarks();
+    const bool panes[] = { AddressInSidebar() ? reachable(fTabRow, fAddressRow) : reachable(fToolbar, fToolbar), reachable(fTabRow, fTabStrip),
+        reachable(fBookmarksRow, fBookmarksBar) && bookmarks && !bookmarks->children.empty(), true };
+    constexpr int kPanes = 4;
+    int at = 3;
+    for (BView* view = CurrentFocus(); view; view = view->Parent()) {
+        if (view == fToolbar || view == fAddressRow) at = 0;
+        else if (view == fTabStrip) at = 1;
+        else if (view == fBookmarksBar) at = 2;
+    }
+    int to = at;
+    do to = (to + (back ? kPanes - 1 : 1)) % kPanes;
+    while (to != at && !panes[to]);
+    if (to == at) return false;
+    switch (to) {
+    case 0: PostMessage(kFocusAddress); break;
+    case 1:
+        RevealChrome(!sidebar, sidebar);
+        fTabStrip->MakeFocus();
+        break;
+    case 2:
+        RevealChrome(true, false);
+        fBookmarksBar->MakeFocus();
+        break;
+    case 3: FocusPage(); break;
+    }
+    return true;
+}
+
 bool BrowserWindow::ChromeHeld() const
 {
     // The address field has the focus (Command-L), or its suggestions show.
     if (fAddress->TextView()->IsFocus() || fSuggestions->IsShowing()) return true;
+    // So have the tabs or the bookmarks bar (F6).
+    if (fTabStrip->IsFocus() || fBookmarksBar->IsFocus()) return true;
     // A tab is dragged, the sidebar's edge held.
     if (fTabStrip->Dragging() || fTabStrip->Resizing()) return true;
     // A menu of the window (from its menu bar, a button, a tab), or one of
@@ -272,7 +338,7 @@ void BrowserWindow::ChromeTick()
     if (fRevealTop) {
         float bottom = bounds.top + kEdgeZone;
         for (BView* view : {static_cast<BView*>(fDesktopMenu), static_cast<BView*>(fToolbar), fBookmarksRow, static_cast<BView*>(fProgress), fTabRow})
-            if (view->Parent() != static_cast<BView*>(fTabSplit) && !view->IsHidden(view) && view->Window() == this)
+            if (view->Parent() != static_cast<BView*>(fTabSplit) && view->Parent() != fAddressRow && !view->IsHidden(view) && view->Window() == this)
                 bottom = std::max(bottom, view->ConvertToScreen(view->Bounds()).bottom - ConvertToScreen(BPoint(0, 0)).y);
         over |= where.y <= bottom;
     }
@@ -299,7 +365,7 @@ void BrowserWindow::NoticeBackgroundTab(const std::string& title)
     if (!ChromeHides()) return;
     const bool sidebar = fTabRow->Parent() == static_cast<BView*>(fTabSplit);
     if ((sidebar ? fRevealSide && !fFocus : fRevealTop)) return;
-    std::string shown = title.empty() ? "New Tab" : title;
+    std::string shown = title.empty() ? "New tab" : title;
     if (shown.size() > 80) shown = shown.substr(0, 77) + "…";
     fFullScreenNotice->SetText(("Opened in the background: " + shown).c_str());
     if (fFullScreenNotice->IsHidden(fFullScreenNotice)) fFullScreenNotice->Show();

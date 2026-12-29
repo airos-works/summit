@@ -11,7 +11,7 @@ const char* const kScript = R"js((() => {
 if (globalThis.summitDarkPages) return;
 const handler = globalThis.webkit && webkit.messageHandlers && webkit.messageHandlers.summitDarkPages;
 if (!handler || !/^https?:$/.test(location.protocol)) return;
-const root = document.documentElement, name = 'data-summit-dark';
+const root = document.documentElement, name = 'data-page-colors';
 if (!root || root.namespaceURI !== 'http://www.w3.org/1999/xhtml') return;
 let sent = null, timer = 0, stopped = false;
 const linear = (value) => value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4;
@@ -39,7 +39,7 @@ const canvas = () => {
   return /\bdark\b/.test(getComputedStyle(root).colorScheme) && matchMedia('(prefers-color-scheme: dark)').matches ? 0 : 1;
 };
 // Whether the style is on this page.
-const styled = () => getComputedStyle(root).getPropertyValue('--summit-dark-page').trim() === '1';
+const styled = () => getComputedStyle(root).getPropertyValue('--page-colors-turned').trim() === '1';
 let short = false;
 const isDark = () => {
   const width = root.clientWidth || innerWidth, height = innerHeight, under = canvas();
@@ -95,6 +95,14 @@ const ground = (style, large) => {
   const stops = (image.match(colors) || []).map((color) => luminance(color, .3)).filter((value) => value !== null);
   return stops.length ? stops.reduce((sum, value) => sum + value, 0) / stops.length : own;
 };
+// A page may let every property change slowly (transition: all). A part that
+// gets its mark would then be painted with the wrong lightness until the
+// colour filter has gone over, longer on a busy page. So that ends at once.
+const settle = () => {
+  if (!document.getAnimations) return;
+  for (const animation of document.getAnimations())
+    if (animation.transitionProperty === '-apple-color-filter') try { animation.finish(); } catch (error) { }
+};
 let marked = new Set();
 const parts = () => {
   const wide = root.clientWidth || innerWidth, high = innerHeight, area = wide * high;
@@ -110,7 +118,9 @@ const parts = () => {
       const control = field.test(child.localName);
       let state = kept;
       if (size > area * (kept ? .003 : .03) || (width > wide * .8 && height > 20)) {
-        const value = ground(getComputedStyle(child), width > wide * .5 && height > 100);
+        // Of the page's own ground only the colour: a picture there is behind everything.
+        const style = getComputedStyle(child);
+        const value = child === document.body ? luminance(style.backgroundColor, .3) : ground(style, width > wide * .5 && height > 100);
         if (value === 'picture') { if (size > area * .06) state = true; }
         else if (value !== null && (kept || !control)) state = kept ? value < .4 : value < .18;
       }
@@ -123,7 +133,12 @@ const parts = () => {
       visit(child, state, inner);
     }
   };
-  if (document.body) visit(document.body, false, false);
+  // What the root paints fills the view while the body is still short, or
+  // around it. A dark one would turn light, so it is marked as well.
+  const base = document.body && luminance(getComputedStyle(root).backgroundColor, .3), kept = base !== null && base < .18;
+  if (kept) marks.set(root, 'keep');
+  seen.add(root);
+  if (document.body) visit({ children: [document.body] }, kept, false);
   let looked = 0;
   const over = (element, picture, box) => {
     if (++looked > 1500 || element === picture || marks.has(element)) return;
@@ -150,14 +165,15 @@ const parts = () => {
     if (holder !== picture) over(holder, picture, box);
   }
   let changed = false;
-  const kept = new Set(marks.keys());
+  const holding = new Set(marks.keys());
   for (const element of marked) {
     if (marks.has(element) || !element.isConnected) continue;
     if (seen.has(element)) { element.removeAttribute(name); changed = true; }
-    else kept.add(element);
+    else holding.add(element);
   }
   for (const [element, value] of marks) if (element.getAttribute(name) !== value) { element.setAttribute(name, value); changed = true; }
-  marked = kept;
+  marked = holding;
+  if (changed) settle();
   return changed;
 };
 const unmark = () => { for (const element of marked) element.removeAttribute(name); marked.clear(); };
@@ -188,9 +204,9 @@ const look = (settled) => {
   const dark = isDark();
   if (dark === null) { if (painted) root.removeAttribute(name); return; }
   // A dark page of a site that is otherwise light: this page is left alone.
-  if (dark) { if (root.getAttribute(name) !== 'off') root.setAttribute(name, 'off'); unmark(); }
+  if (dark) { unmark(); if (root.getAttribute(name) !== 'off') root.setAttribute(name, 'off'); }
   else {
-    if (root.hasAttribute(name)) root.removeAttribute(name);
+    if (root.getAttribute(name) === 'off') root.removeAttribute(name);
     // Before the style comes to a new site, too.
     if (settled || styled()) parts();
   }
@@ -202,17 +218,32 @@ const look = (settled) => {
 const events = new AbortController(), options = { passive: true, signal: events.signal };
 const later = (delay) => { clearTimeout(timer); timer = setTimeout(() => look(true), delay); };
 const ready = () => { look(false); later(1200); };
-// With the style there from the start, the parts are marked before they are first painted.
-let early = 0;
+// With the style there from the start, a dark part is painted light until it is
+// marked, and a busy page may show that for long. So the parts are looked at
+// before the frame that shows something new, until a second after the page has
+// loaded (15 seconds at most). A pause of twice a pass's time follows, but of
+// 60 ms at most: the first pass has the page's own layout in it.
+let early = -Infinity, cost = 0, fresh = true, complete = 0;
 const frame = (now) => {
-  if (stopped || document.readyState !== 'loading') return;
-  if (document.body && document.body.childElementCount && now - early > 150 && styled()) { parts(); early = performance.now(); }
+  if (stopped) return;
+  if (document.readyState === 'complete') complete ||= now;
+  if ((complete && now - complete > 1000) || now > 15000) { arrivals.abort(); refresh(300); return; }
+  if (document.body && document.body.childElementCount && now - early > (fresh ? Math.min(cost * 2, 60) : document.readyState === 'loading' ? 150 : Infinity) && root.getAttribute(name) !== 'off' && styled()) {
+    const start = performance.now();
+    fresh = false;
+    parts();
+    early = performance.now();
+    cost = early - start;
+  }
   requestAnimationFrame(frame);
 };
+// A style sheet or a picture that has arrived may show a part, too.
+const arrivals = new AbortController();
+addEventListener('load', () => { fresh = true; }, { capture: true, passive: true, signal: arrivals.signal });
 if (document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', ready, options);
-  requestAnimationFrame(frame);
 } else ready();
+requestAnimationFrame(frame);
 if (document.readyState !== 'complete') addEventListener('load', () => { later(150); }, options);
 // Sites switch their own theme by a class or an attribute, often late.
 const changes = new MutationObserver(() => { if (document.readyState !== 'loading') later(200); });
@@ -228,6 +259,7 @@ addEventListener('click', () => { pause = 300; refresh(300); }, { ...options, ca
 addEventListener('resize', () => { pause = 300; refresh(100); }, options);
 document.addEventListener('visibilitychange', () => refresh(100), options);
 const additions = new MutationObserver((records) => {
+  fresh = true;
   if (!partsTimer && records.some((record) => [...record.addedNodes].some((node) => node.firstElementChild))) refresh(300);
 });
 additions.observe(root, { childList: true, subtree: true });
@@ -236,6 +268,7 @@ globalThis.summitDarkPages = { stop() {
   clearTimeout(timer);
   clearTimeout(partsTimer);
   events.abort();
+  arrivals.abort();
   changes.disconnect();
   additions.disconnect();
   unmark();
@@ -383,12 +416,13 @@ std::string StyleSheet()
     // The marks of the script. They hold in the shadow trees of components
     // too, where a selector from the root does not reach. In a part that
     // keeps its colours the fields do as well.
-    return "@media (prefers-color-scheme: dark) {\n" + DarkPageRules(":root:not([data-summit-dark=\"off\"])")
-        + ":root:not([data-summit-dark=\"off\"]) { --summit-dark-page: 1; }\n"
-          "[data-summit-dark=\"keep\"] { -apple-color-filter: none !important; }\n"
-          "[data-summit-dark=\"turn\"] { -apple-color-filter: apple-invert-lightness() !important; }\n"
-          ":is(input, textarea, select)[data-summit-dark=\"turn\"] { color-scheme: dark; }\n"
-          "[data-summit-dark=\"keep\"] :is(input, textarea, select, button):not([data-summit-dark=\"turn\"], [data-summit-dark=\"turn\"] *) { color-scheme: inherit; }\n"
+    return "@media (prefers-color-scheme: dark) {\n" + DarkPageRules(":root:not([data-page-colors=\"off\"])")
+        + ":root:not([data-page-colors=\"off\"]) { --page-colors-turned: 1; }\n"
+          ":root[data-page-colors=\"keep\"] { -apple-color-filter: none !important; }\n"
+          "[data-page-colors=\"keep\"] { -apple-color-filter: none !important; }\n"
+          "[data-page-colors=\"turn\"] { -apple-color-filter: apple-invert-lightness() !important; }\n"
+          ":is(input, textarea, select)[data-page-colors=\"turn\"] { color-scheme: dark; }\n"
+          "[data-page-colors=\"keep\"] :is(input, textarea, select, button):not([data-page-colors=\"turn\"], [data-page-colors=\"turn\"] *) { color-scheme: inherit; }\n"
           "}\n";
 }
 

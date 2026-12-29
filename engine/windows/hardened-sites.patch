@@ -1,0 +1,124 @@
+
+--- a/Source/WebKit/Platform/summit/SummitFingerprintingWin.cpp	2026-12-26 07:35:09.861713393 +1100
++++ b/Source/WebKit/Platform/summit/SummitFingerprintingWin.cpp	2026-12-26 07:35:12.640912833 +1100
+@@ -67,6 +67,31 @@
+     return sessions;
+ }
+ 
++// Hardened mode (summit#456): a session's choices, as SessionFingerprinting::sites. "/host" is a familiar host (summit#517)
++// and stands for itself only, after the sites and before "*".
++HashMap<PAL::SessionID, HashMap<String, int32_t>>& hardenedSessions()
++{
++    ASSERT(RunLoop::isMain());
++    static NeverDestroyed<HashMap<PAL::SessionID, HashMap<String, int32_t>>> sessions;
++    return sessions;
++}
++
++bool isHardened(const HashMap<String, int32_t>& sites, const String& host)
++{
++    String lowerHost = host.convertToASCIILowercase();
++    for (String name = lowerHost; !name.isEmpty();) {
++        if (auto found = sites.find(name); found != sites.end())
++            return found->value > 0;
++        auto dot = name.find('.');
++        if (dot == notFound)
++            break;
++        name = name.substring(dot + 1);
++    }
++    if (auto exact = sites.find(makeString('/', lowerHost)); exact != sites.end())
++        return exact->value > 0;
++    return sites.get("*"_s) > 0;
++}
++
+ constexpr OptionSet<WebCore::AdvancedPrivacyProtections> protections { WebCore::AdvancedPrivacyProtections::FingerprintingProtections, WebCore::AdvancedPrivacyProtections::ScriptTrackingPrivacy };
+ 
+ // For a worker that starts without a page of its site: its host is not known, one protected host of the site is enough.
+@@ -115,10 +140,55 @@
+     return result;
+ }
+ 
++RefPtr<API::WebsitePolicies> summitHardenedNavigationPolicies(WebPageProxy& page, API::NavigationAction& action, RefPtr<API::WebsitePolicies>&& policies)
++{
++    // As on Linux: main-frame http(s) navigations of pages that are not an extension's. Frames go where their page's
++    // restrictions say.
++    if (!action.targetFrame() || !action.targetFrame()->isMainFrame())
++        return WTF::move(policies);
++#if ENABLE(WK_WEB_EXTENSIONS)
++    if (!page.configuration().requiredWebExtensionBaseURL().isEmpty())
++        return WTF::move(policies);
++#endif
++    const auto& url = action.request().url();
++    auto host = url.host().toString();
++    auto state = hardenedSessions().find(page.sessionID());
++    if (!url.protocolIsInHTTPFamily() || host.isEmpty() || state == hardenedSessions().end() || !isHardened(state->value, host))
++        return WTF::move(policies);
++    Ref result = policies ? policies->copy() : page.configuration().defaultWebsitePolicies().copy();
++    result->setLockdownModeEnabled(true);
++    noteHardenedPageSummit(page.sessionID(), host.convertToASCIILowercase());
++    return result;
++}
++
+ } // namespace WebKit
+ 
+ using namespace WebKit;
+ 
++// Hardened mode for the pages of a data store (#1297), from their next main-frame navigation: WebKit's Lockdown Mode in
++// a web process of its own without the JIT and WebAssembly (ProcessLauncherWin.cpp's -lockdown). site and value as
++// below, and "/host" for a familiar host. As webkit_summit_hardened_set_site_policy on Linux. Main thread.
++extern "C" WK_EXPORT void WKSummitSetHardenedSite(WKWebsiteDataStoreRef store, WKStringRef site, int value)
++{
++    if (!store || !site)
++        return;
++    auto sessionID = toImpl(store)->sessionID();
++    auto name = toWTFString(site).trim(isASCIIWhitespace<char16_t>).convertToASCIILowercase();
++    if (name.isEmpty())
++        return;
++    auto& sites = hardenedSessions().ensure(sessionID, [] { return HashMap<String, int32_t> { }; }).iterator->value;
++    auto host = name.startsWith('/') ? name.substring(1) : name;
++    bool wasHardened = isHardened(sites, host);
++    if (value < 0)
++        sites.remove(name);
++    else
++        sites.set(name, value);
++    setHardenedSitesSummit(sessionID, sites);
++    // Workers that started before the choice.
++    if (!wasHardened && isHardened(sites, host))
++        endRemoteWorkersSummit(sessionID, host);
++}
++
+ // Fingerprinting protection for the pages of a data store (#949), from their next main-frame navigation: site "*" sets
+ // the default (1 protected, 0 not; none: not protected), a host name, which covers its subdomains, its own choice; a
+ // negative value forgets the choice. As webkit_summit_fingerprinting_set_site_policy on Linux. Main thread.
+
+--- a/Source/WebKit/Platform/summit/SummitFingerprintingWin.h	2026-12-26 07:35:10.390726895 +1100
++++ b/Source/WebKit/Platform/summit/SummitFingerprintingWin.h	2026-12-26 07:35:12.685975112 +1100
+@@ -21,6 +21,9 @@
+ // (WKSummitSetFingerprintingSite); else as given. The noise is the site's own and another one in each session.
+ RefPtr<API::WebsitePolicies> summitFingerprintingNavigationPolicies(WebPageProxy&, API::NavigationAction&, RefPtr<API::WebsitePolicies>&&);
+ 
++// The same for hardened mode (WKSummitSetHardenedSite).
++RefPtr<API::WebsitePolicies> summitHardenedNavigationPolicies(WebPageProxy&, API::NavigationAction&, RefPtr<API::WebsitePolicies>&&);
++
+ } // namespace WebKit
+ 
+ #endif // USE(SUMMIT) && PLATFORM(WIN)
+
+--- a/Source/WebKit/UIProcess/API/C/WKFramePolicyListener.cpp	2026-12-26 07:35:10.930740677 +1100
++++ b/Source/WebKit/UIProcess/API/C/WKFramePolicyListener.cpp	2026-12-26 07:35:12.687717780 +1100
+@@ -55,14 +55,14 @@
+ #if USE(SUMMIT) && PLATFORM(WIN) && ENABLE(CONTENT_EXTENSIONS)
+ extern "C" WK_EXPORT void WKSummitUsePolicy(WKPageRef page, WKNavigationActionRef action, WKFramePolicyListenerRef listener)
+ {
+-    auto policies = summitFingerprintingNavigationPolicies(*toImpl(page), *toImpl(action), SummitContentBlockerWPE::singleton().navigationPolicies(*toImpl(page), *toImpl(action), nullptr));
++    auto policies = summitHardenedNavigationPolicies(*toImpl(page), *toImpl(action), summitFingerprintingNavigationPolicies(*toImpl(page), *toImpl(action), SummitContentBlockerWPE::singleton().navigationPolicies(*toImpl(page), *toImpl(action), nullptr)));
+     protect(toImpl(listener))->use(policies.get());
+ }
+ 
+ // The same, on top of policies of the application's own (a site's autoplay answer, Summit #730).
+ extern "C" WK_EXPORT void WKSummitUsePolicyWith(WKPageRef page, WKNavigationActionRef action, WKFramePolicyListenerRef listener, WKWebsitePoliciesRef websitePolicies)
+ {
+-    auto policies = summitFingerprintingNavigationPolicies(*toImpl(page), *toImpl(action), SummitContentBlockerWPE::singleton().navigationPolicies(*toImpl(page), *toImpl(action), protect(toImpl(websitePolicies)).get()));
++    auto policies = summitHardenedNavigationPolicies(*toImpl(page), *toImpl(action), summitFingerprintingNavigationPolicies(*toImpl(page), *toImpl(action), SummitContentBlockerWPE::singleton().navigationPolicies(*toImpl(page), *toImpl(action), protect(toImpl(websitePolicies)).get())));
+     protect(toImpl(listener))->use(policies.get());
+ }
+ #endif

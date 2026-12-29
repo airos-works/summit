@@ -1,0 +1,67 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Summit <summit@localhost>
+Date: Fri, 25 Dec 2026 04:40:00 +0000
+Subject: [PATCH] http2: an upload keeps its buffer until the read is over
+
+Ours, not upstream as of December 2026.
+
+---
+ libsoup/http2/soup-client-message-io-http2.c | 25 +++++++++++++++++++++----
+ 1 file changed, 21 insertions(+), 4 deletions(-)
+
+diff --git a/libsoup/http2/soup-client-message-io-http2.c b/libsoup/http2/soup-client-message-io-http2.c
+index 16bce377..af163308 100644
+--- a/libsoup/http2/soup-client-message-io-http2.c
++++ b/libsoup/http2/soup-client-message-io-http2.c
+@@ -1279,19 +1279,32 @@ on_data_readable (GInputStream *stream,
+         return G_SOURCE_REMOVE;
+ }
+ 
++/* A read of the request body, which keeps its buffer until it is over. */
++typedef struct {
++        SoupHTTP2MessageData *data; /* Unowned */
++        GByteArray *buffer;
++        GCancellable *cancellable;
++} DataSourceRead;
++
+ static void
+ on_data_read (GInputStream *source,
+               GAsyncResult *res,
+               gpointer      user_data)
+ {
+-        SoupHTTP2MessageData *data = user_data;
++        DataSourceRead *data_read = user_data;
++        SoupHTTP2MessageData *data = data_read->data;
+         GError *error = NULL;
+         gssize read = g_input_stream_read_finish (source, res, &error);
++        gboolean cancelled = g_cancellable_is_cancelled (data_read->cancellable);
++
++        g_byte_array_unref (data_read->buffer);
++        g_object_unref (data_read->cancellable);
++        g_free (data_read);
+ 
+         /* This operation may have outlived the message data in which
+            case this will have been cancelled. */
+-        if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
+-                g_error_free (error);
++        if (cancelled || g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
++                g_clear_error (&error);
+                 return;
+         }
+ 
+@@ -1488,10 +1501,14 @@ on_data_source_read_callback (nghttp2_session     *session,
+                                                                        g_object_ref (data->data_source_cancellable),  g_object_unref);
+                                 }
+                         }
++                        DataSourceRead *data_read = g_new (DataSourceRead, 1);
++                        data_read->data = data;
++                        data_read->buffer = g_byte_array_ref (data->data_source_buffer);
++                        data_read->cancellable = g_object_ref (data->data_source_cancellable);
+                         g_input_stream_read_async (in_stream, data->data_source_buffer->data, length,
+                                                    get_data_io_priority (data),
+                                                    data->data_source_cancellable,
+-                                                   (GAsyncReadyCallback)on_data_read, data);
++                                                   (GAsyncReadyCallback)on_data_read, data_read);
+                         data->io->in_callback--;
+                         return NGHTTP2_ERR_DEFERRED;
+                 }

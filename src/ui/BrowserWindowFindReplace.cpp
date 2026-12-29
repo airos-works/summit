@@ -3,6 +3,7 @@
 // and the page's address (#740).
 #include "BrowserWindow.h"
 #if SUMMIT_MODERN_WEBKIT
+#include "LossAlert.h"
 #include "Messages.h"
 #include "ProtocolHandlers.h"
 #include "SharedProfile.h"
@@ -76,7 +77,7 @@ BView* BrowserWindow::BuildReplaceBar()
     bar.previous = new BButton("replace-previous", "Previous", new BMessage(kReplacePrevious));
     bar.next = new BButton("replace-next", "Next", new BMessage(kReplaceNext));
     bar.one = new BButton("replace-one", "Replace", new BMessage(kReplaceOne));
-    bar.all = new BButton("replace-all", "Replace All", new BMessage(kReplaceAll));
+    bar.all = new BButton("replace-all", "Replace all", new BMessage(kReplaceAll));
     bar.undo = new BButton("replace-undo", "Undo", new BMessage(kReplaceUndo));
     auto* done = new BButton("replace-done", "Done", new BMessage(kCloseFindReplace));
     // As high as text needs, in the middle of the higher buttons' rows.
@@ -204,8 +205,7 @@ bool BrowserWindow::ReplaceResult(const BMessage& message)
     } else if (result->next == Result::Then::AskWithoutUndo) {
         const std::string question = "This text is so long that replacing with Undo would take about "
             + std::to_string(result->secondsLeft) + " seconds. Replace without Undo instead?";
-        auto* alert = new BAlert("Replace All", question.c_str(), "Cancel", "Keep Undo", "Replace Without Undo", B_WIDTH_AS_USUAL, B_WARNING_ALERT);
-        alert->SetShortcut(0, B_ESCAPE);
+        auto* alert = LossAlert("Replace all", question.c_str(), "Keep undo", "Replace without undo");
         auto* reply = new BMessage(kReplaceAnswer);
         reply->AddUInt32("serial", bar.serial);
         alert->Go(new BInvoker(reply, this));
@@ -235,7 +235,7 @@ void BrowserWindow::FindReplaceCommand(BMessage& message)
         bar.queued.reset();
         bar.view->Hide();
         auto* tab = ActiveTab();
-        if (tab && tab->view) tab->view->MakeFocus();
+        if (tab) FocusShown(*tab);
         // The field has the focus back, its last match selected.
         if (tab && tab->id == bar.tab) ReplaceStep(Action::End);
         bar.waiting = false;
@@ -301,7 +301,7 @@ bool BrowserWindow::SelectionResult(const BMessage& message)
 void BrowserWindow::EmailPageAddress()
 {
     auto* tab = ActiveTab();
-    const auto address = tab ? SharingAddress(*tab, true) : std::string();
+    const auto address = tab ? SharingAddress(*tab) : std::string();
     if (address.empty()) {
         fStatus->SetText("This page has no address to send.");
         return;

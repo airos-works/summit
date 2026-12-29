@@ -37,6 +37,13 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 
+; Why setup stopped, as its exit code: SetupReason() in Update.cpp has the words.
+; NSIS itself uses 1 (cancelled) and 2 (stopped by the script).
+!macro Stop code text
+    SetErrorLevel ${code}
+    Abort "${text}"
+!macroend
+
 !macro SetupLock
     SetShellVarContext current
     SetRegView 64
@@ -45,6 +52,7 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
     ${If} $0 == 0
     ${OrIf} $1 == 183
         MessageBox MB_ICONSTOP "Summit Setup is already running." /SD IDOK
+        SetErrorLevel 10
         Abort
     ${EndIf}
 !macroend
@@ -55,12 +63,14 @@ Function .onInit
     ${IfNot} ${RunningX64}
     ${OrIfNot} ${AtLeastWin10}
         MessageBox MB_ICONSTOP "Summit needs 64-bit Windows 10 or later." /SD IDOK
+        SetErrorLevel 11
         Abort
     ${EndIf}
     ReadRegStr $0 HKCU "${KEY}" "Version"
     ${VersionCompare} "$0" "${VERSION}" $1
     ${If} $1 == 1
         MessageBox MB_ICONSTOP "A newer version of Summit is already installed." /SD IDOK
+        SetErrorLevel 12
         Abort
     ${EndIf}
 FunctionEnd
@@ -96,22 +106,30 @@ Section "Summit"
     SetOverwrite on
     File /r "${PAYLOAD}/*"
     ${If} ${Errors}
-        Abort "Setup could not write the browser files."
+        !insertmacro Stop 13 "Setup could not write the browser files."
     ${EndIf}
     ; Check the actual program and its imports before switching Version.
     ; Windows can then reuse the mapped engine pages on the first launch.
     DetailPrint "Checking the new browser and its libraries..."
-    ExecWait '"$OUTDIR\Summit.exe" --check-runtime' $0
-    ${If} ${Errors}
-    ${OrIf} $0 != 0
-        Abort "Summit could not load its browser engine. Run Setup again to repair this copy."
+    ; Without Windows' own box about a missing DLL: nobody may be there to
+    ; close it, and setup says itself what is wrong. ExecWait would give the
+    ; program Windows' default for that; nsExec passes ours on.
+    System::Call 'kernel32::SetErrorMode(i 0x8003) i.r1'
+    nsExec::Exec '"$OUTDIR\Summit.exe" --check-runtime'
+    Pop $0 ; the exit code, or "error"
+    ${If} $0 != 0
+        !insertmacro Stop 14 "Summit could not load its browser engine. Run Setup again to repair this copy."
     ${EndIf}
-    ; Compile the default filter lists once for this version: a new profile
-    ; starts with copies instead of compiling them before its first page
-    ; (#599). Without them it does that.
-    DetailPrint "Preparing the content blocker's lists..."
-    ExecWait '"$OUTDIR\Summit.exe" --prepare-blocker' $0
+    System::Call 'kernel32::SetErrorMode(i r1)'
     ClearErrors
+    ; A new profile starts with the default filter lists compiled. They are
+    ; in the package (#802); a build that could not fetch them compiles them
+    ; here once (#599), a minute or longer.
+    ${IfNot} ${FileExists} "$OUTDIR\content-blocker\Prepared\settings.json"
+        DetailPrint "Preparing the content blocker's lists..."
+        ExecWait '"$OUTDIR\Summit.exe" --prepare-blocker' $0
+        ClearErrors
+    ${EndIf}
     FileOpen $0 "$OUTDIR\.summit-install" w
     FileWrite $0 "Summit"
     FileClose $0
@@ -119,7 +137,7 @@ Section "Summit"
     File /oname=Summit.exe "${LAUNCHER}"
     WriteUninstaller "$INSTDIR\Uninstall.exe"
     ${If} ${Errors}
-        Abort "Setup could not write the browser files."
+        !insertmacro Stop 15 "Setup could not write the browser files."
     ${EndIf}
     ; The command line tool. A script that uses it keeps the old one.
     SetOverwrite try
@@ -128,7 +146,7 @@ Section "Summit"
     ClearErrors
     WriteRegStr HKCU "${KEY}" "Version" "${VERSION}"
     ${If} ${Errors}
-        Abort "Setup could not activate this version."
+        !insertmacro Stop 16 "Setup could not activate this version."
     ${EndIf}
     WriteRegStr HKCU "${UNINSTALL}" "DisplayName" "Summit"
     WriteRegStr HKCU "${UNINSTALL}" "DisplayVersion" "${VERSION}"
@@ -140,10 +158,17 @@ Section "Summit"
     WriteRegStr HKCU "${UNINSTALL}" "QuietUninstallString" '"$INSTDIR\Uninstall.exe" /S'
     WriteRegDWORD HKCU "${UNINSTALL}" "NoModify" 1
     WriteRegDWORD HKCU "${UNINSTALL}" "NoRepair" 1
-    ; Offer HTTP(S) and HTML in Default apps. Windows keeps the user's choice.
+    ; Offer HTTP(S), HTML, MHTML, SVG and PDF in Default apps (externalURL() in
+    ; Browser.cpp opens them). Windows keeps the user's choice.
     WriteRegStr HKCU "Software\Classes\SummitHTML" "" "Summit HTML Document"
     WriteRegStr HKCU "Software\Classes\SummitHTML\DefaultIcon" "" '"$INSTDIR\Summit.exe",0'
     WriteRegStr HKCU "Software\Classes\SummitHTML\shell\open\command" "" '${COMMAND}'
+    WriteRegStr HKCU "Software\Classes\SummitSVG" "" "SVG Image"
+    WriteRegStr HKCU "Software\Classes\SummitSVG\DefaultIcon" "" '"$INSTDIR\Summit.exe",0'
+    WriteRegStr HKCU "Software\Classes\SummitSVG\shell\open\command" "" '${COMMAND}'
+    WriteRegStr HKCU "Software\Classes\SummitPDF" "" "PDF Document"
+    WriteRegStr HKCU "Software\Classes\SummitPDF\DefaultIcon" "" '"$INSTDIR\Summit.exe",0'
+    WriteRegStr HKCU "Software\Classes\SummitPDF\shell\open\command" "" '${COMMAND}'
     WriteRegStr HKCU "${CLIENT}" "" "Summit"
     WriteRegStr HKCU "${CLIENT}\DefaultIcon" "" '"$INSTDIR\Summit.exe",0'
     WriteRegStr HKCU "${CLIENT}\shell\open\command" "" '"$INSTDIR\Summit.exe"'
@@ -153,6 +178,11 @@ Section "Summit"
     WriteRegStr HKCU "${CLIENT}\Capabilities\URLAssociations" "https" "SummitHTML"
     WriteRegStr HKCU "${CLIENT}\Capabilities\FileAssociations" ".html" "SummitHTML"
     WriteRegStr HKCU "${CLIENT}\Capabilities\FileAssociations" ".htm" "SummitHTML"
+    WriteRegStr HKCU "${CLIENT}\Capabilities\FileAssociations" ".xhtml" "SummitHTML"
+    WriteRegStr HKCU "${CLIENT}\Capabilities\FileAssociations" ".mhtml" "SummitHTML"
+    WriteRegStr HKCU "${CLIENT}\Capabilities\FileAssociations" ".mht" "SummitHTML"
+    WriteRegStr HKCU "${CLIENT}\Capabilities\FileAssociations" ".svg" "SummitSVG"
+    WriteRegStr HKCU "${CLIENT}\Capabilities\FileAssociations" ".pdf" "SummitPDF"
     WriteRegStr HKCU "Software\RegisteredApplications" "Summit" "${CLIENT}\Capabilities"
     CreateShortcut "$SMPROGRAMS\Summit.lnk" "$INSTDIR\Summit.exe"
     ${IfNot} ${Silent}
@@ -177,6 +207,24 @@ FunctionEnd
 
 Section "Uninstall"
     !insertmacro CleanVersions ""
+    ; Websites that were installed as apps (WebApps.cpp).
+    StrCpy $0 0
+    ${Do}
+        EnumRegKey $1 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall" $0
+        ${If} $1 == ""
+            ${ExitDo}
+        ${EndIf}
+        StrCpy $2 $1 10
+        ${If} $2 == "SummitApp-"
+            ReadRegStr $3 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\$1" "SummitShortcut"
+            ${If} $3 != ""
+                Delete "$3"
+            ${EndIf}
+            DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\$1"
+        ${Else}
+            IntOp $0 $0 + 1
+        ${EndIf}
+    ${Loop}
     Delete "$DESKTOP\Summit.lnk"
     Delete "$SMPROGRAMS\Summit.lnk"
     Delete "$INSTDIR\Summit.exe"
@@ -187,6 +235,9 @@ Section "Uninstall"
     DeleteRegKey HKCU "${UNINSTALL}"
     DeleteRegKey HKCU "${CLIENT}"
     DeleteRegKey HKCU "Software\Classes\SummitHTML"
+    DeleteRegKey HKCU "Software\Classes\SummitSVG"
+    DeleteRegKey HKCU "Software\Classes\SummitPDF"
+    DeleteRegKey HKCU "Software\Classes\AppUserModelId\airOS.Summit"
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Summit"
     DeleteRegValue HKCU "Software\RegisteredApplications" "Summit"
 SectionEnd

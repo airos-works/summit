@@ -1,10 +1,17 @@
 #include "ContainerPreferences.h"
+#include "FontSize.h"
+#include "core/EntryProblems.h"
+#include "EntryProblem.h"
 
 #include "Chrome.h"
+#include "LossAlert.h"
 #include "Messages.h"
+#include "SharedProfile.h"
 #include "core/ContainerRules.h"
 #include <Alert.h>
 #include <Button.h>
+#include <CheckBox.h>
+#include <ControlLook.h>
 #include <Invoker.h>
 #include <LayoutBuilder.h>
 #include <MenuField.h>
@@ -22,7 +29,8 @@ namespace summit {
 
 namespace {
 constexpr uint32 kSelected = 'cpsl', kSave = 'cpsv', kCreate = 'cpcr', kDelete = 'cpdl', kClear = 'cpcl', kAddSite = 'cpas',
-    kRemoveSite = 'cprs', kSiteSelected = 'cpss', kSiteEdited = 'cpse', kNewTabs = 'cpnt', kChoice = 'cpch', kDeleteConfirmed = 'cpdc';
+    kRemoveSite = 'cprs', kSiteSelected = 'cpss', kSiteEdited = 'cpse', kNewTabs = 'cpnt', kChoice = 'cpch', kDeleteConfirmed = 'cpdc', kClearConfirmed = 'cpcc',
+    kHistory = 'cphi', kHistoryEnds = 'cphe';
 // Firefox's palette and icons (contextualIdentities), as the engine keeps them.
 constexpr const char* kColors[] = { "blue", "turquoise", "green", "yellow", "orange", "red", "pink", "purple", "toolbar" };
 constexpr uint32 kColorCodes[] = { 0x37adff, 0x00c79a, 0x51cd00, 0xffcb00, 0xff9f00, 0xff613d, 0xff4bda, 0xaf51f5, 0x7c7c7d };
@@ -62,9 +70,10 @@ void Mark(BPopUpMenu* menu, const std::string& value)
 }
 }
 
-ContainerPreferences::ContainerPreferences(BMessenger owner)
+ContainerPreferences::ContainerPreferences(BMessenger owner, std::shared_ptr<SharedProfile> profile)
     : BGroupView("Containers", B_VERTICAL, 8)
     , fOwner(owner)
+    , fProfile(std::move(profile))
 {
     auto* title = new BStringView("containers-title", "Containers");
     title->SetFont(be_bold_font);
@@ -74,14 +83,14 @@ ContainerPreferences::ContainerPreferences(BMessenger owner)
     fNewTabsMenu = new BPopUpMenu("new-tabs");
     auto* newTabs = new BMenuField("container-new-tabs", "New tabs open in:", fNewTabsMenu);
     fList = new BColumnListView("container-list", B_NAVIGABLE, B_FANCY_BORDER, true);
-    fList->AddColumn(new BStringColumn("Container", 220, 80, 400, B_TRUNCATE_END), 0);
-    fList->AddColumn(new BStringColumn("Colour", 90, 50, 160, B_TRUNCATE_END), 1);
-    fList->AddColumn(new BStringColumn("Sites", 60, 40, 120, B_TRUNCATE_END), 2);
-    fList->AddColumn(new BStringColumn("Website data", 110, 60, 200, B_TRUNCATE_END), 3);
+    fList->AddColumn(new BStringColumn("Container", Scaled(220), Scaled(80), Scaled(400), B_TRUNCATE_END), 0);
+    fList->AddColumn(new BStringColumn("Color", Scaled(90), Scaled(50), Scaled(160), B_TRUNCATE_END), 1);
+    fList->AddColumn(new BStringColumn("Sites", Scaled(60), Scaled(40), Scaled(120), B_TRUNCATE_END), 2);
+    fList->AddColumn(new BStringColumn("Website data", Scaled(110), Scaled(60), Scaled(200), B_TRUNCATE_END), 3);
     fList->SetSelectionMode(B_SINGLE_SELECTION_LIST);
     fList->SetSortingEnabled(false);
     fList->SetSelectionMessage(new BMessage(kSelected));
-    fList->SetExplicitMinSize(BSize(470, 150));
+    fList->SetExplicitMinSize(ScaledListSize(470, 150));
     fName = new BTextControl("container-name", "Name:", "", nullptr);
     fColors = new BPopUpMenu("colour");
     for (size_t i = 0; i < std::size(kColors); ++i) {
@@ -98,20 +107,23 @@ ContainerPreferences::ContainerPreferences(BMessenger owner)
     Mark(fColors, "blue");
     Mark(fIcons, "circle");
     fSave = new BButton("container-save", "Save", new BMessage(kSave));
-    fCreate = new BButton("container-create", "New Container", new BMessage(kCreate));
+    fCreate = new BButton("container-create", "New container", new BMessage(kCreate));
     fDelete = new BButton("container-delete", "Delete…", new BMessage(kDelete));
-    fClear = new BButton("container-clear", "Clear Website Data", new BMessage(kClear));
+    fClear = new BButton("container-clear", "Clear website data…", new BMessage(kClear));
     fData = new BStringView("container-data", "");
+    fHistory = new BCheckBox("container-history", "Own history", new BMessage(kHistory));
+    fHistoryHint = new BStringView("container-history-hint", " \n ");
+    fHistoryHint->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
     fSites = new BColumnListView("container-sites", B_NAVIGABLE, B_FANCY_BORDER, true);
-    fSites->AddColumn(new BStringColumn("Always opens here", 400, 80, 800, B_TRUNCATE_MIDDLE), 0);
+    fSites->AddColumn(new BStringColumn("Always opens here", Scaled(400), Scaled(80), Scaled(800), B_TRUNCATE_MIDDLE), 0);
     // Rows stay in the rules' order: Remove goes by the row's index.
     fSites->SetSortingEnabled(false);
     fSites->SetSelectionMode(B_SINGLE_SELECTION_LIST);
     fSites->SetSelectionMessage(new BMessage(kSiteSelected));
-    fSites->SetExplicitMinSize(BSize(470, 90));
-    fSite = new BTextControl("container-site", nullptr, "", nullptr);
+    fSites->SetExplicitMinSize(ScaledListSize(470, 90));
+    fSite = new BTextControl("container-site", nullptr, "", new BMessage(kAddSite));
     fSite->SetModificationMessage(new BMessage(kSiteEdited));
-    fAddSite = new BButton("container-add-site", "Add Site", new BMessage(kAddSite));
+    fAddSite = new BButton("container-add-site", "Add site", new BMessage(kAddSite));
     fRemoveSite = new BButton("container-remove-site", "Remove", new BMessage(kRemoveSite));
     auto* sitesHint = new BStringView("container-sites-hint",
         "A site listed here (with its subdomains) always opens in this container, also from links in other containers.");
@@ -126,7 +138,7 @@ ContainerPreferences::ContainerPreferences(BMessenger owner)
         .Add(fList)
         .AddGroup(B_HORIZONTAL, 8)
             .Add(fName)
-            .Add(new BMenuField("container-colour", "Colour:", fColors))
+            .Add(new BMenuField("container-colour", "Color:", fColors))
             .Add(new BMenuField("container-icon", "Icon:", fIcons))
         .End()
         .AddGroup(B_HORIZONTAL, 8)
@@ -137,12 +149,18 @@ ContainerPreferences::ContainerPreferences(BMessenger owner)
             .Add(fData)
             .Add(fClear)
         .End()
+        .Add(fHistory)
+        .AddGroup(B_HORIZONTAL, 0)
+            .SetInsets(be_control_look->DefaultLabelSpacing() * 3, 0, 0, 0)
+            .Add(fHistoryHint)
+        .End()
         .Add(fSites)
         .AddGroup(B_HORIZONTAL, 8)
             .Add(fSite)
             .Add(fAddSite)
             .Add(fRemoveSite)
         .End()
+        .Add(fSiteProblem = new EntryProblem("container-site-problem"))
         .Add(sitesHint)
         .Add(fWaiting)
         .AddGlue();
@@ -158,6 +176,7 @@ void ContainerPreferences::AttachedToWindow()
     fList->SetTarget(this);
     fSites->SetTarget(this);
     fSite->SetTarget(this);
+    fHistory->SetTarget(this);
 }
 
 void ContainerPreferences::Send(const char* action, BMessage&& fields)
@@ -210,7 +229,11 @@ void ContainerPreferences::ShowState(const BMessage& state)
     // The data each container keeps, measured again when the list changed.
     std::vector<uint32> after;
     for (const auto& entry : fEntries) after.push_back(entry.id);
-    if (fSizesKnown && before == after) return;
+    if (!fSizesKnown || before != after) MeasureData();
+}
+
+void ContainerPreferences::MeasureData()
+{
     BMessage sizes;
     sizes.AddMessenger("reply", BMessenger(this));
     Send("sizes", std::move(sizes));
@@ -263,9 +286,12 @@ void ContainerPreferences::ShowSelected()
     fClear->SetEnabled(entry != nullptr);
     fSites->Clear();
     if (entry) {
-        fName->SetText(entry->name.c_str());
-        Mark(fColors, entry->color);
-        Mark(fIcons, entry->icon);
+        if (std::tuple shown { entry->id, entry->name, entry->color, entry->icon }; fShown != shown) {
+            fShown = std::move(shown);
+            fName->SetText(entry->name.c_str());
+            Mark(fColors, entry->color);
+            Mark(fIcons, entry->icon);
+        }
         for (const auto& site : entry->sites) {
             auto* row = new BRow();
             row->SetField(new BStringField(site.c_str()), 0);
@@ -275,14 +301,54 @@ void ContainerPreferences::ShowSelected()
         fData->SetText(!fSizesKnown ? "" : size == fSizes.end() || !size->second ? "No website data"
             : ("Website data: " + Size(size->second)).c_str());
     } else fData->SetText("");
+    // It would go with its container.
+    const bool lasting = entry && !entry->temporary && fProfile;
+    fHistory->SetEnabled(lasting);
+    fHistory->SetValue(lasting && fProfile->HasOwnHistory(entry->id) ? B_CONTROL_ON : B_CONTROL_OFF);
+    fHistoryHint->SetText(lasting ? fProfile->OwnHistoryText(entry->id).c_str() : " \n ");
     fSite->SetEnabled(entry != nullptr);
-    fAddSite->SetEnabled(entry != nullptr && !ContainerRuleHost(fSite->Text()).empty());
+    fAddSite->SetEnabled(entry != nullptr && *fSite->Text());
     fRemoveSite->SetEnabled(entry != nullptr && fSites->CurrentSelection() != nullptr);
+}
+
+// Off, with something in it: what becomes of its pages is asked first.
+void ContainerPreferences::HistorySwitched()
+{
+    const auto* entry = Selected();
+    if (!entry || !fProfile) return;
+    BMessage fields;
+    fields.AddUInt32("container", entry->id);
+    if (fHistory->Value() == B_CONTROL_ON) {
+        Send("own_history", std::move(fields));
+        return;
+    }
+    const auto question = fProfile->EndOwnHistoryText(entry->id);
+    if (question.empty()) {
+        Send("end_own_history", std::move(fields));
+        return;
+    }
+    // It stays on until the answer.
+    fHistory->SetValue(B_CONTROL_ON);
+    const auto text = "Turn off own history for “" + entry->name + "”?\n\n" + question;
+    auto* alert = LossAlert("Turn off own history", text.c_str(), "Delete history", "Add to shared history");
+    auto* answer = new BMessage(kHistoryEnds);
+    answer->AddUInt32("container", entry->id);
+    alert->Go(new BInvoker(answer, this));
 }
 
 void ContainerPreferences::MessageReceived(BMessage* message)
 {
     switch (message->what) {
+        case kHistory: HistorySwitched(); break;
+        case kHistoryEnds: {
+            const int32 which = message->GetInt32("which", 0);
+            if (which != 1 && which != 2) break;
+            BMessage fields;
+            fields.AddUInt32("container", message->GetUInt32("container", 0));
+            fields.AddBool("merge", which == 2);
+            Send("end_own_history", std::move(fields));
+            break;
+        }
         case kSelected: {
             auto* row = fList->CurrentSelection();
             const int32 index = row ? fList->IndexOf(row) : -1;
@@ -319,10 +385,8 @@ void ContainerPreferences::MessageReceived(BMessage* message)
         case kDelete: {
             // Asked first: its tabs close and its data goes.
             if (const auto* entry = Selected()) {
-                const auto text = "Delete the container “" + entry->name
-                    + "”? Its tabs close, and its cookies and website data are deleted.";
-                auto* alert = new BAlert("Delete container", text.c_str(), "Cancel", "Delete", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
-                alert->SetShortcut(0, B_ESCAPE);
+                const auto text = "Delete the container “" + entry->name + "”? " + fProfile->DeleteContainerText(entry->id);
+                auto* alert = LossAlert("Delete container", text.c_str(), "Delete");
                 auto* answer = new BMessage(kDeleteConfirmed);
                 answer->AddUInt32("container", entry->id);
                 alert->Go(new BInvoker(answer, this));
@@ -338,19 +402,29 @@ void ContainerPreferences::MessageReceived(BMessage* message)
             break;
         case kClear: {
             if (const auto* entry = Selected()) {
-                BMessage fields;
-                fields.AddUInt32("container", entry->id);
-                fields.AddMessenger("reply", BMessenger(this));
-                Send("clear_data", std::move(fields));
+                const auto text = "Clear the website data of the container “" + entry->name
+                    + "”?\n\nIts cookies and the data websites keep in it are deleted. You will be signed out of the sites you use in it.";
+                auto* alert = LossAlert("Clear website data", text.c_str(), "Clear");
+                auto* answer = new BMessage(kClearConfirmed);
+                answer->AddUInt32("container", entry->id);
+                alert->Go(new BInvoker(answer, this));
             }
             break;
         }
-        case kSiteEdited: ShowSelected(); break;
+        case kClearConfirmed: {
+            if (message->GetInt32("which", 0) != 1) break;
+            BMessage fields;
+            fields.AddUInt32("container", message->GetUInt32("container", 0));
+            fields.AddMessenger("reply", BMessenger(this));
+            Send("clear_data", std::move(fields));
+            break;
+        }
+        case kSiteEdited: fSiteProblem->Clear(fSite); ShowSelected(); break;
         case kSiteSelected: fRemoveSite->SetEnabled(Selected() && fSites->CurrentSelection()); break;
         case kAddSite: {
             const auto* entry = Selected();
             const auto host = ContainerRuleHost(fSite->Text());
-            if (!entry || host.empty()) break;
+            if (!entry || (*fSite->Text() && fSiteProblem->Refuse(fSite, desktop::ContainerSiteProblem(fSite->Text()))) || host.empty()) break;
             BMessage fields;
             fields.AddString("host", host.c_str());
             fields.AddUInt32("container", entry->id);

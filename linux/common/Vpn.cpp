@@ -1,6 +1,8 @@
 #include "Vpn.h"
+#include "OtherPrograms.h"
 
 #include "Browser.h"
+#include "core/LogText.h"
 
 #include <gio/gdesktopappinfo.h>
 
@@ -361,7 +363,7 @@ void Vpn::connect()
             if (error) {
                 // NetworkManager may refuse (polkit) or the connection may
                 // need Proton's app: it opens.
-                g_message("Summit: VPN connect: %s", error->message);
+                g_message("Summit: VPN connect: %s", log::Private(error->message));
                 g_error_free(error);
                 if (**alive)
                     Browser::shared().vpn().showApp();
@@ -381,7 +383,7 @@ void Vpn::disconnect()
             if (reply)
                 g_variant_unref(reply);
             if (error) {
-                g_message("Summit: VPN disconnect: %s", error->message);
+                g_message("Summit: VPN disconnect: %s", log::Private(error->message));
                 g_error_free(error);
             }
         }, nullptr);
@@ -391,8 +393,9 @@ void Vpn::showApp()
 {
     if (GDesktopAppInfo* info = g_desktop_app_info_new(kProtonDesktopFile)) {
         GError* error = nullptr;
-        if (!g_app_info_launch(G_APP_INFO(info), nullptr, nullptr, &error)) {
-            g_message("Summit: cannot start Proton VPN: %s", error ? error->message : "");
+        g_autoptr(GAppLaunchContext) context = LaunchContext();
+        if (!g_app_info_launch(G_APP_INFO(info), nullptr, context, &error)) {
+            g_message("Summit: cannot start Proton VPN: %s", error ? log::Private(error->message) : "");
             g_clear_error(&error);
         }
         g_object_unref(info);
@@ -401,8 +404,9 @@ void Vpn::showApp()
     if (g_autofree char* program = g_find_program_in_path("protonvpn-app")) {
         const char* argv[] = { program, nullptr };
         GError* error = nullptr;
-        if (!g_spawn_async(nullptr, const_cast<char**>(argv), nullptr, G_SPAWN_DEFAULT, nullptr, nullptr, nullptr, &error)) {
-            g_message("Summit: cannot start Proton VPN: %s", error ? error->message : "");
+        g_auto(GStrv) environment = SystemEnvironment();
+        if (!g_spawn_async(nullptr, const_cast<char**>(argv), environment, G_SPAWN_DEFAULT, nullptr, nullptr, nullptr, &error)) {
+            g_message("Summit: cannot start Proton VPN: %s", error ? log::Private(error->message) : "");
             g_clear_error(&error);
         }
         return;

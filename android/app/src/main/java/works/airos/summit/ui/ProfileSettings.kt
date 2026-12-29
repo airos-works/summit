@@ -10,8 +10,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -47,7 +48,7 @@ fun ContainerPicker(link: Boolean, outside: Boolean, dismiss: () -> Unit, open: 
     title = { Text(if (link) "Open link in container" else "New container tab") },
     text = {
       Column(Modifier.verticalScroll(rememberScrollState())) {
-        Text("Each container has separate cookies and site data. History and bookmarks belong to your profile.",
+        Text("Each container has separate cookies and site data. Bookmarks are shared. In History and data you can give a container its own history.",
           style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(bottom = 8.dp))
         for (container in Container.entries) {
           Row(Modifier.fillMaxWidth().clickable { open(container) }.padding(vertical = 12.dp)) {
@@ -77,6 +78,7 @@ fun ProfileSettings(browser: Browser) {
   var show by remember { mutableStateOf(false) }
   var name by remember { mutableStateOf("") }
   var selected by remember { mutableStateOf("") }
+  var deleting by remember { mutableStateOf("") }
   var error by remember { mutableStateOf("") }
   Column(Modifier.padding(horizontal = 16.dp)) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -84,21 +86,35 @@ fun ProfileSettings(browser: Browser) {
       TextButton(onClick = { show = !show }) { Text(if (show) "Hide" else "Manage") }
     }
     if (show) {
+      val refusal = remember { Refusal() }
       Text("Profiles have separate tabs, history, bookmarks, extensions, site data, saved sign-ins and sync connections.", style = MaterialTheme.typography.bodySmall)
       for (id in profiles.keys()) {
-        if (id != active) TextButton(onClick = { selected = id }) { Text("Switch to ${profiles.getString(id)}") }
+        if (id != active) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+          Row(Modifier.weight(1f)) { TextButton(onClick = { selected = id }) { Text("Switch to ${profiles.getString(id)}") } }
+          if (id != "default") IconButton(onClick = { deleting = id }) { Icon(SummitIcons.Close, "Delete ${profiles.getString(id)}") }
+        }
       }
       Row(verticalAlignment = Alignment.CenterVertically) {
-        OutlinedTextField(name, { name = it.take(128) }, singleLine = true, modifier = Modifier.weight(1f), label = { Text("New profile") })
+        EntryField(name, { name = it.take(128) }, refusal, Modifier.weight(1f), "New profile")
         TextButton(enabled = name.isNotBlank(), onClick = {
           data = Profiles.entries(context, name)
-          error = data.optString("error")
-          if (error.isEmpty()) name = ""
+          if (refusal.check(data.optString("error"))) name = ""
         }) { Text("Create") }
       }
       if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
     }
   }
+  if (deleting.isNotEmpty()) AlertDialog(
+    onDismissRequest = { deleting = "" },
+    title = { Text("Delete ${profiles.optString(deleting)}?") },
+    text = { Text("Its tabs, history, bookmarks, settings, extensions, site data and saved sign-ins are deleted from this device, and its sync connection. What it keeps on your sync storage and the files you downloaded stay. You cannot undo this.") },
+    confirmButton = { TextButton(onClick = {
+      error = Profiles.delete(context, deleting)
+      deleting = ""
+      data = Profiles.entries(context)
+    }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
+    dismissButton = { TextButton(onClick = { deleting = "" }) { Text("Cancel") } },
+  )
   if (selected.isNotEmpty()) AlertDialog(
     onDismissRequest = { selected = "" },
     title = { Text("Switch to ${profiles.getString(selected)}?") },

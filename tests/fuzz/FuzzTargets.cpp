@@ -1,6 +1,8 @@
 #include "FuzzTargets.h"
+#include "core/Address.h"
 #include "core/BookmarkIO.h"
-#include "core/BrowserImport.h"
+#include "core/BrowserImportParts.h"
+#include "core/Calculator.h"
 #include "core/CertificateRevocations.h"
 #include "core/ContentBlocker.h"
 #include "core/DevToolsFormat.h"
@@ -8,10 +10,15 @@
 #include "core/ExtensionPackage.h"
 #include "core/ExtensionUpdate.h"
 #include "core/Favicon.h"
+#include "core/PrintPaper.h"
+#include "core/NetworkSettings.h"
+#include "core/SiteForgetting.h"
 #include "core/FeedPages.h"
 #include "core/Feeds.h"
+#include "core/HTMLCharacterReferences.h"
 #include "core/LiveFolders.h"
 #include "core/Mcp.h"
+#include "core/PageLinks.h"
 #include "core/ReleaseSignature.h"
 #include "core/SafeBrowsing.h"
 #include "core/SyncVault.h"
@@ -19,6 +26,7 @@
 #include "core/UpdateCheck.h"
 #include "core/WebAppManifest.h"
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <nlohmann/json.hpp>
@@ -47,6 +55,8 @@ void Bookmarks(std::string_view input)
     ParseNetscapeBookmarks(input, html, error);
     NetscapeBookmarksSource(input);
     ParseChromeBookmarks(input, json, error);
+    BookmarkNode ardia;
+    importing::ParseArdiaBookmarks(input, ardia);
 }
 
 void Sessions(std::string_view input)
@@ -54,6 +64,9 @@ void Sessions(std::string_view input)
     std::vector<importing::Window> windows;
     importing::ParseChromiumSession(input, windows);
     importing::ParseFirefoxSession(input, windows);
+    // Exercise the Zen reader directly so mutations reach its JSON fields.
+    importing::ParseZenSidebar(input);
+    importing::ParseArdiaSession(input, windows);
     importing::ParseFalkonSession(input, windows);
     constexpr size_t kSize = 4096;
     if (auto block = importing::DecodeLz4(input, kSize); block && block->size() > kSize)
@@ -65,6 +78,16 @@ void FilterList(std::string_view input)
     contentblocker::ParseListInfo(input);
     contentblocker::PageExceptions(input);
     contentblocker::Convert({ input }, { });
+}
+
+void CharacterReferences(std::string_view input)
+{
+    using namespace references;
+    for (auto context : {Context::Text, Context::Attribute, Context::XML}) {
+        auto text = Decode(input, context);
+        if (input.find('&') == input.npos && text != input)
+            Broken("text without a character reference is unchanged");
+    }
 }
 
 void FeedDocument(std::string_view input)
@@ -124,6 +147,10 @@ void Updates(std::string_view input)
 
 void LiveFolder(std::string_view input)
 {
+    live::Folder query;
+    query.list = live::List::Query;
+    query.query = input.substr(0, 256);
+    live::RequestURL(query);
     for (auto service : { live::Service::GitHub, live::Service::GitLab }) {
         live::Folder folder;
         folder.service = service;
@@ -157,9 +184,34 @@ void WebApp(std::string_view input)
     PlanWebApp(std::string(input));
 }
 
+void Calculator(std::string_view input)
+{
+    if (auto value = Evaluate(input); value && !std::isfinite(*value))
+        Broken("arithmetic result must be finite");
+    if (auto text = Calculate(input); text && !Evaluate(*text))
+        Broken("a displayed number must parse as a number");
+    if (auto converted = ConvertUnits(input)) {
+        auto space = converted->find(' ');
+        if (space == converted->npos || space + 1 == converted->size() || !Evaluate(converted->substr(0, space)))
+            Broken("a conversion must have a number and a unit");
+    }
+}
+
+void PrintPaper(std::string_view input)
+{
+    struct { double width, height; } paper { 595.28, 841.89 };
+    printing::ApplySize(input, paper);
+}
+
 void URLs(std::string_view input)
 {
+    network::PrivateProxy(input);
+    forgetting::ClearsPermission({ "example.org" }, input);
     std::string text(input);
+    auto markdown = MarkdownLink(input, input);
+    if (markdown.find_first_of("\r\n\0", 0, 3) != markdown.npos)
+        Broken("a copied Markdown link must fit on one clipboard line");
+    ResolveAddress(input);
     ResolveURL(kBase, text);
     ResolveURL(text, "../x?y#z");
     InWebAppScope(kBase, text);
@@ -229,10 +281,10 @@ const std::vector<Target>& Targets()
 {
     static const std::vector<Target> targets {
         { "bookmarks", Bookmarks }, { "sessions", Sessions }, { "filter-list", FilterList }, { "feed", FeedDocument },
-        { "feed-html", FeedHTML }, { "zip", Zip }, { "extension-manifest", ExtensionManifest }, { "icon", Icon },
-        { "svg", Svg }, { "web-app", WebApp }, { "urls", URLs }, { "mcp", McpRequest }, { "signed", Signed },
+        { "character-references", CharacterReferences }, { "feed-html", FeedHTML }, { "zip", Zip }, { "extension-manifest", ExtensionManifest }, { "icon", Icon },
+        { "svg", Svg }, { "web-app", WebApp }, { "urls", URLs }, { "print-paper", PrintPaper }, { "mcp", McpRequest }, { "signed", Signed },
         { "sync-record", SyncRecord }, { "translation-models", Models }, { "format", Format }, { "source-map", SourceMaps },
-        { "updates", Updates }, { "live-folder", LiveFolder },
+        { "updates", Updates }, { "live-folder", LiveFolder }, { "calculator", Calculator },
     };
     return targets;
 }

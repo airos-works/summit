@@ -92,6 +92,8 @@ void Browser::shortcutsChanged()
     for (const auto& window : fWindows)
         if (window->delegate())
             window->delegate()->shortcutsChanged();
+    // Keys a command of Summit has now are no extension's, and the other way round.
+    fExtensions->refreshCommands();
 }
 
 } // namespace summit::desktop

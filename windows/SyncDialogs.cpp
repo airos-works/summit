@@ -1,6 +1,10 @@
+#include "TouchPan.h"
+#include "Menu.h"
+#include "DialogLook.h"
 #include "Sync.h"
 #include "core/SyncPanel.h"
 #include "core/SyncVault.h"
+#include <commctrl.h>
 #include <windowsx.h>
 #include <ctime>
 
@@ -15,8 +19,10 @@ struct Settings {
     sync::Panel panel { &service };
     std::string authorize;
     std::vector<HWND> controls;
+    std::wstring said; // the problem that a screen reader was told
     HWND dialog = nullptr;
     HFONT normal = nullptr, bold = nullptr;
+    TouchPan pan;
     int top = 0, height = 0, maxHeight = 0;
     bool confirming = false;
 
@@ -84,6 +90,7 @@ struct Settings {
         GetClientRect(dialog, &client);
         int margin = px(18), width = client.right - 2 * margin;
         int y = px(12), index = firstRow;
+        HWND problem = nullptr;
         auto control = [&](int id, LPCWSTR type, DWORD style, const std::wstring& text, int x, int w, int h,
                            bool heading = false, DWORD ex = 0) {
             HWND child = CreateWindowExW(ex, type, text.c_str(), WS_VISIBLE | WS_CHILD | style,
@@ -107,7 +114,11 @@ struct Settings {
                 SelectObject(dc, heading && bold ? bold : normal);
                 DrawTextW(dc, title.c_str(), -1, &r, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
                 int h = std::max(px(18), int(r.bottom) + px(2));
-                control(id, L"STATIC", SS_LEFT | SS_NOPREFIX, title, 0, width, h, heading);
+                const auto line = control(id, L"STATIC", SS_LEFT | SS_NOPREFIX, title, 0, width, h, heading);
+                if (row.kind == Kind::Problem) {
+                    problem = line;
+                    markProblem(line);
+                }
                 y += h + px(6);
                 break;
             }
@@ -119,6 +130,7 @@ struct Settings {
                 y += px(21);
                 if (!row.options.empty()) {
                     HWND box = control(id, L"COMBOBOX", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, L"", 0, width, px(185));
+                    SetWindowSubclass(box, boxProc, 1, 0);
                     for (const auto& option : row.options) {
                         auto index = ComboBox_AddString(box, wide(option.label).c_str());
                         if (option.id == row.value) ComboBox_SetCurSel(box, index);
@@ -160,9 +172,11 @@ struct Settings {
         SCROLLINFO range { sizeof(range), SIF_RANGE | SIF_PAGE | SIF_POS | SIF_DISABLENOSCROLL,
             0, height - 1, static_cast<UINT>(page()), 0 };
         SetScrollInfo(dialog, SB_VERT, &range, TRUE);
+        followTheme(dialog);
         auto first = GetNextDlgTabItem(dialog, nullptr, FALSE);
         if (first) SendMessageW(dialog, WM_NEXTDLGCTL, reinterpret_cast<WPARAM>(first), TRUE);
         InvalidateRect(dialog, nullptr, TRUE);
+        if (problem && windowText(problem) != said) sayProblem(problem, said = windowText(problem));
     }
     void press(int index, int event)
     {
@@ -177,16 +191,29 @@ struct Settings {
             bool replacing = action.starts_with("keep-");
             auto text = replacing ? L"Replace the other saved passwords for this account with the one you chose?"
                                   : L"Include the selected sign-ins? Anyone who can unlock this vault can use them.";
-            bool ok = MessageBoxW(dialog, text,
-                L"Summit Sync", MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) == IDYES;
+            bool ok = showMessage(dialog, text,
+                L"Summit Sync", MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION, replacing ? L"&Replace" : L"&Include", L"Cancel") == IDYES;
             if (ok && hello.available())
                 ok = hello.verify(dialog, replacing ? L"Replace saved password" : L"Allow Summit to sync saved sign-ins");
             confirming = false;
             if (!ok) return;
         }
+        said.clear();
         panel.Press(action, field);
         update();
+        // The same mistake again: nothing was drawn anew.
+        for (size_t i = 0; said.empty() && i < panel.Rows().size(); ++i)
+            if (panel.Rows()[i].kind == Kind::Problem)
+                sayProblem(GetDlgItem(dialog, firstRow + int(i)), said = wide(panel.Rows()[i].label));
     }
+    // The wheel scrolls the dialog, not a closed box's value (#1325), as in Settings.
+    static LRESULT CALLBACK boxProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR)
+    {
+        if (msg == WM_MOUSEWHEEL && !SendMessageW(hwnd, CB_GETDROPPEDSTATE, 0, 0)) return SendMessageW(GetParent(hwnd), msg, w, l);
+        if (msg == WM_NCDESTROY) RemoveWindowSubclass(hwnd, boxProc, 1);
+        return DefSubclassProc(hwnd, msg, w, l);
+    }
+
     static INT_PTR CALLBACK proc(HWND dialog, UINT msg, WPARAM w, LPARAM l)
     {
         if (msg == WM_INITDIALOG) {
@@ -235,6 +262,15 @@ struct Settings {
             if (!self->authorize.empty()) EndDialog(dialog, IDOK);
             else self->update();
             return TRUE;
+        case WM_GESTURENOTIFY:
+            TouchPan::enable(dialog);
+            break;
+        case WM_GESTURE:
+            if (auto delta = self->pan.move(l)) {
+                self->scroll(self->top + *delta);
+                return TRUE;
+            }
+            break;
         case WM_MOUSEWHEEL:
             self->scroll(self->top - GET_WHEEL_DELTA_WPARAM(w) * self->px(65) / WHEEL_DELTA);
             return TRUE;
@@ -253,13 +289,6 @@ struct Settings {
             }
             self->scroll(where);
             return TRUE;
-        }
-        case WM_CTLCOLORSTATIC: {
-            int row = GetDlgCtrlID(reinterpret_cast<HWND>(l)) - firstRow;
-            if (row < 0 || row >= self->panel.Rows().size() || self->panel.Rows()[row].kind != Kind::Problem) break;
-            SetTextColor(reinterpret_cast<HDC>(w), RGB(153, 25, 25));
-            SetBkMode(reinterpret_cast<HDC>(w), TRANSPARENT);
-            return reinterpret_cast<INT_PTR>(GetSysColorBrush(COLOR_3DFACE));
         }
         }
         return FALSE;
@@ -287,8 +316,13 @@ INT_PTR CALLBACK choiceProc(HWND dialog, UINT msg, WPARAM w, LPARAM l)
         SelectObject(dc, old);
         ReleaseDC(list, dc);
         ListBox_SetHorizontalExtent(list, width + 12);
+        if (!self.other.empty()) {
+            SetDlgItemTextW(dialog, 412, self.other.c_str());
+            ShowWindow(GetDlgItem(dialog, 412), SW_SHOW);
+        }
         EnableWindow(GetDlgItem(dialog, IDOK), self.rows.size() == 1);
         if (self.rows.size() == 1) ListBox_SetCurSel(list, 0);
+        followTheme(dialog);
         SetFocus(GetDlgItem(dialog, IDCANCEL));
         return FALSE;
     }
@@ -298,6 +332,7 @@ INT_PTR CALLBACK choiceProc(HWND dialog, UINT msg, WPARAM w, LPARAM l)
         EnableWindow(GetDlgItem(dialog, IDOK), index != LB_ERR);
     else if (LOWORD(w) == IDOK && index >= 0) EndDialog(dialog, index + 1);
     else if (LOWORD(w) == IDCANCEL) EndDialog(dialog, 0);
+    else if (LOWORD(w) == 412) EndDialog(dialog, 0x10000);
     else return FALSE;
     return TRUE;
 }
@@ -316,7 +351,8 @@ int ChoiceDialog::run(HWND owner)
     auto answer = DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(105), owner, choiceProc,
         reinterpret_cast<LPARAM>(this));
     window = nullptr;
-    if (canceled || answer <= 0 || answer > rows.size()) return -1;
+    otherChosen = !canceled && answer == 0x10000;
+    if (canceled || otherChosen || answer <= 0 || answer > rows.size()) return -1;
     return static_cast<int>(answer) - 1;
 }
 
@@ -324,41 +360,5 @@ void ChoiceDialog::cancel()
 {
     canceled = true;
     if (window) PostMessageW(window, WM_COMMAND, IDCANCEL, 0);
-}
-
-void signInsDialog(HWND window, sync::LocalSignIns& store, WindowsHello& hello)
-{
-    if (hello.available() && !hello.verify(window, L"Manage saved Summit sign-ins")) return;
-    for (;;) {
-        std::vector<sync::SignInSummary> items;
-        if (!store.Summaries(items)) {
-            MessageBoxW(window, L"Couldn’t open saved sign-ins.", L"Summit", MB_ICONWARNING);
-            return;
-        }
-        if (items.empty()) {
-            MessageBoxW(window, L"No saved passwords or passkeys.", L"Summit", MB_OK);
-            return;
-        }
-        ChoiceDialog dialog { L"Saved sign-ins", L"Choose a saved password or passkey to remove.", L"Remove…" };
-        for (auto& entry : items) {
-            auto type = entry.id.empty() ? L"Password" : entry.backedUp ? L"Passkey (backed up)" :
-                entry.eligible ? L"Passkey" : L"Passkey (device only)";
-            std::wstring label = wide(entry.site) + L"   ·   " + wide(DisplayText(entry.user, 150)) + L"   ·   " + type;
-            std::time_t created = entry.created / 1000000;
-            std::tm time {};
-            wchar_t date[72] {};
-            if (created && !localtime_s(&time, &created) && std::wcsftime(date, std::size(date), L"   ·   %x %X", &time))
-                label += date;
-            dialog.rows.push_back(std::move(label));
-        }
-        int choice = dialog.run(window);
-        if (choice < 0) return;
-        auto question = dialog.rows[choice] + L"\n\nRemove this sign-in? Deletions sync to your other devices when this category is enabled.";
-        if (MessageBoxW(window, question.c_str(), L"Summit", MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) != IDYES) continue;
-        if (!store.Forget(items[choice])) {
-            MessageBoxW(window, L"Couldn’t remove this sign-in.", L"Summit", MB_ICONWARNING);
-            return;
-        }
-    }
 }
 }

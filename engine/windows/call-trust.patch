@@ -1,0 +1,80 @@
+--- a/Source/ThirdParty/libwebrtc/Source/webrtc/rtc_base/openssl_utility.cc
++++ b/Source/ThirdParty/libwebrtc/Source/webrtc/rtc_base/openssl_utility.cc
+@@ -442,6 +442,7 @@
+ #if WEBRTC_WEBKIT_BUILD
+ // Written once, before the first connection that may use them.
+ static std::atomic<X509_STORE*> trusted_authorities { nullptr };
++static std::atomic<void (*)(SSL_CTX*)> context_callback { nullptr };
+ static bool (*allows_chain_callback)(
+     const std::vector<std::vector<uint8_t>>&) = nullptr;
+ 
+@@ -452,6 +453,9 @@
+   }
+   X509_STORE_up_ref(store);
+   SSL_CTX_set_cert_store(ctx, store);
++  if (auto callback = context_callback.load()) {
++    callback(ctx);
++  }
+   return true;
+ }
+ 
+@@ -517,5 +521,9 @@
+   return true;
+ }
+ 
++void SetTrustedAuthoritiesContextCallback(void (*callback)(ssl_ctx_st*)) {
++  openssl::context_callback.store(callback);
++}
++
+ #endif
+ }  // namespace webrtc
+--- a/Source/ThirdParty/libwebrtc/Source/webrtc/rtc_base/ssl_adapter.h
++++ b/Source/ThirdParty/libwebrtc/Source/webrtc/rtc_base/ssl_adapter.h
+@@ -25,6 +25,8 @@
+ #include "rtc_base/ssl_stream_adapter.h"
+ #include "rtc_base/system/rtc_export.h"
+ 
++struct ssl_ctx_st;
++
+ namespace webrtc {
+ 
+ class SSLAdapter;
+@@ -133,6 +135,9 @@
+ bool SetTrustedAuthorities(
+     std::string_view pem,
+     bool (*allows_chain)(const std::vector<std::vector<uint8_t>>&));
++// Windows: called for each SSL_CTX that uses them, to add the authorities that
++// Windows has installed since.
++void SetTrustedAuthoritiesContextCallback(void (*callback)(ssl_ctx_st*));
+ 
+ }  //  namespace webrtc
+ 
+--- a/Source/WebKit/NetworkProcess/webrtc/NetworkRTCProvider.cpp
++++ b/Source/WebKit/NetworkProcess/webrtc/NetworkRTCProvider.cpp
+@@ -59,6 +59,9 @@
+ #include <WebCore/CurlContext.h>
+ #endif
+ #include <WebCore/SummitCertificateTransparency.h>
++#if OS(WINDOWS)
++#include "WindowsTrust.h"
++#endif
+ #include <wtf/FileSystem.h>
+ #endif
+ #include <wtf/MainThread.h>
+@@ -707,7 +710,15 @@
+     };
+     if (!file.isEmpty())
+         isDone = use(FileSystem::readEntireFile(file.impl()));
+-#if USE(CURL)
++#if OS(WINDOWS)
++    else {
++        // Pages trust Windows' own authorities here, not a file (WindowsTrust.cpp).
++        auto roots = Summit::trustedRootsPEM();
++        isDone = !roots.empty() && webrtc::SetTrustedAuthorities(roots, SummitCertificateTransparency::allowsChain);
++        if (isDone)
++            webrtc::SetTrustedAuthoritiesContextCallback(Summit::enableInstalledWindowsRoots);
++    }
++#elif USE(CURL)
+     else {
+         auto& authorities = CurlContext::singleton().sslHandle().getCACertInfo();
+         if (auto* path = std::get_if<String>(&authorities))

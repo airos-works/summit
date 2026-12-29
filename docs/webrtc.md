@@ -223,6 +223,12 @@ portable).
   879.9 Hz; paused, level 0; over a WebRTC loopback 50 packets a second and
   no concealed samples. Not exercised there: the silence filling (the mixer
   never stopped), a sound card's rate change, no sound card.
+- On Windows (#962) the same device is WASAPI's process loopback
+  (`engine/windows/platform/CaptureWin.cpp`): the sound of every process but
+  the one that shares. That process plays the call, so the others do not hear
+  themselves, and a film in another tab is still heard. It needs Windows 10
+  version 2004 or later and a sound output; otherwise the box is not offered.
+  What plays in the sharing page itself is not in the shared sound.
 - `SUMMIT_CAPTURE_TRACE=1` traces device lists and connections.
 
 ### Frames and samples
@@ -279,6 +285,30 @@ encoded on a work queue of its own (libvpx, Opus) and muxed as it goes
 stream's nominal frame rate, as Chrome writes it: a live file has no
 duration or index, and Haiku's FFmpeg reader, which counts frames, otherwise
 takes the timestamps' unit (a thousand a second) as the rate.
+
+Windows has the same recorder (#878, `engine/windows/recorder.patch`), with
+libvpx, Opus and libwebm's muxer from libwebrtc's tree (BSD licences; libwebm
+is the only one that was not in the Windows build before). Only MP4 differs:
+
+- H.264 and AAC come from Windows' own encoders, two Media Foundation
+  transforms (`engine/windows/platform/RecorderEncodersWin.cpp`). Summit ships
+  no encoder for them. Editions of Windows without media features (N) have
+  neither until the Media Feature Pack is installed, and `isTypeSupported()`
+  then says no to MP4 video and to AAC.
+- MP4 has AAC (`mp4a.40.2`) unless the page asks for Opus. `avc1` strings for
+  baseline, main and high are written in the profile asked for; others are
+  refused. H.264 or AV1 in WebM is not offered.
+- The software encoder is used, not a graphics card's. Without its low latency
+  mode it holds back at most 8 pictures and took about two thirds of the time
+  (300 pictures of 1280x720: 4.6 s against 6.7 s on a busy virtual machine).
+  So a time slice of a picture that changes once a second can be empty; the
+  pictures are in a later one, or in the last.
+- Pictures beyond 4096x2304 are recorded smaller, and those below 48 pixels
+  larger: the encoder's limits.
+
+`RecorderEncodersTest.exe OUT [WIDTH HEIGHT PROFILE]`, built with the app, runs
+both encoders alone and writes `OUT.h264` and `OUT.aac`. Its AAC started at the
+first sample when decoded with FFmpeg, so the file has no edit list.
 
 ### Web Audio
 
@@ -408,14 +438,59 @@ Cocoa's gets its list this way. air/OS still had candidates without it,
 because libwebrtc falls back to the default route when the list is empty;
 Windows had none.
 
-Not on Windows yet: H.264 (calls use VP8 or VP9), MediaRecorder, mDNS
-host names (the network process cannot register them yet: until the page
-has camera or microphone access, a host candidate carries a `.local` name
-nobody answers, so the other side is reached through its own candidates),
-keeping WebRTC's UDP away from a proxy as on air/OS (#339; Tor windows
-have no WebRTC at all), system or tab audio with a shared screen, and a
-choice of camera or microphone in the permission dialog (the page's own
-device picker or the first one).
+Names (#846, #808). `DNSResolveQueueCurl` was an empty stub on Windows too: a
+STUN or TURN server given by name was never looked up, and gathering never
+ended. It now asks `getaddrinfo()` on a thread, as air/OS does, and always
+answers: a name that does not exist ends gathering at once, one whose name
+server is silent after Windows' own 12 seconds. The page gets no
+`icecandidateerror` event then: WebKit only sends it for a server address it does
+not allow, on every platform.
+Host candidates' names:
+
+- The network process keeps the `.local` names of every web process it serves,
+  so tabs of different processes reach each other without the network.
+- `getaddrinfo()` asks the network for the names of other computers (multicast
+  DNS), so Summit reaches a peer there that answers for its own.
+- For an IPv4 host candidate, the network process joins the multicast group
+  on that interface. It answers single questions for active, random
+  `<uuid>.local` names from peers on the same subnet. It sends no list of
+  names. The reply socket is bound to the candidate address so the reply stays
+  on that interface. Removing its last registration closes both sockets.
+  See [MDNSResponderWin.h](../engine/windows/platform/MDNSResponderWin.h).
+- Windows may ask for firewall access on first use. Summit adds no firewall
+  rules. If incoming questions are blocked, same-browser resolution still
+  works. A peer on another computer may need a public address or relay.
+
+[The data channel test](../tests/windows/pair.html) connects two tabs. For
+two computers, transfer the offer and answer using the text areas on the
+page. Run with no camera or microphone permission. The page checks candidate
+events, session descriptions and connection statistics for exposed addresses.
+Both pages should receive a message without STUN or TURN. On a computer
+connected to two networks, check that only the network of the candidate
+carries its multicast answer.
+
+On two Windows 11 guests with a shared IPv4 network and separate NAT
+adapters, the 0.1.868.1 engine connected two tabs. Across guests, both
+sent queries and neither answered. With the responder and Windows firewall
+access allowed, both guests received the message in two runs. Each page
+reported four masked host candidates. Only the shared network carried
+replies. Closing the last test tab released both sockets while Summit
+remained open. The two-tab test passed with this engine too.
+
+With a proxy (Preferences > Network, or Windows' own) WebRTC does what it does
+on air/OS (#339): no UDP, no lookup on this computer, and TURN over TCP or TLS
+through the proxy, which gets the relay's name. Hosts on the proxy's exception
+list are reached directly. Windows has no secure DNS setting that a lookup would
+have to follow. Tor windows have no WebRTC at all.
+
+Two changes in libwebrtc let gathering end behind a proxy: a UDP port whose
+socket is refused is finished even without a STUN server (it stayed in progress
+for good), and a TURN server over UDP whose name was not found fails at once
+instead of after 40 seconds. air/OS has the same two waits still.
+
+Windows calls use VP8 or VP9. Windows still lacks H.264 for calls,
+IPv6 multicast answers, system or tab audio with a shared screen, and a choice
+of camera or microphone in the permission dialog.
 
 Checked on 19 December 2026 in a Windows 11 virtual machine (6 CPUs, no
 camera: `SUMMIT_TEST_CAMERA=1` and the VM's "Line In" microphone), with

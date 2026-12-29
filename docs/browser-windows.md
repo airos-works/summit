@@ -49,9 +49,10 @@ extension's name when it has more than one (as in Safari). *Save … As* opens
 a save panel in Downloads; the file is downloaded as usual and then moved to
 the chosen place.
 
-A secondary click on a tab offers New Tab, Reload Tab, Duplicate Tab, Move Tab
-to New Window, Close Tab and Close Other Tabs. A double click on the empty
-part of the tab bar opens a tab.
+A secondary click on a tab offers New Tab, Reload Tab, Duplicate Tab, Close
+Tab and groups of further commands such as Move ▸ and Close Tabs ▸
+([browser-ui.md](browser-ui.md)). A double click on the empty part of the tab
+bar opens a tab.
 
 ### Many tabs (#135)
 
@@ -99,8 +100,10 @@ Command-click opens a background tab (Shift brings it to the front); a
 `window.open()` that asks for a size opens its own window, sized to the
 request (the page gets the width and height it asked for; such a pop-up has
 no bookmarks bar and can be as narrow as its menu bar, about 335 pixels), and
-keeps its `window.opener`. Pop-ups need a click or key press; pages cannot
-open windows by themselves. Web app windows can be as small as 320×240.
+keeps its `window.opener`. Pop-ups need a click or key press, and one click
+opens one window (#789); pages cannot open windows by themselves. **Open
+Pop-up** in the notice of a refused one opens it as a link of that page: in
+its container, by its rules and without an opener. Web app windows can be as small as 320×240.
 
 ### Multiple windows
 
@@ -163,11 +166,39 @@ Browsing) and **Don't let sites ask to send notifications**
 saved, so the site may ask again once the box is cleared. Sites already
 allowed or blocked keep their answer; private windows follow the default too.
 
-**Mute Site** in a tab's menu (`mute-site` in the command list) silences
+**Mute Site** in a tab's menu (on air/OS under This Site ▸; `mute-site` in the command list) silences
 every tab of the site, now and after a restart (`mutedSites`, by host name).
 Unmute Tab lets one of its tabs be heard until it leaves the site. Muted
 sites are in the Site Permissions list as Sound: Muted, where Allow or Remove
 unmutes them. A private window follows the list but can't add to it.
+
+### What Reopen Closed Tab keeps (#818)
+
+The profile keeps the last 25 closes. The tabs closed in one action (Close
+Other Tabs, Close Tabs to the Right, a group) are one close, however many they
+are, and Reopen Closed Tab brings them back one after another, the last closed
+first; Undo brings all of them back at once. In all at most 4,096 closed tabs
+and 1 MiB of addresses and titles are kept.
+
+Each tab comes back to what it was in: pinned (with its own address and name,
+and in its folder of pins), in its group and the groups around that, in its
+container and in its space ([spaces.md](spaces.md)). An open group of that space
+with the same title and color in the same place is taken for the same group;
+else the group is made again. The window goes to the tab's space. A tab whose
+space is not known (closed before this was kept) or was deleted opens in the
+space on show. The front end sets
+`PageRecord::closedPlace` (`ClosedPlace`) before `Profile::RecordClosedSession`
+and puts the tab there when it reopens it; GNOME, KDE and air/OS do.
+`ReopenedWindow()` turns the tabs of a closed window into a window session with
+its pins, folders, groups, containers and spaces. A temporary container is not kept: it
+ends with its tabs.
+
+In the profile file such a close is one item, a closed window with the places
+of its tabs in `indexes` (more than 512 tabs are several items). A version of
+Summit from before reads it as a closed window. Private and Tor windows' tabs
+are never written. A tab's place is in its item: `pinned`, `pinTarget`,
+`pinTitle`, `pinFolder`, `groups` (outermost first), `container` and `space`
+(its id), each only when it has one. Versions from before ignore them.
 
 ### Back/forward lists across restarts (#627)
 
@@ -342,6 +373,13 @@ File › New Small Window (Command+Option+N) opens an empty window with one page
 has the same keys and moves the page as it is into a tab of the frontmost ordinary window. New tabs and middle-clicked links of a small window open
 in that window too; a link that opens a page of its own gets another small window. Small windows are not part of the
 session, and links from other applications never open in one unless a rule says so.
+
+Its pin, **Keep Above Other Windows** (#841), keeps this window above the others, Summit's own ones too; Preferences ›
+General › Tabs has "Keep small windows above other windows" for new ones (`Profile::smallWindowsAbove`, off). Such a
+window floats above all (`B_FLOATING_ALL_WINDOW_FEEL`), and is then on every workspace. The system would also put it in
+front of Summit's alerts, file panels and lists, so it is an ordinary window while it, or a window of Summit's that shows
+no pages of its own, is the active one (`BrowserWindow::LookAbove`, asked again whenever a browser window or the
+application becomes active or stops being so).
 
 ## Where links open (#715, air/OS)
 

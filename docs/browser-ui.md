@@ -33,7 +33,8 @@ buttons and a list) is gone; each of its jobs moved somewhere else.
   Today, Yesterday, then e.g. "Tuesday, 22 September 2026" — with each page's
   icon, address and time, and a search field. Entries saved before visits were
   timed are grouped under "Earlier". The History menu lists the 15 most recent
-  pages and has Clear History….
+  pages (in a container with a history of its own, #1318, that one's) and has
+  Clear History….
 - **Favicons** appear on tabs, the bookmarks bar and both built-in pages. A
   loading tab keeps its icon with a dot on its corner.
 
@@ -90,6 +91,36 @@ working like Firefox's address bar:
   the ends returns to what you typed), Enter or a click opens the row, Escape
   closes the list and a second Escape puts the page's address back. The list
   closes when the field loses the focus, the window moves or is deactivated.
+- **The order of the list (#1330)**, on Windows; the others follow. `AddressRows` in
+  `src/core/AddressField.h` makes it for every front end:
+  1. What Enter does with the text as it stands: "Go to …" for an address or the
+     completed site, a search with the engine's name, an open tab, a result, or a
+     command chosen for this text before. If the field completed an address,
+     Enter goes there, the search for what was typed is right below, and such a
+     command is further down.
+  2. Pages: open tabs, bookmarks and history, as many as leave room for the
+     rest, and at least four.
+  3. The search engine's suggestions, if they are on. They arrive late and go
+     in here, or at the end if the chosen row would move.
+  4. Commands and settings. They come before the pages if a word of the name
+     begins with what was typed, that is three letters or more, and no page's
+     address or title begins with it ("new tab").
+  5. The search one key away when Enter opens a typed address, then the other
+     engines.
+
+  Nothing is there twice.
+- **Ctrl+Enter and Alt+Enter** (#824; on Android with a keyboard;
+  on air/OS they are the Control and the Command key, which a keymap can swap,
+  and a click on a row with the Command key opens a new tab too).
+  Ctrl+Enter opens `www.word.com` for one word (`WordAddress` in
+  `src/core/Address.h`; without letters that were filled in). Text with a dot, a
+  space, a scheme or a port, and a row chosen in the list, open as with Enter.
+  Alt+Enter opens what was typed or chosen in a new tab beside this one, in the
+  same container and the same kind of window; a row that switches to an open tab,
+  runs a command or copies a result does the same as with Enter. Both together
+  work too. The keys are in GNOME's Keyboard Shortcuts window and in KDE's
+  and air/OS's and Windows' Preferences › Shortcuts, and in Android's list of an
+  app's shortcuts (Meta+/).
 - **Ranking.** Sites and pages are weighted by how often they were visited
   (history now counts visits, `visits` in `profile.json`) and how recently:
   ×100 within 4 days, ×70 within 2 weeks, ×50 within a month, ×30 within three
@@ -110,15 +141,79 @@ working like Firefox's address bar:
   open in a tab, or a tab is on the site whose front page was typed, Return
   switches to it.
 - **Rows hold still (#722).** Suggestions that arrive late are put around the
-  row under the pointer and the selected one. On air/OS only an extension's
-  rows arrive late.
+  row under the pointer and the selected one. On air/OS an extension's rows
+  arrive late, and the search engine's, which only come at the end.
+- On Android, what is typed right after Ctrl+L, Alt+D, F6, Ctrl+T or
+  Ctrl+Shift+N waits until the address field has the focus
+  (`browser/AddressFocus.kt`).
 - `src/core/AddressField.{h,cpp}` has these four, with
   `tests/AddressFieldTests.cpp`; its header says how a front end uses them.
+- **Suggestions from the search engine (#825).** Off until the person turns it
+  on (Preferences › General, on Windows Search, on Android Settings › Search
+  engine and home page: *Show suggestions from the search engine*), as what is
+  typed then goes to the chosen engine; the
+  line under the switch names it. Never in private or Tor windows or in a tab
+  off the record, and not synced. `src/core/SearchSuggest.{h,cpp}` decides:
+  nothing is sent for addresses and what may become one, paths, names of the
+  home network that were visited, bangs and keywords, or what looks like a
+  password, a key or a long number. This is a guess: a password that is plain
+  words, or the first letters of any, cannot be told from a search. It asks 200 ms after the last key and at
+  most twice a second, gives an older request up, and after a refusal (429)
+  or repeated errors waits, longer each time, up to half an hour. The request
+  is https only, without cookies, by Summit's network settings, and the
+  answer has a size limit. At most four rows, marked with the engine's name,
+  come after the person's own; what Return does never changes. Answers are
+  kept in memory for ten minutes and forgotten with the history. One's own
+  engine takes part with its address for suggestions
+  (`tests/SearchSuggestTests.cpp`).
 - The logic is in `src/core/Suggest.{h,cpp}` (host-tested in
   `tests/CoreTests.cpp`); the list is `src/ui/AddressSuggestions.{h,cpp}`, a
   borderless window floating over the browser window that never takes the
   focus; `BrowserWindow::AddressModified()` drives both from the field's
   modification messages.
+
+### In the sidebar (#1036)
+
+This is air/OS; [linux.md](linux.md) and [windows.md](windows.md) say what is
+different there.
+
+*Show the address field in the sidebar* (Settings › General; off at first,
+`addressInSidebar` in the profile) puts the field over the tabs while the
+vertical tabs are shown and not collapsed, with Back, Forward, Reload, the
+bookmark and the downloads button above it. Only the menu bar is then above
+the page. Every other button keeps a place:
+
+- The shield, the lock or the warning sign, and the camera, microphone and
+  screen icons stay in the field. In a narrow field the site's own part of
+  the address stays in view, as in the toolbar (#434).
+- Reader, Translate, the feed and the .onion button, the zoom, the VPN
+  button, page actions and the badges of a profile or a private window are in
+  a line under the field, while they apply.
+- Extensions' buttons have the next line, those that do not fit its menu.
+- Home and Page tweaks are not shown: they are in the View menu.
+
+The sidebar's edge stops where the buttons need the room.
+
+With the tabs in a row, with the sidebar collapsed, in Focus Mode, in small
+windows and in the mobile view all of it is in the toolbar as ever. Moving it
+keeps what is being typed. Command+L and F6 reach it in both places, in
+Compact Mode with the sidebar sliding in, where the top edge brings the menu
+bar alone. *Hide the toolbar while scrolling down* does nothing then. The
+suggestions under the field are wider than a narrow sidebar
+(`BrowserWindow::PlaceAddress()`).
+
+## Reload and Stop while a page loads (#812, #813, #821)
+
+Reload (Command-R, View › Reload) always reloads. While an address the user
+entered is under way it asks for that one again; otherwise it reloads the page
+the tab shows. The toolbar's button is Stop while the tab loads, and so are
+View › Stop and Escape: in the page, which gets the key too, and in the address
+field when nothing typed is left to give up.
+
+A new tab stopped before its first page came keeps the address, and Reload
+loads it (`BrowserWindow::ReloadPage`, `AddressToLoad` in
+`src/core/PageAddress.h`). A tab that a page opened is `about:blank` until its
+page is there.
 
 ## Address and tab shortcuts
 
@@ -152,6 +247,40 @@ working like Firefox's address bar:
   Escape to cancel. The order resets on restart. This setting starts off
   and leaves the numbered shortcuts and the visible tab order alone.
 
+## Words in menus and buttons (#1049)
+
+On air/OS and Haiku names of commands, buttons and windows are in sentence
+case ("Close other tabs", "Save as PDF"), as the system's own programs have
+them, and the window with the browser's choices is Settings (Command+,). The
+other platforms keep their own ways: these documents use the shared names,
+"Preferences" and "Close Other Tabs". Names that come from `src/core` for all
+platforms go through `src/core/Wording.h` (`SUMMIT_SETTINGS`,
+`PlatformCase()`); pages Summit makes, such as the history, are the same
+everywhere.
+
+## The tabs and the bookmarks bar with the keyboard (#1049)
+
+On air/OS. F6 takes the keyboard from the address field to the tabs, the
+bookmarks bar (where it has bookmarks) and the page; Shift+F6 goes the other
+way, Escape goes back to the page. An outline shows the item that has it, and
+the status line its name: a pinned tile or a collapsed sidebar shows only the
+icon. Compact Mode keeps the sidebar or the toolbar in sight meanwhile.
+
+| Keys | In the tabs |
+| --- | --- |
+| Arrow keys | The next tab, pinned tile, folder, bookmark, group, media card button or space that way |
+| Page Up, Page Down, Home, End | A page further, the first tab, the last one |
+| Return | Shows the tab and gives the keyboard to its page; opens a bookmark, a folder or a group; presses a button |
+| Space | The same, and the keyboard stays in the tabs |
+| Delete | Closes the tab (a pinned one as *When closing a pinned tab* says) |
+| Left, Right | In the vertical tabs a group folds and unfolds; Left goes from a tab to its group |
+| Menu key, Shift+F10 | The item's menu |
+
+In the bookmarks bar Left, Right, Home and End go through the buttons, Return
+opens one and Down opens a folder. Screen readers see every item with its
+name and state (`src/ui/ItemAccess.cpp`, air/OS only); where the arrow keys go
+is `src/core/KeyFocus.h`, tested in `tests/KeyFocusTests.cpp`.
+
 ## Pinned tabs, tab clean-up and link preview (#632, #633, #645)
 
 On air/OS and on Linux (GNOME and KDE). The rules are shared in
@@ -162,8 +291,8 @@ On air/OS and on Linux (GNOME and KDE). The rules are shared in
 
 - Closing a pinned tab (Command+W or Ctrl+W, a middle click, **Close Tab**)
   unloads it and takes it back to its pinned page. It keeps its place and
-  waits, faded, until it is selected. Closing it again while it is unloaded
-  at its page removes it. Preferences › Tabs › **Closing a pinned tab**:
+  waits, faded, until it is selected. Closing its tab keeps the pin in
+  the profile. **Unpin Tab** removes it. Preferences › Tabs › **Closing a pinned tab** offers
   *Unloads it and goes back to its page* (the default), *Unloads it* (the
   page it showed stays) or *Closes it*. A tab that cannot be unloaded (with
   Developer Tools open, for example) goes back to its page loaded. A pinned
@@ -177,13 +306,19 @@ On air/OS and on Linux (GNOME and KDE). The rules are shared in
   page. **Separate from Pin** moves the page it has wandered to, with its
   back list, into an ordinary tab after the pins and takes the pin back to
   its page.
+- After a close by the mouse the tabs across the top keep their width while
+  the pointer stays over them, so that the next tab's cross comes under it
+  (#930). After the last one of the row the others grow to where it ended.
+  They get their own width again when the pointer leaves or a tab opens. On
+  GNOME libadwaita does this.
 - Unloaded tabs are drawn faded, their icons greyed out. On air/OS: in the
   tab strip, the vertical tabs and their pinned tiles, **List All Tabs**,
   the address field's **Switch to Tab** rows and the mobile tab bar, with
   dimmed titles. On KDE: the tab bar (dimmed titles too), the sidebar
   tiles and List All Tabs. On GNOME: the tab bar's icons, the sidebar rows
   (dimmed titles) and tiles; GNOME's List All Tabs menu cannot style its
-  items.
+  items. On air/OS, GNOME and KDE a title is dimmed no more than can be read, 4.5:1
+  (#1252, `ReadableFade` in `src/core/SpaceTheme.h`); the icon says the rest.
 - A pinned tab whose page counts unread items in its title (`(3) Inbox`,
   `[12] Chat`, `Inbox (5) - Mail`, `3 unread messages`, `• Slack`) shows the
   count as a badge on its tile (a dot when the title only marks that there
@@ -206,14 +341,23 @@ On air/OS and on Linux (GNOME and KDE). The rules are shared in
   while the computer sleeps), with no polling. The tabs it closes go to
   **History › Recently Cleaned** (the latest 100, with **Reopen All**), and
   the notice bar offers **Undo** for 20 seconds. Clearing all history
-  clears the list. On Linux the list is in GNOME's main menu and KDE's Go
-  menu, and Undo is a toast (GNOME) or the notice line (KDE).
+  clears the list. On Linux the list is in GNOME's History and KDE's Go
+  menu, and Undo is a toast (GNOME) or the notice line (KDE). On Windows it is
+  in the main menu's History, which can also clear it.
 - A tab's menu: **Copy Address** (**Copy Addresses**, one per line, when
   several tabs are selected), **Unload Other Tabs**, **Close Tabs to the
   Left**, **Close Tabs to the Right**, **Close Duplicate Tabs** and **Sort
   Tabs › By Site / By Title**. The same commands (with **New Tab** and
   **Reopen Closed Tab**) are in the menu of the strip's or sidebar's empty
-  part, for horizontal and vertical tabs alike.
+  part, for horizontal and vertical tabs alike. On air/OS and Haiku the tab's
+  menu groups such commands, so that it fits a screen 800 points high:
+  **Close tabs ▸** (Other tabs, Tabs to the left, Tabs to the right,
+  Duplicate tabs), **Unload ▸** (This tab, Other tabs), **Sort and tidy ▸**
+  (Sort by site, Sort by title, Tidy tabs), **Move ▸** (To folder, To space,
+  To new window, To window, To profile), **This site ▸** (Always open in,
+  Mute site, Forget this site…) and, for a pinned tab, **Pinned page ▸** (Use
+  current page as pin, Edit pin…, Separate from pin, Show unread count). A
+  group in which nothing applies is disabled.
 - Duplicates have the same address once the fragment (kept when it is a
   route, `#/…` or `#!/…`) and a trailing slash are left out. The tab kept is
   the pinned, tiled, playing or shown one, else the most recently used.
@@ -258,12 +402,16 @@ air/OS and Haiku, `src/ui/BrowserWindowTabChanges.cpp`; the rules are in [tabs-a
   tab strips, the tab list, the address field's tab search, Ctrl+Tab and the window's title show them; the page's title
   still finds the tab. An empty name gives the page's title back. They are saved with the session, stay with a closed tab
   that is reopened and with a tab that moves to another window.
-- **Tidy Tabs** (tab menu, tab strip menu, Window menu, `tidy tabs` in the address field) sorts loose tabs into groups;
+- **Tidy Tabs** (tab menu › Sort and tidy, tab strip menu, Window menu, `tidy tabs` in the address field) sorts loose tabs into groups;
   the notice below the toolbar has Undo. A new group is named after what its tabs share.
 - **Undo** and **Redo** of a tab change (Window menu, with the change's name; also Edit › Undo's key while neither the
   address field nor a field of the page has the focus): closed tabs come back unloaded where they were, moved, pinned,
   grouped, tiled and renamed ones go back. A page's own Undo is never taken: the window asks the page whether one of its
   fields has the focus (a focused frame counts as one).
+- Closing every tab of the only window opens an empty one. Undo closes it again, unless something was opened or typed in
+  it (`CloseStandInTab`, #920); it does not count as a closed tab.
+  Undo in its untouched address field means the tabs. If it was used, it goes behind the tabs that are back. Windows:
+  `Window::standInUnused()`.
 - Preferences › General › **A link to a page that is open**: opens it again (as before), or switches to its tab in this
   window or in any window, for links from other applications and links that open a new tab. Middle clicks, Open Link in New
   Tab and `window.open()` always open one. Private and Tor windows and web apps are left out.
@@ -286,15 +434,36 @@ air/OS and Haiku, `src/ui/BrowserWindowTabCards.cpp` and `TabCards.h`.
   8 MB a window (the oldest go first), go with the history, and are never taken of private or Tor windows (the engine
   refuses as well) or off-the-record visits.
 
+## Where a window opens (#916)
+
+A saved window keeps its frame and whether it was maximized (`WindowSession::maximized`); the frame is its normal size
+then, also while a page is full screen. It opens maximized again and the zoom button leads back to the normal size. A start
+that does not bring the last session back takes the place and size of the last window from it.
+
+GNOME and KDE, `linux/common/WindowSize.cpp`: the same, and a new window is as large as the ordinary one used last. Small and
+private windows, web apps, pop-ups and a size that an extension or a page asked for change nothing that is kept; a Tor window
+always opens with the same size. No window opens larger than the largest screen. Wayland tells no program where its windows
+are, so the place is kept on X11 only, and by KDE's Summit only (GTK has no way to place a window). GTK says when a window is
+tiled. Qt does not: there a size counts once the window got it in three steps or more, as a drag makes them, or when it is
+nearly the one before, and not a jump in one or two steps, as tiling makes it. GNOME itself maximizes a new window that would
+cover more than 80 % of the screen.
+
+Windows, `Window::session()` and `Window::create()` in `windows/Window.cpp`: the same with the system's own window placement,
+which knows the normal size also of a maximized, snapped or minimized window, and brings back the place on a screen that is
+still there. With "Open one new window" the profile keeps the place of the last window and none of its tabs.
+
+A start for a web app alone opens just the app. The last session waits meanwhile (#978): it
+stays saved, and opens with the first ordinary window (`LetSessionWait()` in `src/main.cpp`).
+
 ## Tabs between windows, and drops (#733, #734)
 
 air/OS and Haiku, `src/ui/BrowserWindowTabMoves.cpp`.
 
-- **Move Tab to Window** (tab and Window menus, while there is another window) lists the other windows by the tab each shows;
+- **Move Tab to Window** (Window menu, tab menu › Move › To window, while there is another window) lists the other windows by the tab each shows;
   **Merge All Windows** (Window menu, address field) brings every other window's tabs into this one. The pages move with
   their history, groups, names and pins. Private windows only take tabs of private ones, and windows with Tor of those with
   Tor; web app windows and pop-ups are left alone, and so are off-the-record tabs.
-- **Move Tab to Profile** (tab menu, with more than one profile) opens the address in the other profile and closes the tab: a
+- **Move Tab to Profile** (tab menu › Move › To profile, with more than one profile) opens the address in the other profile and closes the tab: a
   profile has its own cookies, so the page itself cannot move. Not in private windows.
 - Files, links and addresses dropped on the tab strip or sidebar open in new tabs at the line shown there (in the group, when
   dropped between two of its tabs; after the pinned tabs otherwise); on the toolbar, at the end. A drag that rests half a
@@ -319,9 +488,11 @@ command bars), on air/OS, GNOME and KDE:
   in them: "adblock", "trackers" or "fingerprinting" offer Privacy Settings,
   "proxy" or "doh" Network Settings, "camera" Site Permissions. Choosing one
   opens Preferences at that section (on Linux, at the page that has it).
-  Two settings that are looked for like commands have rows of their own on
-  air/OS, "Zoom with Command and the Mouse Wheel" and "Open Pop-up Windows as
-  Tabs" (#740): Preferences opens with that setting in view and marked.
+  Single settings are rows too (#952), found by the start of a word in their
+  name or in another word for them: "filter lists", "spelling language". They
+  are those of `src/core/SettingsIndex.cpp` that the platform has, three at
+  most, behind the commands that match as well, and Preferences opens with the
+  setting in view and marked (#740).
 - **Learning.** The command chosen for a text is remembered with that text
   (lower case, at most 24 characters, 16 texts per command), weighing half as
   much after 30 days. A command chosen for exactly this text within the last
@@ -329,12 +500,23 @@ command bars), on air/OS, GNOME and KDE:
   Private and Tor windows and off-the-record tabs record nothing; clearing
   history clears what was recorded in that time (`commandPicks` in
   `profile.json`).
-- **Calculator.** Arithmetic ("2*(3+4)", "1,000 × 1.2", "2^10", "sqrt(2)",
-  "10 % 3") shows its result as the first row ("= 14"); Enter copies the
-  result. A small evaluator in `src/core/Calculator.cpp`, never JavaScript:
-  numbers, + − × ÷ % ^, parentheses, pi, e and sqrt, abs, round, floor,
-  ceil, exp, ln, log, sin, cos, tan. A plain number, an IP address or a
-  version ("1.2.3") is not a calculation; units are not done.
+- **Calculator.** Arithmetic ("2*(3+4)", "1,000 × 1.2", "2^10", "sqrt(2)")
+  shows its result as the first row ("= 14"). Enter copies the result.
+  `src/core/Calculator.cpp` evaluates the expression locally. "20% of 50"
+  gives 10, "50%" gives 0.5 and "10 % 3" gives the remainder 1. Use "5!"
+  for a factorial, "sin(90°)" for degrees or "sin(π/2)" for radians.
+  Functions include min, max, pow, log (base 10 or "log(8, 2)"), log2,
+  log10, ln, exp, sqrt, cbrt, abs, round, floor, ceil, and trigonometric
+  functions. Commas separate arguments in min, max and pow. Use a space
+  after a comma in log to distinguish a base from a thousands group.
+  A plain number, IP address, version or date stays available for search.
+  To subtract the parts of a date, put "=" first or use spaces around "-".
+- **Unit conversions.** Enter "5 mi to km", "(30+15) min in hours",
+  "100 °C → °F" or "1 GiB to MB" for a local result. Enter copies the number
+  and unit. Length, mass, volume, speed, time, temperature and data sizes
+  are supported. "Mb" means megabits, "MB" megabytes and "MiB" mebibytes.
+  Gallons, pints, cups, fluid ounces and spoons use US liquid measures.
+  Specify "UK gal", "UK pt" or "UK fl oz" for Imperial measures.
 - **Quick create.** "new doc", "new sheet", "new meeting", "new repo" and the
   like offer the site's `.new` address (doc.new, sheet.new, meet.new,
   repo.new: 19 of them), which opens a new document there.
@@ -361,8 +543,7 @@ above, settings search, quick create and learning.
   keyword is the same word keeps it, and `!w` is still a bang.
 - **Engines of your own** have a name, an address with `%s` where the text
   goes, an optional keyword (`w red oak` in the address field) and an
-  optional address for suggestions (kept; Summit does not ask an engine for
-  suggestions). One can be the usual engine or private
+  optional address for suggestions (see *Suggestions from the search engine*). One can be the usual engine or private
   windows' engine. They are in `profile.json` as `customEngines` and sync
   with Preferences; older versions of Summit leave them alone. An address
   is http or https, has one `%s`, not in the site's name, and no user name.
@@ -397,6 +578,11 @@ keys choose, Return or a click goes to the setting, which gets the focus and,
 for two seconds, a frame around it; Escape goes back to the section.
 `src/ui/SettingsSearch.{h,cpp}` finds a setting's view by its id.
 
+On GNOME, KDE, air/OS and Windows the commands that match follow under "Commands",
+with their keys (#1275). Choosing one goes to its row in Preferences › Shortcuts, where
+the keys can be changed; it does not run the command. Commands without a row
+there are left out. `settings::SearchCommands` finds them, for every front end.
+
 `summit_settings_index` checks that ids are unique, that every section exists
 in `Commands.cpp` and that each platform's sources still have the row, so a
 setting that is added, renamed or removed changes its line in the same
@@ -415,6 +601,8 @@ Helium's custom shortcuts and Zen's shortcut editor; ideas only):
   that had them (which has none until reset); the line under the list says
   so: "Saved: ⌘N for New Tab. Removed from New Window." An
   extension that had the keys is named too.
+  The keys of the system's screen reader (Option+Command with S, F, W, R, X,
+  H, K, J, L, D, Up, Down) are refused, and no command has them by default.
 - **Protected keys** are refused with the reason: Copy, Cut, Paste, Select
   All, Undo, Redo, Quit, and the tab switching keys (Command+Tab,
   Command+1 to 9).
@@ -450,9 +638,10 @@ which starts the press-again notice for an "ask" key. The editor is
 `src/ui/ShortcutsPreferences.cpp`.
 
 On Linux (GNOME and KDE, [linux.md](linux.md) "Keyboard shortcuts") the
-same page and keys, kept in the same profile entry; there Summit's command
-always has its keys (WPE does not say whether a page used a key), so the
-per-command choice and press again are not offered.
+same page and keys, kept in the same profile entry. There a page gets only
+the keys of Find (Find Next and Previous go with it), Reload, zoom, Save
+(Save as PDF goes with it) and Print first, with the same per-command choice
+(#1224); on Windows too (#1308). All others are always Summit's, Focus Address included.
 
 ## How it works
 
@@ -464,10 +653,37 @@ per-command choice and press again are not offered.
   `profile.json.1` and the day's first save as `profile-backup-DATE.json`
   (three days); a damaged `profile.json` is moved to
   `profile.damaged-DATE.json` (deleted after a week, or by a clearing) and
-  the newest readable copy loaded
+  the newest readable copy loaded. One entry that is too long, too many or odd
+  does not make the file damaged: it is left out, and the file as it was is
+  kept once under the same name (#896)
   (`Profile::LoadOrRestore`), which a bar under the toolbar says until it is
   dismissed. The profile folder's `lock` file is held (`flock`) while Summit
   runs (#93, [issue-fixes-2026-10-20-app.md](issue-fixes-2026-10-20-app.md)).
+- A profile that cannot be saved (a full disk, on air/OS as on GNOME, KDE and Windows)
+  is told once in the window, and once more when saving works again. The save is tried
+  again after 1, 2, 4 … at most 30 seconds and with the next change; quitting tries
+  once more and asks (**Try Again**, **Quit**) when that fails (#837). Exported
+  bookmarks and feeds and an imported feed list are written and read in a thread
+  (`src/ui/FileWork.h`); one that cannot be written whole leaves the file there was.
+- A save writes a new file (`profile.json.tmp-…`) and renames it. One that was cut
+  off, because Summit was killed or the computer went off, leaves that file with
+  the whole profile in it. Its name says which save it is (`saves` in
+  `profile.json` counts them), how long it is and its checksum: the next start uses
+  the newest one that is whole and has a higher count than the profile, not a later
+  time, when nobody else saves the profile (`profile.json.lock`) (#908). It removes
+  the others when they are older than five
+  minutes, and Clear History and Forget This Site remove them at once (#849). Form
+  history and the other files the core writes this way are cleaned with their
+  first write after a start.
+- History keeps no user name and password of an address: a page opened as
+  `https://name:password@host/` is recorded as `https://host/`, and so are
+  imported pages and the typed addresses that lead elsewhere
+  (`WithoutUserInfo` in `src/core/Address.h`). Entries that Summit stored
+  before are cleaned when the profile is read, and its copies with the first
+  save after that. **Open and closed tabs keep the address as it was opened**,
+  with name and password, in the saved session: a tab that comes back has to
+  load, and not every platform can ask for them yet (#800). A bookmark keeps
+  what it was given.
 - `src/core/InternalPages.*` — day grouping (local calendar days, stepped back
   at noon so daylight saving cannot skip one) and the two pages' HTML. The pages
   are self-contained: icons are `data:` PNGs in a `<style>` block, one class per
@@ -609,7 +825,7 @@ name, type and bytes) to views that asked for it
 
 Pages to read later, as in Safari, each with an offline copy.
 
-- **Adding.** Bookmarks › Add to Reading List (Command-Option-D: Safari's
+- **Adding.** Bookmarks › Add to Reading List (Command-Shift-A: Safari's
   Command-Shift-D is Add to Bookmarks Bar here) and the page menu's Add to
   Reading List add the current page; a link's menu has Add Link to Reading
   List. Only http and https pages; not from private windows. Adding a page
@@ -652,7 +868,7 @@ Two ways to give the page the whole window. This section is air/OS's; GNOME
 and KDE have the same two modes, with the differences under "On GNOME and
 KDE" below (#686).
 
-- **View › Compact Mode** (Command-Option-S) hides the menu bar, the
+- **View › Compact Mode** (Command-Shift-Option-S) hides the menu bar, the
   toolbar, the bookmarks bar and the tabs: the tab row, or the vertical
   sidebar. It is a setting of the browser (`compactMode` in profile.json):
   new windows open compact, and each window's state is in its session.
@@ -736,6 +952,9 @@ after it leaves the window). Different:
 - The notice for a tab opened in the background is GNOME's toast and KDE's
   message line.
 
+**On Windows** (#948, `windows/FocusMode.cpp`) both are in the ⋯ menu, with GNOME's and KDE's shortcuts. The page is
+pushed down as on KDE, and Windows' title bar stays.
+
 **How it works.** `src/core/ChromeReveal.h` decides what shows (pointer,
 rests, holds, times; `summit_chrome_reveal_tests`).
 `linux/common/WindowChrome.cpp` has a window's modes and a 50 ms timer that
@@ -756,7 +975,7 @@ dragging a tab with the bars hidden.
 
 ## Website colours, Page Tweaks and media cards (#643, #637, #646)
 
-- **Website colours** (Preferences › Appearance › *Use website colours for
+- **Website colours** (Preferences › Appearance › *Use website colors for
   the toolbar and the selected tab*, off by default): the toolbar and the
   selected tab take the page's `theme-color`, else the colour at the top of
   the page, with black or white text. Private and Tor windows keep their
@@ -775,6 +994,10 @@ dragging a tab with the bars hidden.
   one video. Clicking the card selects its tab. A tab on a call (camera or
   microphone in use) that is not selected gets a call card with Mute
   Microphone, Turn Off Camera and Show Tab.
+
+  On GNOME and KDE the note in the toolbar has the controls while the tabs
+  are above the page; the command **Media Controls** in the address field
+  opens it, or goes to the sidebar's cards.
 
   On air/OS, click the music note in the tab row or choose **View › Media
   Controls**. In mobile mode, choose **Media Controls** in the actions menu.
@@ -802,7 +1025,9 @@ dragging a tab with the bars hidden.
 
   GNOME and KDE show the same cards at the foot of the vertical tab list and
   the music button in the toolbar (`linux/common/Look.cpp`,
-  `linux/*/BrowserWindowLook.cpp`).
+  `linux/*/BrowserWindowLook.cpp`). Windows shows the media card
+  (`windows/SideMedia.cpp`, #1044), with the site's icon and without the
+  artwork; a call is in the tab and in the notice under the toolbar.
 
   Measured on air/OS (QEMU, one minute each): nothing playing, the browser
   used 5 ms of CPU and the window thread none; a tab playing with its card
@@ -841,7 +1066,7 @@ Checked in Summit for Linux (22 December 2026, headless) in an input, an e-mail
 field, a text area, editable text, shadow DOM and a frame, with undo by the page
 and by the bar, and with the focus in the browser's own find bar.
 
-On air/OS and Haiku: Edit › Find and Replace… (Command+Option+F) opens a bar of
+On air/OS and Haiku: Edit › Find and Replace… (Command+Shift+Option+F) opens a bar of
 two lines at the bottom of the window (`src/ui/BrowserWindowFindReplace.cpp`).
 Return finds the next match, Shift+Return the previous one, Return in the
 replacement replaces, Escape closes the bar and gives the page's field the focus
@@ -883,7 +1108,7 @@ around it. Use Selection for Find puts its first line in the find field without
 opening the find bar or touching the clipboard. Password fields are never read.
 
 On air/OS and Haiku both are in the Edit menu (Command+E takes the selection for
-Find, Command+Option+J jumps to it). File › E-mail Page Address starts a message
+Find, Command+Shift+J jumps to it). File › E-mail Page Address starts a message
 in the system's e-mail application, or the site that handles e-mail links, with
 the page's title and its address without tracking parameters. All three are also
 commands in the address field. Preferences › General › Tabs › Open pop-up windows

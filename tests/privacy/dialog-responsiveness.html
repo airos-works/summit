@@ -1,0 +1,38 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Page responsiveness during dialogs</title>
+<!-- #1323. Use a fresh page for each check so dialog suppression never intervenes. -->
+<p>Type in the field and press the shortcut for Close Tab or Reload.
+Leave the question open for ten seconds. There should be no unresponsive-page warning.</p>
+<input id="edit" placeholder="Type here">
+<p>With focus outside the field, hold A (alert), C (confirm), or P (prompt)
+for a second. Release it while the dialog is open. Wait ten seconds.
+The warning should stay away until you answer.</p>
+<p>H simulates a 15-second hang. J does the same after a dialog.
+Click the page during the hang. Both should show the warning and recover.</p>
+<script>
+document.getElementById("edit").oninput = () => {
+    onbeforeunload = event => {
+        event.preventDefault();
+        event.returnValue = "";
+    };
+};
+addEventListener("keydown", event => {
+    if (event.repeat || event.target.tagName === "INPUT" || event.altKey || event.ctrlKey || event.metaKey)
+        return;
+    const key = event.key.toLowerCase();
+    setTimeout(() => {
+        if (key === "a" || key === "j")
+            alert("Wait before answering");
+        else if (key === "c")
+            confirm("Wait before answering");
+        else if (key === "p")
+            prompt("Wait before answering");
+        if (key === "h" || key === "j") {
+            const end = performance.now() + 15000;
+            while (performance.now() < end) { }
+            document.title = "Recovered";
+        }
+    }, 400);
+});
+</script>

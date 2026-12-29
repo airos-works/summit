@@ -1,4 +1,6 @@
+#include "TouchPan.h"
 #include "Preferences.h"
+#include "DialogLook.h"
 #include "Browser.h"
 #include "Menu.h"
 #include "core/Commands.h"
@@ -45,9 +47,12 @@ private:
     HWND kept {}; // had the focus when the window was left
     void selectPage(int);
     static LRESULT CALLBACK sideProc(HWND, UINT, WPARAM, LPARAM, UINT_PTR, DWORD_PTR);
-    void go(std::string_view page, std::string_view row);
+    void go(std::string_view page, std::string_view row, std::string_view command = {});
     void command(HWND control, int code);
-    void commit(const Control&);
+    // `again`: also what is known to be wrong, so that the reason is said again.
+    void commit(const Control&, bool again = false);
+    void markWrong();
+    void sayWrong();
     void paint(HDC);
     LRESULT custom(NMCUSTOMDRAW*);
     void drawItem(const DRAWITEMSTRUCT&);
@@ -58,21 +63,26 @@ private:
 
     Application& app;
     UINT dpi = 96;
+    Appearance look;
     bool dark = false, filling = false, searching = false, building = false;
-    HFONT font = nullptr, bold = nullptr, little = nullptr, title = nullptr, icons = nullptr;
+    HFONT font = nullptr, bold = nullptr, little = nullptr, strong = nullptr, title = nullptr, icons = nullptr;
     HBRUSH backBrush = nullptr, cardBrush = nullptr, fieldBrush = nullptr;
     struct { COLORREF back, side, card, field, line, ink, soft, accent, over; } color {};
     HWND cameFrom = nullptr; // the window in front when it was opened
     HWND searchField = nullptr, list = nullptr, panel = nullptr;
     std::vector<PreferencePage> pages;
     std::vector<PreferenceRow> results;
-    struct Target { std::string page, row; };
+    struct Target { std::string page, row, command; };
     std::vector<Target> targets; // of the results
     size_t current = 0;
     std::vector<Control> controls;
     std::vector<RECT> cards, rowRects;
+    TouchPan pan;
     int offset = 0, height = 0;
     std::string marked;
+    // An entry that was not taken (#839): it stays, with the reason under its
+    // name, until it is right or another page is shown.
+    struct { std::string row; std::wstring typed, reason; bool say = false; ULONGLONG left = 0; } wrong;
     HWND hovered = nullptr;
 };
 PreferencesWindow* window;
@@ -105,7 +115,7 @@ bool PreferencesWindow::open()
     GetMonitorInfoW(MonitorFromWindow(front, MONITOR_DEFAULTTONEAREST), &monitor);
     const auto& work = monitor.rcWork;
     const int width = std::min<int>(px(940), work.right - work.left), tall = std::min<int>(px(700), work.bottom - work.top);
-    if (!CreateWindowExW(WS_EX_CONTROLPARENT, L"SummitPreferences", L"Preferences — Summit", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+    if (!CreateWindowExW(WS_EX_CONTROLPARENT, L"SummitPreferences", L"Settings — Summit", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             work.left + (work.right - work.left - width) / 2, work.top + (work.bottom - work.top - tall) / 2, width, tall,
             nullptr, nullptr, instance, this)) return false;
     return true;
@@ -128,12 +138,18 @@ HWND PreferencesWindow::find(size_t row, int part) const
 
 void PreferencesWindow::theme()
 {
-    dark = darkMode();
+    look = appearance();
+    dark = look.dark;
     color = dark ? decltype(color) { RGB(28, 32, 37), RGB(22, 26, 31), RGB(41, 46, 53), RGB(27, 31, 36), RGB(58, 65, 73), RGB(233, 240, 242), RGB(164, 178, 186), RGB(113, 207, 193), RGB(52, 59, 67) }
                  : decltype(color) { RGB(243, 246, 247), RGB(231, 237, 240), RGB(255, 255, 255), RGB(255, 255, 255), RGB(221, 229, 232), RGB(25, 40, 44), RGB(84, 101, 108), RGB(26, 111, 107), RGB(216, 226, 230) };
+    color.accent = accentOn(color.card, color.accent);
+    if (look.highContrast) {
+        const auto window = GetSysColor(COLOR_WINDOW), text = GetSysColor(COLOR_WINDOWTEXT);
+        color = { window, window, window, window, text, text, text, GetSysColor(COLOR_HIGHLIGHT), mix(window, text, 25) };
+    }
     BOOL value = dark;
     DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &value, sizeof(value));
-    for (HGDIOBJ old : { HGDIOBJ(font), HGDIOBJ(bold), HGDIOBJ(little), HGDIOBJ(title), HGDIOBJ(icons), HGDIOBJ(backBrush), HGDIOBJ(cardBrush), HGDIOBJ(fieldBrush) })
+    for (HGDIOBJ old : { HGDIOBJ(font), HGDIOBJ(bold), HGDIOBJ(little), HGDIOBJ(strong), HGDIOBJ(title), HGDIOBJ(icons), HGDIOBJ(backBrush), HGDIOBJ(cardBrush), HGDIOBJ(fieldBrush) })
         if (old) DeleteObject(old);
     auto face = [&](int size, int weight, const wchar_t* name = L"Segoe UI") {
         return CreateFontW(-px(size), 0, 0, 0, weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, name);
@@ -141,8 +157,9 @@ void PreferencesWindow::theme()
     font = face(14, FW_NORMAL);
     bold = face(14, FW_SEMIBOLD);
     little = face(12, FW_NORMAL);
+    strong = face(12, FW_SEMIBOLD);
     title = face(24, FW_SEMIBOLD);
-    icons = face(16, FW_NORMAL, L"Segoe MDL2 Assets");
+    icons = face(16, FW_NORMAL, iconFace());
     backBrush = CreateSolidBrush(color.back);
     cardBrush = CreateSolidBrush(color.card);
     fieldBrush = CreateSolidBrush(color.field);
@@ -203,7 +220,7 @@ void PreferencesWindow::build()
             break;
         }
         case Kind::Action:
-            if (searching) make(L"BUTTON", row.title, tab | BS_NOTIFY, i, Field); // a result: the whole row
+            if (searching) make(L"BUTTON", row.title + L", " + row.words, tab | BS_NOTIFY, i, Field); // a result: the whole row
             else {
                 make(L"STATIC", row.title, SS_NOPREFIX, i, Label);
                 for (size_t b = 0; b < row.buttons.size(); ++b) make(L"BUTTON", row.buttons[b].label, tab | BS_NOTIFY, i, FirstButton + int(b));
@@ -245,7 +262,10 @@ void PreferencesWindow::fill()
         const auto& row = list[one.row];
         const auto control = one.window;
         if (one.part != Label && one.part != Detail) EnableWindow(control, row.enabled);
-        if (one.part == Detail) say(control, row.detail);
+        if (one.part == Detail) {
+            say(control, row.detail);
+            if (row.kind == Kind::Text) SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(row.wrong ? strong : little), FALSE);
+        }
         else if (one.part == Label) say(control, row.title);
         else if (one.part == Field && row.kind == Kind::Toggle) {
             if ((SendMessageW(control, BM_GETCHECK, 0, 0) == BST_CHECKED) != row.on) SendMessageW(control, BM_SETCHECK, row.on ? BST_CHECKED : BST_UNCHECKED, 0);
@@ -319,6 +339,8 @@ void PreferencesWindow::place()
     bool open = false;
     auto close = [&] { if (open) cards.back().bottom = y; open = false; };
     const int line = textHeight(font, L"Ag", 1000);
+    // A combo box's arrow and the space around its text.
+    const int arrow = GetSystemMetricsForDpi(SM_CXVSCROLL, GetDpiForWindow(hwnd)) + px(18);
     auto buttons = [&](size_t i, int from, int top) {
         // Left to right, on more lines when they do not fit.
         int x = from, yy = top;
@@ -364,18 +386,27 @@ void PreferencesWindow::place()
             break;
         }
         case Kind::Choice: case Kind::Text: {
-            const int text = beside ? full - side - px(18) : full;
-            const int h = textHeight(font, row.title, text), d = detail ? textHeight(little, row.detail, text) + px(3) : 0;
-            const int tall = row.kind == Kind::Choice ? px(28) : px(28);
-            const int block = beside ? std::max(h + d, tall) : h + d;
-            const int from = y + (beside && h + d < tall ? (tall - h - d) / 2 : 0);
+            // A choice shows its longest entry whole; the text keeps some room.
+            int fieldWide = side;
+            if (row.kind == Kind::Choice && beside) {
+                auto dc = GetDC(panel);
+                for (const auto& choice : row.choices) fieldWide = std::max(fieldWide, Painter { dc }.width(font, choice) + arrow);
+                ReleaseDC(panel, dc);
+            }
+            const bool next = beside && fieldWide <= full - px(198);
+            if (!next) fieldWide = full;
+            const int text = next ? full - fieldWide - px(18) : full;
+            const int h = textHeight(font, row.title, text), d = detail ? textHeight(row.wrong ? strong : little, row.detail, text) + px(3) : 0;
+            const int tall = px(28);
+            const int block = next ? std::max(h + d, tall) : h + d;
+            const int from = y + (next && h + d < tall ? (tall - h - d) / 2 : 0);
             move(find(i, Label), left, from, text, h);
             if (detail) move(detail, left, from + h + px(3), text, d - px(3));
             const auto field = find(i, Field);
-            const int fieldTop = beside ? y + (block - tall) / 2 : y + block + px(6);
+            const int fieldTop = next ? y + (block - tall) / 2 : y + block + px(6);
             // A combo box's height includes its list.
-            move(field, beside ? right - side : left, fieldTop, side, row.kind == Kind::Choice ? tall + px(260) : tall);
-            y = beside ? y + block : fieldTop + tall;
+            move(field, next ? right - fieldWide : left, fieldTop, fieldWide, row.kind == Kind::Choice ? tall + px(260) : tall);
+            y = next ? y + block : fieldTop + tall;
             break;
         }
         case Kind::Action: {
@@ -483,9 +514,20 @@ void PreferencesWindow::show(std::string_view page, std::string_view row)
     else if (GetFocus() == nullptr || !IsChild(hwnd, GetFocus())) SetFocus(searchField);
 }
 
-// Shows a page, and one of its rows marked for a moment.
-void PreferencesWindow::go(std::string_view page, std::string_view row)
+// The row that has a setting of core/SettingsIndex, where it is not one of its own.
+static std::string_view rowOf(std::string_view id)
 {
+    // "sync:provider": Sync has its own dialog.
+    if (id.starts_with("sync:")) return "sync-settings";
+    if (id == "shortcuts-reset-all") return "shortcuts-search";
+    if (id == "proxy-none" || id == "proxy-system") return "proxy-manual";
+    return id;
+}
+
+// Shows a page, and one of its rows marked for a moment.
+void PreferencesWindow::go(std::string_view page, std::string_view row, std::string_view command)
+{
+    row = rowOf(row);
     if (!row.empty() && page.empty())
         for (const auto& one : pages)
             for (const auto& item : one.rows) if (item.id == row) page = one.id;
@@ -510,6 +552,10 @@ void PreferencesWindow::go(std::string_view page, std::string_view row)
         if (shown[i].id != row) continue;
         for (int part : { int(Field), int(FirstButton) })
             if (auto control = find(i, part); control && IsWindowEnabled(control)) {
+                if (const int item = command.empty() ? -1 : shortcutItem(command); item >= 0) {
+                    SendMessageW(control, LB_SETTOPINDEX, WPARAM(std::max(0, item - 2)), 0);
+                    SendMessageW(control, LB_SETCURSEL, WPARAM(item), 0);
+                }
                 SetFocus(control);
                 reveal(control);
                 break;
@@ -555,9 +601,7 @@ void PreferencesWindow::search()
         };
         std::vector<std::pair<double, std::pair<size_t, size_t>>> found;
         for (const auto& hit : settings::Search(typed, settings::kWindows, 30)) {
-            // "sync:provider": the sync page, which has its own dialog.
-            const auto id = hit.setting->id.starts_with("sync:") ? std::string_view("sync-settings")
-                : hit.setting->id == "shortcuts-reset-all" ? std::string_view("shortcuts-search") : hit.setting->id;
+            const auto id = rowOf(hit.setting->id);
             for (size_t p = 0; p < pages.size(); ++p)
                 for (size_t r = 0; r < pages[p].rows.size(); ++r)
                     if (pages[p].rows[r].id == id) found.push_back({ hit.score, { p, r } });
@@ -578,9 +622,31 @@ void PreferencesWindow::search()
             }
         std::stable_sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
         for (const auto& [score, at] : found) if (results.size() < 20) add(pages[at.first], pages[at.first].rows[at.second]);
+        // Below them the commands of the page Shortcuts (#1275).
+        const auto commands = settings::SearchCommands(typed, 10, [](std::string_view id) { return shortcutItem(id) >= 0; });
+        const auto settingsFound = results.size();
+        if (!commands.empty()) {
+            PreferenceRow heading;
+            heading.kind = Kind::Heading;
+            heading.title = L"Commands";
+            results.push_back(std::move(heading));
+            targets.push_back({});
+        }
+        for (const auto& hit : commands) {
+            const auto keys = shortcutFor(hit.command->id);
+            PreferenceRow result;
+            result.kind = Kind::Action;
+            result.title = wide(std::string(hit.command->label));
+            result.words = keys.empty() ? L"No keys" : keys;
+            results.push_back(std::move(result));
+            targets.push_back({ "shortcuts", "shortcuts-search", std::string(hit.command->id) });
+        }
+        const auto said = wide(settings::FoundText(settingsFound, commands.size()));
+        // For a screen reader, once the typing stops.
+        sayProblem(searchField, said);
         if (results.empty()) {
             PreferenceRow none;
-            none.detail = L"No settings found.";
+            none.detail = said;
             results.push_back(std::move(none));
             targets.push_back({});
         }
@@ -600,6 +666,7 @@ void PreferencesWindow::refresh()
     };
     if (!pages.empty()) shape(pages[current].rows, before);
     pages = std::move(next);
+    markWrong();
     for (size_t i = 0; i < pages.size(); ++i) if (pages[i].id == page) current = i;
     current = std::min(current, pages.size() - 1);
     if (SendMessageW(list, LB_GETCOUNT, 0, 0) != LRESULT(pages.size())) {
@@ -636,18 +703,39 @@ void PreferencesWindow::refresh()
     SetFocus(list);
 }
 
-void PreferencesWindow::commit(const Control& one)
+void PreferencesWindow::commit(const Control& one, bool again)
 {
     const auto row = rows()[one.row];
     const auto text = windowText(one.window);
-    if (text == row.text || !row.commit) return;
-    if (auto wrong = row.commit(text); !wrong.empty()) {
-        filling = true;
-        SetWindowTextW(one.window, row.text.c_str());
-        filling = false;
-        MessageBoxW(hwnd, wrong.c_str(), L"Preferences", MB_ICONWARNING);
-    }
+    if ((text == row.text && !(row.wrong && again)) || !row.commit) return;
+    if (auto reason = row.commit(text); !reason.empty()) wrong = { row.id, text, std::move(reason), true, again ? 0 : GetTickCount64() };
+    else if (wrong.row == row.id) wrong = {};
     PostMessageW(hwnd, kRefresh, 0, 0);
+}
+
+void PreferencesWindow::markWrong()
+{
+    for (auto& page : pages)
+        for (auto& row : page.rows)
+            if (row.kind == Kind::Text && row.id == wrong.row && row.enabled) {
+                row.text = wrong.typed;
+                row.detail = wrong.reason;
+                row.wrong = true;
+            }
+}
+
+// After refresh(), which has put the sentence beside the field.
+void PreferencesWindow::sayWrong()
+{
+    if (!wrong.say) return;
+    wrong.say = false;
+    for (size_t i = 0; i < rows().size(); ++i) {
+        if (!rows()[i].wrong) continue;
+        const auto field = find(i, Field);
+        if (GetFocus() == field) reveal(field);
+        MessageBeep(MB_ICONWARNING);
+        sayProblem(find(i, Detail), wrong.reason);
+    }
 }
 
 void PreferencesWindow::command(HWND control, int code)
@@ -692,7 +780,7 @@ void PreferencesWindow::command(HWND control, int code)
     if (button && (code == BN_CLICKED || code == BN_DBLCLK)) {
         if (searching && one.part == Field) {
             const auto target = targets[one.row];
-            go(target.page, target.row);
+            go(target.page, target.row, target.command);
             return;
         }
         if (row.kind == Kind::Toggle && row.toggle) row.toggle(SendMessageW(control, BM_GETCHECK, 0, 0) == BST_CHECKED);
@@ -874,16 +962,21 @@ bool PreferencesWindow::key(MSG& msg)
         if (msg.wParam == VK_RETURN && !dropped) {
             if (!_wcsicmp(type, L"Button")) SendMessageW(focus, BM_CLICK, 0, 0);
             else if (focus == searchField) {
-                if (searching && !targets.empty() && !targets.front().page.empty()) {
-                    const auto target = targets.front();
-                    go(target.page, target.row);
+                const auto first = std::ranges::find_if(targets, [](const Target& one) { return !one.page.empty(); });
+                if (searching && first != targets.end()) {
+                    const auto target = *first;
+                    go(target.page, target.row, target.command);
                 }
             } else for (const auto& one : std::vector(controls))
-                if (one.window == focus && one.part == Field && rows()[one.row].kind == Kind::Text) commit(one);
+                if (one.window == focus && one.part == Field && rows()[one.row].kind == Kind::Text) commit(one, true);
             return true;
         }
         if (msg.wParam == VK_DOWN && focus == searchField && searching) {
-            if (auto first = find(0, Field)) SetFocus(first);
+            for (size_t i = 0; i < results.size(); ++i)
+                if (auto first = find(i, Field)) {
+                    SetFocus(first);
+                    break;
+                }
             return true;
         }
         if ((msg.wParam == VK_PRIOR || msg.wParam == VK_NEXT) && !_wcsicmp(type, L"Button")) {
@@ -977,6 +1070,15 @@ LRESULT PreferencesWindow::panelMessage(UINT msg, WPARAM w, LPARAM l)
         }
         return 0;
     }
+    case WM_GESTURENOTIFY:
+        TouchPan::enable(panel);
+        break;
+    case WM_GESTURE:
+        if (auto delta = pan.move(l)) {
+            scroll(offset + *delta);
+            return 0;
+        }
+        break;
     case WM_MOUSEWHEEL: {
         UINT lines = 3;
         SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
@@ -996,7 +1098,7 @@ LRESULT PreferencesWindow::panelMessage(UINT msg, WPARAM w, LPARAM l)
         for (const auto& one : controls)
             if (one.window == control && one.row < rows().size()) {
                 heading = rows()[one.row].kind == Kind::Heading;
-                detail = one.part == Detail;
+                detail = one.part == Detail && !rows()[one.row].wrong;
                 off = !rows()[one.row].enabled;
             }
         SetTextColor(dc, off ? mix(color.card, color.soft, 55) : detail ? color.soft : color.ink);
@@ -1017,9 +1119,9 @@ LRESULT PreferencesWindow::message(UINT msg, WPARAM w, LPARAM l)
     switch (msg) {
     case WM_CREATE:
         // A hidden label names the field for screen readers.
-        CreateWindowExW(0, L"STATIC", L"Search preferences", WS_CHILD, 0, 0, 0, 0, hwnd, nullptr, instance, nullptr);
+        CreateWindowExW(0, L"STATIC", L"Search settings", WS_CHILD, 0, 0, 0, 0, hwnd, nullptr, instance, nullptr);
         searchField = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL, 0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(INT_PTR(kSearch)), instance, nullptr);
-        setCue(searchField, L"Search preferences");
+        setCue(searchField, L"Search settings");
         CreateWindowExW(0, L"STATIC", L"Sections", WS_CHILD, 0, 0, 0, 0, hwnd, nullptr, instance, nullptr);
         list = CreateWindowExW(0, L"LISTBOX", L"Sections", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS, 0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(INT_PTR(kPages)), instance, nullptr);
         SetWindowSubclass(list, sideProc, 1, reinterpret_cast<DWORD_PTR>(this));
@@ -1029,7 +1131,10 @@ LRESULT PreferencesWindow::message(UINT msg, WPARAM w, LPARAM l)
         refresh();
         if (controls.empty()) build();
         return 0;
-    case kRefresh: refresh(); return 0;
+    case kRefresh:
+        refresh();
+        sayWrong();
+        return 0;
     case WM_GETMINMAXINFO:
         reinterpret_cast<MINMAXINFO*>(l)->ptMinTrackSize = { px(520), px(360) };
         return 0;
@@ -1044,8 +1149,8 @@ LRESULT PreferencesWindow::message(UINT msg, WPARAM w, LPARAM l)
         InvalidateRect(hwnd, nullptr, TRUE);
         return 0;
     }
-    case WM_SETTINGCHANGE: case WM_THEMECHANGED:
-        if (panel && !pages.empty() && dark != darkMode()) {
+    case WM_SETTINGCHANGE: case WM_THEMECHANGED: case WM_SYSCOLORCHANGE:
+        if (panel && !pages.empty() && !(look == appearance())) {
             theme();
             build();
             InvalidateRect(hwnd, nullptr, TRUE);
@@ -1088,10 +1193,17 @@ LRESULT PreferencesWindow::message(UINT msg, WPARAM w, LPARAM l)
         if (reinterpret_cast<HWND>(l) == searchField && HIWORD(w) == EN_CHANGE && !filling) search();
         else if (reinterpret_cast<HWND>(l) == list && HIWORD(w) == LBN_SELCHANGE) {
             const auto chosen = SendMessageW(list, LB_GETCURSEL, 0, 0);
-            if (chosen >= 0 && size_t(chosen) < pages.size()) go(pages[chosen].id, {});
+            // The click also ended an entry that is wrong: back to it, once.
+            const auto left = std::exchange(wrong.left, 0);
+            if (left && GetTickCount64() - left < 1000) go({}, wrong.row);
+            else if (chosen >= 0 && size_t(chosen) < pages.size()) go(pages[chosen].id, {});
         } else if (reinterpret_cast<HWND>(l) == list) InvalidateRect(list, nullptr, FALSE);
         return 0;
     case WM_CLOSE: {
+        // Text being typed counts; what is wrong with it is shown once.
+        for (const auto& one : std::vector(controls))
+            if (one.window == GetFocus() && one.part == Field && rows()[one.row].kind == Kind::Text) commit(one);
+        if (wrong.say) return 0;
         // Windows leaves no window active when a screen reader used one of the
         // controls, which is then in front itself.
         const bool active = GetAncestor(GetForegroundWindow(), GA_ROOT) == hwnd;
@@ -1152,6 +1264,9 @@ void showPreferences(std::string_view page, std::string_view row)
             return;
         }
     }
+    // Not behind a small window that stays above others (#841).
+    if (GetForegroundWindow() != window->hwnd)
+        SetWindowPos(window->hwnd, Application::shared->frontIsAbove() ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     window->show(page, row);
 }
 

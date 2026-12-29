@@ -135,7 +135,8 @@ private:
 // no public suffix list on the application's side: this knows the common
 // two-label suffixes (second-level names of country domains such as co.uk,
 // com.au, ne.jp, and hosting suffixes such as github.io, cloudfront.net).
-// IP addresses are kept whole. Empty when there is no usable host.
+// IP addresses are kept whole. A dot at the end of the name is left out.
+// Empty when there is no usable host.
 std::string RegistrableDomain(std::string_view urlOrHost);
 
 // The estimated size of a blocked request's response, by the engine's type

@@ -1,0 +1,54 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>FAIL</title>
+<style>
+.container { display: flow-root; width: 240px }
+.float { width: 60px; height: 45px; float: left }
+.child { height: 12px; display: flow-root }
+.clear { clear: both; height: 5px }
+</style>
+<div class="container">
+    <div id="source"><div class="float"></div></div>
+    <div id="target"><div class="child"></div><div class="clear"></div></div>
+</div>
+<script>
+"use strict";
+try {
+    const container = document.querySelector(".container");
+    const source = document.getElementById("source");
+    const target = document.getElementById("target");
+    const box = document.querySelector(".float");
+    const child = document.querySelector(".child");
+    const clear = document.querySelector(".clear");
+    function geometry(label, left, width, top) {
+        const actual = [child.offsetLeft - container.offsetLeft, child.offsetWidth,
+            clear.offsetTop - container.offsetTop];
+        if (actual.join() !== [left, width, top].join())
+            throw new Error(label + " " + actual);
+    }
+    geometry("sibling float", 60, 180, 45);
+    box.style.display = "none";
+    geometry("removed float", 0, 240, 12);
+    box.style.display = "block";
+    box.style.float = "right";
+    geometry("right float", 0, 180, 45);
+    target.prepend(box);
+    geometry("parent float", 0, 180, 45);
+    box.style.float = "left";
+    box.style.height = "70px";
+    geometry("taller float", 60, 180, 70);
+    source.append(box);
+    target.style.marginTop = "80px";
+    geometry("below float", 0, 240, 92);
+    target.style.marginTop = "-8px";
+    geometry("negative margin", 60, 180, 70);
+    source.style.display = "flow-root";
+    target.style.marginTop = "0";
+    geometry("isolated sibling", 0, 240, 82);
+    source.remove();
+    geometry("first child", 0, 240, 12);
+    document.title = "PASS";
+} catch (error) {
+    document.title = "FAIL " + error.message;
+}
+</script>

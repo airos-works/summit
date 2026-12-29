@@ -1,4 +1,5 @@
 #include "HistoryVisits.h"
+#include "Address.h"
 #include "TimeCompat.h"
 #include <algorithm>
 #include <chrono>
@@ -18,8 +19,9 @@ int64_t HistoryMicroseconds(int64_t seconds)
 bool SetVisitTitle(std::vector<PageRecord>& history, const std::string& url, int64_t micros, const std::string& title)
 {
     if (micros <= 0 || title.empty() || title.size() > 65536 || title.find('\0') != title.npos) return false;
+    const auto stored = WithoutUserInfo(url);
     for (auto& page : history) {
-        if (page.url != url) continue;
+        if (page.url != stored) continue;
         if (page.visitTimes.empty() || page.visitTimes.front() != micros || page.title == title) return false;
         page.title = title;
         return true;

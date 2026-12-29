@@ -1,0 +1,46 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Independent canvas surfaces during raster work</title>
+<canvas width="640" height="360"></canvas>
+<script>
+"use strict";
+function pixel(ctx, x, y, expected) {
+    const actual = ctx.getImageData(x, y, 1, 1).data.join();
+    if (actual !== expected)
+        throw new Error(`(${x}, ${y}) was ${actual}, expected ${expected}`);
+}
+
+async function run() {
+    const first = document.querySelector("canvas").getContext("2d");
+    first.fillStyle = "red";
+    first.fillRect(0, 0, 640, 360);
+    // Give software GL enough work to exercise the slow-queue path.
+    // Leave the corner used for readback untouched. Both backends should
+    // produce the same samples regardless of how quickly the queue drains.
+    for (let i = 0; i < 3500; ++i) {
+        first.fillStyle = i % 2 ? "rgba(255,0,0,.7)" : "rgba(0,0,255,.7)";
+        first.beginPath();
+        first.arc(50 + i * 119 % 520, 50 + i * 83 % 240, 9, 0, Math.PI * 2);
+        first.fill();
+    }
+    // Submit the first drawing before allocating a separate backing store.
+    await new Promise(requestAnimationFrame);
+    await new Promise(resolve => setTimeout(resolve, 150));
+    const canvas = document.createElement("canvas");
+    canvas.width = 640;
+    canvas.height = 360;
+    const second = canvas.getContext("2d");
+    second.clearRect(0, 0, 640, 360);
+    second.fillStyle = "blue";
+    second.fillRect(0, 0, 20, 20);
+    pixel(second, 0, 0, "0,0,255,255");
+    pixel(second, 40, 40, "0,0,0,0");
+    pixel(first, 0, 0, "255,0,0,255");
+    second.drawImage(first.canvas, 30, 30);
+    pixel(second, 40, 40, "255,0,0,255");
+    first.clearRect(0, 0, 640, 360);
+    pixel(first, 0, 0, "0,0,0,0");
+    pixel(second, 40, 40, "255,0,0,255");
+}
+run().then(() => document.title = "PASS", error => document.title = "FAIL " + error);
+</script>

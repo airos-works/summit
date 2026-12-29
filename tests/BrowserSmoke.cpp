@@ -171,7 +171,7 @@ int main(int argc, char** argv)
     Send(window, summit::kNewTab, "summit:home");
     Check(Wait(window, [&](const BMessage& s) {
         const char* address = nullptr;
-        return Count(s) == count + 1 && Title(s) == "Start Page"
+        return Count(s) == count + 1 && Title(s) == "Start page"
             && s.FindString("address", &address) == B_OK && std::string(address).empty();
     }), "new start tab presents an empty address field for typing");
     Send(window, summit::kCloseTab);

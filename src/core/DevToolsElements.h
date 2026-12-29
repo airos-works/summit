@@ -401,7 +401,6 @@ private:
     std::map<std::string, Sheet> fSheets;
     std::set<std::string> fInherited;
     std::map<std::string, std::vector<std::string>> fLonghands;
-    bool fPropertiesAsked = false;
 
     std::string fSearchQuery, fSearchID;
     std::vector<int> fSearchResults;

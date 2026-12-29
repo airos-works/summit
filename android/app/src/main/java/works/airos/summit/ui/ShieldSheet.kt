@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -54,7 +53,7 @@ fun ShieldButton(browser: Browser, tab: Tab) {
   ) {
     Icon(
       if (up) SummitIcons.Shield else SummitIcons.ShieldOutline,
-      contentDescription = if (up) "Shields: $count requests stopped" else "Shields are down",
+      contentDescription = if (up) "Shields: $count ${if (count == 1) "request" else "requests"} stopped" else "Shields are down",
       modifier = Modifier.size(18.dp),
       tint = if (up) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -77,6 +76,8 @@ fun ShieldSheet(browser: Browser, tab: Tab, onDismiss: () -> Unit, onSettings: (
   // Private and Tor tabs keep their protections up (#463) and save nothing about the sites they visit: the site's
   // choices are made in normal tabs.
   val forced = tab.private || tab.tor
+  // Only a site in Compatibility mode (#628) has it: its shields are down with it, and stay so for its switch.
+  val compatibility = !forced && choices.optBoolean("compatibility")
   var advanced by remember { mutableStateOf(false) }
   var forgetting by remember { mutableStateOf(false) }
 
@@ -84,22 +85,26 @@ fun ShieldSheet(browser: Browser, tab: Tab, onDismiss: () -> Unit, onSettings: (
   fun change(permission: String, state: Int) {
     if (blocker.changeShield(tab.url, permission, state)) {
       generation++
-      tab.page?.reload()
+      tab.reloadBySummit()
     }
   }
 
-  ActionSheet(onDismiss) {
-    Column(Modifier.heightIn(max = 560.dp).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp)) {
+  BottomSheet(onDismiss) {
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp)) {
       Text(site.ifEmpty { "This page" }, style = MaterialTheme.typography.titleMedium)
       Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("Shields for this site", modifier = Modifier.weight(1f).padding(end = 12.dp))
-        Switch(checked = up, enabled = !forced && blocker.level() != "off" && site.isNotEmpty(), onCheckedChange = { on ->
+        Switch(checked = up, enabled = !forced && !compatibility && blocker.level() != "off" && site.isNotEmpty(), onCheckedChange = { on ->
           change("shields", if (on) -1 else 0)
         })
       }
+      if (!forced && site.isNotEmpty()) SiteSwitch("Compatibility mode for this site",
+        if (compatibility) "Cookie and fingerprinting protection and the site's user agent and font choices are off too."
+        else "For a site that does not work.", compatibility) { change("compatibility", if (it) 1 else -1) }
       if (forced) Note("Private tabs always block trackers and keep this site's protections up. Choices for the site are made in normal tabs.")
       when {
         !forced && blocker.level() == "off" -> Note("Blocking trackers and ads is off in Settings.")
+        compatibility -> Note("Compatibility mode: nothing is blocked and no extension runs on this site.")
         !up -> Note("Shields are down: this site loads everything.")
         else -> {
           val stopped = protections.optInt("stopped")
@@ -147,6 +152,7 @@ fun ShieldSheet(browser: Browser, tab: Tab, onDismiss: () -> Unit, onSettings: (
           }
         }
       }
+      if (!tab.tor) browser.extensions.blockingFaultText(tab.private).takeIf { it.isNotEmpty() }?.let { Note(it) }
       protections.optJSONArray("readers")?.let { readers ->
         if (readers.length() > 0) {
           HorizontalDivider(Modifier.padding(vertical = 8.dp))
@@ -167,6 +173,9 @@ fun ShieldSheet(browser: Browser, tab: Tab, onDismiss: () -> Unit, onSettings: (
         // As the page menu offered it (#463): the private session's own, saved nowhere. Tor tabs keep theirs.
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
         FingerprintingSiteSwitch(browser, tab, onChanged = {})
+      } else if (tab.tor && site.isNotEmpty()) {
+        HorizontalDivider(Modifier.padding(vertical = 8.dp))
+        Note("Hardened mode is always on in Tor tabs. It limits scripts, graphics and fonts, so some sites may not work.")
       }
       if (!forced) {
       HorizontalDivider(Modifier.padding(vertical = 8.dp))
@@ -218,7 +227,7 @@ fun ShieldSheet(browser: Browser, tab: Tab, onDismiss: () -> Unit, onSettings: (
 @Composable
 private fun SiteProtections(browser: Browser, tab: Tab, choices: JSONObject, generation: Int, onChange: (String, Int) -> Unit,
   onForget: () -> Unit) {
-  val own = remember(tab.url, generation) { JSONObject(works.airos.summit.browser.PrivacyNative.siteChoices(tab.url)) }
+  val own = remember(tab.url, generation) { JSONObject(works.airos.summit.browser.PrivacyNative.siteChoices(tab.url, tab.kind)) }
   val everywhere = own.optBoolean("httpsOnlyEverywhere")
   FingerprintingSiteSwitch(browser, tab, onChanged = {})
   SiteSwitch("Remove tracking parameters from links", null, !own.optBoolean("linkTrackingKept")) {
@@ -238,11 +247,15 @@ private fun SiteProtections(browser: Browser, tab: Tab, choices: JSONObject, gen
     }
   }
   val httpsState = when {
+    own.optBoolean("httpAllowed") && tab.tor -> "Not secure: http allowed for this site until the Tor tabs close."
+    own.optBoolean("httpAllowed") && tab.kind != 0 -> "Not secure: http allowed for this site until the private tabs close."
     own.optBoolean("httpAllowed") -> "Not secure: http allowed for this site until Summit closes."
     tab.url.startsWith("https://") -> "This page came over a secure connection (HTTPS)."
     else -> "Not secure: this page came over http."
   }
-  SiteSwitch("Only HTTPS", httpsState, own.optBoolean("httpsOnly") && !own.optBoolean("httpAllowed")) {
+  // Tor tabs load over https whatever is chosen here.
+  if (tab.tor) SiteSwitch("Only HTTPS", "$httpsState Always on in Tor tabs.", !own.optBoolean("httpAllowed")) {}
+  else SiteSwitch("Only HTTPS", httpsState, own.optBoolean("httpsOnly") && !own.optBoolean("httpAllowed")) {
     // Back to Settings' choice where that is what was asked for.
     onChange("https-only", if (it) (if (everywhere) -1 else 1) else (if (everywhere) 0 else -1))
   }

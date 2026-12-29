@@ -1,12 +1,22 @@
 #include "BrowsingPreferences.h"
+#include "FontSize.h"
+#include "core/EntryProblems.h"
+#include "EntryProblem.h"
 #include "MemorySaverService.h"
 #include "Messages.h"
 #include "FeatureMessages.h"
+#include "LossAlert.h"
 #include "PasswordStore.h"
 #include "SecretVault.h"
+#include "DownloadPlaces.h"
+#include "core/Address.h"
+#include "core/BuildTarget.h"
+#include "core/DownloadPlace.h"
 #include "core/OwnConnections.h"
 #include "core/NetworkSettings.h"
+#include "core/OwnRequest.h"
 #include "core/PasswordHealth.h"
+#include <chrono>
 #include <curl/curl.h>
 #include <openssl/crypto.h>
 #include <openssl/sha.h>
@@ -18,6 +28,7 @@
 #include <CheckBox.h>
 #include <interface/ColumnListView.h>
 #include <interface/ColumnTypes.h>
+#include <Entry.h>
 #include <File.h>
 #include <FilePanel.h>
 #include <LayoutBuilder.h>
@@ -40,11 +51,12 @@
 
 namespace summit {
 namespace {
+constexpr uint32 chooseFolder = 'bpcf', useUsualFolder = 'bpuf', folderChosen = 'bpfc';
 constexpr uint32 spellingToggled = 'bpsp', passwordsToggled = 'bppw',
-    accountSelected = 'bpas', showPassword = 'bpsh', removeAccount = 'bprm', importPasswords = 'bpim',
+    accountSelected = 'bpas', showPassword = 'bpsh', removeAccount = 'bprm', removeAccountConfirmed = 'bprc', importPasswords = 'bpim',
     exportPasswords = 'bpex', importChosen = 'bpic', exportChosen = 'bpec', accountsRead = 'bpar',
     appSelected = 'bpap', showAllowed = 'bpsa', checkPasswords = 'bpck', checkAllowed = 'bpca', checkDone = 'bpcd', exportAllowed = 'bpea', primaryPassword = 'bppp', removeApp = 'bpra', spellingLanguageChosen = 'bpsl', aidToggled = 'bpai', minimumFontChosen = 'bpmf',
-    energyChosen = 'bpen', memorySaverChosen = 'bpms', unloadUnusedChosen = 'bpuu', keepAwakeEdited = 'bpka';
+    energyChosen = 'bpen', memorySaverChosen = 'bpms', unloadUnusedChosen = 'bpuu', keepAwakeEdited = 'bpka', keepAwakeTyped = 'bpkt';
 constexpr std::array<int, 10> kMinimumFontSizes { 0, 9, 10, 11, 12, 14, 16, 18, 20, 24 };
 BStringView* Title(const char* name, const char* text)
 {
@@ -75,7 +87,7 @@ BrowsingPreferences::BrowsingPreferences(BMessenger owner, bool spellChecking,
     fCaretBrowsing = aid("caret-browsing", "Move through pages with a text cursor (caret browsing, F7)", "caret_browsing", aids.caretBrowsing);
     fReduceMotion = aid("reduce-motion", "Ask sites to reduce motion and animation", "reduce_motion", aids.reduceMotion);
     fIncreaseContrast = aid("increase-contrast", "Ask sites for more contrast", "increase_contrast", aids.increaseContrast);
-    fOverrideColors = aid("override-colors", "Override the colours pages choose (light text on black)", "override_colors", aids.overrideColors);
+    fOverrideColors = aid("override-colors", "Override the colors pages choose (light text on black)", "override_colors", aids.overrideColors);
     auto* sizes = new BPopUpMenu("minimum-font-size");
     for (int size : kMinimumFontSizes) {
         auto* message = new BMessage(minimumFontChosen);
@@ -104,7 +116,7 @@ BrowsingPreferences::BrowsingPreferences(BMessenger owner, bool spellChecking,
         item->SetMarked(memory::ParseMode(aids.memorySaver) == mode);
         savers->AddItem(item);
     }
-    fMemorySaver = new BMenuField("memory-saver", "Memory Saver:", savers);
+    fMemorySaver = new BMenuField("memory-saver", "Memory saver:", savers);
     fMemorySaverHint = Hint("memory-saver-hint", MemorySaverText(memory::ParseMode(aids.memorySaver)).c_str());
     // Energy Saver (#626).
     auto* modes = new BPopUpMenu("energy-saver");
@@ -116,7 +128,7 @@ BrowsingPreferences::BrowsingPreferences(BMessenger owner, bool spellChecking,
         item->SetMarked(aids.energySaver == value);
         modes->AddItem(item);
     }
-    fEnergySaver = new BMenuField("energy-saver", "Energy Saver:", modes);
+    fEnergySaver = new BMenuField("energy-saver", "Energy saver:", modes);
     auto* limits = new BPopUpMenu("unload-unused");
     for (int minutes : energy::UnloadChoices()) {
         auto* message = new BMessage(unloadUnusedChosen);
@@ -136,10 +148,19 @@ BrowsingPreferences::BrowsingPreferences(BMessenger owner, bool spellChecking,
     std::string sites;
     for (const auto& site : aids.keepAwakeSites) sites += (sites.empty() ? "" : ", ") + site;
     fKeepAwake = new BTextControl("keep-awake", "Keep these sites awake:", sites.c_str(), new BMessage(keepAwakeEdited));
+    fKeepAwake->SetModificationMessage(new BMessage(keepAwakeTyped));
     fBusyTabs = aid("busy-tabs", "Tell me when a background tab keeps using a lot of power", "busy_tab_warnings", aids.busyTabWarnings);
     fFreeze = aid("freeze-tabs", "Freeze tabs left in the background for 5 minutes", "freeze_hidden_tabs", aids.freezeHiddenTabs);
     fDownloadOrigin = aid("download-origin", "Record where downloaded files came from (Tracker shows it; Summit asks before opening risky ones)",
         "record_download_origin", aids.recordDownloadOrigin);
+    fDownloadFolder = new BStringView("downloads-folder", "");
+    fDownloadFolder->SetTruncation(B_TRUNCATE_MIDDLE);
+    fDownloadFolder->SetExplicitMinSize(BSize(100, B_SIZE_UNSET));
+    fDownloadFolder->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
+    fUsualFolder = new BButton("usual-download-folder", "Use Downloads", new BMessage(useUsualFolder));
+    fFolderProblem = new EntryProblem("download-folder-problem");
+    fFolder = aids.downloadFolder;
+    fAskDownload = aid("ask-each-download", "Ask where to save each file", "ask_download_place", aids.askDownloadPlace);
     fShiftContextMenu = aid("shift-context-menu", "Shift+right-click shows Summit's menu, even where a page replaces it",
         "shift_context_menu", aids.shiftContextMenu);
     fSpelling = new BCheckBox("spell-checking", "Check spelling while typing", new BMessage(spellingToggled));
@@ -163,18 +184,18 @@ BrowsingPreferences::BrowsingPreferences(BMessenger owner, bool spellChecking,
     fSavePasswords = new BCheckBox("save-passwords", "Offer to save passwords when you sign in", new BMessage(passwordsToggled));
     fSavePasswords->SetValue(savePasswords ? B_CONTROL_ON : B_CONTROL_OFF);
     fAccounts = new BColumnListView("saved-passwords", B_NAVIGABLE, B_FANCY_BORDER, true);
-    fAccounts->AddColumn(new BStringColumn("Site", 240, 80, 600, B_TRUNCATE_MIDDLE), 0);
-    fAccounts->AddColumn(new BStringColumn("Account", 200, 60, 500, B_TRUNCATE_END), 1);
+    fAccounts->AddColumn(new BStringColumn("Site", Scaled(240), Scaled(80), Scaled(600), B_TRUNCATE_MIDDLE), 0);
+    fAccounts->AddColumn(new BStringColumn("Account", Scaled(200), Scaled(60), Scaled(500), B_TRUNCATE_END), 1);
     fAccounts->SetSelectionMessage(new BMessage(accountSelected));
     fAccounts->SetSelectionMode(B_SINGLE_SELECTION_LIST);
-    fAccounts->SetExplicitMinSize(BSize(470, 100));
+    fAccounts->SetExplicitMinSize(ScaledListSize(470, 100));
     fApps = new BColumnListView("web-apps", B_NAVIGABLE, B_FANCY_BORDER, true);
-    fApps->AddColumn(new BStringColumn("App", 200, 80, 400, B_TRUNCATE_END), 0);
-    fApps->AddColumn(new BStringColumn("Opens", 260, 80, 600, B_TRUNCATE_MIDDLE), 1);
+    fApps->AddColumn(new BStringColumn("App", Scaled(200), Scaled(80), Scaled(400), B_TRUNCATE_END), 0);
+    fApps->AddColumn(new BStringColumn("Opens", Scaled(260), Scaled(80), Scaled(600), B_TRUNCATE_MIDDLE), 1);
     fApps->SetSelectionMessage(new BMessage(appSelected));
     fApps->SetSelectionMode(B_SINGLE_SELECTION_LIST);
     fApps->SetSortingEnabled(false);
-    fApps->SetExplicitMinSize(BSize(470, 60));
+    fApps->SetExplicitMinSize(ScaledListSize(470, 60));
     for (const auto& [id, name, start] : webApps) {
         auto* row = new BRow();
         row->SetField(new BStringField(name.c_str()), 0);
@@ -184,8 +205,8 @@ BrowsingPreferences::BrowsingPreferences(BMessenger owner, bool spellChecking,
     }
     fRemoveApp = new BButton("remove-web-app", "Uninstall", new BMessage(removeApp));
     fRemoveApp->SetEnabled(false);
-    fShow = new BButton("show-password", "Show Password…", new BMessage(showPassword));
-    fRemove = new BButton("remove-password", "Remove", new BMessage(removeAccount));
+    fShow = new BButton("show-password", "Show password…", new BMessage(showPassword));
+    fRemove = new BButton("remove-password", "Remove…", new BMessage(removeAccount));
     BLayoutBuilder::Group<>(this)
         .SetInsets(18)
         .Add(Title("spelling-title", "Spelling"))
@@ -217,51 +238,69 @@ BrowsingPreferences::BrowsingPreferences(BMessenger owner, bool spellChecking,
         .Add(Title("energy-title", "Energy"))
         .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
             .AddGroup(B_HORIZONTAL, 0).Add(fEnergySaver).AddGlue().End()
-            .Add(Hint("energy-hint", "Energy Saver runs pages at 30 frames a second and checks feeds, lists and sync less often."))
+            .Add(Hint("energy-hint", "Energy saver runs pages at 30 frames a second and checks feeds, lists and sync less often."))
             .AddGroup(B_HORIZONTAL, 0).Add(fUnloadUnused).AddGlue().End()
             .Add(Hint("energy-hint-2", "Tabs playing sound, capturing, downloading or with a form being filled stay loaded."))
             .Add(fKeepAwake)
+            .Add(fKeepAwakeProblem = new EntryProblem("keep-awake-problem"))
             .Add(Hint("energy-hint-3", "Host names, separated by commas; a site's subdomains count too."))
             .Add(fBusyTabs)
         .End()
         .AddStrut(6)
-        .Add(Title("context-menu-title", "Context Menu"))
+        .Add(Title("context-menu-title", "Context menu"))
         .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
             .Add(fShiftContextMenu)
-            .Add(Hint("context-menu-hint", "The page does not see that click. Force Paste in a text field's menu pastes where a page blocks pasting."))
+            .Add(Hint("context-menu-hint", "The page does not see that click. Force paste in a text field's menu pastes where a page blocks pasting."))
         .End()
         .AddStrut(6)
         .Add(Title("downloads-title", "Downloads"))
         .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
+            .AddGroup(B_HORIZONTAL, 8)
+                .Add(new BStringView("download-folder-label", "Folder for downloads:"))
+                .Add(fDownloadFolder)
+                .Add(new BButton("choose-download-folder", "Choose…", new BMessage(chooseFolder)))
+                .Add(fUsualFolder)
+            .End()
+            .Add(fFolderProblem)
+            .Add(fAskDownload)
             .Add(fDownloadOrigin)
         .End()
         .AddStrut(6)
         .Add(Title("passwords-title", "Passwords"))
         .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
             .Add(fSavePasswords)
-            .Add(Hint("passwords-hint", "Saved passwords, cards and passkeys are encrypted in the Haiku key store."))
+            .Add(Hint("passwords-hint", "Saved passwords, cards and passkeys are encrypted in the " SUMMIT_KEY_STORE "."))
             .Add(Hint("passwords-hint-2", "A primary password protects them from other programs and from copies of the disk."))
             .Add(fAccounts)
             .AddGroup(B_HORIZONTAL, 8)
                 .Add(new BButton("import-passwords", "Import…", new BMessage(importPasswords)))
                 .Add(new BButton("export-passwords", "Export…", new BMessage(exportPasswords)))
-                .Add(new BButton("primary-password", "Primary Password…", new BMessage(primaryPassword)))
-                .Add(new BButton("check-passwords", "Check Passwords…", new BMessage(checkPasswords)))
+                .Add(new BButton("primary-password", "Primary password…", new BMessage(primaryPassword)))
+                .Add(new BButton("check-passwords", "Check passwords…", new BMessage(checkPasswords)))
                 .AddGlue()
                 .Add(fShow)
                 .Add(fRemove)
             .End()
         .End()
         .AddStrut(6)
-        .Add(Title("apps-title", "Web Apps"))
+        .Add(Title("apps-title", "Web apps"))
         .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
-            .Add(Hint("apps-hint", "Sites installed with File › Install as App…. They are in the Deskbar's Applications menu."))
+            .Add(Hint("apps-hint", "Sites installed with File › Install as app…. They are in the Deskbar's Applications menu."))
             .Add(fApps)
             .AddGroup(B_HORIZONTAL, 8).AddGlue().Add(fRemoveApp).End()
         .End();
 }
 
 BrowsingPreferences::~BrowsingPreferences() = default;
+
+void BrowsingPreferences::ShowDownloadFolder(const std::string& folder)
+{
+    fFolder = folder;
+    std::string ignored;
+    fDownloadFolder->SetText(folder.empty() ? UsualDownloadFolder(ignored).c_str() : folder.c_str());
+    fDownloadFolder->SetToolTip(fDownloadFolder->Text());
+    fUsualFolder->SetEnabled(!folder.empty());
+}
 
 void BrowsingPreferences::ShowState(const BMessage& state)
 {
@@ -270,8 +309,9 @@ void BrowsingPreferences::ShowState(const BMessage& state)
             std::pair { "increase_contrast", fIncreaseContrast }, std::pair { "unload_when_memory_is_low", fUnload },
             std::pair { "override_colors", fOverrideColors }, std::pair { "record_download_origin", fDownloadOrigin },
             std::pair { "shift_context_menu", fShiftContextMenu }, std::pair { "busy_tab_warnings", fBusyTabs },
-            std::pair { "freeze_hidden_tabs", fFreeze } })
+            std::pair { "freeze_hidden_tabs", fFreeze }, std::pair { "ask_download_place", fAskDownload } })
         if (state.FindBool(name, &value) == B_OK) box->SetValue(value ? B_CONTROL_ON : B_CONTROL_OFF);
+    if (const char* folder = nullptr; state.FindString("download_folder", &folder) == B_OK) ShowDownloadFolder(folder);
     if (const char* mode = nullptr; state.FindString("memory_saver", &mode) == B_OK) {
         for (int32 i = 0; auto* item = fMemorySaver->Menu()->ItemAt(i); ++i)
             if (item->Message() && !std::strcmp(item->Message()->GetString("mode", ""), mode)) item->SetMarked(true);
@@ -283,7 +323,8 @@ void BrowsingPreferences::ShowState(const BMessage& state)
     if (int32 minutes = 0; state.FindInt32("unload_unused_minutes", &minutes) == B_OK)
         for (int32 i = 0; auto* item = fUnloadUnused->Menu()->ItemAt(i); ++i)
             if (item->Message() && item->Message()->GetInt32("minutes", -1) == minutes) item->SetMarked(true);
-    if (const char* sites = nullptr; state.FindString("keep_awake_sites", &sites) == B_OK && !fKeepAwake->TextView()->IsFocus())
+    if (const char* sites = nullptr; state.FindString("keep_awake_sites", &sites) == B_OK && !fKeepAwake->TextView()->IsFocus()
+        && fKeepAwakeProblem->IsHidden(fKeepAwakeProblem))
         fKeepAwake->SetText(sites);
     int32 size = 0;
     if (state.FindInt32("minimum_font_size", &size) == B_OK)
@@ -299,9 +340,9 @@ void BrowsingPreferences::AttachedToWindow()
             static_cast<BView*>(fShow), static_cast<BView*>(fRemove), static_cast<BView*>(fCaretBrowsing),
             static_cast<BView*>(fReduceMotion), static_cast<BView*>(fIncreaseContrast), static_cast<BView*>(fOverrideColors),
             static_cast<BView*>(fUnload), static_cast<BView*>(fFreeze), static_cast<BView*>(fDownloadOrigin), static_cast<BView*>(fShiftContextMenu),
-            static_cast<BView*>(fKeepAwake), static_cast<BView*>(fBusyTabs) })
+            static_cast<BView*>(fKeepAwake), static_cast<BView*>(fBusyTabs), static_cast<BView*>(fAskDownload), static_cast<BView*>(fUsualFolder) })
         if (auto* control = dynamic_cast<BControl*>(view)) control->SetTarget(this);
-    for (const char* name : { "import-passwords", "export-passwords", "primary-password", "check-passwords" })
+    for (const char* name : { "import-passwords", "export-passwords", "primary-password", "check-passwords", "choose-download-folder" })
         if (auto* button = dynamic_cast<BButton*>(FindView(name))) button->SetTarget(this);
     fSpellingLanguage->Menu()->SetTargetForItems(this);
     fMinimumFontSize->Menu()->SetTargetForItems(this);
@@ -316,6 +357,7 @@ void BrowsingPreferences::AttachedToWindow()
         : ("Dictionary: " + language + ". Words you add are kept in your settings folder.").c_str());
     fShow->SetEnabled(false);
     fRemove->SetEnabled(false);
+    ShowDownloadFolder(fFolder);
 }
 
 void BrowsingPreferences::ShowAccounts()
@@ -429,7 +471,14 @@ void BrowsingPreferences::MessageReceived(BMessage* message)
         fOwner.SendMessage(&changed);
         return;
     }
+    case keepAwakeTyped:
+        fKeepAwakeProblem->Clear(fKeepAwake);
+        return;
     case keepAwakeEdited: {
+        // The sites of the line are taken, the word that is none is not.
+        std::string wrong;
+        energy::SiteList(fKeepAwake->Text(), &wrong);
+        fKeepAwakeProblem->Refuse(fKeepAwake, desktop::SiteListProblem(wrong));
         BMessage changed(kPreferencesChanged);
         changed.AddString("keep_awake_sites", fKeepAwake->Text());
         fOwner.SendMessage(&changed);
@@ -485,10 +534,12 @@ void BrowsingPreferences::MessageReceived(BMessage* message)
     case checkPasswords: {
         // Password health (#423): weak and reused passwords are found here;
         // the breach check asks Have I Been Pwned, only when the user says so.
-        const int32 answer = (new BAlert("Check passwords — Summit", "Summit looks for weak and reused passwords on this "
+        auto* question = new BAlert("Check passwords — Summit", "Summit looks for weak and reused passwords on this "
             "computer.\n\nIt can also check them against passwords known from data breaches with Have I Been Pwned "
             "(haveibeenpwned.com): only the first 5 characters of each password's SHA-1 hash are sent, never the password "
-            "or the site.", "Cancel", "Check Here Only", "Also Check Breaches", B_WIDTH_AS_USUAL, B_IDEA_ALERT))->Go();
+            "or the site.", "Cancel", "Check here only", "Also check breaches", B_WIDTH_AS_USUAL, B_IDEA_ALERT);
+        question->SetShortcut(0, B_ESCAPE);
+        const int32 answer = question->Go();
         if (answer < 1) return;
         BMessage allowed(checkAllowed);
         allowed.AddBool("breaches", answer == 2);
@@ -523,28 +574,20 @@ void BrowsingPreferences::MessageReceived(BMessage* message)
                 for (unsigned char byte : digest) { sha1 += hex[byte >> 4]; sha1 += hex[byte & 15]; }
                 const std::string url = "https://api.pwnedpasswords.com/range/" + sha1.substr(0, 5);
                 std::string body;
-                CURL* curl = curl_easy_init();
-                if (!curl) { error = "libcurl did not start"; continue; }
+                network::OwnRequest request(url);
                 curl_slist* headers = curl_slist_append(nullptr, "Add-Padding: true");
-                curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
-                network::ApplyToCurl(curl, url);
-                curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
-                curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "https");
-                curl_easy_setopt(curl, CURLOPT_TIMEOUT, 30L);
-                curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
-                curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, +[](char* data, size_t size, size_t count, void* out) {
+                curl_easy_setopt(request.Handle(), CURLOPT_HTTPHEADER, headers);
+                request.TimeLimit(std::chrono::seconds(30));
+                request.Body(+[](char* data, size_t size, size_t count, void* out) {
                     auto* text = static_cast<std::string*>(out);
                     if (text->size() < 4 * 1024 * 1024) text->append(data, size * count);
                     return size * count;
-                });
-                curl_easy_setopt(curl, CURLOPT_WRITEDATA, &body);
-                const CURLcode result = curl_easy_perform(curl);
-                long status = 0;
-                curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
+                }, &body);
+                const CURLcode result = request.Perform();
                 curl_slist_free_all(headers);
-                curl_easy_cleanup(curl);
-                if (result != CURLE_OK || status != 200) {
-                    error = result != CURLE_OK ? curl_easy_strerror(result) : "the server answered " + std::to_string(status);
+                if (result != CURLE_OK || request.Status() != 200) {
+                    error = result != CURLE_OK ? request.Error() : "the server answered " + std::to_string(request.Status());
+                    while (error.ends_with('.')) error.pop_back();
                     continue;
                 }
                 if (const unsigned long count = BreachCount(body, sha1))
@@ -578,16 +621,74 @@ void BrowsingPreferences::MessageReceived(BMessage* message)
     case removeAccount: {
         // A removed passkey cannot sign in again; the site keeps its public
         // key until the account's settings remove it there too.
-        if (auto* passkey = selectedPasskey()) PasskeyStore::Remove(passkey->site, passkey->credential);
-        else if (auto account = selected()) PasswordStore::Remove(account->origin, account->username);
+        auto* confirmed = new BMessage(removeAccountConfirmed);
+        BAlert* alert = nullptr;
+        const auto whose = [](const std::string& user, const std::string& site) {
+            return (user.empty() ? std::string() : " of “" + DisplayText(user, 80) + "”") + " for " + DisplayText(site, 120);
+        };
+        if (auto* passkey = selectedPasskey()) {
+            confirmed->AddString("site", passkey->site.c_str());
+            confirmed->AddString("credential", passkey->credential.c_str());
+            alert = LossAlert("Remove passkey", ("Remove the passkey" + whose(passkey->account, passkey->site)
+                + "?\n\nYou can no longer sign in with it. The site may not let you in unless you have another way to sign in.").c_str(), "Remove");
+        } else if (auto account = selected()) {
+            confirmed->AddString("origin", account->origin.c_str());
+            confirmed->AddString("username", account->username.c_str());
+            std::fill(account->password.begin(), account->password.end(), '\0');
+            alert = LossAlert("Remove password", ("Remove the saved password" + whose(account->username, account->origin.substr(account->origin.find("://") == std::string::npos ? 0 : account->origin.find("://") + 3))
+                + "?\n\nSummit cannot bring it back.").c_str(), "Remove");
+        }
+        if (alert) alert->Go(new BInvoker(confirmed, this));
+        else delete confirmed;
+        return;
+    }
+    case removeAccountConfirmed:
+        if (message->GetInt32("which", 0) != 1) return;
+        if (message->HasString("credential")) PasskeyStore::Remove(message->GetString("site", ""), message->GetString("credential", ""));
+        else PasswordStore::Remove(message->GetString("origin", ""), message->GetString("username", ""));
         ShowAccounts();
+        return;
+    case chooseFolder: {
+        BMessenger target(this);
+        BMessage chosen(folderChosen);
+        fPanel = std::make_unique<BFilePanel>(B_OPEN_PANEL, &target, nullptr, B_DIRECTORY_NODE, false, &chosen);
+        fPanel->Window()->SetTitle("Folder for downloads — Summit");
+        fPanel->SetButtonLabel(B_DEFAULT_BUTTON, "Choose");
+        std::string ignored;
+        if (const auto now = DownloadFolderNow({ fFolder, false }, ignored); !now.empty()) fPanel->SetPanelDirectory(now.c_str());
+        fPanel->Show();
+        return;
+    }
+    case useUsualFolder: case folderChosen: {
+        std::string folder;
+        if (message->what == folderChosen) {
+            entry_ref ref;
+            if (message->FindRef("refs", &ref) != B_OK) return;
+            BEntry entry(&ref, true);
+            BPath path;
+            if (entry.InitCheck() != B_OK || entry.GetPath(&path) != B_OK) return;
+            folder = path.Path();
+            if (const auto problem = downloads::FolderProblem(folder); !problem.empty()) {
+                fFolderProblem->Refuse(nullptr, folder + " " + problem + ".");
+                return;
+            }
+            std::string ignored;
+            if (folder == UsualDownloadFolder(ignored)) folder.clear();
+        }
+        fFolderProblem->Clear(nullptr);
+        ShowDownloadFolder(folder);
+        BMessage changed(kPreferencesChanged);
+        changed.AddString("download_folder", folder.c_str());
+        fOwner.SendMessage(&changed);
         return;
     }
     case exportPasswords: {
         // Warned before anything is written, and the user confirmed (#421).
-        const int32 answer = (new BAlert("Export passwords — Summit", "The file will hold your saved passwords unencrypted: "
+        auto* question = new BAlert("Export passwords — Summit", "The file will hold your saved passwords unencrypted: "
             "anyone and any program that can read it gets them. Keep it safe, and delete it when you no longer need it.",
-            "Cancel", "Export…", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT))->Go();
+            "Cancel", "Export…", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
+        question->SetShortcut(0, B_ESCAPE);
+        const int32 answer = question->Go();
         if (answer == 1) vault::RunWhenAllowed(BMessenger(this), BMessage(exportAllowed), BMessage(), "export your saved passwords", true);
         return;
     }

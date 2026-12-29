@@ -325,7 +325,9 @@ inline uint32_t androidToKeysym(int androidKeyCode, int unicodeChar)
         return XKB_KEY_F12;
 
     default:
-        // For unknown keys, return the unicode char if available
+        // Another character: the Latin-1 ones are their own keysyms, all others have the offset of the Unicode keysyms.
+        if (unicodeChar > 0xff)
+            return 0x01000000u | static_cast<uint32_t>(unicodeChar);
         if (unicodeChar > 0)
             return static_cast<uint32_t>(unicodeChar);
         return 0;

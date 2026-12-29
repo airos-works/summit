@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Handler
+import android.os.SystemClock
 import android.os.Looper
 import android.util.Log
 import androidx.compose.runtime.getValue
@@ -42,6 +43,15 @@ object ExtensionsNative {
   @JvmStatic external fun packageOf(identifier: String): String
   @JvmStatic external fun removePackage(pkg: String): String
   @JvmStatic external fun startupURL(manifest: String): String
+  @JvmStatic external fun mayHaveBlockingRules(permissions: String): Boolean
+  @JvmStatic external fun blockingSoonText(names: String, delay: Int): String
+  @JvmStatic external fun pagesWaitForRules(sinceStart: Long, sinceLoaded: Long, compiling: Int): Boolean
+  @JvmStatic external fun rulesTurn(last: Long, now: Long): Long
+  @JvmStatic external fun blockingDelay(sinceStart: Long, sinceLoaded: Long, compiling: Int): Int
+  @JvmStatic external fun blockingNoticeAfter(): Long
+  @JvmStatic external fun blockingFaultText(names: String, faults: String, earlier: BooleanArray): String
+  @JvmStatic external fun blockingFaultReason(fault: String, earlier: Boolean): String
+  @JvmStatic external fun isStartupPage(url: String, startupURL: String): Boolean
   @JvmStatic external fun mayOverrideStartup(): Boolean
   @JvmStatic external fun updateSearchProvider(identifier: String, manifest: String, baseURL: String): String
   @JvmStatic external fun identity(manifest: String, localIdentity: String, verifiedCRX: String): String
@@ -56,7 +66,7 @@ object ExtensionsNative {
   @JvmStatic external fun downloadStoreItem(url: String, temporaryDirectory: String): String
   @JvmStatic external fun cancelStoreDownload()
   @JvmStatic external fun setPageZoom(webView: Long, zoom: Double): Boolean
-  @JvmStatic external fun applyProxy(session: Long, value: String): String
+  @JvmStatic external fun applyProxy(session: Long, value: String, unknown: Boolean, privateTab: Boolean): String
   @JvmStatic external fun managementInfo(identifier: String, running: Boolean, baseURL: String): String
   @JvmStatic external fun permissionWarnings(identifier: String, manifest: String): String
   @JvmStatic external fun setEnabled(identifier: String, enabled: Boolean): String
@@ -73,6 +83,8 @@ object ExtensionsNative {
   @JvmStatic external fun replaceInstalled(identifier: String, entry: String): String
   @JvmStatic external fun modifyInstalled(identifier: String, changes: String): String
   @JvmStatic external fun siteAccessMode(requested: String, granted: String): String
+  @JvmStatic external fun permissionText(permission: String): String
+  @JvmStatic external fun displayText(text: String): String
   @JvmStatic external fun siteGrantPatterns(requested: String, host: String): String
 
   /** Engine events (JSON), on the main thread. */
@@ -109,12 +121,18 @@ class Extensions(private val context: Context, private val browser: Browser) {
     // Extensions' downloads (ExtensionActionPopupWPE.h: downloadsTargetWPE, summitDownloadOpenWPE 'wxdo').
     private const val DOWNLOADS_TARGET = "4"
     private val DOWNLOAD_OPEN = fourCharCode("wxdo")
+    // permissions.request() (WebKitExtensionPermission.h).
+    private const val PERMISSION_TARGET = "5"
     // downloads.cancel() of a page's download (summitDownloadCancelWPE), and proxy.settings changed
     // (summitProxyChangedWPE, to the browser target).
     private val DOWNLOAD_CANCEL = fourCharCode("wxdc")
     private val PROXY_CHANGED = fourCharCode("wxpx")
     private val PRIVACY_CHANGED = fourCharCode("wxpv")
+    /** The engine keeps an extension's compiled blocking rules between starts: a list, and what describes it (#1072). */
+    private const val KEPT_RULES = "DeclarativeNetRequestContentRuleList.data."
+    private const val RULES_LOOK_MS = 50L
     private const val STARTUP_LOADS_AT_ONCE = 4
+    private val everySite = setOf("<all_urls>", "*://*/*", "http://*/*", "https://*/*")
     // Regular and private tab lists have separate window IDs. Each popup has its own ID.
     const val WINDOW = 1L
     private const val PRIVATE_WINDOW = 2L
@@ -133,9 +151,15 @@ class Extensions(private val context: Context, private val browser: Browser) {
     var error by mutableStateOf<String?>(null)
     /** Turned off (management.setEnabled): it stays installed and does not load. */
     var enabled by mutableStateOf(entry.optBoolean("enabled", true))
+    /** Why its blocking rules are not in force (#1276); null when they are, or are still to come. */
+    var blockingFault by mutableStateOf<BlockingFault?>(null)
+    val blockingFaultReason get() = blockingFault?.takeIf { enabled && error == null }?.let { ExtensionsNative.blockingFaultReason(it.reason, it.earlierRulesApply) }.orEmpty()
     /** Its pages' address (chrome-extension://ID/ ...), once loaded. */
     var baseURL = ""
   }
+
+  /** The engine's word for it ("too-many"), and whether earlier rules of the extension still block. */
+  data class BlockingFault(val reason: String, val earlierRulesApply: Boolean)
 
   /** An extension's toolbar action (browser_action, action, page_action). */
   class Action(val extension: String, val name: String, val loadIdentifier: String, val hasPopup: Boolean, val badge: String)
@@ -279,12 +303,16 @@ class Extensions(private val context: Context, private val browser: Browser) {
     instance = this
     // Settings › Proxy until an extension sets one (#484).
     normalSession = sessionHandle
-    applyProxy(sessionHandle, proxyRegular, "")
+    applyProxy(sessionHandle, false)
     reapplyNetwork()
     val storage = File(Profiles.files(context), "extensions/storage").apply { mkdirs() }
     val catalog = File(Profiles.files(context), "extensions/catalog").apply { mkdirs() }
     ready = ExtensionsNative.initialize(sessionHandle, storage.absolutePath, catalog.absolutePath)
     if (!ready) return
+    call(JSONObject().put("op", "askPermissions"))
+    // Rules this engine refused are not tried again at each start (#1276). It comes with the app.
+    val installedAt = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime }.getOrDefault(0L)
+    if (installedAt != 0L) call(JSONObject().put("op", "rulesVersion").put("version", "${works.airos.summit.BuildConfig.VERSION_NAME} $installedAt"))
     updateWebRTCPolicy()
     if (privateSession != 0L) ExtensionsNative.attachPrivateSession(privateSession)
     watchScreenLock()
@@ -296,11 +324,20 @@ class Extensions(private val context: Context, private val browser: Browser) {
     Thread {
       context.cacheDir.listFiles { file -> file.name.startsWith("WebKitPackage-") }?.forEach { it.deleteRecursively() }
     }.apply { priority = Thread.MIN_PRIORITY }.start()
+    // Compatibility mode's sites (#628): no extension runs there.
+    val compatible = JSONArray(SummitCore.compatibilitySites())
+    for (i in 0 until compatible.length()) setOffForSite(compatible.getString(i), true)
     reloadCatalog()
     // The bookmarks as they are now; their later changes are reported.
     SummitCore.bookmarkChanges()
     // One turned off (management.setEnabled) stays installed and unloaded.
-    startupQueue.addAll(installed.filter { it.enabled })
+    val enabled = installed.filter { it.enabled }
+    // One installed before Summit noted permissions: by the rules kept from the last run.
+    for (extension in enabled) expectRules(extension, atStart = true, kept = File(storage, extension.identifier).list().orEmpty().any {
+      it.startsWith(KEPT_RULES) && it.endsWith(".json")
+    })
+    // Those that block first: the first pages wait for them.
+    startupQueue.addAll(enabled.sortedBy { it.identifier !in rulesPending })
     loadNextAtStartup()
     handler.postDelayed(updateTick, SummitCore.updateCheckDelaySeconds(true) * 1000L)
   }
@@ -322,8 +359,19 @@ class Extensions(private val context: Context, private val browser: Browser) {
       replies[id] = reply
       request.put("id", id.toString())
     }
+    if (!tabsWanted && request.optString("op") == "load") {
+      // Before the first extension runs it has to find every tab.
+      tabsWanted = true
+      syncTabs()
+    }
     return JSONObject(ExtensionsNative.request(request.toString()))
   }
+
+  /**
+   * An extension runs, or did in this run of Summit: the tabs without a live page get placeholders to be found by.
+   * Each is a page of the engine (1.3 ms of the main thread on a POCO C95 Pro), made at every start for each tab.
+   */
+  private var tabsWanted = false
 
   // ---------------------------------------------------------------- installing
 
@@ -431,6 +479,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
         it.loaded = true
         it.baseURL = reply.string("base_url")
         reportActionPlacement(identifier)
+        expectRules(it)
         it.startupURL = p.startupURL
         val requested = ExtensionsNative.updateSearchProvider(identifier, p.details.string("manifest_json"), it.baseURL)
         if (requested.isNotEmpty()) {
@@ -467,6 +516,167 @@ class Extensions(private val context: Context, private val browser: Browser) {
   private val startupQueue = ArrayDeque<Installed>()
   private var startupLoading = 0
 
+  /** An extension that may block, until its rules work (core/BlockingRules.h): times of SystemClock.uptimeMillis(). */
+  private class PendingRules(val since: Long, var pagesWait: Boolean) {
+    var loaded = 0L // when it had loaded; 0 while it loads at a start
+    var waited = 0L // since then, without the time in which the main thread was blocked
+    var looked = 0L
+    var compiling = -1 // 1 or 0; -1 when the engine does not say
+    var lastTurn = 0L // when its time was over: what then waited for the main thread goes first
+    var turnOver = false
+    val sinceLoaded get() = if (loaded != 0L) waited else -1L
+  }
+  private val rulesPending = LinkedHashMap<String, PendingRules>()
+  private var rulesLooked = false
+  /** Earlier rules are in force, and what becomes of the newest is still to come (#1276). */
+  private val rulesFollowed = mutableSetOf<String>()
+  private var dismissedFaults = emptyMap<String, BlockingFault>()
+  private var faultsLooked = 0L
+
+  private fun mayBlock(extension: Installed) =
+    ExtensionsNative.mayHaveBlockingRules((extension.entry.optJSONArray("permissions") ?: JSONArray()).toString())
+
+  private fun expectRules(extension: Installed, atStart: Boolean = false, kept: Boolean = false) {
+    if (!kept && !mayBlock(extension)) return
+    val now = SystemClock.uptimeMillis()
+    val rules = rulesPending.getOrPut(extension.identifier) { PendingRules(now, atStart) }
+    if (!atStart) hasLoaded(rules, now)
+    if (rulesLooked) return
+    rulesLooked = true
+    handler.postDelayed(::lookForRules, RULES_LOOK_MS)
+  }
+
+  private fun hasLoaded(rules: PendingRules, now: Long) {
+    if (rules.loaded != 0L) return
+    rules.loaded = now
+    rules.looked = now
+  }
+
+  internal fun popupPreparingRules(identifier: String): Boolean {
+    val answer = call(JSONObject().put("op", "rulesInForce").put("extension", identifier))
+    return !answer.has("rulesFailed") && (answer.optBoolean("rulesCompiling") || answer.optBoolean("rulesChanging"))
+  }
+
+  private fun askForRules(extension: Installed): JSONObject {
+    val answer = call(JSONObject().put("op", "rulesInForce").put("extension", extension.identifier))
+    val reason = answer.optString("rulesFailed")
+    val fault = if (reason.isEmpty()) null else BlockingFault(reason, answer.optBoolean("earlierRulesApply"))
+    if (fault == null) dismissedFaults = dismissedFaults - extension.identifier
+    else if (fault != extension.blockingFault) Log.w(TAG, "an extension's blocking rules are not in force" +
+      (if (fault.earlierRulesApply) ", earlier ones are" else "") + ": $reason")
+    extension.blockingFault = fault
+    return answer
+  }
+
+  private fun followRules() {
+    rulesFollowed.removeAll { identifier ->
+      val extension = installed.firstOrNull { it.identifier == identifier }
+      extension == null || !extension.enabled || extension.error != null || !askForRules(extension).optBoolean("rulesChanging")
+    }
+  }
+
+  /** A page came: an extension may have changed its rules since. Asked every few seconds at most. */
+  fun lookForBlockingFaults() {
+    val now = SystemClock.uptimeMillis()
+    if (!ready || faultsLooked != 0L && now - faultsLooked < 5000) return
+    faultsLooked = now
+    for (extension in installed) if (extension.enabled && extension.loaded && extension.error == null && mayBlock(extension)) askForRules(extension)
+    updateBlockingNotice()
+  }
+
+  /** The person closed the notice: for this run, until there is another fault. */
+  fun dismissBlockingFaults() {
+    dismissedFaults = installed.mapNotNull { extension -> extension.blockingFault?.let { extension.identifier to it } }.toMap()
+    updateBlockingNotice()
+  }
+
+  /** For the shield's panel, also when the notice was closed. */
+  fun blockingFaultText(privateTab: Boolean) = blockingFaultText(installed.filter { !privateTab || it.allowPrivateBrowsing })
+
+  private fun blockingFaultText(of: List<Installed>): String {
+    val faults = of.filter { it.enabled && it.error == null }.mapNotNull { extension -> extension.blockingFault?.let { extension.name to it } }
+    if (faults.isEmpty()) return ""
+    return ExtensionsNative.blockingFaultText(JSONArray(faults.map { it.first }).toString(), JSONArray(faults.map { it.second.reason }).toString(),
+      faults.map { it.second.earlierRulesApply }.toBooleanArray())
+  }
+
+  private fun checkRules() {
+    val now = SystemClock.uptimeMillis()
+    rulesPending.entries.removeAll { (identifier, rules) ->
+      val extension = installed.firstOrNull { it.identifier == identifier }
+      if (extension == null || !extension.enabled || extension.error != null) return@removeAll true
+      if (rules.loaded != 0L) {
+        rules.waited += ExtensionsNative.rulesTurn(rules.looked, now)
+        rules.looked = now
+      }
+      val answer = askForRules(extension)
+      if (answer.optBoolean("rulesInForce") && answer.optBoolean("rulesChanging")) rulesFollowed += identifier
+      // An older engine does not know the question, or not whether it compiles them.
+      val inForce = answer.optBoolean("rulesInForce") || answer.has("rulesFailed") || answer.has("error")
+      if (answer.has("rulesCompiling")) rules.compiling = if (answer.optBoolean("rulesCompiling")) 1 else 0
+      if (inForce && extension.blockingFault == null) Log.i(TAG, "an extension's rules work ${now - rules.since} ms after the extensions began to load")
+      else if (!inForce && rules.pagesWait) rules.pagesWait = pagesStillWait(rules, now)
+      inForce
+    }
+  }
+
+  private fun pagesStillWait(rules: PendingRules, now: Long): Boolean {
+    if (ExtensionsNative.pagesWaitForRules(now - rules.since, rules.sinceLoaded, rules.compiling)) return true
+    // That can take minutes (#1072).
+    if (rules.compiling == 1) {
+      Log.i(TAG, "an extension's rules are being compiled; pages load without them")
+      return false
+    }
+    // Its rules may work already, with the news still behind other work: that is done first, for a second at most,
+    // and then the engine asked again.
+    if (rules.lastTurn == 0L) {
+      rules.lastTurn = now
+      Looper.myQueue().addIdleHandler {
+        rules.turnOver = true
+        false
+      }
+    }
+    if (!rules.turnOver && now - rules.lastTurn < 1000) return true
+    Log.i(TAG, "an extension's rules are not ready " + (if (rules.loaded != 0L) "${now - rules.loaded} ms after it loaded"
+      else "and it has not loaded in ${now - rules.since} ms") + "; pages load without them")
+    return false
+  }
+
+  /** After a start, pages wait for the blocking rules of the extensions, for a limited time (summit::PagesWaitForRules, #1314). */
+  fun rulesAwaited(privateTab: Boolean): Boolean {
+    if (rulesPending.values.none { it.pagesWait }) return false
+    checkRules()
+    return rulesPending.any { (identifier, rules) ->
+      rules.pagesWait && (!privateTab || installed.any { it.identifier == identifier && it.allowPrivateBrowsing })
+    }
+  }
+
+  private fun lookForRules() {
+    followRules()
+    checkRules()
+    updateBlockingNotice()
+    browser.loadWaiting()
+    rulesLooked = rulesPending.isNotEmpty() || rulesFollowed.isNotEmpty()
+    if (rulesLooked) handler.postDelayed(::lookForRules, if (rulesPending.values.any { it.pagesWait }) RULES_LOOK_MS else 500)
+  }
+
+  private fun updateBlockingNotice() {
+    val now = SystemClock.uptimeMillis()
+    // Why each does not block yet; those with the first of the reasons are named.
+    val delayed = rulesPending.filterValues { !it.pagesWait && now - it.since >= ExtensionsNative.blockingNoticeAfter() }
+      .mapNotNull { (identifier, rules) ->
+        installed.firstOrNull { it.identifier == identifier }
+          ?.let { it to ExtensionsNative.blockingDelay(now - rules.since, rules.sinceLoaded, rules.compiling) }
+      }
+    fun text(shown: (Installed) -> Boolean): String {
+      blockingFaultText(installed.filter { shown(it) && it.blockingFault != dismissedFaults[it.identifier] }).let { if (it.isNotEmpty()) return it }
+      val some = delayed.filter { (extension, _) -> shown(extension) }
+      val delay = some.minOfOrNull { it.second } ?: return ""
+      return ExtensionsNative.blockingSoonText(JSONArray(some.filter { it.second == delay }.map { it.first.name }).toString(), delay)
+    }
+    browser.blockingNotice = text { true } to text { it.allowPrivateBrowsing }
+  }
+
   private var openAtStartup: ((String) -> Unit)? = null
 
   fun withStartupPage(open: (String) -> Unit) {
@@ -487,12 +697,33 @@ class Extensions(private val context: Context, private val browser: Browser) {
     open(winner?.startupURL.orEmpty())
   }
 
+  /** Debug builds: `setprop debug.summit.extensions` "delay8000": the extensions start that much later. */
+  private val startDelay: Long by lazy {
+    if (!works.airos.summit.BuildConfig.DEBUG) 0L else runCatching {
+      ProcessBuilder("getprop", "debug.summit.extensions").start().inputStream.bufferedReader().readText().filter { it.isDigit() }.toLong()
+    }.getOrDefault(0L)
+  }
+  private var startDelayed = false
+
+  /** No extension runs on the site, or they do again (Compatibility mode, #628). */
+  internal fun setOffForSite(site: String, off: Boolean) {
+    if (ready && site.isNotEmpty()) call(JSONObject().put("op", "setExtensionsOffForSite").put("site", site).put("off", off))
+  }
+
   private fun loadNextAtStartup() {
+    if (startDelay > 0 && !startDelayed) {
+      startDelayed = true
+      handler.postDelayed(::loadNextAtStartup, startDelay)
+      return
+    }
+    // After what the last one reported (PROXY_CHANGED), which is on its way.
+    if (startupLoading == 0 && startupQueue.isEmpty()) handler.post { extensionProxiesKnown() }
     while (startupLoading < STARTUP_LOADS_AT_ONCE && startupQueue.isNotEmpty()) {
       val extension = startupQueue.removeFirst()
       startupLoading++
       loadInstalled(extension) {
         startupLoading--
+        rulesPending[extension.identifier]?.let { hasLoaded(it, SystemClock.uptimeMillis()) }
         loadNextAtStartup()
         finishStartup()
       }
@@ -558,6 +789,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
       val forgotten = ExtensionsNative.forget(extension.identifier)
       reloadCatalog()
       refreshActions()
+      updateBlockingNotice()
       if (forgotten.isNotEmpty()) {
         status = "${extension.name} could not be removed: $forgotten"
         done?.invoke(false)
@@ -603,6 +835,8 @@ class Extensions(private val context: Context, private val browser: Browser) {
   /** Windows whose type and state extensions were told (setWindowProperties). */
   private val reportedWindowProperties = HashSet<Long>()
   private var nextPopupWindow = POPUP_WINDOWS
+  /** A window of its own, for an app from the Home screen (#951). */
+  internal fun newWindow() = nextPopupWindow++
 
   private fun reportDiscarded(tab: Tab, id: Long, state: String) {
     val reply = call(JSONObject().put("op", "setTabDiscarded").put("page", id.toString()).put("discarded", tab.page == null)
@@ -626,7 +860,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
     var movedPage = 0L
     for (tab in browser.tabs.filter { !it.isolated }) {
       // Tabs without a live page are tabs too (Tab.placeholder).
-      browser.ensurePlaceholder(tab)
+      if (tabsWanted) browser.ensurePlaceholder(tab)
       val id = pageIdOf(tab)
       if (id == 0L) continue
       // As air/OS's SetBrowserTabDiscarded: a placeholder shows the tab's address and title.
@@ -699,7 +933,8 @@ class Extensions(private val context: Context, private val browser: Browser) {
     val page = tab.page ?: return
     if (!ready || tab.private) return
     val item = ExtensionsNative.storeItem(tab.url).takeIf { it.isNotEmpty() }?.let { JSONObject(it) }
-    if (item == null || tab.storeOfferDismissed == tab.url) {
+    // An error page of Summit's own has the store's address, and a title that is no extension's.
+    if (item == null || tab.storeOfferDismissed == tab.url || tab.failedLoad.isNotEmpty()) {
       if (tab.storeOfferShown) page.evaluateJavascriptInWorld(STORE_OFFER_WORLD, ExtensionsNative.storeOfferScript(""), null)
       tab.storeOfferShown = false
       return
@@ -952,20 +1187,30 @@ class Extensions(private val context: Context, private val browser: Browser) {
   /** The private tabs' session was made (0: it ended): it gets the proxy an extension set for private browsing. */
   fun privateSessionCreated(sessionHandle: Long) {
     privateSession = sessionHandle
-    if (ready) ExtensionsNative.attachPrivateSession(sessionHandle)
-    if (sessionHandle != 0L) applyProxy(sessionHandle, proxyPrivate, "")
+    applyProxy(sessionHandle, true)
     reapplyNetwork()
+    if (ready) ExtensionsNative.attachPrivateSession(sessionHandle)
+  }
+
+  /**
+   * A session that shows no tab, the translator's: it gets what the tabs' have now, before anything loads in it. As a
+   * private one: an ordinary session's settings are also those of the whole network process (its secure DNS), and
+   * this one soon ends.
+   */
+  fun quietSessionStarted(session: Long, privateTab: Boolean) {
+    applyProxy(session, privateTab)
+    SummitCore.applyNetworkSettings(session, true, false, nameServers(), "", "", "")
   }
 
   fun visitStarted(session: Long) {
     visits += session
-    applyProxy(session, proxyPrivate, "")
+    applyProxy(session, true)
     reapplyNetwork()
   }
 
   fun containerStarted(session: Long) {
     containers += session
-    applyProxy(session, proxyRegular, "")
+    applyProxy(session, false)
     reapplyNetwork()
   }
 
@@ -977,13 +1222,15 @@ class Extensions(private val context: Context, private val browser: Browser) {
   private var watchingNetwork = false
   val vpnTimeZone = VpnTimeZone(context) { reapplyNetwork() }
 
-  internal fun canDownloadTranslation(privateTab: Boolean) = direct(if (privateTab) proxyPrivate else proxyRegular)
-
   private fun direct(extension: String): Boolean {
-    val mode = if (extension.isEmpty()) JSONObject(SummitCore.proxySettings()).optString("mode", "system")
-      else runCatching { JSONObject(extension).optString("mode") }.getOrDefault("")
-    return when (mode) {
-      "direct", "none" -> true
+    val wish = runCatching { JSONObject(extension) }.getOrNull()
+    when (wish?.optString("mode")?.ifEmpty { wish.optString("proxyType") }) {
+      "direct", "none" -> return true
+      "fixed_servers", "manual" -> return false
+    }
+    // No extension's, or one that changes nothing (ProxyFromExtension).
+    return when (JSONObject(SummitCore.proxySettings()).optString("mode", "system")) {
+      "none" -> true
       "system" -> context.getSystemService(android.net.ConnectivityManager::class.java)?.defaultProxy == null
       else -> false
     }
@@ -996,33 +1243,95 @@ class Extensions(private val context: Context, private val browser: Browser) {
     return JSONArray(servers.mapNotNull { it.hostAddress?.substringBefore('%') }).toString()
   }
 
+  // An installed extension can still bring its proxy (it is there when the extension has loaded).
+  private var proxyMayCome = false
+
+  /**
+   * As the profile opened, before any service of Summit's makes a request: the network settings, or that they wait for
+   * the installed extensions. Those load with the first ordinary session, which is made for them if no tab does.
+   */
+  fun profileOpened() {
+    proxyMayCome = File(Profiles.files(context), "extensions/catalog").list()?.isNotEmpty() == true
+    tellOwnRequests(nameServers())
+    if (!proxyMayCome) return
+    handler.postDelayed({ if (!ready) browser.normalWebContext() }, 3000)
+    savedProxies = runCatching { savedProxiesFile.readText() }.getOrDefault("")
+    // One that does not load is not waited for; the pages that wait for its proxy say so.
+    handler.postDelayed({
+      proxyOverdue = proxyAwaited(false) || proxyAwaited(true)
+      if (proxyOverdue) browser.sayWaiting() else extensionProxiesKnown()
+    }, 20000)
+  }
+
+  /** The kinds of tabs an extension had set a proxy for when Summit ended: "r" ordinary, "p" private ones. */
+  private var savedProxies = ""
+  private val savedProxiesFile get() = File(Profiles.files(context), "extensions/proxies")
+
+  /** The time for it is over. */
+  var proxyOverdue = false
+    private set
+
+  private fun ownPrivateProxy() = JSONObject(SummitCore.proxySettings()).optString("private").isNotEmpty()
+
+  /** An extension's proxy comes once the extension has started: these tabs' pages wait for it. */
+  fun proxyAwaited(privateTab: Boolean) = proxyMayCome && !(privateTab && ownPrivateProxy()) && (if (privateTab) "p" else "r") in savedProxies &&
+    (if (privateTab) proxyPrivate else proxyRegular).isEmpty()
+
+  /** The profile has a proxy script, and no extension's proxy is in force instead of it. */
+  fun proxyScriptHolds(privateTab: Boolean) = !(privateTab && ownPrivateProxy()) && (if (privateTab) proxyPrivate else proxyRegular).isEmpty() &&
+    JSONObject(SummitCore.proxySettings()).optString("mode") == "pac"
+
+  /** All extensions have started or failed to, or the person does not want to wait. */
+  internal fun extensionProxiesKnown() {
+    if (!proxyMayCome) return
+    val waited = proxyAwaited(false) || proxyAwaited(true)
+    proxyMayCome = false
+    if (waited) reapplyProxy() else tellOwnRequests(nameServers())
+    browser.loadWaiting()
+  }
+
+  /** Summit's own requests go as the tabs' sessions do. */
+  private fun tellOwnRequests(servers: String) {
+    val system = systemProxy()
+    fun way(extension: String) = extension.ifEmpty { system.takeUnless { proxyMayCome } }
+    SummitCore.setRequestNetwork(way(proxyRegular), if (ownPrivateProxy()) "" else way(proxyPrivate), system, servers)
+  }
+
   /**
    * Settings › Secure DNS changed, or the network did (#484): both sessions get the profile's network settings; the
    * normal tabs' session's secure DNS is the engine's (Tor tabs never use it: tor resolves their names).
    */
   fun reapplyNetwork(refreshExit: Boolean = false) {
     val servers = nameServers()
+    tellOwnRequests(servers)
     val ctLogList = works.airos.summit.browser.CertificateTransparency.logListFile(context)
     val roots = works.airos.summit.browser.CertificateTransparency.rootFile(context)
     val regular = normalSession != 0L && SummitCore.flag("fingerprintingProtection")
     val privateTabs = privateSession != 0L || visits.isNotEmpty()
     val lookup = (regular || privateTabs) && SummitCore.flag("fingerprintingBlendIn") && SummitCore.flag("vpnTimeZoneLookup")
     val normalDirect = lookup && regular && direct(proxyRegular)
-    val privateDirect = lookup && privateTabs && direct(proxyPrivate)
+    val privateDirect = lookup && privateTabs && !ownPrivateProxy() && direct(proxyPrivate)
     val zone = vpnTimeZone.update(lookup, normalDirect || privateDirect, refreshExit)
-    fun give(session: Long, privateTab: Boolean) {
+    // Secure DNS is one for the network process: the ordinary session's, a private one's while there is no ordinary one,
+    // never a container's.
+    fun give(session: Long, privateTab: Boolean, forProcess: Boolean) {
       val useZone = if (privateTab) privateDirect else normalDirect
-      if (session != 0L) SummitCore.applyNetworkSettings(session, privateTab, servers, ctLogList, roots, if (useZone) zone else "")
+      if (session != 0L) SummitCore.applyNetworkSettings(session, privateTab, forProcess, servers, ctLogList, roots,
+        if (useZone) zone else "")
     }
-    give(normalSession, false)
-    for (container in containers) give(container, false)
-    give(privateSession, true)
-    for (visit in visits) give(visit, true)
+    give(normalSession, false, true)
+    for (container in containers) give(container, false, false)
+    give(privateSession, true, normalSession == 0L)
+    for (visit in visits) give(visit, true, normalSession == 0L)
     if (watchingNetwork) return
     watchingNetwork = true
     val main = android.os.Handler(android.os.Looper.getMainLooper())
     context.getSystemService(android.net.ConnectivityManager::class.java)?.registerDefaultNetworkCallback(
       object : android.net.ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: android.net.Network) {
+          // Its name servers are given just after this (onLinkPropertiesChanged).
+          main.postDelayed({ browser.networkReturned() }, 1000)
+        }
         override fun onLost(network: android.net.Network) {
           main.post { reapplyNetwork() }
         }
@@ -1070,18 +1379,23 @@ class Extensions(private val context: Context, private val browser: Browser) {
   }
 
   /** Settings › Proxy changed (#484): the sessions an extension's proxy.settings does not control follow it. */
-  fun reapplyProxy() {
-    applyProxy(normalSession, proxyRegular, "")
-    for (container in containers) applyProxy(container, proxyRegular, "")
-    applyProxy(privateSession, proxyPrivate, "")
+  fun reapplyProxy(regularExtension: String = "", privateExtension: String = "") {
+    applyProxy(normalSession, false, regularExtension)
+    for (container in containers) applyProxy(container, false, regularExtension)
+    applyProxy(privateSession, true, privateExtension)
+    for (visit in visits) applyProxy(visit, true, privateExtension)
     applyWebRTCPolicy()
-    for (visit in visits) applyProxy(visit, proxyPrivate, "")
     reapplyNetwork()
+    browser.loadHeldByScript()
   }
 
-  private fun applyProxy(session: Long, value: String, extension: String) {
+  /** The session gets the proxy of its kind of tabs. Right after it is made, before anything loads in it. */
+  private fun applyProxy(session: Long, privateTab: Boolean, extension: String = "") {
     if (session == 0L) return
-    val error = ExtensionsNative.applyProxy(session, value.ifEmpty { systemProxy() })
+    val value = if (privateTab) proxyPrivate else proxyRegular
+    val error = ExtensionsNative.applyProxy(session, value.ifEmpty { systemProxy() }, proxyAwaited(privateTab), privateTab)
+    // One of an extension that cannot be followed (a proxy script): the session has the usual one.
+    if (error.isNotEmpty() && value.isNotEmpty()) ExtensionsNative.applyProxy(session, systemProxy(), false, privateTab)
     if (error.isNotEmpty()) Log.w(TAG, "proxy.settings of ${extension.ifEmpty { "an extension" }} not applied: $error")
   }
 
@@ -1141,6 +1455,39 @@ class Extensions(private val context: Context, private val browser: Browser) {
       }
     }
   }
+
+  private val accessQuestions = HashMap<String, Browser.Question>()
+
+  /** permissions.request() (#1134): the person decides, for all of it at once. */
+  private fun askForAccess(fields: JSONObject) {
+    val request = fields.string("identifier").ifEmpty { return }
+    val extension = fields.string("extension_identifier")
+    fun respond(allowed: Boolean) {
+      call(JSONObject().put("op", "respondPermission").put("identifier", request).put("allowed", allowed))
+      // For its section in the extension list, once the engine has kept it.
+      if (allowed) handler.postDelayed({ changeSiteAccess(extension) }, 500)
+    }
+    val permissions = fields.strings("permission")
+    val (all, sites) = fields.strings("origin").partition { it in everySite }
+    if (permissions.isEmpty() && all.isEmpty() && sites.isEmpty()) return respond(false)
+    val lines = (if (all.isEmpty()) emptyList() else listOf("Read and change your data on all websites")) +
+      sites.map { "Read and change your data on ${ExtensionsNative.displayText(it)}" } + permissions.map { ExtensionsNative.permissionText(it) }
+    val question = Browser.Question("Give “${ExtensionsNative.displayText(fields.string("extension_name"))}” more access?",
+      lines.joinToString("\n", "It could also:\n") { "• $it" }, "Allow", "Don’t Allow") { allowed ->
+      if (accessQuestions.remove(request) != null) respond(allowed)
+    }
+    accessQuestions[request] = question
+    browser.ask(question)
+  }
+
+  /** What it asked for later and got, beside its sites. userScripts has a switch of its own. */
+  fun allowedLater(extension: Installed): List<String> {
+    val installed = extension.entry.optJSONArray("permissions")?.let { list -> (0 until list.length()).map { list.optString(it) } }.orEmpty()
+    return siteAccess[extension.identifier]?.permissions.orEmpty().filter { it != "userScripts" && it !in installed }
+  }
+
+  fun revokePermission(identifier: String, permission: String) =
+    changeSiteAccess(identifier, JSONObject().put("revokePermissions", JSONArray().put(permission)))
 
   fun setSiteAccessMode(identifier: String, mode: String) {
     val state = siteAccess[identifier] ?: return
@@ -1219,8 +1566,9 @@ class Extensions(private val context: Context, private val browser: Browser) {
   private val updateRequested = HashMap<String, Long>()
   private val updateTick = object : Runnable {
     override fun run() {
-      updateRound(manual = false)
-      handler.postDelayed(this, SummitCore.updateCheckDelaySeconds(false) * 1000L)
+      val wait = SummitCore.scheduledConnectionWait()
+      if (wait == 0L) updateRound(manual = false)
+      handler.postDelayed(this, if (wait > 0) wait * 1000 else SummitCore.updateCheckDelaySeconds(false) * 1000L)
     }
   }
 
@@ -1422,6 +1770,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
                 it.loaded = true
                 it.baseURL = loaded.string("base_url")
                 reportActionPlacement(it.identifier)
+                expectRules(it)
                 it.startupURL = startupURL
                 ExtensionsNative.updateSearchProvider(it.identifier, reply.string("manifest_json"), it.baseURL)
                 reportExtensionChange("installed", it)
@@ -1456,10 +1805,15 @@ class Extensions(private val context: Context, private val browser: Browser) {
       return done(false)
     }
     extension.enabled = enabled
+    extension.blockingFault = null
+    updateBlockingNotice()
     if (enabled) {
       extension.error = null
       loadInstalled(extension) {
-        if (extension.loaded) reportExtensionChange("enabled", extension)
+        if (extension.loaded) {
+          expectRules(extension)
+          reportExtensionChange("enabled", extension)
+        }
         done(extension.loaded)
       }
     } else {
@@ -1553,8 +1907,8 @@ class Extensions(private val context: Context, private val browser: Browser) {
     val kinds = listOf("appcache", "cache", "cacheStorage", "cookies", "downloads", "fileSystems", "formData", "history",
       "indexedDB", "localStorage", "passwords", "pluginData", "serviceWorkers", "webSQL")
     if (method == "settings") {
-      // Summit for Android keeps no form data, plugin data or WebSQL: removing them removes nothing. Passwords
-      // are not removed this way (as on air/OS).
+      // Form data is what was typed into forms, kept while it is synced. Summit for Android keeps no plugin data or
+      // WebSQL: removing them removes nothing. Passwords are not removed this way (as on air/OS).
       val removable = JSONObject()
       val none = JSONObject()
       for (kind in kinds) {
@@ -1574,19 +1928,21 @@ class Extensions(private val context: Context, private val browser: Browser) {
     val types = java.util.EnumSet.noneOf(WebsiteDataType::class.java)
     var history = false
     var downloads = false
+    var formData = false
     val names = arguments.optJSONArray("types")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
     for (name in names) {
       if (name == "passwords") return fail("Removing passwords is not supported; use Summit's Passwords.")
       siteData[name]?.let { types.addAll(it) }
       history = history || name == "history"
       downloads = downloads || name == "downloads"
+      formData = formData || name == "formData"
     }
     fun list(key: String) = arguments.optJSONArray(key)?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
       .filter { it.isNotEmpty() }
     val hosts = list("hosts")
     val excludeHosts = list("excludeHosts")
     val filtered = hosts.isNotEmpty() || excludeHosts.isNotEmpty()
-    if (filtered && (history || downloads)) return fail("Origin filters only apply to cookies, caches and site storage.")
+    if (filtered && (history || downloads || formData)) return fail("Origin filters only apply to cookies, caches and site storage.")
     // WebKit on Android cannot list the sites that have data, so it cannot remove all but some.
     if (excludeHosts.isNotEmpty() && types.isNotEmpty())
       return respond("B_NOT_SUPPORTED", emptyList(), "excludeOrigins is not supported in Summit for Android.", "")
@@ -1602,6 +1958,8 @@ class Extensions(private val context: Context, private val browser: Browser) {
       if (since > 0) range.put("startTime", sinceMillis).put("endTime", System.currentTimeMillis() + 86_400_000.0)
       val answer = JSONObject(SummitCore.browserData("history", if (since > 0) "deleteRange" else "deleteAll", range.toString()))
       browser.hardened.refreshFamiliarHosts()
+      if (since > 0) SummitCore.clearOwnHistory(-1, since)
+      browser.privacy.historyRemoved(all = since <= 0)
       val events = answer.optJSONArray("historyEvents") ?: JSONArray()
       for (i in 0 until events.length()) {
         val event = events.getJSONObject(i)
@@ -1609,12 +1967,17 @@ class Extensions(private val context: Context, private val browser: Browser) {
       }
     }
     if (downloads) browser.downloads.clearFinished()
+    if (formData) browser.privacy.clearForms(since)
     // Since Last Visit's pages are the sites' data, as their cookies are.
     if (timedCookies || WebsiteDataType.Cookies in types)
       works.airos.summit.browser.SinceLastVisit.forgetSiteData(hosts, if (filtered) 0 else since)
-    if (types.isEmpty() && !timedCookies) return done()
+    val bounces = !filtered && (history || timedCookies || WebsiteDataType.Cookies in types)
     var pending = 1
-    fun finished() { if (--pending == 0) done() }
+    fun finished() {
+      if (--pending > 0) return
+      if (bounces) browser.privacy.clearBounces(since) { done() } else done()
+    }
+    if (types.isEmpty() && !timedCookies) return finished()
     val sites = when {
       hosts.isNotEmpty() -> hosts
       since > 0 -> visited
@@ -1642,7 +2005,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
 
   /** The hosts of the pages visited since (seconds since the epoch), from the history. */
   private fun hostsVisitedSince(since: Long): List<String> {
-    val pages = JSONArray(SummitCore.history(0))
+    val pages = JSONArray(SummitCore.history(0, -1))
     return (0 until pages.length()).map { pages.getJSONObject(it) }.filter { it.optLong("visited") >= since }
       .mapNotNull { android.net.Uri.parse(it.optString("url")).host }.distinct()
   }
@@ -1679,7 +2042,14 @@ class Extensions(private val context: Context, private val browser: Browser) {
     }
     if (method != "restore" && method != "forget") return respond("B_NOT_SUPPORTED", emptyList(), "sessions.$method is not supported.", "")
     val wanted = arguments.optString("sessionId")
-    val stored = SummitCore.takeClosedSession(wanted)
+    // Only what getRecentlyClosed names: not the tabs of containers (#818).
+    val seen = JSONArray(SummitCore.recentlyClosed(25))
+    val ids = (0 until seen.length()).flatMap { i ->
+      val window = seen.getJSONObject(i).optJSONObject("window") ?: return@flatMap listOf(seen.getJSONObject(i).getJSONObject("tab").optString("sessionId"))
+      val tabs = window.getJSONArray("tabs")
+      listOf(window.optString("sessionId")) + (0 until tabs.length()).map { tabs.getJSONObject(it).optString("sessionId") }
+    }
+    val stored = (if (wanted.isEmpty()) ids.firstOrNull() else wanted.takeIf { it in ids })?.let { SummitCore.takeClosedSession(it) }.orEmpty()
     // The "Tab closed" bar would reopen other tabs than the ones it named.
     browser.forgetClosedTabs()
     if (stored.isEmpty()) return respond("B_BAD_VALUE", emptyList(),
@@ -1694,7 +2064,11 @@ class Extensions(private val context: Context, private val browser: Browser) {
     fun open(entry: JSONObject, select: Boolean) = browser.openTab(entry.getString("url"), select, state = Tab.stateOf(entry.remove("state")))
     val opened = if (tabs == null) listOf(open(taken.getJSONObject("tab"), true))
       else List(tabs.length()) { i -> open(tabs.getJSONObject(i), i == 0) }
-    opened.forEachIndexed { i, tab -> tab.takeLabel(names?.optJSONObject(i)) }
+    opened.forEachIndexed { i, tab ->
+      tab.takeLabel(names?.optJSONObject(i))
+      browser.takePlace(tab, names?.optJSONObject(i))
+    }
+    browser.groups.arrange()
     syncTabs()
     taken.put("lastModified", System.currentTimeMillis() / 1000)
     respond("B_OK", opened.map(::pageIdOf), "", taken.toString())
@@ -1807,6 +2181,12 @@ class Extensions(private val context: Context, private val browser: Browser) {
           DOWNLOAD_CANCEL -> handler.post { browser.downloads.cancel(fields.string("download").toLongOrNull() ?: 0) }
         }
       }
+      PERMISSION_TARGET -> when (event.optLong("what")) {
+        BrowserCodes.EXTENSION_PERMISSION_REQUESTED.toLong() -> handler.post { askForAccess(fields) }
+        BrowserCodes.EXTENSION_PERMISSION_CANCELLED.toLong() -> handler.post {
+          accessQuestions.remove(fields.string("identifier"))?.let { browser.withdraw(it) }
+        }
+      }
       BROWSER_TARGET -> when (event.optLong("what")) {
         BrowserCodes.BROWSER_COMMAND.toLong() -> browserCommand(fields)
         // A page made for an extension went to a web page: show it in a normal page.
@@ -1823,11 +2203,14 @@ class Extensions(private val context: Context, private val browser: Browser) {
         PROXY_CHANGED -> handler.post {
           proxyRegular = fields.string("regular")
           proxyPrivate = fields.string("private")
-          applyProxy(normalSession, proxyRegular, fields.string("regular_extension"))
-          for (container in containers) applyProxy(container, proxyRegular, fields.string("regular_extension"))
-          applyProxy(privateSession, proxyPrivate, fields.string("private_extension"))
-          for (visit in visits) applyProxy(visit, proxyPrivate, fields.string("private_extension"))
-          reapplyNetwork()
+          val proxies = (if (proxyRegular.isEmpty()) "" else "r") + (if (proxyPrivate.isEmpty()) "" else "p")
+          // Not while others are still to start: they may have one too.
+          if (proxies != savedProxies && (!proxyMayCome || proxies.length > savedProxies.length)) {
+            savedProxies = proxies
+            runCatching { savedProxiesFile.writeText(proxies) }.onFailure { Log.w(TAG, "extensions' proxies not noted", it) }
+          }
+          reapplyProxy(fields.string("regular_extension"), fields.string("private_extension"))
+          browser.loadWaiting()
         }
       }
     }
@@ -1916,6 +2299,8 @@ class Extensions(private val context: Context, private val browser: Browser) {
         if (bookmarkEvents > 0) browser.bookmarksVersion++
         if (history.length() > 0 || bookmarkEvents > 0)
           browser.hardened.refreshFamiliarHosts()
+        if (history.length() > 0 && fields.string("method").startsWith("delete"))
+          browser.privacy.historyRemoved(all = fields.string("method") == "deleteAll")
         for (i in 0 until history.length()) {
           val event = history.getJSONObject(i)
           call(JSONObject().put("op", "historyChanged").put("event", event.optString("event")).put("json", event.optString("json")))
@@ -2011,7 +2396,11 @@ class Extensions(private val context: Context, private val browser: Browser) {
           tab.zoomMode == "disabled" -> respond("B_NOT_ALLOWED", error = "Zooming is turned off for this tab.")
           page == null || !ExtensionsNative.setPageZoom(page.engineHandle, zoom) ->
             respond("B_NOT_SUPPORTED", error = "This version of Summit cannot zoom pages.")
-          else -> respond("B_OK")
+          else -> {
+            // Kept for the site, as the person's own (#950).
+            if (tab.page != null) browser.setZoom(tab, if (zoom > 0) zoom else 1.0)
+            respond("B_OK")
+          }
         }
       }
       BrowserCodes.BROWSER_SET_PINNED -> {
@@ -2126,7 +2515,8 @@ class Extensions(private val context: Context, private val browser: Browser) {
       }
       "unfocus" -> refuse("Summit for Android has one window.")
       "hide", "show" -> refuse("Summit for Android cannot hide tabs.")
-      "print", "printPreview", "saveAsPDF" -> refuse("Summit for Android cannot print pages yet.")
+      "print", "printPreview" -> if (views.firstOrNull()?.let { browser.printing.print(it) } == true) ok() else refuse("This page cannot be printed now.")
+      "saveAsPDF" -> refuse("On Android, a page is saved as PDF in the print dialog.")
       "split", "unsplit" -> refuse("Summit for Android has no split view.")
       else -> refuse("tabs.$method is not supported on Android.")
     }

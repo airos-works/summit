@@ -41,7 +41,13 @@ configure() {
 "$repo/tools/windows/build-media.sh"
 "$repo/tools/windows/build-zip.sh"
 "$repo/tools/windows/build-tor.sh"
-"$repo/tools/windows/build-engine.sh"
+# The profile engine/pgo.json pins for this engine, fetched by its SHA-256
+# (none: an engine without PGO), and ThinLTO (docs/pgo.md, #611).
+profile=$(python3 "$repo/tools/pgo/fetch-profile.py" windows-x86_64 "$root/profiles")
+echo "PGO profile: ${profile:-none}"
+[[ -z $profile ]] || python3 "$repo/tools/pgo/check-capture.py" clang "$profile" --merged --names msvc --llvm-profdata llvm-profdata-20 ||
+    echo 'Warning: the pinned profile does not pass its check (above).'
+SUMMIT_WINDOWS_PGO=$profile SUMMIT_WINDOWS_LTO=${SUMMIT_WINDOWS_LTO-thin} "$repo/tools/windows/build-engine.sh"
 
 configure "$repo/windows" "$root/app" \
     -DCMAKE_TOOLCHAIN_FILE="$repo/tools/windows/toolchain.cmake" -DCMAKE_BUILD_TYPE=Release \
@@ -54,6 +60,9 @@ SUMMIT_SYNC_TESTS=1 SUMMIT_RCLONE_CACHE="${SUMMIT_RCLONE_CACHE:-$root/rclone}" \
 work=$(mktemp -d "$root/package.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 python3 "$repo/tools/windows/stage.py" "$root" "$work/runtime" "$commit"
+# The content blocker's lists as the Linux build compiled them (#802), signed.
+# Without them Setup compiles them on the user's computer.
+"$repo/tools/fetch-prepared-lists.sh" "$work/runtime/content-blocker/Prepared"
 installer="Summit-$version-x64-Setup.exe"
 makensis -V2 -DOUTPUT="$work/$installer" -DVERSION="$version" \
     -DPAYLOAD="$work/runtime" -DLAUNCHER="$root/app/Launcher.exe" -DCLI="$root/app/summit-cli.exe" "$repo/windows/Installer.nsi"

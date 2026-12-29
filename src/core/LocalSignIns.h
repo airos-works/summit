@@ -23,6 +23,10 @@ struct SignInSummary {
     int64_t created = 0; // microseconds since the epoch
 };
 
+// Gives a file that cannot be opened any more another name beside it
+// ("sign-ins-old-1.bin"): its path, or empty.
+std::filesystem::path KeepAside(const std::filesystem::path&);
+
 class LocalSignIns final {
 public:
     // false on any failure, including a missing key or a locked device.
@@ -43,15 +47,33 @@ public:
     struct Added { size_t added = 0, kept = 0, refused = 0; };
     bool Add(const std::vector<Login>&, Added&);
     bool Forget(const std::string& origin, const std::string& user);
+    // For the list of the person's own passwords; erase them after use.
+    bool All(std::vector<Login>&);
+    // Another name or password for an account. False when the store cannot be
+    // written, there is no such account, or another one has that name.
+    bool Change(const std::string& origin, const std::string& user, const Login& after);
+
+    // The file is there and can be read, but this system account cannot open
+    // it: a copied profile, or a password that was reset from outside. Every
+    // other call fails then, and none writes.
+    bool Unopenable();
+    // Keeps that file under another name, for a new list. Its path, or empty.
+    std::filesystem::path SetAside();
+    // No file was there when this list began and Sync has not merged it yet:
+    // what it lacks was not deleted by anybody (Stores::startedAgain).
+    bool StartedAgain();
+    bool Merged();
 
 private:
     struct Data {
         std::vector<Login> logins;
         std::vector<LocalPasskey> keys;
+        bool fresh = false;
         ~Data();
         Secrets Selected(uint32_t) const;
     };
-    bool Load(Data&);
+    enum class Problem { None, Reading, Opening };
+    bool Load(Data&, Problem* = nullptr);
     bool Write(const Data&);
     std::mutex fMutex;
     std::filesystem::path fPath;

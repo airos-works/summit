@@ -124,6 +124,7 @@ target_link_libraries(
 # libWPEAndroidRuntime
 add_library(
     WPEAndroidRuntime SHARED
+    Platform/WPEClipboardAndroid.cpp
     Platform/WPEDisplayAndroid.cpp
     Platform/WPEGestureControllerAndroid.cpp
     Platform/WPEInputMethodContextAndroid.cpp
@@ -170,8 +171,8 @@ target_link_libraries(
     WPEAndroidCommon)
 
 # libWPEAndroidService
-add_library(WPEAndroidService SHARED Service/EntryPoint.cpp Service/LocalNetwork.cpp Service/MainThreadPlacement.cpp
-    Service/Multicast.cpp Service/RendererSandbox.cpp Service/RendererAudio.cpp)
+add_library(WPEAndroidService SHARED Service/CaptureDevices.cpp Service/EntryPoint.cpp Service/LocalNetwork.cpp Service/MainThreadPlacement.cpp
+    Service/Multicast.cpp Service/NetworkMonitor.cpp Service/RendererSandbox.cpp Service/RendererAudio.cpp)
 target_configure_quality(WPEAndroidService)
 target_link_libraries(
     WPEAndroidService
@@ -179,6 +180,7 @@ target_link_libraries(
     gstbase-1.0
     gio-2.0
     glib-2.0
+    gobject-2.0
     gmodule-2.0
     WPEWebKit-2.0
     WPEAndroidCommon

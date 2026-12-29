@@ -1,0 +1,35 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Summit <summit@localhost>
+Date: Sun, 27 Dec 2026 11:34:00 +1100
+Subject: [PATCH] androidmedia: stop waiting for input when the source pad flushes
+
+A seek waits for the streaming thread. When MediaCodec has neither an
+input buffer nor output to deliver downstream, the output task may never
+return GST_FLOW_FLUSHING. Check the pad after each input timeout too,
+while holding the decoder stream lock again (#1281).
+
+---
+--- a/sys/androidmedia/gstamcaudiodec.c
++++ b/sys/androidmedia/gstamcaudiodec.c
+@@ -1223,7 +1223,8 @@
+     GST_AUDIO_DECODER_STREAM_LOCK (self);
+ 
+     if (idx < 0) {
+-      if (self->flushing || self->downstream_flow_ret == GST_FLOW_FLUSHING) {
++      if (self->flushing || self->downstream_flow_ret == GST_FLOW_FLUSHING
++          || GST_PAD_IS_FLUSHING (GST_AUDIO_DECODER_SRC_PAD (self))) {
+         g_clear_error (&err);
+         goto flushing;
+       }
+--- a/sys/androidmedia/gstamcvideodec.c
++++ b/sys/androidmedia/gstamcvideodec.c
+@@ -2644,7 +2644,8 @@
+     self->codec_busy = FALSE;
+ 
+     if (idx < 0) {
+-      if (self->flushing || self->downstream_flow_ret == GST_FLOW_FLUSHING) {
++      if (self->flushing || self->downstream_flow_ret == GST_FLOW_FLUSHING
++          || GST_PAD_IS_FLUSHING (GST_VIDEO_DECODER_SRC_PAD (self))) {
+         g_clear_error (&err);
+         goto flushing;
+       }

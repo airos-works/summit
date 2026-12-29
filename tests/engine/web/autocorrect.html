@@ -1,0 +1,45 @@
+<!doctype html>
+<title>Testing autocorrection</title>
+<form id="owner" autocorrect="OFF">
+  <fieldset></fieldset><input><output></output><button></button>
+  <textarea></textarea><select></select><div></div>
+</form>
+<input id="outside" form="owner">
+<script>
+const owner = document.getElementById("owner");
+const outside = document.getElementById("outside");
+function check(element, expected) {
+    if (element.autocorrect !== expected)
+        throw new Error(element.localName + " expected " + expected + ", got " + element.autocorrect);
+}
+try {
+    check(owner, false);
+    for (const control of owner.elements)
+        check(control, false);
+    check(owner.querySelector("div"), true);
+    check(outside, false);
+    outside.autocorrect = true;
+    if (outside.getAttribute("autocorrect") !== "on")
+        throw new Error("Setter did not set on");
+    check(outside, true);
+    for (const type of ["password", "url", "email"]) {
+        outside.type = type;
+        check(outside, false);
+    }
+    outside.type = "search";
+    outside.autocorrect = false;
+    if (outside.getAttribute("autocorrect") !== "off")
+        throw new Error("Setter did not set off");
+    for (const value of ["", "other"]) {
+        outside.setAttribute("autocorrect", value);
+        check(outside, true);
+    }
+    outside.removeAttribute("autocorrect");
+    check(outside, false);
+    outside.removeAttribute("form");
+    check(outside, true);
+    document.title = "PASS";
+} catch (error) {
+    document.title = "FAIL " + error;
+}
+</script>

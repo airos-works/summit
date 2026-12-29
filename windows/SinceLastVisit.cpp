@@ -1,9 +1,12 @@
 #include "SinceLastVisit.h"
+#include "Script.h"
+#include "DialogLook.h"
 
 #include <WebKit/WKFrameInfoRef.h>
 #include <WebKit/WKScriptMessageRef.h>
 #include <WebKit/WKString.h>
 #include <WebKit/WKURL.h>
+#include <limits>
 #include <thread>
 
 namespace summit::win {
@@ -12,7 +15,7 @@ WinSinceLastVisit::WinSinceLastVisit(Application& application)
     : app(application)
     , store(std::make_shared<sincelastvisit::Store>(app.path.parent_path() / L"since-last-visit"))
 {
-    // The tracked pages are read at once (the ⋯ menu asks whether a page is
+    // The tracked pages are read at once (the menus ask whether a page is
     // tracked); those not visited for longer than the setting go a while
     // after start.
     std::thread([store = store, enabled = app.profile.sinceLastVisit.enabled, days = app.profile.sinceLastVisit.keepDays] {
@@ -48,7 +51,7 @@ void WinSinceLastVisit::message(WKScriptMessageRef message, WKCompletionListener
     bool recorded = false;
     for (const auto& window : self.app.windows)
         for (const auto& tab : window->tabs)
-            if (tab->page == page && !window->privateMode) recorded = true;
+            if (tab->page == page && !tab->unrecorded()) recorded = true;
     const auto url = urlString(adopt(WKPageCopyCommittedURL(page)).get());
     // A file of a few kilobytes, read and written here: the completion
     // listener is the UI thread's.
@@ -62,17 +65,8 @@ bool Recorded(Application& app, WKPageRef page)
 {
     for (const auto& window : app.windows)
         for (const auto& tab : window->tabs)
-            if (tab->page == page && !window->privateMode) return true;
+            if (tab->page == page && !tab->unrecorded()) return true;
     return false;
-}
-
-// The tab of page, if it is still open.
-Tab* TabOf(Application& app, WKPageRef page)
-{
-    for (const auto& window : app.windows)
-        for (const auto& tab : window->tabs)
-            if (tab->page == page) return tab.get();
-    return nullptr;
 }
 
 void Tell(Tab& tab, const wchar_t* text)
@@ -82,11 +76,18 @@ void Tell(Tab& tab, const wchar_t* text)
 }
 } // namespace
 
+std::optional<bool> WinSinceLastVisit::tracks(const Tab& tab) const
+{
+    if (!tab.page || !sincelastvisit::CanTrack(app.profile.sinceLastVisit, tab.record.url, !Recorded(app, tab.page))) return std::nullopt;
+    // A stat of nothing: the store has the tracked pages in memory.
+    return sincelastvisit::IsTracked(*store, tab.record.url);
+}
+
 void WinSinceLastVisit::pageItem(HMENU menu, Tab& tab)
 {
-    if (!tab.page || !sincelastvisit::CanTrack(app.profile.sinceLastVisit, tab.record.url, !Recorded(app, tab.page))) return;
-    // A stat of nothing: the store has the tracked pages in memory.
-    if (sincelastvisit::IsTracked(*store, tab.record.url))
+    const auto tracked = tracks(tab);
+    if (!tracked) return;
+    if (*tracked)
         AppendMenuW(menu, MF_STRING, SinceLastVisitUntrack, L"Stop &tracking changes");
     else
         AppendMenuW(menu, MF_STRING, SinceLastVisitTrack, L"&Track changes");
@@ -95,30 +96,17 @@ void WinSinceLastVisit::pageItem(HMENU menu, Tab& tab)
 void WinSinceLastVisit::track(Tab& tab)
 {
     if (!tab.page || !sincelastvisit::CanTrack(app.profile.sinceLastVisit, tab.record.url, !Recorded(app, tab.page))) return;
-    // The page's blocks as they are now. This engine runs scripts only in
-    // the page's own world: the script has no lasting effect, but the page
-    // could see it run (docs/since-last-visit.md).
-    struct Context {
-        WinSinceLastVisit* self;
-        WKPageRef page;
-        std::string url;
-    };
-    auto* context = new Context { this, tab.page, tab.record.url };
-    WKPageEvaluateJavaScriptInMainFrame(tab.page, adopt(WKStringCreateWithUTF8CString(sincelastvisit::TrackScript())).get(), context,
-        [](WKTypeRef result, WKErrorRef error, void* data) {
-            std::unique_ptr<Context> context(static_cast<Context*>(data));
-            auto* tab = TabOf(context->self->app, context->page);
-            if (!tab) return;
-            // Another page since: not the one the person chose to track.
-            if (error || !result || WKGetTypeID(result) != WKStringGetTypeID() || tab->record.url != context->url) {
-                Tell(*tab, L"Summit could not read this page to track its changes.");
-                return;
-            }
-            const bool tracked = sincelastvisit::TrackPage(*context->self->store, context->self->app.profile.sinceLastVisit,
-                context->url, utf8(string(static_cast<WKStringRef>(result))), sincelastvisit::Now(), false);
-            Tell(*tab, tracked ? L"Tracking changes on this page: the next visit shows what changed."
-                               : L"Summit could not track this page’s changes.");
-        });
+    // The page's blocks as they are now, read in a world of Summit's own.
+    askWorld(tab, wide(sincelastvisit::kWorldName).c_str(), sincelastvisit::TrackScript(), [this, url = tab.record.url](Tab& tab, std::optional<std::string> text) {
+        // Another page since: not the one the person chose to track.
+        if (!text || tab.record.url != url) {
+            Tell(tab, L"Summit could not read this page to track its changes.");
+            return;
+        }
+        const bool tracked = sincelastvisit::TrackPage(*store, app.profile.sinceLastVisit, url, *text, sincelastvisit::Now(), false);
+        Tell(tab, tracked ? L"Tracking changes on this page: the next visit shows what changed."
+                          : L"Summit could not track this page’s changes.");
+    });
 }
 
 void WinSinceLastVisit::untrack(Tab& tab)
@@ -130,6 +118,17 @@ void WinSinceLastVisit::untrack(Tab& tab)
 void WinSinceLastVisit::forgetAll()
 {
     std::thread([store = store] { store->ForgetAll(); }).detach();
+}
+
+void WinSinceLastVisit::forgetSince(int64_t since)
+{
+    if (since <= 0) return forgetAll();
+    std::thread([store = store, since] { store->ForgetVisitedBetween(since * 1000, std::numeric_limits<int64_t>::max()); }).detach();
+}
+
+void WinSinceLastVisit::forgetSite(const std::string& site)
+{
+    std::thread([store = store, site] { store->ForgetSite(site); }).detach();
 }
 
 void WinSinceLastVisit::prune(int days)
@@ -145,7 +144,7 @@ void WinSinceLastVisit::menu(HMENU settings, bool enabled)
     };
     auto root = CreatePopupMenu();
     AppendMenuW(settings, MF_POPUP, reinterpret_cast<UINT_PTR>(root), L"Since &Last Visit");
-    add(root, SinceLastVisitToggle, L"Offer Track changes in the ⋯ menu", enabled, preferences.enabled);
+    add(root, SinceLastVisitToggle, L"Offer Track Changes in the page menu", enabled, preferences.enabled);
     auto styles = CreatePopupMenu();
     for (size_t i = 0; i < std::size(sincelastvisit::kStyles); ++i)
         add(styles, SinceLastVisitStyle + unsigned(i), wide(sincelastvisit::kStyles[i].label), true,
@@ -164,7 +163,7 @@ void WinSinceLastVisit::menu(HMENU settings, bool enabled)
         pages.push_back(page.key);
     }
     auto tracked = CreatePopupMenu();
-    if (pages.empty()) add(tracked, 0, L"None (choose Track changes in the ⋯ menu on a page)", false);
+    if (pages.empty()) add(tracked, 0, L"None (right-click a page and choose Track changes)", false);
     for (size_t i = 0; i < pages.size(); ++i) {
         auto name = wide(std::string(sincelastvisit::KeyPage(pages[i])));
         if (name.size() > 80) name = name.substr(0, 77) + L"…";
@@ -173,7 +172,7 @@ void WinSinceLastVisit::menu(HMENU settings, bool enabled)
     }
     AppendMenuW(root, MF_POPUP, reinterpret_cast<UINT_PTR>(tracked), L"Tracked pages");
     AppendMenuW(root, MF_SEPARATOR, 0, nullptr);
-    add(root, SinceLastVisitStopAll, L"Stop tracking all pages…", enabled && !pages.empty());
+    add(root, SinceLastVisitStopAll, L"Stop tracking all pages", enabled && !pages.empty());
 }
 
 std::vector<std::string> WinSinceLastVisit::tracked() const
@@ -202,8 +201,8 @@ bool WinSinceLastVisit::command(unsigned id, Tab* current)
         return true;
     } else if (id == SinceLastVisitStopAll) {
         HWND owner = GetForegroundWindow();
-        if (MessageBoxW(owner, L"Stop tracking changes on every page? What Summit kept of them is forgotten.",
-                L"Summit", MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) == IDYES)
+        if (showMessage(owner, L"Stop tracking changes on every page? What Summit kept of them is forgotten.",
+                L"Summit", MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION, L"&Stop tracking", L"Cancel") == IDYES)
             forgetAll();
         return true;
     } else

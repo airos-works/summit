@@ -47,6 +47,16 @@ final class AuxiliaryProcessesContainer {
         return firstAvailableSlot[processType.getValue()];
     }
 
+    // Summit: how many more processes of a type can start now.
+    public int getFreeSlots(@NonNull WPEProcessType processType) {
+        int free = 0;
+        for (AuxiliaryProcess process : processes[processType.getValue()]) {
+            if (process == null)
+                free++;
+        }
+        return free;
+    }
+
     public void register(long pid, @NonNull WPEServiceConnection connection) {
         int typeIdx = connection.getProcessType().getValue();
         int slot = firstAvailableSlot[typeIdx];

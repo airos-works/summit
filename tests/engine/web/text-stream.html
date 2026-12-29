@@ -1,0 +1,70 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>FAIL</title>
+<script>
+async function collect(stream) {
+    const reader = stream.getReader();
+    let text = "";
+    for (;;) {
+        const {value, done} = await reader.read();
+        if (done)
+            return text;
+        if (typeof value !== "string")
+            throw new Error("Non-string chunk");
+        text += value;
+    }
+}
+
+function expectUnusable(body) {
+    try {
+        body.textStream();
+    } catch (error) {
+        if (error instanceof TypeError)
+            return;
+        throw error;
+    }
+    throw new Error("Usable after locking or consuming");
+}
+
+(async () => {
+    let source;
+    let canceled;
+    const cancellation = new Promise(resolve => canceled = resolve);
+    const response = new Response(new ReadableStream({
+        start(controller) { source = controller; },
+        cancel(reason) { canceled(reason); },
+    }));
+    const reader = response.textStream().getReader();
+    if (!response.bodyUsed || !response.body.locked)
+        throw new Error("Source must be disturbed and locked immediately");
+    expectUnusable(response);
+    source.enqueue(Uint8Array.of(0xef, 0xbb));
+    source.enqueue(Uint8Array.of(0xbf, 0xf0, 0x9f));
+    source.enqueue(Uint8Array.of(0x8c, 0x8d));
+    if ((await reader.read()).value !== "🌍")
+        throw new Error("Split UTF-8 sequence or BOM");
+    await reader.cancel("stop");
+    // The pipe can forward cancellation after the decoder's reader settles.
+    if (await cancellation !== "stop")
+        throw new Error("Cancellation did not reach the byte source");
+
+    const request = new Request("https://example.com/", {method: "POST", body: "abc"});
+    const lock = request.body.getReader();
+    expectUnusable(request);
+    lock.releaseLock();
+    if (await collect(request.textStream()) !== "abc")
+        throw new Error("Request data");
+    expectUnusable(request);
+
+    const empty = new Response(null);
+    if (await collect(empty.textStream()) !== "" || empty.bodyUsed || empty.body !== null)
+        throw new Error("Null body");
+
+    const blob = new Blob(["é", Uint8Array.of(0xe2)], {type: "text/plain;charset=windows-1252"});
+    const a = blob.textStream();
+    const b = blob.textStream();
+    if (a === b || await collect(a) !== "é\ufffd" || await collect(b) !== "é\ufffd")
+        throw new Error("Independent UTF-8 reads and final flush");
+    document.title = "PASS";
+})().catch(error => document.title = "FAIL " + error.message);
+</script>

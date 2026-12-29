@@ -78,7 +78,7 @@ void BrowserWindow::CaptureCommand(uint32 what)
     if (what == kCaptureArea) {
         fStatus->SetText(pagecapture::kAreaHint);
         Activate();
-        tab->view->MakeFocus();
+        FocusShown(*tab);
         CaptureStep(Capture::Step::Picking, pagecapture::kAreaStartScript);
     } else if (what == kCapturePage) {
         const BRect view = tab->view->Bounds();
@@ -162,7 +162,7 @@ bool BrowserWindow::CaptureResult(const BMessage& message)
             : pagecapture::VisibleTile(*metrics, display) };
         if (capture.plan.tooTall) {
             capture.step = Step::Asking;
-            auto* alert = new BAlert("Capture Full Page", pagecapture::Message(capture.plan).c_str(), "Cancel", "Capture First Part", nullptr,
+            auto* alert = new BAlert("Capture full page", pagecapture::Message(capture.plan).c_str(), "Cancel", "Capture first part", nullptr,
                 B_WIDTH_AS_USUAL, B_WARNING_ALERT);
             alert->SetShortcut(0, B_ESCAPE);
             auto* reply = new BMessage(kCaptureAnswer);

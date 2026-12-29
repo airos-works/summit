@@ -133,7 +133,10 @@ StripChange::StripChange(Window& window, const std::string& what)
     }
     if (fWindow.fChangeDepth++ || !fWindow.recordsChanges())
         return;
-    fWindow.fChanges.Changed(fWindow.stripState(), what, g_get_monotonic_time() / 1000);
+    auto state = fWindow.stripState();
+    if (fWindow.pinsOn())
+        state.pins = fWindow.fPinChange = std::make_shared<summit::PinChange>();
+    fWindow.fChanges.Changed(std::move(state), what, g_get_monotonic_time() / 1000);
     ++fWindow.fChangeSerial;
 }
 
@@ -141,8 +144,8 @@ StripChange::~StripChange()
 {
     if (fQuiet)
         --fWindow.fQuietChanges;
-    else
-        --fWindow.fChangeDepth;
+    else if (!--fWindow.fChangeDepth)
+        fWindow.fPinChange.reset();
 }
 
 bool Window::recordsChanges() const
@@ -164,7 +167,7 @@ Window::StripState Window::stripState() const
     state.tabs.reserve(fTabs.size());
     for (const auto& tab : fTabs)
         state.tabs.push_back({ tab->fStripKey, tab->fPinned, tab.get() == fSelected, tab->fGroup, tab->fPinFolder, tab->fPinTarget, tab->fPinTitle,
-            tab->fName, tab->fChosenIcon, tab->fSpace });
+            tab->fPinID, tab->fName, tab->fChosenIcon, tab->fSpace });
     state.groups = fGroups;
     state.pinFolders = fPinFolders;
     for (const auto& [key, place] : fGone)
@@ -183,6 +186,7 @@ void Window::keepGone(const Tab& tab, uint64_t closedSession)
     place.cleaned = fCleaning;
     place.pinTarget = tab.fPinTarget;
     place.pinTitle = tab.fPinTitle;
+    place.pinID = tab.fPinID;
     place.space = tab.fSpace;
     place.closedSession = closedSession;
     std::erase(fGoneOrder, tab.fStripKey);
@@ -210,12 +214,15 @@ Tab* Window::reopenGone(uint64_t key)
         return nullptr;
     Tab& tab = newTab(place.page.url, false, nullptr, 0, place.container, place.page.title, place.page.sessionState);
     tab.fStripKey = key;
-    if (place.pinned) {
-        fBrowser->setPinned(tab, true, place.pinTarget);
+    // (A pin of the profile's that was removed since: an ordinary tab.)
+    if (place.pinned && (!pinsOn() || (fBrowser->fProfile.pins.contains(place.pinID) && !tabOfPin(place.pinID)))) {
+        fBrowser->markPinned(tab, true, place.pinTarget);
         tab.fPinTitle = place.pinTitle;
+        tab.fPinID = place.pinID;
     }
     // In its space again (#685).
-    if (const auto& space = summit::ResolveSpace(fBrowser->spaces(), place.space).id; spacesOn() && tab.fSpace != space) {
+    const auto* pin = pinsOn() && tab.fPinned ? fBrowser->placeOfPin(tab.fPinID) : nullptr;
+    if (const auto space = pin ? pin->space : summit::ResolveSpace(fBrowser->spaces(), place.space).id; spacesOn() && tab.fSpace != space) {
         tab.fSpace = space;
         stripChanged();
     }
@@ -239,8 +246,25 @@ void Window::undoTabs()
     if (!fChanges.CanUndo() || fClosing)
         return;
     ++fChangeSerial;
-    if (auto state = fChanges.Undo(stripState()))
+    auto now = stripState();
+    const auto pins = now.pins = std::make_shared<summit::PinChange>();
+    if (auto state = fChanges.Undo(std::move(now))) {
+        stepPins(*state, *pins, false);
         applyStrip(*state);
+    }
+}
+
+void Window::takeBackTabDrag(uint64_t id)
+{
+    Tab* tab = find(id);
+    if (!tab)
+        return;
+    // Its moves are one change (move()), if nothing came after them.
+    if (fMovedKey == tab->fStripKey && fMoveSerial == fChangeSerial)
+        undoTabs();
+    fMovedKey = 0;
+    if ((tab = find(id)))
+        select(*tab);
 }
 
 void Window::redoTabs()
@@ -248,8 +272,25 @@ void Window::redoTabs()
     if (!fChanges.CanRedo() || fClosing)
         return;
     ++fChangeSerial;
-    if (auto state = fChanges.Redo(stripState()))
+    auto now = stripState();
+    const auto pins = now.pins = std::make_shared<summit::PinChange>();
+    if (auto state = fChanges.Redo(std::move(now))) {
+        stepPins(*state, *pins, true);
         applyStrip(*state);
+    }
+}
+
+// The profile's pins as before the change (or after it, for Redo), where
+// nobody changed them since; the other windows follow in applyStrip.
+void Window::stepPins(const StripState& state, summit::PinChange& other, bool redo)
+{
+    if (!state.pins || !pinsOn())
+        return;
+    other = *state.pins;
+    if (summit::StepPinChange(fBrowser->fProfile.pins, other, redo)) {
+        fBrowser->placePins();
+        fBrowser->saveSoon();
+    }
 }
 
 void Window::dropTabChanges()
@@ -361,12 +402,19 @@ void Window::applyStrip(const StripState& state)
             tab = reopenGone(entry.key);
         if (!tab)
             continue; // closed by its page, or in another window
-        if (tab->fPinned != entry.pinned) {
-            fBrowser->setPinned(*tab, entry.pinned, entry.pinTarget);
-            tab->fPinTitle = entry.pinned ? entry.pinTitle : std::string();
+        // The profile's pins stay as they are now (#1030): the tab of one that
+        // is gone, or that has another tab, is an ordinary one.
+        const bool pinned = entry.pinned && (!pinsOn() || entry.pinID.empty() || tab->fPinID == entry.pinID
+            || (fBrowser->fProfile.pins.contains(entry.pinID) && !tabOfPin(entry.pinID)));
+        if (tab->fPinned != pinned || (pinned && tab->fPinID != entry.pinID)) {
+            if (tab->fPinned == pinned)
+                fBrowser->markPinned(*tab, false);
+            fBrowser->markPinned(*tab, pinned, entry.pinTarget);
+            tab->fPinTitle = pinned ? entry.pinTitle : std::string();
+            tab->fPinID = pinned ? entry.pinID : std::string();
         }
-        tab->fGroup = entry.pinned ? 0 : entry.group;
-        tab->fPinFolder = entry.pinned ? entry.pinFolder : 0;
+        tab->fGroup = pinned ? 0 : entry.group;
+        tab->fPinFolder = pinned ? entry.pinFolder : 0;
         // Its space then (#685), if there is still one of that id.
         if (const auto& space = summit::ResolveSpace(fBrowser->spaces(), entry.space).id;
             spacesOn() && summit::ResolveSpace(fBrowser->spaces(), tab->fSpace).id != space) {
@@ -385,7 +433,15 @@ void Window::applyStrip(const StripState& state)
     std::vector<Tab*> now;
     for (const auto& tab : fTabs)
         now.push_back(tab.get());
-    order = summit::OrderAfterUndo(now, order);
+    const auto saved = order;
+    order = summit::OrderAfterUndo(now, saved);
+    // A tab opened since goes behind the tabs of a group, not between them (#920).
+    summit::KeepGroupsWhole(order, saved, [this](const Tab* tab) {
+        int64_t outer = tab->fGroup;
+        for (const auto* around = group(outer); around && around->parent; around = group(outer))
+            outer = around->parent;
+        return outer;
+    });
     std::stable_partition(order.begin(), order.end(), [](Tab* tab) { return tab->fPinned; });
     applyOrder(order);
     if (fSelected)
@@ -395,6 +451,8 @@ void Window::applyStrip(const StripState& state)
     fGroupsBusy = false;
     fApplyingChange = false;
     groupsChanged();
+    refreshPins();
+    fBrowser->pinsChanged();
     if (show)
         select(*show);
     // A selected tab in a collapsed group shows.
@@ -446,9 +504,14 @@ bool Browser::switchToOpenTab(const std::string& url, uint32_t container, Tab* s
 
 Window* Browser::openFromOutside(const std::vector<std::string>& urls, bool routed)
 {
-    std::vector<std::string> opening;
+    std::vector<std::string> here, opening;
     for (const auto& url : urls)
-        if (!(routed && routeOutside(url)) && !switchToOpenTab(url, 0, nullptr))
+        if (!(routed && routeOutside(url)))
+            here.push_back(url);
+    if (!here.empty())
+        openLastSessionFirst();
+    for (const auto& url : here)
+        if (!switchToOpenTab(url, 0, nullptr))
             opening.push_back(url);
     if (opening.empty())
         return fFocused;

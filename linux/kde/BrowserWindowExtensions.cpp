@@ -2,6 +2,7 @@
 // the actions' buttons in the toolbar and their popups, adding an extension
 // (from a file or a store page), and the list of extensions.
 #include "BrowserWindow.h"
+#include "PrivateDialogs.h"
 #include "Announce.h"
 
 #include "WebViewWidget.h"
@@ -13,7 +14,6 @@
 #include <QGroupBox>
 #include <QGuiApplication>
 #include <QLineEdit>
-#include <QFileDialog>
 #include <QFontMetrics>
 #include <QFrame>
 #include <QHBoxLayout>
@@ -21,9 +21,12 @@
 #include <QListWidget>
 #include <QMenu>
 #include <QMessageBox>
+#include "ConfirmLoss.h"
 #include <QPainter>
 #include <QPushButton>
+#include <QPointer>
 #include <QScreen>
+#include <QScrollArea>
 #include <QSplitter>
 #include <QVBoxLayout>
 #include <QStackedWidget>
@@ -35,6 +38,8 @@
 #include <algorithm>
 #include <cmath>
 #include <ctime>
+#include <functional>
+#include <memory>
 
 using summit::desktop::Browser;
 using summit::desktop::Extensions;
@@ -181,10 +186,20 @@ void FillSiteAccess(QDialog* dialog, const std::string& identifier)
             auto* item = new QListWidgetItem(label, sites);
             item->setData(Qt::UserRole, qt(origin));
         }
+        // What it asked for later and got (#1055).
+        for (const auto& permission : state->added) {
+            auto* item = new QListWidgetItem(QStringLiteral("%1  (allowed when it asked)").arg(qt(Extensions::permissionText(permission))), sites);
+            item->setData(Qt::UserRole + 1, qt(permission));
+        }
+        if (sites->count()) {
+            sites->setEnabled(true);
+            if (auto* remove = dialog->findChild<QPushButton*>(QStringLiteral("siteRemove")))
+                remove->setEnabled(true);
+        }
     }
     QString text = !state ? (extension && extension->loaded ? QStringLiteral("…") : QStringLiteral("It is not running."))
         : !state->error.empty() ? qt(state->error)
-        : !asks ? QStringLiteral("It asks for no sites.")
+        : !asks ? (state->granted.empty() ? QStringLiteral("It asks for no sites.") : QStringLiteral("Only on the sites you allowed when it asked."))
         : chosen == "click" ? QStringLiteral("It gets a site when you click its button there, until you leave the site.")
         : chosen == "sites" ? QStringLiteral("Only on the sites listed. On others, click its button to let it in.")
         : QStringLiteral("On every site it asks for.");
@@ -197,12 +212,13 @@ void FillSiteAccess(QDialog* dialog, const std::string& identifier)
 
 } // namespace
 
-// As other browsers: an extension with one item shows it in the menu itself,
-// one with more a submenu named after the extension.
+// As other browsers: an extension with one item shows it in the menu itself
+// (Bitwarden's has a submenu of its own), one with more a submenu named after
+// the extension.
 void addExtensionMenus(QMenu* menu, const std::vector<Extensions::ExtensionMenu>& menus)
 {
     for (auto& extension : menus) {
-        if (extension.items.size() == 1 && extension.items.front().items.empty())
+        if (extension.items.size() == 1)
             addItems(menu, extension.items);
         else if (!extension.items.empty())
             addItems(menu->addMenu(menuText(extension.name)), extension.items);
@@ -218,11 +234,13 @@ void BrowserWindow::showNotice(const QString& text)
     m_noticeTimer->start(6000);
 }
 
-void BrowserWindow::showUndoNotice(const QString& text)
+void BrowserWindow::showUndoNotice(const QString& text, std::function<void()> undo)
 {
-    // Its Undo link: the window's undoClose (connected where m_notice is made).
+    // Its Undo link: undo, or the window's undoClose (connected where m_notice
+    // is made).
+    m_noticeUndo = std::move(undo);
     m_notice->setTextFormat(Qt::RichText);
-    m_notice->setTextInteractionFlags(Qt::LinksAccessibleByMouse);
+    m_notice->setTextInteractionFlags(Qt::LinksAccessibleByMouse | Qt::LinksAccessibleByKeyboard);
     m_notice->setText(text.toHtmlEscaped() + QStringLiteral(" &nbsp;<a href=\"summit:undo\">Undo</a>"));
     m_notice->show();
     announce(this, text);
@@ -248,7 +266,7 @@ void BrowserWindow::extensionActionsChanged()
                     return;
                 }
         };
-        if (action.area == "menupanel") {
+        if (action.area == "menupanel" || (m_addressAside && action.area != "tabstrip" && action.area != "personaltoolbar")) {
             auto* item = menu->addAction(actionIcon(action, m_actionMenuButton), qt(action.title));
             item->setEnabled(action.enabled);
             item->setData(qt(action.extension));
@@ -297,8 +315,23 @@ void BrowserWindow::openExtensionPopup(const Extensions::Popup& popup)
     auto* layout = new QVBoxLayout(frame);
     layout->setContentsMargins(1, 1, 1, 1);
     auto* view = new WebViewWidget(popup.view, frame);
+    auto* notice = new QLabel(QString::fromUtf8(summit::kPreparingRules), frame);
+    notice->setObjectName(QStringLiteral("rulesNotice"));
+    notice->setAlignment(Qt::AlignCenter);
+    notice->setVisible(browser().extensions().popupPreparingRules());
+    layout->setSpacing(0);
+    layout->addWidget(notice);
     layout->addWidget(view);
-    frame->resize(362, 122);
+    auto* timer = new QTimer(frame);
+    connect(timer, &QTimer::timeout, frame, [frame, notice] {
+        bool preparing = browser().extensions().popupPreparingRules();
+        if (preparing == !notice->isHidden())
+            return;
+        notice->setVisible(preparing);
+        frame->resize(frame->width(), frame->height() + (preparing ? 1 : -1) * notice->sizeHint().height());
+    });
+    timer->start(500);
+    frame->resize(362, 122 + (notice->isHidden() ? 0 : notice->sizeHint().height()));
     // Under the action's button, right edges aligned.
     QWidget* anchor = m_actionBar;
     for (auto* bar : { m_actionBar, m_tabActions, m_bookmarkActions })
@@ -307,7 +340,8 @@ void BrowserWindow::openExtensionPopup(const Extensions::Popup& popup)
     for (auto* item : m_actionMenuButton->menu()->actions())
         if (item->data().toString() == qt(popup.extension)) anchor = m_actionMenuButton;
     QPoint corner = anchor->mapToGlobal(QPoint(anchor->width(), anchor->height()));
-    frame->move(corner.x() - frame->width(), corner.y());
+    // (Not past the window's left edge, from a button in the sidebar.)
+    frame->move(std::max(mapToGlobal(QPoint()).x(), corner.x() - frame->width()), corner.y());
     frame->setProperty("summitPopupAnchor", corner);
     // Closed by a click elsewhere or Escape: the popup goes (Extensions then
     // asks this window to take it away, which it has done).
@@ -327,16 +361,20 @@ void BrowserWindow::resizeExtensionPopup(const Extensions::Popup&, int width, in
 {
     if (!m_popup)
         return;
-    const QSize size(width + 2, height + 2);
+    // The page gets this size: what the frame draws and keeps free comes on top.
+    const QMargins frame = m_popup->contentsMargins() + m_popup->layout()->contentsMargins();
+    if (auto* notice = m_popup->findChild<QLabel*>(QStringLiteral("rulesNotice")); notice && !notice->isHidden())
+        height += notice->sizeHint().height();
+    const QSize size = QSize(width, height).grownBy(frame);
     if (m_popup->size() == size)
         return;
     const QPoint corner = m_popup->property("summitPopupAnchor").toPoint();
     // Qt 6.4's Wayland backend sets the popup's position only when it is mapped.
-    const bool remap = width + 2 != m_popup->width()
+    const bool remap = size.width() != m_popup->width()
         && QGuiApplication::platformName().startsWith(QStringLiteral("wayland"));
     if (remap)
         m_popup->hide();
-    m_popup->setGeometry(QRect(QPoint(corner.x() - size.width(), corner.y()), size));
+    m_popup->setGeometry(QRect(QPoint(std::max(mapToGlobal(QPoint()).x(), corner.x() - size.width()), corner.y()), size));
     if (remap)
         m_popup->show();
 }
@@ -375,6 +413,69 @@ void BrowserWindow::showExtensionApproval(const Extensions::Pending& pending)
     connect(box, &QMessageBox::finished, this, [box, add] { browser().extensions().approve(box->clickedButton() == add); });
     presentWindow();
     box->open();
+}
+
+std::function<void()> BrowserWindow::askExtensionAccess(const std::string& heading, const std::string& text, std::function<void(bool)> answer)
+{
+    auto* dialog = new QDialog(this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowTitle(QStringLiteral("Extension"));
+    auto* layout = new QVBoxLayout(dialog);
+    auto* title = new QLabel(qt(heading), dialog);
+    title->setTextFormat(Qt::PlainText);
+    title->setWordWrap(true);
+    QFont bold = title->font();
+    bold.setBold(true);
+    title->setFont(bold);
+    layout->addWidget(title);
+    // A long list scrolls: the buttons stay on the screen.
+    auto* list = new QLabel(qt(text));
+    list->setTextFormat(Qt::PlainText);
+    list->setWordWrap(true);
+    list->setAlignment(Qt::AlignTop | Qt::AlignLeading);
+    auto* scroll = new QScrollArea(dialog);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidgetResizable(true);
+    scroll->setWidget(list);
+    scroll->setMinimumWidth(420);
+    scroll->setMinimumHeight(std::min(300, list->heightForWidth(400) + 8));
+    layout->addWidget(scroll, 1);
+    auto* buttons = new QDialogButtonBox(dialog);
+    auto* deny = buttons->addButton(QStringLiteral("Don't Allow"), QDialogButtonBox::RejectRole);
+    auto* allow = buttons->addButton(QStringLiteral("Allow"), QDialogButtonBox::AcceptRole);
+    allow->setAutoDefault(false);
+    deny->setDefault(true);
+    layout->addWidget(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+    auto shared = std::make_shared<std::function<void(bool)>>(std::move(answer));
+    auto say = [shared](bool allowed) {
+        if (auto once = std::exchange(*shared, { }))
+            once(allowed);
+    };
+    connect(dialog, &QDialog::finished, dialog, [say](int result) { say(result == QDialog::Accepted); });
+    // Without an answer (the window went away): no.
+    connect(dialog, &QObject::destroyed, [say] { say(false); });
+    presentWindow();
+    dialog->open();
+    return [held = QPointer<QDialog>(dialog)] {
+        if (held)
+            held->reject();
+    };
+}
+
+void BrowserWindow::blockingNotice(const std::string& text, bool closable)
+{
+    if (text.empty()) {
+        m_blockingBar->hide();
+        return;
+    }
+    const bool changed = m_blockingBar->isHidden() || m_blockingNotice->text() != qt(text);
+    m_blockingNotice->setText(qt(text));
+    m_blockingClose->setVisible(closable);
+    m_blockingBar->show();
+    if (changed)
+        announce(this, qt(text));
 }
 
 void BrowserWindow::extensionStatus(const std::string& status)
@@ -432,6 +533,10 @@ void BrowserWindow::showExtensions()
     layout->addWidget(status);
     m_extensionsList = new QListWidget(dialog);
     m_extensionsList->setAlternatingRowColors(true);
+    // What is wrong with an extension can be a long line.
+    m_extensionsList->setWordWrap(true);
+    m_extensionsList->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_extensionsList->setResizeMode(QListView::Adjust);
     layout->addWidget(m_extensionsList, 1);
     auto* row = new QHBoxLayout;
     auto* add = new QPushButton(QIcon::fromTheme(QStringLiteral("list-add")), QStringLiteral("Add from File…"), dialog);
@@ -466,7 +571,7 @@ void BrowserWindow::showExtensions()
     switches->addStretch(1);
     layout->addLayout(switches);
 
-    auto* siteBox = new QGroupBox(QStringLiteral("Site access"), dialog);
+    auto* siteBox = new QGroupBox(QStringLiteral("Site Access"), dialog);
     siteBox->setObjectName(QStringLiteral("siteAccess"));
     auto* siteLayout = new QVBoxLayout(siteBox);
     auto* modeRow = new QHBoxLayout;
@@ -489,7 +594,9 @@ void BrowserWindow::showExtensions()
     host->setPlaceholderText(QStringLiteral("example.com"));
     auto* oneDay = new QCheckBox(QStringLiteral("For one day"), siteBox);
     auto* allow = new QPushButton(QStringLiteral("Allow"), siteBox);
-    auto* removeSite = new QPushButton(QStringLiteral("Remove Site"), siteBox);
+    auto* removeSite = new QPushButton(QStringLiteral("Remove"), siteBox);
+    removeSite->setObjectName(QStringLiteral("siteRemove"));
+    removeSite->setToolTip(QStringLiteral("Takes the chosen site or permission back"));
     addRow->addWidget(host, 1);
     addRow->addWidget(oneDay);
     addRow->addWidget(allow);
@@ -567,6 +674,10 @@ void BrowserWindow::showExtensions()
         auto identifier = chosen();
         if (!item || identifier.empty())
             return;
+        if (const auto permission = item->data(Qt::UserRole + 1).toString().toStdString(); !permission.empty()) {
+            QTimer::singleShot(0, this, [identifier, permission] { browser().extensions().revokePermission(identifier, permission); });
+            return;
+        }
         std::string origin = item->data(Qt::UserRole).toString().toStdString();
         QTimer::singleShot(0, this, [identifier, origin] { browser().extensions().revokeSite(identifier, origin); });
     });
@@ -592,7 +703,7 @@ void BrowserWindow::showExtensions()
         QTimer::singleShot(0, this, [identifier, allowed] { browser().extensions().setAllowedInPrivate(identifier, allowed); });
     });
     connect(add, &QPushButton::clicked, this, [this, dialog] {
-        QString path = QFileDialog::getOpenFileName(dialog, QStringLiteral("Add Extension"), QString(),
+        QString path = AskForFile(dialog, m_model->isPrivate(), false, QStringLiteral("Add Extension"), QString(),
             QStringLiteral("Extensions (*.xpi *.crx *.zip)"));
         if (!path.isEmpty())
             browser().extensions().install(path.toStdString(), m_model);
@@ -603,8 +714,8 @@ void BrowserWindow::showExtensions()
             return;
         QString identifier = item->data(Qt::UserRole).toString();
         QString name = item->data(Qt::UserRole + 1).toString();
-        if (QMessageBox::question(dialog, QStringLiteral("Remove Extension"),
-                QStringLiteral("Remove “%1” and the data it keeps?").arg(name)) == QMessageBox::Yes)
+        if (ConfirmLoss(dialog, QStringLiteral("Remove Extension"),
+                QStringLiteral("Remove “%1” and the data it keeps?").arg(name), QStringLiteral("Remove Extension")))
             browser().extensions().remove(identifier.toStdString());
     });
     connect(dialog, &QObject::destroyed, this, [this] { m_extensionsList = nullptr; });
@@ -712,6 +823,8 @@ void BrowserWindow::fillExtensionsList()
             detail += QStringLiteral(" — ") + qt(extension.error);
         else if (!extension.loaded)
             detail += QStringLiteral(" — starting…");
+        else if (const auto reason = extensions.blockingFaultReason(extension.identifier); !reason.empty())
+            detail += QStringLiteral(" — ") + qt(reason);
         if (extension.entry.allowPrivateBrowsing)
             detail += QStringLiteral(" — runs in private windows");
         if (auto* waiting = extensions.waitingUpdate(extension.identifier)) {
@@ -734,23 +847,28 @@ void BrowserWindow::fillExtensionsList()
     }
 }
 
-void BrowserWindow::confirm(const std::string& title, const std::string& message, const std::string& accept, std::function<void(bool)> answer)
+void confirmOver(QWidget* parent, const std::string& title, const std::string& message, const std::string& accept, std::function<void(bool)> answer)
 {
-    auto* box = new QMessageBox(QMessageBox::Question, qt(title), qt(message), QMessageBox::NoButton, this);
+    auto* box = new QMessageBox(QMessageBox::Question, qt(title), qt(message), QMessageBox::NoButton, parent);
     box->setAttribute(Qt::WA_DeleteOnClose);
     auto* yes = box->addButton(qt(accept), QMessageBox::DestructiveRole);
     box->addButton(QMessageBox::Cancel);
     box->setDefaultButton(QMessageBox::Cancel);
     auto shared = std::make_shared<std::function<void(bool)>>(std::move(answer));
-    connect(box, &QMessageBox::finished, this, [box, yes, shared](int) {
+    QObject::connect(box, &QMessageBox::finished, parent, [box, yes, shared](int) {
         if (*shared) {
             auto once = std::move(*shared);
             *shared = nullptr;
             once(box->clickedButton() == yes);
         }
     });
-    presentWindow();
     box->open();
+}
+
+void BrowserWindow::confirm(const std::string& title, const std::string& message, const std::string& accept, std::function<void(bool)> answer)
+{
+    presentWindow();
+    confirmOver(this, title, message, accept, std::move(answer));
 }
 
 void BrowserWindow::confirmWithOption(const std::string& title, const std::string& message, const std::string& accept,

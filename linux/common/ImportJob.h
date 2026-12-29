@@ -23,6 +23,10 @@ public:
         std::vector<std::string> done, notes;
         bool cancelled = false;
         uint64_t window = 0; // the last one opened for tabs, in front now
+        // The browser's search engine (#827), when Summit does not use it
+        // yet: the window offers it by name, with engineText before it.
+        std::optional<summit::importing::FoundEngine> engine;
+        std::string engineText;
     };
     // Starts reading in a thread of its own. Both callbacks run on the main
     // loop: askPassword wants Firefox's primary password (again: the last one
@@ -31,6 +35,8 @@ public:
     static std::shared_ptr<ImportJob> start(const summit::importing::Source&, uint32_t kinds,
         std::function<void(bool again)> askPassword, std::function<void(const Report&)> finished);
     void answerPassword(std::optional<std::string>);
+    // The offered engine becomes Summit's. Says so, or what went wrong.
+    static std::string useEngine(const summit::importing::FoundEngine&);
     // Nothing is stored after this unless storing had begun.
     void cancel();
 
@@ -45,6 +51,7 @@ private:
     std::function<void(bool)> fAskPassword;
     std::function<void(const Report&)> fFinished;
     std::unique_ptr<summit::importing::Imported> fImported;
+    summit::importing::EngineAnswer fEngine;
     struct BookmarkPart;
     std::shared_ptr<BookmarkPart> fBookmarks;
     Report fReport;

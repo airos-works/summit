@@ -7,6 +7,7 @@
 #include "Preferences.h"
 
 #include "core/Address.h"
+#include "core/SearchSuggest.h"
 #include "core/SiteSearch.h"
 
 #include <algorithm>
@@ -119,6 +120,7 @@ void ShowEngineDialog(GtkWidget* parent, const summit::CustomEngine& engine, std
 // Preferences' two engine menus and the list of own engines, one filled from
 // what the others change. Lives with the list's group.
 struct EngineRows {
+    AdwSwitchRow* suggest = nullptr; // names the engine
     AdwComboRow *search = nullptr, *privateSearch = nullptr;
     AdwPreferencesGroup* group = nullptr;
     std::vector<GtkWidget*> rows;
@@ -174,6 +176,13 @@ struct EngineRows {
             rows.push_back(row);
         }
         filling = false;
+        nameEngine();
+    }
+
+    void nameEngine()
+    {
+        if (suggest)
+            adw_action_row_set_subtitle(ADW_ACTION_ROW(suggest), summit::SearchSuggestionsNote(summit::CurrentSearchEngine()).c_str());
     }
 
     void addRow(const summit::CustomEngine& engine)
@@ -256,6 +265,7 @@ GtkWidget* AddSearchEngineRows(AdwPreferencesGroup* browsing)
             return;
         browser().profile().ChooseSearchEngine(self->ids[selected]);
         browser().saveSoon();
+        self->nameEngine();
     }));
     // #624: private windows' own engine.
     state->privateSearch = combo("Search engine in private windows", G_CALLBACK(+[](AdwComboRow* row, GParamSpec*, GtkWidget* group) {
@@ -278,6 +288,17 @@ GtkWidget* AddSearchEngineRows(AdwPreferencesGroup* browsing)
         browser().saveSoon();
     }), nullptr);
     adw_preferences_group_add(browsing, open);
+    // #825: off unless the person turns it on, as what is typed goes to the engine.
+    auto* suggest = adw_switch_row_new();
+    state->suggest = ADW_SWITCH_ROW(suggest);
+    adw_preferences_row_set_use_markup(ADW_PREFERENCES_ROW(suggest), FALSE);
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(suggest), "Show suggestions from the search engine");
+    adw_switch_row_set_active(ADW_SWITCH_ROW(suggest), browser().profile().searchSuggestions);
+    g_signal_connect(suggest, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer) {
+        browser().profile().searchSuggestions = adw_switch_row_get_active(row);
+        browser().saveSoon();
+    }), nullptr);
+    adw_preferences_group_add(browsing, suggest);
 
     adw_preferences_group_set_title(state->group, "Your Search Engines");
     adw_preferences_group_set_description(state->group, "Type a site's address or an engine's keyword in the address field and press Tab to search only there.");
@@ -332,7 +353,7 @@ void BrowserWindow::addSearchEngine()
             return;
         }
         auto* dialog = adw_alert_dialog_new("Add Search Engine", "This page offers several.");
-        adw_alert_dialog_add_response(ADW_ALERT_DIALOG(dialog), "cancel", "Cancel");
+        adw_alert_dialog_add_response(ADW_ALERT_DIALOG(dialog), "cancel", "_Cancel");
         for (size_t i = 0; i < links.size(); ++i) {
             // A response's label is a mnemonic: a "_" of the title's is two.
             std::string label;
@@ -384,12 +405,9 @@ void BrowserWindow::showSiteSearch()
     gtk_label_set_width_chars(GTK_LABEL(fSiteChip), std::min<int>(g_utf8_strlen(label.c_str(), -1), 9));
     gtk_widget_set_visible(fSiteChip, !label.empty());
     gtk_entry_set_placeholder_text(GTK_ENTRY(fAddress), label.empty() ? "Search or enter an address" : "What to search for");
-    if (label.empty())
-        gtk_accessible_reset_property(GTK_ACCESSIBLE(fAddress), GTK_ACCESSIBLE_PROPERTY_LABEL);
-    else {
-        gtk_accessible_update_property(GTK_ACCESSIBLE(fAddress), GTK_ACCESSIBLE_PROPERTY_LABEL, label.c_str(), -1);
+    NameField(fAddress, label.empty() ? "Address and search" : label.c_str());
+    if (!label.empty())
         Announce(GTK_ACCESSIBLE(fAddress), label.c_str(), GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_MEDIUM);
-    }
 }
 
 void BrowserWindow::setAddressText(const std::string& text)

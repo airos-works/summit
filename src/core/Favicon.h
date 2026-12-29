@@ -34,7 +34,7 @@ bool IsIco(std::string_view data);
 // The entry closest to wanted pixels (preferring larger over smaller, then
 // deeper colour). PNG entries still need an image decoder.
 IcoEntry SelectIcoEntry(std::string_view data, int wanted = 32);
-// Decodes an uncompressed 1/4/8/24/32-bit DIB from an .ico, with its mask.
+// Decodes an uncompressed 1/4/8/16/24/32-bit DIB from an .ico, including colour and transparency masks.
 bool DecodeDIB(std::string_view dib, Image& out);
 // Whether the data is an SVG image (an <svg> element near the start).
 bool IsSvg(std::string_view data);
@@ -47,7 +47,11 @@ Image ScaleImage(const Image& image, int size);
 // An uncompressed (stored-deflate) RGBA PNG; small icons need nothing better.
 std::string EncodePNG(const Image& image);
 std::string Base64(std::string_view data);
-// The lowercase host of an http(s) URL, the key icons are cached under, or
-// empty. The result only contains [a-z0-9.-_] so it is also a file name.
+// The lowercase host of an http(s) URL, or empty. The result only contains
+// [a-z0-9.-_] so it is also a file name.
+std::string FaviconHost(std::string_view url);
+// What a page's icon is cached under: its host, and for the programs of
+// docs.google.com, which have different icons, a name of their own below it
+// (document.docs.google.com). The site of the name is always the page's.
 std::string FaviconKey(std::string_view url);
 }

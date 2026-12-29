@@ -1,11 +1,15 @@
 // Summit for Linux: feeds (#335). See Feeds.h.
 #include "Feeds.h"
+#include "FileWork.h"
 
 #include "Browser.h"
 #include "Pages.h"
+#include "WorldScripts.h"
+#include "core/LogText.h"
 #include "core/OwnConnections.h"
 #include "core/ReadingList.h"
 #include "core/NetworkSettings.h"
+#include "core/OwnRequest.h"
 
 #include <curl/curl.h>
 #include <nlohmann/json.hpp>
@@ -85,8 +89,7 @@ std::string Host(const std::string& url)
 
 std::string CurrentURL(const Tab& tab)
 {
-    const char* current = tab.view() ? webkit_web_view_get_uri(tab.view()) : nullptr;
-    return current ? current : tab.url();
+    return tab.url();
 }
 
 bool HasScheme(const std::string& target, const char* scheme)
@@ -177,45 +180,24 @@ size_t Header(char* data, size_t size, size_t count, void* context)
 
 Feeds::Response Feeds::get(const std::string& url, const std::string& etag, const std::string& lastModified)
 {
-    static std::once_flag initialized;
-    std::call_once(initialized, [] { curl_global_init(CURL_GLOBAL_DEFAULT); });
     Response response;
     // Summit's own connections (#625): said beside the feed.
     if (!summit::OwnConnectionAllowed("feeds")) {
         response.error = summit::OwnConnectionOffText("feeds");
         return response;
     }
-    std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
-    if (!curl) {
+    summit::network::OwnRequest request(url);
+    auto* handle = request.Handle();
+    if (!handle) {
         response.error = "Could not start the request.";
         return response;
     }
-    auto* handle = curl.get();
     Headers headers;
-    curl_easy_setopt(handle, CURLOPT_URL, url.c_str());
-    // Preferences' proxy, the generic user agent and TLS 1.2 or later of all
-    // Summit's own requests (#417).
-    summit::network::ApplyToCurl(handle, url);
-    curl_easy_setopt(handle, CURLOPT_USERAGENT, summit::network::kBackgroundUserAgent);
-    curl_easy_setopt(handle, CURLOPT_SSLVERSION, static_cast<long>(CURL_SSLVERSION_TLSv1_2));
-    curl_easy_setopt(handle, CURLOPT_PROTOCOLS_STR, "http,https");
-    curl_easy_setopt(handle, CURLOPT_REDIR_PROTOCOLS_STR, "http,https");
-    curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(handle, CURLOPT_MAXREDIRS, 5L);
+    request.Protocols("http,https", summit::network::RedirectProtocols(url), 5);
+    request.Body(Body, &response.body);
+    request.TimeLimit(std::chrono::seconds(45));
     curl_easy_setopt(handle, CURLOPT_ACCEPT_ENCODING, "");
     curl_easy_setopt(handle, CURLOPT_CONNECTTIMEOUT, 15L);
-    curl_easy_setopt(handle, CURLOPT_TIMEOUT, 45L);
-    curl_easy_setopt(handle, CURLOPT_NOSIGNAL, 1L);
-    // Summit's libcurl has no bundle path: the distribution's roots.
-    for (const char* bundle : { "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem",
-             "/etc/ssl/cert.pem" }) {
-        if (access(bundle, R_OK) == 0) {
-            curl_easy_setopt(handle, CURLOPT_CAINFO, bundle);
-            break;
-        }
-    }
-    curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, Body);
-    curl_easy_setopt(handle, CURLOPT_WRITEDATA, &response.body);
     curl_easy_setopt(handle, CURLOPT_HEADERFUNCTION, Header);
     curl_easy_setopt(handle, CURLOPT_HEADERDATA, &headers);
     curl_slist* list = curl_slist_append(nullptr,
@@ -226,18 +208,18 @@ Feeds::Response Feeds::get(const std::string& url, const std::string& etag, cons
         list = curl_slist_append(list, ("If-Modified-Since: " + lastModified).c_str());
     std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> requestHeaders(list, curl_slist_free_all);
     curl_easy_setopt(handle, CURLOPT_HTTPHEADER, list);
-    const CURLcode result = curl_easy_perform(handle);
-    curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &response.status);
-    char* effective = nullptr;
-    if (curl_easy_getinfo(handle, CURLINFO_EFFECTIVE_URL, &effective) == CURLE_OK && effective)
-        response.finalURL = effective;
+    const CURLcode result = request.Perform();
+    response.status = request.Status();
+    response.finalURL = request.URL();
     response.etag = headers.etag;
     response.lastModified = headers.lastModified;
     response.maxAge = headers.maxAge;
     if (result == CURLE_WRITE_ERROR)
         response.error = "The feed is larger than 8 MB.";
+    else if (result == CURLE_UNSUPPORTED_PROTOCOL)
+        response.error = "The server sent this feed on to an address that is not https.";
     else if (result != CURLE_OK)
-        response.error = curl_easy_strerror(result);
+        response.error = request.Error();
     else if (response.status >= 400)
         response.error = "The server answered " + std::to_string(response.status) + ".";
     return response;
@@ -265,6 +247,9 @@ void Feeds::fetch(const std::string& url, const std::string& etag, const std::st
 
 void Feeds::tick(bool force, const std::string& only)
 {
+    // Only Tor windows (#831).
+    if (!force && summit::ScheduledConnectionsWait())
+        return;
     const int64_t now = std::time(nullptr);
     std::vector<summit::FeedSubscription> feeds = force ? fStore->Feeds() : fStore->Due(now);
     if (force && !only.empty())
@@ -319,8 +304,8 @@ void Feeds::fetched(const std::string& id, Response& response)
         }
         subscription.nextCheck = summit::NextFeedCheck(subscription, parsed, now);
     });
-    std::fprintf(stderr, "Summit feeds: %s: %s, %zu new\n", feed->url.c_str(),
-        parsed ? (response.status == 304 ? "not modified" : "fetched") : problem.c_str(), added.size());
+    std::fprintf(stderr, "Summit feeds: %s: %s, %zu new\n", log::Address(feed->url),
+        parsed ? (response.status == 304 ? "not modified" : "fetched") : log::Private(problem), added.size());
     if (!added.empty() && !firstFetch && feed->notify)
         if (auto current = fStore->Find(id))
             notify(*current, added);
@@ -553,7 +538,7 @@ void Feeds::tabLoaded(Tab& tab)
         std::string url;
     };
     auto* context = new Context { this, fAlive, tab.window().id(), tab.id(), url };
-    webkit_web_view_evaluate_javascript(tab.view(), kProbeScript, -1, "summit-feeds", nullptr, nullptr,
+    webkit_web_view_evaluate_javascript(tab.view(), kProbeScript, -1, HeldWorld("summit-feeds"), nullptr, nullptr,
         [](GObject* object, GAsyncResult* result, gpointer data) {
             std::unique_ptr<Context> context(static_cast<Context*>(data));
             g_autoptr(JSCValue) value = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(object), result, nullptr);
@@ -767,19 +752,27 @@ void Feeds::importOPML(Tab& tab)
     if (!delegate)
         return;
     std::weak_ptr<bool> alive = fAlive;
-    const uint64_t windowId = tab.window().id(), tabId = tab.id();
-    delegate->chooseFile("Import Feeds (OPML)", false, {}, [this, alive, windowId, tabId](const std::string& path) {
+    const uint64_t windowId = tab.window().id();
+    delegate->chooseFile("Import Feeds (OPML)", false, {}, [this, alive, windowId](const std::string& path) {
         auto still = alive.lock();
         if (path.empty() || !still || !*still)
             return;
-        std::ifstream file(path, std::ios::binary);
-        std::ostringstream text;
-        text << file.rdbuf();
-        const auto feeds = summit::ParseOPML(text.str());
-        std::string message;
-        if (feeds.empty())
-            message = "The file lists no feeds Summit can follow.";
-        else {
+        auto read = std::make_shared<decltype(summit::ParseOPML({}))>();
+        WorkOnFile(path, [path, read] {
+            std::ifstream file(path, std::ios::binary);
+            std::ostringstream text;
+            text << file.rdbuf();
+            *read = summit::ParseOPML(text.str());
+            return std::string(read->empty() ? "The file lists no feeds Summit can follow." : "");
+        }, [this, alive, windowId, read](std::string message) {
+            auto still = alive.lock();
+            if (!still || !*still)
+                return;
+            const auto& feeds = *read;
+            if (feeds.empty()) {
+                fBrowser.tell(windowId, message);
+                return;
+            }
             size_t added = 0;
             for (const auto& feed : feeds) {
                 if (fStore->FindURL(feed.url))
@@ -791,10 +784,8 @@ void Feeds::importOPML(Tab& tab)
                 + (added < feeds.size() ? " (" + std::to_string(feeds.size() - added) + " followed already)" : std::string());
             tick(true);
             changed(false);
-        }
-        for (auto& window : fBrowser.windows())
-            if (window->id() == windowId && window->find(tabId))
-                tellWindow(*window->find(tabId), message);
+            fBrowser.tell(windowId, message);
+        });
     });
 }
 
@@ -804,23 +795,20 @@ void Feeds::exportOPML(Tab& tab)
     if (!delegate)
         return;
     std::weak_ptr<bool> alive = fAlive;
-    const uint64_t windowId = tab.window().id(), tabId = tab.id();
-    delegate->chooseFile("Export Feeds (OPML)", true, "feeds.opml", [this, alive, windowId, tabId](const std::string& path) {
+    const uint64_t windowId = tab.window().id();
+    delegate->chooseFile("Export Feeds (OPML)", true, "feeds.opml", [this, alive, windowId](const std::string& path) {
         auto still = alive.lock();
         if (path.empty() || !still || !*still)
             return;
         const auto feeds = fStore->Feeds();
-        const auto text = summit::ExportOPML(feeds);
-        g_autoptr(GError) error = nullptr;
-        std::string message;
-        if (!g_file_set_contents(path.c_str(), text.data(), text.size(), &error))
-            message = "Could not write " + path + ".";
-        else
-            message = "Exported " + std::to_string(feeds.size()) + (feeds.size() == 1 ? " feed to " : " feeds to ")
-                + std::filesystem::path(path).filename().string();
-        for (auto& window : fBrowser.windows())
-            if (window->id() == windowId && window->find(tabId))
-                tellWindow(*window->find(tabId), message);
+        WorkOnFile(path, [path, text = summit::ExportOPML(feeds), count = feeds.size()] {
+            if (const auto error = WriteWholeFile(path, text); !error.empty())
+                return "Could not export the feeds: " + error;
+            return "Exported " + std::to_string(count) + (count == 1 ? " feed to " : " feeds to ") + std::filesystem::path(path).filename().string() + ".";
+        }, [this, alive, windowId](std::string message) {
+            if (auto still = alive.lock(); still && *still)
+                fBrowser.tell(windowId, message);
+        });
     });
 }
 

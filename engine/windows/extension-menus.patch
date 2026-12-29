@@ -1,0 +1,62 @@
+--- a/Source/WebKit/UIProcess/Extensions/wpe/ExtensionWebViewWPE.cpp
++++ b/Source/WebKit/UIProcess/Extensions/wpe/ExtensionWebViewWPE.cpp
+@@ -156,6 +156,12 @@
+ 
+ void refreshExtensionMenusHaiku(WebExtensionContext& context)
+ {
++#if PLATFORM(WIN)
++    // Windows' menu stays as it was opened: new items would take away the
++    // tokens of those on screen. The next menu has the changes.
++    UNUSED_PARAM(context);
++    return;
++#endif
+     auto& menu = shownExtensionMenuWPE();
+     if (!menu || !menu->shown.containsIf([&](auto& item) { return item.get() == &context; }))
+         return;
+--- a/Source/WebKit/UIProcess/WebContextMenuProxy.cpp
++++ b/Source/WebKit/UIProcess/WebContextMenuProxy.cpp
+@@ -36,6 +36,12 @@
+ 
+ namespace WebKit {
+ 
++#if USE(SUMMIT_EXTENSIONS) && PLATFORM(WIN)
++// ExtensionWebViewWPE.cpp: the extensions' items of this menu are made here and
++// asked for by the application as it puts its own items in.
++void extensionContextMenuShownWPE(WebPageProxy&, const ContextMenuContextData&, const FrameInfoData&);
++#endif
++
+ WebContextMenuProxy::WebContextMenuProxy(WebPageProxy& page, FrameInfoData&& frameInfo, ContextMenuContextData&& context, const UserData& userData)
+     : m_context(WTF::move(context))
+     , m_userData(userData)
+@@ -61,6 +67,9 @@
+     if (!page)
+         return;
+ 
++#if USE(SUMMIT_EXTENSIONS) && PLATFORM(WIN)
++    extensionContextMenuShownWPE(*page, m_context, m_frameInfo);
++#endif
+     Ref contextMenuListener = WebContextMenuListenerProxy::create(*this);
+     m_contextMenuListener = contextMenuListener.copyRef();
+     page->contextMenuClient().getContextMenuFromProposedMenu(*page, proposedItems(), contextMenuListener, m_context.webHitTestResultData().value(),
+--- a/Source/WebKit/UIProcess/win/WebContextMenuProxyWin.cpp
++++ b/Source/WebKit/UIProcess/win/WebContextMenuProxyWin.cpp
+@@ -36,6 +36,9 @@
+ #include "WebProcessProxy.h"
+ 
+ namespace WebKit {
++#if USE(SUMMIT_EXTENSIONS) && PLATFORM(WIN)
++void extensionContextMenuClosedWPE(); // ExtensionWebViewWPE.cpp
++#endif
+ using namespace WebCore;
+ 
+ static HMENU createMenu(const ContextMenuContextData &context)
+@@ -103,6 +106,9 @@
+     m_tracking = true;
+     ::TrackPopupMenuEx(m_menu, flags, pt.x, pt.y, wnd, nullptr);
+     m_tracking = false;
++#if USE(SUMMIT_EXTENSIONS) && PLATFORM(WIN)
++    extensionContextMenuClosedWPE(); // menus.onHidden; the chosen item comes after it
++#endif
+ }
+ 
+ WebContextMenuProxyWin::WebContextMenuProxyWin(WebPageProxy& page, FrameInfoData&& frameInfo, ContextMenuContextData&& context, const UserData& userData)

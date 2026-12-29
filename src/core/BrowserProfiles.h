@@ -36,6 +36,10 @@ struct BrowserProfiles {
     static constexpr const char* kDefaultID = "default";
     // The default profile first, then the others in the order they were made.
     std::vector<BrowserProfile> entries;
+    // Profiles that were deleted while something of theirs may be left (#826):
+    // Summit was ended halfway, or a file or the keyring could not be reached.
+    // Finished at the next start; no new profile gets one of these identifiers.
+    std::vector<std::string> deleting;
 
     // base is the default profile's folder. A missing or unreadable file
     // gives the default profile alone; a damaged entry is left out.
@@ -64,6 +68,10 @@ struct BrowserProfiles {
     // "work2" when taken). Returns it.
     const BrowserProfile& Add(const std::string& name, const std::string& color);
     bool Remove(const std::string& id);
+    // Remove, noting it in deleting before anything of it is erased; and once
+    // nothing is left.
+    bool BeginDeleting(const std::string& id);
+    bool FinishDeleting(const std::string& id);
     // The colour a new profile gets: the first that no profile has yet.
     std::string UnusedColor() const;
 };

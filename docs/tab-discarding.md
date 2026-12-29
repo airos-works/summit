@@ -83,13 +83,23 @@ memory their allocators hold back to the system (`BWebKitReleaseFreeMemory()`
 on air/OS, `webkit_summit_release_free_memory()` on Linux; see
 performance.md, 17 December 2026).
 
-Unloading by hand: **Unload Tab** and **Unload Other Tabs** (#633, the
-tabs on screen, pinned to the window's tiles, playing, capturing or hidden
-by an extension stay) in the tab menu. Closing a pinned tab unloads it and
-takes it back to its pinned page (#632, `BrowserWindow::ResetPinnedTab`,
-which calls `DiscardTab(id, true)`: the user's close also stops a pinned
-tab's sound or capture). Unloaded tabs are drawn faded, their icons greyed
-(`MakeFadedIcon` in `Chrome.cpp`).
+Unloading by hand: **Unload Tab** and **Unload Other Tabs** (#633, the tabs on
+screen, pinned to the window's tiles, playing, capturing or hidden by an
+extension stay) in the tab menu, on air/OS as **Unload ▸** This Tab and Other
+Tabs. On Linux (#919) Unload Tab names what would
+end with the page (sound, the camera, microphone or screen, typed text; a
+running download goes on without it) and asks, with **Unload Anyway**; Unload
+Other Tabs and a group's Unload Tabs leave such tabs awake and say how many,
+and why. All that applies is named, typed text first: it alone cannot be made
+good. Task Manager and the notice about a busy tab ask too, once for all their
+tabs. A page that does not answer within two seconds counts as one that may
+hold typed text. The reasons and words are shared (`energy::UnloadLosses`,
+`UnloadWarning`, `UnloadedText` in `src/core/EnergySaver.h`). Closing a pinned
+tab unloads it and takes it back to its pinned page (#632,
+`BrowserWindow::ResetPinnedTab`, which calls `DiscardTab(id, true)`: the
+user's close also stops a pinned tab's sound or capture). Unloaded tabs are
+drawn faded, their icons greyed (`MakeFadedIcon` in `Chrome.cpp`). On
+Android a group's Unload Tabs asks and says the same (`TabGroups.unload`).
 
 **Close tabs not used for** (#633, browser-ui.md) closes tabs, unlike
 unloading: they go to History › Recently Cleaned. Each tab's last use is
@@ -126,20 +136,29 @@ event (on `document`) before it stops and `resume` when it goes on.
   wakes it for 30 s. Selecting it (or showing it in Split View) wakes it
   before it is drawn; a navigation wakes it too.
 - **Never frozen** (the browser's rules, `BrowserWindow::FreezeExempt` on
-  air/OS): tabs on screen (selected, in a shown Split View, previewed), tabs
-  playing sound, capturing the camera, microphone or screen or keeping the
+  air/OS): tabs on screen (selected, in a shown Split View, previewed),
+  pinned tabs (#801), tabs playing sound, capturing the camera, microphone or screen or keeping the
   screen on, Summit's own and extension pages, tabs with Developer Tools, a
   waiting dialog, Reader view, Picture in Picture or full screen, and pages
   of sites allowed to send notifications. Linux's `Browser::freezeExempt`
   checks what its front ends know: sound, capture, Summit's own and
-  extension pages, Reader view, Split View, Picture in Picture and the
-  notification permission (Developer Tools are the engine's check).
+  extension pages, pinned tabs, Reader view, Split View, Picture in Picture
+  and the notification permission (Developer Tools are the engine's check).
 - **Refused by the engine** (it answers why and the browser asks again a
   minute later): pages that load (the document or any request, `fetch()`
   and uploads included), hold a WebSocket, WebTransport, WebRTC or
   EventSource connection, have an XMLHttpRequest under way, hold or wait for
   a Web Lock, have an IndexedDB transaction open, are inspected (Web
-  Inspector, MCP page tools) or driven by WebDriver.
+  Inspector, MCP page tools), use a device (WebHID, Web Bluetooth, WebUSB)
+  or are driven by WebDriver.
+- **Pages that never finish loading** (#801): small requests alone keep a
+  page awake for three minutes in the background, or ten when its `load`
+  event has not come yet; after that it freezes with them open. A page is
+  still loading, however long it takes, while its own document arrives,
+  while it sends 256 KB or more, or while a script's `fetch()` has brought
+  256 KB or more or is ten seconds old, so an upload, a download and a page
+  that waits for news (long polling) go on.
+  `SUMMIT_FREEZE_ENDLESS_LOADING=0` turns this rule off.
 
 Preferences › Browsing › Memory has the switch ("Freeze tabs left in the
 background for 5 minutes", on by default; the profile's `freezeHiddenTabs`),
@@ -163,6 +182,10 @@ script runner; dedicated workers, which upstream suspends only for the
 back/forward cache); media elements pause their players
 (`HTMLMediaElement::suspend`; the page still sees them play, and they go on
 when it resumes).
+Resuming starts the page's CSS animations. A page that wakes in the background
+is still hidden, so `resume()` stops them again (#692). On Windows each such
+page kept a core busy for the whole wake; Linux, measured too, showed no cost.
+Showing the page starts them, as for any hidden tab.
 When a frozen page runs again, for a wake or for good, the timers that fell
 due while it was frozen run at once (`dom/EventLoop.cpp` asks
 `summitResumingFrozenPage`), not after the time they had left when it froze,
@@ -187,8 +210,48 @@ Summit's own and extension pages, the notification permission). The switch is
 **Preferences → Tabs → Freeze tabs left in the background for 5 minutes**;
 `SUMMIT_FREEZE_TRACE` names a file the answers are added to.
 
-Android: not wired. It keeps only 2-8 pages loaded and discards the rest
-(android.md › Tabs and memory).
+On Android (#1105), `HiddenPages.kt` uses the same `TabFreezer` while Summit
+is in front. Android can suspend the app's processes when it goes into the
+background. The switch is **Settings → Tabs and appearance → Freeze tabs
+left in the background for 5 minutes**.
+
+Summit keeps pinned tabs, the reader, previews, picture in picture, its own
+pages and extension pages awake. The same goes for pages playing sound,
+holding the media controls, capturing sound or video, uploading, downloading
+or allowed to send notifications. Before freezing a page, Summit checks for
+edited forms. A page with unsaved input keeps running.
+
+### Android measurements (#1105)
+
+On 27 December 2026 an Android 13 x86_64 emulator with 8.5 GiB of RAM
+kept six tabs loaded. The visible tab was idle. Two hidden pages each ran
+20 timers at 100 ms intervals, two immediately fetched another small local
+file after every response, and one worker spent 20 ms of every 100 ms busy.
+The table sums user and system CPU time across all nine Summit processes
+over a minute, as a percentage of one core.
+
+| While Summit was in front | CPU |
+| --- | ---: |
+| Before Android used the freezer | 180.3% |
+| After five minutes, timers and worker frozen, both fetch loops still loading | 63.8% |
+| After eight minutes, all five frozen | 0.8% |
+
+The three-minute grace period for small requests starts when the engine
+first refuses a freeze. The server saw both loops stop. Showing the worker
+tab resumed the same document. The host load varied between runs, so these
+numbers describe this workload, not an estimate of battery life.
+
+In separate runs an edited form and a page producing sound stayed awake.
+An 8 MB upload and a 384 KiB download both finished while hidden and their
+tabs froze afterwards. A connected WebRTC data channel kept delivering
+messages while hidden on Android 16 (`SUMMIT_FREEZE_AFTER_S=7`).
+
+On Android 13, switching between a worker tab and an idle tab with a
+seven-second freeze delay, the median time from issuing the tap on the
+worker's card to its `visibilitychange` reaching a local server was 183 ms
+frozen and 180 ms awake. Ten switches each, alternating after one warm-up
+switch. This includes input delivery and the request. It measures when the
+page responds, not when the screen presents the frame.
 
 ### Measured (air/OS VM)
 

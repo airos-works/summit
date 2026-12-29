@@ -1,10 +1,13 @@
 // Preferences › Shortcuts (ShortcutsPreferences.h, #642).
 #if SUMMIT_MODERN_WEBKIT
 #include "ShortcutsPreferences.h"
+#include "FontSize.h"
 #include "ExtensionInstaller.h"
 #include "ExtensionShortcuts.h"
+#include "LossAlert.h"
 #include "Messages.h"
 #include "MousePreferences.h"
+#include "ScrollingPanel.h"
 #include "SharedProfile.h"
 #include "ShortcutKeys.h"
 #include "core/Commands.h"
@@ -76,17 +79,17 @@ ShortcutsPreferences::ShortcutsPreferences(BMessenger owner, std::shared_ptr<Sha
     fSearch = new BTextControl("shortcuts-search", "Search:", "", nullptr);
     fSearch->SetModificationMessage(new BMessage(kSearchChanged));
     fList = new BColumnListView("shortcuts-list", B_NAVIGABLE, B_FANCY_BORDER, true);
-    fList->AddColumn(new BStringColumn("Command", 230, 80, 500, B_TRUNCATE_END), kCommandColumn);
-    fList->AddColumn(new BStringColumn("Keys", 130, 60, 300, B_TRUNCATE_END), kKeysColumn);
-    fList->AddColumn(new BStringColumn("When a page uses them", 220, 80, 500, B_TRUNCATE_END), kPolicyColumn);
+    fList->AddColumn(new BStringColumn("Command", Scaled(230), Scaled(80), Scaled(500), B_TRUNCATE_END), kCommandColumn);
+    fList->AddColumn(new BStringColumn("Keys", Scaled(130), Scaled(60), Scaled(300), B_TRUNCATE_END), kKeysColumn);
+    fList->AddColumn(new BStringColumn("When a page uses them", Scaled(220), Scaled(80), Scaled(500), B_TRUNCATE_END), kPolicyColumn);
     fList->SetSelectionMessage(new BMessage(kSelected));
     fList->SetInvocationMessage(new BMessage(kRecord));
-    fList->SetExplicitMinSize(BSize(560, 260));
-    fRecord = new BButton("shortcuts-record", "Record Keys…", new BMessage(kRecord));
+    fList->SetExplicitMinSize(ScaledListSize(560, 260));
+    fRecord = new BButton("shortcuts-record", "Record keys…", new BMessage(kRecord));
     fClear = new BButton("shortcuts-clear", "Clear", new BMessage(kClear));
     fReset = new BButton("shortcuts-reset", "Reset", new BMessage(kReset));
-    fResetAll = new BButton("shortcuts-reset-all", "Reset All…", new BMessage(kResetAll));
-    fExtensions = new BButton("shortcuts-extensions", "Extension Shortcuts…", new BMessage(kOpenExtensionShortcuts));
+    fResetAll = new BButton("shortcuts-reset-all", "Reset all…", new BMessage(kResetAll));
+    fExtensions = new BButton("shortcuts-extensions", "Extension shortcuts…", new BMessage(kOpenExtensionShortcuts));
     auto* policies = new BPopUpMenu("—");
     for (auto policy : { shortcuts::Policy::Browser, shortcuts::Policy::Ask, shortcuts::Policy::Page }) {
         auto* message = new BMessage(kPolicyChosen);
@@ -103,6 +106,8 @@ ShortcutsPreferences::ShortcutsPreferences(BMessenger owner, std::shared_ptr<Sha
         .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
             .Add(hint("shortcuts-hint", "Pages get Command keys first, as in other browsers. For each command, choose whether"))
             .Add(hint("shortcuts-hint2", "Summit keeps its keys, or the page has them and pressing them again within 3 seconds runs Summit's."))
+            .Add(hint("shortcuts-address", ("In the address field, " + ExtensionShortcuts::CommandKeyName() + "+Enter opens in a new tab, and "
+                + ExtensionShortcuts::ControlKeyName() + "+Enter puts www. and .com around a word.").c_str()))
             .Add(fSearch)
             .Add(fList)
             .AddGroup(B_HORIZONTAL, 8).Add(fRecord).Add(fClear).Add(fReset).AddGlue().Add(fResetAll).End()
@@ -163,6 +168,7 @@ void ShortcutsPreferences::Refresh()
         if (row->id == selected) select = row;
     };
     for (const auto* command : shortcuts::Editable()) {
+        if (!HasShortcutRow(command->id)) continue;
         const std::string keys = shortcuts::ShortcutFor(settings, command->id);
         const std::string label = keys.empty() ? "None" : ShortcutKeysLabel(keys);
         const std::string text = std::string(command->label) + (shortcuts::Customized(settings, command->id) ? " (changed)" : "");
@@ -177,8 +183,28 @@ void ShortcutsPreferences::Refresh()
         add(new ShortcutRow(binding.extension + "\n" + binding.command, true), label, keys,
             binding.conflict.empty() ? "Extension" : binding.conflict);
     }
-    if (select) fList->AddToSelection(select);
+    if (select) {
+        fList->AddToSelection(select);
+        fList->ScrollTo(select);
+    }
     Render();
+}
+
+void ShortcutsPreferences::ShowCommand(const std::string& id)
+{
+    // An older search on the page could hide it.
+    if (*fSearch->Text()) fSearch->SetText("");
+    Refresh();
+    for (int32 i = 0; auto* row = fList->RowAt(i); ++i) {
+        const auto* command = dynamic_cast<ShortcutRow*>(row);
+        if (!command || command->extension || command->id != id) continue;
+        fList->DeselectAll();
+        fList->SetFocusRow(row, true);
+        fList->ScrollTo(row);
+        fList->MakeFocus(true);
+        ShowInPanel(fList);
+        return;
+    }
 }
 
 void ShortcutsPreferences::Render()
@@ -250,7 +276,7 @@ void ShortcutsPreferences::Capture(const BMessage& keyDown)
             "Escape keeps the keys, Backspace clears them.").c_str());
         return;
     }
-    if (const auto kept = shortcuts::Protected(keys); !kept.empty()) {
+    if (const auto kept = shortcuts::KeptFor(keys); !kept.empty()) {
         fStatus->SetText((ShortcutKeysLabel(keys) + " is kept for " + std::string(kept) + ". Press other keys.").c_str());
         return;
     }
@@ -273,9 +299,9 @@ void ShortcutsPreferences::MessageReceived(BMessage* message)
         if (const std::string id = SelectedCommand(); !id.empty()) {
             const auto settings = fProfile->Read([](const Profile& profile) { return profile.shortcuts; });
             const std::string keys = shortcuts::ShortcutFor(settings, id);
-            fStatus->SetText(keys.empty() ? "No keys. Record Keys gives it some." : "");
+            fStatus->SetText(keys.empty() ? "No keys. Record keys gives it some." : "");
         } else if (SelectedExtension()) {
-            fStatus->SetText("Extensions' keys are changed in Extension Shortcuts. Summit's keys come first.");
+            fStatus->SetText("Extensions' keys are changed in Extension shortcuts. Summit's keys come first.");
         }
         Render();
         return;
@@ -308,9 +334,7 @@ void ShortcutsPreferences::MessageReceived(BMessage* message)
         }
         return;
     case kResetAll: {
-        auto* alert = new BAlert("Reset All", "Give every command Summit's keys and choices again?", "Cancel", "Reset All",
-            nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
-        alert->SetShortcut(0, B_ESCAPE);
+        auto* alert = LossAlert("Reset all", "Give every command Summit's keys and choices again?", "Reset all");
         alert->Go(new BInvoker(new BMessage(kResetAllConfirmed), this));
         return;
     }

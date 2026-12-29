@@ -5,6 +5,7 @@
 // (fParkedView): both presentations of the tabs follow by themselves. The
 // sidebar's foot has the spaces' marks. docs/spaces.md.
 #include "BrowserWindow.h"
+#include "SpaceThemes.h"
 
 #include <algorithm>
 #include <cstring>
@@ -66,6 +67,7 @@ void InstallStyle()
         "button.summit-space.active { font-weight: bold; color: @window_fg_color;"
         " background-color: alpha(@window_fg_color, 0.15); box-shadow: inset 0 0 0 2px alpha(@window_fg_color, 0.55); }"
         "button.summit-space.plus { box-shadow: none; }"
+        ".themed button.summit-space.plus { color: @window_fg_color; }"
         "button.summit-space.plus image { -gtk-icon-size: 14px; }";
     for (const auto& color : summit::desktop::kTabGroupColors) {
         char rgb[8];
@@ -74,6 +76,10 @@ void InstallStyle()
         css += "button.summit-space" + name + " { box-shadow: inset 0 0 0 1.3px alpha(" + value + ", 0.65); }"
             + "button.summit-space" + name + ":hover { background-color: alpha(" + value + ", 0.18); }"
             + "button.summit-space.active" + name + " { background-color: alpha(" + value + ", 0.35); box-shadow: inset 0 0 0 2px " + value + "; }"
+            // On a theme its colour alone could be lost, or the letter in it.
+            + ".themed button.summit-space" + name + " { color: @window_fg_color; box-shadow: inset 0 0 0 1.3px alpha(@window_fg_color, 0.8); }"
+            + ".themed button.summit-space.active" + name + " { background-color: mix(@window_bg_color, " + value + ", 0.35);"
+            + " box-shadow: inset 0 0 0 2px " + value + "; }"
             + ".summit-tab-sidebar" + name + " { background-color: alpha(" + value + ", 0.13); }";
     }
     auto* provider = gtk_css_provider_new();
@@ -152,6 +158,9 @@ void BrowserWindow::installSpaceActions()
         const auto colon = text.find(':');
         browser().setSpaceColor(text.substr(0, colon), text.substr(colon + 1));
     });
+    add("space-theme", true, nullptr, +[](GSimpleAction*, GVariant* id, gpointer self) {
+        static_cast<BrowserWindow*>(self)->editSpaceTheme(g_variant_get_string(id, nullptr));
+    });
     add("space-container", true, "", +[](GSimpleAction*, GVariant* choice, gpointer) {
         const std::string text = g_variant_get_string(choice, nullptr);
         const auto colon = text.find(':');
@@ -159,7 +168,9 @@ void BrowserWindow::installSpaceActions()
     });
     add("space-earlier", true, nullptr, +[](GSimpleAction*, GVariant* id, gpointer) { browser().moveSpace(g_variant_get_string(id, nullptr), -1); });
     add("space-later", true, nullptr, +[](GSimpleAction*, GVariant* id, gpointer) { browser().moveSpace(g_variant_get_string(id, nullptr), 1); });
-    add("space-delete", true, nullptr, +[](GSimpleAction*, GVariant* id, gpointer) { browser().removeSpace(g_variant_get_string(id, nullptr)); });
+    add("space-delete", true, nullptr, +[](GSimpleAction*, GVariant* id, gpointer self) {
+        browser().deleteSpace(*static_cast<BrowserWindow*>(self)->fModel, g_variant_get_string(id, nullptr));
+    });
     // The tab menu's Move Tab to Space ▸ (empty: a new one).
     add("tab-move-space", true, nullptr, +[](GSimpleAction*, GVariant* id, gpointer data) {
         auto* self = static_cast<BrowserWindow*>(data);
@@ -216,7 +227,8 @@ void BrowserWindow::syncStrip()
             adw_tab_view_set_selected_page(view, page);
     fSyncingStrip = false;
     syncTabSelection();
-    revealSelectedTab();
+    if (const auto& space = fModel->activeSpace().id; std::exchange(fRevealedSpace, space) != space)
+        revealSelectedTab();
 }
 
 void BrowserWindow::spacesChanged()
@@ -241,14 +253,19 @@ void BrowserWindow::fillSpaceFoot()
 {
     const bool on = fModel->spacesOn();
     gtk_widget_set_visible(fSpaceFoot, on);
-    const std::string tint = on ? fModel->activeSpace().space.color : std::string();
+    // Its theme, or a light tint of its colour.
+    const auto theme = on ? fModel->activeSpace().space.theme : std::nullopt;
+    const std::string tint = on && !theme ? fModel->activeSpace().space.color : std::string();
+    std::optional<uint32_t> rgb;
     for (const auto& color : summit::desktop::kTabGroupColors) {
         const std::string name = std::string("space-") + color.name;
-        if (tint == color.name)
+        if (tint == color.name) {
             gtk_widget_add_css_class(fTabColumn, name.c_str());
-        else
+            rgb = color.rgb & 0xffffff;
+        } else
             gtk_widget_remove_css_class(fTabColumn, name.c_str());
     }
+    SetColumnTheme(fTabColumn, theme, {}, rgb);
     // Which mark the keyboard's focus was on.
     std::string focused;
     if (auto* focus = gtk_window_get_focus(GTK_WINDOW(fWindow)); focus && gtk_widget_is_ancestor(focus, fSpaceMarks))
@@ -257,7 +274,7 @@ void BrowserWindow::fillSpaceFoot()
     gtk_flow_box_remove_all(GTK_FLOW_BOX(fSpaceMarks));
     if (!on)
         return;
-    const bool collapsed = browser().profile().verticalTabsCollapsed;
+    const bool collapsed = sidebarCollapsed();
     gtk_widget_set_halign(fSpaceMarks, collapsed ? GTK_ALIGN_CENTER : GTK_ALIGN_START);
     GtkWidget* refocus = nullptr;
     auto add = [&](GtkWidget* button, const std::string& key, const char* name) {
@@ -293,7 +310,7 @@ void BrowserWindow::fillSpaceFoot()
         // Switching makes the marks again, so not inside the click.
         g_signal_connect(button, "clicked", G_CALLBACK(+[](GtkWidget* button, BrowserWindow* self) {
             const std::string id = static_cast<const char*>(g_object_get_data(G_OBJECT(button), "summit-space")) + 1;
-            if (browser().profile().verticalTabsCollapsed) {
+            if (self->sidebarCollapsed()) {
                 self->showSpaceMenu(button, {}, true);
                 return;
             }
@@ -388,9 +405,10 @@ void BrowserWindow::fillSpaceMenu(GMenu* menu, const std::string& id)
     auto* none = g_menu_new();
     AppendItem(none, "None", "win.space-color", id + ":");
     AppendSection(colors, none);
-    AppendSubmenu(section, "Colour", colors);
+    AppendSubmenu(section, "Color", colors);
+    AppendItem(section, "Theme…", "win.space-theme", id);
     // One menu shows at a time: the choices' marks are this space's.
-    g_simple_action_set_state(action("space-color"), g_variant_new_string((id + ":" + entry.space.color).c_str()));
+    g_simple_action_set_state(action("space-color"), g_variant_new_string(entry.space.theme ? "" : (id + ":" + entry.space.color).c_str()));
     // The container its new tabs open in.
     auto* containers = g_menu_new();
     AppendItem(containers, "No Container", "win.space-container", id + ":0");
@@ -441,7 +459,6 @@ void BrowserWindow::fillSpacesMenu()
 // The tab menu's Move Tab to Space ▸, as it opens.
 void BrowserWindow::fillTabSpaceMenu(const Tab& tab)
 {
-    g_menu_remove_all(fTabSpaceSection);
     // Pinned tabs show by their container instead.
     if (!fModel->spacesOn() || tab.pinned())
         return;
@@ -454,7 +471,7 @@ void BrowserWindow::fillTabSpaceMenu(const Tab& tab)
     auto* fresh = g_menu_new();
     AppendItem(fresh, "New Space…", "win.tab-move-space", "+");
     AppendSection(spaces, fresh);
-    AppendSubmenu(fTabSpaceSection, "Move Tab to Space", spaces);
+    AppendSubmenu(fTabMoveMenu, "Space", spaces); // emptied by fillTabChangeMenus
 }
 
 // The name and icon of a new space (into which a tab may move), or of one
@@ -463,25 +480,24 @@ void BrowserWindow::editSpace(const std::string& id, bool fresh, uint64_t moving
 {
     const summit::Space space = fresh ? summit::Space {} : summit::ResolveSpace(browser().spaces(), id).space;
     auto* dialog = adw_alert_dialog_new(fresh ? "New Space" : "Rename Space", nullptr);
-    auto* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
-    auto field = [box](const char* title, const std::string& text, size_t limit, const char* hint) {
-        auto* label = gtk_label_new(title);
-        gtk_label_set_xalign(GTK_LABEL(label), 0);
-        auto* entry = gtk_entry_new();
-        gtk_editable_set_text(GTK_EDITABLE(entry), text.c_str());
-        gtk_entry_set_max_length(GTK_ENTRY(entry), static_cast<int>(limit));
-        gtk_entry_set_placeholder_text(GTK_ENTRY(entry), hint);
-        gtk_entry_set_activates_default(GTK_ENTRY(entry), TRUE);
-        gtk_accessible_update_property(GTK_ACCESSIBLE(entry), GTK_ACCESSIBLE_PROPERTY_LABEL, title, -1);
-        gtk_box_append(GTK_BOX(box), label);
-        gtk_box_append(GTK_BOX(box), entry);
-        return entry;
+    auto* rows = gtk_list_box_new();
+    gtk_list_box_set_selection_mode(GTK_LIST_BOX(rows), GTK_SELECTION_NONE);
+    gtk_widget_add_css_class(rows, "boxed-list");
+    auto field = [rows](const char* title, const std::string& text, int limit) {
+        auto* row = adw_entry_row_new();
+        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), title);
+        gtk_editable_set_text(GTK_EDITABLE(row), text.c_str());
+        adw_entry_row_set_activates_default(ADW_ENTRY_ROW(row), TRUE);
+        if (auto* delegate = gtk_editable_get_delegate(GTK_EDITABLE(row)); GTK_IS_TEXT(delegate))
+            gtk_text_set_max_length(GTK_TEXT(delegate), limit);
+        gtk_list_box_append(GTK_LIST_BOX(rows), row);
+        return row;
     };
-    auto* name = field("Name", space.name, summit::kMaxSpaceName, nullptr);
-    auto* icon = field("Icon", space.icon, summit::kMaxSpaceIcon, "An emoji or a letter or two");
+    auto* name = field("Name", space.name, summit::kMaxSpaceName);
+    auto* icon = field("Icon (an emoji or a letter or two)", space.icon, summit::kMaxSpaceIcon);
     gtk_widget_set_tooltip_text(icon, "Empty: the name's first letter");
     auto* alert = ADW_ALERT_DIALOG(dialog);
-    adw_alert_dialog_set_extra_child(alert, box);
+    adw_alert_dialog_set_extra_child(alert, rows);
     adw_alert_dialog_add_responses(alert, "cancel", "_Cancel", "done", fresh ? "C_reate" : "_Done", nullptr);
     adw_alert_dialog_set_response_appearance(alert, "done", ADW_RESPONSE_SUGGESTED);
     adw_alert_dialog_set_default_response(alert, "done");
@@ -513,8 +529,7 @@ void BrowserWindow::editSpace(const std::string& id, bool fresh, uint64_t moving
         if ((!edit->moving || tab) && !self->fModel->newSpace(name, icon, tab))
             self->notice("There can be at most " + std::to_string(summit::kMaxSpaces) + " spaces.");
     }), edit, +[](gpointer edit, GClosure*) { delete static_cast<Edit*>(edit); }, G_CONNECT_DEFAULT);
-    adw_dialog_present(ADW_DIALOG(dialog), GTK_WIDGET(fWindow));
-    adw_dialog_set_focus(ADW_DIALOG(dialog), name);
+    PresentWithField(ADW_DIALOG(dialog), GTK_WIDGET(fWindow), name);
 }
 
 } // namespace summit::gnome

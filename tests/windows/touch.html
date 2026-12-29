@@ -1,0 +1,48 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Touch</title>
+<style>
+body { margin: 0; height: 6000px; font: 24px system-ui; background: repeating-linear-gradient(#fff, #dfedff 100px) }
+div { position: fixed; top: 0; width: 300px; height: 500px }
+#box { left: 300px; overflow: auto; background: #d7f7e6 }
+#blocked { left: 600px; touch-action: none; background: #ffe4ba }
+output { overflow-wrap: anywhere; max-width: 95vw; pointer-events: none; position: fixed; bottom: 10px; left: 10px; background: white }
+</style>
+Drag the page
+<div id="box"><p style="height:3000px">Drag inside this box</p></div>
+<div id="blocked">touch-action: none</div>
+<output></output>
+<script>
+// #906. A tap adds a click. A scroll cancels the pointer without a click.
+// The orange area should receive pointer moves and never scroll the page.
+const counts = {click: 0, pointercancel: 0, pointermove: 0, pointerup: 0, contextmenu: 0};
+// #910. Drag outside the boxes. ?prevent=touchstart or ?prevent=touchmove
+// keeps the page still. Adding &passive lets it scroll and sends touchcancel.
+// A tap with ?prevent=touchend should not click. With two fingers, the
+// second start has two touches, the first end has one and the last has none.
+const query = new URLSearchParams(location.search);
+const order = [];
+const device = {max: navigator.maxTouchPoints, exposed: "ontouchstart" in window};
+for (const type of ["pointerdown", "pointermove", "pointercancel", "pointerup",
+                    "touchstart", "touchmove", "touchcancel", "touchend", "click"]) {
+    addEventListener(type, event => {
+        if (event.pointerType && event.pointerType !== "touch") return;
+        let entry = event.type;
+        if (event.changedTouches) {
+            if (query.get("prevent") === type) event.preventDefault();
+            entry += ":" + event.touches.length + "/" + event.changedTouches.length;
+            if (event.defaultPrevented) entry += "!";
+            if (!event.cancelable) entry += "*";
+        }
+        if (order.at(-1) !== entry) order.push(entry);
+        if (order.length > 20) order.shift();
+    }, {passive: query.has("passive")});
+}
+let pointer = "";
+for (const event of Object.keys(counts)) addEventListener(event, e => counts[e.type]++);
+addEventListener("pointerdown", e => pointer = e.pointerType);
+setInterval(() => {
+    const text = JSON.stringify({pointer, y: scrollY, inner: box.scrollTop, scale: visualViewport.scale, ...counts, ...device, order});
+    if (document.title !== text) document.title = document.querySelector("output").value = text;
+}, 150);
+</script>

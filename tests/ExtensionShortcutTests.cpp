@@ -16,6 +16,21 @@ int main()
     CHECK(ExtensionShortcutText(*keys) == "Alt+Shift+D");
     CHECK(ExtensionShortcutLabel(*keys, "Alt", "Ctrl") == "Shift+Ctrl+D");
     CHECK(ExtensionShortcutLabel(*ParseExtensionShortcut("Ctrl+Period"), "Alt", "Ctrl") == "Alt+Period");
+    const unsigned plain = Keys::Command, shifted = Keys::Command | Keys::Shift;
+    // Shift+8 is "*" (US) or "(" (German), and Shift with comma "<" or ";".
+    CHECK(ShortcutKeyByPlace(17, '*', shifted) == '8' && ShortcutKeyByPlace(17, '(', shifted) == '8');
+    CHECK(ShortcutKeyByPlace(10, '!', shifted) == '1' && ShortcutKeyByPlace(19, ')', shifted) == '0' && ShortcutKeyByPlace(12, 0xa7, shifted) == '3');
+    CHECK(ShortcutKeyByPlace(59, '<', shifted) == ',' && ShortcutKeyByPlace(59, ';', shifted) == ',' && ShortcutKeyByPlace(60, ':', shifted) == '.');
+    // French: the digits need Shift, and ";" and ":" are keys of their own.
+    CHECK(ShortcutKeyByPlace(17, '_', plain) == '8' && ShortcutKeyByPlace(11, 0xe9, plain) == '2' && !ShortcutKeyByPlace(17, '8', shifted));
+    CHECK(!ShortcutKeyByPlace(59, ';', plain) && !ShortcutKeyByPlace(60, ':', plain) && !ShortcutKeyByPlace(60, '/', shifted) && !ShortcutKeyByPlace(58, '?', shifted));
+    // German: Ctrl+AltGr+8 is Ctrl+[.
+    CHECK(!ShortcutKeyByPlace(17, '[', plain));
+    // Ctrl+- on a French keyboard, Ctrl++ on a Swiss one.
+    CHECK(!ShortcutKeyByPlace(15, '-', plain) && !ShortcutKeyByPlace(10, '+', shifted) && ShortcutKeyByPlace(15, '-', Keys::Control) == '6');
+    CHECK(!ShortcutKeyByPlace(20, '_', shifted) && !ShortcutKeyByPlace(9, '!', shifted) && !ShortcutKeyByPlace(17, 0, shifted) && !ShortcutKeyByPlace(17, 'a', shifted));
+    CHECK(TabOfShortcut({ '1', Keys::Command }) == 1 && TabOfShortcut({ '9', Keys::Control }) == 9);
+    CHECK(!TabOfShortcut({ '0', Keys::Command }) && !TabOfShortcut({ '1', shifted }) && !TabOfShortcut({ '1', 0 }) && !TabOfShortcut({ 'a', Keys::Command }));
     keys = ParseExtensionShortcut("F5");
     CHECK(keys && keys->key == Keys::F1 + 4 && !keys->modifiers && ExtensionShortcutText(*keys) == "F5");
     CHECK(ParseExtensionShortcut("Ctrl+F19") && !ParseExtensionShortcut("F20") && !ParseExtensionShortcut("F0"));
@@ -47,6 +62,27 @@ int main()
     CHECK(found && found->extension == "a" && found->command == "_execute_action");
     CHECK(!FindExtensionShortcut(bindings, Keys { 't', Keys::Command }));
 
+    // The editors' texts.
+    const auto label = [](const Keys& keys) { return ExtensionShortcutText(keys); };
+    const auto uses = [](const Keys& keys) { return keys == Keys { 't', Keys::Command } ? std::string("New Tab") : std::string(); };
+    CHECK(ExtensionCommandLabel(bindings[0]) == "Open Alpha (its toolbar button)");
+    ExtensionCommandBinding named { "c", "Gamma", "go", "Go\nthere", "Ctrl+Shift+K", "Alt+K", {}, {} };
+    CHECK(ExtensionCommandLabel(named) == "Go there");
+    named.description.clear();
+    CHECK(ExtensionCommandLabel(named) == "go");
+    CHECK(ExtensionKeysNote(named, label) == "Its own: Alt+K");
+    named.suggested.clear();
+    CHECK(ExtensionKeysNote(named, label) == "Set in Summit");
+    named.shortcut.clear();
+    CHECK(ExtensionKeysNote(named, label).empty());
+    CHECK(ExtensionKeysNote(bindings[1], label) == "Summit uses these keys for New Tab.");
+    CHECK(ExtensionKeysProblem(bindings, named, Keys { 't', Keys::Command }, uses, label) == "Summit uses Ctrl+T for New Tab. Press other keys.");
+    CHECK(ExtensionKeysProblem(bindings, named, Keys { 'y', Keys::Command | Keys::Shift }, uses, label)
+        == "Alpha uses Ctrl+Shift+Y for Open Alpha (its toolbar button). Press other keys.");
+    CHECK(ExtensionKeysProblem(bindings, bindings[0], Keys { 'y', Keys::Command | Keys::Shift }, uses, label).empty());
+    CHECK(ExtensionKeysProblem(bindings, named, Keys { 'k', Keys::Command | Keys::Shift }, uses, label).empty());
+    CHECK(ExtensionDisplayText("a\u202eb\tc") == "a b c");
+
     // Update sources and versions.
     const std::string chrome = "eimadpbcbfnmbkopoojfekhnkhdbieeh";
     nlohmann::json manifest = {{"update_url", "https://clients2.google.com/service/update2/crx"}};
@@ -61,7 +97,7 @@ int main()
     CHECK(CompareExtensionVersions("4.9.110", "4.9.99") > 0 && CompareExtensionVersions("1.62.0", "1.62") == 0);
     CHECK(CompareExtensionVersions("1.0a1", "1.0") < 0 && CompareExtensionVersions("2", "10") < 0);
     CHECK(CompareExtensionVersions("1.2.3", "1.2.3") == 0 && CompareExtensionVersions("1.10", "1.9") > 0);
-    CHECK(ChromeUpdateCheckURL(chrome) == "https://clients2.google.com/service/update2/crx?response=updatecheck&acceptformat=crx3&prodversion=130.0&x=id%3D" + chrome + "%26uc");
+    CHECK(ChromeUpdateCheckURL(chrome) == "https://clients2.google.com/service/update2/crx?response=updatecheck&acceptformat=crx3&prodversion=140.0&x=id%3D" + chrome + "%26uc");
     const std::string response = "<?xml version='1.0' encoding='UTF-8'?><gupdate xmlns='http://www.google.com/update2/response' protocol='2.0'>"
         "<app appid='other' status='ok'><updatecheck status='ok' version='9'/></app>"
         "<app appid='" + chrome + "' status='ok'><updatecheck codebase='https://clients2.googleusercontent.com/crx/blobs/x.crx' "

@@ -258,7 +258,7 @@ private:
         }
         if (fWaiting) {
             fForm->AddNote(kKeyringQuestion);
-            auto* button = fForm->AddButton("Show Question", new BMessage(kShowQuestion), B_ACTION_DEFAULT);
+            auto* button = fForm->AddButton("Show question", new BMessage(kShowQuestion), B_ACTION_DEFAULT);
             button->SetExplicitMinSize(BSize(B_SIZE_UNSET, TargetSize()));
             button->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, TargetSize()));
         }
@@ -359,7 +359,7 @@ private:
         }
         if (fWaiting) {
             body.Add(new Note(kKeyringQuestion, true));
-            auto* show = new BButton("show-keyring-question", "Show Question", new BMessage(kShowQuestion));
+            auto* show = new BButton("show-keyring-question", "Show question", new BMessage(kShowQuestion));
             fButtons.push_back(show);
             body.AddGroup(B_HORIZONTAL).Add(show).AddGlue().End();
         }

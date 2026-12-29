@@ -121,20 +121,16 @@ void BrowserWindow::addTabEditMenu(QMenu* edit)
 
 void BrowserWindow::addTabNameMenu(QMenu& menu, uint64_t id)
 {
-    menu.addSeparator();
-    menu.addAction(QStringLiteral("Rename Tab…"), this, [this, id] { askTabName(id); });
     menu.addAction(QStringLiteral("Change Icon…"), this, [this, id] { askTabIcon(id); });
     // Once the menu is gone, which gives the focus back.
     menu.addAction(QStringLiteral("Show Tab Details"), this, [this, id] {
         withChrome([this, id] { QMetaObject::invokeMethod(this, [this, id] { showTabCard(id, true); }, Qt::QueuedConnection); });
     });
-    menu.addSeparator();
 }
 
 void BrowserWindow::addTabUndoMenu(QMenu& menu)
 {
     menu.addSeparator();
-    menu.addAction(QStringLiteral("Tidy Tabs"), this, [this] { tidyTabs(); });
     if (const auto what = m_model->undoTabsName(); !what.empty())
         menu.addAction(QStringLiteral("Undo ") + Label(what) + QStringLiteral("\tCtrl+Z"), this, [this] { undoTabs(false); });
     if (const auto what = m_model->redoTabsName(); !what.empty())
@@ -178,7 +174,7 @@ void BrowserWindow::addTabMoveMenu(QMenu& menu, uint64_t id)
     if (!tab)
         return;
     if (Browser::shared().canBeSmall(*tab))
-        menu.addAction(QStringLiteral("Open in Small Window"), this, [this, id] {
+        menu.addAction(QStringLiteral("Small Window"), this, [this, id] {
             if (Tab* tab = m_model ? m_model->find(id) : nullptr; tab && Browser::shared().canBeSmall(*tab))
                 Browser::shared().moveToSmallWindow(*tab);
         });
@@ -192,15 +188,13 @@ void BrowserWindow::addTabMoveMenu(QMenu& menu, uint64_t id)
                     move(*tab, to);
             });
     };
-    targets(QStringLiteral("Move Tab to Window"), Browser::shared().windowsForTab(*tab), [](Tab& tab, const std::string& to) {
+    targets(QStringLiteral("Window"), Browser::shared().windowsForTab(*tab), [](Tab& tab, const std::string& to) {
         Browser::shared().moveToWindow(tab, std::stoull(to));
     });
-    targets(QStringLiteral("Move Tab to Profile"), Browser::shared().profilesForTab(*tab), [this](Tab& tab, const std::string& to) {
+    targets(QStringLiteral("Profile"), Browser::shared().profilesForTab(*tab), [this](Tab& tab, const std::string& to) {
         if (auto error = Browser::shared().moveToProfile(tab, to); !error.empty())
             showNotice(QString::fromStdString(error));
     });
-    if (Browser::shared().canMergeWindows(*m_model))
-        menu.addAction(QStringLiteral("Merge All Windows"), this, [this] { mergeWindows(); });
 }
 
 void BrowserWindow::addMuteSite(QMenu& menu, uint64_t id)
@@ -234,7 +228,7 @@ void BrowserWindow::mergeWindows()
 void BrowserWindow::tabChangeUndone()
 {
     // The message's Undo link would do nothing more.
-    if (m_notice->text().contains(QLatin1String("summit:undo")))
+    if (!m_noticeUndo && m_notice->text().contains(QLatin1String("summit:undo")))
         m_notice->hide();
 }
 
@@ -264,15 +258,24 @@ void BrowserWindow::askTabName(uint64_t id)
 
 void BrowserWindow::askTabIcon(uint64_t id)
 {
-    Tab* tab = m_model->find(id);
+    const Tab* tab = m_model->find(id);
     if (!tab)
         return;
+    const auto icon = askIcon(QStringLiteral("Change Tab Icon"), tab->chosenIcon(), QStringLiteral("The site's icon"), QStringLiteral("Site's Icon"));
+    if (Tab* tab = icon && m_model ? m_model->find(id) : nullptr)
+        m_model->setTabIcon(*tab, *icon);
+}
+
+// An emoji or letters for a tab or a folder; empty for its own icon, which
+// none and useOwn name. Nothing: cancelled.
+std::optional<std::string> BrowserWindow::askIcon(const QString& title, const std::string& now, const QString& none, const QString& useOwn)
+{
     QDialog dialog(this);
-    dialog.setWindowTitle(QStringLiteral("Change Tab Icon"));
+    dialog.setWindowTitle(title);
     auto* layout = new QVBoxLayout(&dialog);
     auto* label = new QLabel(QStringLiteral("An &emoji, or one or two letters:"));
-    auto* field = new QLineEdit(qt(tab->chosenIcon()));
-    field->setPlaceholderText(QStringLiteral("The site's icon"));
+    auto* field = new QLineEdit(qt(now));
+    field->setPlaceholderText(none);
     label->setBuddy(field);
     layout->addWidget(label);
     layout->addWidget(field);
@@ -296,8 +299,8 @@ void BrowserWindow::askTabIcon(uint64_t id)
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
     auto* change = buttons->addButton(QStringLiteral("Change"), QDialogButtonBox::AcceptRole);
     buttons->button(QDialogButtonBox::Cancel)->setAutoDefault(false);
-    if (!tab->chosenIcon().empty())
-        connect(buttons->addButton(QStringLiteral("Site's Icon"), QDialogButtonBox::ResetRole), &QPushButton::clicked, &dialog, [&dialog, field] {
+    if (!now.empty())
+        connect(buttons->addButton(useOwn, QDialogButtonBox::ResetRole), &QPushButton::clicked, &dialog, [&dialog, field] {
             field->clear();
             dialog.accept();
         });
@@ -307,10 +310,9 @@ void BrowserWindow::askTabIcon(uint64_t id)
     change->setDefault(true);
     field->setFocus();
     field->selectAll();
-    if (dialog.exec() != QDialog::Accepted || !m_model)
-        return;
-    if (Tab* tab = m_model->find(id))
-        m_model->setTabIcon(*tab, field->text().toStdString());
+    if (dialog.exec() != QDialog::Accepted)
+        return std::nullopt;
+    return field->text().toStdString();
 }
 
 } // namespace summit::kde

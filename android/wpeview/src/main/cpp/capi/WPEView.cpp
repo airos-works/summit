@@ -35,6 +35,7 @@ public:
     JNIWPEViewTouchListenerCache()
         : JNI::TypedClass<JNIWPEViewTouchListener>(true)
         , m_onPageCancelledTap(getMethod<void(jlong)>("onPageCancelledTap"))
+        , m_onTouchDownAnswered(getMethod<void(jlong, jboolean)>("onTouchDownAnswered"))
     {
     }
 
@@ -44,9 +45,18 @@ public:
             Logging::logError("cannot call WPEView tap-cancelled callback");
     }
 
+    void onTouchDownAnswered(JNIWPEViewTouchListener listener, guint32 downTime, gboolean cancelled) const
+    {
+        if (!m_onTouchDownAnswered.invoke(
+                listener, static_cast<jlong>(downTime), static_cast<jboolean>(cancelled ? JNI_TRUE : JNI_FALSE)))
+            Logging::logError("cannot call WPEView touch-down-answered callback");
+    }
+
 private:
     // NOLINTNEXTLINE(cppcoreguidelines-avoid-const-or-ref-data-members)
     const JNI::Method<void(jlong)> m_onPageCancelledTap;
+    // NOLINTNEXTLINE(cppcoreguidelines-avoid-const-or-ref-data-members)
+    const JNI::Method<void(jlong, jboolean)> m_onTouchDownAnswered;
 };
 
 static const JNIWPEViewTouchListenerCache& getJNITouchListenerCache()
@@ -77,6 +87,13 @@ namespace {
         auto* holder = static_cast<TouchListenerHolder*>(userData);
         if (holder && holder->ref)
             getJNITouchListenerCache().onPageCancelledTap(holder->ref.get(), downTime);
+    }
+
+    void onTouchDownAnsweredThunk(guint32 downTime, gboolean cancelled, gpointer userData)
+    {
+        auto* holder = static_cast<TouchListenerHolder*>(userData);
+        if (holder && holder->ref)
+            getJNITouchListenerCache().onTouchDownAnswered(holder->ref.get(), downTime, cancelled);
     }
 
 } // namespace
@@ -172,7 +189,7 @@ private:
         wpe_view_event(view, event);
     }
 
-    // The gesture controller of the view tells which taps the page cancelled.
+    // The gesture controller of the view tells which taps the page cancelled, and its answer to each touch down.
     static void nativeSetTouchListener(JNIEnv* env, jobject, jlong viewPtr, JNIWPEViewTouchListener listener)
     {
         auto* gestureController = wpe_view_get_gesture_controller(JNI::from_jlong<WPEView>(viewPtr));
@@ -184,8 +201,11 @@ private:
             // qdata owns the holder: the destroy notify runs on controller dispose and on listener replacement.
             g_object_set_qdata_full(G_OBJECT(controller), touchListenerQuark(), holder, destroyTouchListenerHolder);
             wpe_gesture_controller_android_set_tap_cancelled_callback(controller, onPageCancelledTapThunk, holder);
+            wpe_gesture_controller_android_set_touch_down_answered_callback(
+                controller, onTouchDownAnsweredThunk, holder);
         } else {
             wpe_gesture_controller_android_set_tap_cancelled_callback(controller, nullptr, nullptr);
+            wpe_gesture_controller_android_set_touch_down_answered_callback(controller, nullptr, nullptr);
             g_object_set_qdata(G_OBJECT(controller), touchListenerQuark(), nullptr);
         }
     }

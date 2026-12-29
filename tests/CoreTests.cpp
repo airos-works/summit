@@ -2,8 +2,10 @@
 #include "core/AutoFill.h"
 #include "core/UserAgent.h"
 #include "core/Profile.h"
+#include "core/SyncTabs.h"
 #include "core/ProfileWriter.h"
 #include "core/Favicon.h"
+#include "core/PrintPaper.h"
 #include "core/Spelling.h"
 #include "core/InternalPages.h"
 #include "core/Zoom.h"
@@ -15,6 +17,7 @@
 #include "core/DownloadHistory.h"
 #include "core/FormHistory.h"
 #include "core/LoadError.h"
+#include "core/FileLock.h"
 #include "core/ProfileLock.h"
 #include "core/BrowserProfiles.h"
 #include "core/PageProtections.h"
@@ -29,7 +32,18 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <cerrno>
+#include <chrono>
+#include <csignal>
+#include <cstring>
 #include <sys/stat.h>
+#ifndef _WIN32
+#include <fcntl.h>
+#include <sys/resource.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
+#include <thread>
 #include "TestPosix.h"
 
 static int checks = 0, failures = 0;
@@ -197,6 +211,17 @@ int main()
             CHECK(connection.switchable || std::string(connection.control).size() > 3);
         }
         CHECK(kOwnConnectionsSchema == 1);
+        // Only Tor windows (#831): what goes by a schedule waits, what is asked for does not.
+        CHECK(!ScheduledConnectionsWait());
+        SetOnlyTorWindows(true);
+        CHECK(ScheduledConnectionsWait() && OwnConnectionAllowed("filter-lists"));
+        // Lists and update checks need not wait when they go through Tor.
+        CHECK(network::ScheduledUpdatesWait());
+        network::SetUpdateCurlHook([](void*) { return true; });
+        CHECK(ScheduledConnectionsWait() && !network::ScheduledUpdatesWait());
+        network::SetUpdateCurlHook(nullptr);
+        SetOnlyTorWindows(false);
+        CHECK(!ScheduledConnectionsWait());
         OwnConnectionChoices fresh;
         CHECK(fresh.acceptedSchema == kOwnConnectionsSchema && fresh.enabled && fresh.off.empty());
         CHECK(OwnConnectionAllowed(fresh, "updates") && OwnConnectionAllowed(fresh, "captive-portal"));
@@ -341,6 +366,11 @@ int main()
         DownloadRecord failed = done;
         failed.state = DownloadStatus::State::Failed;
         failed.error = "Transferred a partial file";
+        failed.httpsOnly = true;
+        failed.container = 6;
+        // Windows keeps what has come beside the file's own place.
+        failed.partial = true;
+        failed.partialFile = "b.zip.download";
         const auto records = DecodeDownloads(EncodeDownloads({paused, active, done, failed}));
         CHECK(records.size() == 4);
         if (records.size() == 4) {
@@ -353,11 +383,36 @@ int main()
                 && records[1].requestURL == records[1].url);
             CHECK(records[2].state == DownloadStatus::State::Succeeded && !records[2].partial && records[2].finished == 1700000100
                 && records[2].expected == -1 && !records[2].CanResume());
-            CHECK(records[3].state == DownloadStatus::State::Failed && records[3].error == "Transferred a partial file");
+            CHECK(records[3].state == DownloadStatus::State::Failed && records[3].error == "Transferred a partial file" && records[3].httpsOnly
+                && !records[2].httpsOnly && records[3].container == 6 && !records[2].container
+                && records[3].partial && records[3].partialFile == "b.zip.download" && records[0].partialFile.empty());
+        }
+        // A name, never another place.
+        for (const char* name : { "../x", "C:\\x", "C:x", ".." }) {
+            failed.partialFile = name;
+            const auto read = DecodeDownloads(EncodeDownloads({failed}));
+            CHECK(read.size() == 1 && read[0].partialFile.empty() && !read[0].partial);
         }
         DownloadRecord unresumable = paused;
         unresumable.acceptsRanges = false;
         CHECK(!unresumable.CanResume());
+    {
+        // What a paused download is continued by (#955).
+        summit::DownloadAnswer answer { 200, "bytes", "", "\"abc\"", "Mon, 21 Dec 2026 10:00:00 GMT" };
+        CHECK(summit::DownloadValidator(answer) == "\"abc\"");
+        answer.etag = "W/\"abc\""; // says only that it means the same
+        CHECK(summit::DownloadValidator(answer) == answer.lastModified);
+        answer.etag = answer.lastModified = "";
+        CHECK(summit::DownloadValidator(answer).empty());
+        answer.etag = "\"abc\"";
+        answer.contentEncoding = "gzip";
+        CHECK(summit::DownloadValidator(answer).empty());
+        answer.contentEncoding = "";
+        answer.acceptRanges = "none";
+        CHECK(summit::DownloadValidator(answer).empty());
+        answer.status = 206;
+        CHECK(summit::DownloadValidator(answer) == "\"abc\"");
+    }
         CHECK(DecodeDownloads("").empty() && DecodeDownloads("{\"version\":2,\"downloads\":[]}").empty()
             && DecodeDownloads("[1,2]").empty());
         const auto mixed = DecodeDownloads("{\"version\":1,\"downloads\":[{\"state\":\"bogus\",\"url\":\"x\"},"
@@ -371,6 +426,366 @@ int main()
     CHECK(DisplayText("abcdefghij", 5) == "abcd\xe2\x80\xa6");
     CHECK(DisplayAddress("https://accounts.google.com@evil.example/a?b@c") == "https://evil.example/a?b@c");
     CHECK(DisplayAddress("https://host/a@b") == "https://host/a@b");
+    CHECK(WithoutUserInfo("https://ann:secret@host:81/a@b?c") == "https://host:81/a@b?c");
+    CHECK(WithoutUserInfo("https://host/a@b") == "https://host/a@b" && WithoutUserInfo("about:blank") == "about:blank");
+    {
+        // History never keeps the password of an address.
+        Profile visited;
+        CHECK(visited.Visit({"https://ann:secret@host/x", "One"}) && visited.Visit({"https://host/x", "Two"}));
+        CHECK(visited.history.size() == 1 && visited.history[0].url == "https://host/x" && visited.history[0].visits == 2);
+        Profile imported;
+        CHECK(imported.ImportHistory({{"https://ann:secret@host/y", "Y", 1700000000}}) == 1);
+        CHECK(imported.history[0].url == "https://host/y");
+        // One kept by an earlier version is cleaned when the profile is read.
+        std::string wrong;
+        auto earlier = nlohmann::json::parse(visited.Serialize());
+        earlier["history"][0]["url"] = "https://ann:secret@host/x";
+        const auto cleaned = Profile::FromJSON(earlier, wrong);
+        CHECK(wrong.empty() && cleaned.history.size() == 1 && cleaned.history[0].url == "https://host/x");
+        CHECK(visited.RememberTypedRedirect({"https://ann:secret@host/", "https://bob:pw@other.example/", "Other", 1}, 1700000000));
+        CHECK(visited.typedRedirects[0].url == "https://host/" && visited.typedRedirects[0].target == "https://other.example/");
+        CHECK(visited.Serialize().find("secret") == std::string::npos);
+        // So are the copies kept beside it, with the first save.
+        {
+            const auto folder = std::filesystem::temp_directory_path() / ("summit-clean-" + std::to_string(getpid()));
+            const auto file = folder / "profile.json";
+            std::filesystem::create_directories(folder);
+            const auto text = [&](const char* name) {
+                std::ifstream in(folder / name);
+                return std::string((std::istreambuf_iterator<char>(in)), {});
+            };
+            std::ofstream(file) << earlier.dump();
+            // A copy has a content of its own, and a setting that this version
+            // does not know. Another one is damaged.
+            auto older = earlier;
+            older["fromTheFuture"] = {{"kept", 1}};
+            older["homeURL"] = "https://older.example/";
+            older["history"][0]["title"] = older["history"][0]["url"];
+            older["typedRedirects"] = {{{"url", "https://ann:secret@host/"}, {"target", "https://bob:secret@other.example/"}}};
+            const auto damaged = earlier.dump().substr(0, 200) + " https://ann:secret@host/";
+            std::ofstream(folder / "profile.json.1") << older.dump();
+            std::ofstream(folder / "profile-backup-2023-11-12.json") << older.dump();
+            std::ofstream(folder / "profile-backup-2023-11-11.json") << damaged;
+            const auto date = std::filesystem::file_time_type::clock::now() - std::chrono::hours(50);
+            std::filesystem::last_write_time(folder / "profile-backup-2023-11-12.json", date);
+            auto loaded = Profile::LoadOrRestore(file, 1700000000);
+            CHECK(loaded.error.empty() && loaded.profile.history.size() == 1);
+            const Profile snapshot = loaded.profile; // as ProfileWriter takes one
+            CHECK(snapshot.Save(file, wrong, 1700000000));
+            // profile.json.1 is now the file this save replaced.
+            earlier["history"][0]["url"] = "https://host/x";
+            CHECK(nlohmann::json::parse(text("profile.json.1")) == earlier);
+            older["history"][0]["title"] = older["history"][0]["url"] = "https://host/x";
+            older["typedRedirects"] = {{{"url", "https://host/"}, {"target", "https://other.example/"}}};
+            CHECK(nlohmann::json::parse(text("profile-backup-2023-11-12.json")) == older);
+            CHECK(std::chrono::abs(std::filesystem::last_write_time(folder / "profile-backup-2023-11-12.json") - date) < std::chrono::seconds(2));
+            CHECK(text("profile-backup-2023-11-11.json") == damaged);
+            CHECK(text("profile.json").find("secret") == std::string::npos);
+            CHECK(std::distance(std::filesystem::directory_iterator(folder), {}) == 6); // and profile.json.lock
+            CHECK(!loaded.profile.cleanCopies->load());
+            std::filesystem::remove_all(folder);
+        }
+        // What a save leaves behind when Summit is killed goes away (#849).
+        {
+            const auto folder = std::filesystem::temp_directory_path() / ("summit-unfinished-" + std::to_string(getpid()));
+            const auto file = folder / "profile.json";
+            std::filesystem::create_directories(folder);
+            const std::set<std::string> leftovers = {"profile.json.3zN28Y", "profile.json.tmp-aB3dE9", "profile.json.tmp-4242-998877",
+                "profile.json.1.tmp-aB3dE9", "profile-backup-2023-11-12.json.Qw3rTy"};
+            // Copies of the user's own, and other files' leftovers.
+            const std::set<std::string> others = {"profile.json.backup", "profile.json.Broken", "profile.json.SECOND", "profile.json.251223",
+                "profile.json.old", "profile.json.3zN28Y7", "profile.json.tmp-", "profile.json.tmp-a b", "other.json.3zN28Y",
+                "myprofile.json.3zN28Y", "form-history.json.3zN28Y", "profile-backup-2023-11-12.json"};
+            const auto names = [&] {
+                std::set<std::string> result;
+                for (const auto& entry : std::filesystem::directory_iterator(folder)) result.insert(entry.path().filename().string());
+                return result;
+            };
+            const auto put = [&](const std::string& name, int minutes) {
+                std::ofstream(folder / name) << visited.Serialize();
+                std::filesystem::permissions(folder / name, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write);
+                std::filesystem::last_write_time(folder / name, std::filesystem::file_time_type::clock::now() - std::chrono::minutes(minutes));
+            };
+            for (const auto& name : leftovers) put(name, 10);
+            for (const auto& name : others) put(name, 10);
+            put("profile.json", 10);
+            // Of the old name, but no profile, or for others to read.
+            std::ofstream(folder / "profile.json.aB1cD2") << "notes";
+            std::filesystem::permissions(folder / "profile.json.aB1cD2", std::filesystem::perms::owner_read | std::filesystem::perms::owner_write);
+            std::filesystem::last_write_time(folder / "profile.json.aB1cD2", std::filesystem::file_time_type::clock::now() - std::chrono::minutes(10));
+            put("profile.json.tmp-New123", 1); // perhaps another Summit's, at work
+            std::filesystem::create_directory(folder / "profile.json.tmp-folder");
+            auto expected = others;
+            expected.insert({"profile.json", "profile.json.aB1cD2", "profile.json.tmp-New123", "profile.json.tmp-folder"});
+            std::error_code noLink; // Windows may refuse one
+            std::filesystem::create_symlink(folder / "other.json.3zN28Y", folder / "profile.json.tmp-link", noLink);
+            if (!noLink) expected.insert("profile.json.tmp-link");
+            CHECK(Profile::LoadOrRestore(file).error.empty() && names() == expected);
+            // Clearing the history takes every one, however new.
+            Profile::ScrubBackups(file, [](Profile& profile) { profile.ClearHistory(); });
+            expected.erase("profile.json.tmp-New123");
+            CHECK(names() == expected);
+            // Another file: its own only.
+            RemoveUnfinishedFiles(folder / "form-history.json", 0);
+            expected.erase("form-history.json.3zN28Y");
+            CHECK(names() == expected);
+            CHECK(visited.Save(file, wrong) && !names().contains("profile.json.tmp-New123"));
+            std::filesystem::remove_all(folder);
+        }
+        // A save that was cut short after its file was whole is used (#908).
+        {
+            const auto folder = std::filesystem::temp_directory_path() / ("summit-cut-short-" + std::to_string(getpid()));
+            const auto file = folder / "profile.json", previous = folder / "profile.json.1";
+            const auto home = [](const char* name) { return "https://" + std::string(name) + ".example/"; };
+            const auto with = [&](const char* name) {
+                Profile profile = visited;
+                profile.homeURL = home(name);
+                return profile;
+            };
+            const auto anew = [&](int saves = 2) {
+                std::filesystem::remove_all(folder);
+                std::filesystem::create_directories(folder);
+                for (int save = 1; save <= saves; ++save) CHECK(with(save == saves ? "saved" : "before").Save(file, wrong));
+            };
+            // The process's own count goes on from one case to the next.
+            const auto count = [&] { return Profile::Load(file, wrong).saves; };
+            const auto name = [](uint64_t save, const std::string& data, const char* end = "aB3dE9") {
+                uint64_t hash = 0xcbf29ce484222325;
+                for (const unsigned char c : data) hash = (hash ^ c) * 0x100000001b3;
+                char text[128];
+                std::snprintf(text, sizeof text, "profile.json.tmp-%llu-%zu-%016llx-%s", static_cast<unsigned long long>(save), data.size(),
+                    static_cast<unsigned long long>(hash), end);
+                return std::string(text);
+            };
+            const auto put = [&](const std::string& leftover, const std::string& data) {
+                std::ofstream(folder / leftover, std::ios::binary) << data;
+                std::filesystem::permissions(folder / leftover, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write);
+            };
+            const auto leave = [&](uint64_t save, const char* page) {
+                const auto data = with(page).Serialize(save);
+                put(name(save, data), data);
+                return folder / name(save, data);
+            };
+            const auto homeOf = [&](const std::filesystem::path& path) { return Profile::Load(path, wrong).homeURL; };
+            const auto kept = [&] { // the saved one, as without a leftover
+                const auto load = Profile::LoadOrRestore(file);
+                return load.error.empty() && load.writable && load.profile.homeURL == home("saved") && homeOf(file) == home("saved")
+                    && homeOf(previous) == home("before");
+            };
+            // Later than the profile: used, in its place, and saving goes on.
+            anew();
+            auto saves = count();
+            CHECK(saves >= 2 && Profile::Load(previous, wrong).saves == saves - 1);
+            auto leftover = leave(saves + 1, "later");
+            std::filesystem::last_write_time(leftover, std::filesystem::file_time_type::clock::now() - std::chrono::hours(5));
+            auto load = Profile::LoadOrRestore(file);
+            CHECK(load.error.empty() && load.restoredFrom.empty() && load.damagedCopy.empty() && load.writable);
+            CHECK(load.profile.homeURL == home("later") && load.profile.saves == saves + 1 && load.profile.history.size() == visited.history.size());
+            CHECK(homeOf(file) == home("later") && homeOf(previous) == home("saved") && !std::filesystem::exists(leftover));
+            CHECK(Profile::DamagedCopies(file).empty());
+            CHECK(load.profile.Save(file, wrong) && count() == saves + 2);
+            // A profile put together anew counts on.
+            CHECK(with("anew").Save(file, wrong) && count() == saves + 3);
+            // An older one, however new its file is: also after a clearing.
+            for (const int behind : {0, 1}) {
+                anew();
+                leave(count() - behind, "older");
+                CHECK(kept());
+            }
+            anew();
+            leftover = leave(count() + 1, "older");
+            Profile::ScrubBackups(file, [](Profile& profile) { profile.ClearHistory(); });
+            CHECK(!std::filesystem::exists(leftover));
+            auto cleared = with("saved");
+            cleared.ClearHistory();
+            CHECK(cleared.Save(file, wrong));
+            leave(count() - 1, "older");
+            load = Profile::LoadOrRestore(file);
+            CHECK(load.profile.history.empty() && load.profile.homeURL == home("saved"));
+            // Not whole: cut, empty or zero-filled, changed, no profile, or of another count than its name says.
+            anew();
+            saves = count();
+            const auto whole = with("later").Serialize(saves + 1);
+            auto changed = whole;
+            changed[changed.find("later")] = 'L';
+            for (const auto& data : {whole.substr(0, whole.size() / 2), std::string(), std::string(whole.size(), '\0'), changed}) {
+                put(name(saves + 1, whole), data);
+                CHECK(kept());
+            }
+            std::filesystem::remove(folder / name(saves + 1, whole));
+            for (const auto& data : {std::string("notes"), std::string("{\"version\":1"), with("later").Serialize(saves + 2), with("later").Serialize()}) {
+                put(name(saves + 1, data), data);
+                CHECK(kept());
+                std::filesystem::remove(folder / name(saves + 1, data));
+            }
+            // A newer version's, and too large.
+            auto newer = nlohmann::json::parse(whole);
+            newer["version"] = 2;
+            put(name(saves + 1, newer.dump()), newer.dump());
+            CHECK(kept());
+            const std::string large = "profile.json.tmp-" + std::to_string(saves + 1) + "-67108865-0000000000000000-aB3dE9";
+            put(large, "{}");
+            std::filesystem::resize_file(folder / large, 67108865);
+            CHECK(kept());
+            // An older Summit's names, and a link.
+            anew();
+            saves = count();
+            put("profile.json.tmp-aB3dE9", whole);
+            put("profile.json.tmp-4242-998877", whole);
+            put("profile.json.3zN28Y", whole);
+            CHECK(kept());
+            const auto later = with("later").Serialize(saves + 1);
+            put("elsewhere.json", later);
+            std::error_code noLink;
+            std::filesystem::create_symlink(folder / "elsewhere.json", folder / name(saves + 1, later), noLink);
+            CHECK(kept());
+            // An older Summit has saved since: it writes no count.
+            anew();
+            saves = count();
+            leave(saves + 1, "older");
+            auto uncounted = nlohmann::json::parse(with("saved").Serialize());
+            CHECK(!uncounted.contains("saves"));
+            std::ofstream(file) << uncounted.dump();
+            CHECK(kept());
+            // Several: the newest that is whole.
+            anew();
+            saves = count();
+            leave(saves + 1, "older");
+            leave(saves + 3, "later");
+            leave(saves + 2, "older");
+            const auto cut = with("cut").Serialize(saves + 4);
+            put(name(saves + 4, cut), cut.substr(1));
+            load = Profile::LoadOrRestore(file);
+            CHECK(load.profile.homeURL == home("later") && load.profile.saves == saves + 3);
+            load = Profile::LoadOrRestore(file); // and again: none of the others
+            CHECK(load.profile.homeURL == home("later") && homeOf(previous) == home("saved"));
+            // Another Summit saves the profile now.
+            anew();
+            leftover = leave(count() + 1, "later");
+            {
+                const int other = file::Open(folder / "profile.json.lock");
+                CHECK(other >= 0 && !file::Lock(other, false));
+                const auto start = std::chrono::steady_clock::now();
+                CHECK(kept() && std::filesystem::exists(leftover));
+                CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(5)); // it does not hang
+#ifndef _WIN32
+                CHECK(fcntl(other, F_GETFD) & FD_CLOEXEC); // no page process keeps the lock
+#endif
+                file::Close(other);
+            }
+            CHECK(Profile::LoadOrRestore(file).profile.homeURL == home("later"));
+#ifndef _WIN32
+            // A read-only folder, or no room: as without the lock and the leftover.
+            if (geteuid()) {
+                anew();
+                std::filesystem::remove(folder / "profile.json.lock");
+                leftover = leave(count() + 1, "later");
+                std::filesystem::permissions(folder, std::filesystem::perms::owner_read | std::filesystem::perms::owner_exec);
+                std::string failure;
+                CHECK(kept() && std::filesystem::exists(leftover) && !with("later").Save(file, failure) && failure == std::strerror(EACCES));
+                CHECK(kept() && !std::filesystem::exists(folder / "profile.json.lock"));
+                std::filesystem::permissions(folder, std::filesystem::perms::owner_all);
+                CHECK(Profile::LoadOrRestore(file).profile.homeURL == home("later") && with("later").Save(file, wrong));
+            }
+#ifndef __HAIKU__ // no limit for a file's size there
+            {
+                anew();
+                const auto files = [&] { return std::distance(std::filesystem::directory_iterator(folder), {}); };
+                const auto before = files();
+                struct rlimit limit, small;
+                CHECK(!getrlimit(RLIMIT_FSIZE, &limit));
+                small = limit;
+                small.rlim_cur = 100;
+                const auto old = std::signal(SIGXFSZ, SIG_IGN);
+                CHECK(!setrlimit(RLIMIT_FSIZE, &small));
+                std::string failure;
+                const bool written = with("later").Save(file, failure);
+                CHECK(!setrlimit(RLIMIT_FSIZE, &limit));
+                std::signal(SIGXFSZ, old);
+                CHECK(!written && failure == std::strerror(EFBIG) && kept() && files() == before);
+                CHECK(with("later").Save(file, wrong) && homeOf(file) == home("later"));
+            }
+#endif
+#endif
+            // The profile is gone (cut short between the two renames) or
+            // damaged: later than the copy, which stays.
+            for (const bool damaged : {false, true}) {
+                anew();
+                leave(count() + 1, "later");
+                if (damaged) std::ofstream(file, std::ios::binary) << std::string(4096, '\0');
+                else std::filesystem::remove(file);
+                load = Profile::LoadOrRestore(file);
+                CHECK(load.error.empty() && load.restoredFrom.empty() && load.writable && load.profile.homeURL == home("later"));
+                CHECK(homeOf(file) == home("later") && homeOf(previous) == home("before") && load.damagedCopy.empty() != damaged);
+            }
+#ifndef _WIN32
+            // Ended after each step of a save: the start has the new profile
+            // as soon as its file is whole, and the one before it until then.
+            {
+                static int left;
+                int step = 0;
+                for (bool ended = true; ended; ++step) {
+                    anew();
+                    const auto child = fork();
+                    CHECK(child >= 0);
+                    if (!child) {
+                        left = step;
+                        gWriteStepForTests = [] {
+                            if (!left--) _exit(7);
+                        };
+                        std::string failure;
+                        _exit(with("later").Save(file, failure) ? 0 : 1);
+                    }
+                    int status = 0;
+                    CHECK(waitpid(child, &status, 0) == child && WIFEXITED(status) && (WEXITSTATUS(status) == 7 || !WEXITSTATUS(status)));
+                    ended = WEXITSTATUS(status) == 7;
+                    const bool whole = step > 0;
+                    CHECK(step != 3 || !std::filesystem::exists(file)); // between the two renames
+                    for (int start = 0; start < 2; ++start) {
+                        load = Profile::LoadOrRestore(file);
+                        CHECK(load.error.empty() && load.writable && load.restoredFrom.empty() && load.damagedCopy.empty());
+                        CHECK(load.profile.homeURL == home(whole ? "later" : "saved") && homeOf(file) == load.profile.homeURL);
+                    }
+                    CHECK(homeOf(previous) == home(whole ? "saved" : "before"));
+                    CHECK(load.profile.Save(file, wrong) && homeOf(file) == load.profile.homeURL);
+                }
+                CHECK(step == 7);
+            }
+#endif
+            // A profile that was deleted does not come back.
+            anew();
+            saves = count();
+            std::filesystem::remove_all(folder);
+            std::filesystem::create_directories(folder);
+            leave(saves + 1, "older");
+            load = Profile::LoadOrRestore(file);
+            CHECK(load.error.empty() && load.profile.homeURL.empty() && load.profile.history.empty() && !std::filesystem::exists(file));
+            // A newer Summit's profile is left alone.
+            anew();
+            saves = count();
+            std::ofstream(file) << newer.dump();
+            leave(saves + 9, "older");
+            load = Profile::LoadOrRestore(file);
+            CHECK(!load.writable && !load.error.empty() && nlohmann::json::parse(std::ifstream(file)) == newer);
+            // Sync's receipt stays. Something in it is left out: a copy is kept, as of the profile.
+            anew();
+            saves = count();
+            auto odd = nlohmann::json::parse(with("later").Serialize(saves + 1));
+            odd["syncReceipt"] = std::string(32, 'a');
+            put(name(saves + 1, odd.dump()), odd.dump());
+            load = Profile::LoadOrRestore(file);
+            CHECK(load.profile.homeURL == home("later") && load.profile.syncReceipt == std::string(32, 'a'));
+            // ...and Sync is joined anew (#961).
+            odd["saves"] = saves + 2;
+            odd["history"].push_back({{"url", 5}});
+            put(name(saves + 2, odd.dump()), odd.dump());
+            load = Profile::LoadOrRestore(file);
+            CHECK(load.profile.homeURL == home("later") && load.profile.leftOut == 1 && load.profile.syncReceipt.empty() && Profile::DamagedCopies(file).size() == 1);
+            std::filesystem::remove_all(folder);
+        }
+        // A tab whose address has a password is not listed for other devices.
+        CHECK(sync::TabsToSync({{"https://ann:secret@host/z", "T"}}).empty());
+    }
     CHECK(DisplayAddress("https://ex\xe2\x80\x8b" "ample.com/") == "https://example.com/");
     CHECK(SecureOrigin("https://example.com") && SecureOrigin("http://localhost:8000") && SecureOrigin("http://[::1]"));
     CHECK(!SecureOrigin("http://example.com") && !SecureOrigin("http://localhost.example.com"));
@@ -379,6 +794,14 @@ int main()
     CHECK(ResolveAddress("").url == "summit:home");
     CHECK(ResolveAddress("  example.com  ").url == "https://example.com");
     CHECK(ResolveAddress("localhost:8080/test").url == "http://localhost:8080/test");
+    // Ctrl+Enter (#824).
+    CHECK(WordAddress("wikipedia") == "www.wikipedia.com" && WordAddress("  my-shop2 ") == "www.my-shop2.com");
+    CHECK(WordAddress("m\xc3\xbcnchen") == "www.m\xc3\xbcnchen.com");
+    CHECK(ResolveAddress(WordAddress("Wikipedia")).url == "https://www.Wikipedia.com");
+    for (const auto* text : {"", "example.org", "two words", "localhost:8080", "https://example", "summit:history", "a/b", "!w", "user@host",
+             "-x", "x-", "what?", "#tag", "C++"})
+        CHECK(WordAddress(text).empty());
+    CHECK(WordAddress(std::string(64, 'a')).empty());
     CHECK(ResolveAddress("duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.ONION/about").url == "http://duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.ONION/about");
     CHECK(ResolveAddress("summit:tor").url == "summit:tor");
     // #478: addresses from other apps are http(s) or a search.
@@ -525,10 +948,28 @@ int main()
     CHECK(ZoomKey("file:///boot/home/a.html") == "file" && ZoomKey("summit:history") == "summit:history");
     CHECK(ZoomKey("about:blank").empty() && ZoomKey("webkit-extension://abc/page.html").empty());
 
+    // @page defaults in the printer's points (#1023).
+    {
+        struct { double width, height; } paper { 612, 792 };
+        CHECK(printing::ApplySize("landscape", paper) && paper.width == 792 && paper.height == 612);
+        CHECK(printing::ApplySize("portrait", paper) && paper.width == 612 && paper.height == 792);
+        CHECK(printing::ApplySize("59528,41953", paper) && paper.width == 595.28 && paper.height == 419.53);
+        for (auto invalid : { "", "0,1", "79200,", "61200,79200!", "61200,999999999999", "1,2,3" })
+            CHECK(!printing::ApplySize(invalid, paper) && paper.width == 595.28 && paper.height == 419.53);
+    }
+
     // Favicons.
     CHECK(FaviconKey("https://WWW.Example.com:8443/a?b") == "www.example.com");
     CHECK(FaviconKey("http://user@[::1]:80/") == "___1_");
     CHECK(FaviconKey("file:///boot/home").empty() && FaviconKey("summit:history").empty());
+    CHECK(FaviconKey("https://docs.google.com/document/d/abc/edit?tab=t.0") == "document.docs.google.com");
+    CHECK(FaviconKey("https://docs.google.com/spreadsheets/u/0/") == "spreadsheets.docs.google.com");
+    CHECK(FaviconKey("https://docs.google.com/a/example.com/presentation/d/x") == "presentation.docs.google.com");
+    CHECK(FaviconKey("https://docs.google.com") == "docs.google.com" && FaviconKey("https://docs.google.com/a") == "docs.google.com");
+    CHECK(FaviconKey("https://docs.google.com/?x=/document") == "docs.google.com");
+    CHECK(FaviconKey("https://docs.google.com?x=/document/") == "docs.google.com");
+    CHECK(FaviconKey("https://example.com/document/d") == "example.com");
+    CHECK(FaviconHost("https://docs.google.com/document/d/abc") == "docs.google.com");
     CHECK(Base64("") == "" && Base64("f") == "Zg==" && Base64("fo") == "Zm8=" && Base64("foobar") == "Zm9vYmFy");
     {
         // A 2x2 32-bit icon (bottom-up rows) and a 1-bit one, both in one .ico.
@@ -574,6 +1015,33 @@ int main()
         auto png = EncodePNG(scaled);
         CHECK(png.size() > 8 && png.substr(1, 3) == "PNG" && png.find("IEND") != std::string::npos);
         CHECK(!IsIco("\x89PNG") && SelectIcoEntry("junk").kind == IcoEntryKind::None);
+
+        // 16-bit BI_RGB defaults to RGB555. Two rows and an AND mask.
+        std::string rgb555 = dib(2, 16, std::string("\x1f\0\xe0\x03\0\x7c\xff\x7f", 8)
+            + std::string("\0\0\0\0\x40\0\0\0", 8), {});
+        Image colour;
+        CHECK(DecodeDIB(rgb555, colour));
+        CHECK(colour.rgba == std::vector<uint8_t>({255, 0, 0, 255, 255, 255, 255, 0, 0, 0, 255, 255, 0, 255, 0, 255}));
+        auto fields = [&](unsigned depth, unsigned red, unsigned green, unsigned blue, unsigned pixel) {
+            auto data = dib(1, depth, {}, {});
+            data[16] = 3; // BI_BITFIELDS
+            for (unsigned word : {red, green, blue, pixel}) le32(data, word);
+            return data;
+        };
+        auto rgb565 = fields(16, 0xf800, 0x07e0, 0x001f, 0x07ff);
+        CHECK(DecodeDIB(rgb565, colour) && colour.rgba == std::vector<uint8_t>({0, 255, 255, 255}));
+        auto rgba = fields(32, 0xff, 0xff00, 0xff0000, 0xff0040ff);
+        CHECK(DecodeDIB(rgba, colour) && colour.rgba == std::vector<uint8_t>({255, 64, 0, 255}));
+        rgba[0] = 56; // embedded masks, including alpha
+        rgba.insert(52, std::string("\0\0\0\xff", 4));
+        rgba[59] = char(128);
+        CHECK(DecodeDIB(rgba, colour) && colour.rgba == std::vector<uint8_t>({255, 64, 0, 128}));
+        CHECK(!DecodeDIB(rgb565.substr(0, 50), colour));
+        CHECK(!DecodeDIB(rgb565.substr(0, 55), colour));
+        CHECK(!DecodeDIB(fields(16, 0xf800, 0x07e0, 0x003f, 0), colour)); // overlap
+        CHECK(!DecodeDIB(fields(16, 0xf800, 0x07e0, 0x10000, 0), colour)); // outside pixel
+        CHECK(!DecodeDIB(fields(16, 0xf800, 0x07e0, 0x0015, 0), colour)); // non-contiguous
+
         // SVG favicons: a red square on the left half of a 2:1 picture, centred.
         const std::string svg = "<?xml version=\"1.0\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 32\">"
             "<rect x=\"0\" y=\"0\" width=\"32\" height=\"32\" fill=\"#ff0000\"/></svg>";
@@ -584,6 +1052,9 @@ int main()
         CHECK(at(4, 4)[3] == 0);                                   // above the picture
         CHECK(at(4, 16)[0] == 255 && at(4, 16)[3] == 255);           // red
         CHECK(at(24, 16)[3] == 0);                                  // right half empty
+        // An incomplete matrix must not repeat the preceding translation.
+        CHECK(RasterizeSvg(R"svg(<svg viewBox="0 0 32 32"><rect width="8" height="8" transform="translate(8) matrix(1)"/></svg>)svg", 32, vector));
+        CHECK(at(12, 4)[3] == 255 && at(20, 4)[3] == 0);
         CHECK(!RasterizeSvg("<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>", 32, vector) && vector.Empty());
         CHECK(!RasterizeSvg("<svg", 32, vector) && !RasterizeSvg(svg, 0, vector));
         CHECK(!RasterizeSvg("<svg viewBox=\"0 0 16 16\"><path d=\"M1 1h1e30v1e30z\"/></svg>", 32, vector) && vector.Empty());
@@ -742,6 +1213,8 @@ int main()
         CHECK(ShortAddress("https://www.pulsetasmania.com/") == "pulsetasmania.com");
         CHECK(ShortAddress("https://GitHub.com/jmgasper/Summit") == "github.com/jmgasper/Summit");
         CHECK(ShortAddress("summit:history") == "summit:history");
+        CHECK(ShortAddress("https://User:secret@www.Example.com/Page") == "example.com/Page" && ShortAddress("https://user@example.com/") == "example.com");
+        CHECK(ShortAddress("ftp://user:secret@example.com/a") == "ftp://example.com/a" && ShortAddress("https://example.com/@name") == "example.com/@name");
         CHECK(Frecency({"https://a/", "", now, false, 3}, now) > Frecency({"https://a/", "", now - 100 * 86400, false, 10}, now));
     }
 
@@ -843,8 +1316,56 @@ int main()
     std::string error;
     CHECK(Profile::Load(path, error).windows.empty() && error.empty());
     CHECK(Profile::Load(path, error).interfaceStyle == "haiku");
+    {
+        // What was saved can be read, also at and above every limit.
+        Profile many;
+        WindowSession full;
+        for (int i = 0; i < 1300; ++i) full.tabs.push_back({"https://example.com/" + std::to_string(i), std::to_string(i)});
+        full.tabs[700] = {"data:image/png;base64," + std::string(100000, 'A'), "Picture"};
+        full.tabs[701].title = std::string(70000, 't');
+        full.tabs[702].title = "cut in a letter \xE6\xB5";
+        full.selected = 1299;
+        full.pinned = 1;
+        full.groups = {{"Late", "blue", false}};
+        full.tabGroups.assign(1300, 0);
+        full.tabGroups[1200] = 1;
+        many.windows.assign(80, WindowSession {{{"https://one.example/", "One"}}, 0});
+        many.windows.push_back(full);
+        many.RecordClosedSession(full.tabs, true, 0);
+        CHECK(!many.closedSessions.empty());
+        uint64_t batch = 0;
+        for (int i = 0; i < 1300; ++i) many.RecordClosedSession({full.tabs[i]}, false, i, &batch);
+        many.homeURL = "https://home.example/" + std::string(70000, 'h');
+        for (int i = 0; i < 12000; ++i) {
+            const auto host = "h" + std::to_string(i) + ".example";
+            many.siteZoom[host] = 1.5;
+            many.unpinnedExtensions.insert(host);
+            many.SetSitePermission("camera", "https://" + host, true);
+            if (i < 1200) many.TrustCertificate({host, std::string(64, 'a'), "", 1});
+            many.history.push_back({"https://" + host + "/", i == 5 ? std::string(70000, 't') : host, 1});
+            many.AddBookmark({"https://" + host + "/", i == 5 ? std::string(70000, 't') : host}, false);
+        }
+        many.AddBookmark({"javascript:" + std::string(60000, 'j'), "Long"}, false);
+        many.AddBookmark({"javascript:" + std::string(70000, 'j'), "Longer"}, false);
+        CHECK(many.Save(path, error));
+        const auto read = Profile::Load(path, error);
+        CHECK(error.empty() && read.windows.size() == 81);
+        const auto& window = read.windows.back();
+        CHECK(window.tabs.size() == 1300 && window.selected == 1299 && window.tabs[1299].title == "1299" && window.tabGroups[1200] == 1);
+        CHECK(window.tabs[700].url == "summit:home" && window.tabs[701].url == "summit:home" && window.tabs[703].title == "703"
+            && window.tabs[702].title.rfind("cut in a letter ", 0) == 0);
+        CHECK(read.closedSessions.size() == many.closedSessions.size() && !read.closedSessions.empty());
+        CHECK(read.siteZoom.size() == 5000 && read.unpinnedExtensions.size() == 1000 && read.trustedCertificates.size() == 1000
+            && read.sitePermissions.at("camera").size() == 10000);
+        CHECK(read.history.size() == 2000 && read.history[5].title == "h6.example" && read.bookmarks.Count() > 9900 && read.homeURL != many.homeURL);
+        // More than a file may have: the oldest visits go, the rest is saved.
+        for (auto& page : many.history) page.url += std::string(9000, 'u');
+        CHECK(many.Save(path, error) && std::filesystem::file_size(path) <= 64 * 1024 * 1024);
+        CHECK(Profile::Load(path, error).windows.size() == 81 && error.empty());
+        std::filesystem::remove(path);
+    }
     Profile profile;
-    profile.windows = {{{{"https://example.com/", "Example"}, {"summit:home", "Start Page"}}, 1, {10, 20, 810, 620}},
+    profile.windows = {{{{"https://example.com/", "Example"}, {"summit:home", "Start Page"}}, 1, {10, 20, 810, 620}, true},
         {{{"https://second.example/", "Second"}}, 0}};
     CHECK(!profile.recentTabOrder);
     profile.recentTabOrder = true;
@@ -874,6 +1395,10 @@ int main()
     CHECK(profile.TrustCertificate({"router.lan", std::string(64, 'b'), "", 300}));
     CHECK(profile.trustedCertificates.size() == 2 && profile.trustedCertificates[0].host == "router.lan"
         && profile.trustedCertificates[0].sha256 == routerCertificate);
+    // What a request of Summit's own may accept: this host's, not lapsed.
+    CHECK(profile.AcceptedCertificates("router.lan", 300) == std::vector<std::string>({routerCertificate, std::string(64, 'b')}));
+    CHECK(profile.AcceptedCertificates("router.lan", 201 + summit::kTrustedCertificateLifetime) == std::vector<std::string>({std::string(64, 'b')}));
+    CHECK(profile.AcceptedCertificates("nas.lan", 300).empty() && profile.AcceptedCertificates("", 300).empty());
     profile.AddBookmark({"https://webkit.org", "WebKit — 浏览器"}, false);
     profile.Visit({"https://example.com/", "First title"});
     profile.Visit({"https://webkit.org/", "WebKit"});
@@ -890,6 +1415,8 @@ int main()
     CHECK(profile.SetSitePermission("notifications", "https://github.com", true));
     CHECK(!profile.SetSitePermission("notifications", "https://github.com", true));
     CHECK(profile.SetSitePermission("geolocation", "https://maps.example:8443", false));
+    CHECK(profile.SetSitePermission("protected-media", "https://video.example", true));
+    CHECK(profile.SetSitePermission("protected-media", "https://video.example", std::nullopt));
     CHECK(!profile.SetSitePermission("unknown-permission", "https://github.com", true));
     CHECK(profile.SetSitePermission("camera", "https://github.com", true));
     CHECK(profile.SetSitePermission("microphone", "https://github.com", false));
@@ -935,18 +1462,41 @@ int main()
     profile.deviceAccess = false;
     CHECK(!profile.SetWebRTCIPPolicy("invalid") && profile.WebRTCIPPolicyValue() == 1);
     CHECK(profile.SetWebRTCIPPolicy("default") && profile.WebRTCIPPolicyValue() == 0);
-    SetExtensionPrivacyValues(R"({"network.webRTCIPHandlingPolicy":"disable_non_proxied_udp"})",
-        R"({"network.webRTCIPHandlingPolicy":"default_public_interface_only"})");
+    SetExtensionPrivacyValues(R"({"network.webRTCIPHandlingPolicy":"disable_non_proxied_udp","controllers":{"network.webRTCIPHandlingPolicy":"One"}})",
+        R"({"network.webRTCIPHandlingPolicy":"default_public_interface_only","controllers":{"network.webRTCIPHandlingPolicy":"One"}})");
     CHECK(WebRTCIPPolicyInForce(profile, false) == 3 && WebRTCIPPolicyInForce(profile, true) == 2);
     SetExtensionPrivacyValues("{}", "{}");
     CHECK(WebRTCIPPolicyInForce(profile, false) == 0);
     profile.network.proxy.mode = "manual";
     profile.network.proxy.http = "http://127.0.0.1:8080";
     CHECK(WebRTCIPPolicyInForce(profile, false) == 3);
-    SetExtensionPrivacyValues(R"({"network.webRTCIPHandlingPolicy":"default_public_interface_only"})", "{}");
+    SetExtensionPrivacyValues(R"({"network.webRTCIPHandlingPolicy":"default_public_interface_only","controllers":{"network.webRTCIPHandlingPolicy":"One"}})", "{}");
     CHECK(WebRTCIPPolicyInForce(profile, false) == 3);
     SetExtensionPrivacyValues("{}", "{}");
     profile.network.proxy = {};
+    {
+        // Values that no extension controls leave the user's own in force.
+        Profile own;
+        const char* engine = R"({"websites.thirdPartyCookiesAllowed":true,"services.passwordSavingEnabled":true,"services.autofillEnabled":true,"services.autofillAddressEnabled":true,
+            "services.autofillCreditCardEnabled":true,"websites.trackingProtectionMode":false,"websites.resistFingerprinting":false,
+            "network.webRTCIPHandlingPolicy":"default_public_and_private_interfaces","controllers":{}})";
+        own.savePasswords = own.autoFill = false;
+        own.preventCrossSiteTracking = own.fingerprintingProtection = true;
+        own.contentBlocking = "standard";
+        CHECK(own.SetWebRTCIPPolicy("disable_non_proxied_udp"));
+        SetExtensionPrivacyValues(engine, engine);
+        for (bool privateWindow : { false, true }) {
+            CHECK(PreventCrossSiteTrackingInForce(own, privateWindow) && FingerprintingProtectionInForce(own, privateWindow));
+            CHECK(!SavePasswordsInForce(own, privateWindow) && !AutoFillInForce(own, privateWindow));
+            CHECK(ContentBlockingInForce(own, privateWindow) == "standard" && WebRTCIPPolicyInForce(own, privateWindow) == 3);
+        }
+        // One that an extension controls counts, for as long as it does.
+        SetExtensionPrivacyValues(R"({"websites.thirdPartyCookiesAllowed":true,"services.passwordSavingEnabled":true,"controllers":{"websites.thirdPartyCookiesAllowed":"One"}})", "{}");
+        CHECK(!PreventCrossSiteTrackingInForce(own, false) && PreventCrossSiteTrackingInForce(own, true) && !SavePasswordsInForce(own, false));
+        CHECK(ExtensionPrivacyController("websites.thirdPartyCookiesAllowed", false) == "One");
+        SetExtensionPrivacyValues("{}", "{}");
+        CHECK(PreventCrossSiteTrackingInForce(own, false));
+    }
     CHECK(profile.SetWebRTCIPPolicy("default_public_interface_only"));
     CHECK(profile.SetProtocolHandler("mailto", mail));
     CHECK(!profile.SetProtocolHandler("mailto", mail));
@@ -954,10 +1504,12 @@ int main()
     CHECK(!profile.SetProtocolHandler("https", mail));
     profile.declinedProtocolHandlers["web+demo"].insert("https://demo.example/?url=%s");
     profile.homeURL = "https://home.example/";
-    CHECK(!profile.verticalTabs && !profile.verticalTabsCollapsed && !profile.verticalTabsWidth);
+    CHECK(!profile.verticalTabs && !profile.verticalTabsCollapsed && !profile.verticalTabsWidth && !profile.extensionSidebarWidth && !profile.addressInSidebar);
     profile.verticalTabs = true;
     profile.verticalTabsCollapsed = true;
     profile.verticalTabsWidth = 264;
+    profile.extensionSidebarWidth = 336;
+    profile.addressInSidebar = true;
     profile.showBookmarksBar = false;
     profile.showVpnButton = false;
     profile.translation.offer = false;
@@ -974,9 +1526,48 @@ int main()
     profile.minimumFontSize = 14;
     profile.unloadWhenMemoryIsLow = false;
     CHECK(profile.Save(path, error) && error.empty());
+    {
+        // Whatever one value of the file is, the rest is read.
+        auto full = profile;
+        full.RecordClosedSession({{"https://closed.example/", "Closed"}}, false, 1);
+        full.RecordClosedSession({{"https://a.example/", "A"}, {"https://b.example/", "B"}}, true, 0);
+        full.webApps.push_back({"app1", "App", "https://app.example/", "https://app.example/", "app.desktop"});
+        full.commandPicks["ne"]["new-tab"] = {2.0, 100};
+        full.siteShields["shield.example"] = {};
+        full.siteShields["shield.example"].scriptsOff = true;
+        full.externalApplications["mailto"].insert("https://mail.example");
+        full.homeURL = "https://home.example/";
+        const auto whole = nlohmann::json::parse(full.Serialize());
+        const std::vector<nlohmann::json> odd = {nullptr, true, -1, 1e300, UINT64_MAX, "", std::string(70000, 'x'), "\xE6", nlohmann::json::array(),
+            nlohmann::json::array({1, "a", nullptr, nlohmann::json::object()}), nlohmann::json::object(), {{"a", 1}, {"b", nullptr}, {"c", {{"d", "e"}}}}};
+        std::vector<nlohmann::json::json_pointer> places;
+        std::function<void(const nlohmann::json&, const nlohmann::json::json_pointer&)> walk = [&](const auto& value, const auto& at) {
+            if (!at.empty()) places.push_back(at);
+            if (value.is_object()) for (const auto& [key, item] : value.items()) walk(item, at / key);
+            if (value.is_array()) for (size_t i = 0; i < std::min<size_t>(value.size(), 3); ++i) walk(value[i], at / i);
+        };
+        walk(whole, nlohmann::json::json_pointer());
+        CHECK(places.size() > 300);
+        for (const auto& place : places) {
+            const auto name = place.to_string();
+            if (name == "/version" || name == "/bookmarks" || name == "/history") continue; // without these it is no profile
+            for (const auto& value : odd) {
+                auto changed = whole;
+                changed[place] = value;
+                std::string wrong;
+                const auto read = Profile::FromJSON(changed, wrong);
+                if (!wrong.empty()) std::cerr << name << ": " << wrong << "\n";
+                CHECK(wrong.empty());
+                if (name.rfind("/history", 0) != 0) CHECK(read.history.size() == full.history.size());
+                if (name.rfind("/windows", 0) != 0) CHECK(read.windows.size() == full.windows.size());
+                CHECK(!read.Serialize().empty());
+            }
+        }
+    }
     auto loaded = Profile::Load(path, error);
     CHECK(error.empty() && loaded.windows.size() == 2 && loaded.windows[0].tabs.size() == 2 && loaded.windows[0].selected == 1);
     CHECK(loaded.windows[0].HasFrame() && loaded.windows[0].frame[2] == 810 && !loaded.windows[1].HasFrame());
+    CHECK(loaded.windows[0].maximized && !loaded.windows[1].maximized);
     CHECK(loaded.windows[1].tabs.at(0).url == "https://second.example/" && loaded.interfaceStyle == "safari");
     CHECK(loaded.windows[0].groups.size() == 1 && loaded.windows[0].groups[0].title == "Reading" && loaded.windows[0].groups[0].color == "green"
         && loaded.windows[0].groups[0].collapsed && loaded.windows[0].tabGroups == std::vector<uint32_t>({0, 1}));
@@ -987,7 +1578,7 @@ int main()
     CHECK(loaded.history.front().visits == 2 && loaded.history.back().visits == 0);
     CHECK(loaded.bookmarks.Count() == 2 && loaded.bookmarks.Pages()[0].bar && loaded.bookmarks.Pages()[0].url == "https://bar.example/");
     CHECK(loaded.homeURL == "https://home.example/" && !loaded.showBookmarksBar && loaded.verticalTabs && !loaded.restoreSession);
-    CHECK(loaded.verticalTabsCollapsed && loaded.verticalTabsWidth == 264);
+    CHECK(loaded.verticalTabsCollapsed && loaded.verticalTabsWidth == 264 && loaded.extensionSidebarWidth == 336 && loaded.addressInSidebar);
     CHECK(loaded.recentTabOrder && loaded.windows.front().PinTarget(0) == "https://example.com/inbox");
     CHECK(loaded.windows.front().tabs.front().url == "https://example.com/" && loaded.windows.back().PinTarget(0).empty());
     CHECK(!loaded.showVpnButton);
@@ -1266,9 +1857,15 @@ int main()
         profile.siteShields["gone.example"].forgetOnClose = true;
         profile.removeTrackingParameters = false;
         profile.clearOnQuit = { "cookies", "history" };
+        profile.clearFormsOnQuit = true;
         profile.network.proxy = { .mode = "manual", .socks = "127.0.0.1:9050", .bypass = "localhost" };
         profile.network.dns.mode = "provider";
         profile.containerProxies[7] = { .mode = "manual", .http = "p.example:3128", .bypass = "" };
+        CHECK(!profile.OwnPrivateProxy() && profile.WebRTCIPPolicyValue(true) == 3);
+        profile.privateProxy = { .mode = "manual", .socks = "127.0.0.1:9150", .bypass = "" };
+        profile.network.proxy.mode = "none";
+        CHECK(profile.OwnPrivateProxy() && profile.WebRTCIPPolicyValue(true) == 3 && profile.WebRTCIPPolicyValue() == 1);
+        profile.network.proxy.mode = "manual";
         const auto path = std::filesystem::temp_directory_path() / ("summit-link-privacy-" + std::to_string(getpid()) + ".json");
         std::string error;
         CHECK(profile.Save(path, error));
@@ -1276,8 +1873,8 @@ int main()
         std::error_code ignored;
         std::filesystem::remove(path, ignored);
         CHECK(error.empty() && copy.siteShields.at("kept.example").keepSignedIn && copy.siteShields.at("gone.example").forgetOnClose
-            && !copy.removeTrackingParameters && copy.clearOnQuit == profile.clearOnQuit && copy.network == profile.network
-            && copy.containerProxies == profile.containerProxies);
+            && !copy.removeTrackingParameters && copy.clearOnQuit == profile.clearOnQuit && copy.clearFormsOnQuit && copy.network == profile.network
+            && copy.containerProxies == profile.containerProxies && copy.privateProxy == profile.privateProxy);
     }
     // What a page's shield panel lists (#319): counts by kind, requests by site.
     {
@@ -1345,6 +1942,62 @@ int main()
             CHECK(Profile::Load(copy, error).history.empty() && error.empty());
     }
 
+    // #837: a failed save is tried again by itself, told once, and at once by
+    // the next change and by Flush().
+    {
+        const auto folder = std::filesystem::path(created) / "unwritable";
+        const auto file = folder / "profile.json";
+        const auto block = [&] { std::filesystem::remove_all(folder); std::ofstream(folder) << "not a folder"; };
+        std::mutex mutex;
+        std::vector<std::string> told;
+        const auto heard = [&] { std::lock_guard lock(mutex); return told; };
+        const auto until = [](const std::function<bool()>& done) {
+            for (int i = 0; i < 1000 && !done(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            return done();
+        };
+        block();
+        ProfileWriter writer;
+        writer.OnTrouble([&](const std::string& reason) { std::lock_guard lock(mutex); told.push_back(reason); });
+        Profile profile;
+        profile.homeURL = "https://waits.example/";
+        const auto revision = writer.Schedule(profile, file);
+        CHECK(!writer.Flush().empty());
+        bool success = true;
+        CHECK(writer.Completed(revision, success) && !success);
+        CHECK(!writer.Flush().empty());
+        CHECK(until([&] { return heard().size() == 1; }) && !heard()[0].empty());
+        // The folder can be written again: no change, no Flush().
+        std::filesystem::remove(folder);
+        std::filesystem::create_directory(folder);
+        CHECK(until([&] { return heard().size() == 2; }) && heard()[1].empty());
+        CHECK(Profile::Load(file, error).homeURL == "https://waits.example/" && error.empty());
+        CHECK(writer.Flush().empty());
+        // The later snapshot takes the failed one's place.
+        block();
+        writer.Schedule(profile, file);
+        CHECK(!writer.Flush().empty());
+        std::filesystem::remove(folder);
+        std::filesystem::create_directory(folder);
+        profile.homeURL = "https://later.example/";
+        writer.Schedule(profile, file);
+        CHECK(writer.Flush().empty());
+        CHECK(Profile::Load(file, error).homeURL == "https://later.example/" && error.empty());
+        CHECK(until([&] { return heard().size() == 4; }) && heard()[3].empty());
+        // The profile was deleted meanwhile: it does not come back.
+        block();
+        writer.Schedule(profile, file);
+        CHECK(!writer.Flush().empty());
+        std::filesystem::remove(folder);
+        CHECK(writer.Flush().empty() && !std::filesystem::exists(folder));
+        // A folder that could not be made yet is no deleted one.
+        const auto later = folder / "deeper" / "profile.json";
+        std::ofstream(folder) << "not a folder";
+        writer.Schedule(profile, later);
+        CHECK(!writer.Flush().empty());
+        std::filesystem::remove(folder);
+        CHECK(writer.Flush().empty() && Profile::Load(later, error).homeURL == "https://later.example/");
+    }
+
     // #93: every save keeps the file it replaces, and the day's first save a
     // dated copy; a damaged profile loads from the newest readable copy.
     {
@@ -1406,10 +2059,69 @@ int main()
         load = Profile::LoadOrRestore(file, monday + 6 * 86400 + 2);
         CHECK(!load.error.empty() && load.restoredFrom.empty() && load.writable && !load.damagedCopy.empty());
         CHECK(load.profile.homeURL.empty() && !std::filesystem::exists(file));
+        // Read, with something left out (#896): the file as it was is kept
+        // once, and goes with a cleared history like the other copies.
+        for (const auto& copy : Profile::DamagedCopies(file)) std::filesystem::remove(copy);
+        { std::ofstream out(file); out << R"({"version":1,"tabs":[],"selected":0,"bookmarks":[],"history":[{"url":"https://kept.example/","title":""},{"url":5}]})"; }
+        for (int start = 0; start < 3; ++start) {
+            load = Profile::LoadOrRestore(file, monday + 6 * 86400 + 10 + start);
+            CHECK(load.error.empty() && load.writable && load.damagedCopy.empty() && load.profile.leftOut == 1 && load.profile.history.size() == 1);
+        }
+        CHECK(Profile::DamagedCopies(file).size() == 1);
+        CHECK(load.profile.Save(file, error) && Profile::LoadOrRestore(file, monday + 6 * 86400 + 20).profile.leftOut == 0);
+        CHECK(Profile::DamagedCopies(file).size() == 1
+            && std::filesystem::file_size(Profile::DamagedCopies(file).front()) < std::filesystem::file_size(file));
+        Profile::ScrubBackups(file, [](Profile& copy) { copy.ClearHistory(); });
+        CHECK(Profile::DamagedCopies(file).empty());
+        // A copy of another day: its tabs go with the history, for a range
+        // only when one was used in it or its time is not known.
+        {
+            WindowSession then, now;
+            then.tabs = { { "https://then.example/" }, { "https://then-too.example/" } };
+            then.lastUsed = { 1000, 2000 };
+            now.tabs = { { "https://now.example/" } };
+            const auto after = [&](int64_t since, std::vector<int64_t> used) {
+                Profile copy;
+                copy.windows = { then };
+                copy.windows[0].lastUsed = std::move(used);
+                copy.ReplaceTabsUsedSince(since, { now });
+                return copy.windows.size() == 1 ? copy.windows[0].tabs[0].url : std::string();
+            };
+            CHECK(after(0, { 1000, 2000 }) == "https://now.example/" && after(2000, { 1000, 2000 }) == "https://now.example/");
+            CHECK(after(2001, { 1000, 2000 }) == "https://then.example/");
+            CHECK(after(2001, { 1000 }) == "https://now.example/" && after(2001, { 1000, 0 }) == "https://now.example/");
+        }
         // A newer Summit's profile is left as it is, and not written.
         { std::ofstream out(file); out << R"({"version":2,"tabs":[],"selected":0,"bookmarks":[],"history":[]})"; }
         load = Profile::LoadOrRestore(file, monday + 7 * 86400);
         CHECK(!load.error.empty() && !load.writable && load.damagedCopy.empty() && std::filesystem::exists(file));
+        // One that cannot be read (#817) is neither moved nor written over: a
+        // copy to look at. Held by another program on Windows; elsewhere a
+        // link to a folder, which not even root can read as a file.
+        std::filesystem::remove(file);
+        CHECK(first.Save(folder / "profile.json.1", error, 0, false));
+#ifdef _WIN32
+        CHECK(second.Save(file, error, 0, false));
+        HANDLE held = CreateFileW(file.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        const auto free = [&] { CloseHandle(held); };
+#else
+        std::filesystem::create_directory_symlink(folder, file);
+        CHECK(second.Save(folder / "ready.json", error, 0, false));
+        const auto free = [&] { std::filesystem::rename(folder / "ready.json", file); };
+#endif
+        load = Profile::LoadOrRestore(file, monday + 7 * 86400, std::chrono::milliseconds(120));
+        CHECK(!load.error.empty() && !load.writable && load.unreadable && load.damagedCopy.empty() && std::filesystem::exists(file));
+        CHECK(!Profile::CanRead(file));
+        CHECK(load.restoredFrom == folder / "profile.json.1" && load.profile.homeURL == "https://first.example/");
+        // It can be read after a moment: nothing happened.
+        std::thread frees([&] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+            free();
+        });
+        load = Profile::LoadOrRestore(file, monday + 7 * 86400, std::chrono::seconds(20));
+        frees.join();
+        CHECK(load.writable && !load.unreadable && load.damagedCopy.empty() && std::filesystem::is_regular_file(file) && Profile::CanRead(file));
+        CHECK(load.error.empty() && load.restoredFrom.empty() && load.profile.homeURL == "https://second.example/");
         // A first start.
         load = Profile::LoadOrRestore(folder / "new" / "profile.json", monday);
         CHECK(load.error.empty() && load.writable && load.restoredFrom.empty());
@@ -1451,6 +2163,15 @@ int main()
         CHECK(BrowserProfiles::CleanName(std::string(39, 'a') + "\xc3\xa9x") == std::string(39, 'a'));
         CHECK(BrowserProfiles::CleanName(" \t ").empty());
         CHECK(!profiles.Remove("default") && profiles.Remove("workstuff2") && !profiles.Find("workstuff2"));
+        // A deletion is noted until nothing is left (#826), and its folder is no new profile's.
+        CHECK(!profiles.BeginDeleting("default") && !profiles.BeginDeleting("nobody") && profiles.BeginDeleting("workstuff") && !profiles.Find("workstuff"));
+        CHECK(profiles.Save(base, error));
+        profiles = BrowserProfiles::Load(base);
+        CHECK(profiles.deleting == std::vector<std::string> { "workstuff" } && profiles.Add("Work Stuff", "red").id == "workstuff2");
+        CHECK(profiles.FinishDeleting("workstuff") && !profiles.FinishDeleting("workstuff") && profiles.Add("Work Stuff", "red").id == "workstuff");
+        { std::ofstream out(base / "profiles.json"); out << R"({"profiles":[{"id":"a","name":"A"}],"deleting":["a","default","../b",3,"gone","gone"]})"; }
+        profiles = BrowserProfiles::Load(base);
+        CHECK(profiles.entries.size() == 2 && profiles.deleting == std::vector<std::string> { "gone" });
         // The default profile is always first, never reopened, and a damaged file gives it alone.
         { std::ofstream out(base / "profiles.json"); out << R"({"profiles":[{"id":"a","name":"A","reopen":true},{"id":"default","name":"Me","reopen":true},{"id":"A!"}]})"; }
         profiles = BrowserProfiles::Load(base);
@@ -1461,7 +2182,24 @@ int main()
     }
     // #89, #95: what the error page says, and what is no error.
     CHECK(ClassifyLoadFailure("CurlErrorDomain", 6) == LoadFailure::HostNotFound);
+    CHECK(ClassifyLoadFailure("CurlErrorDomain", 5) == LoadFailure::Proxy);
+    CHECK(DescribeLoadFailure(LoadFailure::Proxy, "https://www.example.com/a", "").title == "Can't connect to the proxy");
+    CHECK(ClassifyLoadFailure("CurlErrorDomain", 97) == LoadFailure::ByProxy);
+    CHECK(ClassifyLoadFailure("SummitProxyRefusal", 502) == LoadFailure::ByProxy);
+    CHECK(ClassifyLoadFailure("SummitProxy", 5) == LoadFailure::ByProxy);
+    CHECK(IsConnectionFailure("SummitNetworkLock", 1) && IsConnectionFailure("SummitNetwork", 3) && !IsConnectionFailure("SummitNetwork", 2));
+    CHECK(IsConnectionFailure("SummitProxy", 5));
+    CHECK(IsConnectionFailure("SummitProxyRefusal", 502) && !IsConnectionFailure("SummitProxyRefusal", 407));
+    CHECK(DescribeLoadFailure(LoadFailure::ByProxy, "https://www.example.com/a", "").title == "Can't connect to www.example.com");
+    // #923: through a proxy, what refused or was not found is the proxy.
+    CHECK(LoadFailureThrough("", LoadFailure::Refused) == LoadFailure::Refused);
+    CHECK(LoadFailureThrough("http://p:1", LoadFailure::Refused) == LoadFailure::Proxy);
+    CHECK(LoadFailureThrough("socks5://p:1", LoadFailure::Refused) == LoadFailure::Proxy);
+    CHECK(LoadFailureThrough("socks5h://p:1", LoadFailure::HostNotFound) == LoadFailure::Proxy);
+    CHECK(LoadFailureThrough("socks5://p:1", LoadFailure::HostNotFound) == LoadFailure::HostNotFound);
+    CHECK(LoadFailureThrough("http://p:1", LoadFailure::Reset) == LoadFailure::Reset);
     CHECK(ClassifyLoadFailure("CurlErrorDomain", 7) == LoadFailure::Refused);
+    CHECK(ClassifyLoadFailure("SummitProxyScript", 1) == LoadFailure::ProxyScript);
     CHECK(ClassifyLoadFailure("CurlErrorDomain", 56) == LoadFailure::Reset);
     CHECK(ClassifyLoadFailure("CurlErrorDomain", 28) == LoadFailure::TimedOut);
     CHECK(ClassifyLoadFailure("CurlErrorDomain", 35) == LoadFailure::Secure);
@@ -1498,6 +2236,16 @@ int main()
         CHECK(list.size() == 2 && list[0].id == first && list[0].read == 0 && list[0].archived == 30 && list[0].title == "One");
         CHECK(FindReadingListURL(list, "https://a.example/two#x") && !FindReadingListURL(list, "https://a.example/three"));
         CHECK(CountUnread(list) == 2 && ReadingListArchiveName(first) == first + ".mhtml");
+        {
+            const auto folder = std::filesystem::temp_directory_path() / ("summit-offline-" + std::to_string(getpid()));
+            std::filesystem::create_directories(folder);
+            for (const auto& name : {first + ".mhtml", first + ".mhtml.tmp", second + ".mhtml", std::string("x.mhtml")}) std::ofstream(folder / name) << "x";
+            RemoveReadingListArchive(folder, first);
+            RemoveReadingListArchive(folder, "x");
+            CHECK(!std::filesystem::exists(folder / (first + ".mhtml")) && !std::filesystem::exists(folder / (first + ".mhtml.tmp"))
+                && std::filesystem::exists(folder / (second + ".mhtml")) && std::filesystem::exists(folder / "x.mhtml"));
+            std::filesystem::remove_all(folder);
+        }
         CHECK(!IsReadingListID("../x") && !IsReadingListID("") && !IsReadingListID("ABC"));
         Profile saved;
         saved.readingList = list;
@@ -1533,7 +2281,7 @@ int main()
             CHECK(values.size() == FormHistory::kPerField && values.front() == "v59" && values.back() == "v10");
             CHECK(forms.Remove("f", "v59") && !forms.Remove("f", "v59"));
             CHECK(forms.ForgetSites({"other.example"}) == 0 && forms.ForgetSites({"b.example"}) == 1);
-            CHECK(forms.Clear(350) == 9);
+            CHECK(forms.Clear(350, 352) == 3 && forms.Clear(350) == 6);
         }
         {
             FormHistory forms(file, true);

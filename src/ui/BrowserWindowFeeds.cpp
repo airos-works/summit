@@ -5,6 +5,9 @@
 #include "BrowserWindow.h"
 #include "Chrome.h"
 #include "FeedService.h"
+#include "FileWork.h"
+#include "LossAlert.h"
+#include "Messages.h"
 #include "SharedProfile.h"
 #include "FaviconCache.h"
 #include "core/Address.h"
@@ -31,6 +34,7 @@ constexpr uint64 kFeedProbeQuery = 0x66656564'00000001ULL;
 // The answer of the alert that asks before a feed is unfollowed: "which"
 // (1: Unfollow), "id".
 constexpr uint32 kUnfollowAnswer = 'fdun';
+constexpr size_t kMaxFeedListBytes = 8 * 1024 * 1024;
 
 // What the pages' links must carry: random, made once per run.
 const std::string& FeedsSecret()
@@ -265,7 +269,7 @@ void BrowserWindow::FeedsCommand(const BMessage& message)
         const BRect frame = FeedButtonFrame();
         if (!frame.IsValid()) break;
         auto* menu = new CancellableMenu("feeds", fMenusCancelled);
-        auto* heading = new BMenuItem("Feeds of This Page", nullptr);
+        auto* heading = new BMenuItem("Feeds of this page", nullptr);
         heading->SetEnabled(false);
         menu->AddItem(heading);
         menu->AddSeparatorItem();
@@ -351,10 +355,28 @@ void BrowserWindow::FeedsCommand(const BMessage& message)
         entry_ref ref;
         if (message.FindRef("refs", &ref) != B_OK) break;
         BPath path(&ref);
-        std::ifstream file(path.Path(), std::ios::binary);
-        std::ostringstream text;
-        text << file.rdbuf();
-        const auto feeds = ParseOPML(text.str());
+        fStatus->SetText((std::string("Reading ") + ref.name + "…").c_str());
+        WorkOnFile(BMessenger(this), [path = std::string(path.Path())] {
+            BMessage read(kFeedsFileRead);
+            std::ifstream file(path, std::ios::binary);
+            std::string text(kMaxFeedListBytes, 0);
+            file.read(text.data(), text.size());
+            if (file.bad() || (!file.gcount() && !file.eof())) read.AddString("error", std::strerror(errno ? errno : B_IO_ERROR));
+            else read.AddData("text", B_RAW_TYPE, text.data(), file.gcount());
+            return read;
+        });
+        break;
+    }
+    case kFeedsFileRead: {
+        if (auto* tab = ActiveTab()) ShowTabStatus(*tab); // no longer "Reading…"
+        if (const char* error = message.GetString("error", nullptr)) {
+            ShowError(std::string("Could not read the file: ") + error);
+            break;
+        }
+        const void* text = nullptr;
+        ssize_t size = 0;
+        message.FindData("text", B_RAW_TYPE, &text, &size);
+        const auto feeds = ParseOPML(std::string(static_cast<const char*>(text), text ? size : 0));
         if (feeds.empty()) {
             ShowError("The file lists no feeds Summit can follow.");
             break;
@@ -378,8 +400,14 @@ void BrowserWindow::FeedsCommand(const BMessage& message)
         BPath path(&directory);
         if (path.InitCheck() != B_OK || path.Append(name) != B_OK) break;
         const auto feeds = Feeds().Store()->Feeds();
-        if (!WriteText(path.Path(), ExportOPML(feeds))) ShowError(std::string("Could not write ") + path.Path() + ".");
-        else fStatus->SetText(("Exported " + std::to_string(feeds.size()) + (feeds.size() == 1 ? " feed to " : " feeds to ") + name).c_str());
+        fStatus->SetText((std::string("Exporting the feeds to ") + name + "…").c_str());
+        WorkOnFile(BMessenger(this), [text = ExportOPML(feeds), count = feeds.size(), path = std::string(path.Path()), name = std::string(name)] {
+            const auto error = WriteWholeFile(path, text);
+            BMessage done(kFileWorkDone);
+            if (!error.empty()) done.AddString("error", ("Could not export the feeds: " + error).c_str());
+            else done.AddString("text", ("Exported " + std::to_string(count) + (count == 1 ? " feed to " : " feeds to ") + name).c_str());
+            return done;
+        });
         break;
     }
     }
@@ -451,10 +479,9 @@ bool BrowserWindow::FeedsPageRequest(Tab& tab, const std::string& source, const 
         const auto feed = store->Find(id);
         if (!feed) return true;
         const auto posts = store->Posts(id).size();
-        auto* alert = new BAlert("Unfollow", ("Stop following “" + feed->title + "”?\n\nIts " + std::to_string(posts)
+        auto* alert = LossAlert("Unfollow", ("Stop following “" + feed->title + "”?\n\nIts " + std::to_string(posts)
             + (posts == 1 ? " post is" : " posts are") + " removed from Summit, starred ones too.").c_str(),
-            "Cancel", "Unfollow", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
-        alert->SetShortcut(0, B_ESCAPE);
+            "Unfollow");
         auto* answer = new BMessage(kUnfollowAnswer);
         answer->AddString("id", id.c_str());
         alert->Go(new BInvoker(answer, this));
@@ -485,14 +512,14 @@ bool BrowserWindow::FeedsPageRequest(Tab& tab, const std::string& source, const 
             BMessenger target(this);
             fFeedsImportPanel = std::make_unique<BFilePanel>(B_OPEN_PANEL, &target, nullptr, B_FILE_NODE, false,
                 new BMessage(kFeedsImportChosen));
-            fFeedsImportPanel->Window()->SetTitle("Summit: Import Feeds (OPML)");
+            fFeedsImportPanel->Window()->SetTitle("Summit: Import feeds (OPML)");
         }
         fFeedsImportPanel->Show();
     } else if (action == "export") {
         if (!fFeedsExportPanel) {
             BMessenger target(this);
             fFeedsExportPanel = std::make_unique<BFilePanel>(B_SAVE_PANEL, &target, nullptr, 0, false, new BMessage(kFeedsExportChosen));
-            fFeedsExportPanel->Window()->SetTitle("Summit: Export Feeds (OPML)");
+            fFeedsExportPanel->Window()->SetTitle("Summit: Export feeds (OPML)");
             BPath home;
             // The name before the folder: the panel looks at it then to enable Save.
             fFeedsExportPanel->SetSaveText("feeds.opml");
@@ -504,7 +531,7 @@ bool BrowserWindow::FeedsPageRequest(Tab& tab, const std::string& source, const 
         const auto feedURL = link->Field("url");
         if (feedURL != previewed || !PrepareTabNavigation(tab)) return true;
         fFeedRawShown[tab.id].insert(feedURL);
-        tab.view->LoadURL(feedURL.c_str());
+        LoadIn(tab, feedURL);
     }
     return true;
 }

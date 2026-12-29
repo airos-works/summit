@@ -96,7 +96,7 @@ public final class WebKitWebsiteDataManager {
     /**
      * Removes the data of the given types that WebKit keeps under {@code site}, the name that
      * {@link WebKitNetworkSession#getWebsiteDataName} gives the data of a site. An empty name, which no data has, gets
-     * false.
+     * false. Several names, one per line, remove the data of each.
      */
     public void removeForSite(@NonNull EnumSet<WebsiteDataType> websiteDataTypes, @NonNull String site,
                               @Nullable Callback callback) {
@@ -116,7 +116,7 @@ public final class WebKitWebsiteDataManager {
         return true;
     }
 
-    private static int flagsOf(@NonNull EnumSet<WebsiteDataType> websiteDataTypes) {
+    static int flagsOf(@NonNull EnumSet<WebsiteDataType> websiteDataTypes) {
         int flags = 0;
         for (WebsiteDataType type : websiteDataTypes) {
             flags |= type.getValue();

@@ -13,12 +13,14 @@
 #include <QLineEdit>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QPointer>
 #include <QPushButton>
-#include <QTimer>
+#include <QScopedValueRollback>
 #include <QToolBar>
 #include <QVariant>
 
 #include <algorithm>
+#include <set>
 #include <string>
 
 using summit::desktop::Browser;
@@ -76,7 +78,7 @@ void BrowserWindow::remoteControlChanged()
     }
 }
 
-void BrowserWindow::askMcpClient(const std::string& client, const std::string& address,
+std::function<void()> BrowserWindow::askMcpClient(const std::string& client, const std::string& address,
     std::function<void(summit::mcp::Approval)> answer)
 {
     const bool local = summit::mcp::LocalAddress(address);
@@ -101,16 +103,23 @@ void BrowserWindow::askMcpClient(const std::string& client, const std::string& a
                 : button == always ? summit::mcp::Approval::Always
                                    : summit::mcp::Approval::Denied);
     });
-    connect(box, &QObject::destroyed, [shared] {
+    // Closed by its title bar: the person did not want it.
+    connect(box, &QDialog::finished, this, [shared] {
         if (*shared)
             std::exchange(*shared, nullptr)(summit::mcp::Approval::Denied);
+    });
+    // Gone without an answer, with its window.
+    connect(box, &QObject::destroyed, [shared] {
+        if (*shared)
+            std::exchange(*shared, nullptr)(summit::mcp::Approval::None);
     });
     raise();
     activateWindow();
     box->open();
-    // The request gives up after two minutes (Mcp.cpp): the question goes
-    // with it, so a late answer cannot allow a client that was denied.
-    QTimer::singleShot(115000, box, [deny] { deny->click(); });
+    return [box = QPointer<QMessageBox>(box)] {
+        if (box)
+            box->reject();
+    };
 }
 
 void BrowserWindow::showFirstRun(bool first)
@@ -124,7 +133,7 @@ QAction* BrowserWindow::shortcutAction(std::string_view id) const
 {
     // The toolbar's actions whose texts change with the page.
     if (id == "reload")
-        return m_reload;
+        return m_reloadKeys;
     if (id == "bookmark")
         return m_bookmark;
     return commandAction(id);
@@ -137,6 +146,9 @@ void BrowserWindow::shortcutsChanged()
 
 void BrowserWindow::applyShortcuts()
 {
+    // Looked up once, not for every command and action.
+    const auto actions = menuActions();
+    const QScopedValueRollback known(m_menuActions, &actions);
     if (m_defaultShortcuts.empty()) {
         // The menus' keys are the defaults; the registry's where they
         // differ (Copy Address is Ctrl+Shift+C here). Once per process.
@@ -164,10 +176,12 @@ void BrowserWindow::applyShortcuts()
     const auto& settings = browser().profile().shortcuts;
     QList<QKeySequence> taken;
     std::vector<QAction*> customized;
+    std::set<const QAction*> commands;
     for (const auto& [id, defaults] : m_defaultShortcuts) {
         auto* action = shortcutAction(id);
         if (!action)
             continue;
+        commands.insert(action);
         if (!shortcuts::Customized(settings, id)) {
             action->setShortcuts(defaults);
             continue;
@@ -189,9 +203,8 @@ void BrowserWindow::applyShortcuts()
         if (!action->property("summitKeys").isValid())
             action->setProperty("summitKeys", QVariant::fromValue(action->shortcuts()));
         auto keys = action->property("summitKeys").value<QList<QKeySequence>>();
-        for (const auto& [id, defaults] : m_defaultShortcuts)
-            if (shortcutAction(id) == action)
-                keys = action->shortcuts();
+        if (commands.contains(action))
+            keys = action->shortcuts();
         for (const auto& sequence : taken)
             keys.removeAll(sequence);
         if (keys != action->shortcuts())

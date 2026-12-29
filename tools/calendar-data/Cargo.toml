@@ -1,0 +1,8 @@
+[package]
+name = "summit-calendar-data"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+icu_calendar = { version = "=2.4.0", features = ["compiled_data"] }

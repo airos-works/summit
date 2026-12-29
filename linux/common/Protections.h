@@ -57,6 +57,9 @@ public:
     // Preferences changed: the blocker's level and fingerprinting protection
     // for the pages loaded from now on.
     void apply();
+    // Whether pages at the start wait for the blocker's lists (#858): not
+    // when it is off, also when a private window has its lists in use then.
+    bool pagesWaitForLists() const;
     // Whether the engine has the blocker (false: Preferences says so).
     bool blockerAvailable() const;
 
@@ -66,6 +69,7 @@ public:
     std::optional<std::string> filterNavigation(const std::string& url, const std::string& source, bool isPrivate) const;
     // Copy Clean Link.
     std::string cleanForSharing(const std::string& url) const;
+    std::string copiedAddress(const std::string& url, bool removeTrackingParameters, bool isPrivate) const;
     // A site's shield choices changed (or were forgotten): the engine gets
     // them for its next pages.
     void siteChanged(const std::string& site);
@@ -99,6 +103,10 @@ public:
         bool browserInitiated);
     void interacted(const std::string& url);
     void forgetBouncesSite(const std::string& site);
+    // What was recorded from since on (0: all of it). The sites in withData
+    // stay known as used, at the time given: what they kept (a sign-in) is not
+    // that of a site only bounced through.
+    void forgetBouncesSince(int64_t since, const std::set<std::string>& withData, int64_t usedAt);
     void saveBounces();
     // The first-run setup let Summit's own connections go (#647): the link
     // lists that waited are fetched now if due.

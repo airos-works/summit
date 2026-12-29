@@ -22,7 +22,7 @@ object TabRules {
   @JvmStatic external fun findOpenTab(tabs: String, url: String, container: Int): Long
 
   /** [{"title", "url"}]: the sites visited most of late, for the start page (#741). */
-  @JvmStatic external fun frequentSites(limit: Int): String
+  @JvmStatic external fun frequentSites(limit: Int, container: Int): String
 
   /** Tidy Tabs' plan (#723): [{"id", "name", "color", "tabs": [ids]}]; id 0 for a new group. */
   @JvmStatic external fun planTidy(tabs: String, usedColors: String): String

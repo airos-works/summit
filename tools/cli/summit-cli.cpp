@@ -81,8 +81,19 @@ fs::path DefaultProfile()
 void ReadServer(const Command& command, int& port, std::string& token)
 {
     const auto folder = command.profile.empty() ? DefaultProfile() : PathOf(command.profile);
-    std::ifstream file(folder / "profile.json", std::ios::binary);
-    const auto data = file ? Json::parse(file, nullptr, false) : Json();
+    Json data;
+    for (int tries = 0;; ++tries) {
+        std::ifstream file(folder / "profile.json", std::ios::binary);
+        if (file) data = Json::parse(file, nullptr, false);
+#ifdef _WIN32
+        // Windows refuses to open the file for a moment while Summit saves it.
+        if (!data.is_object() && tries < 20) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            continue;
+        }
+#endif
+        break;
+    }
     if (!data.is_object()) throw Failure { kUnreachable, "No Summit profile in " + TextOf(folder) + "." };
     const auto mcp = data.value("mcp", Json::object());
     if (!mcp.is_object() || !mcp.contains("enabled") || mcp["enabled"] != true || !mcp.contains("token") || !mcp["token"].is_string())

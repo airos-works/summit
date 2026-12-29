@@ -2,6 +2,7 @@
 
 #if SUMMIT_MODERN_WEBKIT
 
+#include "PromptGuard.h"
 #include <Messenger.h>
 #include <Window.h>
 #include <string>
@@ -18,6 +19,18 @@ constexpr uint32 kAuthenticationAnswer = 'auan';
 // The key store's accounts for a request's site, found off the window's
 // thread: "identifier", repeated "user" and "password".
 constexpr uint32 kAuthenticationAccounts = 'auac';
+// To a sheet: close without answering (its tab is behind another one).
+constexpr uint32 kAuthenticationPutAway = 'aupa';
+// The key store has not answered for a while: "identifier". The sheet is
+// shown without it; accounts that come later go to the open sheet.
+constexpr uint32 kAuthenticationLate = 'aula';
+// A proxy's request that waits while another tries the saved account:
+// "identifier", to look again.
+constexpr uint32 kAuthenticationWaits = 'auwa';
+constexpr uint32 kAuthenticationWorked = 'auwk';
+// To the window: whether the tab in front still waits for its server
+// (BrowserWindow::WaitsBehind).
+constexpr uint32 kAuthenticationBehind = 'aubh';
 
 // A site's own text (a realm, an account name) as a prompt may show it: no
 // control or direction characters, cut at limit bytes with an ellipsis.
@@ -51,15 +64,26 @@ public:
     AuthenticationPrompt(const Fields& fields, BMessenger target);
     void MessageReceived(BMessage* message) override;
     bool QuitRequested() override;
+    // A click or Return meant for the page is not its answer (#1236).
+    void Show() override
+    {
+        BWindow::Show();
+        if (Lock()) {
+            fGuard.Disarm(this, true);
+            Unlock();
+        }
+    }
 
 private:
     void Answer(bool signIn);
+    void AccountsFound(const BMessage& message);
     Fields fFields;
     BMessenger fTarget;
     BTextControl* fName = nullptr;
     BTextControl* fPassword = nullptr;
     BCheckBox* fRemember = nullptr;
     bool fAnswered = false;
+    PromptGuard fGuard;
 };
 }
 

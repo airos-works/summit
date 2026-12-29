@@ -108,6 +108,7 @@ struct PagePictures::Job {
     Kind kind = Kind::Visible;
     bool prepared = false; // the page has to be put back
     bool picking = false;
+    bool unrecorded = false; // the tab keeps no record
     std::string shown; // in the message bar
     capture::Metrics metrics;
     capture::Display display;
@@ -197,6 +198,7 @@ void PagePictures::start(Tab& tab, Kind kind)
     const std::time_t now = std::time(nullptr);
     localtime_r(&now, &local);
     job->name = capture::FileName(tab.title(), tab.url(), local);
+    job->unrecorded = tab.unrecorded();
     switch (kind) {
     case Kind::Visible:
         measure(job);
@@ -430,7 +432,7 @@ void PagePictures::done(const JobPointer& job)
                 const std::string why = written ? std::string() : std::strerror(errno);
                 if (auto* delegate = live())
                     delegate->notice(written ? "Saved the picture to " + path + "." : "Could not write " + path + ": " + why);
-            });
+            }, job->unrecorded);
         } } });
 }
 

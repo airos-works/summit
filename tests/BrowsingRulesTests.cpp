@@ -7,6 +7,7 @@
 #include "core/MemorySaver.h"
 #include "core/MouseGestures.h"
 #include "core/SiteDefaults.h"
+#include "core/Wording.h"
 #include <iostream>
 
 using namespace summit;
@@ -79,6 +80,8 @@ int main()
     Expect(mouse::Autoscrolls(settings, false) && !mouse::Autoscrolls(settings, true), "autoscroll by default");
     settings.autoscroll = "on";
     Expect(mouse::Autoscrolls(settings, true), "autoscroll on");
+    Expect(!settings.historySwipe, "touchpad navigation starts off");
+    settings.historySwipe = true;
     settings.gestures = true;
     settings.wheelZoom = false;
     Expect(mouse::FromJson(mouse::ToJson(settings)) == settings, "mouse round trip");
@@ -131,15 +134,15 @@ int main()
     ClosingState state;
     state.tabs = 3;
     Expect(AskBeforeClosing(Closing::Window, state, profile).has_value(), "window");
-    Expect(AskBeforeClosing(Closing::Window, state, profile)->text == "Reopen Closed Tab brings it back.", "without Reopen Closed Window");
+    Expect(AskBeforeClosing(Closing::Window, state, profile)->text == PlatformCase("Reopen Closed Tab") + " brings it back.", "without Reopen Closed Window");
     state.reopensWindows = true;
-    Expect(AskBeforeClosing(Closing::Window, state, profile)->text.starts_with("Reopen Closed Window "), "with Reopen Closed Window");
-    Expect(AskBeforeClosing(Closing::Group, state, profile)->text == "Reopen Closed Tab brings them back.", "a group without undo");
+    Expect(AskBeforeClosing(Closing::Window, state, profile)->text.starts_with(PlatformCase("Reopen Closed Window") + " "), "with Reopen Closed Window");
+    Expect(AskBeforeClosing(Closing::Group, state, profile)->text == PlatformCase("Reopen Closed Tab") + " brings them back.", "a group without undo");
     state.privateWindow = true;
     Expect(AskBeforeClosing(Closing::Group, state, profile)->text == "Private tabs can't be reopened.", "a private group that takes its window along");
     state.privateWindow = false;
     state.undoesTabs = true;
-    Expect(AskBeforeClosing(Closing::Group, state, profile)->text == "Undo Tab Change brings it back.", "a group with undo");
+    Expect(AskBeforeClosing(Closing::Group, state, profile)->text == PlatformCase("Undo Tab Change") + " brings it back.", "a group with undo");
     state.lastWindow = true;
     Expect(!AskBeforeClosing(Closing::Window, state, profile), "the last window comes back");
     state.privateWindow = true;
@@ -150,6 +153,10 @@ int main()
     Expect(AskBeforeClosing(Closing::Quit, state, profile)->title == "Quit and stop 2 downloads?", "downloads");
     StopAsking(Closing::Quit, profile);
     Expect(!AskBeforeClosing(Closing::Quit, state, profile) && profile.closeWarnings.window, "each has its own switch");
+
+    // Pages with changes.
+    Expect(AskBeforeLosingChanges(1, 1).title == "Leave this page?" && AskBeforeLosingChanges(1, 5).title == "Leave this page too?", "one page with changes");
+    Expect(AskBeforeLosingChanges(3, 5).text.find("3 of them") != std::string::npos && AskBeforeLosingChanges(2, 2).stay == "Stay", "several with changes");
 
     // Sites.
     Expect(SetSiteMuted(profile.mutedSites, "https://www.a.test/x", true) && SiteMuted(profile.mutedSites, "http://a.test/") && !SiteMuted(profile.mutedSites, "https://b.a.test/"), "muted");
@@ -173,6 +180,12 @@ int main()
             && autoplay("https://b.test/", "allow", SavedAnswers::None) == "allow", "autoplay: private and Tor pages");
         profile.sitePermissions.erase("autoplay");
     }
+
+    // Whose saved answers a page has.
+    Expect(AnswerAddress("https://a.test:8443/x") == "https://a.test:8443/x" && AnswerAddress("blob:https://a.test/1-2") == "https://a.test/1-2"
+        && AnswerAddress("BLOB:http://a.test/1-2") == "http://a.test/1-2" && AnswerAddress("file:///x.html") == "file:///x.html", "answers: an origin");
+    for (const char* url : { "", "about:blank", "data:text/html,x", "blob:null/1-2", "blob:", "blob:file:///1-2", "blob:blob:https://a.test/1" })
+        Expect(AnswerAddress(url).empty(), url);
 
     // The profile keeps all of it.
     profile.blockNotificationRequests = profile.startUnloaded = true;

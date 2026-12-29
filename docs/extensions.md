@@ -2,9 +2,9 @@
 
 Summit runs Chrome and Firefox extensions (Manifest V2 and V3) and Safari web
 extensions on WebKit's WebExtensions implementation, on air/OS, Linux and
-Android. The [Windows preview](#windows) supports a smaller set of features
-for extensions installed from files. This page lists what extensions can
-use on each port. The engine build is described in
+Android. The [Windows preview](#windows) installs them from the stores and
+from files too, with a smaller set of features. This page lists what
+extensions can use on each port. The engine build is described in
 [engine/EXTENSIONS.md](../engine/EXTENSIONS.md); the per-topic records are the
 `webextensions-*.md` files next to this one.
 
@@ -95,8 +95,8 @@ frame inside the site keeps its own site's rules (exclusion goes by the
 frame's address, as Firefox's quarantined domains do).
 
 **Safe Mode** (#628) starts Summit with every extension off for that run:
-hold Shift while Summit starts (air/OS), or start it with `--safe-mode`
-(air/OS, Linux GNOME and KDE). It opens one new window and does not restore
+hold Shift while Summit starts (air/OS, Windows), or start it with
+`--safe-mode` (air/OS, Linux GNOME and KDE, Windows). It opens one new window and does not restore
 the last session; that session stays saved as it was. A notice in the window
 offers **Restore Last Session** (the saved windows and tabs open beside the
 new one) and **Turn Extensions Back On** (they load as at a normal start).
@@ -199,6 +199,136 @@ sections.
 | `webRequest` | 25 | all | all |
 | `windows` | 16 | all | all |
 
+An extension's own page may close its popup, window or tab with
+`window.close()` whatever pages of the extension it went through, as in Chrome
+(#1078; Bitwarden does after filling in a login). A web page may only when a
+script opened it or its history has one entry. Tried on GNOME, KDE and Android.
+
+## Tested store extensions
+
+We installed these versions from their Chrome Web Store pages and opened
+all three popups on each desktop below. We checked the login fields with a
+test account, counted requests at the server and read the page's background
+colour. The table includes the restart tests. The detailed results below
+give the controls and counts for each test (#1045).
+
+| Desktop and Summit build | Tested | Bitwarden 2026.11.2 | uBlock Origin Lite 2026.1223.54 | Dark Reader 4.9.138 |
+| --- | --- | --- | --- | --- |
+| GNOME and KDE, published `0.1.0.git20261225.0911` | 25 Dec 2026 | Filled before and after restart. Save prompt sometimes late. | Blocked all five requests, including on the first page in five restarts per desktop. | Darkened the page and kept settings after restart. Some new tabs stayed light under load. |
+| air/OS, development build | 25 Dec 2026 | Filled before and after restart. | Blocked all four requests once ready. The first page in **all five restarts** was unprotected. | Darkened the page and kept settings after restart. Some inline colours needed a reload. |
+| Windows 11, published `0.1.822.1` | 26 Dec 2026 | Filled before and after restart. Sign-in had stalled in `0.1.776.1`. | Blocked all four requests once ready. The first page in **four of twelve restarts** was unprotected. Popup had an empty strip. | Darkened the page and kept settings after restart. The first page could briefly appear light. |
+| air/OS, published `0.1.0~git20261227.0300-1` | 27 Dec 2026 | Filled both fields before and after restart. | Blocked all four requests once ready. Both restarts let all four through on the first page. | Background changed from light to dark and stayed dark after restart. |
+| Haiku R1/beta6, published `0.1.0~git20261227.0300-1` | 27 Dec 2026 | Filled both fields before and after restart. | Blocked all four requests, including on the first page after one restart. | Background changed from light to dark and stayed dark after restart. |
+
+### Published air/OS and Haiku packages, 27 December 2026
+
+In separate virtual machines we checked clean store installs and repeated
+the functional tests with a saved store profile and a local Bitwarden test
+vault. Summit trusted the vault's test certificate for these runs. Without
+extensions the server saw four of five requests on each system. The fifth
+host (Google Analytics) failed even in that control, so we excluded it.
+On air/OS both later test pages sent zero requests. On Haiku the first
+page, the restart and the later page each sent zero. On both systems
+Dark Reader changed the article background from RGB (220, 218, 215)
+to (24, 26, 27).
+
+These builds predate the startup changes in
+[#1314](https://github.com/airos-works/summit/issues/1314).
+
+### Linux, published package `0.1.0.git20261225.0911`, 25 December 2026
+
+Ubuntu 26.04, in a container, once with the GNOME and once with the KDE
+browser. The two gave the same results unless a cell says otherwise. The page's
+fields were read after each fill.
+
+| Bitwarden 2026.11.2 | GNOME and KDE |
+| --- | --- |
+| Install from its store page | Yes |
+| Popup opens, sign in, saved logins listed | Yes, with a server of one's own on a public address. One on the local network was not tried with this package; the package of 23 December refused the request and Bitwarden showed no error. |
+| Fill a saved login from the popup | Yes |
+| Menu inside the login field | Yes, it appears and fills |
+| Fill by shortcut (Ctrl+Shift+L) or context menu | Yes, both |
+| Open the popup by shortcut (Ctrl+Shift+U) | Yes |
+| Offer to save a new login | **Mostly**: when the page after the sign-in took a second to load, 22 of 22 times; when it was there at once, 35 of 48 times. The computer was very busy. A missed offer comes as soon as any other page loads, because Bitwarden begins to wait for the end of the loading only after it has asked for the tab. A saved login is in the vault afterwards. |
+| After a restart | Signed in, locked; the master password opens it, and popup, shortcut and field menu fill again |
+
+| uBlock Origin Lite 2026.1223.54 | GNOME and KDE |
+| --- | --- |
+| Install from its store page | Yes |
+| Popup opens | Yes |
+| Blocks: requests to five listed hosts, counted at the server | Yes, 0 of 5 arrive from about a minute after the installation, on GNOME a little later; 5 of 5 without it |
+| Turn it off for one site in its popup, and on again | Yes. Off for the site: 5 of 5 arrive, also after a restart; on again: 0 of 5. The change took from half a minute to more than a minute on a very busy computer and is lost if the popup is closed earlier. |
+| After a restart | Yes, 0 of 5 arrive, also from the first page (5 of 5 starts each) |
+
+| Dark Reader 4.9.138 | GNOME and KDE |
+| --- | --- |
+| Install from its store page | Yes |
+| Makes a white page dark | **Mostly**: the background read from the page goes from `rgb(255, 255, 255)` to `rgb(24, 26, 27)`. On a very busy computer some new tabs stayed as they were, because Summit named a new tab to extensions too late: 12 of 272 with fewer than 100 tabs open, 73 of 119 with hundreds. |
+| Popup, and change its settings | Yes: Light, Off and On each change the page |
+| After a restart | Yes, the chosen settings are kept |
+
+### air/OS, development build, 25 December 2026
+
+A build of main's source with a development engine, not a published package.
+x86_64, in a virtual machine without graphics acceleration.
+
+| Bitwarden 2026.11.2 | air/OS |
+| --- | --- |
+| Install from its store page | Yes |
+| Popup opens, sign in, saved logins listed | Yes, with a server of one's own |
+| Fill a saved login from the popup | Yes |
+| Menu inside the login field | Yes, it appears and fills |
+| Fill by shortcut (Command+Shift+L) or context menu | Yes, both |
+| Open the popup by shortcut (Command+Shift+U) | Yes, since the correction of the same day; before that Summit took the keys |
+| Offer to save a new login | Yes, and it is in the vault afterwards |
+| After a restart | Signed in, locked; the master password opens it, and popup, shortcut and field menu fill again |
+
+| uBlock Origin Lite 2026.1223.54 | air/OS |
+| --- | --- |
+| Install from its store page | Yes |
+| Popup opens | Yes |
+| Blocks: requests to four listed hosts, counted at the server | Yes, 0 of 4 arrive from about a minute after the installation; 4 of 4 before that and without it |
+| Turn it off for one site in its popup, and on again | Yes, each takes effect within about a minute |
+| After a restart | **Partly**: the first page is not protected (5 of 5 starts), a second one some seconds later is (#1072) |
+
+| Dark Reader 4.9.138 | air/OS |
+| --- | --- |
+| Install from its store page | Yes |
+| Makes a white page dark | Yes, the background read from the page goes from `rgb(255, 255, 255)` to `rgb(24, 26, 27)` |
+| Popup, and change its settings | Yes: Light, Dark, Off and On each change the page. On a page with `style` attributes a part keeps the old colours until it is loaded again; Chromium 149 does the same. |
+| After a restart | Yes, the chosen settings are kept |
+
+### Windows, published version 0.1.822.1, 26 December 2026
+
+Windows 11 in a virtual machine that was very slow that day. In 0.1.776.1
+Bitwarden's sign-in did not finish.
+
+| Bitwarden 2026.11.2 | Windows |
+| --- | --- |
+| Install from its store page | Yes |
+| Popup opens, sign in, saved logins listed | Yes, with a server of one's own |
+| Fill a saved login from the popup | Yes |
+| Menu inside the login field | Yes, it appears and fills |
+| Fill by shortcut (Ctrl+Shift+L) or context menu | Yes, both |
+| Open the popup by shortcut (Ctrl+Shift+Y) | Yes |
+| Offer to save a new login | Yes, 7 of 7 times; a saved login is in the vault afterwards |
+| After a restart | Signed in, locked; the master password opens it, and popup, shortcut and field menu fill again |
+
+| uBlock Origin Lite 2026.1223.54 | Windows |
+| --- | --- |
+| Install from its store page | Yes |
+| Popup opens | Yes, with an empty strip beside its content (#1279) |
+| Blocks: requests to four listed hosts, counted at the server | Yes, 0 of 4 arrive from about a minute after the installation; 4 of 4 before that and without it. Until then a line in the window says that the blocking starts in a moment. |
+| Turn it off for one site in its popup, and on again | Yes. Off for the site: 4 of 4 arrive; on again: 0 of 4. The change took about a minute there; in 0.1.776.1 it was lost if the popup was closed earlier, which was not tried again. |
+| After a restart | **Mostly**: it blocks again, but on a very busy computer the first page can load before it does: in 8 of 12 starts with these three extensions 0 of 4 arrived, in the other 4 starts 4 of 4 (#1314). The line in the window is there until the blocking works. |
+
+| Dark Reader 4.9.138 | Windows |
+| --- | --- |
+| Install from its store page | Yes |
+| Makes a white page dark | Yes, the background read from the page goes from `rgb(255, 255, 255)` to `rgb(24, 26, 27)`, also in all 19 new tabs that were read |
+| Popup, and change its settings | Yes: Light, Dark, Off and On each change the page |
+| After a restart | Yes, the chosen settings are kept. The first page can be light until Dark Reader has started, then turns dark by itself. |
+
 ## air/OS
 
 Everything in the table works on air/OS, with these limits (each issue's
@@ -274,6 +404,15 @@ record says more):
   backreferences. The air/OS x86_64 and arm64 fixture checks parser and fetch requests
   on a tab opened immediately after a session rule update
   ([webextensions-dnr-downloads.md](webextensions-dnr-downloads.md)).
+  - Static block and allow rules that match host suffixes can share a
+    trigger when their priorities and other conditions agree (#1276).
+    With match reporting, groups contain at most 128 hosts from one ruleset.
+    Summit resolves the request host against the group in declaration order,
+    including subdomains at a label boundary. The extension receives the
+    original rule and ruleset IDs. Disabled rules stay out of the group.
+  - Summit keeps a compiled list without session rules for the next start.
+    Changing a site's filtering mode can reuse the compiled rules when the
+    exception has priority over the list. See [startup](#pages-wait-for-the-extensions-that-block-1072-1314).
 - **webRequest:** Chrome extensions receive `onActionIgnored` when another
   extension wins a conflicting request change. A subframe request carries
   the parent document ID reported by `webNavigation`. A nonblocking
@@ -328,6 +467,9 @@ record says more):
   The install prompt names the page, and an update that adds or changes it needs
   approval. Opening a link directly keeps the usual link-opening behavior.
   Disabling all startup-page extensions restores the usual startup behavior.
+  On air/OS, GNOME, KDE and Android the page opens beside the last session's
+  windows or tabs when Preferences reopen them (#978), unless one of the tabs
+  is on its site.
 - **Private browsing.** A Chrome package declaring `"incognito": "split"`
   starts in regular windows. With **Allow in private tabs** turned on, it
   gets a separate background in the private session. On Android, GNOME and
@@ -378,6 +520,14 @@ record says more):
   its regular page had saved in `storage.local`. The private page reported
   that service workers were unavailable. On each platform the Chrome
   spanning fixture opened its package page only in the regular window.
+- **Website data and tracking prevention.** Clearing cookies and website data
+  leaves an extension's service worker running, and what the extension keeps in
+  IndexedDB, cache storage and `localStorage` (#1259). Tracking prevention
+  leaves them alone too (#1299). It removes the storage of sites without a
+  user's touch, for the first time five seconds after a start, and knows sites
+  only by name: before, it took an extension's identifier for such a site, so
+  every Manifest V3 extension lost its worker and its storage at every start.
+  A private session keeps nothing.
 - Firefox Manifest V2 packages can register user scripts after the user enables
   **Allow user scripts** and grants access to the matching sites. Closing the
   registering document releases its scripts. See [user scripts](webextensions-userscripts.md).
@@ -418,6 +568,13 @@ Same engine, same catalog; the browser's answers are in
 `linux/common/Extensions.cpp` ([linux.md](linux.md#extensions)). Tested in a
 container on GNOME and KDE (#398). Beyond air/OS's limits:
 
+- **Access asked for later** (`permissions.request()`). After a click in the
+  extension's page the browser names the extension and everything it asks for;
+  the answer is for all of it, and closing the question means no. An open
+  popup of the extension closes for it; on Android it stays below the
+  question. What was allowed is listed in the extension's site access and can
+  be taken back there. GNOME, KDE and Android need engine requests of their
+  own for it (`askPermissions`, `respondPermission`, #1055, #1134).
 - On Linux, the XDG ScreenCast portal selects the screen or window. Extensions
   receive a video-only stream. The portal session closes when an unused grant
   expires, private access is revoked for a private grant, or the last track
@@ -439,8 +596,9 @@ container on GNOME and KDE (#398). Beyond air/OS's limits:
 - **Answered:** native messaging (Chrome's, Chromium's and Mozilla's host
   folders), private windows, pinning, moving tabs between windows, `sessions`,
   `browsingData` (no passwords), page downloads in `chrome.downloads` and
-  `getFileIcon`, `downloads.setUiOptions`, `proxy.settings` (no PAC),
-  `management`, the window type and state, and the simple `tabs` additions
+  `getFileIcon`, `downloads.setUiOptions`, `proxy.settings` (a proxy script
+  or automatic detection is refused with an error, and the proxy stays as it
+  was), `management`, the window type and state, and the simple `tabs` additions
   (autoDiscardable, successors, zoom settings, titlePreface, session values),
   and `tabs.print`, `printPreview` and `saveAsPDF(pageSettings)` (the print
   dialog; the Save as PDF dialog, then the status Firefox answers), and tab
@@ -448,9 +606,11 @@ container on GNOME and KDE (#398). Beyond air/OS's limits:
   their events, and each tab's `groupId`).
 - **Refused with an error extensions can catch:** the sidebar and
   `sidePanel`, developer tools pages, `contextualIdentities` (Firefox's
-  "containers disabled" error), `tabs.hide`/`show` and split views, `commands.openShortcutSettings`, and the browser-answered namespaces
-  of #393-#395 (`readingList`, `power`, `system.*`, `fontSettings`,
-  `browserSettings`, `contentSettings`).
+  "containers disabled" error), `tabs.hide`/`show` and split views,
+  `commands.openShortcutSettings`, and the browser-answered namespaces of
+  #393-#395 (`readingList`, `power`, `system.*`, `fontSettings`,
+  `browserSettings`, `contentSettings`). One call of these works:
+  `fontSettings.getFontList` gives the names of the desktop's fonts.
 - GNOME and KDE apply global and per-window extension colours to the toolbar,
   address field and tab bar. A packaged frame image is drawn behind the tabs.
   Resetting restores the inherited or system appearance.
@@ -464,6 +624,62 @@ container on GNOME and KDE (#398). Beyond air/OS's limits:
   `identity.launchWebAuthFlow` returns the URL of the extension callback.
   `tabs.toggleReaderMode` opens an article in Reader view and returns to
   its source on the next call.
+
+### Pages wait for the extensions that block (#1072, #1314)
+
+Summit loads enabled blockers first. Web pages wait while an extension
+with blocking rules loads, even if the first page opens later in startup.
+After the extension loads, pages wait up to ten seconds for a saved list
+or four seconds if the engine cannot report the list's status. Time when
+the window cannot process events is excluded from those two intervals.
+There is a 30-second limit from the start of loading extensions.
+When the engine reports that it needs to compile a list, pages can load
+immediately. The window reports the delay and the extension popup shows
+“Preparing blocking rules…” while the first list or an update is being made.
+
+The tab shows loading while a page waits, and Stop cancels it. Local pages
+and Tor windows skip this wait. Private windows wait only for extensions
+allowed there. GNOME, KDE and Windows also wait when a blocker is turned
+back on. Windows waits after an installation or update too. See
+`summit::PagesWaitForRules` in `src/core/BlockingRules.h`.
+
+On GNOME and KDE each tab that isn't loaded needs a placeholder page before the
+first extension loads, so that the extension finds every tab. With hundreds of
+tabs that takes seconds. Summit makes them a few milliseconds at a time, the tabs
+in front first, so the windows answer meanwhile; the extensions load when the
+last one is there (#1311). Not where an extension may choose the first page: the
+windows open only after it.
+
+When 100 or more tabs span several windows, Summit opens the last saved
+window first and restores the others one at a time. Shared tab strips,
+configured startup pages and extensions already running need the original
+window order. Saving during restoration preserves windows still to open.
+Summit's own blocker counts up to 50 ms per turn of the event loop toward
+its two-second wait, with an overall limit of ten seconds.
+
+The Linux test `linux/tests/extension-blocking.py` turns a blocker back on
+while 600 tabs are being restored. It also checks all 903 tabs after a
+three-window restore and after quitting during it. A local server checks
+which requests arrive on the first page and on a site with an exception.
+The test checks that a duplicate rule ID is reported, that the next start
+reuses the saved refusal and that a change of engine invalidates it.
+
+After an update, the previous list can stay in force until its replacement
+is ready if the person's choices still match. Cleanup preserves a list
+being prepared for the next start and removes abandoned partial files.
+
+### Extension storage and packages
+
+A lock on an extension database delays the first read on its storage queue.
+Writes to that store wait behind the read. If the dynamic rule store is
+unavailable, Summit can load the package rules independently and retry
+the saved rules. The window reports a failed read or a failed compilation.
+Summit puts a corrupt SQLite database aside with a `.damaged` suffix.
+A lock, a permissions failure or a full disk leaves the database in place.
+
+Extension archives can expand to 1 GiB, subject to a 200-to-1 aggregate
+expansion limit, 10,000 entries and 64 MiB per file. Extraction checks
+available space including a 64 MiB reserve before writing the files.
 
 ## Android
 
@@ -507,6 +723,8 @@ extension's redirect URL. For a completed download with no installed viewer,
   `getFileIcon`, `setUiOptions`, `proxy`, notification icons and `onClosed`,
   interactive `launchWebAuthFlow` in a popup window,
   `runtime.getPlatformInfo().os` "android", `gecko_android` shown on install.
+- **Refused, the proxy stays as it was:** a proxy script or automatic
+  detection in `proxy.settings.set`.
 - **Refused:** reader mode (no Reader view), sidebars, tab groups, developer
   tools, containers.
 - `windows.update({drawAttention: true})` marks Summit in Android’s recent
@@ -526,14 +744,16 @@ extension's redirect URL. For a completed download with no installed viewer,
 
 ## Windows
 
-Open **Manage extensions** with Ctrl+Shift+X in a regular window. The
+Open **Manage extensions** with Ctrl+Shift+A in a regular window. The
 [Windows guide](windows.md#extensions) covers package review, updates
 and the [reading light test](windows.md#testing-extensions).
 
 * The [reading light fixture](../tests/fixtures/extensions/windows-action)
   uses a Manifest V3 background worker, a manifest content script and an
   action with a click listener or a popup. Actions share the **Extensions**
-  toolbar menu (Alt+X). A badge appears beside the action's title.
+  toolbar menu (Alt+X). A badge appears beside the action's title. A popup
+  has its page's size, from 120 × 40 to 800 × 600 (`src/core/ExtensionPopup.h`),
+  and follows it; Escape closes it unless its page used the key.
 * The fixture exercises `action.onClicked`, `action.setBadgeText`,
   `runtime.getManifest`, `runtime.getPlatformInfo` (`os` is `win`),
   `runtime.sendMessage` and `runtime.onMessage`. It reads and writes
@@ -544,16 +764,68 @@ and the [reading light test](windows.md#testing-extensions).
   and stored grants. The browser checks enabled packages before navigating
   regular tabs at startup. Private windows have no extension controller.
 * The installer accepts required permissions for `activeTab`, `alarms`,
-  `cookies`, `declarativeNetRequest` (including `Feedback` and
-  `WithHostAccess`), `offscreen`, `scripting`, `storage`, `tabs`,
-  `unlimitedStorage`, `webNavigation`, `webRequest` and
-  `webRequestBlocking`. It also displays Firefox data collection
-  declarations. It rejects other required permissions before installation.
+  `bookmarks`, `clipboardRead`, `clipboardWrite`, `contextMenus` and `menus`,
+  `cookies`, `declarativeNetRequest` (including `Feedback` and `WithHostAccess`),
+  `fontSettings`, `history`, `idle`, `nativeMessaging`, `notifications`, `offscreen`,
+  `privacy`, `scripting`, `search`, `storage`, `tabs`, `unlimitedStorage`,
+  `userScripts`, `webNavigation`, `webRequest`, `webRequestAuthProvider` and
+  `webRequestBlocking`. An extension that asks for others is installed too: the
+  review and **Package and access** name what Summit for Windows does not have
+  yet, and calls that need it are answered with an error. `debugger`, `proxy`,
+  `geolocation`, `tabCapture` and `desktopCapture` are not given to it at all
+  (`extensionPermissionState()`), nor are local files. It also displays Firefox data collection
+  declarations.
   Permission approval alone doesn't implement every method in a namespace.
-* There is no store-page install button, folder import, automatic extension
-  update, optional access prompt, private access switch or local file access.
-  Windows has no extension integration for native messaging, downloads,
-  bookmarks, history, sidebars, keyboard commands or context menus.
+* The offer on a store's page is `core/StoreOffer` in a script world of its
+  own, the download `core/ExtensionStoreDownload`, the search for updates
+  `core/ExtensionUpdateCheck`; all three end in the review of
+  `core/ExtensionArchiveInstall` (`windows/Extensions.cpp`, #900).
+* What extensions ask of the browser is answered in
+  `windows/ExtensionCommands.cpp` (#946): tabs and windows (open, close,
+  select, load, move, pin, zoom, size and state), bookmarks, history
+  and search with the same code as on the other systems
+  (`core/ExtensionBrowserData`), and an extension's own pages in tabs.
+  Private windows do not exist for them. A tab that is not loaded has a page
+  that stands for it (`windows/PlaceholderPages.cpp`, #1312): extensions get
+  its address and title and `discarded: true`. The pages are made a few at a
+  time while an extension runs, have no process, and become the tab's page when
+  it loads. `tabs.discard` is refused, and `windows` does not tell a window's
+  place and size.
+* `commands`: their keys work in ordinary windows, after Summit's own ones,
+  and are changed under **Preferences › Shortcuts › Extension shortcuts**
+  (`core/ExtensionShortcut`). Items of `contextMenus` and `menus` stand at
+  the end of a page's menu, in a menu of the extension's name when it has
+  several.
+* `permissions.request` asks the person. What an extension got that way, its
+  sites and its programs are listed under **Extensions › Access…**, where each
+  can be taken back (`windows/ExtensionAccess.cpp`).
+* `userScripts` is off when an extension is installed; **Access…** has the
+  switch, as on the other systems.
+* `notifications` appear as Windows notifications with the extension's name and
+  up to two buttons. `idle` goes by the input of the whole computer and by the
+  lock of the session. `fontSettings` only gives the list of fonts; its other
+  methods return an error (`windows/ExtensionDesk.cpp`).
+* Native messaging: a program registers its manifest as the default value of
+  `Software\airOS\Summit\NativeMessagingHosts\<name>`, under
+  `HKEY_CURRENT_USER` or `HKEY_LOCAL_MACHINE`. Packages made for Chrome are
+  also looked up under `Software\Google\Chrome` and `Software\Chromium`, and
+  those for Firefox under `Software\Mozilla` (`NativeMessagingHosts` in each).
+  The manifest and the program have to be on a local drive. Summit asks before
+  an extension starts a program the first time, and again when the program's
+  path changes.
+* The panel of an extension (`side_panel`, `sidebar_action`) stands between the
+  vertical tabs and the page ([Extension sidebars](webextensions-sidebar.md)).
+* Extensions can start, list and cancel downloads. The Windows download manager
+  chooses a safe filename and checks the file with Windows Attachment Services.
+  It treats a suggested filename as a single name and avoids overwriting files.
+* `browsingData` clears cookies, caches, site storage, history or form history.
+  Host filters apply to site data without a time range. Passwords and the
+  downloads list cannot be cleared by extensions.
+* `sessions` lists and restores closed tabs and windows. Extensions can group
+  tabs, edit titles and colors, unload eligible background tabs with
+  `tabs.discard`, and read the installed extension list with `management`.
+  These commands leave private windows and off-the-record tabs out.
+* There is no folder import, private access switch or local file access.
   Browser commands without a Windows implementation return an error.
   Treat the namespace table above as a guide to the shared engine. A name
   visible in JavaScript does not guarantee a Windows implementation.
@@ -566,5 +838,9 @@ and the [reading light test](windows.md#testing-extensions).
   `tests/fixtures/extensions/api-surface` into a running Summit over MCP and
   reports what each context (service worker, extension page, offscreen
   document, content script) actually sees, per port.
+- A fresh profile hides faults of tracking prevention: it removes nothing until
+  the profile's oldest touch or key press in a page is more than an hour old.
+  To check that extensions keep running, use a profile that old, and look
+  whether the extension's worker still answers 20 seconds after a start.
 - The focused fixtures in `tests/fixtures/extensions/` are installed with the
   MCP `install_extension` tool ([mcp.md](mcp.md)).

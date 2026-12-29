@@ -1,4 +1,5 @@
 #include "SiteForgetting.h"
+#include "HistoryVisits.h"
 #include "PrivacyStats.h"
 #include <algorithm>
 #include <limits>
@@ -28,15 +29,19 @@ int64_t ClosedSites::NextDue() const
 
 bool Bounces::Record(const std::string& site, int64_t now)
 {
-    if (site.empty() || fInteracted.count(site)) return false;
+    if (site.empty() || InteractedWith(site)) return false;
     return fWaiting.emplace(site, now).second;
 }
 
+bool Bounces::InteractedWith(const std::string& site) const { return fInteracted.count(RegistrableDomain(site)) > 0; }
+
 void Bounces::Interacted(const std::string& site, int64_t now)
 {
-    if (site.empty()) return;
-    fWaiting.erase(site);
-    fInteracted[site] = now;
+    const auto domain = RegistrableDomain(site);
+    if (domain.empty()) return;
+    std::erase_if(fWaiting, [&](const auto& entry) { return RegistrableDomain(entry.first) == domain; });
+    auto& latest = fInteracted[domain];
+    latest = std::max(latest, now);
 }
 
 std::vector<std::string> Bounces::Due(int64_t now) const
@@ -48,6 +53,42 @@ std::vector<std::string> Bounces::Due(int64_t now) const
     std::vector<std::string> sites;
     for (auto& [seen, site] : due) sites.push_back(std::move(site));
     return sites;
+}
+
+void Bounces::Remove(const std::string& site)
+{
+    const auto domain = RegistrableDomain(site);
+    std::erase_if(fWaiting, [&](const auto& entry) { return RegistrableDomain(entry.first) == domain; });
+    fInteracted.erase(domain);
+}
+
+void Bounces::ClearSince(int64_t since, const std::set<std::string>& withData, int64_t usedAt)
+{
+    std::set<std::string> used;
+    for (const auto& site : withData)
+        if (InteractedWith(site)) used.insert(RegistrableDomain(site));
+    ClearSince(since);
+    for (const auto& site : used) fInteracted.emplace(site, usedAt);
+}
+void Bounces::ClearSince(int64_t since)
+{
+    const auto recorded = [since](const auto& entry) { return entry.second >= since; };
+    std::erase_if(fWaiting, recorded);
+    std::erase_if(fInteracted, recorded);
+}
+
+std::vector<std::string> Bounces::DueUnused(int64_t now, const std::set<std::string>& used)
+{
+    auto due = Due(now);
+    if (due.empty()) return due;
+    std::set<std::string> domains;
+    for (const auto& host : used) domains.insert(RegistrableDomain(host));
+    std::erase_if(due, [&](const auto& site) {
+        if (!domains.count(RegistrableDomain(site))) return false;
+        Interacted(site, now);
+        return true;
+    });
+    return due;
 }
 
 void Bounces::Expire(int64_t now)
@@ -73,7 +114,28 @@ Bounces Bounces::FromJSON(const nlohmann::json& value)
         for (const auto& [site, time] : found->items())
             if (time.is_number_integer() && !site.empty()) (*map)[site] = time.get<int64_t>();
     }
+    std::map<std::string, int64_t> interacted;
+    for (const auto& [host, time] : bounces.fInteracted) {
+        const auto domain = RegistrableDomain(host);
+        if (domain.empty()) continue;
+        auto& latest = interacted[domain];
+        latest = std::max(latest, time);
+    }
+    bounces.fInteracted = std::move(interacted);
+    std::erase_if(bounces.fWaiting, [&](const auto& entry) { return bounces.InteractedWith(entry.first); });
     return bounces;
+}
+
+void Bounces::HostsToSites(const std::set<std::string>& visited)
+{
+    std::map<std::string, int64_t> waiting;
+    for (const auto& [host, time] : fWaiting) {
+        const auto site = RegistrableDomain(host);
+        if (site.empty() || (site != host && visited.count(site))) continue;
+        const auto [entry, added] = waiting.emplace(site, time);
+        if (!added) entry->second = std::min(entry->second, time);
+    }
+    fWaiting = std::move(waiting);
 }
 
 uint32_t QuitDataTypes(const std::set<std::string>& choices)
@@ -98,6 +160,63 @@ std::vector<std::string> SitesToClear(const std::vector<std::string>& sitesWithD
         if (!kept.count(domain) && !kept.count(site)) sites.push_back(site);
     }
     return sites;
+}
+
+void SiteUse::At(int64_t time)
+{
+    if (time <= 0) {
+        unknown = true;
+        return;
+    }
+    first = first ? std::min(first, time) : time;
+    last = std::max(last, time);
+}
+
+SiteUses UsesOf(const std::vector<PageRecord>& history)
+{
+    SiteUses uses;
+    AddUsesOf(uses, history);
+    return uses;
+}
+
+void AddUsesOf(SiteUses& uses, const std::vector<PageRecord>& history)
+{
+    for (const auto& page : history) {
+        const auto site = RegistrableDomain(page.url);
+        if (site.empty()) continue;
+        auto& use = uses[site];
+        const auto times = HistoryVisitTimes(page);
+        for (const auto time : times) use.At(time / 1000000);
+        // Saved before visits were timed; or visited so often that not every
+        // visit's time was kept.
+        if (times.empty() || (times.size() >= kRecentHistoryVisits && HistoryVisitCount(page) > int(times.size()))) use.At(0);
+    }
+}
+
+std::vector<std::string> SitesToClearSince(const SiteUses& uses, int64_t since, bool usedBeforeToo, const std::set<std::string>& kept)
+{
+    std::set<std::string> stay;
+    for (const auto& host : kept) {
+        const auto site = RegistrableDomain(host);
+        stay.insert(site.empty() ? host : site);
+    }
+    std::vector<std::string> sites;
+    for (const auto& [site, use] : uses) {
+        if (site.empty() || stay.contains(site)) continue;
+        const bool firstWithin = !use.unknown && use.first >= since && use.first > 0;
+        const bool nothingKnown = !use.unknown && !use.last;
+        if (firstWithin || (usedBeforeToo && (use.last >= since || nothingKnown))) sites.push_back(site);
+    }
+    return sites;
+}
+
+bool ClearsPermission(const std::vector<std::string>& sites, std::string_view origin)
+{
+    const auto space = origin.find(' ');
+    auto selected = [&](std::string_view part) {
+        return !part.empty() && std::binary_search(sites.begin(), sites.end(), RegistrableDomain(part));
+    };
+    return selected(origin.substr(0, space)) || (space != std::string_view::npos && selected(origin.substr(space + 1)));
 }
 
 } // namespace summit::forgetting

@@ -1,0 +1,195 @@
+--- a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
++++ b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
+@@ -73,7 +73,7 @@
+ #include <WebCore/TimingAllowOrigin.h>
+ #include <wtf/FileSystem.h>
+ #include <wtf/URLEscapeSequences.h>
+-#if PLATFORM(HAIKU)
++#if PLATFORM(HAIKU) || (PLATFORM(WIN) && USE(SUMMIT))
+ #include <wtf/text/MakeString.h>
+ #include <wtf/text/StringToIntegerConversion.h>
+ #endif
+@@ -82,7 +82,7 @@
+ 
+ using namespace WebCore;
+ 
+-#if PLATFORM(HAIKU)
++#if PLATFORM(HAIKU) || (PLATFORM(WIN) && USE(SUMMIT))
+ // N of the "Range: bytes=N-" a paused download continues with.
+ static std::optional<uint64_t> requestedRangeStartHaiku(const ResourceRequest& request)
+ {
+@@ -206,8 +206,8 @@
+         m_curlRequest->cancel();
+ 
+     if (isDownload()) {
+-#if PLATFORM(HAIKU)
+-        // The UI process's download registry removes the partial file, or
++#if PLATFORM(HAIKU) || (PLATFORM(WIN) && USE(SUMMIT))
++        // The UI process's download registry (Summit's downloads list on Windows) removes the partial file, or
+         // keeps it for a paused download to continue in.
+         m_downloadDestinationFile = { };
+ #else
+@@ -498,6 +498,10 @@
+         uint64_t bytesWritten = 0;
+         for (auto& segment : buffer.get()) {
+             if (!m_downloadDestinationFile.write(segment.segment->span())) {
++#if PLATFORM(WIN) && USE(SUMMIT)
++                // Windows removes no file that is open.
++                m_downloadDestinationFile = { };
++#endif
+                 download->didFail(ResourceError(CURLE_WRITE_ERROR, m_response.url()), { });
+                 invalidateAndCancel();
+                 return;
+@@ -594,7 +598,7 @@
+     }
+ 
+     if (isDownload()) {
+-#if PLATFORM(HAIKU)
++#if PLATFORM(HAIKU) || (PLATFORM(WIN) && USE(SUMMIT))
+         m_downloadDestinationFile = { };
+ #else
+         deleteDownloadFile();
+@@ -669,7 +673,7 @@
+                 return;
+             }
+ #endif
+-#if PLATFORM(HAIKU)
++#if PLATFORM(HAIKU) || (PLATFORM(WIN) && USE(SUMMIT))
+             // A destination the UI process lets us write to is a paused
+             // download's partial file: the rest of it (206 from the offset
+             // asked for) is appended; a whole file (200) replaces it.
+@@ -705,7 +709,7 @@
+             Ref download = Download::create(downloadManager, *m_pendingDownloadID, *this, *m_session, suggestedFilename());
+             downloadManager->dataTaskBecameDownloadTask(*m_pendingDownloadID, download.copyRef());
+             download->didCreateDestination(m_pendingDownloadLocation);
+-#if PLATFORM(HAIKU)
++#if PLATFORM(HAIKU) || (PLATFORM(WIN) && USE(SUMMIT))
+             // A download that stops getting data fails, to be resumed
+             // (the browser does so by itself) instead of waiting for ever
+             // on a dead connection. One its server cannot resume would
+@@ -716,6 +720,8 @@
+                     resumable = resumable || equalLettersIgnoringASCIICase(unit.trim(isASCIIWhitespace<char16_t>), "bytes"_s);
+                 m_curlRequest->watchDownloadStallsHaiku(resumable ? 30_s : 120_s);
+             }
++#endif
++#if PLATFORM(HAIKU)
+             // Data held to type the response goes into the file first.
+             if (m_sniffStateHaiku != SniffStateHaiku::None) {
+                 replaySniffedHaiku();
+--- a/Source/WebCore/platform/network/curl/CurlRequest.cpp
++++ b/Source/WebCore/platform/network/curl/CurlRequest.cpp
+@@ -783,7 +783,7 @@
+ }
+ #endif
+ 
+-#if PLATFORM(HAIKU)
++#if PLATFORM(HAIKU) || (PLATFORM(WIN) && USE(SUMMIT))
+ void CurlRequest::watchDownloadStallsHaiku(Seconds stallTimeout)
+ {
+     m_downloadStallTimeoutHaiku.store(stallTimeout.milliseconds(), std::memory_order_relaxed);
+@@ -902,6 +902,14 @@
+ 
+     m_curlHandle->setURL(m_request.url(), m_localhostAlias);
+ #if PLATFORM(WIN) && USE(SUMMIT)
++    // The rest of a download (WKSummitResumeDownload): as it is stored, since a
++    // part of a coded file cannot be decoded, and over a new connection, since
++    // the one it came over may be dead.
++    if (httpHeaderFields.contains(HTTPHeaderName::Range) && httpHeaderFields.contains(HTTPHeaderName::IfRange)) {
++        curl_easy_setopt(m_curlHandle->handle(), CURLOPT_ACCEPT_ENCODING, static_cast<const char*>(nullptr));
++        httpHeaderFields.set(HTTPHeaderName::AcceptEncoding, "identity"_s);
++        curl_easy_setopt(m_curlHandle->handle(), CURLOPT_FRESH_CONNECT, 1L);
++    }
+     m_curlHandle->setHttp3ScopeHaiku(m_http3ScopeHaiku);
+     if (!m_http3ScopeHaiku.isEmpty())
+         m_curlHandle->setSessionShareWin(CurlSessionShareWin::get(m_http3ScopeHaiku, CurlContext::singleton().scheduler().workerIndexForHost(m_request.url().host().toString())));
+--- a/Source/WebCore/platform/network/curl/CurlRequest.h
++++ b/Source/WebCore/platform/network/curl/CurlRequest.h
+@@ -162,6 +162,10 @@
+     // because Haiku's TCP never gives up on a dead connection.
+     void watchDownloadStallsHaiku(Seconds stallTimeout);
+ #endif
++#if PLATFORM(WIN) && USE(SUMMIT)
++    // As on air/OS (above); what resumes it takes a new connection (setupTransfer).
++    void watchDownloadStallsHaiku(Seconds stallTimeout);
++#endif
+ 
+     // Download
+     void enableDownloadToFile();
+@@ -358,6 +362,8 @@
+     bool m_usesDefaultTimeoutHaiku { false };
+     curl_off_t m_progressBytesHaiku { -1 };
+     MonotonicTime m_lastProgressHaiku;
++#endif
++#if PLATFORM(HAIKU) || (PLATFORM(WIN) && USE(SUMMIT))
+     // watchDownloadStallsHaiku, in milliseconds (0: not a download).
+     std::atomic<double> m_downloadStallTimeoutHaiku { 0 };
+ #endif
+--- a/Source/WebKit/UIProcess/API/C/WKDownloadRef.cpp
++++ b/Source/WebKit/UIProcess/API/C/WKDownloadRef.cpp
+@@ -36,8 +36,11 @@
+ #include "WKDownloadClient.h"
+ #include "WebPageProxy.h"
+ #if USE(SUMMIT) && PLATFORM(WIN)
++#include "APIURLResponse.h"
+ #include "WebProcessPool.h"
+ #include "WebsiteDataStore.h"
++#include <WebCore/HTTPHeaderNames.h>
++#include <wtf/text/MakeString.h>
+ #endif
+ 
+ namespace API {
+@@ -56,6 +59,42 @@
+     WebCore::ResourceRequest request { URL { toWTFString(url).impl() } };
+     return toAPILeakingRef(protect(toImpl(context))->download(*protect(toImpl(dataStore)), nullptr, request, std::nullopt));
+ }
++
++// Goes on with a download that stopped after `offset` bytes (#955). Its client
++// answers with the file that holds them: the rest is appended to it, or, when
++// the file on the server is no longer the one `validator` (its ETag or date)
++// names, the whole of it replaces them. The caller owns the result.
++extern "C" WK_EXPORT WKDownloadRef WKSummitResumeDownload(WKContextRef context, WKWebsiteDataStoreRef dataStore, WKURLRef url, uint64_t offset, WKStringRef validator)
++{
++    auto check = toWTFString(validator);
++    // A header's value: tags and dates are printable ASCII.
++    if (!offset || check.isEmpty() || !check.containsOnlyASCII() || check.contains([](char16_t c) { return c < 0x20 || c == 0x7f; }))
++        return nullptr;
++    WebCore::ResourceRequest request { URL { toWTFString(url).impl() } };
++    request.setHTTPHeaderField(WebCore::HTTPHeaderName::Range, makeString("bytes="_s, offset, '-'));
++    request.setHTTPHeaderField(WebCore::HTTPHeaderName::IfRange, check);
++    return toAPILeakingRef(protect(toImpl(context))->download(*protect(toImpl(dataStore)), nullptr, request, std::nullopt));
++}
++
++// What going on needs: the file's strong ETag or else its date, or null when
++// the server sends no parts of it. A weak ETag never matches a range, and a
++// part of a coded file cannot be decoded.
++extern "C" WK_EXPORT WKStringRef WKSummitURLResponseCopyRangeValidator(WKURLResponseRef responseRef)
++{
++    auto& response = toImpl(responseRef)->resourceResponse();
++    if (auto coding = response.httpHeaderField(WebCore::HTTPHeaderName::ContentEncoding).trim(isASCIIWhitespace<char16_t>); !coding.isEmpty() && !equalLettersIgnoringASCIICase(coding, "identity"_s))
++        return nullptr;
++    bool parts = response.httpStatusCode() == 206;
++    for (auto unit : response.httpHeaderField(WebCore::HTTPHeaderName::AcceptRanges).split(','))
++        parts = parts || equalLettersIgnoringASCIICase(unit.trim(isASCIIWhitespace<char16_t>), "bytes"_s);
++    if (!parts)
++        return nullptr;
++    auto etag = response.httpHeaderField(WebCore::HTTPHeaderName::ETag).trim(isASCIIWhitespace<char16_t>);
++    if (!etag.isEmpty() && !etag.startsWith("W/"_s))
++        return toCopiedAPI(etag);
++    auto date = response.httpHeaderField(WebCore::HTTPHeaderName::LastModified).trim(isASCIIWhitespace<char16_t>);
++    return date.isEmpty() ? nullptr : toCopiedAPI(date);
++}
+ #endif
+ 
+ WKTypeID WKDownloadGetTypeID()
+@@ -126,6 +165,11 @@
+                 completionHandler(WebKit::AllowOverwrite::No, { });
+                 return;
+             }
++#if USE(SUMMIT) && PLATFORM(WIN)
++            // The part that is there already (WKSummitResumeDownload).
++            if (download.request().httpHeaderFields().contains(WebCore::HTTPHeaderName::IfRange))
++                return completionHandler(WebKit::AllowOverwrite::Yes, destination->string());
++#endif
+             completionHandler(WebKit::AllowOverwrite::No, destination->string());
+         }
+ 

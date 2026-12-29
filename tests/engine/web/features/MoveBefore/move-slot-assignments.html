@@ -1,0 +1,67 @@
+<!doctype html>
+<title>Testing slot assignment during DOM moves</title>
+<body>
+<script>
+(async () => {
+    function check(value, label) {
+        if (!value)
+            throw new Error(label);
+    }
+    function host(text) {
+        const element = document.body.appendChild(document.createElement("div"));
+        const child = element.appendChild(document.createElement("p"));
+        child.slot = "row";
+        child.textContent = text;
+        return { child, root: element.attachShadow({ mode: "open" }) };
+    }
+    const first = host("one");
+    const second = host("two");
+    const wrapper = first.root.appendChild(document.createElement("div"));
+    const slot = document.createElement("slot");
+    slot.name = "row";
+    wrapper.appendChild(slot);
+    const fallback = first.root.appendChild(slot.cloneNode());
+    const nextTask = () => new Promise(resolve => setTimeout(resolve, 0));
+    await nextTask();
+    check(first.child.assignedSlot === slot, "initial slot");
+    let changes = 0;
+    slot.addEventListener("slotchange", () => ++changes);
+
+    document.body.moveBefore(slot, null);
+    check(slot.assignedNodes().length === 0, "light DOM");
+    check(first.child.assignedSlot === fallback, "successor takes over");
+    await nextTask();
+    check(changes === 1, "removal event");
+
+    wrapper.moveBefore(slot, null);
+    check(first.child.assignedSlot === slot, "return to first shadow tree");
+    check(fallback.assignedNodes().length === 0, "successor released");
+    await nextTask();
+    check(changes === 2, "insertion event");
+
+    first.root.moveBefore(fallback, wrapper);
+    check(first.child.assignedSlot === fallback, "same-root order");
+    first.root.moveBefore(wrapper, fallback);
+    check(first.child.assignedSlot === slot, "wrapper order");
+    await nextTask();
+    const previous = changes;
+    second.root.moveBefore(wrapper, null);
+    check(slot.assignedNodes()[0] === second.child, "new root");
+    check(first.child.assignedSlot === fallback, "old root");
+    await nextTask();
+    check(changes === previous + 1, "one change in the same turn");
+    slot.remove();
+    check(second.child.assignedSlot === null, "ordinary removal after a move");
+
+    const manual = document.body.appendChild(document.createElement("div"));
+    manual.appendChild(document.createTextNode("manual"));
+    const root = manual.attachShadow({ mode: "open", slotAssignment: "manual" });
+    const assigned = root.appendChild(document.createElement("slot"));
+    assigned.assign(manual.firstChild);
+    document.body.moveBefore(assigned, null);
+    check(!assigned.assignedNodes().length, "manual removal");
+    root.moveBefore(assigned, null);
+    check(assigned.assignedNodes()[0] === manual.firstChild, "manual return");
+    document.title = "PASS";
+})().catch(error => { document.title = "FAIL " + error; });
+</script>

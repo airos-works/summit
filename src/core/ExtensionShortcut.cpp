@@ -72,6 +72,40 @@ std::optional<ExtensionShortcutKeys> ParseExtensionShortcut(const std::string& t
     return keys;
 }
 
+unsigned ShortcutKeyByPlace(unsigned keycode, char32_t typed, unsigned modifiers)
+{
+    const bool shift = modifiers & ExtensionShortcutKeys::Shift;
+    const auto oneOf = [typed](const char* characters) { return typed < 0x80 && std::string(characters).find(char(typed)) != std::string::npos; };
+    // A letter or digit says itself which key it is.
+    if (typed < '!' || (typed >= '0' && typed <= '9') || (typed >= 'A' && typed <= 'Z') || (typed >= 'a' && typed <= 'z'))
+        return 0;
+    // The row above the letters: 1 to 9, 0.
+    if (keycode >= 10 && keycode <= 19) {
+        // Without Shift these come with AltGr: a page may want Ctrl+[.
+        if (!shift && oneOf("[]{}\\|@#~^`"))
+            return 0;
+        // Ctrl zooms with these ("-" is a French 6, "+" a Swiss Shift+1).
+        if ((modifiers & ExtensionShortcutKeys::Command) && !(modifiers & ExtensionShortcutKeys::Control) && oneOf("+-="))
+            return 0;
+        return '0' + (keycode - 9) % 10;
+    }
+    if (!shift)
+        return 0;
+    // Beside M: "<" and ">" (US), ";" and ":" (German). A French comma types
+    // "?", and Ctrl+? is Summit's own.
+    if (keycode == 59 && (typed == '<' || typed == ';'))
+        return ',';
+    if (keycode == 60 && (typed == '>' || typed == ':'))
+        return '.';
+    return 0;
+}
+
+unsigned TabOfShortcut(const ExtensionShortcutKeys& keys)
+{
+    const bool one = keys.modifiers == ExtensionShortcutKeys::Command || keys.modifiers == ExtensionShortcutKeys::Control;
+    return one && keys.key >= '1' && keys.key <= '9' ? keys.key - '0' : 0;
+}
+
 std::string ExtensionShortcutText(const ExtensionShortcutKeys& keys)
 {
     if (!valid(keys)) return {};
@@ -114,6 +148,55 @@ void ResolveExtensionShortcuts(std::vector<ExtensionCommandBinding>& bindings,
             }
         }
     }
+}
+
+std::string ExtensionDisplayText(std::string text)
+{
+    // Keep untrusted extension text from adding headings or directional controls.
+    std::string result;
+    for (size_t i = 0; i < text.size();) {
+        const auto c = static_cast<unsigned char>(text[i]);
+        if (c < 0x20 || c == 0x7f) { result += ' '; ++i; }
+        else if (i + 1 < text.size() && ((c == 0xc2 && static_cast<unsigned char>(text[i + 1]) >= 0x80
+            && static_cast<unsigned char>(text[i + 1]) <= 0x9f) || (c == 0xd8 && text[i + 1] == '\x9c'))) {
+            result += ' '; i += 2;
+        } else if (i + 2 < text.size() && c == 0xe2 && ((text[i + 1] == '\x80'
+            && ((static_cast<unsigned char>(text[i + 2]) >= 0x8b && static_cast<unsigned char>(text[i + 2]) <= 0x8f)
+                || (static_cast<unsigned char>(text[i + 2]) >= 0xa8 && static_cast<unsigned char>(text[i + 2]) <= 0xae)))
+            || (text[i + 1] == '\x81' && static_cast<unsigned char>(text[i + 2]) >= 0xa6
+                && static_cast<unsigned char>(text[i + 2]) <= 0xa9))) {
+            result += ' '; i += 3;
+        } else result += text[i++];
+    }
+    return result;
+}
+
+std::string ExtensionCommandLabel(const ExtensionCommandBinding& binding)
+{
+    if (binding.command == "_execute_action" || binding.command == "_execute_browser_action" || binding.command == "_execute_page_action")
+        return "Open " + ExtensionDisplayText(binding.extensionName) + " (its toolbar button)";
+    return ExtensionDisplayText(binding.description.empty() ? binding.command : binding.description);
+}
+
+std::string ExtensionKeysNote(const ExtensionCommandBinding& binding, const ExtensionKeysLabel& label)
+{
+    if (!binding.conflict.empty() || binding.shortcut == binding.suggested) return ExtensionDisplayText(binding.conflict);
+    if (binding.suggested.empty()) return "Set in Summit";
+    const auto own = ParseExtensionShortcut(binding.suggested);
+    return "Its own: " + (own ? label(*own) : ExtensionDisplayText(binding.suggested));
+}
+
+std::string ExtensionKeysProblem(const std::vector<ExtensionCommandBinding>& bindings, const ExtensionCommandBinding& binding,
+    const ExtensionShortcutKeys& keys, const std::function<std::string(const ExtensionShortcutKeys&)>& browserUses, const ExtensionKeysLabel& label)
+{
+    if (const auto browser = browserUses ? browserUses(keys) : std::string(); !browser.empty())
+        return "Summit uses " + label(keys) + " for " + browser + ". Press other keys.";
+    for (const auto& other : bindings) {
+        if (other.extension == binding.extension && other.command == binding.command) continue;
+        if (other.keys && other.conflict.empty() && *other.keys == keys)
+            return ExtensionDisplayText(other.extensionName) + " uses " + label(keys) + " for " + ExtensionCommandLabel(other) + ". Press other keys.";
+    }
+    return {};
 }
 
 const ExtensionCommandBinding* FindExtensionShortcut(const std::vector<ExtensionCommandBinding>& bindings, const ExtensionShortcutKeys& keys)

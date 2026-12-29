@@ -6,8 +6,13 @@
 // (Browser::createContainer and the rest, common/Containers.cpp).
 #include "Preferences.h"
 
+#include "Announce.h"
+#include "ConfirmLoss.h"
+#include "EntryProblem.h"
 #include "common/Browser.h"
+#include "core/EntryProblems.h"
 #include "core/ContainerRules.h"
+#include "core/LogText.h"
 #include "core/Profile.h"
 
 #include <algorithm>
@@ -25,7 +30,7 @@ namespace summit::gnome {
 namespace {
 
 constexpr const char* kColors[] = { "blue", "turquoise", "green", "yellow", "orange", "red", "pink", "purple", "toolbar" };
-constexpr const char* kColorLabels[] = { "Blue", "Turquoise", "Green", "Yellow", "Orange", "Red", "Pink", "Purple", "Grey", nullptr };
+constexpr const char* kColorLabels[] = { "Blue", "Turquoise", "Green", "Yellow", "Orange", "Red", "Pink", "Purple", "Gray", nullptr };
 constexpr const char* kIcons[] = { "fingerprint", "briefcase", "dollar", "cart", "circle", "gift", "vacation", "food", "fruit",
     "pet", "tree", "chill", "fence" };
 constexpr const char* kIconLabels[] = { "Fingerprint", "Briefcase", "Dollar", "Cart", "Circle", "Gift", "Vacation", "Food", "Fruit",
@@ -136,12 +141,24 @@ void Measure(Page* page)
     });
 }
 
+// What could not be done, over Preferences.
+void Tell(GtkWidget* widget, const char* what, const std::string& why)
+{
+    if (why.empty() || !gtk_widget_get_root(widget))
+        return;
+    auto* dialog = adw_alert_dialog_new("Containers", (std::string(what) + ": " + why).c_str());
+    adw_alert_dialog_add_response(ADW_ALERT_DIALOG(dialog), "close", "_Close");
+    adw_dialog_present(ADW_DIALOG(dialog), widget);
+}
+
 void Change(GtkWidget* from, const std::string& name, const std::string& color, const std::string& icon)
 {
     auto* page = PageOf(from);
     if (!page || page->filling)
         return;
-    Browser::shared().updateContainer(ContainerOf(from), name, color, icon);
+    std::string error;
+    if (!Browser::shared().updateContainer(ContainerOf(from), name, color, icon, &error))
+        Tell(page->widget, "Summit could not change the container", error);
     FillLater(page);
 }
 
@@ -151,21 +168,69 @@ void ConfirmDelete(GtkButton* button, gpointer)
     const auto* container = Browser::shared().findContainer(id);
     if (!container)
         return;
-    auto* dialog = adw_alert_dialog_new(("Delete the container “" + container->name + "”?").c_str(),
-        "Its tabs close, and its cookies and website data are deleted.");
-    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "_Cancel", "delete", "_Delete", nullptr);
+    ConfirmLoss(GTK_WIDGET(button), "Delete the container “" + container->name + "”?",
+        Browser::shared().deleteContainerText(id), "_Delete", [button, id] {
+        std::string error;
+        const bool removed = Browser::shared().removeContainer(id, &error);
+        if (auto* page = PageOf(GTK_WIDGET(button))) {
+            if (!removed)
+                Tell(page->widget, "Summit could not delete the container", error);
+            FillLater(page, true);
+        }
+    });
+}
+
+// As it is, in place: the keyboard stays at the switch.
+void ShowOwnHistory(GtkWidget* row)
+{
+    auto& browser = Browser::shared();
+    const uint32_t id = ContainerOf(row);
+    adw_switch_row_set_active(ADW_SWITCH_ROW(row), browser.hasOwnHistory(id));
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(row), browser.ownHistoryText(id).c_str());
+    if (auto* remove = g_object_get_data(G_OBJECT(row), "summit-delete-row"))
+        adw_action_row_set_subtitle(ADW_ACTION_ROW(remove), browser.deleteContainerText(id).c_str());
+}
+
+void EndOwnHistory(GtkWidget* row, bool merge)
+{
+    const auto error = Browser::shared().endOwnHistory(ContainerOf(row), merge);
+    if (auto* page = PageOf(row))
+        Tell(page->widget, "Summit could not turn off the container's history", error);
+    ShowOwnHistory(row);
+}
+
+// Own History (#1318). Switching it off asks what becomes of its pages.
+void OwnHistoryChanged(AdwSwitchRow* row, GParamSpec*, gpointer)
+{
+    auto* page = PageOf(GTK_WIDGET(row));
+    const uint32_t id = ContainerOf(row);
+    auto& browser = Browser::shared();
+    const auto* container = browser.findContainer(id);
+    const bool on = adw_switch_row_get_active(row);
+    if (!page || page->filling || !container || on == browser.hasOwnHistory(id))
+        return;
+    if (on) {
+        Tell(page->widget, "Summit could not turn on the container's history", browser.giveOwnHistory(id));
+        ShowOwnHistory(GTK_WIDGET(row));
+        return;
+    }
+    const auto text = browser.endOwnHistoryText(id);
+    if (text.empty()) {
+        EndOwnHistory(GTK_WIDGET(row), false);
+        return;
+    }
+    auto* dialog = adw_alert_dialog_new(("Turn off own history for “" + container->name + "”?").c_str(), text.c_str());
+    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "_Cancel", "delete", "_Delete History", "merge", "_Add to Shared History", nullptr);
     adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "delete", ADW_RESPONSE_DESTRUCTIVE);
     adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "cancel");
     adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
-    g_object_set_data(G_OBJECT(dialog), "summit-container", GUINT_TO_POINTER(id));
-    g_signal_connect_object(dialog, "response", G_CALLBACK(+[](AdwAlertDialog* dialog, const char* response, GtkWidget* button) {
-        if (g_strcmp0(response, "delete"))
-            return;
-        Browser::shared().removeContainer(ContainerOf(dialog));
-        if (auto* page = PageOf(button))
-            FillLater(page, true);
-    }), button, G_CONNECT_DEFAULT);
-    adw_dialog_present(ADW_DIALOG(dialog), GTK_WIDGET(button));
+    g_signal_connect_object(dialog, "response", G_CALLBACK(+[](AdwAlertDialog*, const char* response, GtkWidget* row) {
+        if (g_strcmp0(response, "cancel"))
+            EndOwnHistory(row, !g_strcmp0(response, "merge"));
+        else
+            ShowOwnHistory(row); // on again
+    }), row, G_CONNECT_DEFAULT);
+    adw_dialog_present(ADW_DIALOG(dialog), GTK_WIDGET(row));
 }
 
 void ShowNewContainer(GtkButton* button, gpointer)
@@ -174,11 +239,12 @@ void ShowNewContainer(GtkButton* button, gpointer)
     auto* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     auto* name = gtk_entry_new();
     gtk_entry_set_placeholder_text(GTK_ENTRY(name), "Name");
+    NameField(name, "Name");
     gtk_entry_set_activates_default(GTK_ENTRY(name), TRUE);
     gtk_box_append(GTK_BOX(box), name);
     auto* color = gtk_drop_down_new_from_strings(kColorLabels);
     gtk_drop_down_set_selected(GTK_DROP_DOWN(color), 0);
-    gtk_widget_set_tooltip_text(color, "Colour");
+    gtk_widget_set_tooltip_text(color, "Color");
     gtk_box_append(GTK_BOX(box), color);
     auto* icon = gtk_drop_down_new_from_strings(kIconLabels);
     gtk_drop_down_set_selected(GTK_DROP_DOWN(icon), IndexOf(kIcons, "circle", 0));
@@ -202,10 +268,14 @@ void ShowNewContainer(GtkButton* button, gpointer)
         const guint color = gtk_drop_down_get_selected(GTK_DROP_DOWN(g_object_get_data(G_OBJECT(dialog), "summit-color")));
         const guint icon = gtk_drop_down_get_selected(GTK_DROP_DOWN(g_object_get_data(G_OBJECT(dialog), "summit-icon")));
         std::string error;
-        if (!browser.createContainer(name, kColors[std::min<guint>(color, std::size(kColors) - 1)], kIcons[std::min<guint>(icon, std::size(kIcons) - 1)], &error))
-            g_warning("Summit: containers: could not make \"%s\": %s", name.c_str(), error.c_str());
-        if (auto* page = PageOf(button))
+        const bool made = browser.createContainer(name, kColors[std::min<guint>(color, std::size(kColors) - 1)], kIcons[std::min<guint>(icon, std::size(kIcons) - 1)], &error);
+        if (!made)
+            g_warning("Summit: containers: could not make \"%s\": %s", log::Private(name), log::Private(error));
+        if (auto* page = PageOf(button)) {
+            if (!made)
+                Tell(page->widget, "Summit could not make the container", error);
             FillLater(page, true);
+        }
     }), button, G_CONNECT_DEFAULT);
     adw_dialog_present(ADW_DIALOG(dialog), GTK_WIDGET(button));
 }
@@ -246,7 +316,7 @@ GtkWidget* ContainerRow(Page* page, const Browser::Container& container)
     adw_expander_row_add_row(ADW_EXPANDER_ROW(expander), name);
 
     auto* color = tag(adw_combo_row_new());
-    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(color), "Colour");
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(color), "Color");
     auto* colors = gtk_string_list_new(kColorLabels);
     adw_combo_row_set_model(ADW_COMBO_ROW(color), G_LIST_MODEL(colors));
     g_object_unref(colors);
@@ -293,11 +363,8 @@ GtkWidget* ContainerRow(Page* page, const Browser::Container& container)
         gtk_widget_set_tooltip_text(add, "A site listed here (with its subdomains) always opens in this container, also from links in other containers.");
         g_signal_connect(add, "apply", G_CALLBACK(+[](AdwEntryRow* row, gpointer) {
             const std::string text = gtk_editable_get_text(GTK_EDITABLE(row));
-            if (summit::ContainerRuleHost(text).empty()) {
-                gtk_widget_add_css_class(GTK_WIDGET(row), "error");
+            if (Refuse(row, summit::desktop::ContainerSiteProblem(text)))
                 return;
-            }
-            gtk_widget_remove_css_class(GTK_WIDGET(row), "error");
             Browser::shared().setContainerRule(text, ContainerOf(row));
             if (auto* page = PageOf(GTK_WIDGET(row)))
                 FillLater(page);
@@ -305,22 +372,37 @@ GtkWidget* ContainerRow(Page* page, const Browser::Container& container)
         adw_expander_row_add_row(ADW_EXPANDER_ROW(expander), add);
     }
 
+    GtkWidget* history = nullptr;
+    if (!temporary) {
+        history = tag(adw_switch_row_new());
+        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(history), "Own history");
+        adw_action_row_set_subtitle(ADW_ACTION_ROW(history), browser.ownHistoryText(container.id).c_str());
+        adw_switch_row_set_active(ADW_SWITCH_ROW(history), browser.hasOwnHistory(container.id));
+        g_signal_connect(history, "notify::active", G_CALLBACK(OwnHistoryChanged), nullptr);
+        adw_expander_row_add_row(ADW_EXPANDER_ROW(expander), history);
+    }
+
     auto* data = tag(adw_action_row_new());
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(data), "Website data");
     auto* clear = tag(gtk_button_new_with_mnemonic("C_lear"));
     gtk_widget_set_valign(clear, GTK_ALIGN_CENTER);
     g_signal_connect(clear, "clicked", G_CALLBACK(+[](GtkButton* button, gpointer) {
-        GtkWidget* widget = GTK_WIDGET(button);
-        auto* page = PageOf(widget);
-        if (!page)
+        const auto* container = Browser::shared().findContainer(ContainerOf(button));
+        if (!container)
             return;
-        page->sizesKnown = false;
-        ShowSizes(page);
-        GtkWidget* held = GTK_WIDGET(g_object_ref(page->widget));
-        Browser::shared().clearContainerData(ContainerOf(button), [held] {
-            if (auto* page = static_cast<Page*>(g_object_get_data(G_OBJECT(held), "summit-containers")))
-                Measure(page);
-            g_object_unref(held);
+        ConfirmLoss(GTK_WIDGET(button), "Clear the website data of “" + container->name + "”?",
+            "Its cookies and website data are deleted. It signs you out of its sites.", "C_lear", [button] {
+            auto* page = PageOf(GTK_WIDGET(button));
+            if (!page)
+                return;
+            page->sizesKnown = false;
+            ShowSizes(page);
+            GtkWidget* held = GTK_WIDGET(g_object_ref(page->widget));
+            Browser::shared().clearContainerData(ContainerOf(button), [held] {
+                if (auto* page = static_cast<Page*>(g_object_get_data(G_OBJECT(held), "summit-containers")))
+                    Measure(page);
+                g_object_unref(held);
+            });
         });
     }), nullptr);
     adw_action_row_add_suffix(ADW_ACTION_ROW(data), clear);
@@ -329,7 +411,9 @@ GtkWidget* ContainerRow(Page* page, const Browser::Container& container)
 
     auto* remove = adw_action_row_new();
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(remove), "Delete this container");
-    adw_action_row_set_subtitle(ADW_ACTION_ROW(remove), "Its tabs close, and its cookies and website data are deleted.");
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(remove), browser.deleteContainerText(container.id).c_str());
+    if (history)
+        g_object_set_data(G_OBJECT(history), "summit-delete-row", remove);
     auto* deleteButton = tag(gtk_button_new_with_mnemonic("_Delete…"));
     gtk_widget_add_css_class(deleteButton, "destructive-action");
     gtk_widget_set_valign(deleteButton, GTK_ALIGN_CENTER);
@@ -420,7 +504,7 @@ void Fill(Page* page)
 
 } // namespace
 
-void AddContainersPage(AdwPreferencesDialog* dialog)
+void AddContainersPage(AdwDialog* dialog)
 {
     InstallDotStyles();
     auto* widget = adw_preferences_page_new();
@@ -432,7 +516,7 @@ void AddContainersPage(AdwPreferencesDialog* dialog)
     g_object_set_data_full(G_OBJECT(widget), "summit-containers", page, [](gpointer data) { delete static_cast<Page*>(data); });
 
     auto* tabs = adw_preferences_group_new();
-    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(tabs), "New tabs");
+    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(tabs), "New Tabs");
     page->newTabs = ADW_COMBO_ROW(adw_combo_row_new());
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(page->newTabs), "New tabs open in");
     adw_action_row_set_subtitle(ADW_ACTION_ROW(page->newTabs), "New Tab, Ctrl+T and the New Tab button; not links, nor private windows.");
@@ -459,7 +543,7 @@ void AddContainersPage(AdwPreferencesDialog* dialog)
 
     Fill(page);
     Measure(page);
-    adw_preferences_dialog_add(dialog, ADW_PREFERENCES_PAGE(widget));
+    AddPreferencesPage(dialog, ADW_PREFERENCES_PAGE(widget));
 }
 
 } // namespace summit::gnome

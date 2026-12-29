@@ -124,7 +124,9 @@ void CollectMenuShortcuts(BMenu* menu, std::vector<std::pair<ExtensionShortcutKe
         }
         uint32 modifiers = 0;
         const char character = item->Shortcut(&modifiers);
-        if (!character) continue;
+        // Keys with Option are none an extension can have, so they take none
+        // away: Command+Shift+Option+U is not Command+Shift+U (#1045).
+        if (!character || (modifiers & B_OPTION_KEY)) continue;
         ExtensionShortcutKeys keys { ShortcutKey(static_cast<unsigned char>(character)), ShortcutModifiers(modifiers | B_COMMAND_KEY) };
         if (keys.key) shortcuts.emplace_back(keys, item->Label() ? item->Label() : "");
     }

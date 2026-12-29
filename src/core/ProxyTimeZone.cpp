@@ -1,3 +1,4 @@
+#include "OwnRequest.h"
 #include "NetworkSettings.h"
 
 #include <curl/curl.h>
@@ -37,32 +38,13 @@ std::string CheckProxyTimeZone(const ProxySettings& proxy)
     // for ordinary browsing. Ignore any no_proxy environment variable.
     if (via->rfind("socks5://", 0) == 0) via->insert(6, "h");
     std::string body;
-    static std::once_flag initialized;
-    std::call_once(initialized, [] { curl_global_init(CURL_GLOBAL_DEFAULT); });
-    std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
-    if (!curl || curl_easy_setopt(curl.get(), CURLOPT_PROXY, via->c_str()) != CURLE_OK
-        || curl_easy_setopt(curl.get(), CURLOPT_NOPROXY, "") != CURLE_OK) return {};
-    curl_easy_setopt(curl.get(), CURLOPT_URL, url);
-    curl_easy_setopt(curl.get(), CURLOPT_USERAGENT, kBackgroundUserAgent);
-    curl_easy_setopt(curl.get(), CURLOPT_SSLVERSION, static_cast<long>(CURL_SSLVERSION_TLSv1_2));
-    curl_easy_setopt(curl.get(), CURLOPT_TIMEOUT, 10L);
-    curl_easy_setopt(curl.get(), CURLOPT_NOSIGNAL, 1L);
-#if defined(SUMMIT_LINUX_DESKTOP)
-    // As in ExtensionStoreDownload, the Linux build links libcurl
-    // without a default bundle path. Use the distribution's roots.
-    for (auto* bundle : { "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt",
-             "/etc/ssl/ca-bundle.pem", "/etc/ssl/cert.pem" }) {
-        if (access(bundle, R_OK) == 0) {
-            curl_easy_setopt(curl.get(), CURLOPT_CAINFO, bundle);
-            break;
-        }
-    }
-#endif
-    curl_easy_setopt(curl.get(), CURLOPT_WRITEFUNCTION, Collect);
-    curl_easy_setopt(curl.get(), CURLOPT_WRITEDATA, &body);
-    long status = 0;
-    if (curl_easy_perform(curl.get()) != CURLE_OK || curl_easy_getinfo(curl.get(), CURLINFO_RESPONSE_CODE, &status) != CURLE_OK
-        || status != 200) return {};
+    OwnRequest request(url, [&via](CURL* curl, const std::string&, bool& proxied) {
+        proxied = true;
+        return curl_easy_setopt(curl, CURLOPT_PROXY, via->c_str()) == CURLE_OK && curl_easy_setopt(curl, CURLOPT_NOPROXY, "") == CURLE_OK;
+    });
+    request.Body(Collect, &body);
+    request.TimeLimit(std::chrono::seconds(10));
+    if (request.Perform() != CURLE_OK || request.Status() != 200) return {};
     const auto data = nlohmann::json::parse(body, nullptr, false);
     if (!data.is_object() || data.value("Code", nlohmann::json()) != 1000
         || !data.contains("Country") || !data["Country"].is_string()) return {};

@@ -43,6 +43,7 @@ public:
     // The tab whose card shows, whose memory is read every other second; 0:
     // none.
     void watch(uint64_t tab);
+    void forOtherWindow(Tab& tab) { if (allowed(tab)) takePicture(tab); }
     // Forgets the pictures (the history was cleared, a site forgotten, the
     // cards turned off).
     void forget() { fPictures.clear(); }

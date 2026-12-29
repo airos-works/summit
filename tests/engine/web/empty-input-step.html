@@ -1,0 +1,21 @@
+<!doctype html>
+<title>FAIL</title>
+<script>
+const cases = [
+    ["number", "", "7", "", "stepDown", "7"],
+    ["number", "", "", "-7", "stepUp", "-7"],
+    ["number", "0", "7", "", "stepDown", "0"],
+    ["number", "1", "", "-7", "stepUp", "1"],
+    ["number", "", "7", "5", "stepDown", ""],
+    ["number", "", "", "", "stepDown", "-1"],
+    ["date", "", "2000-01-01", "", "stepDown", "2000-01-01"],
+];
+const failures = [];
+for (const [type, value, min, max, method, expected] of cases) {
+    const input = Object.assign(document.createElement("input"), {type, min, max, value});
+    input[method]();
+    if (input.value !== expected)
+        failures.push(`${type} ${method} from "${value}" expected "${expected}", got "${input.value}"`);
+}
+document.title = failures.length ? "FAIL " + failures.join(" | ") : "PASS";
+</script>

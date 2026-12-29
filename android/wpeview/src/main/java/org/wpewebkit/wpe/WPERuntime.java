@@ -130,6 +130,13 @@ public final class WPERuntime {
     protected final AuxiliaryProcessesContainer auxiliaryProcesses =
         new AuxiliaryProcessesContainer(connection -> getApplicationContext().unbindService(connection));
 
+    // Summit: how many more web processes can start. Each needs a service of its own, and those are numbered (#1301).
+    public int getFreeWebProcesses() { return auxiliaryProcesses.getFreeSlots(WPEProcessType.WebProcess); }
+
+    // How many network processes ended. WebKit answers what it had asked one that ended as if it were done.
+    private volatile int networkProcessEnds;
+    public int getNetworkProcessEnds() { return networkProcessEnds; }
+
     private final WPEServiceConnectionListener serviceConnectionDelegate = new WPEServiceConnectionListener() {
         public void onCleanExit(@NonNull WPEServiceConnection connection) {
             Log.d(LOGTAG, "onCleanExit for process: " + connection.getPid());
@@ -148,6 +155,8 @@ public final class WPERuntime {
         }
 
         public void onProcessGone(@NonNull WPEServiceConnection connection) {
+            if (connection.getProcessType() == WPEProcessType.NetworkProcess)
+                networkProcessEnds++;
             auxiliaryProcesses.onProcessGone(connection);
         }
     };
@@ -197,7 +206,7 @@ public final class WPERuntime {
             Intent intent = new Intent(applicationContext, serviceClass);
 
             WPEServiceConnection serviceConnection =
-                new WPEServiceConnection(pid, processType, parcelFd, serviceConnectionDelegate);
+                new WPEServiceConnection(applicationContext, pid, processType, parcelFd, serviceConnectionDelegate);
             serviceConnection.setLockdown(lockdown);
             int flags = Context.BIND_AUTO_CREATE | Context.BIND_IMPORTANT;
             boolean bound = isolate

@@ -21,8 +21,8 @@ static std::string Blob(size_t size, unsigned seed)
 int main()
 {
     using namespace summit;
-    const auto directory = std::filesystem::temp_directory_path() / ("summit-session-state-" + std::to_string(getpid()));
-    std::filesystem::create_directories(directory);
+    const std::filesystem::path directory = summit::MakeTestFolder("summit-session-state");
+    if (directory.empty()) return 1;
     const auto path = directory / "profile.json";
     std::string error;
     {
@@ -55,6 +55,12 @@ int main()
         CHECK(error.empty());
         CHECK(loaded.windows.size() == 1 && loaded.windows[0].tabs.size() == 2);
         CHECK(loaded.windows[0].tabs[0].sessionState == first.sessionState);
+        // Clear History (#915): the pages stay, without the way back.
+        auto cleared = loaded;
+        cleared.ClearHistory();
+        CHECK(cleared.windows.size() == loaded.windows.size());
+        CHECK(cleared.windows[0].tabs[0].url == loaded.windows[0].tabs[0].url);
+        CHECK(cleared.windows[0].tabs[0].sessionState.empty());
         CHECK(loaded.windows[0].tabs[1].sessionState.empty());
         CHECK(loaded.closedSessions.size() == 3);
         CHECK(loaded.closedSessions[0].tabs[0].sessionState == closed.sessionState);
@@ -161,6 +167,30 @@ int main()
         const auto once = state;
         MoveSessionAddress(state, from, to);
         CHECK(state == once);
+    }
+    {
+        // No user name and password of an address in the file (#800).
+        Profile profile;
+        WindowSession window;
+        PageRecord signedIn { "https://name:secret@example.test/a?b=1", "A" };
+        signedIn.sessionState = "state" + std::string(1, '\0') + signedIn.url + std::string(1, '\0') + "more";
+        PageRecord later { "https://example.test/later", "B" };
+        later.sessionState = "state" + std::string(1, '\0') + "https://name:secret@example.test/a" + std::string(1, '\0') + later.url;
+        PageRecord plain { "https://example.test/@name/x@y", "C" };
+        plain.sessionState = "state https://example.test/@name/x@y http://[::1]:80/a@b";
+        window.tabs = { signedIn, later, plain };
+        profile.windows = { window };
+        profile.RecordClosedSession({ signedIn }, false, 0);
+        const auto text = profile.Serialize();
+        CHECK(text.find("secret") == std::string::npos);
+        auto loaded = Profile::FromJSON(nlohmann::json::parse(text), error);
+        CHECK(error.empty() && loaded.windows.size() == 1 && loaded.windows[0].tabs.size() == 3);
+        CHECK(loaded.windows[0].tabs[0].url == "https://example.test/a?b=1" && loaded.windows[0].tabs[0].sessionState.empty());
+        CHECK(loaded.windows[0].tabs[1].url == later.url && loaded.windows[0].tabs[1].sessionState.empty());
+        CHECK(loaded.windows[0].tabs[2].url == plain.url && loaded.windows[0].tabs[2].sessionState == plain.sessionState);
+        CHECK(loaded.closedSessions.size() == 1 && loaded.closedSessions[0].tabs[0].url == "https://example.test/a?b=1");
+        // The open tab keeps it.
+        CHECK(profile.windows[0].tabs[0].url == signedIn.url);
     }
     std::filesystem::remove_all(directory);
     std::cout << checks << " checks, " << failures << " failures\n";

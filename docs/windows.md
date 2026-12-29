@@ -11,8 +11,8 @@ cached pages continue to work while the website updates.
 The development preview targets Windows 10 and 11 on x64. Run Setup as the
 Windows user who will use Summit. Setup installs WebKit, the browser and the
 runtime libraries together under `%LOCALAPPDATA%\Programs\Summit`. It adds
-a Start menu shortcut and offers Summit as a handler for web links and HTML
-files in Default apps. You choose whether to make it your default. For an
+a Start menu shortcut and offers Summit as a handler for web links, HTML,
+XHTML, MHTML (.mhtml and .mht), SVG and PDF files in Default apps. You choose whether to make it your default. For an
 unattended installation pass `/S` to Setup.
 
 **The current preview is unsigned in Windows.** An unknown publisher
@@ -36,14 +36,14 @@ to the entry for its exact filename.
 The browser checks for updates once a day while regular windows are open.
 It waits a random 2 to 60 minutes after startup and checks the saved time
 every 60 to 70 minutes. A failed check can retry at the next interval.
-Use the toolbar menu's **Check for
-updates…** to see progress and the result of a manual check. Choosing
+Use **Check for updates** in **About Summit** or in Settings to see progress and the result of a manual check. Choosing
 **Continue in background** or closing the progress window lets the update
 finish silently. **Settings → Automatically install updates** controls
 background checks.
 
-**Settings → Summit’s own connections** lists the destinations and controls
-for browser updates, filter lists and Sync. Automatic requests for updates
+**Settings → Summit’s own connections** has a switch for each thing Summit
+fetches by itself, with where it goes and what stops without it, and one for
+all of them. Automatic requests for updates
 and lists use Summit’s shared generic user agent (#417).
 
 The separate update process checks the
@@ -61,28 +61,52 @@ The profile, site data and caches are in `%LOCALAPPDATA%\Summit`, separate
 from the versioned program files. Uninstalling from Installed apps preserves
 that directory. Quit Summit before uninstalling.
 
+Everything the engine stores is in the `Data` folder there
+(`engine/windows/profile-folders.patch`). HTTP/3 is remembered in memory for
+each session. Each session also has its own connections, as on air/OS
+(`engine/windows/session-connections.patch`). Those without use stay open
+for the next page, 256 in all, and close after about a minute, or at once
+when the proxy or the network changes (`engine/windows/connections.patch`,
+#1094).
+
 ## Using the preview
 
 * Ctrl+L selects the address bar. Type a URL or a search, or choose a
-  suggestion from your bookmarks and history. [Preferences](#preferences) has
+  suggestion from your bookmarks and history. [Settings](#settings) has
   the search engines.
 * Opening a link from another Windows application sends it to the running
   browser. The launcher can do this without loading WebKit again. If the
   front window is private, the link opens in a regular window.
+* `Summit.exe --new-window` and `Summit.exe --private-window` open such a window,
+  with an address or an HTML file beside the option in it. The taskbar button's
+  menu has both. If Summit was closed, `--new-window` opens the tabs from last time
+  too; `--private-window` opens the private window alone, and the tabs from
+  last time open with the first regular window.
 * Ctrl+T opens a tab, Ctrl+W closes it and Ctrl+Shift+T reopens it. Turn
-  on **Preferences → General → Restore tabs on startup** to remember windows between runs.
+  on **Settings → General → Restore tabs on startup** to remember windows between runs.
   Restored background tabs wait until you select them to create a WebKit view.
 * A tab you have not used for five minutes is [frozen](tab-discarding.md)
   until you select it: its page stops working in the background, unless it
   plays sound, captures, holds a connection, loads or may send
-  notifications. **Preferences → Tabs → Freeze tabs left in the background for 5
+  notifications. **Settings → Tabs → Freeze tabs left in the background for 5
   minutes** turns this off. A window that other windows hide completely
   stops drawing its page after a second and starts again when any part of
   it shows ([how](#hidden-tabs-and-covered-windows-692)).
 * Ctrl+H opens the history search. Filter by title, address or local time.
   Each page shows up to 100 visits. Enter opens the selected result.
-* Ctrl+D toggles a bookmark, Ctrl+B opens bookmarks, Ctrl+F finds text and
-  F11 switches to full screen. Ctrl+J opens Downloads.
+* Ctrl+D toggles a bookmark, Ctrl+Shift+O shows all of them and Ctrl+Shift+B the
+  [bookmarks bar](#bookmarks-936-931). Ctrl+F finds text and
+  F11 switches to full screen. Ctrl+J opens the [downloads](#downloads).
+* **Print** (Ctrl+P) and a page’s own print button open the Windows print
+  dialog. **Save as PDF** writes the page directly, with selectable text,
+  web links and links within the document (#934). For **Print** and **Save as PDF** from the browser, a readable
+  CSS `@page` size or orientation sets the starting paper (#1023). A choice
+  in the dialog takes precedence. Without a size the system’s usual paper
+  applies. For a different size or a range of pages, choose
+  **Microsoft Print to PDF** in the print dialog.
+* Ctrl+S saves the page with its images and styles in one MHTML file, or saves just the source or text. A picture or a PDF is saved as the file it is. Ctrl+U shows
+  the page's source with line numbers in a tab of its own (#944); it stays in memory, so after a restart the tab
+  says that it is no longer kept.
 * Ctrl+Shift+N opens a private window with a separate, ephemeral data store.
   Closing the last private window discards that store. Files you download
   and bookmarks you deliberately add remain on disk.
@@ -96,21 +120,27 @@ that directory. Quit Summit before uninstalling.
 * A page can ask for your camera, microphone or screen and make WebRTC
   calls ([details](webrtc.md#windows-606)). Summit asks first, and you can
   remember the answer for the site, except in private windows. A screen or
-  window is chosen every time. While a page captures, its tab has a dot and
+  window is chosen every time; when the page asks for sound too, a box in the
+  same question adds the computer's sound, off unless you tick it (#962).
+  While a page captures, its tab has a dot and
   a notice with a **Stop** button shows what it uses. The toolbar menu's
   **Forget camera and microphone choice for this site** revokes a saved
   answer. Tor windows can't use cameras, microphones, screens or WebRTC.
-* Ctrl+Shift+X opens [Manage extensions](#extensions) in a regular window.
+  For TURN over TLS, WebRTC uses the installed Windows server authorities
+  and checks the Windows list of distrusted certificates (#1057). The
+  verification callback makes no separate network requests to fetch roots.
+* Ctrl+Shift+A opens [Manage extensions](#extensions) in a regular window
+  (Ctrl+Shift+X until December 2026: 1Password and Proton Pass open with it).
   Alt+X opens the toolbar menu with actions for the current tab.
-* **Summit Sync…** in the toolbar menu connects your normal profile to an
+  **Sidebar** in the main menu lists [extension panels](webextensions-sidebar.md#windows).
+  F6 reaches **Close sidebar**, where Left and Right resize the panel.
+* **Summit Sync** in the toolbar menu connects your normal profile to an
   [encrypted vault on your drive](sync.md). You can opt in to addresses,
-  form history, website passwords and eligible Summit passkeys. Unlock
-  sync and reload the page to use saved details. Use **Saved sign-ins**
-  to review account names or remove an entry. Windows protects sign-ins
-  for your user with DPAPI. Passkey requests requiring local user
-  verification need Windows Hello. Hardware keys and credentials from
-  other managers stay outside Summit Sync.
-* **Preferences → Privacy → Block ads and trackers** switches between standard
+  form history, website passwords and eligible Summit passkeys. Hardware
+  keys and credentials from other managers stay outside Summit Sync.
+* Summit offers to [save passwords](#saved-passwords) and fills them, with
+  or without Sync.
+* **Settings → Privacy → Block ads and trackers** switches between standard
   and aggressive rules. **Compatibility** offers the shared presets for sites that
   gate access on the browser name. This changes how the browser identifies
   itself. It cannot supply a missing web API.
@@ -119,8 +149,9 @@ This is a native Win32 shell around the same pinned WebKit revision as the
 other Summit builds. It shares profile handling, address parsing, search,
 history, bookmarks, filter lists, update verification and other browser
 logic in [src/core](../src/core). Features in the main README describe the
-other ports too. The WebCodecs API, MediaRecorder and protected video
-requiring a DRM module are unavailable in this preview.
+other ports too. Protected video requiring a DRM module is unavailable in
+this preview. [WebCodecs](webcodecs.md) and [MediaRecorder](webrtc.md#mediarecorder)
+write H.264 with Windows' own encoder, and MediaRecorder AAC too.
 
 **Known playback issue.** Some YouTube videos stop within the first
 minute. The embedded player reports error 5. Switching to software
@@ -129,23 +160,44 @@ guests and in Summit and Edge on a separate Linux workstation.
 See the [playback comparison](#youtube-playback-comparison) for
 measurements and a local test that works offline.
 
+### When a page cannot be loaded
+
+The page's place says what went wrong and what may help, in the words every
+Summit uses (`src/core/LoadError.h`, drawn by `windows/LoadErrors.cpp`, #911):
+no such host, a refused or lost connection, a server that does not answer, a
+failed secure connection, a proxy that cannot be reached. What the network
+library says is shown only as a detail below, for a failed secure connection
+and for failures without words of their own. Ctrl+R or F5 tries again. A
+screen reader is told the title and the text, and finds both in the window.
+
+Without a network the page is loaded again by itself once a network adapter
+has an address: Summit looks every 1.5 seconds while such a tab is open, and
+asks nothing outside. A link that becomes a download leaves the page that was
+there, or a new tab.
+
 ## Tabs
 
 Right-click a tab, a group or the empty part of the strip for their menus. The toolbar menu's **Tabs** has the same
 commands for the current tab. The rules are the shared ones of [browser-ui.md](browser-ui.md) (#743); the order of
 the strip is `src/core/TabStrip`.
 
-* **Pinned tabs** stay in front as icons. Closing one (Ctrl+W, the middle button) unloads it and goes to the next
-  tab. **Edit pin…** changes its name and page, **Separate from pin** moves the page it has wandered to into a tab of
-  its own. The number a mail or chat page puts in its title shows as a badge.
+* **Pinned tabs** belong to the profile and are the same in every ordinary window (#1030, `windows/Pins.cpp`,
+  `PinStrip.cpp`, `PinMenus.cpp`; the rules are `src/core/Pins`). **Favorites** show in every space, as tiles in the
+  vertical tabs; the pinned tabs of the space on show are rows below them, in folders that can hold folders. Across the
+  top all are icons, in at most half of the row; the others are behind **More pinned tabs**. A pin has a tab only once
+  it is used in a window. Closing one (Ctrl+W, the middle button) ends or unloads its tab and keeps the pin; only
+  **Unpin tab** removes it. **Edit pin…** (F2) changes its name and page, **Page → Separate from pin** moves the page it
+  has wandered to into a tab of its own. The number a mail or chat page puts in its title shows as a badge. Tabs of
+  private and Tor windows are pinned in that window only, and a tab that is off the record can't be pinned.
 * **Groups** have a name and one of nine colors. Click the header to collapse or expand; drag a tab in or out, or
   drag the header to move all of it. A closed group shows its header and, when one of its tabs is selected, that tab.
 * **Groups in groups** (#736), three deep: **Add to group → New group inside this one…** in a tab's menu, **Move group
   into** in a group's, or in the vertical tabs a header dragged onto another one. The vertical tabs indent them; across
   the top each is a group of its own called "Outer / Inner". What is done to a group (close, unload, move) is done to
   those inside it. **Sort tabs** in a group's menu sorts its own tabs only.
-* **Folders of pinned tabs** (#736): **Move to folder** in a pinned tab's menu, or in the vertical tabs a pinned tab
-  dropped on a folder. There a folder is one tile with its first four icons; across the top its tabs stay side by side.
+* **Folders of pinned tabs**: **Move → To a new folder…** in a pinned tab's menu, **New folder of pinned tabs…** in the
+  strip's, or a pin dropped on a folder. A folder's menu names it, changes its icon and color, makes one inside it,
+  moves it to another space, takes it apart or deletes it, which **Undo** takes back.
 * Rest the pointer on a closed group's header or a folder's tile for a panel of its tabs with a filter
   (`windows/GroupPanel.cpp`). Clicking a folder, or Enter on it, opens it with the keyboard in the filter: the arrow
   keys choose, Enter opens the tab, Shift+F10 has its menu.
@@ -158,48 +210,144 @@ the strip is `src/core/TabStrip`.
   close together can come back with **Undo** in the bar below the toolbar; **Undo** and **Redo** in the strip's menu
   take back moves, pins, groups, names and icons too. Ctrl+Z and Ctrl+Shift+Z (or Ctrl+Y) do it where no text field
   has the focus and the page does not use the keys itself (#724).
-* **Vertical tabs** puts the tabs in a sidebar. Drag its edge to change the width, or below the smallest width for
-  icons only.
-* **Mute site** in a tab's menu turns a site's sound off in every tab; Preferences → Sites has the list, and the
+  The tabs that **Close tabs not used for** closed, the latest 100, are kept in **History → Recently cleaned**
+  (`windows/RecentlyCleaned.cpp`, #1041), which lists 40: choose one, or **Reopen all**. They open as new pages, without
+  their back list. **Clear this list** takes them out of the profile and its copies; so does clearing the history.
+* **Unload tab**, here, in Task Manager and in the notice about a busy tab, says what would end with the page (typed
+  text, a call, sound) and asks first. **Unload other tabs** and a group's **Unload tabs** leave such tabs awake and say
+  how many (#919, `windows/Unloading.cpp`).
+* After a close by the mouse the tabs across the top keep their width while the pointer stays over them, so that the
+  next cross comes under it (#930).
+* **Spaces** (#1033, [spaces.md](spaces.md)) are named sets of tabs: **Spaces** in the Summit menu, or in the menu of
+  the strip's empty part, lists them, makes new ones and goes to the next (Ctrl+Alt+PgDn) or the one before
+  (Ctrl+Alt+PgUp). **Current space** renames, colors, orders and deletes the one on show; its tabs then go to the first
+  space and stay open. **Move tab to space** is in a tab's menu. The strip has the tabs of the space on show; the
+  others stay open behind it. Private and small windows have no spaces.
+  **New space…** is also in the Tabs menu and in Settings → Tabs.
+  The foot of the vertical tabs has a mark for each space (its icon or first letter) and a **+** for another one; the
+  **New tab** button below it has its name. A click shows the space, a right click opens its menu, and where there
+  isn't room for all of them **All spaces** lists them. Showing icons only, there is one mark, which opens the list.
+  The space's color tints the sidebar, except in high contrast. A sideways swipe or a tilted wheel over the sidebar
+  goes to the next space. Still missing here: a container for a space's new tabs. **Theme…** in a space's menu gives
+  its sidebar a gradient of up to three colors, with an angle, a strength and a grain; the dialog shows it in light and
+  in dark. A rule for links can name a space, a live folder can belong to one, and the MCP server's `tabs` says each
+  tab's `space`, whether it is `in_strip`, and the window's `spaces`.
+* Horizontal tabs share the title bar (#1267). Drag a free part of the strip to move the
+  window or double-click it to maximize or restore. On Windows 11, hover over Maximize
+  for Snap layouts. [Caption.ps1](../tests/windows/Caption.ps1) checks the three buttons
+  via UI Automation in a restored window.
+* **Vertical tabs** keeps a separate title bar and puts the tabs in a sidebar. Drag its edge
+  to change the width, or below the smallest width for icons only.
+* **The address field in the sidebar** (#1036, `windows/AddressInside.cpp`; Settings → Tabs, **Show the address field in
+  the sidebar**, off at first, `addressInSidebar` in the profile): with vertical tabs that show their titles, the sidebar
+  begins with Back, Forward, Reload and the Summit menu, and the address field below them. The page has the window's
+  height, but for the bookmarks bar, Find and notices, which are above it. The other buttons take the free room beside
+  Reload, those that do not fit a row below the field; Home is on its key (Alt+Home). Suggestions go on over the page.
+  With icons only, in Focus Mode and in a window too narrow for it the toolbar is back by itself, and text that is being
+  typed stays. In Compact Mode the field comes with the sidebar, and with Ctrl+L.
+* **Mute site** in a tab's menu turns a site's sound off in every tab; Settings → Sites has the list, and the
   default for media that play by themselves (#730). **Media that play by themselves** in the same menu is the site's own
   answer, which goes before the default, holds for the frames in its pages and is listed under **Site permissions**
-  (`windows/Autoplay.cpp`). Private tabs keep only a site's refusal, Tor tabs no answer. Pages cannot send
-  notifications on Windows, so there is no setting for their requests.
-* **Preferences → Tabs → Go to the tab that already shows a link** (off, this window, all windows) counts for plain
+  (`windows/Autoplay.cpp`). Private tabs keep only a site's refusal, Tor tabs no answer.
+* **Settings → Tabs → Go to the tab that already shows a link** (off, this window, all windows) counts for plain
   clicks and for links from other apps, never for private windows (#731).
 * **Move tab to new window**, **Move tab to window** (by the page each shows) and **Merge all windows** take tabs along
   with their page, back list, groups, folders and split views; so does dragging a tab out of the window or onto another. Tabs
   never go between ordinary, private and Tor windows (#733). Tabs that are not loaded stay so, and extensions keep
   knowing a tab by the same id: the window that gets it tells them first.
-* **Preferences → Browsing → Memory Saver** unloads the heaviest unused tabs by this computer's memory (#735, rules in
+* **Settings → Browsing → Memory Saver** unloads the heaviest unused tabs by this computer's memory (#735, rules in
   [tabs-and-links.md](tabs-and-links.md)). It counts all that each process has allocated, in RAM or not; a tab's card shows what is in RAM, as Task Manager does.
   `SUMMIT_MEMORY_MIB` pretends to have that much, for tests. A group's menu has **Unload tabs**.
 * Resting on a tab shows its card (#713) and holding Ctrl+Tab the tabs as cards (#714), as on air/OS and Linux
   ([browser-ui.md](browser-ui.md)): `TabCards.cpp`. **Show tab details** in a tab's menu opens the card with the focus.
   Pictures of pages come from the engine's `WKSummitTakeSnapshot` when a card needs one, 480 x 300 pixels, 8 MB in all,
   in memory only; with an engine that lacks it the cards show the site's icon.
-* **Preferences → Shortcuts → Mouse** has mouse gestures (off by default), what each gesture and the two side buttons
-  do, and zooming with Ctrl and the wheel (#717, #740). While the right button is held the page gets nothing; a plain
-  click is passed on when it is released.
+* **Settings → Shortcuts → Mouse** has mouse gestures (off by default), what each gesture and the two side buttons
+  do, zooming with Ctrl and the wheel (#717, #740), and scrolling by pressing the middle button on a page (#718, on by
+  default: [scrolling.md](scrolling.md)). While the right button is held the page gets nothing; a plain click is passed
+  on when it is released.
 * **Jump to selection**, **Use selection for find** and **E-mail page address** are in the Page menu and among the
   commands of the address field, and can have keys. **Search with** the window's own search engine is in
   the menu of selected text. Typing "wheel" in the address field also finds the switch for the wheel zoom. Pop-up
   windows always open as tabs on Windows, so there is no switch for them (#740).
-* Files and links dropped on the window open in new tabs, in the strip where they are dropped. A `.crx` or `.xpi`
-  package starts the extension manager's install question (#734). Pages do not get files dropped on them yet: the
-  engine's Windows port has no drag and drop.
+* Drop a file on an upload area or file field to give it to the page. A file the page declines
+  opens in a new tab and leaves the current page in place (#913, #1069). On the tab strip, files and
+  links open where they are dropped. A `.crx` or `.xpi` package opens the extension manager's
+  installation question (#734).
+* Drag a card within a page, or drag text, links and images between a page and another program.
+  Escape cancels the drag. [drag.html](../tests/windows/drag.html) reports the events, transferred
+  text, custom data and the number of bytes it could read from a dropped file.
+* A page that asks for a folder (`webkitdirectory`) gets one from the dialog, after
+  Summit said how many files it holds and which site gets them. Links are left out.
 * Ctrl+click or the middle button opens a link in a tab behind the current one, in the same group. A speaker shows
   a tab that plays sound; click it to mute.
 * **Keyboard**: F6 goes from the address field to the tabs and the page. In the tabs, the arrow keys move, Enter
   shows a tab, Space shows it and stays, Delete closes, Shift+F10 opens the menu, Left and Right collapse and expand a
   group in the sidebar. Ctrl+Shift+PgUp and PgDn move the current tab.
+  While a warning or an error is shown in place of a page, the address field has the keyboard, Tab goes to the buttons
+  above it, and the arrow keys move between them.
 
 Pins, groups, back lists and the last use of each tab are saved with the session. Private and Tor windows save
 nothing. Site icons are fetched by the page itself (so a site can keep an icon on another host from it) and kept in
 `%LOCALAPPDATA%\Summit\Icons` until you clear the history; Tor windows show a letter.
 
+The selected tab keeps its saved Back and Forward list while extensions start, even if Summit closes
+during the wait. After 20 seconds the tab can load without the extensions (#1114). With a running
+extension, a restored background tab gets a page for the tabs API, but no web process until it
+loads (#1312). Tooltip windows are created on demand.
+
 Screen readers and other UI Automation clients see the strip as a tab list with its state (pinned, group, unread
 count, muted, not loaded) and the toolbar's buttons (`windows/Access.cpp`).
+
+### Downloads
+
+Files go to the Downloads folder of Windows, or the one chosen in **Settings
+→ General → Downloads** (#954); a second file of a name becomes "name (2)". With
+**Ask where to save each file** a dialog comes first. A chosen folder that is
+gone or cannot be written to is said, and the usual one is taken. Names that
+Windows reserves, and shortcuts that a folder would read by itself (`.lnk`,
+`.url`, `desktop.ini`), are saved under a name that does nothing.
+The first download says once where files go. A page's second download without a
+click or a key in between waits for "SITE wants to download multiple files", as
+on Linux (#436). Every file keeps Windows' mark of where it came from before it
+can be opened; from a private or Tor window the mark has no address.
+
+The **Downloads** button comes into the toolbar with the first download. A
+meter under its arrow, and on Summit's button in the taskbar, shows how much
+of the running downloads has come; it moves back and forth while a size is
+not known. The button and Ctrl+J open the list, which also shows by itself
+for five seconds when a download starts or fails. A row has the name, how
+much has come, the speed and the time left, and buttons to pause and cancel it, go on,
+show the file in its folder, try again or take the row off the list. A download that
+ended before its server answered has a row as well, with the reason. A click on a
+finished download opens it. Programs, scripts and other files that can run
+ask first, and so does every file from a Tor window. A finished row can be
+dragged to a folder, the desktop or another program, which gets a copy of the
+file (`windows/DragFile.cpp`, #1040). Drop it on a file field to upload it or
+on the tab strip to open it. To check a page drop, use **Download a test file**
+in [drag.html](../tests/windows/drag.html). Drag the same row onto **Drop here**
+and the file field. The page should report `drop matched` and `input matched`,
+and the original should still be in Downloads.
+
+The list keeps the last 100 downloads in `downloads.json` in the profile.
+Private windows' downloads are never written there. They leave the list when
+the last private window closes, those of Tor windows with the last Tor window;
+the files stay. One that still runs goes on in the session it began in, tor
+with it, and leaves when it ends. A Tor window's files come over https first,
+and a question names the host before one comes over http
+(`windows/SecureFiles.cpp`). **Clear history**
+clears the list as well if you say so; the files stay, and so do paused downloads. It
+also empties Back and Forward of the open tabs; the pages that show stay.
+
+A paused download goes on from where it stopped (#955, `windows/ResumeDownloads.cpp`), and
+so does one whose connection was lost: that one by itself, after 2 to 120 seconds, seven
+times without new bytes at most. Ending Summit pauses what downloads, and only asks about what cannot
+go on later. What has come is in "name.ext.download" beside the place of the
+file, until then; Cancel and "Remove from the list" remove it. The rest is asked for with the
+file's ETag or date, so a file that has changed comes again from the start and is
+never mixed with the old one. A server that gives neither, or sends no parts of
+files, lets the download start over. Private and Tor windows' downloads can be paused as
+well, but not longer than their last window is open.
 
 ### Split view and link preview
 
@@ -213,21 +361,167 @@ double-click it for equal sizes. The menu's **Split view** has the arrangements,
 
 Shift+click on a link shows its page over the current one. **Open as Tab** (Ctrl+Enter) and **Split**
 (Ctrl+Shift+Enter) keep the page without loading it again; **Close**, Escape or a click beside it end the preview.
-Preferences › Tabs › **Preview links with** changes the click or turns it off.
+Settings › Tabs › **Preview links with** changes the click or turns it off.
 
 The code is in `windows/Split.cpp` (over `src/core/TabTiling`), `windows/Preview.cpp` and `windows/PageMenu.cpp` (the
 page's menu).
 
+## Sign-in by HTTP
+
+A server or proxy that asks for a name and password by HTTP (Basic, Digest) gets a question over the tab that loads from
+it (#800, `windows/SignIn.cpp`), with the rules and words of `src/core/HttpSignIn.h`. It names the server that asks, not
+the page on the screen, quotes the server's own words as such, and says when the connection is not encrypted. A picture
+or frame of another site gets no question; its own answer shows in its place. **Cancel** shows the server's own page,
+and the tab does not ask for that server again until it loads a page after another key or click. For an https address
+behind a proxy there is no such page: the proxy's answer is never shown as the site's, the load just fails. A tab behind
+another asks when it is shown. A name and password in an address are taken out of it and only fill in the question of
+that server. Nothing is saved: the engine keeps an answer in memory until Summit quits, private windows for themselves.
+Link previews do not ask.
+
+## Links for other programs
+
+A link for another program (`mailto:`, `tel:`, the ones that start a meeting) opens that program after a question (#815,
+`windows/ExternalLinks.cpp`), with the rules and words of `src/core/ExternalLinks.h`. The question names the site that
+asks and the program Windows has for the link. **Always allow** holds for that site and kind of link, only after a
+click, and is listed in **Settings › Sites › Site permissions**; private and Tor windows do not offer it, and neither
+does a frame of another site, whose question names that site. A page that tries by itself gets one question. Schemes
+whose programs take instructions (`search-ms:`, `ms-msdt:` and the like) are never handed on. The address goes to
+`ShellExecuteEx` as one argument with everything escaped that could end it, up to 2048 characters. Without a program a
+notice says so. No page is loaded in any of these cases, and a restored tab never starts a program.
+
+## A profile that another program holds
+
+A virus scanner or a backup can hold `Profile.json` at a start (#817). Summit then shows its latest copy, says so and
+writes nothing. It looks every 30 seconds whether the file can be read again and then offers **Restart Summit**.
+
+## The answer to a sent form (#912)
+
+Back, Forward and Reload to a page that answered a form (POST) ask before the form is sent again, when the answer is not
+kept any more (`windows/FormResend.cpp`; the rules and words are `src/core/FormResend.h`). Cancel is the default, and
+the question ends without an answer when the tab stops, goes elsewhere or is not shown any more. A tab that comes back
+after it was unloaded, or after a restart, never sends its form by itself: it says so, and has a button.
+
+## After a crash
+
+When Summit itself crashes, it leaves a note in `%LOCALAPPDATA%\Summit\Crashes` (`windows/CrashNotes.cpp`): the exception's
+code, the code addresses of the crashed thread, and the names of the program files these are in. Windows' own error report and
+dump go on as before. The next start makes a report of the note (`src/core/CrashReport`), removes the note, and says in the bar
+under the address field that Summit ended unexpectedly. **See Report…** shows the whole report; **Open the Form…** there opens
+GitHub's form for a new issue with it filled in. GitHub gets the report with that address, and it is public once the form is
+submitted. Nothing is sent before that button. The report has no memory, no addresses or titles of pages and no folders of the
+computer. It is asked about once, never in a private or Tor window, and **Ask to send a report after a crash** in Settings →
+General switches it off. There is no note when Windows ends the program at once (a failed stack or call check), and none of a
+page that crashes: that one says so in its tab.
+
+## Pins of the profile (#1030)
+
+Ordinary windows share the [pins of the profile](spaces.md). In vertical tabs the favorites are tiles at the top.
+Below them are the space's pinned tabs as rows with their folders, a line, and
+the ordinary tabs; all of it scrolls together. Across the top and with icons
+only, a pin is its icon and a folder is an icon that opens a panel with its
+pages. The pins take at most half of the row across the top; the others are in
+the panel of "More pinned tabs".
+
+- A pin gets its tab when it is used. Until then it has a number of its own
+  (`Window::pinKey()`), which its tab gets later, so that the keyboard focus and
+  an open card stay with it. `Window::listed()` says what lists show of it.
+- `windows/Pins.cpp` applies core's rules to the windows, `PinStrip.cpp` lays the
+  pins out, draws and drags them, and `PinMenus.cpp` has their menus. Every
+  drag has a menu item. Whether a tab may become or change a pin is decided by
+  `Window::mayPin` alone.
+- All changes go through `Window::pinCommand()`, and each is one step of Undo
+  with the tabs that it moved.
+- A list of places can be older than the profile's pins for a moment, so take a
+  pin from its place (`PlacedPin::pin`), not from the profile by the place's id.
+- A pin's row has a close button only while its page is loaded, when it is
+  selected or under the pointer. It ends the tab and keeps the pin.
+- Import from another browser can read another browser's sidebar from its file
+  (#1039). `windows/SidebarFile.{h,cpp}` reads it in a thread, applies
+  `src/core/SidebarImport` and keeps what Undo needs; `Import.cpp` has the page.
+  Selecting StorableSidebar.json from **Import from a file** opens the same
+  preview as the Arc entry or dropping the file. Importing bookmarks skips the sidebar. An open tab
+  that came with it is closed by Undo until its page is loaded.
+- To a screen reader a folder is a group that is open or closed, and a pin says
+  "pinned" or "favorite", its folder, and "not loaded" while it has no tab.
+
+## Busy tabs
+
+A tab in the background that keeps a processor core busy for two minutes brings up a notice with **Unload tab**, **Keep
+running** (quiet for two hours) and **Always for this site** (#820). The setting is under **Browsing**.
+
+## Share
+
+**Share…** in the Summit menu under Page and in the command list, **Share Link…** and **Share Selection…** in a page's
+menu open Windows' share dialog (#816). Addresses go as they are copied.
+
+Every address that is copied, mailed or shared goes without tracking parameters and without a name and password (#822,
+[the rule](link-and-network-privacy.md)). Where that differs from the address, the menus of a tab and of a link also have
+**Copy original address** and **Copy Original Link**, and the message after copying has a **Copy original** button.
+
+A site's Share button (`navigator.share()`) opens the same dialog after a click, for the page in the active window. The
+page learns whether something was shared or it was cancelled; for the entries that Windows opens in a browser, such as
+Gmail, Windows says cancelled. Files stay in Summit's memory until the chosen program
+reads them. In private windows `navigator.canShare()` says no for files, since Windows may write a copy; Tor windows'
+pages cannot share. The engine's part is `engine/windows/share.patch`.
+
 ## Address field
+
+The address field follows the page that is shown. In a narrow field without the
+focus the scheme and the path go first (`AddressForRoom`). Where the site's name does not fit either, it is cut in front, only at
+a dot: "…example.net" for login.shop.example.net. A name that is too long by itself is cut in its middle, "notpa…al.com", so
+that no cut makes another site's name of it.
+
+At its start is the connection of that page (#937): a lock when it is encrypted and its certificate was verified, an open
+lock and **Not secure** for plain http, and a red sign with **Not secure** when the certificate could not be verified. An
+onion site in a Tor window has the lock too; a page of this computer, a file and an empty page have none of them. It is
+always about the page that is there, not about one that is on its way, and it is gone while an address is typed. The
+icon is a button with a name for screen readers. The rules and words are `src/core/Connection.h`.
+
+The icon opens the site's panel (`windows/SitePanel.cpp`):
+
+* what the connection is, and **Certificate** with whom it was issued to and by, its dates and its SHA-256 fingerprint;
+* how many trackers and ads were blocked on the page, which goes on counting while the page loads;
+* the site's own choices: **Compatibility mode** (nothing is blocked and no extension runs there), the shields, the level
+  of the blocker, cross-site cookies, cookie notices, Only HTTPS, media that play by themselves, Reader view, and staying signed in
+  when Summit clears data as it quits. The site's pages load again with a change, except a page that answers a form;
+* the answers the site was given to its questions (camera, location and so on), which can be removed one by one;
+* **Forget this site…**: after a question, its cookies, stored data and cache, its history, what you typed into its
+  forms, its finished downloads in the list and all its choices are removed. Its saved passwords stay.
+
+Private and Tor windows show the connection and the count only. The choices that the other desktops have and Windows
+does not follow yet are not in the panel: fingerprinting protection, scripts, tracking
+parameters, the user agent and web fonts of one site. The engine's part is `engine/windows/site-panel.patch`.
+
+A page on the lists of fraudulent and malicious sites, and one that the filter lists block whole, does not open (#901,
+`windows/SiteWarnings.cpp`; [safe-browsing.md](safe-browsing.md), [content-blocker.md](content-blocker.md)). A red page in
+its place says why, with **Go Back** and **Visit This Site Anyway** in the bar above it. The address is looked up before
+the engine has it, so nothing is asked of its server or of a name server first: for typed addresses, links, redirects,
+Back, restored tabs and links from other programs. A listed frame is not loaded, and a listed download is stopped.
+**Settings → Privacy** has the switch, the age of the lists and **Update now**.
+
+When a site's certificate could not be verified, a page in place of the site says what is wrong with it (#938,
+`windows/Certificates.cpp`; the rule and the words are `src/core/CertificateWarning.h`). **Continue…** in the bar above
+it asks once more and then loads the site, for a router or a network drive at home; **Show Certificate…** shows what the
+site sent. This counts for that host and exactly that certificate: in ordinary windows for a week, with a list under
+**Settings → History and data → Accepted certificates** to take it back; in private and in Tor windows until the last of them
+closes, and only in memory. Another certificate for the host asks again and says that it changed. The address field
+shows **Not secure** on such a page. There is no way on where the site allows none (HSTS), for a revoked certificate or a
+distrusted issuer; frames and what a page embeds never ask, and fail unless that certificate was accepted before.
 
 The list under the field has the rows of the other desktops, from the same rules
 ([browser-ui.md](browser-ui.md), #742): visited pages and bookmarks with their site icons, open tabs (**Switch to
 Tab 3**), a sum's result (Enter copies it), commands with their shortcuts, **New Google Doc** and the other quick
 create rows, [!bangs](bangs.md), and last a search with another engine for once. A command chosen for some text before
-is first the next time, and Enter runs it.
+is first the next time, and Enter runs it. With **Show suggestions from the search engine** on (Settings, Search; off
+at first), the engine's own suggestions come at the end ([the rules](browser-ui.md), #825;
+`windows/SearchSuggestions.cpp`).
 
-* The up and down arrow keys choose a row, Enter opens it, Alt+Enter opens it in a new tab. Click opens a page here;
+* The up and down arrow keys choose a row, Enter opens it, Alt+Enter opens it in a new tab. Ctrl+Enter opens
+  `www.word.com` for one word; with Alt too, in a new tab (#824). Click opens a page here;
   Ctrl+click or the middle button behind this tab. Escape closes the list, and a second time restores the address.
+* F5 and Ctrl+R reload also while the tab loads: the address in the field. The button is Stop then, as is Escape, also
+  while a page waits for the blocking lists. A new tab stopped before its first page came keeps the address, and
+  Reload loads it. One that a page opened and can write into stays `about:blank` until its page is there.
 * A site being typed is completed in the field while typing forward, not after deleting, pasting or during an input
   method's composition.
 * When the text is a site that can be searched ("youtube.com") or an engine's keyword, the field says
@@ -242,7 +536,7 @@ line there, and its keys follow the registry and the profile (`src/core/Shortcut
 
 ## Link rules and small windows
 
-**Preferences › General › Links** says where links open (#715). The rules are the shared ones of `src/core/LinkRouting.h`
+**Settings › General › Links** says where links open (#715). The rules are the shared ones of `src/core/LinkRouting.h`
 ([tabs-and-links.md](tabs-and-links.md)) and are synced; `windows/Links.cpp` carries them out.
 
 * A link of another application asks the rules, then the tab that shows it, then the browser window used last. **Open
@@ -251,19 +545,31 @@ line there, and its keys follow the registry and the profile (`src/core/Shortcut
 * **Sites to replace** change an address before it loads, but not in redirects, Back, Forward, Reload and forms. WebKit's
   C API does not tell a redirect, so one is taken for it when it comes while a page is on its way and nothing was pressed
   since.
-* Windows does not say which application a link comes from, and Summit has no profiles, containers or spaces here. Rules
-  from another device that name one are kept, shown with the name, and leave the link where it would open anyway.
+* Windows does not say which application a link comes from, and Summit has no profiles or containers here and does not go
+  by a rule's space yet. Rules from another device that name one are kept, shown with the name, and leave the link where
+  it would open anyway. One for a private window opens it there whatever else it names.
 
-A small window (#716) has one page and its address, without tabs: **New small window** (Ctrl+Alt+N) in the Summit menu
+A small window (#716) has one page and its address, without tabs: **New small window** (Ctrl+Alt+N) in the Summit menu under More tools
 to search from, **Open in small window** in a tab's menu, **Open Link in Small Window** in a page's. What it opens in a
 tab goes to the browser window used last. **Open in main window**, the button beside the address, moves the page there as
 it is. Small windows do not come back at the next start. The code is `Window::compact`.
+
+**Keep above other windows** (#841), the pin beside it and in the Summit menu, makes this small window topmost
+(`Window::setAbove`). "Keep small windows above other windows" in Settings › General (`Profile::smallWindowsAbove`,
+off) does it for new ones. A small window and Settings opened from such a window are topmost too, or they would open
+behind it; menus, dialogs and extensions' pop-ups belong to the window and are above it anyway. In a very narrow window
+the pin is only in the menu.
+
+## The list of pages behind Back and Forward
+
+Holding Back or Forward for half a second, a right click on it, or the menu key while it has the keyboard lists the
+pages before or after this one (#829), nearest first, with their icons (`Window::stepsMenu`).
 
 ## Tabs from other devices
 
 With **Open tabs** on in [Summit Sync](sync.md#open-tabs-725) and the vault unlocked (#725):
 
-* **History › Tabs from other devices…** in the Summit menu, or the command in the address field, lists each device's
+* **History › Tabs from other devices** in the Summit menu, or the command in the address field, lists each device's
   tabs. Type to search, choose with the arrow keys, and open with Enter. **Remove from list** takes a device you no
   longer use out of the vault's list.
 * **Send to device** is under **Page** in the Summit menu, in a tab's menu and in a link's.
@@ -288,6 +594,78 @@ one window's list, a tree view so that screen readers know it. A folder counts a
 minimized, on another desktop or wholly behind others. WebKit's C API does not give out cookies, so
 `src/core/EngineCookies` reads the ones for the site from the engine's own store (`Data\Cookies.sqlite`).
 
+## Bookmarks (#936, #931)
+
+Bookmarks are in folders, **Bookmarks Bar** and **Other Bookmarks** at the top, as on the other platforms
+([bookmarks.md](bookmarks.md)). Synced folders arrive as folders.
+
+* **Ctrl+Shift+O**, or **Bookmarks › Show all bookmarks** in the Summit menu, opens the shared page: search, folders, renaming,
+  editing, dragging and deleting. What you change there, in the menus and on the bar can be taken back with **Undo** in
+  the message that follows.
+* The **Bookmarks** menu has the folders as submenus, 300 entries in each at most; the page has all of them. Ctrl and a
+  click open an entry behind the tab. **Open all in tabs** is at a folder's end.
+* **Edit bookmark…** (also a right click on the star) has the name, address, folder, tags, keywords and description.
+  **Bookmark all tabs…** asks for the name of a new folder and where to put it.
+* The **bookmarks bar** under the toolbar shows the folder of that name once there is something in it. A click opens an
+  entry; Ctrl or the middle button opens it in a new tab; a folder opens as a menu; what does not fit is behind the arrow
+  at the end. Drag entries to move them or put them into a folder, and drop tabs and links on the bar to bookmark them.
+  A right click has open, edit, move and delete. Ctrl+Shift+B, **Bookmarks › Bookmarks bar** and Settings › Tabs
+  show or hide it.
+* With the keyboard: F6 to the toolbar and the arrow keys to an entry; Enter opens it, Shift+F10 has its menu, with
+  **Move left** and **Move right**, and Delete deletes it.
+* Bookmarklets run in the web page that is shown.
+
+The page is a file in the profile (`Pages`), written again each time it loads and removed when Summit closes: the engine's
+interface for Windows has no addresses of an application's own. Its changes are links with a word that is made at each
+start and that only the page knows. Code: `windows/Bookmarks.cpp`, `windows/BookmarkBar.cpp`.
+
+## Reading List, Feeds, Privacy Report and the first setup (#945)
+
+The pages are the shared ones, in tabs, and are opened from the menu and by
+their names in the address field.
+
+* **Reading List** (menu › Bookmarks, `summit:reading-list`): Ctrl+Alt+D, the menu
+  and a link's menu add a page; Sync shares the list. Opening an entry marks it as
+  read. Each page is saved for reading offline as MHTML in the profile's `ReadingList` folder: one added from its tab at once, a link when it is first opened from the list (`windows/OfflineCopies.cpp`). Private windows add nothing.
+* **Feeds** (menu › Bookmarks, `summit:feeds`): a page with a feed has a button in the
+  address field, which shows the feed before you follow it; with several it has
+  a menu. A feed's own address shows the same. Followed feeds are fetched in the
+  background, also into folders and with a notification from Windows when you
+  want one; OPML files are read and written. See [feeds.md](feeds.md). Private
+  windows have no button.
+* **Privacy Report** (menu › More tools, `summit:privacy-report`): the trackers, ads and cookies
+  stopped in ordinary windows in the last 30 days, kept in `privacy-stats.json`.
+  Clear History clears its counts for the same time. Refused cookies and trackers
+  behind another name of the site are not counted on Windows yet.
+* **The setup** ([first-run.md](first-run.md)) comes over the first window of a new
+  profile, and again with Settings › General › Run setup again. Summit fetches nothing by
+  itself until it is answered. A profile of an earlier Summit does not get it, nor
+  a start with `--no-first-run` or `--private-window`. The file `setup-pending`
+  beside the profile says that it was not finished.
+
+## Websites as apps (#947)
+
+Menu › Page › Install as app… reads the page's web app manifest (name, start
+address, scope, icon), or its title and icons, and asks. The site is then in the
+Start menu with its own icon, and opens in a window of its own:
+
+* The window has Back, Forward and Reload and the page's title, no tabs and no
+  address field. Outside the app the title begins with the site's name.
+* A clicked link to a page outside the app opens in a browser window, and so does
+  what the page opens in a new tab. Redirects, as for signing in, stay.
+* It is a program of its own on the taskbar and can be pinned there. Starting it
+  again brings its window forward. Started alone, it opens without the tabs from
+  last time; these come with the next browser window.
+* It uses the profile's sign-ins. Private and Tor windows can't install apps.
+
+Its menu, Settings › Browsing › Web apps and Windows' Settings › Apps remove it,
+with its shortcut and icon; what the site keeps on the computer stays. The
+uninstaller of Summit removes the shortcuts of all apps.
+
+The shortcut starts `Summit.exe --app=ID`. The code is in `windows/WebApps.cpp`.
+The page draws the icon in its own process, so Summit decodes no picture from
+the web itself.
+
 ## Import from another browser
 
 **Bookmarks › Import from another browser…** in the Summit menu, or the command in the address field, brings over
@@ -298,20 +676,37 @@ nothing is read before you press **Import**. What was there stays as it is.
   Summit cannot read those and says what it left out. Export the passwords there as a CSV file and choose it with **Import from a file…**; delete
   the file afterwards, because anyone can read it.
 * A running Chrome or Edge keeps its cookies to itself. Close it first.
+* Where the other browser searches with something else, the last page says so and offers it, as **Use Kagi** for example.
+  Only that button changes Summit's search engine, and private windows keep theirs (#827).
+* Choose **Arc, from a file** to import spaces, folders, favorites, pinned tabs and open tabs
+  from `StorableSidebar.json`. The bookmarks import skips this file. Use **Undo import** to remove
+  unchanged items and close imported tabs that you haven't used.
 * **Import from a file…** also takes an exported bookmarks page, a `Bookmarks` file or a `places.sqlite`.
 
 What is read and what is left out is in [bookmarks.md](bookmarks.md#passwords-cookies-and-open-tabs-from-another-browser-726).
 The code is `windows/Import.cpp`. WebKit's C API cannot set a cookie, so `StoreCookies` in `src/core/BrowserImportStore.cpp`
 writes them to the engine's cookie store (`Data\Cookies.sqlite`), and only in the form of it that it knows.
 
+**Export bookmarks…** in the Summit menu under Bookmarks writes all of them to a file that every browser, and the import
+above, can read (#823).
+
 ## Page features
 
-The Summit menu's **Page** has what can be done with the page shown (#745).
+The Summit menu's **Page** has what can be done with the page shown (#745), and its **More tools** what is used now and
+then: the menu itself must fit on a small laptop's screen at 150 %.
 
-* **Find and replace…** (#710, `windows/ReplaceBar.cpp`) in the Summit menu opens a bar for the text field of the page
+* **Find and replace** (#710, `windows/ReplaceBar.cpp`) in the Summit menu under More tools opens a bar for the text field of the page
   that has the focus: Enter for the next match, Shift+Enter for the previous one, and in the lower field Enter to replace.
   **Match case**, **Whole words**, **Replace all** and its **Undo** have Alt keys. The page's own undo takes
   replacements back too. Password fields and fields in frames of other sites are left alone.
+* **Captures** (#711): **Page › Capture › Capture visible page**, **Capture full page** and **Capture area** in the
+  Summit menu, or the same commands in the address field, take a picture of a page, from the rules of
+  `src/core/PageCapture`. A full page is scrolled through first, so that pictures that load late are in it, and its fixed bars show once. An area is dragged with the
+  mouse, or moved and sized with the arrow keys (Shift sizes) and taken with Enter. A bar above the page then has
+  **Save…**, **Copy** and **Close**; Escape or **Cancel** stops a capture under way. A page that is too tall for one
+  picture asks whether to take its first part. The bar and its picture stay with the tab, also when it goes to
+  another page, until they are closed; a new page ends a capture under way. Pictures are PNG files in the screen's own
+  pixels; nothing is written before **Save…**.
 * **Pasting a picture** (#775): a picture on the clipboard, a PNG or a bitmap, goes into a text field that takes
   pictures and to pages that take pasted files, as `image.png`. HTML on the clipboard goes before it.
 * **Reader view** (Ctrl+Alt+R, or the book at the end of the address field) shows an article without the rest of its
@@ -319,45 +714,203 @@ The Summit menu's **Page** has what can be done with the page shown (#745).
 * **Picture in Picture** (Ctrl+Shift+P, the button on a video, its context menu, or the page's own button) shows a
   video in a small window above all others. The page moves there with it, so its tab shows a note until the video is
   back: [picture-in-picture.md](picture-in-picture.md#on-windows-745).
-* **Media controls** (the note in the toolbar while something plays, or the Summit menu): play and pause, ten seconds
+* **Media controls** (the note in the toolbar while something plays, or the Summit menu under More tools): play and pause, ten seconds
   back and forward, a timeline, the player's volume, Mute tab, Picture in Picture and Show tab for each tab of the
   window that plays or was paused. It finds a page's player as air/OS does (`src/core/MediaControls.h`), so players in
-  frames and Web Audio have only Mute tab. A keyboard's Play/Pause key works while a Summit window is active.
+  frames and Web Audio have only Mute tab.
+* **What plays behind the tab on show** (#1044, `windows/SideMedia.cpp`) has a card at the foot of the vertical tabs:
+  title, artist or site, how far it is, and play or pause, mute, Picture in Picture for a page with one video, and the
+  track before and after where the page offers Media Session handlers (#828). A
+  click on the card shows its tab, its cross hides it until it plays again. It comes after a second of sound, stays while
+  the player is paused, and is not there with icons only.
+* **Windows' media controls** (#828, `windows/SystemMedia.cpp`): the panel beside the volume, the lock screen and the media
+  keys show and steer the tab that began to play last, also with Summit in the background or minimized. They show the page's
+  title and site, with play, pause and the position. For private and Tor windows Windows is told only "Summit is playing",
+  with play and pause. They go when the tab closes, leaves the page or its player ends; the short sound of a message shows
+  nothing. A page that has a Media Session shows its own title, artist and picture there, and next and previous when it handles
+  them. The picture is the one that the engine loaded for the page, sent as a small PNG; Windows fetches nothing. The names of
+  the page's actions and the picture are open only to Summit's own script world (the shared engine patch). A
+  player in a frame of another site and Web Audio cannot be steered, so they are left out.
 * **Translate page** (or the button in the address field when a page is in another language) translates it on this
   computer: [page-translation.md](page-translation.md#on-windows-745).
+* **Dark pages** shows sites without a dark version dark while Windows' app mode is dark:
+  [page-tweaks.md](page-tweaks.md#dark-pages-every-site-without-a-dark-version-739).
 * Pages follow Windows' dark mode (`prefers-color-scheme`), except in Tor windows.
+* Windows, lists and dialogs follow it too. With a contrast theme they take the system's colours, private and Tor
+  windows included; otherwise the accent colour chosen in Windows marks what is selected, made darker or lighter
+  where it could not be read (`src/core/ReadableColor.h`). `windows/DialogLook.cpp` has the message boxes and
+  questions: use `showMessage` and `showTaskDialog`, as Windows' own stay light in dark mode. A dialog opens over the
+  page (`dialogPlace`), never over the toolbar, the tabs or the sidebar: a page that asks something must not hide where
+  one is.
+* A toolbar menu opens at its button. Each letter is underlined once in a menu (`src/core/AccessKeys.h`), and menus and
+  tips show the keys chosen under Settings → Shortcuts (`windows/MenuLook.cpp`).
 
-## Preferences
+### Touch (#906, #910)
 
-Ctrl+comma, **Preferences…** in the toolbar menu or a settings row of the address field opens the window (#746). It
+[touch.html](../tests/windows/touch.html) shows page and inner scroll positions, zoom, pointer type,
+clicks and cancellations. The Windows 10 tests used injected touch and pen input at 200% display
+scaling. A 320-pixel drag scrolled the page by 145 CSS pixels without clicking. The test also
+covered dragging a card after a long press. A physical touchscreen and pen remain untested.
+
+* **One finger** scrolls and glides on after a flick. The innermost box that can go that way has the whole drag. At
+  its end the next drag moves what is around it, unless `overscroll-behavior` keeps it there. A box with scroll
+  snapping comes to rest at a snap point. A new finger stops the glide, and that tap clicks nothing.
+* **A tap** clicks, two quick ones double-click. **A long press** selects the word under the finger, which can then
+  go on to select more. The page's menu comes when the finger is lifted, elsewhere than on text too.
+* **Two fingers** zoom the page up to five times about the point between them, and move it. Ctrl+0 undoes it.
+* **A pen** uses Windows' mouse handling for clicks, selection and dragging. Pointer events identify the pen.
+* Swipe the **tab strip** horizontally or the **sidebar** vertically. A tap selects on release.
+  Settings, Sync, download rows and field suggestions use Windows pan gestures.
+
+Pages get pointer events of type `touch` and a `pointercancel` when scrolling begins. The window
+recognizes the gesture in `engine/windows/platform/TouchInputWin.cpp`. The page reports what
+`touch-action` allows and handles scrolling in `TouchPageWin.cpp`.
+
+Windows also sends touch events after the corresponding pointer events. A non-passive listener
+can prevent scrolling during `touchstart` or `touchmove`. Once scrolling starts, the page gets
+`pointercancel` and `touchcancel`. Preventing `touchend` suppresses the tap's click. Add
+`?prevent=touchmove` to the test page and drag outside the boxes, then repeat with
+`?prevent=touchmove&passive` to compare the two behaviours.
+
+The Windows digitizer determines whether pages see `ontouchstart` and the maximum number of
+contacts in `navigator.maxTouchPoints`. Tor windows always report zero and hide the attribute.
+
+## Settings
+
+Ctrl+comma, **Settings** in the toolbar menu or a settings row of the address field opens the window (#746). It
 has the sections of the other desktops for what Windows has: General, Search (default and private engine, !bangs, your
 own engines), Tabs, Browsing (the toolbar that hides while scrolling, the
-Search button at selected text, text size, text cursor, reduced motion, more contrast), Privacy (blocker and
-its exceptions, WebRTC), Network (proxy, Tor bridges), Sites (autoplay, permission answers, muted sites and zoom levels), Languages, Sign-ins and sync,
+Search button at selected text, dark pages, automatic Picture in Picture, text size, text cursor, reduced motion, more contrast), Privacy (blocker and
+its exceptions, WebRTC), Network (proxy, Tor bridges), Sites (autoplay, permission answers, muted sites and zoom levels), Languages, Autofill and sync,
 Since Last Visit, Shortcuts, History and data, Compatibility, and Developer. A change counts at once.
 
 * **General** has what a start opens (the windows and tabs of last time, the same with no page loaded until its tab is
   selected, or one new window), pages to open at every start, and Summit in Windows' list of startup apps (#728).
+* **Browsing → Check spelling while typing** uses the Windows spelling service on this
+  computer. **Spelling language** lists the installed dictionaries. Right-click an
+  underlined word to replace it, ignore it for this session or add it to the Windows
+  dictionary. Password fields are excluded. [Test fields](../tests/windows/spelling.html) (#943).
 * **Ask before** (#729): closing a window or a group with several tabs, and quitting while files download. Cancel is the
   default answer; nothing is asked when Windows shuts down. Reopen closed tab brings back a window closed while
-  another stayed open, and a group that was closed whole.
+  another stayed open, and a group that was closed whole. A tab comes back pinned, in its folder of pins and in its
+  groups, also after a restart (#818): `TabStrip::PlaceOf()` and `PutBack()`.
+* A profile that cannot be saved (a full disk) is told once in the window, and once more when saving works again; when
+  Summit quits, in a dialog. Summit goes on trying by itself (#837).
 * The field at the top searches titles and the other names people use for a setting ("adblock"). Enter goes to the
   first result and marks it.
 * Ctrl+F goes to that field, Ctrl+Tab to the next section, Tab through the settings; Escape or Ctrl+W closes.
 * **Add Search Engine** (a command of the address field) adds the engine a page describes itself (OpenSearch, #721):
   the page fetches its own description, and the dialog shows it before anything is kept.
+* What a field or a dialog does not take stays there, with the reason in a sentence under it, and a screen reader says the
+  sentence, each time (#839). `sayProblem()` (`windows/Access.cpp`) speaks it; `askForm()` takes a check for its fields.
+* **Privacy → Filter lists** (#907) has every list Summit offers, with its kind, rules and last download: the space bar
+  or the check box turns one on or off. A list is added by its address or from a file, updated and removed there.
+  **My filters** are the person's own rules, one per line. The lines Summit does not apply are listed with the reason;
+  Return on one goes to it. Rules count after **Apply**, from a page's next load, once they are compiled (some 30
+  seconds); the dialog and the Privacy page say while that is being done. Private windows use the same lists.
+  The dialogs are `windows/FilterLists.cpp`, their texts `src/core/FilterListText.h`, for every platform.
+  The list for Windows' language is offered once, in a bar of the window (not in private windows or with blocking off).
+* **Block Element…** (#907) is the last line of a web page's menu. It outlines what is under the pointer: a click or
+  Return picks it, ↑ and ↓ take a larger or smaller part, Escape ends. The dialog has the rules that match the element;
+  the rule can be edited and tried on the page before it goes to My filters, from a private window too, as on the other
+  platforms. The picker (`resources/content-blocker/picker.js`) runs in a script world of its own and takes only real
+  input, so a page can neither call it nor pick in the person's place. The hint floats over the page: a bar would move
+  the page under the pointer. `windows/BlockElement.cpp`; the rules are `src/core/BlockElement.h`.
 * **Shortcuts → Change…** records the keys you press and says which command loses them.
-* **Network → Proxy** counts for pages, in private windows too, and for filter lists and language files. Windows' proxy
-  is the server and the exceptions of Settings → Network & internet → Proxy, read again when a Summit window comes to
-  the front; a set-up script there is not followed. Tor windows always use Tor; updates and sync use Windows' proxy.
+  Ctrl and Alt on the left type what AltGr types, "ń" with Ctrl+Alt+N on a Polish keyboard for example. Where they type a
+  character in the layout in use they are no shortcut of Summit or an extension, and cannot be chosen (#1302).
+* **When a page uses the same keys** (#1308) lets you choose whether a page or Summit gets a shortcut first.
+  By default, a focused page gets Ctrl+F, Ctrl+G, Ctrl+Shift+G, Ctrl+R, Save, Print and zoom first.
+  Summit runs the command if the page leaves the key alone, takes more than a second to answer or loses its process.
+  You can also set a command to run on a second press. F3 and F5 always go to Summit, along with the address
+  field and tab and window shortcuts. Extension commands keep their own shortcuts. The address and Find fields
+  keep their usual editing keys.
+* **Network → Proxy** counts for pages, in private windows too, and for sync, updates, filter lists, language files and
+  live folders. A proxy that fails is an error; nothing goes out without it instead. Windows' proxy
+  is the server and the exceptions of Settings → Network & internet → Proxy; a change there
+  counts at once, whichever program made it and whether or not Summit is in front. WinHTTP runs a setup script for each address
+  (#879) or discovers one automatically if enabled and no server or script was specified. A script error
+  stops the request. The error page offers to skip this script, and Settings can undo that choice.
+  Summit uses the first HTTP proxy returned. Sync checks each storage host before connecting and stops
+  if the hosts require different proxy servers. Tor windows always use Tor.
+  Both `ws://` and `wss://` use CONNECT through an HTTP proxy. If the proxy asks for
+  credentials only when opening the tunnel, Summit asks once and retries that tunnel.
+  **Another proxy for private windows** accepts an HTTP server or a
+  `socks5://` server. Leave it empty to follow the ordinary proxy. A separate
+  server replaces the ordinary proxy and its exceptions in private windows.
+  It does not affect Tor windows, ordinary tabs or background services.
+  [The loopback fixture](../tests/windows/socket-proxy.py) also checks SOCKS and bypass rules (#1001).
+  A proxy from Settings also keeps calls behind relays; Windows' own does not.
+  `SummitUpdate.exe` reads the choice from the profile and resolves scripts
+  on each request, including redirects. Run [proxy-script.py](../tests/windows/proxy-script.py)
+  on the test PC and pass the URL it prints to `AutoProxyTests.exe` to check
+  per-host routes, missing scripts and sync without changing Windows settings.
 
 `windows/Preferences.cpp` is the window: rows of ordinary Win32 controls, so that screen readers and high contrast
 work. `windows/PreferencePages.cpp` has the settings, one row each with the id of `src/core/SettingsIndex`. A setting
 belongs in the index with `W` too, or the test `summit_settings_index` and the address field do not know that Windows
 has it.
 
-Not on Windows, because the engine's Windows port does not enforce it yet: secure DNS, HTTPS-only, fingerprinting
-protection, Global Privacy Control, containers and more than one profile.
+### Secure DNS (#949)
+
+In **Network → Secure DNS**, Automatic upgrades a recognized Windows resolver to DNS over HTTPS.
+If the lookup fails it can retry with the system resolver. Off keeps the system resolver.
+Choosing Cloudflare, Cloudflare with malware blocking, Quad9, Mullvad, Google, NextDNS or a custom
+HTTPS endpoint uses that resolver without fallback for public hostnames. NextDNS needs its
+configuration ID and Custom needs a valid address before the selection takes effect.
+Local names still use the system resolver. Proxies resolve the names they carry and Tor keeps its own route.
+
+The Windows app uses the shared provider list in `src/core/NetworkSettings.cpp`. It passes
+the endpoint and bootstrap addresses to each ordinary and private store and disables speculative
+lookups while secure DNS is active. The same route is supplied to Summit's own transfers and sync.
+
+Containers, multiple profiles and spaces are separate Windows work.
+
+### Fingerprinting protection (#949)
+
+**Privacy → Protect against fingerprinting** is the protection of [fingerprinting.md](fingerprinting.md): the same noise,
+reduced values and known scripts, and a list of sites without it. Private windows, Tor windows and off-the-record visits
+protect every site, whatever the setting and the list say. A change holds for a page when it loads again.
+
+`windows/Fingerprinting.cpp` gives each session its choices (`WKSummitSetFingerprintingSite`), and
+`engine/windows/fingerprinting.patch` adds the protection and the site's salt to each main-frame navigation. Every
+session has a secret of its own, so the same site reads other values in a private window.
+
+On a page that is told it runs on a Mac, Control arrives as `metaKey`, as on Linux: such pages wait for the Command key.
+Editing keeps the same keys, and AltGr still types.
+
+Protected pages can use common Windows system fonts and downloaded web fonts. The font filter
+also covers CSS local sources. **Blend in** sends the Safari on macOS user agent to protected
+pages unless you selected a compatibility preset. It uses US English across the process pool,
+including sites on the exceptions list. Reload open pages after changing it.
+
+### Hardened mode (#1297)
+
+**Privacy → Hardened mode** has the three choices of [hardening.md](hardening.md#hardened-mode-456): only sites I
+choose, unfamiliar sites, every site. The site's panel switches it on or off for one site. Private windows and
+off-the-record visits follow the same choices, but know no familiar sites; Tor windows are always hardened. A change
+holds for a page when it loads again; the site's workers end at once.
+
+`windows/Hardened.cpp` gives each session its choices (`WKSummitSetHardenedSite`, `engine/windows/hardened-sites.patch`).
+A hardened page gets a process of its own that starts with `-lockdown` (`engine/windows/hardened.patch`).
+
+### HTTPS only and Global Privacy Control (#949)
+
+When HTTPS-First upgrades an HTTP address, including one reached by a redirect, the connection
+and TLS handshake have about three seconds. Once connected, a slow response gets the ordinary
+timeout. An explicit HTTPS address never falls back to HTTP. See the
+[loopback test](../tests/windows/https-first.py) for #1170.
+
+**Privacy → Always use HTTPS** sends http addresses over https, those of links, redirects and downloads too. When a site
+does not answer there, a page says so and offers the http one; the choice holds for that host until Summit is closed, in
+a private window until the last private window closes. A site's own choice that sync brings (**Only HTTPS** in the other
+platforms' shield) goes before the switch. Tor windows always work like this. The rules are those of
+`src/core/HttpsOnly.h`; `windows/HttpsOnly.cpp` follows them. Hosts of the local network load over http as before.
+
+**Privacy → Tell websites not to sell or share my data** is on unless it is switched off, and always on in private and
+Tor windows: `navigator.globalPrivacyControl` in pages and their workers, and `Sec-GPC: 1` with the requests of https
+pages. Unlike on air/OS, plain http pages send no header: the engine adds it for secure origins only. The choice goes with
+each navigation (`windows/Autoplay.cpp`), so a change holds for the pages loaded from then on.
 
 ### Cross-site cookies (#758)
 
@@ -369,9 +922,110 @@ cookies in its requests and none in `document.cookie`, except partitioned ones (
 A frame that calls `document.requestStorageAccess()` makes Summit ask (`windows/StorageAccess.cpp`). A remembered answer
 is under **Sites → Site permissions**; any other lasts until the tab is closed. Private windows remember nothing.
 
+### Notifications and location (#942)
+
+A site may show notifications once you allow it; the question comes when its tab is looked at
+(`windows/SiteQuestions.cpp`), and **Allow** can be pressed after 0.7 seconds, so that no click meant for the page
+lands on it. The answers are under **Sites → Site permissions**, are those of the other platforms
+([site permissions](site-permissions.md)) and reach open pages at once. **Block requests to send notifications** refuses
+sites that were not allowed before.
+
+* **Notifications** (`windows/WebNotifications.cpp`) appear as Windows notifications with the site's name and icon,
+  also those of a service worker. A click opens the tab; one with the tag of an earlier one replaces it. They go when
+  Summit quits: there is no push, so nothing arrives while Summit does not run. The name, the icon and the switch in
+  Windows Settings belong to `HKCU\Software\Classes\AppUserModelId\airOS.Summit`, which Summit writes with the first
+  notification and Setup takes away. Private and Tor windows show none and do not ask.
+
+* **Location** (`windows/Location.cpp`) uses the Windows location service after permission.
+  If desktop apps cannot use it, Summit explains the Windows setting and returns a denial to the page.
+  A frame of another origin cannot use the site's permission. Private windows forget the answer
+  when closed. Tor windows refuse without asking.
+
+### The local network and this computer (#909)
+
+A page of a public site that connects to a device on the local network, or to a program on this computer, waits until
+you answer. Nothing is sent before that: the engine looks at the address the connection really reached and stops there
+(`engine/windows/local-network.patch`). This covers loads, frames, redirects, page downloads, service workers and WebSockets, with the
+rules of [link and network privacy](link-and-network-privacy.md). A page on the local network keeps its own files.
+
+`windows/LocalNetwork.cpp` asks, once its tab is looked at. A remembered answer is under **Sites → Site permissions**
+as **Local network devices** or **Programs on this computer**, and taking it back there counts from the next connection
+on. See [the loopback test](../tests/windows/local-network.py). An answer that is not remembered lasts until the tab is closed, in a private window until the window is closed.
+Closing the question refuses until the next page. Tor windows refuse without a question.
+
+## Clear when Summit quits
+
+Under **History and data**, **When Summit quits, clear** has History, Downloads list, The cache, and
+Cookies and site data (#819). Sites that stay signed in keep their cookies and data, and so do extensions. Summit waits
+up to two seconds for the engine when it quits. What is not finished by then, or never began because of a crash, a kill or Windows shutting down, is
+cleared at the next start before the first page loads: `clear-on-quit.json` beside the profile notes it from the start on
+(`src/core/QuitClearing.h`). With nothing chosen there is no such file. The tabs that were open come back as always.
+
+## Saved passwords
+
+After you sign in to a site, Summit asks whether to save the password (#935): **Save**, **Update**, **Never for this
+site** or **Cancel**. When you choose the field of a saved account, it asks which one to fill. No page gets anything
+before that, and a frame of another site or a page without https never does. Private and
+Tor windows neither save nor fill. All of this works without Summit Sync. If Sync is connected and locked, passwords
+wait until you unlock it.
+
+**Settings → Autofill and sync** has the switch, the sites you never want to be asked about, and:
+
+* **Saved sign-ins**, also in the toolbar menu: search, show, copy, edit and remove passwords, and remove passkeys.
+* **Check passwords** finds weak and reused ones. If you tick it, it also asks Have I Been Pwned which are known from
+  data breaches; only the first 5 characters of a password's SHA-1 hash leave the computer.
+* **Import** and **Export** use the CSV files of Chrome, Edge and Firefox. An exported file is clear text that only your
+  Windows account can open; delete it when you are done.
+
+**Who can see them.** `sign-ins.bin` in the profile folder is encrypted with DPAPI for your Windows account. That
+protects it from other accounts and from someone who takes the drive. It does not protect it from programs that you
+run: they can ask Windows for the same key. Before Summit shows, copies, edits or exports a password, Windows asks who you are:
+with Windows Hello or, where that is not set up, with your Windows password. The answer counts for one minute and for
+that window. An account without a password only gets a click, and the list says that anyone at the computer can see them. Filling asks Windows Hello where it is set up. A copied password leaves the clipboard after 30 seconds and
+when Summit quits, and stays out of the clipboard history and the cloud clipboard. The debugging server (MCP) has no
+command for saved passwords.
+
+**When Windows cannot open them any more.** The key belongs to the account, so a profile copied to another
+computer, or a Windows password that was reset from outside, leaves a file that nobody can open. Summit never
+overwrites it. Settings says so and offers **Start a new list**, which keeps the old file as `sign-ins-old-1.bin`.
+With Sync the passwords come back, and nothing is deleted on your other devices (#961).
+
+### Addresses and cards
+
+The same page has **Fill in addresses and cards**, **Saved addresses** and **Saved cards**. Sending a form offers to save
+what is new, and choosing a field of a form offers the saved entries. Private and Tor windows do neither.
+
+* Addresses are in `Profile.json`, as on the other platforms, and Windows does not encrypt them. They sync with
+  **Addresses and form history**.
+* Cards are in `cards.bin`, encrypted as passwords are (`src/core/LocalCards.h`). They never sync, and the security code
+  is never saved. A page gets a card only over https, after you chose it and, where Windows Hello is set up, after Hello. The
+  lists show the last four digits only. If Windows cannot open the file any more, **Saved cards** offers a new list and
+  keeps the old file as `cards-old-1.bin`.
+* What you type into other fields is remembered unless **Remember what you type into forms** is off. **Clear form history**
+  forgets all of it, and Shift+Delete on one value forgets that one. **Clear history** forgets the values last used in the
+  chosen time, and **Forget this site** those last used on the site. **When Summit quits, clear** has them as a choice of
+  their own, off at first. While they are synced, each of these says that they go from the other devices too (#1321).
+
+### The list under a field
+
+Saved sign-ins, addresses, cards and what was typed before are listed right under the field (`windows/FieldList.cpp`,
+#968). The keyboard stays in the field. Typing goes on there and narrows the list, Down and Up choose, Enter fills what they
+chose, and Escape closes the list. Enter without a choice is the page's. A page can neither read nor click the list, and
+clicks in its first 0.4 seconds do nothing, as a page could put a field under a click meant for something else.
+
+**Copy link with highlight** and **Read aloud** (#948, `windows/SmallCommands.cpp`) are in the page menu, for a selection
+in its context menu, and in the address field. The first makes a link that scrolls to the selection (text fragment). The
+second reads the selection or the article with Windows' own voices on this computer, in the page's language where there
+is a voice for it; the same command, another page or closing the tab stops it.
+
+A field for a new password gets **Use a strong password** there (#953, `src/core/PasswordSuggestion`): 20 characters, or
+what the site's `passwordrules`, `minlength` and `maxlength` allow. It goes into the field and its repetition and is saved
+without a question when the form is sent. Not in sign-in forms, in private windows, where saving is off or on sites never
+to be asked about; **Suggest strong passwords** in Settings switches it off.
+
 ## Debugging tools and summit-cli
 
-Preferences > Developer turns on the same MCP server as on air/OS and Linux
+Settings > Developer turns on the same MCP server as on air/OS and Linux
 ([mcp.md](mcp.md)): the switch, the port, **Only from this computer** (on),
 **Also in private and Tor windows** (off), **Ask before a new client acts**
 (on), the clients allowed always, a new access token, and **Copy client
@@ -427,10 +1081,14 @@ window shows), `windows/McpTools.cpp` (the tools), and the shared
 
 ## Extensions
 
-1. In a regular window, select **Extensions → Manage extensions**.
-   Choose **Install** and open a package from disk. By default Summit
-   requires a Chrome Web Store signature on a CRX3 package or a Mozilla
-   signature on an XPI.
+1. Open an extension's page in the Chrome Web Store or on Firefox Add-ons
+   (both are in the **Extensions** menu) and choose **Install Extension**,
+   which Summit shows on the page (#900). In **Extensions → Manage
+   extensions**, **From a store link** takes the address of such a page and
+   **Install from file** a package from disk. By default Summit requires a
+   Chrome Web Store signature on a CRX3 package or a Mozilla signature on an
+   XPI; for a package from a store always, and it has to be the extension of
+   that page. Private and Tor windows offer nothing.
 2. Check the publisher verification, extension name, identifier, version,
    requested permissions and websites. A site grant covers the whole site,
    even when the extension automatically runs a script on only some
@@ -439,10 +1097,12 @@ window shows), `windows/McpTools.cpp` (the tools), and the shared
 3. Open **Extensions** on the toolbar to choose an action for this tab.
    Extensions have no access to private windows. The
    [Windows API notes](extensions.md#windows) list current limitations.
-4. To update, select the running extension and choose a newer file for
-   the same extension. Review any new access before you approve it.
-   Updates are manual. Installing a new version of Summit keeps extensions
-   and their settings in the profile.
+4. Running extensions from the two stores are looked up once a day, and at
+   once with **Check for updates**. A new version that asks for no more access
+   installs by itself; one that does waits for **Review update**. **Update
+   automatically** turns this off for one extension. A newer file of the same
+   extension can be chosen as well. Installing a new version of Summit keeps
+   extensions and their settings in the profile.
 5. **Disable** stops the extension and keeps its settings for **Enable**.
    **Remove** asks before deleting its package and saved settings.
    Reload open tabs to clear changes a script has already made to a page.
@@ -510,17 +1170,33 @@ and attempt. Each build performs these steps.
    [the Windows overlay](../engine/windows/port.patch),
    [the bindings for saved details and passkeys](../engine/windows/sync.patch),
    [the WebExtensions bindings](../engine/windows/extensions.patch)
-   [the Tor session's network process and proxy](../engine/windows/tor.patch)
+   [the Tor session's network process and proxy](../engine/windows/tor.patch) with
+   [its web processes' time zone, language and timers](../engine/windows/tor-process.patch),
    [WebRTC with camera, microphone and screen capture](../engine/windows/webrtc.patch),
    [the calls for the browser's own tools in pages](../engine/windows/page-tools.patch)
    and [pages that survive the end of the GPU process](../engine/windows/gpu-recovery.patch):
    a page sends the GPU process only what changed, so after a crash or a lost
    update the page is asked for all its layers. A frame does not wait for a GPU
-   process that ended (#752).
+   process that ended, and the browser tells the page when its request for a new
+   connection went to one: Windows leaves the pipe open then, and the page stood
+   still for 15 seconds (#752). Canvases do not wait for an ended process
+   either; that part is in the shared patch. A page that closed could end every
+   other tab in its web process, because the message that releases its layers can
+   overtake its last update: such an update is now skipped. After a page had
+   closed, the end of the GPU process ended the web process it was in, too:
+   the closed page's part was still in the list of those to be told (#1102,
+   [its patch](../engine/windows/graphics-end.patch), applied after the others). [Printing](../engine/windows/print.patch)
+   takes the PDF of the pages that Linux uses (#934). Then apply
+   [a new profile's first page on a slow disk](../engine/windows/first-start.patch)
+   (#797) and [touch](../engine/windows/touch.patch) (#906).
 2. Bootstrap the pinned Windows SDK, x64 C++ runtime, LLVM support
    library, WebKit's vcpkg dependencies and the media libraries. The
    SDK download cache has a list of package hashes. The overlay OpenSSL
    port supplies the Windows libraries built on the Linux host.
+   Other ports in [tools/windows/ports](../tools/windows/ports) replace those
+   of the pinned vcpkg where a newer version is needed.
+   [stage.py](../tools/windows/stage.py) asks the libraries that unpack what a
+   site sends for their versions, and makes no installer with an older one.
    [build-zip.sh](../tools/windows/build-zip.sh) checks the pinned libzip
    source digest and links the static library with the same zlib as WebKit.
    [build-tor.sh](../tools/windows/build-tor.sh) cross-builds `tor.exe` and
@@ -656,6 +1332,60 @@ and a blank one, 12 s a sample, pointer on the window:
 What is left while the window is shown are the tooltip controls, which look
 for the pointer about ten times a second each while it is on the window.
 
+### Memory of hidden tabs
+
+A web process that has shown no page for two minutes releases its memory: a
+full garbage collection, compiled JavaScript, caches and free heap pages. Its
+pages also give up their layers' textures in the GPU process and send them
+again when they are next shown. It does so again every ten minutes while it
+stays hidden, but not while it plays sound or captures. Set
+`SUMMIT_HIDDEN_PROCESS_RELEASE_S` to change the first delay in seconds (0
+turns this off).
+
+The allocator gives back whole free pages by itself. The release also returns the memory inside free blocks of 8 KiB
+and more, and takes over what ended threads left behind (mimalloc keeps a page while one block in it is used): 15 to
+20 % of what it holds for a page. `SUMMIT_MALLOC_RELEASE_LOG=1` prints this to stderr for each thread;
+`SUMMIT_MALLOC_KEEP_FREE_BLOCKS=1` turns the return of blocks off.
+
+A paused video in a hidden page gives up its decoder after five seconds (see [Media sources](#media-sources)), and with
+it 40 to 70 MB of surfaces. A silent video that a page starts again by script while it is hidden goes on playing, as on
+cnn.com.
+
+JavaScriptCore touches the whole stack of a thread when it starts, because compiled code can skip Windows' guard page.
+The pages stay committed but leave the RAM again, 7 MB for each page process and each worker.
+
+The GPU process then flushes Direct3D, which otherwise keeps what was let go of until something is drawn again. Six
+hidden 4K pages with a few layers each took 479 MiB of its memory before and 133 MiB after.
+
+WebKit's processes are console programs, and Windows gave each a hidden console: a `conhost.exe` of 6 MB for every
+tab. They start without one now.
+
+When Windows says that memory is low, each process releases what it can once, and looks again after a minute. (WebKit
+asked Windows again at once. The answer stays the same while memory is low, so every process ran in a circle and lost
+a handle each time, millions in all.)
+
+`tests/windows/TabMemory.ps1` opens the same pages in Summit or Edge with an
+empty profile and records the memory of the whole process tree over time, in a window of the same size.
+`-Settings '{"memorySaver":"off"}'` keeps every tab loaded, and `"contentBlocking":"off"` gives Summit the same content
+as Edge.
+
+### Drawing of composited pages
+
+A page with layers (video, WebGL, transforms, fixed parts) is put together in the GPU process and drawn straight into
+its window (`engine/windows/compositor.patch`). Tiles without a pixel have no texture. Opaque tiles are drawn without
+blending, and what lies wholly under them, or outside the changed part, not at all. ANGLE's surface has the
+orientation of the window, which saves a copy of the whole window. An empty layered page at 3840×2160 went from 31 to
+60 frames a second on an Intel N100 with this.
+
+Windows takes the finished frame from the GPU process without a copy (`engine/windows/flip-present.patch`, a change to
+ANGLE: a flip model swap chain with three buffers). Before, the desktop copied the whole window at every frame, too
+much for an integrated GPU at 4K and 60 frames a second. A window that Windows also draws on in the old way can't have
+such a swap chain, so these pages have a window of their own over the browser's
+(`engine/windows/picture-window.patch`): it is shown when its first frame is there, it takes no input, and it goes when
+the page no longer has layers. The old way is still taken where the processor draws (no graphics driver) and where
+Windows refuses the swap chain. The variable `SUMMIT_FLIP_PRESENT` set to `0` before the start switches it off, should
+a driver show faults.
+
 ### Media sources
 
 WebKit handles network requests and provides bounded input to the decoders.
@@ -678,15 +1408,32 @@ For WebM, `MediaSource.isTypeSupported()` checks explicit codecs.
 `addSourceBuffer()` and `changeType()` can also accept a bare WebM
 type and use the codecs from the initialization segment.
 
-Hardware decoding uses D3D11VA or NVIDIA NVDEC. The video path transfers
-decoded surfaces to system memory for BGRA conversion and presentation.
-AV1 uses dav1d. XAudio2 provides audio output. At normal speed the
+Hardware decoding uses D3D11VA or NVIDIA NVDEC. AV1 uses D3D11VA where the
+adapter has it and dav1d elsewhere. `navigator.mediaCapabilities` answers
+`powerEfficient` for the formats and sizes the adapter decodes, by which
+sites choose a codec.
+
+Pictures decoded with D3D11VA stay on the GPU. The web process converts each
+to BGRA with the adapter's video processor, into one of three textures that
+it shares with the GPU process, and the compositor draws that texture as
+the video's layer (`VideoSurface`, `VideoLayerWin`). The page isn't painted
+for a new picture and no pixels are copied to system memory, except when a
+canvas, a screenshot or WebGL reads the video. NVDEC, software decoding and
+H.264 up to 640×360, which is decoded in software, go through system memory
+and are painted. So does every video after three pictures in a row that the
+GPU process could not show. Set `SUMMIT_VIDEO_COMPOSITING=0` before launch
+to compare with the painted path. XAudio2 provides audio output. At normal speed the
 audio worker sends the converted samples straight to XAudio2. When
 the speed changes and `preservesPitch` is enabled, the worker loads
 FFmpeg’s atempo filter on demand. It accounts for the samples buffered
 by the filter when scheduling audio against the video clock. A page
 can opt out of pitch preservation. Rates outside 0.25× to 4× mute the
 sound.
+
+When a page connects a media element to Web Audio, the player supplies stereo samples to the
+graph. The graph can send them to a WebRTC call through `createMediaStreamDestination()` (#957).
+Use [rtc.html](../tests/windows/rtc.html) with and without `?element` to measure both ends of a call
+using a FLAC file or an oscillator. The test needs a click and uses no camera or microphone.
 
 The audio worker opens XAudio2 while the video decoder prepares the
 first picture. The playback clock waits up to one second for both.
@@ -768,6 +1515,13 @@ loads the decoder in its web process. A WebGL canvas can load ANGLE in
 the graphics process. The browser and network processes can avoid both.
 All these files ship with Setup. The staging step verifies the imports of
 delay-loaded DLLs along with the ordinary imports.
+
+`engine/windows/platform/DelayLoadWin.cpp` loads them, in place of the C
+runtime's helper. With that helper, the first call of a function in one of
+these DLLs could get wrong numbers. lld 20.1.8 saves the call's first two
+floating point arguments where the helper may write. WebGL models came out
+black (#958). `tests/webgl-first-calls.html`, opened as the first page after
+a start, checks these calls. Every line must end in "right".
 
 ### Code signing policy
 
@@ -853,9 +1607,51 @@ preview reports `NotSigned` and cannot satisfy the rollout check.
 
 Record the OS build, installer version, hash, publisher, timestamp result
 and any SmartScreen warning separately. Test a fresh install. In another
-account with the previous version, save a bookmark, run **Check for updates…**,
+account with the previous version, save a bookmark, run **Check for updates**,
 restart and verify the new version and saved bookmark. Keep the results
 for both systems on [#602](https://github.com/airos-works/summit/issues/602).
+
+### Optimization of the engine (#611)
+
+CI links the engine with ThinLTO (`SUMMIT_WINDOWS_LTO=thin`; set it to
+nothing for a plain link) and compiles it with the Clang profile that
+[pgo.json](../engine/pgo.json) names as `windows-x86_64`. The profile is
+fetched by its SHA-256; a download that fails or does not match ends the
+build. A manifest without that key gives an engine without a profile. A
+`build-engine.sh` run by hand uses neither unless `SUMMIT_WINDOWS_LTO` and
+`SUMMIT_WINDOWS_PGO` are set. [pgo.md](pgo.md#windows-clang-cl-611) says how
+to train a new profile.
+
+Speedometer 3.1 on 24 December 2026, twelve rounds with the three builds in
+rotating order, in a Windows 11 virtual machine with software drawing on a
+busy build server. The scores are far below those of a real computer; only
+the comparison counts.
+
+| Engine | Mean score | Against the plain engine, per round (95 % interval) |
+| --- | ---: | --- |
+| Plain (CI, 0.1.373.1) | 3.03 | |
+| ThinLTO | 3.17 | +8.4 % (-6.1 to +29.8), median -2.8 %: not proven |
+| ThinLTO and the profile | 4.18 | +43.0 % (+25.1 to +65.0), faster in all twelve |
+
+The profile without ThinLTO was not measured, and none of the three on a
+physical computer with this cross-build.
+
+The first launch with a new profile isn't slower: over 30 more alternating
+rounds the page's title showed after a median of 1.33 s, against 1.56 s for
+the plain engine (paired median -7.8 %, 95 % interval -20.4 to +1.1). An
+earlier test of 40 rounds closed the browser 9 seconds after its start. Three
+first launches of the optimized engine, within two minutes, had not reported
+by then; counted as slow, the paired median was -3.1 %.
+
+The PDBs beside the engine's DLLs name the functions of a stack as well as
+those of a plain build, inlined ones included. Use `llvm-symbolizer` (it
+looks for the PDB beside the DLL); lldb showed only export names, which are
+wrong for functions that are not exported.
+
+The installer grows from 103.0 to 107.0 MB. The two large DLLs take about
+22 minutes to link with an empty ThinLTO cache on the busy server (plain:
+about one), and about 7 after a change of one file in `WebKit2.dll`. The
+cache is `thinlto-cache` in the engine's build folder, at most 20 GB.
 
 ## Building on Windows
 
@@ -904,7 +1700,52 @@ and C++ code assume a newer CPU. Release builds keep the plain x86-64
 baseline. On the N100, x86-64-v2 scored 13.85 against 13.77 for the
 baseline, over five interleaved runs each.
 
+## Interop on Windows
+
+[`tools/interop-live/run.py`](../tools/interop-live/run.py) runs the labelled Interop tests from wpt.live without
+WebDriver. On 23 December 2026 it ran 4866 of the 5218 tests in a development engine; the others need WebDriver. Edge 159's
+and Safari Technology Preview 259's results are the ones on wpt.fyi. Every test Summit did worse in was run again in a
+window of its own (with pop-ups allowed), and then in Edge with the same runner: 86 that Edge failed there too say
+something about this setup, not about Summit, and are left out. Summit has the best of up to three tries.
+
+| Mean of the areas, same tests | Summit | Summit, classic scroll bars | Edge 159 | Safari TP 259 |
+| --- | ---: | ---: | ---: | ---: |
+| 2024 (17 areas) | 95.4 | 97.2 | 97.8 | 98.8 |
+| 2025 (18, without WebRTC) | 98.8 | 99.1 | 99.9 | 99.4 |
+| 2026 (20) | 92.4 | 92.6 | 98.4 | 99.6 |
+
+These are not official scores: areas tested mostly through WebDriver have few tests here (pointer events 2 of 42). Classic scroll
+bars are `SUMMIT_OVERLAY_SCROLLBARS=0`, as in the runs on air/OS. Where Summit on Windows is behind:
+
+* WebTransport (0; Edge 87): not in Summit for Windows.
+* WebRTC (72, Edge 93) lacked local candidate resolution at the time of the run. Two tabs can now
+  connect without camera or microphone permission ([details](webrtc.md#windows-606)).
+* View transitions (95), backdrop filters (95), highlights (96), `font-size-adjust` (91).
+* Scrollbar styling (62; 92 with classic scroll bars): Summit's scroll bars lie over the page and take no space.
+
 ## Reproducing the Windows tests
+
+### Window and dialog checks (#1277)
+
+On Windows, serve the [dialog test page](../tests/windows/dialogs.html) with
+`python -m http.server 18980 --bind 127.0.0.1 --directory tests/windows`.
+In a separate PowerShell session, set `$env:SUMMIT_TEST_MOCK_CAPTURE = '1'`
+and start a fresh Summit test process. Open
+`http://127.0.0.1:18980/dialogs.html`. WebKit supplies test devices so the page
+can reach the real permission question on a PC without a camera.
+
+On Windows 10, check the following in light, dark and high contrast.
+
+* At 100%, check the tab strip, toolbar icons, vertical tabs (Ctrl+Alt+V),
+  main menu (Alt+F), Settings (Ctrl+,), Alert and Prompt.
+* At 100% and 150%, choose **Camera and microphone**. Check that the whole
+  question, checkbox and both buttons are legible and the initial focus
+  is on **Don’t allow**. Dismiss without remembering the answer.
+
+These checks passed on Windows 10 build 19044 with High Contrast Black
+for the contrast run. The capture check covers the question only.
+
+### Build and installation tests
 
 On the Linux builder, run `tests/windows/engine-cache.sh` to check that
 a cache hit skips the queue and a missing output or changed configuration
@@ -1055,6 +1896,11 @@ five seconds for the seek to finish before reading the image.
 ```sh
 python3 tests/windows/results.py /tmp/summit-results.jsonl canvas --capture
 ```
+
+Open `/svg-text.html` on the test server to check text that is painted
+both to a canvas in the web process and for the page in the GPU process.
+Both boxes must show two lines; before the text cache kept the two apart,
+the web process ended.
 
 To check the pixels on screen, use the same clips and open
 `/alignment.html?fit=fill` on the test server. Reset page zoom, press F11
@@ -1350,6 +2196,21 @@ first frame.
 ```sh
 python3 tests/windows/results.py /tmp/summit-results.jsonl local --play av1 --stream --seek
 ```
+
+#### Software playback quality (#1011)
+
+[Fixed video](../tests/windows/fixed-video.html) measures the same H.264
+stream across browsers. Serve it with a 24-second fragmented 1080p60
+`hd.mp4` on loopback. Use `SUMMIT_VIDEO_DECODER=software` and
+`SUMMIT_GRAPHICS_MODE=local` for a software run. Keep the window visible.
+The page queries Media Capabilities before and after the timed interval.
+Append `?busy` to delay paints on purpose.
+
+For software Media Source video, a two-second sample missing over a fifth
+of its frames makes the corresponding size, codec and frame rate report
+`smooth: false`. A slower rendition stays eligible. The observation expires
+after six seconds or on recovery, flush or teardown. The player chooses
+whether to change streams.
 
 #### Media Source tests (#603)
 
@@ -1731,6 +2592,21 @@ Automatic selection (D3D11VA first, which this adapter does not offer) gave
 3,805 and 910 ms with 0.1.9402.1. HEVC Main 10 started in 291 to 461 ms in
 all runs, because by then the process has its device.
 
+For UHD files (#1147) the reader can queue 24 MiB or 1,152 compressed
+packets, up from 8 MiB or 384. A 4K60 HEVC film at 16 Mbit/s consumes a
+1 MiB range in about half a second. Under load we saw that range take
+1.79 seconds on loopback. The larger queue lets the reader use the time
+before copying begins. It does not allocate any extra decoded surfaces.
+
+To repeat, put a 12-second 4K60 HEVC file named `uhd60.mp4` and
+`tests/windows/copy-playback.html` in the clips directory of
+`tests/windows/serve.py`. Open the page on loopback and click the picture.
+Compare runs without copying and while copying the program folder on
+disk and receiving 120 MB of program files over the network. The server
+logs dropped frames and maximum gaps in both animation and video callbacks.
+Set `SUMMIT_MEDIA_TRACE` to a writable log path before launching Summit to
+compare range completion times with an empty packet queue.
+
 The file reader used to ask for the next 1 MiB range only when the demuxer
 needed its bytes. With the CPUs busy decoding, each range took 0.2 to 1.1
 seconds to arrive although the server sent it in a few milliseconds, and the
@@ -1920,6 +2796,10 @@ delay.
 
 ##### Prepared lists and held pages (18 December)
 
+Since 23 December the package brings the lists compiled, and Setup does this
+only if they are missing (#802, see `docs/content-blocker.md`, *Lists compiled
+ahead*).
+
 Setup now compiles the lists once, after its runtime check, by running
 `Summit.exe --prepare-blocker` at below-normal priority with a three-minute
 limit. The result goes to `content-blocker\Prepared` beside the browser. A new
@@ -2019,6 +2899,23 @@ We have not found what the wait is, so this is still open. On Windows 11 the
 same stage takes 1.1 to 2.0 seconds. The `%TEMP%` clean-up found no unfinished
 compiles left on either guest (119 and 69 files of the name pattern, none
 with the placeholder header).
+
+##### A new profile on a slow disk (23 December, #797)
+
+With the guest's disk limited to 120 reads and 40 writes a second (about a
+mechanical disk), the first page typed into a new profile came 9 to 19 seconds
+after Enter with an idle processor. Three things added up: the 44 MB of prepared
+lists were copied into the profile; the network process made its cookie
+database on its main thread, in several commits that each waited for the disk;
+and since it did not answer for six seconds meanwhile, the browser ended it and
+started another one, which began again.
+
+The lists are hard links now, the cookie database is made in one commit
+([first-start.patch](../engine/windows/first-start.patch)), and a network
+process is not taken for hung in its first 30 seconds. With the same limit five
+new profiles took 1.1, 1.1, 1.5, 2.0 and 6.8 seconds, second starts 0.2 to 1.6.
+A network process that stops answering later is still replaced (tried by
+suspending it). The host ran other builds during all of these.
 
 ##### What the Windows 10 process starts wait for (19 December)
 
@@ -2208,6 +3105,20 @@ advance at the narrower size and again at the original size.
 python3 tests/windows/results.py /tmp/summit-results.jsonl narrow --play file --resize
 ```
 
+For the physical display check, keep page zoom at 100% and use a fresh
+run name for each clip with `&resize=1`. Move the playing window from a
+100% screen to a 125% screen and back. Leave it on each screen until the
+picture advances. The probe records the device pixel ratio on video frame
+callbacks even when the CSS viewport stays the same.
+
+```sh
+python3 tests/windows/results.py /tmp/summit-results.jsonl monitors --play file --scales 100 125 100
+```
+
+For a single 125% display use `--scales 125`. Add `--resize` only when
+also testing narrowing and restoring the window. Record audio sync and
+the Video Decode counter separately.
+
 #### Display adapters and decoder selection
 
 Copy **DecoderBench.exe** from `$SUMMIT_WINDOWS_ROOT/app` to a test directory
@@ -2392,12 +3303,54 @@ the decoder. At 4K the hardware path dropped fewer frames and had much
 shorter gaps. Repeat both comparisons on an idle host before drawing
 conclusions about 1080p.
 
-To finish the physical check, run these controls on an attached D3D11
-display adapter. Record its supported formats, the selected decoder and
-the same timing and pixel measurements. On the GPU's **Video Decode**
-graph compare the idle baseline, playback and the period after closing
-the last video. Check sound and picture together on the real output.
-These hardware results remain open.
+##### Physical Intel UHD display at 4K (#604)
+
+The [desktop runs reported in #604](https://github.com/airos-works/summit/issues/604#issuecomment-8067924136)
+used the CI engine from a308dad12, a test-profile application from the
+same revision and 100% scaling. Three trials per setting ran in random
+order. The switch controlled presentation. These trials did not force
+a particular decoder.
+
+| Full-screen playback | Frames dropped with the change off | With it on |
+| --- | ---: | ---: |
+| 2160p60, 720 frames | 311, 303, 301 | 40, 29, 42 |
+| 1080p60, 360 frames | 139, 103, 101 | 19, 19, 19 |
+
+In a window the corresponding 1080p60 counts were 29, 16, 24 and 15, 6, 4.
+The HEVC 1080p30 clip played all 150 frames in a window both ways.
+
+**Decoder tests on 28 December.** Windows 10, Intel UHD 8086:46d1,
+driver 31.0.101.4502, one attached 3840×2160 output at 192 DPI (200%).
+At both 1080p and 2160p the driver offered nine H.264 configurations,
+six each for HEVC Main and Main 10, and five each for VP9 and AV1 profile 0.
+DecoderBench ran on the interactive desktop with the 0.1.761.1 DLLs.
+
+Each cell gives **automatic / forced D3D11VA / software** for the first
+pass of one run with `--repeat`. Automatic selected D3D11VA for these four
+clips. All three modes decoded every frame on both passes.
+
+| Clip | Frames | Frames/s | Process CPU (s) | First frame (ms) |
+| --- | ---: | --- | --- | --- |
+| H.264 1080p60 | 360 | 71.5 / 69.6 / 419.0 | 2.156 / 2.781 / 2.891 | 98.5 / 164.5 / 17.4 |
+| HEVC 1080p30 | 150 | 64.6 / 87.0 / 406.9 | 0.641 / 0.625 / 1.234 | 155.6 / 86.8 / 19.7 |
+| H.264 2160p60 | 180 | 25.3 / 24.2 / 104.8 | 2.078 / 2.172 / 5.562 | 720.1 / 675.0 / 60.5 |
+| HEVC Main 10 2160p30 | 90 | 31.1 / 30.3 / 71.6 | 1.031 / 1.109 / 4.609 | 236.8 / 220.4 / 100.5 |
+
+Sampled RGB sums matched across all passes and modes for the first
+three clips (285861987, 118776189, 570095576). Main 10 gave 283131786
+on the GPU and 283238115 in software, as on the P4. The 640×360 AV1
+clip fell back to libdav1d (90 frames, sum 7221481 on both passes).
+Forcing D3D11VA there returned 8 despite the advertised profiles at
+larger sizes.
+
+Readback and conversion alone took 35.7 ms per automatic 4K H.264
+frame. That exceeds the 16.7 ms budget for 60 Hz. During a separate
+forced run the Video Decode counter rose from 0 to 23–25% and read
+0% in all three one-second samples after exit. One sample at process
+teardown was invalid. This measures the standalone decoder. Browser
+frame loss, seeking, canvas reads, resizing, sound sync, activity after
+closing the video and 125% and multiple-display presentation still need
+a browser session on the physical output.
 
 ##### Other decoder and scaling benchmarks
 
@@ -2559,3 +3512,14 @@ from three runs of the eight-tab test above, with ten processes per run.
 
 The benefit is a lower charge against the system commit limit. The
 physical working sets barely changed.
+
+## Off-the-record visits (#902)
+
+A site that people may need to hide from someone with access to their computer
+is not shown at once: the tab asks **Visit Off the Record**, **Visit
+Normally** or **Go Back**, before anything is sent to the site. **Reload Off
+the Record** in the tab's and the page's menu does it for any site. The visit
+is one tab, with what it opens on that site, in a session in memory; a mask in
+the address field names the site and ends the visit. Nothing of it reaches
+History, suggestions, the session, closed tabs, Undo, icons, zoom, passwords,
+sync, extensions, or saved answers. docs/off-the-record.md has the rules.

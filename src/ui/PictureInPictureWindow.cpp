@@ -750,7 +750,7 @@ private:
 };
 
 PictureInPictureWindow::PictureInPictureWindow(BMessenger browser, int64 tab, uint64 session, const std::string& title, BRect near)
-    : BWindow(BRect(0, 0, 479, 269), title.empty() ? "Picture in Picture" : title.c_str(), B_FLOATING_WINDOW_LOOK,
+    : BWindow(BRect(0, 0, 479, 269), title.empty() ? "Picture in picture" : title.c_str(), B_FLOATING_WINDOW_LOOK,
         B_FLOATING_ALL_WINDOW_FEEL, B_NOT_ZOOMABLE | B_NOT_MINIMIZABLE | B_ASYNCHRONOUS_CONTROLS | B_WILL_ACCEPT_FIRST_CLICK,
         B_ALL_WORKSPACES),
       fBrowser(browser), fTab(tab), fSession(session)

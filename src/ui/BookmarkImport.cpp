@@ -1,7 +1,9 @@
 #include "BookmarkImport.h"
+#include "FileWork.h"
 #include "Messages.h"
 #include "SharedProfile.h"
 #include "core/Address.h"
+#include "core/BrowserImport.h"
 #include <Button.h>
 #include <CheckBox.h>
 #include <DateTime.h>
@@ -80,23 +82,21 @@ bool WriteDroppedBookmarkFile(const BMessage& reply, const std::string& url, con
     return true;
 }
 
-size_t ExportBookmarksFile(SharedProfile& shared, const char* path, std::string& error)
+std::pair<std::string, size_t> BookmarksFile(SharedProfile& shared)
 {
-    error.clear();
-    const auto [html, count] = shared.Read([](const Profile& profile) {
+    return shared.Read([](const Profile& profile) {
         return std::make_pair(WriteNetscapeBookmarks(profile.bookmarks), profile.bookmarks.Count());
     });
-    {
-        std::ofstream file(path, std::ios::binary | std::ios::trunc);
-        file << html;
-        if (!file.flush()) {
-            error = std::strerror(errno);
-            return 0;
-        }
+}
+
+std::string WriteBookmarksFile(const std::string& path, const std::string& html)
+{
+    auto error = WriteWholeFile(path, html);
+    if (error.empty()) {
+        BNode node(path.c_str());
+        BNodeInfo(&node).SetType("text/html");
     }
-    BNode node(path);
-    BNodeInfo(&node).SetType("text/html");
-    return count;
+    return error;
 }
 
 std::filesystem::path WebPositiveBookmarksFolder()
@@ -133,6 +133,22 @@ static std::string Count(size_t count, const char* one, const char* many)
     return std::to_string(count) + " " + (count == 1 ? one : many);
 }
 
+static ImportOutcome AddImportedBookmarks(SharedProfile&, const ImportedBookmarks&, bool history);
+
+ImportOutcome ImportBookmarksFrom(SharedProfile& shared, const importing::Source& source)
+{
+    ImportedBookmarks imported;
+    std::string error;
+    std::vector<std::string> notes;
+    ImportOutcome outcome;
+    if (importing::ReadBookmarks(source, {}, imported, error, notes))
+        outcome = AddImportedBookmarks(shared, imported, true);
+    else
+        outcome.message = error;
+    for (const auto& note : notes) outcome.message += (outcome.message.empty() ? "" : "\n") + note;
+    return outcome;
+}
+
 ImportOutcome ImportBookmarksFrom(SharedProfile& shared, const std::filesystem::path& path, bool history, const std::string& source)
 {
     ImportOutcome outcome;
@@ -152,6 +168,12 @@ ImportOutcome ImportBookmarksFrom(SharedProfile& shared, const std::filesystem::
     }
     if (!source.empty()) imported.source = source;
     if (history && imported.source == "WebPositive") ReadWebPositiveHistory(imported.history);
+    return AddImportedBookmarks(shared, imported, history);
+}
+
+static ImportOutcome AddImportedBookmarks(SharedProfile& shared, const ImportedBookmarks& imported, bool history)
+{
+    ImportOutcome outcome;
     const std::string folderTitle = "Imported from " + imported.source;
     BookmarkImportResult result;
     bool historyChanged = false;
@@ -198,7 +220,7 @@ ImportOutcome ImportBookmarksFrom(SharedProfile& shared, const std::filesystem::
     if (result.overLimit)
         text += " Some items did not fit: Summit keeps at most " + std::to_string(kMaxBookmarks) + " bookmarks, "
             + std::to_string(kMaxBookmarkFolders) + " folders and " + std::to_string(kMaxBookmarkSeparators) + " separators.";
-    if (history && outcome.history) text += (text.empty() ? "" : " ") + std::string("Added ") + Count(outcome.history, "page", "pages") + " to History.";
+    if (history && outcome.history) text += (text.empty() ? "" : " ") + std::string("Added ") + Count(outcome.history, "page", "pages") + " to history.";
     else if (historyChanged) text += (text.empty() ? "" : " ") + std::string("Updated visits for pages already in History.");
     else if (history && !imported.history.empty()) text += (text.empty() ? "" : " ") + std::string("History already had every page visited there.");
     outcome.message = text;
@@ -241,7 +263,7 @@ size_t CountBookmarkFiles(const std::filesystem::path& folder)
 class BookmarkImportWindow final : public BWindow {
 public:
     BookmarkImportWindow(std::shared_ptr<SharedProfile> shared, BRect owner)
-        : BWindow(BRect(0, 0, 500, 400), "Import Bookmarks and History", B_TITLED_WINDOW,
+        : BWindow(BRect(0, 0, 500, 400), "Import bookmarks and history", B_TITLED_WINDOW,
             B_NOT_ZOOMABLE | B_NOT_RESIZABLE | B_ASYNCHRONOUS_CONTROLS | B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE),
           fShared(std::move(shared))
     {
@@ -263,7 +285,7 @@ public:
         auto* fileText = Paragraph("file-text", "Firefox: places.sqlite from a profile folder (bookmarks and history), "
             "or an exported bookmarks HTML file. Chrome and Chromium: the Bookmarks file in a profile folder (the History "
             "file beside it is read too). Any other browser: its exported bookmarks HTML file.", 300);
-        fChoose = new BButton("import-choose", "Choose File…", new BMessage(kChooseImportFile));
+        fChoose = new BButton("import-choose", "Choose file…", new BMessage(kChooseImportFile));
         fHistory = new BCheckBox("import-history", "Also import the history of visited pages", nullptr);
         fHistory->SetValue(B_CONTROL_ON);
         fStatus = Paragraph("import-status", "");
@@ -303,7 +325,7 @@ public:
                     BMessenger target(this);
                     fPanel = std::make_unique<BFilePanel>(B_OPEN_PANEL, &target, nullptr, B_FILE_NODE | B_DIRECTORY_NODE,
                         false, new BMessage(kImportFileChosen));
-                    fPanel->Window()->SetTitle("Summit: Import Bookmarks");
+                    fPanel->Window()->SetTitle("Summit: Import bookmarks");
                 }
                 fPanel->Show();
                 break;

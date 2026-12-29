@@ -4,9 +4,11 @@
 #if SUMMIT_MODERN_WEBKIT
 #include "BrowserWindow.h"
 #include "Chrome.h"
+#include "Containers.h"
 #include "FeatureMessages.h"
 #include "GroupPanel.h"
 #include "core/Address.h"
+#include "core/Spaces.h"
 #include <Menu.h>
 #include <MenuItem.h>
 #include <MessageRunner.h>
@@ -91,7 +93,7 @@ void BrowserWindow::PutTabGroup(int64 id, int64 into)
 {
     auto* group = FindTabGroup(id);
     if (!group || group->parent == into || !groups::CanMove(CoreGroups(), id, into)) return;
-    TabChange change(*this, into ? "Move Group" : "Move Group Out");
+    TabChange change(*this, into ? "Move group" : "Move group out");
     // After the last tab of the group it goes into, or of the one it leaves.
     const int64 beside = into ? into : groups::Path(CoreGroups(), id).front();
     std::vector<Tab> moving, rest;
@@ -140,7 +142,7 @@ void BrowserWindow::SortTabGroup(int64 id, TabSort by)
     std::vector<int64> moved;
     for (size_t i = 0; i < order.size(); ++i) if (order[i] != fTabs[i].id) moved.push_back(order[i]);
     if (moved.empty()) return;
-    TabChange change(*this, "Sort Group");
+    TabChange change(*this, "Sort group");
     std::vector<Tab> sorted;
     for (const int64 tabID : order)
         sorted.push_back(std::move(*std::find_if(fTabs.begin(), fTabs.end(), [&](const Tab& tab) { return tab.id == tabID; })));
@@ -190,12 +192,20 @@ BrowserWindow::PinFolder* BrowserWindow::FindPinFolder(int64 id)
 
 std::string BrowserWindow::PinFolderTitle(int64 id) const
 {
+    if (PinsOn()) {
+        // With the folders around it (#1030).
+        std::string path;
+        for (const auto* place = PlaceOfPin(PinWithNumber(id)); place; place = PlaceOfPin(place->parent))
+            path = PinLabel(place->pin) + (path.empty() ? "" : " / " + path);
+        if (!path.empty()) return path;
+    }
     for (const auto& folder : fPinFolders) if (folder.id == id && !folder.title.empty()) return folder.title;
     return "Folder";
 }
 
 bool BrowserWindow::NormalizePinFolders()
 {
+    if (PinsOn()) return false; // the profile's
     bool changed = false;
     std::set<int64> used;
     for (auto& tab : fTabs) {
@@ -218,7 +228,8 @@ void BrowserWindow::PutInPinFolder(int64 id, int64 folder)
 {
     const auto* tab = FindTabByID(id);
     if (!tab || !tab->pinned || (folder && (tab->pinFolder == folder || !FindPinFolder(folder)))) return;
-    TabChange change(*this, "Move to Folder");
+    if (!tab->pinID.empty() && PinsOn()) { PinIntoFolder(id, folder); return; }
+    TabChange change(*this, "Move to folder");
     if (!folder) {
         folder = NewPinFolderID();
         fPinFolders.push_back({ folder, "", "", "" });
@@ -234,6 +245,113 @@ void BrowserWindow::PutInPinFolder(int64 id, int64 folder)
     FindTabByID(id)->pinFolder = folder;
     SyncBrowserWindow({ id });
     PinFoldersChanged();
+}
+
+// ---- Reopen Closed Tab (#818) ------------------------------------------------
+
+ClosedPlace BrowserWindow::PlaceOf(const Tab& tab) const
+{
+    ClosedPlace place;
+    place.pinned = tab.pinned;
+    place.space = tab.space;
+    // A temporary container ends with its tabs.
+    if (tab.container && !Containers::Shared().IsTemporary(tab.container)) place.container = tab.container;
+    if (tab.pinned) {
+        place.pinTarget = tab.pinTarget;
+        place.pinTitle = tab.pinTitle;
+        for (const auto& folder : fPinFolders)
+            if (folder.id == tab.pinFolder) place.pinFolder = ClosedPlace::Folder { folder.title, folder.icon, folder.color };
+    } else if (tab.group)
+        for (const int64 id : groups::Path(CoreGroups(), tab.group))
+            for (const auto& group : fTabGroups)
+                if (group.id == id) place.groups.push_back({ group.title, group.color });
+    return place;
+}
+
+void BrowserWindow::RestoreCreatedTab(int64 before, const PageRecord& page, size_t index)
+{
+    if (fNextID == before) return;
+    NameCreatedTab(before, page);
+    const int64 id = fNextID - 1;
+    auto* tab = FindTabByID(id);
+    if (!tab) return;
+    // Part of opening the tab, not a change of its own to undo.
+    ++fTabChangeDepth;
+    ClosedPlace place = page.closedPlace ? *page.closedPlace : ClosedPlace {};
+    if (place.pinned && PinsOn()) {
+        // Its pin's tab again (#1030), or an ordinary one.
+        tab->pinID = PinFor(place);
+        place.pinned = tab->pinned = !tab->pinID.empty();
+        place.space.clear();
+        if (tab->pinned) {
+            tab->pinTarget = place.pinTarget;
+            fWebKitContext->SetBrowserTabPinned(tab->view, true);
+            RefreshPins(true);
+            RefreshChrome();
+            SaveSession();
+            --fTabChangeDepth;
+            return;
+        }
+    }
+    // In its space again (#629); in the one on show when that is not known or
+    // gone. A pinned tab stays on show: its container says where it is.
+    if (SpacesOn() && HasSpace(fSpaceList, place.space)) {
+        tab->space = place.space;
+        if (id == fSelected && !place.pinned) FollowTabToSpace(*tab);
+    }
+    if (place.pinned) {
+        tab->pinned = true;
+        tab->pinTarget = place.pinTarget;
+        tab->pinTitle = place.pinTitle;
+        tab->group = 0;
+        fWebKitContext->SetBrowserTabPinned(tab->view, true);
+        if (place.pinFolder) {
+            const auto same = std::find_if(fPinFolders.begin(), fPinFolders.end(), [&](const PinFolder& folder) {
+                return folder.title == place.pinFolder->title && folder.icon == place.pinFolder->icon && folder.color == place.pinFolder->color;
+            });
+            const bool open = same != fPinFolders.end();
+            PutInPinFolder(id, open ? same->id : 0);
+            if (!open)
+                if (auto* folder = FindPinFolder(FindTabByID(id)->pinFolder)) {
+                    folder->title = place.pinFolder->title;
+                    folder->icon = place.pinFolder->icon;
+                    folder->color = place.pinFolder->color;
+                }
+        }
+        MoveTabTo(id, index);
+    } else if (place.groups.empty()) MoveTabTo(id, index);
+    else {
+        // Not into a group that is around its place only now.
+        MoveTabTo(id, index, 0);
+        int64 inside = 0;
+        for (const auto& wanted : place.groups) {
+            const auto same = std::find_if(fTabGroups.begin(), fTabGroups.end(), [&](const TabGroup& group) {
+                return group.parent == inside && group.title == wanted.title && group.color == wanted.color
+                    // One of the tab's space (#629).
+                    && std::any_of(fTabs.begin(), fTabs.end(), [&](const Tab& each) {
+                        return each.id != id && InGroup(each, group.id) && !each.hidden
+                            && (!SpacesOn() || ResolveSpace(fSpaceList, each.space).id == ResolveSpace(fSpaceList, FindTabByID(id)->space).id);
+                    });
+            });
+            if (same == fTabGroups.end()) {
+                inside = GroupTabs({ id }, 0, wanted.title, wanted.color, inside);
+                if (!inside) break;
+                continue;
+            }
+            inside = same->id;
+            // At the group's end; then at its old place, when the group is there.
+            GroupTabs({ id }, inside);
+            std::vector<const Tab*> others;
+            for (const auto& other : fTabs) if (other.id != id) others.push_back(&other);
+            if ((index && index <= others.size() && InGroup(*others[index - 1], inside)) || (index < others.size() && InGroup(*others[index], inside)))
+                MoveTabTo(id, index, inside);
+        }
+        // Not hidden in a collapsed group.
+        if (const auto* opened = FindTabByID(id))
+            for (const int64 group : groups::Path(CoreGroups(), opened->group)) FindTabGroup(group)->collapsed = false;
+        TabGroupsChanged({ id });
+    }
+    --fTabChangeDepth;
 }
 
 void BrowserWindow::SavePinFolders(WindowSession& session) const
@@ -255,10 +373,10 @@ void BrowserWindow::FillPinFolderMenu(BMenu* menu, int64 folder)
         invocation->AddString("action", name);
         return new BMenuItem(label, invocation);
     };
-    menu->AddItem(action("Show Tabs…", "list"));
-    menu->AddItem(action("Name Folder…", "rename"));
+    menu->AddItem(action("Show tabs…", "list"));
+    menu->AddItem(action("Name folder…", "rename"));
     menu->AddSeparatorItem();
-    menu->AddItem(action("Remove Folder", "remove"));
+    menu->AddItem(action("Remove folder", "remove"));
     menu->SetTargetForItems(this);
 }
 
@@ -271,8 +389,8 @@ void BrowserWindow::AddPinFolderItems(BMenu* menu, const Tab& tab)
         invocation->AddString("action", name);
         return new BMenuItem(label, invocation);
     };
-    auto* move = new BMenu("Move to Folder");
-    move->AddItem(action("New Folder", "new", 0));
+    auto* move = new BMenu("To folder");
+    move->AddItem(action("New folder", "new", 0));
     bool separated = false;
     for (const auto& folder : fPinFolders) {
         if (folder.id == tab.pinFolder) continue;
@@ -282,9 +400,14 @@ void BrowserWindow::AddPinFolderItems(BMenu* menu, const Tab& tab)
     move->SetTargetForItems(this);
     menu->AddItem(move);
     if (!tab.pinFolder) return;
-    menu->AddItem(action("Remove from Folder", "take", tab.pinFolder));
-    // What the folder's tile has, for the keyboard.
-    auto* folder = new BMenu("Pinned Folder");
+    menu->AddItem(action("Out of the folder", "take", tab.pinFolder));
+}
+
+// What the folder's tile has, for the keyboard.
+void BrowserWindow::AddPinFolderMenu(BMenu* menu, const Tab& tab)
+{
+    if (!tab.pinFolder) return;
+    auto* folder = new BMenu("Pinned folder");
     FillPinFolderMenu(folder, tab.pinFolder);
     menu->AddItem(folder);
 }
@@ -299,7 +422,15 @@ void BrowserWindow::PinFolderMessage(const BMessage& message)
     case kGroupPanelPick:
         CloseGroupPanel();
         Activate();
-        if (FindTabByID(id)) SelectTab(id);
+        if (FindListedTab(id)) SelectTab(id);
+        return;
+    case kTogglePinFolder:
+        if (const std::string folder = PinWithNumber(folderID); !folder.empty()) {
+            if (!fClosedPins.erase(folder)) fClosedPins.insert(folder);
+            CloseGroupPanel();
+            RefreshChrome();
+            SaveSession();
+        }
         return;
     case kShowGroupPanel: ShowGroupPanel(message.GetInt64("group", 0), folderID, true); return;
     case kPinFolderMenu: {
@@ -307,7 +438,8 @@ void BrowserWindow::PinFolderMessage(const BMessage& message)
         if (!FindPinFolder(folderID) || message.FindPoint("where", &where) != B_OK) return;
         CloseGroupPanel();
         auto* menu = new CancellableMenu("pin-folder", fMenusCancelled);
-        FillPinFolderMenu(menu, folderID);
+        if (PinsOn()) FillPinFolderCommands(menu, folderID);
+        else FillPinFolderMenu(menu, folderID);
         menu->SetAsyncAutoDestruct(true);
         menu->Go(where, true, false, true);
         return;
@@ -316,8 +448,9 @@ void BrowserWindow::PinFolderMessage(const BMessage& message)
     const std::string action = message.GetString("action", "");
     if (action == "new" || action == "add") { PutInPinFolder(id, action == "new" ? 0 : folderID); return; }
     if (action == "take") {
+        if (const auto* tab = FindTabByID(id); tab && !tab->pinID.empty() && PinsOn()) { PinIntoFolder(id, -1); return; }
         if (auto* tab = FindTabByID(id); tab && tab->pinFolder) {
-            TabChange change(*this, "Remove from Folder");
+            TabChange change(*this, "Remove from folder");
             tab->pinFolder = 0;
             PinFoldersChanged();
         }
@@ -330,13 +463,13 @@ void BrowserWindow::PinFolderMessage(const BMessage& message)
         BMessage answer(kPinFolderAction);
         answer.AddInt64("folder", folderID);
         answer.AddString("action", "title");
-        AskForName("Name Folder", folder->title, answer);
+        AskForName("Name folder", folder->title, answer);
     } else if (action == "title") {
-        TabChange change(*this, "Name Folder");
+        TabChange change(*this, "Name folder");
         folder->title = CleanTabName(message.GetString("title", ""));
         PinFoldersChanged();
     } else if (action == "remove") {
-        TabChange change(*this, "Remove Folder");
+        TabChange change(*this, "Remove folder");
         for (auto& tab : fTabs) if (tab.pinFolder == folderID) tab.pinFolder = 0;
         PinFoldersChanged();
     }
@@ -394,10 +527,11 @@ void BrowserWindow::GroupPanelTimer(const BMessage& message)
 void BrowserWindow::ShowGroupPanel(int64 group, int64 folder, bool focus)
 {
     std::vector<GroupPanelTab> tabs;
-    for (const auto& tab : fTabs) {
-        if (group ? !InGroup(tab, group) : !folder || tab.pinFolder != folder) continue;
+    for (const auto* listed : ListedTabs(false)) {
+        const auto& tab = *listed;
+        if (group ? !InGroup(tab, group) : !InPinFolder(tab, folder)) continue;
         std::string title = TabListTitle(tab);
-        if (title.empty()) title = tab.ShownURL().empty() ? "New Tab" : DisplayURL(tab.ShownURL());
+        if (title.empty()) title = tab.ShownURL().empty() ? "New tab" : DisplayURL(tab.ShownURL());
         tabs.push_back({ tab.id, std::move(title), tab.ShownURL(), TabListIcon(tab), !tab.deferredURL.empty() });
     }
     if (tabs.empty() || IsClosing() || fLocked || fMobile) { CloseGroupPanel(); return; }

@@ -29,6 +29,14 @@ std::string ReadingListArchiveName(const std::string& id)
     return id + ".mhtml";
 }
 
+void RemoveReadingListArchive(const std::filesystem::path& folder, const std::string& id)
+{
+    if (!IsReadingListID(id)) return;
+    std::error_code ignored;
+    std::filesystem::remove(folder / ReadingListArchiveName(id), ignored);
+    std::filesystem::remove(folder / (ReadingListArchiveName(id) + ".tmp"), ignored);
+}
+
 const ReadingListItem* FindReadingListURL(const std::vector<ReadingListItem>& list, std::string_view url)
 {
     for (const auto& item : list) if (SameReadingListPage(item.url, url)) return &item;

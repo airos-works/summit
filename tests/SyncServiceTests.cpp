@@ -2,6 +2,7 @@
 // rclone helper. All inputs are synthetic and local to run.py's fixture.
 #include "core/CloudSync.h"
 #include "core/FormHistory.h"
+#include "core/Pins.h"
 #include "core/Profile.h"
 #include "core/ProfileWriter.h"
 #include "core/SyncVault.h"
@@ -59,19 +60,24 @@ struct Browser {
     bool locked = false;
     // A stand-in for Android Keystore: unavailable while the phone is locked.
     bool phoneLocked = false;
+    // What the key store of this computer puts in front of what it seals.
+    std::string computer;
     unsigned reads = 0;
+    // The sign-in store's file was lost, or could not be opened any more.
+    bool startedAgain = false;
+    // A key store of the system's that keeps Sync's mark beside the sign-ins.
+    std::string mark;
+    bool markRefused = false;
     std::vector<SyncedTab> tabs;
     summit::ProfileWriter writer;
     std::unique_ptr<Service> service;
     enum Write { Normal, Failed, LostAcknowledgement };
 
-    Browser(fs::path directory, fs::path executable, bool keyStore = false, std::string name = {})
+    Browser(fs::path directory, fs::path executable, bool keyStore = false, std::string name = {}, bool marks = false)
         : root(std::move(directory)), helper(std::move(executable)), forms(root / "form-history.json", true)
     {
         fs::create_directories(root);
-        std::string error;
-        profile = summit::Profile::Load(root / "profile.json", error);
-        CHECK(error.empty());
+        profile = summit::Profile::LoadOrRestore(root / "profile.json", std::time(nullptr), 0ms).profile;
         Stores stores;
         stores.forms = &forms;
         stores.available = Logins;
@@ -88,6 +94,18 @@ struct Browser {
             secrets = after;
             return true;
         };
+        stores.startedAgain = [this] { return startedAgain; };
+        stores.merged = [this] { startedAgain = false; };
+        if (marks) {
+            stores.startedAgain = nullptr;
+            stores.merged = nullptr;
+            stores.readMark = [this](std::string& out) { out = mark; return !locked; };
+            stores.writeMark = [this](const std::string& value) {
+                if (markRefused) return false;
+                mark = value;
+                return true;
+            };
+        }
         if (!name.empty()) {
             stores.openTabs = [this] { return tabs; };
             stores.deviceName = std::move(name);
@@ -95,10 +113,10 @@ struct Browser {
         }
         if (keyStore) {
             // No integrity check, so a damaged record yields wrong keys.
-            stores.protect = [this](bool, std::string_view in, std::string& out) {
-                if (phoneLocked) return false;
-                out.assign(in);
-                for (auto& c : out) c ^= 0x5a;
+            stores.protect = [this](bool seal, std::string_view in, std::string& out) {
+                if (phoneLocked || (!seal && !in.starts_with(computer))) return false;
+                out = seal ? computer + std::string(in) : std::string(in.substr(computer.size()));
+                for (size_t i = seal ? computer.size() : 0; i < out.size(); ++i) out[i] ^= 0x5a;
                 return true;
             };
         }
@@ -154,6 +172,56 @@ static void Nextcloud(const fs::path& helper, const fs::path& root, const fs::pa
     b.Wait();
     a.service->SyncNow();
     CHECK(a.Wait().connected && a.profile.bookmarks.Count() == 2);
+}
+
+// Exercise the same Preferences transfer as the apps, without syncing open tabs.
+static void Sidebar(const fs::path& helper, const fs::path& root, const std::string& url)
+{
+    auto setup = Options(url, "sidebar", true);
+    setup.categories = Preferences;
+    Browser phone(root / "phone", helper), desk(root / "desk", helper);
+    auto& local = phone.profile;
+    auto& other = desk.profile;
+    summit::LoadPins(local, {});
+    summit::LoadPins(other, {});
+    const auto work = summit::AddSpace(local.spaces, "Work", "", "red");
+    const auto spaces = summit::OrderedSpaces(local.spaces, {});
+    summit::Pin folder;
+    folder.folder = true;
+    folder.title = "Reading";
+    folder.space = work;
+    const auto parent = summit::AddPin(local.pins, spaces, folder);
+    summit::Pin page;
+    page.url = "https://read.example/";
+    page.title = "Article";
+    page.space = work;
+    page.parent = parent;
+    const auto child = summit::AddPin(local.pins, spaces, page);
+    page.parent.clear();
+    page.space = summit::kFavorites;
+    page.url = "https://mail.example/";
+    const auto favorite = summit::AddPin(local.pins, spaces, page);
+    CHECK(!work.empty() && !parent.empty() && !child.empty() && !favorite.empty());
+    phone.service->Connect(setup);
+    CHECK(phone.Wait().connected);
+    setup.create = false;
+    desk.service->Connect(setup);
+    CHECK(desk.Wait().connected);
+    CHECK(other.pins == local.pins && other.spaces == local.spaces);
+    CHECK(other.pins.at(child).parent == parent && other.pins.at(parent).space == work);
+    CHECK(other.pins.at(favorite).space == summit::kFavorites);
+
+    // Changes on both sides before either has received the other's edit.
+    CHECK(summit::RenameSpace(local.spaces, work, "Library"));
+    other.pins.at(child).title = "Revised";
+    summit::RemovePin(other.pins, spaces, favorite);
+    for (auto* device : {&desk, &phone, &desk}) {
+        device->service->SyncNow();
+        CHECK(device->Wait().connected);
+    }
+    CHECK(other.pins == local.pins && other.spaces == local.spaces);
+    CHECK(!local.pins.contains(favorite) && local.pins.at(child).title == "Revised");
+    CHECK(other.spaces.at(work).name == "Library");
 }
 
 // Open tabs and Send to Device (#725): two devices and one that restarts.
@@ -575,6 +643,311 @@ static void Conflicts(const fs::path& helper, const fs::path& root, const std::s
     CHECK(a.secrets == b.secrets);
 }
 
+static void NewStore(const fs::path& helper, const fs::path& root, const std::string& url)
+{
+    auto setup = Options(url, "new-store", true);
+    setup.categories = Logins;
+    Browser a(root / "a", helper), b(root / "b", helper);
+    const Login one {"https://one.example", "sam", "first"}, two {"https://two.example", "sam", "second"},
+        three {"https://three.example", "sam", "third"};
+    a.secrets.logins = {one, two};
+    a.service->Connect(setup);
+    a.Wait();
+    setup.create = false;
+    // Saved before Sync was connected, one of them on both devices.
+    b.secrets.logins = {two, three};
+    b.service->Connect(setup);
+    b.Wait();
+    CHECK(b.secrets.logins.size() == 3);
+    auto sync = [](Browser& browser) { browser.service->SyncNow(); browser.Wait(); };
+    sync(a);
+    const auto count = [](const Browser& browser, const Login& login) { return std::ranges::count(browser.secrets.logins, login); };
+    CHECK(a.secrets.logins.size() == 3 && count(a, one) == 1 && count(a, two) == 1 && count(a, three) == 1);
+    // The store of one device starts again, and gets a new sign-in first.
+    const Login four {"https://four.example", "sam", "fourth"};
+    b.secrets.logins = {four};
+    b.startedAgain = true;
+    sync(b);
+    CHECK(!b.startedAgain && b.secrets.logins.size() == 4 && count(b, one) == 1 && count(b, four) == 1);
+    sync(a);
+    CHECK(a.secrets == b.secrets);
+    // From then on what is missing was deleted.
+    std::erase(b.secrets.logins, one);
+    sync(b);
+    sync(a);
+    CHECK(a.secrets.logins.size() == 3 && !count(a, one));
+    // A changed password stays a question, also for a new store.
+    b.secrets.logins = {{two.origin, two.user, "changed"}};
+    b.startedAgain = true;
+    b.service->SyncNow();
+    CHECK(!b.Wait(false).passwordConflict.empty() && b.startedAgain && b.secrets.logins.size() == 1);
+    b.service->ResolvePassword(true);
+    b.Wait();
+    CHECK(!b.startedAgain && b.secrets.logins.size() == 3);
+    sync(a);
+    CHECK(a.secrets == b.secrets && count(a, {two.origin, two.user, "changed"}) == 1);
+    // Saved here before connecting, and deleted on another device long ago.
+    Browser c(root / "c", helper);
+    c.secrets.logins = {{one.origin, one.user, "newer"}};
+    c.service->Connect(setup);
+    c.Wait();
+    sync(b);
+    sync(a);
+    CHECK(c.secrets.logins.size() == 4 && a.secrets == c.secrets && b.secrets == c.secrets);
+    std::erase(b.secrets.logins, Login {one.origin, one.user, "newer"});
+    sync(b);
+    sync(a);
+    CHECK(a.secrets.logins.size() == 3);
+    // Disconnected and joined again: neither lost nor doubled.
+    b.service->Disconnect();
+    b.Wait();
+    b.service->Connect(setup);
+    b.Wait();
+    sync(a);
+    CHECK(a.secrets == b.secrets && a.secrets.logins.size() == 3);
+}
+
+// The system's key store keeps a mark for Sync beside the sign-ins (#961):
+// lost, or put back from an older copy, it takes the vault's sign-ins.
+static void MarkedStore(const fs::path& helper, const fs::path& root, const std::string& url)
+{
+    auto setup = Options(url, "marked-store", true);
+    setup.categories = Logins;
+    Browser a(root / "a", helper), b(root / "b", helper, true, {}, true);
+    const Login one {"https://one.example", "sam", "first"}, two {"https://two.example", "sam", "second"},
+        three {"https://three.example", "sam", "third"};
+    const auto sync = [](Browser& browser) { browser.service->SyncNow(); browser.Wait(); };
+    a.secrets.logins = {one};
+    a.service->Connect(setup);
+    a.Wait();
+    setup.create = false;
+    b.service->Connect(setup);
+    b.Wait();
+    CHECK(b.secrets == a.secrets && !b.mark.empty());
+    // It changes with the sign-ins, and not without them.
+    const auto first = b.mark;
+    const auto older = b.secrets;
+    sync(b);
+    CHECK(b.mark == first);
+    b.secrets.logins.push_back(two);
+    sync(b);
+    CHECK(b.mark != first);
+    // An older copy.
+    b.secrets = older;
+    b.mark = first;
+    sync(b);
+    sync(a);
+    CHECK(b.secrets.logins.size() == 2 && a.secrets == b.secrets);
+    // An empty store, with a new sign-in.
+    b.secrets.logins = {three};
+    b.mark.clear();
+    sync(b);
+    sync(a);
+    CHECK(b.secrets.logins.size() == 3 && a.secrets == b.secrets);
+    // A store that Sync knew before there were marks: nothing is asked or doubled.
+    b.mark.clear();
+    sync(b);
+    CHECK(b.secrets == a.secrets && !b.mark.empty());
+    // A mark that cannot be written: said, and joined again later.
+    b.secrets.logins = {};
+    b.mark.clear();
+    b.markRefused = true;
+    b.service->SyncNow();
+    b.Wait(false);
+    b.markRefused = false;
+    sync(b);
+    CHECK(b.secrets == a.secrets && a.secrets.logins.size() == 3);
+    // The person's own deletion still counts, also after a new start.
+    std::erase(b.secrets.logins, one);
+    sync(b);
+    sync(a);
+    CHECK(a.secrets.logins.size() == 2 && a.secrets == b.secrets);
+}
+
+// A profile's folder copied to another computer, where the kept keys cannot
+// be opened, goes on as a device of its own once it is unlocked (#961).
+static void CopiedProfile(const fs::path& helper, const fs::path& root, const std::string& url)
+{
+    fs::create_directories(root);
+    auto setup = Options(url, "copied", true);
+    setup.categories = Bookmarks | Tabs;
+    setup.deviceName = "Desk";
+    {
+        Browser a(root / "a", helper, true, "Desk");
+        a.profile.bookmarks.Add({"https://example.org/first", "First"}, 1);
+        a.service->Connect(setup);
+        CHECK(a.Wait().connected);
+        std::string error;
+        CHECK(a.profile.Save(root / "a" / "profile.json", error));
+    }
+    fs::copy(root / "a", root / "c", fs::copy_options::recursive);
+    Browser a(root / "a", helper, true, "Desk"), c(root / "c", helper, true, "Copy");
+    a.service->Resume();
+    a.Wait();
+    c.computer = "other";
+    c.service->Resume();
+    CHECK(c.Wait(false).locked);
+    c.service->Unlock("copied", setup.passphrase);
+    CHECK(!c.Wait().locked);
+    CHECK(c.service->Devices().size() == 1 && c.service->Devices()[0].name == "Desk");
+    a.profile.bookmarks.Add({"https://example.org/a", "From a"}, 2);
+    c.profile.bookmarks.Add({"https://example.org/c", "From c"}, 2);
+    for (auto* browser : {&a, &c, &a}) {
+        browser->service->SyncNow();
+        browser->Wait();
+    }
+    CHECK(a.service->Devices().size() == 1 && a.profile.bookmarks.Count() == 3 && c.profile.bookmarks.Count() == 3);
+    // An ordinary Lock and unlock keeps the identifier.
+    a.service->Lock();
+    a.Wait();
+    a.service->Unlock("copied", setup.passphrase);
+    a.Wait();
+    c.service->SyncNow();
+    c.Wait();
+    CHECK(c.service->Devices().size() == 1);
+    // So does one whose key store is locked while the password is given.
+    {
+        std::string error;
+        CHECK(c.profile.Save(root / "c" / "profile.json", error));
+    }
+    Browser again(root / "c", helper, true, "Copy");
+    again.computer = "other";
+    again.phoneLocked = true;
+    again.service->Resume();
+    CHECK(again.Wait(false).locked);
+    again.service->Unlock("copied", setup.passphrase);
+    CHECK(!again.Wait().locked);
+    a.service->SyncNow();
+    a.Wait();
+    CHECK(again.service->Devices().size() == 1 && a.service->Devices().size() == 1);
+}
+
+// A device whose files were lost, damaged or put back from an older copy
+// takes the vault's data again. Nothing is deleted there.
+static void LostFiles(const fs::path& helper, const fs::path& root, const std::string& url)
+{
+    auto setup = Options(url, "lost-files", true);
+    Browser a(root / "a", helper);
+    auto b = std::make_unique<Browser>(root / "b", helper);
+    const auto file = root / "b" / "profile.json";
+    const auto save = [&] {
+        std::string error;
+        CHECK(b->profile.Save(file, error));
+    };
+    const auto start = [&] {
+        b = std::make_unique<Browser>(root / "b", helper);
+        b->secrets = a.secrets;
+    };
+    const auto unlock = [&] {
+        b->service->Unlock("lost-files", setup.passphrase);
+        b->Wait();
+    };
+    const auto sync = [](Browser& browser) { browser.service->SyncNow(); browser.Wait(); };
+    const auto titles = [](const Browser& browser) {
+        std::multiset<std::string> all;
+        for (const auto& page : browser.profile.bookmarks.Pages()) all.insert(page.title);
+        return all;
+    };
+    using Titles = std::multiset<std::string>;
+    a.profile.homeURL = "https://home.example/";
+    a.profile.bookmarks.Add({"https://one.example/", "one"}, 1);
+    const auto folder = a.profile.bookmarks.AddFolder(1, "folder");
+    CHECK(folder);
+    a.profile.bookmarks.Add({"https://two.example/", "two"}, folder);
+    a.profile.Visit({"https://news.example/", "news"}, 10);
+    summit::AddToReadingList(a.profile.readingList, "https://read.example/", "read", 20);
+    summit::AutoFillAddress address;
+    address.id = Hex(RandomBytes(16));
+    address.email = "sam@home.example";
+    a.profile.autoFillAddresses.push_back(address);
+    a.forms.Remember("home.example", {{"city", "Exampletown"}}, 100);
+    a.secrets.logins = {{"https://one.example", "sam", "first"}};
+    a.service->Connect(setup);
+    a.Wait();
+    setup.create = false;
+    b->service->Connect(setup);
+    b->Wait();
+    // Items of its own, each sent in a later sync.
+    b->profile.bookmarks.Add({"https://three.example/", "three"}, 1);
+    sync(*b);
+    sync(a);
+    save();
+    const auto older = Read(file);
+    b->profile.bookmarks.Add({"https://four.example/", "four"}, 1);
+    b->profile.Visit({"https://later.example/", "later"}, 30);
+    sync(*b);
+    sync(a);
+    save();
+    const auto complete = [&](const Browser& browser, const Titles& expected) {
+        CHECK(titles(browser) == expected && browser.profile.bookmarks.FolderCount() == 1);
+        CHECK(browser.profile.homeURL == "https://home.example/" && browser.profile.history.size() == 2);
+        CHECK(browser.profile.readingList.size() == 1 && browser.profile.autoFillAddresses.size() == 1);
+        CHECK(browser.forms.Count() == 1 && browser.secrets.logins.size() == 1);
+    };
+    complete(a, {"one", "two", "three", "four"});
+
+    // Everything is gone, with the copies, and something new comes first.
+    b.reset();
+    for (const auto& copy : summit::Profile::Backups(file)) fs::remove(copy);
+    fs::remove(file);
+    fs::remove(root / "b" / "form-history.json");
+    start();
+    CHECK(b->profile.bookmarks.Empty() && !b->forms.Count() && b->forms.StartedAgain());
+    b->profile.bookmarks.Add({"https://five.example/", "five"}, 1);
+    save();
+    unlock();
+    complete(*b, {"one", "two", "three", "four", "five"});
+    CHECK(!b->forms.StartedAgain());
+    sync(a);
+    complete(a, {"one", "two", "three", "four", "five"});
+
+    // Only the form history is lost.
+    save();
+    b.reset();
+    fs::remove(root / "b" / "form-history.json");
+    start();
+    unlock();
+    sync(a);
+    complete(a, {"one", "two", "three", "four", "five"});
+    complete(*b, {"one", "two", "three", "four", "five"});
+
+    // The file is damaged: an older copy takes its place, whose next
+    // bookmark gets a number that another one had.
+    b.reset();
+    for (const auto& copy : summit::Profile::Backups(file)) fs::remove(copy);
+    std::ofstream(root / "b" / "profile.json.1", std::ios::binary) << older;
+    std::ofstream(file, std::ios::binary | std::ios::trunc) << std::string(older.size(), '\0');
+    start();
+    CHECK(titles(*b) == Titles({"one", "two", "three"}));
+    b->profile.bookmarks.Add({"https://six.example/", "six"}, 1);
+    b->profile.bookmarks.Add({"https://seven.example/", "seven"}, 1);
+    save();
+    b.reset(); // and Summit starts once more before it syncs
+    start();
+    unlock();
+    complete(*b, {"one", "two", "three", "four", "five", "six", "seven"});
+    sync(a);
+    complete(a, {"one", "two", "three", "four", "five", "six", "seven"});
+
+    // Afterwards what goes was deleted, on both devices, and stays so.
+    for (const auto& page : b->profile.bookmarks.Pages())
+        if (page.title == "one") CHECK(b->profile.RemoveBookmark(page.url));
+    b->profile.homeURL = "https://other.example/";
+    b->profile.readingList.clear();
+    b->forms.Clear(0);
+    sync(*b);
+    sync(a);
+    CHECK(!titles(a).contains("one") && titles(a).size() == 6 && a.profile.homeURL == "https://other.example/");
+    CHECK(a.profile.readingList.empty() && !a.forms.Count());
+    save();
+    b.reset();
+    start();
+    unlock();
+    CHECK(titles(*b) == titles(a) && !b->forms.StartedAgain() && !b->forms.Count());
+    sync(a);
+    CHECK(titles(a).size() == 6);
+}
+
 int main(int argc, char** argv)
 {
     CHECK(argc == 5);
@@ -756,10 +1129,15 @@ int main(int argc, char** argv)
     c.service->Cancel();
     CHECK(!c.Wait().connected && !fs::exists(c.root / "sync-account.bin"));
     Conflicts(helper, root / "conflicts", url);
+    NewStore(helper, root / "new-store", url);
+    MarkedStore(helper, root / "marked-store", url);
+    LostFiles(helper, root / "lost-files", url);
+    CopiedProfile(helper, root / "copied", url);
     ConcurrentWriters(helper, root / "parallel", url);
     Nextcloud(helper, root / "nextcloud", drive, url);
     Intervals(helper, root / "intervals", url);
     Remembered(helper, root / "remembered", url);
+    Sidebar(helper, root / "sidebar", url);
     OpenTabs(helper, root / "tabs", url);
     SentTabs(helper, root / "sent-tabs", url);
     Interrupted(helper, root / "failed", url, Browser::Failed);

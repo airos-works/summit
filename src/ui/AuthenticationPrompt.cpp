@@ -66,7 +66,7 @@ std::string PromptDisplayText(const std::string& text, size_t limit)
 }
 
 AuthenticationPrompt::AuthenticationPrompt(const Fields& fields, BMessenger target)
-    : BWindow(BRect(0, 0, 460, 200), "Sign In", B_TITLED_WINDOW_LOOK, B_MODAL_SUBSET_WINDOW_FEEL,
+    : BWindow(BRect(0, 0, 460, 200), "Sign in", B_TITLED_WINDOW_LOOK, B_MODAL_SUBSET_WINDOW_FEEL,
         B_NOT_ZOOMABLE | B_NOT_MINIMIZABLE | B_NOT_RESIZABLE | B_ASYNCHRONOUS_CONTROLS | B_AUTO_UPDATE_SIZE_LIMITS
         | B_CLOSE_ON_ESCAPE),
       fFields(fields), fTarget(target)
@@ -113,9 +113,10 @@ AuthenticationPrompt::AuthenticationPrompt(const Fields& fields, BMessenger targ
         layout.Add(fRemember);
     }
     auto* cancel = new BButton("cancel", "Cancel", new BMessage(kCancel));
-    auto* signIn = new BButton("signin", "Sign In", new BMessage(kSignIn));
+    auto* signIn = new BButton("signin", "Sign in", new BMessage(kSignIn));
     layout.AddGroup(B_HORIZONTAL).AddGlue().Add(cancel).Add(signIn).End();
     SetDefaultButton(signIn);
+    fGuard.Add(signIn);
     if (fields.user.empty() || fields.failed) fName->MakeFocus(true);
     else fPassword->MakeFocus(true);
     if (fields.failed && !fields.user.empty()) {
@@ -133,12 +134,18 @@ bool AuthenticationPrompt::QuitRequested()
 
 void AuthenticationPrompt::MessageReceived(BMessage* message)
 {
+    if (fGuard.Handle(this, message)) return;
     switch (message->what) {
+        case kAuthenticationPutAway:
+            fAnswered = true;
+            Quit();
+            return;
         case kSignIn:
         case kCancel:
             Answer(message->what == kSignIn);
             Quit();
             return;
+        case kAuthenticationAccounts: AccountsFound(*message); return;
         case kNameChanged:
             for (const auto& [user, password] : fFields.accounts) {
                 if (user == fName->Text()) {
@@ -149,6 +156,24 @@ void AuthenticationPrompt::MessageReceived(BMessage* message)
             return;
         default:
             BWindow::MessageReceived(message);
+    }
+}
+
+// The key store answered after the sheet was shown: its accounts fill in what
+// is still empty, never what the user typed.
+void AuthenticationPrompt::AccountsFound(const BMessage& message)
+{
+    const char* user = nullptr;
+    const char* password = nullptr;
+    for (int32 i = 0; message.FindString("user", i, &user) == B_OK && message.FindString("password", i, &password) == B_OK; ++i)
+        fFields.accounts.emplace_back(user, password);
+    if (fFields.failed || *fPassword->Text()) return;
+    const std::string name = fName->Text();
+    for (const auto& [saved, secret] : fFields.accounts) {
+        if (!name.empty() && name != saved) continue;
+        if (name.empty()) fName->SetText(saved.c_str());
+        fPassword->SetText(secret.c_str());
+        return;
     }
 }
 

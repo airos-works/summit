@@ -77,7 +77,7 @@ that the original vault is present before accepting the new session.
 
 | Category | Behavior |
 | --- | --- |
-| Preferences and site settings | On by default. Includes portable home page, search, appearance, accessibility, zoom, autoplay, tracking and content blocking settings, selected site exceptions, the sites that always open in a container (by the container’s name), translation preferences and Global Privacy Control. See `VisitPreferences` and `CopyPreferences` in [SyncRecords.cpp](../src/core/SyncRecords.cpp) for the list. Some changes take effect on the next page load or restart. |
+| Preferences and site settings | On by default. Includes spaces, favourite and pinned web tabs, their folders, portable home page, search, appearance, accessibility, zoom, autoplay, tracking and content blocking settings, selected site exceptions, the sites that always open in a container (by the container’s name), translation preferences and Global Privacy Control. See `VisitPreferences` and `CopyPreferences` in [SyncRecords.cpp](../src/core/SyncRecords.cpp) for the list. Some changes take effect on the next page load or restart. |
 | Bookmarks | On by default. Includes folders, ordering, separators and bookmark metadata in both roots. |
 | Reading List | On by default. The entries travel. Local copies saved for offline reading stay on that device. |
 | Browsing history | Optional. Merges web visits with their timestamps, within the profile's limits. Excludes private browsing and Summit Sync authorization links. |
@@ -85,6 +85,10 @@ that the original vault is present before accepting the new session.
 | Addresses and form history | Optional. Includes saved address records and remembered field values. |
 | Saved website passwords | Optional. Includes Summit's saved website logins. A conflict between different passwords for the same account asks which to keep. Only the account label is displayed. |
 | Eligible Summit passkeys | Optional. Enable before registering a new Summit software passkey. A successful, verified upload marks it backed up. |
+
+A container with a history of its own (air/OS, GNOME and KDE,
+[containers](webextensions-containers.md#a-history-of-its-own-1318)) keeps it on its device:
+its pages, what is typed into its forms and its open tabs.
 
 Local paths, cookies, active sessions, permission grants,
 certificate exceptions, proxies and their passwords, VPN credentials,
@@ -138,7 +142,7 @@ changes, or by itself at most every ten minutes. A sent tab goes at once,
 also when automatic sync is off.
 
 On air/OS the other devices' tabs are in **History › Tabs from Other
-Devices**; **Send Page to Device** is in the File menu, **Send Tab to
+Devices** and in the address field's commands; **Send Page to Device** is in the File menu, **Send Tab to
 Device** in a tab's menu and **Send Link to Device** in a link's (the mobile
 layout has them in its page sheet). A tab that arrives opens in the
 background and the window's notice names the device; without a window there
@@ -155,7 +159,8 @@ In the vault these are records under the settings' prefix,
 `s/openTabs/<device>` and `s/sentTabs/<sender>-<slot>`. A version of Summit
 without the category carries unknown settings along without applying or
 deleting them, so mixed versions can share a vault; a new prefix would have
-made older versions refuse it. The choice is stored apart from the other
+made older versions refuse it. [Space themes](spaces.md) (`s/spaceThemes/<space>`)
+are carried in the same way. The choice is stored apart from the other
 categories in the local account for the same reason. The rules are in
 [SyncTabs.cpp](../src/core/SyncTabs.cpp), and
 [SyncTabs.h](../src/core/SyncTabs.h) says how a front end shows them.
@@ -207,6 +212,25 @@ categories in the local account for the same reason. The rules are in
   password or, when there is one alternative, keep the other password.
   For several alternatives, open Sync on the device with the desired
   password. You can turn off password sync to continue with other data.
+- A file that was lost, damaged or put back from an older copy never counts
+  as a deletion (#961). The profile carries the receipt of the last sync, and
+  a profile without it, or with another one, is joined again: this device
+  takes what the vault has, adds its own, and deletes nothing there. Form
+  history and the sign-in store of Windows remember themselves that they
+  began without a file. Another store of sign-ins tells Sync with
+  `Stores::startedAgain`.
+  A key store of the system's cannot remember it, so Sync keeps a random mark
+  in it, beside the sign-ins, and changes it with them (`Stores::readMark`
+  and `writeMark`, used on air/OS and Linux). Without the mark that Sync knows, both
+  sides are joined again. That also happens once with the first sync of a
+  version that has marks.
+- The same address saved on two devices before they knew of each other
+  becomes one entry, if every field is equal. An equal one that you add
+  later stays.
+- A profile folder that was copied to another computer asks for the sync
+  password there, as the kept keys are protected for the first one. It then
+  goes on as a device of its own (#961): two with one identifier could
+  replace each other's file in the vault.
 - Deleting a synced item propagates its deletion. Turning off a category
   leaves existing data on the drive. Keep independent backups. If the
   vault goes missing or appears older than this device remembers, restore
@@ -229,6 +253,14 @@ categories in the local account for the same reason. The rules are in
    profiles. It receives a vault locator and encrypted objects. Provider
    sessions stay in the local encrypted account. Proton's one-time code,
    original password and optional mailbox password are not kept.
+   The application can give it a proxy, that proxy's exceptions and a DNS
+   over HTTPS server with the first request
+   (`SetHelperNetworkSource`, [network.go](../src/rclone/network.go)).
+   Every request then follows them, redirects too, and one that cannot
+   fails. Otherwise the helper follows its environment.
+   air/OS gives it Preferences › Network (`src/ui/AppNetwork.cpp`), or the
+   proxy of the environment when *Use the system's proxy settings* is chosen. With a
+   proxy script or while the network lock pauses loading, Sync doesn't run and says why.
    WebDAV needs the server password for future requests.
 3. **Encrypt before uploading.** Objects live in
    `Summit Sync/v1/<locator>/`. The locator is a domain-separated SHA-256
@@ -282,6 +314,10 @@ cmake -S . -B build-sync/host -DSUMMIT_SYNC_BIN="$PWD/build-sync"
 cmake --build build-sync/host
 ctest --test-dir build-sync/host -R 'summit_sync_|summit_saved_details' --output-on-failure
 ```
+
+The Linux x86_64 job in the unit test workflow runs the Go transport tests
+and `summit_sync_service`. The latter starts its own WebDAV server on the
+loopback interface with a temporary directory for the drive.
 
 Release builds include the helper and notices. For a native Haiku
 development bundle, build the helper on Linux with air/OS Go and pass

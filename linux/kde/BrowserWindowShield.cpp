@@ -7,6 +7,7 @@
 // Forget This Site.
 #include "BrowserWindow.h"
 #include "core/ExtensionPrivacy.h"
+#include "core/PrivacyStats.h"
 #include "NavigationIcon.h"
 
 #include <QPlainTextEdit>
@@ -60,13 +61,17 @@ QString Summary(Tab& tab, const std::string& site)
     else if (choices.shields.off)
         summary = QStringLiteral("Shields are down: nothing is blocked on this site.");
     else if (summit::ContentBlockingInForce(profile, tab.isPrivate()) == "off")
-        summary = QStringLiteral("Blocking trackers and ads is off in Preferences.");
+        summary = QStringLiteral("Blocking trackers and ads is off in the settings.");
     else if (!browser().protections().blockerAvailable())
         summary = QStringLiteral("The blocker is off (SUMMIT_CONTENT_BLOCKER=0).");
     else
         summary = protections.Stopped() ? Blocked(protections.Stopped()) + QLatin1Char('.') : QStringLiteral("Nothing was blocked on this page.");
     if (!choices.shields.off && !choices.shields.compatibility && protections.cookieNoticeHidden)
         summary += QStringLiteral(" A cookie notice was hidden.");
+    if (!choices.shields.compatibility && !tab.isTor()) {
+        if (const auto change = browser().extensions().blockingChangeText(tab.isPrivate()); !change.empty())
+            summary += QLatin1Char('\n') + qt(change);
+    }
     return summary;
 }
 
@@ -79,7 +84,7 @@ void BrowserWindow::buildShieldButton()
     m_shield->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     m_shield->setAccessibleName(QStringLiteral("Site protections"));
     connect(m_shield, &QToolButton::clicked, this, [this] { showShieldPanel(); });
-    m_toolbar->addWidget(m_shield);
+    m_shieldAction = m_toolbar->addWidget(m_shield);
 }
 
 void BrowserWindow::updateShield()
@@ -99,7 +104,10 @@ void BrowserWindow::updateShield()
             : count ? QStringLiteral("Shields — ") + Blocked(count) : QStringLiteral("Shields — nothing blocked on this page"));
     // The open panel follows the page (a reload after a change in it).
     if (m_shieldSummary && tab && site == m_shieldPanelSite) {
-        m_shieldSummary->setText(Summary(*tab, site));
+        if (const QString summary = Summary(*tab, site); summary != m_shieldSummary->text()) {
+            m_shieldSummary->setText(summary);
+            m_shieldSummary->parentWidget()->adjustSize();
+        }
         const auto text = qt(tab->protections().ReadersText());
         if (text != m_shieldReaders->toPlainText()) {
             m_shieldReaders->setPlainText(text);
@@ -170,6 +178,8 @@ void BrowserWindow::showShieldPanel()
         });
     }
     if (!browser().shieldEditable(*tab)) {
+        if (tab->isTor())
+            label(QStringLiteral("Hardened mode is always on in Tor windows: no JIT, WebAssembly, WebGL or WebRTC."));
         label(QStringLiteral("The site's choices are made in a normal window."));
         show();
         return;
@@ -205,7 +215,6 @@ void BrowserWindow::showShieldPanel()
     layout->addWidget(compatibleRow);
     auto* compatibleNote = label(QStringLiteral("Cookie and fingerprinting protection and the site's user agent and font choices are off too."));
     compatibleNote->setToolTip(compatibilityChanges);
-    compatibleNote->setEnabled(false);
     compatibleNote->setVisible(compatibility);
     connect(reset, &QPushButton::clicked, compatible, [compatible] { compatible->setChecked(false); });
 
@@ -306,20 +315,19 @@ void BrowserWindow::showShieldPanel()
     connect(scripts, &QCheckBox::toggled, panel, [change](bool on) { change("javascript", on ? 0 : -1); });
     // HTTPS-Only (#343): the site's choice, else Preferences'; under it what
     // this page's connection is.
-    const bool continued = browser().siteHttpContinued(tab->url());
+    const bool continued = browser().siteHttpContinued(*tab);
     auto* https = new QCheckBox(QStringLiteral("Only HTTPS"), panel);
-    https->setChecked(!continued && browser().siteHttpsOnly(tab->url()));
+    https->setChecked(!continued && browser().siteHttpsOnly(*tab));
     layout->addWidget(https);
     const bool everywhere = profile.httpsOnly;
     connect(https, &QCheckBox::toggled, panel, [change, everywhere](bool on) {
         // Back to the default where that is what was asked for.
         change("https-only", on ? (everywhere ? -1 : 1) : (everywhere ? 0 : -1));
     });
-    auto* httpsState = label(tab->secure() ? QStringLiteral("This page came over a secure connection (HTTPS).")
-            : continued ? QStringLiteral("Not secure: http allowed for this site until Summit quits.")
+    label(tab->secure() ? QStringLiteral("This page came over a secure connection (HTTPS).")
+            : continued ? tab->isTor() ? QStringLiteral("Not secure: http allowed for this site until the Tor windows close.") : tab->isPrivate() ? QStringLiteral("Not secure: http allowed for this site until the private windows close.") : QStringLiteral("Not secure: http allowed for this site until Summit quits.")
             : tab->url().rfind("https://", 0) == 0 ? QStringLiteral("This page's certificate is not one Summit trusts.")
                                                     : QStringLiteral("Not secure: this page came over http."));
-    httpsState->setEnabled(false);
 
     // Hardened mode protects the computer, not privacy: shields down leave it.
     const auto policy = browser().hardeningFor(*tab);
@@ -402,14 +410,25 @@ void BrowserWindow::showShieldPanel()
     layout->addWidget(reader);
     connect(reader, &QCheckBox::toggled, panel, [change](bool on) { change("reader", on ? 1 : -1); });
 
-    auto* signedIn = new QCheckBox(QStringLiteral("Stay signed in (keep its cookies when Summit clears data as it quits)"), panel);
-    signedIn->setChecked(choices.shields.keepSignedIn);
-    layout->addWidget(signedIn);
-    connect(signedIn, &QCheckBox::toggled, panel, [change](bool on) { change("forget-on-close", on ? 0 : -1); });
+    // #328, #952: kept also when Summit clears data as it quits.
+    auto* closingRow = new QWidget(panel);
+    auto* closingLayout = new QHBoxLayout(closingRow);
+    closingLayout->setContentsMargins(0, 0, 0, 0);
+    auto* closingLabel = new QLabel(QStringLiteral("When its tabs close:"), closingRow);
+    closingLayout->addWidget(closingLabel);
+    auto* closing = new QComboBox(closingRow);
+    closingLabel->setBuddy(closing);
+    closing->addItem(profile.forgetSitesOnClose ? QStringLiteral("Default (forget it)") : QStringLiteral("Default (keep it)"), -1);
+    closing->addItem(QStringLiteral("Forget this site"), 1);
+    closing->addItem(QStringLiteral("Keep it (stay signed in)"), 0);
+    closing->setCurrentIndex(choices.shields.keepSignedIn ? 2 : choices.shields.forgetOnClose ? 1 : 0);
+    closingLayout->addWidget(closing, 1);
+    layout->addWidget(closingRow);
+    connect(closing, &QComboBox::currentIndexChanged, panel, [closing, change](int) { change("forget-on-close", closing->currentData().toInt()); });
 
     auto* forget = new QPushButton(QIcon::fromTheme(QStringLiteral("edit-clear-history")), QStringLiteral("Forget This Site…"), panel);
     layout->addWidget(forget, 0, Qt::AlignLeft);
-    connect(forget, &QPushButton::clicked, this, [this, panel, site] {
+    connect(forget, &QPushButton::clicked, this, [this, panel, site = summit::RegistrableDomain(site)] {
         panel->close();
         confirm("Forget " + site + "?",
             browser().forgetSiteText(site), "Forget", [site](bool forget) {
@@ -417,8 +436,7 @@ void BrowserWindow::showShieldPanel()
                     browser().forgetSite(site);
             });
     });
-    auto* note = label(QStringLiteral("Changes apply as the page loads again."));
-    note->setEnabled(false);
+    label(QStringLiteral("Changes apply as the page loads again."));
     show();
 }
 
@@ -430,7 +448,7 @@ void BrowserWindow::showCertificate(Tab& tab)
         return;
     }
     QDialog dialog(this);
-    dialog.setWindowTitle(QStringLiteral("Connection security — Summit"));
+    dialog.setWindowTitle(QStringLiteral("Connection Security"));
     auto* layout = new QVBoxLayout(&dialog);
     auto* heading = new QLabel(QString::fromStdString(summary.heading), &dialog);
     QFont font = heading->font();

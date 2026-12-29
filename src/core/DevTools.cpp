@@ -1894,8 +1894,11 @@ void Session::ClearStorage(StorageKind kind, const std::string& origin)
         StorageEdit(kind, origin, "DOMStorage.clearDOMStorageItems", "{\"storageId\":" + StorageID(kind, origin) + "}");
         return;
     }
-    if (const auto* area = FindArea(kind, origin))
-        for (const auto cookie : area->cookies) DeleteCookie(cookie);
+    // A copy: the answers replace the list.
+    if (const auto* area = FindArea(kind, origin)) {
+        const auto cookies = area->cookies;
+        for (const auto& cookie : cookies) DeleteCookie(cookie);
+    }
 }
 
 void Session::SetCookie(const Cookie& cookie)
@@ -2133,7 +2136,7 @@ std::string HarArchive(const std::vector<const Request*>& requests, const std::s
         const auto whole = static_cast<std::time_t>(seconds);
         std::tm utc { };
         gmtime_r(&whole, &utc);
-        char buffer[40];
+        char buffer[80];
         std::snprintf(buffer, sizeof buffer, "%04d-%02d-%02dT%02d:%02d:%02d.%03dZ", utc.tm_year + 1900, utc.tm_mon + 1, utc.tm_mday,
             utc.tm_hour, utc.tm_min, utc.tm_sec, static_cast<int>((seconds - static_cast<double>(whole)) * 1000) % 1000);
         return std::string(buffer);

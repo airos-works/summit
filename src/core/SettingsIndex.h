@@ -36,6 +36,8 @@
 #include <string_view>
 #include <vector>
 
+namespace summit::commands { struct Command; }
+
 namespace summit::settings {
 enum Platform : uint32_t { kAirOS = 1, kGNOME = 2, kKDE = 4, kWindows = 8 };
 
@@ -72,4 +74,17 @@ struct Found {
 // Several words match in any order ("tabs restore").
 std::vector<Found> Search(std::string_view typed, Platform, size_t limit = 20,
     const std::function<bool(const Setting&)>& shown = {});
+
+// Below the settings, under "Commands" (#1275): the commands of Preferences ›
+// Shortcuts for the same text, by name, then other words. `shown` leaves out
+// those the front end has no row for there. Choosing one goes to its row, where
+// its keys can be changed; it does not run the command.
+struct FoundCommand {
+    const commands::Command* command = nullptr;
+    double score = 0;
+};
+std::vector<FoundCommand> SearchCommands(std::string_view typed, size_t limit = 10,
+    const std::function<bool(std::string_view id)>& shown = {});
+// "2 settings and 1 command found", for screen readers and an empty result.
+std::string FoundText(size_t settings, size_t commands);
 }

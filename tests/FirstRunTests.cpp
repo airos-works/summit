@@ -77,7 +77,7 @@ int main()
         Expect(!firstrun::Apply(profile, firstrun::Recommended(profile)), "applying again changes nothing");
     }
 
-    // Customise: every choice lands in the profile.
+    // Customize: every choice lands in the profile.
     {
         Profile profile;
         auto choices = firstrun::Recommended(profile);
@@ -87,7 +87,7 @@ int main()
         choices.contentBlocking = "aggressive";
         choices.fingerprintingProtection = false;
         choices.passwords = "1password";
-        Expect(firstrun::Apply(profile, choices), "customised applied");
+        Expect(firstrun::Apply(profile, choices), "customized applied");
         Expect(profile.services.off == std::set<std::string>({"updates", "feeds"}), "connections off (switchable, known ones)");
         Expect(profile.searchEngine == "bing", "search engine");
         Expect(profile.contentBlocking == "aggressive", "blocker level");

@@ -16,8 +16,7 @@ set(SUMMIT_IMPORTED "${SUMMIT_ROOT}/android/wpeview/src/main/cpp/imported")
 file(STRINGS "${SUMMIT_ROOT}/vendor/cld2/sources.list" SUMMIT_CLD2_SOURCES)
 list(TRANSFORM SUMMIT_CLD2_SOURCES PREPEND "${SUMMIT_ROOT}/vendor/cld2/")
 add_library(summit_cld2 STATIC ${SUMMIT_CLD2_SOURCES})
-# CLD2 is C++98-era code: GCC (air/OS) only warns about its narrowing initializers, Clang refuses them.
-target_compile_options(summit_cld2 PRIVATE -w -Wno-c++11-narrowing)
+target_compile_options(summit_cld2 PRIVATE -w)
 
 file(GLOB SUMMIT_CORE_SOURCES CONFIGURE_DEPENDS "${SUMMIT_ROOT}/src/core/*.cpp")
 # air/OS's page scripts (plain text): the click-to-load placeholders (#469).
@@ -50,8 +49,8 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${SUMMIT_FP_SITE
 file(READ "${SUMMIT_FP_SITES_FILE}" SUMMIT_FP_SITES)
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/generated/FingerprintingScriptSites.inc" "R\"summit(${SUMMIT_FP_SITES})summit\"\n")
 
-add_library(summit SHARED SummitCoreJni.cpp SinceLastVisitJni.cpp SyncJni.cpp SignInsJni.cpp SummitExtensionsJni.cpp ScreenProjectionJni.cpp FingerprintingJni.cpp ContentBlockerJni.cpp TorJni.cpp PrivacyJni.cpp
-    PermissionsJni.cpp PrivacyReportJni.cpp OffTheRecordJni.cpp TabsJni.cpp EnergyJni.cpp RoutingJni.cpp CaptureJni.cpp AddressJni.cpp PagesJni.cpp)
+add_library(summit SHARED SummitCoreJni.cpp SinceLastVisitJni.cpp AppNetwork.cpp SyncJni.cpp SignInsJni.cpp SummitExtensionsJni.cpp ScreenProjectionJni.cpp FingerprintingJni.cpp ContentBlockerJni.cpp TorJni.cpp PrivacyJni.cpp
+    PermissionsJni.cpp PrivacyReportJni.cpp OffTheRecordJni.cpp TabsJni.cpp EnergyJni.cpp DownloadsJni.cpp RoutingJni.cpp CaptureJni.cpp AddressJni.cpp PagesJni.cpp SignInQuestionJni.cpp ExternalLinksJni.cpp ShareJni.cpp BookmarkFilesJni.cpp BookmarkEditJni.cpp CrashJni.cpp PageHistoryJni.cpp CertificatesJni.cpp WebAppsJni.cpp PrintJni.cpp PageKeysJni.cpp PullToReloadJni.cpp)
 target_include_directories(summit PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 # android: AAssetManager, for the content blocker's built-in lists.
 target_link_libraries(summit PRIVATE summit_core summit_crypto summit_curl log android)

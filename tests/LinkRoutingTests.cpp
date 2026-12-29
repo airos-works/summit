@@ -79,6 +79,18 @@ int main()
     Expect(Problem(Make(Match::Pattern, "*/x")).empty() && Problem(Make(Match::Site, "localhost")).empty(), "usable");
 
     Expect(FromJson(ToJson(rules)) == rules, "round trip");
+    // A name another device lacks must not turn a private link into an ordinary one.
+    auto priv = Make(Match::Site, "bank.test", true);
+    priv.target = Target::PrivateWindow;
+    priv.container = "Banking";
+    priv.space = "Home";
+    priv.profile = "Work";
+    Rules kept;
+    kept.rules = { priv };
+    kept.fallback = priv;
+    kept = FromJson(ToJson(kept));
+    Expect(kept.rules.size() == 1 && kept.rules[0].container.empty() && kept.rules[0].space.empty() && kept.rules[0].profile == "Work"
+        && kept.fallback.target == Target::PrivateWindow && kept.fallback.container.empty(), "a private window has no container or space");
     Expect(FromJson(nlohmann::json::parse(R"({"rules":[7,{"match":"site","text":"bad host"},{"match":"site","text":"a.test","to":"nowhere"}],"rewrites":"x"})")).rules.size() == 1, "unusable rules go");
     if (!failures) std::cout << "Link routing tests passed\n";
     return failures != 0;

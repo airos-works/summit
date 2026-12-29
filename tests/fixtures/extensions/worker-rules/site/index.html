@@ -1,0 +1,27 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Worker checks</title>
+<p>Extension reply <span id="reply">waiting</span></p>
+<button onclick="check()">Check requests</button>
+<p>Each row shows the control, worker-only and page-only requests in order.</p>
+<pre id="out"></pre>
+<script src="probe.js"></script>
+<script>
+const out = document.getElementById("out");
+let shared;
+const tracker = new URL(location.href).searchParams.has("tracker");
+async function check() {
+    out.textContent = "";
+    function log(name, values) { out.textContent += name + " " + values + "\n"; }
+    log("page", await probe(tracker));
+    shared = new SharedWorker("shared.js");
+    shared.port.onmessage = event => log("shared", event.data);
+    shared.port.postMessage(tracker);
+    await navigator.serviceWorker.register("sw.js");
+    const registration = await navigator.serviceWorker.ready;
+    const channel = new MessageChannel();
+    channel.port1.onmessage = event => log("service", event.data);
+    registration.active.postMessage(tracker, [channel.port2]);
+}
+check().catch(error => out.textContent += error);
+</script>

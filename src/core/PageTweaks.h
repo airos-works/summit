@@ -31,12 +31,21 @@ struct PageTweak {
     bool allowCopy = false;
     // The user's own CSS, sanitised (SanitizeTweakCSS).
     std::string css;
-    bool Empty() const { return !dark && font.empty() && textSize == 100 && !hideSticky && !allowCopy && css.empty(); }
+    // The source travels with the other tweaks. Execution is a local
+    // decision, revoked on any incoming change to the source.
+    std::string script;
+    bool runScript = false, runInPrivate = false;
+    bool Empty() const { return !dark && font.empty() && textSize == 100 && !hideSticky && !allowCopy && css.empty() && script.empty(); }
     bool operator==(const PageTweak&) const = default;
 };
 
 inline constexpr int kMinimumTweakTextSize = 50;
 inline constexpr int kMaximumTweakTextSize = 300;
+inline constexpr size_t kMaximumTweakScript = 32 * 1024;
+bool ValidTweakScript(std::string_view);
+// Only evaluate in a dedicated, unprivileged world in the top frame.
+// A string result is an error to show in the panel, empty for success.
+std::string TweakProgram(const PageTweak&, const std::string& host, bool privateWindow, bool restricted);
 inline constexpr size_t kMaximumTweakCSS = 32 * 1024;
 inline constexpr size_t kMaximumPageTweaks = 2000;
 
@@ -63,8 +72,15 @@ std::string PageTweakStyleSheet(const PageTweak&);
 // The rules that turn a page dark, for the root elements the selector names;
 // DarkPages.h uses them too.
 std::string DarkPageRules(const std::string& root);
-// The host's script, for the browser's isolated world at document start in
-// the top frame ("" when it needs none).
+// The host's scripts, for document start in the top frame ("" for none):
+// own for the browser's isolated world; page for the page's, since only a
+// script there can change what the page's Event does. Neither leaves a name
+// on window (#789).
+struct PageTweakScriptParts {
+    std::string own, page;
+};
+PageTweakScriptParts PageTweakScripts(const PageTweak&);
+// Both in one.
 std::string PageTweakScript(const PageTweak&);
 // Edit Text: turns the page's designMode on or off; the result is "on" or
 // "off".

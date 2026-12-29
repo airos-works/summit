@@ -1,0 +1,33 @@
+<!doctype html>
+<title>FAIL</title>
+<div></div>
+<script>
+const box = document.querySelector("div");
+const style = getComputedStyle(box);
+const errors = [];
+function check(expected) {
+    if (style.mask !== expected)
+        errors.push("expected " + expected + ", got " + style.mask);
+}
+for (const [mask, expected = mask] of [
+    ["none"],
+    ["alpha"],
+    ["10px 20px / 30px 40px"],
+    ["0% 12px"],
+    ["content-box content-box", "content-box"],
+    ["border-box no-clip", "no-clip"],
+    ["border-box content-box"],
+    ["none, none alpha", "none, alpha"],
+]) {
+    box.style.mask = mask;
+    check(expected);
+}
+box.style.mask = "none, none, none";
+box.style.maskRepeat = "no-repeat, repeat-y";
+box.style.maskMode = "alpha";
+check("no-repeat alpha, repeat-y alpha, no-repeat alpha");
+box.style.mask = "none";
+box.style.maskSize = "contain";
+check("0% 0% / contain");
+document.title = errors.length ? "FAIL " + errors.join(" | ") : "PASS";
+</script>

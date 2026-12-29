@@ -1,0 +1,26 @@
+<!doctype html>
+<style>
+body { font: 20px/24px monospace }
+ol { padding-left: 110px; counter-reset: step 3 }
+li::marker { content: counters(step, ".") " "; counter-increment: step 2 }
+.branch::marker { counter-reset: step }
+.branch::before { content: counters(step, ".") " " }
+.jump::marker { counter-set: step 20 }
+.inside { list-style-position: inside }
+.changed::marker { counter-increment: step 5 }
+</style>
+<ol>
+    <li>first</li>
+    <li class="branch">nested</li>
+    <li>next</li>
+    <li class="jump">set</li>
+    <li>last</li>
+</ol>
+<ol class="inside">
+    <li id="first">updated</li>
+    <li>next</li>
+</ol>
+<script>
+document.body.offsetHeight;
+document.getElementById("first").className = "changed";
+</script>

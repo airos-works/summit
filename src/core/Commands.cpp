@@ -1,12 +1,15 @@
 #include "Commands.h"
 #include "Calculator.h"
+#include "SettingsIndex.h"
+#include "Wording.h"
 #include <algorithm>
 #include <cmath>
 
 namespace summit::commands {
 namespace {
-// Labels as air/OS's menus have them (without "…"); the front ends run their
-// own menu command for each id they support.
+// Labels as the menus have them (without "…"); the front ends run their own
+// menu command for each id they support. On air/OS All() has them in sentence
+// case, as its menus are (#1049).
 const std::vector<Command> kCommands {
     {"new-tab", "New Tab", "open tab", "Mod+T", 0},
     {"new-window", "New Window", "", "Mod+N", 0},
@@ -18,6 +21,10 @@ const std::vector<Command> kCommands {
     {"duplicate-tab", "Duplicate Tab", "clone tab, copy tab", "", kPage},
     {"next-tab", "Next Tab", "", "", 0},
     {"previous-tab", "Previous Tab", "", "", 0},
+    // Mod+Option+Right and Left on air/OS, where Linux desktops have keys of
+    // their own (#685).
+    {"next-space", "Next Space", "switch space, workspace", "Mod+Option+PageDown", kOrdinary},
+    {"previous-space", "Previous Space", "switch space, workspace", "Mod+Option+PageUp", kOrdinary},
     {"rename-tab", "Rename Tab", "name tab, tab title", "", 0},
     {"tab-icon", "Change Tab Icon", "tab emoji", "", 0},
     {"tidy-tabs", "Tidy Tabs", "organize tabs, group tabs by site, sort into groups", "", 0},
@@ -69,7 +76,7 @@ const std::vector<Command> kCommands {
     {"show-reading-list", "Show Reading List", "reading list, read later", "", 0},
     {"feeds", "Show Feeds", "rss, atom, news feeds", "", 0},
     {"privacy-report", "Privacy Report", "trackers blocked, privacy statistics", "", 0},
-    {"copy-clean-link", "Copy Clean Link", "copy link without tracking", "Mod+Shift+L", kPage},
+    {"copy-clean-link", "Copy Clean Link", "copy link without tracking", "Mod+Shift+Option+L", kPage},
     // Mod+Shift+C on Linux; Mod+Option+C on air/OS, where Mod+Shift+C
     // selects an element in the page (#644).
     {"copy-address", "Copy Address", "copy url, copy link", "Mod+Shift+C", kPage},
@@ -85,8 +92,9 @@ const std::vector<Command> kCommands {
     {"compact-mode", "Compact Mode", "hide toolbar, hide tabs, zen mode, auto-hide", "Mod+Option+S", 0},
     {"focus-mode", "Focus Mode", "distraction free, hide everything, frameless", "Mod+Shift+F", 0},
     {"task-manager", "Task Manager", "processes, memory, cpu, activity monitor", "", 0},
+    {"page-tweaks", "Page Tweaks", "site look, custom css, font, dark, sticky header, allow copy, boosts", "", kPage | kNotTor},
     {"lock-private-windows", "Lock Private Windows", "lock private", "", 0},
-    {"preferences", "Preferences", "settings, options", "Mod+,", 0},
+    {"preferences", SUMMIT_SETTINGS, "preferences, settings, options", "Mod+,", 0},
     // Preferences sections (settings search), with what is in them.
     {"settings:general", "General Settings",
         "home page, search engine, default browser, restore session, startup, bookmarks bar, appearance, vertical tabs, updates, bangs", "", 0},
@@ -139,12 +147,16 @@ const std::vector<QuickCreate> kQuickCreates {
 };
 
 constexpr double kHalfLife = 30 * 86400.0;
-constexpr size_t kPrefixLength = 24;
+constexpr size_t kPrefixBytes = 24; // Profile::FromJSON's limit
 constexpr size_t kPrefixesPerCommand = 16;
+constexpr double kForgetBelow = 0.05;
 // Below this a fuzzy match is noise (Zen's threshold for inline actions).
 constexpr double kMinimumScore = 92;
 // A match at a word's start (Score), a synonym's counting 0.9 of it.
 constexpr double kWordStartScore = 4e4;
+// Single settings among the commands: what their match counts, and how many.
+constexpr double kSettingShare = 0.5;
+constexpr size_t kSettingRows = 3;
 // A pick within the last half-life: the command becomes Enter's.
 constexpr double kPreferredWeight = 0.5;
 
@@ -167,9 +179,42 @@ bool WordStart(std::string_view text, size_t at)
     return before == ' ' || before == '-' || before == '/' || before == '(';
 }
 
-double Decay(int64_t age)
+std::string PickKey(std::string_view typed)
 {
-    return std::pow(0.5, std::max<int64_t>(0, age) / kHalfLife);
+    auto key = Lower(typed);
+    if (key.size() > kPrefixBytes) {
+        size_t end = kPrefixBytes;
+        while (end && (static_cast<unsigned char>(key[end]) & 0xc0) == 0x80) --end;
+        key.resize(end);
+    }
+    return key;
+}
+
+double Weight(const Profile::CommandPick& pick, int64_t now)
+{
+    // A saved timestamp can be on either side of the current clock.
+    if (now <= pick.last) return pick.count;
+    const double age = static_cast<double>(now) - static_cast<double>(pick.last);
+    return pick.count * std::exp2(-age / kHalfLife);
+}
+
+double RankingWeight(const Picks& picks, std::string_view query, std::string_view id, int64_t now)
+{
+    if (picks.empty() || query.empty()) return 0;
+    const auto command = picks.find(std::string(id));
+    if (command == picks.end()) return 0;
+    // Typing and backspacing both keep a related choice in view. Use only
+    // the strongest prefix so collecting many variants gives no advantage.
+    double exact = 0, related = 0;
+    for (const auto& [input, pick] : command->second) {
+        if (query == input)
+            exact = Weight(pick, now);
+        else if (!input.empty() && (query.starts_with(input) || input.starts_with(query)))
+            related = std::max(related, Weight(pick, now));
+    }
+    // One related pick can break a near tie between a name and a synonym.
+    // Keep the boost below a recent exact pick, even for a frequent choice.
+    return std::max(exact, related < kForgetBelow ? 0.0 : std::min(0.25, related * 0.2));
 }
 
 template<class Visit>
@@ -194,13 +239,50 @@ double Best(std::string_view typed, std::string_view label, std::string_view syn
 }
 }
 
-const std::vector<Command>& All() { return kCommands; }
+const std::vector<Command>& All()
+{
+#if defined(__HAIKU__)
+    static const std::vector<std::string> labels = [] {
+        std::vector<std::string> made;
+        for (const auto& command : kCommands) made.push_back(SentenceCase(command.label));
+        return made;
+    }();
+    static const std::vector<Command> commands = [] {
+        auto made = kCommands;
+        for (size_t i = 0; i < made.size(); ++i) made[i].label = labels[i];
+        return made;
+    }();
+    return commands;
+#else
+    return kCommands;
+#endif
+}
 const std::vector<QuickCreate>& QuickCreates() { return kQuickCreates; }
+
+const std::vector<Command>& Settings()
+{
+    // The ids live as long as the program, as the registry's literals.
+    static const std::vector<std::string> ids = [] {
+        std::vector<std::string> made;
+        for (const auto& setting : settings::All()) made.push_back("setting:" + std::string(setting.id));
+        return made;
+    }();
+    static const std::vector<Command> rows = [] {
+        std::vector<Command> made;
+        for (size_t i = 0; i < ids.size(); ++i)
+            if (std::none_of(kCommands.begin(), kCommands.end(), [&](const auto& command) { return command.id == ids[i]; }))
+                made.push_back({ids[i], settings::All()[i].label, settings::All()[i].synonyms, "", 0});
+        return made;
+    }();
+    return rows;
+}
 
 const Command* Find(std::string_view id)
 {
-    for (const auto& command : kCommands)
-        if (command.id == id) return &command;
+    for (const auto* list : {&All(), id.starts_with("setting:") ? &Settings() : nullptr})
+        if (list)
+            for (const auto& command : *list)
+                if (command.id == id) return &command;
     return nullptr;
 }
 
@@ -244,17 +326,17 @@ double Score(std::string_view typedText, std::string_view nameText)
 
 void RecordPick(Picks& picks, std::string_view typed, std::string_view id, int64_t now)
 {
-    auto prefix = Lower(typed);
+    auto prefix = PickKey(typed);
     if (prefix.empty() || id.empty() || id.size() > 64) return;
-    if (prefix.size() > kPrefixLength) prefix.resize(kPrefixLength);
     auto& prefixes = picks[std::string(id)];
     auto& pick = prefixes[prefix];
-    pick.count = pick.count * Decay(now - pick.last) + 1;
+    pick.count = Weight(pick, now) + 1;
     pick.last = now;
     // Keep the strongest few prefixes per command.
+    std::erase_if(prefixes, [now](const auto& entry) { return Weight(entry.second, now) < kForgetBelow; });
     while (prefixes.size() > kPrefixesPerCommand) {
         auto weakest = std::min_element(prefixes.begin(), prefixes.end(), [&](const auto& a, const auto& b) {
-            return a.second.count * Decay(now - a.second.last) < b.second.count * Decay(now - b.second.last);
+            return Weight(a.second, now) < Weight(b.second, now);
         });
         prefixes.erase(weakest);
     }
@@ -262,12 +344,10 @@ void RecordPick(Picks& picks, std::string_view typed, std::string_view id, int64
 
 double PickWeight(const Picks& picks, std::string_view typed, std::string_view id, int64_t now)
 {
-    auto prefix = Lower(typed);
-    if (prefix.size() > kPrefixLength) prefix.resize(kPrefixLength);
     const auto command = picks.find(std::string(id));
     if (command == picks.end()) return 0;
-    const auto pick = command->second.find(prefix);
-    return pick == command->second.end() ? 0 : pick->second.count * Decay(now - pick->second.last);
+    const auto pick = command->second.find(PickKey(typed));
+    return pick == command->second.end() ? 0 : Weight(pick->second, now);
 }
 
 std::vector<Suggestion> Suggest(std::string_view typedText, const Where& where, const Picks& picks, int64_t now, size_t limit,
@@ -278,7 +358,9 @@ std::vector<Suggestion> Suggest(std::string_view typedText, const Where& where, 
     while (!typed.empty() && typed.front() == ' ') typed.remove_prefix(1);
     while (!typed.empty() && typed.back() == ' ') typed.remove_suffix(1);
     if (typed.empty() || typed.size() > 256) return rows;
-    if (auto result = Calculate(typed)) {
+    auto result = Calculate(typed);
+    if (!result) result = ConvertUnits(typed);
+    if (result) {
         Suggestion row{*result, "= " + *result, Suggestion::Kind::Calculator};
         rows.push_back(std::move(row));
     }
@@ -294,26 +376,49 @@ std::vector<Suggestion> Suggest(std::string_view typedText, const Where& where, 
             if (score >= kWordStartScore)
                 found.push_back({std::string(create.url), std::string(create.label), Suggestion::Kind::QuickCreate, score});
         }
-    for (const auto& command : kCommands) {
+    for (const auto& command : All()) {
         if (!Available(command, where) || (supported && !supported(command.id))) continue;
         double score = Best(typed, command.label, command.synonyms);
         if (score < kMinimumScore) continue;
-        // Chosen before for this text: ahead of commands that only match.
-        score *= 1 + PickWeight(picks, typed, command.id, now);
+        score *= 1 + RankingWeight(picks, lower, command.id, now);
         Suggestion row{{}, std::string(command.label), Suggestion::Kind::Command, score};
         row.command = command.id;
         row.label = shortcut ? shortcut(command.id) : std::string();
         found.push_back(std::move(row));
     }
+    // Every other setting this front end has, by the start of its name or of
+    // a word in it; behind the commands that match as well, and a few only.
+    if (supported && typed.size() >= 3) {
+        std::vector<Suggestion> settings;
+        for (const auto& setting : Settings()) {
+            const double match = Best(typed, setting.label, setting.synonyms);
+            if (match < kWordStartScore || !supported(setting.id)) continue;
+            Suggestion row{{}, std::string(setting.label), Suggestion::Kind::Command,
+                match * kSettingShare * (1 + RankingWeight(picks, lower, setting.id, now))};
+            row.command = setting.id;
+            settings.push_back(std::move(row));
+        }
+        std::stable_sort(settings.begin(), settings.end(), [](const auto& a, const auto& b) { return a.score > b.score; });
+        if (settings.size() > kSettingRows) settings.resize(kSettingRows);
+        for (auto& row : settings) found.push_back(std::move(row));
+    }
     std::stable_sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.score > b.score; });
+    // A page of Preferences and a setting on it can have one name ("Site
+    // permissions"): once, the better match (#1330).
+    for (size_t i = 0; i < found.size(); ++i)
+        found.erase(std::remove_if(found.begin() + i + 1, found.end(), [name = Lower(found[i].title)](const auto& row) { return Lower(row.title) == name; }), found.end());
     if (found.size() > limit) found.resize(limit);
     // Chosen for this text at least once lately (a weight of one: one pick
     // within the half-life): the front ends put it first, where Enter runs it.
-    for (auto& row : found)
-        if (row.kind == Suggestion::Kind::Command && PickWeight(picks, typed, row.command, now) >= kPreferredWeight) {
-            row.preferred = true;
-            break;
-        }
+    // A longer query can only match a truncated key. Never let that
+    // approximation select a command on Enter.
+    if (lower.size() <= kPrefixBytes) {
+        for (auto& row : found)
+            if (row.kind == Suggestion::Kind::Command && PickWeight(picks, typed, row.command, now) >= kPreferredWeight) {
+                row.preferred = true;
+                break;
+            }
+    }
     for (auto& row : found) rows.push_back(std::move(row));
     return rows;
 }

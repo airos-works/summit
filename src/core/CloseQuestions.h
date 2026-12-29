@@ -30,6 +30,13 @@ struct ClosingState {
 };
 // Nothing to ask: nullopt.
 std::optional<CloseQuestion> AskBeforeClosing(Closing, const ClosingState&, const Profile&);
+// Pages say that what was typed or changed on them may be lost (their
+// beforeunload): one question for all that close together. No page is named,
+// as the window asked in can be another kind than the page's.
+struct PagesQuestion {
+    std::string title, text, leave, stay; // stay is the safe answer
+};
+PagesQuestion AskBeforeLosingChanges(size_t pages, size_t closing); // closing: tabs that go, at least pages
 // What Don't Ask Again does.
 void StopAsking(Closing, Profile&);
 

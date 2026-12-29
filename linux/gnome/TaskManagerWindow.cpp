@@ -128,7 +128,12 @@ void Act(TaskManager* manager, const char* action)
     if (!row)
         return;
     const auto item = *row;
-    const std::string error = taskmanager::Act(Browser::shared(), item, action);
+    const std::string error = taskmanager::Act(Browser::shared(), item, action,
+        [](const std::string& title, const std::string& message, const std::string& accept, std::function<void(bool)> answer) {
+            // Over this window, which stays above the browser's.
+            if (sOpen)
+                ConfirmOver(sOpen->window, title, message, accept, std::move(answer));
+        });
     if (!error.empty())
         adw_toast_overlay_add_toast(ADW_TOAST_OVERLAY(manager->toasts), adw_toast_new(error.c_str()));
     else if (!strcmp(action, "show") && !item.tabs.empty()) {
@@ -156,6 +161,10 @@ GtkWidget* Button(TaskManager* manager, const char* label, const char* action)
 void ShowTaskManager(GtkWindow* parent)
 {
     if (sOpen) {
+        // Over the window it is asked for in now: that one may stay above
+        // others (#841).
+        if (parent)
+            gtk_window_set_transient_for(GTK_WINDOW(sOpen->window), parent);
         gtk_window_present(GTK_WINDOW(sOpen->window));
         return;
     }

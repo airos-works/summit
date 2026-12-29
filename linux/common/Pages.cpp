@@ -1,6 +1,7 @@
 #include "common/Pages.h"
 
 #include "common/Browser.h"
+#include "core/LogText.h"
 #include "core/TestingSwitches.h"
 #include "core/Address.h"
 #include "core/BookmarkIO.h"
@@ -23,11 +24,6 @@ namespace {
 std::string NoIcon(const std::string&)
 {
     return {};
-}
-
-std::string Count(size_t count, const char* one, const char* many)
-{
-    return std::to_string(count) + " " + (count == 1 ? one : many);
 }
 
 // "summit:bookmarks?query=12&section=1": the smart folder's id and section.
@@ -55,41 +51,6 @@ std::string BookmarkQueryURL(int64_t id, unsigned section)
     return std::string(summit::kBookmarksPage) + "?query=" + std::to_string(id) + (section ? "&section=" + std::to_string(section) : "");
 }
 
-summit::BookmarkNode ExpandForMenu(const summit::BookmarkNode& node, const summit::Bookmarks& bookmarks,
-    const std::vector<summit::PageRecord>& history, std::vector<std::string>& ancestors, bool expandQueries)
-{
-    summit::BookmarkNode shown = node;
-    shown.children.clear();
-    if (summit::IsBookmarkQueryURL(node.url) && (expandQueries || summit::IsBookmarkFolderQueryURL(node.url))) {
-        shown.folder = true;
-        auto note = [&shown](const std::string& text) {
-            summit::BookmarkNode item;
-            item.title = text;
-            shown.children.push_back(std::move(item));
-        };
-        const std::string identity = node.url + "\n" + node.origin.scope;
-        if (ancestors.size() >= 8 || std::find(ancestors.begin(), ancestors.end(), identity) != ancestors.end()) {
-            note("This smart folder contains a circular query.");
-            return shown;
-        }
-        auto result = summit::QueryBookmarks(node.url, bookmarks, history, node.origin);
-        ancestors.push_back(identity);
-        for (size_t index = 0; index < result.items.size(); ++index) {
-            auto child = ExpandForMenu(result.items[index], bookmarks, history, ancestors, expandQueries && result.expandQueries);
-            if (result.visitTimes.size() == result.items.size())
-                child.title = (child.title.empty() ? child.url : child.title) + " — " + summit::FormatBookmarkVisitTime(result.visitTimes[index]);
-            shown.children.push_back(std::move(child));
-        }
-        ancestors.pop_back();
-        if (shown.children.empty())
-            note(result.error.empty() ? "No results" : result.error);
-        return shown;
-    }
-    for (const auto& child : node.children)
-        shown.children.push_back(ExpandForMenu(child, bookmarks, history, ancestors, expandQueries));
-    return shown;
-}
-
 bool IsBookmarksPage(const std::string& url)
 {
     return url == summit::kBookmarksPage || BookmarkQuery(url);
@@ -98,8 +59,7 @@ bool IsBookmarksPage(const std::string& url)
 // Whether the tab shows the page (an address of it).
 bool Shows(const Tab& tab, const char* page)
 {
-    const char* current = tab.view() ? webkit_web_view_get_uri(tab.view()) : nullptr;
-    const std::string url = current ? current : tab.url();
+    const std::string& url = tab.url();
     return !strcmp(page, summit::kBookmarksPage) ? IsBookmarksPage(url) : url == page;
 }
 
@@ -132,24 +92,13 @@ constexpr size_t kMaxSourceBytes = 64 * 1024 * 1024;
 summit::BookmarkNode Pages::menuFolder(const summit::BookmarkNode& folder, const summit::Bookmarks& bookmarks,
     const std::vector<summit::PageRecord>& history)
 {
-    std::vector<std::string> ancestors;
-    return ExpandForMenu(folder, bookmarks, history, ancestors, true);
+    return summit::BookmarkMenuFolder(folder, bookmarks, history);
 }
 
 std::vector<std::string> Pages::smartFolderPages(const summit::BookmarkNode& folder, const summit::Bookmarks& bookmarks,
     const std::vector<summit::PageRecord>& history)
 {
-    std::vector<std::string> urls;
-    if (!summit::IsBookmarkQueryURL(folder.url))
-        return urls;
-    for (const auto& item : summit::QueryBookmarks(folder.url, bookmarks, history, folder.origin).items) {
-        if (urls.size() >= 50)
-            break;
-        if (item.folder || item.separator || item.url.empty() || summit::IsBookmarkQueryURL(item.url) || item.url.rfind("javascript:", 0) == 0)
-            continue;
-        urls.push_back(item.url);
-    }
-    return urls;
+    return summit::SmartFolderPages(folder, bookmarks, history);
 }
 
 Pages::Pages(Browser& browser)
@@ -183,7 +132,7 @@ void Pages::installHistoryScript(WebKitWebView* view)
                     for (const auto& tab : window->tabs()) {
                         if (!tab->view() || webkit_web_view_get_user_content_manager(tab->view()) != manager
                             || !Shows(*tab, kHistoryPage)) continue;
-                        const auto page = SelectHistoryPage(self->fBrowser.profile().history, *query, [](const std::string& text) {
+                        const auto page = SelectHistoryOf(self->fBrowser.historySources(), *query, [](const std::string& text) {
                             g_autofree char* folded = g_utf8_strdown(text.c_str(), text.size());
                             return std::string(folded);
                         });
@@ -203,7 +152,7 @@ std::optional<std::string> Pages::page(const std::string& url)
 {
     auto& profile = fBrowser.profile();
     if (url == summit::kHistoryPage)
-        return summit::RenderHistoryPage(profile.history, std::time(nullptr), NoIcon);
+        return summit::RenderHistoryDocument(summit::SelectHistoryOf(fBrowser.historySources()), std::time(nullptr), NoIcon);
     if (url == summit::kBookmarksPage)
         return summit::RenderBookmarksPage(profile.bookmarks, NoIcon, summit::BookmarkPageToken(fToken));
     if (auto query = BookmarkQuery(url))
@@ -237,7 +186,7 @@ std::string Pages::viewSource(Tab& tab)
         GError* error = nullptr;
         guchar* bytes = webkit_web_resource_get_data_finish(WEBKIT_WEB_RESOURCE(object), result, &length, &error);
         if (!bytes) {
-            g_warning("Summit: page source of %s: %s", asked->url.c_str(), error ? error->message : "no data");
+            g_warning("Summit: page source of %s: %s", log::Address(asked->url), error ? log::Private(error->message) : "no data");
             g_clear_error(&error);
             bytes = static_cast<guchar*>(g_malloc0(1));
             length = 0;
@@ -288,52 +237,7 @@ void Pages::addSource(uint64_t windowId, uint64_t tabId, const std::string& url,
 std::string Pages::sourcePage(const std::string& id) const
 {
     auto found = std::find_if(fSources.begin(), fSources.end(), [&](const Source& source) { return source.id == id; });
-    std::string html = "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\">\n<title>";
-    html += found == fSources.end() ? std::string("Page Source") : "Source of " + summit::EscapeHTML(found->url);
-    html += "</title>\n<style>\n"
-        ":root{color-scheme:light dark}\n"
-        "body{margin:0;font:13px/1.5 ui-monospace,\"DejaVu Sans Mono\",monospace;background:#fff;color:#1d2420}\n"
-        "header{position:sticky;top:0;display:flex;gap:16px;align-items:center;padding:7px 14px;"
-        "font:13px system-ui,sans-serif;background:#f3f6f4;border-bottom:1px solid #d9e0dc;z-index:1}\n"
-        "header .url{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#4a5a52}\n"
-        "header a{color:inherit}\n"
-        "ol{margin:0;padding:8px 0;list-style:none;counter-reset:line}\n"
-        "li{counter-increment:line;white-space:pre;padding:0 14px 0 6em;position:relative;min-height:1.5em}\n"
-        "li::before{content:counter(line);position:absolute;left:0;width:4.6em;text-align:right;color:#8a968f;user-select:none}\n"
-        "body:has(#wrap:checked) li{white-space:pre-wrap;overflow-wrap:anywhere}\n"
-        ".note{font:15px system-ui,sans-serif;padding:40px;max-width:40em;margin:auto;color:#4a5a52}\n"
-        "@media (prefers-color-scheme:dark){body{background:#17201c;color:#dfe7e2}"
-        "header{background:#1f2a25;border-color:#2e3a34}header .url{color:#a8b5ae}li::before{color:#66756d}.note{color:#a8b5ae}}\n"
-        "</style></head><body>\n";
-    if (found == fSources.end()) {
-        html += "<p class=\"note\">This page's source is no longer kept. Open the page and choose View Page Source "
-            "again.</p>\n</body></html>\n";
-        return summit::WithPagePolicy(std::move(html));
-    }
-    const bool web = found->url.rfind("http://", 0) == 0 || found->url.rfind("https://", 0) == 0;
-    html += "<header><span class=\"url\">";
-    html += web ? "<a href=\"" + summit::EscapeHTML(found->url) + "\">" + summit::EscapeHTML(found->url) + "</a>" : summit::EscapeHTML(found->url);
-    size_t lines = found->text.empty() ? 0 : 1 + std::count(found->text.begin(), found->text.end(), '\n');
-    if (lines && found->text.back() == '\n')
-        --lines;
-    html += "</span><span>" + Count(lines, "line", "lines") + "</span>"
-        "<label><input type=\"checkbox\" id=\"wrap\"> Wrap Lines</label></header>\n<ol>";
-    html.reserve(html.size() + found->text.size() * 11 / 10 + lines * 10);
-    size_t start = 0;
-    for (size_t line = 0; line < lines; ++line) {
-        size_t end = found->text.find('\n', start);
-        if (end == std::string::npos)
-            end = found->text.size();
-        std::string_view text(found->text.data() + start, end - start);
-        if (!text.empty() && text.back() == '\r')
-            text.remove_suffix(1);
-        html += "<li>";
-        html += summit::EscapeHTML(text);
-        html += "</li>\n";
-        start = end + 1;
-    }
-    html += "</ol>\n</body></html>\n";
-    return summit::WithPagePolicy(std::move(html));
+    return found == fSources.end() ? summit::RenderSourcePage({}, nullptr) : summit::RenderSourcePage(found->url, &found->text);
 }
 
 bool Pages::pageLink(Tab& tab, const std::string& target)
@@ -347,16 +251,16 @@ bool Pages::pageLink(Tab& tab, const std::string& target)
         return false;
     // Only from the page the link belongs to (the page navigating is the
     // view's current one), with this run's token; anything else is ignored.
-    const char* source = tab.view() ? webkit_web_view_get_uri(tab.view()) : nullptr;
-    if (!source)
+    if (!tab.showsPage())
         return true;
+    const std::string& source = tab.url();
     if (bookmarks) {
         auto link = summit::ParseBookmarkPageLink(target);
         if (link && link->token == summit::BookmarkPageToken(fToken) && IsBookmarksPage(source))
             bookmarkLink(tab, *link);
     } else {
         auto link = summit::ParseReadingListPageLink(target);
-        if (link && link->token == fToken && !strcmp(source, summit::kReadingListPage))
+        if (link && link->token == fToken && !strcmp(source.c_str(), summit::kReadingListPage))
             readingListLink(tab, *link);
     }
     return true;
@@ -390,24 +294,20 @@ void Pages::bookmarkLink(Tab& tab, const summit::BookmarkPageLink& link)
     if (action == "import") {
         if (!delegate)
             return;
-        delegate->chooseFile("Import Bookmarks", false, {}, [this, findTab](const std::string& path) {
+        delegate->chooseFile("Import Bookmarks", false, {}, [this, id = tab.window().id()](const std::string& path) {
             if (path.empty())
                 return;
-            std::string message = importBookmarks(path);
-            if (auto* tab = findTab(); tab && tab->window().delegate())
-                tab->window().delegate()->notice(message);
+            fBrowser.importBookmarks(path, [this, id](std::string message) { fBrowser.tell(id, message); });
         });
         return;
     }
     if (action == "export") {
         if (!delegate)
             return;
-        delegate->chooseFile("Export Bookmarks", true, "bookmarks.html", [this, findTab](const std::string& path) {
+        delegate->chooseFile("Export Bookmarks", true, "bookmarks.html", [this, id = tab.window().id()](const std::string& path) {
             if (path.empty())
                 return;
-            std::string message = exportBookmarks(path);
-            if (auto* tab = findTab(); tab && tab->window().delegate())
-                tab->window().delegate()->notice(message);
+            fBrowser.exportBookmarks(path, [this, id](std::string message) { fBrowser.tell(id, message); });
         });
         return;
     }
@@ -416,24 +316,10 @@ void Pages::bookmarkLink(Tab& tab, const summit::BookmarkPageLink& link)
         if (!node || !bookmarks.Parent(link.id))
             return;
         const bool folder = node->folder, separator = node->separator;
-        const size_t inside = folder ? summit::CountBookmarks(*node) : 0;
-        auto remove = [this, id = link.id, folder, separator, findTab]() {
-            if (!fBrowser.profile().bookmarks.Remove(id))
-                return;
-            fBrowser.saveProfile();
-            fBrowser.bookmarksEdited();
+        fBrowser.askDeleteBookmark(link.id, delegate, [folder, separator, findTab] {
             if (auto* tab = findTab(); tab && tab->window().delegate())
                 tab->window().delegate()->notice(folder ? "Folder deleted" : separator ? "Separator deleted" : "Bookmark deleted");
-        };
-        if (folder && inside && delegate) {
-            const std::string question = "Delete the folder “" + node->title + "” and the "
-                + (inside == 1 ? std::string("bookmark") : std::to_string(inside) + " bookmarks") + " in it?";
-            delegate->confirm("Delete Folder", question, "Delete", [remove](bool accepted) {
-                if (accepted)
-                    remove();
-            });
-        } else
-            remove();
+        });
         return;
     }
     if (action == "move") {
@@ -504,78 +390,6 @@ void Pages::refresh(const char* page)
     }
 }
 
-std::string Pages::importBookmarks(const std::filesystem::path& path)
-{
-    summit::BookmarkImportOptions options;
-    options.sqliteLibrary = "libsqlite3.so.0";
-    // Folders of bookmark files are WebPositive's (air/OS).
-    options.readBookmarkFile = [](const std::filesystem::path&, std::string&, std::string&) { return false; };
-    summit::ImportedBookmarks imported;
-    std::string error;
-    if (!summit::ReadImport(path, options, imported, error))
-        return error.empty() ? "Could not read bookmarks from that file." : error;
-    auto& profile = fBrowser.profile();
-    const std::string folderTitle = "Imported from " + imported.source;
-    const size_t found = summit::CountBookmarks(imported.bookmarks);
-    auto result = profile.bookmarks.Import(imported.bookmarks, folderTitle, std::time(nullptr));
-    bool historyChanged = false;
-    const size_t pages = profile.ImportHistory(imported.history, &historyChanged);
-    if (result.Changed() || historyChanged) {
-        fBrowser.saveProfile();
-        fBrowser.bookmarksEdited();
-        refresh(summit::kHistoryPage);
-    }
-    // As air/OS words it (src/ui/BookmarkImport.cpp).
-    std::string text;
-    if (result.added || result.foldersAdded || result.separatorsAdded) {
-        std::string items;
-        auto describe = [&](size_t count, const char* singular, const char* plural) {
-            if (count)
-                items += (items.empty() ? "" : ", ") + Count(count, singular, plural);
-        };
-        describe(result.added, "bookmark", "bookmarks");
-        describe(result.foldersAdded, "folder", "folders");
-        describe(result.separatorsAdded, "separator", "separators");
-        text = "Imported " + items + " from " + imported.source + " into the folder “" + folderTitle + "” in Other Bookmarks.";
-    } else if (!result.updated && found && result.duplicates == found)
-        text = "Nothing new to import: every bookmark from " + imported.source + " is bookmarked already.";
-    else if (!result.updated && (found || imported.history.empty()))
-        text = "There were no new bookmarks to import from " + imported.source + ".";
-    if (result.updated)
-        text += (text.empty() ? "" : " ") + std::string("Updated bookmark metadata on ") + Count(result.updated, "existing item", "existing items") + ".";
-    if (result.Changed() && result.duplicates)
-        text += " " + std::to_string(result.duplicates) + (result.duplicates == 1 ? " was already bookmarked." : " were already bookmarked.");
-    if (result.unsupported)
-        text += " " + Count(result.unsupported, "bookmark", "bookmarks")
-            + " could not be kept: Summit bookmarks web addresses, files, javascript: bookmarklets and place: smart folders.";
-    if (result.overLimit)
-        text += " Some items did not fit: Summit keeps at most " + std::to_string(summit::kMaxBookmarks) + " bookmarks.";
-    if (pages)
-        text += (text.empty() ? "" : " ") + std::string("Added ") + Count(pages, "page", "pages") + " to History.";
-    return text.empty() ? "Nothing to import." : text;
-}
-
-std::string Pages::exportBookmarks(const std::filesystem::path& path)
-{
-    const auto& bookmarks = fBrowser.profile().bookmarks;
-    const std::string html = summit::WriteNetscapeBookmarks(bookmarks);
-    const auto temporary = path.string() + ".tmp";
-    {
-        std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
-        file << html;
-        if (!file.flush()) {
-            std::remove(temporary.c_str());
-            return "Could not export the bookmarks: " + std::string(strerror(errno));
-        }
-    }
-    if (std::rename(temporary.c_str(), path.c_str()) != 0) {
-        std::remove(temporary.c_str());
-        return "Could not export the bookmarks: " + std::string(strerror(errno));
-    }
-    const size_t count = bookmarks.Count();
-    return "Exported " + std::to_string(count) + (count == 1 ? " bookmark to " : " bookmarks to ") + path.filename().string();
-}
-
 // ---------------------------------------------------------------- Reading List
 
 std::filesystem::path Pages::readingListFolder() const
@@ -621,11 +435,8 @@ std::string Pages::addReadingListItem(const std::string& url, const std::string&
     std::vector<std::string> dropped;
     auto& list = fBrowser.profile().readingList;
     const std::string id = summit::AddToReadingList(list, url, title, std::time(nullptr), &dropped);
-    std::error_code ignored;
-    for (const auto& gone : dropped) {
-        if (summit::IsReadingListID(gone))
-            std::filesystem::remove(readingListFolder() / summit::ReadingListArchiveName(gone), ignored);
-    }
+    for (const auto& gone : dropped)
+        summit::RemoveReadingListArchive(readingListFolder(), gone);
     if (!id.empty())
         readingListChanged();
     return id;
@@ -763,7 +574,6 @@ void Pages::readingListLink(Tab& tab, const summit::ReadingListPageLink& link)
         openReadingListItem(tab, link.id, link.action == "offline");
         return;
     }
-    std::error_code ignored;
     if (link.action == "read" || link.action == "unread") {
         auto* item = summit::FindReadingListItem(list, link.id);
         if (!item)
@@ -773,8 +583,7 @@ void Pages::readingListLink(Tab& tab, const summit::ReadingListPageLink& link)
         auto removed = std::erase_if(list, [&](const summit::ReadingListItem& item) { return item.id == link.id; });
         if (!removed)
             return;
-        if (summit::IsReadingListID(link.id))
-            std::filesystem::remove(readingListFolder() / summit::ReadingListArchiveName(link.id), ignored);
+        summit::RemoveReadingListArchive(readingListFolder(), link.id);
     } else if (link.action == "clear-read") {
         std::vector<std::string> gone;
         for (const auto& item : list) {
@@ -784,10 +593,8 @@ void Pages::readingListLink(Tab& tab, const summit::ReadingListPageLink& link)
         if (gone.empty())
             return;
         std::erase_if(list, [](const summit::ReadingListItem& item) { return item.read != 0; });
-        for (const auto& id : gone) {
-            if (summit::IsReadingListID(id))
-                std::filesystem::remove(readingListFolder() / summit::ReadingListArchiveName(id), ignored);
-        }
+        for (const auto& id : gone)
+            summit::RemoveReadingListArchive(readingListFolder(), id);
     } else
         return;
     readingListChanged();

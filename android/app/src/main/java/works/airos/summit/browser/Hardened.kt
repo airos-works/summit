@@ -10,7 +10,7 @@ import works.airos.summit.core.SummitCore
  * PDF.js, ...). Settings › Privacy selects chosen sites, unfamiliar sites or every site. A site's own choice (the shield's
  * switch) turns it on or off there. The engine applies it to main-frame http(s) navigations from what each context is
  * told here: "*" for every site, then each site's choice, from the profile (core SiteShields, shared with air/OS's
- * profile.json). Only persistent sessions get exact-host familiarity exceptions (#517).
+ * profile.json). Only persistent sessions get exact-host familiarity exceptions (#517). Tor tabs are always hardened.
  */
 class Hardened {
   private val contexts = mutableMapOf<WebContext, Boolean>()
@@ -24,6 +24,14 @@ class Hardened {
     give(context)
     if (persistent) for (host in familiar)
       FingerprintingNative.setHardenedSitePolicy(context.networkSessionHandle, "/$host", 0)
+  }
+
+  /**
+   * Tor tabs: always and for every site, before the context's first page. Neither Settings nor a site's choice reaches this
+   * context, as it is not one of `contexts`.
+   */
+  fun torContextCreated(context: WebContext) {
+    FingerprintingNative.setHardenedSitePolicy(context.networkSessionHandle, "*", 1)
   }
 
   fun contextEnded(context: WebContext) {
@@ -79,6 +87,7 @@ class Hardened {
     familiar = next
   }
 
+  /** Whether the shield offers the site's own choice. */
   fun applies(tab: Tab): Boolean = !tab.private && !tab.tor && tab.visit == null && !tab.extensionPage &&
     (tab.url.startsWith("https://") || tab.url.startsWith("http://"))
 }

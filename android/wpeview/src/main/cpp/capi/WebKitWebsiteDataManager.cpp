@@ -103,11 +103,31 @@ private:
             webkit_favicon_database_clear(database);
     }
 
-    // A removal of the data of one site, from the fetch of the data of every site to the end of the removal.
+    // Names of website data, one per line.
+    static std::set<std::string> namesOf(jstring text)
+    {
+        // The JNI::String must outlive its content, whose release uses the Java string.
+        auto javaText = JNI::String(text);
+        auto content = javaText.getContent();
+        const std::string lines = content ? content.get() : "";
+        std::set<std::string> names;
+        size_t start = 0;
+        while (start <= lines.size()) {
+            size_t end = lines.find('\n', start);
+            if (end == std::string::npos)
+                end = lines.size();
+            if (end > start)
+                names.insert(lines.substr(start, end - start));
+            start = end + 1;
+        }
+        return names;
+    }
+
+    // A removal of the data of some sites, from the fetch of the data of every site to the end of the removal.
     struct SiteRemoval {
         JNI::GlobalRef<JNIWebKitWebsiteDataManagerCallbackHolder> holder;
         WebKitWebsiteDataTypes types;
-        std::string site;
+        std::set<std::string> sites;
     };
 
     static void commitResult(const JNI::GlobalRef<JNIWebKitWebsiteDataManagerCallbackHolder>& holder, gboolean result)
@@ -138,7 +158,7 @@ private:
         for (GList* item = allData; item; item = g_list_next(item)) {
             auto* data = static_cast<WebKitWebsiteData*>(item->data);
             const char* name = webkit_website_data_get_name(data);
-            if (name && removal->site == name)
+            if (name && removal->sites.count(name))
                 siteData = g_list_prepend(siteData, data);
         }
         if (siteData) {
@@ -198,22 +218,9 @@ private:
     static void nativeClearExcept(JNIEnv* env, jobject, jlong nativePtr, jint typesToRemove, jstring keptSites,
         JNIWebKitWebsiteDataManagerCallbackHolder callbackHolder)
     {
-        auto javaSites = JNI::String(keptSites);
-        auto sitesContent = javaSites.getContent();
-        std::set<std::string> kept;
-        std::string lines = sitesContent ? sitesContent.get() : "";
-        size_t start = 0;
-        while (start <= lines.size()) {
-            size_t end = lines.find('\n', start);
-            if (end == std::string::npos)
-                end = lines.size();
-            if (end > start)
-                kept.insert(lines.substr(start, end - start));
-            start = end + 1;
-        }
         auto types = static_cast<WebKitWebsiteDataTypes>(typesToRemove);
         auto* removal = new ExceptRemoval {
-            JNI::GlobalRef<JNIWebKitWebsiteDataManagerCallbackHolder>(env, callbackHolder), types, std::move(kept)};
+            JNI::GlobalRef<JNIWebKitWebsiteDataManagerCallbackHolder>(env, callbackHolder), types, namesOf(keptSites)};
         webkit_website_data_manager_fetch(
             JNI::from_jlong<WebKitWebsiteDataManager>(nativePtr), types, nullptr, onFetchExceptReady, removal);
     }
@@ -221,13 +228,10 @@ private:
     static void nativeRemoveForSite(JNIEnv* env, jobject, jlong nativePtr, jint typesToRemove, jstring site,
         JNIWebKitWebsiteDataManagerCallbackHolder callbackHolder)
     {
-        // The JNI::String must outlive its content, whose release uses the Java string.
-        auto javaSite = JNI::String(site);
-        auto siteContent = javaSite.getContent();
         auto types = static_cast<WebKitWebsiteDataTypes>(typesToRemove);
         auto* removal = new SiteRemoval {JNI::GlobalRef<JNIWebKitWebsiteDataManagerCallbackHolder>(env, callbackHolder),
-            types, siteContent ? siteContent.get() : ""};
-        // WebKit has no call that fetches or removes the data of one site, so this fetches the data of every site.
+            types, namesOf(site)};
+        // WebKit has no call that fetches or removes the data of some sites, so this fetches the data of every site.
         webkit_website_data_manager_fetch(
             JNI::from_jlong<WebKitWebsiteDataManager>(nativePtr), types, nullptr, onFetchForSiteReady, removal);
     }

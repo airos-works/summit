@@ -12,8 +12,8 @@ constexpr const char* kStyle = R"css(
   padding: 10px 12px 10px 10px; border-radius: 999px; background: #fff; color: #1f2328;
   box-shadow: 0 8px 28px rgba(0, 0, 0, .18), 0 0 0 1px rgba(0, 0, 0, .08);
   font: 400 14px/1.35 system-ui, -apple-system, "Noto Sans", "DejaVu Sans", sans-serif;
-  text-align: left; animation: summit-offer-in .18s ease-out; }
-@keyframes summit-offer-in { from { opacity: 0; transform: translate(-50%, -8px); } }
+  text-align: left; animation: card-in .18s ease-out; }
+@keyframes card-in { from { opacity: 0; transform: translate(-50%, -8px); } }
 .logo { flex: none; width: 48px; height: 48px; border-radius: 50%; display: flex;
   align-items: center; justify-content: center; overflow: hidden; background: #eef4fa;
   box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .06); }
@@ -34,11 +34,11 @@ constexpr const char* kStyle = R"css(
   margin: auto; padding: 30px 30px 24px; border: none; border-radius: 18px; overflow: auto;
   background: #fff; color: #1f2328; box-shadow: 0 24px 70px rgba(0, 0, 0, .38), 0 0 0 1px rgba(0, 0, 0, .08);
   font: 400 14px/1.45 system-ui, -apple-system, "Noto Sans", "DejaVu Sans", sans-serif;
-  text-align: center; animation: summit-modal-in .2s ease-out; }
-.modal::backdrop { background: rgba(12, 17, 24, .55); backdrop-filter: blur(3px); animation: summit-fade-in .2s ease-out; }
+  text-align: center; animation: modal-in .2s ease-out; }
+.modal::backdrop { background: rgba(12, 17, 24, .55); backdrop-filter: blur(3px); animation: fade-in .2s ease-out; }
 .modal.quiet, .modal.quiet::backdrop { animation: none; }
-@keyframes summit-modal-in { from { opacity: 0; transform: translateY(14px) scale(.97); } }
-@keyframes summit-fade-in { from { opacity: 0; } }
+@keyframes modal-in { from { opacity: 0; transform: translateY(14px) scale(.97); } }
+@keyframes fade-in { from { opacity: 0; } }
 .modal .logo { width: 80px; height: 80px; margin: 0 auto 16px; }
 .modal .logo svg { width: 70px; height: 70px; }
 .modal .title { margin: 0 0 8px; font-size: 21px; font-weight: 650; line-height: 1.3; overflow-wrap: anywhere; }
@@ -65,15 +65,19 @@ constexpr const char* kStyle = R"css(
 constexpr const char* kScript = R"js((() => {
 const offer = %OFFER%;
 const item = offer ? offer.item || location.href : '';
-// What the page shows, without the links' secret (the page can read the
-// host's attributes): the same offer again on the same page changes nothing.
+// The same offer again on the same page changes nothing.
 const shown = offer ? JSON.stringify([offer.name, offer.detail, offer.label, offer.store, offer.modal]) : '';
+// What is on the page is kept in this world, where the page cannot see it:
+// its element has no attribute that says whose it is (#789).
+const old = globalThis.summitStoreOffer;
 let declined = false, replacing = false;
-for (const old of document.querySelectorAll('[data-summit-extension-offer]')) {
-  if (offer && old.dataset.summitOfferShown === shown && old.dataset.summitOfferPage === location.href) return 'kept';
-  if (offer && old.dataset.summitOfferItem === item && old.hasAttribute('data-summit-offer-declined')) declined = true;
-  if (old.hasAttribute('data-summit-offer-open')) replacing = true;
-  old.remove();
+if (old) {
+  const there = old.host.isConnected;
+  if (offer && there && old.shown === shown && old.page === location.href) return 'kept';
+  if (offer && old.item === item && old.declined) declined = true;
+  replacing = there && old.open;
+  old.host.remove();
+  delete globalThis.summitStoreOffer;
 }
 if (!offer || !document.documentElement) return 'removed';
 const build = (node) => {
@@ -89,10 +93,7 @@ const make = (tag, className, text) => {
   return element;
 };
 const host = document.createElement('div');
-host.setAttribute('data-summit-extension-offer', '');
-host.dataset.summitOfferItem = item;
-host.dataset.summitOfferShown = shown;
-host.dataset.summitOfferPage = location.href;
+const state = globalThis.summitStoreOffer = { host, item, shown, page: location.href, declined, open: false };
 host.style.setProperty('all', 'initial', 'important');
 const root = host.attachShadow({ mode: 'closed' });
 const sheet = new CSSStyleSheet();
@@ -134,7 +135,6 @@ const showCard = () => {
   root.appendChild(card);
 };
 if (!offer.modal || declined) {
-  if (declined) host.setAttribute('data-summit-offer-declined', '');
   showCard();
   document.documentElement.appendChild(host);
   return 'card';
@@ -161,8 +161,8 @@ let done = false;
 const decline = () => {
   if (done) return;
   done = true;
-  host.setAttribute('data-summit-offer-declined', '');
-  host.removeAttribute('data-summit-offer-open');
+  state.declined = true;
+  state.open = false;
   if (dialog.open) dialog.close();
   dialog.remove();
   showCard();
@@ -177,7 +177,7 @@ dialog.addEventListener('click', event => {
 // After the link has been followed: a link taken out of the document is not.
 install.addEventListener('click', () => setTimeout(decline, 0));
 root.appendChild(dialog);
-host.setAttribute('data-summit-offer-open', '');
+state.open = true;
 document.documentElement.appendChild(host);
 try {
   dialog.showModal();

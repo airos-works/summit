@@ -73,7 +73,7 @@ bool Save(uint32_t groups, const Secrets& expected, const Secrets& after)
 }
 }
 
-sync::Stores SyncStores(FormHistory& forms, bool defaultProfile)
+sync::Stores SyncStores(FormHistory& forms, bool defaultProfile, const std::string& folder)
 {
     sync::Stores stores;
     stores.forms = &forms;
@@ -88,6 +88,8 @@ sync::Stores SyncStores(FormHistory& forms, bool defaultProfile)
                 && (!(groups & sync::Passkeys) || ReadPasskeys(data.passkeys));
         };
         stores.save = Save;
+        stores.readMark = [folder](std::string& mark) { return ReadSyncMark(folder, mark); };
+        stores.writeMark = [folder](const std::string& mark) { return WriteSyncMark(folder, mark); };
     }
     return stores;
 }

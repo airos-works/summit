@@ -129,8 +129,8 @@ private fun Favorites(browser: Browser, tab: Tab) {
 @Composable
 private fun Frequent(browser: Browser, tab: Tab) {
   // Not again while the page is shown: tiles that move under the finger open the wrong site.
-  val sites = remember(tab.id) {
-    val list = JSONArray(TabRules.frequentSites(8))
+  val sites = remember(tab.id, browser.ownHistories) {
+    val list = JSONArray(TabRules.frequentSites(8, tab.containerId))
     (0 until list.length()).map { list.getJSONObject(it) }.map { Site(it.getString("title"), it.getString("url")) }
   }
   if (sites.isNotEmpty()) Section("Often visited") { Tiles(browser, tab, sites) }

@@ -1,6 +1,7 @@
 #if SUMMIT_MODERN_WEBKIT
 #include "TabCards.h"
 #include "Chrome.h"
+#include "FontSize.h"
 #include "FeatureMessages.h"
 #include "Messages.h"
 #include <Button.h>
@@ -18,7 +19,6 @@ constexpr uint32 kPinPressed = 'cdpn', kMutePressed = 'cdmt';
 constexpr uint32 kPopupFlags = B_NOT_MOVABLE | B_NOT_CLOSABLE | B_NOT_ZOOMABLE | B_NOT_MINIMIZABLE | B_NOT_RESIZABLE
     | B_WILL_ACCEPT_FIRST_CLICK | B_ASYNCHRONOUS_CONTROLS;
 
-float Scale() { return std::max(1.0f, be_plain_font->Size() / 12.0f); }
 
 // A picture fills the frame from its top left corner, where pages have their
 // headings: what is too high or too wide is cut off at the other ends.
@@ -39,8 +39,8 @@ public:
     PictureView() : BView("tab-card-picture", B_WILL_DRAW)
     {
         SetViewUIColor(B_PANEL_BACKGROUND_COLOR);
-        const float width = std::ceil(kTabPictureWidth * Scale());
-        SetExplicitSize(BSize(width - 1, std::ceil(kTabPictureHeight * Scale()) - 1));
+        const float width = std::ceil(kTabPictureWidth * FontScale());
+        SetExplicitSize(BSize(width - 1, std::ceil(kTabPictureHeight * FontScale()) - 1));
     }
     void SetPicture(std::shared_ptr<const BBitmap> picture)
     {
@@ -58,7 +58,7 @@ private:
 };
 
 TabCardWindow::TabCardWindow(BWindow* owner)
-    : BWindow(BRect(0, 0, 100, 100), "Tab Details", B_BORDERED_WINDOW_LOOK, B_FLOATING_SUBSET_WINDOW_FEEL,
+    : BWindow(BRect(0, 0, 100, 100), "Tab details", B_BORDERED_WINDOW_LOOK, B_FLOATING_SUBSET_WINDOW_FEEL,
         kPopupFlags | B_AVOID_FOCUS | B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE)
     , fOwner(owner)
 {
@@ -70,13 +70,13 @@ TabCardWindow::TabCardWindow(BWindow* owner)
     fAddress = new BStringView("tab-card-address", "");
     fState = new BStringView("tab-card-state", "");
     fState->SetHighUIColor(B_PANEL_TEXT_COLOR, 0.8f);
-    const float width = std::ceil(kTabPictureWidth * Scale()) - 1;
+    const float width = std::ceil(kTabPictureWidth * FontScale()) - 1;
     for (auto* view : { fTitle, fAddress, fState }) {
         view->SetTruncation(view == fAddress ? B_TRUNCATE_MIDDLE : B_TRUNCATE_END);
         view->SetExplicitSize(BSize(width, B_SIZE_UNSET));
     }
-    fPin = new BButton("tab-card-pin", "Unpin Tab", new BMessage(kPinPressed));
-    fMute = new BButton("tab-card-mute", "Unmute Tab", new BMessage(kMutePressed));
+    fPin = new BButton("tab-card-pin", "Unpin tab", new BMessage(kPinPressed));
+    fMute = new BButton("tab-card-mute", "Unmute tab", new BMessage(kMutePressed));
     BLayoutBuilder::Group<>(this, B_VERTICAL, B_USE_SMALL_SPACING)
         .SetInsets(B_USE_SMALL_INSETS)
         .Add(fPicture)
@@ -105,9 +105,9 @@ void TabCardWindow::ShowTab(const TabCardInfo& info, BRect tab, bool beside, boo
     fTitle->SetText(info.title.c_str());
     fAddress->SetText(info.address.c_str());
     fState->SetText(info.state.c_str());
-    fPin->SetLabel(info.pinned ? "Unpin Tab" : "Pin Tab");
+    fPin->SetLabel(info.pinned ? "Unpin tab" : "Pin tab");
     fPin->SetEnabled(info.canPin);
-    fMute->SetLabel(info.muted ? "Unmute Tab" : "Mute Tab");
+    fMute->SetLabel(info.muted ? "Unmute tab" : "Mute tab");
     if (same && !focus) return;
     InvalidateLayout(true);
     Layout(true);
@@ -177,10 +177,10 @@ public:
     {
         SetViewColor(B_TRANSPARENT_COLOR);
     }
-    float CardWidth() const { return std::ceil(200 * Scale()); }
-    float CardHeight() const { return std::ceil(200 * Scale() * kTabPictureHeight / kTabPictureWidth) + TextHeight(); }
-    float TextHeight() const { return std::ceil(28 * Scale()); }
-    float Gap() const { return std::ceil(12 * Scale()); }
+    float CardWidth() const { return std::ceil(200 * FontScale()); }
+    float CardHeight() const { return std::ceil(200 * FontScale() * kTabPictureHeight / kTabPictureWidth) + TextHeight(); }
+    float TextHeight() const { return std::ceil(28 * FontScale()); }
+    float Gap() const { return std::ceil(12 * FontScale()); }
     void SetCards(std::vector<SwitcherCard> cards, int64 selected, int columns)
     {
         fCards = std::move(cards);
@@ -219,7 +219,7 @@ public:
                 // No picture yet: the site, under its icon at twice the
                 // size it has in the strip.
                 const float middle = std::floor((picture.left + picture.right) / 2);
-                const float half = card.icon ? std::ceil(16 * Scale()) : 0;
+                const float half = card.icon ? std::ceil(16 * FontScale()) : 0;
                 const float top = std::floor((picture.top + picture.bottom) / 2 - half - height.ascent / 2);
                 if (card.icon) {
                     SetDrawingMode(B_OP_ALPHA);
@@ -269,7 +269,7 @@ private:
 };
 
 TabSwitcherWindow::TabSwitcherWindow(BWindow* owner)
-    : BWindow(BRect(0, 0, 99, 99), "Tab Switcher", B_NO_BORDER_WINDOW_LOOK, B_FLOATING_SUBSET_WINDOW_FEEL, kPopupFlags | B_AVOID_FOCUS)
+    : BWindow(BRect(0, 0, 99, 99), "Tab switcher", B_NO_BORDER_WINDOW_LOOK, B_FLOATING_SUBSET_WINDOW_FEEL, kPopupFlags | B_AVOID_FOCUS)
 {
     AddToSubset(owner);
     fView = new CardsView(owner);

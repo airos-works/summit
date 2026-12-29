@@ -16,6 +16,7 @@
 #include <QToolTip>
 #include <QTreeWidget>
 #include <QVBoxLayout>
+#include <QWindow>
 
 #include <string>
 #include <string_view>
@@ -63,7 +64,6 @@ public:
         layout->addWidget(m_list, 1);
         auto* bar = new QHBoxLayout;
         m_summary = new QLabel(QStringLiteral("Measuring…"), this);
-        m_summary->setEnabled(false);
         bar->addWidget(m_summary, 1);
         m_reload = new QPushButton(QStringLiteral("&Reload"), this);
         m_unload = new QPushButton(QStringLiteral("&Unload"), this);
@@ -143,7 +143,12 @@ private:
         if (!row)
             return;
         const auto item = *row;
-        const std::string error = taskmanager::Act(Browser::shared(), item, action);
+        const std::string error = taskmanager::Act(Browser::shared(), item, action,
+            [dialog = QPointer<QWidget>(this)](const std::string& title, const std::string& message, const std::string& accept,
+                std::function<void(bool)> answer) {
+                if (dialog)
+                    confirmOver(dialog, title, message, accept, std::move(answer));
+            });
         if (!error.empty())
             QToolTip::showText(m_summary->mapToGlobal(QPoint(0, 0)), Text(error), m_summary);
         if (std::string_view(action) == "show")
@@ -170,6 +175,14 @@ void showTaskManager(QWidget* parent)
         // A window of its own (not the browser window's child: it outlives it).
         sOpen = new TaskManagerDialog(nullptr);
         sOpen->setWindowFlag(Qt::Window);
+    }
+    // Not behind a small window that stays above others (#841).
+    auto* front = qobject_cast<BrowserWindow*>(parent);
+    if (front && !front->window().keepsAbove())
+        front = nullptr;
+    if (auto* handle = sOpen->windowHandle(); front || (handle && handle->transientParent())) {
+        sOpen->hide();
+        BrowserWindow::stayOver(sOpen, front);
     }
     sOpen->show();
     sOpen->raise();

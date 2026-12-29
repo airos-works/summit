@@ -119,18 +119,19 @@ std::string BrowserWindow::McpRequest(const std::string& text)
     // Private and Tor windows only with Preferences › Developer's "Also in
     // private and Tor windows" (#488).
     if (fPrivate && !McpPrivateWindowsAllowed())
-        return fail("private and Tor windows are not open to MCP clients (Preferences › Developer)");
+        return fail("private and Tor windows are not open to MCP clients (Settings › Developer)");
     const std::string action = request.value("action", "");
     const int64 tabID = request.value("tab", int64(0));
+    if (tabID) UsePin(tabID);
     Tab* tab = tabID ? FindTabByID(tabID) : ActiveTab();
     auto tabName = [this](const Tab& tab) { return std::to_string(fKey) + "." + std::to_string(tab.id); };
     // An off-the-record visit's tab (#345) is a private window's for MCP.
     const bool hideOffTheRecord = !McpPrivateWindowsAllowed();
     if (tab && tab->offTheRecord && hideOffTheRecord && action != "summary" && action != "tabs")
-        return fail("off-the-record tabs are not open to MCP clients (Preferences › Developer)");
+        return fail("off-the-record tabs are not open to MCP clients (Settings › Developer)");
     if (action == "summary") {
         json ids = json::array();
-        for (const auto& item : fTabs) ids.push_back(item.id);
+        for (const auto* item : ListedTabs(false)) ids.push_back(item->id);
         return json{{"key", fKey}, {"private", fPrivate}, {"tor", fTor}, {"active", IsActive()}, {"activatedAt", fActivatedAt},
             {"selected", fSelected}, {"tabIds", ids}, {"frame", Rect(Frame())}}.dump();
     }
@@ -144,7 +145,8 @@ std::string BrowserWindow::McpRequest(const std::string& text)
     if (action == "tabs") {
         json tabs = json::array();
         const bigtime_t now = system_time();
-        for (const auto& item : fTabs) {
+        for (const auto* listed : ListedTabs(false)) {
+            const auto& item = *listed;
             if (item.offTheRecord && hideOffTheRecord) {
                 tabs.push_back({{"id", tabName(item)}, {"offTheRecord", true}, {"selected", item.id == SelectedTabID()}});
                 continue;
@@ -328,15 +330,18 @@ std::string BrowserWindow::McpRequest(const std::string& text)
     // As the toolbar's buttons do on an error page (#89): Reload tries the
     // address again, Back shows the page before it.
     if (action == "reload") {
-        if (tab->errorView && !tab->loading) RetryFailedLoad(*tab); else tab->view->Reload();
+        if (tab->errorView && !tab->loading) RetryFailedLoad(*tab); else ReloadPage(*tab, LoadStart::Page);
         return json{{"reloading", tabName(*tab)}}.dump();
     }
     if (action == "stop") { tab->view->Stop(); return json{{"stopped", tabName(*tab)}}.dump(); }
     if (action == "back") {
-        if (!LeaveLoadErrorView(*tab)) tab->view->GoBack();
+        if (!LeaveLoadErrorView(*tab)) {
+            LoadStarts(*tab, LoadStart::Page);
+            tab->view->GoBack();
+        }
         return json{{"back", tabName(*tab)}}.dump();
     }
-    if (action == "forward") { tab->view->GoForward(); return json{{"forward", tabName(*tab)}}.dump(); }
+    if (action == "forward") { LoadStarts(*tab, LoadStart::Page); tab->view->GoForward(); return json{{"forward", tabName(*tab)}}.dump(); }
     if (action == "zoom") {
         const double factor = request.value("factor", 1.0);
         if (!(factor >= 0.25 && factor <= 5)) return fail("zoom factor must be between 0.25 and 5");
@@ -415,7 +420,7 @@ std::string BrowserWindow::McpRequest(const std::string& text)
     if (action == "sidebar_drag") {
         // Testing the tab sidebar: its edge pressed and dragged across by
         // position pixels, synthesized as app_server delivers it.
-        if (!fTabStrip->Vertical()) return fail("the tabs are not in the sidebar (View › Vertical Tabs)");
+        if (!fTabStrip->Vertical()) return fail("the tabs are not in the sidebar (View › Vertical tabs)");
         const BRect bounds = fTabStrip->Bounds();
         const BPoint start(bounds.right - 1, std::floor((bounds.top + bounds.bottom) / 2));
         const BPoint end = start + BPoint(request.value("position", 0.0f), 0);
@@ -567,7 +572,8 @@ std::string BrowserWindow::McpRequest(const std::string& text)
             event.AddInt32("_view_token", _get_object_token_(view));
             PostMessage(&event, view);
         } else if (kind == "text" || kind == "key") {
-            view->MakeFocus(true);
+            // Its keys reach the page below; the user's go to what is shown.
+            if (TabCard(*tab) == view) view->MakeFocus(true);
             auto key = [&](const std::string& bytes, int32 code, char raw) {
                 for (uint32 what : { uint32(B_KEY_DOWN), uint32(B_KEY_UP) }) {
                     BMessage event(what);
@@ -643,6 +649,7 @@ std::string BrowserWindow::McpRequest(const std::string& text)
 
 bool BrowserWindow::McpWithView(int64 id, const std::function<void(BWebKitView&)>& function)
 {
+    if (id) UsePin(id);
     Tab* tab = id ? FindTabByID(id) : ActiveTab();
     if (!tab || !tab->view) return false;
     function(*tab->view);
@@ -667,12 +674,13 @@ bool BrowserWindow::McpIsolated(BMessage* message)
     if (!request.is_object() || request.value("action", "") != "isolated") return false;
     auto fail = [message](const std::string& error) { McpReply(message, json{{"error", error}}); return true; };
     if (fPrivate && !McpPrivateWindowsAllowed())
-        return fail("private and Tor windows are not open to MCP clients (Preferences › Developer)");
+        return fail("private and Tor windows are not open to MCP clients (Settings › Developer)");
     const int64 tabID = request.value("tab", int64(0));
+    if (tabID) UsePin(tabID);
     Tab* tab = tabID ? FindTabByID(tabID) : ActiveTab();
     if (!tab) return fail("This window has no tab " + std::to_string(tabID));
     if (tab->offTheRecord && !McpPrivateWindowsAllowed())
-        return fail("off-the-record tabs are not open to MCP clients (Preferences › Developer)");
+        return fail("off-the-record tabs are not open to MCP clients (Settings › Developer)");
     if (!tab->view || tab->errorView || tab->safetyView || !AgentPage(tab->url))
         return fail("The tab shows no web page (an error, a Summit page or an unloaded tab): open or reload one");
     if (fMcpIsolated.size() >= kMcpIsolatedMost) return fail("Too many page scripts are waiting in this window");

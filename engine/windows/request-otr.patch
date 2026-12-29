@@ -1,0 +1,58 @@
+--- a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
++++ b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
+@@ -414,7 +414,7 @@
+         return;
+     }
+ 
+-#if PLATFORM(HAIKU) && USE(SUMMIT)
++#if (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT)
+     // Request-OTR (#345): a page whose response asks to be visited off the
+     // record stores nothing before the browser has asked the user: its
+     // cookies wait for the response policy (invokeDidReceiveResponse).
+@@ -635,7 +635,7 @@
+ void NetworkDataTaskCurl::invokeDidReceiveResponse()
+ {
+     didReceiveResponse(ResourceResponse(m_response), NegotiatedLegacyTLS::No, PrivateRelayed::No, std::nullopt, [this, protectedThis = Ref { *this }](PolicyAction policyAction) {
+-#if PLATFORM(HAIKU) && USE(SUMMIT)
++#if (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT)
+         // Request-OTR (#345): kept only for a page that is shown or saved.
+         if (auto cookies = std::exchange(m_offTheRecordCookiesHaiku, std::nullopt); cookies && policyAction != PolicyAction::Ignore
+             && m_state != State::Canceling && m_state != State::Completed)
+--- a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.h
++++ b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.h
+@@ -37,6 +37,9 @@
+ #include <WebCore/NetworkLoadMetrics.h>
+ #include <WebCore/SharedBuffer.h>
+ #endif
++#if PLATFORM(WIN) && USE(SUMMIT)
++#include <WebCore/CurlResponse.h>
++#endif
+ #include <wtf/FileHandle.h>
+ #include <wtf/MonotonicTime.h>
+ 
+@@ -115,6 +118,10 @@
+     // Request-OTR (#345): the cookies of a page's response that asks to be
+     // visited off the record wait for the browser's answer; dropped unless
+     // the page is shown (or downloaded).
++    std::optional<std::pair<WebCore::ResourceRequest, WebCore::CurlResponse>> m_offTheRecordCookiesHaiku;
++#endif
++#if PLATFORM(WIN) && USE(SUMMIT)
++    // Request-OTR (#902), as above.
+     std::optional<std::pair<WebCore::ResourceRequest, WebCore::CurlResponse>> m_offTheRecordCookiesHaiku;
+ #endif
+ 
+--- a/Source/WebKit/Shared/API/c/WKURLResponse.cpp
++++ b/Source/WebKit/Shared/API/c/WKURLResponse.cpp
+@@ -64,3 +64,12 @@
+ {
+     return WebKit::toImpl(responseRef)->resourceResponse().expectedContentLength();
+ }
++
++#if PLATFORM(WIN) && USE(SUMMIT)
++// Whether the page asks to be visited off the record (Request-OTR, #902).
++extern "C" WK_EXPORT bool WKSummitURLResponseAsksForOffTheRecord(WKURLResponseRef);
++bool WKSummitURLResponseAsksForOffTheRecord(WKURLResponseRef response)
++{
++    return WebKit::toImpl(response)->resourceResponse().httpHeaderField("Request-OTR"_s).trim(isASCIIWhitespace<char16_t>) == "1"_s;
++}
++#endif

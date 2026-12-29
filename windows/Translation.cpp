@@ -3,9 +3,9 @@
 #include "Menu.h"
 #include "Preferences.h"
 #include "Script.h"
-#include "WindowsTrust.h"
 #include "core/Address.h"
 #include "core/NetworkSettings.h"
+#include "core/OwnRequest.h"
 #include "core/OwnConnections.h"
 #include "core/PageLanguage.h"
 #include <WebKit/WKContextConfigurationRef.h>
@@ -22,7 +22,6 @@
 #include <WebKit/WKUserContentControllerRef.h>
 #include <WebKit/WKWebsiteDataStoreRef.h>
 #include <WebKit/WKWebsiteDataStoreRefCurl.h>
-#include <curl/curl.h>
 #include <nlohmann/json.hpp>
 #include <openssl/evp.h>
 #include <openssl/rand.h>
@@ -31,6 +30,9 @@
 #include <fstream>
 #include <set>
 #include <thread>
+
+// engine/windows/tor.patch: the store gets a network process of its own.
+extern "C" __declspec(dllimport) bool WKSummitWebsiteDataStoreUseOwnNetworkProcess(WKWebsiteDataStoreRef);
 
 namespace summit::win {
 using json = nlohmann::json;
@@ -111,31 +113,18 @@ void fetch(const TranslationModelFile& model, const fs::path& path, const std::a
     if (!OwnConnectionAllowed("translation-models")) throw std::runtime_error(OwnConnectionOffText("translation-models"));
     std::ofstream file(path, std::ios::binary | std::ios::trunc);
     if (!file) throw std::runtime_error("Could not create the language cache file.");
-    std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> handle(curl_easy_init(), curl_easy_cleanup);
-    if (!handle) throw std::runtime_error("Could not start the language download.");
-    auto* easy = handle.get();
+    network::OwnRequest request(model.url);
+    auto* easy = request.Handle();
+    if (!easy) throw std::runtime_error("Could not start the language download.");
     Transfer transfer { file, cancelled, model.size, 0, std::move(progress) };
-    curl_easy_setopt(easy, CURLOPT_URL, model.url.c_str());
-    network::ApplyToCurl(easy, model.url);
-    curl_easy_setopt(easy, CURLOPT_USERAGENT, network::kBackgroundUserAgent);
-    curl_easy_setopt(easy, CURLOPT_PROTOCOLS_STR, "https");
-    curl_easy_setopt(easy, CURLOPT_REDIR_PROTOCOLS_STR, "https");
-    curl_easy_setopt(easy, CURLOPT_SSLVERSION, static_cast<long>(CURL_SSLVERSION_TLSv1_2));
-    curl_easy_setopt(easy, CURLOPT_SSL_OPTIONS, CURLSSLOPT_NATIVE_CA);
-    curl_easy_setopt(easy, CURLOPT_SSL_CTX_FUNCTION, +[](CURL*, void* context, void*) {
-        Summit::enableWindowsRootUpdates(static_cast<ssl_ctx_st*>(context));
-        return CURLE_OK;
-    });
-    curl_easy_setopt(easy, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(easy, CURLOPT_MAXREDIRS, 4L);
+    request.Protocols("https", "https", 4);
+    request.TimeLimit(std::chrono::seconds(180));
     curl_easy_setopt(easy, CURLOPT_ACCEPT_ENCODING, "");
     curl_easy_setopt(easy, CURLOPT_CONNECTTIMEOUT, 15L);
-    curl_easy_setopt(easy, CURLOPT_TIMEOUT, 180L);
     curl_easy_setopt(easy, CURLOPT_LOW_SPEED_LIMIT, 1024L);
     curl_easy_setopt(easy, CURLOPT_LOW_SPEED_TIME, 30L);
     curl_easy_setopt(easy, CURLOPT_FAILONERROR, 1L);
-    curl_easy_setopt(easy, CURLOPT_WRITEDATA, &transfer);
-    curl_easy_setopt(easy, CURLOPT_WRITEFUNCTION, +[](char* data, size_t width, size_t n, void* context) -> size_t {
+    request.Body(+[](char* data, size_t width, size_t n, void* context) -> size_t {
         auto& transfer = *static_cast<Transfer*>(context);
         const size_t bytes = width * n;
         if (transfer.cancelled || bytes > transfer.size - transfer.count || !transfer.file.write(data, std::streamsize(bytes))) return 0;
@@ -145,18 +134,16 @@ void fetch(const TranslationModelFile& model, const fs::path& path, const std::a
             transfer.progress(transfer.count);
         }
         return bytes;
-    });
+    }, &transfer);
     curl_easy_setopt(easy, CURLOPT_NOPROGRESS, 0L);
     curl_easy_setopt(easy, CURLOPT_XFERINFODATA, &transfer);
     curl_easy_setopt(easy, CURLOPT_XFERINFOFUNCTION, +[](void* context, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
         return static_cast<Transfer*>(context)->cancelled ? 1 : 0;
     });
-    const auto done = curl_easy_perform(easy);
-    long status = 0;
-    curl_easy_getinfo(easy, CURLINFO_RESPONSE_CODE, &status);
+    const auto done = request.Perform();
     file.close();
     if (cancelled) return;
-    if (done != CURLE_OK || status != 200) throw std::runtime_error("Could not download language files. Check your connection and try again.");
+    if (done != CURLE_OK || request.Status() != 200) throw std::runtime_error("Could not download language files. Check your connection and try again.");
     if (!file || transfer.count != model.size || !verified(path, model, cancelled))
         throw std::runtime_error("The downloaded language file failed verification. Please try again.");
 }
@@ -425,7 +412,7 @@ void Translation::sampled(Tab& tab, State& state, bool manual, const json& resul
         state.phase = "error";
         state.dismissed = false;
         state.message = !detected.reliable ? "There is not enough text to determine this page’s language."
-            : target.empty()               ? "Choose the language to translate to in Preferences first."
+            : target.empty()               ? "Choose the language to translate to in Settings first."
             : detected.code == target      ? "This page is already in " + TranslationLanguageName(target) + "."
                                            : "Translation from " + TranslationLanguageName(detected.code) + " to " + TranslationLanguageName(target)
                                                  + " is not available.";
@@ -670,7 +657,7 @@ void Translation::menu(Tab& tab, POINT screen)
     }
     menu.separator();
     // Private windows leave no rules behind.
-    const bool kept = !tab.window.privateMode;
+    const bool kept = !tab.unrecorded();
     menu.add(L"&Always translate " + name, run("always"), kept, choices.always.contains(language));
     menu.add(L"&Never translate " + name, run("never"), kept, choices.never.contains(language));
     if (!site.empty()) menu.add(L"Never translate " + PopupMenu::plain(wide(site)), run("never-site"), kept, choices.neverSites.contains(site));
@@ -723,7 +710,7 @@ void Translation::command(Tab& tab, const std::string& command, const std::strin
         else if (TranslationRoute(models(), state.from, state.to).empty())
             fail(tab, "Translation from " + TranslationLanguageName(state.from) + " to " + TranslationLanguageName(state.to) + " is not available.");
         else start(tab);
-    } else if (tab.window.privateMode) return;
+    } else if (tab.unrecorded()) return;
     else if (command == "always") {
         choices.never.erase(language);
         if (flip(choices.always, language) && !state.active) start(tab);
@@ -891,6 +878,9 @@ void Translation::startPage()
     // or settings of other pages.
     auto config = adopt(WKPageConfigurationCreate());
     auto store = adopt(WKWebsiteDataStoreCreateNonPersistentDataStore());
+    // A network process has one proxy for all its sessions: without one of its
+    // own this would be every page's.
+    WKSummitWebsiteDataStoreUseOwnNetworkProcess(store.get());
     WKWebsiteDataStoreDisableNetworkProxySettings(store.get());
     auto preferences = adopt(WKPreferencesCreate());
     WKPreferencesSetDeveloperExtrasEnabled(preferences.get(), false);

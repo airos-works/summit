@@ -4,6 +4,17 @@ import org.json.JSONArray
 
 /** PagesJni.cpp. */
 internal object PagesNative {
+  @JvmStatic external fun pictureOffSites(): String
+  // Automatic Picture in Picture (#719).
+  @JvmStatic external fun pictureScripts(): String
+  @JvmStatic external fun pictureMessage(tab: Long, text: String)
+  @JvmStatic external fun picturePageGone(tab: Long)
+  @JvmStatic external fun pictureTabLeft(tab: Long, url: String, audible: Boolean, muted: Boolean, capturing: Boolean): String
+  @JvmStatic external fun pictureTabShown(tab: Long): Boolean
+  @JvmStatic external fun pictureClosed(byPerson: Boolean)
+  @JvmStatic external fun pictureAllowed(url: String): Boolean
+  @JvmStatic external fun setPictureAllowed(url: String, allowed: Boolean): Boolean
+  // Dark Pages (#739).
   @JvmStatic external fun darkScripts(): String
   @JvmStatic external fun darkPatterns(privateTab: Boolean): String
   @JvmStatic external fun darkMessage(text: String, privateTab: Boolean): Boolean

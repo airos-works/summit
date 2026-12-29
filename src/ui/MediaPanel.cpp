@@ -56,7 +56,7 @@ public:
 class MediaPanel final : public BWindow {
 public:
     MediaPanel(BWindow* owner, BRect anchor)
-        : BWindow(BRect(0, 0, 100, 100), "Media Controls", B_FLOATING_WINDOW_LOOK, B_FLOATING_SUBSET_WINDOW_FEEL,
+        : BWindow(BRect(0, 0, 100, 100), "Media controls", B_FLOATING_WINDOW_LOOK, B_FLOATING_SUBSET_WINDOW_FEEL,
             B_NOT_ZOOMABLE | B_NOT_MINIMIZABLE | B_WILL_ACCEPT_FIRST_CLICK | B_ASYNCHRONOUS_CONTROLS
                 | B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE)
         , fOwner(owner)
@@ -179,12 +179,12 @@ private:
         fPlay->SetLabel(row->GetBool("playing", false) ? "Pause" : "Play");
         fPlay->SetEnabled(volume >= 0 || row->GetBool("playing", false) || row->GetBool("session", false));
         fMute->SetEnabled(row != &empty);
-        fMute->SetLabel(row->GetBool("muted", false) ? "Unmute Tab" : "Mute Tab");
+        fMute->SetLabel(row->GetBool("muted", false) ? "Unmute tab" : "Mute tab");
         fVolume->SetEnabled(volume >= 0);
         fVolume->Refresh(std::max(0, volume), *row);
         fPercent->SetText(volume >= 0 ? (std::to_string(volume) + "%").c_str() : "–");
-        fMicrophone->SetLabel(row->GetBool("microphone", false) ? "Turn On Mic" : "Mute Mic");
-        fCamera->SetLabel(row->GetBool("camera", false) ? "Turn On Camera" : "Turn Off Camera");
+        fMicrophone->SetLabel(row->GetBool("microphone", false) ? "Turn on mic" : "Mute mic");
+        fCamera->SetLabel(row->GetBool("camera", false) ? "Turn on camera" : "Turn off camera");
         auto visible = [](BButton* button, bool show) {
             if (show == button->IsHidden(button)) {
                 if (show) button->Show();
@@ -207,16 +207,16 @@ private:
     BStringView* fPercent = new BStringView("percent", "");
     MediaSlider* fSeek = new MediaSlider("seek", 10000);
     MediaSlider* fVolume = new MediaSlider("volume", 100);
-    BButton* fShow = new BButton("Show Tab", MediaAction("show"));
+    BButton* fShow = new BButton("Show tab", MediaAction("show"));
     BButton* fPlay = new BButton("Pause", MediaAction("toggle"));
-    BButton* fPrevious = new BButton("Previous Track", MediaAction("previous"));
+    BButton* fPrevious = new BButton("Previous track", MediaAction("previous"));
     BButton* fBackward = new BButton("−10 s", MediaAction("backward"));
     BButton* fForward = new BButton("+10 s", MediaAction("forward"));
-    BButton* fNext = new BButton("Next Track", MediaAction("next"));
-    BButton* fMute = new BButton("Mute Tab", MediaAction("mute"));
-    BButton* fPip = new BButton("Picture in Picture", MediaAction("pip"));
-    BButton* fMicrophone = new BButton("Mute Mic", MediaAction("microphone"));
-    BButton* fCamera = new BButton("Turn Off Camera", MediaAction("camera"));
+    BButton* fNext = new BButton("Next track", MediaAction("next"));
+    BButton* fMute = new BButton("Mute tab", MediaAction("mute"));
+    BButton* fPip = new BButton("Picture in picture", MediaAction("pip"));
+    BButton* fMicrophone = new BButton("Mute mic", MediaAction("microphone"));
+    BButton* fCamera = new BButton("Turn off camera", MediaAction("camera"));
 };
 } // namespace
 

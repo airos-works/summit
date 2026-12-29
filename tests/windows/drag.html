@@ -1,0 +1,56 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Drag</title>
+<style>
+body { margin: 0; font: 22px system-ui }
+section { display: flex; gap: 40px }
+div, #field { width: 250px; height: 140px; background: #dfedff; padding: 10px }
+#target { background: #d7f7e6 }
+</style>
+<section><div id="card" draggable="true">Card</div><div id="target">Drop here</div><input id="field" type="file"></section>
+<p><a href="https://example.org/">A link</a> &nbsp; Select and drag this text. <img src="red.avif" width="90" alt="Red"></p>
+<p><a id="download" download="summit-drag.txt">Download a test file</a></p>
+<pre></pre>
+<script>
+// #913. Drop a file here, on the input, then outside both. Only that last
+// drop should open a tab. Escape must end the drag without a drop.
+// #1040. Drag the finished row from Downloads onto both targets. The
+// original must remain in Downloads and both reads must match it.
+const sample = "Summit download drag\n";
+document.getElementById("download").href = URL.createObjectURL(new Blob([sample], {type: "text/plain"}));
+async function checkDownload(file, source) {
+    if (file.name.startsWith("summit-drag"))
+        report(source + (await file.text() === sample ? " matched" : " mismatch"));
+}
+const events = [];
+function report(event) {
+    if (!events.includes(event)) events.push(event);
+    document.title = document.querySelector("pre").textContent = events.join(" ");
+}
+card.ondragstart = e => {
+    events.length = 0;
+    e.dataTransfer.setData("text/plain", "Card");
+    e.dataTransfer.setData("application/x-summit-test", "42");
+};
+for (const type of ["dragstart", "drag", "dragenter", "dragover", "drop", "dragend"])
+    addEventListener(type, e => report(type));
+target.ondragover = e => e.preventDefault();
+target.ondrop = async e => {
+    e.preventDefault();
+    const data = e.dataTransfer;
+    if (data.files.length) {
+        const file = data.files[0];
+        report(file.name + "/" + (await file.arrayBuffer()).byteLength);
+        await checkDownload(file, "drop");
+    } else {
+        const id = data.getData("application/x-summit-test");
+        if (id === "42") target.appendChild(card);
+        report(data.getData("text/plain") + "/" + id);
+    }
+};
+field.onchange = async () => {
+    const file = field.files[0];
+    report("input/" + (await file.arrayBuffer()).byteLength);
+    await checkDownload(file, "input");
+};
+</script>

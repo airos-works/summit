@@ -1,0 +1,33 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Waiting for context loss</title>
+<!-- Run in a fresh process with SUMMIT_CANVAS_RASTER_LOSE_AFTER=40 and
+     SUMMIT_KEEP_STILL_CANVASES=1. Check for the forced loss in the log. -->
+<canvas width="512" height="512"></canvas>
+<script>
+const chart = document.querySelector('canvas');
+const ctx = chart.getContext('2d');
+let events = 0;
+chart.oncontextlost = chart.oncontextrestored = () => ++events;
+ctx.fillStyle = 'red';
+ctx.fillRect(0, 0, chart.width, chart.height);
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+async function check() {
+    await delay(2000);
+    // Drive the raster queue past the simulated reset with unrelated work.
+    const active = document.createElement('canvas');
+    active.width = active.height = 512;
+    const paint = active.getContext('2d');
+    for (let i = 0; i < 60; ++i) {
+        paint.fillRect(i, i, 32, 32);
+        paint.getImageData(i, i, 1, 1);
+        await delay(12);
+    }
+    await delay(500);
+    const pixel = ctx.getImageData(200, 200, 1, 1).data.join(',');
+    await delay(200);
+    document.title = pixel === '255,0,0,255' && !events ? 'PASS' : 'FAIL pixel ' + pixel + ' events ' + events;
+    document.body.append(document.title);
+}
+check().catch(error => document.title = 'FAIL ' + error);
+</script>

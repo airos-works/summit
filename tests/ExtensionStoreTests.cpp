@@ -97,7 +97,9 @@ int main()
     check(script.find("\"item\":\"darkreader\"") != std::string::npos && script.find("\"store\":\"Firefox Add-ons\"") != std::string::npos,
         "item and store");
     check(script.find(token) != std::string::npos && script.find("JSON.stringify([offer.name, offer.detail, offer.label, offer.store, offer.modal])")
-        != std::string::npos, "the host's attributes carry no link secret");
+        != std::string::npos, "what is compared carries no link secret");
+    check(script.find("data-summit") == std::string::npos && script.find("dataset.summit") == std::string::npos
+        && script.find("host.setAttribute(") == std::string::npos, "the element on the page is not marked");
     offer.installed = true;
     offer.disabled = true;
     script = StoreOfferScript(&offer);

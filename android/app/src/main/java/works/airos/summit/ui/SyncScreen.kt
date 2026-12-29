@@ -5,7 +5,6 @@ import android.hardware.biometrics.BiometricManager.Authenticators
 import android.hardware.biometrics.BiometricPrompt
 import android.os.CancellationSignal
 import android.view.WindowManager
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -80,7 +79,6 @@ internal fun SyncScreen(browser: Browser, onDone: () -> Unit) {
       refresh()
     }
   }
-  BackHandler(onBack = onDone)
   val revision = page.getLong("revision")
   val rows = page.getJSONArray("rows")
   key(revision) {
@@ -149,10 +147,7 @@ internal fun SyncScreen(browser: Browser, onDone: () -> Unit) {
 
     IncognitoKeyboard(secret) {
       Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-          Text("Sync", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-          TextButton(onClick = onDone) { Text("Done") }
-        }
+        PanelTitle("Sync", onDone)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
           verticalArrangement = Arrangement.spacedBy(12.dp)) {
           for (i in 0 until rows.length()) {

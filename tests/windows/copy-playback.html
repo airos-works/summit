@@ -1,0 +1,43 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>4K60 copy test</title>
+<style>body { margin: 0 } video { width: 100vw; height: 100vh; object-fit: contain }</style>
+<video muted src="uhd60.mp4" preload="auto" controls></video>
+<script>
+// Serve alongside the 12 s, 720-frame clip. Click the picture for a run.
+// Log the gaps between actual video callbacks separately from page animation.
+const video = document.querySelector('video')
+video.addEventListener('click', async event => {
+    event.preventDefault()
+    await document.documentElement.requestFullscreen()
+    let paint, frame, longestPaint = 0, longestFrame = 0, count = 0
+    const start = performance.now(), gaps = []
+    function onPaint(time) {
+        if (paint !== undefined) longestPaint = Math.max(longestPaint, time - paint)
+        paint = time
+        if (!video.ended) requestAnimationFrame(onPaint)
+    }
+    function onFrame(time, metadata) {
+        if (frame !== undefined) {
+            longestFrame = Math.max(longestFrame, time - frame)
+            if (time - frame > 80)
+                gaps.push([Math.round(time - start), Math.round(time - frame), Math.round(metadata.mediaTime * 1000)])
+        }
+        frame = time
+        ++count
+        if (!video.ended) video.requestVideoFrameCallback(onFrame)
+    }
+    requestAnimationFrame(onPaint)
+    video.requestVideoFrameCallback(onFrame)
+    video.onended = async () => {
+        const quality = video.getVideoPlaybackQuality()
+        const report = { run: location.search, screen: [innerWidth, innerHeight, devicePixelRatio],
+            start: performance.timeOrigin + start, duration: Math.round(performance.now() - start),
+            longestPaint, longestFrame, count, gaps, frames: quality.totalVideoFrames, dropped: quality.droppedVideoFrames }
+        await document.exitFullscreen()
+        document.title = 'Done ' + count
+        await fetch('/result', { method: 'POST', body: JSON.stringify(report) })
+    }
+    await video.play()
+}, { once: true })
+</script>

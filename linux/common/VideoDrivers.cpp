@@ -1,5 +1,6 @@
 // Summit for Linux: video settings for the GPU the interface draws with (VideoDrivers.h).
 #include "VideoDrivers.h"
+#include "core/LogText.h"
 
 #include <dlfcn.h>
 #include <glib.h>
@@ -31,6 +32,22 @@ std::string KernelDriver(const char* node)
     g_free(name);
     g_free(target);
     return driver;
+}
+
+// Whether a DRM device node is an NVIDIA card of the Pascal generation, by its
+// PCI number: GP102 to GP108 are 0x1b00 to 0x1d7f, GP100 0x15f0 to 0x15ff.
+bool IsPascal(const char* node)
+{
+    struct stat info;
+    if (!node || stat(node, &info) || !S_ISCHR(info.st_mode))
+        return false;
+    char path[64];
+    snprintf(path, sizeof(path), "/sys/dev/char/%u:%u/device/device", major(info.st_rdev), minor(info.st_rdev));
+    g_autofree char* text = nullptr;
+    if (!g_file_get_contents(path, &text, nullptr, nullptr))
+        return false;
+    const auto number = strtoul(text, nullptr, 16);
+    return (number >= 0x1b00 && number <= 0x1d7f) || (number >= 0x15f0 && number <= 0x15ff);
 }
 
 // The lowest-numbered render node: GStreamer's VA plugin names the elements of
@@ -175,8 +192,13 @@ void ConfigureVideoForDisplay(WPEDisplay* display)
         g_message("Summit: the OpenH264 library is a stand-in that plays nothing (noopenh264): not used for H.264");
 
     WPEDRMDevice* device = display ? wpe_display_get_drm_device(display) : nullptr;
-    if (!device)
-        return; // pages are drawn on the CPU: the engine uses no DMA-BUFs for video
+    if (!device) {
+        // No GPU: OpenGL runs on the CPU too. Pages are painted by Skia
+        // itself, not through it (VideoDrivers.h). The engine uses no
+        // DMA-BUFs for video.
+        g_setenv("WEBKIT_SKIA_ENABLE_CPU_RENDERING", "1", FALSE);
+        return;
+    }
     const char* node = wpe_drm_device_get_render_node(device);
     if (!node)
         node = wpe_drm_device_get_primary_node(device);
@@ -186,8 +208,13 @@ void ConfigureVideoForDisplay(WPEDisplay* display)
         // WEBKIT_SKIA_ENABLE_CPU_RENDERING=0 paints them on the GPU.
         if (!g_getenv("WEBKIT_SKIA_ENABLE_CPU_RENDERING")) {
             g_setenv("WEBKIT_SKIA_ENABLE_CPU_RENDERING", "1", FALSE);
-            g_message("Summit: %s is driven by NVIDIA's driver: pages are painted on the CPU (WEBKIT_SKIA_ENABLE_CPU_RENDERING=0 paints them on the GPU)", node);
+            g_message("Summit: %s is driven by NVIDIA's driver: pages are painted on the CPU (WEBKIT_SKIA_ENABLE_CPU_RENDERING=0 paints them on the GPU)", log::Plain(node));
         }
+        // Its decoder gives wrong colours for VP9 with 10 bits on this
+        // generation (#810): the engine leaves those videos to the CPU.
+        // SUMMIT_NVIDIA_VP9_8BIT_ONLY=0 or 1 decides for any card.
+        if (IsPascal(node))
+            g_setenv("SUMMIT_NVIDIA_VP9_8BIT_ONLY", "1", FALSE);
         return;
     }
     if (driver != "nouveau")
@@ -199,7 +226,7 @@ void ConfigureVideoForDisplay(WPEDisplay* display)
 
     const char* decoders = g_getenv("SUMMIT_NOUVEAU_VIDEO");
     if (decoders && !strcmp(decoders, "1")) {
-        g_message("Summit: %s is driven by nouveau: its VA-API decoders are used (SUMMIT_NOUVEAU_VIDEO=1)", node);
+        g_message("Summit: %s is driven by nouveau: its VA-API decoders are used (SUMMIT_NOUVEAU_VIDEO=1)", log::Plain(node));
         return;
     }
 
@@ -221,7 +248,7 @@ void ConfigureVideoForDisplay(WPEDisplay* display)
         }
     }
     SetRanks(std::move(ranks));
-    g_message("Summit: %s is driven by nouveau: video is decoded on the CPU (SUMMIT_NOUVEAU_VIDEO=1 uses its VA-API decoders, with fixed drivers)", node);
+    g_message("Summit: %s is driven by nouveau: video is decoded on the CPU (SUMMIT_NOUVEAU_VIDEO=1 uses its VA-API decoders, with fixed drivers)", log::Plain(node));
 }
 
 } // namespace summit::desktop

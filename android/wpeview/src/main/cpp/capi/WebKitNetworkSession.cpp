@@ -32,12 +32,53 @@ extern "C" __attribute__((weak)) void webkit_web_context_set_network_session_for
     WebKitWebContext*, WebKitNetworkSession*);
 // Summit's engine (WebKitNetworkSession.cpp, #515): a network process of the session's own.
 extern "C" __attribute__((weak)) gboolean webkit_summit_network_session_use_own_network_process(WebKitNetworkSession*);
+// The typed sign-ins of a site's hosts go; site is a registrable domain.
+extern "C" __attribute__((weak)) void webkit_summit_network_session_forget_site_sign_ins(
+    WebKitNetworkSession*, const char* site);
 
 DECLARE_JNI_CLASS_SIGNATURE(JNIWebKitNetworkSession, "org/wpewebkit/wpe/WebKitNetworkSession");
 DECLARE_JNI_CLASS_SIGNATURE(
     JNIWebKitNetworkSessionITPSummaryCallbackHolder, "org/wpewebkit/wpe/WebKitNetworkSession$ITPSummaryCallbackHolder");
+DECLARE_JNI_CLASS_SIGNATURE(JNIWebKitNetworkSessionSiteUsesCallbackHolder,
+    "org/wpewebkit/wpe/WebKitNetworkSession$SiteUsesCallbackHolder");
 
 namespace WebKit {
+
+class JNIWebKitNetworkSessionSiteUsesCallbackHolderCache final
+    : public JNI::TypedClass<JNIWebKitNetworkSessionSiteUsesCallbackHolder> {
+public:
+    JNIWebKitNetworkSessionSiteUsesCallbackHolderCache()
+        : JNI::TypedClass<JNIWebKitNetworkSessionSiteUsesCallbackHolder>(true)
+        , m_addUse(getMethod<void(jstring, jlong)>("addUse"))
+        , m_commitResult(getMethod<void(jboolean)>("commitResult"))
+    {
+    }
+
+    void addUse(JNIWebKitNetworkSessionSiteUsesCallbackHolder callbackHolder, const char* host, gint64 seconds) const
+    {
+        auto javaHost = JNI::String(host);
+        if (!m_addUse.invoke(callbackHolder, static_cast<jstring>(javaHost), static_cast<jlong>(seconds)))
+            Logging::logError("cannot pass a use of a site");
+    }
+
+    void onResult(JNIWebKitNetworkSessionSiteUsesCallbackHolder callbackHolder, bool complete) const
+    {
+        if (!m_commitResult.invoke(callbackHolder, static_cast<jboolean>(complete)))
+            Logging::logError("cannot call WebKitNetworkSession site uses callback");
+    }
+
+private:
+    // NOLINTBEGIN(cppcoreguidelines-avoid-const-or-ref-data-members)
+    const JNI::Method<void(jstring, jlong)> m_addUse;
+    const JNI::Method<void(jboolean)> m_commitResult;
+    // NOLINTEND(cppcoreguidelines-avoid-const-or-ref-data-members)
+};
+
+static const JNIWebKitNetworkSessionSiteUsesCallbackHolderCache& getJNIWebKitNetworkSessionSiteUsesCallbackHolderCache()
+{
+    static const JNIWebKitNetworkSessionSiteUsesCallbackHolderCache s_singleton;
+    return s_singleton;
+}
 
 class JNIWebKitNetworkSessionITPSummaryCallbackHolderCache final
     : public JNI::TypedClass<JNIWebKitNetworkSessionITPSummaryCallbackHolder> {
@@ -159,6 +200,10 @@ public:
             JNI::NativeMethod<void(jlong, jboolean)>("nativeSetITPEnabled", nativeSetITPEnabled),
             JNI::NativeMethod<jboolean(jlong)>("nativeIsITPEnabled", nativeIsITPEnabled),
             JNI::NativeMethod<jboolean(jlong)>("nativeIsEphemeral", nativeIsEphemeral),
+            JNI::NativeMethod<void(jlong, jstring)>("nativeForgetSiteSignIns", nativeForgetSiteSignIns),
+            JNI::NativeMethod<void(jlong, jstring, jstring)>("nativeAllowTLSCertificate", nativeAllowTLSCertificate),
+            JNI::NativeMethod<void(jlong, jint, JNIWebKitNetworkSessionSiteUsesCallbackHolder)>(
+                "nativeGetSiteUses", nativeGetSiteUses),
             JNI::NativeMethod<void(jlong, JNIWebKitNetworkSessionITPSummaryCallbackHolder)>(
                 "nativeGetITPSummary", nativeGetITPSummary),
             JNI::StaticNativeMethod<jstring(jstring)>("nativeGetRegistrableDomain", nativeGetRegistrableDomain),
@@ -231,6 +276,17 @@ private:
             JNI::from_jlong<WebKitNetworkSession>(sessionPtr), static_cast<WebKitTLSErrorsPolicy>(policy));
     }
 
+    // Summit (#938): a certificate the user accepted for a host. A site that allows only verified connections refuses it still.
+    static void nativeAllowTLSCertificate(JNIEnv*, jobject, jlong sessionPtr, jstring pem, jstring host)
+    {
+        auto pemString = JNI::String(pem);
+        auto hostString = JNI::String(host);
+        g_autoptr(GTlsCertificate) certificate = g_tls_certificate_new_from_pem(pemString.getContent().get(), -1, nullptr);
+        if (certificate)
+            webkit_network_session_allow_tls_certificate_for_host(
+                JNI::from_jlong<WebKitNetworkSession>(sessionPtr), certificate, hostString.getContent().get());
+    }
+
     static void nativeSetITPEnabled(JNIEnv*, jobject, jlong sessionPtr, jboolean enabled)
     {
         webkit_network_session_set_itp_enabled(JNI::from_jlong<WebKitNetworkSession>(sessionPtr), enabled);
@@ -244,6 +300,73 @@ private:
     static jboolean nativeIsEphemeral(JNIEnv*, jobject, jlong sessionPtr)
     {
         return webkit_network_session_is_ephemeral(JNI::from_jlong<WebKitNetworkSession>(sessionPtr));
+    }
+
+    static void nativeForgetSiteSignIns(JNIEnv*, jobject, jlong sessionPtr, jstring site)
+    {
+        // An engine without the function keeps them until Summit ends.
+        if (!webkit_summit_network_session_forget_site_sign_ins)
+            return;
+        auto javaSite = JNI::String(site);
+        auto siteContent = javaSite.getContent();
+        if (siteContent)
+            webkit_summit_network_session_forget_site_sign_ins(
+                JNI::from_jlong<WebKitNetworkSession>(sessionPtr), siteContent.get());
+    }
+
+    // The cookies with their dates, then the names of the data.
+    struct SiteUsesRequest {
+        JNI::GlobalRef<JNIWebKitNetworkSessionSiteUsesCallbackHolder> holder;
+        WebKitWebsiteDataManager* dataManager;
+        WebKitWebsiteDataTypes types;
+    };
+
+    static void onSiteDataReady(GObject* object, GAsyncResult* result, gpointer userData)
+    {
+        std::unique_ptr<SiteUsesRequest> request(static_cast<SiteUsesRequest*>(userData));
+        const auto& holder = getJNIWebKitNetworkSessionSiteUsesCallbackHolderCache();
+        g_autoptr(GError) error = nullptr;
+        GList* data = webkit_website_data_manager_fetch_finish(WEBKIT_WEBSITE_DATA_MANAGER(object), result, &error);
+        for (GList* item = data; item; item = item->next) {
+            if (const char* name = webkit_website_data_get_name(static_cast<WebKitWebsiteData*>(item->data)))
+                holder.addUse(request->holder.get(), name, -1);
+        }
+        g_list_free_full(data, reinterpret_cast<GDestroyNotify>(webkit_website_data_unref));
+        holder.onResult(request->holder.get(), !error);
+    }
+
+    static void onSiteCookiesReady(GObject* object, GAsyncResult* result, gpointer userData)
+    {
+        std::unique_ptr<SiteUsesRequest> request(static_cast<SiteUsesRequest*>(userData));
+        const auto& holder = getJNIWebKitNetworkSessionSiteUsesCallbackHolderCache();
+        g_autoptr(GError) error = nullptr;
+        GList* cookies = webkit_cookie_manager_get_all_cookies_finish(WEBKIT_COOKIE_MANAGER(object), result, &error);
+        for (GList* item = cookies; item; item = item->next) {
+            auto* cookie = static_cast<SoupCookie*>(item->data);
+            const char* domain = soup_cookie_get_domain(cookie);
+            // 0: a cookie of an older profile, without a date.
+            if (domain && *domain)
+                holder.addUse(request->holder.get(), domain + (*domain == '.'),
+                    std::max<gint64>(0, soup_cookie_get_last_modified(cookie) / G_TIME_SPAN_SECOND));
+        }
+        g_list_free_full(cookies, reinterpret_cast<GDestroyNotify>(soup_cookie_free));
+        if (error) {
+            holder.onResult(request->holder.get(), false);
+            return;
+        }
+        auto* dataManager = request->dataManager;
+        const auto types = request->types;
+        webkit_website_data_manager_fetch(dataManager, types, nullptr, onSiteDataReady, request.release());
+    }
+
+    static void nativeGetSiteUses(JNIEnv* env, jobject, jlong sessionPtr, jint types,
+        JNIWebKitNetworkSessionSiteUsesCallbackHolder callbackHolder)
+    {
+        auto* session = JNI::from_jlong<WebKitNetworkSession>(sessionPtr);
+        webkit_cookie_manager_get_all_cookies(webkit_network_session_get_cookie_manager(session), nullptr,
+            onSiteCookiesReady,
+            new SiteUsesRequest {JNI::GlobalRef<JNIWebKitNetworkSessionSiteUsesCallbackHolder>(env, callbackHolder),
+                webkit_network_session_get_website_data_manager(session), static_cast<WebKitWebsiteDataTypes>(types)});
     }
 
     static void onITPSummaryReady(GObject* object, GAsyncResult* result, gpointer userData)
@@ -293,6 +416,11 @@ static const JNIWebKitNetworkSessionCache& getJNIWebKitNetworkSessionCache()
 void configureWebKitNetworkSessionJNIMappings()
 {
     getJNIWebKitNetworkSessionCache();
+}
+
+void configureWebKitNetworkSessionSiteUsesCallbackHolderJNIMappings()
+{
+    getJNIWebKitNetworkSessionSiteUsesCallbackHolderCache();
 }
 
 void configureWebKitNetworkSessionITPSummaryCallbackHolderJNIMappings()

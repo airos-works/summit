@@ -19,10 +19,10 @@ static bool SameSessionButTitles(const WindowSession& a, const WindowSession& b)
 {
     if (a.pinFolders != b.pinFolders || a.pinFolderOf != b.pinFolderOf) return false;
     if (a.selected != b.selected || a.tabs.size() != b.tabs.size() || a.containers != b.containers
-        || a.pinned != b.pinned || a.pinTargets != b.pinTargets || a.pinTitles != b.pinTitles || a.groups != b.groups || a.tabGroups != b.tabGroups || a.tilings != b.tilings
+        || a.pinned != b.pinned || a.pinTargets != b.pinTargets || a.pinTitles != b.pinTitles || a.pinIDs != b.pinIDs || a.closedPins != b.closedPins || a.groups != b.groups || a.tabGroups != b.tabGroups || a.tilings != b.tilings
         || a.hiddenTabs != b.hiddenTabs || a.tabValues != b.tabValues || a.windowValues != b.windowValues || a.sidebar != b.sidebar
         || a.tabSpaces != b.tabSpaces || a.space != b.space || a.compact != b.compact || a.focus != b.focus
-        || !std::equal(std::begin(a.frame), std::end(a.frame), std::begin(b.frame))) return false;
+        || a.maximized != b.maximized || !std::equal(std::begin(a.frame), std::end(a.frame), std::begin(b.frame))) return false;
     // A tab's back/forward list (#627) is a change like its address.
     for (size_t i = 0; i < a.tabs.size(); ++i)
         if (a.tabs[i].url != b.tabs[i].url || a.tabs[i].sessionState != b.tabs[i].sessionState
@@ -34,10 +34,10 @@ static bool SameSession(const WindowSession& a, const WindowSession& b)
 {
     if (a.pinFolders != b.pinFolders || a.pinFolderOf != b.pinFolderOf) return false;
     if (a.selected != b.selected || a.tabs.size() != b.tabs.size() || a.containers != b.containers
-        || a.pinned != b.pinned || a.pinTargets != b.pinTargets || a.pinTitles != b.pinTitles || a.groups != b.groups || a.tabGroups != b.tabGroups || a.tilings != b.tilings
+        || a.pinned != b.pinned || a.pinTargets != b.pinTargets || a.pinTitles != b.pinTitles || a.pinIDs != b.pinIDs || a.closedPins != b.closedPins || a.groups != b.groups || a.tabGroups != b.tabGroups || a.tilings != b.tilings
         || a.hiddenTabs != b.hiddenTabs || a.tabValues != b.tabValues || a.windowValues != b.windowValues || a.sidebar != b.sidebar
         || a.tabSpaces != b.tabSpaces || a.space != b.space || a.compact != b.compact || a.focus != b.focus
-        || !std::equal(std::begin(a.frame), std::end(a.frame), std::begin(b.frame))) return false;
+        || a.maximized != b.maximized || !std::equal(std::begin(a.frame), std::end(a.frame), std::begin(b.frame))) return false;
     for (size_t i = 0; i < a.tabs.size(); ++i)
         if (a.tabs[i].url != b.tabs[i].url || a.tabs[i].title != b.tabs[i].title || a.tabs[i].sessionState != b.tabs[i].sessionState
             || a.tabs[i].tabName != b.tabs[i].tabName || a.tabs[i].tabIcon != b.tabs[i].tabIcon)
@@ -62,6 +62,8 @@ SharedProfile::SharedProfile(std::filesystem::path path) : fPath(std::move(path)
     fProfile.windows.clear();
     MoveSessionPages();
     if (fWritable) MovePageFiles();
+    // Its records are not read either, so none is written over them.
+    else fProfile.sinceLastVisit.enabled = false;
     fForms = std::make_unique<FormHistory>(fPath.parent_path() / "form-history.json", fWritable);
     fSinceLastVisit = std::make_unique<sincelastvisit::Store>(fPath.parent_path() / "since-last-visit");
     // The tracked pages are read at once (the page menus ask whether a page
@@ -94,14 +96,17 @@ SharedProfile::~SharedProfile()
 void SharedProfile::StartSync(const std::filesystem::path& helper, sync::Stores stores)
 {
     // Asked within Pulse(), where PulseSync() holds fMutex. The sessions hold
-    // ordinary windows only, without the pages that leave no record.
+    // ordinary windows only, without the pages that leave no record. A
+    // container's own history stays here, and so do its open tabs (#1318).
     stores.openTabs = [this] {
         std::vector<sync::SyncedTab> tabs;
         for (const auto& [key, session] : fSessions)
-            for (size_t i = 0; i < session.tabs.size(); ++i)
+            for (size_t i = 0; i < session.tabs.size(); ++i) {
+                if (fContainerHistories && i < session.containers.size() && fContainerHistories->Has(session.containers[i])) continue;
                 tabs.push_back({session.tabs[i].url,
                     // A page still on its way has no title of its own yet.
                     session.tabs[i].title == "Loading…" ? "" : session.tabs[i].title, i < session.lastUsed.size() ? session.lastUsed[i] : 0});
+            }
         return tabs;
     };
     if (fWritable && fLoadError.empty())
@@ -159,7 +164,10 @@ void SharedProfile::SaveLoop()
     rename_thread(find_thread(nullptr), "profile saver");
     std::unique_lock lock(fMutex);
     while (true) {
-        fSaveWanted.wait(lock, [this] { return fSaveRequested || fStopping; });
+        const auto woken = [this] { return fSaveRequested || fStopping; };
+        bool again = false;
+        if (fRetryWait.count()) again = !fSaveWanted.wait_for(lock, fRetryWait, woken);
+        else fSaveWanted.wait(lock, woken);
         if (fStopping) return;
         if (fSaveLazily) {
             fSaveWanted.wait_until(lock, fLazyDeadline, [this] { return fStopping || !fSaveLazily; });
@@ -168,11 +176,11 @@ void SharedProfile::SaveLoop()
         }
         // A page load changes history twice or more within a moment, and a
         // window's session with it: one write takes them all.
-        fSaveWanted.wait_for(lock, std::chrono::milliseconds(250), [this] { return fStopping; });
+        if (!again) fSaveWanted.wait_for(lock, std::chrono::milliseconds(250), [this] { return fStopping; });
         if (fStopping) return;
         // Only tabs' titles changed since the last save: written a minute
         // after it, or sooner with any other change (quitting saves all).
-        if (!fUnsavedOtherChanges) {
+        if (!fUnsavedOtherChanges && !again) {
             fSaveWanted.wait_until(lock, fLastSave + std::chrono::seconds(60), [this] { return fStopping || fUnsavedOtherChanges; });
             if (fStopping) return;
         }
@@ -180,12 +188,26 @@ void SharedProfile::SaveLoop()
         const auto pending = fSyncRevision;
         lock.unlock();
         std::string error;
-        const bool ok = Save(error);
+        // A profile deleted since then does not come back.
+        std::error_code ignored;
+        const auto folder = [&] { return std::filesystem::exists(fPath.parent_path(), ignored); };
+        const bool gone = again && fRetryFolder && !folder();
+        const bool ok = !gone && Write(error);
+        if (!ok && !gone && error.empty()) error = "unknown error";
+        fRetryFolder = !ok && folder();
         lock.lock();
         fSaveError = error;
+        const bool told = fRetryWait.count();
+        fRetryWait = ok || gone ? std::chrono::seconds(0) : std::min(std::chrono::seconds(30), std::max(std::chrono::seconds(1), fRetryWait * 2));
         if (pending && pending == fSyncRevision) {
             fSyncRevision = 0;
             fSync->Saved(ok && fSavedRevision >= pending);
+        }
+        if (ok == told && !gone) {
+            if (!ok) std::fprintf(stderr, "Summit: could not save the profile: %s\n", error.c_str());
+            lock.unlock();
+            if (fTrouble) fTrouble(error);
+            lock.lock();
         }
     }
 }
@@ -194,6 +216,12 @@ std::vector<WindowSession> SharedProfile::SavedWindows() const
 {
     std::lock_guard lock(fMutex);
     return fSavedWindows;
+}
+
+void SharedProfile::SetSavedWindows(std::vector<WindowSession> windows)
+{
+    std::lock_guard lock(fMutex);
+    fSavedWindows = std::move(windows);
 }
 
 void SharedProfile::SetKeepSavedWindows(bool keep)
@@ -209,6 +237,26 @@ bool SharedProfile::KeepingSavedWindows() const
 {
     std::lock_guard lock(fMutex);
     return fKeepSavedWindows;
+}
+
+void SharedProfile::LoadPins(const std::function<std::string(uint32_t)>& containerName)
+{
+    if (!PinsWanted()) return;
+    std::lock_guard lock(fMutex);
+    fProfile.windows = std::move(fSavedWindows);
+    // The windows that open write it.
+    if (summit::LoadPins(fProfile, containerName)) ++fRevision;
+    fSavedWindows = std::exchange(fProfile.windows, {});
+}
+
+void SharedProfile::AdoptPins(WindowSession& window, const std::function<std::string(uint32_t)>& containerName, bool add)
+{
+    if (!PinsWanted()) return;
+    Change([&](Profile& profile) -> uint32 {
+        const bool added = summit::AdoptPins(profile.pins, OrderedSpaces(profile.spaces, profile.spaceContainers), window, containerName, add);
+        LeaveUnusedPins(window, profile.pins);
+        return added ? kSettingsChanged : 0;
+    });
 }
 
 void SharedProfile::RemapSavedContainers(const std::map<uint32_t, uint32_t>& containers)
@@ -353,7 +401,20 @@ static std::vector<std::string> RemovedURLs(const std::set<std::string>& before,
     return removed;
 }
 
-void SharedProfile::ClearHistory(const BMessenger& sender, bool notifyExtensions)
+// With fMutex held. Save() and the backup scrub can both run before
+// the windows receive kHistoryCleared. Forget their cached lists now.
+static void ClearTabHistory(WindowSession& window)
+{
+    for (auto& tab : window.tabs) tab.sessionState.clear();
+}
+
+void SharedProfile::ClearSavedTabHistory()
+{
+    for (auto& window : fSavedWindows) ClearTabHistory(window);
+    for (auto& [key, window] : fSessions) ClearTabHistory(window);
+}
+
+void SharedProfile::ClearHistory(const BMessenger& sender, bool notifyExtensions, bool own)
 {
     // The privacy statistics (#342) say which sites were visited: they go
     // with the history, before the windows hear of it.
@@ -362,17 +423,25 @@ void SharedProfile::ClearHistory(const BMessenger& sender, bool notifyExtensions
     {
         std::lock_guard lock(fMutex);
         fProfile.ClearHistory();
-        for (const auto& bookmark : fProfile.bookmarks.Pages()) {
-            const auto key = FaviconKey(bookmark.url);
+        if (own) ClearOwn([](Profile& records) { records.ClearHistory(); });
+        const auto keepIcon = [&](const std::string& url) {
+            const auto key = FaviconKey(url);
             keep.insert(key);
             keep.insert(key.rfind("www.", 0) == 0 ? key.substr(4) : "www." + key);
-        }
+        };
+        for (const auto& bookmark : fProfile.bookmarks.Pages()) keepIcon(bookmark.url);
+        for (const auto& source : HistorySources())
+            for (const auto& page : *source.history) keepIcon(page.url);
+        ClearSavedTabHistory();
         ++fRevision;
         fUnsavedOtherChanges = true;
     }
     std::string error;
     Save(error);
-    ScrubCopies([](Profile& profile) { profile.ClearHistory(); });
+    ScrubCopies([open = SavedWindowsNow()](Profile& profile) {
+        profile.ClearHistory();
+        profile.ReplaceTabsUsedSince(0, open);
+    });
     const auto directory = fPath.parent_path();
     std::error_code ignored;
     fSinceLastVisit->ForgetAll();
@@ -391,7 +460,7 @@ void SharedProfile::ClearHistory(const BMessenger& sender, bool notifyExtensions
     if (notifyExtensions && fHistoryRemovedHook) fHistoryRemovedHook(true, {});
 }
 
-void SharedProfile::ForgetHistorySince(int64_t since, const BMessenger& sender)
+void SharedProfile::ForgetHistorySince(int64_t since, const BMessenger& sender, bool own)
 {
     PrivacyStatsService::Shared().ForgetSince(since);
     std::vector<std::string> removed;
@@ -399,7 +468,9 @@ void SharedProfile::ForgetHistorySince(int64_t since, const BMessenger& sender)
         std::lock_guard lock(fMutex);
         const auto before = HistoryURLs(fProfile);
         fProfile.ForgetVisitsSince(since);
+        if (own) ClearOwn([since](Profile& records) { records.ForgetVisitsSince(since); });
         removed = RemovedURLs(before, fProfile);
+        ClearSavedTabHistory();
         ++fRevision;
         fUnsavedOtherChanges = true;
     }
@@ -407,11 +478,23 @@ void SharedProfile::ForgetHistorySince(int64_t since, const BMessenger& sender)
     std::string error;
     Save(error);
     fSinceLastVisit->ForgetVisitedBetween(since * 1000, std::numeric_limits<int64_t>::max());
-    ScrubCopies([since](Profile& profile) { profile.ForgetVisitsSince(since); });
+    ScrubCopies([since, open = SavedWindowsNow()](Profile& profile) {
+        profile.ForgetVisitsSince(since);
+        profile.ReplaceTabsUsedSince(since, open);
+    });
     RemoveHistoryPages();
     BMessage details;
     details.AddInt64("history_since", since);
     Announce(kHistoryChanged | kHistoryCleared, sender, std::string(), &details);
+}
+
+std::string SharedProfile::FormsSyncedText() const
+{
+    const auto status = fSync ? fSync->GetStatus() : sync::Status();
+    if (!status.connected) return {};
+    // What is synced is not known until it is unlocked.
+    if (status.locked) return "If form values are synced, they are deleted on your other devices too.";
+    return status.categories & sync::Forms ? "Form values are synced: they are deleted on your other devices too." : "";
 }
 
 void SharedProfile::ForgetSiteHistory(const std::string& site, const BMessenger& sender)
@@ -423,7 +506,9 @@ void SharedProfile::ForgetSiteHistory(const std::string& site, const BMessenger&
         std::lock_guard lock(fMutex);
         const auto before = HistoryURLs(fProfile);
         fProfile.ForgetSiteHistory(site);
+        if (fContainerHistories) fContainerHistories->ForgetSite(site);
         removed = RemovedURLs(before, fProfile);
+        ClearSavedTabHistory();
         ++fRevision;
         fUnsavedOtherChanges = true;
     }
@@ -474,8 +559,13 @@ void SharedProfile::ForgetSite(const std::string& site, const BMessenger& sender
 
 void SharedProfile::ScrubCopies(const std::function<void(Profile&)>& removal)
 {
+    // Of a profile file that could not be read these are the good copies.
+    if (!fWritable) return;
     std::lock_guard saving(fSaveMutex);
-    Profile::ScrubBackups(fPath, removal);
+    Profile::ScrubBackups(fPath, [&](Profile& profile) {
+        removal(profile);
+        for (auto& window : profile.windows) ClearTabHistory(window);
+    });
 }
 
 // Back/forward lists of that time have the pages where they were then.
@@ -528,28 +618,7 @@ void SharedProfile::RemoveHistoryPages() const
 void SharedProfile::ForgetHistoryOf(const std::function<bool(const std::string& url)>& selected, int64_t since, const BMessenger& sender)
 {
     std::vector<std::string> removed;
-    {
-        std::lock_guard lock(fMutex);
-        if (since > 0) {
-            if (!fProfile.ForgetVisitsBetween(since * 1000000, std::numeric_limits<int64_t>::max(), removed, selected)) return;
-        } else {
-            std::erase_if(fProfile.history, [&](const PageRecord& page) {
-                if (!selected(page.url)) return false;
-                removed.push_back(page.url);
-                return true;
-            });
-            auto closedPages = fProfile.ForgetClosedPages([&](const PageRecord& page, int64_t) { return selected(page.url); });
-            if (removed.empty() && !closedPages) return;
-        }
-        ++fRevision;
-        fUnsavedOtherChanges = true;
-    }
-    fSinceLastVisit->ForgetMatching([&](const std::string& key, int64_t lastVisit) {
-        return (since <= 0 || lastVisit >= since * 1000) && selected(key);
-    });
-    std::string error;
-    Save(error);
-    ScrubCopies([selected, since](Profile& profile) {
+    const auto removal = [selected, since](Profile& profile) {
         if (since <= 0) {
             std::erase_if(profile.history, [&](const PageRecord& page) { return selected(page.url); });
             profile.ForgetClosedPages([&](const PageRecord& page, int64_t) { return selected(page.url); });
@@ -558,7 +627,32 @@ void SharedProfile::ForgetHistoryOf(const std::function<bool(const std::string& 
             std::vector<std::string> removed;
             profile.ForgetVisitsBetween(since * 1000000, std::numeric_limits<int64_t>::max(), removed, selected);
         }
+    };
+    const bool own = OwnHistories();
+    {
+        std::lock_guard lock(fMutex);
+        ClearOwn(removal);
+        if (since > 0) {
+            if (!fProfile.ForgetVisitsBetween(since * 1000000, std::numeric_limits<int64_t>::max(), removed, selected) && !own) return;
+        } else {
+            std::erase_if(fProfile.history, [&](const PageRecord& page) {
+                if (!selected(page.url)) return false;
+                removed.push_back(page.url);
+                return true;
+            });
+            auto closedPages = fProfile.ForgetClosedPages([&](const PageRecord& page, int64_t) { return selected(page.url); });
+            if (removed.empty() && !closedPages && !own) return;
+        }
+        ClearSavedTabHistory();
+        ++fRevision;
+        fUnsavedOtherChanges = true;
+    }
+    fSinceLastVisit->ForgetMatching([&](const std::string& key, int64_t lastVisit) {
+        return (since <= 0 || lastVisit >= since * 1000) && selected(key);
     });
+    std::string error;
+    Save(error);
+    ScrubCopies(removal);
     RemoveHistoryPages();
     Announce(kHistoryChanged | kHistoryCleared, sender);
     if (!removed.empty() && fHistoryRemovedHook) fHistoryRemovedHook(false, removed);
@@ -568,13 +662,14 @@ std::set<std::string> SharedProfile::HostsVisitedSince(int64_t since) const
 {
     std::set<std::string> hosts;
     std::lock_guard lock(fMutex);
-    for (const auto& page : fProfile.history) {
-        bool visited = page.visited >= since;
-        for (int64_t time : page.earlier) visited = visited || time >= since;
-        if (!visited) continue;
-        const auto host = FaviconKey(page.url);
-        if (!host.empty()) hosts.insert(host);
-    }
+    for (const auto& source : HistorySources())
+        for (const auto& page : *source.history) {
+            bool visited = page.visited >= since;
+            for (int64_t time : page.earlier) visited = visited || time >= since;
+            if (!visited) continue;
+            const auto host = FaviconHost(page.url);
+            if (!host.empty()) hosts.insert(host);
+        }
     return hosts;
 }
 
@@ -645,6 +740,34 @@ std::vector<WindowSession> SharedProfile::TakeWindowSessions()
 
 bool SharedProfile::Save(std::string& error)
 {
+    const bool saved = Write(error);
+    // The profile's thread goes on trying, and tells of it.
+    if (!saved) SaveSoon();
+    // So does the one of the containers' own histories.
+    if (!fContainerHistories) return saved;
+    const auto own = fContainerHistories->Flush();
+    if (saved) error = own;
+    return saved && own.empty();
+}
+
+std::vector<WindowSession> SharedProfile::SavedWindowsNow() const
+{
+    std::lock_guard lock(fMutex);
+    return WindowsToSave();
+}
+
+// With fMutex held.
+std::vector<WindowSession> SharedProfile::WindowsToSave() const
+{
+    if (fKeepSavedWindows) return fSavedWindows;
+    std::vector<WindowSession> windows;
+    for (const auto& [key, session] : fSessions)
+        if (!session.tabs.empty()) windows.push_back(session);
+    return windows;
+}
+
+bool SharedProfile::Write(std::string& error)
+{
     summit::StallScope scope("profile save", 'save');
     error.clear();
     std::lock_guard saving(fSaveMutex);
@@ -654,12 +777,14 @@ bool SharedProfile::Save(std::string& error)
         std::lock_guard lock(fMutex);
         if (!fWritable || fRevision == fSavedRevision) return true;
         snapshot = fProfile;
-        if (fKeepSavedWindows) snapshot.windows = fSavedWindows;
-        else
-            for (const auto& [key, session] : fSessions)
-                if (!session.tabs.empty()) snapshot.windows.push_back(session);
+        snapshot.windows = WindowsToSave();
         revision = fRevision;
     }
+#if SUMMIT_MODERN_WEBKIT
+    // A tab for every pin, for older versions.
+    if (PinsWanted() && snapshot.pinsKept)
+        WindowsForSaving(snapshot.windows, snapshot.pins, OrderedSpaces(snapshot.spaces, snapshot.spaceContainers), &ContainerNumberOf);
+#endif
     if (!snapshot.Save(fPath, error)) return false;
     std::lock_guard lock(fMutex);
     fSavedRevision = std::max(fSavedRevision, revision);

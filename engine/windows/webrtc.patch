@@ -28,3 +28,131 @@ index 8db32bbd0b..ccae6078ff 100644
  
  set(USE_ANGLE_EGL ON)
  
+diff --git a/Source/WebCore/platform/network/curl/DNSResolveQueueCurl.cpp b/Source/WebCore/platform/network/curl/DNSResolveQueueCurl.cpp
+--- a/Source/WebCore/platform/network/curl/DNSResolveQueueCurl.cpp
++++ b/Source/WebCore/platform/network/curl/DNSResolveQueueCurl.cpp
+@@ -53,6 +53,15 @@
+ #include <wtf/text/MakeString.h>
+ #include <wtf/text/StringBuilder.h>
+ #endif
++#if PLATFORM(WIN)
++#include <winsock2.h>
++#include <ws2tcpip.h>
++#include <wtf/HashMap.h>
++#include <wtf/MainThread.h>
++#include <wtf/NeverDestroyed.h>
++#include <wtf/Threading.h>
++#include <wtf/text/CString.h>
++#endif
+ 
+ namespace WebCore {
+ 
+@@ -250,13 +259,15 @@
+ }
+ #endif
+ 
+-#if PLATFORM(HAIKU)
++#if PLATFORM(HAIKU) || PLATFORM(WIN)
+ // WebRTC resolves the names in ICE candidates and STUN/TURN server URLs here
+ // (NetworkRTCProvider::createResolver): the <uuid>.local names of a peer in
+ // another web process or on another machine, which air/OS's getaddrinfo()
+ // asks the network for with multicast DNS (up to three seconds), and server
+ // names. getaddrinfo() blocks, so each name gets a thread of its own; the
+ // answer is handed over on the main thread unless stopResolve() came first.
++// Windows' getaddrinfo() asks for .local names with multicast DNS too
++// (airos-works/summit#808, #846).
+ static HashMap<uint64_t, DNSCompletionHandler>& pendingResolves()
+ {
+     static NeverDestroyed<HashMap<uint64_t, DNSCompletionHandler>> resolves;
+diff --git a/Source/WebKit/NetworkProcess/webrtc/NetworkMDNSRegister.cpp b/Source/WebKit/NetworkProcess/webrtc/NetworkMDNSRegister.cpp
+--- a/Source/WebKit/NetworkProcess/webrtc/NetworkMDNSRegister.cpp
++++ b/Source/WebKit/NetworkProcess/webrtc/NetworkMDNSRegister.cpp
+@@ -30,6 +30,10 @@
+ 
+ #include "Logging.h"
+ #include "NetworkConnectionToWebProcess.h"
++#if PLATFORM(WIN) && USE(SUMMIT)
++#include "MDNSResponderWin.h"
++#include <WebCore/DNS.h>
++#endif
+ #include <wtf/UUID.h>
+ #include <wtf/text/MakeString.h>
+ 
+@@ -115,8 +119,28 @@
+ }
+ #endif
+ 
++#if PLATFORM(WIN) && USE(SUMMIT)
++// The names of every web process this network process serves: a peer in
++// another tab finds them here, without the network (airos-works/summit#808).
++// They are random, so only who was told one can ask for it. The Tor session
++// has a network process of its own.
++static HashMap<String, String>& registeredNamesSummit()
++{
++    static NeverDestroyed<HashMap<String, String>> names;
++    return names.get();
++}
++#endif
++
+ #if !USE(GLIB)
+-#if PLATFORM(HAIKU)
++#if PLATFORM(WIN) && USE(SUMMIT)
++NetworkMDNSRegister::~NetworkMDNSRegister()
++{
++    for (auto& name : m_registeredNames.keys()) {
++        MDNSResponderWin::singleton().remove(name);
++        registeredNamesSummit().remove(name);
++    }
++}
++#elif PLATFORM(HAIKU)
+ NetworkMDNSRegister::~NetworkMDNSRegister()
+ {
+     // The web process is gone: its names stop being answered now rather than
+@@ -141,7 +165,11 @@
+ 
+ String NetworkMDNSRegister::registeredAddress(const String& name) const
+ {
++#if PLATFORM(WIN) && USE(SUMMIT)
++    return registeredNamesSummit().get(name.convertToASCIILowercase());
++#else
+     return m_registeredNames.get(name);
++#endif
+ }
+ 
+ #if ENABLE_MDNS
+@@ -260,6 +288,9 @@
+         unregisterFromMDNSServer(name);
+ #elif USE(SUMMIT) && OS(ANDROID)
+         MDNSResponderSummit::unregisterName(name);
++#elif PLATFORM(WIN) && USE(SUMMIT)
++        MDNSResponderWin::singleton().remove(name);
++        registeredNamesSummit().remove(name);
+ #endif
+         m_registeredNames.remove(name);
+     }
+@@ -303,8 +334,25 @@
+ {
+     auto name = makeString(WTF::UUID::createVersion4(), ".local"_s);
+ 
++#if PLATFORM(WIN) && USE(SUMMIT)
++    // The process-local route works even when the Windows firewall
++    // denies the LAN responder access to multicast questions (#808).
++    if (!WebCore::IPAddress::fromString(ipAddress)) {
++        MDNS_RELEASE_LOG("registerMDNSName: not an address");
++        completionHandler(name, WebCore::MDNSRegisterError::BadParameter);
++        return;
++    }
++    registeredNamesSummit().set(name, ipAddress);
++    MDNSResponderWin::singleton().add(name, ipAddress);
++    m_registeredNames.add(name, ipAddress);
++    m_perDocumentRegisteredNames.ensure(documentIdentifier, [] {
++        return Vector<String>();
++    }).iterator->value.append(name);
++    completionHandler(name, { });
++#else
+     MDNS_RELEASE_LOG("registerMDNSName not implemented");
+     completionHandler(name, WebCore::MDNSRegisterError::NotImplemented);
++#endif
+ }
+ #endif // !USE(GLIB)
+ #endif // ENABLE_MDNS

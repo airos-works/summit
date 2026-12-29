@@ -1,0 +1,41 @@
+# -*- Mode: Python -*- vi:si:et:sw=4:sts=4:ts=4:syntax=python
+# Summit: cerbero's recipe with a current openh264.
+# tools/android/build-deps.sh copies this into cerbero's recipes.
+
+from cerbero.tools.libtool import LibtoolLibrary
+
+class Recipe(recipe.Recipe):
+    name = 'openh264'
+    version = '2.7.0'
+    url = 'https://github.com/cisco/%(name)s/archive/v%(version)s.tar.gz'
+    tarball_name = 'openh264-%(version)s.tar.gz'
+    tarball_checksum = '5178775c8b440073e70920e97d195efff721c0e56d0a78cc82c919e95d54924d'
+    tarball_dirname = 'openh264-%(version)s'
+    stype = SourceType.TARBALL
+    btype = BuildType.MESON
+    meson_options = {'tests': 'disabled'}
+    licenses = [{License.BSD_2_Clause: ['LICENSE']}]
+    files_libs = ['libopenh264']
+    files_devel = ['include/wels', '%(libdir)s/pkgconfig/openh264.pc']
+    patches = [
+        # https://github.com/cisco/openh264/pull/3804
+        'openh264/0001-link-flags-for-assembly.patch',
+    ]
+
+    def post_install(self):
+        # XXX: Don't forget to keep this in sync with the library version!
+        dependency_libs=[]
+        if Platform.is_apple(self.config.target_platform):
+            dependency_libs += ['-lc++']
+        elif self.config.target_platform == Platform.ANDROID:
+            dependency_libs += ['-lm']
+        elif self.config.target_platform in [Platform.WINDOWS, Platform.LINUX]:
+            dependency_libs += ['-lstdc++', '-lm']
+        else:
+            raise NotImplementedError
+
+        libtool_la = LibtoolLibrary('openh264', 0, None, None, self.config.libdir,
+                                    self.config.target_platform,
+                                    deps=dependency_libs)
+        libtool_la.save()
+        super().post_install()

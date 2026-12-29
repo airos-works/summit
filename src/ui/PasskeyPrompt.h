@@ -2,6 +2,7 @@
 
 #if SUMMIT_MODERN_WEBKIT
 
+#include "PromptGuard.h"
 #include <Messenger.h>
 #include <Window.h>
 #include <string>
@@ -99,6 +100,15 @@ public:
     ~PasskeyPrompt() override;
     void MessageReceived(BMessage* message) override;
     bool QuitRequested() override;
+    // A click or Return meant for the page is not its answer (#1236).
+    void Show() override
+    {
+        BWindow::Show();
+        if (Lock()) {
+            fGuard.Disarm(this, true);
+            Unlock();
+        }
+    }
 
 private:
     void Answer(int32 account);
@@ -117,6 +127,7 @@ private:
     BTextControl* fPinAgain = nullptr;
     int32 fChosen = 0;
     bool fAnswered = false;
+    PromptGuard fGuard;
     // The finger confirms (a reader knows one), and the server's request
     // while it waits for it.
     bool fFingerprint = false;

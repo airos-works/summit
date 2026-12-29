@@ -1,5 +1,6 @@
 #if SUMMIT_MODERN_WEBKIT
 #include "McpService.h"
+#include "McpApproval.h"
 #include "core/BuildTarget.h"
 #include <Message.h>
 #include <NetworkAddress.h>
@@ -395,6 +396,7 @@ void McpService::Apply(const McpSettings& requested)
     // Off (profiles saved before #648, test profiles): nobody is asked.
     options.askLocalClients = true;
     if (settings.askClients) options.approve = [app = fContext->app](const mcp::Caller& caller) {
+        const McpWaiting waiting(caller.session, caller.gone);
         try {
             const Json answer = McpAsk(app, {{"action", "approve_client"}, {"session", caller.session}, {"client", caller.client},
                 {"address", caller.address}}, 120000000, "The application thread (WebKit's main loop)");

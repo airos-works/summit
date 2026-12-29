@@ -1,0 +1,165 @@
+<!doctype html>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Summit Widevine test</title>
+<style>
+  body { font: 17px system-ui; background: #101720; color: #eff5ff; margin: 1em; }
+  video { display: block; width: 100%; max-width: 560px; background: black; }
+  #log { white-space: pre-wrap; line-height: 1.5; }
+</style>
+<h2>Widevine</h2>
+<video muted controls playsinline></video>
+<div id="log"></div>
+<script>
+// tools/android/test-widevine.py fills this in:
+// tracks: [{file, type, scheme}], certificate, seek, abort, license, pssh.
+const test = /*TEST*/null;
+const video = document.querySelector('video');
+const log = document.querySelector('#log');
+const system = 'com.widevine.alpha';
+let finished = false;
+let step = 'start';
+const sent = [];
+function report(message) {
+    if (finished) return;
+    finished = /^(PASS|FAIL) /.test(message);
+    log.textContent += message + '\n';
+    sent.push(message);
+    fetch('progress', {method: 'POST', body: message}).catch(() => {});
+}
+const once = (object, event) => new Promise(resolve => object.addEventListener(event, resolve, {once: true}));
+const hex = data => Array.from(new Uint8Array(data), c => c.toString(16).padStart(2, '0')).join('');
+video.addEventListener('error', () => report(`FAIL video error ${video.error.code} ${video.error.message} at ${step}`));
+
+async function license(session, message) {
+    const response = await fetch(test.license, {method: 'POST', body: message, credentials: 'omit', redirect: 'error',
+        headers: {'Content-Type': 'application/octet-stream'}});
+    if (!response.ok) throw new Error('licence HTTP ' + response.status);
+    return response.arrayBuffer();
+}
+
+async function run() {
+    if (!navigator.requestMediaKeySystemAccess) return report('FAIL EME unavailable');
+    const capabilities = kind => test.tracks.filter(t => t.type.startsWith(kind))
+        .map(t => ({contentType: t.type, encryptionScheme: t.scheme, robustness: 'SW_SECURE_CRYPTO'}));
+    const types = new Set(test.tracks.map(t => /^\w+\/webm/.test(t.type) ? 'webm' : 'cenc'));
+    if (test.pssh) types.add('cenc');
+    const config = {initDataTypes: [...types], sessionTypes: ['temporary'],
+        videoCapabilities: capabilities('video'), audioCapabilities: capabilities('audio')};
+    step = 'unsupported configurations';
+    for (const change of [{sessionTypes: ['persistent-license']},
+        {videoCapabilities: [{contentType: 'video/mp4; codecs="avc1.42c01e"', robustness: 'HW_SECURE_ALL'}]},
+        {videoCapabilities: [], audioCapabilities: [{contentType: 'audio/mp4; codecs="ec-3"'}]}]) {
+        const accepted = await navigator.requestMediaKeySystemAccess(system, [{...config, ...change}]).then(() => true, () => false);
+        if (accepted) return report('FAIL accepted ' + JSON.stringify(change));
+    }
+    step = 'request access';
+    // No question yet: many sites only want to know what there is.
+    const access = await navigator.requestMediaKeySystemAccess(system, [config]);
+    const chosen = access.getConfiguration();
+    report(`Access granted, identifier ${chosen.distinctiveIdentifier}, state ${chosen.persistentState}`);
+    step = 'create keys';
+    report('Asking for Widevine');
+    // Two at once: one question.
+    const [keys] = await Promise.all([1, 2].map(() => access.createMediaKeys()));
+    if (test.certificate) {
+        step = 'server certificate';
+        if (await keys.setServerCertificate(new Uint8Array(40)).then(() => true, () => false))
+            return report('FAIL a broken certificate was accepted');
+        // The licence server answers this request with its certificate.
+        const answer = new Uint8Array(await license(null, new Uint8Array([8, 4])));
+        // SignedMessage: field 2 (the message) holds the certificate.
+        let at = 0, certificate = null;
+        while (at < answer.length) {
+            const tag = answer[at++];
+            let value = 0, shift = 0, byte;
+            do { byte = answer[at++]; value |= (byte & 127) << shift; shift += 7; } while (byte & 128);
+            if ((tag & 7) === 2) { if (tag >> 3 === 2) certificate = answer.slice(at, at + value); at += value; }
+        }
+        if (!await keys.setServerCertificate(certificate)) return report('FAIL server certificate refused');
+        report('Server certificate accepted');
+    }
+
+    const known = new Set(), pending = [];
+    let messages = 0;
+    video.addEventListener('waitingforkey', () => report('Waiting for a key'));
+    video.addEventListener('encrypted', event => pending.push((async () => {
+        const id = hex(event.initData);
+        if (known.has(id)) return;
+        known.add(id);
+        report(`Init data: ${event.initDataType}, ${event.initData.byteLength} bytes, systems ${[...id.matchAll(/70737368.{8}(.{8})/g)].map(box => box[1]).join(' ')}`);
+        const session = keys.createSession('temporary');
+        session.addEventListener('message', async event => {
+            report(`Message ${++messages}: ${event.messageType}, ${event.message.byteLength} bytes`);
+            try { await session.update(await license(session, event.message)); } catch (error) { report('FAIL update ' + error.message); }
+        });
+        session.addEventListener('keystatuseschange', () =>
+            report('Keys: ' + [...session.keyStatuses].map(([id, status]) => hex(id).slice(0, 6) + ' ' + status).join(', ')));
+        if (event.initDataType === 'webm' && test.pssh) {
+            // A WebM file names only its key. Widevine's test server wants to know
+            // more, so do as players do and take the data from the manifest.
+            await keys.createSession('temporary').generateRequest('webm', event.initData);
+            report('Request with only the key ID made');
+            await session.generateRequest('cenc', Uint8Array.from(atob(test.pssh), c => c.charCodeAt(0)));
+            return;
+        }
+        await session.generateRequest(event.initDataType, event.initData);
+    })().catch(error => report('FAIL session ' + error.name + ' ' + error.message))));
+    step = 'attach MediaKeys';
+    await video.setMediaKeys(keys);
+
+    const source = new MediaSource();
+    const opened = once(source, 'sourceopen');
+    video.src = URL.createObjectURL(source);
+    await opened;
+    step = 'add SourceBuffers';
+    const buffers = {};
+    for (const track of test.tracks) {
+        const kind = track.type.split('/')[0];
+        buffers[kind] ??= {buffer: source.addSourceBuffer(track.type), tracks: []};
+        buffers[kind].tracks.push(track);
+    }
+    // Several files of a kind play one after another: other qualities, keys or codecs.
+    let duration = 0, ranges = 0;
+    for (const [kind, {buffer, tracks}] of Object.entries(buffers)) {
+        buffer.addEventListener('error', () => report('FAIL append ' + kind));
+        let end = 0;
+        for (const track of tracks) {
+            step = 'append ' + track.file;
+            const data = await (await fetch(track.file)).arrayBuffer();
+            // Off in WebKit's GStreamer ports. Other qualities of one codec play without it.
+            if (track !== tracks[0]) buffer.changeType?.(track.type);
+            // As dash.js: the next header comes after an abort().
+            if (track !== tracks[0] && test.abort) buffer.abort();
+            buffer.timestampOffset = end;
+            const done = once(buffer, 'updateend');
+            buffer.appendBuffer(data);
+            await done;
+            end = buffer.buffered.end(buffer.buffered.length - 1);
+            ranges = Math.max(ranges, buffer.buffered.length);
+        }
+        duration = Math.max(duration, end);
+    }
+    source.endOfStream();
+    report(`Appended ${duration.toFixed(1)} s${ranges > 1 ? ` in ${ranges} pieces` : ''}`);
+    step = 'play';
+    let frames = 0, last = 0;
+    const sizes = new Set();
+    const frame = (now, data) => { ++frames; last = data.mediaTime; sizes.add(data.width + 'x' + data.height); video.requestVideoFrameCallback(frame); };
+    video.requestVideoFrameCallback(frame);
+    await video.play();
+    if (test.seek) {
+        await new Promise(resolve => setTimeout(resolve, 2500));
+        step = 'seek';
+        const sought = once(video, 'seeked');
+        video.currentTime = duration - 4;
+        await sought;
+        report('Seeked');
+        step = 'play after the seek';
+    }
+    await once(video, 'ended');
+    const expected = buffers.video ? frames >= 20 && last > duration - 1.5 : video.currentTime > duration - 1.5;
+    report(`${expected ? 'PASS' : 'FAIL'} ended at ${video.currentTime.toFixed(1)} of ${duration.toFixed(1)}, ${frames} pictures, last ${last.toFixed(1)}, ${[...sizes]}`);
+}
+setTimeout(() => report(`FAIL timeout at ${step}, time ${video.currentTime.toFixed(1)}`), 100000);
+run().catch(error => report(`FAIL ${step}: ${error.name} ${error.message}`));
+</script>

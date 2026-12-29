@@ -10,6 +10,8 @@
 // (org.a11y.atspi.Socket.Embedded), and takes the sender for the application.
 #include "PageAccessible.h"
 
+#include "PageCanvas.h"
+
 #include <QAccessible>
 #include <QAccessibleWidget>
 #include <QDBusArgument>
@@ -225,13 +227,38 @@ private:
     QHash<QWidget*, AccessibleReference> m_pages;
 };
 
+// The page's widget without its canvas (PageCanvas), which is only a picture.
+class PageObject final : public QAccessibleWidget {
+public:
+    using QAccessibleWidget::QAccessibleWidget;
+
+    int childCount() const override { return int(shown().size()); }
+    QAccessibleInterface* child(int index) const override { return shown().value(index); }
+    int indexOfChild(const QAccessibleInterface* child) const override
+    {
+        return child ? int(shown().indexOf(const_cast<QAccessibleInterface*>(child))) : -1;
+    }
+
+private:
+    QList<QAccessibleInterface*> shown() const
+    {
+        QList<QAccessibleInterface*> all;
+        for (int i = 0, count = QAccessibleWidget::childCount(); i < count; ++i) {
+            auto* child = QAccessibleWidget::child(i);
+            if (child && !qobject_cast<PageCanvas*>(child->object()))
+                all.append(child);
+        }
+        return all;
+    }
+};
+
 } // namespace
 
 void preparePageAccessibility()
 {
     QAccessible::installFactory([](const QString& type, QObject* object) -> QAccessibleInterface* {
         if (type == QLatin1String(kPageWidget))
-            return new QAccessibleWidget(static_cast<QWidget*>(object), QAccessible::Grouping);
+            return new PageObject(static_cast<QWidget*>(object), QAccessible::Grouping);
         // The layout around the page. Orca says "layered pane 0 items" for the
         // one each time the focus comes to the page, and for the other leaves
         // the page's name out.

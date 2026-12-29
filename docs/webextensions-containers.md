@@ -42,7 +42,7 @@ Without any extension: create a container (name, Firefox's colours and
 icons), rename it, change its colour or icon, or delete it (after asking:
 its tabs close and its data is erased). Each container lists the sites that
 always open in it (add and remove them there), and the website data it
-keeps, with **Clear Website Data** for that container alone. **New tabs open
+keeps, with **Clear Website Data…** for that container alone. **New tabs open
 in** chooses the container of New Tab, Command+T and the New Tab button: no
 container (the default), a new temporary container, or one of the
 containers. Links, Open Link in New Tab and tabs that already have a
@@ -51,6 +51,38 @@ container are not affected; private and Tor windows never use one.
 These changes go through the engine as an extension's
 `contextualIdentities.create`, `update` and `remove` do, so extensions hear
 `onCreated`, `onUpdated` and `onRemoved` for them.
+
+### A history of its own (#1318)
+
+Preferences › Containers has the switch **Own history** for each container that
+is not temporary, off at first. The pages visited in the container's tabs,
+their suggestions in the address field, where typed addresses led, what is
+typed into forms and the frequent sites that look-alike addresses are compared
+with are then the container's alone, and the shared ones don't show there. It
+begins empty. Turning it off asks whether its pages go to the shared history
+or are deleted; Return and Escape change nothing.
+
+- The **History page** then has a choice (all, the shared one, or one
+  container's), and a container's pages have its name and a dot of its color.
+  The History menu lists the pages of the selected tab's history. On air/OS
+  Mobile, the list names the container beside the site.
+- **Clear History** clears all of them. In Preferences › History and data,
+  **History to clear** chooses one. Clearing on quit, Clear Form History and
+  Forget This Site always cover all, and deleting the container deletes its
+  history.
+- Closed tabs, bookmarks, smart folders, zoom, permissions, statistics, icons
+  and the downloads list stay shared. It is not synced, and neither are the
+  open tabs of such a container.
+- Extensions with the `history` permission see the shared history only; one that
+  clears the history clears all. Hardened mode for unfamiliar sites counts
+  visits in the shared history only.
+
+The files are `own.json` and `form-history.json` in the container's folder
+(`<profile>/WebKit/Containers/<id>/`), and `Containers/own-history.json` notes
+which containers have one (`src/core/ContainerHistory.h`,
+`src/ui/ContainerHistory.cpp`). An older version of Summit leaves them alone
+and writes the pages it visits there to the shared history. GNOME and KDE have
+the same ([linux.md](linux.md)).
 
 ### Temporary containers (#634)
 
@@ -81,7 +113,7 @@ longer temporary). A website rule cannot name a temporary container.
 
 A rule sends a site and its subdomains to a container
 (`containerRules`: `{host, container, name}` in profile.json). The tab menu's
-**Always Open This Site in ▸** sets one for the tab's site (its registrable
+**Always Open This Site in ▸** (on air/OS This Site ▸ Always Open in ▸) sets one for the tab's site (its registrable
 domain, `www.facebook.com` → `facebook.com`) and moves the tab now; Any
 Container removes it. Preferences › Containers lists and edits them. The
 longest matching host wins (`mail.example.com` over `example.com`).
@@ -172,7 +204,8 @@ domain matches none, and `set` refuses one (Firefox would keep such a cookie
 in a jar of its own that no page reads; Summit has no such jar, and the
 shared one would hand it to the site). A container is
 the profile's in everything else: history, bookmarks, permissions,
-certificate exceptions and downloads are shared, as in Firefox.
+certificate exceptions and downloads are shared, as in Firefox. A container can
+have a history of its own (#1318, above; not on Windows yet).
 
 Multi-Account Containers logs "menus.create(): identifier is already used"
 now and then: it recomputes its page menu on `tabs.onActivated` and on the

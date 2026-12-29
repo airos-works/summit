@@ -225,8 +225,8 @@ function measureIntervals(name) {
         // there. Window resize events alone could mask a frozen picture.
         if (sizes) {
             const last = sizes.at(-1);
-            if (!last || innerWidth !== last.width || innerHeight !== last.height)
-                sizes.push({width:innerWidth, height:innerHeight, videoWidth:video.clientWidth,
+            if (!last || innerWidth !== last.width || innerHeight !== last.height || devicePixelRatio !== last.dpr)
+                sizes.push({width:innerWidth, height:innerHeight, dpr:devicePixelRatio, videoWidth:video.clientWidth,
                     videoHeight:video.clientHeight, time:metadata.mediaTime});
         }
         media.push(t);

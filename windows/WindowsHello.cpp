@@ -1,3 +1,4 @@
+#include "DialogLook.h"
 #include "Sync.h"
 
 #include <roapi.h>
@@ -63,6 +64,7 @@ bool WindowsHello::verify(HWND owner, const wchar_t* reason)
         {
             if (message == WM_INITDIALOG) {
                 SetWindowLongPtrW(dialog, DWLP_USER, l);
+                followTheme(dialog);
                 auto& self = *reinterpret_cast<Request*>(l);
                 if (FAILED(self.interop->RequestVerificationForWindowAsync(dialog,
                     HStringReference(self.reason).Get(), IID_PPV_ARGS(&self.operation)))

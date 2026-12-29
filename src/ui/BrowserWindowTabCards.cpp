@@ -30,7 +30,7 @@ constexpr int64 kPictureBudget = 8 * 1024 * 1024;
 
 bool BrowserWindow::WantsTabPictures() const
 {
-    return !fPrivate && !fMobile && !fPopup && fWebApp.empty() && (fTabPrefs.hoverCards || fTabPrefs.switcherCards);
+    return !fPrivate && !fMobile && !fPopup && fWebApp.empty() && (fTabPrefs.hoverCards || fTabPrefs.switcherCards || fTabPrefs.shareAcrossWindows);
 }
 
 void BrowserWindow::RequestTabPicture(int64 id)
@@ -75,6 +75,7 @@ void BrowserWindow::TabPictureTaken(const BMessage& message)
         std::memcpy(static_cast<uint8*>(picture->Bits()) + row * picture->BytesPerRow(), static_cast<const uint8*>(pixels) + row * width * 4, width * 4);
     tab->picture = std::move(picture);
     tab->pictureURL = tab->url;
+    PublishSharedTabs();
     tab->pictureOrder = ++fPictureOrder;
     int64 bytes = 0;
     for (const auto& page : fTabs) if (page.picture) bytes += page.picture->BitsLength();
@@ -104,19 +105,30 @@ void BrowserWindow::ForgetTabPictures()
 
 // ---- The card of a tab (#713) -------------------------------------------------
 
+// The tab on the screen, clear of the whole strip: its card covers no other
+// tab either.
+BRect BrowserWindow::TabCardAnchor(int64 id) const
+{
+    BRect frame = fTabStrip->TabFrame(id);
+    if (!frame.IsValid()) frame = fTabStrip->Bounds();
+    if (fTabStrip->Vertical()) frame.right = fTabStrip->Bounds().right;
+    else frame.bottom = fTabStrip->Bounds().bottom;
+    return fTabStrip->ConvertToScreen(frame);
+}
+
 void BrowserWindow::ShowTabCard(int64 id, bool focus)
 {
-    const auto* tab = FindTabByID(id);
+    const auto* tab = FindListedTab(id);
     if (!tab || IsClosing() || fLocked || fMobile || id == fPreview.page) { CloseTabCard(); return; }
     TabCardInfo info;
     info.id = id;
     info.title = TabListTitle(*tab);
     info.address = DisplayURL(tab->ShownURL());
-    if (info.title.empty()) info.title = info.address.empty() ? "New Tab" : info.address;
+    if (info.title.empty()) info.title = info.address.empty() ? "New tab" : info.address;
     // The page itself is on the screen: no picture of it.
     if (!TabOnScreen(id)) {
         info.picture = TabPicture(*tab);
-        if (!info.picture && tab->pictureAsked != tab->url) RequestTabPicture(id);
+        if (!info.picture && tab->view && tab->pictureAsked != tab->url) RequestTabPicture(id);
     }
     info.pinned = tab->pinned;
     info.muted = tab->audioMuted;
@@ -137,13 +149,8 @@ void BrowserWindow::ShowTabCard(int64 id, bool focus)
         }
     }
     for (const auto& part : state) info.state += (info.state.empty() ? "" : " · ") + part;
-    BRect frame = fTabStrip->TabFrame(id);
-    if (!frame.IsValid()) frame = fTabStrip->Bounds();
     const bool beside = fTabStrip->Vertical();
-    // Clear of the whole strip: the card covers no other tab either.
-    if (beside) frame.right = fTabStrip->Bounds().right;
-    else frame.bottom = fTabStrip->Bounds().bottom;
-    frame = fTabStrip->ConvertToScreen(frame);
+    const BRect frame = TabCardAnchor(id);
     if (!fTabCard) fTabCard = new TabCardWindow(this);
     if (!fTabCard->Lock()) return;
     fTabCard->ShowTab(info, frame, beside, focus && fCardTab != id);
@@ -201,6 +208,8 @@ void BrowserWindow::TabCardTimer(const BMessage& message)
         if (fHoverTab && !buttons && IsActive() && strip.Contains(where) && !fTabStrip->Dragging()) ShowTabCard(fHoverTab, false);
         return;
     }
+    // The tab went elsewhere: scrolled away, unpinned or moved.
+    if (TabCardAnchor(fCardTab) != fCardAnchor) { CloseTabCard(); return; }
     // Over the tab, the card, or on the way from one to the other.
     BRect card;
     if (fTabCard && fTabCard->Lock()) {
@@ -209,7 +218,7 @@ void BrowserWindow::TabCardTimer(const BMessage& message)
     }
     const BRect strip = fTabStrip->ConvertToScreen(fTabStrip->Bounds());
     const bool overTab = fHoverTab == fCardTab && strip.Contains(where);
-    if (!FindTabByID(fCardTab) || (!overTab && !card.InsetByCopy(-8, -8).Contains(where)) || (buttons && strip.Contains(where))) CloseTabCard();
+    if (!FindListedTab(fCardTab) || (!overTab && !card.InsetByCopy(-8, -8).Contains(where)) || (buttons && strip.Contains(where))) CloseTabCard();
     // Its memory, sound and picture as they are now.
     else if (system_time() - fCardDrawn > 1000000) {
         fCardDrawn = system_time();
@@ -224,8 +233,8 @@ std::vector<int64> BrowserWindow::CycleTabIDs()
 {
     if (fShared->Read([](const Profile& profile) { return profile.recentTabOrder; })) return RecentTabIDs();
     std::vector<int64> ids;
-    for (const auto& tab : fTabs)
-        if (InStrip(tab) && !tab.closeQueued && !tab.closeRequested) ids.push_back(tab.id);
+    for (const auto* tab : ListedTabs(true))
+        if (!tab->closeQueued && !tab->closeRequested) ids.push_back(tab->id);
     if (auto current = std::find(ids.begin(), ids.end(), SelectedTabID()); current != ids.end()) std::rotate(ids.begin(), current, ids.end());
     return ids;
 }
@@ -250,7 +259,7 @@ void BrowserWindow::ShowTabSwitcher()
         const auto* tab = FindTabByID(id);
         if (!tab) continue;
         std::string title = TabListTitle(*tab);
-        if (title.empty()) title = tab->ShownURL().empty() ? "New Tab" : DisplayURL(tab->ShownURL());
+        if (title.empty()) title = tab->ShownURL().empty() ? "New tab" : DisplayURL(tab->ShownURL());
         cards.push_back({ id, std::move(title), tab->ShownURL().starts_with("file:") ? "File" : AddressHost(tab->ShownURL()), TabListIcon(*tab), TabPicture(*tab) });
         // The page on the screen, and pages opened behind it, have none yet.
         if (!cards.back().picture && cards.size() <= 18 && tab->pictureAsked != tab->url) RequestTabPicture(id);
@@ -292,7 +301,11 @@ bool BrowserWindow::TabCardMessage(const BMessage& message)
         return true;
     case kTabCardTimer: TabCardTimer(message); return true;
     case kTabCardClosed: CloseTabCard(); return true;
-    case kTabCardRefresh: if (fCardTab) ShowTabCard(fCardTab, fCardFocused); return true;
+    case kTabCardRefresh:
+        // Pinned or unpinned with its own button: the tab went elsewhere.
+        if (fCardTab && !fCardFocused && TabCardAnchor(fCardTab) != fCardAnchor) CloseTabCard();
+        else if (fCardTab) ShowTabCard(fCardTab, fCardFocused);
+        return true;
     case kShowTabCard: {
         CloseTabCard();
         ShowTabCard(message.GetInt64("id", 0) ? message.GetInt64("id", 0) : SelectedTabID(), true);

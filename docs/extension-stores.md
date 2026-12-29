@@ -41,6 +41,16 @@ Mozilla's metadata, and their manifest identity must match its GUID. HTTPS
 redirects, download limits and cancellation apply to the entire operation.
 Temporary downloads are removed after staging, failure or cancellation.
 
+Summit tells the Chrome Web Store that it is Chrome 140 (`kChromeStoreVersion`
+in `src/core/ExtensionStore.h`), for downloads and for update checks. That is
+the version extensions read in their user agent, so an extension the store
+gives out also finds the browser it expects. The store sends no package for an
+extension whose `minimum_chrome_version` is higher: until December 2026 Summit
+named 130, and Bitwarden 2026.11.2, which asks for 134, could not be installed
+from its store page. `tools/test_chrome_version.py` fails when the number and
+the engine's user agent differ; change both together, and only when the engine
+has what that version's extensions need.
+
 Extensions installed this way, or from a saved package signed for its store
 identity, update themselves from the same services, with the same checks
 (#104, [extension-fixes-2026-10-20.md](extension-fixes-2026-10-20.md)).

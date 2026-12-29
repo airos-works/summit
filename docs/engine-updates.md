@@ -119,7 +119,16 @@ in `/data3/airos/summit-upstream`):
 6. Before landing, run the Linux, Android and Windows workflows on the branch
    (they publish only from `main`): they compile code that the Haiku build
    never does. Do not run `airos.yml` on a branch, because it publishes.
-7. Land; CI builds air/OS, Linux, Android and Windows from it. Note the move
+7. If the new WebKit reads compiled content rule lists in another format
+   (`CurrentContentRuleListFileVersion` in
+   `Source/WebKit/UIProcess/API/APIContentRuleListStore.h` differs), the engine
+   part of #903 has to be on `main` before the move lands. Without it the
+   engine compiles Summit's old lists again at the first start after the
+   update, and no list blocks meanwhile: in the test every request went through
+   for more than a minute. It is there when `APIContentRuleListStore.cpp` in the
+   patched tree leaves lists named `summit-` out of that step. Try it with a
+   used profile, not a new one.
+8. Land; CI builds air/OS, Linux, Android and Windows from it. Note the move
    in the table above.
 
 ## Do the patches still apply?
@@ -133,6 +142,27 @@ port's patch: a Windows patch can fail on lines that another platform's change
 moved (#776). `--webkit DIR` uses a WebKit clone you have, without writing to it.
 It says nothing about whether the result compiles, and does not cover the patches
 in `engine/arm64/patches` and `engine/image-codec-patches`.
+
+## Does a landing take back earlier work?
+
+Every landing writes the port's patch anew, as one file. On 24 December one was
+written from an engine tree that lacked the two landings before it: their changes
+to 19 files were gone, git had reported no conflict, and the patch still applied.
+`tools/check-engine-landing.py` shows this. Run it before every push that changes
+`engine/patches` or `engine/windows`:
+
+    git fetch
+    tools/check-engine-landing.py --ref HEAD
+    tools/check-engine-landing.py --ref HEAD --base origin/engine-next
+
+It lists the engine files that differ from the base branch, and warns when a file
+goes back to an earlier state or when all that a landing did in a file is gone,
+with the landings concerned. It then exits with 1. A landing that is undone on
+purpose is named with `--undoes COMMIT`, and in the commit message. Lines of
+earlier landings that are gone in part are only notes, since code is changed
+again all the time. It needs no WebKit clone and takes up to 15 seconds. Of the 103
+landings from 20 to 24 December it warns about seven: the one above, its repair, and
+five that replaced earlier code on purpose.
 
 ## Who does what
 

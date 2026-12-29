@@ -2,10 +2,14 @@
 // protections (#483), saved site permissions (#485), the proxy (#484),
 // update checks (#481) and Clear History and Website Data.
 #include "Preferences.h"
+#include "Announce.h"
+#include "ConfirmLoss.h"
+#include "EntryProblem.h"
 
 #include "core/AutoFill.h"
 
 #include "common/Browser.h"
+#include "core/EntryProblems.h"
 #include "common/Fingerprint.h"
 #include "common/LiveFolders.h"
 #include "common/OwnConnections.h"
@@ -14,6 +18,7 @@
 #include "common/Secrets.h"
 #include "core/Address.h"
 #include "core/ContentBlockerService.h"
+#include "core/LogText.h"
 #include "core/NetworkSettings.h"
 #include "core/Profile.h"
 #include "core/SinceLastVisit.h"
@@ -173,11 +178,33 @@ void FillCertificates(AdwPreferencesGroup* group)
     }
 }
 
-GtkWidget* AddProxyRow(AdwPreferencesGroup* group, const char* title, std::string summit::network::ProxySettings::*field)
+// "Pages with https go directly" (#875), under the proxy fields: the group's
+// row, shown while the core has a proxy to offer.
+void UpdateHttpsOffer(GtkWidget* inGroup, bool say = true)
+{
+    auto* group = gtk_widget_get_ancestor(inGroup, ADW_TYPE_PREFERENCES_GROUP);
+    auto* row = group ? GTK_WIDGET(g_object_get_data(G_OBJECT(group), "summit-https-offer")) : nullptr;
+    if (!row)
+        return;
+    const bool offer = !summit::network::ProxyToOfferForHttps(Browser::shared().profile().network.proxy).empty();
+    if (offer && say && !gtk_widget_get_visible(row))
+        Announce(GTK_ACCESSIBLE(group), summit::network::kHttpsGoesDirectly, GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_MEDIUM);
+    gtk_widget_set_visible(row, offer);
+}
+
+// The proxy of all windows, or the private windows' own (#952).
+summit::network::ProxySettings& ProxyOf(bool privateWindows)
+{
+    auto& profile = Browser::shared().profile();
+    return privateWindows ? profile.privateProxy : profile.network.proxy;
+}
+
+GtkWidget* AddProxyRow(AdwPreferencesGroup* group, const char* title, std::string summit::network::ProxySettings::*field, bool privateWindows = false)
 {
     auto* row = adw_entry_row_new();
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), title);
-    gtk_editable_set_text(GTK_EDITABLE(row), (Browser::shared().profile().network.proxy.*field).c_str());
+    gtk_editable_set_text(GTK_EDITABLE(row), (ProxyOf(privateWindows).*field).c_str());
+    g_object_set_data(G_OBJECT(row), "summit-private", GINT_TO_POINTER(privateWindows));
     adw_entry_row_set_show_apply_button(ADW_ENTRY_ROW(row), TRUE);
     auto* member = new (std::string summit::network::ProxySettings::*)(field);
     g_object_set_data_full(G_OBJECT(row), "summit-field", member,
@@ -185,16 +212,12 @@ GtkWidget* AddProxyRow(AdwPreferencesGroup* group, const char* title, std::strin
     g_signal_connect(row, "apply", G_CALLBACK(+[](AdwEntryRow* row, gpointer) {
         auto field = *static_cast<std::string summit::network::ProxySettings::**>(g_object_get_data(G_OBJECT(row), "summit-field"));
         std::string text = summit::Trim(gtk_editable_get_text(GTK_EDITABLE(row)));
-        bool valid = field == &summit::network::ProxySettings::exitLocation ? !summit::network::ProxyTimeZone(text).empty()
-            : field == &summit::network::ProxySettings::bypass || summit::network::ValidHostPort(text);
-        if (!text.empty() && !valid) {
-            gtk_widget_add_css_class(GTK_WIDGET(row), "error");
+        if (Refuse(row, summit::desktop::ProxyProblem(field, text)))
             return;
-        }
-        gtk_widget_remove_css_class(GTK_WIDGET(row), "error");
-        Browser::shared().profile().network.proxy.*field = text;
+        ProxyOf(g_object_get_data(G_OBJECT(row), "summit-private")).*field = text;
         Browser::shared().applySettings();
         Browser::shared().saveSoon();
+        UpdateHttpsOffer(GTK_WIDGET(row));
     }), nullptr);
     adw_preferences_group_add(group, row);
     return row;
@@ -306,6 +329,7 @@ void AddProtectionPreferences(AdwPreferencesPage* privacy)
     })), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), fonts);
 
+    AddFilterListRows(ADW_PREFERENCES_GROUP(group));
     // Click to load (#469): the blocker stops embedded players and posts
     // and the page shows a placeholder.
     auto* embeds = adw_switch_row_new();
@@ -389,6 +413,12 @@ void AddProtectionPreferences(AdwPreferencesPage* privacy)
     AddSwitch(ADW_PREFERENCES_GROUP(security), "Preload pages and connect to sites ahead of time",
         "Faster pages; sites may see a connection for a page you never open. Always off in private windows and with Strict blocking.",
         &Profile::preloadPages);
+    // As Android's switch (#1058, #480).
+    const auto found = browser.localAuthorityCount();
+    AddSwitch(ADW_PREFERENCES_GROUP(security), "Trust certificate authorities added to this computer",
+        ("For networks that inspect encrypted traffic, such as a company's, and for your own servers. "
+            + (found ? std::to_string(found) + " found." : std::string("None found.")) + " Applies when Summit starts again.").c_str(),
+        &Profile::trustLocalAuthorities);
     {
         static const std::pair<const char*, const char*> kPolicies[] = { { "default", "Every network connection" },
             { "default_public_and_private_interfaces", "The main connection (recommended)" },
@@ -427,11 +457,11 @@ void AddProtectionPreferences(AdwPreferencesPage* privacy)
     }), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(data), clear);
 
-    // When Summit quits, clear (#328): sites kept signed in (the shield's
-    // "Stay signed in") keep their cookies and data.
+    // When Summit quits, clear (#328): the sites to keep (AddSiteDataRows)
+    // do not lose their cookies and data.
     auto* quit = adw_expander_row_new();
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(quit), "When Summit quits, clear");
-    adw_expander_row_set_subtitle(ADW_EXPANDER_ROW(quit), "Sites you stay signed in to (the shield) keep their cookies.");
+    adw_expander_row_set_subtitle(ADW_EXPANDER_ROW(quit), "The sites to keep do not lose their cookies.");
     static const std::pair<const char*, const char*> kinds[] = { { "history", "Browsing history" },
         { "cookies", "Cookies and website data" }, { "cache", "Cached pages and images" }, { "downloads", "The downloads list" } };
     for (const auto& [kind, title] : kinds) {
@@ -447,8 +477,22 @@ void AddProtectionPreferences(AdwPreferencesPage* privacy)
             Browser::shared().saveSoon();
         }), const_cast<char*>(kind));
         adw_expander_row_add_row(ADW_EXPANDER_ROW(quit), row);
+        if (strcmp(kind, "history"))
+            continue;
+        // Their own choice, off at first (#1321).
+        auto* forms = adw_switch_row_new();
+        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(forms), "Form values");
+        if (const char* synced = Browser::shared().formsSyncedText())
+            adw_action_row_set_subtitle(ADW_ACTION_ROW(forms), synced);
+        adw_switch_row_set_active(ADW_SWITCH_ROW(forms), profile.clearFormsOnQuit);
+        g_signal_connect(forms, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer) {
+            Browser::shared().profile().clearFormsOnQuit = adw_switch_row_get_active(row);
+            Browser::shared().saveSoon();
+        }), nullptr);
+        adw_expander_row_add_row(ADW_EXPANDER_ROW(quit), forms);
     }
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(data), quit);
+    AddSiteDataRows(ADW_PREFERENCES_GROUP(data));
 
     // Private and Tor windows (#430), as air/OS's: locked or closed after
     // minutes without input.
@@ -578,6 +622,7 @@ void AddTranslationGroup(AdwPreferencesPage* page)
         Browser::shared().saveSoon();
     }), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), automatic);
+    AddTranslationRows(ADW_PREFERENCES_GROUP(group));
     adw_preferences_page_add(page, ADW_PREFERENCES_GROUP(group));
 }
 
@@ -753,9 +798,13 @@ void RemovePasswordOf(GtkWidget* button, AdwPreferencesGroup* group)
 {
     const std::string origin = static_cast<const char*>(g_object_get_data(G_OBJECT(button), "summit-origin"));
     const std::string user = static_cast<const char*>(g_object_get_data(G_OBJECT(button), "summit-user"));
-    gtk_widget_set_sensitive(button, FALSE);
-    auto later = LaterFor(GTK_WIDGET(group), [](GtkWidget* group, const std::string&) { FillPasswords(ADW_PREFERENCES_GROUP(group)); });
-    summit::desktop::RemoveFormLogin(origin, user, [later] { later({ }); });
+    // The button is its owner: its row can be gone by then.
+    ConfirmLoss(button, "Remove Password?", (user.empty() ? "The saved password" : "The saved password of " + user) + " for " + origin + " is deleted.", "_Remove",
+        [button, group, origin, user] {
+            gtk_widget_set_sensitive(button, FALSE);
+            auto later = LaterFor(GTK_WIDGET(group), [](GtkWidget* group, const std::string&) { FillPasswords(ADW_PREFERENCES_GROUP(group)); });
+            summit::desktop::RemoveFormLogin(origin, user, [later] { later({ }); });
+        });
 }
 
 GtkWidget* PasswordRowButton(GtkWidget* row, const char* icon, const char* tip)
@@ -869,21 +918,10 @@ void FillPasswords(AdwPreferencesGroup* group)
                     g_signal_connect(button, "clicked", G_CALLBACK(+[](GtkButton* button, AdwPreferencesGroup* group) {
                         const std::string site = static_cast<const char*>(g_object_get_data(G_OBJECT(button), "summit-site"));
                         const std::string credential = static_cast<const char*>(g_object_get_data(G_OBJECT(button), "summit-credential"));
-                        auto* dialog = adw_alert_dialog_new("Remove Passkey?",
-                            ("You can no longer sign in to " + site + " with it.").c_str());
-                        adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "_Cancel", "remove", "_Remove", nullptr);
-                        adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "remove", ADW_RESPONSE_DESTRUCTIVE);
-                        adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
-                        g_object_set_data_full(G_OBJECT(dialog), "summit-site", g_strdup(site.c_str()), g_free);
-                        g_object_set_data_full(G_OBJECT(dialog), "summit-credential", g_strdup(credential.c_str()), g_free);
-                        g_signal_connect(dialog, "response", G_CALLBACK(+[](AdwAlertDialog* dialog, const char* response, AdwPreferencesGroup* group) {
-                            if (g_strcmp0(response, "remove"))
-                                return;
+                        ConfirmLoss(GTK_WIDGET(group), "Remove Passkey?", "You can no longer sign in to " + site + " with it.", "_Remove", [group, site, credential] {
                             auto later = LaterFor(GTK_WIDGET(group), [](GtkWidget* group, const std::string&) { FillPasswords(ADW_PREFERENCES_GROUP(group)); });
-                            summit::desktop::Passkeys::remove(static_cast<const char*>(g_object_get_data(G_OBJECT(dialog), "summit-site")),
-                                static_cast<const char*>(g_object_get_data(G_OBJECT(dialog), "summit-credential")), [later](bool) { later({ }); });
-                        }), group);
-                        adw_dialog_present(ADW_DIALOG(dialog), GTK_WIDGET(button));
+                            summit::desktop::Passkeys::remove(site, credential, [later](bool) { later({ }); });
+                        });
                     }), group);
                     adw_preferences_group_add(group, row);
                     rows->push_back(row);
@@ -987,6 +1025,7 @@ void AddPasswordsGroup(AdwPreferencesPage* page)
         "Saved in the desktop's keyring (GNOME Keyring, KWallet), encrypted and unlocked with your login. Private windows "
         "fill in but never save.");
     AddSwitch(ADW_PREFERENCES_GROUP(group), "Offer to save passwords", "After you sign in to a site.", &Profile::savePasswords);
+    AddSwitch(ADW_PREFERENCES_GROUP(group), "Suggest strong passwords", "At the key in the address field, when you make an account or change a password; saved when you send the form.", &Profile::suggestPasswords);
     auto* buttons = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_widget_set_margin_top(buttons, 8);
     auto* importButton = gtk_button_new_with_mnemonic("_Import…");
@@ -1001,7 +1040,7 @@ void AddPasswordsGroup(AdwPreferencesPage* page)
     adw_preferences_page_add(page, ADW_PREFERENCES_GROUP(group));
 
     auto* list = adw_preferences_group_new();
-    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(list), "Saved passwords");
+    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(list), "Saved Passwords");
     g_object_set_data_full(G_OBJECT(list), "summit-rows", new std::vector<GtkWidget*>, [](gpointer data) {
         delete static_cast<std::vector<GtkWidget*>*>(data);
     });
@@ -1158,15 +1197,17 @@ void AddAutoFillGroup(AdwPreferencesPage* page)
         &Profile::shiftContextMenu);
     auto* clear = adw_action_row_new();
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(clear), "Form history");
-    const auto count = Browser::shared().autoFill().formHistory().Count();
+    const auto count = Browser::shared().formHistoryCount();
     adw_action_row_set_subtitle(ADW_ACTION_ROW(clear), (std::to_string(count) + (count == 1 ? " value" : " values")).c_str());
     auto* clearButton = gtk_button_new_with_label("Clear");
     gtk_widget_set_valign(clearButton, GTK_ALIGN_CENTER);
     gtk_widget_set_sensitive(clearButton, count > 0);
     g_signal_connect(clearButton, "clicked", G_CALLBACK(+[](GtkButton* button, AdwActionRow* row) {
-        Browser::shared().autoFill().formHistory().Clear(0);
-        adw_action_row_set_subtitle(row, "0 values");
-        gtk_widget_set_sensitive(GTK_WIDGET(button), FALSE);
+        ConfirmLoss(GTK_WIDGET(button), "Clear form history?", "Summit forgets everything you typed into forms.", "_Clear", [button, row] {
+            Browser::shared().clearFormHistory();
+            adw_action_row_set_subtitle(row, "0 values");
+            gtk_widget_set_sensitive(GTK_WIDGET(button), FALSE);
+        });
     }), clear);
     adw_action_row_add_suffix(ADW_ACTION_ROW(clear), clearButton);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), clear);
@@ -1228,24 +1269,17 @@ void FillProfiles(AdwPreferencesGroup* group)
             g_object_set_data_full(G_OBJECT(remove), "summit-name", g_strdup(entry.name.c_str()), g_free);
             g_signal_connect(remove, "clicked", G_CALLBACK(+[](GtkButton* button, AdwPreferencesGroup* group) {
                 const std::string name = static_cast<const char*>(g_object_get_data(G_OBJECT(button), "summit-name"));
-                auto* dialog = adw_alert_dialog_new(("Delete the profile “" + name + "”?").c_str(),
-                    "Its history, bookmarks, cookies, website data, extensions and settings go to the Trash.");
-                adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "_Cancel", "delete", "_Delete", nullptr);
-                adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "delete", ADW_RESPONSE_DESTRUCTIVE);
-                adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
-                g_object_set_data_full(G_OBJECT(dialog), "summit-profile", g_strdup(static_cast<const char*>(g_object_get_data(G_OBJECT(button), "summit-profile"))), g_free);
-                g_signal_connect_object(dialog, "response", G_CALLBACK(+[](AdwAlertDialog* dialog, const char* response, AdwPreferencesGroup* group) {
-                    if (g_strcmp0(response, "delete"))
-                        return;
-                    auto error = Browser::shared().deleteProfile(static_cast<const char*>(g_object_get_data(G_OBJECT(dialog), "summit-profile")));
+                const std::string id = static_cast<const char*>(g_object_get_data(G_OBJECT(button), "summit-profile"));
+                ConfirmLoss(GTK_WIDGET(group), "Delete the profile “" + name + "”?",
+                    "Its history, bookmarks, cookies, website data, extensions and settings go to the Trash.", "_Delete", [group, id] {
+                    auto error = Browser::shared().deleteProfile(id);
                     if (!error.empty()) {
-                        auto* failed = adw_alert_dialog_new("The profile was not deleted", error.c_str());
+                        auto* failed = adw_alert_dialog_new("Profile Not Deleted", error.c_str());
                         adw_alert_dialog_add_response(ADW_ALERT_DIALOG(failed), "close", "_Close");
                         adw_dialog_present(ADW_DIALOG(failed), GTK_WIDGET(group));
                     }
                     FillProfiles(group);
-                }), group, GConnectFlags(0));
-                adw_dialog_present(ADW_DIALOG(dialog), GTK_WIDGET(button));
+                });
             }), group);
             adw_action_row_add_suffix(ADW_ACTION_ROW(row), remove);
         }
@@ -1606,7 +1640,10 @@ void AddDeveloperPreferences(AdwPreferencesPage* page)
     }), nullptr);
     auto* token = gtk_button_new_with_label("New Access Token");
     gtk_widget_set_tooltip_text(token, "Clients with the old token can no longer connect.");
-    g_signal_connect(token, "clicked", G_CALLBACK(+[](GtkButton*, gpointer) { Browser::shared().mcp().newToken(); }), nullptr);
+    g_signal_connect(token, "clicked", G_CALLBACK(+[](GtkButton* button, gpointer) {
+        ConfirmLoss(GTK_WIDGET(button), "Make a new access token?", "Clients with the old one can no longer connect.", "_New Token",
+            [] { Browser::shared().mcp().newToken(); });
+    }), nullptr);
     gtk_widget_set_sensitive(token, !service.fromEnvironment());
     gtk_box_append(GTK_BOX(buttons), copy);
     gtk_box_append(GTK_BOX(buttons), token);
@@ -1614,15 +1651,15 @@ void AddDeveloperPreferences(AdwPreferencesPage* page)
     adw_preferences_page_add(page, ADW_PREFERENCES_GROUP(mcp));
 }
 
-void AddSitePermissionsPage(AdwPreferencesDialog* dialog)
+void AddSitePermissionsPage(AdwDialog* dialog)
 {
     auto* page = adw_preferences_page_new();
     adw_preferences_page_set_title(ADW_PREFERENCES_PAGE(page), "Site Permissions");
     adw_preferences_page_set_name(ADW_PREFERENCES_PAGE(page), "sites");
-    adw_preferences_page_set_icon_name(ADW_PREFERENCES_PAGE(page), "dialog-password-symbolic");
+    adw_preferences_page_set_icon_name(ADW_PREFERENCES_PAGE(page), "camera-web-symbolic");
     AddSiteDefaultsGroups(ADW_PREFERENCES_PAGE(page));
     auto* group = adw_preferences_group_new();
-    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(group), "Saved answers");
+    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(group), "Saved Answers");
     adw_preferences_group_set_description(ADW_PREFERENCES_GROUP(group),
         "What sites may use without asking again, or may not ask for. Screen sharing and clipboard reading are never remembered.");
     g_object_set_data_full(G_OBJECT(group), "summit-rows", new std::vector<GtkWidget*>, [](gpointer data) {
@@ -1641,7 +1678,7 @@ void AddSitePermissionsPage(AdwPreferencesDialog* dialog)
 
     // Certificate exceptions (#409, #483).
     auto* certificates = adw_preferences_group_new();
-    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(certificates), "Accepted certificates");
+    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(certificates), "Accepted Certificates");
     adw_preferences_group_set_description(ADW_PREFERENCES_GROUP(certificates),
         "Certificates you chose to trust although Summit could not verify them, such as a router's own. Each lapses a week after "
         "you accepted it. A removed certificate is refused again once Summit restarts.");
@@ -1658,7 +1695,7 @@ void AddSitePermissionsPage(AdwPreferencesDialog* dialog)
     adw_preferences_group_set_header_suffix(ADW_PREFERENCES_GROUP(certificates), removeCertificates);
     FillCertificates(ADW_PREFERENCES_GROUP(certificates));
     adw_preferences_page_add(ADW_PREFERENCES_PAGE(page), ADW_PREFERENCES_GROUP(certificates));
-    adw_preferences_dialog_add(dialog, ADW_PREFERENCES_PAGE(page));
+    AddPreferencesPage(dialog, ADW_PREFERENCES_PAGE(page));
 }
 
 // Secure DNS (#484), as air/OS's Preferences › Network: Off, Automatic, a
@@ -1749,14 +1786,8 @@ void AddSecureDNSGroup(AdwPreferencesPage* page)
         g_signal_connect(row, "apply", G_CALLBACK(+[](AdwEntryRow* row, SecureDNSRows* rows) {
             std::string text = summit::Trim(gtk_editable_get_text(GTK_EDITABLE(row)));
             bool custom = g_object_get_data(G_OBJECT(row), "summit-custom");
-            // An https:// address with a host; NextDNS's ID is hexadecimal.
-            bool valid = custom ? summit::network::ValidDoHURL(text)
-                : !text.empty() && text.find_first_not_of("abcdefABCDEF0123456789") == std::string::npos;
-            if (!valid) {
-                gtk_widget_add_css_class(GTK_WIDGET(row), "error");
+            if (Refuse(row, custom ? summit::desktop::SecureDNSProblem(text) : summit::desktop::NextDNSProblem(text)))
                 return;
-            }
-            gtk_widget_remove_css_class(GTK_WIDGET(row), "error");
             auto& dns = Browser::shared().profile().network.dns;
             (custom ? dns.customURL : dns.nextDNSId) = text;
             ApplySecureDNS(rows);
@@ -1773,33 +1804,79 @@ void AddSecureDNSGroup(AdwPreferencesPage* page)
     adw_preferences_page_add(page, ADW_PREFERENCES_GROUP(group));
 }
 
-void AddNetworkPage(AdwPreferencesDialog* dialog)
+// Another proxy for private windows (#952).
+void AddPrivateProxyGroup(AdwPreferencesPage* page)
+{
+    auto* group = ADW_PREFERENCES_GROUP(adw_preferences_group_new());
+    adw_preferences_group_set_title(group, "Proxy of Private Windows");
+    adw_preferences_group_set_description(group, summit::desktop::kPrivateProxyNote);
+    auto* mode = adw_combo_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(mode), "Private windows connect");
+    const char* modes[] = { "As the other windows do", "Only through this proxy", nullptr };
+    auto* model = gtk_string_list_new(modes);
+    adw_combo_row_set_model(ADW_COMBO_ROW(mode), G_LIST_MODEL(model));
+    g_object_unref(model);
+    adw_combo_row_set_selected(ADW_COMBO_ROW(mode), Browser::shared().profile().OwnPrivateProxy());
+    g_signal_connect(mode, "notify::selected", G_CALLBACK((+[](AdwComboRow* row, GParamSpec*, gpointer) {
+        ProxyOf(true).mode = adw_combo_row_get_selected(row) == 1 ? "manual" : "system";
+        Browser::shared().applySettings();
+        Browser::shared().saveSoon();
+    })), nullptr);
+    adw_preferences_group_add(group, mode);
+    AddProxyRow(group, "HTTP proxy for all pages (host:port)", &summit::network::ProxySettings::http, true);
+    AddProxyRow(group, "SOCKS 5 proxy (host:port)", &summit::network::ProxySettings::socks, true);
+    AddProxyRow(group, "No proxy for", &summit::network::ProxySettings::bypass, true);
+    AddProxyRow(group, "Exit country or zone for Blend in (NL or America/Chicago)", &summit::network::ProxySettings::exitLocation, true);
+    adw_preferences_page_add(page, group);
+}
+
+void AddNetworkPage(AdwDialog* dialog)
 {
     auto* page = adw_preferences_page_new();
     adw_preferences_page_set_title(ADW_PREFERENCES_PAGE(page), "Network");
     adw_preferences_page_set_name(ADW_PREFERENCES_PAGE(page), "network");
-    adw_preferences_page_set_icon_name(ADW_PREFERENCES_PAGE(page), "network-wired-symbolic");
+    adw_preferences_page_set_icon_name(ADW_PREFERENCES_PAGE(page), "preferences-system-network-symbolic");
     auto* group = adw_preferences_group_new();
     adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(group), "Proxy");
     adw_preferences_group_set_description(ADW_PREFERENCES_GROUP(group),
         "An extension that sets a proxy (proxy.settings) takes precedence while it is installed.");
     auto* mode = adw_combo_row_new();
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(mode), "Connect");
-    const char* modes[] = { "With the system's proxy settings", "Directly, without a proxy", "Through the proxy below", nullptr };
+    const char* modes[] = { "With the system's proxy settings", "Directly, without a proxy", "Through the proxy below", "With a proxy script", nullptr };
     auto* model = gtk_string_list_new(modes);
     adw_combo_row_set_model(ADW_COMBO_ROW(mode), G_LIST_MODEL(model));
     g_object_unref(model);
     const auto& proxy = Browser::shared().profile().network.proxy;
-    adw_combo_row_set_selected(ADW_COMBO_ROW(mode), proxy.mode == "none" ? 1 : proxy.mode == "manual" ? 2 : 0);
+    adw_combo_row_set_selected(ADW_COMBO_ROW(mode), proxy.mode == "none" ? 1 : proxy.mode == "manual" ? 2 : proxy.mode == "pac" ? 3 : 0);
     g_signal_connect(mode, "notify::selected", G_CALLBACK((+[](AdwComboRow* row, GParamSpec*, gpointer) {
-        static const char* values[] = { "system", "none", "manual" };
-        Browser::shared().profile().network.proxy.mode = values[std::min<guint>(adw_combo_row_get_selected(row), 2)];
+        static const char* values[] = { "system", "none", "manual", "pac" };
+        Browser::shared().profile().network.proxy.mode = values[std::min<guint>(adw_combo_row_get_selected(row), 3)];
         Browser::shared().applySettings();
         Browser::shared().saveSoon();
+        UpdateHttpsOffer(GTK_WIDGET(row));
     })), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), mode);
     AddProxyRow(ADW_PREFERENCES_GROUP(group), "HTTP proxy (host:port)", &summit::network::ProxySettings::http);
-    AddProxyRow(ADW_PREFERENCES_GROUP(group), "HTTPS proxy (host:port)", &summit::network::ProxySettings::https);
+    auto* https = AddProxyRow(ADW_PREFERENCES_GROUP(group), "HTTPS proxy (host:port)", &summit::network::ProxySettings::https);
+    auto* offer = adw_action_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(offer), summit::network::kHttpsGoesDirectly);
+    adw_action_row_set_title_lines(ADW_ACTION_ROW(offer), 0);
+    auto* take = gtk_button_new_with_label(summit::network::kUseProxyForHttps);
+    gtk_widget_set_valign(take, GTK_ALIGN_CENTER);
+    adw_action_row_add_suffix(ADW_ACTION_ROW(offer), take);
+    g_signal_connect_object(take, "clicked", G_CALLBACK((+[](GtkWidget*, GtkWidget* https) {
+        auto& proxy = Browser::shared().profile().network.proxy;
+        const auto offered = summit::network::ProxyToOfferForHttps(proxy);
+        if (offered.empty())
+            return;
+        // The field's own way in: checked, saved and applied as if typed.
+        gtk_editable_set_text(GTK_EDITABLE(https), offered.c_str());
+        gtk_widget_grab_focus(https);
+        g_signal_emit_by_name(https, "apply");
+    })), https, GConnectFlags(0));
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), offer);
+    g_object_set_data(G_OBJECT(group), "summit-https-offer", offer);
+    UpdateHttpsOffer(offer, false);
     AddProxyRow(ADW_PREFERENCES_GROUP(group), "SOCKS 5 proxy (host:port)", &summit::network::ProxySettings::socks);
     AddProxyRow(ADW_PREFERENCES_GROUP(group), "No proxy for", &summit::network::ProxySettings::bypass);
     auto* location = AddProxyRow(ADW_PREFERENCES_GROUP(group), "Exit country or zone for Blend in (NL or America/Chicago)",
@@ -1835,7 +1912,13 @@ void AddNetworkPage(AdwPreferencesDialog* dialog)
             g_object_unref(row);
         });
     })), location, G_CONNECT_DEFAULT);
+    AddProxyRow(ADW_PREFERENCES_GROUP(group), "Address of a proxy script (PAC)", &summit::network::ProxySettings::pacURL);
+    auto* script = adw_action_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(script), summit::desktop::kProxyScriptNote);
+    adw_action_row_set_title_lines(ADW_ACTION_ROW(script), 0);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), script);
     adw_preferences_page_add(ADW_PREFERENCES_PAGE(page), ADW_PREFERENCES_GROUP(group));
+    AddPrivateProxyGroup(ADW_PREFERENCES_PAGE(page));
     AddSecureDNSGroup(ADW_PREFERENCES_PAGE(page));
     // Proton VPN (#333, #419), as air/OS's.
     auto* vpn = adw_preferences_group_new();
@@ -1846,21 +1929,24 @@ void AddNetworkPage(AdwPreferencesDialog* dialog)
     AddSwitch(ADW_PREFERENCES_GROUP(vpn), "Stop loading pages when Proton VPN disconnects",
         "Until it is connected again, or you load pages without it. Tor windows go on.", &Profile::vpnNetworkLock);
     adw_preferences_page_add(ADW_PREFERENCES_PAGE(page), ADW_PREFERENCES_GROUP(vpn));
-    adw_preferences_dialog_add(dialog, ADW_PREFERENCES_PAGE(page));
+    AddPreferencesPage(dialog, ADW_PREFERENCES_PAGE(page));
 }
 
 void AddUpdateCheckRow(AdwPreferencesGroup* group)
 {
     AddSwitch(group, "Check for updates", "Once a day, Summit asks GitHub whether a newer Summit for Linux is out.",
         &Profile::checkForUpdates);
+    AddSwitch(group, "Ask to send a report after a crash", "Summit shows the report and asks, for a page at once, for itself at the next start. Nothing is sent without you.",
+        &Profile::askAfterCrash);
 }
+
+using ClearHistoryChoices = decltype(Browser::shared().clearHistoryChoices());
 
 void ShowClearDataDialog(GtkWidget* parent)
 {
-    // What a ranged cookie clear means (Browser::clearBrowsingData, #530).
     auto* dialog = adw_alert_dialog_new("Clear History and Website Data",
-        "For a time range, Summit removes cookies set or updated during that time, except on sites you keep signed in.");
-    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "Cancel", "clear", "Clear", nullptr);
+        summit::desktop::kClearRangeText);
+    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "_Cancel", "clear", "C_lear", nullptr);
     adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "clear", ADW_RESPONSE_DESTRUCTIVE);
     adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "cancel");
     adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
@@ -1878,8 +1964,35 @@ void ShowClearDataDialog(GtkWidget* parent)
         gtk_box_append(GTK_BOX(box), button);
         return button;
     };
-    auto* history = check("Browsing history", true);
+    auto* history = check("History and form values", true);
+    if (const char* text = Browser::shared().formsSyncedText()) {
+        auto* synced = gtk_label_new(text);
+        gtk_label_set_wrap(GTK_LABEL(synced), TRUE);
+        gtk_label_set_xalign(GTK_LABEL(synced), 0);
+        gtk_widget_set_margin_start(synced, 24);
+        gtk_widget_add_css_class(synced, "caption");
+        gtk_box_append(GTK_BOX(box), synced);
+        gtk_accessible_update_relation(GTK_ACCESSIBLE(history), GTK_ACCESSIBLE_RELATION_DESCRIBED_BY, synced, nullptr, -1);
+    }
+    // With containers that have their own (#1318).
+    if (const auto which = Browser::shared().clearHistoryChoices(); !which.empty()) {
+        std::vector<const char*> names;
+        for (const auto& [container, name] : which)
+            names.push_back(name.c_str());
+        names.push_back(nullptr);
+        auto* of = gtk_drop_down_new_from_strings(names.data());
+        gtk_widget_set_margin_start(of, 24);
+        NameField(of, "Which history");
+        gtk_box_append(GTK_BOX(box), of);
+        g_object_bind_property(history, "active", of, "sensitive", G_BINDING_SYNC_CREATE);
+        g_object_set_data(G_OBJECT(dialog), "summit-history-of", of);
+        // As they are listed: one can be gone by the time of the answer.
+        g_object_set_data_full(G_OBJECT(of), "summit-containers", new auto(which),
+            [](gpointer which) { delete static_cast<ClearHistoryChoices*>(which); });
+    }
     auto* cookies = check("Cookies and website data (signs you out)", true);
+    auto* usedBefore = check(summit::desktop::kClearUsedBeforeLabel, false);
+    gtk_widget_set_margin_start(usedBefore, 24);
     auto* cache = check("Cached pages and images", true);
     auto* downloads = check("The downloads list", false);
     adw_alert_dialog_set_extra_child(ADW_ALERT_DIALOG(dialog), box);
@@ -1887,6 +2000,17 @@ void ShowClearDataDialog(GtkWidget* parent)
     g_object_set_data(G_OBJECT(dialog), "summit-history", history);
     g_object_set_data(G_OBJECT(dialog), "summit-cookies", cookies);
     g_object_set_data(G_OBJECT(dialog), "summit-cache", cache);
+    g_object_set_data(G_OBJECT(dialog), "summit-used-before", usedBefore);
+    // Only a time range spares them.
+    auto offer = +[](GObject*, GParamSpec*, gpointer dialog) {
+        auto of = [dialog](const char* name) { return g_object_get_data(G_OBJECT(dialog), name); };
+        const auto& ranges = summit::desktop::ClearRanges();
+        const guint selected = gtk_drop_down_get_selected(GTK_DROP_DOWN(of("summit-range")));
+        gtk_widget_set_sensitive(GTK_WIDGET(of("summit-used-before")), gtk_check_button_get_active(GTK_CHECK_BUTTON(of("summit-cookies")))
+            && ranges[std::min<size_t>(selected, ranges.size() - 1)].seconds);
+    };
+    g_signal_connect(range, "notify::selected", G_CALLBACK(offer), dialog);
+    g_signal_connect(cookies, "notify::active", G_CALLBACK(offer), dialog);
     g_object_set_data(G_OBJECT(dialog), "summit-downloads", downloads);
     g_signal_connect(dialog, "response", G_CALLBACK(+[](AdwAlertDialog* dialog, const char* response, gpointer) {
         if (g_strcmp0(response, "clear"))
@@ -1896,8 +2020,14 @@ void ShowClearDataDialog(GtkWidget* parent)
         };
         Browser::ClearChoices choices;
         choices.history = active("summit-history");
+        if (auto* of = static_cast<GtkDropDown*>(g_object_get_data(G_OBJECT(dialog), "summit-history-of"))) {
+            const auto& which = *static_cast<ClearHistoryChoices*>(g_object_get_data(G_OBJECT(of), "summit-containers"));
+            if (const guint selected = gtk_drop_down_get_selected(of); selected < which.size())
+                choices.historyOf = which[selected].first;
+        }
         choices.cookies = active("summit-cookies");
         choices.cache = active("summit-cache");
+        choices.usedBefore = active("summit-used-before");
         choices.downloads = active("summit-downloads");
         const auto& ranges = summit::desktop::ClearRanges();
         guint selected = gtk_drop_down_get_selected(GTK_DROP_DOWN(g_object_get_data(G_OBJECT(dialog), "summit-range")));
@@ -1905,7 +2035,7 @@ void ShowClearDataDialog(GtkWidget* parent)
         int64_t since = seconds ? static_cast<int64_t>(time(nullptr)) - seconds : 0;
         Browser::shared().clearBrowsingData(since, choices, [](const std::string& error) {
             if (!error.empty())
-                g_warning("Summit: clearing website data: %s", error.c_str());
+                g_warning("Summit: clearing website data: %s", log::Plain(error));
         });
     }), nullptr);
     adw_dialog_present(ADW_DIALOG(dialog), parent);
@@ -1920,8 +2050,6 @@ void RunWhenAllowed(GtkWidget* anchor, const std::string& what, std::function<vo
 // Since Last Visit: the switch (the page menu's Track Changes), the style,
 // when pages not visited stop being tracked, and the tracked pages.
 namespace {
-void FillTrackedPages(AdwPreferencesGroup* group);
-
 // Refills the group once the store's worker has read the pages (the group
 // may be gone by then).
 void RefillTrackedPages(AdwPreferencesGroup* group)
@@ -2038,7 +2166,7 @@ void AddSinceLastVisitGroup(AdwPreferencesPage* page)
     adw_preferences_page_add(page, ADW_PREFERENCES_GROUP(group));
 
     auto* pages = adw_preferences_group_new();
-    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(pages), "Tracked pages");
+    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(pages), "Tracked Pages");
     adw_preferences_group_set_description(ADW_PREFERENCES_GROUP(pages),
         "Only fingerprints of each page’s paragraphs are kept, on this computer; never the text.");
     g_object_set_data_full(G_OBJECT(pages), "summit-rows", new std::vector<GtkWidget*>, [](gpointer data) {
@@ -2048,18 +2176,11 @@ void AddSinceLastVisitGroup(AdwPreferencesPage* page)
     gtk_widget_set_valign(stopAll, GTK_ALIGN_CENTER);
     gtk_widget_add_css_class(stopAll, "flat");
     g_object_set_data(G_OBJECT(pages), "summit-stop-all", stopAll);
-    g_signal_connect(stopAll, "clicked", G_CALLBACK(+[](GtkButton* button, AdwPreferencesGroup* pages) {
-        auto* dialog = adw_alert_dialog_new("Stop tracking every page?", "What Summit kept of them is forgotten.");
-        adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "_Cancel", "stop", "_Stop Tracking All", nullptr);
-        adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "stop", ADW_RESPONSE_DESTRUCTIVE);
-        adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
-        g_signal_connect_object(dialog, "response", G_CALLBACK(+[](AdwAlertDialog*, const char* response, AdwPreferencesGroup* pages) {
-            if (g_strcmp0(response, "stop"))
-                return;
+    g_signal_connect(stopAll, "clicked", G_CALLBACK(+[](GtkButton*, AdwPreferencesGroup* pages) {
+        ConfirmLoss(GTK_WIDGET(pages), "Stop tracking every page?", "What Summit kept of them is forgotten.", "_Stop Tracking All", [pages] {
             Browser::shared().sinceLastVisit().forgetAll();
             RefillTrackedPages(pages);
-        }), pages, G_CONNECT_DEFAULT);
-        adw_dialog_present(ADW_DIALOG(dialog), GTK_WIDGET(button));
+        });
     }), pages);
     adw_preferences_group_set_header_suffix(ADW_PREFERENCES_GROUP(pages), stopAll);
     g_signal_connect(keep, "notify::selected", G_CALLBACK(+[](AdwComboRow* row, GParamSpec*, AdwPreferencesGroup* pages) {
@@ -2158,7 +2279,10 @@ void AddEnergyGroup(AdwPreferencesPage* page)
     adw_entry_row_set_show_apply_button(ADW_ENTRY_ROW(sites), TRUE);
     gtk_widget_set_tooltip_text(sites, "Never unloaded by Energy Saver or Memory Saver nor warned about. A site covers its subdomains.");
     g_signal_connect(sites, "apply", G_CALLBACK(+[](AdwEntryRow* row, gpointer) {
-        auto list = summit::desktop::ParseSiteList(gtk_editable_get_text(GTK_EDITABLE(row)));
+        std::string wrong;
+        auto list = summit::desktop::ParseSiteList(gtk_editable_get_text(GTK_EDITABLE(row)), &wrong);
+        if (Refuse(row, summit::desktop::SiteListProblem(wrong)))
+            return;
         gtk_editable_set_text(GTK_EDITABLE(row), summit::desktop::SiteListText(list).c_str());
         Browser::shared().profile().keepAwakeSites = std::move(list);
         Browser::shared().saveSoon();

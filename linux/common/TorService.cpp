@@ -1,5 +1,6 @@
 // Summit for Linux: its own tor for Tor windows (TorService.h).
 #include "common/TorService.h"
+#include "core/LogText.h"
 
 #include "common/Protections.h" // BuiltInResource
 
@@ -252,7 +253,8 @@ void TorService::fail(int generation, TorState state, const std::string& error)
     state.phase = "failed";
     state.error = error;
     state.socksPort = 0;
-    g_warning("Summit: Tor: %s", error.c_str());
+    if (log::Names())
+        g_warning("Summit: Tor: %s", log::Plain(error));
     publish(generation, state);
 }
 
@@ -334,7 +336,9 @@ void TorService::run(const summit::tor::Settings& settings, int generation)
         return fail(generation, state, error.empty() ? "Summit could not write tor's configuration." : error);
     const auto torrcFile = fDirectory / "torrc";
     const auto defaults = fDirectory / "torrc-defaults";
+    // Both are left behind by a tor that was killed.
     std::filesystem::remove(controlPortFile, ignored);
+    std::filesystem::remove(cookieFile, ignored);
     std::filesystem::remove(logFile, ignored);
     {
         std::ofstream(torrcFile, std::ios::trunc) << torrc;
@@ -362,10 +366,13 @@ void TorService::run(const summit::tor::Settings& settings, int generation)
     if (spawned)
         return fail(generation, state, std::string("Summit could not start tor (") + strerror(spawned) + ").");
     fProcess = pid;
-    g_message("Summit: started tor (%d) for Tor windows: %s", pid, tor.c_str());
+    if (log::Names())
+        g_message("Summit: started tor (%d) for Tor windows: %s", pid, log::Plain(tor));
 
-    // The control port, once tor has written where it is.
+    // The control port, once tor has written where it is, and then the cookie
+    // to use it with: tor makes a new one at every start.
     uint16_t controlPort = 0;
+    std::string cookie;
     const auto until = Clock::now() + std::chrono::seconds(30);
     while (Clock::now() < until && !stopped(generation)) {
         int status = 0;
@@ -374,18 +381,18 @@ void TorService::run(const summit::tor::Settings& settings, int generation)
             const std::string tail = LogTail(logFile);
             return fail(generation, state, "tor stopped as it started" + (tail.empty() ? std::string(".") : ":\n" + tail));
         }
-        if (std::filesystem::exists(controlPortFile)) {
-            if (auto port = summit::tor::ParseListenerPort(ReadFile(controlPortFile))) {
-                controlPort = *port;
-                break;
-            }
-        }
+        if (!controlPort && std::filesystem::exists(controlPortFile))
+            controlPort = summit::tor::ParseListenerPort(ReadFile(controlPortFile)).value_or(0);
+        if (controlPort && (cookie = ReadFile(cookieFile)).size() == 32)
+            break;
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
     if (stopped(generation))
         return;
     if (!controlPort)
         return fail(generation, state, "tor did not open its control port in time.");
+    if (cookie.size() != 32)
+        return fail(generation, state, "tor did not write its control port cookie in time.");
     int socket = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
     sockaddr_in address {};
     address.sin_family = AF_INET;
@@ -400,8 +407,7 @@ void TorService::run(const summit::tor::Settings& settings, int generation)
     if (stopped(generation))
         return;
     Control control(socket);
-    const std::string cookie = ReadFile(cookieFile);
-    auto authenticated = cookie.size() == 32 ? control.command("AUTHENTICATE " + summit::tor::HexEncode(cookie)) : std::nullopt;
+    auto authenticated = control.command("AUTHENTICATE " + summit::tor::HexEncode(cookie));
     if (!authenticated || !authenticated->ok())
         return fail(generation, state, "tor did not accept Summit's control port cookie.");
     // tor goes when this connection closes, whatever happens to Summit.

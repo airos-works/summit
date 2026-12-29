@@ -5,13 +5,10 @@
 #include "gnome/PictureInPictureWindow.h"
 
 #include "common/Browser.h"
+#include "gnome/KeepAbove.h"
 
 #include <cmath>
 #include <cstdio>
-
-#if defined(SUMMIT_HAS_X11) && defined(GDK_WINDOWING_X11)
-#include <gdk/x11/gdkx.h>
-#endif
 
 namespace summit::gnome {
 
@@ -31,30 +28,6 @@ std::string Clock(double seconds)
     else
         std::snprintf(text, sizeof text, "%ld:%02ld", total / 60, total % 60);
     return text;
-}
-
-// Above other windows. Only X11 lets a program ask for it.
-void KeepAbove(GtkWidget* window)
-{
-#if defined(SUMMIT_HAS_X11) && defined(GDK_WINDOWING_X11)
-    G_GNUC_BEGIN_IGNORE_DEPRECATIONS
-    auto* display = gtk_widget_get_display(window);
-    auto* surface = gtk_native_get_surface(GTK_NATIVE(window));
-    if (!GDK_IS_X11_DISPLAY(display) || !surface)
-        return;
-    Display* x = gdk_x11_display_get_xdisplay(display);
-    XEvent event {};
-    event.xclient.type = ClientMessage;
-    event.xclient.window = gdk_x11_surface_get_xid(surface);
-    event.xclient.message_type = gdk_x11_get_xatom_by_name_for_display(display, "_NET_WM_STATE");
-    event.xclient.format = 32;
-    event.xclient.data.l[0] = 1; // add
-    event.xclient.data.l[1] = static_cast<long>(gdk_x11_get_xatom_by_name_for_display(display, "_NET_WM_STATE_ABOVE"));
-    event.xclient.data.l[3] = 1; // an application
-    XSendEvent(x, gdk_x11_display_get_xrootwindow(display), False, SubstructureRedirectMask | SubstructureNotifyMask, &event);
-    XFlush(x);
-    G_GNUC_END_IGNORE_DEPRECATIONS
-#endif
 }
 
 class PictureInPictureWindow final : public summit::desktop::PictureInPictureView {
@@ -154,8 +127,15 @@ public:
             Browser::shared().pictureInPicture().closed();
             return TRUE;
         }), this);
+        g_signal_connect(fWindow, "notify::suspended", G_CALLBACK(+[](GtkWindow* window, GParamSpec*, PictureInPictureWindow* self) {
+            self->minimized(gtk_window_is_suspended(window));
+        }), this);
         gtk_window_present(GTK_WINDOW(fWindow));
-        KeepAbove(fWindow);
+        if ((fClock = gtk_widget_get_frame_clock(fWindow))) {
+            g_object_ref(fClock);
+            g_signal_connect(fClock, "paint", G_CALLBACK(+[](GdkFrameClock*, PictureInPictureWindow* self) { self->painted(); }), this);
+        }
+        KeepAbove(fWindow, true);
     }
 
     ~PictureInPictureWindow() override
@@ -163,6 +143,10 @@ public:
         for (guint* source : { &fHideTimer, &fSizeTimer }) {
             if (*source)
                 g_source_remove(*source);
+        }
+        if (fClock) {
+            g_signal_handlers_disconnect_by_data(fClock, this);
+            g_object_unref(fClock);
         }
         g_signal_handlers_disconnect_by_data(fWindow, this);
         g_signal_handlers_disconnect_by_data(fSizer, this);
@@ -176,6 +160,7 @@ public:
         g_bytes_unref(bytes);
         gtk_picture_set_paintable(GTK_PICTURE(fPicture), GDK_PAINTABLE(texture));
         g_object_unref(texture);
+        given();
         if (state.paused != fPaused || !fStateShown) {
             gtk_button_set_icon_name(GTK_BUTTON(fPlay), state.paused ? "media-playback-start-symbolic" : "media-playback-pause-symbolic");
             gtk_widget_set_tooltip_text(fPlay, state.paused ? "Play" : "Pause");
@@ -257,6 +242,7 @@ private:
     }
 
     GtkWidget* fWindow = nullptr;
+    GdkFrameClock* fClock = nullptr;
     GtkWidget* fPicture = nullptr;
     GtkWidget* fSizer = nullptr;
     GtkWidget* fControls = nullptr;

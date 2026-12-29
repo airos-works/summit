@@ -43,6 +43,20 @@ bool InTextField(GtkWidget* window)
 
 } // namespace
 
+void PresentWithField(AdwDialog* dialog, GtkWidget* parent, GtkWidget* field)
+{
+    // (Its button takes the focus when it appears.)
+    g_signal_connect(field, "map", G_CALLBACK(+[](GtkWidget* field, gpointer) {
+        g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, +[](gpointer field) -> gboolean {
+            if (gtk_widget_get_mapped(GTK_WIDGET(field)))
+                gtk_widget_grab_focus(GTK_WIDGET(field));
+            return G_SOURCE_REMOVE;
+        }, g_object_ref(field), g_object_unref);
+    }), nullptr);
+    adw_dialog_present(dialog, parent);
+    adw_dialog_set_focus(dialog, field);
+}
+
 // A tab's chosen icon, drawn at twice its size on screen: an emoji as it
 // is, letters white on a grey tile (seen on light and dark tab strips).
 summit::desktop::Icon DrawTabIcon(const std::string& text)
@@ -200,14 +214,9 @@ void BrowserWindow::tabChangeUndone()
         adw_toast_dismiss(fUndoToast);
 }
 
-void BrowserWindow::fillTabNameMenu()
+void BrowserWindow::fillTabChangeMenus()
 {
-    g_menu_remove_all(fTabNameMenu);
-    g_menu_append(fTabNameMenu, "Rename Tab…", "win.rename-tab");
-    g_menu_append(fTabNameMenu, "Change Icon…", "win.tab-icon");
-    g_menu_append(fTabNameMenu, "Show Tab Details", "win.tab-details");
     g_menu_remove_all(fTabUndoMenu);
-    g_menu_append(fTabUndoMenu, "Tidy Tabs", "win.tidy-tabs");
     if (const auto what = fModel->undoTabsName(); !what.empty())
         AppendOwned(fTabUndoMenu, KeyItem("Undo " + what, "win.undo-tabs", "<Control>z"));
     if (const auto what = fModel->redoTabsName(); !what.empty())
@@ -217,10 +226,10 @@ void BrowserWindow::fillTabNameMenu()
         g_menu_append(fMuteMenu, browser().siteMuted(*tab) ? "Unmute Site" : "Mute Site", "win.mute-site");
     // Where the tab can go (#733).
     g_menu_remove_all(fTabMoveMenu);
-    g_menu_append(fTabMoveMenu, "Move Tab to New Window", "win.tab-move-window");
+    g_menu_append(fTabMoveMenu, "New Window", "win.tab-move-window");
     const Tab* tab = menuTab();
     if (tab && browser().canBeSmall(*tab))
-        g_menu_append(fTabMoveMenu, "Open in Small Window", "win.small-window");
+        g_menu_append(fTabMoveMenu, "Small Window", "win.small-window");
     if (!tab)
         return;
     auto targets = [this](const char* label, const std::vector<Browser::TabTarget>& list, const char* action) {
@@ -239,10 +248,11 @@ void BrowserWindow::fillTabNameMenu()
         g_menu_append_submenu(fTabMoveMenu, label, G_MENU_MODEL(menu));
         g_object_unref(menu);
     };
-    targets("Move Tab to Window", browser().windowsForTab(*tab), "win.tab-to-window");
-    targets("Move Tab to Profile", browser().profilesForTab(*tab), "win.tab-to-profile");
+    targets("Window", browser().windowsForTab(*tab), "win.tab-to-window");
+    targets("Profile", browser().profilesForTab(*tab), "win.tab-to-profile");
+    g_menu_remove_all(fMergeSection);
     if (browser().canMergeWindows(*fModel))
-        g_menu_append(fTabMoveMenu, "Merge All Windows", "win.merge-windows");
+        g_menu_append(fMergeSection, "Merge All Windows", "win.merge-windows");
 }
 
 void BrowserWindow::askTabName(uint64_t id)
@@ -257,7 +267,7 @@ void BrowserWindow::askTabName(uint64_t id)
     gtk_entry_set_activates_default(GTK_ENTRY(entry), TRUE);
     gtk_accessible_update_property(GTK_ACCESSIBLE(entry), GTK_ACCESSIBLE_PROPERTY_LABEL, "Tab name", -1);
     adw_alert_dialog_set_extra_child(ADW_ALERT_DIALOG(dialog), entry);
-    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "Cancel", "save", "Rename", nullptr);
+    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "_Cancel", "save", "_Rename", nullptr);
     adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "save", ADW_RESPONSE_SUGGESTED);
     adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "save");
     adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
@@ -269,24 +279,14 @@ void BrowserWindow::askTabName(uint64_t id)
         if (Tab* tab = self->fModel->find(GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(dialog), "summit-tab"))))
             self->fModel->renameTab(*tab, gtk_editable_get_text(GTK_EDITABLE(g_object_get_data(G_OBJECT(dialog), "summit-entry"))));
     }), this);
-    adw_dialog_present(ADW_DIALOG(dialog), GTK_WIDGET(fWindow));
-    adw_dialog_set_focus(ADW_DIALOG(dialog), entry);
+    PresentWithField(ADW_DIALOG(dialog), GTK_WIDGET(fWindow), entry);
 }
 
-void BrowserWindow::askTabIcon(uint64_t id)
+GtkWidget* IconChoice(GtkWidget* entry)
 {
-    Tab* tab = fModel->find(id);
-    if (!tab)
-        return;
-    auto* dialog = adw_alert_dialog_new("Change Tab Icon", "An emoji, or one or two letters.");
     auto* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
-    auto* entry = gtk_entry_new();
-    gtk_editable_set_text(GTK_EDITABLE(entry), tab->chosenIcon().c_str());
     // GTK's own emoji chooser has all of them.
     g_object_set(entry, "show-emoji-icon", TRUE, nullptr);
-    gtk_entry_set_placeholder_text(GTK_ENTRY(entry), "The site's icon");
-    gtk_entry_set_activates_default(GTK_ENTRY(entry), TRUE);
-    gtk_accessible_update_property(GTK_ACCESSIBLE(entry), GTK_ACCESSIBLE_PROPERTY_LABEL, "Tab icon", -1);
     auto* grid = gtk_grid_new();
     gtk_grid_set_row_spacing(GTK_GRID(grid), 4);
     gtk_grid_set_column_spacing(GTK_GRID(grid), 4);
@@ -305,11 +305,26 @@ void BrowserWindow::askTabIcon(uint64_t id)
     }
     gtk_box_append(GTK_BOX(box), entry);
     gtk_box_append(GTK_BOX(box), grid);
+    return box;
+}
+
+void BrowserWindow::askTabIcon(uint64_t id)
+{
+    Tab* tab = fModel->find(id);
+    if (!tab)
+        return;
+    auto* dialog = adw_alert_dialog_new("Change Tab Icon", "An emoji, or one or two letters.");
+    auto* entry = gtk_entry_new();
+    gtk_editable_set_text(GTK_EDITABLE(entry), tab->chosenIcon().c_str());
+    gtk_entry_set_placeholder_text(GTK_ENTRY(entry), "The site's icon");
+    gtk_entry_set_activates_default(GTK_ENTRY(entry), TRUE);
+    gtk_accessible_update_property(GTK_ACCESSIBLE(entry), GTK_ACCESSIBLE_PROPERTY_LABEL, "Tab icon", -1);
+    auto* box = IconChoice(entry);
     adw_alert_dialog_set_extra_child(ADW_ALERT_DIALOG(dialog), box);
-    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "Cancel", nullptr);
+    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "_Cancel", nullptr);
     if (!tab->chosenIcon().empty())
-        adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "site", "Site's Icon", nullptr);
-    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "save", "Change", nullptr);
+        adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "site", "_Site's Icon", nullptr);
+    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "save", "C_hange", nullptr);
     adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "save", ADW_RESPONSE_SUGGESTED);
     adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "save");
     adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
@@ -322,8 +337,7 @@ void BrowserWindow::askTabIcon(uint64_t id)
         if (Tab* tab = self->fModel->find(GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(dialog), "summit-tab"))))
             self->fModel->setTabIcon(*tab, typed);
     }), this);
-    adw_dialog_present(ADW_DIALOG(dialog), GTK_WIDGET(fWindow));
-    adw_dialog_set_focus(ADW_DIALOG(dialog), entry);
+    PresentWithField(ADW_DIALOG(dialog), GTK_WIDGET(fWindow), entry);
 }
 
 } // namespace summit::gnome

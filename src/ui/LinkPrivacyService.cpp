@@ -1,4 +1,5 @@
 #include "core/OwnConnections.h"
+#include "core/NetworkSettings.h"
 #include "core/ListsManifest.h"
 #include "LinkPrivacyService.h"
 #include "LinkRouter.h"
@@ -270,10 +271,14 @@ std::shared_ptr<const linkprivacy::Rules> LinkPrivacyService::Rules() const
     return fRules;
 }
 
+std::string LinkPrivacyService::Copied(const std::string& url, bool removeTrackingParameters, bool privateOrTor) const
+{
+    return linkprivacy::CopiedAddress(Rules().get(), url, removeTrackingParameters, privateOrTor);
+}
+
 std::string LinkPrivacyService::CleanForSharing(const std::string& url) const
 {
-    auto rules = Rules();
-    return rules ? rules->CleanForSharing(url) : url;
+    return linkprivacy::ForSharing(Rules().get(), url);
 }
 
 LinkPrivacyService::Status LinkPrivacyService::CurrentStatus() const
@@ -398,6 +403,11 @@ void LinkPrivacyService::Run()
         }
         if (fStopping) break;
         if (!fUpdateNow && std::chrono::system_clock::now() < next) continue;
+        // Only Tor windows (#831).
+        if (!fUpdateNow && network::ScheduledUpdatesWait()) {
+            next = std::chrono::system_clock::now() + std::chrono::seconds(kScheduledConnectionWait);
+            continue;
+        }
         fUpdateNow = false;
         std::string error;
         if (Update(error)) next = std::chrono::system_clock::now() + kUpdateInterval;

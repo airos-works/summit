@@ -1,0 +1,67 @@
+<!doctype html>
+<title>Testing real clicks on the parts of controls</title>
+<style>input { font: 16px sans-serif; } #number { width: 120px; height: 30px; padding: 0; border: 0; }</style>
+<p><input type="file" id="one">
+<p><input type="file" id="many" multiple>
+<p><label id="label"><input type="file" id="labeled"></label>
+<p><input type="file" id="stopped">
+<p><input type="date" id="date" value="2026-03-04">
+<p><input type="color" id="color" value="#ff0000">
+<p><input type="number" id="number" value="5">
+<p><input type="checkbox" id="check"><label for="check" id="tick">tick</label>
+<p><details id="details"><summary id="summary">more</summary>text</details>
+<script>
+const clicks = {}, changes = {};
+for (const input of document.querySelectorAll("input")) {
+    input.addEventListener("click", () => { clicks[input.id] = (clicks[input.id] || 0) + 1; });
+    input.addEventListener("change", () => { changes[input.id] = (changes[input.id] || 0) + 1; });
+}
+stopped.addEventListener("click", event => event.preventDefault());
+
+const pause = time => new Promise(resolve => setTimeout(resolve, time));
+
+// A real click, x and y from the element's top left corner. Then waits for
+// what it should do, and a little longer for what it should not do twice.
+async function click(element, x, y, done, message) {
+    const box = element.getBoundingClientRect();
+    document.title = `CLICK ${box.x + x} ${box.y + y}`;
+    // The first clicks after the start can take a while on a busy computer.
+    for (let i = 0; i < 160 && !done(); ++i)
+        await pause(25);
+    if (!done())
+        throw new Error(message);
+    await pause(50);
+}
+
+function once(name, counts, what) {
+    if (counts[name] !== 1)
+        throw new Error(`${name}: ${counts[name] || 0} ${what} for one click`);
+}
+
+(async () => {
+    for (const field of [one, many, labeled]) {
+        await click(field, 20, field.offsetHeight / 2, () => field.files.length,
+            `A click on the button of the field "${field.id}" opened no file panel`);
+        once(field.id, clicks, "click events");
+        once(field.id, changes, "panels");
+        if (field.files[0].name !== "control-parts-click.html")
+            throw new Error("The chosen file did not reach the page");
+    }
+    await click(stopped, 20, stopped.offsetHeight / 2, () => clicks.stopped, "No click event");
+    await pause(100);
+    if (stopped.files.length)
+        throw new Error("preventDefault() did not keep the file panel closed");
+    await click(color, 10, color.offsetHeight / 2, () => color.value === "#123456",
+        "A click on the color field opened no panel");
+    once("color", clicks, "click events");
+    await click(date, 10, date.offsetHeight / 2, () => document.activeElement === date,
+        "A click on a part of the date did not focus the field");
+    once("date", clicks, "click events");
+    await click(number, 112, 9, () => number.value === "6", "The upper arrow did not count up once");
+    await click(number, 112, 22, () => number.value === "5", "The lower arrow did not count down once");
+    await click(tick, 5, tick.offsetHeight / 2, () => check.checked, "The label did not tick its box");
+    once("check", clicks, "click events");
+    await click(summary, 20, summary.offsetHeight / 2, () => details.open, "The summary did not open its details");
+    document.title = "PASS";
+})().catch(error => { document.title = `FAIL ${error.message}`; });
+</script>

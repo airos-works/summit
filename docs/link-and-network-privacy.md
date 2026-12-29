@@ -38,7 +38,9 @@ All on by default:
 - Advanced controls: **Remove tracking parameters from links** for the site
   (off: links to and from it keep them), and **When its tabs close:** Default
   / Forget this site / Keep it (stay signed in).
-- **Forget This Site…** (also in the tab menu): asks, then removes the site's
+- **Forget This Site…** (also in the tab menu): asks, ends the site's pages
+  (its tabs, the pages kept for Back, its workers and its frames in other
+  pages; the tabs load again afterwards), then removes the site's
   cookies, storage (the origin private file system too), cache, camera and
   microphone id salts, HTTP sign-ins of the session and tracking prevention's
   records from the profile and every container, its pages in History, its
@@ -51,6 +53,9 @@ All on by default:
   (#424-#426; `Profile::ForgetSite()`, whose test fails when `profile.json`
   gains a field not sorted into per-site or not). Saved passwords, bookmarks,
   the reading list and web apps stay. Its open tabs reload.
+- Removing a site's cookies, here or with its data, also ends the requests that
+  go on after their page has closed: those its pages sent, and those another
+  site's closed page sent to it.
 - Clearing site data also removes those salts, sign-ins and tracking
   prevention's records (`B_WEBKIT_DATA_TRACKING_RECORDS`); Clear History
   removes tracking prevention's records (they list the sites visited and
@@ -62,11 +67,16 @@ All on by default:
 
 ### Copy Clean Link
 
-Edit › Copy Clean Link (Shift+Alt+L, the page's address), the link menu, the
+Edit › Copy Clean Link (the page's address; Command+Option+Shift+U on air/OS,
+where the screen reader has L, Ctrl+Alt+Shift+L on Linux; none on Windows,
+where these keys type a letter on
+many keyboards: Preferences › Shortcuts can give it some), the link menu, the
 page menu and the address field's menu copy an address without tracking
-parameters: Brave's navigation and clean-URL lists, plus `utm_*` and the
-common click identifiers. File › Share… (Copy Link, E-mail…) shares the clean
-address too. Pages' own `navigator.share()` data is passed on as the page gave
+parameters. Its keys were Command or Ctrl+Shift+L until December 2026
+(#1045); password managers use those for filling. It takes off what is in
+Brave's navigation and clean-URL lists, plus `utm_*` and the common click
+identifiers. File › Share… (Copy Link, E-mail…) shares the address
+as every other copy gives it (#822, below). Pages' own `navigator.share()` data is passed on as the page gave
 it.
 
 ### Copy Address, Copy as Markdown, Copy Link with Highlight (#644)
@@ -77,10 +87,12 @@ on GNOME, the View menu on KDE) and in the address field's commands (#631):
 - **Copy Address** copies the page's address: Command+Option+C on air/OS,
   where Command+Shift+C selects an element in the page for the developer
   tools; Ctrl+Shift+C on Linux, where nothing else uses it.
-- **Copy as Markdown** copies `[title](address)`, the title's brackets and
-  backslashes escaped and the address's spaces, parentheses and angle
-  brackets percent-encoded: Command+Shift+Option+C on air/OS,
-  Ctrl+Shift+Alt+C on Linux.
+- **Copy as Markdown** copies `[title](address)` on one line. It escapes
+  formatting in the title and keeps character references such as `&copy;`
+  literal in both the title and address. When a page uses its URL as the
+  title, the copied label follows the same cleaning rules as the link.
+  Use Command+Shift+Option+C on
+  air/OS or Ctrl+Shift+Alt+C on Linux.
 - **Copy Link with Highlight**, also in the selection's context menu, copies
   a link that opens the page scrolled to the selected passage and
   highlighted: the address with a text fragment,
@@ -94,6 +106,17 @@ and *Copy as Markdown* in the page menu under *More*.
 Both copies take the clean address (Copy Clean Link's) while Preferences ›
 Privacy › Remove tracking parameters from links is on (the default, and
 always in private windows); the highlight link always does.
+
+**One rule for every copied address (#822).** `CopiedAddress` in
+`src/core/LinkPrivacy.h` decides it: clean while that setting is on and always
+in private and Tor windows, and never with a user name and password; an address
+with nothing to take away comes back character for character. With the setting off
+only Copy Clean Link cleans. GNOME, KDE, air/OS and Windows use it for Copy Address (page, tab,
+bookmark), Copy as Markdown, a link's Copy Link, E-mail Page and Share. Where the
+copy differs from the address, the page's and the link's context menu has **Copy
+Original Address** or **Copy Original Link** as well, and Copy Clean Link only
+while the setting is off. Android has the same in the page menu's More and in the
+link menu, for Copy Address, Copy as Markdown, Copy Link with Highlight and Share.
 
 The highlight's terms come from `resources/text-fragment/selection-link.js`,
 run in an isolated world of Summit's own (the page's scripts cannot see or
@@ -115,11 +138,20 @@ Node.js is installed) and `tests/PageLinksTests.cpp`.
 
 ### Preferences › History and Data › Forgetting (#328)
 
-- **When Summit quits, clear:** History and form values, Cache, Cookies and
+- **When Summit quits, clear:** History, Form values, Cache, Cookies and
   site data, Downloads list. History and the downloads list go at once; the
   engine's data is waited for within the quit (0.8 s at most, inside the
-  ~1.3 s budget) and otherwise finished at the next start
-  (`clear-on-quit.json` in the profile records what is left).
+  ~1.3 s budget) and otherwise finished at the next start. `clear-on-quit.json`
+  in the profile notes the choices from the start on, so a crash or a kill
+  doesn't skip it (#819, `src/core/QuitClearing.h`): the next start clears before
+  it opens a window, a page or an extension, and waits at most ten seconds for the
+  engine. Sites that a normal quit had still to forget are in
+  `forget-at-start.json`.
+  On every platform the history leaves the form values, and *Form values*
+  is a choice of its own (#1321, `clearFormsOnQuit` in the profile), off at
+  first: with *Addresses and form history* synced they go from the other devices
+  too, and nobody is asked at a quit. The row says so while they are synced, and "if" they are while sync is locked.
+  On air/OS the history took them along before that: who had chosen it has both choices now.
 - **Forget sites when their last tab closes, except:** the list of sites kept
   signed in (also set from a site's shield panel). A site's cookies, storage
   and cache are removed 30 seconds after its last tab closed; a tab of it
@@ -142,9 +174,39 @@ Node.js is installed) and `tests/PageLinksTests.cpp`.
   profile, to every container, and to Summit's own requests (update checks,
   filter lists, Safe Browsing, the extension stores, translation models,
   location). HTTP/3 is off while a request is proxied.
+- **A proxy that wants a name and password** (#800, #882) is asked about once. A
+  saved account signs in by itself; one request tries it while the others wait
+  (2 seconds at most). When the proxy refuses it, Summit asks and does not use
+  it again until a new one has been typed, as many proxies lock an account after
+  a few wrong tries. What was typed stays in memory for that proxy, as the key
+  store can be slow; not in private windows. Cancel holds for the page until it is loaded anew. The
+  rule is `httpsignin::ProxySignIns` (`src/core/HttpSignIn.h`).
+- **A proxy that does not answer** (#923) is named on the error page, not the
+  site: "Can't connect to the proxy". `LoadFailureThrough()` (`src/core/LoadError.h`)
+  tells the two apart by the proxy that the address uses
+  (`network::ProxyFor`, for a script the engine's own answer). A proxy that
+  answers but opens no connection to the site has a text of its own.
+- **Summit's own requests** go one way (`network::OwnRequest`,
+  `src/core/OwnRequest.h`): each address, also one a server redirects to, gets the
+  proxy that is set for it, with the name and password typed for that proxy or
+  saved in the key store. A refused account is not sent again until one is typed.
+- On GNOME, KDE and Android, with only the HTTP proxy filled in, pages with https go
+  directly (`ProxyToOfferForHttps`, #875). They say so below the HTTPS field;
+  **Use It for https Too** puts the same proxy there. Nothing changes without
+  it. On air/OS the HTTP proxy carries https too when there is no other
+  (`CurlNetworkSettingsHaiku::proxyFor`, `network::ProxyFor`), and the text below
+  the fields says so.
+- An entry that is not taken has a sentence below its field that says why, and a
+  screen reader says it at each try (#839; `src/core/EntryProblems.h`, on air/OS
+  `src/ui/EntryProblem.h`).
 - *The proxy is controlled by the extension NAME*: an extension's
   `chrome.proxy.settings` / `browser.proxy.settings` value wins (the extension
   installed last), as in Chrome; the controls are disabled until it clears it.
+  At the start its last value is in force from the first request on, until the
+  extension has loaded and set or cleared its own (`src/core/ExtensionProxyStart.h`;
+  the value is the one the extension's state keeps for it). One that loads and sets nothing keeps
+  it, as in Chrome. When the extension cannot be loaded, its proxy stays in use
+  and Preferences says so: turning the extension off or removing it ends that.
 - **Secure DNS**: Off; Automatic (default: when the system's name server is
   one of the providers below, Summit asks it over HTTPS instead; when that
   fails, the system's resolver is used); a provider (Cloudflare, Cloudflare
@@ -191,7 +253,11 @@ allowed cross-site cookies, or tracking prevention recorded the user's
 interaction with them (`BWebKitContext::HadUserInteraction`,
 `WebsiteDataStore::hasHadUserInteraction`): a sign-in provider the user typed
 a password into is never forgotten. Interactions are remembered for 45 days
-(Chromium's bounce tracking mitigations' default).
+(Chromium's bounce tracking mitigations' default). A site is one with all its
+hosts, as its cookies are: whoever used `mail.example.com` (or has it open,
+signed in or allowed) has used `example.com`. Linux removes the whole domain's
+data, so records of older versions that name a host become their site's when
+they are read (`HostsToSites`), unless the history has a page of that site.
 
 ### Network settings per session (#325, #327, #329, #338)
 
@@ -252,7 +318,11 @@ processes launched later). The network process applies it per request
 - **Partitioning**: a request to another site than its top-level page's
   (`firstPartyForCookies`) gets its own libcurl share for (session, top-level
   site): connections, TLS session tickets and DNS cache are not shared with
-  other sites' pages (`CurlPartitionShareHaiku`, at most 48 shares). A
+  other sites' pages (`CurlPartitionShareHaiku`, at most 192 shares).
+  Requests have a share for each worker of the request scheduler: libcurl
+  does not support one connection pool used by several threads (see
+  [networking](networking.md)), and a host's requests are all in one worker,
+  so its connections are reused as before. A
   site's shares are dropped, closing their idle connections, a minute after
   a tab that has been at that site closes, if no open page has been at it
   by then (the network process notes each page's top-level sites
@@ -281,6 +351,10 @@ processes launched later). The network process applies it per request
   request to an HSTS host gets a 307 internal redirect to https, a ws stream
   goes over TLS, and a certificate error there is final (no question, no
   stored exception). Cleared with cookies (HSTSCache).
+  On Linux libsoup keeps the hosts that sent the header, and the same preload
+  list counts in every session, private and Tor windows too: the package has it
+  at `libexec/wpe-webkit-2.0/hsts/preload.bin`, and the network process maps it
+  (`SoupNetworkSession.cpp`), so only the parts that a search touches are read.
 - **TLS** (#418, #408, `CurlSSLVerifier::hardenContextHaiku`, every TLS
   context: requests, streams, the engine's own handles): TLS 1.2 at least;
   the ClientHello keeps Chrome's cipher list (its JA4 cipher hash, see the
@@ -300,6 +374,25 @@ processes launched later). The network process applies it per request
   than the root's `CKA_NSS_SERVER_DISTRUST_AFTER` date. An older certificate
   can still pass its other checks. The browser update replaces the roots
   and dates together.
+
+  **Locally installed authorities** (#1058). On air/OS and Haiku,
+  the system bundle is `/boot/system/data/ssl/CARootCertificates.pem`.
+  Adding an authority there alone does not make Summit pages trust it.
+  `CertificateSettings()` in `src/main.cpp` supplies Summit's own
+  `tls-roots.pem` to the network process, which sets curl's CA file in
+  `CurlCertificateTransparencyHaiku::setLogListFile`. The
+  `WEBKIT_TLS_CAFILE_PEM` test override replaces that file for the process.
+  GNOME and KDE have a separate [opt-in setting](linux.md#privacy)
+  for local authorities. Tor windows on Linux always use the bundled roots.
+
+  On Windows, Summit requests [curl's native CA support](https://curl.se/libcurl/c/CURLOPT_SSL_OPTIONS.html).
+  Windows exposes the **Trusted Root Certification Authorities** store
+  for the current user and [inherits machine roots](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/local-machine-and-current-user-certificate-stores).
+  A locally trusted root can therefore authenticate a page without a
+  separate Summit switch. `engine/windows/platform/WindowsTrust.cpp` also
+  checks the user's `ROOT` store when Windows completes a missing chain.
+  OpenSSL still verifies the chain and curl checks the host name. The
+  [single-certificate exception](windows.md#address-field) is a separate decision.
 
   The [signed list updater](updates.md#signed-runtime-lists-526) checks
   Chromium's CRLSet every six hours, including when site warnings are off.
@@ -367,7 +460,7 @@ resolver, so in Automatic mode it uses DNS over HTTPS when the requests do.
 A private or Tor session that has no settings loads nothing. They
 cannot retry a failed lookup, so in Automatic mode they use the system's
 resolver (the same provider); a chosen provider is always used. Summit's own
-requests use the same proxy and secure DNS (`summit::network::ApplyToCurl`,
+requests use the same proxy and secure DNS (`summit::network::OwnRequest`,
 set up by `ui/AppNetwork.cpp`).
 
 Checked on the X399 with a logging SOCKS5 proxy and tcpdump on its network
@@ -399,6 +492,23 @@ settings above reach them differently:
   set the sessions' GIO proxy (`webkit_network_session_set_proxy_settings`);
   an extension's `proxy.settings` wins. GIO hands HTTP and SOCKS 5 proxies the
   host name, so a proxied request never looks its name up.
+- **A proxy script** (#952): GNOME and KDE also take its address in Preferences
+  (`network.proxy.pacURL`). It goes the way of a script that the desktop's
+  settings name (`linux/common/DesktopScript.cpp`): Summit loads it, libproxy
+  runs a copy, and while it is not there nothing goes out, until "Load Without
+  the Proxy". libproxy reads where the copy is once in each process, so an
+  address set while Summit runs counts after the next start; until then the
+  pages say so.
+- **Another proxy for private windows** (#952, GNOME and KDE;
+  `Profile::privateProxy`): an HTTP or a SOCKS 5 proxy, no script. It goes before
+  Preferences' other proxy, the desktop's and an extension's
+  (`ProxyChoice::OnlyThrough`). An address without a proxy of its own kind takes
+  the other one, and with none filled in, or one that does not answer, nothing
+  loads, and the page names the proxy. Only the hosts in *No proxy for* go
+  directly. WebRTC uses relays only. Its password can be kept in the keyring, as
+  the other proxy's. The setting does not sync.
+  Off-the-record visits belong to the other windows, Tor windows always use Tor.
+  What Summit loads for itself (lists, translation models) has the ordinary way.
 - **Secure DNS**: Preferences › Network › Secure DNS (GNOME and KDE) and
   Settings › Secure DNS (Android), the same choices as air/OS's (the
   profile's `network.dns`). The application gives each session
@@ -412,9 +522,11 @@ settings above reach them differently:
   port is an address), nor do names a proxy resolves.
   `NetworkProcess/soup/SummitSecureDNSSoup.cpp` is a `GResolver` installed
   under WebKit's cache (`WebKitCachedResolver`): RFC 8484 POSTs (padded to
-  128 bytes, RFC 8467) from a thread of its own, through one `SoupSession`
-  that keeps its HTTP/2 connection to the provider, with the profile
-  session's proxy and TLS database; the provider's name from its known
+  128 bytes, RFC 8467) from a thread of its own, through a `SoupSession` for
+  each of Summit's sessions (ordinary, private, each container). It keeps its
+  HTTP/2 connection to the provider until about five seconds pass without a
+  question, or the provider, the proxy or the network changes. It uses the
+  profile session's proxy and TLS database; the provider's name from its known
   addresses (the custom address's from the system). Answers are kept for
   their TTL (one minute to one hour; names that do not exist a minute),
   simultaneous lookups within one connection pool share one query, and A
@@ -596,7 +708,7 @@ settings above reach them differently:
   p90 11-18 ms) for its check; the median fetch was 420-448 ms against
   379-423 ms without CT. `SUMMIT_CT_TRACE=1` prints each check, its time,
   each handshake's and, for a worker's check, how long the request waited.
-- Summit's libsoup 3.6.6 has no Alt-Svc cache or HTTP/3 connection pool.
+- Summit's libsoup 3.8.2 has no Alt-Svc cache or HTTP/3 connection pool.
 
 ### Extension proxy API (#329)
 
@@ -649,9 +761,8 @@ text (`script`); the network process (`CurlProxyAutoConfigHaiku`):
 
 - fetches the script once, without any proxy and without cookies (http,
   https or file; redirects to http(s) only; 1 MB at most), at the moment the
-  settings arrive; the first request waits for it (20 s at most). A script
-  that cannot be fetched or that throws means no proxy (DIRECT), as in
-  Firefox and Chrome, and is fetched again 30 s later;
+  settings arrive (not while the network lock holds); the first request waits
+  for it (20 s at most);
 - runs it in a JavaScriptCore context of its own (no DOM, no `fetch`, no
   network; a 2 s time limit per call) with the standard helpers
   (`dnsDomainIs`, `shExpMatch`, `isInNet`, `isPlainHostName`,
@@ -665,28 +776,70 @@ text (`script`); the network process (`CurlProxyAutoConfigHaiku`):
 - uses the answer's first entry: `DIRECT`, `PROXY`/`HTTP` (http), `HTTPS`
   (TLS to the proxy), `SOCKS5` (names resolved by the proxy) or
   `SOCKS`/`SOCKS4`. Failover to the following entries is not done.
-  `localhost` and loopback addresses never go through it.
+  `localhost` and loopback addresses never go through it. An empty answer is
+  `DIRECT`.
+
+A script that cannot be loaded is not passed over: whoever names one wants a
+proxy. Nothing goes out while it cannot be fetched, is no script or throws
+when it is run, and nothing goes to an address for which it throws or names
+nothing usable. That holds for a script of Preferences and of an extension
+(whatever its `mandatory` says), for pages, web sockets, WebRTC, name lookups
+and Summit's own requests. The script is asked again when something is to be
+loaded 30 s later, or as soon as the network has changed. The page in the tab
+(`LoadFailure::ProxyScript`, the words are in `core/ProxyScript.h`) names the
+script and offers **Try Again**, which loads it again at once, and **Load
+Without the Proxy**: directly, until the network changes or Summit quits, for
+normal windows (with Summit's own requests) and private windows each for
+themselves; private windows ask again after the last one was closed. Tor
+windows never use the script.
+
+Automatic detection is the exception, as nobody named that script: no `wpad`
+name, a 404 or 410, or an answer without `FindProxyForURL` (a network's
+sign-in page, a provider that answers for every name) means that the network
+has none, and requests go directly. A script that is found but fails, and a
+server that does not answer, stop everything as above. It is looked for again
+after 30 s and in every new network.
+
+With a script there is no looking up of names ahead of the requests
+(`<link rel=dns-prefetch>`).
 
 An extension's `proxy.onRequest` answer still wins over the script for its
-requests. WebRTC relays, WebTransport, name lookups and secure DNS follow
+requests, but while the script cannot be used they are stopped too. WebRTC relays, WebTransport, name lookups and secure DNS follow
 the script's answer for the relay's or page's host as they follow a manual
 proxy. Summit's own requests (updates, lists, feeds, the store) take the
 script's answer from the engine (`BWebKitContext::ProfileProxyForURL`, the
 profile session's evaluator in the application's process; until it has
 settings they wait); they went straight out before (#473, found with the
-proxy-leak probes, `tests/privacy-proxy`). Linux and Android: not
+proxy-leak probes, `tests/privacy-proxy`). GNOME and KDE have scripts in
+another way ("A proxy script" above). Android: not
 supported (the network process there has no PAC evaluator).
 
 ### HTTPS, HSTS and the address field (#343, #407, #415, #434, air/OS)
 
 - **HTTPS-First** (#160, `docs/web-apis.md`) tries `http://` addresses over
-  https first. **Always use HTTPS** in Preferences › Privacy (HTTPS-Only,
+  https first. When that fails they open over http without a question, after a
+  certificate error too, as in Chrome: on shared servers port 443 often answers
+  with another site's certificate. Only an address asked for as `https://` and
+  an HSTS host show the certificate error. When an error page comes all the
+  same (the proxy did not answer), its **Try Again** loads the address that was
+  asked for, not the https one (#1016). A name typed without a scheme
+  (`example.com`) goes the same way, certificate errors included, unless this
+  profile's history has an https page of that host: then it stays on https, and
+  the failure page offers the http address as a button. Private and Tor windows
+  only read the history for this, they add nothing to it. A name typed with a
+  port stays on https. **Always use HTTPS** in Preferences › Privacy (HTTPS-Only,
   #343; always on in Tor windows) goes further: a failed upgrade stops at
   "This site doesn't offer a secure connection" with **Go Back** and
   **Continue to http Site** (that host, for the session). Local addresses
   are exempt. The shield panel says whether the page came over HTTPS and
   offers **Only HTTPS** for the site; turning it back on ends an earlier
-  Continue choice.
+  Continue choice. On Linux a form that goes to an http address is held and
+  asked about (**Send** or **Cancel**), so that a yes sends what was entered;
+  https is still tried first, and the form is never sent twice (#1018).
+  On Linux downloads follow both rules (`SecureFile`, `src/core/HttpsOnly.h`):
+  https first, then http without a question, or with HTTPS-Only a question
+  for that one file. On Windows the files of Tor windows follow the rule of
+  HTTPS-Only (`windows/SecureFiles.cpp`).
 - **HSTS** (#407): Chromium's preload list ships as a resource, and
   `Strict-Transport-Security` is honoured over trusted https from the
   top-level site only. Stores are per session (the profile and containers
@@ -823,7 +976,8 @@ From the privacy audit of 5 December 2026 (#406).
   looked up on this machine while a proxy is in use, even a plain
   `socks5://` one (names of pages resolved locally): HTTP `CONNECT` and the
   SOCKS5 `CONNECT` both carry the name to the proxy. A SOCKS4 proxy cannot
-  carry TCP for WebRTC here: relays are refused under it.
+  carry TCP for WebRTC here: relays are refused under it. Windows does the
+  same since #846.
 - **`:visited` per site within a tab** (#468): the tab's visited-link store
   holds the links visited while it showed the current top-level site (links
   followed from it and its own pages). A later site in the same tab cannot
@@ -838,7 +992,10 @@ From the privacy audit of 5 December 2026 (#406).
   unique-local IPv6, `.local`) or on this computer (loopback) is held until
   the user answers "*site* wants to connect to devices on your local network"
   (or "to programs on this computer"); the answer is kept per top-level
-  origin in Site Permissions (`local-network`, `loopback-network`). WebKit's
+  origin in Site Permissions (`local-network`, `loopback-network`). A frame
+  of another site may ask only if the page passes the permission on with
+  `allow`; the question names the page, and the answer counts for that page
+  only, not for the same frame in another page. WebKit's
   Local Network Access does the check in the network process on the address
   the request actually connected to (DNS rebinding cannot hide a local
   server behind a public name), for fetch/XHR, subresources, frames,
@@ -846,8 +1003,8 @@ From the privacy audit of 5 December 2026 (#406).
   address's space (`ResourceResponseCurl.cpp`; through a proxy the URL's
   host decides). Any public site may ask (as in Chrome; Brave asks only for
   sites on a list). Pages on the local network or this computer, `file:`
-  and Summit's own pages reach local addresses as before; so do extension
-  pages, which do not have the check. A public page that is not a secure
+  and Summit's own pages reach local addresses as before; extensions reach
+  the hosts they were granted (below). A public page that is not a secure
   context (http) cannot reach them at all. On air/OS the request is stopped
   before anything is sent once the connection's address turns out to be
   local, asked about, and sent again if allowed; WebSockets ask before the
@@ -856,12 +1013,27 @@ From the privacy audit of 5 December 2026 (#406).
   turns it off on air/OS.
 - **Android and Linux** (#544) apply the connected-address check to HTTP
   loads in WebKit's network process. A LAN page also needs permission to
-  request loopback. DNS, TCP and TLS setup can take place before the prompt.
-  The patched libsoup stops before sending HTTP headers or a body, including
-  on a reused HTTP/2 connection. For a proxy the browser can check literal
+  request loopback. Requests and WebSockets stop once
+  the address is known, before they connect, and go on when the site may go
+  there; `localhost`, `.local` names and address literals are not looked up
+  before that. Of a name with several addresses the ones the site may reach
+  are used, without a question. Preconnections to a local address end. A
+  request on an open connection stops before anything of it is sent. For a
+  proxy the browser can check literal
   addresses and localhost, but the proxy resolves other names. Tor tabs
   refuse local connection prompts. The app keeps track of the answer's
-  lifetime so expiring or removing a grant takes effect on the next load.
+  lifetime so expiring or removing a grant takes effect on the next load. On
+  Linux an answer without "Remember for this site" holds for the page that
+  asked, until it is left or loaded again.
+- **Extensions**: the background worker, pages and pop-up of an extension reach
+  a host on this computer or the local network when the person granted the
+  extension that host (at installation or later), without another question.
+  Without the grant they are refused, also where the server allows it with CORS
+  headers, and the console names the missing `host_permissions`. A grant taken
+  back holds from the next request on. Content scripts have their page's rules.
+  Test: `tests/fixtures/local-network-extension`.
+- **Windows** (#909) follows the same rule for the local network. The app keeps
+  the answers, as on Android and Linux.
 - **Service workers and shared workers** are judged as their own context,
   for their loads (#551) and their WebSockets (#555): the network process
   checks that the worker runs in the process that sent the load or opened the

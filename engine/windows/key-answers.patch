@@ -1,0 +1,41 @@
+diff --git a/Source/WebKit/UIProcess/win/PageClientImpl.cpp b/Source/WebKit/UIProcess/win/PageClientImpl.cpp
+--- a/Source/WebKit/UIProcess/win/PageClientImpl.cpp
++++ b/Source/WebKit/UIProcess/win/PageClientImpl.cpp
+@@ -45,6 +45,23 @@
+ #include "DrawingAreaProxyWC.h"
+ #endif
+ 
++#if USE(SUMMIT)
++#include "NativeWebKeyboardEvent.h"
++#include "WKAPICast.h"
++
++using SummitKeyAnswer = void (*)(WKPageRef, const MSG*, bool handled);
++static SummitKeyAnswer summitKeyAnswer;
++
++// What pages did with the keys they got (the browser's #1308), on the main
++// thread and in their order: handled is false when a page left a key alone.
++// One function for all pages. A page that hangs or loses its process doesn't
++// answer.
++extern "C" WK_EXPORT void WKSummitSetKeyAnswer(SummitKeyAnswer answer)
++{
++    summitKeyAnswer = answer;
++}
++#endif
++
+ namespace WebKit {
+ using namespace WebCore;
+ 
+@@ -188,7 +205,12 @@
+ 
+ void PageClientImpl::doneWithKeyEvent(const NativeWebKeyboardEvent& event, bool wasEventHandled)
+ {
+-    notImplemented();
++#if USE(SUMMIT)
++    if (RefPtr page = m_view.page(); page && summitKeyAnswer && event.controlKey())
++        summitKeyAnswer(toAPI(page.get()), event.nativeEvent(), wasEventHandled);
++#else
++    notImplemented();
++#endif
+ }
+ 
+ RefPtr<WebPopupMenuProxy> PageClientImpl::createPopupMenuProxy(WebPageProxy& page)

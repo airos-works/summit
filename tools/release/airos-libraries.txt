@@ -1,0 +1,28 @@
+libalm.so
+libbe.so
+libbluetooth.so
+libbnetapi-openssl.so
+libbnetapi.so
+libbsd.so
+libdebug.so
+libdebugger.so
+libdevice.so
+libgame.so
+libgnu.so
+libmail.so
+libmedia.so
+libmidi2.so
+libnetwork.so
+libneural.so
+libpackage-add-on-libsolv.so
+libpackage.so
+libquicklook.so
+libroot-addon-icu.so
+libroot.so
+libscreensaver.so
+libtextencoding.so
+libtracker.so
+libtranslation.so
+x86_64 libglut.so
+x86_64 libmidi.so
+x86_64 libnvmm.so

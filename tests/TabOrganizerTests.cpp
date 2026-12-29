@@ -82,10 +82,12 @@ int main()
     // Undo and redo.
     ChangeStack<int> stack;
     Expect(!stack.Undo(9) && !stack.CanRedo(), "nothing to undo");
+    Expect(!stack.NextUndo(), "no next undo");
     stack.Changed(0, "Close Tab", 1000);
     stack.Changed(1, "Close Tab", 1050); // joins
     stack.Changed(2, "Pin Tab", 1300);
     Expect(stack.Size() == 2 && stack.UndoName() == "Pin Tab", "joined");
+    Expect(stack.NextUndo() && *stack.NextUndo() == 2, "the state the next undo gives");
     Expect(stack.Undo(3) == 2 && stack.UndoName() == "Close Tab" && stack.RedoName() == "Pin Tab", "undo");
     Expect(stack.Undo(2) == 0 && !stack.CanUndo(), "undo the joined change");
     Expect(stack.Redo(0) == 2 && stack.Redo(2) == 3 && !stack.CanRedo(), "redo");
@@ -103,6 +105,15 @@ int main()
     Expect(OrderAfterUndo(Ids { 1, 9, 3, 8 }, Ids { 3, 2, 1 }) == Ids { 3, 8, 1, 9 }, "closed since, opened since");
     Expect(OrderAfterUndo(Ids { 9, 8, 1 }, Ids { 1 }) == Ids { 9, 8, 1 }, "opened first");
     Expect(OrderAfterUndo(Ids { 1, 2 }, Ids { }) == Ids { 1, 2 }, "nothing saved");
+    // Tabs below 10 are in group 1, those from 20 in group 2.
+    auto whole = [](Ids order, const Ids& saved) {
+        KeepGroupsWhole(order, saved, [](int id) { return id < 10 ? 1 : id >= 20 ? 2 : 0; });
+        return order;
+    };
+    Expect(whole({ 1, 11, 2, 12, 3, 13 }, { 1, 2, 3 }) == Ids { 1, 2, 3, 11, 12, 13 }, "opened since: behind the group");
+    Expect(whole({ 11, 1, 2, 12, 21, 22 }, { 1, 2, 21, 22 }) == Ids { 11, 1, 2, 12, 21, 22 }, "beside the groups: where they are");
+    Expect(whole({ 1, 11, 2, 21, 12, 22 }, { 1, 2, 21, 22 }) == Ids { 1, 2, 11, 21, 22, 12 }, "each behind its group");
+    Expect(whole({ 1, 4, 2 }, { 1, 2 }) == Ids { 1, 4, 2 }, "opened since in the group");
 
     // The session keeps names and icons, for closed tabs too.
     Profile profile;

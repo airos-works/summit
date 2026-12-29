@@ -231,6 +231,8 @@ constexpr Browser kBrowsers[] = {
     {"Opera", C, "opera", "Opera Software/Opera Stable", "com.opera.Opera", "opera", "opera", "Opera"},
     {"Opera GX", C, "opera-gx", "Opera Software/Opera GX Stable", "", "", "opera", "Opera"},
     {"Helium", C, "net.imput.helium", "imput/Helium/User Data", "", "", "chromium", "Chromium"},
+    // The folder's name goes on with the publisher's id.
+    {"Arc", C, "", "Packages/TheBrowserCompany.Arc*/LocalCache/Local/Arc/User Data", "", "", "", "Arc"},
     {"Firefox", F, ".mozilla/firefox", "Mozilla/Firefox", "org.mozilla.firefox", "firefox", "", ""},
     // Firefox 147 and later follow XDG for new profiles.
     {"Firefox", F, "mozilla/firefox", "", "org.mozilla.firefox", "", "", ""},
@@ -295,6 +297,10 @@ void AddChromium(const Browser& browser, const fs::path& root, std::vector<Sourc
         if (!ChromiumSessions(folder, &encrypted).empty() || encrypted) source.kinds |= OpenTabs;
         if (Has(folder, "Bookmarks")) source.bookmarks = folder / "Bookmarks";
         else if (Has(folder, "History")) source.bookmarks = folder / "History";
+        if (std::string_view(browser.name) == "Arc" && !name.empty() && Has(root.parent_path(), "StorableSidebar.json")) {
+            source.sidebar = root.parent_path() / "StorableSidebar.json";
+            source.kinds |= BookmarksAndHistory | OpenTabs;
+        }
         if (!source.bookmarks.empty()) source.kinds |= BookmarksAndHistory;
         if (!source.kinds || !(Has(folder, "Preferences") || (source.kinds & (Passwords | BookmarksAndHistory)))) continue;
         if (info.is_object() && info.contains(name))
@@ -343,7 +349,11 @@ void AddFirefox(const Browser& browser, const fs::path& root, std::vector<Source
             installs.empty() ? entry.standard : installs.contains(entry.path), folder, root, {}, {}, {}};
         if (Has(folder, "key4.db") && (Has(folder, "logins.json") || Has(folder, "logins.db"))) source.kinds |= Passwords;
         if (Has(folder, "cookies.sqlite")) source.kinds |= Cookies;
-        if (!FirefoxSessions(folder).empty()) source.kinds |= OpenTabs;
+        source.zen = std::string_view(browser.name) == "Zen";
+        if ((source.zen && !ZenSessions(folder).empty()) || !FirefoxSessions(folder).empty()) {
+            source.kinds |= OpenTabs;
+            if (source.zen) source.kinds |= BookmarksAndHistory;
+        }
         if (Has(folder, "places.sqlite")) {
             source.bookmarks = folder / "places.sqlite";
             source.kinds |= BookmarksAndHistory;
@@ -404,6 +414,7 @@ Folders Folders::Here()
     folders.home.clear();
 #else
     folders.config = get("XDG_CONFIG_HOME");
+    folders.data = get("XDG_DATA_HOME");
     if (folders.config.empty() && !folders.home.empty()) folders.config = folders.home / ".config";
 #endif
 #endif
@@ -429,7 +440,7 @@ std::vector<Source> FindSources(const Folders& folders)
         const std::string_view place = browser.place;
         const bool dotted = place.starts_with('.');
         const auto leaf = fs::path(place).filename();
-        if (!folders.config.empty() && !dotted) add(browser, folders.config / place, "");
+        if (!folders.config.empty() && !dotted && !place.empty()) add(browser, folders.config / place, "");
         if (!folders.home.empty()) {
             if (dotted) add(browser, folders.home / place, "");
             if (*browser.flatpak) {
@@ -447,7 +458,18 @@ std::vector<Source> FindSources(const Folders& folders)
         if (*browser.onWindows) {
             const bool roams = browser.family == Family::Firefox || std::string_view(browser.name).starts_with("Opera");
             const auto& base = roams ? folders.roaming : folders.local;
-            if (!base.empty()) add(browser, base / browser.onWindows, "");
+            if (base.empty()) continue;
+            const std::string_view inside = browser.onWindows;
+            const auto star = inside.find('*');
+            if (star == inside.npos) {
+                add(browser, base / inside, "");
+                continue;
+            }
+            const auto slash = inside.rfind('/', star);
+            std::error_code code;
+            for (auto entry = fs::directory_iterator(base / inside.substr(0, slash), code); !code && entry != fs::directory_iterator(); entry.increment(code))
+                if (PathText(entry->path().filename()).starts_with(inside.substr(slash + 1, star - slash - 1)))
+                    add(browser, entry->path() / inside.substr(star + 2), "");
         }
     }
     if (!folders.settings.empty()) {
@@ -466,6 +488,25 @@ std::vector<Source> FindSources(const Folders& folders)
             add({name, F, "", "", "", "", "", ""}, folders.settings / place, "");
         add({"Falkon", Family::Falkon, "", "", "", "", "", ""}, folders.settings / "falkon", "");
     }
+    // Ardia keeps one session for all its spaces. Only check file names
+    // here, since the user has not chosen a browser or any data yet.
+    const auto ardia = [&](const fs::path& folder) {
+        if (!Mine(folder)) return;
+        Source source;
+        source.browser = "Ardia";
+        source.profile = "All spaces";
+        source.family = Family::Ardia;
+        source.folder = folder;
+        if (Has(folder, "session.db") || Has(folder, "session.json")) source.kinds |= OpenTabs;
+        if (Has(folder, "bookmarks-cache.json")) {
+            source.bookmarks = folder / "bookmarks-cache.json";
+            source.kinds |= BookmarksAndHistory;
+        }
+        if (source.kinds) found.push_back(std::move(source));
+    };
+    if (!folders.data.empty()) ardia(folders.data / "ardia-gpui");
+    else if (!folders.home.empty()) ardia(folders.home / ".local/share/ardia-gpui");
+    if (!folders.local.empty()) ardia(folders.local / "Ardia");
     // Two rows must not read the same.
     std::set<std::string> labels;
     for (auto& source : found) {
@@ -487,7 +528,8 @@ Imported Read(const Source& source, uint32_t kinds, const Helpers& helpers)
     }
     if (source.family == Family::Chromium) ReadChromium(job, kinds);
     else if (source.family == Family::Firefox) ReadFirefox(job, kinds);
-    else ReadFalkon(job, kinds);
+    else if (source.family == Family::Falkon) ReadFalkon(job, kinds);
+    else if (source.family == Family::Ardia && (kinds & OpenTabs)) ReadArdiaTabs(job);
     size_t tabs = 0;
     for (auto& window : out.windows) {
         if (tabs + window.tabs.size() > kMaxTabs) window.tabs.resize(kMaxTabs - tabs);

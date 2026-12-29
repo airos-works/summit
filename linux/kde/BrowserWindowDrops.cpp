@@ -58,7 +58,7 @@ PageDrop ForPage(const QMimeData* data, bool own)
     for (const QUrl& url : data->urls()) {
         if (url.isLocalFile()) {
             if (!own)
-                drop.files.push_back(QFile::encodeName(url.toLocalFile()).toStdString());
+                drop.files.push_back(LocalPath(url));
         } else if (const std::string address = summit::WebActionURL(url.toEncoded().toStdString()); !address.empty())
             drop.uris += address + "\r\n";
     }
@@ -71,6 +71,14 @@ PageDrop ForPage(const QMimeData* data, bool own)
 }
 
 } // namespace
+
+std::string LocalPath(const QUrl& url)
+{
+    // toLocalFile() replaces what is not UTF-8 in a name, and then there is no such file.
+    if (url.host().isEmpty())
+        return QByteArray::fromPercentEncoding(url.path(QUrl::FullyEncoded).toLatin1()).toStdString();
+    return QFile::encodeName(url.toLocalFile()).toStdString();
+}
 
 // The page has the first word about what is over it (#756). What it does not
 // take is the window's.
@@ -99,7 +107,7 @@ bool BrowserWindow::dragOverPage(QDropEvent* event, QPoint point)
         page->dragGoesOn(page->mapFrom(this, point), drop);
         return accept();
     }
-    const bool own = event->source() != nullptr;
+    const bool own = event->source() && !dragsDownload(event);
     const PageDrop what = ForPage(event->mimeData(), own);
     if (what.empty()) {
         PageDrops::left();
@@ -201,7 +209,7 @@ bool BrowserWindow::openDrop(QDropEvent* event, QPoint point)
     const size_t index = dropIndexAt(point, &mark);
     markDrop({});
     // After the drag, which the other application waits for.
-    QTimer::singleShot(0, this, [this, urls = Dropped(event->mimeData()), index, own = event->source() != nullptr] {
+    QTimer::singleShot(0, this, [this, urls = Dropped(event->mimeData()), index, own = event->source() && !dragsDownload(event)] {
         if (Browser::shared().openDropped(*m_model, urls, index, own)) {
             activateWindow();
             raise();

@@ -181,8 +181,9 @@ GENERATED = {'article': article, 'grid': grid, 'table': table}
 
 
 class State:
-    def __init__(self, out):
+    def __init__(self, out, instrumented=False):
         self.out = out
+        self.instrumented = instrumented
         self.lock = threading.Lock()
         self.runs = {}      # segment -> runs wanted
         self.done = {}      # segment -> runs finished
@@ -191,6 +192,8 @@ class State:
     def record(self, name, data):
         with self.lock:
             run = self.done.get(name, 0) + 1
+            if self.instrumented:
+                data['instrumented'] = True
             (self.out / f'{name}-{run}.json').write_text(json.dumps(data, indent=1) + '\n')
 
     def report(self, data):
@@ -332,6 +335,7 @@ class Server(http.server.ThreadingHTTPServer):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('out', type=pathlib.Path)
+    parser.add_argument('--instrumented', action='store_true', help='label diagnostic results as instrumented')
     parser.add_argument('--port', type=int, default=8940)
     parser.add_argument('--bind', default='127.0.0.1')
     parser.add_argument('--speedometer', type=pathlib.Path, default=ROOT / '.cache/speedometer-3.1')
@@ -340,7 +344,7 @@ def main():
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     server = Server((args.bind, args.port), Handler)
-    server.state = State(args.out)
+    server.state = State(args.out, args.instrumented)
     server.roots = {'/pages/': HERE / 'pages', '/speedometer/': args.speedometer, '/jetstream/': args.jetstream,
                     '/motionmark/': args.motionmark}
     missing = [prefix for prefix, root in server.roots.items() if not root.is_dir()]

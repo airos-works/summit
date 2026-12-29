@@ -1,4 +1,5 @@
 #include "ExtensionIdentity.h"
+#include "Wording.h"
 #include <openssl/evp.h>
 #include <openssl/x509.h>
 #include <algorithm>
@@ -248,7 +249,7 @@ std::string ExtensionPackageProblem(const ExtensionPackageFacts& facts)
     // identity, address and the trust others give it.
     if (facts.storeSignatureRequired && !mozillaSigned && !(!facts.verifiedCRX.empty() && CRXHasWebStorePublisherProof(facts.crxHeader)))
         return "Neither the Chrome Web Store nor Mozilla has signed this package. To install extensions from elsewhere "
-            "(a folder, a ZIP file, a package you were sent), turn on extension developer mode in Preferences › Developer.";
+            "(a folder, a ZIP file, a package you were sent), turn on extension developer mode in " SUMMIT_SETTINGS " › Developer.";
     return { };
 }
 }

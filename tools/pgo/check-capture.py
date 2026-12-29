@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check a profile capture before it is used (docs/pgo.md, #612).
 
-    check-capture.py clang FILE.profdata [--merged] [--llvm-profdata PATH]
+    check-capture.py clang FILE.profdata [--merged] [--names msvc] [--llvm-profdata PATH]
     check-capture.py gcc COUNTER_DIR --build BUILD_DIR [--merged] [--gcov-dump PATH]
 
 Fails (exit status 1) when the capture is empty or corrupt, or when one of
@@ -37,7 +37,7 @@ MINIMUM_FUNCTIONS = 20000
 def clang(args, checks):
     command = [args.llvm_profdata, 'show', '--all-functions', '--counts', str(args.capture)]
     process = subprocess.Popen(command, stdout=subprocess.PIPE, text=True, errors='replace')
-    patterns = {name: re.compile(check['clang']) for name, check in checks.items()}
+    patterns = {name: re.compile(check[args.names]) for name, check in checks.items()}
     found = {name: 0 for name in checks}
     name = None
     counted = 0
@@ -125,6 +125,7 @@ def main():
     parser.add_argument('capture', type=pathlib.Path)
     parser.add_argument('--merged', action='store_true', help='apply every check, not only those for each segment')
     parser.add_argument('--build', type=pathlib.Path, help='gcc: the instrumented build directory')
+    parser.add_argument('--names', choices=['clang', 'msvc'], default='clang', help="clang: the checks' names for Itanium (clang) or MSVC (clang-cl, Windows) mangling")
     parser.add_argument('--llvm-profdata', default=os.environ.get('LLVM_PROFDATA', 'llvm-profdata'))
     parser.add_argument('--gcov-dump', default=os.environ.get('GCOV_DUMP', 'gcov-dump'))
     args = parser.parse_args()

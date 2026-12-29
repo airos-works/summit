@@ -1,0 +1,38 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>JSON object literals</title>
+<h1>JSON object literals</h1>
+<p>Median time in milliseconds to parse 100,000 records in arrays of 100. Lower is faster.</p>
+<pre>Running…</pre>
+<script>
+"use strict";
+const results = {};
+function measure(name, makeRow, indent) {
+    const rows = Array.from({ length: 100 }, (_, i) => makeRow(i));
+    const text = JSON.stringify(rows, null, indent);
+    if (JSON.stringify(JSON.parse(text)) !== JSON.stringify(rows))
+        throw new Error(name);
+    const times = [];
+    for (let batch = 0; batch < 9; ++batch) {
+        const start = performance.now();
+        let count = 0;
+        for (let i = 0; i < 1000; ++i)
+            count += JSON.parse(text).length;
+        times.push(performance.now() - start);
+        if (count !== 100000)
+            throw new Error(name);
+    }
+    results[name] = times.sort((a, b) => a - b)[4];
+}
+
+const flags = i => ({ active: i % 2 === 0, pinned: false, owner: null, visible: true });
+measure("flags", flags);
+measure("tasks", i => ({ id: i, title: "Buy groceries " + i, completed: i % 3 === 0 }));
+measure("unicode", i => ({ id: i, title: "買い物 " + i, completed: i % 3 === 0 }));
+measure("numbers", i => ({ id: i, x: i * 3, y: i / 2, z: -i }));
+measure("indented", flags, 2);
+
+document.querySelector("pre").textContent = Object.entries(results)
+    .map(([name, ms]) => name + "  " + ms.toFixed(2) + " ms").join("\n");
+document.title = JSON.stringify(results);
+</script>

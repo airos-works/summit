@@ -2,13 +2,14 @@
 
 #include <algorithm>
 #include <map>
+#include <utility>
 
 namespace summit {
 
 const std::vector<GroupColor>& GroupColors()
 {
     static const std::vector<GroupColor> colors {
-        { "grey", "Grey", 0x5f6368 }, { "blue", "Blue", 0x1a73e8 }, { "red", "Red", 0xd93025 },
+        { "grey", "Gray", 0x5f6368 }, { "blue", "Blue", 0x1a73e8 }, { "red", "Red", 0xd93025 },
         { "yellow", "Yellow", 0xf9ab00 }, { "green", "Green", 0x1e8e3e }, { "pink", "Pink", 0xd01884 },
         { "purple", "Purple", 0xa142f4 }, { "cyan", "Cyan", 0x007b83 }, { "orange", "Orange", 0xfa903e },
     };
@@ -368,6 +369,53 @@ int64_t TabStrip::PutInFolder(int64_t id, int64_t folder, const std::string& tit
     return folder;
 }
 
+ClosedPlace TabStrip::PlaceOf(int64_t id) const
+{
+    ClosedPlace place;
+    const auto* tab = Find(id);
+    if (!tab) return place;
+    place.pinned = tab->pinned;
+    if (const auto* folder = tab->pinned ? FindFolder(tab->folder) : nullptr) place.pinFolder = ClosedPlace::Folder { folder->title, {}, {} };
+    if (!tab->pinned && tab->group)
+        for (auto id : Path(tab->group))
+            if (const auto* group = FindGroup(id)) place.groups.push_back({ group->title, group->color });
+    return place;
+}
+
+void TabStrip::PutBack(int64_t id, const ClosedPlace& place, size_t index, const std::function<bool(int64_t group)>& here)
+{
+    if (!Find(id)) return;
+    SetPinned(id, place.pinned);
+    Move(id, index);
+    // To its old place in the group or folder, where that is still in it.
+    auto within = [&] {
+        const auto there = *Find(id);
+        const auto before = *this;
+        if (Move(id, index) && *Find(id) != there) *this = before;
+    };
+    if (place.pinned) {
+        if (!place.pinFolder) {
+            if (Find(id)->folder) TakeFromFolder(id);
+            return;
+        }
+        const auto same = std::find_if(folders.begin(), folders.end(), [&](const Folder& folder) { return folder.title == place.pinFolder->title; });
+        if (same == folders.end()) PutInFolder(id, 0, place.pinFolder->title);
+        else if (PutInFolder(id, same->id)) within();
+        return;
+    }
+    // Not in a group that is around its place only now.
+    while (Find(id)->group && Ungroup({ id })) { }
+    int64_t inside = 0;
+    for (const auto& wanted : place.groups) {
+        const auto same = std::find_if(groups.begin(), groups.end(), [&](const Group& group) {
+            return group.parent == inside && group.title == wanted.title && group.color == wanted.color && (!here || here(group.id));
+        });
+        inside = AddToGroup({ id }, same == groups.end() ? 0 : same->id, wanted.title, wanted.color, inside);
+        if (!inside) return;
+    }
+    if (inside) within();
+}
+
 bool TabStrip::TakeFromFolder(int64_t id)
 {
     const auto from = Index(id);
@@ -545,7 +593,14 @@ TabStrip TabStrip::Merged(const TabStrip& target, const std::vector<int64_t>& go
         if (tab.folder && !result.FindFolder(tab.folder))
             if (const auto* folder = FindFolder(tab.folder)) result.folders.push_back(*folder);
         const auto pinned = result.PinnedCount();
-        const auto at = tab.pinned ? std::min(i, pinned) : std::clamp(i, pinned, result.tabs.size());
+        auto at = tab.pinned ? std::min(i, pinned) : std::clamp(i, pinned, result.tabs.size());
+        // Behind the tabs of a group that are back, not between them: it would
+        // belong to the group.
+        while (!tab.pinned && at && at < result.tabs.size()) {
+            const auto around = result.Common(result.tabs[at - 1].group, result.tabs[at].group);
+            if (!around || result.Inside(tab.group, around)) break;
+            ++at;
+        }
         result.tabs.insert(result.tabs.begin() + static_cast<std::ptrdiff_t>(at), tab);
     }
     result.Normalize();
@@ -593,6 +648,24 @@ void TabStrip::Load(const WindowSession& session, const std::vector<int64_t>& id
             folder && folder <= folders.size() ? folders[folder - 1].id : 0 });
     }
     Normalize();
+}
+
+void HeldTabWidth::Counted(size_t tabs)
+{
+    if (tabs > fTabs) Release();
+    fTabs = tabs;
+}
+
+bool HeldTabWidth::Release()
+{
+    fEnd = 0;
+    return std::exchange(fWidth, 0) > 0;
+}
+
+double HeldTabWidth::Width(double natural, double labels, size_t tabs) const
+{
+    if (!fWidth || !tabs) return natural;
+    return std::min(natural, fEnd ? std::max(fWidth, (fEnd - labels) / tabs) : fWidth);
 }
 
 } // namespace summit

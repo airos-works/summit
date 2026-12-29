@@ -1,0 +1,62 @@
+<!doctype html>
+<title>Testing stylesheet order during DOM moves</title>
+<body>
+<div class="sample">Main document</div>
+<script>
+(async () => {
+    const target = document.querySelector(".sample");
+    const shadow = document.body.appendChild(document.createElement("div")).attachShadow({ mode: "open" });
+    const inner = shadow.appendChild(target.cloneNode());
+    function check(condition, name) {
+        if (!condition)
+            throw new Error(name);
+    }
+    function value(node) {
+        return getComputedStyle(node).getPropertyValue("--source").trim();
+    }
+    function style(parent, name) {
+        const element = document.createElement("style");
+        element.textContent = ".sample { --source: " + name + " }";
+        return parent.appendChild(element);
+    }
+
+    const first = style(document.body, "first");
+    const wrapper = document.body.appendChild(document.createElement("div"));
+    const middle = style(wrapper, "middle");
+    const last = style(wrapper, "last");
+    const edited = last.sheet;
+    edited.cssRules[0].style.setProperty("--source", "edited");
+    check(value(target) === "edited", "initial edit");
+    document.body.moveBefore(wrapper, first);
+    check(value(target) === "first", "moved subtree");
+    check(document.styleSheets[0] === middle.sheet && document.styleSheets[1] === edited, "sheet order");
+    shadow.moveBefore(wrapper, null);
+    check(value(inner) === "edited" && value(target) === "first", "shadow cascade");
+    check(shadow.styleSheets.length === 2 && document.styleSheets.length === 1, "sheet scopes");
+    shadow.moveBefore(middle, null);
+    check(value(inner) === "middle", "shadow order");
+    document.body.moveBefore(last, null);
+    check(last.sheet === edited && value(target) === "edited", "retained CSSOM edits");
+    check(shadow.styleSheets.length === 1, "shadow removal");
+    let loads = 0;
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = "data:text/css," + encodeURIComponent(".sample { --source: link }");
+    await new Promise((resolve, reject) => {
+        link.onload = () => { ++loads; resolve(); };
+        link.onerror = () => reject(new Error("link load"));
+        document.body.appendChild(link);
+    });
+    const linked = link.sheet;
+    check(value(target) === "link", "link loaded");
+    document.body.moveBefore(link, first);
+    check(value(target) === "edited", "link order");
+    shadow.moveBefore(link, null);
+    check(value(inner) === "link" && value(target) === "edited", "link in shadow");
+    await new Promise(resolve => setTimeout(resolve, 0));
+    check(link.sheet === linked && loads === 1, "link reused");
+    link.remove();
+    check(value(inner) === "middle", "remove after move");
+    document.title = "PASS";
+})().catch(error => { document.title = "FAIL " + error; });
+</script>

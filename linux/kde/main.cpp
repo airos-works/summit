@@ -3,20 +3,27 @@
 // (GApplication's D-Bus uniqueness, as the GNOME shell has it: Qt's event
 // loop on Linux is GLib's, which also delivers GApplication's calls).
 #include "../common/Profiler.h"
+#include "../common/SandboxCheck.h"
+#include "../common/StartGuard.h"
+#include "../common/SessionEnd.h"
 #include "../common/DefaultBrowser.h"
 #include "../common/Extensions.h"
+#include "../common/RecentFiles.h"
 #include "Announce.h"
 #include "BrowserWindow.h"
+#include "SettingsPages.h"
 #include "PageAccessible.h"
 #include "PictureInPictureWindow.h"
 #include "WebViewWidget.h"
 
 #include "core/Address.h"
+#include "core/LogText.h"
 #include "core/TabOrganizer.h"
 #include "core/UserAgent.h"
 
 #include <sys/stat.h>
 #include <QApplication>
+#include <QClipboard>
 #include <QCloseEvent>
 #include <QBuffer>
 #include <QAbstractSpinBox>
@@ -37,6 +44,7 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QIcon>
+#include <QKeyEvent>
 #include <QLineEdit>
 #include <QMenu>
 #include <QSystemTrayIcon>
@@ -44,7 +52,6 @@
 #include <QPointer>
 #include <QMimeDatabase>
 #include <QStyle>
-#include <QTabWidget>
 #include <QUrl>
 #include <QVBoxLayout>
 
@@ -57,6 +64,7 @@
 #include <string>
 
 using summit::desktop::Browser;
+using summit::desktop::FollowSessionEnd;
 using summit::kde::BrowserWindow;
 
 namespace {
@@ -77,39 +85,27 @@ BrowserWindow* activeWindow()
 BrowserWindow* newWindow(bool isPrivate, const std::string& url = {})
 {
     auto* window = new BrowserWindow(isPrivate);
+    Browser::shared().takeLastFrame(window->window());
     window->window().newTab(url);
     window->show();
     return window;
 }
 
-// The windows of a saved session; false when it had none.
-bool openSessionWindows(const std::vector<summit::WindowSession>& session)
+// A window of a saved session (Browser::openSessionWindows).
+void openSessionWindow(const summit::WindowSession& saved)
 {
-    bool opened = false;
-    for (auto& saved : session) {
-        if (saved.tabs.empty())
-            continue;
-        auto* window = new BrowserWindow(false);
-        auto& model = window->window();
-        model.beginRestoring();
-        for (size_t i = 0; i < saved.tabs.size(); ++i) {
-            // In its container again (#528), unless that is gone.
-            auto& tab = model.newTab(saved.tabs[i].url, false, nullptr, 0,
-                i < saved.containers.size() ? saved.containers[i] : 0, saved.tabs[i].title, saved.tabs[i].sessionState);
-            // Pinned, with its page and name; its last use (#632, #633).
-            Browser::shared().restoreTab(tab, saved, i);
-        }
-        model.restoreSpaces(saved);
-        model.restoreChrome(saved);
-        model.restoreTilings(saved.tilings);
-        model.restoreGroups(saved.groups, saved.tabGroups);
-        model.restorePinFolders(saved);
-        Browser::shared().extensions().restoreSidebar(model, saved.sidebar);
-        Browser::shared().selectRestored(model, saved.selected);
-        window->show();
-        opened = true;
-    }
-    return opened;
+    auto* window = new BrowserWindow(false);
+    auto& model = window->window();
+    window->restoreTabs(saved);
+    model.restoreSpaces(saved);
+    model.restoreChrome(saved);
+    model.restoreFrame(saved);
+    model.restoreTilings(saved.tilings);
+    model.restoreGroups(saved.groups, saved.tabGroups);
+    model.restorePinFolders(saved);
+    Browser::shared().extensions().restoreSidebar(model, saved.sidebar);
+    Browser::shared().selectRestored(model, saved.selected);
+    window->show();
 }
 
 // Safe Mode (#628): the first normal window says so, with what can be
@@ -131,10 +127,10 @@ void openFirstWindows()
         Browser::shared().showSafeModeNotice(window->window());
         return;
     }
-    const auto session = Browser::shared().savedSession();
+    auto session = Browser::shared().savedSession();
     if (!session.empty())
         Browser::shared().savedSessionOpened();
-    if (!openSessionWindows(session)) {
+    if (!Browser::shared().openSessionWindows(std::move(session), true)) {
         const auto pages = Browser::shared().takeStartPages();
         auto* window = newWindow(false, pages.empty() ? std::string() : pages.front());
         Browser::shared().openStartPages(window->window(), pages, 1, false);
@@ -149,6 +145,8 @@ void openWebApp(const std::string& id)
             open->delegate()->presentWindow();
         return;
     }
+    if (!Browser::shared().profile().FindWebApp(id))
+        Browser::shared().openWaitingSession(); // (the notice below is in a normal window)
     auto* window = new BrowserWindow(false);
     if (!Browser::shared().makeWebApp(window->window(), id)) {
         window->window().newTab();
@@ -213,43 +211,56 @@ void openUrls(const std::vector<std::string>& urls)
 
 namespace summit::kde {
 
+// Return in a field takes the field's text. A plain QDialog would also press
+// its first button, "Make Summit the Default Browser".
+class SettingsDialog final : public QDialog {
+public:
+    using QDialog::QDialog;
+
+protected:
+    void keyPressEvent(QKeyEvent* event) override
+    {
+        if (event->key() != Qt::Key_Return && event->key() != Qt::Key_Enter)
+            QDialog::keyPressEvent(event);
+        else if (auto* button = qobject_cast<QPushButton*>(focusWidget()))
+            button->click();
+    }
+};
+
 // Preferences (the profile's settings, as air/OS's Preferences window has them).
 void showPreferences(QWidget* parent, const std::string& page)
 {
+    // One window for the settings: asked for again it comes to the front, or
+    // makes way for one with the page that is wanted now.
+    static QPointer<QDialog> open;
+    if (open && page.empty()) {
+        open->setWindowState(open->windowState() & ~Qt::WindowMinimized);
+        open->raise();
+        open->activateWindow();
+        return;
+    }
+    if (open)
+        open->close();
     auto& browser = Browser::shared();
     auto& profile = browser.profile();
-    auto* dialog = new QDialog(parent);
+    auto* dialog = new SettingsDialog(parent);
+    open = dialog;
     dialog->setAttribute(Qt::WA_DeleteOnClose);
-    dialog->setWindowTitle(QStringLiteral("Summit Settings"));
+    dialog->setWindowTitle(QStringLiteral("Configure Summit"));
     auto* dialogLayout = new QVBoxLayout(dialog);
-    auto* tabs = new QTabWidget(dialog);
-    addPreferencesSearch(dialog, dialogLayout, tabs);
-    // Scrolls: it has grown past a small screen's height.
-    auto* generalScroll = new QScrollArea(tabs);
-    generalScroll->setWidgetResizable(true);
-    generalScroll->setFrameShape(QFrame::NoFrame);
-    auto* generalPage = new QWidget(generalScroll);
-    auto* layout = new QVBoxLayout(generalPage);
-    generalScroll->setWidget(generalPage);
-    tabs->addTab(generalScroll, QStringLiteral("General"));
-    auto* privacyScroll = new QScrollArea(tabs);
-    privacyScroll->setWidgetResizable(true);
-    privacyScroll->setFrameShape(QFrame::NoFrame);
-    auto* privacyPage = new QWidget(privacyScroll);
-    auto* privacyLayout = new QVBoxLayout(privacyPage);
-    privacyScroll->setWidget(privacyPage);
-    tabs->addTab(privacyScroll, QStringLiteral("Privacy"));
+    auto* pages = new summit::kde::SettingsPages(dialog);
+    auto* found = addPreferencesSearch(dialog, dialogLayout, pages);
+    auto* layout = pages->addScrolled("general", QStringLiteral("General"), "configure");
+    auto* lookLayout = pages->addScrolled("appearance", QStringLiteral("Appearance"), "preferences-desktop-theme");
+    auto* tabsLayout = pages->addScrolled("tabs", QStringLiteral("Tabs"), "tab-new");
+    auto* browsingLayout = pages->addScrolled("browsing", QStringLiteral("Browsing"), "internet-web-browser");
+    auto* privacyLayout = pages->addScrolled("privacy", QStringLiteral("Privacy"), "security-high");
+    auto* autofillLayout = pages->addScrolled("autofill", QStringLiteral("Passwords and AutoFill"), "dialog-password");
+    auto* privacyPage = privacyLayout->parentWidget();
 
     auto* starting = new QGroupBox(QStringLiteral("Starting"), dialog);
     auto* startingForm = new QFormLayout(starting);
     summit::kde::addStartRows(startingForm, starting);
-    auto* recentOrder = new QCheckBox(QStringLiteral("Cycle through recently used tabs with Ctrl+Tab"), starting);
-    recentOrder->setChecked(profile.recentTabOrder);
-    QObject::connect(recentOrder, &QCheckBox::toggled, dialog, [](bool on) {
-        Browser::shared().profile().recentTabOrder = on;
-        Browser::shared().saveSoon();
-    });
-    startingForm->addRow(recentOrder);
     // Push messages (#148) arrive only while Summit runs.
     auto* background = new QCheckBox(QStringLiteral("Keep running after the last window closes, for notifications from sites"), starting);
     background->setChecked(profile.backgroundNotifications);
@@ -287,6 +298,7 @@ void showPreferences(QWidget* parent, const std::string& page)
     });
     startingForm->addRow(QStringLiteral("Home page:"), home);
     startingForm->addRow(updateCheckBox(starting));
+    startingForm->addRow(crashReportBox(starting));
     layout->addWidget(starting);
     // Tabs (#632, #633, #645): profile.tabPreferences, as air/OS's.
     {
@@ -312,12 +324,21 @@ void showPreferences(QWidget* parent, const std::string& page)
             });
             form->addRow(title, combo);
         };
+        toggle(QStringLiteral("Cycle through recently used tabs with Ctrl+Tab"), profile.recentTabOrder,
+            [](bool on) { Browser::shared().profile().recentTabOrder = on; });
+        toggle(QStringLiteral("Show the same tabs in every window"), preferences.shareAcrossWindows, [](bool on) {
+            Browser::shared().profile().tabPreferences.shareAcrossWindows = on;
+            Browser::shared().sharingChanged();
+        });
         toggle(QStringLiteral("Open new tabs next to the current tab"), preferences.newTabsNextToCurrent,
             [](bool on) { Browser::shared().profile().tabPreferences.newTabsNextToCurrent = on; });
         toggle(QStringLiteral("Return to the opener when closing a tab"), preferences.returnToOpener,
             [](bool on) { Browser::shared().profile().tabPreferences.returnToOpener = on; });
         toggle(QStringLiteral("Open pop-up windows as tabs"), Browser::shared().profile().PopUpsAsTabs(true),
             [](bool on) { Browser::shared().profile().popUps = on ? "tabs" : "windows"; });
+        if (Browser::shared().canKeepAbove)
+            toggle(QStringLiteral("Keep small windows above other windows"), Browser::shared().profile().smallWindowsAbove,
+                [](bool on) { Browser::shared().profile().smallWindowsAbove = on; });
         int hours = 0;
         for (size_t i = 0; i < std::size(summit::kCloseUnusedChoices); ++i)
             if (summit::kCloseUnusedChoices[i] == summit::CloseUnusedHours(preferences.closeUnusedHours))
@@ -354,24 +375,13 @@ void showPreferences(QWidget* parent, const std::string& page)
                 if (index >= 0 && static_cast<size_t>(index) < std::size(choices))
                     Browser::shared().profile().tabPreferences.linkPreviewClick = summit::PreviewClickName(choices[index]);
             });
-        layout->addWidget(tabs);
+        tabsLayout->addWidget(tabs);
     }
+    tabsLayout->addWidget(summit::kde::linksGroup(dialog));
     layout->addWidget(summit::kde::closingGroup(dialog));
-    layout->addWidget(summit::kde::linksGroup(dialog));
-    layout->addWidget(summit::kde::mouseGroup(dialog));
-    layout->addWidget(summit::kde::translationGroup(dialog));
-    layout->addWidget(summit::kde::sinceLastVisitGroup(dialog));
-    layout->addWidget(summit::kde::energyGroup(dialog));
+    layout->addWidget(summit::kde::downloadsGroup(dialog));
     layout->addWidget(summit::kde::profilesGroup(dialog));
-    layout->addWidget(summit::kde::webAppsGroup(dialog));
-    auto* developer = new QGroupBox(QStringLiteral("Developer"), dialog);
-    auto* developerForm = new QFormLayout(developer);
-    developerForm->addRow(developerModeBox(developer));
-    developerForm->addRow(summit::kde::automationBox(developer));
-    layout->addWidget(developer);
-    layout->addWidget(summit::kde::mcpGroup(dialog));
-
-    auto* browsing = new QGroupBox(QStringLiteral("Browsing"), dialog);
+    auto* browsing = new QGroupBox(QStringLiteral("Search"), dialog);
     auto* browsingForm = new QFormLayout(browsing);
     auto* ownEngines = summit::kde::addSearchEngineRows(dialog, browsingForm);
     auto* bangs = new QCheckBox(QStringLiteral("Go straight to sites with !bangs, such as !w or !gh"), browsing);
@@ -395,16 +405,21 @@ void showPreferences(QWidget* parent, const std::string& page)
     });
     browsingForm->addRow(QString(), bangs);
     browsingForm->addRow(QString(), bangsAI);
-    auto* spelling = new QCheckBox(QStringLiteral("Check spelling while typing"), browsing);
+    browsingLayout->addWidget(browsing);
+    browsingLayout->addWidget(ownEngines);
+    auto* reading = new QGroupBox(QStringLiteral("Pages"), dialog);
+    auto* readingForm = new QFormLayout(reading);
+    auto* spelling = new QCheckBox(QStringLiteral("Check spelling while typing"), reading);
     spelling->setChecked(profile.spellChecking);
     QObject::connect(spelling, &QCheckBox::toggled, dialog, [](bool on) {
         Browser::shared().profile().spellChecking = on;
         Browser::shared().applySettings();
         Browser::shared().saveSoon();
     });
-    browsingForm->addRow(spelling);
+    readingForm->addRow(spelling);
+    summit::kde::addSpellingLanguageRow(readingForm, spelling);
     // Freezing hidden tabs (#617), as air/OS's Preferences › Browsing › Memory.
-    auto* freeze = new QCheckBox(QStringLiteral("Freeze tabs left in the background for 5 minutes"), browsing);
+    auto* freeze = new QCheckBox(QStringLiteral("Freeze tabs left in the background for 5 minutes"), reading);
     freeze->setToolTip(QStringLiteral("A frozen tab's scripts pause until you select it; tabs with sound or calls stay awake."));
     freeze->setChecked(profile.freezeHiddenTabs);
     QObject::connect(freeze, &QCheckBox::toggled, dialog, [](bool on) {
@@ -412,22 +427,36 @@ void showPreferences(QWidget* parent, const std::string& page)
         Browser::shared().updateFreezing();
         Browser::shared().saveSoon();
     });
-    browsingForm->addRow(freeze);
-    summit::kde::addPageToolRows(browsing, browsingForm);
-    auto* appearance = new QGroupBox(QStringLiteral("Appearance"), dialog);
+    readingForm->addRow(freeze);
+    summit::kde::addPageToolRows(reading, readingForm);
+    browsingLayout->addWidget(reading);
+    browsingLayout->addWidget(summit::kde::mouseGroup(dialog));
+    browsingLayout->addWidget(summit::kde::translationGroup(dialog));
+    browsingLayout->addWidget(summit::kde::sinceLastVisitGroup(dialog));
+    browsingLayout->addWidget(summit::kde::energyGroup(dialog));
+    browsingLayout->addWidget(summit::kde::webAppsGroup(dialog));
+    auto* appearance = new QGroupBox(QStringLiteral("Window"), dialog);
     auto* appearanceForm = new QFormLayout(appearance);
     auto* vertical = new QCheckBox(QStringLiteral("Show vertical tabs on the left"), appearance);
     vertical->setChecked(profile.verticalTabs);
     QObject::connect(vertical, &QCheckBox::toggled, dialog, [](bool on) { Browser::shared().setVerticalTabs(on); });
     appearanceForm->addRow(vertical);
+    auto* sideAddress = new QCheckBox(QStringLiteral("Show the address field in the sidebar"), appearance);
+    sideAddress->setToolTip(QStringLiteral("With vertical tabs: Back, Forward, Reload and the address above the tabs.\n"
+        "While the sidebar is collapsed they are in the toolbar."));
+    sideAddress->setChecked(profile.addressInSidebar);
+    sideAddress->setEnabled(profile.verticalTabs);
+    QObject::connect(vertical, &QCheckBox::toggled, sideAddress, &QCheckBox::setEnabled);
+    QObject::connect(sideAddress, &QCheckBox::toggled, dialog, [](bool on) { Browser::shared().setAddressInSidebar(on); });
+    appearanceForm->addRow(sideAddress);
     // As air/OS's Preferences (also View › Bookmarks Bar, Ctrl+Shift+B).
     auto* bar = new QCheckBox(QStringLiteral("Show the bookmarks bar under the toolbar"), appearance);
     bar->setChecked(Browser::shared().bookmarksBarShown());
     QObject::connect(bar, &QCheckBox::toggled, dialog, [](bool on) { Browser::shared().setBookmarksBarShown(on); });
     appearanceForm->addRow(bar);
     // Website colours (#643), as air/OS's Preferences › Appearance: off by default.
-    auto* websiteColors = new QCheckBox(QStringLiteral("Use website colours for the toolbar and the selected tab"), appearance);
-    websiteColors->setToolTip(QStringLiteral("The page's theme colour, else its background. Not in private windows."));
+    auto* websiteColors = new QCheckBox(QStringLiteral("Use website colors for the toolbar and the selected tab"), appearance);
+    websiteColors->setToolTip(QStringLiteral("The page's theme color, else its background. Not in private windows."));
     websiteColors->setChecked(profile.useWebsiteColors);
     QObject::connect(websiteColors, &QCheckBox::toggled, dialog, [](bool on) {
         Browser::shared().profile().useWebsiteColors = on;
@@ -435,22 +464,25 @@ void showPreferences(QWidget* parent, const std::string& page)
         Browser::shared().saveSoon();
     });
     appearanceForm->addRow(websiteColors);
-    layout->addWidget(appearance);
+    summit::kde::addLookRows(appearance, appearanceForm);
+    lookLayout->addWidget(appearance);
     // Accessibility (as air/OS's Preferences › Browsing; also View › Accessibility).
+    auto* accessibility = new QGroupBox(QStringLiteral("Accessibility"), dialog);
+    auto* accessibilityForm = new QFormLayout(accessibility);
     using Aid = summit::desktop::Browser::Aid;
     for (const auto& [title, aid] : { std::pair { "Move through pages with a text cursor (caret browsing, F7)", Aid::CaretBrowsing },
              std::pair { "Ask sites to reduce motion and animation", Aid::ReduceMotion },
              std::pair { "Ask sites for more contrast", Aid::IncreaseContrast },
-             std::pair { "Override the colours pages choose (light text on black)", Aid::OverrideColors },
+             std::pair { "Override the colors pages choose (light text on black)", Aid::OverrideColors },
              std::pair { "Zoom text only", Aid::ZoomTextOnly } }) {
-        auto* box = new QCheckBox(QString::fromUtf8(title), browsing);
+        auto* box = new QCheckBox(QString::fromUtf8(title), accessibility);
         box->setChecked(Browser::shared().aid(aid));
         const Aid which = aid;
         QObject::connect(box, &QCheckBox::toggled, dialog, [which](bool on) { Browser::shared().setAid(which, on); });
-        browsingForm->addRow(box);
+        accessibilityForm->addRow(box);
     }
     static constexpr int kMinimumFontSizes[] = { 0, 9, 10, 11, 12, 14, 16, 18, 20, 24 };
-    auto* fontSize = new QComboBox(browsing);
+    auto* fontSize = new QComboBox(accessibility);
     for (int size : kMinimumFontSizes) {
         fontSize->addItem(size ? QStringLiteral("%1 pixels").arg(size) : QStringLiteral("None"), size);
         if (size == profile.minimumFontSize)
@@ -459,9 +491,8 @@ void showPreferences(QWidget* parent, const std::string& page)
     QObject::connect(fontSize, &QComboBox::currentIndexChanged, dialog, [fontSize](int) {
         Browser::shared().setMinimumFontSize(fontSize->currentData().toInt());
     });
-    browsingForm->addRow(QStringLiteral("Smallest text size:"), fontSize);
-    layout->addWidget(browsing);
-    layout->addWidget(ownEngines);
+    accessibilityForm->addRow(QStringLiteral("Smallest text size:"), fontSize);
+    lookLayout->addWidget(accessibility);
 
     auto* privacy = new QGroupBox(QStringLiteral("Privacy"), dialog);
     auto* privacyForm = new QFormLayout(privacy);
@@ -505,58 +536,61 @@ void showPreferences(QWidget* parent, const std::string& page)
     privacyForm->addRow(QStringLiteral("Identify as:"), agent);
     privacyLayout->addWidget(privacy);
     privacyLayout->addWidget(protectionPreferences(privacyPage));
-    privacyLayout->addWidget(summit::kde::passwordsGroup(privacyPage));
-    privacyLayout->addWidget(summit::kde::autoFillGroup(privacyPage));
+    autofillLayout->addWidget(summit::kde::passwordsGroup(dialog));
+    autofillLayout->addWidget(summit::kde::autoFillGroup(dialog));
     privacyLayout->addWidget(summit::kde::torGroup(privacyPage));
     privacyLayout->addWidget(summit::kde::ownConnectionsGroup(privacyPage));
-    privacyLayout->addStretch();
-    layout->addStretch();
-    summit::kde::keepFromWheel(generalPage);
-    summit::kde::keepFromWheel(privacyPage);
-    tabs->addTab(sitePermissionsPage(tabs), QStringLiteral("Site Permissions"));
+    pages->add("sites", QStringLiteral("Site Permissions"), "preferences-web-browser-cookies", sitePermissionsPage(pages));
     // Containers (#634, #635, ContainerPreferences.cpp).
-    tabs->addTab(containersPage(tabs), QStringLiteral("Containers"));
-    tabs->addTab(networkPage(tabs), QStringLiteral("Network"));
-    tabs->addTab(syncPage(tabs), QStringLiteral("Sync"));
+    pages->addScrolled("containers", QStringLiteral("Containers"), "view-group")->addWidget(containersPage(pages), 1);
+    pages->addScrolled("network", QStringLiteral("Network"), "preferences-system-network")->addWidget(networkPage(pages));
+    pages->add("sync", QStringLiteral("Sync"), "folder-sync", syncPage(pages));
     // Keyboard shortcuts (#642, Shortcuts.cpp).
-    tabs->addTab(shortcutsPage(tabs), QStringLiteral("Shortcuts"));
+    pages->add("shortcuts", QStringLiteral("Shortcuts"), "preferences-desktop-keyboard", shortcutsPage(pages));
+    auto* developerLayout = pages->addScrolled("developer", QStringLiteral("Developer"), "applications-development");
+    auto* developer = new QGroupBox(QStringLiteral("Developer"), dialog);
+    auto* developerForm = new QFormLayout(developer);
+    developerForm->addRow(developerModeBox(developer));
+    developerForm->addRow(summit::kde::automationBox(developer));
+    developerLayout->addWidget(developer);
+    developerLayout->addWidget(summit::kde::mcpGroup(dialog));
+    for (auto* page : { layout, lookLayout, tabsLayout, browsingLayout, privacyLayout, autofillLayout, developerLayout })
+        page->addStretch();
     // A section the address field's settings rows name (#631).
     const bool one = page.starts_with("setting:");
     if (!page.empty() && !one)
-        tabs->setCurrentIndex(preferencesTab(page));
+        pages->show(summit::desktop::preferencesPage(page));
 
+    // Tab goes from the search field to what is under it: the settings found,
+    // or the list of the pages and then the page. Said once the pages are
+    // there: the list was made before the field.
+    QWidget::setTabOrder(found, pages->list());
+    // Notes have the row's whole width: Breeze's forms widen only the fields
+    // that ask for it, and a narrow note was cut off.
+    for (auto* label : pages->findChildren<QLabel*>())
+        if (label->wordWrap()) {
+            auto policy = label->sizePolicy();
+            policy.setHorizontalPolicy(QSizePolicy::Expanding);
+            label->setSizePolicy(policy);
+        }
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, dialog);
     QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::close);
     dialogLayout->addWidget(buttons);
-    // The wheel scrolls the page: over a list or a number it changed that
-    // setting instead, unseen (#695). In a focused one it still does.
-    struct WheelGuard : QObject {
-        using QObject::QObject;
-        bool eventFilter(QObject* object, QEvent* event) override
-        {
-            auto* widget = event->type() == QEvent::Wheel ? qobject_cast<QWidget*>(object) : nullptr;
-            if (!widget || widget->hasFocus())
-                return false;
-            event->ignore();
-            return true;
-        }
-    };
-    auto* guard = new WheelGuard(dialog);
-    const auto guardAll = [guard](const auto& widgets) {
-        for (auto* widget : widgets) {
-            widget->setFocusPolicy(Qt::StrongFocus);
-            widget->installEventFilter(guard);
-        }
-    };
-    guardAll(dialog->findChildren<QComboBox*>());
-    guardAll(dialog->findChildren<QAbstractSpinBox*>());
     // Wide enough for the pages that scroll only up and down, where the screen is.
-    for (auto* scroll : { generalScroll, privacyScroll })
+    for (auto* page : { layout, lookLayout, tabsLayout, browsingLayout, privacyLayout, autofillLayout, developerLayout }) {
+        auto* scroll = qobject_cast<QScrollArea*>(page->parentWidget()->parentWidget()->parentWidget());
         scroll->setMinimumWidth(std::min(scroll->widget()->minimumSizeHint().width() + scroll->verticalScrollBar()->sizeHint().width(),
-            dialog->screen()->availableGeometry().width() - 80));
+            dialog->screen()->availableGeometry().width() - 280));
+    }
+    // None looks like the one that Return presses (SettingsDialog).
+    for (auto* button : dialog->findChildren<QPushButton*>())
+        button->setAutoDefault(false);
+    // Room for most pages without scrolling, as far as the screen has it.
+    const QSize screen = dialog->screen()->availableGeometry().size();
+    dialog->resize(dialog->sizeHint().expandedTo(QSize(880, 640)).boundedTo(screen - QSize(40, 80)));
     dialog->show();
     if (one)
-        showSetting(tabs, page.substr(8));
+        showSetting(pages, page.substr(8));
 }
 
 } // namespace summit::kde
@@ -618,16 +652,42 @@ private:
     WPEView* m_view; // the widget keeps a reference
 };
 
+// The sandbox cannot be made (#988): what is wrong, before anything of the engine starts. Whether to try again.
+bool showSandboxProblem(const summit::desktop::SandboxProblem& problem)
+{
+    QMessageBox box(QMessageBox::Critical, QStringLiteral("Summit"), QString::fromUtf8(summit::desktop::kSandboxProblemTitle) + QStringLiteral("."), QMessageBox::NoButton);
+    box.setInformativeText(QStringLiteral("%1\n\n%2\n\n%3").arg(QString::fromUtf8(summit::desktop::kSandboxProblemText), QString::fromStdString(problem.advice), QString::fromStdString(problem.reason)));
+    box.setTextFormat(Qt::PlainText);
+    box.setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+    auto* quit = box.addButton(QStringLiteral("Quit"), QMessageBox::RejectRole);
+    auto* copy = box.addButton(QStringLiteral("Copy Details"), QMessageBox::ActionRole);
+    auto* again = box.addButton(QStringLiteral("Try Again"), QMessageBox::AcceptRole);
+    // Copying does not close the message.
+    copy->disconnect();
+    QObject::connect(copy, &QPushButton::clicked, &box, [&] {
+        QGuiApplication::clipboard()->setText(QString::fromStdString(problem.details()));
+        copy->setText(QStringLiteral("Copied"));
+    });
+    box.setDefaultButton(again);
+    box.setEscapeButton(quit);
+    box.exec();
+    return box.clickedButton() == again;
+}
+
 } // namespace
 
 int main(int argc, char** argv)
 {
+    argv = summit::desktop::TakeCommandLine(argc, argv);
     // The process that looks for video decoders (VideoCodecs.h).
     if (argc > 1 && !strcmp(argv[1], "--video-codecs"))
         return summit::desktop::PrintVideoCodecs();
     // The MCP profile tool's helper for Summit's own process (Profiler.h).
     if (argc > 1 && !strcmp(argv[1], "--mcp-profile"))
         return summit::desktop::profiler::HelperMain(argc, argv);
+    // A crash of NVIDIA's driver while Qt starts (#755).
+    summit::desktop::GuardStart(argc, argv);
+    summit::desktop::AllowManyFiles();
     // Everything Summit and its engine's processes make (the profile,
     // cookies, caches, downloads) is the user's alone (#431).
     umask(0077);
@@ -644,6 +704,9 @@ int main(int argc, char** argv)
     bool newWindowAsked = false, privateWindowAsked = false;
     // --app=ID (an installed web app's launcher, #75).
     std::string webApp;
+    // --private-url=ADDRESS: a link rule of another profile (#715); and the
+    // addresses beside --private-window.
+    const auto privateURLs = summit::desktop::TakePrivateURLArguments(argc, argv);
     int kept = 1;
     for (int i = 1; i < argc; ++i) {
         if (!strncmp(argv[i], "--app=", 6))
@@ -668,7 +731,14 @@ int main(int argc, char** argv)
     for (const char* name : { "new-window", "new-private-window" }) {
         auto* action = g_simple_action_new(name, nullptr);
         g_signal_connect(action, "activate", G_CALLBACK(+[](GSimpleAction* action, GVariant*, gpointer) {
-            newWindow(!strcmp(g_action_get_name(G_ACTION(action)), "new-private-window"));
+            if (!Browser::started())
+                return; // (the sandbox's message is open)
+            const bool isPrivate = !strcmp(g_action_get_name(G_ACTION(action)), "new-private-window");
+            if (Browser::leaveToNextStart({ isPrivate ? "--private-window" : "--new-window" }))
+                return;
+            if (!isPrivate)
+                Browser::shared().openWaitingSession(); // (#978)
+            newWindow(isPrivate);
         }), nullptr);
         g_action_map_add_action(G_ACTION_MAP(application), G_ACTION(action));
         g_object_unref(action);
@@ -676,7 +746,24 @@ int main(int argc, char** argv)
     {
         auto* action = g_simple_action_new("open-app", G_VARIANT_TYPE_STRING);
         g_signal_connect(action, "activate", G_CALLBACK(+[](GSimpleAction*, GVariant* parameter, gpointer) {
-            openWebApp(g_variant_get_string(parameter, nullptr));
+            if (!Browser::started())
+                return;
+            const std::string id = g_variant_get_string(parameter, nullptr);
+            if (!Browser::leaveToNextStart({ "--app=" + id }))
+                openWebApp(id);
+        }), nullptr);
+        g_action_map_add_action(G_ACTION_MAP(application), G_ACTION(action));
+        g_object_unref(action);
+        action = g_simple_action_new("open-private", G_VARIANT_TYPE_STRING_ARRAY);
+        g_signal_connect(action, "activate", G_CALLBACK(+[](GSimpleAction*, GVariant* parameter, gpointer) {
+            if (!Browser::started())
+                return;
+            const auto urls = summit::desktop::Strings(parameter);
+            std::vector<std::string> arguments;
+            for (const auto& url : urls)
+                arguments.push_back("--private-url=" + url);
+            if (!Browser::leaveToNextStart(arguments))
+                Browser::shared().openInPrivateWindow(urls);
         }), nullptr);
         g_action_map_add_action(G_ACTION_MAP(application), G_ACTION(action));
         g_object_unref(action);
@@ -684,12 +771,15 @@ int main(int argc, char** argv)
     GError* error = nullptr;
     bool unique = g_application_register(application, nullptr, &error);
     if (!unique) {
-        g_warning("Summit: no D-Bus session (%s): each launch is its own browser", error ? error->message : "?");
+        g_warning("Summit: no D-Bus session (%s): each launch is its own browser", error ? summit::log::Plain(error->message) : "?");
         g_clear_error(&error);
     } else if (g_application_get_is_remote(application)) {
         int status = 0;
         if (!webApp.empty()) {
             g_action_group_activate_action(G_ACTION_GROUP(application), "open-app", g_variant_new_string(webApp.c_str()));
+            g_dbus_connection_flush_sync(g_application_get_dbus_connection(application), nullptr, nullptr);
+        } else if (!privateURLs.empty()) {
+            g_action_group_activate_action(G_ACTION_GROUP(application), "open-private", summit::desktop::StringsVariant(privateURLs));
             g_dbus_connection_flush_sync(g_application_get_dbus_connection(application), nullptr, nullptr);
         } else if (privateWindowAsked || newWindowAsked) {
             g_action_group_activate_action(G_ACTION_GROUP(application), privateWindowAsked ? "new-private-window" : "new-window", nullptr);
@@ -699,6 +789,9 @@ int main(int argc, char** argv)
         g_object_unref(application);
         return status;
     }
+
+    // Its answer is there when Qt is.
+    summit::desktop::BeginSandboxCheck();
 
     // The engine's frames reach Qt's OpenGL as EGL images: Qt on X11 must
     // use EGL as Wayland does (its xcb default is GLX), and every widget's
@@ -718,6 +811,8 @@ int main(int argc, char** argv)
     summit::kde::nameFieldsByLabels();
     summit::kde::preparePageAccessibility();
 
+    if (!summit::desktop::WaitForSandbox([](const auto& problem) { return !summit::desktop::AutomationRequested() && showSandboxProblem(problem); }))
+        return 1;
     std::string startError = Browser::start(summit::kde::wpeDisplayQt());
     if (!startError.empty()) {
         QMessageBox::critical(nullptr, QStringLiteral("Summit"), QStringLiteral("Summit could not start: %1").arg(QString::fromStdString(startError)));
@@ -738,15 +833,27 @@ int main(int argc, char** argv)
     auto* colors = new ColorWatch;
     colors->changed = followColors;
     app.installEventFilter(colors);
+    summit::kde::keepControlsFromWheel();
     // Picture in Picture's window.
     Browser::shared().pictureInPicture().viewFactory = summit::kde::CreatePictureInPictureWindow;
+    Browser::shared().fontFamilies = summit::kde::FontFamilies;
     Browser::shared().preferencesOpener = [](const std::string& page) { summit::kde::showPreferences(activeWindow(), page); };
     // Safe Mode's Restore Last Session (#628).
-    Browser::shared().sessionWindowsOpener = [](const std::vector<summit::WindowSession>& session) { openSessionWindows(session); };
+    Browser::shared().sessionWindowOpener = [](const summit::WindowSession& saved) { openSessionWindow(saved); };
     Browser::shared().inspectorWindow = InspectorWindow::event;
+    Browser::shared().preferencesName = "Settings › Configure Summit";
     // Extensions' windows.create.
+    Browser::shared().canKeepAbove = QGuiApplication::platformName() == QLatin1String("xcb");
+    Browser::shared().quitTakesTime = [] {
+        for (auto* widget : QApplication::topLevelWidgets())
+            widget->hide();
+    };
     Browser::shared().windowFactory = [](bool isPrivate) -> summit::desktop::Window* {
         auto* window = new BrowserWindow(isPrivate);
+        if (Browser::shared().openingOrdinary())
+            Browser::shared().takeLastFrame(window->window());
+        if (auto* over = Browser::shared().openingOver())
+            BrowserWindow::stayOver(window, static_cast<BrowserWindow*>(over->delegate()));
         window->show();
         return &window->window();
     };
@@ -794,7 +901,7 @@ int main(int argc, char** argv)
         const bool finger = Browser::shared().privateUnlockNeedsFinger();
         const QString text = finger ? QStringLiteral("Touch the fingerprint reader to show them again; closing them ends their sessions.")
                                     : QStringLiteral("Unlock shows them again; closing them ends their sessions.");
-        auto* box = new QMessageBox(QMessageBox::Information, QStringLiteral("Private windows locked — Summit"),
+        auto* box = new QMessageBox(QMessageBox::Information, QStringLiteral("Private windows locked"),
             QStringLiteral("Private and Tor windows are locked."), QMessageBox::NoButton);
         box->setInformativeText(text);
         if (finger)
@@ -849,11 +956,13 @@ int main(int argc, char** argv)
 
     if (unique) {
         g_signal_connect(application, "activate", G_CALLBACK(+[](GApplication*, gpointer) {
+            if (Browser::leaveToNextStart({ }))
+                return;
             // As other browsers do: a new window; running without windows
             // (for notifications), the windows as a start opens them.
             if (gBackground || !activeWindow())
                 openFirstWindows();
-            else
+            else if (!Browser::shared().openWaitingSession()) // (#978: only an app's or private windows)
                 newWindow(false);
         }), nullptr);
         g_signal_connect(application, "open", G_CALLBACK(+[](GApplication*, GFile** files, int count, const char*, gpointer) {
@@ -863,7 +972,8 @@ int main(int argc, char** argv)
                 urls.emplace_back(uri);
                 g_free(uri);
             }
-            openUrls(urls);
+            if (!Browser::leaveToNextStart(urls))
+                openUrls(urls);
         }), nullptr);
     }
 
@@ -883,14 +993,17 @@ int main(int argc, char** argv)
         QApplication::setQuitOnLastWindowClosed(false);
     } else if (!webApp.empty())
         openWebApp(webApp); // started for a web app: only its window
+    else if (!privateURLs.empty())
+        Browser::shared().openInPrivateWindow(privateURLs);
     else if (privateWindowAsked)
         newWindow(true);
-    else if (newWindowAsked)
+    else if (newWindowAsked) {
+        Browser::shared().openLastSessionFirst();
         safeModeNotice(newWindow(false));
-    else if (urls.empty())
+    } else if (urls.empty())
         Browser::shared().extensions().openAtStartup([](const std::string& url) {
             if (url.empty()) openFirstWindows();
-            else newWindow(false, url);
+            else if (!Browser::shared().openLastSessionWith(url)) newWindow(false, url);
         });
     if (!urls.empty())
         openUrls(urls);
@@ -919,8 +1032,17 @@ int main(int argc, char** argv)
             return G_SOURCE_CONTINUE;
         }, nullptr);
     }
+    // In a GNOME session, which closes the display before that signal comes (#842). Plasma asks the windows.
+    FollowSessionEnd([] {
+        Browser::shared().quit(); // the first-start assistant lets go then
+        QApplication::closeAllWindows();
+        QApplication::quit();
+    });
     int status = app.exec();
     g_object_unref(application);
+    QGuiApplication::sync(); // the windows go now, not at the end
+    summit::desktop::RecentFiles::Finish();
+    Browser::startNext();
     return status;
 }
 

@@ -187,7 +187,7 @@ private fun AllTabsButton(browser: Browser) {
     SidebarButton(SummitIcons.ChevronDown, "All tabs") { open = true }
     DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
       val selected = browser.selected
-      val tabs = browser.tabs.filter { it.private == (selected?.private == true) }
+      val tabs = browser.windowTabs.filter { it.private == (selected?.private == true) }
       for ((index, tab) in tabs.withIndex()) {
         val current = tab === selected
         DropdownMenuItem(
@@ -196,7 +196,7 @@ private fun AllTabsButton(browser: Browser) {
               fontWeight = if (current) FontWeight.Bold else null)
           },
           leadingIcon = { TabGlyph(tab, (index + 1).toString()) },
-          trailingIcon = if (tab.playingAudio) ({ Icon(SummitIcons.Audio, "Playing audio", Modifier.size(16.dp)) }) else null,
+          trailingIcon = if (tab.capture != 0) ({ CaptureMark(tab, Modifier.size(16.dp)) }) else if (tab.playingAudio) ({ Icon(SummitIcons.Audio, "Playing audio", Modifier.size(16.dp)) }) else null,
           onClick = {
             open = false
             browser.select(tab)
@@ -211,7 +211,7 @@ private fun AllTabsButton(browser: Browser) {
 @Composable
 private fun ColumnScope.SidebarContent(browser: Browser, narrow: Boolean, showBookmarks: Boolean) {
   val selected = browser.selected
-  val tabs = browser.tabs.filter { it.private == (selected?.private == true) }
+  val tabs = browser.windowTabs.filter { it.private == (selected?.private == true) }
   val pinned = tabs.filter { it.pinned }
   val bar = remember(browser.bookmarksVersion, showBookmarks) {
     if (showBookmarks) runCatching { SummitCore.barBookmarks() }.getOrDefault(emptyList()) else emptyList()
@@ -221,7 +221,7 @@ private fun ColumnScope.SidebarContent(browser: Browser, narrow: Boolean, showBo
   val reorder = rememberTabReorder(browser)
   val rowHeight = with(LocalDensity.current) { TabRowHeight.toPx() }
   var rowsTop by remember { mutableFloatStateOf(0f) }
-  reorder.tabs = { browser.tabs.filter { it.private == (browser.selected?.private == true) && !it.pinned } }
+  reorder.tabs = { browser.windowTabs.filter { it.private == (browser.selected?.private == true) && !it.pinned } }
   reorder.step = Offset(1f, rowHeight)
   TabReorderScroll(reorder, scroll, vertical = true, extent = rowHeight, viewport = { scroll.viewportSize }) {
     reorder.tab?.let { rowsTop + reorder.tabs().indexOf(it) * rowHeight + reorder.offset.y - scroll.value }
@@ -254,7 +254,7 @@ private fun PinnedTiles(browser: Browser, pinned: List<Tab>, selected: Tab?, nar
     val columns = if (narrow) 1 else ((maxWidth + gap) / (TileMinWidth + gap)).toInt().coerceIn(1, pinned.size.coerceAtLeast(1))
     val tileWidth = (maxWidth - gap * (columns - 1)) / columns
     val reorder = rememberTabReorder(browser)
-    reorder.tabs = { browser.tabs.filter { it.private == (browser.selected?.private == true) && it.pinned } }
+    reorder.tabs = { browser.windowTabs.filter { it.private == (browser.selected?.private == true) && it.pinned } }
     reorder.columns = columns
     val tile = with(LocalDensity.current) {
       reorder.step = Offset((tileWidth + gap).toPx(), (TileHeight + gap).toPx())
@@ -294,7 +294,8 @@ private fun PinnedTile(browser: Browser, tab: Tab, current: Boolean, modifier: M
       contentAlignment = Alignment.Center,
     ) {
       TabGlyph(tab, tab.displayTitle.take(1).uppercase())
-      if (tab.playingAudio) {
+      if (tab.capture != 0) CaptureMark(tab, Modifier.align(Alignment.TopEnd).padding(3.dp).size(12.dp))
+      else if (tab.playingAudio) {
         Icon(SummitIcons.Audio, "Playing audio", Modifier.align(Alignment.TopEnd).padding(3.dp).size(12.dp))
       }
     }
@@ -324,7 +325,8 @@ private fun TabRow(browser: Browser, tab: Tab, number: String, current: Boolean,
     ) {
       Box(Modifier.width(if (narrow) 48.dp else 36.dp).fillMaxHeight(), contentAlignment = Alignment.Center) {
         TabGlyph(tab, number)
-        if (narrow && tab.playingAudio) {
+        if (narrow && tab.capture != 0) CaptureMark(tab, Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 6.dp).size(12.dp))
+        else if (narrow && tab.playingAudio) {
           Icon(SummitIcons.Audio, "Playing audio", Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 6.dp).size(12.dp))
         }
       }
@@ -332,6 +334,7 @@ private fun TabRow(browser: Browser, tab: Tab, number: String, current: Boolean,
         GroupChip(browser, tab, Modifier.padding(end = 6.dp))
         Text(tab.displayTitle, maxLines = 1, overflow = TextOverflow.Ellipsis,
           style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+        CaptureMark(tab, Modifier.size(16.dp))
         if (tab.playingAudio) Icon(SummitIcons.Audio, "Playing audio", Modifier.size(16.dp))
         IconButton(onClick = { browser.close(tab) }) {
           Icon(SummitIcons.Close, "Close ${tab.displayTitle}", Modifier.size(18.dp))
@@ -452,7 +455,7 @@ private fun BookmarkGlyph(browser: Browser, item: SummitCore.BookmarkItem) {
   }
   val host = remember(item.url) { siteHost(item.url) }
   val private = browser.selected?.private == true
-  val tabs = browser.tabs.filter { it.private == private && it.icon != null }
+  val tabs = browser.windowTabs.filter { it.private == private && it.icon != null }
   val icon = tabs.firstOrNull { it.url == item.url }?.icon
     ?: if (host.isEmpty()) null else tabs.firstOrNull { siteHost(it.url) == host }?.icon
   if (icon != null) Image(icon, contentDescription = null, modifier = Modifier.size(20.dp))

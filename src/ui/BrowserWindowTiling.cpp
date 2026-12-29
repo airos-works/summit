@@ -163,9 +163,11 @@ bool BrowserWindow::TabOnScreen(int64 tab) const
 
 BView* BrowserWindow::TabCard(const Tab& tab)
 {
+    if (tab.sharedPicture) return tab.sharedPicture;
     // ShowCard's choice while that card is still the tab's; else what
     // SelectTab would show.
-    if (tab.card && (tab.card == tab.view || tab.card == tab.crashView || tab.card == tab.errorView || tab.card == tab.safetyView))
+    if (tab.card && (tab.card == tab.view || tab.card == tab.crashView || tab.card == tab.errorView || tab.card == tab.safetyView
+        || tab.card == tab.unloadedView))
         return tab.card;
     if (tab.safetyView) return tab.safetyView;
     if (tab.errorView) return tab.errorView;
@@ -263,7 +265,7 @@ void BrowserWindow::ApplyTiling()
             auto* tab = FindTabByID(id);
             if (!tab) continue;
             tab->lastSelected = now;
-            if (!fRestoringSession && !tab->deferredURL.empty() && !tab->unloadedView && !HoldPage(*tab)) {
+            if (!fRestoringSession && !tab->safetyView && !tab->deferredURL.empty() && !tab->unloadedView && !HoldPage(*tab)) {
                 LoadDeferredTab(*tab);
                 fWebKitContext->SetBrowserTabDiscarded(tab->view, false);
             }
@@ -312,7 +314,7 @@ std::string BrowserWindow::TileTab(int64 tab, int64 anchor, TileSide side, bool 
 void BrowserWindow::CommitTiling(int64 tab, int64 anchor, TabTiling shaped, bool together)
 {
     // A drag that ends on a tab is one change, moves included (#724).
-    if (!fNotedDrag || std::exchange(fNotedDrag, 0) != fJoiningDrag) NoteTabChange("Tile Tabs");
+    if (!fNotedDrag || std::exchange(fNotedDrag, 0) != fJoiningDrag) NoteTabChange("Tile tabs");
     // Out of the tiling it was in, unless that is the anchor's.
     if (!together) UntileTab(tab, false);
     auto* target = TilingOf(anchor);
@@ -433,7 +435,7 @@ std::string BrowserWindow::TileGroup(int64 group)
 {
     auto tabs = TabsInGroup(group);
     if (tabs.size() < 2) return "The group has only one tab.";
-    NoteTabChange("Tile Tabs");
+    NoteTabChange("Tile tabs");
     const bool cut = tabs.size() > kMaxTiles;
     if (cut) tabs.resize(kMaxTiles);
     for (const int64 id : tabs) UntileTab(id, false);
@@ -455,7 +457,7 @@ void BrowserWindow::SetTilingArrangement(int64 tab, TileArrangement arrangement)
 {
     auto* tiling = TilingOf(tab);
     if (!tiling) return;
-    NoteTabChange("Arrange Tiles");
+    NoteTabChange("Arrange tiles");
     SetTileArrangement(*tiling, arrangement);
     ApplyTiling();
     RefreshChrome();
@@ -620,7 +622,7 @@ void BrowserWindow::FollowerLink(Tab& tab, const std::string& url)
     auto* target = follower ? follower : &tab;
     if (!PrepareTabNavigation(*target)) return;
     target->nextTransition = 0;
-    target->view->LoadURL(url.c_str());
+    LoadForPage(*target, url);
 }
 
 // Follower mode: the first tile's page sends the links clicked in it to the
@@ -711,10 +713,13 @@ void BrowserWindow::TilingCommand(BMessage* message)
         fStatus->SetText("Open the preview as a tab before tiling.");
         return;
     }
-    const std::string action = message->GetString("action", "");
+    std::string action = message->GetString("action", "");
     const int64 id = message->GetInt64("id", fSelected);
+    // Split View in the address field: on, or off again.
+    if (action == "toggle") action = TilingOf(id) ? "untile-all" : "previous";
     std::string error;
     if (action == "with") {
+        if (!UsePin(id)) return;
         const int64 anchor = message->GetInt64("anchor", 0);
         const int32 side = std::clamp(message->GetInt32("side", int32(TileSide::Right)), 0, 3);
         error = TileTab(id, anchor, TileSide(side), false);
@@ -736,12 +741,12 @@ void BrowserWindow::TilingCommand(BMessage* message)
     }
     else if (action == "group") error = TileGroup(message->GetInt64("group", 0));
     else if (action == "untile") {
-        if (TilingOf(id)) NoteTabChange("Untile Tab");
+        if (TilingOf(id)) NoteTabChange("Untile tab");
         if (const int64 next = UntileTab(id); next && id == fSelected && message->GetBool("focus_next", false)) SelectTab(next);
     } else if (action == "untile-all") {
         if (const auto* tiling = TilingOf(id)) {
             const auto tabs = tiling->Tabs();
-            NoteTabChange("Untile Tabs");
+            NoteTabChange("Untile tabs");
             for (const int64 tile : tabs) UntileTab(tile, false);
             ApplyTiling();
             RefreshChrome();
@@ -771,10 +776,11 @@ void BrowserWindow::AddTilingItems(BMenu* menu, int64 id)
     const auto* tiling = TilingOf(id);
     // Tile with ▸ another tab, which goes beside this one (or this tab's tiling).
     auto* with = new BMenu("Tile with");
-    for (const auto& other : fTabs) {
+    for (const auto* listed : ListedTabs(false)) {
+        const auto& other = *listed;
         if (other.id == id || (tiling && tiling->Contains(other.id))) continue;
         std::string label = other.ShownTitle();
-        if (label.empty()) label = other.url.empty() ? "New Tab" : other.url;
+        if (label.empty()) label = other.url.empty() ? "New tab" : other.url;
         if (label.size() > 60) {
             size_t cut = 60;
             while (cut && (static_cast<unsigned char>(label[cut]) & 0xC0) == 0x80) --cut;
@@ -796,14 +802,14 @@ void BrowserWindow::AddTilingItems(BMenu* menu, int64 id)
         auto* group = new BMessage(kTileCommand);
         group->AddString("action", "group");
         group->AddInt64("group", clicked->group);
-        auto* item = new BMenuItem("Tile Group", group);
+        auto* item = new BMenuItem("Tile group", group);
         item->SetEnabled(!fMobile);
         menu->AddItem(item);
     }
     if (!tiling) return;
-    menu->AddItem(new BMenuItem("Untile Tab", command("untile")));
-    auto* arrangement = new BMenu("Tiling Layout");
-    for (const auto& [label, value] : { std::pair{ "Side by Side", TileArrangement::SideBySide },
+    menu->AddItem(new BMenuItem("Untile tab", command("untile")));
+    auto* arrangement = new BMenu("Tiling layout");
+    for (const auto& [label, value] : { std::pair{ "Side by side", TileArrangement::SideBySide },
              std::pair{ "Stacked", TileArrangement::Stacked }, std::pair{ "Grid", TileArrangement::Grid } }) {
         auto* message = command("arrange");
         message->AddString("arrangement", TileArrangementName(value));
@@ -815,7 +821,7 @@ void BrowserWindow::AddTilingItems(BMenu* menu, int64 id)
     }
     arrangement->SetTargetForItems(this);
     menu->AddItem(new BMenuItem(arrangement));
-    auto* follower = new BMenuItem("Follower Mode", command("follower"));
+    auto* follower = new BMenuItem("Follower mode", command("follower"));
     follower->SetMarked(tiling->leader == id);
     menu->AddItem(follower);
 }

@@ -1,0 +1,27 @@
+<!doctype html>
+<title>Fetch and XMLHttpRequest send ByteString headers</title>
+<script>
+function request(value) {
+    return new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open("GET", "/echo-header");
+        xhr.responseType = "arraybuffer";
+        xhr.onload = () => resolve(xhr.response);
+        xhr.onerror = () => reject(new Error("XHR failed"));
+        xhr.setRequestHeader("X-Summit-Test", value);
+        xhr.send();
+    });
+}
+(async () => {
+    const bytes = "a\x80\xffz";
+    for (const value of [bytes, ("\u0100" + bytes).slice(1)]) {
+        const response = await fetch("/echo-header", { headers: { "X-Summit-Test": value } });
+        for (const [api, buffer] of [["fetch", await response.arrayBuffer()], ["XHR", await request(value)]]) {
+            const result = new Uint8Array(buffer);
+            if (String.fromCharCode(...result) !== bytes)
+                throw new Error(api + " sent " + result);
+        }
+    }
+    document.title = "PASS";
+})().catch(error => { document.title = "FAIL " + error.message; });
+</script>

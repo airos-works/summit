@@ -1,0 +1,57 @@
+<!doctype html>
+<style>
+body { font: 20px/24px monospace }
+ol { margin: 0; padding-left: 80px }
+li::before { content: counter(list-item) " " }
+.plain li::before { content: normal }
+</style>
+<ol>
+    <li>one<div style="counter-increment: list-item 1"></div></li>
+    <li>three</li>
+</ol>
+<ol reversed>
+    <li>three<div style="counter-increment: list-item -1"></div></li>
+    <li>one</li>
+</ol>
+<ol>
+    <div style="counter-reset: reversed(list-item)">
+        <li>two</li>
+        <li>one</li>
+    </div>
+</ol>
+<ol start="7">
+    <div id="step" style="counter-increment: list-item 1"></div>
+    <li>nine</li>
+    <div style="counter-set: list-item -2"></div>
+    <li>minus one</li>
+</ol>
+<ol reversed>
+    <li id="first">four</li>
+    <li>one</li>
+</ol>
+<ol>
+    <li>one<div id="removed" style="counter-set: list-item 6"></div></li>
+    <li>two</li>
+</ol>
+<ol class="plain">
+    <li>one</li>
+    <fieldset id="box" style="display:list-item;counter-set:list-item 8"></fieldset>
+    <li>three</li>
+</ol>
+<ol>
+    <li id="last">two</li>
+    <li id="explicit" style="counter-reset: other">six</li>
+</ol>
+<script>
+document.body.offsetHeight;
+document.getElementById("step").style.counterIncrement = "list-item 2";
+const increment = document.createElement("div");
+increment.style.counterIncrement = "list-item -2";
+document.getElementById("first").append(increment);
+document.getElementById("removed").remove();
+document.getElementById("box").style.counterSet = "";
+const item = document.createElement("div");
+item.style.cssText = "display:list-item;list-style:none";
+document.getElementById("last").before(item);
+document.getElementById("explicit").style.counterIncrement = "list-item 4";
+</script>

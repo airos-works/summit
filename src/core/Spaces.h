@@ -5,9 +5,11 @@
 // one. Pinned tabs belong to none: they show in every space with their
 // container (docs/spaces.md). No toolkit types, so the rules are tested on
 // the host.
+#include "SpaceTheme.h"
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -19,6 +21,10 @@ namespace summit {
 struct Space {
     std::string name, icon, color;
     int32_t order = 0;
+    // Its theme (#1035), whose nearest colour `color` then is. Saved and
+    // synced beside the spaces, not in them: an older version writes a space
+    // again without what it doesn't know.
+    std::optional<SpaceTheme> theme {};
     bool operator==(const Space&) const = default;
 };
 using SpaceMap = std::map<std::string, Space>;
@@ -27,7 +33,7 @@ using SpaceMap = std::map<std::string, Space>;
 using SpaceContainers = std::map<std::string, uint32_t>;
 
 constexpr size_t kMaxSpaces = 32;
-constexpr size_t kMaxSpaceName = 64, kMaxSpaceIcon = 16;
+constexpr size_t kMaxSpaceName = 64, kMaxSpaceIcon = 16, kMaxSpaceID = 32;
 // The space a profile without any has (and the one every tab is in until
 // the user makes a second): not saved.
 constexpr const char* kDefaultSpaceName = "Home";
@@ -45,6 +51,14 @@ std::vector<SpaceEntry> OrderedSpaces(const SpaceMap&, const SpaceContainers&);
 // The space a tab or a window names, or the first space when that one is
 // gone (deleted here or on another device) or empty.
 const SpaceEntry& ResolveSpace(const std::vector<SpaceEntry>&, const std::string& id);
+// Whether an id names one of the spaces: not the empty one of a profile
+// without any.
+bool HasSpace(const std::vector<SpaceEntry>&, const std::string& id);
+// What a tab or a window that names a space names once the list has changed:
+// the same space while it is there; Home for one that named none, now that
+// Home is a real space (AddSpace); else the first space. The list is
+// OrderedSpaces', never empty.
+std::string SpaceAfterChange(const std::vector<SpaceEntry>&, const std::string& id);
 // Whether a tab shows in a space's strip. A tab of a space shows in it
 // alone. A pinned tab shows in the spaces with its container, or in every
 // space when no space has its container (so pins without a container show
@@ -62,7 +76,11 @@ std::string NeighbourSpace(const std::vector<SpaceEntry>&, const std::string& fr
 std::string AddSpace(SpaceMap&, const std::string& name, const std::string& color, const std::string& icon,
     std::string* home = nullptr);
 bool RenameSpace(SpaceMap&, const std::string& id, const std::string& name);
+// A colour chosen for itself ends the theme.
 bool SetSpaceColor(SpaceMap&, const std::string& id, const std::string& color);
+// Its colour becomes the theme's nearest. No colours in the theme: none, and
+// the space keeps the colour.
+bool SetSpaceTheme(SpaceMap&, const std::string& id, const SpaceTheme&);
 bool SetSpaceIcon(SpaceMap&, const std::string& id, const std::string& icon);
 // Moves a space one place earlier or later (direction -1 or 1) and numbers
 // the orders 0, 1, 2...
@@ -70,6 +88,9 @@ bool MoveSpace(SpaceMap&, const std::string& id, int direction);
 // Never the last space: false. The deleted space's tabs go to the first
 // remaining space (ResolveSpace does it); its container is forgotten.
 bool RemoveSpace(SpaceMap&, SpaceContainers&, const std::string& id);
+// Undoes a deletion: the space is back at its place, with its container (0:
+// none). False when the id is taken or the list is full.
+bool RestoreSpace(SpaceMap&, SpaceContainers&, const SpaceEntry&);
 // A space's mark: its icon, else its name's first letter (UTF-8), upper case.
 std::string SpaceMark(const Space&);
 bool ValidSpaceColor(const std::string&);

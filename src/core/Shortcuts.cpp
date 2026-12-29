@@ -5,6 +5,14 @@
 
 namespace summit::shortcuts {
 namespace {
+#if defined(__HAIKU__)
+#define SUMMIT_SELECT_ALL "Select all"
+#define SUMMIT_SWITCHING_TABS "Switching tabs"
+#else
+#define SUMMIT_SELECT_ALL "Select All"
+#define SUMMIT_SWITCHING_TABS "Switching Tabs"
+#endif
+
 constexpr std::array kNamedKeys { "Tab", "Space", "Up", "Down", "Left", "Right", "Home", "End", "PageUp", "PageDown",
     "Delete", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12" };
 
@@ -15,8 +23,8 @@ struct Kept {
 };
 constexpr std::array kKept {
     Kept { "Mod+C", "Copy" }, Kept { "Mod+X", "Cut" }, Kept { "Mod+V", "Paste" }, Kept { "Mod+Q", "Quit" },
-    Kept { "Mod+A", "Select All" }, Kept { "Mod+Z", "Undo" }, Kept { "Mod+Shift+Z", "Redo" },
-    Kept { "Mod+Tab", "Switching Tabs" }, Kept { "Mod+Shift+Tab", "Switching Tabs" },
+    Kept { "Mod+A", SUMMIT_SELECT_ALL }, Kept { "Mod+Z", "Undo" }, Kept { "Mod+Shift+Z", "Redo" },
+    Kept { "Mod+Tab", SUMMIT_SWITCHING_TABS }, Kept { "Mod+Shift+Tab", SUMMIT_SWITCHING_TABS },
 };
 
 // Zen's defaults (CONFLICT_DEFAULT_BY_ID), as far as Summit's keys went to
@@ -140,6 +148,11 @@ std::map<std::string, std::string>& FrontEndDefaults()
     static std::map<std::string, std::string> defaults;
     return defaults;
 }
+std::map<std::string, std::string>& FrontEndKept()
+{
+    static std::map<std::string, std::string> kept;
+    return kept;
+}
 }
 
 void SetFrontEndDefaults(std::map<std::string, std::string> defaults)
@@ -162,7 +175,10 @@ std::string DefaultShortcut(std::string_view id)
 std::string ShortcutFor(const Profile::ShortcutSettings& settings, std::string_view id)
 {
     if (auto it = settings.keys.find(std::string(id)); it != settings.keys.end()) return it->second;
-    return DefaultShortcut(id);
+    auto keys = DefaultShortcut(id);
+    for (const auto& [other, chosen] : settings.keys)
+        if (!chosen.empty() && chosen == keys) return {};
+    return keys;
 }
 
 bool Customized(const Profile::ShortcutSettings& settings, std::string_view id)
@@ -193,14 +209,41 @@ std::string CommandWith(const Profile::ShortcutSettings& settings, std::string_v
     return {};
 }
 
+std::string CommandKeptFromExtensions(const Profile::ShortcutSettings& settings, std::string_view shortcut)
+{
+    const std::string wanted = Normalize(shortcut);
+    if (wanted.empty()) return {};
+    for (const auto* command : Editable()) {
+        if ((command->needs & commands::kTor) && !Customized(settings, command->id)) continue;
+        if (ShortcutFor(settings, command->id) == wanted) return std::string(command->id);
+    }
+    return {};
+}
+
 std::string_view Protected(std::string_view shortcut)
 {
     const std::string keys = Normalize(shortcut);
     for (const auto& kept : kKept)
         if (keys == kept.keys) return kept.what;
     // Command+1 to 9 select tabs (not menu items, so not in the registry).
-    if (keys.size() == 5 && keys.starts_with("Mod+") && keys[4] >= '1' && keys[4] <= '9') return "Switching Tabs";
+    if (keys.size() == 5 && keys.starts_with("Mod+") && keys[4] >= '1' && keys[4] <= '9') return SUMMIT_SWITCHING_TABS;
     return {};
+}
+
+void SetFrontEndKept(std::map<std::string, std::string> kept)
+{
+    std::map<std::string, std::string> normalized;
+    for (auto& [keys, what] : kept) normalized[Normalize(keys)] = std::move(what);
+    std::lock_guard lock(gDefaultsLock);
+    FrontEndKept() = std::move(normalized);
+}
+
+std::string KeptFor(std::string_view shortcut)
+{
+    if (const auto kept = Protected(shortcut); !kept.empty()) return std::string(kept);
+    std::lock_guard lock(gDefaultsLock);
+    const auto it = FrontEndKept().find(Normalize(shortcut));
+    return it == FrontEndKept().end() ? std::string() : it->second;
 }
 
 std::string ConflictText(const Profile::ShortcutSettings& settings, std::string_view id, std::string_view shortcut)
@@ -231,8 +274,8 @@ Assignment Assign(Profile::ShortcutSettings& settings, std::string_view id, std:
         result.error = "Use the shortcut key with a letter, a digit or another key, and Shift, Option or Control if you like.";
         return result;
     }
-    if (const auto kept = Protected(keys); !kept.empty()) {
-        result.error = "These keys are kept for " + std::string(kept) + ".";
+    if (const auto kept = KeptFor(keys); !kept.empty()) {
+        result.error = "These keys are kept for " + kept + ".";
         return result;
     }
     if (!keys.empty()) {
@@ -249,7 +292,7 @@ void Reset(Profile::ShortcutSettings& settings, std::string_view id)
     settings.keys.erase(std::string(id));
     settings.policies.erase(std::string(id));
     // Its own keys back: a command given them since loses them.
-    const std::string keys = ShortcutFor(settings, id);
+    const std::string keys = DefaultShortcut(id);
     if (const std::string other = CommandWith(settings, keys, id); !other.empty()) SetKeys(settings, other, "");
 }
 
@@ -279,13 +322,19 @@ void Sanitize(Profile::ShortcutSettings& settings)
     }
     for (auto it = settings.policies.begin(); it != settings.policies.end();)
         it = !IsEditable(it->first) || !ParsePolicy(it->second) ? settings.policies.erase(it) : std::next(it);
-    // Two commands with the same keys (a hand-edited profile): the first keeps them.
+    // Two commands with the same keys: those the user chose win over a default
+    // (a newer Summit's may be the same); of two chosen ones (a hand-edited
+    // profile) the first keeps them.
     std::vector<std::string> seen;
-    for (const auto* command : Editable()) {
-        const std::string keys = ShortcutFor(settings, command->id);
-        if (keys.empty()) continue;
-        if (std::find(seen.begin(), seen.end(), keys) != seen.end()) SetKeys(settings, command->id, "");
-        else seen.push_back(keys);
+    const auto chosen = settings.keys;
+    for (const bool custom : { true, false }) {
+        for (const auto* command : Editable()) {
+            if (chosen.contains(std::string(command->id)) != custom) continue;
+            const std::string keys = ShortcutFor(settings, command->id);
+            if (keys.empty()) continue;
+            if (std::find(seen.begin(), seen.end(), keys) != seen.end()) SetKeys(settings, command->id, "");
+            else seen.push_back(keys);
+        }
     }
 }
 

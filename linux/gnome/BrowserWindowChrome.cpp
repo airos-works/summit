@@ -258,7 +258,7 @@ void BrowserWindow::withChrome(std::function<void()> then)
         auto* self = BrowserWindow::fromWindowId(wait->window);
         if (!self)
             return G_SOURCE_REMOVE;
-        const int height = adw_toolbar_view_get_top_bar_height(ADW_TOOLBAR_VIEW(self->fToolbarView));
+        const int height = self->fAddressAside ? gtk_widget_get_height(self->fSideAddress) : adw_toolbar_view_get_top_bar_height(ADW_TOOLBAR_VIEW(self->fToolbarView));
         const bool settled = height > 0 && height == wait->height;
         wait->height = height;
         if (!settled && ++wait->frames < 60)
@@ -299,6 +299,172 @@ bool BrowserWindow::chromeKey(guint keyval, GdkModifierType state)
         return true;
     }
     return false;
+}
+
+// ---------------------------------------------------------------- the address field in the sidebar
+
+// Moves the toolbar's parts to the vertical tabs' sidebar and back (#1036).
+void BrowserWindow::placeAddress()
+{
+    const bool aside = fModel && fModel->addressInSidebar();
+    // (Not before the window is built.)
+    if (aside == fAddressAside || !fSuggestions)
+        return;
+    if (addressHasFocus()) {
+        fMovingAddress = true;
+        if (!gtk_editable_get_selection_bounds(GTK_EDITABLE(fAddress), &fMovedFrom, &fMovedTo))
+            fMovedFrom = fMovedTo = gtk_editable_get_position(GTK_EDITABLE(fAddress));
+    }
+    fAddressAside = aside;
+    hideSuggestions();
+    for (auto* part : { fNavigation, fShield, fAddressArea, fMenuButton, fToolbarEnd })
+        g_object_ref(part);
+    auto* row = gtk_window_handle_get_child(GTK_WINDOW_HANDLE(fSideBar));
+    if (aside) {
+        auto* header = ADW_HEADER_BAR(fToolbar);
+        for (auto* part : { fNavigation, fShield, fMenuButton, fToolbarEnd })
+            adw_header_bar_remove(header, part);
+        adw_header_bar_set_title_widget(header, nullptr);
+        gtk_box_insert_child_after(GTK_BOX(row), fNavigation, gtk_widget_get_first_child(row));
+        gtk_box_insert_child_after(GTK_BOX(row), fMenuButton, gtk_widget_get_prev_sibling(gtk_widget_get_last_child(row)));
+        gtk_box_append(GTK_BOX(fSideAddress), fShield);
+        gtk_box_append(GTK_BOX(fSideAddress), fAddressArea);
+        gtk_box_insert_child_after(GTK_BOX(fTabHeader), fToolbarEnd, fCollapseTabs);
+    } else {
+        gtk_box_remove(GTK_BOX(row), fNavigation);
+        gtk_box_remove(GTK_BOX(row), fMenuButton);
+        gtk_box_remove(GTK_BOX(fSideAddress), fShield);
+        gtk_box_remove(GTK_BOX(fSideAddress), fAddressArea);
+        gtk_box_remove(GTK_BOX(fTabHeader), fToolbarEnd);
+        auto* header = ADW_HEADER_BAR(fToolbar);
+        adw_header_bar_pack_start(header, fNavigation);
+        adw_header_bar_pack_start(header, fShield);
+        adw_header_bar_set_title_widget(header, fAddressArea);
+        adw_header_bar_pack_end(header, fMenuButton);
+        adw_header_bar_pack_end(header, fToolbarEnd);
+    }
+    for (auto* part : { fNavigation, fShield, fAddressArea, fMenuButton, fToolbarEnd })
+        g_object_unref(part);
+    gtk_box_set_spacing(GTK_BOX(fNavigation), aside ? 0 : 6);
+    gtk_box_set_spacing(GTK_BOX(fToolbarEnd), aside ? 0 : 6);
+    gtk_widget_set_halign(fSuggestions, aside ? GTK_ALIGN_START : GTK_ALIGN_FILL);
+    gtk_widget_set_visible(fSideBar, aside);
+    gtk_widget_set_visible(fSideAddress, aside);
+    limitTabPane();
+    applySlots();
+    extensionActionsChanged();
+}
+
+// Once its new place shows (updateTabLayout). What is typed goes on: the
+// field hears nothing of the move, and its text is not selected.
+void BrowserWindow::refocusAddress()
+{
+    if (!fMovingAddress)
+        return;
+    if (auto* text = gtk_editable_get_delegate(GTK_EDITABLE(fAddress)); GTK_IS_TEXT(text))
+        gtk_text_grab_focus_without_selecting(GTK_TEXT(text));
+    gtk_editable_select_region(GTK_EDITABLE(fAddress), fMovedFrom, fMovedTo);
+    fMovingAddress = false;
+    if (!addressHasFocus()) {
+        fEditingAddress = false;
+        updateAddress(true);
+    }
+}
+
+// The sidebar is at least as wide as the buttons in it, but for a drag of its
+// edge, which can collapse it.
+void BrowserWindow::limitTabPane()
+{
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(fTabSidebar),
+        fAddressAside && !fTabPanePressed ? GTK_POLICY_NEVER : GTK_POLICY_EXTERNAL, GTK_POLICY_NEVER);
+}
+
+// ---------------------------------------------------------------- narrow windows
+
+GtkWidget* BrowserWindow::headerSlot(GtkWidget* button, int gives)
+{
+    // The button hides and shows itself for its own reasons.
+    auto* box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_box_append(GTK_BOX(box), button);
+    gtk_widget_set_visible(box, gtk_widget_get_visible(button));
+    fSlots.push_back({ box, button, gives });
+    g_signal_connect(button, "notify::visible", G_CALLBACK(+[](GtkWidget*, GParamSpec*, BrowserWindow* self) { self->applySlots(); }), this);
+    if (GTK_IS_MENU_BUTTON(button))
+        g_signal_connect(button, "notify::active", G_CALLBACK(+[](GtkWidget* button, GParamSpec*, BrowserWindow* self) {
+            if (!gtk_menu_button_get_active(GTK_MENU_BUTTON(button)))
+                self->hideRevealed(button);
+        }), this);
+    return box;
+}
+
+void BrowserWindow::applySlots()
+{
+    for (const auto& slot : fSlots)
+        // Forward has its place in the sidebar.
+        gtk_widget_set_visible(slot.box, gtk_widget_get_visible(slot.button)
+            && (narrow() < slot.gives || slot.button == fRevealed || (fAddressAside && slot.button == fForward)));
+}
+
+void BrowserWindow::setNarrow(int narrow)
+{
+    if (fNarrow == narrow)
+        return;
+    const bool collapsed = sidebarCollapsed();
+    fNarrow = narrow;
+    if (fModel)
+        fModel->setNarrow(narrow > 1);
+    applySlots();
+    extensionActionsChanged();
+    gtk_editable_set_width_chars(GTK_EDITABLE(fAddress), narrow > 1 ? 3 : 8);
+    if (sidebarCollapsed() != collapsed && Browser::shared().profile().verticalTabs)
+        windowChromeChanged();
+}
+
+bool BrowserWindow::sidebarCollapsed() const
+{
+    return Browser::shared().profile().verticalTabsCollapsed || fNarrow > 1;
+}
+
+void BrowserWindow::addBreakpoints()
+{
+    // What a window with breakpoints has to be told.
+    gtk_widget_set_size_request(fWindow, 320, 200);
+    // The last one that fits counts.
+    for (const auto& [condition, narrow] : { std::pair { "max-width: 760sp", 1 }, std::pair { "max-width: 540sp", 2 } }) {
+        auto* breakpoint = adw_breakpoint_new(adw_breakpoint_condition_parse(condition));
+        g_object_set_data(G_OBJECT(breakpoint), "summit-narrow", GINT_TO_POINTER(narrow));
+        g_signal_connect(breakpoint, "apply", G_CALLBACK(+[](GObject* breakpoint, BrowserWindow* self) {
+            self->setNarrow(GPOINTER_TO_INT(g_object_get_data(breakpoint, "summit-narrow")));
+        }), this);
+        g_signal_connect(breakpoint, "unapply", G_CALLBACK(+[](GObject*, BrowserWindow* self) { self->setNarrow(0); }), this);
+        adw_application_window_add_breakpoint(ADW_APPLICATION_WINDOW(fWindow), breakpoint);
+    }
+}
+
+void BrowserWindow::revealSlot(GtkWidget* button, std::function<void()> show)
+{
+    auto* box = gtk_widget_get_parent(button);
+    if (!box || gtk_widget_get_visible(box))
+        return show();
+    fRevealed = button;
+    applySlots();
+    // At the second frame the button has its place, for the menu to point to.
+    struct Wait { std::function<void()> show; int frames = 0; };
+    gtk_widget_add_tick_callback(fWindow, [](GtkWidget*, GdkFrameClock*, gpointer data) -> gboolean {
+        auto* wait = static_cast<Wait*>(data);
+        if (++wait->frames < 2)
+            return G_SOURCE_CONTINUE;
+        wait->show();
+        return G_SOURCE_REMOVE;
+    }, new Wait { std::move(show) }, [](gpointer data) { delete static_cast<Wait*>(data); });
+}
+
+void BrowserWindow::hideRevealed(GtkWidget* button)
+{
+    if (fRevealed != button)
+        return;
+    fRevealed = nullptr;
+    applySlots();
 }
 
 } // namespace summit::gnome

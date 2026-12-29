@@ -1,4 +1,5 @@
 #include "AddressSuggestions.h"
+#include "FontSize.h"
 #include "core/AddressField.h"
 #include "Messages.h"
 #include <Bitmap.h>
@@ -12,7 +13,6 @@
 
 namespace summit {
 namespace {
-constexpr int32 kMaximumRows = 9;
 
 rgb_color Mix(rgb_color a, rgb_color b, float amount)
 {
@@ -301,6 +301,25 @@ void AddressSuggestions::Show(BRect field, std::vector<SuggestionRow> rows)
         return;
     }
     if (static_cast<int32>(rows.size()) > kMaximumRows) rows.resize(kMaximumRows);
+    Place(field, std::move(rows));
+}
+
+void AddressSuggestions::InsertSearches(BRect field, std::vector<SuggestionRow> rows, size_t place)
+{
+    if (!fShowing || rows.empty() || !fWindow || !fWindow->Lock()) return;
+    const int32 selected = fSelected, hovered = fWindow->View()->Hovered();
+    auto all = fRows;
+    const auto held = std::max(selected, hovered);
+    if (place > all.size() || (held >= 0 && size_t(held) >= place)) place = all.size();
+    all.insert(all.begin() + place, std::make_move_iterator(rows.begin()), std::make_move_iterator(rows.end()));
+    Place(field, std::move(all));
+    if (selected >= 0) Select(selected);
+    if (hovered >= 0) fWindow->View()->SetHovered(hovered);
+    fWindow->Unlock();
+}
+
+void AddressSuggestions::Place(BRect field, std::vector<SuggestionRow> rows)
+{
     fRows = rows;
     fSelected = -1;
     if (!fWindow) fWindow = new ListWindow(fOwner);
@@ -310,7 +329,7 @@ void AddressSuggestions::Show(BRect field, std::vector<SuggestionRow> rows)
     view->SetRows(std::move(rows), fSelected);
     // Under the field, as wide as it, kept on the field's screen.
     BRect screen = BScreen(fOwner).Frame();
-    float width = std::max(field.Width(), 320.0f);
+    float width = std::max(field.Width(), Scaled(360));
     float left = std::clamp(field.left, screen.left, std::max(screen.left, screen.right - width));
     fWindow->MoveTo(left, field.bottom + 2);
     fWindow->ResizeTo(width, height);

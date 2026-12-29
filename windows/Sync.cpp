@@ -1,4 +1,10 @@
 #include "Sync.h"
+#include "Bookmarks.h"
+#include "DialogLook.h"
+#include "FieldList.h"
+#include "MainThread.h"
+#include "Passwords.h"
+#include "Preferences.h"
 
 #include "DeviceTabs.h"
 #include "PageTools.h"
@@ -114,10 +120,15 @@ struct Pending {
     Owned<WKCompletionListenerRef> listener;
     uint64_t request = 0;
     std::string origin;
+    // A list's: what is typed, the entries it leaves, and the field's name.
+    bool passwords = false;
+    std::string text, field;
+    std::vector<size_t> shown;
     ~Pending()
     {
         if (listener) reply(listener.get());
         sync::Erase(offer.login.password);
+        sync::Erase(offer.card.number);
     }
 };
 }
@@ -127,10 +138,17 @@ struct WinSync::Impl {
     Engine engine;
     WindowsHello hello;
     sync::LocalSignIns store;
+    LocalCards cards;
     FormHistory forms;
     Owned<WKUserContentControllerRef> scripts;
     std::unique_ptr<sync::Service> service;
     std::shared_ptr<Pending> pending;
+    // The list under a field (#968), and what it offers.
+    std::shared_ptr<Pending> listed;
+    FieldList fieldList;
+    // The suggested passwords that were taken: saved without a question when
+    // their form is sent (#953).
+    std::vector<sync::Login> taken;
     std::vector<uint64_t> rejected;
     bool prompting = false;
     bool settingsOpen = false;
@@ -139,6 +157,7 @@ struct WinSync::Impl {
     explicit Impl(Application& application)
         : app(application)
         , store(app.path.parent_path() / L"sign-ins.bin", protect)
+        , cards(app.path.parent_path() / L"cards.bin", protect)
         , forms(app.path.parent_path() / L"form-history.json", true)
         , scripts(adopt(WKUserContentControllerCreate()))
     {
@@ -156,6 +175,8 @@ struct WinSync::Impl {
         stores.save = [this](uint32_t groups, const sync::Secrets& before, const sync::Secrets& after) {
             return store.Replace(groups, before, after);
         };
+        stores.startedAgain = [this] { return store.StartedAgain(); };
+        stores.merged = [this] { store.Merged(); };
         wchar_t path[32768];
         auto size = GetModuleFileNameW(nullptr, path, std::size(path));
         auto helper = fs::path(std::wstring(path, size)).replace_filename(L"summit-rclone.exe");
@@ -172,12 +193,16 @@ struct WinSync::Impl {
             const WinPasskeyStore hooks {list, add, removeKey, &store};
             engine.store(&hooks);
         }
+        // Without Sync nothing calls tick() at the start.
+        refreshScripts();
     }
     ~Impl()
     {
         if (engine.passkeys()) engine.store(nullptr);
         if (scripts) WKUserContentControllerRemoveAllUserMessageHandlers(scripts.get());
+        fieldList.close();
         pending.reset();
+        for (auto& login : taken) sync::Erase(login.password);
         service.reset();
     }
 
@@ -194,8 +219,10 @@ struct WinSync::Impl {
 
     uint32_t enabled() const
     {
+        // Passwords, addresses and cards need no Sync (#935). Lock takes
+        // them away with it.
         auto state = service->GetStatus();
-        return state.connected && !state.locked ? state.categories & (sync::Forms | sync::Logins) : 0;
+        return state.connected && state.locked ? 0 : sync::Logins | sync::Forms;
     }
 
     void refreshScripts()
@@ -209,7 +236,7 @@ struct WinSync::Impl {
         // Since Last Visit's, which is not Sync's, goes back.
         if (app.sinceLastVisit) app.sinceLastVisit->install(scripts.get(), engine.install);
         auto install = [&](bool passwords, WKScriptMessageHandlerCallback callback) {
-            auto script = adopt(WKStringCreateWithUTF8CString(SavedDetailsScript(passwords).c_str()));
+            auto script = adopt(WKStringCreateWithUTF8CString(SavedDetailsScript(passwords, true, true).c_str()));
             auto name = wkString(passwords ? L"summitPasswords" : L"summitAutoFill");
             engine.install(scripts.get(), name.get(), script.get(), callback, this);
         };
@@ -224,23 +251,141 @@ struct WinSync::Impl {
         auto page = frame && WKFrameInfoGetIsMainFrame(frame) ? WKFrameInfoGetPage(frame) : nullptr;
         auto body = WKScriptMessageGetBody(message);
         auto groups = self.enabled();
-        if (self.pending || !self.active(page) || !(groups & (passwords ? sync::Logins : sync::Forms))
+        if (!page || !self.active(page) || !(groups & (passwords ? sync::Logins : sync::Forms))
             || !body || WKGetTypeID(body) != WKStringGetTypeID()) return reply(listener);
         auto text = static_cast<WKStringRef>(body);
         if (WKStringGetLength(text) > 131072) return reply(listener);
         auto json = sync::Json::parse(utf8(string(text)), nullptr, false);
         if (!json.is_object()) return reply(listener);
+        const auto type = json.value("type", sync::Json());
+        if (type == "leave" || type == "filter") {
+            if (self.listed && self.listed->page == page && self.listed->passwords == passwords) {
+                if (type == "leave") self.fieldList.close();
+                else if (const auto text = json.value("text", sync::Json()); text.is_string()) self.filter(text.get<std::string>());
+            }
+            return reply(listener);
+        }
+        if (self.pending || self.prompting) return reply(listener);
         auto task = std::make_shared<Pending>();
         task->page = page;
-        task->offer = sync::Details(self.app.profile, self.forms, groups, committed(page), self.engine.secure(page), passwords, json);
+        task->passwords = passwords;
+        task->offer = sync::Details(self.app.profile, self.forms, groups, committed(page), self.engine.secure(page), passwords, json, true, &self.cards);
         if (task->offer.kind == sync::DetailOffer::None) return reply(listener);
         if (!task->offer.Saving()) {
+            if (task->offer.SignIn() && !sync::PopulateSignIns(task->offer, self.store)) return reply(listener);
             WKRetain(listener);
             task->listener.reset(listener);
+            return self.offerList(std::move(task), json);
         }
+        if (self.saveSuggested(task->offer)) return reply(listener);
+        self.fieldList.close();
         self.pending = std::move(task);
         self.app.setSyncTimer(USER_TIMER_MINIMUM);
-        if (self.pending->offer.Saving()) reply(listener);
+        reply(listener);
+    }
+
+    bool saveSuggested(sync::DetailOffer& offer)
+    {
+        if (offer.kind != sync::DetailOffer::SavePassword) return false;
+        const auto found = std::ranges::find_if(taken, [&](const auto& login) { return login.origin == offer.origin && login.password == offer.login.password; });
+        if (found == taken.end()) return false;
+        // Known already, with this name: nothing to do.
+        if (!sync::PopulateSignIns(offer, store)) return true;
+        if (!store.Save(offer.login)) return false;
+        for (const auto& window : app.windows)
+            if (!window->privateMode && !window->closing && window->hwnd == GetForegroundWindow())
+                window->showToast(L"Saved the new password" + (offer.login.user.empty() ? std::wstring() : L" for " + wide(DisplayText(offer.login.user, 100))),
+                    L"Saved sign-ins", [] { if (auto* app = Application::shared) showSignIns(GetActiveWindow(), *app); });
+        return true;
+    }
+
+    // The entries under the field (#968); one that is chosen is filled.
+    void offerList(std::shared_ptr<Pending> task, const sync::Json& message)
+    {
+        auto number = [&](const char* key) {
+            const auto it = message.find(key);
+            return it != message.end() && it->is_number() ? it->get<double>() : 0.;
+        };
+        Tab* tab = nullptr;
+        for (const auto& window : app.windows)
+            for (const auto& each : window->tabs) if (each->page == task->page) tab = each.get();
+        if (!tab) return;
+        fieldList.close();
+        const auto text = message.value("text", sync::Json());
+        task->text = text.is_string() ? text.get<std::string>() : std::string();
+        const auto& offer = task->offer;
+        const auto rows = rowsOf(*task);
+        if (rows.empty()) return;
+        listed = task;
+        FieldList::Actions actions;
+        actions.closed = [this] { listed.reset(); };
+        actions.choose = [this](size_t row) {
+            auto chosen = std::exchange(listed, {});
+            // Not from inside the window's message: Windows Hello may ask.
+            if (chosen && row < chosen->shown.size()) onMain([task = chosen, choice = chosen->shown[row]] {
+                if (auto* app = Application::shared; app && app->sync) app->sync->impl->fill(*task, int(choice));
+            });
+        };
+        if (offer.kind == sync::DetailOffer::HistoryValue) actions.remove = [this](size_t row) {
+            if (!listed || row >= listed->shown.size()) return;
+            const auto entry = listed->shown[row];
+            forms.Remove(listed->field, listed->offer.entries[entry].match);
+            listed->offer.entries.erase(listed->offer.entries.begin() + entry);
+            if (listed->offer.entries.empty()) fieldList.close();
+            else fieldList.update(rowsOf(*listed));
+        };
+        const auto field = message.value("history", sync::Json());
+        task->field = field.is_string() ? field.get<std::string>() : std::string();
+        fieldList.open(*tab, { number("left"), number("top"), number("right"), number("bottom") }, number("width"), rows,
+            offer.kind == sync::DetailOffer::NewPassword ? L"suggestion" : offer.SignIn() ? L"saved sign-in" : offer.OfCard() ? L"saved card" : offer.kind == sync::DetailOffer::Address ? L"saved address" : L"earlier entry",
+            offer.kind == sync::DetailOffer::NewPassword ? L"suggestions" : offer.SignIn() ? L"saved sign-ins" : offer.OfCard() ? L"saved cards" : offer.kind == sync::DetailOffer::Address ? L"saved addresses" : L"earlier entries",
+            std::move(actions));
+        if (!fieldList.isOpen()) listed.reset();
+    }
+
+    static std::vector<FieldList::Row> rowsOf(Pending& task)
+    {
+        task.shown = autofill::Filtered(task.offer.entries, task.text, task.offer.kind == sync::DetailOffer::HistoryValue);
+        std::vector<FieldList::Row> rows;
+        for (auto index : task.shown) {
+            const auto& entry = task.offer.entries[index];
+            rows.push_back({ entry.label.empty() ? L"Account without a username" : wide(DisplayText(entry.label, 240)), wide(DisplayText(entry.detail, 240)) });
+        }
+        return rows;
+    }
+
+    void filter(const std::string& text)
+    {
+        listed->text = text;
+        fieldList.update(rowsOf(*listed));
+    }
+
+    void fill(Pending& task, int choice)
+    {
+        auto& offer = task.offer;
+        auto* window = active(task.page);
+        auto current = [&] {
+            return active(task.page) && (enabled() & (offer.OfPassword() ? sync::Logins : sync::Forms))
+                && offer.Matches(committed(task.page), engine.secure(task.page));
+        };
+        if (!window || !current()) return;
+        if ((offer.SignIn() || offer.OfCard()) && hello.available()) {
+            const auto before = std::exchange(prompting, true);
+            const bool verified = hello.verify(window->hwnd, offer.OfCard() ? L"Fill in a saved payment card" : L"Use saved Summit sign-ins");
+            prompting = before;
+            if (!verified || !current()) return;
+        }
+        if (offer.kind == sync::DetailOffer::NewPassword) {
+            if (taken.size() > 20) {
+                sync::Erase(taken.front().password);
+                taken.erase(taken.begin());
+            }
+            taken.push_back(offer.login);
+        }
+        auto answer = sync::FillDetail(offer, choice, store, &cards);
+        reply(task.listener.get(), answer);
+        task.listener.reset();
+        sync::Erase(answer);
     }
 
     static void passkey(void* context, const WinPasskeyRequest* request)
@@ -294,44 +439,35 @@ struct WinSync::Impl {
             engine.answer(task.request, choice, verified && choice >= 0);
             return;
         }
+        // A form that was sent: its details may be new.
         auto& offer = task.offer;
         auto current = [&] {
-            return !dialog.canceled && active(task.page) && (enabled() & (offer.SignIn() ? sync::Logins : sync::Forms))
-                && (offer.Saving() || offer.Matches(committed(task.page), engine.secure(task.page)));
+            return !dialog.canceled && active(task.page) && (enabled() & (offer.SignIn() ? sync::Logins : sync::Forms));
         };
         if (!current() || (offer.SignIn() && !sync::PopulateSignIns(offer, store))) return;
         dialog.site = wide(offer.origin);
-        if (offer.Saving()) {
-            dialog.title = offer.SignIn() ? (offer.update ? L"Update saved password?" : L"Save password?") : L"Save address?";
-            dialog.action = offer.update ? L"Update" : L"Save";
-            dialog.rows.push_back(offer.summary.empty() ? L"Account without a username" : wide(DisplayText(offer.summary, 240)));
-        } else {
-            dialog.title = offer.SignIn() ? L"Choose a saved sign-in" : L"Choose saved details";
-            dialog.action = L"Fill";
-            for (const auto& entry : offer.entries)
-                dialog.rows.push_back(wide(DisplayText(entry.label + (entry.detail.empty() ? "" : "  ·  " + entry.detail), 240)));
-        }
+        dialog.title = offer.SignIn() ? (offer.update ? L"Update saved password?" : L"Save password?")
+            : offer.OfCard() ? (offer.update ? L"Update saved card?" : L"Save card? The security code is never saved.") : L"Save address?";
+        dialog.action = offer.update ? L"Update" : L"Save";
+        if (offer.SignIn()) dialog.other = L"Never for this site";
+        dialog.rows.push_back(offer.summary.empty() ? L"Account without a username" : wide(DisplayText(offer.summary, 240)));
         int choice = dialog.run(owner);
-        if (choice < 0 || !current()) return;
-        if (offer.SignIn() && hello.available() && !hello.verify(owner, L"Use saved Summit sign-ins")) return;
-        if (!current()) return;
-        if (offer.Saving()) {
-            bool ok = offer.SignIn() ? store.Save(offer.login) : sync::SaveAddress(offer, app.profile);
-            if (ok && !offer.SignIn()) app.schedule();
-            if (!ok) MessageBoxW(owner, L"Couldn’t save these details.", L"Summit", MB_ICONWARNING);
-        } else {
-            auto answer = sync::FillDetail(offer, choice, store);
-            if (current()) {
-                reply(task.listener.get(), answer);
-                task.listener.reset();
-            }
-            sync::Erase(answer);
+        if (dialog.otherChosen) {
+            app.profile.passwordNever.insert(offer.origin);
+            app.schedule();
+            refreshPreferences();
+            return;
         }
+        // Without Windows Hello: a password to save was typed just now.
+        if (choice < 0 || !current()) return;
+        bool ok = offer.SignIn() ? store.Save(offer.login) : offer.OfCard() ? cards.Save(offer.card) : sync::SaveAddress(offer, app.profile);
+        if (ok && offer.kind == sync::DetailOffer::SaveAddress) app.schedule();
+        if (!ok) showMessage(owner, L"Couldn’t save these details.", L"Summit", MB_ICONWARNING);
     }
 };
 
 WinSync::WinSync(Application& app) : impl(std::make_unique<Impl>(app)) { }
-WinSync::~WinSync() = default;
+WinSync::~WinSync() { forgetCopiedSecret(); }
 
 void WinSync::configure(WKPageConfigurationRef config)
 {
@@ -347,10 +483,14 @@ void WinSync::navigation(Tab& tab)
 {
     if (impl->pending && impl->pending->page == tab.page && !impl->pending->offer.Saving())
         impl->pending->dialog.cancel();
+    if (impl->fieldList.tabID() == tab.id) impl->fieldList.close();
 }
+
+bool WinSync::handle(const MSG& message) { return impl->fieldList.handle(message); }
 
 void WinSync::detach(Tab& tab)
 {
+    if (impl->fieldList.tabID() == tab.id) impl->fieldList.close();
     if (impl->pending && impl->pending->page == tab.page) impl->pending->dialog.cancel();
     if (impl->engine.passkeys()) impl->engine.bind(tab.page, nullptr, nullptr, false);
 }
@@ -373,13 +513,11 @@ void WinSync::settings(HWND owner)
     impl->service->Cancel();
 }
 
-void WinSync::signIns(HWND owner)
-{
-    signInsDialog(owner, impl->store, impl->hello);
-}
-
 sync::Service& WinSync::service() { return *impl->service; }
 sync::LocalSignIns& WinSync::store() { return impl->store; }
+WindowsHello& WinSync::hello() { return impl->hello; }
+LocalCards& WinSync::cards() { return impl->cards; }
+FormHistory& WinSync::forms() { return impl->forms; }
 
 void WinSync::tick()
 {
@@ -396,6 +534,10 @@ void WinSync::tick()
         app.setBlocker();
     }
     if (changed & sync::Preferences) app.tools->changed();
+    if (changed & (sync::Preferences | sync::History)) app.applyHardened();
+    if (changed & sync::Bookmarks) app.bookmarksChanged();
+    if (changed & sync::ReadingList) app.bookmarkPages->reload(kReadingListPage);
+    if (changed & sync::kProfileData) app.refreshSpaces();
     if (changed & sync::kProfileData) {
         for (auto& window : app.windows) {
             if (changed & sync::Preferences)

@@ -1,14 +1,19 @@
 // Windows adapter for the same list service and WebKit rule compiler as
 // Android. All list I/O and conversion run on the service's worker thread.
 #include "Browser.h"
-#include "WindowsTrust.h"
+#include "Extensions.h"
+#include "core/BlockingRules.h"
 #include "core/ContentBlockerService.h"
+#include "core/ExtensionPrivacy.h"
 #include "core/NetworkSettings.h"
+#include "core/OwnRequest.h"
 #include <WebKit/WKContext.h>
 #include <WebKit/WKContextConfigurationRef.h>
+#include <WebKit/WKFramePolicyListener.h>
+#include <WebKit/WKNavigationActionRef.h>
+#include <WebKit/WKURLRequest.h>
 #include <chrono>
 #include <cstdio>
-#include <curl/curl.h>
 #include <fstream>
 
 extern "C" {
@@ -25,6 +30,61 @@ namespace summit::win {
 static void answered(uint64_t request, const char* error, int64_t size, double seconds, void*)
 {
     ContentBlockerService::Shared().EngineAnswered(request, error ? error : "", size, seconds);
+}
+
+// A list or patch, as Summit's own request.
+ContentBlockerPlatform::Download fetchList(const std::string& url, const std::string& etag, const std::string& modified, bool plainHTTP,
+    const std::atomic<bool>& stopping, std::string& error)
+{
+    using Download = ContentBlockerPlatform::Download;
+    struct Transfer {
+        const std::atomic<bool>& stopping;
+        Download result {};
+    } transfer { stopping };
+    auto request = summit::network::OwnRequest::Update(url);
+    auto* easy = request.Handle();
+    if (!easy) {
+        error = "Could not create the list downloader.";
+        return {};
+    }
+    curl_slist* headers = nullptr;
+    auto conditional = [&](std::string key, const std::string& value) {
+        if (value.empty() || value.find_first_of("\r\n") != std::string::npos) return;
+        if (auto* list = curl_slist_append(headers, (key + ": " + value).c_str())) headers = list;
+    };
+    conditional("If-None-Match", etag);
+    conditional("If-Modified-Since", modified);
+    std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> owner(headers, curl_slist_free_all);
+    const char* protocols = plainHTTP ? "http,https" : "https";
+    request.Protocols(protocols, protocols, 5);
+    request.TimeLimit(std::chrono::seconds(45));
+    request.Body(+[](char* bytes, size_t width, size_t n, void* context) -> size_t {
+        auto& body = static_cast<Transfer*>(context)->result.body;
+        size_t length = width * n;
+        if (length > 32 * 1024 * 1024 - body.size()) return 0;
+        body.append(bytes, length);
+        return length;
+    }, &transfer);
+    curl_easy_setopt(easy, CURLOPT_HTTPHEADER, headers);
+    curl_easy_setopt(easy, CURLOPT_ACCEPT_ENCODING, "");
+    curl_easy_setopt(easy, CURLOPT_CONNECTTIMEOUT, 10L);
+    curl_easy_setopt(easy, CURLOPT_NOPROGRESS, 0L);
+    curl_easy_setopt(easy, CURLOPT_XFERINFODATA, &transfer);
+    curl_easy_setopt(easy, CURLOPT_XFERINFOFUNCTION, +[](void* context, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
+        return static_cast<Transfer*>(context)->stopping ? 1 : 0;
+    });
+    if (request.Perform() != CURLE_OK) {
+        error = stopping ? "List download interrupted." : request.Error();
+        return {};
+    }
+    auto& result = transfer.result;
+    result.status = request.Status();
+    curl_header* header = nullptr;
+    if (curl_easy_header(easy, "ETag", 0, CURLH_HEADER, -1, &header) == CURLHE_OK)
+        result.etag = header->value;
+    if (curl_easy_header(easy, "Last-Modified", 0, CURLH_HEADER, -1, &header) == CURLHE_OK)
+        result.lastModified = header->value;
+    return std::move(result);
 }
 
 class WindowsBlocker final : public ContentBlockerPlatform {
@@ -67,7 +127,8 @@ public:
         if (!input.seekg(0).read(content.data(), size)) return {};
         return content;
     }
-    // Setup's copy of the default lists for this version (#599).
+    bool LinkPrepared() const override { return true; }
+    // The default lists as the package brought them or Setup compiled them.
     fs::path PreparedLists() const override
     {
         std::error_code code;
@@ -125,71 +186,7 @@ public:
     Download Fetch(const std::string& url, const std::string& etag, const std::string& modified, bool plainHTTP,
         const std::atomic<bool>& stopping, std::string& error) override
     {
-        Download result;
-        std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> handle(curl_easy_init(), curl_easy_cleanup);
-        std::unique_ptr<CURLM, decltype(&curl_multi_cleanup)> multi(curl_multi_init(), curl_multi_cleanup);
-        if (!multi || !handle) {
-            error = "Could not create the list downloader.";
-            return result;
-        }
-        auto* easy = handle.get();
-        curl_slist* headers = nullptr;
-        auto conditional = [&](std::string key, const std::string& value) {
-            if (value.empty() || value.find_first_of("\r\n") != std::string::npos) return;
-            if (auto* list = curl_slist_append(headers, (key + ": " + value).c_str())) headers = list;
-        };
-        conditional("If-None-Match", etag);
-        conditional("If-Modified-Since", modified);
-        std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> owner(headers, curl_slist_free_all);
-        // Dedicated easy handle, no browser cookies, credentials or referrer.
-        const char* protocols = plainHTTP ? "http,https" : "https";
-        curl_easy_setopt(easy, CURLOPT_PROTOCOLS_STR, protocols);
-        curl_easy_setopt(easy, CURLOPT_REDIR_PROTOCOLS_STR, protocols);
-        curl_easy_setopt(easy, CURLOPT_SSL_OPTIONS, CURLSSLOPT_NATIVE_CA);
-        curl_easy_setopt(easy, CURLOPT_SSL_CTX_FUNCTION, +[](CURL*, void* context, void*) {
-            Summit::enableWindowsRootUpdates(static_cast<ssl_ctx_st*>(context));
-            return CURLE_OK;
-        });
-        curl_easy_setopt(easy, CURLOPT_URL, url.c_str());
-        summit::network::ApplyToCurl(easy, url);
-        curl_easy_setopt(easy, CURLOPT_USERAGENT, summit::network::kBackgroundUserAgent);
-        curl_easy_setopt(easy, CURLOPT_SSLVERSION, static_cast<long>(CURL_SSLVERSION_TLSv1_2));
-        curl_easy_setopt(easy, CURLOPT_HTTPHEADER, headers);
-        curl_easy_setopt(easy, CURLOPT_FOLLOWLOCATION, 1L);
-        curl_easy_setopt(easy, CURLOPT_MAXREDIRS, 5L);
-        curl_easy_setopt(easy, CURLOPT_ACCEPT_ENCODING, "");
-        curl_easy_setopt(easy, CURLOPT_CONNECTTIMEOUT, 10L);
-        curl_easy_setopt(easy, CURLOPT_TIMEOUT, 45L);
-        curl_easy_setopt(easy, CURLOPT_WRITEDATA, &result.body);
-        curl_easy_setopt(easy, CURLOPT_WRITEFUNCTION, +[](char* bytes, size_t width, size_t n, void* context) -> size_t {
-            auto& body = *static_cast<std::string*>(context);
-            size_t length = width * n;
-            if (length > 32 * 1024 * 1024 - body.size()) return 0;
-            body.append(bytes, length);
-            return length;
-        });
-        if (curl_multi_add_handle(multi.get(), easy) != CURLM_OK) {
-            error = "Could not start the list downloader.";
-            return {};
-        }
-        int pending = 1;
-        while (pending && !stopping) {
-            if (curl_multi_perform(multi.get(), &pending) != CURLM_OK) break;
-            if (pending && curl_multi_poll(multi.get(), nullptr, 0, 100, nullptr) != CURLM_OK) break;
-        }
-        int remaining = 0;
-        auto* message = curl_multi_info_read(multi.get(), &remaining);
-        if (message && message->msg == CURLMSG_DONE && message->data.result == CURLE_OK) {
-            curl_easy_getinfo(easy, CURLINFO_RESPONSE_CODE, &result.status);
-            curl_header* header = nullptr;
-            if (curl_easy_header(easy, "ETag", 0, CURLH_HEADER, -1, &header) == CURLHE_OK)
-                result.etag = header->value;
-            if (curl_easy_header(easy, "Last-Modified", 0, CURLH_HEADER, -1, &header) == CURLHE_OK)
-                result.lastModified = header->value;
-        } else
-            error = message ? curl_easy_strerror(message->data.result) : "List download interrupted.";
-        curl_multi_remove_handle(multi.get(), easy);
-        return result;
+        return fetchList(url, etag, modified, plainHTTP, stopping, error);
     }
 
 private:
@@ -198,9 +195,18 @@ private:
 
 void Application::setBlocker()
 {
-    auto level = contentblocker::ParseLevel(profile.contentBlocking).value_or(contentblocker::Level::Standard);
-    webkit_summit_content_blocker_set_site_policy("content-blocker", "*", static_cast<int>(level));
-    ContentBlockerService::Shared().SetLevel(level);
+    setBlockerFor(false);
+    ContentBlockerService::Shared().SetLevel(static_cast<contentblocker::Level>(blockerLevel));
+}
+
+// The engine has one level for all windows here and reads it when a page goes
+// somewhere. An extension's value (#1228) is for ordinary windows alone: the
+// others keep the person's level (and at least Standard, the engine's rule).
+void Application::setBlockerFor(bool apart)
+{
+    const auto level = static_cast<int>(contentblocker::ParseLevel(apart ? profile.contentBlocking : ContentBlockingInForce(profile, false))
+            .value_or(contentblocker::Level::Standard));
+    if (std::exchange(blockerLevel, level) != level) webkit_summit_content_blocker_set_site_policy("content-blocker", "*", level);
 }
 
 void Application::startBlocker()
@@ -208,12 +214,7 @@ void Application::startBlocker()
     auto& service = ContentBlockerService::Shared();
     service.SetPlatform(std::make_unique<WindowsBlocker>());
     setBlocker();
-    for (auto& site : profile.contentBlockingOff) setBlockerSite(site, true);
-}
-
-void Application::setBlockerSite(const std::string& site, bool off)
-{
-    webkit_summit_content_blocker_set_site_policy("content-blocker", site.c_str(), off ? 0 : -1);
+    startSiteChoices();
 }
 
 void Application::startBlockerService()
@@ -224,15 +225,39 @@ void Application::startBlockerService()
     // the lists (holdNavigation).
     auto& service = ContentBlockerService::Shared();
     service.Start(path.parent_path() / "ContentBlocker", service.CurrentLevel());
+    // Its settings are read now.
+    for (const auto& site : std::exchange(forgottenAtStart, {})) service.ForgetSite(site);
     blockerStarted = true;
+}
+
+// Whether a page has to wait for the blocking rules of extensions (#1072,
+// #1213, #1314): every page of the web, in a tab that extensions run in.
+// Private and Tor windows and private visits are not among them: extensions
+// never run there on Windows, and there is no permission for it.
+bool Application::waitsForRules(WKPageRef page, WKNavigationActionRef action)
+{
+    if (!rulesPending(false)) return false;
+    const auto url = urlString(adopt(WKURLRequestCopyURL(adopt(WKNavigationActionCopyRequest(action)).get())).get());
+    if (!url.starts_with("https://") && !url.starts_with("http://")) return false;
+    for (const auto& window : windows)
+        for (const auto& tab : window->tabs)
+            if (tab->page == page && !tab->apart()) return true;
+    return false;
+}
+
+bool Application::rulesPending(bool inTimer) const
+{
+    return extensions && extensions->pagesWaitForRules(inTimer);
 }
 
 bool Application::holdNavigation(WKPageRef page, WKNavigationActionRef action, WKFramePolicyListenerRef listener)
 {
     noteNavigation();
-    if (blockerStarted && ContentBlockerService::Shared().ListsReady()) {
+    // Summit's own pages wait for no rules, unless their tab waits already.
+    const bool waits = waitsForRules(page, action) || (rulesPending(false) && std::ranges::any_of(held, [&](const auto& one) { return one.page == page; }));
+    if (!waits && !clearing && blockerStarted && ContentBlockerService::Shared().ListsReady()) {
         // The ones before it first, in order.
-        releaseNavigations();
+        if (!rulesPending(false)) releaseNavigations();
         return false;
     }
     // Retained until the lists are in use; then the navigation goes ahead
@@ -251,10 +276,28 @@ bool Application::holdNavigation(WKPageRef page, WKNavigationActionRef action, W
         heldTimer = SetTimer(nullptr, 0, 15, [](HWND, UINT, UINT_PTR, DWORD) {
             const bool late = GetTickCount64() - since > 60000;
             if (late) std::fprintf(stderr, "Summit: content blocker: lists not ready after 60 s; pages load without them\n");
-            if (late || (holding->blockerStarted && ContentBlockerService::Shared().ListsReady())) holding->releaseNavigations();
+            if (late || (!holding->clearing && holding->blockerStarted && ContentBlockerService::Shared().ListsReady() && !holding->rulesPending(true))) holding->releaseNavigations();
         });
     }
     return true;
+}
+
+// A page's waiting navigations are given up; false when it has none.
+bool Application::dropNavigations(WKPageRef page)
+{
+    std::vector<HeldNavigation> gone;
+    std::erase_if(held, [&](const auto& navigation) {
+        if (navigation.page != page) return false;
+        gone.push_back(navigation);
+        return true;
+    });
+    for (const auto& navigation : gone) {
+        WKFramePolicyListenerIgnore(navigation.listener);
+        WKRelease(navigation.listener);
+        WKRelease(navigation.action);
+        WKRelease(navigation.page);
+    }
+    return !gone.empty();
 }
 
 void Application::releaseNavigations()
@@ -262,18 +305,44 @@ void Application::releaseNavigations()
     if (heldTimer) KillTimer(nullptr, heldTimer);
     heldTimer = 0;
     noteBlockerReady();
+    if (!protectionChecked) checkProtection();
     auto navigations = std::exchange(held, { });
     for (auto& navigation : navigations) {
-        letNavigationGo(navigation.page, navigation.action, navigation.listener);
+        if (!warned(navigation.page, navigation.action, navigation.listener))
+            letNavigationGo(navigation.page, navigation.action, navigation.listener);
         WKRelease(navigation.listener);
         WKRelease(navigation.action);
         WKRelease(navigation.page);
     }
 }
 
-// Setup compiles this version's default lists once (Summit.exe
-// --prepare-blocker, #599). A new profile starts with copies of them; without
-// them its first start compiles them itself while its pages wait.
+// Once when the first pages load, and then every two seconds until the lists
+// are in use: a compile that takes longer than pages wait, or that failed, is
+// not kept from the user.
+void Application::checkProtection()
+{
+    protectionChecked = true;
+    auto& service = ContentBlockerService::Shared();
+    const auto status = service.CurrentStatus();
+    std::wstring text;
+    if (status.level == contentblocker::Level::Off) { }
+    else if (!service.ListsReady()) text = L"The content blocker is still preparing its lists. Until it is done, pages load without protection.";
+    else if (!status.active) text = L"The content blocker\u2019s lists could not be prepared, so pages load without protection. Summit tries again when it starts next.";
+    if (text.empty() && protectionTimer) {
+        KillTimer(nullptr, protectionTimer);
+        protectionTimer = 0;
+    } else if (!text.empty() && !protectionTimer)
+        protectionTimer = SetTimer(nullptr, 0, 2000, [](HWND, UINT, UINT_PTR, DWORD) { if (shared) shared->checkProtection(); });
+    if (text == unprotected) return;
+    unprotected = std::move(text);
+    unprotectedClosed = false;
+    for (auto& window : windows)
+        if (auto* tab = window->tab()) window->noticeChanged(*tab);
+}
+
+// The packages bring the default lists compiled (#802). Without them Setup
+// compiles them (Summit.exe --prepare-blocker, #599), and without those the
+// first start of a new profile does while its pages wait.
 bool prepareBlocker()
 {
     wchar_t path[32768];

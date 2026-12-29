@@ -11,17 +11,30 @@
 // Both toolkits run GLib's main loop (Qt's event dispatcher on Linux is
 // GLib's), so the engine's callbacks arrive on the interface's thread.
 #pragma once
+#include "core/HistorySwipe.h"
 
+#include "core/SharedTabs.h"
+
+#include "core/BeforeContact.h"
+#include "core/BlockingRules.h"
+#include "core/ContentBlockerService.h"
 #include "core/TabSelection.h"
 #include "core/TabFreezing.h"
 #include "core/CloudSync.h"
 #include "core/AddressField.h"
+#include "core/HttpSignIn.h"
+#include "core/DownloadPlace.h"
+#include "core/HttpsOnly.h"
+#include "core/SearchSuggest.h"
 #include "core/SiteSearch.h"
 #include "core/Suggest.h"
 #include "core/Address.h"
+#include "common/AppNetwork.h"
 #include "common/Downloads.h"
 #include "common/ElementPicker.h"
+#include "common/PageNotices.h"
 #include "common/PageTools.h"
+#include "common/NetworkStart.h"
 #include "common/PictureInPicture.h"
 #include "common/Extensions.h"
 #include "common/Feeds.h"
@@ -30,9 +43,13 @@
 #include "core/BrowserProfiles.h"
 #include "core/ChromeReveal.h"
 #include "core/ScrollChrome.h"
+#include "core/Pins.h"
 #include "core/Spaces.h"
 #include "core/SpaceSwipe.h"
 #include "core/FirstRun.h"
+#include "core/CrashReport.h"
+#include "core/FormResend.h"
+#include "core/UploadFolder.h"
 #include "core/McpClients.h"
 #include "core/TabTiling.h"
 #include "core/ChangeStack.h"
@@ -54,9 +71,12 @@
 #include "common/Translation.h"
 #include "common/TorService.h"
 #include "core/EnergySaver.h"
+#include "core/PageAddress.h"
 #include "core/PageProtections.h"
 #include "core/Profile.h"
 #include "core/ProfileWriter.h"
+#include "core/QuitClearing.h"
+#include "core/SidebarImport.h"
 
 #include <wpe/webkit.h>
 
@@ -72,12 +92,13 @@
 #include <string>
 #include <vector>
 
-namespace summit { struct ImportedBookmarks; }
+namespace summit { struct ImportedBookmarks; struct HistorySource; class ContainerHistories; class FormHistory; }
 
 namespace summit::desktop {
 
 class Browser;
 class LiveFolders;
+class SiteForgetting;
 class Window;
 
 // What changed in a tab (WindowDelegate::tabChanged), as bits.
@@ -158,7 +179,14 @@ public:
     // The page, or null while the tab has none (not yet shown, or discarded
     // to save memory: it loads again when shown).
     WebKitWebView* view() const { return fView; }
+    // The page the tab shows (the address it will load, while it has none).
     const std::string& url() const { return fUrl; }
+    // What the address field shows: that, or the address the person entered,
+    // until its page shows (core/PageAddress.h).
+    std::string addressShown() const;
+    // Whether it shows a page, whose address url() then is.
+    bool showsPage() const { return fView && fAddress.HasPage(); }
+    bool entering() const { return !fAddress.EnteredAddress().empty(); }
     const std::string& title() const { return fTitle; }
     // What lists of tabs show (#632): a pinned tab's own name (Edit Pin…),
     // else the title without its unread count (shown as a badge), else for
@@ -175,9 +203,12 @@ public:
     const std::string& chosenIcon() const { return fChosenIcon; }
     // A pinned tab's own name from Edit Pin… (#632), empty for the page's title.
     const std::string& pinTitle() const { return fPinTitle; }
+    // The profile's pin it is the tab of (#1030), else empty.
+    const std::string& pinID() const { return fPinID; }
     // When the tab was last used (#633, TabUseNow): seconds since the epoch.
     int64_t lastUsed() const { return fLastUsed; }
     // No page (never shown yet, or unloaded): lists of tabs draw it faded.
+    bool mirror() const { return fMirror; }
     bool unloaded() const { return !fView; }
     bool loading() const { return fLoading; }
     double progress() const { return fProgress; }
@@ -195,6 +226,7 @@ public:
     // What the tab shows (#712): its chosen icon, drawn, else the site's.
     const Icon& icon() const { return fDrawnIcon.empty() ? fIcon : fDrawnIcon; }
     const Icon& siteIcon() const { return fIcon; }
+    const std::string& swipeLabel() const { return fSwipeLabel; }
     const std::string& hoveredLink() const { return fHoveredLink; }
     // What Summit's protections did on the page since it started loading
     // (#319, #483): the shield button's count and its panel's summary.
@@ -254,11 +286,16 @@ private:
     bool canDiscard() const;
 
     Window* fWindow;
+    bool fMirror = false;
     uint64_t fId;
     bool fPrivate;
     uint32_t fContainer = 0;
     WebKitWebView* fView = nullptr;
+    summit::HistorySwipe fHistorySwipe;
+    std::string fSwipeLabel;
+    unsigned fSwipeTimer = 0;
     std::string fUrl, fTitle, fHoveredLink;
+    summit::PageAddress fAddress;
     // Mute Site (#730): the site last looked up, and whether its sound is
     // off because of it.
     std::string fMuteSite;
@@ -276,6 +313,10 @@ private:
     double fProgress = 0, fZoom = 1;
     Icon fIcon;
     uint64_t fOpenerId = 0;
+    bool fOpenedByPage = false; // by window.open() or a link's target: its opener may reach it
+    bool fOpensBehind = false; // the engine made its page for a middle or Ctrl click (#1020): not selected when shown
+    bool fStoppedUnshown = false; // stopped before its first page came (#821)
+    bool fStoppedEarly = false; // Stop came before the engine asked for the page (#1072)
     // Website rules (#635): a rule opened the tab, and whether its first
     // navigation was seen (Browser::routedNavigation).
     bool fRouted = false, fRoutedSeen = false;
@@ -303,13 +344,40 @@ private:
     // answer, and whether the person chose to wait for it.
     int64_t fLastOnScreen = 0;
     bool fPostPending = false, fPostPage = false;
+    // A form that would be sent again (#912, core/FormResend.h): who wanted
+    // the load that is under way, whether the person said no, the question
+    // while it is open, and, while the tab shows that its form was not sent
+    // again, the list with that form.
+    summit::LoadStart fLoadStart = summit::LoadStart::Page;
+    bool fFormRefused = false;
+    struct FormQuestion {
+        std::string url;
+        bool mainFrame = true;
+        WebKitPolicyDecision* decision = nullptr;
+        std::string method;
+        // Not whether to send it again, but whether to send it over http.
+        bool overHttp = false;
+        std::function<void()> close;
+    };
+    std::shared_ptr<FormQuestion> fFormQuestion;
+    std::shared_ptr<WebKitWebViewSessionState> fUnsentForm;
+    bool fUnsentFormComes = false;
     int64_t fEditedFormUntil = 0;
     bool fUnresponsive = false, fWaitedForPage = false;
+    // Its page was ended, or replaced by an empty one, while its site is
+    // forgotten (SiteStopping.cpp).
+    bool fEndedForSite = false, fEmptiedForSite = false;
     uint64_t fSelectionOrder = 0;
     // Freezing while hidden (#617).
     summit::TabFreezer fFreezer;
     std::string fPinTarget;
     std::string fPinTitle;
+    // Which of the profile's pins it is (#1030, core/Pins.h), empty for none.
+    std::string fPinID;
+    // An ordinary tab whose pin was removed: that pin's again when it is back.
+    std::string fLostPin;
+    // The import it came with (SidebarFile), until it loads: its Undo closes it.
+    uint64_t fImported = 0;
     // Its own name and icon (#712), and the icon drawn.
     std::string fName, fChosenIcon;
     Icon fDrawnIcon;
@@ -334,9 +402,13 @@ private:
     // Reader" (#639) does not open it again when the tab comes back to it,
     // until another page.
     std::string fReaderAutoShown;
-    const std::string& restorableURL() const { return !fReaderURL.empty() && fUrl == fReaderURL ? fReaderSource : fUrl; }
+    const std::string& restorableURL() const { return !fReaderURL.empty() && fUrl == fReaderURL && !entering() ? fReaderSource : entering() ? fAddress.EnteredAddress() : fUrl; }
     bool fExtensionPage = false;
     bool fStoreOfferShown = false;
+    // The page is Summit's own about a load that failed, or the next one is.
+    int fHTTPStatus = 0; // Main document, including late title changes.
+    bool fErrorPage = false;
+    std::string fErrorPageComes; // its address
     std::string fStoreOfferDismissed;
     summit::PageProtections fProtections;
     // Safe Browsing's warning shown in the tab (#483): the listed address
@@ -344,6 +416,33 @@ private:
     // the HTTPS-Only page's Continue (the http address) and the certificate
     // warning's (the address, and the certificate shown with its host).
     std::string fSafetyURL, fSafetyToken;
+    bool fSafetyComes = false, fSafetyShown = false; // that page: loaded, and what the tab shows
+    std::string fSafetyText, fSafetyTextToken; // the page last loaded, without its token, and that
+    bool fHistoryLoad = false; // the last navigation went back or forward
+    // The address of the page that waits for the desktop's proxy script.
+    std::string fWaitsForScript, fScriptPage; // its text
+    bool fScriptNoAnswer = false; // the page is for an error of the script in use
+    // The load that runs has its page already (WEBKIT_LOAD_COMMITTED).
+    bool fCommitted = false;
+    gint64 fLoadStartedAt = 0; // g_get_monotonic_time()
+    bool fAsked = false; // for a sign-in, since that load started
+    // What the person answered about the local network without "Remember", by
+    // permission: it holds for the page that asked.
+    std::map<std::string, bool> fNetworkAnswers;
+    // What this page may not ask for again until it is loaded anew (#1278),
+    // "permission origin": true after Don't Allow without "Remember", false
+    // when the question was closed instead. For HoldsForPage()'s permissions.
+    std::map<std::string, bool> fRefused;
+    // A proxy's question that was answered while a page loaded, until the
+    // proxy has let a page through (#1002): the page's host, and whether
+    // another load started since.
+    struct ProxyAnswer {
+        std::shared_ptr<WebKitAuthenticationRequest> request;
+        std::shared_ptr<WebKitCredential> credential;
+        std::string host;
+        bool restarted = false;
+    };
+    std::optional<ProxyAnswer> fProxyAnswer;
     // A page the filter lists block whole (#636): the list whose warning
     // shows (empty for Safe Browsing's).
     std::string fSafetyList;
@@ -358,6 +457,17 @@ private:
     // The https address HTTPS-Only sent the page to in place of an http one:
     // when it fails, the HTTPS-Only page offers the http one.
     std::string fHttpsOnlyURL;
+    // The page's address as it was asked for, before the engine tried it over
+    // https (Try Again, #1016).
+    std::string fAskedUrl;
+    // Typed without a scheme and loaded over https because its host has had it:
+    // the http address its failure page offers.
+    std::string fHttpOffer;
+    // The http address that page's Continue asked for.
+    std::string fHttpContinued;
+    summit::HttpsOnlyRounds fHttpsOnlyRounds;
+    // The question whether the failed page's proxy can be reached (#923).
+    std::shared_ptr<void> fProxyAttempt;
     // A Tor tab's address that waits for tor to connect (the Tor page shows).
     std::string fTorPending;
     // An onion address this (non-Tor) tab refused: "Open in a Tor Window".
@@ -379,6 +489,10 @@ private:
     bool fLean = false;
 };
 
+// NotNow: the question was closed (Esc, the close button) instead of answered.
+// This request gets no, and nothing is saved, whatever "Remember" says (#1278).
+enum class PermissionAnswer { Allow, DontAllow, NotNow };
+
 // A request a page made that needs the user's answer.
 struct PermissionPrompt {
     Tab* tab;
@@ -399,8 +513,24 @@ struct PermissionPrompt {
     // Asked by a private or off-the-record tab.
     bool unrecorded = false;
     // The interface's answer. remember: keep it for the site.
-    std::function<void(bool allow, bool remember)> answer;
+    std::function<void(PermissionAnswer, bool remember)> answer;
+    // The window that shows it now (Browser::updatePrompts).
+    Window* shownIn = nullptr;
 };
+
+// A server's or proxy's question for a name and password.
+struct SignInQuestion {
+    Tab* tab = nullptr;
+    std::shared_ptr<WebKitAuthenticationRequest> request;
+    // Of a picture or frame of the page that shows: it goes with the page.
+    bool ofPart = false;
+    // The window that shows it now (Browser::updatePrompts).
+    Window* shownIn = nullptr;
+};
+
+// A question of a page that has just come up takes no answer for this long, in
+// milliseconds: a click or key meant for the page must not grant anything.
+constexpr unsigned kPromptSettles = 500;
 
 // What was under the pointer when the page's context menu opened.
 // Share (summit#145), as air/OS's: File › Share… (the page, request 0) or a
@@ -429,6 +559,13 @@ struct ContextMenuInfo {
     std::vector<Extensions::ExtensionMenu> extensionMenus;
 };
 
+// A window's normal size, that of its content without shadows, and its place
+// where the system tells it (X11; else 0, 0) (#916, WindowSize.cpp).
+struct WindowFrame {
+    int left = 0, top = 0, width = 1280, height = 860;
+    bool maximized = false;
+};
+
 class WindowDelegate {
 public:
     virtual ~WindowDelegate() = default;
@@ -439,6 +576,7 @@ public:
     virtual void tabChanged(Tab&, unsigned changes) = 0;
     // The tab got its page (tab.view()): the interface makes its widget.
     virtual void pageCreated(Tab&) = 0;
+    virtual void pagePicture(Tab&, const Icon*) { }
     // Whether the window's pages are drawn (#619, Browser::setWindowCovered):
     // occluded, every page view of the window is treated as not shown (the
     // engine's view unmapped; the widget keeps showing its last frame) until
@@ -459,7 +597,11 @@ public:
     virtual bool showOptionMenu(Tab&, WebKitOptionMenu*, const WebKitRectangle&) = 0;
     virtual bool showContextMenu(ContextMenuInfo&) = 0;
     virtual bool showColorChooser(Tab&, WebKitColorChooserRequest*) = 0;
-    virtual bool authenticate(Tab&, WebKitAuthenticationRequest*) = 0;
+    // A server or proxy asks for a name and password (Browser::updatePrompts).
+    virtual void authenticate(Tab&, WebKitAuthenticationRequest*) = 0;
+    // Its dialog goes without an answer: another tab is in front, or nobody
+    // waits for the answer any more.
+    virtual void signInHidden(WebKitAuthenticationRequest*) = 0;
     // Ask whether to save a password the person signed in with (#487); call
     // the offer's answer once (the offer itself goes after this returns).
     virtual void offerToSavePassword(const PasswordSaveOffer&) { }
@@ -492,8 +634,9 @@ public:
     virtual void focusAddressField() = 0;
     // The page takes it (Capture Area's keys, #711).
     virtual void focusPage() { }
-    // A PNG picture for the clipboard (#711).
+    // A PNG picture for the clipboard (#711); a text.
     virtual void copyPicture(const std::string& png) { }
+    virtual void copyText(const std::string& text) { }
     virtual bool windowIsActive() const = 0;
 
     // Extensions (Extensions.h). The installed extensions changed (added,
@@ -503,6 +646,11 @@ public:
     virtual void extensionActionsChanged() { }
     // A message about adding or removing an extension ("" clears it).
     virtual void extensionStatus(const std::string&) { }
+    // Extensions whose blocking does not work yet, as a line that stays until
+    // the next call ("" takes it away, #1213).
+    virtual void blockingNotice(const std::string&, bool /* closable, by Extensions::dismissBlockingFaults() */) { }
+    // Extensions::blockingChangeText() may have changed: for an open site panel.
+    virtual void blockingChange() { }
     // An action's popup: show its view over the window, by the action's button.
     virtual void showExtensionPopup(const Extensions::Popup&) { }
     // The window's extension sidebar (#389): show view (the interface takes
@@ -517,6 +665,14 @@ public:
     virtual void resizeExtensionPopup(const Extensions::Popup&, int width, int height) { }
     // Ask whether to add the extension; answer with Extensions::approve.
     virtual void showExtensionApproval(const Extensions::Pending&) { }
+    // An extension that runs asks for more access (#1055): Allow or Don't
+    // Allow, which closing it means too. What comes back takes the question
+    // away without an answer.
+    virtual std::function<void()> askExtensionAccess(const std::string& heading, const std::string& text, std::function<void(bool)> answer)
+    {
+        answer(false);
+        return { };
+    }
     // Show the list of extensions (the store card's Manage).
     virtual void showExtensions() { }
     virtual bool showExtensionOptions(const std::string&, const std::string&) { return false; }
@@ -534,6 +690,12 @@ public:
     virtual void setLocked(bool) { }
     virtual void setWindowState(const std::string&) { }
     virtual void setWindowSize(double width, double height) { }
+    // Before the window shows: as it was last time, no larger than the screen
+    // is now (#916).
+    virtual void setFrame(const WindowFrame&) { }
+    // Above other programs' windows, or no longer (#841; asked only where
+    // Browser::canKeepAbove).
+    virtual void setKeepAbove(bool) { }
     // The bookmarks changed (by an extension, or another window).
     virtual void bookmarksChanged() { }
     // The first closed tab there is: Reopen Closed Tab has something to do.
@@ -567,22 +729,34 @@ public:
     // shows changed (Window::inStrip): shows them. Before tabSelected when
     // the selection changes the space.
     virtual void spacesChanged() { }
+    // The profile's pins in this window are others, are elsewhere, or one of
+    // their folders opened or closed (Window::favorites, Window::pinRows).
+    virtual void pinsChanged() { }
     // The live folders or one's list changed (#737, Browser::liveFolders()).
     virtual void liveFoldersChanged() { }
     // A newer Summit is out (#481): offer its release page (page), where the
     // packages are.
     virtual void updateAvailable(const std::string& version, const std::string& page) { }
+    // The report of the last run's crash (#956): shows all of it and asks
+    // whether to send it. A yes opens form in a new tab.
+    virtual void showCrashReport(const char* title, const std::string& report, const std::string& form) { }
+    // Rows for the end of the address field's list, for the text it is for.
+    virtual void searchSuggestionsArrived(const std::vector<summit::Suggestion>&) { }
     // A short message for the person (a toast, a line over the page).
     virtual void notice(const std::string&) { }
     // A message with buttons (Safe Mode's, a form a website rule did not
     // move, #628/#635): a bar over the page until a button or its close
     // button is used, or another such message replaces it. A button closes
     // the bar, then runs its action. Without one, notice(text).
+    // An action without a label has no button: it runs when the bar's close
+    // button is used.
     struct NoticeAction {
         std::string label;
         std::function<void()> run;
     };
     virtual void actionNotice(const std::string& text, std::vector<NoticeAction> actions) { notice(text); }
+    // Something was deleted at once: a message for a while with an Undo.
+    virtual void offerUndo(const std::string& text, std::function<void()> undo) { actionNotice(text, { { "Undo", std::move(undo) } }); }
     // Tabs closed together (Close Other Tabs, Close Duplicate Tabs, the
     // clean-up, ...): the message with an Undo (Window::undoClose).
     virtual void offerUndoClose(const std::string& message) { notice(message); }
@@ -622,13 +796,22 @@ public:
     virtual void remoteControlChanged() { }
     // An MCP client's first request (#648, McpClients.h) when Preferences ›
     // Developer asks about new clients: Deny, Allow Once, Allow for 30
-    // Minutes or Always Allow, answered once (Denied when the window cannot
-    // ask). The front window is asked.
-    virtual void askMcpClient(const std::string& client, const std::string& address,
-        std::function<void(summit::mcp::Approval)> answer) { answer(summit::mcp::Approval::Denied); }
+    // Minutes or Always Allow, answered once (None when the window cannot
+    // ask, or goes without an answer). The front window is asked. Returns
+    // what closes the question, if it is still there: Mcp.cpp does when the
+    // client is gone or nobody answers (#838), and takes no answer after it.
+    virtual std::function<void()> askMcpClient(const std::string& client, const std::string& address,
+        std::function<void(summit::mcp::Approval)> answer) { answer(summit::mcp::Approval::None); return {}; }
+    // A question over the window: answered with true for its confirm button, once;
+    // not at all when the window goes first.
+    virtual void askQuestion(const summit::UploadFolderQuestion&, std::function<void(bool)>) { }
+    // A form that would be sent again (#912): the question, with Cancel as the
+    // default, answered once (false when it is closed). Returns what closes it.
+    virtual std::function<void()> askToSendFormAgain(const summit::FormResendQuestion&, std::function<void(bool)> answer)
+    { answer(false); return {}; }
     // First-run setup (#647, core/FirstRun.h): show it over this window.
     // first: Summit's own connections wait for it (it cannot be closed
-    // without choosing); else File › Run Setup Again.
+    // without choosing); else Run Setup Again.
     virtual void showFirstRun(bool first) { }
     // Preferences › Shortcuts changed the profile's keys (#642): the
     // window's accelerators again.
@@ -645,6 +828,8 @@ public:
     virtual void profilesChanged() { }
     // Preferences › Privacy › Tor (the Tor page's Tor Settings…, #556).
     virtual void showTorSettings() { }
+    // Clear History and Website Data.
+    virtual void showClearData() { }
     virtual void showBlockElement(const ElementPicker::Request&) { }
     // Look.h: the selected tab's website colour (#643) or the preference
     // changed (the window themes itself again with Look::websiteColor), the
@@ -656,11 +841,12 @@ public:
     virtual void closeBlockElement(uint64_t session) { }
     // File › Print… and the page's window.print() (frame: the frame that asked,
     // 0 for the page): the shell's print dialog, then Browser::printToPDF.
-    virtual void printTab(Tab&, uint64_t frame) { }
+    virtual void printTab(Tab&, uint64_t frame, double width, double height) { }
     // Asks for a file: one to open, or (save) where to save one named
     // suggestedName (or at a suggested path). answer gets its path, "" when the person cancelled.
+    // unrecorded: for a tab that keeps none (Tab::unrecorded), in any window.
     virtual void chooseFile(const std::string& title, bool save, const std::string& suggestedName,
-        std::function<void(const std::string& path)> answer)
+        std::function<void(const std::string& path)> answer, bool unrecorded = false)
     {
         answer({});
     }
@@ -693,7 +879,7 @@ struct TabGroupColor {
     unsigned rgb;
 };
 inline constexpr TabGroupColor kTabGroupColors[] = {
-    { "grey", "Grey", 0x5f6368 }, { "blue", "Blue", 0x1a73e8 }, { "red", "Red", 0xd93025 },
+    { "grey", "Gray", 0x5f6368 }, { "blue", "Blue", 0x1a73e8 }, { "red", "Red", 0xd93025 },
     { "yellow", "Yellow", 0xf9ab00 }, { "green", "Green", 0x1e8e3e }, { "pink", "Pink", 0xd01884 },
     { "purple", "Purple", 0xa142f4 }, { "cyan", "Cyan", 0x007b83 }, { "orange", "Orange", 0xfa903e },
 };
@@ -750,9 +936,19 @@ public:
     // The address field's pages, tabs and sites for typed text (#722), or
     // while one site is searched that site's pages (AddressField.cpp).
     summit::AddressMatches addressMatches(const std::string& typed, bool complete) const;
+    // What the search engine suggests for it (#825, core/SearchSuggest.h):
+    // adds what is known to the matches and asks for the rest, which comes
+    // with WindowDelegate::searchSuggestionsArrived(). Nothing unless it is
+    // turned on, and never in private and Tor windows. The other ends it:
+    // the list closed.
+    void askSearchSuggestions(const std::string& typed, summit::AddressMatches&);
+    void stopSearchSuggestions();
     // go() for what was typed itself, not chosen from the list: where the
     // address leads is remembered.
     void goTyped(const std::string& text);
+    // While on, go(), goTyped(), goSiteSearch() and acceptSuggestion() open
+    // in a new tab, with this one's container (#824, Alt+Enter).
+    void setGoInNewTab(bool on) { fGoInNewTab = on; }
     // Searching one site (#721, core/SiteSearch.h): what Tab would do for the
     // field's text ("" nothing), doing it, and Enter's search.
     std::string siteSearchHint(const std::string& text) const;
@@ -772,7 +968,7 @@ public:
     // Close Tab; #632): a pinned tab unloads, going back to its pinned page,
     // or only unloads, as Preferences say (summit::DecideTabClose). Other
     // closes (pages, extensions, windows) are close(). True when it closed.
-    bool closeByUser(Tab&);
+    bool closeByUser(Tab&); // (false too while its page is asked, #1306)
     // Edit Pin… (#632): the pin's own name (empty: the page's title) and its
     // address (a WebActionURL; an empty one keeps the pinned page).
     void editPin(Tab&, const std::string& title, const std::string& address);
@@ -843,8 +1039,10 @@ public:
     std::vector<TabCard> switcherCards(size_t limit, size_t& current, size_t& first, size_t& total) const;
     void pickInSwitcher(uint64_t tab);
     void closeAll();
-    // The tab menu's Close Other Tabs and Close Tabs to the Right (as
-    // air/OS's): keep stays selected; pinned tabs close too, as there.
+    // The tab menu's Close Other Tabs (keep stays selected) and Close Tabs to
+    // the Left or Right, and what they close: no pinned tabs, as on air/OS.
+    enum class Beside { Left, Right, Both };
+    std::vector<uint64_t> tabsBeside(const Tab& tab, Beside side) const;
     void closeOtherTabs(Tab& keep);
     void closeTabsToRight(Tab& tab);
 
@@ -878,6 +1076,11 @@ public:
     std::optional<TileDrop> tileDropAt(const Tab& dragged, float x, float y) const;
     bool untile(Tab&);
     bool endTiling(Tab&);
+    // Split View (as air/OS's and Windows'): the selected tab beside the one
+    // before it (after it, for the first), or an end to its tiling. Empty or
+    // why not. And the next tile, or with -1 the previous one.
+    std::string toggleSplit();
+    void stepTile(int by);
     bool arrangeTiling(Tab&, summit::TileArrangement);
     // Moves splitter index of TileSplitters(tiling, area, kTileGap).
     bool moveTileSplitter(Tab&, size_t index, float position, const summit::TileRect& area);
@@ -963,6 +1166,10 @@ public:
     void removePinFolder(int64_t id);
     void sessionPinFolders(summit::WindowSession&) const;
     void restorePinFolders(const summit::WindowSession&);
+    // What a closed tab was in (#818): for the profile's list, and back there
+    // when it is reopened at index.
+    summit::ClosedPlace closedPlace(const Tab&) const;
+    void restorePlace(Tab&, const summit::ClosedPlace&, size_t index);
     // Tile Group (as air/OS's): the group's first 16 tabs in one tiling.
     // Empty, or what happened instead.
     std::string tileGroup(int64_t id);
@@ -979,6 +1186,9 @@ public:
     void regroupMovedTab(Tab&);
     // The next move is a new drag's (#724).
     void beginTabDrag() { fMovedKey = 0; }
+    // The drag ended where the tab can't go: it is selected, back at the place
+    // and in the group it was dragged from.
+    void takeBackTabDrag(uint64_t id);
 
     // Compact Mode and Focus Mode (#686, WindowChrome.cpp), as air/OS's: the
     // window's chrome hides until the pointer rests at the window's edge.
@@ -989,12 +1199,26 @@ public:
     void setCompactMode(bool);
     void setFocusMode(bool);
     void restoreChrome(const summit::WindowSession&);
+    // The window's size (#916, WindowSize.cpp): what it opens with, what the
+    // person made it since (never a maximized, tiled or full-screen window's),
+    // and what an extension or a page asks for, which is not kept.
+    const WindowFrame& frame() const { return fFrame; }
+    void frameChanged(int left, int top, int width, int height);
+    void askSize(double width, double height); // NaN: keep
+    void sessionFrame(summit::WindowSession&) const;
+    void restoreFrame(const summit::WindowSession&);
     bool chromeHides() const { return fReveal.hides() || fScrolled.Hidden(); }
     // The toolbar went while the page was scrolled down (#732); the pointer
     // is of interest while it may.
     bool chromeScrolledAway() const { return fScrolled.Hidden() && !fReveal.hides(); }
     // Compact Mode or Focus Mode does.
     bool chromeModeHides() const { return fReveal.hides(); }
+    // Back, Forward, Reload and the address field are at the top of the
+    // vertical tabs' sidebar, with nothing above the page (#1036): not while
+    // the sidebar is collapsed nor in Focus Mode, which shows the toolbar.
+    bool addressInSidebar() const;
+    // Too narrow for more of the sidebar than icons (GNOME's breakpoints).
+    void setNarrow(bool narrow);
     bool chromeTracksPointer() const;
     void pageScrolled(const summit::scrollchrome::Position&);
     void showScrolledChrome();
@@ -1043,18 +1267,98 @@ public:
     void restoreSpaces(const summit::WindowSession&);
     void sessionSpaces(summit::WindowSession&) const;
 
+    // The profile's pinned tabs (#1030, Pins.cpp), the same in every ordinary
+    // window. In private, Tor,
+    // web app and pop-up windows, a window has pinned tabs of its own.
+    bool pinsOn() const;
+    // Whether the tab may make or change one of them: no other place decides.
+    bool mayPin(const Tab&) const;
+    struct PinRow {
+        std::string id, parent;
+        int depth = 0;
+        bool folder = false, closed = false; // of folders
+        bool unread = false;                 // something in a closed folder is
+        size_t pages = 0;                    // in a folder and those in it
+        Tab* tab = nullptr;                  // null until it is used here
+        std::string title, says;             // says: a folder, for a screen reader
+        std::string icon, color, url;
+        uint32_t container = 0;
+    };
+    // The tiles that every space shows (a folder is one), and the rows of the
+    // space on show with their folders open and closed as in this window.
+    std::vector<PinRow> favorites() const;
+    std::vector<PinRow> pinRows() const;
+    // The pages in a folder and in those in it.
+    std::vector<PinRow> pinsInFolder(const std::string& id) const;
+    void togglePinFolder(const std::string& id);
+    // The pin's tab; made, not loaded, when it has none here. showPin: selected.
+    Tab* usePin(const std::string& id);
+    Tab* showPin(const std::string& id);
+    // What menus and drags do with them: each one change for Undo.
+    struct PinCommand {
+        enum class Do {
+            Favorite, Unfavorite, Into, Out, NewFolder, FolderAround, FolderInside, Up, Down, Space, Name, Icon, Color, Ungroup, Delete,
+            Toggle,  // a folder open or closed in this window
+            Place,   // dropped: in space (kFavorites, empty: here), into, before
+            PlaceTab // dropped below the pins, before the tab beforeTab (0: last)
+        } what = Do::Toggle;
+        std::string pin;  // a pin or folder,
+        uint64_t tab = 0; // or a tab, which is pinned first
+        std::string into, before, space, text;
+        uint64_t beforeTab = 0;
+    };
+    bool pinCommand(const PinCommand&);
+    // Whether it can be dropped there; whether the shown tab is in the folder.
+    bool canPlacePin(const std::string& pin, const std::string& space, const std::string& into) const;
+    bool folderHasSelected(const std::string& id) const;
+    // move() for a drag in the strip, or an extension: a pin goes there in
+    // every window.
+    void moveByUser(Tab&, size_t index);
+    // The items for them (PinMenus.cpp), in the menu of a tab and of a folder.
+    struct PinMenuItem {
+        enum class Ask { Nothing, Name, Icon }; // asked for first: command.text
+        std::string label;
+        PinCommand command;
+        bool enabled = true, checked = false, separator = false;
+        Ask ask = Ask::Nothing;
+        std::string value; // to start with in what is asked
+        std::vector<PinMenuItem> items;
+    };
+    std::vector<PinMenuItem> pinMenu(const Tab&) const;
+    std::vector<PinMenuItem> pinFolderMenu(const std::string& id) const;
+    std::string pinFolderTitle(const std::string& id) const;
+    bool pinTab(Tab&, bool pinned, const std::string& space = {});
+    // What lists of tabs show, in the sidebar's order: also the pins that have
+    // no tab here, with a number of their own. here: those on show alone.
+    struct ListedTab {
+        uint64_t id = 0;
+        Tab* tab = nullptr; // null: a pin without one
+        std::string title, url;
+        uint32_t container = 0;
+        bool pinned = false;
+        std::string space;
+    };
+    std::vector<ListedTab> listedTabs(bool here) const;
+    // The tab of such a number; a pin's is made. (The tab's own, else.)
+    Tab* listedTab(uint64_t id);
+    Tab* tabOfPin(const std::string& id) const;
+
     // "normal", or "popup" for a window an extension opened as one (no tab strip).
     const std::string& type() const { return fType; }
     // Closes without a question (#729): not the person's doing.
     // Until Browser::selectRestored: the tabs added load no page, not even
     // the first, which is selected as long as it is the only one.
     void beginRestoring() { fRestoring = true; }
+    bool restoring() const { return fRestoring; }
     void closeWithoutAsking() { fCloseAnswered = true; }
     // A small window (#716): one page and its address, no tabs. What it
     // opens in a tab goes to tabHome(), another window (or this one, when it
     // is not small); it is not part of the saved session.
     bool small() const { return fSmall; }
     Window& tabHome();
+    // Whether it stays above other programs' windows (#841).
+    bool keepsAbove() const { return fKeepAbove; }
+    void setKeepAbove(bool);
     // Whether tabs of other may move here (#733).
     bool takesTabsOf(const Window& other) const;
     void setType(const std::string&);
@@ -1094,7 +1398,10 @@ private:
     // nobody has to be asked.
     bool fAskingToClose = false, fCloseAnswered = false;
     bool fRestoring = false; // no page is made (beginRestoring)
-    bool fSmall = false;
+    bool fSmall = false, fKeepAbove = false, fNarrow = false;
+    WindowFrame fFrame;
+    int fAskedWidth = 0, fAskedHeight = 0;
+    bool keepsSize() const;
     bool fAttention = false;
     // Compact Mode and Focus Mode (WindowChrome.cpp).
     bool fCompact = false, fFocus = false, fPageFullscreen = false;
@@ -1130,6 +1437,34 @@ private:
     int64_t commonGroup(int64_t a, int64_t b) const;
     void pinFoldersChanged();
     bool normalizePinFolders();
+    // The profile's pins (#1030). The folders that are closed in this window;
+    // what the change going on did to the pins, for its Undo.
+    std::set<std::string> fClosedPins;
+    std::shared_ptr<summit::PinChange> fPinChange;
+    bool fRefreshingPins = false;
+    // Pins of the strip still without a tab: a timer makes more.
+    bool fPinTabsMade = false, fMorePinsDue = false, fMorePinsNow = false;
+    void morePinsSoon();
+    // closeTabs leaves nothing to reopen.
+    bool fForgetClosed = false;
+    void refreshPins();
+    void leavePin(Tab&, bool remember);
+    bool needsNoTab(const Tab&) const;
+    void fitPinTabs();
+    void dropTabs(const std::vector<uint64_t>& ids);
+    Tab* makePinTab(const std::string& id);
+    // One that is not loaded, for Browser::insertTab.
+    std::unique_ptr<Tab> unloadedTab(const std::string& url, const std::string& title, uint32_t container);
+    Tab* pinAfterClose(const std::string& closed);
+    std::vector<PinRow> pinRowsOf(const std::string& space, const std::set<std::string>& closed, const std::string& selected) const;
+    bool changePins(const std::string& what, const std::function<bool(summit::PinMap&, const std::vector<summit::SpaceEntry>&)>& change);
+    bool changePin(const Tab&, const std::string& what, const std::string& url, const std::string* title, const std::string& pageTitle);
+    void titlePin(const Tab&);
+    void pinToContainer(Tab& from, Tab& to);
+    std::string pinOfClosed(const summit::ClosedPlace&) const;
+    void keepPinInSight(const std::string& pin);
+    void addPinPlaces(std::vector<PinMenuItem>&, const std::string& pin, uint64_t tab) const;
+    void offerUndoChange(const std::string& message);
     // Inside a group operation: no normalizing between its moves.
     bool fGroupsBusy = false;
     void groupsChanged();
@@ -1143,7 +1478,7 @@ private:
         summit::PageRecord page;
         uint32_t container = 0;
         bool pinned = false, cleaned = false;
-        std::string pinTarget, pinTitle, space;
+        std::string pinTarget, pinTitle, pinID, space;
         uint64_t closedSession = 0;
     };
     // The strip before a change (#724), in memory only.
@@ -1152,17 +1487,23 @@ private:
             uint64_t key = 0;
             bool pinned = false, selected = false;
             int64_t group = 0, pinFolder = 0;
-            std::string pinTarget, pinTitle, name, icon, space;
+            std::string pinTarget, pinTitle, pinID, name, icon, space;
         };
         std::vector<Entry> tabs;
         std::vector<TabGroup> groups;
         std::vector<PinFolder> pinFolders;
         // Tabs that were closed then: Redo of a close closes them again.
         std::set<uint64_t> closed;
+        // What the change that left this state did to the profile's pins.
+        std::shared_ptr<summit::PinChange> pins;
     };
     friend class StripChange;
     summit::ChangeStack<StripState> fChanges;
     summit::SiteSearchMode fSiteSearch;
+    summit::SearchSuggestions fSearchSuggestions;
+    std::vector<summit::Suggestion> fOwnMatches; // the rows of the text they are asked for
+    guint fSuggestSource = 0;
+    bool fGoInNewTab = false;
     // Tabs closed in the window, by strip key, and their order (the oldest go).
     std::map<uint64_t, ClosedPlace> fGone;
     std::deque<uint64_t> fGoneOrder;
@@ -1177,12 +1518,15 @@ private:
     bool recordsChanges() const;
     StripState stripState() const;
     void applyStrip(const StripState&);
+    void stepPins(const StripState&, summit::PinChange& other, bool redo);
     void keepGone(const Tab&, uint64_t closedSession);
     Tab* reopenGone(uint64_t key);
     Tab* findKey(uint64_t key) const;
     // Tabs closed together, with their places (undoClose).
     std::vector<std::pair<uint64_t, size_t>> fUndo;
     void closeTogether(const std::vector<uint64_t>& ids, const std::string& message, bool cleaned = false);
+    void closeTogetherAsking(const std::vector<uint64_t>& ids, const std::string& message);
+    bool closeOrUnload(Tab&); // closeByUser, once its page was asked
     // Inside the clean-up's close: not recorded as closed tabs.
     bool fCleaning = false;
     summit::OpenerReturn fOpenerReturn;
@@ -1238,6 +1582,10 @@ inline constexpr std::pair<const char*, const char*> kTabIconChoices[] = {
 // switch src/core/TestingSwitches.h names.
 void GateSandboxSwitches(int& argc, char** argv);
 
+// A copy of the arguments, for everything that main() does with them; of the
+// process's own only the options' names stay. Called first in main().
+char** TakeCommandLine(int argc, char** argv);
+
 // Browser profiles (#157), as air/OS's: each has its own settings, history,
 // bookmarks, extensions, cookies and website data, in folders of its own
 // (Profiles/<id> under Summit's config, data and cache folders; the
@@ -1247,6 +1595,15 @@ void GateSandboxSwitches(int& argc, char** argv);
 // the profile's D-Bus name keeps one process per profile, a second start
 // handing its windows to the first.
 void TakeProfileArgument(int& argc, char** argv);
+// --private-url=ADDRESS: a link that a rule of another profile sends to a
+// private window of this one (#715). Taken out of argv and wiped there, so that
+// the process list does not show it for as long as Summit runs; not a web
+// address: left out. The same for the addresses and files beside
+// --private-window, which is taken out with them.
+std::vector<std::string> TakePrivateURLArguments(int& argc, char** argv);
+// For the running Summit's action open-private ("as").
+GVariant* StringsVariant(const std::vector<std::string>&);
+std::vector<std::string> Strings(GVariant*);
 // --automation (WebDriver, docs/linux.md "WebDriver"): takes it from the
 // arguments; AutomationRequested() says whether it was there.
 void TakeAutomationArgument(int& argc, char** argv);
@@ -1279,11 +1636,17 @@ struct ClearRange {
     int64_t seconds;
 };
 const std::vector<ClearRange>& ClearRanges();
+// What a time range means for cookies and data (#1007), and the choice beside it.
+inline constexpr const char* kClearRangeText = "For a time range, sites you already used before stay signed in and keep their data, "
+    "as do sites you keep signed in. Cached pages and images are always removed entirely.";
+inline constexpr const char* kClearUsedBeforeLabel = "Also for sites you already used before";
 
 class Browser {
 public:
     // The browser of this process, made by start().
     static Browser& shared();
+    // Whether start() was called: another start can ask this one for a window before.
+    static bool started();
     // Opens the profile and starts the engine on display, the interface's
     // WPE display (made the engine's primary display). Returns an error
     // message, or "" when it started.
@@ -1295,13 +1658,21 @@ public:
     sync::Service* syncService() { return fSync.get(); }
     // Saves the profile soon (after changes that come in bursts, as visits).
     void saveSoon();
+    // What saveSoon() would write in up to two seconds, now.
+    void saveNow();
     // Saves the profile now, then removes from its backup copies what
     // removal removed from it (and deletes the damaged copies): for what
-    // was cleared or forgotten (#530).
-    void saveAndScrub(const std::function<void(summit::Profile&)>& removal);
+    // was cleared or forgotten (#530). historySince: pages used since then
+    // were removed (seconds since the epoch, 0: from all time), so a copy with
+    // tabs of that time gets the tabs open now.
+    void saveAndScrub(std::function<void(summit::Profile&)> removal, std::optional<int64_t> historySince = { });
     // Removes the history of the last seconds since the epoch (0: all of it,
     // with the recently closed tabs).
-    static std::function<void(summit::Profile&)> historyRemoval(int64_t since);
+    static std::function<void(summit::Profile&)> historyRemoval(int64_t since, int64_t until = INT64_MAX);
+    // The open tabs' Back and Forward lead to no cleared page (#915): their
+    // lists are emptied, with a site only those that lead to one of its pages.
+    // The page that shows stays. Call it before the session is saved.
+    void clearTabLists(const std::string& site = {});
 
     const std::vector<std::unique_ptr<Window>>& windows() const { return fWindows; }
     // tor: a private window with Tor (#556).
@@ -1310,15 +1681,36 @@ public:
     void closeWindow(Window&);
     // The interface's window became the active one.
     void windowFocused(Window&);
+    void sharingChanged();
+    void updatePictures(Tab&, const Icon*);
     Window* focusedWindow() const { return fFocused; }
+    // Show in Folder (ShowInFolder.h); a window says when nothing opened.
+    void showInFolder(const std::string& path);
     // Makes a window of the interface (shown, with no tabs yet), for
     // extensions' windows.create; set by the interface.
     std::function<Window*(bool isPrivate)> windowFactory;
+    // Whether a window can stay above other programs' (#841): in an X11
+    // session. Wayland has no way to ask for it. The interface says it once.
+    bool canKeepAbove = false;
+    // What the interface calls its settings: core's and common's texts say
+    // "Preferences › Privacy", which pages and notices show with this name.
+    std::string preferencesName = "Preferences";
+    std::string nameSettings(std::string text) const;
+    // Preferences shows no row for this one of core's SettingsIndex here.
+    bool settingHidden(std::string_view id) const { return id == "small-windows-above" && !canKeepAbove; }
+    // While windowFactory runs: the window the new one must not be hidden
+    // behind (transient for it), or null.
+    Window* openingOver() const { return fOpeningOver; }
+    // A window opened from front: over it, when front stays above others.
+    Window* openWindowOver(Window* front, bool isPrivate);
     // Opens the Preferences window (the shells set it; MCP preferences show).
     // Opens Preferences, at a page when one is named (air/OS's section ids,
     // "privacy"; the command palette's settings rows, #631; see
     // preferencesPage).
     std::function<void(const std::string& page)> preferencesOpener;
+    // The names of the desktop's font families, sorted, each once (the shells
+    // set it).
+    std::function<std::vector<std::string>()> fontFamilies;
     // Dismiss the initiating settings dialog when the sign-in tab is ready.
     std::function<void()> syncSignInReady;
     // Called whenever a window is made (the KDE interface leaves running
@@ -1404,7 +1796,13 @@ public:
     void setOpener(Tab& tab, const Tab& opener) { tab.fOpenerId = opener.fId; }
     // Shows url in the tab exactly (no search, no keywords). An extension's
     // page gets a page made for that extension, a web page a normal page.
-    void navigate(Tab&, const std::string& url);
+    // entered: the person's own (typed, a bookmark, another application), which
+    // the address field shows at once; else for a page or an extension.
+    void navigate(Tab&, const std::string& url, bool entered = true);
+    // Every load of an address in a tab's page goes through this one.
+    void loadIn(Tab&, const std::string& url, const std::string& entered = {}, bool onward = false);
+    // The tab's address, once its page has another.
+    unsigned takeAddress(Tab&, const std::string& url);
     // The windows and tabs of the last session, for the interface to make
     // windows for (restoreSession setting), or an empty list.
     std::vector<summit::WindowSession> savedSession() const;
@@ -1416,6 +1814,14 @@ public:
 
     WebKitWebContext* context() const { return fContext; }
     WebKitNetworkSession* session(bool isPrivate, bool tor = false, uint32_t container = 0);
+    // Offline: for a page of Summit's own that loads nothing.
+    enum class SessionKind { Profile, Container, Private, Tor, OffTheRecord, Offline };
+    WebKitNetworkSession* makeSession(SessionKind, uint32_t container = 0);
+    // What it was made as, also once its last window has closed and
+    // fPrivateSession or fTorSession is empty or another one.
+    static bool madeAs(WebKitNetworkSession*, SessionKind);
+    // The container it was made for, 0 for none.
+    static uint32_t containerOf(WebKitNetworkSession*);
     WebKitNetworkSession* session(const Tab& tab) { return tab.fOtr ? tab.fOtr->session : session(tab.fPrivate, tab.isTor(), tab.fContainer); }
     // The profile's own sessions made so far: the normal one and each
     // container's (#528). Settings and site choices go to all of them.
@@ -1442,9 +1848,12 @@ public:
     const std::vector<summit::SpaceEntry>& spaces() const;
     bool renameSpace(const std::string& id, const std::string& name, const std::string& icon);
     bool setSpaceColor(const std::string& id, const std::string& color);
+    bool setSpaceTheme(const std::string& id, const summit::SpaceTheme&); // without colours: none
     bool setSpaceContainer(const std::string& id, uint32_t container);
     bool moveSpace(const std::string& id, int direction);
     bool removeSpace(const std::string& id);
+    // Delete Space, from a window's menu: it can be undone there for a while.
+    void deleteSpace(Window&, const std::string& id);
     // After the profile's list changed (an edit, sync).
     void refreshSpaces();
     // Firefox's colour code for a container colour ("#37adff" for blue).
@@ -1476,11 +1885,12 @@ public:
     static std::string containerRuleSite(const Tab&);
     // Preferences › Containers (#634, #635). Through the engine
     // (contextualIdentities events follow). create: the new id, 0 when it
-    // could not be made; error: why.
+    // could not be made; error: why (the disk may be full, #1056: nothing
+    // changed then).
     uint32_t createContainer(const std::string& name, const std::string& color, const std::string& icon, std::string* error = nullptr);
-    bool updateContainer(uint32_t id, const std::string& name, const std::string& color, const std::string& icon);
+    bool updateContainer(uint32_t id, const std::string& name, const std::string& color, const std::string& icon, std::string* error = nullptr);
     // Its tabs close, its data goes.
-    void removeContainer(uint32_t id);
+    bool removeContainer(uint32_t id, std::string* error = nullptr);
     // A site (a host name, ContainerRuleHost) that always opens in container
     // (0: the rule goes); false when nothing changed or host is not usable.
     bool setContainerRule(const std::string& host, uint32_t container);
@@ -1489,6 +1899,36 @@ public:
     // container's cleared (then done).
     void containerDataSizes(std::function<void(std::map<uint32_t, uint64_t>)> done);
     void clearContainerData(uint32_t id, std::function<void()> done);
+    // A history of a container's own (#1318, ContainerHistory.cpp). The one that
+    // a tab's pages are looked up in, the profile's or its container's (its
+    // history and typedRedirects), and the only way to change it: change is not
+    // called for a tab that records nothing.
+    const summit::Profile& historyOf(const Tab*) const;
+    bool changeHistory(const Tab&, const std::function<bool(summit::Profile&)>& change);
+    summit::FormHistory& formHistoryOf(const Tab&);
+    // The values typed into forms, the containers' own too.
+    size_t formHistoryCount() const;
+    // Those last used since then, of the profile (container 0), of one container, or all.
+    void clearFormHistory(int64_t since = 0, std::optional<uint32_t> container = std::nullopt);
+    void flushFormHistory();
+    bool hasOwnHistory(uint32_t container) const;
+    // The profile's first, then the containers' own.
+    std::vector<summit::HistorySource> historySources() const;
+    // On, empty at first; and off, its pages added to the profile's or deleted.
+    // Why not, or nothing.
+    std::string giveOwnHistory(uint32_t container);
+    std::string endOwnHistory(uint32_t container, bool merge);
+    // What Preferences says of it, on or off; and before it ends, which it does
+    // without a question when it is empty (then this is).
+    std::string ownHistoryText(uint32_t container) const;
+    std::string endOwnHistoryText(uint32_t container) const;
+    // What deleting the container takes.
+    std::string deleteContainerText(uint32_t container) const;
+    // Clear History's choices (ClearChoices::historyOf), all of them first; none
+    // while there is only the profile's.
+    std::vector<std::pair<std::optional<uint32_t>, std::string>> clearHistoryChoices() const;
+    // Their pages. container: only that one's; else all of them, not the profile's.
+    void clearOwnHistories(int64_t since, int64_t until, std::optional<uint32_t> container = std::nullopt);
     // Safe Mode (#628, --safe-mode, SafeModeRequested()): one new window, the
     // last session kept (not overwritten) until restored, no extensions
     // loaded until turned back on. The interface asks once, at its first
@@ -1498,16 +1938,67 @@ public:
     // The saved session's windows open (the first windows after Safe Mode's
     // start was used elsewhere): it is the open windows' from now on.
     void savedSessionOpened();
+    // The start's first window, where the last session does not come back (#916).
+    void takeLastFrame(Window&);
+    void giveFirstSize(Window&);
+    // The window being made is an ordinary one, not an extension's or a small one.
+    bool openingOrdinary() const { return fOpeningOrdinary; }
+    bool fOpeningOrdinary = false;
+    // Before a page or window that something else than an ordinary start opens
+    // (a link of another program, --new-window): the last session's windows,
+    // when Preferences reopen them and no normal window is open. Without this
+    // the new window would become the session and those tabs be lost (#978).
+    // True when they opened.
+    bool openLastSessionFirst();
+    // The page an extension sets for the start (chrome_settings_overrides):
+    // beside the last session, not in place of it, and not again when one of
+    // the session's tabs is on its site. False without a session.
+    bool openLastSessionWith(const std::string& startPage);
+    // Whether the network process may write a file there: its sandbox lets it
+    // into the folder that was the one for downloads at the start.
+    bool networkWrites(const std::filesystem::path& target) const;
+    // A folder it can write to, for a file that is moved to its place after.
+    std::filesystem::path networkFolder() const;
+    // As that, for a new window asked for while only private windows or web
+    // apps' are open: not when this run had normal windows already (they were
+    // closed on purpose and are in Recently Closed).
+    bool openWaitingSession() { return !fSessionTaken && openLastSessionFirst(); }
+    // A new normal window, after the waiting session's; null without one.
+    Window* newNormalWindow();
+    // For a sidebar's import (#1039, SidebarFile.cpp).
+    Window* windowForImport(uint64_t id);
+    void pinsEdited();
+    void openImported(Window&, const std::vector<summit::importing::StoredSidebar::OpenTab>&, uint64_t mark);
+    void closeImported(uint64_t mark);
     bool safeMode() const { return fSafeMode; }
     // What Safe Mode still keeps off, with a button for each ("Restore Last
     // Session", "Turn Extensions Back On"), in window's notice bar.
     void showSafeModeNotice(Window&);
-    // The interface makes the windows of a saved session (Safe Mode's
-    // Restore Last Session).
-    std::function<void(const std::vector<summit::WindowSession>&)> sessionWindowsOpener;
+    // The interface makes a window of a saved session.
+    std::function<void(const summit::WindowSession&)> sessionWindowOpener;
+    // The windows of a saved session; false: it has none with a tab. step: with
+    // very many tabs the one in front opens at once and the others after it,
+    // one at a time, so that the window answers meanwhile (#1311).
+    bool openSessionWindows(std::vector<summit::WindowSession> session, bool step);
+    bool restoringWindows() const { return !fWindowsToRestore.empty(); }
+    // Those that are left, at once: for what counts on all of them.
+    void finishRestoring();
     // The session when it was made already (null otherwise).
     WebKitNetworkSession* existingSession(bool isPrivate) const { return isPrivate ? fPrivateSession : fSession; }
     WebKitNetworkSession* existingTorSession() const { return fTorSession; }
+    // The proxy and the secure DNS of a session's pages, for a request that
+    // Summit makes on their behalf. One that sends nothing for the Tor
+    // windows' session.
+    RequestRoute requestRoute(WebKitNetworkSession*);
+    // The answer of a sign-in dialog. One for a proxy also serves the
+    // session's requests that Summit makes itself.
+    void signIn(WebKitAuthenticationRequest*, const std::string& user, const std::string& password);
+    // Who asks, for the question's words (core/HttpSignIn.h).
+    static summit::httpsignin::Request signInRequest(WebKitAuthenticationRequest*);
+    // Its Cancel. A page that a proxy does not let through says so (#882).
+    void cancelSignIn(WebKitAuthenticationRequest*);
+    // The http page came after https had failed: the proxy took the answer.
+    void proveProxyAnswer(Tab&);
     // Summit's privacy protections (#483).
     Protections& protections() { return *fProtections; }
     // Saved passwords of web forms (#487).
@@ -1528,6 +2019,9 @@ public:
     const std::string& networkPaused() const { return fNetworkPaused; }
     void continueWithoutVpn();
     AutoFill& autoFill() { return *fAutoFill; }
+    // Beside a choice that clears form values (#1321): that sync deletes them on
+    // the other devices too, or nullptr.
+    const char* formsSyncedText() const;
     // Fraudulent and malicious website warnings (#150, #483).
     SafeBrowsing& safeBrowsing() { return *fSafeBrowsing; }
     // The Privacy Report's page (#342, #483).
@@ -1536,12 +2030,32 @@ public:
     // Preferences › Privacy › Clear History and Website Data (#483): what was
     // recorded since (seconds since the epoch; 0: everything) in the normal
     // session. done(error) on the main loop ("" when it went).
-    // Ranges use cookie write dates, except on sites kept signed in.
+    // For a range, cookies and data go by site: core's SiteForgetting.h says which.
     // History goes from the profile's backup copies too.
+    // Something chosen to be cleared that is not all gone: a quit waits for
+    // it, and with an entry in clear-at-start.json (QuitClearing.h) the next
+    // start does it again, also after a crash or a kill. Ends with its last
+    // holder.
+    struct Clearing {
+        Browser& browser;
+        std::optional<uint64_t> note;
+        int errors; // fClearingErrors when it began
+        summit::quitclearing::Pending::Clearing what;
+        std::shared_ptr<void> pages { }; // that wait for it at the start
+        ~Clearing();
+    };
     struct ClearChoices {
         bool history = true, cookies = true, cache = true, downloads = false;
+        // For a time range: the data of sites used before it too (#1007).
+        bool usedBefore = false;
+        // Only this container's own history, or the profile's (0); none: all.
+        std::optional<uint32_t> historyOf { };
     };
-    void clearBrowsingData(int64_t since, const ClearChoices&, std::function<void(const std::string& error)> done);
+    // left: one an earlier run did not finish, done again (clearLeftOver).
+    void clearBrowsingData(int64_t since, const ClearChoices&, std::function<void(const std::string& error)> done, std::shared_ptr<Clearing> left = { });
+    // The sites noted as used or bounced through go with the history and the
+    // data, once those are cleared.
+    void clearBounces(int64_t since, std::function<void()> done);
 
     // The shield panel (#319, #483). The site its choices are kept for
     // (registrable domain of a web page, "" for other pages).
@@ -1556,23 +2070,36 @@ public:
     // Forget This Site (#328): its cookies, storage and cache, its history,
     // downloads list entries and every choice the profile keeps for it
     // (saved passwords stay); its open pages load again.
-    void forgetSite(const std::string& site);
+    // The whole site with every host under it ("example.com" for
+    // mail.example.com), as its data and history are kept; "" for none.
+    static std::string siteToForget(const Tab&);
+    void forgetSite(const std::string& site, std::shared_ptr<Clearing> left = { });
     // What the question before it says is removed.
     std::string forgetSiteText(const std::string& site) const;
 
     // Per-site scripts and HTTPS-Only (the shield, #319, #343, #483), as the
     // profile's choices say for url's site: whether its pages run no
-    // JavaScript, and the https address a main-frame navigation to an http
-    // one goes to instead (Preferences' HTTPS-Only and the site's own Only
-    // HTTPS switch, unless the HTTPS-Only page's Continue let the site's http
-    // pages through until Summit quits), or nullopt.
+    // JavaScript, and the https address a main-frame navigation of the tab to
+    // an http one goes to instead (core/HttpsOnly.h: Preferences' HTTPS-Only
+    // and the site's own Only HTTPS switch, always in a Tor window), or nullopt.
     bool siteScriptsOff(const std::string& url) const;
-    std::optional<std::string> httpsOnlyAddress(const std::string& url) const;
+    std::optional<std::string> httpsOnlyAddress(const Tab&, const std::string& url) const;
     // Whether HTTPS-Only applies to url's site: the shield's choice for it,
-    // else Preferences'.
+    // else Preferences'; and to the tab's page, a Tor window's always.
     bool siteHttpsOnly(const std::string& url) const;
-    // Whether the HTTPS-Only page's Continue let url's site's http pages through.
-    bool siteHttpContinued(const std::string& url) const;
+    // What an address that was typed loads (#1016). offer: the http address the
+    // failure page offers when it stays https because its host has had it.
+    std::string addressToLoad(const summit::Address&, bool tor, std::string& offer) const;
+    bool siteHttpsOnly(const Tab&) const;
+    // Whether the HTTPS-Only page's Continue let the http pages of the tab's site through.
+    bool siteHttpContinued(const Tab&) const;
+    // Whose answers count for the tab, or for what a session loads.
+    static summit::BrowsingKind kindOf(const Tab&);
+    static summit::BrowsingKind kindOf(WebKitNetworkSession*);
+    // The answers given in windows of the kind go with the last of them (off
+    // the record tabs are of the private kind).
+    bool kindOpen(summit::BrowsingKind) const;
+    void forgetAnswersUnlessOpen(summit::BrowsingKind);
 
     // Certificate exceptions (#409, #483): certificates the person chose to
     // trust for a host although they failed verification ("Continue" on the
@@ -1589,6 +2116,9 @@ public:
         std::string heading, text;
     };
     CertificateSummary certificateSummary(Tab&);
+    // The certificate authorities added to this computer (#1058), whether
+    // Summit trusts them or not.
+    size_t localAuthorityCount() const;
     void removeTrustedCertificate(const std::string& host, const std::string& sha256);
     void removeAllTrustedCertificates();
 
@@ -1644,14 +2174,28 @@ public:
     enum class Aid { CaretBrowsing, ZoomTextOnly, ReduceMotion, IncreaseContrast, OverrideColors };
     bool aid(Aid) const;
     void setAid(Aid, bool on);
+    // From a page's input method: the caret is in a text field.
+    void textFieldFocused();
     // The smallest text size pages get, in pixels (0: none).
     void setMinimumFontSize(int pixels);
     // The system's name servers (secure DNS's Automatic mode, #484).
     static std::vector<std::string> systemNameServers();
     // Hardened mode (#456, WebKit's Lockdown Mode: no JIT, WebAssembly, WebGL,
-    // WebGPU, Web Audio, WebRTC and more) for a tab's site.
+    // WebGPU, Web Audio, WebRTC and more) for a tab's site. Always on in Tor
+    // windows.
     summit::Profile::Hardening hardeningFor(const Tab&) const;
     void updateFamiliarHosts();
+    // The engine's site icons go with the history (SiteIconStore.h).
+    void clearSiteIcons(std::function<void()> done = { });
+    // Clearing that nothing is noted for: the quit waits only.
+    std::shared_ptr<Clearing> holdQuit();
+    // Called when a quit takes a moment: the windows go, the process finishes.
+    std::function<void()> quitTakesTime;
+    // Another start that comes while Summit quits: true, and what it asked
+    // for is opened by a new Summit once this one has let go of the profile
+    // (startNext, at main's end).
+    static bool leaveToNextStart(const std::vector<std::string>& arguments);
+    static void startNext();
     // Turns it on or off for the site of the tab's page (normal windows only:
     // the choice is kept in the profile) and loads the page again.
     void setSiteHardened(Tab&, bool on);
@@ -1700,10 +2244,11 @@ public:
     bool hasCaptureAnswers(const Tab&);
     void forgetCaptureAnswers(const Tab&);
 
-    void reload(Tab&, bool bypassCache = false);
+    // start: who wants it, for a page that would send a form again (#912).
+    void reload(Tab&, bool bypassCache = false, summit::LoadStart start = summit::LoadStart::Person);
     void stop(Tab&);
-    void goBack(Tab&);
-    void goForward(Tab&);
+    void goBack(Tab&, summit::LoadStart start = summit::LoadStart::Person);
+    void goForward(Tab&, summit::LoadStart start = summit::LoadStart::Person);
     // The pages behind (back) or ahead of the tab's current one, nearest
     // first, for the Back and Forward buttons' lists (as air/OS's): each
     // with its offset for goToHistoryOffset (-1 the previous page).
@@ -1715,10 +2260,37 @@ public:
     void goToHistoryOffset(Tab&, int offset);
     // Makes the tab's page (again) when it has none, as for showing it.
     void ensurePage(Tab&);
-    // Lets go of the tab's page, keeping its history (it loads again when shown).
-    void discard(Tab&);
+    // Lets go of the tab's page, keeping its history (it loads again when
+    // shown). Not one that plays or captures, unless the person said so (anyway).
+    void discard(Tab&, bool anyway = false);
+    // Unload Tab (#919), in the tab menu, Task Manager and the notice about a
+    // busy tab: when something would end with a page (typed text, a call,
+    // sound), a window names it and asks once for all of tabs (ask: another
+    // than the first tab's, as WindowDelegate::confirm). done: how many were
+    // unloaded, not called after Cancel.
+    using AskUser = std::function<void(const std::string& title, const std::string& message, const std::string& accept,
+        std::function<void(bool)> answer)>;
+    void unloadByUser(const std::vector<uint64_t>& tabs, std::function<void(size_t unloaded)> done = { }, AskUser ask = { });
+    // Unload Other Tabs, a group's: such tabs and those on screen stay, and
+    // the window says how many were unloaded and how many stay awake.
+    void unloadTabs(Window&, const std::vector<uint64_t>& tabs);
     // Pins or unpins the tab: pinned tabs come first in their window.
-    void setPinned(Tab&, bool pinned, std::optional<std::string> restoredTarget = {});
+    // An ordinary window's pins are the profile's (Window::pinTab).
+    void setPinned(Tab&, bool pinned);
+    // The same for the tab alone, at its pin's address: the profile's pins
+    // stay as they are.
+    void markPinned(Tab&, bool pinned, const std::string& target = {});
+    // The profile's pins changed: in all windows (#1030, Pins.cpp).
+    void pinsChanged();
+    void loadPins();
+    void fitPinsForSaving();
+    // The windows to open of the saved session (fProfile.windows is as older
+    // versions read it, with a tab for every pin).
+    std::vector<summit::WindowSession> openableSession() const;
+    const summit::PlacedPin* placeOfPin(const std::string& id) const;
+    // A container's name, empty for a temporary one; and its number, 0 for none.
+    std::string containerName(uint32_t id) const;
+    uint32_t containerNumber(const std::string& name) const;
     // A tab of the saved session (window's index'th) as it was: pinned,
     // with its pinned page and own name, and its last use (#632, #633).
     void restoreTab(Tab&, const summit::WindowSession& window, size_t index);
@@ -1762,11 +2334,17 @@ public:
     std::vector<std::string> takeStartPages();
     void openStartPages(Window&, const std::vector<std::string>& pages, size_t from, bool select);
     void selectRestored(Window&, size_t selected);
+    // Its tabs are there: this one shows, and only what is on screen loads.
+    void showRestored(Window&, Tab& shown);
     // Before closing (#729, Closing.cpp): false when there is nothing to
     // ask; then: the person goes on (close again, which asks no more).
     bool askBeforeClosing(Window&, std::function<void()> then);
     bool askBeforeQuitting(std::function<void()> then);
     void closeGroupAsking(Window&, int64_t group);
+    // Asks the tabs' pages whether they may go (their beforeunload), and the
+    // person once for all of those that want a question (#1306). False when
+    // no page is there to be asked; then: nothing speaks against it.
+    bool askPages(Window&, const std::vector<uint64_t>& ids, std::function<void()> then);
     // Mute Site (#730, SiteSound.cpp).
     bool canMuteSite(const Tab&) const;
     bool siteMuted(const Tab&) const;
@@ -1834,6 +2412,8 @@ public:
     // isolated world), given to done with what to tell the user, or an
     // empty link and why not.
     std::string sharingAddress(const Tab&, bool clean) const;
+    // Any address a command copies or sends (#822; core's CopiedAddress).
+    std::string copiedAddress(const std::string& url, bool isPrivate) const;
     void copyLinkWithHighlight(Tab&, std::function<void(const std::string& link, const std::string& message)> done);
     // Speech › Start Speaking / Stop Speaking and the selection's Speak, as
     // air/OS's: the page's speechSynthesis (the engine's eSpeak NG voices),
@@ -1848,8 +2428,49 @@ public:
     // where to save it (the window's save dialog, the address's file name
     // suggested), then a download that goes there.
     void saveLinkAs(Tab&, const std::string& url);
+    // Download Image and Download Linked File: to the downloads folder, or
+    // where the person says.
+    void downloadAddress(Tab&, const std::string& url, bool ask = false);
+    // A file to download by the rule of the window it was asked for in
+    // (core/HttpsOnly.h, SecureFile), and where it is to be saved if the
+    // person chose that.
+    struct FileDownload {
+        summit::SecureFile file;
+        std::string saveAs;
+        uint64_t tab = 0;
+        bool isPrivate = false;
+        // Its tab's (#528): it goes on there or not at all.
+        uint32_t container = 0;
+        // Its session, which it keeps when the last window of its kind closes.
+        WebKitNetworkSession* session = nullptr;
+        // It follows from one the person or the page began: not another one.
+        bool again = false;
+        // The rest of an unfinished one (Downloads::resume): from this byte on.
+        uint64_t from = 0;
+        std::string validator, referrer;
+        // Ended by Summit: no answer in time, or on the way to http.
+        bool late = false, stopped = false;
+        // It failed, and another follows or Summit asks about it.
+        bool goesOn = false;
+        guint timer = 0;
+        FileDownload() = default;
+        FileDownload(const FileDownload&) = delete;
+        ~FileDownload()
+        {
+            if (timer)
+                g_source_remove(timer);
+            g_clear_object(&session);
+        }
+        // The same file, to be asked for once more.
+        std::unique_ptr<FileDownload> following() const;
+    };
+    static FileDownload* fileOf(WebKitDownload*);
+    // In the tab, or once that has gone in its session. Null when that has too.
+    WebKitDownload* startFile(std::unique_ptr<FileDownload>);
+    std::unique_ptr<FileDownload> fileIn(const Tab&, const std::string& url) const;
     // Open Link in New Private Window (as air/OS's).
     Window* openInPrivateWindow(const std::string& url);
+    Window* openInPrivateWindow(const std::vector<std::string>& urls); // one window, the first in front
 
     // Off-the-record visits (#345, as air/OS's; docs/off-the-record.md).
     // Whether the tab's page can go off the record (Reload Off the Record):
@@ -1864,6 +2485,8 @@ public:
     // Ctrl+Shift+B). Changing it tells every window (bookmarksChanged).
     void setVerticalTabs(bool);
     void setVerticalTabsCollapsed(bool);
+    // Preferences › Appearance (#1036): Window::addressInSidebar says when.
+    void setAddressInSidebar(bool);
     // The expanded sidebar's width in logical pixels (Profile::verticalTabsWidth);
     // saved without telling the windows, whose sidebar was just dragged.
     void setVerticalTabsWidth(int);
@@ -1874,6 +2497,9 @@ public:
     std::string addToBookmarksBar(const Tab&);
     // A bar button's menu: deletes the bookmark, folder (with what is in it) or separator.
     void deleteBookmark(int64_t id);
+    // The same, but a folder with bookmarks in it is asked about first
+    // (#834); done: afterwards, when it was deleted.
+    void askDeleteBookmark(int64_t id, WindowDelegate*, std::function<void()> done = { });
     // The bar's menus, as air/OS's: Remove from Bookmarks Bar moves the
     // bookmark into Other Bookmarks; New Folder… makes a folder in a folder
     // (the bar's, or a folder on it). What happened, for the user.
@@ -1884,7 +2510,8 @@ public:
     // error to show, or empty.
     std::string dropOnBookmarksBar(int64_t id, const std::string& url, const std::string& title, int64_t folder, size_t index);
     // An owned icon stays valid across cache eviction. After constructing
-    // the bar, ask for missing icons once. They arrive via siteIconChanged.
+    // the bar, or when the pins changed, ask for missing icons once. They
+    // arrive via siteIconChanged.
     BookmarkIcons::Icon siteIcon(const std::string& url) { return fSiteIcons->Find(url); }
     void loadSiteIcons();
     std::string newBookmarkFolder(int64_t parent, const std::string& name);
@@ -1913,10 +2540,14 @@ public:
     // browser's export or profile file (Netscape bookmarks HTML, Chrome's
     // Bookmarks JSON or History, Firefox's places.sqlite) into "Imported
     // from <browser>" in Other Bookmarks and History; Export Bookmarks… writes
-    // Netscape bookmarks HTML. What happened, for the user.
-    std::string importBookmarks(const std::string& path);
+    // Netscape bookmarks HTML. The file is read or written beside the main
+    // loop (FileWork.h); told: what happened, for the user.
+    void importBookmarks(const std::string& path, std::function<void(std::string)> told);
     std::string addImportedBookmarks(const summit::ImportedBookmarks&);
-    std::string exportBookmarks(const std::string& path);
+    void exportBookmarks(const std::string& path, std::function<void(std::string)> told);
+    // In this window or, when it is closed by now, in another; as a
+    // notification of the desktop's when there is none.
+    void tell(uint64_t window, const std::string& message);
     // The File menu's flows for a window: asks for the file (its delegate's
     // chooseFile), then opens it in a new tab (Open File…) or imports or
     // exports, telling the user what happened (notice).
@@ -1931,8 +2562,10 @@ public:
     };
     // The locale's paper (LC_PAPER: A4 or US Letter), with half-inch margins.
     static Paper defaultPaper();
+    void pagePaper(Tab&, std::function<void(Tab&, const Paper&, bool)>);
+    void printTab(Tab&, uint64_t frame);
     void printToPDF(Tab&, uint64_t frame, const Paper&, bool backgrounds, std::function<void(std::string pdf, unsigned pages)> done);
-    // File › Save as PDF…: asks where, then writes the page on the locale's paper.
+    // File › Save as PDF…: asks where, then writes the page with its suggested paper.
     void savePageAsPDF(Window&);
     // File › Save Page As…, as air/OS's formats: a web page is saved as the
     // name's extension says: .mhtml a Web Archive (one file, the default),
@@ -1967,6 +2600,10 @@ public:
     // Feeds (#335): the feed button, the Feeds page, the refresher (Feeds.h).
     Feeds& feeds() { return *fFeeds; }
     LiveFolders& liveFolders() { return *fLiveFolders; }
+    // Sites forgotten when their last tab closes, and those with data (#952).
+    SiteForgetting& siteForgetting() { return *fSiteForgetting; }
+    // How often the engine could not look up or clear website data so far.
+    int clearingErrors() const { return fClearingErrors; }
     void liveFoldersShown();
     // Translating pages on this computer (#334, Translation.h).
     Translation& translation() { return *fTranslation; }
@@ -1979,11 +2616,18 @@ public:
     // Picture in Picture (PictureInPicture.h).
     PictureInPicture& pictureInPicture() { return *fPictureInPicture; }
     PageTools& pageTools() { return *fPageTools; }
+    PageNotices& pageNotices() { return *fPageNotices; }
     // Web Push and service workers' notifications (#148), as air/OS's: the
     // engine's notification permissions follow the profile's saved answers
     // (and this run's unsaved ones). A site that may no longer notify loses
     // its push subscriptions. saveSoon() calls it after a change.
     void syncNotificationPermissions();
+    // Refuses a request that nobody answered: Notification.permission is
+    // "default" then, not "denied".
+    void denyUnanswered(WebKitPermissionRequest*, const std::string& origin);
+    // A page's process notes a refused request for notifications as the site's
+    // answer; this puts what is known in its place.
+    void correctNotificationPermission(const std::string& origin);
     // Push messages arrive only while Summit runs: closing the last window
     // leaves it running without windows while a site may notify, unless
     // Preferences › General says otherwise (backgroundNotifications).
@@ -2030,7 +2674,7 @@ public:
     Extensions& extensions() { return *fExtensions; }
     // A page with the normal session that is not a tab's (a popup's, a placeholder).
     // in: a session of the caller's (an off-the-record visit's, #345).
-    WebKitWebView* makeView(bool isPrivate, bool tor = false, uint32_t container = 0, WebKitNetworkSession* in = nullptr, bool tabPage = false);
+    WebKitWebView* makeView(bool isPrivate, bool tor = false, uint32_t container = 0, WebKitNetworkSession* in = nullptr, bool tabPage = false, bool placeholder = false);
     // The tab gets a placeholder page while it has no page (Extensions::syncTabs).
     void ensurePlaceholder(Tab&);
 
@@ -2054,14 +2698,29 @@ public:
     summit::BrowserProfiles profiles() const;
     ProfileLabel profileLabel() const;
     // url: a page to open there, instead of a new window.
-    std::string openProfile(const std::string& id, const std::string& url = {});
+    std::string openProfile(const std::string& id, const std::string& url = {}, bool isPrivate = false);
+    static std::string startSummit(const std::string& id, const std::vector<std::string>& arguments);
     std::string createProfile(const std::string& name, std::string& id);
     std::string deleteProfile(const std::string& id);
+    // Deletions that were cut short (#826), at the start.
+    void finishDeletions();
     bool profileRunning(const std::string& id) const;
     const std::filesystem::path& configDirectory() const { return fConfigDir; }
     const std::filesystem::path& dataDirectory() const { return fDataDir; }
     const std::filesystem::path& cacheDirectory() const { return fCacheDir; }
+    // The folder of Preferences, or the usual one with the reason why (#954).
+    summit::downloads::Place downloadPlace() const;
+    // Whether the last run crashed, asked once, in an ordinary window (#956).
+    void offerCrashReport();
+    // And a page of it, in the tab's own window.
+    void offerPageCrashReport(Tab&);
+    void askAboutCrash(WindowDelegate&, const summit::crash::Report&);
+    void neverAskAfterCrash();
+    // Preferences: empty for the usual folder. The reason when files cannot be
+    // saved there (nothing changes then), else empty.
+    std::string setDownloadFolder(const std::string& folder);
     std::string downloadDirectory() const;
+    std::string usualDownloadDirectory() const;
     // The address of the engine's Web Inspector server ("" when off): with
     // SUMMIT_INSPECTOR=1 in the environment the engine also serves the
     // inspector over HTTP on a local port (for another browser or computer).
@@ -2109,10 +2768,19 @@ private:
     friend class Pages;
     friend class Feeds;
     friend class LiveFolders;
+    friend class SiteForgetting;
     friend class Translation;
     Browser() = default;
     // The profile's spaces in order, made when first asked for (Spaces.cpp).
     mutable std::vector<summit::SpaceEntry> fSpaces;
+    // Where the profile's pins are, and those that the windows show (Pins.cpp).
+    std::vector<summit::PlacedPin> fPlacedPins;
+    // At once when the profile's pins are others: pinsChanged() comes later,
+    // and what draws until then must not look for a pin that is gone.
+    void placePins();
+    mutable std::map<std::string, uint64_t> fPinNumbers; // Window::ListedTab::id
+    uint64_t pinNumber(const std::string& id) const;
+    summit::PinMap fPinsShown;
     bool editSpace(const std::string& id, const std::function<bool(const std::string& id)>& edit);
     std::string open(WPEDisplay*);
     Tab& insertTab(Window&, std::unique_ptr<Tab>, size_t index, bool select);
@@ -2121,24 +2789,67 @@ private:
     void setUpSession(WebKitNetworkSession*);
     void giveTrackingPrevention(WebKitNetworkSession*);
     void destroyPage(Tab&, bool keepState);
+    // askPages: a page's answer (dialog: it wants a question; true: it was
+    // asked, and its answer is taken), its end, all answers, the question.
+    struct PageAsk;
+    std::vector<std::shared_ptr<PageAsk>> fPageAsks;
+    bool pageAnswered(Tab&, WebKitScriptDialog* dialog = nullptr);
+    void pageAskGone(Tab&);
+    void pagesAnswered(const std::shared_ptr<PageAsk>&);
+    void showPagesQuestion(const std::shared_ptr<PageAsk>&);
+    void cancelSwipe(Tab&);
+    void watchWheel(Tab&, bool);
     void configurePage(Tab&);
     void removeTab(Window&, Tab&);
     void scheduleBudgetCheck(int64_t deadline = 0);
     void enforceBudget();
     bool freezeExempt(const Tab&) const;
     void updateCoverage(Window&);
-    void showLoadError(Tab&, const char* uri, GError*);
+    void showLoadError(Tab&, const char* uri, GError*, bool scriptAsked = false, std::optional<RequestRoute::ProxyReach> = std::nullopt);
+    // The proxy of the page cannot be reached (#923).
+    void showProxyPage(Tab&, const std::string& url);
+    bool refusedByProxy(Tab&, WebKitPolicyDecision*);
     // Safe Browsing (#483): whether a navigation of the tab's page (its main
     // frame or a frame) to url is stopped as dangerous; a page's shows the
     // warning. A link of the warning (summit-safety:).
     bool stopDangerousNavigation(Tab&, const char* url, bool mainFrame);
     // A page or frame the filter lists block whole (#636), the same way.
     bool stopBlockedPage(Tab&, const char* url, bool mainFrame);
+    std::optional<summit::ContentBlockerService::PageBlock> pageBlock(const Tab&, const std::string& address) const;
+    summit::ContactQuestion questionBeforeContact(const Tab&, const std::string& url) const;
+    bool askBeforeContact(Tab&, const std::string& url);
     void safetyLink(Tab&, const std::string& link);
+    // Loads a page of Summit's own with such links (fSafetyToken), for url's
+    // address, unless the tab shows that very page.
+    void loadSafetyPage(Tab&, const std::string& html, const char* url);
+    // A form that would be sent again (#912): true when the decision is held,
+    // refused or used here. The rest: the question goes, without an answer;
+    // the form of a tab that shows it was not sent.
+    bool askToSendFormOverHttp(Tab&, WebKitPolicyDecision*, const std::string& url, const char* method);
+    bool holdFormResend(Tab&, WebKitPolicyDecision*, const std::string& url, bool mainFrame, const char* method);
+    void dropFormQuestion(Tab&);
+    void answerFormQuestion(Tab&, bool send);
+    void resendForm(Tab&);
     // A link page (the HTTPS-Only page, the certificate warning) whose links
     // carry a new token of the tab's.
     void showWarningPage(Tab&, const std::string& url, const std::string& title, const std::vector<std::string>& paragraphs,
-        const std::string& continueAction, const std::string& continueLabel);
+        const std::string& continueAction, const std::string& continueLabel, const std::string& firstAction = "back",
+        const std::string& firstLabel = "Go Back");
+    // The desktop's proxy script cannot be loaded: nothing goes out until it
+    // is there or the person goes on without it (DesktopScript).
+    bool stoppedByScript(WebKitNetworkSession*) const;
+    void showScriptPage(Tab&, const std::string& url, bool noAnswer = false);
+    bool waitsForScript(const Tab&) const;
+    void proxyScriptAnswered();
+    void retryOwnRequests();
+    // Summit's page about a load that failed, in place of the page at uri.
+    void loadErrorPage(Tab&, const std::string& html, const char* uri);
+    // Forget This Site (SiteStopping.cpp): the site's pages end, its data
+    // goes, its tabs load again.
+    void forgetSitePages(const std::string& site, std::shared_ptr<Clearing>);
+    void stopSite(const std::string& site, std::function<void(std::vector<uint64_t> frames)> done);
+    void startSite(const std::string& site, const std::vector<uint64_t>& frames);
+    void endPageOf(Tab&);
     // A page's certificate failed verification: the warning, or the
     // certificate trusted already given to the engine and the page loaded again.
     void certificateFailed(Tab&, const char* uri, GTlsCertificate*, GTlsCertificateFlags);
@@ -2147,7 +2858,7 @@ private:
     // for none.
     bool applySitePolicies(Tab&, WebKitPolicyDecision*, const char* url, const char* method);
     // Sites whose http pages the HTTPS-Only page's Continue let through.
-    std::set<std::string> fHttpAllowedSites;
+    summit::HttpsOnly fHttpsOnly;
     // Off the record (OffTheRecord.cpp): the hosts that ask for it (Brave's
     // list and the profile's request-otr.json; their subdomains too), those
     // visited normally since Summit started, and the visits there are.
@@ -2165,9 +2876,9 @@ private:
     void askOffTheRecord(Tab&, const std::string& url, const char* reason);
     void startOffTheRecord(Tab&, const std::string& url);
     void moveTabToVisit(Tab&, std::shared_ptr<OffTheRecordVisit>, const std::string& url);
-    // Save As destinations (saveLinkAs) by address, taken by the download's
-    // decide-destination.
-    std::map<std::string, std::string> fSaveAsTargets;
+    // Parts of a page (data: and blob:) about to be downloaded; true: ask where.
+    std::map<std::string, bool> fPagePartDownloads;
+    void askWhereToSave(WebKitDownload*, const std::filesystem::path& suggested);
     std::set<std::string> fOtrHosts, fOtrVisitedNormally;
     std::vector<std::weak_ptr<OffTheRecordVisit>> fOtrVisits;
     // Certificates given to the engine this run, by session (normal,
@@ -2181,6 +2892,8 @@ private:
         return tab.fContainer && !tab.fPrivate ? fAllowedContainerCertificates[tab.fContainer] : fAllowedCertificates[certificateSlot(tab)];
     }
     std::vector<Container> fContainers;
+    std::unique_ptr<summit::ContainerHistories> fContainerHistories;
+    void openContainerHistories();
     std::map<uint32_t, WebKitNetworkSession*> fContainerSessions;
     void loadContainers();
     // Tor windows (#556): the session, its pages' settings, tor's settings
@@ -2198,6 +2911,8 @@ private:
     void giveTorSettings();
     void torStateChanged(const TorState&);
     void endTorBrowsing();
+    // tor stops once no Tor window is open and no download of theirs runs.
+    void stopTorUnlessUsed();
     WebKitSettings* torPageSettings();
     void enforceTorPageSettings();
     // The Tor page (summit:tor) of a Tor tab: tor's progress, then its search;
@@ -2215,14 +2930,33 @@ private:
     // DuckDuckGo's onion service; nullopt for other addresses.
     static std::optional<std::string> torAddress(const std::string& text);
     void handlePermission(Tab&, WebKitPermissionRequest*);
+    // A page's question shows with its tab only, one at a time in a window; it
+    // waits while the tab is not on screen.
+    void updatePrompts();
+    // The tab on screen in this window that waits for the question's server
+    // behind other tabs, or null (updatePrompts).
+    const Tab* waitsBehind(const Window&, const SignInQuestion&);
+    void hidePrompts(const Tab&);
+    // Sign-in questions that need no answer any more.
+    void dropSignIns(const std::function<bool(const SignInQuestion&)>& gone);
+    // Its dialog was answered and closes by itself.
+    void signInClosed(WebKitAuthenticationRequest*);
+    // The page that asked is gone: refused, and nothing is kept.
+    // committed: another page shows, whose own sign-in was answered.
+    void refusePrompts(const Tab&, bool committed = false);
+    // A site's saved answer, if it has one that is still valid.
+    std::optional<bool> savedPermission(const std::string& permission, const std::string& origin);
     void updateIcon(Tab&);
     std::shared_ptr<BookmarkIcons> fSiteIcons = std::make_shared<BookmarkIcons>();
+    summit::BookmarkNode fIconsWanted; // the bar's pages, and the pins'
     void requestSiteIcons();
     void siteIconArrived(const std::string&, const Icon&);
     void changed(Tab&, unsigned changes);
     void endPrivateBrowsing();
     // containers: each tab's (#634), parallel to tabs (empty: none).
-    void recordClosed(std::vector<summit::PageRecord> tabs, bool window, size_t index, std::vector<uint32_t> containers = {});
+    // batch: the same for the tabs closed in one action (Profile).
+    void recordClosed(std::vector<summit::PageRecord> tabs, bool window, size_t index, std::vector<uint32_t> containers = {},
+        uint64_t* batch = nullptr);
     // Containers.cpp (#634, #635). The containers of closed tabs (by the
     // ClosedSession id of a closed tab, the closedWindowTabID of a closed
     // window's tab) and when they closed (monotonic seconds): they reopen
@@ -2234,6 +2968,8 @@ private:
     std::map<uint64_t, ClosedContainer> fClosedContainers;
     // After recordClosed: the newest entry's containers.
     void rememberClosedContainers(bool window, const std::vector<uint32_t>& containers);
+    // The containers of last run's closed tabs (#818), when the profile is read.
+    void loadClosedContainers();
     // A closed tab's container (by its key), taken from the list; 0 for none or one that is gone.
     uint32_t closedContainer(uint64_t key);
     // Closed tabs whose container drop says to (with when they closed) go
@@ -2262,8 +2998,30 @@ private:
     bool routeToContainer(Tab&, const std::string& url, bool redirect, bool formSubmission, bool userStarted);
     bool routedNavigation(Tab&, bool userStarted, bool redirect);
     bool fSafeMode = false, fSafeModeTaken = false, fKeepSavedSession = false;
+    // The saved session is this run's: its windows opened, or others were saved.
+    bool fSessionTaken = false;
+    // The session's windows still to open, in their order (openSessionWindows).
+    std::vector<summit::WindowSession> fWindowsToRestore;
+    size_t fWindowsRestored = 0; // in front of the first of them
+    uint64_t fRestoredFront = 0; // the window that opened first, their last
+    guint fRestoreSource = 0;
+    bool fRestoringNext = false;
+    void restoreNextWindow();
+    // The folder for downloads in the network process's sandbox, as it was
+    // at the start; empty without the sandbox.
+    std::filesystem::path fNetworkDownloads;
+    std::pair<uint64_t, uint64_t> fNetworkDownloadsID;
     // The windows' tabs changed (extensions learn of it soon).
     void tabsChanged();
+    summit::SharedTabs fShared;
+    bool fSharing = false;
+    bool share(Window&);
+    Tab* takePage(Tab&);
+    void copyRow(Tab&, const Tab&);
+    void publish(Window&);
+    void followShared(Window&);
+    bool releasePages(Window&);
+    summit::TabStrip stripOf(const Window&) const;
     // The keys held with a click (Control, Shift, Alt and Meta of its
     // WPEModifiers), and whether they are exactly link preview's (#645,
     // tabPreferences.linkPreviewClick).
@@ -2280,46 +3038,80 @@ private:
     WebKitSettings* pageSettings(Tab&, bool scriptsOff);
     // A page settings object made ready (created: its fixed choices too).
     void configureSettings(WebKitSettings*, bool created, bool isPrivate, bool scriptsOff);
-    // Hardened mode's choices (#456) given to the session, and to both
-    // sessions again after a change (sites no longer chosen are forgotten).
-    void giveHardened(WebKitNetworkSession*, bool raiseOnly = false);
+    // Hardened mode's choices (#456) given to the session, and to all of them
+    // but Tor's again after a change (sites no longer chosen are forgotten).
+    void giveHardened(WebKitNetworkSession*);
     void applyHardened();
     // The sites where the shield allows cross-site cookies (#483), given to
     // the normal session again after each change.
     void applyCrossSiteCookies();
     // Secure DNS and the rest of the session's network settings (#484).
+    // A session's way to the network, by Preferences and the extensions: its
+    // proxy, and secure DNS and the rest of the engine's network settings.
+    // refreshNetworkSettings gives it again to all but the Tor windows'.
+    void giveNetwork(WebKitNetworkSession*);
+    void giveOwnRequestWay();
+    // Names and passwords for proxies from the keyring.
+    ProxySignIns fSavedProxySignIns;
+    std::shared_ptr<AskedProxies> fAskedProxySignIns = std::make_shared<AskedProxies>();
+    ProxyChoice proxyChoice(WebKitNetworkSession*) const;
     void applyNetworkSettings(WebKitNetworkSession*);
     void refreshNetworkSettings();
     void prepareCertificateFiles();
+    // The "ct" of a network process's settings: what it checks certificates
+    // with, the authorities in the file `roots`.
+    std::string certificatePolicy(const std::string& roots) const;
     bool fWatchingNetwork = false;
     std::set<std::string> fHardenedSites;
     std::set<std::string> fFamiliarHosts;
     // When Summit quits (#328): the profile's clearOnQuit choices; the
-    // website data part waits for the engine briefly and is finished at the
-    // next start when it could not (clear-on-quit.json).
+    // website data part waits for the engine briefly. What was not cleared
+    // then, or after a crash all of it, goes at the next start (#819,
+    // QuitClearing.h).
     void clearOnQuit();
-    void resumeQuitClearing();
+    std::shared_ptr<Clearing> noteClearing(summit::quitclearing::Pending::Clearing);
+    int fClearings = 0; // under way
+    int fClearingErrors = 0; // the engine's; what it could not clear stays noted
+    std::unique_ptr<summit::quitclearing::Pending> fPending;
+    void clearLeftOver();
+    std::string fGivenUpText; // of what is not tried any more
+    bool sayWhatWasGivenUp();
+    void clearChosen(const summit::quitclearing::Work&, std::function<void()> done);
+    std::unique_ptr<summit::quitclearing::Note> fQuitNote;
+    bool fLeftOver = false, fHoldForClearing = false; // under way; pages wait for it
+    void clearSitesSince(int64_t since, int64_t until, bool usedBefore, summit::forgetting::SiteUses, std::function<void(const std::string& error)> done);
     void clearWebsiteData(unsigned types, std::set<std::string> kept, std::vector<std::string> sites, std::function<void()> done);
     void clearWebsiteDataOf(WebKitNetworkSession*, unsigned types, std::set<std::string> kept, std::vector<std::string> sites, std::function<void()> done);
     bool fQuitCleared = false;
     // Downloads a page starts by itself (#436): the second one without a
-    // click or key press in between waits for the user's answer, per site
-    // for the session.
+    // click or key press in between waits for the user's answer, per site,
+    // in windows of the same kind.
     bool holdDownload(WebKitDownload*);
     uint64_t fGestures = 1;
-    std::map<std::string, bool> fDownloadSites; // site: allowed
+    summit::PerBrowsingKind<std::map<std::string, bool>> fDownloadSites; // site: allowed
     std::map<uint64_t, uint64_t> fLastDownloadGesture; // tab id: fGestures then
-    std::map<std::string, std::vector<std::pair<uint64_t, std::string>>> fHeldDownloads; // site: tab id, address
+    summit::PerBrowsingKind<std::map<std::string, std::vector<std::shared_ptr<FileDownload>>>> fHeldDownloads; // by site
+    void guardFile(WebKitDownload*, WebKitNetworkSession*, std::unique_ptr<FileDownload>);
+    void fileFailed(WebKitDownload*, FileDownload&, bool byPerson);
+    void askAboutFile(uint64_t item, std::shared_ptr<FileDownload>);
 
     static Browser* sShared;
     summit::Profile fProfile;
     summit::ProfileWriter fWriter;
+    // Saving failed (the reason), or works again (empty): told to the person (#837).
+    void savingTrouble(const std::string& reason);
+    // What was removed while saving failed: still to be taken out of the copies.
+    std::vector<std::function<void(summit::Profile&)>> fScrubWhenSaved;
     UpdateStatus fUpdateStatus;
     void scheduleUpdateCheck(bool first);
+    void updateScheduledConnections();
     guint fUpdateSource = 0;
     bool fProfileWritable = true;
     std::filesystem::path fConfigDir, fDataDir, fCacheDir, fProfilePath;
-    std::string fCTLogList, fTLSRoots;
+    // Tor windows' authorities are Summit's own list, always.
+    std::string fCTLogList, fTLSRoots, fTorTLSRoots;
+    // The authorities of this computer that pages trust in this run (#1058).
+    std::vector<std::pair<std::string, std::shared_ptr<GTlsCertificate>>> fLocalAuthorities;
     bool fCertificateFilesChecked = false;
     WPEDisplay* fDisplay = nullptr;
     WebKitUserStyleSheet* fOverrideColorsSheet = nullptr;
@@ -2339,6 +3131,8 @@ private:
     WebKitSettings* fPrivateScriptsOffSettings = nullptr;
     std::vector<std::unique_ptr<Window>> fWindows;
     std::vector<std::unique_ptr<PermissionPrompt>> fPrompts;
+    std::vector<std::unique_ptr<SignInQuestion>> fSignIns;
+    guint fPromptsSource = 0;
     uint64_t fNextTabId = 1;
     guint fSaveSource = 0;
     bool fQuitting = false;
@@ -2354,14 +3148,40 @@ private:
     std::string fInspectorAddress;
     uint64_t fNextWindowId = 1000;
     Window* fFocused = nullptr;
+    Window* fOpeningOver = nullptr;
     std::unique_ptr<Extensions> fExtensions;
     std::unique_ptr<Downloads> fDownloads;
     std::unique_ptr<Protections> fProtections;
+    // The first pages after the start wait until the content blocker's lists
+    // are in use (#858), for two seconds at most; later ones never do. Pages
+    // also wait for the extensions that block to load (#1072, #1314).
+    using PolicyHandler = gboolean (*)(WebKitWebView*, WebKitPolicyDecision*, WebKitPolicyDecisionType, Tab*);
+    struct HeldNavigation {
+        uint64_t tab;
+        WebKitWebView* view; // only compared
+        WebKitPolicyDecision* decision;
+        PolicyHandler decide;
+        bool isPrivate;
+        bool lists, rules; // what it waits for
+        int64_t since;
+    };
+    bool holdForLists(Tab&, WebKitWebView*, WebKitPolicyDecision*, PolicyHandler);
+    void dropHeld(uint64_t tab);
+    bool releaseHeld(); // whether pages still wait
+    void heldEnded(Tab&);
+    std::vector<HeldNavigation> fHeld;
+    unsigned fHeldTimer = 0;
+    int64_t fListsWaitSince = 0, fStartedAt = 0;
+    summit::RulesClock fListsClock { 0 }; // from fListsWaitSince
+    bool fListsWaitOver = false, fListsSeenReady = false;
     std::unique_ptr<Passwords> fPasswords;
     std::unique_ptr<Passkeys> fPasskeys;
     std::unique_ptr<Vpn> fVpn;
     std::string fVpnTimeZone;
     std::string fNetworkPaused;
+    bool fSyncStopped = false; // by the pause: it goes on after it
+    bool fOwnWayGiven = false, fOwnStoppedByScript = false; // Summit's own requests
+    guint fScriptSource = 0;
     bool fNetworkLockWaived = false;
     void setNetworkPaused(const std::string&);
     std::unique_ptr<AutoFill> fAutoFill;
@@ -2383,6 +3203,8 @@ private:
     // network process's allocators: given back 5 s after the last page of a
     // burst goes, at most every 30 s (#620).
     void scheduleFreeMemoryRelease();
+    bool fTextFieldFocused = false;
+    std::optional<std::string> fSpellingLoaded; // Profile::spellingLanguage as the engine has it.
     guint fFreeMemorySource = 0;
     gint64 fLastFreeMemoryRelease = 0;
     void stopSync();
@@ -2390,11 +3212,14 @@ private:
     std::unique_ptr<Pages> fPages;
     std::unique_ptr<Feeds> fFeeds;
     std::unique_ptr<LiveFolders> fLiveFolders;
+    std::unique_ptr<SiteForgetting> fSiteForgetting;
     std::unique_ptr<Translation> fTranslation;
     std::unique_ptr<SinceLastVisit> fSinceLastVisit;
     std::unique_ptr<Look> fLook;
     std::unique_ptr<ElementPicker> fElementPicker;
     std::unique_ptr<PictureInPicture> fPictureInPicture;
+    std::unique_ptr<PageNotices> fPageNotices;
+    std::unique_ptr<NetworkStart> fNetworkStart;
     std::unique_ptr<PageTools> fPageTools;
     std::unique_ptr<VideoCodecs> fVideoCodecs;
     // Notification permissions: what the engine's processes know, and this
@@ -2424,6 +3249,11 @@ private:
     void unloadUnlessEdited(Tab&, int64_t idle, UnloadReason);
     void editedFormAnswer(uint64_t tab, WebKitWebView*, std::optional<bool> edited, int64_t idle, UnloadReason);
     summit::energy::Tab energyTab(const Tab&, int64_t now);
+    // What would end with the tab's page (#919), its forms asked now.
+    void askUnloadLosses(Tab&, std::function<void(summit::energy::Losses)>);
+    struct UnloadWork;
+    void askBeforeUnloading(const std::vector<uint64_t>& tabs, std::function<void(std::shared_ptr<UnloadWork>)>);
+    Tab* stillUnloadable(uint64_t tab, WebKitWebView*);
     // Memory Saver (#735, MemorySaver.cpp).
     void checkMemory(int64_t now);
     void saveMemory(const std::map<int, int64_t>& bytes);
@@ -2461,7 +3291,7 @@ private:
     WebKitWebsitePolicies* websitePolicies(bool tor = false, const std::string& url = { }, bool unrecorded = false);
 };
 
-// Preferences › General › Energy (#626): Energy Saver's modes (Profile::
+// Preferences › Browsing › Energy (#626): Energy Saver's modes (Profile::
 // energySaver's values, as air/OS's), and "Keep these sites awake" as text
 // (sites between commas or spaces, each normalized; empty ones dropped).
 struct EnergyModeChoice {
@@ -2469,7 +3299,8 @@ struct EnergyModeChoice {
     const char* label;
 };
 inline constexpr EnergyModeChoice kEnergyModes[] = { { "off", "Off" }, { "battery", "On battery" }, { "always", "Always" } };
-std::vector<std::string> ParseSiteList(const std::string& text);
+// notASite: the first word that is none, which the list leaves out.
+std::vector<std::string> ParseSiteList(const std::string& text, std::string* notASite = nullptr);
 std::string SiteListText(const std::vector<std::string>& sites);
 
 // The Linux Preferences page that has an air/OS Preferences section's

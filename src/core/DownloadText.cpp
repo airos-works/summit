@@ -126,6 +126,11 @@ std::string DownloadStatusText(const DownloadStatus& status)
 
 bool IsConnectionFailure(const std::string& domain, int32_t code)
 {
+    if (domain == "SummitProxyRefusal") return code >= 500; // the proxy could not reach the site
+    if (domain == "SummitProxy") return true; // the same, from a SOCKS proxy
+    // The network lock closed, or the proxy is another one: it goes on when
+    // it may, the way that is right by then.
+    if (domain == "SummitNetworkLock" || (domain == "SummitNetwork" && code == 3)) return true;
     if (domain != "CurlErrorDomain") return false;
     switch (code) {
     case 6: // CURLE_COULDNT_RESOLVE_HOST (the network is away)

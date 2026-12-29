@@ -4,11 +4,15 @@
 
 #include "Browser.h"
 #include "Protections.h"
+#include "WorldScripts.h"
+#include "core/LogText.h"
 #include "core/OwnConnections.h"
 #include "core/NetworkSettings.h"
+#include "core/OwnRequest.h"
 #include "core/PageLanguage.h"
 #include "core/Profile.h"
 #include "core/ExtensionPrivacy.h"
+#include "core/ScriptTask.h"
 #include "core/TranslationModels.h"
 
 #include <curl/curl.h>
@@ -58,8 +62,7 @@ const std::string& DocumentScript()
 
 std::string CurrentURL(const Tab& tab)
 {
-    const char* current = tab.view() ? webkit_web_view_get_uri(tab.view()) : nullptr;
-    return current ? current : tab.url();
+    return tab.url();
 }
 
 bool IsWeb(const std::string& url)
@@ -184,52 +187,76 @@ void FetchModel(const summit::TranslationModelFile& model, const std::filesystem
     // Summit's own connections (#625): said where the download was asked for.
     if (!summit::OwnConnectionAllowed("translation-models"))
         throw std::runtime_error(summit::OwnConnectionOffText("translation-models"));
-    static std::once_flag initialized;
-    std::call_once(initialized, [] { curl_global_init(CURL_GLOBAL_DEFAULT); });
-    std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
-    if (!curl)
+    summit::network::OwnRequest request(model.url);
+    auto* handle = request.Handle();
+    if (!handle)
         throw std::runtime_error("Could not start the language download.");
-    auto* handle = curl.get();
-    curl_easy_setopt(handle, CURLOPT_URL, model.url.c_str());
-    summit::network::ApplyToCurl(handle, model.url);
-    curl_easy_setopt(handle, CURLOPT_USERAGENT, summit::network::kBackgroundUserAgent);
-    curl_easy_setopt(handle, CURLOPT_SSLVERSION, static_cast<long>(CURL_SSLVERSION_TLSv1_2));
-    curl_easy_setopt(handle, CURLOPT_PROTOCOLS_STR, "https");
-    curl_easy_setopt(handle, CURLOPT_REDIR_PROTOCOLS_STR, "https");
-    curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(handle, CURLOPT_MAXREDIRS, 4L);
+    request.Protocols("https", "https", 4);
+    request.Body(WriteModel, &transfer);
+    request.TimeLimit(std::chrono::seconds(180));
     curl_easy_setopt(handle, CURLOPT_ACCEPT_ENCODING, "");
     curl_easy_setopt(handle, CURLOPT_CONNECTTIMEOUT, 15L);
-    curl_easy_setopt(handle, CURLOPT_TIMEOUT, 180L);
     curl_easy_setopt(handle, CURLOPT_LOW_SPEED_LIMIT, 1024L);
     curl_easy_setopt(handle, CURLOPT_LOW_SPEED_TIME, 30L);
-    curl_easy_setopt(handle, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(handle, CURLOPT_FAILONERROR, 1L);
-    // Summit's libcurl has no bundle path: the distribution's roots.
-    for (const char* bundle : { "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem",
-             "/etc/ssl/cert.pem" }) {
-        if (access(bundle, R_OK) == 0) {
-            curl_easy_setopt(handle, CURLOPT_CAINFO, bundle);
-            break;
-        }
-    }
-    curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, WriteModel);
-    curl_easy_setopt(handle, CURLOPT_WRITEDATA, &transfer);
     curl_easy_setopt(handle, CURLOPT_XFERINFOFUNCTION, TransferProgress);
     curl_easy_setopt(handle, CURLOPT_XFERINFODATA, &transfer);
     curl_easy_setopt(handle, CURLOPT_NOPROGRESS, 0L);
-    const auto result = curl_easy_perform(handle);
-    long status = 0;
-    curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &status);
+    const auto result = request.Perform();
     if (transfer.cancelled)
         throw std::runtime_error("Translation cancelled.");
-    if (result != CURLE_OK || status != 200)
+    if (result != CURLE_OK || request.Status() != 200)
         throw std::runtime_error("Could not download language files. Check your connection and try again.");
     if (transfer.count != model.size || std::fflush(transfer.file) || !VerifiedFile(path, model, transfer.cancelled))
         throw std::runtime_error("The downloaded language file failed verification. Please try again.");
 }
 
 } // namespace
+
+// On a thread of its own: the work's files are there and right, downloaded
+// where they are not. What went wrong, or "".
+std::string Translation::Prepare(Work& work, bool localOnly, const std::function<void(uint64_t bytes, uint64_t total)>& progress)
+{
+    try {
+        std::filesystem::create_directories(work.cache);
+        uint64_t total = 0, preceding = 0;
+        for (const auto& [hash, model] : work.files)
+            total += model.size;
+        for (const auto& [hash, model] : work.files) {
+            if (work.cancelled)
+                return {};
+            const auto path = work.cache / hash;
+            if (!VerifiedFile(path, model, work.cancelled)) {
+                if (localOnly)
+                    throw std::runtime_error("The language files need to be downloaded again. Choose Translate to continue.");
+                auto temporary = (work.cache / (hash + ".part-XXXXXX")).string();
+                const int fd = mkstemp(temporary.data());
+                if (fd < 0)
+                    throw std::runtime_error("Could not create the language cache file.");
+                struct Remove {
+                    const std::string& path;
+                    ~Remove() { unlink(path.c_str()); }
+                } remove { temporary };
+                std::unique_ptr<FILE, decltype(&std::fclose)> file(fdopen(fd, "w+b"), std::fclose);
+                if (!file) {
+                    close(fd);
+                    throw std::runtime_error("Could not write the language cache file.");
+                }
+                Transfer transfer { file.get(), work.cancelled, 0, model.size, preceding, total, progress };
+                FetchModel(model, temporary, transfer);
+                file.reset();
+                if (work.cancelled)
+                    return {};
+                std::filesystem::rename(temporary, path);
+            }
+            preceding += model.size;
+            progress(preceding, total);
+        }
+    } catch (const std::exception& exception) {
+        return exception.what();
+    }
+    return {};
+}
 
 // ---------------------------------------------------------------- the browser's side
 
@@ -252,21 +279,69 @@ Translation::~Translation()
     *fAlive = false;
     if (fTick)
         g_source_remove(fTick);
+    cancelPack();
     cancelTranslator();
 }
 
 std::vector<std::string> Translation::languages()
 {
-    std::set<std::string> codes;
-    for (const auto& model : Models()) {
-        codes.insert(model.from);
-        codes.insert(model.to);
-    }
-    std::vector<std::string> result(codes.begin(), codes.end());
-    std::sort(result.begin(), result.end(), [](const auto& a, const auto& b) {
-        return summit::TranslationLanguageName(a) < summit::TranslationLanguageName(b);
-    });
-    return result;
+    return summit::TranslationLanguages(Models());
+}
+
+std::vector<summit::LanguagePack> Translation::packs() const
+{
+    return summit::LanguagePacks(Models(), Cache(fBrowser));
+}
+
+void Translation::downloadPack(const std::string& code)
+{
+    if (fPackWork)
+        return;
+    const auto packs = this->packs();
+    const auto pack = std::find_if(packs.begin(), packs.end(), [&](const auto& pack) { return pack.code == code; });
+    if (pack == packs.end() || pack->downloaded || pack->models.empty())
+        return;
+    fPackWork = std::make_shared<Work>();
+    fPackWork->cache = Cache(fBrowser);
+    for (const auto& model : pack->models)
+        for (const auto& file : model.files)
+            fPackWork->files.emplace(file.sha256, file);
+    fPack = { code, 0, pack->size, {} };
+    std::weak_ptr<bool> alive = fAlive;
+    std::thread([this, work = fPackWork, alive] {
+        const auto error = Prepare(*work, false, [this, alive, work](uint64_t bytes, uint64_t total) {
+            OnMain(alive, [this, work, bytes, total] {
+                if (fPackWork == work)
+                    fPack.bytes = bytes, fPack.total = total;
+            });
+        });
+        OnMain(alive, [this, work, error] {
+            if (fPackWork != work)
+                return;
+            fPackWork.reset();
+            fPack = { {}, 0, 0, error };
+        });
+    }).detach();
+}
+
+void Translation::cancelPack()
+{
+    if (fPackWork)
+        fPackWork->cancelled = true;
+    fPackWork.reset();
+    fPack = {};
+}
+
+std::string Translation::removePack(const std::string& code)
+{
+    // Not under a download, nor under a translator that may still read them.
+    if (fPackWork)
+        return "A language is still downloading.";
+    if (fBusy)
+        return "A page is being translated. Try again when it is done.";
+    fPack.error.clear();
+    const auto freed = summit::RemoveLanguagePack(Models(), code, Cache(fBrowser));
+    return languageName(code) + " removed, " + std::to_string((freed + 500000) / 1000000) + " MB freed";
 }
 
 std::string Translation::languageName(const std::string& code)
@@ -277,7 +352,7 @@ std::string Translation::languageName(const std::string& code)
 Tab* Translation::findTab(uint64_t id) const
 {
     for (const auto& window : fBrowser.windows())
-        if (Tab* tab = window->find(id))
+        if (Tab* tab = window->find(id); tab && !tab->mirror())
             return tab;
     return nullptr;
 }
@@ -363,18 +438,19 @@ void Translation::script(Tab& tab, const char* action, const std::string& expres
         return;
     state.request = ++fNextRequest;
     state.action = action;
-    const auto source = (library ? DocumentScript() + "\n" : std::string()) + "JSON.stringify(" + expression + ")";
+    // It changes the page's text: in a task of its own.
+    const auto source = summit::ScriptInOwnTask(library ? DocumentScript() : std::string(), "JSON.stringify(" + expression + ")");
     struct Context {
         std::weak_ptr<bool> alive;
         Translation* translation;
         uint64_t tab, generation, request;
     };
     auto* context = new Context { fAlive, this, tab.id(), state.generation, state.request };
-    webkit_web_view_evaluate_javascript(tab.view(), source.c_str(), source.size(), kWorld, nullptr, nullptr,
+    webkit_web_view_call_async_javascript_function(tab.view(), source.c_str(), source.size(), nullptr, HeldWorld(kWorld), nullptr, nullptr,
         [](GObject* object, GAsyncResult* result, gpointer data) {
             std::unique_ptr<Context> context(static_cast<Context*>(data));
             g_autoptr(GError) error = nullptr;
-            g_autoptr(JSCValue) value = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(object), result, &error);
+            g_autoptr(JSCValue) value = webkit_web_view_call_async_javascript_function_finish(WEBKIT_WEB_VIEW(object), result, &error);
             auto alive = context->alive.lock();
             if (!alive || !*alive)
                 return;
@@ -395,7 +471,7 @@ void Translation::script(Tab& tab, const char* action, const std::string& expres
                 text = string ? string : "";
             }
             if (error && g_getenv("SUMMIT_TRACE_TRANSLATION"))
-                g_printerr("Summit translation: %s failed: %s\n", action.c_str(), error->message);
+                g_printerr("Summit translation: %s failed: %s\n", log::Plain(action), log::Plain(error->message));
             self->scriptResult(*tab, state, action, text, !value || error);
         }, context);
 }
@@ -646,7 +722,7 @@ void Translation::cancel(Tab& tab, bool invalidated)
     }
     if (!invalidated && !pending.empty() && tab.view()) {
         const auto source = "globalThis.__summitTranslation?.fail(" + std::to_string(state.epoch) + "," + pending.dump() + ")";
-        webkit_web_view_evaluate_javascript(tab.view(), source.c_str(), source.size(), kWorld, nullptr, nullptr, nullptr, nullptr);
+        webkit_web_view_evaluate_javascript(tab.view(), source.c_str(), source.size(), HeldWorld(kWorld), nullptr, nullptr, nullptr, nullptr);
     }
     state.pendingIDs.clear();
     state.aheadGroups.clear();
@@ -1003,48 +1079,9 @@ uint64_t Translation::prepareModels(const std::vector<summit::TranslationModel>&
     const uint64_t job = fJob;
     std::weak_ptr<bool> alive = fAlive;
     std::thread([this, work = fWork, alive, job, localOnly] {
-        std::string error;
-        try {
-            std::filesystem::create_directories(work->cache);
-            uint64_t total = 0, preceding = 0;
-            for (const auto& [hash, model] : work->files)
-                total += model.size;
-            for (const auto& [hash, model] : work->files) {
-                if (work->cancelled)
-                    return;
-                const auto path = work->cache / hash;
-                if (!VerifiedFile(path, model, work->cancelled)) {
-                    if (localOnly)
-                        throw std::runtime_error("The language files need to be downloaded again. Choose Translate to continue.");
-                    auto temporary = (work->cache / (hash + ".part-XXXXXX")).string();
-                    const int fd = mkstemp(temporary.data());
-                    if (fd < 0)
-                        throw std::runtime_error("Could not create the language cache file.");
-                    struct Remove {
-                        const std::string& path;
-                        ~Remove() { unlink(path.c_str()); }
-                    } remove { temporary };
-                    std::unique_ptr<FILE, decltype(&std::fclose)> file(fdopen(fd, "w+b"), std::fclose);
-                    if (!file) {
-                        close(fd);
-                        throw std::runtime_error("Could not write the language cache file.");
-                    }
-                    Transfer transfer { file.get(), work->cancelled, 0, model.size, preceding, total,
-                        [this, alive, job](uint64_t bytes, uint64_t total) {
-                            OnMain(alive, [this, job, bytes, total] { modelsProgress(job, bytes, total); });
-                        } };
-                    FetchModel(model, temporary, transfer);
-                    file.reset();
-                    if (work->cancelled)
-                        return;
-                    std::filesystem::rename(temporary, path);
-                }
-                preceding += model.size;
-                OnMain(alive, [this, job, preceding, total] { modelsProgress(job, preceding, total); });
-            }
-        } catch (const std::exception& exception) {
-            error = exception.what();
-        }
+        const auto error = Prepare(*work, localOnly, [this, alive, job](uint64_t bytes, uint64_t total) {
+            OnMain(alive, [this, job, bytes, total] { modelsProgress(job, bytes, total); });
+        });
         if (!work->cancelled)
             OnMain(alive, [this, job, error] { modelsReady(job, error); });
     }).detach();
@@ -1088,7 +1125,7 @@ void Translation::startView()
         fOrigin += "0123456789abcdef"[byte & 15];
     }
     fOrigin += "/";
-    fSession = webkit_network_session_new_ephemeral();
+    fSession = fBrowser.makeSession(Browser::SessionKind::Offline);
     WebKitUserContentManager* manager = webkit_user_content_manager_new();
     webkit_user_content_manager_register_script_message_handler_with_reply(manager, "summitTranslation", nullptr);
     g_signal_connect(manager, "script-message-with-reply-received::summitTranslation",
@@ -1137,7 +1174,7 @@ void Translation::serve(WebKitURISchemeRequest* request)
     }
     const auto path = url.substr(fOrigin.size());
     if (g_getenv("SUMMIT_TRACE_TRANSLATION"))
-        g_printerr("Summit translation resource: %s\n", path.c_str());
+        g_printerr("Summit translation resource: %s\n", log::Plain(path));
     static const std::map<std::string, std::pair<const char*, const char*>> resources {
         { "index.html", { "translation/index.html", "text/html; charset=utf-8" } },
         { "service.js", { "translation/service.js", "text/javascript" } },
@@ -1238,7 +1275,7 @@ void Translation::javascriptResult(uint64_t job, int kind, JSCValue* value, GErr
         return;
     if (error || !value || !jsc_value_is_string(value)) {
         if (g_getenv("SUMMIT_TRACE_TRANSLATION"))
-            g_printerr("Summit translation: translator failed: %s\n", error ? error->message : "no result");
+            g_printerr("Summit translation: translator failed: %s\n", error ? log::Private(error->message) : "no result");
         cancelTranslator();
         report("error", "The local translator could not process this page. Please try again.");
         return;

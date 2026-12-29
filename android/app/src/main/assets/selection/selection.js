@@ -58,12 +58,14 @@
     if (!rects.length) return null;
     const first = rects[0], last = rects[rects.length - 1];
     const bounds = range.getBoundingClientRect();
+    const start = range.startContainer, element = start.nodeType === Node.ELEMENT_NODE ? start : start.parentElement;
     const [startX, startY] = toView(first.left, first.bottom);
     const [endX, endY] = toView(last.right, last.bottom);
     const [left, top] = toView(bounds.left, bounds.top);
     const [right, bottom] = toView(bounds.right, bounds.bottom);
     return {
       text: selection.toString(),
+      language: String(element?.closest('[lang]')?.getAttribute('lang') || '').slice(0, 40),
       startX, startY, startHeight: first.height * scale(),
       endX, endY, endHeight: last.height * scale(),
       left, top, right, bottom,

@@ -1,0 +1,12 @@
+# A system newer than the build's (Dockerfile: Ubuntu 24.04), with what the
+# AppImage leaves to the system (appimage.sh, HOST_LIBS), to start the AppImage
+# on (appimage-start-test.sh). libxkbcommon is here because every desktop has
+# it: the AppImage must use its own (#926). Nothing else of what Summit needs.
+FROM ubuntu:26.04
+
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    xvfb dbus python3 fontconfig fonts-dejavu-core \
+    libgl1 libegl1 libgles2 libgbm1 libgl1-mesa-dri libglx-mesa0 libvulkan1 libva-drm2 libva-x11-2 libudev1 \
+    libx11-6 libx11-xcb1 libwayland-client0 libwayland-server0 libglib2.0-0t64 libfreetype6 libharfbuzz0b \
+    libpulse0 libasound2t64 libpipewire-0.3-0t64 libgnutls30t64 libxkbcommon0 \
+ && rm -rf /var/lib/apt/lists/*

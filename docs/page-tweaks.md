@@ -2,7 +2,8 @@
 
 A site's own look, chosen by the user and kept for that site: the
 paintbrush button after the address field (air/OS; next to Shields on GNOME
-and KDE) or **View › Page Tweaks…** opens a panel for the current site.
+and KDE) or **View › Page Tweaks…** (Windows: **Page › Page tweaks** in the menu)
+opens a panel for the current site.
 The ideas come from Orion's Page Tweaks and Arc's Boosts; the code is
 Summit's own.
 
@@ -16,9 +17,11 @@ Summit's own.
 | **Edit Text** | `document.designMode` on or off for the page that is shown, until it is loaded again. Not kept. |
 | **Hidden elements** | The site's element-hiding rules from Block Element… (My filters in the content blocker, #320), with how many elements each matches on the page now; **Show Again** removes a rule. |
 | **Custom CSS** | Any CSS for the site, after the tweaks above. For safety it cannot load anything: `url()`, `image-set()`, `image()`, `cross-fade()`, `element()`, `src()` and `expression()` become `none`, and `@import`, backslashes (escapes) and NUL characters are removed. At most 32 KB. |
+| **JavaScript** | Code to run in the top document after the page loads. The limit is 32 KiB. |
 
 **Reset Site** removes all of the site's tweaks (hidden elements stay: they
-are My filters' rules).
+are My filters' rules). On air/OS the button then says **Undo Reset** until the
+next change or until the panel closes; on Linux a notice offers Undo.
 
 ## Which pages
 
@@ -28,11 +31,27 @@ its frames for the style sheet and in the main frame for the scripts. Other
 sites are not touched and pay nothing: the engine gives each host's style
 sheet and script only to pages whose address matches `*://host/*`.
 
+## Site scripts
+
+Only use scripts you trust. A script has a separate JavaScript world, but
+can still read and change the page, including form fields. It can make
+network requests. Check the host and review the entire script before
+selecting **Run on this device** and **Apply script**. Apply runs enabled
+code on the current page. A syntax error or an exception thrown during
+that call appears in the panel. Reload to undo changes to the document
+after disabling a script.
+
+Sync carries the source. Each device keeps its own approval for that host
+and that exact source. A new or changed script from Sync stays off until
+you approve it here. **Also in private** opts in on this device only.
+Scripts never run in Tor windows or on off-the-record visits requested
+by a site.
+
 ## Kept and synced
 
 Tweaks are kept in the profile (`pageTweaks` in profile.json, by host) and
 travel with Sync as a setting. Forget This Site removes the site's tweaks.
-Private windows and off-the-record visits apply the tweaks already kept
+Private windows and off-the-record visits apply the other tweaks already kept
 but do not change them (the panel says so). Tor windows apply none: a look
 of the user's own (a font, events a page never receives) is something a
 site could notice, and it would tie a Tor visit to the usual profile. At
@@ -41,7 +60,7 @@ most 2000 sites.
 ## Without a flash
 
 The style sheet is a user style sheet that the engine adds to the page
-before its first style resolution, and the scripts run at document start,
+before its first style resolution, and the built-in scripts run at document start,
 so a site with Dark on is dark from its first paint, with no flash of the
 light page (checked on air/OS with screen grabs 10 ms apart: the test
 page's first frame is already dark). The text size is set on the tab when
@@ -73,6 +92,8 @@ page's next load.
   gives the root plain black text and links plain link colours, which the
   page's own colours override.
 - air/OS: `src/ui/BrowserWindowPageTweaks.cpp` and `src/ui/PageTweaksPanel.cpp`.
+- Windows: `windows/PageTweaks.cpp`; the menu's Page part or the address field
+  opens the panel in a window of its own. The scripts run when a page arrives.
 - GNOME and KDE (`linux/common/Look.cpp`, `linux/*/BrowserWindowLook.cpp`):
   `WebKitUserStyleSheet` and `WebKitUserScript` with an allow list, in the
   page's world. The text size is the page's text zoom beside its page zoom
@@ -119,7 +140,7 @@ appearance, sites that stay light get the dark style of Page Tweaks above.
   history and Forget This Site remove it. It is never synced.
   A page of the browser's own about an address that did not load says nothing
   about its site: Linux marks these with `data-summit-page` on the root element.
-- A dark page of a light site is left alone (`data-summit-dark="off"` on its root
+- A dark page of a light site is left alone (`data-page-colors="off"` on its root
   element); three in a row make it a dark site.
 - Private windows start with nothing remembered, since a page can find out that
   it is painted dark and so that it was visited before. Tor windows never do it.
@@ -127,11 +148,18 @@ appearance, sites that stay light get the dark style of Page Tweaks above.
 - The style turns the lightness of every colour, so a part that is dark by
   itself (a dark head or menu, the shade behind a dialog) would become light, and
   text over a picture hard to read. The script marks such parts
-  (`data-summit-dark="keep"`) and the light parts in them (`"turn"`), and the
-  style follows the marks. It looks only at what is near the view, before the
-  first paint on known sites, then after loading, scrolling, a click, a new size
+  (`data-page-colors="keep"`) and the light parts in them (`"turn"`), and the
+  style follows the marks. It looks only at what is near the view: on known
+  sites before each frame that shows something new, until a second after the
+  page has loaded, then after scrolling, a click, a new size
   or an addition by the page, less often while nothing changes. A pass took 2 to 26 ms
   in an Android emulator (pages of 270 to 5,900 elements).
+- The page's own ground is marked in the same way, on `html` and on `body`. It
+  fills the view while only the head of a page has arrived: nasa.gov paints
+  `html` black and was white for up to a second, python.org paints `body` dark
+  blue and was light blue.
+- A page that changes every property slowly (`transition: all`) would change
+  over to its marks slowly too, so the script ends those transitions.
 - Fields and buttons without colours of the page get their dark look
   (`color-scheme: dark`); Page Tweaks' Dark does this too, but has no marks.
 - Known limits: a black icon that is a picture stays black, and a page inside a
@@ -140,7 +168,16 @@ appearance, sites that stay light get the dark style of Page Tweaks above.
 On air/OS and Haiku (`src/ui/BrowserWindowDarkPages.cpp`) the setting is in
 Preferences › General and in View › Dark Pages, and View › Dark Page on This Site
 changes the site. The dark appearance is the system's (a dark panel or document
-colour), and open pages follow a change of it at once.
+colour), and open pages follow a change of it at once. The view
+itself is dark until a page has painted (`BWebKitView::SetEmptyViewColor`).
+
+On Windows (`windows/PageTools.cpp`) the setting is in Preferences › Browsing and
+in the Summit menu's Page › Dark pages, with Dark page on this site below it. The
+dark appearance is Windows' app mode. Ordinary and private windows have user
+content of their own, so a private window's findings go with the last of them.
+There are no Page Tweaks on Windows yet. A site that is turned dark by hand
+although it was taken for dark gets their dark style there too, while Dark Pages
+is on.
 
 Checked on air/OS on 23 December 2026 with 20 sites in the dark appearance, on a
 first visit and on a second. Six were dark by themselves and left alone
@@ -158,6 +195,19 @@ had a dark version and were left alone (example.com, GitHub, MDN, YouTube, Steam
 Discord, Lobsters, Haiku, Reddit), the others (Wikipedia, BBC, GOV.UK, Stack
 Overflow, Python, Arch Linux, Debian, W3C, kernel.org, Hacker News, Rust,
 Apple, The Guardian) were recognised as light, before and after the style.
+
+Checked again on GNOME and KDE on 23 December 2026 with recordings of 23 sites,
+in windows with software drawing, the screen sampled about every 20 ms: at the
+second visit at most 4 % of the page was light at any time, except on apple.com
+(77 %, pages made of background pictures, which keep their colours). nasa.gov
+stayed dark in 20 later visits and python.org in 10. A first visit is light
+until the page is recognised.
+
+Checked on Windows 11 on 23 December 2026 with the same 20 sites, Dark Pages on
+and off. On: at the second visit at most a seventh of the page was light at any
+time, but for the BBC (37 %, its light placeholder pictures), The Guardian (36 %
+for 78 ms) and OpenStreetMap (72 %, the map itself). Off: every site had its own
+look. A full-screen video keeps its colours either way.
 
 Checked in Summit for Android on 23 December 2026 with 20 sites: 13 light ones
 (those above without GOV.UK, W3C and Rust, with CNN, Amazon and GNU) were

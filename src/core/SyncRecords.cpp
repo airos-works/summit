@@ -49,6 +49,7 @@ void VisitPreferences(A& from, B& to, Visitor visit)
     FIELD(showBookmarksBar);
     FIELD(verticalTabs);
     FIELD(verticalTabsCollapsed);
+    FIELD(addressInSidebar);
     FIELD(spaces);
     FIELD(showVpnButton);
     FIELD(zoomTextOnly);
@@ -61,7 +62,9 @@ void VisitPreferences(A& from, B& to, Visitor visit)
     FIELD(pageTweaks);
     FIELD(selectionSearchButton);
     FIELD(hideToolbarWhileScrolling);
+    FIELD(pullToReload);
     FIELD(popUps);
+    FIELD(smallWindowsAbove);
     FIELD(autoPictureInPicture);
     FIELD(darkPages);
     FIELD(spellingLanguage);
@@ -122,7 +125,7 @@ Setting SettingKind(std::string_view field)
 {
     // Spaces (#629): one record per space, by its id.
     if (field == "siteShields" || field == "siteZoom" || field == "spaces" || field == "pageTweaks"
-        || field == "customEngines") return Setting::Values;
+        || field == "customEngines" || field == "pins" || field == "spaceThemes") return Setting::Values;
     if (field == "passwordNever" || field == "crossSiteCookieSites" || field == "contentBlockingOff"
         || field == "fingerprintingOff" || field == "translationSites") return Setting::Sites;
     // "Always open this site in" (#683): the container by its name, as its
@@ -194,13 +197,27 @@ void CopyPreferences(const Profile& from, Profile& to)
     to.network.gpc = from.network.gpc;
     to.hardenedEverywhere = from.hardenedEverywhere;
     to.hardenUnfamiliar = from.hardenUnfamiliar;
+    // Not in the list below: a profile may not have pins of its own yet.
+    to.pins = from.pins;
+    to.pinsKept = from.pinsKept;
+    to.pinsJoined = from.pinsJoined;
+    to.spaceThemesLost = from.spaceThemesLost;
+    const auto previous = std::move(to.pageTweaks);
     VisitPreferences(from, to, [](const char*, auto& src, auto& dst) { dst = src; });
+    for (auto& [host, tweak] : to.pageTweaks) {
+        auto local = previous.find(host);
+        const bool same = local != previous.end() && !tweak.script.empty() && local->second.script == tweak.script;
+        tweak.runScript = same && local->second.runScript;
+        tweak.runInPrivate = tweak.runScript && local->second.runInPrivate;
+    }
 }
 
 bool EqualPreferences(const Profile& a, const Profile& b)
 {
     bool equal = a.translation == b.translation && a.network.gpc == b.network.gpc && a.network.partition == b.network.partition;
     equal &= a.hardenedEverywhere == b.hardenedEverywhere && a.hardenUnfamiliar == b.hardenUnfamiliar;
+    equal &= a.pinsKept == b.pinsKept && a.pinsJoined == b.pinsJoined && a.pins == b.pins;
+    equal &= a.spaceThemesLost == b.spaceThemesLost;
     VisitPreferences(a, b, [&](const char*, auto& lhs, auto& rhs) { equal &= lhs == rhs; });
     return equal;
 }
@@ -312,10 +329,17 @@ Rows Collect(const Snapshot& source, uint32_t categories, Checkpoint& state)
         VisitPreferences(profile, profile, [&](const char* name, auto&, auto&) {
             CollectSetting(rows, name, data.at(name));
         });
+        // In memory they are the spaces' (#1035).
+        CollectSetting(rows, "spaceThemes", data.at("spaceThemes"));
         auto translation = data.at("translation");
         CollectSetting(rows, "translationSites", translation.at("neverSites"));
         translation.erase("neverSites");
         rows["s/translation"] = std::move(translation);
+        if (profile.pinsKept) {
+            auto pins = data.at("pins");
+            for (const auto& [id, pin] : profile.pins) if (!PinTravels(pin)) pins.erase(id);
+            CollectSetting(rows, "pins", pins);
+        }
         rows["s/gpc"] = profile.network.gpc;
         rows["s/partition"] = profile.network.partition;
         // One choice, one revision. Two independent booleans could let
@@ -464,6 +488,7 @@ uint32_t Difference(const Profile& a, const Profile& b, uint32_t groups)
 void Materialize(MergeResult& result, const Snapshot& input, const Rows& rows, uint32_t groups)
 {
     auto doc = EmptyProfile();
+    doc["spaceThemes"] = Json::object();
     auto& out = result.snapshot;
     auto forms = Json::array();
     for (const auto& [id, value] : rows) {
@@ -530,6 +555,10 @@ void Materialize(MergeResult& result, const Snapshot& input, const Rows& rows, u
         if (!PortableHome(input.profile.homeURL)) profile.homeURL = input.profile.homeURL;
         profile.translation.history = input.profile.translation.history;
         profile.containerRules = MergeContainerRules(input.profile.containerRules, profile.containerRules);
+        // Without records there are no pins, which is not the same as a
+        // profile that has none of its own yet.
+        profile.pinsKept = profile.pinsJoined = input.profile.pinsKept;
+        for (const auto& [id, pin] : input.profile.pins) if (!PinTravels(pin)) profile.pins.emplace(id, pin);
     }
     if ((groups & Bookmarks) && profile.bookmarks.Count() + profile.bookmarks.FolderCount() + profile.bookmarks.SeparatorCount()
             != result.next.bookmarkIDs.size())
@@ -688,11 +717,210 @@ Json Archive::Encode() const
     return {{"version", 1}, {"seen", seen}, {"rows", std::move(entries)}};
 }
 
-MergeResult Merge(Archive& archive, const Checkpoint& checkpoint, const Snapshot& input, uint32_t categories,
+bool SameRecords(const Checkpoint& a, const Checkpoint& b, uint32_t categories)
+{
+    const auto selected = [&](const Checkpoint& state) {
+        std::vector<std::pair<std::string_view, std::string_view>> rows;
+        for (const auto& row : state.baseline)
+            if (Group(row.first) & categories) rows.emplace_back(row.first, row.second);
+        return rows;
+    };
+    return selected(a) == selected(b);
+}
+
+void StartAgain(Checkpoint& state, const Archive& archive, const Snapshot& input, uint32_t categories)
+{
+    std::erase_if(state.baseline, [&](const auto& row) { return (Group(row.first) & categories) != 0; });
+    // A sign-in saved since then stays, also if it was deleted elsewhere once.
+    state.initialized &= ~(categories & kProfileData);
+    if (!(categories & Bookmarks)) return;
+    // The numbers of the bookmarks may stand for others now. One keeps its
+    // identifier only if the vault has the same bookmark under it; else it
+    // gets that of the same one in the same folder, or a new one.
+    const auto before = std::exchange(state.bookmarkIDs, {});
+    const auto identity = [](const Json& item, bool folder) {
+        return folder ? "folder:" + item.at("title").get<std::string>()
+            : item.contains("url") ? "url:" + item.at("url").get<std::string>() : std::string("separator");
+    };
+    std::map<std::pair<std::string, std::string>, std::vector<std::pair<uint32_t, std::string>>> places;
+    for (const auto& [id, row] : archive.rows)
+        if (id[0] == 'b' && !row.value.is_null())
+            places[{row.value.at("parent").get<std::string>(), identity(row.value, row.value.value("folder", false))}]
+                .emplace_back(row.value.at("position").get<uint32_t>(), id.substr(2));
+    for (auto& [place, found] : places) std::sort(found.rbegin(), found.rend());
+    std::set<std::string> taken;
+    const auto data = ProfileData(input.profile, Bookmarks);
+    const auto walk = [&](auto&& self, const Json& list, const auto& each) -> void {
+        for (const auto& item : list) {
+            each(item);
+            if (item.contains("children")) self(self, item.at("children"), each);
+        }
+    };
+    for (const auto* root : {"bar", "other"})
+        walk(walk, data.at("bookmarkTree").at(root), [&](const Json& item) {
+            const auto local = item.at("id").get<int64_t>();
+            const auto old = before.find(local);
+            if (old == before.end()) return;
+            const auto row = archive.rows.find("b/" + old->second);
+            if (row == archive.rows.end() || row->second.value.is_null()) return;
+            const bool folder = item.contains("children");
+            if (folder != row->second.value.value("folder", false) || identity(item, folder) != identity(row->second.value, folder)) return;
+            if (taken.insert(old->second).second) state.bookmarkIDs[local] = old->second;
+        });
+    const auto match = [&](auto&& self, const Json& list, const std::string& parent) -> void {
+        for (const auto& item : list) {
+            const bool folder = item.contains("children");
+            auto& id = state.bookmarkIDs[item.at("id").get<int64_t>()];
+            if (id.empty()) {
+                auto& found = places[{parent, identity(item, folder)}];
+                while (!found.empty() && id.empty()) {
+                    if (taken.insert(found.back().second).second) id = found.back().second;
+                    found.pop_back();
+                }
+                if (id.empty()) id = Hex(RandomBytes(16));
+            }
+            if (folder) self(self, item.at("children"), id);
+        }
+    };
+    for (const auto* root : {"bar", "other"}) match(match, data.at("bookmarkTree").at(root), root);
+}
+
+namespace {
+// A theme (#1035) goes with its space, and when its space got another colour:
+// a version without themes can do either and leaves the theme's record. It
+// must not come back when the space gets the same colour again.
+constexpr std::string_view kThemeRows = "s/spaceThemes/";
+void DropLeftThemes(const Archive& archive, const std::function<void(const std::string& id, const Json& value)>& publish)
+{
+    std::vector<std::string> left;
+    for (const auto& [id, row] : archive.rows) {
+        if (!id.starts_with(kThemeRows) || row.value.is_null()) continue;
+        const auto space = archive.rows.find("s/spaces/" + id.substr(kThemeRows.size()));
+        if (space == archive.rows.end() || space->second.value.is_null()
+            || space->second.value.at(1).value("color", "") != row.value.at(1).value("color", ""))
+            left.push_back(id);
+    }
+    for (const auto& id : left) publish(id, nullptr);
+}
+
+constexpr std::string_view kPinRows = "s/pins/";
+bool PinRow(std::string_view id) { return id.starts_with(kPinRows); }
+
+// Pins that were made from windows' tabs (MakePins) join those of the vault:
+// at a device's first sync with pins, and again after an older version of
+// Summit, which knows none, had the profile. Pins get their ids from what
+// they are, but those that the user added have others: the same page in the
+// same space is then the one in the vault. So is one in another space that no
+// pin here is: which space it is in was not known here (another container, a
+// folder renamed in the older version), and the page would be there twice.
+void JoinEqualPins(const Archive& archive, Rows& local)
+{
+    const auto what = [](const Json& pin) {
+        return pin.value("folder", false) ? Json::array({"folder", pin.at("space"), pin.value("title", "")}).dump()
+            : Json::array({"page", pin.at("space"), pin.value("url", ""), pin.value("container", "")}).dump();
+    };
+    std::multimap<std::string, std::string> known;
+    for (const auto& [row, record] : archive.rows)
+        if (PinRow(row) && !record.value.is_null() && !local.contains(row))
+            known.emplace(what(record.value.at(1)), record.value.at(0).get<std::string>());
+    std::map<std::string, std::string> same; // a folder here, and the vault's
+    std::set<std::string> held, holding;     // folders with something in them, before and after
+    for (const auto& [row, value] : local)
+        if (PinRow(row)) held.insert(value.at(1).value("parent", ""));
+    const auto join = [&](const auto& key) {
+        std::erase_if(local, [&](const auto& row) {
+            if (!PinRow(row.first) || archive.rows.contains(row.first)) return false;
+            const auto text = key(row.second.at(1));
+            const auto found = text.empty() ? known.end() : known.find(text);
+            if (found == known.end()) return false;
+            same[row.second.at(0).template get<std::string>()] = found->second;
+            known.erase(found);
+            return true;
+        });
+    };
+    join(what);
+    // Those that are left, wherever they are. Two folders of one name in two
+    // spaces are not the same.
+    const auto page = [](const Json& pin) {
+        return pin.value("folder", false) ? std::string() : Json::array({pin.value("url", ""), pin.value("container", "")}).dump();
+    };
+    std::set<std::string> left;
+    for (const auto& entry : known) left.insert(entry.second);
+    known.clear();
+    for (const auto& [row, record] : archive.rows)
+        if (PinRow(row) && !record.value.is_null() && left.contains(record.value.at(0).get<std::string>()))
+            if (const auto text = page(record.value.at(1)); !text.empty()) known.emplace(text, record.value.at(0).get<std::string>());
+    join(page);
+    for (auto& [row, value] : local) {
+        if (!PinRow(row)) continue;
+        auto& pin = value.at(1);
+        if (const auto found = same.find(pin.value("parent", "")); found != same.end()) pin["parent"] = found->second;
+        holding.insert(pin.value("parent", ""));
+    }
+    // A folder whose pins are all in the vault, in other folders.
+    std::erase_if(local, [&](const auto& row) {
+        if (!PinRow(row.first) || archive.rows.contains(row.first)) return false;
+        const auto id = row.second.at(0).template get<std::string>();
+        return held.contains(id) && !holding.contains(id);
+    });
+}
+
+// Addresses have random ids, so the same one saved on two devices becomes two.
+// Join them only while neither device can have known of the other's: an equal
+// one that a person adds later stays.
+void JoinEqualAddresses(const Archive& archive, const Checkpoint& checkpoint, Rows& local, size_t& received,
+    const std::function<void(const std::string& id, const Json& value)>& publish)
+{
+    const auto content = [](Json address) {
+        address.erase("id");
+        address.erase("added");
+        return address.dump();
+    };
+    // Written at the same clock by different devices: whoever knows a record
+    // writes a later one. Every device finds these pairs, and must come to
+    // the same result: the smaller id stays.
+    struct Same { std::set<std::string> ids, devices; };
+    std::map<std::pair<uint64_t, std::string>, Same> written;
+    for (const auto& [id, row] : archive.rows) {
+        if (id[0] != 'a' || row.value.is_null()) continue;
+        auto what = content(row.value);
+        // One that was changed here since is not the same any more.
+        if (const auto here = local.find(id); here != local.end() && content(here->second) != what) continue;
+        auto& same = written[{row.clock, std::move(what)}];
+        same.ids.insert(id);
+        same.devices.insert(row.device);
+    }
+    for (const auto& [what, same] : written) {
+        if (same.devices.size() < 2) continue;
+        for (auto id = std::next(same.ids.begin()); id != same.ids.end(); ++id) {
+            publish(*id, nullptr);
+            received += local.erase(*id);
+        }
+    }
+    // New here, and the vault has it from a device that this one had not heard
+    // of: the one in the vault stays, so that nothing is deleted elsewhere.
+    std::set<std::string> known;
+    for (const auto& [id, row] : archive.rows)
+        if (id[0] == 'a' && !row.value.is_null() && !local.contains(id)) known.insert(content(row.value));
+    std::erase_if(local, [&](const auto& row) {
+        return row.first[0] == 'a' && !archive.rows.contains(row.first) && !checkpoint.baseline.contains(row.first) && known.contains(content(row.second));
+    });
+}
+}
+
+MergeResult Merge(Archive& archive, const Checkpoint& saved, const Snapshot& input, uint32_t categories,
     const std::string& device, const PasswordChoices& choices)
 {
     Require(IsHex(device, 32) && categories && !(categories & ~kAllData));
-    archive.CheckContinuity(checkpoint);
+    archive.CheckContinuity(saved);
+    auto checkpoint = saved;
+    // Pins that are new to this profile: those it does not have were not
+    // deleted here, and those that were deleted elsewhere don't come back.
+    const bool joinPins = (categories & Preferences) && input.profile.pinsKept && !input.profile.pinsJoined;
+    if (joinPins) std::erase_if(checkpoint.baseline, [](const auto& row) { return PinRow(row.first); });
+    // An older version of Summit wrote the profile without its themes.
+    if ((categories & Preferences) && input.profile.spaceThemesLost)
+        std::erase_if(checkpoint.baseline, [](const auto& row) { return row.first.starts_with(kThemeRows); });
     MergeResult result;
     result.next = checkpoint;
     auto local = Collect(input, categories, result.next);
@@ -743,8 +971,9 @@ MergeResult Merge(Archive& archive, const Checkpoint& checkpoint, const Snapshot
     // Releases can reach the platforms at different times. Carry settings
     // from newer clients through compaction without applying or erasing
     // them, including after a downgrade with a newer local checkpoint.
-    std::set<std::string_view> names{"translation", "translationSites", "partition", "gpc", "hardenedMode"};
+    std::set<std::string_view> names{"translation", "translationSites", "partition", "gpc", "hardenedMode", "spaceThemes"};
     VisitPreferences(input.profile, input.profile, [&](const char* name, auto&, auto&) { names.insert(name); });
+    if (input.profile.pinsKept) names.insert("pins");
     const auto selected = [&](const std::string& id) {
         const auto group = Group(id);
         // MergeTabs has its own rules.
@@ -759,6 +988,8 @@ MergeResult Merge(Archive& archive, const Checkpoint& checkpoint, const Snapshot
         if (!local.contains(id) && archive.rows.contains(id) && !archive.rows.at(id).value.is_null())
             publish(id, nullptr);
     }
+    if (categories & Forms) JoinEqualAddresses(archive, checkpoint, local, result.received, publish);
+    if (joinPins) JoinEqualPins(archive, local);
     for (const auto& [id, value] : local) {
         const auto group = Group(id);
         const auto before = checkpoint.baseline.find(id);
@@ -769,7 +1000,7 @@ MergeResult Merge(Archive& archive, const Checkpoint& checkpoint, const Snapshot
         }
         const Json& cloud = found->second.value;
         if (cloud == value) continue;
-        const bool first = !(checkpoint.initialized & group);
+        const bool first = !(checkpoint.initialized & group) || (joinPins && PinRow(id));
         const bool changed = before == checkpoint.baseline.end() || before->second != Hash(value.dump());
         const bool both = before == checkpoint.baseline.end() || before->second != Hash(cloud.dump());
         if (group == Logins && !cloud.is_null() && (cloud.contains("alternatives") || (both && changed))) {
@@ -789,11 +1020,12 @@ MergeResult Merge(Archive& archive, const Checkpoint& checkpoint, const Snapshot
             if (value.at("key") != cloud.at("key") || value.at("prf") != cloud.at("prf") || value.at("handle") != cloud.at("handle"))
                 throw Error("Conflicting passkeys have the same identifier. No changes were applied.");
             if (!first) publish(id, value);
-        } else if (!first && !(both && cloud.is_null() && before != checkpoint.baseline.end())) {
+        } else if ((!first || (group & (Logins | Passkeys))) && !(both && cloud.is_null() && before != checkpoint.baseline.end())) {
             if (both) ++result.conflicts;
             publish(id, value);
         }
     }
+    if (categories & Preferences) DropLeftThemes(archive, publish);
     for (const auto& [id, row] : archive.rows) {
         if (!selected(id)) continue;
         if (row.value.is_null()) {

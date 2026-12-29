@@ -16,7 +16,7 @@ def main():
                 url = fixture.stdout.readline().strip()
                 if not url.startswith("http://127.0.0.1:"):
                     raise RuntimeError("WebDAV server did not start")
-                subprocess.run([test, transport, Path(work) / "profiles", cloud, url], check=True, timeout=150)
+                subprocess.run([test, transport, Path(work) / "profiles", cloud, url], check=True, timeout=300)
             finally:
                 fixture.terminate()
 

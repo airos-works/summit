@@ -21,8 +21,18 @@ extern "C" WK_EXPORT void WKSummitStopMediaCapture(WKPageRef pageRef, uint32_t k
         page->stopMediaCapture(WebCore::MediaProducerMediaCaptureKind::Microphone);
     if (kinds & 2)
         page->stopMediaCapture(WebCore::MediaProducerMediaCaptureKind::Camera);
-    if (kinds & 4)
+    if (kinds & 4) {
         page->stopMediaCapture(WebCore::MediaProducerMediaCaptureKind::Display);
+        page->stopMediaCapture(WebCore::MediaProducerMediaCaptureKind::SystemAudio);
+    }
+}
+
+// Whether the page records the computer's sound (#962); the C API's media
+// state does not say so.
+extern "C" WK_EXPORT bool WKSummitSharesComputerSound(WKPageRef pageRef)
+{
+    return toImpl(pageRef)->reportedMediaState().containsAny({ WebCore::MediaProducerMediaState::HasActiveSystemAudioCaptureDevice,
+        WebCore::MediaProducerMediaState::HasMutedSystemAudioCaptureDevice, WebCore::MediaProducerMediaState::HasInterruptedSystemAudioCaptureDevice });
 }
 
 #endif // ENABLE(MEDIA_STREAM) && USE(SUMMIT)

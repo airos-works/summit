@@ -1,5 +1,6 @@
 package works.airos.summit.browser
 
+import android.app.ApplicationExitInfo
 import android.content.Context
 import android.util.Log
 import org.json.JSONArray
@@ -10,7 +11,8 @@ import java.util.Locale
 
 /** libsummit's ContentBlockerJni.cpp: the shared ContentBlockerService (src/core) on the WPE engine. */
 object ContentBlockerNative {
-  @JvmStatic external fun start(assets: android.content.res.AssetManager, directory: String, level: String, languages: String): Boolean
+  @JvmStatic external fun start(assets: android.content.res.AssetManager, directory: String, level: String, languages: String,
+    memory: Long, mayHaveFailed: Boolean): Boolean
   @JvmStatic external fun setLevel(level: String)
   @JvmStatic external fun applyWebFonts()
   @JvmStatic external fun setSessionSitePolicy(session: Long, policy: String, site: String, value: Int)
@@ -37,8 +39,8 @@ object ContentBlockerNative {
   @JvmStatic external fun embedsStopped(site: String, privateTab: Boolean): Boolean
   @JvmStatic external fun allowEmbeds(site: String, always: Boolean, frames: Array<String>): Boolean
   @JvmStatic external fun forgetEmbeds(site: String)
-  @JvmStatic external fun pageBlocked(url: String, unrecorded: Boolean): String?
-  @JvmStatic external fun setPageAllowed(url: String, unrecorded: Boolean, allowed: Boolean)
+  @JvmStatic external fun pageBlocked(url: String, kind: Int): String?
+  @JvmStatic external fun setPageAllowed(url: String, kind: Int, allowed: Boolean)
   @JvmStatic external fun frameStopped(page: Long, url: String, list: String): Int
 
   /** The lists stopped another request of a page (stopped: its count now), on the main thread. */
@@ -102,13 +104,29 @@ class ContentBlocker(private val context: Context, private val browser: Browser)
     val languages = android.os.LocaleList.getDefault().let { list ->
       (0 until list.size()).joinToString(",") { list[it].toLanguageTag().replace('-', '_') }
     }.ifEmpty { Locale.getDefault().toLanguageTag() }
-    if (!ContentBlockerNative.start(context.assets, directory.absolutePath, level(), languages)) {
+    if (!ContentBlockerNative.start(context.assets, directory.absolutePath, level(), languages, browser.deviceMemory, mayHaveFailed())) {
       Log.w(TAG, "content blocker: not started")
       return
     }
     running = true
     ContentBlockerNative.applyWebFonts()
     privateSessionsChanged()
+  }
+
+  /**
+   * Whether Summit may have ended because of what it did itself (#1000): preparing the filter lists can take more memory
+   * than there is. False when Android says that the person or an update ended it.
+   */
+  private fun mayHaveFailed(): Boolean {
+    val activities = context.getSystemService(android.app.ActivityManager::class.java)
+    val last = runCatching { activities.getHistoricalProcessExitReasons(null, 0, 0) }.getOrNull()
+      ?.firstOrNull { it.processName == context.packageName } ?: return true
+    return when (last.reason) {
+      ApplicationExitInfo.REASON_USER_REQUESTED, ApplicationExitInfo.REASON_USER_STOPPED, ApplicationExitInfo.REASON_EXIT_SELF,
+      ApplicationExitInfo.REASON_PACKAGE_UPDATED, ApplicationExitInfo.REASON_PACKAGE_STATE_CHANGE,
+      ApplicationExitInfo.REASON_PERMISSION_CHANGE -> false
+      else -> true
+    }
   }
 
   fun canPick() = running && level() != "off"
@@ -157,7 +175,7 @@ class ContentBlocker(private val context: Context, private val browser: Browser)
       val entry = all.getJSONArray(i)
       val policy = entry.getString(1)
       // Fingerprinting's are given by Fingerprinting (core SitePolicies covers the shields).
-      if (policy == "fingerprinting" || policy == "hardened") continue
+      if (policy == "fingerprinting" || policy == "hardened" || policy == "extensions") continue
       given += policy to entry.getString(0)
       val value = if (raiseOnly) raised(policy, entry.getInt(2)) else entry.getInt(2)
       if (value >= 0) ContentBlockerNative.setSessionSitePolicy(session, policy, entry.getString(0), value)
@@ -178,7 +196,7 @@ class ContentBlocker(private val context: Context, private val browser: Browser)
     // ... and "Visit This Site Anyway" (#636).
     if (permission == "forget") {
       ContentBlockerNative.forgetEmbeds(site)
-      ContentBlockerNative.setPageAllowed(site, unrecorded = false, allowed = false)
+      ContentBlockerNative.setPageAllowed(site, kind = 0, allowed = false)
     }
     if (running && (permission == "web-fonts" || permission == "forget")) ContentBlockerNative.applyWebFonts()
     val policies = answer.optJSONArray("policies") ?: JSONArray()
@@ -188,6 +206,8 @@ class ContentBlocker(private val context: Context, private val browser: Browser)
       if (entry.getString(0) == "fingerprinting") browser.fingerprinting.applyShieldPolicy(site, entry.getInt(1))
       // Hardened mode is given per session (#519).
       else if (entry.getString(0) == "hardened") browser.hardened.applyShieldPolicy(site, entry.getInt(1))
+      // Compatibility mode (#628): no extension runs on the site.
+      else if (entry.getString(0) == "extensions") browser.extensions.setOffForSite(site, entry.getInt(1) == 0)
       else for ((session, raiseOnly) in sessions) {
         val policy = entry.getString(0)
         if (entry.getInt(1) >= 0) given += policy to site else given -= policy to site
@@ -210,13 +230,13 @@ class ContentBlocker(private val context: Context, private val browser: Browser)
    */
   fun pageBlock(tab: Tab, url: String): PageBlock? {
     if (!running) return null
-    val found = JSONObject(ContentBlockerNative.pageBlocked(url, tab.private || tab.tor) ?: return null)
+    val found = JSONObject(ContentBlockerNative.pageBlocked(url, tab.kind) ?: return null)
     val choices = shieldChoices(url)
     if (!tab.private && !tab.tor && (choices.optBoolean("off") || choices.optBoolean("blockerOff"))) return null
     return PageBlock(found.getString("list"), found.getString("text"), found.optBoolean("dangerous"))
   }
 
-  fun allowPage(tab: Tab, url: String) = ContentBlockerNative.setPageAllowed(url, tab.private || tab.tor, allowed = true)
+  fun allowPage(tab: Tab, url: String) = ContentBlockerNative.setPageAllowed(url, tab.kind, allowed = true)
 
   /** A frame that pageBlock stopped. */
   fun frameStopped(tab: Tab, url: String, block: PageBlock) {
@@ -303,13 +323,13 @@ class ContentBlocker(private val context: Context, private val browser: Browser)
   // ----------------------------------------------------------------- settings
 
   data class ListState(val name: String, val title: String, val category: String, val enabled: Boolean, val rules: Int,
-    val updated: Long, val version: String, val error: String, val custom: Boolean, val source: String)
+    val updated: Long, val version: String, val error: String, val leftOut: String, val custom: Boolean, val source: String)
 
   fun lists(): List<ListState> {
     val array = JSONArray(ContentBlockerNative.lists())
     return (0 until array.length()).map { array.getJSONObject(it) }.map {
       ListState(it.getString("name"), it.optString("title"), it.optString("category"), it.optBoolean("enabled"), it.optInt("rules"),
-        it.optLong("updated"), it.optString("version"), it.optString("error"), it.optBoolean("custom"), it.optString("source"))
+        it.optLong("updated"), it.optString("version"), it.optString("error"), it.optString("leftOut"), it.optBoolean("custom"), it.optString("source"))
     }
   }
 

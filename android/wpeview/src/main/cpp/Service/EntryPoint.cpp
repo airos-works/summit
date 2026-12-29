@@ -17,12 +17,14 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
  */
 
+#include "CaptureDevices.h"
 #include "Environment.h"
 #include "Init.h"
 #include "LocalNetwork.h"
 #include "Logging.h"
 #include "MainThreadPlacement.h"
 #include "Multicast.h"
+#include "NetworkMonitor.h"
 #include "RendererAudio.h"
 #include "RendererSandbox.h"
 
@@ -65,6 +67,11 @@ void useAndroidTrustAnchors() noexcept
     }
     g_tls_backend_set_default_database(g_tls_backend_get_default(), database);
     g_object_unref(database);
+}
+
+void setNetworkAvailable(JNIEnv*, jclass, jboolean available) noexcept
+{
+    NetworkMonitor::setAvailable(available);
 }
 
 void setupNativeEnvironment(JNIEnv* /*env*/, jclass /*klass*/, jstringArray envStringsArray) noexcept
@@ -110,6 +117,7 @@ void initializeNativeMain(JNIEnv* /*env*/, jclass /*klass*/, jlong pid, jint typ
     }
 
     if (processType == ProcessType::NetworkProcess) {
+        NetworkMonitor::install();
         useAndroidTrustAnchors();
         LocalNetwork::watchConnections();
         Multicast::installHandler();
@@ -128,6 +136,8 @@ void initializeNativeMain(JNIEnv* /*env*/, jclass /*klass*/, jlong pid, jint typ
         Environment::loadMediaPlugins();
         if (isolated)
             RendererAudio::registerElements();
+        else // Isolated web processes get no camera and no microphone yet (#708).
+            CaptureDevices::registerProvider();
         tuneJavaScriptHeap();
         MainThreadPlacement::start();
     }
@@ -182,6 +192,7 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* javaVM, void* /*reserved*/)
 
     JNI::Class("org/wpewebkit/wpe/services/WPEService")
         .registerNativeMethods(
+            JNI::StaticNativeMethod<void(jboolean)>("setNetworkAvailable", setNetworkAvailable),
             JNI::StaticNativeMethod<void(jstringArray)>("setupNativeEnvironment", setupNativeEnvironment),
             JNI::StaticNativeMethod<void(jlong, jint, jint)>("initializeNativeMain", initializeNativeMain));
 

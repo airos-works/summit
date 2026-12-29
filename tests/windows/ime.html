@@ -1,0 +1,30 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Input method test</title>
+<style>
+body, input, textarea, div {font: 24px system-ui}
+body {margin: 40px}
+input, textarea, iframe, div {display:block; margin:12px 0; padding:6px; width: 520px; border: 1px solid #567}
+iframe {height: 100px}
+pre {font: 16px monospace}
+</style>
+<input placeholder="Single line" autofocus>
+<textarea placeholder="Multiple lines"></textarea>
+<div contenteditable>Editable </div>
+<iframe title="Nested" srcdoc="<input style='font:24px system-ui;margin:20px' placeholder='Inside frame'>"></iframe>
+<input type="password" placeholder="Password">
+<pre id="report"></pre>
+<script>
+function watch(doc) {
+    for (const type of ['compositionstart','compositionupdate','compositionend','beforeinput','input'])
+        doc.addEventListener(type, event => {
+            const field = event.target;
+            const data = field.type === 'password' ? '[hidden]' : event.data;
+            const line = [doc === document ? field.tagName : 'FRAME', type, event.inputType, data].join(' ');
+            document.title = line;
+            report.textContent = line + '\n' + report.textContent;
+        }, true);
+}
+watch(document);
+document.querySelector('iframe').onload = event => watch(event.target.contentDocument);
+</script>

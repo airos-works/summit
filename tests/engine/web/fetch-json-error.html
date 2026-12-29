@@ -1,0 +1,36 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>FAIL</title>
+<script>
+async function checkRejection(body, type) {
+    try {
+        await body.json();
+    } catch (error) {
+        if (error instanceof type && !(error instanceof DOMException))
+            return;
+        throw new Error("Expected " + type.name + ", got " + error.constructor.name);
+    }
+    throw new Error("Unexpected JSON success");
+}
+
+(async () => {
+    const url = "https://example.com/";
+    for (const body of [
+        new Request(url, {method: "POST", body: "{"}),
+        new Response("not JSON"),
+        new Response(Uint8Array.of(0x5b)),
+        new Response(new Blob(["["]).stream()),
+    ]) {
+        await checkRejection(body, SyntaxError);
+        await checkRejection(body, TypeError);
+    }
+    for (const body of [new Request(url), new Response(null)]) {
+        await checkRejection(body, SyntaxError);
+        if (body.bodyUsed)
+            throw new Error("Null body became used");
+    }
+    if (await new Response("null").json() !== null || await new Response("false").json() !== false)
+        throw new Error("Invalid result for valid JSON");
+    document.title = "PASS";
+})().catch(error => document.title = "FAIL " + error.message);
+</script>

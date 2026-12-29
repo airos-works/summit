@@ -9,6 +9,9 @@
 
 namespace summit::gnome {
 
+// The names of the desktop's font families, sorted, each once.
+std::vector<std::string> FontFamilies();
+
 class BrowserWindow final : public summit::desktop::WindowDelegate {
 public:
     // A window with no tabs yet (the caller opens them on window()).
@@ -27,6 +30,7 @@ public:
     void tabSelected(summit::desktop::Tab&) override;
     void tabChanged(summit::desktop::Tab&, unsigned changes) override;
     void pageCreated(summit::desktop::Tab&) override;
+    void pagePicture(summit::desktop::Tab&, const summit::desktop::Icon*) override;
     void setPagesOccluded(bool) override;
     void pageDestroying(summit::desktop::Tab&) override;
     void tabMoved(summit::desktop::Tab&, size_t index) override;
@@ -35,11 +39,14 @@ public:
     void showPermissionPrompt(summit::desktop::PermissionPrompt&) override;
     void permissionPromptCancelled(summit::desktop::PermissionPrompt&) override;
     bool showScriptDialog(summit::desktop::Tab&, WebKitScriptDialog*) override;
+    void askQuestion(const summit::UploadFolderQuestion&, std::function<void(bool)> answer) override;
+    std::function<void()> askToSendFormAgain(const summit::FormResendQuestion&, std::function<void(bool)> answer) override;
     bool showFileChooser(summit::desktop::Tab&, WebKitFileChooserRequest*) override;
     bool showOptionMenu(summit::desktop::Tab&, WebKitOptionMenu*, const WebKitRectangle&) override;
     bool showContextMenu(summit::desktop::ContextMenuInfo&) override;
     bool showColorChooser(summit::desktop::Tab&, WebKitColorChooserRequest*) override;
-    bool authenticate(summit::desktop::Tab&, WebKitAuthenticationRequest*) override;
+    void authenticate(summit::desktop::Tab&, WebKitAuthenticationRequest*) override;
+    void signInHidden(WebKitAuthenticationRequest*) override;
     void offerToSavePassword(const summit::desktop::PasswordSaveOffer&) override;
     void showAutoFill(const summit::desktop::AutoFillList&) override;
     void showPasskeyPrompt(const summit::desktop::PasskeyPromptFields&) override;
@@ -52,6 +59,7 @@ public:
     void offerToSaveAddress(const summit::desktop::AddressSaveOffer&) override;
     void profilesChanged() override;
     void showTorSettings() override;
+    void showClearData() override;
     void roundTorSize();
     void showNewProfile();
     void focusAddressField() override;
@@ -60,13 +68,17 @@ public:
     void extensionsChanged() override;
     void extensionActionsChanged() override;
     void extensionStatus(const std::string&) override;
+    void blockingNotice(const std::string&, bool closable) override;
+    void blockingChange() override { updateShield(); }
     void updateAvailable(const std::string& version, const std::string& page) override;
+    void showCrashReport(const char* title, const std::string& report, const std::string& form) override;
     void showExtensionPopup(const summit::desktop::Extensions::Popup&) override;
     void sidebarChanged(WebKitWebView*, const std::string& title) override;
     void containersChanged() override;
     void closeExtensionPopup(const summit::desktop::Extensions::Popup&) override;
     void resizeExtensionPopup(const summit::desktop::Extensions::Popup&, int width, int height) override;
     void showExtensionApproval(const summit::desktop::Extensions::Pending&) override;
+    std::function<void()> askExtensionAccess(const std::string& heading, const std::string& text, std::function<void(bool)> answer) override;
     void showExtensions() override;
     bool showExtensionOptions(const std::string& identifier, const std::string& url) override;
     void presentWindow() override { present(); }
@@ -81,6 +93,9 @@ public:
     }
     void setWindowState(const std::string&) override;
     void setWindowSize(double width, double height) override;
+    void setFrame(const summit::desktop::WindowFrame&) override;
+    bool fSettingFrame = false;
+    void setKeepAbove(bool) override;
     void bookmarksChanged() override { updateToolbar(); updateBookmarksBar(); }
     void closedTabsKept() override
     {
@@ -89,7 +104,7 @@ public:
     }
     void siteIconChanged(const std::string&, const summit::desktop::Icon&) override;
     void aidsChanged() override;
-    void printTab(desktop::Tab&, uint64_t frame) override;
+    void printTab(desktop::Tab&, uint64_t frame, double width, double height) override;
     // The shield panel's View Certificate (BrowserWindowShield.cpp).
     void showCertificate(desktop::Tab&);
     // Edit Bookmark… / Edit Folder… (as air/OS's BookmarkEditor).
@@ -107,7 +122,9 @@ public:
     void confirmWithOption(const std::string& title, const std::string& message, const std::string& accept, const std::string& option,
         std::function<void(bool, bool)> answer) override;
     void notice(const std::string&) override;
+    void searchSuggestionsArrived(const std::vector<summit::Suggestion>&) override;
     void actionNotice(const std::string&, std::vector<summit::desktop::WindowDelegate::NoticeAction>) override;
+    void offerUndo(const std::string&, std::function<void()> undo) override;
     void offerUndoClose(const std::string&) override;
     void showLinkPreview(summit::desktop::Tab&) override;
     void closeLinkPreview(summit::desktop::Tab&) override;
@@ -117,7 +134,7 @@ public:
     void remoteControlChanged() override;
     // MCP clients (#648, BrowserWindowAgent.cpp): approval, and who is in
     // control of the tabs (the toolbar's badge with Stop, the tabs' dots).
-    void askMcpClient(const std::string& client, const std::string& address,
+    std::function<void()> askMcpClient(const std::string& client, const std::string& address,
         std::function<void(summit::mcp::Approval)> answer) override;
     // First-run setup (#647, FirstRun.cpp).
     void showFirstRun(bool first) override;
@@ -131,15 +148,24 @@ public:
     void spacesChanged() override;
     void liveFoldersChanged() override;
     void chooseFile(const std::string& title, bool save, const std::string& suggestedName,
-        std::function<void(const std::string&)> answer) override;
+        std::function<void(const std::string&)> answer, bool unrecorded = false) override;
     // The window of a model window's id, while it is open.
     static BrowserWindow* fromWindowId(uint64_t);
     // Import from Another Browser (#726, ImportWindow.cpp).
     void showImport();
+    // Whether it is a file from the downloads list, which the person chose. Any
+    // other drag out of Summit may be a page's.
+    static bool dragsDownload(GdkDrop*);
+    // A tab's row or tile is dragged (0: no more), for the pins (#1030).
+    static void tabDragged(uint64_t tab);
 
 private:
     BrowserWindow() = default;
-    ~BrowserWindow() override = default;
+    ~BrowserWindow() override
+    {
+        g_clear_weak_pointer(&fPopupFocus);
+        g_clear_weak_pointer(&fMenuFocus);
+    }
     void build(AdwApplication*, bool isPrivate, bool tor);
     void installActions();
     summit::desktop::Tab* selectedTab() const;
@@ -180,18 +206,84 @@ private:
     void showGroupPanel(GtkWidget* anchor, int64_t id, bool folder, bool focus);
     void groupPanelLeft();
     void closeGroupPanel(bool ending = false);
-    void openFromPanel(uint64_t tab);
+    struct PanelLine {
+        uint64_t id = 0;
+        std::string pin, text, detail, url;
+        GIcon* icon = nullptr;
+        AdwTabPage* page = nullptr;
+        bool shown = false;
+    };
+    void showPanel(GtkWidget* anchor, int64_t id, const std::string& name, const std::vector<PanelLine>&, bool folder, bool focus);
+    void openFromPanel(GtkWidget* row);
     std::shared_ptr<GroupPanel> fGroupPanel;
     std::map<uint64_t, summit::desktop::Window::SidebarRow> fSidebarRows; // empty: no groups
     std::string fPinTiles; // the folders as the grid shows them
     guint fSidebarRowsSoon = 0;
     bool fUpdatingSidebar = false;
+    // The profile's pins (#1030, BrowserWindowPins.cpp): the space's, in one
+    // list with the tabs, and the favorites' tiles. Null without them.
+    using PinRow = summit::desktop::Window::PinRow;
+    using PinCommand = summit::desktop::Window::PinCommand;
+    using PinMenuItem = summit::desktop::Window::PinMenuItem;
+    GListStore *fPinItems = nullptr, *fFavoriteItems = nullptr;
+    std::vector<PinRow> fPinRows, fFavorites;
+    std::map<std::string, GtkWidget*> fPinWidgets;
+    std::vector<PinMenuItem> fPinCommands; // of the menu that is open
+    guint fPinsSoon = 0, fPinHover = 0, fPinScroll = 0, fKeepSoon = 0;
+    bool fPinsNarrow = false; // their rows are icons alone
+    bool fKeepFocus = false; // the arrow keys go through the sidebar's rows
+    double fPinScrollStep = 0;
+    graphene_point_t fDragPoint {}; // in the sections
+    std::string fFocusPin; // gets the keyboard at its new place
+    int fPlaceFrames = 0;
+    GtkWidget* fPinMarked = nullptr;
+    const char* fPinMark = nullptr;
+    void installPins();
+    void endPins();
+    GListModel* sidebarModel(GListModel* tabs);
+    void pinsChanged() override;
+    void updatePinsSoon();
+    void updatePin(const summit::desktop::Tab&);
+    void pinIconChanged(const std::string& url);
+    GtkWidget* pinWidget(const std::string& id, bool tile);
+    void fillPin(GtkWidget*);
+    const PinRow* pinRowOf(const std::string& id) const;
+    bool bindPin(GtkListItem*);
+    void unbindPin(GtkListItem*);
+    void forgetPin(GtkWidget*);
+    bool bindFavorites();
+    bool selectPin(gpointer item);
+    GtkWidget* pinOfPage(AdwTabPage*) const;
+    // For the card of a loaded pin.
+    GtkWidget* pinWidgetAt(GtkWidget* container, double x, double y) const;
+    summit::desktop::Tab* pinTabOf(GtkWidget*) const;
+    GtkWidget* pinWidgetOf(const summit::desktop::Tab&) const;
+    bool isPinOfPage(gpointer item, AdwTabPage*) const;
+    void markFavorite(GtkWidget* tile, const PinRow&);
+    void markPins();
+    void openPin(GtkWidget*);
+    void closePin(const std::string& id);
+    void showPinMenu(GtkWidget*, double x, double y);
+    void fillPinItems(GMenu*, const std::vector<PinMenuItem>&);
+    void runPinItem(size_t index);
+    bool pinKey(guint key, GdkModifierType);
+    void attachPinControls(GtkWidget*, bool folder);
+    void acceptPinDrops(GtkWidget* list);
+    static GType pinDragType();
+    summit::desktop::Tab* draggedPinTab();
+    std::optional<PinCommand> pinDropAt(GtkWidget* list, double x, double y, GtkWidget** marked, const char** mark);
+    void markPinDrop(GtkWidget*, const char* mark);
+    void scrollForDrag(GtkWidget* list, double x, double y);
+    void keepPinsPlace(const std::string& focused);
+    void showPinPanel(GtkWidget* anchor, const std::string& folder);
+    void askText(const std::string& title, const std::string& about, const std::string& label, const std::string& value, bool icon,
+        std::function<void(BrowserWindow&, const std::string&)> done);
     // Edit Pin… (#632): the pin's name and address.
     void editPin(uint64_t tab);
     // Tab names and icons, Tidy Tabs and Undo Tab Change (#712, #723, #724;
     // BrowserWindowTabs.cpp).
     void installTabActions();
-    void fillTabNameMenu();
+    void fillTabChangeMenus();
     void askTabName(uint64_t tab);
     void askTabIcon(uint64_t tab);
     void undoTabs(bool redo);
@@ -224,7 +316,6 @@ private:
     std::shared_ptr<CardWidgets> fCards;
     int fSwitcherColumns = 1;
     uint64_t fSwitcherSaid = 0;
-    GMenu* fTabNameMenu = nullptr;
     GMenu* fTabUndoMenu = nullptr;
     // The link preview's bar (#645): its page's site.
     void updatePreviewBar();
@@ -239,6 +330,7 @@ private:
     // the half of a tile it would take; a drop tiles it there once the tab
     // view has the dragged page back. Whether the drag is this window's tab.
     bool showTileDrop(GtkDropTarget*, double x, double y);
+    summit::desktop::Tab* draggedToPage(const GValue*);
     void applyTileDrop();
     // Tabs dragged between windows, as on air/OS: a page another window's
     // tab bar gave this one, and a tab of another window dragged over this
@@ -276,6 +368,10 @@ private:
     void updateTranslation();
     void showTranslateMenu();
     void updateAddress(bool force = false);
+    void selectAddressFrom(int start);
+    guint fSelectAddressAgain = 0;
+    std::string fSelectedAddress;
+    int fSelectedAddressFrom = 0;
     // The address field's key button (#487): the saved accounts of the page's
     // login form, and their menu.
     void updatePasswords();
@@ -296,6 +392,9 @@ private:
     void showDeviceTabs();
     GMenu* fSendTabMenu = nullptr;
     GMenu* fSendPageMenu = nullptr;
+    // What a narrow window's header bar has no room for: the page's feeds and
+    // .onion address, and the VPN's menu.
+    GMenu *fPageOffersMenu = nullptr, *fVpnMenu = nullptr;
     // Searching one site and a page's own engine (#721, SearchEngines.cpp).
     GtkWidget* buildSiteChip();
     void showSiteSearch();
@@ -318,6 +417,7 @@ private:
     void selectionSearch(const summit::selectionsearch::Selection*) override;
     void updateSmallWindow();
     GtkWidget* fMainWindowButton = nullptr;
+    GtkWidget* fKeepAboveButton = nullptr; // X11 only (#841)
     bool hasCommand(std::string_view id) const;
     std::string commandShortcut(std::string_view id) const;
     void runCommand(const std::string& id, const std::string& typed);
@@ -327,6 +427,7 @@ private:
     GtkWidget* buildReplaceBar();
     void showReplaceBar(bool show);
     void find(bool forward, bool again);
+    void findAgain(bool forward);
     GtkWidget* showMenu(GtkWidget* parent, GMenuModel*, double x, double y);
     void closed();
     // Extensions (BrowserWindowExtensions.cpp).
@@ -358,6 +459,7 @@ private:
     GtkWidget* buildTweaksPanel();
     void refreshTweaksPanel();
     GtkWidget* buildMediaButton();
+    void showMediaControls();
     GtkWidget* fTweaks = nullptr; // GtkMenuButton
     uint64_t fTweaksTab = 0;
     GtkWidget* fMediaButton = nullptr; // GtkMenuButton
@@ -382,22 +484,28 @@ private:
     void fillSpacesMenu();
     void fillTabSpaceMenu(const summit::desktop::Tab&);
     void editSpace(const std::string& id, bool fresh, uint64_t moving = 0);
+    void editSpaceTheme(const std::string& id); // SpaceThemes.cpp
     GtkWidget* fParkedView = nullptr; // AdwTabView
     GtkWidget* fSpaceFoot = nullptr;
     GtkWidget* fSpaceMarks = nullptr;
     GMenu* fSpacesMenu = nullptr; // the View menu's section with Spaces ▸
-    GMenu* fTabSpaceSection = nullptr; // the tab menu's
     bool fSyncingStrip = false;
     ChromeInUse chromeExtent() const;
     bool focusInChrome() const;
     void placeSidebar();
     void focusPage() override;
     void copyPicture(const std::string& png) override;
+    void copyText(const std::string& text) override;
     void withChrome(std::function<void()>);
     void openExtensionPopup(const summit::desktop::Extensions::Popup&);
     bool chromeKey(guint keyval, GdkModifierType);
+    // Whether the page with the focus gets this press before Summit's command
+    // (common/PageKeys.h); the caller forwards it.
+    bool offerKey(GtkWidget* focus, GdkEvent*, guint keyval, GdkModifierType);
     GtkWidget* fRevealStrip = nullptr; // Focus Mode's line at the top
     GtkWidget* fMenuButton = nullptr; // GtkMenuButton: the main menu
+    bool focusInMenuButton() const;
+    static void LeaveMenuButton(gpointer id); // the window's id
     bool fChromePressed = false; // a button pressed in the chrome is down
     // The bars go while the page is scrolled down (#732): the page has the
     // window's height meanwhile, and is moved with them.
@@ -415,10 +523,10 @@ private:
     GtkWidget* fTabView = nullptr; // AdwTabView
     GtkWidget* fTileArea = nullptr; // SummitTileArea over it while tiles show
     GMenu* fPinMenu = nullptr;
-    GMenu* fTileWithMenu = nullptr; // the tab menu's Tile with ▸
+    GMenu* fTileWithSection = nullptr; // the tab menu's Tile with ▸, while there are other tabs
     GMenu* fGroupMenu = nullptr; // the tab menu's Add Tab to Group ▸
     GMenu* fBookmarksMenu = nullptr; // the main menu's Bookmarks ▸, filled as it opens
-    GMenu* fReadingMenu = nullptr; // the main menu's Reading List ▸, filled as it opens
+    GMenu* fReadingMenu = nullptr; // in Bookmarks ▸, filled as it opens
     GMenu* fContainersMenu = nullptr; // the main menu's New Container Tab ▸ (#528)
     GMenu* fSidebarMenu = nullptr; // the main menu's Sidebar ▸ (#389), filled as it opens
     // The extension sidebar beside the pages (#389): the paned, the sidebar's
@@ -429,6 +537,16 @@ private:
     GtkWidget* fSidebarPage = nullptr;
     WebKitWebView* fSidebarView = nullptr;
     void fillMainMenus();
+    // The menus' layout (BrowserWindowMenus.cpp).
+    GtkWidget* buildMainMenu();
+    GMenu* buildTabMenu();
+    GtkWidget* buildZoomRow();
+    void updateZoomRow();
+    GtkWidget* fZoomButton = nullptr; // the zoom row's percentage
+    AdwToast* fZoomToast = nullptr; // weak: the zoom message on screen
+    void updateCrashNote(summit::desktop::Tab&);
+    AdwToast* fCrashToast = nullptr; // weak: "This page stopped working", for the selected tab
+    GMenu* fMergeSection = nullptr; // the tab menu's All Tabs › Merge All Windows
     GMenu* fGroupSection = nullptr; // the tab menu's group items, for a grouped tab
     GtkWidget* fTileDropPanel = nullptr; // "Drop to tile", over the page
     GtkWidget* fContainerChip = nullptr; // the selected tab's container (#528)
@@ -436,6 +554,14 @@ private:
     summit::TileSide fTileDropSide = summit::TileSide::Right;
     void updateTabLayout();
     void revealSelectedTab();
+    // A list of more than 200 rows: those in view have their widgets.
+    void followTabListSoon();
+    void followTabList();
+    bool fTabListSoon = false, fRevealAgain = false;
+    int fTabListTries = 0, fRevealTries = 0;
+    std::string fRevealedSpace; // the sidebar scrolled to its tab
+    std::vector<double> tabListHeights() const;
+    void showTabListAround(guint row, const std::vector<double>& ends);
     GtkWidget* fTabBar = nullptr;
     // The top row (as Firefox's and Chrome's): the tab strip beside the
     // window's buttons, over the toolbar, which takes the buttons back while
@@ -443,13 +569,24 @@ private:
     GtkWidget* fTitleBar = nullptr; // GtkWindowHandle: controls, tabs, controls
     GtkWidget* fToolbar = nullptr; // AdwHeaderBar: back, address, menu
     GtkWidget* fNewTabButton = nullptr; // first in fTabActions
-    // The vertical-tab sidebar (Arc's layout): a fixed header (the sidebar
+    // The vertical-tab sidebar: a fixed header (the sidebar
     // toggle, New Tab and the extensions' tab-strip actions, List All Tabs),
     // then, scrolling together, the pinned tabs as a grid of icon tiles, the
     // bookmarks bar's items (when the bar is on) and the other tabs' list.
     GtkWidget* fTabSidebar = nullptr; // the paned's start child (shrinkable)
     GtkWidget* fTabColumn = nullptr; // header and sections
     GtkWidget* fTabHeader = nullptr;
+    // The address field in that sidebar (#1036): two rows above the header
+    // that take the toolbar's parts, whose other buttons go into the header.
+    GtkWidget *fSideBar = nullptr, *fSideAddress = nullptr;
+    GtkWidget *fNavigation = nullptr, *fAddressArea = nullptr, *fToolbarEnd = nullptr;
+    bool fAddressAside = false;
+    // A move while the field has the focus: its text and selection stay.
+    bool fMovingAddress = false;
+    int fMovedFrom = 0, fMovedTo = 0;
+    void placeAddress();
+    void refocusAddress();
+    void limitTabPane();
     GtkWidget* fTabHeaderSpace = nullptr;
     GtkWidget* fAllTabsButton = nullptr; // GtkMenuButton: List All Tabs
     GtkWidget* fTabSections = nullptr; // GtkScrolledWindow
@@ -492,6 +629,7 @@ private:
     GtkWidget* fNotice = nullptr; // GtkActionBar: the translation's line over the page
     GtkWidget* fNoticeLabel = nullptr;
     GtkWidget* fNoticeButtons = nullptr; // GtkBox
+    std::vector<std::pair<std::string, std::string>> fNoticeShown; // its buttons: label, command
     // actionNotice's bar (Safe Mode, website rules): its buttons' actions.
     GtkWidget* fActionNotice = nullptr; // GtkActionBar
     GtkWidget* fActionNoticeLabel = nullptr;
@@ -538,7 +676,7 @@ private:
     GtkWidget* fReplaceWords = nullptr;
     GtkWidget* fReplaceStatus = nullptr;
     GtkWidget* fFindCount = nullptr;
-    GtkWidget* fBanner = nullptr; // permission prompts (AdwBanner)
+    GtkWidget* fBlockingBanner = nullptr; // AdwBanner: blockingNotice()
     summit::desktop::PermissionPrompt* fPrompt = nullptr;
     // The passkey prompt (AdwAlertDialog), its request and what it shows.
     GtkWidget* fPasskeyDialog = nullptr;
@@ -551,15 +689,38 @@ private:
     // Another window's tab was dropped on this one's page: it goes at the end.
     bool fPageDropTarget = false;
     bool fEditingAddress = false;
+    guint fSelectAddress = 0; // the address field's selection after it got the focus, to come
     bool fSettingAddress = false;
     bool fFullscreenPage = false;
     std::string fTypedAddress;
+    int fLateSearchPlace = 0;
     GtkWidget* fTabActions = nullptr;
     GtkWidget* fBookmarkActions = nullptr;
     GtkWidget* fMenuActions = nullptr;
     GtkWidget* fActionMenuButton = nullptr;
+    // The header bar in a narrow window (BrowserWindowChrome.cpp): buttons for
+    // what the main menu has too give way, those with 1 before those with 2,
+    // and the extensions' icons go into their menu.
+    struct Slot { GtkWidget *box, *button; int gives; };
+    std::vector<Slot> fSlots;
+    int fNarrow = 0;
+    GtkWidget* fRevealed = nullptr;
+    GtkWidget* headerSlot(GtkWidget* button, int gives);
+    void applySlots();
+    void setNarrow(int narrow);
+    // The vertical tabs' sidebar as icons only: set so, or for want of room.
+    bool sidebarCollapsed() const;
+    int narrow() const { return fAddressAside ? 2 : fNarrow; }
+    void addBreakpoints();
+    // Runs show once the button is there, to open its menu; hideRevealed when
+    // that closed.
+    void revealSlot(GtkWidget* button, std::function<void()> show);
+    void hideRevealed(GtkWidget* button);
     GtkWidget* fActionButtons = nullptr; // GtkBox: the extensions' actions
     GtkWidget* fPopup = nullptr; // GtkPopover: an action's popup
+    GtkWidget* fPopupFocus = nullptr; // weak: what had the keys before it
+    GtkWidget* fMenuFocus = nullptr; // weak: what had the keys before the main menu
+    bool fPopupLeft = false; // closed by a click beside it
     GtkWidget* fExtensionsDialog = nullptr; // AdwDialog
     GtkWidget* fExtensionsStack = nullptr;
     GtkWidget* fOptionsCard = nullptr;
@@ -584,6 +745,15 @@ GdkTexture* ContainerDot(const std::string& code, bool ring = false);
 // The menu, middle click and drag of a widget that stands for a tab (its
 // "page" data).
 void AttachTabControls(GtkWidget*, AdwTabView*);
+// A tab's menu, and any other, at a place of a widget.
+void PopUpTabMenu(GtkWidget*, AdwTabView*, AdwTabPage*, double x, double y);
+void PopUpMenu(GtkWidget*, GMenu*, double x, double y);
+// A tab's icon, grey and faded, or with the mark of something unread.
+GdkTexture* IconTexture(const summit::desktop::Icon&);
+GdkTexture* TabIconTexture(const summit::desktop::Icon&, bool faded, bool unread);
+summit::desktop::Icon DrawTabIcon(const std::string& text);
+// The entry for an icon and the choices below it.
+GtkWidget* IconChoice(GtkWidget* entry);
 // The GTK action of a command of the registry (core/Commands.h), "" for
 // none: "win.new-tab" for "new-tab".
 std::string_view CommandAction(std::string_view id);
@@ -591,10 +761,23 @@ std::string_view CommandAction(std::string_view id);
 // application's accelerators (the defaults, main.cpp's, where the user
 // changed nothing), and the page.
 void ApplyShortcuts(GtkApplication*);
-void AddShortcutsPage(AdwPreferencesDialog*);
+void AddShortcutsPage(AdwDialog*);
+// The row of a command on that page (its button "summit-record" records keys),
+// shown whatever was searched for there; null for none.
+GtkWidget* ShortcutRow(GtkWidget* page, std::string_view command);
+// Its group of the extensions' commands (#952, ExtensionKeys.cpp), and a key
+// press as such a command's keys.
+void AddExtensionKeys(AdwPreferencesPage*);
+std::optional<summit::ExtensionShortcutKeys> ExtensionKeys(guint keyval, guint keycode, GdkModifierType state);
 // "Ctrl+Shift+T" for a registry shortcut ("Mod+Shift+T").
 std::string ShortcutLabel(std::string_view shortcut);
 // First-run setup (#647, FirstRun.cpp) over parent.
+// WindowDelegate::confirm's question, over the window parent.
+void ConfirmOver(GtkWidget* parent, const std::string& title, const std::string& message, const std::string& accept,
+    std::function<void(bool)> answer);
 void ShowFirstRun(GtkWindow* parent, summit::desktop::Window* window, bool first);
+
+// Shows a dialog whose field has the focus.
+void PresentWithField(AdwDialog* dialog, GtkWidget* parent, GtkWidget* field);
 
 } // namespace summit::gnome

@@ -1,0 +1,18 @@
+# -*- Mode: Python -*- vi:si:et:sw=4:sts=4:ts=4:syntax=python
+# Summit: cerbero's recipe with a current libxslt.
+# tools/android/build-deps.sh copies this into cerbero's recipes.
+
+class Recipe(recipe.Recipe):
+    name = 'libxslt'
+    version = '1.1.45'
+    stype = SourceType.TARBALL
+    url = f'https://download.gnome.org/sources/libxslt/1.1/libxslt-{version}.tar.xz'
+    tarball_checksum = '9acfe68419c4d06a45c550321b3212762d92f41465062ca4ea19e632ee5d216e'
+    configure_options = ['--without-python', '--without-crypto']
+    deps = ['libxml2']
+
+    files_libs = ['libxslt', 'libexslt']
+    files_devel = ['bin/xsltproc', 'bin/xslt-config', 'include/libexslt', 'include/libxslt',
+                   'lib/xsltConf.sh',
+                   'lib/pkgconfig/libexslt.pc', 'lib/pkgconfig/libxslt.pc']
+

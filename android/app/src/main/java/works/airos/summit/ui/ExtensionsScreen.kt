@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -39,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import org.wpewebkit.wpeview.WebView
 import works.airos.summit.extensions.Extensions
+import works.airos.summit.extensions.ExtensionsNative
 
 /**
  * Installed extensions: Firefox (.xpi), Chrome (.crx) and unpacked (.zip)
@@ -50,12 +50,8 @@ import works.airos.summit.extensions.Extensions
 fun ExtensionsScreen(extensions: Extensions, onAddFromFile: () -> Unit, onDone: () -> Unit) {
   val options = extensions.options
   if (options != null) {
-    androidx.activity.compose.BackHandler { extensions.closeOptions() }
-    Column(Modifier.fillMaxSize()) {
-      Row(verticalAlignment = Alignment.CenterVertically) {
-        TextButton(onClick = { extensions.closeOptions() }) { Text("Back to Extensions") }
-        Text(options.title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(12.dp))
-      }
+    Column(Modifier.fillMaxSize().panelBack { extensions.closeOptions() }) {
+      PanelTitle(options.title, { extensions.closeOptions() })
       key(options) {
         AndroidView(
           factory = { context ->
@@ -74,10 +70,8 @@ fun ExtensionsScreen(extensions: Extensions, onAddFromFile: () -> Unit, onDone: 
     return
   }
   Column(Modifier.fillMaxSize()) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-      Text("Extensions", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).padding(12.dp))
+    PanelTitle("Extensions", onDone) {
       TextButton(onClick = onAddFromFile) { Text("Add from File…") }
-      TextButton(onClick = onDone) { Text("Done") }
     }
     extensions.status?.let {
       Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -110,6 +104,9 @@ fun ExtensionsScreen(extensions: Extensions, onAddFromFile: () -> Unit, onDone: 
               },
               style = MaterialTheme.typography.bodySmall,
               color = if (extension.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+            extension.blockingFaultReason.takeIf { it.isNotEmpty() }?.let {
+              Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            }
             extensions.updateNotes[extension.identifier]?.let {
               Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -172,12 +169,13 @@ private fun SiteAccessSection(extensions: Extensions, extension: Extensions.Inst
       }
     }
     Text(problem ?: state.note ?: when {
-        !asks -> "It asks for no sites."
+        !asks && state.granted.isEmpty() -> "It asks for no sites."
+        !asks -> "Only on the sites you allowed when it asked."
         mode == "click" -> "It gets a site when you tap its button there, until you leave the site."
         mode == "sites" -> "Only on the sites listed. On others, tap its button to let it in."
         else -> "On every site it asks for."
       }, style = small, color = if (problem != null) MaterialTheme.colorScheme.error else muted)
-    if (asks) {
+    if (asks || state.granted.isNotEmpty()) {
       val now = System.currentTimeMillis()
       for ((origin, expires) in state.granted) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -191,17 +189,28 @@ private fun SiteAccessSection(extensions: Extensions, extension: Extensions.Inst
           TextButton(onClick = { extensions.revokeSite(extension.identifier, origin) }) { Text("Remove") }
         }
       }
+    }
+    if (asks) {
       var site by remember(extension.identifier) { mutableStateOf("") }
       var oneDay by remember(extension.identifier) { mutableStateOf(false) }
-      OutlinedTextField(value = site, onValueChange = { site = it }, singleLine = true, label = { Text("Allow on a site (example.com)") },
+      val refusal = remember(extension.identifier) { Refusal() }
+      EntryField(site, { site = it }, refusal, label = "Allow on a site (example.com)",
         modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
       Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Checkbox(checked = oneDay, onCheckedChange = { oneDay = it })
         Text("For one day", modifier = Modifier.weight(1f))
         TextButton(onClick = {
-          problem = extensions.allowSite(extension.identifier, site, oneDay)
-          if (problem == null) site = ""
+          if (refusal.check(extensions.allowSite(extension.identifier, site, oneDay).orEmpty())) site = ""
         }) { Text("Allow") }
+      }
+    }
+    for (permission in extensions.allowedLater(extension)) {
+      Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+          Text(ExtensionsNative.permissionText(permission), style = MaterialTheme.typography.bodyMedium)
+          Text("Allowed when it asked", style = small, color = muted)
+        }
+        TextButton(onClick = { extensions.revokePermission(extension.identifier, permission) }) { Text("Remove") }
       }
     }
     // userScripts: off until the person turns it on, as in Chrome and Firefox.
@@ -232,7 +241,7 @@ fun ExtensionApprovalDialog(extensions: Extensions) {
           if (pending.startupURL.isNotEmpty()) Text("Open ${pending.startupURL} when Summit starts", style = MaterialTheme.typography.bodySmall)
           if (pending.permissions.isNotEmpty() || pending.origins.isNotEmpty()) {
             Text("It can:", modifier = Modifier.padding(top = 8.dp))
-            for (p in pending.permissions) Text("• $p", style = MaterialTheme.typography.bodySmall)
+            for (p in pending.permissions) Text("• ${ExtensionsNative.permissionText(p)}", style = MaterialTheme.typography.bodySmall)
             for (o in pending.origins.take(20)) Text("• Use $o", style = MaterialTheme.typography.bodySmall)
             if (pending.origins.size > 20) Text("• …and ${pending.origins.size - 20} more sites", style = MaterialTheme.typography.bodySmall)
           }
@@ -276,6 +285,16 @@ fun ExtensionPopupSheet(extensions: Extensions) {
     }
     // A new popup gets a new view.
     key(popup) {
+      var preparing by remember { mutableStateOf(false) }
+      LaunchedEffect(popup) {
+        while (extensions.popup === popup) {
+          preparing = extensions.popupPreparingRules(popup.extension)
+          kotlinx.coroutines.delay(500)
+        }
+      }
+      if (preparing) {
+        Text("Preparing blocking rules…", modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+      }
       AndroidView(
         factory = {
           popup.viewAttached = true

@@ -42,6 +42,9 @@ Added 28 September 2026, on top of [browser-ui.md](browser-ui.md) and
   primary password (#420, checked against the vault's Argon2id key) where one
   is set; with neither, Unlock needs nothing: the lock then hides the pages
   from a glance, it is not access control (air/OS has no login password).
+  On Windows (#948, `windows/PrivateLock.cpp`) the command is in the ⋯ menu
+  while a private window is open, they lock with the screen as well, and
+  Unlock asks for Windows Hello or the Windows password.
 - Log lines (stderr, and the MCP server's `logs`) name no address of a private
   or Tor page ("(private)", #429), and a crashed private or Tor tab's "Send
   Report" form leaves the site out.
@@ -107,7 +110,8 @@ like an address) use it. Saved as `searchEngine` in `profile.json`.
 - **History: N pages — Clear History…** asks, then forgets every visited page,
   the History page file written from them, recently closed tabs in every
   window, and the icons of sites that are not bookmarked. (History › Clear
-  History… does the same.)
+  History… does the same.) While a container has a history of its own (#1318),
+  the pages are counted together and **History to clear** chooses all of them or one.
 - **Cache: size — Clear Cache** removes WebKit's disk and memory caches at
   once. The size is measured from `<profile>/WebKit/Cache` on a separate thread.
 - **Cookies and site data — Clear Cookies and Site Data…** asks, then removes
@@ -201,11 +205,14 @@ keystrokes.
   in:** the last hour, 24 hours, 7 days, 4 weeks or all time, for Clear History,
   Clear Cache and Clear Cookies and Site Data. History forgets the visits of
   that time (a page falls back to its last visit of an earlier day, or goes);
-  cookies and caches are removed by their own times
-  (`BWebKitContext::RemoveWebsiteDataSince`); site storage (local storage,
-  IndexedDB, service workers) keeps no times, so it is removed for the sites the
-  history saw in that time, by registrable domain: clear cookies and site data
-  before the history of the same time. Extensions' storage is kept.
+  caches are removed by their own times (`BWebKitContext::RemoveWebsiteDataSince`).
+  Cookies and site data go by site (#1007, `src/core/SiteForgetting.h`): a site
+  first used in that time loses all of them, with its permissions. One used
+  before keeps them. Select **Also for sites you already used before** to clear
+  older sites too. Sites marked to stay signed in remain exempt. Summit checks
+  both visit history and cookie dates to determine first use (`FetchWebsiteDataUses`).
+  Extensions' storage is kept.
+  Windows asks for the range separately for each button (#1162).
 - **Site data** in the same tab lists the sites that keep data, largest first,
   with their size and a total (`FetchWebsiteDataSizes`); Remove deletes a
   site's data, its cookies included (`RemoveWebsiteDataOfSites`). Extensions'

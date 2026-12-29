@@ -75,7 +75,7 @@ async function checkImages() {
         context.clearRect(0, 0, 16, 16);
         context.drawImage(image, 0, 0);
         const [r, g, b, a] = context.getImageData(8, 8, 1, 1).data;
-        if (image.naturalWidth !== 16 || image.naturalHeight !== 16 || r < 230 || g > 20 || b > 20 || a !== 255)
+        if (image.naturalWidth !== 16 || image.naturalHeight !== 16 || r < 230 || g > 20 || b > 20 || a < 252)
             throw Error('Wrong ' + format + ' size or colour');
     }
     return true;
@@ -189,7 +189,12 @@ requestAnimationFrame(() => requestAnimationFrame(async () => {
         // forwarded to a running browser.
         const cookie = 'startup-' + encodeURIComponent(run);
         const hasCookie = n => document.cookie.split(/;\s*/).includes(cookie + '=' + n);
-        if (canvas.getImageData(0, 0, 1, 1).data.join() !== '18,52,86,255'
+        // A fresh profile adds site-specific noise on canvas readback.
+        // CanvasNoiseInjection::postProcessPixelBufferResults moves these
+        // channels together by at most three, clamping alpha at 255.
+        const [r, g, b, a] = canvas.getImageData(0, 0, 1, 1).data;
+        const offset = r - 18;
+        if (Math.abs(offset) > 3 || g !== 52 + offset || b !== 86 + offset || a < 252
             || document.querySelector('h1').offsetHeight <= 0
             || !WebAssembly.validate(Uint8Array.of(0,97,115,109,1,0,0,0))
             || (index > 1 && (localStorage.getItem(run) !== String(index - 1) || !hasCookie(index - 1)))) {
@@ -206,10 +211,18 @@ requestAnimationFrame(() => requestAnimationFrame(async () => {
         if (index <= 2) {
             try {
                 checkLocales();
-                const checks = Promise.all([checkVideo(index === 2), index === 1 ? checkAudio() : null,
-                    checkTimers(), checkFragmentedAudio(index === 1 ? 'Opus' : 'fLaC'), checkImages()]);
-                [value.video, value.audio, value.timers, value.fragmented, value.images] = await Promise.race([checks, new Promise((_, reject) =>
-                    setTimeout(() => reject(Error('Image, media or timer timeout')), 15000))]);
+                const pending = new Set();
+                const check = (name, promise) => {
+                    pending.add(name);
+                    return promise.then(result => {
+                        value[name] = result;
+                        pending.delete(name);
+                    });
+                };
+                const checks = Promise.all([check('video', checkVideo(index === 2)), check('audio', index === 1 ? checkAudio() : Promise.resolve(null)),
+                    check('timers', checkTimers()), check('fragmented', checkFragmentedAudio(index === 1 ? 'Opus' : 'fLaC')), check('images', checkImages())]);
+                await Promise.race([checks, new Promise((_, reject) =>
+                    setTimeout(() => reject(Error('Timeout waiting for ' + [...pending].join(', '))), 15000))]);
             } catch (error) {
                 value.failure = String(error);
             }

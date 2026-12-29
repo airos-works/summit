@@ -1,4 +1,5 @@
 #include "core/Tor.h"
+#include "Wording.h"
 #include "core/Address.h"
 #include "core/InternalPages.h"
 #include "core/LinkPrivacy.h"
@@ -332,7 +333,7 @@ std::string Torrc(const Settings& settings, const BuiltInBridges* builtIn, const
         std::vector<std::string> errors;
         for (const auto& bridge : ParseBridgeLines(settings.customBridges, &errors)) bridges.push_back(bridge.line);
         if (bridges.empty()) {
-            if (error) *error = errors.empty() ? "No bridges are entered in Preferences › Privacy › Tor." : "The bridges in Preferences › Privacy › Tor are not usable (" + errors.front() + ").";
+            if (error) *error = errors.empty() ? "No bridges are entered in " SUMMIT_SETTINGS " › Privacy › Tor." : "The bridges in " SUMMIT_SETTINGS " › Privacy › Tor are not usable (" + errors.front() + ").";
             return {};
         }
     } else if (settings.bridges != "none") {
@@ -599,7 +600,7 @@ checks its SHA-256 checksum and installs it with pkgman.</p>)";
         body = R"(<h1>Tor could not connect</h1>
 <pre class="error">)" + EscapeHTML(page.error) + R"(</pre>
 )";
-        const std::string settings = mobile ? "Settings › Tor" : "Preferences › Privacy › Tor";
+        const std::string settings = mobile ? "Settings › Tor" : SUMMIT_SETTINGS " › Privacy › Tor";
         // Already through bridges: this network may block those too, so the
         // advice is another kind, not "a bridge".
         if (page.connection.empty() || page.connection == "the public Tor network")

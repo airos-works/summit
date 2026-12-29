@@ -178,6 +178,8 @@ public final class WebPage {
 
     private @Nullable String originalUrl;
     String url = "about:blank";
+    // The address of the page on the screen; url is already the next one's while a load is on its way.
+    private String shownUrl = "about:blank";
     // The title of the page, empty while it has none.
     String title = "";
     // The last title the page reported, which getTitle returns.
@@ -431,6 +433,15 @@ public final class WebPage {
         return !destroyed && webKitWebView.setObscuredBottom(bottom);
     }
 
+    /**
+     * The size of the uncovered part of the view while the browser's toolbars are shown, also when they are hidden now,
+     * in logical pixels: the size that the CSS units svh and svw stand for. Give it again when the view's size changes.
+     */
+    public void setSmallViewport(float width, float height) {
+        if (!destroyed)
+            webKitWebView.setSmallViewport(width, height);
+    }
+
     // The proxies are borrowed from the WebKitWebView. They do nothing once the page is destroyed.
     @NonNull
     WPEView getWPEView() {
@@ -526,6 +537,14 @@ public final class WebPage {
     }
 
     /**
+     * Summit (#938): the same for a main frame load of {@code uri} that just failed over the site's certificate, or null.
+     */
+    public @Nullable String getTLSFailure(@NonNull String uri) {
+        checkThread();
+        return destroyed ? null : webKitWebView.getTLSFailure(uri);
+    }
+
+    /**
      * Summit: a header of the response the page's document came with (for example {@code Onion-Location}), or null when
      * it had none or the page has no response yet.
      */
@@ -576,6 +595,12 @@ public final class WebPage {
         webKitWebView.setMuted(muted);
     }
 
+    /** Ends the page's use of devices: 1 the camera, 2 the microphone, 3 both. The page sees that the track ended. */
+    public void stopCapture(int devices) {
+        checkThread();
+        webKitWebView.stopCapture(devices);
+    }
+
     /** The process that shows the page, or 0 when there is none yet or the engine does not tell. */
     public int getWebProcessId() {
         checkThread();
@@ -613,7 +638,7 @@ public final class WebPage {
     // A page without a title has its address as its title, so the title changes with the title, and with the address
     // once a navigation is done, not when a load starts, as with android.webkit.WebView.
     void updateTitle() {
-        String newTitle = title.isEmpty() ? titleFromUrl(url) : title;
+        String newTitle = title.isEmpty() ? titleFromUrl(shownUrl) : title;
         if (newTitle.equals(reportedTitle))
             return;
         reportedTitle = newTitle;
@@ -645,6 +670,16 @@ public final class WebPage {
         checkThread();
         if (!destroyed)
             webKitWebView.downloadUri(url);
+    }
+
+    /**
+     * Ends a download asked for with {@link #downloadUrl} that the app was not told of yet. It comes to
+     * {@link WebPageClient#onDownloadStart} as {@link WPEDownload#hasFailed() failed}.
+     */
+    public void cancelDownload(@NonNull String url) {
+        checkThread();
+        if (!destroyed)
+            webKitWebView.cancelDownloadUri(url);
     }
 
     /** Loads HTML content, with {@code baseUri} as its address, or about:blank if it is null. */
@@ -730,6 +765,24 @@ public final class WebPage {
     }
 
     /**
+     * Empties the back/forward list of the page: Back and Forward lead nowhere, and the page shown stays. Returns
+     * false, with the list as it was, if the engine cannot do it.
+     */
+    public boolean clearBackForwardList() {
+        checkThread();
+        return webKitWebView.clearBackForwardList();
+    }
+
+    /**
+     * Runs a command for what the last {@link WebPageChromeClient#onContextMenu} was for. Returns false if that menu
+     * does not have it ({@link WPEContextMenu#has}).
+     */
+    public boolean runContextCommand(@NonNull WPEContextMenu.Command command) {
+        checkThread();
+        return webKitWebView.contextCommand(command.ordinal());
+    }
+
+    /**
      * Saves the history of the page, for {@link #restoreState} to give it to a new page later, as
      * {@link WebView#saveState()} does. Returns null only once the page is destroyed.
      */
@@ -739,6 +792,24 @@ public final class WebPage {
         checkThread();
         return webKitWebView.saveState();
     }
+
+    /** A form that is sent again only after an answer (Summit #912). It is not sent once the page is destroyed. */
+    public final class FormResend {
+        private long decision;
+
+        private FormResend(long decision) { this.decision = decision; }
+
+        /** Counts once. */
+        public void answer(boolean send) {
+            long current = decision;
+            decision = 0;
+            formResends.remove(this);
+            if (current != 0)
+                webKitWebView.answerFormResend(current, send);
+        }
+    }
+
+    private final java.util.Set<FormResend> formResends = new java.util.HashSet<>();
 
     /**
      * Gives a new page, before it loads anything, the history that {@link #saveState} saved, and loads its current
@@ -836,6 +907,15 @@ public final class WebPage {
         return new ArrayList<>(autofillServed);
     }
 
+    /** Summit: gives {@code callback} the page's document as the server sent it, or null, on the main thread. */
+    public void getSource(@NonNull java.util.function.Consumer<String> callback) {
+        checkThread();
+        if (destroyed)
+            callback.accept(null);
+        else
+            webKitWebView.getSource(callback::accept);
+    }
+
     /** Run in a named isolated world retained by addWorldScript. */
     public void evaluateJavascriptInWorld(@NonNull String world, @NonNull String script, @Nullable JavascriptCallback callback) {
         checkThread();
@@ -843,6 +923,15 @@ public final class WebPage {
             throw new IllegalArgumentException("Expected a named world");
         if (!destroyed)
             webKitWebView.evaluateJavascriptInWorld(world, script, callback != null ? callback::onResult : null);
+    }
+
+    /** Runs the body of an async function in a named isolated world retained by addWorldScript; it may await. */
+    public void callAsyncJavascriptInWorld(@NonNull String world, @NonNull String body, @Nullable JavascriptCallback callback) {
+        checkThread();
+        if (world.isEmpty())
+            throw new IllegalArgumentException("Expected a named world");
+        if (!destroyed)
+            webKitWebView.callAsyncJavascriptInWorld(world, body, callback != null ? callback::onResult : null);
     }
 
     /**
@@ -1093,6 +1182,8 @@ public final class WebPage {
         }
         // Answer the dialogs while the page can still take the answers.
         cancelScriptDialogs();
+        for (FormResend resend : new ArrayList<>(formResends))
+            resend.answer(false);
         alertToShow = null;
         fileChooser = null;
         // The listener of a search, which may hold a view or an activity, goes with the clients.
@@ -1233,6 +1324,7 @@ public final class WebPage {
 
         @Override
         public void onHistoryChanged(@NonNull String uri, boolean goBack, boolean goForward) {
+            shownUrl = uri;
             canGoBack = goBack;
             canGoForward = goForward;
             client.doUpdateVisitedHistory(WebPage.this, uri, /* isReload */ false);
@@ -1261,7 +1353,8 @@ public final class WebPage {
         @Override
         public void onScriptDialog(long dialogId, int type, @Nullable String dialogUrl, @Nullable String message,
                                    @NonNull String defaultText) {
-            ScriptDialog dialog = new ScriptDialog(dialogId, type, dialogUrl, message, defaultText);
+            // WebKit's address may already be the one of a load that has not arrived: the page on the screen asks.
+            ScriptDialog dialog = new ScriptDialog(dialogId, type, shownUrl, message, defaultText);
             pendingScriptDialogs.add(dialog);
             boolean ran = false;
             try {
@@ -1317,6 +1410,19 @@ public final class WebPage {
         }
 
         @Override
+        public boolean onFormResend(@NonNull String uri, boolean mainFrame, long decision) {
+            FormResend resend = new FormResend(decision);
+            formResends.add(resend);
+            if (client.onFormResend(WebPage.this, uri, mainFrame, resend))
+                return true;
+            // The engine uses the decision, unless the client answered all the same.
+            if (!formResends.remove(resend))
+                return true;
+            resend.decision = 0;
+            return false;
+        }
+
+        @Override
         public boolean onRequestOffTheRecord(@NonNull String uri) {
             return client.onRequestOffTheRecord(WebPage.this, uri);
         }
@@ -1332,6 +1438,11 @@ public final class WebPage {
         @Override
         public void onDownloadStarted(@NonNull WebKitDownload download) {
             client.onDownloadStart(WebPage.this, new WPEDownload(download));
+        }
+
+        @Override
+        public boolean onDownloadRedirect(@NonNull String requestedUri, @NonNull String uri) {
+            return client.onDownloadRedirect(WebPage.this, requestedUri, uri);
         }
 
         @Override
@@ -1355,8 +1466,8 @@ public final class WebPage {
 
         @Override
         public void onHttpAuthRequest(long requestId, @NonNull String host, int port, @NonNull String scheme,
-                                      @NonNull String realm, boolean isProxy, boolean isRetry) {
-            HttpAuthRequest handler = new HttpAuthRequest(requestId, scheme, port, isProxy, isRetry);
+                                      @NonNull String realm, boolean isProxy, boolean isRetry, boolean isBasic) {
+            HttpAuthRequest handler = new HttpAuthRequest(requestId, scheme, port, isProxy, isRetry, isBasic);
             httpAuthRequests.put(requestId, handler);
             client.onReceivedHttpAuthRequest(WebPage.this, handler, host, realm);
         }
@@ -1383,6 +1494,12 @@ public final class WebPage {
                 return;
             playingAudio = isPlayingAudio;
             chromeClient.onPlayingAudioChanged(WebPage.this, isPlayingAudio);
+        }
+
+        @Override
+        public void onCaptureChanged(int devices) {
+            if (!destroyed)
+                chromeClient.onCaptureChanged(WebPage.this, devices);
         }
 
         @Override
@@ -1442,10 +1559,10 @@ public final class WebPage {
 
         @Override
         public void onContextMenu(@NonNull String linkUrl, @NonNull String linkText, @NonNull String imageUrl,
-                                  @NonNull String mediaUrl, boolean editable, boolean selection) {
+                                  @NonNull String mediaUrl, boolean editable, boolean selection, int commands) {
             if (!destroyed)
                 chromeClient.onContextMenu(WebPage.this,
-                                           new WPEContextMenu(linkUrl, linkText, imageUrl, mediaUrl, editable, selection));
+                                           new WPEContextMenu(linkUrl, linkText, imageUrl, mediaUrl, editable, selection, commands));
         }
     }
 
@@ -1571,6 +1688,14 @@ public final class WebPage {
             names.add(WPEPermissionRequest.RESOURCE_LOCAL_NETWORK);
         if ((resources & WebKitWebView.PERMISSION_LOOPBACK) != 0)
             names.add(WPEPermissionRequest.RESOURCE_LOOPBACK);
+        if ((resources & WebKitWebView.PERMISSION_CAMERA) != 0)
+            names.add(WPEPermissionRequest.RESOURCE_CAMERA);
+        if ((resources & WebKitWebView.PERMISSION_MICROPHONE) != 0)
+            names.add(WPEPermissionRequest.RESOURCE_MICROPHONE);
+        if ((resources & WebKitWebView.PERMISSION_CLIPBOARD) != 0)
+            names.add(WPEPermissionRequest.RESOURCE_CLIPBOARD);
+        if ((resources & WebKitWebView.PERMISSION_PROTECTED_MEDIA) != 0)
+            names.add(WPEPermissionRequest.RESOURCE_PROTECTED_MEDIA);
         return names.toArray(new String[0]);
     }
 
@@ -1774,6 +1899,12 @@ public final class WebPage {
             if (!destroyed && view != null)
                 view.onPageCancelledTap(downTime);
         }
+
+        @Override
+        public void onTouchDownAnswered(long downTime, boolean cancelled) {
+            if (!destroyed && view != null)
+                view.onTouchDownAnswered(downTime, cancelled);
+        }
     }
 
     class InputMethodListener implements WPEInputMethodContext.Listener {
@@ -1875,7 +2006,7 @@ public final class WebPage {
         WebPageChromeClient.FileChooserParams params = new WebPageChromeClient.FileChooserParams(
             selectMultiple ? WebPageChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE
                            : WebPageChromeClient.FileChooserParams.MODE_OPEN,
-            mimeTypes);
+            mimeTypes, webKitWebView.fileChooserCapture(requestPtr), webKitWebView.folderRequest(requestPtr));
         FileChooserResult result = new FileChooserResult(requestPtr);
         fileChooser = result;
         boolean taken = false;
@@ -1991,16 +2122,19 @@ public final class WebPage {
         private final int port;
         private final boolean isProxy;
         private final boolean isRetry;
+        private final boolean isBasic;
         // Whether the request ended, answered by the app or cancelled by WebKit. Destroying the page drops it without
         // ending it this way, as nobody hears of that.
         boolean ended;
 
-        HttpAuthRequest(long requestId, @NonNull String scheme, int port, boolean isProxy, boolean isRetry) {
+        HttpAuthRequest(long requestId, @NonNull String scheme, int port, boolean isProxy, boolean isRetry,
+                        boolean isBasic) {
             this.requestId = requestId;
             this.scheme = scheme;
             this.port = port;
             this.isProxy = isProxy;
             this.isRetry = isRetry;
+            this.isBasic = isBasic;
         }
 
         // The app may answer from any thread, as after it looked the credentials up. Destroying the page cancelled
@@ -2031,6 +2165,11 @@ public final class WebPage {
         @Override
         public boolean isRetry() {
             return isRetry;
+        }
+
+        @Override
+        public boolean isBasic() {
+            return isBasic;
         }
 
         @Override

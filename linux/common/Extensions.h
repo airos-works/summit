@@ -11,9 +11,11 @@
 // through WindowDelegate (Browser.h).
 #pragma once
 #include "core/Address.h"
+#include "core/BlockingRules.h"
 
 #include "core/DownloadHistory.h"
 #include "core/ExtensionCatalog.h"
+#include "core/ExtensionPopup.h"
 #include "core/ExtensionShortcut.h"
 
 #include <nlohmann/json.hpp>
@@ -26,6 +28,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -94,6 +97,9 @@ public:
         std::string extension, context, title;
         WebKitWebView* view = nullptr; // owned
         Window* window = nullptr;
+        extensionpopup::Fitting fit;
+        std::string asked { }; // the size its page last asked for, see followPopup
+        unsigned question = 0;
     };
 
     explicit Extensions(Browser&);
@@ -107,6 +113,26 @@ public:
     // loaded (nor updated) for this run; the host still starts (containers
     // need it). turnOnAfterSafeMode loads them as a start does.
     void setSafeMode(bool on) { fSafeModeOff = on; }
+    // Whether an extension that may block has its rules not working yet: at a
+    // start (#1072), after installing it, turning it on or an update (#1213).
+    // inPrivate: only those private windows have.
+    bool blockingRulesPending(bool inPrivate);
+    // Whether pages wait for them after a start or turning one on, for a limited time
+    // (summit::PagesWaitForRules). When that ends without rules, the log says so.
+    bool pagesWaitForRules(bool inPrivate);
+    // A line for the site panel while an extension's changed rules are being
+    // compiled and the old ones still apply (#1072); empty otherwise. The
+    // windows' blockingChange() is called until it is over.
+    std::string blockingChangeText(bool inPrivate);
+    // Why an extension's blocking rules are not in force (#1276): for its row
+    // in the list; empty when they are.
+    std::string blockingFaultReason(const std::string& identifier) const;
+    // The person closed the windows' notice of it. For this run, until there
+    // is another fault.
+    void dismissBlockingFaults();
+    // A page came: what the rules' state is now. An extension may have changed
+    // them since; asked every few seconds at most.
+    void lookForBlockingFaults();
     bool offForSafeMode() const { return fSafeModeOff; }
     void turnOnAfterSafeMode();
     // A synchronous request of the extension host (the browser's own
@@ -135,6 +161,7 @@ public:
 
     const ExtensionTheme& defaultTheme() const { return fDefaultTheme; }
     const std::vector<Installed>& installed() const { return fInstalled; }
+    bool anyLoaded() const;
     // Looks for newer versions of the extensions from the Chrome Web Store and
     // Firefox Add-ons now (also done a few minutes after start, then daily).
     void checkForUpdates() { updateRound(true); }
@@ -157,6 +184,8 @@ public:
     struct SiteAccess {
         std::vector<std::string> requested, permissions;
         std::vector<std::pair<std::string, double>> granted;
+        // Permissions the person allowed later (#1055), beyond the installed ones.
+        std::vector<std::string> added;
         bool userScriptsRequested = false;
         std::string error;
         // "click" (when the person clicks it), "sites" (the granted ones), "all".
@@ -171,9 +200,14 @@ public:
     void allowSite(const std::string& identifier, const std::string& site, bool oneDay);
     void revokeSite(const std::string& identifier, const std::string& origin);
     void setUserScriptsAllowed(const std::string& identifier, bool allowed);
+    // Takes one of SiteAccess::added back.
+    void revokePermission(const std::string& identifier, const std::string& permission);
+    // "Read and change bookmarks"; the name itself of one without words.
+    static std::string permissionText(const std::string& permission);
     // The actions of a window's shown tab, as the engine last reported them.
     const std::vector<Action>& actions(const Window&) const;
     const std::optional<Pending>& pending() const { return fPending; }
+    bool popupPreparingRules();
     const Popup* popup() const { return fPopup.get(); }
 
     // Extension sidebars (#389, as air/OS's): one a window, beside its pages
@@ -212,9 +246,14 @@ public:
     // Tabs, pages and navigation: the engine learns the windows' tabs soon
     // after they change (coalesced), or now.
     void syncTabsSoon();
-    // first: a window told before the others (one a tab moved into, so that
-    // the engine sees a move rather than a closed tab and a new one).
+    // first: a window told before the others. A window that has a page the
+    // engine knows in another one comes before that one in any case: it sees
+    // a move then, rather than a closed tab and a new one (#805).
     void syncTabs(Window* first = nullptr, Tab* moved = nullptr);
+    // A tab got a page. The engine must know its tab before the page says
+    // anything: a message of its content scripts has no sender.tab otherwise,
+    // and Dark Reader then leaves the page as it is (#1045).
+    void announcePageSoon();
     // A window went: its tabs and actions are forgotten.
     void windowClosed(Window&);
     uint64_t pageIdentifier(WebKitWebView*) const;
@@ -254,9 +293,27 @@ public:
     // The loaded extensions' commands and the keys each ended up with (none
     // when Summit or an earlier command has them).
     const std::vector<summit::ExtensionCommandBinding>& commands() const { return fCommands; }
+    // Asks the engine for the commands again (after loading or unloading, and
+    // when the keys of Summit's commands changed).
+    void refreshCommands(std::function<void()> done = {});
+    // Preferences › Shortcuts › Extensions (#952, ExtensionKeys.cpp). What of
+    // Summit has the keys, or "".
+    std::string keysUsedBy(const summit::ExtensionShortcutKeys&) const;
+    static std::string keysLabel(const summit::ExtensionShortcutKeys&);
+    // Whether this engine can keep other keys for a command: one from before
+    // setCommandShortcut only lists them.
+    bool canSetCommandKeys();
+    // What went wrong, from the engine's answer; "" for nothing. Its fields
+    // are lists of values, not the values.
+    static std::string replyProblem(const nlohmann::json& reply);
+    // New keys for a command ("" for none, nullopt for the extension's own).
+    // done once commands() has them, or with what went wrong.
+    void setCommandKeys(const std::string& extension, const std::string& command, const std::optional<std::string>& shortcut,
+        std::function<void(const std::string& error)> done);
     // A key press in a window (Ctrl is ExtensionShortcutKeys::Command, Alt is
     // Control): runs the command it is the shortcut of; false for none.
     bool handleShortcut(const summit::ExtensionShortcutKeys&, Window&);
+    bool hasShortcut(const summit::ExtensionShortcutKeys&) const;
 
     // Context menus: the extensions' items of the menu that just opened.
     std::vector<ExtensionMenu> contextMenuItems();
@@ -271,18 +328,21 @@ public:
     // listed extension cannot be installed and an installed one is turned
     // off (its Installed::entry.blockReason says why).
     void checkBlocklist();
+    // Both daily checks, if due: after they waited for a window (#831).
+    void scheduledChecks()
+    {
+        checkBlocklist();
+        updateRound(false);
+    }
     // Status of the last installation or removal, for the interface.
     const std::string& status() const { return fStatus; }
 
     // Supply the user's choice for privacy.network.webRTCIPHandlingPolicy.
     void updateWebRTCPolicy();
-    // The proxy of each session again: an extension's (proxy.settings) when
-    // one controls it, else Preferences' (#484). After a session is made or
-    // Preferences change.
-    void reapplyProxy();
-    bool controlsProxy(bool isPrivate) const { return !(isPrivate ? fProxyPrivate : fProxyRegular).empty(); }
-    // The proxy of one session (the network lock's pause included).
-    void applyProxyTo(WebKitNetworkSession*, const std::string& valueJSON);
+    bool controlsProxy(bool isPrivate) const { return !proxyValue(isPrivate).empty(); }
+    // proxy.settings of the extension that controls the proxy (JSON, "" for
+    // none), of the normal windows or the private ones.
+    const std::string& proxyValue(bool isPrivate) const { return isPrivate ? fProxyPrivate : fProxyRegular; }
 
 private:
     using Reply = std::function<void(const nlohmann::json& fields)>;
@@ -291,11 +351,18 @@ private:
     void browserCommand(const nlohmann::json& fields);
     void reloadCatalog();
     void loadNextAtStartup();
+    void nameTabsAtStartup();
+    void listTabsToName();
+    bool nameNextTabs();
+    void nameTab(Tab&);
     void loadInstalled(const std::string& identifier, std::function<void()> done);
     void prepareStaged(const nlohmann::json& staged);
     void showPopup(const nlohmann::json& fields);
     void destroyPopup();
-    void measurePopup();
+    // permissions.request() (#1055): a question over the window in use.
+    void askPermissions(const nlohmann::json& fields);
+    void dismissPermissionQuestion();
+    void followPopup();
     void showNotification(const nlohmann::json& fields);
     void notificationAction(uint32_t id, const std::string& action);
     void notificationClosed(uint32_t id, uint32_t reason);
@@ -321,7 +388,7 @@ private:
     // tabs.group/ungroup and tabGroups.update/move, as air/OS's TabGroupsCommand.
     void tabGroupsCommand(const nlohmann::json& fields, Respond);
     nlohmann::json managementInfo(const Installed&) const;
-    void setEnabled(const std::string& identifier, bool enabled, std::function<void(bool done)>);
+    void setEnabled(std::string identifier, bool enabled, std::function<void(bool done)>);
     void reportExtensionChange(const char* event, const Installed&);
     void openDownload(const nlohmann::json& fields);
     void refreshActions(Window&);
@@ -333,8 +400,6 @@ private:
     void notifyDesktop(const std::string& title, const std::string& body);
     void forwardBookmarkEvents(const nlohmann::json& events);
     void evaluateReader(Tab&, bool extract, std::function<void(const std::string&)> done = {});
-    // Asks the engine for the commands again (after loading or unloading).
-    void refreshCommands();
     std::vector<summit::ExtensionCommandBinding> fCommands;
     void reportReader(Tab&, bool available, bool active);
     // An article found on a page whose site is always shown in Reader view
@@ -347,6 +412,8 @@ private:
     // The window extensions act in when they name none: the focused normal one.
     Window* currentWindow() const;
     uint64_t pageOf(const Tab&) const;
+    bool takesPage(const Window&) const;
+    void reportTabs(Window* first, Tab* moved, bool placeholders);
     Installed* findInstalled(const std::string& identifier);
     nlohmann::json bookmarkEventsJson();
 
@@ -381,6 +448,8 @@ private:
     std::optional<Pending> fPending;
     uint64_t fApprovalWindow = 0;
     std::map<uint64_t, uint64_t> fReportedActive; // window: its shown page, as last told
+    std::map<uint64_t, uint64_t> fReportedWindows; // page: its window, as last told
+    std::vector<uint64_t> fClosedWindows; // gone with a tab of theirs in another: told after it
     std::shared_ptr<std::atomic<bool>> fStoreCancelled = std::make_shared<std::atomic<bool>>(false);
     std::unique_ptr<Popup> fPopup;
     // Each window's sidebar: the extension shown and its view (a reference),
@@ -402,8 +471,44 @@ private:
     std::string fStatus;
     uint64_t fNextRequest = 1;
     std::map<uint64_t, Reply> fReplies;
+    std::string fPermissionQuestion; // the engine's name for the open one
+    std::function<void()> fClosePermissionQuestion;
     std::vector<std::string> fStartupQueue;
+    struct PendingRules {
+        gint64 since = 0;
+        gint64 loaded = 0; // when it had loaded; 0 while it loads at a start
+        int64_t waited = 0; // since then, in milliseconds, without the time in which the window was blocked
+        summit::RulesClock clock { 0 };
+        std::optional<bool> compiling; // whether the engine compiles them; nothing from an older one
+        bool pagesWait = false; // expected before loading the extension
+        gint64 lastTurn = 0; // when its time was over: what then waited for the main thread goes first
+        summit::RulesProgress progress(gint64 now) const
+        {
+            return { (now - since) / 1000, loaded ? std::optional(waited) : std::nullopt, false, compiling };
+        }
+    };
+    std::map<std::string, PendingRules> fRulesPending; // blockingRulesPending()
+    // Earlier rules are in force, and what becomes of the newest is still to
+    // come (#1276).
+    std::set<std::string> fRulesFollowed;
+    guint fRulesSource = 0, fRulesLastTurn = 0;
+    guint fChangeSource = 0; // blockingChangeText()
+    std::map<std::string, summit::BlockingFault> fBlockingFaults, fDismissedFaults, fShownFaults;
+    gint64 fFaultsLooked = 0;
+    // The engine's answer to "rulesInForce". True for a new state.
+    bool noteBlockingFault(const Installed&, const nlohmann::json& answer);
+    std::vector<summit::BlockingFault> blockingFaults(bool inPrivate, bool dismissed) const;
+    void expectRules(const std::string& identifier, bool beforeLoad = false);
+    void checkPendingRules();
+    void followRules();
+    void updateRulesNotice();
     int fStartupLoading = 0;
+    // The tabs still without a placeholder at a start, the next one last, and
+    // the extensions that load once each has one (#1311).
+    std::vector<uint64_t> fTabsToName;
+    bool fTabsListed = false;
+    guint fNameSource = 0;
+    std::map<std::string, std::function<void(bool wanted)>> fAfterTabs;
     std::function<void(const std::string&)> fOpenAtStartup;
     void finishStartup();
     void rememberActionArea(const std::string& identifier, const std::string& area);
@@ -412,6 +517,7 @@ private:
     std::map<std::string, std::optional<nlohmann::json>> fFirefoxItems;
     std::filesystem::path fTemporary;
     guint fSyncSource = 0;
+    guint fAnnounceSource = 0;
     // Notifications shown through org.freedesktop.Notifications: their ids
     // and what they are (extension, notification).
     GDBusConnection* fBus = nullptr;

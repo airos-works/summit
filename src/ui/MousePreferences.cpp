@@ -1,5 +1,6 @@
 #if SUMMIT_MODERN_WEBKIT
 #include "MousePreferences.h"
+#include "FontSize.h"
 
 #include "BrowserWindow.h"
 #include "Messages.h"
@@ -70,12 +71,12 @@ MousePreferences::MousePreferences(std::shared_ptr<SharedProfile> profile)
     auto* hint = new BStringView("mouse-hint", "A right click without drawing opens the menu, as always.");
     hint->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
     fList = new BColumnListView("mouse-list", B_NAVIGABLE, B_FANCY_BORDER, true);
-    fList->AddColumn(new BStringColumn("Gesture or button", 220, 80, 400, B_TRUNCATE_END), 0);
-    fList->AddColumn(new BStringColumn("Command", 280, 80, 500, B_TRUNCATE_END), 1);
+    fList->AddColumn(new BStringColumn("Gesture or button", Scaled(220), Scaled(80), Scaled(400), B_TRUNCATE_END), 0);
+    fList->AddColumn(new BStringColumn("Command", Scaled(280), Scaled(80), Scaled(500), B_TRUNCATE_END), 1);
     fList->SetSortingEnabled(false);
     fList->SetSelectionMode(B_SINGLE_SELECTION_LIST);
     fList->SetSelectionMessage(new BMessage(kSelected));
-    fList->SetExplicitMinSize(BSize(470, 170));
+    fList->SetExplicitMinSize(ScaledListSize(470, 170));
     auto* menu = new BPopUpMenu("command");
     std::vector<std::pair<std::string, std::string>> all;
     for (const auto& command : commands::All())
@@ -88,12 +89,15 @@ MousePreferences::MousePreferences(std::shared_ptr<SharedProfile> profile)
         menu->AddItem(new BMenuItem(label.c_str(), message));
     }
     fCommand = new BMenuField("mouse-command", "Command:", menu);
-    fReset = new BButton("mouse-reset", "Restore Defaults", new BMessage(kReset));
+    fReset = new BButton("mouse-reset", "Restore defaults", new BMessage(kReset));
     BLayoutBuilder::Group<>(this)
         .Add(title)
         .AddGroup(B_VERTICAL, 8).SetInsets(12, 0, 0, 0)
         .Add(fGestures)
         .Add(hint)
+        .Add(new ProfileCheckBox("history-swipe", "Swipe with two fingers to go back or forward", fProfile,
+            [](const Profile& profile) { return profile.mouse.historySwipe; },
+            [](Profile& profile, bool on) { profile.mouse.historySwipe = on; }))
         .Add(new ProfileCheckBox("command-wheel-zoom", "Zoom the page with Command and the mouse wheel", fProfile,
             [](const Profile& profile) { return profile.mouse.wheelZoom; },
             [](Profile& profile, bool on) { profile.mouse.wheelZoom = on; }))

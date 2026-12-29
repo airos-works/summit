@@ -1,9 +1,11 @@
 #include "NetworkSettings.h"
 #include "LinkPrivacy.h"
+#include "OwnConnections.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <charconv>
 #include <cmath>
 #include <sstream>
 
@@ -106,6 +108,37 @@ bool ValidDoHURL(std::string_view text)
     return !host.empty() && host.find('.') != std::string::npos;
 }
 
+std::optional<ProxySettings> PrivateProxy(std::string_view server)
+{
+    ProxySettings result;
+    auto address = Trim(server);
+    if (address.empty()) return result;
+    bool socks = false;
+    for (std::string_view scheme : { "socks5h://", "socks5://", "http://" }) {
+        if (!address.starts_with(scheme)) continue;
+        socks = scheme.starts_with("socks");
+        address.erase(0, scheme.size());
+        break;
+    }
+    if (address.ends_with('/')) address.pop_back();
+    if (!ValidHostPort(address) || address.ends_with(':') || address.size() >= 4096
+        || address.find_first_of("@?#\\") != std::string::npos
+        || std::any_of(address.begin(), address.end(), [](unsigned char c) { return c <= ' ' || c == 127; }))
+        return std::nullopt;
+    result.mode = "manual";
+    result.bypass.clear();
+    if (socks) result.socks = address;
+    else result.http = result.https = address;
+    return result;
+}
+
+std::string PrivateProxyAddress(const ProxySettings& proxy)
+{
+    if (!proxy.Manual()) return {};
+    if (!proxy.socks.empty()) return "socks5://" + proxy.socks;
+    return proxy.https.empty() ? proxy.http : proxy.https;
+}
+
 bool ValidHostPort(std::string_view text)
 {
     const std::string value = Trim(text);
@@ -193,6 +226,44 @@ std::optional<std::string> ProxyFor(const ProxySettings& proxy, std::string_view
     if (!proxy.http.empty()) return scheme + Trim(proxy.http);
     if (!proxy.socks.empty()) return socks;
     return std::string();
+}
+
+std::string ProxyToOfferForHttps(const ProxySettings& proxy)
+{
+    return proxy.mode == "manual" && Trim(proxy.https).empty() && Trim(proxy.socks).empty() ? Trim(proxy.http) : std::string();
+}
+
+std::optional<std::string> CurlProxy(std::string_view address)
+{
+    const size_t slashes = address.find("://");
+    if (slashes == std::string_view::npos) return std::nullopt;
+    const std::string scheme = Lower(std::string(address.substr(0, slashes)));
+    if (scheme == "direct") return std::string();
+    std::string server(address.substr(slashes + 3));
+    if (const size_t end = server.find_first_of("/?#"); end != std::string::npos) server.erase(end);
+    if (server.empty() || server.find_first_of(" \t\r\n") != std::string::npos) return std::nullopt;
+    if (scheme == "http" || scheme == "https") return scheme + "://" + server;
+    if (scheme == "socks" || scheme == "socks5" || scheme == "socks5h") return "socks5h://" + server;
+    if (scheme == "socks4" || scheme == "socks4a") return "socks4a://" + server;
+    return std::nullopt;
+}
+
+std::string CurlResolveEntry(const ResolvedDNS& dns)
+{
+    if (dns.bootstrap.empty() || dns.url.rfind("https://", 0) != 0) return std::string();
+    std::string host = dns.url.substr(8), port = "443";
+    host.erase(std::min(host.find_first_of("/?#"), host.size()));
+    if (const size_t colon = host.rfind(':'); colon != std::string::npos && host.find(']', colon) == std::string::npos) {
+        port = host.substr(colon + 1);
+        host.erase(colon);
+    }
+    std::string entry = host + ":" + port + ":";
+    for (size_t i = 0; i < dns.bootstrap.size(); ++i) {
+        const std::string& address = dns.bootstrap[i];
+        if (i) entry += ',';
+        entry += address.find(':') != std::string::npos ? "[" + address + "]" : address;
+    }
+    return entry;
 }
 
 std::string EngineSettingsJSON(const NetworkChoices& choices, const std::vector<std::string>& systemNameServers, bool privateSession,
@@ -297,12 +368,59 @@ void SetUpdateCurlHook(UpdateCurlHook hook)
     gUpdateCurlHook.store(hook);
 }
 
+bool HasUpdateCurlHook()
+{
+    return gUpdateCurlHook.load();
+}
+
+bool ScheduledUpdatesWait()
+{
+    return ScheduledConnectionsWait() && !HasUpdateCurlHook();
+}
+
 bool ApplyToUpdateCurl(void* curl, const std::string& url)
 {
     if (!curl) return false;
     if (auto hook = gUpdateCurlHook.load()) return hook(curl);
     ApplyToCurl(curl, url);
     return true;
+}
+
+const char* RedirectProtocols(std::string_view url)
+{
+    std::string start(url.substr(0, 8));
+    std::transform(start.begin(), start.end(), start.begin(), [](unsigned char c) { return std::tolower(c); });
+    return start == "https://" ? "https" : "http,https";
+}
+
+bool IsLocalAddress(std::string_view address)
+{
+    if (const auto zone = address.find('%'); zone != address.npos) address = address.substr(0, zone);
+    if (address.find(':') != address.npos) {
+        // ::1, ::, and IPv4 addresses written as IPv6 (::ffff:192.168.1.1).
+        if (address.starts_with("::")) {
+            const auto last = address.rfind(':');
+            if (address.find('.') != address.npos) return IsLocalAddress(address.substr(last + 1));
+            return true;
+        }
+        unsigned first = 0;
+        const auto part = address.substr(0, address.find(':'));
+        const auto [end, error] = std::from_chars(part.data(), part.data() + part.size(), first, 16);
+        if (error != std::errc() || end != part.data() + part.size()) return true;
+        // fc00::/7, fe80::/10 and fec0::/10, ff00::/8.
+        return (first & 0xfe00) == 0xfc00 || first >= 0xfe80;
+    }
+    unsigned parts[4] = {};
+    for (size_t i = 0; i < 4; ++i) {
+        const auto dot = address.find('.');
+        const auto part = address.substr(0, dot);
+        const auto [end, error] = std::from_chars(part.data(), part.data() + part.size(), parts[i]);
+        if (error != std::errc() || end != part.data() + part.size() || parts[i] > 255 || (dot == address.npos) != (i == 3)) return true;
+        address = dot == address.npos ? std::string_view() : address.substr(dot + 1);
+    }
+    const auto [a, b, c, d] = parts;
+    return a == 0 || a == 10 || a == 127 || a >= 224 || (a == 100 && b >= 64 && b < 128) || (a == 169 && b == 254)
+        || (a == 172 && b >= 16 && b < 32) || (a == 192 && b == 168) || (a == 192 && b == 0 && c == 0) || (a == 198 && (b == 18 || b == 19));
 }
 
 namespace {
@@ -370,7 +488,8 @@ std::optional<ProxySettings> ProxyFromExtension(const nlohmann::json& value)
     ProxySettings proxy;
     if (const auto mode = value.find("mode"); mode != value.end() && mode->is_string()) {
         if (*mode == "direct") { proxy.mode = "none"; return proxy; }
-        if (*mode == "system") { proxy.mode = "system"; return proxy; }
+        // What get() answers without an extension's: it wishes nothing itself.
+        if (*mode == "system") return std::nullopt;
         if (*mode == "auto_detect") { proxy.mode = "pac"; proxy.pacURL = "http://wpad/wpad.dat"; return proxy; }
         if (*mode == "pac_script") {
             const auto script = value.find("pacScript");
@@ -430,7 +549,7 @@ std::optional<ProxySettings> ProxyFromExtension(const nlohmann::json& value)
     }
     if (const auto type = value.find("proxyType"); type != value.end() && type->is_string()) {
         if (*type == "none") { proxy.mode = "none"; return proxy; }
-        if (*type == "system") { proxy.mode = "system"; return proxy; }
+        if (*type == "system") return std::nullopt;
         if (*type == "autoDetect") { proxy.mode = "pac"; proxy.pacURL = "http://wpad/wpad.dat"; return proxy; }
         if (*type == "autoConfig") return PacFromURL(value.value("autoConfigUrl", std::string()));
         if (*type != "manual") return std::nullopt;
@@ -459,6 +578,7 @@ nlohmann::json ToJSON(const NetworkChoices& choices)
         { "proxy", { { "mode", choices.proxy.mode }, { "http", choices.proxy.http }, { "https", choices.proxy.https },
             { "socks", choices.proxy.socks }, { "socksResolves", choices.proxy.socksResolves }, { "bypass", choices.proxy.bypass },
             { "tls", choices.proxy.tls }, { "pacURL", choices.proxy.pacURL }, { "pacScript", choices.proxy.pacScript },
+            { "withoutScript", choices.proxy.withoutScript },
             { "exitLocation", choices.proxy.exitLocation } } },
         { "secureDNS", { { "mode", choices.dns.mode }, { "provider", choices.dns.provider }, { "nextDNSId", choices.dns.nextDNSId },
             { "customURL", choices.dns.customURL } } },
@@ -485,6 +605,7 @@ NetworkChoices FromJSON(const nlohmann::json& value)
             choices.proxy.mode = "system";
         choices.proxy.pacURL = text(*proxy, "pacURL", "");
         choices.proxy.pacScript = text(*proxy, "pacScript", "");
+        choices.proxy.withoutScript = text(*proxy, "withoutScript", "");
         if (choices.proxy.mode == "pac" && choices.proxy.pacURL.empty() && choices.proxy.pacScript.empty()) choices.proxy.mode = "system";
         choices.proxy.http = text(*proxy, "http", "");
         choices.proxy.https = text(*proxy, "https", "");

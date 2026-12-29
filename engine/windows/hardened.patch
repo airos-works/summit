@@ -1,0 +1,49 @@
+diff --git a/Source/WebKit/Shared/win/AuxiliaryProcessMainWin.cpp b/Source/WebKit/Shared/win/AuxiliaryProcessMainWin.cpp
+--- a/Source/WebKit/Shared/win/AuxiliaryProcessMainWin.cpp
++++ b/Source/WebKit/Shared/win/AuxiliaryProcessMainWin.cpp
+@@ -27,6 +27,7 @@
+ #include "AuxiliaryProcessMain.h"
+ 
+ #include <JavaScriptCore/ExecutableAllocator.h>
++#include <JavaScriptCore/Options.h>
+ #include <cstring>
+ #include <wtf/text/StringToIntegerConversion.h>
+ #include <wtf/win/WTFCRTDebug.h>
+@@ -56,6 +57,22 @@ bool AuxiliaryProcessMainCommon::parseCommandLine(int argc, char** argv)
+             JSC::Config::configureForTesting();
+         else if (!strcmp(argv[i], "-disable-jit"))
+             JSC::ExecutableAllocator::disableJIT();
++#if USE(SUMMIT)
++        else if (!strcmp(argv[i], "-lockdown")) {
++            // Hardened mode (summit#456), with the options of Shared/unix/AuxiliaryProcessMain.cpp.
++            m_parameters.extraInitializationData.set("enable-lockdown-mode"_s, "1"_s);
++            JSC::Options::initialize([] {
++                JSC::ExecutableAllocator::disableJIT();
++                JSC::Options::useGenerationalGC() = false;
++                JSC::Options::useConcurrentGC() = false;
++                JSC::Options::useLLIntICs() = false;
++                JSC::Options::useWasm() = false;
++                JSC::Options::useZombieMode() = true;
++                JSC::Options::allowDoubleShape() = false;
++                JSC::Options::alwaysHaveABadTime() = true;
++            });
++        }
++#endif
+     }
+     return true;
+ }
+diff --git a/Source/WebKit/UIProcess/Launcher/win/ProcessLauncherWin.cpp b/Source/WebKit/UIProcess/Launcher/win/ProcessLauncherWin.cpp
+--- a/Source/WebKit/UIProcess/Launcher/win/ProcessLauncherWin.cpp
++++ b/Source/WebKit/UIProcess/Launcher/win/ProcessLauncherWin.cpp
+@@ -91,6 +91,11 @@ void ProcessLauncher::launchProcess()
+         commandLineBuilder.append(" -configure-jsc-for-testing"_s);
+     if (!m_client->isJITEnabled())
+         commandLineBuilder.append(" -disable-jit"_s);
++#if USE(SUMMIT)
++    if (m_launchOptions.processType == ProcessLauncher::ProcessType::Web
++        && m_launchOptions.extraInitializationData.get<HashTranslatorASCIILiteral>("enable-lockdown-mode"_s) == "1"_s)
++        commandLineBuilder.append(" -lockdown"_s);
++#endif
+     commandLineBuilder.append('\0');
+ 
+     auto commandLine = commandLineBuilder.toString().wideCharacters();

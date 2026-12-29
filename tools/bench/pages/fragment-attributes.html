@@ -1,0 +1,42 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Repeated HTML fragments</title>
+<h1>Repeated HTML fragments</h1>
+<p>Median time per batch over nine batches on a detached tree. Lower is faster.</p>
+<pre>Running…</pre>
+<script>
+"use strict";
+const host = document.createElement("div");
+const results = {};
+let sequence = 0;
+
+function rows(template, count = 400) {
+    return Array.from({ length: count }, (_, index) => template.replaceAll("%", index)).join("");
+}
+
+function measure(name, count, operation) {
+    const times = [];
+    for (let batch = 0; batch < 9; ++batch) {
+        const start = performance.now();
+        for (let i = 0; i < count; ++i)
+            operation();
+        times.push(performance.now() - start);
+    }
+    results[name] = times.sort((a, b) => a - b)[4];
+}
+
+// Change the first text node to prevent reuse of a previously parsed prefix.
+function parse(name, count, markup) {
+    measure(name, count, () => { host.innerHTML = (++sequence) + markup; });
+}
+
+parse("repeated", 12, rows('<li class="entry"><div class="view"><input type="checkbox" class="check"><label title="mark &amp; read">Item %</label><button class="remove"></button></div></li>'));
+parse("wide", 24, rows('<p class="item" data-name="π &amp; 音"><span class="name">名字 %</span><b class="count">%</b></p>'));
+parse("unique", 32, rows('<div data-id="item-%" class="row-%"><span title="Item %">%</span></div>'));
+parse("bare", 32, rows('<div><span>Text %</span><b>Bold %</b></div>'));
+parse("short", 12000, '<span class="item">One</span>');
+
+document.querySelector("pre").textContent = Object.entries(results)
+    .map(([name, ms]) => name + "  " + ms.toFixed(2) + " ms").join("\n");
+document.title = JSON.stringify(results);
+</script>

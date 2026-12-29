@@ -83,6 +83,11 @@ never a hang): no listener â†’ "it is not implemented"; no answer within 30 s â†
   Injected style sheets carry an allowlist of the extension's current grants, so
   they stop applying if the tab later navigates somewhere it cannot access
   (upstream attaches them without a URL limit).
+  `scripting.insertCSS` also reaches `about:blank`, `about:srcdoc`, `blob:` and
+  `data:` frames of a page the extension may change, as `executeScript` does
+  (#1148); `tabs.insertCSS` does so only with `matchAboutBlank`. `removeCSS`
+  takes a style out of the given tab only, also if another tab has the same one
+  (#1106).
 - `scripting.executeScript` reuses the native tab-script executor: the
   isolated world by default, the page's own with `world: "MAIN"` (no extension
   APIs there; `MAIN` with a `worldId` is refused), `files` run in order and the last

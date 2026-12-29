@@ -16,6 +16,7 @@
 #include "Chrome.h"
 #include "FaviconCache.h"
 #include "FeatureMessages.h"
+#include "LossAlert.h"
 #include "Messages.h"
 #include "SharedProfile.h"
 #include "SyncPreferences.h"
@@ -33,6 +34,7 @@
 #include <Clipboard.h>
 #include <LayoutBuilder.h>
 #include <MenuBar.h>
+#include <Resources.h>
 #include <Screen.h>
 #include <SpaceLayoutItem.h>
 #include <StringView.h>
@@ -162,10 +164,20 @@ BMessage* Message(uint32 what)
     return new BMessage(what);
 }
 
+// What a screen reader says for a view whose own name is not for reading.
+void Say(BView* view, const char* name)
+{
+#ifdef B_MOBILE_KIT_ACCESSIBILITY
+    BAccessible::SetName(view, name);
+#else
+    (void)view, (void)name;
+#endif
+}
 MetalButton* GlyphButton(const char* name, Glyph glyph, uint32 what, const char* tip)
 {
     auto* button = new MetalButton(name, nullptr, Message(what), B_PLAIN_BUTTON, glyph);
     button->SetToolTip(tip);
+    Say(button, tip);
     return button;
 }
 
@@ -277,7 +289,7 @@ void BrowserWindow::BuildMobileChrome()
     ui.back = GlyphButton("mobile-back", B_GLYPH_ARROW_BACK, kBack, "Back");
     ui.forward = GlyphButton("mobile-forward", B_GLYPH_ARROW_FORWARD, kForward, "Forward");
     ui.action = GlyphButton("mobile-actions", B_GLYPH_ACTION, kMobileMore, "Share and more");
-    ui.bookmarks = GlyphButton("mobile-bookmarks", B_GLYPH_BOOK, kMobileLists, "Bookmarks, Reading List and History");
+    ui.bookmarks = GlyphButton("mobile-bookmarks", B_GLYPH_BOOK, kMobileLists, "Bookmarks, reading list and history");
     ui.tabs = GlyphButton("mobile-tabs", B_GLYPH_PAGES, kMobileTabs, "Tabs");
     ui.reload = GlyphButton("mobile-reload", B_GLYPH_RELOAD, kMobileReloadStop, "Reload");
     ui.newTab = GlyphButton("mobile-new-tab", B_GLYPH_ADD, kNewTab, "New tab");
@@ -295,11 +307,23 @@ void BrowserWindow::BuildMobileChrome()
     ui.tabMode->SetExplicitMinSize(BSize(TargetSize() * 5, B_SIZE_UNSET));
     BLayoutBuilder::Group<>(tabsTop->GroupLayout()).AddGlue().Add(ui.tabMode).AddGlue();
     ui.grid = new CardGrid("mobile-tab-grid", Message(kMobileOpenTab), Message(kMobileCloseTab));
+    // toolbar/pin-filled.hvif
+    size_t bytes = 0;
+    if (auto* resources = be_app->AppResources())
+        if (const void* data = resources->LoadResource('VICN', 227, &bytes)) {
+            BMobileKit::Icon pin;
+            pin.SetVector(data, bytes);
+            ui.grid->SetPinIcon(pin);
+        }
     auto* tabsBottom = new MetalBar("mobile-tabs-bottom", B_MOBILE_BOTTOM_BAR);
-    ui.closeAll = new MetalButton("mobile-close-all", "Close All", Message(kMobileCloseAll));
+    ui.closeAll = new MetalButton("mobile-close-all", "Close all", Message(kMobileCloseAll));
     ui.add = new MetalButton("mobile-add-tab", nullptr, Message(kMobileAddTab), B_PILL_BUTTON, B_GLYPH_ADD);
     ui.add->SetExplicitMinSize(BSize(TargetSize() * 2, B_SIZE_UNSET));
     ui.add->SetToolTip("New tab");
+    Say(ui.add, "New tab");
+    Say(ui.tabBar, "Tabs");
+    Say(ui.tabMode, "Which tabs");
+    Say(ui.grid, "Tabs");
     ui.tabsDone = new MetalButton("mobile-tabs-done", "Done", Message(kMobileDone));
     BLayoutBuilder::Group<>(tabsBottom->GroupLayout())
         .Add(ui.closeAll).AddGlue().Add(ui.add).AddGlue().Add(ui.tabsDone);
@@ -322,7 +346,9 @@ void BrowserWindow::BuildMobileChrome()
     ui.section->AddSegment(nullptr, B_GLYPH_GLASSES);
     ui.section->AddSegment(nullptr, B_GLYPH_CLOCK);
     ui.section->SetExplicitMinSize(BSize(TargetSize() * 4.5f, B_SIZE_UNSET));
-    ui.newFolder = new MetalButton("mobile-new-folder", "New Folder", Message(kMobileNewFolder));
+    Say(ui.section, "Which list");
+    Say(ui.table, "List");
+    ui.newFolder = new MetalButton("mobile-new-folder", "New folder", Message(kMobileNewFolder));
     BLayoutBuilder::Group<>(listBottom->GroupLayout())
         .Add(ui.edit).AddGlue().Add(ui.section).AddGlue().Add(ui.newFolder);
     ui.listPanel = new BGroupView("mobile-lists", B_VERTICAL, 0);
@@ -333,16 +359,19 @@ void BrowserWindow::BuildMobileChrome()
     // and the folder to keep it in.
     auto* editTop = new MetalBar("mobile-editor-top", B_MOBILE_TOP_BAR);
     ui.editCancel = new MetalButton("mobile-editor-cancel", "Cancel", Message(kMobileEditorCancel));
-    ui.editTitle = new TitleView("mobile-editor-title", "Add Bookmark");
+    ui.editTitle = new TitleView("mobile-editor-title", "Add bookmark");
     ui.editSave = new MetalButton("mobile-editor-save", "Save", Message(kMobileEditorSave));
     BLayoutBuilder::Group<>(editTop->GroupLayout()).Add(ui.editCancel).Add(ui.editTitle, 1).Add(ui.editSave);
     ui.editName = new BTextControl("mobile-editor-name", nullptr, "", nullptr);
     ui.editURL = new BTextControl("mobile-editor-address", nullptr, "", nullptr);
+    Say(ui.editName, "Name");
+    Say(ui.editURL, "Address");
     auto* nameLabel = new BStringView("mobile-editor-name-label", "Name");
     auto* urlLabel = new BStringView("mobile-editor-address-label", "Address");
     for (auto* label : {nameLabel, urlLabel}) label->SetFont(be_bold_font);
     ui.editURLLabel = urlLabel;
     ui.editFolders = new TableView("mobile-editor-folders");
+    Say(ui.editFolders, "Folder");
     auto* form = new BGroupView("mobile-editor-form", B_VERTICAL, 0);
     BLayoutBuilder::Group<>(form)
         .AddGrid(B_USE_DEFAULT_SPACING, B_USE_DEFAULT_SPACING)
@@ -361,6 +390,7 @@ void BrowserWindow::BuildMobileChrome()
     ui.settingsDone = new MetalButton("mobile-settings-done", "Done", Message(kMobileDone));
     BLayoutBuilder::Group<>(settingsTop->GroupLayout()).Add(ui.settingsBack).Add(ui.settingsTitle, 1).Add(ui.settingsDone);
     ui.settings = new TableView("mobile-settings");
+    Say(ui.settings, "Settings");
     ui.settingsPanel = new BGroupView("mobile-settings-panel", B_VERTICAL, 0);
     BLayoutBuilder::Group<>(static_cast<BGroupView*>(ui.settingsPanel))
         .Add(settingsTop).Add(Scroll("mobile-settings-scroll", ui.settings), 1);
@@ -464,6 +494,14 @@ void BrowserWindow::SetMobileView(bool mobile)
     // Move the omnibox itself so its URL, selection and submit target survive.
     if (mobile) {
         fDesktopFrame = Frame();
+#if SUMMIT_MODERN_WEBKIT
+        // From the sidebar by way of the toolbar (#1036).
+        fMobile = false;
+        const bool inSidebar = std::exchange(fAddressInSidebar, false);
+        PlaceAddress();
+        fAddressInSidebar = inSidebar;
+        fMobile = true;
+#endif
         fAddressIndex = fToolbar->GroupLayout()->IndexOfView(fAddress);
         fToolbar->GroupLayout()->RemoveView(fAddress);
         SetAddressMobile(true);
@@ -587,7 +625,7 @@ void BrowserWindow::ShowMobilePanel(int32 panel)
             ui.syncBody->MakeFocus();
             break;
         default:
-            if (auto* tab = ActiveTab(); tab && fMobile) tab->view->MakeFocus();
+            if (auto* tab = ActiveTab(); tab && fMobile) FocusShown(*tab);
             break;
     }
 }
@@ -645,6 +683,14 @@ void BrowserWindow::CaptureTabPicture(Tab& tab)
         fprintf(stderr, "mobile previews: %lld bytes retained\n", (long long)bytes);
 }
 
+// False while a page is shown and not the grid.
+bool BrowserWindow::FocusMobileGrid()
+{
+    if (!fMobile || fMobileUI.panel != kTabsPanel) return false;
+    fMobileUI.grid->MakeFocus();
+    return true;
+}
+
 void BrowserWindow::MobileToast(const char* text)
 {
     if (fMobile) ShowToast(this, text);
@@ -661,18 +707,27 @@ void BrowserWindow::RefreshMobileChrome()
         ui.forward->SetEnabled(tab->forward);
         ui.reload->SetGlyph(tab->loading ? B_GLYPH_STOP : B_GLYPH_RELOAD);
         ui.reload->SetToolTip(tab->loading ? "Stop" : "Reload");
+        Say(ui.reload, tab->loading ? "Stop" : "Reload");
         ui.top->SetProgress(tab->loading ? std::max(0.05f, tab->progress) : -1);
         ui.action->SetEnabled(!tab->url.empty());
     }
-    const std::string count = fTabs.size() > 99 ? ":)" : std::to_string(fTabs.size());
+    const size_t open = ListedTabs(false).size();
+    const std::string count = open > 99 ? ":)" : std::to_string(open);
     ui.tabs->SetGlyphText(count.c_str());
     ui.tabs->SetHighlighted(fPrivate);
     if (ui.panel == kTabsPanel) RefreshMobileTabs();
     if (!ui.compact) {
         ui.tabBar->RemoveTabs();
-        for (const auto& tab : fTabs) {
+        // The space on show, as in the desktop's strip. The grid has them all,
+        // and choosing a card goes to its space.
+        for (const auto* listed : ListedTabs(true)) {
+            const auto& tab = *listed;
+#if SUMMIT_MODERN_WEBKIT
+            std::string title = TabListTitle(tab);
+#else
             std::string title = tab.ShownTitle();
-            if (title.empty()) title = tab.url.empty() || tab.url == NewTabAddress() ? "New Tab" : HostOf(tab.url);
+#endif
+            if (title.empty()) title = tab.url.empty() || tab.url == NewTabAddress() ? "New tab" : HostOf(tab.url);
             ui.tabBar->AddTab(tab.id, title.c_str(), TabListIcon(tab).get());
         }
         ui.tabBar->SetSelected(SelectedTabID());
@@ -708,7 +763,7 @@ void BrowserWindow::RefreshMobileTabs()
         ui.grid->RemoveCards();
         ui.cards.clear();
         // No private window yet: what one is, and New Tab opens it.
-        ui.grid->SetEmptyText("Private Browsing\nPages you open in private tabs leave no history, cookies or site data "
+        ui.grid->SetEmptyText("Private browsing\nPages you open in private tabs leave no history, cookies or site data "
             "behind when you close them.\nBookmarks you make and files you download are kept.", B_GLYPH_PRIVATE);
         ui.closeAll->SetEnabled(false);
         return;
@@ -717,20 +772,31 @@ void BrowserWindow::RefreshMobileTabs()
     if (pages.IsValid() && pages.Width() > 0) ui.grid->SetAspect(pages.Height() / pages.Width());
     ui.grid->SetEmptyText(nullptr);
     std::vector<MobileChrome::Card> cards;
-    cards.reserve(fTabs.size());
-    for (const auto& tab : fTabs) {
+    const auto listed = ListedTabs(false);
+    cards.reserve(listed.size());
+    for (const auto* each : listed) {
+        const auto& tab = *each;
+#if SUMMIT_MODERN_WEBKIT
+        // The name the user gave it, as in the desktop's strip.
+        std::string title = TabListTitle(tab);
+        // A pin that no page is loaded for stays, whatever is closed.
+        const bool pinned = tab.pinned, open = tab.pinID.empty() || !PinsOn() || (FindTabByID(tab.id) && tab.deferredURL.empty());
+#else
         std::string title = tab.ShownTitle();
-        if (title.empty()) title = tab.url.empty() || tab.url == NewTabAddress() ? "New Tab" : HostOf(tab.url);
+        const bool pinned = false, open = true;
+#endif
+        if (title.empty()) title = tab.url.empty() || tab.url == NewTabAddress() ? "New tab" : HostOf(tab.url);
         const auto picture = tab.picture && tab.pictureURL == tab.url && !tab.errorView ? tab.pictureOrder : 0;
-        cards.push_back({tab.id, std::move(title), tab.url, picture, tab.errorView != nullptr});
+        cards.push_back({tab.id, std::move(title), tab.url, picture, tab.errorView != nullptr, pinned, open});
     }
     // Progress and selection changes need no new bitmaps or card layout.
     if (cards != ui.cards || ui.iconChanges != fFavicons->Changes()) {
         ui.grid->RemoveCards();
         for (size_t i = 0; i < cards.size(); ++i) {
             const auto& card = cards[i];
-            ui.grid->AddCard(card.id, card.title.c_str(), card.picture ? fTabs[i].picture.get() : nullptr,
+            ui.grid->AddCard(card.id, card.title.c_str(), card.picture ? listed[i]->picture.get() : nullptr,
                 card.error ? nullptr : fFavicons->Icon(card.url).get());
+            if (card.pinned) ui.grid->SetPin(int32(i), card.open);
         }
         ui.cards = std::move(cards);
         ui.iconChanges = fFavicons->Changes();
@@ -801,7 +867,7 @@ void BrowserWindow::RefreshMobileList()
             });
             for (const auto& entry : entries) {
                 if (entry.kind == kFolderRow) {
-                    auto* item = row(kFolderRow, entry.title.empty() ? "Untitled Folder" : entry.title,
+                    auto* item = row(kFolderRow, entry.title.empty() ? "Untitled folder" : entry.title,
                         entry.count == 1 ? "1 bookmark" : std::to_string(entry.count) + " bookmarks", entry.id, "");
                     item->SetGlyph(B_GLYPH_FOLDER, ui_color(B_LIST_ITEM_TEXT_COLOR).red > 128
                         ? make_color(120, 160, 220) : make_color(70, 120, 200));
@@ -817,8 +883,8 @@ void BrowserWindow::RefreshMobileList()
             break;
         }
         case kReadingListSection: {
-            title = "Reading List";
-            table->SetEmptyText(fPrivate ? "The Reading List is kept in normal windows." : "Nothing to read later");
+            title = "Reading list";
+            table->SetEmptyText(fPrivate ? "The reading list is kept in normal windows." : "Nothing to read later");
             if (fPrivate) break;
             const auto items = fShared->Read([](const Profile& profile) { return profile.readingList; });
             bool unread = false, read = false;
@@ -841,16 +907,27 @@ void BrowserWindow::RefreshMobileList()
             title = "History";
             table->SetEmptyText(fPrivate ? "Private windows keep no history." : "No history");
             if (fPrivate) break;
-            std::vector<PageRecord> pages = fShared->Read([](const Profile& profile) { return profile.history; });
-            std::stable_sort(pages.begin(), pages.end(), [](const PageRecord& a, const PageRecord& b) { return a.visited > b.visited; });
-            if (pages.size() > 400) pages.resize(400);
+            // Of all histories; a container's own (#1318) with its name.
+            struct Visited { PageRecord page; uint32 container; std::string name; };
+            std::vector<Visited> pages = fShared->ReadHistories([](const auto& sources) {
+                std::vector<std::pair<const PageRecord*, const HistorySource*>> all;
+                for (const auto& source : sources)
+                    for (const auto& page : *source.history) all.emplace_back(&page, &source);
+                std::stable_sort(all.begin(), all.end(), [](const auto& a, const auto& b) { return a.first->visited > b.first->visited; });
+                if (all.size() > 400) all.resize(400);
+                std::vector<Visited> pages;
+                for (const auto& [page, source] : all) pages.push_back({*page, source->container, source->name});
+                return pages;
+            });
             std::string day;
-            for (const auto& page : pages) {
+            for (const auto& [page, container, name] : pages) {
                 if (const std::string heading = DayHeading(page.visited); heading != day) {
                     header(heading);
                     day = heading;
                 }
-                auto* item = row(kHistoryRow, page.title.empty() ? page.url : page.title, HostOf(page.url), 0, page.url);
+                auto* item = row(kHistoryRow, page.title.empty() ? page.url : page.title,
+                    HostOf(page.url) + (name.empty() ? "" : " · " + name), 0, page.url);
+                item->DeleteMessage()->AddUInt32("container", container);
                 if (auto icon = fFavicons->Icon(page.url)) item->SetIcon(icon.get());
                 else item->SetGlyph(B_GLYPH_CLOCK);
             }
@@ -869,6 +946,11 @@ void BrowserWindow::RefreshMobileList()
 
 // The preferences a phone needs, as Safari's Settings: the search engine,
 // the home page, privacy switches and clearing; the rest in All Settings.
+void BrowserWindow::AskMobileClearHistory()
+{
+    auto* alert = LossAlert("Clear history", ClearHistoryQuestion().c_str(), "Clear history");
+    alert->Go(new BInvoker(new BMessage(kMobileClearHistory), this));
+}
 void BrowserWindow::RefreshMobileSettings()
 {
     auto& ui = fMobileUI;
@@ -907,10 +989,10 @@ void BrowserWindow::RefreshMobileSettings()
         item->SetAccessory(chosen ? B_ROW_CHECK : B_ROW_NO_ACCESSORY);
     };
     static const std::pair<const char*, const char*> kAutoplay[] = {
-        {"allow", "Allow All"}, {"block-audio", "Stop Media with Sound"}, {"block", "Never Autoplay"} };
+        {"allow", "Allow all"}, {"block-audio", "Stop media with sound"}, {"block", "Never autoplay"} };
     ShowView(ui.settingsBack, ui.settingsPage != 0);
     if (ui.settingsPage == 1) {
-        ui.settingsTitle->SetTitle("Search Engine");
+        ui.settingsTitle->SetTitle("Search engine");
         for (const auto& engine : SearchEngines()) choice("search_engine", engine.id.c_str(), engine.name.c_str(), values.engine == engine.id);
         return;
     }
@@ -924,27 +1006,27 @@ void BrowserWindow::RefreshMobileSettings()
     for (const auto& engine : SearchEngines()) if (values.engine == engine.id) engineName = engine.name;
     header("General");
     if (!fPrivate && !fTor) row("sync", "Sync", "Use your own cloud storage")->SetAccessory(B_ROW_CHEVRON);
-    row("search_engine_page", "Search Engine", engineName)->SetAccessory(B_ROW_CHEVRON);
-    row("home_url", "Home Page", values.home.empty() ? "Summit start page" : values.home);
+    row("search_engine_page", "Search engine", engineName)->SetAccessory(B_ROW_CHEVRON);
+    row("home_url", "Home page", values.home.empty() ? "Summit start page" : values.home);
     if (auto* tab = ActiveTab(); tab && (tab->url.starts_with("https://") || tab->url.starts_with("http://")))
-        row("home_current", "Use This Page as Home Page", HostOf(tab->url));
-    toggle("restore_session", "Reopen Tabs at Start", values.restore);
-    header("Privacy & Security");
-    toggle("prevent_cross_site_tracking", "Prevent Cross-Site Tracking", values.tracking);
-    toggle("fingerprinting_protection", "Fingerprinting Protection", values.fingerprinting);
-    toggle("https_first", "Try Secure Connections First", values.httpsFirst);
-    toggle("save_passwords", "Offer to Save Passwords", values.passwords);
+        row("home_current", "Use this page as home page", HostOf(tab->url));
+    toggle("restore_session", "Reopen tabs at start", values.restore);
+    header("Privacy & security");
+    toggle("prevent_cross_site_tracking", "Prevent cross-site tracking", values.tracking);
+    toggle("fingerprinting_protection", "Fingerprinting protection", values.fingerprinting);
+    toggle("https_first", "Try secure connections first", values.httpsFirst);
+    toggle("save_passwords", "Offer to save passwords", values.passwords);
     std::string autoplayName = values.autoplay;
     for (const auto& [id, name] : kAutoplay) if (values.autoplay == id) autoplayName = name;
     row("autoplay_page", "Autoplay", autoplayName)->SetAccessory(B_ROW_CHEVRON);
     header("Reading");
-    toggle("spell_checking", "Check Spelling", values.spelling);
-    toggle("reduce_motion", "Reduce Motion", values.reduceMotion);
+    toggle("spell_checking", "Check spelling", values.spelling);
+    toggle("reduce_motion", "Reduce motion", values.reduceMotion);
     header("Clear");
-    if (!fPrivate) row("clear_history", "Clear History")->SetDestructive(true);
-    row("clear_data", "Clear Cookies and Data")->SetDestructive(true);
+    if (!fPrivate) row("clear_history", "Clear history")->SetDestructive(true);
+    row("clear_data", "Clear cookies and data")->SetDestructive(true);
     header("More");
-    row("all_settings", "All Settings…", "Extensions, passwords, site permissions, developer tools")
+    row("all_settings", "All settings…", "Extensions, passwords, site permissions, developer tools")
         ->SetAccessory(B_ROW_CHEVRON);
 }
 
@@ -958,40 +1040,40 @@ void BrowserWindow::ShowMobileActions()
     const bool web = tab->url.starts_with("https://") || tab->url.starts_with("http://");
     const bool bookmarked = fShared->Read([&](const Profile& profile) { return profile.bookmarks.Contains(tab->url); });
     if (IsBookmarkableURL(tab->url) && !fPrivate)
-        sheet->AddActivity(bookmarked ? "Edit Bookmark" : "Bookmark", B_GLYPH_STAR, BMessage(kMobileBookmarkPage));
-    if (web && !Unrecorded(*tab)) sheet->AddActivity("Reading List", B_GLYPH_GLASSES, BMessage(kAddToReadingList));
-    if (web) sheet->AddActivity("Copy Link", B_GLYPH_PAGES, BMessage(kMobileCopyLink));
-    sheet->AddActivity("Find on Page", B_GLYPH_SEARCH, BMessage(kFind));
+        sheet->AddActivity(bookmarked ? "Edit bookmark" : "Bookmark", B_GLYPH_STAR, BMessage(kMobileBookmarkPage));
+    if (web && !Unrecorded(*tab)) sheet->AddActivity("Reading list", B_GLYPH_GLASSES, BMessage(kAddToReadingList));
+    if (web) sheet->AddActivity("Copy link", B_GLYPH_PAGES, BMessage(kMobileCopyLink));
+    sheet->AddActivity("Find on page", B_GLYPH_SEARCH, BMessage(kFind));
 #if SUMMIT_MODERN_WEBKIT
-    sheet->AddActivity("Find and Replace", B_GLYPH_SEARCH, BMessage(kFindReplace));
+    sheet->AddActivity("Find and replace", B_GLYPH_SEARCH, BMessage(kFindReplace));
 #ifdef B_WEBKIT_HAS_TAKE_SNAPSHOT
-    if (web) sheet->AddActivity("Capture Page", B_GLYPH_PAGES, BMessage(kCapturePage));
+    if (web) sheet->AddActivity("Capture page", B_GLYPH_PAGES, BMessage(kCapturePage));
 #endif
-    sheet->AddActivity("Media Controls", B_GLYPH_PLAY, BMessage(kMediaMenu));
+    sheet->AddActivity("Media controls", B_GLYPH_PLAY, BMessage(kMediaMenu));
     if (tab->readerAvailable || tab->readerActive)
-        sheet->AddActivity(tab->readerActive ? "Leave Reader" : "Reader", B_GLYPH_BOOK, BMessage(kToggleReader));
+        sheet->AddActivity(tab->readerActive ? "Leave reader" : "Reader", B_GLYPH_BOOK, BMessage(kToggleReader));
 #endif
-    if (web) sheet->AddActivity(tab->desktopSite ? "Mobile Site" : "Desktop Site", B_GLYPH_GLOBE, BMessage(kMobileDesktopSite));
+    if (web) sheet->AddActivity(tab->desktopSite ? "Mobile site" : "Desktop site", B_GLYPH_GLOBE, BMessage(kMobileDesktopSite));
     BMessage history(kMobileLists);
     history.AddInt32("section", kHistorySection);
     sheet->AddActivity("History", B_GLYPH_CLOCK, history);
     sheet->AddActivity("Downloads", B_GLYPH_DOWNLOAD, BMessage(kToggleDownloadsPanel));
-    sheet->AddActivity("Paste and Go", B_GLYPH_PAGES, BMessage(kPasteAndGo));
+    sheet->AddActivity("Paste and go", B_GLYPH_PAGES, BMessage(kPasteAndGo));
 #if SUMMIT_MODERN_WEBKIT
     BMessage pin(kPinTab);
     pin.AddInt64("id", tab->id);
     pin.AddBool("pinned", !tab->pinned);
-    sheet->AddActivity(tab->pinned ? "Unpin Tab" : "Pin Tab", B_GLYPH_STAR, pin);
+    sheet->AddActivity(tab->pinned ? "Unpin tab" : "Pin tab", B_GLYPH_STAR, pin);
     if (tab->pinned && !tab->offTheRecord && tab->url != tab->pinTarget) {
         if (!tab->pinTarget.empty()) {
             BMessage back(kBackToPin);
             back.AddInt64("id", tab->id);
-            sheet->AddAction(("Back to Pinned Page · " + AddressHost(tab->pinTarget)).c_str(), back);
+            sheet->AddAction(("Back to pinned page · " + AddressHost(tab->pinTarget)).c_str(), back);
         }
         if (!WebActionURL(tab->url).empty()) {
             BMessage update(kUpdatePin);
             update.AddInt64("id", tab->id);
-            sheet->AddAction("Use Current Page as Pin", update);
+            sheet->AddAction("Use current page as pin", update);
         }
     }
 #endif
@@ -1013,13 +1095,13 @@ void BrowserWindow::ShowMobileActions()
         }
         BMessage devices(kSyncTabsCommand);
         devices.AddString("action", "devices");
-        sheet->AddAction("Tabs from Other Devices", devices);
+        sheet->AddAction("Tabs from other devices", devices);
     }
 #endif
-    sheet->AddAction("New Tab", BMessage(kNewTab));
-    sheet->AddAction("New Private Tab", BMessage(kMobileNewPrivateTab));
+    sheet->AddAction("New tab", BMessage(kNewTab));
+    sheet->AddAction("New private tab", BMessage(kMobileNewPrivateTab));
     sheet->AddAction("Settings", BMessage(kMobileSettings));
-    sheet->AddAction("Close Tab", BMessage(kCloseTab), B_ACTION_DESTRUCTIVE);
+    sheet->AddAction("Close tab", BMessage(kCloseTab), B_ACTION_DESTRUCTIVE);
     fMobileSheet = BMessenger(sheet);
     sheet->Open(true);
 }
@@ -1041,7 +1123,7 @@ void BrowserWindow::ShowMobileDevices(const std::string& chosen)
     };
     const auto found = std::find_if(devices.begin(), devices.end(), [&](const auto& device) { return device.id == chosen; });
     if (found == devices.end() && devices.size() > 1) {
-        auto* sheet = new ActionSheet(this, "Tabs from Other Devices");
+        auto* sheet = new ActionSheet(this, "Tabs from other devices");
         for (const auto& device : devices) sheet->AddAction(device.name.c_str(), command("devices", "device", device.id));
         sheet->Open();
         return;
@@ -1054,7 +1136,7 @@ void BrowserWindow::ShowMobileDevices(const std::string& chosen)
         if (label.CountChars() > 48) label.TruncateChars(47) << B_UTF8_ELLIPSIS;
         sheet->AddAction(label.String(), command("open", "url", tab.url));
     }
-    sheet->AddAction("Remove from List", command("forget", "device", device.id), B_ACTION_DESTRUCTIVE);
+    sheet->AddAction("Remove from list", command("forget", "device", device.id), B_ACTION_DESTRUCTIVE);
     sheet->Open();
 }
 #endif
@@ -1075,7 +1157,7 @@ void BrowserWindow::OpenMobileEditor(int32 mode, int64 id, int32 returnTo)
             url = node->url;
             folder = parent->id;
         } else if (mode == BookmarkEditor::kNewFolderMode) {
-            name = "New Folder";
+            name = "New folder";
             folder = id ? id : kOtherBookmarksFolder;
         } else if (auto* tab = ActiveTab()) {
             // The page's bookmark when it has one: Add becomes Edit.
@@ -1099,8 +1181,8 @@ void BrowserWindow::OpenMobileEditor(int32 mode, int64 id, int32 returnTo)
     ui.editFolder = folder;
     ui.editReturn = returnTo;
     const bool isFolder = mode == BookmarkEditor::kEditFolderMode || mode == BookmarkEditor::kNewFolderMode;
-    ui.editTitle->SetTitle(mode == BookmarkEditor::kNewBookmarkMode ? "Add Bookmark" : mode == BookmarkEditor::kNewFolderMode
-        ? "New Folder" : isFolder ? "Edit Folder" : "Edit Bookmark");
+    ui.editTitle->SetTitle(mode == BookmarkEditor::kNewBookmarkMode ? "Add bookmark" : mode == BookmarkEditor::kNewFolderMode
+        ? "New folder" : isFolder ? "Edit folder" : "Edit bookmark");
     ui.editName->SetText(name.c_str());
     ui.editURL->SetText(url.c_str());
     ShowView(ui.editURL, !isFolder);
@@ -1174,11 +1256,14 @@ bool BrowserWindow::MobileMessage(BMessage& message)
             ShowMobilePanel(kPagePanel);
             return true;
         case kMobileOpenTab:
-            ShowMobilePanel(kPagePanel);
+            // The tab first: leaving one takes its picture from the screen,
+            // which still shows the grid.
             SelectTab(message.GetInt64("id", fSelected));
+            ShowMobilePanel(kPagePanel);
             return true;
         case kMobileCloseTab:
-            CloseTab(message.GetInt64("id", 0));
+            if (!FindTabByID(message.GetInt64("id", 0))) UserCloseTab(message.GetInt64("id", 0));
+            else CloseTab(message.GetInt64("id", 0));
             return true;
         case kMobileAddTab:
             if (ui.privateShown && !fPrivate) {
@@ -1200,7 +1285,7 @@ bool BrowserWindow::MobileMessage(BMessage& message)
             return true;
         case kMobileCloseAll: {
             const std::string question = fTabs.size() == 1 ? "Close the tab?" : "Close all " + std::to_string(fTabs.size()) + " tabs?";
-            auto* alert = new BAlert("Close All", question.c_str(), "Cancel", "Close All", nullptr,
+            auto* alert = new BAlert("Close all", question.c_str(), "Cancel", "Close all", nullptr,
                 B_WIDTH_AS_USUAL, B_WARNING_ALERT);
             alert->SetShortcut(0, B_ESCAPE);
             alert->Go(new BInvoker(new BMessage(kMobileCloseAllReply), this));
@@ -1254,12 +1339,12 @@ bool BrowserWindow::MobileMessage(BMessage& message)
             HideSuggestions();
             if (auto* tab = ActiveTab()) {
                 fAddress->SetText(DisplayURL(tab->ShownURL()).c_str());
-                tab->view->MakeFocus();
+                FocusShown(*tab);
             }
             RefreshMobileEditing();
             return true;
         case kMobileReloadStop:
-            PostMessage(kReload);
+            PostMessage(kReloadOrStop);
             return true;
         case kMobileSection:
             ui.listSection = message.GetInt32("index", kBookmarksSection);
@@ -1272,10 +1357,7 @@ bool BrowserWindow::MobileMessage(BMessage& message)
             return true;
         case kMobileEdit:
             if (ui.listSection == kHistorySection && !ui.table->IsEditing()) {
-                auto* alert = new BAlert("Clear History", "Remove every page from your history?\n\nBookmarks and open tabs are kept.",
-                    "Cancel", "Clear History", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
-                alert->SetShortcut(0, B_ESCAPE);
-                alert->Go(new BInvoker(new BMessage(kMobileClearHistory), this));
+                AskMobileClearHistory();
                 return true;
             }
             ui.table->SetEditing(!ui.table->IsEditing());
@@ -1324,13 +1406,13 @@ bool BrowserWindow::MobileMessage(BMessage& message)
                 ReadingListCommand(remove);
             } else if (kind == kHistoryRow) {
                 const std::string url = message.GetString("url", "");
+                const uint32 container = message.GetUInt32("container", 0);
                 bool erased = false;
-                fShared->Change([&](Profile& profile) -> uint32 {
-                    erased = std::erase_if(profile.history, [&](const PageRecord& page) { return page.url == url; }) > 0;
-                    return erased ? SharedProfile::kHistoryChanged : 0;
-                }, BMessenger(this), false);
+                fShared->ChangeHistory(container, [&](Profile& records) {
+                    return erased = std::erase_if(records.history, [&](const PageRecord& page) { return page.url == url; }) > 0;
+                }, BMessenger(this));
 #if SUMMIT_MODERN_WEBKIT
-                if (erased)
+                if (erased && !fShared->HasOwnHistory(container))
                     fWebKitContext->NotifyHistoryChanged("removed", nlohmann::json({{"allHistory", false}, {"urls", {url}}}).dump().c_str());
 #endif
             }
@@ -1360,14 +1442,10 @@ bool BrowserWindow::MobileMessage(BMessage& message)
                 // Typing an address on a phone belongs in All Settings.
                 be_app->PostMessage(kShowPreferences);
             } else if (key == "clear_history") {
-                auto* alert = new BAlert("Clear History", "Remove every page from your history, and what you typed in forms?\n\n"
-                    "Bookmarks and open tabs are kept.", "Cancel", "Clear History", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
-                alert->SetShortcut(0, B_ESCAPE);
-                alert->Go(new BInvoker(new BMessage(kMobileClearHistory), this));
+                AskMobileClearHistory();
             } else if (key == "clear_data") {
-                auto* alert = new BAlert("Clear Cookies and Data", "Remove cookies, caches and the data websites keep?\n\n"
-                    "Sites you are signed in to will sign you out.", "Cancel", "Clear", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
-                alert->SetShortcut(0, B_ESCAPE);
+                auto* alert = LossAlert("Clear cookies and data", "Remove cookies, caches and the data websites keep?\n\n"
+                    "Sites you are signed in to will sign you out.", "Clear");
                 alert->Go(new BInvoker(new BMessage(kMobileClearDataReply), this));
             } else if (key == "sync" && !fPrivate && !fTor) {
                 ShowMobilePanel(kSyncPanel);
@@ -1418,6 +1496,7 @@ bool BrowserWindow::MobileMessage(BMessage& message)
                 tab->desktopSite = !tab->desktopSite;
 #if SUMMIT_MODERN_WEBKIT
                 if (!ResponsiveUserAgent(tab->responsive)) tab->view->SetCustomUserAgent(NormalUserAgent(*tab));
+                LoadStarts(*tab, LoadStart::Summit);
 #endif
                 tab->view->Reload();
             }
@@ -1426,7 +1505,8 @@ bool BrowserWindow::MobileMessage(BMessage& message)
             if (auto* tab = ActiveTab(); tab && be_clipboard->Lock()) {
                 be_clipboard->Clear();
                 if (BMessage* data = be_clipboard->Data()) {
-                    data->AddData("text/plain", B_MIME_TYPE, tab->url.data(), tab->url.size());
+                    const std::string address = SharingAddress(*tab);
+                    data->AddData("text/plain", B_MIME_TYPE, address.data(), address.size());
                     be_clipboard->Commit();
                 }
                 be_clipboard->Unlock();

@@ -56,6 +56,7 @@ Json sync(std::function<Json()>, int milliseconds = 10000);
 std::string tabName(const Tab&);
 // A window the tools may see: not a private one, unless allowed.
 bool reachable(const Window&);
+bool reachable(const Tab&); // not off the record (#902), unless the tools may see private windows
 Window* frontWindow();
 // "2.5" (window 2, tab 5), "5", or "" for the front window's shown tab.
 // Notes that the client acts in it. A tool error when there is none.

@@ -63,7 +63,8 @@ public:
     // another site; nullopt when nothing is removed.
     std::optional<std::string> CleanNavigation(std::string_view url, std::string_view sourceURL) const;
     // Copy Clean Link: url without the parameters of both lists and the
-    // usual campaign parameters (utm_*), whatever the site.
+    // usual campaign parameters (utm_*), whatever the site, and without a user
+    // name and password. Nothing of these: url as it is, byte for byte.
     std::string CleanForSharing(std::string_view url) const;
     // A link through a known tracking redirector: where it goes (followed
     // through up to five redirectors), an http(s) address on another site
@@ -76,6 +77,15 @@ private:
     std::vector<DebounceRule> fDebounce;
 };
 
+// What a command that copies or sends an address gives (#822): Copy Address,
+// Copy as Markdown, Copy Link, E-mail Page, Share and a bookmark's or history
+// entry's Copy Address, on every platform. Never with a user name and password;
+// without the tracking parameters where Remove Tracking Parameters is on, and
+// always in private and Tor windows. An address with nothing to take away comes
+// back character for character. rules may be null (not loaded yet).
+// Copy Clean Link itself is ForSharing, whatever the setting.
+std::string CopiedAddress(const Rules* rules, std::string_view url, bool removeTrackingParameters, bool privateOrTor);
+
 // URL helpers (http(s) only; empty on anything else).
 std::string HostOf(std::string_view url);
 // Removes the query parameters whose names are in names (or start with a
@@ -87,5 +97,9 @@ std::string PercentDecode(std::string_view);
 std::optional<std::string> Base64Decode(std::string_view);
 // Whether two addresses are on one site (registrable domain).
 bool SameSite(std::string_view a, std::string_view b);
+
+// Every copied or shared link that is to be clean goes through this one, also
+// before there are rules (null).
+std::string ForSharing(const Rules* rules, std::string_view url);
 
 } // namespace summit::linkprivacy

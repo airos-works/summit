@@ -407,7 +407,7 @@ std::optional<ReleaseBuild> ChooseReleaseBuild(const Release& release, std::stri
     const auto notes = ParseChecksums(release.body);
     std::map<std::string, std::string> fileOfAsset;
     for (const auto& [file, hash] : notes) fileOfAsset[AssetName(file)] = file;
-    std::optional<ReleasePackage> summit, webkit, tor;
+    std::optional<ReleasePackage> summit, webkit, tor, legacy;
     std::optional<ReleaseAsset> checksumFile, signatureFile;
     for (const auto& asset : release.assets) {
         const auto lower = LowerText(asset.name);
@@ -423,14 +423,16 @@ std::optional<ReleaseBuild> ChooseReleaseBuild(const Release& release, std::stri
         const std::string file = known != fileOfAsset.end() ? known->second : GuessPackageFileName(asset.name);
         const auto parts = SplitPackageFileName(file);
         if (!parts || parts->architecture != architecture
-            || (parts->name != "summit" && parts->name != "summit_webkit" && parts->name != "summit_tor"))
+            || (parts->name != "summit" && parts->name != "summit_webkit" && parts->name != "summit_tor"
+                && parts->name != "summit_webkitlegacy"))
             continue;
         const auto version = PackageVersion::Parse(parts->version);
         if (!version) continue;
         ReleasePackage package { parts->name, *version, asset, file, { } };
         if (!asset.sha256.empty()) package.checksums.push_back(asset.sha256);
         if (auto hash = notes.find(file); hash != notes.end()) package.checksums.push_back(hash->second);
-        auto& slot = parts->name == "summit" ? summit : parts->name == "summit_tor" ? tor : webkit;
+        auto& slot = parts->name == "summit" ? summit : parts->name == "summit_tor" ? tor
+            : parts->name == "summit_webkitlegacy" ? legacy : webkit;
         if (!slot || ComparePackageVersions(slot->version, package.version) < 0) slot = std::move(package);
     }
     const std::string where = "The release \"" + release.tag + "\"";
@@ -450,10 +452,14 @@ std::optional<ReleaseBuild> ChooseReleaseBuild(const Release& release, std::stri
             return std::nullopt;
         }
     }
-    // The Tor component is optional: one without a size or a secure address is left out.
-    if (tor && (!tor->asset.size || !(StartsWith(tor->asset.url, "https://") || (!requireHTTPS && StartsWith(tor->asset.url, "http://")))))
-        tor.reset();
-    ReleaseBuild build { std::move(*summit), std::move(*webkit), std::move(tor), release.commit, std::move(checksumFile),
+    // The others are optional: one without a size or a secure address is left out.
+    for (auto* package : {&tor, &legacy}) {
+        if (*package && (!(*package)->asset.size || !(StartsWith((*package)->asset.url, "https://")
+                || (!requireHTTPS && StartsWith((*package)->asset.url, "http://")))))
+            package->reset();
+    }
+    if (legacy && !SameBuild(legacy->version, webkit->version)) legacy.reset();
+    ReleaseBuild build { std::move(*summit), std::move(*webkit), std::move(tor), std::move(legacy), release.commit, std::move(checksumFile),
         std::move(signatureFile) };
     return build;
 }
@@ -462,10 +468,22 @@ void AddChecksums(ReleaseBuild& build, const std::map<std::string, std::string>&
 {
     std::vector<ReleasePackage*> packages { &build.summit, &build.webkit };
     if (build.tor) packages.push_back(&*build.tor);
+    if (build.legacy) packages.push_back(&*build.legacy);
     for (auto* package : packages) {
         if (auto found = sums.find(package->fileName); found != sums.end()) package->checksums.push_back(found->second);
         else if (auto byAsset = sums.find(package->asset.name); byAsset != sums.end()) package->checksums.push_back(byAsset->second);
     }
+}
+
+std::vector<const ReleasePackage*> PackagesToInstall(const ReleaseBuild& build, const InstalledBuild& installed)
+{
+    std::vector<const ReleasePackage*> packages { &build.webkit, &build.summit };
+    const auto add = [&](const std::optional<ReleasePackage>& package, const std::optional<PackageVersion>& present) {
+        if (package && present && ComparePackageVersions(*present, package->version)) packages.push_back(&*package);
+    };
+    add(build.tor, installed.tor);
+    add(build.legacy, installed.legacy);
+    return packages;
 }
 
 std::string ExpectedChecksum(const ReleasePackage& package, std::string& error)

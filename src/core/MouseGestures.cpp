@@ -144,7 +144,7 @@ void Recognizer::Cancel()
 
 nlohmann::json ToJson(const Settings& settings)
 {
-    nlohmann::json out = { { "gestures", settings.gestures }, { "wheelZoom", settings.wheelZoom } };
+    nlohmann::json out = { { "gestures", settings.gestures }, { "historySwipe", settings.historySwipe }, { "wheelZoom", settings.wheelZoom } };
     if (settings.autoscroll != "default") out["autoscroll"] = settings.autoscroll;
     if (!settings.strokes.empty()) out["strokes"] = settings.strokes;
     if (!settings.buttons.empty()) out["buttons"] = settings.buttons;
@@ -159,6 +159,7 @@ Settings FromJson(const nlohmann::json& data)
         if (const auto item = data.find(key); item != data.end() && item->is_boolean()) value = item->get<bool>();
     };
     flag("gestures", settings.gestures);
+    flag("historySwipe", settings.historySwipe);
     flag("wheelZoom", settings.wheelZoom);
     if (const auto item = data.find("autoscroll"); item != data.end() && (*item == "on" || *item == "off")) settings.autoscroll = item->get<std::string>();
     const auto read = [&](const char* key, std::map<std::string, std::string>& map, auto valid) {

@@ -44,11 +44,11 @@ public:
             fPassword->TextView()->HideTyping(true);
             layout.Add(fPassword);
         } else if (!fFingerprint)
-            layout.Add(new BStringView("lock-hint", "Set a primary password in Preferences › Passwords to require it here."));
+            layout.Add(new BStringView("lock-hint", "Set a primary password in Settings › Passwords to require it here."));
         layout.AddStrut(B_USE_SMALL_SPACING)
             .AddGroup(B_HORIZONTAL)
                 .AddGlue()
-                .Add(new BButton("lock-close", "Close Them", new BMessage(kClosePressed)))
+                .Add(new BButton("lock-close", "Close them", new BMessage(kClosePressed)))
                 .Add(fUnlock)
             .End();
         SetDefaultButton(fUnlock);

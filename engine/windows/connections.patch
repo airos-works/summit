@@ -1,0 +1,234 @@
+--- a/Source/WebCore/platform/network/curl/CurlContext.cpp
++++ b/Source/WebCore/platform/network/curl/CurlContext.cpp
+@@ -53,10 +53,12 @@
+ #include "CurlStreamScheduler.h"
+ #include "HTTPHeaderMap.h"
+ #include <NetworkLoadMetrics.h>
++#include <atomic>
+ #include <mutex>
+ #include <wtf/FileSystem.h>
+ #include <wtf/MainThread.h>
+ #include <wtf/NeverDestroyed.h>
++#include <wtf/RunLoop.h>
+ #include <wtf/TZoneMallocInlines.h>
+ #include <wtf/text/CString.h>
+ #include <wtf/text/MakeString.h>
+@@ -453,6 +455,24 @@
+ 
+ // CurlHandle -------------------------------------------------
+ 
++#if PLATFORM(WIN) && USE(SUMMIT)
++// The sockets of all sessions, those of idle connections too.
++static std::atomic<int> s_openSockets;
++static constexpr int maximumOpenSockets = 256;
++
++static int noteSocketWin(void*, curl_socket_t, curlsocktype)
++{
++    ++s_openSockets;
++    return CURL_SOCKOPT_OK;
++}
++
++static int closeSocketWin(void*, curl_socket_t socket)
++{
++    --s_openSockets;
++    return ::closesocket(socket);
++}
++#endif
++
+ CurlHandle::CurlHandle()
+ {
+     m_handle = curl_easy_init();
+@@ -462,6 +482,9 @@
+ #if PLATFORM(HAIKU)
+     curl_easy_setopt(m_handle, CURLOPT_OPENSOCKETFUNCTION, openSocketHaiku);
+     curl_easy_setopt(m_handle, CURLOPT_CLOSESOCKETFUNCTION, closeSocketHaiku);
++#elif PLATFORM(WIN) && USE(SUMMIT)
++    curl_easy_setopt(m_handle, CURLOPT_SOCKOPTFUNCTION, noteSocketWin);
++    curl_easy_setopt(m_handle, CURLOPT_CLOSESOCKETFUNCTION, closeSocketWin);
+ #endif
+ 
+     enableShareHandle();
+@@ -591,10 +614,13 @@
+ struct SessionShareEntry {
+     RefPtr<CurlSessionShareWin> share;
+     MonotonicTime usedAt;
++    std::optional<MonotonicTime> idleSince;
+ };
+ }
+ 
+ static Lock s_sessionSharesLock;
++static bool s_checksIdleShares WTF_GUARDED_BY_LOCK(s_sessionSharesLock) { false };
++static void closeIdleSharesWin();
+ static HashMap<String, SessionShareEntry>& sessionShares() WTF_REQUIRES_LOCK(s_sessionSharesLock)
+ {
+     static NeverDestroyed<HashMap<String, SessionShareEntry>> map;
+@@ -604,23 +630,29 @@
+ Ref<CurlSessionShareWin> CurlSessionShareWin::get(const String& scope, std::optional<unsigned> requestWorker)
+ {
+     static constexpr unsigned maximumShares = 192;
+-    static constexpr Seconds idleLifetime = 10_min;
+     // The session's number and a space begin the scope.
+     auto key = requestWorker ? makeString(scope, " r"_s, *requestWorker) : makeString(scope, " s"_s);
+     auto now = MonotonicTime::now();
+     Vector<RefPtr<CurlSessionShareWin>> dropped; // closed outside the lock
+     Locker locker { s_sessionSharesLock };
+     auto& map = sessionShares();
++    if (s_openSockets > maximumOpenSockets) {
++        // The longest unused one makes room, one for each new transfer.
++        auto oldest = map.end();
++        for (auto it = map.begin(); it != map.end(); ++it) {
++            if (it->key != key && it->value.share->hasOneRef() && (oldest == map.end() || it->value.usedAt < oldest->value.usedAt))
++                oldest = it;
++        }
++        if (oldest != map.end()) {
++            dropped.append(WTF::move(oldest->value.share));
++            map.remove(oldest);
++        }
++    }
+     if (auto found = map.find(key); found != map.end()) {
+         found->value.usedAt = now;
++        found->value.idleSince = std::nullopt;
+         return *found->value.share;
+     }
+-    map.removeIf([&](auto& entry) {
+-        if (now - entry.value.usedAt <= idleLifetime)
+-            return false;
+-        dropped.append(WTF::move(entry.value.share));
+-        return true;
+-    });
+     while (map.size() >= maximumShares) {
+         auto oldest = map.begin();
+         for (auto it = map.begin(); it != map.end(); ++it) {
+@@ -631,7 +663,9 @@
+         map.remove(oldest);
+     }
+     Ref share = adoptRef(*new CurlSessionShareWin(requestWorker.has_value()));
+-    map.add(WTF::move(key), SessionShareEntry { share.copyRef(), now });
++    map.add(WTF::move(key), SessionShareEntry { share.copyRef(), now, std::nullopt });
++    if (!std::exchange(s_checksIdleShares, true))
++        RunLoop::mainSingleton().dispatch([] { closeIdleSharesWin(); });
+     return share;
+ }
+ 
+@@ -648,6 +682,40 @@
+     });
+ }
+ 
++void CurlSessionShareWin::forgetAll()
++{
++    HashMap<String, SessionShareEntry> dropped;
++    Locker locker { s_sessionSharesLock };
++    dropped = std::exchange(sessionShares(), { });
++}
++
++// libcurl closes a connection past its age only when a new transfer looks in
++// the same pool, and a pool is a site's. So a share that no transfer has used
++// for a minute goes, with its connections.
++static void closeIdleSharesWin()
++{
++    static constexpr Seconds checkInterval = 15_s;
++    static constexpr Seconds idleLifetime = 1_min;
++    Vector<RefPtr<CurlSessionShareWin>> dropped; // closed outside the lock
++    Locker locker { s_sessionSharesLock };
++    auto now = MonotonicTime::now();
++    sessionShares().removeIf([&](auto& entry) {
++        if (!entry.value.share->hasOneRef()) {
++            entry.value.idleSince = std::nullopt;
++            return false;
++        }
++        if (!entry.value.idleSince)
++            entry.value.idleSince = now;
++        if (now - *entry.value.idleSince < idleLifetime)
++            return false;
++        dropped.append(WTF::move(entry.value.share));
++        return true;
++    });
++    s_checksIdleShares = !sessionShares().isEmpty();
++    if (s_checksIdleShares)
++        RunLoop::mainSingleton().dispatchAfter(checkInterval, closeIdleSharesWin);
++}
++
+ CurlSessionShareWin::CurlSessionShareWin(bool sharesConnections)
+ {
+     m_share = curl_share_init();
+@@ -678,6 +746,16 @@
+         static_cast<CurlSessionShareWin*>(userData)->m_locks[data].unlock();
+ }
+ 
++void CurlContext::setProxySettings(const CurlProxySettings& settings)
++{
++    const auto& now = m_proxySettings;
++    const bool same = now.mode() == settings.mode() && now.url() == settings.url() && now.ignoreHosts() == settings.ignoreHosts()
++        && now.user() == settings.user() && now.password() == settings.password();
++    m_proxySettings = settings;
++    if (!same)
++        CurlSessionShareWin::forgetAll();
++}
++
+ void CurlHandle::setSessionShareWin(Ref<CurlSessionShareWin>&& share)
+ {
+     curl_easy_setopt(m_handle, CURLOPT_SHARE, share->handle());
+--- a/Source/WebCore/platform/network/curl/CurlContext.h
++++ b/Source/WebCore/platform/network/curl/CurlContext.h
+@@ -53,7 +53,7 @@
+ 
+ // Values taken from http://www.browserscope.org/ following
+ // the rule "Do What Every Other Modern Browser Is Doing".
+-#if PLATFORM(HAIKU)
++#if PLATFORM(HAIKU) || (PLATFORM(WIN) && USE(SUMMIT))
+ // libcurl's default sizes its connection cache at four per transfer in progress, so a
+ // page that pauses between bursts loses its HTTP/2 connections and pays for new
+ // TLS handshakes (The Verge: 203 handshakes for 141 hosts, 129 with this).
+@@ -61,7 +61,7 @@
+ #else
+ const long CurlDefaultMaxConnects { -1 }; // -1 : Does not set CURLMOPT_MAXCONNECTS
+ #endif
+-#if PLATFORM(HAIKU)
++#if PLATFORM(HAIKU) || (PLATFORM(WIN) && USE(SUMMIT))
+ // Seventeen connections for the whole browser made a restored session of many
+ // tabs, or a page with assets on twenty hosts, wait for sockets. Browsers on
+ // desktops allow hundreds (Chrome 256); six per host still applies.
+@@ -131,7 +131,11 @@
+ 
+     // Proxy
+     const CurlProxySettings& proxySettings() const LIFETIME_BOUND { return m_proxySettings; }
++#if PLATFORM(WIN) && USE(SUMMIT)
++    WEBCORE_EXPORT void setProxySettings(const CurlProxySettings&);
++#else
+     void setProxySettings(const CurlProxySettings& settings) { m_proxySettings = settings; }
++#endif
+     void setProxyUserPass(const String& user, const String& password) { m_proxySettings.setUserPass(user, password); }
+     void setDefaultProxyAuthMethod() { m_proxySettings.setDefaultAuthMethod(); }
+     void setProxyAuthMethod(long authMethod) { m_proxySettings.setAuthMethod(authMethod); }
+@@ -271,6 +275,8 @@
+ public:
+     static Ref<CurlSessionShareWin> get(const String& scope, std::optional<unsigned> requestWorker);
+     static void forgetSession(uint64_t sessionKey);
++    // The way out is another one: nothing open is used for a new request.
++    static void forgetAll();
+     ~CurlSessionShareWin();
+     CURLSH* handle() const { return m_share; }
+ 
+--- a/Source/WebCore/platform/network/win/NetworkStateNotifierWin.cpp
++++ b/Source/WebCore/platform/network/win/NetworkStateNotifierWin.cpp
+@@ -27,6 +27,9 @@
+ #include "NetworkStateNotifier.h"
+ 
+ #include <wtf/MainThread.h>
++#if USE(CURL) && USE(SUMMIT)
++#include "CurlContext.h"
++#endif
+ #include <wtf/Vector.h>
+ 
+ #include <winsock2.h>
+@@ -62,6 +65,10 @@
+         // NotifyAddrChange only notifies us of a single address change. Now that we've been notified,
+         // we need to call it again so we'll get notified the *next* time.
+         singleton().registerForAddressChange();
++#if USE(CURL) && USE(SUMMIT)
++        // What was opened the old way (before a VPN, on another network) is not used again.
++        CurlSessionShareWin::forgetAll();
++#endif
+ 
+         singleton().updateStateSoon();
+     });

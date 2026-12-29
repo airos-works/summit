@@ -37,7 +37,8 @@ struct OpenTab {
 struct Suggestion {
     // Command, Calculator and QuickCreate: the command palette (#631,
     // Commands.h). Site: an e-mail address's site (AddressField.h).
-    enum class Kind { History, Bookmark, Tab, Command, Calculator, QuickCreate, Site };
+    // Search: from the search engine (SearchSuggest.h); title is its text.
+    enum class Kind { History, Bookmark, Tab, Command, Calculator, QuickCreate, Site, Search };
     std::string url;
     std::string title;
     Kind kind = Kind::History;

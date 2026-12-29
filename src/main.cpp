@@ -1,10 +1,13 @@
 #include "ui/Containers.h"
 #include "ui/CaptureIndicator.h"
+#include "ui/LossAlert.h"
 #include "ui/SecretVault.h"
 #include "ui/SyncStores.h"
 #include "ui/AppNetwork.h"
 #include "ui/LinkPrivacyService.h"
+#include "core/ClosedPipe.h"
 #include "core/TabHygiene.h"
+#include "core/SharedTabs.h"
 #include "core/TabOrganizer.h"
 #include "core/SiteForgetting.h"
 #include "core/SiteDefaults.h"
@@ -16,6 +19,7 @@
 #include "ui/LinkRouter.h"
 #if SUMMIT_MODERN_WEBKIT
 #include "ui/DevToolsWindow.h"
+#include "ui/DownloadPlaces.h"
 #include "ui/HaikuExit.h"
 #endif
 #include "ui/PreferencesWindow.h"
@@ -45,6 +49,7 @@
 #include "ui/McpApproval.h"
 #include "ui/SitePermissions.h"
 #include "ui/BookmarkImport.h"
+#include "ui/FileWork.h"
 #include "ui/BrowserImportWindow.h"
 #include "ui/UpdateChecker.h"
 #include "ui/PageTranslation.h"
@@ -77,10 +82,13 @@
 #include "core/UserAgent.h"
 #include "core/ProfileLock.h"
 #include "core/Protocol.h"
+#include "core/ExtensionProxyStart.h"
+#include "core/QuitClearing.h"
 #include "core/Spelling.h"
 #include "core/TestingSwitches.h"
 #include "ui/Vpn.h"
 #include "ui/OffTheRecord.h"
+#include "ui/WatchedKeyStore.h"
 #include "core/RequestOtr.h"
 #include <fs_info.h>
 #include <Accelerant.h>
@@ -116,6 +124,7 @@
 #include <functional>
 #include <algorithm>
 #include <atomic>
+#include <deque>
 #include <map>
 #include <memory>
 #include <tuple>
@@ -223,6 +232,14 @@ public:
     {
         summit::StallScope scope("app", message ? message->what : 0);
 #if SUMMIT_MODERN_WEBKIT
+        // What the last run left to be cleared goes first (#819): whatever
+        // else is asked for waits, for ten seconds at most.
+        if (fHoldForClearing && message && handler == this && message->what != B_WEBKIT_WEBSITE_DATA_SIZES
+            && message->what != B_WEBKIT_WEBSITE_DATA_REMOVED && message->what != B_QUIT_REQUESTED && message->what != kLeftOverDue
+            && message->what != B_PULSE && message->what != B_READY_TO_RUN) {
+            if (auto* held = DetachCurrentMessage()) fHeldMessages.push_back(held);
+            return;
+        }
         // Before a shutdown or reboot the registrar asks each application to
         // quit, and a negative answer cancels the shutdown. Summit's quit
         // takes several turns that each answer "not yet" (QuitRequested), so
@@ -244,6 +261,9 @@ public:
 #endif
         BApplication::DispatchMessage(message, handler);
     }
+#if SUMMIT_MODERN_WEBKIT
+    void AppActivated(bool) override { summit::KeptAboveWindowsLook(); }
+#endif
     void ArgvReceived(int32 argc, char** argv) override
     {
 #if SUMMIT_MODERN_WEBKIT
@@ -443,7 +463,10 @@ public:
         }
         std::error_code error;
 #if SUMMIT_MODERN_WEBKIT
+        // Without symbolic links: the network process may only open its own
+        // folders, and keeps no cookie or site data in one reached through a link.
         fProfile = std::filesystem::absolute(fProfile, error);
+        if (!error) fProfile = std::filesystem::weakly_canonical(fProfile, error);
         if (error) {
             StartupError("Could not resolve the profile folder: " + error.message());
             return;
@@ -520,6 +543,11 @@ public:
 #endif
         fShared = std::make_shared<summit::SharedProfile>(fProfile / "profile.json");
         fShared->AddListener(BMessenger(this));
+        fShared->OnTrouble([app = BMessenger(this)](const std::string& error) {
+            BMessage trouble(summit::kSavingTrouble);
+            trouble.AddString("error", error.c_str());
+            app.SendMessage(&trouble);
+        });
         // Summit's own connections (#625): the user's switches, before any
         // of them can run.
         summit::SetOwnConnectionChoices(fShared->Read([](const summit::Profile& profile) { return profile.services; }));
@@ -552,6 +580,9 @@ public:
             StartupError("Could not open the WebKit profile: " + std::string(std::strerror(fWebKitContext->InitCheck())));
             return;
         }
+        ReadSavedExtensionProxies();
+        // Before sync, the lists and all else that asks for something.
+        GiveAppNetworkSettings();
         // Set up encryption before any page can request a passkey.
         summit::vault::InstallEngineSealer();
         if (fAutomation.empty()) {
@@ -695,6 +726,7 @@ public:
             });
         });
         AddHandler(fSitePermissions.get());
+        fSitePermissions->SetExtensionNames([this](const std::string& origin) { return ExtensionName(origin); });
         fWebKitContext->SetPermissionListener(BMessenger(fSitePermissions.get()));
         // readingList, power, system, fontSettings, browserSettings and
         // contentSettings for extensions (#394, #395); site choices as
@@ -758,7 +790,15 @@ public:
         PrepareTemporaryContainers();
         if (fWebKitContext->SetContainerListener(BMessenger(this)) == B_OK)
             summit::Containers::Shared().Sync(fWebKitContext);
+        // Those with a history of their own (#1318), before anything is
+        // visited or cleared.
+        std::vector<uint32_t> lasting;
+        for (const auto& info : summit::Containers::Shared().List())
+            if (!info.temporary) lasting.push_back(info.id);
+        fShared->OpenContainerHistories(lasting);
         ResolveContainerRules();
+        // The profile's pins (#1030), with the containers' names.
+        fShared->LoadPins(&summit::ContainerNameOf);
 #endif
         fShared->Read([](const summit::Profile& profile) { profile.ApplySearchSettings(); });
         // !bangs (#624): Kagi's list, read from the executable's resources
@@ -773,6 +813,12 @@ public:
             return bytes && size ? std::string(bytes, size) : std::string();
         });
 #if SUMMIT_MODERN_WEBKIT
+        // Before a window, a page or an extension: all of them wait for it.
+        ClearLeftOver();
+        if (!fHoldForClearing) FinishStarting();
+    }
+    void FinishStarting()
+    {
         // Safe Mode (#628): extensions are off until the user turns them
         // back on (the notice the start's window shows says so).
         fSafeModeExtensionsOff = fSafeMode && fPermissionPrompts;
@@ -783,10 +829,24 @@ public:
 #endif
             OpenStartupWindows({});
 #if SUMMIT_MODERN_WEBKIT
+        if (fPermissionPrompts && std::exchange(fClearingGivenUp, false)) {
+            (new BAlert("Clear data", "Some website data you asked Summit to clear is still there.\n\n"
+                "Summit tried again at its last three starts and could not finish. To try once more, open "
+                "Settings, choose History and data, and clear it there.", "OK", nullptr, nullptr, B_WIDTH_AS_USUAL,
+                B_WARNING_ALERT))->Go(nullptr);
+        }
         if (fPermissionPrompts) {
             fExtensions = std::make_unique<summit::ExtensionController>(fWebKitContext, fProfile / "Extensions",
                 [this] { RefreshExtensions(); });
             AddHandler(fExtensions.get());
+            fExtensions->SetBlockingNoticeObserver([this](const std::string& normal, const std::string& inPrivate) {
+                for (const auto& record : fWindows) {
+                    BMessage notice(summit::kBlockingNotice);
+                    // No extension works in a Tor window.
+                    notice.AddString("text", record.tor ? "" : (record.privateBrowsing ? inPrivate : normal).c_str());
+                    record.messenger.SendMessage(&notice);
+                }
+            });
             // Not in Safe Mode until the user turns them back on (#628).
             if (!fSafeModeExtensionsOff) fExtensions->Start();
             fInstaller = std::make_unique<summit::ExtensionInstaller>(fWebKitContext, fProfile / "Extensions",
@@ -799,10 +859,11 @@ public:
                         for (const auto& engine : summit::SearchEngines()) {
                             if (engine.id != searchID || !engine.requestsDefault) continue;
                             const auto question = "Use " + engine.name + " as your default search engine?";
-                            auto* prompt = new BAlert("Search engine", question.c_str(), "Keep Current", "Use Search Engine");
+                            auto* prompt = new BAlert("Search engine", question.c_str(), "Keep current", "Use search engine");
                             auto* answer = new BMessage('srDf');
                             answer->AddString("search_engine", engine.id.c_str());
                             answer->AddString("template", engine.urlTemplate.c_str());
+                            prompt->SetShortcut(0, B_ESCAPE);
                             prompt->Go(new BInvoker(answer, this));
                             break;
                         }
@@ -870,12 +931,25 @@ public:
             VpnChanged(*message);
             return;
         }
+        if (message->what == summit::kKeyStoreAsks) {
+            for (const auto& window : fWindows) window.messenger.SendMessage(message);
+            return;
+        }
         if (message->what == kNetworkLockContinue) {
             fNetworkLockWaived = true;
             SetNetworkPaused({});
             return;
         }
         if (message->what == kNetworkLockWait) return;
+        if (message->what == kLeftOverDue) {
+            if (fHoldForClearing) std::fprintf(stderr, "Summit: the engine does not answer, starting without the clearing\n");
+            StopHolding();
+            return;
+        }
+        if (message->what == summit::kProxyScriptChoice) {
+            ProxyScriptChosen(*message);
+            return;
+        }
         if (message->what == summit::kSafeModeRestore || message->what == summit::kSafeModeExtensions) {
             SafeModeMessage(message->what);
             return;
@@ -908,7 +982,7 @@ public:
             if (entry && entry->state == summit::DownloadStatus::State::Failed && entry->reconnecting) {
                 fprintf(stderr, "Summit: continuing download %llu (%s) from %llu bytes, try %u\n", (unsigned long long)identifier,
                     entry->filename.c_str(), (unsigned long long)entry->received, fDownloadRetries[identifier].attempts);
-                ResumeDownload(identifier, FrontWindow());
+                ResumeDownload(identifier, FrontWindow(entry->privateBrowsing, entry->tor));
             }
             return;
         }
@@ -926,6 +1000,10 @@ public:
             if (fWebKitContext && which >= 0 && which <= buttons)
                 fWebKitContext->ExtensionNotificationClicked(message->GetString("extension", ""), message->GetString("notification", ""),
                     which < buttons ? which : -1);
+            return;
+        }
+        if (message->what == summit::kSavingTrouble) {
+            TellSavingTrouble(message->GetString("error", ""));
             return;
         }
 #if SUMMIT_MODERN_WEBKIT
@@ -977,17 +1055,18 @@ public:
             if (!entry) return;
             if (!entry->engine) {
                 // Paused: nothing downloads; cancelling removes its partial file.
-                if (message->what == summit::kDownloadCancel) summit::DownloadList::Default().Discard(entry->identifier);
+                if (message->what == summit::kDownloadCancel) {
+                    summit::DownloadList::Default().Discard(entry->identifier);
+                    HoldDownloadContainers();
+                }
                 return;
             }
             auto stop = [&](BWebKitContext& context) {
                 if (message->what == summit::kDownloadCancel) context.CancelDownload(entry->engine);
                 else context.PauseDownload(entry->engine);
             };
-            if (fWebKitContext) stop(*fWebKitContext);
-            if (fPrivateContext) stop(*fPrivateContext);
-            if (fTorContext) stop(*fTorContext);
-            for (const auto& context : fRetiredPrivateContexts) stop(*context);
+            // The profile's context stops its containers' too.
+            if (const auto session = entry->privateBrowsing ? entry->session.lock() : fWebKitContext) stop(*session);
             return;
         }
         if (message->what == summit::kDownloadResume) {
@@ -1205,9 +1284,13 @@ public:
             auto record = std::find_if(fWindows.begin(), fWindows.end(), [&](const WindowRecord& window) { return window.messenger == sender; });
             if (record == fWindows.end()) return;
             const uint64 key = record->key;
+#if SUMMIT_MODERN_WEBKIT
+            fSharedStrip.Leave(key);
+#endif
             const bool privateWindow = record->privateBrowsing && !record->tor;
             const bool torWindow = record->tor;
             fWindows.erase(record);
+            UpdateScheduledConnections();
 #if SUMMIT_MODERN_WEBKIT
             fCaptureIndicator.WindowClosed(sender);
 #endif
@@ -1270,7 +1353,15 @@ public:
         if (message->what == summit::kCloseWindowRequest) {
             BMessenger sender;
             if (fQuitting || message->FindMessenger("window", &sender) != B_OK) return;
-            if (AskBeforeWindowCloses(sender, message->GetInt32("tabs", 0))) return;
+            bool retained = false;
+            for (auto& current : fWindows) {
+                if (current.messenger != sender || !fSharedStrip.Contains(current.key)) continue;
+                retained = std::any_of(fWindows.begin(), fWindows.end(), [&](const auto& peer) {
+                    return peer.key != current.key && fSharedStrip.Contains(peer.key);
+                });
+                if (retained && !ShareTabs(*message, current.key)) return;
+            }
+            if (!retained && AskBeforeWindowCloses(sender, message->GetInt32("tabs", 0))) return;
             // Closing the last window quits, which keeps its tabs for next
             // time; not other profiles' Summits (#157).
             if (fWindows.size() <= 1) {
@@ -1346,11 +1437,13 @@ public:
                 auto& closed = profile.closedSessions;
                 auto last = std::find_if(closed.rbegin(), closed.rend(), [](const auto& session) { return session.window; });
                 if (last == closed.rend()) return 0;
-                options.session.tabs = std::move(last->tabs);
+                options.session = summit::ReopenedWindow(std::move(last->tabs));
                 closed.erase(std::next(last).base());
                 return summit::SharedProfile::kClosedSessionsChanged;
             });
             if (options.session.tabs.empty()) return;
+            // A pin that was removed since does not come back.
+            fShared->AdoptPins(options.session, &summit::ContainerNameOf, false);
             options.frame = CascadedFrame();
             OpenWindow(options);
             if (fWebKitContext) fWebKitContext->NotifySessionsChanged();
@@ -1372,11 +1465,47 @@ public:
             }
             if (options.session.tabs.empty()) return;
             options.session.selected = std::min<size_t>(std::max<int32>(0, message->GetInt32("selected", 0)), options.session.tabs.size() - 1);
+            fShared->AdoptPins(options.session, &summit::ContainerNameOf, true);
             if (!fWindows.empty()) options.frame = CascadedFrame();
             OpenWindow(options);
             // What the import says is not left behind the new window.
             BMessenger report;
             if (message->FindMessenger("report", &report) == B_OK) report.SendMessage(summit::kOpenImportedWindow);
+            return;
+        }
+#endif
+#if SUMMIT_MODERN_WEBKIT
+        if (message->what == summit::kImportPlace) {
+            const bool open = message->GetBool("open", false) && !fQuitting && !FrontNormalWindow().IsValid();
+            if (open) {
+                summit::BrowserWindowOptions options;
+                options.frame = CascadedFrame();
+                OpenWindow(options);
+            }
+            BMessage reply(B_REPLY);
+            reply.AddMessenger("window", FrontNormalWindow());
+            reply.AddBool("opened", open);
+            message->SendReply(&reply);
+            return;
+        }
+        // Arc's open tabs (#1039), or taking them back out of every window.
+        if (message->what == summit::kImportedTabs) {
+            if (fQuitting) return;
+            if (!message->HasString("url")) {
+                BMessage asked(summit::kImportedTabsDone);
+                BMessenger waiting;
+                asked.AddInt64("import", message->GetInt64("import", 0));
+                asked.AddInt32("windows", int32(std::count_if(fWindows.begin(), fWindows.end(), [](const auto& window) { return !window.privateBrowsing; })));
+                if (message->FindMessenger("done", &waiting) == B_OK) waiting.SendMessage(&asked);
+                for (const auto& window : fWindows) if (!window.privateBrowsing) window.messenger.SendMessage(message);
+                return;
+            }
+            if (!FrontNormalWindow().IsValid()) {
+                summit::BrowserWindowOptions options;
+                options.frame = CascadedFrame();
+                OpenWindow(options);
+            }
+            FrontNormalWindow().SendMessage(message);
             return;
         }
 #endif
@@ -1434,7 +1563,7 @@ public:
                 if (connection || !fTor || (fUpdatesThroughTor && !before.updatesThroughTor && !HasTorWindows()))
                     StartTor();
                 else GiveUpdateNetworkSettings();
-            } else if (fTor) fTor->Stop();
+            } else StopUnusedTor();
             ForwardTorState();
             return;
         }
@@ -1577,6 +1706,7 @@ public:
                 { "freeze_hidden_tabs", &summit::Profile::freezeHiddenTabs },
                 { "override_colors", &summit::Profile::overrideColors },
                 { "record_download_origin", &summit::Profile::recordDownloadOrigin },
+                { "ask_download_place", &summit::Profile::askDownloadPlace },
                 // Shift+right-click shows Summit's menu (#638).
                 { "shift_context_menu", &summit::Profile::shiftContextMenu },
                 // Busy background tabs (#640).
@@ -1636,6 +1766,11 @@ public:
 #else
                 (void)newMcpToken;
 #endif
+                // Checked by Preferences before they send it (#954).
+                if (const char* folder = nullptr; message->FindString("download_folder", &folder) == B_OK && profile.downloadFolder != folder) {
+                    profile.downloadFolder = folder;
+                    changed = true;
+                }
                 if (hasHome && profile.homeURL != summit::Trim(home)) { profile.homeURL = summit::Trim(home); changed = true; }
                 if (hasVertical && profile.verticalTabs != vertical) { profile.verticalTabs = vertical; changed = true; }
                 if (hasBar && profile.showBookmarksBar != bar) { profile.showBookmarksBar = bar; changed = true; }
@@ -1650,6 +1785,7 @@ public:
                 if (message->HasBool("tabs_next_to_current")) {
                     auto& tabs = profile.tabPreferences;
                     const auto before = tabs;
+                    tabs.shareAcrossWindows = message->GetBool("share_tabs", tabs.shareAcrossWindows);
                     tabs.newTabsNextToCurrent = message->GetBool("tabs_next_to_current", false);
                     tabs.returnToOpener = message->GetBool("tabs_return_to_opener", false);
                     tabs.hoverCards = message->GetBool("tabs_hover_cards", tabs.hoverCards);
@@ -1745,17 +1881,7 @@ public:
                     changed = true;
                 }
                 if (const char* text = nullptr; message->FindString("keep_awake_sites", &text) == B_OK && text) {
-                    std::vector<std::string> sites;
-                    std::string part;
-                    for (const char* c = text;; ++c) {
-                        if (!*c || *c == ',' || *c == ' ' || *c == '\n' || *c == ';') {
-                            if (auto host = summit::energy::NormalizeSite(part); !host.empty()
-                                && std::find(sites.begin(), sites.end(), host) == sites.end() && sites.size() < 500)
-                                sites.push_back(std::move(host));
-                            part.clear();
-                            if (!*c) break;
-                        } else part += *c;
-                    }
+                    auto sites = summit::energy::SiteList(text);
                     if (profile.keepAwakeSites != sites) { profile.keepAwakeSites = std::move(sites); changed = true; }
                 }
                 return changed ? summit::SharedProfile::kSettingsChanged : 0;
@@ -1778,6 +1904,7 @@ public:
             if (hasSavePasswords || hasPreventTracking || hasFingerprinting || hasContentBlocking || hasWebRTCPolicy) GiveExtensionPrivacyDefaults();
             if (hasPreventTracking || hasFingerprinting || hasBlendIn) ApplyExtensionPrivacy();
             GiveLinkPrivacyChoices();
+            if (message->HasString("download_folder") || message->HasBool("ask_download_place")) GiveDownloadDirectories();
             if (networkChange) GiveNetworkSettings();
             if (hasVpnLock || hasBlendIn) WatchVpn();
             if ((hasHttpsOnly || message->HasBool("hardened_everywhere") || hasBlendIn || hasFingerprinting) && !networkChange) GiveNetworkSettings();
@@ -1802,6 +1929,10 @@ public:
         }
         if (message->what == summit::kOpenInMainWindow) {
             if (!fQuitting) OpenInMainWindow(*message);
+            return;
+        }
+        if (message->what == summit::kShareTabs) {
+            if (!fQuitting) ShareTabs(*message);
             return;
         }
         if (message->what == summit::kTransferTab) {
@@ -1931,9 +2062,17 @@ public:
             const int64 since = message->GetInt64("since", 0);
             // And what was typed in forms then (#149), first: the change
             // announced below shows it in Preferences.
-            fShared->Forms().Clear(since);
-            if (since > 0) fShared->ForgetHistorySince(since, BMessenger());
-            else fShared->ClearHistory(BMessenger());
+            // "container" (#1318): only its own history, or with 0 only the
+            // shared one.
+            const std::optional<uint32_t> only = message->HasUInt32("container")
+                ? std::optional<uint32_t>(message->GetUInt32("container", 0)) : std::nullopt;
+            fShared->ClearForms(since, only);
+            if (only.value_or(0)) fShared->ClearOwnHistory(*only, since, BMessenger());
+            else if (since > 0) fShared->ForgetHistorySince(since, BMessenger(), !only);
+            else fShared->ClearHistory(BMessenger(), true, !only);
+#if SUMMIT_MODERN_WEBKIT
+            if (!only.value_or(0)) ClearBounces(since);
+#endif
             BMessage cleared(summit::kDataCleared);
             cleared.AddInt32("kind", summit::kClearHistoryRequest);
             fPreferences.SendMessage(&cleared);
@@ -1975,6 +2114,35 @@ public:
 #endif
             auto request = fStoreRequests.Reply(*message);
             if (!request) return;
+            if (auto bounces = fBounceClearings.find(request->key); bounces != fBounceClearings.end()) {
+                const auto [since, quitting, note] = bounces->second;
+                fBounceClearings.erase(bounces);
+                std::set<std::string> withData;
+                for (const auto& [site, size] : request->sizes) withData.insert(site);
+                // The time kept says nothing of the range.
+                fBounces.ClearSince(since, withData, since > 0 ? since - 1 : std::time(nullptr));
+                fBouncesDirty = true;
+                SaveBounces();
+                if (note) fPendingClears->Finished(note);
+                if (quitting) QuitClearingAnswered();
+                return;
+            }
+            if (auto range = fSiteRanges.find(request->key); range != fSiteRanges.end()) {
+                auto asked = std::move(range->second);
+                fSiteRanges.erase(range);
+                // Without the cookies' dates a site used before may look new.
+                if (!request->error.empty()) {
+                    BMessage cleared(summit::kDataCleared);
+                    cleared.AddInt32("kind", summit::kClearSiteDataRequest);
+                    cleared.AddString("error", request->error.c_str());
+                    fPreferences.SendMessage(&cleared);
+                    return;
+                }
+                for (const auto& [site, size] : request->sizes) asked.uses.try_emplace(summit::RegistrableDomain(site));
+                for (const auto& [domain, date] : request->cookies) asked.uses[summit::RegistrableDomain(domain)].At(date);
+                ClearSiteRange(asked);
+                return;
+            }
             if (request->key == fQuitSizesKey && fQuitSizesKey) {
                 fQuitSizesKey = 0;
                 std::vector<std::string> withData;
@@ -2008,19 +2176,30 @@ public:
             const uint32 types = message->what == summit::kClearCacheRequest ? B_WEBKIT_DATA_CACHE
                 : B_WEBKIT_DATA_COOKIES | B_WEBKIT_DATA_LOCAL_STORAGE | B_WEBKIT_DATA_INDEXED_DB | B_WEBKIT_DATA_SERVICE_WORKERS
                     | B_WEBKIT_DATA_TRACKING_RECORDS;
-            fDataRequests[++fNextDataRequest] = message->what;
             // Chosen sites of the Site data list: all they keep, caches too.
             std::vector<std::string> sites;
             const char* site = nullptr;
             for (int32 i = 0; message->FindString("site", i, &site) == B_OK; ++i) sites.push_back(site);
             const int64 since = message->GetInt64("since", 0);
-            // Form history is site data too (#149): the chosen sites' values,
-            // or those typed in the time range.
+            // What was typed into forms stays: it goes with the history (#1321).
+            // A time range goes by site (#1007): what is known of the sites
+            // first, then ClearSiteRange.
+            if (message->what == summit::kClearSiteDataRequest && sites.empty() && since > 0) {
+                fSiteRanges[++fNextDataRequest] = { since, message->GetBool("used_before", false),
+                    fShared->Read([](const summit::Profile& profile) { return summit::forgetting::UsesOf(profile.history); }) };
+                fStoreRequests.Issue(fNextDataRequest, fWebKitContext, [this](BWebKitContext& context, uint64 identifier) {
+                    context.FetchWebsiteDataUses(BMessenger(this), identifier);
+                });
+                return;
+            }
             if (message->what == summit::kClearSiteDataRequest) {
-                if (!sites.empty()) fShared->Forms().ForgetSites(sites);
-                else fShared->Forms().Clear(since);
-                // So are Since Last Visit's pages: a page's scripts see its marks.
+                // Since Last Visit's pages are site data: a page's scripts see its marks.
                 fShared->SinceLastVisit().ForgetSiteData(sites, sites.empty() ? since * 1000 : 0);
+                // And the record of sites that only passed the user on
+                // (without chosen sites: once the engine has answered).
+                for (const auto& site : sites) fBounces.Remove(site);
+                fBouncesDirty = true;
+                SaveBounces();
             }
             std::vector<std::string> visited;
             if (since > 0) {
@@ -2029,16 +2208,8 @@ public:
             }
             // From the profile's store and every container's, as Firefox
             // clears them all.
-            fStoreRequests.Issue(fNextDataRequest, fWebKitContext, [&](BWebKitContext& context, uint64 identifier) {
-                if (!sites.empty())
-                    context.RemoveWebsiteDataOfSites(types | B_WEBKIT_DATA_CACHE, sites, BMessenger(this), identifier);
-                // A time range: cookies and caches by their times, the
-                // storage of the sites visited then.
-                else if (since > 0)
-                    context.RemoveWebsiteDataSince(types, since, visited, BMessenger(this), identifier);
-                else
-                    context.RemoveWebsiteData(types, BMessenger(this), identifier);
-            });
+            Clear(message->what, { sites.empty() ? types : types | B_WEBKIT_DATA_CACHE, sites, std::max<int64>(since, 0), visited });
+            if (message->what == summit::kClearSiteDataRequest && sites.empty()) fClearBouncesAfter[fNextDataRequest] = std::max<int64>(since, 0);
             return;
         }
         if (message->what == summit::kUpdateLinkPrivacyLists) {
@@ -2050,10 +2221,18 @@ public:
             return;
         }
         if (message->what == kExtensionPrivacyChanged) {
+            // Blend in's language follows fingerprinting protection in force (#472).
+            auto protection = [this] {
+                return fShared->Read([](const summit::Profile& profile) {
+                    return std::pair(summit::FingerprintingProtectionInForce(profile, false), summit::FingerprintingProtectionInForce(profile, true));
+                });
+            };
+            const auto before = protection();
             summit::SetExtensionPrivacyValues(message->GetString("regular", ""), message->GetString("private", ""));
             ApplyExtensionPrivacy();
-            // Blend in's language follows fingerprinting protection in force (#472).
-            GiveNetworkSettings();
+            // Not when nothing changed, as at each start: every session would
+            // load a proxy script again.
+            if (protection() != before) GiveNetworkSettings();
             // Windows read the WebRTC policy in force again (#339).
             fShared->Change([](summit::Profile&) -> uint32 { return summit::SharedProfile::kSettingsChanged; });
             SendPreferencesState(); // Which extension controls what (#449).
@@ -2099,7 +2278,19 @@ public:
             }
             return;
         }
+        if (message->what == summit::kPageLeft) {
+            BMessenger page;
+            if (message->FindMessenger("view", &page) == B_OK) EndPageQuestions(&page);
+            return;
+        }
+        if (message->what == summit::kPageMoved) {
+            BMessenger from, to;
+            if (message->FindMessenger("view", &from) == B_OK && message->FindMessenger("to", &to) == B_OK)
+                ForSitePermissions([&](auto& service) { service.PageMoved(from, to); });
+            return;
+        }
         if (message->what == summit::kPagesReleased) {
+            EndPageQuestions(nullptr);
             ScheduleFreeMemoryRelease();
             return;
         }
@@ -2117,6 +2308,11 @@ public:
             // their tabs only when memory is short.
             if (!fQuitting && summit::BrowserWindow::MemoryIsShort())
                 for (const auto& record : fWindows) record.messenger.SendMessage(summit::kCheckMemory);
+            // Pages that load without their proxy script do so in this network only.
+            if (!fQuitting && (!fPassedScripts[0].empty() || !fPassedScripts[1].empty()) && summit::NetworkIdentity() != fPassedScriptsNetwork) {
+                for (auto& scripts : fPassedScripts) scripts.clear();
+                GiveNetworkSettings();
+            }
             // Every 10 s the windows' Energy Saver and busy-tab checks, every
             // 30 s the power source (#626, #640).
             ++fEnergyTicks;
@@ -2177,7 +2373,11 @@ public:
             return;
         }
         if (message->what == summit::kForgetSite) {
-            ForgetSite(message->GetString("site", ""));
+            ForgetSite(message->GetString("site", ""), message->GetBool("private", false));
+            return;
+        }
+        if (message->what == summit::kSiteStepDone || message->what == kSiteStepLate) {
+            SiteStepAnswered(*message);
             return;
         }
         if (message->what == summit::kTrustCertificate) {
@@ -2219,12 +2419,24 @@ public:
 #endif
             auto answered = fStoreRequests.Reply(*message);
             if (!answered) return;
+            ClearingAnswered(answered->key, answered->error.empty());
+            if (auto after = fClearBouncesAfter.find(answered->key); after != fClearBouncesAfter.end()) {
+                const int64 since = after->second;
+                fClearBouncesAfter.erase(after);
+                ClearBounces(since);
+            }
             auto request = fDataRequests.find(answered->key);
             if (request == fDataRequests.end()) return;
-            if (request->second == kInternalForget || request->second == kQuitClearing) {
+            if (request->second == kInternalForget || request->second == kQuitClearing || request->second == kSiteForget) {
                 if (!answered->error.empty()) std::fprintf(stderr, "Summit: could not forget site data: %s\n", answered->error.c_str());
-                if (request->second == kQuitClearing) QuitClearingAnswered();
+                const uint32 kind = request->second;
                 fDataRequests.erase(request);
+                if (kind == kSiteForget && !answered->error.empty() && !fSitesToStop.empty()) fSiteNotes.erase(fSitesToStop.front());
+                if (kind == kQuitClearing) {
+                    if (!answered->error.empty()) fQuitClearFailed = true;
+                    QuitClearingAnswered();
+                }
+                if (kind == kSiteForget) NextSiteStep();
                 return;
             }
             BMessage cleared(summit::kDataCleared);
@@ -2253,6 +2465,7 @@ public:
                 && !message->GetBool("private", false)) {
                 GiveLinkPrivacyChoices();
                 UpdateClosedSites();
+                fShared->Read([this](const summit::Profile& profile) { if (fQuitNote) fQuitNote->Keep(profile); });
             }
             if (message->GetUInt32("changes", 0) & (summit::SharedProfile::kHistoryChanged | summit::SharedProfile::kHistoryCleared
                     | summit::SharedProfile::kBookmarksChanged))
@@ -2261,13 +2474,8 @@ public:
             // visited and used are a copy of the history (#424).
             int64 since = 0;
             if ((message->GetUInt32("changes", 0) & summit::SharedProfile::kHistoryCleared)
-                && message->FindInt64("history_since", &since) == B_OK && fWebKitContext) {
-                fDataRequests[++fNextDataRequest] = kInternalForget;
-                fStoreRequests.Issue(fNextDataRequest, fWebKitContext, [&](BWebKitContext& context, uint64 identifier) {
-                    if (since > 0) context.RemoveWebsiteDataSince(B_WEBKIT_DATA_TRACKING_RECORDS, since, {}, BMessenger(this), identifier);
-                    else context.RemoveWebsiteData(B_WEBKIT_DATA_TRACKING_RECORDS, BMessenger(this), identifier);
-                });
-            }
+                && message->FindInt64("history_since", &since) == B_OK && fWebKitContext)
+                Clear(kInternalForget, { B_WEBKIT_DATA_TRACKING_RECORDS, {}, std::max<int64>(since, 0), {} });
 #endif
             if (message->GetUInt32("changes", 0) & (summit::SharedProfile::kSettingsChanged | summit::SharedProfile::kHistoryChanged
                     | summit::SharedProfile::kUpdateCheckChanged))
@@ -2469,6 +2677,7 @@ public:
                 fPermissionPrompts.reset();
             }
             if (fPrivateContext) EndPrivateSession();
+            CancelLeavingDownloads();
             ReleaseRetiredPrivateContexts();
             if (fWebKitContext->HasPendingDownloads() || !fRetiredPrivateContexts.empty()) {
                 if (!fCancellingDownloads) {
@@ -2482,14 +2691,26 @@ public:
             }
             // When Summit quits, clear (#328): waited for briefly, else
             // finished at the next start.
-            if (fQuitClearing == QuitClearing::None && StartQuitClearing()) {
-                fWaitingForNativeUI = true;
-                SetPulseRate(100000);
-                return false;
-            }
-            if (fQuitClearing == QuitClearing::Started && system_time() < fQuitClearDeadline) {
-                fWaitingForNativeUI = true;
-                return false;
+            // The same for what was being cleared already (Clear).
+            if (fQuitClearing == QuitClearing::None) StartQuitClearing();
+            if (fQuitClearing == QuitClearing::Started || !fClearings.empty() || !fBounceClearings.empty() || !fSiteRanges.empty()) {
+                if (!fQuitClearDeadline) fQuitClearDeadline = system_time() + (fSiteRanges.empty() ? 800000 : 5000000);
+                if (system_time() < fQuitClearDeadline) {
+                    fWaitingForNativeUI = true;
+                    SetPulseRate(100000);
+                    return false;
+                }
+                // An older cookie may predate the earliest visit. Never infer
+                // which sites are new from history alone if the store timed out.
+                fSiteRanges.clear();
+                // The rest stays noted, whatever is answered from here on.
+                fClearings.clear();
+                fSiteNotes.clear();
+                // Not the record that goes with the cookies, which has no note.
+                for (const auto& [request, since] : fClearBouncesAfter) fBounces.ClearSince(since);
+                fBouncesDirty |= !fClearBouncesAfter.empty();
+                fClearBouncesAfter.clear();
+                fBounceClearings.clear();
             }
             SaveBounces();
             if (fUpdatesThroughTor) {
@@ -2530,6 +2751,7 @@ public:
             PostMessage(B_QUIT_REQUESTED);
             return false;
         }
+        SaveForQuit();
         // What the profile's thread has still to write is written once the
         // application has left the registrar (RunApplication), so that a new
         // start does not wait on a slow disk.
@@ -2588,17 +2810,17 @@ private:
         const bool session = fShared->KeepingSavedWindows();
         if (!session && !fSafeModeExtensionsOff) return;
         BMessage notice(summit::kWindowNotice);
-        std::string text = "Summit started in Safe Mode: ";
+        std::string text = "Summit started in safe mode: ";
         if (fSafeModeExtensionsOff) text += session ? "extensions are off and the last session was not restored." : "extensions are off.";
         else text += "the last session was not restored.";
         notice.AddString("text", text.c_str());
         if (session) {
-            notice.AddString("button", "Restore Last Session");
+            notice.AddString("button", "Restore last session");
             BMessage restoreSession(summit::kSafeModeRestore);
             notice.AddMessage("reply", &restoreSession);
         }
         if (fSafeModeExtensionsOff) {
-            notice.AddString("button", "Turn Extensions Back On");
+            notice.AddString("button", "Turn extensions back on");
             BMessage extensions(summit::kSafeModeExtensions);
             notice.AddMessage("reply", &extensions);
         }
@@ -2682,14 +2904,16 @@ private:
             // Safari's do; a Start Page beside them could take focus (#187).
         } else if (!fPendingWebApps.empty() && fURLs.empty() && !fRestoreAfterUpdate) {
             // Started from a web app's launcher: just the app.
+            if (restore) LetSessionWait(saved);
             for (const auto& app : std::exchange(fPendingWebApps, {})) OpenWebApp(app);
             if (fWindows.empty()) {
                 summit::BrowserWindowOptions options;
                 OpenWindow(options);
             }
-        } else if (!startupURL.empty() && fURLs.empty() && !fRestoreAfterUpdate) {
+        } else if (!startupURL.empty() && fURLs.empty() && !fRestoreAfterUpdate && (saved.empty() || !restore)) {
             summit::BrowserWindowOptions options;
             options.urls = {startupURL};
+            TakeLastPlace(options, saved);
             OpenWindow(options);
         } else if (saved.empty() || !restore) {
             summit::BrowserWindowOptions options;
@@ -2700,6 +2924,7 @@ private:
             // Only a link that opens in a window of its own, a small one say.
             elsewhere = options.urls.empty() && !routed.empty() && summit::PlaceOfLink(routed.front(), fURLSource, true)->profile.empty();
 #endif
+            TakeLastPlace(options, saved);
             if (!elsewhere) OpenWindow(options);
         } else {
             // Tabs come back without loading (#728), but not after an
@@ -2713,6 +2938,15 @@ private:
                 OpenWindow(options);
             }
             for (const auto& url : StartPages(saved)) OpenInNormalWindow(url);
+            // An extension's start page: beside the session, not in place of
+            // it (#978), and not again when a tab of it is on its site.
+            if (!startupURL.empty() && fURLs.empty() && !fRestoreAfterUpdate
+                && std::none_of(saved.begin(), saved.end(), [&](const auto& session) {
+                    return std::any_of(session.tabs.begin(), session.tabs.end(), [&](const auto& tab) {
+                        return tab.url == startupURL || summit::linkprivacy::SameSite(tab.url, startupURL);
+                    });
+                }))
+                OpenInNormalWindow(startupURL);
             // A link opened while Summit was not running (or asked for while
             // the old build quit) goes in a new tab of the window in front,
             // the last one restored; the session keeps its tabs.
@@ -2765,12 +2999,12 @@ private:
             for (const bool allow : { true, false }) {
                 BMessage answer(summit::kOwnConnectionsAnswer);
                 answer.AddBool("allow", allow);
-                notice.AddString("button", allow ? "Allow" : "Keep Off");
+                notice.AddString("button", allow ? "Allow" : "Keep off");
                 notice.AddMessage("reply", &answer);
             }
             BMessage open(summit::kShowPreferences);
             open.AddString("tab", "privacy");
-            notice.AddString("button", "Preferences…");
+            notice.AddString("button", "Settings…");
             notice.AddMessage("reply", &open);
             if (auto window = FrontNormalWindow(); window.IsValid()) window.SendMessage(&notice);
         }
@@ -2846,6 +3080,30 @@ private:
     };
     // Most recently active first.
     std::vector<WindowRecord> fWindows;
+#if SUMMIT_MODERN_WEBKIT
+    summit::SharedTabs fSharedStrip;
+    // Do not wait on another looper while holding a window lock. If one
+    // is busy the application tries the entire operation on its next turn.
+    bool ShareTabs(const BMessage& request, uint64 closing = 0)
+    {
+        std::vector<summit::BrowserWindow*> windows;
+        for (auto& record : fWindows) {
+            if (record.privateBrowsing || record.tor || !record.webApp.empty() || record.onePage) continue;
+            if (record.messenger.LockTargetWithTimeout(0) != B_OK) {
+                for (auto* window : windows) window->Unlock();
+                BMessageRunner::StartSending(BMessenger(this), &request, 20000, 1);
+                return false;
+            }
+            windows.push_back(record.window);
+        }
+        summit::BrowserWindow::ShareTabs(fSharedStrip, windows, request.GetUInt64("source", 0), closing);
+        for (auto* window : windows) window->Unlock();
+        // A page that couldn't leave its original window must stay open.
+        return !closing || !fSharedStrip.Contains(closing);
+    }
+#endif
+    // What the window says about a profile that cannot be saved, while it can't.
+    std::string fSavingNotice;
     uint64 fNextWindowKey = 1;
     std::shared_ptr<summit::SharedProfile> fShared;
     std::string fStartURL;
@@ -2857,6 +3115,8 @@ private:
     std::vector<std::string> fRelaunchArguments;
     std::vector<uint64> fClosedWhileQuitting;
     std::map<uint64, BMessenger> fDownloads;
+    // Downloads whose place was looked at (#954).
+    std::set<uint64> fDownloadPlacesSeen;
     // Downloads of the list that lost their connection and are continued by
     // themselves (DownloadLostConnection): tries without new data so far,
     // the bytes there were at the last one, and the timer of the next.
@@ -3004,12 +3264,10 @@ private:
     status_t ListenForDownloads(const std::shared_ptr<BWebKitContext>& context, bool privateBrowsing, bool tor = false)
     {
         auto listener = std::make_unique<summit::DownloadListener>(privateBrowsing, context,
-            [this, tor](const BMessage& message, bool isPrivate, bool active) {
-                // The Tor session's downloads (#330) are continued only
-                // through it, and go to Tor windows.
-                if (tor && active)
-                    if (const uint64 engine = message.GetUInt64("identifier", 0)) fTorDownloads.insert(engine);
-                DownloadReceived(message, isPrivate, active, tor);
+            [this, tor, session = std::weak_ptr<BWebKitContext>(context)](const BMessage& message, bool isPrivate, bool active) {
+                // Each is continued only through the session it began in,
+                // and goes to that kind of windows (#330).
+                DownloadReceived(message, isPrivate, active, tor, session);
             });
         AddHandler(listener.get());
         const auto status = context->SetDownloadListener(BMessenger(listener.get()));
@@ -3017,15 +3275,20 @@ private:
         fDownloadListeners.emplace(context.get(), std::move(listener));
         return B_OK;
     }
-    void DownloadReceived(const BMessage& message, bool privateBrowsing, bool active, bool tor = false)
+    void DownloadReceived(const BMessage& message, bool privateBrowsing, bool active, bool tor, const std::weak_ptr<BWebKitContext>& session)
     {
         // Cleanup runs on a later application turn, after this listener's
         // callback has returned. A retired private context cannot repopulate
         // either the public profile or a newer private session.
         if (message.what == B_WEBKIT_DOWNLOAD_FINISHED) PostMessage(kReleaseDownloadContexts);
-        if (!active) return;
         const uint64 identifier = message.GetUInt64("identifier", 0);
         if (!identifier) return;
+        // Of an ended session only the downloads that were running still count.
+        if (!active && !summit::DownloadList::Default().FindByEngine(identifier)) {
+            if (message.what == B_WEBKIT_DOWNLOAD_STARTED)
+                if (const auto ended = session.lock()) ended->CancelDownload(identifier);
+            return;
+        }
         BMessenger target;
         if (auto found = fDownloads.find(identifier); found != fDownloads.end()) target = found->second;
         if (!target.IsValid()) {
@@ -3043,13 +3306,15 @@ private:
                 break;
             }
         }
-        if (auto change = summit::DownloadList::Default().Update(message, privateBrowsing); change && fShared) {
-            fShared->Change([&](summit::Profile& profile) -> uint32 {
-                const bool changed = change->newVisit
-                    ? profile.VisitDownload({change->url, change->title}, change->started)
-                    : profile.SetDownloadTitle(change->url, change->started, change->title);
-                return changed ? uint32(summit::SharedProfile::kHistoryChanged) : 0;
-            }, BMessenger(), false);
+        // A container tab's (#634): the containers share the profile's listener.
+        uint32 container = 0;
+        if (BMessenger view; message.what == B_WEBKIT_DOWNLOAD_STARTED && !privateBrowsing && message.FindMessenger("view", &view) == B_OK)
+            container = summit::Containers::Shared().ContainerOf(view);
+        if (auto change = summit::DownloadList::Default().Update(message, privateBrowsing, tor, session, active, container); change && fShared) {
+            fShared->ChangeHistory(change->container, [&](summit::Profile& records) {
+                return change->newVisit ? records.VisitDownload({change->url, change->title}, change->started)
+                    : records.SetDownloadTitle(change->url, change->started, change->title);
+            }, BMessenger());
             fShared->SaveSoon();
         }
         if (message.what == B_WEBKIT_DOWNLOAD_FINISHED
@@ -3060,6 +3325,18 @@ private:
             fDownloads.erase(identifier);
             DownloadLostConnection(message);
         } else fDownloads[identifier] = target;
+        if (message.what != B_WEBKIT_DOWNLOAD_PROGRESS) HoldDownloadContainers();
+        // Its place is known a little after the start.
+        if (const char* path = message.GetString("path", ""); target.IsValid() && fShared && *path && fDownloadPlacesSeen.insert(identifier).second) {
+            // The chosen folder is gone or cannot be written to (#954).
+            const auto choice = fShared->Read([](const summit::Profile& profile) { return summit::DownloadChoiceOf(profile); });
+            if (const auto text = summit::DownloadPlaceNotice(choice, path); !text.empty()) {
+                BMessage notice(summit::kWindowNotice);
+                notice.AddString("text", text.c_str());
+                target.SendMessage(&notice);
+            }
+        }
+        if (message.what == B_WEBKIT_DOWNLOAD_FINISHED) fDownloadPlacesSeen.erase(identifier);
         if (target.IsValid()) {
             BMessage forwarded(message);
             target.SendMessage(&forwarded);
@@ -3092,6 +3369,33 @@ private:
     void GivePrivateSessionsToBlocker()
     {
         summit::ContentBlockerService::Shared().SetPrivateSessions(fPrivateContext || fTorContext || !fOffTheRecord.empty());
+        // What was answered in windows of a kind goes with the last of them.
+        auto end = [](summit::BrowsingKind kind) {
+            summit::ContentBlockerService::Shared().WindowsClosed(kind);
+            summit::SafeBrowsingService::Shared().WindowsClosed(kind);
+        };
+        if (!fPrivateContext && fOffTheRecord.empty()) end(summit::BrowsingKind::Private);
+        if (!fTorContext) end(summit::BrowsingKind::Tor);
+    }
+    // Those of every kind of window.
+    template<typename Do> void ForSitePermissions(Do run)
+    {
+        for (auto* service : { fSitePermissions.get(), fPrivateSitePermissions.get(), fTorSitePermissions.get() })
+            if (service) run(*service);
+        for (const auto& [token, visit] : fOffTheRecord)
+            if (visit.permissions) run(*visit.permissions);
+    }
+    void EndPageQuestions(const BMessenger* page)
+    {
+        ForSitePermissions([page](auto& service) { service.PageLeft(page); });
+    }
+    // The name of the loaded extension with this origin, or nothing.
+    std::string ExtensionName(const std::string& origin) const
+    {
+        if (fExtensions)
+            for (const auto& entry : fExtensions->Entries())
+                if (entry.loaded && entry.baseURL == origin + "/") return entry.installation.name;
+        return {};
     }
     // What a private session's context is given (private windows', and an
     // off-the-record visit's, #345): its downloads, the trusted
@@ -3121,7 +3425,9 @@ private:
             });
         });
         AddHandler(permissions.get());
+        permissions->SetExtensionNames([this](const std::string& origin) { return ExtensionName(origin); });
         context->SetPermissionListener(BMessenger(permissions.get()));
+        if (!fPrivateContext && fOffTheRecord.empty()) fPassedScripts[1].clear();
         GiveSessionSettings(*context, true, 0);
         return permissions;
     }
@@ -3132,6 +3438,9 @@ private:
         std::vector<std::shared_ptr<BWebKitContext>> contexts;
         if (fPrivateContext) contexts.push_back(fPrivateContext);
         for (const auto& [token, visit] : fOffTheRecord) contexts.push_back(visit.context);
+        // An ended one whose downloads still run.
+        for (const auto& context : fRetiredPrivateContexts)
+            if (!fEndedTorSessions.contains(context.get())) contexts.push_back(context);
         return contexts;
     }
     // Off-the-record visits (#345, ui/OffTheRecord.h): a window asks for a
@@ -3170,8 +3479,8 @@ private:
         window.SendMessage(&ready);
     }
     // A visit ended (its last tab left the site or closed): its cookies,
-    // storage and cache go with its context. Its downloads still running are
-    // cancelled first, as a private session's are.
+    // storage and cache go with its context, once its last download has
+    // ended, as a private session's do.
     void EndOffTheRecordSession(uint64 token)
     {
         summit::RemoveOffTheRecordContext(token);
@@ -3183,7 +3492,7 @@ private:
         if (auto listener = fDownloadListeners.find(session.context.get()); listener != fDownloadListeners.end())
             listener->second->Deactivate();
         if (session.permissions) RemoveHandler(session.permissions.get());
-        if (session.context->HasPendingDownloads()) session.context->CancelAllDownloads();
+        SessionDownloadsLeave(session.context);
         fRetiredPrivateContexts.push_back(std::move(session.context));
         ReleaseRetiredPrivateContexts();
         std::fprintf(stderr, "Summit: off-the-record session %llu ended\n", static_cast<unsigned long long>(token));
@@ -3208,6 +3517,7 @@ private:
                 for (auto& host : summit::requestotr::ParseList(own)) hosts.push_back(std::move(host));
         }
         for (const auto& host : hosts) fWebKitContext->SetSitePermission("request-otr", host.c_str(), 1);
+        summit::SetAsksForOffTheRecord(hosts, true);
         std::fprintf(stderr, "Summit: %zu sites offer an off-the-record visit\n", hosts.size());
     }
     // Tor windows (#330): one context for all of them, a session of its own
@@ -3229,6 +3539,7 @@ private:
             [](const std::string&, const std::string&, std::optional<bool>, int64) { });
         fTorSitePermissions->SetTor(true);
         AddHandler(fTorSitePermissions.get());
+        fTorSitePermissions->SetExtensionNames([this](const std::string& origin) { return ExtensionName(origin); });
         context->SetPermissionListener(BMessenger(fTorSitePermissions.get()));
         fTorContext = std::move(context);
         GivePrivateSessionsToBlocker();
@@ -3249,14 +3560,29 @@ private:
     // nothing listens on (discard), so that every load fails.
     void GiveTorNetworkSettings()
     {
-        if (!fTorContext) return;
+        if (fTorContext) GiveTorNetworkSettings(*fTorContext, fTorSecret, fTorGenerations);
+        // Ended sessions whose downloads still run.
+        for (const auto& context : fRetiredPrivateContexts)
+            if (const auto ended = fEndedTorSessions.find(context.get()); ended != fEndedTorSessions.end())
+                GiveTorNetworkSettings(*context, ended->second.first, ended->second.second);
+    }
+    void GiveTorNetworkSettings(BWebKitContext& context, const std::string& secret, const std::map<std::string, int>& generations)
+    {
         uint16 port = 0;
         if (fTor && fTor->Current().phase == summit::TorService::Phase::Ready) port = fTor->Current().socksPort;
-        auto json = nlohmann::json::parse(summit::tor::EngineSettingsJSON(port ? port : 9, fTorSecret, fTorGenerations));
+        auto json = nlohmann::json::parse(summit::tor::EngineSettingsJSON(port ? port : 9, secret, generations));
         // The preload list only: what a Tor window learns stays in memory (#407).
         if (const auto preload = HSTSPreloadFile(); !preload.empty()) json["hsts"] = {{"preload", preload}};
         json["ct"] = CertificateSettings();
-        fTorContext->SetNetworkSettings(json.dump().c_str());
+        context.SetNetworkSettings(json.dump().c_str());
+    }
+    // While only Tor windows are open, what Summit asks for by a schedule waits
+    // (#831). Without a window it stays as it was: the last one may have been
+    // Tor's.
+    void UpdateScheduledConnections() const
+    {
+        if (!fWindows.empty())
+            summit::SetOnlyTorWindows(std::all_of(fWindows.begin(), fWindows.end(), [](const WindowRecord& window) { return window.tor; }));
     }
     bool HasTorWindows() const
     {
@@ -3298,23 +3624,29 @@ private:
         fTor->Start(TorSettings());
         GiveTorNetworkSettings();
     }
+    void StopUnusedTor()
+    {
+        if (!fTor || fUpdatesThroughTor || HasTorWindows()) return;
+        for (const auto& [identifier, session] : fLeavingDownloads)
+            if (const auto entry = summit::DownloadList::Default().Find(identifier); entry && entry->tor) return;
+        fTor->Stop();
+    }
     void EndTorSession()
     {
-        if (fTor && !fUpdatesThroughTor) fTor->Stop();
         fShared->ClearTorSession();
-        if (!fTorContext) return;
-        // Its cookies, cache and storage were only in memory.
+        // Its cookies, cache and storage are only in memory: they go with
+        // the context, once its last download has ended; so does tor.
+        SessionDownloadsLeave(fTorContext);
+        if (!fTorContext) {
+            StopUnusedTor();
+            return;
+        }
         if (auto found = fDownloadListeners.find(fTorContext.get()); found != fDownloadListeners.end()) found->second->Deactivate();
-        if (fTorContext->HasPendingDownloads()) fTorContext->CancelAllDownloads();
-        // Its downloads leave the list (finished files stay).
-        for (const auto& entry : summit::DownloadList::Default().Entries(true))
-            if (fTorDownloads.contains(entry.engine)) {
-                fDownloads.erase(entry.engine);
-                summit::DownloadList::Default().Remove(entry.identifier);
-            }
-        fTorDownloads.clear();
+        fEndedTorSessions[fTorContext.get()] = { fTorSecret, fTorGenerations };
         fRetiredPrivateContexts.push_back(std::move(fTorContext));
+        GivePrivateSessionsToBlocker();
         ReleaseRetiredPrivateContexts();
+        StopUnusedTor();
         fTorGenerations.clear();
         fTorSecret.clear();
     }
@@ -3614,7 +3946,7 @@ private:
         CheckBlockerNotice();
         ResolveContainerRules();
     }
-    static constexpr uint32 kExtensionProxyChanged = 'expx', kForgettingPulse = 'fgpl', kInternalForget = 'fgin', kMemoryCheck = 'amem',
+    static constexpr uint32 kExtensionProxyChanged = 'expx', kForgettingPulse = 'fgpl', kInternalForget = 'fgin', kSiteForget = 'fgsi', kSiteStepLate = 'fgsl', kMemoryCheck = 'amem',
         kReleaseFreeMemory = 'rfrm';
     // The choices the navigation filter follows (#324, #326).
     void GiveLinkPrivacyChoices()
@@ -3671,8 +4003,11 @@ private:
                     fresh.insert(made);
                     fTemporaryMade[made] = system_time();
                 } else remap[id] = 0;
-                if (const status_t removed = fWebKitContext->RemoveContainer(id); removed != B_OK)
+                if (const status_t removed = fWebKitContext->RemoveContainer(id); removed != B_OK) {
                     std::fprintf(stderr, "Summit: could not remove temporary container %u: %s\n", unsigned(id), std::strerror(removed));
+                    // The list could not be saved: still a temporary one, for the next start.
+                    if (HasContainer(id)) fresh.insert(id);
+                }
             }
             fShared->RemapSavedContainers(remap);
             fShared->Change([&](summit::Profile& profile) -> uint32 {
@@ -3698,12 +4033,19 @@ private:
         });
         summit::Containers::Shared().SetRules(std::move(rules));
     }
+    bool HasContainer(uint32 container) const
+    {
+        std::vector<BWebKitContainer> engine;
+        if (!fWebKitContext || fWebKitContext->GetContainers(engine) != B_OK) return false;
+        return std::any_of(engine.begin(), engine.end(), [&](const BWebKitContainer& entry) { return entry.identifier == container; });
+    }
     // A container that is gone: its rules, the choice of it for new tabs,
     // and its place in the list of temporary ones.
     void ForgetContainer(uint32 container)
     {
         if (!container) return;
         fTemporaryMade.erase(container);
+        fShared->ForgetContainerHistory(container);
         std::vector<summit::ContainerRule> rules;
         std::set<uint32> temporary;
         fShared->Change([&](summit::Profile& profile) -> uint32 {
@@ -3723,6 +4065,18 @@ private:
         });
         summit::Containers::Shared().SetRules(std::move(rules));
         summit::Containers::Shared().SetTemporary(temporary, BMessenger(this));
+        // Its downloads cannot go on without it.
+        for (const auto& entry : summit::DownloadList::Default().AllEntries()) {
+            if (entry.container != container) continue;
+            if (entry.engine && fWebKitContext) fWebKitContext->CancelDownload(entry.engine);
+            else if (entry.CanContinue()) summit::DownloadList::Default().ResumeFailed(entry.identifier, "Its container has been removed");
+        }
+    }
+    // A temporary container stays while a download of its tabs runs, or is
+    // paused, also when the last of them has closed.
+    void HoldDownloadContainers()
+    {
+        summit::Containers::Shared().SetHeld(kDownloadsHolder, summit::DownloadList::Default().HeldContainers());
     }
     // A new temporary container (#634): a random name and colour; then
     // the window's message ("then") goes back to it ("reply") with it.
@@ -3796,8 +4150,10 @@ private:
                 summit::McpReplyError(message, "no container was made (name, color and icon are Firefox's)");
                 return;
             }
+            fContainerChangeFailed = false;
             ask(what.c_str(), {"name", "color", "icon"});
-            summit::McpReply(message, {{"ok", true}});
+            if (fContainerChangeFailed) summit::McpReplyError(message, "the containers were not changed (an unknown container, or a full disk)");
+            else summit::McpReply(message, {{"ok", true}});
             return;
         }
         if (what == "temporary") {
@@ -3845,7 +4201,7 @@ private:
         result["containers"] = json::array();
         for (const auto& info : summit::Containers::Shared().List())
             result["containers"].push_back({{"id", info.id}, {"name", info.name}, {"color", info.color}, {"icon", info.icon},
-                {"temporary", info.temporary}});
+                {"temporary", info.temporary}, {"ownHistory", fShared->HasOwnHistory(info.id)}});
         result["held"] = json::array();
         for (const auto& held : summit::Containers::Shared().Held()) result["held"].push_back(held);
         summit::McpReply(message, result);
@@ -3878,7 +4234,8 @@ private:
         for (const uint32 id : unused) {
             std::fprintf(stderr, "Summit: removing temporary container %u\n", unsigned(id));
             // B_WEBKIT_CONTAINERS_CHANGED follows: ForgetContainer.
-            if (fWebKitContext->RemoveContainer(id) != B_OK) ForgetContainer(id);
+            // On a full disk it stays, with its data, and is tried again.
+            if (fWebKitContext->RemoveContainer(id) != B_OK && !HasContainer(id)) ForgetContainer(id);
         }
         // One made a moment ago that no tab holds yet: looked at again.
         if (waiting) ScheduleTemporaryContainersCheck();
@@ -3900,16 +4257,24 @@ private:
         if (!fWebKitContext) return;
         const std::string action = message.GetString("action", "");
         const uint32 container = message.GetUInt32("container", 0);
+        // The engine changes nothing when it cannot save the list (#1056).
         auto report = [&](status_t status) {
-            if (status != B_OK) std::fprintf(stderr, "Summit: containers: %s failed: %s\n", action.c_str(), std::strerror(status));
+            if (status == B_OK) return true;
+            fContainerChangeFailed = true;
+            std::fprintf(stderr, "Summit: containers: %s failed: %s\n", action.c_str(), std::strerror(status));
+            if (action != "create" && !HasContainer(container)) return false;
+            const std::string text = std::string("Summit could not ") + (action == "create" ? "create" : action == "remove" ? "delete" : "change")
+                + " the container. The disk may be full.";
+            (new BAlert("Containers", text.c_str(), "OK", nullptr, nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT))->Go(nullptr);
+            return false;
         };
         if (action == "create") {
             uint32 made = 0;
             report(fWebKitContext->CreateContainer(message.GetString("name", ""), message.GetString("color", "blue"),
                 message.GetString("icon", "circle"), &made));
         } else if (action == "update") {
-            report(fWebKitContext->UpdateContainer(container, message.GetString("name", nullptr), message.GetString("color", nullptr),
-                message.GetString("icon", nullptr)));
+            if (!report(fWebKitContext->UpdateContainer(container, message.GetString("name", nullptr), message.GetString("color", nullptr),
+                message.GetString("icon", nullptr)))) return;
             // A temporary container renamed by the user is kept.
             fTemporaryMade.erase(container);
             std::set<uint32> temporary;
@@ -3922,6 +4287,12 @@ private:
             summit::Containers::Shared().SetTemporary(temporary, BMessenger(this));
         } else if (action == "remove") {
             report(fWebKitContext->RemoveContainer(container));
+        } else if (action == "own_history" || action == "end_own_history") {
+            const auto error = action == "own_history" ? fShared->GiveOwnHistory(container)
+                : fShared->EndOwnHistory(container, message.GetBool("merge", false));
+            if (!error.empty())
+                (new BAlert("Containers", ("Summit could not change the container's history: " + error).c_str(), "OK", nullptr, nullptr,
+                    B_WIDTH_AS_USUAL, B_WARNING_ALERT))->Go(nullptr);
         } else if (action == "rule") {
             const std::string host = summit::ContainerRuleHost(message.GetString("host", ""));
             if (host.empty()) return;
@@ -4013,20 +4384,66 @@ private:
     std::map<uint64, ContainerDataRequest> fContainerDataRequests;
     uint64 fNextContainerDataRequest = 0;
 #endif
+    // "Load Without the Proxy" on the page of a proxy script that cannot be
+    // loaded: until the network changes or Summit quits; private windows
+    // ask for themselves, and again after the last one closed.
+    static std::string ScriptOf(const summit::network::ProxySettings& proxy)
+    {
+        return proxy.mode != "pac" ? std::string() : proxy.pacScript.empty() ? summit::Trim(proxy.pacURL) : proxy.pacScript;
+    }
+    void PassScript(summit::network::ProxySettings& proxy, bool privateSession) const
+    {
+        if (!fPassedScripts[privateSession].count(ScriptOf(proxy))) return;
+        proxy = {};
+        proxy.mode = "none";
+    }
+    void ProxyScriptChosen(const BMessage& message)
+    {
+        const bool privateSession = message.GetBool("private", false);
+        const std::string script = message.GetString("script", "");
+        if (message.GetBool("without", false) && !script.empty()) {
+            // The other kind's choice was made in this network too, or ended.
+            const auto network = summit::NetworkIdentity();
+            if (network != fPassedScriptsNetwork) for (auto& scripts : fPassedScripts) scripts.clear();
+            fPassedScriptsNetwork = network;
+            fPassedScripts[privateSession].insert(script);
+        }
+        // New settings load the script again at once.
+        ++fScriptAttempt;
+        GiveNetworkSettings();
+        for (const auto& record : fWindows)
+            if (record.privateBrowsing == privateSession && !record.tor) record.messenger.SendMessage(summit::kProxyScriptAgain);
+    }
     // A session's network settings (proxy, secure DNS, GPC, partitioning) and
     // navigation filter: the profile's, a container's own proxy, or an
-    // extension's proxy (#329), which wins as in Chrome.
+    // extension's proxy (#329). An explicit private route takes precedence.
     void GiveSessionSettings(BWebKitContext& context, bool privateSession, uint32 container)
     {
         if (!fShared) return;
+        const auto& extension = privateSession ? fExtensionPrivateProxy : fExtensionProxy;
         auto choices = fShared->Read([&](const summit::Profile& profile) {
             auto choices = profile.network;
             if (auto found = profile.containerProxies.find(container); container && found != profile.containerProxies.end())
                 choices.proxy = found->second;
+            if (privateSession && profile.OwnPrivateProxy()) choices.proxy = profile.privateProxy;
+            else if (extension) choices.proxy = *extension;
             return choices;
         });
-        if (const auto& extension = privateSession ? fExtensionPrivateProxy : fExtensionProxy) choices.proxy = *extension;
+        std::optional<summit::SessionProxyScript> script;
+        PassScript(choices.proxy, privateSession);
+        if (choices.proxy.mode == "pac") {
+            script.emplace();
+            script->script = ScriptOf(choices.proxy);
+            if (choices.proxy.pacScript.empty()) script->address = script->script;
+            if (extension) {
+                script->from = summit::network::ProxyScriptFrom::Extension;
+                script->name = privateSession ? fExtensionPrivateProxyName : fExtensionProxyName;
+            }
+        }
+        summit::SetSessionProxyScript(&context, script);
+        summit::SetSessionProxy(&context, choices.proxy);
         auto json = nlohmann::json::parse(summit::network::EngineSettingsJSON(choices, fNameServers, privateSession, !privateSession && !container));
+        if (script) json["proxy"]["attempt"] = fScriptAttempt;
         // HSTS (#407): the profile's and each container's hosts in a file,
         // a private session's in memory only.
         nlohmann::json hsts;
@@ -4200,7 +4617,7 @@ private:
         BMessage notice(summit::kWindowNotice);
         if (!reason.empty()) {
             notice.AddString("text", reason.c_str());
-            notice.AddString("button", "Load Without VPN");
+            notice.AddString("button", "Load without VPN");
             BMessage go(kNetworkLockContinue);
             notice.AddMessage("reply", &go);
             notice.AddString("button", "Wait");
@@ -4212,14 +4629,20 @@ private:
         for (int32 i = 0; BWindow* window = WindowAt(i); ++i)
             if (dynamic_cast<summit::BrowserWindow*>(window)) BMessenger(window).SendMessage(&notice);
     }
+    // Those of Summit's own requests.
+    void GiveAppNetworkSettings()
+    {
+        fNameServers = summit::SystemNameServers();
+        auto choices = fShared->Read([](const summit::Profile& profile) { return profile.network; });
+        if (fExtensionProxy) choices.proxy = *fExtensionProxy;
+        PassScript(choices.proxy, false);
+        summit::SetAppNetwork(choices, fNameServers, fNetworkPaused);
+    }
     void GiveNetworkSettings()
     {
         if (!fShared) return;
         UpdateFamiliarHosts();
-        fNameServers = summit::SystemNameServers();
-        auto choices = fShared->Read([](const summit::Profile& profile) { return profile.network; });
-        if (fExtensionProxy) choices.proxy = *fExtensionProxy;
-        summit::SetAppNetwork(choices, fNameServers);
+        GiveAppNetworkSettings();
         if (fWebKitContext) GiveSessionSettings(*fWebKitContext, false, 0);
         for (const auto& context : PrivateSessionContexts()) GiveSessionSettings(*context, true, 0);
         for (const auto& info : summit::Containers::Shared().List())
@@ -4229,15 +4652,21 @@ private:
     // Data's clear-on-quit, in a kPreferencesChanged message.
     static bool ReadNetworkPreferences(const BMessage& message)
     {
-        for (const char* name : { "global_privacy_control", "partition_network_state", "proxy_mode", "secure_dns_mode", "has_clear_on_quit",
+        for (const char* name : { "global_privacy_control", "partition_network_state", "private_proxy", "proxy_mode", "secure_dns_mode", "has_clear_on_quit",
                  "container_proxy_id" })
             if (message.HasData(name, B_ANY_TYPE)) return true;
         return false;
     }
     static bool ApplyNetworkPreferences(const BMessage& message, summit::Profile& profile)
     {
+        if (const char* address = message.GetString("private_proxy", nullptr)) {
+            const auto proxy = summit::network::PrivateProxy(address);
+            if (!proxy || *proxy == profile.privateProxy) return false;
+            profile.privateProxy = *proxy;
+            return true;
+        }
         auto before = profile.network;
-        auto beforeQuit = profile.clearOnQuit;
+        const auto beforeQuit = std::pair(profile.clearOnQuit, profile.clearFormsOnQuit);
         auto beforeContainers = profile.containerProxies;
         bool flag = false;
         if (message.FindBool("global_privacy_control", &flag) == B_OK) profile.network.gpc = flag;
@@ -4282,23 +4711,78 @@ private:
             profile.network.dns.customURL = summit::Trim(text);
         if (message.GetBool("has_clear_on_quit", false)) {
             profile.clearOnQuit.clear();
+            profile.clearFormsOnQuit = message.GetBool("clear_forms_on_quit", profile.clearFormsOnQuit);
             for (int32 i = 0; message.FindString("clear_on_quit", i, &text) == B_OK; ++i)
                 if (!std::strcmp(text, "history") || !std::strcmp(text, "cache") || !std::strcmp(text, "cookies") || !std::strcmp(text, "downloads"))
                     profile.clearOnQuit.insert(text);
         }
-        return !(before == profile.network) || beforeQuit != profile.clearOnQuit || beforeContainers != profile.containerProxies;
+        return !(before == profile.network) || beforeQuit != std::pair(profile.clearOnQuit, profile.clearFormsOnQuit) || beforeContainers != profile.containerProxies;
     }
     void ExtensionProxyChanged(const BMessage& message)
     {
-        auto parse = [](const char* text) -> std::optional<summit::network::ProxySettings> {
-            if (!text || !*text) return std::nullopt;
-            return summit::network::ProxyFromExtension(nlohmann::json::parse(text, nullptr, false));
-        };
-        fExtensionProxy = parse(message.GetString("regular", ""));
-        fExtensionPrivateProxy = parse(message.GetString("private", ""));
-        fExtensionProxyName = fExtensionProxy ? message.GetString("regular_extension", "") : "";
-        GiveNetworkSettings();
+        for (const bool privateSession : { false, true })
+            fReportedProxy[privateSession] = { message.GetString(privateSession ? "private" : "regular", ""),
+                message.GetString(privateSession ? "private_extension" : "regular_extension", "") };
+        if (ChooseExtensionProxy()) GiveNetworkSettings();
         SendPreferencesState();
+    }
+    // What the engine reports, or what an extension that does not run yet had
+    // set when Summit last ran (core/ExtensionProxyStart.h). True for a change.
+    bool ChooseExtensionProxy()
+    {
+        const auto old = std::make_tuple(fExtensionProxy, fExtensionPrivateProxy, fExtensionProxyName, fExtensionPrivateProxyName, fExtensionProxyFailed);
+        for (const bool privateSession : { false, true }) {
+            const auto& [text, name] = fReportedProxy[privateSession];
+            const auto* saved = summit::network::SavedProxyInForce(fSavedProxies, privateSession, text.empty() ? std::string() : name);
+            const auto value = saved ? saved->value : nlohmann::json::parse(text, nullptr, false);
+            auto& proxy = privateSession ? fExtensionPrivateProxy : fExtensionProxy;
+            proxy = value.is_object() ? summit::network::ProxyFromExtension(value) : std::nullopt;
+            (privateSession ? fExtensionPrivateProxyName : fExtensionProxyName) = !proxy ? "" : saved ? saved->name : name;
+            if (privateSession) continue;
+            fExtensionProxyFailed = proxy && saved && saved->state == summit::network::SavedExtensionProxy::State::Failed;
+        }
+        return old != std::tie(fExtensionProxy, fExtensionPrivateProxy, fExtensionProxyName, fExtensionPrivateProxyName, fExtensionProxyFailed);
+    }
+    // At the start, before a page or anything of Summit's own asks for something.
+    void ReadSavedExtensionProxies()
+    {
+        std::vector<summit::InstalledExtension> installed;
+        std::string error;
+        if (fSafeMode || !fAutomation.empty() || !summit::ExtensionCatalog(fProfile / "Extensions").Load(installed, error)) return;
+        for (const auto& extension : installed) {
+            if (!extension.enabled) continue;
+            auto value = summit::network::SavedProxyValue(nlohmann::json::parse(
+                ReadSmallFile(fProfile / "WebKit" / "WebExtensions" / extension.identifier / "State.json"), nullptr, false));
+            if (!value.is_object()) continue;
+            fSavedProxies.push_back({ extension.name, extension.installationOrder, true, extension.allowPrivateBrowsing, {}, std::move(value) });
+            fSavedProxyIDs.push_back(extension.identifier);
+        }
+        ChooseExtensionProxy();
+    }
+    // The extensions as they load, fail to, or are turned off or removed.
+    void UpdateSavedExtensionProxies()
+    {
+        if (fSavedProxies.empty() || !fExtensions) return;
+        using State = summit::network::SavedExtensionProxy::State;
+        for (size_t i = 0; i < fSavedProxies.size(); ++i) {
+            auto& saved = fSavedProxies[i];
+            const auto& entries = fExtensions->Entries();
+            const auto entry = std::find_if(entries.begin(), entries.end(), [&](const auto& entry) { return entry.installation.identifier == fSavedProxyIDs[i]; });
+            // Not listed yet, before the catalogue is read.
+            if (entry == entries.end()) {
+                if (fExtensions->IsReady()) saved.enabled = false;
+                continue;
+            }
+            saved.enabled = entry->installation.enabled;
+            saved.inPrivate = entry->installation.allowPrivateBrowsing;
+            saved.state = entry->loaded ? State::Running : !entry->error.empty() ? State::Failed : State::Waiting;
+            // From here on the engine has its value, also when it is turned off and on.
+            if (entry->loaded) saved.value = nullptr;
+        }
+        if (ChooseExtensionProxy()) {
+            GiveNetworkSettings();
+            SendPreferencesState();
+        }
     }
     // Forget when closed (#328) and bounce trackers (#326).
     void StartForgetting()
@@ -4315,8 +4799,6 @@ private:
         UpdateEnergySaver();
         // The screen saver starting locks private and Tor windows (#430).
         be_roster->StartWatching(BMessenger(this), B_REQUEST_LAUNCHED);
-        // What the last quit could not finish (#328).
-        ResumeQuitClearing();
     }
     static std::string ReadSmallFile(const std::filesystem::path& path)
     {
@@ -4338,6 +4820,29 @@ private:
         }
         std::error_code ignored;
         std::filesystem::rename(temporary, path, ignored);
+    }
+    // Clear the history or website data: the record of the sites used and
+    // passed through, from since on (0: all of it). The sites that still have
+    // something stored stay known as used, or their sign-ins would go with
+    // the next page that redirects through them; so the engine is asked first.
+    // Noted until it is done, as the engine may not answer before Summit has
+    // quit. The clearing at a quit has that one's own note.
+    // note: the one of a run before, which this goes on with.
+    void ClearBounces(int64 since, bool quitting = false, uint64 note = 0)
+    {
+        if (!fWebKitContext) return;
+        since = std::max<int64>(since, 0);
+        if (!quitting && !note && fPendingClears) {
+            summit::quitclearing::Pending::Clearing noted;
+            noted.kinds = { kBounceRecord };
+            noted.since = since;
+            note = fPendingClears->Started(std::move(noted));
+        }
+        fBounceClearings[++fNextDataRequest] = { since, quitting, note };
+        fStoreRequests.Issue(fNextDataRequest, fWebKitContext, [this](BWebKitContext& context, uint64 identifier) {
+            context.FetchWebsiteDataSizes(B_WEBKIT_DATA_COOKIES | B_WEBKIT_DATA_LOCAL_STORAGE | B_WEBKIT_DATA_INDEXED_DB
+                | B_WEBKIT_DATA_SERVICE_WORKERS, BMessenger(this), identifier);
+        });
     }
     std::set<std::string> OpenSites(int32 kind = 0) const
     {
@@ -4397,10 +4902,110 @@ private:
         if (sites.empty() || !fWebKitContext) return;
         // Since Last Visit's pages of the sites are their data too.
         fShared->SinceLastVisit().ForgetSiteData(sites, 0);
-        fDataRequests[++fNextDataRequest] = kind;
-        fStoreRequests.Issue(fNextDataRequest, fWebKitContext, [&](BWebKitContext& context, uint64 identifier) {
-            context.RemoveWebsiteDataOfSites(B_WEBKIT_DATA_ALL, sites, BMessenger(this), identifier);
+        // And whether the user was seen to use them.
+        for (const auto& site : sites) fBounces.Remove(site);
+        fBouncesDirty = true;
+        SaveBounces();
+        // The other two are noted already: kSitesToForget, fSiteNotes.
+        Clear(kind, { B_WEBKIT_DATA_ALL, sites, 0, {} }, kind == kInternalForget);
+    }
+    // What the engine is asked to clear, in the profile's store and every
+    // container's.
+    struct EngineClearing {
+        uint32 types = 0;
+        std::vector<std::string> sites;     // empty: every site
+        int64 since = 0;
+        std::vector<std::string> visited;   // with since: the sites visited then
+    };
+    // Among the kinds of a noted clearing: Summit's own record, not the engine's data.
+    static constexpr const char* kBounceRecord = "bounces";
+    static constexpr std::pair<const char*, uint32> kDataKinds[] = { { "cookies", B_WEBKIT_DATA_COOKIES }, { "cache", B_WEBKIT_DATA_CACHE },
+        { "local-storage", B_WEBKIT_DATA_LOCAL_STORAGE }, { "indexed-db", B_WEBKIT_DATA_INDEXED_DB },
+        { "service-workers", B_WEBKIT_DATA_SERVICE_WORKERS }, { "tracking-records", B_WEBKIT_DATA_TRACKING_RECORDS } };
+    // Noted for the next start until the engine has answered.
+    // The cookies and data of a time range, by site (SiteForgetting.h): what
+    // the history says of the sites, and once the engine answered, their
+    // cookies' dates and the sites that have data. One decision for the
+    // profile and every container.
+    struct SiteRange {
+        int64 since = 0;
+        bool usedBefore = false;
+        summit::forgetting::SiteUses uses;
+    };
+    void ClearSiteRange(const SiteRange& range)
+    {
+        auto [kept, permissions] = fShared->Read([](const summit::Profile& profile) {
+            std::set<std::string> kept;
+            for (const auto& [site, shields] : profile.siteShields)
+                if (shields.keepSignedIn) kept.insert(site);
+            std::vector<std::pair<std::string, std::string>> permissions;
+            for (const auto& [permission, origins] : profile.sitePermissions)
+                for (const auto& [origin, allowed] : origins) permissions.emplace_back(permission, origin);
+            return std::pair(std::move(kept), std::move(permissions));
         });
+        const auto sites = summit::forgetting::SitesToClearSince(range.uses, range.since, range.usedBefore, kept);
+        for (const auto& [permission, saved] : permissions) {
+            if (summit::forgetting::ClearsPermission(sites, saved))
+                SaveSitePermission(permission, saved, std::nullopt);
+        }
+        if (sites.empty()) {
+            ClearBounces(range.since);
+            BMessage cleared(summit::kDataCleared);
+            cleared.AddInt32("kind", summit::kClearSiteDataRequest);
+            fPreferences.SendMessage(&cleared);
+            return;
+        }
+        fShared->SinceLastVisit().ForgetSiteData(sites, 0);
+        for (const auto& site : sites) fBounces.Remove(site);
+        fBouncesDirty = true;
+        SaveBounces();
+        Clear(summit::kClearSiteDataRequest, { B_WEBKIT_DATA_COOKIES | B_WEBKIT_DATA_CACHE | B_WEBKIT_DATA_LOCAL_STORAGE | B_WEBKIT_DATA_INDEXED_DB
+            | B_WEBKIT_DATA_SERVICE_WORKERS | B_WEBKIT_DATA_TRACKING_RECORDS, sites, 0, {} });
+        fClearBouncesAfter[fNextDataRequest] = range.since;
+    }
+    void Clear(uint32 kind, const EngineClearing& clearing, bool note = true)
+    {
+        fDataRequests[++fNextDataRequest] = kind;
+        if (note && fPendingClears) {
+            summit::quitclearing::Pending::Clearing noted;
+            noted.forget = clearing.types == B_WEBKIT_DATA_ALL;
+            if (!noted.forget)
+                for (const auto& [name, type] : kDataKinds) if (clearing.types & type) noted.kinds.insert(name);
+            noted.sites = { clearing.sites.begin(), clearing.sites.end() };
+            noted.visited = { clearing.visited.begin(), clearing.visited.end() };
+            noted.since = clearing.since;
+            noted.until = std::time(nullptr);
+            fClearings[fNextDataRequest] = fPendingClears->Started(std::move(noted));
+        }
+        IssueClearing(fNextDataRequest, clearing);
+    }
+    void IssueClearing(uint64 request, const EngineClearing& clearing)
+    {
+        fStoreRequests.Issue(request, fWebKitContext, [&](BWebKitContext& context, uint64 identifier) {
+            if (!clearing.sites.empty())
+                context.RemoveWebsiteDataOfSites(clearing.types, clearing.sites, BMessenger(this), identifier);
+            // A time range: cookies and caches by their times, the storage of
+            // the sites visited then.
+            else if (clearing.since > 0)
+                context.RemoveWebsiteDataSince(clearing.types, clearing.since, clearing.visited, BMessenger(this), identifier);
+            else
+                context.RemoveWebsiteData(clearing.types, BMessenger(this), identifier);
+        });
+    }
+    // What failed stays noted: the next start asks again.
+    void ClearingAnswered(uint64 request, bool cleared)
+    {
+        const auto noted = fClearings.find(request);
+        if (noted == fClearings.end()) return;
+        if (cleared) fPendingClears->Finished(noted->second);
+        fClearings.erase(noted);
+    }
+    void SiteForgotten(const std::string& site)
+    {
+        const auto noted = fSiteNotes.find(site);
+        if (noted == fSiteNotes.end()) return;
+        fPendingClears->Finished(noted->second);
+        fSiteNotes.erase(noted);
     }
     // The forgetting pulse (#328, #326, #344, #430) ran every 5 s. It now
     // runs when something is due (#621): a closed site's grace time, a timed
@@ -4502,18 +5107,14 @@ private:
             fBouncesDirty = true;
             const bool enabled = fShared->Read([](const summit::Profile& profile) { return profile.forgetBounceTrackers; });
             if (enabled && fWebKitContext) {
-                const auto open = OpenSites();
-                auto exempt = fShared->Read([](const summit::Profile& profile) {
+                auto used = fShared->Read([](const summit::Profile& profile) {
                     std::set<std::string> sites(profile.crossSiteCookieSites.begin(), profile.crossSiteCookieSites.end());
                     for (const auto& [site, entry] : profile.siteShields)
                         if (entry.keepSignedIn) sites.insert(site);
                     return sites;
                 });
-                for (const auto& site : fBounces.Due(now)) {
-                    if (open.count(site) || exempt.count(site)) {
-                        fBounces.Interacted(site, now);
-                        continue;
-                    }
+                used.merge(OpenSites());
+                for (const auto& site : fBounces.DueUnused(now, used)) {
                     // Tracking prevention's own record of the user's clicks
                     // and keys in the site's pages (a sign-in provider).
                     fWebKitContext->HadUserInteraction(site.c_str(), [this, site](bool interacted) {
@@ -4535,7 +5136,73 @@ private:
     // Forget This Site… (#328): all the site keeps, its history and typed
     // values, and its permissions and protection choices. Saved passwords
     // stay (they are not site data).
-    void ForgetSite(const std::string& host)
+    // Forget This Site: its pages end in every window, then what is kept of
+    // them for Back and its workers, then its data; its tabs load again last.
+    // One site at a time.
+    void BeginSiteStep(int32 step)
+    {
+        fSiteStep = step;
+        BMessage message(summit::kSiteStep);
+        message.AddInt32("step", step);
+        message.AddUInt64("token", ++fSiteToken);
+        message.AddString("site", fSitesToStop.front().c_str());
+        if (step == summit::kSiteProcesses) fSiteProcesses.clear();
+        for (const int32 process : fSiteProcesses) message.AddInt32("process", process);
+        fSiteWindows.clear();
+        for (const auto& record : fWindows)
+            if (!record.privateBrowsing && record.messenger.SendMessage(&message) == B_OK) fSiteWindows.push_back(record.messenger);
+        if (step == summit::kSiteStart) return;
+        // A window that is busy, or closes, is not waited for.
+        BMessage late(kSiteStepLate);
+        late.AddUInt64("token", fSiteToken);
+        fSiteTimer = std::make_unique<BMessageRunner>(BMessenger(this), &late, fSiteWindows.empty() ? 1 : 2000000, 1);
+    }
+    void SiteStepAnswered(const BMessage& message)
+    {
+        if (fSitesToStop.empty() || message.GetUInt64("token", 0) != fSiteToken) return;
+        int32 process = 0;
+        for (int32 i = 0; message.FindInt32("process", i, &process) == B_OK; ++i) fSiteProcesses.insert(process);
+        if (message.what != kSiteStepLate) {
+            BMessenger window;
+            message.FindMessenger("window", &window);
+            std::erase(fSiteWindows, window);
+            if (!fSiteWindows.empty()) return;
+        }
+        fSiteTimer.reset();
+        ++fSiteToken;
+        if (fSiteStep == summit::kSiteProcesses) BeginSiteStep(summit::kSiteStop);
+        else NextSiteStep();
+    }
+    void NextSiteStep()
+    {
+        if (fSitesToStop.empty()) return;
+        const std::vector<std::string> sites { fSitesToStop.front() };
+        const int32 step = ++fSiteStep;
+        const auto issue = [&](const std::function<void(BWebKitContext&, uint64)>& request) {
+            fDataRequests[++fNextDataRequest] = kSiteForget;
+            fStoreRequests.Issue(fNextDataRequest, fWebKitContext, request);
+        };
+        if (fWebKitContext && step == summit::kSiteStop + 1) {
+            // The engine lets go of the pages it keeps for Back only as a
+            // whole: with the caches, here for a time in which nothing was
+            // stored.
+            const int64 later = std::time(nullptr) + 1;
+            issue([&](BWebKitContext& context, uint64 identifier) {
+                context.RemoveWebsiteDataSince(B_WEBKIT_DATA_CACHE, later, { }, BMessenger(this), identifier);
+            });
+        } else if (fWebKitContext && step == summit::kSiteStop + 2) {
+            issue([&](BWebKitContext& context, uint64 identifier) {
+                context.RemoveWebsiteDataOfSites(B_WEBKIT_DATA_SERVICE_WORKERS, sites, BMessenger(this), identifier);
+            });
+        } else if (fWebKitContext && step == summit::kSiteStop + 3) ForgetSitesData(sites, kSiteForget);
+        else {
+            BeginSiteStep(summit::kSiteStart);
+            fSitesToStop.pop_front();
+            if (std::find(fSitesToStop.begin(), fSitesToStop.end(), sites.front()) == fSitesToStop.end()) SiteForgotten(sites.front());
+            if (!fSitesToStop.empty()) BeginSiteStep(summit::kSiteProcesses);
+        }
+    }
+    void ForgetSite(const std::string& host, bool privateWindow)
     {
         // The shield names the page's host ("mail.example.com"); its data,
         // history and exceptions are kept by site (example.com), and all of
@@ -4543,7 +5210,16 @@ private:
         // HSTS entries were left behind).
         const std::string site = summit::RegistrableDomain(host);
         if (site.empty()) return;
-        ForgetSitesData({ site });
+        fSitesToStop.push_back(site);
+        // A private window's sites are written nowhere.
+        if (!privateWindow && fPendingClears && !fSiteNotes.contains(site)) {
+            summit::quitclearing::Pending::Clearing noted;
+            noted.forget = true;
+            noted.sites = { site };
+            noted.until = std::time(nullptr);
+            fSiteNotes[site] = fPendingClears->Started(std::move(noted));
+        }
+        if (fSitesToStop.size() == 1) BeginSiteStep(summit::kSiteProcesses);
         fShared->ForgetSiteHistory(site, BMessenger());
         std::vector<std::string> forgottenHosts;
         std::set<std::string> shieldHosts { host, site };
@@ -4586,55 +5262,83 @@ private:
             });
             summit::ContentBlockerService::Shared().SetWebFonts(webFonts, fontSites);
         }
-        fBounces.Interacted(site, 0);
-        fBounces.Forgotten(site);
+        fBounces.Remove(site);
+        fBouncesDirty = true;
+        SaveBounces();
         // Its zoom, handlers, statistics, icons, downloads and the profile's
         // backup copies (#425, #426).
         fShared->ForgetSite(site, BMessenger());
-        for (const bool privateBrowsing : { false, true })
-            summit::DownloadList::Default().ClearFinished(privateBrowsing, [&](const summit::DownloadList::Entry& entry) {
-                return summit::RegistrableDomain(entry.url) == site || summit::RegistrableDomain(entry.requestURL) == site;
-            });
+        const auto ofSite = [&](const summit::DownloadList::Entry& entry) {
+            return summit::RegistrableDomain(entry.url) == site || summit::RegistrableDomain(entry.requestURL) == site;
+        };
+        for (const auto& entry : summit::DownloadList::Default().AllEntries())
+            if (entry.state == summit::DownloadStatus::State::Paused && ofSite(entry)) summit::DownloadList::Default().Discard(entry.identifier);
+        for (const auto& [privateBrowsing, tor] : { std::pair(false, false), std::pair(true, false), std::pair(true, true) })
+            summit::DownloadList::Default().ClearFinished(privateBrowsing, tor, ofSite);
+        HoldDownloadContainers();
         GiveLinkPrivacyChoices();
         SendPreferencesState();
     }
     // When Summit quits, clear (#328): history and downloads at once; the
     // engine's data (and the sites whose tabs closed in the grace period)
-    // within the quit's budget, else at the next start (clear-on-quit.json).
+    // within the quit's budget. What was not cleared then, or after a crash
+    // all of it, goes at the next start (#819, core/QuitClearing.h).
     bool StartQuitClearing()
     {
         if (fQuitClearing != QuitClearing::None || !fShared || !fWebKitContext) return false;
         fQuitClearing = QuitClearing::Done;
-        auto [choices, kept] = fShared->Read([](const summit::Profile& profile) {
-            std::set<std::string> kept;
-            for (const auto& [site, entry] : profile.siteShields)
-                if (entry.keepSignedIn) kept.insert(site);
-            return std::make_pair(profile.clearOnQuit, kept);
+        const auto work = fShared->Read([this](const summit::Profile& profile) {
+            if (fQuitNote) fQuitNote->Keep(profile);
+            return summit::quitclearing::WorkOf(profile);
         });
-        if (choices.count("history")) {
-            fShared->Forms().Clear(0);
-            fShared->ClearHistory(BMessenger());
+        auto waiting = fClosedSites.Due(std::numeric_limits<int64>::max());
+        if (!waiting.empty()) {
+            std::ofstream file(fProfile / kSitesToForget, std::ios::binary | std::ios::trunc);
+            file << nlohmann::json(waiting).dump();
         }
-        if (choices.count("downloads")) summit::DownloadList::Default().ClearFinished(false);
-        const uint32 types = summit::forgetting::QuitDataTypes(choices);
-        const auto waiting = fClosedSites.Due(std::numeric_limits<int64>::max());
-        if (!types && waiting.empty()) return false;
-        nlohmann::json pending { { "types", types }, { "kept", kept }, { "sites", waiting } };
-        {
-            std::ofstream file(fProfile / "clear-on-quit.json", std::ios::binary | std::ios::trunc);
-            file << pending.dump();
+        // Forget This Site was still ending pages; its sites are noted.
+        waiting.insert(waiting.end(), fSitesToStop.begin(), fSitesToStop.end());
+        fSitesToStop.clear();
+        if (work.choices.empty() && waiting.empty()) return false;
+        if (!ClearNow(work, waiting)) {
+            ClearingDone();
+            return false;
         }
-        IssueQuitClearing(pending);
         fQuitClearing = QuitClearing::Started;
         fQuitClearDeadline = system_time() + 800000;
         return true;
+    }
+    // False when the engine has nothing to clear.
+    bool ClearNow(const summit::quitclearing::Work& work, const std::vector<std::string>& sites)
+    {
+        if (work.Has("history")) fShared->ClearHistory(BMessenger());
+        if (work.Has("forms")) {
+            fShared->ClearForms(0);
+            fShared->FlushForms(); // before the note of it goes
+        }
+        if (work.Has("downloads")) summit::DownloadList::Default().ClearFinished(false);
+        const uint32 types = summit::forgetting::QuitDataTypes(work.choices);
+        if (types || !sites.empty()) IssueQuitClearing({ { "types", types }, { "kept", work.kept }, { "sites", sites } });
+        if (work.Has("history") || (types & B_WEBKIT_DATA_COOKIES)) {
+            // Last, when the engine has cleared what it was asked to.
+            fQuitClearBounces = true;
+            if (!fQuitClearRemaining) {
+                ++fQuitClearRemaining;
+                QuitClearingAnswered();
+            }
+        }
+        return fQuitClearRemaining;
     }
     void IssueQuitClearing(const nlohmann::json& pending)
     {
         const uint32 types = pending.value("types", 0u);
         std::vector<std::string> sites = pending.value("sites", std::vector<std::string>());
         std::set<std::string> kept = pending.value("kept", std::set<std::string>());
-        fQuitClearRemaining = 0;
+        // A quit right after the start: what that clears counts too.
+        if (!fLeftOver) {
+            fQuitClearRemaining = 0;
+            fQuitClearFailed = false;
+        }
         if (!sites.empty()) {
             ++fQuitClearRemaining;
             ForgetSitesData(sites, kQuitClearing);
@@ -4662,29 +5366,140 @@ private:
     void QuitClearingAnswered()
     {
         if (fQuitClearRemaining && --fQuitClearRemaining) return;
-        std::error_code ignored;
-        std::filesystem::remove(fProfile / "clear-on-quit.json", ignored);
-        if (fQuitClearing == QuitClearing::Started) fQuitClearing = QuitClearing::Done;
+        if (std::exchange(fQuitClearBounces, false)) {
+            ++fQuitClearRemaining;
+            ClearBounces(0, true);
+            return;
+        }
+        ClearingDone();
     }
-    void ResumeQuitClearing()
+    void ClearingDone()
     {
-        const auto text = ReadSmallFile(fProfile / "clear-on-quit.json");
-        if (text.empty()) return;
-        const auto pending = nlohmann::json::parse(text, nullptr, false);
-        if (!pending.is_object()) return;
-        std::fprintf(stderr, "Summit: finishing what the last quit was to clear\n");
-        IssueQuitClearing(pending);
+        // What failed stays noted: the next start tries it again.
+        const bool failed = std::exchange(fQuitClearFailed, false);
+        std::error_code ignored;
+        if (failed && fPendingClears) {
+            // The next starts try these with the other clearings, and count.
+            const auto sites = nlohmann::json::parse(ReadSmallFile(fProfile / kSitesToForget), nullptr, false);
+            summit::quitclearing::Pending::Clearing clearing;
+            clearing.forget = true;
+            if (sites.is_array())
+                for (const auto& site : sites)
+                    if (site.is_string() && !site.get_ref<const std::string&>().empty()) clearing.sites.insert(site.get<std::string>());
+            if (!clearing.sites.empty()) fPendingClears->Started(std::move(clearing));
+        }
+        if (!failed || fPendingClears) std::filesystem::remove(fProfile / kSitesToForget, ignored);
+        fLeftOver = false;
+        if (fQuitClearing != QuitClearing::None) {
+            if (failed) {
+                fSiteNotes.clear();
+                fQuitClearing = QuitClearing::Done;
+                return;
+            }
+            if (fQuitNote) fQuitNote->End();
+            while (!fSiteNotes.empty()) SiteForgotten(std::string(fSiteNotes.begin()->first));
+            fQuitClearing = QuitClearing::Done;
+            return;
+        }
+        if (!failed) fShared->Read([this](const summit::Profile& profile) { if (fQuitNote) fQuitNote->Cleared(profile); });
+        StopHolding();
     }
+    // At the start: the note of what is to be cleared, from here on, and what
+    // the last run left over.
+    void ClearLeftOver()
+    {
+        const auto path = fProfile / "clear-on-quit.json";
+        auto sites = nlohmann::json::parse(ReadSmallFile(fProfile / kSitesToForget), nullptr, false);
+        // A version before #819 noted the engine's types, and the sites here.
+        if (const auto old = nlohmann::json::parse(ReadSmallFile(path), nullptr, false); old.is_object() && old.contains("types")
+            && old["types"].is_number_unsigned()) {
+            auto choices = nlohmann::json::array();
+            for (const char* choice : { "cookies", "cache" }) {
+                const uint32 types = summit::forgetting::QuitDataTypes({ choice });
+                if ((old["types"].get<uint32>() & types) == types) choices.push_back(choice);
+            }
+            if (!sites.is_array()) sites = old.value("sites", nlohmann::json::array());
+            std::ofstream(path, std::ios::binary | std::ios::trunc) << nlohmann::json { { "choices", choices },
+                { "kept", old.value("kept", nlohmann::json::array()) } }.dump();
+        }
+        fQuitNote.emplace(path);
+        const auto left = fShared->Read([this](const summit::Profile& profile) { return fQuitNote->Begin(profile); });
+        std::vector<std::string> waiting;
+        if (sites.is_array())
+            for (const auto& site : sites) if (site.is_string()) waiting.push_back(site.get<std::string>());
+        // What it was asked to clear, and ended before that was done.
+        fPendingClears.emplace(fProfile / "clear-at-start.json");
+        auto unfinished = fPendingClears->Left();
+        // Of a history that was cleared: only what the redirects went through.
+        for (auto item = unfinished.begin(); item != unfinished.end();) {
+            if (!item->second.kinds.contains(kBounceRecord)) { ++item; continue; }
+            ClearBounces(item->second.since, false, item->first);
+            item = unfinished.erase(item);
+        }
+        fClearingGivenUp = fQuitNote->GivenUp() || !fPendingClears->GivenUp().empty();
+        if (!left && waiting.empty() && unfinished.empty()) return;
+        std::fprintf(stderr, "Summit: clearing what the last run was to clear\n");
+        fLeftOver = true;
+        for (const auto& [number, clearing] : unfinished) {
+            EngineClearing again { clearing.forget ? B_WEBKIT_DATA_ALL : 0, { clearing.sites.begin(), clearing.sites.end() }, clearing.since,
+                { clearing.visited.begin(), clearing.visited.end() } };
+            for (const auto& [name, type] : kDataKinds) if (clearing.kinds.contains(name)) again.types |= type;
+            // Another version's kinds, or sites to keep, which this one never notes.
+            if (!again.types || !clearing.kept.empty()) {
+                fPendingClears->Finished(number);
+                continue;
+            }
+            ++fQuitClearRemaining;
+            fDataRequests[++fNextDataRequest] = kQuitClearing;
+            fClearings[fNextDataRequest] = number;
+            if (again.sites.empty() && (again.types & B_WEBKIT_DATA_COOKIES)) fClearBouncesAfter[fNextDataRequest] = again.since;
+            IssueClearing(fNextDataRequest, again);
+        }
+        if (!ClearNow(left.value_or(summit::quitclearing::Work {}), waiting)) {
+            ClearingDone();
+            return;
+        }
+        fHoldForClearing = true;
+        BMessage due(kLeftOverDue);
+        fLeftOverDue = std::make_unique<BMessageRunner>(BMessenger(this), &due, 10000000, 1);
+    }
+    void StopHolding()
+    {
+        if (!std::exchange(fHoldForClearing, false)) return;
+        fLeftOverDue.reset();
+        if (!fQuitting) FinishStarting();
+        for (auto* message : std::exchange(fHeldMessages, {})) {
+            DispatchMessage(message, this);
+            delete message;
+        }
+    }
+    static constexpr const char* kSitesToForget = "forget-at-start.json";
+    static constexpr uint32 kLeftOverDue = 'fgld';
+    std::optional<summit::quitclearing::Note> fQuitNote;
+    std::optional<summit::quitclearing::Pending> fPendingClears;
+    std::map<uint64, uint64> fClearings;            // a request -> its note
+    std::map<uint64, SiteRange> fSiteRanges;        // a request for the sites' uses -> the time range
+    std::map<std::string, uint64> fSiteNotes;       // Forget This Site, until its pages load again
+    bool fLeftOver = false, fHoldForClearing = false, fQuitClearFailed = false, fClearingGivenUp = false;
+    std::unique_ptr<BMessageRunner> fLeftOverDue;
+    std::vector<BMessage*> fHeldMessages;
     enum class QuitClearing { None, Started, Done };
     static constexpr uint32 kQuitClearing = 'fgqt';
     QuitClearing fQuitClearing = QuitClearing::None;
     bigtime_t fQuitClearDeadline = 0;
     int fQuitClearRemaining = 0;
+    bool fQuitClearBounces = false;
     uint64 fQuitSizesKey = 0;
     uint32 fQuitClearTypes = 0;
     std::set<std::string> fQuitClearKept;
     summit::forgetting::ClosedSites fClosedSites;
     summit::forgetting::Bounces fBounces;
+    std::deque<std::string> fSitesToStop;
+    std::set<int32> fSiteProcesses;
+    std::vector<BMessenger> fSiteWindows;
+    std::unique_ptr<BMessageRunner> fSiteTimer;
+    uint64 fSiteToken = 0;
+    int32 fSiteStep = 0;
     bool fBouncesDirty = false;
     int64 fLastBounceCheck = 0, fLastNameServerCheck = 0;
     std::map<BMessenger, std::set<std::string>> fOpenSites;
@@ -4749,7 +5564,16 @@ private:
     bool fNetworkFilesReady = false;
     std::string fNetworkPaused, fVpnTimeZone;
     bool fWatchingVpn = false, fNetworkLockWaived = false;
-    std::string fExtensionProxyName;
+    std::string fExtensionProxyName, fExtensionPrivateProxyName;
+    bool fExtensionProxyFailed = false; // its extension could not be loaded
+    std::pair<std::string, std::string> fReportedProxy[2]; // the value and its extension's name; [1]: private windows
+    std::vector<summit::network::SavedExtensionProxy> fSavedProxies;
+    std::vector<std::string> fSavedProxyIDs;
+    // Proxy scripts that normal [0] and private [1] windows go on without,
+    // and the network they do so in.
+    std::set<std::string> fPassedScripts[2];
+    std::string fPassedScriptsNetwork;
+    int fScriptAttempt = 0;
     // windows: 0 normal windows, 1 private ones, -1 Tor windows: those
     // start with no saved answers, and every protection on with no site
     // excepted (#462), as in Tor Browser.
@@ -4771,13 +5595,16 @@ private:
             return 0;
         });
     }
-    static void GiveDownloadDirectory(BWebKitContext& context)
+    void GiveDownloadDirectory(BWebKitContext& context)
     {
-        BPath path;
-        if (find_directory(B_USER_DIRECTORY, &path) != B_OK || path.Append("Downloads") != B_OK) return;
-        std::error_code ignored;
-        std::filesystem::create_directories(path.Path(), ignored);
-        context.SetDownloadDirectory(path.Path());
+        summit::GiveDownloadPlace(context, fShared ? fShared->Read([](const summit::Profile& profile) { return summit::DownloadChoiceOf(profile); })
+            : summit::DownloadChoice {});
+    }
+    void GiveDownloadDirectories()
+    {
+        for (const auto& context : { fWebKitContext, fPrivateContext, fTorContext })
+            if (context) GiveDownloadDirectory(*context);
+        for (const auto& [token, visit] : fOffTheRecord) GiveDownloadDirectory(*visit.context);
     }
     // The user's privacy choices extensions see (chrome.privacy, #378).
     void GiveExtensionPrivacyDefaults()
@@ -4923,7 +5750,7 @@ private:
         // blocked page warning (#636).
         if (permission == "forget") {
             summit::ContentBlockerService::Shared().SetEmbedsAllowed(site, false);
-            summit::ContentBlockerService::Shared().SetPageAllowed(site, false, false);
+            summit::ContentBlockerService::Shared().SetPageAllowed(site, summit::BrowsingKind::Ordinary, false);
         }
         if (fWebKitContext) GiveShieldPolicies(*fWebKitContext, site, choices);
         // Private and Tor windows keep their own choices (#463, #462).
@@ -4974,14 +5801,10 @@ private:
         fShared->ClearPrivateSession();
 #if SUMMIT_MODERN_WEBKIT
         if (fPrivateContext) fDownloadListeners.at(fPrivateContext.get())->Deactivate();
-        for (const auto& entry : summit::DownloadList::Default().Entries(true)) fDownloads.erase(entry.engine);
-        summit::DownloadList::Default().ForgetPrivate();
+        SessionDownloadsLeave(fPrivateContext);
         if (!fPrivateContext) return;
         // Its cookies, cache and storage are only in memory: releasing the
-        // context forgets them. Downloads still running are cancelled first.
-        if (fPrivateContext->HasPendingDownloads()) {
-            fPrivateContext->CancelAllDownloads();
-        }
+        // context forgets them, once its last download has ended.
         fRetiredPrivateContexts.push_back(std::move(fPrivateContext));
         GivePrivateSessionsToBlocker();
         ReleaseRetiredPrivateContexts();
@@ -5014,9 +5837,8 @@ private:
     {
         if (!fAutomation.empty() || fShutdownRequest) return false;
         summit::ClosingState state;
-        for (bool privateBrowsing : {false, true})
-            for (const auto& entry : summit::DownloadList::Default().Entries(privateBrowsing))
-                if (entry.state == summit::DownloadStatus::State::Active) ++state.downloads;
+        for (const auto& entry : summit::DownloadList::Default().AllEntries())
+            if (entry.state == summit::DownloadStatus::State::Active) ++state.downloads;
         auto question = fShared->Read([&](const summit::Profile& profile) {
             return summit::AskBeforeClosing(summit::Closing::Quit, state, profile);
         });
@@ -5048,12 +5870,11 @@ private:
     std::string DownloadsLostOnQuit() const
     {
         size_t restarting = 0, cancelled = 0;
-        for (bool privateBrowsing : {false, true})
-            for (const auto& entry : summit::DownloadList::Default().Entries(privateBrowsing)) {
-                if (entry.state != summit::DownloadStatus::State::Active) continue;
-                if (privateBrowsing) ++cancelled;
-                else if (entry.received && !entry.acceptsRanges) ++restarting;
-            }
+        for (const auto& entry : summit::DownloadList::Default().AllEntries()) {
+            if (entry.state != summit::DownloadStatus::State::Active) continue;
+            if (entry.privateBrowsing) ++cancelled;
+            else if (entry.received && !entry.acceptsRanges) ++restarting;
+        }
         if (!restarting && !cancelled) return {};
         std::string text;
         if (cancelled)
@@ -5106,22 +5927,49 @@ private:
         retry.timer = std::make_unique<BMessageRunner>(BMessenger(this), &tick, bigtime_t(delay * 1e6), 1);
         summit::DownloadList::Default().SetReconnecting(entry->identifier, true);
     }
+    // The last private (or Tor) window closed, or an off-the-record visit
+    // ended: its downloads leave the list and finished files stay. One still
+    // running goes on in its session, which is kept for it, and leaves when
+    // it ends; not when Summit quits.
+    void SessionDownloadsLeave(const std::shared_ptr<BWebKitContext>& session)
+    {
+        for (const uint64 identifier : summit::DownloadList::Default().SessionEnded(session))
+            fLeavingDownloads[identifier] = session;
+        if (fQuitting) CancelLeavingDownloads();
+    }
+    void CancelLeavingDownloads()
+    {
+        for (const auto& [identifier, session] : fLeavingDownloads) {
+            const auto entry = summit::DownloadList::Default().Find(identifier);
+            if (!entry) continue;
+            if (entry->engine) session->CancelDownload(entry->engine);
+            else if (entry->state == summit::DownloadStatus::State::Paused) summit::DownloadList::Default().Discard(identifier);
+            else summit::DownloadList::Default().SetReconnecting(identifier, false);
+        }
+        for (const auto& context : fRetiredPrivateContexts)
+            if (context->HasPendingDownloads()) context->CancelAllDownloads();
+    }
     // Continues a paused or failed download of the list in its partial file
-    // (or afresh), in the context it belongs to.
+    // (or afresh), in the session it began in. Without that session it does
+    // not go on: never in another one.
     void ResumeDownload(uint64 identifier, const BMessenger& window)
     {
         const auto entry = summit::DownloadList::Default().Find(identifier);
         if (!entry || entry->state == summit::DownloadStatus::State::Active) return;
-        const bool tor = fTorDownloads.contains(entry->engine);
-        BWebKitContext* context = tor ? fTorContext.get() : entry->privateBrowsing ? fPrivateContext.get() : fWebKitContext.get();
+        const auto context = entry->privateBrowsing || entry->tor ? entry->session.lock()
+            : entry->container ? summit::Containers::Shared().Context(entry->container) : fWebKitContext;
         if (!context) {
-            summit::DownloadList::Default().ResumeFailed(identifier, tor ? "Its Tor session has ended" : "Its private session has ended");
+            summit::DownloadList::Default().ResumeFailed(identifier, entry->tor ? "Its Tor session has ended"
+                : entry->privateBrowsing ? "Its private session has ended"
+                : entry->container && !fQuitting ? "Its container has been removed" : "Summit is quitting");
             return;
         }
         const std::string& url = entry->requestURL.empty() ? entry->url : entry->requestURL;
         uint64 engine = 0;
+        // One that ended starts afresh.
+        const bool continues = entry->CanContinue();
         const status_t status = context->ResumeDownload(url.c_str(), entry->partial ? entry->path.c_str() : "",
-            entry->validator.c_str(), entry->expected, window.IsValid() ? window : FrontWindow(), &engine);
+            continues ? entry->validator.c_str() : "", continues ? entry->expected : -1, window.IsValid() ? window : FrontWindow(entry->privateBrowsing, entry->tor), &engine);
         if (status != B_OK) {
             summit::DownloadList::Default().ResumeFailed(identifier, "Could not resume: " + std::string(std::strerror(status)));
             return;
@@ -5131,14 +5979,23 @@ private:
     void ReleaseRetiredPrivateContexts()
     {
 #if SUMMIT_MODERN_WEBKIT
+        bool ended = false;
+        std::erase_if(fLeavingDownloads, [&](const auto& item) {
+            if (!summit::DownloadList::Default().RemoveEnded(item.first)) return false;
+            fDownloadRetries.erase(item.first);
+            return ended = true;
+        });
         std::erase_if(fRetiredPrivateContexts, [this](const std::shared_ptr<BWebKitContext>& context) {
-            if (context->HasPendingDownloads()) return false;
+            if (context->HasPendingDownloads() || std::any_of(fLeavingDownloads.begin(), fLeavingDownloads.end(),
+                    [&](const auto& item) { return item.second == context; })) return false;
+            fEndedTorSessions.erase(context.get());
             if (auto found = fDownloadListeners.find(context.get()); found != fDownloadListeners.end()) {
                 RemoveHandler(found->second.get());
                 fDownloadListeners.erase(found);
             }
             return true;
         });
+        if (ended) StopUnusedTor();
 #endif
     }
     // The browser window that owns a page view.
@@ -5177,7 +6034,7 @@ private:
         });
         if (start.empty()) {
             (new BAlert("Summit", "This web app is no longer installed. Remove its launcher, or install the site again "
-                "with File › Install as App….", "OK", nullptr, nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT))->Go(nullptr);
+                "with File › Install as app….", "OK", nullptr, nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT))->Go(nullptr);
             return;
         }
         summit::BrowserWindowOptions options;
@@ -5265,6 +6122,15 @@ private:
 #endif
     summit::BrowserWindow* OpenWindow(summit::BrowserWindowOptions options)
     {
+        if (fSessionWaits && !options.privateBrowsing && !options.tor && options.webApp.empty() && !options.popup
+            && !options.extensionPopup && !options.smallWindow) {
+            auto* front = OpenWaitingSession();
+            // Its windows do for an empty one, and take the pages as tabs.
+            if (front && !options.newPage && !options.container && !options.empty && options.session.tabs.empty()) {
+                for (const auto& url : options.urls) OpenInNormalWindow(url);
+                return front;
+            }
+        }
 #if SUMMIT_MODERN_WEBKIT
         if (options.tor) options.privateBrowsing = true;
         auto context = options.tor ? TorContext() : options.privateBrowsing ? PrivateContext() : fWebKitContext;
@@ -5300,6 +6166,7 @@ private:
                 if (other.window && other.window->IsActive()) { behind = other.window; break; }
         fWindows.insert(fWindows.begin(), {BMessenger(window), window, options.key, options.privateBrowsing, options.tor, options.webApp,
             options.popup || options.extensionPopup || options.smallWindow});
+        UpdateScheduledConnections();
 #if SUMMIT_MODERN_WEBKIT
         if (!fExtensionTheme.IsEmpty()) window->PostMessage(&fExtensionTheme);
 #endif
@@ -5354,10 +6221,12 @@ private:
                 profile.mcpEnabled, profile.mcpPort, profile.mcpLocalOnly, profile.checkForUpdates,
                 profile.lastUpdateCheck, profile.autoplay, profile.spellChecking, profile.savePasswords };
         });
+        state.historyCount = HistoryCount();
         state.webKitDirectory = fProfile / "WebKit";
         state.recentTabOrder = fShared->Read([](const summit::Profile& profile) { return profile.recentTabOrder; });
         {
             const auto tabs = fShared->Read([](const summit::Profile& profile) { return profile.tabPreferences; });
+            state.shareAcrossWindows = tabs.shareAcrossWindows;
             state.newTabsNextToCurrent = tabs.newTabsNextToCurrent;
             state.returnToOpener = tabs.returnToOpener;
             state.unreadBadges = tabs.unreadBadges;
@@ -5382,7 +6251,8 @@ private:
         state.aids = fShared->Read([](const summit::Profile& profile) {
             return summit::BrowsingAids { profile.caretBrowsing, profile.reduceMotion, profile.increaseContrast,
                 profile.minimumFontSize, profile.unloadWhenMemoryIsLow, profile.overrideColors, profile.recordDownloadOrigin,
-                profile.shiftContextMenu, profile.energySaver, profile.unloadUnusedMinutes, profile.keepAwakeSites, profile.busyTabWarnings, profile.freezeHiddenTabs, profile.memorySaver };
+                profile.shiftContextMenu, profile.energySaver, profile.unloadUnusedMinutes, profile.keepAwakeSites, profile.busyTabWarnings, profile.freezeHiddenTabs, profile.memorySaver,
+                profile.downloadFolder, profile.askDownloadPlace };
         });
         state.dictionaries = summit::SpellingDictionaries(SpellingDirectories());
         fShared->Read([&](const summit::Profile& profile) {
@@ -5449,10 +6319,21 @@ private:
                 state.AddBool("site_allowed", true);
             }
     }
+    // The pages of the shared history and the containers' own.
+    size_t HistoryCount() const
+    {
+        return fShared->ReadHistories([](const auto& sources) {
+            size_t count = 0;
+            for (const auto& source : sources) count += source.history->size();
+            return count;
+        });
+    }
     void SendPreferencesState(bool serverOnly = false)
     {
         if (!fPreferences.IsValid()) return;
         BMessage state(summit::kPreferencesState);
+        if (!serverOnly) state.AddString("forms_synced", fShared->FormsSyncedText().c_str());
+        if (!serverOnly) state.AddInt32("history_count", static_cast<int32>(HistoryCount()));
         if (!serverOnly) fShared->Read([&](const summit::Profile& profile) {
             state.AddString("home_url", profile.homeURL.c_str());
             state.AddBool("vertical_tabs", profile.verticalTabs);
@@ -5461,6 +6342,7 @@ private:
             state.AddBool("website_colors", profile.useWebsiteColors);
             state.AddBool("restore_session", profile.restoreSession);
             state.AddBool("recent_tab_order", profile.recentTabOrder);
+            state.AddBool("share_tabs", profile.tabPreferences.shareAcrossWindows);
             state.AddBool("tabs_next_to_current", profile.tabPreferences.newTabsNextToCurrent);
             state.AddBool("tabs_return_to_opener", profile.tabPreferences.returnToOpener);
             state.AddBool("tabs_unread_badges", profile.tabPreferences.unreadBadges);
@@ -5476,7 +6358,6 @@ private:
             state.AddString("private_search_engine", profile.privateSearchEngine.c_str());
             state.AddBool("bangs", profile.bangs);
             state.AddBool("bangs_ai", profile.bangsAI);
-            state.AddInt32("history_count", static_cast<int32>(profile.history.size()));
             state.AddInt32("trusted_certificates", static_cast<int32>(profile.trustedCertificates.size()));
             state.AddBool("mcp_enabled", profile.mcpEnabled);
             state.AddInt32("mcp_port", profile.mcpPort);
@@ -5496,6 +6377,8 @@ private:
             state.AddBool("freeze_hidden_tabs", profile.freezeHiddenTabs);
             state.AddBool("override_colors", profile.overrideColors);
             state.AddBool("record_download_origin", profile.recordDownloadOrigin);
+            state.AddBool("ask_download_place", profile.askDownloadPlace);
+            state.AddString("download_folder", profile.downloadFolder.c_str());
             state.AddBool("shift_context_menu", profile.shiftContextMenu);
             state.AddString("energy_saver", profile.energySaver.c_str());
             state.AddString("memory_saver", profile.memorySaver.c_str());
@@ -5562,6 +6445,7 @@ private:
             state.AddBool("lock_private_on_saver", profile.lockPrivateWindowsOnScreenSaver);
             state.AddInt32("close_private_windows", profile.closePrivateWindowsMinutes);
             for (const auto& choice : profile.clearOnQuit) state.AddString("clear_on_quit", choice.c_str());
+            state.AddBool("clear_forms_on_quit", profile.clearFormsOnQuit);
             for (const auto& [site, entry] : profile.siteShields)
                 if (entry.keepSignedIn) state.AddString("kept_site", site.c_str());
 #if SUMMIT_MODERN_WEBKIT
@@ -5598,6 +6482,7 @@ private:
                 into.AddString("proxy_pac", proxy.pacURL.c_str());
             };
             addProxy(state, profile.network.proxy);
+            state.AddString("private_proxy", summit::network::PrivateProxyAddress(profile.privateProxy).c_str());
             for (const auto& info : summit::Containers::Shared().List()) {
                 BMessage container;
                 container.AddUInt32("id", info.id);
@@ -5609,6 +6494,7 @@ private:
                 state.AddMessage("network_container", &container);
             }
             state.AddString("extension_proxy", fExtensionProxyName.c_str());
+            state.AddBool("extension_proxy_failed", fExtensionProxyFailed);
             state.AddString("secure_dns_mode", profile.network.dns.mode.c_str());
             state.AddString("secure_dns_provider", profile.network.dns.provider.c_str());
             state.AddString("secure_dns_nextdns", profile.network.dns.nextDNSId.c_str());
@@ -5700,11 +6586,11 @@ private:
                 });
             }
         if (auto pending = fMcpApprovals.find(session); pending != fMcpApprovals.end()) {
-            summit::McpReply(pending->second.get(), {{"allowed", allowed}});
+            for (const auto& request : pending->second) summit::McpReply(request.get(), {{"allowed", allowed}});
             fMcpApprovals.erase(pending);
         }
     }
-    std::map<std::string, std::unique_ptr<BMessage>> fMcpApprovals;
+    std::map<std::string, std::vector<std::unique_ptr<BMessage>>> fMcpApprovals;
     static constexpr uint32 kMcpExpireSessions = 'mcex';
     std::unique_ptr<BMessageRunner> fMcpExpiry;
     // The MCP server's questions for the application thread (McpService.h).
@@ -5717,11 +6603,13 @@ private:
             // A new MCP client (#648): asked in a window; the answer comes as
             // kMcpApprovalAnswer and replies to this request.
             const std::string session = request.value("session", "");
-            if (session.empty() || fMcpApprovals.size() >= 8) {
+            if (session.empty() || fMcpApprovals.size() >= 8 || summit::McpWaiting::Gone(session)) {
                 summit::McpReply(message, {{"allowed", false}});
                 return;
             }
-            fMcpApprovals[session].reset(DetachCurrentMessage());
+            auto& waiting = fMcpApprovals[session];
+            waiting.emplace_back(DetachCurrentMessage());
+            if (waiting.size() > 1) return; // asked already
             (new summit::McpApprovalWindow(session, request.value("client", ""), request.value("address", ""), BMessenger(this)))->Show();
             return;
         }
@@ -5757,32 +6645,32 @@ private:
                     BMessage stop(what == "pause" ? summit::kDownloadPause : summit::kDownloadCancel);
                     stop.AddUInt64("identifier", identifier);
                     PostMessage(&stop);
-                } else if (what == "resume" || (what == "retry" && entry->CanContinue())) ResumeDownload(identifier, FrontWindow());
+                } else if (what == "resume" || (what == "retry" && entry->CanContinue()))
+                    ResumeDownload(identifier, FrontWindow(entry->privateBrowsing, entry->tor));
                 else if (what == "retry") {
-                    const auto window = FrontNormalWindow();
-                    if (!window.IsValid()) { summit::McpReplyError(message, "retry needs a normal browser window"); return; }
+                    const auto window = FrontWindow(entry->privateBrowsing, entry->tor);
+                    if (!window.IsValid()) { summit::McpReplyError(message, "retry needs a browser window of the download's kind"); return; }
                     BMessage retry(summit::kDownloadRetry);
                     retry.AddString("url", (entry->requestURL.empty() ? entry->url : entry->requestURL).c_str());
+                    retry.AddUInt64("identifier", identifier);
                     window.SendMessage(&retry);
-                    downloads.Remove(identifier);
                 } else if (what == "remove") downloads.Remove(identifier);
                 else { summit::McpReplyError(message, "unknown do: " + what); return; }
             }
             json list = json::array();
-            for (bool privateBrowsing : {false, true})
-                for (const auto& item : downloads.Entries(privateBrowsing)) {
-                    // Private windows' downloads only when MCP may see them (#488).
-                    if (privateBrowsing && !summit::McpPrivateWindowsAllowed()) continue;
-                    static const char* const states[] = {"active", "paused", "succeeded", "failed", "cancelled"};
-                    json record = {{"id", item.identifier}, {"engine", item.engine}, {"state", states[int(item.state)]},
-                        {"url", item.url}, {"requestURL", item.requestURL}, {"path", item.path}, {"filename", item.filename},
-                        {"received", item.received}, {"expected", item.expected}, {"partial", item.partial},
-                        {"interrupted", item.interrupted}, {"restarted", item.restarted}, {"reconnecting", item.reconnecting}, {"validator", item.validator},
-                        {"acceptsRanges", item.acceptsRanges}, {"canResume", item.CanResume()}, {"private", privateBrowsing},
-                        {"status", summit::DownloadStatusText(item.Status())}};
-                    if (!item.error.empty()) record["error"] = item.error;
-                    list.push_back(std::move(record));
-                }
+            for (const auto& item : downloads.AllEntries()) {
+                // Private windows' downloads only when MCP may see them (#488).
+                if (item.privateBrowsing && !summit::McpPrivateWindowsAllowed()) continue;
+                static const char* const states[] = {"active", "paused", "succeeded", "failed", "cancelled"};
+                json record = {{"id", item.identifier}, {"engine", item.engine}, {"state", states[int(item.state)]},
+                    {"url", item.url}, {"requestURL", item.requestURL}, {"path", item.path}, {"filename", item.filename},
+                    {"received", item.received}, {"expected", item.expected}, {"partial", item.partial},
+                    {"interrupted", item.interrupted}, {"restarted", item.restarted}, {"reconnecting", item.reconnecting}, {"validator", item.validator},
+                    {"acceptsRanges", item.acceptsRanges}, {"canResume", item.CanResume()}, {"private", item.privateBrowsing}, {"tor", item.tor}, {"container", item.container},
+                    {"status", summit::DownloadStatusText(item.Status())}};
+                if (!item.error.empty()) record["error"] = item.error;
+                list.push_back(std::move(record));
+            }
             summit::McpReply(message, {{"downloads", list}});
             return;
         }
@@ -5846,8 +6734,8 @@ private:
                 return;
             }
             if (what == "export") {
-                std::string error;
-                const size_t count = summit::ExportBookmarksFile(*fShared, path.c_str(), error);
+                const auto [html, count] = summit::BookmarksFile(*fShared);
+                const auto error = summit::WriteBookmarksFile(path, html);
                 if (!error.empty()) { summit::McpReplyError(message, error); return; }
                 summit::McpReply(message, {{"exported", count}, {"path", path}});
                 return;
@@ -5883,7 +6771,7 @@ private:
         }
 #endif
         if (action == "preferences") {
-            json preferences = fShared->Read([](const summit::Profile& profile) {
+            json preferences = fShared->Read([ownHistories = fShared->OwnHistories()](const summit::Profile& profile) {
                 json sites = json::object();
                 // Timed answers (#344) as {"allowed", "until"}.
                 for (const auto& [permission, origins] : profile.sitePermissions)
@@ -5898,7 +6786,7 @@ private:
                 for (const auto& certificate : profile.trustedCertificates) certificates.push_back(certificate.host);
                 return json{{"homeURL", profile.homeURL}, {"searchEngine", profile.searchEngine}, {"restoreSession", profile.restoreSession},
                     {"interfaceStyle", profile.interfaceStyle}, {"verticalTabs", profile.verticalTabs}, {"showBookmarksBar", profile.showBookmarksBar},
-                    {"bookmarks", profile.bookmarks.Count()}, {"history", profile.history.size()}, {"siteZoom", profile.siteZoom},
+                    {"bookmarks", profile.bookmarks.Count()}, {"history", profile.history.size()}, {"containersWithOwnHistory", ownHistories}, {"siteZoom", profile.siteZoom},
                     {"sitePermissions", sites}, {"protocolHandlers", handlers}, {"trustedCertificates", certificates},
                     {"privacy", {{"preventCrossSiteTracking", profile.preventCrossSiteTracking},
                         {"crossSiteCookieSites", profile.crossSiteCookieSites},
@@ -6041,8 +6929,7 @@ private:
                 ? "“" + summit::ExtensionDisplayText(asking->installation.name) + "” would like to remove “"
                     + summit::ExtensionDisplayText(entry->installation.name) + "”."
                 : "Remove “" + summit::ExtensionDisplayText(entry->installation.name) + "”?";
-            auto* alert = new BAlert("Remove extension", question.c_str(), "Cancel", "Remove", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
-            alert->SetShortcut(0, B_ESCAPE);
+            auto* alert = summit::LossAlert("Remove extension", question.c_str(), "Remove");
             BMessage reply(kManagementUninstallAnswer);
             reply.AddUInt64("command", identifier);
             reply.AddString("target", id.c_str());
@@ -6200,7 +7087,7 @@ private:
             if (name.empty()) name = "An extension";
             const auto text = summit::ExtensionDisplayText(name) + " wants to open the downloaded file \u201C" + path.filename().string()
                 + "\u201D in its application.\n\nOpen it only if you trust the file and where it came from.";
-            auto* alert = new BAlert("Open Download", text.c_str(), "Cancel", "Open", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
+            auto* alert = new BAlert("Open download", text.c_str(), "Cancel", "Open", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
             alert->SetShortcut(0, B_ESCAPE);
             BMessage reply(summit::kExtensionOpenDownloadReply);
             reply.AddString("path", path.c_str());
@@ -6399,14 +7286,15 @@ private:
         });
         const std::string text = name + " and Summit's own tracker and ad blocker are both on. They work together, "
             "but every request is then checked twice. uBlock Origin does more (scripts, element picking); Summit's "
-            "blocker is faster. You can change this later in Preferences › Privacy.";
-        auto* alert = new BAlert("Blocking", text.c_str(), "Turn Off Summit's Blocker", "Keep Both");
+            "blocker is faster. You can change this later in Settings › Privacy.";
+        auto* alert = new BAlert("Blocking", text.c_str(), "Turn off Summit's blocker", "Keep both");
         alert->SetShortcut(1, B_ESCAPE);
         alert->Go(new BInvoker(new BMessage('cbnr'), this));
     }
 
     void RefreshExtensions()
     {
+        UpdateSavedExtensionProxies();
         if (fAwaitingStartupPage && fExtensions && (fExtensions->IsReady() || !fExtensions->CatalogError().empty())) {
             fAwaitingStartupPage = false;
             const summit::ExtensionController::Entry* winner = nullptr;
@@ -6670,15 +7558,48 @@ private:
         be_roster->ActivateApp(team);
         return B_OK;
     }
+    // Once when the profile cannot be saved (a full disk), however often it is
+    // tried again, and once more when it is saved after all (#837).
+    void TellSavingTrouble(const std::string& error)
+    {
+        if (fQuitting) return;
+        const std::string before = fSavingNotice;
+        fSavingNotice = error.empty() ? std::string() : "Summit cannot save your changes: " + error + ". It keeps trying.";
+        BMessage show(error.empty() ? summit::kDismissWindowNotice : summit::kWindowNotice);
+        if (error.empty()) show.AddString("if_text", before.c_str());
+        else show.AddString("text", fSavingNotice.c_str());
+        if (error.empty())
+            for (const auto& window : fWindows) window.messenger.SendMessage(&show);
+        auto window = FrontNormalWindow();
+        if (!window.IsValid()) window = FrontWindow();
+        if (!error.empty()) window.SendMessage(&show);
+        else {
+            BMessage status(summit::kFileWorkDone);
+            status.AddString("text", "Your changes are saved again.");
+            window.SendMessage(&status);
+        }
+    }
+    // Quitting while the profile could not be saved: once more, else the
+    // person decides.
+    void SaveForQuit()
+    {
+        while (fShared && !fShutdownRequest && !fSavingNotice.empty()) {
+            std::string error;
+            if (fShared->Save(error)) break;
+            auto* alert = new BAlert("Summit", ("Summit could not save your latest changes: " + error
+                + ".\n\nIf you quit now, they are lost.").c_str(), "Quit", "Try again", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
+            alert->SetShortcut(1, B_ESCAPE);
+            if (alert->Go() == 0) break;
+        }
+        fSavingNotice.clear();
+    }
     // What the window says about a profile that could not be read.
     std::string ProfileNotice() const
     {
         if (!fShared || fShared->LoadError().empty()) return { };
         const auto damaged = fShared->DamagedCopy().filename().string();
         const std::string kept = damaged.empty() ? std::string() : " The damaged file was kept as " + damaged + ".";
-        if (!fShared->Writable())
-            return "Summit could not read your profile and has left it as it is; changes in this session are not saved.";
-        if (fShared->RestoredFrom().empty())
+        if (fShared->Writable() && fShared->RestoredFrom().empty())
             return "Your profile could not be read and there was no earlier copy, so Summit started a new one." + kept;
         const time_t when = static_cast<time_t>(fShared->RestoredTime());
         const time_t now = std::time(nullptr);
@@ -6688,6 +7609,10 @@ private:
             std::strftime(text, sizeof text, now - when < 6 * 86400 ? "%A, %H:%M" : "%e %B, %H:%M", &local);
         std::string date = text;
         date.erase(0, date.find_first_not_of(' '));
+        // Another program may hold the file (#817), or it is a newer Summit's.
+        if (!fShared->Writable())
+            return "Summit could not read your profile and left it as it is. " + (fShared->RestoredFrom().empty() ? std::string("Changes")
+                : "This is a copy" + (date.empty() ? std::string() : " from " + date) + "; changes") + " are not saved until Summit restarts.";
         return "Your profile was damaged. Summit restored it from " + (date.empty() ? std::string("an earlier copy") : date)
             + " and saves it again." + kept;
     }
@@ -6703,7 +7628,10 @@ private:
     std::shared_ptr<BWebKitContext> fWebKitContext;
     std::shared_ptr<BWebKitContext> fPrivateContext;
     // The engine identifiers of the Tor session's downloads.
-    std::set<uint64> fTorDownloads;
+    // Those still running after their windows closed, and their sessions.
+    std::map<uint64, std::shared_ptr<BWebKitContext>> fLeavingDownloads;
+    // The network settings' part of Tor sessions among fRetiredPrivateContexts.
+    std::map<BWebKitContext*, std::pair<std::string, std::map<std::string, int>>> fEndedTorSessions;
     // Closed private sessions whose downloads are still being cancelled.
     std::vector<std::shared_ptr<BWebKitContext>> fRetiredPrivateContexts;
     std::map<BWebKitContext*, std::unique_ptr<summit::DownloadListener>> fDownloadListeners;
@@ -6713,6 +7641,11 @@ private:
     std::map<uint64, uint32> fDataRequests;
     // Sizes asked for by the Preferences window, by request.
     std::map<uint64, BMessenger> fSizeReplies;
+    // The record of bounces to clear: by the request that clears the data
+    // first (since), and by the one that asks what is left (since, quitting).
+    std::map<uint64, int64> fClearBouncesAfter;
+    struct BounceClearing { int64 since; bool quitting; uint64 note; };
+    std::map<uint64, BounceClearing> fBounceClearings;
     summit::StoreRequests fStoreRequests;
     uint64 fNextDataRequest = 0;
     bool fAwaitingStartupPage = false;
@@ -6769,6 +7702,7 @@ private:
     // A start that only asked for a new window (kNewWindowArgument), and
     // notification clicks, for the Summit that has the profile.
     bool fNewWindowRequested = false;
+    bool fSessionWaits = false; // LetSessionWait
     std::vector<std::vector<std::string>> fForwardedStarts;
     bool ProfilesMessage(BMessage* message)
     {
@@ -6850,8 +7784,14 @@ private:
         fBackground = false;
         SUMMIT_QUIT_TRACE("windows again");
         auto sessions = fShared->TakeWindowSessions();
+        if (std::exchange(fSessionWaits, false)) {
+            sessions = fShared->SavedWindows();
+            fShared->SetKeepSavedWindows(false);
+            summit::Containers::Shared().SetHeld(kSavedSessionHolder, {});
+        }
         const bool restore = fShared->Read([](const summit::Profile& profile) { return profile.restoreSession; });
         if (!fPendingWebApps.empty() && fURLs.empty()) {
+            if (restore) LetSessionWait(sessions);
             for (const auto& app : std::exchange(fPendingWebApps, {})) OpenWebApp(app);
         } else if (restore && !sessions.empty()) {
             for (auto& session : sessions) {
@@ -6863,12 +7803,59 @@ private:
         } else {
             summit::BrowserWindowOptions options;
             options.urls = fURLs;
+            TakeLastPlace(options, sessions);
             OpenWindow(options);
         }
         if (fWindows.empty()) OpenWindow(summit::BrowserWindowOptions());
         fURLs.clear();
         fNewWindowRequested = false;
     }
+#endif
+    // Only a web app opens (#978): the last session stays saved as it is, and
+    // opens with the first window that is not an app's or a private one.
+    void LetSessionWait(const std::vector<summit::WindowSession>& saved)
+    {
+        if (saved.empty()) return;
+        fSessionWaits = true;
+        fShared->SetSavedWindows(saved);
+        fShared->SetKeepSavedWindows(true);
+#if SUMMIT_MODERN_WEBKIT
+        std::set<uint32> held;
+        for (const auto& session : saved) held.insert(session.containers.begin(), session.containers.end());
+        held.erase(0);
+        summit::Containers::Shared().SetHeld(kSavedSessionHolder, std::move(held));
+#endif
+    }
+    // Its front window, null when none waits.
+    summit::BrowserWindow* OpenWaitingSession()
+    {
+        if (!std::exchange(fSessionWaits, false)) return nullptr;
+        summit::BrowserWindow* front = nullptr;
+        if (fShared->Read([](const summit::Profile& profile) { return profile.restoreSession; })) {
+            const bool loadNone = fShared->Read([](const summit::Profile& profile) { return profile.startUnloaded; });
+            for (const auto& session : fShared->SavedWindows()) {
+                summit::BrowserWindowOptions options;
+                options.session = session;
+                options.loadNone = loadNone;
+                front = OpenWindow(options);
+            }
+        }
+        // Not before: a save in between would have neither.
+        fShared->SetKeepSavedWindows(false);
+#if SUMMIT_MODERN_WEBKIT
+        summit::Containers::Shared().SetHeld(kSavedSessionHolder, {});
+#endif
+        return front;
+    }
+    // A start that does not bring the last session back: its window has the
+    // place and size of the last one all the same (#916).
+    static void TakeLastPlace(summit::BrowserWindowOptions& options, const std::vector<summit::WindowSession>& saved)
+    {
+        if (saved.empty()) return;
+        std::copy(std::begin(saved.back().frame), std::end(saved.back().frame), options.session.frame);
+        options.session.maximized = saved.back().maximized;
+    }
+#if SUMMIT_MODERN_WEBKIT
     // As the quit starts, with windows open.
     void ProfilesQuit()
     {
@@ -6913,13 +7900,15 @@ private:
     bool fFirstRunPending = false;
     bool fSafeModeExtensionsOff = false;
 #if SUMMIT_MODERN_WEBKIT
+    // Set by ManageContainers, for the MCP server's answer.
+    bool fContainerChangeFailed = false;
     // Temporary containers (#634): when each was made (one that no tab
     // holds yet is kept a moment), and the check after one lost a holder.
     std::map<uint32, bigtime_t> fTemporaryMade;
     std::unique_ptr<BMessageRunner> fTemporaryCheck;
     static constexpr uint32 kRemoveUnusedTemporaryContainers = 'rutc';
     // The saved session holds its temporary containers in Safe Mode.
-    static constexpr uint64 kSavedSessionHolder = 1;
+    static constexpr uint64 kSavedSessionHolder = 1, kDownloadsHolder = 2;
 #endif
 };
 
@@ -6966,10 +7955,11 @@ static std::filesystem::path StartProfileFolder(int argc, char** argv)
 {
     std::filesystem::path folder;
     for (int i = 1; i + 1 < argc; ++i) if (!std::strcmp(argv[i], "--profile")) folder = argv[++i];
-    if (folder.empty()) return DefaultProfileFolder();
+    if (folder.empty()) folder = DefaultProfileFolder();
     std::error_code error;
-    auto absolute = std::filesystem::absolute(folder, error);
-    return error ? folder : absolute;
+    auto resolved = std::filesystem::absolute(folder, error);
+    if (!error) resolved = std::filesystem::weakly_canonical(resolved, error);
+    return error ? folder : resolved;
 }
 
 // A start of the same Summit just after it quit would read the profile while
@@ -7023,7 +8013,9 @@ static int RunApplication()
         }
         app.Run();
         SUMMIT_QUIT_TRACE("application loop ended");
-#if !SUMMIT_MODERN_WEBKIT
+#if SUMMIT_MODERN_WEBKIT
+        summit::WatchedKeyStore::EndWatching();
+#else
         if (app.WebKitInitialized()) BWebPage::ShutdownOnce();
 #endif
         exitStatus = app.ExitStatus();
@@ -7037,6 +8029,8 @@ static int RunApplication()
     // saver thread's, then its own) happens with the last reference.
     SUMMIT_QUIT_TRACE("application destroyed");
     profile = nullptr;
+    // An export to a slow drive.
+    summit::FinishFileWork(std::chrono::seconds(10));
     SUMMIT_QUIT_TRACE("profile saved");
     lock.reset();
     if (exiting >= 0) delete_port(exiting);
@@ -7113,6 +8107,7 @@ namespace summit { int RunMcpDebugHelper(int argc, char** argv); }
 
 int main(int argc, char** argv)
 {
+    summit::SurviveClosedPipes();
 #if SUMMIT_MODERN_WEBKIT
     // The MCP server's stacks and profile tools run Summit again as a short
     // debugger of a team (McpDebugHelper.cpp), never as a second browser.

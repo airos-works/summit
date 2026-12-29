@@ -1,5 +1,6 @@
 #include "core/BookmarkQueries.h"
 #include "core/BookmarkIO.h"
+#include "core/Address.h"
 #include "core/InternalPages.h"
 #include "core/Profile.h"
 #include "TestPosix.h"
@@ -7,6 +8,7 @@
 #include <fstream>
 #include <iostream>
 #include <filesystem>
+#include <algorithm>
 using namespace summit;
 using nlohmann::json;
 static int checks = 0, failures = 0;
@@ -88,7 +90,12 @@ int main(int argc, char** argv)
     CHECK(profile.Save(dir/"profile.json",error));
     auto loaded = Profile::Load(dir/"profile.json",error);
     CHECK(error.empty() && loaded.bookmarks.Count() == savedCount && loaded.bookmarks.Find(queryID)->children.empty());
-    CHECK(Tree(QueryBookmarks("place:type=4&sort=1",loaded.bookmarks,loaded.history)) == Tree(result));
+    // The saved history has no user names; the sites are the same.
+    CHECK(profile.history[1].url == "http://user@host.test/b" && loaded.history[1].url == "http://host.test/b");
+    const auto saved = QueryBookmarks("place:type=4&sort=1",loaded.bookmarks,loaded.history);
+    for (auto& page : profile.history) page.url = WithoutUserInfo(page.url);
+    CHECK(Tree(saved) == Tree(query("place:type=4&sort=1")) && saved.items.size() == result.items.size());
+    CHECK(std::any_of(saved.items.begin(),saved.items.end(),[](const auto& site) { return site.title == "host.test" && site.children.size() == 2; }));
     BookmarkNode imported;
     CHECK(ParseNetscapeBookmarks(WriteNetscapeBookmarks(profile.bookmarks),imported,error));
     Bookmarks roundtrip;

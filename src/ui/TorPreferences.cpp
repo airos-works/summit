@@ -1,4 +1,5 @@
 #include "TorPreferences.h"
+#include "FontSize.h"
 #if SUMMIT_MODERN_WEBKIT
 #include "Messages.h"
 #include "TorService.h"
@@ -61,19 +62,19 @@ TorPreferences::TorPreferences(BMessenger owner)
     BFont mono(be_fixed_font);
     fCustom->SetFontAndColor(&mono);
     auto* customScroll = new BScrollView("tor-custom-bridges-scroll", fCustom, 0, true, true);
-    customScroll->SetExplicitMinSize(BSize(420, 90));
+    customScroll->SetExplicitMinSize(ScaledListSize(420, 90));
     customScroll->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, 140));
-    fUseCustom = new BButton("tor-use-bridges", "Use These Bridges", new BMessage(kUseCustom));
+    fUseCustom = new BButton("tor-use-bridges", "Use these bridges", new BMessage(kUseCustom));
     fCustomStatus = new BStringView("tor-custom-status", "");
     fCustomStatus->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
     fOnion = new BCheckBox("tor-open-onion", "Open sites' .onion addresses automatically in Tor windows", new BMessage(kOnionChanged));
     fUpdates = new BCheckBox("tor-updates", "Use Tor for lists, updates and extension downloads", new BMessage(kOnionChanged));
     fUpdates->SetEnabled(false);
     fStatus = new BStringView("tor-status", "Tor is not running: it starts with the first Tor window.");
-    fInstall = new BButton("tor-install", "Install the Tor Component", new BMessage(kInstall));
+    fInstall = new BButton("tor-install", "Install the Tor component", new BMessage(kInstall));
     fInstall->Hide();
     BLayoutBuilder::Group<>(this)
-        .Add(hint("tor-hint", "File › New Private Window with Tor opens a private window whose pages go through the Tor network."))
+        .Add(hint("tor-hint", "File › New private window with Tor opens a private window whose pages go through the Tor network."))
         .AddGroup(B_HORIZONTAL, 8)
             .Add(fBridges)
             .AddGlue()
@@ -174,11 +175,14 @@ void TorPreferences::ShowTorState(const nlohmann::json& state)
     if (!state.is_object()) return;
     if (auto settings = state.find("settings"); settings != state.end()) {
         const auto chosen = tor::FromJSON(*settings);
-        fChoice = chosen.bridges;
+        // The connection's news come while somebody types lines, or has
+        // chosen "Bridges I enter" and not typed any yet: both stay (#1100).
+        const bool typed = fCustom->Text() != fCustomText;
+        if (fChoice != "custom" || !fCustomText.empty()) fChoice = chosen.bridges;
         fCustomText = chosen.customBridges;
         for (int32 i = 0; auto* item = fBridges->Menu()->ItemAt(i); ++i)
             item->SetMarked(item->Message() && fChoice == item->Message()->GetString("id", ""));
-        if (std::string(fCustom->Text()) != fCustomText) fCustom->SetText(fCustomText.c_str());
+        if (!typed && fCustom->Text() != fCustomText) fCustom->SetText(fCustomText.c_str());
         fOnion->SetValue(chosen.openOnionAutomatically ? B_CONTROL_ON : B_CONTROL_OFF);
         fUpdates->SetValue(chosen.updatesThroughTor ? B_CONTROL_ON : B_CONTROL_OFF);
         CheckCustom();

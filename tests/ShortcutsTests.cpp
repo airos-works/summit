@@ -2,6 +2,7 @@
 // "press again" and what a profile keeps.
 #include "core/Profile.h"
 #include "core/Shortcuts.h"
+#include "core/Wording.h"
 #include "TestPosix.h"
 #include <filesystem>
 #include <nlohmann/json.hpp>
@@ -60,7 +61,7 @@ int main()
     Equal(sc::CommandWith(settings, "Mod+T"), "", "Mod+T is free now");
 
     // A conflict takes the keys from the other command.
-    Equal(sc::ConflictText(settings, "new-tab", "Mod+L"), "Saving removes it from Focus Address.", "conflict text");
+    Equal(sc::ConflictText(settings, "new-tab", "Mod+L"), "Saving removes it from " + PlatformCase("Focus Address") + ".", "conflict text");
     Equal(sc::ConflictText(settings, "new-tab", "Mod+Shift+K"), "", "own keys are no conflict");
     result = sc::Assign(settings, "new-tab", "Mod+L");
     Expect(result.ok, "assign taken keys");
@@ -101,6 +102,27 @@ int main()
     Equal(sc::ShortcutFor(settings, "copy-address"), "Mod+Option+C", "front-end default");
     sc::SetFrontEndDefaults({});
 
+    // Keys that the front end's system uses: refused, but a choice from
+    // before stays, and so does a choice that a new default would take.
+    {
+        Profile::ShortcutSettings chosen;
+        chosen.keys = { { "reload", "Mod+Option+S" }, { "find", "Mod+Ctrl+S" } };
+        sc::SetFrontEndDefaults({ { "compact-mode", "Mod+Ctrl+S" } });
+        sc::SetFrontEndKept({ { "Mod+Option+S", "the screen reader" } });
+        Equal(sc::KeptFor("mod+option+s"), "the screen reader", "kept by the front end's system");
+        Equal(sc::KeptFor("Mod+C"), "Copy", "and what always is");
+        const auto refused = sc::Assign(chosen, "new-tab", "Mod+Option+S");
+        Expect(!refused.ok && refused.error == "These keys are kept for the screen reader.", "refused with the reason");
+        sc::Sanitize(chosen);
+        Equal(sc::ShortcutFor(chosen, "reload"), sc::Normalize("Mod+Option+S"), "chosen before: stays");
+        Equal(sc::ShortcutFor(chosen, "find"), sc::Normalize("Mod+Ctrl+S"), "the new default does not take it");
+        Equal(sc::ShortcutFor(chosen, "compact-mode"), "", "and has no keys then");
+        sc::Reset(chosen, "find");
+        Equal(sc::ShortcutFor(chosen, "compact-mode"), sc::Normalize("Mod+Ctrl+S"), "free again: the default's");
+        sc::SetFrontEndDefaults({});
+        sc::SetFrontEndKept({});
+    }
+
     sc::ResetAll(settings);
     Expect(settings.keys.empty() && settings.policies.empty(), "reset all");
 
@@ -114,6 +136,71 @@ int main()
     again.PageUsed("focus-address", "Mod+L", 1000);
     Equal(again.Take("Mod+L", 4001), "", "too late");
     Equal(sc::PressAgainText("Command+L", "Focus Address"), "Press Command+L again to Focus Address", "notice text");
+
+    // Keys an extension's command cannot have: Summit's, but not the default
+    // of a command that only Tor windows have (Bitwarden's Ctrl+Shift+U, #1045).
+    {
+        Profile::ShortcutSettings chosen;
+        Equal(sc::CommandWith(chosen, "Mod+Shift+U"), "new-tor-circuit", "who has Mod+Shift+U");
+        Equal(sc::CommandKeptFromExtensions(chosen, "Mod+Shift+U"), "", "free for extensions");
+        Equal(sc::CommandKeptFromExtensions(chosen, "Mod+T"), "new-tab", "New Tab's are not");
+        Equal(sc::CommandKeptFromExtensions(chosen, ""), "", "no keys");
+        Expect(sc::Assign(chosen, "reload", "Mod+Shift+U").ok, "chosen for another command");
+        Equal(sc::CommandKeptFromExtensions(chosen, "Mod+Shift+U"), "reload", "then they are Summit's");
+        chosen.keys = { { "new-tor-circuit", "Mod+Shift+K" } };
+        Equal(sc::CommandKeptFromExtensions(chosen, "Mod+Shift+K"), "new-tor-circuit", "chosen for the Tor command");
+        Equal(sc::CommandKeptFromExtensions(chosen, "Mod+Shift+U"), "", "and its default is free");
+    }
+
+    // Copy Clean Link's keys changed (#1045): the old ones are free for a
+    // password manager, and what a person chose for it stays.
+    {
+        Profile::ShortcutSettings chosen;
+        Equal(sc::ShortcutFor(chosen, "copy-clean-link"), "Mod+Shift+Option+L", "Copy Clean Link default");
+        Equal(sc::CommandWith(chosen, "Mod+Shift+L"), "", "Mod+Shift+L is free");
+        for (const char* keys : { "Mod+Shift+K", "Mod+Shift+L", "" }) {
+            chosen.keys = { { "copy-clean-link", keys } };
+            sc::Sanitize(chosen);
+            Equal(sc::ShortcutFor(chosen, "copy-clean-link"), keys, "its chosen keys stay");
+        }
+        // Windows gives it none: then nobody has the shared default's keys,
+        // and they can be chosen, for it or another command.
+        chosen.keys.clear();
+        sc::SetFrontEndDefaults({ { "copy-clean-link", "" } });
+        Equal(sc::ShortcutFor(chosen, "copy-clean-link"), "", "no keys on Windows");
+        Equal(sc::CommandWith(chosen, "Mod+Shift+Option+L"), "", "the shared default is not taken there");
+        auto given = sc::Assign(chosen, "reload", "Mod+Shift+Option+L");
+        Expect(given.ok && given.takenFrom.empty(), "free for another command");
+        given = sc::Assign(chosen, "copy-clean-link", "Mod+Shift+Option+L");
+        Expect(given.ok && given.takenFrom == "reload", "and for itself");
+        sc::Sanitize(chosen);
+        Equal(sc::ShortcutFor(chosen, "copy-clean-link"), "Mod+Shift+Option+L", "chosen keys stay on Windows");
+        sc::SetFrontEndDefaults({});
+    }
+
+    // Keys a person chose win over a default with the same keys, wherever the
+    // commands stand in the list (a newer Summit may give the keys to another).
+    {
+        Profile::ShortcutSettings chosen;
+        chosen.keys = { { "vertical-tabs", "Mod+Shift+Option+C" } };
+        sc::Sanitize(chosen);
+        Equal(sc::ShortcutFor(chosen, "vertical-tabs"), "Mod+Shift+Option+C", "chosen keys stay");
+        Equal(sc::ShortcutFor(chosen, "copy-markdown"), "", "the default gives way");
+        // Free today; a command that comes later in the list may get them.
+        chosen.keys = { { "preferences", "Mod+Option+PageDown" } };
+        sc::Sanitize(chosen);
+        Equal(sc::ShortcutFor(chosen, "preferences"), "Mod+Option+PageDown", "Preferences keeps its chosen keys");
+        // Two commands whose keys were swapped keep them.
+        chosen.keys = { { "new-tab", "Mod+L" }, { "focus-address", "Mod+T" } };
+        const auto swapped = chosen;
+        sc::Sanitize(chosen);
+        Expect(chosen == swapped, "swapped keys stay");
+        // Two chosen ones with the same keys: the first keeps them.
+        chosen.keys = { { "new-tab", "Mod+Shift+K" }, { "focus-address", "Mod+Shift+K" } };
+        sc::Sanitize(chosen);
+        Equal(sc::ShortcutFor(chosen, "new-tab"), "Mod+Shift+K", "the first of two chosen ones");
+        Equal(sc::ShortcutFor(chosen, "focus-address"), "", "the second of two chosen ones");
+    }
 
     // The profile keeps them, and drops what makes no sense.
     const auto dir = std::filesystem::temp_directory_path() / ("summit-shortcuts-" + std::to_string(getpid()));
@@ -154,6 +241,15 @@ int main()
         int holders = 0;
         for (const auto* command : sc::Editable()) holders += sc::ShortcutFor(loaded.shortcuts, command->id) == "Mod+L";
         Expect(holders == 1, "one command has Mod+L");
+    }
+    {
+        // Keys given to a command before a newer Summit had them as a default.
+        Profile::ShortcutSettings before;
+        before.keys = { { "preferences", "Mod+Option+PageDown" } };
+        sc::Sanitize(before);
+        Equal(sc::ShortcutFor(before, "preferences"), "Mod+Option+PageDown", "the user's keys stay");
+        Equal(sc::ShortcutFor(before, "next-space"), "", "the new default gives way");
+        Equal(sc::ShortcutFor(before, "previous-space"), "Mod+Option+PageUp", "the other default is there");
     }
     std::filesystem::remove_all(dir);
 

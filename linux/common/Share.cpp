@@ -108,7 +108,7 @@ void Browser::sharePage(Tab& tab)
     auto share = std::make_shared<ShareRequest>();
     share->tab = tab.id();
     share->title = tab.title();
-    share->url = protections().cleanForSharing(url);
+    share->url = sharingAddress(tab, false);
     delegate->showShareMenu(share);
 }
 
@@ -117,7 +117,7 @@ void Browser::emailPage(Tab& tab)
     const std::string url = tab.url();
     if (url.rfind("https://", 0) && url.rfind("http://", 0))
         return;
-    openExternal(tab, "mailto:?subject=" + MailtoEncode(tab.title()) + "&body=" + MailtoEncode(protections().cleanForSharing(url)), true, true);
+    openExternal(tab, "mailto:?subject=" + MailtoEncode(tab.title()) + "&body=" + MailtoEncode(sharingAddress(tab, false)), true, true);
 }
 
 void Browser::answerShare(ShareRequest& share, bool shared)
@@ -155,7 +155,7 @@ void Browser::shareChosen(const std::shared_ptr<ShareRequest>& share, const std:
         for (const auto& [fileName, bytes] : share->files) {
             const std::filesystem::path name = SharedFileName(fileName);
             std::filesystem::path path = folder / name;
-            for (int copy = 2; std::filesystem::exists(path) && copy < 1000; ++copy)
+            for (int copy = 2; std::filesystem::exists(path, error) && copy < 1000; ++copy)
                 path = folder / (name.stem().string() + " " + std::to_string(copy) + name.extension().string());
             std::ofstream output(path, std::ios::binary | std::ios::trunc);
             output.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));

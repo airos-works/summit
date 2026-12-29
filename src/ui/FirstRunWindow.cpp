@@ -16,7 +16,7 @@
 
 namespace summit {
 namespace {
-constexpr uint32 kRecommended = 'frrc', kCustomise = 'frcu', kNext = 'frnx', kBackStep = 'frbk', kMasterToggled = 'frms',
+constexpr uint32 kRecommended = 'frrc', kCustomize = 'frcu', kNext = 'frnx', kBackStep = 'frbk', kMasterToggled = 'frms',
     kImport = 'frim';
 
 BStringView* MakeTitle(const char* text)
@@ -47,7 +47,7 @@ BTextView* MakeText(const std::string& text, bool dim = false)
 }
 
 FirstRunWindow::FirstRunWindow(BWindow* parent, BMessenger application, BMessenger browser, const Profile& profile, bool first)
-    : BWindow(BRect(0, 0, 560, 440), "Set Up Summit", B_TITLED_WINDOW_LOOK, B_MODAL_SUBSET_WINDOW_FEEL,
+    : BWindow(BRect(0, 0, 560, 440), "Set up Summit", B_TITLED_WINDOW_LOOK, B_MODAL_SUBSET_WINDOW_FEEL,
         B_NOT_ZOOMABLE | B_NOT_RESIZABLE | B_AUTO_UPDATE_SIZE_LIMITS | B_ASYNCHRONOUS_CONTROLS | (first ? B_NOT_CLOSABLE : 0))
     , fApplication(application), fBrowser(browser), fFirst(first), fChoices(firstrun::Recommended(profile))
 {
@@ -59,16 +59,16 @@ FirstRunWindow::FirstRunWindow(BWindow* parent, BMessenger application, BMesseng
     // 0: welcome.
     auto* welcome = new BGroupView(B_VERTICAL, 10);
     BLayoutBuilder::Group<>(welcome)
-        .Add(MakeTitle(first ? "Welcome to Summit" : "Set Up Summit"))
+        .Add(MakeTitle(first ? "Welcome to Summit" : "Set up Summit"))
         .Add(MakeText(first ? "Summit is set up to protect your privacy: it blocks trackers and ads from other sites, adds "
                               "noise to fingerprinting and searches with DuckDuckGo. It makes a few connections of its own "
                               "(updates, filter lists, safety lists); none is made before you choose here."
                             : "Review Summit's own connections, the search engine, the protection level, passwords and the "
                               "default browser. Your current settings are chosen on every page."))
-        .Add(MakeText(first ? "Use Recommended Settings keeps exactly these defaults. Customise lets you choose the connections, "
+        .Add(MakeText(first ? "Use recommended settings keeps exactly these defaults. Customize lets you choose the connections, "
                               "the search engine, the protection level, importing, passwords and the default browser. You can "
-                              "change everything later in Preferences, or with File › Run Setup Again."
-                            : "Keep Current Settings changes nothing. Customise goes through the pages.", true))
+                              "change everything later in Settings, or with File › Run setup again."
+                            : "Keep current settings changes nothing. Customize goes through the pages.", true))
         .AddGlue();
     fCards->AddView(welcome);
 
@@ -127,7 +127,7 @@ FirstRunWindow::FirstRunWindow(BWindow* parent, BMessenger application, BMesseng
     BLayoutBuilder::Group<> others(rest);
     others.Add(MakeTitle("Bookmarks, passwords and links"))
         .AddGroup(B_HORIZONTAL, 8)
-            .Add(new BButton("first-run-import", "Import Bookmarks and History…", new BMessage(kImport)))
+            .Add(new BButton("first-run-import", "Import bookmarks and history…", new BMessage(kImport)))
             .AddGlue()
         .End()
         .Add(MakeText("From WebPositive, or from a bookmarks file another browser exported.", true))
@@ -153,8 +153,8 @@ FirstRunWindow::FirstRunWindow(BWindow* parent, BMessenger application, BMesseng
     fCards->AddView(rest);
 
     fBack = new BButton("first-run-back", "Back", new BMessage(kBackStep));
-    fSecondary = new BButton("first-run-customise", "Customise…", new BMessage(kCustomise));
-    fPrimary = new BButton("first-run-recommended", "Use Recommended Settings", new BMessage(kRecommended));
+    fSecondary = new BButton("first-run-customize", "Customize…", new BMessage(kCustomize));
+    fPrimary = new BButton("first-run-recommended", "Use recommended settings", new BMessage(kRecommended));
     fStep = new BStringView("first-run-step", "");
     BLayoutBuilder::Group<>(this, B_VERTICAL, 12)
         .SetInsets(B_USE_WINDOW_SPACING)
@@ -186,9 +186,9 @@ void FirstRunWindow::ShowPage(int32 page)
     if (page == 0) {
         if (!fBack->IsHidden(fBack)) fBack->Hide();
         if (fSecondary->IsHidden(fSecondary)) fSecondary->Show();
-        fSecondary->SetLabel("Customise…");
-        fSecondary->SetMessage(new BMessage(kCustomise));
-        fPrimary->SetLabel(fFirst ? "Use Recommended Settings" : "Keep Current Settings");
+        fSecondary->SetLabel("Customize…");
+        fSecondary->SetMessage(new BMessage(kCustomize));
+        fPrimary->SetLabel(fFirst ? "Use recommended settings" : "Keep current settings");
         fPrimary->SetMessage(new BMessage(kRecommended));
         fStep->SetText("");
     } else {
@@ -250,7 +250,7 @@ void FirstRunWindow::MessageReceived(BMessage* message)
 {
     switch (message->what) {
     case kRecommended: Finish(true); return;
-    case kCustomise: ShowPage(1); return;
+    case kCustomize: ShowPage(1); return;
     case kBackStep: ShowPage(std::max<int32>(0, fPage - 1)); return;
     case kNext:
         if (fPage + 1 < fCards->CountItems()) ShowPage(fPage + 1);

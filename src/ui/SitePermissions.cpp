@@ -1,6 +1,9 @@
 #include "SitePermissions.h"
+#include "AppNetwork.h"
 #include "core/Address.h"
+#include "core/ExtensionShortcut.h"
 #include "core/Profile.h"
+#include "core/Protocol.h"
 #include "FaviconCache.h"
 #include "Location.h"
 #include "Messages.h"
@@ -120,9 +123,9 @@ bool DeviceChooser(const std::string& permission)
 class DevicePermissionPicker final : public BWindow {
 public:
     DevicePermissionPicker(const BMessage& request, const std::string& question, BMessenger service)
-        : BWindow(BRect(0, 0, 380, 260), std::strcmp(request.GetString("permission", ""), "bluetooth") == 0 ? "Connect Bluetooth Device"
-            : std::strcmp(request.GetString("permission", ""), "usb") == 0 ? "Connect USB Device"
-            : std::strcmp(request.GetString("permission", ""), "hid") == 0 ? "Connect HID Device" : "Share Your Screen", B_FLOATING_WINDOW_LOOK, B_FLOATING_APP_WINDOW_FEEL,
+        : BWindow(BRect(0, 0, 380, 260), std::strcmp(request.GetString("permission", ""), "bluetooth") == 0 ? "Connect Bluetooth device"
+            : std::strcmp(request.GetString("permission", ""), "usb") == 0 ? "Connect USB device"
+            : std::strcmp(request.GetString("permission", ""), "hid") == 0 ? "Connect HID device" : "Share your screen", B_FLOATING_WINDOW_LOOK, B_FLOATING_APP_WINDOW_FEEL,
             B_NOT_ZOOMABLE | B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE)
         , fService(service)
         , fPermission(request.GetString("permission", ""))
@@ -308,7 +311,7 @@ public:
         }
         auto* remember = new BMenuField("remember", "Remember:", fDurations);
         auto* block = new BButton("block", "Block", new BMessage(kBlock));
-        auto* notNow = new BButton("not-now", "Not Now", new BMessage(B_QUIT_REQUESTED));
+        auto* notNow = new BButton("not-now", "Not now", new BMessage(B_QUIT_REQUESTED));
         auto* allow = new BButton("allow", "Allow", new BMessage(kAllow));
         BLayoutBuilder::Group<> layout(this, B_VERTICAL, B_USE_DEFAULT_SPACING);
         layout.SetInsets(B_USE_WINDOW_INSETS);
@@ -444,6 +447,14 @@ SitePermissionService::PromptKey SitePermissionService::KeyForPrompt(const std::
     return {permission, origin, permission == "screen" ? identifier : 0};
 }
 
+// Who asks: a site by its whole origin, an extension by its name, as its
+// origin is a row of letters.
+std::string SitePermissionService::Asker(const std::string& origin) const
+{
+    const auto name = fExtensionNames && IsExtensionPageURL(origin + "/") ? fExtensionNames(origin) : std::string();
+    return name.empty() ? origin : "The extension “" + ExtensionDisplayText(name) + "”";
+}
+
 // The question goes to the front of the asking page's window, and does not
 // stop the user from doing something else first: it floats, it is not modal.
 void SitePermissionService::Ask(const BMessage& request)
@@ -475,9 +486,19 @@ void SitePermissionService::Ask(const BMessage& request)
     }
     auto& waiting = fPrompts[key];
     waiting.push_back(identifier);
-    if (waiting.size() > 1) return;
+    fRequests[identifier] = request;
+    if (waiting.size() > 1) {
+        // One question for all; it shows over whichever page is in front.
+        if (const auto shown = fPromptWindows.find(key); shown != fPromptWindows.end())
+            if (BMessenger view; request.FindMessenger("view", &view) == B_OK) {
+                BMessage also(kPromptAlso);
+                also.AddMessenger("view", view);
+                shown->second.window.SendMessage(&also);
+            }
+        return;
+    }
     if (permission == "screen" || DeviceChooser(permission)) {
-        std::string question = origin + (permission == "bluetooth" ? " wants to connect to a Bluetooth device."
+        std::string question = Asker(origin) + (permission == "bluetooth" ? " wants to connect to a Bluetooth device."
             : permission == "usb" ? " wants to connect to a USB device."
             : permission == "hid" ? " wants to connect to a HID device."
             : " wants to see your screen.");
@@ -500,7 +521,7 @@ void SitePermissionService::Ask(const BMessage& request)
     }
     // The whole origin, scheme and port too (#433): http://bank.example is
     // not https://bank.example.
-    std::string text = origin + " " + Question(permission);
+    std::string text = Asker(origin) + " " + Question(permission);
     if (permission == "storage-access") {
         // A frame of another site (a sign-in or comments box) wants the
         // cookies it has on its own site (#141); as Safari asks.
@@ -521,7 +542,8 @@ void SitePermissionService::Ask(const BMessage& request)
               "Pages also use such connections to find out which programs you run.";
     if (permission == "geolocation" && HasSystemLocationService())
         text += "\n\nSummit asks the system's location service where you are: the place set in its settings, or one "
-            "found from the Wi-Fi networks nearby and your network address.";
+            "found from the Wi-Fi networks nearby and your network address."
+            + std::string(AppNetworkHasProxy() ? " The service does not use the proxy set in Summit." : "");
     else if (permission == "geolocation")
         text += "\n\nSummit asks BeaconDB (beacondb.net) where you are, from the Wi-Fi networks nearby and your "
             "network address.";
@@ -579,6 +601,7 @@ void SitePermissionService::Answered(const BMessage& message)
     if (std::find(found->second.begin(), found->second.end(), identifier) == found->second.end()) return;
     const auto identifiers = std::move(found->second);
     fPrompts.erase(found);
+    for (const uint64 identifier : identifiers) fRequests.erase(identifier);
     // Answered from elsewhere (AnswerOpenPrompt) while its window is open;
     // a window that answered is closing already.
     if (auto shown = fPromptWindows.find(key); shown != fPromptWindows.end()) {
@@ -659,6 +682,53 @@ int64 SitePermissionService::NextVisitEnd(const std::set<std::string>& openSites
     return next;
 }
 
+void SitePermissionService::PageLeft(const BMessenger* page)
+{
+    std::vector<BMessage> again;
+    for (auto prompt = fPrompts.begin(); prompt != fPrompts.end();) {
+        std::vector<uint64> kept, ended;
+        for (const uint64 identifier : prompt->second) {
+            BMessenger view;
+            const auto request = fRequests.find(identifier);
+            const bool known = request != fRequests.end() && request->second.FindMessenger("view", &view) == B_OK;
+            BLooper* looper = nullptr;
+            const bool left = known && (page ? view == *page : view.IsTargetLocal() && !view.Target(&looper));
+            (left ? ended : kept).push_back(identifier);
+        }
+        if (ended.empty()) { ++prompt; continue; }
+        // The question goes, and comes again for the others that wait for it.
+        for (const uint64 identifier : kept) again.push_back(fRequests[identifier]);
+        for (const uint64 identifier : prompt->second) fRequests.erase(identifier);
+        const auto key = prompt->first;
+        prompt = fPrompts.erase(prompt);
+        if (const auto shown = fPromptWindows.find(key); shown != fPromptWindows.end()) {
+            shown->second.window.SendMessage(B_QUIT_REQUESTED);
+            fPromptWindows.erase(shown);
+        }
+        const auto& permission = std::get<0>(key);
+        if (Tracing())
+            std::fprintf(stderr, "Summit permissions: the page that asked for %s is gone\n", permission.c_str());
+        if (auto context = fContext.lock())
+            for (const uint64 identifier : ended) {
+                if (permission == "screen" || DeviceChooser(permission))
+                    context->RespondToMediaPermissionRequest(identifier, false, "");
+                else
+                    context->RespondToPermissionRequest(identifier, false);
+            }
+    }
+    for (const auto& request : again) Ask(request);
+}
+
+void SitePermissionService::PageMoved(const BMessenger& from, const BMessenger& to)
+{
+    for (auto& [identifier, request] : fRequests)
+        if (BMessenger view; request.FindMessenger("view", &view) == B_OK && view == from) request.ReplaceMessenger("view", to);
+    BMessage moved(kPromptMoved);
+    moved.AddMessenger("view", from);
+    moved.AddMessenger("to", to);
+    for (const auto& [key, prompt] : fPromptWindows) prompt.window.SendMessage(&moved);
+}
+
 void SitePermissionService::Cancelled(const BMessage& message)
 {
     const uint64 identifier = message.GetUInt64("identifier", 0);
@@ -667,6 +737,7 @@ void SitePermissionService::Cancelled(const BMessage& message)
         auto request = std::find(identifiers.begin(), identifiers.end(), identifier);
         if (request == identifiers.end()) continue;
         identifiers.erase(request);
+        fRequests.erase(identifier);
         if (!identifiers.empty()) return;
         if (auto shown = fPromptWindows.find(found->first); shown != fPromptWindows.end()) {
             shown->second.window.SendMessage(B_QUIT_REQUESTED);

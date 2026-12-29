@@ -1,8 +1,11 @@
 #include "ContentBlockerPreferences.h"
+#include "FontSize.h"
+#include "EntryProblem.h"
 #include "core/ContentBlockerService.h"
 #include "FeatureMessages.h"
 #include "Messages.h"
 #include "core/ContentBlocker.h"
+#include "core/FilterListText.h"
 #include "core/Profile.h"
 #include <Alert.h>
 #include <Button.h>
@@ -50,45 +53,8 @@ constexpr uint32 kListToggled = 'cblt', kListSelected = 'cbls', kListInvoked = '
     kFiltersEdited = 'cbme', kApplyFilters = 'cbma', kRevertFilters = 'cbmr', kProblemSelected = 'cbmp', kTick = 'cbtk',
     kShowFilterLists = 'cbsm';
 
-// The annoyance switches (#337), as ContentBlockerService::SetSwitch names
-// them: cookie notices are hidden unless turned off, as in Brave.
-struct Switch {
-    const char* name;
-    const char* label;
-    const char* tip;
-};
-constexpr Switch kSwitches[] = {
-    { "cookie-notices", "Hide cookie notices", "Cookie notices are hidden, never answered: a site then treats you as not "
-        "having agreed. The shield button shows them again on a site." },
-    { "chat", "Hide chat widgets", "Support and sales chat bubbles." },
-    { "social", "Hide social media buttons and sign-in prompts", "Like and share buttons, embedded posts, and "
-        "“Sign in with Google” or Facebook prompts. Sign-in pages still work." },
-    { "notices", "Hide newsletter and open-in-app pop-ups", "Newsletter sign-up pop-ups, “Open in the app” banners and "
-        "requests to show notifications." },
-    { "embeds", "Click to load embedded videos and posts", "YouTube, Vimeo, X, Facebook, Instagram and TikTok players and posts "
-        "in other sites wait for a click, so those sites do not learn what you read (#469)." },
-};
-
-// "152,158".
-std::string Count(size_t value)
-{
-    std::string text = std::to_string(value);
-    for (int i = int(text.size()) - 3; i > 0; i -= 3) text.insert(size_t(i), ",");
-    return text;
-}
-
-// "2 Dec 2026, 10:04" (local time).
-std::string When(int64 when)
-{
-    static const char* const months[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
-    const time_t time = static_cast<time_t>(when);
-    struct tm local {};
-    if (when <= 0 || !localtime_r(&time, &local)) return "";
-    char text[64];
-    std::snprintf(text, sizeof(text), "%d %s %d, %02d:%02d", local.tm_mday, months[local.tm_mon], local.tm_year + 1900,
-        local.tm_hour, local.tm_min);
-    return text;
-}
+using filterlists::Count;
+using filterlists::When;
 
 const char* LevelHint(Level level)
 {
@@ -138,6 +104,7 @@ constexpr Category kCategoryOrder[] = { Category::Ads, Category::Privacy, Catego
 // What the Updated column says about a list.
 std::string UpdatedText(const ListState& state)
 {
+    if (!state.leftOut.empty()) return "Not in use";
     if (!state.error.empty()) return "Failed: " + state.error;
     if (state.source == "built-in") return "Built into Summit";
     if (state.source == "file") return state.updated ? "From a file, " + When(state.updated) : "From a file";
@@ -161,7 +128,7 @@ public:
 class ListColumn : public BStringColumn {
 public:
     explicit ListColumn(BMessenger target)
-        : BStringColumn("List", 290, 160, 1000, B_TRUNCATE_END), fTarget(target)
+        : BStringColumn("List", Scaled(290), Scaled(160), Scaled(1000), B_TRUNCATE_END), fTarget(target)
     {
         SetWantsEvents(true);
     }
@@ -304,14 +271,14 @@ FilterListsWindow::FilterListsWindow(BRect near, bool myFilters)
     // Lists.
     fLists = new BColumnListView("filter-lists", B_NAVIGABLE, B_FANCY_BORDER, true);
     fLists->AddColumn(new ListColumn(self), 0);
-    fLists->AddColumn(new BStringColumn("Rules", 80, 50, 140, B_TRUNCATE_END, B_ALIGN_RIGHT), 1);
-    fLists->AddColumn(new BStringColumn("Updated", 160, 80, 500, B_TRUNCATE_END), 2);
-    fLists->AddColumn(new BStringColumn("Licence", 220, 80, 600, B_TRUNCATE_END), 3);
+    fLists->AddColumn(new BStringColumn("Rules", Scaled(80), Scaled(50), Scaled(140), B_TRUNCATE_END, B_ALIGN_RIGHT), 1);
+    fLists->AddColumn(new BStringColumn("Updated", Scaled(160), Scaled(80), Scaled(500), B_TRUNCATE_END), 2);
+    fLists->AddColumn(new BStringColumn("Licence", Scaled(220), Scaled(80), Scaled(600), B_TRUNCATE_END), 3);
     fLists->SetSelectionMode(B_SINGLE_SELECTION_LIST);
     fLists->SetSortingEnabled(false);
     fLists->SetSelectionMessage(new BMessage(kListSelected));
     fLists->SetInvocationMessage(new BMessage(kListInvoked));
-    fLists->SetExplicitMinSize(BSize(560, 220));
+    fLists->SetExplicitMinSize(ScaledListSize(560, 220));
     fDetails = Hint("filter-list-details", "");
     fDetails->SetTruncation(B_TRUNCATE_END);
     fDetails->SetExplicitMinSize(BSize(100, B_SIZE_UNSET));
@@ -324,12 +291,12 @@ FilterListsWindow::FilterListsWindow(BRect near, bool myFilters)
     fUpdateOne->SetEnabled(false);
     fRemove = new BButton("filter-list-remove", "Remove", new BMessage(kRemoveList));
     fRemove->SetEnabled(false);
-    fUpdateAll = new BButton("filter-lists-update", "Update All Now", new BMessage(kUpdateAll));
+    fUpdateAll = new BButton("filter-lists-update", "Update all now", new BMessage(kUpdateAll));
     fAddress = new BTextControl("filter-list-address", "Add a list by address:", "", new BMessage(kAddList));
     fAddress->SetModificationMessage(new BMessage(kAddressEdited));
     fAdd = new BButton("filter-list-add", "Add", new BMessage(kAddList));
     fAdd->SetEnabled(false);
-    fAddFile = new BButton("filter-list-add-file", "Add from File…", new BMessage(kAddFile));
+    fAddFile = new BButton("filter-list-add-file", "Add from file…", new BMessage(kAddFile));
     auto* lists = new BGroupView("Lists", B_VERTICAL, 6);
     BLayoutBuilder::Group<>(lists).SetInsets(B_USE_WINDOW_SPACING)
         .Add(Hint("filter-lists-hint", "Summit blocks with the lists that are on. Lists for other languages and for "
@@ -358,7 +325,7 @@ FilterListsWindow::FilterListsWindow(BRect near, bool myFilters)
     fFilters->SetFontAndColor(be_fixed_font);
     fFilters->SetDoesUndo(true);
     auto* filtersScroll = new BScrollView("my-filters-scroll", fFilters, 0, true, true);
-    filtersScroll->SetExplicitMinSize(BSize(400, 200));
+    filtersScroll->SetExplicitMinSize(ScaledListSize(400, 200));
     fProblemsTitle = new BStringView("my-filters-problems-title", "");
     fProblems = new BListView("my-filters-problems");
     fProblems->SetSelectionMessage(new BMessage(kProblemSelected));
@@ -368,7 +335,7 @@ FilterListsWindow::FilterListsWindow(BRect near, bool myFilters)
     fApply->SetEnabled(false);
     fRevert = new BButton("my-filters-revert", "Revert", new BMessage(kRevertFilters));
     fRevert->SetEnabled(false);
-    auto* filters = new BGroupView("My Filters", B_VERTICAL, 6);
+    auto* filters = new BGroupView("My filters", B_VERTICAL, 6);
     BLayoutBuilder::Group<>(filters).SetInsets(B_USE_WINDOW_SPACING)
         .Add(Hint("my-filters-hint", "Your own rules, one per line, as uBlock Origin writes them: ||ads.example.com^ "
             "blocks a server,"))
@@ -459,7 +426,7 @@ void FilterListsWindow::Refresh()
     if (!fNote.empty()) text = fNote;
     else if (!status.error.empty()) text = status.error;
     else if (!status.activity.empty()) text = status.activity;
-    else if (status.level == Level::Off) text = "Blocking is off in normal windows (Preferences › Privacy); private and Tor windows block at Standard.";
+    else if (status.level == Level::Off) text = "Blocking is off in normal windows (Settings › Privacy); private and Tor windows block at Standard.";
     else if (status.active) text = Count(status.networkRules + status.hidingRules) + " rules in use.";
     else text = "The lists are not in use yet.";
     if (text != fStatus->Text()) fStatus->SetText(text.c_str());
@@ -570,7 +537,9 @@ void FilterListsWindow::ShowSelected()
             for (const auto& language : list.languages) languages += (languages.empty() ? "" : ", ") + language;
             details += " · for " + languages;
         }
-        if (!state->error.empty())
+        if (!state->leftOut.empty())
+            more = state->leftOut;
+        else if (!state->error.empty())
             more = "The last update failed (" + state->error + "); the copy from before is in use.";
         else if (state->source == "file")
             more = "Added from a file.";
@@ -637,6 +606,7 @@ void FilterListsWindow::AddByAddress()
     if (name.empty()) {
         fNote = error.empty() ? "Summit cannot fetch a list from that address." : error;
         fStatus->SetText(fNote.c_str());
+        AnnounceText(fNote);
         return;
     }
     fNote.clear();
@@ -657,6 +627,7 @@ void FilterListsWindow::AddFile(const BMessage& message)
     if (name.empty()) {
         fNote = error.empty() ? std::string(path.Leaf()) + " is not a filter list or hosts file." : error;
         fStatus->SetText(fNote.c_str());
+        AnnounceText(fNote);
         return;
     }
     fNote.clear();
@@ -812,7 +783,7 @@ constexpr ShieldField kShieldFields[] = {
     { "crosssitecookies", "Cross-site cookies allowed" },
     { "blockeroff", "Blocking off" },
     { "fingerprintingoff", "Fingerprinting protection off" },
-    { "readeralways", "Always in Reader" },
+    { "readeralways", "Always in reader" },
 };
 
 std::string FieldKey(const char* name)
@@ -848,13 +819,16 @@ ContentBlockerPreferences::ContentBlockerPreferences(BMessenger owner)
     fWebFonts->SetToolTip("Blocked fonts save data on font-heavy sites; icons drawn with a font may show as boxes. "
         "The shield button chooses for one site.");
     fHint = Hint("content-blocking-hint", "");
-    for (const auto& entry : kSwitches) {
+    auto addSwitch = [this](const char* name, const char* label, const char* tip) {
         auto* message = new BMessage(kSwitchToggled);
-        message->AddString("name", entry.name);
-        auto* box = new BCheckBox((std::string("content-blocking-") + entry.name).c_str(), entry.label, message);
-        box->SetToolTip(entry.tip);
-        fSwitches[entry.name] = box;
-    }
+        message->AddString("name", name);
+        auto* box = new BCheckBox((std::string("content-blocking-") + name).c_str(), label, message);
+        box->SetToolTip(tip);
+        fSwitches[name] = box;
+    };
+    for (const auto& entry : filterlists::HidingSwitches()) addSwitch(entry.name, entry.label, entry.text);
+    addSwitch("embeds", "Click to load embedded videos and posts", "YouTube, Vimeo, X, Facebook, Instagram and TikTok players and posts "
+        "in other sites wait for a click, so those sites do not learn what you read (#469).");
     fStatus = new BStringView("content-blocking-status", "");
     fStatus->SetTruncation(B_TRUNCATE_END);
     fStatus->SetExplicitMinSize(BSize(100, B_SIZE_UNSET));
@@ -863,15 +837,15 @@ ContentBlockerPreferences::ContentBlockerPreferences(BMessenger owner)
     fDetails->SetTruncation(B_TRUNCATE_END);
     fDetails->SetExplicitMinSize(BSize(100, B_SIZE_UNSET));
     fDetails->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
-    fShowLists = new BButton("content-blocking-lists", "Filter Lists…", new BMessage(kShowLists));
-    fUpdate = new BButton("content-blocking-update", "Update Now", new BMessage(kUpdate));
+    fShowLists = new BButton("content-blocking-lists", "Filter lists…", new BMessage(kShowLists));
+    fUpdate = new BButton("content-blocking-update", "Update now", new BMessage(kUpdate));
     fSites = new BColumnListView("content-blocking-sites", B_NAVIGABLE, B_FANCY_BORDER, true);
-    fSites->AddColumn(new BStringColumn("Site", 200, 80, 600, B_TRUNCATE_MIDDLE), 0);
-    fSites->AddColumn(new BStringColumn("Changed", 280, 80, 800, B_TRUNCATE_END), 1);
+    fSites->AddColumn(new BStringColumn("Site", Scaled(200), Scaled(80), Scaled(600), B_TRUNCATE_MIDDLE), 0);
+    fSites->AddColumn(new BStringColumn("Changed", Scaled(280), Scaled(80), Scaled(800), B_TRUNCATE_END), 1);
     fSites->SetSelectionMessage(new BMessage(kSiteSelected));
     fSites->SetSelectionMode(B_SINGLE_SELECTION_LIST);
     fSites->SetSortingEnabled(false);
-    fSites->SetExplicitMinSize(BSize(470, 70));
+    fSites->SetExplicitMinSize(ScaledListSize(470, 70));
     fSiteRemove = new BButton("content-blocking-remove", "Remove", new BMessage(kSiteRemove));
     fSiteRemove->SetEnabled(false);
     BLayoutBuilder::Group<>(this)
@@ -955,19 +929,7 @@ void ContentBlockerPreferences::ShowStatus()
     if (!status.error.empty()) {
         details = status.error;
     } else {
-        size_t on = 0, failed = 0;
-        int64 updated = 0;
-        for (const auto& state : service.Lists()) {
-            if (!state.enabled) continue;
-            ++on;
-            failed += !state.error.empty();
-            if (state.source == "downloaded") updated = std::max(updated, state.updated);
-        }
-        details = std::to_string(on) + (on == 1 ? " list on" : " lists on");
-        details += updated ? ", updated " + When(updated) : ", as built into Summit";
-        if (failed) details += failed == 1 ? "; 1 failed to update (see Filter Lists…)" : "; " + std::to_string(failed)
-            + " failed to update (see Filter Lists…)";
-        details += ".";
+        details = filterlists::Summary(service.Lists());
     }
     if (text != fStatus->Text()) fStatus->SetText(text.c_str());
     if (details != fDetails->Text()) fDetails->SetText(details.c_str());
@@ -1228,7 +1190,7 @@ bool RegionalOfferNotice(BMessage& notice)
     for (const bool accept : { true, false }) {
         BMessage answer(kRegionalListsAnswer);
         answer.AddBool("accept", accept);
-        notice.AddString("button", accept ? "Turn On" : "No Thanks");
+        notice.AddString("button", accept ? "Turn on" : "No thanks");
         notice.AddMessage("reply", &answer);
     }
     return true;

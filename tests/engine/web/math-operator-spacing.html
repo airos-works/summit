@@ -1,0 +1,45 @@
+<!doctype html>
+<title>Spacing belongs to the whole MathML row item</title>
+<style>math { font-size: 24px } mo { border: 2px solid; padding: 3px }</style>
+<math>
+  <mn id="before">0</mn>
+  <mrow id="group">
+    <mpadded><mrow><msub><mo id="op" lspace="13px" rspace="21px">+</mo><mn>2</mn></msub></mrow></mpadded>
+    <mrow style="position:relative; overflow:scroll; width:0; height:0">
+      <mrow id="space"><mspace width="5px"/><mtext> </mtext></mrow>
+    </mrow>
+  </mrow>
+  <mn id="after">1</mn>
+</math>
+<math dir="rtl">
+  <mn id="first">1</mn>
+  <mfrac id="fraction"><mo lspace="18px" rspace="11px">+</mo><mi>x</mi></mfrac>
+  <mn id="last">0</mn>
+</math>
+<script>
+try {
+    function rect(id) { return document.getElementById(id).getBoundingClientRect(); }
+    function same(actual, expected, label) {
+        if (Math.abs(actual - expected) > 0.5)
+            throw new Error(label + " expected " + expected + ", got " + actual);
+    }
+    function gaps(start, end) {
+        same(rect("group").left - rect("before").right, start, "leading gap");
+        same(rect("after").left - rect("group").right, end, "trailing gap");
+    }
+    gaps(13, 21);
+    const width = rect("op").width;
+    op.setAttribute("lspace", "30px");
+    gaps(30, 21);
+    same(rect("op").width, width, "operator border box");
+    const second = document.createElementNS("http://www.w3.org/1998/Math/MathML", "mo");
+    second.textContent = "=";
+    space.appendChild(second);
+    gaps(0, 0);
+    second.remove();
+    gaps(30, 21);
+    same(rect("first").left - rect("fraction").right, 18, "RTL leading gap");
+    same(rect("fraction").left - rect("last").right, 11, "RTL trailing gap");
+    document.title = "PASS";
+} catch (error) { document.title = "FAIL " + error.message; }
+</script>

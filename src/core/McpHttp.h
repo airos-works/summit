@@ -28,8 +28,9 @@ struct HttpOptions {
     // Client approval (#648, McpClients.h): whether new clients on this
     // computer are asked too (other computers' always are), and the
     // question to the user, which returns whether the session may go on
-    // (having recorded the answer with Clients::Approve). Without approve
-    // nobody is asked.
+    // (having recorded the answer with Clients::Approve). Close the question
+    // within a second of Caller::gone, and record no answer after it (#838).
+    // Without approve nobody is asked.
     bool askLocalClients = false;
     std::function<bool(const Caller&)> approve;
 };
@@ -43,6 +44,8 @@ struct HttpRequest {
     bool keepAlive = true;
     // The client's address (the transport's, empty in tests).
     std::string peer;
+    // For Caller::gone (the transport's).
+    std::function<bool()> gone {};
 };
 
 // Parses one request from the front of buffer (which then holds what came

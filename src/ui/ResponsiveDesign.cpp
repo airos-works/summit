@@ -147,7 +147,7 @@ ResponsiveBar::ResponsiveBar()
     fShownSize->SetHighUIColor(B_FAILURE_COLOR);
     fShownSize->SetToolTip("The window is too small for this size: the page is shown smaller, and its viewport is too");
     auto* exit = new BButton("responsive-exit", "Exit", new BMessage(kResponsiveDesign));
-    exit->SetToolTip("Exit Responsive Design Mode");
+    exit->SetToolTip("Exit responsive design mode");
     BLayoutBuilder::Group<>(this).SetInsets(8, 3, 8, 3)
         .Add(new BMenuField("responsive-device", "Device:", fDevices))
         .Add(fWidth)

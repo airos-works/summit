@@ -278,6 +278,107 @@ the switch. Steps 5, 6 and 7 are to do.
 | `in-process` | step 1: each frame's layer changes are encoded, decoded and applied in the web process, then composited there |
 | `1` | step 2: composited in the GPU process; `in-process` when the web process gets no GPU process |
 
+On air/OS with `1`, neither a spare nor its first composited page needs a
+local EGL display. The compositor opens its stream to the GPU process and
+sends CPU tiles. Remote WebGL, including workers, and opt-in remote WebGPU
+can draw without a local GL context. An image bitmap or a WebGL readback uses
+a CPU buffer if the process has no display yet. An accelerated 2D canvas,
+local WebGL or fallback to local compositing still opens the display. A
+local texture then gets a context in its share group on the compositor
+thread before the first frame that reads it. `SUMMIT_EAGER_GPU_DISPLAY=1`
+still requests a display at startup.
+
+**Device check, 29 December 2026.** Serve
+[`deferred-display.html`](../tests/fixtures/gpu/deferred-display.html) over
+HTTP. Start a fresh Summit with that page, `--testing`,
+`SUMMIT_GPU_PROCESS_COMPOSITING=1` and `SUMMIT_GPU_DISPLAY_TRACE=1`. Set
+`MCP_URL` and `MCP_TOKEN` for Summit and run
+[`python3 tools/haiku-vm/test-gpu-display.py`](../tools/haiku-vm/test-gpu-display.py)
+with Pillow installed. It checks both the trace and the frame presented to
+the view. The first two rectangles are green and blue. The button adds a
+yellow one and only then should the web process make its display.
+
+On an Intel Iris Xe Detachable running air/OS hrev60207+5087, the previous
+build (063a60672) opened `/dev/dri/renderD128` twice in the first web
+process before the button. With the change, `fdinfo` showed no graphics
+device there and `listimage` showed neither Mesa's EGL driver nor Intel's
+Vulkan driver until the button. The spare stayed clear, including when it
+took a tab with animated CSS. The plain page and the 14-canvas test picture
+matched the old build pixel for pixel with the switch off and on, comparing
+each mode against itself.
+
+- In six fresh launches (three per setting, ordered off/on/on/off/off/on
+  for `SUMMIT_EAGER_GPU_DISPLAY`), the first web process of a plain page
+  with a fixed layer had a median 52.2 MiB allocated with deferred EGL and
+  88.3 MiB with eager EGL. These are sums of the `alloc.` column of
+  `listarea` two seconds after launch. They include shared areas.
+- The WebGL process and packing fixtures passed 53 and 45 checks. Ending
+  the GPU process delivered loss and restoration in the same web process.
+  The WebGPU fixture passed before and after a restart with a
+  `willReadFrequently` sampling canvas.
+- Losing the remote compositor's GL context before or after drawing frame
+  seven recovered in about 40 ms without local EGL. Repeated loss or
+  refusal fell back to local compositing in about 1.1 s. All four runs
+  returned to 60 fps.
+- The hardware decoder still opened the render device while playing a
+  1080p clip. With `SUMMIT_HARDWARE_VIDEO=0` the web process held no graphics
+  descriptors and the clip played at 30 fps. The web process still has
+  permission to open the device.
+
+**Testing without device access.** On air/OS with `restrict_team()`, repeat
+the test above with these extra settings and pass `--no-gpu-devices` to
+the script.
+
+```sh
+export SUMMIT_TEAM_RESTRICTIONS=test SUMMIT_TEST_WEB_NO_GPU=1
+export SUMMIT_CANVAS_ACCELERATION=0 SUMMIT_HARDWARE_VIDEO=0
+```
+
+The first line removes the web process's grants for graphics and decoder
+devices, Mesa's cache and driver settings in the restriction self-test only.
+It also checks that opening the device nodes fails with access denied. The
+second line selects CPU canvases and software video decoding. All three
+rectangles should be visible without opening a local display. The test
+requires a successful probe of at least one device. A system without
+`restrict_team()` or a recognised device cannot pass it.
+
+On the Detachable, both the page and the spare got access denied for
+`/dev/dri/renderD128`, `/dev/dri/card0` and `/dev/graphics/framebuffer`.
+The GPU process held the graphics descriptors. The 98 WebGL checks, the
+WebGPU test and 1080p playback still worked, including after ending the GPU
+process. The denial check failed as expected with the normal policy,
+`=log`, and `=test` without the extra switch.
+
+**A reset between frames.** An unrelated offscreen read can be the first
+work to notice that the raster thread has replaced its context. The queue
+tells the page and workers about the reset without waiting for another
+frame. An idle 2D canvas can then send `contextlost` and `contextrestored`
+(#867). If a saved copy survived (#933), the canvas instead gives its layer
+a fresh texture. Reading a pixel from the saved copy does not check what
+the layer displayed.
+
+Repeat the device check with `SUMMIT_CANVAS_RASTER_LOSE_AFTER=40` in a
+fresh process for each case, with local 2D acceleration enabled.
+
+- Use [canvas-recovery.html](../tests/fixtures/gpu/canvas-recovery.html) and
+  `--raster-loss`. The page and a worker each restore an idle canvas.
+  A second canvas cancels restoration. The three rectangles should change
+  from red, red and blue to green, the page background and blue.
+- Set `SUMMIT_KEEP_STILL_CANVASES=1` and use
+  [canvas-still-loss.html](../tests/fixtures/canvas-still-loss.html) with
+  `--still-canvas`. The script checks the forced reset and samples the red
+  picture in the presented frame. The page checks readback and no events.
+
+On the Detachable, 063a60672 left the first page waiting until another
+repaint. On the second, a pixel read red but the picture disappeared.
+Both tests passed with the fix, with remote compositing off and on.
+
+With `SUMMIT_REQUIRE_WEB_USER` set, the renderer also leaves Media Kit
+add-on discovery to the first media type query. Check the spare before
+and after `video.canPlayType("audio/mp4")`. The first query can now pay
+the enumeration cost. Playback, font access and device restrictions remain
+open in #524.
+
 `SUMMIT_GPU_PROCESS_COMPOSITING_TRACE=1` prints once a second what the
 encoding and the frames cost.
 
@@ -335,8 +436,8 @@ first one held in all of 18 kills, back after 0.57 to 1.24 s.
 
 With `=1` the web process paints its tiles on the CPU. Pictures and WebGL
 frames (shared bitmaps from the GPU process) are copied as they are.
-Accelerated 2D canvases are still drawn and read back in the web process, so
-it still opens the GPU device. Video pictures go as planes, see below.
+An accelerated 2D canvas still needs the GPU device for drawing and
+readback in the web process. Video pictures go as planes, see below.
 
 Damage, direct present (step 3), WebGL frames by identifier (step 4) and
 tiles that follow an animation came next; see the section after the

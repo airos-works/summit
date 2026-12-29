@@ -1,8 +1,10 @@
-// Preferences › General › Browsing: the tools of common/PageTools.cpp (#719,
+// Preferences › Browsing › Pages: the tools of common/PageTools.cpp (#719,
 // #720, #732, #739), and the video codecs (common/VideoCodecs.h). docs/linux.md.
 #include "BrowserWindow.h"
+#include "common/SpellingLanguages.h"
 
 #include <QCheckBox>
+#include <QComboBox>
 #include <QDialog>
 #include <QFormLayout>
 #include <QHBoxLayout>
@@ -46,32 +48,62 @@ static void addVideoCodecRow(QWidget* parent, QFormLayout* form)
     Browser::shared().videoCodecs().check();
 }
 
+static void addRow(QWidget* parent, QFormLayout* form, const QString& title, const QString& more, bool& (*setting)(summit::Profile&))
+{
+    auto* box = new QCheckBox(title, parent);
+    box->setToolTip(more);
+    box->setChecked(setting(Browser::shared().profile()));
+    QObject::connect(box, &QCheckBox::toggled, box, [setting](bool on) {
+        setting(Browser::shared().profile()) = on;
+        Browser::shared().applySettings();
+        Browser::shared().saveSoon();
+    });
+    form->addRow(box);
+}
+
 void addPageToolRows(QWidget* parent, QFormLayout* form)
 {
     using Profile = summit::Profile;
-    auto add = [&](const QString& title, const QString& more, bool& (*setting)(Profile&)) {
-        auto* box = new QCheckBox(title, parent);
-        box->setToolTip(more);
-        box->setChecked(setting(Browser::shared().profile()));
-        QObject::connect(box, &QCheckBox::toggled, box, [setting](bool on) {
-            setting(Browser::shared().profile()) = on;
-            Browser::shared().applySettings();
-            Browser::shared().saveSoon();
-        });
-        form->addRow(box);
-    };
-    add(QStringLiteral("Move playing videos to Picture in Picture when leaving their tab"),
-        QStringLiteral("Videos with sound and video calls. View > Automatic Picture in Picture on This Site has exceptions."),
+    addRow(parent, form, QStringLiteral("Move playing videos to Picture in Picture when leaving their tab"),
+        QStringLiteral("Videos with sound and video calls. Exceptions: View › This Site › Automatic Picture in Picture on This Site."),
         [](Profile& profile) -> bool& { return profile.autoPictureInPicture.enabled; });
-    add(QStringLiteral("Show a Search button at selected text"), {}, [](Profile& profile) -> bool& { return profile.selectionSearchButton; });
-    add(QStringLiteral("Hide the toolbar while scrolling down"), QStringLiteral("It comes back when you scroll up or point at the window's top edge."),
-        [](Profile& profile) -> bool& { return profile.hideToolbarWhileScrolling; });
-    add(QStringLiteral("Dark pages"),
-        QStringLiteral("With dark colours, sites without a dark version of their own are shown dark. View > Dark Page on This Site has exceptions."),
-        [](Profile& profile) -> bool& { return profile.darkPages.enabled; });
-    add(QStringLiteral("Show help on videos that cannot be played"), QStringLiteral("When this computer has no codec for them."),
+    addRow(parent, form, QStringLiteral("Show a Search button at selected text"), {},
+        [](Profile& profile) -> bool& { return profile.selectionSearchButton; });
+    addRow(parent, form, QStringLiteral("Show help on videos that cannot be played"), QStringLiteral("When this computer has no codec for them."),
         [](Profile& profile) -> bool& { return profile.videoHelp; });
     addVideoCodecRow(parent, form);
+}
+
+void addLookRows(QWidget* parent, QFormLayout* form)
+{
+    using Profile = summit::Profile;
+    addRow(parent, form, QStringLiteral("Hide the toolbar while scrolling down"),
+        QStringLiteral("It comes back when you scroll up or point at the window's top edge."),
+        [](Profile& profile) -> bool& { return profile.hideToolbarWhileScrolling; });
+    addRow(parent, form, QStringLiteral("Dark pages"),
+        QStringLiteral("With dark colors, sites without a dark version of their own are shown dark. Exceptions: View › This Site › Dark Page on This Site."),
+        [](Profile& profile) -> bool& { return profile.darkPages.enabled; });
+}
+
+void addSpellingLanguageRow(QFormLayout* form, QCheckBox* spelling)
+{
+    const auto& chosen = Browser::shared().profile().spellingLanguage;
+    auto* languages = new QComboBox(spelling->parentWidget());
+    for (const auto& [id, name] : desktop::SpellingChoices(chosen)) {
+        languages->addItem(QString::fromStdString(name), QString::fromStdString(id));
+        if (id == chosen)
+            languages->setCurrentIndex(languages->count() - 1);
+    }
+    if (languages->count() == 1)
+        languages->setToolTip(QStringLiteral("No dictionary is installed. Your system’s software has them, as Hunspell dictionaries."));
+    languages->setEnabled(spelling->isChecked());
+    QObject::connect(spelling, &QCheckBox::toggled, languages, &QWidget::setEnabled);
+    QObject::connect(languages, &QComboBox::currentIndexChanged, languages, [languages] {
+        Browser::shared().profile().spellingLanguage = languages->currentData().toString().toStdString();
+        Browser::shared().applySettings();
+        Browser::shared().saveSoon();
+    });
+    form->addRow(QStringLiteral("Spelling language:"), languages);
 }
 
 } // namespace summit::kde

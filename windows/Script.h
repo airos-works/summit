@@ -12,6 +12,7 @@ using PageAnswer = std::function<void(Tab&, std::optional<std::string>)>;
 // parameters; it returns a string. `done` is not called when the tab is gone,
 // and gets nullopt when the page refused or failed.
 void callPage(Tab&, std::string_view body, const std::vector<std::pair<const wchar_t*, std::string>>& arguments, PageAnswer done);
+// Like the others here it runs in a task of its own, without a user gesture.
 // An expression as the page scripts of src/core are.
 void askPage(Tab&, std::string_view expression, PageAnswer done);
 
@@ -22,6 +23,11 @@ bool ownWorlds();
 
 // The tab with this id in any window.
 Tab* tabWithID(int64_t id);
+
+// BlockElement.cpp (#907): Block Element… of a page's menu, from a point in
+// the pixels of the page's window.
+bool canBlockElement(const Tab&);
+void blockElement(Tab&, POINT at);
 
 // SearchEngines.cpp: Add Search Engine for a page that describes its own (#721).
 void addPageEngine(Window&);

@@ -37,7 +37,7 @@ LRESULT CALLBACK frameProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l)
         if (LOWORD(w)) SendMessageW(window->hwnd, WM_NCACTIVATE, TRUE, 0);
         return 0;
     case WM_SETFOCUS:
-        if (window->preview.tab && window->preview.tab->child) SetFocus(window->preview.tab->child);
+        if (window->preview.tab && window->preview.tab->child && !window->preview.tab->failed) SetFocus(window->preview.tab->child);
         return 0;
     case WM_CTLCOLORBTN:
         SetDCBrushColor(HDC(w), window->colors().bar);
@@ -70,12 +70,13 @@ void registerClasses()
 }
 }
 
-bool Window::previewClick() const
+bool Window::previewClick(WKNavigationActionRef action) const
 {
-    if (compact || GetTickCount64() - lastClick.time > 1500 || lastClick.middle || lastClick.ctrl) return false;
+    const auto click = clickOf(action);
+    if (compact || !click.time || click.middle || click.ctrl) return false;
     switch (ParsePreviewClick(app.profile.tabPreferences.linkPreviewClick)) {
-    case PreviewClick::Shift: return lastClick.shift && !lastClick.alt;
-    case PreviewClick::Alt: return lastClick.alt && !lastClick.shift;
+    case PreviewClick::Shift: return click.shift && !click.alt;
+    case PreviewClick::Alt: return click.alt && !click.shift;
     case PreviewClick::Off: break;
     }
     return false;
@@ -99,7 +100,7 @@ bool Window::previewLink(Tab& source, const std::string& link)
     for (auto popup : { preview.shade, preview.frame }) SetWindowLongPtrW(popup, GWLP_USERDATA, LONG_PTR(this));
     const DWORD corner = 2; // DWMWCP_ROUND, Windows 11
     DwmSetWindowAttribute(preview.frame, 33, &corner, sizeof(corner));
-    for (auto [id, name] : { std::pair { KeepTab, L"&Open as Tab" }, { KeepSplit, L"&Split" }, { ClosePreview, L"&Close" } }) {
+    for (auto [id, name] : { std::pair { KeepTab, L"&Open as tab" }, { KeepSplit, L"&Split" }, { ClosePreview, L"&Close" } }) {
         preview.buttons[id - 1] = CreateWindowExW(0, L"BUTTON", name, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 0, 0, 0, 0,
             preview.frame, HMENU(INT_PTR(id)), instance, nullptr);
         SendMessageW(preview.buttons[id - 1], WM_SETFONT, WPARAM(smallFont), FALSE);
@@ -107,11 +108,12 @@ bool Window::previewLink(Tab& source, const std::string& link)
     themeDialog(preview.frame, dark);
     preview.tab = std::make_unique<Tab>(*this, PageRecord {});
     preview.tab->opener = source.id;
+    preview.tab->joinVisit(source, url);
     layoutPreview();
     preview.tab->navigate(url);
     ShowWindow(preview.shade, SW_SHOWNA);
     ShowWindow(preview.frame, SW_SHOW);
-    if (preview.tab->child) SetFocus(preview.tab->child);
+    SetFocus(preview.tab->child && !preview.tab->failed ? preview.tab->child : preview.frame);
     return true;
 }
 
@@ -184,7 +186,7 @@ void Window::closePreview()
     }
     if (!closing) {
         SetActiveWindow(hwnd);
-        if (tab() && tab()->child) SetFocus(tab()->keys());
+        if (tab() && tab()->child) tab()->focus();
     }
 }
 
@@ -218,7 +220,7 @@ bool Window::previewKey(const MSG& msg)
         for (int i = 0; i < 3; ++i) if (GetFocus() == preview.buttons[i]) at = i;
         at += shift ? -1 : 1;
         if (at == -2) at = 2;
-        SetFocus(at < 0 || at > 2 ? preview.tab->child : preview.buttons[at]);
+        SetFocus(at < 0 || at > 2 ? preview.tab->failed ? preview.frame : preview.tab->child : preview.buttons[at]);
     } else if (!inPage && msg.wParam == VK_RETURN) SendMessageW(msg.hwnd, BM_CLICK, 0, 0);
     else return false;
     return true;

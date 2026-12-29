@@ -53,7 +53,7 @@ void Tab::probeReader()
         tab.readerAvailable = true;
         tab.window.noticeChanged(tab);
         // Private windows start from the defaults (#463).
-        if (tab.window.privateMode || !tab.readerShown.empty()) return;
+        if (tab.unrecorded() || !tab.readerShown.empty()) return;
         const auto& shields = tab.window.app.profile.siteShields;
         if (const auto found = shields.find(CrossSiteCookieSite(tab.record.url)); found != shields.end() && found->second.readerAlways) open(tab, true);
     });
@@ -77,7 +77,7 @@ bool Window::readerAlways() const
 void Window::setReaderAlways(bool on)
 {
     const auto site = CrossSiteCookieSite(tab()->record.url);
-    if (site.empty() || privateMode) return;
+    if (site.empty() || unrecorded()) return;
     auto& shields = app.profile.siteShields;
     shields[site].readerAlways = on;
     if (shields[site].empty()) shields.erase(site);
@@ -91,7 +91,7 @@ void Window::readerMenu(POINT point)
 {
     PopupMenu menu;
     menu.add(tab()->readerActive ? L"Leave &Reader view" : L"&Reader view", [this] { tab()->toggleReader(); });
-    menu.add(L"&Always use Reader on this site", [this] { setReaderAlways(!readerAlways()); }, !privateMode, readerAlways());
+    menu.add(L"&Always use Reader on this site", [this] { setReaderAlways(!readerAlways()); }, !unrecorded(), readerAlways());
     menu.show(hwnd, point);
 }
 }

@@ -482,12 +482,20 @@ bool SummitFileReader::readPackets()
     traceReader(this, "metadata: %s%s, %.3f s", video >= 0 ? "video" : "", audio >= 0 ? " audio" : "", m_duration.load());
     schedule();
 
+    // A 4K60 file can use up a 1 MiB range in half a second. Under
+    // disk load even a loopback range can take several seconds (#1147).
+    // Keep a deeper queue of compressed packets for UHD, without raising
+    // the limits on decoded surfaces, audio or ordinary video.
+    const bool uhd = video >= 0 && static_cast<int64_t>(m_tracks[0].width) * m_tracks[0].height >= 3840 * 2160;
+    const size_t byteLimit = (uhd ? 24 : 8) * 1024 * 1024;
+    const size_t packetLimit = uhd ? 1152 : 384;
+    auto full = [&] { return m_bytes >= byteLimit || m_packets.size() >= packetLimit; };
     while (!m_stop) {
         std::unique_lock lock(m_mutex);
-        if (readerTraceFile() && !m_stop && !m_seek && !m_eof && (m_bytes >= 8 * 1024 * 1024 || m_packets.size() >= 384))
+        if (readerTraceFile() && !m_stop && !m_seek && !m_eof && full())
             traceReader(this, "reader full: %zu packets, %zu bytes", m_packets.size(), m_bytes);
         m_wake.wait(lock, [&] {
-            return m_stop || m_seek || (!m_eof && m_bytes < 8 * 1024 * 1024 && m_packets.size() < 384);
+            return m_stop || m_seek || (!m_eof && !full());
         });
         if (m_stop) return true;
         auto generation = m_generation;

@@ -34,7 +34,7 @@ void Window::toggleMedia()
         return;
     }
     if (GetTickCount64() - closedAt < 250) return;
-    showBars();
+    needBars();
     RECT client;
     GetClientRect(hwnd, &client);
     const int width = client.right;
@@ -60,7 +60,9 @@ void Window::mediaChanged()
         else layout();
     }
     invalidate();
+    sideMediaChanged();
     if (media) media->refresh();
+    systemMediaChanged();
 }
 
 bool Window::playPause(int command)
@@ -94,6 +96,7 @@ MediaPanel::MediaPanel(Window& window, RECT anchor) : fWindow(window), fAnchor(a
     const DWORD corner = 2; // DWMWCP_ROUND, Windows 11
     DwmSetWindowAttribute(fHwnd, 33, &corner, sizeof(corner));
     fTip = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX, 0, 0, 0, 0, fHwnd, nullptr, instance, nullptr);
+    tipTheme(fTip, fWindow.dark);
     build();
     ShowWindow(fHwnd, SW_SHOW);
     SetFocus(fCards.empty() ? fHwnd : fCards.front().parts[Play]);
@@ -251,7 +254,7 @@ void MediaPanel::layout()
     MONITORINFO monitor { sizeof(monitor) };
     GetMonitorInfoW(MonitorFromRect(&fAnchor, MONITOR_DEFAULTTONEAREST), &monitor);
     const auto& work = monitor.rcWork;
-    const int left = std::clamp<int>(fAnchor.right - width, work.left, std::max<int>(work.left, work.right - width));
+    const int left = std::clamp<int>(fWindow.addressInside() ? fAnchor.left : fAnchor.right - width, work.left, std::max<int>(work.left, work.right - width));
     const int y = std::clamp<int>(fAnchor.bottom + px(4), work.top, std::max<int>(work.top, work.bottom - height));
     SetWindowPos(fHwnd, nullptr, left, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
     InvalidateRect(fHwnd, nullptr, TRUE);

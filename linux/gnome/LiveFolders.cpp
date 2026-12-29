@@ -219,7 +219,7 @@ void BrowserWindow::liveFoldersChanged()
     if (!fModel || !fLiveFolders)
         return;
     const auto& profile = Browser::shared().profile();
-    const auto shown = profile.verticalTabs && !profile.verticalTabsCollapsed ? folders().foldersFor(*fModel) : std::vector<live::Folder>();
+    const auto shown = profile.verticalTabs && !sidebarCollapsed() ? folders().foldersFor(*fModel) : std::vector<live::Folder>();
     // The keyboard's place is kept: every widget knows its key.
     std::string focused;
     if (auto* focus = gtk_window_get_focus(GTK_WINDOW(fWindow)); focus && gtk_widget_is_ancestor(focus, fLiveFolders))

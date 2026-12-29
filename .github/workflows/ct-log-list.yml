@@ -18,7 +18,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Check out Summit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Check and rebuild the log list and Mozilla TLS roots
         run: |
           python3 -B tools/ct-log-list.py
@@ -44,6 +45,6 @@ jobs:
           git commit -qm "Certificate policy: $reason ($(date -u +%Y-%m-%d)) [skip ci]" -- resources/ct/logs.cnf resources/ct/roots.pem
           for attempt in 1 2 3; do
             git pull -q --rebase origin main && git push -q origin HEAD:main && exit 0
-            sleep 10
+            if (( attempt < 3 )); then sleep 10; fi
           done
           exit 1

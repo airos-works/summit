@@ -403,7 +403,7 @@ static std::optional<std::string> ReadDirectoryMember(const fs::path& package, c
         ::close(file);
         return std::nullopt;
     }
-    std::unique_ptr<FILE, decltype(&::fclose)> input(stream, ::fclose);
+    std::unique_ptr<FILE, int (*)(FILE*)> input(stream, ::fclose);
     struct stat info;
     if (::fstat(file, &info) || !S_ISREG(info.st_mode) || info.st_size < 0 || uint64_t(info.st_size) > limit)
         return std::nullopt;

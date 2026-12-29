@@ -217,6 +217,9 @@ stopped page ("Dangerous page stopped (uBlock filters – Badware risks)").
 Nothing is checked where the blocker is off: level Off in a normal window,
 the site's blocker off or its shields down.
 
+On Linux the first page of a new profile, or after an update, can load before the lists
+are ready; it then gets no warning.
+
 - Rules: `contentblocker::DocumentBlocks` (`src/core/ContentBlocker.cpp`),
   built with the host index from the texts of the lists in use and My
   filters (`ContentBlockerService::IndexLists`). Counted: blocking rules
@@ -261,9 +264,9 @@ the site's blocker off or its shields down.
 | A page's protections (the shield's counts) | `src/core/PageProtections.{h,cpp}` (shared) |
 | Lists built into Summit, scriptlets, stand-ins, Summit's scripts | `resources/content-blocker/` (README.md there), resources 1001-1014 in `Summit.rdef` |
 | Updater, compile/apply, lists, My filters, switches | `src/core/ContentBlockerService.{h,cpp}` (shared with Android, #346); what is platform-specific (the engine calls, built-in texts, downloads, languages) is a `ContentBlockerPlatform`: `src/ui/ContentBlockerPlatformHaiku.{h,cpp}` on air/OS, `android/app/src/main/cpp/ContentBlockerJni.cpp` on Android |
-| Preferences, Filter Lists window, licences | `src/ui/ContentBlockerPreferences.{h,cpp}` |
+| Preferences, Filter Lists window, licences | `src/ui/ContentBlockerPreferences.{h,cpp}`; Windows `windows/FilterLists.cpp`; Linux `linux/gnome/FilterLists.cpp` and `linux/kde/FilterLists.cpp`; the last three with the texts of `src/core/FilterListText.{h,cpp}` |
 | Shield button and panel | `src/ui/ShieldPanel.{h,cpp}`, `src/ui/BrowserWindowShields.cpp` |
-| Block Element… | `src/ui/BlockElementWindow.{h,cpp}`, `src/ui/BrowserWindowElementPicker.cpp`, `resources/content-blocker/picker.js` |
+| Block Element… | `src/ui/BlockElementWindow.{h,cpp}`, `src/ui/BrowserWindowElementPicker.cpp`, `resources/content-blocker/picker.js`; Windows `windows/BlockElement.cpp`, with the rules and texts of `src/core/BlockElement.{h,cpp}` |
 | Engine events | `src/ui/ProtectionEvents.{h,cpp}` |
 | Settings | `profile.json`: `contentBlocking` (`off`/`standard`/`aggressive`), `contentBlockingOff` (sites), `siteShields`, `contentBlockingNoticeShown`; the profile's `ContentBlocker/settings.json` (lists on and off, lists added, switches, validators) and `my-filters.txt` |
 | Engine API | `WebKitView.h`: `BWebKitCompileContentRuleList`, `BWebKitLookUpContentRuleList`, `BWebKitSetContentRuleLists`, `BWebKitRemoveContentRuleList`, `B_WEBKIT_CONTENT_RULE_LIST_READY`, `BWebKitSetCloakedTrackerHosts`, `B_WEBKIT_PROTECTION_EVENT`; per-site choices are `BWebKitContext::SetSitePermission` (`content-blocker` 0/1/2, `cookie-notices` 0, `annoyances` 0, `javascript` 0, `https-only` 1, `cross-site-cookies`, `fingerprinting`) |
@@ -355,6 +358,15 @@ summit-cookies has `##body.fides-no-scroll:style(overflow-y: auto
   compiled without it: with the profiled interpreter of the build before,
   the network list took 78-80 µs a request, so the profile is to be
   retrained (`performance.md`, PGO).
+- **How many rules one filter may have**: WebKit's compiler counts the rules
+  one address filter leads to in 16 bits and ends the program beyond that
+  (`addUniversalActionsToDFA`). A hiding rule for a site has the filter `.*`
+  and its site as a condition; every list on makes 100 000 of them (the
+  default lists 15 700). From 32 500 on (`kMaxEverywhereRules`), such a rule
+  goes by `summit-h:` and its site's hash instead, as those for site entities
+  do: for the documents of that site, in frames too. What is still above
+  65 000, or above the 150 000 rules of a list, is left out and counted as
+  "too-many": hiding rules only, never an exception.
 - **P-hiding**: element hiding (`css-display-none`) for sites, `$generichide`
   and `$elemhide` page exceptions; and as `notify` actions on document loads:
   scriptlets (`##+js(...)`), procedural filters (`:has-text()`, `:upward()`,
@@ -494,6 +506,11 @@ declarativeNetRequest, are untouched):
   observer away (#351).
 - **Stand-ins.** A Summit `$redirect` wins over blocking (as in uBlock
   Origin); a `$redirect-rule` only replaces a request something blocks.
+  The page gets an answer without an error (an empty text, script or
+  picture), so that it doesn't break, and nothing goes out. The lists do
+  this for every page's `fetch()` to doubleclick.net, for example. A test
+  can therefore not tell from the page whether a request was sent; it has
+  to look at the server.
 - **$csp.** The policies are added to the document's response as
   Content-Security-Policy headers.
 - **Collapsing.** A frame or image Summit's lists blocked is given
@@ -560,10 +577,11 @@ The same rule and the same tracker hosts (the platform's
 sent to every network process). The aliases come from the network process's
 own resolver (`NetworkProcess/soup/SummitSecureDNSSoup.cpp`), so they cost no
 question of their own: with secure DNS the provider's CNAME chain, which it
-keeps anyway; with the system's resolver, while uncloaking is on, the
+keeps anyway; with the system's resolver, the
 resolver asks `getaddrinfo` with `AI_CANONNAME` in place of GIO's own lookup
 (the same A/AAAA question; the canonical name comes with the answer),
-kept ten minutes. `NetworkDataTaskSoup` checks aliases in the request's
+kept ten minutes. It does so before it has the tracker hosts too: libsoup keeps
+an address for a minute, and the alias would stay unknown as long (#865). `NetworkDataTaskSoup` checks aliases in the request's
 DNS partition when the request starts and again when its name resolves
 (`G_SOCKET_CLIENT_RESOLVED`). The certificate transparency preconnection
 can receive the only resolution event. It checks the alias before TLS,
@@ -580,8 +598,16 @@ names, 6.5 MB). The app finds the hosts in the lists' texts (BlockedHosts,
 thread, and on these ports only once the first page's load has started
 (`TrackerHostsAfterFirstLoad`, `ContentBlockerService::PageLoadStarted`
 from the load's start). On a cold profile it sends the hosts while WebKit
-compiles the filters. Requests made before the hosts arrive still miss
-tracker matching.
+compiles the filters. The first page's requests to other hosts than its own
+wait for them in the network process (#865, `TrackerHostsFollow`,
+`webkit_summit_content_blocker_cloaked_tracker_hosts_follow`), until two seconds
+after the page wanted to load at most: on Linux the same two seconds in which it
+waits for the lists (#858). After that they are sent, and the check applies to
+the next ones once the hosts arrive.
+
+On Linux the lookup leaves `AI_ADDRCONFIG` out while the computer has no network
+address besides loopback: glibc then finds nothing for one address family, not
+even names in `/etc/hosts`, and local sites did not open offline (#859).
 
 For a same-site subresource with a cross-site alias, a response cookie
 lasting more than seven days gets a seven-day Max-Age before the cookie
@@ -662,6 +688,31 @@ the blocker is off for the site, the `-aggressive` ones at Standard, the
 cookie notice and annoyance groups where the user shows them. Extensions'
 lists are left alone.
 
+### Lists that need too much memory (#1000)
+
+Preparing the lists takes memory, about 9 times the size of their text in the
+browser's process: 650 MB more at the peak for all 74 MB of the catalogue
+(Android emulator with 4 GB, 25 December 2026). The lists are converted once
+and the parts then compiled one after the other; the peak comes with the
+hiding rules.
+
+- **What the device can give**: `ContentBlockerPlatform::LargestListText` says
+  how much text a group's lists may have together. On Android it follows from
+  the device's memory, of which a quarter may go into it; the other platforms
+  have no limit. The lists that are on from the start are always in; then come
+  the user's own, then the others in the catalogue's order, as long as they fit.
+- **What was tried before**: `settings.json` holds an `attempt` while a group is
+  prepared. If the next start finds it, Summit ended meanwhile: two thirds of
+  that text are then the limit (`textLimits`). Lists that are on from the start
+  get one more try (`triedKeys`), after that none until one of them changes
+  (`failedKeys`). An end that Android puts down to the person or an update does
+  not count. The same limits follow when the engine refuses a list.
+- **What stays**: a group's new lists have other names than those in use
+  (`summit-network-1`, then `summit-b-network-1`, then the first again), which go
+  only when all the new ones are complete.
+- **What the user sees**: Filter Lists says "Not in use" and why beside each list
+  that is left out. Turning such a list off and on tries again.
+
 ### Lists compiled ahead (#599, #747)
 
 Compiling the default lists took 24 to 30 s on the server below, and a new
@@ -677,15 +728,66 @@ packages carry the default lists compiled:
 - Linux: `tools/linux/prepare-lists.sh` in CI; the packages for both
   architectures have them in `/opt/summit/share/summit/content-blocker`, and the
   release carries them as `summit-content-blocker-lists.tar.xz`.
-- Android, air/OS and Haiku take that archive when they are packaged
+- Android, air/OS, Haiku and Windows take that archive when they are packaged
   (`tools/fetch-prepared-lists.sh`: checked against the release's signed
   SHA256SUMS). Without it the package is made all the same.
-- Windows: Setup compiles them for the installed version (`--prepare-blocker`).
+- Windows (#802): `tools/windows/ci-build.sh` puts them beside the browser's
+  other files. Six of the archive's seven lists are byte for byte what Setup
+  compiled on Windows with the same resources. The seventh is *Click to load
+  embeds*, which Windows does not have: a new profile leaves out a group that no
+  list of its own belongs to. Setup still compiles them itself
+  (`--prepare-blocker`) if a package came without.
 
-A new profile gets copies (`ContentBlockerPlatform::InstallPrepared`). Lists of
+A new profile gets copies (`ContentBlockerPlatform::InstallPrepared`), on
+Windows hard links to Setup's files where the disk allows it: writing 44 MB held
+up the first page on a slow disk (#797). A list is only ever replaced by a new
+file of its name, never written in place, and an old version's folder can go
+while a profile still uses the lists that came from it. Lists of
 an older commit are used at once and compiled again in the background ten
 seconds later, as after any change of the lists; a file the engine refuses is
-compiled as before.
+compiled as before. The engine looks at the header only, so `FinishPrepared`
+puts a hash of each file (64-bit FNV-1a) into the settings beside them. A new
+profile compares them six seconds after its start and compiles a damaged group
+again: with a zeroed body every page's process crashed, with 4 KB changed rules
+were missing without a word (#802). Before the first page the comparison would
+have read 45 MB, 1.4 s and more on Windows. On Windows pages wait for that for up to a minute, and if
+the lists are still not ready then, or could not be made, a bar in every tab
+says that pages load without protection until they are.
+
+On Linux the first pages after the start wait as well (#858,
+`Browser::holdForLists` in `linux/common/Browser.cpp`), for two seconds at most:
+then they load without the lists and Summit's log says so. That is enough for
+lists that are compiled already, the package's or the profile's. The user's own
+filters are not waited for while they are compiled again. Nothing waits when the blocker is
+off, on a site whose shield is off, or once the first pages have gone ahead:
+a tab opened later never does.
+
+Measured with GNOME and KDE in containers on a busy build server (24 December
+2026), first starts after an update with the copying slowed to 0.6 to 5 s and
+only those starts in which the page's other requests arrived: before, 4 to 30
+requests to an ad host got through in 15 of 16 starts. Now none did in the 9
+starts whose lists came within the limit, and 10 to 32 in the 3 where they came
+later. At normal speed the wait was over 0.1 s in 4 of 26 first starts with warm
+files and in none of 25 ordinary starts, and the time to the first page did not
+change beyond the noise, with warm and with cold files.
+
+A profile none of whose compiled lists can be used, as after an update that
+changes their format or folder, gets the copies too, without the groups whose
+lists the user has turned off. The user's own filters and added lists are not
+in them. They are compiled first, by themselves (`summit-own`), before pages
+load, and block beside the copies while the profile's lists are compiled from
+their sources; then that list goes (#903). Until then an exception among them
+does not reach the copies: a compiled list's exceptions are its own. On Linux the compiled lists are in the profile's
+`content-blocker/Compiled` (`ContentBlockerPlatform::StoreName`), and an older
+version's `Store` is removed 30 seconds after the start; going back to that
+version compiles the lists again.
+
+On Linux pages use the compiled lists' files themselves, not a copy in shared
+memory. The network process opens them, because its sandbox has their folder
+read-only (`SUMMIT_NETWORK_PROCESS_READ_ONLY_PATHS`), and the browser checks what
+it gets. Pages get a copy as before when there is no answer within a second or
+the sandbox is off. `SUMMIT_TRACE_CONTENT_RULE_LISTS=1` says which it was for
+each list.
 
 Cost: 44 MB installed, 14 MB of download. Measured on Linux (GNOME, software
 rendering, a busy build server, 22 December 2026, 8 new profiles each, a page
@@ -693,6 +795,11 @@ that asks an ad host every 100 ms from its start): without them a median of 302
 requests got through in 30 s and none was blocked; with them none got through in
 7 runs and 12 in one. The copies took 29 to 113 ms. The time to the first page
 did not change beyond the noise: Linux never held it.
+
+On Windows (a virtual machine on the same server, 23 December 2026, three
+installations each, in turns) Setup took 41, 70 and 80 s with the lists in the
+package and 88, 100 and 140 s when it compiled them. The installer grew from 88.0
+to 102.3 MB.
 
 The same day in virtual machines, 5 new profiles each: on air/OS (x86_64) the
 blocker was ready a median of 0.8 s after the start instead of 40 s, and an ad

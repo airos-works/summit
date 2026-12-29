@@ -52,8 +52,44 @@ static bool MakeDatabase(const std::string& library, const std::filesystem::path
 
 int main()
 {
+#ifdef __ANDROID__
+    // Java has the encodings there, and this program runs without it.
+    CHECK(!gCharsetConverter);
+    gCharsetConverter = [](const std::string& text, const std::string& charset) -> std::optional<std::string> {
+        if (charset == "ISO-8859-1" && text == "café") return "caf\xe9";
+        if (charset == "windows-1252" && text == "café €5") return "caf\xe9 \x80" "5";
+        return std::nullopt;
+    };
+#endif
     const auto directory = std::filesystem::temp_directory_path() / ("summit-bookmark-tests-" + std::to_string(getpid()));
     std::filesystem::create_directories(directory);
+
+    // Root appends and ordinary insertions must agree with rebuilding the index.
+    {
+        Bookmarks marks;
+        auto checkIndex = [&] {
+            Bookmarks rebuilt;
+            rebuilt.Assign(marks.Bar(), marks.Other());
+            CHECK(marks.Pages() == rebuilt.Pages());
+            CHECK(marks.FolderCount() == rebuilt.FolderCount() && marks.SeparatorCount() == rebuilt.SeparatorCount());
+        };
+        CHECK(marks.Add({"https://a.example/", "A", 123}, kBookmarksBarFolder, 0, 1700000000));
+        CHECK(marks.Bar().modified == 1700000000000000);
+        checkIndex();
+        const auto folder = marks.AddFolder(kBookmarksBarFolder, "Nested");
+        CHECK(marks.Add({"https://b.example/", "B"}, folder));
+        CHECK(marks.AddSeparator(kOtherBookmarksFolder));
+        CHECK(marks.Add({"https://c.example/", std::string(5000, 'x'), 123, true}, kOtherBookmarksFolder, kBookmarkEnd, 1700000001));
+        CHECK(marks.Other().modified == 1700000001000000 && marks.Pages().back().title.size() == 4096);
+        checkIndex();
+        CHECK(marks.Add({"https://d.example/", "D"}, kBookmarksBarFolder));
+        CHECK(marks.Add({"https://e.example/", "E"}, kOtherBookmarksFolder, 0));
+        checkIndex();
+        std::vector<PageRecord> pages(kMaxBookmarks + 2, {"https://a.example/", "A"});
+        pages.back().bar = true;
+        marks.AssignPages(pages);
+        CHECK(marks.Count() == kMaxBookmarks && marks.Bar().children.empty());
+    }
 
     // The tree: adding, folders, moving, editing and removing.
     {
@@ -251,6 +287,9 @@ int main()
         CHECK(Child(root, "Other Bookmarks")->children[0].url == "https://example.com/?a=1&b=2");
         CHECK(root.children[2].url == "place:sort=8&maxResults=10");
         CHECK(!ParseNetscapeBookmarks("<html><body>Hello</body></html>", root, error) && !error.empty());
+        CHECK(ParseNetscapeBookmarks(R"(<DL><DT><A HREF="https://e/?a=1&copy=2&amp;x=3">Caf&eacute; &#128; &NewLine; &fjlig;</A></DL>)", root, error));
+        CHECK(root.children.size() == 1 && root.children[0].title == "Café € \n fj"
+            && root.children[0].url == "https://e/?a=1&copy=2&x=3");
         // Unclosed lists and stray tags still give what they can.
         CHECK(ParseNetscapeBookmarks("<DL><DT><H3>F</H3><DL><DT><A HREF=\"https://x.example/\">X", root, error));
         CHECK(Titles(root) == "F/" && root.children[0].children.size() == 1 && root.children[0].children[0].title == "X");

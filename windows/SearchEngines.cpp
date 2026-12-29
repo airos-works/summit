@@ -23,7 +23,7 @@ return await new Blob(parts).text();
 void refused(Tab& tab, const std::wstring& why)
 {
     tab.window.showToast(why, L"Add your own…", [] {
-        showPreferences("search", "custom-engines");
+        showPreferences("search", "own-search-engines");
         editEngine(*Application::shared, {});
     });
 }
@@ -43,7 +43,7 @@ void fetchEngine(Tab& tab, const OpenSearchLink& link)
 void addPageEngine(Window& window)
 {
     auto* tab = window.tab();
-    if (!tab || window.privateMode || !window.webPage()) return;
+    if (!tab || tab->unrecorded() || !window.webPage()) return;
     askPage(*tab, kOpenSearchLinksScript, [](Tab& tab, std::optional<std::string> text) {
         const auto links = text ? ParseOpenSearchLinks(*text, tab.record.url) : std::vector<OpenSearchLink>();
         if (links.empty()) return refused(tab, L"This page has no search engine of its own to add.");

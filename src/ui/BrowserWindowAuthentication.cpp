@@ -4,6 +4,7 @@
 // a saved account answers by itself, and otherwise a sheet over the window
 // asks the user (AuthenticationPrompt). Passkeys of Summit's own WebAuthn
 // authenticator (#111) are asked about the same way (PasskeyPrompt).
+#include "AppNetwork.h"
 #include "AuthenticationPrompt.h"
 #include "PasskeyPrompt.h"
 #include "FingerprintReader.h"
@@ -14,11 +15,16 @@
 #include "SecretVault.h"
 #include "SharedProfile.h"
 #include "core/ExtensionPrivacy.h"
+#include "core/HttpSignIn.h"
 #include "core/Profile.h"
+#include <MessageRunner.h>
+#include <Roster.h>
+#include <TextControl.h>
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <cstring>
+#include <strings.h>
 #include <thread>
 
 namespace summit {
@@ -40,6 +46,33 @@ template<typename Request> std::string AuthenticationSpace(const Request& reques
 {
     return std::string(request.proxy ? "proxy " : "") + request.host + ":" + std::to_string(request.port) + " "
         + request.scheme + " " + request.realm;
+}
+
+// A proxy's saved account goes out once, not with every picture of a page
+// (#882, core/HttpSignIn.h): for all windows.
+httpsignin::ProxySignIns gProxySignIns;
+template<typename Request> std::string ProxySpace(const Request& request, bool unrecorded)
+{
+    return (unrecorded ? "private " : "") + AuthenticationSpace(request);
+}
+
+// How long the key store may take before the sheet is shown without it.
+constexpr bigtime_t kKeyStoreWait = 2000000;
+// How long a page in front waits before it shows another tab's question:
+// usually its own comes in a moment.
+constexpr bigtime_t kOwnQuestionWait = 2000000;
+// How long a typed name and password may be refused before they are saved.
+constexpr bigtime_t kSignInLook = 3000000;
+constexpr int32 kSignInLooks = 10;
+constexpr char kKeyStoreSignature[] = "application/x-vnd.Haiku-keystore_server";
+
+// The key store is asking the user something (to allow Summit, or the
+// keyring's password): a sheet that opened now would take what is typed.
+bool KeyStoreAsksUser()
+{
+    app_info active;
+    return be_roster->GetActiveAppInfo(&active) == B_OK
+        && !strcasecmp(active.signature, kKeyStoreSignature);
 }
 
 // The port is shown when it is not the scheme's own.
@@ -69,6 +102,7 @@ void BrowserWindow::AuthenticationRequested(const BMessage& message)
         BWebKitView::AnswerAuthentication(identifier, nullptr, nullptr);
         return;
     }
+    if (!message.GetBool("proxy", false)) tab->askedToSignIn = true;
     AuthenticationRequest request;
     request.identifier = identifier;
     request.tab = tab->id;
@@ -86,9 +120,28 @@ void BrowserWindow::AuthenticationRequested(const BMessage& message)
     if (request.user.empty())
         if (auto known = fAuthenticationUsers.find(AuthenticationSpace(request)); known != fAuthenticationUsers.end())
             request.user = known->second;
+    // Refused: it does not replace the saved one (#882).
+    if (request.failures)
+        std::erase_if(fSignInsToSave, [&](const SignInToSave& typed) { return typed.space == AuthenticationSpace(request); });
     std::fprintf(stderr, "Summit: %s asks for a name and password (%s, realm \"%s\", %d refused)\n",
         LogAddress(DisplayHost(request), Unrecorded(tab)).c_str(), request.scheme.c_str(), LogAddress(request.realm, Unrecorded(tab)).c_str(),
         static_cast<int>(request.failures));
+    if (request.proxy) {
+        const auto space = ProxySpace(request, Unrecorded(tab));
+        if (gProxySignIns.Cancelled(space, SignInPage(tab->id))) {
+            BWebKitView::AnswerAuthentication(identifier, nullptr, nullptr);
+            return;
+        }
+        if (request.failures) gProxySignIns.Next(space, SignInPage(tab->id), request.failures, false, 0);
+        // Typed a moment ago for another request: no need of the key store.
+        if (gProxySignIns.TypedAccount(space)) {
+            fAuthentications.push_back(std::move(request));
+            ProxyAuthentication(identifier);
+            return;
+        }
+        // Refused for a page: Summit's own requests do not try it either.
+        if (request.failures) ForgetProxyAccount(request.host + ":" + std::to_string(request.port));
+    }
     // Private windows neither fill in nor save passwords. The key store may
     // wait for the user (to allow Summit, or unlock the keyring): it is asked
     // on a thread of its own, never the window's.
@@ -103,8 +156,34 @@ void BrowserWindow::AuthenticationRequested(const BMessage& message)
             }
             window.SendMessage(&accounts);
         }).detach();
+        // One that does not answer must not keep the question away.
+        BMessage late(kAuthenticationLate);
+        late.AddUInt64("identifier", identifier);
+        BMessageRunner::StartSending(BMessenger(this), &late, kKeyStoreWait, 1);
     }
     fAuthentications.push_back(std::move(request));
+    PutAwaySheets();
+    ShowAuthenticationPrompt();
+}
+
+void BrowserWindow::AuthenticationLate(const BMessage& message)
+{
+    const uint64 identifier = message.GetUInt64("identifier", 0);
+    auto found = std::find_if(fAuthentications.begin(), fAuthentications.end(),
+        [&](const AuthenticationRequest& request) { return request.identifier == identifier; });
+    if (found == fAuthentications.end() || !found->lookingUp) return;
+    // Its question can open behind this window, where nobody sees it: it is
+    // brought to the front once. One the user puts aside stays there.
+    if (!KeyStoreAsksUser() && IsActive() && !std::exchange(found->keyStoreRaised, true)) {
+        if (const team_id keyStore = be_roster->TeamFor(kKeyStoreSignature); keyStore >= 0 && be_roster->ActivateApp(keyStore) == B_OK)
+            snooze(50000);
+    }
+    if (KeyStoreAsksUser()) {
+        BMessageRunner::StartSending(BMessenger(this), &message, kKeyStoreWait, 1);
+        return;
+    }
+    std::fprintf(stderr, "Summit: the key store does not answer; asking for the name and password without it\n");
+    found->lookingUp = false;
     ShowAuthenticationPrompt();
 }
 
@@ -115,13 +194,28 @@ void BrowserWindow::AuthenticationAccounts(const BMessage& message)
         [&](const AuthenticationRequest& request) { return request.identifier == identifier; });
     if (found == fAuthentications.end()) return;
     found->lookingUp = false;
+    // Shown without them already (AuthenticationLate).
+    if (fAuthenticationShown == identifier && fAuthenticationPrompt.IsValid()) {
+        BMessage accounts(message);
+        fAuthenticationPrompt.SendMessage(&accounts);
+        return;
+    }
     const char* user = nullptr;
     const char* password = nullptr;
     for (int32 i = 0; message.FindString("user", i, &user) == B_OK && message.FindString("password", i, &password) == B_OK; ++i)
         found->accounts.emplace_back(user, password);
+    if (found->proxy) {
+        ProxyAuthentication(identifier);
+        return;
+    }
     // One saved account signs in by itself, the first time only: one the
-    // server refused is asked about.
-    if (found->accounts.size() == 1 && !found->failures) {
+    // server refused is asked about. Not while the sheet asks for the same
+    // server: its answer is this one's too.
+    const bool asking = fAuthenticationPrompt.IsValid() && std::any_of(fAuthentications.begin(), fAuthentications.end(),
+        [&](const AuthenticationRequest& request) {
+            return request.identifier == fAuthenticationShown && AuthenticationSpace(request) == AuthenticationSpace(*found);
+        });
+    if (found->accounts.size() == 1 && !found->failures && !asking) {
         const auto [savedUser, savedPassword] = found->accounts.front();
         const auto space = AuthenticationSpace(*found);
         fAuthenticationUsers[space] = savedUser;
@@ -137,13 +231,99 @@ void BrowserWindow::AuthenticationAccounts(const BMessage& message)
     ShowAuthenticationPrompt();
 }
 
+// A proxy's request once its saved accounts are known (httpsignin::ProxySignIns).
+void BrowserWindow::ProxyAuthentication(uint64 identifier)
+{
+    auto found = std::find_if(fAuthentications.begin(), fAuthentications.end(),
+        [&](const AuthenticationRequest& request) { return request.identifier == identifier; });
+    if (found == fAuthentications.end() || fAuthenticationShown == identifier) return;
+    using Step = httpsignin::ProxySignIns::Step;
+    const auto space = AuthenticationSpace(*found);
+    const auto proxy = ProxySpace(*found, Unrecorded(FindTabByID(found->tab)));
+    if (const auto typed = gProxySignIns.TypedAccount(proxy)) found->accounts = { { typed->user, typed->password } };
+    const auto step = gProxySignIns.Next(proxy, SignInPage(found->tab),
+        found->failures, found->accounts.size() == 1, system_time() / 1000);
+    found->waiting = step == Step::Wait;
+    if (step == Step::Wait) {
+        BMessage look(kAuthenticationWaits);
+        look.AddUInt64("identifier", identifier);
+        BMessageRunner::StartSending(BMessenger(this), &look, httpsignin::ProxySignIns::kLook * 1000, 1);
+        return;
+    }
+    if (step == Step::Try) {
+        const auto [user, password] = found->accounts.front();
+        fAuthenticationUsers[space] = user;
+        std::fprintf(stderr, "Summit: signing in to the proxy with the saved account\n");
+        BWebKitView::AnswerAuthentication(identifier, user.c_str(), password.c_str(), B_WEBKIT_CREDENTIAL_FOR_SESSION);
+    } else if (step == Step::Leave)
+        BWebKitView::AnswerAuthentication(identifier, nullptr, nullptr);
+    if (step != Step::Ask) {
+        fAuthentications.erase(found);
+        return;
+    }
+    if (found->user.empty() && !found->accounts.empty()) found->user = found->accounts.front().first;
+    ShowAuthenticationPrompt();
+}
+
+// Cancel holds until the tab loads anew.
+void BrowserWindow::ForgetProxyCancel(int64 tab) { gProxySignIns.PageGone(SignInPage(tab)); }
+
+std::string BrowserWindow::SignInPage(int64 tab) const
+{
+    return std::to_string(reinterpret_cast<uintptr_t>(this)) + "." + std::to_string(tab);
+}
+
+bool BrowserWindow::WaitsBehind(const AuthenticationRequest& request)
+{
+    // Only a page that comes from that very server, as the address field says
+    // too, and has nothing yet; and only in the same session.
+    const auto* front = FindTabByID(fSelected);
+    const auto* asking = FindTabByID(request.tab);
+    return front && asking && front != asking && !request.proxy && !request.origin.empty()
+        && front->loading && front->progress <= 0.11f && !front->askedToSignIn
+        && RequestOrigin(front->url) == request.origin && fAddress && DisplayURL(front->url) == fAddress->Text()
+        && Unrecorded(front) == Unrecorded(asking) && front->container == asking->container;
+}
+
+void BrowserWindow::PutAwaySheets()
+{
+    const auto behind = [this](const auto& requests, uint64 shown) {
+        return std::any_of(requests.begin(), requests.end(),
+            [&](const auto& request) { return request.identifier == shown && request.tab != fSelected; });
+    };
+    if (fAuthenticationPrompt.IsValid() && behind(fAuthentications, fAuthenticationShown)
+        && std::none_of(fAuthentications.begin(), fAuthentications.end(),
+            [&](const auto& request) { return request.identifier == fAuthenticationShown && WaitsBehind(request); })) {
+        fAuthenticationPrompt.SendMessage(kAuthenticationPutAway);
+        fAuthenticationPrompt = BMessenger();
+        fAuthenticationShown = 0;
+    }
+    if (fPasskeyPrompt.IsValid() && behind(fPasskeyRequests, fPasskeyShown)) {
+        fPasskeyPrompt.SendMessage(kPasskeyReplaced);
+        fPasskeyPrompt = BMessenger();
+        fPasskeyShown = 0;
+    }
+}
+
 void BrowserWindow::ShowAuthenticationPrompt()
 {
     if (fAuthenticationPrompt.IsValid()) return;
     fAuthenticationShown = 0;
     auto found = std::find_if(fAuthentications.begin(), fAuthentications.end(),
-        [&](const AuthenticationRequest& request) { return request.tab == fSelected && !request.lookingUp; });
-    if (found == fAuthentications.end()) return;
+        [&](const AuthenticationRequest& request) { return request.tab == fSelected && !request.lookingUp && !request.waiting; });
+    const bool borrowed = found == fAuthentications.end();
+    if (borrowed) {
+        found = std::find_if(fAuthentications.begin(), fAuthentications.end(),
+            [&](const AuthenticationRequest& request) { return !request.lookingUp && WaitsBehind(request); });
+        if (found == fAuthentications.end()) return;
+        if (const bigtime_t left = FindTabByID(fSelected)->waitsSince + kOwnQuestionWait - system_time(); left > 0) {
+            if (!std::exchange(fAuthenticationLook, true)) {
+                BMessage look(kAuthenticationBehind);
+                BMessageRunner::StartSending(BMessenger(this), &look, left + 1000, 1);
+            }
+            return;
+        }
+    }
     AuthenticationPrompt::Fields fields;
     fields.identifier = found->identifier;
     fields.host = DisplayHost(*found);
@@ -151,7 +331,8 @@ void BrowserWindow::ShowAuthenticationPrompt()
     fields.proxy = found->proxy;
     fields.secure = found->secure;
     fields.basic = found->scheme == "basic";
-    fields.failed = found->failures > 0;
+    fields.failed = found->failures > 0
+        || (found->proxy && gProxySignIns.Refused(ProxySpace(*found, Unrecorded(FindTabByID(found->tab)))));
     fields.canRemember = !Unrecorded(FindTabByID(found->tab)) && !found->origin.empty();
     fields.remember = fields.canRemember && fShared->Read([&](const Profile& profile) {
         return SavePasswordsInForce(profile, Unrecorded(FindTabByID(found->tab))) && !profile.passwordNever.contains(found->origin);
@@ -170,6 +351,7 @@ void BrowserWindow::ShowAuthenticationPrompt()
     const BRect frame = Frame(), size = prompt->Frame();
     prompt->MoveTo(frame.left + (frame.Width() - size.Width()) / 2, frame.top + (frame.Height() - size.Height()) / 3);
     fAuthenticationShown = found->identifier;
+    fAuthenticationBorrowed = borrowed;
     fAuthenticationPrompt = BMessenger(prompt);
     prompt->Show();
 }
@@ -180,6 +362,8 @@ void BrowserWindow::AuthenticationAnswered(const BMessage& message)
     if (identifier == fAuthenticationShown) {
         fAuthenticationShown = 0;
         fAuthenticationPrompt = BMessenger();
+        // The page in front has a connection soon, and asks itself.
+        if (auto* tab = FindTabByID(fSelected); tab && std::exchange(fAuthenticationBorrowed, false)) tab->waitsSince = system_time();
     }
     auto found = std::find_if(fAuthentications.begin(), fAuthentications.end(),
         [&](const AuthenticationRequest& request) { return request.identifier == identifier; });
@@ -192,6 +376,14 @@ void BrowserWindow::AuthenticationAnswered(const BMessage& message)
     const bool cancel = message.GetBool("cancel", false);
     const std::string user = message.GetString("user", "");
     const std::string password = message.GetString("password", "");
+    if (answered.proxy) {
+        const bool unrecorded = Unrecorded(FindTabByID(answered.tab));
+        const auto proxy = ProxySpace(answered, unrecorded);
+        if (cancel) gProxySignIns.Cancel(proxy, SignInPage(answered.tab));
+        else gProxySignIns.Typed(proxy, SignInPage(answered.tab),
+            unrecorded ? std::nullopt : std::optional(httpsignin::ProxySignIns::Account { user, password }));
+        if (!cancel && !unrecorded) SetProxyAccount(answered.host + ":" + std::to_string(answered.port), user, password);
+    }
     // The others waiting for the same server and realm get the same answer;
     // Cancel shows the server's own page, as other browsers do.
     std::erase_if(fAuthentications, [&](const AuthenticationRequest& request) {
@@ -203,18 +395,42 @@ void BrowserWindow::AuthenticationAnswered(const BMessage& message)
     if (!cancel) {
         fAuthenticationUsers[space] = user;
         if (message.GetBool("remember", false) && !Unrecorded(FindTabByID(answered.tab)) && !answered.origin.empty() && !password.empty()) {
-            std::thread([window = BMessenger(this), origin = answered.origin, user, password] {
-                BMessage saved(kPasswordSaved);
-                saved.AddString("error", PasswordStore::Save(origin, user, password).c_str());
-                window.SendMessage(&saved);
-            }).detach();
+            // Saved once it has worked: a wrong one must not replace the saved one.
+            std::erase_if(fSignInsToSave, [&](const SignInToSave& typed) { return typed.space == space; });
+            fSignInsToSave.push_back({ space, answered.origin, user, password, answered.tab, 0 });
+            BMessage look(kAuthenticationWorked);
+            BMessageRunner::StartSending(BMessenger(this), &look, kSignInLook, 1);
         }
     }
     ShowAuthenticationPrompt();
 }
 
+// Typed names and passwords that the server has not refused since: saved when
+// the page has loaded.
+void BrowserWindow::SaveWorkingSignIns()
+{
+    bool waits = false;
+    std::erase_if(fSignInsToSave, [&](SignInToSave& typed) {
+        const auto* tab = FindTabByID(typed.tab);
+        if (tab && tab->loading && ++typed.looks < kSignInLooks) {
+            waits = true;
+            return false;
+        }
+        std::thread([window = BMessenger(this), typed] {
+            BMessage saved(kPasswordSaved);
+            saved.AddString("error", PasswordStore::Save(typed.origin, typed.user, typed.password).c_str());
+            window.SendMessage(&saved);
+        }).detach();
+        return true;
+    });
+    if (!waits) return;
+    BMessage look(kAuthenticationWorked);
+    BMessageRunner::StartSending(BMessenger(this), &look, kSignInLook, 1);
+}
+
 void BrowserWindow::DropTabAuthentications(int64 tab)
 {
+    ForgetProxyCancel(tab);
     std::erase_if(fAuthentications, [&](const AuthenticationRequest& request) {
         if (request.tab != tab) return false;
         if (request.identifier == fAuthenticationShown && fAuthenticationPrompt.IsValid()) {
@@ -624,7 +840,7 @@ void BrowserWindow::ConditionalCreateRequested(Tab& tab, uint64 identifier, cons
     BWebKitView::AnswerPasskeyRequest(identifier, allowed ? 0 : -1);
     if (!allowed) return;
     tab.notice = "Summit saved a passkey for " + site + " (" + PasskeyAccountLabel(userName, message.GetString("user_display_name", ""))
-        + ") after your password sign-in. Preferences › Browsing › Passwords lists it.";
+        + ") after your password sign-in. Settings › Browsing › Passwords lists it.";
     tab.noticeUntil = system_time() + 15 * 1000000LL;
     if (tab.id == fSelected) ShowTabStatus(tab);
 }
@@ -727,7 +943,7 @@ void BrowserWindow::PasskeysChanged(const BMessage& message)
     if (parts.empty()) return;
     std::string notice = "The site " + site;
     for (size_t i = 0; i < parts.size(); ++i) notice += (i ? ", " : " ") + parts[i];
-    notice += " (Preferences › Browsing › Passwords).";
+    notice += " (Settings › Browsing › Passwords).";
     if (!fPrivate) std::fprintf(stderr, "Summit: %s\n", notice.c_str());
     if (!tab) return;
     tab->notice = notice;

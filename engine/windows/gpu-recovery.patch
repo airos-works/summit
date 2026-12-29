@@ -1,3 +1,35 @@
+diff --git a/Source/WebKit/GPUProcess/GPUConnectionToWebProcess.cpp b/Source/WebKit/GPUProcess/GPUConnectionToWebProcess.cpp
+index 271c7af..bd4ed5c 100644
+--- a/Source/WebKit/GPUProcess/GPUConnectionToWebProcess.cpp
++++ b/Source/WebKit/GPUProcess/GPUConnectionToWebProcess.cpp
+@@ -169,6 +169,9 @@
+ 
+ #if USE(GRAPHICS_LAYER_WC)
+ #include "RemoteWCLayerTreeHost.h"
++#if USE(SUMMIT)
++#include "RemoteWCLayerTreeHostMessages.h"
++#endif
+ #include "WCContentBufferManager.h"
+ #include "WCRemoteFrameHostLayerManager.h"
+ #endif
+@@ -1233,7 +1236,17 @@ bool GPUConnectionToWebProcess::dispatchMessage(IPC::Connection& connection, IPC
+     }
+ #endif
+ 
++#if USE(SUMMIT) && USE(GRAPHICS_LAYER_WC)
++    if (messageReceiverMap().dispatchMessage(connection, decoder))
++        return true;
++    // A page that closes releases its layers with a message that may be
++    // dispatched during a synchronous call, before an update sent earlier.
++    // Skip that update: as an unknown message it ended the web process, with
++    // every other tab in it.
++    return decoder.messageReceiverName() == Messages::RemoteWCLayerTreeHost::messageReceiverName();
++#else
+     return messageReceiverMap().dispatchMessage(connection, decoder);
++#endif
+ }
+ 
+ bool GPUConnectionToWebProcess::dispatchSyncMessage(IPC::Connection& connection, IPC::Decoder& decoder, UniqueRef<IPC::Encoder>& replyEncoder)
 diff --git a/Source/WebKit/GPUProcess/graphics/wc/RemoteWCLayerTreeHost.cpp b/Source/WebKit/GPUProcess/graphics/wc/RemoteWCLayerTreeHost.cpp
 index 71541ce..8b2ba41 100644
 --- a/Source/WebKit/GPUProcess/graphics/wc/RemoteWCLayerTreeHost.cpp
@@ -280,6 +312,22 @@ index a54c0da..e330784 100644
      bool m_usesOffscreenRendering;
  };
  
+diff --git a/Source/WebKit/UIProcess/WebProcessProxy.cpp b/Source/WebKit/UIProcess/WebProcessProxy.cpp
+index d6c2236..18123d6 100644
+--- a/Source/WebKit/UIProcess/WebProcessProxy.cpp
++++ b/Source/WebKit/UIProcess/WebProcessProxy.cpp
+@@ -1801,6 +1801,11 @@ void WebProcessProxy::gpuProcessExited(ProcessTerminationReason reason)
+ {
+     WEBPROCESSPROXY_RELEASE_LOG_ERROR(Process, "gpuProcessExited: reason=%" PUBLIC_LOG_STRING, processTerminationReasonToString(reason));
+     clearGPUProcessShutdownPreventingScope();
++    // The page may have seen the end first and asked the ending process for a
++    // new connection (Summit #752). Not during a synchronous
++    // wait: closing it there could free image buffers that are being painted.
++    if (m_gpuProcessConnectionIdentifier && canSendMessage())
++        send(Messages::WebProcess::GPUProcessConnectionWasLost(*m_gpuProcessConnectionIdentifier), 0);
+     m_gpuProcessConnectionIdentifier = std::nullopt;
+     for (Ref page : pages())
+         page->gpuProcessExited(reason);
 diff --git a/Source/WebKit/WebProcess/GPU/graphics/RemoteRenderingBackendProxy.cpp b/Source/WebKit/WebProcess/GPU/graphics/RemoteRenderingBackendProxy.cpp
 index f204997..4e5ad47 100644
 --- a/Source/WebKit/WebProcess/GPU/graphics/RemoteRenderingBackendProxy.cpp
@@ -563,3 +611,56 @@ index 9337647..c121069 100644
  }
  
  #endif
+diff --git a/Source/WebKit/WebProcess/WebProcess.cpp b/Source/WebKit/WebProcess/WebProcess.cpp
+index ee93aa9..3147db1 100644
+--- a/Source/WebKit/WebProcess/WebProcess.cpp
++++ b/Source/WebKit/WebProcess/WebProcess.cpp
+@@ -2119,6 +2119,16 @@ void WebProcess::gpuProcessConnectionClosed()
+ #endif
+ }
+ 
++// The GPU process ended, and with it this connection, or the request for it: a
++// request that reaches a process that is ending leaves the other end of the
++// pipe open in the UI process, and nothing else here would tell (Summit #752).
++void WebProcess::gpuProcessConnectionWasLost(GPUProcessConnectionIdentifier identifier)
++{
++    assertIsMainRunLoop();
++    if (RefPtr connection = m_gpuProcessConnection; connection && connection->identifier() == identifier)
++        connection->close();
++}
++
+ void WebProcess::gpuProcessConnectionDidBecomeUnresponsive()
+ {
+     assertIsMainRunLoop();
+diff --git a/Source/WebKit/WebProcess/WebProcess.h b/Source/WebKit/WebProcess/WebProcess.h
+index e1d287d..967b278 100644
+--- a/Source/WebKit/WebProcess/WebProcess.h
++++ b/Source/WebKit/WebProcess/WebProcess.h
+@@ -29,6 +29,7 @@
+ #include "BidiPreloadScripts.h"
+ #include "CacheModel.h"
+ #include "EventDispatcher.h"
++#include "GPUProcessConnectionIdentifier.h"
+ #include "IdentifierTypes.h"
+ #include "NetworkProcessConnection.h"
+ #include "RemoteSnapshotIdentifier.h"
+@@ -343,6 +344,7 @@ public:
+     NODELETE Seconds gpuProcessTimeoutDuration() const;
+     void gpuProcessConnectionClosed();
+     void gpuProcessConnectionDidBecomeUnresponsive();
++    void gpuProcessConnectionWasLost(GPUProcessConnectionIdentifier);
+ 
+ #if PLATFORM(COCOA) && USE(LIBWEBRTC)
+     LibWebRTCCodecs& libWebRTCCodecs() LIFETIME_BOUND;
+diff --git a/Source/WebKit/WebProcess/WebProcess.messages.in b/Source/WebKit/WebProcess/WebProcess.messages.in
+index ea0da79..8b52566 100644
+--- a/Source/WebKit/WebProcess/WebProcess.messages.in
++++ b/Source/WebKit/WebProcess/WebProcess.messages.in
+@@ -86,6 +86,7 @@ messages -> WebProcess : AuxiliaryProcess WantsAsyncDispatchMessage {
+     BindAccessibilityFrameWithData(WebCore::FrameIdentifier frameID, std::span<const uint8_t> data);
+ 
+ #if ENABLE(GPU_PROCESS)
++    GPUProcessConnectionWasLost(WebKit::GPUProcessConnectionIdentifier identifier)
+     DrawFrameToSnapshot(WebCore::FrameIdentifier frameID, WebCore::IntRect rectRelativeToVisibleContent, WebKit::RemoteSnapshotIdentifier snapshotIdentifier, WebCore::RenderingMode renderingMode, WebCore::FloatSize scale, enum:bool WebKit::SelectionInSnapshot selectionInSnapshot) AllowedWhenWaitingForSyncReplyDuringUnboundedIPC
+ #endif
+ #if ENABLE(GPU_PROCESS) && PLATFORM(COCOA)

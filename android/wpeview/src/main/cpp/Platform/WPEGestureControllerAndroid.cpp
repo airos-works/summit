@@ -233,6 +233,14 @@ public:
         return cancelledTap;
     }
 
+    // Summit: the time of the touch down that the next cancel() is about, if it is about one.
+    std::optional<uint32_t> cancelledTouchDown() const
+    {
+        if (m_unanswered.empty() || wpe_event_get_event_type(m_unanswered.front()) != WPE_EVENT_TOUCH_DOWN)
+            return std::nullopt;
+        return wpe_event_get_time(m_unanswered.front());
+    }
+
     WPEGesture gesture() const
     {
         return m_gesture;
@@ -363,6 +371,8 @@ struct _WPEGestureControllerAndroid {
     Detector* detector;
     WPEGestureControllerAndroidTapCancelledCallback tapCancelledCallback;
     gpointer tapCancelledUserData;
+    WPEGestureControllerAndroidTouchDownAnsweredCallback touchDownAnsweredCallback;
+    gpointer touchDownAnsweredUserData;
 };
 
 static void wpe_gesture_controller_android_interface_init(WPEGestureControllerInterface* interface);
@@ -377,15 +387,24 @@ static Detector& detectorOf(WPEGestureController* controller)
 
 static gboolean wpeGestureControllerAndroidHandleEvent(WPEGestureController* controller, WPEEvent* event)
 {
-    return detectorOf(controller).handleEvent(event) ? TRUE : FALSE;
+    gboolean handled = detectorOf(controller).handleEvent(event) ? TRUE : FALSE;
+    auto* androidController = WPE_GESTURE_CONTROLLER_ANDROID(controller);
+    if (wpe_event_get_event_type(event) == WPE_EVENT_TOUCH_DOWN && androidController->touchDownAnsweredCallback)
+        androidController->touchDownAnsweredCallback(
+            wpe_event_get_time(event), FALSE, androidController->touchDownAnsweredUserData);
+    return handled;
 }
 
 static void wpeGestureControllerAndroidCancel(WPEGestureController* controller)
 {
     auto* androidController = WPE_GESTURE_CONTROLLER_ANDROID(controller);
+    auto touchDownTime = androidController->detector->cancelledTouchDown();
     auto tapDownTime = androidController->detector->cancel();
     if (tapDownTime && androidController->tapCancelledCallback)
         androidController->tapCancelledCallback(*tapDownTime, androidController->tapCancelledUserData);
+    if (touchDownTime && androidController->touchDownAnsweredCallback)
+        androidController->touchDownAnsweredCallback(
+            *touchDownTime, TRUE, androidController->touchDownAnsweredUserData);
 }
 
 static WPEGesture wpeGestureControllerAndroidGetGesture(WPEGestureController* controller)
@@ -461,4 +480,12 @@ void wpe_gesture_controller_android_set_tap_cancelled_callback(WPEGestureControl
     g_return_if_fail(WPE_IS_GESTURE_CONTROLLER_ANDROID(controller));
     controller->tapCancelledCallback = callback;
     controller->tapCancelledUserData = userData;
+}
+
+void wpe_gesture_controller_android_set_touch_down_answered_callback(WPEGestureControllerAndroid* controller,
+    WPEGestureControllerAndroidTouchDownAnsweredCallback callback, gpointer userData)
+{
+    g_return_if_fail(WPE_IS_GESTURE_CONTROLLER_ANDROID(controller));
+    controller->touchDownAnsweredCallback = callback;
+    controller->touchDownAnsweredUserData = userData;
 }

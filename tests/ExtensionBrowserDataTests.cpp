@@ -5,6 +5,7 @@
 #include "TestPosix.h"
 #include <fstream>
 #include <iostream>
+#include <set>
 
 static int checks = 0, failures = 0;
 #define CHECK(x) do { ++checks; if (!(x)) { ++failures; std::cerr << __FILE__ << ':' << __LINE__ << ": " #x "\n"; } } while (0)
@@ -92,6 +93,150 @@ int main()
         CHECK(remainder["tabs"][0]["sessionId"] == lastID);
         auto last = nested.TakeClosedSession(lastID);
         CHECK(last && last->tabs.front().url == "https://three.example/" && nested.closedSessions.empty());
+        // Tabs closed in one action are one close of the 25 (#818).
+        Profile many;
+        for (size_t i = 0; i < 30; ++i) many.RecordClosedSession({{"https://single.example/" + std::to_string(i), ""}}, false, 0);
+        uint64_t batch = 0;
+        for (size_t i = 0; i < 600; ++i) many.RecordClosedSession({{"https://many.example/" + std::to_string(i), ""}}, false, i, &batch);
+        CHECK(many.closedSessions.size() == 623); // 600 tabs are two items of at most 512, beside 23 others.
+        many.RecordClosedSession({{"https://single.example/last", ""}}, false, 7);
+        CHECK(many.closedSessions.size() == 623);
+        many.closedSessions[100].tabs.front().sessionState = "state";
+        CHECK(many.Save(path, error, 0, false));
+        // Versions before read the same file: 25 sessions, in the order of their numbers.
+        const auto stored = nlohmann::json::parse(std::ifstream(path));
+        const auto& items = stored.at("closedSessions");
+        CHECK(items.size() == 25);
+        uint64_t before = 0;
+        std::set<uint64_t> ids;
+        for (const auto& item : items) {
+            const auto id = item.at("id").get<uint64_t>();
+            CHECK(id > before && id <= stored.at("lastClosedSessionID").get<uint64_t>() && ids.insert(id).second);
+            before = id;
+            CHECK(item.at("tabs").size() <= 512 && (item.at("window").get<bool>() || item.at("tabs").size() == 1));
+            for (const auto& tab : item.at("tabs"))
+                if (item.at("window").get<bool>()) CHECK(ids.insert(tab.at("closedWindowTabID").get<uint64_t>()).second);
+        }
+        auto again = Profile::Load(path, error);
+        CHECK(error.empty() && again.closedSessions.size() == 623);
+        for (size_t i = 0; i < again.closedSessions.size() && i < many.closedSessions.size(); ++i) {
+            const auto& was = many.closedSessions[i];
+            const auto& is = again.closedSessions[i];
+            CHECK(is.id == was.id && is.index == was.index && is.batch == was.batch && !is.window && is.tabs.size() == 1
+                && is.tabs.front().url == was.tabs.front().url && is.tabs.front().sessionState == was.tabs.front().sessionState
+                && !is.tabs.front().closedWindowTabID);
+        }
+        CHECK(again.TakeClosedSession("")->index == 7);
+        for (size_t i = 600; i-- > 0;) {
+            const auto one = again.TakeClosedSession("");
+            CHECK(one && one->index == i && one->tabs.front().url == "https://many.example/" + std::to_string(i));
+        }
+        CHECK(again.closedSessions.size() == 22 && again.closedSessions.back().tabs.front().url == "https://single.example/29");
+        // Something else closed in between: the numbers stay in order.
+        Profile mixed;
+        uint64_t first = 0, second = 0;
+        for (size_t i = 0; i < 4; ++i) {
+            mixed.RecordClosedSession({{"https://a.example/" + std::to_string(i), ""}}, false, i, &first);
+            if (i % 2) mixed.RecordClosedSession({{"https://b.example/" + std::to_string(i), ""}}, false, i, &second);
+        }
+        mixed.TakeClosedSession(std::to_string(mixed.closedSessions.front().id));
+        CHECK(mixed.Save(path, error, 0, false));
+        again = Profile::Load(path, error);
+        CHECK(error.empty() && again.closedSessions.size() == 5);
+        // What each tab was in comes back too, also when it was closed alone or with its window.
+        Profile placed;
+        const auto at = [](const char* url, ClosedPlace place) {
+            PageRecord page { url, "" };
+            page.closedPlace = std::make_shared<const ClosedPlace>(std::move(place));
+            return page;
+        };
+        ClosedPlace pin { true, "https://pin.example/", "Mail", ClosedPlace::Folder { "Tools", "", "blue" }, {}, 3, "home" };
+        ClosedPlace inner { false, "", "", {}, { { "Outer", "red" }, { "", "green" } }, 0, "0a1b2c3d4e5f" };
+        inner.selected = true;
+        uint64_t together = 0;
+        placed.RecordClosedSession({ at("https://p.example/now", pin) }, false, 0, &together);
+        placed.RecordClosedSession({ at("https://g.example/", inner) }, false, 5, &together);
+        placed.RecordClosedSession({ at("https://plain.example/", {}) }, false, 6, &together);
+        placed.RecordClosedSession({ at("https://alone.example/", inner) }, false, 1);
+        placed.RecordClosedSession({ at("https://w1.example/", pin), at("https://w2.example/", inner), { "https://w3.example/", "" } }, true, 0);
+        // As a window that can be opened.
+        {
+            ClosedPlace shown;
+            shown.selected = true;
+            CHECK(ReopenedWindow({ { "https://1.example/", "" }, at("https://2.example/", shown), { "https://3.example/", "" } }).selected == 1);
+            CHECK(ReopenedWindow({ { "https://1.example/", "" } }).selected == 0);
+            ClosedPlace outer { false, "", "", {}, { { "Outer", "red" } }, 0 }, other { false, "", "", {}, { { "Other", "red" }, { "", "green" } }, 0 };
+            const auto window = ReopenedWindow({ at("https://1.example/", pin), at("https://2.example/", { true, "https://2.example/", "", {}, {}, 0 }), at("https://3.example/", pin),
+                at("https://4.example/", outer), at("https://5.example/", inner), at("https://6.example/", inner), at("https://7.example/", other), { "https://8.example/", "" },
+                at("https://9.example/", outer) });
+            CHECK(window.tabs.size() == 9 && window.pinned == 3 && window.PinTarget(0) == "https://pin.example/" && window.PinTitle(2) == "Mail");
+            CHECK(window.pinFolders.size() == 1 && window.pinFolderOf == (std::vector<uint32_t> { 1, 0, 1 }));
+            CHECK(window.containers == (std::vector<uint32_t> { 3, 0, 3, 0, 0, 0, 0, 0, 0 }));
+            CHECK(window.tabSpaces == (std::vector<std::string> { "home", "", "home", "", "0a1b2c3d4e5f", "0a1b2c3d4e5f", "", "", "" }));
+            CHECK(ReopenedWindow({ at("https://4.example/", outer), { "https://8.example/", "" } }).tabSpaces.empty());
+            CHECK(window.groups.size() == 5 && window.tabGroups == (std::vector<uint32_t> { 0, 0, 0, 1, 2, 2, 4, 0, 5 }));
+            CHECK(window.groups[0].parent == 0 && window.groups[1].parent == 1 && window.groups[2].title == "Other" && window.groups[3].parent == 3);
+        }
+        // Too deep, too long: kept without it.
+        placed.RecordClosedSession({ at("https://deep.example/", { false, "", "", {}, { { "1", "" }, { "2", "" }, { "3", "" }, { "4", "" } }, 0 }) }, false, 0);
+        placed.RecordClosedSession({ at("https://long.example/", { false, "", "", {}, { { std::string(5000, 'x'), "red" } }, 7 }) }, false, 0);
+        CHECK(!placed.closedSessions[2].tabs.front().closedPlace);
+        CHECK(placed.Save(path, error, 0, false));
+        again = Profile::Load(path, error);
+        CHECK(error.empty() && again.closedSessions.size() == 7);
+        const auto place = [&](size_t session, size_t tab) { return again.closedSessions[session].tabs[tab].closedPlace; };
+        CHECK(place(0, 0) && *place(0, 0) == pin && place(1, 0) && *place(1, 0) == inner && !place(2, 0));
+        CHECK(place(3, 0) && *place(3, 0) == inner);
+        CHECK(place(4, 0) && *place(4, 0) == pin && place(4, 1) && *place(4, 1) == inner && !place(4, 2));
+        CHECK(!place(5, 0) && place(6, 0) && place(6, 0)->groups.empty() && place(6, 0)->container == 7);
+        // The space alone is a place; one longer than an id is not kept, and the place without it stays.
+        {
+            Profile spaced;
+            spaced.RecordClosedSession({ at("https://s1.example/", { false, "", "", {}, {}, 0, "home" }) }, false, 0);
+            spaced.RecordClosedSession({ at("https://s2.example/", { false, "", "", {}, {}, 0, std::string(kMaxSpaceID + 1, 'a') }) }, false, 0);
+            spaced.RecordClosedSession({ at("https://s3.example/", { false, "", "", {}, {}, 7, std::string("a\0b", 3) }) }, false, 0);
+            spaced.RecordClosedSession({ at("https://s4.example/", { false, "", "", {}, {}, 0, std::string(kMaxSpaceID, 'a') }) }, false, 0);
+            CHECK(spaced.closedSessions.size() == 4 && !spaced.closedSessions[1].tabs.front().closedPlace);
+            const auto spacedPath = std::filesystem::path(path.string() + ".spaces");
+            CHECK(spaced.Save(spacedPath, error, 0, false));
+            const auto spaceOf = [&](size_t session) {
+                const auto& kept = spaced.closedSessions[session].tabs.front().closedPlace;
+                return kept ? kept->space : std::string("no place");
+            };
+            spaced = Profile::Load(spacedPath, error);
+            CHECK(error.empty() && spaced.closedSessions.size() == 4 && spaceOf(0) == "home" && spaceOf(1) == "no place" && spaceOf(2).empty());
+            CHECK(spaced.closedSessions[2].tabs.front().closedPlace->container == 7 && spaceOf(3) == std::string(kMaxSpaceID, 'a'));
+            // A file from before spaces were kept, and a damaged one: the tabs stay, their space is not known.
+            auto old = nlohmann::json::parse(std::ifstream(spacedPath));
+            CHECK(old.at("closedSessions")[0].at("tabs")[0].erase("space") == 1);
+            old.at("closedSessions")[2].at("tabs")[0]["space"] = { "home" };
+            old.at("closedSessions")[3].at("tabs")[0]["space"] = std::string(5000, 'a');
+            std::ofstream(spacedPath) << old;
+            spaced = Profile::Load(spacedPath, error);
+            CHECK(error.empty() && spaced.closedSessions.size() == 4 && spaceOf(0) == "no place" && spaceOf(3) == "no place");
+            CHECK(spaceOf(2).empty() && spaced.closedSessions[2].tabs.front().closedPlace->container == 7);
+            std::filesystem::remove(spacedPath);
+        }
+        // Forgetting a site forgets that a tab was pinned at it.
+        again.ForgetClosedPages([](const PageRecord& page, int64_t) { return page.url.starts_with("https://pin.example/"); });
+        CHECK(again.closedSessions.size() == 7 && place(0, 0)->pinned && place(0, 0)->pinTarget.empty() && place(0, 0)->pinTitle.empty() && place(0, 0)->space == "home");
+        // A damaged place costs only the place.
+        auto damaged = nlohmann::json::parse(std::ifstream(path));
+        auto& broken = damaged.at("closedSessions")[1].at("tabs")[0];
+        broken["pinned"] = "yes"; broken["groups"] = { 1, nullptr }; broken["container"] = -4; broken["pinFolder"] = { 1 }; broken["selected"] = 1; broken["space"] = 12;
+        std::ofstream(path) << damaged;
+        again = Profile::Load(path, error);
+        CHECK(error.empty() && again.closedSessions.size() == 7 && again.closedSessions[3].tabs.front().url == "https://alone.example/" && !place(3, 0));
+        // A window with more tabs than one item holds, the first part on top.
+        Profile large;
+        std::vector<PageRecord> tabs700;
+        for (size_t i = 0; i < 700; ++i) tabs700.push_back({"https://window.example/" + std::to_string(i), ""});
+        large.RecordClosedSession(tabs700, true, 0);
+        CHECK(large.closedSessions.size() == 2);
+        auto part = large.TakeClosedSession("");
+        CHECK(part && part->window && part->tabs.size() == 512 && part->tabs.front().url == "https://window.example/0");
+        part = large.TakeClosedSession("");
+        CHECK(part && part->tabs.size() == 188 && part->tabs.back().url == "https://window.example/699");
         std::filesystem::remove(path);
     }
     MemoryStore store;

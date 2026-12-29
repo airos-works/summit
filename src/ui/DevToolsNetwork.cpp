@@ -514,9 +514,9 @@ void NetworkPanel::MessageReceived(BMessage* message)
             const auto scheme = address.find("://");
             auto shown = scheme == std::string::npos ? address : address.substr(scheme + 3);
             if (shown.size() > 60) shown = shown.substr(0, 59) + "…";
-            add(shown.empty() ? std::string("Block This Address") : "Block " + shown, kBlockURL, !address.empty());
+            add(shown.empty() ? std::string("Block this address") : "Block " + shown, kBlockURL, !address.empty());
             const auto blocked = fSession.BlockedURLs().size();
-            add(blocked ? "Unblock All (" + std::to_string(blocked) + ")" : std::string("Unblock All"), kUnblockAll, blocked);
+            add(blocked ? "Unblock all (" + std::to_string(blocked) + ")" : std::string("Unblock all"), kUnblockAll, blocked);
             menu->SetTargetForItems(this);
             menu->SetAsyncAutoDestruct(true);
             const auto frame = fRequestMenu->ConvertToScreen(fRequestMenu->Bounds());

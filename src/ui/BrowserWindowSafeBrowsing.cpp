@@ -4,6 +4,7 @@
 // that could not be loaded is by its error page, with Go Back and Visit This
 // Site Anyway (which allows the address until Summit quits).
 #include "BrowserWindow.h"
+#include "PageCover.h"
 #include "PrivacyStatsService.h"
 #include "core/LinkPrivacy.h"
 #include "core/Address.h"
@@ -11,6 +12,7 @@
 #include "core/ContentBlockerService.h"
 #include "core/Profile.h"
 #include "core/LoadError.h"
+#include "core/Wording.h"
 #include <Button.h>
 #include <CardLayout.h>
 #include <GroupView.h>
@@ -24,7 +26,7 @@
 
 namespace summit {
 namespace {
-constexpr uint32 kSafetyGoBack = 'sbgb', kSafetyVisit = 'sbvs';
+constexpr uint32 kSafetyGoBack = 'sbgb', kSafetyVisit = 'sbvs', kSafetySendForm = 'sbsf';
 // The off-the-record prompt's buttons (#345, BrowserWindowOffTheRecord.cpp).
 constexpr uint32 kOtrVisit = kOffTheRecordVisit, kOtrNormally = kOffTheRecordNormally;
 // A warning red, with white text, whatever the system's colours: it must
@@ -68,9 +70,9 @@ struct WarningText {
     // The rest of the page: the advice under the explanation, the buttons
     // and the note at the bottom, and its colours.
     std::string advice = "Summit recommends that you go back.";
-    std::string backLabel = "Go Back", visitLabel = "Visit This Site Anyway";
+    std::string backLabel = "Go back", visitLabel = "Visit this site anyway";
     uint32 backWhat = kSafetyGoBack, visitWhat = kSafetyVisit;
-    std::string note = "Checked against block lists kept on this computer (Preferences › Security).";
+    std::string note = "Checked against block lists kept on this computer (Settings › Security).";
     rgb_color background = kWarningBackground, text = kWarningText;
 };
 
@@ -82,24 +84,24 @@ WarningText Describe(const std::string& reason, const std::string& url, bool unr
     const std::string host = LoadFailureHost(url);
     if (reason.starts_with(kBlockedPage)) {
         const auto block = ContentBlockerService::Shared().PageBlockOf(reason.substr(std::strlen(kBlockedPage)));
-        WarningText text { block.dangerous ? "Dangerous Website Warning" : "Blocked Page Warning",
+        WarningText text { block.dangerous ? "Dangerous website warning" : "Blocked page warning",
             ContentBlockerService::PageBlockExplanation(block, host) };
         text.advice = std::string("Summit recommends that you go back. If you visit it anyway, Summit will not stop this site's pages again")
             + (unrecorded ? " until your private windows close." : ".");
-        text.note = "Checked against the filter lists of Preferences › Privacy, kept on this computer.";
+        text.note = "Checked against the filter lists of Settings › Privacy, kept on this computer.";
         return text;
     }
     if (reason.starts_with("request-otr")) {
         // Request-OTR (#345): a question, not a warning: in the system's
         // panel colours, as a Haiku alert, discreet on screen.
-        WarningText text { "Visit Off the Record?", (reason == "request-otr-header" ? host + " asks"
+        WarningText text { "Visit off the record?", (reason == "request-otr-header" ? host + " asks"
             : host + " is on a list of sites that ask") + " to be visited off the record: people may need to keep a "
             "visit to it from someone with access to this computer." };
         text.advice = "Off the record, this tab keeps no history, icons or suggestions of the site, and its cookies "
             "and site data are forgotten when the tab leaves the site or closes. The rest of Summit is not affected.";
-        text.visitLabel = "Visit Off the Record";
+        text.visitLabel = "Visit off the record";
         text.visitWhat = kOtrVisit;
-        text.backLabel = "Visit Normally";
+        text.backLabel = "Visit normally";
         text.backWhat = kOtrNormally;
         text.note = "Off the record is not invisible: your network, employer or internet provider can still see "
             "which sites you visit.";
@@ -107,15 +109,27 @@ WarningText Describe(const std::string& reason, const std::string& url, bool unr
         text.text = ui_color(B_PANEL_TEXT_COLOR);
         return text;
     }
+    if (reason == "form-not-sent") {
+        // A tab that returned without its page (#912): nothing dangerous.
+        const auto page = FormNotSent(url);
+        WarningText text { page.title, page.text };
+        text.advice.clear();
+        text.note.clear();
+        text.visitLabel = PlatformCase(page.confirm);
+        text.visitWhat = kSafetySendForm;
+        text.background = ui_color(B_PANEL_BACKGROUND_COLOR);
+        text.text = ui_color(B_PANEL_TEXT_COLOR);
+        return text;
+    }
     if (reason == "malware")
-        return {"Dangerous Website Warning", "This address on " + host + " is marked as dangerous. Visiting it "
+        return {"Dangerous website warning", "This address on " + host + " is marked as dangerous. Visiting it "
             "may install programs that steal your information or damage your computer."};
-    return {"Deceptive Website Warning", "This page on " + host + " may impersonate a trusted site to trick you "
+    return {"Deceptive website warning", "This page on " + host + " may impersonate a trusted site to trick you "
         "into giving away your passwords, credit card numbers or other personal information."};
 }
 
 // What the page area of a tab shows instead of a listed page.
-class SafetyWarningView : public BView {
+class SafetyWarningView : public BView, public PageCover {
 public:
     SafetyWarningView(int64 tab, const WarningText& text, const std::string& address)
         : BView("safety-warning", B_WILL_DRAW)
@@ -180,7 +194,7 @@ public:
         };
         measure(this);
     }
-    void FocusButton() { fBack->MakeFocus(); }
+    void FocusButton() override { fBack->MakeFocus(); }
     bool HasFocus(BView* focus) const
     {
         for (; focus; focus = focus->Parent()) if (focus == this) return true;
@@ -190,6 +204,62 @@ private:
     BButton* fBack;
     BButton* fVisit;
 };
+}
+
+ContactQuestion BrowserWindow::QuestionFor(const Tab& tab, const std::string& url) const
+{
+    ContactFacts facts;
+    if (!Unrecorded(tab) && fWebApp.empty()) facts.asksForOffTheRecord = AsksForOffTheRecord;
+    facts.dangerous = [&](const std::string& address) { return SafeBrowsingService::Shared().Check(address, KindOf(tab)) != safebrowsing::Threat::None; };
+    facts.blockedPage = [&](const std::string& address) {
+        const auto choices = ShieldChoicesFor(CrossSiteCookieSite(address), Unrecorded(tab));
+        return !choices.shields.off && !choices.blockerOff
+            && !ContentBlockerService::Shared().PageBlockedBy(address, KindOf(tab)).empty();
+    };
+    return QuestionBeforeContact(url, facts);
+}
+
+bool BrowserWindow::AskBeforeContact(Tab& tab, const std::string& url)
+{
+#ifdef B_WEBKIT_HAS_NAVIGATION_CHECK
+    if (!url.starts_with("http:") && !url.starts_with("https:")) return false;
+    // Not known in the first moments of a start.
+    SafeBrowsingService::Shared().WaitForLists(std::chrono::milliseconds(500));
+    const auto question = QuestionFor(tab, url);
+    if (question == ContactQuestion::None) return false;
+    // The page on its way would take the question's place when it comes.
+    if (tab.loading) tab.view->Stop();
+    // As the engine tells of a navigation that it stopped.
+    const auto user = url.find("://") + 3;
+    const auto end = url.find_first_of("/?#", user), at = url.substr(0, end).rfind('@');
+    BMessage stopped(B_WEBKIT_NAVIGATION_BLOCKED);
+    stopped.AddMessenger("view", BMessenger(tab.view));
+    stopped.AddString("url", (at != std::string::npos && at > user ? url.substr(0, user) + url.substr(at + 1) : url).c_str());
+    switch (question) {
+    case ContactQuestion::OffTheRecord:
+#ifdef B_WEBKIT_HAS_REQUEST_OFF_THE_RECORD
+        stopped.what = B_WEBKIT_REQUEST_OFF_THE_RECORD;
+        stopped.AddString("reason", "list");
+        return OffTheRecordMessage(stopped);
+#else
+        return false;
+#endif
+    case ContactQuestion::Dangerous:
+        stopped.AddString("reason", safebrowsing::ThreatName(SafeBrowsingService::Shared().Check(url, KindOf(tab))));
+        break;
+    default:
+        stopped.AddString("reason", "blocked-page");
+        break;
+    }
+    return SafeBrowsingMessage(stopped);
+#else
+    return false;
+#endif
+}
+
+void BrowserWindow::LoadIn(Tab& tab, const std::string& url)
+{
+    if (!AskBeforeContact(tab, url)) tab.view->LoadURL(LoadableURL(url).c_str());
 }
 
 bool BrowserWindow::SafeBrowsingMessage(BMessage& message)
@@ -211,11 +281,11 @@ bool BrowserWindow::SafeBrowsingMessage(BMessage& message)
             auto& blocker = ContentBlockerService::Shared();
             const auto choices = ShieldChoicesFor(CrossSiteCookieSite(url), Unrecorded(*tab));
             const auto block = choices.shields.off || choices.blockerOff ? ContentBlockerService::PageBlock()
-                : blocker.PageBlockedBy(url, Unrecorded(*tab));
+                : blocker.PageBlockedBy(url, KindOf(*tab));
             if (block.empty()) {
                 if (!frame) {
                     blocker.PassPageBriefly(url);
-                    if (PrepareTabNavigation(*tab)) tab->view->LoadURL(url.c_str());
+                    if (PrepareTabNavigation(*tab)) LoadForPage(*tab, url);
                 }
                 return true;
             }
@@ -235,6 +305,13 @@ bool BrowserWindow::SafeBrowsingMessage(BMessage& message)
             ShowSafetyWarning(*tab, url, reason);
             return true;
         }
+        // The engine's check does not know the tab: the page may have been let
+        // through in windows of this kind.
+        if (!frame && SafeBrowsingService::Shared().Check(url, KindOf(*tab)) == safebrowsing::Threat::None) {
+            SafeBrowsingService::Shared().PassBriefly(url);
+            if (PrepareTabNavigation(*tab)) LoadForPage(*tab, url);
+            return true;
+        }
         if (!Unrecorded(*tab) && !tab->container) PrivacyStatsService::Shared().RecordDangerousBlocked();
         if (frame) {
             // A frame of the page (#435): stopped, the page stays.
@@ -248,6 +325,9 @@ bool BrowserWindow::SafeBrowsingMessage(BMessage& message)
         return true;
     }
 #endif
+    case kSafetySendForm:
+        if (auto* tab = FindTabByID(message.GetInt64("tab", 0)); tab && tab->safetyView && PrepareTabNavigation(*tab)) SendUnsentForm(*tab);
+        return true;
     case kSafetyGoBack:
     case kSafetyVisit: {
         auto* tab = FindTabByID(message.GetInt64("tab", 0));
@@ -262,12 +342,14 @@ bool BrowserWindow::SafeBrowsingMessage(BMessage& message)
         if (tab->safetyReason.starts_with(kBlockedPage))
             // A page the filter lists block (#636): the site, kept with the
             // profile (a private window's until its session ends).
-            ContentBlockerService::Shared().SetPageAllowed(url, Unrecorded(*tab));
-        else
-            // Only this address is allowed until Summit quits.
-            SafeBrowsingService::Shared().AllowURL(url);
+            ContentBlockerService::Shared().SetPageAllowed(url, KindOf(*tab));
+        else {
+            // Only this address, in windows of this kind.
+            SafeBrowsingService::Shared().AllowURL(url, KindOf(*tab));
+            SafeBrowsingService::Shared().PassBriefly(url);
+        }
         RemoveSafetyWarning(*tab);
-        if (PrepareTabNavigation(*tab)) tab->view->LoadURL(url.c_str());
+        if (PrepareTabNavigation(*tab)) LoadForPage(*tab, url);
         return true;
     }
     default:
@@ -280,7 +362,7 @@ void BrowserWindow::UpdateSafetyWarning(Tab& tab)
     // Engines without the navigation check: a listed page is stopped as soon
     // as the tab says it loads it, before it can show anything.
     if (!SafeBrowsingService::EngineChecks() && tab.loading && tab.url != tab.safetyURL) {
-        const auto threat = SafeBrowsingService::Shared().Check(tab.url);
+        const auto threat = SafeBrowsingService::Shared().Check(tab.url, KindOf(tab));
         if (threat != safebrowsing::Threat::None) {
             tab.view->Stop();
             ShowSafetyWarning(tab, tab.url, safebrowsing::ThreatName(threat));
@@ -292,6 +374,11 @@ void BrowserWindow::UpdateSafetyWarning(Tab& tab)
     // load that ends without a page (the blocked one) leaves the warning.
     const bool shows = tab.loadOutcome == "succeeded" || (tab.loading && tab.progress > 0.11f);
     if (tab.loadGeneration != tab.safetyGeneration && shows && tab.url != tab.safetyURL) {
+        RemoveSafetyWarning(tab, false);
+        return;
+    }
+    // So does the error page of another address.
+    if (tab.errorView && tab.errorGeneration == tab.loadGeneration && tab.loadGeneration != tab.safetyGeneration) {
         RemoveSafetyWarning(tab, false);
         return;
     }
@@ -330,7 +417,7 @@ void BrowserWindow::ShowSafetyWarning(Tab& tab, const std::string& url, const st
         // address entered stays in the field, to correct.
         if (hadFocus || !CurrentFocus() || CurrentFocus() == tab.view || CurrentFocus() == fAddress->TextView())
             view->FocusButton();
-        if (!fAddress->TextView()->IsFocus()) fAddress->SetText(DisplayURL(url).c_str());
+        ShowPageAddress(url);
         ShowTabStatus(tab);
     }
     RefreshChrome();
@@ -340,10 +427,12 @@ void BrowserWindow::RemoveSafetyWarning(Tab& tab, bool focus)
 {
     if (!tab.safetyView) return;
     auto* view = static_cast<SafetyWarningView*>(tab.safetyView);
-    if (tab.id != fSelected && TabOnScreen(tab.id)) ShowCard(tab.crashView ? tab.crashView : tab.errorView ? tab.errorView : tab.view);
+    if (tab.id != fSelected && TabOnScreen(tab.id)) ShowCard(tab.crashView ? tab.crashView : tab.errorView ? tab.errorView
+            : tab.unloadedView ? tab.unloadedView : tab.view);
     if (tab.id == fSelected) {
-        ShowCard(tab.crashView ? tab.crashView : tab.errorView ? tab.errorView : tab.view);
-        if (focus || view->HasFocus(CurrentFocus())) tab.view->MakeFocus();
+        ShowCard(tab.crashView ? tab.crashView : tab.errorView ? tab.errorView
+            : tab.unloadedView ? tab.unloadedView : tab.view);
+        if (focus || view->HasFocus(CurrentFocus())) FocusShown(tab);
     }
     tab.safetyView = nullptr;
     tab.safetyURL.clear();
@@ -354,7 +443,7 @@ void BrowserWindow::RemoveSafetyWarning(Tab& tab, bool focus)
     }
     view->RemoveSelf();
     delete view;
-    if (tab.id == fSelected && !fAddress->TextView()->IsFocus()) fAddress->SetText(DisplayURL(tab.ShownURL()).c_str());
+    if (tab.id == fSelected) ShowPageAddress(tab.ShownURL());
     RefreshChrome();
 }
 
@@ -368,7 +457,14 @@ void BrowserWindow::LeaveSafetyWarning(Tab& tab)
     // The listed page never loaded: the page before it is still there.
     const bool back = tab.safetyBack;
     RemoveSafetyWarning(tab);
-    if (!back && PrepareTabNavigation(tab)) tab.view->LoadURL(LoadableURL(HomeAddress()).c_str());
+    if (!tab.deferredURL.empty()) {
+        // The page that waited in the tab: as when the tab is selected.
+        if (!HoldPage(tab) && PrepareTabNavigation(tab)) {
+            LoadDeferredTab(tab);
+            fWebKitContext->SetBrowserTabDiscarded(tab.view, false);
+        }
+        ShowUnloadedPage(tab);
+    } else if (!back && PrepareTabNavigation(tab)) tab.view->LoadURL(LoadableURL(HomeAddress()).c_str());
     if (tab.id == fSelected) ShowTabStatus(tab);
 }
 }

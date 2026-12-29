@@ -1,5 +1,7 @@
+#include "DamagedFile.h"
 #include "EnergySaver.h"
 #include "Feeds.h"
+#include "HTMLCharacterReferences.h"
 #include "WebAppManifest.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
@@ -26,55 +28,6 @@ std::string Trim(std::string_view text)
     if (first == std::string_view::npos) return {};
     const auto last = text.find_last_not_of(" \t\r\n");
     return std::string(text.substr(first, last - first + 1));
-}
-void AppendUTF8(std::string& out, uint32_t code)
-{
-    if (code == 0 || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF)) code = 0xFFFD;
-    if (code < 0x80) out += char(code);
-    else if (code < 0x800) { out += char(0xC0 | (code >> 6)); out += char(0x80 | (code & 0x3F)); }
-    else if (code < 0x10000) {
-        out += char(0xE0 | (code >> 12)); out += char(0x80 | ((code >> 6) & 0x3F)); out += char(0x80 | (code & 0x3F));
-    } else {
-        out += char(0xF0 | (code >> 18)); out += char(0x80 | ((code >> 12) & 0x3F));
-        out += char(0x80 | ((code >> 6) & 0x3F)); out += char(0x80 | (code & 0x3F));
-    }
-}
-// &amp; &#38; &#x26; and the HTML entities feeds use in practice.
-std::string DecodeEntities(std::string_view text)
-{
-    static const std::map<std::string, uint32_t, std::less<>> named {
-        {"amp", '&'}, {"lt", '<'}, {"gt", '>'}, {"quot", '"'}, {"apos", '\''}, {"nbsp", 0xA0}, {"ndash", 0x2013},
-        {"mdash", 0x2014}, {"hellip", 0x2026}, {"lsquo", 0x2018}, {"rsquo", 0x2019}, {"ldquo", 0x201C},
-        {"rdquo", 0x201D}, {"copy", 0xA9}, {"reg", 0xAE}, {"trade", 0x2122}, {"euro", 0x20AC}, {"laquo", 0xAB},
-        {"raquo", 0xBB}, {"middot", 0xB7}, {"bull", 0x2022}, {"times", 0xD7}, {"deg", 0xB0}
-    };
-    std::string out;
-    out.reserve(text.size());
-    for (size_t i = 0; i < text.size(); ++i) {
-        if (text[i] != '&') { out += text[i]; continue; }
-        const auto end = text.find(';', i + 1);
-        if (end == std::string_view::npos || end - i > 12) { out += '&'; continue; }
-        const auto entity = text.substr(i + 1, end - i - 1);
-        if (!entity.empty() && entity[0] == '#') {
-            uint32_t code = 0;
-            bool hex = entity.size() > 1 && (entity[1] == 'x' || entity[1] == 'X');
-            bool valid = entity.size() > (hex ? 2u : 1u);
-            for (size_t j = hex ? 2 : 1; j < entity.size() && valid; ++j) {
-                const char c = entity[j];
-                const int digit = std::isdigit(static_cast<unsigned char>(c)) ? c - '0'
-                    : hex && std::isxdigit(static_cast<unsigned char>(c)) ? std::tolower(c) - 'a' + 10 : -1;
-                if (digit < 0 || code > 0x10FFFF) valid = false;
-                else code = code * (hex ? 16 : 10) + digit;
-            }
-            if (valid) { AppendUTF8(out, code); i = end; continue; }
-        } else if (auto found = named.find(entity); found != named.end()) {
-            AppendUTF8(out, found->second);
-            i = end;
-            continue;
-        }
-        out += '&';
-    }
-    return out;
 }
 std::string EscapeHTML(std::string_view text, bool attribute = false)
 {
@@ -104,7 +57,7 @@ public:
             if (fText[fPos] != '<') {
                 const auto next = fText.find('<', fPos);
                 const auto run = fText.substr(fPos, next == std::string_view::npos ? std::string_view::npos : next - fPos);
-                if (!stack.empty()) stack.back().text += DecodeEntities(run);
+                if (!stack.empty()) stack.back().text += references::Decode(run, references::Context::XML);
                 fPos = next == std::string_view::npos ? fText.size() : next;
                 continue;
             }
@@ -176,7 +129,7 @@ private:
             if (quote == std::string_view::npos || (fText[quote] != '"' && fText[quote] != '\'')) return false;
             const auto close = fText.find(fText[quote], quote + 1);
             if (close == std::string_view::npos || name.empty()) return false;
-            node.attributes[name] = DecodeEntities(fText.substr(quote + 1, close - quote - 1));
+            node.attributes[name] = references::Decode(fText.substr(quote + 1, close - quote - 1), references::Context::XML);
             fPos = close + 1;
         }
         return false;
@@ -386,6 +339,13 @@ std::optional<ParsedFeed> ParseJSONFeed(std::string_view body, const std::string
     return feed;
 }
 
+// At most limit bytes, never half a letter: JSON refuses that when it is saved.
+std::string Shorter(const std::string& text, size_t limit)
+{
+    if (text.size() <= limit) return text;
+    while (limit && (static_cast<unsigned char>(text[limit]) & 0xC0) == 0x80) --limit;
+    return text.substr(0, limit);
+}
 std::string ReadFile(const std::filesystem::path& path)
 {
     std::ifstream file(path, std::ios::binary);
@@ -418,21 +378,21 @@ json PostJSON(const FeedPost& post)
 FeedPost PostFromJSON(const json& value)
 {
     FeedPost post;
-    post.id = value.value("id", "");
-    post.title = value.value("title", "");
-    post.link = value.value("link", "");
-    post.author = value.value("author", "");
-    post.content = value.value("content", "");
-    post.published = value.value("published", int64_t(0));
-    post.youtube = value.value("youtube", "");
+    post.id = damaged::Value(value, "id", "");
+    post.title = damaged::Value(value, "title", "");
+    post.link = damaged::Value(value, "link", "");
+    post.author = damaged::Value(value, "author", "");
+    post.content = damaged::Value(value, "content", "");
+    post.published = damaged::Value(value, "published", int64_t(0));
+    post.youtube = damaged::Value(value, "youtube", "");
     if (!ValidYouTubeID(post.youtube)) post.youtube = YouTubeVideoID(post.link);
-    post.read = value.value("read", false);
-    post.starred = value.value("starred", false);
-    post.received = value.value("received", int64_t(0));
+    post.read = damaged::Value(value, "read", false);
+    post.starred = damaged::Value(value, "starred", false);
+    post.received = damaged::Value(value, "received", int64_t(0));
     if (value.contains("enclosures") && value["enclosures"].is_array())
         for (const auto& enclosure : value["enclosures"])
             if (enclosure.is_object())
-                post.enclosures.push_back({enclosure.value("url", ""), enclosure.value("type", ""), enclosure.value("length", uint64_t(0))});
+                post.enclosures.push_back({damaged::Value(enclosure, "url", ""), damaged::Value(enclosure, "type", ""), damaged::Value(enclosure, "length", uint64_t(0))});
     return post;
 }
 }
@@ -566,7 +526,7 @@ std::string FeedPlainText(std::string_view html)
         else if (c == '>' && inTag) inTag = false;
         else if (!inTag) text += c;
     }
-    text = DecodeEntities(text);
+    text = references::Decode(text, references::Context::Text);
     std::string out;
     bool space = false;
     for (char c : text) {
@@ -606,7 +566,7 @@ std::string SanitizeFeedHTML(std::string_view html, const std::string& baseURL, 
         "link", "meta", "input"};
     static const std::set<std::string> voids {"br", "hr", "img", "source", "wbr", "input", "meta", "link", "base"};
     auto safeURL = [&](const std::string& value) {
-        const auto url = ResolveURL(baseURL, DecodeEntities(Trim(value)));
+        const auto url = ResolveURL(baseURL, references::Decode(Trim(value), references::Context::Attribute));
         return url.starts_with("http://") || url.starts_with("https://") ? url : std::string();
     };
     std::string out;
@@ -722,14 +682,14 @@ std::string SanitizeFeedHTML(std::string_view html, const std::string& baseURL, 
         if (name == "a") {
             const auto href = safeURL(attribute("href"));
             if (!href.empty()) element += " href=\"" + EscapeHTML(href, true) + "\" target=\"_blank\" rel=\"noopener noreferrer\"";
-            if (const auto title = attribute("title"); !title.empty()) element += " title=\"" + EscapeHTML(DecodeEntities(title), true) + "\"";
+            if (const auto title = attribute("title"); !title.empty()) element += " title=\"" + EscapeHTML(references::Decode(title, references::Context::Attribute), true) + "\"";
         } else if (name == "img") {
             auto source = safeURL(attribute("src"));
             if (source.empty()) source = safeURL(attribute("data-src"));
             const auto width = number("width"), height = number("height");
             // Tracking pixels.
             if (source.empty() || (!width.empty() && std::stoi(width) <= 2) || (!height.empty() && std::stoi(height) <= 2)) continue;
-            const auto alt = DecodeEntities(attribute("alt"));
+            const auto alt = references::Decode(attribute("alt"), references::Context::Attribute);
             if (!images) {
                 out += "<a href=\"" + EscapeHTML(source, true) + "\" target=\"_blank\" rel=\"noopener noreferrer\">[Image"
                     + (alt.empty() ? std::string() : ": " + EscapeHTML(alt)) + "]</a>";
@@ -738,7 +698,7 @@ std::string SanitizeFeedHTML(std::string_view html, const std::string& baseURL, 
             element += " src=\"" + EscapeHTML(source, true) + "\" loading=\"lazy\" referrerpolicy=\"no-referrer\"";
             if (!alt.empty()) element += " alt=\"" + EscapeHTML(alt, true) + "\"";
             // Comics keep their joke there.
-            if (const auto title = DecodeEntities(attribute("title")); !title.empty())
+            if (const auto title = references::Decode(attribute("title"), references::Context::Attribute); !title.empty())
                 element += " title=\"" + EscapeHTML(title, true) + "\"";
             if (!width.empty()) element += " width=\"" + width + "\"";
             if (!height.empty()) element += " height=\"" + height + "\"";
@@ -753,7 +713,7 @@ std::string SanitizeFeedHTML(std::string_view html, const std::string& baseURL, 
         } else if (name == "ol") {
             if (const auto value = number("start"); !value.empty()) element += " start=\"" + value + "\"";
         } else if (name == "time") {
-            if (const auto value = attribute("datetime"); !value.empty()) element += " datetime=\"" + EscapeHTML(DecodeEntities(value), true) + "\"";
+            if (const auto value = attribute("datetime"); !value.empty()) element += " datetime=\"" + EscapeHTML(references::Decode(value, references::Context::Attribute), true) + "\"";
         }
         element += ">";
         out += element;
@@ -845,28 +805,30 @@ FeedStore::FeedStore(std::filesystem::path directory) : fDirectory(std::move(dir
 
 void FeedStore::Load()
 {
-    const auto data = json::parse(ReadFile(fDirectory / "feeds.json"), nullptr, false);
+    const auto read = damaged::Read(fDirectory / "feeds.json");
+    fUnreadable = read.unreadable;
+    const auto& data = read.value;
     if (!data.is_object() || !data.contains("feeds") || !data["feeds"].is_array()) return;
     for (const auto& item : data["feeds"]) {
         if (!item.is_object()) continue;
         FeedSubscription feed;
-        feed.id = item.value("id", "");
-        feed.url = item.value("url", "");
+        feed.id = damaged::Value(item, "id", "");
+        feed.url = damaged::Value(item, "url", "");
         if (feed.id.empty() || !(feed.url.starts_with("http://") || feed.url.starts_with("https://"))) continue;
-        feed.title = item.value("title", "");
-        feed.siteURL = item.value("siteURL", "");
-        feed.folder = item.value("folder", "");
-        feed.interval = std::clamp(item.value("interval", 60), 0, 7 * 24 * 60);
-        feed.notify = item.value("notify", false);
-        feed.etag = item.value("etag", "");
-        feed.lastModified = item.value("lastModified", "");
-        feed.error = item.value("error", "");
-        feed.lastChecked = item.value("lastChecked", int64_t(0));
-        feed.lastSuccess = item.value("lastSuccess", int64_t(0));
-        feed.nextCheck = item.value("nextCheck", int64_t(0));
-        feed.failures = item.value("failures", 0);
-        feed.ttl = item.value("ttl", 0);
-        feed.maxAge = item.value("maxAge", 0);
+        feed.title = damaged::Value(item, "title", "");
+        feed.siteURL = damaged::Value(item, "siteURL", "");
+        feed.folder = damaged::Value(item, "folder", "");
+        feed.interval = std::clamp(damaged::Value(item, "interval", 60), 0, 7 * 24 * 60);
+        feed.notify = damaged::Value(item, "notify", false);
+        feed.etag = damaged::Value(item, "etag", "");
+        feed.lastModified = damaged::Value(item, "lastModified", "");
+        feed.error = damaged::Value(item, "error", "");
+        feed.lastChecked = damaged::Value(item, "lastChecked", int64_t(0));
+        feed.lastSuccess = damaged::Value(item, "lastSuccess", int64_t(0));
+        feed.nextCheck = damaged::Value(item, "nextCheck", int64_t(0));
+        feed.failures = damaged::Value(item, "failures", 0);
+        feed.ttl = damaged::Value(item, "ttl", 0);
+        feed.maxAge = damaged::Value(item, "maxAge", 0);
         fFeeds.push_back(std::move(feed));
     }
 }
@@ -885,6 +847,7 @@ std::vector<FeedPost>& FeedStore::PostsOf(const std::string& id) const
 
 bool FeedStore::SaveFeeds() const
 {
+    if (fUnreadable) return false;
     json feeds = json::array();
     for (const auto& feed : fFeeds)
         feeds.push_back({{"id", feed.id}, {"url", feed.url}, {"title", feed.title}, {"siteURL", feed.siteURL},
@@ -892,7 +855,7 @@ bool FeedStore::SaveFeeds() const
             {"lastModified", feed.lastModified}, {"error", feed.error}, {"lastChecked", feed.lastChecked},
             {"lastSuccess", feed.lastSuccess}, {"nextCheck", feed.nextCheck}, {"failures", feed.failures},
             {"ttl", feed.ttl}, {"maxAge", feed.maxAge}});
-    return WriteFile(fDirectory / "feeds.json", json({{"version", 1}, {"feeds", feeds}}).dump(1));
+    return WriteFile(fDirectory / "feeds.json", json({{"version", 1}, {"feeds", feeds}}).dump(1, ' ', false, json::error_handler_t::replace));
 }
 
 bool FeedStore::SavePosts(const std::string& id) const
@@ -929,9 +892,9 @@ std::string FeedStore::Follow(const std::string& url, const std::string& title, 
     FeedSubscription feed;
     feed.id = FeedID(url);
     feed.url = url;
-    feed.title = title.empty() ? url : title.substr(0, 300);
+    feed.title = title.empty() ? url : Shorter(title, 300);
     feed.siteURL = siteURL;
-    feed.folder = folder.substr(0, 200);
+    feed.folder = Shorter(folder, 200);
     feed.interval = std::clamp(interval, 0, 7 * 24 * 60);
     fFeeds.push_back(feed);
     SaveFeeds();

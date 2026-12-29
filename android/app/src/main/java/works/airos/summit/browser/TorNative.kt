@@ -20,8 +20,6 @@ object TorNative {
   @JvmStatic external fun listenerPort(text: String): Int
   /** The page of new Tor tabs (summit:tor) for tor's state. */
   @JvmStatic external fun page(state: String, token: String): String
-  /** A link of that page: {"action", "token"}, or "". */
-  @JvmStatic external fun pageLink(url: String): String
   @JvmStatic external fun isOnionHost(host: String): Boolean
   /** An http(s) URL for typed text that names an onion site, or "". */
   @JvmStatic external fun onionAddress(typed: String): String

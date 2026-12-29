@@ -1,9 +1,11 @@
 #include "Browser.h"
+#include "Bookmarks.h"
 #include "GroupPanel.h"
 #include "LiveFolders.h"
 #include "MainThread.h"
 #include <oleacc.h>
 #include <uiautomation.h>
+#include <atomic>
 
 // What screen readers and other assistive tools see of the painted chrome
 // (UI Automation), and the keyboard focus in it. The address field, the page
@@ -123,7 +125,8 @@ public:
             }
             break;
         case UIA_HelpTextPropertyId:
-            if (fKind == Item && fKey > 0) text(wide(window->findTab(fKey)->record.url));
+            if (fKind == Item && fKey > 0) text(wide(window->listed(fKey).url));
+            else if (fKind == Command && (fKey == Back || fKey == Forward)) text(L"The menu key lists the pages.");
             break;
         case UIA_IsEnabledPropertyId: {
             const auto* button = this->button(*window);
@@ -275,7 +278,7 @@ public:
         if (!window || !available()) return UIA_E_ELEMENTNOTAVAILABLE;
         const auto* button = this->button(*window);
         if (!button || !button->enabled) return UIA_E_ELEMENTNOTENABLED;
-        PostMessageW(fWindow, WM_COMMAND, WPARAM(fKey), 0);
+        PostMessageW(fWindow, WM_COMMAND, window->commandOf(unsigned(fKey)), 0);
         return S_OK;
     }
     IFACEMETHODIMP GetSelection(SAFEARRAY** out) override
@@ -317,7 +320,11 @@ public:
     {
         auto* window = windowOf(fWindow);
         const auto* group = window ? window->strip.FindGroup(-fKey) : nullptr;
-        if (window && window->strip.FindFolder(-fKey)) {
+        if (const auto* row = window ? window->pinRowAt(fKey) : nullptr; row && !window->pinPanel(fKey)) {
+            *out = row->closed ? ExpandCollapseState_Collapsed : ExpandCollapseState_Expanded;
+            return S_OK;
+        }
+        if (window && window->hasPanel(fKey)) {
             *out = window->panel && window->panel->item() == fKey ? ExpandCollapseState_Expanded : ExpandCollapseState_Collapsed;
             return S_OK;
         }
@@ -333,7 +340,8 @@ private:
     {
         auto* window = windowOf(fWindow);
         if (!window || !available()) return UIA_E_ELEMENTNOTAVAILABLE;
-        if (window->strip.FindFolder(-fKey)) {
+        if (const auto* row = window->pinRowAt(fKey); row && window->vertical() && row->space != kFavorites) window->closePinFolder(std::string(row->id), !on);
+        else if (window->hasPanel(fKey)) {
             // A folder's tabs are in its panel. Not inside the client's call.
             onMain([hwnd = fWindow, key = fKey, on] {
                 auto* window = windowOf(hwnd);
@@ -366,12 +374,14 @@ private:
         for (const auto& button : window.buttons) list.push_back({ Command, button.id });
         if (!IsRectEmpty(&window.noticeRect)) list.push_back({ Message, 1 });
         if (!IsRectEmpty(&window.toastRect)) list.push_back({ Message, 2 });
+        if (window.tab() && window.tab()->failed) list.push_back({ Message, 3 });
         return list;
     }
     bool available() const
     {
         auto* window = windowOf(fWindow);
         if (!window || window->closing || !window->tab()) return false;
+        if (fKind == Item && window->pinRowAt(fKey)) return true;
         if (fKind == Item) return fKey > 0 ? window->findTab(fKey) != nullptr : window->strip.FindGroup(-fKey) || window->strip.FindFolder(-fKey);
         if (fKind == Command) return button(*window) != nullptr;
         return true;
@@ -383,16 +393,34 @@ private:
     std::wstring name(Window& window) const
     {
         if (fKind == Strip) return L"Tabs";
-        if (fKind == Message) return fKey == 1 ? window.notice() : window.toast;
+        if (fKind == Message) return fKey == 1 ? window.notice() : fKey == 2 ? window.toast : window.tab()->failed ? window.tab()->failureText() : std::wstring();
         if (const auto* button = this->button(window)) {
             std::wstring help = button->help;
+            if (button->id >= SpaceButton && button->id < MoreSpaces) return help;
+            if (button->id >= BarEntry && button->id < BarEntryEnd) return help.substr(0, help.find(L'\n'));
             if (const auto at = help.rfind(L" ("); at != help.npos && help.ends_with(L')')) help.resize(at);
             return help;
         }
         if (fKind != Item) return {};
+        if (const auto* row = window.pinRowAt(fKey)) {
+            if (fKey == Window::morePins) return row->title + L", " + std::to_wstring(row->pages) + (row->pages == 1 ? L" tab" : L" tabs");
+            auto text = row->folder ? wide(PinFolderSays(utf8(row->title), row->pages)) : row->title;
+            text += row->space == kFavorites ? L", favorite" : row->folder ? L"" : L", pinned";
+            if (const auto* folder = window.app.placeOfPin(row->parent)) text += L", in the folder " + wide(PinLabel(folder->pin));
+            if (row->folder) return row->unread ? text + L", something unread" : text;
+            if (const auto* tab = row->tab) {
+                if (window.app.profile.tabPreferences.unreadBadges)
+                    if (const auto unread = ParseUnreadTitle(tab->record.title).count; unread) text += L", " + wide(UnreadBadgeText(unread)) + L" unread";
+                if (tab->captureKinds()) text += L", capturing";
+                else if (tab->muted) text += L", muted";
+                else if (tab->audible) text += L", playing sound";
+                if (window.tilingOf(tab->id)) text += L", in a split view";
+            }
+            return !row->tab || row->tab->unloaded() ? text + L", not loaded" : text;
+        }
         if (fKey < 0) {
             const auto* group = window.strip.FindGroup(-fKey);
-            const auto count = (group ? window.strip.Members(-fKey) : window.strip.Pins(-fKey)).size();
+            const auto count = window.shownMembers(-fKey).size();
             const auto tabs = L", " + std::to_wstring(count) + (count == 1 ? L" tab" : L" tabs");
             if (!group) return window.folderName(-fKey) + (window.strip.FindFolder(-fKey)->title.empty() ? L"" : L" folder") + L" of pinned tabs" + tabs;
             auto text = (group->title.empty() ? std::wstring(L"Unnamed group") : wide(group->title) + L" group") + tabs;
@@ -419,7 +447,7 @@ private:
     RECT area(Window& window) const
     {
         if (fKind == Strip) return window.stripRect;
-        if (fKind == Message) return fKey == 1 ? window.noticeRect : window.toastRect;
+        if (fKind == Message) return fKey == 1 ? window.noticeRect : fKey == 2 ? window.toastRect : window.failureRect;
         if (const auto* button = this->button(window)) return button->rect;
         RECT visible {};
         for (const auto& item : window.stripItems)
@@ -492,6 +520,67 @@ void Window::announce(const std::wstring& text)
     root->Release();
 }
 
+// A sentence that appeared beside a field, on the control that shows it
+// (#839). Its plain text has no provider of its own, whose notifications a
+// screen reader would say, and its alert is passed over.
+namespace {
+class Sentence final : public IRawElementProviderSimple {
+public:
+    Sentence(HWND control, const std::wstring& text) : fControl(control), fText(text) { }
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void** out) override
+    {
+        if (id != __uuidof(IUnknown) && id != __uuidof(IRawElementProviderSimple)) return *out = nullptr, E_NOINTERFACE;
+        *out = static_cast<IRawElementProviderSimple*>(this);
+        AddRef();
+        return S_OK;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++fReferences; }
+    ULONG STDMETHODCALLTYPE Release() override
+    {
+        const auto left = --fReferences;
+        if (!left) delete this;
+        return left;
+    }
+    HRESULT STDMETHODCALLTYPE get_ProviderOptions(ProviderOptions* out) override
+    {
+        *out = ProviderOptions(ProviderOptions_ServerSideProvider | ProviderOptions_UseComThreading);
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetPatternProvider(PATTERNID, IUnknown** out) override { return *out = nullptr, S_OK; }
+    HRESULT STDMETHODCALLTYPE GetPropertyValue(PROPERTYID id, VARIANT* out) override
+    {
+        VariantInit(out);
+        if (id == UIA_ControlTypePropertyId) out->vt = VT_I4, out->lVal = UIA_TextControlTypeId;
+        else if (id == UIA_NamePropertyId) out->vt = VT_BSTR, out->bstrVal = SysAllocString(fText.c_str());
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE get_HostRawElementProvider(IRawElementProviderSimple** out) override { return automation.hostProvider(fControl, out); }
+
+private:
+    std::atomic<ULONG> fReferences = 1;
+    HWND fControl;
+    std::wstring fText;
+};
+}
+
+void sayProblem(HWND control, const std::wstring& text)
+{
+    if (!control) return;
+    if (!automation.load() || !automation.raiseNotification) return NotifyWinEvent(EVENT_SYSTEM_ALERT, control, OBJID_CLIENT, CHILDID_SELF);
+    // Once the focus is where it stays: what is said about it cuts this off.
+    static std::wstring next;
+    next = text;
+    SetTimer(control, 839, 300, [](HWND shown, UINT, UINT_PTR timer, DWORD) {
+        KillTimer(shown, timer);
+        auto* sentence = new Sentence(shown, next);
+        auto words = SysAllocString(next.c_str()), id = SysAllocString(L"SummitProblem");
+        automation.raiseNotification(sentence, NotificationKind_ActionAborted, NotificationProcessing_ImportantMostRecent, words, id);
+        SysFreeString(words);
+        SysFreeString(id);
+        sentence->Release();
+    });
+}
+
 // ---- The keyboard in the chrome ----
 
 void Window::focusChrome(bool inStrip, int64_t key)
@@ -499,7 +588,7 @@ void Window::focusChrome(bool inStrip, int64_t key)
     if (fullscreen) return;
     dismiss();
     if (inStrip) key = stripKey(key);
-    showBars();
+    needBars();
     focusInStrip = inStrip;
     focusKey = key;
     if (GetFocus() != hwnd) SetFocus(hwnd);
@@ -533,6 +622,11 @@ bool Window::chromeKey(unsigned key, bool shift)
     const auto* group = focusInStrip && focusKey < 0 ? strip.FindGroup(-focusKey) : nullptr;
     const bool folder = focusInStrip && focusKey < 0 && !group;
     const bool side = focusInStrip && vertical();
+    if (const auto* row = folder && side ? pinRowAt(focusKey) : nullptr; row && row->space != kFavorites && (key == VK_LEFT || key == VK_RIGHT)) {
+        closePinFolder(std::string(row->id), key == VK_LEFT);
+        focusChrome(true, focusKey);
+        return true;
+    }
     if (group && side && (key == VK_LEFT || key == VK_RIGHT)) {
         const auto kept = focusKey;
         collapse(-kept, key == VK_LEFT);
@@ -564,9 +658,10 @@ bool Window::chromeKey(unsigned key, bool shift)
     case VK_RETURN: case VK_SPACE: {
         const auto chosen = focusKey;
         if (!focusInStrip) {
-            command(unsigned(chosen));
+            command(commandOf(unsigned(chosen)));
         } else if (folder) {
-            openPanel(chosen, true);
+            chooseFolder(chosen);
+            if (!panel) focusChrome(true, chosen);
         } else if (group) {
             collapse(-chosen, !group->collapsed);
             focusChrome(true, chosen);
@@ -579,19 +674,29 @@ bool Window::chromeKey(unsigned key, bool shift)
     case VK_F2:
         if (!focusInStrip) return true;
         if (group) nameGroup(-focusKey);
-        else if (folder) nameFolder(-focusKey);
+        else if (const auto pin = pinAt(focusKey); !pin.empty()) {
+            if (folder) namePinFolder(pin);
+            else if (auto* named = usePin(pin)) renameTab(*named);
+            tidyPins();
+        } else if (folder) nameFolder(-focusKey);
         else if (auto* named = findTab(focusKey)) renameTab(*named);
         return true;
     case VK_DELETE:
+        if (const auto& all = app.profile.bookmarks.Bar().children; !focusInStrip && focusKey >= BarEntry && focusKey < BarEntryEnd && size_t(focusKey - BarEntry) < all.size())
+            deleteBookmark(*this, all[size_t(focusKey - BarEntry)].id);
         if (!focusInStrip) return true;
         if (folder) return true;
+        if (!pinAt(focusKey).empty() && !findTab(focusKey)) {
+            announce(L"This pinned tab is not open.");
+            return true;
+        }
         if (group) closeGroup(-focusKey);
         else closeByUser(findTab(focusKey));
         if (!closing && tab()) focusChrome(true, tab()->id);
         return true;
     case VK_ESCAPE:
         focusKey = 0;
-        if (tab()->child) SetFocus(tab()->keys());
+        if (tab()->child) tab()->focus();
         else focusAddress();
         invalidate();
         return true;

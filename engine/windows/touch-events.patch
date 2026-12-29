@@ -1,0 +1,119 @@
+--- a/Source/cmake/OptionsWin.cmake
++++ b/Source/cmake/OptionsWin.cmake
+@@ -59,6 +59,7 @@
+ endif ()
+ 
+ WEBKIT_OPTION_BEGIN()
++WEBKIT_OPTION_DEFAULT_PORT_VALUE(ENABLE_TOUCH_EVENTS PRIVATE ON)
+ 
+ WEBKIT_OPTION_DEFINE(USE_SKIA_OPENTYPE_SVG "Whether to use the Skia built-in support for OpenType SVG fonts." PUBLIC ON)
+ WEBKIT_OPTION_DEPEND(USE_SKIA_OPENTYPE_SVG USE_SKIA)
+--- a/Source/WebCore/platform/PlatformScreen.h
++++ b/Source/WebCore/platform/PlatformScreen.h
+@@ -175,7 +175,11 @@
+ #endif
+ 
+ #if ENABLE(TOUCH_EVENTS)
+-#if PLATFORM(GTK)
++#if PLATFORM(WIN) && USE(SUMMIT)
++WEBCORE_EXPORT void hideTouchDeviceSummit();
++int maximumTouchPointsSummit();
++#endif
++#if PLATFORM(GTK) || (PLATFORM(WIN) && USE(SUMMIT))
+ WEBCORE_EXPORT bool screenHasTouchDevice();
+ #else
+ constexpr bool screenHasTouchDevice() { return true; }
+--- a/Source/WebCore/platform/win/PlatformScreenWin.cpp
++++ b/Source/WebCore/platform/win/PlatformScreenWin.cpp
+@@ -37,6 +37,32 @@
+ #include <windows.h>
+ 
+ namespace WebCore {
++
++#if USE(SUMMIT) && ENABLE(TOUCH_EVENTS)
++// A Tor web process never exposes the machine's digitizer, including to
++// the initial document before a site's policy is known.
++static bool hideTouchDevice;
++
++void hideTouchDeviceSummit()
++{
++    hideTouchDevice = true;
++}
++
++int maximumTouchPointsSummit()
++{
++    if (hideTouchDevice)
++        return 0;
++    int capabilities = GetSystemMetrics(SM_DIGITIZER);
++    if (!(capabilities & NID_READY) || !(capabilities & (NID_INTEGRATED_TOUCH | NID_EXTERNAL_TOUCH)))
++        return 0;
++    return GetSystemMetrics(SM_MAXIMUMTOUCHES);
++}
++
++bool screenHasTouchDevice()
++{
++    return maximumTouchPointsSummit() > 0;
++}
++#endif
+ 
+ // Returns info for the default monitor if widget is NULL
+ static MONITORINFOEX monitorInfoForWidget(Widget* widget)
+--- a/Source/WebKit/WebProcess/WebProcess.cpp
++++ b/Source/WebKit/WebProcess/WebProcess.cpp
+@@ -24,6 +24,9 @@
+  */
+ 
+ #include "config.h"
++#if PLATFORM(WIN) && USE(SUMMIT) && ENABLE(TOUCH_EVENTS)
++#include <WebCore/PlatformScreen.h>
++#endif
+ #include "WebProcess.h"
+ 
+ #if USE(SUMMIT) && OS(UNIX)
+@@ -869,6 +872,9 @@
+ static void becomeTorProcessWin(WebProcess& process)
+ {
+     isTorProcessWin = true;
++#if ENABLE(TOUCH_EVENTS)
++    WebCore::hideTouchDeviceSummit();
++#endif
+     process.setExitTimeZone("UTC"_s, true);
+     overrideUserPreferredLanguages({ "en-US"_s });
+     WebCore::setPerformanceTimePrecisionHaiku(100_ms);
+--- a/Source/WebCore/page/Navigator.cpp
++++ b/Source/WebCore/page/Navigator.cpp
+@@ -22,6 +22,9 @@
+ 
+ #include "config.h"
+ #include "Navigator.h"
++#if PLATFORM(WIN) && USE(SUMMIT) && ENABLE(TOUCH_EVENTS)
++#include "PlatformScreen.h"
++#endif
+ 
+ #if USE(DAWN)
+ #include "Modules/WebGPU/Dawn/WebGPUCreateDawn.h"
+@@ -581,7 +584,12 @@
+ 
+ int Navigator::maxTouchPoints() const
+ {
+-#if ENABLE(IOS_TOUCH_EVENTS) && !PLATFORM(MACCATALYST)
++#if PLATFORM(WIN) && USE(SUMMIT) && ENABLE(TOUCH_EVENTS)
++    RefPtr document = this->document();
++    if (!document || !document->settings().touchEventDOMAttributesEnabled())
++        return 0;
++    return maximumTouchPointsSummit();
++#elif ENABLE(IOS_TOUCH_EVENTS) && !PLATFORM(MACCATALYST)
+     RefPtr document = this->document();
+     if (document && (document->quirks().needsZeroMaxTouchPointsQuirk() || document->settings().shouldReportZeroMaxTouchPoints()))
+         return 0;
+--- a/Source/WebCore/page/EventHandler.cpp
++++ b/Source/WebCore/page/EventHandler.cpp
+@@ -6181,6 +6181,8 @@
+ 
+ #if ENABLE(COORDINATED_TOUCH_EVENTS)
+             auto isCancelable = event.canPreventNativeGestures() ? Event::IsCancelable::Yes : Event::IsCancelable::No;
++#elif PLATFORM(WIN) && USE(SUMMIT)
++            auto isCancelable = isTouchCancelEvent ? Event::IsCancelable::No : Event::IsCancelable::Yes;
+ #else
+             auto isCancelable = Event::IsCancelable::Yes;
+ #endif

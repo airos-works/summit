@@ -1,0 +1,19 @@
+From 71d33917b24293a66c926e2f8cbcb635306b2f94 Mon Sep 17 00:00:00 2001
+From: Summit <summit@localhost>
+Subject: [PATCH] gl: also apply the Mali-G52 timer query quirk to MC variants
+
+The POCO C95 Pro reports "Mali-G52 MC2". Debug upload timers on a
+surfaceless context leave a GL error that breaks video readback (#987).
+
+--- a/gst-libs/gst/gl/gstglcontextquirks.c
++++ b/gst-libs/gst/gl/gstglcontextquirks.c
+@@ -61,7 +61,8 @@
+    * default framebuffer is always incomplete and timer queries to time
+    * upload/downloads will fail with GL errors. */
+   if (g_strcmp0 (gl_vendor, "ARM") == 0
+-      && g_strcmp0 (gl_renderer, "Mali-G52") == 0
++      && (g_strcmp0 (gl_renderer, "Mali-G52") == 0
++          || (gl_renderer && g_str_has_prefix (gl_renderer, "Mali-G52 ")))
+       && gl->CheckFramebufferStatus) {
+     gint current_fbo;
+     GLenum fbo_ret;

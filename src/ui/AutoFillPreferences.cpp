@@ -1,6 +1,10 @@
 #include "AutoFillPreferences.h"
+#include "FontSize.h"
+#include "EntryProblem.h"
 #include "AutoFillStore.h"
 #include "core/AutoFill.h"
+#include "core/BuildTarget.h"
+#include "LossAlert.h"
 #include "Messages.h"
 #include "SharedProfile.h"
 #include <Alert.h>
@@ -49,8 +53,8 @@ public:
     AutoFillEditor(BWindow* owner, BMessenger target, const std::string& kind, const std::string& id,
         const std::vector<std::pair<std::string, std::string>>& fields, const std::map<std::string, std::string>& values,
         const std::string& note)
-        : BWindow(BRect(0, 0, 420, 200), kind == "card" ? (id.empty() ? "Add Card" : "Edit Card")
-              : (id.empty() ? "Add Address" : "Edit Address"), B_TITLED_WINDOW_LOOK, B_MODAL_SUBSET_WINDOW_FEEL,
+        : BWindow(BRect(0, 0, 420, 200), kind == "card" ? (id.empty() ? "Add card" : "Edit card")
+              : (id.empty() ? "Add address" : "Edit address"), B_TITLED_WINDOW_LOOK, B_MODAL_SUBSET_WINDOW_FEEL,
               B_NOT_ZOOMABLE | B_NOT_MINIMIZABLE | B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE),
           fTarget(target), fKind(kind), fID(id)
     {
@@ -59,7 +63,7 @@ public:
         for (const auto& [key, label] : fields) {
             auto* control = new BTextControl(key.c_str(), label.c_str(), "", nullptr);
             if (auto found = values.find(key); found != values.end()) control->SetText(found->second.c_str());
-            control->TextView()->SetExplicitMinSize(BSize(260, B_SIZE_UNSET));
+            control->TextView()->SetExplicitMinSize(BSize(Scaled(260), B_SIZE_UNSET));
             BLayoutBuilder::Grid<>(grid).AddTextControl(control, 0, row++);
             fControls.emplace_back(key, control);
         }
@@ -96,14 +100,14 @@ public:
         if (fKind == "card") {
             const std::string number = values["number"];
             if ((!number.empty() || fID.empty()) && CardNumberDigits(number).empty()) {
-                fProblem->SetText("That is not a card number.");
+                Say("That is not a card number.");
                 return;
             }
             const int month = std::atoi(values["month"].c_str());
             int year = std::atoi(values["year"].c_str());
             if (year > 0 && year < 100) year += 2000;
             if ((!values["month"].empty() && (month < 1 || month > 12)) || (!values["year"].empty() && (year < 2000 || year > 2100))) {
-                fProblem->SetText("The expiry month is 1-12, and the year as on the card (28 or 2028).");
+                Say("The expiry month is 1-12, and the year as on the card (28 or 2028).");
                 return;
             }
             values["number"] = CardNumberDigits(number);
@@ -116,6 +120,11 @@ public:
     }
 
 private:
+    void Say(const char* problem)
+    {
+        fProblem->SetText(problem);
+        AnnounceText(problem);
+    }
     BMessenger fTarget;
     std::string fKind, fID;
     std::vector<std::pair<std::string, BTextControl*>> fControls;
@@ -127,11 +136,11 @@ BColumnListView* List(const char* name, std::initializer_list<std::pair<const ch
     auto* list = new BColumnListView(name, B_NAVIGABLE, B_FANCY_BORDER, true);
     int32 index = 0;
     for (const auto& [title, width] : columns)
-        list->AddColumn(new BStringColumn(title, width, 60, 600, B_TRUNCATE_END), index++);
+        list->AddColumn(new BStringColumn(title, Scaled(width), Scaled(60), Scaled(600), B_TRUNCATE_END), index++);
     list->SetSelectionMessage(new BMessage(selection));
     list->SetSelectionMode(B_SINGLE_SELECTION_LIST);
     list->SetSortingEnabled(false);
-    list->SetExplicitMinSize(BSize(470, 90));
+    list->SetExplicitMinSize(ScaledListSize(470, 90));
     return list;
 }
 }
@@ -151,7 +160,7 @@ AutoFillPreferences::AutoFillPreferences(std::shared_ptr<SharedProfile> profile)
     fCardStatus = Hint("cards-status", "");
     fFormHistory = new BCheckBox("form-history-enabled", "Remember what I type in forms", new BMessage(formHistoryToggled));
     fFormHistory->SetValue(fProfile && fProfile->Read([](const Profile& p) { return p.formHistory; }) ? B_CONTROL_ON : B_CONTROL_OFF);
-    fClearFormHistory = new BButton("clear-form-history", "Clear Form History…", new BMessage(clearFormHistory));
+    fClearFormHistory = new BButton("clear-form-history", "Clear form history…", new BMessage(clearFormHistory));
     fFormHistoryStatus = Hint("form-history-status", "");
     BLayoutBuilder::Group<>(this)
         .SetInsets(18)
@@ -175,7 +184,7 @@ AutoFillPreferences::AutoFillPreferences(std::shared_ptr<SharedProfile> profile)
         .AddStrut(6)
         .Add(Title("cards-title", "Payment cards"))
         .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
-            .Add(Hint("cards-hint", "Kept in the Haiku key store (keyring “Summit cards”). Security codes are never saved."))
+            .Add(Hint("cards-hint", "Kept in the " SUMMIT_KEY_STORE " (keyring “Summit cards”). Security codes are never saved."))
             .Add(fCards)
             .AddGroup(B_HORIZONTAL, 8)
                 .Add(new BButton("add-card", "Add…", new BMessage(addCard)))
@@ -222,7 +231,7 @@ void AutoFillPreferences::AttachedToWindow()
 void AutoFillPreferences::ShowFormHistoryCount()
 {
     // Read on first use: a file of at most a few hundred kilobytes.
-    const size_t count = fProfile ? fProfile->Forms().Count() : 0;
+    const size_t count = fProfile ? fProfile->FormCount() : 0;
     fFormHistoryStatus->SetText(count == 0 ? "Nothing remembered." : count == 1 ? "1 value remembered."
         : (std::to_string(count) + " values remembered.").c_str());
     fClearFormHistory->SetEnabled(count > 0);
@@ -347,23 +356,21 @@ void AutoFillPreferences::MessageReceived(BMessage* message)
         return;
     }
     case clearFormHistory: {
-        auto* alert = new BAlert("Clear Form History", "Clear your form history?\n\nWhat you typed in search boxes and "
-            "other fields of forms is forgotten. Saved addresses and cards are kept.", "Cancel", "Clear", nullptr,
-            B_WIDTH_AS_USUAL, B_WARNING_ALERT);
-        alert->SetShortcut(0, B_ESCAPE);
+        auto* alert = LossAlert("Clear form history", "Clear your form history?\n\nWhat you typed in search boxes and "
+            "other fields of forms is forgotten. Saved addresses and cards are kept.", "Clear");
         alert->Go(new BInvoker(new BMessage(clearFormHistoryConfirmed), this));
         return;
     }
     case clearFormHistoryConfirmed:
         if (message->GetInt32("which", 0) != 1 || !fProfile) return;
-        fProfile->Forms().Clear(0);
+        fProfile->ClearForms(0);
         ShowFormHistoryCount();
         fFormHistoryStatus->SetText("Form history cleared.");
         return;
     case kProfileChanged:
         if (message->GetUInt32("changes", 0) & SharedProfile::kSettingsChanged) ShowAddresses();
         // History cleared elsewhere (Clear History… clears the form history).
-        if (message->GetUInt32("changes", 0) & SharedProfile::kHistoryCleared) ShowFormHistoryCount();
+        if (message->GetUInt32("changes", 0) & (SharedProfile::kHistoryCleared | SharedProfile::kOwnHistoryCleared)) ShowFormHistoryCount();
         return;
     case addressSelected:
         fEditAddress->SetEnabled(!selectedAddress().empty());

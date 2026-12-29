@@ -11,7 +11,7 @@ namespace summit::win {
 Window* Application::switchToOpenTab(const std::string& url, Tab* source, const Window* here)
 {
     const auto mode = ParseSwitchToOpen(profile.tabPreferences.switchToOpen);
-    if (mode == SwitchToOpen::Off || (source && source->window.privateMode)) return nullptr;
+    if (mode == SwitchToOpen::Off || (source && source->unrecorded())) return nullptr;
     auto entry = [](const Tab& tab, bool here) { return LoadedTab { tab.id, tab.record.url, 0, here, tab.lastUsed }; };
     // A link to a place on the page itself stays on it.
     if (source && FindOpenTab({ entry(*source, true) }, url, 0, mode)) return nullptr;
@@ -20,7 +20,7 @@ Window* Application::switchToOpenTab(const std::string& url, Tab* source, const 
     for (const auto& window : windows) {
         if (window->privateMode || window->closing) continue;
         for (const auto& tab : window->tabs)
-            if (tab.get() != source) open.push_back(entry(*tab, window.get() == here));
+            if (tab.get() != source && !tab->unrecorded()) open.push_back(entry(*tab, window.get() == here));
     }
     const auto id = FindOpenTab(open, url, 0, mode);
     for (const auto& window : windows) {
@@ -28,11 +28,11 @@ Window* Application::switchToOpenTab(const std::string& url, Tab* source, const 
         if (!found) continue;
         // To the link's place on the page.
         const bool place = found->record.url != url && url.find('#') != std::string::npos;
-        window->selectTab(id);
-        if (place) found->navigate(url);
+        window->showTab(id);
+        if (place) found->navigate(url, source != nullptr);
         if (!source || window.get() != here) {
             if (IsIconic(window->hwnd)) ShowWindow(window->hwnd, SW_RESTORE);
-            SetForegroundWindow(window->hwnd);
+            SetForegroundWindow(GetLastActivePopup(window->hwnd));
         }
         return window.get();
     }
@@ -61,11 +61,44 @@ void present(Window& window)
 std::string withoutRedirector(const std::string& url) { return linkRules().Debounce(url, false).value_or(url); }
 }
 
+// Names that are not here: Summit for Windows has no profiles or containers,
+// and a space can be another device's. As if the rule were not there, except
+// that a link meant for a private window never opens in an ordinary one (#715).
+static bool elsewhere(const routing::Decision& decision)
+{
+    return decision.target != routing::Target::PrivateWindow
+        && (!(decision.profile + decision.container).empty() || (!decision.space.empty() && !Application::shared->spaceNamed(decision.space)));
+}
+
 bool Application::openRouted(const std::string& url, const routing::Decision& decision, Tab* from, bool select)
 {
-    // Names of another device's: Summit for Windows has no profiles,
-    // containers or spaces. As if the rule were not there.
-    if (!decision.profile.empty() || !decision.container.empty() || !decision.space.empty()) return false;
+    if (elsewhere(decision)) return false;
+    const auto* named = decision.target == routing::Target::Tab || decision.target == routing::Target::Window ? spaceNamed(decision.space) : nullptr;
+    // In a tab of that space, which shows with it.
+    if (named) {
+        const auto place = named->id;
+        // Where a followed link would load is right already.
+        if (from && decision.target == routing::Target::Tab && from->window.spacesOn() && from->window.spaceOf(*from).id == place) return false;
+        auto* window = decision.target == routing::Target::Window ? open(false) : from ? &from->window.tabHome() : outsideWindow();
+        if (!window || window->privateMode) return false;
+        const auto opener = from ? from->id : 0;
+        // The empty tab of the new window goes.
+        const auto blank = decision.target == routing::Target::Window ? window->tab()->id : 0;
+        const auto* made = window->open({ url }, false);
+        if (!made) return false;
+        const auto id = made->id;
+        auto* tab = window->findTab(id);
+        tab->space = place;
+        tab->opener = opener;
+        if (select) window->selectTab(id);
+        else {
+            window->follow();
+            if (tab->unloaded()) tab->load();
+        }
+        if (blank && window->findTab(blank)) window->remove({ blank }, false);
+        if (!from || (select && &from->window != window)) present(*window);
+        return true;
+    }
     switch (decision.target) {
     case routing::Target::Default: return false;
     // A link followed in a page opens in a tab anyway.
@@ -85,7 +118,7 @@ bool Application::openRouted(const std::string& url, const routing::Decision& de
         auto* window = open(decision.target == routing::Target::PrivateWindow, &session);
         if (window && !select && from) SetForegroundWindow(from->window.hwnd);
         else if (window) present(*window);
-        return window;
+        return window || decision.target == routing::Target::PrivateWindow;
     }
     }
     return false;
@@ -100,12 +133,12 @@ bool Application::routeOutside(const std::string& url)
 
 bool Application::routeFollowed(Tab& tab, const std::string& url, bool select)
 {
-    if (tab.window.privateMode || std::ranges::none_of(profile.linkRouting.rules, [](const auto& rule) { return rule.enabled && rule.pages; })) return false;
+    if (tab.unrecorded() || std::ranges::none_of(profile.linkRouting.rules, [](const auto& rule) { return rule.enabled && rule.pages; })) return false;
     const auto address = withoutRedirector(url);
     if (linkprivacy::SameSite(address, tab.record.url)) return false;
     const auto decision = routing::Route(profile.linkRouting, { address, "", false });
-    if (decision.rule < 0 || decision.target == routing::Target::Default || decision.target == routing::Target::Tab
-        || !(decision.profile + decision.container + decision.space).empty()) return false;
+    if (decision.rule < 0 || decision.target == routing::Target::Default || (decision.target == routing::Target::Tab && decision.space.empty())
+        || elsewhere(decision)) return false;
     // Not a window from inside the engine's question.
     onMain([this, id = tab.id, address, decision, select] {
         if (auto* from = tabWithID(id)) openRouted(address, decision, from, select);
@@ -130,13 +163,37 @@ Window* Application::outsideWindow()
 // ---- Small windows (#716) ----
 
 // over: the window that stays in front.
-Window* Application::openSmall(bool privateMode, const std::string& url, Window* over)
+Window* Application::openSmall(bool privateMode, const std::string& url, Window* over, Tab* from)
 {
+    if (from && from->offTheRecord) {
+        // Known before the page loads.
+        const auto id = from->id;
+        auto* window = open(privateMode, nullptr, false, true);
+        from = tabWithID(id);
+        if (!window || !from) return window;
+        window->tab()->joinVisit(*from, url);
+        window->tab()->navigate(url);
+        present(over ? *over : *window);
+        return window;
+    }
     WindowSession session;
     session.tabs.push_back({ url });
     auto* window = open(privateMode, &session, false, true);
     if (window) present(over ? *over : *window);
     return window;
+}
+
+void Window::setAbove(bool on)
+{
+    if (above == on || (on && !compact)) return;
+    above = on;
+    SetWindowPos(hwnd, on ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+}
+
+bool Application::frontIsAbove() const
+{
+    const auto front = GetForegroundWindow();
+    return std::ranges::any_of(windows, [front](const auto& window) { return window->above && window->hwnd == front; });
 }
 
 bool Window::canBeSmall() const { return !compact && !tor; }
@@ -152,6 +209,45 @@ void Application::moveToSmall(Tab& tab)
     to->blankTab = 0;
 }
 
+// The engine adds to the size of the page what getWindowFrame has more than
+// the page has.
+void Tab::popUpSized(WKRect frame)
+{
+    if (!std::exchange(sizeWaits, false) || window.app.profile.PopUpsAsTabs(true) || !child) return;
+    RECT outer {}, inner {};
+    GetWindowRect(window.hwnd, &outer);
+    GetClientRect(child, &inner);
+    const double scale = window.dpi / 96.;
+    const auto asked = [scale](double wanted, LONG whole, LONG page) { return std::abs(wanted - whole) < 1 ? 0 : int(wanted - whole + page / scale); };
+    const int width = asked(frame.size.width, outer.right - outer.left, inner.right), height = asked(frame.size.height, outer.bottom - outer.top, inner.bottom);
+    if (width <= 0 && height <= 0) return;
+    // Not inside the page's own message.
+    onMain([id = id, width, height] {
+        auto* tab = Application::shared ? summit::win::tabWithID(id) : nullptr;
+        if (!tab || !tab->window.canBeSmall()) return;
+        Application::shared->moveToSmall(*tab);
+        // Another object stands for it in its new window.
+        tab = summit::win::tabWithID(id);
+        if (tab && tab->window.compact) tab->window.askSize(width, height);
+    });
+}
+
+// Of the page, in CSS pixels; 0: as it is.
+void Window::askSize(int width, int height)
+{
+    RECT outer {}, page {};
+    GetWindowRect(hwnd, &outer);
+    if (!tab() || !tab()->child || !GetClientRect(tab()->child, &page)) return;
+    MONITORINFO monitor { sizeof(monitor) };
+    GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &monitor);
+    const auto& work = monitor.rcWork;
+    const auto size = [&](int wanted, int least, LONG now, LONG inside, LONG most) {
+        return std::min<LONG>(most, wanted > 0 ? now - inside + px(std::clamp(wanted, least, 4000)) : now);
+    };
+    const LONG w = size(width, 320, outer.right - outer.left, page.right, work.right - work.left), h = size(height, 240, outer.bottom - outer.top, page.bottom, work.bottom - work.top);
+    SetWindowPos(hwnd, nullptr, std::clamp(outer.left, work.left, work.right - w), std::clamp(outer.top, work.top, work.bottom - h), w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
 Window& Window::tabHome()
 {
     if (!compact || closing) return *this;
@@ -159,7 +255,8 @@ Window& Window::tabHome()
     for (const auto& window : app.windows)
         if (!window->compact && !window->closing && window->privateMode == privateMode && window->tor == tor && window->tab()
             && (!home || window->tab()->turn > home->tab()->turn)) home = window.get();
-    if (!home && (home = app.open(privateMode))) home->blankTab = home->tab()->id;
+    // Not a tab of last time's windows, which may open with it.
+    if (!home && (home = app.open(privateMode)) && home->tabs.size() == 1 && home->tab()->record.url.empty()) home->blankTab = home->tab()->id;
     return home ? *home : *this;
 }
 

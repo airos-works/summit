@@ -4,13 +4,8 @@ Date: Tue, 15 Dec 2026 06:52:41 +1100
 Subject: [PATCH] http2: watch the socket and idle deadline in one source
 
 ---
- libsoup/http2/soup-client-message-io-http2.c | 76 +++++++++++++++++---
- libsoup/soup-connection.c                    | 38 ++++++++--
- libsoup/soup-connection.h                    |  1 +
- 3 files changed, 97 insertions(+), 18 deletions(-)
-
 diff --git a/libsoup/http2/soup-client-message-io-http2.c b/libsoup/http2/soup-client-message-io-http2.c
-index 1e8e8a7..c1604c2 100644
+index 6025277..115424d 100644
 --- a/libsoup/http2/soup-client-message-io-http2.c
 +++ b/libsoup/http2/soup-client-message-io-http2.c
 @@ -60,6 +60,7 @@ typedef struct {
@@ -20,9 +15,9 @@ index 1e8e8a7..c1604c2 100644
 +        gpointer read_fd;
          GSource *write_source;
          GSource *write_idle_source;
- 
-@@ -490,6 +491,24 @@ io_read (SoupClientMessageIOHTTP2  *io,
-         return ret > 0;
+         gboolean sent_frame_since_read;
+@@ -529,6 +530,24 @@ io_is_blocked_by_flow_control (SoupClientMessageIOHTTP2 *io)
+         return blocked;
  }
  
 +static void
@@ -46,7 +41,7 @@ index 1e8e8a7..c1604c2 100644
  static gboolean
  io_read_ready (GObject                  *stream,
                 SoupClientMessageIOHTTP2 *io)
-@@ -499,7 +518,7 @@ io_read_ready (GObject                  *stream,
+@@ -539,7 +558,7 @@ io_read_ready (GObject                  *stream,
          SoupConnection *conn;
  
          if (io->error) {
@@ -55,7 +50,7 @@ index 1e8e8a7..c1604c2 100644
                  return G_SOURCE_REMOVE;
          }
  
-@@ -537,7 +556,7 @@ io_read_ready (GObject                  *stream,
+@@ -586,7 +605,7 @@ io_read_ready (GObject                  *stream,
                                  NULL);
          }
  
@@ -64,7 +59,7 @@ index 1e8e8a7..c1604c2 100644
          if (conn) {
                  soup_connection_set_in_use (conn, FALSE);
                  g_object_unref (conn);
-@@ -1885,6 +1904,45 @@ soup_client_message_io_http2_run_until_read_async (SoupClientMessageIO *iface,
+@@ -2055,6 +2074,45 @@ soup_client_message_io_http2_run_until_read_async (SoupClientMessageIO *iface,
                  soup_http2_message_data_check_status (data);
  }
  
@@ -110,14 +105,13 @@ index 1e8e8a7..c1604c2 100644
  static void
  soup_client_message_io_http2_set_owner (SoupClientMessageIOHTTP2 *io,
                                          GThread                  *owner)
-@@ -1895,16 +1953,15 @@ soup_client_message_io_http2_set_owner (SoupClientMessageIOHTTP2 *io,
+@@ -2065,16 +2123,16 @@ soup_client_message_io_http2_set_owner (SoupClientMessageIOHTTP2 *io,
          io->owner = owner;
          g_assert (!io->write_source);
          g_assert (!io->write_idle_source);
 -        if (io->read_source) {
 -                g_source_destroy (io->read_source);
--                g_source_unref (io->read_source);
--                io->read_source = NULL;
+-                g_clear_pointer (&io->read_source, g_source_unref);
 -        }
 +        clear_read_source (io);
  
@@ -125,13 +119,14 @@ index 1e8e8a7..c1604c2 100644
          if (!io->async)
                  return;
  
+         io->sent_frame_since_read = FALSE;
 +        if (watch_socket (io))
 +                return;
 +
          io->read_source = g_pollable_input_stream_create_source (G_POLLABLE_INPUT_STREAM (io->istream), NULL);
          g_source_set_static_name (io->read_source, "Soup HTTP/2 read source");
          g_source_set_priority (io->read_source, G_PRIORITY_DEFAULT);
-@@ -1943,10 +2000,7 @@ soup_client_message_io_http2_destroy (SoupClientMessageIO *iface)
+@@ -2113,10 +2171,7 @@ soup_client_message_io_http2_destroy (SoupClientMessageIO *iface)
  {
          SoupClientMessageIOHTTP2 *io = (SoupClientMessageIOHTTP2 *)iface;
  
@@ -144,7 +139,7 @@ index 1e8e8a7..c1604c2 100644
                  g_source_destroy (io->write_source);
                  g_source_unref (io->write_source);
 diff --git a/libsoup/soup-connection.c b/libsoup/soup-connection.c
-index a67a6a7..bb3f536 100644
+index 80fff50..83dbcbc 100644
 --- a/libsoup/soup-connection.c
 +++ b/libsoup/soup-connection.c
 @@ -87,7 +87,31 @@ enum {
@@ -180,7 +175,7 @@ index a67a6a7..bb3f536 100644
  
  /* Number of seconds after which we close a connection that hasn't yet
   * been used.
-@@ -176,10 +200,10 @@ soup_connection_set_property (GObject *object, guint prop_id,
+@@ -175,10 +199,10 @@ soup_connection_set_property (GObject *object, guint prop_id,
  		priv->force_http_version = g_value_get_uchar (value);
  		break;
          case PROP_CONTEXT:
@@ -192,8 +187,8 @@ index a67a6a7..bb3f536 100644
 +                ((ConnectionSource *)priv->idle_timeout_src)->conn = SOUP_CONNECTION (object);
                  g_source_attach (priv->idle_timeout_src, g_value_get_pointer (value));
                  break;
- 	default:
-@@ -395,11 +419,11 @@ soup_connection_event (SoupConnection      *conn,
+ 	case PROP_REMOTE_ADDRESS:
+@@ -405,11 +429,11 @@ soup_connection_event (SoupConnection      *conn,
  		       event, connection ? connection : priv->connection);
  }
  
@@ -210,7 +205,7 @@ index a67a6a7..bb3f536 100644
  
  static void
 diff --git a/libsoup/soup-connection.h b/libsoup/soup-connection.h
-index f4a6301..db68c13 100644
+index 1111048..7674311 100644
 --- a/libsoup/soup-connection.h
 +++ b/libsoup/soup-connection.h
 @@ -47,6 +47,7 @@ gboolean        soup_connection_tunnel_handshake        (SoupConnection *conn,

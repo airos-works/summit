@@ -1,0 +1,53 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>SVG painting</title>
+<h1>SVG painting</h1>
+<p>Median time over nine batches to draw an SVG image with 1,500 shapes
+at four sizes and read a pixel after each draw. Lower times are faster.
+The score is 1,000 divided by the geometric mean of the four medians.</p>
+<pre>Running…</pre>
+<canvas width="600" height="360"></canvas>
+<script>
+"use strict";
+const shapes = {
+    bars: (x, y) => `<rect x="${x}" y="${y}" width="9" height="10"/>`,
+    dots: (x, y) => `<circle cx="${x + 5}" cy="${y + 5}" r="5"/>`,
+    strokes: (x, y) => `<path d="M${x} ${y}l9 10" stroke="#184673" stroke-width="2" fill="none"/>`,
+    gradient: (x, y) => `<rect x="${x}" y="${y}" width="9" height="10" fill="url(#g)"/>`
+};
+async function run() {
+    const ctx = document.querySelector("canvas").getContext("2d", {willReadFrequently: true});
+    const results = {};
+    for (const [name, shape] of Object.entries(shapes)) {
+        const contents = Array.from({length: 1500}, (_, i) => shape(i % 50 * 12, Math.floor(i / 50) * 12)).join("");
+        const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="360" viewBox="0 0 600 360">
+            <defs><linearGradient id="g"><stop stop-color="#236"/><stop offset="1" stop-color="#6ab"/></linearGradient></defs>
+            <g fill="#184673">${contents}</g></svg>`;
+        const image = new Image();
+        image.src = "data:image/svg+xml," + encodeURIComponent(svg);
+        await image.decode();
+        const times = [];
+        function draw(width) {
+            ctx.clearRect(0, 0, 600, 360);
+            ctx.drawImage(image, 0, 0, width, width * 0.6);
+            if (!ctx.getImageData(4, 4, 1, 1).data[3])
+                throw new Error("Missing paint for " + name);
+        }
+        draw(600);
+        for (let batch = 0; batch < 9; ++batch) {
+            const start = performance.now();
+            for (const width of [600, 540, 580, 560])
+                draw(width);
+            times.push(performance.now() - start);
+        }
+        results[name] = times.sort((a, b) => a - b)[4];
+    }
+    document.querySelector("pre").textContent = Object.entries(results)
+        .map(([name, ms]) => name + "  " + ms.toFixed(2) + " ms").join("\n");
+    const values = Object.values(results);
+    const mean = Math.exp(values.reduce((sum, ms) => sum + Math.log(ms), 0) / values.length);
+    window.summitBenchResult = {score: 1000 / mean, parts: results};
+    document.title = JSON.stringify(results);
+}
+run().catch(error => document.title = "FAIL " + error.message);
+</script>

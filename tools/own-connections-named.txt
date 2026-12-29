@@ -12,6 +12,7 @@ jsonfeed.org           the JSON Feed version identifier the feed parser checks
 accounts.google.com    a URL pattern Sync's sign-in recognizes, not fetched
 
 # Credits, licences and documentation in comments or text
+html.spec.whatwg.org   HTML character references in parser comments and generated data
 www.apache.org         a licence link in a vendored header
 creativecommons.org    a licence link in the time zone data's credit
 www.geonames.org       the time zone data's credit
@@ -26,6 +27,10 @@ www.torproject.org     a Tor Browser link on the Tor start page, opened only whe
 duckduckgo.com         a search engine, asked only with what the user searches
 www.google.com         a search engine, asked only with what the user searches
 www.bing.com           a search engine, asked only with what the user searches
+www.ecosia.org         a search engine another browser used, asked only after the user takes it over
+www.qwant.com          a search engine another browser used, asked only after the user takes it over
+www.startpage.com      a search engine another browser used, asked only after the user takes it over
+www.perplexity.ai      a search engine another browser used, asked only after the user takes it over
 duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion  DuckDuckGo in Tor windows, for the user's searches
 chromewebstore.google.com  the store pages the user opens
 youtube.com            feed links the feed reader recognizes

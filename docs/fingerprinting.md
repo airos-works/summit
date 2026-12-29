@@ -11,6 +11,9 @@ each site and each session, or the same on every Summit install.
 It is Brave's approach for read-back (#322) and Safari's for the plain values
 (#323), built on WebKit's own advanced privacy protections.
 
+On Windows, the installed font list uses common Windows families. See
+[Windows fingerprinting protection](windows.md#fingerprinting-protection-949) for Blend in and language settings.
+
 ## What the user sees
 
 - **Preferences › Privacy › Fingerprinting**: *Protect against fingerprinting*
@@ -122,7 +125,7 @@ has a Vulkan driver; Hardened mode turns it off, as it does WebGL.
 | Media Capabilities | Encoding and decoding queries retain codec support and smoothness, with `powerEfficient` false to withhold the hardware acceleration hint. |
 | WebGL `getSupportedExtensions()` / `getExtension()` | a fixed common set of 24 WebGL 1 and 2 extensions, where the GPU has them |
 | WebGPU `GPUAdapterInfo` | empty vendor, architecture, device and description |
-| `navigator.platform`, `navigator.vendor` | the user agent's: a Chrome-on-Windows preset (#123) reports `Win32` and `Google Inc.`, Firefox on macOS `MacIntel` and an empty vendor, Summit's own agent (which says "Macintosh; Intel Haiku") `MacIntel` (#531: `Haiku` contradicted the agent's Mac token) and `Apple Computer, Inc.` (in workers too; also without protection, because they must agree with the user agent anyway) |
+| `navigator.platform`, `navigator.vendor` | the user agent's: a Chrome-on-Windows preset (#123) reports `Win32` and `Google Inc.`, Firefox on macOS `MacIntel` and an empty vendor, Summit's own agent (which says "Macintosh; Intel Haiku") `MacIntel` (#531: `Haiku` contradicted the agent's Mac token) and `Apple Computer, Inc.` (`platform` in workers too, where `vendor` doesn't exist; also without protection, because they must agree with the user agent anyway). On air/OS, Linux and Android (#1176): there the agent is Chrome's, so `Linux armv8l` on every phone, and `Google Inc.`; Desktop Site gives `MacIntel`, and Control arrives as `metaKey` |
 | WebGL limits (#465): `MAX_TEXTURE_SIZE`, `MAX_VIEWPORT_DIMS`, uniform and varying vectors, texture units, point and line ranges, WebGL 2's block, sample and component limits | 8192 for 2D textures, cube maps, renderbuffers and viewport dimensions, 256 for 3D textures and array layers, 16 KiB per uniform block with matching combined limits, 4 samples, or the GPU's own where lower |
 | `getShaderPrecisionFormat` (#465) | 127/127/23 for floats and 31/30/0 for integers, every precision |
 | WebGPU features, limits, subgroup sizes (#465) | 9 common features; each limit rounded down to a power of two but not under its default (Chrome's tiers do the same); alignments 256; subgroups 4 to 128 |
@@ -515,14 +518,42 @@ for installed font names (#565–572).
 ## Summit's own scripts in pages (#789)
 
 A site could recognise Summit by what its scripts leave in the page. On air/OS
-they run in Summit's own world, with their message handlers. Only the
+they run in Summit's own world, with their message handlers, and nothing is in
+the page's: the engine has the Picture in Picture API and tells Summit of a
+refused pop-up and of a DRM system it does not have (`B_WEBKIT_PAGE_NOTICE`,
+`BrowserWindow::PageNotice`). The mark by which it finds a video is one the
+page cannot see (`kVideoMarks` in `src/ui/PageScripts.h`): a script of
+Summit's world sets it with `setUserInfo("+pip-<token>")`.
+
+Where the engine or the platform does not do that yet, the
 stand-ins for page APIs (`window.open` for blocked pop-ups, Picture in
-Picture, DRM) are in the page's: they have no name and no handler (one handler
+Picture, DRM) are in the page's world: they have no name and no handler (one handler
 is enough for `window.webkit` to appear), and reach Summit's world through an
 event with a random name for each view (`StandInsForPages`,
 `src/ui/PageScripts.h`, which says how to use them on every platform). What
 they say counts as the page's word: Picture in Picture opens only on a click
 or key the engine knows of.
+
+GNOME and KDE do the same (`linux/common/PictureInPicture.cpp`): Picture in
+Picture's handler is in the world of Automatic Picture in Picture, and Page
+Tweaks and Save as Text run in worlds of their own. Only Allow Copy stays in
+the page's world, without a name. Tor windows run no Page Tweaks. The card on
+store pages has no attribute; what it remembers is in the world it runs in.
+
+Windows does the same since #719 (`PageTools::install` in `windows/PageTools.cpp`):
+the page side is `StandInsForPages`, and the handlers of Picture in Picture,
+protected video and the tabs' undo keys are in worlds of Summit's. Windows has
+no notice for a blocked pop-up, so nothing stands around `window.open` there.
+
+Dark Pages needs marks a style sheet can match, and its sheet is made before
+the page is known, so they are the same on every page: the attribute
+`data-page-colors` on parts of a page that keep their colours, and the custom
+property `--page-colors-turned`, by which the script finds that the style is
+there (the engine gives out no computed value for the colour filter). They do
+not name the browser, but a page that looks for them finds them. Names made
+anew for each start would be worse: two sites could compare them. In any case
+a page can see that its colours were changed: a root without a background
+computes to white, and links without a colour to plain blue.
 
 Still visible: `toString` of those functions, the stack of what is passed to
 `open()`, an event the video controls send, and the attribute that marks a
@@ -549,13 +580,20 @@ Automatic Picture in Picture, while it plays). Those need the engine.
   the stack), `window.webkit` and its message handlers, attributes, elements
   and events. Serve `tests/fixtures` over http, open it and read its title,
   which should be "Page marks: none", or `window.pageMarks`. **Look again**
-  repeats it after a feature was used. It is the same page for every platform.
+  repeats it after a feature was used. **Picture in Picture** puts a video into
+  the browser's window, looks while it is there and again after it is back
+  ("Page marks, video out: ..." and "video back: ..."): no attribute, no full
+  screen and no event but the standard's may show it. It is the same page for
+  every platform.
   A run counts only if it can fail: set `window.__summitTest = 1` in the page's
   console and look again, which must give one more mark. Known marks (#789):
-  Dark Pages' custom property `--summit-dark-page` and its `data-summit-dark`
-  attributes, and `data-summit-pip` on a video that plays while automatic
-  Picture in Picture is on. The page itself has nothing Dark Pages marks, so
-  try that one on a site too.
+  Dark Pages' custom property `--page-colors-turned` and its `data-page-colors`
+  attributes (without the browser's name, #789), and `data-summit-pip` on a
+  video that plays while automatic Picture in Picture is on, except on air/OS,
+  where the engine keeps that mark out of the page; on GNOME,
+  `MediaCapabilities.prototype.decodingInfo` reads as a function called
+  `ProxyObject`, in the page and in its frames. The page itself has nothing
+  Dark Pages marks, so try that one on a site too.
 
 ## Measurements
 

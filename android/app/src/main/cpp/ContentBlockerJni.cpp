@@ -8,7 +8,7 @@
 #include "core/LoadError.h"
 #include "core/ContentBlockerService.h"
 #include "core/Profile.h"
-#include "core/NetworkSettings.h"
+#include "core/OwnRequest.h"
 #include "core/PageProtections.h"
 #include "ui/PageScripts.h"
 
@@ -18,6 +18,7 @@
 #include <curl/curl.h>
 #include <dlfcn.h>
 #include <jni.h>
+#include <malloc.h>
 #include <nlohmann/json.hpp>
 #include <unistd.h>
 
@@ -56,6 +57,7 @@ struct Engine {
     void (*setEventHandler)(EventFunction, void*) = nullptr;
     // CNAME uncloaking (#484); engines before it have none.
     void (*setCloakedTrackerHosts)(const char* const*, size_t) = nullptr;
+    void (*cloakedTrackerHostsFollow)() = nullptr;
     bool complete() const { return compile && lookUp && remove && setLists && setSessionSitePolicy && setEventHandler; }
 };
 
@@ -72,6 +74,7 @@ const Engine& engine()
             e.setSessionSitePolicy = reinterpret_cast<decltype(e.setSessionSitePolicy)>(dlsym(webkit, "webkit_summit_content_blocker_set_session_site_policy"));
             e.setEventHandler = reinterpret_cast<decltype(e.setEventHandler)>(dlsym(webkit, "webkit_summit_content_blocker_set_event_handler"));
             e.setCloakedTrackerHosts = reinterpret_cast<decltype(e.setCloakedTrackerHosts)>(dlsym(webkit, "webkit_summit_content_blocker_set_cloaked_tracker_hosts"));
+            e.cloakedTrackerHostsFollow = reinterpret_cast<decltype(e.cloakedTrackerHostsFollow)>(dlsym(webkit, "webkit_summit_content_blocker_cloaked_tracker_hosts_follow"));
         }
         if (!e.complete())
             __android_log_print(ANDROID_LOG_WARN, "Summit", "the engine has no Summit content blocker");
@@ -188,6 +191,14 @@ int Progress(void* context, curl_off_t, curl_off_t, curl_off_t, curl_off_t)
 
 class PlatformAndroid final : public summit::ContentBlockerPlatform {
 public:
+    PlatformAndroid(uint64_t memory = 0, bool mayHaveFailed = true) : fMemory(memory), fMayHaveFailed(mayHaveFailed) { }
+    bool MayHaveFailed() const override { return fMayHaveFailed; }
+    // Preparing the lists takes about 9 times the size of their text (#1000:
+    // 650 MB for 74 MB, every list on). A quarter of the device's memory may
+    // go into it.
+    uint64_t LargestListText() const override { return fMemory / 4 / 9; }
+    // Android's allocator keeps what was freed for a while, or for good.
+    void ReturnFreeMemory() override { mallopt(M_PURGE, 0); }
     bool Supported() const override { return engine().complete(); }
     void Compile(const std::string& store, const std::string& identifier, const std::string& sourcePath, uint64_t request) override
     {
@@ -210,6 +221,11 @@ public:
     bool UncloaksTrackers() const override { return engine().setCloakedTrackerHosts; }
     // Looked for once the first page's load started (pageStarted), off the start's path.
     bool TrackerHostsAfterFirstLoad() const override { return true; }
+    void TrackerHostsFollow() override
+    {
+        if (engine().cloakedTrackerHostsFollow)
+            engine().cloakedTrackerHostsFollow();
+    }
     void SetCloakedTrackerHosts(const std::vector<std::string>& hosts) override
     {
         std::vector<const char*> names;
@@ -269,36 +285,22 @@ public:
     Download Fetch(const std::string& url, const std::string& etag, const std::string& lastModified, bool plainHTTP,
         const std::atomic<bool>& stopping, std::string& error) override
     {
-        static std::once_flag initialized;
-        std::call_once(initialized, [] { curl_global_init(CURL_GLOBAL_DEFAULT); });
         Transfer transfer { stopping };
-        std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
-        if (!curl) {
+        auto request = summit::network::OwnRequest::Update(url);
+        auto* handle = request.Handle();
+        if (!handle) {
             error = "libcurl did not start";
             return transfer.download;
         }
-        auto* handle = curl.get();
         const char* protocols = plainHTTP ? "http,https" : "https";
-        curl_easy_setopt(handle, CURLOPT_URL, url.c_str());
-        // The generic user agent and TLS 1.2 or later of all Summit's own requests (#417).
-        curl_easy_setopt(handle, CURLOPT_USERAGENT, summit::network::kBackgroundUserAgent);
-        curl_easy_setopt(handle, CURLOPT_SSLVERSION, static_cast<long>(CURL_SSLVERSION_TLSv1_2));
-        curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, 1L);
-        curl_easy_setopt(handle, CURLOPT_MAXREDIRS, 5L);
-        curl_easy_setopt(handle, CURLOPT_PROTOCOLS_STR, protocols);
-        curl_easy_setopt(handle, CURLOPT_REDIR_PROTOCOLS_STR, protocols);
+        request.Protocols(protocols, protocols, 5);
+        request.Body(WriteBody, &transfer);
+        request.TimeLimit(std::chrono::seconds(600));
         curl_easy_setopt(handle, CURLOPT_CONNECTTIMEOUT, 20L);
         curl_easy_setopt(handle, CURLOPT_LOW_SPEED_LIMIT, 256L);
         curl_easy_setopt(handle, CURLOPT_LOW_SPEED_TIME, 60L);
-        curl_easy_setopt(handle, CURLOPT_TIMEOUT, 600L);
-        curl_easy_setopt(handle, CURLOPT_NOSIGNAL, 1L);
-        // Android's trusted roots (libcurl has no default there).
-        curl_easy_setopt(handle, CURLOPT_CAPATH, access("/apex/com.android.conscrypt/cacerts", R_OK) == 0
-            ? "/apex/com.android.conscrypt/cacerts" : "/system/etc/security/cacerts");
         // The lists compress about tenfold.
         curl_easy_setopt(handle, CURLOPT_ACCEPT_ENCODING, "");
-        curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, WriteBody);
-        curl_easy_setopt(handle, CURLOPT_WRITEDATA, &transfer);
         curl_easy_setopt(handle, CURLOPT_HEADERFUNCTION, WriteHeader);
         curl_easy_setopt(handle, CURLOPT_HEADERDATA, &transfer);
         curl_easy_setopt(handle, CURLOPT_XFERINFOFUNCTION, Progress);
@@ -312,14 +314,14 @@ public:
         std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> headers(list, curl_slist_free_all);
         if (list)
             curl_easy_setopt(handle, CURLOPT_HTTPHEADER, list);
-        const CURLcode result = curl_easy_perform(handle);
-        curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &transfer.download.status);
+        const CURLcode result = request.Perform();
+        transfer.download.status = request.Status();
         if (stopping.load())
             error = "stopped";
         else if (transfer.tooLarge)
             error = "the list was larger than expected";
         else if (result != CURLE_OK)
-            error = curl_easy_strerror(result);
+            error = request.Error();
         return std::move(transfer.download);
     }
 
@@ -328,6 +330,9 @@ private:
     {
         summit::ContentBlockerService::Shared().EngineAnswered(request, error ? error : "", size, seconds);
     }
+
+    const uint64_t fMemory;
+    const bool fMayHaveFailed;
 };
 
 // What the lists did on a page, on the main thread (where the engine runs).
@@ -375,7 +380,7 @@ json ListJson(const summit::ContentBlockerService::ListState& state)
 {
     return { { "name", state.list.name }, { "title", state.list.title }, { "category", summit::contentblocker::CategoryName(state.list.category) },
         { "enabled", state.enabled }, { "source", state.source }, { "updated", state.updated }, { "version", state.version },
-        { "homepage", state.homepage }, { "licence", state.list.licence }, { "rules", state.rules }, { "error", state.error },
+        { "homepage", state.homepage }, { "licence", state.list.licence }, { "rules", state.rules }, { "error", state.error }, { "leftOut", state.leftOut },
         { "custom", state.list.category == summit::contentblocker::Category::Custom },
         { "url", state.list.urls.empty() ? std::string() : state.list.urls.front() } };
 }
@@ -408,7 +413,8 @@ extern summit::Profile gProfile;
 
 // Once the engine is loaded: reads what was compiled before, applies it and
 // starts the updater thread. languages: the system's, comma-separated.
-SUMMIT_BLOCKER_JNI(jboolean, start)(JNIEnv* env, jclass type, jobject assets, jstring directory, jstring level, jstring languages)
+SUMMIT_BLOCKER_JNI(jboolean, start)(JNIEnv* env, jclass type, jobject assets, jstring directory, jstring level, jstring languages,
+    jlong memory, jboolean mayHaveFailed)
 {
     env->GetJavaVM(&gVM);
     if (!gNativeClass) {
@@ -431,7 +437,7 @@ SUMMIT_BLOCKER_JNI(jboolean, start)(JNIEnv* env, jclass type, jobject assets, js
         }
     }
     auto& service = summit::ContentBlockerService::Shared();
-    service.SetPlatform(std::make_unique<PlatformAndroid>());
+    service.SetPlatform(std::make_unique<PlatformAndroid>(memory > 0 ? uint64_t(memory) : 0, mayHaveFailed));
     if (!engine().complete())
         return false;
     engine().setEventHandler(OnEngineEvent, nullptr);
@@ -574,21 +580,21 @@ SUMMIT_BLOCKER_JNI(void, forgetEmbeds)(JNIEnv* env, jclass, jstring site)
 }
 
 // The list that blocks a page whole (#636: mostly Badware risks), or null: {"list", "text": why the page was stopped,
-// "dangerous"}. unrecorded: a private or Tor tab's page.
-SUMMIT_BLOCKER_JNI(jstring, pageBlocked)(JNIEnv* env, jclass, jstring urlString, jboolean unrecorded)
+// "dangerous"}. kind: BrowsingKind of the page's tab (0 ordinary, 1 private, 2 Tor).
+SUMMIT_BLOCKER_JNI(jstring, pageBlocked)(JNIEnv* env, jclass, jstring urlString, jint kind)
 {
     const std::string url = ToString(env, urlString);
-    const auto block = summit::ContentBlockerService::Shared().PageBlockedBy(url, unrecorded);
+    const auto block = summit::ContentBlockerService::Shared().PageBlockedBy(url, static_cast<summit::BrowsingKind>(kind));
     if (block.empty())
         return nullptr;
     return ToJava(env, json({ { "list", block.list }, { "dangerous", block.dangerous },
         { "text", summit::ContentBlockerService::PageBlockExplanation(block, summit::LoadFailureHost(url)) } }).dump());
 }
 
-// Visit This Site Anyway, kept for the site (until the last private tab closes for a private one); or forget it.
-SUMMIT_BLOCKER_JNI(void, setPageAllowed)(JNIEnv* env, jclass, jstring url, jboolean unrecorded, jboolean allowed)
+// Visit This Site Anyway, kept for the site (until the last tab of the kind closes for a private or a Tor one); or forget it.
+SUMMIT_BLOCKER_JNI(void, setPageAllowed)(JNIEnv* env, jclass, jstring url, jint kind, jboolean allowed)
 {
-    summit::ContentBlockerService::Shared().SetPageAllowed(ToString(env, url), unrecorded, allowed);
+    summit::ContentBlockerService::Shared().SetPageAllowed(ToString(env, url), static_cast<summit::BrowsingKind>(kind), allowed);
 }
 
 // A frame a list blocks whole was stopped: the shield counts it. The page's count now, or -1 when it had it already.

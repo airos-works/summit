@@ -64,6 +64,10 @@ public final class WebKitWebView {
     public static final int PERMISSION_NOTIFICATIONS = 1 << 1;
     public static final int PERMISSION_LOCAL_NETWORK = 1 << 2;
     public static final int PERMISSION_LOOPBACK = 1 << 3;
+    public static final int PERMISSION_CAMERA = 1 << 4;
+    public static final int PERMISSION_MICROPHONE = 1 << 5;
+    public static final int PERMISSION_CLIPBOARD = 1 << 6;
+    public static final int PERMISSION_PROTECTED_MEDIA = 1 << 7;
 
     // Mirrors WebKitPermissionState.
     public static final int PERMISSION_STATE_GRANTED = 0;
@@ -155,6 +159,12 @@ public final class WebKitWebView {
                                        "Only http, https, data and blob addresses can be downloaded");
     }
 
+    /** Ends a download asked for with {@link #downloadUri} that the listener was not told of yet: it comes as failed. */
+    public void cancelDownloadUri(@NonNull String uri) {
+        if (mNativePtr != 0)
+            nativeCancelDownloadUri(mNativePtr, uri);
+    }
+
     // Whether the address has the scheme, given in lower case with its colon. WebKit reads the scheme up to the first
     // colon, with ASCII letters in either case, so only those are compared without regard to case.
     private static boolean startsWithScheme(@NonNull String uri, @NonNull String scheme) {
@@ -221,6 +231,12 @@ public final class WebKitWebView {
         }
     }
 
+    /** Empties the back/forward list but for the page shown. Returns false if the engine cannot. */
+    public boolean clearBackForwardList() { return mNativePtr != 0 && nativeClearBackForwardList(mNativePtr); }
+
+    /** A command of the last context menu, by its bit. Returns false if the menu does not have it. */
+    public boolean contextCommand(int command) { return mNativePtr != 0 && nativeContextCommand(mNativePtr, command); }
+
     public @Nullable byte[] saveState() { return mNativePtr != 0 ? nativeSaveState(mNativePtr) : null; }
 
     // Restores the Back/Forward list and loads its current page. Returns false if WebKit cannot read the state, or if
@@ -250,6 +266,12 @@ public final class WebKitWebView {
     public int getWebProcessId() { return mNativePtr != 0 ? nativeGetWebProcessId(mNativePtr) : 0; }
 
     public boolean isMuted() { return mNativePtr != 0 && nativeIsMuted(mNativePtr); }
+
+    /** Ends the page's use of devices: 1 the camera, 2 the microphone, 3 both. */
+    public void stopCapture(int devices) {
+        if (mNativePtr != 0)
+            nativeStopCapture(mNativePtr, devices);
+    }
 
     /**
      * Highlights the matches of {@code text} in the page, counting up to {@code maxMatchCount} of them, and selects the
@@ -350,6 +372,12 @@ public final class WebKitWebView {
         return mNativePtr != 0 && nativeSetObscuredBottom(mNativePtr, bottom);
     }
 
+    // The size of the uncovered part of the view while the toolbars are shown, in logical pixels.
+    public void setSmallViewport(float width, float height) {
+        if (mNativePtr != 0)
+            nativeSetSmallViewport(mNativePtr, width, height);
+    }
+
     @Keep
     private void onPageScroll(int x, int y) {
         ScrollListener currentListener = scrollListener;
@@ -390,6 +418,14 @@ public final class WebKitWebView {
         nativeCaptureSnapshot(mNativePtr, region, maxWidth, maxHeight, new SnapshotCallbackHolder(callback));
     }
 
+    /** Summit: the page's document as the server sent it; null when there is none. */
+    public void getSource(@NonNull EvalCallback callback) {
+        if (mNativePtr != 0)
+            nativeGetSource(mNativePtr, new EvalCallbackHolder(callback));
+        else
+            callback.onResult(null);
+    }
+
     public void evaluateJavascript(@NonNull String script, @Nullable EvalCallback callback) {
         evaluateJavascriptInWorld(null, script, callback);
     }
@@ -402,6 +438,14 @@ public final class WebKitWebView {
             return;
         }
         nativeEvaluateJavascript(mNativePtr, script, world, callback != null ? new EvalCallbackHolder(callback) : null);
+    }
+
+    /** Summit: runs the body of an async function in a named world, and gives what it returns once that is there. */
+    public void callAsyncJavascriptInWorld(@NonNull String world, @NonNull String body, @Nullable EvalCallback callback) {
+        if (mNativePtr != 0)
+            nativeCallAsyncJavascript(mNativePtr, body, world, callback != null ? new EvalCallbackHolder(callback) : null);
+        else if (callback != null)
+            callback.onResult("null");
     }
 
     /**
@@ -438,7 +482,7 @@ public final class WebKitWebView {
     }
 
     public interface EvalCallback {
-        void onResult(@NonNull String result);
+        void onResult(@Nullable String result);
     }
 
     public interface Listener {
@@ -473,9 +517,17 @@ public final class WebKitWebView {
         }
         default boolean shouldCancelMainFrameNavigation(@NonNull String uri, @NonNull String method) { return false; }
 
+        /**
+         * Summit (#912): the page is the answer to a sent form, and to show it the form is sent again. Return true to
+         * keep the decision, for {@link WebKitWebView#answerFormResend} once; false sends the form.
+         */
+        default boolean onFormResend(@NonNull String uri, boolean mainFrame, long decision) { return false; }
+
         boolean shouldOverrideUrlLoading(@NonNull String uri, @NonNull String method, boolean isMainFrame,
                                          boolean hasGesture, boolean isRedirect, boolean isLinkClick);
         void onDownloadStarted(@NonNull WebKitDownload download);
+        /** Whether a download that the app asked for may go on to the address its server sends it to. */
+        default boolean onDownloadRedirect(@NonNull String requestedUri, @NonNull String uri) { return true; }
 
         /**
          * A file field of the page asks for files, on the main thread. Returns whether the request is taken, to be
@@ -492,10 +544,13 @@ public final class WebKitWebView {
 
         // The scheme is the one of the address that is loaded, also when a proxy asks.
         void onHttpAuthRequest(long requestId, @NonNull String host, int port, @NonNull String scheme,
-                               @NonNull String realm, boolean isProxy, boolean isRetry);
+                               @NonNull String realm, boolean isProxy, boolean isRetry, boolean isBasic);
         void onHttpAuthRequestCancelled(long requestId);
 
         void onPlayingAudioChanged(boolean isPlayingAudio);
+
+        /** The page started or stopped using devices: 1 the camera, 2 the microphone, 3 both. */
+        void onCaptureChanged(int devices);
 
         /**
          * The web process of the page stopped answering in time, or answers again. WebKit makes it responsive again
@@ -545,10 +600,11 @@ public final class WebKitWebView {
         void onPageIconsChanged();
         /**
          * The page's context menu, for what is under it (empty strings for what is not): a link and its text, an
-         * image, a video or audio element, an editable field, a selection. The page did not prevent it.
+         * image, a video or audio element, an editable field, a selection, and what {@link #contextCommand} can
+         * do there (a bit for each). The page did not prevent it.
          */
         default void onContextMenu(@NonNull String linkUrl, @NonNull String linkText, @NonNull String imageUrl,
-                                   @NonNull String mediaUrl, boolean editable, boolean selection) {}
+                                   @NonNull String mediaUrl, boolean editable, boolean selection, int commands) {}
     }
 
     private @Nullable Listener listener;
@@ -650,6 +706,16 @@ public final class WebKitWebView {
         return currentListener != null && currentListener.shouldCancelNavigation(uri, method, mainFrame);
     }
 
+    // Given right away, as above.
+    @Keep
+    private boolean onFormResend(String uri, boolean mainFrame, long decision) {
+        Listener currentListener = listener;
+        return currentListener != null && currentListener.onFormResend(uri, mainFrame, decision);
+    }
+
+    /** Sends the form that {@link Listener#onFormResend} kept, or not. */
+    public void answerFormResend(long decision, boolean send) { nativeAnswerFormResend(mNativePtr, decision, send); }
+
     @Keep
     private boolean onRequestOffTheRecord(String uri) {
         Listener currentListener = listener;
@@ -680,6 +746,12 @@ public final class WebKitWebView {
         undecidedDownloads.add(download);
         download.setDecidedCallback(() -> undecidedDownloads.remove(download));
         MainLooperDispatcher.post(() -> currentListener.onDownloadStarted(download));
+    }
+
+    @Keep
+    private boolean onDownloadRedirect(String requestedUri, String uri) {
+        Listener currentListener = listener;
+        return currentListener == null || currentListener.onDownloadRedirect(requestedUri, uri);
     }
 
     // A download that the app asked for (downloadUri) failed before its response. The listener is told of it as of one
@@ -843,6 +915,16 @@ public final class WebKitWebView {
             nativeFileChooserSelect(requestPtr, paths);
     }
 
+    /** The host of the frame asking for a folder, empty if unknown, null for a regular file request. */
+    public @Nullable String folderRequest(long requestPtr) {
+        return fileChoosers.contains(requestPtr) ? nativeFolderRequest(requestPtr) : null;
+    }
+
+    /** The capture attribute of a field that asks: 0 without it, 1 for user, 2 for environment. */
+    public int fileChooserCapture(long requestPtr) {
+        return fileChoosers.contains(requestPtr) ? nativeFileChooserCapture(requestPtr) : 0;
+    }
+
     /** Cancels a file chooser request reported via {@link Listener#onRunFileChooser}, if it is not answered yet. */
     public void fileChooserCancel(long requestPtr) {
         if (fileChoosers.remove(requestPtr))
@@ -896,11 +978,13 @@ public final class WebKitWebView {
 
     @Keep
     private void onAuthenticate(long requestId, String host, int port, String scheme, String realm, boolean isProxy,
-                                boolean isRetry) {
+                                boolean isRetry, boolean isBasic) {
         Listener currentListener = listener;
         if (currentListener != null)
             MainLooperDispatcher.post(
-                () -> currentListener.onHttpAuthRequest(requestId, host, port, scheme, realm, isProxy, isRetry));
+                ()
+                    -> currentListener.onHttpAuthRequest(
+                        requestId, host, port, scheme, realm, isProxy, isRetry, isBasic));
         else
             nativeAuthenticationCancel(mNativePtr, requestId);
     }
@@ -924,6 +1008,13 @@ public final class WebKitWebView {
         Listener currentListener = listener;
         if (currentListener != null)
             MainLooperDispatcher.post(() -> currentListener.onPlayingAudioChanged(isPlayingAudio));
+    }
+
+    @Keep
+    private void onCaptureChanged(int devices) {
+        Listener currentListener = listener;
+        if (currentListener != null)
+            MainLooperDispatcher.post(() -> currentListener.onCaptureChanged(devices));
     }
 
     @Keep
@@ -959,11 +1050,11 @@ public final class WebKitWebView {
 
     @Keep
     private void onContextMenu(String linkUrl, String linkText, String imageUrl, String mediaUrl, boolean editable,
-                               boolean selection) {
+                               boolean selection, int commands) {
         Listener currentListener = listener;
         if (currentListener != null)
             MainLooperDispatcher.post(() -> currentListener.onContextMenu(linkUrl, linkText, imageUrl, mediaUrl, editable,
-                                                                          selection));
+                                                                          selection, commands));
     }
 
     @Keep
@@ -1088,6 +1179,7 @@ public final class WebKitWebView {
     private native void nativeDestroy(long nativePtr);
     private native void nativeLoadUrl(long nativePtr, String url);
     private native void nativeDownloadUri(long nativePtr, String uri);
+    private native void nativeCancelDownloadUri(long nativePtr, String uri);
     private native void nativeLoadHtml(long nativePtr, String content, String baseUri);
     private native void nativeLoadAlternateHtml(long nativePtr, String content, String contentUri,
                                                 @Nullable String baseUri);
@@ -1109,11 +1201,15 @@ public final class WebKitWebView {
     private native boolean nativeRequestAccessibilityTree(long nativePtr, boolean enabled);
     private native boolean nativeSetScrollHandler(long nativePtr, boolean enabled);
     private native boolean nativeSetObscuredBottom(long nativePtr, float bottom);
+    private native void nativeSetSmallViewport(long nativePtr, float width, float height);
     private native void nativeAccessibilityAction(long nativePtr, long node, int action);
     private native void nativeSetBackgroundColor(long nativePtr, float red, float green, float blue, float alpha);
     private native void nativeCaptureSnapshot(long nativePtr, int region, int maxWidth, int maxHeight,
                                               @NonNull SnapshotCallbackHolder callbackHolder);
+    private native void nativeGetSource(long nativePtr, EvalCallbackHolder callback);
     private native void nativeEvaluateJavascript(long nativePtr, String script, @Nullable String worldName,
+                                                 @Nullable EvalCallbackHolder callbackHolder);
+    private native void nativeCallAsyncJavascript(long nativePtr, String body, @Nullable String worldName,
                                                  @Nullable EvalCallbackHolder callbackHolder);
     private native void nativeScriptDialogAnswer(long nativePtr, long dialogId, boolean confirm, @Nullable String text);
     private native String nativeTranslationOrigin(long nativePtr, String directory, String modelHashes);
@@ -1126,14 +1222,25 @@ public final class WebKitWebView {
     private native void nativeExitPictureInPicture(long nativePtr);
     private native void nativeScriptMessageReply(long nativePtr, long replyId, @Nullable String value);
     private native void nativeTerminateWebProcess(long nativePtr);
+    private native boolean nativeClearBackForwardList(long nativePtr);
+    private native boolean nativeContextCommand(long nativePtr, int command);
     private native byte[] nativeSaveState(long nativePtr);
     private native boolean nativeRestoreState(long nativePtr, @NonNull byte[] state);
+    private native void nativeAnswerFormResend(long nativePtr, long decision, boolean send);
     private native boolean nativeCanGoBack(long nativePtr);
     private native String nativeGetMainResourceHeader(long nativePtr, String name);
     private native String nativeGetTLSInfo(long nativePtr);
+    private native String nativeGetTLSFailure(long nativePtr, String uri);
+
+    /** Summit (#938): as getTLSInfo, for the last main frame load that a certificate stopped, if it was for uri; else null. */
+    public @Nullable String getTLSFailure(@NonNull String uri) {
+        return mNativePtr != 0 ? nativeGetTLSFailure(mNativePtr, uri) : null;
+    }
     private native boolean nativeCanGoForward(long nativePtr);
     private native void nativeFileChooserSelect(long requestPtr, @NonNull String[] paths);
     private native void nativeFileChooserCancel(long requestPtr);
+    private native int nativeFileChooserCapture(long requestPtr);
+    private native @Nullable String nativeFolderRequest(long requestPtr);
     private native void nativeColorChooserSetColor(long requestPtr, float red, float green, float blue, float alpha);
     private native void nativeColorChooserFinish(long requestPtr);
     private native void nativeColorChooserCancel(long requestPtr);
@@ -1141,6 +1248,7 @@ public final class WebKitWebView {
     private native void nativeAuthenticationCancel(long nativePtr, long requestId);
     private native void nativeSetIsMuted(long nativePtr, boolean muted);
     private native boolean nativeIsMuted(long nativePtr);
+    private native void nativeStopCapture(long nativePtr, int devices);
     private native int nativeGetWebProcessId(long nativePtr);
     private native void nativeFindSearch(long nativePtr, @NonNull String text, int options, int maxMatchCount);
     private native void nativeFindFinish(long nativePtr);

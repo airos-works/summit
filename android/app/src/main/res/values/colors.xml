@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- The shortcuts at Summit's icon, and the search widget. -->
+  <color name="shortcut_background">#F0F3FA</color>
+  <color name="shortcut_glyph">#3A5BA8</color>
+</resources>

@@ -28,6 +28,7 @@ void configureJNIMappings()
     configureWebKitDownloadJNIMappings();
     configureWebKitNetworkSessionJNIMappings();
     configureWebKitNetworkSessionITPSummaryCallbackHolderJNIMappings();
+    configureWebKitNetworkSessionSiteUsesCallbackHolderJNIMappings();
     configureWebKitSettingsJNIMappings();
     configureWebKitWebContextJNIMappings();
     configureWebKitWebViewJNIMappings();
@@ -35,6 +36,7 @@ void configureJNIMappings()
     configureWebKitWebViewSnapshotCallbackHolderJNIMappings();
     configureWebKitWebsiteDataManagerJNIMappings();
     configureWebKitWebsiteDataManagerCallbackHolderJNIMappings();
+    configureWPEClipboardJNIMappings();
     configureWPEDisplayJNIMappings();
     configureWPEInputMethodContextJNIMappings();
     configureWPEScreenJNIMappings();

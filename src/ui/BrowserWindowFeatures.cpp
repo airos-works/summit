@@ -4,13 +4,18 @@
 // pop-ups (#73), app links from redirects (#64), Picture in Picture (#74),
 // spelling (#66), saved passwords (#67) and printing (#65).
 #include "BrowserWindow.h"
+#include "core/SharedTabs.h"
+#include <Bitmap.h>
+#include "PageCover.h"
 #include "CloseQuestionWindow.h"
 #include "core/SiteDefaults.h"
 #include "core/ContentBlockerService.h"
 #include "core/ExtensionPrivacy.h"
 #include "core/LinkPrivacy.h"
+#include "core/PageAddress.h"
 #include "core/PasswordHealth.h"
 #include "core/PrivacyStats.h"
+#include "core/RequestOtr.h"
 #include "core/SinceLastVisit.h"
 #include "core/TestingSwitches.h"
 #include "core/Tor.h"
@@ -21,12 +26,14 @@
 #include "FaviconCache.h"
 #include "FeatureMessages.h"
 #include "Messages.h"
+#include "LinkRouter.h"
 #include "NoticeBar.h"
 #include "PageScripts.h"
 #include "core/SyncVault.h"
 #include "PasswordStore.h"
 #include "PictureInPictureWindow.h"
 #include "PrintJob.h"
+#include "core/PrintPaper.h"
 #include "ProtocolHandlers.h"
 #include "SharedProfile.h"
 #include "WebApps.h"
@@ -106,7 +113,7 @@ const char* CrashTitle(const std::string& reason)
 }
 
 // The page area of a tab whose web process ended.
-class CrashView : public BView {
+class CrashView : public BView, public PageCover {
 public:
     // With a saved report (reportPath), the page asks whether to send it.
     CrashView(int64 tab, const std::string& title, const std::string& url, const std::string& reason, const std::string& reportPath)
@@ -134,7 +141,7 @@ public:
         reloadButton->MakeDefault(true);
         BMessage* report = new BMessage(kOpenLinkInNewTab);
         report->AddString("url", ReportURL(title, url, reason).c_str());
-        auto* reportButton = new BButton("report", "Report a Problem…", report);
+        auto* reportButton = new BButton("report", "Report a problem…", report);
         auto layout = BLayoutBuilder::Group<>(this, B_VERTICAL, 12)
             .AddGlue(1)
             .AddGroup(B_HORIZONTAL).AddGlue().Add(heading).AddGlue().End()
@@ -163,9 +170,9 @@ public:
                 .AddGroup(B_HORIZONTAL).AddGlue().Add(question).AddGlue().End()
                 .AddGroup(B_HORIZONTAL).AddGlue().Add(explanation).AddGlue().End()
                 .AddGroup(B_HORIZONTAL, 8).AddGlue()
-                    .Add(new BButton("show-report", "Show Report", show))
-                    .Add(new BButton("dont-send", "Don't Send", answer(false)))
-                    .Add(new BButton("send-report", "Send Report…", answer(true)))
+                    .Add(new BButton("show-report", "Show report", show))
+                    .Add(new BButton("dont-send", "Don't send", answer(false)))
+                    .Add(new BButton("send-report", "Send report…", answer(true)))
                     .AddGlue().End()
                 .AddStrut(8)
                 .AddGroup(B_HORIZONTAL).AddGlue().Add(reloadButton).AddGlue().End();
@@ -180,6 +187,10 @@ public:
         // The buttons talk to the browser window, not to this view.
         for (const char* name : { "reload", "report", "show-report", "dont-send", "send-report" })
             if (auto* button = dynamic_cast<BButton*>(FindView(name))) button->SetTarget(Window());
+    }
+    void FocusButton() override
+    {
+        if (auto* button = dynamic_cast<BButton*>(FindView("reload"))) button->MakeFocus();
     }
 private:
     // A new GitHub issue with the versions filled in; the site only as its
@@ -201,6 +212,13 @@ private:
         return "https://github.com/airos-works/summit/issues/new?title=" + encode(title + " on " + HostOf(url)) + "&body=" + encode(body);
     }
 };
+
+// Opened later as it is, never resolved like a typed address.
+bool PopupAddress(const std::string& url)
+{
+    return (url.starts_with("https://") || url.starts_with("http://")) && url.size() < 8192 && !HostOf(url).empty()
+        && std::none_of(url.begin(), url.end(), [](char c) { return static_cast<unsigned char>(c) <= ' ' || c == 0x7f; });
+}
 }
 
 std::string BrowserWindow::AddPageScripts(BWebKitView* view, bool unrecorded)
@@ -212,11 +230,23 @@ std::string BrowserWindow::AddPageScripts(BWebKitView* view, bool unrecorded)
     // browser's world, and the page's half reaches it by a random name.
     const bool popups = PageScriptEnabled("popups"), drm = PageScriptEnabled("drm"), pip = PageScriptEnabled("pip");
     std::string channel = "c" + sync::Hex(sync::RandomBytes(16));
+#if B_WEBKIT_HAS_PAGE_NOTICES
+    // The engine tells of blocked pop-ups and DRM and has the Picture in
+    // Picture API itself (PageNotice), so nothing stands in for them.
+    const auto standIns = StandInsForPages(false, false, pip, channel);
+    if (pip) {
+        view->SetPictureInPictureForPages(true);
+        view->AddScriptMessageHandler("summitPip", BMessenger(this), true);
+        view->AddUserScript(kVideoMarks, true, true, true);
+    }
+    view->AddUserScript(standIns.browser.c_str(), true, true, true);
+#else
     const auto standIns = StandInsForPages(popups, drm, pip, channel);
     for (const auto& [name, wanted] : { std::pair { "summitPopups", popups }, { "summitDrm", drm }, { "summitPip", pip } })
         if (wanted) view->AddScriptMessageHandler(name, BMessenger(this), true);
     view->AddUserScript(standIns.browser.c_str(), true, true, true);
     if (!standIns.page.empty()) view->AddUserScript(standIns.page.c_str(), true, true);
+#endif
     // The helpers that handle the user's saved data run in the browser's
     // own script world: the page's scripts cannot post to their handlers,
     // read the replies or change the built-ins they use.
@@ -280,8 +310,8 @@ void BrowserWindow::PageScriptMessage(BMessage& message)
         if (token && tab && message.GetBool("main_frame", false)
             && InternalPageLocation(kHistoryPage) == message.GetString("frame_url", "")) {
             if (auto query = ParseHistoryPageQuery(message.GetString("body", ""))) {
-                const auto page = fShared->Read([&](const Profile& profile) {
-                    return SelectHistoryPage(profile.history, *query, [](const std::string& text) {
+                const auto page = fShared->ReadHistories([&](const auto& sources) {
+                    return SelectHistoryOf(sources, *query, [](const std::string& text) {
                         std::string folded;
                         folded.reserve(text.size());
                         for (const char* at = text.c_str(); *at;) {
@@ -381,21 +411,9 @@ void BrowserWindow::PageScriptMessage(BMessage& message)
         // from the tab's top document, for a web address, and opened later
         // as one (never resolved like a typed address).
         const auto url = text("url");
-        const bool web = url.starts_with("https://") || url.starts_with("http://");
-        const bool plain = std::none_of(url.begin(), url.end(), [](char c) { return static_cast<unsigned char>(c) <= ' ' || c == 0x7f; });
-        if (mainFrame && web && plain && url.size() < 8192 && OriginOf(tab->url) == origin && !HostOf(url).empty()) {
-            tab->blockedPopup = url;
-            tab->blockedPopupOrigin = origin;
-            ++tab->blockedPopups;
-            RefreshNoticeBar();
-        }
+        if (mainFrame && OriginOf(tab->url) == origin && PopupAddress(url)) PopupBlocked(*tab, url);
     } else if (tab && name == "summitDrm") {
-        const auto keySystem = text("keySystem");
-        if (!keySystem.empty() && keySystem.size() < 200 && tab->drmKeySystem.empty()) {
-            tab->drmKeySystem = keySystem;
-            if (std::getenv("SUMMIT_DRM_TRACE")) std::fprintf(stderr, "Summit: %s asked for DRM %s\n", tab->url.c_str(), keySystem.c_str());
-            RefreshNoticeBar();
-        }
+        DrmMissing(*tab, text("keySystem"));
     } else if (tab && name == "summitPip") {
         const auto type = text("type");
         if (type == "context") tab->pipToken = text("token");
@@ -475,7 +493,9 @@ void BrowserWindow::MoveTabTo(int64 id, size_t index, std::optional<int64> group
 {
     auto moving = std::find_if(fTabs.begin(), fTabs.end(), [&](const Tab& candidate) { return candidate.id == id; });
     if (moving == fTabs.end()) return;
-    NoteTabChange("Move Tab");
+    // Pins are in the profile's order (#1030); dragging changes it later.
+    if (!moving->pinID.empty() && PinsOn()) return;
+    NoteTabChange("Move tab");
     Tab moved = std::move(*moving);
     fTabs.erase(moving);
     // Pinned tabs stay before the others.
@@ -495,11 +515,18 @@ void BrowserWindow::SetTabPinned(int64 id, bool pinned)
 {
     auto* tab = FindTabByID(id);
     if (!tab || tab->pinned == pinned) return;
-    TabChange change(*this, pinned ? "Pin Tab" : "Unpin Tab");
+    // Beside the profile's pins it would look like one that stays.
+    if (pinned && PinsOn() && tab->offTheRecord) {
+        fStatus->SetText("A tab off the record cannot be pinned.");
+        return;
+    }
+    TabChange change(*this, pinned ? "Pin tab" : "Unpin tab");
+    if (PinsOn() && !tab->offTheRecord) { PinTab(id, pinned); return; }
     tab->pinned = pinned;
     tab->pinTarget = pinned && !tab->offTheRecord ? WebActionURL(tab->url) : "";
     // Its own name goes with the pin (#632).
     tab->pinTitle.clear();
+    tab->pinID.clear();
     // A pinned tab is in no group; unpinned, it is in the window's space (#629).
     if (pinned) tab->group = 0;
     else tab->space = ActiveSpace().id;
@@ -512,6 +539,8 @@ void BrowserWindow::SetTabPinned(int64 id, bool pinned)
     // A newly pinned tab goes after the pinned ones; an unpinned one first
     // among the others.
     MoveTabTo(id, count);
+    // Pinned, it stays awake.
+    UpdateTabFreezing();
 }
 
 void BrowserWindow::ToggleTabMute(int64 id)
@@ -587,6 +616,266 @@ void BrowserWindow::TabDraggedOut(int64 id, BPoint where)
     be_app->PostMessage(&transfer);
 }
 
+// The application looper serialises changes to a shared strip. It holds the
+// ordinary windows only after non-blocking locks on all of them succeed.
+// Never send a synchronous request to another looper during a handover.
+namespace {
+class SharedPicture final : public BView {
+public:
+    SharedPicture(BRect frame, std::shared_ptr<const BBitmap> picture)
+        : BView(frame, "shared-page", B_FOLLOW_ALL, B_WILL_DRAW | B_FULL_UPDATE_ON_RESIZE), fPicture(std::move(picture)) { }
+    void Draw(BRect) override
+    {
+        if (fPicture) DrawBitmap(fPicture.get(), fPicture->Bounds(), Bounds());
+        else DrawString("Click to show this page", BPoint(24, 40));
+    }
+    void MouseDown(BPoint) override
+    {
+        if (Window()) Window()->PostMessage(kSelectTab);
+    }
+private:
+    std::shared_ptr<const BBitmap> fPicture;
+};
+}
+
+void BrowserWindow::PublishSharedTabs()
+{
+    if (!fShareReady || fSharing || fSharePending || fClosingWindow
+        || (!fShareJoined && !fTabPrefs.shareAcrossWindows)) return;
+    BMessage change(kShareTabs);
+    change.AddUInt64("source", fKey);
+    fSharePending = be_app->PostMessage(&change) == B_OK;
+}
+
+void BrowserWindow::RemoveSharedPicture(Tab& tab)
+{
+    if (auto* picture = std::exchange(tab.sharedPicture, nullptr)) {
+        picture->RemoveSelf();
+        delete picture;
+    }
+}
+
+// Only a mirror or the untouched home page of a new window.
+void BrowserWindow::EraseSharedTab(size_t i)
+{
+    auto& tab = fTabs[i];
+    RemoveSharedPicture(tab);
+    if (tab.id == fSelected) fSelected = 0;
+    tab.view->RemoveSelf();
+    delete tab.view;
+    fTabs.erase(fTabs.begin() + i);
+}
+
+void BrowserWindow::ShareTabs(SharedTabs& strip, const std::vector<BrowserWindow*>& windows, uint64 source, uint64 closing)
+{
+    static int64 next = 1; // The application looper alone allocates these.
+    const auto at = [&](uint64 key) -> BrowserWindow* {
+        for (auto* window : windows)
+            if (window->fKey == key) return window;
+        return nullptr;
+    };
+    auto* editor = at(source);
+    if (editor) editor->fSharePending = false;
+    if (editor && !editor->fTabPrefs.shareAcrossWindows) {
+        for (auto* window : windows) {
+            if (!window->fShareJoined) continue;
+            window->fShareJoined = window->fSaveShared = false;
+            for (size_t i = window->fTabs.size(); i--;) {
+                auto& tab = window->fTabs[i];
+                if (tab.mirror) window->EraseSharedTab(i);
+                else tab.sharedID = 0;
+            }
+            window->fSharedClosed.clear();
+            window->fTakeShared = window->fCloseShared = 0;
+            if (window->fTabs.empty()) window->CreateTab(window->HomeAddress());
+            else if (!window->fSelected) window->SelectTab(window->fTabs.front().id);
+            window->RefreshChrome();
+            window->SaveSession();
+        }
+        strip = {};
+        return;
+    }
+    if (!closing && (!editor || !editor->fShareReady || editor->fClosingWindow)) return;
+    const auto find = [](BrowserWindow* window, int64 key) -> Tab* {
+        if (window && key)
+            for (auto& tab : window->fTabs)
+                if (tab.sharedID == key) return &tab;
+        return nullptr;
+    };
+    auto rowOf = [](Tab& tab) {
+        if (!tab.sharedID) tab.sharedID = next++;
+        return TabStrip::Tab { tab.sharedID, tab.pinned, tab.group, tab.pinFolder };
+    };
+    if (editor) {
+        // A peer can receive the profile's pin change before it has seen
+        // the shared strip. Only the owner supplies a row's pin state.
+        for (auto& tab : editor->fTabs) {
+            if (!tab.mirror) continue;
+            auto* owner = at(strip.Owner(tab.sharedID));
+            if (auto* live = find(owner, tab.sharedID)) {
+                tab.pinned = live->pinned;
+                tab.pinID = live->pinID;
+                tab.pinTarget = live->pinTarget;
+                tab.pinTitle = live->pinTitle;
+            }
+        }
+        std::stable_partition(editor->fTabs.begin(), editor->fTabs.end(), [](const auto& tab) { return tab.pinned; });
+        TabStrip local;
+        int64 selected = 0;
+        if (!editor->fShareJoined) {
+            if (editor->fSharePlaceholder && editor->fTabs.size() == 1 && !strip.Strip().tabs.empty()
+                && editor->fTabs.front().url == editor->HomeAddress() && !editor->fTabs.front().pinned) {
+                editor->EraseSharedTab(0);
+                for (auto* peer : windows) {
+                    if (!strip.Contains(peer->fKey)) continue;
+                    selected = strip.Selected(peer->fKey);
+                    editor->fSpace = peer->fSpace;
+                    break;
+                }
+                editor->fTakeShared = selected;
+            }
+            editor->fSharePlaceholder = false;
+        }
+        for (auto& tab : editor->fTabs) {
+            local.tabs.push_back(rowOf(tab));
+            if (tab.id == editor->fSelected) selected = tab.sharedID;
+        }
+        if (!editor->fShareJoined) {
+            if (!strip.Join(editor->fKey, BrowsingKind::Ordinary, local, selected)) return;
+            editor->fShareJoined = true;
+        } else {
+            for (auto id : editor->fSharedClosed) strip.Close(editor->fKey, id);
+            editor->fSharedClosed.clear();
+            strip.Publish(editor->fKey, strip.Revision(), std::move(local));
+            if (selected) strip.Select(editor->fKey, selected);
+        }
+    }
+    for (auto* window : windows)
+        if (window->fShareJoined) window->fSharing = true;
+    for (auto* window : windows) {
+        if (!window->fShareJoined) continue;
+        for (size_t i = window->fTabs.size(); i--;)
+            if (window->fTabs[i].mirror && !strip.Owner(window->fTabs[i].sharedID)) window->EraseSharedTab(i);
+        size_t index = 0;
+        for (auto& row : strip.Strip().tabs) {
+            auto* owner = at(strip.Owner(row.id));
+            auto* live = find(owner, row.id);
+            if (!live) continue;
+            auto* tab = find(window, row.id);
+            if (!tab) {
+                auto* view = new BWebKitView(window->PageCardFrame(), "shared-tab", BMessenger(window),
+                    B_FOLLOW_ALL, window->fWebKitContext);
+                if (view->InitCheck() != B_OK) { delete view; continue; }
+                window->fCards->AddView(view);
+                Tab picture {};
+                picture.id = window->fNextID++;
+                picture.sharedID = row.id;
+                picture.mirror = true;
+                picture.view = view;
+                picture.messenger = BMessenger(view);
+                window->fTabs.push_back(std::move(picture));
+                tab = &window->fTabs.back();
+            }
+            if (tab->mirror) {
+                tab->url = live->offTheRecord ? std::string() : live->url;
+                tab->title = live->offTheRecord ? std::string() : live->title;
+                tab->space = live->space;
+                tab->pinned = live->pinned;
+                tab->pinID = live->pinID;
+                tab->pinTitle = live->pinTitle;
+                tab->pinTarget = live->pinTarget;
+                tab->sessionState = live->offTheRecord ? std::string() : live->sessionState;
+            }
+            auto here = tab - window->fTabs.data();
+            if (size_t(here) > index)
+                std::rotate(window->fTabs.begin() + index, window->fTabs.begin() + here, window->fTabs.begin() + here + 1);
+            ++index;
+        }
+    }
+    const auto take = [&](SharedTabs::Transfer move) {
+        auto* from = at(move.from);
+        auto* to = at(move.to);
+        auto* live = find(from, move.tab);
+        auto* picture = find(to, move.tab);
+        if (!live || !picture || live->mirror || !picture->mirror || live->closeRequested || live->offTheRecord) return false;
+        if (!strip.Adopt(move)) return false;
+        if (from->fSwipeOwner == live->id) from->FinishSwipe(false);
+        if (from->fFullScreenTab == live->id) from->ExitPageFullScreen();
+        if (from->fPictureInPictureTab == live->id) from->EndPictureInPicture();
+        from->DropTabAuthentications(live->id);
+        from->CloseDeveloperTools(*live, true);
+        from->RemoveUnloadedPage(*live);
+        from->RemoveCrashView(*live);
+        from->RemoveLoadErrorView(*live, false);
+        to->RemoveSharedPicture(*picture);
+        const BMessenger before(live->view);
+        live->view->RemoveSelf();
+        picture->view->RemoveSelf();
+        std::swap(*live, *picture);
+        std::swap(live->id, picture->id); // local IDs name strip positions
+        const auto attach = [](BrowserWindow* window, Tab& tab) {
+            window->fCards->AddView(tab.view);
+            tab.messenger = BMessenger(tab.view);
+            tab.view->SetNotificationTarget(BMessenger(window));
+            tab.card = tab.view;
+        };
+        attach(from, *live);
+        attach(to, *picture);
+        BMessage moved(kPageMoved);
+        moved.AddMessenger("view", before);
+        moved.AddMessenger("to", picture->messenger);
+        be_app->PostMessage(&moved);
+        return true;
+    };
+    if (closing) {
+        auto* leaving = at(closing);
+        for (auto move : strip.BeforeClose(closing)) take(move);
+        if (leaving && strip.Leave(closing)) {
+            leaving->fShareRetired = true;
+            leaving->fShareReady = leaving->fShareJoined = leaving->fSharing = false;
+            leaving->fShared->RemoveWindowSession(closing);
+        }
+    } else if (editor && editor->fTakeShared) {
+        const int64 key = std::exchange(editor->fTakeShared, 0);
+        const auto owner = strip.Owner(key);
+        if (owner == int64(editor->fKey) || take({ key, owner, int64(editor->fKey) })) {
+            if (auto* live = find(editor, key)) {
+                strip.Select(editor->fKey, key);
+                BMessage select(editor->fCloseShared == key ? kCloseTab : editor->fPinShared ? kPinTab : kSelectTab);
+                if (editor->fPinShared) select.AddBool("pinned", *editor->fPinShared);
+                select.AddInt64("id", live->id);
+                editor->PostMessage(&select);
+            }
+        }
+        editor->fPinShared.reset();
+        editor->fCloseShared = 0;
+    }
+    bool saved = false;
+    for (auto* window : windows) {
+        if (!window->fShareJoined) continue;
+        window->fSaveShared = !std::exchange(saved, true);
+        if (!window->fSaveShared) window->fShared->RemoveWindowSession(window->fKey);
+        if (!window->fSelected) {
+            if (auto* tab = find(window, strip.Selected(window->fKey))) window->fSelected = tab->id;
+        }
+        if (auto* tab = window->FindTabByID(window->fSelected)) {
+            if (tab->mirror) {
+                auto* owner = at(strip.Owner(tab->sharedID));
+                if (auto* live = find(owner, tab->sharedID)) {
+                    window->RemoveSharedPicture(*tab);
+                    tab->sharedPicture = new SharedPicture(window->PageCardFrame(), owner->TabPicture(*live));
+                    window->fCards->AddView(tab->sharedPicture);
+                }
+            }
+            window->ApplyTiling();
+        }
+        window->ListUnusedPins();
+        window->RefreshChrome();
+        window->SaveSession();
+        window->fSharing = false;
+    }
+}
+
 void BrowserWindow::DetachTab(int64 id, const BMessenger& target, int32 index, uint64 command)
 {
     if (id == fPreview.source) FinishLinkPreview(fPreview.page, false);
@@ -630,9 +919,10 @@ void BrowserWindow::DetachTab(int64 id, const BMessenger& target, int32 index, u
     // The page view moves with its state; its notifications follow it.
     auto* moved = new Tab(std::move(*found));
     fTabs.erase(found);
+    BMessage adopt(kAdoptTab);
+    adopt.AddMessenger("view", BMessenger(moved->view));
     moved->view->RemoveSelf();
     moved->messenger = BMessenger();
-    BMessage adopt(kAdoptTab);
     adopt.AddPointer("tab", moved);
     adopt.AddInt32("index", index);
     if (fMovingTabGroup && fMovingTabGroup->tabs.contains(id)) AddGroupsTo(adopt, fMovingTabGroup->groups, fMovingTabGroup->tabs[id]);
@@ -712,12 +1002,24 @@ void BrowserWindow::AdoptTab(BMessage& message)
             message.GetString("folder_color", "")});
     fCards->AddView(tab->view);
     tab->messenger = BMessenger(tab->view);
+    // What the page asks comes along (#1236).
+    if (BMessenger before; message.FindMessenger("view", &before) == B_OK) {
+        BMessage moved(kPageMoved);
+        moved.AddMessenger("view", before);
+        moved.AddMessenger("to", tab->messenger);
+        be_app->PostMessage(&moved);
+    }
     tab->view->SetNotificationTarget(BMessenger(this));
     // From a pop-up or a small window, whose pages may be smaller.
     tab->view->SetExplicitMinSize(fPopup ? BSize(160, 100) : BSize(320, 200));
     tab->devTools = BMessenger();
     // From another window: into this one's space (#629).
     tab->space = ActiveSpace().id;
+    if (tab->pinned && !tab->offTheRecord && PinsOn()) {
+        // The same pin's tab here (#1030), if it has none.
+        const bool taken = std::any_of(fTabs.begin(), fTabs.end(), [&](const Tab& other) { return other.pinID == tab->pinID; });
+        if (tab->pinID.empty() || taken || !fPins.contains(tab->pinID)) LeavePin(*tab);
+    }
     size_t pinned = 0;
     while (pinned < fTabs.size() && fTabs[pinned].pinned) ++pinned;
     const int64 id = tab->id;
@@ -772,17 +1074,22 @@ void BrowserWindow::ShowCrashView(Tab& tab)
     tab.crashView = new CrashView(tab.id, CrashTitle(tab.exitReason), DisplayURL(tab.url), tab.exitReason, tab.crashReport.path);
     fCards->AddView(tab.crashView);
     if (TabOnScreen(tab.id)) ShowCard(tab.crashView);
+    // The keys that went to the page go to what is shown now.
+    if (tab.id == fSelected && (!CurrentFocus() || CurrentFocus() == tab.view)) FocusShown(tab);
 }
 
 void BrowserWindow::RemoveCrashView(Tab& tab)
 {
     if (!tab.crashView) return;
+    bool focused = false;
+    for (auto* focus = CurrentFocus(); focus && !focused; focus = focus->Parent()) focused = focus == tab.crashView;
     if (TabOnScreen(tab.id)) ShowCard(tab.view);
+    if (focused && tab.id == fSelected) FocusShown(tab);
     tab.crashView->RemoveSelf();
     delete std::exchange(tab.crashView, nullptr);
 }
 
-void BrowserWindow::ReloadCrashedTab(Tab& tab)
+void BrowserWindow::ReloadCrashedTab(Tab& tab, LoadStart start)
 {
     RemoveCrashView(tab);
     // Reloading passes over the report's question (the report stays saved).
@@ -791,8 +1098,19 @@ void BrowserWindow::ReloadCrashedTab(Tab& tab)
     tab.exitedInBackground = false;
     tab.unresponsive = tab.waitedForPage = false;
     if (!PrepareTabNavigation(tab)) return;
-    tab.view->Reload();
+    ReloadPage(tab, start);
     RefreshNoticeBar();
+}
+
+void BrowserWindow::ReloadPage(Tab& tab, LoadStart start, bool fromOrigin)
+{
+    if (start == LoadStart::Person && SendUnsentForm(tab)) return;
+    LoadStarts(tab, start);
+    // A tab without a page has nothing the engine could reload, and while an
+    // address the user entered is under way they mean that one (#812, #821).
+    if (const auto address = AddressToLoad(tab.askedURL, !tab.hasPage, tab.url); !address.empty()) LoadIn(tab, address);
+    else if (fromOrigin) tab.view->ReloadFromOrigin();
+    else tab.view->Reload();
 }
 
 void BrowserWindow::CrashReportReady(const BMessage& message)
@@ -855,8 +1173,9 @@ void BrowserWindow::CrashReportAnswered(const std::string& path)
 
 void BrowserWindow::ProcessExitReason(Tab& tab, const std::string& reason)
 {
-    tab.exitReason = reason;
     tab.unresponsive = false;
+    if (tab.endedForSite) return;
+    tab.exitReason = reason;
     // A tab in the background reloads when it is selected again; the one in
     // front says what happened.
     if (!TabOnScreen(tab.id)) tab.exitedInBackground = true;
@@ -915,6 +1234,7 @@ void BrowserWindow::RefreshNoticeBar()
             fNoticeBar->SetNotice(HostOf(tab->url) + " is not part of " + fWebAppName + ".",
                 {{"Open in Summit", new BMessage(kOpenInBrowser)}});
         else if (TranslationNotice(*tab)) return;
+        else if (!fBlockingNotice.empty()) fNoticeBar->SetNotice(fBlockingNotice, {});
         else if (fSoftwareRenderingNoticePending)
             showSoftwareRenderingNotice();
         else fNoticeBar->Clear();
@@ -922,7 +1242,7 @@ void BrowserWindow::RefreshNoticeBar()
     }
     if (tab->unresponsive && !tab->waitedForPage && !tab->processExited) {
         fNoticeBar->SetNotice("This page isn't responding. You can wait, or stop it (its process ends).",
-            {{"Wait", with(kWaitForPage, tab->id)}, {"Stop Page", with(kStopPage, tab->id)}});
+            {{"Wait", with(kWaitForPage, tab->id)}, {"Stop page", with(kStopPage, tab->id)}});
         return;
     }
 #if SUMMIT_MODERN_WEBKIT
@@ -943,13 +1263,13 @@ void BrowserWindow::RefreshNoticeBar()
         // The user name is the page's text (#440).
         const std::string who = pending.username.empty() ? std::string() : " for " + DisplayText(pending.username, 60);
         const std::string text = (pending.update ? "Update the saved password" + who + " on " : "Save the password" + who + " on ")
-            + HostOf(pending.origin) + "? Summit keeps it in the Haiku key store.";
+            + HostOf(pending.origin) + "? Summit keeps it in the " SUMMIT_KEY_STORE ".";
         auto answer = [&](int32 which) {
             auto* message = with(kPasswordBarAnswer, tab->id);
             message->AddInt32("which", which);
             return message;
         };
-        fNoticeBar->SetNotice(text, {{pending.update ? "Update" : "Save", answer(0)}, {"Never for This Site", answer(1)}, {"Not Now", answer(2)}});
+        fNoticeBar->SetNotice(text, {{pending.update ? "Update" : "Save", answer(0)}, {"Never for this site", answer(1)}, {"Not now", answer(2)}});
         return;
     }
     // A sent address or card to save (#149).
@@ -963,7 +1283,7 @@ void BrowserWindow::RefreshNoticeBar()
         };
         fNoticeBar->SetNotice("This form would be sent to " + DisplayText(tab->insecureFormHost, 80)
             + " without encryption (http): others on the network could read what you entered.",
-            {{"Send Anyway", answer(true)}, {"Don't Send", answer(false)}});
+            {{"Send anyway", answer(true)}, {"Don't send", answer(false)}});
         return;
     }
     if (!tab->insecureDownloadURL.empty()) {
@@ -975,7 +1295,7 @@ void BrowserWindow::RefreshNoticeBar()
         fNoticeBar->SetNotice("Summit stopped the insecure download of " + DisplayText(tab->insecureDownloadName, 80)
             + " from " + DisplayText(HostOf(tab->insecureDownloadURL), 80)
             + ": this secure page started it over http, where it can be read or changed on the way.",
-            {{"Download Anyway", answer(true)}, {"Close", answer(false)}});
+            {{"Download anyway", answer(true)}, {"Close", answer(false)}});
         return;
     }
     if (!tab->lookAlike.empty()) {
@@ -1000,15 +1320,17 @@ void BrowserWindow::RefreshNoticeBar()
             + " more " + (count == 1 ? "file" : "files") + " waiting).", {{"Allow", answer(true)}, {"Block", answer(false)}});
         return;
     }
-    if (!tab->blockedPopup.empty()) {
+    if (tab->blockedPopups) {
         // Where the last one would go, and the site that asked.
         const std::string text = "Summit blocked " + std::string(tab->blockedPopups > 1
             ? std::to_string(tab->blockedPopups) + " pop-ups" : "a pop-up") + " from " + HostOf(tab->blockedPopupOrigin)
-            + " (to " + DisplayText(HostOf(tab->blockedPopup), 80) + ").";
+            + (tab->blockedPopup.empty() ? "." : " (to " + DisplayText(HostOf(tab->blockedPopup), 80) + ").");
         auto* dismiss = with(kOpenBlockedPopup, tab->id);
         dismiss->AddBool("dismiss", true);
-        fNoticeBar->SetNotice(text, {{"Open Pop-up", with(kOpenBlockedPopup, tab->id)},
-            {"Always Allow", with(kAllowSitePopups, tab->id)}, {"Close", dismiss}});
+        // One without a web address of its own has nothing to open now.
+        if (tab->blockedPopup.empty()) fNoticeBar->SetNotice(text, {{"Always allow", with(kAllowSitePopups, tab->id)}, {"Close", dismiss}});
+        else fNoticeBar->SetNotice(text, {{"Open pop-up", with(kOpenBlockedPopup, tab->id)},
+            {"Always allow", with(kAllowSitePopups, tab->id)}, {"Close", dismiss}});
         return;
     }
     // Camera, microphone or screen in use, here or in another tab (#439).
@@ -1043,6 +1365,11 @@ void BrowserWindow::RefreshNoticeBar()
         }
         if (buttons.empty()) buttons.emplace_back("OK", new BMessage(kDismissWindowNotice));
         fNoticeBar->SetNotice(fWindowNotice, std::move(buttons));
+        return;
+    }
+    // It goes by itself when the rules work.
+    if (!fBlockingNotice.empty()) {
+        fNoticeBar->SetNotice(fBlockingNotice, {});
         return;
     }
     if (fSoftwareRenderingNoticePending) {
@@ -1082,9 +1409,9 @@ bool BrowserWindow::CaptureNotice(const Tab& selected)
     const bool paused = (!tab->capturingCamera || tab->cameraMuted) && (!tab->capturingMicrophone || tab->microphoneMuted)
         && (!tab->capturingScreen || tab->screenMuted);
     std::vector<std::pair<std::string, BMessage*>> buttons;
-    if (!here) buttons.emplace_back("Show Tab", action("show"));
+    if (!here) buttons.emplace_back("Show tab", action("show"));
     buttons.emplace_back(paused ? "Resume" : "Pause", action(paused ? "resume" : "pause"));
-    buttons.emplace_back(tab->capturingScreen && !tab->capturingCamera && !tab->capturingMicrophone ? "Stop Sharing" : "Stop", action("stop"));
+    buttons.emplace_back(tab->capturingScreen && !tab->capturingCamera && !tab->capturingMicrophone ? "Stop sharing" : "Stop", action("stop"));
     fNoticeBar->SetNotice(text, std::move(buttons));
     return true;
 }
@@ -1196,10 +1523,10 @@ void BrowserWindow::CaptureIconMenu(const BMessage& message)
     menu->AddItem(title);
     menu->AddSeparatorItem();
     menu->AddItem(new BMenuItem(paused ? "Resume" : "Pause", action(paused ? "resume" : "pause")));
-    menu->AddItem(new BMenuItem(kind == BWebKitView::CAPTURE_SCREEN ? "Stop Sharing" : "Stop", action("stop")));
+    menu->AddItem(new BMenuItem(kind == BWebKitView::CAPTURE_SCREEN ? "Stop sharing" : "Stop", action("stop")));
     if (kind != BWebKitView::CAPTURE_SCREEN && !Unrecorded(*tab)) {
         menu->AddSeparatorItem();
-        menu->AddItem(new BMenuItem("Always Ask on This Site", action("forget")));
+        menu->AddItem(new BMenuItem("Always ask on this site", action("forget")));
     }
     menu->SetTargetForItems(this);
     const BRect frame = button->ConvertToScreen(button->Bounds());
@@ -1229,6 +1556,59 @@ void BrowserWindow::SchemeOpenRequested(const BMessage& message, Tab& tab)
     // A script's own navigation asks every time, even for a remembered app.
     fProtocolHandlers->Open(url, tab.id, checked.empty() ? tab.url : checked, !trusted);
 }
+
+void BrowserWindow::PopupBlocked(Tab& tab, const std::string& url)
+{
+    tab.blockedPopup = url;
+    tab.blockedPopupOrigin = OriginOf(tab.url);
+    ++tab.blockedPopups;
+    RefreshNoticeBar();
+}
+
+void BrowserWindow::OpenBlockedPopup(Tab& tab, const std::string& url)
+{
+    // As a link of that page, without an opener: its rules, its container and
+    // its visit.
+    if (!fPrivate && !tab.offTheRecord && RegistrableDomain(url) != RegistrableDomain(tab.url) && RoutesPageLink(url.c_str(), tab.url.c_str())) {
+        BMessage route(kRouteLink);
+        route.AddString("url", url.c_str());
+        be_app->PostMessage(&route);
+        return;
+    }
+    if (tab.offTheRecord && requestotr::OnSite(url, tab.offTheRecord->site)) fNewTabVisit = tab.offTheRecord;
+    int32 index = -1;
+    for (size_t i = 0; i < fTabs.size(); ++i) if (fTabs[i].id == tab.id) index = int32(i) + 1;
+    const int64 openerID = tab.id, before = fNextID;
+    CreateTab(url, true, nullptr, index, 0, 0, 0, tab.container);
+    NoteOpener(before, openerID);
+}
+
+void BrowserWindow::DrmMissing(Tab& tab, const std::string& keySystem)
+{
+    if (keySystem.empty() || keySystem.size() >= 200 || !tab.drmKeySystem.empty()) return;
+    tab.drmKeySystem = keySystem;
+    if (std::getenv("SUMMIT_DRM_TRACE")) std::fprintf(stderr, "Summit: %s asked for DRM %s\n", tab.url.c_str(), keySystem.c_str());
+    RefreshNoticeBar();
+}
+
+#if B_WEBKIT_HAS_PAGE_NOTICES
+void BrowserWindow::PageNotice(const BMessage& message)
+{
+    BMessenger sender;
+    if (message.FindMessenger("view", &sender) != B_OK) return;
+    auto* tab = FindTab(sender);
+    if (!tab) return;
+    const std::string kind = message.GetString("kind", ""), detail = message.GetString("detail", "");
+    if (kind == "popup") {
+        // Of the page itself, as "Always Allow" is for its site.
+        if (OriginOf(message.GetString("page_url", "")) == OriginOf(tab->url)) PopupBlocked(*tab, PopupAddress(detail) ? detail : "");
+    } else if (kind == "drm") DrmMissing(*tab, detail);
+    else if (kind == "picture-in-picture") {
+        if (tab->id == fSelected && !fClosingWindow) StartPictureInPicture(detail);
+        else tab->view->RefusePictureInPicture(detail.c_str());
+    }
+}
+#endif
 
 void BrowserWindow::StartPictureInPicture(const std::string& token)
 {
@@ -1363,11 +1743,11 @@ void BrowserWindow::SaveAsPDFChosen(const BMessage& message)
     BPath path(&directory);
     if (path.InitCheck() != B_OK || path.Append(name) != B_OK) return;
     const uint64 request = ++fPrintRequest | (uint64(1) << 62);
-    fPDFTargets[request] = path.Path();
-    const auto paper = PrintJob::DefaultPaper();
+    fPDFTargets[request] = { path.Path(), tab->id, tab->loadGeneration, false };
 #if SUMMIT_MODERN_WEBKIT
     // An extension's tabs.saveAsPDF(): its page settings, and the answer once saved.
     if (fPDFCommand && message.GetBool("command", false)) {
+        const auto paper = PrintJob::DefaultPaper();
         fPDFCommandChosen = true;
         fPDFCommandRequest = request;
         fPDFCommandReplaces = BEntry(path.Path()).Exists();
@@ -1377,9 +1757,36 @@ void BrowserWindow::SaveAsPDFChosen(const BMessage& message)
         return;
     }
 #endif
+    fStatus->SetText("Saving as PDF…");
+    fPDFTargets.at(request).waitingForPaper = true;
+    BMessage timeout(kPDFPaperTimeout);
+    timeout.AddUInt64("identifier", request);
+#if SUMMIT_MODERN_WEBKIT
+    if (BMessageRunner::StartSending(BMessenger(this), &timeout, 1500000, 1) == B_OK) {
+        tab->view->EvaluateJavaScriptIsolated(printing::kPaperScript, BMessenger(this), request, tab->loadGeneration);
+        return;
+    }
+#endif
+    PDFPaperResult(timeout);
+}
+
+bool BrowserWindow::PDFPaperResult(const BMessage& message)
+{
+    const uint64 request = message.GetUInt64("identifier", 0);
+    auto target = fPDFTargets.find(request);
+    if (target == fPDFTargets.end() || !target->second.waitingForPaper) return false;
+    auto& file = target->second;
+    auto* tab = FindTabByID(file.tab);
+    if (!tab || tab->processExited || tab->loadGeneration != file.generation) {
+        fPDFTargets.erase(target);
+        fStatus->SetText("Page changed before it could be saved.");
+        return true;
+    }
+    file.waitingForPaper = false;
+    const auto paper = PrintJob::DefaultPaper(message.GetString("result", ""));
     tab->view->DrawPagesForPrinting(BMessenger(this), request, paper.Width(), paper.Height(), BRect(36, 36, 36, 36),
         1, 0, 100000, 0, false);
-    fStatus->SetText("Saving as PDF…");
+    return true;
 }
 
 void BrowserWindow::PrintPagesReceived(BMessage& message)
@@ -1387,7 +1794,7 @@ void BrowserWindow::PrintPagesReceived(BMessage& message)
     const uint64 request = message.GetUInt64("identifier", 0);
     auto target = fPDFTargets.find(request);
     if (target == fPDFTargets.end()) return;
-    const std::string path = target->second;
+    const std::string path = target->second.path;
     fPDFTargets.erase(target);
     // The answer to an extension's tabs.saveAsPDF().
     auto answer = [&](bool saved) {
@@ -1424,7 +1831,7 @@ namespace {
 struct SavePageFormat { uint32 format; const char* label; const char* extension; };
 constexpr SavePageFormat kSavePageFormats[] = {
     { B_WEBKIT_PAGE_ARCHIVE, "Web Archive (one file)", ".mhtml" },
-    { B_WEBKIT_PAGE_SOURCE, "Page Source", ".html" },
+    { B_WEBKIT_PAGE_SOURCE, "Page source", ".html" },
     { B_WEBKIT_PAGE_TEXT, "Text", ".txt" },
 };
 const SavePageFormat& SavePageFormatOf(uint32 format)
@@ -1468,7 +1875,7 @@ void BrowserWindow::SavePageAs()
             }
             bar->AddItem(formats);
         }
-        fSavePagePanel->Window()->SetTitle("Save Page As — Summit");
+        fSavePagePanel->Window()->SetTitle("Save page as — Summit");
         fSavePagePanel->Window()->Unlock();
     }
     std::string name = tab->title.empty() ? "page" : tab->title;
@@ -1545,7 +1952,7 @@ void BrowserWindow::InstallWebAppResult(const BMessage& message)
     // The question and the download that follows run on a thread of their
     // own (an alert belongs to the thread that makes it).
     std::thread([text, plan, window = BMessenger(this), directory = fShared->Path().parent_path()] {
-        auto* alert = new BAlert("Install as App — Summit", text.c_str(), "Cancel", "Install", nullptr,
+        auto* alert = new BAlert("Install as app — Summit", text.c_str(), "Cancel", "Install", nullptr,
             B_WIDTH_AS_USUAL, B_INFO_ALERT);
         alert->SetShortcut(0, B_ESCAPE);
         if (alert->Go() != 1) return;
@@ -1584,24 +1991,26 @@ void BrowserWindow::WebAppInstalled(const BMessage& message)
 }
 
 // chrome.history (#106). Times are milliseconds since the epoch, as in Chrome.
-int64 BrowserWindow::RecordVisit(const PageRecord& visit, uint32 transition, int64 referrer)
+int64 BrowserWindow::RecordVisit(const Tab& tab, const PageRecord& visit, uint32 transition, int64 referrer)
 {
     // Onion sites (#331) never go into history, whatever window.
     if (tor::IsOnionURL(visit.url)) return 0;
     std::optional<PageRecord> recorded;
     std::optional<std::string> oldTitle;
-    fShared->Change([&](Profile& profile) -> uint32 {
-        for (const auto& page : profile.history) {
-            if (page.url == visit.url) { oldTitle = page.title; break; }
+    const std::string stored = WithoutUserInfo(visit.url);
+    fShared->ChangeHistory(HistoryContainer(tab), [&](Profile& records) {
+        for (const auto& page : records.history) {
+            if (page.url == stored) { oldTitle = page.title; break; }
         }
-        if (!(transition ? profile.VisitWithTransition(visit, transition, referrer) : profile.Visit(visit))) return 0;
-        for (const auto& page : profile.history) {
-            if (page.url == visit.url) { recorded = page; break; }
+        if (!(transition ? records.VisitWithTransition(visit, transition, referrer) : records.Visit(visit))) return false;
+        for (const auto& page : records.history) {
+            if (page.url == stored) { recorded = page; break; }
         }
-        return SharedProfile::kHistoryChanged;
-    }, BMessenger(this), false);
+        return true;
+    }, BMessenger(this));
 #if SUMMIT_MODERN_WEBKIT
-    if (recorded && !fPrivate) {
+    // Extensions know the profile's history only.
+    if (recorded && !fPrivate && !fShared->HasOwnHistory(tab.container)) {
         fWebKitContext->NotifyHistoryChanged("visited", HistoryItemJSON(*recorded).dump().c_str());
         // history.onTitleChanged (#386): a page of the history got another title.
         if (oldTitle && !recorded->title.empty() && *oldTitle != recorded->title) {
@@ -1703,7 +2112,7 @@ void BrowserWindow::SearchCommand(const BMessage& message, uint64 identifier, Ta
     else {
         if (!PrepareTabNavigation(*tab)) { RespondToCommand(identifier, B_BUSY, { }, "The tab is closing."); return; }
         if (tab->id == fSelected) fAddress->SetText(DisplayURL(url).c_str());
-        tab->view->LoadURL(url.c_str());
+        LoadIn(*tab, url);
         tab->pageRevision = fPagesRevision;
     }
     fWebKitContext->RespondToBrowserCommandWithData(identifier, B_OK, "null");
@@ -1783,12 +2192,12 @@ void BrowserWindow::BrowsingDataCommand(const BMessage& message, uint64 identifi
     }
     if (downloads) {
         if (filtered || since > 0)
-            DownloadList::Default().ClearFinished(false, [&](const DownloadList::Entry& entry) {
+            DownloadList::Default().ClearFinished(false, false, [&](const DownloadList::Entry& entry) {
                 return (since <= 0 || entry.started >= since) && (!filtered || selectedSite(entry.url));
             });
         else DownloadList::Default().ClearFinished(false);
     }
-    if (formData) fShared->Forms().Clear(since);
+    if (formData) fShared->ClearForms(since);
     // Since Last Visit's pages are the sites' data as their cookies are.
     if (request.types & B_WEBKIT_DATA_COOKIES)
         fShared->SinceLastVisit().ForgetSiteData(request.hosts, filtered ? 0 : since * 1000,
@@ -1852,7 +2261,7 @@ void BrowserWindow::BrowsingDataReply(const BMessage& message)
     });
 }
 
-void BrowserWindow::RecordClosedSession(const std::vector<PageRecord>& tabs, bool window, size_t index)
+void BrowserWindow::RecordClosedSession(const std::vector<PageRecord>& tabs, bool window, size_t index, uint64_t* batch)
 {
     if (fPrivate || fPopup) return;
     std::vector<PageRecord> kept;
@@ -1861,7 +2270,7 @@ void BrowserWindow::RecordClosedSession(const std::vector<PageRecord>& tabs, boo
     if (kept.empty()) return;
     window = window && kept.size() > 1;
     fShared->Change([&](Profile& profile) {
-        profile.RecordClosedSession(std::move(kept), window, index);
+        profile.RecordClosedSession(std::move(kept), window, index, batch);
         return SharedProfile::kClosedSessionsChanged;
     });
     fWebKitContext->NotifySessionsChanged();
@@ -1881,19 +2290,23 @@ void BrowserWindow::ReopenProfileTab()
 {
     if (fPrivate || fPopup) return;
     std::optional<PageRecord> page;
+    size_t index = 0;
     fShared->Change([&](Profile& profile) -> uint32 {
         auto& closed = profile.closedSessions;
         const auto last = std::find_if(closed.rbegin(), closed.rend(), [](const auto& session) { return !session.window && !session.tabs.empty(); });
         if (last == closed.rend()) return 0;
         page = std::move(last->tabs.front());
+        index = last->index;
         closed.erase(std::next(last).base());
         return SharedProfile::kClosedSessionsChanged;
     });
     if (!page) return;
     fRestoringState = page->sessionState;
     const int64 before = fNextID;
-    CreateTab(page->url, true);
-    NameCreatedTab(before, *page);
+    // In its container again, unless that is gone.
+    const uint32 container = page->closedPlace && ContainerContext(page->closedPlace->container) ? page->closedPlace->container : 0;
+    CreateTab(page->url, true, nullptr, -1, 0, 0, 0, container);
+    RestoreCreatedTab(before, *page, index);
     fWebKitContext->NotifySessionsChanged();
 }
 
@@ -1959,8 +2372,12 @@ void BrowserWindow::SessionsCommand(const BMessage& message, uint64 identifier)
     const auto& url = taken->tabs.front().url;
     auto reopen = std::find_if(fClosedTabs.rbegin(), fClosedTabs.rend(), [&](const ClosedTab& closed) { return closed.page.url == url; });
     if (reopen != fClosedTabs.rend()) fClosedTabs.erase(std::next(reopen).base());
-    open.AddInt32("index", static_cast<int32>(std::min(taken->index, fTabs.size())));
+    const auto& page = taken->tabs.front();
+    if (page.closedPlace && ContainerContext(page.closedPlace->container)) open.AddUInt32("container", page.closedPlace->container);
+    fRestoringState = page.sessionState;
+    const int64 before = fNextID;
     OpenTabsForCommand(open, identifier, false);
+    RestoreCreatedTab(before, page, taken->index);
 }
 
 // The changes are worked out once for all windows (core/ExtensionBrowserData).
@@ -1999,7 +2416,7 @@ struct GroupColor {
     rgb_color rgb;
 };
 constexpr GroupColor kGroupColors[] = {
-    {"grey", "Grey", {95, 99, 104, 255}}, {"blue", "Blue", {26, 115, 232, 255}}, {"red", "Red", {217, 48, 37, 255}},
+    {"grey", "Gray", {95, 99, 104, 255}}, {"blue", "Blue", {26, 115, 232, 255}}, {"red", "Red", {217, 48, 37, 255}},
     {"yellow", "Yellow", {249, 171, 0, 255}}, {"green", "Green", {30, 142, 62, 255}}, {"pink", "Pink", {208, 24, 132, 255}},
     {"purple", "Purple", {161, 66, 244, 255}}, {"cyan", "Cyan", {0, 123, 131, 255}}, {"orange", "Orange", {250, 144, 62, 255}},
 };
@@ -2167,10 +2584,14 @@ int64 BrowserWindow::GroupTabs(const std::vector<int64>& tabs, int64 group, cons
     std::vector<int64> ids;
     for (const int64 id : tabs) if (FindTabByID(id) && std::find(ids.begin(), ids.end(), id) == ids.end()) ids.push_back(id);
     if (ids.empty() || (group && !FindTabGroup(group)) || (inside && !FindTabGroup(inside))) return 0;
-    TabChange change(*this, "Group Tabs");
+    TabChange change(*this, "Group tabs");
     // Pinned tabs are unpinned first, as in Chrome.
     for (const int64 id : ids) {
-        if (auto* tab = FindTabByID(id); tab && tab->pinned) {
+        if (auto* tab = FindTabByID(id); tab && tab->pinned && !tab->pinID.empty() && PinsOn()) {
+            // The pin stays, without this tab.
+            LeavePin(*tab);
+            RefreshPins(true);
+        } else if (tab && tab->pinned) {
             tab->pinned = false;
             tab->pinTarget.clear();
             fWebKitContext->SetBrowserTabPinned(tab->view, false);
@@ -2231,7 +2652,7 @@ void BrowserWindow::UngroupTabs(const std::vector<int64>& tabs)
 {
     if (std::none_of(fTabs.begin(), fTabs.end(), [&](const Tab& tab) { return tab.group && std::find(tabs.begin(), tabs.end(), tab.id) != tabs.end(); }))
         return;
-    TabChange change(*this, "Remove from Group");
+    TabChange change(*this, "Remove from group");
     bool changed = false;
     for (const int64 id : tabs) {
         auto* tab = FindTabByID(id);
@@ -2306,7 +2727,7 @@ void BrowserWindow::NewTabInGroup(int64 group)
 
 void BrowserWindow::MoveTabGroup(int64 group, int32 index)
 {
-    NoteTabChange("Move Group");
+    NoteTabChange("Move group");
     std::vector<Tab> moving;
     for (size_t i = 0; i < fTabs.size();) {
         if (InGroup(fTabs[i], group)) { moving.push_back(std::move(fTabs[i])); fTabs.erase(fTabs.begin() + i); }
@@ -2355,7 +2776,7 @@ void BrowserWindow::FillTabGroupMenu(BMenu* menu, int64 id)
         invocation->AddString("action", name);
         return new BMenuItem(label, invocation);
     };
-    menu->AddItem(action("Name Group…", "rename"));
+    menu->AddItem(action("Name group…", "rename"));
     auto* colors = new BMenu("Color");
     for (const auto& color : kGroupColors) {
         auto* invocation = new BMessage(kTabGroupAction);
@@ -2368,20 +2789,20 @@ void BrowserWindow::FillTabGroupMenu(BMenu* menu, int64 id)
     }
     colors->SetTargetForItems(this);
     menu->AddItem(colors);
-    menu->AddItem(action(group->collapsed ? "Expand Group" : "Collapse Group", "collapse"));
-    menu->AddItem(action("Show Tabs…", "list"));
+    menu->AddItem(action(group->collapsed ? "Expand group" : "Collapse group", "collapse"));
+    menu->AddItem(action("Show tabs…", "list"));
     menu->AddSeparatorItem();
-    menu->AddItem(action("New Tab in Group", "newtab"));
-    auto* sort = new BMenu("Sort Tabs");
-    sort->AddItem(action("By Site", "sort-site"));
-    sort->AddItem(action("By Title", "sort-title"));
+    menu->AddItem(action("New tab in group", "newtab"));
+    auto* sort = new BMenu("Sort tabs");
+    sort->AddItem(action("By site", "sort-site"));
+    sort->AddItem(action("By title", "sort-title"));
     sort->SetTargetForItems(this);
     auto* sortItem = new BMenuItem(sort);
     sortItem->SetEnabled(std::count_if(fTabs.begin(), fTabs.end(), [&](const Tab& tab) { return tab.group == id; }) > 1);
     menu->AddItem(sortItem);
     // Groups in groups (#736).
     const auto nested = CoreGroups();
-    auto* into = new BMenu("Move Group Into");
+    auto* into = new BMenu("Move group into");
     for (const auto& other : fTabGroups) {
         if (other.id == group->parent || !groups::CanMove(nested, id, other.id)) continue;
         auto* invocation = new BMessage(kTabGroupAction);
@@ -2397,15 +2818,15 @@ void BrowserWindow::FillTabGroupMenu(BMenu* menu, int64 id)
     if (const auto* around = FindTabGroup(group->parent)) {
         BString name(around->title.c_str());
         be_plain_font->TruncateString(&name, B_TRUNCATE_END, 20 * be_plain_font->Size());
-        const std::string label = around->title.empty() ? std::string("Move Out of Its Group") : std::string("Move Out of “") + name.String() + "”";
+        const std::string label = around->title.empty() ? std::string("Move out of its group") : std::string("Move out of “") + name.String() + "”";
         auto* out = action(label.c_str(), "put");
         out->Message()->AddInt64("into", around->parent);
         menu->AddItem(out);
     }
-    menu->AddItem(action("Unload Tabs", "unload"));
+    menu->AddItem(action("Unload tabs", "unload"));
     menu->AddSeparatorItem();
     menu->AddItem(action("Ungroup", "ungroup"));
-    menu->AddItem(action("Close Group", "close"));
+    menu->AddItem(action("Close group", "close"));
     menu->SetTargetForItems(this);
 }
 
@@ -2438,12 +2859,12 @@ void BrowserWindow::TabGroupMessage(const BMessage& message)
         BMessage answer(kTabGroupAction);
         answer.AddInt64("group", id);
         answer.AddString("action", "title");
-        AskForName("Name Group", group->title.empty() ? SuggestedGroupName(tabs) : group->title, answer);
+        AskForName("Name group", group->title.empty() ? SuggestedGroupName(tabs) : group->title, answer);
     }
-    else if (action == "title") { NoteTabChange("Name Group"); group->title = message.GetString("title", ""); TabGroupsChanged(); }
+    else if (action == "title") { NoteTabChange("Name group"); group->title = message.GetString("title", ""); TabGroupsChanged(); }
     else if (action == "color") {
         const std::string color = message.GetString("color", "");
-        if (IsGroupColor(color)) { NoteTabChange("Color Group"); group->color = color; TabGroupsChanged(); }
+        if (IsGroupColor(color)) { NoteTabChange("Color group"); group->color = color; TabGroupsChanged(); }
     } else if (action == "collapse") { group->collapsed = !group->collapsed; TabGroupsChanged(); }
     else if (action == "newtab") NewTabInGroup(id);
     else if (action == "unload") UnloadTabGroup(id);

@@ -1,6 +1,10 @@
 package works.airos.summit.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import works.airos.summit.browser.Browser
 import works.airos.summit.browser.Privacy
+import works.airos.summit.browser.Container
 
 // Settings and dialogs for clearing and forgetting, link tracking protection and HTTPS-Only (#529), with air/OS's and
 // Linux's words.
@@ -89,14 +94,89 @@ fun HistoryAndDataSettings(browser: Browser) {
       privacy.setQuitChoices(choices)
     }.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
       Checkbox(checked = kind in choices, onCheckedChange = null, modifier = Modifier.padding(8.dp))
-      Text(label)
+      if (kind == "forms") Column {
+        Text(label)
+        FormsSynced(browser)
+      } else Text(label)
     }
   }
+  ContainerHistorySettings(browser)
   if (clearing) ClearBrowsingDataDialog(browser, onDismiss = { clearing = false })
 }
 
-private val QUIT_KINDS = listOf("history" to "Browsing history", "cookies" to "Cookies and website data",
+@Composable
+private fun ContainerHistorySettings(browser: Browser) {
+  var ending by remember { mutableStateOf<Container?>(null) }
+  var error by remember { mutableStateOf("") }
+  fun change(container: Container, on: Boolean, merge: Boolean = false) {
+    ending = null
+    error = browser.setOwnHistory(container, on, merge)
+  }
+  Column(Modifier.padding(horizontal = 16.dp)) {
+    Text("Own history", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
+    Text("Start with an empty history, separate address suggestions and often visited sites. " +
+      "History and open tabs in these containers won’t sync. Bookmarks and Android autofill stay shared.",
+      style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    for (container in Container.entries) {
+      val on = container in browser.ownHistories
+      Row(Modifier.fillMaxWidth().toggleable(on, role = Role.Switch) {
+        if (it) change(container, true) else ending = container
+      }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) { ContainerBadge(container) }
+        Switch(checked = on, onCheckedChange = null)
+      }
+    }
+  }
+  ending?.let { container ->
+    AlertDialog(onDismissRequest = { ending = null },
+      title = { Text("Turn off own history for ${container.title}?") },
+      text = { Text("New visits will go into shared history. Merge existing visits into shared history or delete them?") },
+      confirmButton = { TextButton(onClick = { change(container, false, merge = true) }) { Text("Merge") } },
+      dismissButton = {
+        TextButton(onClick = { change(container, false) }) { Text("Delete") }
+        TextButton(onClick = { ending = null }) { Text("Cancel") }
+      })
+  }
+  if (error.isNotEmpty()) AlertDialog(onDismissRequest = { error = "" },
+    title = { Text("Couldn’t change history") }, text = { Text(error) },
+    confirmButton = { TextButton(onClick = { error = "" }) { Text("OK") } })
+}
+
+/** Clearing from a filtered History list affects that history alone. */
+@Composable
+internal fun ClearSelectedHistory(browser: Browser, source: Int, label: String, dismiss: () -> Unit, cleared: () -> Unit) {
+  var seconds by remember { mutableLongStateOf(3600L) }
+  AlertDialog(onDismissRequest = dismiss, title = { Text("Clear history · $label") },
+    text = {
+      Column(Modifier.verticalScroll(rememberScrollState())) {
+        for ((span, name) in Privacy.RANGES) {
+          Row(Modifier.fillMaxWidth().clickable { seconds = span }, verticalAlignment = Alignment.CenterVertically) {
+            RadioButton(selected = seconds == span, onClick = null, modifier = Modifier.padding(8.dp))
+            Text(name)
+          }
+        }
+      }
+    },
+    confirmButton = { TextButton(onClick = {
+      browser.privacy.clearHistoryOf(source, seconds)
+      cleared()
+      dismiss()
+    }) { Text("Clear") } },
+    dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } })
+}
+
+/** Beside a choice that clears form values: while they are synced, they go from the other devices too (#1321). */
+@Composable
+private fun FormsSynced(browser: Browser) {
+  val text = remember { browser.privacy.formsSyncedText() }
+  if (text.isNotEmpty()) Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+private val QUIT_KINDS = listOf("history" to "Browsing history", "forms" to "Form values", "cookies" to "Cookies and website data",
   "cache" to "Cached pages and images", "downloads" to "The downloads list")
+
+private const val HISTORY_AND_FORMS = "History and form values"
+private const val USED_BEFORE = "Also for sites you already used before"
 
 /**
  * Clear Browsing Data (#529): a time range, as air/OS's Preferences and Linux's dialog offer, and what to clear. Private
@@ -110,11 +190,12 @@ fun ClearBrowsingDataDialog(browser: Browser, onDismiss: () -> Unit, historyOnly
   var cookies by remember { mutableStateOf(!historyOnly) }
   var cache by remember { mutableStateOf(!historyOnly) }
   var downloads by remember { mutableStateOf(false) }
+  var usedBefore by remember { mutableStateOf(false) }
   AlertDialog(
     onDismissRequest = onDismiss,
     title = { Text("Clear Browsing Data") },
     text = {
-      Column {
+      Column(Modifier.verticalScroll(rememberScrollState())) {
         Text("Clear what was saved in:", style = MaterialTheme.typography.labelLarge)
         for ((span, label) in Privacy.RANGES) {
           Row(Modifier.fillMaxWidth().clickable { seconds = span }, verticalAlignment = Alignment.CenterVertically) {
@@ -122,21 +203,34 @@ fun ClearBrowsingDataDialog(browser: Browser, onDismiss: () -> Unit, historyOnly
             Text(label)
           }
         }
-        for ((label, value, set) in listOf<Triple<String, Boolean, (Boolean) -> Unit>>(
-          Triple("Browsing history", history) { history = it },
+        val range = seconds > 0
+        for ((label, value, set) in listOfNotNull<Triple<String, Boolean, (Boolean) -> Unit>>(
+          Triple(HISTORY_AND_FORMS, history) { history = it },
           Triple("Cookies and website data (signs you out of sites)", cookies) { cookies = it },
+          // Only a time range spares them.
+          if (range && cookies) Triple(USED_BEFORE, usedBefore) { usedBefore = it } else null,
           Triple("Cached pages and images", cache) { cache = it },
           Triple("The downloads list", downloads) { downloads = it },
         )) {
-          Row(Modifier.fillMaxWidth().clickable { set(!value) }, verticalAlignment = Alignment.CenterVertically) {
+          Row(Modifier.fillMaxWidth().clickable { set(!value) }.padding(start = if (label == USED_BEFORE) 24.dp else 0.dp),
+            verticalAlignment = Alignment.CenterVertically) {
             Checkbox(checked = value, onCheckedChange = null, modifier = Modifier.padding(4.dp))
-            Text(label)
+            if (label == HISTORY_AND_FORMS) Column {
+              Text(label)
+              val count = browser.ownHistories.size
+              if (count > 0) Text(if (count == 1) "Includes 1 separate container history" else "Includes $count separate container histories",
+                style = MaterialTheme.typography.bodySmall)
+              FormsSynced(browser)
+            } else Text(label)
           }
         }
+        Text((if (range) "For a time range, sites you already used before stay signed in and keep their data, as do sites you keep signed in. " else "") +
+          "Cached pages and images are always removed entirely.", style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
       }
     },
     confirmButton = {
-      val choices = Privacy.Choices(history, cookies, cache, downloads)
+      val choices = Privacy.Choices(history, cookies, cache, downloads, usedBefore)
       TextButton(enabled = !choices.empty, onClick = {
         privacy.clearBrowsingData(seconds, choices)
         browser.saveSession()
@@ -156,8 +250,9 @@ fun ForgetSiteDialog(browser: Browser, site: String, onDismiss: () -> Unit, onFo
     onDismissRequest = onDismiss,
     title = { Text("Forget $site?") },
     text = {
-      Text("Its cookies, stored data and cache, its pages in History, its downloads in the list and its permissions and " +
-        "protection choices are removed. Saved passwords and bookmarks stay.")
+      Text("Its cookies, sign-ins, stored data and cache, its pages in History, what you typed into its forms, its downloads in " +
+        "the list and its permissions and protection choices are removed. Saved passwords and bookmarks stay." +
+        remember { privacy.formsSyncedText() }.let { if (it.isEmpty()) "" else " $it" })
     },
     confirmButton = {
       TextButton(onClick = {

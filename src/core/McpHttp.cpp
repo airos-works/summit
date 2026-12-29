@@ -1,4 +1,5 @@
 #include "McpHttp.h"
+#include "LogText.h"
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -44,6 +45,7 @@ Socket OpenSocket(int type)
 }
 // Two servers could share a port with SO_REUSEADDR.
 constexpr int kListenOption = SO_EXCLUSIVEADDRUSE;
+constexpr int kNoSignal = 0;
 // Windows waits for sockets only: one that hears itself.
 bool MakeSignal(Socket (&ends)[2])
 {
@@ -73,6 +75,12 @@ void NotInherited(Socket socket) { fcntl(socket, F_SETFD, FD_CLOEXEC); }
 void PrepareSockets() { }
 Socket OpenSocket(int type) { return socket(AF_INET, type, 0); }
 constexpr int kListenOption = SO_REUSEADDR;
+// A client that has gone must not end Summit (SIGPIPE).
+#ifdef MSG_NOSIGNAL
+constexpr int kNoSignal = MSG_NOSIGNAL;
+#else
+constexpr int kNoSignal = 0;
+#endif
 bool MakeSignal(Socket (&ends)[2]) { return pipe(ends) == 0; }
 void Signal(const Socket (&ends)[2])
 {
@@ -135,12 +143,20 @@ std::string Response(int status, const std::string& type, const std::string& bod
     return response;
 }
 
+// A connection that ends without an answer although its client did not close
+// it: to the log, or nobody can tell why.
+void NoteDropped(const char* when, int error, int events, long long waited)
+{
+    std::fprintf(stderr, "Summit MCP: connection lost while %s: %s (events 0x%x, after %lld ms)\n", log::Plain(when),
+        error ? log::Plain(ErrorText(error)) : "no data", unsigned(events), waited);
+}
+
 bool SendAll(Socket socket, const std::string& data)
 {
     size_t done = 0;
     while (done < data.size()) {
         // An int's worth at a time: Windows counts in ints.
-        const auto written = send(socket, data.data() + done, static_cast<int>(std::min<size_t>(data.size() - done, 1 << 20)), 0);
+        const auto written = send(socket, data.data() + done, static_cast<int>(std::min<size_t>(data.size() - done, 1 << 20)), kNoSignal);
         if (written < 0 && Interrupted()) continue;
         if (written <= 0) return false;
         done += static_cast<size_t>(written);
@@ -271,7 +287,7 @@ std::string RespondHttp(Server& server, const HttpOptions& options, const HttpRe
         return Response(200, { }, { }, keepAlive);
     }
     if (request.method != "POST") return Response(405, "text/plain", "Summit: use POST\n", keepAlive, "Allow: POST\r\n");
-    Caller caller { {}, {}, request.peer };
+    Caller caller { {}, {}, request.peer, {} };
     const Json body = Json::parse(request.body, nullptr, false);
     if (body.is_object() && body.value("method", "") == "initialize") {
         std::string name;
@@ -292,8 +308,13 @@ std::string RespondHttp(Server& server, const HttpOptions& options, const HttpRe
     if (!caller.session.empty() && clients.Denied(caller.session))
         return Response(403, "application/json", "{\"error\":\"the user stopped this client (Summit)\"}\n", keepAlive);
     if (options.approve && !caller.session.empty() && clients.NeedsApproval(caller.session, options.askLocalClients, now)) {
-        if (!options.approve(caller))
-            return Response(403, "application/json", "{\"error\":\"the user did not allow this client (Summit)\"}\n", keepAlive);
+        caller.gone = request.gone;
+        const bool allowed = options.approve(caller);
+        caller.gone = {};
+        if (!allowed)
+            return Response(403, "application/json", clients.Denied(caller.session)
+                    ? "{\"error\":\"the user did not allow this client (Summit)\"}\n"
+                    : "{\"error\":\"Summit's question about this client closed without an answer: connect again to be asked again\"}\n", keepAlive);
     }
     // Requests without a session (older clients): only from this computer
     // when clients are asked about.
@@ -305,6 +326,31 @@ std::string RespondHttp(Server& server, const HttpOptions& options, const HttpRe
     const std::string header = "Mcp-Session-Id: " + (caller.session.empty() ? std::string("summit") : caller.session) + "\r\n";
     if (answer.empty()) return Response(202, { }, { }, keepAlive, header);
     return Response(200, "application/json", answer, keepAlive, header);
+}
+
+namespace {
+// A connection whose request is being answered. The question about its client
+// can outlive the request, and looks from another thread.
+struct Waiting {
+    std::mutex lock;
+    Socket socket = kNoSocket; // none once it is answered
+    bool gone()
+    {
+        std::lock_guard guard(lock);
+        if (socket == kNoSocket) return true;
+        pollfd wait { socket, POLLIN, 0 };
+        if (Poll(&wait, 1, 0) <= 0) return false;
+        // Closed or broken; a next request that is there already is neither.
+        char next;
+        const auto got = recv(socket, &next, 1, MSG_PEEK);
+        return !got || (got < 0 && !Interrupted());
+    }
+    void answered()
+    {
+        std::lock_guard guard(lock);
+        socket = kNoSocket;
+    }
+};
 }
 
 struct HttpServer::State {
@@ -388,7 +434,12 @@ std::string HttpServer::Start()
             sockaddr_in peer {};
             socklen_t peerLength = sizeof(peer);
             const Socket connection = accept(state->listener, reinterpret_cast<sockaddr*>(&peer), &peerLength);
-            if (connection == kNoSocket) continue;
+            if (connection == kNoSocket) {
+                // Too many open files: the client still waits, so don't spin.
+                pollfd stop { state->stop[0], POLLIN, 0 };
+                if (!Interrupted()) Poll(&stop, 1, 100);
+                continue;
+            }
             NotInherited(connection);
             SetOption(connection, IPPROTO_TCP, TCP_NODELAY);
             char name[INET_ADDRSTRLEN] = "?";
@@ -405,11 +456,22 @@ std::string HttpServer::Start()
                         pollfd waits[] { { connection, POLLIN, 0 }, { state->stop[0], POLLIN, 0 } };
                         // Stop() wakes it; an idle connection closes after kIdleMilliseconds.
                         int ready = 0;
+                        const auto since = std::chrono::steady_clock::now();
                         do ready = Poll(waits, 2, kIdleMilliseconds);
                         while (ready < 0 && Interrupted());
-                        if (ready <= 0 || !state->running || !(waits[0].revents & (POLLIN | POLLHUP | POLLERR))) { parsed = -1; break; }
+                        if (ready <= 0 || !state->running || !(waits[0].revents & (POLLIN | POLLHUP | POLLERR))) {
+                            const int error = ready < 0 ? LastError() : 0;
+                            const auto waited = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - since).count();
+                            // An idle one closes; long before its time it was no idle one.
+                            if (state->running && (ready || waited + 1000 < kIdleMilliseconds))
+                                NoteDropped("waiting", error, waits[0].revents, waited);
+                            parsed = -1;
+                            break;
+                        }
                         char chunk[65536];
                         const auto got = recv(connection, chunk, sizeof(chunk), 0);
+                        if (got < 0 && Interrupted()) continue; // a signal, not the end
+                        if (got < 0) NoteDropped("reading", LastError(), waits[0].revents, 0);
                         if (got <= 0) { parsed = -1; break; }
                         buffer.append(chunk, static_cast<size_t>(got));
                         parsed = ParseHttpRequest(buffer, request);
@@ -425,9 +487,16 @@ std::string HttpServer::Start()
                     }
                     request.peer = peerAddress;
                     ++state->requests;
+                    auto waiting = std::make_shared<Waiting>();
+                    waiting->socket = connection;
+                    request.gone = [waiting] { return waiting->gone(); };
                     const std::string answer = options.handler ? options.handler(request, keepAlive)
                         : RespondHttp(*server, options, request, keepAlive);
-                    if (!SendAll(connection, answer)) break;
+                    waiting->answered();
+                    if (!SendAll(connection, answer)) {
+                        NoteDropped("answering", LastError(), 0, 0);
+                        break;
+                    }
                 }
                 Close(connection);
             }).detach();

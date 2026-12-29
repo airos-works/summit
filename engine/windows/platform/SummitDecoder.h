@@ -31,12 +31,18 @@ public:
     VideoDevice& operator=(const VideoDevice&) = delete;
     ~VideoDevice() { release(); }
     bool active() const { return m_device; }
-    void release() { av_buffer_unref(&m_device); }
+    void release();
     bool attach(AVCodecContext&, AVHWDeviceType);
     // Starts creating the first available device of these types, unless
     // one is attached already. True when attach() can go ahead without
     // creating one: a device is there or each type is known to fail.
     bool prepare(std::span<const AVHWDeviceType>, int waitMilliseconds);
+    // Whether the attached D3D11 device decodes this AV1 stream. Its
+    // configuration (av1C) has the profile and bit depth.
+    bool decodesAV1(const AVCodecParameters&) const;
+    // Whether this computer's adapter decodes 4:2:0 video like this. Not for
+    // the main thread: the first answer creates a device.
+    static bool adapterDecodes(AVCodecID, bool tenBit, int width, int height);
     // A creation started by prepare() has finished.
     bool settled();
 
@@ -90,6 +96,7 @@ public:
     void flushBuffers() { avcodec_flush_buffers(m_codec); }
     AVFrame& frame() { return *m_frame; }
     const char* backend() const;
+    AVCodecID codecID() const { return m_codec->codec_id; }
     const char* codecName() const { return m_codec->codec->name; }
     bool usesHardware() const { return m_codec && m_codec->hw_device_ctx; }
     bool awaitingHardware() const { return m_awaitingHardware; }

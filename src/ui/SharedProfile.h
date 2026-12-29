@@ -1,6 +1,8 @@
 #pragma once
+#include "core/ContainerHistory.h"
 #include "core/FormHistory.h"
 #include "core/CloudSync.h"
+#include "core/InternalPages.h"
 #include "core/Profile.h"
 #include "core/SinceLastVisit.h"
 #include <Messenger.h>
@@ -54,6 +56,8 @@ public:
         kCommandPicksChanged = 1 << 13,
         // Which sites are dark by themselves (#739) was learned.
         kDarkPagesChanged = 1 << 14,
+        // A container's own history was cleared, the profile's was not.
+        kOwnHistoryCleared = 1 << 15,
     };
     // An extension in the Extensions window, for the cards on store pages.
     struct InstalledExtensionInfo {
@@ -81,13 +85,78 @@ public:
     bool Writable() const { return fWritable; }
     // The windows saved when Summit last quit.
     std::vector<WindowSession> SavedWindows() const;
-    // Safe Mode (#628): while kept, the profile is written with the saved
-    // windows as they were, not the open windows' sessions.
+    void SetSavedWindows(std::vector<WindowSession> windows);
+    // Safe Mode (#628), or a start for a web app alone (#978): while kept,
+    // the profile is written with the saved windows as they were, not the
+    // open windows' sessions.
     void SetKeepSavedWindows(bool keep);
     bool KeepingSavedWindows() const;
     // Temporary containers made again at start (#634): the saved windows'
     // tabs of an old one name its successor (0: none).
     void RemapSavedContainers(const std::map<uint32_t, uint32_t>& containers);
+    // The profile's pins (#1030), before the first window opens and once the
+    // containers are known. Only with PinsWanted(); it changes the profile for
+    // good (Pins.h).
+    void LoadPins(const std::function<std::string(uint32_t)>& containerName);
+    // For a window that is not one of them (#1030): its pinned tabs are those
+    // of the profile's pins. add: those of no pin become new ones.
+    void AdoptPins(WindowSession&, const std::function<std::string(uint32_t)>& containerName, bool add);
+
+    // Containers with a history of their own (#1318, core/ContainerHistory.h):
+    // what is visited, typed and sent in their tabs. In all of these the
+    // container 0, and one without, stand for the profile's.
+    // Once the containers are known, before the first window opens; not the
+    // temporary ones.
+    void OpenContainerHistories(const std::vector<uint32_t>& containers);
+    bool HasOwnHistory(uint32_t container) const;
+    size_t OwnHistories() const;
+    // As Read(), with the records of the container's tabs as well: their
+    // history and typedRedirects.
+    template<typename Function> auto ReadFor(uint32_t container, Function&& function) const
+    {
+        std::lock_guard lock(fMutex);
+        const auto* own = fContainerHistories ? fContainerHistories->Find(container) : nullptr;
+        return function(static_cast<const Profile&>(fProfile), own ? *own : static_cast<const Profile&>(fProfile));
+    }
+    // Runs function(const std::vector<HistorySource>&) under the lock: the
+    // profile's history, then the containers' own.
+    template<typename Function> auto ReadHistories(Function&& function) const
+    {
+        std::lock_guard lock(fMutex);
+        return function(static_cast<const std::vector<HistorySource>&>(HistorySources()));
+    }
+    // As Change(), of the records alone; function returns whether it did
+    // anything. Saved with the next session save.
+    void ChangeHistory(uint32_t container, const std::function<bool(Profile&)>& function, const BMessenger& sender, bool deferrable = false);
+    // Runs function(FormHistory&) with the values typed in the container's tabs.
+    template<typename Function> auto WithForms(uint32_t container, Function&& function) const
+    {
+        std::lock_guard lock(fMutex);
+        auto* own = fContainerHistories ? fContainerHistories->Forms(container) : nullptr;
+        return function(own ? *own : *fForms);
+    }
+    // Of all of them, or of one.
+    size_t FormCount() const;
+    void ClearForms(int64_t since, std::optional<uint32_t> container = std::nullopt);
+    void FlushForms();
+    // The visits from since on (0: all) of one container that has its own.
+    void ClearOwnHistory(uint32_t container, int64_t since, const BMessenger& sender);
+    // Preferences › Containers: begins empty; ends with its records added to
+    // the profile's, or deleted. Why not, or nothing.
+    std::string GiveOwnHistory(uint32_t container);
+    std::string EndOwnHistory(uint32_t container, bool merge);
+    // The container was deleted.
+    void ForgetContainerHistory(uint32_t container);
+    // What the switch says below it (two lines), the question when it is turned off
+    // (empty: nothing to ask), and what deleting the container takes.
+    std::string OwnHistoryText(uint32_t container) const;
+    std::string EndOwnHistoryText(uint32_t container) const;
+    std::string DeleteContainerText(uint32_t container) const;
+    // What Clear History takes, for its question: empty without any of them.
+    std::string ClearsHistoriesText() const;
+    // The histories to choose from when clearing: all, the profile's, each
+    // container's. Empty without any of them.
+    std::vector<std::pair<std::optional<uint32_t>, std::string>> ClearHistoryChoices() const;
 
     void AddListener(const BMessenger&);
     void RemoveListener(const BMessenger&);
@@ -131,7 +200,9 @@ public:
     // from it and the icons of sites that are not bookmarked.
     // notifyExtensions: tell extensions (history.onVisitRemoved, through
     // the hook below); false when an extension's own deleteAll reports it.
-    void ClearHistory(const BMessenger& sender, bool notifyExtensions = true);
+    // This and the ones below take the containers' own histories too, unless
+    // own is false.
+    void ClearHistory(const BMessenger& sender, bool notifyExtensions = true, bool own = true);
     // Called when history is cleared or pages leave it (all, or the
     // addresses that went), for extensions' history.onVisitRemoved. Set
     // once at start; called on the clearing thread.
@@ -142,7 +213,7 @@ public:
     void SetHistoryRemovedHook(std::function<void(bool all, const std::vector<std::string>& urls)> hook) { fHistoryRemovedHook = std::move(hook); }
     // Forgets the visits from since on (seconds since the epoch), and the
     // pages visited only then; icons stay.
-    void ForgetHistorySince(int64_t since, const BMessenger& sender);
+    void ForgetHistorySince(int64_t since, const BMessenger& sender, bool own = true);
     // Forgets the pages of a site (#328) and its typed form values.
     void ForgetSiteHistory(const std::string& site, const BMessenger& sender);
     // Forget This Site's other records (#426): Profile::ForgetSite(), the
@@ -154,13 +225,17 @@ public:
     void ForgetHistoryOf(const std::function<bool(const std::string& url)>& selected, int64_t since, const BMessenger& sender);
     // The hosts of the pages visited from since on.
     std::set<std::string> HostsVisitedSince(int64_t since) const;
-    // What was typed in forms (#149), in form-history.json beside the
-    // profile; it has its own lock and is saved on its own.
     void StartSync(const std::filesystem::path& helper, sync::Stores stores);
     sync::Service* Sync() const { return fSync.get(); }
     uint32 PulseSync();
 
+    // What was typed in forms (#149), in form-history.json beside the
+    // profile; it has its own lock and is saved on its own. Not that of
+    // containers with their own: WithForms().
     FormHistory& Forms() const { return *fForms; }
+    // Beside a choice that clears them (#1321): that sync deletes them on the
+    // other devices too. Empty when it does not.
+    std::string FormsSyncedText() const;
     // Since Last Visit's remembered pages (hashes of their text, one file
     // a page) in since-last-visit/ beside the profile. Cleared with
     // history, a site's history and Forget This Site, and as site data with
@@ -315,8 +390,19 @@ public:
         return fSaveError;
     }
 
+    // Called on the profile's thread (or the containers' histories' own), with the reason when saving failed
+    // (once however often it is tried again) and with nothing when it
+    // succeeded after that (#837). Set before the first change.
+    void OnTrouble(std::function<void(const std::string& error)> trouble) { fTrouble = std::move(trouble); }
+
 private:
     void SaveLoop();
+    bool Write(std::string& error);
+    std::vector<WindowSession> WindowsToSave() const;
+    // With fMutex held.
+    std::vector<HistorySource> HistorySources() const;
+    void ClearOwn(const std::function<void(Profile&)>& removal, std::optional<uint32_t> container = std::nullopt);
+    std::vector<WindowSession> SavedWindowsNow() const;
     // After a clearing has been saved: the same removal in the backup copies
     // of profile.json (#425).
     void ScrubCopies(const std::function<void(Profile&)>& removal);
@@ -325,6 +411,7 @@ private:
     void RemoveHistoryPages() const;
     void MovePageFiles() const;
     void MoveSessionPages();
+    void ClearSavedTabHistory();
     void Announce(uint32 changes, const BMessenger& sender, const std::string& iconURL = std::string(),
         const BMessage* details = nullptr);
     mutable std::mutex fMutex;
@@ -347,6 +434,7 @@ private:
     std::map<std::string, SiteShieldChoices> fPrivateShields;
     bool fWritable = true;
     std::unique_ptr<FormHistory> fForms;
+    std::unique_ptr<ContainerHistories> fContainerHistories;
     std::unique_ptr<sincelastvisit::Store> fSinceLastVisit;
     std::unique_ptr<sync::Service> fSync;
     uint64 fSyncRevision = 0;
@@ -365,6 +453,11 @@ private:
     bool fSaveLazily = false;
     std::chrono::steady_clock::time_point fLazyDeadline;
     std::string fSaveError;
+    // A save that failed is tried again by itself after 1, 2, 4 ... at most 30
+    // seconds, as ProfileWriter does; the next change tries it at once.
+    std::chrono::seconds fRetryWait { 0 };
+    bool fRetryFolder = false; // the profile's folder was there then
+    std::function<void(const std::string&)> fTrouble;
     std::function<void(bool, const std::vector<std::string>&)> fHistoryRemovedHook;
     std::function<void(bool)> fBookmarkImportHook;
 };

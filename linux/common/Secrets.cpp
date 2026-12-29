@@ -1,4 +1,5 @@
 #include "Secrets.h"
+#include "core/LogText.h"
 #include "core/SyncKeyring.h"
 #include "core/SyncVault.h"
 
@@ -48,6 +49,9 @@ const SecretSchema kCardSchema = { "works.airos.Summit.Card", 0,
 const SecretSchema kSyncSchema = { "works.airos.Summit.SyncUnlock", 0,
     { { "profile", 0 }, { nullptr, 0 } }, 0, { } };
 
+const SecretSchema kSyncMarkSchema = { "works.airos.Summit.SyncMark", 0,
+    { { "profile", 0 }, { nullptr, 0 } }, 0, { } };
+
 // Form saves read the origin's list and write it back: one at a time.
 std::mutex gFormMutex;
 
@@ -60,6 +64,9 @@ struct Library {
     // saved passwords).
     GList* (*search)(const SecretSchema*, GHashTable*, int flags, void*, GError**) = nullptr;
     GHashTable* (*attributesOf)(void* retrievable) = nullptr;
+    void* (*secretOf)(void* retrievable, void*, GError**) = nullptr;
+    const char* (*textOf)(void* value) = nullptr;
+    void (*valueUnref)(void* value) = nullptr;
     bool loaded() const { return lookup && store && clear && free; }
 };
 
@@ -74,6 +81,9 @@ const Library& library()
             l.free = reinterpret_cast<decltype(l.free)>(dlsym(handle, "secret_password_free"));
             l.search = reinterpret_cast<decltype(l.search)>(dlsym(handle, "secret_password_searchv_sync"));
             l.attributesOf = reinterpret_cast<decltype(l.attributesOf)>(dlsym(handle, "secret_retrievable_get_attributes"));
+            l.secretOf = reinterpret_cast<decltype(l.secretOf)>(dlsym(handle, "secret_retrievable_retrieve_secret_sync"));
+            l.textOf = reinterpret_cast<decltype(l.textOf)>(dlsym(handle, "secret_value_get_text"));
+            l.valueUnref = reinterpret_cast<decltype(l.valueUnref)>(dlsym(handle, "secret_value_unref"));
         }
         return l;
     }();
@@ -127,6 +137,36 @@ void LookUpSignIn(const HttpSignIn& signIn, std::function<void(const std::string
     }).detach();
 }
 
+bool FindSignIn(const std::string& host, unsigned port, std::string& user, std::string& password)
+{
+    if (!SecretsAvailable() || !library().search || !library().secretOf || !library().textOf || !library().valueUnref)
+        return false;
+    GHashTable* attributes = Attributes({ host, port, { } });
+    g_hash_table_remove(attributes, "realm");
+    GError* error = nullptr;
+    // SECRET_SEARCH_ALL | SECRET_SEARCH_LOAD_SECRETS, without UNLOCK.
+    GList* items = library().search(&kSchema, attributes, (1 << 1) | (1 << 3), nullptr, &error);
+    g_clear_error(&error);
+    g_hash_table_unref(attributes);
+    bool found = false;
+    for (GList* item = items; item && !found; item = item->next) {
+        void* secret = library().secretOf(item->data, nullptr, &error);
+        g_clear_error(&error);
+        if (!secret)
+            continue;
+        const char* text = library().textOf(secret);
+        auto parsed = nlohmann::json::parse(text ? text : "", nullptr, false);
+        library().valueUnref(secret);
+        if (!parsed.is_object() || !parsed.value("user", nlohmann::json()).is_string() || !parsed.value("password", nlohmann::json()).is_string())
+            continue;
+        user = parsed["user"].get<std::string>();
+        password = parsed["password"].get<std::string>();
+        found = !user.empty();
+    }
+    g_list_free_full(items, g_object_unref);
+    return found;
+}
+
 void SaveSignIn(const HttpSignIn& signIn, const std::string& user, const std::string& password)
 {
     if (!SecretsAvailable())
@@ -142,10 +182,21 @@ void SaveSignIn(const HttpSignIn& signIn, const std::string& user, const std::st
             library().store(&kSchema, attributes, nullptr, label.c_str(), secret.c_str(), nullptr, &error);
         }
         if (error)
-            g_message("Summit: the keyring: %s", error->message);
+            g_message("Summit: the keyring: %s", log::Plain(error->message));
         g_clear_error(&error);
         g_hash_table_unref(attributes);
     }).detach();
+}
+
+void SaveSignInWhenAccepted(WebKitAuthenticationRequest* request, const HttpSignIn& signIn, const std::string& user, const std::string& password)
+{
+    struct Answer {
+        HttpSignIn signIn;
+        std::string user, password;
+    };
+    g_signal_connect_data(request, "authenticated", G_CALLBACK(+[](WebKitAuthenticationRequest*, WebKitCredential*, Answer* answer) {
+        SaveSignIn(answer->signIn, answer->user, answer->password);
+    }), new Answer { signIn, user, password }, [](gpointer data, GClosure*) { delete static_cast<Answer*>(data); }, G_CONNECT_DEFAULT);
 }
 
 } // namespace summit::desktop
@@ -206,7 +257,7 @@ bool WriteFormLogins(const std::string& origin, const std::vector<FormLogin>& lo
     }
     const bool written = changed && !error;
     if (error)
-        g_message("Summit: the keyring: %s", error->message);
+        g_message("Summit: the keyring: %s", log::Plain(error->message));
     g_clear_error(&error);
     g_hash_table_unref(attributes);
     return written;
@@ -294,7 +345,7 @@ static std::pair<std::vector<SavedFormLogin>, bool> AllFormLogins()
     GList* items = library().search(&kFormSchema, none, (1 << 1) | (1 << 2), nullptr, &error);
     g_hash_table_unref(none);
     if (error) {
-        g_message("Summit: the keyring: %s", error->message);
+        g_message("Summit: the keyring: %s", log::Plain(error->message));
         g_clear_error(&error);
         result.second = false;
     }
@@ -328,20 +379,49 @@ static bool ReadLoginsLocked(std::vector<sync::Login>& out)
     return true;
 }
 
+static GHashTable* ProfileAttributes(const std::string& profile)
+{
+    GHashTable* table = g_hash_table_new_full(g_str_hash, g_str_equal, nullptr, g_free);
+    g_hash_table_insert(table, const_cast<char*>("profile"), g_strdup(profile.c_str()));
+    return table;
+}
+
+bool ReadSyncMark(const std::string& profile, std::string& mark)
+{
+    mark.clear();
+    if (!SecretsAvailable() || !library().search) return false;
+    g_autoptr(GHashTable) attributes = ProfileAttributes(profile);
+    g_autoptr(GError) error = nullptr;
+    // A lookup in a locked keyring says that there is none: ask for the item
+    // first (SECRET_SEARCH_ALL | SECRET_SEARCH_UNLOCK).
+    GList* items = library().search(&kSyncMarkSchema, attributes, (1 << 1) | (1 << 2), nullptr, &error);
+    const bool found = items;
+    g_list_free_full(items, g_object_unref);
+    if (error || !found) return !error;
+    char* text = library().lookup(&kSyncMarkSchema, attributes, nullptr, &error);
+    if (error || !text) return false;
+    mark = text;
+    library().free(text);
+    return true;
+}
+
+bool WriteSyncMark(const std::string& profile, const std::string& mark)
+{
+    if (!SecretsAvailable()) return false;
+    g_autoptr(GHashTable) attributes = ProfileAttributes(profile);
+    g_autoptr(GError) error = nullptr;
+    return library().store(&kSyncMarkSchema, attributes, nullptr, "Summit Sync: state of the sign-ins", mark.c_str(), nullptr, &error) && !error;
+}
+
 bool ProtectSyncKeys(const std::string& profile, bool seal, std::string_view in, std::string& out)
 {
     const auto& secret = library();
     if (!secret.loaded() || in.empty()) return false;
-    auto attributes = [&] {
-        GHashTable* table = g_hash_table_new_full(g_str_hash, g_str_equal, nullptr, g_free);
-        g_hash_table_insert(table, const_cast<char*>("profile"), g_strdup(profile.c_str()));
-        return table;
-    };
     static std::mutex mutex;
     std::lock_guard lock(mutex);
     std::string key;
     {
-        g_autoptr(GHashTable) table = attributes();
+        g_autoptr(GHashTable) table = ProfileAttributes(profile);
         GError* error = nullptr;
         char* stored = secret.lookup(&kSyncSchema, table, nullptr, &error);
         if (error) {
@@ -358,7 +438,7 @@ bool ProtectSyncKeys(const std::string& profile, bool seal, std::string_view in,
         if (key.empty()) {
             if (!seal) return false;
             key = sync::Hex(sync::RandomBytes(sync::VaultKey::kKeySize));
-            g_autoptr(GHashTable) table = attributes();
+            g_autoptr(GHashTable) table = ProfileAttributes(profile);
             GError* error = nullptr;
             const bool stored = secret.store(&kSyncSchema, table, nullptr, "Summit Sync", key.c_str(), nullptr, &error);
             if (error) g_error_free(error);
@@ -382,6 +462,24 @@ bool ProtectSyncKeys(const std::string& profile, bool seal, std::string_view in,
         sync::Erase(key);
         return false;
     }
+}
+
+bool ForgetSyncKey(const std::string& profile)
+{
+    if (!SecretsAvailable())
+        return true; // None was ever kept.
+    g_autoptr(GHashTable) attributes = ProfileAttributes(profile);
+    library().clear(&kSyncMarkSchema, attributes, nullptr, nullptr); // no secret: it may stay
+    g_autoptr(GError) error = nullptr;
+    library().clear(&kSyncSchema, attributes, nullptr, &error); // FALSE without an error: it had none
+    // A locked keyring clears nothing and calls that no error: look, without
+    // asking to unlock it.
+    GList* left = !error && library().search ? library().search(&kSyncSchema, attributes, 1 << 1 /* all */, nullptr, &error) : nullptr;
+    const bool gone = !error && !left;
+    g_list_free_full(left, g_object_unref);
+    if (!gone)
+        g_message("Summit: the sync key of a deleted profile is still in the keyring: %s", error ? log::Plain(error->message) : "it is locked");
+    return gone;
 }
 
 bool ReadSyncLogins(std::vector<sync::Login>& out)
@@ -577,7 +675,7 @@ bool ListPasskeyRecords(const std::string& keyring, std::vector<PasskeyRecord>& 
     GList* items = library().search(&kPasskeySchema, attributes, (1 << 1) | (1 << 2), nullptr, &error);
     g_hash_table_unref(attributes);
     if (error) {
-        g_message("Summit: the keyring (passkeys): %s", error->message);
+        g_message("Summit: the keyring (passkeys): %s", log::Plain(error->message));
         g_clear_error(&error);
         g_list_free_full(items, g_object_unref);
         return false;
@@ -633,7 +731,7 @@ bool AddPasskeyRecord(const std::string& keyring, const PasskeyRecord& record)
     g_free(secret);
     g_hash_table_unref(attributes);
     if (error)
-        g_message("Summit: the keyring (passkeys): %s", error->message);
+        g_message("Summit: the keyring (passkeys): %s", log::Plain(error->message));
     const bool stored = saved && !error;
     g_clear_error(&error);
     return stored;
@@ -649,7 +747,7 @@ bool RemovePasskeyRecord(const std::string& keyring, const std::string& site, co
     const bool removed = library().clear(&kPasskeySchema, attributes, nullptr, &error);
     g_hash_table_unref(attributes);
     if (error)
-        g_message("Summit: the keyring (passkeys): %s", error->message);
+        g_message("Summit: the keyring (passkeys): %s", log::Plain(error->message));
     g_clear_error(&error);
     return removed;
 }
@@ -678,7 +776,7 @@ bool ListCards(std::vector<summit::AutoFillCard>& cards)
     GList* items = library().search(&kCardSchema, none, (1 << 1) | (1 << 2), nullptr, &error);
     g_hash_table_unref(none);
     if (error) {
-        g_message("Summit: the keyring (cards): %s", error->message);
+        g_message("Summit: the keyring (cards): %s", log::Plain(error->message));
         g_clear_error(&error);
         g_list_free_full(items, g_object_unref);
         return false;
@@ -745,7 +843,7 @@ bool SaveCard(summit::AutoFillCard& card)
     OPENSSL_cleanse(secret.data(), secret.size());
     g_hash_table_unref(attributes);
     if (error) {
-        g_message("Summit: the keyring (cards): %s", error->message);
+        g_message("Summit: the keyring (cards): %s", log::Plain(error->message));
         g_clear_error(&error);
     }
     return stored;

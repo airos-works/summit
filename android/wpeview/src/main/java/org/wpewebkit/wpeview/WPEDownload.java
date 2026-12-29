@@ -141,6 +141,9 @@ public final class WPEDownload {
         return uri != null ? Uri.parse(uri) : null;
     }
 
+    /** Whether the download has failed already, as one of the app's that got no answer. {@link #start} reports it. */
+    public boolean hasFailed() { return download.hasFailed(); }
+
     /**
      * Starts writing the download to the file, which is replaced if it exists. The WebView's own processes write it,
      * so it must be a path they can write: a file in the app's own storage, such as

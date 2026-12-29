@@ -120,8 +120,7 @@ void BrowserWindow::AddBrowserExtensionMenuItems(BMenu* menu, const BMessage& re
     BMessage extension;
     for (int32 i = 0; reply.FindMessage("menu", i, &extension) == B_OK; ++i) {
         BMessage only;
-        const bool single = extension.FindMessage("item", 1, &only) != B_OK && extension.FindMessage("item", 0, &only) == B_OK
-            && !only.HasMessage("item");
+        const bool single = extension.FindMessage("item", 1, &only) != B_OK && extension.FindMessage("item", 0, &only) == B_OK;
         if (flat || single) add(menu, extension);
         else {
             auto* submenu = new BMenu(Shortened(extension.GetString("name", "Extension"), 40).c_str());
@@ -290,7 +289,7 @@ bool BrowserWindow::EnterOmnibox(int32 row, uint32 modifiers)
     if (auto* tab = ActiveTab()) {
         fAddressShown = DisplayURL(tab->ShownURL());
         fAddress->SetText(fAddressShown.c_str());
-        if (tab->view) tab->view->MakeFocus();
+        FocusShown(*tab);
     }
     return true;
 }

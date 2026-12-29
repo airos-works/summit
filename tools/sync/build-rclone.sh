@@ -48,10 +48,10 @@ cd "$cache"
 ) 9>"$cache/vendor.lock"
 cd "$rev"
 if [[ ${SUMMIT_SYNC_TESTS:-0} == 1 ]]; then
-    "$go" test -mod=vendor -trimpath "$root"/src/rclone/{main,main_test}.go
+    "$go" test -mod=vendor -trimpath "$root"/src/rclone/{main,network,main_test,network_test}.go
 fi
 mode=()
-sources=("$root/src/rclone/main.go")
+sources=("$root/src/rclone/main.go" "$root/src/rclone/network.go")
 flags="-s -w -X github.com/rclone/rclone/fs.Version=$(cat VERSION)-airos"
 if [[ $1 == haiku ]]; then
     sources+=("$root/src/rclone/channel_haiku.go")

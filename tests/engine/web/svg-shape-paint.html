@@ -1,0 +1,86 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>FAIL</title>
+<canvas width="120" height="144"></canvas>
+<script>
+"use strict";
+async function test() {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="120" height="144">
+        <defs>
+            <clipPath id="noFill">
+                <rect x="0" y="120" width="10" height="20" fill="none"/>
+                <rect x="15" y="120" width="5" height="20"/>
+            </clipPath>
+            <marker id="dot" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" refX="5" refY="5">
+                <circle cx="5" cy="5" r="5" fill="lime"/>
+            </marker>
+            <clipPath id="clip"><circle cx="70" cy="10" r="8"/></clipPath>
+            <linearGradient id="paint"><stop stop-color="blue"/><stop offset="1" stop-color="blue"/></linearGradient>
+            <mask id="mask"><rect x="100" y="0" width="10" height="20" fill="white"/></mask>
+        </defs>
+        <rect width="20" height="20" fill="red" fill-opacity=".5"/>
+        <circle cx="30" cy="10" r="9" fill="green"/>
+        <path d="M40 0h20v20H40z M45 5h10v10H45z" fill-rule="evenodd" fill="red"/>
+        <rect x="60" width="20" height="20" fill="lime" clip-path="url(#clip)"/>
+        <rect x="80" width="20" height="20" fill="url(#paint)"/>
+        <rect x="100" width="20" height="20" fill="red" mask="url(#mask)"/>
+        <path d="M10 35H110" stroke="red" stroke-width="6" stroke-dasharray="10 10"/>
+        <path d="M10 55H110" stroke="blue" stroke-width="10%"/>
+        <path d="M10 75H110" stroke="green" stroke-width="5%" stroke-dasharray="10 10" stroke-dashoffset="10"/>
+        <g transform="translate(10,90)">
+            <rect width="20" height="20" fill="url(#missing) lime"/>
+            <path d="M30 0h20v20H30z M35 5h10v10H35z" fill="blue"/>
+            <rect x="60" width="20" height="20" fill="red" opacity=".5"/>
+            <rect x="90" width="10" height="10" fill="blue" stroke="red" stroke-width="4" paint-order="stroke fill"/>
+        </g>
+        <rect y="120" width="20" height="20" fill="blue" clip-path="url(#noFill)"/>
+        <path d="M25 130H45" stroke="red" marker-end="url(#dot)"/>
+        <g transform="translate(50 130) scale(2)">
+            <path d="M2 0H16" stroke="blue" stroke-width="4" vector-effect="non-scaling-stroke"/>
+        </g>
+        <rect x="90" y="120" width="20" height="20" color="green" fill="currentColor"/>
+    </svg>`;
+    const image = new Image();
+    image.src = "data:image/svg+xml," + encodeURIComponent(svg);
+    await image.decode();
+    const ctx = document.querySelector("canvas").getContext("2d", {willReadFrequently: true});
+    ctx.drawImage(image, 0, 0);
+    const red = [255, 0, 0, 255], green = [0, 128, 0, 255], blue = [0, 0, 255, 255];
+    const blank = [0, 0, 0, 0], lime = [0, 255, 0, 255], halfRed = [255, 0, 0, 128];
+    function pixel(x, y, expected) {
+        const actual = ctx.getImageData(x, y, 1, 1).data;
+        if (actual.some((v, i) => Math.abs(v - expected[i]) > 1))
+            throw new Error(`(${x},${y}) expected ${expected} got ${actual}`);
+    }
+    pixel(10, 10, halfRed);
+    pixel(30, 10, green);
+    pixel(42, 10, red);
+    pixel(50, 10, blank);
+    pixel(61, 10, blank);
+    pixel(70, 10, lime);
+    pixel(90, 10, blue);
+    pixel(105, 10, red);
+    pixel(115, 10, blank);
+    pixel(15, 35, red);
+    pixel(25, 35, blank);
+    pixel(15, 39, blank);
+    pixel(25, 60, blue);
+    pixel(25, 62, blank);
+    pixel(15, 75, blank);
+    pixel(25, 75, green);
+    pixel(25, 79, blank);
+    pixel(20, 100, lime);
+    pixel(50, 100, blue);
+    pixel(80, 100, halfRed);
+    pixel(100, 95, blue);
+    pixel(99, 95, red);
+    pixel(5, 130, blue);
+    pixel(12, 130, blank);
+    pixel(45, 130, lime);
+    pixel(65, 131, blue);
+    pixel(65, 133, blank);
+    pixel(100, 130, green);
+    document.title = "PASS";
+}
+test().catch(error => document.title = "FAIL " + error.message);
+</script>

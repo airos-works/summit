@@ -5,7 +5,9 @@
 #include "FrameStats.h"
 #include "McpTools.h"
 #include "Protections.h"
+#include "WorldScripts.h"
 #include "core/ContentBlockerService.h"
+#include "core/LogText.h"
 #include "core/Mcp.h"
 #include "core/McpHttp.h"
 #include "core/McpAgent.h"
@@ -31,6 +33,7 @@
 #include <sstream>
 #include <thread>
 #include <unistd.h>
+#include <utility>
 
 extern char** environ;
 
@@ -250,7 +253,9 @@ Tab& ResolveTab(Browser& browser, const std::string& id)
     for (const auto& window : browser.windows()) {
         if (windowId && window->id() != windowId)
             continue;
-        if (Tab* tab = window->find(tabId)) {
+        // (A pin without a tab in the window gets it, #1030.)
+        if (Tab* tab = windowId || window.get() == FrontWindow(browser) ? window->listedTab(tabId) : window->find(tabId)) {
+            if (tab->mirror()) continue;
             if (window->isPrivate() && !gPrivateAllowed)
                 throw ToolError("That tab is in a private window, which the tools do not reach (Preferences › Developer).");
             return Acted(*tab);
@@ -261,8 +266,7 @@ Tab& ResolveTab(Browser& browser, const std::string& id)
 
 std::string CurrentURL(const Tab& tab)
 {
-    const char* current = tab.view() ? webkit_web_view_get_uri(tab.view()) : nullptr;
-    return current ? current : tab.url();
+    return tab.url();
 }
 
 Json TabJson(const Window& window, const Tab& tab)
@@ -626,21 +630,10 @@ void RunScript(Tab& tab, const std::string& body, const std::string& world, std:
         std::function<void(Json)> reply;
         std::function<void(std::string)> fail;
     };
-    // A named world lives only while something holds it (the engine keeps
-    // named worlds in a weak map): without a holder every call got a new
-    // one, and snapshot's refs (#648) were gone by the next call. A user
-    // script of that world, empty, keeps it for the views of the manager.
-    if (world == "isolated")
-        if (auto* manager = webkit_web_view_get_user_content_manager(tab.view());
-            manager && !g_object_get_data(G_OBJECT(manager), "summit-mcp-world")) {
-            g_object_set_data(G_OBJECT(manager), "summit-mcp-world", GINT_TO_POINTER(1));
-            auto* holder = webkit_user_script_new_for_world("void 0;", WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
-                WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END, "summit-mcp", nullptr, nullptr);
-            webkit_user_content_manager_add_script(manager, holder);
-            webkit_user_script_unref(holder);
-        }
+    // Snapshot's refs (#648) stay in the world for the next call.
+    const char* name = world == "isolated" ? "summit-mcp" : nullptr;
     webkit_web_view_call_async_javascript_function(tab.view(), body.c_str(), body.size(), nullptr,
-        world == "isolated" ? "summit-mcp" : nullptr, nullptr, nullptr,
+        HeldWorld(name), nullptr, nullptr,
         [](GObject* object, GAsyncResult* result, gpointer data) {
             std::unique_ptr<Context> context(static_cast<Context*>(data));
             g_autoptr(GError) error = nullptr;
@@ -833,6 +826,71 @@ std::string Hex(const unsigned char* bytes, size_t size)
     return hex;
 }
 
+
+// ---------------------------------------------------------------- the question about a new client
+
+struct ClientQuestion {
+    mcp::Caller caller;
+    std::function<void(Json)> reply;
+    std::function<void()> close;
+    int64_t until = 0;
+    bool done = false;
+
+    bool gone() const { return caller.gone && caller.gone(); }
+
+    // An answer that comes after the client has gone allows nothing, and
+    // nothing remembers it. None is no answer: nobody refused.
+    void answer(mcp::Approval approval)
+    {
+        if (std::exchange(done, true))
+            return;
+        if (gone())
+            approval = mcp::Approval::None;
+        if (approval != mcp::Approval::None)
+            mcp::Clients::Shared().Approve(caller.session, approval, mcp::SteadySeconds());
+        if (approval == mcp::Approval::Always) {
+            auto& browser = Browser::shared();
+            browser.profile().mcpApprovedClients.insert(mcp::Clients::ClientKey(caller));
+            browser.saveSoon();
+        }
+        reply(approval != mcp::Approval::Denied && approval != mcp::Approval::None);
+    }
+};
+
+// Asks in the front window; the calling thread waits for the answer. The
+// question closes when its client goes (#838), and before OnMain gives up
+// after two minutes.
+bool AskAboutClient(const mcp::Caller& caller)
+{
+    try {
+        const Json answer = OnMain([caller](auto reply, auto fail) {
+            if (caller.gone && caller.gone())
+                return fail("the client is gone");
+            Window* window = FrontWindow(Browser::shared());
+            if (!window || !window->delegate())
+                return fail("no window to ask in");
+            auto question = std::make_shared<ClientQuestion>();
+            question->caller = caller;
+            question->reply = reply;
+            question->until = mcp::SteadySeconds() + 115;
+            question->close = window->delegate()->askMcpClient(caller.client.empty() ? "An MCP client" : caller.client, caller.address,
+                [question](mcp::Approval approval) { question->answer(approval); });
+            g_timeout_add_full(G_PRIORITY_DEFAULT, 250, [](gpointer data) -> gboolean {
+                auto question = *static_cast<std::shared_ptr<ClientQuestion>*>(data);
+                if (!question->done && (question->gone() || mcp::SteadySeconds() >= question->until)) {
+                    question->answer(mcp::Approval::None);
+                    if (question->close)
+                        question->close();
+                }
+                return question->done ? G_SOURCE_REMOVE : G_SOURCE_CONTINUE;
+            }, new std::shared_ptr<ClientQuestion>(question), [](gpointer data) { delete static_cast<std::shared_ptr<ClientQuestion>*>(data); });
+        }, 120000);
+        return answer.is_boolean() && answer.get<bool>();
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+
 } // namespace
 
 // ---------------------------------------------------------------- the service
@@ -1012,7 +1070,7 @@ void McpService::apply()
         // Client approval (#648): Preferences › Developer's "Ask before new
         // MCP clients act" (new profiles; not test profiles saved before
         // it); clients from other computers are asked too, unless allowed
-        // always. The front window asks; no answer in two minutes denies.
+        // always. The front window asks.
         summit::mcp::Clients::Shared().SetAlwaysApproved(fBrowser.profile().mcpApprovedClients);
         options.askLocalClients = true;
         // A copy started by a script with its own token is driven by that
@@ -1022,39 +1080,15 @@ void McpService::apply()
         if (const char* value = g_getenv("SUMMIT_MCP_TOKEN"); value && *value) ask = false;
         if (const char* value = g_getenv("SUMMIT_MCP_ASK"); value && *value) ask = strcmp(value, "0") != 0;
         if (ask)
-            options.approve = [](const summit::mcp::Caller& caller) {
-                try {
-                    const Json answer = OnMain([caller](auto reply, auto fail) {
-                        auto& browser = Browser::shared();
-                        Window* window = FrontWindow(browser);
-                        if (!window || !window->delegate()) {
-                            fail("no window to ask in");
-                            return;
-                        }
-                        window->delegate()->askMcpClient(caller.client.empty() ? "An MCP client" : caller.client, caller.address,
-                            [caller, reply](summit::mcp::Approval approval) {
-                                summit::mcp::Clients::Shared().Approve(caller.session, approval, summit::mcp::SteadySeconds());
-                                if (approval == summit::mcp::Approval::Always) {
-                                    auto& browser = Browser::shared();
-                                    browser.profile().mcpApprovedClients.insert(summit::mcp::Clients::ClientKey(caller));
-                                    browser.saveSoon();
-                                }
-                                reply(approval != summit::mcp::Approval::Denied && approval != summit::mcp::Approval::None);
-                            });
-                    }, 120000);
-                    return answer.is_boolean() && answer.get<bool>();
-                } catch (const std::exception&) {
-                    return false;
-                }
-            };
+            options.approve = AskAboutClient;
         fHttp = std::make_unique<mcp::HttpServer>(fServer, options);
         fError = fHttp->Start();
         if (!fError.empty()) {
-            g_warning("Summit: the MCP server could not start: %s", fError.c_str());
+            g_warning("Summit: the MCP server could not start: %s", log::Plain(fError));
             fHttp.reset();
         } else {
             fListening = "http://" + std::string(localOnly() ? "127.0.0.1" : "0.0.0.0") + ":" + std::to_string(fHttp->BoundPort()) + "/mcp";
-            g_message("Summit: MCP server listening on %s (%zu tools)", fListening.c_str(), fServer->ToolCount());
+            g_message("Summit: MCP server listening on %s (%zu tools)", log::Plain(fListening), fServer->ToolCount());
         }
     }
     if (wasRunning != running())
@@ -1112,7 +1146,7 @@ void McpService::registerTools()
             Json info = Sync([&browser, self] {
                 size_t tabs = 0;
                 for (const auto& window : browser.windows())
-                    tabs += window->tabs().size();
+                    tabs += std::count_if(window->tabs().begin(), window->tabs().end(), [](auto& tab) { return !tab->mirror(); });
                 return Json { { "version", SUMMIT_VERSION }, { "pid", getpid() },
                     { "engine", std::to_string(webkit_get_major_version()) + "." + std::to_string(webkit_get_minor_version()) + "."
                             + std::to_string(webkit_get_micro_version()) },
@@ -1137,8 +1171,18 @@ void McpService::registerTools()
                     if (window->isPrivate() && !gPrivateAllowed)
                         continue;
                     Json tabs = Json::array();
-                    for (const auto& tab : window->tabs())
-                        tabs.push_back(TabJson(*window, *tab));
+                    for (const auto& listed : window->listedTabs(false)) {
+                        if (listed.tab) {
+                            if (listed.tab->mirror()) continue;
+                            tabs.push_back(TabJson(*window, *listed.tab));
+                            continue;
+                        }
+                        // A pinned tab not used in this window yet: the tools
+                        // take its id as any other.
+                        tabs.push_back({ { "id", std::to_string(window->id()) + "." + std::to_string(listed.id) }, { "url", listed.url },
+                            { "title", listed.title }, { "display_title", listed.title }, { "selected", false }, { "loading", false },
+                            { "pinned", true }, { "container", listed.container }, { "has_page", false }, { "space", listed.space } });
+                    }
                     Json entry = { { "id", window->id() }, { "private", window->isPrivate() }, { "web_app", window->webApp() },
                         { "active", window->delegate() && window->delegate()->windowIsActive() }, { "tabs", tabs },
                         { "can_undo_close", window->canUndoClose() } };
@@ -1168,7 +1212,7 @@ void McpService::registerTools()
             }));
         } });
 
-    fServer->Add({ "containers", "The containers (#528, Firefox's contextualIdentities): id, name, colour and icon. "
+    fServer->Add({ "containers", "The containers (#528, Firefox's contextualIdentities): id, name, color and icon. "
                                  "open_tab's container opens a tab in one; tabs gives each tab's (0 for none).",
         Schema(), [&browser](const Json&) {
             return ToolResult::Data(Sync([&browser] {
@@ -1234,11 +1278,13 @@ void McpService::registerTools()
                 throw ToolError("Private windows are left to the person (Preferences › Developer › also in private windows).");
             return ToolResult::Data(Sync([&browser, url, isPrivate, tor] {
                 Window* window = tor ? (browser.torWindowFactory ? browser.torWindowFactory() : nullptr)
-                                     : browser.windowFactory ? browser.windowFactory(isPrivate) : nullptr;
+                                     : !isPrivate ? browser.newNormalWindow() : browser.windowFactory ? browser.windowFactory(true) : nullptr;
                 if (!window)
                     throw ToolError("Could not open a window.");
-                Tab& tab = window->tabs().empty() ? window->newTab({}) : *window->tabs().front();
-                if (!url.empty())
+                const bool shared = !window->isPrivate() && browser.profile().tabPreferences.shareAcrossWindows;
+                Tab& tab = shared ? window->newTab(url)
+                    : window->tabs().empty() ? window->newTab({}) : *window->tabs().front();
+                if (!shared && !url.empty())
                     window->go(url, &tab);
                 if (window->delegate())
                     window->delegate()->presentWindow();
@@ -1263,11 +1309,11 @@ void McpService::registerTools()
                 if (!url.empty())
                     tab.window().go(url, &tab);
                 else if (action == "back")
-                    browser.goBack(tab);
+                    browser.goBack(tab, summit::LoadStart::Page);
                 else if (action == "forward")
-                    browser.goForward(tab);
+                    browser.goForward(tab, summit::LoadStart::Page);
                 else if (action == "reload" || action == "reload_bypassing_cache")
-                    browser.reload(tab, action == "reload_bypassing_cache");
+                    browser.reload(tab, action == "reload_bypassing_cache", summit::LoadStart::Page);
                 else if (action == "stop")
                     browser.stop(tab);
                 return Json(tab.id());
@@ -1666,7 +1712,7 @@ void McpService::registerTools()
             // The gesture ends after a pause, so no momentum carries it past
             // the distance asked for.
             std::this_thread::sleep_for(std::chrono::milliseconds(250));
-            Sync([&browser, id, dx, dy, x, y] {
+            Sync([&browser, id, x, y] {
                 Tab& tab = ResolveTab(browser, id);
                 WPEView* view = ViewOf(tab);
                 const double px = x >= 0 ? x : wpe_view_get_width(view) / 2.0, py = y >= 0 ? y : wpe_view_get_height(view) / 2.0;

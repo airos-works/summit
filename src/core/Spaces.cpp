@@ -22,7 +22,7 @@ std::string Trim(std::string text, size_t limit)
 
 bool ValidID(const std::string& id)
 {
-    return !id.empty() && id.size() <= 32
+    return !id.empty() && id.size() <= kMaxSpaceID
         && std::all_of(id.begin(), id.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z'); });
 }
 
@@ -77,6 +77,18 @@ const SpaceEntry& ResolveSpace(const std::vector<SpaceEntry>& spaces, const std:
     return spaces.front();
 }
 
+bool HasSpace(const std::vector<SpaceEntry>& spaces, const std::string& id)
+{
+    return !id.empty() && std::any_of(spaces.begin(), spaces.end(), [&](const SpaceEntry& entry) { return entry.id == id; });
+}
+
+std::string SpaceAfterChange(const std::vector<SpaceEntry>& spaces, const std::string& id)
+{
+    if (HasSpace(spaces, id)) return id;
+    if (id.empty() && HasSpace(spaces, kDefaultSpaceID)) return kDefaultSpaceID;
+    return ResolveSpace(spaces, id).id;
+}
+
 bool TabInSpace(const std::vector<SpaceEntry>& spaces, const std::string& active, const std::string& tabSpace,
     bool pinned, uint32_t tabContainer)
 {
@@ -126,8 +138,24 @@ bool RenameSpace(SpaceMap& spaces, const std::string& id, const std::string& nam
 bool SetSpaceColor(SpaceMap& spaces, const std::string& id, const std::string& color)
 {
     auto found = spaces.find(id);
-    if (found == spaces.end() || (!color.empty() && !ValidSpaceColor(color)) || found->second.color == color) return false;
+    if (found == spaces.end() || (!color.empty() && !ValidSpaceColor(color)) || (found->second.color == color && !found->second.theme)) return false;
     found->second.color = color;
+    found->second.theme.reset();
+    return true;
+}
+
+bool SetSpaceTheme(SpaceMap& spaces, const std::string& id, const SpaceTheme& theme)
+{
+    auto found = spaces.find(id);
+    if (found == spaces.end()) return false;
+    auto next = found->second;
+    next.theme.reset();
+    if (!theme.colors.empty()) {
+        next.theme = CleanTheme(theme);
+        next.color = next.theme->color;
+    }
+    if (next == found->second) return false;
+    found->second = std::move(next);
     return true;
 }
 
@@ -160,6 +188,17 @@ bool RemoveSpace(SpaceMap& spaces, SpaceContainers& containers, const std::strin
     return true;
 }
 
+bool RestoreSpace(SpaceMap& spaces, SpaceContainers& containers, const SpaceEntry& entry)
+{
+    if (entry.id.empty() || spaces.size() >= kMaxSpaces || spaces.contains(entry.id)) return false;
+    auto order = Order(spaces);
+    order.insert(order.begin() + std::clamp<std::ptrdiff_t>(entry.space.order, 0, std::ptrdiff_t(order.size())), entry.id);
+    spaces[entry.id] = entry.space;
+    if (entry.container) containers[entry.id] = entry.container;
+    Renumber(spaces, order);
+    return true;
+}
+
 std::string SpaceMark(const Space& space)
 {
     if (!space.icon.empty()) return space.icon;
@@ -180,6 +219,7 @@ void NormalizeSpaces(SpaceMap& spaces)
         if (space.name.empty()) space.name = kDefaultSpaceName;
         space.icon = Trim(space.icon, kMaxSpaceIcon);
         if (!ValidSpaceColor(space.color)) space.color.clear();
+        if (space.theme && (!ValidSpaceColor(space.theme->color) || space.theme->color != space.color)) space.theme.reset();
         kept[id] = space;
     }
     spaces = std::move(kept);

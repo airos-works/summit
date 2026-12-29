@@ -297,7 +297,7 @@ void Window::pinFoldersChanged()
 
 int64_t Window::putInFolder(Tab& tab, int64_t id)
 {
-    if (!tab.fPinned || &tab.window() != this || (id && !pinFolder(id)))
+    if (!tab.fPinned || pinsOn() || &tab.window() != this || (id && !pinFolder(id)))
         return 0;
     if (id && tab.fPinFolder == id)
         return id;
@@ -360,7 +360,8 @@ void Window::sessionPinFolders(summit::WindowSession& session) const
 
 void Window::restorePinFolders(const summit::WindowSession& session)
 {
-    if (session.pinFolders.empty())
+    // (Those of the profile's pins are pins themselves, #1030.)
+    if (session.pinFolders.empty() || pinsOn())
         return;
     std::vector<int64_t> ids;
     for (const auto& saved : session.pinFolders) {
@@ -375,6 +376,105 @@ void Window::restorePinFolders(const summit::WindowSession& session)
             ++pin;
         }
     pinFoldersChanged();
+}
+
+// ---------------------------------------------------------------- closed tabs (#818)
+
+summit::ClosedPlace Window::closedPlace(const Tab& tab) const
+{
+    summit::ClosedPlace place;
+    place.pinned = tab.fPinned;
+    place.container = tab.fContainer;
+    place.space = tab.fSpace;
+    if (tab.fPinned) {
+        place.pinTarget = tab.fPinTarget;
+        place.pinTitle = tab.fPinTitle;
+        if (const auto* folder = pinFolder(tab.fPinFolder))
+            place.pinFolder = summit::ClosedPlace::Folder { folder->title, {}, {} };
+    } else if (tab.fGroup)
+        for (int64_t id : summit::groups::Path(coreGroups(), tab.fGroup))
+            if (const auto* each = group(id))
+                place.groups.push_back({ each->title, each->color });
+    return place;
+}
+
+void Window::restorePlace(Tab& tab, const summit::ClosedPlace& place, size_t index)
+{
+    StripChange quiet(*this, {});
+    // In its space again (#685); in the one on show when that is not known or
+    // gone.
+    if (spacesOn() && summit::HasSpace(fBrowser->spaces(), place.space) && tab.fSpace != place.space) {
+        tab.fSpace = place.space;
+        if (&tab == fSelected && !place.pinned)
+            followTabToSpace(tab);
+        stripChanged();
+    }
+    if (place.pinned && pinsOn()) {
+        // Its pin's tab again (#1030); an ordinary one when the pin is gone.
+        if (const auto pin = pinOfClosed(place); !pin.empty()) {
+            fBrowser->markPinned(tab, true, place.pinTarget);
+            tab.fPinID = pin;
+            refreshPins();
+        }
+        return;
+    }
+    if (place.pinned) {
+        fBrowser->markPinned(tab, true, place.pinTarget);
+        tab.fPinTitle = place.pinTitle;
+        move(tab, index);
+        if (place.pinFolder) {
+            const auto same = std::find_if(fPinFolders.begin(), fPinFolders.end(), [&](const PinFolder& folder) { return folder.title == place.pinFolder->title; });
+            if (same != fPinFolders.end())
+                putInFolder(tab, same->id);
+            else
+                namePinFolder(putInFolder(tab, 0), place.pinFolder->title);
+        }
+        return;
+    }
+    if (place.groups.empty()) {
+        move(tab, index);
+        return;
+    }
+    // Not into a group that is around its place only now.
+    fGroupsBusy = true;
+    move(tab, index);
+    fGroupsBusy = false;
+    int64_t inside = 0;
+    // A group of the tab's space: joining one of another would take it there.
+    auto here = [&](const TabGroup& each) {
+        return !spacesOn() || std::any_of(fTabs.begin(), fTabs.end(), [&](const auto& other) {
+            return other.get() != &tab && inGroup(*other, each.id) && spaceOf(*other).id == spaceOf(tab).id;
+        });
+    };
+    for (const auto& wanted : place.groups) {
+        const auto same = std::find_if(fGroups.begin(), fGroups.end(), [&](const TabGroup& each) {
+            return each.parent == inside && each.title == wanted.title && each.color == wanted.color && here(each);
+        });
+        if (same == fGroups.end()) {
+            inside = groupTabs({ &tab }, 0, wanted.title, wanted.color, inside);
+            if (!inside)
+                break;
+            continue;
+        }
+        inside = same->id;
+        // At the group's end; then at its old place, when the group is there.
+        groupTabs({ &tab }, inside);
+        std::vector<const Tab*> others;
+        for (const auto& other : fTabs)
+            if (other.get() != &tab)
+                others.push_back(other.get());
+        if ((index && index <= others.size() && inGroup(*others[index - 1], inside)) || (index < others.size() && inGroup(*others[index], inside))) {
+            fGroupsBusy = true;
+            move(tab, index);
+            fGroupsBusy = false;
+            normalizeGroups();
+            groupsChanged();
+        }
+    }
+    // Not hidden in a collapsed group.
+    if (&tab == fSelected)
+        for (int64_t id : summit::groups::Path(coreGroups(), tab.fGroup))
+            updateGroup(id, std::nullopt, std::nullopt, false);
 }
 
 } // namespace summit::desktop

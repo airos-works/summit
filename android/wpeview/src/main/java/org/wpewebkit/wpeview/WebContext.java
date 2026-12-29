@@ -39,6 +39,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -168,6 +169,22 @@ public class WebContext {
     public static boolean shouldUseEphemeralSession() {
         return android.os.Build.PRODUCT.contains("sdk") || android.os.Build.PRODUCT.contains("vbox") ||
             android.os.Build.HARDWARE.contains("goldfish") || android.os.Build.HARDWARE.contains("ranchu");
+    }
+
+    /**
+     * The app tells when it goes to the background and comes back: meanwhile no page has pictures of the camera or
+     * sound of the microphone. Their tracks stay, without pictures and silent, and go on when the app is back.
+     */
+    public static void setCaptureForeground(boolean foreground) {
+        org.wpewebkit.wpe.services.WPEServiceConnection.setCaptureForeground(foreground);
+    }
+
+    /**
+     * Whether a microphone that a page had before the app went to the background goes on there. The app needs a
+     * foreground service of the type "microphone" for as long.
+     */
+    public static void setMicrophoneInBackground(boolean on) {
+        org.wpewebkit.wpe.services.WPEServiceConnection.setMicrophoneInBackground(on);
     }
 
     /**
@@ -335,6 +352,63 @@ public class WebContext {
             throw new IllegalArgumentException("Not an http or https address: " + url);
         websiteDataManager.removeForSite(WebsiteDataType.toWebKit(types), getWebsiteDataSite(url),
                                          whileAlive(callback));
+    }
+
+    /**
+     * {@link #clearWebsiteDataForSite} for the sites of several addresses at once. Those that WebKit keeps no data
+     * under are left out.
+     */
+    public void clearWebsiteDataForSites(@NonNull Iterable<String> urls, @NonNull Set<WebsiteDataType> types,
+                                         @Nullable WPECallback<Boolean> callback) {
+        checkUsable();
+        StringBuilder sites = new StringBuilder();
+        for (String url : urls) {
+            String site = getWebsiteDataSite(url);
+            if (!site.isEmpty())
+                sites.append(sites.length() == 0 ? "" : "\n").append(site);
+        }
+        websiteDataManager.removeForSite(WebsiteDataType.toWebKit(types), sites.toString(), whileAlive(callback));
+    }
+
+    /** What the data of the given {@code types} tells of when sites were used: see {@link SiteUsesCallback}. */
+    public void getSiteUses(@NonNull Set<WebsiteDataType> types, @NonNull SiteUsesCallback callback) {
+        checkUsable();
+        networkSession.getSiteUses(WebsiteDataType.toWebKit(types), callback::onResult);
+    }
+
+    /** Gets what {@link #getSiteUses} found. */
+    @FunctionalInterface
+    public interface SiteUsesCallback {
+        /**
+         * {@code uses} has, for each cookie, its host and when it was written, in seconds since the epoch (0: not
+         * known), and for each site with other data its name and -1. {@code complete} is false if WebKit could not
+         * tell all of them.
+         */
+        void onResult(@NonNull List<Map.Entry<String, Long>> uses, boolean complete);
+    }
+
+    /** Summit (#938): lets this context's pages load from {@code host} with this certificate (PEM), which failed its check. */
+    public void allowTLSCertificate(@NonNull String pem, @NonNull String host) {
+        checkUsable();
+        networkSession.allowTLSCertificate(pem, host);
+    }
+
+    /**
+     * Forgets the names and passwords that the user typed for the servers of the site of {@code url}, which WebKit
+     * keeps for as long as the context runs. The next page of the site that needs them asks again.
+     */
+    public void forgetSignInsOfSite(@NonNull String url) {
+        checkUsable();
+        networkSession.forgetSiteSignIns(getWebsiteDataSite(url));
+    }
+
+    /**
+     * Drops the pages that WebKit keeps in memory for going back to them, and the resources that it keeps there, of
+     * every site: WebKit has no way to drop the pages of one site alone. Going back then loads the page.
+     */
+    public void dropKeptPages(@Nullable WPECallback<Boolean> callback) {
+        checkUsable();
+        websiteDataManager.clear(EnumSet.of(WebKitWebsiteDataManager.WebsiteDataType.MemoryCache), whileAlive(callback));
     }
 
     /**

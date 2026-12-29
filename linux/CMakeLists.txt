@@ -10,6 +10,8 @@ project(SummitLinux VERSION 0.1.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS ON)
+# A line that only looks as if it belonged to the "if" above it.
+add_compile_options(-Werror=misleading-indentation)
 get_filename_component(SUMMIT_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
 
 option(SUMMIT_GNOME "Build the GNOME interface (GTK 4, libadwaita)" ON)
@@ -21,7 +23,7 @@ find_package(PkgConfig REQUIRED)
 # WPE's GLib dependencies can put the system library directory ahead of
 # Summit's patched libsoup. Resolve libsoup first, including on a sysroot
 # build. A separate group name also invalidates the old cached selection.
-pkg_check_modules(SUMMIT_WPE REQUIRED IMPORTED_TARGET libsoup-3.0>=3.6.6 wpe-webkit-2.0 wpe-platform-2.0)
+pkg_check_modules(SUMMIT_WPE REQUIRED IMPORTED_TARGET libsoup-3.0>=3.8.2 wpe-webkit-2.0 wpe-platform-2.0)
 if(NOT "${CMAKE_SYSROOT}/opt/summit-deps/lib/libsoup-3.0.so" IN_LIST SUMMIT_WPE_LINK_LIBRARIES)
     message(FATAL_ERROR "Summit needs the patched libsoup from tools/linux/build-deps.sh")
 endif()
@@ -40,7 +42,7 @@ find_path(SUMMIT_CURL_INCLUDE curl/curl.h PATHS /opt/summit-deps/include REQUIRE
 file(STRINGS "${SUMMIT_ROOT}/vendor/cld2/sources.list" SUMMIT_CLD2_SOURCES)
 list(TRANSFORM SUMMIT_CLD2_SOURCES PREPEND "${SUMMIT_ROOT}/vendor/cld2/")
 add_library(summit_cld2 STATIC ${SUMMIT_CLD2_SOURCES})
-target_compile_options(summit_cld2 PRIVATE -w -Wno-c++11-narrowing)
+target_compile_options(summit_cld2 PRIVATE -w)
 set_target_properties(summit_cld2 PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # Every file, as air/OS's Makefile and Android's CMakeLists build it.
@@ -57,17 +59,19 @@ target_link_libraries(summit_core PUBLIC "${SUMMIT_CURL_LIBRARY}" OpenSSL::SSL O
 
 # Which video decoders GStreamer has (common/VideoDrivers.cpp); the engine links it too.
 pkg_check_modules(SUMMIT_GST REQUIRED IMPORTED_TARGET gstreamer-1.0)
-add_library(summit_desktop STATIC common/Browser.cpp common/BuiltInResources.cpp common/Containers.cpp common/Downloads.cpp common/PrivateDownload.cpp common/ElementPicker.cpp common/Extensions.cpp
-    common/AutoFill.cpp common/Feeds.cpp common/Keymap.cpp common/Mcp.cpp common/McpBrowserTools.cpp common/McpPageTools.cpp common/Pages.cpp common/Passkeys.cpp common/Fingerprint.cpp common/Passwords.cpp common/PictureInPicture.cpp common/Protections.cpp common/SafeBrowsing.cpp common/SinceLastVisit.cpp common/Secrets.cpp common/SyncStores.cpp common/DefaultBrowser.cpp common/OffTheRecord.cpp common/PrivateLock.cpp common/Automation.cpp common/Share.cpp common/Responsive.cpp common/TorService.cpp common/Translation.cpp common/UpdateCheck.cpp common/VideoCodecs.cpp common/VideoDrivers.cpp common/Vpn.cpp
-    common/FrameFence.cpp common/FrameStats.cpp common/Profiler.cpp common/Setup.cpp common/WebApps.cpp common/WindowChrome.cpp common/Energy.cpp common/TaskManager.cpp common/Look.cpp
-    common/TabChanges.cpp common/Spaces.cpp common/TabCards.cpp common/MoveTabs.cpp common/Drops.cpp common/Startup.cpp common/Closing.cpp common/SiteSound.cpp common/MemorySaver.cpp
-    common/AddressField.cpp common/SiteRequest.cpp
+add_library(summit_desktop STATIC common/Browser.cpp common/SharedWindows.cpp common/BuiltInResources.cpp common/Containers.cpp common/ContainerHistory.cpp common/Downloads.cpp common/PrivateDownload.cpp common/RecentFiles.cpp common/RecentFilesWatch.cpp common/ElementPicker.cpp common/Extensions.cpp common/ExtensionKeys.cpp
+    common/AutoFill.cpp common/Feeds.cpp common/Keymap.cpp common/Mcp.cpp common/McpBrowserTools.cpp common/McpPageTools.cpp common/Pages.cpp common/Passkeys.cpp common/Fingerprint.cpp common/Passwords.cpp common/PictureInPicture.cpp common/Protections.cpp common/SafeBrowsing.cpp common/SinceLastVisit.cpp common/ScriptCache.cpp common/SiteIconStore.cpp common/Secrets.cpp common/SyncStores.cpp common/DefaultBrowser.cpp common/OffTheRecord.cpp common/PrivateLock.cpp common/Automation.cpp common/Share.cpp common/Responsive.cpp common/TorService.cpp common/Translation.cpp common/UpdateCheck.cpp common/VideoCodecs.cpp common/VideoDrivers.cpp common/Vpn.cpp
+    common/FrameFence.cpp common/FrameStats.cpp common/Profiler.cpp common/Setup.cpp common/WebApps.cpp common/WindowChrome.cpp common/WindowSize.cpp common/Energy.cpp common/TaskManager.cpp common/Look.cpp
+    common/TabChanges.cpp common/Spaces.cpp common/Pins.cpp common/PinMenus.cpp common/TabCards.cpp common/MoveTabs.cpp common/Drops.cpp common/Startup.cpp common/StartGuard.cpp common/SessionEnd.cpp common/ShowInFolder.cpp common/FileWork.cpp common/Closing.cpp common/SiteSound.cpp common/MemorySaver.cpp common/SpellingLanguages.cpp common/SiteForgetting.cpp common/SiteStopping.cpp
+    common/AddressField.cpp common/AppNetwork.cpp common/DesktopProxy.cpp common/DesktopScript.cpp common/SandboxCheck.cpp common/SiteRequest.cpp
     common/DeviceTabs.cpp
     common/ImportJob.cpp
+    common/SidebarFile.cpp
     common/LinkRouting.cpp common/PageMouse.cpp
-    common/WorldScripts.cpp common/PageCommands.cpp common/PageDrops.cpp common/PageTools.cpp common/ReplaceSession.cpp
+    common/NetworkStart.cpp common/PageNotices.cpp common/WorldScripts.cpp common/CaretPlace.cpp common/PageCommands.cpp common/PagePinch.cpp common/PageKeys.cpp common/PageDrops.cpp common/UploadFolders.cpp common/PageTools.cpp common/ReplaceSession.cpp
     common/LiveFolders.cpp
-    common/PagePictures.cpp
+    common/LocalAuthorities.cpp
+    common/PagePictures.cpp common/PlayerPicture.cpp
     common/TabNesting.cpp)
 target_include_directories(summit_desktop PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 # The resources built into Summit (common/BuiltInResources.cpp: .incbin).
@@ -107,19 +111,20 @@ install(TARGETS gstsummitaudio LIBRARY DESTINATION libexec/wpe-webkit-2.0/audio)
 if (SUMMIT_GNOME)
     # gtk4-unix-print: GtkPrintUnixDialog and GtkPrintJob (printing the PDF the engine makes).
     pkg_check_modules(SUMMIT_ADWAITA REQUIRED IMPORTED_TARGET gtk4>=4.14 gtk4-unix-print libadwaita-1>=1.5)
-    # The Picture in Picture window stays above others in an X11 session.
+    # The Picture in Picture window, and small windows that shall, stay above
+    # others in an X11 session.
     pkg_check_modules(SUMMIT_X11 IMPORTED_TARGET x11)
-    add_executable(summit-gnome gnome/main.cpp gnome/BrowserWindow.cpp gnome/BrowserWindowDownloads.cpp gnome/ContainerPreferences.cpp gnome/BrowserWindowExtensions.cpp gnome/BrowserWindowShield.cpp gnome/BrowserWindowTranslate.cpp
-    gnome/BrowserWindowAgent.cpp gnome/FirstRun.cpp gnome/Shortcuts.cpp
-    gnome/PictureInPictureWindow.cpp gnome/Preferences.cpp gnome/SyncPreferences.cpp gnome/BrowserWindowLook.cpp gnome/BrowserWindowChrome.cpp gnome/TaskManagerWindow.cpp gnome/TileArea.cpp gnome/WebViewWidget.cpp
-    gnome/BrowserWindowTabs.cpp gnome/BrowserWindowSpaces.cpp gnome/BrowserWindowTabCards.cpp gnome/BrowserWindowDrops.cpp gnome/StartPreferences.cpp
-    gnome/PreferencesSearch.cpp
-    gnome/SearchEngines.cpp
+    add_executable(summit-gnome gnome/main.cpp gnome/BrowserWindow.cpp gnome/BrowserWindowDownloads.cpp gnome/PrivateDialogs.cpp gnome/ContainerPreferences.cpp gnome/BrowserWindowExtensions.cpp gnome/BrowserWindowShield.cpp gnome/BrowserWindowTranslate.cpp
+    gnome/BrowserWindowAgent.cpp gnome/FirstRun.cpp gnome/Shortcuts.cpp gnome/ExtensionKeys.cpp
+    gnome/PictureInPictureWindow.cpp gnome/KeepAbove.cpp gnome/GraphicsLoss.cpp gnome/Preferences.cpp gnome/SyncPreferences.cpp gnome/BrowserWindowLook.cpp gnome/BrowserWindowChrome.cpp gnome/TaskManagerWindow.cpp gnome/TileArea.cpp gnome/WebViewWidget.cpp
+    gnome/BrowserWindowMenus.cpp gnome/BrowserWindowTabs.cpp gnome/BrowserWindowSpaces.cpp gnome/BrowserWindowPins.cpp gnome/SpaceThemes.cpp gnome/BrowserWindowTabCards.cpp gnome/BrowserWindowDrops.cpp gnome/StartPreferences.cpp
+    gnome/PreferencesDialog.cpp gnome/PreferencesSearch.cpp
+    gnome/SearchEngines.cpp gnome/FilterLists.cpp gnome/SiteDataPreferences.cpp gnome/LanguagePreferences.cpp
     gnome/DeviceTabs.cpp gnome/ImportWindow.cpp
     gnome/BrowserWindowLinks.cpp gnome/LinkPreferences.cpp gnome/MousePreferences.cpp
     gnome/BrowserWindowReplace.cpp
     gnome/LiveFolders.cpp
-    gnome/BrowserWindowPageTools.cpp gnome/PagePreferences.cpp gnome/SlidePane.cpp
+    gnome/BrowserWindowPageTools.cpp gnome/PagePreferences.cpp gnome/SlidePane.cpp gnome/AddressEntry.cpp
     gnome/BrowserWindowGroups.cpp)
     target_compile_definitions(summit-gnome PRIVATE SUMMIT_VERSION="${SUMMIT_VERSION}")
     target_compile_options(summit-gnome PRIVATE -Wall -Wno-unused-parameter -Wno-missing-field-initializers)
@@ -156,19 +161,19 @@ if (SUMMIT_KDE)
     # every later Qt 6 (Plasma 6 has 6.6 and later).
     find_package(Qt6 6.4 REQUIRED COMPONENTS DBus Widgets OpenGL OpenGLWidgets PrintSupport)
     set(CMAKE_AUTOMOC ON)
-    add_executable(summit-kde kde/main.cpp kde/BrowserWindow.cpp kde/BrowserWindowDownloads.cpp kde/ContainerPreferences.cpp kde/BrowserWindowExtensions.cpp kde/BrowserWindowShield.cpp kde/BrowserWindowTranslate.cpp
+    add_executable(summit-kde kde/main.cpp kde/BrowserWindow.cpp kde/BrowserWindowDownloads.cpp kde/PrivateDialogs.cpp kde/ContainerPreferences.cpp kde/EntryProblem.cpp kde/BrowserWindowExtensions.cpp kde/BrowserWindowShield.cpp kde/BrowserWindowTranslate.cpp
     kde/Announce.cpp kde/PageAccessible.cpp
-    kde/BrowserWindowAgent.cpp kde/FirstRun.cpp kde/Shortcuts.cpp
-    kde/PictureInPictureWindow.cpp kde/Preferences.cpp kde/SyncPreferences.cpp kde/BrowserWindowLook.cpp kde/BrowserWindowChrome.cpp kde/TaskManagerWindow.cpp kde/TileArea.cpp kde/WebViewWidget.cpp kde/WPEDisplayQt.cpp
-    kde/BrowserWindowTabs.cpp kde/BrowserWindowSpaces.cpp kde/BrowserWindowTabCards.cpp kde/BrowserWindowDrops.cpp kde/StartPreferences.cpp
+    kde/BrowserWindowAgent.cpp kde/FirstRun.cpp kde/Shortcuts.cpp kde/ExtensionKeys.cpp
+    kde/PictureInPictureWindow.cpp kde/Preferences.cpp kde/SyncPreferences.cpp kde/BrowserWindowLook.cpp kde/BrowserWindowChrome.cpp kde/TaskManagerWindow.cpp kde/TileArea.cpp kde/PageCanvas.cpp kde/WebViewWidget.cpp kde/WPEDisplayQt.cpp
+    kde/BrowserWindowTabs.cpp kde/BrowserWindowSpaces.cpp kde/SpaceThemes.cpp kde/BrowserWindowTabCards.cpp kde/BrowserWindowDrops.cpp kde/StartPreferences.cpp
     kde/PreferencesSearch.cpp
-    kde/SearchEngines.cpp
+    kde/SearchEngines.cpp kde/FilterLists.cpp kde/SiteDataPreferences.cpp kde/LanguagePreferences.cpp
     kde/DeviceTabs.cpp kde/ImportWindow.cpp
     kde/BrowserWindowLinks.cpp kde/LinkPreferences.cpp kde/MousePreferences.cpp
     kde/BrowserWindowReplace.cpp
     kde/LiveFolders.cpp
     kde/BrowserWindowPageTools.cpp kde/PagePreferences.cpp
-    kde/BrowserWindowGroups.cpp)
+    kde/BrowserWindowGroups.cpp kde/BrowserWindowPins.cpp)
     target_compile_definitions(summit-kde PRIVATE SUMMIT_VERSION="${SUMMIT_VERSION}" QT_NO_KEYWORDS)
     target_compile_options(summit-kde PRIVATE -Wall -Wno-unused-parameter -Wno-missing-field-initializers)
     target_link_libraries(summit-kde PRIVATE summit_desktop Qt6::DBus Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets Qt6::PrintSupport)
@@ -179,3 +184,14 @@ endif ()
 # tools/linux/build-app.sh x86_64 summit-frame-fence-tests.
 add_executable(summit-frame-fence-tests EXCLUDE_FROM_ALL tests/FrameFenceTests.cpp)
 target_link_libraries(summit-frame-fence-tests PRIVATE summit_desktop)
+
+# Local engine regression pages, scripts and rendering references.
+add_executable(summit-folder-drop-tests EXCLUDE_FROM_ALL tests/FolderDropTests.cpp)
+target_link_libraries(summit-folder-drop-tests PRIVATE summit_desktop)
+
+add_executable(summit-web-tests EXCLUDE_FROM_ALL tests/WebTests.cpp)
+target_link_libraries(summit-web-tests PRIVATE PkgConfig::SUMMIT_WPE)
+
+# Three loopback messages sharing one HTTP sign-in challenge (#1269).
+add_executable(summit-authentication-tests EXCLUDE_FROM_ALL ../tests/linux/Authentication.cpp)
+target_link_libraries(summit-authentication-tests PRIVATE PkgConfig::SUMMIT_WPE)

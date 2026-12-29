@@ -1,0 +1,153 @@
+diff --git a/Source/WebKit/WebProcess/GPU/graphics/wc/RemoteWCLayerTreeHostProxy.cpp b/Source/WebKit/WebProcess/GPU/graphics/wc/RemoteWCLayerTreeHostProxy.cpp
+index 4519608dc6..89acc96788 100644
+--- a/Source/WebKit/WebProcess/GPU/graphics/wc/RemoteWCLayerTreeHostProxy.cpp
++++ b/Source/WebKit/WebProcess/GPU/graphics/wc/RemoteWCLayerTreeHostProxy.cpp
+@@ -60,4 +60,7 @@ Ref<IPC::Connection> RemoteWCLayerTreeHostProxy::ensureConnection()
+     Ref connection = gpuProcessConnection->connection();
+     m_connection = connection.get();
++#if USE(SUMMIT)
++    m_hasLayers = true;
++#endif
+     gpuProcessConnection->addClient(*this);
+     connection->send(
+@@ -72,9 +75,23 @@ void RemoteWCLayerTreeHostProxy::gpuProcessConnectionDidClose(GPUProcessConnecti
+     m_connection = nullptr;
+ #if USE(SUMMIT)
+-    if (m_layersLostHandler)
++    if (std::exchange(m_hasLayers, false) && m_layersLostHandler)
+         m_layersLostHandler();
+ #endif
+ }
+ 
++#if USE(SUMMIT)
++bool RemoteWCLayerTreeHostProxy::release()
++{
++    RefPtr connection = m_connection;
++    if (!connection)
++        return false;
++    connection->send(Messages::GPUConnectionToWebProcess::ReleaseWCLayerTreeHost(wcLayerTreeHostIdentifier()), 0, IPC::SendOption::DispatchMessageEvenWhenWaitingForSyncReply);
++    m_connection = nullptr;
++    m_hasLayers = false;
++    m_wcLayerTreeHostIdentifier = WCLayerTreeHostIdentifier::generate();
++    return true;
++}
++#endif
++
+ #if USE(SUMMIT)
+ void RemoteWCLayerTreeHostProxy::update(WCUpdateInfo&& updateInfo, CompletionHandler<void(std::optional<WebKit::UpdateInfo>, bool needsFullUpdate, bool videoFailed)>&& completionHandler)
+diff --git a/Source/WebKit/WebProcess/GPU/graphics/wc/RemoteWCLayerTreeHostProxy.h b/Source/WebKit/WebProcess/GPU/graphics/wc/RemoteWCLayerTreeHostProxy.h
+index aae0add539..ce094f59b6 100644
+--- a/Source/WebKit/WebProcess/GPU/graphics/wc/RemoteWCLayerTreeHostProxy.h
++++ b/Source/WebKit/WebProcess/GPU/graphics/wc/RemoteWCLayerTreeHostProxy.h
+@@ -50,4 +50,7 @@ public:
+ #if USE(SUMMIT)
+     void update(WCUpdateInfo&&, CompletionHandler<void(std::optional<WebKit::UpdateInfo>, bool needsFullUpdate, bool videoFailed)>&&);
++    // Lets go of the layers in the GPU process; the next update makes them anew
++    // and has to be a full one. False if there were none.
++    bool release();
+     // Called when the GPU process that had this page's layers is gone.
+     void setLayersLostHandler(Function<void()>&& handler) { m_layersLostHandler = WTF::move(handler); }
+@@ -72,4 +75,5 @@ private:
+ #if USE(SUMMIT)
+     Function<void()> m_layersLostHandler;
++    bool m_hasLayers { false };
+ #endif
+ };
+diff --git a/Source/WebKit/WebProcess/WebPage/DrawingArea.h b/Source/WebKit/WebProcess/WebPage/DrawingArea.h
+index e5074717d3..4280e494a4 100644
+--- a/Source/WebKit/WebProcess/WebPage/DrawingArea.h
++++ b/Source/WebKit/WebProcess/WebPage/DrawingArea.h
+@@ -195,5 +195,5 @@ public:
+ #endif
+ 
+-#if USE(COORDINATED_GRAPHICS)
++#if USE(COORDINATED_GRAPHICS) || (USE(SUMMIT) && PLATFORM(WIN))
+     virtual void releaseMemory(WTF::Critical) { }
+ #endif
+diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.cpp b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
+index f6d475941c..5c5a5a21fa 100644
+--- a/Source/WebKit/WebProcess/WebPage/WebPage.cpp
++++ b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
+@@ -6557,5 +6557,5 @@ void WebPage::releaseMemory(Critical critical)
+ #endif
+ 
+-#if USE(COORDINATED_GRAPHICS)
++#if USE(COORDINATED_GRAPHICS) || (USE(SUMMIT) && PLATFORM(WIN))
+     if (RefPtr drawingArea = m_drawingArea)
+         drawingArea->releaseMemory(critical);
+diff --git a/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.cpp b/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.cpp
+index f54c2aa992..5c64e2b646 100644
+--- a/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.cpp
++++ b/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.cpp
+@@ -258,4 +258,8 @@ void DrawingAreaWC::updateRendering()
+     ASSERT(!m_waitDidUpdate);
+     m_waitDidUpdate = true;
++#if USE(SUMMIT) && PLATFORM(WIN)
++    if (std::exchange(m_layersReleased, false))
++        collectAllLayers();
++#endif
+ 
+     Ref webPage = m_webPage.get();
+@@ -363,4 +367,10 @@ void DrawingAreaWC::sendUpdateAC()
+ // nothing (Summit #752).
+ void DrawingAreaWC::sendAllLayers()
++{
++    collectAllLayers();
++    triggerRenderingUpdate();
++}
++
++void DrawingAreaWC::collectAllLayers()
+ {
+     m_sendAllLayersTimer.stop();
+@@ -371,5 +381,24 @@ void DrawingAreaWC::sendAllLayers()
+         layer->setNeedsFullUpdate();
+     }
+-    triggerRenderingUpdate();
++}
++#endif
++
++#if USE(SUMMIT) && PLATFORM(WIN)
++// A process that shows nothing lets go of its memory
++// (WebProcess::releaseMemory). The layers' textures are in the GPU process,
++// several MiB for each hidden tab: the page's next update sends them again.
++void DrawingAreaWC::releaseMemory(WTF::Critical critical)
++{
++    if (critical == WTF::Critical::No || m_layersReleased || m_waitDidUpdate || m_inUpdateRendering || m_webPage->isVisible())
++        return;
++    // A hidden page is not in compositing mode, but its layers are still there.
++    m_layersReleased = m_remoteWCLayerTreeHostProxy->release();
++}
++
++void DrawingAreaWC::activityStateDidChange(OptionSet<WebCore::ActivityState> changed, ActivityStateChangeID, CompletionHandler<void()>&& completionHandler)
++{
++    if (changed.contains(WebCore::ActivityState::IsVisible) && m_webPage->isVisible() && m_layersReleased)
++        triggerRenderingUpdate();
++    completionHandler();
+ }
+ #endif
+diff --git a/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.h b/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.h
+index 085f194d23..499bc72690 100644
+--- a/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.h
++++ b/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.h
+@@ -71,4 +71,8 @@ private:
+     bool shouldUseTiledBackingForFrameView(const WebCore::LocalFrameView&) const override;
+     void displayDidRefresh(MonotonicTime = MonotonicTime::now()) override;
++#if USE(SUMMIT) && PLATFORM(WIN)
++    void activityStateDidChange(OptionSet<WebCore::ActivityState>, ActivityStateChangeID, CompletionHandler<void()>&&) override;
++    void releaseMemory(WTF::Critical) override;
++#endif
+     // GraphicsLayerWC::Observer
+     void graphicsLayerAdded(GraphicsLayerWC&) override;
+@@ -85,4 +89,5 @@ private:
+ #if USE(SUMMIT)
+     void sendAllLayers();
++    void collectAllLayers();
+ #endif
+ 
+@@ -108,4 +113,6 @@ private:
+     WebCore::Timer m_releaseLocalBufferTimer;
+     void releaseLocalBuffer();
++    // The GPU process let go of a hidden page's layers.
++    bool m_layersReleased { false };
+ #endif
+     bool m_isRenderingSuspended { false };

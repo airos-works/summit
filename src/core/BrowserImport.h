@@ -17,8 +17,8 @@
 //     its text, and a check box for each kind in `kinds` (KindName). Finding
 //     them reads names only. Nothing else is read before the user chose a
 //     profile, chose what to bring and pressed Import.
-//  2. For Bookmarks, call ReadImport(source.bookmarks, …) of BookmarkIO as
-//     for a chosen file, with imported.source = source.browser.
+//  2. For bookmarks from a browser call ReadBookmarks(). For a file picked
+//     by the user call BookmarkIO's ReadImport().
 //  3. For the rest, call Read(source, kinds, helpers) in a thread of its
 //     own: it copies databases and derives keys, and a helper may wait for
 //     the user. The helpers are called in that thread.
@@ -39,7 +39,7 @@ enum Kind : uint32_t { Passwords = 1, Cookies = 2, OpenTabs = 4, BookmarksAndHis
 // "Passwords", "Cookies (stay signed in)", "Open tabs", "Bookmarks and history".
 const char* KindName(Kind kind);
 
-enum class Family { Chromium, Firefox, Falkon };
+enum class Family { Chromium, Firefox, Falkon, Ardia };
 
 struct Source {
     std::string browser;  // "Google Chrome"
@@ -52,6 +52,10 @@ struct Source {
     std::filesystem::path bookmarks; // for ReadImport
     // Linux, Chromium: whose key to ask the keyring for.
     std::string application, product;
+    // Arc: the file with its favorites, pinned tabs and open tabs.
+    std::filesystem::path sidebar {};
+    // The Firefox family also includes Zen, with a separate session file.
+    bool zen = false;
     // "Google Chrome — Work"
     std::string Label() const;
 };
@@ -63,10 +67,10 @@ struct Folders {
     std::filesystem::path config;  // Linux: $XDG_CONFIG_HOME or ~/.config
     std::filesystem::path settings; // air/OS and Haiku: ~/config/settings
     std::filesystem::path local, roaming; // Windows: %LOCALAPPDATA%, %APPDATA%
+    std::filesystem::path data {}; // Linux: $XDG_DATA_HOME or ~/.local/share
     static Folders Here();
 };
-// The profiles of Chromium family browsers, Firefox family browsers and
-// Falkon that belong to this user, in a fixed order of browsers.
+// This user's browser profiles, in a fixed order of browsers.
 std::vector<Source> FindSources(const Folders& folders = Folders::Here());
 
 struct Helpers {
@@ -121,6 +125,32 @@ struct Imported {
     ~Imported();
 };
 Imported Read(const Source& source, uint32_t kinds, const Helpers& helpers);
+// Step 2 for a browser's profile, including Ardia's bookmark cache and
+// Arc's and Zen's pins. Lines for the user go into notes.
+bool ReadBookmarks(const Source& source, const BookmarkImportOptions& options, ImportedBookmarks& imported, std::string& error,
+    std::vector<std::string>& notes);
+
+// The search engine a browser searches with (#827): ReadSearchEngine() once
+// Import was pressed (it reads two small files and may run on any thread).
+// Show what it found by name, with a button to use it in Summit: nothing is
+// changed without that, and nothing is shown when UsesSearchEngine() says that
+// Summit has it already. `note` is a line for the notes: why an engine cannot
+// be taken over.
+struct FoundEngine {
+    std::string id;      // one of Summit's own ("google"), or empty
+    std::string name;    // "Kagi", for a sentence or a button
+    std::string address; // https, with %s; empty with an id
+};
+struct EngineAnswer {
+    std::optional<FoundEngine> engine;
+    std::string note;
+};
+EngineAnswer ReadSearchEngine(const Source& source);
+bool UsesSearchEngine(const Profile& profile, const FoundEngine& engine);
+// Makes it Summit's: the engine of the user's own with this address, or a new
+// one. Private windows keep the engine they had, also when that was "the same
+// as in normal windows". Returns what went wrong, or "" (save the profile).
+std::string UseSearchEngine(Profile& profile, const FoundEngine& engine);
 
 // A password export (CSV) of a browser or a password manager: columns named
 // url, username and password. False when no account is in it.

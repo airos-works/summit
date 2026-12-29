@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <charconv>
 #include <ctime>
+#include <tuple>
 
 // Chromium's formats, as its sources define them: components/os_crypt (how
 // values are encrypted), the Login Data and Cookies databases, and
@@ -336,6 +337,41 @@ std::vector<fs::path> ChromiumSessions(const fs::path& profile, bool* encrypted)
     return paths;
 }
 
+// default_search_provider_data in Secure Preferences (Windows) or Preferences.
+EngineEntry ReadChromiumEngine(const Source& source)
+{
+    bool read = false;
+    for (const char* file : {"Secure Preferences", "Preferences"}) {
+        std::string text;
+        if (!ReadWhole(source.folder / file, text)) continue;
+        const auto json = Json::parse(text, nullptr, false);
+        if (!json.is_object()) continue;
+        read = true;
+        const auto provider = json.value("default_search_provider_data", Json());
+        if (!provider.is_object()) continue;
+        const auto data = provider.value("template_url_data", Json());
+        if (!data.is_object()) continue;
+        const auto field = [&](const char* name) {
+            const auto it = data.find(name);
+            return it != data.end() && it->is_string() ? it->get<std::string>() : std::string();
+        };
+        EngineEntry found{field("short_name"), {}, {}};
+        // A search that is sent as a form has no address.
+        if (!field("search_url_post_params").empty()) return found;
+        found.address = PlainTemplate(field("url"));
+        const auto number = data.find("prepopulate_id");
+        const int64_t id = number != data.end() && number->is_number_integer() ? number->get<int64_t>() : 0;
+        for (const auto& [own, host, known] : {std::tuple{1, "https://www.google.com/", "google"}, {3, "https://www.bing.com/", "bing"},
+                {92, "https://duckduckgo.com/", "duckduckgo"}})
+            if (id == own && found.address.starts_with(host)) found.known = known;
+        return found;
+    }
+    // Never changed: it is not written down.
+    if (read && (source.browser.starts_with("Google Chrome") || source.browser == "Chromium")) return {"Google", {}, "google"};
+    if (read && source.browser.starts_with("Microsoft Edge")) return {"Microsoft Bing", {}, "bing"};
+    return {};
+}
+
 void ReadChromiumCookies(Job& job)
 {
     Keys keys(job);
@@ -350,6 +386,10 @@ void ReadChromium(Job& job, uint32_t kinds)
         if ((kinds & Cookies) && !job.Cancelled()) ReadCookies(job, keys);
     }
     if (!(kinds & OpenTabs) || job.Cancelled()) return;
+    if (auto sidebar = ReadArcSidebar(job.source)) {
+        job.out.windows = std::move(sidebar->windows);
+        return;
+    }
     bool encrypted = false, read = false;
     for (const auto& path : ChromiumSessions(job.source.folder, &encrypted)) {
         std::string data;

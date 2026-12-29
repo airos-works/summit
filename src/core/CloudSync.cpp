@@ -50,7 +50,7 @@ bool Known(const std::string& id)
 // Derives the vault keys from the sync password, or takes the keys that
 // a platform key store kept from an earlier unlock (Stores::protect).
 struct Keys {
-    std::string_view passphrase, local, cloud;
+    std::string_view passphrase, local{}, cloud{};
     bool remembered = false;
     void Apply(VaultKey& key, std::string_view vault, std::string_view salt, bool device) const
     {
@@ -73,6 +73,12 @@ struct Account {
     // promote the proposed baseline and imported bookmark IDs.
     std::string receipt;
     std::optional<Checkpoint> applying;
+    // The receipt of the profile that the checkpoint is about. Another one,
+    // or none, means that the file was lost or put back from a copy.
+    std::string profileReceipt;
+    // The mark that the store of the sign-ins got with the last sync that
+    // changed them (Stores::readMark). Empty before the first one.
+    std::string signInsMark;
     // Open tabs and Send to Device (SyncTabs.h). Tabs on their way out, tabs
     // that the profile may not have saved yet, the ids of those it has, and
     // what is known of the other devices.
@@ -95,6 +101,8 @@ struct Account {
             {"categories", categories & ~uint32_t(Tabs)}, {"tabs", {{"on", (categories & Tabs) != 0}, {"name", deviceName},
                 {"outbox", outbox}, {"inbox", inbox}, {"shown", shown}, {"forget", forget}, {"devices", devices}}}, {"automatic", interval != 0min}, {"intervalMinutes", interval.count()},
             {"paused", paused}, {"lastSync", lastSync}, {"header", Base64(header)}, {"checkpoint", checkpoint}};
+        if (!profileReceipt.empty()) document["profileReceipt"] = profileReceipt;
+        if (!signInsMark.empty()) document["signInsMark"] = signInsMark;
         if (applying) {
             document["receipt"] = receipt;
             document["applying"] = *applying;
@@ -145,6 +153,11 @@ struct Account {
         doc.at("session").get_to(session);
         doc.at("lastSync").get_to(lastSync);
         doc.at("checkpoint").get_to(checkpoint);
+        if (doc.contains("profileReceipt")) {
+            doc.at("profileReceipt").get_to(profileReceipt);
+            if (!IsHex(profileReceipt, 32)) throw Error(kLocalError);
+        }
+        if (doc.contains("signInsMark")) doc.at("signInsMark").get_to(signInsMark);
         if (doc.contains("applying")) {
             doc.at("receipt").get_to(receipt);
             if (!IsHex(receipt, 32)) throw Error(kLocalError);
@@ -253,6 +266,22 @@ struct Service::Impl {
     {
         std::error_code error;
         std::filesystem::remove(unlockPath, error);
+    }
+
+    // The system's key store works, but does not open the keys it once kept
+    // here: the profile's folder was copied to this computer (or the system's
+    // password was reset). Two devices with one identifier would overwrite
+    // each other's file in the vault, so this one gets its own (#961). A key
+    // store that is only locked or away says nothing. Nothing about the
+    // computer itself is read or kept.
+    bool ForeignKeys() const
+    {
+        std::ifstream file(unlockPath, std::ios::binary);
+        std::string sealed{std::istreambuf_iterator<char>(file), {}}, record;
+        if (!stores.protect || !sealed.starts_with("SSU1") || sealed.size() > 4096) return false;
+        const bool open = stores.protect(false, std::string_view(sealed).substr(4), record);
+        Erase(record);
+        return !open && stores.protect(true, "Summit", record) && stores.protect(false, std::string(record), record) && record == "Summit";
     }
 
     // The account must still be the one the record was made for. Only
@@ -537,6 +566,11 @@ std::string Service::Impl::Run(Action action, Setup& setup)
         }
         if (action != Action::Connect) {
             if (action == Action::Unlock) joining->Load(path, Keys{setup.passphrase});
+            if (action == Action::Unlock && ForeignKeys()) {
+                joining->device = Hex(RandomBytes(16));
+                joining->Save(path);
+                Forget(); // once, also if the new keys cannot be kept
+            }
             Validate(joining->categories, joining->interval);
             account = std::move(joining);
             setup.Clear();
@@ -621,11 +655,12 @@ std::string Service::Impl::Sync(Transport& remote)
     const uint32_t groups = account->categories;
     const uint32_t secrets = groups & (Logins | Passkeys);
     Snapshot before;
+    std::string mark;
     if ((groups & Forms) && !stores.forms->Snapshot(before.forms))
         throw Error("Couldn’t read saved form details. Check the form history file.");
     if (secrets) {
         Report("Reading saved sign-ins… Check for a system password store prompt.");
-        if (!stores.read(secrets, before.secrets)) throw Error(kLocked);
+        if (!stores.read(secrets, before.secrets) || (stores.readMark && !stores.readMark(mark))) throw Error(kLocked);
         Check();
     }
     Report("Merging browser data…");
@@ -656,11 +691,20 @@ std::string Service::Impl::Sync(Transport& remote)
             retry.changed = kSaveOnly;
             Exchange(before, &retry);
             account->checkpoint = std::move(*account->applying);
+            account->profileReceipt = account->receipt;
         }
         account->applying.reset();
         account->receipt.clear();
         account->Save(path);
     }
+    // A file that was lost, or put back from an older copy, never counts as
+    // the person deleting what it lacks (also in categories that are off now).
+    const bool newProfile = !account->profileReceipt.empty() && before.profile.syncReceipt != account->profileReceipt;
+    const bool newForms = (groups & Forms) && stores.forms->StartedAgain();
+    const bool newSignIns = secrets && ((stores.startedAgain && stores.startedAgain())
+        || (stores.readMark && (mark.empty() || mark != account->signInsMark)));
+    if (const uint32_t anew = (newProfile ? uint32_t(kProfileData) : 0) | (newForms ? uint32_t(Forms) : 0) | (newSignIns ? uint32_t(Logins | Passkeys) : 0))
+        StartAgain(account->checkpoint, archive, before, anew);
     const auto previous = archive.clock;
     auto result = Merge(archive, account->checkpoint, before, groups, account->device, choices);
     Check();
@@ -708,6 +752,8 @@ std::string Service::Impl::Sync(Transport& remote)
             throw Error("Couldn’t update saved sign-ins. Unlock the password store and sync again.");
         Check();
     }
+    // The first receipt, or one for the new profile.
+    if (newProfile || account->profileReceipt.empty()) result.changed |= kSaveOnly;
     Report("Updating this device…");
     if ((groups & Forms) && !stores.forms->Replace(before.forms, result.snapshot.forms)) throw Error(kChanged);
     if (result.changed) {
@@ -715,13 +761,22 @@ std::string Service::Impl::Sync(Transport& remote)
         account->applying = result.next;
         account->Save(path);
         Exchange(before, &result);
+        account->profileReceipt = account->receipt;
     }
     Check();
+    if (secrets && stores.writeMark && (newSignIns || !SameRecords(account->checkpoint, result.next, secrets))) {
+        // If only one of the two is kept, the next sync joins both sides again.
+        if (!stores.writeMark(mark = Hex(RandomBytes(16))))
+            throw Error("Couldn’t update saved sign-ins. Unlock the password store and sync again.");
+        account->signInsMark = mark;
+    }
     account->checkpoint = std::move(result.next);
     account->applying.reset();
     account->receipt.clear();
     account->lastSync = std::time(nullptr);
     account->Save(path);
+    if (newForms) stores.forms->Merged();
+    if (newSignIns && stores.merged) stores.merged();
 
     // Only snapshots actually read, authenticated and included in the
     // verified replacement can be retired. Concurrent writes remain.

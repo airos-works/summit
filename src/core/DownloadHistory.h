@@ -25,14 +25,29 @@ struct DownloadRecord {
     bool acceptsRanges = false;
     // An incomplete file is kept at path: the download continues in it.
     bool partial = false;
+    // Its name when it is not at path but beside it (Windows).
+    std::string partialFile;
     // Summit stopped while it downloaded, without pausing it (a crash).
     bool interrupted = false;
+    // Asked for with HTTPS-Only on: trying again keeps to it (SecureFile).
+    bool httpsOnly = false;
+    // The container (air/OS) it began in, 0 for none: it goes on in that one.
+    uint32_t container = 0;
     // When it started and ended, in seconds since the epoch.
     int64_t started = 0, finished = 0;
     // Whether resuming continues from where it stopped (otherwise it starts
     // over, as for a server that does not send parts of files).
     bool CanResume() const { return partial && acceptsRanges && received > 0; }
 };
+// The answer to a download, as far as resuming needs it.
+struct DownloadAnswer {
+    int status = 0;
+    std::string acceptRanges, contentEncoding, etag, lastModified;
+};
+// What the server knows this version of the file by (If-Range): a strong ETag,
+// else Last-Modified. Empty when its parts cannot be asked for, and what
+// arrived could not be continued.
+std::string DownloadValidator(const DownloadAnswer&);
 // The file's text. Private downloads are never given to it.
 std::string EncodeDownloads(const std::vector<DownloadRecord>&);
 // What EncodeDownloads wrote, newest first; unusable entries are left out,

@@ -1,0 +1,151 @@
+diff --git a/Source/WebCore/platform/network/curl/OpenSSLHelper.cpp b/Source/WebCore/platform/network/curl/OpenSSLHelper.cpp
+--- a/Source/WebCore/platform/network/curl/OpenSSLHelper.cpp
++++ b/Source/WebCore/platform/network/curl/OpenSSLHelper.cpp
+@@ -172,7 +172,7 @@ std::unique_ptr<WebCore::CertificateInfo> createCertificateInfo(std::optional<lo
+         return nullptr;
+ 
+     auto certificateChain = pemDataFromCtx(StackOfX509(SSL_get_peer_cert_chain(ssl)));
+-#if PLATFORM(HAIKU)
++#if PLATFORM(HAIKU) || (PLATFORM(WIN) && USE(SUMMIT))
+     // Resumed TLS sessions can omit the chain, but OpenSSL retains the peer
+     // certificate in the session. Preserve that actual certificate for the
+     // committed page's security details instead of losing the lock on reload.
+diff --git a/Source/WebKit/UIProcess/API/C/WKPage.cpp b/Source/WebKit/UIProcess/API/C/WKPage.cpp
+--- a/Source/WebKit/UIProcess/API/C/WKPage.cpp
++++ b/Source/WebKit/UIProcess/API/C/WKPage.cpp
+@@ -100,6 +100,14 @@
+ #include "WebProcessPool.h"
+ #include "WebProcessProxy.h"
+ #include "WebProtectionSpace.h"
++#if USE(SUMMIT) && PLATFORM(WIN)
++#include "NetworkProcessProxy.h"
++#include "SummitContentBlockerWPE.h"
++#include "WebExtensionController.h"
++#include "WebsiteDataRecord.h"
++#include "WebsiteDataStore.h"
++#include <wtf/CallbackAggregator.h>
++#endif
+ #include <WebCore/AuthenticatorAssertionResponse.h>
+ #include <WebCore/AutoplayEvent.h>
+ #include <WebCore/ContentRuleListResults.h>
+@@ -2537,6 +2545,9 @@ void WKPageSetPageNavigationClient(WKPageRef pageRef, const WKPageNavigationClie
+ #if ENABLE(CONTENT_EXTENSIONS)
+         void contentRuleListNotification(WebPageProxy& page, URL&& url, ContentRuleListResults&& results) final
+         {
++#if USE(SUMMIT) && PLATFORM(WIN)
++            SummitContentBlockerWPE::singleton().contentRuleListNotification(page, url, results);
++#endif
+             if (!m_client.contentRuleListNotification)
+                 return;
+ 
+@@ -3812,3 +3823,81 @@ void WKPageSetCursorDidChangeCallbackForTesting(WKPageRef page, WKPageCursorDidC
+         callback(toAPI(info.toString()), clientInfo);
+     });
+ }
++
++#if USE(SUMMIT) && PLATFORM(WIN)
++// What the site panel of Summit for Windows asks (#937).
++
++// The page, as the blocker's events name it.
++extern "C" WK_EXPORT uint64_t WKSummitPageIdentifier(WKPageRef page)
++{
++    return page ? toImpl(page)->identifier().toUInt64() : 0;
++}
++
++// The certificates of the page that is shown, the site's own first (PEM, as
++// data). Empty where it has none.
++extern "C" WK_EXPORT WKArrayRef WKSummitCopyCertificateChain(WKPageRef page)
++{
++    Vector<RefPtr<API::Object>> chain;
++    if (page) {
++        for (auto& certificate : toImpl(page)->pageLoadState().certificateInfo().certificateChain())
++            chain.append(API::Data::create(certificate.span()));
++    }
++    return toAPILeakingRef(API::Array::create(WTF::move(chain)));
++}
++
++// No extension runs on the site's pages (Compatibility mode, #628).
++extern "C" WK_EXPORT void WKSummitSetExtensionsOffForSite(WKStringRef site, bool off)
++{
++#if ENABLE(WK_WEB_EXTENSIONS)
++    WebExtensionController::setExtensionsOffForSiteHaiku(toWTFString(site), off);
++#else
++    UNUSED_PARAM(site);
++    UNUSED_PARAM(off);
++#endif
++}
++
++// Removes everything one site keeps, caches too, then calls done once.
++// site: a registrable domain, or a host that has none.
++extern "C" WK_EXPORT void WKSummitForgetSite(WKWebsiteDataStoreRef dataStore, WKStringRef site, void* context, void (*done)(void*))
++{
++    Ref store = *toImpl(dataStore);
++    auto finished = CallbackAggregator::create([context, done] {
++        done(context);
++    });
++    const OptionSet<WebsiteDataType> types { WebsiteDataType::Cookies, WebsiteDataType::LocalStorage, WebsiteDataType::SessionStorage,
++        WebsiteDataType::IndexedDBDatabases, WebsiteDataType::ServiceWorkerRegistrations, WebsiteDataType::DOMCache, WebsiteDataType::FileSystem,
++        WebsiteDataType::BackgroundFetchStorage, WebsiteDataType::MediaKeys, WebsiteDataType::HSTSCache, WebsiteDataType::ResourceLoadStatistics,
++        WebsiteDataType::DeviceIdHashSalt, WebsiteDataType::Credentials, WebsiteDataType::DiskCache, WebsiteDataType::MemoryCache };
++    store->fetchData(types, { }, [store, types, site = toWTFString(site).convertToASCIILowercase(), finished](Vector<WebsiteDataRecord> records) {
++        // By host and not by the records' names: hosts outside the list of
++        // public suffixes (a router's) have none, or share one.
++        auto ofSite = [&site](StringView host) {
++            return equalIgnoringASCIICase(host, site) || (host.endsWithIgnoringASCIICase(site) && host[host.length() - site.length() - 1] == '.');
++        };
++        WebsiteDataRecord own;
++        own.displayName = site;
++        own.addCookieHostName(site);
++        own.addCookieHostName(makeString('.', site));
++        for (auto& record : records) {
++            own.types.add(record.types);
++            for (auto& origin : record.origins) {
++                if (ofSite(origin.host()))
++                    own.origins.add(origin);
++            }
++            for (auto& host : record.cookieHostNames) {
++                if (ofSite(host))
++                    own.addCookieHostName(host);
++            }
++            for (auto& host : record.HSTSCacheHostNames) {
++                if (ofSite(host))
++                    own.addHSTSCacheHostname(host);
++            }
++            for (auto& domain : record.resourceLoadStatisticsRegistrableDomains) {
++                if (ofSite(domain.string()))
++                    own.addResourceLoadStatisticsRegistrableDomain(domain);
++            }
++        }
++        store->removeData(types, { WTF::move(own) }, [finished] { });
++    });
++}
++#endif
+diff --git a/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp b/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp
+--- a/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp
++++ b/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp
+@@ -690,6 +690,12 @@ void WebsiteDataStore::fetchDataAndApply(OptionSet<WebsiteDataType> dataTypes, O
+ 
+             for (auto& hostName : websiteData.hostNamesWithCookies) {
+                 auto displayName = WebsiteDataRecord::displayNameForCookieHostName(hostName);
++#if USE(SUMMIT) && PLATFORM(WIN)
++                // Outside the list of public suffixes, as a router's: under
++                // its own name, so that clearing finds it.
++                if (!displayName)
++                    displayName = hostName;
++#endif
+                 if (!displayName)
+                     continue;
+ 
+@@ -702,6 +708,12 @@ void WebsiteDataStore::fetchDataAndApply(OptionSet<WebsiteDataType> dataTypes, O
+ 
+             for (auto& hostName : websiteData.hostNamesWithHSTSCache) {
+                 auto displayName = WebsiteDataRecord::displayNameForHostName(hostName);
++#if USE(SUMMIT) && PLATFORM(WIN)
++                // Outside the list of public suffixes, as a router's: under
++                // its own name, so that clearing finds it.
++                if (!displayName)
++                    displayName = hostName;
++#endif
+                 if (!displayName)
+                     continue;
+                 

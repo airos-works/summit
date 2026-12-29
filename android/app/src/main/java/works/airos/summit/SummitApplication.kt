@@ -6,6 +6,7 @@ import android.util.Log
 import java.io.File
 import org.wpewebkit.WPEApplication
 import works.airos.summit.browser.Browser
+import works.airos.summit.browser.CrashReports
 
 /**
  * The engine's auxiliary processes (web content, network, GPU) are services of
@@ -14,6 +15,10 @@ import works.airos.summit.browser.Browser
  */
 class SummitApplication : WPEApplication() {
   override fun onCreate() {
+    // The browser and GPU services both need this before loading WPE.
+    // A failure to set up isolation must stop startup, as a failed bind does.
+    if (BuildConfig.ISOLATE_WEB_PROCESSES)
+      Os.setenv("SUMMIT_ISOLATE_WEB_PROCESSES", "1", true)
     // Debug builds: the engine's SUMMIT_* switches, as on air/OS, from
     // files/summit.env (KEY=VALUE lines), set before the engine starts.
     if (BuildConfig.DEBUG && !android.os.Process.isIsolated()) {
@@ -28,6 +33,7 @@ class SummitApplication : WPEApplication() {
       }
     }
     super.onCreate()
+    if (processKind == ProcessKind.MAIN) CrashReports.watch(this)
   }
 
   override fun onTrimMemory(level: Int) {

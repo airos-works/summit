@@ -1,0 +1,11 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Exposed page at a different rendering scale</title>
+<!-- air/OS #770. Start Summit with SUMMIT_DEVICE_SCALE_FACTOR=2 on a
+     100% screen. Cover the middle with DeskCalc and close it. Compare
+     screenshots of the page before and after. Every stripe must line up
+     and its width must be unchanged. Repeat at 200% without the override. -->
+<style>
+html { background: repeating-linear-gradient(90deg, #e11 0 24px, #14e 24px 48px) }
+body { margin: 0; height: 100vh; background: repeating-linear-gradient(0deg, transparent 0 30px, #ffc600 30px 42px) }
+</style>

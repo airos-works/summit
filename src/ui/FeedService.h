@@ -17,7 +17,8 @@ namespace summit {
 // The window's messages: the address field's feed button, one of its menu's
 // feeds ("url"), Bookmarks › Show Feeds and the OPML file panels.
 constexpr uint32 kFeedButton = 'fdbt', kFeedMenuCommand = 'fdmc', kShowFeeds = 'fdsh', kFeedsImportChosen = 'fdim',
-    kFeedsExportChosen = 'fdex';
+    kFeedsExportChosen = 'fdex',
+    kFeedsFileRead = 'fdfr'; // the picked file's "text", or "error"
 class FeedService final : public BLooper {
 public:
     // Sent to listeners when feeds or posts changed ("posts": new posts came,

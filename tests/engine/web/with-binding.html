@@ -1,0 +1,54 @@
+<!doctype html>
+<title>GetBindingValue for with objects</title>
+<script>
+try {
+    const events = [];
+    let remove = false;
+    let fail = false;
+    const object = new Proxy({}, {
+        has(target, name) {
+            events.push("has " + name);
+            if (fail && events.length === 3)
+                throw fail;
+            return name in target;
+        },
+        get(target, name) {
+            if (name === Symbol.unscopables) {
+                events.push("unscopables");
+                if (remove)
+                    delete target.x;
+                return;
+            }
+            events.push("get " + name);
+            return target[name];
+        }
+    });
+    function read() { with (object) { return x; } }
+    function call() { with (object) { return x(); } }
+    function increment() { with (object) { return x += 1; } }
+    function strictRead() { with (object) { return function () { "use strict"; return x; }; } }
+    function check(fn, initial, expected, gets = true) {
+        object.x = initial;
+        events.length = 0;
+        const actual = fn();
+        const prefix = "has x,unscopables,has x" + (gets ? ",get x" : "");
+        if (actual !== expected || events.slice(0, 4).join() !== prefix)
+            throw new Error(fn.name + " returned " + actual + " with " + events);
+    }
+    for (let i = 0; i < 10000; ++i) {
+        check(read, 2, 2);
+        check(call, function() { return this; }, object);
+        check(increment, 2, 3);
+    }
+    remove = true;
+    check(read, 2, undefined, false);
+    object.x = 2;
+    try { strictRead()(); throw new Error("strict read succeeded"); }
+    catch (e) { if (!(e instanceof ReferenceError)) throw e; }
+    remove = false;
+    fail = new Error("has trap");
+    try { check(read, 2, 2); throw new Error("lost exception"); }
+    catch (e) { if (e !== fail) throw e; }
+    document.title = "PASS";
+} catch (error) { document.title = "FAIL " + error.message; }
+</script>

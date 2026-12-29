@@ -263,7 +263,7 @@ void RegisterMcpEngineTools(mcp::Server& server, const std::shared_ptr<McpContex
         "rule counts, how long converting and compiling took and the compiled size, the filter lists (built-in or "
         "downloaded, version, when updated), the sites it is off for and the last error; with a tab, the requests "
         "it blocked on that tab's page (blockedRequests) and the rule lists the page has. level sets the level as "
-        "Preferences › Privacy does (off, standard, aggressive); update downloads the lists now.",
+        "Settings › Privacy does (off, standard, aggressive); update downloads the lists now.",
         Schema().String("tab", "A tab, for its blocked requests").String("level", "Set the level: off, standard or aggressive")
             .Boolean("update", "Download the lists now"),
         [](const Json& arguments) {

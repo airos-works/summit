@@ -46,9 +46,11 @@ public:
     void start(const std::filesystem::path& directory);
     // The list url is on; None when it is on none, checking is off, or the
     // user chose to visit it anyway. Any thread, a few microseconds.
-    summit::safebrowsing::Threat check(std::string_view url) const;
-    // "Visit This Site Anyway": that address is not checked again until Summit quits.
-    void allowURL(std::string_view url) { fDatabase.AllowURL(url); }
+    summit::safebrowsing::Threat check(std::string_view url, summit::BrowsingKind) const;
+    // "Visit This Site Anyway": that address is not checked again in windows of
+    // the kind, until Summit quits or the last private or Tor window closes.
+    void allowURL(std::string_view url, summit::BrowsingKind kind) { fDatabase.AllowURL(url, kind); }
+    void windowsClosed(summit::BrowsingKind kind) { fDatabase.WindowsClosed(kind); }
     bool enabled() const { return fEnabled.load(); }
     void setEnabled(bool);
     // Preferences › Security › Update Now.
@@ -76,6 +78,10 @@ private:
     std::filesystem::path fDirectory;
     summit::safebrowsing::Database fDatabase;
     std::atomic<bool> fEnabled { true }, fStopping { false }, fUpdating { false };
+    // The lists on disk are in memory.
+    std::atomic<bool> fRead { false };
+    mutable std::mutex fReadMutex;
+    mutable std::condition_variable fReadDone;
     mutable std::mutex fMutex;
     std::condition_variable fWake;
     bool fUpdateRequested = false, fStarted = false;
@@ -94,5 +100,8 @@ std::string SafetyWarningPage(summit::safebrowsing::Threat, const std::string& u
 std::string BlockedPageWarningPage(const summit::ContentBlockerService::PageBlock&, const std::string& url, const std::string& token,
     bool unrecorded);
 constexpr const char* kSafetyScheme = "summit-safety";
+// The document address of every page with such links, whatever address the tab
+// shows: these pages belong to no website.
+constexpr const char* kSafetyPage = "summit-safety:page";
 
 } // namespace summit::desktop

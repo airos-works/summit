@@ -1,4 +1,7 @@
 #include "ForgettingPreferences.h"
+#include "FontSize.h"
+#include "core/EntryProblems.h"
+#include "EntryProblem.h"
 
 #include "Messages.h"
 #include "core/Profile.h"
@@ -31,17 +34,18 @@ ForgettingPreferences::ForgettingPreferences(BMessenger owner)
         view->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
         return view;
     };
-    fHistory = new BCheckBox("quit-history", "History and form values", new BMessage(kQuitChanged));
+    fHistory = new BCheckBox("quit-history", "History", new BMessage(kQuitChanged));
+    fForms = new BCheckBox("quit-forms", "Form values", new BMessage(kQuitChanged));
     fCache = new BCheckBox("quit-cache", "Cache", new BMessage(kQuitChanged));
     fCookies = new BCheckBox("quit-cookies", "Cookies and site data", new BMessage(kQuitChanged));
     fDownloads = new BCheckBox("quit-downloads", "Downloads list", new BMessage(kQuitChanged));
     fOnClose = new BCheckBox("forget-on-close", "Forget sites when their last tab closes, except:", new BMessage(kOnCloseChanged));
     fKept = new BColumnListView("kept-sites", B_NAVIGABLE, B_FANCY_BORDER, true);
-    fKept->AddColumn(new BStringColumn("Site", 440, 80, 800, B_TRUNCATE_MIDDLE), 0);
+    fKept->AddColumn(new BStringColumn("Site", Scaled(440), Scaled(80), Scaled(800), B_TRUNCATE_MIDDLE), 0);
     fKept->SetSelectionMessage(new BMessage(kKeepSelected));
     fKept->SetSelectionMode(B_SINGLE_SELECTION_LIST);
     fKept->SetSortingEnabled(false);
-    fKept->SetExplicitMinSize(BSize(470, 70));
+    fKept->SetExplicitMinSize(ScaledListSize(470, 70));
     fKeepInput = new BTextControl("kept-site", "Site:", "", new BMessage(kKeepAdd));
     fKeepInput->SetModificationMessage(new BMessage(kKeepEdited));
     fKeepAdd = new BButton("kept-add", "Add", new BMessage(kKeepAdd));
@@ -74,11 +78,13 @@ ForgettingPreferences::ForgettingPreferences(BMessenger owner)
         .Add(new BStringView("quit-title", "When Summit quits, clear:"))
         .AddGroup(B_HORIZONTAL, 12).SetInsets(12, 0, 0, 0)
             .Add(fHistory)
+            .Add(fForms)
             .Add(fCache)
             .Add(fCookies)
             .Add(fDownloads)
             .AddGlue()
         .End()
+        .Add(fFormsSynced = hint("quit-forms-synced", ""))
         .Add(hint("quit-hint", "Sites in the list below keep their cookies. What cannot be cleared in time is cleared at "
             "the next start."))
         .AddStrut(4)
@@ -89,6 +95,7 @@ ForgettingPreferences::ForgettingPreferences(BMessenger owner)
             .Add(fKeepAdd)
             .Add(fKeepRemove)
         .End()
+        .Add(fKeepProblem = new EntryProblem("kept-site-problem"))
         .Add(hint("forget-hint", "A site's cookies, storage and cache go 30 seconds after its last tab closes; pinned and "
             "restored tabs count as open."))
         .Add(hint("forget-hint2", "A site's shield panel can also forget only that site, or keep it."))
@@ -97,13 +104,13 @@ ForgettingPreferences::ForgettingPreferences(BMessenger owner)
         .Add(fLockOnSaver)
         .Add(fClose)
         .Add(hint("lock-hint", "Locked windows are hidden and their media paused until unlocked with the fingerprint "
-            "reader or the primary password (Passwords). Window › Lock Private Windows locks them at once."));
+            "reader or the primary password (Passwords). Window › Lock private windows locks them at once."));
 }
 
 void ForgettingPreferences::AttachedToWindow()
 {
     BGroupView::AttachedToWindow();
-    for (BControl* control : { static_cast<BControl*>(fHistory), static_cast<BControl*>(fCache), static_cast<BControl*>(fCookies),
+    for (BControl* control : { static_cast<BControl*>(fHistory), static_cast<BControl*>(fForms), static_cast<BControl*>(fCache), static_cast<BControl*>(fCookies),
              static_cast<BControl*>(fDownloads), static_cast<BControl*>(fOnClose), static_cast<BControl*>(fKeepInput),
              static_cast<BControl*>(fKeepAdd), static_cast<BControl*>(fKeepRemove), static_cast<BControl*>(fLockOnSaver) })
         control->SetTarget(this);
@@ -116,6 +123,7 @@ void ForgettingPreferences::SendQuit()
 {
     BMessage changed(kPreferencesChanged);
     changed.AddBool("has_clear_on_quit", true);
+    changed.AddBool("clear_forms_on_quit", fForms->Value() == B_CONTROL_ON);
     if (fHistory->Value() == B_CONTROL_ON) changed.AddString("clear_on_quit", "history");
     if (fCache->Value() == B_CONTROL_ON) changed.AddString("clear_on_quit", "cache");
     if (fCookies->Value() == B_CONTROL_ON) changed.AddString("clear_on_quit", "cookies");
@@ -163,10 +171,12 @@ void ForgettingPreferences::MessageReceived(BMessage* message)
         break;
     }
     case kKeepEdited:
-        fKeepAdd->SetEnabled(!CrossSiteCookieSite(fKeepInput->Text()).empty());
+        fKeepProblem->Clear(fKeepInput);
+        fKeepAdd->SetEnabled(*fKeepInput->Text());
         break;
     case kKeepAdd: {
         const std::string site = CrossSiteCookieSite(fKeepInput->Text());
+        if (*fKeepInput->Text() && fKeepProblem->Refuse(fKeepInput, site.empty() ? desktop::kNotASite : "")) break;
         if (site.empty()) break;
         Keep(site, true);
         fKeepInput->SetText("");
@@ -198,6 +208,12 @@ void ForgettingPreferences::ShowState(const BMessage& state)
         downloads |= name == "downloads";
     }
     fHistory->SetValue(history);
+    fForms->SetValue(state.GetBool("clear_forms_on_quit", false) ? B_CONTROL_ON : B_CONTROL_OFF);
+    const std::string synced = state.GetString("forms_synced", "");
+    fFormsSynced->SetText(synced.c_str());
+    if (fFormsSynced->IsHidden(fFormsSynced) != synced.empty()) {
+        if (synced.empty()) fFormsSynced->Hide(); else fFormsSynced->Show();
+    }
     fCache->SetValue(cache);
     fCookies->SetValue(cookies);
     fDownloads->SetValue(downloads);

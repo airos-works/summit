@@ -71,6 +71,12 @@ int main()
     PageTweak sticky;
     sticky.hideSticky = true;
     CHECK(PageTweakScript(sticky).find("unstick") != std::string::npos && PageTweakStyleSheet(sticky).empty());
+    // Only what must change the page's own Event runs in the page's world,
+    // and no name of the browser's stays there (#789).
+    const auto both = [] { PageTweak tweak; tweak.allowCopy = tweak.hideSticky = true; return PageTweakScripts(tweak); }();
+    CHECK(PageTweakScripts(copy).own.empty() && PageTweakScripts(sticky).page.empty());
+    CHECK(both.page == PageTweakScripts(copy).page && both.own == PageTweakScripts(sticky).own && !both.page.empty() && !both.own.empty());
+    CHECK((both.page + both.own).find("ummit") == std::string::npos);
     PageTweak custom;
     custom.css = "h1 { color: url(x) }";
     CHECK(PageTweakStyleSheet(custom).find("url(") == std::string::npos);
@@ -86,9 +92,26 @@ int main()
     CHECK(odd && !odd->dark && odd->textSize == 100 && odd->font == "AB" && odd->css == "a{b:none}");
     CHECK(!PageTweakFromJson(nlohmann::json::array()));
 
+    all.script = "document.title = 'hi'; // \"\\";
+    CHECK(TweakProgram(all, "news.example.com", false, false).empty());
+    all.runScript = true;
+    CHECK(!TweakProgram(all, "news.example.com", false, false).empty());
+    CHECK(TweakProgram(all, "news.example.com", true, false).empty());
+    all.runInPrivate = true;
+    CHECK(!TweakProgram(all, "news.example.com", true, false).empty());
+    CHECK(TweakProgram(all, "news.example.com", true, true).empty());
+    CHECK(TweakProgram(all, "bad/host", false, false).empty());
+    auto portable = PageTweakJson(all);
+    portable["runScript"] = portable["runInPrivate"] = true;
+    const auto imported = PageTweakFromJson(portable);
+    CHECK(imported && imported->script == all.script && !imported->runScript && !imported->runInPrivate);
+    portable["script"] = std::string(kMaximumTweakScript + 1, 'x');
+    CHECK(PageTweakFromJson(portable)->script.empty());
+    CHECK(!ValidTweakScript(std::string("a\0b", 3)));
+
     // The profile keeps them, drops unusable hosts and forgets a site's.
     {
-        const auto directory = std::filesystem::temp_directory_path() / ("summit-tweaks-test-" + std::to_string(getpid()));
+        const std::filesystem::path directory = MakeTestFolder("summit-tweaks-test");
         std::filesystem::create_directories(directory);
         const auto path = directory / "profile.json";
         Profile profile;
@@ -101,6 +124,7 @@ int main()
         CHECK(error.empty());
         CHECK(loaded.useWebsiteColors && loaded.pageTweaks == profile.pageTweaks);
         CHECK(loaded.ForgetSite("example.com") && loaded.pageTweaks.size() == 1 && loaded.pageTweaks.count("other.org"));
+        CHECK(nlohmann::json::parse(loaded.Serialize()).at("localPageScripts").empty());
         std::filesystem::remove_all(directory);
     }
 

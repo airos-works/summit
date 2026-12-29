@@ -22,7 +22,11 @@
 package org.wpewebkit.wpe.services;
 
 import android.content.Context;
+import android.net.ConnectivityManager;
+import android.net.Network;
 import android.net.wifi.WifiManager;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.util.Log;
 
@@ -66,12 +70,42 @@ public class NetworkProcessService extends WPEService {
             envStrings.add(anchors.getAbsolutePath());
         }
 
+        // Summit: the list of sites that ask for https only. The engine maps the file.
+        ServiceUtils.installAssets(context, context.getAssets(), "hsts", false);
+        File preload = new File(context.getFilesDir(), "hsts/preload.bin");
+        if (preload.isFile()) {
+            envStrings.add("SUMMIT_HSTS_PRELOAD");
+            envStrings.add(preload.getAbsolutePath());
+        }
+
         // Summit (#461): the network process owns the compiled-script cache; web processes read their site's
         // files through it and send it what they compile (SummitBytecodeCache.cpp in the engine).
         envStrings.add("WEBKIT_HAIKU_BYTECODE_CACHE");
         envStrings.add(WebProcessService.bytecodeCacheDirectory(context).getAbsolutePath());
 
         setupNativeEnvironment(envStrings.toArray(new String[0]));
+
+        // Summit: register before taking the initial snapshot. Deliver callbacks on
+        // this same looper so startup cannot overwrite a newer network change.
+        ConnectivityManager manager = context.getSystemService(ConnectivityManager.class);
+        if (manager != null) {
+            try {
+                manager.registerDefaultNetworkCallback(new ConnectivityManager.NetworkCallback() {
+                    @Override
+                    public void onAvailable(@NonNull Network network) {
+                        setNetworkAvailable(true);
+                    }
+
+                    @Override
+                    public void onLost(@NonNull Network network) {
+                        setNetworkAvailable(false);
+                    }
+                }, new Handler(Looper.getMainLooper()));
+                setNetworkAvailable(manager.getActiveNetwork() != null);
+            } catch (RuntimeException e) {
+                Log.w(LOGTAG, "Cannot monitor the default network", e);
+            }
+        }
 
         WifiManager wifi = (WifiManager)context.getSystemService(Context.WIFI_SERVICE);
         if (wifi != null) {

@@ -1,0 +1,72 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Fixed video</title>
+<style>body { margin:0 } video { width:960px; height:540px; max-width:100%; object-fit:contain }</style>
+<video muted playsinline preload="auto" autoplay></video>
+<pre id="report"></pre>
+<script>
+// Place a 24 second fragmented 1080p60 H.264 file named hd.mp4 beside
+// this page. Fetch it before timing to keep network and ABR out of the run.
+const video = document.querySelector('video');
+const run = location.search.slice(1);
+const once = (target, name) => new Promise(resolve => target.addEventListener(name, resolve, { once:true }));
+async function test() {
+    video.onerror = () => document.title = video.error.message;
+    const bytes = await (await fetch('hd.mp4')).arrayBuffer();
+    const type = 'video/mp4; codecs="avc1.64002a"';
+    const info = [];
+    async function capabilities() {
+        for (const [width,height,framerate] of [[1280,720,30],[1920,1080,30],[1920,1080,60]]) {
+            const {supported,smooth,powerEfficient} = await navigator.mediaCapabilities.decodingInfo({
+                type:'media-source', video:{contentType:type, width, height, framerate, bitrate:5500000}
+            });
+            info.push({width,height,framerate,supported,smooth,powerEfficient});
+        }
+    }
+    document.title = 'Probing ' + run;
+    await capabilities();
+    document.title = 'Opening ' + run;
+    const source = new MediaSource();
+    video.src = URL.createObjectURL(source);
+    await once(source, 'sourceopen');
+    const buffer = source.addSourceBuffer(type);
+    document.title = 'Appending ' + run;
+    buffer.appendBuffer(bytes);
+    await once(buffer, 'updateend');
+    source.endOfStream();
+    if (video.buffered.length) video.currentTime = video.buffered.start(0);
+    document.title = 'Starting ' + run + ' ' + video.buffered.length;
+    await video.play();
+    const sample = () => {
+        const quality = video.getVideoPlaybackQuality();
+        return [performance.now(), video.currentTime, quality.totalVideoFrames, quality.droppedVideoFrames];
+    };
+    const wait = seconds => new Promise(resolve => {
+        const check = () => video.currentTime >= seconds || video.ended ? resolve() : setTimeout(check, 50);
+        check();
+    });
+    document.title = 'Playing ' + run;
+    await wait(2);
+    // Optional ?busy run. Force missed presentation deadlines independently
+    // of the decoder speed, then check smooth for all three renditions.
+    const busy = run === 'busy' && setInterval(() => {
+        const end = performance.now() + 130;
+        while (performance.now() < end) { }
+    }, 150);
+    const start = sample();
+    document.title = 'Measuring ' + run;
+    await wait(21);
+    clearInterval(busy);
+    const [ms,played,total,dropped] = sample().map((v,i) => v - start[i]);
+    document.title = 'Probing ' + run;
+    await capabilities();
+    video.pause();
+    return {run, info, width:video.videoWidth, height:video.videoHeight, scale:devicePixelRatio,
+        ms, played, total, dropped, fps:(total-dropped)*1000/ms};
+}
+test().catch(String).then(value => {
+    document.getElementById('report').textContent = JSON.stringify(value,null,2);
+    document.title = 'Finished ' + run;
+    fetch('/result', {method:'POST', body:JSON.stringify(value)});
+});
+</script>

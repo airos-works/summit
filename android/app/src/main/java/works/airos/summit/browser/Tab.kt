@@ -21,9 +21,14 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
   class Visit(val id: Long, val site: String, val context: org.wpewebkit.wpeview.WebContext)
   // A private link opened from a container must never inherit a persistent store.
   val container = container.takeUnless { private || tor || visit != null }
+  val containerId get() = container?.id ?: 0
   // Tabs in a separate store must never be reported as the extension's
   // default cookie store, including when they have been discarded.
   val isolated get() = tor || visit != null || container != null
+  /** summit::BrowsingKind: what the person answers in a tab counts in tabs of its kind only. */
+  val kind get() = if (tor) 2 else if (private || visit != null) 1 else 0
+  /** Kept with the closed tabs: nothing of private and Tor tabs or of a visit off the record is. */
+  val recorded get() = !private && !tor && visit == null
   /** HTTPS can still ask for an off-the-record visit until the response commits. */
   var awaitingResponse = false
   /** The previous page is still safe to restore if Android stops us during that load. */
@@ -33,6 +38,12 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
   var url by mutableStateOf(url)
   /** The address of the page the tab shows (its last committed load), private tabs' too; a new tab's to begin with. */
   internal var committedUrl = url
+  /** The address of a load that has started while the previous page still shows; "" once its page is there. */
+  internal var arriving = ""
+  /** The app itself loads [url] (typed, a bookmark, a new tab): it shows before its page is there. */
+  internal var appLoad = false
+  /** The live page has shown one (or is blank for the page that opened it), not only an address it will load (#821). */
+  internal var hasPage = false
   var title by mutableStateOf(title)
   /** The name and the icon (an emoji, or one or two letters) the person gave it (#712); "" for the page's own. */
   var name by mutableStateOf("")
@@ -49,8 +60,23 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
   /** The page as it was last seen, for the tab switcher. */
   var picture by mutableStateOf<ImageBitmap?>(null)
   var icon by mutableStateOf<ImageBitmap?>(null)
+  /** The icons of the sites it was on, for its Back and Forward lists (#829); the latest [ICONS]. */
+  private val icons = object : LinkedHashMap<String, ImageBitmap>() {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap>?) = size > ICONS
+  }
+  internal fun iconOf(url: String): ImageBitmap? = icons[android.net.Uri.parse(url).host.orEmpty()]
+  internal fun keepIcon(url: String) {
+    val host = android.net.Uri.parse(url).host.orEmpty()
+    icon?.takeIf { host.isNotEmpty() }?.let { icons[host] = it }
+  }
   internal var mediaDocument by mutableIntStateOf(0)
+  /** The mediaDocument of the page that is shown: a load that has only started has its own already. */
+  internal var committedDocument = 0
+  /** When it last began to sound (uptime), 0 for a page that has not (SystemMedia). */
+  internal var heardAt = 0L
   var playingAudio by mutableStateOf(false)
+  /** The devices the page uses: 1 the camera, 2 the microphone, 3 both (#832). */
+  var capture by mutableIntStateOf(0)
   /** The page's web process ended while the tab was shown. */
   var crashed by mutableStateOf(false)
   /**
@@ -84,6 +110,9 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
   var storeOfferDismissed = ""
   var desktopSite by mutableStateOf(false)
   /** Pinned (tabs.update({pinned})): kept before the other tabs, as Chrome does. */
+  var space by mutableStateOf("")
+  var pinTitle by mutableStateOf("")
+  var pinId by mutableStateOf("")
   var pinned by mutableStateOf(false)
   var pinTarget by mutableStateOf("")
   /** The group the tab is in (#741); its tabs are next to each other. Pinned tabs are in none. */
@@ -101,10 +130,14 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
    * then closes.
    */
   var extensionWindow by mutableStateOf(0L)
+  /** The app from the Home screen whose window the tab is in (#951); extensions see that as a popup's. */
+  var app: WebApps.App? = null
   /** Extensions' settings (TABS command): unloaded by the memory budget, Firefox's successorTabId, zoom mode. */
   var autoDiscardable = true
   var successorId = 0L
   var zoomMode = "automatic"
+  /** The page's zoom, 1 for 100 %. */
+  var zoom by mutableStateOf(1.0)
   /**
    * A Tor tab's address that waits for tor to connect (#357): the tab shows the Tor page (summit:tor) until then, and
    * nothing it loads goes out before.
@@ -116,8 +149,22 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
   var blockedOnion = ""
   /** The address whose main-frame load failed and whose error page shows (or is about to): not a visit. */
   var failedLoad = ""
+  /** The address its last main-frame navigation asked for, before the engine tried https in its place (#1016). */
+  internal var askedUrl = ""
+  /** Typed without a scheme, and loaded over https alone, as the host has had it: the http address its error page offers. */
+  internal var httpOffer = ""
+  /** The http address chosen on that page: when https is what fails again, the site demands it. */
+  internal var httpContinued = ""
+  /** Its error page says that there is no network, and loads the page again when there is one. */
+  internal var offline = false
   /** The error page's own load (loadAlternateHtml) has yet to start. */
   var errorPageComing = false
+  /** What the buttons of Summit's own page in the tab are known by (OwnPages), or "". */
+  internal var ownPageToken = ""
+  /** The address in whose place it is. */
+  internal var ownPageAddress = ""
+  /** It is not there yet. */
+  internal var ownPageComing = false
   /** HTTPS-Only (#529): the https address it sent the tab to instead of an http one, until that loads or fails. */
   var httpsOnlyUrl = ""
   /** The http address the HTTPS-Only page shown in the tab offers. */
@@ -135,6 +182,12 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
     internal set
   /** The back/forward list and scroll positions of a discarded page, or of a tab restored and not shown yet. */
   internal var state: ByteArray? = null
+
+  /** Summit loads the page again by itself: a form is not sent for that. */
+  internal fun reloadBySummit() {
+    loadStart = FormResends.SUMMIT
+    page?.reload()
+  }
 
   /** The back/forward list now (#627), the live page's first; null for a tab whose visits are not kept. */
   internal fun sessionState(): ByteArray? =
@@ -157,8 +210,13 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
   /** The page is, and the page being loaded will be, the answer to a form sent (POST): Energy Saver keeps it loaded. */
   internal var postPage = false
   internal var postPending = false
+  /** Who wanted the load (#912, FormResends), and the page's no to a form sent again, until another page shows. */
+  internal var loadStart = FormResends.PAGE
+  internal var formRefused = false
   /** The page stays loaded until then (uptime): a form has changes, or the page did not answer. */
   internal var formKeptUntil = 0L
+  /** Whether something was typed in the page, as it said since the tab was last shown (HiddenPages). */
+  internal var editedForm: Boolean? = null
   /** The page is being asked for changed forms, and goes when it has none (MemorySaver.unload). */
   internal var askedToUnload = false
   /** Uptime when the tab was last on screen, for choosing which pages to discard. */
@@ -171,7 +229,8 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
 
   /** As kept with closed tabs. */
   internal fun closedRecord() = org.json.JSONObject().put("url", url).put("title", title).put("name", name).put("icon", emblem)
-    .put("state", textOf(state))
+    .put("space", space).put("pinTitle", pinTitle).put("state", textOf(state)).put("pinned", pinned).put("pinTarget", pinTarget).put("container", container?.id ?: 0)
+    .put("group", group?.let { org.json.JSONObject().put("title", it.title).put("color", it.color) })
 
   /** The name and icon a session or a closed tab kept. */
   internal fun takeLabel(saved: org.json.JSONObject?) {
@@ -180,6 +239,7 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
   }
 
   companion object {
+    private const val ICONS = 40
     /** A back/forward list as the profile's JSON has it; null for none. */
     internal fun textOf(state: ByteArray?): String? = state?.let { Base64.encodeToString(it, Base64.NO_WRAP) }
     /** The "state" of a saved tab (SummitCore.session, takeClosedSession). */
@@ -187,9 +247,12 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
       (text as? String)?.let { runCatching { Base64.decode(it, Base64.DEFAULT) }.getOrNull() }?.takeIf { it.isNotEmpty() }
   }
 
-  /** The tab's own name, else the page's title: a blank tab (about:blank, the new tab page) is a New Tab, as in Chrome. */
+  /**
+   * The tab's own name, else the page's title: a blank tab (about:blank, the new tab page) is a New Tab, as in Chrome.
+   * One that a page opened is not: that page can write into it.
+   */
   val displayTitle: String
-    get() = name.ifEmpty { pageTitle }
+    get() = pinTitle.ifEmpty { name.ifEmpty { pageTitle } }
   val pageTitle: String
-    get() = title.ifBlank { url.takeUnless { it.isBlank() || it == "about:blank" } ?: if (tor) "Tor Tab" else "New Tab" }
+    get() = title.ifBlank { url.takeUnless { it.isBlank() || it == "about:blank" } ?: if (openerId != 0L) "about:blank" else if (tor) "Tor Tab" else "New Tab" }
 }

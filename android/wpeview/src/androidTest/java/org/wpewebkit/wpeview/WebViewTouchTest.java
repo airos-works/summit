@@ -13,6 +13,8 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
+import java.util.concurrent.atomic.AtomicInteger;
+
 import static org.junit.Assert.assertEquals;
 
 /**
@@ -315,6 +317,51 @@ public class WebViewTouchTest {
         }
         assertAfterTouches(scenario, 1, "Math.round(scrollY)", "4");
         assertEquals("0", run(scenario, "clicks"));
+    }
+
+    /** Holds a finger on the target for a second longer than a long press takes; how many long presses there were. */
+    private int hold(ActivityScenario<WebViewTestActivity> scenario) {
+        AtomicInteger presses = new AtomicInteger();
+        long down = Math.max(SystemClock.uptimeMillis(), lastEventTime + 50);
+        long time = ViewConfiguration.getLongPressTimeout() + 1500;
+        scenario.onActivity(activity -> {
+            WebView view = activity.getWebView();
+            view.setLongPressListener((x, y) -> presses.incrementAndGet());
+            sendTouch(view, down, 0, MotionEvent.ACTION_DOWN, new int[] {0}, new float[] {view.getWidth() / 2f},
+                      view.getHeight() / 2f);
+        });
+        SystemClock.sleep(Math.max(0, down + time - SystemClock.uptimeMillis()));
+        scenario.onActivity(activity -> {
+            WebView view = activity.getWebView();
+            sendTouch(view, down, time, MotionEvent.ACTION_UP, new int[] {0}, new float[] {view.getWidth() / 2f},
+                      view.getHeight() / 2f);
+        });
+        lastEventTime = down + time;
+        return presses.get();
+    }
+
+    // Longer than the long press timeout.
+    private static final String BUSY_TOUCHSTART = "target.addEventListener('touchstart', () => {"
+        + " const end = performance.now() + 900; while (performance.now() < end); }, {passive: false})";
+
+    @Test
+    public void testLongPressWaitsForThePage() throws Throwable {
+        ActivityScenario<WebViewTestActivity> scenario = loadPage(null);
+        assertEquals("No listener", 1, hold(scenario));
+        changeListeners(scenario, BUSY_TOUCHSTART);
+        assertEquals("A busy page", 1, hold(scenario));
+    }
+
+    @Test
+    public void testNoLongPressWhenThePageCancelsTouchstart() throws Throwable {
+        ActivityScenario<WebViewTestActivity> scenario = loadPage("touchstart");
+        assertEquals("First touch", 0, hold(scenario));
+        assertAfterTouches(scenario, 1, "log.includes('touchcancel')", "false");
+        assertEquals("Second touch", 0, hold(scenario));
+        changeListeners(scenario, BUSY_TOUCHSTART);
+        assertEquals("A busy page", 0, hold(scenario));
+        changeListeners(scenario, "uncancel()");
+        assertEquals("No longer cancelled", 1, hold(scenario));
     }
 
     @Test

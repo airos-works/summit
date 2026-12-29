@@ -1,10 +1,14 @@
 // Search engines of one's own (SearchEnginePreferences.h, #721).
 #if SUMMIT_MODERN_WEBKIT
 #include "SearchEnginePreferences.h"
+#include "FontSize.h"
+#include "EntryProblem.h"
 #include "SessionRequest.h"
 #include "Messages.h"
 #include "SharedProfile.h"
+#include "core/LinkPrivacy.h"
 #include "core/Address.h"
+#include "core/SearchSuggest.h"
 #include <Alert.h>
 #include <Button.h>
 #include <CheckBox.h>
@@ -13,19 +17,21 @@
 #include <LayoutBuilder.h>
 #include <StringView.h>
 #include <TextControl.h>
+#include <TextView.h>
 #include <Window.h>
+#include <ctime>
 #include <interface/ColumnListView.h>
 #include <interface/ColumnTypes.h>
 
 namespace summit {
 namespace {
-constexpr uint32 kOpenTabFirst = 'seot', kSelected = 'sesl', kAdd = 'sead', kEdit = 'seed', kRemove = 'serm',
+constexpr uint32 kOpenTabFirst = 'seot', kSuggest = 'sesg', kSelected = 'sesl', kAdd = 'sead', kEdit = 'seed', kRemove = 'serm',
     kRemoveConfirmed = 'serc', kUsual = 'sedf', kSave = 'sesv';
 
 class EngineWindow final : public BWindow {
 public:
     EngineWindow(std::shared_ptr<SharedProfile> profile, BMessenger near, CustomEngine engine, const std::string& note)
-        : BWindow(BRect(0, 0, 460, 200), engine.id.empty() ? "Add Search Engine" : "Edit Search Engine", B_TITLED_WINDOW_LOOK,
+        : BWindow(BRect(0, 0, 460, 200), engine.id.empty() ? "Add search engine" : "Edit search engine", B_TITLED_WINDOW_LOOK,
               B_NORMAL_WINDOW_FEEL, B_NOT_ZOOMABLE | B_NOT_MINIMIZABLE | B_ASYNCHRONOUS_CONTROLS | B_AUTO_UPDATE_SIZE_LIMITS
                   | B_CLOSE_ON_ESCAPE),
           fProfile(std::move(profile)), fEngine(std::move(engine))
@@ -93,7 +99,10 @@ public:
             return problem.empty() ? SharedProfile::kSettingsChanged : 0;
         });
         if (problem.empty()) PostMessage(B_QUIT_REQUESTED);
-        else fProblem->SetText(problem.c_str());
+        else {
+            fProblem->SetText(problem.c_str());
+            AnnounceText(problem);
+        }
     }
 
 private:
@@ -111,8 +120,12 @@ void EditSearchEngine(std::shared_ptr<SharedProfile> profile, BMessenger near, C
 
 void FetchSearchEngine(std::shared_ptr<SharedProfile> profile, BMessenger near, const OpenSearchLink& link, BWebKitView* view)
 {
+    std::vector<std::string> accepted;
+    if (profile) accepted = profile->Read([&](const Profile& kept) {
+        return kept.AcceptedCertificates(linkprivacy::HostOf(link.url), std::time(nullptr));
+    });
     GetWithSession(view, link.url, "application/opensearchdescription+xml, application/xml;q=0.9, text/xml;q=0.9",
-        kMaxOpenSearchBytes, [profile = std::move(profile), near, link](SessionResponse response) {
+        kMaxOpenSearchBytes, std::move(accepted), [profile = std::move(profile), near, link](SessionResponse response) {
             std::string error;
             std::optional<CustomEngine> engine;
             if (response.status == 200) engine = ParseOpenSearch(response.body, error);
@@ -131,20 +144,28 @@ SearchEnginePreferences::SearchEnginePreferences(std::shared_ptr<SharedProfile> 
 {
     fOpenTabFirst = new BCheckBox("open-tab-first", "Return goes to an open tab first", new BMessage(kOpenTabFirst));
     fOpenTabFirst->SetToolTip("When the page typed in the address field is open in a tab, Return shows that tab instead of loading the page again.");
+    fSuggest = new BCheckBox("search-suggestions", "Show suggestions from the search engine", new BMessage(kSuggest));
+    fSuggestNote = new BTextView("search-suggestions-hint");
+    fSuggestNote->MakeEditable(false);
+    fSuggestNote->MakeSelectable(false);
+    fSuggestNote->SetViewUIColor(B_PANEL_BACKGROUND_COLOR);
+    fSuggestNote->SetLowUIColor(B_PANEL_BACKGROUND_COLOR);
+    const rgb_color noteColor = tint_color(ui_color(B_PANEL_TEXT_COLOR), B_DARKEN_2_TINT);
+    fSuggestNote->SetFontAndColor(be_plain_font, B_FONT_ALL, &noteColor);
     auto* title = new BStringView("own-engines-title", "Your own search engines and site searches:");
     fList = new BColumnListView("own-search-engines", B_NAVIGABLE, B_FANCY_BORDER, true);
-    fList->AddColumn(new BStringColumn("Name", 150, 60, 400, B_TRUNCATE_END), 0);
-    fList->AddColumn(new BStringColumn("Keyword", 80, 50, 200, B_TRUNCATE_END), 1);
-    fList->AddColumn(new BStringColumn("Address", 260, 80, 900, B_TRUNCATE_MIDDLE), 2);
+    fList->AddColumn(new BStringColumn("Name", Scaled(150), Scaled(60), Scaled(400), B_TRUNCATE_END), 0);
+    fList->AddColumn(new BStringColumn("Keyword", Scaled(80), Scaled(50), Scaled(200), B_TRUNCATE_END), 1);
+    fList->AddColumn(new BStringColumn("Address", Scaled(260), Scaled(80), Scaled(900), B_TRUNCATE_MIDDLE), 2);
     fList->SetSelectionMode(B_SINGLE_SELECTION_LIST);
     // Rows stay in fEngines' order.
     fList->SetSortingEnabled(false);
     fList->SetSelectionMessage(new BMessage(kSelected));
     fList->SetInvocationMessage(new BMessage(kEdit));
-    fList->SetExplicitMinSize(BSize(470, 100));
+    fList->SetExplicitMinSize(ScaledListSize(470, 100));
     fEdit = new BButton("engine-edit", "Edit…", new BMessage(kEdit));
     fRemove = new BButton("engine-remove", "Remove…", new BMessage(kRemove));
-    fDefault = new BButton("engine-default", "Make Default", new BMessage(kUsual));
+    fDefault = new BButton("engine-default", "Make default", new BMessage(kUsual));
     auto hint = [](const char* name, const char* text) {
         auto* view = new BStringView(name, text);
         view->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
@@ -152,6 +173,8 @@ SearchEnginePreferences::SearchEnginePreferences(std::shared_ptr<SharedProfile> 
     };
     BLayoutBuilder::Group<>(this)
         .Add(fOpenTabFirst)
+        .Add(fSuggest)
+        .Add(fSuggestNote)
         .AddStrut(2)
         .Add(title)
         .Add(fList)
@@ -169,6 +192,7 @@ void SearchEnginePreferences::AttachedToWindow()
 {
     BGroupView::AttachedToWindow();
     fOpenTabFirst->SetTarget(this);
+    fSuggest->SetTarget(this);
     fList->SetTarget(this);
     for (BButton* button : {static_cast<BButton*>(FindView("engine-add")), fEdit, fRemove, fDefault}) button->SetTarget(this);
     if (fProfile) fProfile->AddListener(BMessenger(this));
@@ -194,14 +218,17 @@ void SearchEnginePreferences::Refresh()
     if (!fProfile) return;
     std::vector<CustomEngine> engines;
     std::string usual;
-    bool openTabFirst = false;
+    bool openTabFirst = false, suggest = false;
     fProfile->Read([&](const Profile& profile) {
         for (const auto& [id, engine] : profile.customEngines) engines.push_back(engine);
         usual = profile.searchEngine;
         openTabFirst = profile.openTabFirst;
+        suggest = profile.searchSuggestions;
     });
     std::sort(engines.begin(), engines.end(), [](const auto& a, const auto& b) { return a.name < b.name; });
     fOpenTabFirst->SetValue(openTabFirst ? B_CONTROL_ON : B_CONTROL_OFF);
+    fSuggest->SetValue(suggest ? B_CONTROL_ON : B_CONTROL_OFF);
+    if (const auto note = SearchSuggestionsNote(SuggestionSearchEngine(false)); note != fSuggestNote->Text()) fSuggestNote->SetText(note.c_str());
     if (engines == fEngines && usual == fUsual) return;
     const auto* before = Selected();
     const std::string selected = before ? before->id : std::string();
@@ -240,6 +267,15 @@ void SearchEnginePreferences::MessageReceived(BMessage* message)
         fProfile->Change([&](Profile& profile) -> uint32 {
             if (profile.openTabFirst == on) return 0;
             profile.openTabFirst = on;
+            return SharedProfile::kSettingsChanged;
+        });
+        break;
+    }
+    case kSuggest: {
+        const bool on = fSuggest->Value() == B_CONTROL_ON;
+        fProfile->Change([&](Profile& profile) -> uint32 {
+            if (profile.searchSuggestions == on) return 0;
+            profile.searchSuggestions = on;
             return SharedProfile::kSettingsChanged;
         });
         break;

@@ -75,6 +75,48 @@ averages a scaled desktop down to its logical size, so neither shows whether
 text is sharp. `tools/bench/fbgrab.py` dumps the real frame buffer with
 `nvscanout --dump` and crops it.
 
+## Composited air/OS desktops
+
+When `is_composited_desktop()` reports an active compositor, Summit uses
+WebKit's shared frames. The direct Mesa target described below refers to
+the display. Only app_server knows where to composite the window, including
+when it moves, becomes translucent or appears in a preview.
+
+WebKit sends the changed rectangles in each frame. The view rounds them
+outward to logical coordinates and redraws those parts. The first frame
+and frames without damage information redraw the whole view. Set
+`SUMMIT_SWAPCHAIN_TRACE=1` to compare the rectangles in the
+`Summit present` and view draw messages.
+
+Summit asks the Game Kit for `B_NO_DIRECT_CONNECTION` at construction so
+app_server can rely on view updates. With a direct connection it compared
+the window's whole buffer with a copy for each frame, also while the page
+was still. An older Game Kit may still create a connection; Summit then
+ignores it. Without the desktop query or with compositing off, the existing
+presentation rules apply.
+
+Two more things differ on a composited desktop:
+
+- **The frame clock.** Summit's compositing thread asks app_server where the
+  display is in its refresh (`BScreen::GetScanTiming()`, once a second while
+  frames are made) and starts its frames as a scan starts, at the whole
+  number of refreshes nearest to 60 a second. On a clock of its own a page
+  drifts across the blank on a display that is not exactly 60 Hz, and each
+  time it does a frame is repeated or skipped. Displays whose driver reports
+  no blanks keep the old clock. `SUMMIT_FRAME_SCAN=0` turns this off.
+- **Covered windows.** app_server lets a composited window draw all of its
+  buffer whatever lies over it, so nothing tells Summit that a window is
+  covered (#619). It looks at the windows in front itself: once a second
+  while its window is not the active one and the page draws, every four
+  seconds otherwise, twice a second while it is covered. As elsewhere, a
+  page used through the MCP server in the last minute keeps drawing. A
+  see-through window (`B_TRANSPARENT_WINDOW`) does
+  not count as a cover.
+
+The MCP server's `graphics` tool says which case a page is in:
+`compositedDesktop` for the view, `displayRefreshMs` and
+`frameStartsAfterScan` for the page's process.
+
 ## Frames straight into the screen (issue #16, 2 October 2026)
 
 Even with every copy above trimmed, a frame at 200% still went from the GPU

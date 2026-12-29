@@ -9,6 +9,7 @@
 #include "Browser.h"
 #include "Protections.h"
 
+#include "core/LogText.h"
 #include "core/RequestOtr.h"
 
 #include <fstream>
@@ -47,7 +48,8 @@ OffTheRecordVisit::~OffTheRecordVisit()
     // Its cookies, storage and cache go with the session (the last page
     // holding it has gone).
     if (session) {
-        g_message("Summit: an off-the-record visit ended");
+        if (log::Names())
+            g_message("Summit: an off-the-record visit ended");
         g_object_unref(session);
     }
 }
@@ -100,7 +102,8 @@ void Browser::askOffTheRecord(Tab& tab, const std::string& url, const char* reas
 {
     if (!tab.fView)
         return;
-    g_message("Summit: asking to visit a site off the record (%s)", reason);
+    if (log::Names())
+        g_message("Summit: asking to visit a site off the record (%s)", log::Plain(reason));
     // A token no page knows: the prompt's links act only in this tab, for this prompt.
     std::random_device random;
     char token[33];
@@ -129,7 +132,7 @@ void Browser::askOffTheRecord(Tab& tab, const std::string& url, const char* reas
         + Escape("Off the record is not invisible: your network, employer or internet provider can still see which sites you visit.")
         + "</p></main></body></html>";
     // Under about:blank, so that nothing records the site's address (#345).
-    webkit_web_view_load_alternate_html(tab.fView, html.c_str(), "about:blank#off-the-record", nullptr);
+    loadSafetyPage(tab, html, "about:blank#off-the-record");
 }
 
 void Browser::startOffTheRecord(Tab& tab, const std::string& url)
@@ -139,13 +142,14 @@ void Browser::startOffTheRecord(Tab& tab, const std::string& url)
         return;
     auto visit = std::make_shared<OffTheRecordVisit>();
     visit->site = site;
-    visit->session = webkit_network_session_new_ephemeral();
+    visit->session = makeSession(SessionKind::OffTheRecord);
     // What private sessions get: tracking prevention, cookies, hardened mode,
-    // the network settings, the protections, the downloads (as private ones).
+    // the protections, the downloads (as private ones).
     setUpSession(visit->session);
     std::erase_if(fOtrVisits, [](const auto& weak) { return weak.expired(); });
     fOtrVisits.push_back(visit);
-    g_message("Summit: a tab went off the record");
+    if (log::Names())
+        g_message("Summit: a tab went off the record");
     moveTabToVisit(tab, std::move(visit), url);
 }
 
@@ -181,7 +185,8 @@ void Browser::endOffTheRecord(Tab& tab, const std::string& url)
 {
     if (!tab.fOtr)
         return;
-    g_message("Summit: an off-the-record tab %s", url.empty() ? "ended its visit" : "left its site");
+    if (log::Names())
+        g_message("Summit: an off-the-record tab %s", url.empty() ? "ended its visit" : "left its site");
     moveTabToVisit(tab, nullptr, url.empty() ? homeUrl() : url);
 }
 

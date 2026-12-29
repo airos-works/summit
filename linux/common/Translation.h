@@ -19,6 +19,8 @@
 // page's own text. No page text leaves the computer.
 #pragma once
 
+#include "core/TranslationModels.h"
+
 #include <wpe/webkit.h>
 
 #include <atomic>
@@ -29,11 +31,6 @@
 #include <optional>
 #include <string>
 #include <vector>
-
-namespace summit {
-struct TranslationModel;
-struct TranslationModelFile;
-}
 
 namespace summit::desktop {
 
@@ -98,6 +95,21 @@ public:
     static std::vector<std::string> languages();
     static std::string languageName(const std::string& code);
 
+    // The language packs (#952), as air/OS's Preferences: got ahead of time
+    // or removed. One download at a time; it goes on when Preferences close,
+    // and what went wrong with the last stays until the next or a removal.
+    struct PackDownload {
+        std::string code; // the language, "" for none
+        uint64_t bytes = 0, total = 0;
+        std::string error;
+    };
+    std::vector<summit::LanguagePack> packs() const;
+    const PackDownload& packDownload() const { return fPack; }
+    void downloadPack(const std::string& code);
+    void cancelPack();
+    // The text to show: how much is free, or why it stays.
+    std::string removePack(const std::string& code);
+
     // Translate Text… and Translate Selection (#334, as air/OS's
     // TranslateWindow): text translated on this computer with the same
     // models and translator as pages. from: the text's language, "" to
@@ -161,6 +173,7 @@ private:
 
     // The translator: the hidden page, its downloads, its answers.
     uint64_t prepareModels(const std::vector<summit::TranslationModel>& route, bool localOnly = false);
+    static std::string Prepare(Work&, bool localOnly, const std::function<void(uint64_t bytes, uint64_t total)>& progress);
     void cancelTranslator();
     void startView();
     void configure();
@@ -180,6 +193,8 @@ private:
     uint64_t fTranslationTab = 0;
     uint64_t fJob = 0;
     std::shared_ptr<Work> fWork;
+    std::shared_ptr<Work> fPackWork;
+    PackDownload fPack;
     WebKitWebView* fView = nullptr;
     WebKitNetworkSession* fSession = nullptr;
     std::string fOrigin;

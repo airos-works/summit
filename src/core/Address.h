@@ -13,9 +13,15 @@ struct Address {
     // A search: the text it looks for (what was typed, or a bang's site
     // search). A bang (#624): its site's name.
     std::string terms = {}, bang = {};
+    // The https:// is Summit's: a name that was typed without a scheme.
+    bool guessed = false;
 };
 std::string Trim(std::string_view text);
 std::string PercentEncode(std::string_view text);
+// What Ctrl+Enter makes of the text (#824): www.word.com of one word, else ""
+// (the text is then what Enter makes of it): with a dot, a space, a scheme, a
+// port or anything else that is not part of a name, it is left alone.
+std::string WordAddress(std::string_view text);
 // Convert an absolute native path to a URL, preserving directory separators.
 std::string FileURL(std::string_view path);
 std::string EscapeHTML(std::string_view text);
@@ -23,6 +29,17 @@ std::string EscapeHTML(std::string_view text);
 // a private, Tor or container tab (hidden), whose addresses stay out of
 // logs (the MCP server's logs tool keeps the last lines).
 std::string LogAddress(std::string_view address, bool hidden);
+// What to load for an address that was typed or opened (#1016). One without a
+// scheme goes over https first like an http link, with the same step back to
+// http when https fails there. mayUseHttp: the engine does that for http
+// addresses, and the host is not known to have https (Profile::OpenedOverHttps);
+// else it stays https. A port of its own stays as well: the engine leaves such
+// http addresses alone.
+std::string AddressToLoad(const Address&, bool mayUseHttp);
+// The address "Try Again" loads after a page failed: what was asked for
+// (http), if that failed as the https address the engine tried in its place.
+// Else the address that failed.
+std::string AddressToTryAgain(std::string_view asked, std::string_view failed);
 // Text that is not an address is searched for with the chosen engine.
 struct SearchEngine {
     std::string id, name, urlTemplate, keyword;
@@ -72,6 +89,9 @@ std::string DisplayText(std::string_view text, size_t maxCharacters);
 // An address as the address field shows it while it is not edited (#434):
 // without user name and password, and without bidi and invisible characters.
 std::string DisplayAddress(std::string_view url);
+// https://user:password@host/ as https://host/: what history keeps, so that
+// no password is stored with it.
+std::string WithoutUserInfo(std::string_view url);
 // Whether a page's origin has a private connection: https, a file, or this
 // computer (http://localhost, 127.0.0.1, [::1]). Passwords are saved and
 // filled only there (#415), cards only there (AutoFill).

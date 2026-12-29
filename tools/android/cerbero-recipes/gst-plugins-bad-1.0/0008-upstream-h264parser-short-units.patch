@@ -1,0 +1,27 @@
+From c8812e542690e937db3879998dadd9b2234e9c11 Mon Sep 17 00:00:00 2001
+From: GStreamer developers <gstreamer@localhost>
+Date: Thu, 10 Dec 2026 00:00:00 +0000
+Subject: [PATCH] h264parser-short-units: upstream's change
+
+Upstream's commit, in 1.28.10. Drop with that version.
+
+---
+diff --git a/gst-libs/gst/codecparsers/gsth264parser.c b/gst-libs/gst/codecparsers/gsth264parser.c
+index 4b151f5b6ecd5d453a60693a3f175410b3a8b167..dbe1dd5813c3107910460e3563ac9f440b8fc27a 100644
+--- a/gst-libs/gst/codecparsers/gsth264parser.c
++++ b/gst-libs/gst/codecparsers/gsth264parser.c
+@@ -1588,7 +1588,13 @@ gst_h264_parser_identify_nalu (GstH264NalParser * nalparser,
+     off2--;
+ 
+   nalu->size = off2;
+-  if (nalu->size < 2)
++  /* Other than the end of sequence and end of stream NAL units, which were
++   * handled above and consist only of their header, a NAL unit must contain
++   * at least one byte of payload after its header. That header is four bytes
++   * long for prefix and slice extension NAL units and one byte for all
++   * others. Callers compute the payload size as nalu->size -
++   * nalu->header_bytes, and that would underflow for a shorter NAL unit. */
++  if (nalu->size <= nalu->header_bytes)
+     return GST_H264_PARSER_BROKEN_DATA;
+ 
+   GST_DEBUG ("Complete nal found. Off: %d, Size: %d", nalu->offset, nalu->size);

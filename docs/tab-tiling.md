@@ -17,6 +17,9 @@ entry in the strip until they are separated.
   side for two and in a grid for three or four.
 - **Window › Tiling › Tile with Previous Tab**: the selected tab with the
   one before it in the strip (Vivaldi's Page Tiling button).
+- **Split View** typed in the address field does the same, and separates the
+  tabs again; **Next Pane** and **Previous Pane** are there while tabs are
+  tiled.
 - **Dragging a tab onto another tab in the strip** (Split View), in the
   horizontal strip or the vertical one: while the pointer is over the middle
   half of another tab, that tab is marked (a wash and an outline of the
@@ -37,7 +40,7 @@ entry in the strip until they are separated.
   below the left one of two side-by-side tiles, the tab goes under it and
   the right one keeps the whole height. A tile dragged onto another edge of
   its own tiling moves there.
-- **Link menu › Open Link in Tiled Tab** opens the link in a new tab to the
+- **Link menu › Open Link in Tiled Tab** (Linux: **Open Link in ▸**) opens the link in a new tab to the
   right of the page; **Open Link in Tiled Follower Tab** does too and turns
   on follower mode.
 

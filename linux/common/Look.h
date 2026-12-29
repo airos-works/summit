@@ -84,6 +84,11 @@ public:
     // Changes the tab's host's tweaks; false when they are not kept (a
     // private window, an off-the-record visit, not a web page).
     bool changeTweak(Tab&, const std::function<void(summit::PageTweak&)>&);
+    // Reset Site: all of them go, which can be undone for a while.
+    void resetTweak(Tab&);
+    void saveSiteScript(Tab&, const std::string& host, const std::string& source, bool enabled, bool inPrivate);
+    void runSiteScript(Tab&);
+    std::string scriptError(const Tab&) const;
     // The text size the tab's page gets (1 for none), multiplied into its zoom.
     double textFactor(const std::string& url) const;
     // Edit Text: the page's designMode on or off (this page only).
@@ -101,6 +106,7 @@ public:
     void mediaCommand(Tab&, const std::string& command);
 
 private:
+    bool changeTweak(const std::string& host, const std::function<void(summit::PageTweak&)>&);
     struct TabState {
         // Website colours: the colour shown, and whether the page gave it.
         std::optional<uint32_t> color;
@@ -112,6 +118,8 @@ private:
         double time = -1, duration = -1;
         bool paused = true, session = false, video = false;
         bool editing = false;
+        uint64_t scriptRequest = 0;
+        std::string scriptError, scriptURL;
         std::string editingURL;
         std::string counts, countsURL;
     };
@@ -139,15 +147,15 @@ private:
     // Each host's sheet and script now (shared by every page's manager)
     // and their sources.
     struct HostContent {
-        std::string sheetSource, scriptSource;
+        std::string sheetSource;
+        summit::PageTweakScriptParts scriptSources;
         WebKitUserStyleSheet* sheet = nullptr;
-        WebKitUserScript* script = nullptr;
+        WebKitUserScript *own = nullptr, *page = nullptr; // Summit's world, the page's
     };
     std::map<std::string, HostContent> fHosts;
     bool fHostsBuilt = false;
     bool fUsedWebsiteColors = false;
     std::shared_ptr<bool> fAlive = std::make_shared<bool>(true);
-    std::vector<WebKitUserScript*> fWorlds;
 };
 
 } // namespace summit::desktop

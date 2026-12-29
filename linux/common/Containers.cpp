@@ -8,7 +8,10 @@
 // reach Browser::containersChanged).
 #include "Browser.h"
 
+#include "core/ContainerHistory.h"
 #include "core/ContainerRules.h"
+#include "core/LinkPrivacy.h"
+#include "core/LogText.h"
 
 #include <nlohmann/json.hpp>
 
@@ -35,6 +38,13 @@ constexpr int64_t kRouteRetrySeconds = 10;
 int64_t MonotonicSeconds()
 {
     return g_get_monotonic_time() / G_USEC_PER_SEC;
+}
+
+// Why the engine could not do it.
+std::string Problem(const nlohmann::json& answer)
+{
+    auto why = answer.find("error");
+    return why != answer.end() && why->is_string() ? why->get<std::string>() : std::string("no answer");
 }
 
 bool sSafeModeRequested = false;
@@ -94,10 +104,8 @@ uint32_t Browser::createContainer(const std::string& name, const std::string& co
         && found->get<int64_t>() <= UINT32_MAX)
         id = static_cast<uint32_t>(found->get<int64_t>());
     if (!id) {
-        if (error) {
-            auto why = answer.find("error");
-            *error = why != answer.end() && why->is_string() ? why->get<std::string>() : std::string("no answer");
-        }
+        if (error)
+            *error = Problem(answer);
         return 0;
     }
     // The list now (its event may still be on its way): a tab can open in it at once.
@@ -105,7 +113,7 @@ uint32_t Browser::createContainer(const std::string& name, const std::string& co
     return id;
 }
 
-bool Browser::updateContainer(uint32_t id, const std::string& name, const std::string& color, const std::string& icon)
+bool Browser::updateContainer(uint32_t id, const std::string& name, const std::string& color, const std::string& icon, std::string* error)
 {
     if (!fExtensions || !findContainer(id))
         return false;
@@ -118,7 +126,9 @@ bool Browser::updateContainer(uint32_t id, const std::string& name, const std::s
         request["icon"] = icon;
     const auto answer = fExtensions->hostRequest(request);
     if (!answer.contains("container")) {
-        g_warning("Summit: containers: could not change container %u: %s", id, answer.dump().c_str());
+        g_warning("Summit: containers: could not change container %u: %s", id, log::Private(answer.dump()));
+        if (error)
+            *error = Problem(answer);
         return false;
     }
     // A temporary container the user changed is kept, as air/OS's.
@@ -131,21 +141,26 @@ bool Browser::updateContainer(uint32_t id, const std::string& name, const std::s
     return true;
 }
 
-void Browser::removeContainer(uint32_t id)
+bool Browser::removeContainer(uint32_t id, std::string* error)
 {
     if (!id || !fExtensions)
-        return;
+        return false;
     const auto answer = fExtensions->hostRequest({ { "op", "removeContainer" }, { "container", id } });
     if (!answer.contains("container")) {
-        g_warning("Summit: containers: could not remove container %u: %s", id, answer.dump().c_str());
+        g_warning("Summit: containers: could not remove container %u: %s", id, log::Private(answer.dump()));
         // One the engine no longer has: the browser forgets it too.
-        if (!findContainer(id))
+        if (!findContainer(id)) {
             forgetContainer(id);
-        return;
+            return true;
+        }
+        if (error)
+            *error = Problem(answer);
+        return false;
     }
     // Its event closes its tabs and forgets it; here too if it is still on its way.
     if (findContainer(id))
         containersChanged("removed", id);
+    return true;
 }
 
 void Browser::forgetContainer(uint32_t id)
@@ -159,6 +174,8 @@ void Browser::forgetContainer(uint32_t id)
         changed = true;
     }
     changed |= std::erase(fProfile.temporaryContainers, id) > 0;
+    if (fContainerHistories)
+        fContainerHistories->Removed(id);
     fTemporaryMade.erase(id);
     // Its closed tabs would reopen outside it.
     if (temporary)
@@ -182,7 +199,7 @@ uint32_t Browser::newTemporaryContainer()
     std::string error;
     const uint32_t id = createContainer(name, summit::TemporaryContainerColor(random()), summit::kTemporaryContainerIcon, &error);
     if (!id) {
-        g_warning("Summit: could not make a temporary container: %s", error.c_str());
+        g_warning("Summit: could not make a temporary container: %s", log::Private(error));
         return 0;
     }
     fTemporaryMade[id] = MonotonicSeconds();
@@ -242,13 +259,18 @@ void Browser::reopenInContainer(Tab& tab, int64_t choice)
     const std::string url = tab.restorableURL();
     const bool pinned = tab.fPinned;
     const std::string pinTarget = tab.fPinTarget;
+    const std::string pinID = tab.fPinID;
     Tab* opened = openInContainer(window, choice, url, &tab, &tab == window.selected());
     if (!opened)
         return;
     // Chosen by the user: a website rule does not move its first page away.
     opened->fRouted = true;
-    if (pinned)
-        setPinned(*opened, true, pinTarget);
+    if (pinned && window.pinsOn() && !pinID.empty())
+        window.pinToContainer(tab, *opened);
+    else if (pinned) {
+        markPinned(*opened, true, pinTarget);
+        opened->fPinID = pinID;
+    }
     StripChange quiet(window, {});
     window.closeTabs({ id });
 }
@@ -412,12 +434,16 @@ void Browser::removeUnusedTemporaryContainers()
     // and while no normal window is open: running in the background, or
     // before the restored windows open at the start.
     const bool normalWindow = std::any_of(fWindows.begin(), fWindows.end(), [](auto& window) { return !window->isPrivate() && window->webApp().empty(); });
+    for (const auto& window : fWindowsToRestore)
+        held.emplace_back(window.containers.begin(), window.containers.end());
     if (fKeepSavedSession || fAutomation || !normalWindow) {
         std::set<uint32_t> kept;
         for (const auto& window : fProfile.windows)
             kept.insert(window.containers.begin(), window.containers.end());
         held.push_back(std::move(kept));
     }
+    // And the downloads that need them.
+    held.push_back(fDownloads->containers());
     const int64_t now = MonotonicSeconds();
     const std::vector<std::pair<uint32_t, int64_t>> made(fTemporaryMade.begin(), fTemporaryMade.end());
     const auto unused = summit::UnusedTemporaryContainers(fProfile.temporaryContainers, held, made, now, kTemporaryGraceSeconds);
@@ -507,6 +533,17 @@ void Browser::rememberClosedContainers(bool window, const std::vector<uint32_t>&
         expireClosedTemporaryTabs();
 }
 
+void Browser::loadClosedContainers()
+{
+    const int64_t now = MonotonicSeconds();
+    for (const auto& session : fProfile.closedSessions)
+        for (const auto& tab : session.tabs)
+            if (tab.closedPlace && tab.closedPlace->container)
+                fClosedContainers[session.window ? tab.closedWindowTabID : session.id] = { tab.closedPlace->container, now };
+    // A temporary container's are gone after a quit; a crash left them (#634).
+    dropClosedTabs([this](uint32_t container, int64_t) { return isTemporaryContainer(container); });
+}
+
 uint32_t Browser::closedContainer(uint64_t key)
 {
     auto found = fClosedContainers.find(key);
@@ -545,7 +582,7 @@ void Browser::prepareTemporaryContainers()
                 fProfile.temporaryContainers.push_back(made);
                 fTemporaryMade[made] = MonotonicSeconds();
             } else
-                g_warning("Summit: could not make temporary container \"%s\" again: %s", copy.name.c_str(), error.c_str());
+                g_warning("Summit: could not make temporary container \"%s\" again: %s", log::Private(copy.name), log::Private(error));
         }
         g_message("Summit: removing last run's temporary container %u", id);
         removeContainer(id);
@@ -621,7 +658,7 @@ bool Browser::routeToContainer(Tab& tab, const std::string& url, bool redirect, 
     if (!userStarted && tab.fLastRoute && now - tab.fLastRoute < kRouteRetrySeconds)
         return true;
     tab.fLastRoute = now;
-    g_message("Summit: containers: %s opens in container %u", summit::ContainerRuleSite(url).c_str(), id);
+    g_message("Summit: containers: %s opens in container %u", log::Site(summit::ContainerRuleSite(url)), id);
     // The tab closes when it showed nothing yet (a new tab, a link from
     // another application).
     const bool blank = !tab.fCanGoBack && !tab.fCanGoForward
@@ -644,9 +681,6 @@ bool Browser::routeToContainer(Tab& tab, const std::string& url, bool redirect, 
                 window->closeTabs({ tab->fId });
             } else {
                 // The address field shows the tab's own page again.
-                if (tab->fView)
-                    if (const char* uri = webkit_web_view_get_uri(tab->fView))
-                        tab->fUrl = uri;
                 browser.changed(*tab, AddressChanged);
             }
             return;
@@ -663,6 +697,52 @@ bool Browser::takeSafeModeStart()
         return false;
     fSafeModeTaken = true;
     return true;
+}
+
+bool Browser::openLastSessionFirst()
+{
+    finishRestoring();
+    // Safe Mode keeps the session until it is asked for.
+    if (fAutomation || fKeepSavedSession || !sessionWindowOpener)
+        return false;
+    // The windows saveSession() saves.
+    auto anyNormal = [this] {
+        return std::any_of(fWindows.begin(), fWindows.end(), [](auto& w) { return !w->isPrivate() && w->webApp().empty() && !w->fSmall; });
+    };
+    if (anyNormal())
+        return false;
+    auto session = savedSession();
+    if (session.empty())
+        return false;
+    fSessionTaken = true;
+    openSessionWindows(std::move(session), false);
+    return anyNormal();
+}
+
+bool Browser::openLastSessionWith(const std::string& startPage)
+{
+    if (!openLastSessionFirst())
+        return false;
+    // The start saved it with the session the last time, perhaps under the
+    // address it leads to.
+    for (const auto& window : fWindows)
+        for (const auto& tab : window->tabs())
+            if (tab->restorableURL() == startPage || summit::linkprivacy::SameSite(tab->restorableURL(), startPage))
+                return true;
+    if (auto* window = outsideWindow())
+        window->newTab(startPage, false);
+    return true;
+}
+
+Window* Browser::newNormalWindow()
+{
+    openWaitingSession();
+    if (!windowFactory)
+        return nullptr;
+    fOpeningOrdinary = true;
+    Window* window = windowFactory(false);
+    fOpeningOrdinary = false;
+    return window;
 }
 
 void Browser::savedSessionOpened()
@@ -710,10 +790,9 @@ void Browser::showSafeModeNotice(Window& window)
                 return;
             // The windows of the last session, beside the Safe Mode one; the
             // session is the windows open from now on.
-            const auto windows = browser.fProfile.windows;
+            const auto windows = browser.openableSession();
             browser.fKeepSavedSession = false;
-            if (browser.sessionWindowsOpener)
-                browser.sessionWindowsOpener(windows);
+            browser.openSessionWindows(windows, false);
             browser.saveSoon();
             // The windows hold their temporary containers now.
             browser.scheduleTemporaryCheck();

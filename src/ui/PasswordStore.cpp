@@ -1,3 +1,4 @@
+#include "WatchedKeyStore.h"
 #include "PasswordStore.h"
 #include "SecretVault.h"
 #include <openssl/crypto.h>
@@ -65,7 +66,7 @@ struct Hints {
 Hints ReadHints()
 {
     Hints hints;
-    BKeyStore store;
+    WatchedKeyStore store;
     BKey key;
     BMessage record;
     if (store.GetKey(kKeyring, B_KEY_TYPE_GENERIC, kReuseKey, key) == B_OK && key.Data()) {
@@ -101,7 +102,7 @@ void WriteHints(const Hints& hints)
     BMallocIO flat;
     if (record.Flatten(&flat) != B_OK) return;
     BKey key(B_KEY_PURPOSE_GENERIC, kReuseKey, nullptr, static_cast<const uint8*>(flat.Buffer()), flat.BufferLength());
-    BKeyStore store;
+    WatchedKeyStore store;
     store.AddKeyring(kKeyring);
     BKey old;
     if (store.GetKey(kKeyring, B_KEY_TYPE_GENERIC, kReuseKey, old) == B_OK) store.RemoveKey(kKeyring, old);
@@ -149,7 +150,7 @@ namespace PasswordStore {
 std::vector<SavedAccount> Accounts(const std::string& origin, bool* complete)
 {
     std::vector<SavedAccount> accounts;
-    BKeyStore store;
+    WatchedKeyStore store;
     uint32 cookie = 0;
     BPasswordKey key;
     status_t status;
@@ -179,7 +180,7 @@ std::string Save(const std::string& origin, const std::string& username, const s
     // Sealed before it reaches the key store (#420); never stored in the clear.
     const std::string sealed = vault::Seal(password, PasswordContext(origin, username));
     if (sealed.empty()) return vault::Locked() ? "Saved passwords are locked: enter your primary password first." : "The password could not be encrypted.";
-    BKeyStore store;
+    WatchedKeyStore store;
     // The keyring is made on first use; it exists from then on.
     store.AddKeyring(kKeyring);
     Remove(origin, username);
@@ -230,7 +231,7 @@ void NoteReuseHints(const std::vector<SavedAccount>& accounts)
 
 bool Remove(const std::string& origin, const std::string& username)
 {
-    BKeyStore store;
+    WatchedKeyStore store;
     BPasswordKey key;
     if (store.GetKey(kKeyring, B_KEY_TYPE_PASSWORD, origin.c_str(), username.c_str(), false, key) != B_OK) return false;
     if (store.RemoveKey(kKeyring, key) != B_OK) return false;
@@ -244,7 +245,7 @@ size_t SealLegacy()
 {
     std::vector<SavedAccount> clear;
     {
-        BKeyStore store;
+        WatchedKeyStore store;
         uint32 cookie = 0;
         BPasswordKey key;
         while (store.GetNextKey(kKeyring, B_KEY_TYPE_PASSWORD, B_KEY_PURPOSE_WEB, cookie, key) == B_OK)
@@ -301,7 +302,7 @@ namespace {
 std::vector<SavedPasskey> Passkeys()
 {
     std::vector<SavedPasskey> passkeys;
-    BKeyStore store;
+    WatchedKeyStore store;
     uint32 cookie = 0;
     BKey key;
     // A keyring that does not exist yet (no passkey was ever made) answers
@@ -325,7 +326,7 @@ size_t SealLegacy()
     // in the record's "sealed" field.
     struct Clear { std::unique_ptr<BKey> key; std::unique_ptr<BMessage> record; };
     std::vector<Clear> clear;
-    BKeyStore store;
+    WatchedKeyStore store;
     {
         uint32 cookie = 0;
         BKey key;
@@ -374,7 +375,7 @@ bool Remove(const std::string& site, const std::string& credential)
 {
     // Found by enumeration, as Passkeys() does: keystore_server asks the
     // user once per kind of access, and listing already asked.
-    BKeyStore store;
+    WatchedKeyStore store;
     uint32 cookie = 0;
     BKey key;
     while (store.GetNextKey(kPasskeyKeyring, B_KEY_TYPE_GENERIC, B_KEY_PURPOSE_WEB, cookie, key) == B_OK) {

@@ -1,15 +1,16 @@
 // A private window's download while it runs (linux/common/PrivateDownload,
 // #787, #788).
 #include "common/PrivateDownload.h"
+#include "TestPosix.h"
 
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include <sys/xattr.h>
-#include <unistd.h>
 
 using summit::desktop::PrivateDownload;
 namespace fs = std::filesystem;
@@ -47,12 +48,31 @@ size_t Count(const fs::path& folder)
 
 int main()
 {
-    char name[] = "/tmp/summit-private-download-XXXXXX";
-    const fs::path root = mkdtemp(name);
+    const fs::path root = summit::MakeTestFolder("summit-private-download");
+    if (root.empty()) return 1;
     const fs::path downloads = root / "Downloads", other = root / "Other";
     fs::create_directories(downloads);
     fs::create_directories(other);
     std::string error;
+
+    {
+        const auto requested = other / (std::string(237, 'x') + ".pdf");
+        const auto next = summit::desktop::NumberedFile(requested, 2);
+        Check(next == other / (std::string(236, 'x') + " (2).pdf"), "reserve space for the counter and the temporary suffix");
+        const auto partial = next.string() + ".wkdownload";
+        Write(partial, "bytes");
+        Check(Read(partial) == "bytes", "the network process can create the numbered partial file");
+        std::error_code ignored;
+        fs::remove(partial, ignored);
+
+        const auto longName = other / (std::string(239, 'a') + "海.pdf");
+        Check(summit::desktop::NumberedFile(longName, 1) == other / (std::string(239, 'a') + ".pdf"),
+            "an initial suggestion leaves room for the partial file");
+        auto item = PrivateDownload::Create(other);
+        Write(item->file(), "saved");
+        Check(item->keep(longName, true, error) == longName && Read(longName) == "saved", "an explicit file choice stays intact");
+        fs::remove(longName);
+    }
 
     {
         auto one = PrivateDownload::Create(downloads);
@@ -86,6 +106,37 @@ int main()
     Check(PrivateDownload::FolderFor(other / "file", downloads) == downloads, "on the same disk: where the next start looks");
     Check(PrivateDownload::FolderFor("/proc/file", downloads) == "/proc", "on another disk: beside the file");
     Check(!PrivateDownload::Create(root / "missing"), "no folder, no download there");
+
+    // A complete file on its way to another disk (#985).
+    {
+        const fs::path stick = root / "Stick";
+        fs::create_directories(stick / ".summit-private-00000000000000aa"); // of one that ended
+        const std::string text(3 << 20, 'x');
+        Write(other / "whole", text);
+        std::atomic<bool> stop { false };
+        error.clear();
+        auto copy = PrivateDownload::Copy(other / "whole", stick, stop, error);
+        Check(copy && error.empty() && Read(copy->file()) == text, "the file is copied");
+        Check(Count(stick) == 1 && fs::exists(other / "whole"), "beside nothing left from before, and the first is still there");
+        Write(stick / "name.bin", "mine");
+        const auto kept = copy ? copy->keep(stick / "name.bin", false, error) : fs::path();
+        copy.reset();
+        Check(kept == stick / "name (2).bin" && Read(stick / "name.bin") == "mine" && Count(stick) == 2, "a file with its name stays");
+        stop = true;
+        Check(!PrivateDownload::Copy(other / "whole", stick, stop, error) && error.empty() && Count(stick) == 2, "stopped: no error, nothing left");
+        stop = false;
+        // As on a full disk.
+        signal(SIGXFSZ, SIG_IGN);
+        rlimit before { }, small { };
+        getrlimit(RLIMIT_FSIZE, &before);
+        small = { 1 << 20, before.rlim_max };
+        setrlimit(RLIMIT_FSIZE, &small);
+        Check(!PrivateDownload::Copy(other / "whole", stick, stop, error) && !error.empty() && Count(stick) == 2, "no room: an error, nothing left");
+        setrlimit(RLIMIT_FSIZE, &before);
+        error.clear();
+        Check(!PrivateDownload::Copy(other / "whole", root / "missing", stop, error) && !error.empty(), "no folder: an error");
+        fs::remove(other / "whole");
+    }
 
     // Another Summit that runs keeps its own; once it is killed they go.
     int ready[2];

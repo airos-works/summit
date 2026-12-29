@@ -85,6 +85,11 @@ class UpdateCheck(private val context: Context, private val activeWindow: () -> 
     }
     val now = System.currentTimeMillis()
     if (!manual) {
+      val wait = SummitCore.scheduledConnectionWait()
+      if (wait > 0) {
+        main.postDelayed(tick, wait * 1000)
+        return
+      }
       val last = AndroidSettings.long(context, LAST_CHECK)
       val saved = AndroidSettings.long(context, NEXT_CHECK)
       val next = deadline(now, last, saved) { SummitCore.updateCheckDelaySeconds(true) }

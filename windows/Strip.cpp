@@ -1,4 +1,6 @@
 #include "Browser.h"
+#include "core/SpaceTheme.h"
+#include "SpaceThemes.h"
 #include <windowsx.h>
 #include <WebKit/WKPage.h>
 
@@ -33,7 +35,7 @@ bool Window::vertical() const { return app.profile.verticalTabs && !fullscreen &
 
 int Window::sideWidth() const
 {
-    if (!vertical()) return 0;
+    if (!vertical() || (reveal.hides() && !reveal.shown().side)) return 0;
     if (app.profile.verticalTabsCollapsed) return px(kSideCollapsed);
     RECT client {};
     GetClientRect(hwnd, &client);
@@ -50,8 +52,11 @@ void Window::setVertical(bool on)
         window->stripScroll = 0;
         window->revealSelected = true;
         window->showBars();
+        if (!window->compact && !window->fullscreen)
+            SetWindowPos(window->hwnd, nullptr, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         window->layout();
         window->invalidate();
+        window->tidyPins();
     }
     app.schedule();
 }
@@ -61,6 +66,9 @@ void Window::setVertical(bool on)
 void Window::layoutStrip()
 {
     stripItems.clear();
+    pinItems.clear();
+    pinsBehind.clear();
+    pinLine = {};
     if (IsRectEmpty(&stripRect)) return;
     const bool narrow = vertical() && app.profile.verticalTabsCollapsed;
     auto dc = GetDC(hwnd);
@@ -70,7 +78,8 @@ void Window::layoutStrip()
     std::vector<Place> places;
     std::vector<int64_t> folders;
     for (const auto& item : strip.tabs) {
-        if (!item.pinned) break;
+        if (!item.pinned || pinsOn()) break; // the profile's: PinStrip.cpp
+        if (const auto* pin = findTab(item.id); pin && !inStrip(*pin)) continue;
         // In the sidebar a folder is one tile, where its first pin is.
         const bool folder = item.folder && vertical();
         if (!folder) places.push_back({ item.id, true });
@@ -80,11 +89,16 @@ void Window::layoutStrip()
         }
     }
     // A collapsed group shows its header, and the selected tab.
-    for (const auto& row : strip.Rows(selected ? selected->id : 0)) places.push_back({ row.header ? -row.id : row.id, false, false, row.depth });
+    for (const auto& row : strip.Rows(selected ? selected->id : 0)) {
+        const auto* item = row.header ? nullptr : findTab(row.id);
+        if (row.header ? shownMembers(row.id).empty() : item && !inStrip(*item)) continue;
+        places.push_back({ row.header ? -row.id : row.id, false, false, row.depth });
+    }
     if (vertical()) {
         const int left = stripRect.left + px(6), right = stripRect.right - px(6);
         const int tile = px(kTile), columns = std::max(1, (right - left) / tile);
         int y = stripRect.top - stripScroll, column = 0;
+        if (pinsOn()) y = layoutPins(left, right, y, narrow);
         bool pins = false;
         for (const auto& place : places) {
             RECT rect;
@@ -112,7 +126,8 @@ void Window::layoutStrip()
         if (pins) y += tile;
         stripLength = y + stripScroll - stripRect.top;
     } else {
-        int fixed = 0, loose = 0;
+        const int start = pinsOn() ? layoutPinsAcross(0, stripRect.right - stripRect.left) : 0;
+        int fixed = start, loose = 0;
         std::vector<int> widths;
         for (const auto& place : places) {
             int width = 0;
@@ -123,10 +138,22 @@ void Window::layoutStrip()
             widths.push_back(width);
         }
         const int room = stripRect.right - stripRect.left;
-        const int each = loose ? std::clamp((room - fixed) / loose, px(76), px(232)) : 0;
-        int x = stripRect.left - stripScroll;
+        int each = loose ? std::clamp((room - fixed) / loose, px(76), px(232)) : 0, wider = 0;
+        if (heldTabs.width && (room != heldTabs.room || size_t(loose) > heldTabs.fewest)) heldTabs = {}; // or a new tab
+        heldTabs.fewest = std::min(heldTabs.fewest, size_t(loose));
+        if (heldTabs.width && loose) {
+            each = std::min(each, heldTabs.width);
+            // The last one was closed: the one before it ends where that did.
+            if (const int space = heldTabs.end - fixed; heldTabs.end && size_t(loose) < heldTabs.count) {
+                each = std::clamp(space / loose, px(76), px(232));
+                if (each < px(232)) wider = std::max(0, space - each * loose);
+            }
+        }
+        for (auto& item : stripItems) OffsetRect(&item.rect, stripRect.left - stripScroll, 0);
+        OffsetRect(&pinLine, stripRect.left - stripScroll, 0);
+        int x = stripRect.left - stripScroll + start;
         for (size_t i = 0; i < places.size(); ++i) {
-            const int width = widths[i] ? widths[i] : each;
+            const int width = widths[i] ? widths[i] : each + (wider-- > 0 ? 1 : 0);
             StripItem item { places[i].key, { x, stripRect.top, x + width, stripRect.bottom }, {}, {} };
             if (places[i].key > 0 && !places[i].pinned) {
                 item.close = { item.rect.right - px(28), item.rect.top, item.rect.right - px(4), item.rect.bottom };
@@ -154,6 +181,7 @@ void Window::layoutStrip()
     }
     if (const int by = scroll - stripScroll) {
         stripScroll = scroll;
+        OffsetRect(&pinLine, vertical() ? 0 : -by, vertical() ? -by : 0);
         for (auto& item : stripItems)
             for (RECT* r : { &item.rect, &item.close, &item.audio })
                 if (!IsRectEmpty(r)) OffsetRect(r, vertical() ? 0 : -by, vertical() ? -by : 0);
@@ -163,6 +191,7 @@ void Window::layoutStrip()
 int64_t Window::stripKey(int64_t id) const
 {
     const auto* entry = strip.Find(id);
+    if (const auto* item = pinsOn() && entry && entry->pinned ? findTab(id) : nullptr) return pinItemOf(item->pin);
     return entry && entry->folder && vertical() ? -entry->folder : id;
 }
 
@@ -178,12 +207,57 @@ bool Window::scrollStrip(int delta, POINT screen)
 {
     ScreenToClient(hwnd, &screen);
     if (!PtInRect(&stripRect, screen)) return false;
+    scrollStripTo(stripScroll - MulDiv(delta, px(90), WHEEL_DELTA));
+    return true;
+}
+
+void Window::scrollStripTo(int position)
+{
     const int view = vertical() ? stripRect.bottom - stripRect.top : stripRect.right - stripRect.left;
-    const int next = std::clamp(stripScroll - MulDiv(delta, px(90), WHEEL_DELTA), 0, std::max(0, stripLength - view));
+    const int next = std::clamp(position, 0, std::max(0, stripLength - view));
     if (next != stripScroll) {
         stripScroll = next;
         layoutStrip();
         invalidate();
+    }
+}
+
+// Wait for release before selecting a tab. A finger that moves is scrolling
+// the row or sidebar, even when it started over a close button (#906).
+bool Window::touchStrip(UINT message, WPARAM w, LPARAM l)
+{
+    const auto id = GET_POINTERID_WPARAM(w);
+    POINT point { GET_X_LPARAM(l), GET_Y_LPARAM(l) };
+    ScreenToClient(hwnd, &point);
+    if (message == WM_POINTERDOWN) {
+        POINTER_INPUT_TYPE type;
+        if (!PtInRect(&stripRect, point) || !GetPointerType(id, &type) || type != PT_TOUCH) return false;
+        if (stripTouch.id) {
+            stripTouch.moved = true;
+            return true;
+        }
+        closeCard();
+        stripTouch = { id, point, stripScroll, GetTickCount64() };
+        return true;
+    }
+    if (!stripTouch.id || id != stripTouch.id) return false;
+    if (message == WM_POINTERCAPTURECHANGED || IS_POINTER_CANCELED_WPARAM(w)) {
+        stripTouch = {};
+        return true;
+    }
+    const int dx = point.x - stripTouch.start.x, dy = point.y - stripTouch.start.y;
+    if (std::max(std::abs(dx), std::abs(dy)) > px(6)) stripTouch.moved = true;
+    if (stripTouch.moved) scrollStripTo(stripTouch.scroll - (vertical() ? dy : dx));
+    if (message == WM_POINTERUP) {
+        const auto touch = std::exchange(stripTouch, {});
+        if (!touch.moved && PtInRect(&stripRect, touch.start)) {
+            if (GetTickCount64() - touch.time >= 550)
+                stripMouse(WM_RBUTTONUP, touch.start);
+            else {
+                stripMouse(WM_LBUTTONDOWN, touch.start);
+                stripMouse(WM_LBUTTONUP, touch.start);
+            }
+        }
     }
     return true;
 }
@@ -212,7 +286,7 @@ void Window::paintGroup(const Painter& paint, const Colors& color, const StripIt
 // A folder of pinned tabs: the icons of its first four.
 void Window::paintFolder(const Painter& paint, const Colors& color, const StripItem& item)
 {
-    const auto pins = strip.Pins(-item.key);
+    const auto pins = shownMembers(-item.key);
     const bool here = tab() && std::ranges::find(pins, tab()->id) != pins.end(), hot = hoverItem == item.key, joins = drag.join == item.key;
     const RECT area = item.rect;
     const int size = px(12), gap = px(3), half = size + (gap + 1) / 2;
@@ -220,6 +294,7 @@ void Window::paintFolder(const Painter& paint, const Colors& color, const StripI
     const RECT box { middle - half - px(4), centre - half - px(4), middle + half + px(4), centre + half + px(4) };
     if (here || hot) paint.fill(area, here ? color.bar : color.over, px(8));
     if (here) paint.fill({ area.left, area.top + px(6), area.left + px(3), area.bottom - px(6) }, color.accent, px(1));
+    if (highContrast) paint.frame(area, here ? color.accent : color.ink, px(here ? 3 : 1));
     paint.fill(box, joins ? mix(color.strip, color.accent, 35) : mix(here ? color.bar : hot ? color.over : color.strip, color.ink, 12), px(6));
     for (size_t i = 0; i < std::min<size_t>(pins.size(), 4); ++i) {
         const int x = middle + (i % 2 ? (gap + 1) / 2 : -half), y = centre + (i / 2 ? (gap + 1) / 2 : -half);
@@ -231,8 +306,13 @@ void Window::paintFolder(const Painter& paint, const Colors& color, const StripI
     if (joins) paint.frame(area, color.accent, px(2));
 }
 
-void Window::paintTab(const Painter& paint, const Colors& color, const StripItem& item, Tab& shown)
+void Window::paintTab(const Painter& paint, const Colors& usual, const StripItem& item, Tab& shown)
 {
+    auto color = tab() == &shown ? barColors() : usual;
+    if (highContrast && tab() == &shown) {
+        color.bar = color.over = color.accent;
+        color.ink = color.soft = color.accent = GetSysColor(COLOR_HIGHLIGHTTEXT);
+    }
     const auto* entry = strip.Find(shown.id);
     if (!entry) return;
     const bool here = tab() == &shown, side = vertical(), narrow = side && app.profile.verticalTabsCollapsed;
@@ -259,6 +339,8 @@ void Window::paintTab(const Painter& paint, const Colors& color, const StripItem
         if (!side && here) panel.bottom += px(8);
         paint.fill(panel, here ? color.bar : color.over, px(8));
     }
+    // Where every surface has the window's colour, only a line shows where a tab ends.
+    if (highContrast && !here && drag.join != item.key) paint.frame(area, color.ink, px(1));
     if (here) {
         if (side) paint.fill({ area.left, area.top + px(6), area.left + px(3), area.bottom - px(6) }, color.accent, px(1));
         else paint.fill({ area.left + px(10), area.top, area.right - px(10), area.top + px(2) }, color.accent);
@@ -268,12 +350,22 @@ void Window::paintTab(const Painter& paint, const Colors& color, const StripItem
         if (side) paint.fill({ area.left + (here ? px(4) : 0), area.top, area.left + (here ? px(6) : px(3)), area.bottom }, tint);
         else paint.fill({ area.left, area.bottom - px(3), area.right, area.bottom - px(1) }, tint);
     }
+    // A sleeping tab: its icon is faded, its title only as far as it can be
+    // read on what is behind it (#1252); not at all in high contrast.
+    const auto behind = here ? color.bar : hoverItem == item.key ? color.over : together ? mix(color.strip, color.bar, 60) : color.strip;
+    const auto* theme = side && !here && hoverItem != item.key ? sideTheme() : nullptr;
+    const auto sleeping = [&](COLORREF ink) {
+        // On a theme what can be read is known for the whole sidebar.
+        if (faded && theme) return mix(behind, color.ink, theme->sleeping());
+        const auto rgb = [](COLORREF each) { return uint32_t(GetRValue(each) << 16 | GetGValue(each) << 8 | GetBValue(each)); };
+        return faded && !highContrast ? mix(ink, behind, int((1 - ReadableFade({ rgb(ink), .6 }, rgb(behind))) * 100)) : ink;
+    };
     const int size = px(16), middle = (area.top + area.bottom - size) / 2;
     const bool centred = entry->pinned || narrow;
     int x = centred ? (area.left + area.right - size) / 2 : area.left + px(group && side ? 14 : 10);
     if (shown.loading && shown.page) paint.text({ x, middle, x + size, middle + size }, icons, color.accent, L"\uE72C");
     else if (auto bitmap = icon(shown, size)) paint.icon(bitmap, size, x, middle, faded ? 110 : 255);
-    else paint.text({ x - px(2), middle, x + size + px(2), middle + size }, icons, color.soft, L"\uE80F");
+    else paint.text({ x - px(2), middle, x + size + px(2), middle + size }, icons, faded && !highContrast ? mix(color.soft, behind, 40) : color.soft, L"\uE80F");
     // A debugging client acts in it (docs/mcp.md).
     if (std::ranges::find(remoteTabs, shown.id) != remoteTabs.end()) {
         const RECT dot { x - px(4), middle - px(4), x + px(5), middle + px(5) };
@@ -311,33 +403,44 @@ void Window::paintTab(const Painter& paint, const Colors& color, const StripItem
     }
     const int right = IsRectEmpty(&item.audio) ? area.right - px(29) : item.audio.left;
     const auto ink = here ? color.ink : color.soft;
-    paint.text({ x, area.top, right, area.bottom }, smallFont, faded ? mix(ink, here ? color.bar : color.strip, 40) : ink, title.c_str(), DT_LEFT);
+    paint.text({ x, area.top, right, area.bottom }, smallFont, sleeping(ink), title.c_str(), DT_LEFT);
     if (!IsRectEmpty(&item.audio)) paint.text(item.audio, tinyIcons, ink, shown.muted ? L"\uE74F" : L"\uE767");
     if (here || hoverItem == item.key || area.right - area.left > px(120)) {
-        POINT point;
-        GetCursorPos(&point);
-        ScreenToClient(hwnd, &point);
-        if (hoverItem == item.key && PtInRect(&item.close, point)) paint.fill(inset(item.close, px(3), px(side ? 5 : 5)), mix(color.over, color.ink, 18), px(4));
-        paint.text(item.close, font, color.soft, L"×");
+        paintClose(paint, color, item);
     }
+}
+void Window::paintClose(const Painter& paint, const Colors& color, const StripItem& item)
+{
+    POINT point;
+    GetCursorPos(&point);
+    ScreenToClient(hwnd, &point);
+    if (hoverItem == item.key && PtInRect(&item.close, point)) paint.fill(inset(item.close, px(3), px(5)), mix(color.over, color.ink, 18), px(4));
+    paint.text(item.close, font, color.soft, L"×");
 }
 
 void Window::paintStrip(const Painter& paint, const Colors& color)
 {
     if (!IsRectEmpty(&sideRect)) {
-        paint.fill(sideRect, color.strip);
+        paintSide(paint, sideRect);
         paint.fill({ sideRect.right - 1, sideRect.top, sideRect.right, sideRect.bottom }, mix(color.strip, color.ink, 14));
         if (!IsRectEmpty(&liveLine)) paint.fill(liveLine, mix(color.strip, color.ink, 14));
     }
     const int saved = SaveDC(paint.dc);
     IntersectClipRect(paint.dc, stripRect.left, stripRect.top - px(1), stripRect.right, stripRect.bottom + px(vertical() ? 0 : 1));
+    const auto* themed = vertical() ? sideTheme() : nullptr;
     for (const auto& item : stripItems) {
         if (!vertical() && (item.rect.right < stripRect.left || item.rect.left > stripRect.right)) continue;
         if (vertical() && (item.rect.bottom < stripRect.top || item.rect.top > stripRect.bottom)) continue;
-        if (item.folder) paintFolder(paint, color, item);
+        const auto here = themed ? sideColors(&item.rect) : color;
+        if (item.pin >= 0) paintPin(paint, here, item);
+        else if (item.folder) paintFolder(paint, here, item);
         else if (item.group()) {
-            if (const auto* group = strip.FindGroup(-item.key)) paintGroup(paint, color, item, *group);
-        } else if (auto* shown = findTab(item.key)) paintTab(paint, color, item, *shown);
+            if (const auto* group = strip.FindGroup(-item.key)) paintGroup(paint, here, item, *group);
+        } else if (auto* shown = findTab(item.key)) paintTab(paint, here, item, *shown);
+    }
+    if (!IsRectEmpty(&pinLine)) {
+        const auto here = themed ? sideColors(&pinLine) : color;
+        paint.fill(pinLine, mix(here.strip, here.ink, highContrast ? 100 : 20));
     }
     // Also while something from another application is over it.
     if (drag.moving || !IsRectEmpty(&drag.marker)) paint.fill(drag.marker, color.accent, px(1));
@@ -350,9 +453,10 @@ void Window::paintStrip(const Painter& paint, const Colors& color)
 // be put before, drag.group the group it would be in.
 void Window::dropPlace(POINT point, bool rested)
 {
+    if (dropPinPlace(point)) return;
     // Over the middle of another tab for a moment: the two go side by side.
     const auto joined = std::exchange(drag.join, 0);
-    if (const auto* over = drag.key > 0 ? stripHit(point) : nullptr; over && over->key > 0 && over->key != drag.key && !strip.Find(over->key)->pinned) {
+    if (const auto* over = drag.key > 0 ? stripHit(point) : nullptr; over && over->key > 0 && over->pin < 0 && over->key != drag.key && !strip.Find(over->key)->pinned) {
         const bool side = vertical();
         const int from = side ? over->rect.top : over->rect.left, length = side ? over->rect.bottom - over->rect.top : over->rect.right - over->rect.left;
         const int at = side ? point.y : point.x;
@@ -405,6 +509,7 @@ void Window::dropPlace(POINT point, bool rested)
         }
     };
     for (const auto& item : stripItems) {
+        if (item.pin >= 0) continue;
         const auto* here = item.key < 0 ? nullptr : strip.Find(item.key);
         // Pins move among the pins, the others after them.
         if ((item.folder || (here && here->pinned)) != pin) continue;
@@ -445,10 +550,17 @@ void Window::endDrag(bool drop)
 {
     auto done = std::exchange(drag, {});
     KillTimer(hwnd, joinTimer);
+    dragScroll(false);
     hideDropPanel();
     if (!done.key && !done.resizing) return;
     if (GetCapture() == hwnd) ReleaseCapture();
-    if (done.moving && drop && !done.resizing && done.join < 0) {
+    barDrag = {};
+    tidyPins();
+    if (const auto* moved = done.moving && drop && done.key > 0 && !privateMode ? findTab(done.key) : nullptr; moved && dropOnBar(done.now, { moved->record })) {
+        // A bookmark of it.
+    } else if (RECT client; done.moving && drop && done.pin && GetClientRect(hwnd, &client) && PtInRect(&client, done.now) && !PtInRect(&pageRect, done.now)) {
+        pinCommand(*done.pin);
+    } else if (done.moving && drop && !done.resizing && done.join < 0) {
         if (auto* moved = findTab(done.key)) putInFolder(*moved, -done.join);
     } else if (done.moving && drop && !done.resizing && (done.join || done.tile)) {
         auto* moved = findTab(done.key);
@@ -483,6 +595,24 @@ void Window::endDrag(bool drop)
     invalidate();
 }
 
+// Before a tab is closed by the mouse.
+void Window::holdTabs(const StripItem& item)
+{
+    const auto* closing = strip.Find(item.key);
+    if (vertical() || !closing || closing->pinned) return;
+    size_t count = 0;
+    for (const auto& other : stripItems) if (const auto* tab = other.key > 0 ? strip.Find(other.key) : nullptr; tab && !tab->pinned) ++count;
+    const bool last = stripItems.back().key == item.key;
+    heldTabs = { int(item.rect.right - item.rect.left), last ? int(item.rect.right) + stripScroll - int(stripRect.left) : 0, int(stripRect.right - stripRect.left), count, count };
+}
+
+void Window::releaseTabs()
+{
+    if (!std::exchange(heldTabs, {}).width) return;
+    layout();
+    invalidate();
+}
+
 // Mouse messages of the strip and the sidebar's edge; true when they were
 // for them.
 bool Window::stripMouse(UINT msg, POINT point)
@@ -507,16 +637,24 @@ bool Window::stripMouse(UINT msg, POINT point)
         if (drag.key) {
             drag.now = point;
             if (!drag.moving && (std::abs(point.x - drag.start.x) >= GetSystemMetricsForDpi(SM_CXDRAG, dpi) + px(2)
-                    || std::abs(point.y - drag.start.y) >= GetSystemMetricsForDpi(SM_CYDRAG, dpi) + px(2))) drag.moving = true;
+                    || std::abs(point.y - drag.start.y) >= GetSystemMetricsForDpi(SM_CYDRAG, dpi) + px(2))) {
+                drag.moving = true;
+                pinTip(0);
+                // It may go to the page or to another window: with a tab.
+                if (const auto pin = pinAt(drag.key); !pin.empty() && drag.key > 0) usePin(pin);
+            }
             if (drag.moving) {
                 dragOverPage(point);
-                if (drag.tile) drag.marker = {}, drag.join = 0;
+                barDrag = {};
+                if (drag.tile || (drag.key > 0 && !privateMode && barPlace(point))) drag.marker = {}, drag.join = 0, drag.pin.reset();
                 else dropPlace(point);
+                dragScroll(false);
                 invalidate();
             }
             return true;
         }
         if (onEdge) SetCursor(LoadCursorW(nullptr, IDC_SIZEWE));
+        if (point.y < 0 || point.y >= stripRect.bottom) releaseTabs();
         const auto* item = stripHit(point);
         const auto key = item ? item->key : 0;
         if (key != hoverItem || item) {
@@ -525,6 +663,7 @@ bool Window::stripMouse(UINT msg, POINT point)
             InvalidateRect(hwnd, &stripRect, FALSE);
             if (entered) {
                 cardHover(key);
+                pinTip(key);
                 TRACKMOUSEEVENT tracking { sizeof(tracking), TME_LEAVE, hwnd };
                 TrackMouseEvent(&tracking);
             }
@@ -548,7 +687,8 @@ bool Window::stripMouse(UINT msg, POINT point)
         drag.before = tab() ? tab()->id : 0;
         SetCapture(hwnd);
         // As in other browsers a tab comes forward when it is pressed.
-        if (item->key > 0) selectTab(item->key);
+        // A pin when it is let go: to move one is not to load it.
+        if (item->key > 0 && item->pin < 0) selectTab(item->key);
         return true;
     }
     if (msg == WM_LBUTTONUP && (drag.key || drag.resizing)) {
@@ -556,7 +696,10 @@ bool Window::stripMouse(UINT msg, POINT point)
         const bool moved = drag.moving, resized = drag.resizing;
         endDrag(true);
         if (resized) app.schedule();
-        else if (!moved && key < 0) {
+        else if (!moved && pinRowAt(key)) {
+            if (key < 0) chooseFolder(key);
+            else selectTab(key);
+        } else if (!moved && key < 0) {
             if (const auto* group = strip.FindGroup(-key)) collapse(group->id, !group->collapsed);
             else if (strip.FindFolder(-key)) openPanel(key, true);
         }
@@ -564,7 +707,7 @@ bool Window::stripMouse(UINT msg, POINT point)
     }
     const auto* item = stripHit(point);
     if (!item) {
-        // The empty part: a double click opens a tab, a right click its menu.
+        // In the sidebar a double click opens a tab. The caption handles its own clicks.
         const bool empty = PtInRect(&stripRect, point) || (PtInRect(&sideRect, point) && !hit(point))
             || (!vertical() && point.y < stripRect.bottom && point.y >= 0 && !hit(point) && !fullscreen);
         if (!empty) return false;
@@ -579,10 +722,15 @@ bool Window::stripMouse(UINT msg, POINT point)
     if (msg == WM_LBUTTONUP) {
         auto* target = findTab(key);
         if (target && PtInRect(&item->audio, point)) mute(*target, !target->muted);
-        else if (target && PtInRect(&item->close, point)) closeByUser(target);
+        else if (target && PtInRect(&item->close, point)) {
+            holdTabs(*item);
+            closeByUser(target);
+        }
     } else if (msg == WM_MBUTTONUP) {
-        if (key > 0) closeByUser(findTab(key));
-        else closeGroup(-key);
+        if (key > 0) {
+            holdTabs(*item);
+            closeByUser(findTab(key));
+        } else if (item->pin < 0) closeGroup(-key);
     } else if (msg == WM_RBUTTONUP) {
         ClientToScreen(hwnd, &point);
         itemMenu(key, point);

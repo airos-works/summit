@@ -42,7 +42,7 @@ struct SyncPage : std::enable_shared_from_this<SyncPage> {
                 desktop::Browser::shared().syncSignInReady = [weak] {
                     auto state = weak.lock();
                     if (!state || !gtk_widget_get_mapped(GTK_WIDGET(state->page))) return;
-                    auto* dialog = gtk_widget_get_ancestor(GTK_WIDGET(state->page), ADW_TYPE_PREFERENCES_DIALOG);
+                    auto* dialog = gtk_widget_get_ancestor(GTK_WIDGET(state->page), ADW_TYPE_DIALOG);
                     if (dialog) adw_dialog_close(ADW_DIALOG(dialog));
                 };
             }
@@ -128,12 +128,12 @@ struct SyncPage : std::enable_shared_from_this<SyncPage> {
 };
 }
 
-void AddSyncPage(AdwPreferencesDialog* dialog)
+void AddSyncPage(AdwDialog* dialog)
 {
     auto* page = ADW_PREFERENCES_PAGE(adw_preferences_page_new());
     adw_preferences_page_set_title(page, "Sync");
     adw_preferences_page_set_name(page, "sync");
-    adw_preferences_page_set_icon_name(page, "emblem-synchronizing-symbolic");
+    adw_preferences_page_set_icon_name(page, "network-transmit-receive-symbolic");
     auto state = std::make_shared<SyncPage>(page);
     state->refresh();
     state->timer = g_timeout_add(250, +[](gpointer data) -> gboolean {
@@ -143,6 +143,6 @@ void AddSyncPage(AdwPreferencesDialog* dialog)
     }, state.get());
     g_object_set_data_full(G_OBJECT(page), "sync-state", new std::shared_ptr<SyncPage>(state),
         [](gpointer data) { delete static_cast<std::shared_ptr<SyncPage>*>(data); });
-    adw_preferences_dialog_add(dialog, page);
+    AddPreferencesPage(dialog, page);
 }
 } // namespace summit::gnome

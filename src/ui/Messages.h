@@ -1,6 +1,7 @@
 #pragma once
 #include <SupportDefs.h>
 namespace summit {
+constexpr uint32 kFinishHistorySwipe = 'swpe';
 constexpr uint32 kNavigate = 'navi';
 constexpr uint32 kNewTab = 'ntab';
 constexpr uint32 kCreateTabOnApp = 'atap';
@@ -17,8 +18,15 @@ constexpr uint32 kScrollToTop = 'sctp', kScrollToBottom = 'scbt';
 constexpr uint32 kBackForwardMenu = 'bfmn';
 constexpr uint32 kGoToHistoryItem = 'gthi';
 constexpr uint32 kReload = 'reld';
+constexpr uint32 kStopLoading = 'rlst';
+constexpr uint32 kReloadOrStop = 'rlos'; // the toolbar's button
 constexpr uint32 kHome = 'home';
 constexpr uint32 kFocusAddress = 'fadr';
+// The keyboard goes back to the page (Escape in the tabs or the bookmarks bar).
+constexpr uint32 kFocusPage = 'fcpg';
+// The tab strip or the bookmarks bar has the keyboard on an item: its name
+// ("text") for the status line; without it the keyboard left (#1049).
+constexpr uint32 kStripItemFocused = 'sifc';
 // The address field's text changed (BTextControl modification message).
 constexpr uint32 kAddressModified = 'admo';
 constexpr uint32 kAddressUndo = 'adun', kAddressRedo = 'adre';
@@ -103,10 +111,26 @@ constexpr uint32 kClearSiteDataRequest = 'pcld';
 // data, history and choices; and a window's sites open in tabs ("site",
 // "window" its messenger, "closed" when it goes) for Forget when closed.
 constexpr uint32 kForgetSite = 'pfgs';
+// Before the data goes the site's pages end (BrowserWindowSiteStopping.cpp).
+// The application asks every normal window, "step" by step ("token", "site"),
+// and each answers with kSiteStepDone ("token", "step").
+constexpr uint32 kSiteStep = 'fgst';
+constexpr uint32 kSiteStepDone = 'fgsd';
+enum : int32 {
+    kSiteProcesses, // answers "process" (int32): those with other sites' tabs
+    kSiteStop, // "process": the ones of every window
+    kSiteStart,
+};
 constexpr uint32 kOpenSites = 'opst';
 // To the application: a window let go of pages (tabs closed or unloaded), so
 // the engine's free memory is given back a few seconds later (#620).
 constexpr uint32 kPagesReleased = 'pgrl';
+// To the application: a tab's page (view) gave way to another one; what it
+// asked is over (#1236).
+constexpr uint32 kPageLeft = 'pglf';
+// To the application: a tab went to another window; its page was "view" and is
+// "to" now.
+constexpr uint32 kPageMoved = 'pgmv';
 // Edit › Copy Clean Link and the address field's (#324); the tab menu's Forget This Site… ("id").
 constexpr uint32 kCopyCleanLink = 'cpcl';
 // Edit › Copy Address, Copy as Markdown and Copy Link with Highlight (#644,
@@ -318,6 +342,8 @@ constexpr uint32 kDropPages = 'drpg';
 // To the application: extension packages dropped on "window" ("refs").
 constexpr uint32 kDropExtension = 'drex';
 constexpr uint32 kDuplicateTab = 'dtab';
+// A key chosen for a command without a menu item: "command", its id.
+constexpr uint32 kRunCommand = 'rcmd';
 constexpr uint32 kCloseOtherTabs = 'cotb';
 constexpr uint32 kReloadTab = 'rtbx';
 // A crashed web process's report (CrashReporter.h), from the reporter to the
@@ -352,6 +378,12 @@ constexpr uint32 kOpenLinkInNewWindow = 'olnw';
 constexpr uint32 kOpenLinkInNewPrivateWindow = 'olnp';
 constexpr uint32 kOpenLinkInNewTorWindow = 'oltw';
 constexpr uint32 kCopyText = 'cptx';
+// A file was read or written in a thread (FileWork.h): "text" for the status
+// line, or "error".
+constexpr uint32 kFileWorkDone = 'fwdn';
+// To the application: the profile could not be saved ("error"), or it was
+// after that ("").
+constexpr uint32 kSavingTrouble = 'svtr';
 constexpr uint32 kDownloadLink = 'dlnk';
 constexpr uint32 kSaveLinkAs = 'slas';
 constexpr uint32 kSaveLinkAsChosen = 'slac';
@@ -466,8 +498,12 @@ constexpr uint32 kAddSearchEngine = 'adse';
 // Tabs of the other devices (#725, BrowserWindowSyncTabs.cpp). "action":
 // "open", "send", "forget", "arrived", "show", "dismiss", "devices".
 constexpr uint32 kSyncTabsCommand = 'sytb';
-// View › New Live Folder… (#737).
+// File › New Live Folder… (#737).
 constexpr uint32 kNewLiveFolder = 'nlvf';
 // File › Import from Another Browser… (#726, BrowserImportWindow.h).
 constexpr uint32 kImportFromBrowser = 'imfb';
+// The answer to "Send the form again?" (#912).
+constexpr uint32 kFormResendAnswer = 'frsa';
+// Copy Image of a page's menu (#954).
+constexpr uint32 kCopyImage = 'cpim';
 }

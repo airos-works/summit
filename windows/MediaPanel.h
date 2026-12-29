@@ -3,6 +3,13 @@
 #include "Browser.h"
 
 namespace summit::win {
+// Windows' own media controls (#828, SystemMedia.cpp): beside the volume, on
+// the lock screen and for the media keys. changed: a tab began or stopped to
+// sound, or went. awake: a tab that one of the buttons was just pressed for.
+void systemMediaChanged();
+bool systemMediaAwake(const Tab&);
+void endSystemMedia();
+
 
 // Media Controls (docs/browser-ui.md): what plays, or was paused, in the
 // tabs of a window. The player of a tab is found and driven by the shared

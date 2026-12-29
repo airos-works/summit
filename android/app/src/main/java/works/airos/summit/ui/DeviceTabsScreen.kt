@@ -1,7 +1,6 @@
 package works.airos.summit.ui
 
 import android.text.format.DateUtils
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -62,7 +61,6 @@ internal fun DeviceTabsScreen(browser: Browser, onSync: () -> Unit, onOpen: () -
       devices = browser.deviceTabs.devices()
     }
   }
-  BackHandler(onBack = onDone)
   Column(Modifier.fillMaxSize()) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
       IconButton(onClick = onDone) { Icon(SummitIcons.Back, "Back") }

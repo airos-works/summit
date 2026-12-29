@@ -1,0 +1,25 @@
+diff --git a/Source/WebKit/UIProcess/win/WebView.cpp b/Source/WebKit/UIProcess/win/WebView.cpp
+--- a/Source/WebKit/UIProcess/win/WebView.cpp
++++ b/Source/WebKit/UIProcess/win/WebView.cpp
+@@ -339,9 +339,11 @@
+     m_page->setURLSchemeHandlerForScheme(RemoteInspectorProtocolHandler::create(*m_page), "inspector"_s);
+ #endif
+ 
++#if !USE(SUMMIT)
+     // FIXME: Initializing the tooltip window here matches WebKit win, but seems like something
+     // we could do on demand to save resources.
+     initializeToolTipWindow();
++#endif // Summit makes it with the first text: a page without a tip needs no window.
+ 
+     // Initialize the top level parent window and register it with the WindowMessageBroadcaster.
+     windowAncestryDidChange();
+@@ -1098,5 +1100,9 @@
+ 
+ void WebView::setToolTip(const String& toolTip)
+ {
++#if USE(SUMMIT)
++    if (!m_toolTipWindow && !toolTip.isEmpty())
++        initializeToolTipWindow();
++#endif
+     if (!m_toolTipWindow)
+         return;

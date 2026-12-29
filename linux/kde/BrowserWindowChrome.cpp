@@ -8,6 +8,8 @@
 #include <QAction>
 #include <QApplication>
 #include <QDragMoveEvent>
+#include <QGuiApplication>
+#include <QHBoxLayout>
 #include <QLabel>
 #include <QLayout>
 #include <QLineEdit>
@@ -16,12 +18,16 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QProgressBar>
+#include <QScreen>
 #include <QStyle>
 #include <QTimer>
 #include <QToolBar>
+#include <QToolButton>
 #include <QVariantAnimation>
+#include <QWidgetAction>
 
 #include <cmath>
+#include <utility>
 
 using summit::desktop::Browser;
 
@@ -138,6 +144,12 @@ bool BrowserWindow::bookmarksBarWanted() const
         && !browser().profile().verticalTabs;
 }
 
+// Pop-ups and web apps have the menu of their toolbar's button alone.
+bool BrowserWindow::menuBarWanted() const
+{
+    return m_showMenuBar->isChecked() && (!m_model || (m_model->type() != "popup" && m_model->webApp().empty()));
+}
+
 // What of the bars and the tabs shows now.
 void BrowserWindow::showChromeParts()
 {
@@ -146,7 +158,7 @@ void BrowserWindow::showChromeParts()
     const bool top = shown.top && !m_fullscreenPage && !m_barsAway;
     const bool tabs = !m_fullscreenPage && m_model->type() != "popup" && m_model->webApp().empty();
     const bool vertical = browser().profile().verticalTabs;
-    menuBar()->setVisible(top && menuBar()->property("showMenuBar").toBool());
+    menuBar()->setVisible(top && menuBarWanted());
     m_tabRow->parentWidget()->setVisible(top && tabs && !vertical);
     m_toolbar->setVisible(top);
     m_bookmarksBar->setVisible(top && bookmarksBarWanted() && !browser().profile().bookmarks.Bar().children.empty());
@@ -202,7 +214,7 @@ void BrowserWindow::slideBars()
         picture.fill(palette().color(QPalette::Window));
         QPainter painter(&picture);
         const bool tabs = m_model->type() != "popup" && m_model->webApp().empty() && !browser().profile().verticalTabs;
-        for (const auto& [bar, shown] : { std::pair<QWidget*, bool> { menuBar(), menuBar()->property("showMenuBar").toBool() },
+        for (const auto& [bar, shown] : { std::pair<QWidget*, bool> { menuBar(), menuBarWanted() },
                  { m_tabRow->parentWidget(), tabs }, { m_toolbar, true },
                  { m_bookmarksBar, bookmarksBarWanted() && !browser().profile().bookmarks.Bar().children.empty() } })
             if (bar && shown)
@@ -248,11 +260,83 @@ void BrowserWindow::chromeChanged()
     // The focus does not stay in bars that go.
     if (!m_model->chromeShown().top && focusInChrome())
         focusPage();
+    // Focus Mode has the address field in the toolbar.
+    if (m_model->addressInSidebar() != m_addressAside)
+        updateTabLayout();
     slideBars();
     showChromeParts();
     revealSelectedTab();
     // Its cards are in the shown sidebar, else on the toolbar's button.
     mediaCardsChanged();
+}
+
+// Moves the toolbar to the vertical tabs' sidebar and back (#1036): Back,
+// Forward, Reload and the main menu, the address field under them. What the
+// menus have too has no room there, and extensions' buttons go into their
+// menu.
+void BrowserWindow::placeAddress()
+{
+    const bool aside = m_model && m_model->addressInSidebar();
+    if (aside == m_addressAside || !m_menuAction)
+        return;
+    // What is typed goes on after the move: the text stays, not selected.
+    if (m_address->hasFocus() && !m_movingAddress) {
+        m_movingAddress = true;
+        const int from = m_address->selectionStart(), length = m_address->selectionLength(), cursor = m_address->cursorPosition();
+        // Once its new place shows.
+        QTimer::singleShot(0, this, [this, from, length, cursor] {
+            m_address->setFocus();
+            if (from >= 0)
+                m_address->setSelection(from, length);
+            else
+                m_address->setCursorPosition(cursor);
+            m_movingAddress = false;
+        });
+    }
+    m_addressAside = aside;
+    hideSuggestions();
+    auto* bar = static_cast<QHBoxLayout*>(m_sideBar->layout());
+    auto* row = static_cast<QHBoxLayout*>(m_sideAddress->layout());
+    const QList<QAction*> fields { m_shieldAction, m_containerChipAction, m_siteChipAction, m_addressAction };
+    if (aside) {
+        m_toolbarActions = m_toolbar->actions();
+        const QList<QAction*> kept { m_back, m_forward, m_reload, m_actionMenu, m_stopAgent, m_captureAction, m_otrAction, m_downloadsAction };
+        for (QAction* action : std::as_const(m_toolbarActions))
+            if (auto* widget = m_toolbar->widgetForAction(action); !kept.contains(action) && !(widget && widget->objectName() == QLatin1String("torBadge")))
+                m_toolbar->removeAction(action);
+        // (Their widgets are free now; an action no longer shows or hides its own.)
+        for (QAction* action : fields) {
+            auto* widget = static_cast<QWidgetAction*>(action)->defaultWidget();
+            row->addWidget(widget, widget == m_address ? 1 : 0);
+            widget->setVisible(action->isVisible());
+            connect(action, &QAction::changed, m_sideAddress, [widget, action] { widget->setVisible(action->isVisible()); });
+        }
+        removeToolBar(m_toolbar);
+        bar->addWidget(m_toolbar, 1);
+        bar->addWidget(m_menuButton);
+        m_menuButton->show();
+        m_toolbar->installEventFilter(this);
+    } else {
+        m_toolbar->removeEventFilter(this);
+        for (QAction* action : fields) {
+            disconnect(action, &QAction::changed, m_sideAddress, nullptr);
+            row->removeWidget(static_cast<QWidgetAction*>(action)->defaultWidget());
+        }
+        bar->removeWidget(m_menuButton);
+        bar->removeWidget(m_toolbar);
+        insertToolBar(m_bookmarksBar, m_toolbar);
+        insertToolBarBreak(m_bookmarksBar);
+        const auto present = m_toolbar->actions();
+        QAction* before = nullptr;
+        for (auto it = m_toolbarActions.crbegin(); it != m_toolbarActions.crend(); before = *it++)
+            if (!present.contains(*it))
+                m_toolbar->insertAction(before, *it);
+    }
+    m_sideBar->setVisible(aside);
+    m_sideAddress->setVisible(aside);
+    updateInsecure();
+    extensionActionsChanged();
+    tintIcons();
 }
 
 void BrowserWindow::focusPage()
@@ -284,6 +368,69 @@ void BrowserWindow::resizeEvent(QResizeEvent* event)
     QMainWindow::resizeEvent(event);
     if (m_revealStrip)
         m_revealStrip->setGeometry(0, 0, width(), 3);
+    frameStep(m_sizeSteps);
+}
+
+void BrowserWindow::moveEvent(QMoveEvent* event)
+{
+    QMainWindow::moveEvent(event);
+    frameStep(m_moveSteps);
+}
+
+// Qt does not say that a window is tiled. The desktop tiles, maximizes and
+// restores in a step or two; a person who drags an edge makes many. Only the
+// size after those is the window's normal one, or one that is nearly the same
+// (#916).
+void BrowserWindow::frameStep(int& steps)
+{
+    if (!m_model || !isVisible())
+        return;
+    ++steps;
+    if (!m_frameTimer) {
+        m_frameTimer = new QTimer(this);
+        m_frameTimer->setSingleShot(true);
+        connect(m_frameTimer, &QTimer::timeout, this, [this] { frameSettled(); });
+    }
+    m_frameTimer->start(400);
+}
+
+void BrowserWindow::frameSettled()
+{
+    constexpr int kDrag = 3;
+    if (m_frameTimer)
+        m_frameTimer->stop();
+    const int sized = std::exchange(m_sizeSteps, 0), moved = std::exchange(m_moveSteps, 0);
+    if (!m_model || (windowState() & (Qt::WindowMaximized | Qt::WindowFullScreen | Qt::WindowMinimized)))
+        return;
+    const auto& old = m_model->frame();
+    // Wayland tells no program where its windows are.
+    static const bool placed = QGuiApplication::platformName() == QLatin1String("xcb");
+    const bool nearly = std::abs(width() - old.width) <= 100 && std::abs(height() - old.height) <= 100;
+    if (sized >= kDrag || (sized && nearly))
+        m_model->frameChanged(placed ? x() : 0, placed ? y() : 0, width(), height());
+    else if (placed && !sized && moved >= kDrag)
+        m_model->frameChanged(x(), y(), old.width, old.height);
+}
+
+void BrowserWindow::setFrame(const summit::desktop::WindowFrame& frame)
+{
+    // A screen the window's title bar is on, where the desktop lets a program
+    // place its windows (X11).
+    const bool placed = QGuiApplication::platformName() == QLatin1String("xcb") && (frame.left || frame.top);
+    const QScreen* on = placed ? QGuiApplication::screenAt(QPoint(frame.left + frame.width / 2, frame.top + 8)) : nullptr;
+    QSize most;
+    if (on)
+        most = on->availableGeometry().size();
+    else {
+        for (const QScreen* screen : QGuiApplication::screens())
+            most = most.expandedTo(screen->availableGeometry().size());
+    }
+    const QSize size(frame.width, frame.height);
+    resize(most.isEmpty() ? size : size.boundedTo(most));
+    if (on)
+        move(frame.left, frame.top);
+    if (frame.maximized)
+        QWidget::setWindowState(windowState() | Qt::WindowMaximized);
 }
 
 } // namespace summit::kde

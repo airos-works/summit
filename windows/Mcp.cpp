@@ -1,6 +1,7 @@
 // The debugging server for Windows (docs/mcp.md, #738): settings, sessions, the
 // question to the person, and what the window shows while a client acts.
 #include "Mcp.h"
+#include "DialogLook.h"
 #include "MainThread.h"
 #include "Palette.h"
 #include "Preferences.h"
@@ -63,6 +64,8 @@ bool reachable(const Window& window)
     return !window.closing && (!window.privateMode || window.app.profile.mcpPrivateWindows);
 }
 
+bool reachable(const Tab& tab) { return !tab.offTheRecord || tab.window.app.profile.mcpPrivateWindows; }
+
 Window* frontWindow()
 {
     // Top-level windows from the front to the back.
@@ -82,6 +85,7 @@ Tab& resolveTab(const std::string& name)
     if (name.empty()) {
         auto* window = frontWindow();
         if (!window || !window->tab()) throw mcp::ToolError("There is no window with a tab open.");
+        if (!reachable(*window->tab())) throw mcp::ToolError("The shown tab is off the record, which the tools do not reach (Settings > Developer).");
         return acted(*window->tab());
     }
     const auto dot = name.find('.');
@@ -94,8 +98,12 @@ Tab& resolveTab(const std::string& name)
     const auto windowID = dot == name.npos ? 0 : number(name.substr(0, dot));
     for (const auto& window : Application::shared->windows) {
         if (window->closing || (windowID && window->id != windowID)) continue;
-        if (auto* tab = window->findTab(id)) {
-            if (!reachable(*window)) throw mcp::ToolError("That tab is in a private window, which the tools do not reach (Preferences > Developer).");
+        auto* tab = window->findTab(id);
+        // A pin without a tab gets it (Pins.cpp).
+        if (!tab && reachable(*window)) tab = window->usePin(window->pinAt(id));
+        if (tab) {
+            if (!reachable(*window)) throw mcp::ToolError("That tab is in a private window, which the tools do not reach (Settings > Developer).");
+            if (!reachable(*tab)) throw mcp::ToolError("That tab is off the record, which the tools do not reach (Settings > Developer).");
             return acted(*tab);
         }
     }
@@ -128,14 +136,27 @@ Approval question(HWND parent, const mcp::Caller& caller)
     config.cButtons = UINT(std::size(buttons));
     config.pButtons = buttons;
     config.nDefaultButton = kDeny;
-    // The request gives up after two minutes: the question goes before that,
-    // so that a late answer cannot allow a client that was refused.
-    config.pfCallback = [](HWND dialog, UINT message, WPARAM elapsed, LPARAM, LONG_PTR) -> HRESULT {
-        if (message == TDN_TIMER && elapsed > 115000) SendMessageW(dialog, TDM_CLICK_BUTTON, kDeny, 0);
+    // The question goes when its client does (#838), and before the request
+    // gives up after two minutes. That is no answer: nobody refused.
+    struct Asked {
+        const mcp::Caller& caller;
+        bool unanswered = false;
+        bool gone() const { return caller.gone && caller.gone(); }
+    } asked { caller };
+    config.lpCallbackData = reinterpret_cast<LONG_PTR>(&asked);
+    config.pfCallback = [](HWND dialog, UINT message, WPARAM elapsed, LPARAM, LONG_PTR data) -> HRESULT {
+        auto& asked = *reinterpret_cast<Asked*>(data);
+        if (message == TDN_TIMER && !asked.unanswered && (elapsed > 115000 || asked.gone())) {
+            asked.unanswered = true;
+            SendMessageW(dialog, TDM_CLICK_BUTTON, kDeny, 0);
+        }
         return S_OK;
     };
+    if (asked.gone()) return Approval::None; // while another question was open
     int button = 0;
-    if (FAILED(TaskDialogIndirect(&config, &button, nullptr, nullptr))) return Approval::Denied;
+    if (FAILED(showTaskDialog(&config, &button, nullptr, nullptr))) return Approval::Denied;
+    // An answer that comes too late for the client.
+    if (asked.unanswered || asked.gone()) return Approval::None;
     return button == kOnce ? Approval::Once : button == kMinutes ? Approval::ThirtyMinutes : button == kAlways ? Approval::Always : Approval::Denied;
 }
 }
@@ -197,6 +218,7 @@ bool McpService::ask(const mcp::Caller& caller)
 {
     try {
         const auto answer = mcpx::onMainWait([caller](auto reply, auto fail) {
+            if (caller.gone && caller.gone()) return fail("The client is gone.");
             auto* window = mcpx::frontWindow();
             if (!window) return fail("There is no window to ask in.");
             if (IsIconic(window->hwnd)) ShowWindow(window->hwnd, SW_RESTORE);

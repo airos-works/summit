@@ -85,7 +85,7 @@ def main():
     def add(target,path):
         data=path.read_bytes();files[target]=data;original[str(path.resolve())]=digest(data)
     prefix='Source/WebKit/UIProcess/Extensions/haiku/'
-    for name in ['WebExtensionCRXHaiku.cpp','WebExtensionCRXHaiku.h','WebExtensionArchiveHaiku.cpp','WebExtensionArchiveHaiku.h']:
+    for name in ['WebExtensionCRXHaiku.cpp','WebExtensionCRXHaiku.h','WebExtensionArchiveHaiku.cpp','WebExtensionArchiveHaiku.h','WebExtensionPackageSnapshotHaiku.h']:
         add(name,args.source_root/prefix/name)
     add('WebExtensionResourcePathsHaiku.h',ROOT/'.cache/WebKit'/prefix/'WebExtensionResourcePathsHaiku.h')
     for name in ['EngineExtensionCRXTests.cpp','EngineExtensionCRXArchiveTests.cpp','EngineExtensionArchiveTests.cpp']:add(name,ROOT/'tests'/name)

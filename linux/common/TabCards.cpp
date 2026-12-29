@@ -67,7 +67,7 @@ TabCards::~TabCards()
 Tab* TabCards::find(uint64_t id) const
 {
     for (const auto& window : fBrowser.windows())
-        if (Tab* tab = window->find(id))
+        if (Tab* tab = window->find(id); tab && !tab->mirror())
             return tab;
     return nullptr;
 }
@@ -81,7 +81,7 @@ void TabCards::changed(Tab& tab)
 bool TabCards::allowed(const Tab& tab) const
 {
     const auto& prefs = fBrowser.profile().tabPreferences;
-    return !tab.unrecorded() && !tab.isTor() && (prefs.hoverCards || prefs.switcherCards);
+    return !tab.unrecorded() && !tab.isTor() && (prefs.hoverCards || prefs.switcherCards || prefs.shareAcrossWindows);
 }
 
 TabCard TabCards::card(const Tab& tab) const
@@ -207,6 +207,7 @@ void TabCards::pictureTaken(uint64_t id, const std::string& url, std::shared_ptr
     // The page went elsewhere meanwhile, or the pictures were forgotten.
     if (!tab || found == fPictures.end() || found->second.url != url || tab->url() != url || !allowed(*tab))
         return;
+    fBrowser.updatePictures(*tab, image.get());
     found->second.image = std::move(image);
     found->second.taken = g_get_monotonic_time();
     // Those of closed tabs, then the oldest.

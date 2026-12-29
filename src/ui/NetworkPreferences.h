@@ -59,12 +59,17 @@ private:
     uint32 fGeneration = 0;
     bool fChecking = false;
     BButton* fApply = nullptr;
+    BTextControl* fPrivateProxy = nullptr;
+    BButton* fPrivateApply = nullptr;
+    class EntryProblem* fPrivateProblem = nullptr;
     BStringView* fProxyNote = nullptr;
     BStringView* fExtension = nullptr;
     BMenuField* fDNS = nullptr;
     BTextControl* fNextDNS = nullptr;
     BTextControl* fCustom = nullptr;
     BStringView* fDNSStatus = nullptr;
+    class EntryProblem *fProxyProblem = nullptr, *fPacProblem = nullptr, *fDNSProblem = nullptr;
+    void ClearProxyProblems();
     // The proxies shown: 0 the profile's, else a container's.
     std::map<uint32, Proxy> fProxies;
     std::map<uint32, std::string> fContainers;

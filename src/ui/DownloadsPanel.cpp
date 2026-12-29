@@ -8,7 +8,9 @@
 #include "Messages.h"
 #include "compat/MobileKit.h"
 #include "Chrome.h"
+#include "FontSize.h"
 #include <Alert.h>
+#include <AppDefs.h>
 #include <WebKit/WebKitView.h>
 #include <Application.h>
 #include <Bitmap.h>
@@ -37,7 +39,7 @@ namespace {
 constexpr uint32 kOpenDownload = 'dpop', kShowDownload = 'dpsh', kCancelDownload = 'dpcn', kRetryDownload = 'dprt',
     kDeferRemove = 'dsrm', kUndoRemove = 'dsun', kCommitRemove = 'dscm', kLeaveByItself = 'dslv',
     kRemoveDownload = 'dprm', kCopyDownloadLink = 'dpcp', kClearDownloads = 'dpcl', kPauseDownload = 'dpps',
-    kResumeDownload = 'dprs';
+    kResumeDownload = 'dprs', kDragEnded = 'dpde';
 // Rows the panel shows; older downloads are in the Downloads folder.
 constexpr size_t kShownRows = 8;
 
@@ -51,7 +53,6 @@ rgb_color Accent(rgb_color background)
 {
     return Dark(background) ? rgb_color{96, 165, 250, 255} : rgb_color{26, 107, 214, 255};
 }
-float Scale() { return std::max(1.0f, be_plain_font->Size() / 12.0f); }
 
 struct Row {
     DownloadList::Entry entry;
@@ -105,9 +106,10 @@ std::shared_ptr<BBitmap> FileIcon(const DownloadList::Entry& entry, int pixels)
 }
 }
 
-class DownloadsView final : public BView {
+class DownloadsView final : public BView, private ItemSource {
 public:
-    explicit DownloadsView(bool mobile) : BView("downloads-list", B_WILL_DRAW | B_FRAME_EVENTS), fMobile(mobile)
+    explicit DownloadsView(bool mobile) : BView("downloads-list", B_WILL_DRAW | B_FRAME_EVENTS | (mobile ? 0 : B_NAVIGABLE)), fMobile(mobile),
+        fAccess(*this, *this, ItemAccess::List::List, "Downloads")
     {
         SetViewUIColor(B_DOCUMENT_BACKGROUND_COLOR);
     }
@@ -117,17 +119,18 @@ public:
         fHover = -1;
         fHoverButton = -1;
         Invalidate();
+        fAccess.Changed();
     }
     const std::vector<Row>& Rows() const { return fRows; }
-    float RowHeight() const { return std::ceil(56 * Scale()); }
-    float ContentHeight() const { return fRows.empty() ? std::ceil(64 * Scale()) : RowHeight() * fRows.size(); }
-    BSize MinSize() override { return BSize(std::ceil(360 * Scale()), ContentHeight()); }
+    float RowHeight() const { return std::ceil(56 * FontScale()); }
+    float ContentHeight() const { return fRows.empty() ? std::ceil(64 * FontScale()) : RowHeight() * fRows.size(); }
+    BSize MinSize() override { return BSize(std::ceil(360 * FontScale()), ContentHeight()); }
     BSize MaxSize() override { return BSize(B_SIZE_UNLIMITED, ContentHeight()); }
     BSize PreferredSize() override { return MinSize(); }
 
     void Draw(BRect update) override
     {
-        const float s = Scale();
+        const float s = FontScale();
         const rgb_color background = ui_color(B_DOCUMENT_BACKGROUND_COLOR);
         const rgb_color text = ui_color(B_DOCUMENT_TEXT_COLOR);
         const rgb_color dim = Mix(background, text, 0.62f);
@@ -224,10 +227,23 @@ public:
             }
             for (size_t b = 0; b < buttons.size(); ++b) DrawButton(i, b, ButtonFrame(i, b, buttons.size()), buttons[b].glyph, text, background);
         }
+        if (fKeyed && IsFocus() && Window()->IsActive()) {
+            const auto [row, button] = Focused();
+            DrawItemFocus(this, button >= 0 ? ButtonFrame(row, button, ButtonsOf(fRows[row]).size())
+                : BRect(1, row * rowHeight + 1, Bounds().right - 1, (row + 1) * rowHeight - 1));
+        }
     }
 
-    void MouseMoved(BPoint where, uint32 transit, const BMessage*) override
+    void MouseMoved(BPoint where, uint32 transit, const BMessage* drag) override
     {
+        // (On a phone a finger's move scrolls or swipes the row away.)
+        if (!fMobile && fPressed >= 0 && !fDragging && (fPressedMouse & B_PRIMARY_MOUSE_BUTTON) && fPressedButton < 0
+            && std::fabs(where.x - fPressPoint.x) + std::fabs(where.y - fPressPoint.y) > 5 * FontScale()) {
+            StartDrag();
+            return;
+        }
+        // What is dragged over the list can't be dropped on it.
+        if (drag) return;
         int32 row = transit == B_EXITED_VIEW || transit == B_OUTSIDE_VIEW ? -1 : RowAt(where);
         const int32 button = row >= 0 ? ButtonAt(row, where) : -1;
         if (row == fHover && button == fHoverButton) return;
@@ -244,23 +260,24 @@ public:
         if (buttons & B_SECONDARY_MOUSE_BUTTON) { ShowMenu(row, where); return; }
         fPressed = row;
         fPressedButton = ButtonAt(row, where);
+        fPressedMouse = buttons;
+        fPressedEntry = fRows[row].entry.identifier;
+        fPressPoint = where;
         SetMouseEventMask(B_POINTER_EVENTS, B_LOCK_WINDOW_FOCUS);
     }
     void MouseUp(BPoint where) override
     {
         const int32 row = RowAt(where), pressed = std::exchange(fPressed, -1);
+        if (std::exchange(fDragging, false)) {
+            Window()->PostMessage(kDragEnded);
+            return;
+        }
         if (row < 0 || row != pressed || ButtonAt(row, where) != fPressedButton) return;
-        const auto& entry = fRows[row].entry;
-        uint32 what = 0;
-        if (fPressedButton >= 0) what = ButtonsOf(fRows[row])[fPressedButton].what;
-        else if (entry.state == DownloadStatus::State::Succeeded && !fRows[row].missing) what = kOpenDownload;
-        if (!what) return;
-        BMessage message(what);
-        message.AddUInt64("identifier", entry.identifier);
-        Window()->PostMessage(&message);
+        if (fPressedButton >= 0 || Opens(row)) Press(row, fPressedButton);
     }
     void MessageReceived(BMessage* message) override
     {
+        if (IsFocus() && fMenuKey.Pressed(*message)) { MenuForFocus(); return; }
         if (!fMobile || message->what != B_MOUSE_WHEEL_CHANGED)
             return BView::MessageReceived(message);
         const int32 phase = message->GetInt32("be:wheel_phase", 0);
@@ -288,9 +305,188 @@ public:
         Invalidate();
     }
 
+    // With the keyboard (#1049): Up and Down go through the downloads, Left
+    // and Right to a download's buttons; Return opens it or presses the
+    // button, Delete takes it off the list, the menu key and Shift+F10 have
+    // its menu.
+    void KeyDown(const char* bytes, int32 count) override
+    {
+        const auto* current = Window()->CurrentMessage();
+        if (current && fMenuKey.Pressed(*current)) { MenuForFocus(); return; }
+        if (count != 1 || fRows.empty() || (current && (current->GetInt32("modifiers", 0) & (B_COMMAND_KEY | B_CONTROL_KEY)))) {
+            BView::KeyDown(bytes, count);
+            return;
+        }
+        const auto [row, button] = Focused();
+        const int32 last = int32(fRows.size()) - 1, buttons = int32(ButtonsOf(fRows[row]).size());
+        // The first key shows where the keyboard is.
+        const bool shown = std::exchange(fKeyed, true);
+        switch (bytes[0]) {
+        case B_UP_ARROW: Focus(shown ? std::max<int32>(row - 1, 0) : row, -1); return;
+        case B_DOWN_ARROW: Focus(shown ? std::min(row + 1, last) : row, -1); return;
+        case B_HOME: case B_PAGE_UP: Focus(0, -1); return;
+        case B_END: case B_PAGE_DOWN: Focus(last, -1); return;
+        case B_LEFT_ARROW: Focus(row, std::max<int32>(button - 1, -1)); return;
+        case B_RIGHT_ARROW: Focus(row, std::min(button + 1, buttons - 1)); return;
+        case B_ENTER: case B_SPACE: Press(row, button); return;
+        case B_DELETE:
+            if (const auto state = fRows[row].entry.state; state != DownloadStatus::State::Active && state != DownloadStatus::State::Paused)
+                Send(kRemoveDownload, row);
+            return;
+        default: BView::KeyDown(bytes, count);
+        }
+    }
+    void MakeFocus(bool focus = true) override
+    {
+        BView::MakeFocus(focus);
+        // Reached with Tab: seen at once.
+        if (const auto* message = focus && Window() ? Window()->CurrentMessage() : nullptr; message && message->what == B_KEY_DOWN) fKeyed = true;
+        Invalidate();
+    }
+    void WindowActivated(bool active) override
+    {
+        BView::WindowActivated(active);
+        Invalidate();
+    }
+    void AttachedToWindow() override
+    {
+        BView::AttachedToWindow();
+        fAccess.Attached();
+    }
+    void DetachedFromWindow() override
+    {
+        fAccess.Detached();
+        BView::DetachedFromWindow();
+    }
+
+    // While a file is dragged out of the list its panel stays open.
+    bool Dragging() const { return fDragging; }
+
     void SetMenusCancelled(std::shared_ptr<std::atomic<bool>> cancelled) { fMenusCancelled = std::move(cancelled); }
 
 private:
+    void Send(uint32 what, int32 row)
+    {
+        BMessage message(what);
+        message.AddUInt64("identifier", fRows[row].entry.identifier);
+        Window()->PostMessage(&message);
+    }
+    bool Opens(int32 row) const { return fRows[row].entry.state == DownloadStatus::State::Succeeded && !fRows[row].missing; }
+    // One of the row's buttons, or the row (-1): the file opens, or what its
+    // first button does for one that can't.
+    void Press(int32 row, int32 button)
+    {
+        if (button < 0 && Opens(row)) Send(kOpenDownload, row);
+        else Send(ButtonsOf(fRows[row])[std::max<int32>(button, 0)].what, row);
+    }
+    // The row and button (-1: the row) with the keyboard. The row stays with
+    // its download when the list changes; {-1, -1} in an empty list.
+    std::pair<int32, int32> Focused() const
+    {
+        if (fRows.empty()) return {-1, -1};
+        int32 row = std::clamp(fFocusRow, 0, int32(fRows.size()) - 1);
+        for (size_t i = 0; i < fRows.size(); ++i) if (fRows[i].entry.identifier == fFocusEntry) row = int32(i);
+        return {row, std::min(fFocusButton, int32(ButtonsOf(fRows[row]).size()) - 1)};
+    }
+    void Focus(int32 row, int32 button)
+    {
+        fFocusRow = row;
+        fFocusButton = button;
+        fFocusEntry = fRows[row].entry.identifier;
+        Invalidate();
+        fAccess.Focused(Key(row, button));
+    }
+    void MenuForFocus()
+    {
+        const auto [row, button] = Focused();
+        if (row >= 0) ShowMenu(row, BPoint(std::round(52 * FontScale()), (row + 1) * RowHeight() - std::round(10 * FontScale())));
+    }
+    std::string Key(int32 row, int32 button) const { return std::to_string(fRows[row].entry.identifier) + ":" + std::to_string(button); }
+    static const char* ButtonName(const RowButton& button)
+    {
+        switch (button.glyph) {
+        case Glyph::Cancel: return "Cancel";
+        case Glyph::Pause: return "Pause";
+        case Glyph::Resume: return "Resume";
+        case Glyph::Retry: return button.what == kResumeDownload ? "Restart" : "Retry";
+        case Glyph::Folder: return "Show in folder";
+        }
+        return "";
+    }
+    std::vector<AccessItem> AccessItems() override
+    {
+        std::vector<AccessItem> items;
+        const auto [focusRow, focusButton] = Focused();
+        for (int32 row = 0; row < int32(fRows.size()); ++row) {
+            const auto& entry = fRows[row].entry;
+            const std::string name = entry.filename.empty() ? "Download" : entry.filename;
+            const auto buttons = ButtonsOf(fRows[row]);
+            for (int32 button = -1; button < int32(buttons.size()); ++button) {
+                AccessItem item;
+                item.key = Key(row, button);
+                item.focused = IsFocus() && row == focusRow && button == focusButton;
+                if (button < 0) {
+                    auto status = entry.Status();
+                    status.missing = fRows[row].missing;
+                    item.role = AccessRole::ListItem;
+                    item.name = name;
+                    item.description = DownloadStatusText(status);
+                    item.menu = true;
+                    item.frame = BRect(0, row * RowHeight(), Bounds().right, (row + 1) * RowHeight() - 1);
+                } else {
+                    item.name = std::string(ButtonName(buttons[button])) + ": " + name;
+                    item.frame = ButtonFrame(row, button, buttons.size());
+                }
+                item.frame = ConvertToScreen(item.frame);
+                items.push_back(std::move(item));
+            }
+        }
+        return items;
+    }
+    bool AccessAct(const std::string& key, AccessAction action) override
+    {
+        for (int32 row = 0; row < int32(fRows.size()); ++row)
+            for (int32 button = -1; button < int32(ButtonsOf(fRows[row]).size()); ++button) {
+                if (Key(row, button) != key || !Window()) continue;
+                if (action == AccessAction::Press) Press(row, button);
+                else {
+                    MakeFocus();
+                    fKeyed = true;
+                    Focus(row, button);
+                    if (action == AccessAction::ShowMenu) MenuForFocus();
+                }
+                return true;
+            }
+        return false;
+    }
+
+    // The pressed row's file, for Tracker, another program or a page. Only a
+    // finished download whose file is still there has one to give.
+    void StartDrag()
+    {
+        // The list may have changed since the press (a new download on top).
+        const auto row = std::find_if(fRows.begin(), fRows.end(), [this](const Row& row) { return row.entry.identifier == fPressedEntry; });
+        if (row == fRows.end()) return;
+        const auto& entry = row->entry;
+        entry_ref ref;
+        if (entry.state != DownloadStatus::State::Succeeded || entry.path.empty()
+            || !BEntry(entry.path.c_str()).Exists() || get_ref_for_path(entry.path.c_str(), &ref) != B_OK) return;
+        BMessage message(B_SIMPLE_DATA);
+        message.AddRef("refs", &ref);
+        // Tracker copies the file and offers nothing else: the list keeps its own.
+        message.AddInt32("be:actions", B_COPY_TARGET);
+        fDragging = true;
+        fHover = fHoverButton = -1;
+        Invalidate();
+        const int size = int(std::round(32 * FontScale()));
+        if (const auto icon = FileIcon(entry, size)) {
+            // DragMessage deletes the bitmap it is given.
+            DragMessage(&message, new BBitmap(*icon), B_OP_ALPHA, BPoint(size / 2, size / 2));
+        } else {
+            const float top = (row - fRows.begin()) * RowHeight();
+            DragMessage(&message, BRect(0, top, Bounds().right, top + RowHeight() - 1));
+        }
+    }
     int32 RowAt(BPoint where) const
     {
         const int32 row = int32(where.y / RowHeight());
@@ -299,7 +495,7 @@ private:
     // Button index of count in a row, from the left; the last is at the end.
     BRect ButtonFrame(size_t row, size_t index, size_t count) const
     {
-        const float size = std::round(30 * Scale()), padding = std::round(10 * Scale()), gap = std::round(2 * Scale());
+        const float size = std::round(30 * FontScale()), padding = std::round(10 * FontScale()), gap = std::round(2 * FontScale());
         const float top = row * RowHeight() + std::floor((RowHeight() - size) / 2);
         const float right = Bounds().right - padding - (count - 1 - index) * (size + gap);
         return BRect(right - size + 1, top, right, top + size - 1);
@@ -315,7 +511,7 @@ private:
     // restart when paused, show in folder once done, retry after a failure.
     void DrawButton(size_t row, size_t index, BRect frame, Glyph glyph, rgb_color text, rgb_color background)
     {
-        const float s = Scale();
+        const float s = FontScale();
         if (int32(row) == fHover && fHoverButton == int32(index)) {
             SetHighColor(Mix(background, text, 0.12f));
             FillEllipse(frame);
@@ -361,16 +557,16 @@ private:
         const bool active = entry.state == DownloadStatus::State::Active;
         const bool paused = entry.state == DownloadStatus::State::Paused;
         item("Open", kOpenDownload, done);
-        item("Show in Folder", kShowDownload, done);
+        item("Show in folder", kShowDownload, done);
         menu->AddSeparatorItem();
         if (active) item("Pause", kPauseDownload);
         else if (paused) item(Restarts(entry) ? "Restart" : "Resume", kResumeDownload);
         else item("Retry", entry.partial ? kResumeDownload : kRetryDownload, entry.state != DownloadStatus::State::Succeeded || fRows[row].missing);
         if (active || paused) item("Cancel", kCancelDownload);
-        item("Copy Download Link", kCopyDownloadLink, !entry.url.empty());
-        item("Remove from List", kRemoveDownload, !active && !paused);
+        item("Copy download link", kCopyDownloadLink, !entry.url.empty());
+        item("Remove from list", kRemoveDownload, !active && !paused);
         menu->AddSeparatorItem();
-        menu->AddItem(new BMenuItem("Clear List", new BMessage(kClearDownloads)));
+        menu->AddItem(new BMenuItem("Clear list", new BMessage(kClearDownloads)));
         menu->SetTargetForItems(Window());
         menu->Go(ConvertToScreen(where), true, false, true);
     }
@@ -383,6 +579,16 @@ private:
     int32 fHover = -1, fPressed = -1;
     // The button under the pointer or pressed in that row; -1 for the row itself.
     int32 fHoverButton = -1, fPressedButton = -1;
+    uint32 fPressedMouse = 0;
+    uint64 fPressedEntry = 0;
+    BPoint fPressPoint;
+    bool fDragging = false;
+    // The keyboard's place, and whether it is shown: not before a key is used.
+    int32 fFocusRow = 0, fFocusButton = -1;
+    uint64 fFocusEntry = 0;
+    bool fKeyed = false;
+    MenuKey fMenuKey;
+    ItemAccess fAccess;
 };
 
 DownloadsButton::DownloadsButton() : ToolButton("downloads", "Downloads", Icon::Downloads, kToggleDownloadsPanel) { }
@@ -412,11 +618,12 @@ void DownloadsButton::Draw(BRect update)
     SetDrawingMode(B_OP_ALPHA);
     const BRect bounds = Bounds();
     const float offset = Value() ? 1 : 0;
-    // The icon's 20 points are centred; the bar goes in the gap under them.
-    const float left = std::floor((bounds.Width() + 1 - 20) / 2) + 1 + offset;
-    const float top = std::floor((bounds.Height() + 1 - 20) / 2) + 20 + offset;
+    // The icon is centred; the bar goes in the gap under it.
+    const float size = ToolIconSize(), s = size / 20;
+    const float left = std::floor((bounds.Width() + 1 - size) / 2) + 1 + offset;
+    const float top = std::floor((bounds.Height() + 1 - size) / 2) + size + offset;
     if (fSummary.active) {
-        const BRect track(left, top, left + 17, top + 1.6f);
+        const BRect track(left, top, left + size - 3, top + 1.6f * s);
         SetHighColor(Mix(background, colors.controlText, 0.25f));
         FillRect(track);
         SetHighColor(accent);
@@ -426,13 +633,13 @@ void DownloadsButton::Draw(BRect update)
             FillRect(done);
         } else {
             const float position = float((system_time() / 16000) % 100) / 100;
-            BRect moving(track.left + (track.Width() - 6) * position, track.top, 0, track.bottom);
-            moving.right = moving.left + 6;
+            BRect moving(track.left + (track.Width() - 6 * s) * position, track.top, 0, track.bottom);
+            moving.right = moving.left + 6 * s;
             FillRect(moving);
         }
     } else if (fSummary.unseen) {
-        SetHighColor(fSummary.unseenFailure ? rgb_color{217, 48, 37, 255} : rgb_color{46, 154, 90, 255});
-        FillEllipse(BPoint(bounds.right - 6.5f + offset, bounds.top + 6.5f + offset), 3, 3);
+        SetHighColor(ui_color(fSummary.unseenFailure ? B_FAILURE_COLOR : B_SUCCESS_COLOR));
+        FillEllipse(BPoint(bounds.right - 6.5f * s + offset, bounds.top + 6.5f * s + offset), 3 * s, 3 * s);
     }
     SetDrawingMode(B_OP_COPY);
 }
@@ -451,8 +658,8 @@ DownloadsPanel::DownloadsPanel(BWindow* owner, bool privateBrowsing, BRect ancho
         if (fWidth > 0) return new BMobileKit::MetalButton(name, title, new BMessage(command));
         return new BButton(name, title, new BMessage(command));
     };
-    fClear = button("downloads-clear", "Clear List", kClearDownloads);
-    auto* folder = button("downloads-folder", fWidth > 0 ? "Show Folder" : "Show Downloads Folder", kShowDownloads);
+    fClear = button("downloads-clear", "Clear list", kClearDownloads);
+    auto* folder = button("downloads-folder", fWidth > 0 ? "Show folder" : "Show Downloads folder", kShowDownloads);
     BLayoutBuilder::Group<>(this, B_VERTICAL, 0)
         .Add(fList)
         .AddGroup(B_HORIZONTAL, B_USE_SMALL_SPACING)
@@ -465,6 +672,7 @@ DownloadsPanel::DownloadsPanel(BWindow* owner, bool privateBrowsing, BRect ancho
         GetLayout()->AddView(fUndo);
         fUndo->Hide();
     }
+    if (fWidth <= 0) fList->MakeFocus();
     AddToSubset(owner);
     if (fByItself) {
         BMessage leave(kLeaveByItself);
@@ -494,7 +702,7 @@ void DownloadsPanel::Place()
 
 void DownloadsPanel::Refresh()
 {
-    auto entries = DownloadList::Default().Entries(fPrivate);
+    auto entries = DownloadList::Default().Entries(fPrivate, fTor);
     if (fPending)
         std::erase_if(entries, [&](const auto& entry) { return entry.identifier == fPending; });
     if (entries.size() > kShownRows) entries.resize(kShownRows);
@@ -503,7 +711,7 @@ void DownloadsPanel::Refresh()
     std::map<uint64, std::tuple<DownloadStatus::State, std::string, std::shared_ptr<BBitmap>>> icons;
     for (const auto& row : fList->Rows()) icons[row.entry.identifier] = {row.entry.state, row.entry.filename, row.icon};
     float displayScale = BWebKitDisplayScale();
-    const int pixels = std::max(16, int(std::round(32 * Scale() * std::max(1.0f, displayScale))));
+    const int pixels = std::max(16, int(std::round(32 * FontScale() * std::max(1.0f, displayScale))));
     std::vector<Row> rows;
     bool finished = false;
     for (auto& entry : entries) {
@@ -530,7 +738,7 @@ void DownloadsPanel::Refresh()
         Place();
     }
     // What is shown is no longer news.
-    if (!IsHidden()) DownloadList::Default().MarkSeen(fPrivate);
+    if (!IsHidden()) DownloadList::Default().MarkSeen(fPrivate, fTor);
 }
 
 void DownloadsPanel::Act(uint32 what, uint64 identifier)
@@ -552,7 +760,7 @@ void DownloadsPanel::Act(uint32 what, uint64 identifier)
             if (!fTor && (RiskyToOpen(name) || executable)) {
                 const std::string from = origin.Length() ? "It was downloaded from " + DisplayText(origin.String(), 120) + ".\n\n"
                     : std::string();
-                auto* alert = new BAlert("Open Download", ("\u201c" + DisplayText(name, 80) + "\u201d can run programs or "
+                auto* alert = new BAlert("Open download", ("\u201c" + DisplayText(name, 80) + "\u201d can run programs or "
                     "change your system when it is opened (a program, package, script or web page).\n\n" + from
                     + "Open it only if you trust where it came from.").c_str(),
                     "Cancel", "Open", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
@@ -561,7 +769,7 @@ void DownloadsPanel::Act(uint32 what, uint64 identifier)
             }
         }
         if (fTor) {
-            auto* alert = new BAlert("Open Download",
+            auto* alert = new BAlert("Open download",
                 "Another application opens this file outside Tor. If the file loads anything from the internet (a "
                 "document's images or fonts, a playlist, a media stream), it does so without Tor, which shows sites "
                 "your real address.\n\nOpen it anyway?",
@@ -618,8 +826,9 @@ void DownloadsPanel::Act(uint32 what, uint64 identifier)
         if (url.empty()) break;
         BMessage retry(kDownloadRetry);
         retry.AddString("url", url.c_str());
+        // The window takes the old entry off the list.
+        retry.AddUInt64("identifier", identifier);
         fOwner.SendMessage(&retry);
-        DownloadList::Default().Remove(identifier);
         break;
     }
     case kRemoveDownload:
@@ -646,7 +855,7 @@ void DownloadsPanel::MessageReceived(BMessage* message)
         BPoint pointer;
         uint32 buttons = 0;
         get_mouse(&pointer, &buttons);
-        if (!Frame().Contains(pointer)) {
+        if (!Frame().Contains(pointer) && !fList->Dragging()) {
             PostMessage(B_QUIT_REQUESTED);
             break;
         }
@@ -654,6 +863,10 @@ void DownloadsPanel::MessageReceived(BMessage* message)
         fLeave = std::make_unique<BMessageRunner>(BMessenger(this), &leave, 1000000, 1);
         break;
     }
+    case kDragEnded:
+        // The focus went elsewhere during the drag (focus follows mouse).
+        if (fWasActive && !IsActive()) WindowActivated(false);
+        break;
     case kDownloadsPanelStay:
         fByItself = false;
         fLeave.reset();
@@ -663,7 +876,7 @@ void DownloadsPanel::MessageReceived(BMessage* message)
     case kDeferRemove: {
         if (!fUndo || fPending || message->IsSourceRemote()) break;
         const auto entry = DownloadList::Default().Find(message->GetUInt64("identifier", 0));
-        if (!entry || entry->privateBrowsing != fPrivate || entry->state != DownloadStatus::State::Succeeded) break;
+        if (!entry || entry->privateBrowsing != fPrivate || entry->tor != fTor || entry->state != DownloadStatus::State::Succeeded) break;
         BMessage commit(kCommitRemove);
         commit.AddInt64("generation", ++fGeneration);
         if (BMessageRunner::StartSending(BMessenger(this), &commit, 6000000, 1) != B_OK) break;
@@ -689,7 +902,7 @@ void DownloadsPanel::MessageReceived(BMessage* message)
         Place();
         break;
     }
-    case kClearDownloads: DownloadList::Default().ClearFinished(fPrivate); break;
+    case kClearDownloads: DownloadList::Default().ClearFinished(fPrivate, fTor); break;
     case kShowDownloads:
         fOwner.SendMessage(kShowDownloads);
         PostMessage(B_QUIT_REQUESTED);
@@ -707,8 +920,8 @@ void DownloadsPanel::WindowActivated(bool active)
     BWindow::WindowActivated(active);
     if (active) {
         fWasActive = true;
-        DownloadList::Default().MarkSeen(fPrivate);
-    } else if (fWasActive && !fDeactivated) {
+        DownloadList::Default().MarkSeen(fPrivate, fTor);
+    } else if (fWasActive && !fDeactivated && !fList->Dragging()) {
         // Like a menu: a click anywhere else closes it.
         fDeactivated = true;
         PostMessage(B_QUIT_REQUESTED);

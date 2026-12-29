@@ -1,0 +1,71 @@
+<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width"><title>Custom properties</title>
+<!-- Custom properties of 604 elements and pseudo-elements in the cases a cache for them can get wrong (#1084, #1085).
+     Open it in two engines (http, not file) and compare the JSON it shows: "SUMMIT_CUSTOM_PROPERTY_CACHE=0" turns
+     Summit's cache off. With ?report the JSON goes to /report on the page's server instead. -->
+<style>
+@property --rn { syntax: "<length>"; inherits: false; initial-value: 7px }
+@property --ri { syntax: "<length>"; inherits: true; initial-value: 9px }
+@property --ra { syntax: "<number>"; inherits: true; initial-value: 0 }
+/* the big set for every element: plain, dependent in both orders, fallbacks, cycles, missing */
+:root, :where(:root *) {
+ --p1: 1px; --p2: red; --p3: "s"; --p4: 10px 20px; --p5: ; --p6: calc(1px + 1em); --p7: 5cqw; --p8: 1em;
+ --late: var(--base) x; --base: b0; --d1: var(--p1); --d2: calc(var(--d1) * 2); --d3: var(--d2) var(--p4);
+ --f1: var(--none, fb); --f2: var(--none, var(--p2, blue)); --f3: var(--none); --f4: var(--p5, notused); --f5: var(--f3, second);
+ --c1: var(--c2); --c2: var(--c1); --c3: var(--c1, cfb); --c4: var(--c4);
+ --fromparent: var(--theme, none); --usesrn: var(--rn); --usesri: var(--ri); --envv: env(safe-area-inset-top, 3px); --envn: env(nope, 4px);
+}
+div { width: var(--p4x, 50px); height: var(--p8); color: var(--p2) }
+.t1 { --theme: t1 } .t2 { --theme: t2 } .own { --p1: 99px; --base: b9 } .big { font-size: 30px } .cq { container-type: inline-size; width: 200px }
+.rn { --rn: 21px } .ri { --ri: 2em } .useall { width: var(--p7); padding-left: var(--p6); margin-left: var(--rn); margin-right: var(--ri) }
+.kw1 { --p1: inherit; --p2: initial; --p3: unset } .kw2 { --p1: revert; --p2: revert-layer; --base: var(--none, inherit) }
+@layer a { .lay { --p1: 41px; --p2: green } } .lay { --p1: revert-layer }
+.attr { --p3: attr(data-x); --base: attr(data-y type(<number>), 5) }
+@keyframes k { from { --p1: 11px; --ra: 0; --base: ka } to { --p1: 22px; --ra: 10; --base: kb } } .anim { animation: k 10s -5s linear paused both }
+a { color: var(--p2); --p2: blue } a:visited { --p2: lime; --p9v: yes; color: orange } a:link { --lnk: 1 }
+.pse::before { content: var(--p3); --p1: 77px; width: var(--d2); display: block } .pse::after { content: "" }
+.dark { color-scheme: dark; --p2: light-dark(red, blue) }
+</style>
+<body><div id=root0></div>
+<script>
+const names="--p1 --p2 --p3 --p4 --p5 --p6 --p7 --p8 --late --base --d1 --d2 --d3 --f1 --f2 --f3 --f4 --f5 --c1 --c2 --c3 --c4 --fromparent --usesrn --usesri --envv --envn --rn --ri --ra --lnk --p9v --set --tw1 --tw8".split(" ");
+const css="width height color paddingLeft marginLeft marginRight fontSize content".split(" ");
+const out={}; const V=(k,e,p)=>{const s=getComputedStyle(e,p),o={};for(const n of names){const v=s.getPropertyValue(n);if(v!=="")o[n]=v}for(const c of css)o[c]=s[c];out[k]=o};
+const all=(k,e)=>{V(k,e);[...e.querySelectorAll("*")].forEach((c,i)=>V(k+"/"+i+"."+c.className,c))};
+const mk=h=>{const d=document.createElement("div");d.innerHTML=h;document.body.append(d);return d};
+const raf=()=>new Promise(r=>requestAnimationFrame(()=>setTimeout(r,30)));
+(async()=>{
+ const nest=c=>`<div class="${c}"><div class=useall><div class=big><div class=useall></div></div></div></div>`;
+ const cls=["","t1","t2","own","big","cq","rn","ri","rn ri big","kw1","kw2","lay","own kw1","own kw2","attr","anim","dark","t1 own","t2 own"];
+ const a=mk(cls.map(nest).join("")+cls.map(nest).join("")); await raf(); all("static",a);
+ // nested changes: the same declarations below different parents
+ const b=mk(cls.slice(1,9).map(x=>`<div class="${x}">`+cls.slice(1,9).map(nest).join("")+"</div>").join("")); await raf(); all("nested",b);
+ b.querySelectorAll("[class=attr]"); a.querySelectorAll(".attr").forEach((e,i)=>{e.dataset.x="v"+i;e.dataset.y=i}); await raf(); a.querySelectorAll(".attr").forEach((e,i)=>all("attr"+i,e));
+ // script
+ const c=mk(nest("")+nest("")); await raf(); const [c1,c2]=c.children;
+ c1.style.setProperty("--p1","5px"); await raf(); all("set1",c); c1.style.setProperty("--p1","6px"); await raf(); all("set2",c); c2.style.setProperty("--theme","js"); await raf(); all("set3",c);
+ c1.style.removeProperty("--p1"); c2.className="own"; await raf(); all("set4",c); document.documentElement.style.setProperty("--theme","rootjs"); await raf(); all("set5",c); document.documentElement.style.removeProperty("--theme"); await raf(); all("set6",c);
+ // style sheets
+ const s=document.createElement("style"); s.textContent=":where(div){--base:sheet;--set:1}"; document.head.append(s); await raf(); all("sheet1",c); s.sheet.cssRules[0].style.setProperty("--set","var(--base) 2"); await raf(); all("sheet2",c); s.remove(); await raf(); all("sheet3",c);
+ // registering later
+ const d=mk(nest("")+nest("own")); await raf(); try{CSS.registerProperty({name:"--p8",syntax:"<length>",inherits:false,initialValue:"3px"})}catch(e){out.reg=e.name} await raf(); all("registered",d);
+ try{CSS.registerProperty({name:"--none",syntax:"<color>",inherits:true,initialValue:"teal"})}catch(e){} await raf(); all("registered2",d);
+ // animations by script and transitions of the unregistered and the registered
+ const e=mk(nest("")); const an=e.firstChild.animate([{"--p1":"100px","--ra":1},{"--p1":"200px","--ra":3}],{duration:1000,fill:"both"}); an.pause(); for(const t of [0,400,600,1000]){an.currentTime=t; await raf(); all("waapi"+t,e)} an.cancel(); await raf(); all("waapi-off",e);
+ // Tailwind's set
+ const tw=document.createElement("style"); tw.textContent="*,::before,::after{"+[1,2,3,4,5,6,7,8,9,10].map(i=>`--tw${i}:0 0 #000${i%10}`).join(";")+"} .sh{--tw1:0 1px var(--tw8);--tw8:zz}"; document.head.append(tw); const f=mk(`<p class=sh><b></b></p><p class=pse><b class=sh></b></p><p class="pse own"></p>`); await raf(); all("tw",f); f.querySelectorAll(".pse").forEach((x,i)=>{V("before"+i,x,"::before");V("after"+i,x,"::after")});
+ // shadow trees: host, slotted, part, own big set, several alike
+ const g=mk("<x-a class=t1><i>1</i></x-a><x-a class=own><i>2</i></x-a><x-a><i>3</i></x-a>"); const sh=`<style>:host{--p1:1sh;--h1:1;--h2:var(--p2)} :host(.own){--p1:2sh} *{--s1:1;--s2:2;--s3:3;--s4:4;--s5:var(--p1);--base:shadow;--late:var(--base) y;--d1:var(--theme,n);--d2:var(--s5)} ::slotted(i){--p1:slotted;--p2:navy}</style><div part=q><slot></slot><u></u></div>`;
+ [...g.children].forEach(x=>x.attachShadow({mode:"open"}).innerHTML=sh); await raf(); [...g.children].forEach((x,i)=>{V("host"+i,x);V("slotted"+i,x.firstChild);all("shadow"+i,x.shadowRoot.querySelector("div"))});
+ // links: what script sees must be the unvisited style
+ const h=mk(`<a href="${location.href}">v</a><a href="/never-${Math.random()}">n</a>`); await raf(); all("links",h);
+ // container size changes
+ const q=mk(nest("cq")); await raf(); all("cq1",q); q.firstChild.style.width="400px"; await raf(); all("cq2",q);
+ // display:none subtrees and detached reads
+ const n=mk(`<div style="display:none">${nest("own")}</div>`); all("none",n);
+ // custom functions and if(), inherit() where there
+ const fn=document.createElement("style"); fn.textContent=`@function --twice(--x){result:calc(var(--x) * 2)} .fn{--p1:--twice(3px);--base:if(style(--theme: t1): yes; else: no);--late:inherit(--p2, z)}`; document.head.append(fn); const u=mk(nest("fn")+`<div class=t1>${nest("fn")}</div>`); await raf(); all("functions",u);
+ const keys=Object.keys(out).length, result=JSON.stringify({page:"cp",n:location.search,keys,out},null,1);
+ if(location.search.startsWith("?report")){await fetch("/report",{method:"POST",body:result});document.body.textContent="done "+keys}
+ else{const pre=document.createElement("pre");pre.textContent=result;document.body.replaceChildren(pre)}
+})().catch(e=>{document.body.textContent=e});
+</script>

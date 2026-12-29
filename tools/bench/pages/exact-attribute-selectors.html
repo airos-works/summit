@@ -1,0 +1,42 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Exact attribute selectors</title>
+<h1>Exact attribute selectors</h1>
+<p>Median milliseconds per batch over nine batches. Each batch runs 500 queries, or 50,000 for the early match. Lower is faster.</p>
+<pre>Running…</pre>
+<script>
+"use strict";
+const results = {};
+const root = document.createElement("div");
+root.innerHTML = Array.from({ length: 1000 }, (_, i) =>
+    `<section class="group" data-row="${i}"><b class="label">Item</b><i></i><span class="group flag"></span><a class="group" href="#${i}"></a></section>`
+).join("");
+document.body.append(root);
+
+function measure(name, query, count = 500) {
+    const times = [];
+    for (let batch = 0; batch < 9; ++batch) {
+        const start = performance.now();
+        for (let i = 0; i < count; ++i) {
+            if (!query(i))
+                throw new Error(name);
+        }
+        times.push(performance.now() - start);
+    }
+    results[name] = times.sort((a, b) => a - b)[4];
+}
+
+const rows = Array.from(root.children);
+// Visit rows back to front. The document can reuse the position of the first
+// element with the attribute, even when the requested value changes.
+const selectors = Array.from({ length: 500 }, (_, i) => `[data-row="${999 - i}"]`);
+measure("early", () => document.querySelector('[data-row="0"]') === rows[0], 50000);
+measure("document", i => document.querySelector(selectors[i]) === rows[999 - i]);
+measure("subtree", i => root.querySelectorAll(selectors[i]).length === 1);
+measure("commonValue", () => root.querySelectorAll('[data-row="group"]').length === 0);
+
+root.remove();
+document.querySelector("pre").textContent = Object.entries(results)
+    .map(([name, ms]) => name + "  " + ms.toFixed(2) + " ms").join("\n");
+document.title = JSON.stringify(results);
+</script>

@@ -13,7 +13,7 @@
 namespace summit {
 void BrowserWindow::AddProfileMenu(BMenu* file)
 {
-    fProfileMenu = new BMenu("New Window in Profile");
+    fProfileMenu = new BMenu("New window in profile");
     file->AddItem(fProfileMenu);
     RefreshProfileMenu();
 }
@@ -34,7 +34,7 @@ void BrowserWindow::RefreshProfileMenu()
     fProfileMenu->AddSeparatorItem();
     auto* manage = new BMessage(kShowPreferences);
     manage->AddString("tab", "profiles");
-    auto* item = new BMenuItem("Manage Profiles…", manage);
+    auto* item = new BMenuItem("Manage profiles…", manage);
     item->SetTarget(be_app);
     fProfileMenu->AddItem(item);
 }

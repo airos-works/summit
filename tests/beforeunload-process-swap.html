@@ -1,0 +1,27 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Leaving an edited page across a process change</title>
+<p>Serve this directory on localhost with python3 -m http.server.
+Start here on localhost, follow the other-site link, then type into the field.
+Try Back, the other-site link and pasting the other address into the address bar.
+Each action should ask once. Stay keeps the text and the address. Leave opens the destination.
+Also check Reload and the same-site link. An untouched page and a cleared field
+should never ask.</p>
+<textarea autocomplete="off" placeholder="Unsaved text"></textarea>
+<output>0 calls</output>
+<p><a id="same" href="?same">Same site</a>
+<a id="other">Other site</a></p>
+<script>
+const address = new URL(location.href);
+address.hostname = address.hostname === "localhost" ? "127.0.0.1" : "localhost";
+document.querySelector("#other").href = address;
+document.querySelector("#other").textContent = address.href;
+let calls = 0;
+window.addEventListener("beforeunload", event => {
+    document.querySelector("output").textContent = ++calls + " calls";
+    if (document.querySelector("textarea").value) {
+        event.preventDefault();
+        event.returnValue = true;
+    }
+});
+</script>

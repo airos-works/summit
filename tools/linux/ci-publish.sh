@@ -18,6 +18,7 @@
 # Needs GH_TOKEN (the job's GITHUB_TOKEN with contents: write), GITHUB_SHA,
 # GITHUB_REPOSITORY and GITHUB_REF_NAME, as GitHub Actions sets them.
 set -euo pipefail
+export TZ=UTC  # README commits carry UTC, not the runner's clock
 DIR="${1:?usage: tools/linux/ci-publish.sh DIR}"
 : "${GITHUB_REPOSITORY:?}" "${GITHUB_SHA:?}" "${GITHUB_REF_NAME:?}"
 TAG=latest-linux

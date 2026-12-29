@@ -1,5 +1,8 @@
 # Encrypted Media Extensions
 
+On Android Summit also offers the system's Widevine: see
+[Protected video on Android](android-widevine.md).
+
 Summit implements `navigator.requestMediaKeySystemAccess()`, `MediaKeys`,
 `MediaKeySession`, encrypted initialization-data events, key status changes,
 and `waitingforkey` through WebKit's Encrypted Media Extensions API.
@@ -32,7 +35,9 @@ browser without the key system does, and reports the first key system other
 than Clear Key a page asks for; the window's notice bar then says that the
 site wants protected video (Widevine, FairPlay or PlayReady DRM) and that
 Summit can't play it. Ordinary YouTube videos ask for none.
-`SUMMIT_DRM_TRACE=1` prints each page's request. As the real method, the
+`SUMMIT_DRM_TRACE=1` prints each page's request. Newer engines
+have the method and tell Summit themselves (`B_WEBKIT_PAGE_NOTICE`, #789), so
+the script is left out there. As the real method, the
 stand-in exists only in secure contexts. Since 17 December (#608) it also
 answers `navigator.mediaCapabilities.decodingInfo()` calls that carry a
 `keySystemConfiguration` with `supported: false` and no `keySystemAccess`,
@@ -49,6 +54,17 @@ It does not provide Widevine, PlayReady, FairPlay, hardware robustness,
 persistent licenses, or commercial streaming-service certification. Those
 key systems and unsupported configurations are rejected. Keys remain in
 memory and are removed when their temporary session closes or is removed.
+
+**What pages are told, as a test.** `tests/fixtures/protected-media.html` asks
+both ways, `requestMediaKeySystemAccess()` and `decodingInfo()`, and wants them
+to agree. Serve `tests/fixtures` over http and open the page from `localhost`,
+and once from the computer's own address for a page that is not secure. `?has=`
+with a list names the key systems there must be. On GNOME (25 December, the page
+script's stand-in) every key system is a clear no. Of 32 rows 7 are wrong, and 1
+of 4 on the page that is not secure: a worker and a page without https are told
+that protected video can be decoded, five faulty questions get an answer instead
+of a `TypeError`, and a frame without permission gets `NotSupportedError` instead
+of `SecurityError`. No engine with a key system has run it yet.
 
 ## Windows (#608)
 
@@ -96,8 +112,7 @@ DRM-protected video, so it won't play here." Widevine, PlayReady and FairPlay
 are named; anything else is shown as the page wrote it, shortened. The notice
 belongs to the tab, closes with its button, and goes with the next page.
 
-**Routes to protected video, assessed.** None of these is planned; they are
-what each would take.
+**Routes to protected video, assessed.** What each would take:
 
 - **Clear Key.** The engine code is portable (the parsers and decrypter are
   tested on the host) and works on air/OS. Windows would need
@@ -116,19 +131,44 @@ what each would take.
   software-only, and services commonly cap its resolution. None of it can
   be done without Google.
 - **PlayReady.** Windows 10 and 11 include PlayReady in Media Foundation,
-  which Edge uses through Media Foundation's content decryption module
-  interfaces (Chromium's Media Foundation CDM and renderer). Hardware
-  PlayReady decodes in a protected path whose frames cannot be read back,
-  and Summit's media path reads frames back for the compositor. It would
-  take a separate Media Foundation player presenting through
-  DirectComposition, outside WebKit's compositing, and services choose
-  which browsers they serve PlayReady content to.
+  and Edge and some other browsers use it through its content decryption
+  module interfaces (Chromium's Media Foundation CDM and renderer). An
+  unsigned program outside Summit was tried on 25 December 2026, with
+  Microsoft's public test licence server:
+
+  | Step | Windows 11 virtual machine | Windows 10 22H2 PC, Intel graphics |
+  | --- | --- | --- |
+  | `com.microsoft.playready.recommendation` | Offered at robustness 2000 (software), not 3000 | Refused (0x80704005) |
+  | `com.microsoft.playready`, `.software` | Not tried | Offered, without a robustness |
+  | `com.microsoft.playready.hardware` | Not offered | Offered, not played |
+  | `com.widevine.alpha` through the same interface | Not offered | Not offered |
+  | Licence request, server's answer, key status | Accepted, then usable | Accepted, then usable |
+  | Encrypted AAC (`cenc`), 11 s | Played to its end; the sound itself was not captured | Not tried: the PC has no sound output |
+  | Encrypted H.264 (`cenc`), 640x360, 12 s with a seek | Error 0xC0262500: the emulated display can't protect its output | Played to its end, with licences of level 150 and 2000 |
+
+  Windows shows protected pictures as black in a screenshot, and did so here.
+  The same player showed the same video, not encrypted, as it should look, and
+  counted as many pictures for both. A person who watched the screen of that
+  Windows 10 PC saw the protected video play at both licence levels.
+
+  So Windows does give its PlayReady to a program like Summit, on Windows 10
+  under the older names. The frames can't be read back, and Summit's media
+  path composes what it decodes itself, so it takes a separate Media
+  Foundation player whose DirectComposition surface lies under a hole in the
+  page, besides EME in the Windows engine and the question to the user per
+  site. Services choose which browsers they serve PlayReady content to.
+
+  Linux, Haiku and air/OS have no PlayReady of their own. Microsoft's
+  [Device Porting Kit](https://www.microsoft.com/playready/sampleAgreements)
+  is source code for such systems, but only for companies that sign its
+  Intermediate Product License, with a Final Product License to give the
+  result to users, and its source may not be passed on to others.
 - **FairPlay** exists only in Safari on Apple's platforms.
 
-So the honest answer stays: Summit for Windows does not play DRM-protected
-video, and says so. If the owner wants any of it, Clear Key is the only
-route Summit can take on its own; PlayReady is a large engine project with
-an uncertain outcome; Widevine depends on Google.
+So the honest answer stays, for now: Summit for Windows does not play
+DRM-protected video, and says so. Clear Key and PlayReady are routes Summit
+can take on its own; PlayReady works outside Summit and is still to be built
+into the engine. Widevine depends on Google.
 
 ## Supported encryption
 

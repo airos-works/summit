@@ -1222,11 +1222,56 @@ device and reads what the user chose to bring. Its header says how a window
 uses it; bookmarks and history stay with `BookmarkIO`.
 
 - **Where it looks**: Chrome, Chromium, Brave, Edge, Vivaldi, Opera and
-  Helium, Firefox, LibreWolf, Zen, Floorp and Waterfox, and Falkon. On Linux in
+  Helium, Firefox, LibreWolf, Zen, Floorp, Waterfox, Falkon and Ardia. On Linux in
   the usual folders and in Flatpak's and Snap's, on Windows under `%LOCALAPPDATA%` and
   `%APPDATA%`, on air/OS and Haiku in `~/config/settings` (`Mozilla/*`,
   `falkon`). Only profiles that belong to the current user, and only names and
   which files exist until the user chose.
+- **Zen** (#1157, `src/core/BrowserImportZen.cpp`) keeps its sidebar in
+  `zen-sessions.jsonlz4`. Open Tabs brings each nonempty workspace into a
+  window, with Essentials once, then pinned and ordinary pages. A pin opens
+  at its current page when available. Summit keeps the active copy of a
+  synchronized tab and skips locked spaces, private windows, temporary
+  previews and live-folder results. Zen containers and split layouts do
+  not transfer. If the current file is missing or unreadable, Summit tries
+  the clean backup, the 16 newest dated backups, then Firefox session files.
+  A readable empty session stays empty.
+  Bookmarks and History also brings the Essentials and pinned pages into
+  bookmark folders by workspace. A bookmark uses the pin's original address
+  and its custom name. Nested folders stay together. Split views become
+  separate bookmarks. Choose this without Open Tabs to keep the pages closed.
+- **Ardia** (#1160, `src/core/BrowserImportArdia.cpp`) appears as “Ardia —
+  All spaces”. Summit looks for `ardia-gpui` under `$XDG_DATA_HOME` or
+  `~/.local/share` on Linux, and `%LOCALAPPDATA%\Ardia` on Windows.
+  Open Tabs reads a private copy of the current `session.db`, including its
+  write-ahead log. It reads `session.json` only when the database is absent.
+  Each nonempty space of a regular window gets a window in Summit with its
+  pages in order, active tab, pins and custom names. The visible space comes
+  first. Private windows, previews, closed tabs and non-web pages stay out.
+  Separate website storage, tab groups and split layouts do not transfer.
+  Bookmarks and History (#1161) reads just the bookmarks in
+  `bookmarks-cache.json`. Each data profile gets a folder named for its
+  saved key (Default for the main profile), with the bookmark bar and
+  other bookmarks in their saved order. The cache has no visit history.
+- **Arc** stores favourites, pins and folders in `StorableSidebar.json`
+  beside `User Data`. The Windows importer for the installed browser
+  handles Chromium data separately. Choose the sidebar file for spaces
+  and their contents. Validation has used synthetic files.
+  `src/core/SidebarImport.{h,cpp}` (#1039) makes spaces, favourites, pinned tabs
+  in their folders and open tabs of a file that the user chose, once however
+  often it is imported, with Undo (`tests/SidebarImportTests.cpp`).
+  `ListSidebar` says what is in the file, `ChooseSidebar` leaves out what the
+  user does not want, `StoreSidebar` puts the rest into the profile. A space
+  goes into the user's own one of the same name. The file is untrusted: at most
+  32 MB and 20,000 entries, 500 open tabs in one import, names as plain text in
+  one line, only http and https pages, addresses without a password; what is
+  left out is counted and said. The import opens tabs unloaded. On desktop,
+  choose **Arc, from a file** in Import from Another Browser. Select or
+  drop the file, review the counts and choose what to import. The result
+  offers Undo Import. On Android, use **Space options › Import from Arc**
+  in the tab screen. On a Mac, look in `~/Library/Application Support/Arc`.
+  On Windows, find the folder beginning with `TheBrowserCompany.Arc` in
+  `%LOCALAPPDATA%\Packages`, then open `LocalCache\Local\Arc`.
 - **Chromium's passwords and cookies** are encrypted. On Linux the key is fixed
   or in the desktop's keyring (Secret Service or KWallet, which may ask); on
   Windows it is in `Local State`, sealed for the user. What newer versions on
@@ -1243,6 +1288,18 @@ uses it; bookmarks and history stay with `BookmarkIO`.
   are left out. Firefox's cookies that end with the session are not read.
 - **Open tabs** come from the session files: normal windows, with their order,
   the pinned tabs and the one that was shown. Only web pages.
+- **The search engine** (#827): `ReadSearchEngine` reads the default one from
+  Chromium's `Secure Preferences` or `Preferences`
+  (`default_search_provider_data`) or Firefox's `search.json.mozlz4`. Summit's
+  own engines are recognised; another one comes with its name and https
+  address, without a keyword. One without a secure address, or that sends its
+  search as a form, is named in the notes and left out. Firefox lists the
+  engines it comes with without their addresses: the usual ones are known, for
+  the others the note says so. Chrome and Edge write nothing down while their
+  default was never changed. `UseSearchEngine` makes it Summit's, only when the
+  person says so, and private windows keep the engine they had: where they had
+  "the same as in normal windows", the old engine is now set for them. GNOME, KDE and Windows
+  offer it on the import's last page, air/OS below what the import says.
 - A browser may be running: its databases are copied, with their logs, to a
   folder only the user can open, and the copy is removed after reading. Chrome
   on Windows keeps its cookies to itself while it runs; the import then says to

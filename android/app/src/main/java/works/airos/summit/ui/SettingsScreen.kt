@@ -1,8 +1,9 @@
 package works.airos.summit.ui
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,20 +29,31 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import org.json.JSONArray
 import works.airos.summit.browser.AndroidSettings
 import works.airos.summit.browser.Browser
 import works.airos.summit.browser.EnergyNative
+import works.airos.summit.browser.PullToReloadNative
 import works.airos.summit.browser.UpdateCheck
+import works.airos.summit.browser.CertificatesNative
 import works.airos.summit.browser.UserCertificates
 import works.airos.summit.core.SummitCore
 
@@ -65,28 +77,42 @@ internal fun SettingsScreen(browser: Browser, initial: SettingsPage?, onDone: ()
       else -> finish()
     }
   }
-  BackHandler { back() }
   val current = page
-  Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-    Column(Modifier.widthIn(max = 680.dp).fillMaxSize().panelEntrance(current ?: "home")) {
-      when {
-        filterLists -> FilterListsScreen(browser.contentBlocker, ::back)
-        current == SettingsPage.Connections -> OwnConnectionsScreen(::back)
-        current == SettingsPage.SignIns -> SavedSignInsScreen(browser, ::back)
-        current == SettingsPage.Sync -> SyncScreen(browser, ::back)
-        current == SettingsPage.Permissions -> SitePermissionsScreen(browser, ::back)
-        current == null -> {
-          PanelTitle("Settings", ::finish)
+  BoxWithConstraints(Modifier.fillMaxSize().panelBack(onBack = ::back), contentAlignment = Alignment.TopCenter) {
+    val expanded = maxWidth >= 840.dp
+    val listWidth = (maxWidth * 0.38f).coerceIn(320.dp, 400.dp)
+    Row(Modifier.widthIn(max = if (expanded) 1080.dp else 680.dp).fillMaxSize()) {
+      if (expanded || current == null) {
+        Column(if (expanded) Modifier.width(listWidth) else Modifier.fillMaxSize().panelEntrance()) {
+          PanelTitle("Settings", if (expanded) ::finish else ::back, close = expanded)
           Column(Modifier.weight(1f).verticalScroll(homeScroll).padding(horizontal = 16.dp, vertical = 8.dp)) {
-            SettingsHome(browser, query, { query = it }, { page = it })
+            SettingsHome(browser, query, { query = it }, current) {
+              filterLists = false
+              page = it
+            }
           }
         }
-        else -> {
-          PanelTitle(current.title, ::finish, ::back)
-          Column(Modifier.weight(1f).verticalScroll(detailScroll).padding(horizontal = 12.dp, vertical = 8.dp)) {
-            Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
-              Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-                SettingsContent(browser, current) { filterLists = true }
+      }
+      if (expanded) androidx.compose.material3.VerticalDivider()
+      if (current == null && expanded) {
+        Box(Modifier.weight(1f).fillMaxSize(), contentAlignment = Alignment.Center) {
+          Text("Select a setting", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+      }
+      if (current != null) Column(Modifier.weight(1f).fillMaxSize().panelEntrance(current)) {
+        when {
+          filterLists -> FilterListsScreen(browser.contentBlocker, ::back)
+          current == SettingsPage.Connections -> OwnConnectionsScreen(::back)
+          current == SettingsPage.SignIns -> SavedSignInsScreen(browser, ::back)
+          current == SettingsPage.Sync -> SyncScreen(browser, ::back)
+          current == SettingsPage.Permissions -> SitePermissionsScreen(browser, ::back)
+          else -> {
+            PanelTitle(current.title, ::back)
+            Column(Modifier.weight(1f).verticalScroll(detailScroll).padding(horizontal = 12.dp, vertical = 8.dp)) {
+              Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+                Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                  SettingsContent(browser, current) { filterLists = true }
+                }
               }
             }
           }
@@ -105,14 +131,28 @@ private fun SettingsContent(browser: Browser, page: SettingsPage, onFilterLists:
       Toggle("Dark pages", "darkPages", "With Android’s dark theme, show sites without a dark version dark. A site can be left alone in the menu under More.") {
         browser.darkPages.changed()
       }
+      // The desktops' Preferences have the same sizes (#950).
+      val sizes = listOf(0, 9, 10, 11, 12, 14, 16, 18, 20, 24)
+      var smallest by remember { mutableIntStateOf(SummitCore.number("minimumFontSize")) }
+      ChoiceRow("Smallest text size", sizes.map { if (it == 0) "None" else "$it pixels" }, sizes.indexOf(smallest).coerceAtLeast(0),
+        Modifier.padding(horizontal = 16.dp)) {
+        smallest = sizes[it]
+        SummitCore.setSetting("minimumFontSize", smallest.toString())
+        SummitCore.save()
+        for (tab in browser.tabs) browser.applySettings(tab)
+      }
       HorizontalDivider(Modifier.padding(vertical = 8.dp))
       Heading("Tab behavior")
       Toggle("Reopen tabs at start", "restoreSession")
       Toggle("Cycle through recently used tabs with Ctrl+Tab", "recentTabOrder")
+      if (PullToReloadNative.supported()) Toggle("Pull down to reload", "pullToReload", "Pulling a page down at its top loads it again.") {
+        browser.tabs.forEach(browser.pullToReload::attach)
+      }
       Toggle("Go to a page that is already open", "switchToOpen", "Links from pages and other apps show the tab that has the page. Open in new tab still opens a copy.")
       ArchiveSettings(browser)
       Toggle("Reduce motion", "reduceMotion")
       Toggle("Unload tabs when memory is low", "unloadWhenMemoryIsLow")
+      Toggle("Freeze tabs left in the background for 5 minutes", "freezeHiddenTabs") { browser.hiddenPages.schedule() }
       MemorySaverSettings(browser)
       HorizontalDivider(Modifier.padding(vertical = 8.dp))
       EnergySettings(browser)
@@ -120,7 +160,12 @@ private fun SettingsContent(browser: Browser, page: SettingsPage, onFilterLists:
     SettingsPage.Search -> {
       Heading("Search Engine")
       val engines = remember(browser.engines.version) { SummitCore.engines() }
-      androidx.compose.runtime.key(browser.engines.version) { EngineChoices("searchEngine", engines) }
+      var chosen by remember { mutableStateOf(0) }
+      androidx.compose.runtime.key(browser.engines.version) { EngineChoices("searchEngine", engines) { chosen++ } }
+      Toggle("Show suggestions from the search engine", "searchSuggestions",
+        remember(chosen, browser.engines.version) { browser.searchSuggestions.note() }) { on ->
+        if (!on) browser.searchSuggestions.stop(forget = true)
+      }
       HorizontalDivider(Modifier.padding(vertical = 8.dp))
       // Extensions' engines are not used in private tabs, nor any of these in Tor tabs (#624).
       Heading("Search Engine in Private Tabs")
@@ -167,6 +212,7 @@ private fun SettingsContent(browser: Browser, page: SettingsPage, onFilterLists:
       SecuritySettings(browser)
     }
     SettingsPage.Downloads -> {
+      DownloadPlaceSettings(browser)
       Toggle("Record where downloads came from", "recordDownloadOrigin",
         "Apps that list your Downloads can show the address of each file (never for private tabs).")
     }
@@ -196,6 +242,22 @@ private fun SettingsContent(browser: Browser, page: SettingsPage, onFilterLists:
           RadioButton(selected = autoplay == id, onClick = null, modifier = Modifier.padding(8.dp))
           Text(label)
         }
+      }
+      HorizontalDivider(Modifier.padding(vertical = 8.dp))
+      Heading("Picture in Picture")
+      Toggle("Automatic Picture in Picture", "autoPictureInPicture",
+        "A playing video with sound, or a call, goes on in a small window when you leave its tab or Summit. A site can be left out in the menu under More.") {
+        browser.pictureInPicture.changed()
+      }
+      var offSites by remember { mutableStateOf(browser.pictureInPicture.offSites()) }
+      if (offSites.isNotEmpty()) Text("Off for these sites", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(start = 16.dp, top = 12.dp))
+      for (site in offSites) Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(site, Modifier.weight(1f))
+        androidx.compose.material3.TextButton(onClick = {
+          browser.pictureInPicture.allow("https://$site/", true)
+          offSites = browser.pictureInPicture.offSites()
+        }) { Text("Remove") }
       }
     }
     SettingsPage.Developer -> {
@@ -246,7 +308,7 @@ private fun SinceLastVisitChoices(title: String, key: String, choices: List<Pair
   var value by remember { mutableStateOf(SummitCore.setting(key)) }
   Column(Modifier.selectableGroup()) {
     for ((id, label) in choices) {
-      Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).selectable(selected = value == id, enabled = active, role = Role.RadioButton) {
+      Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(selected = value == id, enabled = active, role = Role.RadioButton) {
         if (value != id && SummitCore.setSetting(key, id)) {
           value = id
           SummitCore.save()
@@ -353,12 +415,13 @@ internal fun Toggle(label: String, key: String, detail: String? = null, enabled:
 
 /** The search engine in normal tabs (searchEngine) or private ones (privateSearchEngine). */
 @Composable
-private fun EngineChoices(key: String, choices: List<SummitCore.Choice>) {
+private fun EngineChoices(key: String, choices: List<SummitCore.Choice>, changed: () -> Unit = {}) {
   var engine by remember { mutableStateOf(SummitCore.setting(key)) }
   Column(Modifier.selectableGroup()) {
     for (choice in choices) {
       Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(selected = engine == choice.id, role = Role.RadioButton) {
         if (SummitCore.setSetting(key, choice.id)) engine = choice.id
+        changed()
       }.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         RadioButton(selected = engine == choice.id, onClick = null, modifier = Modifier.padding(8.dp))
         Text(choice.name)
@@ -396,12 +459,18 @@ private fun EnergySettings(browser: Browser) {
     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
   var sites by remember { mutableStateOf(SummitCore.setting("keepAwakeSites")) }
-  OutlinedTextField(sites, onValueChange = {
+  val refusal = remember { Refusal() }
+  var typing by remember { mutableStateOf(false) }
+  EntryField(sites, {
     sites = it
     SummitCore.setSetting("keepAwakeSites", it)
-  }, label = { Text("Keep these sites awake") }, placeholder = { Text("mail.example.com, example.org") },
+  }, refusal, label = "Keep these sites awake", placeholder = "mail.example.com, example.org",
     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
+    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).onFocusChanged {
+      // Saved as it is typed, so a word is wrong only once the field is left.
+      if (typing && !it.isFocused) refusal.check(SummitCore.siteListProblem(sites), stay = false)
+      typing = it.isFocused
+    })
 }
 
 /** Preferences › Privacy › Trackers and ads on air/OS (#318, #320, #337): the same choices, the same lists. */
@@ -507,10 +576,7 @@ private fun FilterListsScreen(blocker: works.airos.summit.browser.ContentBlocker
     }
   }
   Column(Modifier.fillMaxSize()) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-      Text("Filter Lists", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).padding(12.dp))
-      TextButton(onClick = onDone) { Text("Done") }
-    }
+    PanelTitle("Filter Lists", onDone)
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
       for ((category, inCategory) in lists.groupBy { it.category }) {
         Heading(category)
@@ -527,6 +593,7 @@ private fun FilterListsScreen(blocker: works.airos.summit.browser.ContentBlocker
                 when (list.source) { "built-in" -> "built in"; "none" -> "not downloaded yet"; else -> null },
               ).joinToString(" · ")
               if (detail.isNotEmpty()) Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+              if (list.leftOut.isNotEmpty()) Text(list.leftOut, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
               if (list.error.isNotEmpty()) Text(list.error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
             if (list.custom) TextButton(onClick = {
@@ -543,14 +610,11 @@ private fun FilterListsScreen(blocker: works.airos.summit.browser.ContentBlocker
       HorizontalDivider(Modifier.padding(vertical = 8.dp))
       Heading("Add a List")
       var address by remember { mutableStateOf("") }
-      var addError by remember { mutableStateOf("") }
-      OutlinedTextField(address, onValueChange = { address = it; addError = "" }, singleLine = true,
-        placeholder = { Text("https://example.com/list.txt") }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp))
-      if (addError.isNotEmpty()) Text(addError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall,
-        modifier = Modifier.padding(horizontal = 16.dp))
+      val refusal = remember { Refusal() }
+      EntryField(address, { address = it }, refusal, placeholder = "https://example.com/list.txt",
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp))
       TextButton(onClick = {
-        addError = blocker.addList(address)
-        if (addError.isEmpty()) address = ""
+        if (refusal.check(blocker.addList(address))) address = ""
         lists = blocker.lists()
       }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Add") }
       HorizontalDivider(Modifier.padding(vertical = 8.dp))
@@ -564,7 +628,11 @@ private fun FilterListsScreen(blocker: works.airos.summit.browser.ContentBlocker
         Text("Line $line: $reason", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
           modifier = Modifier.padding(horizontal = 16.dp))
       }
-      TextButton(onClick = { blocker.setMyFilters(filters) }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Apply My Filters") }
+      val view = LocalView.current
+      TextButton(onClick = {
+        blocker.setMyFilters(filters)
+        problems.firstOrNull()?.let { (line, reason) -> say(view, "Line $line: $reason") }
+      }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Apply My Filters") }
       Text(
         "The lists are those of uBlock Origin and Brave (EasyList, EasyPrivacy, uBlock Origin's lists, Brave's list of cloaked " +
           "trackers), under their own licences (GPL-3.0, CC BY-SA 3.0, MPL-2.0).",
@@ -617,7 +685,11 @@ private fun TorSettings(browser: Browser) {
     Text(summary, style = MaterialTheme.typography.bodySmall,
       color = if (errors != null && errors.length() > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
       modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-    TextButton(onClick = { change("customBridges", lines) }, enabled = lines != settings.optString("customBridges"),
+    val view = LocalView.current
+    TextButton(onClick = {
+      change("customBridges", lines)
+      if (errors != null && errors.length() > 0) say(view, summary)
+    }, enabled = lines != settings.optString("customBridges"),
       modifier = Modifier.padding(horizontal = 8.dp)) { Text("Use These Bridges") }
   }
   val automatic = settings.optBoolean("openOnionAutomatically")
@@ -668,16 +740,28 @@ private fun ProxySettings(browser: Browser) {
   var https by remember { mutableStateOf(saved.optString("https")) }
   var socks by remember { mutableStateOf(saved.optString("socks")) }
   var bypass by remember { mutableStateOf(saved.optString("bypass")) }
-  var message by remember { mutableStateOf("") }
+  var applied by remember { mutableStateOf(false) }
+  val refusals = remember { listOf("http", "https", "socks", "bypass").associateWith { Refusal() } }
+  // The proxy to use for https too, while only the HTTP field is filled in (#875).
+  var offer by remember { mutableStateOf(SummitCore.proxyToOfferForHttps()) }
+  val httpsFocus = remember { FocusRequester() }
+  val view = LocalView.current
+  val directly = "Only the HTTP proxy is filled in: pages with https, nearly all, go directly."
   fun apply() {
-    val error = SummitCore.setProxySettings(org.json.JSONObject().put("mode", mode).put("http", http).put("https", https)
-      .put("socks", socks).put("bypass", bypass).toString())
-    message = error.ifEmpty { if (mode == "manual") "Applied." else "" }
-    if (error.isEmpty()) {
-      SummitCore.save()
-      browser.extensions.reapplyProxy()
-    }
+    val problems = org.json.JSONObject(SummitCore.setProxySettings(org.json.JSONObject().put("mode", mode).put("http", http).put("https", https)
+      .put("socks", socks).put("bypass", bypass).toString()))
+    applied = problems.length() == 0
+    // The last one refused has the focus: the first of them.
+    for ((field, refusal) in refusals.entries.reversed()) refusal.check(problems.optString(field), stay = problems.keys().asSequence().firstOrNull() == field)
+    if (!applied) return
+    SummitCore.save()
+    browser.extensions.reapplyProxy()
+    val before = offer
+    offer = SummitCore.proxyToOfferForHttps()
+    if (before.isEmpty() && offer.isNotEmpty()) say(view, directly)
   }
+  if (mode == "pac") Text("A proxy script is set. Summit for Android can’t use one, and pages don’t load until you choose another proxy, or none.",
+    style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
   for ((id, label) in listOf("system" to "The network's proxy (Android's Wi-Fi settings)", "none" to "No proxy",
     "manual" to "Manual")) {
     Row(Modifier.fillMaxWidth().clickable {
@@ -689,21 +773,42 @@ private fun ProxySettings(browser: Browser) {
     }
   }
   if (mode == "manual") {
-    for ((label, value, set) in listOf<Triple<String, String, (String) -> Unit>>(
-      Triple("HTTP proxy (host:port)", http) { http = it },
-      Triple("HTTPS proxy (host:port)", https) { https = it },
-      Triple("SOCKS 5 proxy (host:port)", socks) { socks = it },
-      Triple("No proxy for", bypass) { bypass = it },
-    )) {
-      OutlinedTextField(value, onValueChange = set, singleLine = true, label = { Text(label) },
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp))
+    val place = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp)
+    fun typed(set: (String) -> Unit): (String) -> Unit = {
+      applied = false
+      set(it)
     }
+    EntryField(http, typed { http = it }, refusals.getValue("http"), place, "HTTP proxy (host:port)")
+    EntryField(https, typed { https = it }, refusals.getValue("https"), place, "HTTPS proxy (host:port)", focus = httpsFocus)
+    if (offer.isNotEmpty()) {
+      Text(directly, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp))
+      TextButton(onClick = {
+        https = offer
+        apply()
+        httpsFocus.requestFocus()
+      }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Use It for https Too") }
+    }
+    EntryField(socks, typed { socks = it }, refusals.getValue("socks"), place, "SOCKS 5 proxy (host:port)")
+    EntryField(bypass, typed { bypass = it }, refusals.getValue("bypass"), place, "No proxy for")
     TextButton(onClick = { apply() }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Apply") }
   }
-  if (message.isNotEmpty()) Text(message, style = MaterialTheme.typography.bodySmall,
-    color = if (message == "Applied.") MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
-    modifier = Modifier.padding(horizontal = 16.dp))
-  Text("An extension that sets a proxy takes precedence. Tor tabs always use Tor.", style = MaterialTheme.typography.bodySmall,
+  if (applied && mode == "manual") Text("Applied.", style = MaterialTheme.typography.bodySmall,
+    color = MaterialTheme.colorScheme.onSurfaceVariant,
+    modifier = Modifier.padding(horizontal = 16.dp).semantics { liveRegion = LiveRegionMode.Polite })
+  var privateServer by remember { mutableStateOf(saved.optString("private")) }
+  var privateApplied by remember { mutableStateOf(false) }
+  val privateRefusal = remember { Refusal() }
+  Text("Another proxy for private windows", modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+  EntryField(privateServer, { privateServer = it; privateApplied = false }, privateRefusal,
+    Modifier.fillMaxWidth().padding(horizontal = 16.dp), "proxy.example:8080 or socks5://proxy.example:1080")
+  TextButton(onClick = {
+    if (privateRefusal.check(SummitCore.setPrivateProxy(privateServer))) {
+      SummitCore.save()
+      browser.extensions.reapplyProxy()
+      privateApplied = true
+    }
+  }, modifier = Modifier.padding(horizontal = 8.dp)) { Text(if (privateApplied) "Applied" else "Apply private proxy") }
+  Text("Leave blank to follow the usual proxy. A private proxy takes precedence over extensions in private tabs. Tor tabs always use Tor.", style = MaterialTheme.typography.bodySmall,
     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
 }
 
@@ -719,12 +824,11 @@ private fun SecureDnsSettings(browser: Browser) {
   var provider by remember { mutableStateOf(saved.optString("provider", "cloudflare")) }
   var nextDns by remember { mutableStateOf(saved.optString("nextDNSId")) }
   var custom by remember { mutableStateOf(saved.optString("customURL")) }
-  var message by remember { mutableStateOf("") }
+  val refusal = remember { Refusal() }
   fun apply() {
     val error = SummitCore.setSecureDnsSettings(org.json.JSONObject().put("mode", mode).put("provider", provider)
       .put("nextDNSId", nextDns).put("customURL", custom).toString())
-    message = error
-    if (error.isEmpty()) {
+    if (refusal.check(error)) {
       SummitCore.save()
       browser.extensions.reapplyNetwork()
       saved = org.json.JSONObject(SummitCore.secureDnsSettings(browser.extensions.nameServers()))
@@ -741,6 +845,7 @@ private fun SecureDnsSettings(browser: Browser) {
     val selected = mode == id && (id != "provider" || provider == providerId)
     Row(Modifier.fillMaxWidth().clickable {
       mode = id
+      refusal.clear()
       if (providerId.isNotEmpty()) provider = providerId
       // NextDNS and Custom wait for their field.
       if (!(id == "provider" && providerId == "nextdns" && nextDns.isBlank()) && !(id == "custom" && custom.isBlank())) apply()
@@ -751,13 +856,11 @@ private fun SecureDnsSettings(browser: Browser) {
   }
   if ((mode == "provider" && provider == "nextdns") || mode == "custom") {
     val nextDnsField = mode == "provider"
-    OutlinedTextField(if (nextDnsField) nextDns else custom, onValueChange = { if (nextDnsField) nextDns = it else custom = it },
-      singleLine = true, label = { Text(if (nextDnsField) "NextDNS configuration ID" else "DNS over HTTPS address (https://…)") },
+    EntryField(if (nextDnsField) nextDns else custom, { if (nextDnsField) nextDns = it else custom = it }, refusal,
+      label = if (nextDnsField) "NextDNS configuration ID" else "DNS over HTTPS address (https://…)",
       modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp))
     TextButton(onClick = { apply() }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Apply") }
   }
-  if (message.isNotEmpty()) Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
-    modifier = Modifier.padding(horizontal = 16.dp))
   Text("In use: " + saved.optString("inUse"), style = MaterialTheme.typography.bodySmall,
     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
   Text("A provider is always used, and a page it cannot look up does not load. Tor tabs never use it: Tor looks their " +
@@ -768,7 +871,6 @@ private fun SecureDnsSettings(browser: Browser) {
 /** Preferences › Privacy › Summit's own connections on the desktops (#417, #625): the same list and the same switches. */
 @Composable
 private fun OwnConnectionsScreen(onDone: () -> Unit) {
-  BackHandler(onBack = onDone)
   val context = LocalContext.current
   fun read() = org.json.JSONObject(SummitCore.ownConnections(UpdateCheck.supported(context)))
   var state by remember { mutableStateOf(read()) }
@@ -782,10 +884,7 @@ private fun OwnConnectionsScreen(onDone: () -> Unit) {
     Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
   }
   Column(Modifier.fillMaxSize()) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-      Text("Summit’s own connections", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).padding(12.dp))
-      TextButton(onClick = onDone) { Text("Done") }
-    }
+    PanelTitle("Summit’s own connections", onDone)
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
       ConnectionSwitch("Let Summit make its own connections", enabled, onChange = { change { SummitCore.setOwnConnection("", it) } }) {
         note("Requests Summit makes by itself, not for a page you opened. None carries an install ID or usage data. " +
@@ -891,9 +990,38 @@ private fun SecuritySettings(browser: Browser) {
     if (enabled) TextButton(onClick = updates::checkNow, enabled = !updates.running && !updates.downloading && !updates.ready,
       modifier = Modifier.padding(horizontal = 8.dp)) { Text(if (updates.running) "Checking…" else "Check now") }
   }
+  Toggle("Ask to send a report after a crash", "askAfterCrash",
+    "The next start shows the report and asks. Nothing is sent without you.")
   val installed = remember { UserCertificates.count() }
   AndroidToggle("Trust certificate authorities you installed", AndroidSettings.TRUST_USER_CAS,
     "For networks that inspect encrypted traffic, such as a company's. " +
       (if (installed == 0) "None are installed." else "$installed installed.") + " Applies when Summit starts again.",
     onChange = { UserCertificates.update(context) })
+  AcceptedCertificates(browser)
+}
+
+/** The certificates that could not be verified and were accepted (#938), to take back. */
+@Composable
+private fun AcceptedCertificates(browser: Browser) {
+  var list by remember { mutableStateOf(JSONArray(CertificatesNative.accepted())) }
+  Text("Accepted certificates", modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp).semantics { heading() },
+    style = MaterialTheme.typography.titleSmall)
+  Text(if (list.length() == 0) "None. When a site’s certificate can’t be verified, such as a router’s, you can accept it on the page that says so."
+    else "They could not be verified, and you chose to go on. Each counts for a week. One you remove is refused again once Summit restarts.",
+    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall)
+  for (i in 0 until list.length()) {
+    val one = list.getJSONObject(i)
+    val host = one.getString("host")
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+      Column(Modifier.weight(1f)) {
+        Text(host)
+        Text("Accepted " + java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(one.getLong("added") * 1000)) +
+          one.getString("subject").let { if (it.isEmpty()) "" else " · $it" }, style = MaterialTheme.typography.bodySmall)
+      }
+      TextButton(onClick = {
+        browser.privacy.removeCertificate(host, one.getString("sha256"))
+        list = JSONArray(CertificatesNative.accepted())
+      }, modifier = Modifier.semantics { contentDescription = "Remove $host" }) { Text("Remove") }
+    }
+  }
 }

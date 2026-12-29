@@ -1,0 +1,78 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Canvas call</title>
+<p>Serve on localhost. Use <code>?webgl</code> for WebGL. When prompted, switch to another tab for at least five seconds.</p>
+<canvas width="160" height="120"></canvas>
+<video width="160" height="120" autoplay muted playsinline></video>
+<pre id="result">Connecting…</pre>
+<script>
+// #1095. A hidden page has no animation frames. Draw on a worker's ticks and
+// count frames decoded by the other peer independently of video presentation.
+async function test() {
+    const canvas = document.querySelector('canvas');
+    const webgl = new URLSearchParams(location.search).has('webgl');
+    const context = canvas.getContext(webgl ? 'webgl' : '2d');
+    if (!context) throw Error('No canvas context');
+    let draws = 0;
+    function draw() {
+        const red = ++draws % 2;
+        if (webgl) {
+            context.clearColor(red, 0, 1 - red, 1);
+            context.clear(context.COLOR_BUFFER_BIT);
+        } else {
+            context.fillStyle = red ? 'red' : 'blue';
+            context.fillRect(0, 0, canvas.width, canvas.height);
+        }
+    }
+    const url = URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 40)'], { type: 'text/javascript' }));
+    const ticks = new Worker(url);
+    URL.revokeObjectURL(url);
+    ticks.onmessage = draw;
+    const stream = canvas.captureStream(25);
+    const sender = new RTCPeerConnection();
+    const receiver = new RTCPeerConnection();
+    const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+    async function decoded() {
+        const stats = await receiver.getStats();
+        const video = [...stats.values()].find(s => s.type === 'inbound-rtp' && s.kind === 'video');
+        return video?.framesDecoded || 0;
+    }
+    try {
+        const ready = Promise.withResolvers();
+        for (const [from, to] of [[sender, receiver], [receiver, sender]]) {
+            from.onicecandidate = async ({candidate}) => {
+                if (!candidate) return;
+                await ready.promise;
+                await to.addIceCandidate(candidate);
+            };
+        }
+        receiver.ontrack = event => document.querySelector('video').srcObject = event.streams[0];
+        sender.addTrack(stream.getVideoTracks()[0], stream);
+        await sender.setLocalDescription();
+        await receiver.setRemoteDescription(sender.localDescription);
+        await receiver.setLocalDescription();
+        await sender.setRemoteDescription(receiver.localDescription);
+        ready.resolve();
+        for (let i = 0; i < 120 && await decoded() < 5; ++i) await sleep(250);
+        if (await decoded() < 5) throw Error('No foreground call');
+        document.title = result.textContent = 'Switch tabs now';
+        if (!document.hidden) await new Promise(resolve => document.addEventListener('visibilitychange', resolve, { once: true }));
+        // Exclude in-flight frames and the first second of hidden drawing.
+        await sleep(1500);
+        const start = await decoded(), first = draws;
+        await sleep(2500);
+        const frames = await decoded() - start;
+        if (!document.hidden) throw Error('Tab became visible too soon');
+        const counts = (draws - first) + ' drawn, ' + frames + ' decoded while hidden';
+        if (draws - first < 3 || frames < 3) throw Error(counts);
+        document.title = result.textContent = 'PASS ' + counts;
+    } finally {
+        ticks.terminate();
+        sender.close();
+        receiver.close();
+        stream.getTracks().forEach(track => track.stop());
+    }
+}
+const result = document.getElementById('result');
+test().catch(error => document.title = result.textContent = 'FAIL ' + error);
+</script>

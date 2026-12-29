@@ -4,7 +4,9 @@
 #include "Browser.h"
 #include "Fingerprint.h"
 #include "Secrets.h"
+#include "core/LogText.h"
 #include "core/TestingSwitches.h"
+#include "core/WellKnown.h"
 #include "core/AutoFill.h"
 #include "core/NetworkSettings.h"
 #include "ui/PageScripts.h"
@@ -16,6 +18,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -205,79 +208,6 @@ gboolean StoreRemove(const char* keyring, const char* identifier, const char* se
     return RemovePasskeyRecord(keyring, identifier, secondary);
 }
 
-struct WellKnown {
-    long status = 0;
-    std::string mimeType, error;
-    std::vector<uint8_t> body;
-};
-
-size_t WellKnownBody(char* data, size_t size, size_t count, void* context)
-{
-    auto& body = *static_cast<std::vector<uint8_t>*>(context);
-    const size_t length = size * count;
-    // WebKit takes no more than 64 KiB of a .well-known resource.
-    if (body.size() + length > 64 * 1024)
-        return 0;
-    body.insert(body.end(), data, data + length);
-    return length;
-}
-
-// https only, redirects too; no cookies or credentials; 10 seconds. The
-// proxy and TLS of Summit's own requests (Preferences' proxy, #417).
-WellKnown FetchWellKnown(const std::string& url, const std::string& userAgent)
-{
-    static std::once_flag initialized;
-    std::call_once(initialized, [] { curl_global_init(CURL_GLOBAL_DEFAULT); });
-    WellKnown response;
-    CURL* handle = curl_easy_init();
-    if (!handle) {
-        response.error = "could not start the request";
-        return response;
-    }
-    char errorBuffer[CURL_ERROR_SIZE] = { };
-    curl_easy_setopt(handle, CURLOPT_URL, url.c_str());
-    summit::network::ApplyToCurl(handle, url);
-    curl_easy_setopt(handle, CURLOPT_USERAGENT, userAgent.empty() ? summit::network::kBackgroundUserAgent : userAgent.c_str());
-    curl_easy_setopt(handle, CURLOPT_SSLVERSION, static_cast<long>(CURL_SSLVERSION_TLSv1_2));
-    curl_easy_setopt(handle, CURLOPT_PROTOCOLS_STR, "https");
-    curl_easy_setopt(handle, CURLOPT_REDIR_PROTOCOLS_STR, "https");
-    curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(handle, CURLOPT_MAXREDIRS, 5L);
-    curl_easy_setopt(handle, CURLOPT_TIMEOUT, 10L);
-    curl_easy_setopt(handle, CURLOPT_NOSIGNAL, 1L);
-    curl_easy_setopt(handle, CURLOPT_ACCEPT_ENCODING, "");
-    curl_easy_setopt(handle, CURLOPT_ERRORBUFFER, errorBuffer);
-    for (const char* bundle : { "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem",
-             "/etc/ssl/cert.pem" }) {
-        if (access(bundle, R_OK) == 0) {
-            curl_easy_setopt(handle, CURLOPT_CAINFO, bundle);
-            break;
-        }
-    }
-    curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, WellKnownBody);
-    curl_easy_setopt(handle, CURLOPT_WRITEDATA, &response.body);
-    curl_slist* headers = curl_slist_append(nullptr, "Accept: application/json");
-    curl_easy_setopt(handle, CURLOPT_HTTPHEADER, headers);
-    const CURLcode code = curl_easy_perform(handle);
-    if (code == CURLE_OK) {
-        curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &response.status);
-        char* type = nullptr;
-        if (curl_easy_getinfo(handle, CURLINFO_CONTENT_TYPE, &type) == CURLE_OK && type) {
-            std::string mimeType(type);
-            mimeType = mimeType.substr(0, mimeType.find(';'));
-            while (!mimeType.empty() && (mimeType.back() == ' ' || mimeType.back() == '\t'))
-                mimeType.pop_back();
-            response.mimeType = std::move(mimeType);
-        }
-    } else {
-        response.error = *errorBuffer ? errorBuffer : curl_easy_strerror(code);
-        response.body.clear();
-    }
-    curl_slist_free_all(headers);
-    curl_easy_cleanup(handle);
-    return response;
-}
-
 Tab* TabOfView(Browser& browser, WebKitWebView* view)
 {
     for (auto& window : browser.windows()) {
@@ -298,8 +228,10 @@ void Fetch(WebKitWebView* view, const char* url, const char* userAgent, guint64 
         webkit_summit_passkeys_fetched(token, 0, nullptr, nullptr, tab ? "not from a Tor window" : "no window");
         return;
     }
-    std::thread([url = std::string(url), userAgent = std::string(userAgent ? userAgent : ""), token] {
-        auto response = FetchWellKnown(url, userAgent);
+    const char* page = webkit_web_view_get_uri(view);
+    std::thread([page = std::string(page ? page : ""), url = std::string(url), userAgent = std::string(userAgent ? userAgent : ""),
+                    route = browser.requestRoute(browser.session(*tab)), token] {
+        auto response = summit::network::FetchWellKnown(page, url, userAgent, route.way());
         RunOnMain([token, response = std::move(response)] {
             GBytes* body = g_bytes_new(response.body.data(), response.body.size());
             webkit_summit_passkeys_fetched(token, response.status, response.mimeType.c_str(), body,
@@ -429,8 +361,8 @@ void Passkeys::requested(Tab& tab, GVariant* message)
     if (request.create && request.conditional) {
         const bool allowed = !unrecorded && !request.exists && !request.userName.empty()
             && takePasswordSignIn(request.site, request.origin, request.userName);
-        g_message("Summit: %s asks to add a passkey for %s without a prompt (request %llu): %s", logged(request.origin).c_str(),
-            logged(request.site).c_str(), static_cast<unsigned long long>(request.identifier),
+        g_message("Summit: %s asks to add a passkey for %s without a prompt (request %llu): %s", log::Site(logged(request.origin)),
+            log::Site(logged(request.site)), static_cast<unsigned long long>(request.identifier),
             allowed ? "made, after a password sign-in" : "declined, no recent password sign-in");
         webkit_summit_passkey_answer(request.identifier, allowed ? 0 : -1, FALSE);
         return;
@@ -438,14 +370,14 @@ void Passkeys::requested(Tab& tab, GVariant* message)
     // Offered in the sign-in field's AutoFill list, not a prompt; the page
     // waits until one is chosen there.
     if (request.conditional) {
-        g_message("Summit: %s offers %zu passkey%s for %s in its sign-in field (request %llu)", logged(request.origin).c_str(),
-            request.accounts.size(), request.accounts.size() == 1 ? "" : "s", logged(request.site).c_str(),
+        g_message("Summit: %s offers %zu passkey%s for %s in its sign-in field (request %llu)", log::Site(logged(request.origin)),
+            request.accounts.size(), request.accounts.size() == 1 ? "" : "s", log::Site(logged(request.site)),
             static_cast<unsigned long long>(request.identifier));
         fConditional.push_back({ request.identifier, request.tab, request.site, request.accounts });
         return;
     }
-    g_message("Summit: %s asks %s a passkey for %s (request %llu)", logged(request.origin).c_str(), request.create ? "to create" : "for",
-        logged(request.site).c_str(), static_cast<unsigned long long>(request.identifier));
+    g_message("Summit: %s asks %s a passkey for %s (request %llu)", log::Site(logged(request.origin)), request.create ? "to create" : "for",
+        log::Site(logged(request.site)), static_cast<unsigned long long>(request.identifier));
     if (request.platform && fingerprintConfirms() && !(request.create && request.exists) && (request.create || !request.accounts.empty()))
         request.fingerprint = "waiting";
     fRequests.push_back(std::move(request));
@@ -459,8 +391,8 @@ void Passkeys::securityKeyChanged(GVariant* message)
     if (!request)
         return;
     const std::string state = String(message, "security_key_state"), status = String(message, "status"), error = String(message, "error");
-    g_message("Summit: security key for passkey request %llu: %s%s%s%s%s", static_cast<unsigned long long>(identifier), state.c_str(),
-        status.empty() ? "" : ", ", status.c_str(), error.empty() ? "" : ": ", error.c_str());
+    g_message("Summit: security key for passkey request %llu: %s%s%s%s%s", static_cast<unsigned long long>(identifier), log::Plain(state),
+        status.empty() ? "" : ", ", log::Plain(status), error.empty() ? "" : ": ", log::Plain(error));
     const std::string shownState = request->keyState;
     std::string nextState = shownState;
     if (state == "pin" || state == "new_pin" || state == "account") {
@@ -505,7 +437,7 @@ void Passkeys::withdrawn(uint64_t identifier, GVariant* message)
     const bool byKey = Bool(message, "security_key");
     const std::string error = String(message, "error");
     g_message("Summit: passkey request %llu withdrawn%s%s%s", static_cast<unsigned long long>(identifier),
-        byKey ? ", answered by a security key" : "", error.empty() ? "" : ": ", error.c_str());
+        byKey ? ", answered by a security key" : "", error.empty() ? "" : ": ", log::Plain(error));
     uint64_t tabId = 0;
     if (Request* request = find(identifier)) {
         tabId = request->tab;
@@ -554,9 +486,9 @@ void Passkeys::changed(Tab& tab, GVariant* message)
     std::string notice = "The site " + Shown(site);
     for (size_t i = 0; i < parts.size(); ++i)
         notice += (i ? ", " : " ") + parts[i];
-    notice += " (Preferences › Privacy › Passwords).";
+    notice += " (Preferences › Passwords and AutoFill).";
     if (!tab.unrecorded())
-        g_message("Summit: %s", notice.c_str());
+        g_message("Summit: %s", log::Private(notice));
     if (auto* delegate = tab.window().delegate(); delegate && tab.window().selected() == &tab)
         delegate->notice(notice);
 }

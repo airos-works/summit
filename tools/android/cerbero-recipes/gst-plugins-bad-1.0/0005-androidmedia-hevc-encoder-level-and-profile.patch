@@ -1,0 +1,44 @@
+From 10d150fab727aa8e2557179801e7e824f65b9394 Mon Sep 17 00:00:00 2001
+From: Summit <summit@localhost>
+Date: Thu, 24 Dec 2026 13:42:52 +0000
+Subject: [PATCH] androidmedia: HEVC can be encoded
+
+Look an encoder's level and tier, and its profile, up in the tables of HEVC.
+---
+ sys/androidmedia/gstamc.c         | 5 +++--
+ sys/androidmedia/gstamcvideoenc.c | 2 +-
+ 2 files changed, 4 insertions(+), 3 deletions(-)
+
+diff --git a/sys/androidmedia/gstamc.c b/sys/androidmedia/gstamc.c
+index 44c5274..968f1b7 100644
+--- a/sys/androidmedia/gstamc.c
++++ b/sys/androidmedia/gstamc.c
+@@ -1265,9 +1265,10 @@ gst_amc_hevc_tier_level_to_string (gint tier_level, const gchar ** tier)
+   gint i;
+ 
+   for (i = 0; i < G_N_ELEMENTS (hevc_tier_level_mapping_table); i++) {
+-    if (hevc_tier_level_mapping_table[i].id == tier_level)
++    if (hevc_tier_level_mapping_table[i].id == tier_level) {
+       *tier = hevc_tier_level_mapping_table[i].tier_str;
+-    return hevc_tier_level_mapping_table[i].level_str;
++      return hevc_tier_level_mapping_table[i].level_str;
++    }
+   }
+ 
+   return NULL;
+diff --git a/sys/androidmedia/gstamcvideoenc.c b/sys/androidmedia/gstamcvideoenc.c
+index c3b931e..4f97dc5 100644
+--- a/sys/androidmedia/gstamcvideoenc.c
++++ b/sys/androidmedia/gstamcvideoenc.c
+@@ -449,7 +449,7 @@ caps_from_amc_format (GstAmcFormat * amc_format)
+         "stream-format", G_TYPE_STRING, "byte-stream", NULL);
+ 
+     if (gst_amc_format_get_int (amc_format, "profile", &amc_profile, NULL)) {
+-      profile_string = gst_amc_avc_profile_to_string (amc_profile, NULL);
++      profile_string = gst_amc_hevc_profile_to_string (amc_profile);
+       if (!profile_string)
+         goto unsupported_profile;
+ 
+-- 
+2.53.0
+

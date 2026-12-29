@@ -34,6 +34,8 @@ public:
     SitePermissionService(std::shared_ptr<BWebKitContext>, bool privateBrowsing, std::filesystem::path favicons, DecisionSaver);
     ~SitePermissionService() override;
     void SetTor(bool tor) { fTor = tor; }
+    // The name of the extension with this origin, or nothing.
+    void SetExtensionNames(std::function<std::string(const std::string& origin)> names) { fExtensionNames = std::move(names); }
     void SetSavedValue(SavedValue saved) { fSaved = std::move(saved); }
     // Whether requests to send notifications are refused unasked (#730);
     // the engine answers for sites with a saved answer itself.
@@ -57,9 +59,15 @@ public:
     // duration: a Duration, -1 for the prompt's default.
     bool AnswerOpenPrompt(int32 which, int32 deviceIndex, bool shareAudio = true, int32 duration = -1);
     bool IsPrivate() const { return fPrivate; }
+    // A page that asked is gone (its tab shows another one): "not now" for
+    // its requests. Without a page: for those of closed tabs.
+    void PageLeft(const BMessenger* page);
+    // Its tab is in another window now, where its questions follow it.
+    void PageMoved(const BMessenger& from, const BMessenger& to);
 
 private:
     void Ask(const BMessage&);
+    std::string Asker(const std::string& origin) const;
     void Answered(const BMessage&);
     void Cancelled(const BMessage&);
     void ShowNotification(const BMessage&);
@@ -73,6 +81,7 @@ private:
     std::unique_ptr<FaviconCache> fFavicons;
     DecisionSaver fSave;
     SavedValue fSaved;
+    std::function<std::string(const std::string&)> fExtensionNames;
     std::function<bool()> fBlockNotifications;
     // Answers given to the context for a while only (#344): "this visit"
     // (until 0) for the site's tabs, and in private and Tor windows timed
@@ -89,6 +98,7 @@ private:
     using PromptKey = std::tuple<std::string, std::string, uint64>;
     static PromptKey KeyForPrompt(const std::string& permission, const std::string& origin, uint64 identifier);
     std::map<PromptKey, std::vector<uint64>> fPrompts;
+    std::map<uint64, BMessage> fRequests;   // the engine's, by identifier
     // Their windows, and for a screen the devices it offers and whether it
     // offers the computer's sound too.
     struct PromptWindow {

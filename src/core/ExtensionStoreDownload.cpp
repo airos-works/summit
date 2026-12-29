@@ -5,6 +5,7 @@
 #include "core/ExtensionUpdate.h"
 #include "core/ExtensionUpdateCheck.h"
 #include "core/NetworkSettings.h"
+#include "core/OwnRequest.h"
 #include <curl/curl.h>
 #include <nlohmann/json.hpp>
 #include <openssl/evp.h>
@@ -14,7 +15,11 @@
 #include <cstring>
 #include <mutex>
 #include <stdexcept>
+#ifdef _WIN32
+#include <random>
+#else
 #include <unistd.h>
+#endif
 
 namespace summit {
 namespace {
@@ -47,61 +52,58 @@ int Progress(void* context, curl_off_t, curl_off_t, curl_off_t, curl_off_t)
 }
 void Get(const std::string& url, Transfer& transfer)
 {
-    static std::once_flag initialized;
-    std::call_once(initialized, [] { curl_global_init(CURL_GLOBAL_DEFAULT); });
-    std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
-    if (!curl) throw std::runtime_error("Could not start the extension download.");
-    auto* handle = curl.get();
-    curl_easy_setopt(handle, CURLOPT_URL, url.c_str());
     // Store downloads and update checks are Summit's own requests (#417).
-    curl_easy_setopt(handle, CURLOPT_USERAGENT, summit::network::kBackgroundUserAgent);
-    curl_easy_setopt(handle, CURLOPT_SSLVERSION, static_cast<long>(CURL_SSLVERSION_TLSv1_2));
-    curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(handle, CURLOPT_MAXREDIRS, 8L);
-    curl_easy_setopt(handle, CURLOPT_PROTOCOLS_STR, "https");
-    curl_easy_setopt(handle, CURLOPT_REDIR_PROTOCOLS_STR, "https");
-    if (!summit::network::ApplyToUpdateCurl(handle, url))
-        throw std::runtime_error("Waiting for Tor to connect.");
+    auto request = network::OwnRequest::Update(url);
+    auto* handle = request.Handle();
+    if (!handle) throw std::runtime_error("Could not start the extension download.");
+    request.Protocols("https", "https", 8);
+    request.Body(Write, &transfer);
+    request.TimeLimit(std::chrono::seconds(180));
     curl_easy_setopt(handle, CURLOPT_CONNECTTIMEOUT, 15L);
-    curl_easy_setopt(handle, CURLOPT_TIMEOUT, 180L);
     curl_easy_setopt(handle, CURLOPT_LOW_SPEED_LIMIT, 1024L);
     curl_easy_setopt(handle, CURLOPT_LOW_SPEED_TIME, 30L);
-    curl_easy_setopt(handle, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(handle, CURLOPT_FAILONERROR, 1L);
-#ifdef __ANDROID__
-    // Android's trusted roots (libcurl has no default there): the updatable
-    // Conscrypt copy (Android 14 and later), else the system's.
-    curl_easy_setopt(handle, CURLOPT_CAPATH, access("/apex/com.android.conscrypt/cacerts", R_OK) == 0
-        ? "/apex/com.android.conscrypt/cacerts" : "/system/etc/security/cacerts");
-#elif defined(SUMMIT_LINUX_DESKTOP)
-    // Summit for Linux links its own libcurl, built without a bundle path:
-    // the distribution's trusted roots (Debian and Ubuntu, Fedora, openSUSE).
-    for (const char* bundle : {"/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt",
-             "/etc/ssl/ca-bundle.pem", "/etc/ssl/cert.pem"}) {
-        if (access(bundle, R_OK) == 0) {
-            curl_easy_setopt(handle, CURLOPT_CAINFO, bundle);
-            break;
-        }
-    }
-#endif
-    curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, Write);
-    curl_easy_setopt(handle, CURLOPT_WRITEDATA, &transfer);
     curl_easy_setopt(handle, CURLOPT_XFERINFOFUNCTION, Progress);
     curl_easy_setopt(handle, CURLOPT_XFERINFODATA, &transfer);
     curl_easy_setopt(handle, CURLOPT_NOPROGRESS, 0L);
-    const auto result = curl_easy_perform(handle);
-    long status = 0;
-    curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &status);
+    const auto result = request.Perform();
+    const long status = request.Status();
     transfer.status = status;
     if (transfer.cancelled) throw std::runtime_error("Installation cancelled.");
     if (transfer.tooLarge) throw std::runtime_error("The store response exceeds the extension size limit.");
-    if (result != CURLE_OK) throw std::runtime_error(std::string("The extension could not be downloaded: ") + curl_easy_strerror(result));
+    if (result == CURLE_COULDNT_RESOLVE_PROXY && network::HasUpdateCurlHook()) throw std::runtime_error("Waiting for Tor to connect.");
+    if (result != CURLE_OK) throw std::runtime_error(std::string("The download failed: ") + request.Error());
     if (status != 200 || !transfer.count) throw std::runtime_error("The store did not provide an extension package.");
 }
 struct TemporaryDirectory {
     std::filesystem::path path;
     ~TemporaryDirectory() { if (!path.empty()) { std::error_code ignored; std::filesystem::remove_all(path, ignored); } }
 };
+// A new folder under root, which only this download uses.
+std::filesystem::path NewDirectory(const std::filesystem::path& root)
+{
+#ifdef _WIN32
+    // The profile's folder is the user's alone, and this one inherits that.
+    std::random_device random;
+    for (int attempt = 0; attempt < 16; ++attempt) {
+        auto path = root / ("store-" + std::to_string(random()) + std::to_string(random()));
+        if (std::filesystem::create_directory(path)) return path;
+    }
+    throw std::runtime_error("Could not make a folder for the download.");
+#else
+    auto pattern = (root / "store-XXXXXX").string();
+    if (!mkdtemp(pattern.data())) throw std::runtime_error(std::strerror(errno));
+    return pattern;
+#endif
+}
+FILE* OpenNew(const std::filesystem::path& path)
+{
+#ifdef _WIN32
+    return _wfopen(path.c_str(), L"w+b");
+#else
+    return std::fopen(path.c_str(), "w+b");
+#endif
+}
 std::string SHA256(FILE* file)
 {
     std::rewind(file);
@@ -152,11 +154,9 @@ std::unique_ptr<StagedExtensionPackage> DownloadStoreExtension(const ExtensionSt
                 throw std::runtime_error("Mozilla returned invalid package verification data.");
         } else expectedIdentity = item.identifier;
         std::filesystem::create_directories(temporaryRoot);
-        auto pattern = (temporaryRoot / "store-XXXXXX").string();
-        if (!mkdtemp(pattern.data())) throw std::runtime_error(std::strerror(errno));
-        TemporaryDirectory temporary { pattern };
+        TemporaryDirectory temporary { NewDirectory(temporaryRoot) };
         const auto archive = temporary.path / (item.store == ExtensionStoreItem::Store::Chrome ? "extension.crx" : "extension.xpi");
-        std::unique_ptr<FILE, decltype(&std::fclose)> file(std::fopen(archive.c_str(), "w+b"), std::fclose);
+        std::unique_ptr<FILE, decltype(&std::fclose)> file(OpenNew(archive), std::fclose);
         if (!file) throw std::runtime_error(std::strerror(errno));
         Transfer package { cancelled, file.get(), {}, 0, 128 * 1024 * 1024 };
         Get(packageURL, package);
@@ -238,7 +238,7 @@ bool FetchVerifiedPackage(const std::string& url, const std::filesystem::path& t
     if (cancelled || expectedSHA256.size() != 64)
         return false;
     try {
-        std::unique_ptr<FILE, decltype(&std::fclose)> file(std::fopen(temporary.c_str(), "w+b"), std::fclose);
+        std::unique_ptr<FILE, decltype(&std::fclose)> file(OpenNew(temporary), std::fclose);
         if (!file)
             return false;
         Transfer transfer { cancelled, file.get(), {}, 0, limit };
@@ -292,9 +292,7 @@ void CheckExtensionStoreUpdate(ExtensionUpdateCheck& check, const ExtensionCatal
     }
     const bool chrome = check.source == "chrome";
     ExtensionStoreItem item { chrome ? ExtensionStoreItem::Store::Chrome : ExtensionStoreItem::Store::Firefox, check.identifier,
-        chrome ? "https://clients2.google.com/service/update2/crx?response=redirect&prodversion=130.0&acceptformat=crx3&x=id%3D"
-                + check.identifier + "%26uc"
-               : FirefoxAddonURL(check.identifier) };
+        chrome ? ChromePackageURL(check.identifier) : FirefoxAddonURL(check.identifier) };
     check.package = DownloadStoreExtension(item, downloadRoot, catalog, cancelled, expected, error);
     if (!check.package)
         check.error = error.empty() ? "the new version could not be downloaded" : error;

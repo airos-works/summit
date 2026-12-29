@@ -23,6 +23,7 @@
 # unsigned APKs: Android installs nothing unsigned, and a different key on every
 # build would stop each one installing over the one before.
 set -euo pipefail
+export TZ=UTC  # README commits carry UTC, not the runner's clock
 DIR="${1:?usage: tools/android/ci-publish.sh DIR}"
 : "${GITHUB_REPOSITORY:?}" "${GITHUB_SHA:?}" "${GITHUB_REF_NAME:?}"
 TAG=latest-android

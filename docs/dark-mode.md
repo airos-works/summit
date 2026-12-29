@@ -31,7 +31,7 @@ Inspector console), then switch Dark mode in Screen: the page follows.
 
 ## Website colours (#643)
 
-Off by default. With **Preferences › Appearance › Use website colours for
+Off by default. With **Preferences › Appearance › Use website colors for
 the toolbar and the selected tab** on, the toolbar and the selected tab take
 the page's colour, as Safari's "Show colour in tab bar" and Zen's do:
 

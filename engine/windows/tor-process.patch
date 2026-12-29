@@ -1,0 +1,136 @@
+diff --git a/Source/WebCore/platform/network/curl/CurlRequest.cpp b/Source/WebCore/platform/network/curl/CurlRequest.cpp
+--- a/Source/WebCore/platform/network/curl/CurlRequest.cpp
++++ b/Source/WebCore/platform/network/curl/CurlRequest.cpp
+@@ -937,6 +937,12 @@
+     else if (m_networkSettingsHaiku && m_networkSettingsHaiku->blendsInHaiku() && !httpHeaderFields.contains(HTTPHeaderName::AcceptLanguage))
+         httpHeaderFields.set(HTTPHeaderName::AcceptLanguage, "en-US,en;q=0.9"_s);
+ #endif
++#if PLATFORM(WIN) && USE(SUMMIT)
++    // The Tor session's network process, as above.
++    if (auto& proxy = CurlContext::singleton().proxySettings(); proxy.mode() == CurlProxySettings::Mode::Custom && proxy.user() == "summit-tor"_s
++        && !httpHeaderFields.contains(HTTPHeaderName::AcceptLanguage))
++        httpHeaderFields.set(HTTPHeaderName::AcceptLanguage, "en-US,en;q=0.5"_s);
++#endif
+     appendAcceptLanguageHeaderIfNeeded(httpHeaderFields);
+ #if PLATFORM(HAIKU) && USE(SUMMIT)
+     // An onion site's address does not leave it (#331, as Brave): a request
+diff --git a/Source/WebKit/Shared/WebProcessDataStoreParameters.h b/Source/WebKit/Shared/WebProcessDataStoreParameters.h
+--- a/Source/WebKit/Shared/WebProcessDataStoreParameters.h
++++ b/Source/WebKit/Shared/WebProcessDataStoreParameters.h
+@@ -59,6 +59,10 @@
+ #if ENABLE(OPT_IN_PARTITIONED_COOKIES)
+     bool isOptInCookiePartitioningEnabled { false };
+ #endif
++#if PLATFORM(WIN) && USE(SUMMIT)
++    // A Tor window's session: UTC, en-US and 100 ms timers, as Tor Browser.
++    bool isTorSummit { false };
++#endif
+ };
+ 
+ } // namespace WebKit
+diff --git a/Source/WebKit/Shared/WebProcessDataStoreParameters.serialization.in b/Source/WebKit/Shared/WebProcessDataStoreParameters.serialization.in
+--- a/Source/WebKit/Shared/WebProcessDataStoreParameters.serialization.in
++++ b/Source/WebKit/Shared/WebProcessDataStoreParameters.serialization.in
+@@ -41,4 +41,7 @@
+ #if ENABLE(OPT_IN_PARTITIONED_COOKIES)
+     bool isOptInCookiePartitioningEnabled;
+ #endif
++#if PLATFORM(WIN) && USE(SUMMIT)
++    bool isTorSummit;
++#endif
+ };
+diff --git a/Source/WebKit/UIProcess/WebProcessPool.cpp b/Source/WebKit/UIProcess/WebProcessPool.cpp
+--- a/Source/WebKit/UIProcess/WebProcessPool.cpp
++++ b/Source/WebKit/UIProcess/WebProcessPool.cpp
+@@ -1242,6 +1242,10 @@
+ #if ENABLE(OPT_IN_PARTITIONED_COOKIES)
+         , websiteDataStore.computeIsOptInCookiePartitioningEnabled()
+ #endif
++#if PLATFORM(WIN) && USE(SUMMIT)
++        // On Windows the Tor session is the one with a network process of its own.
++        , websiteDataStore.usesOwnNetworkProcessSummit()
++#endif
+     };
+ }
+ 
+diff --git a/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.h b/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.h
+--- a/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.h
++++ b/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.h
+@@ -171,6 +171,7 @@
+     // launched when the session first needs one. False once the session is
+     // in a network process already.
+     bool useOwnNetworkProcessSummit();
++    bool usesOwnNetworkProcessSummit() const { return m_ownNetworkProcessSummit; }
+ #endif
+     
+     NODELETE static WebsiteDataStore* existingDataStoreForSessionID(PAL::SessionID);
+diff --git a/Source/WebKit/WebProcess/WebProcess.cpp b/Source/WebKit/WebProcess/WebProcess.cpp
+--- a/Source/WebKit/WebProcess/WebProcess.cpp
++++ b/Source/WebKit/WebProcess/WebProcess.cpp
+@@ -850,6 +850,32 @@
+     return zone;
+ }
+ 
++#if PLATFORM(WIN)
++} // namespace WebKit
++namespace WebCore {
++// page/Performance.cpp (Performance.h is not one of WebCore's exported headers).
++WEBCORE_EXPORT void setPerformanceTimePrecisionHaiku(Seconds);
++// loader/FrameLoader.cpp.
++WEBCORE_EXPORT void setFingerprintingAcceptLanguageOverrideSummit(const String&);
++}
++namespace WebKit {
++
++// The process of a Tor window's session: UTC, English (en-US) as the only
++// language and 100 ms timers, as setTorProcessSoup() below. It learns so with
++// the session, before its first page, and stays one: the application's
++// languages no longer reach it.
++static bool isTorProcessWin;
++
++static void becomeTorProcessWin(WebProcess& process)
++{
++    isTorProcessWin = true;
++    process.setExitTimeZone("UTC"_s, true);
++    overrideUserPreferredLanguages({ "en-US"_s });
++    WebCore::setPerformanceTimePrecisionHaiku(100_ms);
++    WebCore::setFingerprintingAcceptLanguageOverrideSummit("en-US,en;q=0.5"_s);
++}
++#endif
++
+ void WebProcess::setExitTimeZone(const String& zone, bool tor)
+ {
+     auto& state = summitTimeZone();
+@@ -1057,6 +1083,11 @@
+ #if USE(SUMMIT)
+     summitTimeZone().applied = summitTimeZone().original = parameters.timeZoneOverride;
+ #endif
++#if PLATFORM(WIN) && USE(SUMMIT)
++    if (isTorProcessWin)
++        becomeTorProcessWin(*this);
++    else
++#endif
+     if (!parameters.overrideLanguages.isEmpty()) {
+         LOG_WITH_STREAM(Language, stream << "Web Process initialization is setting overrideLanguages: " << parameters.overrideLanguages);
+         overrideUserPreferredLanguages(WTF::map(parameters.overrideLanguages, [](auto& language) -> RefPtr<StringImpl> {
+@@ -1238,6 +1269,10 @@
+ {
+     ASSERT(!m_sessionID);
+     m_sessionID = parameters.sessionID;
++#if PLATFORM(WIN) && USE(SUMMIT)
++    if (parameters.isTorSummit)
++        becomeTorProcessWin(*this);
++#endif
+ #if USE(SUMMIT) && OS(LINUX) && USE(SKIA)
+     if (parameters.sessionID.isEphemeral())
+         WebCore::PlatformDisplay::setSummitShaderCacheEnabled(false);
+@@ -1524,6 +1559,10 @@
+     if (isTorProcessSoup || isBlendInProcessSoup)
+         return;
+ #endif
++#if PLATFORM(WIN) && USE(SUMMIT)
++    if (isTorProcessWin)
++        return;
++#endif
+     overrideUserPreferredLanguages(WTF::map(languages, [](auto& language) -> RefPtr<StringImpl> {
+         return language.impl();
+     }));

@@ -1,0 +1,131 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Summit <summit@localhost>
+Date: Fri, 25 Dec 2026 00:00:00 +0000
+Subject: [PATCH] http2: pause before a refused request is sent again
+
+A request that a server refuses without having looked at it gets ten further
+attempts (0039). They followed each other at once, so a server that was
+starting again and refused everything for a second used them up in some
+hundredths of one, and the request ended with an error.
+
+The first further attempt still follows at once. The next ones wait for 50,
+100, 200 and 400 ms, then for 500 ms each time, 3.25 s together. The message
+gives its connection back for that time. A cancel ends the pause and the
+request at once. Only requests sent asynchronously wait.
+
+Ours, not upstream as of December 2026.
+
+---
+diff --git a/libsoup/http2/soup-client-message-io-http2.c b/libsoup/http2/soup-client-message-io-http2.c
+index ed1b9fd..7507c7e 100644
+--- a/libsoup/http2/soup-client-message-io-http2.c
++++ b/libsoup/http2/soup-client-message-io-http2.c
+@@ -353,6 +353,7 @@ soup_http2_message_data_check_status (SoupHTTP2MessageData *data)
+                 if (soup_http2_message_data_can_be_restarted (data, error)) {
+                         data->item->state = SOUP_MESSAGE_RESTARTING;
+                         data->item->retry_count++;
++                        data->item->retry_pending = TRUE;
+                 } else
+                         soup_message_set_metrics_timestamp (data->msg, SOUP_MESSAGE_METRICS_RESPONSE_END);
+                 io->pending_io_messages = g_list_remove (io->pending_io_messages, data);
+@@ -2067,6 +2068,7 @@ soup_client_message_io_http2_run_until_read (SoupClientMessageIO  *iface,
+                 if (soup_http2_message_data_can_be_restarted (data, my_error)) {
+                         data->item->state = SOUP_MESSAGE_RESTARTING;
+                         data->item->retry_count++;
++                        data->item->retry_pending = TRUE;
+                 } else
+                         soup_message_set_metrics_timestamp (msg, SOUP_MESSAGE_METRICS_RESPONSE_END);
+ 
+diff --git a/libsoup/soup-message-queue-item.h b/libsoup/soup-message-queue-item.h
+index d7a7a7d..37b30f4 100644
+--- a/libsoup/soup-message-queue-item.h
++++ b/libsoup/soup-message-queue-item.h
+@@ -35,6 +35,7 @@ struct _SoupMessageQueueItem {
+         GError *error;
+ 
+         GTask *task;
++        GSource *retry_source; /* ends that pause, or a cancel does */
+ 
+         guint paused       : 1;
+         guint io_started   : 1;
+@@ -42,6 +43,7 @@ struct _SoupMessageQueueItem {
+         guint connect_only : 1;
+         guint resend_count : 5;
+         guint retry_count  : 5; /* sent again because an attempt failed */
++        guint retry_pending : 1; /* the pause before the next attempt is not over */
+         guint reading      : 1; /* run_until_read_done() is still to come */
+         int io_priority;
+ 
+diff --git a/libsoup/soup-session.c b/libsoup/soup-session.c
+index 242e527..330e888 100644
+--- a/libsoup/soup-session.c
++++ b/libsoup/soup-session.c
+@@ -1818,6 +1818,55 @@ soup_session_ensure_item_connection (SoupSession          *session,
+ 	}
+ }
+ 
++static gboolean
++retry_pause_over (gpointer user_data)
++{
++	SoupMessageQueueItem *item = user_data;
++
++	g_clear_pointer (&item->retry_source, g_source_unref);
++	item->retry_pending = FALSE;
++
++	if (item->state == SOUP_MESSAGE_RESTARTING &&
++	    g_cancellable_is_cancelled (item->cancellable)) {
++		/* No attempt is under way that could report the end. */
++		g_clear_error (&item->error);
++		g_cancellable_set_error_if_cancelled (item->cancellable, &item->error);
++		item->io_started = FALSE;
++		item->paused = FALSE;
++		item->state = SOUP_MESSAGE_FINISHING;
++	}
++	soup_session_process_queue_item (item->session, item, TRUE);
++
++	return G_SOURCE_REMOVE;
++}
++
++/* The first further attempt follows at once, the next ones after 50, 100, 200,
++ * 400 and then each time 500 ms: a server that is starting again gets some
++ * seconds. */
++static void
++wait_before_retry (SoupMessageQueueItem *item)
++{
++	GSource *cancelled;
++
++	if (item->retry_source)
++		return;
++
++	/* Others may have the connection meanwhile. */
++	soup_message_set_connection (item->msg, NULL);
++
++	item->retry_source = g_timeout_source_new (MIN (25u << MIN (item->retry_count - 1, 5), 500));
++	g_source_set_name (item->retry_source, "Soup pause before a further attempt");
++	g_source_set_priority (item->retry_source, item->io_priority);
++	g_source_set_callback (item->retry_source, retry_pause_over,
++			       soup_message_queue_item_ref (item),
++			       (GDestroyNotify)soup_message_queue_item_unref);
++	cancelled = g_cancellable_source_new (item->cancellable);
++	g_source_set_dummy_callback (cancelled);
++	g_source_add_child_source (item->retry_source, cancelled);
++	g_source_unref (cancelled);
++	g_source_attach (item->retry_source, item->context);
++}
++
+ static void
+ soup_session_process_queue_item (SoupSession          *session,
+ 				 SoupMessageQueueItem *item,
+@@ -1891,6 +1940,12 @@ soup_session_process_queue_item (SoupSession          *session,
+ 			if (item->reading)
+ 				return;
+ 
++			if (item->retry_pending && item->async && item->retry_count > 1) {
++				wait_before_retry (item);
++				return;
++			}
++			item->retry_pending = FALSE;
++
+ 			item->state = SOUP_MESSAGE_STARTING;
+                         soup_message_set_metrics_timestamp (item->msg, SOUP_MESSAGE_METRICS_FETCH_START);
+ 			soup_message_restarted (item->msg);

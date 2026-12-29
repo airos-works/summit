@@ -1,0 +1,65 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>FAIL</title>
+<style>
+@layer early, late;
+@layer late { .layer { color: green } }
+@layer early { #layer { color: red } }
+#specific { color: green }
+.specific { color: red }
+.first { color: red }
+.second { color: green }
+.scope { color: red }
+@scope (.outer) { .scope { color: green } }
+.wrapper { container-type: inline-size; width: 150px }
+@container (width > 100px) { .query { color: green } }
+@container (width <= 100px) { .query { color: red } }
+.before::before { content: "marker" }
+</style>
+<div class="outer">
+    <span class="layer" id="layer"></span>
+    <span class="specific" id="specific"></span>
+    <span class="second first"></span>
+    <span class="scope"></span>
+    <div class="wrapper"><span class="query"></span></div>
+    <span class="before"></span>
+    <input>
+</div>
+<script>
+"use strict";
+try {
+    const green = "rgb(0, 128, 0)";
+    const red = "rgb(255, 0, 0)";
+    function color(selector, expected) {
+        const actual = getComputedStyle(document.querySelector(selector)).color;
+        if (actual !== expected)
+            throw new Error(selector + " got " + actual + " expected " + expected);
+    }
+    for (const selector of [".layer", ".specific", ".second", ".scope", ".query"])
+        color(selector, green);
+    if (getComputedStyle(document.querySelector(".before"), "::before").content !== '"marker"')
+        throw new Error("missing pseudo-element");
+    document.querySelector(".wrapper").style.width = "90px";
+    color(".query", red);
+    document.querySelector(".outer").className = "";
+    color(".scope", red);
+
+    // Add and remove the only selectors in these buckets at runtime.
+    const input = document.querySelector("input");
+    const sheet = document.head.appendChild(document.createElement("style")).sheet;
+    input.focus();
+    sheet.insertRule(":focus { color: green }");
+    sheet.insertRule(":focus-visible { background-color: red }");
+    if (input.matches(":focus"))
+        color("input", green);
+    if (input.matches(":focus-visible") && getComputedStyle(input).backgroundColor !== red)
+        throw new Error("missing focus-visible rule");
+    sheet.deleteRule(0);
+    sheet.deleteRule(0);
+    if (getComputedStyle(input).color === green || getComputedStyle(input).backgroundColor === red)
+        throw new Error("removed focus rules still match");
+    document.title = "PASS";
+} catch (error) {
+    document.title = "FAIL " + error.message;
+}
+</script>

@@ -1,6 +1,8 @@
 // Preferences › Since Last Visit (SinceLastVisitPreferencesView.h).
 #if SUMMIT_MODERN_WEBKIT
 #include "SinceLastVisitPreferencesView.h"
+#include "FontSize.h"
+#include "LossAlert.h"
 #include "Messages.h"
 #include "SharedProfile.h"
 #include "core/Profile.h"
@@ -65,9 +67,9 @@ std::string RowLabel(const std::string& key)
 }
 
 SinceLastVisitPreferencesView::SinceLastVisitPreferencesView(std::shared_ptr<SharedProfile> profile)
-    : BGroupView("Since Last Visit", B_VERTICAL, 8), fProfile(std::move(profile))
+    : BGroupView("Since last visit", B_VERTICAL, 8), fProfile(std::move(profile))
 {
-    fEnabled = new BCheckBox("since-last-visit", "Offer Track Changes in the page menu", new BMessage(kEnabledToggled));
+    fEnabled = new BCheckBox("since-last-visit", "Offer Track changes in the page menu", new BMessage(kEnabledToggled));
     auto* styles = new BPopUpMenu("styles");
     for (const auto& style : sincelastvisit::kStyles) {
         auto* message = new BMessage(kStyleChosen);
@@ -81,17 +83,17 @@ SinceLastVisitPreferencesView::SinceLastVisitPreferencesView(std::shared_ptr<Sha
     fPages = new BListView("since-last-visit-pages");
     fPages->SetSelectionMessage(new BMessage(kPageSelected));
     auto* pagesScroll = new BScrollView("since-last-visit-pages-scroll", fPages, 0, true, true);
-    pagesScroll->SetExplicitMinSize(BSize(420, 120));
-    fStopPage = new BButton("since-last-visit-stop-page", "Stop Tracking", new BMessage(kStopPage));
-    fStopAll = new BButton("since-last-visit-stop-all", "Stop Tracking All…", new BMessage(kStopAll));
+    pagesScroll->SetExplicitMinSize(ScaledListSize(420, 120));
+    fStopPage = new BButton("since-last-visit-stop-page", "Stop tracking", new BMessage(kStopPage));
+    fStopAll = new BButton("since-last-visit-stop-all", "Stop tracking all…", new BMessage(kStopAll));
     fStatus = Hint("since-last-visit-status", "");
     fStatus->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
     BLayoutBuilder::Group<>(this)
         .SetInsets(18)
-        .Add(Title("since-last-visit-title", "Since Last Visit"))
+        .Add(Title("since-last-visit-title", "Since last visit"))
         .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
             .Add(fEnabled)
-            .Add(Hint("since-last-visit-hint", "Right-click a page and choose Track Changes. When you come back to it, what is new"))
+            .Add(Hint("since-last-visit-hint", "Right-click a page and choose Track changes. When you come back to it, what is new"))
             .Add(Hint("since-last-visit-hint2", "or changed is marked: keep tracking it from there, or stop. Not in private or Tor windows."))
             .AddGroup(B_HORIZONTAL, 0).Add(fStyle).AddGlue().End()
         .End()
@@ -224,10 +226,9 @@ void SinceLastVisitPreferencesView::MessageReceived(BMessage* message)
         break;
     }
     case kStopAll: {
-        auto* alert = new BAlert("Stop Tracking All",
+        auto* alert = LossAlert("Stop tracking all",
             "Stop tracking changes on every page?\n\nWhat Summit kept of them is forgotten.",
-            "Cancel", "Stop Tracking All", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
-        alert->SetShortcut(0, B_ESCAPE);
+            "Stop tracking all");
         alert->Go(new BInvoker(new BMessage(kStopAllConfirmed), this));
         break;
     }

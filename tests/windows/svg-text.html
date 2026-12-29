@@ -1,0 +1,29 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Summit SVG text test</title>
+<style>
+body { font: 24px system-ui; }
+img { display: block; margin: 8px 0; border: 1px solid red; }
+</style>
+<p>Both boxes must show two lines of text.</p>
+<script>
+// An SVG image as a canvas pattern is painted in the web process, and on the
+// page in the GPU process. Text kept from the first ended the web process in
+// the second (SkCanvas::drawTextBlob without a canvas).
+const image = async text => {
+    const result = new Image;
+    result.src = 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="500" height="120">
+        <rect width="500" height="120" fill="#def"/><text x="10" y="40" font-size="30">${text}, SVG text</text>
+        <foreignObject y="50" width="500" height="60"><div xmlns="http://www.w3.org/1999/xhtml" style="font-size: 30px">${text}, HTML text</div></foreignObject></svg>`);
+    await result.decode();
+    return result;
+};
+(async () => {
+    document.body.append(await image('Page only'));
+    const both = await image('Pattern first');
+    const context = document.createElement('canvas').getContext('2d');
+    context.fillStyle = context.createPattern(both, 'repeat');
+    context.fillRect(0, 0, 300, 150);
+    document.body.append(both);
+})();
+</script>

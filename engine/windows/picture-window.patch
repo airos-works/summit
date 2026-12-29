@@ -1,0 +1,257 @@
+--- a/Source/WebKit/GPUProcess/graphics/wc/WCSceneContext.cpp
++++ b/Source/WebKit/GPUProcess/graphics/wc/WCSceneContext.cpp
+@@ -40,8 +40,22 @@
+ 
+ WTF_MAKE_TZONE_ALLOCATED_IMPL(WCSceneContext);
+ 
++#if USE(SUMMIT) && PLATFORM(WIN)
++// The window for composited pages inside the view's (WebView::createPictureWindow()).
++static GLNativeWindowType pictureWindow(uint64_t view)
++{
++    auto window = reinterpret_cast<HWND>(view);
++    auto picture = window ? ::FindWindowExW(window, nullptr, L"SummitPageContents", nullptr) : nullptr;
++    return reinterpret_cast<GLNativeWindowType>(picture ? picture : window);
++}
++#endif
++
+ WCSceneContext::WCSceneContext(uint64_t nativeWindow)
++#if USE(SUMMIT) && PLATFORM(WIN)
++    : m_glContext(WebCore::GLContext::create(WebCore::PlatformDisplay::sharedDisplay(), pictureWindow(nativeWindow)))
++#else
+     : m_glContext(WebCore::GLContext::create(WebCore::PlatformDisplay::sharedDisplay(), reinterpret_cast<GLNativeWindowType>(nativeWindow)))
++#endif
+ {
+ }
+ 
+--- a/Source/WebKit/UIProcess/wc/DrawingAreaProxyWC.cpp
++++ b/Source/WebKit/UIProcess/wc/DrawingAreaProxyWC.cpp
+@@ -87,6 +87,19 @@
+     discardBackingStore();
+ }
+ 
++#if USE(SUMMIT) && PLATFORM(WIN)
++// The first composited picture is on its way to the screen.
++void DrawingAreaProxyWC::updateAcceleratedCompositingMode(uint64_t, const LayerTreeContext& context)
++{
++    if (RefPtr page = this->page(); page && page->drawingArea() == this) {
++        page->updateAcceleratedCompositingMode(context);
++        // Where the picture is copied to the window, one that was drawn before
++        // the window was shown is lost: this asks for another.
++        send(Messages::DrawingArea::UpdateGeometryWC(m_currentBackingStoreStateID, size(), page->deviceScaleFactor(), page->intrinsicDeviceScaleFactor()));
++    }
++}
++#endif
++
+ void DrawingAreaProxyWC::incorporateUpdate(UpdateInfo&& updateInfo)
+ {
+     if (updateInfo.updateRectBounds.isEmpty())
+@@ -107,6 +120,10 @@
+         damageRegion = WebCore::IntRect({ }, page->viewSize());
+ 
+     m_backingStore->incorporateUpdate(WTF::move(updateInfo));
++#if USE(SUMMIT) && PLATFORM(WIN)
++    if (page->drawingArea() == this)
++        page->exitAcceleratedCompositingMode();
++#endif
+ 
+     page->setViewNeedsDisplay(damageRegion);
+ }
+--- a/Source/WebKit/UIProcess/wc/DrawingAreaProxyWC.h
++++ b/Source/WebKit/UIProcess/wc/DrawingAreaProxyWC.h
+@@ -67,6 +67,9 @@
+     // message handers
+     void update(uint64_t, UpdateInfo&&) override;
+     void enterAcceleratedCompositingMode(uint64_t, const LayerTreeContext&) override;
++#if USE(SUMMIT) && PLATFORM(WIN)
++    void updateAcceleratedCompositingMode(uint64_t, const LayerTreeContext&) override;
++#endif
+ 
+     void incorporateUpdate(UpdateInfo&&);
+     void discardBackingStore();
+--- a/Source/WebKit/UIProcess/win/PageClientImpl.cpp
++++ b/Source/WebKit/UIProcess/win/PageClientImpl.cpp
+@@ -210,12 +210,20 @@
+ 
+ void PageClientImpl::exitAcceleratedCompositingMode()
+ {
++#if USE(SUMMIT)
++    m_view.showPicture(false);
++#else
+     notImplemented();
++#endif
+ }
+ 
+ void PageClientImpl::updateAcceleratedCompositingMode(const LayerTreeContext& layerTreeContext)
+ {
++#if USE(SUMMIT)
++    m_view.showPicture(true);
++#else
+     notImplemented();
++#endif
+ }
+ 
+ void PageClientImpl::pageClosed()
+--- a/Source/WebKit/UIProcess/win/WebView.cpp
++++ b/Source/WebKit/UIProcess/win/WebView.cpp
+@@ -235,6 +235,65 @@
+     return !!::RegisterClassEx(&wcex);
+ }
+ 
++#if USE(SUMMIT)
++// The GPU process draws into a window of its own inside the view's, which is
++// visible only while the page is composited. Once a flip model swap chain has
++// presented to a window, Windows shows nothing else in that window, neither
++// GDI nor the copying model, so the view's own window, where plain pages are
++// painted, must not have one. The GPU process finds it by its class
++// (WCSceneContext). Disabled: the pointer never hits it, but the view.
++static LRESULT CALLBACK pictureWindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
++{
++    switch (message) {
++    case WM_ERASEBKGND:
++        return 1;
++    case WM_NCHITTEST:
++        return HTTRANSPARENT;
++    case WM_PAINT:
++        ::ValidateRect(window, nullptr);
++        return 0;
++    }
++    return ::DefWindowProc(window, message, wParam, lParam);
++}
++
++void WebView::createPictureWindow()
++{
++    static ATOM windowClass = [] {
++        WNDCLASSEXW definition { };
++        definition.cbSize = sizeof(definition);
++        definition.lpfnWndProc = pictureWindowProc;
++        definition.hInstance = instanceHandle();
++        definition.lpszClassName = L"SummitPageContents";
++        return ::RegisterClassExW(&definition);
++    }();
++    if (!windowClass)
++        return;
++    RECT client;
++    ::GetClientRect(m_window, &client);
++    m_pictureWindow = ::CreateWindowExW(WS_EX_NOPARENTNOTIFY, L"SummitPageContents", nullptr, WS_CHILD | WS_DISABLED | WS_CLIPSIBLINGS,
++        0, 0, client.right, client.bottom, m_window, nullptr, instanceHandle(), nullptr);
++}
++
++void WebView::showPicture(bool show)
++{
++    if (!m_pictureWindow || show == !!(::GetWindowLongPtr(m_pictureWindow, GWL_STYLE) & WS_VISIBLE))
++        return;
++    if (!show) {
++        // What the view shows is painted below first, or a refresh in between
++        // would show what was there before.
++        RECT client;
++        ::GetClientRect(m_window, &client);
++        if (HDC dc = ::GetDCEx(m_window, nullptr, DCX_CACHE | DCX_CLIPSIBLINGS)) {
++            FloatRect rect(client);
++            rect.scale(1 / m_page->intrinsicDeviceScaleFactor());
++            paint(dc, enclosingIntRect(rect));
++            ::ReleaseDC(m_window, dc);
++        }
++    }
++    ::ShowWindow(m_pictureWindow, show ? SW_SHOWNA : SW_HIDE);
++}
++#endif
++
+ WebView::WebView(RECT rect, const API::PageConfiguration& configuration, HWND parentWindow)
+     : m_pageClient(makeUniqueWithoutRefCountedCheck<PageClientImpl>(*this))
+ {
+@@ -248,6 +307,10 @@
+     // status into account. <http://webkit.org/b/54104>
+     ASSERT(m_isVisible == static_cast<bool>(::GetWindowLong(m_window, GWL_STYLE) & WS_VISIBLE));
+ 
++#if USE(SUMMIT)
++    createPictureWindow();
++#endif
++
+     Ref pageConfiguration = configuration.copy();
+ #if USE(SUMMIT_EXTENSIONS)
+     if (RefPtr controller = summitExtensionsController(pageConfiguration->websiteDataStore())) {
+@@ -654,6 +717,10 @@
+     if (m_page)
+         m_page->setIntrinsicDeviceScaleFactor(intrinsicDeviceScaleFactor);
+     m_viewSize = expandedIntSize(FloatSize(LOWORD(lParam), HIWORD(lParam)) / intrinsicDeviceScaleFactor);
++#if USE(SUMMIT)
++    if (m_pictureWindow)
++        ::SetWindowPos(m_pictureWindow, nullptr, 0, 0, LOWORD(lParam), HIWORD(lParam), SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOMOVE);
++#endif
+ 
+     if (m_page && m_page->drawingArea()) {
+         // FIXME specify correctly layerPosition.
+--- a/Source/WebKit/UIProcess/win/WebView.h
++++ b/Source/WebKit/UIProcess/win/WebView.h
+@@ -104,6 +104,9 @@
+     void setToolTip(const String&);
+     void setUsesOffscreenRendering(bool);
+     bool usesOffscreenRendering() const;
++#if USE(SUMMIT)
++    void showPicture(bool);
++#endif
+ 
+     void setViewNeedsDisplay(const WebCore::Region&);
+ 
+@@ -177,6 +180,8 @@
+     CompletionHandler<void(bool)> m_shareAnswer;
+     const void* m_fullScreenInfo { nullptr };
+     bool m_fullScreen { false };
++    void createPictureWindow();
++    HWND m_pictureWindow { nullptr };
+ #endif
+     HWND m_topLevelParentWindow { nullptr };
+     HWND m_toolTipWindow { nullptr };
+--- a/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.cpp
++++ b/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.cpp
+@@ -167,6 +167,9 @@
+     m_webPage->setDeviceScaleFactor(deviceScaleFactor);
+     m_webPage->setIntrinsicDeviceScaleFactor(intrinsicDeviceScaleFactor);
+     m_webPage->setSize(viewSize);
++#if USE(SUMMIT) && PLATFORM(WIN)
++    triggerRenderingUpdate();
++#endif
+ }
+ 
+ void DrawingAreaWC::setNeedsDisplay()
+@@ -272,6 +275,10 @@
+ 
+     willStartRenderingUpdateDisplay();
+ 
++#if USE(SUMMIT) && PLATFORM(WIN)
++    if (!isCompositingMode())
++        m_showsPicture = false;
++#endif
+     if (isCompositingMode())
+         sendUpdateAC();
+     else
+@@ -351,9 +358,17 @@
+ #endif
+                     if (updateInfo && stateID == m_backingStoreStateID) {
+                         ASSERT(willCallDisplayDidRefresh);
++#if USE(SUMMIT) && PLATFORM(WIN)
++                        m_showsPicture = false;
++#endif
+                         send(Messages::DrawingAreaProxy::Update(m_backingStoreStateID, WTF::move(*updateInfo)));
+                         return;
+                     }
++#if USE(SUMMIT) && PLATFORM(WIN)
++                    // The view keeps what it shows until the GPU process has drawn.
++                    if (willCallDisplayDidRefresh && !needsFullUpdate && !updateInfo && !std::exchange(m_showsPicture, true))
++                        send(Messages::DrawingAreaProxy::UpdateAcceleratedCompositingMode(m_backingStoreStateID, { }));
++#endif
+                     if (willCallDisplayDidRefresh)
+                         displayDidRefresh();
+                 });
+--- a/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.h
++++ b/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.h
+@@ -121,6 +121,9 @@
+     bool m_hasDeferredRenderingUpdate { false };
+     bool m_inUpdateRendering { false };
+     bool m_waitDidUpdate { false };
++#if USE(SUMMIT) && PLATFORM(WIN)
++    bool m_showsPicture { false };
++#endif
+     bool m_isForceRepaintCompletionHandlerDeferred { false };
+     WCUpdateInfo m_updateInfo;
+     Vector<RootLayerInfo, 1> m_rootLayers;

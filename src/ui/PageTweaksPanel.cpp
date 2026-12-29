@@ -12,6 +12,7 @@
 #include <ScrollView.h>
 #include <StringItem.h>
 #include <StringView.h>
+#include <String.h>
 #include <TextView.h>
 #include <algorithm>
 #include <cmath>
@@ -23,7 +24,7 @@ namespace summit {
 namespace {
 constexpr uint32 kDarkToggled = 'ptdk', kFontChosen = 'ptfn', kSizeChosen = 'ptsz', kStickyToggled = 'ptsk',
     kCopyToggled = 'pwcp', kEditPressed = 'pted', kHiddenSelected = 'pths', kRemoveHiddenPressed = 'ptrh',
-    kApplyCSSPressed = 'ptac', kResetPressed = 'ptrs';
+    kApplyCSSPressed = 'ptac', kApplyScriptPressed = 'ptjs', kResetPressed = 'ptrs';
 constexpr int32 kSizes[] = { 80, 90, 100, 110, 125, 150, 175, 200 };
 
 // A hidden element's row: its rule's line in My filters.
@@ -47,7 +48,7 @@ bool Mark(BMenuField* field, const char* label)
 }
 
 PageTweaksPanel::PageTweaksPanel(BWindow* owner, BRect anchor, const BMessage& state)
-    : BWindow(BRect(0, 0, 100, 100), "Page Tweaks", B_BORDERED_WINDOW_LOOK, B_FLOATING_SUBSET_WINDOW_FEEL,
+    : BWindow(BRect(0, 0, 100, 100), "Page tweaks", B_BORDERED_WINDOW_LOOK, B_FLOATING_SUBSET_WINDOW_FEEL,
         B_NOT_MOVABLE | B_NOT_CLOSABLE | B_NOT_ZOOMABLE | B_NOT_MINIMIZABLE | B_NOT_RESIZABLE
             | B_WILL_ACCEPT_FIRST_CLICK | B_ASYNCHRONOUS_CONTROLS | B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE)
     , fOwner(owner), fAnchor(anchor)
@@ -88,13 +89,13 @@ PageTweaksPanel::PageTweaksPanel(BWindow* owner, BRect anchor, const BMessage& s
     fTextSize = new BMenuField("tweaks-size", "Text size:", sizes);
     fSticky = new BCheckBox("tweaks-sticky", "Hide sticky headers", new BMessage(kStickyToggled));
     fCopy = new BCheckBox("tweaks-copy", "Allow copy and paste", new BMessage(kCopyToggled));
-    fEdit = new BButton("tweaks-edit", "Edit Text", new BMessage(kEditPressed));
+    fEdit = new BButton("tweaks-edit", "Edit text", new BMessage(kEditPressed));
     fEdit->SetToolTip("Lets you change the text of this page (until it is loaded again)");
     fHidden = new BListView("tweaks-hidden", B_SINGLE_SELECTION_LIST);
     fHidden->SetSelectionMessage(new BMessage(kHiddenSelected));
     auto* hiddenScroll = new BScrollView("tweaks-hidden-scroll", fHidden, 0, false, true, B_FANCY_BORDER);
     hiddenScroll->SetExplicitPreferredSize(BSize(em * 22, em * 5));
-    fRemoveHidden = new BButton("tweaks-remove-hidden", "Show Again", new BMessage(kRemoveHiddenPressed));
+    fRemoveHidden = new BButton("tweaks-remove-hidden", "Show again", new BMessage(kRemoveHiddenPressed));
     fRemoveHidden->SetEnabled(false);
     fCSS = new BTextView("tweaks-css");
     fCSS->SetStylable(false);
@@ -104,7 +105,15 @@ PageTweaksPanel::PageTweaksPanel(BWindow* owner, BRect anchor, const BMessage& s
     cssScroll->SetExplicitPreferredSize(BSize(em * 22, em * 5));
     fApplyCSS = new BButton("tweaks-apply-css", "Apply CSS", new BMessage(kApplyCSSPressed));
     fApplyCSS->SetToolTip("url(), @import and backslashes are left out");
-    fReset = new BButton("tweaks-reset", "Reset Site", new BMessage(kResetPressed));
+    fScript = new BTextView("tweaks-js");
+    fScript->SetStylable(false);
+    fScript->SetFontAndColor(&fixed);
+    auto* scriptScroll = new BScrollView("tweaks-js-scroll", fScript, 0, false, true, B_FANCY_BORDER);
+    scriptScroll->SetExplicitPreferredSize(BSize(em * 23, em * 5));
+    fApplyScript = new BButton("apply-script", "Apply script", new BMessage(kApplyScriptPressed));
+    fRun = new BCheckBox("run-script", "Run on this device", nullptr);
+    fPrivate = new BCheckBox("private-script", "Also in private", nullptr);
+    fReset = new BButton("tweaks-reset", "Reset site", new BMessage(kResetPressed));
     fNote = new BStringView("tweaks-note", "");
     BLayoutBuilder::Group<>(this, B_VERTICAL, B_USE_SMALL_SPACING)
         .SetInsets(B_USE_DEFAULT_SPACING, B_USE_SMALL_SPACING, B_USE_DEFAULT_SPACING, B_USE_SMALL_SPACING)
@@ -115,12 +124,21 @@ PageTweaksPanel::PageTweaksPanel(BWindow* owner, BRect anchor, const BMessage& s
         .Add(fSticky)
         .Add(fCopy)
         .AddGroup(B_HORIZONTAL).Add(fEdit).AddGlue().End()
-        .Add(new BStringView("tweaks-hidden-title", "Hidden elements (Block Element…):"))
+        .Add(new BStringView("tweaks-hidden-title", "Hidden elements (Block element…):"))
         .Add(hiddenScroll)
         .AddGroup(B_HORIZONTAL).AddGlue().Add(fRemoveHidden).End()
-        .Add(new BStringView("tweaks-css-title", "Custom CSS:"))
-        .Add(cssScroll)
-        .AddGroup(B_HORIZONTAL).Add(fReset).AddGlue().Add(fApplyCSS).End()
+        .AddGroup(B_HORIZONTAL)
+            .AddGroup(B_VERTICAL, B_USE_SMALL_SPACING)
+                .Add(new BStringView("tweaks-css-title", "Custom CSS"))
+                .Add(cssScroll)
+                .AddGroup(B_HORIZONTAL).Add(fReset).AddGlue().Add(fApplyCSS).End()
+            .End()
+            .AddGroup(B_VERTICAL, B_USE_SMALL_SPACING)
+                .Add(new BStringView("script-title", "JavaScript for this site (only use code you trust)"))
+                .Add(scriptScroll)
+                .AddGroup(B_HORIZONTAL, B_USE_SMALL_SPACING).Add(fRun).Add(fPrivate).Add(fApplyScript).End()
+            .End()
+        .End()
         .Add(fNote);
     ShowState(state);
 }
@@ -129,6 +147,7 @@ void PageTweaksPanel::ShowState(const BMessage& state)
 {
     const bool saved = state.GetBool("saved", true);
     const std::string host = state.GetString("host", "");
+    const bool changed = fHost != host;
     fHost = host;
     fSite->SetText(host.c_str());
     const bool dark = state.GetBool("dark", false), pageDark = state.GetBool("pageDark", false);
@@ -155,14 +174,28 @@ void PageTweaksPanel::ShowState(const BMessage& state)
     }
     fSticky->SetValue(state.GetBool("hideSticky", false) ? B_CONTROL_ON : B_CONTROL_OFF);
     fCopy->SetValue(state.GetBool("allowCopy", false) ? B_CONTROL_ON : B_CONTROL_OFF);
-    fEdit->SetLabel(state.GetBool("editing", false) ? "Stop Editing" : "Edit Text");
-    for (BControl* control : std::initializer_list<BControl*> { fSticky, fCopy, fApplyCSS, fReset })
+    fEdit->SetLabel(state.GetBool("editing", false) ? "Stop editing" : "Edit text");
+    for (BControl* control : std::initializer_list<BControl*> { fSticky, fCopy, fApplyCSS, fReset, fRun, fPrivate, fApplyScript })
         control->SetEnabled(saved);
+    // The same button takes it back: nothing has to be asked first.
+    fCanUndoReset = saved && state.GetBool("canUndoReset", false);
+    fReset->SetLabel(fCanUndoReset ? "Undo reset" : "Reset site");
     fFont->SetEnabled(saved);
     fTextSize->SetEnabled(saved);
     fCSS->MakeEditable(saved);
     const std::string css = state.GetString("css", "");
-    if (css != fShownCSS) {
+    fScript->MakeEditable(saved);
+    const std::string script = state.GetString("script", "");
+    const bool run = state.GetBool("runScript", false), inPrivate = state.GetBool("runInPrivate", false);
+    if (changed || script != fShownScript || run != fShownRun || inPrivate != fShownPrivate) {
+        fShownScript = script;
+        fShownRun = run;
+        fShownPrivate = inPrivate;
+        fScript->SetText(script.c_str());
+        fRun->SetValue(run);
+        fPrivate->SetValue(inPrivate);
+    }
+    if (changed || css != fShownCSS) {
         fShownCSS = css;
         fCSS->SetText(css.c_str());
     }
@@ -182,13 +215,16 @@ void PageTweaksPanel::ShowState(const BMessage& state)
             fHidden->AddItem(new HiddenItem(label.c_str(), std::atoi(text.substr(0, first).c_str())));
         }
         if (fHidden->IsEmpty()) {
-            auto* none = new HiddenItem("None: Block Element… in the page's menu hides one", 0);
+            auto* none = new HiddenItem("None: Block element… in the page's menu hides one", 0);
             none->SetEnabled(false);
             fHidden->AddItem(none);
         }
         fRemoveHidden->SetEnabled(false);
     }
-    fNote->SetText(saved ? "" : "Tweaks are not changed from private windows.");
+    BString error(state.GetString("error", ""));
+    fNote->SetToolTip(error.String());
+    fNote->TruncateString(&error, B_TRUNCATE_END, 530);
+    fNote->SetText(error.Length() || saved ? error.String() : "Tweaks are not changed from private windows.");
     if (!IsHidden()) return;
     Place();
 }
@@ -242,8 +278,14 @@ void PageTweaksPanel::MessageReceived(BMessage* message)
         Send("removeHidden", change);
         break;
     }
+    case kApplyScriptPressed:
+        change.AddString("value", fScript->Text());
+        change.AddBool("runScript", fRun->Value() == B_CONTROL_ON);
+        change.AddBool("runInPrivate", fPrivate->Value() == B_CONTROL_ON);
+        Send("script", change);
+        break;
     case kApplyCSSPressed: change.AddString("value", fCSS->Text()); Send("css", change); break;
-    case kResetPressed: Send("reset", change); break;
+    case kResetPressed: Send(fCanUndoReset ? "undoReset" : "reset", change); break;
     default: BWindow::MessageReceived(message);
     }
 }

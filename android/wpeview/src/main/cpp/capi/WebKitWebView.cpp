@@ -24,6 +24,7 @@
 #include "WebKitImageBitmap.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <deque>
@@ -97,9 +98,16 @@ extern "C" __attribute__((weak)) void webkit_summit_web_view_set_accessibility_h
 typedef void (*SummitScrollFunc)(int x, int y, gpointer userData);
 extern "C" __attribute__((weak)) void webkit_summit_web_view_set_scroll_handler(
     WebKitWebView*, SummitScrollFunc, gpointer);
+// The capture attribute of a file field: 0 without, 1 for the camera at the person, 2 for the one at what is in front
+// of them. Weak, as above.
+extern "C" __attribute__((weak)) int webkit_summit_file_chooser_request_get_capture(WebKitFileChooserRequest*);
+extern "C" __attribute__((weak)) gboolean webkit_summit_file_chooser_request_wants_folder(WebKitFileChooserRequest*);
+extern "C" __attribute__((weak)) char* webkit_summit_file_chooser_request_dup_address(WebKitFileChooserRequest*);
 // How much of the view's bottom the browser's toolbars cover, in logical pixels (the view keeps its full height while
 // they slide). Weak, as above.
 extern "C" __attribute__((weak)) void webkit_summit_web_view_set_obscured_bottom(WebKitWebView*, double);
+// The size of the uncovered part while the toolbars are shown (CSS svh), in logical pixels. Weak, as above.
+extern "C" __attribute__((weak)) void webkit_summit_web_view_set_small_viewport(WebKitWebView*, double, double);
 // The selected match of the last found-text (Summit's engine; -1 if not known).
 // Summit's Picture in Picture: the video with the token plays in the app's own window, frame by frame.
 typedef void (*WebKitSummitPictureInPictureFunc)(WebKitWebView*, int width, int height, const guint8* pixels,
@@ -111,12 +119,30 @@ extern "C" __attribute__((weak)) void webkit_summit_web_view_enter_picture_in_pi
 extern "C" __attribute__((weak)) void webkit_summit_web_view_picture_in_picture_command(WebKitWebView*, const char*);
 extern "C" __attribute__((weak)) void webkit_summit_web_view_exit_picture_in_picture(WebKitWebView*);
 extern "C" __attribute__((weak)) gint webkit_summit_find_controller_get_match_index(WebKitFindController*);
+extern "C" __attribute__((weak)) void webkit_summit_download_set_redirect_handler(
+    WebKitDownload*, char* (*)(const char* uri, gpointer), gpointer);
 
 static GQuark webViewBridgeQuark()
 {
     static GQuark quark = g_quark_from_static_string("wpe-android-web-view-bridge");
     return quark;
 }
+
+// Cancels a download that the app asked for, once: its end comes later, and the engine takes no second one.
+static void cancelAppDownload(WebKitDownload* download)
+{
+    static constexpr const char* key = "wpeview-app-download-cancelled";
+    if (g_object_get_data(G_OBJECT(download), key))
+        return;
+    g_object_set_data(G_OBJECT(download), key, GINT_TO_POINTER(TRUE));
+    webkit_download_cancel(download);
+}
+
+// In the order of WPEContextMenu.Command.
+constexpr std::array<WebKitContextMenuAction, 4> contextCommands = {WEBKIT_CONTEXT_MENU_ACTION_CUT, WEBKIT_CONTEXT_MENU_ACTION_COPY,
+    WEBKIT_CONTEXT_MENU_ACTION_PASTE, WEBKIT_CONTEXT_MENU_ACTION_COPY_IMAGE_TO_CLIPBOARD};
+// Select All follows them: WPE's menus have no item for it.
+constexpr jint selectAllCommand = contextCommands.size();
 
 struct WebKitWebViewBridge {
     WebKitWebViewBridge(WebKitWebView* webView, JNIEnv* env, jobject javaWebView)
@@ -129,6 +155,7 @@ struct WebKitWebViewBridge {
     ~WebKitWebViewBridge()
     {
         g_object_set_qdata(G_OBJECT(m_webView), webViewBridgeQuark(), nullptr);
+        clearContextCommands();
         if (webkit_summit_web_view_set_accessibility_handler)
             webkit_summit_web_view_set_accessibility_handler(m_webView, nullptr, nullptr);
         if (webkit_summit_web_view_set_scroll_handler)
@@ -188,7 +215,7 @@ struct WebKitWebViewBridge {
             g_signal_handler_disconnect(webkit_web_view_get_network_session(m_webView), m_downloadStartedId);
         // The app was not told of these downloads yet, and no one would be.
         for (auto* download : m_appDownloads) {
-            webkit_download_cancel(download);
+            cancelAppDownload(download);
             g_object_unref(download);
         }
         m_appDownloads.clear();
@@ -247,6 +274,9 @@ struct WebKitWebViewBridge {
     // The address of the current main frame load once it failed. WebKit keeps the web view's URI at the previous page,
     // but the end of the load is reported with the address that failed, as with android.webkit.WebView.
     std::string m_failedLoadUri;
+    // Summit (#938): the last main frame load that ended over a certificate, in nativeGetTLSInfo's form.
+    std::string m_tlsFailureUri;
+    std::string m_tlsFailure;
     // Whether the web process of the page ended, until the next page commits. WebKit then empties the address and the
     // title, but the page stays in the Back/Forward list, where a reload finds it, so the view keeps both meanwhile.
     bool m_webProcessTerminated {false};
@@ -257,6 +287,11 @@ struct WebKitWebViewBridge {
     // on them. The app may ask for a load before WebKit decided on the one before, as for the first page of a new
     // view, and WebKit then decides on each in turn. The app is not asked about its own loads.
     std::deque<std::string> m_appLoadUris;
+    // Whether WebKit decided on a load of the app that has not started yet.
+    bool m_appLoadDecided {false};
+    // The address of the load that started last, after its redirects. The view's own is already the one of the next
+    // load when the app asks for it before this one commits.
+    std::string m_startedUri;
     // The authentication requests that the app was asked about and has not answered, by the id it was given. WebKit
     // cancels a request when its load ends or another one starts, and a later answer for it is dropped.
     std::unordered_map<jlong, WebKitAuthenticationRequest*> m_authenticationRequests;
@@ -318,6 +353,14 @@ struct WebKitWebViewBridge {
     // The icons of the page shown, or null while it has none. WebKit keeps the icons of a page until the next page that
     // loads icons has its own, so the bridge keeps those of the page shown itself (clearPageIcons, startPageIcons).
     WebKitImageList* m_pageIcons {nullptr};
+    void clearContextCommands()
+    {
+        for (auto& item : m_contextItems)
+            g_clear_object(&item);
+    }
+
+    // The engine's own items of the last context menu, in the order of contextCommands, or null.
+    std::array<WebKitContextMenuItem*, contextCommands.size()> m_contextItems {};
     // The search of the icon database for the icons of the page that committed last, while it runs.
     GCancellable* m_storedPageIconsSearch {nullptr};
     // The icons of the pages that the view showed last, by their address, the newest first, at most
@@ -417,18 +460,21 @@ public:
         , m_onCreateWindow(getMethod<jlong(jboolean)>("onCreateWindow"))
         , m_onRequestOffTheRecord(getMethod<jboolean(jstring)>("onRequestOffTheRecord"))
         , m_shouldCancelNavigation(getMethod<jboolean(jstring, jstring, jboolean)>("shouldCancelNavigation"))
+        , m_onFormResend(getMethod<jboolean(jstring, jboolean, jlong)>("onFormResend"))
         , m_shouldOverrideUrlLoading(
               getMethod<jboolean(jstring, jstring, jboolean, jboolean, jboolean, jboolean)>("shouldOverrideUrlLoading"))
         , m_onDownloadStarted(
               getMethod<void(jlong, jstring, jstring, jstring, jlong, jboolean, jstring)>("onDownloadStarted"))
         , m_onDownloadFailedBeforeResponse(getMethod<void(jstring, jint, jstring)>("onDownloadFailedBeforeResponse"))
+        , m_onDownloadRedirect(getMethod<jboolean(jstring, jstring)>("onDownloadRedirect"))
         , m_onRunFileChooser(getMethod<void(jlong, jstringArray, jboolean)>("onRunFileChooser"))
         , m_onRunColorChooser(getMethod<void(jlong, jint, jboolean)>("onRunColorChooser"))
         , m_onColorChooserFinished(getMethod<void(jlong)>("onColorChooserFinished"))
         , m_onAuthenticate(
-              getMethod<void(jlong, jstring, jint, jstring, jstring, jboolean, jboolean)>("onAuthenticate"))
+              getMethod<void(jlong, jstring, jint, jstring, jstring, jboolean, jboolean, jboolean)>("onAuthenticate"))
         , m_onAuthenticationCancelled(getMethod<void(jlong)>("onAuthenticationCancelled"))
         , m_onIsPlayingAudioChanged(getMethod<void(jboolean)>("onIsPlayingAudioChanged"))
+        , m_onCaptureChanged(getMethod<void(jint)>("onCaptureChanged"))
         , m_onIsWebProcessResponsiveChanged(getMethod<void(jboolean)>("onIsWebProcessResponsiveChanged"))
         , m_onFindResult(getMethod<void(jint, jint)>("onFindResult"))
         , m_onPermissionRequest(getMethod<void(jlong, jint, jstring)>("onPermissionRequest"))
@@ -437,7 +483,7 @@ public:
         , m_onShowNotification(getMethod<void(jlong, jstring, jstring, jstring, jstring)>("onShowNotification"))
         , m_onNotificationClosed(getMethod<void(jlong)>("onNotificationClosed"))
         , m_onPageIconsChanged(getMethod<void()>("onPageIconsChanged"))
-        , m_onContextMenu(getMethod<void(jstring, jstring, jstring, jstring, jboolean, jboolean)>("onContextMenu"))
+        , m_onContextMenu(getMethod<void(jstring, jstring, jstring, jstring, jboolean, jboolean, jint)>("onContextMenu"))
         , m_onAccessibilityTree(getMethod<void(jstring)>("onAccessibilityTree"))
         , m_onAccessibilityChanged(getMethod<void(jlong, jstring, jboolean, jstring, jboolean)>("onAccessibilityChanged"))
         , m_onPageScroll(getMethod<void(jint, jint)>("onPageScroll"))
@@ -451,6 +497,7 @@ public:
             JNI::NativeMethod<void(jlong)>("nativeDestroy", nativeDestroy),
             JNI::NativeMethod<void(jlong, jstring)>("nativeLoadUrl", nativeLoadUrl),
             JNI::NativeMethod<void(jlong, jstring)>("nativeDownloadUri", nativeDownloadUri),
+            JNI::NativeMethod<void(jlong, jstring)>("nativeCancelDownloadUri", nativeCancelDownloadUri),
             JNI::NativeMethod<void(jlong, jstring, jstring)>("nativeLoadHtml", nativeLoadHtml),
             JNI::NativeMethod<void(jlong, jstring, jstring, jstring)>(
                 "nativeLoadAlternateHtml", nativeLoadAlternateHtml),
@@ -470,6 +517,7 @@ public:
             JNI::NativeMethod<jboolean(jlong, jboolean)>("nativeRequestAccessibilityTree", nativeRequestAccessibilityTree),
             JNI::NativeMethod<jboolean(jlong, jboolean)>("nativeSetScrollHandler", nativeSetScrollHandler),
             JNI::NativeMethod<jboolean(jlong, jfloat)>("nativeSetObscuredBottom", nativeSetObscuredBottom),
+            JNI::NativeMethod<void(jlong, jfloat, jfloat)>("nativeSetSmallViewport", nativeSetSmallViewport),
             JNI::NativeMethod<void(jlong, jint)>("nativeSetGlobalPrivacyControl", nativeSetGlobalPrivacyControl),
             JNI::NativeMethod<void(jlong, jstring)>("nativeSetNavigationUserAgent", nativeSetNavigationUserAgent),
             JNI::NativeMethod<void(jlong, jlong, jint)>("nativeAccessibilityAction", nativeAccessibilityAction),
@@ -477,6 +525,9 @@ public:
                 "nativeSetBackgroundColor", nativeSetBackgroundColor),
             JNI::NativeMethod<void(jlong, jstring, jstring, JNIWebKitWebViewEvalCallbackHolder)>(
                 "nativeEvaluateJavascript", nativeEvaluateJavascript),
+            JNI::NativeMethod<void(jlong, jstring, jstring, JNIWebKitWebViewEvalCallbackHolder)>(
+                "nativeCallAsyncJavascript", nativeCallAsyncJavascript),
+            JNI::NativeMethod<void(jlong, JNIWebKitWebViewEvalCallbackHolder)>("nativeGetSource", nativeGetSource),
             JNI::NativeMethod<void(jlong, jint, jint, jint, JNIWebKitWebViewSnapshotCallbackHolder)>(
                 "nativeCaptureSnapshot", nativeCaptureSnapshot),
             JNI::NativeMethod<void(jlong, jlong, jboolean, jstring)>(
@@ -492,14 +543,20 @@ public:
             JNI::NativeMethod<jstring(jlong, jstring, jstring)>("nativeTranslationOrigin", nativeTranslationOrigin),
             JNI::NativeMethod<void(jlong, jlong, jstring)>("nativeScriptMessageReply", nativeScriptMessageReply),
             JNI::NativeMethod<void(jlong)>("nativeTerminateWebProcess", nativeTerminateWebProcess),
+            JNI::NativeMethod<jboolean(jlong)>("nativeClearBackForwardList", nativeClearBackForwardList),
+            JNI::NativeMethod<jboolean(jlong, jint)>("nativeContextCommand", nativeContextCommand),
             JNI::NativeMethod<jbyteArray(jlong)>("nativeSaveState", nativeSaveState),
             JNI::NativeMethod<jboolean(jlong, jbyteArray)>("nativeRestoreState", nativeRestoreState),
+            JNI::NativeMethod<void(jlong, jlong, jboolean)>("nativeAnswerFormResend", nativeAnswerFormResend),
             JNI::NativeMethod<jboolean(jlong)>("nativeCanGoBack", nativeCanGoBack),
             JNI::NativeMethod<jstring(jlong, jstring)>("nativeGetMainResourceHeader", nativeGetMainResourceHeader),
             JNI::NativeMethod<jstring(jlong)>("nativeGetTLSInfo", nativeGetTLSInfo),
+            JNI::NativeMethod<jstring(jlong, jstring)>("nativeGetTLSFailure", nativeGetTLSFailure),
             JNI::NativeMethod<jboolean(jlong)>("nativeCanGoForward", nativeCanGoForward),
             JNI::NativeMethod<void(jlong, jstringArray)>("nativeFileChooserSelect", nativeFileChooserSelect),
             JNI::NativeMethod<void(jlong)>("nativeFileChooserCancel", nativeFileChooserCancel),
+            JNI::NativeMethod<jint(jlong)>("nativeFileChooserCapture", nativeFileChooserCapture),
+            JNI::NativeMethod<jstring(jlong)>("nativeFolderRequest", nativeFolderRequest),
             JNI::NativeMethod<void(jlong, jfloat, jfloat, jfloat, jfloat)>(
                 "nativeColorChooserSetColor", nativeColorChooserSetColor),
             JNI::NativeMethod<void(jlong)>("nativeColorChooserFinish", nativeColorChooserFinish),
@@ -508,6 +565,7 @@ public:
             JNI::NativeMethod<void(jlong, jlong)>("nativeAuthenticationCancel", nativeAuthenticationCancel),
             JNI::NativeMethod<void(jlong, jboolean)>("nativeSetIsMuted", nativeSetIsMuted),
             JNI::NativeMethod<jboolean(jlong)>("nativeIsMuted", nativeIsMuted),
+            JNI::NativeMethod<void(jlong, jint)>("nativeStopCapture", nativeStopCapture),
             JNI::NativeMethod<jint(jlong)>("nativeGetWebProcessId", nativeGetWebProcessId),
             JNI::NativeMethod<void(jlong, jstring, jint, jint)>("nativeFindSearch", nativeFindSearch),
             JNI::NativeMethod<void(jlong)>("nativeFindFinish", nativeFindFinish),
@@ -534,15 +592,18 @@ public:
     const JNI::Method<jlong(jboolean)> m_onCreateWindow;
     const JNI::Method<jboolean(jstring)> m_onRequestOffTheRecord;
     const JNI::Method<jboolean(jstring, jstring, jboolean)> m_shouldCancelNavigation;
+    const JNI::Method<jboolean(jstring, jboolean, jlong)> m_onFormResend;
     const JNI::Method<jboolean(jstring, jstring, jboolean, jboolean, jboolean, jboolean)> m_shouldOverrideUrlLoading;
     const JNI::Method<void(jlong, jstring, jstring, jstring, jlong, jboolean, jstring)> m_onDownloadStarted;
     const JNI::Method<void(jstring, jint, jstring)> m_onDownloadFailedBeforeResponse;
+    const JNI::Method<jboolean(jstring, jstring)> m_onDownloadRedirect;
     const JNI::Method<void(jlong, jstringArray, jboolean)> m_onRunFileChooser;
     const JNI::Method<void(jlong, jint, jboolean)> m_onRunColorChooser;
     const JNI::Method<void(jlong)> m_onColorChooserFinished;
-    const JNI::Method<void(jlong, jstring, jint, jstring, jstring, jboolean, jboolean)> m_onAuthenticate;
+    const JNI::Method<void(jlong, jstring, jint, jstring, jstring, jboolean, jboolean, jboolean)> m_onAuthenticate;
     const JNI::Method<void(jlong)> m_onAuthenticationCancelled;
     const JNI::Method<void(jboolean)> m_onIsPlayingAudioChanged;
+    const JNI::Method<void(jint)> m_onCaptureChanged;
     const JNI::Method<void(jboolean)> m_onIsWebProcessResponsiveChanged;
     const JNI::Method<void(jint, jint)> m_onFindResult;
     const JNI::Method<void(jlong, jint, jstring)> m_onPermissionRequest;
@@ -551,7 +612,7 @@ public:
     const JNI::Method<void(jlong, jstring, jstring, jstring, jstring)> m_onShowNotification;
     const JNI::Method<void(jlong)> m_onNotificationClosed;
     const JNI::Method<void()> m_onPageIconsChanged;
-    const JNI::Method<void(jstring, jstring, jstring, jstring, jboolean, jboolean)> m_onContextMenu;
+    const JNI::Method<void(jstring, jstring, jstring, jstring, jboolean, jboolean, jint)> m_onContextMenu;
     const JNI::Method<void(jstring)> m_onAccessibilityTree;
     const JNI::Method<void(jlong, jstring, jboolean, jstring, jboolean)> m_onAccessibilityChanged;
     const JNI::Method<void(jint, jint)> m_onPageScroll;
@@ -572,7 +633,7 @@ private:
     static void updateAwaitsFirstPage(WebKitWebViewBridge* bridge);
     static void onBackForwardListChanged(
         WebKitBackForwardList*, WebKitBackForwardListItem*, gpointer, WebKitWebViewBridge* bridge);
-    static void reportHistory(WebKitWebViewBridge* bridge, bool committed = false);
+    static void reportHistory(WebKitWebViewBridge* bridge, bool committed = false, const char* committedUri = nullptr);
     static gboolean onDecidePolicy(WebKitWebView*, WebKitPolicyDecision* decision,
         WebKitPolicyDecisionType decisionType, WebKitWebViewBridge* bridge);
     static bool shouldOverrideUrlLoading(
@@ -581,6 +642,9 @@ private:
         WebKitWebViewBridge* bridge, WebKitNavigationAction* action, bool isMainFrame, bool isUserLoad);
     static bool takeNavigationGesture(WebKitWebViewBridge* bridge, const char* uri);
     static bool takeAppLoad(WebKitWebViewBridge* bridge, const char* uri);
+    static gboolean goOn(WebKitWebViewBridge* bridge, WebKitPolicyDecision* decision, bool isMainFrame, bool isAppLoad, bool isOpenedByUser);
+    static gboolean onLoadFailedWithTLSErrors(
+        WebKitWebView*, const gchar* failingUri, GTlsCertificate*, GTlsCertificateFlags, WebKitWebViewBridge*);
     static gboolean onLoadFailed(
         WebKitWebView*, WebKitLoadEvent, const gchar* failingUri, GError* error, WebKitWebViewBridge* bridge);
     static gboolean onScriptDialog(WebKitWebView* webView, WebKitScriptDialog* dialog, WebKitWebViewBridge* bridge);
@@ -592,6 +656,7 @@ private:
     static gboolean onDecideDownloadDestination(
         WebKitDownload* download, const char* suggestedFilename, gpointer hasGesture);
     static void onAppDownloadFailed(WebKitDownload* download, GError* error, gpointer);
+    static char* onAppDownloadRedirect(const char* uri, gpointer download);
     static gboolean onRunFileChooser(WebKitWebView*, WebKitFileChooserRequest* request, WebKitWebViewBridge* bridge);
     static gboolean onRunColorChooser(WebKitWebView*, WebKitColorChooserRequest* request, WebKitWebViewBridge* bridge);
     static void onColorChooserFinished(WebKitColorChooserRequest* request, WebKitWebViewBridge* bridge);
@@ -599,6 +664,7 @@ private:
     static void onAuthenticationCancelled(WebKitAuthenticationRequest* request, WebKitWebViewBridge* bridge);
     static void answerAuthentication(WebKitWebViewBridge* bridge, jlong requestId, WebKitCredential* credential);
     static void onIsPlayingAudioChanged(GObject* obj, GParamSpec*, WebKitWebViewBridge* bridge);
+    static void onCaptureChanged(GObject* obj, GParamSpec*, WebKitWebViewBridge* bridge);
     static void onIsWebProcessResponsiveChanged(GObject* obj, GParamSpec*, WebKitWebViewBridge* bridge);
     static void reportIsWebProcessResponsive(WebKitWebViewBridge* bridge, bool isResponsive);
     static void onFoundText(WebKitFindController*, guint matchCount, WebKitWebViewBridge* bridge);
@@ -616,6 +682,9 @@ private:
     static void endDocumentNotifications(WebKitWebViewBridge* bridge);
     static void dropNotifications(WebKitWebViewBridge* bridge);
     static void onEvalJavascriptReady(GObject* object, GAsyncResult* result, gpointer userData);
+    static void onAsyncJavascriptReady(GObject* object, GAsyncResult* result, gpointer userData);
+    static void answerScript(gpointer userData, JSCValue* value);
+    static void onSourceReady(GObject* object, GAsyncResult* result, gpointer userData);
     static void onCaptureSnapshotReady(GObject* object, GAsyncResult* result, gpointer userData);
     static void rememberPageIcons(WebKitWebViewBridge* bridge, const char* uri, WebKitImageList* icons);
     static bool clearPageIcons(WebKitWebViewBridge* bridge);
@@ -632,6 +701,7 @@ private:
     static void nativeDestroy(JNIEnv*, jobject, jlong nativePtr);
     static void nativeLoadUrl(JNIEnv*, jobject, jlong nativePtr, jstring url);
     static void nativeDownloadUri(JNIEnv*, jobject, jlong nativePtr, jstring uri);
+    static void nativeCancelDownloadUri(JNIEnv*, jobject, jlong nativePtr, jstring uri);
     static void nativeLoadHtml(JNIEnv*, jobject, jlong nativePtr, jstring content, jstring baseUri);
     static void nativeLoadAlternateHtml(
         JNIEnv*, jobject, jlong nativePtr, jstring content, jstring contentUri, jstring baseUri);
@@ -652,6 +722,7 @@ private:
     static void nativeAccessibilityAction(JNIEnv*, jobject, jlong nativePtr, jlong node, jint action);
     static jboolean nativeSetScrollHandler(JNIEnv*, jobject, jlong nativePtr, jboolean enabled);
     static jboolean nativeSetObscuredBottom(JNIEnv*, jobject, jlong nativePtr, jfloat bottom);
+    static void nativeSetSmallViewport(JNIEnv*, jobject, jlong nativePtr, jfloat width, jfloat height);
     static void nativeSetGlobalPrivacyControl(JNIEnv*, jobject, jlong nativePtr, jint policy);
     static void nativeSetNavigationUserAgent(JNIEnv*, jobject, jlong nativePtr, jstring agent);
     static void onPageScroll(int x, int y, gpointer userData);
@@ -662,6 +733,9 @@ private:
         JNIEnv*, jobject, jlong nativePtr, jfloat red, jfloat green, jfloat blue, jfloat alpha);
     static void nativeEvaluateJavascript(JNIEnv* env, jobject, jlong nativePtr, jstring script, jstring worldName,
         JNIWebKitWebViewEvalCallbackHolder callbackHolder);
+    static void nativeCallAsyncJavascript(JNIEnv* env, jobject, jlong nativePtr, jstring body, jstring worldName,
+        JNIWebKitWebViewEvalCallbackHolder callbackHolder);
+    static void nativeGetSource(JNIEnv* env, jobject, jlong nativePtr, JNIWebKitWebViewEvalCallbackHolder callbackHolder);
     static void nativeCaptureSnapshot(JNIEnv* env, jobject, jlong nativePtr, jint region, jint maxWidth, jint maxHeight,
         JNIWebKitWebViewSnapshotCallbackHolder callbackHolder);
     static void nativeScriptDialogAnswer(
@@ -683,14 +757,20 @@ private:
     static void nativeScriptMessageReply(JNIEnv*, jobject, jlong nativePtr, jlong replyId, jstring value);
     static void answerScriptMessage(WebKitWebViewBridge* bridge, jlong replyId, const char* value);
     static void nativeTerminateWebProcess(JNIEnv*, jobject, jlong nativePtr);
+    static jboolean nativeClearBackForwardList(JNIEnv*, jobject, jlong nativePtr);
+    static jboolean nativeContextCommand(JNIEnv*, jobject, jlong nativePtr, jint command);
     static jbyteArray nativeSaveState(JNIEnv* env, jobject, jlong nativePtr);
     static jboolean nativeRestoreState(JNIEnv* env, jobject, jlong nativePtr, jbyteArray data);
+    static void nativeAnswerFormResend(JNIEnv*, jobject, jlong nativePtr, jlong decision, jboolean send);
     static jboolean nativeCanGoBack(JNIEnv*, jobject, jlong nativePtr);
     static jstring nativeGetMainResourceHeader(JNIEnv*, jobject, jlong nativePtr, jstring name);
     static jstring nativeGetTLSInfo(JNIEnv*, jobject, jlong nativePtr);
+    static jstring nativeGetTLSFailure(JNIEnv*, jobject, jlong nativePtr, jstring uri);
     static jboolean nativeCanGoForward(JNIEnv*, jobject, jlong nativePtr);
     static void nativeFileChooserSelect(JNIEnv*, jobject, jlong requestPtr, jstringArray pathsArray);
     static void nativeFileChooserCancel(JNIEnv*, jobject, jlong requestPtr);
+    static jint nativeFileChooserCapture(JNIEnv*, jobject, jlong requestPtr);
+    static jstring nativeFolderRequest(JNIEnv*, jobject, jlong requestPtr);
     static void nativeColorChooserSetColor(
         JNIEnv*, jobject, jlong requestPtr, jfloat red, jfloat green, jfloat blue, jfloat alpha);
     static void nativeColorChooserFinish(JNIEnv*, jobject, jlong requestPtr);
@@ -700,6 +780,7 @@ private:
     static void nativeAuthenticationCancel(JNIEnv*, jobject, jlong nativePtr, jlong requestId);
     static void nativeSetIsMuted(JNIEnv*, jobject, jlong nativePtr, jboolean muted);
     static jboolean nativeIsMuted(JNIEnv*, jobject, jlong nativePtr);
+    static void nativeStopCapture(JNIEnv*, jobject, jlong nativePtr, jint devices);
     static jint nativeGetWebProcessId(JNIEnv*, jobject, jlong nativePtr);
     static void nativeFindSearch(JNIEnv*, jobject, jlong nativePtr, jstring text, jint options, jint maxMatchCount);
     static void nativeFindFinish(JNIEnv*, jobject, jlong nativePtr);
@@ -721,6 +802,10 @@ static constexpr jint permissionLocation = 1;
 static constexpr jint permissionNotifications = 1 << 1;
 static constexpr jint permissionLocalNetwork = 1 << 2;
 static constexpr jint permissionLoopback = 1 << 3;
+static constexpr jint permissionCamera = 1 << 4;
+static constexpr jint permissionMicrophone = 1 << 5;
+static constexpr jint permissionClipboard = 1 << 6;
+static constexpr jint permissionProtectedMedia = 1 << 7;
 
 // What a permission request asks for, or 0 for the kinds that WPEView does not pass to the app yet.
 static jint permissionResources(WebKitPermissionRequest* request)
@@ -734,6 +819,19 @@ static jint permissionResources(WebKitPermissionRequest* request)
         return permissionLocation;
     if (WEBKIT_IS_NOTIFICATION_PERMISSION_REQUEST(request))
         return permissionNotifications;
+    if (WEBKIT_IS_CLIPBOARD_PERMISSION_REQUEST(request))
+        return permissionClipboard;
+    // Not for the screen: WebKit has no source for it on Android.
+    if (WEBKIT_IS_USER_MEDIA_PERMISSION_REQUEST(request)) {
+        auto* media = WEBKIT_USER_MEDIA_PERMISSION_REQUEST(request);
+        if (!webkit_user_media_permission_is_for_display_device(media))
+            return (webkit_user_media_permission_is_for_video_device(media) ? permissionCamera : 0)
+                | (webkit_user_media_permission_is_for_audio_device(media) ? permissionMicrophone : 0);
+    }
+    if (WEBKIT_IS_MEDIA_KEY_SYSTEM_PERMISSION_REQUEST(request)
+        && !g_strcmp0(webkit_media_key_system_permission_get_name(WEBKIT_MEDIA_KEY_SYSTEM_PERMISSION_REQUEST(request)),
+            "com.widevine.alpha"))
+        return permissionProtectedMedia;
     return 0;
 }
 
@@ -791,7 +889,10 @@ void JNIWebKitWebViewCache::onLoadChanged(
     // WEBKIT_LOAD_REDIRECTED and WEBKIT_LOAD_COMMITTED are intentionally not surfaced, but a page that commits is
     // reported as visited.
     if (loadEvent == WEBKIT_LOAD_STARTED) {
-        auto jUri = JNI::String(startedLoadUri(bridge));
+        const char* startedUri = startedLoadUri(bridge);
+        bridge->m_startedUri = startedUri ? startedUri : "";
+        bridge->m_appLoadDecided = false;
+        auto jUri = JNI::String(startedUri);
         // Each navigation is decided on before its load starts. Should a load start without, the loads of the app still
         // to be decided on are no longer taken as the app's, as after a navigation of the page.
         if (!bridge->m_navigationPending)
@@ -831,8 +932,9 @@ void JNIWebKitWebViewCache::onLoadCommitted(WebKitWebView* webView, WebKitWebVie
     // The origin of the new document, before Java hears of anything. WebKit gives the view the address of a load
     // that the app asked for as soon as it asks, so while one waits to be decided on, the address may not be the
     // one that committed: the document then asks nothing of the app until the next one commits.
-    bridge->m_documentOrigin
-        = bridge->m_appLoadUris.empty() ? permissionOrigin(webkit_web_view_get_uri(webView)) : std::string();
+    bool appLoadWaits = !bridge->m_appLoadUris.empty() || bridge->m_appLoadDecided;
+    bridge->m_documentOrigin = appLoadWaits ? std::string() : permissionOrigin(webkit_web_view_get_uri(webView));
+    std::string committedUri = appLoadWaits ? bridge->m_startedUri : std::string();
     bridge->m_loadStarting = false;
     bridge->m_pageCommitted = true;
     updateAwaitsFirstPage(bridge);
@@ -858,7 +960,7 @@ void JNIWebKitWebViewCache::onLoadCommitted(WebKitWebView* webView, WebKitWebVie
         if (!bridge)
             return;
     }
-    reportHistory(bridge, true);
+    reportHistory(bridge, true, committedUri.empty() ? nullptr : committedUri.c_str());
     bridge = webViewBridge(webView);
     if (bridge && startPageIcons(bridge))
         bridge = webViewBridge(webView);
@@ -940,9 +1042,9 @@ void JNIWebKitWebViewCache::onBackForwardListChanged(
 // page has no load events, so it is reported when the address or the Back/Forward list changes while nothing loads, or
 // when a load WebKit was asked for ends without a new page, such as going back to an address within the page. A load
 // stopped before it commits changes nothing.
-void JNIWebKitWebViewCache::reportHistory(WebKitWebViewBridge* bridge, bool committed)
+void JNIWebKitWebViewCache::reportHistory(WebKitWebViewBridge* bridge, bool committed, const char* committedUri)
 {
-    const char* uri = webkit_web_view_get_uri(bridge->m_webView);
+    const char* uri = committedUri ? committedUri : webkit_web_view_get_uri(bridge->m_webView);
     bool canGoBack = webkit_web_view_can_go_back(bridge->m_webView);
     bool canGoForward = webkit_web_view_can_go_forward(bridge->m_webView);
     // A page that commits is always a navigation, also a reload or a load of the same address. Emptying the address
@@ -972,6 +1074,16 @@ void JNIWebKitWebViewCache::onIsPlayingAudioChanged(GObject* obj, GParamSpec*, W
     if (!getJNIWebKitWebViewCache().m_onIsPlayingAudioChanged.invoke(
             bridge->m_javaRef.get(), static_cast<jboolean>(isPlayingAudio)))
         Logging::logError("cannot deliver WebKitWebView onIsPlayingAudioChanged callback");
+}
+
+// Which devices the page uses, also while it is muted: 1 the camera, 2 the microphone.
+void JNIWebKitWebViewCache::onCaptureChanged(GObject* obj, GParamSpec*, WebKitWebViewBridge* bridge)
+{
+    auto* view = WEBKIT_WEB_VIEW(obj);
+    jint devices = (webkit_web_view_get_camera_capture_state(view) != WEBKIT_MEDIA_CAPTURE_STATE_NONE ? 1 : 0)
+        | (webkit_web_view_get_microphone_capture_state(view) != WEBKIT_MEDIA_CAPTURE_STATE_NONE ? 2 : 0);
+    if (!getJNIWebKitWebViewCache().m_onCaptureChanged.invoke(bridge->m_javaRef.get(), devices))
+        Logging::logError("cannot deliver WebKitWebView onCaptureChanged callback");
 }
 
 // Sets the icons of the page shown, or none, and tells Java if they changed. Returns whether it told Java, which may
@@ -1073,8 +1185,24 @@ void JNIWebKitWebViewCache::onStoredPageIconsReady(GObject* object, GAsyncResult
 // The page's context menu (a long press, see WebView.PageSurfaceView, or a secondary click; the page did not
 // prevent it): what is under it, for the app's own menu. WebKit's default menu has no UI on WPE.
 gboolean JNIWebKitWebViewCache::onContextMenu(
-    WebKitWebView*, WebKitContextMenu*, WebKitHitTestResult* hitTest, WebKitWebViewBridge* bridge)
+    WebKitWebView*, WebKitContextMenu* menu, WebKitHitTestResult* hitTest, WebKitWebViewBridge* bridge)
 {
+    // For nativeContextCommand.
+    bridge->clearContextCommands();
+    jint commands = 0;
+    for (GList* item = webkit_context_menu_get_items(menu); item; item = item->next) {
+        auto* menuItem = WEBKIT_CONTEXT_MENU_ITEM(item->data);
+        auto* action = webkit_context_menu_item_get_gaction(menuItem);
+        const auto* command = std::find(contextCommands.begin(), contextCommands.end(),
+            webkit_context_menu_item_get_stock_action(menuItem));
+        if (command == contextCommands.end() || !action || !g_action_get_enabled(action))
+            continue;
+        const auto index = command - contextCommands.begin();
+        g_set_object(&bridge->m_contextItems[index], menuItem);
+        commands |= 1 << index;
+    }
+    if (webkit_hit_test_result_context_is_editable(hitTest))
+        commands |= 1 << selectAllCommand;
     auto text = [](const char* value) { return JNI::String(value ? value : ""); };
     bool isLink = webkit_hit_test_result_context_is_link(hitTest);
     auto jLink = text(isLink ? webkit_hit_test_result_get_link_uri(hitTest) : nullptr);
@@ -1089,7 +1217,7 @@ gboolean JNIWebKitWebViewCache::onContextMenu(
     if (!getJNIWebKitWebViewCache().m_onContextMenu.invoke(bridge->m_javaRef.get(), jLink, jLabel,
                                                           jImage, jMedia,
                                                           static_cast<jboolean>(!!webkit_hit_test_result_context_is_editable(hitTest)),
-                                                          static_cast<jboolean>(!!webkit_hit_test_result_context_is_selection(hitTest))))
+                                                          static_cast<jboolean>(!!webkit_hit_test_result_context_is_selection(hitTest)), commands))
         Logging::logError("cannot deliver WebKitWebView onContextMenu callback");
     return TRUE;
 }
@@ -1206,6 +1334,61 @@ void JNIWebKitWebViewCache::reportTitle(WebKitWebViewBridge* bridge)
         Logging::logError("cannot deliver WebKitWebView onTitleChanged callback");
 }
 
+// The app lets a navigation go on: what goes with it. Returns whether the decision was used.
+gboolean JNIWebKitWebViewCache::goOn(WebKitWebViewBridge* bridge, WebKitPolicyDecision* decision, bool isMainFrame,
+    bool isAppLoad, bool isOpenedByUser)
+{
+    auto* action = webkit_navigation_policy_decision_get_navigation_action(WEBKIT_NAVIGATION_POLICY_DECISION(decision));
+    auto* request = webkit_navigation_action_get_request(action);
+    const char* uri = webkit_uri_request_get_uri(request);
+    if (isMainFrame) {
+        const char* method = webkit_uri_request_get_http_method(request);
+        bridge->m_navigationUri = uri ? uri : "";
+        bridge->m_navigationMethod = method ? method : "GET";
+        bridge->m_navigationPending = true;
+        if (webkit_navigation_action_is_redirect(action))
+            bridge->m_startedUri = bridge->m_navigationUri;
+        else
+            bridge->m_appLoadDecided = isAppLoad;
+    }
+    countNavigation(bridge, action, isMainFrame, isAppLoad || isOpenedByUser);
+    // The page's autoplay policy goes with the navigation of its main frame (as GNOME Web gives its per-site
+    // choice); its frames have the page's.
+    // So does Global Privacy Control (#325: Sec-GPC on the page's requests and navigator.globalPrivacyControl).
+    bool hasAutoplay = bridge->m_autoplayPolicy >= WEBKIT_AUTOPLAY_ALLOW && bridge->m_autoplayPolicy <= WEBKIT_AUTOPLAY_DENY;
+    // And the user agent the app chose for its site (summit#639).
+    const char* agent = bridge->m_navigationUserAgent.empty() ? nullptr : bridge->m_navigationUserAgent.c_str();
+    if (isMainFrame && (hasAutoplay || agent || bridge->m_globalPrivacyControl >= 0)) {
+        // The policies' properties are construct-only: unset ones keep their defaults.
+        auto autoplay = hasAutoplay ? static_cast<WebKitAutoplayPolicy>(bridge->m_autoplayPolicy)
+                                    : WEBKIT_AUTOPLAY_ALLOW_WITHOUT_SOUND;
+        auto gpc = bridge->m_globalPrivacyControl < 0 ? WEBKIT_GLOBAL_PRIVACY_CONTROL_POLICY_UNSET
+            : bridge->m_globalPrivacyControl ? WEBKIT_GLOBAL_PRIVACY_CONTROL_POLICY_ENABLED
+                                             : WEBKIT_GLOBAL_PRIVACY_CONTROL_POLICY_DISABLED;
+        g_autoptr(WebKitWebsitePolicies) policies
+            = webkit_website_policies_new_with_policies("autoplay", autoplay, "global-privacy-control", gpc,
+                "custom-user-agent", agent, nullptr);
+        webkit_policy_decision_use_with_policies(decision, policies);
+        return TRUE;
+    }
+    return FALSE;
+}
+
+void JNIWebKitWebViewCache::nativeAnswerFormResend(JNIEnv*, jobject, jlong nativePtr, jlong decisionPtr, jboolean send)
+{
+    auto* decision = JNI::from_jlong<WebKitPolicyDecision>(decisionPtr);
+    auto* bridge = nativePtr ? JNI::from_jlong<WebKitWebViewBridge>(nativePtr) : nullptr;
+    if (!send || !bridge)
+        webkit_policy_decision_ignore(decision);
+    else {
+        auto* action = webkit_navigation_policy_decision_get_navigation_action(WEBKIT_NAVIGATION_POLICY_DECISION(decision));
+        auto* frame = webkit_navigation_action_get_target_frame_info(action);
+        if (!goOn(bridge, decision, frame && webkit_frame_info_is_main_frame(frame), false, false))
+            webkit_policy_decision_use(decision);
+    }
+    g_object_unref(decision);
+}
+
 gboolean JNIWebKitWebViewCache::onDecidePolicy(WebKitWebView* webView, WebKitPolicyDecision* decision,
     WebKitPolicyDecisionType decisionType, WebKitWebViewBridge* bridge)
 {
@@ -1260,33 +1443,21 @@ gboolean JNIWebKitWebViewCache::onDecidePolicy(WebKitWebView* webView, WebKitPol
         // A new window loads its page in a web view of its own, which decides on it again (onCreate).
         if (!bridge || isNewWindow)
             return FALSE;
-        if (isMainFrame) {
-            const char* method = webkit_uri_request_get_http_method(request);
-            bridge->m_navigationUri = uri ? uri : "";
-            bridge->m_navigationMethod = method ? method : "GET";
-            bridge->m_navigationPending = true;
+        // The answer to a sent form, which would be sent again (summit#912): asked last, so that nothing else asks
+        // after a yes. The app keeps the decision until nativeAnswerFormResend.
+        if (webkit_navigation_action_get_navigation_type(action) == WEBKIT_NAVIGATION_TYPE_FORM_RESUBMITTED
+            && !webkit_navigation_action_is_redirect(action)) {
+            auto jUri = JNI::String(uri ? uri : "");
+            g_object_ref(decision);
+            if (getJNIWebKitWebViewCache().m_onFormResend.invoke(bridge->m_javaRef.get(), static_cast<jstring>(jUri),
+                    static_cast<jboolean>(isMainFrame), reinterpret_cast<jlong>(decision)))
+                return TRUE;
+            g_object_unref(decision);
+            bridge = webViewBridge(webView);
+            if (!bridge)
+                return FALSE;
         }
-        countNavigation(bridge, action, isMainFrame, isAppLoad || isOpenedByUser);
-        // The page's autoplay policy goes with the navigation of its main frame (as GNOME Web gives its per-site
-        // choice); its frames have the page's.
-        // So does Global Privacy Control (#325: Sec-GPC on the page's requests and navigator.globalPrivacyControl).
-        bool hasAutoplay = bridge->m_autoplayPolicy >= WEBKIT_AUTOPLAY_ALLOW && bridge->m_autoplayPolicy <= WEBKIT_AUTOPLAY_DENY;
-        // And the user agent the app chose for its site (summit#639).
-        const char* agent = bridge->m_navigationUserAgent.empty() ? nullptr : bridge->m_navigationUserAgent.c_str();
-        if (isMainFrame && (hasAutoplay || agent || bridge->m_globalPrivacyControl >= 0)) {
-            // The policies' properties are construct-only: unset ones keep their defaults.
-            auto autoplay = hasAutoplay ? static_cast<WebKitAutoplayPolicy>(bridge->m_autoplayPolicy)
-                                        : WEBKIT_AUTOPLAY_ALLOW_WITHOUT_SOUND;
-            auto gpc = bridge->m_globalPrivacyControl < 0 ? WEBKIT_GLOBAL_PRIVACY_CONTROL_POLICY_UNSET
-                : bridge->m_globalPrivacyControl ? WEBKIT_GLOBAL_PRIVACY_CONTROL_POLICY_ENABLED
-                                                 : WEBKIT_GLOBAL_PRIVACY_CONTROL_POLICY_DISABLED;
-            g_autoptr(WebKitWebsitePolicies) policies
-                = webkit_website_policies_new_with_policies("autoplay", autoplay, "global-privacy-control", gpc,
-                    "custom-user-agent", agent, nullptr);
-            webkit_policy_decision_use_with_policies(decision, policies);
-            return TRUE;
-        }
-        return FALSE;
+        return goOn(bridge, decision, isMainFrame, isAppLoad, isOpenedByUser);
     }
 
     if (decisionType != WEBKIT_POLICY_DECISION_TYPE_RESPONSE)
@@ -1476,6 +1647,7 @@ enum class LoadErrorCode : jint {
     FileNotFound = -14,
     // Summit: not in android.webkit.WebViewClient (WPEResourceError.ERROR_ONION_BLOCKED).
     OnionBlocked = -101,
+    ProxyTunnel = -102,
 };
 
 // The WebViewClient error code for a load that failed with this error, or None if the load was cancelled, or handed
@@ -1491,6 +1663,9 @@ static LoadErrorCode loadErrorCode(const GError* error)
     // Summit's engine refuses .onion names outside the Tor session (#357), before any lookup.
     if (error->domain == g_quark_from_static_string("SummitOnion"))
         return LoadErrorCode::OnionBlocked;
+    // SoupNetworkSession::proxyTunnelErrorSummit, or SOCKS declining the connection.
+    if (g_error_matches(error, WEBKIT_NETWORK_ERROR, 390) || g_error_matches(error, G_IO_ERROR, G_IO_ERROR_PROXY_FAILED))
+        return LoadErrorCode::ProxyTunnel;
     if (error->domain == G_RESOLVER_ERROR)
         return LoadErrorCode::HostLookup;
     if (error->domain == G_TLS_ERROR)
@@ -1529,6 +1704,31 @@ static LoadErrorCode loadErrorCode(const GError* error)
     default:
         return LoadErrorCode::Io;
     }
+}
+
+// The TLS errors (GTlsCertificateFlags) on the first line, then the certificate chain in PEM, the server's first.
+static std::string describeTLS(GTlsCertificate* certificate, GTlsCertificateFlags errors)
+{
+    std::string result = std::to_string(static_cast<unsigned>(errors)) + "\n";
+    // A chain sent in the wrong order or with a loop stops after a few certificates.
+    for (int depth = 0; certificate && depth < 10; ++depth) {
+        gchar* pem = nullptr;
+        g_object_get(certificate, "certificate-pem", &pem, nullptr);
+        if (pem)
+            result += pem;
+        g_free(pem);
+        certificate = g_tls_certificate_get_issuer(certificate);
+    }
+    return result;
+}
+
+// Summit (#938): comes before "load-failed" for the same address, which tells Java; nativeGetTLSFailure has the rest.
+gboolean JNIWebKitWebViewCache::onLoadFailedWithTLSErrors(WebKitWebView*, const gchar* failingUri,
+    GTlsCertificate* certificate, GTlsCertificateFlags errors, WebKitWebViewBridge* bridge)
+{
+    bridge->m_tlsFailureUri = failingUri ? failingUri : "";
+    bridge->m_tlsFailure = certificate ? describeTLS(certificate, errors) : "";
+    return FALSE;
 }
 
 gboolean JNIWebKitWebViewCache::onLoadFailed(
@@ -1624,6 +1824,7 @@ void JNIWebKitWebViewCache::onWebProcessTerminated(
     bridge->m_navigationPending = false;
     bridge->m_failedLoadUri.clear();
     bridge->m_appLoadUris.clear();
+    bridge->m_appLoadDecided = false;
     bridge->m_alternateLoadUri.clear();
 
     // WebKit ends every load of the view with it, also one in another web process that would have replaced the page,
@@ -1767,6 +1968,25 @@ void JNIWebKitWebViewCache::onAppDownloadFailed(WebKitDownload* download, GError
         Logging::logError("cannot deliver WebKitWebView onDownloadFailedBeforeResponse callback");
 }
 
+// The server sends a download that the app asked for on to another address, and the app says whether it may go there.
+// When it may not, no request goes out, and the download fails as before its response. It is cancelled at once: with
+// no address to go to, the engine would end it by itself, and cancelling it after its end is a crash.
+char* JNIWebKitWebViewCache::onAppDownloadRedirect(const char* uri, gpointer data)
+{
+    auto* download = WEBKIT_DOWNLOAD(data);
+    auto* webView = webkit_download_get_web_view(download);
+    auto* bridge = webView ? webViewBridge(webView) : nullptr;
+    if (bridge) {
+        auto jRequestedUri = JNI::String(static_cast<const char*>(g_object_get_data(G_OBJECT(download), appDownloadKey)));
+        auto jUri = JNI::String(uri ? uri : "");
+        if (getJNIWebKitWebViewCache().m_onDownloadRedirect.invoke(
+                bridge->m_javaRef.get(), static_cast<jstring>(jRequestedUri), static_cast<jstring>(jUri)))
+            return nullptr;
+    }
+    cancelAppDownload(download);
+    return g_strdup("");
+}
+
 // Marks a file chooser request that Java answered, which released the reference taken for it.
 static constexpr const char* fileChooserAnsweredKey = "wpeview-file-chooser-answered";
 
@@ -1855,6 +2075,9 @@ gboolean JNIWebKitWebViewCache::onAuthenticate(
     default:
         break;
     }
+    auto authentication = webkit_authentication_request_get_scheme(request);
+    bool isBasic = authentication == WEBKIT_AUTHENTICATION_SCHEME_DEFAULT
+        || authentication == WEBKIT_AUTHENTICATION_SCHEME_HTTP_BASIC;
 
     jlong requestId = ++bridge->m_lastAuthenticationRequestId;
     bridge->m_authenticationRequests.emplace(requestId, WEBKIT_AUTHENTICATION_REQUEST(g_object_ref(request)));
@@ -1875,7 +2098,7 @@ gboolean JNIWebKitWebViewCache::onAuthenticate(
             static_cast<jstring>(jHost), static_cast<jint>(webkit_authentication_request_get_port(request)),
             static_cast<jstring>(jScheme), static_cast<jstring>(jRealm),
             static_cast<jboolean>(webkit_authentication_request_is_for_proxy(request)),
-            static_cast<jboolean>(webkit_authentication_request_is_retry(request)))) {
+            static_cast<jboolean>(webkit_authentication_request_is_retry(request)), static_cast<jboolean>(isBasic))) {
         Logging::logError("cannot deliver WebKitWebView onAuthenticate callback");
         // The app may have destroyed the WebView before the call failed, which let go of the request.
         bridge = webViewBridge(webView);
@@ -1927,6 +2150,13 @@ gboolean JNIWebKitWebViewCache::onPermissionRequest(
 {
     if (webkit_web_view_is_controlled_by_automation(webView))
         return FALSE;
+    // Clear Key has no secrets and tells a site nothing about the device: no question.
+    if (WEBKIT_IS_MEDIA_KEY_SYSTEM_PERMISSION_REQUEST(request)
+        && !g_strcmp0(webkit_media_key_system_permission_get_name(WEBKIT_MEDIA_KEY_SYSTEM_PERMISSION_REQUEST(request)),
+            "org.w3.clearkey")) {
+        webkit_permission_request_allow(request);
+        return TRUE;
+    }
     jint resources = permissionResources(request);
     if (!resources)
         return FALSE;
@@ -2105,12 +2335,25 @@ void JNIWebKitWebViewCache::dropNotifications(WebKitWebViewBridge* bridge)
 
 void JNIWebKitWebViewCache::onEvalJavascriptReady(GObject* object, GAsyncResult* result, gpointer userData)
 {
+    g_autoptr(GError) error = nullptr;
+    g_autoptr(JSCValue) value
+        = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(object), result, &error);
+    answerScript(userData, value);
+}
+
+void JNIWebKitWebViewCache::onAsyncJavascriptReady(GObject* object, GAsyncResult* result, gpointer userData)
+{
+    g_autoptr(GError) error = nullptr;
+    g_autoptr(JSCValue) value
+        = webkit_web_view_call_async_javascript_function_finish(WEBKIT_WEB_VIEW(object), result, &error);
+    answerScript(userData, value);
+}
+
+// The value of a script as JSON; "null" without one.
+void JNIWebKitWebViewCache::answerScript(gpointer userData, JSCValue* value)
+{
     std::unique_ptr<JNI::GlobalRef<JNIWebKitWebViewEvalCallbackHolder>> holder(
         static_cast<JNI::GlobalRef<JNIWebKitWebViewEvalCallbackHolder>*>(userData));
-    auto* webView = WEBKIT_WEB_VIEW(object);
-
-    g_autoptr(GError) error = nullptr;
-    g_autoptr(JSCValue) value = webkit_web_view_evaluate_javascript_finish(webView, result, &error);
     if (!value) {
         if (*holder) {
             auto jNull = JNI::String("null");
@@ -2179,6 +2422,7 @@ WebKitWebViewBridge* JNIWebKitWebViewCache::createBridge(JNIEnv* env, jobject jn
         g_signal_connect(webView, "decide-policy", G_CALLBACK(onDecidePolicy), bridge),
         g_signal_connect(webView, "load-changed", G_CALLBACK(onLoadChanged), bridge),
         g_signal_connect(webView, "load-failed", G_CALLBACK(onLoadFailed), bridge),
+        g_signal_connect(webView, "load-failed-with-tls-errors", G_CALLBACK(onLoadFailedWithTLSErrors), bridge),
         g_signal_connect(webView, "notify::estimated-load-progress", G_CALLBACK(onEstimatedLoadProgress), bridge),
         g_signal_connect(webView, "notify::title", G_CALLBACK(onTitleChanged), bridge),
         g_signal_connect(webView, "notify::uri", G_CALLBACK(onUriChanged), bridge),
@@ -2189,6 +2433,8 @@ WebKitWebViewBridge* JNIWebKitWebViewCache::createBridge(JNIEnv* env, jobject jn
         g_signal_connect(webView, "run-color-chooser", G_CALLBACK(onRunColorChooser), bridge),
         g_signal_connect(webView, "authenticate", G_CALLBACK(onAuthenticate), bridge),
         g_signal_connect(webView, "notify::is-playing-audio", G_CALLBACK(onIsPlayingAudioChanged), bridge),
+        g_signal_connect(webView, "notify::camera-capture-state", G_CALLBACK(onCaptureChanged), bridge),
+        g_signal_connect(webView, "notify::microphone-capture-state", G_CALLBACK(onCaptureChanged), bridge),
         g_signal_connect(
             webView, "notify::is-web-process-responsive", G_CALLBACK(onIsWebProcessResponsiveChanged), bridge),
         g_signal_connect(webView, "permission-request", G_CALLBACK(onPermissionRequest), bridge),
@@ -2252,6 +2498,24 @@ void JNIWebKitWebViewCache::nativeDownloadUri(JNIEnv*, jobject, jlong nativePtr,
     g_object_set_data_full(G_OBJECT(download), appDownloadKey, g_strdup(content.get()), g_free);
     g_signal_connect(download, "decide-destination", G_CALLBACK(onDecideDownloadDestination), GINT_TO_POINTER(TRUE));
     g_signal_connect(download, "failed", G_CALLBACK(onAppDownloadFailed), nullptr);
+    if (webkit_summit_download_set_redirect_handler)
+        webkit_summit_download_set_redirect_handler(download, onAppDownloadRedirect, download);
+}
+
+// Ends a download that the app asked for with this address and was not told of yet. It fails as before its response.
+void JNIWebKitWebViewCache::nativeCancelDownloadUri(JNIEnv*, jobject, jlong nativePtr, jstring uri)
+{
+    auto* bridge = JNI::from_jlong<WebKitWebViewBridge>(nativePtr);
+    JNI::String jUri(uri);
+    auto content = jUri.getContent();
+    for (auto* download : bridge->m_appDownloads) {
+        if (g_strcmp0(static_cast<const char*>(g_object_get_data(G_OBJECT(download), appDownloadKey)), content.get()))
+            continue;
+        // Its end takes it off the list.
+        g_autoptr(WebKitDownload) ending = WEBKIT_DOWNLOAD(g_object_ref(download));
+        cancelAppDownload(ending);
+        return;
+    }
 }
 
 void JNIWebKitWebViewCache::nativeLoadHtml(JNIEnv*, jobject, jlong nativePtr, jstring content, jstring baseUri)
@@ -2450,6 +2714,13 @@ jboolean JNIWebKitWebViewCache::nativeSetObscuredBottom(JNIEnv*, jobject, jlong 
     return JNI_TRUE;
 }
 
+void JNIWebKitWebViewCache::nativeSetSmallViewport(JNIEnv*, jobject, jlong nativePtr, jfloat width, jfloat height)
+{
+    if (webkit_summit_web_view_set_small_viewport)
+        webkit_summit_web_view_set_small_viewport(
+            JNI::from_jlong<WebKitWebViewBridge>(nativePtr)->m_webView, width, height);
+}
+
 void JNIWebKitWebViewCache::onPageScroll(int x, int y, gpointer userData)
 {
     auto* bridge = static_cast<WebKitWebViewBridge*>(userData);
@@ -2465,7 +2736,62 @@ void JNIWebKitWebViewCache::nativeAccessibilityAction(JNIEnv*, jobject, jlong na
             JNI::from_jlong<WebKitWebViewBridge>(nativePtr)->m_webView, static_cast<guint64>(node), action);
 }
 
+// The engine ends a named world, and what its scripts kept, once nothing refers to it, which is as soon as an evaluation
+// is over. An empty user script, never added to a page, keeps it for the next one.
+static void keepWorld(const char* name)
+{
+    static auto& worlds = *new std::unordered_map<std::string, WebKitUserScript*>;
+    auto& script = worlds[name];
+    if (!script)
+        script = webkit_user_script_new_for_world("", WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
+            WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END, name, nullptr, nullptr);
+}
+
 // A script with a world name runs in that isolated world, apart from the scripts of the page.
+// Summit (#951): the page's document as the server sent it, or null when there is none.
+void JNIWebKitWebViewCache::nativeGetSource(
+    JNIEnv* env, jobject, jlong nativePtr, JNIWebKitWebViewEvalCallbackHolder callbackHolder)
+{
+    auto* holder = new JNI::GlobalRef<JNIWebKitWebViewEvalCallbackHolder>(env, callbackHolder);
+    auto* resource = webkit_web_view_get_main_resource(JNI::from_jlong<WebKitWebViewBridge>(nativePtr)->m_webView);
+    if (resource)
+        webkit_web_resource_get_data(resource, nullptr, onSourceReady, holder);
+    else
+        onSourceReady(nullptr, nullptr, holder);
+}
+
+void JNIWebKitWebViewCache::onSourceReady(GObject* object, GAsyncResult* result, gpointer userData)
+{
+    std::unique_ptr<JNI::GlobalRef<JNIWebKitWebViewEvalCallbackHolder>> holder(
+        static_cast<JNI::GlobalRef<JNIWebKitWebViewEvalCallbackHolder>*>(userData));
+    gsize length = 0;
+    g_autofree guchar* bytes
+        = object ? webkit_web_resource_get_data_finish(WEBKIT_WEB_RESOURCE(object), result, &length, nullptr) : nullptr;
+    if (!bytes) {
+        getJNIWebKitWebViewEvalCallbackHolderCache().onResult(holder->get(), nullptr);
+        return;
+    }
+    // Java's strings end at a zero.
+    std::replace(bytes, bytes + length, static_cast<guchar>(0), static_cast<guchar>(' '));
+    std::string text;
+    if (g_utf8_validate(reinterpret_cast<const char*>(bytes), static_cast<gssize>(length), nullptr))
+        text.assign(reinterpret_cast<const char*>(bytes), length);
+    else {
+        // Another encoding is read as Latin-1, so that nothing is lost.
+        text.reserve(length + length / 4);
+        for (gsize i = 0; i < length; ++i) {
+            if (bytes[i] < 0x80)
+                text += static_cast<char>(bytes[i]);
+            else {
+                text += static_cast<char>(0xC0 | (bytes[i] >> 6));
+                text += static_cast<char>(0x80 | (bytes[i] & 0x3F));
+            }
+        }
+    }
+    JNI::String source(text.c_str());
+    getJNIWebKitWebViewEvalCallbackHolderCache().onResult(holder->get(), static_cast<jstring>(source));
+}
+
 void JNIWebKitWebViewCache::nativeEvaluateJavascript(JNIEnv* env, jobject, jlong nativePtr, jstring script,
     jstring worldName, JNIWebKitWebViewEvalCallbackHolder callbackHolder)
 {
@@ -2475,8 +2801,25 @@ void JNIWebKitWebViewCache::nativeEvaluateJavascript(JNIEnv* env, jobject, jlong
     // Each content is released while its string still holds the Java reference.
     JNI::String worldString(worldName);
     auto world = worldString.getContent();
+    if (world.get())
+        keepWorld(world.get());
     webkit_web_view_evaluate_javascript(bridge->m_webView, JNI::String(script).getContent().get(), -1, world.get(),
         nullptr, nullptr, holder ? onEvalJavascriptReady : nullptr, holder);
+}
+
+void JNIWebKitWebViewCache::nativeCallAsyncJavascript(JNIEnv* env, jobject, jlong nativePtr, jstring body,
+    jstring worldName, JNIWebKitWebViewEvalCallbackHolder callbackHolder)
+{
+    auto* bridge = JNI::from_jlong<WebKitWebViewBridge>(nativePtr);
+    auto* holder
+        = callbackHolder ? new JNI::GlobalRef<JNIWebKitWebViewEvalCallbackHolder>(env, callbackHolder) : nullptr;
+    // Each content is released while its string still holds the Java reference.
+    JNI::String worldString(worldName);
+    auto world = worldString.getContent();
+    if (world.get())
+        keepWorld(world.get());
+    webkit_web_view_call_async_javascript_function(bridge->m_webView, JNI::String(body).getContent().get(), -1, nullptr, world.get(),
+        nullptr, nullptr, holder ? onAsyncJavascriptReady : nullptr, holder);
 }
 
 // Converts the request's pixels into a Java-allocated bitmap, scaled down to fit the request's limits. Returns null
@@ -2866,6 +3209,34 @@ void JNIWebKitWebViewCache::nativeTerminateWebProcess(JNIEnv*, jobject, jlong na
     webkit_web_view_terminate_web_process(JNI::from_jlong<WebKitWebViewBridge>(nativePtr)->m_webView);
 }
 
+// Weak: an engine built before the function does not have it.
+extern "C" __attribute__((weak)) void webkit_summit_web_view_clear_back_forward_list(WebKitWebView*);
+
+jboolean JNIWebKitWebViewCache::nativeClearBackForwardList(JNIEnv*, jobject, jlong nativePtr)
+{
+    if (!webkit_summit_web_view_clear_back_forward_list)
+        return JNI_FALSE;
+    webkit_summit_web_view_clear_back_forward_list(JNI::from_jlong<WebKitWebViewBridge>(nativePtr)->m_webView);
+    return JNI_TRUE;
+}
+
+// One of the last context menu's commands, for what the menu was for.
+jboolean JNIWebKitWebViewCache::nativeContextCommand(JNIEnv*, jobject, jlong nativePtr, jint command)
+{
+    auto* bridge = JNI::from_jlong<WebKitWebViewBridge>(nativePtr);
+    if (command == selectAllCommand) {
+        webkit_web_view_execute_editing_command(bridge->m_webView, WEBKIT_EDITING_COMMAND_SELECT_ALL);
+        return JNI_TRUE;
+    }
+    auto& items = bridge->m_contextItems;
+    auto* item = command >= 0 && static_cast<size_t>(command) < items.size() ? items[command] : nullptr;
+    auto* action = item ? webkit_context_menu_item_get_gaction(item) : nullptr;
+    if (!action)
+        return JNI_FALSE;
+    g_action_activate(action, webkit_context_menu_item_get_gaction_target(item));
+    return JNI_TRUE;
+}
+
 // The icon of the page shown that best fits a size by size square, scaled down to fit it, or null if it has none.
 JNIBitmap JNIWebKitWebViewCache::nativeGetPageIcon(JNIEnv* env, jobject, jlong nativePtr, jint size)
 {
@@ -2945,17 +3316,18 @@ jstring JNIWebKitWebViewCache::nativeGetTLSInfo(JNIEnv* env, jobject, jlong nati
     if (!webkit_web_view_get_tls_info(JNI::from_jlong<WebKitWebViewBridge>(nativePtr)->m_webView, &certificate, &errors)
         || !certificate)
         return nullptr;
-    std::string result = std::to_string(static_cast<unsigned>(errors)) + "\n";
-    // A chain sent in the wrong order or with a loop stops after a few certificates.
-    for (int depth = 0; certificate && depth < 10; ++depth) {
-        gchar* pem = nullptr;
-        g_object_get(certificate, "certificate-pem", &pem, nullptr);
-        if (pem)
-            result += pem;
-        g_free(pem);
-        certificate = g_tls_certificate_get_issuer(certificate);
-    }
-    return env->NewStringUTF(result.c_str());
+    return env->NewStringUTF(describeTLS(certificate, errors).c_str());
+}
+
+// Summit (#938): the same for the last main frame load that a certificate stopped, if it was for uri; else null.
+jstring JNIWebKitWebViewCache::nativeGetTLSFailure(JNIEnv* env, jobject, jlong nativePtr, jstring uri)
+{
+    auto* bridge = JNI::from_jlong<WebKitWebViewBridge>(nativePtr);
+    const char* chars = env->GetStringUTFChars(uri, nullptr);
+    const bool same = chars && bridge->m_tlsFailureUri == chars;
+    if (chars)
+        env->ReleaseStringUTFChars(uri, chars);
+    return same && !bridge->m_tlsFailure.empty() ? env->NewStringUTF(bridge->m_tlsFailure.c_str()) : nullptr;
 }
 
 jboolean JNIWebKitWebViewCache::nativeCanGoBack(JNIEnv*, jobject, jlong nativePtr)
@@ -2991,6 +3363,15 @@ jboolean JNIWebKitWebViewCache::nativeIsMuted(JNIEnv*, jobject, jlong nativePtr)
 {
     return webkit_web_view_get_is_muted(JNI::from_jlong<WebKitWebViewBridge>(nativePtr)->m_webView) ? JNI_TRUE
                                                                                                     : JNI_FALSE;
+}
+
+void JNIWebKitWebViewCache::nativeStopCapture(JNIEnv*, jobject, jlong nativePtr, jint devices)
+{
+    auto* view = JNI::from_jlong<WebKitWebViewBridge>(nativePtr)->m_webView;
+    if (devices & 1)
+        webkit_web_view_set_camera_capture_state(view, WEBKIT_MEDIA_CAPTURE_STATE_NONE);
+    if (devices & 2)
+        webkit_web_view_set_microphone_capture_state(view, WEBKIT_MEDIA_CAPTURE_STATE_NONE);
 }
 
 // Highlights the matches of the text and selects the first one from the start of the selection of the page, or of the
@@ -3085,6 +3466,26 @@ void JNIWebKitWebViewCache::nativeFileChooserCancel(JNIEnv*, jobject, jlong requ
     auto* request = JNI::from_jlong<WebKitFileChooserRequest>(requestPtr);
     webkit_file_chooser_request_cancel(request);
     releaseAnsweredFileChooser(request);
+}
+
+// 0 with an engine that does not tell.
+jstring JNIWebKitWebViewCache::nativeFolderRequest(JNIEnv* env, jobject, jlong requestPtr)
+{
+    auto* request = JNI::from_jlong<WebKitFileChooserRequest>(requestPtr);
+    if (!webkit_summit_file_chooser_request_wants_folder || !webkit_summit_file_chooser_request_wants_folder(request))
+        return nullptr;
+    g_autofree char* address = webkit_summit_file_chooser_request_dup_address
+        ? webkit_summit_file_chooser_request_dup_address(request) : nullptr;
+    // Only the host of the requesting frame is needed for the prompt.
+    g_autoptr(GUri) uri = address ? g_uri_parse(address, G_URI_FLAGS_NONE, nullptr) : nullptr;
+    return env->NewStringUTF(uri && g_uri_get_host(uri) ? g_uri_get_host(uri) : "");
+}
+
+jint JNIWebKitWebViewCache::nativeFileChooserCapture(JNIEnv*, jobject, jlong requestPtr)
+{
+    return webkit_summit_file_chooser_request_get_capture
+        ? webkit_summit_file_chooser_request_get_capture(JNI::from_jlong<WebKitFileChooserRequest>(requestPtr))
+        : 0;
 }
 
 void JNIWebKitWebViewCache::nativeColorChooserSetColor(

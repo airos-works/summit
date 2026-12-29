@@ -1,4 +1,6 @@
 #include "Browser.h"
+#include "Extensions.h"
+#include "Downloads.h"
 #include "Menu.h"
 #include "core/CloseQuestions.h"
 #include <sstream>
@@ -12,6 +14,7 @@ constexpr wchar_t runKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run
 // Where Settings and Task Manager note that the person turned one off.
 constexpr wchar_t approvedKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run";
 constexpr wchar_t runName[] = L"Summit";
+}
 
 // The launcher beside the versions Setup keeps, which stays over updates.
 fs::path launcher()
@@ -22,7 +25,6 @@ fs::path launcher()
     std::error_code error;
     if (folder.filename().wstring().starts_with(L"app-") && fs::exists(folder.parent_path() / L"Summit.exe", error)) return folder.parent_path() / L"Summit.exe";
     return here;
-}
 }
 
 bool opensAtLogin()
@@ -70,7 +72,7 @@ bool Application::setStartPages(const std::string& text)
 
 // What a window opens with, before it does: the pages to open at every start,
 // in the last one, and with "load no tab" a blank tab that is shown.
-void Application::startWith(WindowSession& session, bool pages) const
+void Application::startWith(WindowSession& session, bool pages)
 {
     auto place = [&](const std::string& url) {
         const auto found = std::ranges::find(session.tabs, url, &PageRecord::url);
@@ -81,6 +83,12 @@ void Application::startWith(WindowSession& session, bool pages) const
     const bool fresh = session.tabs.empty(), blank = profile.restoreSession && profile.startUnloaded;
     std::optional<size_t> first;
     for (const auto& page : pages ? profile.startPages : std::vector<std::string>()) {
+        // A pin's page opens in the pin, once there is a window.
+        if (const auto pin = std::ranges::find(session.tabs, page, &PageRecord::url) == session.tabs.end() ? pinOfPage(page) : std::string(); !pin.empty()) {
+            if (startPins.empty()) selectStartPin = !first && (fresh || blank);
+            startPins.push_back(pin);
+            continue;
+        }
         const auto at = place(page);
         if (!first) first = at;
     }
@@ -124,6 +132,34 @@ bool Window::ask(Closing closing, const ClosingState& state)
     return on;
 }
 
+// ---- Safe Mode ----
+
+std::optional<TranslationNotice> Application::safeNotice() const
+{
+    const bool session = keepSession && profile.restoreSession && std::ranges::any_of(profile.windows, [](const auto& saved) { return !saved.tabs.empty(); });
+    const bool off = extensions && extensions->offForSafeMode();
+    if (!safeMode || safeNoticeClosed || (!session && !off)) return {};
+    TranslationNotice notice { "Summit started in Safe Mode: " + std::string(!off ? "the last session was not restored."
+        : session ? "extensions are off and the last session was not restored." : "extensions are off."), {} };
+    if (session) notice.buttons.push_back({ "Restore Last Session", "safe-session" });
+    if (off) notice.buttons.push_back({ "Turn Extensions Back On", "safe-extensions" });
+    notice.buttons.push_back({ "OK", "safe-ok" });
+    return notice;
+}
+
+bool Application::safeCommand(const std::string& chosen)
+{
+    if (!chosen.starts_with("safe-")) return false;
+    if (chosen == "safe-session" && std::exchange(keepSession, false)) openLastSession(nullptr);
+    else if (chosen == "safe-extensions" && extensions) extensions->turnOnAfterSafeMode();
+    else safeNoticeClosed = true;
+    for (const auto& window : windows) {
+        window->layout();
+        window->invalidate();
+    }
+    return true;
+}
+
 bool Window::askToClose()
 {
     ClosingState state;
@@ -131,8 +167,8 @@ bool Window::askToClose()
     state.windows = app.windows.size();
     state.privateWindow = privateMode;
     state.lastWindow = !privateMode && std::ranges::none_of(app.windows, [this](auto& other) { return other.get() != this && !other->privateMode && !other->closing; });
-    // The last window's closing quits, and stops the downloads.
-    if (std::ranges::none_of(app.windows, [this](auto& other) { return other.get() != this && !other->closing; })) state.downloads = runningDownloads();
+    // The last window's closing quits: downloads that cannot go on later are lost.
+    if (std::ranges::none_of(app.windows, [this](auto& other) { return other.get() != this && !other->closing; })) state.downloads = app.downloads->lostByQuitting();
     return ask(state.downloads && app.profile.closeWarnings.downloads ? Closing::Quit : Closing::Window, state);
 }
 

@@ -1,4 +1,5 @@
 #include "Chrome.h"
+#include "FontSize.h"
 #include "BookmarkImport.h"
 #include "Messages.h"
 #include "FeatureMessages.h"
@@ -6,11 +7,14 @@
 #include <PropertyInfo.h>
 #include "core/Address.h"
 #include "core/ExtensionPackage.h"
+#include "core/KeyFocus.h"
+#include "core/Pins.h"
 #include "core/TabGroups.h"
 #include <DataIO.h>
 #include <TranslationUtils.h>
 #include "core/Bookmarks.h"
 #include "core/BookmarkQueries.h"
+#include <TextControl.h>
 #include <Window.h>
 #include <Message.h>
 #include <Bitmap.h>
@@ -53,6 +57,13 @@ static rgb_color Mix(rgb_color a, rgb_color b, float amount)
 {
     auto channel = [amount](uint8 x, uint8 y) { return uint8(std::lround(x + (y - x) * amount)); };
     return { channel(a.red, b.red), channel(a.green, b.green), channel(a.blue, b.blue), 255 };
+}
+static uint32_t Packed(rgb_color color) { return uint32_t(color.red) << 16 | uint32_t(color.green) << 8 | color.blue; }
+// A title in the strip, faded to `alpha` where that can still be read on its
+// background, and less where it can't (#1252).
+static rgb_color TitleColor(rgb_color text, rgb_color background, double alpha)
+{
+    return Mix(background, text, float(ReadableFade({ Packed(text), alpha }, Packed(background))));
 }
 
 // A container's line under a tab: solid, or dashed for a temporary
@@ -120,7 +131,38 @@ ChromeColors ChromeColorsFor(const BView* view)
     colors.panel = ThemeColorFor(view, "toolbar", colors.panel);
     colors.text = ThemeColorFor(view, "toolbar_text", colors.text);
     colors.controlText = ThemeColorFor(view, "icons", ThemeColorFor(view, "toolbar_text", colors.controlText));
+    // The buttons of the Haiku look have a face of their own.
+    if (const auto* strip = ThemeBehind(view, &colors.panel)) {
+        colors.text = strip->ThemeText();
+        if (!HaikuInterfaceStyle()) colors.controlText = colors.text;
+    }
     return colors;
+}
+
+const TabStripView* ThemeBehind(const BView* view, rgb_color* color)
+{
+    if (!view) return nullptr;
+    const BRect bounds = view->Bounds();
+    BPoint where((bounds.left + bounds.right) / 2, (bounds.top + bounds.bottom) / 2);
+    for (const BView* up = view->Parent(); up; view = up, up = up->Parent()) {
+        // The address field's own buttons are on the field.
+        if (dynamic_cast<const BTextControl*>(up)) return nullptr;
+        where = view->ConvertToParent(where);
+        const auto* top = dynamic_cast<const SidebarTop*>(up);
+        if (!top) continue;
+        if (!top->Strip()->ThemeShown()) return nullptr;
+        if (color) *color = top->Strip()->ThemeAt(BPoint(where.x, where.y - top->Bounds().Height() - 1));
+        return top->Strip();
+    }
+    return nullptr;
+}
+
+// A view's own ground, before what it draws.
+static void FillGround(BView* view, rgb_color panel)
+{
+    if (ThemeBehind(view)) return;
+    view->SetHighColor(panel);
+    view->FillRect(view->Bounds());
 }
 
 // A real Haiku push button: frame and background from BControlLook.
@@ -136,8 +178,21 @@ static void DrawHaikuButton(BControl* control, BRect update, bool hover)
     be_control_look->DrawButtonBackground(control, rect, update, base, flags);
 }
 
-static BSize ToolButtonSize() { return HaikuInterfaceStyle() ? BSize(30, 28) : BSize(34, 32); }
+static BSize ToolButtonSize()
+{
+    return HaikuInterfaceStyle() ? BSize(Scaled(30), Scaled(28)) : BSize(Scaled(34), Scaled(32));
+}
+float ToolIconSize() { return 4 * std::round(5 * FontScale()); }
 
+void SidebarTop::Draw(BRect)
+{
+    // The line that TabStripView draws at its own edge.
+    if (fStrip->ThemeShown()) {
+        fStrip->DrawThemeOnTop();
+        SetHighColor(Mix(fStrip->ThemeText(), fStrip->ThemeAt(BPoint(Bounds().right, -Bounds().Height() / 2)), 0.82f));
+    } else SetHighColor(Mix(ThemeColorFor(this, "tab_background_text", ChromeColorsFor(this).text), ViewColor(), 0.82f));
+    StrokeLine(Bounds().RightTop(), Bounds().RightBottom());
+}
 ToolButton::ToolButton(const char* name, const char* tooltip, Icon icon, uint32 message)
     : BButton(name, "", new BMessage(message)), fIcon(icon)
 {
@@ -149,6 +204,8 @@ BSize ToolButton::PreferredSize() { return ToolButtonSize(); }
 static constexpr uint32 kToolButtonHeld = 'tbhd';
 void ToolButton::MouseDown(BPoint where)
 {
+    fPressed = true;
+    HideToolTip();
     fHoldTimer.reset();
     if (fMenuMessage.what && IsEnabled()) {
         int32 buttons = 0;
@@ -196,14 +253,14 @@ void ToolButton::ShowMenu()
 void ToolButton::MouseMoved(BPoint where, uint32 transit, const BMessage* drag)
 {
     const bool hover = transit == B_ENTERED_VIEW || transit == B_INSIDE_VIEW;
+    if (!hover) fPressed = false;
     if (hover != fHover) { fHover = hover; Invalidate(); }
     BButton::MouseMoved(where, transit, drag);
 }
 // The Safari-like look's flat button: a rounded highlight when pressed or focused.
 static void DrawFlatButton(BView* view, bool pressed, bool focused, const ChromeColors& colors)
 {
-    view->SetHighColor(colors.panel);
-    view->FillRect(view->Bounds());
+    FillGround(view, colors.panel);
     if (pressed || focused) {
         view->SetHighColor(Mix(colors.panel, colors.text, pressed ? 0.16f : 0.09f));
         view->FillRoundRect(view->Bounds().InsetByCopy(2, 2), 5, 5);
@@ -224,7 +281,7 @@ static bool DevicePixelBitmaps()
 
 // Font Awesome silhouettes are native vectors, rasterized at the display's
 // density and tinted with the control's current theme/state color. Keep their
-// 20-point canvas: trimming would enlarge narrow glyphs and erase optical sizing.
+// whole canvas: trimming would enlarge narrow glyphs and erase optical sizing.
 ToolButton::~ToolButton() = default;
 void ToolButton::UpdateIconBitmap(rgb_color ink)
 {
@@ -232,7 +289,7 @@ void ToolButton::UpdateIconBitmap(rgb_color ink)
 #if SUMMIT_MODERN_WEBKIT
     scale = BWebKitDisplayScale();
 #endif
-    const int size = std::max(1, int(std::ceil(20 * scale)));
+    const int size = std::max(1, int(std::ceil(ToolIconSize() * scale)));
     if (size == fBitmapSize && fBitmapIcon == fIcon && fBitmapInk == ink) return;
     fBitmapSize = size;
     fBitmapIcon = fIcon;
@@ -264,7 +321,15 @@ void ToolButton::Draw(BRect update)
 {
     rgb_color ink;
     const auto colors = ChromeColorsFor(this);
-    if (HaikuInterfaceStyle()) {
+    if (fField) {
+        SetHighColor(fField->back);
+        FillRect(Bounds());
+        if (Value() || IsFocus()) {
+            SetHighColor(Mix(fField->back, fField->ink, Value() ? 0.16f : 0.09f));
+            FillRoundRect(Bounds().InsetByCopy(1, 1), 5, 5);
+        }
+        ink = fField->ink;
+    } else if (HaikuInterfaceStyle()) {
         DrawHaikuButton(this, update, fHover);
         ink = IsEnabled() ? colors.controlText : Mix(colors.controlText, colors.control, 0.6f);
     } else {
@@ -272,7 +337,7 @@ void ToolButton::Draw(BRect update)
         ink = IsEnabled() ? colors.text : Mix(colors.text, colors.panel, 0.55f);
     }
     if (IsEnabled()) {
-        const auto background = HaikuInterfaceStyle() ? colors.control : colors.panel;
+        const auto background = fField ? fField->back : HaikuInterfaceStyle() ? colors.control : colors.panel;
         const bool dark = int(background.red) + background.green + background.blue < 384;
         if (fIcon == Icon::BookmarkFilled || fIcon == Icon::LockWarning)
             ink = dark ? rgb_color{255, 208, 112, 255} : rgb_color{151, 96, 0, 255};
@@ -286,17 +351,18 @@ void ToolButton::Draw(BRect update)
     }
     UpdateIconBitmap(ink);
     if (fBitmap) {
-        const float x = std::floor((Bounds().Width() + 1 - 20) / 2) + (Value() ? 1 : 0);
-        const float y = std::floor((Bounds().Height() + 1 - 20) / 2) + (Value() ? 1 : 0);
+        const float size = ToolIconSize();
+        const float x = std::floor((Bounds().Width() + 1 - size) / 2) + (Value() ? 1 : 0);
+        const float y = std::floor((Bounds().Height() + 1 - size) / 2) + (Value() ? 1 : 0);
         SetDrawingMode(B_OP_ALPHA);
         SetBlendingMode(B_PIXEL_ALPHA, B_ALPHA_OVERLAY);
-        // The icon has the screen's density (20 points are a whole number of
+        // The icon has the screen's density (its points are a whole number of
         // pixels at every air/OS scale): drawn one to one it stays sharp at
         // 125, 150 and 175 percent, where scaling it to fit blurred it.
-        if (fBitmapSize > 20 && DevicePixelBitmaps())
-            DrawBitmap(fBitmap.get(), fBitmap->Bounds(), BRect(x, y, x + 19, y + 19), kDevicePixelBitmap);
+        if (fBitmapSize > size && DevicePixelBitmaps())
+            DrawBitmap(fBitmap.get(), fBitmap->Bounds(), BRect(x, y, x + size - 1, y + size - 1), kDevicePixelBitmap);
         else
-            DrawBitmap(fBitmap.get(), fBitmap->Bounds(), BRect(x, y, x + 19, y + 19), B_FILTER_BITMAP_BILINEAR);
+            DrawBitmap(fBitmap.get(), fBitmap->Bounds(), BRect(x, y, x + size - 1, y + size - 1), B_FILTER_BITMAP_BILINEAR);
         SetDrawingMode(B_OP_COPY);
         return;
     }
@@ -305,6 +371,11 @@ void ToolButton::Draw(BRect update)
     SetPenSize(1.6f);
     BPoint c(std::floor(Bounds().Width() / 2) + 0.5f, std::floor(Bounds().Height() / 2) + 0.5f);
     if (HaikuInterfaceStyle() && Value()) c += BPoint(1, 1);
+    // Drawn for the 20-point canvas.
+    PushState();
+    BAffineTransform larger;
+    larger.ScaleBy(c, ToolIconSize() / 20);
+    SetTransform(larger);
     auto line = [&](float x1, float y1, float x2, float y2) {
         StrokeLine(c + BPoint(x1, y1), c + BPoint(x2, y2));
     };
@@ -401,11 +472,14 @@ void ToolButton::Draw(BRect update)
             FillPolygon(bristles, 5);
             break;
         }
+        // Vectors only.
+        case Icon::Pin: case Icon::PinFilled: break;
         case Icon::Microphone:
             StrokeRoundRect(BRect(c.x - 3, c.y - 8, c.x + 3, c.y + 2), 3, 3);
             StrokeArc(BRect(c.x - 6, c.y - 4, c.x + 6, c.y + 5), 180, 180);
             line(0, 5, 0, 8); line(-3, 8, 3, 8); break;
     }
+    PopState();
     SetPenSize(1);
     SetDrawingMode(B_OP_COPY);
 }
@@ -419,7 +493,7 @@ void ZoomButton::SetZoom(double zoom)
     const std::string label = std::to_string(std::lround(zoom * 100)) + "%";
     if (label != Label()) { SetLabel(label.c_str()); Invalidate(); }
 }
-BSize ZoomButton::MinSize() { return BSize(std::ceil(StringWidth("888%")) + 18, ToolButtonSize().Height()); }
+BSize ZoomButton::MinSize() { return BSize(std::ceil(StringWidth("888%")) + Scaled(18), ToolButtonSize().Height()); }
 BSize ZoomButton::MaxSize() { return MinSize(); }
 BSize ZoomButton::PreferredSize() { return MinSize(); }
 void ZoomButton::MouseMoved(BPoint where, uint32 transit, const BMessage* drag)
@@ -437,12 +511,16 @@ void ZoomButton::Draw(BRect update)
         ink = colors.controlText;
     } else {
         // A pill, like Firefox's zoom indicator in the address bar.
-        SetHighColor(colors.panel);
-        FillRect(Bounds());
+        FillGround(this, colors.panel);
         SetHighColor(colors.privateBrowsing ? Mix(colors.panel, colors.control, Value() ? 1.0f : 0.7f)
+            : colors.Dark() ? Mix(colors.panel, colors.text, Value() ? 0.24f : fHover ? 0.18f : 0.12f)
             : Value() ? rgb_color{200, 216, 212, 255} : fHover ? rgb_color{212, 225, 222, 255} : rgb_color{225, 232, 230, 255});
         FillRoundRect(Bounds().InsetByCopy(2, 4), 8, 8);
-        ink = colors.privateBrowsing ? colors.text : rgb_color{49, 69, 66, 255};
+        if (IsFocus()) {
+            SetHighColor(colors.text);
+            StrokeRoundRect(Bounds().InsetByCopy(2, 4), 8, 8);
+        }
+        ink = colors.Dark() ? colors.text : rgb_color{49, 69, 66, 255};
     }
     font_height metrics;
     GetFontHeight(&metrics);
@@ -480,7 +558,7 @@ BSize VpnButton::MinSize()
 {
     BFont font(be_bold_font);
     font.SetSize(std::round(be_plain_font->Size() * 0.85f));
-    return BSize(std::ceil(font.StringWidth(fText.c_str())) + 22, ToolButtonSize().Height());
+    return BSize(std::ceil(font.StringWidth(fText.c_str())) + Scaled(22), ToolButtonSize().Height());
 }
 BSize VpnButton::MaxSize() { return MinSize(); }
 BSize VpnButton::PreferredSize() { return MinSize(); }
@@ -504,23 +582,22 @@ void VpnButton::Draw(BRect update)
 {
     const auto colors = ChromeColorsFor(this);
     if (HaikuInterfaceStyle()) DrawHaikuButton(this, update, fHover);
-    else {
-        SetHighColor(colors.panel);
-        FillRect(Bounds());
-    }
+    else DrawFlatButton(this, Value(), IsFocus(), colors);
     // A pill: outlined while off, amber while it connects, green when up.
     BRect pill = Bounds().InsetByCopy(4, HaikuInterfaceStyle() ? 6 : 7);
     pill.left = std::floor(pill.left) + 0.5f;
     pill.right = std::floor(pill.right) - 0.5f;
     const float radius = pill.Height() / 2;
+    // Not a theme's colour on the Haiku look's button.
+    const rgb_color face = HaikuInterfaceStyle() && ThemeBehind(this) ? colors.control : colors.panel;
     rgb_color fill, ink;
     switch (fConnection) {
     case VpnState::Connected: fill = { 46, 150, 92, 255 }; ink = { 255, 255, 255, 255 }; break;
     case VpnState::Connecting: case VpnState::Disconnecting: fill = { 222, 152, 30, 255 }; ink = { 255, 255, 255, 255 }; break;
     case VpnState::Error: fill = { 200, 60, 50, 255 }; ink = { 255, 255, 255, 255 }; break;
     default:
-        fill = Mix(colors.panel, colors.controlText, fHover ? 0.16f : 0.08f);
-        ink = Mix(colors.panel, colors.controlText, 0.8f);
+        fill = Mix(face, colors.controlText, fHover ? 0.16f : 0.08f);
+        ink = Mix(face, colors.controlText, 0.8f);
         break;
     }
     if (fHover && fConnection != VpnState::Disconnected) fill = Mix(fill, rgb_color{ 0, 0, 0, 255 }, 0.12f);
@@ -528,7 +605,7 @@ void VpnButton::Draw(BRect update)
     SetHighColor(fill);
     FillRoundRect(pill, radius, radius);
     if (fConnection == VpnState::Disconnected) {
-        SetHighColor(Mix(colors.panel, colors.controlText, 0.45f));
+        SetHighColor(Mix(face, colors.controlText, 0.45f));
         StrokeRoundRect(pill, radius, radius);
     }
     BFont font(be_bold_font);
@@ -681,12 +758,15 @@ void ExtensionActionButton::Preload()
 
 void ExtensionActionButton::MouseMoved(BPoint where, uint32 transit, const BMessage* drag)
 {
+    if (transit == B_EXITED_VIEW || transit == B_OUTSIDE_VIEW) fPressed = false;
     BButton::MouseMoved(where, transit, drag);
     if (transit == B_ENTERED_VIEW && !drag) Preload();
 }
 
 void ExtensionActionButton::MouseDown(BPoint where)
 {
+    fPressed = true;
+    HideToolTip();
     int32 buttons = 0;
     if (Window() && Window()->CurrentMessage()) Window()->CurrentMessage()->FindInt32("buttons", &buttons);
     if (buttons & B_SECONDARY_MOUSE_BUTTON) {
@@ -708,44 +788,44 @@ void ExtensionActionButton::MouseDown(BPoint where)
 void ExtensionActionButton::Draw(BRect update)
 {
     SetDrawingMode(B_OP_COPY);
+    const auto colors = ChromeColorsFor(this);
     if (HaikuInterfaceStyle()) DrawHaikuButton(this, update, false);
-    else {
-        SetHighColor(ui_color(B_PANEL_BACKGROUND_COLOR));
-        FillRect(Bounds());
-        if (Value() || IsFocus()) {
-            SetHighColor(Value() ? rgb_color{212, 225, 222, 255} : rgb_color{225, 232, 230, 255});
-            FillRoundRect(Bounds().InsetByCopy(2, 2), 5, 5);
-        }
-    }
-    const BPoint origin((Bounds().Width() - 15) / 2, (Bounds().Height() - 15) / 2);
+    else DrawFlatButton(this, Value(), IsFocus(), colors);
+    // The icon's 16 points, larger with the font.
+    const float side = 4 * std::round(4 * FontScale()) - 1;
+    const BPoint origin(std::floor((Bounds().Width() - side) / 2), std::floor((Bounds().Height() - side) / 2));
+    const BRect icon(origin, origin + BPoint(side, side));
     if (fBitmap) {
         SetDrawingMode(B_OP_ALPHA);
         SetBlendingMode(B_PIXEL_ALPHA, B_ALPHA_OVERLAY);
-        DrawBitmap(fBitmap.get(), fBitmap->Bounds(), BRect(origin, origin + BPoint(15, 15)), B_FILTER_BITMAP_BILINEAR);
+        DrawBitmap(fBitmap.get(), fBitmap->Bounds(), icon, B_FILTER_BITMAP_BILINEAR);
         SetDrawingMode(B_OP_COPY);
     } else {
-        SetHighColor(IsEnabled() ? rgb_color{49, 99, 84, 255} : rgb_color{163, 170, 168, 255});
+        SetHighColor(IsEnabled() ? colors.Dark() ? rgb_color{131, 222, 191, 255} : rgb_color{49, 99, 84, 255}
+            : Mix(colors.text, colors.panel, 0.55f));
         SetPenSize(1.5f);
-        StrokeRoundRect(BRect(origin, origin + BPoint(15, 15)), 3, 3);
-        StrokeLine(origin + BPoint(4, 7.5f), origin + BPoint(11, 7.5f));
-        StrokeLine(origin + BPoint(7.5f, 4), origin + BPoint(7.5f, 11));
+        StrokeRoundRect(icon, 3, 3);
+        const float middle = side / 2, arm = std::floor(side * 0.23f);
+        StrokeLine(origin + BPoint(middle - arm, middle), origin + BPoint(middle + arm, middle));
+        StrokeLine(origin + BPoint(middle, middle - arm), origin + BPoint(middle, middle + arm));
         SetPenSize(1);
     }
     if (!IsEnabled() && fBitmap) {
         SetDrawingMode(B_OP_ALPHA);
         SetBlendingMode(B_CONSTANT_ALPHA, B_ALPHA_OVERLAY);
-        auto color = ui_color(HaikuInterfaceStyle() ? B_CONTROL_BACKGROUND_COLOR : B_PANEL_BACKGROUND_COLOR); color.alpha = 160;
+        auto color = HaikuInterfaceStyle() ? ui_color(B_CONTROL_BACKGROUND_COLOR) : colors.panel;
+        color.alpha = 160;
         SetHighColor(color);
-        FillRect(BRect(origin, origin + BPoint(15, 15)));
+        FillRect(icon);
         SetDrawingMode(B_OP_COPY);
     }
     if (!fBadge.empty()) {
-        BFont font(be_bold_font); font.SetSize(9);
+        BFont font(be_bold_font); font.SetSize(9 * FontScale());
         SetFont(&font);
         BString badge(fBadge.c_str());
-        TruncateString(&badge, B_TRUNCATE_END, 21);
-        float width = std::max(12.0f, StringWidth(badge.String()) + 4);
-        BRect rect(Bounds().right - width, 1, Bounds().right, 13);
+        TruncateString(&badge, B_TRUNCATE_END, Scaled(21));
+        float width = std::max(Scaled(12), StringWidth(badge.String()) + 4);
+        BRect rect(Bounds().right - width, 1, Bounds().right, 1 + Scaled(12));
         auto background = fBadgeBackground;
         auto foreground = fBadgeTextColor;
         if (!IsEnabled()) {
@@ -913,7 +993,7 @@ void DrawUnreadBadge(BView* view, BPoint leftTop, int count)
     view->PopState();
 }
 
-void DrawSiteIcon(BView* view, const BBitmap* icon, BPoint leftTop, bool faded)
+void DrawSiteIcon(BView* view, const BBitmap* icon, BPoint leftTop, bool faded, const rgb_color* ink)
 {
     if (icon) {
         view->PushState();
@@ -925,8 +1005,9 @@ void DrawSiteIcon(BView* view, const BBitmap* icon, BPoint leftTop, bool faded)
         return;
     }
     view->PushState();
-    view->SetHighColor(faded ? rgb_color { 128, 142, 135, 110 } : rgb_color { 128, 142, 135, 255 });
-    if (faded) view->SetDrawingMode(B_OP_ALPHA);
+    if (ink) view->SetHighColor(*ink);
+    else view->SetHighColor(faded ? rgb_color { 128, 142, 135, 110 } : rgb_color { 128, 142, 135, 255 });
+    if (faded && !ink) view->SetDrawingMode(B_OP_ALPHA);
     view->SetPenSize(1.2f);
     const BPoint centre = leftTop + BPoint(7.5f, 7.5f);
     view->StrokeEllipse(centre, 6.5f, 6.5f);
@@ -937,23 +1018,19 @@ void DrawSiteIcon(BView* view, const BBitmap* icon, BPoint leftTop, bool faded)
 
 // The strip's own repeating tick: an arrow held down, or a tab dragged past an end.
 static constexpr uint32 kTabStripRepeat = 'tsrp';
-TabStripView::TabStripView() : BView("tabs", B_WILL_DRAW | B_FRAME_EVENTS)
+TabStripView::TabStripView() : BView("tabs", B_WILL_DRAW | B_FRAME_EVENTS | B_NAVIGABLE), fAccess(*this, *this, ItemAccess::List::Tabs, "Tabs")
 {
     SetViewColor(B_TRANSPARENT_COLOR);
 }
 TabStripView::~TabStripView() = default;
 float TabStripView::Height() const
 {
-    if (!HaikuInterfaceStyle()) return 36;
+    if (!HaikuInterfaceStyle()) return Scaled(36);
     font_height metrics;
     be_plain_font->GetHeight(&metrics);
     return std::max(26.0f, std::ceil(metrics.ascent + metrics.descent) + 14);
 }
-float TabStripView::Scale() const
-{
-    if (!HaikuInterfaceStyle()) return 1;
-    return std::max(1.0f, be_plain_font->Size() / 12);
-}
+float TabStripView::Scale() const { return FontScale(); }
 void TabStripView::SetVertical(bool vertical, bool collapsed)
 {
     if (fVertical == vertical && fCollapsed == collapsed) return;
@@ -985,6 +1062,12 @@ void TabStripView::SetSidebarWidth(int points)
     // Not while its edge is dragged: the drag's own width is the newer one.
     if (points == fSidebarPoints || fResizing) return;
     fSidebarPoints = points;
+    if (fVertical && !fCollapsed) InvalidateLayout();
+}
+void TabStripView::SetMinimumWidth(float width)
+{
+    if (width == fMinimumWidth) return;
+    fMinimumWidth = width;
     if (fVertical && !fCollapsed) InvalidateLayout();
 }
 void TabStripView::SetSidebarBookmarks(std::shared_ptr<const BookmarkButton> bar)
@@ -1023,6 +1106,7 @@ void TabStripView::SetTabs(std::vector<StripTab> tabs, int64 selected, std::vect
         for (const auto& tab : tabs) if (IndexOf(tab.id) < 0) opened.push_back(tab.id);
     const bool selectionChanged = !fHadTabs || selected != fSelected;
     fTabs = std::move(tabs); fSelected = selected;
+    fHeldWidth.Counted(fTabs.size());
     fGroups = std::move(groups);
     NestTabs();
     fHadTabs = fHadTabs || !fTabs.empty();
@@ -1043,6 +1127,13 @@ void TabStripView::SetTabs(std::vector<StripTab> tabs, int64 selected, std::vect
     fScroll = std::clamp(offset, 0.0f, MaxScroll());
     UpdateAttention();
     Invalidate();
+    fAccess.Changed();
+    // The tab with the keyboard is gone: the one in its place has it. One
+    // that moved (pinned, sorted) stays in sight.
+    if (IsFocus()) {
+        const auto stops = Stops();
+        if (const int32 at = FocusedStop(stops); at >= 0 && (stops[at].Key() != fFocusKey || at != fFocusIndex)) FocusStop(stops, at);
+    }
 }
 void TabStripView::SetPinFolders(std::vector<PinFolderLabel> folders)
 {
@@ -1050,10 +1141,26 @@ void TabStripView::SetPinFolders(std::vector<PinFolderLabel> folders)
     fPinFolders = std::move(folders);
     fFoldersChanged = true;
 }
+void TabStripView::SetPinRows(std::vector<PinRowLabel> rows)
+{
+    fPinsOn = true;
+    if (rows == fPinRows) return;
+    fPinRows = std::move(rows);
+    fFoldersChanged = true;
+}
 // Groups in groups (#736): core's rows, by tab.
 void TabStripView::NestTabs()
 {
     fNested.assign(fTabs.size(), {});
+    fPinRowTab.clear();
+    std::map<int64, int32> pins;
+    if (!fPinRows.empty()) for (size_t i = 0; i < fTabs.size(); ++i) if (fTabs[i].pinRow) pins[fTabs[i].id] = int32(i);
+    for (const auto& row : fPinRows) {
+        const auto pin = row.folder ? pins.end() : pins.find(row.id);
+        fPinRowTab.push_back(pin == pins.end() ? -1 : pin->second);
+        // As a tab in that many groups is, for the indent.
+        if (pin != pins.end()) fNested[pin->second].depth = row.depth + 1;
+    }
     if (fGroups.empty()) return;
     std::vector<groups::Group> nested;
     for (const auto& group : fGroups) nested.push_back({ group.id, group.parent, group.title, group.collapsed });
@@ -1096,6 +1203,7 @@ BRect TabStripView::GroupFrame(int64 group, int64 folder) const
     BRect frame;
     for (const auto& chip : layout.chips) if (group && chip.group == group) frame = ChipRect(layout, chip);
     for (const auto& tile : layout.folders) if (folder && tile.id == folder) frame = FolderRect(layout, tile);
+    if (const int32 row = PinRowOf(folder); row >= 0 && size_t(row) < layout.pinRowTop.size()) frame = PinRowRect(layout, row);
     return frame.IsValid() ? frame & layout.area : frame;
 }
 BRect TabStripView::TabFrame(int64 id) const
@@ -1118,7 +1226,7 @@ size_t TabStripView::PinnedCount() const
     return count;
 }
 // Pinned tabs show only their icon (and the speaker of a tab with sound).
-float TabStripView::PinnedWidth() const { return HaikuInterfaceStyle() ? 44 : 46; }
+float TabStripView::PinnedWidth() const { return std::ceil((HaikuInterfaceStyle() ? 44 : 46) * Scale()); }
 const TabGroupLabel* TabStripView::Group(int64 id) const
 {
     for (const auto& group : fGroups) if (group.id == id) return &group;
@@ -1163,17 +1271,17 @@ TabStripView::Layout TabStripView::ComputeLayout() const
         right = std::max(height, bottom - height + 1);
         arrow = 0;
     } else if (haiku) {
-        layout.list = BRect(bounds.right - 25, bounds.top + 3, bounds.right - 5, bounds.bottom - 3);
-        layout.newTab = BRect(layout.list.left - 25, bounds.top + 3, layout.list.left - 2, bounds.bottom - 3);
+        layout.list = BRect(bounds.right - 5 - std::ceil(20 * scale), bounds.top + 3, bounds.right - 5, bounds.bottom - 3);
+        layout.newTab = BRect(layout.list.left - 2 - std::ceil(23 * scale), bounds.top + 3, layout.list.left - 2, bounds.bottom - 3);
         left = pinned * PinnedWidth();
         right = layout.newTab.left - 7;
         arrow = std::ceil(18 * scale);
     } else {
-        layout.list = BRect(bounds.right - 32, bounds.top, bounds.right - 4, bounds.bottom);
-        layout.newTab = BRect(layout.list.left - 36, bounds.top, layout.list.left - 1, bounds.bottom);
+        layout.list = BRect(bounds.right - 4 - std::ceil(28 * scale), bounds.top, bounds.right - 4, bounds.bottom);
+        layout.newTab = BRect(layout.list.left - 1 - std::ceil(35 * scale), bounds.top, layout.list.left - 1, bounds.bottom);
         left = 8 + pinned * PinnedWidth();
         right = layout.newTab.left - 4;
-        arrow = 20;
+        arrow = std::ceil(20 * scale);
     }
     // A group's label goes before its first tab; a collapsed group's other
     // tabs are not shown (its selected one is, as in Firefox).
@@ -1184,7 +1292,9 @@ TabStripView::Layout TabStripView::ComputeLayout() const
     float chips = 0;
     // In the sidebar the pinned tabs are tiles before the bookmarks.
     const size_t tiles = fVertical ? PinnedCount() : 0;
-    for (size_t i = 0; i < tiles; ++i) shown[i] = true;
+    // But the space's own, which are rows after them (#1030).
+    std::vector<size_t> tileTabs;
+    for (size_t i = 0; i < tiles; ++i) if (!fTabs[i].pinRow) tileTabs.push_back(i);
     for (size_t i = pinned + tiles; i < fTabs.size(); ++i) {
         for (const auto& [id, depth] : fNested[i].labels)
             if (const auto* group = Group(id)) chip[i] += fVertical ? Height() : ChipWidth(*group);
@@ -1207,25 +1317,31 @@ TabStripView::Layout TabStripView::ComputeLayout() const
         if (fVertical) {
             // Pinned tabs: a grid of icon tiles (Arc's favourites), one a
             // row in a collapsed sidebar.
-            if (tiles) {
+            // A folder of pinned tabs is one tile (#736).
+            std::vector<uint32_t> folderOf(tileTabs.size(), 0);
+            for (size_t k = 0; k < tileTabs.size(); ++k)
+                for (size_t f = 0; f < fPinFolders.size(); ++f)
+                    if (fPinFolders[f].id == fTabs[tileTabs[k]].pinFolder) folderOf[k] = uint32_t(f) + 1;
+            auto grid = groups::Tiles(folderOf, fPinFolders.size());
+            // The profile's folders are there without a pin too (#1030).
+            for (uint32_t f = 1; f <= fPinFolders.size(); ++f)
+                if (std::none_of(grid.begin(), grid.end(), [&](const groups::Tile& tile) { return tile.folder == f; })) grid.push_back({ f, {} });
+            if (!grid.empty()) {
                 const float tile = layout.width + 4;
-                // A folder of pinned tabs is one tile (#736).
-                std::vector<uint32_t> folderOf(tiles, 0);
-                for (size_t k = 0; k < tiles; ++k)
-                    for (size_t f = 0; f < fPinFolders.size(); ++f)
-                        if (fPinFolders[f].id == fTabs[k].pinFolder) folderOf[k] = uint32_t(f) + 1;
-                const auto grid = groups::Tiles(folderOf, fPinFolders.size());
                 // As many as fit a row, sharing it when there are fewer.
                 const size_t columns = fCollapsed ? 1
                     : std::min(grid.size(), std::max<size_t>(1, size_t((bounds.Width() - 6) / std::ceil(50 * scale))));
                 for (size_t k = 0; k < grid.size(); ++k) {
                     const float top = x + 2 + (k / columns) * tile, from = float(k % columns) / columns, to = float(k % columns + 1) / columns;
                     if (grid[k].folder) {
-                        layout.folders.push_back({ fPinFolders[grid[k].folder - 1].id, top, tile, from, to, { grid[k].pins.begin(), grid[k].pins.end() } });
-                        for (const auto pin : grid[k].pins) layout.tabLeft[pin] = top;
+                        layout.folders.push_back({ fPinFolders[grid[k].folder - 1].id, top, tile, from, to, {} });
+                        for (const auto each : grid[k].pins) {
+                            layout.folders.back().pins.push_back(tileTabs[each]);
+                            layout.tabLeft[tileTabs[each]] = top;
+                        }
                         continue;
                     }
-                    const auto pin = grid[k].pins.front();
+                    const auto pin = tileTabs[grid[k].pins.front()];
                     layout.tabLeft[pin] = top;
                     layout.tabWidth[pin] = tile;
                     layout.crossLeft[pin] = from;
@@ -1237,8 +1353,22 @@ TabStripView::Layout TabStripView::ComputeLayout() const
             layout.bookmarksAt = x;
             layout.bookmarkHeight = std::max(20.0f, Height() - 2);
             x += SidebarBookmarks().size() * layout.bookmarkHeight;
+            // The space's pins, a row each, those in a closed folder not.
+            if (!fPinRows.empty() && !SidebarBookmarks().empty()) {
+                layout.pinsDividerAt = x + 5;
+                x += 11;
+            }
+            layout.pinRowTop.clear();
+            for (size_t row = 0; row < fPinRows.size(); ++row) {
+                layout.pinRowTop.push_back(x);
+                if (const int32 pin = fPinRowTab[row]; pin >= 0) {
+                    layout.tabLeft[pin] = x;
+                    layout.tabWidth[pin] = layout.width;
+                }
+                x += layout.width;
+            }
             // A line between them and the tabs.
-            if (x > 0 && tiles < total) {
+            if (x > 0 && (tiles < total || !fPinRows.empty())) {
                 layout.dividerAt = x + 5;
                 x += 11;
             }
@@ -1281,10 +1411,11 @@ TabStripView::Layout TabStripView::ComputeLayout() const
     const float minimum = std::ceil((haiku ? 72 : 80) * scale), maximum = 250 * scale;
     float available = std::max(minimum, right - left);
     layout.width = count ? std::min(maximum, (available - chips) / count) : maximum;
+    const bool overflows = count ? layout.width < minimum : chips > available;
     if (fVertical) {
         layout.width = Height() + 2;
         layout.overflow = place() > right;
-    } else if (count ? layout.width < minimum : chips > available) {
+    } else if (overflows || (fHeldWidth.Held() && fHeldOverflow)) {
         layout.overflow = true;
         layout.scrollLeft = BRect(left, bounds.top, left + arrow - 1, bounds.bottom);
         layout.scrollRight = BRect(right - arrow, bounds.top, right - 1, bounds.bottom);
@@ -1293,18 +1424,28 @@ TabStripView::Layout TabStripView::ComputeLayout() const
         available = std::max(minimum, right - left);
         // As many whole tabs as fit, so that an arrow steps by whole tabs.
         layout.width = available / std::max(1.0f, std::floor(available / minimum));
-    }
+        // Only until the pointer leaves: once they fit, as below.
+        if (const float each = count ? std::min(maximum, (available - chips) / count) : 0; !overflows && each > layout.width)
+            layout.width = float(fHeldWidth.Width(each, chips, count));
+    } else layout.width = std::max(minimum, float(fHeldWidth.Width(layout.width, chips, count)));
     const BRect foot = FootRect(), cards = CardsRect();
     layout.area = fVertical ? BRect(0, left, bounds.right, cards.IsValid() ? cards.top - 1 : foot.IsValid() ? foot.top - 1 : bounds.bottom)
         : BRect(left, bounds.top, left + available - 1, bounds.bottom);
     layout.contentWidth = place();
     return layout;
 }
+// Closing ends the tab of a pin and leaves the pin.
+bool TabStripView::ClosesPin(size_t index) const
+{
+    return fVertical && !fCollapsed && index < fTabs.size() && fTabs[index].pinRow && !fTabs[index].unloaded;
+}
 bool TabStripView::CloseShown(size_t index) const
 {
-    if (index >= fTabs.size() || fTabs[index].pinned) return false;
+    if (index >= fTabs.size()) return false;
     // A collapsed sidebar shows only icons (a middle click or the menu closes).
     if (fCollapsed) return false;
+    // A pin's row: only while its page is loaded, selected or under the pointer.
+    if (fTabs[index].pinned) return ClosesPin(index) && (fTabs[index].id == fSelected || fTabs[index].id == fHoverTab);
     if (fTabs[index].id == fSelected) return true;
     const Layout layout = ComputeLayout();
     if (fVertical) {
@@ -1366,11 +1507,28 @@ BRect TabStripView::FolderRect(const Layout& layout, const Layout::Folder& folde
 }
 int64 TabStripView::FolderAt(BPoint where) const
 {
-    if (!fVertical || fPinFolders.empty()) return 0;
+    if (!fVertical || (fPinFolders.empty() && fPinRows.empty())) return 0;
     const Layout layout = ComputeLayout();
     if (!layout.area.Contains(where)) return 0;
     for (const auto& folder : layout.folders) if (FolderRect(layout, folder).Contains(where)) return folder.id;
+    for (size_t row = 0; row < layout.pinRowTop.size(); ++row)
+        if (fPinRows[row].folder && PinRowRect(layout, row).Contains(where)) return fPinRows[row].id;
     return 0;
+}
+BRect TabStripView::PinRowRect(const Layout& layout, size_t row) const
+{
+    const float top = std::floor(layout.area.top + layout.pinRowTop[row] - fScroll);
+    return BRect(3 + Indent(fPinRows[row].depth), top, Bounds().right - 3, top + layout.width - 2);
+}
+int32 TabStripView::PinRowOf(int64 id) const
+{
+    for (size_t row = 0; row < fPinRows.size(); ++row) if (id && fPinRows[row].id == id) return int32(row);
+    return -1;
+}
+int32 TabStripView::PinRowAround(int32 row) const
+{
+    for (int32 above = row; row >= 0 && above-- > 0;) if (fPinRows[above].folder && fPinRows[above].depth < fPinRows[row].depth) return above;
+    return -1;
 }
 BRect TabStripView::TabRect(size_t index) const { return TabRect(ComputeLayout(), index); }
 BRect TabStripView::TabRect(const Layout& layout, size_t index) const
@@ -1410,7 +1568,7 @@ float TabStripView::MaxScroll() const
 {
     const Layout layout = ComputeLayout();
     if (!layout.overflow) return 0;
-    return std::max(0.0f, layout.contentWidth - Span(layout.area));
+    return std::max({0.0f, layout.contentWidth - Span(layout.area), fHeldWidth.Held() ? fHeldScroll : 0.0f});
 }
 void TabStripView::ScrollTo(float offset)
 {
@@ -1497,9 +1655,10 @@ BRect TabStripView::CloseRect(size_t index) const
 {
     if (!CloseShown(index)) return BRect();
     const BRect tab = TabRect(index);
-    if (!fVertical && !HaikuInterfaceStyle()) return BRect(tab.right - 24, tab.top, tab.right, tab.bottom);
+    if (!fVertical && !HaikuInterfaceStyle()) return BRect(tab.right - std::ceil(24 * Scale()), tab.top, tab.right, tab.bottom);
     const float middle = std::floor((tab.top + (Raised(index) ? 2 : 4) + tab.bottom) / 2);
-    return BRect(tab.right - 21, middle - 7, tab.right - 7, middle + 7);
+    const float half = std::round(7 * Scale());
+    return BRect(tab.right - 7 - 2 * half, middle - half, tab.right - 7, middle + half);
 }
 // The speaker sits after the site icon, before the title.
 BRect TabStripView::AudioRect(size_t index) const
@@ -1561,7 +1720,7 @@ void TabStripView::DrawButtons(const Layout& layout, rgb_color ink, rgb_color ba
     // List All Tabs: a chevron, darker under the pointer, as the "+" is.
     SetHighColor(fHoverList ? ink : Mix(ink, base, 0.35f));
     SetPenSize(fHoverList ? 2.0f : 1.6f);
-    StrokeChevron(this, centre(layout.list) + BPoint(0, 1), 0, 4);
+    StrokeChevron(this, centre(layout.list) + BPoint(0, 1), 0, 4 * Scale());
     if (layout.overflow && fVertical) {
         // No arrows: a tab opened out of sight lights the end it is past.
         SetPenSize(1);
@@ -1603,6 +1762,8 @@ void TabStripView::Draw(BRect update)
     else DrawSafari(update);
     if (fDropOn) DrawDropTarget(ComputeLayout());
     if (fPageDrop >= 0) DrawPageDrop(ComputeLayout());
+    if (fPinTarget.kind != PinTarget::Kind::None) DrawPinTarget();
+    DrawFocus();
 }
 std::pair<size_t, size_t> TabStripView::EntryOf(size_t index) const
 {
@@ -1748,12 +1909,13 @@ void TabStripView::DrawGroups(const Layout& layout, rgb_color base, bool haiku)
 }
 // A folder of pinned tabs: a tile with the icons of its first four, lit with
 // the selected tab in it, and a dot when one of them has something unread.
-void TabStripView::DrawFolders(const Layout& layout, rgb_color base, rgb_color text)
+void TabStripView::DrawFolders(const Layout& layout, rgb_color stripColor, rgb_color text)
 {
     const auto accent = ui_color(B_CONTROL_HIGHLIGHT_COLOR);
     for (const auto& folder : layout.folders) {
         const BRect rect = FolderRect(layout, folder);
         if (rect.bottom < layout.area.top || rect.top > layout.area.bottom) continue;
+        const rgb_color base = Behind(rect, stripColor);
         bool selected = false, unread = false;
         for (const size_t pin : folder.pins) {
             selected |= fTabs[pin].id == fSelected;
@@ -1766,8 +1928,18 @@ void TabStripView::DrawFolders(const Layout& layout, rgb_color base, rgb_color t
         StrokeRoundRect(rect, 5, 5);
         SetPenSize(1);
         const float size = std::floor(std::min(12 * Scale(), (rect.Height() - 6) / 2));
-        const float left = std::floor((rect.left + rect.right) / 2 - size) - 1, top = std::floor((rect.top + rect.bottom) / 2 - size) - 1;
-        for (size_t k = 0; k < std::min<size_t>(4, folder.pins.size()); ++k) {
+        const size_t shown = std::min<size_t>(4, folder.pins.size());
+        if (shown == 1) {
+            // One alone, as large as in a tile of its own.
+            const auto& only = fTabs[folder.pins[0]];
+            const rgb_color ink = Mix(text, base, only.unloaded ? 0.6f : 0.25f);
+            DrawSiteIcon(this, only.icon.get(), BPoint(std::floor((rect.left + rect.right) / 2) - 8, std::floor((rect.top + rect.bottom) / 2) - 8),
+                only.unloaded, Themed() ? &ink : nullptr);
+        }
+        // Two beside each other, more in two rows.
+        const float left = std::floor((rect.left + rect.right) / 2 - size) - 1,
+            top = std::floor((rect.top + rect.bottom) / 2 - (shown > 2 ? size + 1 : size / 2));
+        for (size_t k = 0; shown > 1 && k < shown; ++k) {
             const BPoint at(left + (k % 2) * (size + 2), top + (k / 2) * (size + 2));
             const BRect cell(at.x, at.y, at.x + size - 1, at.y + size - 1);
             if (const auto& icon = fTabs[folder.pins[k]].icon) {
@@ -1785,7 +1957,52 @@ void TabStripView::DrawFolders(const Layout& layout, rgb_color base, rgb_color t
         }
     }
 }
-void TabStripView::DrawTilings(const Layout& layout, rgb_color base)
+static void DrawFolderIcon(BView* view, BPoint leftTop, rgb_color ink, bool haiku);
+// The folders among the space's pins, as rows: the pins themselves are tabs.
+void TabStripView::DrawPinRows(const Layout& layout, rgb_color stripColor, rgb_color text)
+{
+    font_height metrics;
+    GetFontHeight(&metrics);
+    const float scale = Scale();
+    for (size_t row = 0; row < layout.pinRowTop.size(); ++row) {
+        const auto& folder = fPinRows[row];
+        const BRect rect = PinRowRect(layout, row);
+        if (!folder.folder || rect.bottom < layout.area.top || rect.top > layout.area.bottom) continue;
+        const rgb_color base = Behind(rect, stripColor);
+        const float middle = std::floor((rect.top + rect.bottom) / 2);
+        const BPoint icon(fCollapsed ? std::floor((rect.left + rect.right) / 2) - 8 : rect.left + 8, middle - 8);
+        if (folder.icon) DrawSiteIcon(this, folder.icon.get(), icon);
+        else DrawFolderIcon(this, icon, text, HaikuInterfaceStyle());
+        const auto unread = [&](BPoint centre) {
+            SetHighColor(ui_color(B_CONTROL_HIGHLIGHT_COLOR));
+            FillEllipse(centre, 3 * scale, 3 * scale);
+        };
+        if (fCollapsed) {
+            if (folder.unread) unread(icon + BPoint(15, 1));
+            continue;
+        }
+        // Closed, the chevron points to the side; open, down.
+        const BPoint chevron(rect.right - 10 * scale, middle + 0.5f);
+        SetHighColor(Mix(text, base, 0.35f));
+        SetPenSize(1.4f);
+        StrokeChevron(this, chevron, folder.closed ? 1 : 0, 4 * scale);
+        SetPenSize(1);
+        float right = chevron.x - 8 * scale;
+        if (folder.unread) {
+            unread(BPoint(right - 3 * scale, middle + 0.5f));
+            right -= 10 * scale;
+        }
+        const float left = icon.x + 22;
+        BString title(folder.title.c_str());
+        TruncateString(&title, B_TRUNCATE_END, std::max(0.0f, right - left));
+        DrawTitle(title.String(), BPoint(left, std::floor(middle + (metrics.ascent - metrics.descent) / 2)), text, base, kOpenTitle, fPaint.open);
+    }
+    if (layout.pinsDividerAt < 0) return;
+    const float y = std::floor(layout.area.top + layout.pinsDividerAt - fScroll);
+    SetHighColor(Mix(text, Behind(BRect(0, y, Bounds().right, y), stripColor), 0.8f));
+    StrokeLine(BPoint(10, y), BPoint(Bounds().right - 11, y));
+}
+void TabStripView::DrawTilings(const Layout& layout, rgb_color stripColor)
 {
     // The tiling on screen in the accent colour, others dimmer; a tile next
     // to another of its tiling joins it, so that the tiling reads as one.
@@ -1796,6 +2013,7 @@ void TabStripView::DrawTilings(const Layout& layout, rgb_color base)
         const size_t i = visible[position];
         if (!fTabs[i].tiling || (i >= FixedTabs() && layout.tabWidth[i] <= 0)) continue;
         BRect rect = TabRect(layout, i);
+        const rgb_color base = Behind(rect, stripColor);
         const bool joined = position + 1 < visible.size() && fTabs[visible[position + 1]].tiling == fTabs[i].tiling;
         const auto [first, last] = EntryOf(i);
         // In an entry (Split View) the focused tile's part in the accent
@@ -1814,7 +2032,6 @@ void TabStripView::DrawTilings(const Layout& layout, rgb_color base)
             top + std::max(2.0f, std::floor(3 * scale)) - 1));
     }
 }
-static void DrawFolderIcon(BView* view, BPoint leftTop, rgb_color ink, bool haiku);
 BRect TabStripView::BookmarkRect(const Layout& layout, size_t index) const
 {
     if (index >= SidebarBookmarks().size()) return BRect();
@@ -1847,9 +2064,10 @@ void TabStripView::ShowBookmarkFolder(size_t index)
 }
 // The bookmarks and the divider (clipped to the scrolled part), then the
 // header's toggle and the edge, over everything.
-void TabStripView::DrawSidebar(const Layout& layout, rgb_color base, rgb_color text)
+void TabStripView::DrawSidebar(const Layout& layout, rgb_color stripColor, rgb_color text)
 {
-    DrawFolders(layout, base, text);
+    DrawFolders(layout, stripColor, text);
+    DrawPinRows(layout, stripColor, text);
     font_height metrics;
     GetFontHeight(&metrics);
     const auto& bookmarks = SidebarBookmarks();
@@ -1858,29 +2076,28 @@ void TabStripView::DrawSidebar(const Layout& layout, rgb_color base, rgb_color t
         const BRect row = BookmarkRect(layout, i);
         if (row.bottom < layout.area.top || row.top > layout.area.bottom) continue;
         const auto& item = bookmarks[i];
+        const rgb_color base = Behind(row, stripColor);
         const float middle = std::floor((row.top + row.bottom) / 2);
         if (item.separator) {
             SetHighColor(Mix(text, base, 0.75f));
             StrokeLine(BPoint(row.left + 8, middle), BPoint(row.right - 8, middle));
             continue;
         }
-        if (int32(i) == fHoverBookmark || int32(i) == fPressedBookmark) {
-            SetHighColor(Mix(base, text, int32(i) == fPressedBookmark ? 0.16f : 0.09f));
-            FillRoundRect(row, 5, 5);
-        }
+        if (int32(i) == fHoverBookmark || int32(i) == fPressedBookmark)
+            FillRow(row, 5, text, int32(i) == fPressedBookmark ? 0.16f : 0.09f, base);
         const BPoint icon(fCollapsed ? std::floor((row.left + row.right) / 2) - 8 : row.left + 8, middle - 8);
         if (item.folder) DrawFolderIcon(this, icon, text, haiku);
-        else DrawSiteIcon(this, item.icon.get(), icon);
+        else {
+            const rgb_color ink = Mix(text, base, 0.25f);
+            DrawSiteIcon(this, item.icon.get(), icon, false, Themed() ? &ink : nullptr);
+        }
         if (fCollapsed) continue;
         BString title((item.title.empty() ? item.url : item.title).c_str());
         const float textLeft = row.left + 30;
         // A folder opens to the side: a chevron says so.
         const float textRight = item.folder ? row.right - 18 : row.right - 6;
         TruncateString(&title, B_TRUNCATE_END, std::max(0.0f, textRight - textLeft));
-        SetHighColor(Mix(text, base, 0.2f));
-        SetDrawingMode(B_OP_OVER);
-        DrawString(title.String(), BPoint(textLeft, std::floor(middle + (metrics.ascent - metrics.descent) / 2)));
-        SetDrawingMode(B_OP_COPY);
+        DrawTitle(title.String(), BPoint(textLeft, std::floor(middle + (metrics.ascent - metrics.descent) / 2)), text, base, kBookmarkTitle, fPaint.bookmark);
         if (item.folder) {
             SetHighColor(Mix(text, base, 0.45f));
             SetPenSize(1.4f);
@@ -1890,10 +2107,11 @@ void TabStripView::DrawSidebar(const Layout& layout, rgb_color base, rgb_color t
     }
     if (layout.dividerAt >= 0) {
         const float y = std::floor(layout.area.top + layout.dividerAt - fScroll);
-        SetHighColor(Mix(text, base, 0.8f));
+        SetHighColor(Mix(text, Behind(BRect(0, y, Bounds().right, y), stripColor), 0.8f));
         StrokeLine(BPoint(10, y), BPoint(Bounds().right - 11, y));
     }
     ConstrainClippingRegion(nullptr);
+    const rgb_color base = Behind(BRect(0, 0, Bounds().right, layout.area.top), stripColor);
     // Content scrolled under the header: a line under it.
     if (fScroll > 0.5f) {
         SetHighColor(Mix(text, base, 0.85f));
@@ -1906,9 +2124,10 @@ void TabStripView::DrawSidebar(const Layout& layout, rgb_color base, rgb_color t
     const rgb_color ink = fHoverToggle ? text : Mix(text, base, 0.35f);
     SetHighColor(ink);
     SetPenSize(fHoverToggle ? 1.6f : 1.3f);
-    const BRect frame(c.x - 8, c.y - 6, c.x + 8, c.y + 6);
-    StrokeRoundRect(frame, 2.5f, 2.5f);
-    StrokeLine(BPoint(frame.left + 5.5f, frame.top + 1), BPoint(frame.left + 5.5f, frame.bottom - 1));
+    const float half = std::round(8 * Scale()), high = std::round(6 * Scale()), pane = std::round(5 * Scale()) + 0.5f;
+    const BRect frame(c.x - half, c.y - high, c.x + half, c.y + high);
+    StrokeRoundRect(frame, 2.5f * Scale(), 2.5f * Scale());
+    StrokeLine(BPoint(frame.left + pane, frame.top + 1), BPoint(frame.left + pane, frame.bottom - 1));
     SetPenSize(1);
     // The edge to drag, lit while it is held or under the pointer.
     const BRect edge = EdgeRect();
@@ -1916,7 +2135,7 @@ void TabStripView::DrawSidebar(const Layout& layout, rgb_color base, rgb_color t
         SetHighColor(ui_color(B_CONTROL_HIGHLIGHT_COLOR));
         FillRect(BRect(edge.right - 1, edge.top, edge.right, edge.bottom));
     } else {
-        SetHighColor(Mix(text, base, 0.82f));
+        SetHighColor(Mix(text, Behind(edge, stripColor), 0.82f));
         StrokeLine(BPoint(edge.right, edge.top), BPoint(edge.right, edge.bottom));
     }
 }
@@ -2053,12 +2272,14 @@ std::pair<int32, std::string> TabStripView::CardAt(BPoint where) const
     }
     return {-1, ""};
 }
-void TabStripView::DrawMediaCards(rgb_color base, rgb_color text)
+void TabStripView::DrawMediaCards(rgb_color stripColor, rgb_color text)
 {
     const BRect cards = CardsRect();
     if (!cards.IsValid()) return;
-    SetHighColor(base);
-    FillRect(cards);
+    if (!Themed()) {
+        SetHighColor(stripColor);
+        FillRect(cards);
+    }
     font_height metrics;
     GetFontHeight(&metrics);
     const float line = std::ceil(metrics.ascent + metrics.descent + metrics.leading);
@@ -2066,9 +2287,10 @@ void TabStripView::DrawMediaCards(rgb_color base, rgb_color text)
         const auto& card = fCards[i];
         const BRect rect = CardRect(i);
         if (!rect.IsValid()) continue;
+        const rgb_color base = Behind(rect, stripColor);
         const bool hover = fHoverCard == int32(i);
-        SetHighColor(Mix(base, text, hover && fHoverCardButton == "show" ? 0.13f : 0.08f));
-        FillRoundRect(rect, 6, 6);
+        const float raised = hover && fHoverCardButton == "show" ? 0.13f : 0.08f;
+        FillRow(rect, 6, text, raised, base);
         SetHighColor(Mix(base, text, 0.2f));
         StrokeRoundRect(rect, 6, 6);
         // The picture: the page's artwork, else its site icon.
@@ -2086,21 +2308,18 @@ void TabStripView::DrawMediaCards(rgb_color base, rgb_color text)
             for (const auto& [command, button] : buttons) textRight = std::min(textRight, button.left - 4);
         else textRight = rect.right - 20;
         const float textLeft = art.right + 6;
-        SetDrawingMode(B_OP_OVER);
-        auto drawText = [&](std::string label, float baseline, rgb_color color) {
+        auto drawText = [&](std::string label, float baseline, bool faded) {
             BString shown(label.c_str());
             TruncateString(&shown, B_TRUNCATE_END, std::max(10.f, textRight - textLeft));
-            SetHighColor(color);
-            DrawString(shown.String(), BPoint(textLeft, baseline));
+            DrawTitle(shown.String(), BPoint(textLeft, baseline), text, Mix(base, text, raised), faded ? 0.65 : 1, faded ? fPaint.bookmark : 1);
         };
         if (card.call) {
-            drawText(card.title, std::floor((rect.top + rect.bottom + metrics.ascent - metrics.descent) / 2), text);
+            drawText(card.title, std::floor((rect.top + rect.bottom + metrics.ascent - metrics.descent) / 2), false);
         } else {
             const float first = rect.top + 4 + std::floor((picture - 2 * line) / 2) + metrics.ascent;
-            drawText(card.title, card.artist.empty() ? first + std::floor(line / 2) : first, text);
-            if (!card.artist.empty()) drawText(card.artist, first + line, Mix(text, base, 0.35f));
+            drawText(card.title, card.artist.empty() ? first + std::floor(line / 2) : first, false);
+            if (!card.artist.empty()) drawText(card.artist, first + line, true);
         }
-        SetDrawingMode(B_OP_COPY);
         // The progress line under the picture, only while it is known.
         if (!card.call && card.position >= 0) {
             const float y = art.bottom + 4;
@@ -2166,15 +2385,86 @@ rgb_color TabStripView::SidebarTint(rgb_color base) const
 {
     if (!fVertical) return base;
     for (const auto& space : fSpaces)
-        if (space.active && space.color.alpha) return Mix(base, space.color, 0.13f);
+        if (space.active && space.color.alpha && !space.theme) return Mix(base, space.color, 0.13f);
     return base;
 }
-void TabStripView::DrawSpaces(rgb_color base, rgb_color text)
+SidebarColors TabStripView::PlainColors() const
+{
+    const auto colors = ChromeColorsFor(this);
+    const rgb_color frame = ThemeColorFor(this, "frame", colors.panel);
+    // A selected tab of an extension's theme has that colour, not the accent.
+    return { SidebarTint(Window() && !Window()->IsActive() ? ThemeColorFor(this, "frame_inactive", frame) : frame),
+        ThemeColorFor(this, "tab_background_text", colors.text), ThemeColorFor(this, "tab_text", colors.text),
+        ui_color(B_CONTROL_HIGHLIGHT_COLOR), ThemeColorFor(this, "tab_selected", rgb_color {0, 0, 0, 0}) };
+}
+BRect TabStripView::ThemeArea() const
+{
+    BRect area = Bounds();
+    if (fTop && !fTop->IsHidden(fTop)) area.top -= fTop->Bounds().Height() + 1;
+    return area;
+}
+rgb_color TabStripView::ThemeAt(BPoint where) const { return SidebarPaintAt(ThemeArea(), fPaint, where); }
+void TabStripView::DrawThemeOnTop()
+{
+    DrawSidebarPaint(fTop, ThemeArea().OffsetByCopy(0, fTop->Bounds().Height() + 1), fPaint);
+}
+bool TabStripView::PrepareTheme()
+{
+    const auto colors = PlainColors();
+    const auto active = std::find_if(fSpaces.begin(), fSpaces.end(), [](const SpaceLabel& space) { return space.active; });
+    if (!fVertical || active == fSpaces.end() || !active->theme) {
+        fPaint = {};
+        return false;
+    }
+    if (fPaint.theme != *active->theme || !(fPaintColors == colors)) {
+        fPaint = PaintSidebar(*active->theme, colors);
+        fPaintColors = colors;
+        ++fThemeSerial;
+    }
+    return fPaint.Shown();
+}
+rgb_color TabStripView::Behind(BRect rect, rgb_color base) const
+{
+    return Themed() ? ThemeAt(BPoint((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2)) : base;
+}
+void TabStripView::FillRow(BRect rect, float radius, rgb_color color, float amount, rgb_color base)
+{
+    if (!Themed()) {
+        SetHighColor(Mix(base, color, amount));
+        FillRoundRect(rect, radius, radius);
+        return;
+    }
+    color.alpha = uint8(std::lround(255 * amount));
+    SetHighColor(color);
+    SetDrawingMode(B_OP_ALPHA);
+    SetBlendingMode(B_PIXEL_ALPHA, B_ALPHA_OVERLAY);
+    FillRoundRect(rect, radius, radius);
+    SetDrawingMode(B_OP_COPY);
+}
+void TabStripView::DrawTitle(const char* title, BPoint at, rgb_color color, rgb_color row, double alpha, double themed)
+{
+    if (Themed()) {
+        color.alpha = uint8(std::lround(255 * themed));
+        SetHighColor(color);
+        SetDrawingMode(B_OP_ALPHA);
+        SetBlendingMode(B_PIXEL_ALPHA, B_ALPHA_OVERLAY);
+    } else {
+        SetHighColor(TitleColor(color, row, alpha));
+        SetLowColor(row);
+        SetDrawingMode(B_OP_OVER);
+    }
+    DrawString(title, at);
+    SetDrawingMode(B_OP_COPY);
+}
+void TabStripView::DrawSpaces(rgb_color stripColor, rgb_color text)
 {
     const BRect foot = FootRect();
     if (!foot.IsValid()) return;
-    SetHighColor(base);
-    FillRect(foot);
+    const rgb_color base = Behind(foot, stripColor);
+    if (!Themed()) {
+        SetHighColor(base);
+        FillRect(foot);
+    }
     SetHighColor(Mix(text, base, 0.82f));
     StrokeLine(BPoint(foot.left, foot.top), BPoint(foot.right, foot.top));
     font_height metrics;
@@ -2187,17 +2477,17 @@ void TabStripView::DrawSpaces(rgb_color base, rgb_color text)
             SetHighColor(Mix(base, fill, active ? 0.35f : 0.18f));
             FillEllipse(c, r + 2, r + 2);
         }
-        SetHighColor(active ? fill : Mix(fill, base, 0.45f));
+        rgb_color ring = active ? fill : Mix(fill, base, 0.45f);
+        // A theme may be close to it: more of the text's colour then, 3:1.
+        for (int step = 0; Themed() && step < 9 && ColorContrast(Packed(ring), Packed(base)) < 3; ++step) ring = Mix(ring, text, 0.15f);
+        SetHighColor(ring);
         SetPenSize(active ? 2 : 1.3f);
         StrokeEllipse(c, r, r);
         SetPenSize(1);
         BString shown(label.c_str());
         TruncateString(&shown, B_TRUNCATE_END, 2 * r);
-        SetHighColor(active ? text : Mix(text, base, 0.3f));
-        SetDrawingMode(B_OP_OVER);
-        DrawString(shown.String(), BPoint(std::floor(c.x - StringWidth(shown.String()) / 2),
-            std::floor(c.y + (metrics.ascent - metrics.descent) / 2)));
-        SetDrawingMode(B_OP_COPY);
+        DrawTitle(shown.String(), BPoint(std::floor(c.x - StringWidth(shown.String()) / 2),
+            std::floor(c.y + (metrics.ascent - metrics.descent) / 2)), text, base, active ? 1 : kSpaceMark, active ? 1 : fPaint.mark);
     };
     if (fCollapsed) {
         for (const auto& space : fSpaces)
@@ -2215,8 +2505,9 @@ void TabStripView::DrawSpaces(rgb_color base, rgb_color text)
         const BPoint c(std::floor((add.left + add.right) / 2) + 0.5f, std::floor((add.top + add.bottom) / 2) + 1.5f);
         SetHighColor(fHoverSpace == int32(fSpaces.size()) ? text : Mix(text, base, 0.35f));
         SetPenSize(1.4f);
-        StrokeLine(BPoint(c.x - 5, c.y), BPoint(c.x + 5, c.y));
-        StrokeLine(BPoint(c.x, c.y - 5), BPoint(c.x, c.y + 5));
+        const float arm = 5 * Scale();
+        StrokeLine(BPoint(c.x - arm, c.y), BPoint(c.x + arm, c.y));
+        StrokeLine(BPoint(c.x, c.y - arm), BPoint(c.x, c.y + arm));
         SetPenSize(1);
     }
 }
@@ -2277,16 +2568,18 @@ void TabStripView::DrawThemeFrame()
 void TabStripView::DrawHaiku(BRect update)
 {
     const auto colors = ChromeColorsFor(this);
-    const rgb_color frameColor = ThemeColorFor(this, "frame", colors.panel);
-    const rgb_color base = SidebarTint(Window() && !Window()->IsActive() ? ThemeColorFor(this, "frame_inactive", frameColor) : frameColor);
-    const rgb_color text = ThemeColorFor(this, "tab_background_text", colors.text);
-    const rgb_color selectedText = ThemeColorFor(this, "tab_text", colors.text);
+    const auto plain = PlainColors();
+    const bool themed = PrepareTheme();
+    const rgb_color stripColor = plain.background, selectedRow = plain.selectedRow;
+    const rgb_color text = themed ? fPaint.text : plain.text;
+    const rgb_color selectedText = themed && !selectedRow.alpha ? fPaint.text : plain.selectedText;
     const uint32 borders = BControlLook::B_TOP_BORDER | BControlLook::B_BOTTOM_BORDER;
     BRect frame = Bounds();
-    if (fVertical) {
-        SetHighColor(base);
+    if (themed) DrawSidebarPaint(this, ThemeArea(), fPaint);
+    else if (fVertical) {
+        SetHighColor(stripColor);
         FillRect(frame);
-    } else be_control_look->DrawTabFrame(this, frame, update, base, 0, borders, B_NO_BORDER);
+    } else be_control_look->DrawTabFrame(this, frame, update, stripColor, 0, borders, B_NO_BORDER);
     DrawThemeFrame();
     const Layout layout = ComputeLayout();
     const auto visible = VisibleTabs();
@@ -2312,8 +2605,10 @@ void TabStripView::DrawHaiku(BRect update)
     for (size_t position = 0; position < visible.size(); ++position) {
         const size_t i = visible[position];
         const BRect rect = TabRect(i);
+        const rgb_color base = Behind(rect, stripColor);
         const bool selected = int32(i) == selectedIndex;
-        const bool pinned = fTabs[i].pinned;
+        // As an icon alone; a pin of the space is a row, as a tab is.
+        const bool pinned = fTabs[i].pinned && !IsPinRow(i);
         const auto [entryFirst, entryLast] = EntryOf(i);
         const bool inEntry = entryLast > entryFirst;
         BRect tab = rect;
@@ -2330,8 +2625,7 @@ void TabStripView::DrawHaiku(BRect update)
                 drawnEntry = entryFirst;
                 const BRect entry = EntryRect(layout, entryFirst, entryLast);
                 const bool onScreen = fTabs[i].tileShown;
-                SetHighColor(onScreen ? Mix(base, accent, 0.10f) : Mix(base, text, 0.05f));
-                FillRoundRect(entry, 6, 6);
+                FillRow(entry, 6, onScreen ? accent : text, onScreen ? 0.10f : 0.05f, base);
                 SetHighColor(onScreen ? accent : Mix(base, text, 0.22f));
                 StrokeRoundRect(entry, 6, 6);
                 SetHighColor(Mix(base, text, onScreen ? 0.28f : 0.18f));
@@ -2342,16 +2636,15 @@ void TabStripView::DrawHaiku(BRect update)
                     if (cell.bottom < entry.bottom - 4) StrokeLine(BPoint(cell.left + 5, cell.bottom + 1), BPoint(cell.right - 5, cell.bottom + 1));
                 }
             }
-            if (selected || fTabs[i].highlighted) {
-                SetHighColor(selected ? ThemeColorFor(this, "tab_selected", Mix(base, accent, 0.32f)) : Mix(base, accent, 0.15f));
-                FillRoundRect(rect.InsetByCopy(2, 2), 4, 4);
-            }
+            const BRect cell = rect.InsetByCopy(2, 2);
+            if (selected && selectedRow.alpha) FillRow(cell, 4, selectedRow, 1, base);
+            else if (selected || fTabs[i].highlighted) FillRow(cell, 4, accent, selected ? kSelectedRow : kMarkedRow, base);
         } else if (fVertical) {
             // A pinned tab is a tile, on a patch of its own.
             const auto accent = ui_color(B_CONTROL_HIGHLIGHT_COLOR);
-            SetHighColor(selected ? ThemeColorFor(this, "tab_selected", Mix(base, accent, 0.32f))
-                : fTabs[i].highlighted ? Mix(base, accent, 0.15f) : pinned ? Mix(base, text, 0.08f) : base);
-            FillRoundRect(rect, 5, 5);
+            if (selected && selectedRow.alpha) FillRow(rect, 5, selectedRow, 1, base);
+            else if (selected || fTabs[i].highlighted) FillRow(rect, 5, accent, selected ? kSelectedRow : kMarkedRow, base);
+            else if (pinned) FillRow(rect, 5, text, 0.08f, base);
             if (selected) {
                 SetHighColor(accent);
                 StrokeRoundRect(rect, 5, 5);
@@ -2397,7 +2690,8 @@ void TabStripView::DrawHaiku(BRect update)
         BRect content = rect;
         content.top += Raised(i) ? 2 : 4;
         content.left += 8;
-        content.right = CloseShown(i) ? CloseRect(i).left - 4 : rect.right - 4;
+        // (A pin's title keeps its length when the pointer comes.)
+        content.right = CloseShown(i) ? CloseRect(i).left - 4 : rect.right - (ClosesPin(i) ? 11 + 2 * std::round(7 * Scale()) : 4);
         const float middle = std::floor((content.top + content.bottom) / 2);
         BPoint icon(content.left, middle - 8);
         if (fVertical && (pinned || fCollapsed)) {
@@ -2409,7 +2703,11 @@ void TabStripView::DrawHaiku(BRect update)
         if (fTabs[i].loading && !fTabs[i].icon) {
             SetHighColor(Mix(text, base, 0.35f));
             FillEllipse(icon + BPoint(7.5f, 7.5f), 2.5f, 2.5f);
-        } else DrawSiteIcon(this, fTabs[i].icon.get(), icon, fTabs[i].unloaded);
+        } else {
+            // Over a theme the sign of a page without an icon has the text's colour.
+            const rgb_color ink = Mix(text, base, fTabs[i].unloaded ? 0.6f : 0.25f);
+            DrawSiteIcon(this, fTabs[i].icon.get(), icon, fTabs[i].unloaded, themed ? &ink : nullptr);
+        }
         if (fTabs[i].loading && fTabs[i].icon) {
             SetHighColor(ui_color(B_CONTROL_HIGHLIGHT_COLOR));
             FillEllipse(icon + BPoint(15, 15), 2.5f, 2.5f);
@@ -2434,15 +2732,20 @@ void TabStripView::DrawHaiku(BRect update)
         }
         DrawAudio(AudioRect(i), fTabs[i].audio, selected ? selectedText : Mix(text, base, 0.25f));
         if (pinned) continue;
-        BString title(fCollapsed ? "" : fTabs[i].title.empty() ? "New Tab" : fTabs[i].title.c_str());
+        BString title(fCollapsed ? "" : fTabs[i].title.empty() ? "New tab" : fTabs[i].title.c_str());
         const float textLeft = content.left + 22 + (fTabs[i].audio != TabAudio::None ? 18 : 0);
         TruncateString(&title, B_TRUNCATE_END, std::max(0.0f, content.right - textLeft));
-        // An unloaded tab's title is dimmed too (#632).
-        SetHighColor(Mix(selected ? selectedText : Mix(text, base, 0.25f), base, fTabs[i].unloaded ? 0.4f : 0));
-        SetLowColor(base);
-        SetDrawingMode(B_OP_OVER);
-        DrawString(title.String(), BPoint(textLeft, std::floor(middle + (metrics.ascent - metrics.descent) / 2)));
-        SetDrawingMode(B_OP_COPY);
+        // An unloaded tab's title is dimmed too (#632), as far as it stays readable.
+        const auto accent = ui_color(B_CONTROL_HIGHLIGHT_COLOR);
+        const bool unloaded = fTabs[i].unloaded;
+        const rgb_color row = selected && selectedRow.alpha ? selectedRow
+            : fVertical ? selected ? Mix(base, accent, kSelectedRow) : fTabs[i].highlighted ? Mix(base, accent, kMarkedRow) : base
+            : selected || (inEntry && Raised(i)) ? colors.panel
+            // BControlLook shades a tab behind the selected one.
+            : tint_color(fTabs[i].highlighted ? Mix(base, accent, 0.45f) : base, base.IsDark() ? 0.95f : 1.12f);
+        DrawTitle(title.String(), BPoint(textLeft, std::floor(middle + (metrics.ascent - metrics.descent) / 2)), selected ? selectedText : text, row,
+            (selected ? 1 : kOpenTitle) * (unloaded ? kSleepingFade : 1),
+            selected ? unloaded ? fPaint.selectedSleeping : 1 : unloaded ? fPaint.sleeping : fPaint.open);
         if (!CloseShown(i)) continue;
         // A small close cross, darker under the pointer (WebPositive's tab close box).
         const BRect close = CloseRect(i);
@@ -2453,40 +2756,42 @@ void TabStripView::DrawHaiku(BRect update)
         }
         SetHighColor(hover ? text : Mix(text, base, 0.45f));
         SetPenSize(1.4f);
+        const float arm = 3 * Scale();
         const BPoint c((close.left + close.right) / 2, (close.top + close.bottom) / 2);
-        StrokeLine(c + BPoint(-3, -3), c + BPoint(3, 3));
-        StrokeLine(c + BPoint(3, -3), c + BPoint(-3, 3));
+        StrokeLine(c + BPoint(-arm, -arm), c + BPoint(arm, arm));
+        StrokeLine(c + BPoint(arm, -arm), c + BPoint(-arm, arm));
         SetPenSize(1);
     }
     ConstrainClippingRegion(&scrolled);
-    DrawGroups(layout, base, true);
-    DrawTilings(layout, base);
+    DrawGroups(layout, stripColor, true);
+    DrawTilings(layout, stripColor);
     if (fVertical) {
-        DrawSidebar(layout, base, text);
-        DrawSpaces(base, text);
-        DrawMediaCards(base, text);
+        DrawSidebar(layout, stripColor, text);
+        DrawSpaces(stripColor, text);
+        DrawMediaCards(stripColor, text);
     }
     ConstrainClippingRegion(nullptr);
     if (!fVertical && layout.overflow) {
         // Where the scrolled tabs are cut off, a tab's edge between them and the arrows.
-        SetHighColor(tint_color(base, B_DARKEN_2_TINT));
+        SetHighColor(tint_color(stripColor, B_DARKEN_2_TINT));
         for (const float x : { layout.area.left - 1, layout.area.right + 1 })
             StrokeLine(BPoint(x, frame.top + 5), BPoint(x, frame.bottom - 2));
     }
     // The new-tab "+" at the end of the tabs: just the sign, darker under the pointer.
     const BRect plus = layout.newTab;
+    const rgb_color base = Behind(plus, stripColor);
     SetHighColor(fHoverNewTab ? text : Mix(text, base, 0.35f));
     SetPenSize(fHoverNewTab ? 2.0f : 1.6f);
     const BPoint c(std::floor((plus.left + plus.right) / 2) + 0.5f, std::floor((plus.top + plus.bottom) / 2) + 0.5f);
-    StrokeLine(c + BPoint(-5, 0), c + BPoint(5, 0));
-    StrokeLine(c + BPoint(0, -5), c + BPoint(0, 5));
+    StrokeLine(c + BPoint(-5 * Scale(), 0), c + BPoint(5 * Scale(), 0));
+    StrokeLine(c + BPoint(0, -5 * Scale()), c + BPoint(0, 5 * Scale()));
     SetPenSize(1);
     DrawButtons(layout, text, base, ui_color(B_CONTROL_HIGHLIGHT_COLOR));
 }
 void TabStripView::DrawSafari(BRect)
 {
     const auto colors = ChromeColorsFor(this);
-    const bool dark = colors.privateBrowsing;
+    const bool dark = colors.Dark();
     rgb_color strip = ThemeColorFor(this, "frame", dark ? tint_color(colors.panel, B_DARKEN_1_TINT) : rgb_color{230, 233, 232, 255});
     if (Window() && !Window()->IsActive()) strip = ThemeColorFor(this, "frame_inactive", strip);
     const rgb_color selectedTab = ThemeColorFor(this, "tab_selected", dark ? colors.control : rgb_color{252, 253, 252, 255});
@@ -2497,6 +2802,10 @@ void TabStripView::DrawSafari(BRect)
     const Layout layout = ComputeLayout();
     BRegion scrolled(layout.area);
     size_t drawnEntry = fTabs.size();
+    font_height metrics;
+    GetFontHeight(&metrics);
+    const float middle = std::floor(Bounds().Height() / 2);
+    const rgb_color green = dark ? rgb_color{131, 222, 191, 255} : rgb_color{44, 125, 104, 255};
     for (auto i : VisibleTabs()) {
         BRect rect = TabRect(i);
         const bool selected = fTabs[i].id == fSelected;
@@ -2530,7 +2839,7 @@ void TabStripView::DrawSafari(BRect)
         }
         SetHighColor(selected ? selectedText : otherText);
         const float textLeft = rect.left + 31 + (fTabs[i].audio != TabAudio::None ? 18 : 0);
-        BString text(fTabs[i].title.empty() ? "New Tab" : fTabs[i].title.c_str());
+        BString text(fTabs[i].title.empty() ? "New tab" : fTabs[i].title.c_str());
         TruncateString(&text, B_TRUNCATE_END, std::max(0.0f, rect.right - (CloseShown(i) ? 30 : 8) - textLeft));
         const BPoint icon(rect.left + 9, rect.top + std::floor((rect.Height() - 15) / 2));
         if (fTabs[i].loading && !fTabs[i].icon) FillEllipse(icon + BPoint(7.5f, 7.5f), 2.5f, 2.5f);
@@ -2542,7 +2851,7 @@ void TabStripView::DrawSafari(BRect)
         }
         if (fTabs[i].loading && fTabs[i].icon) {
             // A loading page keeps its icon, with a dot on its corner.
-            SetHighColor(44, 125, 104);
+            SetHighColor(green);
             FillEllipse(icon + BPoint(15, 15), 2.5f, 2.5f);
             SetHighColor(selected ? selectedText : otherText);
         }
@@ -2567,12 +2876,15 @@ void TabStripView::DrawSafari(BRect)
         DrawAudio(AudioRect(i), fTabs[i].audio, selected ? selectedText : otherText);
         SetHighColor(selected ? selectedText : otherText);
         if (pinned) continue;
-        if (fTabs[i].unloaded) SetHighColor(Mix(selected ? selectedText : otherText, selected ? selectedTab : strip, 0.4f));
-        DrawString(text, BPoint(textLeft, 22));
+        if (fTabs[i].unloaded)
+            SetHighColor(TitleColor(selected ? selectedText : otherText, selected ? selectedTab
+                : fTabs[i].highlighted ? Mix(strip, ui_color(B_CONTROL_HIGHLIGHT_COLOR), 0.45f) : strip, 0.6));
+        DrawString(text, BPoint(textLeft, std::floor(middle + (metrics.ascent - metrics.descent) / 2)));
         SetHighColor(selected ? selectedText : otherText);
         if (!CloseShown(i)) continue;
-        StrokeLine(BPoint(rect.right - 16, 14), BPoint(rect.right - 10, 20));
-        StrokeLine(BPoint(rect.right - 10, 14), BPoint(rect.right - 16, 20));
+        const float arm = 3 * Scale(), close = rect.right - 13 * Scale();
+        StrokeLine(BPoint(close - arm, middle - arm), BPoint(close + arm, middle + arm));
+        StrokeLine(BPoint(close + arm, middle - arm), BPoint(close - arm, middle + arm));
     }
     ConstrainClippingRegion(&scrolled);
     DrawGroups(layout, strip, false);
@@ -2581,9 +2893,10 @@ void TabStripView::DrawSafari(BRect)
     const rgb_color ink = dark ? colors.text : rgb_color{63, 83, 76, 255};
     SetHighColor(ink);
     const float x = std::floor((layout.newTab.left + layout.newTab.right) / 2);
-    StrokeLine(BPoint(x - 5, 18), BPoint(x + 5, 18));
-    StrokeLine(BPoint(x, 13), BPoint(x, 23));
-    DrawButtons(layout, ink, strip, dark ? ui_color(B_CONTROL_HIGHLIGHT_COLOR) : rgb_color{44, 125, 104, 255});
+    const float arm = 5 * Scale();
+    StrokeLine(BPoint(x - arm, middle), BPoint(x + arm, middle));
+    StrokeLine(BPoint(x, middle - arm), BPoint(x, middle + arm));
+    DrawButtons(layout, ink, strip, dark ? ui_color(B_CONTROL_HIGHLIGHT_COLOR) : green);
 }
 void TabStripView::MouseDown(BPoint point)
 {
@@ -2621,7 +2934,8 @@ void TabStripView::MouseDown(BPoint point)
         const int32 space = SpaceAt(point);
         if (space < 0) return;
         const bool add = size_t(space) >= fSpaces.size();
-        const BRect cell = SpaceRect(space);
+        // Collapsed, whichever space it is, there is the one mark.
+        const BRect cell = SpaceRect(fCollapsed ? 0 : space);
         if ((buttons & B_SECONDARY_MOUSE_BUTTON) || fCollapsed || add) {
             BMessage menu(add ? kNewSpace : kSpaceMenu);
             if (!add) menu.AddString("space", fSpaces[space].id.c_str());
@@ -2688,6 +3002,14 @@ void TabStripView::MouseDown(BPoint point)
         return;
     }
     if (const int64 folder = FolderAt(point)) {
+        if (fPinsOn && (buttons & B_PRIMARY_MOUSE_BUTTON)) {
+            // Opened when let go; until then it may be dragged.
+            fDragFolder = folder;
+            fDragStart = fDragPoint = point;
+            fDragging = fDragOutside = false;
+            SetMouseEventMask(B_POINTER_EVENTS, B_NO_POINTER_HISTORY);
+            return;
+        }
         BMessage message((buttons & B_SECONDARY_MOUSE_BUTTON) ? kPinFolderMenu : kShowGroupPanel);
         message.AddInt64("folder", folder);
         message.AddPoint("where", ConvertToScreen(point));
@@ -2709,12 +3031,20 @@ void TabStripView::MouseDown(BPoint point)
             Window()->PostMessage(&mute);
             return;
         }
-        // Pinned tabs have no close box; a middle click unloads and resets
-        // them (#632, the window decides).
-        const bool close = (!fTabs[i].pinned && CloseRect(i).Contains(point)) || (buttons & B_TERTIARY_MOUSE_BUTTON);
+        // Of the pinned tabs only a pin's row has a close box; a middle click
+        // unloads and resets them (#632, the window decides).
+        const bool close = CloseRect(i).Contains(point) || (buttons & B_TERTIARY_MOUSE_BUTTON);
+        if (close && !fVertical && !fTabs[i].pinned) {
+            const Layout layout = ComputeLayout();
+            const bool last = layout.tabLeft[i] + layout.tabWidth[i] >= layout.contentWidth - 1;
+            fHeldWidth.Closing(layout.width, last ? layout.contentWidth - fScroll : 0);
+            fHeldOverflow = layout.overflow;
+            fHeldScroll = last ? fScroll - layout.width : fScroll;
+        }
         BMessage message(close ? kCloseTab : kSelectTab);
         message.AddInt64("id", fTabs[i].id);
-        Window()->PostMessage(&message);
+        // One of the profile's pins may be dragged without opening its page.
+        if (close || !(fTabs[i].favorite || fTabs[i].pinRow)) Window()->PostMessage(&message);
         if (!close && (buttons & B_PRIMARY_MOUSE_BUTTON)) {
             // Follow the pointer anywhere until the button is released: the
             // tab may be dragged along the strip or out of it.
@@ -2756,6 +3086,33 @@ void TabStripView::MouseUp(BPoint where)
         return;
     }
     StopRepeat();
+    if (fDragFolder || (fDragTab && fPinsOn)) {
+        const auto target = std::exchange(fPinTarget, {});
+        const int64 id = fDragFolder ? fDragFolder : fDragTab;
+        const int32 index = fDragFolder ? -1 : IndexOf(fDragTab);
+        const bool pin = index >= 0 && (fTabs[index].favorite || fTabs[index].pinRow);
+        if (!fDragging && (pin || fDragFolder)) {
+            // A click.
+            BMessage open(pin ? kSelectTab : PinRowOf(id) >= 0 ? kTogglePinFolder : kShowGroupPanel);
+            open.AddInt64(pin ? "id" : "folder", id);
+            open.AddPoint("where", ConvertToScreen(where));
+            Window()->PostMessage(&open);
+        } else if (fDragging && !fDragOutside && target.kind != PinTarget::Kind::None) {
+            BMessage place(kPinCommand);
+            place.AddString("action", "place");
+            place.AddInt64("id", id);
+            place.AddString("to", target.kind == PinTarget::Kind::Favorites ? "favorites" : target.kind == PinTarget::Kind::Space ? "space" : "tabs");
+            place.AddInt64("folder", target.parent);
+            place.AddInt64("before", target.before);
+            place.AddInt32("index", target.index);
+            Window()->PostMessage(&place);
+        }
+        if (std::exchange(fDragFolder, 0)) {
+            if (fDragging) SetViewCursor(B_CURSOR_SYSTEM_DEFAULT);
+            fDragging = fDragOutside = false;
+        }
+        Invalidate();
+    }
     if (fHoverSent) {
         BMessage hover(kTabDragHover);
         hover.AddInt64("id", fDragTab);
@@ -2893,6 +3250,10 @@ void TabStripView::DrawPageDrop(const Layout& layout)
 
 void TabStripView::MouseMoved(BPoint where, uint32 transit, const BMessage* drag)
 {
+    if ((transit == B_EXITED_VIEW || transit == B_OUTSIDE_VIEW) && fHeldWidth.Release()) {
+        fScroll = std::clamp(fScroll, 0.0f, MaxScroll());
+        Invalidate();
+    }
     if (drag) {
         const bool over = transit != B_EXITED_VIEW && transit != B_OUTSIDE_VIEW;
         const bool pages = drag->HasRef("refs") || drag->HasString("summit:url") || drag->HasData("text/uri-list", B_MIME_TYPE)
@@ -2919,7 +3280,7 @@ void TabStripView::MouseMoved(BPoint where, uint32 transit, const BMessage* drag
         return;
     }
     if (fPressedBookmark >= 0) return;
-    if (fDragTab) {
+    if (fDragTab || fDragFolder) {
         uint32 buttons = 0;
         if (auto* message = Window()->CurrentMessage()) message->FindInt32("buttons", reinterpret_cast<int32*>(&buttons));
         if (!(buttons & B_PRIMARY_MOUSE_BUTTON)) { MouseUp(where); return; }
@@ -2959,33 +3320,28 @@ void TabStripView::MouseMoved(BPoint where, uint32 transit, const BMessage* drag
             if (fVertical) {
                 if (i >= 0) {
                     tip = TabName(i);
-                    if (hoverClose) tip = "Close " + tip;
+                    if (hoverClose) tip = fTabs[i].pinned ? "Close tab, keep pin" : "Close " + tip;
                     else if (AudioRect(i).Contains(where))
                         tip = (fTabs[i].audio == TabAudio::Muted ? "Unmute " : "Mute ") + tip;
                 } else if (const auto* group = Group(ChipAt(where)))
                     // A closed one's tabs show in a panel.
                     tip = group->collapsed ? "" : group->title.empty() ? "Unnamed group" : group->title;
+                else if (const int32 row = PinRowOf(FolderAt(where)); row >= 0) tip = fPinRows[row].closed ? "" : fPinRows[row].title;
                 else if (hoverBookmark >= 0) {
                     const auto& item = SidebarBookmarks()[hoverBookmark];
                     tip = item.separator ? std::string() : item.folder || item.title.empty() ? item.title
                         : fCollapsed ? item.title : item.url;
                     if (tip.empty() && !item.separator) tip = item.url;
                 } else if (const int32 space = SpaceAt(where); space >= 0)
-                    tip = size_t(space) < fSpaces.size() ? fSpaces[space].name : "New Space…";
+                    tip = size_t(space) < fSpaces.size() ? fSpaces[space].name : "New space…";
                 else if (const auto [card, command] = CardAt(where); card >= 0) {
-                    const auto& shown = fCards[card];
-                    tip = command == "toggle" ? (shown.playing ? "Pause" : "Play") : command == "previous" ? "Previous"
-                        : command == "next" ? "Next" : command == "mute" ? (shown.muted ? "Unmute" : "Mute")
-                        : command == "pip" ? "Picture in Picture" : command == "close" ? "Close"
-                        : command == "microphone" ? (shown.microphoneMuted ? "Turn On Microphone" : "Mute Microphone")
-                        : command == "camera" ? (shown.cameraMuted ? "Turn On Camera" : "Turn Off Camera")
-                        : "Show Tab";
+                    tip = CardCommandName(fCards[card], command);
                 }
-                else if (hoverToggle) tip = fCollapsed ? "Expand Sidebar" : "Collapse Sidebar";
+                else if (hoverToggle) tip = fCollapsed ? "Expand sidebar" : "Collapse sidebar";
                 else if (hoverEdge) tip = fCollapsed ? "Drag to expand the sidebar" : "Drag to resize the sidebar";
-                else if (hoverNewTab) tip = "New Tab";
-                else if (hoverList) tip = "List All Tabs";
-                else if (hoverArrow) tip = hoverArrow < 0 ? "Scroll Up" : "Scroll Down";
+                else if (hoverNewTab) tip = "New tab";
+                else if (hoverList) tip = "List all tabs";
+                else if (hoverArrow) tip = hoverArrow < 0 ? "Scroll up" : "Scroll down";
             }
         }
     }
@@ -2999,7 +3355,11 @@ void TabStripView::MouseMoved(BPoint where, uint32 transit, const BMessage* drag
     // And the panel with the tabs of a closed group or a folder (#736).
     const bool inside = transit != B_EXITED_VIEW && transit != B_OUTSIDE_VIEW && !hoverTab;
     const auto* hovered = inside ? Group(ChipAt(where)) : nullptr;
-    const int64 hoverGroup = hovered && hovered->collapsed ? hovered->id : 0, hoverFolder = inside ? FolderAt(where) : 0;
+    const int64 hoverGroup = hovered && hovered->collapsed ? hovered->id : 0, over = inside ? FolderAt(where) : 0;
+    // An open one shows its pins already.
+    const int32 openRow = PinRowOf(over);
+    const int64 hoverFolder = openRow >= 0 && !fPinRows[openRow].closed ? 0 : over;
+    if (hoverTab != fHoverTab && (ClosesPin(size_t(IndexOf(hoverTab))) || ClosesPin(size_t(IndexOf(fHoverTab))))) Invalidate();
     if (hoverTab != fHoverTab || hoverGroup != fHoverGroup || hoverFolder != fHoverFolder) {
         fHoverTab = hoverTab;
         fHoverGroup = hoverGroup;
@@ -3037,12 +3397,149 @@ void TabStripView::MouseMoved(BPoint where, uint32 transit, const BMessage* drag
     fHoverArrow = hoverArrow;
     Invalidate();
 }
+TabStripView::PinTarget TabStripView::PinTargetAt(BPoint where) const
+{
+    PinTarget target;
+    const Layout layout = ComputeLayout();
+    const int32 dragged = fDragFolder ? -1 : IndexOf(fDragTab);
+    const bool pin = fDragFolder || (dragged >= 0 && (fTabs[dragged].favorite || fTabs[dragged].pinRow));
+    if (!pin && (dragged < 0 || fTabs[dragged].visit)) return target;
+    const float thick = std::max(2.0f, std::round(2 * Scale()));
+    if (!fVertical) {
+        // Across the top the pins are icons: beside another one, where that
+        // one is. A tab stays among the tabs, as before.
+        if (!pin) return target;
+        const float along = std::max(where.x, 0.0f);
+        for (size_t i = 0; i < PinnedCount(); ++i) {
+            const BRect rect = TabRect(layout, i);
+            if (along > rect.right && i + 1 < PinnedCount()) continue;
+            if (along > rect.right + PinnedWidth()) break;
+            const bool after = along > (rect.left + rect.right) / 2;
+            target.kind = fTabs[i].favorite ? PinTarget::Kind::Favorites : PinTarget::Kind::Space;
+            target.parent = fTabs[i].pinFolder;
+            const bool next = i + 1 < PinnedCount() && fTabs[i + 1].favorite == fTabs[i].favorite && fTabs[i + 1].pinFolder == fTabs[i].pinFolder;
+            target.before = !after ? fTabs[i].id : next ? fTabs[i + 1].id : 0;
+            const float x = after ? rect.right : rect.left;
+            target.mark = BRect(std::max(0.0f, x - thick / 2), rect.top + 2, x + thick / 2, rect.bottom - 2);
+            return target;
+        }
+        target.kind = PinTarget::Kind::Tabs;
+        target.index = PageDropPlace(where);
+        return target;
+    }
+    where.x = std::clamp(where.x, Bounds().left + 4, Bounds().right - 4);
+    const float y = where.y - layout.area.top + fScroll;
+    const auto line = [&](float at, int depth) {
+        const float top = std::max(layout.area.top, std::floor(layout.area.top + at - fScroll) - thick / 2 - 1);
+        return BRect(5 + Indent(depth), top, Bounds().right - 5, top + thick - 1);
+    };
+    // The favorites: in the order of the tiles.
+    struct Tile { int64 id; bool folder; BRect rect; };
+    std::vector<Tile> tiles;
+    for (size_t i = 0; i < PinnedCount(); ++i)
+        if (!fTabs[i].pinRow && layout.tabWidth[i] > 0) tiles.push_back({ fTabs[i].id, false, TabRect(layout, i) });
+    for (const auto& folder : layout.folders) tiles.push_back({ folder.id, true, FolderRect(layout, folder) });
+    std::sort(tiles.begin(), tiles.end(), [](const Tile& a, const Tile& b) { return std::pair(a.rect.top, a.rect.left) < std::pair(b.rect.top, b.rect.left); });
+    const float bookmarksEnd = layout.bookmarksAt + SidebarBookmarks().size() * layout.bookmarkHeight;
+    const float rowsEnd = fPinRows.empty() ? std::max(bookmarksEnd, layout.dividerAt) : layout.pinRowTop.back() + layout.width;
+    // Over the bookmarks, whichever of the two is nearer.
+    if (y < (layout.bookmarksAt + bookmarksEnd) / 2 && (!tiles.empty() || y < std::max(1.0f, layout.bookmarksAt) || bookmarksEnd > layout.bookmarksAt)) {
+        target.kind = PinTarget::Kind::Favorites;
+        if (tiles.empty()) { target.mark = line(3, 0); return target; }
+        size_t at = 0;
+        for (size_t i = 0; i < tiles.size(); ++i)
+            if (tiles[i].rect.top <= where.y && (tiles[i].rect.left <= where.x || tiles[i].rect.top > tiles[at].rect.top)) at = i;
+        std::vector<PinRowShape> shapes;
+        int moving = -1;
+        for (const auto& tile : tiles) {
+            if (tile.id == fDragFolder) moving = int(shapes.size());
+            shapes.push_back({ 0, tile.folder, true });
+        }
+        const BRect over = tiles[at].rect;
+        const auto drop = PinDropAt(shapes, at, std::clamp((where.x - over.left) / std::max(1.0f, over.Width()), 0.0f, 1.0f), moving);
+        if (!drop) return {};
+        target.into = drop->into;
+        target.parent = drop->parent >= 0 ? tiles[drop->parent].id : 0;
+        target.before = drop->before >= 0 ? tiles[drop->before].id : 0;
+        const float x = drop->line > at ? over.right + 1 : over.left - 1;
+        target.mark = drop->into ? over : BRect(std::max(0.0f, x - thick / 2), over.top, x + thick / 2, over.bottom);
+        return target;
+    }
+    if (y < rowsEnd + (layout.dividerAt >= 0 ? 8 : 0)) {
+        target.kind = PinTarget::Kind::Space;
+        std::vector<PinRowShape> shapes;
+        int moving = -1;
+        for (const auto& row : fPinRows) {
+            if (row.folder && row.id == fDragFolder) moving = int(shapes.size());
+            shapes.push_back({ row.depth, row.folder, row.closed });
+        }
+        size_t at = 0;
+        while (at < shapes.size() && y >= layout.pinRowTop[at] + layout.width) ++at;
+        const double share = at < shapes.size() ? std::clamp((y - layout.pinRowTop[at]) / layout.width, 0.0f, 1.0f) : 1;
+        const auto drop = PinDropAt(shapes, at, share, moving);
+        if (!drop) return {};
+        target.into = drop->into;
+        target.parent = drop->parent >= 0 ? fPinRows[drop->parent].id : 0;
+        target.before = drop->before >= 0 ? fPinRows[drop->before].id : 0;
+        target.mark = drop->into ? PinRowRect(layout, drop->parent)
+            : line(drop->line < shapes.size() ? layout.pinRowTop[drop->line] : fPinRows.empty() ? rowsEnd : rowsEnd - 1, drop->depth);
+        return target;
+    }
+    // Among the tabs: no longer pinned. Folders stay above.
+    if (!pin || fDragFolder) return target;
+    target.kind = PinTarget::Kind::Tabs;
+    target.index = PageDropPlace(where);
+    if (size_t(target.index) >= PinnedCount() && !fTabs.empty()) {
+        const bool end = size_t(target.index) >= fTabs.size();
+        if (PinnedCount() == fTabs.size()) target.mark = line(rowsEnd + 11, 0);
+        else {
+            const BRect rect = TabRect(layout, end ? fTabs.size() - 1 : size_t(target.index));
+            const float at = end ? rect.bottom + 1 : rect.top - 1;
+            target.mark = BRect(5, at - thick / 2, Bounds().right - 5, at + thick / 2);
+        }
+    }
+    return target;
+}
+bool TabStripView::DragPin(BPoint where)
+{
+    const int32 dragged = fDragFolder ? -1 : IndexOf(fDragTab);
+    const bool pin = fDragFolder || (dragged >= 0 && (fTabs[dragged].favorite || fTabs[dragged].pinRow));
+    const Layout layout = ComputeLayout();
+    auto target = fDragOutside ? PinTarget {} : PinTargetAt(where);
+    if (pin && layout.overflow && fVertical && !fDragOutside) {
+        // Held past an end, the sidebar scrolls that way.
+        const int direction = where.y < layout.area.top ? -1 : where.y > layout.area.bottom ? 1 : 0;
+        if (direction != fRepeatDirection) {
+            if (direction) StartRepeat(direction, 40000);
+            else StopRepeat();
+        }
+    }
+    const bool over = target.kind != PinTarget::Kind::None;
+    if (target != fPinTarget) {
+        fPinTarget = std::move(target);
+        Invalidate();
+    }
+    return pin || over;
+}
+void TabStripView::DrawPinTarget()
+{
+    if (!fPinTarget.mark.IsValid()) return;
+    PushState();
+    if (fVertical) ClipToRect(ComputeLayout().area);
+    SetHighColor(ui_color(B_CONTROL_HIGHLIGHT_COLOR));
+    if (fPinTarget.into) {
+        SetPenSize(2);
+        StrokeRoundRect(fPinTarget.mark.InsetByCopy(1, 1), 5, 5);
+    } else FillRect(fPinTarget.mark);
+    PopState();
+}
 void TabStripView::DragTo(BPoint where)
 {
     fDragPoint = where;
     // Far enough above or below the strip, the tab leaves the window.
     fDragOutside = where.y < Bounds().top - 24 || where.y > Bounds().bottom + 24
         || where.x < Bounds().left - 24 || where.x > Bounds().right + 24;
+    if (fDragFolder) { DragPin(where); return; }
     const int32 from = IndexOf(fDragTab);
     // Out of the strip, the window shows where the tab would tile (#336).
     if (fDragOutside || fHoverSent) {
@@ -3056,10 +3553,15 @@ void TabStripView::DragTo(BPoint where)
     const int64 dropOn = std::exchange(fDropOn, 0);
     if (fDragOutside || from < 0) {
         StopRepeat();
+        if (std::exchange(fPinTarget, {}).kind != PinTarget::Kind::None) Invalidate();
         if (dropOn) Invalidate();
         return;
     }
     const bool pinned = fTabs[from].pinned;
+    if (fPinsOn && DragPin(where)) {
+        if (dropOn) Invalidate();
+        return;
+    }
     // Over a folder's tile a pinned tab would go into it.
     const int64 folder = pinned ? FolderAt(where) : 0;
     if (std::exchange(fDropFolder, folder) != folder) Invalidate();
@@ -3156,7 +3658,7 @@ void TabStripView::DragTo(BPoint where)
 std::string TabStripView::TabName(size_t index) const
 {
     const auto& tab = fTabs[index];
-    return !tab.title.empty() ? tab.title : !tab.url.empty() ? tab.url : "New Tab";
+    return !tab.title.empty() ? tab.title : !tab.url.empty() ? tab.url : "New tab";
 }
 
 // A custom-drawn tab has no child label. Expose its full name through the
@@ -3241,6 +3743,11 @@ void TabStripView::MessageReceived(BMessage* message)
         }
         return;
     }
+    if (IsFocus() && fMenuKey.Pressed(*message)) {
+        const auto stops = Stops();
+        if (const int32 at = FocusedStop(stops); at >= 0) ShowStopMenu(stops[at]);
+        return;
+    }
     if (message->WasDropped()) {
         const int32 place = PageDropPlace(ConvertFromScreen(message->DropPoint()));
         SetPageDrop(-1);
@@ -3267,6 +3774,452 @@ void TabStripView::FrameResized(float, float)
     fScroll = offset;
     UpdateAttention();
     Invalidate();
+    // Its theme runs over a longer or shorter column.
+    if (fTop && ThemeShown()) fTop->Invalidate();
+}
+
+// ---- The keyboard in the strip (#1049) ----
+bool MenuKey::Pressed(const BMessage& message)
+{
+    constexpr int32 kKey = 0x68;
+    const int32 modifiers = message.GetInt32("modifiers", 0);
+    switch (message.what) {
+    case B_MODIFIERS_CHANGED: {
+        const bool down = modifiers & B_MENU_KEY;
+        return down != std::exchange(fDown, down) && down;
+    }
+    case B_UNMAPPED_KEY_DOWN: return message.GetInt32("key", 0) == kKey && !message.GetInt32("be:key_repeat", 0) && !(modifiers & B_MENU_KEY);
+    case B_KEY_DOWN:
+        return message.GetInt32("key", 0) == B_F10_KEY && message.GetString("bytes", "")[0] == B_FUNCTION_KEY
+            && (modifiers & (B_SHIFT_KEY | B_COMMAND_KEY | B_CONTROL_KEY | B_OPTION_KEY)) == B_SHIFT_KEY;
+    }
+    return false;
+}
+void DrawItemFocus(BView* view, BRect rect)
+{
+    view->PushState();
+    // The system's colour is for the system's panels: a private window and an
+    // extension's theme have their own.
+    const auto colors = ChromeColorsFor(view);
+    const bool own = colors.privateBrowsing || colors.panel.IsDark() != ui_color(B_PANEL_BACKGROUND_COLOR).IsDark();
+    view->SetHighColor(own ? colors.text : ui_color(B_KEYBOARD_NAVIGATION_COLOR));
+    const float width = std::max(2.0f, std::round(2 * FontScale()));
+    view->SetPenSize(width);
+    rect.InsetBy(width / 2, width / 2);
+    view->StrokeRoundRect(rect, 4, 4);
+    view->PopState();
+}
+namespace {
+FocusBox BoxOf(BRect rect) { return { rect.left, rect.top, rect.right + 1, rect.bottom + 1 }; }
+// Command and Control keys are the window's, not a list's.
+bool OthersKey(BView* view)
+{
+    const auto* message = view->Window() ? view->Window()->CurrentMessage() : nullptr;
+    return message && (message->GetInt32("modifiers", 0) & (B_COMMAND_KEY | B_CONTROL_KEY));
+}
+}
+std::vector<TabStripView::Stop> TabStripView::Stops() const
+{
+    std::vector<Stop> header, strip, stops;
+    const Layout layout = ComputeLayout();
+    if (fVertical) header.push_back({ StopKind::Toggle, 0, 0, "", layout.toggle });
+    header.push_back({ StopKind::NewTab, 0, 0, "", layout.newTab });
+    header.push_back({ StopKind::List, 0, 0, "", layout.list });
+    // Labels and folders come before the tab after them.
+    std::vector<std::pair<float, Stop>> scrolled;
+    for (const auto& folder : layout.folders)
+        scrolled.push_back({ folder.top * 4 + folder.left, { StopKind::Folder, folder.id, 0, "", FolderRect(layout, folder), true } });
+    for (size_t i = 0; i < fTabs.size(); ++i) {
+        if (i < FixedTabs()) strip.push_back({ StopKind::Tab, fTabs[i].id, i, "", TabRect(layout, i) });
+        else if (layout.tabWidth[i] > 0)
+            scrolled.push_back({ layout.tabLeft[i] * 4 + layout.crossLeft[i], { StopKind::Tab, fTabs[i].id, i, "", TabRect(layout, i), true } });
+    }
+    for (size_t row = 0; row < layout.pinRowTop.size(); ++row)
+        if (fPinRows[row].folder)
+            scrolled.push_back({ layout.pinRowTop[row] * 4, { StopKind::Folder, fPinRows[row].id, row, "", PinRowRect(layout, row), true } });
+    for (size_t i = 0; i < SidebarBookmarks().size(); ++i)
+        if (const auto& item = SidebarBookmarks()[i]; !item.separator)
+            scrolled.push_back({ (layout.bookmarksAt + i * layout.bookmarkHeight) * 4, { StopKind::Bookmark, item.id, i, item.id ? "" : item.url, BookmarkRect(layout, i), true } });
+    for (const auto& chip : layout.chips)
+        scrolled.push_back({ chip.left * 4, { StopKind::Group, chip.group, 0, "", ChipRect(layout, chip), true } });
+    std::stable_sort(scrolled.begin(), scrolled.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    for (auto& [at, stop] : scrolled) strip.push_back(std::move(stop));
+    // The buttons come first in the sidebar, last in a row.
+    if (fVertical) stops = std::move(header);
+    stops.insert(stops.end(), std::make_move_iterator(strip.begin()), std::make_move_iterator(strip.end()));
+    if (!fVertical) stops.insert(stops.end(), std::make_move_iterator(header.begin()), std::make_move_iterator(header.end()));
+    for (size_t i = 0; i < fCards.size(); ++i) {
+        BRect card = CardRect(i);
+        if (!card.IsValid()) break;
+        const auto buttons = CardButtons(i);
+        // The card itself, above or beside its buttons.
+        for (const auto& [command, rect] : buttons)
+            if (fCards[i].call) card.right = std::min(card.right, rect.left - 2);
+            else if (command == "close") card.right = rect.left - 2;
+            else card.bottom = std::min(card.bottom, rect.top - 2);
+        stops.push_back({ StopKind::Card, fCards[i].tab, i, "show", card });
+        for (const auto& [command, rect] : buttons) stops.push_back({ StopKind::Card, fCards[i].tab, i, command, rect });
+    }
+    if (FootRect().IsValid()) {
+        for (size_t i = 0; i <= fSpaces.size(); ++i) {
+            const bool add = i == fSpaces.size();
+            if (fCollapsed && (add || !fSpaces[i].active)) continue;
+            const BRect rect = SpaceRect(fCollapsed ? 0 : i);
+            if (rect.IsValid()) stops.push_back({ add ? StopKind::NewSpace : StopKind::Space, 0, i, add ? "" : fSpaces[i].id, rect });
+        }
+    }
+    return stops;
+}
+int32 TabStripView::FocusedStop(const std::vector<Stop>& stops) const
+{
+    for (size_t i = 0; i < stops.size(); ++i) if (stops[i].Key() == fFocusKey) return int32(i);
+    return stops.empty() ? -1 : std::clamp(fFocusIndex, 0, int32(stops.size()) - 1);
+}
+void TabStripView::FocusStop(const std::vector<Stop>& stops, int32 index)
+{
+    if (index < 0 || size_t(index) >= stops.size()) return;
+    const Stop& stop = stops[index];
+    const bool moved = fFocusKey != stop.Key();
+    fFocusKey = stop.Key();
+    fFocusIndex = index;
+    if (stop.scrolled) {
+        // Wholly in sight, moving as little as possible.
+        const Layout layout = ComputeLayout();
+        const float start = Start(stop.rect), end = End(stop.rect);
+        if (start < Start(layout.area)) ScrollBy(start - Start(layout.area));
+        else if (end > End(layout.area)) ScrollBy(end - End(layout.area));
+    }
+    Invalidate();
+    if (!moved || !IsFocus()) return;
+    SayFocus(stop);
+    fAccess.Focused(fFocusKey);
+}
+void TabStripView::SayFocus(const Stop& stop)
+{
+    // The strip shows icons alone in places: the status line says what this is.
+    fFocusName = StopName(stop);
+    BMessage focused(kStripItemFocused);
+    focused.AddString("text", fFocusName.c_str());
+    Window()->PostMessage(&focused);
+}
+void TabStripView::MakeFocus(bool focus)
+{
+    if (focus == IsFocus()) return;
+    BView::MakeFocus(focus);
+    if (!Window()) return;
+    if (focus) {
+        // On the tab that is shown.
+        const auto stops = Stops();
+        int32 at = -1;
+        for (size_t i = 0; i < stops.size() && at < 0; ++i) if (stops[i].kind == StopKind::Tab && stops[i].id == fSelected) at = int32(i);
+        fFocusKey.clear();
+        FocusStop(stops, std::max(at, 0));
+    } else {
+        BMessage left(kStripItemFocused);
+        Window()->PostMessage(&left);
+    }
+    Invalidate();
+}
+void TabStripView::WindowActivated(bool active)
+{
+    BView::WindowActivated(active);
+    if (IsFocus()) Invalidate();
+}
+void TabStripView::AttachedToWindow()
+{
+    BView::AttachedToWindow();
+    fAccess.Attached();
+}
+void TabStripView::DetachedFromWindow()
+{
+    fAccess.Detached();
+    BView::DetachedFromWindow();
+}
+void TabStripView::KeyDown(const char* bytes, int32 count)
+{
+    if (const auto* message = Window()->CurrentMessage(); message && fMenuKey.Pressed(*message)) {
+        const auto stops = Stops();
+        if (const int32 at = FocusedStop(stops); at >= 0) ShowStopMenu(stops[at]);
+        return;
+    }
+    if (count != 1 || OthersKey(this)) { BView::KeyDown(bytes, count); return; }
+    if (bytes[0] == B_ESCAPE) { Window()->PostMessage(kFocusPage); return; }
+    const auto stops = Stops();
+    const int32 at = FocusedStop(stops);
+    if (at < 0) { BView::KeyDown(bytes, count); return; }
+    const Stop& stop = stops[at];
+    // Where each is without the scrolling: the header above the scrolled
+    // part, the cards and the foot under it.
+    std::vector<FocusBox> boxes;
+    const float end = MaxScroll();
+    bool before = true;
+    for (const auto& item : stops) {
+        if (item.scrolled) before = false;
+        const float by = item.scrolled ? fScroll : before ? 0 : end;
+        boxes.push_back(BoxOf(fVertical ? item.rect.OffsetByCopy(0, by) : item.rect.OffsetByCopy(by, 0)));
+    }
+    const auto* group = stop.kind == StopKind::Group ? Group(stop.id) : nullptr;
+    auto move = [&](FocusMove to) {
+        const int next = MoveFocus(boxes, at, to, Span(ComputeLayout().area));
+        FocusStop(stops, next);
+        return next != at;
+    };
+    auto listed = [](const Stop& item) { return item.scrolled || item.kind == StopKind::Tab; };
+    switch (bytes[0]) {
+    case B_UP_ARROW: move(FocusMove::Up); return;
+    case B_DOWN_ARROW: move(FocusMove::Down); return;
+    case B_PAGE_UP: move(FocusMove::PageUp); return;
+    case B_PAGE_DOWN: move(FocusMove::PageDown); return;
+    case B_LEFT_ARROW: case B_RIGHT_ARROW: {
+        const bool left = bytes[0] == B_LEFT_ARROW;
+        // In the sidebar a group folds and unfolds, as a list's rows do, and
+        // Left goes from a tab to its group.
+        const int32 row = stop.kind == StopKind::Folder || stop.kind == StopKind::Tab ? PinRowOf(stop.id) : -1;
+        if (fVertical && group && group->collapsed != left) { ActivateStop(stop, true); return; }
+        if (row >= 0 && fPinRows[row].folder && fPinRows[row].closed != left) { ActivateStop(stop, true); return; }
+        if (move(left ? FocusMove::Left : FocusMove::Right) || !fVertical || !left) return;
+        const int64 parent = group ? group->parent : stop.kind == StopKind::Tab ? fTabs[stop.index].group : 0;
+        for (size_t i = 0; parent && i < stops.size(); ++i)
+            if (stops[i].kind == StopKind::Group && stops[i].id == parent) FocusStop(stops, int32(i));
+        if (const int32 around = PinRowAround(row); around >= 0)
+            for (size_t i = 0; i < stops.size(); ++i)
+                if (stops[i].kind == StopKind::Folder && stops[i].id == fPinRows[around].id) FocusStop(stops, int32(i));
+        return;
+    }
+    case B_HOME:
+        FocusStop(stops, int32(std::find_if(stops.begin(), stops.end(), listed) - stops.begin()));
+        return;
+    case B_END:
+        for (size_t i = stops.size(); i-- > 0;) if (listed(stops[i])) { FocusStop(stops, int32(i)); return; }
+        return;
+    case B_ENTER: ActivateStop(stop, false); return;
+    case B_SPACE: ActivateStop(stop, true); return;
+    case B_DELETE:
+        if (stop.kind == StopKind::Tab) {
+            BMessage close(kCloseTab);
+            close.AddInt64("id", stop.id);
+            close.AddBool("keep_focus", true);
+            Window()->PostMessage(&close);
+        }
+        return;
+    default: BView::KeyDown(bytes, count);
+    }
+}
+void TabStripView::ActivateStop(const Stop& stop, bool stay)
+{
+    const BPoint below = ConvertToScreen(BPoint(stop.rect.left, stop.rect.bottom + 1));
+    switch (stop.kind) {
+    case StopKind::Toggle: Window()->PostMessage(kCollapseVerticalTabs); return;
+    case StopKind::NewTab: Window()->PostMessage(kNewTab); return;
+    case StopKind::List: {
+        BMessage list(kTabListMenu);
+        list.AddPoint("where", below);
+        list.AddRect("button", ConvertToScreen(stop.rect));
+        Window()->PostMessage(&list);
+        return;
+    }
+    case StopKind::Tab: {
+        BMessage select(kSelectTab);
+        select.AddInt64("id", stop.id);
+        select.AddBool("keep_focus", stay);
+        Window()->PostMessage(&select);
+        return;
+    }
+    case StopKind::Group: case StopKind::Folder: {
+        BMessage open(stop.kind == StopKind::Group ? kToggleTabGroup : PinRowOf(stop.id) >= 0 ? kTogglePinFolder : kShowGroupPanel);
+        open.AddInt64(stop.kind == StopKind::Group ? "group" : "folder", stop.id);
+        open.AddPoint("where", below);
+        Window()->PostMessage(&open);
+        return;
+    }
+    case StopKind::Bookmark: {
+        const auto& item = SidebarBookmarks()[stop.index];
+        if (item.folder) { ShowBookmarkFolder(stop.index); return; }
+        BMessage open(kOpenBookmark);
+        open.AddString("url", item.url.c_str());
+        open.AddInt64("id", item.id);
+        Window()->PostMessage(&open);
+        if (!stay) Window()->PostMessage(kFocusPage);
+        return;
+    }
+    case StopKind::Card: {
+        BMessage command(kMediaCardCommand);
+        command.AddInt64("tab", stop.id);
+        command.AddString("command", stop.text.c_str());
+        Window()->PostMessage(&command);
+        return;
+    }
+    case StopKind::Space: {
+        // Collapsed, the one mark lists them all.
+        if (fCollapsed) {
+            BMessage list(kSpaceMenu);
+            list.AddString("space", stop.text.c_str());
+            list.AddBool("list", true);
+            list.AddPoint("where", ConvertToScreen(stop.rect.LeftTop()));
+            Window()->PostMessage(&list);
+            return;
+        }
+        BMessage select(kSelectSpace);
+        select.AddString("space", stop.text.c_str());
+        select.AddBool("keep_focus", stay);
+        Window()->PostMessage(&select);
+        return;
+    }
+    case StopKind::NewSpace: Window()->PostMessage(kNewSpace); return;
+    }
+}
+void TabStripView::ShowStopMenu(const Stop& stop)
+{
+    BMessage menu(kTabMenu);
+    BPoint where(stop.rect.left, stop.rect.bottom + 1);
+    switch (stop.kind) {
+    case StopKind::Tab: menu.AddInt64("id", stop.id); break;
+    case StopKind::Group: menu.what = kTabGroupMenu; menu.AddInt64("group", stop.id); break;
+    case StopKind::Folder: menu.what = kPinFolderMenu; menu.AddInt64("folder", stop.id); break;
+    case StopKind::NewTab: menu.what = kNewTabMenu; break;
+    case StopKind::Bookmark: {
+        const auto& item = SidebarBookmarks()[stop.index];
+        menu.what = BookmarksBar::kBookmarkBarMenu;
+        menu.AddInt32("index", int32(stop.index));
+        menu.AddInt64("bookmark", item.queryContents ? 0 : item.id);
+        break;
+    }
+    case StopKind::Space:
+        menu.what = kSpaceMenu;
+        menu.AddString("space", stop.text.c_str());
+        menu.AddBool("list", false);
+        where.y = stop.rect.top;
+        break;
+    // The strip's own.
+    case StopKind::Toggle: case StopKind::List: case StopKind::Card: case StopKind::NewSpace: menu.AddInt64("id", 0); break;
+    }
+    menu.AddPoint("where", ConvertToScreen(where));
+    Window()->PostMessage(&menu);
+}
+std::string TabStripView::CardCommandName(const MediaCardLabel& shown, const std::string& command) const
+{
+    return command == "toggle" ? (shown.playing ? "Pause" : "Play") : command == "previous" ? "Previous"
+        : command == "next" ? "Next" : command == "mute" ? (shown.muted ? "Unmute" : "Mute")
+        : command == "pip" ? "Picture in picture" : command == "close" ? "Close"
+        : command == "microphone" ? (shown.microphoneMuted ? "Turn on microphone" : "Mute microphone")
+        : command == "camera" ? (shown.cameraMuted ? "Turn on camera" : "Turn off camera")
+        : "Show tab";
+}
+std::string TabStripView::StopName(const Stop& stop) const
+{
+    switch (stop.kind) {
+    case StopKind::Toggle: return fCollapsed ? "Expand sidebar" : "Collapse sidebar";
+    case StopKind::NewTab: return "New tab";
+    case StopKind::List: return "List all tabs";
+    case StopKind::Tab: return TabName(stop.index);
+    case StopKind::Group: {
+        const auto* group = Group(stop.id);
+        return !group || group->title.empty() ? "Unnamed group" : "Group " + group->title;
+    }
+    case StopKind::Folder:
+        if (const int32 row = PinRowOf(stop.id); row >= 0) return fPinRows[row].says;
+        for (const auto& folder : fPinFolders) if (folder.id == stop.id) return folder.says.empty() ? "Folder " + folder.title : folder.says;
+        return "Folder";
+    case StopKind::Bookmark: {
+        const auto& item = SidebarBookmarks()[stop.index];
+        return item.title.empty() ? item.url : item.title;
+    }
+    case StopKind::Card: {
+        const auto& card = fCards[stop.index];
+        const auto name = CardCommandName(card, stop.text);
+        return card.title.empty() ? name : name + ": " + card.title;
+    }
+    case StopKind::Space: return "Space " + fSpaces[stop.index].name;
+    case StopKind::NewSpace: return "New space…";
+    }
+    return "";
+}
+void TabStripView::DrawFocus()
+{
+    if (!IsFocus() || !Window() || !Window()->IsActive()) return;
+    const auto stops = Stops();
+    const int32 at = FocusedStop(stops);
+    if (at < 0) return;
+    // Pause became Play, or the page has its title now.
+    if (StopName(stops[at]) != fFocusName) SayFocus(stops[at]);
+    PushState();
+    if (stops[at].scrolled) ClipToRect(ComputeLayout().area);
+    DrawItemFocus(this, stops[at].rect);
+    PopState();
+}
+std::vector<AccessItem> TabStripView::AccessItems()
+{
+    std::vector<AccessItem> items;
+    const auto stops = Stops();
+    const int32 at = IsFocus() ? FocusedStop(stops) : -1;
+    const BRect area = ComputeLayout().area;
+    for (size_t i = 0; i < stops.size(); ++i) {
+        const Stop& stop = stops[i];
+        AccessItem item;
+        item.key = stop.Key();
+        item.name = StopName(stop);
+        item.focused = int32(i) == at;
+        if (const BRect shown = stop.scrolled ? stop.rect & area : stop.rect; shown.IsValid()) item.frame = ConvertToScreen(shown);
+        switch (stop.kind) {
+        case StopKind::Tab: {
+            const auto& tab = fTabs[stop.index];
+            item.role = AccessRole::Tab;
+            item.selected = tab.id == fSelected;
+            item.menu = true;
+            std::string& says = item.description;
+            auto add = [&](const char* state) { says += (says.empty() ? "" : ", ") + std::string(state); };
+            if (tab.pinned) add(tab.favorite ? "favorite" : "pinned");
+            if (const int32 around = PinRowAround(PinRowOf(tab.id)); around >= 0) add(("in the folder " + fPinRows[around].title).c_str());
+            if (const auto* group = Group(tab.group); group && !group->title.empty()) add(("in the group " + group->title).c_str());
+            if (tab.unread > 0) add((std::to_string(tab.unread) + " unread").c_str());
+            if (tab.audio == TabAudio::Muted) add("muted");
+            else if (tab.audio != TabAudio::None) add("plays sound");
+            if (tab.unloaded) add("not loaded");
+            break;
+        }
+        case StopKind::Group:
+            item.expandable = true;
+            if (const auto* group = Group(stop.id)) item.expanded = !group->collapsed;
+            item.menu = true;
+            break;
+        case StopKind::Folder:
+            item.menu = true;
+            if (const int32 row = PinRowOf(stop.id); row >= 0) {
+                item.expandable = true;
+                item.expanded = !fPinRows[row].closed;
+            } else item.role = AccessRole::MenuButton;
+            break;
+        case StopKind::Bookmark:
+            item.role = SidebarBookmarks()[stop.index].folder ? AccessRole::MenuButton : AccessRole::Link;
+            item.menu = true;
+            break;
+        case StopKind::Space:
+            item.role = AccessRole::ToggleButton;
+            item.selected = fSpaces[stop.index].active;
+            item.menu = true;
+            break;
+        case StopKind::List: item.role = AccessRole::MenuButton; break;
+        case StopKind::NewTab: item.menu = true; break;
+        case StopKind::Toggle: case StopKind::Card: case StopKind::NewSpace: break;
+        }
+        items.push_back(std::move(item));
+    }
+    return items;
+}
+bool TabStripView::AccessAct(const std::string& key, AccessAction action)
+{
+    const auto stops = Stops();
+    for (size_t i = 0; i < stops.size(); ++i) {
+        if (stops[i].Key() != key || !Window()) continue;
+        if (action == AccessAction::Press) ActivateStop(stops[i], false);
+        else if (action == AccessAction::ShowMenu) ShowStopMenu(stops[i]);
+        else {
+            MakeFocus();
+            FocusStop(stops, int32(i));
+        }
+        return true;
+    }
+    return false;
 }
 static constexpr int32 kOverflowItem = -2;
 namespace {
@@ -3274,7 +4227,7 @@ namespace {
 std::string BookmarkLabel(const BookmarkButton& item)
 {
     std::string label = item.title.empty() ? item.url : item.title;
-    if (label.empty()) label = item.folder ? "Untitled Folder" : "Untitled";
+    if (label.empty()) label = item.folder ? "Untitled folder" : "Untitled";
     if (label.size() <= 70) return label;
     size_t cut = 70;
     while (cut && (static_cast<unsigned char>(label[cut]) & 0xC0) == 0x80) --cut;
@@ -3498,7 +4451,7 @@ void AddBookmarkItems(BMenu* menu, std::shared_ptr<const BookmarkButton> root, c
     bool bookmarks = false;
     for (const auto& child : folder.children) {
         if (shown++ == limit) {
-            auto* more = new BMenuItem("More Bookmarks…", new BMessage(kShowBookmarks));
+            auto* more = new BMenuItem("More bookmarks…", new BMessage(kShowBookmarks));
             more->SetTarget(target);
             menu->AddItem(more);
             break;
@@ -3536,7 +4489,7 @@ void AddBookmarkItems(BMenu* menu, std::shared_ptr<const BookmarkButton> root, c
             for (const auto& child : folder.children)
                 if (!child.folder && !child.separator && !IsBookmarkletURL(child.url) && !IsBookmarkQueryURL(child.url))
                     openAll->AddString("url", child.url.c_str());
-        auto* item = new BMenuItem("Open All in Tabs", openAll);
+        auto* item = new BMenuItem("Open all in tabs", openAll);
         item->SetTarget(target);
         menu->AddItem(item);
     }
@@ -3548,11 +4501,11 @@ BMenuItem* NewBookmarkFolderItem(std::shared_ptr<const BookmarkButton> root, con
     return new BMenuItem(new BookmarkFolderMenu(std::move(root), folder, target));
 }
 
-BookmarksBar::BookmarksBar() : BView("bookmarks-bar", B_WILL_DRAW | B_FRAME_EVENTS)
+BookmarksBar::BookmarksBar() : BView("bookmarks-bar", B_WILL_DRAW | B_FRAME_EVENTS | B_NAVIGABLE), fAccess(*this, *this, ItemAccess::List::ToolBar, "Bookmarks bar")
 {
     SetViewColor(B_TRANSPARENT_COLOR);
-    SetExplicitMinSize(BSize(200, 27));
-    SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, 27));
+    SetExplicitMinSize(BSize(200, Scaled(27)));
+    SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, Scaled(27)));
 }
 const std::vector<BookmarkButton>& BookmarksBar::Items() const
 {
@@ -3566,6 +4519,7 @@ void BookmarksBar::SetBookmarks(std::shared_ptr<const BookmarkButton> bar)
     fDropIndex = -1;
     LayoutItems();
     Invalidate();
+    fAccess.Changed();
 }
 void BookmarksBar::LayoutItems()
 {
@@ -3574,7 +4528,7 @@ void BookmarksBar::LayoutItems()
     float x = 6;
     for (const auto& bookmark : Items()) {
         float width = 8 + 16 + 8;
-        if (!bookmark.title.empty()) width += 5 + std::min(150.0f, std::ceil(StringWidth(bookmark.title.c_str())));
+        if (!bookmark.title.empty()) width += 5 + std::min(Scaled(150), std::ceil(StringWidth(bookmark.title.c_str())));
         if (bookmark.separator) width = 12;
         fRects.push_back(BRect(x, 2, x + width - 1, height - 3));
         x += width + 2;
@@ -3619,7 +4573,7 @@ void BookmarksBar::Draw(BRect update)
     const BRect bounds = Bounds();
     const bool haiku = HaikuInterfaceStyle();
     const auto colors = ChromeColorsFor(this);
-    const bool dark = colors.privateBrowsing;
+    const bool dark = haiku ? colors.privateBrowsing : colors.Dark();
     const rgb_color panel = colors.panel;
     const rgb_color ink = haiku || dark ? colors.text : rgb_color{49, 69, 66, 255};
     SetHighColor(panel);
@@ -3633,7 +4587,7 @@ void BookmarksBar::Draw(BRect update)
     if (items.empty()) {
         SetHighColor(haiku || dark ? Mix(ink, panel, 0.5f) : rgb_color{135, 147, 141, 255});
         DrawString(fDropIndex >= 0 ? "Drop here to bookmark it on the bar"
-            : "Add favourite pages here with Bookmarks › Add to Bookmarks Bar, or drag tabs here", BPoint(12, baseline));
+            : "Add favourite pages here with Bookmarks › Add to bookmarks bar, or drag tabs here", BPoint(12, baseline));
         return;
     }
     for (size_t i = 0; i < fVisible; ++i) {
@@ -3653,7 +4607,7 @@ void BookmarksBar::Draw(BRect update)
                 be_control_look->DrawButtonFrame(this, button, update, colors.control, panel, flags);
                 be_control_look->DrawButtonBackground(this, button, update, colors.control, flags);
             } else {
-                SetHighColor(dark ? Mix(panel, colors.control, int32(i) == fPressed || target ? 1.0f : 0.6f)
+                SetHighColor(dark ? Mix(panel, colors.text, int32(i) == fPressed || target ? 0.16f : 0.09f)
                     : int32(i) == fPressed || target ? rgb_color{212, 225, 222, 255} : rgb_color{225, 232, 230, 255});
                 FillRoundRect(rect, 5, 5);
             }
@@ -3663,7 +4617,7 @@ void BookmarksBar::Draw(BRect update)
         else DrawSiteIcon(this, items[i].icon.get(), iconAt);
         if (items[i].title.empty()) continue;
         BString title(items[i].title.c_str());
-        TruncateString(&title, B_TRUNCATE_END, 150);
+        TruncateString(&title, B_TRUNCATE_END, Scaled(150));
         SetHighColor(ink);
         SetDrawingMode(B_OP_OVER);
         DrawString(title.String(), BPoint(rect.left + 29, baseline));
@@ -3673,12 +4627,12 @@ void BookmarksBar::Draw(BRect update)
         // Where a dragged page goes.
         const float x = size_t(fDropIndex) < fVisible ? fRects[fDropIndex].left - 1
             : fVisible ? fRects[fVisible - 1].right + 1 : 5;
-        SetHighColor(haiku ? ui_color(B_CONTROL_HIGHLIGHT_COLOR) : rgb_color{44, 125, 104, 255});
+        SetHighColor(haiku || dark ? ui_color(B_CONTROL_HIGHLIGHT_COLOR) : rgb_color{44, 125, 104, 255});
         FillRect(BRect(x - 1, 3, x, bounds.bottom - 3));
     }
     if (fOverflow.IsValid()) {
         if (fHover == kOverflowItem) {
-            SetHighColor(dark ? Mix(panel, colors.control, 0.6f) : haiku ? tint_color(panel, B_DARKEN_1_TINT) : rgb_color{225, 232, 230, 255});
+            SetHighColor(dark ? Mix(panel, colors.text, 0.09f) : haiku ? tint_color(panel, B_DARKEN_1_TINT) : rgb_color{225, 232, 230, 255});
             FillRoundRect(fOverflow, 5, 5);
         }
         SetHighColor(ink);
@@ -3690,6 +4644,8 @@ void BookmarksBar::Draw(BRect update)
         }
         SetPenSize(1);
     }
+    if (IsFocus() && Window()->IsActive())
+        if (const BRect rect = ItemRect(fFocus); rect.IsValid()) DrawItemFocus(this, rect);
 }
 void BookmarksBar::MouseDown(BPoint where)
 {
@@ -3699,19 +4655,7 @@ void BookmarksBar::MouseDown(BPoint where)
     const int32 index = ItemAt(where);
     if (index == kOverflowItem) { ShowOverflow(); return; }
     if (buttons & B_SECONDARY_MOUSE_BUTTON) {
-#if SUMMIT_MODERN_WEBKIT
-        // A bookmark's or folder's menu has the extensions' items (#374):
-        // the window asks for them first.
-        if (index >= 0 && !Items()[index].separator && !Items()[index].queryContents && Items()[index].id) {
-            BMessage menu(kBookmarkBarMenu);
-            menu.AddInt32("index", index);
-            menu.AddPoint("where", where);
-            menu.AddInt64("bookmark", Items()[index].id);
-            Window()->PostMessage(&menu);
-            return;
-        }
-#endif
-        ShowContextMenu(index, where);
+        AskForMenu(index, ConvertToScreen(where));
         return;
     }
     if (index < 0) return;
@@ -3798,6 +4742,10 @@ void BookmarksBar::SetDropTarget(int32 index, bool into)
 }
 void BookmarksBar::MessageReceived(BMessage* message)
 {
+    if (IsFocus() && fMenuKey.Pressed(*message)) {
+        MenuForFocus();
+        return;
+    }
     if (message->what == B_COPY_TARGET) {
         // Tracker asks for the file of a button dragged to it.
         std::string error;
@@ -3888,36 +4836,36 @@ void BookmarksBar::ShowContextMenu(int32 index, BPoint where, const std::functio
     if (index >= static_cast<int32>(Items().size())) return;
     auto* menu = NewMenu("bookmark");
     if (index < 0) {
-        menu->AddItem(new BMenuItem("New Folder…", NodeMessage(kNewBookmarkFolder, "folder", kBookmarksBarFolder)));
+        menu->AddItem(new BMenuItem("New folder…", NodeMessage(kNewBookmarkFolder, "folder", kBookmarksBarFolder)));
         menu->AddSeparatorItem();
-        menu->AddItem(new BMenuItem("Show All Bookmarks", new BMessage(kShowBookmarks)));
+        menu->AddItem(new BMenuItem("Show all bookmarks", new BMessage(kShowBookmarks)));
     } else if (Items()[index].separator) {
-        menu->AddItem(new BMenuItem("Delete Separator", NodeMessage(kDeleteBookmarkNode, "id", Items()[index].id)));
+        menu->AddItem(new BMenuItem("Delete separator", NodeMessage(kDeleteBookmarkNode, "id", Items()[index].id)));
     } else if (Items()[index].queryContents) {
         const auto& query = Items()[index];
         auto* show = BookmarkMessage(kOpenBookmark, query.url);
         show->AddInt64("id", query.id);
-        menu->AddItem(new BMenuItem("Show Smart Folder", show));
-        menu->AddItem(new BMenuItem("Open All in Tabs", NodeMessage(kOpenBookmarkFolder, "id", query.id)));
+        menu->AddItem(new BMenuItem("Show smart folder", show));
+        menu->AddItem(new BMenuItem("Open all in tabs", NodeMessage(kOpenBookmarkFolder, "id", query.id)));
         menu->AddSeparatorItem();
-        menu->AddItem(new BMenuItem("Edit Smart Folder…", NodeMessage(kEditBookmark, "id", query.id)));
-        menu->AddItem(new BMenuItem("Delete Smart Folder", NodeMessage(kDeleteBookmarkNode, "id", query.id)));
+        menu->AddItem(new BMenuItem("Edit smart folder…", NodeMessage(kEditBookmark, "id", query.id)));
+        menu->AddItem(new BMenuItem("Delete smart folder", NodeMessage(kDeleteBookmarkNode, "id", query.id)));
     } else if (Items()[index].folder) {
         const int64 id = Items()[index].id;
-        menu->AddItem(new BMenuItem("Open All in Tabs", NodeMessage(kOpenBookmarkFolder, "id", id)));
+        menu->AddItem(new BMenuItem("Open all in tabs", NodeMessage(kOpenBookmarkFolder, "id", id)));
         menu->AddSeparatorItem();
-        menu->AddItem(new BMenuItem("Edit Folder…", NodeMessage(kEditBookmark, "id", id)));
-        menu->AddItem(new BMenuItem("New Folder…", NodeMessage(kNewBookmarkFolder, "folder", id)));
-        menu->AddItem(new BMenuItem("Delete Folder", NodeMessage(kDeleteBookmarkNode, "id", id)));
+        menu->AddItem(new BMenuItem("Edit folder…", NodeMessage(kEditBookmark, "id", id)));
+        menu->AddItem(new BMenuItem("New folder…", NodeMessage(kNewBookmarkFolder, "folder", id)));
+        menu->AddItem(new BMenuItem("Delete folder", NodeMessage(kDeleteBookmarkNode, "id", id)));
     } else {
         const auto& item = Items()[index];
         menu->AddItem(new BMenuItem("Open", BookmarkMessage(kOpenBookmark, item.url)));
         if (!IsBookmarkletURL(item.url))
-            menu->AddItem(new BMenuItem("Open in New Tab", BookmarkMessage(kOpenBookmark, item.url, true)));
+            menu->AddItem(new BMenuItem("Open in new tab", BookmarkMessage(kOpenBookmark, item.url, true)));
         menu->AddSeparatorItem();
         menu->AddItem(new BMenuItem("Edit…", NodeMessage(kEditBookmark, "id", item.id)));
-        menu->AddItem(new BMenuItem("Remove from Bookmarks Bar", BookmarkMessage(kRemoveFromBookmarksBar, item.url)));
-        menu->AddItem(new BMenuItem("Delete Bookmark", NodeMessage(kDeleteBookmarkNode, "id", item.id)));
+        menu->AddItem(new BMenuItem("Remove from bookmarks bar", BookmarkMessage(kRemoveFromBookmarksBar, item.url)));
+        menu->AddItem(new BMenuItem("Delete bookmark", NodeMessage(kDeleteBookmarkNode, "id", item.id)));
     }
     menu->SetTargetForItems(Window());
     if (extend) {
@@ -3929,7 +4877,145 @@ void BookmarksBar::ShowContextMenu(int32 index, BPoint where, const std::functio
     if (auto* cancellable = dynamic_cast<CancellableMenu*>(menu); cancellable && closed)
         cancellable->SetNotices(BMessenger(Window()), BMessage(uint32(0)), *closed);
     menu->SetAsyncAutoDestruct(true);
-    menu->Go(ConvertToScreen(where), true, false, true);
+    menu->Go(where, true, false, true);
+}
+
+// ---- The keyboard in the bookmarks bar (#1049) ----
+std::vector<int32> BookmarksBar::FocusOrder() const
+{
+    std::vector<int32> order;
+    for (size_t i = 0; i < fVisible; ++i) if (!Items()[i].separator) order.push_back(int32(i));
+    if (fOverflow.IsValid()) order.push_back(kOverflowItem);
+    return order;
+}
+BRect BookmarksBar::ItemRect(int32 index) const
+{
+    return index == kOverflowItem ? fOverflow : index >= 0 && size_t(index) < fRects.size() ? fRects[index] : BRect();
+}
+void BookmarksBar::FocusItem(int32 index)
+{
+    fFocus = index;
+    Invalidate();
+    if (!IsFocus() || !Window()) return;
+    BMessage focused(kStripItemFocused);
+    if (index == kOverflowItem) focused.AddString("text", "More bookmarks");
+    else if (index >= 0 && size_t(index) < Items().size())
+        focused.AddString("text", (Items()[index].title.empty() ? Items()[index].url : Items()[index].title).c_str());
+    Window()->PostMessage(&focused);
+    fAccess.Focused(std::to_string(index));
+}
+void BookmarksBar::MakeFocus(bool focus)
+{
+    if (focus == IsFocus()) return;
+    BView::MakeFocus(focus);
+    if (!Window()) return;
+    const auto order = FocusOrder();
+    if (focus) FocusItem(std::find(order.begin(), order.end(), fFocus) != order.end() ? fFocus : order.empty() ? -1 : order.front());
+    else {
+        BMessage left(kStripItemFocused);
+        Window()->PostMessage(&left);
+    }
+    Invalidate();
+}
+void BookmarksBar::WindowActivated(bool active)
+{
+    BView::WindowActivated(active);
+    if (IsFocus()) Invalidate();
+}
+void BookmarksBar::AttachedToWindow()
+{
+    BView::AttachedToWindow();
+    fAccess.Attached();
+}
+void BookmarksBar::DetachedFromWindow()
+{
+    fAccess.Detached();
+    BView::DetachedFromWindow();
+}
+void BookmarksBar::Activate(int32 index)
+{
+    if (index == kOverflowItem) { ShowOverflow(); return; }
+    if (index < 0 || size_t(index) >= Items().size()) return;
+    if (Items()[index].folder) { ShowFolder(index); return; }
+    Open(index, false);
+    Window()->PostMessage(kFocusPage);
+}
+void BookmarksBar::MenuForFocus()
+{
+    const BRect rect = ItemRect(fFocus);
+    AskForMenu(std::max<int32>(fFocus, -1), ConvertToScreen(rect.IsValid() ? BPoint(rect.left, rect.bottom + 1) : Bounds().LeftBottom()));
+}
+void BookmarksBar::KeyDown(const char* bytes, int32 count)
+{
+    if (const auto* message = Window()->CurrentMessage(); message && fMenuKey.Pressed(*message)) {
+        MenuForFocus();
+        return;
+    }
+    if (count != 1 || OthersKey(this)) { BView::KeyDown(bytes, count); return; }
+    const auto order = FocusOrder();
+    const auto at = std::find(order.begin(), order.end(), fFocus);
+    switch (bytes[0]) {
+    case B_ESCAPE: Window()->PostMessage(kFocusPage); return;
+    case B_LEFT_ARROW: if (at != order.end() && at != order.begin()) FocusItem(*(at - 1)); return;
+    case B_RIGHT_ARROW: if (at != order.end() && at + 1 != order.end()) FocusItem(*(at + 1)); return;
+    case B_HOME: if (!order.empty()) FocusItem(order.front()); return;
+    case B_END: if (!order.empty()) FocusItem(order.back()); return;
+    case B_DOWN_ARROW:
+        if (fFocus == kOverflowItem || (fFocus >= 0 && size_t(fFocus) < Items().size() && Items()[fFocus].folder)) Activate(fFocus);
+        return;
+    case B_ENTER: case B_SPACE: Activate(fFocus); return;
+    default: BView::KeyDown(bytes, count);
+    }
+}
+void BookmarksBar::AskForMenu(int32 index, BPoint where)
+{
+#if SUMMIT_MODERN_WEBKIT
+    // A bookmark's or folder's menu has the extensions' items (#374): the
+    // window asks for them first.
+    if (index >= 0 && size_t(index) < Items().size() && !Items()[index].separator && !Items()[index].queryContents && Items()[index].id) {
+        BMessage menu(kBookmarkBarMenu);
+        menu.AddInt32("index", index);
+        menu.AddPoint("where", where);
+        menu.AddInt64("bookmark", Items()[index].id);
+        Window()->PostMessage(&menu);
+        return;
+    }
+#endif
+    ShowContextMenu(index, where);
+}
+std::vector<AccessItem> BookmarksBar::AccessItems()
+{
+    std::vector<AccessItem> items;
+    for (const int32 index : FocusOrder()) {
+        AccessItem item;
+        item.key = std::to_string(index);
+        item.focused = IsFocus() && index == fFocus;
+        item.frame = ConvertToScreen(ItemRect(index));
+        item.role = AccessRole::MenuButton;
+        if (index == kOverflowItem) item.name = "More bookmarks";
+        else {
+            const auto& shown = Items()[index];
+            item.name = shown.title.empty() ? shown.url : shown.title;
+            if (!shown.folder) item.role = AccessRole::Link;
+            item.menu = true;
+        }
+        items.push_back(std::move(item));
+    }
+    return items;
+}
+bool BookmarksBar::AccessAct(const std::string& key, AccessAction action)
+{
+    for (const int32 index : FocusOrder()) {
+        if (std::to_string(index) != key || !Window()) continue;
+        if (action == AccessAction::Press) Activate(index);
+        else if (action == AccessAction::ShowMenu) AskForMenu(index, ConvertToScreen(ItemRect(index).LeftBottom()));
+        else {
+            MakeFocus();
+            FocusItem(index);
+        }
+        return true;
+    }
+    return false;
 }
 
 ProgressLine::ProgressLine() : BView("progress", B_WILL_DRAW)
@@ -3948,10 +5034,10 @@ void ProgressLine::SetProgress(float value)
 void ProgressLine::Draw(BRect)
 {
     const auto colors = ChromeColorsFor(this);
-    SetHighColor(colors.privateBrowsing ? tint_color(colors.panel, B_DARKEN_1_TINT) : rgb_color{214, 221, 217, 255});
+    SetHighColor(colors.Dark() ? tint_color(colors.panel, B_DARKEN_1_TINT) : rgb_color{214, 221, 217, 255});
     FillRect(Bounds());
     if (fProgress > 0 && fProgress < 1) {
-        SetHighColor(44, 125, 104);
+        SetHighColor(colors.Dark() ? rgb_color{131, 222, 191, 255} : rgb_color{44, 125, 104, 255});
         BRect progress = Bounds(); progress.right *= fProgress; FillRect(progress);
     }
 }

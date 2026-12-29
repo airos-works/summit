@@ -1,0 +1,7 @@
+<!doctype html><title>Summit print test</title><style>@media print{button{display:none} td{padding:7px}} @page{size:A4}</style>
+<button onclick="window.print()">Print now</button>
+<h1>Test page for 934</h1><a href="https://example.org/934">External link</a>
+<a href="#end">Last row</a>
+<iframe srcdoc="<p>Text inside the frame</p>"></iframe>
+<table><thead><tr><th>Row number</th></tr></thead><tbody></tbody></table>
+<script>for(let i=1;i<=110;i++) document.querySelector('tbody').insertRow().insertCell().textContent='Item '+i;document.querySelector("tbody tr:last-child").id="end";</script>

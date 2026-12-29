@@ -12,6 +12,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -133,6 +134,14 @@ public:
     void Save(WindowSession&) const;
     void Load(const WindowSession&, const std::vector<int64_t>& ids);
 
+    // What a tab is in, for Reopen Closed Tab (#818; the front end adds a
+    // pin's address and name), and a new tab back there at `index`: into the
+    // group or folder of that name where there is one, else into a new one.
+    // here: which groups count as there, all without it (a front end with
+    // spaces takes those of the tab's space).
+    ClosedPlace PlaceOf(int64_t id) const;
+    void PutBack(int64_t id, const ClosedPlace&, size_t index, const std::function<bool(int64_t group)>& here = {});
+
     static int64_t NewGroupID();
     bool operator==(const TabStrip&) const = default;
 
@@ -143,6 +152,30 @@ private:
     bool Inside(int64_t at, int64_t group) const;
     int64_t Common(int64_t a, int64_t b) const;
     void Leave(Tab&, size_t index);
+};
+
+// Tabs side by side keep their width while the pointer closes one after the
+// other, so that the next tab's cross comes under it (#930). After the last
+// one of the row the others grow to where it ended, which puts the cross of
+// the new last one there. Released when the pointer leaves the row, and by a
+// new tab.
+class HeldTabWidth {
+public:
+    // A click closes a tab of this width; end: of the last tab, where it ends
+    // from the start of the row (0 for the others).
+    void Closing(double width, double end = 0) { fWidth = width; fEnd = end; }
+    bool Held() const { return fWidth > 0; }
+    // The window's tabs were counted anew.
+    void Counted(size_t tabs);
+    // Whether the width changes with it.
+    bool Release();
+    // For the row's tabs, which share it with labels of the length `labels`;
+    // natural: their width without this.
+    double Width(double natural, double labels, size_t tabs) const;
+
+private:
+    double fWidth = 0, fEnd = 0;
+    size_t fTabs = 0;
 };
 
 } // namespace summit

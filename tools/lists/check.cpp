@@ -32,8 +32,11 @@ int main(int argc, char** argv)
         auto add = [&](std::string name, std::vector<std::string> urls, std::string licence, std::string home, size_t limit) {
             lists.push_back({{"name", name}, {"urls", urls}, {"licence", licence}, {"homepage", home}, {"limit", limit}});
         };
-        for (const auto& list : contentblocker::Catalogue())
-            if (!list.urls.empty()) add(list.name, list.urls, list.licence, list.homepage, 32u << 20);
+        for (const auto& list : contentblocker::Catalogue()) {
+            if (list.urls.empty()) continue;
+            // URLhaus also supplies safe-malware. Both copies can exceed 32 MiB.
+            add(list.name, list.urls, list.licence, list.homepage, list.name == "urlhaus" ? 96u << 20 : 32u << 20);
+        }
         add("extensions", {kExtensionBlocklistURL}, "CC BY 4.0", "https://github.com/The-Privacy-Commons-Institute/chrome-mal-ids", 8u << 20);
         for (const char* file : {"query-filter.json", "clean-urls.json", "debounce.json"})
             add(file, {std::string("https://raw.githubusercontent.com/brave/adblock-lists/master/brave-lists/") + file},

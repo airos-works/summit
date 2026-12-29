@@ -7,6 +7,7 @@
 
 #include <wpe/wpe-platform.h>
 
+class QInputMethodEvent;
 class QWidget;
 
 namespace summit::kde {
@@ -14,7 +15,8 @@ namespace summit::kde {
 class WebViewWidget;
 
 WPEDisplay* wpeDisplayQt();
-// The widget that shows the view (null when it goes).
+// The widget that shows the view (null when it goes). It gets the view's input
+// method context, and the widget before it loses it.
 void attachWidget(WPEView*, WebViewWidget*);
 // The widget attached to a view (none: nullptr).
 WebViewWidget* attachedWidget(WPEView*);
@@ -24,7 +26,7 @@ void bindToplevel(WPEView*, QWidget* window);
 // of its own: the Web Inspector's).
 void toplevelTitlesWindow(WPEView*);
 // What Qt's input method did (QInputMethodEvent), for the page.
-void inputMethodCommit(WPEInputMethodContext*, const QString& commit, const QString& preedit, int cursor);
+void inputMethodEvent(WPEInputMethodContext*, const QInputMethodEvent&);
 QVariant inputMethodQuery(WPEInputMethodContext*, Qt::InputMethodQuery);
 
 } // namespace summit::kde

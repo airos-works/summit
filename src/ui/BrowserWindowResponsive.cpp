@@ -93,7 +93,7 @@ void BrowserWindow::SetResponsiveDesign(Tab& tab, bool active)
     }
     if (&tab == ActiveTab()) {
         ShowResponsiveDesign();
-        tab.view->MakeFocus();
+        FocusShown(tab);
     }
 }
 
@@ -106,8 +106,10 @@ void BrowserWindow::ApplyResponsiveDesign(Tab& tab)
         // As Safari does: the page loads again as the device's browser would
         // be sent it (navigator.userAgent, and the server's own choice).
         if (tab.deferredURL.empty() && !tab.url.empty() && !tab.url.starts_with("summit:")
-            && !tab.crashView && !tab.errorView && !tab.safetyView)
+            && !tab.crashView && !tab.errorView && !tab.safetyView) {
+            LoadStarts(tab, LoadStart::Summit);
             tab.view->Reload();
+        }
     }
     if (&tab == ActiveTab()) ShowResponsiveDesign();
 }
@@ -124,7 +126,7 @@ void BrowserWindow::ShowResponsiveDesign()
         else if (!active && !fResponsiveBar->IsHidden(fResponsiveBar)) fResponsiveBar->Hide();
     }
     if (fResponsiveItem)
-        fResponsiveItem->SetLabel(active ? "Exit Responsive Design Mode" : "Enter Responsive Design Mode");
+        fResponsiveItem->SetLabel(active ? "Exit responsive design mode" : "Enter responsive design mode");
     // A neutral background around the page, and the pages' own colour back
     // after: it shows only while a page is resized.
     if (active && !fPagesColor) {

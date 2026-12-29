@@ -10,6 +10,10 @@
 // 1729 against 1429; Suits about 2.5 times, Multiply 1.3 times) and scrolling
 // was the same (#687). Compositing stays on the GPU. Mesa's drivers keep GPU
 // painting.
+//
+// Without a GPU, OpenGL is Mesa's software renderer. Painting pages through it
+// needs a GL context and shaders of its own in every web process, which
+// painting them with Skia on the CPU does without (#753).
 #pragma once
 
 #include "core/VideoCodecHelp.h"

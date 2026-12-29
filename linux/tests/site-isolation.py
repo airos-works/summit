@@ -24,7 +24,6 @@ import threading
 import time
 from urllib.parse import urlsplit
 
-from PIL import Image
 
 MARKER = {"/same": "#d0068f", "/cross": "#db0712", "/cross2": "#c8a00c",
           "/crossback": "#0cb8c8", "/crossthird": "#e06c10"}
@@ -149,6 +148,7 @@ def wait_for(check):
 
 
 def desktop_frame(marker, name):
+    from PIL import Image
     # Wait for this page's marker to avoid measuring the previous frame.
     pixels = bytes.fromhex(marker[1:]) * 20
     point, painted = None, False
@@ -262,7 +262,17 @@ def measure_page(session, origin, memory, stack):
     def js(script, *args):
         return request("POST", session + "/execute/sync", {"script": script, "args": args})
 
-    if memory == "busy":
+    if memory == "sites":
+        # Numeric loopback addresses never go into WebKit's shared frame
+        # process. Use real site keys, but serve every request locally.
+        import socket
+        names = [f"frame{i}.test" for i in range(8)]
+        for name in names:
+            if socket.gethostbyname(name) != "127.0.0.1":
+                raise RuntimeError(f"Map {name} to 127.0.0.1 in the test container")
+        hosts = [f"{name}:{urlsplit(origin).port}" for name in names]
+        url, count = origin + "/busy?" + ",".join(hosts), len(hosts)
+    elif memory == "busy":
         hosts = [serve(stack, f"127.0.0.{i + 2}")[len("http://"):] for i in range(8)]
         url, count = origin + "/busy?" + ",".join(hosts), len(hosts)
     else:
@@ -278,6 +288,8 @@ def measure_page(session, origin, memory, stack):
         time.sleep(0.5)
     else:
         print("page did not finish loading in 40 s", flush=True)
+        if memory == "sites":
+            return False
     time.sleep(12)
     samples = []
     for _ in range(7):
@@ -290,6 +302,9 @@ def measure_page(session, origin, memory, stack):
         frames = "?"
     print("page,frames,web_processes,pss_MiB", flush=True)
     print(f"{'busy' if count else url},{frames},{processes},{pss:.1f}", flush=True)
+    if memory == "sites" and os.environ.get("SUMMIT_SITE_ISOLATION") == "1":
+        # The main site and each distinct frame site need a process.
+        return frames == count and processes >= count + 1
     return True
 
 
@@ -318,7 +333,7 @@ def run(origin, binary, memory, stack):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary")
-    parser.add_argument("--memory", help="measure web process count and PSS: same, cross (frames added one by one), busy (a local busy page) or a URL")
+    parser.add_argument("--memory", help="measure web process count and PSS: same, cross (frames added one by one), busy (a local busy page), sites (eight .test hosts on loopback) or a URL")
     args = parser.parse_args()
     with contextlib.ExitStack() as stack:
         sys.exit(0 if run(serve(stack, "127.0.0.1"), args.binary, args.memory, stack) else 1)

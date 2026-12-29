@@ -989,4 +989,58 @@ BookmarkQueryResult QueryBookmarks(std::string_view url, const Bookmarks& bookma
     }
     return result;
 }
+
+namespace {
+BookmarkNode ExpandForMenu(const BookmarkNode& node, const Bookmarks& bookmarks, const std::vector<PageRecord>& history,
+    std::vector<std::string>& ancestors, bool expandQueries)
+{
+    BookmarkNode shown = node;
+    shown.children.clear();
+    if (IsBookmarkQueryURL(node.url) && (expandQueries || IsBookmarkFolderQueryURL(node.url))) {
+        shown.folder = true;
+        auto note = [&shown](const std::string& text) {
+            BookmarkNode item;
+            item.title = text;
+            shown.children.push_back(std::move(item));
+        };
+        const std::string identity = node.url + "\n" + node.origin.scope;
+        if (ancestors.size() >= 8 || std::find(ancestors.begin(), ancestors.end(), identity) != ancestors.end()) {
+            note("This smart folder contains a circular query.");
+            return shown;
+        }
+        auto result = QueryBookmarks(node.url, bookmarks, history, node.origin);
+        ancestors.push_back(identity);
+        for (size_t index = 0; index < result.items.size(); ++index) {
+            auto child = ExpandForMenu(result.items[index], bookmarks, history, ancestors, expandQueries && result.expandQueries);
+            if (result.visitTimes.size() == result.items.size())
+                child.title = (child.title.empty() ? child.url : child.title) + " — " + FormatBookmarkVisitTime(result.visitTimes[index]);
+            shown.children.push_back(std::move(child));
+        }
+        ancestors.pop_back();
+        if (shown.children.empty()) note(result.error.empty() ? "No results" : result.error);
+        return shown;
+    }
+    for (const auto& child : node.children)
+        shown.children.push_back(ExpandForMenu(child, bookmarks, history, ancestors, expandQueries));
+    return shown;
+}
+}
+
+BookmarkNode BookmarkMenuFolder(const BookmarkNode& folder, const Bookmarks& bookmarks, const std::vector<PageRecord>& history)
+{
+    std::vector<std::string> ancestors;
+    return ExpandForMenu(folder, bookmarks, history, ancestors, true);
+}
+
+std::vector<std::string> SmartFolderPages(const BookmarkNode& folder, const Bookmarks& bookmarks, const std::vector<PageRecord>& history)
+{
+    std::vector<std::string> urls;
+    if (!IsBookmarkQueryURL(folder.url)) return urls;
+    for (const auto& item : QueryBookmarks(folder.url, bookmarks, history, folder.origin).items) {
+        if (urls.size() >= 50) break;
+        if (item.folder || item.separator || item.url.empty() || IsBookmarkQueryURL(item.url) || IsBookmarkletURL(item.url)) continue;
+        urls.push_back(item.url);
+    }
+    return urls;
+}
 }

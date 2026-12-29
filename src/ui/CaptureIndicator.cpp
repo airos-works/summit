@@ -131,7 +131,7 @@ public:
             show->SetTarget(window);
             menu->AddItem(show);
             const bool screenOnly = tab.GetBool("screen", false) && !tab.GetBool("camera", false) && !tab.GetBool("microphone", false);
-            auto* stop = new BMenuItem(screenOnly ? "    Stop Sharing" : "    Stop", action("stop"));
+            auto* stop = new BMenuItem(screenOnly ? "    Stop sharing" : "    Stop", action("stop"));
             stop->SetTarget(window);
             menu->AddItem(stop);
         }

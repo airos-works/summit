@@ -331,9 +331,9 @@ void RegisterMcpSystemTools(mcp::Server& server, const std::shared_ptr<McpContex
         }});
 
     server.Add({"task_manager",
-        "Window › Task Manager's rows (#640): each of Summit's processes with the tabs (\"WINDOW.TAB\") and other "
+        "Window › Task manager's rows (#640): each of Summit's processes with the tabs (\"WINDOW.TAB\") and other "
         "pages (extensions' background pages, workers) it serves, its CPU over sample_ms as a percentage of one core, "
-        "and its resident memory; unloaded tabs last. Whether Energy Saver saves now.",
+        "and its resident memory; unloaded tabs last. Whether energy saver saves now.",
         Schema().Integer("sample_ms", "Measuring time (100-10000, default 1000)"),
         [](const Json& arguments) {
             const bigtime_t sample = mcp::IntegerArgument(arguments, "sample_ms", 1000, 100, 10000) * 1000;
@@ -622,7 +622,7 @@ void RegisterMcpSystemTools(mcp::Server& server, const std::shared_ptr<McpContex
             if (!name.empty()) {
                 if (name.find('/') != std::string::npos) throw ToolError("a file name, not a path");
                 const std::string report = ReadFile(std::string(desktop.Path()) + "/" + name, 32 * 1024 * 1024);
-                if (report.empty()) throw ToolError("no report " + name + " on the Desktop");
+                if (report.empty()) throw ToolError("no report " + name + " on the desktop");
                 return ToolResult::Text(mcp::Truncate(report, size_t(mcp::IntegerArgument(arguments, "max_bytes", 200000, 1000, 16 << 20))));
             }
             BDirectory folder(desktop.Path());

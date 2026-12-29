@@ -1,4 +1,5 @@
 #pragma once
+#include "BrowsingKind.h"
 #include "core/ContentBlocker.h"
 #include <atomic>
 #include <chrono>
@@ -44,21 +45,46 @@ public:
     // finding them (about 70 ms on a desktop, more on a phone) stays out of
     // the start's way.
     virtual bool TrackerHostsAfterFirstLoad() const { return false; }
+    // The first page wants to load and the hosts are on their way: its
+    // requests to other hosts may wait for them, for a moment (#865). On the
+    // thread that calls PageLoadStarted.
+    virtual void TrackerHostsFollow() { }
     // A text built into the application (resources/content-blocker):
     // "picker", "procedural", "scriptlets", "redirects", "generic", or a
     // bundled list by name; empty when missing. Any thread.
     virtual std::string BuiltInText(const std::string& name) = 0;
     // The system's preferred languages ("de", "pt_BR"), first the first.
     virtual std::vector<std::string> Languages() = 0;
+    // The profile's folder for compiled lists. With another name than before,
+    // the old ones are not used and are removed after the start.
+    virtual std::string StoreName() const { return "Store"; }
     // Lists compiled ahead of the first start (Windows: Setup, #599; the
     // others: the packages, #747), as a ContentBlocker folder (settings.json
     // and Store/); a new profile starts with copies of them. Empty when there
-    // are none. Asked once, on the service's thread, for a new profile only.
+    // are none. Asked on the service's thread, for a new profile and for one
+    // none of whose compiled lists can be used (after an update).
     virtual std::filesystem::path PreparedLists() const { return { }; }
-    // Puts them in a new profile's store and says what is in them
+    // Puts them in the profile's store and says what is in them
     // (settings.json's text). Android, whose lists are in the APK, writes
     // them there itself.
     virtual bool InstallPrepared(const std::filesystem::path& store, std::string& settings);
+    // The prepared lists and the profile are the same user's, usually on one
+    // disk: link the files instead of copying them (Windows, #797: 44 MB held
+    // up a new profile's first page). Where that fails they are copied.
+    virtual bool LinkPrepared() const { return false; }
+    // The lists were converted or indexed, which takes hundreds of megabytes
+    // with every list on, and that is free again: gives it back to the system
+    // where the C library keeps it (#979). The service's thread.
+    virtual void ReturnFreeMemory() { }
+    // How many bytes of lists' text this device can prepare at one time (one
+    // group's lists, #1000). Lists that do not fit are left out; the ones
+    // that are on from the start and the user's own filters never are.
+    // 0: no limit.
+    virtual uint64_t LargestListText() const { return 0; }
+    // Whether the last run may have ended because of what it did itself (out
+    // of memory, a crash). False when the system knows another reason, such
+    // as the user closing Summit.
+    virtual bool MayHaveFailed() const { return true; }
     // Removes what an earlier compile cut short left outside the store (the
     // service's thread, once, some time after the start).
     virtual void RemoveLeftovers() { }
@@ -111,9 +137,9 @@ public:
     // Before the engine goes.
     void Stop();
     // Compiling lists ahead (#599, #747): once Stop() returned, leaves in
-    // directory only what PreparedLists() needs: the groups' keys and the
-    // compiled lists, without the copy of their JSON the engine keeps in
-    // each file and does not read. False: nothing usable there.
+    // directory only what PreparedLists() needs: the groups' keys, the files'
+    // hashes and the compiled lists, without the copy of their JSON the
+    // engine keeps in each file and does not read. False: nothing usable there.
     static bool FinishPrepared(const std::filesystem::path& directory);
     // Whether the start's lists are in use (looked up, copied from
     // PreparedLists() or compiled) or none are wanted; true when the service
@@ -155,6 +181,8 @@ public:
         size_t rules = 0;
         // Why the last download failed (the last good copy stays in use).
         std::string error;
+        // Why an enabled list is not in use (#1000); empty when it is.
+        std::string leftOut;
     };
     std::vector<ListState> Lists() const;
     // Turns a catalogue list or an added one on or off; the lists are
@@ -216,10 +244,10 @@ public:
     // url before it is requested, and its title; empty when none does. Not
     // when the user chose to visit the site anyway (SetPageAllowed), its
     // blocker is off (SetPageSitesOff), or the lists are not in use for the
-    // page: privateSession says whose page it is, or nothing when that is
+    // page: kind says whose page it is, or nothing when that is
     // not known (air/OS's engine check: the lists apply when any session
-    // uses them, and the window lets a page through for a session that does
-    // not, PassPageBriefly). Any thread; a few microseconds.
+    // uses them, ordinary windows' choices count, and the window lets a page
+    // through for a session that does not use them, PassPageBriefly). Any thread; a few microseconds.
     struct PageBlock {
         std::string list, title;
         // A security list's (Badware risks, the malware and phishing URL
@@ -227,15 +255,16 @@ public:
         bool dangerous = false;
         bool empty() const { return list.empty(); }
     };
-    PageBlock PageBlockedBy(const std::string& url, std::optional<bool> privateSession = std::nullopt) const;
+    PageBlock PageBlockedBy(const std::string& url, std::optional<BrowsingKind> kind) const;
     // A PageBlock's list and title for a list's name.
     PageBlock PageBlockOf(const std::string& list) const;
     // The warning's Visit This Site Anyway: the site's (CrossSiteCookieSite)
     // pages are not stopped again, as long as the profile keeps it
-    // (settings.json, "pagesAllowed") for a normal session, until private
-    // sessions end (SetPrivateSessions(false)) for a private one. allowed
-    // false forgets it (the shield panel's Forget).
-    void SetPageAllowed(const std::string& url, bool privateSession, bool allowed = true);
+    // (settings.json, "pagesAllowed") for an ordinary window, until the last
+    // window of the kind closes (WindowsClosed) for a private or a Tor one.
+    // allowed false forgets it, whatever the kind (the shield panel's Forget).
+    void SetPageAllowed(const std::string& url, BrowsingKind, bool allowed = true);
+    void WindowsClosed(BrowsingKind);
     // Forget This Site: the choices settings.json keeps for a registrable
     // domain and its hosts (pagesAllowed, embedSites).
     void ForgetSite(const std::string& site);
@@ -313,10 +342,12 @@ private:
     void Run();
     // Brings the enabled lists that ask for it up to date (all of them, or
     // the one named); true when one changed.
-    bool UpdateLists(bool all, const std::string& only);
+    bool UpdateLists(bool all, const std::set<std::string>& only);
     // On a warm start, check the keys while reading the lists for the
     // index. Defer actual conversion and compilation if any key changed.
     using ListTexts = std::map<std::string, std::string>;
+    void CompileOwnFirst(std::unique_lock<std::mutex>&);
+    void DropOwnFirst();
     bool Rebuild(std::unique_lock<std::mutex>&, ListTexts* checkOnly = nullptr);
     // The main group (myFilters) sets pageExceptions to its lists' page-wide
     // exceptions; the other groups convert them as one more list of theirs
@@ -332,12 +363,21 @@ private:
     // Looks up the lists compiled before (this or an earlier start) and
     // applies them; false when one is missing.
     bool UseCompiled(std::unique_lock<std::mutex>&);
-    // A new profile: copies the platform's PreparedLists() in; false when
-    // there are none.
+    std::filesystem::path Store() const;
+    // Copies the platform's PreparedLists() into a profile without compiled
+    // lists; false when there are none.
     bool UsePrepared(std::unique_lock<std::mutex>&);
+    // Whether one of them is damaged; its group's key is cleared then.
+    bool PreparedDamaged(std::unique_lock<std::mutex>&);
     // The text of a list: the downloaded copy, else the built-in one.
     std::string ListText(const contentblocker::FilterList&) const;
     std::vector<contentblocker::FilterList> EnabledLists() const;
+    // Without those that are left out. fMutex held.
+    std::vector<contentblocker::FilterList> UsedLists() const;
+    // The most bytes of lists' text to prepare for a group: the platform's
+    // limit, or a lower one after an attempt that ended Summit; 0: no limit.
+    // fMutex held.
+    uint64_t LargestText(const std::string& prefix) const;
     const contentblocker::Resources& Resources();
     // Waits for the engine's answer to request; false when it failed.
     bool WaitForEngine(std::unique_lock<std::mutex>&, uint64_t request, std::string& error, int64_t* size = nullptr, double* seconds = nullptr);
@@ -349,6 +389,9 @@ private:
     void Apply();
     void LoadSettings();
     void SaveSettings();
+    // Forgets what was learnt when one of these is turned on again: the user
+    // asks for another try. fMutex held.
+    void TryAgain(const std::string& name);
 
     std::unique_ptr<ContentBlockerPlatform> fPlatform;
     std::filesystem::path fDirectory;
@@ -364,7 +407,9 @@ private:
     mutable std::mutex fMutex;
     std::condition_variable fWake;
     bool fUpdateRequested = false, fListsChanged = false;
-    std::string fUpdateOnly;
+    // The lists asked for by name since the last round; every list with fUpdateAll.
+    std::set<std::string> fUpdateOnly;
+    bool fUpdateAll = false;
     uint64_t fNextRequest = 1;
     struct Answer {
         std::string error;
@@ -373,9 +418,37 @@ private:
     };
     std::map<uint64_t, Answer> fAnswers;
     std::map<std::string, Compiled> fCompiled;
+    // Preparing the lists can need more memory than there is, and the system
+    // then ends Summit (#970, #1000). The group being prepared is therefore
+    // saved before; found at a start, it is what must not be tried again.
+    struct Attempt {
+        std::string group, key;
+        uint64_t bytes = 0;
+        bool optional = false; // with lists that could be left out
+    };
+    std::optional<Attempt> fAttempt;
+    // The group whose preparation the last run did not end: its new lists may
+    // be there in part.
+    std::string fBrokenOff;
+    // By group: bytes of text not to reach again, and the key of lists that
+    // could not be prepared though there was nothing to leave out.
+    std::map<std::string, uint64_t> fTextLimits;
+    std::map<std::string, std::string> fFailedKeys;
+    // Lists that are on from the start get a second try: Summit may have been
+    // ended for another reason.
+    std::map<std::string, std::string> fTriedKeys;
+    enum class LeftOut { Device, Attempt };
+    std::map<std::string, LeftOut> fLeftOut;
+    // A new profile's prepared lists that are still to be compared with their
+    // hashes.
+    struct Prepared {
+        std::string group, key, identifier, hash;
+    };
+    std::vector<Prepared> fPrepared;
     bool fActive = false;
     std::string fActivity, fError;
     int64_t fLastCheck = 0;
+    bool fSettingsUnreadable = false; // they are there: not written over
     double fConvertSeconds = 0, fCompileSeconds = 0;
     std::map<std::string, Source> fSources;
     std::map<std::string, contentblocker::ListInfo> fInfo;
@@ -402,7 +475,8 @@ private:
     // are.
     mutable std::mutex fPageMutex;
     std::shared_ptr<const contentblocker::DocumentBlocks> fPages;
-    std::set<std::string> fPagesAllowed, fPagesAllowedPrivate, fPageSitesOff;
+    std::set<std::string> fPagesAllowed, fPageSitesOff;
+    PerBrowsingKind<std::set<std::string>> fPagesAllowedHere; // private and Tor windows'
     std::map<std::string, std::chrono::steady_clock::time_point> fPagesPassed;
     std::thread fThread;
 };

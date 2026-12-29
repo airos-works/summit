@@ -38,7 +38,7 @@ using nlohmann::json;
 constexpr uint32 kListClicked = 'aflc';
 // Scripting, for tests ('ALTB' with "index" as int32), as PasskeyAutofill.
 constexpr uint32 kScriptedChoice = 'ALTB';
-constexpr const char* kSettingsRow = "AutoFill Settings…";
+constexpr const char* kSettingsRow = "AutoFill settings…";
 
 // Cards are filled only into pages whose connection is private: https, the
 // computer itself, or a file. SUMMIT_AUTOFILL_INSECURE_CARDS=1 allows any
@@ -333,7 +333,9 @@ void BrowserWindow::AutoFillScriptMessage(Tab& tab, const BMessage& message)
         // address has anything for it. Private windows offer them too, as
         // they do saved addresses; they only never add to them.
         if (fAutoFill->entries.empty() && !historyName.empty() && formHistory) {
-            fAutoFill->entries = autofill::HistoryEntries(fShared->Forms().Values(historyName, fAutoFill->site));
+            fAutoFill->entries = autofill::HistoryEntries(fShared->WithForms(tab.container, [&](const FormHistory& forms) {
+                return forms.Values(historyName, fAutoFill->site);
+            }));
             fAutoFill->history = historyName;
             fAutoFill->kind = "history";
         }
@@ -360,7 +362,7 @@ void BrowserWindow::AutoFillScriptMessage(Tab& tab, const BMessage& message)
             if (values.size() >= 50) break;
         }
         if (!values.empty()) {
-            fShared->Forms().Remember(autofill::HostOf(origin), values, std::time(nullptr));
+            fShared->WithForms(tab.container, [&](FormHistory& forms) { forms.Remember(autofill::HostOf(origin), values, std::time(nullptr)); });
             std::fprintf(stderr, "Summit: form history noted %zu value%s\n", values.size(), values.size() == 1 ? "" : "s");
         }
     }
@@ -652,7 +654,8 @@ bool BrowserWindow::AutoFillKey(const BMessage& message)
         if (!(modifiers & B_SHIFT_KEY) || fAutoFill->history.empty() || row < 0 || row >= static_cast<int32>(fAutoFill->shown.size()))
             return false;
         const size_t index = fAutoFill->shown[row];
-        fShared->Forms().Remove(fAutoFill->history, fAutoFill->entries[index].match);
+        const auto* tab = FindTabByID(fAutoFill->tab);
+        fShared->WithForms(tab ? tab->container : 0, [&](FormHistory& forms) { forms.Remove(fAutoFill->history, fAutoFill->entries[index].match); });
         std::fprintf(stderr, "Summit: form history value removed\n");
         fAutoFill->entries.erase(fAutoFill->entries.begin() + index);
         RefreshAutoFillList();
@@ -712,14 +715,14 @@ bool BrowserWindow::AutoFillNotice(const Tab& tab)
             : "Save this address for AutoFill? " + what;
     } else
         text = (pending.cardUpdate ? "Update the saved card " : "Save the card ") + MaskedCard(*pending.card) + " for AutoFill?";
-    if (pending.card) text += " Summit keeps cards in the Haiku key store, without the security code.";
+    if (pending.card) text += " Summit keeps cards in the " SUMMIT_KEY_STORE ", without the security code.";
     auto answer = [&](int32 which) {
         auto* message = new BMessage(kAutoFillBarAnswer);
         message->AddInt64("tab", tab.id);
         message->AddInt32("which", which);
         return message;
     };
-    fNoticeBar->SetNotice(text, {{!pending.address && pending.cardUpdate ? "Update" : "Save", answer(0)}, {"Not Now", answer(1)}});
+    fNoticeBar->SetNotice(text, {{!pending.address && pending.cardUpdate ? "Update" : "Save", answer(0)}, {"Not now", answer(1)}});
     return true;
 }
 

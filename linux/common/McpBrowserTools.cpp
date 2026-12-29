@@ -300,11 +300,17 @@ void RegisterBrowserTools(mcp::Server& server, Browser& browser)
             const std::string path = mcp::StringArgument(arguments, "path", "");
             if (action != "list" && path.empty())
                 throw ToolError(action + " needs a path");
-            return ToolResult::Data(Sync([b, action, path] {
-                if (action == "import")
-                    return Json { { "message", b->importBookmarks(path) } };
-                if (action == "export")
-                    return Json { { "message", b->exportBookmarks(path) }, { "path", path } };
+            if (action == "import" || action == "export")
+                return ToolResult::Data(OnMain([b, action, path](auto reply, auto) {
+                    auto told = [reply, action, path](std::string message) {
+                        Json answer { { "message", message } };
+                        if (action == "export")
+                            answer["path"] = path;
+                        reply(answer);
+                    };
+                    action == "import" ? b->importBookmarks(path, told) : b->exportBookmarks(path, told);
+                }, 60000));
+            return ToolResult::Data(Sync([b] {
                 const auto& bookmarks = b->profile().bookmarks;
                 return Json { { "bookmarks", bookmarks.Count() }, { "folders", bookmarks.FolderCount() },
                     { "separators", bookmarks.SeparatorCount() }, { "bar", BookmarkJson(bookmarks.Bar()) },
@@ -435,7 +441,7 @@ void RegisterBrowserTools(mcp::Server& server, Browser& browser)
                     certificates.push_back(certificate.host);
                 return Json { { "homeURL", profile.homeURL }, { "searchEngine", profile.searchEngine }, { "restoreSession", profile.restoreSession },
                     { "interfaceStyle", profile.interfaceStyle }, { "verticalTabs", profile.verticalTabs }, { "showBookmarksBar", profile.showBookmarksBar },
-                    { "bookmarks", profile.bookmarks.Count() }, { "history", profile.history.size() }, { "siteZoom", profile.siteZoom },
+                    { "bookmarks", profile.bookmarks.Count() }, { "history", profile.history.size() }, { "containersWithOwnHistory", b->historySources().size() - 1 }, { "siteZoom", profile.siteZoom },
                     { "sitePermissions", sites }, { "protocolHandlers", handlers }, { "trustedCertificates", certificates },
                     { "privacy", { { "preventCrossSiteTracking", profile.preventCrossSiteTracking },
                                      { "crossSiteCookieSites", profile.crossSiteCookieSites },
@@ -732,7 +738,8 @@ void RegisterBrowserTools(mcp::Server& server, Browser& browser)
                 if (name.empty()) {
                     std::string text;
                     for (const char* program : kNames) {
-                        const auto output = Run({ "coredumpctl", "--no-pager", "-r", "list", program }, 20);
+                        // The journal has a program's name as the kernel keeps it: 15 letters ("WPENetworkProce").
+                        const auto output = Run({ "coredumpctl", "--no-pager", "-r", "list", std::string(program).substr(0, 15) }, 20);
                         if (output.ran && output.status == 0)
                             text += output.text;
                     }

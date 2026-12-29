@@ -1,4 +1,5 @@
 #include "ExtensionShortcutsWindow.h"
+#include "FontSize.h"
 #if SUMMIT_MODERN_WEBKIT
 #include "ExtensionInstaller.h"
 #include "ExtensionShortcuts.h"
@@ -21,17 +22,10 @@ public:
     explicit CommandRow(size_t index) : index(index) { }
     size_t index;
 };
-std::string CommandLabel(const ExtensionCommandBinding& binding)
-{
-    const bool action = binding.command == "_execute_action" || binding.command == "_execute_browser_action"
-        || binding.command == "_execute_page_action";
-    if (action) return "Open " + ExtensionDisplayText(binding.extensionName) + " (its toolbar button)";
-    return ExtensionDisplayText(binding.description.empty() ? binding.command : binding.description);
-}
 }
 
 ExtensionShortcutsWindow::ExtensionShortcutsWindow(BMessenger owner, std::shared_ptr<std::atomic<unsigned>> windows)
-    : BWindow(BRect(180, 160, 940, 600), "Keyboard Shortcuts — Summit", B_TITLED_WINDOW,
+    : BWindow(BRect(180, 160, 940, 600), "Keyboard shortcuts — Summit", B_TITLED_WINDOW,
         B_ASYNCHRONOUS_CONTROLS | B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE)
     , fOwner(owner), fWindows(std::move(windows))
 {
@@ -40,16 +34,16 @@ ExtensionShortcutsWindow::ExtensionShortcutsWindow(BMessenger owner, std::shared
     title->SetFont(be_bold_font);
     auto* hint = new BStringView("shortcuts-hint", "Summit's own shortcuts come first; keys they use do nothing for an extension.");
     fList = new BColumnListView("extension-shortcuts", B_NAVIGABLE, B_FANCY_BORDER, true);
-    fList->AddColumn(new BStringColumn("Extension", 160, 80, 400, B_TRUNCATE_END), kExtensionColumn);
-    fList->AddColumn(new BStringColumn("Command", 250, 80, 600, B_TRUNCATE_END), kCommandColumn);
-    fList->AddColumn(new BStringColumn("Keys", 130, 60, 300, B_TRUNCATE_END), kKeysColumn);
-    fList->AddColumn(new BStringColumn("Note", 200, 60, 600, B_TRUNCATE_END), kNoteColumn);
+    fList->AddColumn(new BStringColumn("Extension", Scaled(160), Scaled(80), Scaled(400), B_TRUNCATE_END), kExtensionColumn);
+    fList->AddColumn(new BStringColumn("Command", Scaled(250), Scaled(80), Scaled(600), B_TRUNCATE_END), kCommandColumn);
+    fList->AddColumn(new BStringColumn("Keys", Scaled(130), Scaled(60), Scaled(300), B_TRUNCATE_END), kKeysColumn);
+    fList->AddColumn(new BStringColumn("Note", Scaled(200), Scaled(60), Scaled(600), B_TRUNCATE_END), kNoteColumn);
     fList->SetSelectionMessage(new BMessage(selected));
     fList->SetInvocationMessage(new BMessage(change));
-    fList->SetExplicitMinSize(BSize(620, 220));
+    fList->SetExplicitMinSize(ScaledListSize(620, 220));
     fChange = new BButton("shortcut-change", "Change…", new BMessage(change));
     fClear = new BButton("shortcut-clear", "Clear", new BMessage(clear));
-    fReset = new BButton("shortcut-reset", "Reset to Default", new BMessage(reset));
+    fReset = new BButton("shortcut-reset", "Reset to default", new BMessage(reset));
     fStatus = new BStringView("shortcut-status", "");
     fStatus->SetTruncation(B_TRUNCATE_END);
     BLayoutBuilder::Group<>(this, B_VERTICAL, 10)
@@ -96,13 +90,9 @@ void ExtensionShortcutsWindow::Refresh()
         const auto& binding = fBindings[i];
         auto* row = new CommandRow(i);
         row->SetField(new BStringField(ExtensionDisplayText(binding.extensionName).c_str()), kExtensionColumn);
-        row->SetField(new BStringField(CommandLabel(binding).c_str()), kCommandColumn);
+        row->SetField(new BStringField(ExtensionCommandLabel(binding).c_str()), kCommandColumn);
         row->SetField(new BStringField(binding.keys ? ExtensionShortcuts::Label(*binding.keys).c_str() : "None"), kKeysColumn);
-        std::string note = binding.conflict;
-        if (note.empty() && binding.shortcut != binding.suggested)
-            note = binding.suggested.empty() ? "Set in Summit" : "Its own: " + (ParseExtensionShortcut(binding.suggested)
-                ? ExtensionShortcuts::Label(*ParseExtensionShortcut(binding.suggested)) : binding.suggested);
-        row->SetField(new BStringField(note.c_str()), kNoteColumn);
+        row->SetField(new BStringField(ExtensionKeysNote(binding, ExtensionShortcuts::Label).c_str()), kNoteColumn);
         fList->AddRow(row);
         if (binding.extension == extension && binding.command == command) select = row;
     }
@@ -136,16 +126,10 @@ void ExtensionShortcutsWindow::Capture(const BMessage& keyDown)
             + ", and Shift if you like, with a letter, a digit, an arrow, Comma, Period or Space, or a function key.").c_str());
         return;
     }
-    if (const auto browser = ExtensionShortcuts::Default().BrowserUses(*keys); !browser.empty()) {
-        fStatus->SetText(("Summit uses " + ExtensionShortcuts::Label(*keys) + " for " + browser + ". Press other keys.").c_str());
+    if (const auto problem = ExtensionKeysProblem(fBindings, *binding, *keys,
+            [](const auto& keys) { return ExtensionShortcuts::Default().BrowserUses(keys); }, ExtensionShortcuts::Label); !problem.empty()) {
+        fStatus->SetText(problem.c_str());
         return;
-    }
-    for (const auto& other : fBindings) {
-        if (&other != binding && other.keys && other.conflict.empty() && *other.keys == *keys) {
-            fStatus->SetText((ExtensionDisplayText(other.extensionName) + " uses " + ExtensionShortcuts::Label(*keys)
-                + " for " + CommandLabel(other) + ". Press other keys.").c_str());
-            return;
-        }
     }
     fCapturing = false;
     BMessage request(kExtensionSetShortcut);
@@ -182,7 +166,7 @@ void ExtensionShortcutsWindow::MessageReceived(BMessage* message)
         case change:
             if (const auto* binding = Selected()) {
                 fCapturing = true;
-                fStatus->SetText(("Press the new keys for " + CommandLabel(*binding) + ", or Escape to keep them.").c_str());
+                fStatus->SetText(("Press the new keys for " + ExtensionCommandLabel(*binding) + ", or Escape to keep them.").c_str());
                 Render();
             }
             return;

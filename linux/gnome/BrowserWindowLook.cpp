@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <pango/pangocairo.h>
 #include <string>
 #include <vector>
 
@@ -17,6 +18,20 @@ using summit::desktop::MediaCard;
 using summit::desktop::Tab;
 
 namespace summit::gnome {
+
+std::vector<std::string> FontFamilies()
+{
+    PangoFontFamily** families = nullptr;
+    int count = 0;
+    pango_font_map_list_families(pango_cairo_font_map_get_default(), &families, &count);
+    std::vector<std::string> names;
+    for (int i = 0; i < count; ++i)
+        names.emplace_back(pango_font_family_get_name(families[i]));
+    g_free(families);
+    std::sort(names.begin(), names.end());
+    names.erase(std::unique(names.begin(), names.end()), names.end());
+    return names;
+}
 
 namespace {
 
@@ -120,9 +135,18 @@ GtkWidget* NewCard(const MediaCard& card)
     gtk_widget_set_margin_top(top, 6);
     gtk_widget_set_margin_start(top, 6);
     gtk_widget_set_margin_end(top, 4);
+    // The picture and the titles show the tab.
+    auto* show = gtk_button_new();
+    gtk_widget_add_css_class(show, "flat");
+    gtk_widget_set_hexpand(show, TRUE);
+    gtk_actionable_set_action_name(GTK_ACTIONABLE(show), "win.media-card");
+    gtk_actionable_set_action_target(GTK_ACTIONABLE(show), "s", (std::to_string(card.tab) + ":show").c_str());
+    auto* what = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_button_set_child(GTK_BUTTON(show), what);
+    gtk_box_append(GTK_BOX(top), show);
     auto* art = gtk_image_new();
     gtk_image_set_pixel_size(GTK_IMAGE(art), 40);
-    gtk_box_append(GTK_BOX(top), art);
+    gtk_box_append(GTK_BOX(what), art);
     auto* labels = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_widget_set_hexpand(labels, TRUE);
     gtk_widget_set_valign(labels, GTK_ALIGN_CENTER);
@@ -137,24 +161,9 @@ GtkWidget* NewCard(const MediaCard& card)
     gtk_widget_add_css_class(artist, "dim-label");
     gtk_box_append(GTK_BOX(labels), title);
     gtk_box_append(GTK_BOX(labels), artist);
-    gtk_box_append(GTK_BOX(top), labels);
+    gtk_box_append(GTK_BOX(what), labels);
     if (!card.call)
         gtk_box_append(GTK_BOX(top), CardButton("window-close-symbolic", "Hide", card.tab, "close"));
-    // A click on the picture or the titles shows the tab.
-    auto* click = gtk_gesture_click_new();
-    g_object_set_data_full(G_OBJECT(click), "summit-target", g_strdup((std::to_string(card.tab) + ":show").c_str()), g_free);
-    g_signal_connect(click, "released", G_CALLBACK(+[](GtkGestureClick* gesture, int, double, double, gpointer) {
-        auto* target = static_cast<const char*>(g_object_get_data(G_OBJECT(gesture), "summit-target"));
-        gtk_widget_activate_action(gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(gesture)), "win.media-card", "s", target);
-    }), nullptr);
-    gtk_widget_add_controller(art, GTK_EVENT_CONTROLLER(click));
-    click = gtk_gesture_click_new();
-    g_object_set_data_full(G_OBJECT(click), "summit-target", g_strdup((std::to_string(card.tab) + ":show").c_str()), g_free);
-    g_signal_connect(click, "released", G_CALLBACK(+[](GtkGestureClick* gesture, int, double, double, gpointer) {
-        auto* target = static_cast<const char*>(g_object_get_data(G_OBJECT(gesture), "summit-target"));
-        gtk_widget_activate_action(gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(gesture)), "win.media-card", "s", target);
-    }), nullptr);
-    gtk_widget_add_controller(labels, GTK_EVENT_CONTROLLER(click));
     gtk_box_append(GTK_BOX(widget), top);
     g_object_set_data(G_OBJECT(widget), "title", title);
     g_object_set_data(G_OBJECT(widget), "artist", artist);
@@ -211,7 +220,9 @@ void BrowserWindow::installLookActions()
     auto* tweaks = g_simple_action_new("page-tweaks", nullptr);
     g_signal_connect(tweaks, "activate", G_CALLBACK(+[](GSimpleAction*, GVariant*, BrowserWindow* self) {
         if (self->fTweaks && gtk_widget_get_visible(self->fTweaks))
-            self->withChrome([self] { gtk_menu_button_popup(GTK_MENU_BUTTON(self->fTweaks)); });
+            self->withChrome([self] {
+                self->revealSlot(self->fTweaks, [self] { gtk_menu_button_popup(GTK_MENU_BUTTON(self->fTweaks)); });
+            });
     }), this);
     g_action_map_add_action(G_ACTION_MAP(fWindow), G_ACTION(tweaks));
     g_object_unref(tweaks);
@@ -232,8 +243,8 @@ GtkWidget* BrowserWindow::buildTweaksButton()
 {
     installLookActions();
     fTweaks = gtk_menu_button_new();
-    gtk_menu_button_set_icon_name(GTK_MENU_BUTTON(fTweaks), "preferences-desktop-appearance-symbolic");
-    gtk_widget_set_tooltip_text(fTweaks, "Page Tweaks: this site's look");
+    gtk_menu_button_set_icon_name(GTK_MENU_BUTTON(fTweaks), "applications-graphics-symbolic");
+    gtk_widget_set_tooltip_text(fTweaks, "Page Tweaks");
     gtk_menu_button_set_create_popup_func(GTK_MENU_BUTTON(fTweaks), [](GtkMenuButton* button, gpointer data) {
         auto* self = static_cast<BrowserWindow*>(data);
         gtk_menu_button_set_popover(button, self->buildTweaksPanel());
@@ -259,7 +270,14 @@ GtkWidget* BrowserWindow::buildTweaksPanel()
     adw_clamp_set_maximum_size(ADW_CLAMP(clamp), 420);
     adw_clamp_set_tightening_threshold(ADW_CLAMP(clamp), 420);
     adw_clamp_set_child(ADW_CLAMP(clamp), box);
-    gtk_popover_set_child(GTK_POPOVER(popover), clamp);
+    // It scrolls where the screen is not high enough: a popover with no room
+    // does not open.
+    auto* scrolled = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scrolled), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_propagate_natural_width(GTK_SCROLLED_WINDOW(scrolled), TRUE);
+    gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(scrolled), TRUE);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scrolled), clamp);
+    gtk_popover_set_child(GTK_POPOVER(popover), scrolled);
     auto* site = gtk_label_new(host.empty() ? "Page Tweaks are for websites (http and https pages)." : host.c_str());
     gtk_widget_add_css_class(site, "title-4");
     gtk_label_set_xalign(GTK_LABEL(site), 0);
@@ -289,17 +307,9 @@ GtkWidget* BrowserWindow::buildTweaksPanel()
     auto* fonts = gtk_string_list_new(nullptr);
     gtk_string_list_append(fonts, "The page's own");
     {
-        PangoFontFamily** families = nullptr;
-        int count = 0;
-        pango_context_list_families(gtk_widget_get_pango_context(fWindow), &families, &count);
-        std::vector<std::string> names;
-        for (int i = 0; i < count && names.size() < 400; ++i)
-            names.emplace_back(pango_font_family_get_name(families[i]));
-        g_free(families);
-        std::sort(names.begin(), names.end());
-        names.erase(std::unique(names.begin(), names.end()), names.end());
-        for (const auto& name : names)
-            gtk_string_list_append(fonts, name.c_str());
+        const auto names = FontFamilies();
+        for (size_t i = 0; i < names.size() && i < 400; ++i)
+            gtk_string_list_append(fonts, names[i].c_str());
     }
     auto* font = adw_combo_row_new();
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(font), "Font");
@@ -386,13 +396,56 @@ GtkWidget* BrowserWindow::buildTweaksPanel()
     gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(cssScroll), 80);
     gtk_widget_add_css_class(cssScroll, "card");
     gtk_box_append(GTK_BOX(box), cssScroll);
+    auto* script = gtk_text_view_new();
+    auto* label = gtk_label_new("JavaScript for this site (only use code you trust)");
+    gtk_label_set_wrap(GTK_LABEL(label), TRUE);
+    gtk_label_set_xalign(GTK_LABEL(label), 0);
+    gtk_box_append(GTK_BOX(box), label);
+    gtk_text_view_set_monospace(GTK_TEXT_VIEW(script), TRUE);
+    gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(script), GTK_WRAP_WORD_CHAR);
+    gtk_text_view_set_editable(GTK_TEXT_VIEW(script), saved);
+    gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(script)), tweak.script.c_str(), -1);
+    auto* code = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(code), script);
+    gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(code), 80);
+    gtk_box_append(GTK_BOX(box), code);
+    auto* enable = gtk_check_button_new_with_label("Run on this device");
+    auto* inPrivate = gtk_check_button_new_with_label("Also in private windows");
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(enable), tweak.runScript);
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(inPrivate), tweak.runInPrivate);
+    auto* run = gtk_button_new_with_label("Apply script");
+    for (auto* control : { enable, inPrivate, run }) {
+        gtk_widget_set_sensitive(control, saved);
+        gtk_box_append(GTK_BOX(box), control);
+    }
+    auto* error = gtk_label_new(nullptr);
+    gtk_label_set_wrap(GTK_LABEL(error), TRUE);
+    gtk_label_set_wrap_mode(GTK_LABEL(error), PANGO_WRAP_WORD_CHAR);
+    gtk_box_append(GTK_BOX(box), error);
+    g_object_set_data(G_OBJECT(popover), "summit-script-error", error);
+    g_object_set_data(G_OBJECT(run), "body", script);
+    g_object_set_data(G_OBJECT(run), "enabled", enable);
+    g_object_set_data(G_OBJECT(run), "private", inPrivate);
+    g_object_set_data_full(G_OBJECT(run), "host", g_strdup(host.c_str()), g_free);
+    g_signal_connect(run, "clicked", G_CALLBACK(+[](GtkButton* button, BrowserWindow* self) {
+        auto get = [button](const char* key) { return g_object_get_data(G_OBJECT(button), key); };
+        auto* buffer = gtk_text_view_get_buffer(GTK_TEXT_VIEW(get("body")));
+        GtkTextIter start;
+        GtkTextIter end;
+        gtk_text_buffer_get_bounds(buffer, &start, &end);
+        g_autofree char* text = gtk_text_buffer_get_text(buffer, &start, &end, FALSE);
+        if (auto* tab = self->fModel ? self->fModel->find(self->fTweaksTab) : nullptr)
+            browser().look().saveSiteScript(*tab, static_cast<const char*>(get("host")), text ? text : "",
+                gtk_check_button_get_active(GTK_CHECK_BUTTON(get("enabled"))),
+                gtk_check_button_get_active(GTK_CHECK_BUTTON(get("private"))));
+    }), this);
     auto* buttons = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     auto* reset = gtk_button_new_with_label("Reset Site");
     gtk_widget_add_css_class(reset, "destructive-action");
     gtk_widget_set_sensitive(reset, saved);
     g_signal_connect(reset, "clicked", G_CALLBACK(+[](GtkButton* button, BrowserWindow* self) {
         if (Tab* tab = self->fModel ? self->fModel->find(self->fTweaksTab) : nullptr)
-            browser().look().changeTweak(*tab, [](summit::PageTweak& tweak) { tweak = { }; });
+            browser().look().resetTweak(*tab);
         // The panel shows the defaults when it opens again.
         if (auto* popover = gtk_widget_get_ancestor(GTK_WIDGET(button), GTK_TYPE_POPOVER))
             gtk_popover_popdown(GTK_POPOVER(popover));
@@ -439,6 +492,11 @@ void BrowserWindow::refreshTweaksPanel()
     Tab* tab = fModel ? fModel->find(fTweaksTab) : nullptr;
     if (!popover || !tab)
         return;
+    if (auto* error = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(popover), "summit-script-error"))) {
+        const auto message = browser().look().scriptError(*tab);
+        gtk_label_set_text(GTK_LABEL(error), message.c_str());
+        gtk_widget_set_visible(error, !message.empty());
+    }
     if (auto* edit = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(popover), "summit-edit")))
         gtk_button_set_label(GTK_BUTTON(edit), browser().look().editingText(*tab) ? "Stop Editing" : "Edit Text");
     auto* hidden = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(popover), "summit-hidden"));
@@ -537,13 +595,23 @@ GtkWidget* BrowserWindow::buildMediaButton()
     return fMediaButton;
 }
 
+// The command: the button's menu, or the first control of the cards at the
+// sidebar's foot.
+void BrowserWindow::showMediaControls()
+{
+    mediaCardsChanged();
+    if (fMediaButton && gtk_widget_get_visible(fMediaButton))
+        revealSlot(fMediaButton, [this] { gtk_menu_button_popup(GTK_MENU_BUTTON(fMediaButton)); });
+    else if (!fMediaCards || !gtk_widget_get_visible(fMediaCards) || !gtk_widget_child_focus(fMediaCards, GTK_DIR_TAB_FORWARD))
+        toast("Nothing is playing in this window's tabs.");
+}
+
 void BrowserWindow::mediaCardsChanged()
 {
     if (!fModel || !fMediaCards)
         return;
     auto cards = browser().look().mediaCards(*fModel);
-    const auto& profile = browser().profile();
-    const bool sidebar = profile.verticalTabs && !profile.verticalTabsCollapsed && fTabSidebar && gtk_widget_get_visible(fTabSidebar);
+    const bool sidebar = browser().profile().verticalTabs && !sidebarCollapsed() && fTabSidebar && gtk_widget_get_visible(fTabSidebar);
     gtk_widget_set_visible(fMediaCards, sidebar && !cards.empty());
     if (fMediaButton) {
         gtk_widget_set_visible(fMediaButton, !sidebar && !cards.empty() && !fFullscreenPage);

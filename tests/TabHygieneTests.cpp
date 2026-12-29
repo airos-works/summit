@@ -182,6 +182,7 @@ int main()
         profile.tabPreferences.pinnedClose = "unload";
         profile.tabPreferences.unreadBadgesOff = { "chat.example" };
         profile.tabPreferences.closeUnusedHours = 168;
+        profile.tabPreferences.shareAcrossWindows = true;
         profile.tabPreferences.newTabsNextToCurrent = true;
         profile.tabPreferences.returnToOpener = true;
         profile.tabPreferences.linkPreviewClick = "alt";
@@ -204,6 +205,7 @@ int main()
         Expect(read.recentlyCleaned.size() == Profile::kMaxRecentlyCleaned - 1 && read.recentlyCleaned.back().visited == 1700001000,
             "clearing recent history reaches Recently Cleaned");
         Expect(Profile().tabPreferences.pinnedClose == "reset" && Profile().tabPreferences.closeUnusedHours == 0
+            && !Profile().tabPreferences.shareAcrossWindows
             && !Profile().tabPreferences.newTabsNextToCurrent && !Profile().tabPreferences.returnToOpener
             && Profile().tabPreferences.linkPreviewClick == "shift" && Profile().tabPreferences.unreadBadges, "defaults");
     }

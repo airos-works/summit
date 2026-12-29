@@ -57,7 +57,7 @@ double LogicalScale() { return std::max(1.0, be_plain_font->Size() / 12.0); }
 class GestureLabel final : public BWindow {
 public:
     explicit GestureLabel(BWindow* owner)
-        : BWindow(BRect(0, 0, 60, 20), "Mouse Gesture", B_BORDERED_WINDOW_LOOK, B_FLOATING_SUBSET_WINDOW_FEEL,
+        : BWindow(BRect(0, 0, 60, 20), "Mouse gesture", B_BORDERED_WINDOW_LOOK, B_FLOATING_SUBSET_WINDOW_FEEL,
             B_NOT_MOVABLE | B_NOT_CLOSABLE | B_NOT_ZOOMABLE | B_NOT_MINIMIZABLE | B_NOT_RESIZABLE | B_AVOID_FRONT | B_AVOID_FOCUS | B_AUTO_UPDATE_SIZE_LIMITS)
     {
         AddToSubset(owner);
@@ -95,12 +95,60 @@ void BrowserWindow::ApplyAutoscroll(BWebKitView* view)
 
 void BrowserWindow::ReadMousePreferences()
 {
+#ifdef B_WEBKIT_HAS_WHEEL_OBSERVER
+    const bool swipe = fMouse.historySwipe;
+#endif
     const bool scrolled = mouse::Autoscrolls(fMouse, false);
     fMouse = fShared->Read([](const Profile& profile) { return profile.mouse; });
+#ifdef B_WEBKIT_HAS_WHEEL_OBSERVER
+    if (swipe != fMouse.historySwipe) {
+        FinishSwipe(false);
+        for (auto& tab : fTabs)
+            if (tab.view && tab.extensionViewOrigin.empty()) tab.view->SetWheelObserver(fMouse.historySwipe);
+    }
+#endif
     if (mouse::Autoscrolls(fMouse, false) != scrolled) {
         for (auto& tab : fTabs) ApplyAutoscroll(tab.view);
         ApplyAutoscroll(fSidebarView);
     }
+}
+
+void BrowserWindow::WheelResult(const BMessage& result)
+{
+    BMessenger view;
+    Tab* tab = result.FindMessenger("view", &view) == B_OK ? FindTab(view) : nullptr;
+    if (!tab || tab != ActiveTab() || !tab->view || result.GetUInt64("generation", 0) != tab->loadGeneration) return;
+    if (!IsActive() || !fMouse.historySwipe || !result.GetBool("fingers", false)) {
+        FinishSwipe(false);
+        return;
+    }
+    fSwipeOwner = tab->id;
+    fHistorySwipe.Result(result.GetDouble("dx", 0), result.GetDouble("dy", 0), true,
+        result.GetBool("handled", true), result.GetBool("pending", true), tab->back, tab->forward, false, system_time() / 1000);
+    const auto text = fHistorySwipe.Label();
+    if (!text.empty() && !fSwipeLabel) fSwipeLabel = new GestureLabel(this);
+    if (fSwipeLabel && fSwipeLabel->Lock()) {
+        if (!text.empty()) static_cast<GestureLabel*>(fSwipeLabel)->ShowText(text, tab->view->ConvertToScreen(tab->view->Bounds()));
+        else if (!fSwipeLabel->IsHidden()) fSwipeLabel->Hide();
+        fSwipeLabel->Unlock();
+    }
+    BMessage done(kFinishHistorySwipe);
+    done.AddUInt64("serial", ++fSwipeSerial);
+    if (!result.GetBool("pending", true))
+        BMessageRunner::StartSending(BMessenger(this), &done, result.GetBool("end", false) ? 1 : HistorySwipe::kPause * 1000, 1);
+}
+
+void BrowserWindow::FinishSwipe(bool commit)
+{
+    const int direction = fHistorySwipe.End();
+    ++fSwipeSerial;
+    if (fSwipeLabel && fSwipeLabel->Lock()) {
+        if (!fSwipeLabel->IsHidden()) fSwipeLabel->Hide();
+        fSwipeLabel->Unlock();
+    }
+    if (direction && commit && IsActive() && fMouse.historySwipe && ActiveTab() && ActiveTab()->id == fSwipeOwner)
+        PostMessage(direction < 0 ? kBack : kForward);
+    fSwipeOwner = 0;
 }
 
 void BrowserWindow::DrawGesture(bool more)
@@ -145,6 +193,7 @@ void BrowserWindow::DrawGesture(bool more)
 
 void BrowserWindow::QuitGestureLabel()
 {
+    if (auto* label = std::exchange(fSwipeLabel, nullptr); label && label->Lock()) label->Quit();
     if (auto* label = std::exchange(fGestureLabel, nullptr); label && label->Lock()) label->Quit();
 }
 

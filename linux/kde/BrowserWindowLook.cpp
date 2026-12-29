@@ -7,6 +7,8 @@
 #include "NavigationIcon.h"
 
 #include <QCheckBox>
+#include <QScrollArea>
+#include <QScreen>
 #include <QComboBox>
 #include <QFontDatabase>
 #include <QFrame>
@@ -32,6 +34,22 @@ using summit::desktop::MediaCard;
 using summit::desktop::Tab;
 
 namespace summit::kde {
+
+std::vector<std::string> FontFamilies()
+{
+    std::vector<std::string> names;
+    for (const QString& family : QFontDatabase::families()) {
+        if (QFontDatabase::isPrivateFamily(family))
+            continue;
+        // A family of several foundries is "Nimbus Sans [urw]" to Qt; pages
+        // and extensions know it as "Nimbus Sans".
+        const auto foundry = family.endsWith(QLatin1Char(']')) ? family.lastIndexOf(QStringLiteral(" [")) : -1;
+        names.push_back((foundry > 0 ? family.left(foundry) : family).toStdString());
+    }
+    std::sort(names.begin(), names.end());
+    names.erase(std::unique(names.begin(), names.end()), names.end());
+    return names;
+}
 
 namespace {
 
@@ -107,7 +125,13 @@ void BrowserWindow::showTweaksPanel()
     panel->setAttribute(Qt::WA_DeleteOnClose);
     panel->setFrameShape(QFrame::StyledPanel);
     panel->setMinimumWidth(360);
-    auto* layout = new QVBoxLayout(panel);
+    auto* frame = new QVBoxLayout(panel);
+    auto* scroll = new QScrollArea(panel);
+    scroll->setWidgetResizable(true);
+    auto* content = new QWidget(scroll);
+    scroll->setWidget(content);
+    frame->addWidget(scroll);
+    auto* layout = new QVBoxLayout(content);
     auto* site = new QLabel(host.empty() ? QStringLiteral("Page Tweaks are for websites (http and https pages).") : qt(host), panel);
     QFont heading = site->font();
     heading.setBold(true);
@@ -115,7 +139,7 @@ void BrowserWindow::showTweaksPanel()
     site->setFont(heading);
     layout->addWidget(site);
     auto show = [&] {
-        panel->adjustSize();
+        panel->resize(480, std::min(760, screen()->availableGeometry().height() - 96));
         QWidget* anchor = m_tweaksButton && m_tweaksButton->isVisible() ? static_cast<QWidget*>(m_tweaksButton) : static_cast<QWidget*>(m_toolbar);
         panel->move(anchor->mapToGlobal(QPoint(anchor->width() - panel->width(), anchor->height())));
         panel->show();
@@ -143,10 +167,9 @@ void BrowserWindow::showTweaksPanel()
     fontRow->addWidget(new QLabel(QStringLiteral("Font:"), panel));
     auto* font = new QComboBox(panel);
     font->addItem(QStringLiteral("The page's own"));
-    QStringList families = QFontDatabase::families();
-    families.removeDuplicates();
-    for (int i = 0; i < families.size() && i < 400; ++i)
-        font->addItem(families[i]);
+    const auto families = FontFamilies();
+    for (size_t i = 0; i < families.size() && i < 400; ++i)
+        font->addItem(qt(families[i]));
     if (!tweak.font.empty())
         font->setCurrentIndex(std::max(0, font->findText(qt(tweak.font))));
     font->setEnabled(saved);
@@ -213,11 +236,38 @@ void BrowserWindow::showTweaksPanel()
     css->setMaximumHeight(110);
     css->setReadOnly(!saved);
     layout->addWidget(css);
+    layout->addWidget(new QLabel(QStringLiteral("JavaScript for this site (only use code you trust)"), panel));
+    auto* script = new QPlainTextEdit(qt(tweak.script), panel);
+    script->setFont(css->font());
+    script->setMaximumHeight(110);
+    script->setReadOnly(!saved);
+    layout->addWidget(script);
+    auto* enable = new QCheckBox(QStringLiteral("Run on this device"), panel);
+    auto* inPrivate = new QCheckBox(QStringLiteral("Also in private windows"), panel);
+    enable->setChecked(tweak.runScript);
+    inPrivate->setChecked(tweak.runInPrivate);
+    enable->setEnabled(saved);
+    inPrivate->setEnabled(saved);
+    layout->addWidget(enable);
+    layout->addWidget(inPrivate);
+    auto* run = new QPushButton(QStringLiteral("Apply script"), panel);
+    run->setEnabled(saved);
+    connect(run, &QPushButton::clicked, panel, [this, host, script, enable, inPrivate] {
+        if (auto* tab = m_model ? m_model->find(m_tweaksTab) : nullptr)
+            browser().look().saveSiteScript(*tab, host, script->toPlainText().toStdString(), enable->isChecked(), inPrivate->isChecked());
+    });
+    layout->addWidget(run);
+    auto* error = new QLabel(panel);
+    error->setTextFormat(Qt::PlainText);
+    error->setObjectName(QStringLiteral("scriptError"));
+    error->setWordWrap(true);
+    layout->addWidget(error);
     auto* buttons = new QHBoxLayout;
     auto* reset = new QPushButton(QStringLiteral("Reset Site"), panel);
     reset->setEnabled(saved);
-    connect(reset, &QPushButton::clicked, panel, [change, panel] {
-        change([](summit::PageTweak& tweak) { tweak = { }; });
+    connect(reset, &QPushButton::clicked, panel, [this, panel] {
+        if (Tab* tab = m_model ? m_model->find(m_tweaksTab) : nullptr)
+            browser().look().resetTweak(*tab);
         panel->close();
     });
     auto* apply = new QPushButton(QStringLiteral("Apply CSS"), panel);
@@ -233,7 +283,6 @@ void BrowserWindow::showTweaksPanel()
     layout->addLayout(buttons);
     if (!saved) {
         auto* note = new QLabel(QStringLiteral("Tweaks are not changed from private windows."), panel);
-        note->setEnabled(false);
         layout->addWidget(note);
     }
     refreshTweaksPanel();
@@ -246,6 +295,10 @@ void BrowserWindow::refreshTweaksPanel()
     Tab* tab = m_model ? m_model->find(m_tweaksTab) : nullptr;
     if (!m_tweaksPanel || !tab)
         return;
+    if (auto* error = m_tweaksPanel->findChild<QLabel*>(QStringLiteral("scriptError"))) {
+        error->setText(qt(browser().look().scriptError(*tab)));
+        error->setVisible(!error->text().isEmpty());
+    }
     if (m_tweaksEdit)
         m_tweaksEdit->setText(browser().look().editingText(*tab) ? QStringLiteral("Stop Editing") : QStringLiteral("Edit Text"));
     if (!m_tweaksHidden)
@@ -350,7 +403,6 @@ QWidget* BrowserWindow::newMediaCard(const MediaCard& card)
     title->setFont(bold);
     auto* artist = new QLabel(frame);
     artist->setObjectName(QStringLiteral("artist"));
-    artist->setEnabled(false);
     for (auto* label : { title, artist }) {
         label->setMinimumWidth(10);
         label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
@@ -440,6 +492,22 @@ void BrowserWindow::updateMediaCard(QWidget* frame, const MediaCard& card)
     set("microphone", card.microphoneMuted ? "microphone-sensitivity-muted" : "audio-input-microphone",
         card.microphoneMuted ? QStringLiteral("Turn On Microphone") : QStringLiteral("Mute Microphone"));
     set("camera", card.cameraMuted ? "camera-off" : "camera-web", card.cameraMuted ? QStringLiteral("Turn On Camera") : QStringLiteral("Turn Off Camera"));
+}
+
+// The command: the button's menu, or the first control of the cards at the
+// sidebar's foot.
+void BrowserWindow::showMediaControls()
+{
+    mediaCardsChanged();
+    if (m_mediaAction && m_mediaAction->isVisible()) {
+        m_mediaButton->showMenu();
+        return;
+    }
+    if (m_mediaCards && m_mediaCards->isVisible())
+        for (auto* control : m_mediaCards->findChildren<QAbstractButton*>())
+            if (control->isVisible() && control->isEnabled())
+                return control->setFocus(Qt::ShortcutFocusReason);
+    showStatus(QStringLiteral("Nothing is playing in this window's tabs."), 5000);
 }
 
 void BrowserWindow::mediaCardsChanged()

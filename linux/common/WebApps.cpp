@@ -2,8 +2,11 @@
 #include "WebApps.h"
 
 #include "Browser.h"
+#include "WorldScripts.h"
 #include "core/Favicon.h"
 #include "core/NetworkSettings.h"
+#include "core/OwnRequest.h"
+#include "core/WebAppIcon.h"
 #include "core/WebAppManifest.h"
 
 #include <curl/curl.h>
@@ -47,38 +50,17 @@ size_t Collect(char* data, size_t size, size_t count, void* target)
     return size * count;
 }
 
-std::string Download(const std::string& url)
+std::string Download(const std::string& url, const std::string& page)
 {
-    static std::once_flag initialized;
-    std::call_once(initialized, [] { curl_global_init(CURL_GLOBAL_DEFAULT); });
     std::string body;
-    std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
-    if (!curl)
-        return body;
-    auto* handle = curl.get();
-    curl_easy_setopt(handle, CURLOPT_URL, url.c_str());
-    summit::network::ApplyToCurl(handle, url);
-    curl_easy_setopt(handle, CURLOPT_USERAGENT, summit::network::kBackgroundUserAgent);
-    curl_easy_setopt(handle, CURLOPT_SSLVERSION, static_cast<long>(CURL_SSLVERSION_TLSv1_2));
-    curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(handle, CURLOPT_MAXREDIRS, 5L);
-    curl_easy_setopt(handle, CURLOPT_PROTOCOLS_STR, "http,https");
-    curl_easy_setopt(handle, CURLOPT_REDIR_PROTOCOLS_STR, "http,https");
-    curl_easy_setopt(handle, CURLOPT_CONNECTTIMEOUT, 15L);
-    curl_easy_setopt(handle, CURLOPT_TIMEOUT, 30L);
-    curl_easy_setopt(handle, CURLOPT_NOSIGNAL, 1L);
-    for (const char* bundle : { "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem",
-             "/etc/ssl/cert.pem" }) {
-        if (access(bundle, R_OK) == 0) {
-            curl_easy_setopt(handle, CURLOPT_CAINFO, bundle);
-            break;
-        }
-    }
-    curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, Collect);
-    curl_easy_setopt(handle, CURLOPT_WRITEDATA, &body);
-    long status = 0;
-    if (curl_easy_perform(handle) != CURLE_OK || curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &status) != CURLE_OK
-        || status < 200 || status >= 300)
+    summit::network::OwnRequest request(url);
+    // The page names the icon's address.
+    request.Protocols("http,https", summit::network::RedirectProtocols(url), 5);
+    request.OnlyIf([&page](const std::string& address, const std::string& connected) { return summit::MayFetchForPage(page, address, connected); });
+    request.Body(Collect, &body);
+    request.TimeLimit(std::chrono::seconds(30));
+    curl_easy_setopt(request.Handle(), CURLOPT_CONNECTTIMEOUT, 15L);
+    if (request.Perform() != CURLE_OK || request.Status() < 200 || request.Status() >= 300)
         body.clear();
     return body;
 }
@@ -163,7 +145,7 @@ void WebApps::install(Tab& tab)
         uint64_t windowId;
     };
     auto* context = new Context { this, fAlive, tab.window().id() };
-    webkit_web_view_call_async_javascript_function(tab.view(), kPageScript, -1, nullptr, "summit-web-app", nullptr, nullptr,
+    webkit_web_view_call_async_javascript_function(tab.view(), kPageScript, -1, nullptr, HeldWorld("summit-web-app"), nullptr, nullptr,
         [](GObject* object, GAsyncResult* result, gpointer data) {
             std::unique_ptr<Context> context(static_cast<Context*>(data));
             g_autoptr(GError) error = nullptr;
@@ -228,7 +210,7 @@ void WebApps::installPlan(uint64_t windowId, const std::string& pageInfo, const 
                     std::string icon;
                     uint64_t windowId;
                 };
-                auto* done = new Done { this, alive, app, iconURL.empty() ? std::string() : saveIcon(iconURL, iconBase), windowId };
+                auto* done = new Done { this, alive, app, iconURL.empty() ? std::string() : saveIcon(iconURL, app.startURL, iconBase), windowId };
                 g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, [](gpointer data) -> gboolean {
                     auto* done = static_cast<Done*>(data);
                     auto still = done->alive.lock();
@@ -257,9 +239,9 @@ void WebApps::installPlan(uint64_t windowId, const std::string& pageInfo, const 
         });
 }
 
-std::string WebApps::saveIcon(const std::string& iconURL, const std::string& base)
+std::string WebApps::saveIcon(const std::string& iconURL, const std::string& page, const std::string& base)
 {
-    const std::string data = Download(iconURL);
+    const std::string data = Download(iconURL, page);
     if (data.empty())
         return {};
     auto write = [](const std::string& path, std::string_view bytes) {

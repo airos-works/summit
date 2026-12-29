@@ -7,22 +7,28 @@
 #include "common/Keymap.h"
 #include "common/PageCommands.h"
 #include "common/PageDrops.h"
+#include "common/PagePinch.h"
 #include "common/PageTools.h"
 #include "core/DarkPages.h"
 
+#include <QApplication>
 #include <QCursor>
 #include <QDrag>
 #include <QGuiApplication>
 #include <QImage>
 #include <QInputMethodEvent>
 #include <QKeyEvent>
+#include <QMenu>
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPixmap>
 #include <QPointer>
+#include <QNativeGestureEvent>
+#include <QToolTip>
 #include <QTouchEvent>
 #include <QWheelEvent>
+#include <QWindow>
 
 #include <epoxy/egl.h>
 #include <epoxy/gl.h>
@@ -34,6 +40,11 @@
 namespace summit::kde {
 
 namespace {
+
+// A touchpad that brings nothing for so long has ended its scroll (X11). Longer
+// than the 150 ms of which the engine takes the speed of a glide: Qt gives a
+// mouse wheel's turns there as pixels too, and a wheel never glides.
+constexpr int kScrollPauseMs = 200;
 
 WPEModifiers wpeModifiers(Qt::KeyboardModifiers keys, Qt::MouseButtons buttons = Qt::NoButton)
 {
@@ -128,15 +139,16 @@ void releaseBuffer(WPEView* view, WPEBuffer*& buffer)
 } // namespace
 
 WebViewWidget::WebViewWidget(WebKitWebView* webView, QWidget* parent)
-    : QOpenGLWidget(parent)
+    : QWidget(parent)
     , m_webView(WEBKIT_WEB_VIEW(g_object_ref(webView)))
     , m_view(webkit_web_view_get_wpe_view(webView))
 {
+    summit::desktop::WatchPinch(m_webView, m_view);
     setUp();
 }
 
 WebViewWidget::WebViewWidget(WPEView* view, QWidget* parent)
-    : QOpenGLWidget(parent)
+    : QWidget(parent)
     , m_holdsView(true)
     , m_view(WPE_VIEW(g_object_ref(view)))
 {
@@ -148,12 +160,40 @@ void WebViewWidget::setUp()
 {
     setFocusPolicy(Qt::StrongFocus);
     setMouseTracking(true);
+    m_scrollEnd.setSingleShot(true);
+    connect(&m_scrollEnd, &QTimer::timeout, this, &WebViewWidget::endScroll);
+    // Qt drops a change of window that happens while a popup is open: the page gets
+    // no focus event then, or one that is wrong. The window's own focus is right.
+    connect(qApp, &QGuiApplication::focusWindowChanged, this, [this](QWindow* now) {
+        if (!m_view || QApplication::focusWidget() != this)
+            return;
+        if (now && now == window()->windowHandle()) {
+            if (!QApplication::activePopupWidget())
+                wpe_view_focus_in(m_view);
+        } else if (m_menuOpen && !(now && now->type() == Qt::Popup))
+            wpe_view_focus_out(m_view);
+    });
     setAttribute(Qt::WA_AcceptTouchEvents);
     setAttribute(Qt::WA_InputMethodEnabled);
     setAttribute(Qt::WA_OpaquePaintEvent);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     attachWidget(m_view, this);
-    connect(this, &QOpenGLWidget::frameSwapped, this, &WebViewWidget::frameSwapped);
+    if (g_signal_lookup("summit-tooltip-changed", WPE_TYPE_VIEW)) {
+        g_signal_connect(m_view, "summit-tooltip-changed", G_CALLBACK(+[](WPEView* view, const char* text, WebViewWidget* widget) {
+            if (attachedWidget(view) != widget || !widget->m_pointerInside)
+                return;
+            if (!widget->toolTip().isEmpty())
+                QToolTip::hideText();
+            // Qt wraps rich text. Escape all page text before adding the
+            // wrapper so even a title containing HTML displays literally.
+            auto tip = QString::fromUtf8(text).toHtmlEscaped();
+            if (!tip.isEmpty())
+                tip = QStringLiteral("<qt>") + tip.replace(QLatin1Char('\n'), QStringLiteral("<br>")) + QStringLiteral("</qt>");
+            widget->setToolTip(tip);
+        }), this);
+    }
+    if (!PageCanvas::windowHasOne(window()))
+        m_canvas = PageCanvas::take(this, this);
     static bool grabberSet = false;
     if (!grabberSet) {
         grabberSet = true;
@@ -168,11 +208,18 @@ bool WebViewWidget::grabFrame(summit::desktop::frames::Picture& picture)
 {
     if (!m_current && !m_pending)
         return false;
+    // A hidden page has none.
+    const bool borrowed = !m_canvas;
+    if (borrowed)
+        m_canvas = PageCanvas::take(this, this);
     // What the widget draws, cut to the page (Responsive Design Mode leaves
     // a margin around it); the grab paints, so a real paint follows to let
     // the engine know its frame is on screen.
-    QImage image = grabFramebuffer();
-    update();
+    QImage image = m_canvas->grabFramebuffer();
+    if (borrowed)
+        dropCanvas();
+    else
+        m_canvas->update();
     if (image.isNull())
         return false;
     const qreal ratio = devicePixelRatioF();
@@ -191,16 +238,14 @@ bool WebViewWidget::grabFrame(summit::desktop::frames::Picture& picture)
 
 WebViewWidget::~WebViewWidget()
 {
+    g_signal_handlers_disconnect_by_data(m_view, this);
     if (attachedWidget(m_view) == this) {
         attachWidget(m_view, nullptr);
         summit::kde::bindToplevel(m_view, nullptr);
     }
     flushPending();
-    makeCurrent();
-    if (m_texture)
-        glDeleteTextures(1, &m_texture);
-    m_blitter.destroy();
-    doneCurrent();
+    // With its window perhaps, which takes nothing back then.
+    delete std::exchange(m_canvas, nullptr);
     releaseBuffer(m_view, m_previous);
     releaseBuffer(m_view, m_current);
     g_clear_object(&m_imContext);
@@ -212,7 +257,8 @@ WebViewWidget::~WebViewWidget()
 
 void WebViewWidget::setInputMethodContext(WPEInputMethodContext* context)
 {
-    g_set_object(&m_imContext, context);
+    if (g_set_object(&m_imContext, context) && QGuiApplication::focusObject() == this)
+        QGuiApplication::inputMethod()->update(Qt::ImQueryAll);
 }
 
 // ---------------------------------------------------------------- frames
@@ -220,10 +266,6 @@ void WebViewWidget::setInputMethodContext(WPEInputMethodContext* context)
 void WebViewWidget::present(WPEBuffer* buffer, const WPERectangle*, unsigned)
 {
     flushPending();
-    if (!isVisible()) {
-        summit::desktop::frames::SkipFrame(m_view, buffer);
-        return;
-    }
     if (m_fence.ready(m_view, buffer, this, [](void* data, WPEBuffer* ready) {
         static_cast<WebViewWidget*>(data)->queueFrame(ready);
     }))
@@ -244,20 +286,21 @@ void WebViewWidget::flushPending()
 
 void WebViewWidget::queueFrame(WPEBuffer* buffer)
 {
-    if (!isVisible() || attachedWidget(m_view) != this) {
+    if (attachedWidget(m_view) != this) {
         summit::desktop::frames::SkipFrame(m_view, buffer);
         return;
     }
     m_pending = WPE_BUFFER(g_object_ref(buffer));
     summit::desktop::frames::Delivered(m_view);
-    if (window()->property("summitPagesOccluded").toBool())
+    if (!isVisible() || window()->property("summitPagesOccluded").toBool())
         keepPending();
-    update();
+    updateCanvas();
 }
 
-// The window is out of view and does not paint: the frame counts as shown, and
-// is what it shows first when it is back. Dropped, the engine would think it
-// is on screen and the window show the one before, stretched if it was resized.
+// The window or its tab is out of view and does not paint: the frame counts as
+// shown, and is what it shows first when it is back. Dropped, the engine would
+// think it is on screen and the widget show the one before: stretched if it was
+// resized, or a tab that was left while it loaded without what it loaded.
 void WebViewWidget::keepPending()
 {
     flushRendered();
@@ -270,17 +313,33 @@ void WebViewWidget::keepPending()
     summit::desktop::frames::Acknowledge(m_view, m_current);
 }
 
-void WebViewWidget::initializeGL()
+void WebViewWidget::takeCanvas()
 {
-    initializeOpenGLFunctions();
-    m_blitter.create();
+    if (!m_canvas)
+        m_canvas = PageCanvas::take(this, this);
+    m_canvas->setGeometry(rect());
+    m_canvas->show();
 }
 
-void WebViewWidget::resizeGL(int, int) { }
+void WebViewWidget::dropCanvas()
+{
+    if (m_canvas)
+        PageCanvas::giveBack(std::exchange(m_canvas, nullptr));
+    // Nothing samples it any more.
+    releaseBuffer(m_view, m_previous);
+}
+
+void WebViewWidget::updateCanvas()
+{
+    if (m_canvas)
+        m_canvas->update();
+}
 
 void WebViewWidget::resizeEvent(QResizeEvent* event)
 {
-    QOpenGLWidget::resizeEvent(event);
+    QWidget::resizeEvent(event);
+    if (m_canvas)
+        m_canvas->setGeometry(rect());
     // The page follows its widget (a window resize, a tile's splitter,
     // #336): before, only showing the widget told the engine its size, and
     // a resized window kept showing the page at its old size, stretched.
@@ -311,61 +370,10 @@ void WebViewWidget::setPageSize(QSize size)
     m_pageSize = size;
     if (isVisible())
         resizePage();
-    update();
+    updateCanvas();
 }
 
-unsigned WebViewWidget::textureForBuffer(WPEBuffer* buffer)
-{
-    if (m_textureBuffer == buffer && m_texture)
-        return m_texture;
-    if (!m_texture)
-        glGenTextures(1, &m_texture);
-    glBindTexture(GL_TEXTURE_2D, m_texture);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    bool done = false;
-    if (WPE_IS_BUFFER_DMA_BUF(buffer)) {
-        // The engine's frame as it is (WPE caches the EGLImage in the buffer).
-        GError* error = nullptr;
-        if (EGLImage image = wpe_buffer_import_to_egl_image(buffer, &error)) {
-            glEGLImageTargetTexture2DOES(GL_TEXTURE_2D, image);
-            done = true;
-        } else {
-            static bool warned;
-            if (!warned)
-                g_warning("Summit: Qt's EGL cannot import the engine's frames: %s", error ? error->message : "?");
-            warned = true;
-            g_clear_error(&error);
-        }
-    }
-    if (!done) {
-        GBytes* pixels = nullptr;
-        int stride = 0;
-        GLenum format = GL_RGBA;
-        if (WPE_IS_BUFFER_SHM(buffer)) {
-            pixels = wpe_buffer_shm_get_data(WPE_BUFFER_SHM(buffer));
-            stride = wpe_buffer_shm_get_stride(WPE_BUFFER_SHM(buffer));
-            format = GL_BGRA;
-        } else {
-            GError* error = nullptr;
-            pixels = wpe_buffer_import_to_pixels(buffer, &error);
-            stride = wpe_buffer_get_width(buffer) * 4;
-            g_clear_error(&error);
-        }
-        if (pixels) {
-            glPixelStorei(GL_UNPACK_ROW_LENGTH, stride / 4);
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, wpe_buffer_get_width(buffer), wpe_buffer_get_height(buffer), 0, format,
-                GL_UNSIGNED_BYTE, g_bytes_get_data(pixels, nullptr));
-            glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
-        }
-    }
-    m_textureBuffer = buffer;
-    return m_texture;
-}
-
-void WebViewWidget::paintGL()
+void WebViewWidget::paintCanvas(PageCanvas& canvas)
 {
     if (m_pending) {
         // The frame shown until now is let go once this one is on screen.
@@ -377,37 +385,34 @@ void WebViewWidget::paintGL()
         m_pending = nullptr;
         m_renderedPending = m_current;
     }
-    // White, a dark page's colour (#739), or the neutral background around a
-    // page in Responsive Design Mode.
-    if (m_pageSize.isValid())
-        glClearColor(0.55f, 0.55f, 0.57f, 1);
-    else if (summit::desktop::PageTools::hasDarkBackground(m_webView)) {
-        constexpr float shade = (summit::darkpages::kBackground & 0xff) / 255.0f;
-        glClearColor(shade, shade, shade, 1);
-    } else
-        glClearColor(1, 1, 1, 1);
-    glClear(GL_COLOR_BUFFER_BIT);
-    if (!m_current)
-        return;
-    unsigned texture = textureForBuffer(m_current);
-    if (!texture)
-        return;
-    qreal ratio = devicePixelRatioF();
-    QSize viewport(std::lround(width() * ratio), std::lround(height() * ratio));
-    glViewport(0, 0, viewport.width(), viewport.height());
-    m_blitter.bind();
+    const qreal ratio = devicePixelRatioF();
     const QRect page = pageRect();
     QRectF pageInPixels(page.x() * ratio, page.y() * ratio, page.width() * ratio, page.height() * ratio);
     // The page got taller or lower and its new frame is not here yet (#732):
     // the last one stays where it is, from the top, and is not stretched.
-    if (std::abs(wpe_buffer_get_width(m_current) - pageInPixels.width()) <= 1)
+    const bool fits = m_current && std::abs(wpe_buffer_get_width(m_current) - pageInPixels.width()) <= 1;
+    const bool covers = fits && !m_pageSize.isValid() && std::abs(wpe_buffer_get_height(m_current) - pageInPixels.height()) <= 1;
+    if (fits)
         pageInPixels.setHeight(wpe_buffer_get_height(m_current));
-    QMatrix4x4 target = QOpenGLTextureBlitter::targetTransform(pageInPixels, QRect(QPoint(0, 0), viewport));
-    m_blitter.blit(texture, target, QOpenGLTextureBlitter::OriginTopLeft);
-    m_blitter.release();
+    // A frame that covers all of it goes over the one before, which stays when
+    // the new one is empty (a page's new web process). Else below it is white, a
+    // dark page's colour (#739), or the neutral background around a page in
+    // Responsive Design Mode.
+    if (!covers || !canvas.hasPicture()) {
+        if (m_pageSize.isValid())
+            canvas.clear(0.55f, 0.55f, 0.57f);
+        else if (summit::desktop::PageTools::hasDarkBackground(m_webView)) {
+            constexpr float shade = (summit::darkpages::kBackground & 0xff) / 255.0f;
+            canvas.clear(shade, shade, shade);
+        } else
+            canvas.clear(1, 1, 1);
+    }
+    if (!m_current)
+        return;
+    canvas.draw(m_current, pageInPixels);
 }
 
-void WebViewWidget::frameSwapped()
+void WebViewWidget::canvasSwapped()
 {
     flushRendered();
     // The texture sampled the previous frame for the last time already.
@@ -706,11 +711,23 @@ void WebViewWidget::wheelEvent(QWheelEvent* event)
     QPointF position = pagePoint(event->position());
     double dx, dy;
     gboolean precise;
-    if (!event->pixelDelta().isNull()) {
+    // Its first and last events may bring no pixels: they are still the
+    // touchpad's. The engine lets the page glide only when it sees the end.
+    // A mouse's wheel turned meanwhile is still a wheel, though Qt counts it
+    // to the touchpad's scroll.
+    const bool phased = event->phase() != Qt::NoScrollPhase;
+    const bool notches = event->pixelDelta().isNull()
+        && (!phased || (event->source() == Qt::MouseEventNotSynthesized && !event->angleDelta().isNull()));
+    m_scrollEnd.stop();
+    if (!notches) {
         // Touchpads: pixels, in WPE's direction (as its Wayland platform gives them).
         dx = event->pixelDelta().x();
         dy = event->pixelDelta().y();
         precise = TRUE;
+        // On X11 nothing says that the fingers left it: a pause does.
+        m_scrollTime = static_cast<guint32>(event->timestamp());
+        if (!phased)
+            m_scrollEnd.start(kScrollPauseMs);
     } else {
         // Wheels: notches (120 per notch; high-resolution wheels give parts of one).
         dx = event->angleDelta().x() / 120.0;
@@ -726,6 +743,14 @@ void WebViewWidget::wheelEvent(QWheelEvent* event)
     else
         sendEvent(m_view, wheel);
     event->accept();
+}
+
+void WebViewWidget::endScroll()
+{
+    if (!m_view)
+        return;
+    const QPointF position = pagePoint(m_lastPointer);
+    sendEvent(m_view, wpe_event_scroll_new(m_view, WPE_INPUT_SOURCE_TOUCHPAD, m_scrollTime + kScrollPauseMs, static_cast<WPEModifiers>(0), 0, 0, TRUE, TRUE, position.x(), position.y()));
 }
 
 void WebViewWidget::keyPressEvent(QKeyEvent* event)
@@ -744,6 +769,9 @@ void WebViewWidget::keyPressEvent(QKeyEvent* event)
         event->accept();
         return;
     }
+    // Stop's key too (#821): the page gets it all the same, as on GNOME.
+    if (event->key() == Qt::Key_Escape && !event->modifiers())
+        Q_EMIT escapePressed();
     // X keysyms (Qt gives the platform's on xcb and Wayland alike) and evdev keycodes.
     guint keyval = event->nativeVirtualKey();
     guint keycode = event->nativeScanCode();
@@ -756,6 +784,12 @@ void WebViewWidget::keyReleaseEvent(QKeyEvent* event)
 {
     if (!m_view)
         return;
+    // Qt lets a key that is held go before each repetition. A page gets one
+    // keyup, at the end, and `repeat` on the keydowns between.
+    if (event->isAutoRepeat()) {
+        event->accept();
+        return;
+    }
     sendEvent(m_view, wpe_event_keyboard_new(WPE_EVENT_KEYBOARD_KEY_UP, m_view, WPE_INPUT_SOURCE_KEYBOARD,
         static_cast<guint32>(event->timestamp()), wpeModifiers(event->modifiers()), event->nativeScanCode(), event->nativeVirtualKey()));
     event->accept();
@@ -794,8 +828,33 @@ bool WebViewWidget::event(QEvent* event)
             }
             if (event->type() == QEvent::TouchCancel)
                 type = WPE_EVENT_TOUCH_CANCEL;
+            const QPointF position = pagePoint(point.position());
             sendEvent(m_view, wpe_event_touch_new(type, m_view, WPE_INPUT_SOURCE_TOUCHSCREEN, time, wpeModifiers(touch->modifiers()),
-                point.id(), point.position().x(), point.position().y()));
+                point.id(), position.x(), position.y()));
+        }
+        event->accept();
+        return true;
+    }
+    case QEvent::NativeGesture: {
+        // Zooms the page, unless the page wants it (#921). Qt tells how much
+        // the scale changed; the engine's side wants the one since the start.
+        using summit::desktop::PadPhase;
+        auto* gesture = static_cast<QNativeGestureEvent*>(event);
+        const QPointF position = pagePoint(gesture->position());
+        switch (gesture->gestureType()) {
+        case Qt::BeginNativeGesture:
+            m_padScale = 1;
+            summit::desktop::PadPinched(m_webView, PadPhase::Begin, 1, position.x(), position.y());
+            break;
+        case Qt::ZoomNativeGesture:
+            m_padScale += gesture->value();
+            summit::desktop::PadPinched(m_webView, PadPhase::Move, m_padScale, position.x(), position.y());
+            break;
+        case Qt::EndNativeGesture:
+            summit::desktop::PadPinched(m_webView, PadPhase::End, m_padScale, position.x(), position.y());
+            break;
+        default:
+            return QWidget::event(event);
         }
         event->accept();
         return true;
@@ -821,7 +880,7 @@ bool WebViewWidget::event(QEvent* event)
     default:
         break;
     }
-    return QOpenGLWidget::event(event);
+    return QWidget::event(event);
 }
 
 void WebViewWidget::bindToplevel()
@@ -832,18 +891,31 @@ void WebViewWidget::bindToplevel()
 
 void WebViewWidget::focusInEvent(QFocusEvent* event)
 {
+    m_menuOpen = false;
     if (m_view)
         wpe_view_focus_in(m_view);
-    QOpenGLWidget::focusInEvent(event);
+    // Sent when a popup closes, also when another window took over meanwhile.
+    if (event->reason() == Qt::PopupFocusReason) {
+        QTimer::singleShot(200, this, [this] {
+            if (m_view && !QApplication::activePopupWidget() && QGuiApplication::focusWindow() != window()->windowHandle())
+                wpe_view_focus_out(m_view);
+        });
+    }
+    QWidget::focusInEvent(event);
 }
 
 void WebViewWidget::focusOutEvent(QFocusEvent* event)
 {
     if (m_mouse.cancel())
         showTrail();
-    if (m_view)
+    summit::desktop::StopPinch(m_webView);
+    // A menu that opens takes the keys, not the page's focus, as on GNOME: a page
+    // that hears "blur" there closes or misplaces what belongs to its field. An
+    // extension's popup and the app's panels are popups too, and take the focus.
+    m_menuOpen = event->reason() == Qt::PopupFocusReason && qobject_cast<QMenu*>(QApplication::activePopupWidget());
+    if (m_view && !m_menuOpen)
         wpe_view_focus_out(m_view);
-    QOpenGLWidget::focusOutEvent(event);
+    QWidget::focusOutEvent(event);
 }
 
 void WebViewWidget::enterEvent(QEnterEvent* event)
@@ -862,13 +934,18 @@ void WebViewWidget::leaveEvent(QEvent*)
     if (!m_view)
         return;
     m_pointerInside = false;
+    if (!toolTip().isEmpty()) {
+        QToolTip::hideText();
+        setToolTip({});
+    }
     sendEvent(m_view, wpe_event_pointer_move_new(WPE_EVENT_POINTER_LEAVE, m_view, WPE_INPUT_SOURCE_MOUSE, 0,
         wpeModifiers(QGuiApplication::keyboardModifiers()), pagePoint(m_lastPointer).x(), pagePoint(m_lastPointer).y(), 0, 0));
 }
 
 void WebViewWidget::showEvent(QShowEvent* event)
 {
-    QOpenGLWidget::showEvent(event);
+    QWidget::showEvent(event);
+    takeCanvas();
     bindToplevel();
     if (m_view) {
         const QSize size = pageRect().size();
@@ -891,17 +968,22 @@ void WebViewWidget::setWindowOccluded(QWidget* window, bool occluded)
             widget->keepPending();
         } else {
             wpe_view_map(widget->m_view);
-            widget->update();
+            widget->updateCanvas();
         }
     }
 }
 
 void WebViewWidget::hideEvent(QHideEvent* event)
 {
+    summit::desktop::StopPinch(m_webView);
     if (m_view)
         wpe_view_unmap(m_view);
-    flushPending();
-    QOpenGLWidget::hideEvent(event);
+    // A frame whose fence is still waited for is kept once it is ready.
+    keepPending();
+    // Minimised: it is back at once, with the same picture.
+    if (!event->spontaneous())
+        dropCanvas();
+    QWidget::hideEvent(event);
 }
 
 void WebViewWidget::contextMenuEvent(QContextMenuEvent* event)
@@ -912,24 +994,19 @@ void WebViewWidget::contextMenuEvent(QContextMenuEvent* event)
 
 void WebViewWidget::inputMethodEvent(QInputMethodEvent* event)
 {
-    int cursor = event->preeditString().size();
-    for (const auto& attribute : event->attributes()) {
-        if (attribute.type == QInputMethodEvent::Cursor)
-            cursor = attribute.start;
-    }
-    inputMethodCommit(m_imContext, event->commitString(), event->preeditString(), cursor);
+    summit::kde::inputMethodEvent(m_imContext, *event);
     event->accept();
 }
 
 QVariant WebViewWidget::inputMethodQuery(Qt::InputMethodQuery query) const
 {
-    if (query == Qt::ImEnabled)
-        return m_imContext != nullptr;
     QVariant value = summit::kde::inputMethodQuery(m_imContext, query);
+    if (query == Qt::ImEnabled)
+        return value.toBool();
     // The page's coordinates; the widget's are offset in Responsive Design Mode.
     if (query == Qt::ImCursorRectangle && value.isValid())
         value = value.toRect().translated(pageRect().topLeft());
-    return value.isValid() ? value : QOpenGLWidget::inputMethodQuery(query);
+    return value.isValid() ? value : QWidget::inputMethodQuery(query);
 }
 
 } // namespace summit::kde

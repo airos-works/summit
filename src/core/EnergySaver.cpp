@@ -1,4 +1,5 @@
 #include "EnergySaver.h"
+#include "SelectionSearch.h"
 #include "LinkPrivacy.h"
 #include "PrivacyStats.h"
 #include <algorithm>
@@ -71,6 +72,21 @@ std::string NormalizeSite(std::string_view input)
         if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '.' || c == '_' || c == '[' || c == ']' || c == ':'))
             return { };
     return text;
+}
+
+std::vector<std::string> SiteList(std::string_view text, std::string* notASite)
+{
+    constexpr std::string_view kBetween = ",; \t\r\n";
+    std::vector<std::string> sites;
+    for (size_t start = text.find_first_not_of(kBetween); start != text.npos; start = text.find_first_not_of(kBetween, start)) {
+        const auto end = std::min(text.find_first_of(kBetween, start), text.size());
+        const auto word = text.substr(start, end - start);
+        if (auto site = NormalizeSite(word); site.empty()) {
+            if (notASite && notASite->empty()) *notASite = word;
+        } else if (std::find(sites.begin(), sites.end(), site) == sites.end() && sites.size() < 500) sites.push_back(std::move(site));
+        start = end;
+    }
+    return sites;
 }
 
 bool KeepAwake(const std::vector<std::string>& sites, std::string_view url)
@@ -181,6 +197,74 @@ const char* const kEditedFormScript = R"JS((() => {
     }
     return false;
 })())JS";
+
+Losses UnloadLosses(const Tab& tab)
+{
+    Losses losses;
+    if (tab.unloaded) return losses;
+    if (tab.editedForm) losses.insert(Loss::Form);
+    if (tab.capturing) losses.insert(Loss::Capture);
+    if (tab.audible) losses.insert(Loss::Sound);
+    return losses;
+}
+
+std::string UnloadQuestion(const std::vector<std::string>& titles)
+{
+    if (titles.size() > 1) return "Unload " + std::to_string(titles.size()) + " tabs?";
+    if (titles.empty() || titles.front().empty()) return "Unload this tab?";
+    return "Unload “" + selectionsearch::Shortened(titles.front(), 60) + "”?";
+}
+
+std::string UnloadWarning(const std::vector<Losses>& tabs)
+{
+    struct Words { Loss loss; const char *one, *some, *rest; };
+    static constexpr Words all[] = {
+        {Loss::Form, "has", "have", " typed text or changed choices that were not sent, which would be lost."},
+        {Loss::Unknown, "does", "do", " not answer, so Summit cannot tell whether typed text would be lost."},
+        {Loss::Capture, "is", "are", " using the camera or the microphone, or sharing the screen, which ends."},
+        {Loss::Sound, "is", "are", " playing sound, which stops."},
+    };
+    const bool several = tabs.size() > 1;
+    std::string text;
+    for (const auto& words : all) {
+        const auto count = std::count_if(tabs.begin(), tabs.end(), [&](const Losses& losses) { return losses.count(words.loss) > 0; });
+        if (!count) continue;
+        if (several)
+            text += std::to_string(count) + (count == 1 ? " tab " : " tabs ") + (count == 1 ? words.one : words.some);
+        else
+            text += std::string(text.empty() ? "The page " : "It ") + words.one + (text.empty() ? "" : " also");
+        text += std::string(words.rest) + " ";
+    }
+    return text + (several ? "The pages load again when you select the tabs." : "The page loads again when you select the tab.");
+}
+
+const char* const kUnloadAnyway = "Unload Anyway";
+
+std::string UnloadedText(size_t unloaded, const std::vector<Losses>& kept)
+{
+    std::string text;
+    if (unloaded)
+        text = "Unloaded " + std::to_string(unloaded) + (unloaded == 1 ? " tab; it loads" : " tabs; they load") + " again when selected.";
+    else if (kept.empty())
+        return "There was no tab to unload.";
+    if (kept.empty()) return text;
+    if (!text.empty()) text += " ";
+    text += std::to_string(kept.size()) + (kept.size() == 1 ? " tab stays awake (" : " tabs stay awake (");
+    Losses all;
+    for (const auto& losses : kept) all.insert(losses.begin(), losses.end());
+    bool first = true;
+    for (Loss loss : all) {
+        text += first ? "" : ", ";
+        first = false;
+        switch (loss) {
+        case Loss::Form: text += "typed text"; break;
+        case Loss::Unknown: text += "no answer"; break;
+        case Loss::Capture: text += "camera, microphone or screen in use"; break;
+        case Loss::Sound: text += "sound"; break;
+        }
+    }
+    return text + ").";
+}
 
 bool BusyMonitor::Wanted(const std::vector<TabInfo>& tabs)
 {

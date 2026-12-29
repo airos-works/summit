@@ -323,4 +323,122 @@ std::vector<Suggestion> HoldRows(const std::vector<Suggestion>& shown, std::vect
     }
     return rows;
 }
+
+namespace {
+bool SamePlace(const std::string& a, const std::string& b)
+{
+    return a == b || (!a.empty() && !b.empty() && Page(a) == Page(b));
+}
+
+// A word of the name begins with the text ("site" in "Forget This Site").
+bool NameBegins(std::string_view name, std::string_view typed)
+{
+    for (size_t at = 0; at < name.size(); ++at) {
+        if (at && name[at - 1] != ' ') continue;
+        if (name.size() - at >= typed.size() && Lower(name.substr(at, typed.size())) == typed) return true;
+    }
+    return false;
+}
+}
+
+std::vector<AddressRow> AddressRows(AddressListParts parts)
+{
+    using What = AddressRow::What;
+    using Kind = Suggestion::Kind;
+    std::vector<AddressRow> rows;
+    const auto typed = Trim(parts.typed);
+    if (typed.empty()) return rows;
+    auto& pages = parts.matches.pages;
+    auto& commands = parts.commands;
+    const auto take = [&](std::vector<Suggestion>& from, What what, auto wanted) {
+        const auto found = std::find_if(from.begin(), from.end(), wanted);
+        if (found == from.end()) return false;
+        rows.push_back({ what, std::move(*found) });
+        from.erase(found);
+        return true;
+    };
+    const auto go = [&](const std::string& url) {
+        // The page itself, with its title, if it is one of those found.
+        const auto known = std::find_if(pages.begin(), pages.end(), [&](const auto& page) { return !page.tabID && page.kind != Kind::Search && SamePlace(page.url, url); });
+        Suggestion row { url, known == pages.end() ? std::string() : known->title, known == pages.end() ? Kind::Site : known->kind };
+        rows.push_back({ What::Go, std::move(row) });
+    };
+    const Suggestion search { {}, typed, Kind::Search };
+
+    // 1. Enter.
+    bool searches = false;
+    if (parts.keyword) rows.push_back({ What::Keyword, *parts.keyword });
+    else if (take(pages, What::Page, [](const auto& row) { return row.tabID && row.preferred; })) { }
+    else if (!parts.matches.fill.Empty()) go(parts.matches.fill.url);
+    else if (take(commands, What::Command, [](const auto& row) { return row.kind == Kind::Calculator; })) { }
+    else if (take(commands, What::Command, [](const auto& row) { return row.preferred; })) { }
+    else if (!parts.address.bang.empty()) rows.push_back({ What::Bang, { parts.address.url, parts.address.bang, Kind::Search } , parts.provider });
+    else if (parts.address.search) {
+        rows.push_back({ What::Search, search, parts.provider });
+        // "word terms" of an engine with a word of its own.
+        if (const auto& terms = parts.address.terms; !terms.empty())
+            for (auto& engine : SearchEngines())
+                if (parts.address.url == engine.URL(terms) && parts.address.url != parts.provider.URL(terms)) {
+                    rows.back().item.title = terms;
+                    rows.back().engine = std::move(engine);
+                    break;
+                }
+        searches = rows.back().engine.id == parts.provider.id;
+    } else if (parts.address.error.empty() && !parts.address.url.empty()) go(parts.address.url);
+    if (!rows.empty()) rows.front().enter = true;
+    // The field was completed: the search for what was typed is next.
+    if (!parts.keyword && !parts.matches.fill.Empty() && !rows.empty()) {
+        rows.push_back({ What::Search, search, parts.provider });
+        searches = true;
+    }
+    for (auto& bang : parts.bangs) rows.push_back({ What::BangHint, std::move(bang) });
+
+    const auto first = rows.empty() || rows.front().what == What::Command || rows.front().item.tabID ? std::string() : rows.front().item.url;
+    std::vector<Suggestion> places, suggested;
+    for (auto& row : pages) {
+        if (row.kind == Kind::Search) {
+            if (Lower(row.title) != Lower(typed)) suggested.push_back(std::move(row));
+        } else if (row.tabID || first.empty() || !SamePlace(row.url, first)) places.push_back(std::move(row));
+    }
+    const auto lower = Lower(typed);
+    const auto begins = [&](const Suggestion& row) {
+        return Lower(ShortAddress(row.url)).starts_with(lower) || Lower(row.url).starts_with(lower) || Lower(row.title).starts_with(lower);
+    };
+    // The first row can be such a page as well.
+    const bool pageBegins = std::any_of(places.begin(), places.end(), begins)
+        || (!rows.empty() && rows.front().what == What::Go && begins(rows.front().item)) || (!rows.empty() && rows.front().item.tabID && begins(rows.front().item));
+    const auto addCommands = [&](bool early) {
+        for (auto& row : commands) {
+            if (row.title.empty() || (early && (pageBegins || lower.size() < 3 || !NameBegins(row.title, lower)))) continue;
+            rows.push_back({ What::Command, std::move(row) });
+            row.title.clear();
+        }
+    };
+
+    // 5. is counted first: the pages leave it room.
+    std::vector<AddressRow> last;
+    if (!parts.siteSearch.empty()) last.push_back({ What::SiteSearch, { {}, parts.siteSearch, Kind::Search } });
+    if (!searches && !parts.keyword) last.push_back({ What::Search, search, parts.provider });
+    for (auto& engine : parts.engines)
+        if (engine.id != parts.provider.id) last.push_back({ What::Engine, search, std::move(engine) });
+
+    addCommands(true);
+    const auto left = size_t(std::count_if(commands.begin(), commands.end(), [](const auto& row) { return !row.title.empty(); }));
+    const auto rest = rows.size() + suggested.size() + left + last.size();
+    const auto room = std::max<size_t>(4, parts.limit > rest ? parts.limit - rest : 0);
+    if (places.size() > room) places.resize(room);
+    for (auto& row : places) rows.push_back({ What::Page, std::move(row) });
+    for (auto& row : suggested) rows.push_back({ What::Suggested, std::move(row), parts.provider });
+    addCommands(false);
+    for (auto& row : last) rows.push_back(std::move(row));
+    return rows;
+}
+
+size_t LateSearchPlace(const std::vector<AddressRow>& rows, int held)
+{
+    size_t place = std::min<size_t>(1, rows.size());
+    for (size_t i = 0; i < rows.size(); ++i)
+        if (rows[i].what == AddressRow::What::Page || rows[i].what == AddressRow::What::Suggested || rows[i].what == AddressRow::What::BangHint) place = i + 1;
+    return held >= 0 && size_t(held) >= place ? rows.size() : place;
+}
 }

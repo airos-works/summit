@@ -288,7 +288,7 @@ void Bookmarks::AssignPages(const std::vector<PageRecord>& pages)
 {
     BookmarkNode bar, other;
     for (const auto& page : pages) {
-        if (CountBookmarks(bar) + CountBookmarks(other) >= kMaxBookmarks) break;
+        if (bar.children.size() + other.children.size() >= kMaxBookmarks) break;
         (page.bar ? bar : other).children.push_back({0, page.title, page.url, false, 0, {}});
     }
     Assign(std::move(bar), std::move(other));
@@ -372,12 +372,21 @@ static bool Touch(BookmarkNode& node, const std::set<int64_t>& changed, int64_t 
 
 int64_t Bookmarks::Add(const PageRecord& page, int64_t folder, size_t index, int64_t added)
 {
-    auto* parent = FindNode(folder);
+    auto* parent = folder == kOtherBookmarksFolder ? &fOther : FindNode(folder);
     if (!parent || !parent->folder || !IsBookmarkableURL(page.url) || fPages.size() >= kMaxBookmarks) return 0;
     BookmarkNode node{fNextID++, page.title.substr(0, 4096), page.url, false, added, {}};
     node.modified = added ? HistoryMicroseconds(added) : HistoryNowMicroseconds();
     const int64_t id = node.id;
     const auto modified = node.modified;
+    // Pages lists the bar's tree first, then Other Bookmarks. Appending
+    // to the last root changes no earlier record and has no ancestors.
+    if (index >= parent->children.size() && (parent == &fOther || (parent == &fBar && fOther.children.empty()))) {
+        parent->children.push_back(std::move(node));
+        parent->modified = modified;
+        const auto& saved = parent->children.back();
+        fPages.push_back({saved.url, saved.title, 0, parent == &fBar});
+        return id;
+    }
     parent->children.insert(parent->children.begin() + std::min(index, parent->children.size()), std::move(node));
     Touch(fBar, {folder}, modified); Touch(fOther, {folder}, modified);
     Reindex();

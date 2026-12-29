@@ -1,5 +1,1533 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 29 December 2026 — Attribute writes from JavaScript
+
+Both chart suites showed time in `Element::setAttribute` and conversion
+of JavaScript values to interned strings. When no Trusted Type is
+required and the value is already an atom, Summit now passes that atom
+straight to the existing mutation code. The check runs after WebKit
+determines the required type. Trusted objects and typed sinks keep
+the conversion path. SVG shapes check common geometry and transform
+names directly, with assertions against the property registry in
+debug builds.
+
+The [attribute test](../tests/engine/web/svg-attribute-writes.html)
+covers namespaced writes, mutation records, live geometry, reentrant
+conversion and Trusted Types. The [benchmark](../tools/bench/pages/svg-attributes.html)
+performs six writes per detached element across 2,000 elements.
+The update case reuses rectangles. The other cases include creation.
+The table uses native marks around each batch in a local copy. Both
+browsers shared CPU 21 with alternating start order. Numbers are means
+of 18 paired runs in main-thread CPU ms, each using the median of nine
+batches after a warm-up.
+
+| Case | Before | After | Paired standard error | Faster pairs |
+| --- | ---: | ---: | ---: | ---: |
+| New rectangles | 17.00 | 16.04 | 0.19 | 17/18 |
+| Rectangle updates | 10.47 | 9.47 | 0.16 | 16/18 |
+| New circles | 15.81 | 14.69 | 0.15 | 18/18 |
+| HTML divs | 8.98 | 8.52 | 0.10 | 17/18 |
+
+The first two ten-iteration chart profiles changed from 610 to 597
+and 631 to 638 ms of main-thread CPU per iteration. Two full pairs
+of valid Speedometer 3.1 runs without instrumentation went from
+3.24 ± 0.48 to 3.38 ± 0.51 and 3.69 ± 0.38 to 3.44 ± 0.44. The
+shared server was compiling WebKit during these tests. The browsers
+swapped the two sets of eight logical CPUs between pairs. The focused
+tests show savings in attribute writes. The full runs were inconclusive.
+We used the Linux WPE development tree described below.
+
+## 29 December 2026 — Painting SVG shapes
+
+A ten-iteration sample of Charts-observable-plot and React-Stockcharts-SVG
+spent 310 of 435 main-thread CPU milliseconds per iteration in synchronous
+steps. Only part of the remaining 125 ms is painting. We measured repeated
+drawing separately to distinguish paint costs from chart construction.
+
+Summit's legacy SVG renderer skips the resource lookup for shapes whose
+style cannot reference a resource. It evaluates fixed stroke widths
+directly when computing bounds and hit tests. Percentages and calculations
+still use the element's SVG length context.
+
+For solid shapes with no local transform, outline, markers or effects,
+the renderer reuses the caller's paint information. Strokes retain a full
+graphics-state save. A fill alone saves the brush, alpha and winding rule
+that the solid paint server can change. Clipping, masks, gradients,
+filters and crisp edges retain WebKit's usual setup.
+
+The [pixel test](../tests/engine/web/svg-shape-paint.html) checks 28
+points, including clip content with no fill, paint order, markers,
+percentage widths and non-scaling strokes. A separate comparison of
+24 images (96 × 80) matched every RGBA byte between the builds.
+
+### Focused results
+
+The [SVG painting page](../tools/bench/pages/svg-paint.html) draws a
+decoded 1,500-shape SVG at four sizes, reading back a pixel each time.
+Use `--benchmark page --page svg-paint.html` with `compare-builds.py`.
+The page reports elapsed time. For the table we put native CPU marks
+around the batches in a local copy and ran one browser at a time on
+CPU 21, alternating order. Values are mean main-thread CPU milliseconds
+over 20 pairs, using the median of nine batches per browser.
+
+| Case | Before | After | Paired standard error | Faster pairs |
+| --- | ---: | ---: | ---: | ---: |
+| Solid bars | 7.91 | 6.17 | 0.38 | 18/20 |
+| Solid circles | 31.11 | 29.08 | 1.04 | 15/20 |
+| Stroked paths | 23.40 | 22.55 | 0.95 | 16/20 |
+| Gradient bars | 32.01 | 32.28 | 1.24 | 12/20 |
+
+Bars used 22% less CPU and circles 6.5% less. Strokes and gradients
+had smaller differences than their standard errors. In the first
+12 pairs, where both browsers shared a CPU concurrently, solid bars
+and circles improved by 18% and 5.7%, while gradient bars took 3.6%
+longer. A follow-up with gradients alone on CPU 23, using 15 batches
+per browser, measured 33.30 vs 33.27 ms over 16 pairs. Each build
+was faster in eight pairs.
+
+In a separate 12-pair test, revealing 3,000 shapes and reading their
+bounding box and computed style changed by less than 0.4 ms in each
+case, within the paired standard errors.
+
+### Speedometer 3.1
+
+Across six paired profiles of just the two chart suites, main-thread
+CPU went from 502 to 512 ms per iteration (paired standard error
+6 ms). The first two pairs overlapped another benchmark on the same
+CPUs. In four further pairs run one browser at a time on CPUs 0–7,
+we alternated run order and measured 419 vs 421 ms per iteration
+(paired standard error 4.4 ms). Neither comparison establishes a
+chart-wide CPU improvement.
+
+The full uninstrumented runs each completed ten valid iterations.
+We swapped the two groups of eight logical CPUs between pairs. The
+first pair overlapped the end of an earlier test.
+
+| Run | Before | After |
+| --- | ---: | ---: |
+| Pair 1 | 5.87 ± 0.41 | 6.11 ± 0.46 |
+| Pair 2 | 6.28 ± 0.36 | 6.20 ± 0.35 |
+
+Observable Plot took 3.9% and 4.1% less time in the full runs.
+React Stockcharts took 1.2% more and 1.9% less. The mean score went
+from 6.07 to 6.15, with no consistent improvement across pairs.
+
+Both sides used the same Linux x86-64 WPE development tree as the SVG
+presentation comparison below, with software rendering. That tree lacks
+some unrelated mainline changes, including the frozen-page fix. We
+checked the integrated patch against pinned WebKit and the Windows
+patch series. Local results are in `.vm/bench/speedometer-20261229-paint/`.
+
+## 29 December 2026 — SVG presentation attributes
+
+In ten iterations of Speedometer's two SVG chart suites, a local
+diagnostic build classified 43,629 partial declaration cache hits.
+In 33,437 the remaining work came from presentation attributes.
+In 10,192 the parent's inherited style differed, including 10,070
+hits on `<title>` elements. The diagnostic logged individual hits
+and was used only to identify the work.
+
+Summit can now keep the current parent's inherited style on a cache
+hit where only user-agent rules matched an SVG element and there
+are no inherited or explicitly inherited properties to reapply.
+WebKit still checks the cached style's font, zoom and length
+dependencies before accepting the result.
+
+For SVG shapes, the matched property IDs can be identical while
+the coordinates and paint differ on every element. When the only
+author declaration block consists of supported presentation hints,
+Summit applies the current values through WebKit's generated property
+setters. It skips constructing a property cascade. Additional author
+rules, important user-agent declarations, user styles, links, CSS-wide
+keywords and substitutions keep the existing cascade path.
+
+The [regression test](../tests/engine/web/svg-presentation-cache.html)
+checks geometry, inheritance, variable substitution, overriding rules
+and viewport changes. A separate comparison of computed styles and
+bounding boxes matched on all 2,880 samples across the two builds.
+
+### Work in the SVG suites
+
+Two paired ten-iteration profiles of Charts-observable-plot and
+React-Stockcharts-SVG each saw 6,380 declaration lookups per iteration.
+The share that skipped cascade construction went from 30.0% to 97.7%
+in the first pair and from 29.9% to 97.6% in the second. About 3,301
+lookups per iteration applied presentation attributes directly.
+Main-thread CPU time for the two suites combined went from 996 to
+958 ms in one pair and from 887 to 911 ms in the other.
+
+Across the full 1,160 measured steps of a separate ten-iteration
+profile, the fraction of lookups skipping the cascade rose from
+73.7% to 90.7%. Both profiled processes shared CPUs 0–7. In that
+trace, main-thread CPU time summed over the two chart suites was
+essentially unchanged at 840 ms per iteration. These counts describe
+one part of style resolution. They do not measure drawing or scripting
+costs in the charts.
+
+### Focused SVG comparison
+
+The [SVG page](../tools/bench/pages/svg-presentation.html) reveals
+3,000 existing shapes, then reads computed style on the last shape.
+The override case has author rules for radius and fill, so it uses
+the regular cascade. We placed native marks around each timed
+region in a local copy. The table shows mean main-thread CPU
+milliseconds over 12 pairs, taking the median of nine batches per
+browser. Both browsers shared CPU 21 and alternated launch order.
+
+| Case | Before | After | Paired standard error | Faster pairs |
+| --- | ---: | ---: | ---: | ---: |
+| Circles | 50.60 | 44.09 | 0.81 | 12/12 |
+| Bars | 60.66 | 52.51 | 1.02 | 12/12 |
+| Paths | 50.33 | 45.53 | 0.58 | 12/12 |
+| Circles with overrides | 53.50 | 51.74 | 1.06 | 9/12 |
+
+### Speedometer 3.1
+
+We ran two pairs without instrumentation on a heavily loaded Linux
+x86-64 WPE server with software rendering. Each run completed ten
+iterations and scored as valid. Each browser had eight logical CPUs,
+split across both sockets. The pairs swapped the even and odd CPUs
+in the ranges 0–7 and 12–19.
+
+| Run | Before | After |
+| --- | ---: | ---: |
+| Pair 1 | 4.27 ± 0.39 | 4.69 ± 0.41 |
+| Pair 2 | 3.53 ± 0.72 | 3.55 ± 0.71 |
+| Mean | 3.90 | 4.12 |
+
+The second pair was nearly even. These scores give no reliable
+estimate of an overall improvement. The focused cases for circles,
+bars and paths used 9.5–13.4% less main-thread CPU.
+
+Both builds used the incremental development tree from the 28 December
+style comparison. It also predates the freeze, canvas recovery and
+folder upload changes through 1e1b4cda5. We checked the integrated
+patch against the pinned WebKit tree and the Windows patch series.
+Local results are in `.vm/bench/speedometer-20261229-svg/`.
+
+## 28 December 2026 — Style recalculation and block layout
+
+Style resolution skips building weak keys for empty CSS anchor and
+position fallback tables. It also skips pseudo-element lookups when
+there is neither a matching rule nor an old style to remove. Ancestor
+first-line and first-letter styles and user-agent shadow trees still
+get checked.
+
+The [style test](../tests/engine/web/style-resolution-boundaries.html)
+exposed an existing problem. Changing an ancestor's `::first-line`
+could leave the line height of a nested block unchanged. The descendant
+had a resolved style without a local selector match. Layout now checks
+that resolved style when it appears, changes or disappears.
+
+Block layout checks for float overlap before asking whether a child
+establishes a formatting context. A first child can skip collecting
+intruding floats if neither it nor its direct block-flow parent has
+float state. The [float test](../tests/engine/web/block-float-relayout.html)
+moves and removes floats, changes their size and checks clearance
+across siblings, negative margins and formatting contexts.
+
+### Work inside the marks
+
+The [CPU report](#read-the-report) now measures the work done even
+in passes shorter than 5 ms. In one ten-iteration Speedometer 3.1
+trace, the measured steps averaged 27,449 element resolutions and
+10,665 block layouts per iteration. No block had to lay out a child
+twice at the position correction site. In a separate check with
+1,500 changes to float placement, writing mode, margins and generated
+content, the counter recorded 31 repeats. All nine boxes had identical
+offsets and sizes between builds after every change.
+
+| Per iteration | Element resolutions | Declaration lookups | Full hits | Partial hits | Block layouts |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| All measured steps | 27,449 | 25,464 | 73.7% | 19.0% | 10,665 |
+| TodoMVC | 10,176 | 10,215 | 94.5% | 0.1% | 6,662 |
+| TodoMVC adding, async | 7,289 | 7,322 | 93.7% | 0.1% | 5,567 |
+| TodoMVC completing, async | 2,853 | 2,855 | 97.4% | 0.0% | 955 |
+| Charts-observable-plot | 4,719 | 4,719 | 30.7% | 68.3% | 17 |
+| React-Stockcharts-SVG | 4,813 | 1,661 | 26.5% | 69.1% | 17 |
+
+The two chart suites account for about 90% of partial hits. A useful
+next measurement would separate differences in inherited properties,
+explicit inheritance and properties that bypass caching.
+
+### Focused comparisons
+
+The [layout page](../tools/bench/pages/block-float-layout.html) changes
+the width of 1,000 rows four times per batch and checks the last
+child's width each time. The [CSS page](../tools/bench/pages/matching-rule-buckets.html)
+changes classes on 6,000 elements and checks computed color. The
+numbers below are main-thread CPU milliseconds from local copies
+with marks around each batch. Each browser contributes the median
+of nine batches. Lower is faster.
+
+Ten pairs alternated the two builds on CPU 10. Nested layout won
+nine pairs, but the average savings of 2.78 ms had a paired standard
+error of 6.57 ms. Class changes with an ancestor selector won all
+ten pairs, averaging 74.14 ms versus 85.64 ms. With server load
+changing, we repeated the comparison with both browsers sharing
+CPU 21 at the same time, alternating which launched first.
+
+The table gives the means of 12 completed pairs and the standard
+error of the savings in milliseconds. Incomplete pairs were rerun.
+For the last three pairs a local copy of the test runner allowed
+30 seconds per page after both builds hit its ten-second limit.
+
+| Same CPU | Before | After | Paired standard error | Faster pairs |
+| --- | ---: | ---: | ---: | ---: |
+| Simple blocks | 64.00 | 60.66 | 0.94 | 9/12 |
+| Nested blocks | 132.17 | 120.40 | 2.50 | 12/12 |
+| Separate formatting contexts | 65.12 | 62.42 | 0.84 | 9/12 |
+| Rows with floats | 121.30 | 121.64 | 1.84 | 4/12 |
+| Class | 86.27 | 83.42 | 0.74 | 11/12 |
+| Ancestor selector | 81.33 | 77.07 | 0.80 | 11/12 |
+| Attribute selector | 84.64 | 80.91 | 1.01 | 11/12 |
+| Scoped rule | 103.95 | 100.65 | 3.78 | 9/12 |
+
+### Speedometer comparison
+
+Both builds used the same incremental Linux x86-64 WPE development
+tree with software rendering and the DOM and rule matching work in
+c4059786d. They omit unrelated media, authentication, bytecode cache
+and extension changes. The final source patch and Windows patch
+series were checked separately against the pinned WebKit revision.
+Each pair ran concurrently on CPUs 0–7 and 12–19, swapping groups
+after each pair. Each score is a valid ten-iteration run with
+profiling off. The server was under heavy load. Compare within pairs.
+
+| Run | Before | After |
+| --- | ---: | ---: |
+| Pair 1 | 5.19 ± 0.38 | 5.31 ± 0.49 |
+| Pair 2 | 4.61 ± 0.28 | 4.78 ± 0.35 |
+| Pair 3 | 4.86 ± 0.37 | 4.31 ± 0.50 |
+| Pair 4 | 4.39 ± 0.56 | 5.46 ± 0.58 |
+| Mean | 4.76 | 4.97 |
+
+In the last two pairs every suite ran faster on CPUs 0–7, whichever
+build ran there. The mean score rose 4.3%, but the two large swings
+in opposite directions make the size of any overall gain uncertain.
+The clearest improvement was in the focused tests, where nested
+layout used 8.9% less CPU and ancestor-selector restyling 5.2% less.
+Rows with floats took about the same time.
+
+Local results are in `.vm/bench/speedometer-20261228-style/`.
+
+## 28 December 2026 — Editing HTML lists and matching CSS rules
+
+### Fragment construction
+
+The fast fragment parser can reuse both ends of a cached list when an
+edit changes the length or content of the middle. It compares whole
+children from the end without overlapping the prefix. The reused tail
+must cover at least 512 code units and start with an element at the
+beginning of the input or after whitespace or `>`. The changed part
+still has to parse completely. The cache records the new offsets so
+that the next edit can move the boundary again. Reuse always creates
+fresh nodes.
+
+The [fragment test](../tests/engine/web/fragment-list-edits.html)
+compares with parsing inside a form, which forces WebKit's full parser.
+It also covers a bug in the old exact-match and append cases. Cloning
+a form control could carry an edited value, checkedness or an
+indeterminate checkbox into the new tree. These paths now check for
+live state too.
+
+A child-list observer anywhere in the document used to trigger a weak
+map entry and a mutation accumulator for each insertion into the
+isolated fragment. Summit asks WebKit's existing observer lookup first.
+Actual replacements on the host and mutations in removed subtrees
+still deliver records.
+
+### Rule matching
+
+The collector skips empty rule sets and checks whether there are
+focus, focus-visible or fullscreen rules before testing those states.
+Scope searches and container query evaluation stay out of the inner
+loop's stack frame. On this Linux x86-64 build, the stack reservation
+in `collectMatchingRulesForListSlow` fell from 840 to 136 bytes.
+Lists of two matched rules use one comparison with the existing
+cascade comparator. The [CSS test](../tests/engine/web/matching-rule-buckets.html)
+covers source order, specificity, layers, scope, container sizes,
+pseudo-elements and changes to focus rules.
+
+### Measurements
+
+The [list page](../tools/bench/pages/fragment-list-edits.html) replaces
+120 rows 60 times per batch. Add `?observe` to attach a child-list
+observer. The [CSS page](../tools/bench/pages/matching-rule-buckets.html)
+toggles a class on 6,000 elements and reads the last computed color.
+The pages show elapsed time. For these tables we put native marks
+around the timed regions in local copies and measured main-thread CPU
+milliseconds. Each entry averages the median of nine batches in each
+fresh browser, alternating which build ran first on CPUs 8–11.
+
+The DOM-only build first saved about 14% on edits to the first row
+and 5% on the middle row over eight pairs. Full rewrites cost about
+6% more in that run. In a repeat with 12 pairs the first and middle
+row changes took 36.01 and 36.02 ms, down from 41.94 and 39.03 ms.
+Full rewrites took 41.72 ms versus 41.68 ms, and appends 34.95 ms
+versus 35.11 ms. That repeat used only the parser changes.
+
+The combined engine was tested in 24 pairs without an observer and
+eight pairs with one. The last column gives the standard error of
+the paired savings in milliseconds. First-row edits won all 24 pairs
+and middle edits won 20. Without an observer, rewrites of every row
+averaged 4.5% slower. With an observer all four cases improved in
+every pair.
+
+| List edit | Before | After | Paired standard error |
+| --- | ---: | ---: | ---: |
+| First row | 38.31 | 32.79 | 0.45 |
+| Middle row | 33.93 | 31.27 | 0.52 |
+| Append and remove | 30.00 | 30.74 | 0.48 |
+| Every row | 35.49 | 37.07 | 0.60 |
+| First row, observed | 73.18 | 55.14 | 0.78 |
+| Middle row, observed | 69.00 | 54.28 | 1.22 |
+| Append and remove, observed | 66.88 | 52.97 | 1.21 |
+| Every row, observed | 72.98 | 60.97 | 1.45 |
+
+In a separate check on CPU 10 alone after Speedometer finished,
+the first and middle edits won all 12 unobserved pairs, taking
+29.17 and 29.22 ms versus 34.73 and 32.69 ms. The slowdown on
+unobserved rewrites did not reproduce here. Rewrites took 35.04
+versus 34.95 ms and appends 29.11 versus 29.32 ms.
+
+The first CSS comparison used eight pairs with the DOM-only build
+as the baseline. Ancestor selectors improved in all eight pairs.
+A second comparison used ten pairs against that same baseline,
+this time including the observer change. A separate 14-pair check
+against the original engine showed no consistent gain on this page.
+The smaller stack frame is measurable, but the timing effect depends
+on the workload.
+
+| Selector | DOM only | With CSS changes | DOM only, repeat | Combined |
+| --- | ---: | ---: | ---: | ---: |
+| Class | 55.80 | 52.77 | 62.13 | 59.56 |
+| Ancestor | 56.98 | 54.62 | 61.65 | 59.69 |
+| Attribute | 56.07 | 57.36 | 57.50 | 59.11 |
+| Scoped | 66.56 | 62.97 | 68.68 | 69.77 |
+
+### BrowserBench
+
+We ran the unmodified Speedometer 3.1 workload on headless Linux
+x86-64 WPE with software rendering on a shared server. Each pair ran
+concurrently on CPUs 0–7 and 12–19, swapping groups after each pair.
+All runs used ten iterations without instrumentation and scored as valid.
+
+| Run | Before | After |
+| --- | ---: | ---: |
+| Pair 1 | 6.45 ± 0.30 | 6.45 ± 0.36 |
+| Pair 2 | 6.94 ± 0.43 | 7.01 ± 0.44 |
+| Pair 3 | 7.02 ± 0.47 | 6.99 ± 0.44 |
+| Pair 4 | 7.22 ± 0.44 | 7.19 ± 0.41 |
+| Mean of the four scores | 6.91 | 6.91 |
+
+TodoMVC-jQuery finished faster in every pair. Its mean time fell
+from 487 to 477 ms across the 40 iterations. In a separate
+full profile, main-thread CPU time summed over the TodoMVC steps
+averaged 1,806 versus 1,800 ms per iteration. These results give no
+clear overall speedup. The clearest gains are in the isolated list
+workloads, particularly with observers.
+
+An experiment moving observer handling into a separate function
+and testing for connected subframes at each insertion site scored
+7.06 against 7.13 over four more pairs. Charts-observable-plot took
+longer in each of those pairs. We left those extra changes out.
+
+The comparison uses the same local incremental development engine
+on both sides, with the canvas and invalidation changes from
+4294884d5. It excludes unrelated media changes from fd3e0e8e6
+and changes that landed while benchmarking. The final patch was
+checked against the updated pinned sources and Windows patch series.
+Local runs are under `.vm/bench/speedometer-20261228-dom/`.
+
+## 28 December 2026 — Canvas queue waits and style updates in small subtrees
+
+### Canvas allocation
+
+When the Skia canvas raster queue has asynchronous work outstanding,
+Summit puts a marker behind it before allocating a new Canvas 2D surface.
+All creators waiting on the same marker share a 50 ms deadline. If the
+marker is still pending at the deadline, the new canvas uses Skia's CPU
+bitmap path. Later requests can use the raster thread again once the
+marker runs. Existing surfaces keep their original queue, including the
+waits required for pixel reads, copies and context recovery.
+
+This limits the wait for the marker. Scheduling delays, subsequent GPU
+work and allocation itself can still take longer. A canvas that falls
+back may cost more main-thread time for later draws. Always using CPU
+canvases increased mean time for the two chart suites after the first
+iteration from 915 to 1,231 ms in an exploratory pair on a busy server.
+
+With [rendering traces](#capture-a-profile), `max_raster_probe_ms`
+records the longest allocation check in a step. Checks taking at least
+5 ms and all timeouts are logged. `raster_timeouts` counts decisions to
+fall back, including requests that found an already expired deadline.
+The [pixel test](../tests/engine/web/canvas-independent-surfaces.html)
+starts a second canvas while the first draws and copies pixels between
+them. On fast hardware the queue can drain before the check.
+
+We profiled Chart.js and Perf-Dashboard twice on headless Linux x86-64
+WPE with Mesa software rendering before adding the probe log. Times
+are milliseconds inside the measured Speedometer 3.1 steps. Each pair
+ran concurrently on CPUs 0–7 and 12–19, swapping groups for the second
+pair. The baseline was ae79db1ad. The change also includes the style
+optimization below.
+
+| Measured interval | Pair 1 before | Pair 1 after | Pair 2 before | Pair 2 after |
+| --- | ---: | ---: | ---: | ---: |
+| First dashboard Render, sync | 501 | 96 | 533 | 97 |
+| First iteration, both suites | 921 | 644 | 940 | 697 |
+| Mean over iterations 2–10, both suites | 348 | 355 | 344 | 332 |
+
+Six new surfaces took the CPU path in each first dashboard render.
+The main thread spent about 50 ms off CPU in that step. Waiting for
+the previous draw in the baseline took 454 and 476 ms. Later iterations
+showed no consistent change. These numbers depend on the driver and
+the workload. Hardware GPU timings still need checking.
+
+In a paired profile of the full benchmark, the first synchronous
+dashboard render fell from 635 to 105 ms. The baseline waited 583 ms
+on the queue. The new probe took 50.08 ms for the first canvas and at
+most 0.001 ms each for the next five. These six were the only timeouts
+in the 1,160 measured intervals.
+
+### Descendant selectors
+
+When an ancestor changes, WebKit can build a filter by walking up the
+tree and hashing ancestor tags, classes, IDs and attribute names. For
+one invalidation rule set with up to four rules and at most eight
+descendant elements, Summit checks those descendants directly with
+the existing selector matcher. It looks ahead at most eight elements
+before deciding. Larger trees keep the filter. The [web test](../tests/engine/web/descendant-invalidation.html)
+covers both sides of the cutoff in light and shadow DOM.
+
+[Row timing page](../tools/bench/pages/descendant-invalidation.html).
+Toggle a class on 2,000 rows inside five wrapper elements, then
+read the last label's computed color. The table gives main-thread CPU
+milliseconds from native marks around each phase in a local copy of
+the page. The page itself displays elapsed time. Each number is the
+mean of 12 fresh browsers' medians of nine batches, alternating which
+engine ran first. The style code was identical to the final build.
+
+| Descendants per row | Class changes before | After | Including style before | After |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 4.67 | 3.27 | 22.74 | 21.05 |
+| 7 | 6.13 | 4.47 | 25.47 | 24.49 |
+| 9 | 6.64 | 7.03 | 27.60 | 27.44 |
+| 32 | 13.24 | 13.44 | 43.92 | 43.84 |
+
+The two small cases used less CPU for class changes in all 12 pairs.
+The controls had slightly higher means for class changes alone and
+similar totals. A separate test with the list directly under the body
+showed no clear total saving.
+
+### Full Speedometer 3.1 runs
+
+With tracing off, we ran the baseline and the changed engine side by
+side on the same two CPU groups, swapping groups for the second pair.
+Each run had a fresh browser, a 1280 × 900 viewport and ten iterations.
+Both engines were built from ae79db1ad with ThinLTO and no PGO. The
+independent capture and playback changes in fd3e0e8e6 landed while
+these tests were underway.
+
+| Pair | Score before | Score after | First dashboard Render, sync, ms before | After |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 6.46 ± 0.58 | 6.68 ± 0.47 | 483 | 101 |
+| 2 | 6.90 ± 0.43 | 6.68 ± 0.48 | 435 | 99 |
+
+Across the 20 iterations per build, Perf-Dashboard averaged 231 ms
+before and 210 ms after. Chart.js averaged 136 and 138 ms. Mean overall
+scores were 6.68 for both builds. The first-render saving was repeatable.
+The paired runs did not establish a change in overall score. A separate
+run of the changed engine alone on CPUs 0–7 scored 6.30 ± 0.48 with
+a first synchronous dashboard render of 117 ms.
+
+## 28 December 2026 — Where Speedometer spends a measured step
+
+Speedometer 3.1 already calls `performance.mark()` around the synchronous
+and asynchronous parts of each test. The [CPU report](../tools/bench/mark-cpu.py)
+pairs those boundaries with three native clocks in the web process. It
+leaves page preparation out. A full trace has 20 suites, 58 tests and
+1,160 intervals across ten iterations.
+
+### Capture a profile
+
+Use only a trusted local benchmark. Mark names appear in the log and
+the optional rendering trace includes URLs. On Linux use the same native
+engine, dependencies and checkout as for [PGO measurements](pgo.md).
+Give each run its own output directory.
+
+```sh
+tools/pgo/linux.sh profile "$ENGINE_DIR" "$OUT/cpu"
+tools/pgo/linux.sh profile "$ENGINE_DIR" "$OUT/render" --rendering
+```
+
+Both print the report and save `profile/marks.log`, `profile/steps.csv`
+and `profile/speedometer-1.json` under the chosen output directory.
+The results are marked `instrumented`. For a score use a fresh process
+with `tools/pgo/linux.sh measure "$ENGINE_DIR" "$OUT/score" speedometer`.
+
+On other ports set `SUMMIT_MARK_CPU_TRACE=1` in the web process at
+launch. For the rendering details also set `SUMMIT_PAGE_UPDATE_TRACE=3`
+and, on Skia, `SUMMIT_CANVAS_TRACE=1`. Save the engine log for a single
+run and use the matching result from `tools/pgo/serve.py --instrumented`
+or the VM collector. The analyzer accepts either result format.
+
+```sh
+python3 tools/bench/mark-cpu.py result.json marks.log --csv steps.csv
+```
+
+### Read the report
+
+- Bench is the benchmark's time. Wall is the monotonic interval between
+  native marks and includes logging overhead. The CSV gives its process
+  ID and bounds in microseconds for correlation with a system trace.
+- Main CPU counts execution on the page thread. Off CPU is wall minus
+  main CPU and includes both blocking and scheduling delays. Other CPU
+  is the rest of the web process. It can run in parallel, so these three
+  columns cannot be summed to recover wall time. Small signed differences
+  can reflect clock precision. A missing process clock yields a blank.
+- The ranking divides main CPU for each test phase by its suite's marked
+  wall time in that iteration, then averages across all suites and
+  iterations. Tests with the same name are grouped. This weights suites
+  equally like Speedometer's geometric mean. It estimates where to look,
+  without predicting the score change from a patch.
+- The CPU marks also snapshot seven counters on the web main thread.
+  Each CSV row gives the difference inside that phase, including work
+  in subframes. Older engines leave those columns blank. The text
+  report groups by test and phase and divides totals by iterations.
+  There is no duration threshold for these counts.
+  - `element_resolutions` counts element style resolutions, including
+    fast inheritance and animation updates. One element can count more
+    than once.
+  - `declaration_lookups` counts matched declaration cache searches,
+    including pseudo styles, uncacheable inputs and retries. A
+    `full_hits` entry needs no further declarations applied. A
+    `partial_hits` entry still needs some properties applied and can
+    lead to a retry. The full hit rate uses all lookups as the denominator.
+  - `direct_svg_hits` is the subset of partial hits that applied SVG
+    presentation attributes without building the cascade. Add this
+    count to full hits to count lookups that skipped the cascade.
+    Older six-counter traces leave this column blank.
+  - `block_layouts` counts calls to `RenderBlockFlow::layoutBlock`,
+    including simplified layouts. `repeated_child_layouts` counts a
+    second layout of the same child in one `layoutBlockChild` call
+    after positioning it at an estimated logical top. Other causes
+    of repeated layout are outside this counter.
+- Rendering mode associates slow style and document layout records with
+  the interval where they finish. Those logs have a 5 ms threshold.
+  The CSV keeps the longest style pass and the largest layout component
+  of a reported document update. They can overlap. Use an isolated
+  browser, since the style and layout log lines lack process IDs.
+- For synchronous Skia canvas raster calls of at least 5 ms, the CSV
+  gives the longest call per interval. Its four timings cover dispatch
+  until the queue starts the task, acquiring the graphics context, running
+  the callback and resuming the caller. Blank fields mean no matching record.
+
+### First measurements
+
+On the shared Linux x86-64 server, headless WPE with Mesa software
+rendering and eight logical CPUs, a CPU trace averaged 3,468 ms of marked
+time per iteration. The page thread used 3,351 ms of CPU (97%). The
+first iteration spent 542 ms off CPU, compared with a mean of 69 ms
+in iterations 2–10. Server contention varies, and tracing adds overhead.
+Use these numbers to choose experiments.
+
+The twelve TodoMVC suites' `Adding100Items` steps accounted for 17.4%
+of equally weighted suite time on the main thread in Sync and 14.6%
+in Async. In a separate rendering trace, 109 of the 120 async additions
+included a style pass of at least 5 ms and 83 included a layout component
+that long. When completing items, 105 of 120 steps included a slow style
+pass but only four had a long layout component. A useful next experiment
+is to count how many elements each insertion or class change restyles
+and which invalidations caused it.
+
+The first synchronous Perf-Dashboard render spent 421 ms off CPU in the
+CPU trace, against a median of 0.64 ms on later iterations. A local
+Linux wait trace placed the block in `clearRect()` acquiring the canvas
+backing store through `SkiaCanvasRasterQueue::dispatchSync`. A rendering
+trace with the queue timers then showed 412 ms before the task started,
+with less than 0.1 ms in context acquisition and the callback combined.
+A repeat on the final build with the server under heavier load showed
+583 ms in the queue. In that run the main thread was off CPU for 2,508
+of 8,025 ms per iteration (31%). This is why we report both clocks.
+
+In another diagnostic run, sampling the busy CanvasRaster thread every
+2 ms during a 649 ms queue wait found 285 of 329 samples in LLVM,
+including code generation. This points to software graphics compilation
+on this host. Check the same queue timings on hardware graphics before
+changing canvas policy. The queue timings are available on Summit's Skia
+ports. The Linux stack and instruction sampling were separate local probes.
+
+## 28 December 2026 — Boolean and null properties in JSON.parse
+
+The JavaScript TodoMVC stores repeatedly parse arrays of similarly shaped
+objects with a boolean `completed` property. When JavaScriptCore already
+recognizes a property name, it can now read `true`, `false` and `null`
+directly, including after the space that `JSON.stringify` adds in indented
+output. The parser still checks the delimiter and uses the lexer for other
+tokens. The existing string and number paths run first. Parsing with a
+reviver is unchanged.
+
+[Parser timings](../tools/bench/pages/json-literals.html) on the shared
+Linux x86-64 server. The baseline was the engine at f2b9dbf97. Each fresh
+headless WPE browser reported the median time for nine batches of 100,000
+records each. The table gives the mean of those medians over 24 pairs,
+alternating which engine ran first. The last column includes the paired
+95% t interval. Positive values mean time saved.
+
+| Records | Before (ms) | After (ms) | Saved (ms) |
+| --- | ---: | ---: | ---: |
+| Booleans and null | 22.88 | 18.13 | 4.75 ± 3.00 |
+| Same records, indented | 28.50 | 22.17 | 6.33 ± 2.39 |
+| Tasks | 49.58 | 51.54 | −1.96 ± 3.89 |
+| Tasks with Japanese titles | 49.08 | 46.46 | 2.63 ± 4.26 |
+| Numbers | 25.04 | 23.38 | 1.67 ± 2.64 |
+
+The flag records took 21–22% less time. The measurements do not establish
+a change for the mixed task records or the numeric control.
+
+In a separate check, the JSC GLib API ran the same batches in the two
+WPE libraries. Measuring the calling thread's CPU time around each batch
+over 20 pairs gave 14.85 to 12.31 ms for compact flags and 20.88 to
+15.70 ms for indented flags. Neither the number nor the string controls
+showed a clear change.
+
+Full Speedometer 3.1 used fresh headless WPE browsers with ThinLTO,
+no PGO, software rendering, a 1280 × 900 viewport and all ten iterations.
+Two simultaneous pairs, swapping CPUs 0–7 and 12–19 after the first,
+scored 4.34 and 4.66 before, 4.18 and 4.71 after. The shared server
+was busy. Neither pair establishes an improvement in the full score.
+
+Three consecutive runs of the changed engine on CPUs 0–7 scored
+5.57, 5.88 and 6.64 (mean 6.03).
+A final back-to-back pair on those CPUs scored 6.97 before and 6.92
+after. In that pair TodoMVC JavaScript ES5 took 179.0 and 164.1 ms,
+and ES6 Webpack Complex DOM took 155.6 and 148.3 ms. A single pair
+cannot establish a speedup in either suite. The overall score remains
+below 7.75.
+
+## 28 December 2026 — Exact attribute selectors
+
+TodoMVC's JavaScript implementations repeatedly look up a row by its
+`data-id` when completing or deleting items. For a selector such as
+`[data-id="42"]`, a document's first search records the first element
+with a `data-id`, even if the value differs. Once the document has that
+starting point, or when searching a subtree, Summit compares the stored
+attribute values first. Only a matching value needs the name, namespace
+and HTML case checks. The traversal keeps the root alive and takes a
+reference only for elements added to a static result list. It uses the
+existing eligibility checks for exact matches that need no synchronization.
+
+[Selector timings](../tools/bench/pages/exact-attribute-selectors.html)
+on a tree with 1,000 rows. Each fresh browser reported the median of nine
+batches. The table gives the means of those medians over 20 pairs in
+alternating order and the paired 95% t interval for the time saved.
+Batches ran 500 queries, or 50,000 for the early match.
+
+| Search | Before (ms) | After (ms) | Saved (ms) |
+| --- | ---: | ---: | ---: |
+| First row | 14.70 | 12.80 | 1.90 ± 0.34 |
+| Document, rows 999 to 500 | 25.75 | 22.50 | 3.25 ± 0.98 |
+| Subtree, all matches | 32.25 | 29.35 | 2.90 ± 1.09 |
+| Value common under other names | 31.50 | 29.10 | 2.40 ± 1.07 |
+
+The full Speedometer 3.1 runs used the same Linux x86-64 development build
+settings as the fragment parser measurements below, with a new headless
+browser and all ten iterations each time. The server was shared. Each build
+had eight logical CPUs. A is the engine at 50bdb381f and B adds only the
+selector change.
+
+| Order and CPUs | A scores | B scores |
+| --- | --- | --- |
+| ABBA, 12–19 | 6.51, 6.73 | 6.19, 6.43 |
+| BAAB, 0–7 | 7.23, 7.20 | 6.82, 7.50 |
+| Simultaneous, swapping groups after pairs 1 and 3 | 7.21, 6.62, 4.42, 5.68 | 6.86, 6.94, 5.02, 5.02 |
+
+The fastest run scored 7.50 ± 0.55. The sequential pairs averaged 6.92
+before and 6.73 after. The simultaneous pairs averaged 5.98 and 5.96,
+or 6.92 and 6.90 for the first two before load rose. Across all eight
+pairs the change was −0.10 points (95% paired t interval −0.47 to +0.27).
+The selector scans are faster. The full score shows no clear improvement.
+
+After integrating the media changes through 292cbf114, the rebuilt engine
+with the selector change scored **7.33, 7.31 and 7.27** (mean **7.31**)
+in three consecutive runs on CPUs 0–7. All three were valid full runs.
+There was no paired baseline for this last build. The results show that
+the build can sustain 7.2 across these runs, and server load matters when
+comparing them with the earlier scores.
+
+Two JavaScriptCore experiments on the original build also gave no gain.
+Limiting garbage collector markers to three, baseline compiler threads to
+three and FTL threads to two averaged 6.92 against 6.97 in four pairs.
+Doubling DFG and FTL warm-up and soon thresholds averaged 6.46 against
+6.51 in two pairs. All these settings retain their defaults.
+
+## 28 December 2026 — Parsing repeated HTML attributes
+
+A list built with `innerHTML` can have the same classes and input types on
+every row. In Speedometer 3.1 this happens in TodoMVC, especially jQuery,
+even when the text and the IDs change. The fast fragment parser now remembers
+up to eight short attribute lists for the duration of one parse. The second
+occurrence saves the parsed names and values. Later occurrences must match
+the entire original text through the closing `>`. Each element still gets
+its own initialization. Fragments under 128 code units skip the cache.
+It never stores lists with duplicate attributes and stops checking after
+32 consecutive misses. A tag without attributes needs no scan, but
+an input still needs its default type initialized.
+
+[Fragment timings](../tools/bench/pages/fragment-attributes.html) change
+the start of the input on each assignment so the existing prefix cache
+cannot supply the rows. Medians in milliseconds per batch across 24 fresh
+runs per build on Linux x86-64, alternating order. Each run reports the
+median of nine batches.
+
+| Fragment | Before | After |
+| --- | ---: | ---: |
+| Repeated attributes | 26 | 23 |
+| Repeated attributes with Unicode text | 31 | 26 |
+| Unique attributes | 28 | 29 |
+| No attributes | 24 | 23 |
+| Single span | 34 | 34 |
+
+The one-millisecond increase with unique values was within the scatter.
+The mean paired change was +0.42 ms (95% t interval from -0.60 to +1.44 ms).
+With 160 assignments per batch instead of 32, six more pairs gave medians
+of 137 and 137.5 ms.
+
+For Speedometer 3.1, both builds used the same x86-64 Linux release settings
+with ThinLTO and no PGO. Each run used a new headless WPE browser with
+software rendering, a 1280 × 900 viewport and ten iterations. The full runs
+used [the Linux measurement script](../tools/pgo/linux.sh) with the local
+release/3.1 checkout at 1386415. Both builds ran together on separate groups
+of eight logical CPUs, swapping groups in the second and fourth pairs.
+
+Across four pairs the full score averaged 6.48 before and 6.63 after (95%
+paired t interval for the difference -0.48 to +0.77 points). One slow
+baseline run accounts for the increase. The first three pairs averaged
+6.72 and 6.68, the last pair 5.76 and 6.49.
+
+Running just the jQuery, JavaScript-ES5 and JavaScript-ES6-Webpack-Complex-DOM
+TodoMVC suites on four logical CPUs gave 4.49 and 4.48 over four pairs.
+Each build went first twice.
+Both comparisons varied in direction. The parser savings were measurable
+in the fragment timings. Neither Speedometer comparison established an
+overall speedup on this shared host.
+
+[The web test](../tests/engine/web/repeated-fragment-attributes.html)
+compares the resulting tree with the full parser in a form. It also checks
+input initialization and independent state after a repeated tag.
+
+## 28 December 2026 — Frequent canvas reads (#798)
+
+[canvas-readback.html](../tools/bench/pages/canvas-readback.html) draws
+into a 600 × 300 canvas. These are medians in milliseconds of script
+time over the last ten of 40 frames, one run each, **rule off → on**.
+A zero is below the page timer's resolution.
+
+| Work per frame | GNOME, Tesla P4 | air/OS, QEMU |
+| --- | ---: | ---: |
+| Small draw and 100 one-pixel reads | 12 → 0 | 28 → 1 |
+| 20 large rectangles and 100 reads | 16 → 6 | 32 → 14 |
+| 100 reads starting at frame 16 | 12 → 0 | 57 → 1 |
+| One read | 2 → 2 | 5 → 4 |
+| 100 reads under a saved clip | 14 → 12 | 45 → 26 |
+
+Both engines kept the transform, line dash, global alpha, font and fill
+style. No channel changed in an untouched 8 × 8 sample. The sample
+cannot establish whole-image equality. GNOME logged three moves with
+the rule. The saved clip and the occasional read are controls. Timing
+alone, especially in the VM, cannot tell whether a canvas moved.
+
+The runs forced the accelerated path with `SUMMIT_GPU_CANVAS=1` on
+NVIDIA and `SUMMIT_SKIA_GL_CONTEXT=1` on the VM's software GL driver.
+Use `SUMMIT_CANVAS_READ_LOG=1` and compare the default with
+`SUMMIT_CANVAS_READ_RULE=0` in a new browser process.
+
+### Benchmarks with the same engine
+
+Desktop-compare alternated the order on the P4 host. MotionMark 1.3.1
+on GNOME with GPU canvases forced scored 1268 and 933 with the rule,
+535 and 189 without it. **No migration was logged during MotionMark.**
+The card also ran WebGL tests and the second round exceeded the CPU
+load limit. These numbers cannot be attributed to the rule.
+
+Speedometer 3.1 ran with software rendering on KDE, Summit engine
+10a50131, with eight logical CPUs. Both rounds exceeded the 25% limit
+for other work, so these are diagnostic scores only.
+
+| Configuration | First round | Reverse order |
+| --- | ---: | ---: |
+| Default | 8.282 | 8.444 |
+| Canvas rule off | 7.954 | 7.924 |
+| Initial spare off (#754) | 7.651 | 8.228 |
+| Ardia 0.2.53~nightly.3 | 8.951 | 8.782 |
+
+The harness records each browser's switches and marks busy rounds in
+`samples.jsonl`. Use `--same-engine` and a separate overlay for each
+setting, with e.g. `--browser-env summit@off:SUMMIT_CANVAS_READ_RULE=0`.
+A quiet repeat is needed to estimate small differences.
+
+## 28 December 2026 — Sharing WebGL between windows (#783)
+
+The [two-window test](../tools/bench/pages/webgl-queue.html) ran on KDE
+with the GPU process on a Tesla P4. With 350 blended draws per frame,
+the busy page saw up to three outstanding syncs in each baseline run
+(engine 4f68c8b1) and two with pacing (f464e630). The two alternating
+rounds gave 334 and 338 busy frames before, 337 and 336 after. The
+smaller page's median intervals were 48 and 50 ms before, 50 and 48 ms
+after. Both windows kept their contexts. The machine was busy. This
+demonstrates the queue limit on this driver. It does not show a consistent
+improvement in another page's latency or test Android startup.
+
+## 28 December 2026 — External links and a spare process (#754)
+
+[50b487b19](https://github.com/airos-works/summit/commit/50b487b19) starts
+a spare after the first load on Linux, with a delay of one second on
+a website and two on Home. Another loading page or memory pressure
+defers it. The [original paired runs](https://github.com/airos-works/summit/issues/754)
+compared the default with `SUMMIT_PREWARM_PROCESS=0` on a busy host
+with software drawing. Each cell gives **off → on**.
+
+| Median | GNOME | KDE |
+| --- | ---: | ---: |
+| First external link, ms | 1293 → 1007 | 1257 → 989 |
+| Link after a cross-site navigation, ms | 1061 → 1010 | 976 → 984 |
+| First page on startup, ms | 2706 → 2689 | 2207 → 2193 |
+| One tab, total PSS in MiB | 507 → 521 | 515 → 531 |
+| 20 tabs, total PSS in MiB | 2459 → 2472 | 2331 → 2348 |
+
+There were ten timing pairs per desktop. Memory had ten on KDE and
+eight on GNOME after two missing page loads. Extra work in the spare
+itself gave no consistent link gain and remains disabled. Windows starts
+the process for a restored non-Home page early. On a fresh Home start
+its pool still enables automatic warming at the first process swap.
+
+## 28 December 2026 — Repeat of the Linux desktop timings (#748)
+
+Two alternating GNOME rounds passed the desktop-compare load check.
+All three KDE rounds exceeded it, so the KDE columns below show only
+the raw medians for diagnosis. The same Tesla P4 host ran Summit's
+27 December package (eaa50dd, loaded engine 10a50131) and Ardia
+0.2.53~nightly.3 with eight logical CPUs and 1280 × 800 headless
+Wayland. Times are milliseconds. The second pair of columns uses a
+separate run of Ardia on the same desktop as the KDE build.
+
+| Median | GNOME | Ardia | KDE, busy | Ardia, busy |
+| --- | ---: | ---: | ---: | ---: |
+| Returning profile to window | 1052 | 1146 | 800 | 1491 |
+| Returning profile to first page | 1426 | 2053 | 1233 | 2274 |
+| External links | 601 | 298 | 678 | 347 |
+| Links after a cross-site navigation | 607 | 287 | 678 | 375 |
+| Tab switch | 24 | 21 | 22 | 21 |
+| New tab, last frame | 213 | 191 | 43 | 193 |
+| New window, last frame | 121 | 230 | 79 | 272 |
+| Quit | 650 | 205 | 587 | 224 |
+
+Links before and after a process swap are now close on both desktops.
+The remaining gap to Ardia affects both sets. Closing the whole process
+tree also took longer in Summit. Two pairs cannot establish a small
+difference in tab switching. See the 22 December comparison below for
+the workload and the earlier idle and memory readings.
+
+## 26 December 2026 — Inserted rules and listeners no longer restyle the whole page (#1264, #1265)
+
+Two small changes by a script made WebKit compute the style of every element
+again:
+
+- **`insertRule()`**, which CSS-in-JS libraries call for each rule they add. Now
+  only the elements that the new rules can concern are restyled, as for a new
+  `<style>` element. Everything is restyled as before when that can't be told.
+- **The first or last touch or wheel listener on the document.** WebKit keeps the
+  kinds of listeners in the style, as an inherited value. Now this value alone is
+  passed on to the elements below, without computing their styles.
+
+Style and layout after the change, on a page of 3,000 elements (POCO C95 Pro,
+Android 16, medians):
+
+| Change | Before | Now | Chrome |
+|---|---|---|---|
+| `insertRule()`, rule concerns no element | 20 to 22 ms | 0 to 2 ms | 1.3 to 2.6 ms |
+| touch or wheel listener on the document | 26 to 28 ms | 0 ms | 0.1 ms |
+
+To repeat the microbenchmarks, load `tests/style-mutations.html` and
+compare the medians with the environment switches below. On an x86-64
+air/OS machine with the 27 December release, inserting first and last both
+took 7 ms with full restyling and less than the clock resolution with the
+optimization. The new style element and listener tests read 0 ms in both
+modes on this machine.
+
+nytimes.com with both changes off and on in turn, medians of 23 and 24 loads.
+The phone's hardware video decoder didn't work at the time (#1251), in both modes
+alike:
+
+| | Off | On |
+|---|---|---|
+| DOMContentLoaded | 3,846 ms | 3,425 ms (p 0.02) |
+| First picture | 856 ms | 734 ms (no difference shown, p 0.08) |
+
+Checked on the same phone: `tests/insert-rule.html` (64 cases),
+`tests/insert-rule-random.html` (random insertions, deletions and class changes
+compared with a page that had the rules from the start),
+`tests/document-touch-listeners.html` (28 cases with real swipes), 38 cases of
+`touch-action`, sheets of an extension, and 669 test files of WPT with the same
+results in both modes. The random test found styles that were wrong with and
+without the change: that is #1315.
+
+`SUMMIT_INSERT_RULE_RESTYLE=all` and `SUMMIT_LISTENER_RESTYLE=all` restyle
+everything as before. `SUMMIT_INSERT_RULE_RESTYLE=verify` restyles everything
+after each insertion and logs what differs.
+
+## 26 December 2026 — Memory across 20 Linux tabs (#753)
+
+With Mesa software drawing on GNOME, [be8ea0446](https://github.com/airos-works/summit/commit/be8ea0446)
+saved 304 MiB across 20 loaded tabs. Skia paints tiles on the CPU when
+there is no GPU, avoiding a third GL context in each page process.
+The [measurements from 23 December](https://github.com/airos-works/summit/issues/753)
+used fixed pages on a busy machine. The totals sum proportional set size
+(PSS) across all processes. Each memory figure comes from one run.
+
+| Mesa software drawing | Before | After |
+| --- | ---: | ---: |
+| Browser with 20 tabs | 2,880 MiB | 2,576 MiB |
+| One page process | 121 MiB | 107 MiB |
+| Time to open a link, median of 16 alternating trials per build | 1.59 s | 1.27 s |
+
+Each page still has a shared GL context and a compositor context. In a
+separate experimental build with heap and tile release enabled, the compact
+blocker index and a spare process, the browser used 2,411 MiB after 11
+minutes out of view. A hidden page averaged 97 MiB. Roughly 41 MiB was
+anonymous memory, 27 MiB heap, 10 MiB the engine library and 9 MiB the
+driver. The two remaining contexts may account for much of the anonymous
+memory. A standalone Mesa test measured about 19 MiB for a context that
+had drawn a frame. The browser measurements do not isolate that cost.
+
+The earlier comparison with Ardia used NVIDIA hardware. Each Summit page
+process can load its own shader compiler. In a six-tab experiment on
+driver 580.196.07, sharing compiled programs reduced total PSS from 999
+to 798 MiB. That experiment ran without the browser sandbox in an offline
+container. A writable cache shared between sites would let one page supply
+code to another, so the sandbox keeps it disabled.
+
+### NVIDIA with the sandbox enabled
+
+On a Tesla P4 with driver 580.196.07, the newer GNOME package used
+103 MiB less with 20 tabs. Moving the window to another workspace for
+ten minutes made little difference with either build.
+
+| Total PSS in MiB | 22 December, 0051 | 26 December, 0652 |
+| --- | ---: | ---: |
+| One tab | 478.6 | 463.8 |
+| 20 loaded tabs | 2,953.9 | 2,851.0 |
+| Same tabs after ten minutes out of view | 2,957.5 | 2,851.5 |
+| Of that, all web processes | 2,674.5 | 2,581.9 |
+
+In the last row the newer build had 20 loaded pages and a spare process
+of 13.9 MiB. The loaded pages averaged 128 MiB each. In a separate
+reading of `/proc/PID/smaps` near the end of the wait, each page averaged
+79 MiB in anonymous mappings, 23 MiB in NVIDIA mappings, 11 MiB in other
+libraries, 9 MiB in WebKit, 4 MiB in the named heap and 2 MiB elsewhere.
+The anonymous mappings include allocations by the driver and the engine.
+These readings cannot separate the shader compiler, JavaScript heap and
+caches within them. At about 21 MiB per page in the original Ardia run,
+the per-page difference alone accounts for roughly 2 GiB across 20 tabs.
+Ardia was measured on a different day.
+
+To repeat, run the `background` test in
+[desktop-compare](../tools/bench/desktop-compare/run.py) with GNOME,
+the fixed local articles, the NVIDIA driver and a 1280 × 800 display.
+These are single runs of the two packaged engines (42744598 and db4d27b6)
+in parallel on a busy host, with eight separate logical CPUs each and one
+shared card. Several changes went into the newer package. This comparison
+does not isolate any one of them.
+
+### Releasing memory in loaded background tabs, 28 December (#753)
+
+With the shared hidden-page timer, a web process with no visible pages
+can release memory two minutes after it goes into the background. It
+checks again every ten minutes. Playing sound or capturing media defers
+the release. This keeps the page loaded. Memory Saver can still unload
+tabs separately. On WPE the timer leaves the empty spare process alone.
+
+| Total PSS in MiB | Timer disabled | Timer enabled |
+| --- | ---: | ---: |
+| One tab | 357.7 | 357.3 |
+| 20 tabs, 60 seconds after the last opened | 2,832.2 | 2,829.1 |
+| 20 tabs, ten minutes on another workspace | 2,812.4 | 2,747.3 |
+
+One pair ran side by side on the busy Tesla P4 host above, using the same
+sandboxed GNOME development engine (build ID 4f68c8b1), 1280 × 800 and
+the local articles in desktop-compare. Both had
+`SUMMIT_HIDDEN_PROCESS_TRACE=1`. With the default delay 19 processes
+reported a release. With `SUMMIT_HIDDEN_PROCESS_RELEASE_S=0` none did.
+Private memory after ten minutes was 2,656.8 and 2,590.6 MiB respectively
+in table order. The roughly 65 MiB saving in this pair leaves most of the
+per-site cost above. The timer frees unused allocations while live pages,
+their graphics contexts and their libraries remain.
+
+## 26 December 2026 — The content blocker's selector table (#761)
+
+The compact table in 064a0f292 stores the selector text once and looks up
+class and ID names by hash. In a web process with two lists and 28,171
+selectors, the table itself took 1.42 MiB, down from 14.36 MiB with the old
+maps. The number reported by the index trace counts the table, while the
+figures below include the rest of the blocker.
+
+The [Linux measurements in #761](https://github.com/airos-works/summit/issues/761)
+explain why four tabs can still exceed the target of 5 MiB per process.
+With software drawing, turning on Standard added 8.3 MiB per page process
+on GNOME and 7.9 MiB on KDE in the 26 December runs. Proportional set size
+(PSS) divides the mapped filter lists among the processes sharing them.
+With four tabs, each carries 4 to 5 MiB of those files and about 3.5 MiB
+of other memory. With 20 tabs, the earlier measurements found a total cost
+per page of 0.5 to 3.4 MiB on GNOME and about 2 MiB on KDE.
+
+On air/OS, the earlier four-tab test found 106.6 MiB of heap per web
+process with the compact table and 110.1 MiB with the maps. The following
+test measures first contentful paint in a fresh browser process in an
+x86-64 air/OS VM with software drawing. It uses the same profile and
+already compiled lists, alternating which version runs first in each pair.
+
+| 12 paired starts | Median | Range |
+| --- | ---: | ---: |
+| Compact table | 107 ms | 90–122 ms |
+| Old maps | 131 ms | 112–154 ms |
+
+The compact table was faster in 11 of 12 pairs. The median paired saving
+was 24 ms. These times run from navigation to the first contentful paint
+of a small page on this VM. They exclude application startup.
+
+To repeat, serve a small uncached HTML page from the host over HTTP
+(`10.0.2.2` in QEMU). Include a heading, a paragraph, two divs with
+class `ad_banner`, one with ID `ad_banner` and a plain control div.
+Read the first `first-contentful-paint` entry from
+`performance.getEntriesByType("paint")`. In all 24 runs the three ad
+elements had computed display `none` and the control had `block`.
+Set `SUMMIT_GENERIC_INDEX_TRACE=1` to check the table and selector count
+on every start. Use `SUMMIT_COMPACT_GENERIC_INDEX=0` for the maps and
+`SUMMIT_COMPACT_GENERIC_INDEX=1` for the compact table.
+
+## 25 December 2026 — A web font that arrives restyles only what uses it (#1188)
+
+When a web font had arrived, WebKit computed the style of the whole page again.
+On a POCO C95 Pro (Android 16) such a pass takes 270 to 430 ms on nytimes.com,
+whose fonts arrive at four or five moments. The page has more passes of that
+size than that, about 15 in its first 15 seconds; the others have other causes
+and are not changed by this.
+
+Now only the elements that can use the new font are restyled: those whose font
+family names it and whose weight, width and slant select that face, also in a
+pseudo-element, and all elements with animations. Everything is restyled as
+before when that can't be told, for example when the root element uses the font.
+
+On nytimes.com 504 of 127,597 elements were restyled in one visit, counted over
+all fonts. How much that saves depends on the page:
+
+| POCO, medians of 24 loads each (CNN: 84) | Everything | Only what uses it |
+|---|---|---|
+| nytimes.com, DOMContentLoaded | 4,339 ms | 3,852 ms (p 0.016) |
+| nytimes.com, first picture | 844 ms | 838 ms (no difference shown) |
+| theverge.com, DOMContentLoaded | 1,871 ms | 1,792 ms (no difference shown) |
+| theverge.com, first picture | 994 ms | 1,006 ms (no difference shown) |
+| edition.cnn.com, DOMContentLoaded | 5,436 ms | 5,707 ms (scatters by seconds, p 0.20) |
+| edition.cnn.com, first picture | 2,622 ms | 2,648 ms (no difference shown) |
+
+CNN's load times don't say whether it got slower: DOMContentLoaded came 206 ms
+later on average, with a 95 % interval of -76 to +494 ms. So the processor time
+of its page thread was measured too, in the 14 seconds after the tap: 9,972 ms with
+everything and 9,960 ms with only what uses the font (means of 32 loads each,
+95 % interval of the difference -207 to +191 ms).
+The phone's hardware video decoder had stopped working by then (#1251), in both
+modes alike.
+
+Checked on the same phone: `tests/font-arrival.html` (sizes that depend on a font
+in many ways, compared with a full restyle), six news and documentation sites
+with a full restyle after each font, and the 478 font tests of WPT.
+
+One thing is different inside: while a `content-visibility: auto` section is off
+screen, a box in it can wait longer for its `transform`. It did so before too,
+until the next full restyle. Layout applies it when the section is shown.
+
+`SUMMIT_FONT_LOAD_RESTYLE=all` restyles everything as before, and `=verify`
+restyles everything after each font and logs what differs.
+
+## 25 December 2026 — IndexedDB no longer waits for the disk at every commit (#886)
+
+IndexedDB is a SQLite database in the network process. WebKit opened it with a
+write-ahead log but with SQLite's strictest setting (`synchronous=FULL`), so
+every commit waited until the drive had confirmed it.
+
+It now uses `synchronous=NORMAL`: a commit is written to the log, and the log is
+flushed to the disk later.
+
+Measured on a PC with an NVMe drive, air/OS `hrev60207+4608` with the engine
+told a newer revision, and an earlier build of the change with the same setting:
+
+| | Before | Now |
+|---|---|---|
+| One small transaction, until `oncomplete` | median 6 ms | under 1 ms |
+| 60 transactions one after another | about 380 ms | 25 ms |
+
+**The trade-off.** After a power cut or a crash of the whole system, the last 5
+seconds plus the time the flush takes can be missing from what pages stored,
+although the page was told that it is stored. On a very busy or slow disk a
+flush can take many seconds, and with more than 8 databases written to at once
+some also wait for their turn: half a minute was seen. Before, a finished IndexedDB transaction was safe from that.
+Chrome (since 121), Firefox and Safari don't wait for the disk by default either.
+
+- What is missing is always the newest end; the database stays whole.
+- The log is flushed 5 seconds after the first commit that is not on the disk
+  yet, whatever the page does meanwhile (`SQLiteDatabase::LogSyncer`). At most 8
+  databases are flushed at once; with more, those that are due first go first.
+  It is also flushed when the last page
+  using the database closes it, and when the browser quits.
+- Sleep: nothing tells the engine that the machine is about to sleep. Linux and
+  Android write their file systems to the disk on the way to sleep (the kernel's
+  default), and so does air/OS. For Windows we found no documentation that says
+  so: there, losing power during sleep counts like a power cut.
+- A page that needs more asks for it: a transaction with `durability: "strict"`
+  is on the disk before the page is told that it is complete.
+- If only Summit or one of its processes ends or crashes, nothing that was
+  committed is lost.
+- localStorage keeps its setting: it is written in batches in the background, so
+  no page waits for it. Cookies, tracking statistics, push subscriptions, service workers and Summit's
+  own data (passwords, bookmarks, history, sessions) keep their setting.
+
+Tried in an air/OS virtual machine (`hrev60207+4705`) whose disk writes QEMU
+records, so that a power cut can be replayed at any point:
+
+| | Old setting | New setting |
+|---|---|---|
+| Power cuts, quiet disk (80, without "strict") | nothing lost | newest transactions lost in 37, oldest 2.3 s; none damaged, no gaps |
+| Power cuts, very busy disk (80) | nothing lost | lost in 53, oldest 4.5 s; none damaged, no gaps |
+| Power cuts with "strict" transactions (60) | - | no "strict" one lost |
+| Oldest transaction not on the disk at any moment, quiet disk | - | 5.2 s (a flush took up to 0.2 s) |
+| The same, very busy disk | - | 14.1 s (that flush took 9.1 s) |
+| 200 databases written to at once, quiet disk | - | each flushed every 5.4 s, at worst 6.7 s |
+| The same, very busy disk | - | each flushed every 16.8 s, at worst after 37 s (one flush took up to 16.5 s) |
+| Browser or all processes killed while a page writes (15 rounds each) | nothing lost | nothing lost |
+| Network process killed (15 rounds) | nothing lost | nothing lost |
+| Summit quits while a page writes (300 times) | - | no process left behind, no crash |
+
+On the other systems, without power cuts:
+
+| | Old setting | New setting |
+|---|---|---|
+| Android (x86_64 emulator): flushes in 40 s while a page writes | 1674 | 24 |
+| The same: app or process killed while a page writes (15 rounds) | - | nothing lost |
+| Windows 10 (virtual machine): one small transaction, median per run | 12-27 ms | 9-15 ms |
+| The same: quit 6 times, killed 7 times while a page writes | - | no gaps; the newest transaction was not compared |
+| KDE (test container): flushes in 16 s while a page writes | 344, of which 315 for IndexedDB | 40, of which 12 for IndexedDB |
+| GNOME and KDE (test containers): network process, browser or all processes killed while a page writes (15 rounds on each) | IndexedDB: nothing lost | IndexedDB: nothing lost |
+| The same: Summit quits while a page writes (20 times on each) | KDE: no process left behind, no crash; GNOME not tried | no process left behind, no crash |
+
+Not tried: a power cut on Linux, Android or Windows, and a phone.
+
+These rows are about IndexedDB. localStorage can lose its last half second in a
+kill, and more in a power cut, with both settings.
+
+The setting relies on `fsync()`. BFS did not keep that promise until air/OS
+`hrev60207+4686` (airos-works/haiku#363), so on air/OS the engine reads the
+system's revision. Older revisions, Haiku itself and revisions it cannot read
+keep `FULL`. Linux, Android and Windows always use the new setting.
+
+## 25 December 2026 — Fonts that a page never uses are not looked up (#1166)
+
+nytimes.com declares 227 font faces and uses 14. For each source of each face WebKit made
+a request object as soon as the style sheet was read. The download waited until the font
+was used, but the address went through all the content blocker's lists at once.
+
+The request is now made when something first asks for the face, if only for its metrics
+(`CSSFontFaceSource::makeDeferredRequestSummit()`). From then on everything is as before.
+Not put off are fonts that are there already, `data:` and `file:` addresses, SVG fonts and
+formats Summit doesn't support. A font that is declared but never used no longer appears
+in the content blocker's count or in a page's CSP reports.
+
+POCO C95 Pro (Android 16), nytimes.com, both engines in alternation, medians:
+
+| | Before | Now |
+|---|---|---|
+| DOMContentLoaded (31 and 33 loads) | 4,460 ms | 4,072 ms |
+| First picture | 822 ms | 800 ms |
+
+The first picture's change is within the scatter. `tests/web-fonts.html` prints widths, font
+states and requests for preloaded, missing, blocked, local, `unicode-range` and script-made
+fonts; both engines give the same.
+
+## 25 December 2026 — A damaged file in the cache of compiled scripts is not used (#1071)
+
+JavaScriptCore checks only the start of a file in this cache. A file whose end was
+missing or empty, as after a full or failing disk, crashed the page, and again on every
+later visit, because the file stayed.
+
+Each file now ends with 16 bytes: a mark and the file's length
+(`FileEndHaiku` in `CachedScriptSourceProviderHaiku.cpp`). A file that doesn't end so
+is not used, the script is compiled again, and the file is written anew. A checksum
+would find damage in the middle too, but it needs the whole file, and most of a large
+file (44 MB for YouTube) is never read. So damage in the middle is still not noticed.
+Files written before this change are replaced once.
+
+## 25 December 2026 — Custom properties that match every element are computed once (#1084)
+
+www.nytimes.com has a rule `:root, :where(:root *)` with 180 custom properties, 72 of
+them with `var()`. It matches all 4,900 elements, and the engine computed the whole
+set again for each of them: about 1.15 of the 4.5 s its page process's main thread
+worked during a profiled load on a phone. WebKit reuses a finished style only when all
+matched declarations are the same, and here the other declarations differ.
+
+`MatchedDeclarationsCache` now also keeps finished sets of inherited custom
+properties, up to 64 for each set of style rules (`CustomPropertiesSummit`). The key
+is the parent's set and the list of declarations that won. An element with the same
+key takes the finished set before its first property is applied
+(`Builder::takeCustomPropertiesSummit()`). Elements then share one set, which also
+helps the older cache.
+
+A set is computed as before when its result can depend on more than that key:
+
+- it has fewer than eight custom properties (looking would take as long as doing),
+- one of them is registered (`@property`, `CSS.registerProperty()`), because its
+  lengths and colors are computed for the element,
+- a value uses `attr()`, `if()`, `inherit()`, a custom function or another function
+  that reads the element, or `revert`, `revert-layer` or `revert-rule`,
+- it belongs to a keyframe, a highlight or a custom function.
+
+New style rules, a newly registered property and a changed `env()` value clear the
+cache, as they clear the older one. `SUMMIT_CUSTOM_PROPERTY_CACHE=0` turns it off, for
+comparisons.
+
+POCO C95 Pro (Android 16), one app, cache off and on in turn, pages opened by a tap,
+medians:
+
+| | `DOMContentLoaded`, off | on | First picture, off | on |
+|---|---:|---:|---:|---:|
+| www.nytimes.com (9 and 17 loads) | 6,384 ms | 4,268 ms | 1,008 ms | 770 ms |
+| stackoverflow.com/questions (18 each) | 1,750 ms | 1,745 ms | 1,125 ms | 1,167 ms |
+| www.theverge.com (18 each) | 2,000 ms | 2,025 ms | 1,095 ms | 1,152 ms |
+| GitHub repository page, later visits (42 each) | 1,449 ms | 1,399 ms | not evaluated | not evaluated |
+
+Only nytimes.com gains clearly; the other differences are within the runs' scatter.
+Memory of the page's process on nytimes.com, 4 runs each: 482 to 518 MB with the
+cache off, 480 to 494 MB with it on.
+
+Slow loads of nytimes.com were often still running when a measurement ended, and
+those are missing. That was the case for 9 of 18 loads with the cache off and 1 of 18
+with it on, so the difference is rather larger than shown.
+
+Tests: `tests/custom-properties.html` reads the custom properties of 604 elements
+and pseudo-elements: variables that depend on each other, cycles, fallbacks,
+registered properties with and without inheritance, changes by script, by style sheet
+and by animation, container units, shadow trees, links. All values are as before,
+except the one that #1085 cures. 369 WPT tests that use custom properties also give
+the same results, apart from one about random values.
+
+### Custom properties under `:link` (#1085)
+
+A custom property declared in a rule with `:link` was ignored, because only the
+values for elements outside of links were read. In a link the value from the `:link`
+rules now counts, as for the other properties. It is the same for visited and
+unvisited links, and one declared under `:visited` stays ignored: a page could read
+from it which links were visited.
+
+## 25 December 2026 — JavaScript modules are not parsed again on each load (#1053)
+
+Before a module can run, the engine needs the list of what it imports and
+exports. `JSModuleLoader::makeModule()` got that by parsing the whole source on
+every load, even when the module's compiled code came from the disk cache. For a
+GitHub repository page that took 330 to 380 ms on a phone. An older cache kept
+the lists of the last six modules of 64 KB or more in memory; GitHub loads more
+large modules than that, so each list was dropped before it was needed again.
+
+The lists are now part of the compiled module
+(`UnlinkedModuleProgramCodeBlock`, `ModuleAnalysisSummit.h`), so the engine's
+code cache keeps them in memory, for modules of any size, and the disk cache
+keeps them for modules from 20 KB on (`CachedTypes.cpp`). They are used under
+the same key as the code. The older cache with its copies of the sources is gone.
+`SUMMIT_MODULE_ANALYSIS_CACHE=0` parses every time, for comparisons.
+
+https://github.com/WebKit/WebKit opened by a tap on a POCO C95 Pro (Android 16),
+the same app with both engines in turn, 32 loads each. Loads fall into two
+groups: the first visits after a fresh start run in a new process, later ones in
+a process that already knows the site.
+
+| Median `DOMContentLoaded` | Before | After |
+|---|---:|---:|
+| First visits (13 and 12 loads) | 2,582 ms | 2,300 ms |
+| Later visits (19 and 20 loads) | 1,774 ms | 1,501 ms |
+
+The first picture did not change (525 and 522 ms over all loads).
+
+## 24 December 2026 — Style rules are not built for the title and the viewport tag (#982)
+
+Each complete build of a large site's style rules takes 70 to 120 ms on a phone.
+Two of the six builds in one load of a GitHub repository page had no use, and
+both came before anything was shown:
+
+- **The title (all platforms).** To learn the direction of its text, `<title>`
+  asked for its computed style, for which all rules there are so far are built.
+  It reads the `dir` attributes instead (`HTMLTitleElement.cpp`).
+- **The viewport tag (Android).** It sets the page's scale, and that resolved the
+  whole page's style at once. While there is no body, the style is only marked as
+  outdated (`Page::setPageScaleFactor()`).
+
+In the CPU profile the pass for the viewport tag, 101 ms before, is gone. Times
+on a POCO C95 Pro (Android 16), old and new package in turn, each time after a
+fresh start of the app, for https://github.com/WebKit/WebKit opened by a tap:
+
+| Median | Before (9a0fa4e0, 32 loads) | After (32 loads) |
+|---|---:|---:|
+| First picture | 664 ms | 528 ms |
+| `DOMContentLoaded` | 1,981 ms | 1,858 ms |
+
+The packages differ by everything that landed in between (7c4ebc01) as well. The
+share of these two changes alone was not measured. Single loads took 456 to
+1,448 ms to the first picture. They fall into two groups: the first visits after
+a fresh start take almost twice as long as later ones, which run in a process
+that already knows the site. Compare medians of many loads with the same share
+of both.
+
+## 24 December 2026 — Less memory after a heavy page, less work for the content blocker (#862, #868, #873)
+
+All measured on the X399 (air/OS, Clang engine). Speedometer 3.1 stays the
+same: 18.75 and 18.88 in four alternating rounds without and with the changes.
+
+**A page that was left (#862).** The process of a heavy page kept its memory
+for as long as nothing else happened in it. Two rules now give it back:
+
+- Ten seconds after a page was left, once the process is quiet, it collects its
+  garbage and returns free memory (`SUMMIT_LEFT_PAGE_RELEASE_S`, 0 turns it off).
+- A page kept for Back holds everything it had. If its process has 400 MiB or
+  more (`SUMMIT_HEAVY_PAGE_MIB`), the page goes after two minutes instead of
+  thirty (`SUMMIT_HEAVY_PAGE_KEEP_S`), and Back loads it again. A page in which
+  somebody typed or edited keeps its thirty minutes.
+
+| After Speedometer, left for | At once | After 1 minute | After 2 minutes |
+|---|---:|---:|---|
+| another site | 804 MiB | 665 MiB | the process has ended |
+| a page of the same site | 798 MiB | 676 MiB | 613 MiB |
+
+Back takes 0.06 s while the page is kept and 0.55 s when it loads again.
+Unchanged: a process above about 1 GB counts as short of memory, and WebKit then
+drops all of its kept pages, also those with typed text. A test of this needs a
+fresh browser for each case.
+
+**Hiding rules (#868).** For each document the blocker put every rule without a
+condition in a set and removed the exceptions again. The first call for a
+document takes 1.05 instead of 1.96 ms for the hiding rules and 0.59 instead of
+1.02 ms for cookie notices; later calls gain more. 579 030 replayed cases (8 328
+real requests of 20 sites, the others generated) give identical results.
+
+**Compiling a list (#873).** Each of thousands of automatons went through a
+temporary file. They stay in memory now, as they did on Windows. On a first start
+with an empty profile the blocker is ready after 12.3 instead of 13.3 s, with
+13.9 instead of 15.9 s of CPU time (three runs each).
+
+## 24 December 2026 — Pages on the composited air/OS desktop
+
+air/OS can now composite its desktop (off by default). Summit kept a direct
+connection to the screen there, so app_server compared the window's whole
+buffer at every blank, and with a GPU Summit wrote its frames into the screen
+past the compositor. On a composited desktop Summit now has no direct
+connection and gives its frames to the window; docs/hidpi.md, "Composited
+air/OS desktops", has the rules. Nothing changes on an uncomposited desktop.
+
+app_server's CPU time in percent of one core, 60 frames/s in all cases:
+
+| | Page | Before | After |
+|---|---|---:|---:|
+| QEMU, CPU compositor | still | 7-9 | below 0.3 |
+| | small animation | 13 | 3-5 |
+| | scrolling | 26-29 | 24-29 |
+| X399, GTX 1070, Vulkan compositor, view 1121 x 538 | still | 0.9 | below 0.3 |
+| | small animation | 2.8-3.0 | 1.2 |
+| | scrolling | 3.8 | 15 |
+| the same, view 1906 x 898 | small animation | 6.3-6.5 | 1.3 |
+| | scrolling | 7.9 | 28-31 |
+
+Scrolling costs more on the X399 because the frame now takes the way through
+the compositor: before, screen captures of a scrolling page showed parts of
+several frames at once, and now they show one. app_server copies such a frame
+with the CPU there and uploads about 6.7 MB. Its GPU copy of a program's
+bitmap is limited to integrated Intel and AMD graphics; Summit's frames meet
+its other conditions (an area of their own, one to one), but the copy has not
+been measured with Summit.
+
+A window that others cover entirely stops drawing: a scrolling page in QEMU
+went from about 145 % of a core for all processes to under 2 %.
+
+The frame clock follows the display's refresh. In a simulation of two minutes
+at 59.94 Hz, Summit's own clock made 535 uneven steps and the display's one.
+In QEMU with a simulated 59.94 Hz scan all frames started within 1.7 ms of
+each other in the refresh. It has not run on a real display yet: the X399
+found no display at the time of the test, and so had no blanks to follow.
+
+## 24 December 2026 — Site warning lists are read four times faster (#872)
+
+A profile of page loads showed a Summit thread that kept a core busy: it was
+reading the lists of phishing and malware sites, 463 000 lines, as it does at a
+profile's first start and whenever a list has changed. Each line went through
+the whole canonicalisation, about twenty strings, and `EVP_Digest()` made a
+digest object and looked SHA-256 up for each.
+
+An address that is canonical already is now recognised in one pass
+(`PlainURL()` in `src/core/SafeBrowsing.cpp`), and each thread keeps one digest
+object. CPU time on the X399 (GCC, `-O2`), the lists of this day:
+
+| List | Entries | Before | After |
+|---|---:|---:|---:|
+| malware | 275 518 | 1852 ms | 450 ms |
+| phishing | 148 890 | 589 ms | 138 ms |
+| phishing addresses | 24 011 | 157 ms | 31 ms |
+
+The hashes of all three lists are the same as before, and so are the results
+for 3.46 million addresses: every line, lines changed at random, and random
+text. All platforms use this code.
+
+## 24 December 2026 — Clang with a profile trained on air/OS: 14.9 -> 18.8 (#776)
+
+The entry below used the Linux engine's profile, because Clang had none from
+air/OS. Now it has: an instrumented Clang engine ran the shared training
+(docs/pgo.md) on the X399, and the engine was built again with that profile,
+ThinLTO, functions split into hot and cold parts, and frame pointers. This
+build also has the change for #764 below. CI still builds the air/OS engine
+with GCC; #776 says what the switch waits for.
+
+X399, air/OS, builds alternating within each round:
+
+| | GCC | Clang | |
+|---|---|---|---|
+| Speedometer 3.1, 6 rounds | 14.93 (sd 0.15) | 18.80 (sd 0.15) | +25.9 % |
+| MotionMark 1.3.2, 3 rounds | 1163 | 1429 | +22.9 % |
+| JetStream 3.0, 3 rounds | 168.7 | 176.6 | +4.7 % |
+
+With the Linux profile Speedometer gave 15.78 in the same rounds, so most of
+the gain comes from the profile, not from the compiler alone. All 20 suites are
+faster, by 8 % (chartjs) to 50 % (TodoMVC-JavaScript-ES5).
+
+Sites that were not in the training, CPU time of all Summit processes per load
+(4 rounds, 20 loads per site and build): Rust's `Vec` page 764 -> 634 ms, the CSS
+Grid spec 638 -> 547, haiku-os.org 400 -> 361, LWN 229 -> 211, Stack Overflow's
+questions 1013 -> 934, BBC 2401 -> 2222: 7 to 17 % less.
+
+Memory shows no difference: 436 and 422 MiB with one page, 5857 and 5888 MiB
+with 18, and the ranges of the three rounds overlap. The two engine libraries
+take 218 MB instead of 235.
+
+**A counter that every DOM change raises (#764).** `ScriptDisallowedScope`
+counts in a `thread_local` variable, which costs a call of `__tls_get_addr()` per
+access in a shared library. The main thread now has a plain counter. That
+function's share of the main thread in Speedometer fell from 0.44-0.54 % to
+0.08 %; the score cannot show so little.
+
+**Only half of the page's work is measured.** `tools/bench/page-sampler.c` and
+`timed-profile.py` sample the main thread's stacks with their times and keep
+those inside Speedometer's measured steps: 48 % of the samples. The rest loads
+the suites. In the measured half JIT code takes 26 %, DOM and bindings 12 %,
+style 7 %, allocation 6 %, layout 6 %, and no single function of the engine more
+than 2 %. The main thread waits for nothing there worth a change (about 30 ms of
+13 s). Warm the profile folder first: with a new one Summit still compiles its
+filter lists, and the content blocker then takes 4 % of the news suites that it
+does not take otherwise.
+
 ## 23 December 2026 — Clang and ThinLTO for the air/OS engine: +5.8 % (#776)
 
 The air/OS engine is built with GCC 13.3. The same source built with Clang 20,
@@ -114,6 +1642,93 @@ large pages than with small ones.
 `accessibility_server` is running (#698, below). A slow run that came up once in
 76 had the same pattern: the Complex-DOM suites take 45 to 128 % longer, nearly
 all of it in their asynchronous part.
+
+## 22 December 2026 — Summit and Ardia on the same Linux desktop (#748)
+
+[`tools/bench/desktop-compare`](../tools/bench/desktop-compare/run.py) starts both browsers in one container and times
+them from outside: a small Wayland client copies every frame the compositor shows and types the keys. Nothing runs
+inside the browsers. Its header says how to build the image and run it.
+
+Measured on 22 December 2026. Versions: Ardia 0.2.53-nightly.3 (Chromium 159) and Summit's GNOME interface on WPE WebKit. The engine is the package
+0.1.0.git20261221.2310; the interface and the launcher were built from 1090fd4b. That is before Memory Saver came to
+Linux (#735), and without the compiled blocking lists of #747. **The current
+version is still to be measured.**
+
+Conditions: Debian 13, headless sway 1.10.1 at 1280x800 and scale 1, both browsers drawing with the same NVIDIA Tesla P4,
+eight of the 56 logical CPUs of a shared server (Intel Xeon E5-2680 v4), the profile on a tmpfs, no network but the page server in the container. Both
+kept their sandboxes. A new profile holds only what turns the first-run windows off: Summit's `profile.json`; Ardia's
+`onboarding.json`, `telemetry.json`, `release-notes.json`, and the setting that opens other programs' links as tabs.
+Without a network the update checks end at once.
+
+Medians [quartiles] in ms; the order of the browsers alternated. Other people's jobs ran on the machine. In the quiet
+series (10 rounds) they used 13 % of these CPUs (median; at most 59 %), in the busy series (11 rounds) 43 % (at most
+69 %). The interface of the quiet series also had the change of 514b74bd, which these measurements
+don't use. Bold: the smaller figure, where Summit's is the larger one.
+
+| | Summit, quiet | Ardia, quiet | Summit, busy | Ardia, busy |
+|---|---:|---:|---:|---:|
+| Start with a used profile: window | 791 [737-991] | 1002 [985-1015] | 902 [865-1052] | 1371 [1078-1408] |
+| ... its page painted | 1127 [1077-1397] | 1780 [1746-1823] | 1290 [1231-1447] | 2067 [1770-2222] |
+| Start with a new profile: window | 2138 [2047-2466] | 2229 [2195-2343] | 2512 [2264-3182] | 3253 [2726-4486] |
+| ... its page painted | 2536 [2439-2792] | 10189 [10088-10452] | 2924 [2694-3619] | 12731 [11563-14384] |
+| Link from another program, painted | 551 [540-635] | **280** [276-289] | 633 [621-690] | **295** [284-327] |
+| ... after a tab has changed sites once | 385 [368-399] | **281** [278-285] | 454 [429-506] | **293** [286-337] |
+| Tab switch | 23.1 [22.1-23.7] | **20.5** [18.2-20.8] | 22.6 [22.1-23.1] | **18.0** [16.7-19.8] |
+| New tab: first frame | 27.5 [26.6-28.3] | 36.2 [35.3-36.5] | 29.0 [28.2-30.0] | 35.4 [34.8-36.4] |
+| ... last frame of its animation | 212 [210-215] | **185** [183-188] | 214 [212-216] | **184** [182-188] |
+| New window | 119 [107-135] | 226 [223-235] | 122 [116-137] | 254 [231-286] |
+| SIGTERM until every process has ended | 526 [518-591] | **168** [157-181] | 593 [559-728] | **187** [169-221] |
+
+For the window of a new profile the 95 % intervals of the difference include zero in both series. In Ardia's page of a
+new profile about 10 s are a wait for its content blocker (its log: "navigation hold ... timed out after 10000 ms").
+With a network, four starts each: painted after 14.7 to 16.4 s (Ardia) and 3.7 to 4.8 s (Summit).
+
+Memory is the sum of the proportional set sizes (Pss) of all processes. Three rounds, busy (other work 36 to 66 %):
+
+| | Summit | Ardia |
+|---|---:|---:|
+| 1 tab, MiB | 386 [360-409] | 440 [414-453] |
+| 20 tabs, MiB | 2962 [2929-2973] | **917** [899-962] |
+| 20 tabs after 10 minutes out of view, MiB | 2969 [2932-2977] | **927** [912-929] |
+| CPU use, 1 static page, % of one CPU | 0.42 | 0.51 |
+| CPU use, 20 tabs | 0.55 | 2.22 |
+| CPU use, 20 tabs out of view | 0.49 | 0.73 |
+| Wakeups a second, 1 page / 20 tabs / out of view | 115 / 122 / 119 | 123 / 142 / 133 |
+| Installed size, MiB (one count) | 283.8 | 570.2 |
+
+About 114 of the wakeups are the NVIDIA driver's own threads in both browsers. The compiled lists of #747 add 44 MiB to
+Summit's installed size in later packages.
+
+**Speedometer 3.1.** Over all 19 pairs of runs Summit had the higher score in 10;
+the medians are 8.9 [7.7-10.4] for Summit and 9.3 [8.5-9.7] for Ardia. The score follows the other work on the CPUs,
+Summit's more steeply. The first series allowed up to 70 % other work: 8.37 against 9.30 (5 pairs kept). Because of that
+spread the second series allowed 35 %: 10.6 [10.4-10.9] against 9.81 [9.71-9.92] (6 pairs kept of 13). The limit was
+changed after the first result was known, so neither series settles which score is higher. The
+pages also differ in size: Ardia's side bar leaves 1081x736, Summit's window 1280x707.
+
+### Where Summit is slower or larger, and why
+
+- **Links from another program.** Three causes. The `summit` command loaded the engine and GTK only to pass the address
+  on (about 100 ms). Fixed in ba45842e: `summit-open` passes it on with GIO alone. In one running browser, ten links
+  each: 778 to 672 ms on GNOME, 1028 to 934 ms on KDE. A start with no Summit running takes 10 to 15 ms longer for it.
+  The second is in the engine (#754): there was no spare web process until a tab has gone from one site to another, and
+  starting one takes about 170 ms. The table's second link row shows the gain once there is one. The third is what a
+  new page does before it asks for its address (the `WebPage` constructor took 145 ms in a trace).
+- **20 tabs (#753).** Each site had a web process of 124 to 145 MiB, and nothing in it was given back when its tab was hidden.
+  air/OS lets go of caches and graphics memory in hidden pages; that code was not built for Linux.
+- **Tab switch.** The difference is a third of a display frame or less; GTK draws at its next frame clock tick.
+- **The end of the new-tab animation** is its length (libadwaita's 200 ms). The first frame comes after 27.5 ms
+  (Ardia: 36.2 ms).
+- **Quitting.** The window's process ends after about 100 ms. The rest is sandboxed web processes ending one by one.
+- **The first start of a new profile** compiles GTK's shaders (1.8 s with the NVIDIA driver, 2.5 s with software
+  GL), which later starts take from `~/.cache`. `GSK_RENDERER=cairo` avoids it (window after 1.1 to 1.3 s, once 4.1 s,
+  instead of 2.6 to 3.2 s); it is not the default because its effect on scrolling was not measured. Nothing on the start's path waits for a D-Bus service.
+
+With NVIDIA's driver a new web process sometimes crashed in the compositor's first `glClear`: 5 times in about 60 links
+on KDE, once on GNOME, which ended an earlier series, and never in the 264 links of the rounds above. The tab then lost its address;
+since 514b74bd it keeps it, and Reload loads it.
+
+Not measured: KDE beyond its links, Windows, other graphics drivers, real sites, X11, scrolling, and energy.
 
 ## 22 December 2026 — Pages nobody reads leave the accessibility mirror (#698)
 
@@ -530,7 +2145,10 @@ transfers), waking it only when its own multi handle has something to do,
 which a lookup's own never had. The lookups now run in the request
 scheduler's worker multi handles. The same wait between those workers is
 older than this change: the A build showed it as about 1.1 s more for the
-page's last image in 4 of 10 DNS over HTTPS loads.
+page's last image in 4 of 10 DNS over HTTPS loads. (Since 23 December the
+workers share no connections, so there is nothing of another worker's to wait
+for, and a lookup runs in the worker of the name's own requests:
+[networking](networking.md).)
 
 ## 19 December 2026 — What the release reaches, and what stays (#620)
 
@@ -1948,10 +3566,22 @@ with a LAN server on the build host:
 - *Cached bodies (#210).* `ENABLE_SHAREABLE_RESOURCE` is on: cached bodies
   reach web processes as read-only mappings of the cache files. It never
   worked for new entries on this port: `mapToFile()` kept a writable
-  descriptor, which cannot be passed on as read-only; the body is reopened
-  read-only now, and a read-only mapping keeps one descriptor, not two.
-  Twelve 3.9 MB cached pictures: all twelve bodies mapped, heap 585 → 528 MiB
-  (1084 → 821 in a noisier pair).
+  descriptor, which cannot be passed on as read-only. The network process
+  reopens the body read-only. With twelve 3.9 MB cached pictures, all twelve
+  bodies mapped and the heap fell from 585 to 528 MiB (1084 to 821 MiB
+  in a noisier pair).
+- *Descriptor limits on air/OS and Haiku.* A cached response kept a file
+  descriptor for as long as its buffer lived. A web process at its limit
+  (4096 descriptors) could no longer receive another descriptor over IPC.
+  WebKit then failed pending loads together with error 300. The web process
+  now closes the descriptor when it turns the mapping into a buffer. The
+  network process also closes the descriptor for each mapped bytecode file
+  before queuing the write. Both mappings stay readable.
+  In an x86_64 air/OS VM the web process exited on a page with 5,100
+  modules before this change. Afterwards all 5,100 executed. The smaller
+  regression test (`tools/haiku-vm/test-cache-descriptors.py`) checks that
+  the modules execute and their mappings stay in use. With 512 modules
+  the web process held 535 descriptors before and 22 afterwards.
 - *Priorities (#214).* Requests carry RFC 9218's `Priority: u=N` (navigation
   u=0, `fetchpriority` high u=1, default u=2, low u=3) and an HTTP/2 stream
   weight; `SUMMIT_REQUEST_PRIORITY=0` sends neither. 103 Early Hints reach the
@@ -3523,7 +5153,8 @@ package (signed out) on the laptop and the X399; details and test setup in
 - **A module imported into many documents was parsed again for each** just
   to find its imports and exports. The main thread keeps that analysis for
   the last six modules of 64 KB or more (`JSModuleLoader.cpp`,
-  `SUMMIT_MODULE_ANALYSIS_CACHE=0`). 1Password imports a 449 KB module into
+  `SUMMIT_MODULE_ANALYSIS_CACHE=0`; since #1053 it stays with the compiled
+  code of every module instead). 1Password imports a 449 KB module into
   every frame: main-thread CPU for 100 frames 3.0 s to 2.4 s on the laptop.
 - **Every PNG with an embedded ICC profile built its own colour transform**
   (lcms2 builds its tables with `pow()` per entry). Forty 64x64 PNGs with an

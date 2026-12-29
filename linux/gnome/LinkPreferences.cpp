@@ -1,7 +1,8 @@
-// Summit for GNOME: Preferences › General › Links: where links from other
+// Summit for GNOME: Preferences › Tabs › Links: where links from other
 // applications open, the rules for links (#715, core's LinkRouting.h) with
 // their editor and Test a Link, and the addresses that are rewritten.
 #include "Preferences.h"
+#include "Announce.h"
 
 #include "common/Browser.h"
 #include "core/BrowserProfiles.h"
@@ -164,7 +165,7 @@ GtkWidget* IconButton(const char* icon, const std::string& name, std::function<v
     return button;
 }
 
-GtkWidget* Entry(const char* title, std::string& value, std::function<void()> changed)
+GtkWidget* Entry(const char* title, std::string& value, std::function<void()> changed, std::function<std::string()> problem = {})
 {
     auto* entry = adw_entry_row_new();
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(entry), title);
@@ -173,6 +174,18 @@ GtkWidget* Entry(const char* title, std::string& value, std::function<void()> ch
         *target = gtk_editable_get_text(GTK_EDITABLE(entry));
         changed();
     });
+    // Its row says what is wrong while it is typed; a screen reader does when
+    // the typing is done (#839).
+    if (problem) {
+        auto say = [entry, problem = std::move(problem)] {
+            if (const auto text = problem(); !text.empty())
+                Announce(GTK_ACCESSIBLE(entry), text.c_str(), GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_HIGH);
+        };
+        Connect(entry, "entry-activated", say);
+        auto* focus = gtk_event_controller_focus_new();
+        Connect(focus, "leave", say);
+        gtk_widget_add_controller(entry, focus);
+    }
     return entry;
 }
 
@@ -209,7 +222,8 @@ void Editor::fillRules()
                     rules.rules[i].match = kMatches[std::min(index, std::size(kMatches) - 1)];
                     changed();
                 }));
-            adw_expander_row_add_row(ADW_EXPANDER_ROW(row), typed = Entry("Site, pattern (*.example.com/docs/*) or text", rule.text, changed));
+            adw_expander_row_add_row(ADW_EXPANDER_ROW(row), typed = Entry("Site, pattern (*.example.com/docs/*) or text", rule.text, changed,
+                [this, i] { return i < rules.rules.size() ? routing::Problem(rules.rules[i]) : std::string(); }));
             if (int(i) == open && rule.text.empty())
                 first = typed;
         }
@@ -297,7 +311,8 @@ void Editor::fillRewrites()
         adw_expander_row_add_row(ADW_EXPANDER_ROW(row), typed = Entry("Instead of (www.example.com)", rewrite.from, changed));
         if (int(i) == openRewrite && rewrite.from.empty())
             first = typed;
-        adw_expander_row_add_row(ADW_EXPANDER_ROW(row), Entry("Open (old.example.com)", rewrite.to, changed));
+        adw_expander_row_add_row(ADW_EXPANDER_ROW(row), Entry("Open (old.example.com)", rewrite.to, changed,
+            [this, i] { return i < rules.rewrites.size() ? routing::Problem(rules.rewrites[i]) : std::string(); }));
         adw_expander_row_add_suffix(ADW_EXPANDER_ROW(row), IconButton("user-trash-symbolic", "Remove " + rewrite.from, [this, i] {
             Later([this, i] {
                 rules.rewrites.erase(rules.rewrites.begin() + ptrdiff_t(i));
@@ -355,7 +370,7 @@ AdwNavigationPage* LinkRulesPage()
         editor->fillRules();
     }));
     editor->rewriteGroup = ADW_PREFERENCES_GROUP(adw_preferences_group_new());
-    adw_preferences_group_set_title(editor->rewriteGroup, "Sites to replace");
+    adw_preferences_group_set_title(editor->rewriteGroup, "Sites to Replace");
     adw_preferences_group_set_description(editor->rewriteGroup, "The rest of the address stays the same.");
     adw_preferences_group_set_header_suffix(editor->rewriteGroup, AddButton("Add Site", [editor] {
         if (editor->rules.rewrites.size() >= routing::kMaxRewrites)
@@ -400,8 +415,7 @@ void AddLinksGroup(AdwPreferencesPage* page)
     adw_action_row_add_suffix(ADW_ACTION_ROW(rules), gtk_image_new_from_icon_name("go-next-symbolic"));
     gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(rules), TRUE);
     Connect(rules, "activated", [rules] {
-        if (auto* dialog = gtk_widget_get_ancestor(rules, ADW_TYPE_PREFERENCES_DIALOG))
-            adw_preferences_dialog_push_subpage(ADW_PREFERENCES_DIALOG(dialog), LinkRulesPage());
+        PushPreferences(rules, LinkRulesPage());
     });
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), rules);
     adw_preferences_page_add(page, ADW_PREFERENCES_GROUP(group));

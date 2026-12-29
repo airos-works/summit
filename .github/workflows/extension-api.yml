@@ -8,17 +8,25 @@ name: Extension API coverage
 on:
   push:
     branches: [main]
-    paths: ['engine/patches/**', 'engine/sources.lock.json', 'tools/extension-api-coverage/**', '.github/workflows/extension-api.yml']
+    paths: &paths
+      - 'engine/patches/**'
+      - 'engine/sources.lock.json'
+      - 'tools/extension-api-coverage/**'
+      - '.github/workflows/extension-api.yml'
   pull_request:
-    paths: ['engine/patches/**', 'engine/sources.lock.json', 'tools/extension-api-coverage/**', '.github/workflows/extension-api.yml']
+    paths: *paths
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   coverage:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Check out Summit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Engine extension IDL
         run: tools/extension-api-coverage/fetch-interfaces.sh "$RUNNER_TEMP/webkit"
       - name: Reference packages

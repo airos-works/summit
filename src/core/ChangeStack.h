@@ -61,6 +61,8 @@ public:
     {
         if (!fRedo.empty()) fRedo.back().state.gone.assign(ids.begin(), ids.end());
     }
+    // The state the next Undo() gives, or null.
+    const State* NextUndo() const { return fUndo.empty() ? nullptr : &fUndo.back().state; }
     // The state the next Redo() gives, or null.
     const State* NextRedo() const { return fRedo.empty() ? nullptr : &fRedo.back().state; }
     // Forget This Site, Clear History, turning the feature off.
@@ -101,6 +103,30 @@ std::vector<Id> OrderAfterUndo(const std::vector<Id>& now, const std::vector<Id>
         order.insert(i ? std::next(std::find(order.begin(), order.end(), now[i - 1])) : order.begin(), now[i]);
     }
     return order;
+}
+
+// Then: a tab that saved does not name goes behind the tabs of a group that is
+// back, not between them, where it would belong to the group. group(id): the
+// tab's outermost group, or 0.
+template<typename Id, typename GroupOf>
+void KeepGroupsWhole(std::vector<Id>& order, const std::vector<Id>& saved, GroupOf group)
+{
+    std::vector<Id> whole, waiting;
+    for (size_t i = 0; i < order.size(); ++i) {
+        const auto around = whole.empty() ? 0 : group(whole.back());
+        const bool between = around && std::any_of(order.begin() + std::ptrdiff_t(i), order.end(), [&](const Id& id) { return group(id) == around; });
+        if (between && group(order[i]) != around && std::find(saved.begin(), saved.end(), order[i]) == saved.end()) {
+            waiting.push_back(order[i]);
+            continue;
+        }
+        if (!between) {
+            whole.insert(whole.end(), waiting.begin(), waiting.end());
+            waiting.clear();
+        }
+        whole.push_back(order[i]);
+    }
+    whole.insert(whole.end(), waiting.begin(), waiting.end());
+    order = std::move(whole);
 }
 
 } // namespace summit

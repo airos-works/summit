@@ -56,6 +56,21 @@ bool Flag(const json& item, const char* key)
 }
 }
 
+std::string DownloadValidator(const DownloadAnswer& answer)
+{
+    const auto lower = [](std::string text) {
+        for (char& c : text)
+            if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+        return text;
+    };
+    // A part itself says that there are parts.
+    if (answer.status != 206 && (answer.status != 200 || lower(answer.acceptRanges) != "bytes")) return {};
+    // The file on the disk is the decoded one.
+    if (!answer.contentEncoding.empty() && lower(answer.contentEncoding) != "identity") return {};
+    if (answer.etag.size() > 2 && answer.etag.front() == '"') return answer.etag;
+    return answer.lastModified;
+}
+
 std::string EncodeDownloads(const std::vector<DownloadRecord>& records)
 {
     json list = json::array();
@@ -68,7 +83,10 @@ std::string EncodeDownloads(const std::vector<DownloadRecord>& records)
         if (record.acceptsRanges) item["acceptsRanges"] = true;
         // An active download's file is there once it has a path.
         if (record.partial || (record.state == DownloadStatus::State::Active && !record.path.empty())) item["partial"] = true;
+        if (!record.partialFile.empty()) item["partialFile"] = record.partialFile;
         if (record.interrupted) item["interrupted"] = true;
+        if (record.httpsOnly) item["httpsOnly"] = true;
+        if (record.container) item["container"] = record.container;
         if (record.started) item["started"] = record.started;
         if (record.finished) item["finished"] = record.finished;
         list.push_back(std::move(item));
@@ -100,7 +118,15 @@ std::vector<DownloadRecord> DecodeDownloads(const std::string& text)
         record.validator = Text(item, "validator");
         record.acceptsRanges = Flag(item, "acceptsRanges");
         record.partial = Flag(item, "partial") && !record.path.empty();
+        // Only ever a name: never a file elsewhere.
+        record.partialFile = record.partial ? Text(item, "partialFile") : "";
+        if (record.partialFile.find_first_of("/\\:") != std::string::npos || record.partialFile == "." || record.partialFile == "..") {
+            record.partialFile.clear();
+            record.partial = false;
+        }
         record.interrupted = Flag(item, "interrupted");
+        record.httpsOnly = Flag(item, "httpsOnly");
+        record.container = Integer<uint32_t>(item, "container", 0);
         record.started = Integer<int64_t>(item, "started", 0);
         record.finished = Integer<int64_t>(item, "finished", 0);
         if (record.state == DownloadStatus::State::Active) {

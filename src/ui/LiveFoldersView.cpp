@@ -4,6 +4,7 @@
 #include "Messages.h"
 #include "SessionRequest.h"
 #include "SharedProfile.h"
+#include "core/LinkPrivacy.h"
 #include "core/OwnConnections.h"
 #include <Alert.h>
 #include <Button.h>
@@ -65,7 +66,7 @@ States& All()
 // What a folder says below its rows.
 std::string Note(const live::Folder& folder, const live::State& state)
 {
-    if (!OwnConnectionAllowed("live-folders")) return "Live folders are off in Preferences › Privacy.";
+    if (!OwnConnectionAllowed("live-folders")) return "Live folders are off in Settings › Privacy.";
     return live::Message(folder, state);
 }
 
@@ -361,6 +362,7 @@ void LiveFoldersView::FitHeight()
 void LiveFoldersView::Ask(bool manual, const std::string& only)
 {
     if (!fProfile || !Window() || !OwnConnectionAllowed("live-folders")) return;
+    if (!manual && ScheduledConnectionsWait()) return; // only Tor windows (#831)
     const bool visible = fPlace && !Window()->IsHidden() && !Window()->IsMinimized();
     const int64_t now = std::time(nullptr);
     auto& all = All();
@@ -378,7 +380,9 @@ void LiveFoldersView::Ask(bool manual, const std::string& only)
             std::lock_guard lock(all.lock);
             all.asking.insert(folder.id);
         }
-        GetWithSession(page, live::RequestURL(folder), "application/json", kMaxAnswer, [folder](SessionResponse response) {
+        const auto address = live::RequestURL(folder);
+        auto accepted = fProfile->Read([&](const Profile& profile) { return profile.AcceptedCertificates(linkprivacy::HostOf(address), now); });
+        GetWithSession(page, address, "application/json", kMaxAnswer, std::move(accepted), [folder](SessionResponse response) {
             auto& all = All();
             {
                 std::lock_guard lock(all.lock);
@@ -403,13 +407,13 @@ void LiveFoldersView::ShowFolderMenu(BPoint screen, const std::string& folder)
     };
     if (!folder.empty()) {
         add("Refresh", "refresh");
-        add("Open List on the Site", "page");
+        add("Open list on the site", "page");
         menu->AddSeparatorItem();
-        add("Edit Live Folder…", "edit");
-        add("Remove Live Folder…", "remove");
+        add("Edit live folder…", "edit");
+        add("Remove live folder…", "remove");
         menu->AddSeparatorItem();
     }
-    add("New Live Folder…", "new");
+    add("New live folder…", "new");
     menu->SetTargetForItems(Window());
     menu->SetAsyncAutoDestruct(true);
     menu->Go(screen, true, true, true);
@@ -462,7 +466,7 @@ namespace {
 class FolderWindow final : public BWindow {
 public:
     FolderWindow(std::shared_ptr<SharedProfile> profile, BRect over, live::Folder folder, std::string space)
-        : BWindow(BRect(0, 0, 420, 240), folder.id.empty() ? "New Live Folder" : "Edit Live Folder", B_TITLED_WINDOW_LOOK, B_NORMAL_WINDOW_FEEL,
+        : BWindow(BRect(0, 0, 420, 240), folder.id.empty() ? "New live folder" : "Edit live folder", B_TITLED_WINDOW_LOOK, B_NORMAL_WINDOW_FEEL,
               B_NOT_ZOOMABLE | B_NOT_MINIMIZABLE | B_ASYNCHRONOUS_CONTROLS | B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE),
           fProfile(std::move(profile)), fFolder(std::move(folder)), fThisSpace(std::move(space))
     {

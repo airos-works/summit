@@ -16,8 +16,11 @@
 // Keep off). Senders ask OwnConnectionAllowed(id) before each request.
 // tools/test_own_connections.py fails when the code names a host that is
 // neither in a hosts list here nor in tools/own-connections-named.txt.
+#include "Wording.h"
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <cstdint>
 #include <mutex>
 #include <set>
 #include <span>
@@ -111,6 +114,11 @@ inline constexpr std::array kOwnConnections {
         .destination = "api.pwnedpasswords.com: the first 5 characters of each password's SHA-1 hash, never the password",
         .when = "only when you choose Check Passwords", .control = "",
         .whenOff = "Summit cannot say whether a saved password appeared in a data breach", .hosts = "api.pwnedpasswords.com" },
+    OwnConnection { .id = "search-suggestions", .name = "Search suggestions",
+        .destination = "the search engine you chose: what you type in the address field, without cookies",
+        .when = "while you type, once you have turned it on; never in private or Tor windows",
+        .control = "General › \"Show suggestions from the search engine\"", .whenOff = "",
+        .hosts = "duckduckgo.com www.google.com www.bing.com", .switchable = false },
     OwnConnection { .id = "secure-dns", .name = "Secure DNS", .destination = "the provider chosen in Network",
         .when = "for the names Summit looks up", .control = "Network › Secure DNS", .whenOff = "",
         .hosts = "cloudflare-dns.com security.cloudflare-dns.com dns.quad9.net dns.google dns.mullvad.net dns.nextdns.io",
@@ -265,6 +273,22 @@ inline bool OwnConnectionsHeld()
     return detail::OwnConnectionsHeld();
 }
 
+// Somebody with only Tor windows open does not expect requests from this
+// computer's own address (#831): what Summit asks by a schedule waits for
+// another window. What the user asks for goes out. Senders look again after
+// kScheduledConnectionWait seconds.
+namespace detail {
+inline std::atomic<bool>& OnlyTorWindows()
+{
+    static std::atomic<bool> only { false };
+    return only;
+}
+} // namespace detail
+
+inline constexpr int64_t kScheduledConnectionWait = 300;
+inline void SetOnlyTorWindows(bool only) { detail::OnlyTorWindows() = only; }
+inline bool ScheduledConnectionsWait() { return detail::OnlyTorWindows(); }
+
 inline bool OwnConnectionAllowed(std::string_view id)
 {
     std::lock_guard lock(detail::OwnConnectionMutex());
@@ -277,7 +301,7 @@ inline bool OwnConnectionAllowed(std::string_view id)
 #if defined(__ANDROID__)
 #define SUMMIT_OWN_CONNECTIONS_PLACE "Settings › Summit's own connections"
 #else
-#define SUMMIT_OWN_CONNECTIONS_PLACE "Preferences › Privacy › Summit's own connections"
+#define SUMMIT_OWN_CONNECTIONS_PLACE SUMMIT_SETTINGS " › Privacy › Summit's own connections"
 #endif
 
 // What a refused sender says where the user notices it.

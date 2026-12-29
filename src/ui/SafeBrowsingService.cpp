@@ -9,6 +9,7 @@
 #include <MessageRunner.h>
 #include <StringView.h>
 #include "core/NetworkSettings.h"
+#include "core/OwnRequest.h"
 #include <curl/curl.h>
 #include <nlohmann/json.hpp>
 #include <algorithm>
@@ -42,11 +43,11 @@ int64 Now() { return int64(std::time(nullptr)); }
 const char* EngineCheck(const char* url, void*)
 {
     const std::string address = url ? url : "";
-    const auto threat = SafeBrowsingService::Shared().Check(address);
+    const auto threat = SafeBrowsingService::Shared().Listed(address);
     if (threat != Threat::None) return safebrowsing::ThreatName(threat);
     // Pages the filter lists block whole (#636): the window asks the
     // blocker which list, for the tab's session.
-    if (!ContentBlockerService::Shared().PageBlockedBy(address).empty()) return "blocked-page";
+    if (!ContentBlockerService::Shared().PageBlockedBy(address, std::nullopt).empty()) return "blocked-page";
     return nullptr;
 }
 
@@ -100,35 +101,19 @@ int Progress(void* context, curl_off_t, curl_off_t, curl_off_t, curl_off_t)
 Download Fetch(const std::string& url, const std::string& etag, const std::string& lastModified, bool plainHTTP,
     const std::atomic<bool>& stopping, std::string& error)
 {
-    static std::once_flag initialized;
-    std::call_once(initialized, [] { curl_global_init(CURL_GLOBAL_DEFAULT); });
     Download download;
     download.stopping = &stopping;
-    std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
-    if (!curl) {
-        error = "libcurl did not start";
-        return download;
-    }
-    auto* handle = curl.get();
+    auto request = network::OwnRequest::Update(url);
     const char* protocols = plainHTTP ? "http,https" : "https";
-    curl_easy_setopt(handle, CURLOPT_URL, url.c_str());
-    curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(handle, CURLOPT_MAXREDIRS, 5L);
-    curl_easy_setopt(handle, CURLOPT_PROTOCOLS_STR, protocols);
-    curl_easy_setopt(handle, CURLOPT_REDIR_PROTOCOLS_STR, protocols);
-    if (!summit::network::ApplyToUpdateCurl(handle, url)) {
-        error = "Waiting for Tor to connect.";
-        return download;
-    }
+    request.Protocols(protocols, protocols, 5);
+    request.Body(WriteBody, &download);
+    request.TimeLimit(std::chrono::minutes(10));
+    auto* handle = request.Handle();
     curl_easy_setopt(handle, CURLOPT_CONNECTTIMEOUT, 20L);
     curl_easy_setopt(handle, CURLOPT_LOW_SPEED_LIMIT, 256L);
     curl_easy_setopt(handle, CURLOPT_LOW_SPEED_TIME, 60L);
-    curl_easy_setopt(handle, CURLOPT_TIMEOUT, 600L);
-    curl_easy_setopt(handle, CURLOPT_NOSIGNAL, 1L);
     // The lists compress about tenfold.
     curl_easy_setopt(handle, CURLOPT_ACCEPT_ENCODING, "");
-    curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, WriteBody);
-    curl_easy_setopt(handle, CURLOPT_WRITEDATA, &download);
     curl_easy_setopt(handle, CURLOPT_HEADERFUNCTION, WriteHeader);
     curl_easy_setopt(handle, CURLOPT_HEADERDATA, &download);
     curl_easy_setopt(handle, CURLOPT_XFERINFOFUNCTION, Progress);
@@ -140,11 +125,12 @@ Download Fetch(const std::string& url, const std::string& etag, const std::strin
     if (!lastModified.empty()) list = curl_slist_append(list, ("If-Modified-Since: " + lastModified).c_str());
     headers.reset(list);
     if (list) curl_easy_setopt(handle, CURLOPT_HTTPHEADER, headers.get());
-    const CURLcode result = curl_easy_perform(handle);
-    curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &download.status);
+    const CURLcode result = request.Perform();
+    download.status = request.Status();
     if (stopping.load()) error = "stopped";
     else if (download.tooLarge) error = "the list was larger than expected";
-    else if (result != CURLE_OK) error = curl_easy_strerror(result);
+    else if (result == CURLE_COULDNT_RESOLVE_PROXY && network::HasUpdateCurlHook()) error = "Waiting for Tor to connect.";
+    else if (result != CURLE_OK) error = request.Error();
     return download;
 }
 
@@ -245,6 +231,13 @@ void SafeBrowsingService::Start(const std::filesystem::path& directory, const st
 #endif
 }
 
+bool SafeBrowsingService::WaitForLists(std::chrono::milliseconds longest)
+{
+    if (fListsRead || !fEnabled) return true;
+    std::unique_lock lock(fMutex);
+    return fStarted && fRead.wait_for(lock, longest, [this] { return fListsRead.load(); });
+}
+
 void SafeBrowsingService::Stop()
 {
 #ifdef B_WEBKIT_HAS_NAVIGATION_CHECK
@@ -258,15 +251,41 @@ void SafeBrowsingService::Stop()
     if (fThread.joinable()) fThread.join();
 }
 
-safebrowsing::Threat SafeBrowsingService::Check(std::string_view url) const
+safebrowsing::Threat SafeBrowsingService::Check(std::string_view url, BrowsingKind kind) const
 {
     if (!fEnabled || fStopping) return Threat::None;
-    return fDatabase.Check(url);
+    return fDatabase.Check(url, kind);
 }
 
-void SafeBrowsingService::AllowURL(std::string_view url)
+safebrowsing::Threat SafeBrowsingService::Listed(std::string_view url) const
 {
-    fDatabase.AllowURL(url);
+    if (!fEnabled || fStopping) return Threat::None;
+    const auto threat = fDatabase.Listed(url);
+    if (threat == Threat::None) return threat;
+    std::lock_guard lock(fPassedMutex);
+    const auto passed = fPassed.find(std::string(url.substr(0, url.find('#'))));
+    return passed != fPassed.end() && passed->second > std::chrono::steady_clock::now() ? Threat::None : threat;
+}
+
+void SafeBrowsingService::PassBriefly(const std::string& url)
+{
+    const auto now = std::chrono::steady_clock::now();
+    std::lock_guard lock(fPassedMutex);
+    std::erase_if(fPassed, [&](const auto& entry) { return entry.second <= now; });
+    fPassed[url.substr(0, url.find('#'))] = now + std::chrono::seconds(10);
+}
+
+void SafeBrowsingService::AllowURL(std::string_view url, BrowsingKind kind)
+{
+    fDatabase.AllowURL(url, kind);
+}
+
+void SafeBrowsingService::WindowsClosed(BrowsingKind kind)
+{
+    fDatabase.WindowsClosed(kind);
+    if (kind == BrowsingKind::Ordinary) return;
+    std::lock_guard lock(fPassedMutex);
+    fPassed.clear();
 }
 
 void SafeBrowsingService::SetEnabled(bool enabled)
@@ -351,6 +370,11 @@ void SafeBrowsingService::Run()
         if (auto list = safebrowsing::HashList::Load(safebrowsing::ListPath(fDirectory, feed), error))
             fDatabase.SetList(feed.list, std::move(*list));
     }
+    {
+        std::lock_guard lock(fMutex);
+        fListsRead = true;
+    }
+    fRead.notify_all();
     const bool complete = std::all_of(fFeeds.begin(), fFeeds.end(), [this](const Feed& feed) {
         return fDatabase.Count(feed.list) != 0;
     });
@@ -365,6 +389,12 @@ void SafeBrowsingService::Run()
             return fStopping || fUpdateRequested || (fEnabled && Now() >= next) || Now() >= certificates;
         });
         if (fStopping) break;
+        // Only Tor windows (#831).
+        if (network::ScheduledUpdatesWait()) {
+            const auto later = Now() + kScheduledConnectionWait;
+            if (next <= Now()) next = later;
+            if (certificates <= Now()) certificates = later;
+        }
         const bool warnings = fUpdateRequested || (fEnabled && Now() >= next);
         if (!warnings && Now() < certificates) continue;
         fUpdateRequested = false;
@@ -420,7 +450,7 @@ SecurityPreferences::SecurityPreferences()
     };
     fStatus = new BStringView("safe-browsing-status", "");
     fCounts = hint("safe-browsing-counts", "");
-    fUpdate = new BButton("safe-browsing-update", "Update Now", new BMessage(kUpdate));
+    fUpdate = new BButton("safe-browsing-update", "Update now", new BMessage(kUpdate));
     auto* title = new BStringView("security-title", "Fraudulent and malicious websites");
     title->SetFont(be_bold_font);
     BLayoutBuilder::Group<>(this)

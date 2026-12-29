@@ -1,0 +1,29 @@
+<!-- Intentionally omit the doctype to exercise the body height quirk. -->
+<meta charset="utf-8">
+<title>FAIL</title>
+<style>html, body { margin: 0 }</style>
+<body><div style="height:10px"></div>
+<script>
+const root = document.documentElement;
+const body = document.body;
+const extra = root.appendChild(document.createElement("body"));
+extra.innerHTML = '<div style="height:30px"></div>';
+function check(height) {
+    const actual = [body, extra].map(e => e.getBoundingClientRect().height);
+    if (actual[0] !== height || actual[1] !== 30)
+        throw new Error("Expected " + height + ",30 but measured " + actual);
+}
+try {
+    check(innerHeight);
+    root.style.height = "160px";
+    check(160);
+    root.style.cssText = "height:210px; box-sizing:border-box; padding:15px; border:5px solid";
+    body.style.margin = "4px 0 6px";
+    check(160);
+    body.firstElementChild.style.height = "300px";
+    check(300);
+    document.title = "PASS";
+} catch (error) {
+    document.title = "FAIL " + error.message;
+}
+</script>

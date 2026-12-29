@@ -1,0 +1,42 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Descendant selector invalidation</title>
+<style>
+.list .selected .label { color: green }
+</style>
+<h1>Descendant selector invalidation</h1>
+<p>Median milliseconds to toggle selection on 2,000 rows over nine batches.
+Times show the class changes alone and the total including the style update. Lower is faster.</p>
+<pre>Running…</pre>
+<main class="page"><section class="panel"><div class="content">
+<article class="items"><section class="group"><div class="list"></div></section></article>
+</div></section></main>
+<script>
+"use strict";
+const results = {};
+const list = document.querySelector(".list");
+for (const size of [1, 7, 9, 32]) {
+    const row = '<section>' + '<i></i>'.repeat(size - 1) + '<span class="label">Label</span></section>';
+    list.innerHTML = row.repeat(2000);
+    const rows = Array.from(list.children);
+    const label = rows.at(-1).lastElementChild;
+    list.offsetWidth;
+    const times = [], mutations = [];
+    for (let batch = 0; batch < 9; ++batch) {
+        const start = performance.now();
+        for (const item of rows)
+            item.classList.toggle("selected");
+        const changed = performance.now();
+        const color = getComputedStyle(label).color;
+        times.push(performance.now() - start);
+        mutations.push(changed - start);
+        if (color !== (batch % 2 ? "rgb(0, 0, 0)" : "rgb(0, 128, 0)"))
+            throw new Error("Unexpected color " + color);
+    }
+    results[size] = [mutations, times].map(values => values.sort((a, b) => a - b)[4]);
+}
+list.remove();
+document.querySelector("pre").textContent = Object.entries(results)
+    .map(([name, ms]) => name + " descendants  " + ms.map(value => value.toFixed(2) + " ms").join(" / ")).join("\n");
+document.title = JSON.stringify(results);
+</script>

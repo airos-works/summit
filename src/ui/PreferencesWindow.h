@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <optional>
 #include <tuple>
 #include <vector>
 
@@ -65,6 +66,7 @@ struct PreferencesState {
     bool backgroundNotifications = true;
     bool recentTabOrder = false;
     // Tabs (#632, #633, #645): Profile::TabPreferences.
+    bool shareAcrossWindows = false;
     bool newTabsNextToCurrent = false, returnToOpener = false, unreadBadges = true, hoverCards = true, switcherCards = true;
     int closeUnusedHours = 0;
     std::string pinnedClose = "reset", linkPreviewClick = "shift", switchToOpen = "off";
@@ -131,6 +133,7 @@ private:
     NetworkPreferences* fNetwork = nullptr;
     ForgettingPreferences* fForgetting = nullptr;
     BTextControl* fCookieSiteInput = nullptr;
+    class EntryProblem* fCookieSiteProblem = nullptr;
     BButton* fCookieSiteAdd = nullptr;
     BButton* fCookieSiteRemove = nullptr;
     std::vector<std::string> fCookieSiteEntries;
@@ -158,7 +161,8 @@ private:
     void FitSection(int32 index);
     // Search in Preferences (#727), SettingsSearch.h.
     class SettingsSearch* fSearch = nullptr;
-    std::string fRevealing;
+    // The setting or the command it goes to.
+    std::string fRevealing, fRevealingCommand;
     std::unique_ptr<BMessageRunner> fRevealRunner;
     void SearchMessage(BMessage*);
     void ShowSearchEngines();
@@ -186,6 +190,17 @@ private:
     BStringView* fDefaultInfo;
     BButton* fMakeDefault;
     BTextControl* fHome;
+    // What the Home page field last told the browser, until that answers with it.
+    std::optional<std::string> fHomeSent;
+    std::string fFormsSynced; // SharedProfile::FormsSyncedText()
+    std::shared_ptr<SharedProfile> fProfile;
+    // Which history Clear history takes, while a container has its own
+    // (#1318): "container" in the marked item's message, none for all.
+    void ShowHistories();
+    std::optional<uint32> HistoryToClear() const;
+    BMenuField* fClearWhich = nullptr;
+    std::vector<std::pair<std::optional<uint32>, std::string>> fHistories;
+    bool fHomeAsked = false;    // Use Current Page, until the text changes
     BStringView* fHint;
     BMenuField* fSearchEngine;
     // #624: !bangs, AI answer bangs, and private windows' engine.
@@ -194,6 +209,7 @@ private:
     BMenuField* fPrivateSearchEngine;
     BCheckBox* fRecentTabOrder;
     // Tabs (#632, #633, #645).
+    BCheckBox* fShareTabs = nullptr;
     BCheckBox* fTabsNextToCurrent = nullptr;
     BCheckBox* fReturnToOpener = nullptr;
     BCheckBox* fUnreadBadges = nullptr;
@@ -210,6 +226,7 @@ private:
     BStringView* fUpdateInfo;
     BCheckBox* fBookmarksBar;
     BCheckBox* fVerticalTabs;
+    BCheckBox* fAddressInSidebar = nullptr;
     BCheckBox* fVpnButton = nullptr;
     BCheckBox* fWebsiteColors = nullptr;
     BRadioButton* fHaikuStyle;
@@ -221,6 +238,7 @@ private:
     BStringView* fDataStatus;
     // What the three Clear buttons take: the last this many seconds, 0 all time.
     BMenuField* fClearRange;
+    BCheckBox* fClearUsedBefore; // For a time range (#1007).
     int64 ClearSince() const;
     std::string ClearRangeText() const;
     std::filesystem::path fWebKitDirectory;

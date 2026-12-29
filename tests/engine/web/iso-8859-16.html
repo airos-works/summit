@@ -1,0 +1,19 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>FAIL</title>
+<script>
+try {
+    const decoder = new TextDecoder("ISO-8859-16", { fatal: true });
+    const bytes = new Uint8Array([0x80, 0xa4, 0xaa, 0xba, 0xde, 0xfe, 0xff]);
+    const first = decoder.decode(bytes.subarray(0, 3), { stream: true });
+    const last = decoder.decode(bytes.subarray(3));
+    if (first !== "\u0080€Ș" || last !== "șȚțÿ")
+        throw new Error("Unexpected streamed text " + first + last);
+    const all = decoder.decode(Uint8Array.from({length: 256}, (_, i) => i));
+    if (all.length !== 256 || all.includes("\ufffd") || all[0] !== "\0" || all[127] !== "\x7f")
+        throw new Error("Missing or invalid code points");
+    document.title = "PASS";
+} catch (error) {
+    document.title = "FAIL " + error.message;
+}
+</script>

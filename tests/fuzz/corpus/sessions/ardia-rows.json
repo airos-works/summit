@@ -1,0 +1,1 @@
+{"profiles":{"p":{"id":"p"}},"windowOrder":["win","gone","win"],"windows":{"win":{"id":"win","kind":"main","tabIds":["m","x","m"]}},"tabs":{"m":{"id":"m","profileId":"p","windowId":"win","pin":{"as":"tile"},"pinnedUrl":"https://example.com/"},"x":{"id":"x","profileId":"incognito:tmp","windowId":"win"}}}

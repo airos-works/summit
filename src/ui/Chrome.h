@@ -1,5 +1,9 @@
 #pragma once
+#include "core/TabStrip.h"
+#include "ItemAccess.h"
+#include "SpaceThemes.h"
 #include <Button.h>
+#include <GroupView.h>
 #include <Message.h>
 #include <Messenger.h>
 #include <PopUpMenu.h>
@@ -9,6 +13,7 @@
 #include <string>
 #include <vector>
 #include <memory>
+#include <optional>
 #include <functional>
 
 class BBitmap;
@@ -28,7 +33,10 @@ enum class Icon { Back, Forward, Reload, Stop, Plus, Bookmark, BookmarkFilled, D
     OffTheRecord,
     // Drawn too: a music note (the media control of a tab row, #646) and a
     // paintbrush (Page Tweaks, #637).
-    Media, Tweaks };
+    Media, Tweaks,
+    // A small window kept above the others (#841), off and on.
+    Pin, PinFilled };
+static_assert(int(Icon::Pin) == 25, "resources/Summit.rdef: 201 and on");
 // The look of the browser's own controls, for every window: true draws them
 // like other Haiku applications (BControlLook buttons and tabs), false keeps
 // the flat, Safari-like look.
@@ -48,6 +56,7 @@ constexpr uint32 kTabGroupMenu = 'tgmn';
 // panel with its tabs.
 constexpr uint32 kPinFolderMenu = 'pfmn';
 constexpr uint32 kShowGroupPanel = 'gpsh';
+constexpr uint32 kTogglePinFolder = 'pftg';
 // Spaces (#629), sent to the window by the sidebar's foot and its menus:
 // select "space" (string); the next or previous one ("direction", int32,
 // -1 or 1: also a sideways swipe over the sidebar); a space's menu
@@ -57,6 +66,9 @@ constexpr uint32 kShowGroupPanel = 'gpsh';
 // ("id", "space"; "new": to a new one).
 constexpr uint32 kSelectSpace = 'spsl';
 constexpr uint32 kSwitchSpace = 'spnx';
+// Command-Option-arrows: Control-Command-arrows switch air/OS's workspaces.
+constexpr char kNextSpaceKey = B_RIGHT_ARROW, kPreviousSpaceKey = B_LEFT_ARROW;
+constexpr uint32 kSwitchSpaceModifiers = B_OPTION_KEY;
 constexpr uint32 kSpaceMenu = 'spmn';
 constexpr uint32 kNewSpace = 'spnw';
 constexpr uint32 kSpaceAction = 'spce';
@@ -72,10 +84,31 @@ bool IsTorWindow(const BWindow* window);
 struct ChromeColors {
     rgb_color panel, text, control, controlText;
     bool privateBrowsing;
+    // The Safari-like look's own light shades don't go with these: private
+    // windows, a dark appearance or a dark theme.
+    bool Dark() const { return privateBrowsing || panel.IsDark(); }
 };
 rgb_color ThemeColorFor(const BView*, const char* key, rgb_color fallback);
 ChromeColors ChromeColorsFor(const BView* view);
 ChromeColors ChromeColorsFor(bool privateBrowsing, bool tor = false);
+// The toolbar's icons at the plain font's size: 20 points at 12, in steps of
+// four, which are whole pixels at every scale of the screen.
+float ToolIconSize();
+class TabStripView;
+// What is over the tabs of a sidebar (#1036), with the sidebar's edge. A
+// space's theme runs over both (#1035): this draws it under its children,
+// which then have a transparent view colour.
+class SidebarTop final : public BGroupView {
+public:
+    explicit SidebarTop(const char* name, TabStripView* strip) : BGroupView(name, B_VERTICAL, 0), fStrip(strip) { SetFlags(Flags() | B_WILL_DRAW | B_FULL_UPDATE_ON_RESIZE | B_DRAW_ON_CHILDREN); }
+    void Draw(BRect update) override;
+    TabStripView* Strip() const { return fStrip; }
+private:
+    TabStripView* fStrip;
+};
+// The strip whose theme is behind a view in the row over it, and the theme's
+// colour there; null on a plain ground.
+const TabStripView* ThemeBehind(const BView*, rgb_color* color = nullptr);
 class ToolButton : public BButton {
 public:
     ToolButton(const char* name, const char* tooltip, Icon icon, uint32 message);
@@ -88,6 +121,12 @@ public:
     void SetIcon(Icon icon) { if (fIcon != icon) { fIcon = icon; Invalidate(); } }
     // Drawn in red: something live (the capture icons, #439).
     void SetAlert(bool alert) { if (fAlert != alert) { fAlert = alert; Invalidate(); } }
+    // Without a frame, on a field of this colour (the mobile view's address field).
+    struct Field {
+        rgb_color back, ink;
+        bool operator==(const Field&) const = default;
+    };
+    void SetField(std::optional<Field> field) { if (fField != field) { fField = field; Invalidate(); } }
     // A secondary click, or the primary button held for half a second, sends
     // message (with "where", the screen point under the button's left edge
     // where its menu goes, and "button", the button's screen frame) to the
@@ -96,6 +135,8 @@ public:
     void MouseDown(BPoint where) override;
     void MouseUp(BPoint where) override;
     void MessageReceived(BMessage* message) override;
+    // None after a press until the pointer has left: it would cover the menu that opened.
+    bool GetToolTipAt(BPoint where, BToolTip** tip) override { return !fPressed && BButton::GetToolTipAt(where, tip); }
 private:
     void ShowMenu();
     void UpdateIconBitmap(rgb_color ink);
@@ -103,10 +144,12 @@ private:
     std::unique_ptr<BMessageRunner> fHoldTimer;
     std::unique_ptr<BBitmap> fBitmap;
     rgb_color fBitmapInk { 0, 0, 0, 0 };
+    std::optional<Field> fField;
     int fBitmapSize = 0;
     Icon fBitmapIcon = Icon::More;
     Icon fIcon;
     bool fHover = false;
+    bool fPressed = false;
     bool fAlert = false;
 };
 // The page's zoom, shown in the toolbar while it is not 100%; clicking it
@@ -150,11 +193,14 @@ public:
     void Draw(BRect update) override;
     void MouseMoved(BPoint where, uint32 transit, const BMessage* drag) override;
     void MouseDown(BPoint where) override;
+    // None after a press, as ToolButton's.
+    bool GetToolTipAt(BPoint where, BToolTip** tip) override { return !fPressed && BButton::GetToolTipAt(where, tip); }
     BSize MinSize() override;
     BSize MaxSize() override;
     BSize PreferredSize() override;
 private:
     void Preload();
+    bool fPressed = false;
     std::string fIdentifier;
     bool fPageAction = false;
     int32 fClickButtons = 0;
@@ -209,6 +255,11 @@ struct StripTab {
     int64 group = 0;
     // A pinned tab's folder (PinFolderLabel::id, #736), 0 for none.
     int64 pinFolder = 0;
+    // The profile's pins (#1030): a favorite, or a pin of the space, which in
+    // the sidebar is a row (PinRowLabel).
+    bool favorite = false, pinRow = false;
+    // Off the record: it cannot become one of them.
+    bool visit = false;
     // The tiling it is a tile of (#336), 0 for none, and whether that tiling
     // is the one on screen.
     int64 tiling = 0;
@@ -229,13 +280,14 @@ struct StripTab {
     bool agent = false;
     bool operator==(const StripTab& other) const
     {
-        return id == other.id && title == other.title && loading == other.loading && icon == other.icon && agent == other.agent
+        return id == other.id && visit == other.visit && title == other.title && loading == other.loading && icon == other.icon && agent == other.agent
             && unloaded == other.unloaded && unread == other.unread
             && tiling == other.tiling && tileShown == other.tileShown && highlighted == other.highlighted
             && cellLeft == other.cellLeft && cellRight == other.cellRight && cellTop == other.cellTop
             && cellBottom == other.cellBottom && cellRows == other.cellRows
             && capturing == other.capturing && dialog == other.dialog && pinned == other.pinned && audio == other.audio && url == other.url
             && container == other.container && containerName == other.containerName && group == other.group && pinFolder == other.pinFolder
+            && favorite == other.favorite && pinRow == other.pinRow
             && containerColor.red == other.containerColor.red && containerColor.green == other.containerColor.green
             && containerColor.blue == other.containerColor.blue && containerColor.alpha == other.containerColor.alpha;
     }
@@ -262,11 +314,26 @@ struct TabGroupLabel {
 struct PinFolderLabel {
     int64 id = 0;
     std::string title;
+    // For screen readers and the status line; empty: from the title.
+    std::string says;
     bool operator==(const PinFolderLabel&) const = default;
+};
+// The rows of the space's pins in the sidebar (#1030, core PinRows): a pin
+// (StripTab::id), or a folder, which opens and closes.
+struct PinRowLabel {
+    int64 id = 0;
+    int depth = 0;
+    bool folder = false, closed = false;
+    // Something in a closed folder is unread.
+    bool unread = false;
+    std::string title, says;
+    // Its own icon, null for a folder's.
+    std::shared_ptr<const BBitmap> icon;
+    bool operator==(const PinRowLabel&) const = default;
 };
 struct BookmarkButton;
 // Draws a site icon, or a neutral globe when there is none (faded: lighter).
-void DrawSiteIcon(BView* view, const BBitmap* icon, BPoint leftTop, bool faded = false);
+void DrawSiteIcon(BView* view, const BBitmap* icon, BPoint leftTop, bool faded = false, const rgb_color* ink = nullptr);
 // A copy of an icon desaturated at half opacity, for unloaded tabs (#632).
 std::shared_ptr<const BBitmap> MakeFadedIcon(const BBitmap& icon);
 // A tab's own icon (#712): an emoji, or one or two letters on a tile. Kept
@@ -305,9 +372,10 @@ struct SpaceLabel {
     std::string id, name, mark;
     rgb_color color = {0, 0, 0, 0};
     bool active = false;
+    std::optional<SpaceTheme> theme {};
     bool operator==(const SpaceLabel& other) const
     {
-        return id == other.id && name == other.name && mark == other.mark && active == other.active
+        return theme == other.theme && id == other.id && name == other.name && mark == other.mark && active == other.active
             && color.red == other.color.red && color.green == other.color.green && color.blue == other.color.blue
             && color.alpha == other.color.alpha;
     }
@@ -349,13 +417,27 @@ DroppedItems ReadDroppedItems(const BMessage&);
 // Tells the source of a drag that its data was taken.
 void AcceptPageDrop(BMessage&);
 
-class TabStripView : public BView {
+// The menu key, which comes as a modifier or as a key without a character, and
+// Shift+F10.
+class MenuKey {
+public:
+    // To a view's MessageReceived and KeyDown: whether its menu was asked for.
+    bool Pressed(const BMessage& message);
+private:
+    bool fDown = false;
+};
+// The outline of the item with the keyboard.
+void DrawItemFocus(BView* view, BRect rect);
+
+class TabStripView : public BView, private ItemSource {
 public:
     TabStripView();
     ~TabStripView() override;
     void SetVertical(bool, bool collapsed = false);
     // The expanded sidebar's width in points at 100 % (0: the default).
     void SetSidebarWidth(int points);
+    // The sidebar is no narrower than this, in pixels (0: than its own least).
+    void SetMinimumWidth(float width);
     // The bookmarks bar's folder for the sidebar (null: no bookmarks there).
     void SetSidebarBookmarks(std::shared_ptr<const BookmarkButton> bar);
     // The window's current menu-cancel flag, for the bookmark folders' menus.
@@ -366,6 +448,7 @@ public:
     void SetTabs(std::vector<StripTab> tabs, int64 selected, std::vector<TabGroupLabel> groups = {});
     // Before SetTabs, which draws them.
     void SetPinFolders(std::vector<PinFolderLabel> folders);
+    void SetPinRows(std::vector<PinRowLabel> rows);
     // The label of a group or the tile of a folder, invalid out of sight.
     BRect GroupFrame(int64 group, int64 folder) const;
     // A tab's place in the strip (its cell in a tiling's entry), invalid
@@ -377,10 +460,20 @@ public:
     // Its edge is being dragged: it keeps the state the drag gave it.
     bool Resizing() const { return fResizing; }
     // A tab is being dragged (Compact Mode keeps the chrome shown, #630).
-    bool Dragging() const { return fDragTab && fDragging; }
+    bool Dragging() const { return (fDragTab || fDragFolder) && fDragging; }
     // Spaces (#629): the marks at the sidebar's foot, which also takes the
     // active one's colour; empty: no foot (one space, private windows).
     void SetSpaces(std::vector<SpaceLabel> spaces);
+    // The row over the tabs, which the active space's theme takes in too.
+    void SetTop(BView* top) { fTop = top; }
+    // Whether a theme is shown now, its text's colour, its colour at a point
+    // of this view, and drawing it on the row.
+    bool ThemeShown() { return PrepareTheme(); }
+    // Another one with each change of what is shown.
+    uint32 ThemeSerial() const { return fThemeSerial; }
+    rgb_color ThemeText() const { return fPaint.text; }
+    rgb_color ThemeAt(BPoint) const;
+    void DrawThemeOnTop();
     // Media and call cards (#646) above the foot of the expanded sidebar;
     // empty: none.
     void SetMediaCards(std::vector<MediaCardLabel> cards);
@@ -392,6 +485,14 @@ public:
     void MouseMoved(BPoint where, uint32 transit, const BMessage* drag) override;
     void MessageReceived(BMessage* message) override;
     void FrameResized(float width, float height) override;
+    // With the keyboard (#1049): the arrows go through what the strip shows,
+    // Return shows a tab, Space shows it and stays, Delete closes it, the
+    // menu key and Shift+F10 have its menu, Escape goes back to the page.
+    void MakeFocus(bool focus = true) override;
+    void KeyDown(const char* bytes, int32 count) override;
+    void WindowActivated(bool active) override;
+    void AttachedToWindow() override;
+    void DetachedFromWindow() override;
     BSize MinSize() override;
     BSize MaxSize() override;
     BSize PreferredSize() override;
@@ -404,7 +505,8 @@ private:
     // The expanded sidebar: its width, its narrowest and widest, and the
     // width under which a dragged edge collapses it.
     float SidebarWidth() const;
-    float MinimumSidebarWidth() const { return std::ceil(150 * Scale()); }
+    float MinimumSidebarWidth() const { return std::max(std::ceil(150 * Scale()), fMinimumWidth); }
+    float fMinimumWidth = 0;
     float MaximumSidebarWidth() const { return std::ceil(480 * Scale()); }
     float CollapseWidth() const { return std::ceil(120 * Scale()); }
     int fSidebarPoints = 0;
@@ -437,6 +539,10 @@ private:
         // the divider before the tabs (negative: none).
         BRect toggle;
         float bookmarksAt = 0, bookmarkHeight = 0, dividerAt = -1;
+        // The line between the bookmarks and the space's pins (none:
+        // negative), and where each of fPinRows starts.
+        float pinsDividerAt = -1;
+        std::vector<float> pinRowTop;
         // Where each unpinned tab (by index; pinned ones 0) and each group's
         // label start, from the start of the scrolled part, and how wide
         // they are (0: a tab of a collapsed group, not drawn).
@@ -476,6 +582,32 @@ private:
     bool fFoldersChanged = false;
     BRect FolderRect(const Layout&, const Layout::Folder&) const;
     int64 FolderAt(BPoint where) const;
+    // The space's pins: their rows, and each row's tab in fTabs (-1: a folder).
+    std::vector<PinRowLabel> fPinRows;
+    std::vector<int32> fPinRowTab;
+    bool IsPinRow(size_t index) const { return fVertical && fTabs[index].pinRow; }
+    BRect PinRowRect(const Layout&, size_t row) const;
+    int32 PinRowOf(int64 id) const;
+    // The folder's row that a row is in, or -1.
+    int32 PinRowAround(int32 row) const;
+    void DrawPinRows(const Layout&, rgb_color base, rgb_color text);
+    // With the profile's pins, where a dragged tab, pin or folder would go:
+    // it goes there when it is dropped (core PinDropAt).
+    struct PinTarget {
+        enum class Kind { None, Favorites, Space, Tabs } kind = Kind::None;
+        int64 parent = 0, before = 0; // folder and pin (StripTab::id), 0: none
+        int32 index = 0;              // among the tabs
+        bool into = false;            // mark is a folder's tile or row, else a line
+        BRect mark;
+        bool operator==(const PinTarget&) const = default;
+    };
+    bool fPinsOn = false;
+    PinTarget fPinTarget;
+    int64 fDragFolder = 0;
+    PinTarget PinTargetAt(BPoint where) const;
+    void DrawPinTarget();
+    // True: the drag is over the pins, or a pin's, and is dealt with.
+    bool DragPin(BPoint where);
     void DrawFolders(const Layout&, rgb_color base, rgb_color text);
     const TabGroupLabel* Group(int64 id) const;
     float ChipWidth(const TabGroupLabel&) const;
@@ -508,7 +640,7 @@ private:
     float PinnedWidth() const;
     // Narrow tabs other than the selected one have no close box (a middle
     // click or the tab's menu still closes them), as in Chrome.
-    bool CloseShown(size_t index) const;
+    bool CloseShown(size_t index) const, ClosesPin(size_t index) const;
     // Every tab drawn: the pinned ones, then the unpinned ones in sight.
     std::vector<size_t> VisibleTabs() const;
     // The tab under a point (the part of it in sight), or -1.
@@ -536,6 +668,40 @@ private:
     int64 fHoverTab = 0, fHoverGroup = 0, fHoverFolder = 0;
     // The folder a pinned tab is dragged over.
     int64 fDropFolder = 0;
+    // What the keyboard goes through: every item in sight or scrolled out of
+    // it, in reading order.
+    enum class StopKind { Toggle, NewTab, List, Tab, Folder, Group, Bookmark, Card, Space, NewSpace };
+    struct Stop {
+        StopKind kind;
+        // The tab, folder, group or bookmark; a card's tab.
+        int64 id = 0;
+        // Its place in fTabs, the bookmarks, fCards or fSpaces.
+        size_t index = 0;
+        // A card's button; a space's ID.
+        std::string text;
+        BRect rect;
+        bool scrolled = false;
+        std::string Key() const { return std::to_string(int(kind)) + ":" + std::to_string(id) + ":" + text; }
+    };
+    std::vector<Stop> Stops() const;
+    // The one that has the keyboard, or -1. When it is gone, the one in its
+    // place.
+    int32 FocusedStop(const std::vector<Stop>&) const;
+    void FocusStop(const std::vector<Stop>&, int32 index);
+    // Return or a press; stay: the keyboard stays in the strip.
+    void ActivateStop(const Stop&, bool stay);
+    void ShowStopMenu(const Stop&);
+    std::string StopName(const Stop&) const;
+    std::string CardCommandName(const MediaCardLabel&, const std::string& command) const;
+    void DrawFocus();
+    void SayFocus(const Stop&);
+    std::string fFocusKey;
+    std::string fFocusName;
+    int32 fFocusIndex = 0;
+    MenuKey fMenuKey;
+    std::vector<AccessItem> AccessItems() override;
+    bool AccessAct(const std::string& key, AccessAction action) override;
+    ItemAccess fAccess;
     // Pages dragged over the strip (#734): the tab they would go before (as
     // an index; the number of tabs: at the end), or -1.
     int32 fPageDrop = -1;
@@ -561,6 +727,11 @@ private:
     std::vector<TabGroupLabel> fGroups;
     // How far the unpinned tabs are scrolled, in pixels.
     float fScroll = 0;
+    // While fHeldWidth holds: the arrows stay, and the tabs may stay scrolled
+    // this far, with empty room after the last one.
+    HeldTabWidth fHeldWidth;
+    bool fHeldOverflow = false;
+    float fHeldScroll = 0;
     // An arrow held down, or a drag held past an end: -1 left, 1 right.
     int fRepeatDirection = 0;
     bigtime_t fRepeatStarted = 0;
@@ -578,6 +749,23 @@ private:
     int32 SpaceAt(BPoint where) const;
     void DrawSpaces(rgb_color base, rgb_color text);
     rgb_color SidebarTint(rgb_color base) const;
+    // The active space's theme (#1035), kept until it or the colours change.
+    SidebarColors fPaintColors {};
+    SidebarPaint fPaint;
+    BView* fTop = nullptr;
+    uint32 fThemeSerial = 0;
+    // The colours without a theme.
+    SidebarColors PlainColors() const;
+    bool PrepareTheme();
+    // The whole sidebar's, with the row over the tabs.
+    BRect ThemeArea() const;
+    bool Themed() const { return fVertical && fPaint.Shown(); }
+    // The background behind the middle of a rectangle, `base` without a theme.
+    rgb_color Behind(BRect, rgb_color base) const;
+    // Fills with `amount` of a colour over what is behind.
+    void FillRow(BRect, float radius, rgb_color color, float amount, rgb_color base);
+    // A title: `alpha` of its colour, over a theme `themed` of it.
+    void DrawTitle(const char* title, BPoint at, rgb_color color, rgb_color row, double alpha, double themed);
     // Media cards (#646): their place (above the foot), each card's, its
     // buttons (command, rectangle) and the one under the pointer.
     std::vector<MediaCardLabel> fCards;
@@ -633,7 +821,7 @@ BMenuItem* NewBookmarkFolderItem(std::shared_ptr<const BookmarkButton> root, con
 // be dragged to another place or into a folder, and pages (tabs, links from
 // other applications, Tracker's bookmark files) dropped on the bar are
 // bookmarked there. Messages go to the window.
-class BookmarksBar : public BView {
+class BookmarksBar : public BView, private ItemSource {
 public:
     BookmarksBar();
     // The bar's folder: its children are the buttons.
@@ -647,8 +835,17 @@ public:
     void MouseMoved(BPoint where, uint32 transit, const BMessage* drag) override;
     void MessageReceived(BMessage* message) override;
     void FrameResized(float width, float height) override;
-    // The menu of the button at index (-1: the bar): extend adds the
-    // extensions' "bookmark" items (#374); closed is sent when it goes.
+    // With the keyboard (#1049): Left and Right, Return opens, Down opens a
+    // folder, the menu key and Shift+F10 have the menu, Escape goes back to
+    // the page.
+    void MakeFocus(bool focus = true) override;
+    void KeyDown(const char* bytes, int32 count) override;
+    void WindowActivated(bool active) override;
+    void AttachedToWindow() override;
+    void DetachedFromWindow() override;
+    // The menu of the button at index (-1: the bar), at a point of the
+    // screen: extend adds the extensions' "bookmark" items (#374); closed is
+    // sent when it goes.
     void ShowContextMenu(int32 index, BPoint where, const std::function<void(BMenu*)>& extend = { },
         const BMessage* closed = nullptr);
     static constexpr uint32 kBookmarkBarMenu = 'bbxm';
@@ -676,6 +873,19 @@ private:
     std::string fDraggedURL, fDraggedTitle;
     const std::shared_ptr<std::atomic<bool>>* fMenusCancelled = nullptr;
     BPopUpMenu* NewMenu(const char* name);
+    // Asks the window for a button's menu, or shows it, at a point of the screen.
+    void AskForMenu(int32 index, BPoint where);
+    // The button with the keyboard (kOverflowItem: »), as an index.
+    int32 fFocus = 0;
+    MenuKey fMenuKey;
+    std::vector<int32> FocusOrder() const;
+    BRect ItemRect(int32 index) const;
+    void FocusItem(int32 index);
+    void MenuForFocus();
+    void Activate(int32 index);
+    std::vector<AccessItem> AccessItems() override;
+    bool AccessAct(const std::string& key, AccessAction action) override;
+    ItemAccess fAccess;
 };
 class ProgressLine : public BView {
 public:

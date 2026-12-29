@@ -16,6 +16,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.asImageBitmap
 import org.json.JSONArray
 import org.json.JSONObject
+import org.wpewebkit.wpe.WPERuntime
 import org.wpewebkit.wpeview.WPEDownload
 import org.wpewebkit.wpeview.WPENotification
 import org.wpewebkit.wpeview.WPEPermissionRequest
@@ -29,6 +30,7 @@ import org.wpewebkit.wpeview.WebPageClient
 import org.wpewebkit.wpeview.WebSettings
 import org.wpewebkit.wpeview.WebView
 import works.airos.summit.core.SummitCore
+import works.airos.summit.extensions.ExtensionsNative
 
 /**
  * The browser: tabs, the engine contexts their pages run in, and how much of
@@ -58,6 +60,8 @@ class Browser private constructor(private val appContext: Context) {
   companion object {
     /** The address of the page of new Tor tabs (tor's progress, then its search). */
     const val TOR_PAGE = "summit:tor"
+    // After the first page.
+    private const val SIGN_INS_CHECK_MS = 5000L
     /** Tor tabs search with DuckDuckGo's onion service, as Brave's and air/OS's do (core tor::kTorSearchPrefix). */
     private const val TOR_SEARCH = "https://duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion/?q="
     private const val TAG = "Summit"
@@ -81,6 +85,8 @@ class Browser private constructor(private val appContext: Context) {
     /** How soon after a change of the tabs the session is saved (Firefox saves it every 15 s). */
     private const val SESSION_SAVE_DELAY_MS = 3000L
     /** How long the page must have stopped scrolling before a selection's handles come back. */
+    /** Tabs that wait to load (#1301) look this often whether a web process has ended meanwhile. */
+    private const val WAITING_TABS_MS = 500L
     private const val TEXT_SELECTION_SETTLE_MS = 150L
     /** Browser.reloadForLayout: true once the page is on its way to replace itself. */
     private const val RELOAD_FOR_LAYOUT = """(() => {
@@ -122,7 +128,28 @@ class Browser private constructor(private val appContext: Context) {
     fun instanceOrNull(): Browser? = instance
   }
 
+  var ownHistories by mutableStateOf(emptyList<Container>())
+    private set
+
+  private fun readOwnHistories() {
+    ownHistories = Container.entries.filter { SummitCore.hasOwnHistory(it.id) }
+  }
+
+  fun setOwnHistory(container: Container, on: Boolean, merge: Boolean): String {
+    val error = SummitCore.setOwnHistory(container.id, on, merge)
+    readOwnHistories()
+    // A redirect being followed when the switch changed belongs to the old history.
+    tabs.filter { it.container == container }.forEach { AddressNative.forgetTyped(it.id) }
+    searchSuggestions.stop(forget = true)
+    if (merge) hardened.refreshFamiliarHosts()
+    pumpSync()
+    return error
+  }
+
   val tabs = mutableStateListOf<Tab>()
+  val spaces = Spaces(this)
+  /** The tabs of Summit's own window: not those of the apps from the Home screen (#951). */
+  val windowTabs: List<Tab> get() = tabs.filter { it.app == null && spaces.visible(it) }
   var selected by mutableStateOf<Tab?>(null)
     private set
   // The source stays selected (and protected from memory trimming). The
@@ -132,11 +159,18 @@ class Browser private constructor(private val appContext: Context) {
   val visibleTab get() = preview ?: selected
   /** Unloads unused pages (#735). */
   val memorySaver by lazy { MemorySaver(this, handler, appContext) }
+  val hiddenPages by lazy { HiddenPages(this, handler) }
   /** Muted sites (#730). */
   val siteSound = SiteSound(this)
   val linkRules = LinkRules(this, appContext)
   val engines by lazy { OwnEngines(this) }
+  val addressFocus by lazy { AddressFocus({ host }, { view }) }
+  val searchSuggestions by lazy { SearchSuggestions() }
+  private val secureFiles by lazy { SecureFiles(this) }
   val deviceTabs by lazy { DeviceTabs(this) }
+  val pictureInPicture by lazy { PictureInPicture(this) }
+  /** The part of the window that the floating picture covers: touches there are its own. */
+  var pictureBounds: android.graphics.Rect? = null
   val darkPages by lazy { DarkPages(this, appContext) }
   val commands by lazy { AddressCommands(this, appContext) }
   val capture by lazy { PageCapture(this, appContext) }
@@ -145,6 +179,7 @@ class Browser private constructor(private val appContext: Context) {
   /** Shows their list (BrowserScreen). */
   internal var showArchivedTabs: (() -> Unit)? = null
   internal var showDeviceTabs: (() -> Unit)? = null
+  internal var showClosedTabs: (() -> Unit)? = null
   /** Tab groups (#741) and Tidy Tabs (#723). */
   val groups = TabGroups(this)
   /** Which list the tab switcher shows. */
@@ -177,7 +212,48 @@ class Browser private constructor(private val appContext: Context) {
   private var scrollSettledAt = 0L
 
   val savedDetails = SavedDetails(this)
+  val signIns = HttpSignIns(this)
+  val externalLinks = ExternalLinks(this)
+  val forms = FormResends(this)
+  private val certificates = Certificates(this)
+  val bookmarkFiles by lazy { BookmarkFiles(this, appContext) }
+  val camera by lazy { PageCamera(this, appContext) }
+  val printing by lazy { Printing(this, appContext) }
+  val pageKeys = PageKeys()
+  val pullToReload = PullToReload(this)
+  val pageShare by lazy { PageShare(this, appContext) }
+  internal val packages get() = appContext.packageManager
+  internal val ownPackage: String get() = appContext.packageName
+  internal fun startApp(intent: android.content.Intent) = appContext.startActivity(intent)
+  internal fun toast(text: String, length: Int) = android.widget.Toast.makeText(appContext, text, length).show()
+
+  /** What the person is told once Summit is in front again. */
+  private var savingNotice = ""
+
+  /** The profile cannot be saved, for example as the storage is full; its writer keeps trying. "": it is saved again (#837). */
+  internal fun savingTrouble(reason: String) {
+    if (reason.isEmpty()) privacy.savedAgain()
+    // Nobody was told, and nobody needs to be.
+    if (reason.isEmpty() && savingNotice.isNotEmpty()) {
+      savingNotice = ""
+      return
+    }
+    savingNotice = if (reason.isEmpty()) "Your changes are saved again." else "Summit cannot save your changes: $reason. It keeps trying."
+    if (syncForeground) tellSaving()
+  }
+
+  private fun tellSaving() {
+    if (savingNotice.isNotEmpty()) toast(savingNotice, android.widget.Toast.LENGTH_LONG)
+    savingNotice = ""
+  }
+
+  /** When the person last touched the window or pressed a key (uptime). */
+  internal var lastInput = 0L
   val downloads = Downloads(appContext)
+  val transfers = Transfers(appContext, this)
+  val systemMedia = SystemMedia(appContext, this)
+  val callMicrophone = CallMicrophone(appContext, this)
+  val crashReports = CrashReports(appContext)
   var showDownloads: (() -> Unit)? = null
   /** Summit's WebExtensions (the same engine code as air/OS's). */
   val extensions = works.airos.summit.extensions.Extensions(appContext, this)
@@ -185,6 +261,7 @@ class Browser private constructor(private val appContext: Context) {
   val fingerprinting = Fingerprinting()
   internal val translation = PageTranslation(appContext, this)
   internal val reader = Reader(this, appContext)
+  internal val siteStopping = SiteStopping(this)
   val hardened = Hardened()
   /** The built-in ad and tracker blocker (#346, the same lists and rules as air/OS's). */
   val contentBlocker = ContentBlocker(appContext, this)
@@ -214,12 +291,22 @@ class Browser private constructor(private val appContext: Context) {
    * rest of the page still takes them directly. Set by the bar as it is placed; null without one.
    */
   var pageOverlay: android.graphics.Rect? = null
-  private var host: Activity? = null
+  /**
+   * The window that shows pages. There can be several, Summit's own and one for each app from the Home screen (#951),
+   * but one view for the pages: the window in front has it, and takes it over when it comes to the front.
+   */
+  var host: Activity? by mutableStateOf(null)
+    private set
+  /** The app whose window that is, null for Summit's own. */
+  var hostApp: WebApps.App? = null
+    private set
   private var taskBeforeAttention: ActivityManager.TaskDescription? = null
   private var normalContext: WebContext? = null
   private val containers = mutableMapOf<Container, WebContext>()
   private var privateContext: WebContext? = null
   private var torContext: WebContext? = null
+  /** Tor sessions whose tabs are closed, while their downloads run. */
+  private val leftTorContexts = mutableListOf<WebContext>()
   private var nextId = 1L
   private var selectionOrder = 0L
   private val handler = Handler(Looper.getMainLooper())
@@ -249,16 +336,21 @@ class Browser private constructor(private val appContext: Context) {
   private val pictures = TabPictures<Tab>(maxLivePages * 2 * 1024 * 1024) { it.picture = null }
 
   init {
+    Clips.attach(appContext)
     // A finished download offers to open the file, as Chrome's bar does; a failed one says so (it was silent).
+    downloads.onLeftEnded = { tor -> if (tor) leftTorDownloadsEnded() }
     downloads.onMessage = { item, text ->
       if (item.visibleIn(selected?.private == true, privateLocked)) {
         showBarMessage(when (item.state) {
           "active" -> BarMessage(text, "View", item) { showDownloads?.invoke() }
-          "done" -> BarMessage(text, "Open", item) { downloads.open(java.io.File(item.path), item.name) }
+          "done" -> BarMessage(text, "Open", item) { downloads.open(item) }
           else -> BarMessage(text, download = item)
         })
       }
     }
+    downloads.onBegan = { transfers.began() }
+    downloads.onActivityChanged = { hiddenPages.schedule() }
+    downloads.askPlace = { name, type, done -> placePicker?.pick(name, type, done) != null }
     downloads.confirmOpen = { name, site, open ->
       ask(Question("Open $name?", (if (site.isNotEmpty()) "It came from $site. " else "") +
         "Files of this kind can install or run programs, or open as web pages with access to your device's files.",
@@ -266,11 +358,22 @@ class Browser private constructor(private val appContext: Context) {
     }
     works.airos.summit.core.SignIns.initialize(appContext)
     val result = JSONObject(SummitCore.open(Profiles.directory(appContext).absolutePath,
-      appContext.applicationInfo.nativeLibraryDir + "/libsummit_rclone.so"))
+      appContext.applicationInfo.nativeLibraryDir + "/libsummit_rclone.so", Profiles.files(appContext).resolve("Containers").path))
+    readOwnHistories()
     if (result.optString("error").isNotEmpty()) Log.w(TAG, "profile: ${result.optString("error")}")
+    handler.postDelayed({
+      works.airos.summit.core.SignIns.checkList {
+        android.widget.Toast.makeText(appContext, "Your saved sign-ins can’t be opened on this device. Summit kept the file and began a new list.",
+          android.widget.Toast.LENGTH_LONG).show()
+      }
+    }, SIGN_INS_CHECK_MS)
+    extensions.profileOpened()
     SummitCore.useAssets(appContext.assets)
     // Once this object is made: the questions' own state comes later in it.
     handler.post { askAboutOwnConnections() }
+    // Not over the first page's start.
+    handler.postDelayed({ crashReports.look() }, 4000)
+    Profiles.finishDeletions(appContext)
     // Before the network process starts: it reads the file once (#480).
     UserCertificates.update(appContext)
     Uploads.clear(appContext)
@@ -289,8 +392,14 @@ class Browser private constructor(private val appContext: Context) {
   // ---------------------------------------------------------------- hosting
 
   /** The activity's window: makes the view that shows pages. */
-  fun attach(activity: Activity): WebView {
+  fun attach(activity: Activity, app: WebApps.App? = null, address: String = ""): WebView {
+    host?.takeIf { it !== activity }?.let {
+      if (it.isInPictureInPictureMode) pictureInPicture.close(byPerson = true)
+      preview?.let { shown -> finishPreview(shown, restore = false) }
+      detach(it)
+    }
     host = activity
+    hostApp = app
     handler.removeCallbacks(backgroundDiscard)
     val v = WebView.createEmpty(activity)
     v.webChromeClient = object : WebChromeClient() {
@@ -320,8 +429,33 @@ class Browser private constructor(private val appContext: Context) {
     // not the address field above it, which would start every launch editing the address with the keyboard up.
     v.isFocusedByDefault = true
     view = v
-    visibleTab?.let { show(it) }
+    if (selected == null || selected?.app != app) {
+      selected = null
+      val last = tabs.filter { it.app == app }.maxByOrNull { it.selectionOrder }
+      if (last != null) select(last) else if (app != null) openApp(app, address.ifEmpty { app.url })
+    } else visibleTab?.let { show(it) }
     return v
+  }
+
+  /** The tab of an app's window, which starts anew. */
+  private fun openApp(app: WebApps.App, address: String) = newTab(address, container = Container.find(app.container), extensionWindow = extensions.newWindow(), app = app)
+
+  /** Whether Summit's own window is among the recent apps. */
+  internal fun ownWindowOpen() = appContext.getSystemService(ActivityManager::class.java).appTasks
+    .any { runCatching { it.taskInfo?.baseIntent?.component?.className }.getOrNull() == works.airos.summit.ui.MainActivity::class.java.name }
+
+  /** The page an app's window shows. */
+  internal fun appAddress(app: WebApps.App) = tabs.filter { it.app == app }.maxByOrNull { it.selectionOrder }?.url
+
+  /** An app's window was closed. */
+  fun closeApp(app: WebApps.App) = closeTabs(tabs.filter { it.app == app })
+
+  /** The tab is in a window that is not in front: that one comes forward, and shows it (attach). */
+  private fun bringForward(tab: Tab, from: Activity) {
+    tab.selectionOrder = ++selectionOrder
+    val app = tab.app
+    from.startActivity(if (app != null) WebApps.intent(from, app)
+      else android.content.Intent(from, works.airos.summit.ui.MainActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
   }
 
   /** Mark Summit in Android's recent tasks until its window receives focus. */
@@ -354,6 +488,7 @@ class Browser private constructor(private val appContext: Context) {
     view?.destroy()
     view = null
     host = null
+    hostApp = null
     fullscreen = false
   }
 
@@ -368,11 +503,11 @@ class Browser private constructor(private val appContext: Context) {
   fun reloadForLayout(tab: Tab) {
     val page = tab.page ?: return
     if (tab.url.isEmpty() || '#' in tab.url) {
-      page.reload()
+      tab.reloadBySummit()
       return
     }
     page.evaluateJavascriptInWorld(TextSelection.WORLD, RELOAD_FOR_LAYOUT) { result ->
-      if (result != "true" && !page.isDestroyed) page.reload()
+      if (result != "true" && tab.page === page && !page.isDestroyed) tab.reloadBySummit()
     }
   }
 
@@ -429,20 +564,41 @@ class Browser private constructor(private val appContext: Context) {
 
   /** The app went to the background: save, and let go of pages after a while. */
   fun onBackground() {
+    WebContext.setCaptureForeground(false)
+    callMicrophone.left()
     updateCheck.pause()
     archive.pause()
     energySaver.foreground(false)
     memorySaver.stop()
+    hiddenPages.foreground(false)
     translation.background(true)
+    searchSuggestions.stop()
     syncForeground = false
     savedDetails.dismiss()
     works.airos.summit.core.SignIns.cancel(visibleTab?.page?.engineHandle ?: 0)
     saveSession(wait = true)
-    // Private tabs open with the device's unlock after Summit was left (#479).
-    if (AndroidSettings.flag(appContext, AndroidSettings.LOCK_PRIVATE_TABS) && tabs.any { it.private } && !leftForResult &&
-      deviceSecure() && PrivateTabLock.left(appContext)) privateLocked = true
+    privateTabsLeft()
     handler.removeCallbacks(backgroundDiscard)
     handler.postDelayed(backgroundDiscard, BACKGROUND_DISCARD_MS)
+    transfers.left()
+  }
+
+  /** Whether private tabs open with the device's unlock after Summit was left (#479). */
+  fun locksPrivateTabs(): Boolean = AndroidSettings.flag(appContext, AndroidSettings.LOCK_PRIVATE_TABS) && deviceSecure()
+
+  /** Summit was left, also when only Android's Picture in Picture window stays (#719). */
+  fun privateTabsLeft() {
+    if (tabs.any { it.private } && !leftForResult && locksPrivateTabs() && PrivateTabLock.left(appContext)) {
+      privateLocked = true
+      if (pictureInPicture.tab?.private == true) pictureInPicture.close(byPerson = true)
+    }
+  }
+
+  /** Summit is in front again, maybe after longer than Settings › Lock private tabs says (#345). */
+  fun privateTabsReturned() {
+    // The screen came on again beside Android's Picture in Picture window.
+    if (pictureInPicture.inSystemWindow) return
+    if (PrivateTabLock.returned(appContext) && tabs.any { it.private }) privateLocked = true
   }
 
   /** Whether the device has a screen lock, which unlocks locked private tabs (#479). */
@@ -465,7 +621,9 @@ class Browser private constructor(private val appContext: Context) {
       if (state and 2 != 0) bookmarksVersion++
       if (state and 1 != 0) {
         syncedSettings++
+        spaces.refresh()
         siteSound.changed()
+        pictureInPicture.changed()
         darkPages.changed()
         contentBlocker.refreshPolicies()
         fingerprinting.refreshPolicies()
@@ -489,25 +647,31 @@ class Browser private constructor(private val appContext: Context) {
   }
 
   fun onForeground() {
+    transfers.returned()
+    WebContext.setCaptureForeground(true)
+    callMicrophone.returned()
     translation.background(false)
     syncForeground = true
+    tellSaving()
     // After Android ended the process, pick up where the last unlock left off.
     deviceTabs
     SummitCore.syncResume()
     handler.removeCallbacks(syncPump)
     handler.post(syncPump)
     handler.removeCallbacks(backgroundDiscard)
-    // Or once Summit was away longer than Settings › Lock private tabs says (#345).
-    if (PrivateTabLock.returned(appContext) && tabs.any { it.private }) privateLocked = true
+    privateTabsReturned()
     updateCheck.checkIfDue()
     energySaver.foreground(true)
     visibleTab?.let { show(it) }
     if (tabs.isNotEmpty()) archive.run()
     memorySaver.start()
+    hiddenPages.foreground(true)
   }
 
   fun onTrimMemory(level: Int) {
     Log.i(TAG, "trim memory level $level")
+    // Not a shortage: Android says it each time Summit is left, also for a look at another app.
+    if (level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) return
     if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
       pictures.clear()
       translation.pause()
@@ -525,31 +689,41 @@ class Browser private constructor(private val appContext: Context) {
   var awaitingStartupPage = false
     private set
 
-  /** Opens the extension startup page on a normal launch, or reopens the saved tabs. */
+  /**
+   * Reopens the saved tabs. On a normal launch the page an extension sets for the start opens beside them, not in
+   * their place, or they would be gone from the session (#978); alone, or the home page, when there are none.
+   */
   fun restoreSession(openHome: Boolean = true) {
-    if (tabs.isNotEmpty() || awaitingStartupPage) return
-    if (!openHome) {
-      restoreSavedTabs(false)
-      return
-    }
-    awaitingStartupPage = true
+    if (tabs.any { it.app == null } || awaitingStartupPage) return
+    restoreSavedTabs()
+    sessionRestored = true
+    if (!openHome) return
+    awaitingStartupPage = windowTabs.isEmpty()
     contextFor(false)
     extensions.withStartupPage { url ->
+      val alone = awaitingStartupPage
       awaitingStartupPage = false
-      if (tabs.isEmpty()) {
-        if (url.isNotEmpty()) newTab(url) else restoreSavedTabs(true)
+      when {
+        windowTabs.isEmpty() -> newTab(url.ifEmpty { homeUrl() })
+        // Saved with the session the last time, perhaps under the address it leads to.
+        !alone && url.isNotEmpty() && tabs.none { !it.private && ExtensionsNative.isStartupPage(it.url, url) } ->
+          newTab(url, select = false)
       }
     }
   }
 
-  private fun restoreSavedTabs(openHome: Boolean) {
+  /** An app's window can be the first of a start (#951): the saved tabs stay as they are until Summit's own opens. */
+  private var sessionRestored = false
+
+  private fun restoreSavedTabs() {
     val session = JSONObject(SummitCore.session())
+    spaces.refresh(session.optString("space"))
     if (session.optBoolean("restore", true)) {
       val list = session.optJSONArray("tabs") ?: JSONArray()
       val saved = session.optJSONArray("groups") ?: JSONArray()
       val restored = (0 until saved.length()).map { saved.getJSONObject(it) }
         .map { groups.make(it.optString("title"), it.optString("color"), it.optBoolean("collapsed")) }
-      var selectedIndex = 0
+      var selectedIndex = tabs.size
       for (i in 0 until list.length()) {
         val t = list.getJSONObject(i)
         val id = t.optInt("container")
@@ -559,6 +733,8 @@ class Browser private constructor(private val appContext: Context) {
         if (i == session.optInt("selected")) selectedIndex = tabs.size
         tabs += Tab(nextId++, false, t.optString("url"), t.optString("title"), container = container).also {
           it.lastCommittedUrl = it.url
+          it.space = t.optString("space")
+          it.pinId = t.optString("pinId")
           it.pinned = t.optBoolean("pinned")
           it.pinTarget = t.optString("pinTarget")
           it.takeLabel(t)
@@ -567,34 +743,63 @@ class Browser private constructor(private val appContext: Context) {
           if (!it.pinned) it.group = restored.getOrNull(t.optInt("group") - 1)
         }
       }
+      val chosen = tabs.getOrNull(selectedIndex)
       groups.arrange()
-      tabs.getOrNull(selectedIndex)?.let { select(it) }
+      spaces.refresh()
+      chosen?.let { select(it) }
       // Once the first page is on its way.
       handler.postDelayed({ archive.run() }, 5000)
     }
-    if (tabs.isEmpty() && openHome) newTab(homeUrl())
+  }
+
+  /**
+   * Back and Forward of the open and the sleeping tabs lead to no page that was cleared (#915): their lists are emptied,
+   * with a site only those that lead to one of its pages. The page that shows stays. Call it before the session is saved.
+   */
+  internal fun clearTabLists(site: String = "") {
+    for (tab in tabs) {
+      if (tab.private || tab.tor || tab.visit != null) continue
+      // The states hold the addresses as they are.
+      if (site.isNotEmpty() && listOf(tab.pageState(), tab.state).none { it != null && String(it, Charsets.ISO_8859_1).contains(site) }) continue
+      // A sleeping tab loads its address again, without a list.
+      tab.state = null
+      tab.readerState = null
+      if (tab.page?.clearBackForwardList() == false) continue
+      tab.canGoBack = false
+      tab.canGoForward = false
+    }
   }
 
   fun saveSession(wait: Boolean = false) {
     handler.removeCallbacks(saveChangedSession)
-    val normal = tabs.filter { !it.private && !offTheRecord.asking(it) && (!it.awaitingResponse || it.lastCommittedUrl.isNotEmpty()) }
-    val session = JSONObject()
+    // A site may still answer that it wants no record (Request-OTR). A new tab that waits for one is written only when
+    // Summit is left, which is when Android ends it (#918).
+    if (!sessionRestored) {
+      SummitCore.save(wait)
+      return
+    }
+    val normal = tabs.filter {
+      it.app == null && !it.private && !offTheRecord.asking(it) && (!it.awaitingResponse || it.lastCommittedUrl.isNotEmpty() || !syncForeground)
+    }
+    val session = JSONObject().put("space", spaces.active)
     val grouped = normal.mapNotNull { it.group }.distinct()
     session.put("groups", JSONArray(grouped.map {
       JSONObject().put("title", it.title).put("color", it.color).put("collapsed", it.collapsed)
     }))
     session.put("tabs", JSONArray().apply {
       for (tab in normal) {
-        val url = if (tab.awaitingResponse) tab.lastCommittedUrl else tab.url
+        val url = if (tab.awaitingResponse) tab.lastCommittedUrl.ifEmpty { tab.url } else tab.url
         put(JSONObject().put("url", url).put("title", if (tab.awaitingResponse) "" else tab.title)
           .put("name", tab.name).put("icon", tab.emblem).put("group", grouped.indexOf(tab.group) + 1)
           .put("lastUsed", tab.lastUsed)
           .put("state", Tab.textOf(tab.sessionState()))
           .put("container", tab.container?.id ?: 0)
+          .put("space", tab.space).put("pinId", tab.pinId)
           .put("pinned", tab.pinned).put("pinTarget", if (tab.awaitingResponse && tab.pinTarget == tab.url) url else tab.pinTarget))
       }
     })
-    session.put("selected", normal.indexOf(selected).coerceAtLeast(0))
+    // Behind a private tab, the one that was in front before it.
+    session.put("selected", normal.indices.maxByOrNull { normal[it].selectionOrder } ?: 0)
     SummitCore.setSession(session.toString())
     val error = SummitCore.save(wait)
     if (error.isNotEmpty()) Log.w(TAG, "saving the profile: $error")
@@ -615,14 +820,17 @@ class Browser private constructor(private val appContext: Context) {
 
   fun newTab(url: String = "", private: Boolean = false, select: Boolean = true, after: Tab? = null, tor: Boolean = false,
     openerCommand: String = "", extensionWindow: Long = 0L, focusWindow: Boolean = true, visit: Tab.Visit? = null,
-    container: Container? = after?.container, state: ByteArray? = null): Tab {
+    container: Container? = after?.container, state: ByteArray? = null, app: WebApps.App? = null): Tab {
     // A Tor tab is private: no history, no session, nothing kept after the last one closes.
     val source = after?.visit?.takeIf { private && !tor }
     val session = visit ?: source?.takeIf { OffTheRecordNative.visitSite(url) == it.site }
     val unrecorded = tor || session != null || (private && source == null)
     val tab = Tab(nextId++, unrecorded, url, tor = tor, visit = session, container = container)
+    if (tab.recorded && app == null)
+      tab.space = after?.takeIf { it.recorded && !it.pinned }?.space ?: spaces.active
     tab.openerCommand = openerCommand
     tab.extensionWindow = extensionWindow
+    tab.app = app
     if (!unrecorded) tab.state = state
     // A new Tor tab shows the Tor page, which has a search field of its own once tor is connected.
     tab.focusAddress = select && !tor && (url.isEmpty() || url == "about:blank")
@@ -631,10 +839,14 @@ class Browser private constructor(private val appContext: Context) {
     val index = after?.let { tabs.indexOf(it) + 1 } ?: tabs.size
     // After the pinned tabs, as Chrome opens them.
     tabs.add(index.coerceIn(tabs.count { it.pinned }, tabs.size), tab)
+    tellOnlyTor()
     if (select) select(tab, focusWindow = focusWindow)
     sessionChanged(tab)
     return tab
   }
+
+  /** Lists and update checks wait while there are only Tor tabs (#831). Other new tabs are of their opener's kind. */
+  private fun tellOnlyTor() = SummitCore.setOnlyTorTabs(tabs.isNotEmpty() && tabs.all { it.tor })
 
   fun showToolbars() = hideToolbars(false)
 
@@ -649,6 +861,19 @@ class Browser private constructor(private val appContext: Context) {
   var obscuredBottomSupported by mutableStateOf(false)
     private set
   private var coverPx = 0
+  private var smallViewport = android.util.Size(0, 0)
+
+  /** The part of the page's view that the toolbars leave free when they are shown, in physical pixels. */
+  fun setSmallViewport(width: Int, height: Int) {
+    if (smallViewport.width == width && smallViewport.height == height) return
+    smallViewport = android.util.Size(width, height)
+    handler.post { visibleTab?.page?.let { giveSmallViewport(it) } }
+  }
+
+  private fun giveSmallViewport(page: WebPage) {
+    val scale = view?.scale ?: appContext.resources.displayMetrics.density
+    page.setSmallViewport(smallViewport.width / scale, smallViewport.height / scale)
+  }
 
   /** Physical pixels the toolbars cover at the bottom of the page's view when they are still. */
   fun setToolbarCover(px: Int, now: Boolean = false) {
@@ -667,6 +892,7 @@ class Browser private constructor(private val appContext: Context) {
     // At the bottom of a page the layout moves the scroll position by the change: not the person's scrolling.
     if (page === selected?.page) scrollSettledAt = maxOf(scrollSettledAt, SystemClock.uptimeMillis() + COVER_SETTLE_MS)
     obscuredBottomSupported = page.setObscuredBottom(coverPx / scale)
+    giveSmallViewport(page)
     if (textSelection?.tab?.page === page) textSelectionMoved()
   }
 
@@ -753,7 +979,7 @@ class Browser private constructor(private val appContext: Context) {
 
   fun peers(tab: Tab): List<Tab> {
     if (tab.private && privateLocked) return emptyList()
-    return tabs.filter { it.private == tab.private && it.tor == tab.tor && it.extensionWindow == tab.extensionWindow }
+    return tabs.filter { spaces.visible(it) && it.private == tab.private && it.tor == tab.tor && it.extensionWindow == tab.extensionWindow }
   }
 
   private fun markActive(tab: Tab, highlighted: Set<Tab>) {
@@ -775,6 +1001,7 @@ class Browser private constructor(private val appContext: Context) {
     val tab = Tab(nextId++, source.private, target, tor = source.tor, container = source.container)
     tab.desktopSite = source.desktopSite
     tab.extensionWindow = source.extensionWindow
+    tab.app = source.app
     savedDetails.dismiss()
     works.airos.summit.core.SignIns.cancel(source.page?.engineHandle ?: 0)
     showToolbars()
@@ -794,6 +1021,7 @@ class Browser private constructor(private val appContext: Context) {
       extensions.contextMenuClosed()
     }
     if (next == tab.id) {
+      tab.space = source.space
       tab.group = source.group
       tabs.add((tabs.indexOf(source) + 1).coerceAtLeast(tabs.count { it.pinned }), tab)
       select(tab)
@@ -812,12 +1040,15 @@ class Browser private constructor(private val appContext: Context) {
   fun select(tab: Tab, highlighted: Set<Tab> = emptySet(), focusWindow: Boolean = true) {
     markActive(tab, highlighted)
     if (!focusWindow && selected?.let { it.private != tab.private || it.extensionWindow != tab.extensionWindow } == true) return
+    host?.takeIf { hostApp != tab.app }?.let { return bringForward(tab, it) }
     preview?.let { finishPreview(it, restore = false) }
+    spaces.follow(tab)
     showToolbars()
     val previous = selected
     if (previous !== tab) {
       val now = System.currentTimeMillis() / 1000
       previous?.let {
+        pictureInPicture.left(it)
         capturePicture(it)
         it.lastUsed = now
         // Energy Saver counts from when a tab was left, not from when it was selected.
@@ -826,6 +1057,7 @@ class Browser private constructor(private val appContext: Context) {
       tab.lastUsed = now
       tab.selectionOrder = ++selectionOrder
       savedDetails.dismiss()
+      endFind()
       selected = tab
       showingPrivate = tab.private
       sessionChanged(tab)
@@ -835,13 +1067,12 @@ class Browser private constructor(private val appContext: Context) {
 
   fun close(tab: Tab) = closeTabs(listOf(tab), undoable = true)
 
-  fun closeAll(private: Boolean) = closeTabs(tabs.filter { it.private == private }, undoable = true)
+  fun closeAll(private: Boolean) = closeTabs(windowTabs.filter { it.private == private }, undoable = true)
 
   /**
    * Tabs the person just closed, offered back (the "Tab closed" bar's Undo): the last session the profile recorded
    * as recently closed (chrome.sessions: a tab, or a window for tabs closed together), how many tabs it holds, which
-   * of them was shown, and the tab opened in place of the last one. Private, container and Tor tabs are never
-   * recorded, so they never come back in the default store.
+   * of them was shown, and the tab opened in place of the last one. Private and Tor tabs are never recorded.
    */
   private class ClosedTabs(val count: Int, val shown: Int, val replacement: Tab?, val groups: List<TabGroup?>)
 
@@ -850,6 +1081,10 @@ class Browser private constructor(private val appContext: Context) {
    * Undo", "Downloaded … · Open". The next one replaces it; it goes after a few seconds.
    */
   class BarMessage(val text: String, val action: String? = null, val download: Downloads.Item? = null, val run: () -> Unit = {})
+
+  /** An extension's blocking does not work yet (#1213): what ordinary and what private tabs say, while it lasts. */
+  var blockingNotice by mutableStateOf("" to "")
+    internal set
 
   var barMessage by mutableStateOf<BarMessage?>(null)
     private set
@@ -881,21 +1116,33 @@ class Browser private constructor(private val appContext: Context) {
   /** The Undo of the "Tab closed" bar: the tabs closed, back in their places, and the one shown shown again. */
   private fun undoCloseTabs(closed: ClosedTabs) {
     forgetClosedTabs()
-    val opened = reopenClosed(select = false)
+    val opened = mutableListOf<Tab>()
+    // More tabs than one entry holds are several (#818).
+    while (opened.size < closed.count) opened += reopenClosed(select = false)?.ifEmpty { null } ?: break
     if (closed.groups.any { it != null }) {
-      opened?.forEachIndexed { i, tab -> closed.groups.getOrNull(i)?.let { tab.group = it } }
+      opened.forEachIndexed { i, tab -> closed.groups.getOrNull(i)?.let { tab.group = it } }
       groups.arrange()
     }
-    opened?.getOrNull(closed.shown)?.let { select(it) }
+    opened.getOrNull(closed.shown)?.let { select(it) }
     // The empty tab put in place of the last one closed goes, as nothing was done in it.
     closed.replacement?.takeIf { it in tabs && it !== selected && !it.private && (it.url.isEmpty() || it.url == "about:blank") }
       ?.let { closeTabs(listOf(it)) }
   }
 
-  /** The last closed session's tabs, reopened (the first selected when select is true); null when there is none. */
-  private fun reopenClosed(select: Boolean): List<Tab>? {
-    val stored = SummitCore.takeClosedSession("").ifEmpty { return null }
-    SummitCore.save()
+  /** An entry of Recently Closed, or one tab of it, by its id; the first tab is shown. */
+  fun reopenClosed(id: String): Boolean {
+    forgetClosedTabs()
+    return !reopenClosed(select = true, id).isNullOrEmpty()
+  }
+
+  /** The tabs of a closed session (the last one without an id), reopened, the first selected when select is true; null for none. */
+  private fun reopenClosed(select: Boolean, id: String = ""): List<Tab>? {
+    val stored = SummitCore.takeClosedSession(id).ifEmpty { return null }
+    // The entry is gone: it is saved together with the tabs that were in it, or they are lost if Summit ends now.
+    return openClosed(select, stored).also { saveSession() }
+  }
+
+  private fun openClosed(select: Boolean, stored: String): List<Tab>? {
     extensions.closedSessionsChanged()
     val session = runCatching { JSONObject(stored) }.getOrNull() ?: return null
     val names = session.optJSONArray("names")
@@ -903,26 +1150,54 @@ class Browser private constructor(private val appContext: Context) {
     // every page at once.
     fun open(entry: JSONObject, show: Boolean, index: Int = 0): Tab? {
       val url = entry.optString("url").ifEmpty { return null }
-      return newTab(url, select = show, state = Tab.stateOf(entry.opt("state"))).also {
+      val kept = names?.optJSONObject(index)
+      val containerId = kept?.optInt("container") ?: 0
+      val container = Container.find(containerId)
+      // Never with the profile's cookies instead of an unknown store's.
+      if (containerId != 0 && container == null) return null
+      return newTab(url, select = show, container = container, state = Tab.stateOf(entry.opt("state"))).also {
         it.lastCommittedUrl = url
         if (it.title.isEmpty()) it.title = entry.optString("title")
-        it.takeLabel(names?.optJSONObject(index))
+        it.takeLabel(kept)
       }
     }
     val window = session.optJSONObject("window")?.optJSONArray("tabs")
     if (window != null) {
       // Tabs closed together come back after the others, in their order.
-      val opened = (0 until window.length()).mapNotNull { open(window.getJSONObject(it), false, it) }
+      val opened = (0 until window.length()).mapNotNull { i ->
+        open(window.getJSONObject(i), false, i)?.also { takePlace(it, names?.optJSONObject(i)) }
+      }
+      groups.arrange()
       if (select) opened.firstOrNull()?.let { select(it) }
       return opened
     }
     val entry = session.optJSONObject("tab") ?: return null
     val tab = open(entry, select) ?: return null
-    // The recorded index counts the tabs a closed tab is recorded among: neither private nor isolated ones.
+    // The recorded index counts the tabs a closed tab is recorded among.
     var seen = 0
-    val place = tabs.indexOfFirst { it !== tab && !it.private && !it.isolated && seen++ == entry.optInt("index") }
+    val place = tabs.indexOfFirst { it !== tab && it.recorded && seen++ == entry.optInt("index") }
+    takePlace(tab, names?.optJSONObject(0))
+    val group = tab.group
     moveTab(tab, if (place < 0) -1 else place)
+    // Its place can be beside its group now, or the group elsewhere.
+    tab.group = group
+    groups.arrange()
     return listOf(tab)
+  }
+
+  /** The pin or the group that a closed tab had (#818); a group with the same name and color that is open is the same. */
+  internal fun takePlace(tab: Tab, kept: JSONObject?) {
+    if (kept == null) return
+    kept.optString("space").takeIf { id -> spaces.list.any { it.id == id } }?.let { tab.space = it }
+    if (tab === selected) spaces.follow(tab)
+    if (kept.optBoolean("pinned")) {
+      spaces.restorePin(tab, kept)
+      return
+    }
+    val group = kept.optJSONObject("group") ?: return
+    val title = group.optString("title")
+    val color = group.optString("color")
+    tab.group = groups.all(tab.private).firstOrNull { it.title == title && it.color == color } ?: groups.make(title, color)
   }
 
   fun closeTabs(requested: List<Tab>, clearHighlightsOnActiveClose: Boolean = false, undoable: Boolean = false,
@@ -939,8 +1214,8 @@ class Browser private constructor(private val appContext: Context) {
       val index = tabs.indexOf(tab)
       if (index < 0) continue
       if (!tab.private) {
-        if (!tab.isolated && !tab.awaitingResponse && !offTheRecord.asking(tab) && extensions.reopenable(tab)) {
-          recorded += tab to tabs.subList(0, index).count { !it.private && !it.isolated }
+        if (tab.recorded && !tab.awaitingResponse && !offTheRecord.asking(tab) && extensions.reopenable(tab)) {
+          recorded += tab to tabs.subList(0, index).count { it.recorded }
           // Its page goes next: Undo and Reopen bring its back/forward list back (#627).
           tab.state = tab.sessionState()
         }
@@ -954,6 +1229,7 @@ class Browser private constructor(private val appContext: Context) {
       if (tab === visible) selected = null
       notifications.closeFor(tab.id)
       Uploads.release(appContext, tab.id)
+      questionsWithout(tab)
     }
     if (tabs.size == before.size) return
 
@@ -968,8 +1244,10 @@ class Browser private constructor(private val appContext: Context) {
     else for ((tab, index) in recorded) extensions.tabClosed(tab, index)
     var replacement: Tab? = null
     if (visible != null && visible in closing) {
-      val next = successorAfterClose(before, closing, visible, true, clearHighlightsOnActiveClose)
-      if (next != null) select(next, highlighted) else replacement = newTab(homeUrl())
+      val next = successorAfterClose(before.filter(spaces::visible), closing, visible, true, clearHighlightsOnActiveClose)
+      if (next != null) select(next, highlighted)
+      else if (visible.app == null) replacement = newTab(homeUrl())
+      else host?.takeIf { hostApp == visible.app }?.finishAndRemoveTask()
     }
     if (undoable && recorded.isNotEmpty()) {
       val closed = ClosedTabs(recorded.size, recorded.indexOfFirst { it.first === visible }, replacement,
@@ -981,10 +1259,14 @@ class Browser private constructor(private val appContext: Context) {
       showBarMessage(message)
       undoMessage = message
     } else if (undoable || recorded.isNotEmpty()) forgetClosedTabs()
+    // What was answered in private and Tor tabs ends with the last of the kind.
+    for (kind in closing.map { it.kind }.toSet()) if (kind != 0 && tabs.none { it.kind == kind }) {
+      multipleDownloadSites.removeAll { it.first == kind }
+      PrivacyNative.tabsClosed(kind)
+    }
     if (tabs.none { it.private }) {
       privateLocked = false
       siteSound.endPrivate()
-      if (closing.any { it.private }) downloads.forgetPrivate()
       barMessage?.takeIf { it.download?.private == true }?.let { dismissBarMessage(it) }
     }
     for (visit in visits) {
@@ -994,8 +1276,11 @@ class Browser private constructor(private val appContext: Context) {
       hardened.contextEnded(visit.context)
       visit.context.destroy()
     }
+    if (closing.any { it.private && !it.tor } && tabs.none { it.private && !it.tor }) downloads.kindClosed(tor = false)
+    if (closing.any { it.tor } && tabs.none { it.tor }) downloads.kindClosed(tor = true)
     if (tabs.none { it.private && !it.isolated }) endPrivateBrowsing()
     if (tabs.none { it.tor }) endTorBrowsing()
+    tellOnlyTor()
     // A selection posts a sync. Publish the final state here, before answering an extension.
     handler.removeCallbacks(syncTabState)
     extensions.syncTabs()
@@ -1016,7 +1301,7 @@ class Browser private constructor(private val appContext: Context) {
   fun canGoBack(tab: Tab) = tab.canGoBack || tab.readerActive
 
   fun goBack(tab: Tab) {
-    if (tab.readerActive) reader.leave(tab) else if (tab.canGoBack) tab.page?.goBack()
+    if (tab.readerActive) reader.leave(tab) else if (tab.canGoBack) PageHistory.step(tab, forward = false)
   }
 
   /** The visit owns its network session independently of the private tab group. */
@@ -1043,15 +1328,48 @@ class Browser private constructor(private val appContext: Context) {
     close(tab)
   }
 
+  /** Alt+Enter (#824): as [go], in a new tab beside [tab], of its kind and container. */
+  fun goBeside(text: String, tab: Tab, typed: Boolean) {
+    val address = if (tab.tor) torAddress(text.trim()) else null
+    val result = if (address == null) SummitCore.resolve(text.trim(), tab.private, tab.containerId) else null
+    val opened = openBeside(address ?: addressToLoad(result!!, tab), tab) ?: return
+    opened.httpOffer = httpOffer(result, tab)
+    if (typed && result?.search == false && !opened.private && !opened.tor) AddressNative.typed(opened.id, signIns.take(null, result.url))
+  }
+
+  /** Made with its address, which decides for the tab beside one off the record, and for which a Tor tab's page makes way. */
+  fun openBeside(url: String, tab: Tab): Tab? {
+    if (url.isEmpty()) return null
+    // Another app's address needs no tab.
+    if (externalLinks.isOne(url)) navigateResolved(tab, url)
+    else return newTab(url, private = tab.private, after = tab, tor = tab.tor)
+    return null
+  }
+
+  /**
+   * A name typed without a scheme goes the way of an http link (#1016): the engine tries https first, then http. A host
+   * that the history knows with https stays on https. HTTPS-Only and Tor tabs ask before http anyway.
+   */
+  private fun addressToLoad(result: SummitCore.Resolved, tab: Tab) =
+    if (result.http.isEmpty() || httpOffer(result, tab).isNotEmpty()) result.url else result.http
+
+  /** What the error page of such a host offers. */
+  private fun httpOffer(result: SummitCore.Resolved?, tab: Tab) = when {
+    result == null || !result.secure || tab.tor -> ""
+    PrivacyNative.httpsOnlyAddress(result.http, tab.private, tab.kind).isNotEmpty() -> ""
+    else -> result.http
+  }
+
   /** Goes where the address field text says: an address, a bookmark keyword or a search. */
   fun go(text: String, tab: Tab? = selected, typed: Boolean = false, privateEngine: Boolean = tab?.private == true) {
     val target = tab ?: newTab()
     val address = (if (target.tor) torAddress(text.trim()) else null)
-    val result = if (address == null) SummitCore.resolve(text.trim(), privateEngine) else null
-    val resolved = address ?: result!!.url.ifEmpty { return }
+    val result = if (address == null) SummitCore.resolve(text.trim(), privateEngine, target.containerId) else null
+    val resolved = address ?: addressToLoad(result!!, target).ifEmpty { return }
     navigateResolved(target, resolved)
+    target.httpOffer = httpOffer(result, target)
     // Where a typed site leads is remembered (#722), as history is: nothing of private tabs.
-    if (typed && result?.search == false && !target.private && !target.tor && target.visit == null) AddressNative.typed(target.id, resolved)
+    if (typed && result?.search == false && !target.private && !target.tor && target.visit == null) AddressNative.typed(target.id, signIns.take(null, resolved))
   }
 
   /** Only a tap in this tab's current warning may retry its GET. Never replay a form. */
@@ -1066,18 +1384,52 @@ class Browser private constructor(private val appContext: Context) {
     }
   }
 
+  /** Loads the page anew, or the address the person asked for while no page of it shows yet (#812, #821). */
+  fun reload(tab: Tab, bypassCache: Boolean = false) {
+    if (tab in waiting) return
+    if (stoppedWaiting.remove(tab)) tab.page?.let { return if (waitsToLoad(tab)) wait(tab) else firstLoad(tab, it) }
+    tab.loadStart = FormResends.PERSON
+    if (tab.page?.let { offTheRecord.restoreQuestion(tab, it) } == true) return
+    val asked = if (tab.loading && tab.url != tab.committedUrl) tab.url else ""
+    if (AddressNative.reloadLoads(asked, !tab.hasPage, tab.url)) navigateResolved(tab, tab.url)
+    else if (bypassCache) tab.page?.reloadBypassingCache() else tab.page?.reload()
+  }
+
+  /** Stops the load. A tab without a page keeps the address it was asked for, also over a restart (#821). */
+  fun stop(tab: Tab) {
+    forms.drop(tab)
+    if (waiting.remove(tab)) {
+      // Its page has not asked for anything yet.
+      stoppedWaiting += tab
+      tab.loading = false
+      tab.awaitingResponse = false
+      return sessionChanged(tab)
+    }
+    tab.page?.stopLoading()
+    if (!tab.hasPage) tab.awaitingResponse = false
+    sessionChanged(tab)
+  }
+
   fun navigateResolved(target: Tab, resolved: String) {
     if ((target !in tabs && target !== preview) || resolved.isEmpty()) return
+    if (externalLinks.entered(target, resolved)) return
     if (target.visit != null && OffTheRecordNative.visitSite(resolved) != target.visit.site)
       return leaveVisit(target, resolved)
     // #529: link tracking protection and HTTPS-Only for the addresses Summit loads itself.
-    val url = privacy.appNavigation(target, resolved)
+    val url = signIns.take(target, privacy.appNavigation(target, resolved))
     AddressNative.forgetTyped(target.id)
+    PrivacyNative.httpsOnlyReset(target.id)
+    target.httpOffer = ""
+    target.httpContinued = ""
     target.focusAddress = false
     // A Tor tab waits on the Tor page until tor is connected.
     if (target.tor && !torState.ready) return waitForTor(target, url)
     pictures.invalidate(target)
     target.url = url
+    // The notice that its page stopped goes now, as with Reload; the load may have to wait.
+    target.crashed = false
+    target.appLoad = true
+    target.connection = null
     target.awaitingResponse = url.startsWith("https://")
     target.state = null
     var page = target.page
@@ -1089,16 +1441,33 @@ class Browser private constructor(private val appContext: Context) {
       page = null
     }
     if (page != null) {
+      stoppedWaiting -= target
+      waiting -= target
+      // Also a new tab that another app's link opens at a start: it was empty until now.
+      if (waitsToLoad(target)) return wait(target)
       privacy.applyScripts(target, page, url)
       page.loadUrl(url)
     } else if (target === visibleTab) show(target)
   }
 
+  /** A new tab with the keyboard up, for the shortcuts of the Home screen (#951). */
+  fun openEmptyTab(private: Boolean) {
+    // An empty one in front already will do.
+    val empty = selected?.takeIf { it.private == private && !it.tor && it.recorded != private && !it.hasPage && (it.url.isEmpty() || it.url == "about:blank") }
+    val tab = empty ?: newTab(private = private)
+    tab.focusAddress = true
+    showPageRequests++
+  }
+
   /** An address or text another app sent (#478): a new tab with the http(s) address or a search, nothing else. */
   fun openFromOtherApp(text: String, app: String = "") {
-    val url = SummitCore.resolveExternal(text).url
+    val result = SummitCore.resolveExternal(text)
+    val url = result.url
     if (!url.startsWith("http://") && !url.startsWith("https://")) return
-    if (!linkRules.openFromApp(url, app) && !switchToOpenTab(url, null)) go(url, newTab())
+    if (!linkRules.openFromApp(url, app) && !switchToOpenTab(url, null)) newTab().let { tab ->
+      navigateResolved(tab, addressToLoad(result, tab))
+      tab.httpOffer = httpOffer(result, tab)
+    }
     // Over the tab switcher, Settings or another screen that was left open.
     showPageRequests++
   }
@@ -1134,6 +1503,11 @@ class Browser private constructor(private val appContext: Context) {
   /** Gives the page view the keyboard focus (from the address field); false when it could not take it. */
   fun focusPage(): Boolean = view?.requestFocus() == true
 
+  fun pageHasFocus(): Boolean = view?.hasFocus() == true
+
+  /** A key asks for the list of the pages after this one (true) or before it (false), at its button (#829). */
+  var pagesAsked by mutableStateOf<Boolean?>(null)
+
   /** Moves a tab to index (-1 or past the end: the end), as tabs.move does; pinned tabs stay before the others. */
   fun moveTab(tab: Tab, index: Int) {
     if (!tabs.remove(tab)) return
@@ -1144,6 +1518,27 @@ class Browser private constructor(private val appContext: Context) {
     sessionChanged(tab)
     extensions.syncTabs(tab)
   }
+
+  val bookmarkEdit = BookmarkEdit(this)
+
+  /** The page's source, on the screen while its tab is (#951). Kept nowhere. */
+  class Source(val tab: Tab, val url: String, val lines: List<String>)
+  var source by mutableStateOf<Source?>(null)
+
+  fun viewSource(tab: Tab) {
+    val url = tab.url
+    tab.page?.getSource { text ->
+      if (tab !in tabs || tab !== selected) return@getSource
+      if (text == null) showBarMessage(BarMessage("This page has no source to show"))
+      // A line of a megabyte, as minified pages have, would take the screen seconds to lay out.
+      else source = Source(tab, url, text.lineSequence().flatMap { if (it.length <= 2000) sequenceOf(it) else it.chunkedSequence(2000) }.toList())
+    }
+  }
+
+  /** The page the person puts on the Home screen: its name is asked for first (AddToHomeScreenDialog). */
+  var homeScreenPage by mutableStateOf<Tab?>(null)
+
+  val speech = Speech(appContext)
 
   /** The tab whose name or icon the person changes (TabLabelDialog), and which of the two. */
   class LabelEdit(val tab: Tab, val icon: Boolean)
@@ -1158,13 +1553,26 @@ class Browser private constructor(private val appContext: Context) {
 
   /** Pins or unpins a tab (tabs.update({pinned})): pinned tabs come first, in the order they were pinned, as in Chrome. */
   fun setPinned(tab: Tab, pinned: Boolean) {
+    if (tab.pinned == pinned || tab !in tabs) return
+    if (tab.recorded && tab.app == null) {
+      if (pinned) return spaces.pin(tab, false)
+      if (tab.pinId.isNotEmpty()) return spaces.change("deletePin", tab.pinId)
+    }
+    attachPin(tab, pinned, "")
+  }
+
+  internal fun attachPin(tab: Tab, pinned: Boolean, id: String) {
     if (tab.pinned == pinned || !tabs.remove(tab)) return
+    tab.pinId = id
+    tab.pinTitle = spaces.pins[id]?.name.orEmpty()
     tab.pinned = pinned
-    tab.pinTarget = if (pinned) SummitCore.webActionURL(tab.url) else ""
+    if (!pinned) tab.space = spaces.active
+    tab.pinTarget = if (pinned) spaces.pins[id]?.url ?: SummitCore.webActionURL(tab.url) else ""
     tab.group = null
     val pinnedCount = tabs.count { it.pinned }
     tabs.add(pinnedCount.coerceAtMost(tabs.size), tab)
     sessionChanged(tab)
+    hiddenPages.schedule()
     extensions.syncTabs(tab)
   }
 
@@ -1183,8 +1591,27 @@ class Browser private constructor(private val appContext: Context) {
     state: ByteArray? = null): Tab {
     val tab = newTab(url, private = private, select = select, openerCommand = openerCommand, extensionWindow = extensionWindow,
       focusWindow = focusWindow, state = state)
-    if (selected !== tab && tab.page == null && url.isNotEmpty()) createPage(tab)
+    if (selected !== tab && tab.page == null && url.isNotEmpty()) {
+      if (url.startsWith("http") && openerCommand.isEmpty() && !tab.isolated && (loadsLater.isNotEmpty() || !mayLoadMore())) {
+        // Extensions see its placeholder, which keeps its number when it becomes the page.
+        loadsLater += tab
+        scheduleBudgetCheck()
+      } else createPage(tab)
+    }
     return tab
+  }
+
+  /** Tabs opened in the background that load once other pages are gone (#1301). */
+  private val loadsLater = LinkedHashSet<Tab>()
+
+  private fun mayLoadMore() = mayLoadInBackground(tabs.count { it.live }, maxLivePages, WPERuntime.getInstance().freeWebProcesses)
+
+  /** A tab that the person opens always gets a web process: another page goes for it. */
+  private fun makeRoomFor(tab: Tab) {
+    val free = WPERuntime.getInstance().freeWebProcesses
+    val released = pagesInTheWay(tabs.filter { it.live && it !== preview }, tab, free, SystemClock.uptimeMillis()).firstOrNull(::discard) ?: return
+    Log.i(TAG, "$free web processes left: tab ${released.id} went for tab ${tab.id}")
+    scheduleTabSync()
   }
 
   // ---------------------------------------------------------------- pages
@@ -1192,23 +1619,34 @@ class Browser private constructor(private val appContext: Context) {
   /** Makes the tab's page live (again, if it was discarded), shows it and keeps within the budget. */
   private fun show(tab: Tab) {
     if (textSelection?.tab !== tab) textSelection?.end()
+    forms.shown(tab)
     tab.lastShown = SystemClock.uptimeMillis()
+    tab.editedForm = null
     scheduleBudgetCheck()
     val v = view ?: return
     memorySaver.shown(tab, loading = !tab.live)
+    if (!tab.live) makeRoomFor(tab)
     val page = tab.page ?: createPage(tab).also { memorySaver.schedule() }
     if (v.page !== page) v.setPage(page)
+    // WebPage::setActivityState resumes a visible page before drawing. Check the other tabs off the switching path.
+    hiddenPages.schedule()
     giveCover(page)
     if (tab !== preview) translation.selected(tab)
+    if (tab === selected && host?.isInPictureInPictureMode != true) pictureInPicture.shown(tab)
     scheduleTabSync()
   }
+
+  internal fun contextOf(tab: Tab): WebContext =
+    tab.visit?.context ?: tab.container?.let { containerContext(it) } ?: contextFor(tab.private, tab.tor)
 
   private fun createPage(tab: Tab): WebPage {
     // An extension's own page (its popup or options in a tab) gets that
     // extension's configuration in the tab's own session.
+    loadsLater -= tab
     val openerCommand = tab.openerCommand
     tab.openerCommand = ""
-    val context = tab.visit?.context ?: tab.container?.let { containerContext(it) } ?: contextFor(tab.private, tab.tor)
+    tab.hasPage = openerCommand.isNotEmpty()
+    val context = contextOf(tab)
     tab.extensionPage = extensions.preparePage(if (tab.isolated) "" else tab.url, openerCommand = openerCommand, privateTab = tab.private)
     // The placeholder is a normal page: an extension's page needs one made for it.
     val placeholder = tab.placeholder
@@ -1219,24 +1657,103 @@ class Browser private constructor(private val appContext: Context) {
     }
     configure(tab, page)
     energySaver.start()
+    stoppedWaiting -= tab
+    if (waitsToLoad(tab)) {
+      Log.i(TAG, "tab ${tab.id} waits for the last run's data to go, or for an extension's proxy or rules")
+      wait(tab)
+    } else firstLoad(tab, page)
+    return page
+  }
+
+  /** The tab's page has not asked for anything yet. */
+  internal fun holdsBack(tab: Tab) = tab in waiting || tab in stoppedWaiting
+
+  private fun waitsToLoad(tab: Tab) = !tab.tor && (privacy.clearing && !tab.private || extensions.proxyAwaited(tab.private) ||
+    tab.url.startsWith("http") && extensions.rulesAwaited(tab.private))
+
+  /**
+   * Tabs with a page that loads once what the last run was to clear is gone (#819), and the proxy that an
+   * extension had set is there again; for an extension's blocking rules a few seconds at most (#1072).
+   */
+  private val waiting = LinkedHashSet<Tab>()
+
+  /** Tabs whose person pressed Stop meanwhile: they load when they are reloaded or get another address. */
+  private val stoppedWaiting = HashSet<Tab>()
+
+  private fun wait(tab: Tab) {
+    waiting += tab
+    // The bar and Stop, as for a page that loads.
+    if (tab.url.startsWith("http")) {
+      tab.loading = true
+      tab.progress = 1
+    }
+    if (waitingSaid || extensions.proxyOverdue) sayWaiting(tab)
+  }
+
+  private var waitingSaid = false
+
+  /** The clearing takes long, or failed: the tabs say so. They load once it is done after all, never before. */
+  internal fun sayWaiting() {
+    waitingSaid = true
+    for (tab in waiting) sayWaiting(tab)
+  }
+
+  private fun sayWaiting(tab: Tab) {
+    val page = tab.page ?: return
+    if (!tab.url.startsWith("http")) return
+    tab.failedLoad = tab.url
+    tab.errorPageComing = true
+    if (!privacy.clearing || tab.private) ErrorPage.show(tab, page, tab.url, "The proxy is not ready",
+      "An extension sets the proxy, and it has not started. Nothing was sent. This page opens when the extension is ready. " +
+        "“Load Without the Proxy” opens pages without it until then, or until Summit quits.",
+      "Load Without the Proxy" to "summit-proxy:without")
+    else ErrorPage.show(tab, page, tab.url, "Clearing is not done yet",
+      (if (privacy.clearingQuit) "You chose to clear cookies and website data when Summit quits. Summit does that now, before a site can see them, "
+        else "Summit ended before it had cleared what you asked it to. It does that now, before a site can see it, ") +
+        "and this page opens when it is done. If that takes long, quit Summit and start it again, or open the page in a private tab.", again = false)
+    tab.loading = false
+  }
+
+  /** Tabs that show the page about the proxy script. */
+  private val heldByScript = LinkedHashSet<Tab>()
+
+  /** Another proxy was chosen: the pages that the script held back load. */
+  internal fun loadHeldByScript() {
+    val tabs = heldByScript.filterNot { extensions.proxyScriptHolds(it.private) }
+    heldByScript -= tabs.toSet()
+    for (tab in tabs) if (tab in this.tabs && tab.url == tab.failedLoad) tab.page?.loadUrl(tab.url)
+  }
+
+  internal fun loadWaiting() {
+    if (!privacy.clearing) waitingSaid = false
+    val tabs = waiting.filterNot(::waitsToLoad)
+    waiting -= tabs.toSet()
+    for (tab in tabs) tab.page?.let {
+      tab.loading = false
+      firstLoad(tab, it)
+    }
+  }
+
+  private fun firstLoad(tab: Tab, page: WebPage) {
     val state = tab.state
     tab.state = null
-    if (offTheRecord.restoreQuestion(tab, page)) return page
+    if (offTheRecord.restoreQuestion(tab, page)) return
     if (tab.tor && (!torState.ready || tab.url.isEmpty() || tab.url == "about:blank" || tab.url == TOR_PAGE)) {
       // The Tor page: tor's progress, then its search; an address waits there for tor.
       val wanted = tab.torPending ?: tab.url.takeIf { it.startsWith("http") }
       tab.torPending = wanted
       showTorPage(tab)
     } else if (state != null && page.restoreState(state)) {
+      tab.hasPage = true
       Log.i(TAG, "restored tab ${tab.id}")
     } else if (tab.url.isNotEmpty() && tab.url != "about:blank") {
       // A new tab's address (a link opened in a new tab, a restored tab): as go()'s (#529).
-      if (!tab.extensionPage) tab.url = privacy.appNavigation(tab, tab.url)
+      if (!tab.extensionPage) tab.url = signIns.take(tab, privacy.appNavigation(tab, tab.url))
+      tab.appLoad = true
       tab.awaitingResponse = tab.url.startsWith("https://")
       privacy.applyScripts(tab, page, tab.url)
       page.loadUrl(tab.url)
     }
-    return page
   }
 
   private fun configure(tab: Tab, page: WebPage) {
@@ -1245,13 +1762,19 @@ class Browser private constructor(private val appContext: Context) {
     scheduleBudgetCheck()
     applySettings(tab)
     contentBlocker.attachEmbeds(tab, page)
+    pictureInPicture.attach(tab, page)
     darkPages.apply(tab, page)
     // What changed since the last visit (docs/since-last-visit.md).
     SinceLastVisit.attach(tab, page)
     // Login forms go to the device's autofill service (#487); private and Tor tabs are filled but never saved.
     page.enableAutofill(!tab.private && !tab.tor)
     savedDetails.attach(tab, page)
+    pageShare.attach(tab)
+    printing.attach()
+    pageKeys.attach(tab)
+    pullToReload.attach(tab)
     if (!tab.private && !tab.tor && !tab.extensionPage) works.airos.summit.core.SignIns.attach(page.engineHandle, deviceSecure())
+    else works.airos.summit.core.SignIns.without(page.engineHandle)
     page.setScrollListener { _, y -> pageScrolled(tab, y) }
     // From its first layout the page knows what the toolbars cover.
     giveCover(page)
@@ -1261,9 +1784,15 @@ class Browser private constructor(private val appContext: Context) {
     page.setClient(object : WebPageClient() {
       override fun onPageStarted(page: WebPage, url: String) {
         tab.mediaDocument++
+        tab.editedForm = null
+        hiddenPages.schedule()
         // The error page of a failed load starts at the failed address; any other load ends the failure.
-        if (tab.errorPageComing && url == tab.failedLoad) tab.errorPageComing = false
-        else tab.failedLoad = ""
+        val errorPage = tab.errorPageComing && url == tab.failedLoad
+        if (errorPage) tab.errorPageComing = false
+        else {
+          tab.failedLoad = ""
+          tab.offline = false
+        }
         if (textSelection?.tab === tab) textSelection?.end(clearPage = false)
         visitAwaitingTitle = 0L
         translation.invalidate(tab)
@@ -1272,15 +1801,22 @@ class Browser private constructor(private val appContext: Context) {
         offTheRecord.navigationStarted(tab, url)
         tab.awaitingResponse = url.startsWith("https://")
         if (tab === visibleTab) savedDetails.pageStarted()
+        if (tab === selected) endFind()
         works.airos.summit.core.SignIns.cancel(page.engineHandle)
         if (pickingElement === tab) pickingElement = null
         if (tab === selected) showToolbars()
         pictures.invalidate(tab)
         if (url != tab.url) tab.onionLocation = ""
-        tab.connection = null
         tab.loading = true
         tab.crashed = false
-        tab.url = url
+        // The address and the lock are those of the page on the screen. They change when the next page is there, or a
+        // page could show itself under the address of a server that does not answer. What the person entered shows.
+        tab.url = if (errorPage || url == tab.url) url else if (tab.appLoad) tab.url else tab.committedUrl
+        if (errorPage) tab.connection = null
+        tab.appLoad = false
+        tab.arriving = url
+        signIns.started(tab)
+        externalLinks.started(tab)
         reader.pageStarted(tab, url)
         contentBlocker.pageStarted(tab, url)
         // Block scripts (#529) also for loads not asked about: back, forward, reload.
@@ -1289,20 +1825,34 @@ class Browser private constructor(private val appContext: Context) {
 
       override fun onPageFinished(page: WebPage, url: String) {
         visitAwaitingTitle = 0L
-        tab.connection = Connection.parse(page.getTLSInfo())
+        if (forms.question?.tab !== tab) tab.loadStart = FormResends.PAGE
+        // Stopped, or answered without a page: the previous one stays, with its address.
+        val arrived = tab.arriving.isEmpty()
+        if (!arrived) {
+          tab.arriving = ""
+          if (!tab.appLoad) {
+            // A new tab stopped before its first page keeps the address, for Reload and the session (#821).
+            if (tab.hasPage) tab.url = tab.committedUrl
+            tab.awaitingResponse = false
+          }
+        }
+        tab.connection = if (tab.appLoad && tab.url != tab.committedUrl) null else Connection.parse(page.getTLSInfo())
         tab.loading = false
         tab.progress = 100
         // A failed load and its error page are no visit: they would fill History and the address suggestions with
         // "Can't connect" and "Secure connection failed" under the address.
-        if (!tab.private && !tab.awaitingResponse && !offTheRecord.asking(tab) && url.startsWith("http") && url != tab.failedLoad
+        if (arrived && tab.recorded && !tab.awaitingResponse && !offTheRecord.asking(tab) && url.startsWith("http") && url != tab.failedLoad
           && !tab.readerActive) {
-          val time = SummitCore.visit(url, tab.title)
+          val time = SummitCore.visit(url, tab.title, tab.containerId)
           if (!page.hasDocumentTitle() && page.url == url) visitAwaitingTitle = time
-          hardened.refreshFamiliarHosts()
-          extensions.historyVisited(url)
+          if (tab.container !in ownHistories) {
+            hardened.refreshFamiliarHosts()
+            extensions.historyVisited(url)
+          }
         }
         tab.storeOfferShown = false
         extensions.updateStoreOffer(tab)
+        extensions.lookForBlockingFaults()
         onionLocationReceived(tab, page, url)
         if (tab === selected) translation.selected(tab)
         reader.pageFinished(tab, page, url)
@@ -1313,14 +1863,20 @@ class Browser private constructor(private val appContext: Context) {
 
       override fun shouldCancelNavigation(page: WebPage, uri: String, method: String, mainFrame: Boolean): Boolean {
         if (mainFrame) {
+          // Not the error page's own load.
+          if (!tab.errorPageComing) tab.askedUrl = if (uri.startsWith("http")) uri else ""
           tab.postPending = method == "POST"
           // The site's own user agent (#639), from this navigation on; private and Tor tabs keep the window's.
           page.settings.setNavigationUserAgent(if (tab.private || tab.tor || tab.desktopSite) null else SummitCore.siteUserAgent(uri))
           page.settings.autoplayPolicy = autoplayPolicy(tab, uri)
         }
+        if (mainFrame) forms.goes(tab, uri, method)
         if (mainFrame && shouldCancelMainFrameNavigation(page, uri, method)) return true
         return safeBrowsing.stopNavigation(tab, page, uri, method, mainFrame)
       }
+
+      override fun onFormResend(page: WebPage, uri: String, mainFrame: Boolean, resend: WebPage.FormResend): Boolean =
+        forms.holds(tab, page, uri, mainFrame, resend)
 
       override fun shouldCancelMainFrameNavigation(page: WebPage, uri: String, method: String): Boolean {
         val visit = tab.visit ?: return false
@@ -1339,47 +1895,83 @@ class Browser private constructor(private val appContext: Context) {
       // The stores' card's links (summit-extension:…) and the Tor and onion pages' buttons are the browser's to act on.
       override fun shouldOverrideUrlLoading(page: WebPage, request: org.wpewebkit.wpeview.WPEResourceRequest): Boolean {
         val url = request.url.toString()
-        if (url.startsWith("summit-tor:") || url.startsWith("summit-onion:")) {
-          torPageAction(tab, url)
+        // Whatever asks for it: a site would get the cookies that are to go (#819).
+        if (holdsBack(tab) && url.startsWith("http")) return true
+        if (OwnPages.isButton(url)) {
+          OwnPages.pressed(tab, page, url, request.isForMainFrame)?.let { ownPageAction(tab, page, it) }
           return true
         }
+        if (externalLinks.handsOn(tab, url, request.isForMainFrame, request.hasGesture())) return true
         if (request.isForMainFrame && request.isLinkClick && !request.isRedirect
           && (linkRules.openFromPage(tab, url) || switchToOpenTab(url, tab))) return true
+        if (request.isForMainFrame && request.isLinkClick && !request.isRedirect) PrivacyNative.httpsOnlyReset(tab.id)
         // #529: the HTTPS-Only page's link, bounce tracking, link tracking protection, HTTPS-Only, Block scripts.
         if (privacy.pageNavigation(tab, page, url, request.method, request.isForMainFrame, request.hasGesture(),
             request.isRedirect)) return true
-        return extensions.storeOfferChosen(tab, url)
+        if (request.isForMainFrame && request.method == "GET" && signIns.followed(tab, url)) return true
+        return extensions.storeOfferChosen(tab, url) || externalLinks.own(url)
       }
 
       override fun doUpdateVisitedHistory(page: WebPage, url: String, isReload: Boolean) {
+        PrivacyNative.httpsOnlyReset(tab.id)
         tab.awaitingResponse = false
+        // Not for a navigation within the page.
+        if (tab.arriving.isNotEmpty()) {
+          signIns.arrived(tab)
+          OwnPages.committed(tab, url)
+        }
         tab.postPage = tab.postPending
         tab.postPending = false
+        // Not for the page that stays after the no.
+        if (tab.arriving == url) tab.formRefused = false
         if (!tab.private && !offTheRecord.asking(tab)) tab.lastCommittedUrl = url
         if (tab.url != url) pictures.invalidate(tab)
-        tab.url = url
+        // Not for a navigation within the page.
+        if (tab.arriving.isNotEmpty()) tab.connection = null
+        // An entered address that only names another part of the page starts no load.
+        else {
+          tab.appLoad = false
+          if (tab.connection == null) tab.connection = Connection.parse(page.getTLSInfo())
+        }
+        // An entered address whose load has yet to start stays, also when another page arrives before it.
+        val entered = tab.arriving.isNotEmpty() && tab.appLoad
+        tab.arriving = ""
+        if (!entered) tab.url = url
+        if (tab.committedDocument != tab.mediaDocument && !tab.playingAudio && tab.heardAt != 0L) {
+          tab.heardAt = 0
+          systemMedia.changed()
+        }
         tab.committedUrl = url
+        tab.hasPage = true
         siteSound.apply(tab)
-        if (!tab.private && AddressNative.committed(tab.id, url, tab.title)) SummitCore.save()
-        tab.canGoBack = page.canGoBack()
-        tab.canGoForward = page.canGoForward()
+        siteZoom(tab, url)
+        if (tab.committedDocument != tab.mediaDocument) {
+          tab.committedDocument = tab.mediaDocument
+          pictureInPicture.pageGone(tab)
+        }
+        if (tab.recorded && AddressNative.committed(tab.id, url, tab.title, tab.containerId)) SummitCore.save()
+        tab.canGoBack = PageHistory.has(tab, page, forward = false)
+        tab.canGoForward = PageHistory.has(tab, page, forward = true)
+        siteStopping.committed(tab)
         sessionChanged(tab)
       }
 
       override fun onReceivedError(page: WebPage, request: WPEResourceRequest, error: WPEResourceError) {
         // Back to the Tor page: it is no address that the engine could load again.
         if (request.isForMainFrame && tab.tor && request.url.toString() == TOR_PAGE) return showTorPage(tab)
+        // Over its certificate (#938): one that was accepted before loads again.
+        val certificate = if (request.isForMainFrame && error.errorCode == WPEResourceError.ERROR_FAILED_SSL_HANDSHAKE)
+          certificates.failed(tab, page, request.url.toString()) ?: return else null
         // Each main-frame failure shows an error page at its address (below).
-        if (request.isForMainFrame) {
-          tab.failedLoad = request.url.toString()
-          tab.errorPageComing = true
+        if (!request.isForMainFrame) return
+        val url = request.url.toString()
+        tab.failedLoad = url
+        tab.errorPageComing = true
+        if (!tab.tor && !extensions.proxyScriptHolds(tab.private) && Network.online(appContext)) {
+          val kind = proxyFailure(error.errorCode, error.description) { SummitCore.proxyForLoad(tab.private, url) }
+          if (kind != null) return showProxyError(tab, page, url, kind)
         }
-        // HTTPS-Only's https address failed (#529): its page offers the http one. A bad certificate keeps its own page
-        // (as Linux's certificate warning); a server that answers https with http is a failed handshake like others.
-        if (request.isForMainFrame && privacy.showHttpsOnlyPage(tab, request.url.toString(),
-            error.errorCode == WPEResourceError.ERROR_FAILED_SSL_HANDSHAKE
-              && error.description.contains("certificate", ignoreCase = true))) return
-        if (request.isForMainFrame) showLoadError(tab, page, request.url.toString(), error)
+        showLoadError(tab, page, url, error, certificate)
       }
 
       override fun onDownloadStart(page: WebPage, download: WPEDownload) {
@@ -1387,25 +1979,46 @@ class Browser private constructor(private val appContext: Context) {
         // back in the address field, as in Chrome. The file's stayed there, and in the session, so a tab loaded again
         // (shown after being discarded, or after a restart) asked for the file again, over a blank page.
         val file = download.url.toString()
-        if (tab.url != tab.committedUrl && (tab.url == file || tab.url == download.requestedUrl?.toString())) {
+        val asked = download.requestedUrl?.toString()
+        if ((tab.arriving.isNotEmpty() && (tab.arriving == file || tab.arriving == asked))
+          || (tab.url != tab.committedUrl && (tab.url == file || tab.url == asked))) {
+          tab.arriving = ""
           tab.url = tab.committedUrl
           tab.loading = false
           tab.awaitingResponse = false
           sessionChanged(tab)
         }
-        pageDownload(tab, download)
+        if (!secureFiles.arrived(tab, download)) pageDownload(tab, download)
       }
 
+      override fun onDownloadRedirect(page: WebPage, requestedUrl: String, url: String) =
+        secureFiles.mayFollow(tab, requestedUrl, url)
+
+      override fun onReceivedHttpAuthRequest(page: WebPage, handler: WebPageClient.HttpAuthHandler, host: String, realm: String) =
+        signIns.asked(tab, handler, host, realm)
+
+      override fun onHttpAuthRequestCanceled(page: WebPage, handler: WebPageClient.HttpAuthHandler) = signIns.gone(handler)
+
       override fun onWebProcessTerminated(page: WebPage, reason: Int) {
+        pageKeys.ended(tab)
         translation.invalidate(tab)
+        pictureInPicture.pageGone(tab)
         Log.w(TAG, "web process of tab ${tab.id} ended ($reason)")
         tab.loading = false
         // A hidden tab whose process Android ended to free memory just loads
         // again when shown; the shown one says what happened.
-        if (tab === visibleTab) tab.crashed = true else destroyPage(tab, keepState = true)
+        if (tab !== visibleTab) destroyPage(tab, keepState = true) else if (!siteStopping.ended(tab)) tab.crashed = true
+        tab.playingAudio = false
+        systemMedia.changed()
       }
     })
     page.setChromeClient(object : WebPageChromeClient() {
+      override fun onJsBeforeUnload(page: WebPage, url: String?, message: String?, result: org.wpewebkit.wpeview.WPEJsResult): Boolean {
+        if (!siteStopping.empties(tab)) return false
+        result.confirm()
+        return true
+      }
+
       override fun onContextMenu(page: WebPage, menu: org.wpewebkit.wpeview.WPEContextMenu) {
         if (tab === preview) {
           extensions.contextMenuClosed()
@@ -1413,9 +2026,10 @@ class Browser private constructor(private val appContext: Context) {
         }
         // Extensions' items (menus / contextMenus) for what was pressed, as air/OS's context menu has them.
         val extensionMenus = extensions.contextMenuItems()
-        if (menu.linkUrl.isNotEmpty() || menu.imageUrl.isNotEmpty() || menu.mediaUrl.isNotEmpty() || extensionMenus.isNotEmpty()) {
-          // A long press on a link's text selected it too (TextSelection): the menu is for the link.
-          if (textSelection?.tab === tab) textSelection?.end()
+        if (menu.linkUrl.isNotEmpty() || menu.imageUrl.isNotEmpty() || menu.mediaUrl.isNotEmpty() || menu.isEditable || extensionMenus.isNotEmpty()) {
+          // A long press on a link's text selected it too (TextSelection): the menu is for the link. A field's own
+          // selection stays: the menu's Copy and Paste are for it.
+          if (textSelection?.tab === tab) textSelection?.end(clearPage = !menu.isEditable)
           contextMenu = ContextMenu(tab, menu, extensionMenus)
         } else
           extensions.contextMenuClosed()
@@ -1423,34 +2037,48 @@ class Browser private constructor(private val appContext: Context) {
 
       override fun onProgressChanged(page: WebPage, newProgress: Int) {
         tab.progress = newProgress
-        // A stopped page (its warning shows) reports the start of its load, but never the end.
-        tab.loading = newProgress in 0..99 && tab.safetyWarning == null
+        // A stopped page (its warning shows) reports the start of its load, but never the end. One whose web process
+        // ended reports 0 after that, and nothing loads: the button said Stop.
+        tab.loading = newProgress in 0..99 && tab.safetyWarning == null && !tab.crashed
+        if (!tab.loading && loadsLater.isNotEmpty()) scheduleBudgetCheck()
       }
 
       override fun onReceivedTitle(page: WebPage, title: String) {
         if (visitAwaitingTitle != 0L && page.hasDocumentTitle()) {
           if (tab.page === page && !tab.private && !page.isDestroyed)
-            SummitCore.setVisitTitle(page.url, visitAwaitingTitle, title)
+            SummitCore.setVisitTitle(tab.committedUrl, visitAwaitingTitle, title, tab.containerId)
           visitAwaitingTitle = 0L
         }
         tab.title = title
-        if (!tab.private && AddressNative.titled(tab.id, page.url, title)) SummitCore.save()
+        if (tab.recorded && AddressNative.titled(tab.id, tab.committedUrl, title, tab.containerId)) SummitCore.save()
         // The document is committed: the lock can show before the page has finished loading.
-        if (tab.connection == null) tab.connection = Connection.parse(page.getTLSInfo())
+        if (tab.connection == null && tab.arriving.isEmpty() && !tab.appLoad) tab.connection = Connection.parse(page.getTLSInfo())
         // The card names the extension from the store page's title.
         if (!tab.loading) extensions.updateStoreOffer(tab)
-        tab.canGoBack = page.canGoBack()
-        tab.canGoForward = page.canGoForward()
+        tab.canGoBack = PageHistory.has(tab, page, forward = false)
+        tab.canGoForward = PageHistory.has(tab, page, forward = true)
       }
 
       override fun onFaviconChanged(page: WebPage) {
         tab.icon = page.getFavicon(64)?.asImageBitmap()
+        tab.keepIcon(tab.committedUrl)
       }
 
       override fun onPlayingAudioChanged(page: WebPage, isPlayingAudio: Boolean) {
         if (page !== tab.page) return
         tab.playingAudio = isPlayingAudio
+        hiddenPages.schedule()
+        if (isPlayingAudio) tab.heardAt = SystemClock.uptimeMillis()
+        systemMedia.changed()
         scheduleBudgetCheck()
+      }
+
+      override fun onCaptureChanged(page: WebPage, devices: Int) {
+        if (page === tab.page) {
+          tab.capture = devices
+          hiddenPages.schedule()
+          callMicrophone.changed()
+        }
       }
 
       override fun onCloseWindow(page: WebPage) {
@@ -1460,9 +2088,12 @@ class Browser private constructor(private val appContext: Context) {
       override fun onCreateWindow(opener: WebPage, request: WindowRequest) {
         // A transient page cannot be the opener of a lasting window.
         if (tab === preview) return
-        val created = Tab(nextId++, tab.private, "", tor = tab.tor, visit = tab.visit, container = tab.container)
+        val created = Tab(nextId++, tab.private, "about:blank", tor = tab.tor, visit = tab.visit, container = tab.container)
         created.openerId = tab.id
         created.group = tab.group
+        // A page's sign-in window and the like stay with the app (#951).
+        created.app = tab.app
+        if (tab.app != null) created.extensionWindow = tab.extensionWindow
         tabs.add((tabs.indexOf(tab) + 1).coerceAtLeast(tabs.count { it.pinned }), created)
         configure(created, request.createPage())
         select(created)
@@ -1478,11 +2109,62 @@ class Browser private constructor(private val appContext: Context) {
 
       override fun onShowFileChooser(page: WebPage, fileChooserParams: FileChooserParams,
         filePathCallback: org.wpewebkit.wpeview.WPECallback<Array<String>>): Boolean {
+        val drop = folderDrop?.takeIf { it.page === page && fileChooserParams.acceptTypes.singleOrNull() == it.type }
+        if (drop != null) folderDrop = null
+        val site = fileChooserParams.folderSite ?: drop?.let { android.net.Uri.parse(page.url).host.orEmpty() }
+        if (site != null) {
+          val picker = folderPicker ?: return false
+          fun cancel() = filePathCallback.onResult(null)
+          picker.pick(drop?.uri) { uri ->
+            if (uri == null || tab !in tabs) return@pick cancel()
+            Uploads.listFolder(appContext, uri) { tree ->
+              if (tab !in tabs) return@listFolder cancel()
+              if (tree == null || tree.files.isEmpty()) {
+                showBarMessage(BarMessage(if (tree == null) "The folder could not be read" else "This folder has no files to upload"))
+                return@listFolder cancel()
+              }
+              val count = tree.files.size
+              val from = site.ifEmpty { "This page" }
+              ask(Question("Upload this folder?", "$from will receive $count " +
+                (if (count == 1) "file" else "files") + " from “${tree.name}”, including their names and folders.",
+                "Upload", "Cancel", closed = { it == tab }, over = { it == tab }) { yes ->
+                if (!yes || tab !in tabs) cancel()
+                else Uploads.copyFolder(appContext, uri, tree, tab.id) { path ->
+                  if (tab !in tabs) {
+                    Uploads.release(appContext, tab.id)
+                    cancel()
+                  } else if (path == null) {
+                    showBarMessage(BarMessage("Not all of the files could be read"))
+                    cancel()
+                  } else filePathCallback.onResult(arrayOf(path))
+                }
+              })
+            }
+          }
+          return true
+        }
         val picker = filePicker ?: return false
         val multiple = fileChooserParams.mode == FileChooserParams.MODE_OPEN_MULTIPLE
-        picker.pick(fileChooserParams.acceptTypes.toList(), multiple) { uris ->
-          filePathCallback.onResult(if (uris.isNullOrEmpty()) null else Uploads.copy(appContext, uris, tab.id).toTypedArray())
+        val accept = fileChooserParams.acceptTypes.toList()
+        fun choose() = picker.pick(accept, multiple) { uris ->
+          if (uris.isNullOrEmpty()) filePathCallback.onResult(null)
+          else {
+            var ready = false
+            // A file that is not on the device yet takes a while.
+            handler.postDelayed({ if (!ready) showBarMessage(BarMessage(if (uris.size == 1) "Getting the file…" else "Getting the files…")) }, 1500)
+            Uploads.copy(appContext, uris, tab.id) { paths ->
+              ready = true
+              if (tab !in tabs) {
+                Uploads.release(appContext, tab.id)
+                filePathCallback.onResult(null)
+                return@copy
+              }
+              filePathCallback.onResult(paths?.toTypedArray())
+              if (paths == null) showBarMessage(BarMessage(if (uris.size == 1) "The file could not be read" else "Not all of the files could be read"))
+            }
+          }
         }
+        if (!camera.offer(tab, accept, fileChooserParams.isCaptureEnabled, fileChooserParams.isCaptureOfUser, ::choose) { paths -> filePathCallback.onResult(paths?.toTypedArray()) }) choose()
         return true
       }
 
@@ -1496,16 +2178,45 @@ class Browser private constructor(private val appContext: Context) {
     })
   }
 
+  private fun showProxyError(tab: Tab, page: WebPage, url: String, kind: String) {
+    PrivacyNative.httpsOnlyReset(tab.id)
+    tab.httpsOnlyUrl = ""
+    val text = JSONObject(SummitCore.describeLoadFailure(kind, url, ""))
+    val again = SummitCore.addressToTryAgain(tab.askedUrl, url)
+    tab.failedLoad = again
+    ErrorPage.show(tab, page, again, text.getString("title"), text.getString("explanation"),
+      "Network Settings" to "summit-proxy:settings", again = true)
+    tab.loading = false
+  }
+
   /** The error page, with the words air/OS's Summit uses (core/LoadError). */
-  private fun showLoadError(tab: Tab, page: WebPage, url: String, error: WPEResourceError) {
+  private fun showLoadError(tab: Tab, page: WebPage, url: String, error: WPEResourceError, certificate: JSONObject?) {
+    // HTTPS-Only offers the http page for a failed upgrade. A dead proxy would fail on either scheme.
+    if (privacy.showHttpsOnlyPage(tab, url, error.errorCode == WPEResourceError.ERROR_FAILED_SSL_HANDSHAKE
+        && error.description.contains("certificate", ignoreCase = true))) return
+    PrivacyNative.httpsOnlyReset(tab.id)
+    if (certificate?.optBoolean("offered") == true) {
+      ErrorPage.show(tab, page, url, certificate.getString("title"), certificate.getString("explanation"),
+        certificate.getString("button") + "…" to "summit-certificate:continue", again = true)
+      tab.loading = false
+      return
+    }
     if (error.errorCode == WPEResourceError.ERROR_ONION_BLOCKED) {
       // An onion site outside Tor tabs (the engine refused it before any lookup): it opens in a Tor tab.
       val text = JSONObject(SummitCore.describeLoadFailure("onion", url, error.description))
       val explanation = text.optString("explanation").replace("private windows with Tor", "Tor tabs")
         .replace("other windows", "other tabs")
-      val action = if (torAvailable) "Open in a Tor Tab" to "summit-onion:open?token=$torPageToken" else null
+      val action = if (torAvailable) "Open in a Tor Tab" to "summit-onion:open" else null
       tab.blockedOnion = url
-      page.loadAlternateHtml(ErrorPage.html(text.optString("title"), explanation, action), url, url)
+      ErrorPage.show(tab, page, url, text.optString("title"), explanation, action)
+      tab.loading = false
+      return
+    }
+    if (!tab.tor && extensions.proxyScriptHolds(tab.private)) {
+      heldByScript += tab
+      ErrorPage.show(tab, page, url, "Summit for Android can’t use a proxy script",
+        "The network settings have one. Pages don’t load while it is chosen, and nothing was sent. Choose another proxy, or none.",
+        "Network Settings" to "summit-proxy:settings")
       tab.loading = false
       return
     }
@@ -1521,9 +2232,32 @@ class Browser private constructor(private val appContext: Context) {
         else -> "other"
       }
     }
-    val text = JSONObject(SummitCore.describeLoadFailure(kind, url, error.description))
-    page.loadAlternateHtml(ErrorPage.html(text.optString("title"), text.optString("explanation")), url, url)
+    val text = certificate?.takeIf { it.has("title") } ?: JSONObject(SummitCore.describeLoadFailure(kind, url, error.description))
+    var explanation = text.optString("explanation")
+    // The http address the person asked for, if this is the https one that the engine tried in its place (#1016).
+    val again = SummitCore.addressToTryAgain(tab.askedUrl, url)
+    fun failedOf(http: String) = http.isNotEmpty() && SummitCore.addressToTryAgain(http, url) == http
+    if (failedOf(tab.httpOffer)) {
+      ErrorPage.show(tab, page, url, text.optString("title"), explanation + " " + SummitCore.secureHostText(url, false),
+        "Continue to the http Page" to "summit-https:load", again = true)
+      tab.loading = false
+      return
+    }
+    if (tab.httpContinued != url && failedOf(tab.httpContinued)) explanation += " " + SummitCore.secureHostText(url, true)
+    // The page shows at that address, which Reload then loads.
+    tab.failedLoad = again
+    ErrorPage.show(tab, page, again, text.optString("title"), explanation)
     tab.loading = false
+    // A form is not sent again by itself.
+    tab.offline = kind == "offline" && !tab.postPending
+  }
+
+  /** There is a network again: the pages that said "You're offline" load, as they promise. */
+  fun networkReturned() {
+    for (tab in tabs.filter { it.offline }) {
+      tab.offline = false
+      tab.reloadBySummit()
+    }
   }
 
   fun applySettings(tab: Tab) {
@@ -1536,9 +2270,11 @@ class Browser private constructor(private val appContext: Context) {
       if (context.isTrackingPreventionEnabled != preventTracking) context.isTrackingPreventionEnabled = preventTracking
     privateContext?.let { if (!it.isTrackingPreventionEnabled) it.isTrackingPreventionEnabled = true }
     val page = tab.page ?: return
+    page.settings.minimumFontSize = if (tab.tor) 0 else SummitCore.number("minimumFontSize")
     if (!tab.tor) page.settings.setWebRTCIPPolicy(SummitCore.webRTCPolicy(tab.private))
     // Global Privacy Control (#325): Settings, always in private and Tor tabs (core NetworkSettings: gpc || private).
     page.settings.globalPrivacyControl = if (tab.private || tab.tor || SummitCore.flag("globalPrivacyControl")) 1 else 0
+    page.settings.setEncryptedMediaEnabled(!tab.tor)
     if (tab.tor) applyTorPageSettings(tab, page)
     // Settings › Secure connections first (#480): WebKit's HTTPS-First, which the engine turns on for every page.
     page.settings.setFeatureEnabled("HTTPSByDefault", SummitCore.flag("httpsFirst"))
@@ -1561,6 +2297,27 @@ class Browser private constructor(private val appContext: Context) {
     page.settings.mediaPlaybackRequiresUserGesture = false
     page.settings.autoplayPolicy = autoplayPolicy(tab, tab.url)
   }
+
+  /** The zoom kept for the site; a private tab keeps the one it has, and reads none (as on the desktops). */
+  private fun siteZoom(tab: Tab, url: String) {
+    if (tab.recorded) tab.zoom = SummitCore.pageZoom(url)
+    tab.page?.let { works.airos.summit.extensions.ExtensionsNative.setPageZoom(it.engineHandle, tab.zoom) }
+  }
+
+  /** Page zoom (#950): kept for the site and shown by its other tabs too; a private tab's is its own. */
+  fun setZoom(tab: Tab, zoom: Double): Boolean {
+    val page = tab.page ?: return false
+    if (!works.airos.summit.extensions.ExtensionsNative.setPageZoom(page.engineHandle, zoom)) return false
+    tab.zoom = zoom
+    if (tab.recorded) {
+      SummitCore.setPageZoom(tab.url, zoom)
+      for (other in tabs) if (other !== tab && other.recorded && other.page != null) siteZoom(other, other.url)
+    }
+    return true
+  }
+
+  /** One step larger (1), smaller (-1), or back to 100 % (0). */
+  fun stepZoom(tab: Tab, direction: Int) = setZoom(tab, if (direction == 0) 1.0 else SummitCore.nextZoom(tab.zoom, direction))
 
   /** The site's own answer (#730), else Settings'. Private tabs keep only refusals, and Tor tabs no answers (#463). */
   private fun autoplayPolicy(tab: Tab, url: String): Int {
@@ -1642,6 +2399,7 @@ class Browser private constructor(private val appContext: Context) {
     privateContext?.let { hardened.contextEnded(it) }
     privateContext?.destroy()
     privateContext = null
+    SummitCore.forgetPrivateProxySignIns()
     fingerprinting.privateContextEnded()
     darkPages.privateEnded()
     if (showingPrivate && selected?.private != true) showingPrivate = false
@@ -1654,8 +2412,6 @@ class Browser private constructor(private val appContext: Context) {
   /** tor's state, for the Tor page, the menu and Settings › Tor. */
   var torState by mutableStateOf(TorState())
     private set
-  /** The tokens of the Tor and onion pages' buttons: only Summit's pages know them. */
-  private val torPageToken by lazy { TorNative.newSecret() }
   /** The Tor session's isolation secret and each host's "New Tor Connection for This Site" count. */
   private var torSecret = ""
   private val torGenerations = mutableMapOf<String, Int>()
@@ -1663,6 +2419,7 @@ class Browser private constructor(private val appContext: Context) {
   private val torPreferences by lazy { appContext.getSharedPreferences(Profiles.preferenceName(appContext, "tor"), Context.MODE_PRIVATE) }
   /** Opens Settings › Tor (the Tor page's Tor Settings button). Set by BrowserScreen. */
   var showTorSettings: (() -> Unit)? = null
+  var showNetworkSettings: (() -> Unit)? = null
   private var torSupported: Boolean? = null
 
   /** Whether this build has Tor tabs: the engine has the Tor session and the app has tor. */
@@ -1706,6 +2463,8 @@ class Browser private constructor(private val appContext: Context) {
     it.isTrackingPreventionEnabled = true
     // The strictest fingerprinting protection, whatever the sites' shields say.
     FingerprintingNative.setSitePolicy(it.networkSessionHandle, "*", 1)
+    // Hardened mode, always.
+    hardened.torContextCreated(it)
     // The blocker, with only the sites' choices that raise protection (#463, #558).
     contentBlocker.contextCreated(it, raiseOnly = true)
     if (!torService.running) torService.start(torSettings)
@@ -1729,11 +2488,18 @@ class Browser private constructor(private val appContext: Context) {
     torContext ?: return
     // The session's pages are gone: its network settings go with the context.
     torContext?.let { contentBlocker.contextEnded(it) }
-    torContext?.destroy()
+    if (downloads.leftRunning(tor = true)) torContext?.let { leftTorContexts += it } else torContext?.destroy()
     torContext = null
     torGenerations.clear()
     torSecret = ""
-    torService.stop()
+    if (leftTorContexts.isEmpty()) torService.stop()
+  }
+
+  /** The last download of closed Tor tabs ended: their sessions end too, and tor unless there are new Tor tabs. */
+  private fun leftTorDownloadsEnded() {
+    leftTorContexts.forEach { it.destroy() }
+    leftTorContexts.clear()
+    if (torContext == null) torService.stop()
   }
 
   private fun torStateChanged(state: TorState) {
@@ -1771,26 +2537,42 @@ class Browser private constructor(private val appContext: Context) {
   /** The Tor page in a Tor tab: what tor does, its search once it is connected. */
   private fun showTorPage(tab: Tab) {
     val page = tab.page ?: return
-    val html = TorNative.page(torState.json(), torPageToken)
     tab.url = TOR_PAGE
     tab.title = "Tor Tab"
-    page.loadAlternateHtml(html, TOR_PAGE, TOR_PAGE)
+    OwnPages.show(tab, page, TOR_PAGE) { TorNative.page(torState.json(), it) }
   }
 
-  /** A button of the Tor page (Try Again, Tor Settings) or of the onion error page (Open in a Tor Tab). */
-  private fun torPageAction(tab: Tab, url: String) {
-    if (url.startsWith("summit-onion:")) {
-      if (url != "summit-onion:open?token=$torPageToken") return
-      val onion = tab.blockedOnion.ifEmpty { return }
-      newTorTab(onion, after = tab)
-      return
-    }
-    val link = TorNative.pageLink(url).ifEmpty { return }
-    val parsed = JSONObject(link)
-    if (parsed.optString("token") != torPageToken) return
-    when (parsed.optString("action")) {
-      "retry" -> restartTor()
-      "settings" -> showTorSettings?.invoke()
+  /** A button of a page of Summit's own. Those that leave the page count once. */
+  private fun ownPageAction(tab: Tab, page: WebPage, button: String) {
+    when (button) {
+      // After this navigation is turned down: a load started inside its decision was cancelled with it.
+      OwnPages.RELOAD -> handler.post { if (tab.page === page) reload(tab) }
+      "summit-onion:open" -> tab.blockedOnion.takeIf { it.isNotEmpty() }?.let { newTorTab(it, after = tab) }
+      "summit-tor:retry" -> restartTor()
+      "summit-tor:settings" -> showTorSettings?.invoke()
+      "summit-certificate:continue" -> certificates.ask(tab, page)
+      "summit-proxy:settings" -> showNetworkSettings?.invoke()
+      "summit-proxy:without" -> {
+        OwnPages.used(tab)
+        extensions.extensionProxiesKnown()
+      }
+      "summit-https:load" -> tab.httpOffer.takeIf { it.isNotEmpty() }?.let { http ->
+        OwnPages.used(tab)
+        // After this navigation is turned down: a load started inside its decision was cancelled with it.
+        handler.post {
+          if (tab.page !== page) return@post
+          navigateResolved(tab, http)
+          tab.httpContinued = http
+        }
+      }
+      "summit-https:continue" -> {
+        OwnPages.used(tab)
+        privacy.httpsPageAction(tab)
+      }
+      "summit-otr:private", "summit-otr:normal" -> {
+        OwnPages.used(tab)
+        offTheRecord.pageAction(tab, page, button)
+      }
     }
   }
 
@@ -1801,7 +2583,7 @@ class Browser private constructor(private val appContext: Context) {
     if (host.isEmpty()) return
     torGenerations[host] = ++torCircuitCounter
     giveTorSettings()
-    tab.page?.reload()
+    tab.reloadBySummit()
   }
 
   /** A loaded https page that names its onion service (Onion-Location): the address field offers it. */
@@ -1820,8 +2602,13 @@ class Browser private constructor(private val appContext: Context) {
     if (tab.tor) go(offer, tab) else newTorTab(offer, after = tab)
   }
 
-  /** What Tor tabs turn off: WebRTC and WebTransport, which could connect outside tor. */
+  /**
+   * What Tor tabs turn off: WebRTC and WebTransport, which could connect outside tor. Protected media is off there too
+   * (applySettings): Android would set it up outside tor.
+   */
   private fun applyTorPageSettings(tab: Tab, page: WebPage) {
+    // Hardened mode, for every page.
+    page.settings.setFeatureEnabled("ForceLockdownMode", true)
     page.settings.setFeatureEnabled("PeerConnection", false)
     page.settings.setFeatureEnabled("WebTransport", false)
     page.settings.personalizedLearningEnabled = false
@@ -1835,8 +2622,16 @@ class Browser private constructor(private val appContext: Context) {
   private val budgetCheck = object : Runnable {
     override fun run() {
       val next = enforcePageBudget(tabs.filter { it.live }, selected, maxLivePages, SystemClock.uptimeMillis(),
-        onChanged = {}) { if (capturing(it)) false else { memorySaver.unload(it, patience = 3_000); true } }
-      if (next != null) handler.postAtTime(this, next)
+        onChanged = {}, discard = { if (inUse(it)) false else { memorySaver.unload(it, patience = 3_000); true } },
+        othersWait = loadsLater.isNotEmpty())
+      // One at a time: its page asks for the next check. In the background, Android wants pages gone, not new ones.
+      val waiting = loadsLater.firstOrNull()
+      if (waiting != null && host != null) {
+        if (mayLoadMore()) {
+          createPage(waiting)
+          scheduleTabSync()
+        } else handler.postDelayed(this, WAITING_TABS_MS)
+      } else if (next != null) handler.postAtTime(this, next)
     }
   }
 
@@ -1860,15 +2655,28 @@ class Browser private constructor(private val appContext: Context) {
     discardTabs(tabs.toList(), if (keepSelected) selected else null, onChanged = ::scheduleTabSync, discard = ::discard)
   }
 
-  /** The page uses the camera, the microphone or the screen. */
-  private fun capturing(tab: Tab) = tab.page?.let { EnergyNative.capturing(it.engineHandle) } == true
+  /** The page uses the camera, the microphone or the screen, sends a file, or its video is in the floating picture. */
+  internal fun inUse(tab: Tab) = pictureInPicture.tab === tab || sending(tab) || tab.page?.let { EnergyNative.capturing(it.engineHandle) } == true
+
+  internal fun heldByMedia(tab: Tab) = systemMedia.holds(tab)
+
+  /** The page sends a file. */
+  fun sending(tab: Tab) = tab.page?.let { EnergyNative.sending(it.engineHandle) } == true
+
+  /** The downloads and uploads that went on after Summit was left are done: its pages go after a while, as without them. */
+  internal fun transfersEnded() {
+    handler.removeCallbacks(backgroundDiscard)
+    handler.postDelayed(backgroundDiscard, BACKGROUND_DISCARD_MS)
+  }
 
   /**
-   * Release a page that neither plays sound nor records, keeping its history, title and picture. The caller publishes
+   * Release a page that is silent and not in use, keeping its history, title and picture. The caller publishes
    * the change.
    */
   fun discard(tab: Tab): Boolean {
-    if (!tab.live || tab.playingAudio || capturing(tab) || (preview != null && tab === selected)) return false
+    // Unloaded before it loaded: it loads when it is shown.
+    loadsLater -= tab
+    if (!tab.live || tab.playingAudio || systemMedia.holds(tab) || inUse(tab) || (preview != null && tab === selected)) return false
     if (view?.page === tab.page) view?.setPage(null)
     destroyPage(tab, keepState = true)
     return true
@@ -1883,19 +2691,35 @@ class Browser private constructor(private val appContext: Context) {
 
   private fun destroyPage(tab: Tab, keepState: Boolean) {
     translation.invalidate(tab)
+    pictureInPicture.pageGone(tab)
     if (savedDetails.pending?.tab === tab) savedDetails.dismiss()
     pictures.invalidate(tab, keepPicture = keepState)
-    if (!keepState) tab.placeholder?.let { tab.placeholder = null; it.destroy() }
+    if (!keepState) {
+      loadsLater -= tab
+      tab.placeholder?.let { tab.placeholder = null; it.destroy() }
+    }
     val page = tab.page ?: return
     works.airos.summit.core.SignIns.cancel(page.engineHandle)
     permissionPrompts.removeAll { it.tab === tab }
+    signIns.closed(tab)
+    callMicrophone.closed(tab)
+    secureFiles.closed(tab)
+    externalLinks.closed(tab)
     contentBlocker.pageClosed(extensions.pageIdOf(tab))
     tab.stoppedRequests = 0
+    forms.drop(tab)
     if (keepState) tab.state = tab.pageState()
+    tab.formRefused = false
     tab.page = null
+    hiddenPages.schedule()
     tab.askedToUnload = false
     tab.formKeptUntil = 0
+    tab.editedForm = null
     tab.playingAudio = false
+    tab.capture = 0
+    callMicrophone.changed()
+    tab.heardAt = 0
+    systemMedia.changed()
     tab.loading = false
     page.destroy()
     Log.i(TAG, "discarded tab ${tab.id}")
@@ -1914,7 +2738,10 @@ class Browser private constructor(private val appContext: Context) {
 
   var pickingElement by mutableStateOf<Tab?>(null)
 
-  /** The find bar: null when closed, else the matches of [findText] ("" until typed). */
+  /**
+   * The find bar: null when closed, else how many matches the page has. It is of the page it was opened on: another tab
+   * or the next page closes it, as in Chrome.
+   */
   var findMatches by mutableStateOf<Int?>(null)
     private set
   var findMore by mutableStateOf(false)
@@ -1923,7 +2750,13 @@ class Browser private constructor(private val appContext: Context) {
   var findIndex by mutableStateOf(-1)
     private set
 
+  /** Counts the times the bar was asked for: while it is open, its text is selected again. */
+  var findRequests by mutableStateOf(0)
+    private set
+
   fun startFind() {
+    findRequests++
+    if (findMatches != null) return
     findMatches = 0
     findMore = false
     findIndex = -1
@@ -1949,6 +2782,7 @@ class Browser private constructor(private val appContext: Context) {
   }
 
   fun endFind() {
+    if (findMatches == null) return
     selected?.page?.clearMatches()
     findMatches = null
   }
@@ -1960,6 +2794,23 @@ class Browser private constructor(private val appContext: Context) {
     fun pick(mimeTypes: List<String>, multiple: Boolean, done: (List<android.net.Uri>?) -> Unit)
   }
   var filePicker: FilePicker? = null
+
+  /** Android's picker for a new file (#954), and for a folder; null when the person chose none. */
+  fun interface PlacePicker { fun pick(name: String, type: String, done: (android.net.Uri?) -> Unit) }
+  var placePicker: PlacePicker? = null
+  fun interface FolderPicker { fun pick(start: android.net.Uri?, done: (android.net.Uri?) -> Unit) }
+  private var folderDrop: FolderDrop? = null
+
+  internal fun dropFolder(uri: android.net.Uri, x: Float, y: Float): Boolean {
+    val page = visibleTab?.page ?: return false
+    val drop = FolderDrop(page, uri)
+    folderDrop = drop
+    handler.postDelayed({ if (folderDrop === drop) folderDrop = null }, 5000)
+    drop.dispatch(x, y)
+    return true
+  }
+
+  var folderPicker: FolderPicker? = null
 
   // ---------------------------------------------------------------- context menus
 
@@ -2007,7 +2858,7 @@ class Browser private constructor(private val appContext: Context) {
     handler.postDelayed(refreshTextSelection, TEXT_SELECTION_SETTLE_MS)
   }
 
-  /** A long press on a link, an image or a video (WebPageChromeClient.onContextMenu), shown by the interface. */
+  /** A long press on a link, an image, a video or a field (WebPageChromeClient.onContextMenu), shown by the interface. */
   class ContextMenu(val tab: Tab, val menu: org.wpewebkit.wpeview.WPEContextMenu,
     val extensionMenus: List<works.airos.summit.extensions.Extensions.ExtensionMenu> = emptyList())
 
@@ -2015,30 +2866,57 @@ class Browser private constructor(private val appContext: Context) {
 
   /** Downloads an address from the context menu, as the page would (its cookies, its referrer). */
   fun downloadFromPage(tab: Tab, url: String) {
-    tab.page?.downloadUrl(url)
+    secureFiles.download(tab, url)
   }
 
-  /** A question with two answers for the person (repeated downloads, risky files), one at a time. */
-  class Question(val title: String, val text: String, val yes: String, val no: String, val answer: (Boolean) -> Unit)
+  /** Downloads a file again that broke off or was cancelled: from its start, in the session it was in. */
+  fun retryDownload(item: Downloads.Item) {
+    val tab = selected?.takeIf { it.private == item.private && it.tor == item.tor }
+      ?: tabs.firstOrNull { it.private == item.private && it.tor == item.tor }
+      ?: return showBarMessage(BarMessage(if (item.tor) "Open a Tor tab to try again" else "Open a tab to try again"))
+    downloads.items.remove(item)
+    // A tab without a page, such as the start page, asks for the address as if it was typed.
+    tab.page?.downloadUrl(item.url) ?: navigateResolved(tab, item.url)
+  }
 
-  var question by mutableStateOf<Question?>(null)
-    private set
-  private val questions = ArrayDeque<Question>()
+  /**
+   * A question with two answers for the person (repeated downloads, risky files), one at a time. [closed]: a tab
+   * closed; true when no one is left who wants the answer, and the question goes. [over]: whether a page of this tab
+   * asked, so that the question shows over it; null for Summit's own questions.
+   */
+  class Question(val title: String, val text: String, val yes: String, val no: String, val closed: ((Tab) -> Boolean)? = null,
+    val over: ((Tab) -> Boolean)? = null, val answer: (Boolean) -> Unit)
+
+  private val questions = mutableStateListOf<Question>()
+  /** The one to show now. A page's waits while its tab is not in front. */
+  val question: Question? get() {
+    val tab = visibleTab
+    return questions.firstOrNull { it.over == null || tab != null && it.over.invoke(tab) }
+  }
 
   fun ask(next: Question) {
-    if (question == null) question = next else questions.addLast(next)
+    questions += next
   }
 
-  /** The interface answered [question]. */
-  fun answerQuestion(yes: Boolean) {
-    val current = question ?: return
-    question = questions.removeFirstOrNull()
-    current.answer(yes)
+  /** The questions that a closed tab's pages asked go with it. */
+  private fun questionsWithout(tab: Tab) {
+    questions.removeAll { it.closed?.invoke(tab) == true }
   }
 
-  // Sites allowed to download several files by themselves, until Summit quits, and the downloads waiting for an answer.
-  private val multipleDownloadSites = HashSet<String>()
-  private val heldDownloads = HashMap<String, MutableList<Pair<Tab, WPEDownload>>>()
+  /** Whoever asked no longer wants the answer. */
+  fun withdraw(gone: Question) {
+    questions.remove(gone)
+  }
+
+  /** The interface answered this question. */
+  fun answerQuestion(answered: Question, yes: Boolean) {
+    if (questions.remove(answered)) answered.answer(yes)
+  }
+
+  // Sites allowed to download several files by themselves, until Summit quits, and the downloads waiting for an answer:
+  // each for tabs of one kind (Tab.kind).
+  private val multipleDownloadSites = HashSet<Pair<Int, String>>()
+  private val heldDownloads = HashMap<Pair<Int, String>, MutableList<Pair<Tab, WPEDownload>>>()
 
   /**
    * A page's download (#436), as air/OS and Linux: a page's second download without a tap in between waits behind
@@ -2061,22 +2939,27 @@ class Browser private constructor(private val appContext: Context) {
         tab.autoDownloads = 0
       }
       tab.autoDownloads++
-      if (tab.autoDownloads > 1 && site !in multipleDownloadSites) {
-        val held = heldDownloads.getOrPut(site) { mutableListOf() }
+      val asked = tab.kind to site
+      if (tab.autoDownloads > 1 && asked !in multipleDownloadSites) {
+        val held = heldDownloads.getOrPut(asked) { mutableListOf() }
         held += tab to download
         Log.i(TAG, "download held: $site wants to download multiple files")
         if (held.size == 1) ask(Question("$site wants to download multiple files",
-          "It started another download by itself, without a tap.", "Allow", "Block") { allow ->
-          val waiting = heldDownloads.remove(site).orEmpty()
-          if (allow) multipleDownloadSites += site
+          "It started another download by itself, without a tap.", "Allow", "Block", closed = { gone ->
+          held.filter { it.first === gone }.forEach { it.second.cancel() }
+          held.removeAll { it.first === gone }
+          held.isEmpty().also { if (it) heldDownloads.remove(asked) }
+        }, over = { shown -> held.any { it.first === shown } }) { allow ->
+          val waiting = heldDownloads.remove(asked).orEmpty()
+          if (allow) multipleDownloadSites += asked
           for ((owner, item) in waiting) {
-            if (allow) downloads.start(item, owner.private, owner.tor, owner.url) else item.cancel()
+            if (allow) downloads.start(item, owner.private, owner.tor, owner.url, owner.recorded, owner.id) else item.cancel()
           }
         })
         return
       }
     }
-    downloads.start(download, tab.private, tab.tor, tab.url)
+    downloads.start(download, tab.private, tab.tor, tab.url, tab.recorded, tab.id)
   }
 
   // ---------------------------------------------------------------- permissions
@@ -2088,7 +2971,10 @@ class Browser private constructor(private val appContext: Context) {
 
   // LAN and loopback can ask concurrently. Never overwrite an unanswered request.
   private val permissionPrompts = mutableStateListOf<PermissionPrompt>()
-  val permissionPrompt: PermissionPrompt? get() = permissionPrompts.firstOrNull()
+  /** The one to show now: a question is only over its own tab, and waits while another one is in front. */
+  val permissionPrompt: PermissionPrompt? get() = visibleTab?.takeUnless { it.private && privateLocked }?.let { tab ->
+    permissionPrompts.firstOrNull { it.tab === tab }
+  }
 
   /** Grants Android runtime permissions (location, notifications) for page permissions. */
   fun interface SystemPermissions {
@@ -2104,13 +2990,18 @@ class Browser private constructor(private val appContext: Context) {
         WPEPermissionRequest.RESOURCE_NOTIFICATIONS -> "notifications"
         WPEPermissionRequest.RESOURCE_LOCAL_NETWORK -> "local-network"
         WPEPermissionRequest.RESOURCE_LOOPBACK -> "loopback-network"
+        WPEPermissionRequest.RESOURCE_CAMERA -> "camera"
+        WPEPermissionRequest.RESOURCE_MICROPHONE -> "microphone"
+        WPEPermissionRequest.RESOURCE_CLIPBOARD -> "clipboard"
+        WPEPermissionRequest.RESOURCE_PROTECTED_MEDIA -> "protected-media"
         else -> it
       }
     }
-    if (tab.tor && permissions.any { it == "local-network" || it == "loopback-network" }) {
+    if (tab.tor && permissions.any { it == "local-network" || it == "loopback-network" || it == "protected-media" }) {
       request.deny()
       return
     }
+    if ("microphone" in permissions && callMicrophone.refuses(tab)) return request.deny()
     // Saved, timed and this visit's answers (#344, Permissions.kt).
     when (Permissions.get(this).answer(tab, origin, permissions)) {
       "allow" -> grantSystem(permissions) { granted -> if (granted) request.grant() else request.deny() }
@@ -2121,8 +3012,12 @@ class Browser private constructor(private val appContext: Context) {
 
   /** The interface answered [permissionPrompt], for how long (null: this request only). */
   fun answerPermission(prompt: PermissionPrompt, allow: Boolean, duration: Permissions.Duration?) {
-    if (prompt !== permissionPrompt) return
-    permissionPrompts.removeAt(0)
+    if (!permissionPrompts.remove(prompt)) return
+    // A player asks for audio and video apart, and again for each quality: one answer serves them all.
+    val same = permissionPrompts.filter { it.tab === prompt.tab && it.origin == prompt.origin &&
+      it.permissions == prompt.permissions && it.permissions == listOf("protected-media") }
+    permissionPrompts.removeAll(same)
+    same.forEach { if (allow) it.request.grant() else it.request.deny() }
     fun save(answer: Boolean) = Permissions.get(this).remember(prompt.tab, prompt.origin, prompt.permissions, answer, duration)
     if (!allow) {
       save(false)

@@ -1,0 +1,47 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Timing document listeners and inserted rules</title>
+<!-- #1264, #1265. Compare the same build with SUMMIT_INSERT_RULE_RESTYLE=all
+     and SUMMIT_LISTENER_RESTYLE=all. Time just the forced style/layout pass. -->
+<pre id="results"></pre>
+<main></main>
+<style id="sheet">main span { color: navy }</style>
+<script>
+const main = document.querySelector('main');
+main.innerHTML = '<span>row </span>'.repeat(3000);
+const sheet = document.querySelector('#sheet').sheet;
+const noop = () => {};
+const output = document.querySelector('#results');
+function measure(name, change, undo) {
+    const times = [];
+    for (let i = 0; i < 21; ++i) {
+        void main.offsetHeight;
+        change();
+        const start = performance.now();
+        void main.offsetHeight;
+        times.push(performance.now() - start);
+        undo();
+    }
+    times.sort((a, b) => a - b);
+    output.textContent += name + ' ' + times[10].toFixed(2) + ' ms\n';
+}
+const rule = '.no-match { color: red }';
+for (const first of [true, false]) {
+    let index;
+    measure(first ? 'insert first' : 'insert last',
+        () => { index = sheet.insertRule(rule, first ? 0 : sheet.cssRules.length); },
+        () => sheet.deleteRule(index));
+}
+const style = document.createElement('style');
+style.textContent = rule;
+measure('new style', () => document.head.append(style), () => style.remove());
+for (const type of ['wheel', 'touchstart', 'touchmove']) {
+    const add = () => document.addEventListener(type, noop, { passive: false });
+    const remove = () => document.removeEventListener(type, noop);
+    measure('add ' + type, add, remove);
+    add();
+    measure('remove ' + type, remove, add);
+    remove();
+}
+document.title = output.textContent.trim().replaceAll('\n', ', ');
+</script>

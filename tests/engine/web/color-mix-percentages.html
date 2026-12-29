@@ -1,0 +1,34 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Testing color-mix percentages</title>
+<div id="original"></div><div id="copy"></div>
+<script>
+const source = document.getElementById("original");
+const target = document.getElementById("copy");
+try {
+    for (const [specified, serialized] of [
+        ["red 80%, green 80%, blue", "red 80%, green 80%, blue 0%"],
+        ["red 60%, green 70%, blue, black", "red 60%, green 70%, blue 0%, black 0%"],
+        ["red 40%, green 60%, blue", "red 40%, green 60%, blue 0%"],
+        ["red 20%, green, blue", "red 20%, green 40%, blue 40%"],
+        ["red 75%, blue 75%", "red, blue"],
+        ["red 30%, blue 30%", "red 30%, blue 30%"],
+        ["red 33.333333%, green 33.333333%, blue 33.333333%", "red, green, blue"],
+        ["red 49.999999%, blue 50.000001%", "red 49.999999%, blue 50.000001%"],
+        ["red calc(80%), blue", "red calc(80%), blue"],
+    ]) {
+        source.style.color = "";
+        source.style.color = "color-mix(" + specified + ")";
+        const value = source.style.color;
+        if (value !== "color-mix(" + serialized + ")")
+            throw new Error(specified + " serialized to " + value);
+        target.style.color = "";
+        target.style.color = value;
+        if (target.style.color !== value || getComputedStyle(source).color !== getComputedStyle(target).color)
+            throw new Error("Color changed after parsing " + value);
+    }
+    document.title = "PASS";
+} catch (error) {
+    document.title = "FAIL " + error;
+}
+</script>

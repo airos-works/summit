@@ -20,7 +20,12 @@ class SafeBrowsing(private val context: Context, private val blocker: ContentBlo
   private val handler = Handler(Looper.getMainLooper())
   private val worker = Executors.newSingleThreadExecutor { Thread(it, "Site warning lists") }
   private val directory = Profiles.directory(context).resolve("SafeBrowsing").absolutePath
-  private val refresh = Runnable { updateNow() }
+  private val refresh = object : Runnable {
+    override fun run() {
+      val wait = SummitCore.scheduledConnectionWait()
+      if (wait > 0) handler.postDelayed(this, wait * 1000) else updateNow()
+    }
+  }
   private val certificates = object : Runnable {
     override fun run() {
       worker.execute {
@@ -109,9 +114,9 @@ class SafeBrowsing(private val context: Context, private val blocker: ContentBlo
     if (mainFrame) {
       tab.loading = false
       tab.awaitingResponse = false
+      tab.appLoad = false
       // The previous document is still visible. Never label it with the blocked URL.
-      tab.url = tab.lastCommittedUrl.takeUnless { it == url || it.isEmpty() }
-        ?: page.url.takeUnless { it == url || it.isEmpty() } ?: "about:blank"
+      tab.url = tab.committedUrl.takeUnless { it == url || it.isEmpty() } ?: "about:blank"
       tab.safetyWarning = Warning(url, threat == "malware", method == "GET", block)
     }
     return true

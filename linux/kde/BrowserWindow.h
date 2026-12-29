@@ -6,9 +6,12 @@
 #include "common/ReplaceSession.h"
 
 #include <QComboBox>
+#include <QDeadlineTimer>
+#include <QHash>
 #include <QMainWindow>
 #include <QPointer>
 
+class QUrl;
 class QVariantAnimation;
 class QAction;
 class QCheckBox;
@@ -21,6 +24,7 @@ class QLabel;
 class QLineEdit;
 class QListWidget;
 class QListWidgetItem;
+class QTabBar;
 class QMenu;
 class QScrollArea;
 class QVBoxLayout;
@@ -31,7 +35,6 @@ class QProgressBar;
 class QPushButton;
 class QStackedWidget;
 class QSplitter;
-class QTabWidget;
 class QFormLayout;
 
 class QToolBar;
@@ -40,8 +43,12 @@ class QToolButton;
 
 namespace summit::kde {
 
+// The names of the desktop's font families as CSS takes them, sorted, each once.
+std::vector<std::string> FontFamilies();
+
 class ThemeTabBar;
 class GroupButton;
+class SettingsPages;
 
 // The profile's settings (main.cpp), and their privacy, site permission,
 // network and update parts (Preferences.cpp).
@@ -49,11 +56,11 @@ class GroupButton;
 // "setting:<id>", one setting of core/SettingsIndex (#740).
 void showPreferences(QWidget* parent, const std::string& page = {});
 // Search in Preferences (#727, PreferencesSearch.cpp): the field above the
-// pages, which it puts into the layout; and the tab a section is on.
-void addPreferencesSearch(QDialog*, QVBoxLayout*, QTabWidget*);
-int preferencesTab(const std::string& section);
+// pages (SettingsPages.h), which it puts into the layout.
+// Gives the list of the settings found, for the order of Tab.
+QWidget* addPreferencesSearch(QDialog*, QVBoxLayout*, SettingsPages*);
 // One of core/SettingsIndex's settings, in view and marked (#740).
-void showSetting(QTabWidget*, const std::string& id);
+void showSetting(SettingsPages*, const std::string& id);
 // Preferences › General (#721, #722, SearchEngines.cpp): the engine menus and
 // "Return goes to an open tab first" in the form; the user's own engines.
 QGroupBox* addSearchEngineRows(QWidget* dialog, QFormLayout* browsing);
@@ -61,26 +68,38 @@ QGroupBox* addSearchEngineRows(QWidget* dialog, QFormLayout* browsing);
 // one ("Touch the fingerprint reader to WHAT."), then done(allowed).
 void RunWhenAllowed(QWidget* anchor, const std::string& what, std::function<void(bool allowed)> done);
 QWidget* protectionPreferences(QWidget* parent);
+// Its switches for notices and widgets, and Filter lists (#939, FilterLists.cpp).
+void addFilterListRows(QFormLayout*);
+// Forgetting sites, those that are kept and those with data (#952, SiteDataPreferences.cpp).
+void addSiteDataRows(QFormLayout*);
+// Translation's rules and language packs (LanguagePreferences.cpp).
+void addTranslationRows(QFormLayout*);
 QWidget* sitePermissionsPage(QWidget* parent);
 // Starting (#728), the questions before closing (#729), the defaults for
 // every site (#730) and Memory Saver (#735): StartPreferences.cpp.
 void addStartRows(QFormLayout*, QWidget* parent);
-// The wheel scrolls a page of controls, and changes none it goes over that
-// was not clicked or tabbed to.
-void keepFromWheel(QWidget* page);
+// The wheel scrolls pages and dialogs with controls, and changes none it goes
+// over that was not clicked or tabbed to (#695, #1325). For all of Summit, also
+// for controls that a page makes later.
+void keepControlsFromWheel();
 QGroupBox* closingGroup(QWidget* parent);
+QGroupBox* downloadsGroup(QWidget* parent); // (#954)
 // Links and Mouse (#715, #717; LinkPreferences.cpp, MousePreferences.cpp).
 QGroupBox* linksGroup(QWidget* parent);
 QGroupBox* mouseGroup(QWidget* parent);
 QGroupBox* siteDefaultsGroup(QWidget* parent);
 void addMemorySaverRow(QFormLayout*, QWidget* parent);
+// Which dictionary "Check spelling while typing" uses (#952, PagePreferences.cpp); it works while its box is ticked.
+void addSpellingLanguageRow(QFormLayout*, QCheckBox* spelling);
 // The page's tools (#719, #720, #739; PagePreferences.cpp).
 void addPageToolRows(QWidget* parent, QFormLayout*);
+void addLookRows(QWidget* parent, QFormLayout*);
 QWidget* syncPage(QWidget* parent);
 QWidget* networkPage(QWidget* parent);
 // Preferences › Containers (#634, #635, ContainerPreferences.cpp).
 QWidget* containersPage(QWidget* parent);
 QCheckBox* updateCheckBox(QWidget* parent);
+QCheckBox* crashReportBox(QWidget* parent); // (#956)
 QCheckBox* developerModeBox(QWidget* parent);
 QCheckBox* automationBox(QWidget* parent);
 // Preferences › General › Web Apps: the installed apps, each removable (#75).
@@ -96,6 +115,9 @@ QGroupBox* energyGroup(QWidget* parent);
 // Tools › Task Manager (#640, TaskManagerWindow.cpp): Summit's processes
 // with their CPU and memory, as air/OS's; one for all windows.
 void showTaskManager(QWidget* parent);
+// WindowDelegate::confirm's question, over the window parent.
+void confirmOver(QWidget* parent, const std::string& title, const std::string& message, const std::string& accept,
+    std::function<void(bool)> answer);
 // Preferences › General › Debugging Tools: the built-in MCP server (Mcp.h).
 QGroupBox* mcpGroup(QWidget* parent);
 // Preferences › Privacy › AutoFill: addresses and form history (#149).
@@ -111,19 +133,46 @@ void showClearDataDialog(QWidget* parent);
 // Preferences › Shortcuts (#642, Shortcuts.cpp), and the conversions
 // between the registry's keys ("Mod+Shift+T") and Qt's.
 QWidget* shortcutsPage(QWidget* parent);
+// Whether that page has a row for the command, and going to it.
+bool hasShortcutRow(std::string_view id);
+void showShortcutRow(QWidget* pages, std::string_view id);
+// The keys of extensions' commands (#952, ExtensionKeys.cpp), and a key press
+// as such a command's keys.
+void openExtensionKeys(QWidget* parent);
+std::optional<summit::ExtensionShortcutKeys> ExtensionKeys(const QKeyEvent&);
 QKeySequence ShortcutSequence(std::string_view shortcut);
 std::string SequenceShortcut(const QKeySequence&);
 // First-run setup (#647, FirstRun.cpp) over parent.
 void showFirstRun(QWidget* parent, summit::desktop::Window* window, bool first);
 
-// The vertical tabs' sidebar: tinted with the space's colour (#685).
+// The palette's faded text on a plain background, no more faded than can be
+// read.
+QColor FadedText(const QPalette&, const QColor& background);
+// The vertical tabs' sidebar: tinted with the space's colour (#685), or with
+// its theme (#1035, SpaceThemes.cpp).
 class TabSidebar final : public QWidget {
 public:
     using QWidget::QWidget;
-    QColor tint;
+    void setTint(const QColor&);
+    void setTheme(const std::optional<summit::SpaceTheme>&);
+    // The colour of a faded text, a sleeping tab's title: as the palette's
+    // disabled text, but readable (#1252). And when it is another one.
+    QColor fadedText() const;
+    std::function<void()> fadedChanged;
+    // A theme shows: what is grey by itself is in the text's colour then.
+    bool themed() const { return !m_paint.stops.empty(); }
 
 protected:
     void paintEvent(QPaintEvent*) override;
+    bool event(QEvent*) override;
+
+private:
+    void refresh();
+    QColor background() const; // without a theme
+    QColor m_tint;
+    std::optional<summit::SpaceTheme> m_theme;
+    summit::ThemePaint m_paint;
+    QColor m_faded;
 };
 
 class BrowserWindow final : public QMainWindow, public summit::desktop::WindowDelegate {
@@ -140,12 +189,15 @@ public:
     summit::desktop::Window* windowIfOpen() const { return m_model; }
     summit::desktop::Window& window() const { return *m_model; }
 
+    void restoreTabs(const summit::WindowSession&);
+
     // WindowDelegate
     void tabInserted(summit::desktop::Tab&, size_t index) override;
     void tabRemoving(summit::desktop::Tab&) override;
     void tabSelected(summit::desktop::Tab&) override;
     void tabChanged(summit::desktop::Tab&, unsigned changes) override;
     void pageCreated(summit::desktop::Tab&) override;
+    void pagePicture(summit::desktop::Tab&, const summit::desktop::Icon*) override;
     void setPagesOccluded(bool) override;
     void pageDestroying(summit::desktop::Tab&) override;
     void tabMoved(summit::desktop::Tab&, size_t index) override;
@@ -154,11 +206,14 @@ public:
     void showPermissionPrompt(summit::desktop::PermissionPrompt&) override;
     void permissionPromptCancelled(summit::desktop::PermissionPrompt&) override;
     bool showScriptDialog(summit::desktop::Tab&, WebKitScriptDialog*) override;
+    void askQuestion(const summit::UploadFolderQuestion&, std::function<void(bool)> answer) override;
+    std::function<void()> askToSendFormAgain(const summit::FormResendQuestion&, std::function<void(bool)> answer) override;
     bool showFileChooser(summit::desktop::Tab&, WebKitFileChooserRequest*) override;
     bool showOptionMenu(summit::desktop::Tab&, WebKitOptionMenu*, const WebKitRectangle&) override;
     bool showContextMenu(summit::desktop::ContextMenuInfo&) override;
     bool showColorChooser(summit::desktop::Tab&, WebKitColorChooserRequest*) override;
-    bool authenticate(summit::desktop::Tab&, WebKitAuthenticationRequest*) override;
+    void authenticate(summit::desktop::Tab&, WebKitAuthenticationRequest*) override;
+    void signInHidden(WebKitAuthenticationRequest*) override;
     void offerToSavePassword(const summit::desktop::PasswordSaveOffer&) override;
     void focusAddressField() override;
     bool windowIsActive() const override;
@@ -166,13 +221,17 @@ public:
     void extensionsChanged() override;
     void extensionActionsChanged() override;
     void extensionStatus(const std::string&) override;
+    void blockingNotice(const std::string&, bool closable) override;
+    void blockingChange() override { updateShield(); }
     void updateAvailable(const std::string& version, const std::string& page) override;
+    void showCrashReport(const char* title, const std::string& report, const std::string& form) override;
     void showExtensionPopup(const summit::desktop::Extensions::Popup&) override;
     void sidebarChanged(WebKitWebView*, const std::string& title) override;
     void containersChanged() override;
     void closeExtensionPopup(const summit::desktop::Extensions::Popup&) override;
     void resizeExtensionPopup(const summit::desktop::Extensions::Popup&, int width, int height) override;
     void showExtensionApproval(const summit::desktop::Extensions::Pending&) override;
+    std::function<void()> askExtensionAccess(const std::string& heading, const std::string& text, std::function<void(bool)> answer) override;
     void showExtensions() override;
     bool showExtensionOptions(const std::string& identifier, const std::string& url) override;
     void presentWindow() override;
@@ -184,6 +243,11 @@ public:
     // Qt's own, which the delegate's would hide.
     using QMainWindow::setWindowState;
     void setWindowSize(double width, double height) override;
+    void setFrame(const summit::desktop::WindowFrame&) override;
+    void setKeepAbove(bool) override;
+    // Transient for front (null: for none). Before it is shown: Qt tells the
+    // window manager then.
+    static void stayOver(QWidget* window, BrowserWindow* front);
     void bookmarksChanged() override { updateToolbar(); updateBookmarksBar(); }
     void closedTabsKept() override
     {
@@ -191,7 +255,7 @@ public:
             m_reopenTab->setEnabled(true);
     }
     void siteIconChanged(const std::string&, const summit::desktop::Icon&) override;
-    void printTab(summit::desktop::Tab&, uint64_t frame) override;
+    void printTab(summit::desktop::Tab&, uint64_t frame, double width, double height) override;
     // The shield panel's View Certificate (BrowserWindowShield.cpp).
     void showCertificate(summit::desktop::Tab&);
     // Edit Bookmark… / Edit Folder… (as air/OS's BookmarkEditor).
@@ -228,6 +292,15 @@ public:
     bool hasFolderTiles() const;
     void groupHovered(bool over, GroupButton* anchor = nullptr);
     void showGroupPanel(GroupButton* anchor, bool focus);
+    // A panel that lists tabs, or pins (#1030), beside the sidebar.
+    struct PanelLine {
+        uint64_t tab = 0;
+        std::string pin;
+        QString text, url;
+        QIcon icon;
+        bool shown = false;
+    };
+    void showPanel(QToolButton* anchor, const QString& title, const std::vector<PanelLine>&, bool focus);
     void closeGroupPanel();
     struct GroupWidgets;
     GroupWidgets* m_groups = nullptr;
@@ -247,7 +320,9 @@ public:
     void confirmWithOption(const std::string& title, const std::string& message, const std::string& accept, const std::string& option,
         std::function<void(bool, bool)> answer) override;
     void notice(const std::string&) override;
+    void searchSuggestionsArrived(const std::vector<summit::Suggestion>&) override;
     void actionNotice(const std::string&, std::vector<summit::desktop::WindowDelegate::NoticeAction>) override;
+    void offerUndo(const std::string&, std::function<void()> undo) override;
     void offerUndoClose(const std::string&) override;
     void showLinkPreview(summit::desktop::Tab&) override;
     void closeLinkPreview(summit::desktop::Tab&) override;
@@ -260,6 +335,7 @@ public:
     void addTabUndoMenu(QMenu&);
     void askTabName(uint64_t tab);
     void askTabIcon(uint64_t tab);
+    std::optional<std::string> askIcon(const QString& title, const std::string& now, const QString& none, const QString& useOwn);
     void tidyTabs();
     void undoTabs(bool redo);
     bool draggingTab() const override;
@@ -272,6 +348,9 @@ public:
     void markDrop(const QRect& place);
     bool openableDrag(QDropEvent*, QPoint point);
     bool openDrop(QDropEvent*, QPoint point);
+    // Whether it is a file from the downloads list, which the person chose. Any
+    // other drag out of Summit may be a page's.
+    static bool dragsDownload(const QDropEvent*);
     bool dragOverPage(QDropEvent*, QPoint point);
     void dragLeaveEvent(QDragLeaveEvent*) override;
     QWidget* m_dropMark = nullptr;
@@ -306,7 +385,7 @@ public:
     void remoteControlChanged() override;
     // MCP clients (#648, BrowserWindowAgent.cpp): approval, and who is in
     // control of the tabs (the toolbar's badge with Stop, the tabs' colour).
-    void askMcpClient(const std::string& client, const std::string& address,
+    std::function<void()> askMcpClient(const std::string& client, const std::string& address,
         std::function<void(summit::mcp::Approval)> answer) override;
     // First-run setup (#647, FirstRun.cpp).
     void showFirstRun(bool first) override;
@@ -314,6 +393,8 @@ public:
     void shortcutsChanged() override;
     // Whether a command of the registry has an action here (Preferences ›
     // Shortcuts lists those).
+    // Whether the page gets this press first; the caller lets it through.
+    bool offerKey(const QKeyEvent&);
     bool hasShortcutCommand(std::string_view id) const { return shortcutAction(id); }
     // Website colours, Page Tweaks, media and call cards (BrowserWindowLook.cpp).
     void websiteColorChanged() override;
@@ -325,6 +406,7 @@ public:
     void liveFoldersChanged() override;
     void profilesChanged() override;
     void showTorSettings() override;
+    void showClearData() override;
     // Tab tiling (#336): the tile area shows the selected tab's tiling.
     void tilingChanged() override;
     summit::TileRect tileAreaRect() const override;
@@ -340,13 +422,19 @@ public:
     void hideAutoFill() override;
     void offerToSaveAddress(const summit::desktop::AddressSaveOffer&) override;
     void chooseFile(const std::string& title, bool save, const std::string& suggestedName,
-        std::function<void(const std::string&)> answer) override;
+        std::function<void(const std::string&)> answer, bool unrecorded = false) override;
 
 protected:
     void closeEvent(QCloseEvent*) override;
     void keyPressEvent(QKeyEvent*) override;
     void showEvent(QShowEvent*) override;
     void resizeEvent(QResizeEvent*) override;
+    void moveEvent(QMoveEvent*) override;
+    // The normal size and place (#916): kept once a drag of the person's ends.
+    void frameStep(int& steps);
+    void frameSettled();
+    QTimer* m_frameTimer = nullptr;
+    int m_sizeSteps = 0, m_moveSteps = 0;
     void roundTorSize();
     bool m_torSized = false;
     void reportCoverage();
@@ -393,10 +481,11 @@ private:
     QToolBar* m_bookmarksBar = nullptr;
     std::multimap<std::string, QAction*> m_bookmarkIcons;
     QAction* m_bookmarksBarToggle = nullptr;
+    QAction* m_showMenuBar = nullptr;
     QAction* m_verticalTabs = nullptr;
     QAction* m_collapseTabs = nullptr;
     QToolButton* m_collapseButton = nullptr; // the sidebar header's toggle
-    // The vertical tabs' sidebar (Arc's layout): a fixed header (the toggle;
+    // The vertical tabs' sidebar: a fixed header (the toggle;
     // New Tab, the extensions' tab-strip actions and List All Tabs at its
     // end), then, scrolling together, the pinned tabs as a grid of icon
     // tiles, the bookmarks bar's items (when the bar is on), a divider and
@@ -404,6 +493,20 @@ private:
     // (m_tabEdge) sizes, collapses and expands it.
     class TabSidebar* m_tabSidebar = nullptr;
     QWidget* m_tabHeader = nullptr;
+    // The address field in that sidebar (#1036, placeAddress): above its
+    // header the toolbar, with what has its place in the menus taken out, and
+    // the main menu's button; under them the shield, the chips and the field.
+    QWidget *m_sideBar = nullptr, *m_sideAddress = nullptr;
+    QToolButton* m_menuButton = nullptr;
+    QAction *m_menuAction = nullptr, *m_shieldAction = nullptr;
+    QList<QAction*> m_toolbarActions; // all of the toolbar's, in their order
+    bool m_addressAside = false, m_movingAddress = false;
+    void placeAddress();
+    QAction* m_insecure = nullptr; // the field's open padlock there
+    void updateInsecure();
+    int tabSidebarWidth() const;
+    int tabScrollBarWidth() const; // what the sidebar's takes, 0 without one
+    void tabScrollBarChanged();
     QScrollArea* m_tabScroll = nullptr;
     QVBoxLayout* m_tabSections = nullptr;
     QWidget* m_pinnedGrid = nullptr;
@@ -418,7 +521,44 @@ private:
     int m_expandedTabWidth = 220;
     bool m_tabWidthDragged = false;
     void updatePinnedTiles(); // the grid, made again
+    // The profile's pins (#1030, BrowserWindowPins.cpp): favorites in the grid,
+    // the space's in a tree above the tabs. Null without them.
+    struct PinWidgets;
+    struct PinWidgetsDeleter {
+        void operator()(PinWidgets*) const;
+    };
+    std::unique_ptr<PinWidgets, PinWidgetsDeleter> m_pins;
+    bool m_keepFocus = false; // the keyboard goes through the sidebar's rows
+    QTabBar* tabStrip() const;
+    void installPins(QWidget* sections);
+    bool pinsShown() const;
+    bool isPinTree(const QObject* viewport) const;
+    QWidget* pinTreeView() const;
+    uint64_t loadedPinAt(QPoint) const; // for its card
+    QRect pinRowRect(const summit::desktop::Tab&) const;
+    void pinsChanged() override;
+    void updatePinsSoon();
+    void updatePin(const summit::desktop::Tab&);
+    void pinIconChanged(const std::string& url);
+    const summit::desktop::Window::PinRow* pinRowOf(const std::string& id) const;
+    void fillPin(const summit::desktop::Window::PinRow&);
+    void makeFavoriteTiles();
+    std::vector<QToolButton*> favoriteTiles() const;
+    void revealPin(const std::string& id);
+    bool stepTabRow(bool down, bool fromPins);
+    void openPin(const std::string& id);
+    void closePin(const std::string& id);
+    void showPinMenu(const std::string& id, const QPoint& global);
+    void fillPinMenu(QMenu*, const std::vector<summit::desktop::Window::PinMenuItem>&);
+    void runPinItem(const summit::desktop::Window::PinMenuItem&);
+    void showPinPanel(QToolButton* anchor, const std::string& folder);
+    bool pinTileEvent(QObject*, QEvent*);
+    bool pinDropEvent(QObject*, QEvent*);
+    summit::desktop::Tab* draggedPinTab(const QMimeData*);
+    std::optional<summit::desktop::Window::PinCommand> pinDropAt(QWidget* over, QPoint point, const std::string& pin, const summit::desktop::Tab*, bool show);
+    void markPinDrop(const QRect& line, const std::string& into);
     void updatePinnedTile(summit::desktop::Tab&);
+    QIcon standInIcon(const QSize&, bool faded) const;
     void layoutPinnedTiles();
     bool pinnedTileEvent(QObject*, QEvent*);
     void fillSidebarBookmarks();
@@ -451,11 +591,16 @@ private:
     // login form, and their menu.
     void updatePasswords();
     void showPasswordMenu();
-    void updateTabLayout();
+    void updateTabLayout(bool reveal = true);
+    void updateTabLayoutSoon();
+    void addCloseButton(int index, uint64_t tab);
+    std::string m_revealedSpace; // the sidebar scrolled to its tab
+    QDeadlineTimer m_revealing; // the rows may still get their places
     void updateTab(summit::desktop::Tab&);
     std::string updateSuggestions(const QString& text, bool complete);
     void acceptSuggestion();
     void hideSuggestions();
+    void placeSuggestions();
     // Live folders in the vertical tabs (#737, LiveFolders.cpp).
     QWidget* buildLiveFolders(QWidget* parent);
     void editLiveFolder(const std::string& id); // empty: a new one
@@ -479,16 +624,21 @@ private:
     // Copy Link with Highlight (#644): the selection's link, to the clipboard.
     void copyLinkWithHighlight();
     QAction* commandAction(std::string_view id) const;
+    QHash<QString, QAction*> menuActions() const;
     // Small windows, and what gestures and mouse buttons run (#716, #717,
     // BrowserWindowLinks.cpp).
     void installLinkCommands();
     void updateSmallWindow();
     void runCommandById(const std::string& id);
     std::map<std::string, QAction*, std::less<>> m_commands; // those no menu has
+    const QHash<QString, QAction*>* m_menuActions = nullptr; // menuActions(), while many commands are looked up
     QAction* m_mainWindow = nullptr;
+    QAction* m_keepAbove = nullptr; // X11 only (#841)
     QAction* m_smallWindow = nullptr;
     void runCommand(const std::string& id, const std::string& typed);
     void find(bool forward, bool again);
+    void findAgain(bool forward);
+    bool m_findQuietly = false; // Use Selection for Find, with the bar closed
     // Force Paste (#638): the clipboard's text into the page's field as typing.
     void forcePaste();
     void showFindBar(bool show);
@@ -496,7 +646,7 @@ private:
     // Find and Replace in the page's fields (#710, BrowserWindowReplace.cpp).
     QWidget* buildReplaceBar(QWidget* parent);
     // BrowserWindowPageTools.cpp (#719, #720, #739).
-    void installPageTools(QMenu* view);
+    void installPageTools(QMenu* view, QMenu* site);
     void addCaptures(QMenu* file);
     void selectionSearch(const summit::selectionsearch::Selection*) override;
     void showReplaceBar(bool show);
@@ -507,7 +657,8 @@ private:
     void showNotice(const QString&);
     void showStatus(const QString& text, int milliseconds); // over the page's lower corner
     // A notice with an Undo link (Window::undoClose).
-    void showUndoNotice(const QString&);
+    void showUndoNotice(const QString&, std::function<void()> undo = {}); // by default undoClose
+    std::function<void()> m_noticeUndo;
     // The shield (BrowserWindowShield.cpp, #483).
     void buildShieldButton();
     // The VPN button (#333); its menu is made each time it opens.
@@ -519,12 +670,15 @@ private:
     // Downloads (BrowserWindowDownloads.cpp).
     void showDownloads(bool byItself = false); // byItself: a download started
     void fillDownloads();
+    void openDownload(uint64_t id);
+    void dragDownload(uint64_t id);
     // BrowserWindowLook.cpp: the paintbrush (#637) and its panel, the
     // toolbar's media button and the sidebar's cards (#646).
     void buildTweaksButton();
     void showTweaksPanel();
     void refreshTweaksPanel();
     void buildMediaButton();
+    void showMediaControls();
     QWidget* newMediaCard(const summit::desktop::MediaCard&);
     void updateMediaCard(QWidget*, const summit::desktop::MediaCard&);
     QToolButton* m_tweaksButton = nullptr;
@@ -554,6 +708,7 @@ private:
     void spacesMenuOpens();
     void addTabSpaceMenu(QMenu&, const summit::desktop::Tab&);
     void editSpace(const std::string& id, bool fresh, uint64_t moving = 0);
+    void editSpaceTheme(const std::string& id); // SpaceThemes.cpp
     QWidget* m_spaceFoot = nullptr;
     QWidget* m_spaceMarks = nullptr;
     QMenu* m_spacesMenu = nullptr;
@@ -565,9 +720,11 @@ private:
     ChromeInUse chromeExtent() const;
     bool focusInChrome() const;
     bool bookmarksBarWanted() const;
+    bool menuBarWanted() const;
     void showChromeParts();
     void focusPage() override;
     void copyPicture(const std::string& png) override;
+    void copyText(const std::string& text) override;
     void withChrome(std::function<void()>);
     void openExtensionPopup(const summit::desktop::Extensions::Popup&);
     QAction* m_compactMode = nullptr;
@@ -602,6 +759,7 @@ private:
     QLineEdit* m_address = nullptr;
     QAction* m_addressAction = nullptr; // the address field's place in the toolbar
     QWidget* m_tabRow = nullptr; // the tabs, New Tab and the tab actions
+    QWidget* m_tabRowEnd = nullptr; // room after the tabs (ThemeTabBar::setEnd)
     QAction* m_newTabAction = nullptr; // File › New Tab
     QMenu* m_containersMenu = nullptr; // File › New Container Tab (#528)
     QAction* m_installApp = nullptr; // File › Install as App… (#75)
@@ -627,6 +785,7 @@ private:
     std::vector<std::pair<QAction*, int>> m_aidActions;
     QAction* m_forward = nullptr;
     QAction* m_reload = nullptr;
+    QAction* m_reloadKeys = nullptr; // its keys, which never stop (#812)
     QAction* m_bookmark = nullptr;
     QAction* m_reader = nullptr; // Reader view
     QAction* m_viewSource = nullptr;
@@ -635,11 +794,13 @@ private:
     QAction* m_hardened = nullptr; // View › Hardened Mode for This Site (#456)
     QAction* m_passwords = nullptr; // the address field's key (#487)
     bool m_updatingTabs = false;
+    bool m_tabLayoutDue = false; // after a saved window is open again
     qulonglong m_pressedTab = 0; // under the pointer when a drag may have begun
     bool m_editingAddress = false;
     bool m_pageFocused = false; // the first page was given the keyboard
     bool m_settingAddress = false;
     QString m_typed;
+    int m_lateSearchPlace = 0;
     summit::desktop::PermissionPrompt* m_prompt = nullptr;
     QPointer<QMessageBox> m_promptBox;
     // The passkey prompt, its request and what it shows.
@@ -653,6 +814,9 @@ private:
     QAction* m_actionMenu = nullptr;
     QWidget* m_actionBar = nullptr; // the extensions' actions
     QLabel* m_notice = nullptr; // messages about extensions, over the page
+    QLabel* m_blockingNotice = nullptr; // blockingNotice()
+    QFrame* m_blockingBar = nullptr;
+    QPushButton* m_blockingClose = nullptr;
     QTimer* m_noticeTimer = nullptr;
     QPointer<QWidget> m_popup; // an action's popup
     QWidget* m_popupClosing = nullptr; // the popup this window closes (not the person)
@@ -698,25 +862,39 @@ private:
     std::map<std::string, QList<QKeySequence>> m_defaultShortcuts;
     QAction* shortcutAction(std::string_view id) const;
     void applyShortcuts();
+    // Keys that a page may use before Summit's command does (common/PageKeys.h):
+    // the command whose choice in Preferences counts, on the action's property.
+    void pageMayUse(std::string_view command, QAction*);
+    std::vector<QAction*> m_pageKeyActions;
     QToolButton* m_translateButton = nullptr;
     QAction* m_translateAction = nullptr;
     QFrame* m_translationBar = nullptr;
     QLabel* m_translationText = nullptr;
     QHBoxLayout* m_translationButtons = nullptr;
+    std::vector<std::pair<std::string, std::string>> m_translationShown; // its buttons: label, command
     // actionNotice's bar (Safe Mode, website rules), until a button or Close.
     QFrame* m_actionNotice = nullptr;
     QLabel* m_actionNoticeText = nullptr;
     QHBoxLayout* m_actionNoticeButtons = nullptr;
+    std::function<void()> m_actionNoticeClosed;
     QAction* m_downloadsAction = nullptr; // the button's place in the toolbar
     QPointer<QWidget> m_downloadsPanel;
     // Block Element's rule (#320).
     QPointer<QDialog> m_blockElement;
     uint64_t m_blockSession = 0;
-    QWidget* m_downloadsRows = nullptr;
+    QPointer<QListWidget> m_downloadsList;
     std::string m_downloadsShape; // the rows' downloads and states, as made
 };
 
 // The extensions' items of a context menu, added to menu.
 void addExtensionMenus(QMenu* menu, const std::vector<summit::desktop::Extensions::ExtensionMenu>&);
+
+// A tab's icon; one in a single colour; a chosen icon (an emoji or letters).
+QIcon TabIcon(const summit::desktop::Icon&, bool faded, bool unread);
+QIcon InkedIcon(const QIcon&, const QSize&, double ratio, const QColor& ink, double opacity);
+summit::desktop::Icon DrawTabIcon(const std::string&);
+
+// A chosen or dropped file's path as it is on the disk, also when its name is not UTF-8 (#803).
+std::string LocalPath(const QUrl&);
 
 } // namespace summit::kde

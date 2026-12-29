@@ -1,0 +1,142 @@
+diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionDownloadsHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionDownloadsHaiku.cpp
+--- a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionDownloadsHaiku.cpp
++++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionDownloadsHaiku.cpp
+@@ -4,6 +4,10 @@
+ #if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
+ #include "APIPageConfiguration.h"
+ #include "DownloadProxy.h"
++#if USE(SUMMIT) && PLATFORM(WIN)
++#include "WKAPICast.h"
++#include "WKRetainPtr.h"
++#endif
+ #include "DownloadRegistryHaiku.h"
+ #if !PLATFORM(HAIKU)
+ #include "APIDownloadClient.h"
+@@ -412,21 +416,54 @@
+     return registry ? registry->directory() : String();
+ }
+ 
++#if USE(SUMMIT) && PLATFORM(WIN)
++using ExtensionDownloadClient = uint64_t (*)(WKDownloadRef, WKStringRef, bool);
++static ExtensionDownloadClient extensionDownloadClient;
++extern "C" WK_EXPORT void WKSummitSetExtensionDownloadClient(ExtensionDownloadClient client)
++{
++    extensionDownloadClient = client;
++}
++#endif
++
+ std::expected<uint64_t, String> WebExtensionDownloadsHaiku::start(WebExtensionContext& context, WebPageProxy& page, WebCore::ResourceRequest&& request, const String& filename, uint8_t destination,
+     bool allowHTTPErrors, WebsiteDataStore* dataStore, const String& cookieStoreIdentifier)
+ {
+     ASSERT(RunLoop::isMain());
++#if USE(SUMMIT) && PLATFORM(WIN)
++    if (!extensionDownloadClient || !(dataStore ? dataStore : &page.websiteDataStore())->isPersistent())
++        return makeUnexpected("Downloads are not available in this browser context"_s);
++#else
+     auto registry = m_registry.lock();
+     if (!registry)
+         return makeUnexpected("Downloads are not available in this browser context"_s);
+     if (registry->directory().isEmpty())
+         return makeUnexpected("The browser has no download directory configured"_s);
+ 
++#endif
+     // The initiating extension page supplies the session, first party and top
+     // origin. The network process resolves a blob: URL against that origin, so
+     // a blob created by the calling page remains readable by the transfer.
+     Ref pool = page.configuration().processPool();
+     Ref download = pool->download(dataStore ? *dataStore : page.websiteDataStore(), &page, request, std::nullopt, filename);
++#if USE(SUMMIT) && PLATFORM(WIN)
++    // Hand the original request (including blob URL context) to the same
++    // client as page downloads. The app handles filenames, prompts and
++    // Attachment Services, and reports progress via pageDownload.
++    auto name = adoptWK(toCopiedAPI(filename));
++    auto identifier = extensionDownloadClient(toAPI(download.ptr()), name.get(), destination == static_cast<uint8_t>(DownloadRegistryHaiku::Destination::Ask));
++    if (!identifier) {
++        download->cancel([] (auto&&) { });
++        return makeUnexpected("Could not start the download"_s);
++    }
++    auto engine = identifier | externalDownloadBit;
++    Ref extension = context.extension();
++    m_initiators.set(engine, Initiator { context.uniqueIdentifier(), extension->displayName(), cookieStoreIdentifier });
++    DownloadRegistryEventHaiku event;
++    event.type = DownloadRegistryEventHaiku::Type::Started;
++    event.identifier = engine;
++    event.url = request.url().string();
++    observe(event);
++#else
+ #if !PLATFORM(HAIKU)
+     // The process pool's download client is the embedder's (the app's page
+     // downloads); this one is the registry's. Its events come later, over IPC.
+@@ -441,6 +478,7 @@
+     // Interrupted on an HTTP error, as in Chrome and Firefox, unless asked
+     // to save the server's answer (Firefox's allowHttpErrors).
+     registry->setFailOnHTTPErrors(engine, !allowHTTPErrors);
++#endif
+     m_initiators.remove(engine);
+     for (auto& entry : m_transfers) {
+         if (engine && entry.value.engine == engine)
+diff --git a/Source/WebKit/UIProcess/API/C/WKWebsiteDataStoreRef.cpp b/Source/WebKit/UIProcess/API/C/WKWebsiteDataStoreRef.cpp
+--- a/Source/WebKit/UIProcess/API/C/WKWebsiteDataStoreRef.cpp
++++ b/Source/WebKit/UIProcess/API/C/WKWebsiteDataStoreRef.cpp
+@@ -1022,3 +1022,61 @@
+     });
+ }
+ #endif
++
++#if USE(SUMMIT) && PLATFORM(WIN)
++// Only the requested data types, excluding extension origins. As on Linux,
++// a host filter works by origin, a time range by modification time.
++extern "C" WK_EXPORT void WKSummitRemoveExtensionBrowsingData(WKWebsiteDataStoreRef storeRef, WKArrayRef kindsRef, WKArrayRef hostsRef, WKArrayRef excludedRef, double since, void* context, void (*done)(void*))
++{
++    using WebKit::WebsiteDataType;
++    Ref store = *WebKit::toImpl(storeRef);
++    auto finished = CallbackAggregator::create([context, done] { done(context); });
++    OptionSet<WebsiteDataType> types;
++    for (auto&& kind : WebKit::toImpl(kindsRef)->elementsOfType<API::String>()) {
++        auto name = kind->string();
++        if (name == "cookies"_s)
++            types.add(WebsiteDataType::Cookies);
++        if (name == "cache"_s || name == "appcache"_s)
++            types.add(WebsiteDataType::DiskCache);
++        if (name == "cache"_s)
++            types.add(WebsiteDataType::MemoryCache);
++        if (name == "localStorage"_s) {
++            types.add(WebsiteDataType::LocalStorage);
++            types.add(WebsiteDataType::SessionStorage);
++        }
++        if (name == "indexedDB"_s)
++            types.add(WebsiteDataType::IndexedDBDatabases);
++        if (name == "serviceWorkers"_s)
++            types.add(WebsiteDataType::ServiceWorkerRegistrations);
++        if (name == "cacheStorage"_s)
++            types.add(WebsiteDataType::DOMCache);
++    }
++    if (types.isEmpty())
++        return;
++    HashSet<String> hosts;
++    HashSet<String> excluded;
++    for (auto&& host : WebKit::toImpl(hostsRef)->elementsOfType<API::String>())
++        hosts.add(host->string().convertToASCIILowercase());
++    for (auto&& host : WebKit::toImpl(excludedRef)->elementsOfType<API::String>())
++        excluded.add(host->string().convertToASCIILowercase());
++    if (hosts.isEmpty() && excluded.isEmpty() && since > 0) {
++        store->removeData(types, WallTime::fromRawSeconds(since), [finished] { });
++        return;
++    }
++    store->fetchData(types, { }, [store, types, hosts = WTF::move(hosts), excluded = WTF::move(excluded), finished](Vector<WebKit::WebsiteDataRecord> records) {
++        auto wanted = [&](const String& host) {
++            auto name = (host.startsWith('.') ? host.substring(1) : host).convertToASCIILowercase();
++            return !excluded.contains(name) && (hosts.isEmpty() || hosts.contains(name));
++        };
++        for (auto& record : records) {
++            record.origins.removeIf([&](const auto& origin) {
++                return origin.protocol().endsWith("-extension"_s) || !wanted(origin.host());
++            });
++            record.cookieHostNames.removeIf([&](const auto& host) { return !wanted(host); });
++        }
++        records.removeAllMatching([](const auto& record) { return record.origins.isEmpty() && record.cookieHostNames.isEmpty(); });
++        if (!records.isEmpty())
++            store->removeData(types, records, [finished] { });
++    });
++}
++#endif

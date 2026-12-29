@@ -1,7 +1,9 @@
 #include "PanelDialog.h"
 #include "Browser.h"
+#include "DialogLook.h"
 #include "Menu.h"
 #include <commctrl.h>
+#include <shellapi.h>
 
 namespace summit::win {
 
@@ -17,9 +19,32 @@ INT_PTR PanelDialog::run(HWND owner, const std::wstring& text, int w, int h, boo
     height = h;
     sizable = canSize;
     struct { DLGTEMPLATE dialog; WORD menu, type, title; } layout {};
-    layout.dialog.style = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN | (sizable ? WS_THICKFRAME : DS_MODALFRAME);
-    layout.dialog.dwExtendedStyle = WS_EX_CONTROLPARENT;
-    return DialogBoxIndirectParamW(GetModuleHandleW(nullptr), &layout.dialog, owner, proc, reinterpret_cast<LPARAM>(this));
+    layout.dialog.style = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN | (sizable ? WS_THICKFRAME : DS_MODALFRAME) | (modeless ? WS_MINIMIZEBOX : 0);
+    layout.dialog.dwExtendedStyle = WS_EX_CONTROLPARENT | (modeless ? WS_EX_APPWINDOW : 0);
+    const auto instance = GetModuleHandleW(nullptr);
+    if (modeless) return reinterpret_cast<INT_PTR>(CreateDialogIndirectParamW(instance, &layout.dialog, nullptr, proc, reinterpret_cast<LPARAM>(this)));
+    return DialogBoxIndirectParamW(instance, &layout.dialog, owner, proc, reinterpret_cast<LPARAM>(this));
+}
+
+bool PanelDialog::open(const std::wstring& text, int w, int h, bool canSize)
+{
+    modeless = true;
+    if (!run(nullptr, text, w, h, canSize)) return false;
+    ShowWindow(hwnd, SW_SHOW);
+    return true;
+}
+
+void PanelDialog::finish(INT_PTR result)
+{
+    if (modeless) DestroyWindow(hwnd);
+    else EndDialog(hwnd, result);
+}
+
+bool PanelDialog::key(MSG& message)
+{
+    const auto root = GetAncestor(message.hwnd, GA_ROOT);
+    if (!root || DLGPROC(GetWindowLongPtrW(root, DWLP_DLGPROC)) != proc) return false;
+    return IsDialogMessageW(root, &message);
 }
 
 HWND PanelDialog::add(const wchar_t* type, const std::wstring& text, DWORD style, int id, DWORD ex)
@@ -116,8 +141,8 @@ INT_PTR CALLBACK PanelDialog::proc(HWND dialog, UINT message, WPARAM w, LPARAM l
         const auto& work = monitor.rcWork;
         const LONG wide = std::min(frame.right - frame.left, work.right - work.left), tall = std::min(frame.bottom - frame.top, work.bottom - work.top);
         self.least = { std::min<LONG>(wide, self.px(360)), std::min<LONG>(tall, self.px(300)) };
-        SetWindowPos(dialog, nullptr, std::clamp((over.left + over.right - wide) / 2, work.left, work.right - wide),
-            std::clamp(over.top + (over.bottom - over.top - tall) / 3, work.top, work.bottom - tall), wide, tall, SWP_NOZORDER | SWP_NOACTIVATE);
+        const auto at = dialogPlace(owner, { wide, tall });
+        SetWindowPos(dialog, nullptr, at.x, at.y, wide, tall, SWP_NOZORDER | SWP_NOACTIVATE);
         self.relayout();
         // Not SetFocus(): this makes a focused button the one that Return presses.
         SendMessageW(dialog, WM_NEXTDLGCTL, reinterpret_cast<WPARAM>(first ? first : GetNextDlgTabItem(dialog, nullptr, FALSE)), TRUE);
@@ -126,6 +151,10 @@ INT_PTR CALLBACK PanelDialog::proc(HWND dialog, UINT message, WPARAM w, LPARAM l
     auto* self = reinterpret_cast<PanelDialog*>(GetWindowLongPtrW(dialog, DWLP_USER));
     if (!self) return FALSE;
     switch (message) {
+    case WM_NCDESTROY:
+        SetWindowLongPtrW(dialog, DWLP_USER, 0);
+        self->ended();
+        return TRUE;
     case WM_CTLCOLORDLG: case WM_CTLCOLORSTATIC: case WM_CTLCOLOREDIT: case WM_CTLCOLORBTN: case WM_CTLCOLORLISTBOX:
         return dialogColor(message, w, l, self->dark);
     case WM_SIZE:
@@ -156,12 +185,24 @@ INT_PTR CALLBACK PanelDialog::proc(HWND dialog, UINT message, WPARAM w, LPARAM l
     case WM_DRAWITEM:
         self->draw(*reinterpret_cast<DRAWITEMSTRUCT*>(l));
         return TRUE;
+    case WM_DROPFILES: {
+        const auto drop = reinterpret_cast<HDROP>(w);
+        std::wstring path(DragQueryFileW(drop, 0, nullptr, 0), L'\0');
+        DragQueryFileW(drop, 0, path.data(), UINT(path.size() + 1));
+        DragFinish(drop);
+        self->dropped(path);
+        return TRUE;
+    }
+    case WM_HSCROLL:
+        self->scrolled();
+        return TRUE;
     case WM_NOTIFY: {
-        // The dark theme leaves the text of a check box black: drawn here.
+        if (self->notify(*reinterpret_cast<const NMHDR*>(l))) return TRUE;
+        // The dark theme leaves the text of check boxes and radio buttons black: drawn here.
         const auto* draw = reinterpret_cast<NMCUSTOMDRAW*>(l);
         wchar_t type[16] {};
         if (!self->dark || draw->hdr.code != NM_CUSTOMDRAW || !GetClassNameW(draw->hdr.hwndFrom, type, 16) || _wcsicmp(type, L"Button")
-            || (GetWindowLongW(draw->hdr.hwndFrom, GWL_STYLE) & BS_TYPEMASK) != BS_AUTOCHECKBOX) return FALSE;
+            || ((GetWindowLongW(draw->hdr.hwndFrom, GWL_STYLE) & BS_TYPEMASK) != BS_AUTOCHECKBOX && (GetWindowLongW(draw->hdr.hwndFrom, GWL_STYLE) & BS_TYPEMASK) != BS_AUTORADIOBUTTON)) return FALSE;
         SetWindowLongPtrW(dialog, DWLP_MSGRESULT, CDRF_DODEFAULT);
         if (draw->dwDrawStage == CDDS_PREPAINT) {
             RECT r = draw->rc;
@@ -176,8 +217,9 @@ INT_PTR CALLBACK PanelDialog::proc(HWND dialog, UINT message, WPARAM w, LPARAM l
         return TRUE;
     }
     case WM_COMMAND:
-        // Return without a default button: it presses the one with the focus.
-        if (LOWORD(w) == IDOK && !HIWORD(w)) {
+        // Enter in a dialog without an OK button presses the one with the focus.
+        // An OK button that is there was pressed itself, also by its letter.
+        if (LOWORD(w) == IDOK && !HIWORD(w) && !GetDlgItem(dialog, IDOK)) {
             const auto focus = GetFocus();
             if (GetParent(focus) == dialog && GetDlgCtrlID(focus) != IDOK && (SendMessageW(focus, WM_GETDLGCODE, 0, 0) & (DLGC_DEFPUSHBUTTON | DLGC_UNDEFPUSHBUTTON))) {
                 SendMessageW(focus, BM_CLICK, 0, 0);

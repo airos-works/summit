@@ -15,6 +15,10 @@ public:
     PanelDialog& operator=(const PanelDialog&) = delete;
     // width, height: of the inside, at 100 %. The result of finish().
     INT_PTR run(HWND owner, const std::wstring& title, int width, int height, bool sizable = false);
+    // A window beside the others. finish() closes it; ended() comes last.
+    bool open(const std::wstring& title, int width, int height, bool sizable = false);
+    // The keys of such a window, from the message loop.
+    static bool key(MSG&);
 
 protected:
     PanelDialog() = default;
@@ -24,11 +28,18 @@ protected:
     virtual void layout(int width, int height) = 0;
     virtual void command(int id, int code) = 0;
     virtual void timer(UINT_PTR) { }
+    // What a control says (WM_NOTIFY); true when that is all.
+    virtual bool notify(const NMHDR&) { return false; }
+    // After a slider moved.
+    virtual void scrolled() { }
     // After the scale or the colours changed.
     virtual void restyled() { }
     virtual void draw(const DRAWITEMSTRUCT&) { }
     // Whether the dialog may close (Escape, Cancel, the close box).
     virtual bool closing() { return true; }
+    virtual void ended() { }
+    // A file dropped on it, after DragAcceptFiles().
+    virtual void dropped(const std::wstring&) { }
 
     HWND add(const wchar_t* type, const std::wstring& text, DWORD style, int id, DWORD ex = 0);
     HWND item(int id) const { return GetDlgItem(hwnd, id); }
@@ -37,7 +48,7 @@ protected:
     int px(int n) const { return MulDiv(n, dpi, 96); }
     int textHeight(HFONT, const std::wstring&, int width) const;
     int buttonWidth(int id) const;
-    void finish(INT_PTR result) { EndDialog(hwnd, result); }
+    void finish(INT_PTR result);
     void relayout();
 
     HWND hwnd = nullptr;
@@ -51,7 +62,7 @@ private:
     void style();
     int width = 0, height = 0;
     SIZE least {};
-    bool sizable = false;
+    bool sizable = false, modeless = false;
     std::wstring title;
 };
 

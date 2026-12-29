@@ -73,6 +73,27 @@ public abstract class WPEPermissionRequest {
     /** This site's permission to connect to servers on the device itself. */
     public static final String RESOURCE_LOOPBACK = "org.wpewebkit.resource.LOOPBACK";
 
+    /**
+     * The camera, for {@code getUserMedia()}, alone or in one request with the microphone. The app must hold Android's
+     * {@code CAMERA} permission when it grants the request, or the page gets no pictures.
+     */
+    public static final String RESOURCE_CAMERA = "org.wpewebkit.resource.CAMERA";
+
+    /** The microphone, as {@link #RESOURCE_CAMERA}; it needs Android's {@code RECORD_AUDIO}. */
+    public static final String RESOURCE_MICROPHONE = "org.wpewebkit.resource.MICROPHONE";
+
+    /**
+     * Reading the clipboard once, for {@code navigator.clipboard.readText()} and the like after a tap or a key press.
+     * What the same site copied it reads without a request. The page's web process waits for the answer.
+     */
+    public static final String RESOURCE_CLIPBOARD = "org.wpewebkit.resource.CLIPBOARD";
+
+    /**
+     * Playing protected (Widevine) media, for the page and the frames it lets ask. Android sets up a certificate for
+     * the site at Google's server the first time. It stays until the site's data is cleared.
+     */
+    public static final String RESOURCE_PROTECTED_MEDIA = "org.wpewebkit.resource.PROTECTED_MEDIA";
+
     // Only WPEView makes requests.
     WPEPermissionRequest() {}
 

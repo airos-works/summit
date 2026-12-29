@@ -13,7 +13,8 @@ does; private windows' data is untouched.
 | `serviceWorkers`, `cacheStorage` | service worker registrations and their caches |
 | `history` | visits since `since` (all: History › Clear History, reported by `history.onVisitRemoved`) |
 | `downloads` | the finished entries of the download list started since `since` |
-| `formData`, `fileSystems`, `pluginData`, `webSQL`, `serverBoundCertificates` | nothing: Summit keeps none |
+| `formData` | what was typed into forms and last used since `since` |
+| `fileSystems`, `pluginData`, `webSQL`, `serverBoundCertificates` | nothing: Summit keeps none |
 | `passwords` | refused: saved passwords are removed in Summit's Passwords only |
 
 `remove(options, dataToRemove)`, the `removeCookies`-style shortcuts and

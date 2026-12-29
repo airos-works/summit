@@ -16,7 +16,7 @@ Summit way.
   warning, with a short explanation, **Visit Normally** and **Visit Off the
   Record**, and a note that off the record is not invisible (the network can
   still see which sites are visited).
-  - For a listed site the question comes before the request is made. For the
+  - For a listed site the question comes before any connection to it. For the
     header, it comes when the response arrives, before the page is committed;
     the cookies that response sets are held back and dropped (see below).
   - **Visit Off the Record** loads the address again in a fresh session of its
@@ -146,10 +146,26 @@ the original normal visit in history.
 A visit owns an ephemeral `WebContext` and network session. Same-site
 tabs, including popups, share it across page discards. Its tabs appear in
 the private tab switcher and stay out of session restore and extension
-tab lists. Leaving the site by link, typed address or redirect opens the
-destination normally. Summit stops cross-site form submissions in a visit
+tab lists. A new tab whose site has not answered yet is in the saved session
+only while Summit is in the background (#918). Leaving the site by link,
+typed address or redirect opens the destination normally. Summit stops cross-site form submissions in a visit
 and asks the user to end the visit first. The page menu starts or ends
 the visit for this tab. The address field identifies the visit.
+
+**Windows** (#902, `windows/OffTheRecord.cpp`) has the list built in, plus
+`request-otr.json` in the profile's folder. The question is one of
+`SiteWarnings.cpp`: asked where a tab loads an address and for each
+navigation, before the site is contacted, in the page's place with its
+buttons in the notice bar. A visit is a `WKWebsiteDataStore` in memory that
+its tabs hold (`Tab::offTheRecord`), with the preferences and page scripts of
+private windows, and the proxy and tracking prevention set before anything
+is sent. `Tab::apart()` says that a tab's page is not of the ordinary
+session, `Tab::unrecorded()` that nothing about the tab may be written down;
+the latter also holds while the question stands. What was answered in
+private (Visit This Site Anyway and the like) ends with the last private
+window and visit. Files go with the visit's session in every way they can be
+fetched, and whether a site may download several is asked for each visit.
+Extensions do not run in a visit, as in private windows.
 
 ### WPE checks (#546, December 2026)
 
@@ -201,3 +217,20 @@ whole-app observations, including the different load paths.
   Off the Record.
 - Not tested on hardware: Tor windows (same code path as private windows), a
   container tab's visit, downloads in a visit.
+
+## Checking before contact on Windows
+
+In a disposable profile put `[{"include":["http://127.0.0.2/*"]}]` in
+`request-otr.json` before starting Summit. Run
+`python tests/privacy/request-otr.py --listed`. Open
+`http://127.0.0.2:8931/`. The server must report no connection until a
+choice is made. From the address field, Tab should focus **Visit Off the
+Record**. Inspect its name and button role with Windows UI Automation.
+Press Enter. Check the mask and storage with the sibling link as above.
+A private window should open the same URL without a question.
+
+Close Summit, remove the test list, restart and close again. Search the
+whole profile, including backups and the website data directory, for
+`127.0.0.2`, `Visit fixture`, `otr-fixture` and the identifiers from the
+two visits in UTF-8 and UTF-16. Do this before opening the HTTPS fixture
+in a normal tab, which intentionally stores some of the same strings.

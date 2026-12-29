@@ -6,7 +6,9 @@
 #include "TestPosix.h"
 #include <algorithm>
 #include <cstdlib>
+#include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 
 using namespace summit;
@@ -21,6 +23,19 @@ static bool Has(const std::string& text, const std::string& part) { return text.
 
 int main()
 {
+    Check(FeedPlainText("Caf&eacute; &#128; &NotEqualTilde; &Afr;") == "Café € ≂\u0338 𝔄", "HTML characters and pairs");
+    Check(FeedPlainText("&notin; &notit; &copy &COPY; &unknown; &#x41!") == "∉ ¬it; © © &unknown; A!", "longest HTML match");
+    Check(FeedPlainText("&#0; &#xD800; &#999999999999999999999999; &#x;") == "� � � &#x;", "invalid references");
+    Check(FeedPlainText("&#00000000000000000065; &#x91;hi&#146;") == "A ‘hi’", "numeric references");
+    Check(FeedPlainText(std::string(65536, '&')).size() == 65536, "literal ampersands");
+    Check(Has(SanitizeFeedHTML("<a href='?a=1&copy=2&notit=3' title='caf&eacute; &copy!'>x</a>", "https://e/"),
+        "href=\"https://e/?a=1&amp;copy=2&amp;notit=3\""), "attribute parameters stay literal");
+    Check(Has(SanitizeFeedHTML("<a href='/' title='caf&eacute; &copy!'>x</a>", "https://e/"), "title=\"café ©!\""),
+        "attribute characters");
+    Check(!Has(SanitizeFeedHTML("<a href='javascript&colon;x'>x</a>", "https://e/"), "href="), "decode before scheme check");
+    const auto xml = ParseXML("<title>&copy=2&amp;y=&#128;</title>");
+    Check(xml && xml->text == "&copy=2&y=\xC2\x80", "XML requires semicolons and keeps C1 code points");
+
     // RSS 2.0: a podcast with content:encoded, CDATA, entities and a ttl.
     const auto rss = ParseFeed(R"FEED(<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:dc="http://purl.org/dc/elements/1.1/">
@@ -122,6 +137,8 @@ Next</media:description></media:group></entry>
     Check(SanitizeFeedHTML("<p><b>unclosed", "https://e/") == "<p><b>unclosed</b></p>", "unclosed tags closed");
     Check(SanitizeFeedHTML("</div>text", "https://e/") == "text", "stray end tag");
     Check(SanitizeFeedHTML("<a href=\"data:text/html,x\" onmouseover=\"y\">l</a>", "https://e/") == "<a>l</a>", "data: link");
+    Check(Has(SanitizeFeedHTML("<a href='#comments'>Read</a>", "https://e/story?id=42#intro"),
+        "href=\"https://e/story?id=42#comments\""), "fragment link stays on the post");
     Check(SanitizeFeedHTML("<img src=\"https://e/i.png\" alt=\"I\">", "https://e/", false)
         == "<a href=\"https://e/i.png\" target=\"_blank\" rel=\"noopener noreferrer\">[Image: I]</a>", "images off");
     Check(SanitizeFeedHTML("<p style=\"color:red\" class=\"x\" id=\"y\">t</p>", "https://e/") == "<p>t</p>", "attributes dropped");
@@ -208,6 +225,37 @@ Next</media:description></media:group></entry>
         Check(again.Posts(feeds[0].id).size() == FeedStore::kPostLimit + 1 && again.Unread(feeds[0].id) == 0, "posts saved");
         Check(again.Unfollow(feeds[0].id) && again.Feeds().empty(), "unfollow");
         Check(!std::filesystem::exists(std::filesystem::path(directory) / ("posts-" + feeds[0].id + ".json")), "posts removed");
+    }
+    // One odd entry costs only itself, a cut title is saved, and a damaged
+    // list is not written over without a copy (#896).
+    {
+        const auto folder = std::filesystem::path(directory) / "odd";
+        const auto write = [&](const char* text) { std::ofstream(folder / "feeds.json", std::ios::binary | std::ios::trunc) << text; };
+        std::filesystem::create_directories(folder);
+        write(R"({"version":1,"feeds":[{"id":"a","url":"https://a.example/f","title":5,"interval":"x","notify":1},{"id":7,"url":"https://b.example/f"},{"id":"c","url":"https://c.example/f","title":"C","failures":null}]})");
+        std::ofstream(folder / "posts-a.json") << R"([{"id":"p","title":["x"],"read":"no"},5])";
+        {
+            FeedStore store{folder};
+            Check(store.Feeds().size() == 2 && store.Feeds()[0].title.empty() && store.Feeds()[0].interval == 60 && store.Feeds()[1].title == "C", "odd feeds");
+            Check(store.Posts("a").size() == 1, "odd post");
+            std::string longTitle(299, 'x');
+            for (int i = 0; i < 10; ++i) longTitle += "\u00e4";
+            const auto id = store.Follow("https://d.example/f", longTitle, "", "", 60);
+            Check(!id.empty() && store.Find(id)->title == std::string(299, 'x'), "a title is not cut within a letter");
+            Check(!store.Follow("https://e.example/f", "\xc3", "", "", 60).empty(), "a title that is no text");
+            Check(FeedStore{folder}.Feeds().size() == 4, "and is saved");
+            Check(!std::filesystem::exists(folder / "feeds.damaged.json"), "nothing was damaged");
+        }
+        write(R"({"version":1,"feeds":[{"id":"a")");
+        {
+            FeedStore store{folder};
+            Check(store.Feeds().empty() && std::filesystem::exists(folder / "feeds.damaged.json"), "a damaged list is kept");
+            store.Follow("https://a.example/f", "A", "", "", 60);
+            Check(FeedStore{folder}.Feeds().size() == 1 && std::filesystem::file_size(folder / "feeds.damaged.json") == 31, "and stays while the new one is saved");
+            std::filesystem::last_write_time(folder / "feeds.damaged.json", std::filesystem::file_time_type::clock::now() - std::chrono::hours(8 * 24));
+            FeedStore later{folder};
+            Check(!std::filesystem::exists(folder / "feeds.damaged.json"), "for a week");
+        }
     }
     // The pages.
     Check(ResolveAddress("summit:feeds").url == "summit:feeds", "summit:feeds is an address");

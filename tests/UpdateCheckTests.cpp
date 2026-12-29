@@ -208,6 +208,32 @@ int main()
         check(CompareBuilds(installed, *torBuild) == UpdateStatus::Available, "older Tor component: update");
         withTor.assets.back().url = "http://example.com/summit_tor.hpkg";
         check(!ChooseReleaseBuild(withTor, "x86_64", error)->tor, "insecure Tor component left out");
+
+        // What an update installs: both packages, and the optional ones that are installed in another version.
+        const auto names = [&](const ReleaseBuild& from) {
+            std::string text;
+            for (const auto* package : PackagesToInstall(from, installed)) text += package->name + " ";
+            return text;
+        };
+        check(names(*torBuild) == "summit_webkit summit summit_tor ", "older Tor component: installed too");
+        installed.tor = torBuild->tor->version;
+        check(names(*torBuild) == "summit_webkit summit ", "the same Tor component is not fetched again");
+        installed.tor.reset();
+        check(names(*torBuild) == "summit_webkit summit ", "no Tor component installed: none fetched");
+
+        // WebPositive's BWebView is updated with the engine it was built with.
+        Release withLegacy = *release;
+        const std::string engineVersion = build->webkit.version.ToString();
+        const std::string legacyFile = AssetName("summit_webkitlegacy-" + engineVersion + "-x86_64.hpkg");
+        withLegacy.assets.push_back({legacyFile, "https://github.com/airos-works/summit/releases/download/latest/" + legacyFile, 900000,
+            "3333333333333333333333333333333333333333333333333333333333333333"});
+        const auto legacyBuild = ChooseReleaseBuild(withLegacy, "x86_64", error);
+        check(legacyBuild && legacyBuild->legacy && legacyBuild->webkit.name == "summit_webkit", "BWebView package");
+        check(names(*legacyBuild) == "summit_webkit summit ", "no BWebView package installed: none fetched");
+        installed.legacy = version("1.10.0~git20261001.0100-1");
+        check(names(*legacyBuild) == "summit_webkit summit summit_webkitlegacy ", "older BWebView package: installed too");
+        withLegacy.assets.back().name = "summit_webkitlegacy-1.10.0.git20261001.0100-1-x86_64.hpkg";
+        check(!ChooseReleaseBuild(withLegacy, "x86_64", error)->legacy, "BWebView of another build left out");
     }
     check(AssetName("summit-0.1.0~git20261019.0340-1-x86_64.hpkg") == "summit-0.1.0.git20261019.0340-1-x86_64.hpkg", "asset name");
 

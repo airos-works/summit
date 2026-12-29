@@ -1,0 +1,77 @@
+--- a/Source/WebCore/platform/win/PasteboardWin.cpp
++++ b/Source/WebCore/platform/win/PasteboardWin.cpp
+@@ -1219,6 +1219,66 @@
+     if (!bitmap)
+         return;
+ 
++#if USE(SUMMIT)
++    // As memory: another program cannot read a DIB section that this process
++    // puts there as CF_BITMAP. Windows makes CF_DIB and CF_BITMAP of it.
++    auto size = bitmap->size();
++    auto pixelBytes = CheckedSize(static_cast<size_t>(size.width())) * static_cast<size_t>(size.height()) * static_cast<size_t>(4);
++    if (size.isEmpty() || pixelBytes.hasOverflowed() || pixelBytes.value() > std::numeric_limits<DWORD>::max())
++        return;
++    auto total = pixelBytes + sizeof(BITMAPV5HEADER);
++    if (total.hasOverflowed())
++        return;
++    HGLOBAL memory = ::GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, total.value());
++    auto* start = memory ? static_cast<uint8_t*>(::GlobalLock(memory)) : nullptr;
++    if (!start) {
++        if (memory)
++            ::GlobalFree(memory);
++        return;
++    }
++    BITMAPV5HEADER header { };
++    header.bV5Size = sizeof(header);
++    header.bV5Width = size.width();
++    header.bV5Height = size.height(); // the last row first
++    header.bV5Planes = 1;
++    header.bV5BitCount = 32;
++    header.bV5Compression = BI_BITFIELDS;
++    header.bV5SizeImage = static_cast<DWORD>(pixelBytes.value());
++    header.bV5RedMask = 0x00ff0000;
++    header.bV5GreenMask = 0x0000ff00;
++    header.bV5BlueMask = 0x000000ff;
++    header.bV5AlphaMask = 0xff000000;
++    header.bV5CSType = LCS_sRGB;
++    header.bV5Intent = LCS_GM_IMAGES;
++    auto destination = unsafeMakeSpan(start, total.value());
++    memcpySpan(destination, asByteSpan(header));
++    destination = destination.subspan(sizeof(header));
++    auto source = bitmap->span();
++    const size_t rowLength = static_cast<size_t>(size.width()) * 4;
++    for (int y = 0; y < size.height(); ++y) {
++        auto from = source.subspan(y * static_cast<size_t>(bitmap->bytesPerRow()), rowLength);
++        auto to = destination.subspan((size.height() - 1 - y) * rowLength, rowLength);
++        for (size_t x = 0; x < rowLength; x += 4) {
++            const unsigned alpha = from[x + 3];
++            // Nothing is there: white for programs that know no alpha.
++            for (size_t part = 0; part < 3; ++part)
++                to[x + part] = alpha ? std::min(255u, (from[x + part] * 255u + alpha / 2) / alpha) : 255;
++            to[x + 3] = alpha;
++        }
++    }
++    ::GlobalUnlock(memory);
++
++    clear();
++
++    if (::OpenClipboard(m_owner)) {
++        // The clipboard owns it from here.
++        if (::SetClipboardData(CF_DIBV5, memory))
++            memory = nullptr;
++        ::CloseClipboard();
++    }
++    if (memory)
++        ::GlobalFree(memory);
++#else
+     auto size = bitmap->size();
+     BitmapInfo bitmapInfo = BitmapInfo::create(size);
+     void* pixels = nullptr;
+@@ -1238,6 +1298,7 @@
+         ::SetClipboardData(CF_BITMAP, hBitmap.leak());
+         ::CloseClipboard();
+     }
++#endif
+ }
+ 
+ void Pasteboard::write(const PasteboardBuffer&)

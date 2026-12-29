@@ -145,6 +145,7 @@ private:
     std::filesystem::path fDirectory;
     mutable std::mutex fMutex;
     std::vector<FeedSubscription> fFeeds;
+    bool fUnreadable = false; // feeds.json is there and could not be read: not written
     mutable std::map<std::string, std::vector<FeedPost>> fPosts;
 };
 }

@@ -24,7 +24,9 @@
 # servers and configuration, or that the system's own modules loaded beside
 # Summit's link too. Not the small libraries a system may lack, without
 # other versions loaded beside them (X11's extension libraries,
-# libxkbcommon-x11, libwayland-egl and -cursor, Brotli's).
+# libwayland-egl and -cursor, Brotli's), nor libxkbcommon: libxkbcommon-x11,
+# which a system may lack, reads its private structures, so the two are of
+# one version (the KDE interface crashed on X11 with a newer one).
 #
 # Carried for a system without its own only (COMPAT_LIBS, in
 # lib/compat/SONAME, which AppRun puts on LD_LIBRARY_PATH when the system
@@ -76,8 +78,6 @@ RUNTIME_PACKAGES=(
     libgtk-4-1 libgtk-4-common libadwaita-1-0 adwaita-icon-theme hicolor-icon-theme
     libqt6core6t64 libqt6gui6t64 libqt6widgets6t64 libqt6opengl6t64 libqt6openglwidgets6t64
     libqt6printsupport6t64 libqt6dbus6t64 libqt6waylandclient6 qt6-wayland qt6-qpa-plugins libqt6svg6
-    libgstreamer1.0-0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad
-    gstreamer1.0-gl gstreamer1.0-pulseaudio gstreamer1.0-pipewire gstreamer1.0-alsa
     bubblewrap xdg-dbus-proxy glib-networking librsvg2-common
 )
 # The tools that make the AppImage, for the build machine (x86_64).
@@ -85,15 +85,23 @@ RUNTIME_PACKAGES=(
 # architectures) from x86_64's loaders.
 # shared-mime-info's database compiler, for the fallback database below.
 TOOL_PACKAGES=(squashfs-tools zsync libgdk-pixbuf2.0-bin librsvg2-common shared-mime-info)
+# All of Ubuntu's GStreamer plugins, to see which of them is missing here
+# (appimage-plugins.py): build-media.sh builds only those that are carried.
+[ "$SUMMIT_ARCH" != x86_64 ] || TOOL_PACKAGES+=(gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good
+    gstreamer1.0-plugins-bad gstreamer1.0-gl gstreamer1.0-pulseaudio gstreamer1.0-alsa)
 
 # GStreamer's plugins (libgst<name>.so): playback (WebKit's pipelines, MSE,
 # Web Audio), the decoders (VA-API and V4L2 hardware, software), capture
 # (PipeWire, V4L2) and MediaRecorder's encoders and muxers, the audio
-# outputs of Summit's audio helper. No plugin with a large set of libraries
-# of its own Summit does not use (GTK 3's, Qt 5's, WebRTC's: Summit has
-# libwebrtc). H.264 and AAC in software are OpenH264's and FAAD2's, as
-# Fedora's packages have them: gst-libav would bring all of Ubuntu's FFmpeg
-# (libavfilter alone needs speech recognition and BLAS).
+# outputs of Summit's audio helper. MediaRecorder's pipeline itself is
+# transcode's uritranscodebin; sound needs audiorate and, in MP4, voaacenc.
+# appimage-plugins.py stops the build when one that the engine names is missing.
+# No plugin with a large set of libraries of its own Summit does not use
+# (GTK 3's, Qt 5's, WebRTC's: Summit has libwebrtc). H.264 and AAC in
+# software are OpenH264's and FAAD2's, as Fedora's packages have them:
+# gst-libav would bring all of Ubuntu's FFmpeg (libavfilter alone needs
+# speech recognition and BLAS). All are built from source
+# (build-media.sh: a plugin added here may need its option there).
 GST_PLUGINS=(
     coreelements
     app audioconvert audioresample autodetect encoding gio ogg opengl opus pbtypes playback
@@ -101,8 +109,9 @@ GST_PLUGINS=(
     isomp4 matroska vpx pulseaudio audioparsers id3demux wavparse flac mpg123 deinterlace
     videofilter videocrop interleave audiofx jpeg video4linux2 hls dash
     va videoparsersbad codecalpha codectimestamper debugutilsbad aom mpegtsdemux opusparse
-    v4l2codecs autoconvert openh264 faad subenc subparse
+    v4l2codecs autoconvert openh264 de265 faad subenc subparse
     pipewire
+    transcode audiorate voaacenc
 )
 # Qt's plugins (lib/<triple>/qt6/plugins/...).
 QT_PLUGINS=(
@@ -118,7 +127,7 @@ QT_PLUGINS=(
 HOST_LIBS='^(ld-linux[-a-z0-9_.]*|lib(c|m|dl|pthread|rt|resolv|util|anl|mvec|nsl|BrokenLocale|thread_db|nss_[a-z0-9_]+)'
 HOST_LIBS+='|lib(stdc\+\+|gcc_s)'
 HOST_LIBS+='|lib(EGL|GL|GLESv1_CM|GLESv2|GLX|GLdispatch|gbm|drm|drm_[a-z0-9]+|vulkan|va|va-drm|va-x11|va-wayland|vdpau)'
-HOST_LIBS+='|lib(X11|X11-xcb|Xau|Xdmcp|xshmfence|xkbcommon)'
+HOST_LIBS+='|lib(X11|X11-xcb|Xau|Xdmcp|xshmfence)'
 # libxcb and the extensions Mesa's GLX loads; the others (openSUSE has each
 # in a package of its own) come with Summit.
 HOST_LIBS+='|libxcb(-(dri2|dri3|glx|present|randr|shm|sync|xfixes))?'
@@ -189,16 +198,24 @@ ubuntu_root() {
 echo "== packages for $SUMMIT_ARCH"
 declare -A WANT=()
 for p in "${RUNTIME_PACKAGES[@]}"; do WANT[$p]=1; done
-for f in $(elves "$STAGE/common" "$STAGE/gnome" "$STAGE/kde"); do
-    for lib in $(needed "$f"); do
-        [[ $lib =~ $HOST_LIBS ]] && continue
-        [ -e "$STAGE/common$SUMMIT_PREFIX/lib/$lib" ] && continue
-        for path in "/usr/lib/x86_64-linux-gnu/$lib" "/lib/x86_64-linux-gnu/$lib"; do
-            owner=$(dpkg -S "$path" 2>/dev/null | head -1 | cut -d: -f1) || true
-            if [ -n "$owner" ]; then WANT[$owner]=1; break; fi
+want_owners() { # ROOT...
+    local f lib path owner
+    for f in $(elves "$@"); do
+        for lib in $(needed "$f"); do
+            [[ $lib =~ $HOST_LIBS ]] && continue
+            [ -e "$STAGE/common$SUMMIT_PREFIX/lib/$lib" ] || [ -e "$SUMMIT_DEPS/media/lib/$lib" ] && continue
+            for path in "/usr/lib/x86_64-linux-gnu/$lib" "/lib/x86_64-linux-gnu/$lib"; do
+                owner=$(dpkg -S "$path" 2>/dev/null | head -1 | cut -d: -f1) || true
+                if [ -n "$owner" ]; then WANT[$owner]=1; break; fi
+            done
         done
     done
-done
+}
+want_owners "$STAGE/common" "$STAGE/gnome" "$STAGE/kde"
+# The same for the GStreamer built from source (build-media.sh).
+MEDIA="$SUMMIT_DEPS/media"
+[ -f "$MEDIA/.stamp" ] || { echo "no GStreamer in $MEDIA: run build-media.sh $SUMMIT_ARCH first" >&2; exit 1; }
+want_owners "$MEDIA/lib"
 mapfile -t PACKAGES < <(printf '%s\n' "${!WANT[@]}" | sort)
 ubuntu_root "$SUMMIT_DEB_ARCH" "$RUNTIME_ROOT" "${PACKAGES[@]}"
 ubuntu_root amd64 "$TOOLS_ROOT" "${TOOL_PACKAGES[@]}"
@@ -229,11 +246,11 @@ install -m755 "$RUNTIME_ROOT/usr/bin/xdg-dbus-proxy" "$LIBEXEC/xdg-dbus-proxy"
 # sandbox sees the engine's lib/ folder).
 mkdir -p "$OPT/lib/gstreamer-1.0"
 for plugin in "${GST_PLUGINS[@]}"; do
-    src="$RLIB/gstreamer-1.0/libgst$plugin.so"
-    [ -f "$src" ] || { echo "GStreamer plugin $plugin is not in Ubuntu's packages" >&2; exit 1; }
+    src="$MEDIA/lib/gstreamer-1.0/libgst$plugin.so"
+    [ -f "$src" ] || { echo "no GStreamer plugin $plugin in $(dirname "$src")" >&2; exit 1; }
     install -m644 "$src" "$OPT/lib/gstreamer-1.0/"
 done
-install -m755 "$RLIB/gstreamer1.0/gstreamer-1.0/gst-plugin-scanner" "$OPT/lib/gstreamer-1.0/gst-plugin-scanner"
+install -m755 "$MEDIA/libexec/gstreamer-1.0/gst-plugin-scanner" "$OPT/lib/gstreamer-1.0/gst-plugin-scanner"
 
 # Qt's plugins, found through qt.conf beside summit-kde (not QT_PLUGIN_PATH,
 # which the system's Qt programs Summit starts would inherit).
@@ -293,7 +310,7 @@ install -Dm644 "$STAGE/common/usr/share/metainfo/works.airos.Summit.metainfo.xml
 # The libraries everything here links (from the runtime root), as package.sh
 # gathers them, in the engine's lib/.
 echo "== libraries"
-SEARCH=("$RLIB" "$RUNTIME_ROOT/lib/$SUMMIT_TRIPLE" "$RLIB/pulseaudio" "$RUNTIME_ROOT/usr/lib")
+SEARCH=("$MEDIA/lib" "$RLIB" "$RUNTIME_ROOT/lib/$SUMMIT_TRIPLE" "$RLIB/pulseaudio" "$RUNTIME_ROOT/usr/lib")
 declare -A SEEN=()
 mapfile -t QUEUE < <(elves "$OPT")
 for f in "${QUEUE[@]}"; do SEEN[$(basename "$f")]=1; done
@@ -323,6 +340,19 @@ while [ $i -lt ${#QUEUE[@]} ]; do
     done
 done
 echo "added: ${#BUNDLED[@]} libraries"
+"$SUMMIT_REPO/tools/linux/check-bundled.py" "$OPT/lib" "$MEDIA/share/licenses/versions.txt"
+# (The plugins are the same for both architectures; gst-inspect runs x86_64's.)
+if [ "$SUMMIT_ARCH" = x86_64 ]; then
+    TLIB="$TOOLS_ROOT/usr/lib/$SUMMIT_TRIPLE"
+    LD_LIBRARY_PATH="$TLIB:$TLIB/pulseaudio:$TLIB/blas:$TLIB/lapack" GST_REGISTRY="$APPIMAGE_ROOT/inspect.registry" \
+        GST_PLUGIN_SYSTEM_PATH=/nonexistent "$SUMMIT_REPO/tools/linux/appimage-plugins.py" \
+        "$OPT/lib" "$TLIB/gstreamer-1.0" "$TOOLS_ROOT/usr/bin/gst-inspect-1.0"
+fi
+# (HOST_LIBS, above.)
+if [ -e "$OPT/lib/libxkbcommon-x11.so.0" ] && [ ! -e "$OPT/lib/libxkbcommon.so.0" ]; then
+    echo "libxkbcommon-x11 is carried without its libxkbcommon: the KDE interface would crash on X11 (#926)" >&2
+    exit 1
+fi
 
 # Every binary finds the libraries in the engine's lib/ relative to itself
 # (the interfaces were linked with /opt/summit/lib).
@@ -340,16 +370,31 @@ while IFS= read -r f; do
 done < <(elves "$OPT")
 
 # What came from Ubuntu, for the notices: the packages and their versions,
-# whose sources are in Ubuntu's archive.
+# whose sources are in Ubuntu's archive, with their licences and notices, and
+# the licences those refer to (/usr/share/common-licenses, this image's).
 mkdir -p "$OPT/share/doc/summit"
 {
     echo "Summit's AppImage carries files from these Ubuntu 24.04 packages ($SUMMIT_DEB_ARCH);"
-    echo "their sources and licences are in Ubuntu's archive (https://packages.ubuntu.com, apt-get source)."
+    echo "their licences are in packages/NAME/copyright here, and their sources in Ubuntu's archive"
+    echo "(https://packages.ubuntu.com, apt-get source). Texts that name a file in /usr/share/common-licenses"
+    echo "mean the one in common-licenses/ here."
     echo
     for deb in $(cat "$RUNTIME_ROOT/.packages"); do
         echo "$deb" | sed -E 's/^([^_]+)_([^_]+)_.*/\1 \2/; s/%3a/:/'
     done
 } > "$OPT/share/doc/summit/appimage-packages.txt"
+for name in $(sed 's/_.*//' "$RUNTIME_ROOT/.packages"); do
+    [ -f "$RUNTIME_ROOT/usr/share/doc/$name/copyright" ] || { echo "$name has no copyright file" >&2; exit 1; }
+    mkdir -p "$OPT/share/doc/summit/packages/$name"
+    for text in "$RUNTIME_ROOT/usr/share/doc/$name"/{copyright,NOTICE*}; do
+        [ ! -f "$text" ] || install -m644 "$text" "$OPT/share/doc/summit/packages/$name/"
+    done
+done
+# What was built from source (build-media.sh).
+mkdir -p "$OPT/share/doc/summit/built"
+cp -r "$MEDIA/share/licenses/." "$OPT/share/doc/summit/built/"
+mkdir -p "$OPT/share/doc/summit/common-licenses"
+cp -L /usr/share/common-licenses/* "$OPT/share/doc/summit/common-licenses/"
 
 # ---------------------------------------------------------------- AppRun, desktop entry, icon
 
@@ -360,7 +405,7 @@ install -Dm644 "$APPDIR/works.airos.Summit.desktop" "$SHARE/applications/works.a
 cp "$STAGE/common/usr/share/icons/hicolor/256x256/apps/works.airos.Summit.png" "$APPDIR/works.airos.Summit.png"
 ln -s works.airos.Summit.png "$APPDIR/.DirIcon"
 install -m755 "$SUMMIT_REPO/linux/data/AppRun" "$APPDIR/AppRun"
-sed -i "s|@ARCH@|$SUMMIT_ARCH|; s|@TRIPLE@|$SUMMIT_TRIPLE|; s|@VERSION@|$PKG_VERSION|" "$APPDIR/AppRun"
+sed -i "s|@ARCH@|$SUMMIT_ARCH|; s|@TRIPLE@|$SUMMIT_TRIPLE|g; s|@VERSION@|$PKG_VERSION|" "$APPDIR/AppRun"
 
 # The modes users' systems get (package.sh's reason: CI's tree is set-group-ID).
 find "$APPDIR" \( -type d -exec chmod 00755 {} + \) -o \( -type f -perm /022 -exec chmod go-w {} + \)

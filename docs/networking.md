@@ -153,6 +153,58 @@ again then, on a new connection, and answered at once (300.0 s). With both
 interfaces left out, the network was gone and both addresses went away, as
 before.
 
+## A connection pool per worker
+
+### What the user saw
+
+Now and then a page stopped loading part of the way, and loaded after Stop
+and Reload; less often every later page that needed certain hosts stopped
+too, until Summit was restarted.
+
+### What was wrong
+
+The request scheduler runs transfers on four worker threads with a libcurl
+multi handle each; a host's requests are all in one of them. A page's
+third-party requests take their connections from a pool of the page's site
+(partitioning, [privacy](link-and-network-privacy.md)), and that pool was one
+libcurl share for all four workers. libcurl does not support that: "It is not
+supported to share connections between multiple concurrent threads"
+(CURLSHOPT_SHARE), with lock functions or without.
+
+- `tests/connection-partition/share-race.sh` drives libcurl 8.24.0 as the
+  network process does, with ThreadSanitizer: data races and uses after free
+  while one thread attaches a connection another is closing. With a pool per
+  thread, or with only DNS answers and TLS sessions shared, it reports none.
+- A transfer may wait for a connection that is still being made, to use it
+  too (HTTP/2, DNS over HTTPS). When another worker was making it, nothing
+  woke the transfer.
+- In a browser that had run for eleven hours, one worker had been in an endless
+  loop for more than two and a half: a list of free blocks in the allocator had become a
+  circle, which a block freed twice does. The worker's transfers and more
+  than a thousand queued tasks waited behind it (`engine_report` of the
+  network process: a worker whose `queuedTasks` only grows).
+
+- Six sites in six tabs, each page asking 24 third-party hosts for 6 to 12
+  files each over connections the server ended at random (a VM, the release of
+  23 December, hosts in the guest's hosts file): its network process crashed
+  in 4 of 10 runs of about a minute, nine times in all, where a worker
+  returned a connection to the pool and another freed it ("left intact" in
+  libcurl's `multi.c`). With a pool per worker: no crash in six runs, no page
+  or request that stalled.
+
+### How it works now
+
+- `CurlPartitionShareHaiku` is per session, top-level site and worker
+  (`CurlRequestScheduler::workerIndexForHost`), so a pool is used by one
+  thread. Each worker keeps its own DNS answers and TLS sessions of the site
+  as well; a host's are all in one worker, so none is asked for twice.
+- A name looked up ahead (`rel=dns-prefetch`) is looked up in the worker of
+  the name's own requests, where they find the answer.
+- mimalloc's walk of a page's local free list stops when it is longer than
+  the page can hold and ends the process, as it does for the list other
+  threads free to. A block freed twice in the network process is then a crash
+  report and a new network process instead of loads that never end.
+
 ## HTTP/3 (#119)
 
 air/OS's system curl speaks HTTP/3 since 28 October (ngtcp2 and nghttp3;
@@ -212,9 +264,8 @@ request forgery):
 - Partitioned cookie storage is described below. The legacy `BWebView`
   loader still lacks the SameSite enforcement described in this section.
 
-Checked on the X399 with two sites on the build host (`http://192.168.1.200:8861`
-and `http://airos-build:8861`; an address and a host name are different
-sites): with `c_strict`, `c_lax`, `c_none` and `c_plain` set on the first,
+Checked on air/OS with two sites on one server (its address and its host name,
+which are different sites): with `c_strict`, `c_lax`, `c_none` and `c_plain` set on the first,
 the second's image, `fetch()` (GET and POST, with credentials) and frame
 got only `c_none` and `c_plain`; a link and a `GET` form also sent `c_lax`;
 a cross-site `POST` form did not; the frame's `document.cookie` showed
@@ -222,6 +273,12 @@ neither, and of the `Lax`, `Strict` and `None` cookies it and a cross-site
 frame response set, only the `None` ones were stored. A typed address on the
 first site sent all of them, and the developer tools' Storage tab listed them
 with Strict, Lax and None.
+
+On Linux and Android libsoup keeps the cookies and applies the attribute. A
+cookie without it is `Lax` there. libsoup read `None` back from its database
+as `Lax`, so such cookies were missing after a restart in a `POST` from another
+site; `0013-samesite-none-after-a-restart.patch` in
+`tools/android/cerbero-recipes/libsoup` corrects that (#1139).
 
 ## Partitioned cookies (CHIPS, #121)
 
@@ -279,6 +336,25 @@ dimension and `cookies.getPartitionKey` are not implemented; unsupported
 partition fields fail explicitly instead of silently broadening a query.
 The legacy loader uses the same CHIPS database for opt-in cookies but still
 rejects separate tracking-prevention requests for automatic partitioning.
+
+### Linux (#780)
+
+libsoup 3.8 does not know `Partitioned`: it kept such cookies as ordinary
+ones, or refused them where cross-site cookies are blocked. The engine now
+keeps them itself (`PartitionedCookiesSummit`): one libsoup jar for each
+top-level site, so libsoup's rules for domains, paths, name prefixes, expiry
+and SameSite hold in each. They need `Secure` and an HTTPS setter and are
+selected as in the Curl store: request headers, WebSocket handshakes and
+`document.cookie` get ordinary cookies, unless those are blocked, plus the
+partition of the current top-level site.
+
+Cookies with an expiry date are kept in a database of their own beside the
+cookie database (its name plus `-partitioned`), which is made with the first
+one. A private window keeps them in memory. Clearing website data, for one
+site, a time range or all, clears them too. A cookie that was stored before
+as an ordinary one stays ordinary until the site sets it again.
+
+Extensions read, set and remove them with `partitionKey` (`cookies` API).
 
 ### Validation
 

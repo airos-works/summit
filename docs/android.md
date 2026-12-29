@@ -67,6 +67,8 @@ bionic lacks (`shm_open`).
 
 ## Building
 
+Protected video has [its own page](android-widevine.md).
+
 Everything large lives under `SUMMIT_ANDROID_ROOT` (default
 `/data3/airos/summit-android`): cerbero, its toolchain and dependency
 prefixes, and the engine build directories. The Android SDK and NDK are set
@@ -116,6 +118,8 @@ build produces one APK per staged ABI.
   `lib*.so` files. It also stages Cerbero's zlib as `libZ.so` and updates
   the engine and plugin references to it. Otherwise Android can satisfy
   those references with an already loaded system `libz.so` (#508).
+  The app's build (`checkNativeLibraries`) and `check-hardening.py` refuse
+  a library that asks for the system's copy (#1141).
   Direct HLS and DASH use the `hls` and `dash` plugins with playbin (#699).
   WebKit disables adaptivedemux2 because it handles network requests itself.
   The Android MediaCodec plugin accepts raw AAC and codec data. The
@@ -146,14 +150,49 @@ cached branch protection flags before reusing a build directory. See
 [compiler hardening](hardening.md#allocator-and-compiler-hardening-457-458)
 for the arm64 interpreter exception and release APK checks.
 
+A changed recipe or patch in `tools/android/cerbero-recipes` is rebuilt by
+itself: cerbero compares a checksum of both. The engine needs the last patch
+of `gst-plugins-bad-1.0` (#811), so `build-deps.sh` and `check-hardening.py`
+stop a build whose MediaCodec plugin lacks it. They look for a text that only
+this patch has; when a later patch becomes necessary, change it in both.
+
+### Android page and media checks
+
+Run `ANDROID_SERIAL=emulator-5554 tools/android/test-page-input.py` on a
+disposable emulator with Summit installed, the screen unlocked and pull to
+reload enabled. It uses adb reverse and opens local pages. Use `--test pull`
+for the thirteen gesture and form cases or `--test call` for the loopback calls. The
+latter sends a canvas, checks the negotiated codec and frame counts with
+`getStats()`, and samples the decoded colour at six sizes per call (#811,
+#1028). No camera permission or signalling service is needed.
+
+For manual camera checks, serve `tests/fixtures/android-file-input.html`.
+Check direct photo and video capture, mixed media choices, a PDF field,
+permission refusal, cancellation, reuse and cleanup on closing the tab.
+The page reports each change or cancellation and the received file size.
+
+### Buttons of Summit's own pages
+
+`ANDROID_SERIAL=emulator-5554 tools/android/test-own-pages.py APK` presses
+every button and link on the pages that Summit makes itself (off-the-record
+question, error pages, HTTPS-Only, blocked page, Reader view, extension
+stores' offer, onion and Tor pages, start page) and checks that something
+behind each happened. It works with release packages too. It installs the APK
+anew, which deletes the app's data, so it accepts only emulators; see its head
+for what it needs. Run it before a package is published: a rule for links that
+comes before Summit's own addresses stops such buttons without any error
+(#815).
+
 ### Android networking tests
 
 After building the x86_64 dependencies, start an x86_64 emulator and run
 `ANDROID_SERIAL=emulator-5554 tools/android/test-network.sh` with its serial.
 The script needs adb, OpenSSL, Node.js and pkg-config. It uses the NDK from
-Cerbero and local servers on ports 18922–18929. It checks the following
+Cerbero and maps local servers to emulator ports 18922–18929. It checks the following
 behaviour in the same shared libraries the APK packages.
 
+- Giving up one of three requests awaiting a shared server sign-in leaves
+  the other two able to use one answer (#1269).
 - Host-only cookies on a public suffix such as httpbin.org survive a cookie
   database reopen and stay confined to that host (#574).
 - Replacing a cookie records a new write time. Reopening the database
@@ -164,6 +203,12 @@ behaviour in the same shared libraries the APK packages.
   two-second timeout for the reuse and expiry checks. Summit keeps 115 seconds.
 - A local CA exercises OCSP stapling, must-staple, delivery of TLS SCTs and
   explicit TLS 1.2 and 1.3 session copies with the global cache disabled (#557).
+
+To check `navigator.onLine` and the offline and online events (#1338), install
+the x86_64 APK on a disposable emulator with Wi-Fi and mobile data enabled
+and airplane mode off. Run `ANDROID_SERIAL=emulator-5554 tools/android/test-online.py`
+with its serial. The test restarts Summit, switches the radios off and on,
+and checks a loopback page both across a disconnect and on an offline start.
 
 ### One command, and CI
 
@@ -265,8 +310,9 @@ When updating `airos-works/airos-ci`, review the change from the previous
 pin and replace its full commit ID in `.github/workflows/{airos,android,linux,windows,library-watch}.yml`
 together. The reusable air/OS workflow fetches the scripts at its own
 commit. The website jobs and library inventory use the same revision.
-Run `python3 tests/test_build_inputs.py` to check the pins and the mailbox
-format of the Cerbero patches. Generate those patches with `git format-patch`
+`python3 tests/test_build_inputs.py`, also one of the unit tests, checks the
+pins, the mailbox format of the Cerbero patches and that each recipe lists
+every patch in its folder: Cerbero applies only the listed ones. Generate those patches with `git format-patch`
 so both Cerbero's `git am` and the Linux build can apply them.
 
 **Gradle dependencies are verified** (#482): `android/gradle/verification-metadata.xml`
@@ -323,17 +369,32 @@ Speedometer 3.1 and everyday pages:
 SUMMIT_ANDROID_PGO=generate SUMMIT_ENGINE_BUILD_DIR=$SUMMIT_ANDROID_ROOT/build/engine-arm64-pgogen \
     tools/android/build-engine.sh arm64 install          # instrumented engine
 tools/android/stage-engine.py arm64 && (cd android && ./gradlew :app:assembleDebug)
-# install it, put JSC_numberOfGCMarkers=1 in files/summit.env, run
-# https://browserbench.org/Speedometer3.1/?startAutomatically=true twice and some sites, then:
-adb exec-out "run-as works.airos.summit tar cf - files/pgo" | tar xf - -C /tmp/pgo
-$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-profdata merge -o summit.profdata /tmp/pgo/files/pgo/*.profraw
-# (*.profraw only: a .profraw.writing is a write cut off when Android ended the process)
-SUMMIT_ANDROID_PGO=use:summit.profdata tools/android/build-engine.sh arm64 install
+# Install the debug APK on the training phone. Use a separate app ID or test device.
+ANDROID_SERIAL=DEVICE tools/android/record-profile.py training --package works.airos.summit \
+    --speedometer .cache/speedometer-3.1 \
+    --llvm-profdata "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-profdata"
+SUMMIT_ANDROID_PGO=use:training/summit.profdata tools/android/build-engine.sh arm64 install
 ```
+
+Use a new output folder and keep the phone unlocked. The recorder stops
+the selected app, runs two full Speedometer passes and scrolls the six
+sites in `tools/pgo/workload.json`. It uses the shared benchmark server
+over adb reverse. It refuses to overwrite an existing `files/summit.env`.
+Only complete counter files are merged. `tools/pgo/check-capture.py`
+checks for web, network and UI activity before the profile is accepted.
+Keep the unmerged counters and benchmark results for diagnosis.
+
+To measure drift, run `tools/pgo/check-fit.py` on the optimized arm64
+build directory with `--llvm-profdata` and `--llvm-nm` from the same NDK.
+It recompiles a sample of translation units. See [profile checks](pgo.md).
+Compare optimized builds on the same engine revision in alternating
+runs on one phone. Scores from the instrumented build include the cost of
+collecting counts.
 
 Android ends app processes without running exit handlers, so each process of
 the instrumented engine writes its counters itself every 10 seconds
-(`files/pgo/<pid>.profraw`, `WTF::initialize`). The targets of indirect calls
+(`files/pgo/<pid>.profraw` by default, `files/pgo-PORT/<pid>.profraw`
+with the recorder, in `WTF::initialize`). The targets of indirect calls
 are profiled, so the optimized engine calls the hot targets of indirect and
 virtual calls directly (after a check) and can inline them; memcpy/memset
 sizes are not (`-pgo-instr-memop=false`). With every value profiled and
@@ -344,7 +405,7 @@ on the build server, CI's `SUMMIT_ANDROID_PGO_PROFILE`; two Speedometer
 runs and six scrolled sites, `kit/vp-train.sh`) scored 11.98 against 11.49
 for the 29 Nov one without indirect-call data, five alternating rounds,
 every run ahead (#308). The 13 Dec 2026 profile
-(`summit-android-arm64-20261213.profdata`, CI's now) was trained after the
+(`summit-android-arm64-20261213.profdata`) was trained after the
 content blocker's host and word tables changed the interpreter
 (`DFABytecodeInterpreter::interpret`) and the blocker's paths, which the 3
 Dec one no longer matched. It was trained on the POCO C95 Pro with a release
@@ -352,7 +413,19 @@ APK signed with its own key and made debuggable for that build only
 (`isDebuggable = true`), so `run-as` could collect the counters without
 losing the phone's data, and with two blocker-heavy news sites added to the
 six. Speedometer 3.1 on the POCO: 3.77 and 3.81 against 3.12, 3.18 and 3.20
-with the 3 Dec profile, runs alternated, same engine source. Ninja does not track the profile's contents: a new
+with the 3 Dec profile, runs alternated, same engine source.
+
+CI now uses `summit-android-arm64-20261227.profdata` (#973). On the POCO
+C95 Pro the recorder captured two Speedometer 3.1 runs and six sites.
+The 13 complete snapshots included the web, network and UI processes.
+In three alternating pairs on the same phone with a local copy of the
+benchmark, the new profile scored 3.72, 3.73 and 3.73 against
+3.44, 3.35 and 3.31 with the 13 December profile. The mean rose from
+3.37 to 3.73 (10.6 %). Both engines were clean Release builds from the
+same source with ThinLTO. Only WebKit and its matching injected bundle
+differed between the debug APKs.
+
+Ninja does not track the profile's contents. A new
 profile needs a new file name, so the flags change and everything is
 recompiled. A change of `SUMMIT_ANDROID_PGO` (including leaving it out)
 reconfigures the build directory. Use the NDK's `llvm-profdata` (cerbero's `android-ndk-29`), whose
@@ -376,15 +449,28 @@ profile format matches the compiler's.
 - **Window sizes**: phones get the address field at the top and Back,
   Forward, Share, Bookmarks, Tabs and the ⋮ menu at the bottom (as on air/OS
   Mobile). **Share** opens Android's share sheet directly with the page's
-  clean link (#529). The **⋮ menu** is laid out like Firefox's. It starts
+  address (#529, by the rule of all copied addresses, #822). The **⋮ menu** is laid out like Firefox's. It starts
   with tiles for Bookmarks, History, Downloads and saved
   Sign-ins. Cards follow for this page (bookmark, Find on Page, Translate, a
-  Desktop Site switch, and **More** for Add to Reading List, Copy Clean Link,
+  Desktop Site switch, and **More** for Add to Reading List, Copy Address,
   Block Element…, off-the-record visits and a new Tor connection), for new
   tabs (private, container, Tor), for Extensions (the extensions' toolbar
   actions, then Manage Extensions) and Settings, and for Close Tab and Quit.
   Phones get it as a sheet from the bottom; wide windows get a panel under
   the toolbar's ⋮, next to its Share button.
+  Long pressing a link opens a draggable Material sheet with its text,
+  address and grouped actions. Panels follow the back gesture and keep
+  their state if it is cancelled. The header arrow goes back. At 840 dp
+  and above Settings keeps its list beside the detail pane, with separate
+  controls to close Settings and go back from the detail (#1050).
+  Android 16 emulator screenshots show the link menu on a phone
+  ([light](screenshots/android-link-light.png), [dark at 200%](screenshots/android-link-dark.png)),
+  Settings on a tablet ([light](screenshots/android-settings-light.png),
+  [dark at 200%](screenshots/android-settings-dark.png)), and
+  [TalkBack focus](screenshots/android-settings-talkback.png) in Settings.
+  **Find on Page** has a bar at the bottom, for the page it was opened on:
+  another tab or the next page closes it and takes the highlights away.
+  Escape closes it too, and Ctrl+F selects its text again (#1328).
   Windows 600 dp and wider (tablets, unfolded foldables, desktop mode) get one
   toolbar with a row of tabs under it by default. **Settings › Tabs and appearance ›
   Vertical tabs** puts the tabs beside the page at these widths, laid out as
@@ -421,6 +507,79 @@ profile format matches the compiler's.
   The rules are the shared ones ([tabs and links](tabs-and-links.md)).
   Typing the name in the address field finds the tab. Undo and Ctrl+Shift+T
   bring the name back; private tabs' names are never saved.
+- **The camera for a page's file field** (#1005, `CameraFiles.kt`). A field that takes JPEG pictures or MP4 videos asks:
+  Take Photo, Record Video or Choose File. Android's question about the camera comes when it is chosen, and after a
+  refusal the files are still there. The camera app writes into a file that belongs to the tab: it is not in the
+  gallery, and goes when the tab closes. A field with `capture` for one of the two opens the camera at once.
+- **Print or Save as PDF…** (#940, `Printing.kt`) in the page menu under More, Ctrl+P, `window.print()` and
+  `tabs.print()` of extensions open Android's print dialog, which has Save as PDF as one of its printers. The engine lays
+  the page or frame out for the paper chosen there (`webkit_summit_web_view_print_to_pdf`, as on Linux), with margins of
+  half an inch or more where the printer needs it, and without the page's backgrounds. Text stays text. Summit keeps the
+  document in memory only; Android's print service has a copy until the job is done, and calls a private tab's
+  "Private page". A page that goes on asking after the dialog is closed gets it again only after two quiet seconds.
+- **Keys that a page gets first** (#1224): with a hardware keyboard, a page in focus gets Ctrl+F, Ctrl+G, Ctrl+P, Ctrl+R
+  and the zoom keys, and keeps those it uses. Summit's command runs when the page leaves the key alone, does not answer within a
+  second or has no process any more (`browser/PageKeys.kt`). The menu has Find, Reload and zoom on every page. New,
+  private and closed tabs, the address and the keys that switch tabs are Summit's on every page. With an engine that
+  does not tell whether a page used a key, Summit's commands come first.
+- **Back and Forward** held (or a mouse's other button, or the keyboard's menu
+  key, Shift+F10 or Alt+Down on them, or Alt+Shift+Left and Right anywhere)
+  list the pages there, the nearest first
+  (#829). Icons are the ones the tab has shown since Summit started.
+- **Home screen** (#951, `HomeScreen.kt`). A long press on Summit's icon
+  offers New Tab, New Private Tab and Search; there are a search field for the
+  Home screen and a Quick Settings tile, too. **Add to Home Screen…**, in the
+  page menu under More, keeps the page there under the name the person gives
+  it, with the site's icon; not from private and Tor tabs. It opens as a tab.
+  A site whose web app manifest asks for a window of its own can have one
+  (`WebApps.kt`, `WebAppActivity`): its icon then opens the app with a short
+  toolbar, as an entry of its own among the recent apps, with the sign-ins of
+  the tab it was added from. Its tab is in no list of tabs and not in the saved
+  session, and closes with the window. There is one view for pages, which the
+  window in front takes over (`Browser.attach`); of two windows side by side
+  only the one used last shows its page.
+- **View Page Source** (#951), in the same place, shows the document as the
+  server sent it (`WebPage.getSource`), without loading it again. It is kept
+  nowhere.
+- **Selected text** (#951) can be translated, on the device and with the
+  language files of pages (`PageTranslation.translateSelected`, not in Tor
+  tabs), and read aloud (`Speech.kt`). The voice speaks the language that the
+  page gives the text (`lang`), else the one that is detected (#1125);
+  Android's own choice of voice stays where it speaks that language. A
+  language without a voice is asked about once, with the way to Android's
+  voice settings. Private and Tor tabs use only a voice that needs no
+  connection.
+- **Bookmarks and folders** (#941, `BookmarkEdit.kt`, `BookmarkViews.kt`).
+  The star, or Ctrl+D, keeps a page in Other Bookmarks; on a page that is
+  kept it opens the bookmark: name, address, folder, Delete. The Library
+  shows the folders as they are in the profile (`core/Bookmarks.h`), so also
+  those that come by Sync: Other Bookmarks at the top, the Bookmarks Bar as
+  its first row. ⋮ on a row edits, moves it one place up or down, or deletes
+  it; Undo puts it back where it was, a folder with all in it. A search looks
+  through every folder.
+- **Zoom** (#950), in the page's menu and with Ctrl and +, - or 0: the shared
+  steps, kept for the site in `profile.json` (`siteZoom`) as on the desktops
+  ([private windows, zoom](browser-privacy.md#zoom)). It zooms the whole page
+  and lays it out again, unlike the pinch, and goes on top of Android's font
+  size. A private or Tor tab's zoom is its own and is not saved.
+- **Smallest text size** (#950), in Settings › Tabs and appearance: text
+  smaller than that is drawn at it (`minimumFontSize`). Tor tabs keep the
+  page's sizes, which are part of what a site could tell visitors apart by.
+- **Compatibility mode for this site** (#628, #950) is in the shield's panel;
+  what it turns off is the same as elsewhere
+  ([content blocker](content-blocker.md#compatibility-mode-628)).
+- **Keys** (#950): Ctrl+D adds a bookmark, Ctrl+H shows the history, Ctrl+J
+  the downloads. Meta+/ lists all of them.
+- **Ctrl+Enter and Alt+Enter** in the address field (#824): see
+  [the browser's interface](browser-ui.md).
+- **Saving fails** (#837), for example as the storage is full: the shared
+  `ProfileWriter` tries again by itself, and a short message says so once, and
+  once more when the changes are saved.
+- **Recently closed** (#818), at the top of History and in the tab list's menu:
+  the last 25 closes, with their pin, group and container. Tabs closed in one
+  go are one entry, which comes back whole or one tab at a time. A group with
+  the same name and color that is open takes its tab back. Private and Tor
+  tabs are never in it, and extensions do not see the tabs of containers there.
 - **Archived tabs** (#741). *Archive tabs not used for* in Settings › Tabs
   and appearance (off, 12 hours to 30 days) closes tabs by the shared rules
   ([tab discarding](tab-discarding.md)); pinned, playing and private tabs and
@@ -462,6 +621,8 @@ profile format matches the compiler's.
   the engines are in Settings › Search engine and home page, and **Add Search
   Engine** as a command takes the page's own.
   ([more](browser-ui.md#site-search-and-engines-of-your-own-721))
+- **Stop and Reload before the first page** (#821). A new tab that is stopped
+  before its first page came keeps the address, and Reload asks for it again.
 - **The address field remembers** where a typed site leads and offers an e-mail
   address's site (#722). *Go to an open tab first* in Settings makes Enter show
   the tab that has the page. Private and Tor tabs leave nothing behind.
@@ -477,7 +638,7 @@ profile format matches the compiler's.
   page, to share, copy or save in Pictures. The engine paints the whole
   document as one picture, so it ends at 40 million pixels or 32,000 rows;
   Summit then asks whether to take the first part. The picture goes to
-  other apps from memory (`CaptureProvider`), so a private tab's is not
+  other apps from memory (`browser/SharedFiles.kt`), so a private tab's is not
   written to storage unless saved.
 - **Pages**: permission prompts (location, notifications) remembered per
   site in the profile, Android runtime permissions asked for when a site is
@@ -490,10 +651,49 @@ profile format matches the compiler's.
   mode. The pane shows bytes received and, when the server supplies a
   length, the total and percentage. Cancel stops a running transfer.
   Saving copies the file to shared storage in the background. Completed,
-  cancelled and failed rows last for the browser session. Private rows are
-  visible only in unlocked private tabs and disappear when the last private
-  tab closes. Files already saved remain in **Open Android Downloads**.
+  cancelled and failed rows stay, the last 100 also after a restart, until
+  **Clear list** or the clearing of browsing data (#950, `downloads.json` as
+  on the desktops); the files stay. A file that is gone says so. One that ran
+  when Summit ended is listed as stopped: the engine cannot continue it.
+  Private rows are visible only in unlocked private tabs, disappear when the
+  last private tab closes and are never written. Files already saved remain in **Open Android Downloads**.
   Extension-initiated downloads appear once the extension publishes the file.
+  A download goes on when the person leaves Summit: Android would take the
+  network from it within seconds, so a foreground service (`Transfers.kt`)
+  runs with a notification, with the progress and Cancel, until the last one
+  is done or Summit is in front again. It holds the device awake meanwhile.
+  For private and Tor tabs the notification names no file and is not on the
+  lock screen. Android allows such a service six hours a day; then, or when
+  the connection breaks, the download is listed as failed and **Try Again**
+  gets it from the start. The first download that takes longer than two
+  seconds asks for permission for notifications, once; without it the
+  download goes on, and Android lists Summit among the active apps.
+- **The place of downloads** (#954). Settings › Downloads has the folder, chosen
+  in Android's picker and kept on this device only, and **Ask where to save each
+  file**, which opens the picker before a download begins; Cancel there cancels
+  it. A folder that is gone or refuses the file is said, and the file goes to
+  the shared Downloads.
+- **What a page plays** (#828, `SystemMedia.kt`) shows in Android's media
+  controls: the notification, the lock screen and a headset's keys, for the tab
+  that began to play last. The sound goes on after Summit was left, with a
+  foreground service (`PlaybackService`, type `mediaPlayback`); paused, the
+  notification can be swiped away. Sounds under five seconds, a frame of another
+  site and Web Audio have no controls. Private and Tor tabs say "Summit is
+  playing" and nothing of the page. The engine exposes the page's Media Session
+  title, artist and picture to Summit. Next and Previous appear when the page
+  handles them. Android receives the image loaded by WebKit and makes no
+  request of its own for the artwork.
+- **A form is not sent again without a question** (#912, `FormResends.kt`; the
+  rule is in [Tabs, links and questions](tabs-and-links.md)). The engine's
+  decision is kept while "Send the form again?" is open
+  (`WebPageClient.onFormResend`), so a yes sends what was sent before.
+- **After a crash** of Summit itself (#956, `CrashReports.kt`) the next start
+  shows a report and asks whether to open GitHub's form with it. For native
+  code it is read from what Android keeps of an app's last exits: the signal
+  and each code address as a library's name and distance. An exception in
+  Kotlin or Java leaves a note with its class and places, not its message. It
+  is asked about once, not over a private tab; Settings › Security switches it
+  off. A page's process that ends has its own page in the tab, and no report.
 - **Settings**. Search by category or by a control such as “secure DNS”.
   Back returns to the filtered list. Done applies the settings and returns
   to browsing.
@@ -505,7 +705,7 @@ profile format matches the compiler's.
   bookmark keyword comes first. See [Bangs](bangs.md).
 - **Links to share** (#644, #694). A selection's bar has *Copy link with
   highlight*, a link that opens the page at the passage. The page menu's
-  *More* has *Copy as Markdown* beside *Copy Clean Link*. See
+  *More* has *Copy as Markdown* beside *Copy Address*. See
   [Copy Address, Copy as Markdown, Copy Link with Highlight](link-and-network-privacy.md).
 - **Reader view** (#639, #694). The article button in the address field shows
   an article alone; the button or Back returns to the page. *Always use
@@ -524,6 +724,28 @@ profile format matches the compiler's.
   [Energy Saver](energy-saver.md).
 - **Resource use**: see *Tabs and memory* below.
 
+### Spaces and pins
+
+Open the tab screen and choose a space above the cards. **+** creates one.
+Use **Space options** to rename or delete it, create a folder or import an
+Arc sidebar. Deleting a space keeps its tabs in the first remaining space.
+Private and Tor tabs stay separate.
+
+Choose **Pin tab** or **Add to favorites** in a tab's menu. Favourites appear
+in every space. Open a folder to see its contents, or use the menu beside a
+pin to rename it or move it to a space or folder. Closing its tab keeps the
+pin. A pin that requires a container unavailable on the phone stays closed.
+
+**Preferences and site settings** in Sync includes the spaces, web pins,
+folders and favourites. Open tabs and their browsing sessions stay on the
+phone unless you separately share open tabs. **Import from Arc** takes
+`StorableSidebar.json` from the system file picker, previews it and lists
+what was skipped. Undo keeps tabs you have already used.
+
+For a UI and session check, open the tab screen on a disposable Android
+emulator with a debug build. Run `tools/android/test-spaces.py` with
+`ANDROID_SERIAL` set to that emulator. The check uses the active profile.
+
 ### Privacy and security (December 2026 audit)
 
 - **Links from other apps** (#478): `VIEW`, `SEND` and `WEB_SEARCH` intents
@@ -531,12 +753,28 @@ profile format matches the compiler's.
   (`core::ResolveExternalAddress`). `file:`, extension and `summit:`
   addresses, local paths and other schemes are searched for as text, so no
   app can make Summit open a local file or an extension's internal page.
-- **Certificates** (#408, #480, #415). A public root must appear in both
-  Summit's Mozilla bundle and Android's enabled system authorities.
+- **A certificate that could not be verified** (#938, `Certificates.kt`; the
+  rule and the words are `src/core/CertificateWarning.h`). The page in place of
+  the site says what is wrong, and *Continue to HOST…* asks once more, for a
+  router or a network drive at home. That counts for the host and exactly this
+  certificate: in ordinary tabs for a week, listed in Settings › Security ›
+  *Accepted certificates*, in private and Tor tabs until the last of them
+  closes, in memory only. The address field shows *Not secure*. There is no way
+  on where the site allows none (HSTS), and frames and what a page embeds never
+  ask. One removed from the list is refused again once Summit restarts: the
+  engine keeps it until then.
+- **Certificates** (#408, #480, #415, #1305). On Android 14 and later a
+  public root must appear in both Summit's Mozilla bundle and Android's
+  enabled system authorities. On Android 13 the system image can lack newer
+  authorities, so Summit accepts the Mozilla bundle except for authorities
+  disabled in Android.
   When the network process starts it compares the DER certificates in the
   APK with the updatable Conscrypt module's roots
-  (`/apex/com.android.conscrypt/cacerts`, where available) and skips
-  authorities the person turned off. It writes those common roots and
+  (`/apex/com.android.conscrypt/cacerts`, where available). Where the bytes
+  differ, the same subject name and the same public key together are the
+  same authority: some are issued again, and Android 13 has the older
+  certificates of Google's roots. An authority the person turned off is
+  skipped in every copy. It writes Mozilla's copies of the selected roots and
   the Mozilla issuance cutoffs to `cache/tls-anchors.pem` (wpeview's
   `TrustAnchors`), and its native start makes that the TLS backend's default
   database (`g_tls_backend_set_default_database`, `EntryPoint.cpp`). Before,
@@ -556,7 +794,9 @@ profile format matches the compiler's.
   Select website passwords or form details to use Summit's own save and
   fill prompts in normal tabs. **Saved sign-ins** lets you review and
   remove Summit logins and passkeys. Locally saved sign-ins use Android
-  Keystore. The sync password unlocks the encrypted connection after a
+  Keystore. A list whose key is gone (Android lost it, or the profile comes
+  from a copy) is kept beside the new one as `sign-ins-old-1.bin`, and Sync
+  puts back what the vault has (#961). The sync password unlocks the encrypted connection after a
   restart. Android Autofill remains a separate service. Its credentials
   are outside the vault.
 - **Saved passwords: Android's Autofill framework** (#487), as Chrome (131 and
@@ -598,6 +838,9 @@ profile format matches the compiler's.
   **Continue** to use a provider through Credential Manager. The provider
   manages those passkeys, including verification and backup. Summit never
   imports them. Private and Tor tabs have no passkey prompt.
+  A site may use another site's passkey when that one lists it (#888,
+  [related origins](webauthn-passkeys.md)); Summit reads the list with the
+  proxy and DNS of the ordinary tabs.
 
   WebKit checks the site and supplies the actual web origin and the hash
   of its client data for both registration and sign-in. Only explicit
@@ -609,6 +852,43 @@ profile format matches the compiler's.
   provider may decline a debug, sideloaded or Play build independently.
   Summit leaves the choice with the user and never retries with the app
   in place of the website. See the [emulator test](../tests/android-passkeys/README.md).
+- **Sign-in by HTTP** (#800, `browser/HttpSignIns.kt`,
+  `ui/HttpSignInDialog.kt`). A server or proxy that asks for a name and
+  password (Basic, Digest) gets a question over the tab that loads from it,
+  with the rules and words of `src/core/HttpSignIn.h`: it names the server
+  that asks, and says when the connection is not encrypted. A picture or
+  frame of another site gets no question. A tab behind asks when it is shown;
+  a proxy's question shows over any tab of the same kind, because the engine
+  asks once for all of them. The engine has six connections to a server, and
+  a tab that asks keeps its own: when enough of them wait behind it, a tab
+  of the same server and session shows one of their questions after two
+  seconds without its own (#1236). **Cancel** or Back shows the server's own page,
+  and the tab does not ask for that server again until it loads a page after
+  another touch or key. A name and password in an address only fill in the
+  question of that very server. Nothing is saved: the engine keeps an answer
+  until Summit ends, private and Tor tabs for themselves.
+- **Links for other apps** (#815, `browser/ExternalLinks.kt`,
+  `ui/ExternalLinkDialog.kt`). `mailto:`, `tel:`, a meeting's link and
+  Android's `intent:` links open another app after a question that names the
+  site and the app, with the rules and words of `src/core/ExternalLinks.h`.
+  **Always allow** holds for that site and kind of link, only after a tap; it
+  is in **Settings › Site permissions**, and private and Tor tabs do not offer
+  it. A page that tries by itself gets one question. Only apps that say they
+  open links from web pages are found (`BROWSABLE`). Of an `intent:` link
+  (`src/core/AndroidIntent.h`) Summit takes the address, the app's package and
+  the web page to load when no app opens it, nothing else: not which part of
+  an app, not an action, extras or another intent.
+- **Share buttons of websites** (#816, `browser/PageShare.kt`, `ShareJni.cpp`).
+  `navigator.share()` opens Android's share sheet with the page's title, text,
+  address and files, only after a tap in the page that is on screen. The page
+  hears that it was shared when an app was chosen, and an error when the sheet
+  was closed. Files stay in memory for the app that gets them
+  (`browser/SharedFiles.kt`), also from private tabs.
+- **Import and Export bookmarks** (#823, `browser/BookmarkFiles.kt`): the menu
+  at the top of the Bookmarks list. Export writes `bookmarks.html` for every
+  browser where the person says; Import reads such a page or Chrome's
+  `Bookmarks` file into "Imported from …" in Other Bookmarks, as on the other
+  platforms (docs/bookmarks.md).
 - **Containers and profiles** (#548). In the page menu choose **New
   Container Tab…**, or hold a link and choose **Open in container…**.
   Personal, Work, Banking and Shopping each have their own cookies, storage,
@@ -616,9 +896,18 @@ profile format matches the compiler's.
   Popups and links opened in a new tab inherit the container. Choose
   **Outside containers** for a link to open with the profile's regular
   cookies. Private tabs, including Tor and off-the-record visits, never use
-  a container's persistent store. History, bookmarks, permissions and
-  network settings belong to the profile. Clear Browsing Data, Forget and
-  clear on quit cover every store in it, including unopened containers.
+  a container's persistent store. Bookmarks, permissions, Android autofill
+  and network settings stay shared.
+  - In **Settings › History and data › Own history**, switch on a container
+    to give it an empty history. Its address suggestions, typed redirects and
+    often visited sites use that history. Sync skips its history and open
+    tabs. Extensions see only the shared history. The list of recently closed
+    tabs stays shared.
+  - **History** shows all visits by default. Filter it to clear just one
+    history. Clear Browsing Data, Forget This Site and clear on quit include
+    unopened containers. Turning the switch off offers Merge, Delete or Cancel.
+    The shared core saves each history under the profile’s
+    `Containers/<number>/own.json`. Earlier versions only use shared history.
   - In **Settings › Profile › Manage**, create another profile or choose
     one to switch to. **Switch and quit** saves the old profile, applies
     its clear-on-quit choices and closes private tabs. Reopen Summit to
@@ -631,9 +920,17 @@ profile format matches the compiler's.
     The same key keeps the profile's Sync vault unlocked after Android
     ends Summit, until Lock or Disconnect ([Sync](sync.md#manage-the-vault)).
     Container tabs share their profile's sync choices and sign-ins.
+    The cross beside a profile deletes it (#826), but not the default one or the
+    one in use: its folders, its preferences and its key in Android Keystore.
+    What it kept on a sync storage stays. `profiles.json` notes it under
+    `deleting` until nothing is left, so the next start finishes a deletion
+    that was cut short.
     The shared `BrowserProfiles` registry
     supplies the identifiers. Android downloads published to the system's
     Downloads folder and device permissions remain shared.
+  - The Android instrumentation test for #1318 uses a temporary profile.
+    With the x86_64 debug and test APKs installed on an emulator, run
+    `adb shell am instrument -w -e class works.airos.summit.browser.ContainerHistoryTest works.airos.summit.test/androidx.test.runner.AndroidJUnitRunner`.
   - For a manual test, write different persistent cookies and local storage
     values on the same site outside containers and in Work and Banking.
     Check a popup, discard and reopen a tab, restart Summit and verify all
@@ -709,7 +1006,10 @@ profile format matches the compiler's.
   mode offers only chosen sites (default), unfamiliar sites or every site.
   A bookmark or visits on two days make that host familiar (#517). Private
   tabs follow explicit saved choices without the history and bookmark
-  exceptions. The profile's `hardenedEverywhere`, `hardenUnfamiliar` and
+  exceptions. Tor tabs are always hardened: neither Settings nor a site's choice
+  reaches their context (`Hardened.torContextCreated`, `applyTorPageSettings`),
+  and the shield says so.
+  The profile's `hardenedEverywhere`, `hardenUnfamiliar` and
   each site's `hardened` / `hardenedOff` are shared
   with air/OS and Linux; `Hardened.kt` gives them to each context
   (`webkit_summit_hardened_set_site_policy`, through `FingerprintingJni.cpp`),
@@ -725,36 +1025,61 @@ profile format matches the compiler's.
 - **Clearing and forgetting** (#529, as air/OS and Linux; `PrivacyJni.cpp`,
   `Privacy.kt`, `PrivacySettings.kt`). Settings › History and Data ›
   *Clear Browsing Data…* (also History's *Clear*) clears the last hour, 24
-  hours, 7 days, 4 weeks or all of history, cookies and site data, the cache
-  and the downloads list. The profile's backup copies are scrubbed after it
-  is saved (`Profile::ScrubBackups`). A time range removes cookies set or
-  replaced in that period, including third-party cookies (#541). Reading a
-  cookie leaves its date alone. Older profiles have undated cookies, which
-  a time range keeps and clearing all time removes. Rebuild the dependencies
+  hours, 7 days, 4 weeks or all of history and form values, cookies and site
+  data, the cache and the downloads list. Form values (#1321), which Summit for
+  Android keeps while *Addresses and form history* is synced, go by when they
+  were last used, also once sync is off, and from the other devices while it is
+  on: the dialogs and the quit choice say so. The profile's backup copies are scrubbed after it
+  is saved (`Profile::ScrubBackups`) and get the tabs open now. The engine's
+  icon database keeps each page's address beside its icon and no time, so it is
+  emptied whole with any range, *Forget This Site…* and a page removed from the
+  history, as on Linux; the icons come back with their pages. The cache goes
+  whole too. Cookies and website data of a time range go by site (#1007,
+  `core/SiteForgetting.h`): a site first used within it loses all of them with
+  its sign-ins and permissions, one used before keeps all, as does one kept
+  signed in; *Also for sites you already used before* clears those too. When a
+  site was first used comes from the history and from the dates of its cookies.
+  Reading a cookie leaves its date alone (#541). Older profiles have undated
+  cookies, whose sites count as used before. Rebuild the dependencies
   for libsoup patch 0006 before rebuilding the engine. It stores the last
   write in the previously unused `moz_cookies.lastAccessed` column in Unix
   microseconds. The shield's *Forget This Site…*
-  removes the registrable domain's cookies, data and cache, history,
-  downloads, saved choices of each of its hosts, permissions and http
-  allowance, and loads its normal tabs again (as Linux: the pages would
-  otherwise store what they read again).
+  removes the registrable domain's cookies, sign-ins, data and cache, history,
+  form values last used there, downloads, saved choices of each of its hosts, permissions and http
+  allowance. The site's pages end first (`SiteStopping.kt`, as Linux's
+  `SiteStopping.cpp`): the processes of its normal tabs, its frames in other
+  sites' pages, the pages kept for Back and its service workers. A page that
+  shares its process with another site's page gets an empty one instead. Then
+  the tab on the screen and the frames load again; the other tabs load when
+  they are shown.
+  Clearing the history (a range too, by an extension, or as Summit quits)
+  empties Back and Forward of the open and the sleeping normal tabs (#915);
+  Forget This Site does it in tabs whose list leads to the site. The page that
+  shows stays (`Browser.clearTabLists`).
 - **Clearing when Summit quits**: Settings › *When Summit quits, clear*
-  history, cookies and site data, the cache and/or the downloads list; sites
+  history, form values (a choice of its own, off at first), cookies and site
+  data, the cache and/or the downloads list; sites
   set to *Stay signed in* in the shield keep their cookies and data. Android
   has no quit, so it follows Firefox for Android (*Delete browsing data on
   quit*, which adds *Quit* to the menu) and Brave for Android (*Clear data on
   exit*, which counts swiping the app away): while something is chosen the
   page menu has **Quit**, and removing Summit from the recent apps counts
   too. Closing the last tab does not (a home tab opens, as before), nor does
-  Android ending a background Summit. Quit hides the task at once and ends
-  the process once the engine finished (at most 10 s). For the recent apps a
-  service that runs only while something is chosen (`QuitWatch`,
-  `stopWithTask="false"`) gets `onTaskRemoved`; Android has already ended the
-  engine's processes then, so history and downloads go at once and the rest
-  is written to `profile/clear-on-quit.json` and cleared as Summit next
-  starts, before its tabs load (also for a Quit cut short). Android stops
-  services a few minutes after an app went to the background: a removal
-  after that is not seen.
+  Android ending a background Summit whose window it brings back. Quit hides
+  the task at once and ends the process once the engine finished (at most
+  10 s). For the recent apps a service that runs only while something is
+  chosen (`QuitWatch`, `stopWithTask="false"`) gets `onTaskRemoved`; Android
+  has already ended the engine's processes then, so history and downloads go
+  at once, Summit ends its process too, and the rest goes as it next starts. While something is chosen,
+  `profile/clear-on-quit.json` says so from the start on (`core/QuitClearing.h`,
+  #819): after a crash, a forced stop, an update, a Quit cut short or a removal
+  that Summit was not told of (Android stops services a few minutes after an
+  app went to the background), all of it is cleared at the next start, before
+  the tabs load: ordinary tabs wait for the cookies and site data to go
+  (`Browser.loadWaiting`), say so after ten seconds, and never load before. How
+  the last process ended is Android's own record (`ApplicationExitInfo`). Debug
+  builds: `setprop debug.summit.clearing` with `delay8000`, `never` or
+  `delay8000,nohold` to try it.
 - **Bounce tracking** (#326): Settings › *Forget sites that pages only
   bounce through* (on), as Linux's: a site a main-frame navigation went
   through to another site without a tap (server redirect, a page that moved
@@ -781,25 +1106,38 @@ profile format matches the compiler's.
   157 / 216 / 573 µs for the whole decision; the same work natively takes
   about 4 µs. The
   shield's *Remove tracking parameters from links* keeps a site's
-  parameters (not in private tabs, #463). *Copy Clean Link* in the page
-  menu and the link menu, and *Share*, give the address without any listed
-  parameter (`clean-urls` too).
+  parameters (not in private tabs, #463). *Copy Address* and
+  *Copy as Markdown* in the page menu, the link menu and *Share* follow one rule
+  (#822): without any listed parameter (`clean-urls` too) while Settings ›
+  *Remove tracking parameters* is on, always from private tabs. *Copy Original
+  Address* is there where they differ, and *Copy Clean Link* while the setting is
+  off.
 - **HTTPS-Only** (#343): Settings › *Always use HTTPS*, and the shield's
   *Only HTTPS* per site (on where Settings is off, or off where it is on).
   A main-frame http navigation goes to its https address instead, except
   for the local network (single-label, `.local` and similar names,
   addresses) and onion sites; when that fails (not a bad certificate: its
   own page), *This site doesn't offer a secure connection* offers
-  *Continue to the http Page*, which allows http on the registrable domain
+  *Continue to the http Page*, which allows http on that host
   until Summit's process ends. In private tabs Settings' HTTPS-Only applies
   even where a site turned it off; a site's *Only HTTPS* applies there too.
-  Tor tabs are left to Tor.
+  A form is not sent over http, and a site whose https address keeps
+  redirecting to http is not followed: the page asks. The rule is shared
+  (core/HttpsOnly.h). In Tor tabs HTTPS-Only is always on, as on air/OS, and
+  only onion sites are left alone; *Continue* there counts in Tor tabs alone,
+  until the last one closes ([tor-windows.md](tor-windows.md)). Files asked for
+  with *Download link* and the like go over https first too (SecureFile, there):
+  where HTTPS-Only counts, a question names the host before anything goes over
+  http, also when the server sends the file on to an http address; elsewhere
+  http follows after three seconds without an answer.
 - **Block scripts** (#319): the shield's *Block scripts* turns JavaScript
   off for a site's pages (`WebSettings.setJavaScriptEnabled`, wpeview's
   `enable-javascript`, set as each navigation is decided and on back,
   forward and reload), as Linux. It raises protection, so private tabs keep
   it. Extension pages keep their scripts. Error pages use links, not
-  scripts, so they work on such sites.
+  scripts, so they work on such sites. Summit's own pages in a tab have an
+  address of their own under the site's (`browser/OwnPages.kt`); their buttons
+  count only on the page that is shown.
 - **The shield's site switches** (normal tabs): Fingerprinting protection,
   Remove tracking parameters from links, Block scripts, Only HTTPS, Stay
   signed in, and Forget This Site…; each applies as the page loads again.
@@ -827,11 +1165,24 @@ profile format matches the compiler's.
   Downloads › *Record where downloads came from*); `downloads.open()` of a program,
   package, script or HTML file asks first, naming its site
   (`core::RiskyToOpen`). The Open button in the pane uses the same check.
-- **Proxy** (#484): Settings › Network › Proxy: the network's proxy (Android's Wi-Fi
+- **Proxy** (#484; one that refuses https: [as on Linux](linux.md), #853): Settings ›
+  Network › Proxy: the network's proxy (Android's Wi-Fi
   proxy, `ConnectivityManager.getDefaultProxy`, followed when it changes; a
   PAC address is not), none, or manual HTTP/HTTPS/SOCKS 5 with exceptions
   (the profile's `network.proxy`, as Linux's Preferences). An extension's
-  `proxy.settings` takes precedence; Tor tabs keep Tor.
+  `proxy.settings` takes precedence; where it names no proxy that can be followed,
+  the tabs keep the one of Settings. Tor tabs keep Tor.
+  Every session uses the network settings and always knows its proxy: it is set
+  right after the session is made. After a start, pages wait for an extension
+  that had set one (`extensions/proxies` notes that) until it has started or
+  failed to; after 20 seconds the page says so and offers to load without it. A
+  proxy script in the profile is not run: pages do not load, and their page has a
+  button to these settings.
+- **Entries that are not taken** (#839): `EntryField` (`ui/PanelComponents.kt`)
+  says why in a sentence under the field and speaks it, again at each try, and
+  the field keeps the focus: proxy, secure DNS, filter lists, an extension's
+  sites, sites without fingerprinting protection, a new profile's name. The
+  sites to keep awake are checked when the field is left.
 - **Secure DNS** (#484): Settings › Network › Secure DNS: Off, Automatic (DNS over
   HTTPS when the network's name server is a provider Summit knows, its
   servers from `ConnectivityManager`, followed when the network changes),
@@ -858,6 +1209,38 @@ profile format matches the compiler's.
   of timed ones, and has Allow/Block, Remove and Remove All. Screen sharing
   and clipboard answers are never saved (the profile takes only
   `SitePermissionNames()`).
+- **Camera and microphone** (#832): the app's own process opens them
+  (`RendererCapture.java`: Camera2, and `AudioRecord` with the voice
+  communication source, which takes the sound of the speaker out) and writes
+  the pictures and the sound to a socket for the web process of the page
+  (`IWPEServiceHost.openCapture`). There `CaptureDevices.cpp` has them as
+  GStreamer elements and devices, so the engine's capture code is Linux's.
+  The page is asked about first: site permission, then Android's own.
+  - To check a phone, serve `tests/fixtures/android-video-call.html?devices`
+    on localhost or HTTPS. Allow camera and microphone and make a sound.
+    Two local WebRTC peers check the received audio and decoded frames
+    with each camera. No recording is saved.
+  - Cameras are listed front ones first, with their side in the name and in
+    `facingMode` (`"user"`, `"environment"`), at the sizes that the camera has
+    up to 1920 x 1088. Pictures turn with the device. The picture's turn
+    goes beside it as a number; nothing is copied to turn it.
+  - Android gives a camera to one client. The page that asked last has it; the
+    one before continues when that one ends.
+  - Leaving Summit pauses the camera. It resumes when Summit returns.
+    Picture in Picture counts as foreground.
+  - With notifications enabled, an active microphone continues when the
+    screen turns off or another app opens (#986). A microphone foreground
+    service shows **Microphone in use** and **Stop Microphone**. It names
+    the site only for a single ordinary tab. Private, Tor and off-the-record
+    calls stay anonymous. Stop ends microphone use across all tabs and
+    blocks another request until the next interaction with Summit.
+    Without notification permission, or if the service cannot start,
+    leaving Summit silences the microphone. Capture started in the
+    background is silent until Summit returns.
+  - A mark in the address field and in the tab lists says that a page uses
+    them; pressing it in the address field stops both at once.
+  - Web processes in Android's isolated mode get neither: the app can't
+    tell yet whether the page that asks has the permission.
 - **Preloading** (#416): `<a ping>` is off for every page (the engine's
   `SummitWebPagePreferences`, shared with air/OS). Settings › *Preload pages
   and connect to sites ahead of time* (the profile's `preloadPages`) turns
@@ -961,9 +1344,40 @@ and back/forward list, and loads again when it is shown. A page playing
 sound is not discarded. Only the shown page has a surface;
 the engine treats the others as hidden, so they stop painting and their
 timers and animation frames are throttled. Android's memory pressure
-(`onTrimMemory`) discards every page but the shown one. After five minutes
+(`onTrimMemory`) discards every page but the shown one. That Summit's window
+is hidden (`TRIM_MEMORY_UI_HIDDEN`) is no pressure and discards nothing;
+about a minute later Android says that Summit is in the background, and they
+go (#1135). After five minutes
 in the background, Summit discards that one too, so an idle Summit holds no
 page processes.
+
+**Many tabs at once** (#1301). A new page stays for 30 seconds, whatever the
+limit. Each page needs one of the 40 services that run web processes
+(`MAX_AUX_PROCESSES`), and extensions' workers need some too. So
+`TabMemory.kt` sets a ceiling of eight pages over the limit:
+
+- Tabs that an extension opens in the background above it wait
+  (`Browser.loadsLater`). They load one after the other as pages go, which
+  happens ten seconds after their start once they have loaded. Meanwhile
+  extensions see them as unloaded tabs. An unloaded tab has another
+  identifier for extensions, as before.
+- When the person opens many tabs, the longest unused pages above the ceiling
+  go before their 30 seconds are over. They are asked for a changed form first.
+- With six services left or fewer, one more page goes for each tab that is
+  opened in front, without being asked.
+
+The engine takes 256 requests from extensions at a time. More `tabs.create()`
+calls in the same moment fail with "Too many browser requests are pending".
+
+When the web process of the shown page ends unexpectedly, the tab says "This
+page stopped". WebKit then reports the progress 0, which is not a load: the
+button offers Reload, not Stop. The notice goes with Reload and as soon as
+another address is entered (#1284).
+
+**Freeze tabs left in the background for 5 minutes** (#1105, Settings ›
+Tabs and appearance) pauses work in hidden pages while Summit is in front.
+Their scripts resume when shown, with their state intact. See
+[tab freezing](tab-discarding.md) for the exceptions and measurements.
 
 **Memory Saver** (#735, Settings › Tabs and appearance) unloads tabs sooner,
 by the shared rules ([tab discarding](tab-discarding.md)) with a phone's
@@ -976,6 +1390,78 @@ a form the person typed in, or that plays sound or records, stays; so it does
 when Android says that memory is low while Summit is in front
 (`Browser.onTrimMemory`), and when more pages are open than the device keeps
 (`maxLivePages`, `enforcePageBudget`): then another page goes.
+
+### Pull to reload (#969)
+
+Pulling a page down at its top loads it again: a sign comes out from under the
+toolbar, and from the mark on (120 dp of the finger's way) the page loads when
+the finger leaves. The engine reports the drag
+(`webkit_summit_web_view_set_overscroll_handler`), and only one that the page
+leaves alone: not when the page cancels its touches, when `touch-action` or
+`overscroll-behavior` rules it out, when a scroller under the finger can still
+scroll up, or when a second finger comes. Summit adds: not in full screen and
+not while text is selected (`src/core/PullToReload.h`). A completed pull checks for
+unsent form changes in an isolated world and asks before discarding them.
+It then uses the same command
+as Reload, so a page that came from a form asks first (#912). **Settings ›
+Tabs and appearance › Pull down to reload** turns it off; with an engine that does not report
+drags neither the gesture nor the switch is there.
+
+### Automatic Picture in Picture (#719)
+
+**Settings › Autoplay and video › Automatic Picture in Picture** (off by
+default) keeps a playing video with sound, or a video call, in view when its
+tab is left. Which videos count is core's (`src/core/AutoPictureInPicture.h`,
+[Picture in Picture](picture-in-picture.md)). Over another tab it is a small
+picture that can be dragged; a tap goes back to the tab. When Summit itself is
+left, Android's Picture in Picture window takes over, with Play or Pause.
+**⋮ › More** turns it off for one site. `browser/PictureInPicture.kt` holds the
+state; the engine sends the video's pictures, also of a hidden page
+(`WebPage.enterPictureInPicture`). While Android's window shows, the browser
+keeps the size it had, so the page does not lay out again. A tab in the
+picture is not unloaded. With **Lock private tabs when you leave Summit** on, a
+private tab's video does not go to Android's window, and private tabs lock when
+another video does.
+
+### Touch scrolling, zoom and video in a canvas (24 December 2026)
+
+- **`scrollend` (#861).** A page gets one `scrollend` for each touch, after the
+  glide, or when the finger lifts without one. Each movement of the finger used
+  to end a short animation of its own, and each end was reported. The view
+  tells the engine when a touch begins and ends (`WPEWebViewPlatform.cpp`), and
+  the scrolling thread holds the event back until then
+  (`ScrollingEffectsController`).
+- **Zoom (#989).** `WebPage::fitPageToViewSummit()` fits a page to the view.
+  When only the view's size changes (keyboard, turning the phone, toolbars), a
+  page that the reader zoomed keeps that zoom and its place. A page at its first
+  scale is fitted again.
+- **`initial-scale` (#990).** A page opens at the scale its viewport tag names,
+  also when the tag gives a width, but never smaller than the whole width.
+- **Ended video in a canvas (#987).** GStreamer wraps texture uploads in a timer
+  query for its debug log. On a Mali-G52 that query fails, and Summit took its
+  GL error for one of its own and threw the picture away. The contexts of
+  Summit's picture pools make no timer queries now
+  (`GStreamerVideoFrameConverter.cpp`).
+- **Media Source and seeks (#987).** An ended Media Source video gave a canvas
+  nothing, nor did any video while it jumped to another place. At its end the
+  engine takes a Media Source video's whole player down, and a jump flushes it;
+  either way MediaCodec's texture goes. The copy that an ended file gets is now
+  made before both (`replaceDecoderTextureWithCopy()`), never within a flush:
+  while one runs, MediaCodec's decoder can wait for ever for the end of a stream
+  that nobody reads.
+
+Measured on a POCO C95 Pro, an arm64 build of main at 7c4ebc01 with these changes:
+
+| | Before | Now | Chrome 159 |
+|---|---|---|---|
+| `scrollend` for one slow drag | 49 to 51 | 1 | 1 |
+| Scale after zooming, then keyboard and turning | 1.56, then 1.00 | 1.53, stays 1.53 | 1.81, stays 1.81 |
+| Opening scale of `width=600,initial-scale=2` | 0.6 | 2 | 2 |
+| Ended VP8 file, reads with a picture | none | all | all |
+| Playing VP8 file, GPU canvas, reads with a picture | 235 of 248 | 288 of 288 | 360 of 360 |
+
+On a page with scroll snapping Summit still goes back to the section it came
+from where Chrome goes on to the next one (#793).
 
 ### Dark Pages (#739)
 
@@ -1149,6 +1635,11 @@ How it fits together on WPE:
   costs no web process, reported with its address and title as air/OS's
   `SetBrowserTabDiscarded` does. The page budget leaves a page made in the
   last 30 s alone.
+  Placeholders are made once the first extension of a run is loaded, right
+  before it (`Extensions.tabsWanted`, #1283). Without extensions there are
+  none: each is a page of the engine, 1.3 ms of the main thread on a POCO C95
+  Pro, and every start made one for each tab. With 301 tabs the main thread
+  worked 914 ms in the first 8 s of a cold start, and 520 ms now.
 
 Installed extensions load four at a time at startup (the engine holds at
 most eight packages being prepared; loading all at once left the ninth and
@@ -1207,6 +1698,21 @@ for those three). Still to do:
    whose native part is macOS or iOS code, has no Android counterpart, as
    on air/OS. Safari web extensions themselves install from an `.ipa` or a
    zipped `.app` (`docs/extension-crx.md`).
+
+## Uploading a folder (#887)
+
+A `webkitdirectory` field opens Android's folder picker. Summit counts
+the documents on a worker and asks before copying files into the tab's
+upload cache. The question names the host of the requesting frame when
+available. Hidden entries and directory cycles are skipped. The limit
+is 50,000 files. Closing the tab removes the copies.
+
+For a single directory dropped onto a page, Summit checks that the
+target takes drops or is a folder field. The system picker opens at
+the dropped document so the person can grant access to its children.
+This requires a drag source that advertises Android's directory MIME
+type. The drop targets the top document. The page gets a directory
+entry or a list of files with paths relative to the chosen folder.
 
 ## Isolated renderers
 
@@ -1315,9 +1821,8 @@ sooner.
 Downloads, file uploads (picked in Android's document picker), a
 WebExtension (content script, background messages, storage) and Tor
 tabs worked in isolated renderers. Printing is not available on
-Android in either mode. Camera and microphone could not be checked:
-the engine has no capture devices on Android in either mode
-(`enumerateDevices()` is empty and `getUserMedia()` never answers).
+Android in either mode. Isolated renderers have no camera and no
+microphone (#832).
 
 Engine changes for isolated renderers, all Android only:
 
@@ -1345,6 +1850,14 @@ Engine changes for isolated renderers, all Android only:
   image directly instead of copying it into a canvas-sized buffer
   first. Per Aquarium frame the renderer's main thread went from 39 to
   32 ms and the GPU process's GL thread from 23 to 22 ms.
+- WebCodecs. `VideoDecoder` asked for the display, which an isolated
+  renderer lacks, and the engine's assertion ended the process. Without
+  a display it now decodes in software, into memory: VP8, VP9 and H.264
+  in the bundled decoders. AV1 and HEVC have only MediaCodec's, which
+  isolated processes cannot use, and are reported as not supported.
+- IPC, for ordinary renderers too. A malformed message header closes the
+  connection and ends the web process it came from (`ConnectionGLib.cpp`).
+  The log says "refused a message with a bad header".
 
 What still keeps isolation opt-in:
 
@@ -1366,7 +1879,28 @@ What still keeps isolation opt-in:
   draw it on the GPU. Only drawing canvases in the GPU process (WebKit's
   remote canvas, not built for WPE) would close that gap.
 
-Isolation stays opt-in, in debug builds only.
+For matched device runs after staging the engine, run
+`./gradlew :app:assembleRelease :app:assembleIsolated` in `android/`.
+The `isolated` variant inherits release optimization and enables isolated
+renderers before starting WPE. It is for device testing only. The Play
+and sideload builds still use ordinary renderers. Use a test device and
+sign both APKs with the same test key. They share an application ID, so
+install one at a time and use the same profile conditions.
+
+Immediately after loading a page, run
+`tools/android/check-renderers.py isolated` or
+`tools/android/check-renderers.py release` from the repository root
+with `ANDROID_SERIAL` set. The isolated check needs readable thread
+status files and the startup logs for each renderer.
+
+On December 29, on the Android 16 x86_64 emulator, the optimized
+candidate had three distinct isolated renderer UIDs. All 81 threads
+sampled had no-new-privileges and seccomp filtering. Each renderer
+logged filter installation. Network and GPU services kept the app UID.
+The ordinary build used the app UID for its renderers. Both builds
+returned green from a WebGL pixel read on a loopback page. This check
+measures neither frame rate nor power use.
+
 [Issue #708](https://github.com/airos-works/summit/issues/708) tracks enabling
 it by default in release builds and the performance targets above.
 
@@ -1382,7 +1916,9 @@ name, and says where the frame goes.
 - *GPU process.* For a canvas whose renderer asked for it, it copies each
   finished frame into a hardware buffer of a small pool, sends the buffer
   (once) and the frame (context, version, draw fence) to the UI process,
-  and then answers the renderer with the version alone. A buffer is drawn
+  and then answers the renderer with the version, opacity and a duplicate
+  draw fence. The renderer uses the fence for [WebGL pacing](linux.md#webgl-in-the-gpu-process-475)
+  without receiving the hardware buffer (#783). A buffer is drawn
   into again only after the UI process gave it back, behind the display's
   release fence. With no free buffer, a context the copy cannot serve
   (straight alpha) or `SUMMIT_DIRECT_CANVAS=0`, it answers with the
@@ -1625,6 +2161,81 @@ without the #306 engine changes gave the same score as the median of the
 three repetitions for every URL. The first-pass percentages above include
 all twelve original results.
 
+### Checking paused video (#1285)
+
+MediaCodec uses one external texture for successive pictures. Its sync
+metadata tells the decoder to update that texture. Treating the metadata
+as a GL fence left the previous picture on screen after a seek. The sink
+now asks for the preroll picture on GStreamer's GL thread before handing
+it to the compositor. Only preroll waits, for up to 100 ms on the streaming
+thread. Playback keeps its usual path.
+
+To check, make two 25 fps clips in a temporary folder with a copy of
+`tests/fixtures/android-paused-video.html`. Each picture has its own color.
+
+```sh
+python3 - <<'PY' | ffmpeg -f rawvideo -pix_fmt rgb24 -s 480x320 -r 25 -i - -c:v libx264 -preset ultrafast -pix_fmt yuv420p -level 3.0 -g 25 -crf 12 -movflags +faststart jump.mp4
+import sys
+for i in range(400):
+    color = bytes((30 + 46 * (i % 5), 30 + 46 * (i // 5 % 5), 30 + 13 * (i // 25)))
+    sys.stdout.buffer.write(color * (480 * 320))
+PY
+ffmpeg -i jump.mp4 -c copy -movflags +frag_keyframe+empty_moov+default_base_moof mse.mp4
+```
+
+Serve the folder on localhost. Open the page, then open it with `?mse`.
+Compare the screen with the reference strip and check that the time label
+changes at each of the 16 seeks. A canvas read can itself update the video
+texture and hide a failure.
+
+### Checking streaming and offscreen video
+
+Serve `tests/fixtures/android-mse-switch.html` beside these clips (#1190).
+
+```sh
+for size in 320x180 640x360
+do
+    ffmpeg -f lavfi -i "color=blue:size=$size:rate=25" -f lavfi -i anullsrc=r=48000:cl=mono \
+        -t 2 -c:v libx264 -preset ultrafast -level 3.0 -g 10 -pix_fmt yuv420p -c:a aac \
+        -movflags +frag_keyframe+empty_moov+default_base_moof "$size.mp4"
+done
+```
+
+Each of 200 starts seeks across a resolution change as soon as metadata
+arrives. Check the progress from outside the page. A blocked main thread
+cannot report its own timeout. With `?report=run1`, each step also POSTs
+its result prefixed with `run1` to `/report`.
+
+For #1251, serve `tests/fixtures/android-video-suspend.html` alongside
+`seek.mp4` from the ten-player test below. It scrolls four muted players
+out of view for 13 seconds, then checks that all four resume. Use
+`?report` for one progress report per second. Check Android's media log
+for the decoders used. A pass with software decoding only exercises the
+fallback path.
+
+For the repeated page loads in #1251, open the same page with
+`?reload&report` in Summit and Chrome. Keep it in the foreground without
+scrolling. Each of ten loads requests four muted videos with only the
+first in view. The visible video must keep playing across the ten-second
+offscreen timeout. A hidden player can decode its first frame without
+advancing its playback time. Sample `adb shell dumpsys media.resource_manager`
+once a second for the number of active hardware decoders. Save
+`adb shell dumpsys media.metrics` before the log rolls over and check
+the codec records for errors, especially during a flush. Navigate away
+and check that the decoders are released before stopping the app.
+If a browser uses software for the small clip, repeat with
+`size=1920x1080` in the command that makes `seek.mp4`. Use a fresh URL
+for the new clip to avoid a cached copy.
+
+To test the race with a slow decoder, run
+`python3 tests/fixtures/android-video-late.py /path/to/seek.mp4` and
+`adb reverse tcp:18415 tcp:18415`. Open `http://127.0.0.1:18415/` in a
+fresh process. The server delays the clip 8.9 seconds so the ten-second
+offscreen release can overlap codec creation. Verify a GET for the MP4
+and a slow codec allocation in logcat. After 20 seconds the page shows
+the longest interval between 250 ms heartbeats. A gap over one second
+indicates a blocked page. Without a slow codec this is a control run.
+
 ## Status and plan
 
 Done:
@@ -1676,11 +2287,85 @@ Done:
       ahead of openh264 and libvpx) and decoders. androidmedia is patched
       (`tools/android/cerbero-recipes/gst-plugins-bad-1.0`): it looked an
       encoder's level up by its profile and gave no output caps.
+      Calls carry their colour space through the encoder and the received
+      RTP frame into the decoder caps (#1028). For explicit limited BT.709,
+      patch 0013 sets the standard on MediaCodec before Surface conversion.
+      The emulator's Goldfish Surface still uses the SD matrix. When that
+      decoder offers YUV buffers, GStreamer converts them instead.
+      Its decoders get an even size: MediaCodec refuses others, and a VP9
+      call that changed to 322 x 181 went blank for good (#836).
+      A decoder without a GL display from WebKit, as in `decodeAudioData()`,
+      no longer ends the process's EGL display (#1003).
+      Android's codec service can stop answering, for every app, until the
+      device restarts. A codec that isn't there within 4 seconds is given up,
+      and the bundled software decoder takes the file over. For 5 minutes no
+      other codec is asked for, unless the late one still comes; meanwhile
+      HEVC and AV1, which only MediaCodec decodes, end with an error (#1251).
       `SUMMIT_ANDROID_SOFTWARE_ENCODERS=1` also takes MediaCodec's software
-      encoders, to try the path on an emulator (H.264 and VP8 calls pass). Two GStreamer bugs fixed on the way: the
+      encoders, to try the path on an emulator. Two GStreamer bugs fixed on the way: the
       encoder stopped at the first frame-rate change of a call, and a muted
       remote `<video>` never played (suspended before it knew it plays a
-      MediaStream).
+      MediaStream). VP8 and VP9 in calls are sent with libwebrtc's own
+      (software) encoders, which follow a sent picture that changes its
+      size (`GStreamerVideoEncoderFactory.cpp`, #811). H.264 calls and
+      WebCodecs' `VideoEncoder` (#850) use the MediaCodec encoders, or
+      openh264 and libvpx where a device has none; HEVC and AV1 are encoded
+      by MediaCodec only. The encoder element is patched too: it copies a
+      picture by the row length and plane height the codec asks for, tells
+      key frames, and starts the codec again after the end of a stream. If
+      Android's codec service dies, an encoder reports an error, and a call
+      goes on with a new one. A video and its sound go on with new decoders,
+      the picture at the next key frame (recipe patch 0007, #863).
+      A late picture of a closed decoder doesn't end the next one either, for
+      example when a site changes the quality. The
+      codec gives frames out later than it takes them, so
+      `VideoEncoderGStreamer.cpp` finds each one's timestamp again by a
+      time of its own. Key frames come when they are asked for and else
+      once an hour at most. Tried with the software encoders on the
+      emulator, and with a phone's hardware encoders for H.264 and HEVC.
+      `MediaRecorder` (#807) needs GStreamer's `uritranscodebin`
+      (`GST_PLUGINS` in `stage-engine.py`); without it the page is told that
+      nothing can be recorded.
+      A file starts at 0 and leaves pauses out (#1009): the recorder moves
+      the tracks' times where they enter it. AV1 is refused, its files stay
+      empty. After a cold start the first recording begins about two seconds
+      after `start()` on the emulator; the `start` event tells when.
+      A decoder can be set up while a jump in a stream still flushes the
+      pipeline. Then it waits for the next frame, because negotiating GL
+      memory fails in a flush, and its first picture stopped the page for good
+      (recipe patch 0011, #1190). GStreamer's core checks for a flush after a
+      pad probe as well (`gstreamer-1.0/0001`). The codec is used by one
+      thread at a time: the output loop ends before a flush or a stop. All apps
+      share the few codecs that a device has (#1251), so the decoder gives its
+      codec back at once after a final error. That is seen on the emulator
+      when a codec cannot start because no more are free; an error in the
+      middle of a video has not been provoked yet.
+      When a seek flushes the decoder, the input thread also checks the
+      source pad after each wait for a buffer (recipe patch 0014, #1281).
+      If MediaCodec has neither input space nor output, the output thread
+      may never send a buffer downstream and learn of the flush.
+      To exercise both tracks, serve `tests/fixtures/android-video-seeks.html`
+      over localhost beside a file made with
+      `ffmpeg -f lavfi -i testsrc2=size=480x320:rate=25 -f lavfi -i anullsrc=r=48000:cl=mono -t 16 -c:v libx264 -preset ultrafast -g 25 -c:a aac -movflags +faststart seek.mp4`.
+      The page waits for all ten players to start, then seeks 50 times.
+      Repeat from a cold start. A page stuck on a seek cannot even report
+      its timeout, so check the progress from outside the page too.
+      decodebin threw an error away that a demuxer raised while it was still
+      being connected: a page with a damaged MP4 file waited without end, now
+      and then (`gst-plugins-base-1.0/0001`, #1271).
+      WebCodecs' `VideoDecoder` tells MediaCodec's decoders a frame rate of
+      0/1 (unknown): they take no stream without one, and VP8, VP9, AV1 and
+      HEVC gave only "Decode error" (`VideoDecoderGStreamer.cpp`, #856).
+      A decoder that refuses the stream itself, as the emulator's VP8 and
+      VP9 decoders do for odd widths, gives way to the software decoder at
+      the first key frame.
+      A canvas, WebGL, `createImageBitmap()` and `VideoFrame` read a video
+      that MediaCodec decodes through a converter of its own
+      (`GStreamerVideoFrameConverter.cpp`, #763). Each of the last eight
+      videos keeps its running pipeline until it is unused for a while.
+      When a video ends, its decoder closes and takes its last picture with
+      it, so the page and the canvas get a copy in a texture of the player's
+      own first (`keepLastPicture()`, #876).
 - [x] WebTransport over HTTP/3, air/OS's implementation
       (`NetworkProcess/webtransport/haiku`, `USE(SUMMIT_WEBTRANSPORT)`):
       ngtcp2 on OpenSSL 3.5's QUIC TLS interface and nghttp3, built by
@@ -1853,6 +2538,15 @@ Measured on 30 November 2026:
   waits for the frame when it first paints it: X399 chart suites 8.47 ->
   10.85 (Chart.js -24 %, Perf-Dashboard -38 %), canvases drawn and read back
   correctly on NVK through zink.
+  A canvas that takes longer than 2 s for a frame (#866; Linux and Android):
+  with software drawing (GL_RENDERER names llvmpipe, softpipe, swrast or
+  SwiftShader) it keeps the picture it had, the rest of the page is drawn, and
+  the frame is shown when it is there. On a GPU the compositor still waits up
+  to 2 s and then drops that composition. The other way needs a fence that
+  tells when a frame is finished, and NVIDIA's driver (580.196.07) reports an
+  EGL fence as signaled after 5.5 to 11 s although the GPU is still drawing;
+  its GL fence is right. `SUMMIT_CANVAS_LATE_FRAMES=1` or `=0` chooses the way,
+  for tests.
   Patterns of GPU images keep their sampling (`imageSmoothingEnabled =
   false` stays pixelated) on the raster thread and in `SkiaReplayCanvas`
   (`SkiaShaderSamplingSummit.h` reads it from Skia's image shader). A lost
@@ -1874,7 +2568,11 @@ Measured on 30 November 2026:
   again, and repaints and commits every layer before the next frame
   (`USE(SUMMIT) && !USE(TEXTURE_MAPPER)`: WPE on Android and Linux; air/OS's
   TextureMapper compositor has its own). `SUMMIT_TEST_CONTEXT_LOSS_AFTER_FRAMES=N`
-  marks the compositor's share group lost at its Nth frame. A new context
+  marks the compositor's share group lost at its Nth frame.
+  `SUMMIT_TEST_CONTEXT_LOSS_MODE=refuse-once` beside it lets the first try for
+  a new context fail, as while a driver still resets: the next try, 200 ms
+  later, starts from the layers' whole state, without the updates the page
+  committed meanwhile. A new context
   was ready 9-31 ms after the loss was found on the emulator, 5-12 ms on
   the Find N2 (Adreno); a
   canvas animated on timers, rAF, a CSS animation, a composited and a
@@ -1957,6 +2655,10 @@ Measured on 30 November 2026:
   `tests/fixtures/android-touch.html` because Summit reports `scrollY` in
   whole CSS pixels. Run `WebViewTouchTest` to check the distance from a
   slow drag and the tap and cancellation cases.
+- A long press waits for the page's answer to `touchstart` (#960). A page
+  that prevents it gets no menu, no selected text and no `touchcancel`, as
+  in Chrome. A slow handler delays the menu until it is done, since only
+  then is it known whether the page prevented the touch.
 - With the toolbars hidden, tap the top 24 dp of the page below the status
   bar to show the address bar and tab controls. `MainActivity` cancels that
   tap on the page before showing the bars. Drags, long presses, multi-touch
@@ -1973,7 +2675,10 @@ Measured on 30 November 2026:
   content inset). The page then lays out above them: fixed elements sit on
   the bottom toolbar, `innerHeight` is what can be seen, and the end of the
   page can be scrolled into sight. `100vh` is the height with the toolbars
-  hidden, as in Chrome. Pulling the page down at its top brings the toolbars
+  hidden, as in Chrome, and `100dvh` the height they leave free (#785).
+  Each change of the inset lays the page's fixed boxes out again (#782). A tap
+  between the end of the slide and that change reaches what the page shows
+  there, below its `innerHeight` (#794). Pulling the page down at its top brings the toolbars
   back, for a page that fits once they are hidden. smh.com.au, five flings
   down and five up on the POCO C95 Pro: 15-28 slow frames at 52-57 fps
   before, 5-12 at 61 fps after (Chrome 3-4; 4-5 with the toolbars never
@@ -2161,11 +2866,33 @@ Measured on 30 November 2026:
   (47 latched a second). `SUMMIT_COMPOSITOR_TRACE=1` logs each composition
   (why, how long after the last frame was shown, paint and flush times),
   `SUMMIT_TRACE_FRAMES=1` when SurfaceFlinger latched each frame.
+  To measure a compositor animation (#1331), serve
+  `tests/fixtures/android-animation.html` and compare with `#animate` added.
+  Wait for startup jobs to finish. Animation frames with no pending page
+  work skip the two page callbacks unless the inspector or FPS counter is
+  active. The web process also skips performance reports below 1/16 of a
+  frame budget. The compositor still submits the paint and flushes the
+  native fence for the consumer. Frame completion and buffer release still
+  cross processes to pace the animation and protect buffers in use.
+  After a second of compositor animation confined to the same rectangle
+  covering at most 1/64 of the view, Summit schedules at most 30 frames
+  per second. The animation clock keeps running. A scroll or page update
+  wakes the compositor immediately. Check with `#large` and `#moving` on
+  the same fixture. Both should keep the normal refresh rate.
+  On a POCO C95 Pro at 60 Hz the small pulse went from 569 to 345 ms of
+  CPU time per second and from 1,384 to 710 voluntary context switches
+  per second across Summit's processes (medians of five six-second
+  intervals, omitting the first interval after each install).
   A frame's "shown" message now goes to the web process from
   SurfaceFlinger's callback thread (the sender each frame's buffer carries,
   `summit-frame-done`), not after a hop to the UI main loop: 1 ms after the
   commit instead of 2-4, so the next frame of any animation or scroll
-  starts sooner. The rest of a video's missed refreshes are frames decoded
+  starts sooner. The UI main loop hears that a frame is shown together with
+  the release of the frame before it, once that is off the screen, so it wakes
+  up once for these two and not twice (#1331; only a view's first frame is
+  reported on its own). On a page with nothing but a small endless animation,
+  the UI thread went from 91 to 74 ms a second and all of Summit from 516 to
+  492 (POCO C95 Pro, Wikipedia with its pulsing dot, medians of 3). The rest of a video's missed refreshes are frames decoded
   late in a refresh whose painting then ends after SurfaceFlinger's
   deadline (about 8-10 ms after the previous latch); asking for the fast
   cores (UserInteractive) changed nothing.
@@ -2521,6 +3248,19 @@ Next, in order:
    on the same network with a DNS answer for wpt's names).
 3. Extensions: menu item icons are not kept across restarts (the items
    are).
-4. CI: the Android workflow builds and signs the APKs and the AAB with the
+4. For the owner, when the app goes to Google Play: the console asks for a
+   declaration of the foreground service of the type `dataSync` (Policy ›
+   App content), with a short video. Text for it: "Summit is a web browser.
+   When the person starts a download or uploads a file on a web page and then
+   opens another app or turns the screen off, this service lets the transfer
+   finish. It starts only while such a transfer runs, shows a notification
+   with its progress and a button to cancel, and ends with the transfer."
+   The video: start a large download, go to the home screen, open the
+   notification, cancel.
+   The type `mediaPlayback` needs one too: "A web page's sound goes on after
+   the person leaves Summit, with Android's media controls. The service starts
+   only while a page plays and ends when it is paused or stops." The video:
+   play a song on a page, go to the home screen, pause in the notification.
+5. CI: the Android workflow builds and signs the APKs and the AAB with the
    upload key (secrets in place, signed run 29 Nov 2026) on demand and
    nightly; watch the first scheduled runs.

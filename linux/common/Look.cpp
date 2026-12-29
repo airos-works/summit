@@ -3,6 +3,7 @@
 #include "common/Look.h"
 
 #include "common/Browser.h"
+#include "WorldScripts.h"
 #include "core/ContentBlockerService.h"
 
 #include <nlohmann/json.hpp>
@@ -42,7 +43,7 @@ constexpr const char* kMediaCardScript = R"JS((() => {
   const w = window, session = navigator.mediaSession, meta = session && session.metadata;
   const media = Array.from(document.querySelectorAll('video, audio'));
   const element = media.find(e => !e.paused && !e.muted) || media.find(e => !e.paused) || media.find(e => e.currentTime > 0) || null;
-  const videos = media.filter(e => e.localName === 'video' && e.readyState > 0 && !e.disablePictureInPicture);
+  const videos = media.filter(e => e.localName === 'video' && e.readyState > 0 && !e.hasAttribute('disablepictureinpicture'));
   let art = '';
   if (meta && meta.artwork && meta.artwork.length) {
     let best = null, bestSize = 0;
@@ -112,14 +113,21 @@ std::string Shortened(std::string text)
 }
 
 // Each page's user content manager remembers what it was given.
-using Given = std::map<std::string, std::pair<WebKitUserStyleSheet*, WebKitUserScript*>>;
+struct GivenContent {
+    WebKitUserStyleSheet* sheet = nullptr;
+    WebKitUserScript *own = nullptr, *page = nullptr;
+    bool operator==(const GivenContent&) const = default;
+};
+using Given = std::map<std::string, GivenContent>;
 
-void Release(Given::mapped_type& content)
+template<typename Content>
+void Release(Content& content)
 {
-    if (content.first)
-        webkit_user_style_sheet_unref(content.first);
-    if (content.second)
-        webkit_user_script_unref(content.second);
+    if (content.sheet)
+        webkit_user_style_sheet_unref(content.sheet);
+    for (auto* script : { content.own, content.page })
+        if (script)
+            webkit_user_script_unref(script);
 }
 
 } // namespace
@@ -127,19 +135,10 @@ void Release(Given::mapped_type& content)
 Look::Look(Browser& browser)
     : fBrowser(browser)
 {
-    // A world named only in webkit_web_view_evaluate_javascript() is gone
-    // again once that call is done, with everything its scripts left on
-    // window (the card's artwork, read a poll after its image loads). An
-    // unused user script for each world keeps both worlds alive.
-    for (const char* world : { kLookWorld, kTweaksWorld })
-        fWorlds.push_back(webkit_user_script_new_for_world("", WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
-            WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END, world, nullptr, nullptr));
 }
 
 Look::~Look()
 {
-    for (auto* world : fWorlds)
-        webkit_user_script_unref(world);
     *fAlive = false;
     for (auto& [id, window] : fWindows) {
         if (window.wait)
@@ -147,18 +146,14 @@ Look::~Look()
         if (window.poll)
             g_source_remove(window.poll);
     }
-    for (auto& [host, content] : fHosts) {
-        if (content.sheet)
-            webkit_user_style_sheet_unref(content.sheet);
-        if (content.script)
-            webkit_user_script_unref(content.script);
-    }
+    for (auto& [host, content] : fHosts)
+        Release(content);
 }
 
 Tab* Look::findTab(uint64_t id) const
 {
     for (const auto& window : fBrowser.windows())
-        if (Tab* tab = window->find(id))
+        if (Tab* tab = window->find(id); tab && !tab->mirror())
             return tab;
     return nullptr;
 }
@@ -174,7 +169,10 @@ void Look::pageCreated(Tab& tab)
 {
     if (!fHostsBuilt)
         rebuildHosts();
-    applyTweaks(tab.view());
+    // Not in Tor windows, as on air/OS: a site could tell from it that the
+    // visit is this profile's.
+    if (!tab.isTor())
+        applyTweaks(tab.view());
     g_signal_connect(tab.view(), "notify::theme-color", G_CALLBACK(+[](WebKitWebView*, GParamSpec*, gpointer data) {
         auto& look = Browser::shared().look();
         if (Tab* tab = look.findTab(GPOINTER_TO_SIZE(data)))
@@ -209,7 +207,7 @@ void Look::readBackground(Tab& tab)
         uint64_t tab;
         std::string url;
     };
-    webkit_web_view_evaluate_javascript(tab.view(), kBackgroundScript, -1, kLookWorld, nullptr, nullptr,
+    webkit_web_view_evaluate_javascript(tab.view(), kBackgroundScript, -1, HeldWorld(kLookWorld), nullptr, nullptr,
         [](GObject* object, GAsyncResult* result, gpointer data) {
             std::unique_ptr<Context> context(static_cast<Context*>(data));
             g_autoptr(JSCValue) value = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(object), result, nullptr);
@@ -304,34 +302,34 @@ void Look::rebuildHosts()
     for (const auto& [host, tweak] : fBrowser.profile().pageTweaks) {
         HostContent content;
         content.sheetSource = summit::PageTweakStyleSheet(tweak);
-        content.scriptSource = summit::PageTweakScript(tweak);
-        if (content.sheetSource.empty() && content.scriptSource.empty())
+        content.scriptSources = summit::PageTweakScripts(tweak);
+        const auto& [own, page] = content.scriptSources;
+        if (content.sheetSource.empty() && own.empty() && page.empty())
             continue;
         if (auto old = fHosts.find(host); old != fHosts.end() && old->second.sheetSource == content.sheetSource
-            && old->second.scriptSource == content.scriptSource) {
+            && old->second.scriptSources.own == own && old->second.scriptSources.page == page) {
             content = old->second;
             old->second.sheet = nullptr;
-            old->second.script = nullptr;
+            old->second.own = old->second.page = nullptr;
         } else {
             const std::string pattern = summit::PageTweakPatterns(host);
             const char* allow[] = { pattern.c_str(), nullptr };
             if (!content.sheetSource.empty())
                 content.sheet = webkit_user_style_sheet_new(content.sheetSource.c_str(), WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
                     WEBKIT_USER_STYLE_LEVEL_USER, allow, nullptr);
-            if (!content.scriptSource.empty())
-                // In the page's own world: Allow Copy changes the page's
-                // Event.prototype, which another world does not share.
-                content.script = webkit_user_script_new(content.scriptSource.c_str(), WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
+            if (!own.empty())
+                content.own = webkit_user_script_new_for_world(own.c_str(), WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
+                    WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, kTweaksWorld, allow, nullptr);
+            if (!page.empty())
+                // Allow Copy changes the page's Event.prototype, which
+                // another world does not share.
+                content.page = webkit_user_script_new(page.c_str(), WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
                     WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, allow, nullptr);
         }
         wanted.emplace(host, std::move(content));
     }
-    for (auto& [host, content] : fHosts) {
-        if (content.sheet)
-            webkit_user_style_sheet_unref(content.sheet);
-        if (content.script)
-            webkit_user_script_unref(content.script);
-    }
+    for (auto& [host, content] : fHosts)
+        Release(content);
     fHosts = std::move(wanted);
 }
 
@@ -339,9 +337,9 @@ void Look::applyTweaksToAll()
 {
     for (const auto& window : fBrowser.windows()) {
         for (const auto& tab : window->tabs())
-            if (tab->view())
+            if (tab->view() && !tab->isTor())
                 applyTweaks(tab->view());
-        if (Tab* preview = window->preview(); preview && preview->view())
+        if (Tab* preview = window->preview(); preview && preview->view() && !preview->isTor())
             applyTweaks(preview->view());
     }
 }
@@ -365,14 +363,15 @@ void Look::applyTweaks(WebKitWebView* view)
     }
     for (auto it = given->begin(); it != given->end();) {
         auto wanted = fHosts.find(it->first);
-        if (wanted != fHosts.end() && wanted->second.sheet == it->second.first && wanted->second.script == it->second.second) {
+        if (wanted != fHosts.end() && it->second == GivenContent { wanted->second.sheet, wanted->second.own, wanted->second.page }) {
             ++it;
             continue;
         }
-        if (it->second.first)
-            webkit_user_content_manager_remove_style_sheet(manager, it->second.first);
-        if (it->second.second)
-            webkit_user_content_manager_remove_script(manager, it->second.second);
+        if (it->second.sheet)
+            webkit_user_content_manager_remove_style_sheet(manager, it->second.sheet);
+        for (auto* script : { it->second.own, it->second.page })
+            if (script)
+                webkit_user_content_manager_remove_script(manager, script);
         Release(it->second);
         it = given->erase(it);
     }
@@ -381,9 +380,10 @@ void Look::applyTweaks(WebKitWebView* view)
             continue;
         if (content.sheet)
             webkit_user_content_manager_add_style_sheet(manager, webkit_user_style_sheet_ref(content.sheet));
-        if (content.script)
-            webkit_user_content_manager_add_script(manager, webkit_user_script_ref(content.script));
-        given->emplace(host, std::make_pair(content.sheet, content.script));
+        for (auto* script : { content.own, content.page })
+            if (script)
+                webkit_user_content_manager_add_script(manager, webkit_user_script_ref(script));
+        given->emplace(host, GivenContent { content.sheet, content.own, content.page });
     }
 }
 
@@ -397,8 +397,22 @@ summit::PageTweak Look::tweak(const std::string& host) const
 bool Look::changeTweak(Tab& tab, const std::function<void(summit::PageTweak&)>& change)
 {
     const std::string host = summit::PageTweakHost(tab.url());
-    if (host.empty() || tab.unrecorded())
-        return false;
+    return !host.empty() && !tab.unrecorded() && changeTweak(host, change);
+}
+
+void Look::resetTweak(Tab& tab)
+{
+    const std::string host = summit::PageTweakHost(tab.url());
+    const auto before = tweak(host);
+    if (before.Empty() || !changeTweak(tab, [](summit::PageTweak& tweak) { tweak = { }; }) || !tab.window().delegate())
+        return;
+    tab.window().delegate()->offerUndo("Reset the page tweaks of " + host, [this, host, before] {
+        changeTweak(host, [&](summit::PageTweak& tweak) { tweak = before; });
+    });
+}
+
+bool Look::changeTweak(const std::string& host, const std::function<void(summit::PageTweak&)>& change)
+{
     auto& tweaks = fBrowser.profile().pageTweaks;
     summit::PageTweak changed = tweak(host);
     const summit::PageTweak before = changed;
@@ -416,13 +430,18 @@ bool Look::changeTweak(Tab& tab, const std::function<void(summit::PageTweak&)>& 
     settingsChanged();
     // A script runs as a page starts: the site's open pages get what was
     // turned on now (what was turned off leaves them at their next load).
-    const std::string script = summit::PageTweakScript(changed);
-    if (!script.empty() && script != summit::PageTweakScript(before)) {
-        const std::string now = "window.__summitPageTweaks = false;\n" + script;
+    const auto now = summit::PageTweakScripts(changed), old = summit::PageTweakScripts(before);
+    const std::string own = now.own == old.own ? std::string() : now.own, page = now.page == old.page ? std::string() : now.page;
+    if (!own.empty() || !page.empty()) {
         for (const auto& window : fBrowser.windows())
-            for (const auto& other : window->tabs())
-                if (other->view() && !other->unrecorded() && !other->crashed() && summit::PageTweakHost(other->url()) == host)
-                    webkit_web_view_evaluate_javascript(other->view(), now.c_str(), now.size(), nullptr, nullptr, nullptr, nullptr, nullptr);
+            for (const auto& other : window->tabs()) {
+                if (!other->view() || other->unrecorded() || other->crashed() || summit::PageTweakHost(other->url()) != host)
+                    continue;
+                if (!own.empty())
+                    webkit_web_view_evaluate_javascript(other->view(), own.c_str(), own.size(), HeldWorld(kTweaksWorld), nullptr, nullptr, nullptr, nullptr);
+                if (!page.empty())
+                    webkit_web_view_evaluate_javascript(other->view(), page.c_str(), page.size(), nullptr, nullptr, nullptr, nullptr, nullptr);
+            }
     }
     return true;
 }
@@ -431,6 +450,51 @@ double Look::textFactor(const std::string& url) const
 {
     const std::string host = summit::PageTweakHost(url);
     return host.empty() ? 1 : tweak(host).textSize / 100.0;
+}
+
+std::string Look::scriptError(const Tab& tab) const
+{
+    const auto found = fTabs.find(tab.id());
+    return found != fTabs.end() && found->second.scriptURL == tab.url() ? found->second.scriptError : std::string();
+}
+
+void Look::saveSiteScript(Tab& tab, const std::string& host, const std::string& source, bool enabled, bool inPrivate)
+{
+    if (tab.unrecorded() || host.empty() || host != summit::PageTweakHost(tab.url())) return;
+    if (summit::ValidTweakScript(source) && changeTweak(tab, [&](summit::PageTweak& tweak) {
+        tweak.script = source;
+        tweak.runScript = enabled;
+        tweak.runInPrivate = inPrivate;
+    })) {
+        runSiteScript(tab);
+        return;
+    }
+    auto& current = state(tab);
+    current.scriptURL = tab.url();
+    current.scriptError = summit::ValidTweakScript(source) ? "Too many sites with tweaks." : "A script can be at most 32 KB.";
+    if (auto* delegate = tab.window().delegate()) delegate->pageTweaksChanged();
+}
+
+void Look::runSiteScript(Tab& tab)
+{
+    auto& current = state(tab);
+    const auto request = ++current.scriptRequest;
+    current.scriptURL = tab.url();
+    current.scriptError.clear();
+    const auto host = summit::PageTweakHost(tab.url());
+    const auto program = summit::TweakProgram(tweak(host), host, tab.isPrivate(), tab.isTor() || tab.offTheRecord());
+    if (!tab.view() || program.empty()) {
+        if (auto* delegate = tab.window().delegate()) delegate->pageTweaksChanged();
+        return;
+    }
+    EvaluateText(tab.view(), program, "summit-site-script",
+        [alive = fAlive, id = tab.id(), request, this](std::optional<std::string> error) {
+            if (!*alive) return;
+            auto* tab = findTab(id);
+            if (!tab || state(*tab).scriptRequest != request) return;
+            state(*tab).scriptError = error.value_or("Could not run this script in an isolated world.");
+            if (auto* delegate = tab->window().delegate()) delegate->pageTweaksChanged();
+        });
 }
 
 void Look::toggleEditText(Tab& tab)
@@ -442,7 +506,7 @@ void Look::toggleEditText(Tab& tab)
         uint64_t tab;
         std::string url;
     };
-    webkit_web_view_evaluate_javascript(tab.view(), summit::kPageTweakEditTextScript, -1, kTweaksWorld, nullptr, nullptr,
+    webkit_web_view_evaluate_javascript(tab.view(), summit::kPageTweakEditTextScript, -1, HeldWorld(kTweaksWorld), nullptr, nullptr,
         [](GObject* object, GAsyncResult* result, gpointer data) {
             std::unique_ptr<Context> context(static_cast<Context*>(data));
             g_autoptr(JSCValue) value = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(object), result, nullptr);
@@ -507,7 +571,7 @@ void Look::countHiddenElements(Tab& tab)
         std::string url;
     };
     const std::string script = summit::HiddenElementCountScript(selectors);
-    webkit_web_view_evaluate_javascript(tab.view(), script.c_str(), script.size(), kTweaksWorld, nullptr, nullptr,
+    webkit_web_view_evaluate_javascript(tab.view(), script.c_str(), script.size(), HeldWorld(kTweaksWorld), nullptr, nullptr,
         [](GObject* object, GAsyncResult* result, gpointer data) {
             std::unique_ptr<Context> context(static_cast<Context*>(data));
             g_autoptr(JSCValue) value = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(object), result, nullptr);
@@ -709,7 +773,7 @@ void Look::poll(uint64_t id)
         std::shared_ptr<bool> alive;
         uint64_t tab;
     };
-    webkit_web_view_evaluate_javascript(tab->view(), kMediaCardScript, -1, kLookWorld, nullptr, nullptr,
+    webkit_web_view_evaluate_javascript(tab->view(), kMediaCardScript, -1, HeldWorld(kLookWorld), nullptr, nullptr,
         [](GObject* object, GAsyncResult* result, gpointer data) {
             std::unique_ptr<Context> context(static_cast<Context*>(data));
             g_autoptr(JSCValue) value = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(object), result, nullptr);
@@ -775,7 +839,7 @@ void Look::mediaCommand(Tab& tab, const std::string& command)
         windowState.card = 0;
     } else if ((command == "toggle" || command == "previous" || command == "next") && tab.view()) {
         const std::string script = MediaActionScript(command == "previous" ? "previoustrack" : command == "next" ? "nexttrack" : "toggle");
-        webkit_web_view_evaluate_javascript(tab.view(), script.c_str(), script.size(), kLookWorld, nullptr, nullptr, nullptr, nullptr);
+        webkit_web_view_evaluate_javascript(tab.view(), script.c_str(), script.size(), HeldWorld(kLookWorld), nullptr, nullptr, nullptr, nullptr);
         if (command == "toggle")
             state(tab).paused = !state(tab).paused;
         // What the page did, a moment later.

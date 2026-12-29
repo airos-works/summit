@@ -39,7 +39,7 @@ void BrowserWindow::showDeviceTabs()
     }
     auto* dialog = new QDialog(this);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
-    dialog->setWindowTitle(QStringLiteral("Tabs from Other Devices — Summit"));
+    dialog->setWindowTitle(QStringLiteral("Tabs from Other Devices"));
     dialog->resize(560, 480);
     auto* layout = new QVBoxLayout(dialog);
     auto* search = new QLineEdit(dialog);
@@ -78,7 +78,7 @@ void BrowserWindow::showDeviceTabs()
         open->setEnabled(item && item->parent() && !item->data(0, kURL).toString().isEmpty());
         remove->setEnabled(item != nullptr);
     };
-    auto fill = [=, this] {
+    auto fill = [=] {
         tree->clear();
         const auto devices = browser().deviceTabs();
         const QString wanted = search->text().trimmed();

@@ -67,6 +67,9 @@ public:
             JNI::NativeMethod<void(jlong, jboolean)>("nativeSetJavaScriptEnabled", nativeSetJavaScriptEnabled),
             JNI::NativeMethod<jboolean(jlong)>("nativeGetZoomTextOnly", nativeGetZoomTextOnly),
             JNI::NativeMethod<void(jlong, jboolean)>("nativeSetZoomTextOnly", nativeSetZoomTextOnly),
+            JNI::NativeMethod<jint(jlong)>("nativeGetMinimumFontSize", nativeGetMinimumFontSize),
+            JNI::NativeMethod<void(jlong, jint)>("nativeSetMinimumFontSize", nativeSetMinimumFontSize),
+            JNI::NativeMethod<void(jlong, jboolean)>("nativeSetEncryptedMediaEnabled", nativeSetEncryptedMediaEnabled),
             JNI::NativeMethod<jboolean(jlong, jstring, jboolean)>("nativeSetFeatureEnabled", nativeSetFeatureEnabled));
     }
 
@@ -165,6 +168,23 @@ private:
     DEFINE_BOOL_SETTER_GETTER(ZoomTextOnly, zoom_text_only)
     // Summit: a site's "Block scripts" (#529).
     DEFINE_BOOL_SETTER_GETTER(JavaScriptEnabled, enable_javascript)
+
+    // Summit: the smallest text size of pages (#950).
+    static jint nativeGetMinimumFontSize(JNIEnv*, jobject, jlong settingsPtr)
+    {
+        return static_cast<jint>(webkit_settings_get_minimum_font_size(JNI::from_jlong<WebKitSettings>(settingsPtr)));
+    }
+    static void nativeSetMinimumFontSize(JNIEnv*, jobject, jlong settingsPtr, jint pixels)
+    {
+        webkit_settings_set_minimum_font_size(
+            JNI::from_jlong<WebKitSettings>(settingsPtr), static_cast<guint32>(pixels > 0 ? pixels : 0));
+    }
+
+    // Summit: protected media, off in Tor tabs.
+    static void nativeSetEncryptedMediaEnabled(JNIEnv*, jobject, jlong settingsPtr, jboolean enabled)
+    {
+        webkit_settings_set_enable_encrypted_media(JNI::from_jlong<WebKitSettings>(settingsPtr), enabled);
+    }
 
     // Summit: turns one of WebKit's features (its glib identifier, as webkit_feature_get_identifier gives it) on or
     // off for the page, for example WebRTC in Tor tabs (#357). False when WebKit has no such feature.

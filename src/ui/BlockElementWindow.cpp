@@ -23,7 +23,7 @@ std::string Elements(int32 count)
 
 BlockElementWindow::BlockElementWindow(BWindow* browser, uint64 session, const std::string& host,
     const std::vector<Candidate>& candidates)
-    : BWindow(BRect(0, 0, 440, 300), "Block Element", B_TITLED_WINDOW_LOOK, B_FLOATING_SUBSET_WINDOW_FEEL,
+    : BWindow(BRect(0, 0, 440, 300), "Block element", B_TITLED_WINDOW_LOOK, B_FLOATING_SUBSET_WINDOW_FEEL,
         B_NOT_ZOOMABLE | B_NOT_MINIMIZABLE | B_ASYNCHRONOUS_CONTROLS | B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE)
     , fBrowser(browser)
     , fSession(session)
@@ -46,7 +46,7 @@ BlockElementWindow::BlockElementWindow(BWindow* browser, uint64 session, const s
     fPreview = new BButton("block-element-preview", "Preview", new BMessage(kPreviewToggled));
     fCreate = new BButton("block-element-create", "Create", new BMessage(kCreate));
     auto* cancel = new BButton("block-element-cancel", "Cancel", new BMessage(kCancel));
-    auto* hint = new BStringView("block-element-hint", "The rule goes to My filters (Preferences › Privacy › Filter Lists…).");
+    auto* hint = new BStringView("block-element-hint", "The rule goes to My filters (Settings › Privacy › Filter lists…).");
     hint->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
     const std::string title = "Choose what to hide on " + (fHost.empty() ? std::string("this site") : fHost) + ":";
     BLayoutBuilder::Group<>(this, B_VERTICAL, 6)
@@ -117,14 +117,14 @@ void BlockElementWindow::RuleChanged()
 const char* BlockElementWindow::IdleNote() const
 {
     return ContentBlockerService::Shared().CurrentLevel() == contentblocker::Level::Off
-        ? "Blocking is off (Preferences › Privacy): the rule applies once it is on." : "";
+        ? "Blocking is off (Settings › Privacy): the rule applies once it is on." : "";
 }
 
 void BlockElementWindow::Preview(bool on)
 {
     fPreviewing = on && !Selector().empty();
     fPreviewed = fPreviewing ? Selector() : std::string();
-    fPreview->SetLabel(fPreviewing ? "Show Again" : "Preview");
+    fPreview->SetLabel(fPreviewing ? "Show again" : "Preview");
     fPreview->SetEnabled(fPreviewing || !Selector().empty());
     BMessage preview(kElementPickerPreview);
     preview.AddUInt64("session", fSession);

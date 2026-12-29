@@ -303,6 +303,7 @@
     function onEvent(e) {
         const type = e.type;
         if (type === 'scroll' || type === 'resize') return later();
+        if (!e.isTrusted) return; // the page's own events choose nothing
         if (type.startsWith('key')) return onKey(e);
         if (mode !== 'picking' || e.target !== host) return;
         e.stopImmediatePropagation();

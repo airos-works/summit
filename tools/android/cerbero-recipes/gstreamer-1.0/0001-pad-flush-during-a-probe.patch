@@ -1,0 +1,50 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Summit <summit@localhost>
+Date: Fri, 25 Dec 2026 00:00:00 +0000
+Subject: [PATCH] pad: a flush that comes during a probe ends the push
+
+A probe can link a pad to new elements. A flush that came meanwhile did not
+reach them, so a buffer or an event that was pushed on could wait there and
+nothing would wake its thread again.
+---
+--- a/gst/gstpad.c
++++ b/gst/gstpad.c
+@@ -4887,6 +4887,10 @@
+   if (G_UNLIKELY ((ret = check_sticky (pad, NULL))) != GST_FLOW_OK)
+     goto events_error;
+ 
++  /* as in gst_pad_push_event_unchecked(): a flush that came during a probe */
++  if (G_UNLIKELY (GST_PAD_IS_FLUSHING (pad)))
++    goto flushing;
++
+   if (G_UNLIKELY ((peer = GST_PAD_PEER (pad)) == NULL))
+     goto not_linked;
+ 
+@@ -5751,6 +5755,14 @@
+         pad->offset - old_pad_offset);
+   }
+ 
++  /* A probe can link this pad to new elements. A flush that came meanwhile
++   * did not reach them, so nothing would wake this thread again if one of
++   * their pads were blocked. */
++  if (G_UNLIKELY (GST_PAD_IS_FLUSHING (pad) &&
++          event_type != GST_EVENT_FLUSH_START &&
++          event_type != GST_EVENT_FLUSH_STOP))
++    goto flushed_in_probe;
++
+   /* now check the peer pad */
+   peerpad = GST_PAD_PEER (pad);
+   if (peerpad == NULL)
+@@ -5784,6 +5796,10 @@
+   return ret;
+ 
+   /* ERROR handling */
++flushed_in_probe:
++  {
++    GST_OBJECT_FLAG_SET (pad, GST_PAD_FLAG_PENDING_EVENTS);
++  }
+ flushed:
+   {
+     GST_DEBUG_OBJECT (pad, "We're flushing");
+-- 
+2.43.0

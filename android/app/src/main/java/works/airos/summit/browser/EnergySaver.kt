@@ -17,8 +17,15 @@ object EnergyNative {
   @JvmStatic external fun update(batterySaver: Boolean): Boolean
   @JvmStatic external fun unload(tabs: String, now: Long): String
   @JvmStatic external fun editedFormScript(): String
+  /**
+   * Freezes and wakes the hidden pages that are due (HiddenPages). [0]: when to look again, or 0; then the tabs that are
+   * due but were not asked for changed forms yet.
+   */
+  @JvmStatic external fun freeze(tabs: LongArray, webViews: LongArray, shown: BooleanArray, awake: BooleanArray, asked: BooleanArray, now: Long): LongArray
   @JvmStatic external fun capturing(webView: Long): Boolean
+  @JvmStatic external fun sending(webView: Long): Boolean
   @JvmStatic external fun unloadChoices(): String
+  @JvmStatic external fun unloadedText(unloaded: Int, kept: String): String
 }
 
 /**

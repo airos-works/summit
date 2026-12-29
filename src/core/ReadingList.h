@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <filesystem>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -33,6 +34,9 @@ bool IsReadingListID(std::string_view id);
 bool SameReadingListPage(std::string_view a, std::string_view b);
 // The file name of an item's offline copy ("<id>.mhtml").
 std::string ReadingListArchiveName(const std::string& id);
+// Deletes an item's offline copy in folder, and what a cut-off save of it left
+// ("<id>.mhtml.tmp", #849). Nothing for an id the Reading List did not make.
+void RemoveReadingListArchive(const std::filesystem::path& folder, const std::string& id);
 // The item of an address (fragments ignored), or nullptr.
 const ReadingListItem* FindReadingListURL(const std::vector<ReadingListItem>& list, std::string_view url);
 ReadingListItem* FindReadingListItem(std::vector<ReadingListItem>& list, std::string_view id);

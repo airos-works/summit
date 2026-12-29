@@ -326,10 +326,10 @@ void SourceView::ContextMenu(BPoint where)
     auto* copy = new BMenuItem("Copy", new BMessage(kCopySelection), 'C');
     copy->SetEnabled(!SendMessage(SCI_GETSELECTIONEMPTY));
     menu->AddItem(copy);
-    menu->AddItem(new BMenuItem("Copy All", new BMessage(kCopyAll)));
-    menu->AddItem(new BMenuItem("Select All", new BMessage(kSelectAll), 'A'));
+    menu->AddItem(new BMenuItem("Copy all", new BMessage(kCopyAll)));
+    menu->AddItem(new BMenuItem("Select all", new BMessage(kSelectAll), 'A'));
     menu->AddSeparatorItem();
-    auto* wrap = new BMenuItem("Wrap Lines", new BMessage(kToggleWrap));
+    auto* wrap = new BMenuItem("Wrap lines", new BMessage(kToggleWrap));
     wrap->SetMarked(Wraps());
     menu->AddItem(wrap);
     menu->SetTargetForItems(this);

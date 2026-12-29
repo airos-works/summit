@@ -1,0 +1,1371 @@
+diff --git a/Source/WebCore/page/DragController.cpp b/Source/WebCore/page/DragController.cpp
+index 82a9454..f56ac2c 100644
+--- a/Source/WebCore/page/DragController.cpp
++++ b/Source/WebCore/page/DragController.cpp
+@@ -1853,7 +1853,7 @@ std::pair<DragImage, RefPtr<TextIndicator>> DragController::dragImageAndTextIndi
+ 
+ #if !PLATFORM(COCOA) && !(PLATFORM(WIN) && USE(CAIRO))
+ 
+-#if PLATFORM(HAIKU)
++#if PLATFORM(HAIKU) || (PLATFORM(WIN) && USE(SUMMIT))
+ std::pair<DragImage, RefPtr<TextIndicator>> DragController::dragImageAndTextIndicatorForLink(Element& element, URL&, const String&, float)
+ {
+     // The link itself, as other elements are dragged.
+diff --git a/Source/WebCore/platform/DragData.h b/Source/WebCore/platform/DragData.h
+index 0b19b98..b38fac6 100644
+--- a/Source/WebCore/platform/DragData.h
++++ b/Source/WebCore/platform/DragData.h
+@@ -109,6 +109,9 @@ public:
+ #if PLATFORM(WIN)
+     WEBCORE_EXPORT DragData(const DragDataMap&, const IntPoint& clientPosition, const IntPoint& globalPosition, OptionSet<DragOperation> sourceOperationMask, OptionSet<DragApplicationFlags> = { }, std::optional<PageIdentifier> pageID = std::nullopt);
+     const DragDataMap& dragDataMap();
++#if USE(SUMMIT)
++    const DragDataMap& dragDataMap() const LIFETIME_BOUND { return m_dragDataMap; }
++#endif
+     void getDragFileDescriptorData(int& size, String& pathname);
+     void getDragFileContentData(int size, void* dataBlob);
+ #endif
+diff --git a/Source/WebCore/platform/win/ClipboardUtilitiesWin.cpp b/Source/WebCore/platform/win/ClipboardUtilitiesWin.cpp
+index efcb751..3e19f40 100644
+--- a/Source/WebCore/platform/win/ClipboardUtilitiesWin.cpp
++++ b/Source/WebCore/platform/win/ClipboardUtilitiesWin.cpp
+@@ -34,6 +34,7 @@
+ #include <wininet.h> // for INTERNET_MAX_URL_LENGTH
+ #include <wtf/URL.h>
+ #include <wtf/Vector.h>
++#include <wtf/text/Base64.h>
+ #include <wtf/text/CString.h>
+ #include <wtf/text/MakeString.h>
+ #include <wtf/text/StringBuilder.h>
+@@ -110,6 +111,8 @@ static bool getWebLocData(const DragDataMap* dataObject, String& url, String* ti
+     if (!dataObject->contains(cfHDropFormat()->cfFormat))
+         return false;
+ 
++    if (dataObject->get(cfHDropFormat()->cfFormat)[0].length() >= MAX_PATH)
++        return false;
+     wcscpy(filename, dataObject->get(cfHDropFormat()->cfFormat)[0].wideCharacters().span().data());
+     if (_wcsicmp(PathFindExtensionW(filename), L".url"))
+         return false;    
+@@ -512,7 +515,12 @@ String getURL(const DragDataMap* data, DragData::FilenameConversionPolicy filena
+     if (stringData.isEmpty() || (!PathFileExists(wcharData) && !PathIsUNC(wcharData)))
+         return url;
+ 
++#if USE(SUMMIT)
++    // Dropped on a page that takes no files, it opens: that needs the address.
++    url = URL::fileURLWithFileSystemPath(stringData).string();
++#else
+     url = URL::fileURLWithFileSystemPath(stringData).fileSystemPath();
++#endif
+     if (title)
+         *title = url;
+ 
+@@ -697,6 +705,14 @@ template<typename T> void getStringData(IDataObject* data, FORMATETC* format, Ve
+     if (FAILED(data->GetData(format, &store)))
+         return;
+     auto characters = unsafeMakeSpan(static_cast<const T*>(GlobalLock(store.hGlobal)), ::GlobalSize(store.hGlobal) / sizeof(T));
++#if USE(SUMMIT)
++    // Up to the end of the text: the memory is as large as it was asked for or
++    // larger. (The handle can't be locked when it's empty.)
++    if (!characters.data())
++        characters = { };
++    if (auto end = std::ranges::find(characters, T { }); end != characters.end())
++        characters = characters.first(end - characters.begin());
++#endif
+     if constexpr (std::is_same_v<T, char>)
+         dataStrings.append(String::fromLatin1(characters));
+     else
+@@ -711,6 +727,12 @@ void getUTF8Data(IDataObject* data, FORMATETC* format, Vector<String>& dataStrin
+     if (FAILED(data->GetData(format, &store)))
+         return;
+     std::span bytes { static_cast<uint8_t*>(GlobalLock(store.hGlobal)), GlobalSize(store.hGlobal) };
++#if USE(SUMMIT)
++    if (!bytes.data())
++        bytes = { };
++    if (auto end = std::ranges::find(bytes, 0); end != bytes.end())
++        bytes = bytes.first(end - bytes.begin());
++#endif
+     dataStrings.append(String(PAL::UTF8Encoding().decode(bytes)));
+     GlobalUnlock(store.hGlobal);
+     ReleaseStgMedium(&store);
+@@ -726,18 +748,42 @@ void getHDropData(IDataObject* data, FORMATETC* format, Vector<String>& dataStri
+     if (!hdrop)
+         return;
+ 
+-    WCHAR filename[MAX_PATH];
+     UINT fileCount = DragQueryFileW(hdrop, 0xFFFFFFFF, 0, 0);
+     for (UINT i = 0; i < fileCount; i++) {
+-        if (!DragQueryFileW(hdrop, i, filename, std::size(filename)))
++        // Paths can be longer than MAX_PATH.
++        Vector<WCHAR> filename(DragQueryFileW(hdrop, i, nullptr, 0) + 1);
++        if (!DragQueryFileW(hdrop, i, filename.mutableSpan().data(), filename.size()))
+             continue;
+-        dataStrings.append(filename);
++        dataStrings.append(filename.span().data());
+     }
+ 
+     GlobalUnlock(store.hGlobal);
+     ReleaseStgMedium(&store);
+ }
+ 
++#if USE(SUMMIT)
++// A page's own types, and which site wrote them: bytes, as base64 here.
++static FORMATETC* customDataFormat()
++{
++    static FORMATETC format { static_cast<CLIPFORMAT>(customDataClipboardFormat()), nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL };
++    return &format;
++}
++
++void getCustomData(IDataObject* data, FORMATETC* format, Vector<String>& dataStrings)
++{
++    STGMEDIUM store { };
++    if (FAILED(data->GetData(format, &store)))
++        return;
++    if (store.tymed == TYMED_HGLOBAL && store.hGlobal) {
++        if (auto* bytes = static_cast<const uint8_t*>(GlobalLock(store.hGlobal))) {
++            dataStrings.append(base64EncodeToString(unsafeMakeSpan(bytes, ::GlobalSize(store.hGlobal))));
++            GlobalUnlock(store.hGlobal);
++        }
++    }
++    ReleaseStgMedium(&store);
++}
++#endif
++
+ // Setter functions.
+ 
+ void setUTF16Data(IDataObject* data, FORMATETC* format, const Vector<String>& dataStrings)
+@@ -790,6 +836,22 @@ void setHDropData(IDataObject* data, FORMATETC* format, const Vector<String>& da
+     ::GlobalFree(medium.hGlobal);
+ }
+ 
++#if USE(SUMMIT)
++void setCustomData(IDataObject* data, FORMATETC* format, const Vector<String>& dataStrings)
++{
++    auto bytes = base64Decode(dataStrings.first());
++    if (!bytes)
++        return;
++    STGMEDIUM medium { };
++    medium.tymed = TYMED_HGLOBAL;
++    medium.hGlobal = createGlobalData(bytes->span());
++    if (!medium.hGlobal)
++        return;
++    data->SetData(format, &medium, FALSE);
++    ::GlobalFree(medium.hGlobal);
++}
++#endif
++
+ static const ClipboardFormatMap& getClipboardMap()
+ {
+     static ClipboardFormatMap formatMap;
+@@ -803,6 +865,9 @@ static const ClipboardFormatMap& getClipboardMap()
+         formatMap.add(filenameWFormat()->cfFormat,  new ClipboardDataItem(filenameWFormat(), getStringData<char16_t>, setUTF16Data));
+         formatMap.add(urlFormat()->cfFormat,  new ClipboardDataItem(urlFormat(), getStringData<char>, setUTF8Data));
+         formatMap.add(urlWFormat()->cfFormat,  new ClipboardDataItem(urlWFormat(), getStringData<char16_t>, setUTF16Data));
++#if USE(SUMMIT)
++        formatMap.add(customDataFormat()->cfFormat, new ClipboardDataItem(customDataFormat(), getCustomData, setCustomData));
++#endif
+     }
+     return formatMap;
+ }
+diff --git a/Source/WebCore/platform/win/DragDataWin.cpp b/Source/WebCore/platform/win/DragDataWin.cpp
+index 0379437..182083e 100644
+--- a/Source/WebCore/platform/win/DragDataWin.cpp
++++ b/Source/WebCore/platform/win/DragDataWin.cpp
+@@ -46,6 +46,9 @@ DragData::DragData(const DragDataMap& data, const IntPoint& clientPosition, cons
+     , m_platformDragData(0)
+     , m_draggingSourceOperationMask(sourceOperationMask)
+     , m_applicationFlags(flags)
++#if USE(SUMMIT)
++    , m_dragDestinationActionMask(anyDragDestinationAction())
++#endif
+     , m_pageID(pageID)
+     , m_dragDataMap(data)
+ {
+@@ -109,7 +112,11 @@ bool DragData::containsFiles() const
+ unsigned DragData::numberOfFiles() const
+ {
+     if (!m_platformDragData)
++#if USE(SUMMIT)
++        return m_dragDataMap.get(cfHDropFormat()->cfFormat).size();
++#else
+         return 0;
++#endif
+ 
+     STGMEDIUM medium;
+     if (FAILED(m_platformDragData->GetData(cfHDropFormat(), &medium)))
+diff --git a/Source/WebCore/platform/win/PasteboardWin.cpp b/Source/WebCore/platform/win/PasteboardWin.cpp
+index 6ad8f14..c08cfd7 100644
+--- a/Source/WebCore/platform/win/PasteboardWin.cpp
++++ b/Source/WebCore/platform/win/PasteboardWin.cpp
+@@ -61,6 +61,7 @@
+ #include <wtf/URL.h>
+ #include <wtf/URLEscapeSequences.h>
+ #include <wtf/WindowsExtras.h>
++#include <wtf/text/Base64.h>
+ #include <wtf/text/CString.h>
+ #include <wtf/text/MakeString.h>
+ #include <wtf/text/StringView.h>
+@@ -185,6 +186,14 @@ Pasteboard::Pasteboard(std::unique_ptr<PasteboardContext>&& context, const DragD
+ 
+ void Pasteboard::clear()
+ {
++#if USE(SUMMIT)
++    // A drag has its data for itself (summit#913) and leaves the clipboard.
++    if (!m_forCopyAndPaste) {
++        if (m_writableDataObject)
++            m_writableDataObject->clearAllData();
++        return;
++    }
++#endif
+     if (::OpenClipboard(m_owner)) {
+         ::EmptyClipboard();
+         ::CloseClipboard();
+@@ -221,6 +230,10 @@ void Pasteboard::clear(const String& type)
+         m_writableDataObject->clearData(plainTextFormat()->cfFormat);
+         m_writableDataObject->clearData(plainTextWFormat()->cfFormat);
+     }
++#if USE(SUMMIT)
++    if (dataType == ClipboardDataTypeTextHTML)
++        m_writableDataObject->clearData(htmlFormat()->cfFormat);
++#endif
+ }
+ 
+ bool Pasteboard::hasData()
+@@ -259,6 +272,23 @@ static void addMIMETypesForFormat(OrderedHashSet<String>& results, const FORMATE
+ 
+ std::optional<PasteboardCustomData> Pasteboard::readPasteboardCustomData()
+ {
++#if USE(SUMMIT)
++    if (!m_forCopyAndPaste) {
++        auto format = customDataClipboardFormat();
++        Vector<String> encoded;
++        if (m_dataObject) {
++            FORMATETC wanted { static_cast<CLIPFORMAT>(format), nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL };
++            getClipboardData(m_dataObject.get(), &wanted, encoded);
++        } else
++            encoded = m_dragDataMap.get(format);
++        if (encoded.isEmpty())
++            return std::nullopt;
++        auto bytes = base64Decode(encoded.first());
++        if (!bytes || bytes->isEmpty())
++            return std::nullopt;
++        return PasteboardCustomData::fromPersistenceDecoder({ bytes->span() });
++    }
++#endif
+     if (::IsClipboardFormatAvailable(customDataClipboardFormat()) && ::OpenClipboard(m_owner)) {
+         if (HANDLE cbData = ::GetClipboardData(customDataClipboardFormat())) {
+             size_t size = GlobalSize(cbData);
+@@ -374,6 +404,13 @@ Vector<String> Pasteboard::typesSafeForBindings(const String& origin)
+ 
+     // What is there, so that a page finds the picture instead of empty text.
+     auto contains = [&](std::initializer_list<FORMATETC*> formats) {
++#if USE(SUMMIT)
++        if (!m_dataObject && !m_forCopyAndPaste) {
++            return std::ranges::any_of(formats, [&](auto* format) {
++                return m_dragDataMap.contains(format->cfFormat);
++            });
++        }
++#endif
+         return !m_dataObject || std::ranges::any_of(formats, [&](auto* format) {
+             return m_dataObject->QueryGetData(format) == S_OK;
+         });
+@@ -382,6 +419,12 @@ Vector<String> Pasteboard::typesSafeForBindings(const String& origin)
+         domPasteboardTypes.add(textPlainContentTypeAtom());
+     if (contains({ urlWFormat(), urlFormat() }))
+         domPasteboardTypes.add("text/uri-list"_s);
++#if USE(SUMMIT)
++    if (!m_dataObject && !m_forCopyAndPaste) {
++        if (containsHTML(&m_dragDataMap))
++            domPasteboardTypes.add(textHTMLContentTypeAtom());
++    } else
++#endif
+     if (!m_dataObject || containsHTML(m_dataObject.get()))
+         domPasteboardTypes.add(textHTMLContentTypeAtom());
+ 
+@@ -625,6 +668,13 @@ void Pasteboard::writeSelection(const std::optional<SimpleRange>& selectedRange,
+     if (!selectedRange)
+         return;
+ 
++#if USE(SUMMIT)
++    if (!m_forCopyAndPaste) {
++        writeRangeToDataObject(*selectedRange, frame);
++        return;
++    }
++#endif
++
+     // Put CF_HTML format on the pasteboard 
+     if (::OpenClipboard(m_owner)) {
+         Vector<char> data;
+@@ -679,6 +729,13 @@ void Pasteboard::writePlainText(const String& text, SmartReplaceOption smartRepl
+ {
+     clear();
+ 
++#if USE(SUMMIT)
++    if (!m_forCopyAndPaste) {
++        writePlainTextToDataObject(text, smartReplaceOption);
++        return;
++    }
++#endif
++
+     // Put plain string on the pasteboard. CF_UNICODETEXT covers CF_TEXT as well
+     String str = text;
+     replaceNewlinesWithWindowsStyleNewlines(str);
+@@ -860,6 +917,13 @@ void Pasteboard::write(const PasteboardURL& pasteboardURL)
+     ASSERT(!pasteboardURL.url.isEmpty());
+ 
+     clear();
++#if USE(SUMMIT)
++    if (!m_forCopyAndPaste) {
++        if (m_writableDataObject)
++            WebCore::writeURL(m_writableDataObject.get(), pasteboardURL.url, pasteboardURL.title, true, true);
++        return;
++    }
++#endif
+ 
+     String title(pasteboardURL.title);
+     if (title.isEmpty()) {
+@@ -1176,6 +1240,12 @@ void Pasteboard::writeImageToDataObject(Element& element, const URL& url)
+         return;
+     }
+ 
++#if USE(SUMMIT)
++    // The picture itself, no copy in the folder for temporary files.
++    writeFileToDataObject(m_writableDataObject.get(), imageFileDescriptor, imageFileContent, nullptr);
++    return;
++#endif
++
+     String fileName = cachedImage->response().suggestedFilename();
+     HGLOBAL hDropContent = createGlobalHDropContent(url, fileName, imageBuffer);
+     if (!hDropContent) {
+@@ -1312,6 +1382,46 @@ void Pasteboard::writeCustomData(const Vector<PasteboardCustomData>& data, Paste
+         return;
+     }
+ 
++#if USE(SUMMIT)
++    // What a page puts into its drag: the types other programs know, and all
++    // of them, with the site, for pages.
++    if (!m_forCopyAndPaste) {
++        clear();
++        if (!m_writableDataObject)
++            return;
++        const auto& customData = data.first();
++        customData.forEachPlatformStringOrBuffer([&](auto& type, auto& stringOrBuffer) {
++            if (!std::holds_alternative<String>(stringOrBuffer))
++                return;
++            auto& string = std::get<String>(stringOrBuffer);
++            switch (clipboardTypeFromMIMEType(type)) {
++            case ClipboardDataTypeText:
++                writePlainTextToDataObject(string, CannotSmartReplace);
++                break;
++            case ClipboardDataTypeURL:
++                // Of a list, the first address that isn't a comment.
++                for (auto line : StringView(string).split('\n')) {
++                    auto address = line.trim(isASCIIWhitespace<char16_t>);
++                    if (address.isEmpty() || address.startsWith('#'))
++                        continue;
++                    if (URL url { address.toString().impl() }; url.isValid())
++                        WebCore::writeURL(m_writableDataObject.get(), url, { }, false, false);
++                    break;
++                }
++                break;
++            case ClipboardDataTypeTextHTML:
++                writeMarkup(string);
++                break;
++            case ClipboardDataTypeNone:
++                break;
++            }
++        });
++        if (customData.hasSameOriginCustomData() || !customData.origin().isEmpty())
++            setClipboardData(m_writableDataObject.get(), customDataClipboardFormat(), { base64EncodeToString(customData.createSharedBuffer()->span()) });
++        return;
++    }
++#endif
++
+     if (type == PasteboardWriteType::AsyncClipboard) {
+         m_changeCount = platformStrategies()->pasteboardStrategy()->writeCustomData(data, name(), context());
+         return;
+diff --git a/Source/WebCore/platform/win/WCDataObject.cpp b/Source/WebCore/platform/win/WCDataObject.cpp
+index 288193c..bb7caaf 100644
+--- a/Source/WebCore/platform/win/WCDataObject.cpp
++++ b/Source/WebCore/platform/win/WCDataObject.cpp
+@@ -28,6 +28,13 @@
+ 
+ #include "ClipboardUtilitiesWin.h"
+ #include "DragData.h"
++#include <algorithm>
++#include <array>
++#include <shlobj.h>
++#include <wtf/StdLibExtras.h>
++#include <wtf/URL.h>
++#include <wtf/text/MakeString.h>
++#include <wtf/text/StringBuilder.h>
+ #include <wtf/text/WTFString.h>
+ 
+ namespace WebCore {
+@@ -261,6 +268,16 @@ STDMETHODIMP WCDataObject::SetData(FORMATETC* pformatetc, STGMEDIUM* pmedium, BO
+     ZeroMemory(pStgMed.get(), sizeof(STGMEDIUM));
+ 
+     *fetc = *pformatetc;
++#if USE(SUMMIT)
++    // Set again, a format replaces what was there: the system's drag image
++    // keeps its state in the object, which was found once and never again.
++    for (size_t i = m_formats.size(); i--;) {
++        if (m_formats[i]->cfFormat == fetc->cfFormat && m_formats[i]->lindex == fetc->lindex && m_formats[i]->dwAspect == fetc->dwAspect) {
++            m_formats.removeAt(i);
++            m_medium.removeAt(i);
++        }
++    }
++#endif
+     m_formats.append(WTF::move(fetc));
+ 
+     if(fRelease)
+@@ -352,12 +369,111 @@ void WCDataObject::clearData(CLIPFORMAT format)
+     size_t ptr = 0;
+     while (ptr < m_formats.size()) {
+         if (m_formats[ptr]->cfFormat == format) {
+-            m_formats[ptr] = m_formats.takeLast();
+-            m_medium[ptr] = m_medium.takeLast();
++            m_formats.removeAt(ptr);
++            m_medium.removeAt(ptr);
+             continue;
+         }
+         ptr++;
+     }
+ }
+ 
++void WCDataObject::clearAllData()
++{
++    m_formats.clear();
++    m_medium.clear();
++}
++
++#if USE(SUMMIT)
++static void setGlobalData(WCDataObject& object, FORMATETC* format, HGLOBAL data)
++{
++    if (!data)
++        return;
++    STGMEDIUM medium { };
++    medium.tymed = TYMED_HGLOBAL;
++    medium.hGlobal = data;
++    if (FAILED(object.SetData(format, &medium, TRUE)))
++        ::GlobalFree(data);
++}
++
++// A name for a file in any folder: the page's process chose it.
++static String safeFileName(const String& name, unsigned most)
++{
++    StringBuilder safe;
++    for (auto character : StringView(name).codeUnits()) {
++        if (safe.length() == most)
++            break;
++        if (character < 0x20 || character == 0x7f || (character >= 0x202a && character <= 0x202e) || (character >= 0x2066 && character <= 0x2069)
++            || StringView("\\/:*?\"<>|"_s).contains(character))
++            safe.append(' ');
++        else
++            safe.append(character);
++    }
++    return safe.toString().trim([](char16_t character) { return character == ' ' || character == '.'; });
++}
++
++static void setFile(WCDataObject& object, const String& name, std::span<const uint8_t> content)
++{
++    if (name.isEmpty() || content.empty() || content.size() > 512 * MB)
++        return;
++    HGLOBAL descriptor = ::GlobalAlloc(GPTR, sizeof(FILEGROUPDESCRIPTOR));
++    if (!descriptor)
++        return;
++    auto* group = static_cast<FILEGROUPDESCRIPTOR*>(::GlobalLock(descriptor));
++    group->cItems = 1;
++    group->fgd[0].dwFlags = FD_FILESIZE;
++    group->fgd[0].nFileSizeLow = static_cast<DWORD>(content.size());
++    auto length = std::min<size_t>(name.length(), std::size(group->fgd[0].cFileName) - 1);
++    StringView(name).left(length).getCharacters(spanReinterpretCast<char16_t>(std::span<wchar_t> { group->fgd[0].cFileName }));
++    ::GlobalUnlock(descriptor);
++    setGlobalData(object, fileDescriptorFormat(), descriptor);
++    setGlobalData(object, fileContentFormatZero(), createGlobalData(content));
++}
++
++HRESULT WCDataObject::createForPageDrag(WCDataObject** result, const DragDataMap& data, const String& pictureName, std::span<const uint8_t> picture)
++{
++    if (auto status = createInstance(result); FAILED(status))
++        return status;
++    auto& object = **result;
++
++    String title;
++    URL url;
++    // Files first, then the richest: programs take the first they know.
++    if (auto address = data.get(urlWFormat()->cfFormat); !address.isEmpty()) {
++        auto split = address[0].find('\n');
++        if (split != notFound)
++            title = address[0].substring(split + 1);
++        url = URL { address[0].left(split).impl() };
++        if (url.protocolIsJavaScript())
++            url = { };
++    }
++    bool hasPicture = false;
++    if (auto dot = pictureName.reverseFind('.'); dot != notFound && !picture.empty()) {
++        auto extension = pictureName.substring(dot + 1).convertToASCIILowercase();
++        static constexpr std::array pictures { "png"_s, "jpg"_s, "jpeg"_s, "gif"_s, "webp"_s, "avif"_s, "bmp"_s, "ico"_s, "svg"_s, "jxl"_s, "tif"_s, "tiff"_s };
++        if (std::ranges::find(pictures, extension) != pictures.end()) {
++            auto name = safeFileName(pictureName.left(dot), 200);
++            setFile(object, makeString(name.isEmpty() ? "image"_str : name, '.', extension), picture);
++            hasPicture = true;
++        }
++    }
++    if (!hasPicture && url.protocolIsInHTTPFamily()) {
++        auto name = safeFileName(title, 120);
++        if (name.isEmpty())
++            name = safeFileName(url.host().toString(), 120);
++        auto shortcut = makeUTF8CString(makeString("[InternetShortcut]\r\nURL="_s, url.string(), "\r\n"_s));
++        setFile(object, makeString(name.isEmpty() ? "link"_str : name, ".url"_s), byteCast<uint8_t>(shortcut.span()));
++    }
++
++    if (url.isValid())
++        setClipboardData(&object, urlWFormat()->cfFormat, { url.string() });
++    for (auto* format : { plainTextWFormat(), htmlFormat() }) {
++        if (auto strings = data.get(format->cfFormat); !strings.isEmpty() && !strings[0].isEmpty())
++            setClipboardData(&object, format->cfFormat, strings);
++    }
++    if (auto strings = data.get(customDataClipboardFormat()); !strings.isEmpty())
++        setClipboardData(&object, customDataClipboardFormat(), strings);
++    return S_OK;
++}
++#endif
++
+ }
+diff --git a/Source/WebCore/platform/win/WCDataObject.h b/Source/WebCore/platform/win/WCDataObject.h
+index 3d8b2b6..3695e54 100644
+--- a/Source/WebCore/platform/win/WCDataObject.h
++++ b/Source/WebCore/platform/win/WCDataObject.h
+@@ -62,9 +62,16 @@ public:
+     virtual HRESULT STDMETHODCALLTYPE EnumDAdvise(IEnumSTATDATA**);
+ 
+     void clearData(CLIPFORMAT);
++    void clearAllData();
+     
+     static HRESULT createInstance(WCDataObject**);
+     static HRESULT createInstance(WCDataObject**, const DragDataMap&);
++#if USE(SUMMIT)
++    // What a page's drag offers to other programs (summit#913): of the page's
++    // data its text, link, HTML and custom data, never files of this computer.
++    // A picture is offered as a file with its content, a link as a shortcut.
++    static HRESULT createForPageDrag(WCDataObject**, const DragDataMap&, const String& pictureName, std::span<const uint8_t> picture);
++#endif
+ private:
+     WCDataObject();
+ 
+diff --git a/Source/WebKit/PlatformWin.cmake b/Source/WebKit/PlatformWin.cmake
+index b01f9f0..3bcbafa 100644
+--- a/Source/WebKit/PlatformWin.cmake
++++ b/Source/WebKit/PlatformWin.cmake
+@@ -89,6 +89,7 @@ list(APPEND WebKit_SOURCES
+     UIProcess/win/AutomationClientWin.cpp
+     UIProcess/win/AutomationSessionClientWin.cpp
+     UIProcess/win/PageClientImpl.cpp
++    UIProcess/win/SummitDragWin.cpp
+     UIProcess/win/WebContextMenuProxyWin.cpp
+     UIProcess/win/WebPageProxyWin.cpp
+     UIProcess/win/WebPasteboardProxyWin.cpp
+diff --git a/Source/WebKit/Shared/WebCoreArgumentCoders.serialization.in b/Source/WebKit/Shared/WebCoreArgumentCoders.serialization.in
+index 5e0b39e..bace5c2 100644
+--- a/Source/WebKit/Shared/WebCoreArgumentCoders.serialization.in
++++ b/Source/WebKit/Shared/WebCoreArgumentCoders.serialization.in
+@@ -1970,6 +1970,9 @@ class WebCore::AuthenticationChallenge {
+ class WebCore::DragData {
+ #if PLATFORM(COCOA)
+     String pasteboardName();
++#endif
++#if PLATFORM(WIN) && USE(SUMMIT)
++    HashMap<unsigned, Vector<String>> dragDataMap();
+ #endif
+     WebCore::IntPoint clientPosition();
+     WebCore::IntPoint globalPosition();
+@@ -1984,7 +1987,9 @@ class WebCore::DragData {
+ #endif
+     OptionSet<WebCore::DragOperation> draggingSourceOperationMask();
+     OptionSet<WebCore::DragApplicationFlags> flags();
++#if !(PLATFORM(WIN) && USE(SUMMIT))
+     OptionSet<WebCore::DragDestinationAction> dragDestinationActionMask();
++#endif
+     std::optional<WebCore::PageIdentifier> pageID();
+ };
+ #endif
+diff --git a/Source/WebKit/UIProcess/API/C/win/WKView.cpp b/Source/WebKit/UIProcess/API/C/win/WKView.cpp
+index 8a23f30..a8aca29 100644
+--- a/Source/WebKit/UIProcess/API/C/win/WKView.cpp
++++ b/Source/WebKit/UIProcess/API/C/win/WKView.cpp
+@@ -36,7 +36,9 @@
+ #include "WebView.h"
+ #include <wtf/RunLoop.h>
+ #if USE(SUMMIT)
++#include "APIArray.h"
+ #include "APIString.h"
++#include "WebPreferences.h"
+ #include "MessageSenderInlines.h"
+ #include "WebPageMessages.h"
+ #include "WebPageProxy.h"
+@@ -80,6 +82,21 @@ void WKViewSetIsInWindow(WKViewRef viewRef, bool isInWindow)
+ }
+ 
+ #if USE(SUMMIT)
++#if ENABLE(DRAG_SUPPORT)
++extern "C" WK_EXPORT void WKViewSetFilesNotTakenSummit(WKViewRef viewRef, void (*callback)(WKArrayRef, const void*), const void* info)
++{
++    Ref page = *toImpl(viewRef)->page();
++    page->filesNotTakenSummit = nullptr;
++    if (!callback)
++        return;
++    page->preferences().setLeaveDroppedFilesToHostSummit(true);
++    page->filesNotTakenSummit = [callback, info](const Vector<String>& paths) {
++        Ref files = API::Array::createStringArray(paths);
++        callback(toAPI(files.ptr()), info);
++    };
++}
++#endif
++
+ void WKViewSetFullScreenCallback(WKViewRef viewRef, WKViewFullScreenCallback callback, const void* info)
+ {
+     toImpl(viewRef)->setFullScreenCallback(callback, info);
+diff --git a/Source/WebKit/UIProcess/WebPageProxy.cpp b/Source/WebKit/UIProcess/WebPageProxy.cpp
+index 89247c0..35b7563 100644
+--- a/Source/WebKit/UIProcess/WebPageProxy.cpp
++++ b/Source/WebKit/UIProcess/WebPageProxy.cpp
+@@ -5240,7 +5240,7 @@ void WebPageProxy::performDragOperation(DragData& dragData, const String& dragSt
+     if (!m_mainFrame)
+         return;
+ 
+-#if PLATFORM(HAIKU)
++#if PLATFORM(HAIKU) || (PLATFORM(WIN) && USE(SUMMIT))
+     // Files dropped on the page (an upload): the network process lets this
+     // web process read them, as GTK grants (summit#454).
+     auto processID = protect(legacyMainFrameProcess())->coreProcessIdentifier();
+@@ -5269,11 +5269,21 @@ void WebPageProxy::performDragOperation(DragData& dragData, const String& dragSt
+             RefPtr protectedThis = weakThis.get();
+             if (!protectedThis || !protectedThis->m_mainFrame || protect(protectedThis->legacyMainFrameProcess())->coreProcessIdentifier() != processID)
+                 return;
+-            protectedThis->sendWithAsyncReplyToProcessContainingFrame(protectedThis->m_mainFrame->frameID(), Messages::WebPage::PerformDragOperation(protectedThis->m_mainFrame->frameID(), WTF::move(dragData), WTF::move(sandboxExtensionHandle), WTF::move(sandboxExtensionsForUpload)), [protectedThis] (DragOperationResult dragOperationResult) mutable {
++            auto reply = [protectedThis
++#if PLATFORM(WIN) && USE(SUMMIT)
++                // Remember only the paths supplied by the native drop.
++                , droppedFiles = dragData.fileNames()
++#endif
++            ] (DragOperationResult dragOperationResult) mutable {
+                 if (!protectedThis->m_pageClient)
+                     return;
++#if PLATFORM(WIN) && USE(SUMMIT)
++                if (auto* handled = std::get_if<bool>(&dragOperationResult); handled && !*handled && protectedThis->filesNotTakenSummit)
++                    protectedThis->filesNotTakenSummit(droppedFiles);
++#endif
+                 protect(protectedThis->pageClient())->didPerformDragOperation(std::holds_alternative<bool>(dragOperationResult) ? std::get<bool>(dragOperationResult) : false);
+-            });
++            };
++            protectedThis->sendWithAsyncReplyToProcessContainingFrame(protectedThis->m_mainFrame->frameID(), Messages::WebPage::PerformDragOperation(protectedThis->m_mainFrame->frameID(), WTF::move(dragData), WTF::move(sandboxExtensionHandle), WTF::move(sandboxExtensionsForUpload)), WTF::move(reply));
+         });
+         return;
+     }
+diff --git a/Source/WebKit/UIProcess/WebPageProxy.h b/Source/WebKit/UIProcess/WebPageProxy.h
+index 29d5b02..535e61f 100644
+--- a/Source/WebKit/UIProcess/WebPageProxy.h
++++ b/Source/WebKit/UIProcess/WebPageProxy.h
+@@ -2128,6 +2128,10 @@ public:
+ #if PLATFORM(HAIKU)
+     void startDragHaiku(WebCore::PasteboardCustomData&&, OptionSet<WebCore::DragOperation>, std::optional<WebCore::ShareableBitmapHandle>&&, const WebCore::IntPoint&, const String&);
+ #endif
++#if PLATFORM(WIN) && USE(SUMMIT)
++    Function<void(const Vector<String>&)> filesNotTakenSummit;
++    void startDragSummit(HashMap<unsigned, Vector<String>>&&, const String& pictureName, RefPtr<WebCore::SharedBuffer>&&, OptionSet<WebCore::DragOperation>, std::optional<WebCore::ShareableBitmapHandle>&&, const WebCore::IntPoint& hotspot);
++#endif
+ #if ENABLE(MODEL_PROCESS)
+     void modelDragEnded(const WebCore::NodeIdentifier);
+ #endif
+diff --git a/Source/WebKit/UIProcess/WebPageProxy.messages.in b/Source/WebKit/UIProcess/WebPageProxy.messages.in
+index 9fe6775..5c774cb 100644
+--- a/Source/WebKit/UIProcess/WebPageProxy.messages.in
++++ b/Source/WebKit/UIProcess/WebPageProxy.messages.in
+@@ -420,6 +420,10 @@ messages -> WebPageProxy {
+     StartDragHaiku(WebCore::PasteboardCustomData data, OptionSet<WebCore::DragOperation> operations, std::optional<WebCore::ShareableBitmapHandle> image, WebCore::IntPoint hotspot, String title)
+ #endif
+ 
++#if PLATFORM(WIN) && USE(SUMMIT) && ENABLE(DRAG_SUPPORT)
++    StartDragSummit(HashMap<unsigned, Vector<String>> data, String pictureName, RefPtr<WebCore::SharedBuffer> picture, OptionSet<WebCore::DragOperation> operations, std::optional<WebCore::ShareableBitmapHandle> image, WebCore::IntPoint hotspot)
++#endif
++
+ #if PLATFORM(IOS_FAMILY) && ENABLE(DRAG_SUPPORT)
+     WillReceiveEditDragSnapshot()
+     DidReceiveEditDragSnapshot(RefPtr<WebCore::TextIndicator> textIndicator)
+diff --git a/Source/WebKit/UIProcess/win/PageClientImpl.cpp b/Source/WebKit/UIProcess/win/PageClientImpl.cpp
+index dbdb1e7..0b510a0 100644
+--- a/Source/WebKit/UIProcess/win/PageClientImpl.cpp
++++ b/Source/WebKit/UIProcess/win/PageClientImpl.cpp
+@@ -114,6 +114,13 @@ void PageClientImpl::didRelaunchProcess()
+     notImplemented();
+ }
+ 
++#if USE(SUMMIT) && ENABLE(DRAG_SUPPORT)
++void PageClientImpl::startDragSummit(COMPtr<WebCore::WCDataObject>&& data, OptionSet<WebCore::DragOperation> operations, RefPtr<WebCore::ShareableBitmap>&& image, const WebCore::IntPoint& hotspot)
++{
++    m_view.startDragSummit(WTF::move(data), operations, WTF::move(image), hotspot);
++}
++#endif
++
+ void PageClientImpl::toolTipChanged(const String&, const String& newToolTip)
+ {
+     m_view.setToolTip(newToolTip);
+diff --git a/Source/WebKit/UIProcess/win/PageClientImpl.h b/Source/WebKit/UIProcess/win/PageClientImpl.h
+index 6a08734..df3841f 100644
+--- a/Source/WebKit/UIProcess/win/PageClientImpl.h
++++ b/Source/WebKit/UIProcess/win/PageClientImpl.h
+@@ -32,7 +32,10 @@
+ #include "PageClient.h"
+ #include "WebFullScreenManagerProxy.h"
+ #include "WebPageProxy.h"
++#include <WebCore/COMPtr.h>
+ #include <WebCore/IntSize.h>
++#include <WebCore/ShareableBitmap.h>
++#include <WebCore/WCDataObject.h>
+ 
+ namespace WebCore {
+ enum class DOMPasteAccessCategory : uint8_t;
+@@ -61,6 +64,9 @@ public:
+     PageClientImpl(WebView&);
+ 
+     HWND viewWidget();
++#if USE(SUMMIT) && ENABLE(DRAG_SUPPORT)
++    void startDragSummit(COMPtr<WebCore::WCDataObject>&&, OptionSet<WebCore::DragOperation>, RefPtr<WebCore::ShareableBitmap>&&, const WebCore::IntPoint& hotspot);
++#endif
+ private:
+     // PageClient
+     Ref<DrawingAreaProxy> createDrawingAreaProxy(WebProcessProxy&) override;
+diff --git a/Source/WebKit/UIProcess/win/SummitDragWin.cpp b/Source/WebKit/UIProcess/win/SummitDragWin.cpp
+new file mode 100644
+index 0000000..2ac9007
+--- /dev/null
++++ b/Source/WebKit/UIProcess/win/SummitDragWin.cpp
+@@ -0,0 +1,379 @@
++/*
++ * Copyright (C) 2010-2019 Apple Inc. All rights reserved.
++ * Copyright (C) 2018 Sony Interactive Entertainment Inc.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY APPLE INC. AND ITS CONTRIBUTORS ``AS IS''
++ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO,
++ * THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
++ * PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL APPLE INC. OR ITS CONTRIBUTORS
++ * BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
++ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
++ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
++ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
++ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
++ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF
++ * THE POSSIBILITY OF SUCH DAMAGE.
++ */
++
++#include "config.h"
++#include "SummitDragWin.h"
++
++#if USE(SUMMIT) && ENABLE(DRAG_SUPPORT)
++
++#include "TouchInputWin.h"
++#include "TouchTargetWin.h"
++#include "WebPageProxy.h"
++#include "WebView.h"
++#include <WebCore/FloatPoint.h>
++#include <WebCore/ShareableBitmap.h>
++#include <WebCore/WCDataObject.h>
++#include <ole2.h>
++#include <shlobj.h>
++#include <wtf/RunLoop.h>
++#include <wtf/StdLibExtras.h>
++
++namespace WebKit {
++using namespace WebCore;
++
++static OptionSet<DragOperation> operationsFromEffects(DWORD effects)
++{
++    OptionSet<DragOperation> operations;
++    if (effects & DROPEFFECT_COPY)
++        operations.add(DragOperation::Copy);
++    if (effects & DROPEFFECT_LINK)
++        operations.add(DragOperation::Link);
++    if (effects & DROPEFFECT_MOVE)
++        operations.add({ DragOperation::Move, DragOperation::Generic });
++    return operations;
++}
++
++static DWORD effectsFromOperations(OptionSet<DragOperation> operations)
++{
++    DWORD effects = DROPEFFECT_NONE;
++    if (operations.containsAny({ DragOperation::Copy, DragOperation::Generic }))
++        effects |= DROPEFFECT_COPY;
++    if (operations.contains(DragOperation::Link))
++        effects |= DROPEFFECT_LINK;
++    if (operations.containsAny({ DragOperation::Move, DragOperation::Generic }))
++        effects |= DROPEFFECT_MOVE;
++    return effects;
++}
++
++static IntPoint clientPosition(HWND window, POINT screen, float scale)
++{
++    ::ScreenToClient(window, &screen);
++    FloatPoint position(screen.x, screen.y);
++    position.scale(1 / scale);
++    return flooredIntPoint(position);
++}
++
++static IntPoint globalPosition(POINT screen, float scale)
++{
++    FloatPoint position(screen.x, screen.y);
++    position.scale(1 / scale);
++    return flooredIntPoint(position);
++}
++
++COMPtr<SummitDropTarget> SummitDropTarget::create(HWND window, WebPageProxy& page)
++{
++    static bool hasOle = SUCCEEDED(::OleInitialize(nullptr));
++    if (!hasOle || !window)
++        return { };
++    COMPtr<SummitDropTarget> target(AdoptCOM, new SummitDropTarget(window, page));
++    if (FAILED(::RegisterDragDrop(window, target.get())))
++        return { };
++    return target;
++}
++
++SummitDropTarget::SummitDropTarget(HWND window, WebPageProxy& page)
++    : m_window(window)
++    , m_page(page)
++{
++}
++
++void SummitDropTarget::close()
++{
++    ::RevokeDragDrop(m_window);
++    m_window = nullptr;
++    m_page = nullptr;
++}
++
++HRESULT SummitDropTarget::QueryInterface(REFIID id, void** result)
++{
++    if (!result)
++        return E_POINTER;
++    *result = nullptr;
++    if (!IsEqualIID(id, IID_IUnknown) && !IsEqualIID(id, IID_IDropTarget))
++        return E_NOINTERFACE;
++    *result = static_cast<IDropTarget*>(this);
++    AddRef();
++    return S_OK;
++}
++
++ULONG SummitDropTarget::AddRef()
++{
++    return ::InterlockedIncrement(&m_references);
++}
++
++ULONG SummitDropTarget::Release()
++{
++    auto references = ::InterlockedDecrement(&m_references);
++    if (!references)
++        delete this;
++    return references;
++}
++
++DragData SummitDropTarget::dragData(DWORD keys, POINTL at, DWORD effects) const
++{
++    POINT screen { at.x, at.y };
++    float scale = m_page->intrinsicDeviceScaleFactor();
++    OptionSet<DragApplicationFlags> flags;
++    if (keys & MK_CONTROL)
++        flags.add(DragApplicationFlags::IsCopyKeyDown);
++    DragData data(m_data, clientPosition(m_window, screen, scale), globalPosition(screen, scale), operationsFromEffects(effects), flags, m_page->webPageIDInMainFrameProcess());
++    auto files = data.asFilenames();
++    data.setFileNames(files);
++    return data;
++}
++
++// As the page answered last: it is asked in another process, and again while
++// the mouse rests.
++DWORD SummitDropTarget::effect(DWORD allowed) const
++{
++    // A file that the document declines still goes to the browser (#1069).
++    if (m_page && m_page->filesNotTakenSummit && m_data.contains(CF_HDROP))
++        return allowed & DROPEFFECT_COPY;
++    auto operation = m_page ? m_page->currentDragOperation() : std::nullopt;
++    if (!operation)
++        return DROPEFFECT_NONE;
++    auto effects = effectsFromOperations(*operation) & allowed;
++    if (*operation == DragOperation::Generic && (effects & DROPEFFECT_MOVE))
++        return DROPEFFECT_MOVE;
++    return effects & DROPEFFECT_COPY ? DROPEFFECT_COPY : effects;
++}
++
++HRESULT SummitDropTarget::DragEnter(IDataObject* object, DWORD keys, POINTL at, DWORD* effect)
++{
++    if (!effect)
++        return E_POINTER;
++    if (!m_helper)
++        ::CoCreateInstance(CLSID_DragDropHelper, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&m_helper));
++    m_allowed = *effect;
++    m_data = { };
++    if (RefPtr page = m_page.get(); page && object) {
++        m_data = DragData(object, IntPoint { }, IntPoint { }, OptionSet<DragOperation> { }).dragDataMap();
++        page->resetCurrentDragInformation();
++        auto data = dragData(keys, at, m_allowed);
++        page->dragEntered(data);
++    }
++    *effect = m_data.isEmpty() ? DROPEFFECT_NONE : this->effect(m_allowed);
++    if (m_helper) {
++        POINT point { at.x, at.y };
++        m_helper->DragEnter(m_window, object, &point, *effect);
++    }
++    return S_OK;
++}
++
++HRESULT SummitDropTarget::DragOver(DWORD keys, POINTL at, DWORD* effect)
++{
++    if (!effect)
++        return E_POINTER;
++    m_allowed = *effect;
++    if (RefPtr page = m_page.get(); page && !m_data.isEmpty()) {
++        auto data = dragData(keys, at, m_allowed);
++        page->dragUpdated(data);
++        *effect = this->effect(m_allowed);
++    } else
++        *effect = DROPEFFECT_NONE;
++    if (m_helper) {
++        POINT point { at.x, at.y };
++        m_helper->DragOver(&point, *effect);
++    }
++    return S_OK;
++}
++
++HRESULT SummitDropTarget::DragLeave()
++{
++    if (m_helper)
++        m_helper->DragLeave();
++    if (RefPtr page = m_page.get(); page && !m_data.isEmpty()) {
++        DragData data(m_data, { }, { }, { }, { }, page->webPageIDInMainFrameProcess());
++        page->dragExited(data);
++        page->resetCurrentDragInformation();
++    }
++    m_data = { };
++    return S_OK;
++}
++
++HRESULT SummitDropTarget::Drop(IDataObject* object, DWORD keys, POINTL at, DWORD* effect)
++{
++    if (!effect)
++        return E_POINTER;
++    m_allowed = *effect;
++    *effect = this->effect(m_allowed);
++    if (m_helper) {
++        POINT point { at.x, at.y };
++        m_helper->Drop(object, &point, *effect);
++    }
++    if (RefPtr page = m_page.get(); page && !m_data.isEmpty()) {
++        auto data = dragData(keys, at, m_allowed);
++        page->performDragOperation(data, { }, { }, { });
++    }
++    m_data = { };
++    return S_OK;
++}
++
++class SummitDropSource final : public IDropSource {
++public:
++    explicit SummitDropSource(DWORD button)
++        : m_button(button)
++    {
++    }
++
++    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void** result) final
++    {
++        if (!result)
++            return E_POINTER;
++        *result = nullptr;
++        if (!IsEqualIID(id, IID_IUnknown) && !IsEqualIID(id, IID_IDropSource))
++            return E_NOINTERFACE;
++        *result = static_cast<IDropSource*>(this);
++        AddRef();
++        return S_OK;
++    }
++    ULONG STDMETHODCALLTYPE AddRef() final { return ::InterlockedIncrement(&m_references); }
++    ULONG STDMETHODCALLTYPE Release() final
++    {
++        auto references = ::InterlockedDecrement(&m_references);
++        if (!references)
++            delete this;
++        return references;
++    }
++    HRESULT STDMETHODCALLTYPE QueryContinueDrag(BOOL escape, DWORD keys) final
++    {
++        if (escape || (keys & (MK_LBUTTON | MK_RBUTTON | MK_MBUTTON) & ~m_button))
++            return DRAGDROP_S_CANCEL;
++        return keys & m_button ? S_OK : DRAGDROP_S_DROP;
++    }
++    HRESULT STDMETHODCALLTYPE GiveFeedback(DWORD) final { return DRAGDROP_S_USEDEFAULTCURSORS; }
++
++private:
++    ~SummitDropSource() = default;
++
++    DWORD m_button;
++    long m_references { 1 };
++};
++
++static void setDragImage(IDataObject* object, const ShareableBitmap& image, const IntPoint& hotspot)
++{
++    COMPtr<IDragSourceHelper> helper;
++    if (FAILED(::CoCreateInstance(CLSID_DragDropHelper, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&helper))))
++        return;
++    auto size = image.size();
++    BITMAPINFO info { };
++    info.bmiHeader = { sizeof(BITMAPINFOHEADER), size.width(), -size.height(), 1, 32, BI_RGB, 0, 0, 0, 0, 0 };
++    void* pixels = nullptr;
++    HBITMAP bitmap = ::CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, &pixels, nullptr, 0);
++    if (!bitmap)
++        return;
++    size_t row = size.width() * 4;
++    auto destination = unsafeMakeSpan(static_cast<uint8_t*>(pixels), row * size.height());
++    auto source = image.span();
++    for (int y = 0; y < size.height(); ++y)
++        memcpySpan(destination.subspan(y * row, row), source.subspan(y * image.bytesPerRow(), row));
++    SHDRAGIMAGE drag { };
++    drag.sizeDragImage = { size.width(), size.height() };
++    drag.ptOffset = { std::clamp(hotspot.x(), 0, size.width()), std::clamp(hotspot.y(), 0, size.height()) };
++    drag.hbmpDragImage = bitmap;
++    drag.crColorKey = CLR_NONE;
++    // On success the helper owns the bitmap.
++    if (FAILED(helper->InitializeFromBitmap(&drag, object)))
++        ::DeleteObject(bitmap);
++}
++
++void WebView::startDragSummit(COMPtr<WCDataObject>&& data, OptionSet<DragOperation> operations, RefPtr<ShareableBitmap>&& image, const IntPoint& hotspot)
++{
++    // Windows' loop for the drag runs until it ends, so not inside the message
++    // that asked for it. The page and its windows live on meanwhile.
++    RunLoop::mainSingleton().dispatch([protectedThis = Ref { *this }, data = WTF::move(data), operations, image = WTF::move(image), hotspot] {
++        RefPtr page = protectedThis->page();
++        auto allowed = effectsFromOperations(operations);
++        // The button may be up by now, and another program may have the mouse.
++        bool isSwapped = ::GetSystemMetrics(SM_SWAPBUTTON);
++        if (!protectedThis->m_window || !page || page->isClosed())
++            return;
++        // Touch owns pointer capture. Drive the page's drop target directly
++        // until release, since OLE waits for a physical mouse button.
++        if (auto touch = protectedThis->m_touch; touch && allowed && protectedThis->m_dropTarget) {
++            if (touch->startDrag([weakPage = WeakPtr { *page }, target = protectedThis->m_dropTarget, window = protectedThis->m_window, data, allowed](FloatPoint point, uint8_t phase) {
++                RefPtr page = weakPage.get();
++                if (!page || page->isClosed())
++                    return;
++                auto scale = page->intrinsicDeviceScaleFactor();
++                POINT at { std::lround(point.x() * scale), std::lround(point.y() * scale) };
++                RECT bounds { };
++                ::GetClientRect(window, &bounds);
++                bool inside = ::PtInRect(&bounds, at);
++                ::ClientToScreen(window, &at);
++                POINTL screen { at.x, at.y };
++                DWORD effect = allowed;
++                if (phase == SummitTouch::Began) {
++                    page->didStartDrag();
++                    target->DragEnter(data.get(), 0, screen, &effect);
++                } else if (phase == SummitTouch::Moved)
++                    target->DragOver(0, screen, &effect);
++                else {
++                    if (phase == SummitTouch::Ended && inside && page->currentDragOperation())
++                        target->Drop(data.get(), 0, screen, &effect);
++                    else {
++                        target->DragLeave();
++                        effect = DROPEFFECT_NONE;
++                    }
++                    page->dragEnded(clientPosition(window, at, scale), globalPosition(at, scale), operationsFromEffects(effect));
++                }
++            }))
++                return;
++        }
++        if (!protectedThis->m_dropTarget || !allowed || !(::GetAsyncKeyState(isSwapped ? VK_RBUTTON : VK_LBUTTON) & 0x8000)) {
++            page->dragCancelled();
++            return;
++        }
++        if (image)
++            setDragImage(data.get(), *image, hotspot);
++        if (::GetCapture() == protectedThis->m_window)
++            ::ReleaseCapture();
++
++        page->didStartDrag();
++        COMPtr<SummitDropSource> source(AdoptCOM, new SummitDropSource(MK_LBUTTON));
++        DWORD effect = DROPEFFECT_NONE;
++        if (::DoDragDrop(data.get(), source.get(), allowed, &effect) != DRAGDROP_S_DROP)
++            effect = DROPEFFECT_NONE;
++
++        if (!protectedThis->m_window || page->isClosed())
++            return;
++        POINT at { };
++        ::GetCursorPos(&at);
++        float scale = page->intrinsicDeviceScaleFactor();
++        OptionSet<DragOperation> done;
++        if (effect & DROPEFFECT_MOVE)
++            done.add(DragOperation::Move);
++        else if (effect & DROPEFFECT_COPY)
++            done.add(DragOperation::Copy);
++        else if (effect & DROPEFFECT_LINK)
++            done.add(DragOperation::Link);
++        page->dragEnded(clientPosition(protectedThis->m_window, at, scale), globalPosition(at, scale), done);
++    });
++}
++
++} // namespace WebKit
++
++#endif
+diff --git a/Source/WebKit/UIProcess/win/SummitDragWin.h b/Source/WebKit/UIProcess/win/SummitDragWin.h
+new file mode 100644
+index 0000000..0e51759
+--- /dev/null
++++ b/Source/WebKit/UIProcess/win/SummitDragWin.h
+@@ -0,0 +1,76 @@
++/*
++ * Copyright (C) 2010-2019 Apple Inc. All rights reserved.
++ * Copyright (C) 2018 Sony Interactive Entertainment Inc.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY APPLE INC. AND ITS CONTRIBUTORS ``AS IS''
++ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO,
++ * THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
++ * PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL APPLE INC. OR ITS CONTRIBUTORS
++ * BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
++ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
++ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
++ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
++ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
++ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF
++ * THE POSSIBILITY OF SUCH DAMAGE.
++ */
++
++#pragma once
++
++#if USE(SUMMIT) && ENABLE(DRAG_SUPPORT)
++
++#include <WebCore/COMPtr.h>
++#include <WebCore/DragActions.h>
++#include <WebCore/DragData.h>
++#include <objidl.h>
++#include <oleidl.h>
++#include <shobjidl.h>
++#include <wtf/WeakPtr.h>
++
++namespace WebKit {
++
++class WebPageProxy;
++
++// What is dragged over a page's window (summit#913): files, links, text and
++// other pages' data. Its window alone asks Windows for it, so that the part of
++// the browser's window around it keeps its own target.
++class SummitDropTarget final : public IDropTarget {
++public:
++    static COMPtr<SummitDropTarget> create(HWND, WebPageProxy&);
++    void close();
++
++    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID, void**) final;
++    ULONG STDMETHODCALLTYPE AddRef() final;
++    ULONG STDMETHODCALLTYPE Release() final;
++    HRESULT STDMETHODCALLTYPE DragEnter(IDataObject*, DWORD keys, POINTL, DWORD* effect) final;
++    HRESULT STDMETHODCALLTYPE DragOver(DWORD keys, POINTL, DWORD* effect) final;
++    HRESULT STDMETHODCALLTYPE DragLeave() final;
++    HRESULT STDMETHODCALLTYPE Drop(IDataObject*, DWORD keys, POINTL, DWORD* effect) final;
++
++private:
++    SummitDropTarget(HWND, WebPageProxy&);
++    ~SummitDropTarget() = default;
++
++    WebCore::DragData dragData(DWORD keys, POINTL, DWORD effects) const;
++    DWORD effect(DWORD allowed) const;
++
++    HWND m_window;
++    WeakPtr<WebPageProxy> m_page;
++    COMPtr<IDropTargetHelper> m_helper;
++    WebCore::DragDataMap m_data;
++    DWORD m_allowed { 0 };
++    long m_references { 1 };
++};
++
++} // namespace WebKit
++
++#endif
+diff --git a/Source/WebKit/UIProcess/win/WebPageProxyWin.cpp b/Source/WebKit/UIProcess/win/WebPageProxyWin.cpp
+index b5788f2..38f18ed 100644
+--- a/Source/WebKit/UIProcess/win/WebPageProxyWin.cpp
++++ b/Source/WebKit/UIProcess/win/WebPageProxyWin.cpp
+@@ -32,9 +32,28 @@
+ #include "WebPageProxyInternals.h"
+ #include <WebCore/SearchPopupMenuDB.h>
+ #include <WebCore/UserAgent.h>
++#include <WebCore/COMPtr.h>
++#include <WebCore/ShareableBitmap.h>
++#include <WebCore/SharedBuffer.h>
++#include <WebCore/WCDataObject.h>
+ 
+ namespace WebKit {
+ 
++#if USE(SUMMIT) && ENABLE(DRAG_SUPPORT)
++void WebPageProxy::startDragSummit(HashMap<unsigned, Vector<String>>&& data, const String& pictureName, RefPtr<WebCore::SharedBuffer>&& picture,
++    OptionSet<WebCore::DragOperation> operations, std::optional<WebCore::ShareableBitmapHandle>&& imageHandle, const WebCore::IntPoint& hotspot)
++{
++    RefPtr pageClient = this->pageClient();
++    if (!pageClient)
++        return dragCancelled();
++    COMPtr<WebCore::WCDataObject> object;
++    if (FAILED(WebCore::WCDataObject::createForPageDrag(&object, data, pictureName, picture ? picture->span() : std::span<const uint8_t> { })))
++        return dragCancelled();
++    RefPtr image = imageHandle ? WebCore::ShareableBitmap::create(WTF::move(*imageHandle)) : nullptr;
++    static_cast<PageClientImpl&>(*pageClient).startDragSummit(WTF::move(object), operations, WTF::move(image), hotspot);
++}
++#endif
++
+ void WebPageProxy::platformInitialize()
+ {
+ }
+diff --git a/Source/WebKit/UIProcess/win/WebView.cpp b/Source/WebKit/UIProcess/win/WebView.cpp
+index 8fec714..cea4ca6 100644
+--- a/Source/WebKit/UIProcess/win/WebView.cpp
++++ b/Source/WebKit/UIProcess/win/WebView.cpp
+@@ -49,6 +49,7 @@
+ #include "WebPageGroup.h"
+ #include "WebPageProxy.h"
+ #include "WebProcessPool.h"
++#include "SummitDragWin.h"
+ #include <WebCore/Cursor.h>
+ #include <WebCore/Document.h>
+ #include <WebCore/Editor.h>
+@@ -133,6 +134,10 @@ LRESULT WebView::wndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
+         m_isBeingDestroyed = true;
+ #if USE(SUMMIT)
+         m_touch = nullptr;
++#endif
++#if USE(SUMMIT) && ENABLE(DRAG_SUPPORT)
++        if (auto target = std::exchange(m_dropTarget, { }))
++            target->close();
+ #endif
+         closeInternal();
+         break;
+@@ -1021,6 +1026,11 @@ void WebView::setOverrideCursor(HCURSOR overrideCursor)
+ 
+ void WebView::setIsInWindow(bool isInWindow)
+ {
++#if USE(SUMMIT) && ENABLE(DRAG_SUPPORT)
++    // Unloaded tabs used by extensions never need an OLE target (#1312).
++    if (isInWindow && !m_dropTarget && m_page && !m_isBeingDestroyed)
++        m_dropTarget = SummitDropTarget::create(m_window, *m_page);
++#endif
+     m_isInWindow = isInWindow;
+     if (m_page)
+         m_page->activityStateDidChange(ActivityState::IsInWindow);
+diff --git a/Source/WebKit/UIProcess/win/WebView.h b/Source/WebKit/UIProcess/win/WebView.h
+index 8aa776f..212b31c 100644
+--- a/Source/WebKit/UIProcess/win/WebView.h
++++ b/Source/WebKit/UIProcess/win/WebView.h
+@@ -47,6 +47,9 @@ class DrawingAreaProxy;
+ class TouchInput;
+ #endif
+ 
++#if USE(SUMMIT) && ENABLE(DRAG_SUPPORT)
++class SummitDropTarget;
++#endif
+ class WebView
+     : public API::ObjectImpl<API::Object::Type::View>
+     , WebCore::WindowMessageListener {
+@@ -105,6 +108,10 @@ public:
+     void setScrollOffsetOnNextResize(const WebCore::IntSize&);
+     void initialize();
+     void setToolTip(const String&);
++#if USE(SUMMIT) && ENABLE(DRAG_SUPPORT)
++    // Drags from the page (summit#913), SummitDragWin.cpp.
++    void startDragSummit(COMPtr<WebCore::WCDataObject>&&, OptionSet<WebCore::DragOperation>, RefPtr<WebCore::ShareableBitmap>&&, const WebCore::IntPoint& hotspot);
++#endif
+     void setUsesOffscreenRendering(bool);
+     bool usesOffscreenRendering() const;
+ #if USE(SUMMIT)
+@@ -193,6 +200,10 @@ private:
+ #if USE(SUMMIT)
+     RefPtr<TouchInput> m_touch;
+ #endif
++#if USE(SUMMIT) && ENABLE(DRAG_SUPPORT)
++    // What is dragged over the page from other programs or from itself.
++    COMPtr<SummitDropTarget> m_dropTarget;
++#endif
+ 
+     WebCore::IntSize m_nextResizeScrollOffset;
+ 
+diff --git a/Source/WebKit/WebProcess/WebCoreSupport/WebDragClient.cpp b/Source/WebKit/WebProcess/WebCoreSupport/WebDragClient.cpp
+index d112b27..649a2af 100644
+--- a/Source/WebKit/WebProcess/WebCoreSupport/WebDragClient.cpp
++++ b/Source/WebKit/WebProcess/WebCoreSupport/WebDragClient.cpp
+@@ -44,6 +44,19 @@
+ #include <skia/core/SkCanvas.h>
+ #endif
+ #endif
++#if PLATFORM(WIN) && USE(SUMMIT)
++#include "MessageSenderInlines.h"
++#include "WebPageProxyMessages.h"
++#include <WebCore/DataTransfer.h>
++#include <WebCore/DragData.h>
++#include <WebCore/DragItem.h>
++#include <WebCore/GraphicsContext.h>
++#include <WebCore/Page.h>
++#include <WebCore/Pasteboard.h>
++#include <WebCore/ShareableBitmap.h>
++#include <WebCore/SharedBuffer.h>
++#include <skia/core/SkCanvas.h>
++#endif
+ #include <wtf/TZoneMallocInlines.h>
+ 
+ namespace WebKit {
+@@ -95,5 +108,38 @@ void WebDragClient::startDrag(DragItem item, DataTransfer& transfer, Frame&, con
+     m_page->willStartDrag();
+     m_page->send(Messages::WebPageProxy::StartDragHaiku(transfer.pasteboard().dragDataHaiku(), transfer.sourceOperationMask(),
+         WTF::move(handle), IntPoint(hotspot.width(), hotspot.height()), item.title));
++#elif PLATFORM(WIN) && USE(SUMMIT)
++    // Windows runs the drag (summit#913): the browser's process does it, with
++    // the data by value. The picture is in the screen's pixels.
++    std::optional<ShareableBitmap::Handle> handle;
++    if (auto& image = item.image.platformImage()) {
++        IntSize size(image->width(), image->height());
++        if (!size.isEmpty() && size.width() <= 2048 && size.height() <= 2048) {
++            if (auto bitmap = ShareableBitmap::create({ size, ColorSpace::SRGB(), PixelFormat::BGRA8 })) {
++                if (auto context = bitmap->createGraphicsContext()) {
++                    context->platformContext()->drawImage(image.get(), 0, 0);
++                    handle = bitmap->createHandle();
++                }
++            }
++        }
++    }
++    FloatSize hotspot = item.eventPositionInMainFrameViewCoordinates - item.dragLocationInWindowCoordinates;
++    hotspot.scale(m_page->corePage()->deviceScaleFactor());
++
++    auto& pasteboard = transfer.pasteboard();
++    DragData source(pasteboard.dataObject().get(), { }, { }, transfer.sourceOperationMask());
++    auto data = source.dragDataMap();
++    int pictureSize = 0;
++    String pictureName;
++    source.getDragFileDescriptorData(pictureSize, pictureName);
++    RefPtr<SharedBuffer> picture;
++    if (pictureSize > 0) {
++        Vector<uint8_t> bytes(FillWith { }, static_cast<size_t>(pictureSize), static_cast<uint8_t>(0));
++        source.getDragFileContentData(pictureSize, bytes.mutableSpan().data());
++        picture = SharedBuffer::create(WTF::move(bytes));
++    }
++    m_page->willStartDrag();
++    m_page->send(Messages::WebPageProxy::StartDragSummit(WTF::move(data), pictureName, WTF::move(picture), transfer.sourceOperationMask(),
++        WTF::move(handle), roundedIntPoint(FloatPoint(hotspot.width(), hotspot.height()))));
+ #endif
+ }

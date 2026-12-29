@@ -11,11 +11,15 @@
 #include "PageRecord.h"
 #include "PageTweaks.h"
 #include "Protocol.h"
+#include <chrono>
 #include "ReadingList.h"
 #include "SiteSearch.h"
+#include "Pins.h"
 #include "Spaces.h"
 #include "SyncTabs.h"
+#include <atomic>
 #include <cstdint>
+#include <memory>
 #include <tuple>
 #include <ctime>
 #include <filesystem>
@@ -37,6 +41,8 @@ struct WindowSession {
     // Window frame in screen coordinates (left, top, right, bottom); all zero
     // when the window was never placed.
     float frame[4] = {0, 0, 0, 0};
+    // The window was maximized; frame is its normal size then (#916).
+    bool maximized = false;
     // The first `pinned` tabs are pinned (small, icon-only tabs).
     size_t pinned = 0;
     // Original address of each pin, independent of subsequent navigations.
@@ -52,6 +58,12 @@ struct WindowSession {
     {
         return index < pinned && index < pinTitles.size() ? pinTitles[index] : std::string();
     }
+    // Which of the profile's pins (Profile::pins, #1030) each pinned tab
+    // belongs to; parallel to the pins, empty before MakePins(). The lists
+    // above repeat what the pins say, for older versions.
+    std::vector<std::string> pinIDs;
+    // The folders among the profile's pins that this window shows closed.
+    std::vector<std::string> closedPins;
     // When each tab was last used (#633, TabHygiene.h TabUseNow), seconds
     // since the epoch; parallel to tabs, possibly shorter (0: unknown).
     std::vector<int64_t> lastUsed;
@@ -109,6 +121,9 @@ struct WindowSession {
     // Compact Mode and Focus Mode (#630): the chrome hides until the
     // pointer reaches the window's edge.
     bool compact = false, focus = false;
+    // Not a window: pins that no window had room for, which older versions open
+    // (WindowsForSaving in Pins.h). Dropped when a file with pins is read.
+    bool onlyPins = false;
     bool HasFrame() const { return frame[2] > frame[0] && frame[3] > frame[1]; }
 };
 // A server certificate the user chose to trust for a host although it failed
@@ -306,10 +321,27 @@ struct ClosedSession {
     std::vector<PageRecord> tabs;
     bool window = false;
     size_t index = 0;
+    // The tabs closed in one action (Close Other Tabs, a group) share this:
+    // each is a session of its own, and all of them are one close (#818).
+    uint64_t batch = 0;
 };
+
+// A closed window (or its tabs) as one that can be opened: its pins, groups,
+// folders and containers from each tab's place (#818).
+WindowSession ReopenedWindow(std::vector<PageRecord> tabs);
 
 // Flush an owner-only temporary file before replacing an existing file.
 void WriteProfileFile(const std::filesystem::path&, const std::string& bytes);
+// For the tests, which end a process there: called after each step of such a
+// write (not on Windows).
+extern void (*gWriteStepForTests)();
+// A write that was cut off (Summit was killed, the computer went off) leaves
+// its unfinished file beside path, with everything in it (#849). Removes those:
+// ordinary files of this user with exactly such a name, none that this process
+// writes. olderThan: seconds, so that another process's write is left alone; 0
+// only for a caller that holds the profile's lock.
+constexpr int64_t kUnfinishedSeconds = 300;
+void RemoveUnfinishedFiles(const std::filesystem::path& path, int64_t olderThan);
 
 struct ProfileLoad;
 // An address that was typed and led to another site (#722, AddressField.h).
@@ -333,7 +365,9 @@ struct Profile {
     // after the last session is restored, so old IDs cannot name a new close.
     std::vector<ClosedSession> closedSessions;
     uint64_t lastClosedSessionID = 0;
-    void RecordClosedSession(std::vector<PageRecord>, bool window, size_t index);
+    // The last 25 closes are kept. Several tabs closed in one action count
+    // as one: record each with the same batch, which starts at 0.
+    void RecordClosedSession(std::vector<PageRecord>, bool window, size_t index, uint64_t* batch = nullptr);
     std::optional<ClosedSession> TakeClosedSession(std::string_view id);
     size_t ForgetClosedPages(const std::function<bool(const PageRecord&, int64_t)>&);
     // In folders: the bookmarks bar and Other Bookmarks. profile.json keeps
@@ -356,10 +390,27 @@ struct Profile {
     // interface scale); 0 for the front end's own default. Dragging the
     // sidebar under its minimum collapses it instead (verticalTabsCollapsed).
     int verticalTabsWidth = 0;
+    // The width of the panel an extension shows beside the page (#1086), in
+    // points; 0 for the usual one.
+    int extensionSidebarWidth = 0;
+    // The address field at the top of the sidebar, and not in the toolbar
+    // (#1036). Only with vertical tabs that are not collapsed.
+    bool addressInSidebar = false;
     // Spaces (#629, Spaces.h): the profile's list, synced as one record per
     // space, and the container each space's new tabs open in (this device's).
     SpaceMap spaces;
+    // Its file was last written by a version that doesn't keep the spaces'
+    // themes: what it lacks of them was not removed here. Until the next sync.
+    bool spaceThemesLost = false;
     SpaceContainers spaceContainers;
+    // Pinned tabs, their folders and the favourites (#1030, Pins.h), the same
+    // in every window. pinsKept: the profile has its own (MakePins() was here);
+    // until then the windows' pinned tabs are all there is. pinsJoined: they
+    // were synced as they are now. A profile that an older version saved has
+    // neither, so that pins which are missing there count as never known and
+    // not as deleted.
+    PinMap pins;
+    bool pinsKept = false, pinsJoined = false;
     // Compact Mode (#630) for new windows: the last window's choice.
     bool compactMode = false;
     // The toolbar's VPN button (#333): shown unless the user hid it.
@@ -413,11 +464,16 @@ struct Profile {
     // away while the page is scrolled down (#732, ScrollChrome.h).
     bool selectionSearchButton = false;
     bool hideToolbarWhileScrolling = false;
+    // Pulling a page down at its top loads it again (PullToReload.h; Android).
+    bool pullToReload = true;
     // Windows a page opens with a size of its own (window.open): "tabs",
     // "windows", or "default", as the platform did before there was a choice
     // (#740): windows on air/OS, tabs on Linux. Synced.
     std::string popUps = "default";
     bool PopUpsAsTabs(bool usual) const { return popUps == "default" ? usual : popUps == "tabs"; }
+    // New small windows (#716) stay above other programs' windows (#841),
+    // where a program can ask for that. Synced.
+    bool smallWindowsAbove = false;
     // Automatic Picture in Picture (#719, AutoPictureInPicture.h) and the
     // sites it is off for.
     autopip::Settings autoPictureInPicture;
@@ -479,6 +535,7 @@ struct Profile {
         bool unreadBadges = true;
         std::set<std::string> unreadBadgesOff;
         int closeUnusedHours = 0;
+        bool shareAcrossWindows = false;
         bool newTabsNextToCurrent = false;
         bool returnToOpener = false;
         std::string linkPreviewClick = "shift";
@@ -515,12 +572,25 @@ struct Profile {
     // Return goes to a tab that has the typed address open instead of loading
     // it again (#722, AddressField.h). Synced.
     bool openTabFirst = false;
+    // Where downloads go (#954, DownloadPlace.h): a folder's whole path, empty
+    // for the system's Downloads, and whether each one asks. Not synced: the
+    // folders of each device are its own.
+    std::string downloadFolder;
+    bool askDownloadPlace = false;
+    // Suggestions from the search engine in the address field (#825,
+    // SearchSuggest.h): what is typed goes to it. Not synced: each device is
+    // asked by itself.
+    bool searchSuggestions = false;
     // Where typed addresses led (#722, AddressField.h), newest first. Part of
     // the history: forgotten with it, never synced, not in private windows.
     std::vector<TypedRedirect> typedRedirects;
     // What a TypedRedirectWatch returned; false when nothing changed. now:
     // seconds since the epoch.
     bool RememberTypedRedirect(TypedRedirect, int64_t now);
+    // Whether the history has an https page of url's host (as the engine writes
+    // it, xn--). A name typed without a scheme then does not go to http by
+    // itself (#1016). Only reads, so private windows may ask too.
+    bool OpenedOverHttps(std::string_view url) const;
     // Private windows' engine (#624): empty for the one above; a built-in
     // one or one of the user's own.
     std::string privateSearchEngine;
@@ -626,9 +696,9 @@ struct Profile {
         return true;
     }
     // The engine's value of it (0-3) for a window.
-    int WebRTCIPPolicyValue() const
+    int WebRTCIPPolicyValue(bool privateWindow = false) const
     {
-        if (network.proxy.Manual() || webrtcIPPolicy == "disable_non_proxied_udp") return 3;
+        if (network.proxy.Manual() || (privateWindow && OwnPrivateProxy()) || webrtcIPPolicy == "disable_non_proxied_udp") return 3;
         if (webrtcIPPolicy == "default") return 0;
         if (webrtcIPPolicy == "default_public_interface_only") return 2;
         return 1;
@@ -636,6 +706,9 @@ struct Profile {
     // Network lock (#419): when Proton VPN goes down, pages stop loading
     // until it is back or the user goes on without it.
     bool vpnNetworkLock = false;
+    // Linux (#1058): also trust the certificate authorities added to this
+    // computer. Not synced: another computer has others.
+    bool trustLocalAuthorities = false;
     std::set<std::string> crossSiteCookieSites;
     // Preferences › Privacy › Block trackers and ads (#318): "off",
     // "standard" or "aggressive" (contentblocker::Level), and the sites it
@@ -718,12 +791,20 @@ struct Profile {
     // "history", "cache", "cookies" (and site data), "downloads". Sites kept
     // (SiteShields::keepSignedIn) keep their cookies and data.
     std::set<std::string> clearOnQuit;
+    // And what was typed into forms (#1321). Not one of clearOnQuit's names: a
+    // version that doesn't know it would drop it there, and keeps it here.
+    bool clearFormsOnQuit = false;
     // Preferences › Network (#329, #338) and the network side of Privacy
     // (#325 GPC, #327 partitioning).
     network::NetworkChoices network;
     // A proxy per container (#329, as Firefox's Multi-Account Containers),
     // by the container's identifier; containers not listed use network.proxy.
     std::map<uint32_t, network::ProxySettings> containerProxies;
+    // The private windows' own proxy (#952, GNOME and KDE): in force with mode
+    // "manual", else they use network.proxy. What was typed stays with the
+    // mode "system".
+    network::ProxySettings privateProxy;
+    bool OwnPrivateProxy() const { return privateProxy.mode == "manual"; }
     std::map<std::string, ProtocolHandler> protocolHandlers;
     // A declined site registration is not prompted again until removed in Preferences.
     std::map<std::string, std::set<std::string>> declinedProtocolHandlers;
@@ -763,6 +844,9 @@ struct Profile {
     // Summit offers to save them, and sites it never offers for.
     bool savePasswords = true;
     std::set<std::string> passwordNever;
+    // Whether a field for a new password offers a strong one (#953,
+    // PasswordSuggestion.h). Synced, as savePasswords.
+    bool suggestPasswords = true;
     // AutoFill (#149): whether forms are filled from, and offer to save to,
     // the addresses here and the payment cards in the key store.
     bool autoFill = true;
@@ -783,6 +867,9 @@ struct Profile {
     // Check for Updates… looks at once), and when GitHub last answered that
     // question, in seconds since the epoch (0: never).
     bool checkForUpdates = true;
+    // After a crash the next start asks whether to send a report (#956). Not
+    // synced.
+    bool askAfterCrash = true;
     int64_t lastUpdateCheck = 0;
     // Summit's own connections (#625, OwnConnections.h): the master switch,
     // the connections switched off and the schema the user answered, in
@@ -804,13 +891,21 @@ struct Profile {
     // In-memory variants use the same validation and size limits as disk
     // profiles. Sync supplies a document containing only portable fields.
     static Profile FromJSON(const nlohmann::json& document, std::string& error);
-    std::string Serialize() const;
+    // count: which save it is, else `saves`.
+    std::string Serialize(uint64_t count = 0) const;
     static Profile Load(const std::filesystem::path& path, std::string& error);
     // Load(), and when the file is damaged, the newest of its copies that
     // can be read (Backups()), so that a power cut that zero-filled the
     // file costs at most the last changes (#93). The damaged file is kept
     // beside it as profile.damaged-DATE.json.
-    static ProfileLoad LoadOrRestore(const std::filesystem::path& path, int64_t now = std::time(nullptr));
+    // Whether another program holds the file no longer.
+    static bool CanRead(const std::filesystem::path& path);
+    // A file that is there and cannot be read (another program holds it, #817)
+    // is tried again for as long as `wait`.
+    // A whole save that was cut short before its rename, and is later than the
+    // file, is used and takes its place (#908).
+    static ProfileLoad LoadOrRestore(const std::filesystem::path& path, int64_t now = std::time(nullptr),
+        std::chrono::milliseconds wait = std::chrono::seconds(4));
     // Writes the profile (a new file, then renamed over the old one). The
     // file it replaces becomes path.1, and the first save of a day is also
     // kept as profile-backup-DATE.json, for the last kDailyBackups days.
@@ -824,6 +919,26 @@ struct Profile {
     // them (#425). A copy that cannot be read is deleted, and so are the
     // damaged copies LoadOrRestore() set aside.
     static void ScrubBackups(const std::filesystem::path& path, const std::function<void(Profile&)>& removal);
+    // For a copy, when the history since then (0: all of it) is cleared: a
+    // copy of another day also names the tabs that were open on that day. If
+    // one of them was used since, or it is not known when, the copy gets
+    // those that are open now.
+    void ReplaceTabsUsedSince(int64_t since, const std::vector<WindowSession>& open);
+    // Settings of a newer Summit: the names in profile.json that this version
+    // does not know, as one JSON object, or empty. Save() writes them back, so
+    // that an older version in between loses nothing. Nothing reads them, they
+    // are not synced, and more than kMaxNewerSettings bytes are not kept.
+    std::string newerSettings;
+    static constexpr size_t kMaxNewerSettings = 4 * 1024 * 1024;
+    // Entries that FromJSON() left out: too long, too many, or of no known
+    // form. LoadOrRestore() then keeps the file as it was (#896).
+    size_t leftOut = 0;
+    // Which save the file was read from; each one has a higher number (#908).
+    // 0: none, or an older Summit's.
+    uint64_t saves = 0;
+    // Set when FromJSON() took a password out of an address: the next Save()
+    // takes it out of the copies too, once (snapshots share it).
+    std::shared_ptr<std::atomic<bool>> cleanCopies;
     // Damaged copies are kept this long for whoever wants to look.
     static constexpr int64_t kDamagedCopySeconds = 7 * 24 * 3600;
     static std::vector<std::filesystem::path> DamagedCopies(const std::filesystem::path& path);
@@ -856,8 +971,8 @@ struct Profile {
     void ClearHistory();
     // Forgets the visits from since (seconds since the epoch) on, and the
     // pages visited only then (and the commands chosen then, #631); returns
-    // how many visits went.
-    size_t ForgetVisitsSince(int64_t since);
+    // how many visits went. What came after the second until stays.
+    size_t ForgetVisitsSince(int64_t since, int64_t until = INT64_MAX);
     // Forgets the pages of a site (registrable domain, #328 Forget This
     // Site); returns how many pages went.
     size_t ForgetSiteHistory(const std::string& site);
@@ -880,6 +995,9 @@ struct Profile {
     // Remembers a trusted certificate (host names compare without case); false
     // when that host already had it.
     bool TrustCertificate(const TrustedCertificate&);
+    // The SHA-256 of the certificates the user accepted for host, without
+    // the lapsed ones.
+    std::vector<std::string> AcceptedCertificates(const std::string& host, int64_t now) const;
     // Records (allowed or denied) or forgets (nullopt) a site's permission;
     // false when nothing changed or the names are not usable.
     // until: when it lapses (seconds since 1970), 0 for never.
@@ -902,9 +1020,12 @@ struct ProfileLoad {
     // Where the unreadable file was moved.
     std::filesystem::path damagedCopy;
     // Whether the profile may be saved. Not when the file is a newer
-    // Summit's (an unknown version) or could not be moved aside: it is then
-    // left as it is.
+    // Summit's (an unknown version), could not be read at all (nobody knows
+    // what is in it) or could not be moved aside: it is then left as it is.
     bool writable = true;
+    // It could not be read at all: when Profile::CanRead says that it can be
+    // now, a restart has it again.
+    bool unreadable = false;
 };
 // The permissions sites can ask for, in the order the Preferences list them.
 const std::vector<std::string>& SitePermissionNames();

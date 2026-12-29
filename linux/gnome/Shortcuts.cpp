@@ -4,12 +4,15 @@
 // in Preferences › Shortcuts; those replace all of its accelerators, and no
 // other action keeps them. "Mod" is Ctrl here.
 //
-// When a page uses the same keys: Summit's command always has them on Linux
-// (GTK takes application accelerators before the page, and WPE does not say
-// whether a page used a key), so the page's policy of air/OS's editor is not
-// offered here.
+// When a page uses the same keys: a few commands leave them to the page
+// (common/PageKeys.h, BrowserWindow::offerKey), as chosen here for each. The
+// others always have theirs: GTK takes accelerators before the page.
+#include "Announce.h"
 #include "BrowserWindow.h"
+#include "ConfirmLoss.h"
+#include "Preferences.h"
 #include "common/Browser.h"
+#include "common/PageKeys.h"
 #include "core/Commands.h"
 #include "core/Shortcuts.h"
 
@@ -130,7 +133,13 @@ struct Page {
     GtkWidget* status = nullptr;
     GtkWidget* resetAll = nullptr;
     std::vector<std::pair<std::string, GtkWidget*>> rows;
+    // What happens when a page uses a command's keys.
+    std::vector<std::pair<std::string, GtkWidget*>> choices;
+    bool refreshing = false;
 };
+
+// In the order of the choices' list.
+constexpr shortcuts::Policy kPolicies[] = { shortcuts::Policy::Page, shortcuts::Policy::Ask, shortcuts::Policy::Browser };
 
 void Refresh(Page* page);
 
@@ -174,6 +183,15 @@ void Refresh(Page* page)
         std::transform(haystack.begin(), haystack.end(), haystack.begin(), [](unsigned char c) { return std::tolower(c); });
         gtk_widget_set_visible(row, lower.empty() || haystack.find(lower) != std::string::npos);
     }
+    page->refreshing = true;
+    for (const auto& [id, row] : page->choices) {
+        const auto policy = shortcuts::PolicyFor(settings, id);
+        anyCustom = anyCustom || settings.policies.contains(id);
+        for (guint i = 0; i < G_N_ELEMENTS(kPolicies); ++i)
+            if (kPolicies[i] == policy)
+                adw_combo_row_set_selected(ADW_COMBO_ROW(row), i);
+    }
+    page->refreshing = false;
     gtk_widget_set_sensitive(page->resetAll, anyCustom);
 }
 
@@ -352,7 +370,21 @@ void ApplyShortcuts(GtkApplication* application)
     }
 }
 
-void AddShortcutsPage(AdwPreferencesDialog* dialog)
+GtkWidget* ShortcutRow(GtkWidget* preferences, std::string_view id)
+{
+    auto* page = static_cast<Page*>(g_object_get_data(G_OBJECT(preferences), "summit-shortcuts"));
+    if (!page)
+        return nullptr;
+    // An older search on the page could hide it.
+    gtk_editable_set_text(GTK_EDITABLE(page->search), "");
+    Refresh(page);
+    for (const auto& [command, row] : page->rows)
+        if (command == id)
+            return row;
+    return nullptr;
+}
+
+void AddShortcutsPage(AdwDialog* dialog)
 {
     auto* preferences = adw_preferences_page_new();
     adw_preferences_page_set_name(ADW_PREFERENCES_PAGE(preferences), "shortcuts");
@@ -362,12 +394,13 @@ void AddShortcutsPage(AdwPreferencesDialog* dialog)
     adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(group), "Keyboard Shortcuts");
     adw_preferences_group_set_description(ADW_PREFERENCES_GROUP(group), "The keys of Summit's commands, in its menus and everywhere "
         "in its windows. Copy, Paste, Quit and switching tabs keep theirs. Summit's commands have their keys even where a page "
-        "uses the same ones.");
+        "uses the same ones, except for the commands under When a Page Uses the Same Keys.");
     auto* page = new Page;
     page->group = ADW_PREFERENCES_GROUP(group);
     g_object_set_data_full(G_OBJECT(preferences), "summit-shortcuts", page, [](gpointer data) { delete static_cast<Page*>(data); });
     page->search = gtk_search_entry_new();
     gtk_search_entry_set_placeholder_text(GTK_SEARCH_ENTRY(page->search), "Search commands or keys");
+    NameField(page->search, "Search commands or keys");
     gtk_widget_set_valign(page->search, GTK_ALIGN_CENTER);
     adw_preferences_group_set_header_suffix(ADW_PREFERENCES_GROUP(group), page->search);
     g_signal_connect(page->search, "search-changed", G_CALLBACK(+[](GtkSearchEntry*, gpointer data) {
@@ -392,6 +425,7 @@ void AddShortcutsPage(AdwPreferencesDialog* dialog)
         }
         g_object_set_data(G_OBJECT(row), "summit-clear", clear);
         g_object_set_data(G_OBJECT(row), "summit-reset", reset);
+        g_object_set_data(G_OBJECT(row), "summit-record", record);
         g_signal_connect(record, "clicked", G_CALLBACK(+[](GtkButton* button, gpointer data) {
             Record(static_cast<Page*>(data), static_cast<const char*>(g_object_get_data(G_OBJECT(button), "summit-id")), GTK_WIDGET(button));
         }), page);
@@ -418,23 +452,42 @@ void AddShortcutsPage(AdwPreferencesDialog* dialog)
     page->resetAll = gtk_button_new_with_label("Reset All…");
     gtk_widget_set_valign(page->resetAll, GTK_ALIGN_CENTER);
     g_signal_connect(page->resetAll, "clicked", G_CALLBACK(+[](GtkButton* button, gpointer data) {
-        auto* confirm = adw_alert_dialog_new("Reset All Shortcuts?", "Every command gets its own keys back.");
-        adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(confirm), "cancel", "_Cancel", "reset", "_Reset All", nullptr);
-        adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(confirm), "reset", ADW_RESPONSE_DESTRUCTIVE);
-        adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(confirm), "cancel");
-        g_signal_connect(confirm, "response", G_CALLBACK(+[](AdwAlertDialog*, const char* response, gpointer data) {
-            if (g_strcmp0(response, "reset"))
-                return;
+        ConfirmLoss(GTK_WIDGET(button), "Reset All Shortcuts?", "Every command gets its own keys back.", "_Reset All", [data] {
             shortcuts::ResetAll(Browser::shared().profile().shortcuts);
             Saved(static_cast<Page*>(data), "Every command has its own keys again.");
-        }), data);
-        adw_dialog_present(ADW_DIALOG(confirm), GTK_WIDGET(button));
+        });
     }), page);
     gtk_box_append(GTK_BOX(footer), page->status);
     gtk_box_append(GTK_BOX(footer), page->resetAll);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), footer);
     adw_preferences_page_add(ADW_PREFERENCES_PAGE(preferences), ADW_PREFERENCES_GROUP(group));
-    adw_preferences_dialog_add(dialog, ADW_PREFERENCES_PAGE(preferences));
+    auto* choices = adw_preferences_group_new();
+    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(choices), "When a Page Uses the Same Keys");
+    adw_preferences_group_set_description(ADW_PREFERENCES_GROUP(choices), "Online editors have their own Find, Save and Print. "
+        "Summit's commands stay in the menu, and F3 and F5 are always Summit's.");
+    for (const auto id : summit::desktop::PageKeyCommands()) {
+        auto* row = adw_combo_row_new();
+        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), Label(id).c_str());
+        const char* texts[] = { "The page's", "Press again for Summit's", "Summit's command", nullptr };
+        auto* list = gtk_string_list_new(texts);
+        adw_combo_row_set_model(ADW_COMBO_ROW(row), G_LIST_MODEL(list));
+        g_object_unref(list);
+        g_object_set_data_full(G_OBJECT(row), "summit-id", g_strdup(std::string(id).c_str()), g_free);
+        g_signal_connect(row, "notify::selected", G_CALLBACK(+[](GObject* row, GParamSpec*, gpointer data) {
+            auto* page = static_cast<Page*>(data);
+            const auto selected = adw_combo_row_get_selected(ADW_COMBO_ROW(row));
+            if (page->refreshing || selected >= G_N_ELEMENTS(kPolicies))
+                return;
+            const std::string id = static_cast<const char*>(g_object_get_data(row, "summit-id"));
+            shortcuts::SetPolicy(Browser::shared().profile().shortcuts, id, kPolicies[selected]);
+            Saved(page, {});
+        }), page);
+        adw_preferences_group_add(ADW_PREFERENCES_GROUP(choices), row);
+        page->choices.emplace_back(std::string(id), row);
+    }
+    adw_preferences_page_add(ADW_PREFERENCES_PAGE(preferences), ADW_PREFERENCES_GROUP(choices));
+    AddExtensionKeys(ADW_PREFERENCES_PAGE(preferences));
+    AddPreferencesPage(dialog, ADW_PREFERENCES_PAGE(preferences));
     Refresh(page);
 }
 

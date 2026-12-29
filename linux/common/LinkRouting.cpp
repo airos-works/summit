@@ -2,12 +2,15 @@
 // GNOME and KDE. docs/linux.md.
 #include "Browser.h"
 #include "Protections.h"
+#include "WorldScripts.h"
 
+#include "core/Address.h"
 #include "core/BrowserProfiles.h"
 #include "core/LinkPrivacy.h"
 #include "core/LinkRouting.h"
 
 #include <algorithm>
+#include <cstring>
 
 namespace summit::desktop {
 
@@ -24,17 +27,85 @@ bool SameName(const std::string& a, const std::string& b)
 
 // ---------------------------------------------------------------- rules (#715)
 
+std::vector<std::string> TakePrivateURLArguments(int& argc, char** argv)
+{
+    constexpr std::string_view option = "--private-url=", window = "--private-window";
+    std::vector<std::string> urls;
+    // An address beside --private-window; empty for an option and its value.
+    const auto beside = [&](int i) -> std::string {
+        if (argv[i][0] == '-' || !argv[i][0] || (argv[i - 1][0] == '-' && argv[i - 1][1] != '-' && i > 1))
+            return {};
+        if (g_file_test(argv[i], G_FILE_TEST_EXISTS) || g_str_has_prefix(argv[i], "file:")) {
+            g_autoptr(GFile) file = g_file_new_for_commandline_arg(argv[i]);
+            g_autofree char* uri = g_file_get_uri(file);
+            return uri;
+        }
+        return summit::ResolveExternalAddress(argv[i]).url;
+    };
+    const bool asked = std::any_of(argv + 1, argv + argc, [&](const char* argument) { return argument == window; });
+    std::vector<bool> taken(argc);
+    for (int i = 1; i < argc; ++i) {
+        std::string url;
+        if (g_str_has_prefix(argv[i], option.data())) {
+            url = summit::WebActionURL(argv[i] + option.size());
+            taken[i] = true;
+        } else if (asked)
+            taken[i] = !(url = beside(i)).empty();
+        if (!url.empty())
+            urls.push_back(std::move(url));
+    }
+    int kept = 1;
+    for (int i = 1; i < argc; ++i) {
+        if (taken[i]) {
+            char* const value = argv[i] + (g_str_has_prefix(argv[i], option.data()) ? option.size() : 0);
+            std::fill_n(value, strlen(value), ' ');
+        } else if (urls.empty() || argv[i] != window)
+            argv[kept++] = argv[i];
+    }
+    argv[kept] = nullptr;
+    argc = kept;
+    return urls;
+}
+
+GVariant* StringsVariant(const std::vector<std::string>& texts)
+{
+    GVariantBuilder builder;
+    g_variant_builder_init(&builder, G_VARIANT_TYPE_STRING_ARRAY);
+    for (const auto& text : texts)
+        if (g_utf8_validate(text.c_str(), -1, nullptr))
+            g_variant_builder_add(&builder, "s", text.c_str());
+    return g_variant_builder_end(&builder);
+}
+
+std::vector<std::string> Strings(GVariant* array)
+{
+    std::vector<std::string> texts;
+    gsize count = 0;
+    g_autofree const char** items = g_variant_get_strv(array, &count);
+    texts.assign(items, items + count);
+    return texts;
+}
+
 bool Browser::openRouted(const std::string& url, const routing::Decision& decision, Tab* from, bool select)
 {
-    // A name this computer lacks: as if the rule were not there.
+    // A name this computer lacks: as if the rule were not there. A rule for a
+    // private window opens one all the same, here.
+    const bool isPrivate = decision.target == routing::Target::PrivateWindow;
     if (!decision.profile.empty()) {
         const auto all = profiles();
         const auto found = std::find_if(all.entries.begin(), all.entries.end(), [&](const auto& entry) { return SameName(entry.name, decision.profile); });
-        if (found == all.entries.end())
-            return false;
-        if (found->id != CurrentProfileID())
-            return openProfile(found->id, url).empty();
+        if (found == all.entries.end()) {
+            if (!isPrivate)
+                return false;
+        } else if (found->id != CurrentProfileID()) {
+            if (openProfile(found->id, url, isPrivate).empty())
+                return true;
+            if (!isPrivate)
+                return false;
+        }
     }
+    if (isPrivate)
+        return openInPrivateWindow(url);
     uint32_t container = 0;
     if (!decision.container.empty()) {
         const auto found = std::find_if(fContainers.begin(), fContainers.end(), [&](const auto& entry) { return SameName(entry.name, decision.container); });
@@ -58,9 +129,9 @@ bool Browser::openRouted(const std::string& url, const routing::Decision& decisi
     case routing::Target::SmallWindow:
         return openSmallWindow(url, false, container);
     case routing::Target::PrivateWindow:
-        return openInPrivateWindow(url);
+        return false; // above
     case routing::Target::Window:
-        window = windowFactory ? windowFactory(false) : nullptr;
+        window = newNormalWindow();
         break;
     case routing::Target::Tab:
         // Where a followed link would load is right already.
@@ -119,27 +190,57 @@ std::optional<std::string> Browser::rewrittenAddress(const std::string& url) con
 Window* Browser::outsideWindow()
 {
     auto browserWindow = [](Window* window) { return window && !window->isPrivate() && window->webApp().empty() && !window->fSmall; };
-    if (browserWindow(fFocused))
-        return fFocused;
-    for (auto it = fWindows.rbegin(); it != fWindows.rend(); ++it)
-        if (browserWindow(it->get()))
-            return it->get();
-    return windowFactory ? windowFactory(false) : nullptr;
+    auto open = [&]() -> Window* {
+        if (browserWindow(fFocused))
+            return fFocused;
+        for (auto it = fWindows.rbegin(); it != fWindows.rend(); ++it)
+            if (browserWindow(it->get()))
+                return it->get();
+        return nullptr;
+    };
+    if (auto* window = open())
+        return window;
+    openLastSessionFirst();
+    if (auto* window = open())
+        return window;
+    return newNormalWindow();
 }
 
 // ---------------------------------------------------------------- small windows (#716)
 
 Window* Browser::makeSmallWindow(bool isPrivate)
 {
-    Window* window = windowFactory ? windowFactory(isPrivate) : nullptr;
+    const bool above = canKeepAbove && fProfile.smallWindowsAbove;
+    // One that is not above others itself is still seen over the one it is
+    // opened from.
+    Window* window = openWindowOver(above ? nullptr : fFocused, isPrivate);
     if (!window)
         return nullptr;
     window->fSmall = true;
     // For extensions, too, a window without tabs.
     window->setType("popup");
-    if (window->delegate())
-        window->delegate()->setWindowSize(520, 720);
+    window->askSize(520, 720);
+    window->setKeepAbove(above);
     return window;
+}
+
+Window* Browser::openWindowOver(Window* front, bool isPrivate)
+{
+    if (!windowFactory)
+        return nullptr;
+    fOpeningOver = front && front->fKeepAbove ? front : nullptr;
+    Window* window = windowFactory(isPrivate);
+    fOpeningOver = nullptr;
+    return window;
+}
+
+void Window::setKeepAbove(bool above)
+{
+    if (above == fKeepAbove || (above && (!fSmall || !fBrowser->canKeepAbove)))
+        return;
+    fKeepAbove = above;
+    if (fDelegate)
+        fDelegate->setKeepAbove(above);
 }
 
 Window* Browser::openSmallWindow(const std::string& url, bool isPrivate, uint32_t container)
@@ -195,7 +296,7 @@ Window& Window::tabHome()
             && (!home || (window->selected() && (!home->selected() || window->selected()->fSelectionOrder > home->selected()->fSelectionOrder))))
             home = window.get();
     if (!home && !fTor && fBrowser->windowFactory)
-        home = fBrowser->windowFactory(fPrivate);
+        home = fPrivate ? fBrowser->windowFactory(true) : fBrowser->newNormalWindow();
     return home ? *home : *this;
 }
 
@@ -204,7 +305,7 @@ void Browser::scrollToEnd(Tab& tab, bool bottom)
     if (tab.view())
         webkit_web_view_evaluate_javascript(tab.view(), bottom ? "scrollTo(scrollX, (document.scrollingElement || document.documentElement).scrollHeight)"
                                                                : "scrollTo(scrollX, 0)",
-            -1, "summit-scroll", nullptr, nullptr, nullptr, nullptr);
+            -1, HeldWorld("summit-scroll"), nullptr, nullptr, nullptr, nullptr);
 }
 
 } // namespace summit::desktop

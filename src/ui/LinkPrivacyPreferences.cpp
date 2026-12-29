@@ -37,11 +37,11 @@ LinkPrivacyPreferences::LinkPrivacyPreferences(BMessenger owner)
     fPartition = box("partition-network-state", "Keep other sites' caches and connections separate for each site");
     fStatus = new BStringView("link-privacy-status", "");
     fStatus->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
-    fUpdate = new BButton("link-privacy-update", "Update Lists", new BMessage(kUpdate));
+    fUpdate = new BButton("link-privacy-update", "Update lists", new BMessage(kUpdate));
     BLayoutBuilder::Group<>(this)
         .Add(fParameters)
         .Add(hint("tracking-parameters-hint", "Click identifiers (fbclid, gclid, …) go from addresses of other sites "
-            "before they load; Edit › Copy Clean Link copies one without them."))
+            "before they load; Edit › Copy clean link copies one without them."))
         .Add(fRedirects)
         .AddGroup(B_VERTICAL, 6).SetInsets(20, 0, 0, 0)
             .Add(fAMP)

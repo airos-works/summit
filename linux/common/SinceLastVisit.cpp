@@ -2,6 +2,7 @@
 #include "SinceLastVisit.h"
 
 #include "Browser.h"
+#include "WorldScripts.h"
 #include "core/Profile.h"
 #include "core/Protocol.h"
 #include "core/TestingSwitches.h"
@@ -114,8 +115,7 @@ Tab* SinceLastVisit::tabFor(WebKitUserContentManager* manager, const std::string
         for (auto& tab : window->tabs()) {
             if (!tab->view() || webkit_web_view_get_user_content_manager(tab->view()) != manager)
                 continue;
-            const char* uri = webkit_web_view_get_uri(tab->view());
-            if (uri && ProtocolOrigin(uri) == origin && !origin.empty())
+            if (tab->showsPage() && ProtocolOrigin(tab->url()) == origin && !origin.empty())
                 return tab.get();
             if (!found)
                 found = tab.get();
@@ -131,7 +131,7 @@ gboolean SinceLastVisit::message(WebKitUserContentManager* manager, JSCValue* va
     const auto body = nlohmann::json::parse(text ? text : "", nullptr, false);
     const std::string url = body.is_object() && body.contains("url") && body["url"].is_string() ? body["url"].get<std::string>() : "";
     Tab* tab = text ? self->tabFor(manager, url) : nullptr;
-    const char* uri = tab && tab->view() ? webkit_web_view_get_uri(tab->view()) : nullptr;
+    const char* uri = tab && tab->showsPage() ? tab->url().c_str() : nullptr;
     if (!tab || !uri) {
         JSCValue* result = jsc_value_new_string(jsc_value_get_context(value), "{}");
         webkit_script_message_reply_return_value(reply, result);
@@ -163,7 +163,7 @@ gboolean SinceLastVisit::message(WebKitUserContentManager* manager, JSCValue* va
                    unrecorded = tab->unrecorded(), partition = sincelastvisit::ContainerPartition(tab->container())]() mutable {
         // A container's tabs remember pages apart (their cookies are apart).
         auto outcome = sincelastvisit::Handle(self->fStore, preferences, page, message, sincelastvisit::Now(), unrecorded, partition);
-        OnMain([self, alive = std::weak_ptr<bool>(self->fAlive), pending = std::move(pending), outcome = std::move(outcome)] {
+        OnMain([alive = std::weak_ptr<bool>(self->fAlive), pending = std::move(pending), outcome = std::move(outcome)] {
             if (alive.expired())
                 return;
             JSCValue* result = jsc_value_new_string(jsc_value_get_context(pending->value), outcome.reply.c_str());
@@ -200,13 +200,13 @@ void SinceLastVisit::forgetSiteData(std::vector<std::string> sites, int64_t sinc
 
 bool SinceLastVisit::canTrack(Tab& tab) const
 {
-    const char* uri = tab.view() ? webkit_web_view_get_uri(tab.view()) : nullptr;
+    const char* uri = tab.showsPage() ? tab.url().c_str() : nullptr;
     return uri && sincelastvisit::CanTrack(fBrowser.profile().sinceLastVisit, uri, tab.unrecorded());
 }
 
 bool SinceLastVisit::tracked(Tab& tab) const
 {
-    const char* uri = tab.view() ? webkit_web_view_get_uri(tab.view()) : nullptr;
+    const char* uri = tab.showsPage() ? tab.url().c_str() : nullptr;
     return uri && sincelastvisit::IsTracked(fStore, uri, sincelastvisit::ContainerPartition(tab.container()));
 }
 
@@ -234,9 +234,9 @@ void SinceLastVisit::track(Tab& tab)
         bool unrecorded;
         std::string partition;
     };
-    auto* context = new Context { this, fAlive, window, webkit_web_view_get_uri(tab.view()), tab.unrecorded(),
+    auto* context = new Context { this, fAlive, window, tab.url(), tab.unrecorded(),
         sincelastvisit::ContainerPartition(tab.container()) };
-    webkit_web_view_evaluate_javascript(tab.view(), sincelastvisit::TrackScript(), -1, kWorld, nullptr, nullptr,
+    webkit_web_view_evaluate_javascript(tab.view(), sincelastvisit::TrackScript(), -1, HeldWorld(kWorld), nullptr, nullptr,
         [](GObject* object, GAsyncResult* result, gpointer data) {
             std::unique_ptr<Context> context(static_cast<Context*>(data));
             g_autoptr(GError) error = nullptr;
@@ -267,7 +267,7 @@ void SinceLastVisit::track(Tab& tab)
 
 void SinceLastVisit::untrack(Tab& tab)
 {
-    const char* uri = tab.view() ? webkit_web_view_get_uri(tab.view()) : nullptr;
+    const char* uri = tab.showsPage() ? tab.url().c_str() : nullptr;
     if (!uri)
         return;
     post([this, uri = std::string(uri), partition = sincelastvisit::ContainerPartition(tab.container()), window = tab.window().id()] {

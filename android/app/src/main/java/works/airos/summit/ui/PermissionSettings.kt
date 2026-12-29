@@ -41,6 +41,7 @@ private val permissionWords = mapOf(
   "display" to "see your screen",
   "storage-access" to "use its cookies and data on this site",
   "clipboard" to "read the clipboard",
+  "protected-media" to "play protected video and audio",
 )
 
 /**
@@ -63,12 +64,15 @@ fun PermissionPromptDialog(browser: Browser, prompt: Browser.PermissionPrompt) {
   var menu by remember(prompt) { mutableStateOf(false) }
   // As air/OS's Tor windows: what is shared can show who you are.
   val torWarning = if (prompt.tab.tor) "Sharing this can identify you, which Tor otherwise hides." else null
+  val settled = settled(prompt)
   AlertDialog(
-    onDismissRequest = { browser.answerPermission(prompt, allow = false, duration = null) },
+    onDismissRequest = { settled { browser.answerPermission(prompt, allow = false, duration = null) } },
     title = { Text("${prompt.site} wants to $what") },
     text = {
       Column {
         if (torWarning != null) Text(torWarning, modifier = Modifier.padding(bottom = 8.dp))
+        if ("protected-media" in kinds) Text("Android sets up a Widevine certificate for this site with Google. The site can " +
+          "recognize this browser by it until you clear the site's data.", modifier = Modifier.padding(bottom = 8.dp))
         val chosen = duration
         if (chosen != null) {
           Box {
@@ -86,8 +90,8 @@ fun PermissionPromptDialog(browser: Browser, prompt: Browser.PermissionPrompt) {
         } else Text("Asked each time", color = MaterialTheme.colorScheme.onSurfaceVariant)
       }
     },
-    confirmButton = { TextButton(onClick = { browser.answerPermission(prompt, true, duration) }) { Text("Allow") } },
-    dismissButton = { TextButton(onClick = { browser.answerPermission(prompt, false, duration) }) { Text("Block") } },
+    confirmButton = { TextButton(onClick = { settled { browser.answerPermission(prompt, true, duration) } }) { Text("Allow") } },
+    dismissButton = { TextButton(onClick = { settled { browser.answerPermission(prompt, false, duration) } }) { Text("Block") } },
   )
 }
 
@@ -97,6 +101,7 @@ private val permissionNames = linkedMapOf(
   "camera" to "Camera", "microphone" to "Microphone", "geolocation" to "Location", "notifications" to "Notifications",
   "popups" to "Pop-ups", "autoplay" to "Autoplay", "storage-access" to "Cookies on other sites",
   "local-network" to "Local network", "loopback-network" to "This device's servers",
+  "protected-media" to "Protected video and audio",
 )
 
 private fun sitePermissionEntries(): List<SitePermissionEntry> {
@@ -104,7 +109,16 @@ private fun sitePermissionEntries(): List<SitePermissionEntry> {
   val list = org.json.JSONArray(SummitCore.sitePermissions())
   return (0 until list.length()).map { list.getJSONObject(it) }
     .map { SitePermissionEntry(it.getString("permission"), it.getString("origin"), it.getBoolean("allowed"), it.optLong("until")) }
-    .filter { it.permission in permissionNames }
+    .filter { it.permission in permissionNames || it.permission.startsWith(OPENS) }
+}
+
+/** Links of a scheme that a site opens in other apps without a question (#815). */
+private const val OPENS = "opens:"
+
+private fun setAnswer(browser: Browser, entry: SitePermissionEntry, answer: String) {
+  if (entry.permission.startsWith(OPENS)) return browser.externalLinks.forget(entry.permission.removePrefix(OPENS), entry.origin)
+  PermissionsNative.setAnswer(entry.permission, entry.origin, answer, if (answer.isEmpty()) 0 else entry.until)
+  Permissions.get(browser).forget(entry.permission, entry.origin)
 }
 
 private fun untilText(until: Long): String =
@@ -120,16 +134,12 @@ private fun untilText(until: Long): String =
 fun SitePermissionsScreen(browser: Browser, onDone: () -> Unit) {
   var entries by remember { mutableStateOf(sitePermissionEntries()) }
   fun change(entry: SitePermissionEntry, answer: String) {
-    PermissionsNative.setAnswer(entry.permission, entry.origin, answer, entry.until)
-    Permissions.get(browser).forget(entry.permission, entry.origin)
+    setAnswer(browser, entry, answer)
     SummitCore.save()
     entries = sitePermissionEntries()
   }
   Column(Modifier.fillMaxSize()) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-      Text("Site Permissions", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).padding(12.dp))
-      TextButton(onClick = onDone) { Text("Done") }
-    }
+    PanelTitle("Site Permissions", onDone)
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
       SiteDefaults(browser)
       if (entries.isEmpty()) {
@@ -138,7 +148,8 @@ fun SitePermissionsScreen(browser: Browser, onDone: () -> Unit) {
           color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp))
       }
       val byPermission = entries.groupBy { it.permission }
-      for ((permission, name) in permissionNames) {
+      val opens = byPermission.keys.filter { it.startsWith(OPENS) }.sorted().associateWith { "Open ${it.removePrefix(OPENS)}: links in other apps" }
+      for ((permission, name) in permissionNames + opens) {
         val answers = byPermission[permission] ?: continue
         Text(name, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
           modifier = Modifier.padding(start = 16.dp, top = 12.dp))
@@ -149,7 +160,8 @@ fun SitePermissionsScreen(browser: Browser, onDone: () -> Unit) {
               Text((if (entry.allowed) "Allowed" else "Blocked") + untilText(entry.until),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            TextButton(onClick = { change(entry, if (entry.allowed) "deny" else "allow") }) {
+            // Without its answer such a site asks: there is no lasting no.
+            if (permission !in opens) TextButton(onClick = { change(entry, if (entry.allowed) "deny" else "allow") }) {
               Text(if (entry.allowed) "Block" else "Allow")
             }
             TextButton(onClick = { change(entry, "") }) { Text("Remove") }
@@ -158,10 +170,7 @@ fun SitePermissionsScreen(browser: Browser, onDone: () -> Unit) {
       }
       if (entries.isNotEmpty()) {
         TextButton(onClick = {
-          for (entry in entries) {
-            PermissionsNative.setAnswer(entry.permission, entry.origin, "", 0)
-            Permissions.get(browser).forget(entry.permission, entry.origin)
-          }
+          for (entry in entries) setAnswer(browser, entry, "")
           SummitCore.save()
           entries = sitePermissionEntries()
         }, modifier = Modifier.padding(8.dp)) { Text("Remove All") }

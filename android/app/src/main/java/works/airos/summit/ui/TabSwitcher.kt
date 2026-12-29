@@ -1,6 +1,5 @@
 package works.airos.summit.ui
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
@@ -79,26 +78,26 @@ import works.airos.summit.core.SummitCore
 fun TabSwitcher(browser: Browser, columns: Int, cardAspect: Float = 0.8f, onDone: () -> Unit) {
   val private = browser.showingPrivate
   val reduceMotion = remember { SummitCore.flag("reduceMotion") }
-  val tabs = browser.tabs.filter { it.private == private }
+  val tabs = browser.windowTabs.filter { it.private == private }
   var confirmCloseAll by remember { mutableStateOf(false) }
   // The group whose tabs are shown (#741); a group stands as one card among the others else.
   var opened by remember(private) { mutableStateOf<TabGroup?>(null) }
   val group = opened?.takeIf { group -> tabs.any { it.group === group } && !(private && browser.privateLocked) }
-  BackHandler(enabled = group != null) { opened = null }
   fun shown(all: List<Tab>) = if (group != null) all.filter { it.group === group }
     else all.filterIndexed { index, tab -> tab.group == null || all.getOrNull(index - 1)?.group !== tab.group }
-  Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+  Column(Modifier.fillMaxSize().panelBack(enabled = group != null) { opened = null }, horizontalAlignment = Alignment.CenterHorizontally) {
     if (group != null) GroupHeader(browser, group) { opened = null }
     else Row(Modifier.widthIn(max = 440.dp).fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
       SingleChoiceSegmentedButtonRow(Modifier.weight(1f)) {
         SegmentedButton(selected = !private, onClick = { browser.showingPrivate = false },
-          shape = SegmentedButtonDefaults.itemShape(0, 2)) { Text("Tabs (${browser.tabs.count { !it.private }})") }
+          shape = SegmentedButtonDefaults.itemShape(0, 2)) { Text("Tabs (${browser.windowTabs.count { !it.private }})") }
         SegmentedButton(selected = private, onClick = { browser.showingPrivate = true },
           shape = SegmentedButtonDefaults.itemShape(1, 2),
           icon = { Icon(SummitIcons.Private, null, Modifier.size(18.dp)) }) { Text("Private") }
       }
       SwitcherMenu(browser, private)
     }
+    if (!private && group == null) SpaceBar(browser, onDone)
     if (private && browser.privateLocked && tabs.isNotEmpty()) {
       Box(Modifier.weight(1f).fillMaxWidth()) { PrivateLock(browser) }
     } else if (tabs.isEmpty() && private) {
@@ -118,7 +117,7 @@ fun TabSwitcher(browser: Browser, columns: Int, cardAspect: Float = 0.8f, onDone
         val grid = rememberLazyGridState(initialFirstVisibleItemIndex = first)
         val reorder = rememberTabReorder(browser)
         fun cell(tab: Tab) = grid.layoutInfo.visibleItemsInfo.firstOrNull { it.key == tab.id }
-        reorder.tabs = { shown(browser.tabs.filter { it.private == private }) }
+        reorder.tabs = { shown(browser.windowTabs.filter { it.private == private }) }
         if (group == null) reorder.move = { tab, other -> browser.groups.moveEntry(tab, other) }
         reorder.columns = columns
         reorder.onMoved = { from, to ->
@@ -221,6 +220,10 @@ private fun SwitcherMenu(browser: Browser, private: Boolean) {
         menu = false
         browser.groups.tidy(private)
       })
+      if (!private) DropdownMenuItem(text = { Text("Recently closed") }, onClick = {
+        menu = false
+        browser.showClosedTabs?.invoke()
+      })
       if (!private) DropdownMenuItem(text = { Text("Archived tabs") }, onClick = {
         menu = false
         browser.showArchivedTabs?.invoke()
@@ -274,7 +277,7 @@ private fun TabCard(browser: Browser, tab: Tab, current: Boolean, aspect: Float,
       .tabReorder(reorder, tab, back = "Move tab back", forward = "Move tab forward") { menu = true },
   ) {
     val icon = tab.icon
-    Row(Modifier.fillMaxWidth().height(44.dp).padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().height(48.dp).padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
       val glyph = Modifier.padding(end = 6.dp).size(18.dp)
       when {
         tab.tor -> Icon(SummitIcons.Onion, "Tor", glyph, tint = colors.primary)
@@ -288,7 +291,7 @@ private fun TabCard(browser: Browser, tab: Tab, current: Boolean, aspect: Float,
       Text(tab.displayTitle, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge,
         color = if (current) colors.primary else colors.onSurface, modifier = Modifier.weight(1f))
       Box {
-        IconButton(onClick = { menu = true }, modifier = Modifier.size(40.dp)) {
+        IconButton(onClick = { menu = true }, modifier = Modifier.size(48.dp)) {
           Icon(SummitIcons.More, if (tab.pinned) "Pinned tab options" else "Tab options", Modifier.size(19.dp))
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -305,7 +308,7 @@ private fun TabCard(browser: Browser, tab: Tab, current: Boolean, aspect: Float,
         Image(picture, contentDescription = null, contentScale = ContentScale.Crop, alignment = Alignment.TopStart,
           modifier = Modifier.fillMaxSize())
       } else {
-        val host = remember(tab.url) { android.net.Uri.parse(tab.url).host?.removePrefix("www.") }
+        val host = remember(tab.url) { android.net.Uri.parse(browser.offTheRecord.shownAddress(tab)).host?.removePrefix("www.") }
         val title = tab.displayTitle
         Column(Modifier.align(Alignment.Center).padding(horizontal = 12.dp),
           horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -322,7 +325,7 @@ private fun TabCard(browser: Browser, tab: Tab, current: Boolean, aspect: Float,
           Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
             style = MaterialTheme.typography.titleSmall)
           if (!host.isNullOrEmpty() && title != tab.url && title != host)
-            Text(host, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
+            Text(host, maxLines = 1, overflow = TextOverflow.StartEllipsis, style = MaterialTheme.typography.bodySmall,
               color = colors.onSurfaceVariant)
         }
       }
@@ -371,6 +374,12 @@ internal fun TabMenuItems(browser: Browser, tab: Tab, dismiss: () -> Unit, onOpe
 /** A tab's pin choices (TabMenuItems). */
 @Composable
 internal fun PinMenuItems(browser: Browser, tab: Tab, dismiss: () -> Unit, onOpen: () -> Unit) {
+  if (tab.recorded && tab.app == null && !tab.pinned) {
+    DropdownMenuItem(text = { Text("Add to favorites") }, onClick = {
+      dismiss()
+      browser.spaces.pin(tab, true)
+    })
+  }
   DropdownMenuItem(text = { Text(if (tab.pinned) "Unpin tab" else "Pin tab") }, onClick = {
     dismiss()
     browser.setPinned(tab, !tab.pinned)

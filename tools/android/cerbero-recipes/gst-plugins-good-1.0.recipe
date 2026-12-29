@@ -5,7 +5,10 @@ class Recipe(custom.GStreamer):
     btype = BuildType.MESON
     tarball_checksum = 'a7670ed900d3d03be744d25c1873b239896e9a82ce6d17f8febc6fffbaee9521'
     # Summit: negotiate raw AAC before decodebin picks MediaCodec (#703).
-    patches = ['gst-plugins-good-1.0/0001-aacparse-prefer-raw-aac.patch']
+    patches = ['gst-plugins-good-1.0/0001-aacparse-prefer-raw-aac.patch',
+               'gst-plugins-good-1.0/0002-upstream-qtdemux-sample-count.patch',
+               'gst-plugins-good-1.0/0003-upstream-qtdemux-protection-scheme.patch',
+               'gst-plugins-good-1.0/0004-upstream-rtph264depay-mtap.patch']
     meson_options = {# enabled plugins
                      'amrnb': 'enabled',
                      'amrwbdec': 'enabled',

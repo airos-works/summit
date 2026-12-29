@@ -3,15 +3,14 @@
 #include "Menu.h"
 #include "Paint.h"
 #include "PanelDialog.h"
-#include "WindowsTrust.h"
 #include "core/EngineCookies.h"
 #include "core/NetworkSettings.h"
+#include "core/OwnRequest.h"
 #include "core/OwnConnections.h"
 #include "core/SyncVault.h"
 #include "core/TabOrganizer.h"
 #include "core/UserAgent.h"
 #include <WebKit/WKPage.h>
-#include <curl/curl.h>
 #include <objbase.h>
 #include <thread>
 #include <windowsx.h>
@@ -33,36 +32,23 @@ Answer ask(const fs::path& jar, const std::string& url, const std::string& agent
     // Without its cookies the site answers as to anyone: say "no answer".
     if (!CookieHeader(jar, url, {}, cookies, error)) return {};
     Answer answer;
-    std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> handle(curl_easy_init(), curl_easy_cleanup);
+    network::OwnRequest request(url);
     std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> headers(curl_slist_append(nullptr, "Accept: application/json"), curl_slist_free_all);
-    if (handle) {
-        auto* easy = handle.get();
-        curl_easy_setopt(easy, CURLOPT_URL, url.c_str());
-        network::ApplyToCurl(easy, url);
+    if (auto* easy = request.Handle()) {
         curl_easy_setopt(easy, CURLOPT_USERAGENT, agent.c_str());
         curl_easy_setopt(easy, CURLOPT_HTTPHEADER, headers.get());
         if (!cookies.empty()) curl_easy_setopt(easy, CURLOPT_COOKIE, cookies.c_str());
-        curl_easy_setopt(easy, CURLOPT_PROTOCOLS_STR, "http,https");
-        curl_easy_setopt(easy, CURLOPT_FOLLOWLOCATION, 0L);
-        curl_easy_setopt(easy, CURLOPT_SSLVERSION, static_cast<long>(CURL_SSLVERSION_TLSv1_2));
-        curl_easy_setopt(easy, CURLOPT_SSL_OPTIONS, CURLSSLOPT_NATIVE_CA);
-        curl_easy_setopt(easy, CURLOPT_SSL_CTX_FUNCTION, +[](CURL*, void* context, void*) {
-            Summit::enableWindowsRootUpdates(static_cast<ssl_ctx_st*>(context));
-            return CURLE_OK;
-        });
-        curl_easy_setopt(easy, CURLOPT_ACCEPT_ENCODING, "");
-        curl_easy_setopt(easy, CURLOPT_CONNECTTIMEOUT, 15L);
-        curl_easy_setopt(easy, CURLOPT_TIMEOUT, 30L);
-        curl_easy_setopt(easy, CURLOPT_WRITEDATA, &answer.body);
-        curl_easy_setopt(easy, CURLOPT_WRITEFUNCTION, +[](char* data, size_t size, size_t count, void* context) -> size_t {
+        request.Protocols("http,https", "https", 0);
+        request.TimeLimit(std::chrono::seconds(30));
+        request.Body(+[](char* data, size_t size, size_t count, void* context) -> size_t {
             auto& body = *static_cast<std::string*>(context);
             if (body.size() + size * count > kMostBytes) return 0;
             body.append(data, size * count);
             return size * count;
-        });
-        long status = 0;
-        if (curl_easy_perform(easy) == CURLE_OK) curl_easy_getinfo(easy, CURLINFO_RESPONSE_CODE, &status);
-        answer.status = int(status);
+        }, &answer.body);
+        curl_easy_setopt(easy, CURLOPT_ACCEPT_ENCODING, "");
+        curl_easy_setopt(easy, CURLOPT_CONNECTTIMEOUT, 15L);
+        if (request.Perform() == CURLE_OK) answer.status = int(request.Status());
     }
     sync::Erase(cookies);
     return answer;
@@ -89,10 +75,13 @@ const live::Folder* LiveFolders::find(const std::string& id) const
     return found == folders().end() ? nullptr : &*found;
 }
 
-const std::vector<live::Folder>& LiveFolders::foldersFor(const Window& window) const
+std::vector<live::Folder> LiveFolders::foldersFor(const Window& window) const
 {
-    static const std::vector<live::Folder> none;
-    return window.privateMode ? none : folders();
+    if (window.privateMode) return {};
+    auto shown = folders();
+    // Without its space it shows everywhere rather than nowhere.
+    std::erase_if(shown, [&](const auto& folder) { return !folder.space.empty() && HasSpace(app.spaces(), folder.space) && folder.space != window.activeSpace().id; });
+    return shown;
 }
 
 const live::State& LiveFolders::state(const std::string& id) const
@@ -299,6 +288,12 @@ LRESULT CALLBACK LiveList::proc(HWND tree, UINT message, WPARAM w, LPARAM l, UIN
         RemoveWindowSubclass(tree, proc, 1);
         self.tree = nullptr;
     }
+    // A theme stays where it is while the rows move over it.
+    if ((message == WM_VSCROLL || message == WM_MOUSEWHEEL || message == WM_KEYDOWN) && self.window.sideTheme()) {
+        const auto answer = DefSubclassProc(tree, message, w, l);
+        InvalidateRect(tree, nullptr, FALSE);
+        return answer;
+    }
     return DefSubclassProc(tree, message, w, l);
 }
 
@@ -306,7 +301,7 @@ void LiveList::restyle()
 {
     if (!tree) return;
     setWindowTheme(tree, window.dark ? L"DarkMode_Explorer" : L"Explorer");
-    const auto color = window.colors();
+    const auto color = window.sideColors();
     TreeView_SetBkColor(tree, color.strip);
     TreeView_SetTextColor(tree, color.ink);
     SendMessageW(tree, WM_SETFONT, reinterpret_cast<WPARAM>(window.smallFont), FALSE);
@@ -455,6 +450,8 @@ void LiveList::place(const RECT& area)
     const bool show = !IsRectEmpty(&area), was = on();
     if (!show && GetFocus() == tree) SetFocus(window.hwnd);
     if (show) SetWindowPos(tree, nullptr, area.left, area.top, area.right - area.left, area.bottom - area.top, SWP_NOZORDER | SWP_NOACTIVATE);
+    // Its part of the theme is another one at another place.
+    if (show && window.sideTheme()) InvalidateRect(tree, nullptr, FALSE);
     if (show == was) return;
     ShowWindow(tree, show ? SW_SHOWNA : SW_HIDE);
     // Later: the window is still being laid out.
@@ -513,19 +510,33 @@ bool LiveList::notify(const NMHDR& header, LRESULT& result)
 
 LRESULT LiveList::draw(NMTVCUSTOMDRAW& drawing)
 {
-    if (drawing.nmcd.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
+    if (drawing.nmcd.dwDrawStage == CDDS_PREPAINT) {
+        if (window.sideTheme()) {
+            // Under the rows and where there are none.
+            RECT area {}, behind;
+            GetClientRect(tree, &area);
+            behind = area;
+            MapWindowPoints(tree, window.hwnd, reinterpret_cast<POINT*>(&behind), 2);
+            window.paintSide({ drawing.nmcd.hdc }, behind, { area.left - behind.left, area.top - behind.top });
+        }
+        return CDRF_NOTIFYITEMDRAW;
+    }
     const auto* line = at(reinterpret_cast<HTREEITEM>(drawing.nmcd.dwItemSpec));
     if (drawing.nmcd.dwDrawStage != CDDS_ITEMPREPAINT || !line) return CDRF_DODEFAULT;
     // It also asks for rows out of view.
     if (IsRectEmpty(&drawing.nmcd.rc)) return CDRF_SKIPDEFAULT;
-    const auto color = window.colors();
+    // On a theme a link has the ink's color: the accent may not be readable on it.
+    RECT behind = drawing.nmcd.rc;
+    MapWindowPoints(tree, window.hwnd, reinterpret_cast<POINT*>(&behind), 2);
+    auto color = window.sideColors(&behind);
+    if (window.sideTheme()) color.accent = color.ink;
     const Painter paint { drawing.nmcd.hdc };
     SetBkMode(paint.dc, TRANSPARENT);
     const auto px = [this](int n) { return window.px(n); };
     RECT area = drawing.nmcd.rc;
     const bool here = (drawing.nmcd.uItemState & CDIS_SELECTED) && GetFocus() == tree, hot = (drawing.nmcd.uItemState & CDIS_HOT) && line->kind != Line::Note;
     const auto back = here || hot ? color.over : color.strip;
-    paint.fill(area, color.strip);
+    window.paintSide(paint, behind, { drawing.nmcd.rc.left - behind.left, drawing.nmcd.rc.top - behind.top });
     area.left += px(6);
     area.right -= px(6);
     if (back != color.strip) paint.fill(area, back, px(6));
@@ -534,7 +545,7 @@ LRESULT LiveList::draw(NMTVCUSTOMDRAW& drawing)
         paint.text({ area.left + px(2), area.top, area.left + px(20), area.bottom }, window.tinyIcons, color.soft, line->collapsed ? L"\uE76C" : L"\uE70D");
         paint.text({ area.left + px(22), area.top, area.right - px(4), area.bottom }, window.smallFont, color.ink, line->text.c_str(), DT_LEFT);
     } else if (line->kind == Line::Row) {
-        const auto shade = line->state == live::Row::State::Open ? (window.dark ? RGB(87, 171, 90) : RGB(26, 127, 55))
+        const auto shade = window.highContrast ? color.ink : line->state == live::Row::State::Open ? (window.dark ? RGB(87, 171, 90) : RGB(26, 127, 55))
             : line->state == live::Row::State::Merged ? (window.dark ? RGB(167, 139, 250) : RGB(130, 80, 223))
             : line->state == live::Row::State::Closed ? (window.dark ? RGB(229, 83, 75) : RGB(207, 34, 46)) : color.soft;
         // A draft is a ring: not by colour alone.
@@ -615,7 +626,7 @@ bool LiveList::key(const MSG& msg)
         }
         [[fallthrough]];
     case VK_ESCAPE:
-        if (window.tab() && window.tab()->child) SetFocus(window.tab()->keys());
+        if (window.tab() && window.tab()->child) window.tab()->focus();
         else window.focusAddress();
         return true;
     }
@@ -630,7 +641,7 @@ public:
     FolderDialog(LiveFolders& live, live::Folder folder) : live(live), folder(std::move(folder)) { }
 
 private:
-    enum { Note = 10, Service, Server, Kind, Which, Query, Name, Problem };
+    enum { Note = 10, Service, Server, Kind, Which, Query, Name, Place, Problem };
 
     HWND field(const wchar_t* label, int id, const std::string& value, const wchar_t* cue)
     {
@@ -657,6 +668,13 @@ private:
         choice(L"&Which", Which, { L"Mine", L"Reviews for me", L"Assigned to me", L"A search or project" }, int(folder.list));
         field(L"&Search", Query, folder.query, L"");
         field(L"&Name", Name, folder.name, L"Optional");
+        const auto& spaces = Application::shared->spaces();
+        const auto place = choice(L"S&pace", Place, { L"Every space" }, 0);
+        for (const auto& entry : spaces) {
+            ComboBox_AddString(place, wide(DisplayText(entry.space.name, 60)).c_str());
+            if (!folder.space.empty() && entry.id == folder.space) ComboBox_SetCurSel(place, ComboBox_GetCount(place) - 1);
+        }
+        manySpaces = spaces.size() > 1;
         SendMessageW(add(L"STATIC", L"", SS_NOPREFIX, Problem), WM_SETFONT, reinterpret_cast<WPARAM>(bold), FALSE);
         add(L"BUTTON", folder.id.empty() ? L"&Add" : L"&Save", WS_TABSTOP | BS_DEFPUSHBUTTON, IDOK);
         add(L"BUTTON", L"Cancel", WS_TABSTOP, IDCANCEL);
@@ -667,11 +685,12 @@ private:
     void restyled() override { SendMessageW(item(Problem), WM_SETFONT, reinterpret_cast<WPARAM>(bold), FALSE); }
     bool shown(int id) const
     {
+        if (id == Place) return manySpaces;
         return id == Server ? ComboBox_GetCurSel(item(Service)) == 1 : id != Query || ComboBox_GetCurSel(item(Which)) == 3;
     }
     void update()
     {
-        for (int id : { Server, Query })
+        for (int id : { Server, Query, Place })
             for (auto control : { item(id), GetWindow(item(id), GW_HWNDPREV) }) ShowWindow(control, shown(id) ? SW_SHOWNA : SW_HIDE);
         setCue(item(Query), ComboBox_GetCurSel(item(Service)) == 1 ? L"Project, such as group/name" : L"repo:owner/name label:bug");
         SetWindowTextW(item(Problem), L"");
@@ -683,10 +702,10 @@ private:
         const int note = textHeight(font, windowText(item(Note)), inside);
         place(Note, margin, margin, inside, note);
         int y = margin + note + px(14);
-        for (int id = Service; id <= Name; ++id) {
+        for (int id = Service; id <= Place; ++id) {
             if (!shown(id)) continue;
             place(GetWindow(item(id), GW_HWNDPREV), margin, y + px(5), label, px(20));
-            const bool list = id == Service || id == Kind || id == Which;
+            const bool list = id == Service || id == Kind || id == Which || id == Place;
             place(id, margin + label, y, inside - label, list ? px(240) : px(28));
             y += px(37);
         }
@@ -706,15 +725,20 @@ private:
         next.list = live::List(ComboBox_GetCurSel(item(Which)));
         next.query = utf8(windowText(item(Query)));
         next.name = utf8(windowText(item(Name)));
+        // The first is every space. One that is gone stays named until another is chosen.
+        const auto& spaces = Application::shared->spaces();
+        if (const int at = ComboBox_GetCurSel(item(Place)); manySpaces && at > 0 && size_t(at) <= spaces.size()) next.space = spaces[size_t(at) - 1].id;
+        else if (manySpaces && HasSpace(spaces, next.space)) next.space.clear();
         if (const auto wrong = live.save(next); wrong.empty()) finish(IDOK);
         else {
             SetWindowTextW(item(Problem), wide(wrong).c_str());
-            NotifyWinEvent(EVENT_SYSTEM_ALERT, item(Problem), OBJID_CLIENT, CHILDID_SELF);
+            sayProblem(item(Problem), wide(wrong));
             MessageBeep(MB_ICONWARNING);
         }
     }
     LiveFolders& live;
     const live::Folder folder;
+    bool manySpaces = false;
 };
 }
 
@@ -727,7 +751,7 @@ void editLiveFolder(Window& window, const std::string& id)
     }
     const auto* existing = live.find(id);
     if (!id.empty() && !existing) return;
-    if (FolderDialog(live, existing ? *existing : live::Folder {}).run(window.hwnd, id.empty() ? L"New Live Folder" : L"Edit Live Folder", 440, 350) != IDOK) return;
+    if (FolderDialog(live, existing ? *existing : live::Folder {}).run(window.hwnd, id.empty() ? L"New live folder" : L"Edit live folder", 440, window.app.spaces().size() > 1 ? 387 : 350) != IDOK) return;
     const auto& profile = window.app.profile;
     if (id.empty() && (!profile.verticalTabs || profile.verticalTabsCollapsed))
         window.showToast(L"Live folders show in the vertical tabs.", L"Show vertical tabs", [&window] {

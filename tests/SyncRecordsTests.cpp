@@ -301,6 +301,54 @@ static void PhoneAndWindowsStore()
     CHECK(!store.Read(Logins | Passkeys, existing));
 }
 
+static void NewListOfSignIns()
+{
+    const auto folder = std::filesystem::temp_directory_path() / ("sign-ins-" + Hex(RandomBytes(16)));
+    std::filesystem::create_directories(folder);
+    const auto path = folder / "sign-ins.bin";
+    char account = 'a';
+    const LocalSignIns::Protect protect = [&](bool seal, std::string_view input, std::string& out) {
+        if (!seal && (input.empty() || input.front() != account)) return false;
+        out = seal ? account + std::string(input) : std::string(input.substr(1));
+        return true;
+    };
+    const auto bytes = [](const std::filesystem::path& file) {
+        std::ifstream in(file, std::ios::binary);
+        return std::string {std::istreambuf_iterator<char>(in), {}};
+    };
+    const Login one {"https://one.example", "sam", "first"}, two {"https://one.example", "pat", "second"};
+    std::vector<Login> all;
+    {
+        LocalSignIns store(path, protect);
+        CHECK(store.StartedAgain() && !store.Unopenable() && store.SetAside().empty());
+        CHECK(store.Save(one) && store.Save(two) && store.StartedAgain());
+        CHECK(store.Merged() && !store.StartedAgain());
+        CHECK(store.Change(one.origin, one.user, {one.origin, "sam", "other"}));
+        CHECK(!store.Change(one.origin, one.user, {one.origin, "pat", "other"}) && !store.Change(one.origin, "nobody", one));
+        CHECK(!store.Change(one.origin, one.user, {"https://two.example", "sam", "other"}) && !store.Change(one.origin, one.user, {one.origin, "sam", ""}));
+        CHECK(store.Change(one.origin, one.user, {one.origin, "samuel", "other"}));
+        CHECK(store.All(all) && all.size() == 2 && std::ranges::count(all, Login {one.origin, "samuel", "other"}) == 1);
+        CHECK(!store.StartedAgain());
+    }
+    // The same files for another account of the system.
+    const auto before = bytes(path);
+    account = 'b';
+    LocalSignIns store(path, protect);
+    CHECK(store.Unopenable() && !store.StartedAgain() && !store.Merged());
+    LocalSignIns::Added added;
+    CHECK(!store.Save(one) && !store.All(all) && !store.Add({one}, added) && !store.Change(one.origin, "samuel", one));
+    CHECK(!store.Forget(one.origin, "samuel") && bytes(path) == before);
+    std::ofstream(folder / "sign-ins-old-1.bin") << "earlier";
+    const auto kept = store.SetAside();
+    CHECK(kept == folder / "sign-ins-old-2.bin" && bytes(kept) == before && bytes(folder / "sign-ins-old-1.bin") == "earlier");
+    CHECK(!store.Unopenable() && store.StartedAgain() && store.All(all) && all.empty());
+    CHECK(store.Save(one) && store.StartedAgain() && store.SetAside().empty());
+    // A file that goes while Summit runs is a fault, not an empty list.
+    std::filesystem::remove(path);
+    CHECK(!store.All(all) && !store.Unopenable() && !store.Save(two));
+    std::filesystem::remove_all(folder);
+}
+
 static void DifferentVersions()
 {
     Archive drive;
@@ -321,6 +369,30 @@ static void DifferentVersions()
     CHECK(!a.data.profile.mcpEnabled && a.data.profile.homeURL == b.data.profile.homeURL);
     CHECK(drive.rows.at(name).value == true);
     CHECK(a.checkpoint.baseline.at(name) == Hash("true"));
+}
+
+static void PageScripts()
+{
+    Client a, b;
+    a.groups = b.groups = Preferences;
+    Archive drive;
+    auto& first = a.data.profile.pageTweaks;
+    auto& second = b.data.profile.pageTweaks;
+    first["one.test"].script = "document.title = 'one'";
+    first["one.test"].runScript = first["one.test"].runInPrivate = true;
+    a.run(drive);
+    b.run(drive);
+    CHECK(second.at("one.test").script == first.at("one.test").script);
+    CHECK(!second.at("one.test").runScript && !second.at("one.test").runInPrivate);
+    second.at("one.test").runScript = true;
+    first.at("one.test").dark = true;
+    a.run(drive);
+    b.run(drive);
+    CHECK(second.at("one.test").dark && second.at("one.test").runScript && !second.at("one.test").runInPrivate);
+    first.at("one.test").script += "; document.title += ' changed'";
+    a.run(drive);
+    b.run(drive);
+    CHECK(!second.at("one.test").runScript && !second.at("one.test").runInPrivate);
 }
 
 static void IndependentSites()
@@ -497,6 +569,374 @@ static void Spaces()
     CHECK(!pa.spaces.contains(play) && pa.spaces.size() == 2 && pa.spaceContainers.at(work) == 3);
 }
 
+// Space themes (#1035): one record for each, beside its space's.
+static const std::string kThemes = "s/spaceThemes/", kUnknown = "s/spaceThings/";
+// The drive as a version of Summit without themes sees it, and back: their
+// records are settings with a name that it doesn't know.
+static void Rename(Archive& drive, Client& client, const std::string& from, const std::string& to)
+{
+    auto rename = [&](auto& rows) {
+        std::vector<std::string> ids;
+        for (const auto& row : rows) if (row.first.starts_with(from)) ids.push_back(row.first);
+        for (const auto& id : ids) {
+            auto row = rows.extract(id);
+            row.key() = to + id.substr(from.size());
+            rows.insert(std::move(row));
+        }
+    };
+    rename(drive.rows);
+    rename(client.checkpoint.baseline);
+}
+static void RunOlder(Client& client, Archive& drive)
+{
+    for (auto& [id, space] : client.data.profile.spaces) space.theme.reset();
+    Rename(drive, client, kThemes, kUnknown);
+    client.run(drive);
+    Rename(drive, client, kUnknown, kThemes);
+}
+static size_t Themes(const Archive& drive)
+{
+    size_t count = 0;
+    for (const auto& [id, row] : drive.rows) count += id.starts_with(kThemes) && !row.value.is_null();
+    return count;
+}
+static void SpaceThemes()
+{
+    Client a, b, older;
+    a.groups = b.groups = older.groups = Preferences;
+    auto& pa = a.data.profile.spaces;
+    auto& pb = b.data.profile.spaces;
+    auto& po = older.data.profile.spaces;
+    std::string home;
+    const auto work = summit::AddSpace(pa, "Work", "", "", &home);
+    const auto play = summit::AddSpace(pa, "Play", "green", "");
+    const summit::SpaceTheme blue { { 0x1a73e8, 0xd01884 }, 135, 70, 20, "" }, red { { 0xd93025 }, 0, 40, 0, "" };
+    CHECK(summit::SetSpaceTheme(pa, work, blue));
+    Archive drive;
+    a.run(drive);
+    b.run(drive);
+    CHECK(pb == pa && pb.at(work).theme && Themes(drive) == 1);
+    CHECK(a.run(drive).sent == 0 && b.run(drive).sent == 0);
+
+    // Two devices, two spaces, at once.
+    CHECK(summit::SetSpaceTheme(pa, play, red) && summit::SetSpaceTheme(pb, home, red));
+    a.run(drive);
+    b.run(drive);
+    a.run(drive);
+    CHECK(pa == pb && pa.at(play).theme && pa.at(home).theme && pa.at(work).theme && Themes(drive) == 3);
+
+    // An older version between them: it shows the nearest colour, renames a
+    // space, and neither loses nor deletes a theme.
+    RunOlder(older, drive);
+    CHECK(po.at(work).color == "blue" && !po.at(work).theme && Themes(drive) == 3);
+    CHECK(summit::RenameSpace(po, work, "Office"));
+    RunOlder(older, drive);
+    a.run(drive);
+    CHECK(pa.at(work).name == "Office" && pa.at(work).theme == summit::CleanTheme(blue) && Themes(drive) == 3);
+
+    // A colour chosen there wins, and the theme does not come back with the
+    // colour that it had.
+    CHECK(summit::SetSpaceColor(po, work, "green"));
+    RunOlder(older, drive);
+    b.run(drive);
+    CHECK(pb.at(work).color == "green" && !pb.at(work).theme && pb.at(play).theme && Themes(drive) == 2);
+    CHECK(summit::SetSpaceColor(po, work, "blue"));
+    RunOlder(older, drive);
+    a.run(drive);
+    b.run(drive);
+    CHECK(pa == pb && pa.at(work).color == "blue" && !pa.at(work).theme && Themes(drive) == 2);
+
+    // A theme goes with its space, deleted here or by the older version.
+    summit::SpaceContainers none;
+    CHECK(summit::RemoveSpace(pa, none, play));
+    a.run(drive);
+    CHECK(Themes(drive) == 1);
+    RunOlder(older, drive);
+    CHECK(!po.contains(play) && summit::RemoveSpace(po, none, home));
+    RunOlder(older, drive);
+    b.run(drive);
+    a.run(drive);
+    CHECK(pa == pb && pa.size() == 1 && Themes(drive) == 0);
+
+    // A device that went back to a version which drops them from the profile's
+    // file, and then forward again: the drive has them still.
+    CHECK(summit::SetSpaceTheme(pa, work, blue));
+    a.run(drive);
+    b.run(drive);
+    CHECK(pb.at(work).theme);
+    RunOlder(b, drive);
+    b.data.profile.spaceThemesLost = true;
+    CHECK(!pb.at(work).theme);
+    b.run(drive);
+    CHECK(pb.at(work).theme && !b.data.profile.spaceThemesLost && Themes(drive) == 1);
+    // Taken off there after that, it is off everywhere.
+    CHECK(summit::SetSpaceTheme(pb, work, {}));
+    b.run(drive);
+    a.run(drive);
+    CHECK(!pa.at(work).theme && pa.at(work).color == "blue" && Themes(drive) == 0);
+}
+
+// Pinned tabs (#1031): one record per pin. A version of Summit without them
+// must neither lose them nor delete them, and two devices that make pins of
+// the same tabs have one set.
+static void Pins()
+{
+    using summit::Pin;
+    const auto spaces = summit::OrderedSpaces({}, {});
+    const auto page = [](const std::string& name, const std::string& parent = {}) {
+        Pin pin;
+        pin.url = "https://" + name + ".test/";
+        pin.space = summit::kFavorites;
+        pin.parent = parent;
+        return pin;
+    };
+    const auto folder = [](const std::string& name) {
+        Pin pin;
+        pin.folder = true;
+        pin.title = name;
+        pin.space = summit::kFavorites;
+        return pin;
+    };
+    const auto client = [](std::vector<std::string> pinned) {
+        Client made;
+        made.groups = Preferences;
+        summit::WindowSession window;
+        for (const auto& name : pinned) window.tabs.push_back({ "https://" + name + ".test/", name });
+        window.pinned = window.tabs.size();
+        made.data.profile.windows = { window };
+        return made;
+    };
+    // What a version without pins writes of a profile: the window's tabs.
+    const auto older = [&](Client& on) {
+        auto& profile = on.data.profile;
+        summit::FitPins(profile.windows[0], profile.pins, spaces, {});
+        auto json = Json::parse(profile.Serialize());
+        json.erase("pins");
+        json.erase("pinsJoined");
+        json["windows"][0].erase("pinIDs");
+        std::string error;
+        profile = summit::Profile::FromJSON(json, error);
+        CHECK(error.empty() && !profile.pinsKept);
+    };
+    const auto live = [](const Archive& drive) {
+        return std::count_if(drive.rows.begin(), drive.rows.end(), [](const auto& row) { return row.first.starts_with("s/pins/") && !row.second.value.is_null(); });
+    };
+
+    // Two devices make pins of the same tabs apart from each other.
+    auto a = client({ "mail", "news" }), b = client({ "mail", "news", "only-b" });
+    auto& pa = a.data.profile;
+    auto& pb = b.data.profile;
+    CHECK(summit::MakePins(pa, {}) && summit::MakePins(pb, {}));
+    Archive drive;
+    a.run(drive);
+    CHECK(pa.pinsJoined && live(drive) == 2);
+    b.run(drive);
+    a.run(drive);
+    CHECK(pa.pins == pb.pins && pa.pins.size() == 3 && live(drive) == 3 && pb.pinsJoined);
+
+    // Folders, moves and deletions reach the other; nothing is sent twice.
+    const auto work = summit::AddPin(pa.pins, spaces, folder("Work"));
+    const auto wiki = summit::AddPin(pa.pins, spaces, page("wiki", work));
+    a.run(drive);
+    b.run(drive);
+    CHECK(pb.pins == pa.pins && pb.pins.at(wiki).parent == work && b.run(drive).sent == 0 && a.run(drive).sent == 0);
+    const auto news = std::find_if(pb.pins.begin(), pb.pins.end(), [](const auto& pin) { return pin.second.url == "https://news.test/"; })->first;
+    CHECK(summit::RemovePin(pb.pins, spaces, news).size() == 1);
+    b.run(drive);
+    a.run(drive);
+    CHECK(!pa.pins.contains(news) && pa.pins == pb.pins);
+
+    // A device that joins late with the pin that was deleted meanwhile does
+    // not bring it back, and its own come along.
+    auto c = client({ "mail", "news", "only-c" });
+    summit::MakePins(c.data.profile, {});
+    CHECK(c.data.profile.pins.contains(news));
+    // Its settings were synced before there were pins.
+    auto before = c.data.profile;
+    before.pins.clear();
+    before.pinsKept = false;
+    std::swap(before, c.data.profile);
+    c.run(drive);
+    CHECK((c.checkpoint.initialized & Preferences) && !c.data.profile.pinsKept && c.data.profile.pins.empty() && live(drive) == 4);
+    c.data.profile.pins = before.pins;
+    c.data.profile.pinsKept = true;
+    c.run(drive);
+    a.run(drive);
+    b.run(drive);
+    CHECK(!c.data.profile.pins.contains(news) && c.data.profile.pins == pa.pins && pa.pins == pb.pins && live(drive) == 5);
+
+    // A page that is no web page stays here.
+    Pin file = page("x");
+    file.url = "file:///boot/home/x.html";
+    const auto local = summit::AddPin(pa.pins, spaces, file);
+    a.run(drive);
+    b.run(drive);
+    CHECK(!pb.pins.contains(local) && pa.pins.contains(local) && live(drive) == 5);
+    summit::RemovePin(pa.pins, spaces, local);
+
+    // An older version has the profile for a while, syncs, and changes a
+    // setting; the vault keeps the pins. Then this version again: every pin
+    // once, whether its id came from its contents or was new, in its folder.
+    const auto all = pa.pins;
+    older(a);
+    pa.zoomTextOnly = !pa.zoomTextOnly;
+    a.run(drive);
+    b.run(drive);
+    CHECK(live(drive) == 5 && pb.pins == all && pb.zoomTextOnly == pa.zoomTextOnly && !pa.pinsKept);
+    CHECK(summit::MakePins(pa, {}) && pa.pins.size() == all.size());
+    a.run(drive);
+    CHECK(pa.pins == all && live(drive) == 5);
+    b.run(drive);
+    CHECK(pb.pins == all);
+    // The same after a pin was added there, and one deleted here meanwhile.
+    older(a);
+    auto& window = pa.windows[0];
+    window.tabs.insert(window.tabs.begin(), { "https://added.test/", "added" });
+    window.pinned = window.tabs.size();
+    window.pinTargets.clear();
+    window.pinFolders.clear();
+    window.pinFolderOf.clear();
+    const auto mail = std::find_if(pb.pins.begin(), pb.pins.end(), [](const auto& pin) { return pin.second.url == "https://mail.test/"; })->first;
+    summit::RemovePin(pb.pins, spaces, mail);
+    b.run(drive);
+    summit::MakePins(pa, {});
+    a.run(drive);
+    b.run(drive);
+    CHECK(pa.pins == pb.pins && !pa.pins.contains(mail) && pa.pins.size() == all.size());
+    CHECK(std::count_if(pa.pins.begin(), pa.pins.end(), [](const auto& pin) { return pin.second.url == "https://added.test/"; }) == 1);
+
+    // A lost profile: the vault's pins come back, nothing is deleted.
+    const auto kept = pb.pins;
+    pa = {};
+    StartAgain(a.checkpoint, drive, a.data, Preferences);
+    summit::MakePins(pa, {});
+    a.run(drive);
+    b.run(drive);
+    CHECK(pa.pins == kept && pb.pins == kept);
+    // One without the pins alone, without the lost file being noticed.
+    pa.pins.clear();
+    pa.pinsKept = pa.pinsJoined = false;
+    summit::MakePins(pa, {});
+    a.run(drive);
+    b.run(drive);
+    CHECK(pa.pins == kept && pb.pins == kept);
+
+    // Two folders put into each other at the same time.
+    const auto one = summit::AddPin(pa.pins, spaces, folder("One")), two = summit::AddPin(pa.pins, spaces, folder("Two"));
+    a.run(drive);
+    b.run(drive);
+    CHECK(summit::MovePin(pa.pins, spaces, one, summit::kFavorites, two) && summit::MovePin(pb.pins, spaces, two, summit::kFavorites, one));
+    a.run(drive);
+    b.run(drive);
+    a.run(drive);
+    CHECK(pa.pins == pb.pins && summit::PlacePins(pa.pins, spaces) == summit::PlacePins(pb.pins, spaces)
+        && summit::PlacePins(pa.pins, spaces).size() == pa.pins.size());
+    CHECK(a.run(drive).sent == 0 && b.run(drive).sent == 0);
+
+    // All of them deleted here is a deletion.
+    pa.pins.clear();
+    a.run(drive);
+    b.run(drive);
+    CHECK(pb.pins.empty() && pb.pinsKept && live(drive) == 0);
+}
+
+// The same with pins of spaces and with folders in folders, which an older
+// version has no place for: they are in names of its folders (KeepForOlder).
+static void PinsThroughOlder()
+{
+    using summit::Pin;
+    Client a, b;
+    a.groups = b.groups = Preferences;
+    auto& pa = a.data.profile;
+    auto& pb = b.data.profile;
+    const auto work = summit::AddSpace(pa.spaces, "Work", "", ""), play = summit::AddSpace(pa.spaces, "Play", "", "");
+    const auto spaces = summit::OrderedSpaces(pa.spaces, {});
+    for (auto* profile : { &pa, &pb }) {
+        profile->windows.resize(1);
+        profile->windows[0].tabs = { { "https://tab.test/", "tab" } };
+        summit::MakePins(*profile, {});
+    }
+    const auto add = [&](const std::string& name, const std::string& space, const std::string& parent, bool folder) {
+        Pin pin;
+        pin.folder = folder;
+        (folder ? pin.title : pin.url) = folder ? name : "https://" + name + ".test/";
+        pin.space = space;
+        pin.parent = parent;
+        const auto id = summit::AddPin(pa.pins, spaces, pin);
+        CHECK(!id.empty());
+        return id;
+    };
+    add("mail", summit::kFavorites, "", false);
+    add("wiki", work, "", false);
+    add("wiki", play, "", false);
+    const auto outer = add("Outer", work, "", true), inner = add("Inner", work, outer, true), other = add("Inner", play, "", true);
+    add("deep", work, inner, false);
+    add("mid", work, outer, false);
+    add("game", play, other, false);
+    add("Empty", work, "", true);
+    Archive drive;
+    const auto both = [&] { a.run(drive); b.run(drive); a.run(drive); b.run(drive); };
+    both();
+    CHECK(pa.pins == pb.pins && pa.pins.size() == 10);
+    // Each page and folder with its space and the folders around it.
+    const auto lines = [&](const summit::PinMap& pins) {
+        std::multiset<std::string> result;
+        for (const auto& [id, pin] : pins) {
+            std::string line = pin.folder ? pin.title + "/" : pin.url.substr(8, pin.url.find(".test") - 8);
+            for (auto step = pin.parent; !step.empty(); step = pins.at(step).parent) line = pins.at(step).title + "/" + line;
+            result.insert((pin.space == work ? "W:" : pin.space == play ? "P:" : pin.space == summit::kFavorites ? "*:" : "?:") + line);
+        }
+        return result;
+    };
+    const auto all = pa.pins;
+    const auto lined = lines(all);
+    const auto older = [&](auto&& change) {
+        summit::FitPins(pa.windows[0], pa.pins, spaces, {});
+        auto json = Json::parse(pa.Serialize());
+        json.erase("pins");
+        json.erase("pinsJoined");
+        json["windows"][0].erase("pinIDs");
+        std::string error;
+        pa = summit::Profile::FromJSON(json, error);
+        CHECK(error.empty() && !pa.pinsKept);
+        a.run(drive); // it syncs too
+        change(pa.windows[0]);
+        summit::MakePins(pa, {});
+        both();
+    };
+    older([](auto&) {});
+    CHECK(pa.pins == pb.pins && pb.pins == all);
+    CHECK(a.run(drive).sent == 0 && b.run(drive).sent == 0);
+
+    // Meanwhile the older version pinned a page, unpinned one and renamed a
+    // folder. The new page is a favorite; the one unpinned there is back, and
+    // the folder has its name again, as nothing says that the user did it.
+    older([](auto& window) {
+        window.tabs.insert(window.tabs.begin() + long(window.pinned), { "https://new.test/", "new" });
+        ++window.pinned;
+        window.pinTargets.push_back("https://new.test/");
+        window.pinTitles.push_back("");
+        window.pinFolderOf.push_back(0);
+        const auto at = size_t(std::find(window.pinTargets.begin(), window.pinTargets.end(), "https://mail.test/") - window.pinTargets.begin());
+        CHECK(at < window.pinned);
+        window.tabs.erase(window.tabs.begin() + long(at));
+        window.pinTargets.erase(window.pinTargets.begin() + long(at));
+        window.pinTitles.erase(window.pinTitles.begin() + long(at));
+        window.pinFolderOf.erase(window.pinFolderOf.begin() + long(at));
+        --window.pinned;
+        bool renamed = false;
+        for (auto& folder : window.pinFolders)
+            if (folder.title.ends_with("Outer")) folder.title = "Mine", renamed = true;
+        CHECK(renamed);
+    });
+    auto expected = lined;
+    expected.insert("*:new");
+    for (const auto& line : lines(pa.pins)) if (!expected.contains(line)) std::cerr << "more: " << line << "\n";
+    for (const auto& line : expected) if (!lines(pa.pins).contains(line)) std::cerr << "less: " << line << "\n";
+    CHECK(pa.pins == pb.pins && lines(pa.pins) == expected);
+    CHECK(a.run(drive).sent == 0 && b.run(drive).sent == 0);
+}
+
 // "Always open this site in" (#683): the rule names its container by name,
 // as each device has identifiers of its own.
 static void ContainerRules()
@@ -567,8 +1007,166 @@ static void ContainerRules()
     }
 }
 
+// Link rules (#715): one setting, so the list of the last change counts.
+// Containers, spaces and profiles are named; a device may lack them.
+static void LinkRules()
+{
+    using namespace summit::routing;
+    Archive archive;
+    Client a, b;
+    a.groups = b.groups = Preferences;
+    auto& ra = a.data.profile.linkRouting;
+    auto& rb = b.data.profile.linkRouting;
+    a.run(archive);
+    b.run(archive);
+    CHECK(rb.Empty());
+    Rule work, notes, bank;
+    work.text = "work.example";
+    work.pages = true;
+    work.container = "Travel";
+    notes.match = Match::Pattern;
+    notes.text = "docs.example/notes/*";
+    notes.source = "org.mail";
+    notes.target = Target::Window;
+    notes.profile = "Office";
+    bank.text = "bank.example";
+    bank.target = Target::PrivateWindow;
+    ra.rules = {work, notes, bank};
+    ra.rewrites = {{true, "www.a.example", "old.a.example"}, {false, "b.example", "c.example"}};
+    ra.fallback.target = Target::SmallWindow;
+    a.run(archive);
+    const auto containers = b.data.profile.containerRules;
+    const auto spaces = b.data.profile.spaces;
+    CHECK(b.run(archive).changed == Preferences);
+    // Rules with their order, rewrites and the fallback, and they decide the same.
+    CHECK(rb == ra && rb.rules.size() == 3 && rb.rewrites.size() == 2);
+    CHECK(Rewrite(rb, "https://www.a.example/x") == "https://old.a.example/x" && !Rewrite(rb, "https://b.example/"));
+    CHECK(Route(rb, {"https://bank.example/", "", true}).target == Target::PrivateWindow);
+    CHECK(Route(rb, {"https://else.example/", "", true}).target == Target::SmallWindow);
+    // Names this device lacks: the rule still names them, so its front end
+    // sees that it has none and opens the link as usual. Nothing is made.
+    CHECK(Route(rb, {"https://work.example/", "", false}).container == "Travel");
+    CHECK(Route(rb, {"https://docs.example/notes/1", "org.mail", true}).profile == "Office");
+    CHECK(b.data.profile.containerRules == containers && b.data.profile.spaces == spaces && b.data.profile.spaceContainers.empty());
+    // Kept there, and not sent back as a change.
+    std::string error;
+    CHECK(summit::Profile::FromJSON(Json::parse(b.data.profile.Serialize()), error).linkRouting == ra && error.empty());
+    CHECK(!b.run(archive).sent && !a.run(archive).changed);
+    // Removed on one device, gone on the other, in both directions.
+    ra.rules.erase(ra.rules.begin());
+    ra.rewrites.pop_back();
+    a.run(archive);
+    b.run(archive);
+    CHECK(rb == ra && rb.rules.size() == 2 && rb.rewrites.size() == 1);
+    CHECK(Route(rb, {"https://work.example/", "", false}).rule == -2);
+    rb = {};
+    b.run(archive);
+    a.run(archive);
+    CHECK(ra.Empty() && ra.fallback.target == Target::Default);
+}
+
+// The same address saved on two devices, whose ids are random.
+static void EqualAddresses()
+{
+    const auto address = [](const char* id, int64_t added, const char* city = "City") {
+        return summit::AutoFillAddress {id, "User", "Example", "", "One Street", city, "", "1000", "NZ", "", "", added};
+    };
+    const auto ids = [](const Client& client) {
+        std::vector<std::string> all;
+        for (const auto& item : client.data.profile.autoFillAddresses) all.push_back(item.id);
+        std::sort(all.begin(), all.end());
+        return all;
+    };
+    using IDs = std::vector<std::string>;
+    // Connected one after the other: the vault's stays, on both devices.
+    for (const char* other : {"a1", "a9"}) {
+        Archive archive;
+        Client a, b;
+        a.groups = b.groups = Forms;
+        a.data.profile.autoFillAddresses = {address("a5", 10)};
+        b.data.profile.autoFillAddresses = {address(other, 20), address("b1", 30, "Elsewhere")};
+        a.run(archive);
+        b.run(archive);
+        CHECK(ids(b) == IDs({"a5", "b1"}));
+        CHECK(a.run(archive).sent == 0 && ids(a) == IDs({"a5", "b1"}) && b.run(archive).sent == 0);
+        // A second one that a person adds later stays, also on the other side.
+        b.data.profile.autoFillAddresses.push_back(address("c1", 40));
+        for (int i = 0; i < 2; ++i) {
+            b.run(archive);
+            a.run(archive);
+            CHECK(ids(a) == IDs({"a5", "b1", "c1"}) && ids(b) == ids(a));
+        }
+        // So does one saved again after both were removed.
+        a.data.profile.autoFillAddresses.clear();
+        a.run(archive);
+        b.run(archive);
+        CHECK(ids(b).empty());
+        b.data.profile.autoFillAddresses = {address("d1", 50)};
+        b.run(archive);
+        a.run(archive);
+        CHECK(ids(a) == IDs({"d1"}));
+        // Saved on both while connected, before they hear of each other.
+        a.data.profile.autoFillAddresses.push_back(address("e1", 60, "New"));
+        b.data.profile.autoFillAddresses.push_back(address("e2", 61, "New"));
+        a.run(archive);
+        b.run(archive);
+        a.run(archive);
+        CHECK(ids(a) == IDs({"d1", "e1"}) && ids(b) == ids(a));
+    }
+    // Connected at the same moment: both files are there, and each device
+    // joins them without the other's answer.
+    for (int scenario = 0; scenario < 3; ++scenario) {
+        Archive first, second;
+        Client a, b;
+        a.groups = b.groups = Forms;
+        a.data.profile.autoFillAddresses = {address("a5", 10), address("a6", 11)};
+        b.data.profile.autoFillAddresses = {address("a2", 20)};
+        a.run(first);
+        b.run(second);
+        // Changed here in the meantime: not the same any more.
+        const auto changed = [&]() -> std::string& {
+            return std::ranges::find(a.data.profile.autoFillAddresses, "a5", &summit::AutoFillAddress::id)->tel;
+        };
+        if (scenario == 1) changed() = "123";
+        const auto both = [&] {
+            Archive all;
+            all.Include(first.Encode(), first.Name(a.id));
+            all.Include(second.Encode(), second.Name(b.id));
+            return all;
+        };
+        auto mine = both(), theirs = both();
+        a.run(mine);
+        if (scenario == 1) {
+            CHECK(ids(a) == IDs({"a2", "a5"}) && changed() == "123");
+            continue;
+        }
+        CHECK(ids(a) == IDs({"a2"}));
+        if (scenario == 2) theirs = mine;
+        b.run(theirs);
+        CHECK(ids(b) == ids(a));
+        Archive end;
+        end.Include(mine.Encode(), mine.Name(a.id));
+        if (scenario == 0) end.Include(theirs.Encode(), theirs.Name(b.id));
+        a.run(end);
+        CHECK(ids(a) == IDs({"a2"}));
+        b.run(end);
+        CHECK(ids(b) == ids(a) && a.run(end).sent == 0);
+    }
+    // A device that syncs other things only leaves them alone.
+    Archive archive;
+    Client a, b;
+    a.groups = Forms;
+    b.groups = History;
+    a.data.profile.autoFillAddresses = {address("a5", 10)};
+    b.data.profile.autoFillAddresses = {address("a1", 20)};
+    a.run(archive);
+    b.run(archive);
+    CHECK(ids(a) == IDs({"a5"}) && ids(b) == IDs({"a1"}));
+}
 int main()
 {
+    LinkRules();
+    EqualAddresses();
     ContainerRules();
     MultipleHeads();
     CompetingPasswords();
@@ -576,9 +1174,14 @@ int main()
     OpenTabs();
     LateHistoryTitle();
     PhoneAndWindowsStore();
+    NewListOfSignIns();
+    PageScripts();
     IndependentSites();
     DifferentVersions();
     Spaces();
+    SpaceThemes();
+    Pins();
+    PinsThroughOlder();
     // Refuse to publish a version the next device would reject.
     Archive full;
     for (int i = 0; i <= 1024; ++i) full.seen[Hash(std::to_string(i)).substr(0, 32)] = 1;
@@ -603,6 +1206,7 @@ int main()
     pa.homeURL = "https://home.example.org/";
     pa.verticalTabs = true;
     pa.verticalTabsCollapsed = true;
+    pa.addressInSidebar = true;
     pa.network.gpc = false;
     pa.network.proxy.http = "private-proxy";
     pa.mcpToken = "private-mcp";
@@ -645,7 +1249,7 @@ int main()
     CHECK(joined.sent == 1 && joined.received > 8);
     CHECK(pb.mcpToken == "local" && !pb.mcpEnabled && pb.windows.empty() && pb.translation.history.empty());
     CHECK(pb.translation.autoBlendIn && pb.translation.target == "en");
-    CHECK(pb.verticalTabs && pb.verticalTabsCollapsed);
+    CHECK(pb.verticalTabs && pb.verticalTabsCollapsed && pb.addressInSidebar);
     CHECK(pb.homeURL == pa.homeURL && !pb.network.gpc && pb.network.proxy.http.empty());
     CHECK(pb.sitePermissions.empty() && pb.trustedCertificates.empty());
     CHECK(pb.siteZoom == pa.siteZoom && pb.siteShields == pa.siteShields);

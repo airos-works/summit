@@ -106,6 +106,11 @@ int main(int argc,char** argv)
     Profile deletion;PageRecord visits{url,"Mixed",0,false,1};visits.visitCountKnown=true;
     visits.visitTransitions={{100000000,1},{200000000,7},{300000000,9}};
     SetHistoryVisitTimes(visits,{100000000,200000000,300000000});deletion.history={visits};
+    // A range with an end: the later visit stays.
+    Profile range=deletion;
+    CHECK(range.ForgetVisitsSince(200,299)==1);
+    CHECK(HistoryVisitTimes(range.history.front())==(std::vector<int64_t>{300000000,100000000}));
+    CHECK(range.ForgetVisitsSince(101,299)==0);
     CHECK(deletion.ForgetVisitsSince(200)==2);
     CHECK(deletion.history.size()==1 && HistoryVisitCount(deletion.history.front())==1);
     CHECK((deletion.history.front().visitTransitions==std::vector<std::pair<int64_t,uint32_t>>({{100000000,1}})));
@@ -129,15 +134,30 @@ int main(int argc,char** argv)
     CHECK(Rows(QueryBookmarks("place:transition=7&type=1&sort=5",restored.bookmarks,restored.history))==Rows(query("place:transition=7&type=1&sort=5")));
     CHECK(Rows(QueryBookmarks("place:transition=7&maxVisits=0&sort=5",restored.bookmarks,restored.history))==Rows(query("place:transition=7&maxVisits=0&sort=5")));
     auto saved=json::parse(std::ifstream(dir/"profile.json"));
-    for (const auto& bad:{json::array({json::array({1,-1})}),json::array({json::array({1,4294967296ULL})}),json::array({json::array({1})}),json::array({json::array({"time",7})})}) {
-        auto corrupt=saved;corrupt["history"][0]["visitTransitions"]=bad;std::ofstream(dir/"invalid.json")<<corrupt;
-        Profile::Load(dir/"invalid.json",error);CHECK(!error.empty());
-    }
-    auto corrupt=saved;corrupt["history"][0]["visitTransitions"]=std::vector<std::pair<int64_t,uint32_t>>(kMaxHistoryVisitTimes*9+1,{1,7});
-    std::ofstream(dir/"oversized.json")<<corrupt;Profile::Load(dir/"oversized.json",error);CHECK(!error.empty());
-    corrupt=saved;corrupt["history"][0]["visitCountKnown"]="yes";
-    std::ofstream(dir/"bad-count.json")<<corrupt;Profile::Load(dir/"bad-count.json",error);CHECK(!error.empty());
-    corrupt=saved;corrupt["history"][0]["visitTransitions"]=json::array({json::array({1,7})});
+    // One damaged entry of the history is left out. The rest of the history,
+    // the bookmarks and the tabs are as they were.
+    Profile whole=profile;whole.windows={WindowSession{{{"https://one.example/","One"},{"https://two.example/","Two"}},1}};
+    whole.AddBookmark({"https://kept.example/","Kept"},false);
+    CHECK(whole.Save(dir/"whole.json",error));
+    const auto full=json::parse(std::ifstream(dir/"whole.json"));const auto kept=Profile::Load(dir/"whole.json",error);
+    CHECK(error.empty() && kept.history.size()>1 && kept.windows.size()==1 && kept.bookmarks.Contains("https://kept.example/"));
+    const auto leftOut=[&](const char* key,const json& bad) {
+        auto damaged=full;damaged["history"][0][key]=bad;std::ofstream(dir/"damaged.json")<<damaged;
+        const auto read=Profile::Load(dir/"damaged.json",error);CHECK(error.empty());
+        CHECK(read.history.size()==kept.history.size()-1 && !read.history.empty() && read.history.front().url==kept.history[1].url);
+        CHECK(read.windows.size()==1 && read.windows[0].tabs.size()==2 && read.windows[0].tabs[1].url=="https://two.example/" && read.windows[0].selected==1);
+        CHECK(read.bookmarks.Count()==kept.bookmarks.Count() && read.bookmarks.Contains("https://kept.example/"));
+        // All of it: saved again, only that entry is missing.
+        CHECK(read.Save(dir/"again.json",error));auto expected=full;expected["history"].erase(0);
+        // Each save has a number of its own (#908).
+        auto again=json::parse(std::ifstream(dir/"again.json"));CHECK(again.value("saves",0)>full.value("saves",0));
+        again.erase("saves");expected.erase("saves");CHECK(again==expected);
+    };
+    for (const auto& bad:{json::array({json::array({1,-1})}),json::array({json::array({1,4294967296ULL})}),json::array({json::array({1})}),json::array({json::array({"time",7})})})
+        leftOut("visitTransitions",bad);
+    leftOut("visitTransitions",std::vector<std::pair<int64_t,uint32_t>>(kMaxHistoryVisitTimes*9+1,{1,7}));
+    leftOut("visitCountKnown","yes");
+    auto corrupt=saved;corrupt["history"][0]["visitTransitions"]=json::array({json::array({1,7})});
     std::ofstream(dir/"detached.json")<<corrupt;auto detached=Profile::Load(dir/"detached.json",error);
     CHECK(error.empty() && detached.history.front().visitTransitions.empty());
     Profile legacyProfile;legacyProfile.history={old};CHECK(legacyProfile.Save(dir/"old.json",error));

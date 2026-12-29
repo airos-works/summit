@@ -44,7 +44,7 @@ void BrowserWindow::AddMoveTabItems(BMenu* menu, const Tab& tab)
 {
     if (!fWebApp.empty()) return;
     if (const auto others = PeerWindows(); !others.empty()) {
-        auto* windows = new BMenu("Move Tab to Window");
+        auto* windows = new BMenu("To window");
         FillMoveTabMenu(windows, tab.id, others);
         auto* item = new BMenuItem(windows);
         item->SetEnabled(!tab.offTheRecord);
@@ -53,7 +53,7 @@ void BrowserWindow::AddMoveTabItems(BMenu* menu, const Tab& tab)
     // Only its address goes: a profile has cookies and storage of its own.
     const auto profiles = KnownProfiles();
     if (fPrivate || profiles.entries.size() < 2) return;
-    auto* list = new BMenu("Move Tab to Profile");
+    auto* list = new BMenu("To profile");
     for (const auto& entry : profiles.entries) {
         if (entry.id == CurrentProfileID()) continue;
         auto* move = new BMessage(kMoveTabToProfile);
@@ -108,6 +108,39 @@ bool BrowserWindow::DropItems(const BMessage& message, int64 before)
     open.AddInt64("before", before);
     TabMoveMessage(open);
     return true;
+}
+
+// Files that a page does not take open in tabs beside it; the engine by itself
+// would open them in the page's place. A message of its own, as an engine that
+// does not know the setting refuses the whole message.
+void BrowserWindow::TakeDroppedFiles(BWebKitView* view)
+{
+#ifdef B_WEBKIT_HAS_FILES_NOT_TAKEN
+    if (!view) return;
+    BMessage settings;
+    settings.AddBool("droppedFilesToHost", true);
+    view->SetPageSettings(settings);
+#else
+    (void)view;
+#endif
+}
+
+void BrowserWindow::OpenFilesNotTaken(const BMessage& message)
+{
+    BMessenger sender;
+    if (message.FindMessenger("view", &sender) != B_OK) return;
+    BMessage files(B_SIMPLE_DATA);
+    const char* path = nullptr;
+    entry_ref ref;
+    for (int32 i = 0; message.FindString("path", i, &path) == B_OK; ++i)
+        if (get_ref_for_path(path, &ref) == B_OK) files.AddRef("refs", &ref);
+    // Right after the page's tab; the sidebar's page has none.
+    int64 before = 0;
+    if (const auto* tab = FindTab(sender)) {
+        const auto next = std::find_if(fTabs.begin(), fTabs.end(), [&](const Tab& other) { return other.id == tab->id; }) + 1;
+        if (next != fTabs.end()) before = next->id;
+    }
+    DropItems(files, before);
 }
 
 void BrowserWindow::OpenDroppedPages(const std::vector<std::string>& urls, int64 before)

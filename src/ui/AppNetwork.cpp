@@ -1,18 +1,33 @@
 #include "AppNetwork.h"
+#include "core/Address.h"
+#include "PasswordStore.h"
 #include "core/OwnConnections.h"
+#include "core/OwnRequest.h"
+#include "core/RequestRoute.h"
 #include <curl/curl.h>
+#include <NetworkAddress.h>
+#include <NetworkDevice.h>
+#include <NetworkInterface.h>
+#include <NetworkRoster.h>
 #include <OS.h>
+#include <net/if.h>
+#include <net/if_media.h>
+#include <algorithm>
+#include <map>
 #if SUMMIT_MODERN_WEBKIT
 #include <WebKit/WebKitContext.h>
 #endif
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <map>
 #include <thread>
 #include <mutex>
+#include <set>
 #include <sstream>
 
 namespace summit {
@@ -20,6 +35,8 @@ namespace {
 std::mutex gMutex;
 network::NetworkChoices gChoices;
 network::ResolvedDNS gDNS;
+std::string gPaused;
+std::map<const void*, network::ProxySettings> gSessionProxies;
 std::condition_variable gUpdateReady;
 uint16_t gUpdatePort = 0;
 std::chrono::steady_clock::time_point gBootstrapDeadline;
@@ -42,27 +59,59 @@ bool ApplyTorToUpdate(void* handle)
     return curl_easy_setopt(curl, CURLOPT_PROXY, proxy.c_str()) == CURLE_OK
         && curl_easy_setopt(curl, CURLOPT_NOPROXY, "") == CURLE_OK
         && curl_easy_setopt(curl, CURLOPT_PROXYUSERNAME, "summit-updates") == CURLE_OK
-        && curl_easy_setopt(curl, CURLOPT_PROXYPASSWORD, "updates") == CURLE_OK
-        && curl_easy_setopt(curl, CURLOPT_USERAGENT, network::kBackgroundUserAgent) == CURLE_OK
-        && curl_easy_setopt(curl, CURLOPT_SSLVERSION, static_cast<long>(CURL_SSLVERSION_TLSv1_2)) == CURLE_OK;
+        && curl_easy_setopt(curl, CURLOPT_PROXYPASSWORD, "updates") == CURLE_OK;
 }
 
-void Apply(void* handle, const char* url)
+// The names and passwords of proxies, by "host:port": what was typed for a
+// page, else the key store's (saved for "proxy://host:port"), which is asked
+// once for each. None for one that the proxy refused.
+struct ProxyAccount {
+    std::string user, password;
+};
+std::condition_variable gAccountFound;
+std::map<std::string, std::optional<ProxyAccount>> gAccounts;
+std::set<std::string> gAsked;
+
+// Waits for the key store, though not long: it may ask the person first.
+std::optional<ProxyAccount> AccountOf(const std::string& proxy)
 {
-    auto* curl = static_cast<CURL*>(handle);
+    const auto server = network::ProxyServer(proxy);
+    if (server.empty()) return std::nullopt;
+    std::unique_lock lock(gMutex);
+    if (!gAccounts.contains(server) && gAsked.insert(server).second) {
+        std::thread([server] {
+            std::optional<ProxyAccount> found;
+            for (const auto& account : PasswordStore::Accounts("proxy://" + server))
+                if (!account.locked && !account.password.empty()) found = { account.username, account.password };
+            {
+                std::lock_guard lock(gMutex);
+                // Not in place of what was typed meanwhile.
+                gAccounts.try_emplace(server, std::move(found));
+            }
+            gAccountFound.notify_all();
+        }).detach();
+    }
+    gAccountFound.wait_for(lock, std::chrono::seconds(2), [&] { return gAccounts.contains(server); });
+    const auto found = gAccounts.find(server);
+    return found == gAccounts.end() ? std::nullopt : found->second;
+}
+
+// Whether the environment gives a proxy for it, which libcurl then takes.
+bool EnvironmentHasProxy(const std::string& url);
+
+// How Summit's own requests leave (core/OwnRequest.h).
+bool Way(CURL* curl, const std::string& url, bool& proxied)
+{
     network::ProxySettings proxy;
     network::ResolvedDNS dns;
     {
         std::lock_guard lock(gMutex);
+        // The network lock (#419), as for the pages.
+        if (!gPaused.empty()) return false;
         proxy = gChoices.proxy;
         dns = gDNS;
     }
-    // Summit's own requests (#417, #418): one user agent for all of them,
-    // the same in every copy (no build, system or purpose in it), and TLS
-    // 1.2 at least.
-    curl_easy_setopt(curl, CURLOPT_USERAGENT, network::kBackgroundUserAgent);
-    curl_easy_setopt(curl, CURLOPT_SSLVERSION, static_cast<long>(CURL_SSLVERSION_TLSv1_2));
-    auto chosen = network::ProxyFor(proxy, url ? url : "");
+    auto chosen = network::ProxyFor(proxy, url);
 #if SUMMIT_MODERN_WEBKIT
     // A proxy auto-configuration script (the user's or an extension's) is
     // the engine's to run: its answer for this address, as the pages get it
@@ -70,40 +119,53 @@ void Apply(void* handle, const char* url)
     // has the settings, nothing leaves (the caller tries again later).
     if (proxy.mode == "pac") {
         std::string answer;
-        if (BWebKitContext::ProfileProxyForURL(url ? url : "", answer)) chosen = answer;
-        else curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "dict");
+        if (!BWebKitContext::ProfileProxyForURL(url.c_str(), answer)) return false;
+        chosen = answer;
     }
 #endif
-    if (chosen) {
-        curl_easy_setopt(curl, CURLOPT_PROXY, chosen->c_str());
-        // Not through the proxy is not at all: nothing goes around it.
-        if (!chosen->empty()) curl_easy_setopt(curl, CURLOPT_NOPROXY, "");
-        // HTTPS through an HTTP proxy is tunnelled.
-        if (!chosen->empty() && chosen->rfind("http://", 0) == 0) curl_easy_setopt(curl, CURLOPT_HTTPPROXYTUNNEL, 1L);
-    }
+    if (chosen == network::kNoRoute) return false;
+    // Set in every case: the address before can have had another one. Not
+    // through the proxy is not at all: nothing goes around it.
+    const bool through = chosen && !chosen->empty();
+    if (curl_easy_setopt(curl, CURLOPT_PROXY, chosen ? chosen->c_str() : nullptr) != CURLE_OK
+        || curl_easy_setopt(curl, CURLOPT_NOPROXY, through ? "" : nullptr) != CURLE_OK)
+        return false;
+    proxied = through || (!chosen && EnvironmentHasProxy(url));
+    if (through)
+        if (const auto account = AccountOf(*chosen)) {
+            curl_easy_setopt(curl, CURLOPT_PROXYUSERNAME, account->user.c_str());
+            curl_easy_setopt(curl, CURLOPT_PROXYPASSWORD, account->password.c_str());
+            curl_easy_setopt(curl, CURLOPT_PROXYAUTH, static_cast<long>(CURLAUTH_ANY));
+        }
     // A proxy that resolves names gets them; otherwise secure DNS as the
     // pages have it (automatic mode without its fallback here: a failed
     // update check is tried again later).
-    const bool proxyResolves = chosen && !chosen->empty() && chosen->rfind("socks5://", 0) != 0;
-    if (!proxyResolves && dns.mode != "system" && !dns.url.empty()) {
-        curl_easy_setopt(curl, CURLOPT_DOH_URL, dns.url.c_str());
-        // The provider's own name from its known addresses.
-        std::string host = dns.url.substr(8);
-        host = host.substr(0, host.find_first_of("/:"));
-        std::string addresses;
-        for (const auto& address : dns.bootstrap) {
-            if (!addresses.empty()) addresses += ',';
-            addresses += address.find(':') != std::string::npos ? "[" + address + "]" : address;
-        }
-        if (!addresses.empty()) {
-            // Owned by the handle's lifetime: kept in a thread-local list
-            // freed when the next request of the thread is set up.
-            thread_local std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> resolve(nullptr, curl_slist_free_all);
-            resolve.reset(curl_slist_append(nullptr, (host + ":443:" + addresses).c_str()));
-            curl_easy_setopt(curl, CURLOPT_RESOLVE, resolve.get());
-        }
+    if ((through && !chosen->starts_with("socks5://")) || dns.mode == "system" || dns.url.empty()) return true;
+    if (curl_easy_setopt(curl, CURLOPT_DOH_URL, dns.url.c_str()) != CURLE_OK) return false;
+    if (const auto entry = network::CurlResolveEntry(dns); !entry.empty()) {
+        // The provider's own name from its known addresses. Kept until the
+        // thread's next one: a request sets it anew before each address.
+        thread_local std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> resolve(nullptr, curl_slist_free_all);
+        resolve.reset(curl_slist_append(nullptr, entry.c_str()));
+        curl_easy_setopt(curl, CURLOPT_RESOLVE, resolve.get());
     }
+    return true;
 }
+}
+
+void SetProxyAccount(const std::string& server, const std::string& user, const std::string& password)
+{
+    {
+        std::lock_guard lock(gMutex);
+        gAccounts[network::ProxyServer("http://" + server)] = ProxyAccount { user, password };
+    }
+    gAccountFound.notify_all();
+}
+
+void ForgetProxyAccount(const std::string& server)
+{
+    std::lock_guard lock(gMutex);
+    gAccounts[network::ProxyServer("http://" + server)].reset();
 }
 
 void SetAppUpdateTor(bool enabled, uint16_t port, bool connecting)
@@ -119,14 +181,148 @@ void SetAppUpdateTor(bool enabled, uint16_t port, bool connecting)
     gUpdateReady.notify_all();
 }
 
-void SetAppNetwork(const network::NetworkChoices& choices, const std::vector<std::string>& systemNameServers)
+namespace {
+// The proxy that libcurl takes from the environment for https, which the
+// pages follow with "system". The helper knows neither all_proxy nor an
+// address without a scheme.
+struct EnvironmentProxy {
+    network::ProxySettings settings;
+    std::string user, password;
+};
+std::optional<EnvironmentProxy> ProxyOfEnvironment(bool secure = true)
+{
+    auto variable = [](std::initializer_list<const char*> names) {
+        for (const char* name : names)
+            if (const char* value = std::getenv(name); value && *value) return std::string(value);
+        return std::string();
+    };
+    const auto address = secure ? variable({ "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY" })
+        : variable({ "http_proxy", "all_proxy", "ALL_PROXY" });
+    EnvironmentProxy proxy;
+    proxy.settings.bypass = variable({ "no_proxy", "NO_PROXY" });
+    if (address.empty() || Trim(proxy.settings.bypass) == "*") return EnvironmentProxy {};
+    std::unique_ptr<CURLU, decltype(&curl_url_cleanup)> url(curl_url(), curl_url_cleanup);
+    const auto full = address.find("://") == address.npos ? "http://" + address : address;
+    if (!url || curl_url_set(url.get(), CURLUPART_URL, full.c_str(), CURLU_NON_SUPPORT_SCHEME) != CURLUE_OK) return std::nullopt;
+    auto part = [&](CURLUPart which, unsigned flags) {
+        char* text = nullptr;
+        std::string result;
+        if (curl_url_get(url.get(), which, &text, flags) == CURLUE_OK && text) result = text;
+        curl_free(text);
+        return result;
+    };
+    const auto scheme = part(CURLUPART_SCHEME, 0), host = part(CURLUPART_HOST, 0);
+    auto port = part(CURLUPART_PORT, 0);
+    // libcurl's own default.
+    if (port.empty()) port = scheme == "https" ? "443" : "1080";
+    if (host.empty()) return std::nullopt;
+    proxy.settings.mode = "manual";
+    proxy.user = part(CURLUPART_USER, CURLU_URLDECODE);
+    proxy.password = part(CURLUPART_PASSWORD, CURLU_URLDECODE);
+    const auto server = host + ":" + port;
+    if (scheme == "http" || scheme == "https") {
+        proxy.settings.https = server;
+        proxy.settings.tls = scheme == "https";
+    } else if (scheme == "socks5" || scheme == "socks5h") proxy.settings.socks = server;
+    else return std::nullopt;
+    return proxy;
+}
+
+bool EnvironmentHasProxy(const std::string& url)
+{
+    auto environment = ProxyOfEnvironment(url.starts_with("https:"));
+    // Not one that Summit can read is one all the same.
+    if (!environment) return true;
+    if (environment->settings.http.empty()) environment->settings.http = environment->settings.https;
+    const auto proxy = network::ProxyFor(environment->settings, url);
+    return proxy && !proxy->empty();
+}
+
+// On the sync's thread.
+std::optional<sync::HelperNetwork> SyncNetwork(const std::vector<std::string>& hosts)
+{
+    network::ProxySettings proxy;
+    network::ResolvedDNS dns;
+    sync::HelperNetwork refused;
+    {
+        std::lock_guard lock(gMutex);
+        proxy = gChoices.proxy;
+        dns = gDNS;
+        refused.refuse = gPaused;
+    }
+    if (!refused.refuse.empty()) return refused;
+    if (proxy.mode != "system") {
+        auto result = network::HelperNetworkFor(proxy, dns, hosts);
+        if (const auto account = AccountOf(result.proxy)) {
+            result.proxyUser = account->user;
+            result.proxyPassword = account->password;
+        }
+        return result;
+    }
+    const auto environment = ProxyOfEnvironment();
+    if (!environment) {
+        refused.refuse = "Sync can’t use the proxy of the system’s environment. Choose a proxy in Settings › Network to sync.";
+        return refused;
+    }
+    auto result = network::HelperNetworkFor(environment->settings, dns, hosts);
+    if (!result.proxy.empty()) {
+        result.proxyUser = environment->user;
+        result.proxyPassword = environment->password;
+    }
+    return result;
+}
+}
+
+void SetAppNetwork(const network::NetworkChoices& choices, const std::vector<std::string>& systemNameServers, const std::string& paused)
 {
     {
         std::lock_guard lock(gMutex);
         gChoices = choices;
         gDNS = network::ResolveSecureDNS(choices.dns, systemNameServers);
+        gPaused = paused;
     }
-    network::SetCurlHook(Apply);
+    static std::once_flag once;
+    std::call_once(once, [] {
+        network::SetOwnRequestWay(Way);
+        network::SetProxyRefused([] {
+            // Not sent again until they are typed: a proxy can lock an account.
+            std::fprintf(stderr, "Summit: a proxy refused its name and password for a request of Summit's own\n");
+            std::lock_guard lock(gMutex);
+            for (auto& [server, account] : gAccounts) account.reset();
+        });
+        sync::SetHelperNetworkSource(SyncNetwork);
+    });
+}
+
+bool AppNetworkHasProxy()
+{
+    std::lock_guard lock(gMutex);
+    return gChoices.proxy.mode == "pac" || gChoices.proxy.Manual();
+}
+
+void SetSessionProxy(const void* context, const network::ProxySettings& proxy)
+{
+    std::lock_guard lock(gMutex);
+    gSessionProxies[context] = proxy;
+}
+
+std::string SessionProxyFor(const void* context, const std::string& url)
+{
+    network::ProxySettings proxy;
+    bool profile = false;
+    {
+        std::lock_guard lock(gMutex);
+        const auto found = gSessionProxies.find(context);
+        if (found == gSessionProxies.end()) return {};
+        proxy = found->second;
+        profile = proxy == gChoices.proxy;
+    }
+#if SUMMIT_MODERN_WEBKIT
+    // The engine runs the profile's script, not one that another session has.
+    if (std::string answer; proxy.mode == "pac" && profile && BWebKitContext::ProfileProxyForURL(url.c_str(), answer))
+        return answer == network::kNoRoute ? std::string() : answer;
+#endif
+    return network::ProxyFor(proxy, url).value_or("");
 }
 
 std::vector<std::string> SystemNameServers()
@@ -139,6 +335,55 @@ std::vector<std::string> SystemNameServers()
         return network::NameServers(text.str());
     }
     return {};
+}
+
+namespace {
+std::mutex gScriptMutex;
+std::map<const void*, SessionProxyScript> gScripts;
+}
+
+void SetSessionProxyScript(const void* session, std::optional<SessionProxyScript> script)
+{
+    std::lock_guard lock(gScriptMutex);
+    if (script) gScripts[session] = std::move(*script);
+    else gScripts.erase(session);
+}
+
+std::optional<SessionProxyScript> ProxyScriptOfSession(const void* session)
+{
+    std::lock_guard lock(gScriptMutex);
+    const auto found = gScripts.find(session);
+    return found == gScripts.end() ? std::nullopt : std::optional(found->second);
+}
+
+std::string NetworkIdentity()
+{
+    std::vector<std::string> parts = SystemNameServers();
+    BNetworkRoster& roster = BNetworkRoster::Default();
+    BNetworkInterface interface;
+    uint32 cookie = 0;
+    while (roster.GetNextInterface(&cookie, interface) == B_OK) {
+        const uint32 flags = interface.Flags();
+        if ((flags & IFF_LOOPBACK) || !(flags & IFF_UP) || !(flags & IFF_LINK)) continue;
+        for (int32 i = 0; i < interface.CountAddresses(); ++i) {
+            BNetworkInterfaceAddress address;
+            if (interface.GetAddressAt(i, address) != B_OK) continue;
+            // IPv6 addresses for privacy change in the same network.
+            const BNetworkAddress& where = address.Address();
+            if (where.Family() != AF_INET || where.IsEmpty() || where.IsWildcard() || where.IsLinkLocal()) continue;
+            parts.push_back(std::string(interface.Name()) + "=" + where.ToString(false).String());
+        }
+        // Two wireless networks often give the same addresses.
+        if (BNetworkDevice device(interface.Name()); device.IsWireless()) {
+            uint32 next = 0;
+            wireless_network network;
+            if (device.GetNextAssociatedNetwork(next, network) == B_OK) parts.push_back(network.name);
+        }
+    }
+    std::sort(parts.begin(), parts.end());
+    std::string identity;
+    for (const auto& part : parts) identity += part + "\n";
+    return identity;
 }
 
 namespace {
@@ -161,35 +406,24 @@ void CheckForCaptivePortal(BMessenger target, bool force)
     if (const char* off = std::getenv("SUMMIT_CAPTIVE_PORTAL"); off && !std::strcmp(off, "0")) return;
     // Summit's own connections (#625).
     if (!OwnConnectionAllowed("captive-portal")) return;
-    {
-        std::lock_guard lock(gMutex);
-        if (gChoices.proxy.mode == "pac" || gChoices.proxy.Manual()) return;
-    }
+    if (AppNetworkHasProxy()) return;
     const bigtime_t now = system_time();
     if (!force && now - gLastProbe.load() < 20000000) return;
     if (gProbing.exchange(true)) return;
     gLastProbe = now;
     std::thread([target] {
         std::string body;
-        long status = 0;
-        CURLcode result = CURLE_FAILED_INIT;
-        if (CURL* curl = curl_easy_init()) {
-            curl_easy_setopt(curl, CURLOPT_URL, kCaptivePortalProbeURL);
-            network::ApplyToCurl(curl, kCaptivePortalProbeURL);
-            // The portal's own name server answers, not secure DNS (which a
-            // portal blocks until sign-in); redirects are the answer.
-            curl_easy_setopt(curl, CURLOPT_DOH_URL, nullptr);
-            curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
-            curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "http");
-            curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
-            curl_easy_setopt(curl, CURLOPT_TIMEOUT, 15L);
-            curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
-            curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, KeepBody);
-            curl_easy_setopt(curl, CURLOPT_WRITEDATA, &body);
-            result = curl_easy_perform(curl);
-            curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
-            curl_easy_cleanup(curl);
-        }
+        // The portal's own name server answers, not secure DNS (which a
+        // portal blocks until sign-in); redirects are the answer.
+        network::OwnRequest request(kCaptivePortalProbeURL, [](CURL* curl, const std::string& url, bool& proxied) {
+            return Way(curl, url, proxied) && curl_easy_setopt(curl, CURLOPT_DOH_URL, nullptr) == CURLE_OK;
+        });
+        request.Protocols("http,https", "https", 0);
+        request.Body(KeepBody, &body);
+        request.TimeLimit(std::chrono::seconds(15));
+        curl_easy_setopt(request.Handle(), CURLOPT_CONNECTTIMEOUT, 10L);
+        const CURLcode result = request.Perform();
+        const long status = request.Status();
         // No answer at all says nothing: offline, or the site is down.
         if (result == CURLE_OK) {
             if (status == 200 && body.find("<TITLE>Success</TITLE>") != std::string::npos) gPortalReported = false;

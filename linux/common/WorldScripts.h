@@ -10,9 +10,15 @@
 
 namespace summit::desktop {
 
+// The name of an isolated world, or null for the page's own, as the engine's
+// calls take it. The engine drops a named world, with everything its scripts
+// left there, as soon as nothing refers to it, and a call that names one does
+// so only while it runs. This keeps the world for as long as Summit runs, so
+// every call that names one goes through it (tools/test_linux_worlds.py).
+const char* HeldWorld(const char* world);
+
 // The value of an expression in the top frame, as text; nullopt when the
 // page went away or the script failed. "true" and "false" for booleans.
-// The world stays the same between calls.
 void EvaluateText(WebKitWebView*, const std::string& expression, const char* world, std::function<void(std::optional<std::string>)> done = {});
 
 // A user script at document start and a handler for its messages, in a world

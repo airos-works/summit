@@ -65,6 +65,9 @@ says when a front end opens and closes the window.
 - The engine's Picture in Picture is started before the other tab is shown; it
   goes on in the hidden tab. Checked in Summit for Linux (22 December 2026) by
   starting it and opening a new tab at once.
+- WebKit pauses silent video in a hidden page. A video in Summit's window counts as
+  seen (`HTMLMediaElement::setShownInPictureInPictureSummit`), or a call whose
+  picture is muted, with the voices in elements of their own, would stand still.
 - Haiku's engine lists no audio or video tracks, so the page script takes a video
   for silent only where the engine lists its picture but no sound.
 
@@ -72,11 +75,20 @@ On air/OS and Haiku the switch is in Preferences › General › Tabs, and the s
 exception is View › Automatic Picture in Picture on This Site. A window that opens
 by itself does not take the keyboard from the tab that was chosen.
 
+On Windows the switch is in Preferences › Browsing and the site's exception is in
+the Summit menu, Page › Automatic Picture in Picture on this site. The page itself
+moves to the window (see [below](#on-windows-745)) and answers a moment later. So
+the tab that was left stays on screen, behind the other one, until its video is
+out, or for three seconds at most.
+Looking at the tab again puts only an automatic window back; for one opened by
+hand the tab shows a note, and a click on it brings the page back. A call whose
+sound is muted goes on in the window: a hidden tab would stop its picture.
+
 ## How it works
 
 **The button** is part of a script of `src/ui/PageScripts.cpp` that runs at
-document start in every frame: on air/OS in Summit's own world
-(`StandInsForPages`), on Linux and Windows still in the page's
+document start in every frame: on air/OS and Linux in Summit's own world
+(`StandInsForPages`), on Windows still in the page's
 (`kPictureInPictureScript`). A passive `mousemove` listener on the window notes the
 pointer and, at most every 90 ms, looks for a video under it with
 `document.elementsFromPoint` (which sees through the players' overlays), or,
@@ -149,6 +161,11 @@ clipped player holds it back) and the tab's WebKit window becomes a child of
 a small window above all others. The tab shows a note instead, and a click on
 it brings the page back. So the rest of that page cannot be used while its
 video is out; other tabs can.
+
+The page is not told of that full screen: `fullscreenElement` stays empty and
+`fullscreenchange` does not reach it while its video is out. YouTube ends
+Picture in Picture when it goes full screen, and so closed the window at once.
+A page's script can still find this out, by the size of its window for one.
 
 The window has back and forward 10 seconds, play, mute, back to tab and
 close; Space, the arrow keys, M, Escape and Ctrl+W work in it, and Ctrl

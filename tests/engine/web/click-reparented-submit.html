@@ -1,0 +1,47 @@
+<!doctype html>
+<title>Testing button clicks during reparenting</title>
+<form><button id="original"></button><button id="other"></button></form>
+<script>
+try {
+    const form = document.querySelector("form");
+    const original = form.querySelector("#original");
+    const other = form.querySelector("#other");
+    const submissions = [];
+    form.onsubmit = event => {
+        event.preventDefault();
+        submissions.push(event.submitter.id);
+    };
+    function test(handler, expected) {
+        submissions.length = 0;
+        const wrapper = original.appendChild(document.createElement("span"));
+        const child = wrapper.appendChild(document.createElement("span"));
+        original.onclick = event => handler(event, wrapper);
+        child.click();
+        wrapper.remove();
+        if (submissions.join() !== expected)
+            throw new Error("submitters " + submissions.join() + " expected " + expected);
+    }
+    test((event, wrapper) => wrapper.remove(), "original");
+    test((event, wrapper) => other.appendChild(wrapper), "original");
+    test((event, wrapper) => {
+        wrapper.remove();
+        event.preventDefault();
+    }, "");
+    test((event, wrapper) => {
+        wrapper.remove();
+        other.click();
+    }, "other,original");
+    test((event, wrapper) => {
+        wrapper.remove();
+        original.disabled = true;
+    }, "");
+    original.disabled = false;
+    test((event, wrapper) => {
+        other.appendChild(wrapper);
+        original.remove();
+    }, "");
+    document.title = "PASS";
+} catch (error) {
+    document.title = "FAIL " + error;
+}
+</script>

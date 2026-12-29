@@ -1,6 +1,12 @@
 #include "Browser.h"
+#include "OwnPages.h"
 #include "DeviceTabs.h"
+#include "ExtensionCommands.h"
+#include "Extensions.h"
+#include "MainThread.h"
 #include "PictureInPicture.h"
+#include "Script.h"
+#include "SinceLastVisit.h"
 #include "Sync.h"
 #include "core/CloudSync.h"
 #include <WebKit/WKArray.h>
@@ -38,8 +44,40 @@ struct Items {
         }
         list.push_back(WKContextMenuItemCreateAsSubmenu(wkString(L"Send to Device").get(), true, sub.get()));
     }
+    // An extension's items (#946), each with its own ones below.
+    WKTypeRef extension(const nlohmann::json& item)
+    {
+        if (item.value("separator", false)) return WKRetain(WKContextMenuItemSeparatorItem());
+        const auto name = wkString(wide(DisplayText(item.value("title", std::string()), 200)));
+        const bool enabled = item.value("enabled", true);
+        if (const auto below = item.find("items"); below != item.end() && below->is_array()) {
+            auto sub = adopt(WKMutableArrayCreate());
+            for (const auto& one : *below) if (one.is_object()) {
+                const auto made = extension(one);
+                WKArrayAppendItem(sub.get(), made);
+                WKRelease(made);
+            }
+            return WKContextMenuItemCreateAsSubmenu(name.get(), enabled, sub.get());
+        }
+        const auto tag = WKContextMenuItemTag(kWKContextMenuItemBaseApplicationTag + uint32_t(tab.menuActions.size()));
+        const auto token = uint64_t(item.value("token", 0.));
+        tab.menuActions.push_back([token](Tab& tab) {
+            if (auto* commands = tab.window.app.extensions ? tab.window.app.extensions->commands() : nullptr) commands->chooseMenuItem(token);
+        });
+        return item.value("checkable", false) ? WKContextMenuItemCreateAsCheckableAction(tag, name.get(), enabled, item.value("checked", false))
+            : WKContextMenuItemCreateAsAction(tag, name.get(), enabled);
+    }
     void separator() { list.push_back(WKRetain(WKContextMenuItemSeparatorItem())); }
 };
+
+// What a Download item of the engine fetches.
+std::string fileAddress(WKContextMenuItemTag tag, WKHitTestResultRef hit)
+{
+    if (tag == kWKContextMenuItemTagDownloadLinkToDisk) return urlString(adopt(WKHitTestResultCopyAbsoluteLinkURL(hit)).get());
+    if (tag == kWKContextMenuItemTagDownloadImageToDisk) return urlString(adopt(WKHitTestResultCopyAbsoluteImageURL(hit)).get());
+    if (tag == kWKContextMenuItemTagDownloadMediaToDisk) return urlString(adopt(WKHitTestResultCopyAbsoluteMediaURL(hit)).get());
+    return {};
+}
 
 void linkItems(Items& items, const std::string& link, const std::string& text)
 {
@@ -48,8 +86,10 @@ void linkItems(Items& items, const std::string& link, const std::string& text)
     const bool inPreview = window.preview.tab.get() == &items.tab;
     if (inPreview) return;
     if (!window.compact) items.add(L"Open Link in Split View", [link](Tab& tab) { tab.window.openBeside(tab, link); });
-    if (!window.tor) items.add(L"Open Link in Small Window", [link](Tab& tab) { tab.window.app.openSmall(tab.window.privateMode, link); });
-    items.send(link, text);
+    if (!window.tor) items.add(L"Open Link in Small Window", [link](Tab& tab) { tab.window.app.openSmall(tab.window.privateMode, link, nullptr, &tab); });
+    if (!items.tab.unrecorded()) items.add(L"Add Link to Reading List", [link, text](Tab& tab) { tab.window.app.readingList->add(tab.window, link, text); });
+    if (!items.tab.unrecorded()) items.send(link, text);
+    items.add(L"Share Link…", [link, text](Tab& tab) { tab.window.shareLink(link, text); });
     if (!window.compact) items.add(L"Preview Link", [link](Tab& tab) { tab.window.previewLink(tab, link); }, !window.preview.tab);
 }
 }
@@ -91,14 +131,85 @@ void Tab::configureMenu()
         if (after == count) append(link.list);
         for (size_t i = 0; i < count; ++i) {
             const auto item = static_cast<WKContextMenuItemRef>(WKArrayGetItemAtIndex(proposed, i));
-            if (WKContextMenuItemGetTag(item) == kWKContextMenuItemTagSearchWeb) {
+            const auto tag = WKContextMenuItemGetTag(item);
+            // Since Last Visit: only the page's own menu has these, not the
+            // menu of a link, a picture or a selection.
+            if (tag == kWKContextMenuItemTagReload || tag == kWKContextMenuItemTagStop) {
+                auto* visits = tab.window.app.sinceLastVisit.get();
+                if (const auto tracked = visits ? visits->tracks(tab) : std::nullopt) {
+                    Items changes { tab, {} };
+                    changes.add(*tracked ? L"Stop Tracking Changes" : L"Track Changes", [tracked = *tracked](Tab& tab) {
+                        tab.window.app.sinceLastVisit->command(tracked ? SinceLastVisitUntrack : SinceLastVisitTrack, &tab);
+                    });
+                    append(changes.list);
+                }
+            }
+            // Only the page's own menu has Reload.
+            if (tag == kWKContextMenuItemTagReload && !tab.window.privateMode && tab.window.preview.tab.get() != &tab && (tab.offTheRecord || tab.canGoOffTheRecord())) {
+                WKArrayAppendItem(menu.get(), item);
+                Items visit { tab, {} };
+                if (tab.offTheRecord) visit.add(L"End Off-the-Record Visit", [](Tab& tab) { onMain([id = tab.id] { if (auto* one = tabWithID(id)) one->endVisit(); }); });
+                else visit.add(L"Reload Off the Record", [](Tab& tab) { onMain([id = tab.id] { if (auto* one = tabWithID(id); one && one->canGoOffTheRecord()) one->visitOffTheRecord(one->record.url); }); });
+                append(visit.list);
+                if (i == after) append(link.list);
+                continue;
+            }
+            // The engine's Copy Link gives the address as it is (#822).
+            if (tag == kWKContextMenuItemTagCopyLinkToClipboard && (address.starts_with("http:") || address.starts_with("https:"))) {
+                Items copies { tab, {} };
+                const auto text = tab.window.copied(address);
+                auto copy = [&](const wchar_t* name, const std::string& what) {
+                    copies.add(name, [what = wide(what)](Tab& tab) { copyText(tab.window.hwnd, what); });
+                };
+                if (text == address) WKArrayAppendItem(menu.get(), item);
+                else {
+                    copy(L"Copy Link", text);
+                    copy(L"Copy Original Link", address);
+                }
+                if (const auto clean = linkRules().CleanForSharing(address); clean != text) copy(L"Copy Clean Link", clean);
+                append(copies.list);
+            } else if (const auto file = fileAddress(tag, hit); !file.empty() && !tab.overHttps(file).empty()) {
+                // The engine's own goes over http at once.
+                Items files { tab, {} };
+                files.add(string(adopt(WKContextMenuItemCopyTitle(item)).get()).c_str(), [file](Tab& tab) { tab.startFile(file); });
+                append(files.list);
+            } else if (tag == kWKContextMenuItemTagSearchWeb) {
                 // The engine's own goes to Google, whatever was chosen.
                 Items search { tab, {} };
                 search.add((L"Search with " + tab.window.searchEngineName()).c_str(), [](Tab& tab) { tab.window.searchSelection(); });
                 if (!tab.window.tor) search.add(L"Translate Selection", [](Tab& tab) { tab.window.translateSelection(); });
+                if (tab.window.webPage() && !tab.readerActive && !tab.record.url.starts_with("file:"))
+                    search.add(L"Copy Link with Highlight", [](Tab& tab) { tab.window.copyHighlightLink(); });
+                search.add(readsAloud() ? L"Stop Reading" : L"Read Aloud", [](Tab& tab) { tab.window.readAloud(); });
+                search.add(L"Share Selection…", [](Tab& tab) { tab.window.shareSelection(); });
                 append(search.list);
             } else WKArrayAppendItem(menu.get(), item);
             if (i == after) append(link.list);
+        }
+        if (!WKHitTestResultIsContentEditable(hit) && canBlockElement(tab)) {
+            // From the pointer, or the element the menu key was pressed on.
+            POINT at {};
+            GetCursorPos(&at);
+            ScreenToClient(tab.child, &at);
+            const auto box = WKHitTestResultGetElementBoundingBox(hit);
+            const RECT element { LONG(box.origin.x), LONG(box.origin.y), LONG(box.origin.x + box.size.width), LONG(box.origin.y + box.size.height) };
+            if (!IsRectEmpty(&element) && !PtInRect(&element, at)) at = { (element.left + element.right) / 2, (element.top + element.bottom) / 2 };
+            Items block { tab, {} };
+            block.separator();
+            block.add(L"Block Element…", [at](Tab& tab) { blockElement(tab, at); });
+            append(block.list);
+        }
+        if (auto* commands = tab.window.app.extensions && !tab.unrecorded() ? tab.window.app.extensions->commands() : nullptr) {
+            // An extension with several items has them in a menu of its name.
+            Items more { tab, {} };
+            for (const auto& one : commands->menus()) {
+                const auto items = one.is_object() ? one.value("items", nlohmann::json::array()) : nlohmann::json::array();
+                if (!items.is_array() || items.empty()) continue;
+                if (more.list.empty()) more.separator();
+                more.list.push_back(items.size() == 1 && items[0].is_object() ? more.extension(items[0])
+                    : more.extension({ { "title", one.value("name", std::string()) }, { "items", items } }));
+            }
+            append(more.list);
         }
         *result = menu.release();
     };

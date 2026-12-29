@@ -86,6 +86,26 @@ without a `sidePanel`. Not checked: the toolbar click with
 the behaviour on (the X399's display was down, and the MCP `press_key`
 goes to the page, not the window's shortcuts).
 
+## Windows
+
+`windows/ExtensionSidebar.cpp` (#1086). The main menu has **Sidebar** as soon as
+an extension with a panel runs. The panel stands between the vertical tabs and
+the page, with its title and a Close button; drag its right edge to change the
+width, which is kept in the profile (`extensionSidebarWidth`). F6 goes from the
+address field to the tabs, the Close sidebar button, the extension's content
+and the page. Shift+F6 goes back. On the button, Left and Right change
+the width, Enter closes the sidebar and Escape returns to the page.
+
+To check the action with the side-panel fixture, call `checks.setBehavior(true)`
+in its background page. Press Ctrl+Shift+Y to open the panel. Starting in
+the address field, press F6 twice and check that Windows reports focus on
+**Close sidebar**. Press Right, then Left, and check that the edge moves by
+16 logical pixels each way. F6 then Shift+F6 should return to the button.
+
+Full screen, Compact Mode and Focus Mode hide the panel. A link to a new window
+and a web page opened in the panel go to a tab. Turning the extension off closes
+its panels; an update loads the new version's page.
+
 ## Fixture
 
 `tests/fixtures/extensions/sidebar/`: a sidebar that lists the window's

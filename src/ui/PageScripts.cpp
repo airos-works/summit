@@ -293,7 +293,7 @@ const channel = '$CHANNEL$';
 const { apply, defineProperty, ownKeys, getOwnPropertyDescriptor } = Reflect;
 const Message = MessageEvent, Pointer = MouseEvent, Outcome = Promise, Failure = DOMException, Mistake = TypeError, Text = String;
 const { dispatchEvent, addEventListener: listen, removeEventListener: unlisten } = EventTarget.prototype;
-const later = setTimeout, never = clearTimeout, write = JSON.stringify;
+const later = setTimeout, never = clearTimeout, write = JSON.stringify, bind = Function.prototype.bind;
 // The events go to visualViewport: it is not in the page's tree, and unlike the
 // window it keeps its listeners when the page calls document.open(). Summit's
 // world takes what it accepts by cancelling the event.
@@ -301,12 +301,24 @@ const meeting = getOwnPropertyDescriptor(window, 'visualViewport').get;
 const send = (event) => !apply(dispatchEvent, apply(meeting, window, []), [event]);
 const tell = (type, text) => send(new Message(channel, { __proto__: null, cancelable: true, data: type + ' ' + text }));
 const refuse = (error) => new Outcome((done, failed) => failed(error));
-const put = (object, members) => {
+// free: functions that use no this. They are bound, and their text is the one
+// the engine's own function would have.
+const put = (object, members, free) => {
   const keys = ownKeys(members);
   for (let i = 0; i < keys.length; ++i) {
     const slot = getOwnPropertyDescriptor(members, keys[i]);
     slot.__proto__ = null;
     slot.enumerable = slot.configurable = true;
+    // A proxy, whose text is that of a native function (called ProxyObject);
+    // the handler has no prototype, or the page could put traps into
+    // Object.prototype.
+    if (slot.value && !free) slot.value = new Proxy(slot.value, { __proto__: null });
+    if (slot.get) slot.get = new Proxy(slot.get, { __proto__: null });
+    if (slot.set) slot.set = new Proxy(slot.set, { __proto__: null });
+    if (free) {
+      slot.value = apply(bind, slot.value, [undefined]);
+      defineProperty(slot.value, 'name', { __proto__: null, value: keys[i], configurable: true });
+    }
     defineProperty(object, keys[i], slot);
   }
 };
@@ -324,8 +336,26 @@ if (Video) {
   const watch = () => {
     apply(listen, window, ['enterpictureinpicture', entered, true]);
     apply(listen, window, ['leavepictureinpicture', left, true]);
+    apply(listen, window, ['resize', resized]);
   };
-  const pipWindow = { width: 0, height: 0, onresize: null, addEventListener() {}, removeEventListener() {}, dispatchEvent() { return true; } };
+  // Windows moves the view into the floating window. Its viewport is
+  // the video area in CSS pixels, excluding the window's control strip.
+  const pipWindow = new EventTarget();
+  const Resize = Event;
+  let onresize = null;
+  put(pipWindow, {
+    get width() { return current ? window.innerWidth : 0; },
+    get height() { return current ? window.innerHeight : 0; },
+    get onresize() { return onresize; },
+    set onresize(listener) {
+      if (onresize) apply(unlisten, pipWindow, ['resize', onresize]);
+      onresize = typeof listener === 'function' ? listener : null;
+      if (onresize) apply(listen, pipWindow, ['resize', onresize]);
+    }
+  });
+  const resized = () => {
+    if (current) apply(dispatchEvent, pipWindow, [new Resize('resize')]);
+  };
   put(Document.prototype, {
     get pictureInPictureEnabled() { return true; },
     get pictureInPictureElement() { return current && current.isConnected && current.ownerDocument === this ? current : null; },
@@ -399,7 +429,7 @@ if (!navigator.requestMediaKeySystemAccess && window.isSecureContext) {
     if (!supportedConfigurations || !supportedConfigurations.length) return refuse(new Mistake('The supportedConfigurations parameter is empty.'));
     name(wanted);
     return refuse(new Failure('Unsupported keySystem or supportedConfigurations.', 'NotSupportedError'));
-  } });
+  } }, true);
   const capabilities = window.MediaCapabilities && MediaCapabilities.prototype, original = capabilities && capabilities.decodingInfo;
   if (original) put(capabilities, { decodingInfo(configuration) {
     const answer = apply(original, this, arguments);
@@ -425,25 +455,28 @@ const say = (message) => post('summitPip', JSON.stringify(message));
 const hostName = 'div';
 const prefix = String(Math.floor(Math.random() * 1e8) + 1e8);
 let current = null, next = 0, marked = null, told = false;
-// The engine finds the video by this attribute, which the page can see: it
-// goes as soon as it has been read (unless Automatic Picture in Picture, a
-// script of the same world, keeps one there).
+// The engine finds the video by a mark. Without kVideoMarks that is an
+// attribute, which the page can see: it goes as soon as it has been read
+// (unless Automatic Picture in Picture, a script of the same world, keeps one
+// there).
+const marks = globalThis.summitVideoMarks || { get: (video) => video.dataset.summitPip || '',
+  set: (video, token) => { video.dataset.summitPip = token; }, clear: (video) => { delete video.dataset.summitPip; } };
 const unmark = () => {
-  if (marked && !globalThis.summitAutoPip) delete marked.dataset.summitPip;
+  if (marked && !globalThis.summitAutoPip) marks.clear(marked);
   marked = null;
 };
 const tokenOf = (video) => {
   unmark();
-  if (!video.dataset.summitPip) {
-    video.dataset.summitPip = prefix + String(++next);
+  if (!marks.get(video)) {
+    marks.set(video, prefix + String(++next));
     marked = video;
   }
-  return video.dataset.summitPip;
+  return marks.get(video);
 };
 // Only the mark of now: a newer one has its own time.
 const unmarkIn = (time) => {
-  const token = marked && marked.dataset.summitPip;
-  if (token) setTimeout(() => { if (marked && marked.dataset.summitPip === token) unmark(); }, time);
+  const token = marked && marks.get(marked);
+  if (token) setTimeout(() => { if (marked && marks.get(marked) === token) unmark(); }, time);
 };
 const enter = (video) => {
   say({ type: 'enter', token: tokenOf(video) });
@@ -490,12 +523,14 @@ listeners.push(['enterpictureinpicture', (event) => { current = event.target; un
   ['leavepictureinpicture', (event) => { if (current === event.target) current = null; }],
   // The Picture in Picture button of the engine's own video controls (#83),
   // which cannot call this script from their world: they ask first whether
-  // the browser shows videos in their own window, then toggle.
+  // the browser shows videos in their own window, then toggle. An engine with
+  // the API of its own (this world has no stand-in) does not ask.
+  ...'pictureInPictureEnabled' in document ? [] : [
   ['summitpictureinpicturequery', (event) => { if (event.target instanceof HTMLVideoElement) event.preventDefault(); }],
   ['summitpictureinpicturetoggle', (event) => {
     if (current && current === event.target) say({ type: 'exit' });
     else if (allowed(event.target)) enter(event.target);
-  }],
+  }]],
   // The menu's choice may come late: the mark of a video under it goes with
   // the next press in the page.
   ['pointerdown', () => unmarkIn(1000)],
@@ -559,16 +594,30 @@ std::string FollowLinksNowScript(std::string_view channel)
     return "visualViewport.dispatchEvent(new MessageEvent('" + std::string(channel) + "', { cancelable: true, data: 'follow ' }))";
 }
 
+const char* const kVideoMarks = R"js(globalThis.summitVideoMarks ||= typeof Element.prototype.setUserInfo === 'function' ? (() => {
+const tokens = new WeakMap();
+const clear = (video) => {
+  const token = tokens.get(video);
+  if (token) video.setUserInfo('-pip-' + token);
+  tokens.delete(video);
+};
+return { get: (video) => tokens.get(video) || '', clear,
+  set: (video, token) => { clear(video); tokens.set(video, token); video.setUserInfo('+pip-' + token); } };
+})() : undefined;)js";
+
 const char* const kLargestVideoScript = R"js((() => {
+const marks = globalThis.summitVideoMarks || { get: (video) => video.dataset.summitPip || '',
+  set: (video, token) => { video.dataset.summitPip = token; }, clear: (video) => { delete video.dataset.summitPip; } };
 let best = null, area = 0;
 for (const video of document.querySelectorAll('video')) {
   const rect = video.getBoundingClientRect(), size = rect.width * rect.height, score = size * (video.paused ? 1 : 4);
   if (video.readyState > 0 && size > 0 && score > area && !video.hasAttribute('disablepictureinpicture')) { best = video; area = score; }
 }
 if (!best) return '';
-if (best.dataset.summitPip) return best.dataset.summitPip;
-const token = best.dataset.summitPip = String(Math.floor(Math.random() * 1e15) + 1e15);
-const unmark = () => { if (best.dataset.summitPip === token) delete best.dataset.summitPip; };
+if (marks.get(best)) return marks.get(best);
+const token = String(Math.floor(Math.random() * 1e15) + 1e15);
+marks.set(best, token);
+const unmark = () => { if (marks.get(best) === token) marks.clear(best); };
 best.addEventListener('enterpictureinpicture', unmark, { once: true });
 setTimeout(unmark, 6000);
 return token;
@@ -585,6 +634,8 @@ const handlers = window.webkit && window.webkit.messageHandlers;
 const handler = handlers && handlers.summitPasswords;
 if (!handler) return;
 const separateChooser = typeof summitTopFrameChooser === 'function';
+// A dialog of the platform's asks; else a list under the field does.
+const dialogAsks = separateChooser && summitDialogAsks;
 const post = (message) => separateChooser ? summitTopFrameChooser(handler, message) : handler.postMessage(JSON.stringify(message));
 const textTypes = ['text', 'email', 'tel', ''];
 const isPassword = (input) => input instanceof HTMLInputElement && input.type === 'password';
@@ -692,7 +743,7 @@ let offered = null, offers = 0;
 const leave = () => {
   if (!offered) return;
   offered = null;
-  if (!separateChooser && document.hasFocus()) ++offers;
+  if (!dialogAsks && document.hasFocus()) ++offers;
   post({ type: 'leave' }).catch(() => {});
 };
 document.addEventListener('focusout', (event) => {
@@ -700,14 +751,16 @@ document.addEventListener('focusout', (event) => {
   if (event.target === offered) leave();
 }, true);
 document.addEventListener('scroll', closeMenu, true);
-if (!separateChooser) window.addEventListener('resize', leave, { passive: true });
+if (!dialogAsks) window.addEventListener('resize', leave, { passive: true });
 window.addEventListener('pagehide', leave);
 // The saved accounts are offered when the user starts on a sign-in form,
 // never when the page loads, and in the top document only.
 const offer = (field) => {
   const passwords = inputsOf(field.form || document).filter((input) => isPassword(input) && shown(input));
   const fresh = passwords.filter((input) => (input.autocomplete || '').includes('new-password'));
-  if (fresh.length && fresh.includes(field)) {
+  // The browser's own list offers a new password as well (#953).
+  const native = separateChooser && !dialogAsks;
+  if (!native && fresh.length && fresh.includes(field)) {
     const characters = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789-_!@#';
     const bytes = crypto.getRandomValues(new Uint8Array(20));
     const generated = Array.from(bytes, (byte) => characters[byte % characters.length]).join('');
@@ -715,18 +768,35 @@ const offer = (field) => {
     return;
   }
   const password = passwords.find((input) => !fresh.includes(input));
-  if (!password || window !== window.top || field === offered) return;
-  if (separateChooser && !summitBeginOffer(field)) return;
+  if ((!password && !(native && passwords.includes(field))) || window !== window.top || field === offered) return;
+  if (dialogAsks) {
+    // Whoever types the name and goes on with Tab is typing the password
+    // too: a question now would take those keys.
+    const name = isPassword(field) ? usernameFor(password, false) : null;
+    if (!summitBeginOffer(field, !!(name && name.value && edited.has(name)))) return;
+  }
   const serial = ++offers;
   offered = field;
   const rect = field.getBoundingClientRect();
+  const described = native && isPassword(field) ? inputsOf(field.form || document).filter((input) => input === field || shown(input)).slice(0, 40) : [];
   post({ type: 'field', left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: window.innerWidth,
+    focused: described.indexOf(field), fields: described.map((input) => ({ type: input.type, autocomplete: (input.getAttribute('autocomplete') || '').slice(0, 100),
+      name: (input.name || '').slice(0, 100), id: (input.id || '').slice(0, 100), rules: (input.getAttribute('passwordrules') || '').slice(0, 500),
+      min: Math.max(0, input.minLength), max: Math.max(0, input.maxLength) })),
     text: isPassword(field) ? '' : String(field.value || '').slice(0, 200) }).then((reply) => {
     if (serial !== offers) return;
     if (reply || separateChooser) offered = null;
     if (!reply || (separateChooser && document.activeElement !== field)) return;
     let account = null;
     try { account = JSON.parse(reply); } catch (error) { return; }
+    if (account && typeof account.newPassword === 'string' && Array.isArray(account.fields)) {
+      for (const input of account.fields.map((index) => described[index])) {
+        if (!isPassword(input) || !visible(input)) continue;
+        setValue(input, account.newPassword);
+        edited.add(input);
+      }
+      return;
+    }
     if (!account || typeof account.password !== 'string' || !visible(password)) return;
     const username = usernameFor(password, false);
     if (username && account.username && visible(username)) setValue(username, String(account.username));
@@ -753,6 +823,8 @@ if (separateChooser) {
 document.addEventListener('input', (event) => {
   if (event.isTrusted && event.target === offered && !isPassword(offered))
     post({ type: 'filter', text: String(offered.value || '').slice(0, 200) }).catch(() => {});
+  // Who types a password wants none from the list.
+  else if (event.isTrusted && event.target === offered && !dialogAsks && separateChooser) leave();
 }, true);
 })();)js";
 
@@ -892,6 +964,8 @@ const handlers = window.webkit && window.webkit.messageHandlers;
 const handler = handlers && handlers.summitAutoFill;
 if (!handler) return;
 const separateChooser = typeof summitTopFrameChooser === 'function';
+// A dialog of the platform's asks; else a list under the field does.
+const dialogAsks = separateChooser && summitDialogAsks;
 // WPE's script handler gets no separate frame metadata. Include it from
 // the isolated world on every message, including submissions from frames.
 const post = (message) => separateChooser ? summitTopFrameChooser(handler, message) :
@@ -1184,7 +1258,7 @@ let offered = null, offers = 0, offeredAt = 0;
 const leave = () => {
   if (!offered) return;
   offered = null;
-  if (!separateChooser && document.hasFocus()) ++offers;
+  if (!dialogAsks && document.hasFocus()) ++offers;
   post({ type: 'leave' }).catch(() => {});
 };
 const offer = (field) => {
@@ -1209,7 +1283,7 @@ const offer = (field) => {
   }
   const history = card ? null : historyName(field, null);
   if (!kind && !history) return;
-  if (separateChooser && !summitBeginOffer(field)) return;
+  if (dialogAsks && !summitBeginOffer(field)) return;
   const serial = ++offers;
   offered = field;
   offeredAt = Date.now();
@@ -1256,7 +1330,7 @@ document.addEventListener('input', (event) => {
 }, true);
 // A field the page scrolls into view as it gets the focus keeps its list.
 window.addEventListener('scroll', () => { if (Date.now() - offeredAt > 400) leave(); }, { capture: true, passive: true });
-if (!separateChooser) window.addEventListener('resize', leave, { passive: true });
+if (!dialogAsks) window.addEventListener('resize', leave, { passive: true });
 window.addEventListener('pagehide', leave);
 window.addEventListener('blur', (event) => { if (event.target === window) leave(); });
 // A submitted form with an address or a card the browser may offer to save.
@@ -1536,9 +1610,9 @@ for (const name of types)
     return stub;
 }
 
-std::string SavedDetailsScript(bool passwords)
+std::string SavedDetailsScript(bool passwords, bool cards, bool list)
 {
-    std::string script = R"js((() => {
+    std::string script = std::string("(() => {\nconst summitDialogAsks = ") + (list ? "false" : "true") + ";\nconst summitKeepsCards = " + (cards ? "true" : "false") + R"js(;
 if (window !== window.top || !window.isSecureContext || self.origin === 'null') return;
 // Returning from a native dialog focuses the field again. Consume the
 // gesture once, so neither Fill nor Cancel opens another dialog or
@@ -1551,13 +1625,13 @@ const armOffer = (event) => {
   offerUntil = performance.now() + 1000;
 };
 for (const type of ['pointerdown', 'mousedown', 'keydown']) document.addEventListener(type, armOffer, true);
-const summitBeginOffer = (field) => {
+const summitBeginOffer = (field, typing) => {
   if (!offerUntil || performance.now() > offerUntil) return false;
   offerUntil = 0;
-  return !tabbing || !field.value;
+  return !tabbing || (!field.value && !typing);
 };
 const summitTopFrameChooser = (handler, message) => {
-  delete message.card;
+  if (!summitKeepsCards) delete message.card;
   return handler.postMessage(JSON.stringify({ ...message, frameOrigin: self.origin, topFrame: true }));
 };
 )js";

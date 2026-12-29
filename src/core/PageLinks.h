@@ -11,8 +11,9 @@ namespace summit {
 // directive the address had replaced, its own fragment kept. Nothing when
 // the directive is not one (only "text=" and URL-safe characters).
 std::optional<std::string> WithTextDirective(std::string_view url, std::string_view directive);
-// "[title](url)": the title's whitespace collapsed and its brackets and
-// backslashes escaped, the address's spaces, parentheses and angle brackets
-// percent-encoded; the address stands in for an empty title.
-std::string MarkdownLink(std::string_view title, std::string_view url);
+// A single Markdown link. Protect literal text and character references in
+// both positions. The encoded address stands in for a blank title.
+// When the title is just the original address, use the chosen sharing
+// address for both halves so removed parameters stay removed.
+std::string MarkdownLink(std::string_view title, std::string_view url, std::string_view originalURL = {});
 }

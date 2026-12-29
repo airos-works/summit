@@ -1,4 +1,4 @@
-// Summit for KDE: Preferences › General › Mouse: gestures drawn with the
+// Summit for KDE: Preferences › Browsing › Mouse: gestures drawn with the
 // right button and what the extra buttons do (#717, core's MouseGestures.h).
 #include "BrowserWindow.h"
 
@@ -59,7 +59,7 @@ void ShowGestures(QWidget* parent)
             mouse::CommandForStrokes(settings, strokes),
             [strokes](const std::string& id) { mouse::SetStrokes(Browser::shared().profile().mouse, strokes, id); }, gestures);
     column->addWidget(gestures);
-    auto* buttons = new QGroupBox(QStringLiteral("Extra buttons"), page);
+    auto* buttons = new QGroupBox(QStringLiteral("Extra Buttons"), page);
     form = new QFormLayout(buttons);
     for (int button = 4; button <= mouse::kLastButton; ++button)
         AddCommand(form, QStringLiteral("Button %1%2:").arg(button).arg(button == 4 ? QStringLiteral(" (back)") : button == 5 ? QStringLiteral(" (forward)") : QString()),
@@ -67,7 +67,6 @@ void ShowGestures(QWidget* parent)
             [button](const std::string& id) { mouse::SetButton(Browser::shared().profile().mouse, button, id); }, buttons);
     column->addWidget(buttons);
     scroll->setWidget(page);
-    keepFromWheel(page);
     scroll->setMinimumWidth(page->minimumSizeHint().width() + scroll->verticalScrollBar()->sizeHint().width());
     layout->addWidget(scroll);
     auto* close = new QDialogButtonBox(QDialogButtonBox::Close, dialog);
@@ -93,6 +92,13 @@ QGroupBox* mouseGroup(QWidget* parent)
         Browser::shared().saveSoon();
     });
     form->addRow(gestures);
+    auto* swipe = new QCheckBox(QStringLiteral("Swipe with two fingers to go back or forward"), group);
+    swipe->setChecked(Browser::shared().profile().mouse.historySwipe);
+    QObject::connect(swipe, &QCheckBox::toggled, swipe, [](bool on) {
+        Browser::shared().profile().mouse.historySwipe = on;
+        Browser::shared().saveSoon();
+    });
+    form->addRow(swipe);
     auto* zoom = new QCheckBox(QStringLiteral("Zoom with Ctrl and the wheel"), group);
     zoom->setChecked(Browser::shared().profile().mouse.wheelZoom);
     QObject::connect(zoom, &QCheckBox::toggled, zoom, [](bool on) {
@@ -102,7 +108,7 @@ QGroupBox* mouseGroup(QWidget* parent)
     form->addRow(zoom);
     // The engine's own (#718); without it the box could do nothing.
     auto* scroll = new QCheckBox(QStringLiteral("Scroll by pressing the middle button on a page"), group);
-    scroll->setToolTip(QStringLiteral("Follows the pointer until the next click. Links still open in a new tab, and text fields paste."));
+    scroll->setToolTip(QStringLiteral("Follows the pointer until the next click. Links still open in a new tab, and in a text field the button pastes selected text."));
     scroll->setChecked(Browser::shared().autoscrolls());
     scroll->setEnabled(Browser::canAutoscroll());
     QObject::connect(scroll, &QCheckBox::toggled, scroll, [](bool on) {
@@ -114,6 +120,7 @@ QGroupBox* mouseGroup(QWidget* parent)
     auto* more = new QPushButton(QStringLiteral("Gestures and buttons…"), group);
     QObject::connect(more, &QPushButton::clicked, group, [group] { ShowGestures(group->window()); });
     form->addRow(more);
+    form->setAlignment(more, Qt::AlignLeft);
     return group;
 }
 

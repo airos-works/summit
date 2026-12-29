@@ -4,12 +4,15 @@
 // that failed for want of a network loads again by itself when it is back.
 // Also the media document that takes a load over (#95).
 #include "BrowserWindow.h"
+#include "PageCover.h"
 #include "AppNetwork.h"
 #include "Messages.h"
 #include "FeatureMessages.h"
 #include "core/Protocol.h"
 #include "SharedProfile.h"
+#include "core/HttpsOnly.h"
 #include "core/LoadError.h"
+#include <Application.h>
 #include <Button.h>
 #include <CardLayout.h>
 #include <LayoutBuilder.h>
@@ -18,6 +21,7 @@
 #include <NetworkInterface.h>
 #include <NetworkRoster.h>
 #include <StringView.h>
+#include <Url.h>
 #include <GroupView.h>
 #include <algorithm>
 #include <cmath>
@@ -96,12 +100,15 @@ BStringView* TextLine(const char* name, const std::string& text, uint32 truncati
 }
 
 // What the page area of a tab shows instead of a page that failed to load.
-class LoadErrorView : public BView {
+class LoadErrorView : public BView, public PageCover {
 public:
     // torURL: an onion site's address, which the page offers to open in a Tor window (#331).
     // httpURL: HTTPS-Only's page (#343) offers to go on to it over http.
+    // again: beside Try Again (#1016), as https may answer another time.
+    // choice: a proxy script's page asks the application (kProxyScriptChoice),
+    // to load it again or to go on without it.
     LoadErrorView(int64 tab, const LoadFailureText& text, const std::string& address, const std::string& torURL = {},
-        const std::string& httpURL = {})
+        const std::string& httpURL = {}, bool again = false, const BMessage* choice = nullptr)
         : BView("load-error", B_WILL_DRAW), fTitle(text.title), fExplanation(text.explanation), fAddress(address)
     {
         SetViewUIColor(B_DOCUMENT_BACKGROUND_COLOR);
@@ -111,19 +118,25 @@ public:
         heading->SetFont(&font);
         auto* lines = new BGroupView(B_VERTICAL, 2);
         lines->SetViewUIColor(B_DOCUMENT_BACKGROUND_COLOR);
-        for (const auto& line : WrapText(text.explanation)) lines->AddChild(TextLine("explanation", line, B_TRUNCATE_END));
+        for (size_t start = 0; start < text.explanation.size();) {
+            const auto end = std::min(text.explanation.find('\n', start), text.explanation.size());
+            if (start) lines->AddChild(TextLine("explanation", " ", B_TRUNCATE_END));
+            for (const auto& line : WrapText(text.explanation.substr(start, end - start)))
+                lines->AddChild(TextLine("explanation", line, B_TRUNCATE_END));
+            start = end + 1;
+        }
         auto* retry = new BMessage(kRetryFailedLoad);
         retry->AddInt64("tab", tab);
         // Not the window's default button: Return in the address field or a
         // page of another tab must not try this one again. Return does when
         // the button has the focus, which it gets with the page.
-        fRetry = new BButton("retry", "Try Again", retry);
+        fRetry = new BButton("retry", "Try again", retry);
         fRetry->SetExplicitAlignment(BAlignment(B_ALIGN_HORIZONTAL_CENTER, B_ALIGN_MIDDLE));
         BView* action = fRetry;
         if (!torURL.empty()) {
             auto* open = new BMessage(kOpenLinkInNewTorWindow);
             open->AddString("url", torURL.c_str());
-            fTorButton = new BButton("open-in-tor", "Open in a Tor Window", open);
+            fTorButton = new BButton("open-in-tor", "Open in a Tor window", open);
             fTorButton->SetExplicitAlignment(BAlignment(B_ALIGN_HORIZONTAL_CENTER, B_ALIGN_MIDDLE));
             // No Try Again: the address never loads here.
             fRetry->Hide();
@@ -135,17 +148,31 @@ public:
             auto* go = new BMessage(kContinueOverHttp);
             go->AddInt64("tab", tab);
             go->AddString("url", httpURL.c_str());
+            if (again) go->AddBool("offered", true);
             fTorButton = new BButton("continue-over-http", "Continue to http Site", go);
             fTorButton->SetExplicitAlignment(BAlignment(B_ALIGN_HORIZONTAL_CENTER, B_ALIGN_MIDDLE));
             // Go Back instead of Try Again (https will not answer either),
             // first: the safe choice has the focus.
-            fRetry->SetLabel("Go Back");
-            fRetry->SetMessage(new BMessage(kBack));
+            if (!again) {
+                fRetry->SetLabel("Go back");
+                fRetry->SetMessage(new BMessage(kBack));
+            }
+            fGoesBack = !again;
             auto* buttons = new BGroupView(B_HORIZONTAL, 8);
             buttons->SetViewUIColor(B_DOCUMENT_BACKGROUND_COLOR);
             BLayoutBuilder::Group<>(buttons).AddGlue().Add(fRetry).Add(fTorButton).AddGlue();
             action = buttons;
             fSafeFirst = true;
+        } else if (choice) {
+            fRetry->SetMessage(new BMessage(*choice));
+            auto* go = new BMessage(*choice);
+            go->AddBool("without", true);
+            fWithout = new BButton("without-proxy", "Load without the proxy", go);
+            fWithout->SetExplicitAlignment(BAlignment(B_ALIGN_HORIZONTAL_CENTER, B_ALIGN_MIDDLE));
+            auto* buttons = new BGroupView(B_HORIZONTAL, 8);
+            buttons->SetViewUIColor(B_DOCUMENT_BACKGROUND_COLOR);
+            BLayoutBuilder::Group<>(buttons).AddGlue().Add(fRetry).Add(fWithout).AddGlue();
+            action = buttons;
         }
         BLayoutBuilder::Group<>(this, B_VERTICAL, 12)
             .AddGlue(1)
@@ -161,7 +188,10 @@ public:
     void AttachedToWindow() override
     {
         BView::AttachedToWindow();
-        fRetry->SetTarget(Window());
+        if (fWithout) {
+            fRetry->SetTarget(be_app);
+            fWithout->SetTarget(be_app);
+        } else fRetry->SetTarget(Window());
         if (fTorButton) fTorButton->SetTarget(Window());
         // A string view asks for the fractional width of its text, and the
         // layout rounds it down: each line lost its last letters to an
@@ -185,11 +215,12 @@ public:
     }
     void SetLoading(bool loading)
     {
-        const char* label = fSafeFirst ? "Go Back" : loading ? "Trying Again…" : "Try Again";
+        const char* label = fGoesBack ? "Go back" : loading ? "Trying again…" : "Try again";
         if (std::strcmp(fRetry->Label(), label)) fRetry->SetLabel(label);
         fRetry->SetEnabled(!loading);
+        if (fWithout) fWithout->SetEnabled(!loading);
     }
-    void FocusButton() { (fTorButton && !fSafeFirst ? fTorButton : fRetry)->MakeFocus(); }
+    void FocusButton() override { (fTorButton && !fSafeFirst ? fTorButton : fRetry)->MakeFocus(); }
     bool HasFocus(BView* focus) const
     {
         for (; focus; focus = focus->Parent()) if (focus == this) return true;
@@ -199,13 +230,41 @@ private:
     const std::string fTitle, fExplanation, fAddress;
     BButton* fRetry;
     BButton* fTorButton = nullptr;
-    bool fSafeFirst = false;
+    BButton* fWithout = nullptr;
+    bool fSafeFirst = false, fGoesBack = false;
 };
 
-LoadFailure FailureOf(const std::string& domain, int32 code, bool offline)
-{
-    return offline ? LoadFailure::Offline : ClassifyLoadFailure(domain, code);
 }
+
+LoadFailure BrowserWindow::FailureOf(const Tab& tab) const
+{
+    if (tab.errorOffline) return LoadFailure::Offline;
+    const auto failure = ClassifyLoadFailure(tab.loadErrorDomain, tab.loadErrorCode);
+    // Tor is not a proxy that the person set.
+    if (fTor) return failure == LoadFailure::ByProxy ? LoadFailure::Refused : failure;
+    if (failure != LoadFailure::Refused && failure != LoadFailure::HostNotFound) return failure;
+    return LoadFailureThrough(SessionProxyFor(TabContext(tab).get(), tab.errorURL), failure);
+}
+
+std::string BrowserWindow::TypedAddressToLoad(const Address& address, std::string& offer) const
+{
+    offer.clear();
+    if (!address.guessed || address.search) return address.url;
+    struct Kept { bool first, only, known; };
+    // The history has names as the engine writes them.
+    BUrl asciiURL(address.url.c_str(), true);
+    asciiURL.IDNAToAscii();
+    const auto kept = fShared->Read([&](const Profile& profile) {
+        return Kept { profile.httpsFirst, profile.httpsOnly, profile.OpenedOverHttps(asciiURL.UrlString().String()) };
+    });
+    const std::string http = AddressToLoad(address, kept.first || fTor);
+    if (http == address.url || fTor || !kept.known) return http;
+    // With HTTPS-Only the page asks before http anyway, and who chose
+    // Continue on it has answered.
+    const auto shields = ShieldChoicesFor(CrossSiteCookieSite(address.url)).shields;
+    if ((kept.only && !shields.httpsOnlyOff) || shields.httpsOnly || ContinuedOverHttp(LoadFailureHost(http))) return http;
+    offer = http;
+    return address.url;
 }
 
 bool BrowserWindow::NetworkAvailable()
@@ -260,7 +319,7 @@ void BrowserWindow::ShowLoadErrorView(Tab& tab)
 {
     auto* view = static_cast<LoadErrorView*>(tab.errorView);
     if (tab.errorGeneration == tab.loadGeneration && !tab.loading) {
-        const auto failure = FailureOf(tab.loadErrorDomain, tab.loadErrorCode, tab.errorOffline);
+        const auto failure = FailureOf(tab);
         // A captive portal's sign-in pages are http: its tab goes on to them.
         if (tab.captivePortal && failure == LoadFailure::HttpsOnly && !fTor && tab.errorURL.rfind("http://", 0) == 0) {
             ContinueOverHttp(tab, tab.errorURL);
@@ -277,18 +336,37 @@ void BrowserWindow::ShowLoadErrorView(Tab& tab)
     // What failed is in the tab's error fields only while that load is the
     // latest: a newer one (Try Again) clears them, and the page stays as it is.
     if (!view || tab.errorGeneration == tab.loadGeneration) {
-        const auto failure = FailureOf(tab.loadErrorDomain, tab.loadErrorCode, tab.errorOffline);
-        const auto text = DescribeLoadFailure(failure == LoadFailure::None ? LoadFailure::Other : failure,
+        const auto failure = FailureOf(tab);
+        auto text = DescribeLoadFailure(failure == LoadFailure::None ? LoadFailure::Other : failure,
             tab.errorURL, tab.loadErrorDescription);
+        std::optional<BMessage> choice;
+        if (failure == LoadFailure::ProxyScript) {
+            if (const auto script = ProxyScriptOfSession(fWebKitContext.get())) {
+                const auto fault = tab.loadErrorCode == 2 ? network::ProxyScriptFault::NotAScript
+                    : tab.loadErrorCode == 3 ? network::ProxyScriptFault::NoAnswer : network::ProxyScriptFault::NotLoaded;
+                const auto page = network::ProxyScriptProblem(script->from, fault, script->name, script->address);
+                text.title = page.title;
+                text.explanation.clear();
+                for (const auto& paragraph : page.paragraphs) text.explanation += (text.explanation.empty() ? "" : "\n") + paragraph;
+                choice.emplace(kProxyScriptChoice);
+                choice->AddBool("private", fPrivate);
+                choice->AddString("script", script->script.c_str());
+            }
+        }
         tab.errorTitle = text.title;
+        // Typed without a scheme, and https because the host has had it (#1016).
+        const bool offered = !fTor && !tab.httpOffer.empty() && tab.errorURL.starts_with("https://") && failure != LoadFailure::HttpsOnly && failure != LoadFailure::ProxyScript
+            && failure != LoadFailure::Onion && AddressToTryAgain(tab.httpOffer, tab.errorURL) == tab.httpOffer;
+        if (offered) text.explanation += "\n" + KnownSecureText(LoadFailureHost(tab.errorURL));
         const std::string address = DisplayURL(tab.errorURL);
         if (!view || !view->Shows(text, address)) {
             // Made afresh for another failure, where it was.
             // HTTPS-Only (#343): the http address, never in Tor windows.
             std::string httpURL;
             if (failure == LoadFailure::HttpsOnly && !fTor && tab.errorURL.rfind("http://", 0) == 0) httpURL = tab.errorURL;
+            else if (offered) httpURL = tab.httpOffer;
             auto* made = new LoadErrorView(tab.id, text, address, failure == LoadFailure::Onion && !fTor ? tab.errorURL : std::string(),
-                httpURL);
+                httpURL, offered, choice ? &*choice : nullptr);
             const bool hadFocus = view && view->HasFocus(CurrentFocus());
             const int32 index = view ? fCards->IndexOfView(view) : -1;
             if (view) {
@@ -307,7 +385,7 @@ void BrowserWindow::ShowLoadErrorView(Tab& tab)
     if (tab.id == fSelected) {
         ShowCard(tab.errorView);
         // The address stays in the field, to correct or enter again.
-        if (!fAddress->TextView()->IsFocus()) fAddress->SetText(DisplayURL(tab.ShownURL()).c_str());
+        ShowPageAddress(tab.ShownURL());
         // Return now means Try Again, where it meant the page.
         if (!CurrentFocus() || CurrentFocus() == tab.view) view->FocusButton();
     }
@@ -325,8 +403,8 @@ void BrowserWindow::RemoveLoadErrorView(Tab& tab, bool focus)
     if (tab.id != fSelected && TabOnScreen(tab.id)) ShowCard(tab.crashView ? tab.crashView : tab.view);
     if (tab.id == fSelected) {
         ShowCard(tab.crashView ? tab.crashView : tab.view);
-        if (focus || view->HasFocus(CurrentFocus())) tab.view->MakeFocus();
-        if (!fAddress->TextView()->IsFocus()) fAddress->SetText(DisplayURL(tab.url).c_str());
+        if (focus || view->HasFocus(CurrentFocus())) FocusShown(tab);
+        ShowPageAddress(tab.url);
     }
     tab.errorView = nullptr;
     tab.errorOffline = false;
@@ -349,8 +427,17 @@ bool BrowserWindow::LeaveLoadErrorView(Tab& tab)
 void BrowserWindow::RetryFailedLoad(Tab& tab)
 {
     if (!tab.errorView || tab.loading || !PrepareTabNavigation(tab)) return;
+    // A copy: a question takes the error page's place, and its address.
+    const std::string url = tab.errorURL;
+    if (AskBeforeContact(tab, url)) return;
     static_cast<LoadErrorView*>(tab.errorView)->SetLoading(true);
-    tab.view->LoadURL(LoadableURL(tab.errorURL).c_str());
+    tab.view->LoadURL(LoadableURL(url).c_str());
+}
+
+void BrowserWindow::RetryProxyScriptLoads()
+{
+    for (auto& tab : fTabs)
+        if (tab.errorView && tab.loadErrorDomain == "SummitProxyScript") RetryFailedLoad(tab);
 }
 
 // Per context (normal windows share one; each private session has its own).
@@ -367,7 +454,7 @@ void BrowserWindow::ContinueOverHttp(Tab& tab, const std::string& url)
         std::lock_guard lock(sContinuedOverHttpLock);
         sContinuedOverHttp.emplace(fWebKitContext.get(), host);
     }
-    tab.view->LoadURL(url.c_str());
+    LoadIn(tab, std::string(url));
 }
 
 // A captive portal answered (#343): its sign-in page in a tab of its own,
@@ -439,7 +526,7 @@ bool BrowserWindow::MediaTookOverLoad(Tab& tab, const BMessage& message, uint64 
     const char* title = message.GetString("title", "");
     if (!Unrecorded(tab)) {
         const PageRecord visit { url, *title ? title : url };
-        RecordVisit(visit);
+        RecordVisit(tab, visit);
     }
     return true;
 }

@@ -51,6 +51,38 @@ void ReadChromium(Job& job, uint32_t kinds);
 void ReadChromiumCookies(Job& job);
 void ReadFirefox(Job& job, uint32_t kinds);
 void ReadFalkon(Job& job, uint32_t kinds);
+bool ParseArdiaSession(std::string_view, std::vector<Window>&);
+bool ParseArdiaBookmarks(std::string_view, BookmarkNode&);
+void ReadArdiaTabs(Job&);
+// What a browser's own files say of its search engine: the address with %s,
+// or `known`, one of Summit's ids. Nothing when it has no name.
+struct EngineEntry {
+    std::string name, address, known;
+};
+// An OpenSearch template with %s for the text; what other braces hold is a
+// browser's own, and most of it stands for nothing.
+std::string PlainTemplate(std::string_view text);
+EngineEntry ReadChromiumEngine(const Source& source);
+EngineEntry ReadFirefoxEngine(const Source& source);
+// A "mozLz40" file.
+std::optional<std::string> OpenMozLz4(std::string_view data);
+// What Arc's sidebar holds of the source's profile; nothing when it cannot be
+// read. left: things that are no page.
+struct ArcSidebar {
+    std::vector<BookmarkNode> bookmarks; // folders: the favorites, each space's pinned tabs
+    std::vector<Window> windows;         // each space's open tabs
+    size_t left = 0;
+};
+std::optional<ArcSidebar> ReadArcSidebar(const Source& source);
+struct ZenSidebar {
+    std::vector<Window> windows;
+    std::vector<BookmarkNode> bookmarks;
+    bool recovered = false;
+    bool skippedLocked = false;
+};
+std::vector<std::filesystem::path> ZenSessions(const std::filesystem::path& profile);
+std::optional<ZenSidebar> ParseZenSidebar(std::string_view json);
+std::optional<ZenSidebar> ReadZenSidebar(const Source&, const std::function<bool()>& cancelled = {});
 // The newest session files of a profile, best first.
 std::vector<std::filesystem::path> ChromiumSessions(const std::filesystem::path& profile, bool* encrypted = nullptr);
 std::vector<std::filesystem::path> FirefoxSessions(const std::filesystem::path& profile);

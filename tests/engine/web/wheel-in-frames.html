@@ -1,0 +1,82 @@
+<!doctype html>
+<title>Testing the wheel over frames</title>
+<style>
+body { margin: 0; height: 3000px; }
+iframe { position: fixed; left: 0; width: 200px; height: 100px; border: 0; }
+</style>
+<iframe id="prevents" style="top: 0"></iframe>
+<iframe id="scrolls" style="top: 110px"></iframe>
+<iframe id="short" style="top: 220px"></iframe>
+<iframe id="nested" style="top: 330px"></iframe>
+<script>
+const count = 6;
+const seen = {};
+let pagePrevents = false;
+let pageSeen = 0;
+
+window.saw = (name, event) => (seen[name] ||= []).push(event.cancelable);
+document.addEventListener("wheel", event => {
+    ++pageSeen;
+    if (pagePrevents)
+        event.preventDefault();
+}, { passive: false });
+
+const listener = (name, prevents) => `<script>document.addEventListener("wheel", event => {
+    top.saw("${name}", event);
+    ${prevents ? "event.preventDefault();" : ""}
+}, { passive: false });<\/script>`;
+const loaded = [prevents, scrolls, short, nested].map(frame => new Promise(resolve => { frame.onload = resolve; }));
+const tall = "<!doctype html><body style='margin: 0; height: 2000px'>";
+prevents.srcdoc = tall + listener("prevents", true);
+scrolls.srcdoc = tall + listener("scrolls", false);
+short.srcdoc = "<!doctype html><body style='margin: 0'>" + listener("short", false);
+nested.srcdoc = tall + "<iframe id='inner' style='width: 150px; height: 80px; border: 0'></iframe>";
+
+const pause = time => new Promise(resolve => setTimeout(resolve, time));
+const position = frame => frame.contentWindow.scrollY;
+
+// Scrolls over the frame and waits until the last event has had its effect.
+async function scroll(kind, frame, name) {
+    seen[name] = [];
+    pageSeen = 0;
+    document.title = `${kind} 60 ${frame.offsetTop + 50} ${kind === "WHEEL" ? 1 : 10} ${count}`;
+    for (let i = 0; i < 160 && Math.max(seen[name].length, pageSeen) < count; ++i)
+        await pause(25);
+    if (Math.max(seen[name].length, pageSeen) < count)
+        throw new Error(`${kind}, ${name}: ${seen[name].length} of ${count} events in the frame, ${pageSeen} in the page`);
+    await pause(400);
+}
+
+function same(actual, expected, message) {
+    if (actual !== expected)
+        throw new Error(`${message}: ${actual}, not ${expected}`);
+}
+
+(async () => {
+    await Promise.all(loaded);
+    const inner = nested.contentDocument.querySelector("iframe");
+    const innerLoaded = new Promise(resolve => { inner.onload = resolve; });
+    inner.srcdoc = tall + listener("inner", true);
+    await innerLoaded;
+    await pause(200);
+    for (const kind of ["WHEEL", "SWIPE"]) {
+        await scroll(kind, prevents, "prevents");
+        same(position(prevents), 0, `${kind}: a frame that prevents every event scrolled`);
+        same(seen.prevents.every(Boolean), true, `${kind}: every event can be canceled`);
+        await scroll(kind, nested, "inner");
+        same(inner.contentWindow.scrollY + position(nested), 0, `${kind}: a frame in a frame that prevents every event scrolled`);
+
+        scrolls.contentWindow.scrollTo(0, 0);
+        await pause(100);
+        await scroll(kind, scrolls, "scrolls");
+        same(position(scrolls) > 0, true, `${kind}: a frame that lets the event through scrolls`);
+        same(scrollY, 0, `${kind}: the page scrolled with its frame`);
+
+        pagePrevents = true;
+        await scroll(kind, short, "short");
+        pagePrevents = false;
+        same(scrollY, 0, `${kind}: a page that prevents the events of a short frame scrolled`);
+    }
+    document.title = "PASS";
+})().catch(error => { document.title = `FAIL ${error.message}`; });
+</script>

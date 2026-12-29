@@ -1,4 +1,5 @@
 #include "ReplaceBar.h"
+#include "DialogLook.h"
 #include "MainThread.h"
 #include "Menu.h"
 #include "Paint.h"
@@ -243,7 +244,7 @@ void ReplaceBar::askWithoutUndo(int seconds)
         auto valid = [&] { const auto now = current.lock(); return now && *now == serial; };
         if (!valid()) return;
         const auto text = L"The field is so large that replacing everything in a way that can be undone takes about " + std::to_wstring(seconds) + L" seconds.\n\nReplace without Undo?";
-        const int answer = MessageBoxW(fWindow.hwnd, text.c_str(), L"Find and replace", MB_ICONQUESTION | MB_YESNOCANCEL);
+        const int answer = showMessage(fWindow.hwnd, text.c_str(), L"Find and replace", MB_ICONQUESTION | MB_YESNOCANCEL | MB_DEFBUTTON3, L"&Without undo", L"With &undo");
         if (!valid()) return;
         if (answer == IDCANCEL) {
             fWorking = false;
@@ -415,7 +416,7 @@ void Window::showReplace(bool on)
     if (on && (!tab() || !tab()->page || tab()->popped)) return;
     if (!on && !replacing) return;
     if (on) {
-        showBars();
+        needBars();
         hideSearchButton();
         if (finding) showFind(false);
         if (fullscreen) toggleFullscreen();
@@ -429,7 +430,7 @@ void Window::showReplace(bool on)
         const bool had = IsChild(replacing->hwnd(), GetFocus());
         replacing = nullptr;
         layout();
-        if (had && tab() && tab()->child) SetFocus(tab()->keys());
+        if (had && tab() && tab()->child) tab()->focus();
     }
     invalidate();
 }

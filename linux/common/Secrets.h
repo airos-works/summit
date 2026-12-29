@@ -7,6 +7,7 @@
 #include "core/PaymentCards.h"
 #include "core/CloudSync.h"
 
+#include <wpe/webkit.h>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -26,8 +27,14 @@ bool SecretsAvailable();
 // loop (empty when none, or the keyring is locked and the user did not
 // unlock it).
 void LookUpSignIn(const HttpSignIn&, std::function<void(const std::string& user, const std::string& password)>);
+// The same for a host and port whatever the realm, and only when the keyring
+// is open: nobody is asked to unlock it. Blocks; on a thread of its own.
+bool FindSignIn(const std::string& host, unsigned port, std::string& user, std::string& password);
 // Saves (or with an empty user, forgets) the sign-in, in the background.
 void SaveSignIn(const HttpSignIn&, const std::string& user, const std::string& password);
+// Once the page has come with it (#882): one that is refused, which brings
+// the question again, does not replace what was saved.
+void SaveSignInWhenAccepted(WebKitAuthenticationRequest*, const HttpSignIn&, const std::string& user, const std::string& password);
 
 // Sign-ins of web forms (Passwords.h), one keyring item per origin
 // ("https://example.com", with a port when it is not the scheme's): its
@@ -71,6 +78,11 @@ std::vector<std::string> ChromiumKeyringSecrets(const std::string& application);
 // partial lists, including keyrings that did not finish unlocking.
 bool ReadSyncLogins(std::vector<sync::Login>&);
 bool WriteSyncLogins(const std::vector<sync::Login>& expected, const std::vector<sync::Login>& replacement);
+// Sync's Stores::readMark and writeMark (#961): kept in the keyring with the
+// sign-ins, one for each profile directory, as another installation of Summit
+// has the same sign-ins and syncs them for itself. Worker thread only.
+bool ReadSyncMark(const std::string& profile, std::string& mark);
+bool WriteSyncMark(const std::string& profile, const std::string& mark);
 
 // Sync's Stores::protect: seals the unlocked vault's keys
 // under a random key kept in the Secret Service for the profile directory
@@ -79,6 +91,10 @@ bool WriteSyncLogins(const std::vector<sync::Login>& expected, const std::vector
 // unlocked). False without a Secret Service, when the keyring stays locked
 // or the key is gone.
 bool ProtectSyncKeys(const std::string& profile, bool seal, std::string_view in, std::string& out);
+// The key and the mark go with their profile (#826). A profile that is restored from the
+// Trash asks for the sync password again. Worker thread only; false when it
+// may still be there (the keyring stays locked).
+bool ForgetSyncKey(const std::string& profile);
 
 // Passkey records (Passkeys.h; the engine's authenticator keeps them here,
 // as air/OS's keeps them in its key store): one keyring item each, by

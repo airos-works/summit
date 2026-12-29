@@ -1,0 +1,93 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>WebGL first calls: running</title>
+<!-- Every WebGL call with decimal numbers, checked the first time that it is
+     made (summit#958). Quit Summit and open this as its first page: a page
+     that has used WebGL before makes the first calls. Every line must end in
+     "right", the square must be green, and the title must say "all right". -->
+<body style="font: 14px sans-serif">
+<canvas width="64" height="64"></canvas>
+<pre></pre>
+<script>
+const gl = document.querySelector("canvas").getContext("webgl2", { preserveDrawingBuffer: true });
+const lines = [];
+let wrong = 0;
+function check(name, got, want) {
+    const values = x => [...(x?.length === undefined ? [x] : x)];
+    const right = values(got).length === values(want).length
+        && values(got).every((v, i) => Math.abs(v - values(want)[i]) < 0.01);
+    if (!right)
+        wrong++;
+    lines.push(`${name}: ${values(got).map(v => +(+v).toFixed(3))}, ${right ? "right" : `WRONG, not ${want}`}`);
+}
+function run() {
+    if (!gl)
+        throw new Error("no WebGL 2");
+    const shader = (type, source) => {
+        const s = gl.createShader(type);
+        gl.shaderSource(s, "#version 300 es\nprecision highp float;\n" + source);
+        gl.compileShader(s);
+        return s;
+    };
+    const program = gl.createProgram();
+    gl.attachShader(program, shader(gl.VERTEX_SHADER, `uniform float one; uniform vec2 two;
+        void main() { vec2 p = vec2(gl_VertexID & 1, gl_VertexID >> 1) * two * 2.0 - 1.0; gl_Position = vec4(p, 1.0 - one, 1.0); }`));
+    gl.attachShader(program, shader(gl.FRAGMENT_SHADER, `uniform vec3 three; uniform vec4 four; out vec4 color;
+        void main() { color = vec4(three.r - 0.5, three.g + four.r, three.b - 0.25, four.a); }`));
+    gl.linkProgram(program);
+    gl.useProgram(program);
+    const uniform = name => gl.getUniformLocation(program, name);
+
+    gl.clearDepth(1);
+    check("clearDepth", gl.getParameter(gl.DEPTH_CLEAR_VALUE), 1);
+    gl.clearColor(1, .5, .25, 1);
+    check("clearColor", gl.getParameter(gl.COLOR_CLEAR_VALUE), [1, .5, .25, 1]);
+    gl.blendColor(.75, .5, .25, 1);
+    check("blendColor", gl.getParameter(gl.BLEND_COLOR), [.75, .5, .25, 1]);
+    gl.depthRange(.25, .75);
+    check("depthRange", gl.getParameter(gl.DEPTH_RANGE), [.25, .75]);
+    gl.polygonOffset(2, 3);
+    check("polygonOffset", [gl.getParameter(gl.POLYGON_OFFSET_FACTOR), gl.getParameter(gl.POLYGON_OFFSET_UNITS)], [2, 3]);
+    gl.sampleCoverage(.5, false);
+    check("sampleCoverage", gl.getParameter(gl.SAMPLE_COVERAGE_VALUE), .5);
+    gl.lineWidth(1);
+    check("lineWidth", gl.getParameter(gl.LINE_WIDTH), 1);
+    gl.uniform1f(uniform("one"), 1);
+    check("uniform1f", gl.getUniform(program, uniform("one")), 1);
+    gl.uniform2f(uniform("two"), 1, 1);
+    check("uniform2f", gl.getUniform(program, uniform("two")), [1, 1]);
+    gl.uniform3f(uniform("three"), .5, .25, .25);
+    check("uniform3f", gl.getUniform(program, uniform("three")), [.5, .25, .25]);
+    gl.uniform4f(uniform("four"), .75, .5, .25, 1);
+    check("uniform4f", gl.getUniform(program, uniform("four")), [.75, .5, .25, 1]);
+    gl.vertexAttrib1f(1, .5);
+    check("vertexAttrib1f", gl.getVertexAttrib(1, gl.CURRENT_VERTEX_ATTRIB), [.5, 0, 0, 1]);
+    gl.vertexAttrib2f(2, .5, .25);
+    check("vertexAttrib2f", gl.getVertexAttrib(2, gl.CURRENT_VERTEX_ATTRIB), [.5, .25, 0, 1]);
+    gl.vertexAttrib3f(3, .5, .25, .75);
+    check("vertexAttrib3f", gl.getVertexAttrib(3, gl.CURRENT_VERTEX_ATTRIB), [.5, .25, .75, 1]);
+    gl.vertexAttrib4f(4, .5, .25, .75, .5);
+    check("vertexAttrib4f", gl.getVertexAttrib(4, gl.CURRENT_VERTEX_ATTRIB), [.5, .25, .75, .5]);
+    const sampler = gl.createSampler();
+    gl.samplerParameterf(sampler, gl.TEXTURE_MIN_LOD, 2);
+    check("samplerParameterf", gl.getSamplerParameter(sampler, gl.TEXTURE_MIN_LOD), 2);
+    gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+    gl.texParameterf(gl.TEXTURE_2D, gl.TEXTURE_MAX_LOD, 3);
+    check("texParameterf", gl.getTexParameter(gl.TEXTURE_2D, gl.TEXTURE_MAX_LOD), 3);
+
+    gl.enable(gl.DEPTH_TEST);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    const pixel = new Uint8Array(4);
+    gl.readPixels(32, 32, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+    check("picture", pixel, [0, 255, 0, 255]);
+}
+try {
+    run();
+} catch (error) {
+    wrong++;
+    lines.push(`WRONG, ${error}`);
+}
+document.querySelector("pre").textContent = lines.join("\n");
+document.title = `WebGL first calls: ${wrong ? `${wrong} wrong` : "all right"}`;
+</script>

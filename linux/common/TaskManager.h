@@ -9,6 +9,7 @@
 #include "core/EnergySaver.h"
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -45,8 +46,11 @@ std::string Summary(const Browser&, const std::vector<summit::energy::TaskRow>&)
 // The window's buttons for a row: "end" (the process gets SIGKILL: its pages
 // show that it ended, as after a crash; never Summit's own process), "unload"
 // (its tabs that are not on screen), "reload" (its tabs) and "show" (selects
-// its first tab and brings its window forward). "" or why not.
-std::string Act(Browser&, const summit::energy::TaskRow&, const std::string& action);
+// its first tab and brings its window forward). "" or why not. ask: the
+// window's question before an "unload" that would lose something (#919).
+using Ask = std::function<void(const std::string& title, const std::string& message, const std::string& accept,
+    std::function<void(bool)> answer)>;
+std::string Act(Browser&, const summit::energy::TaskRow&, const std::string& action, Ask ask = { });
 // Which buttons a row has.
 bool CanEnd(const summit::energy::TaskRow&);
 bool CanUnload(const summit::energy::TaskRow&);

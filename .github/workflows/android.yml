@@ -1,33 +1,7 @@
-# Builds Summit's Android APKs (debug, and release unsigned) with
-# tools/android/ci-build-apk.sh and keeps them as the run's artifacts.
-#
-# Runs on a self-hosted runner labelled airos-android: a machine with the Android
-# SDK and NDK (~/android/README.md, shared at SUMMIT_ANDROID_SDK_DIR) and room for
-# cerbero's prefixes and the engine builds (SUMMIT_ANDROID_ROOT, ~100 GB, the CI's
-# own so it never shares prefixes with a developer's tree). The first run builds
-# the dependencies and engines (hours); later ones are incremental. The runner's
-# user must be able to run the SDK's tools: the NDK installer leaves its
-# executables without o+x (`find SDK -type f -perm -u+x ! -perm -o+x -exec chmod go+x {} +`).
-# Signing (#482), in jobs of their own that get only the finished files:
-#   - sign: the app bundle (Play) with Summit's upload key from the repository's
-#     secrets, on GitHub's runner (tools/android/ci-sign.sh bundle; Play App
-#     Signing re-signs it), so that key never reaches the build machine;
-#   - sideload: the APKs published here with the side-load key and its v3
-#     rotation lineage from the upload key (ci-sign.sh sideload), and the
-#     release's SHA256SUMS with Summit's release key (#410), on the build
-#     server, which keeps those keys in /data2/signing (readable by the
-#     runner's user only; its README, docs/android.md "Signing"). It publishes.
-# Actions are pinned by commit.
-#
-# Nightly, or by hand. The runner is the build server airos-summit (56 threads),
-# not the machine air/OS's builds use, so the two never compete for memory.
-#
-# A build of main is published (tools/android/ci-publish.sh) to the rolling
-# "latest-android" release, with the universal APK, the per-ABI APKs and the
-# bundle, and a README section; then the download page of summitbrowser.works
-# gets the new links (airos-ci summit/update-website.sh, as the air/OS build
-# does; SUMMIT_WEBSITE_DEPLOY_KEY is a deploy key of airos-works/summit-website).
-# A nightly run of a commit already published builds nothing.
+# Nightly or manual incremental builds on airos-android. See docs/android.md
+# for the SDK and signing keys. Only a two-ABI build of main is published.
+# Keep Play signing on GitHub and APK signing on the server, separate from
+# compilation. Each signing job receives only the finished artifacts.
 name: Android build
 
 on:
@@ -36,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       abis:
-        description: 'ABIs to build (arm64 x86_64)'
+        description: 'ABIs to build (arm64, x86_64 or both separated by a space)'
         default: 'arm64 x86_64'
 
 concurrency:
@@ -47,7 +21,7 @@ env:
   SUMMIT_ANDROID_ROOT: /data3/airos/summit-android-ci
   SUMMIT_ANDROID_SDK_DIR: /data2/android
   SUMMIT_ANDROID_JOBS: '32'
-  SUMMIT_ANDROID_PGO_PROFILE: /data3/airos/summit-android/pgo/summit-android-arm64-20261213.profdata
+  SUMMIT_ANDROID_PGO_PROFILE: /data3/airos/summit-android/pgo/summit-android-arm64-20261227.profdata
 
 jobs:
   apk:
@@ -58,8 +32,10 @@ jobs:
     outputs:
       built: ${{ steps.published.outputs.skip != '1' }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - name: Published already
+      - &checkout
+        name: Check out Summit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check whether this commit was published
         id: published
         if: github.event_name == 'schedule'
         env:
@@ -77,11 +53,13 @@ jobs:
         run: |
           read -r -a args <<< "$ABIS"
           tools/android/ci-build-apk.sh "$RUNNER_TEMP/apk" "${args[@]}"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - name: Upload unsigned APKs and bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.published.outputs.skip != '1'
         with:
           name: summit-android-unsigned
           path: ${{ runner.temp }}/apk
+          if-no-files-found: error
           retention-days: 2
 
   # The upload key's secrets only here, on a fresh GitHub runner that runs
@@ -94,12 +72,14 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - *checkout
+      - &unsigned
+        name: Download unsigned builds
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: summit-android-unsigned
           path: ${{ runner.temp }}/apk
-      - name: Build tools
+      - name: Install Android build tools
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;36.0.0" > /dev/null
       - name: Sign the bundle
         env:
@@ -111,10 +91,12 @@ jobs:
         # The runner image's SDK (ANDROID_HOME) and JDK, the build tools of
         # the version named here.
         run: tools/android/ci-sign.sh bundle "$RUNNER_TEMP/apk"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - name: Upload signed Play bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: summit-android-bundle
           path: ${{ runner.temp }}/apk/summit-release.aab
+          if-no-files-found: error
           retention-days: 2
 
   # The side-load key is on the build server only (/data2/signing): this job
@@ -130,16 +112,14 @@ jobs:
       SUMMIT_SIGNING_DIR: /data2/signing
       SUMMIT_BUILD_TOOLS_VERSION: '36.0.0'
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - *checkout
       - name: Clean
         run: rm -rf "$RUNNER_TEMP/apk"
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: summit-android-unsigned
-          path: ${{ runner.temp }}/apk
+      - *unsigned
       - name: Leave out the unsigned bundle
         run: rm -f "$RUNNER_TEMP/apk/summit-release-unsigned.aab"
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - name: Download signed Play bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: summit-android-bundle
           path: ${{ runner.temp }}/apk
@@ -148,9 +128,11 @@ jobs:
         run: |
           export ANDROID_HOME="$SUMMIT_ANDROID_SDK_DIR/sdk" PATH="$SUMMIT_ANDROID_SDK_DIR/jdk/bin:$PATH"
           tools/android/ci-sign.sh sideload "$RUNNER_TEMP/apk"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - name: Upload signed Android builds
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: summit-android-apks
+          if-no-files-found: error
           path: ${{ runner.temp }}/apk
       # Only a build of both ABIs is published (the universal APK needs both): a
       # workflow_dispatch of one ABI is a build check, and skips publishing and
@@ -169,10 +151,10 @@ jobs:
       - name: Check out website update scripts
         id: scripts
         if: ${{ !cancelled() && steps.publish.outcome != 'skipped' }}
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: airos-works/airos-ci
-          ref: f647bd9d5d0164f61a52b803b643a3fdab223d10
+          ref: a9cc071957132e46b5eaecd1d6dca6d37888bc32
           path: .airos-ci
           persist-credentials: false
       - name: Update the website's download links

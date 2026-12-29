@@ -1,0 +1,37 @@
+<!doctype html>
+<title>Testing the realm of derived constructor returns</title>
+<iframe></iframe>
+<script>
+try {
+    const other = frames[0];
+    const derived = body => other.eval("(class extends Object { constructor() { " + body + " } })");
+    function throws(Type, operation, message) {
+        try {
+            operation();
+        } catch (error) {
+            if (Object.getPrototypeOf(error) === Type.prototype)
+                return;
+        }
+        throw new Error(message);
+    }
+    for (const body of ["return null", "super(); return 42", "return false"])
+        throws(TypeError, () => new (derived(body))(), body);
+    for (const body of ["", "return", "return undefined", "try { return; } finally {}"])
+        throws(ReferenceError, () => new (derived(body))(), body || "implicit return");
+    for (const body of ["return this", "this.x = 1", "throw new ReferenceError()"])
+        throws(other.ReferenceError, () => new (derived(body))(), body);
+    const fromFrame = other.eval("C => new C()");
+    const local = class extends Object { constructor() { return 1; } };
+    throws(other.TypeError, () => fromFrame(local), "iframe caller");
+    throws(other.TypeError, () => other.Reflect.construct(local, []), "Reflect.construct");
+    throws(other.TypeError, () => new (derived("throw new TypeError()"))(), "body exception");
+    const viaSuper = other.eval("(class extends (class { constructor() { throw new TypeError(); } }) {})");
+    throws(other.TypeError, () => new viaSuper(), "super exception");
+    for (const body of ["return { x: 1 }", "super(); this.x = 1", "(() => super())(); this.x = 1"])
+        if (new (derived(body))().x !== 1)
+            throw new Error(body);
+    document.title = "PASS";
+} catch (error) {
+    document.title = "FAIL " + error;
+}
+</script>

@@ -1,0 +1,23 @@
+--- a/gst/playback/gstparsebin.c
++++ b/gst/playback/gstparsebin.c
+@@ -1820,6 +1820,7 @@
+     GstPad *sinkpad;
+     GParamSpec *pspec;
+     gboolean subtitle;
++    GstMessage *late_error = NULL;
+     GList *to_connect = NULL;
+     gboolean is_parser_converter = FALSE, is_simple_demuxer = FALSE;
+
+@@ -2257,7 +2258,11 @@
+
+     /* Remove error filter now, from now on we can't gracefully
+      * handle errors of the element anymore */
+-    remove_error_filter (parsebin, element, NULL);
++    remove_error_filter (parsebin, element, &late_error);
++    /* As in decodebin, a demuxer may have reached the end of a damaged
++     * file while we were still setting it up. Forward its error. */
++    if (late_error)
++      gst_element_post_message (GST_ELEMENT_CAST (parsebin), late_error);
+
+     /* Now let the bin handle the state */
+     gst_element_set_locked_state (element, FALSE);

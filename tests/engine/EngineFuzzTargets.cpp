@@ -1,11 +1,14 @@
 // The engine's own parsers of what a website, a Bluetooth device or a
 // downloaded extension sends, as fuzz targets (see tests/fuzz).
+#include "config.h"
 #include "FuzzTargets.h"
+#include "../../engine/windows/platform/MDNSAnswer.h"
 #include "BluetoothGATTHaiku.h"
 #include "DashPlaybackHaiku.h"
 #include "HLSPlaylistHaiku.h"
 #include "MPEGAudioParserHaiku.h"
 #include "MPEGTSParserHaiku.h"
+#include "SummitBrotliStream.h"
 #include "WebExtensionCRXHaiku.h"
 #include "WebMParserHaiku.h"
 #include <algorithm>
@@ -289,6 +292,45 @@ void Bluetooth(std::string_view input)
     connection.poll(notifications);
 }
 
+void Brotli(std::string_view input)
+{
+    using Stream = WebCore::SummitBrotliStream;
+    using Result = Stream::Result;
+    const auto bytes = Bytes(input);
+    auto decode = [&](size_t width, std::vector<uint8_t>& out) {
+        Stream decoder;
+        auto append = [&](std::span<const uint8_t> block) {
+            if (out.size() + block.size() > 256 * 1024)
+                return false;
+            out.insert(out.end(), block.begin(), block.end());
+            return true;
+        };
+        for (std::span<const uint8_t> rest = bytes; !rest.empty();) {
+            auto chunk = rest.first(std::min(width, rest.size()));
+            auto result = decoder.decode(chunk, false, append);
+            if (result != Result::Success)
+                return false;
+            rest = rest.subspan(chunk.size());
+        }
+        return decoder.decode({ }, true, append) == Result::Success;
+    };
+    std::vector<uint8_t> whole;
+    std::vector<uint8_t> pieces;
+    bool ok = decode(bytes.size(), whole);
+    Expect(ok == decode(23, pieces), "Brotli validity is independent of stream chunk sizes");
+    if (ok)
+        Expect(whole == pieces, "Brotli output is independent of stream chunk sizes");
+}
+
+void MDNS(std::string_view input)
+{
+    for (bool legacy : { false, true }) {
+        const auto answer = SummitMDNS::answer(Bytes(input), "12345678-1234-4567-8910-123456789abc.local",
+            { 192, 0, 2, 17 }, legacy);
+        Expect(answer.size <= answer.bytes.size(), "an answer fits its packet");
+    }
+}
+
 void ExtensionCrx(std::string_view input)
 {
     const auto bytes = Bytes(input);
@@ -305,10 +347,12 @@ const std::vector<Target>& Targets()
     static const std::vector<Target> targets {
         { "adts", Adts },
         { "bluetooth", Bluetooth },
+        { "brotli", Brotli },
         { "dash-index", DashIndex },
         { "dash-manifest", DashManifest },
         { "extension-crx", ExtensionCrx },
         { "hls-playlist", HlsPlaylist },
+        { "mdns", MDNS },
         { "mp4", Mp4 },
         { "mpeg-audio", MpegAudio },
         { "mpeg-ts", MpegTs },

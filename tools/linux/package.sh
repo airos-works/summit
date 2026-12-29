@@ -104,6 +104,9 @@ for shell in gnome kde; do
     fi
 done
 
+# The hosts that are only reached over https: the network process reads the list
+# beside its own program (SoupNetworkSession.cpp).
+install -Dm644 "$SUMMIT_REPO/resources/hsts/preload.bin" "$OPT/libexec/wpe-webkit-2.0/hsts/preload.bin"
 install -Dm755 "$SUMMIT_APP_BUILD/summit-rclone" "$OPT/bin/summit-rclone"
 install -Dm644 "$SUMMIT_APP_BUILD/summit-rclone.notices.txt" "$OPT/share/doc/summit/summit-rclone-notices.txt"
 DATA="$SUMMIT_REPO/linux/data"
@@ -181,6 +184,9 @@ while [ $i -lt ${#QUEUE[@]} ]; do
     done
 done
 echo "shipped: ${BUNDLED[*]:-none}"
+"$SUMMIT_REPO/tools/linux/check-bundled.py" "$OPT/lib"
+# The engine gives all its programs the path that is right in libexec/wpe-webkit-2.0.
+patchelf --set-rpath '$ORIGIN/../lib' "$OPT/bin/WPEWebDriver"
 
 # The system libraries each package needs.
 system_needs() { # ROOT

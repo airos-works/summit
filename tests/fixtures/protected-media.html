@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Protected media</title>
+<!-- What a page is told about protected media, by both ways there are to ask:
+navigator.requestMediaKeySystemAccess() and mediaCapabilities.decodingInfo()
+with a keySystemConfiguration (#789). The rule behind most rows: the two agree,
+and "no" is a clear no, because a player that is told yes shows no other video.
+  Serve tests/fixtures over http and open it from localhost or 127.0.0.1 (the
+other of the two is the other site of the frames). Opened from another address
+without https, it checks the answers of a page that is not secure.
+  ?has=org.w3.clearkey,com.widevine.alpha names the systems there must be, and no
+others; ?has= alone: none. Without it, the page only checks that they agree.
+  The title says how many rows are wrong; window.protectedMedia has them all. The
+browser's notice about protected video cannot be seen from here: look for it.
+Nothing is played. -->
+<body>
+<h1>Protected media</h1>
+<pre id="out">Asking…</pre>
+<script>
+'use strict';
+const query = new URLSearchParams(location.search);
+const video = { contentType: 'video/mp4; codecs="avc1.42E01E"', width: 640, height: 360, bitrate: 800000, framerate: 25 };
+const audio = { contentType: 'audio/mp4; codecs="mp4a.40.2"', channels: '2', bitrate: 128000, samplerate: 44100 };
+const systems = ['org.w3.clearkey', 'com.widevine.alpha', 'com.microsoft.playready', 'com.microsoft.playready.recommendation', 'com.apple.fps', 'com.example.nobody'];
+
+// Each question ends in one line: "yes", "no" or the error's name.
+const capabilities = async (keys, more) => {
+  try {
+    const wanted = { type: 'media-source', video, ...more };
+    if (keys !== undefined) wanted.keySystemConfiguration = keys;
+    const info = await navigator.mediaCapabilities.decodingInfo(wanted);
+    const access = info.keySystemAccess;
+    if (!info.supported) return access || info.smooth || info.powerEfficient ? 'no, but with more than a no' : 'no';
+    if (keys === undefined) return access ? 'yes, with a key system nobody asked for' : 'yes';
+    if (!access) return 'yes, without keySystemAccess';
+    if (access.keySystem !== keys.keySystem) return 'yes, with ' + access.keySystem;
+    await access.createMediaKeys();
+    return 'yes';
+  } catch (error) { return error.name; }
+};
+const access = async (keySystem, part = {}) => {
+  if (!navigator.requestMediaKeySystemAccess) return 'no method';
+  try {
+    await navigator.requestMediaKeySystemAccess(keySystem, [{ initDataTypes: ['cenc'], videoCapabilities: [{ contentType: video.contentType, ...part }] }]);
+    return 'yes';
+  } catch (error) { return error.name === 'NotSupportedError' ? 'no' : error.name; }
+};
+const config = (keySystem, part) => ({ keySystem, initDataType: 'cenc', ...(part ? { video: part } : {}) });
+
+const rows = [];
+const row = (name, wanted, got) => rows.push({ name, wanted: wanted.join(' or '), got, right: wanted.includes(got) });
+
+const agree = async (name, keySystem, part, wanted) => {
+  const one = await access(keySystem, part), two = await capabilities(config(keySystem, part));
+  row(name + ', requestMediaKeySystemAccess', wanted || ['yes', 'no'], one);
+  row(name + ', decodingInfo', wanted || [one], two);
+  return one;
+};
+const inWorker = (keys) => new Promise((done) => {
+  const code = `onmessage = async ({ data }) => { try { const info = await navigator.mediaCapabilities.decodingInfo(data); postMessage(info.supported ? 'yes' : 'no'); } catch (error) { postMessage(error.name); } }`;
+  const worker = new Worker(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })));
+  worker.onmessage = ({ data }) => { worker.terminate(); done(data); };
+  worker.onerror = () => done('the worker did not start');
+  worker.postMessage({ type: 'media-source', video, ...(keys ? { keySystemConfiguration: keys } : {}) });
+});
+// A frame of the other site asks for one system, both ways.
+const inFrame = (allow, keySystem) => new Promise((done) => {
+  const frame = document.createElement('iframe');
+  const other = new URL(location.href);
+  other.hostname = location.hostname === 'localhost' ? '127.0.0.1' : 'localhost';
+  other.search = '?frame=' + encodeURIComponent(keySystem);
+  if (allow) frame.allow = allow;
+  const end = (answer) => { removeEventListener('message', heard); frame.remove(); done(answer); };
+  const heard = (event) => { if (event.source === frame.contentWindow) end(event.data); };
+  addEventListener('message', heard);
+  setTimeout(() => end({ access: 'no answer', capabilities: 'no answer' }), 10000);
+  frame.src = other;
+  document.body.append(frame);
+});
+
+const run = async () => {
+  row('clear video, decodingInfo', ['yes'], await capabilities(undefined));
+  row('keySystemConfiguration: undefined counts as none', ['yes'], await capabilities(undefined, { keySystemConfiguration: undefined }));
+
+  if (!isSecureContext) {
+    row('page without https, requestMediaKeySystemAccess', ['no method'], await access('org.w3.clearkey'));
+    row('page without https, decodingInfo', ['SecurityError'], await capabilities(config('org.w3.clearkey')));
+    return;
+  }
+
+  const has = query.has('has') ? query.get('has').split(',').filter(Boolean) : null;
+  const there = [];
+  for (const system of systems)
+    if (await agree(system, system, undefined, has && [has.includes(system) ? 'yes' : 'no']) === 'yes') there.push(system);
+  // One that is there, if any: a "no" for its parts says more than a "no" for all of it.
+  const system = there[0] || 'org.w3.clearkey';
+
+  await agree('a robustness nobody has', system, { robustness: 'NO_SUCH_LEVEL' }, ['no']);
+  await agree('an encryption scheme nobody has', system, { encryptionScheme: 'no-such-scheme' }, ['no']);
+  row('a codec nobody has', ['no'], await capabilities(config(system), { video: { ...video, contentType: 'video/mp4; codecs="none.1"' } }));
+
+  row('empty key system, requestMediaKeySystemAccess', ['TypeError'], await access(''));
+  row('empty key system, decodingInfo', ['no', 'TypeError'], await capabilities(config('')));
+  row('no key system in the configuration', ['TypeError'], await capabilities({ initDataType: 'cenc' }));
+  row('keySystemConfiguration: null', ['TypeError'], await capabilities(null));
+  row('audio only in the key system part', ['TypeError'], await capabilities({ keySystem: system, audio: { robustness: '' } }));
+  row('video only in the key system part', ['TypeError'], await capabilities({ keySystem: system, video: { robustness: '' } }, { video: undefined, audio }));
+  row('for a call (webrtc)', ['TypeError'], await capabilities(config(system), { type: 'webrtc', video: { ...video, contentType: 'video/VP8' } }));
+
+  row('in a worker, clear video', ['yes'], await inWorker());
+  row('in a worker, with a key system', ['InvalidStateError'], await inWorker(config(system)));
+
+  if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') {
+    const without = await inFrame('', system), allowed = await inFrame('encrypted-media', system);
+    // The standard names no answer for decodingInfo here: only a yes is wrong.
+    row('frame of another site without permission, requestMediaKeySystemAccess', ['SecurityError'], without.access);
+    row('frame of another site without permission, decodingInfo', ['no', 'SecurityError', 'NotAllowedError'], without.capabilities);
+    row('frame of another site with permission, requestMediaKeySystemAccess', [there.length ? 'yes' : 'no'], allowed.access);
+    row('frame of another site with permission, decodingInfo', [there.length ? 'yes' : 'no'], allowed.capabilities);
+  }
+};
+
+(async () => {
+  if (query.has('frame')) {
+    const system = query.get('frame');
+    parent.postMessage({ access: await access(system), capabilities: await capabilities(config(system)) }, '*');
+    return;
+  }
+  try { await run(); } catch (error) { row('the page itself', ['no error'], String(error)); }
+  const wrong = rows.filter((entry) => !entry.right);
+  window.protectedMedia = rows;
+  // Players choose by these too, so they belong to a report.
+  const lines = [navigator.userAgent, 'vendor: ' + (navigator.vendor || 'empty'), ''];
+  for (const { name, wanted, got, right } of rows) lines.push((right ? 'right  ' : 'WRONG  ') + name + ': ' + got + (right ? '' : ', not ' + wanted));
+  document.getElementById('out').textContent = lines.join('\n');
+  document.title = 'Protected media: ' + (wrong.length ? wrong.length + ' of ' + rows.length + ' wrong' : 'all ' + rows.length + ' right');
+})();
+</script>
+</body>
+</html>

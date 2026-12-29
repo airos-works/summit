@@ -1,0 +1,113 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Managed media startup reload</title>
+<pre id="result">Running…</pre>
+<script>
+// A streaming library owns the SourceBuffer. The surrounding player calls
+// load() after the first fragment, then the library appends the next one.
+const once = (target, event) => new Promise((resolve, reject) => {
+    target.addEventListener(event, resolve, { once: true });
+    target.addEventListener('error', () => reject(new Error(event + ' failed')), { once: true });
+});
+
+async function check(name, first, next) {
+    const video = document.createElement('video');
+    video.muted = video.playsInline = video.disableRemotePlayback = true;
+    video.preload = name === 'auto' ? 'auto' : 'none';
+    document.body.append(video);
+    const stream = name === 'ordinary' ? new MediaSource() : new ManagedMediaSource();
+    const url = URL.createObjectURL(stream);
+    const source = document.createElement('source');
+    source.type = 'video/mp4';
+    source.src = url;
+    let replacement;
+    try {
+        const opened = once(stream, 'sourceopen');
+        if (name === 'direct') video.src = url;
+        else video.append(source);
+        video.load();
+        await opened;
+        if (name === 'empty') {
+            const closed = once(stream, 'sourceclose');
+            video.load();
+            await closed;
+            return;
+        }
+        const buffer = stream.addSourceBuffer('video/mp4; codecs="avc1.64001f"');
+        const append = async data => {
+            const done = once(buffer, 'updateend');
+            buffer.appendBuffer(data);
+            await done;
+        };
+        const ready = once(video, 'canplay');
+        await append(first);
+        await ready;
+
+        if (name === 'played') {
+            await video.play();
+            await once(video, 'timeupdate');
+            video.pause();
+        }
+        if (name === 'removed') source.remove();
+        if (name === 'fallback') video.append(source.cloneNode());
+        if (name === 'ended') stream.endOfStream();
+        if (name === 'changed') {
+            replacement = URL.createObjectURL(new ManagedMediaSource());
+            source.src = replacement;
+        }
+        if (name === 'revoked') URL.revokeObjectURL(url);
+        if (name !== 'startup') {
+            const closed = once(stream, 'sourceclose');
+            video.load();
+            await closed;
+            if ([...stream.sourceBuffers].includes(buffer)) throw new Error('old buffer retained');
+            return;
+        }
+
+        const end = buffer.buffered.end(0);
+        video.load();
+        await append(next);
+        if (stream.sourceBuffers[0] !== buffer || buffer.buffered.end(0) <= end)
+            throw new Error('second fragment did not extend the original buffer');
+        video.currentTime = end;
+        await video.play();
+        while (video.currentTime <= end) await once(video, 'timeupdate');
+    } finally {
+        video.removeAttribute('src');
+        video.replaceChildren();
+        video.load();
+        video.remove();
+        URL.revokeObjectURL(url);
+        if (replacement) URL.revokeObjectURL(replacement);
+    }
+}
+
+async function run() {
+    const response = await fetch('mse-media/video-frag.mp4');
+    const data = await response.arrayBuffer();
+    const view = new DataView(data);
+    const fragments = [];
+    for (let pos = 0; pos + 8 <= data.byteLength && fragments.length < 3;) {
+        if (view.getUint32(pos + 4) === 0x6d6f6f66) fragments.push(pos); // moof
+        const size = view.getUint32(pos);
+        if (size < 8) break;
+        pos += size;
+    }
+    if (fragments.length !== 3) throw new Error('expected fragmented MP4');
+    const first = data.slice(0, fragments[1]), next = data.slice(fragments[1], fragments[2]);
+    const results = {};
+    for (const name of ['startup', 'ordinary', 'direct', 'empty', 'auto', 'removed', 'changed', 'fallback', 'revoked', 'ended', 'played']) {
+        try {
+            await Promise.race([check(name, first, next),
+                new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 5000))]);
+            results[name] = 'pass';
+        } catch (error) { results[name] = String(error); }
+    }
+    return { passed: Object.values(results).every(r => r === 'pass'), results };
+}
+
+run().catch(error => ({ passed: false, error: String(error) })).then(report => {
+    document.getElementById('result').textContent = JSON.stringify(report, null, 2);
+    fetch('/__bench/probe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(report) });
+});
+</script>

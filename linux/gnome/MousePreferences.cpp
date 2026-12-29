@@ -1,4 +1,4 @@
-// Summit for GNOME: Preferences › General › Mouse: gestures drawn with the
+// Summit for GNOME: Preferences › Browsing › Mouse: gestures drawn with the
 // right button and what the extra buttons do (#717, core's MouseGestures.h).
 #include "Preferences.h"
 
@@ -69,7 +69,7 @@ AdwNavigationPage* MousePage()
             CommandRow(mouse::StrokeArrows(strokes) + "  " + mouse::StrokeWords(strokes), names, mouse::CommandForStrokes(settings, strokes),
                 [strokes](const std::string& id) { mouse::SetStrokes(Browser::shared().profile().mouse, strokes, id); }));
     auto* buttons = adw_preferences_group_new();
-    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(buttons), "Extra buttons");
+    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(buttons), "Extra Buttons");
     for (int button = 4; button <= mouse::kLastButton; ++button)
         adw_preferences_group_add(ADW_PREFERENCES_GROUP(buttons),
             CommandRow("Button " + std::to_string(button) + (button == 4 ? " (back)" : button == 5 ? " (forward)" : ""), names,
@@ -99,6 +99,14 @@ void AddMouseGroup(AdwPreferencesPage* page)
         Browser::shared().saveSoon();
     }), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), gestures);
+    auto* swipe = adw_switch_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(swipe), "Swipe with two fingers to go back or forward");
+    adw_switch_row_set_active(ADW_SWITCH_ROW(swipe), Browser::shared().profile().mouse.historySwipe);
+    g_signal_connect(swipe, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer) {
+        Browser::shared().profile().mouse.historySwipe = adw_switch_row_get_active(row);
+        Browser::shared().saveSoon();
+    }), nullptr);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), swipe);
     auto* zoom = adw_switch_row_new();
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(zoom), "Zoom with Ctrl and the wheel");
     adw_switch_row_set_active(ADW_SWITCH_ROW(zoom), Browser::shared().profile().mouse.wheelZoom);
@@ -110,7 +118,7 @@ void AddMouseGroup(AdwPreferencesPage* page)
     // The engine's own (#718); without it the switch could do nothing.
     auto* scroll = adw_switch_row_new();
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(scroll), "Scroll by pressing the middle button on a page");
-    adw_action_row_set_subtitle(ADW_ACTION_ROW(scroll), "Follows the pointer until the next click. Links still open in a new tab, and text fields paste");
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(scroll), "Follows the pointer until the next click. Links still open in a new tab, and in a text field the button pastes selected text");
     adw_switch_row_set_active(ADW_SWITCH_ROW(scroll), Browser::shared().autoscrolls());
     gtk_widget_set_sensitive(scroll, Browser::canAutoscroll());
     g_signal_connect(scroll, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer) {
@@ -125,8 +133,7 @@ void AddMouseGroup(AdwPreferencesPage* page)
     adw_action_row_add_suffix(ADW_ACTION_ROW(more), gtk_image_new_from_icon_name("go-next-symbolic"));
     gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(more), TRUE);
     g_signal_connect(more, "activated", G_CALLBACK(+[](GtkWidget* row, gpointer) {
-        if (auto* dialog = gtk_widget_get_ancestor(row, ADW_TYPE_PREFERENCES_DIALOG))
-            adw_preferences_dialog_push_subpage(ADW_PREFERENCES_DIALOG(dialog), MousePage());
+        PushPreferences(row, MousePage());
     }), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), more);
     adw_preferences_page_add(page, ADW_PREFERENCES_GROUP(group));

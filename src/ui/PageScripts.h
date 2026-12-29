@@ -66,6 +66,11 @@ PageStandIns StandInsForPages(bool popups, bool drm, bool pictureInPicture, std:
 // and for the open one (any isolated world).
 extern const char* const kFollowLinksScript;
 std::string FollowLinksNowScript(std::string_view channel);
+// The marks by which the engine finds a video, where the page cannot see them:
+// for an engine that has them (setUserInfo("+pip-<token>") in the browser's
+// world), before the other scripts of that world. Without it the mark is the
+// attribute data-summit-pip.
+extern const char* const kVideoMarks;
 // The token of the main frame's largest video, or empty; in any isolated world.
 extern const char* const kLargestVideoScript;
 // Passkey autofill (#111): tells the browser where a sign-in field marked
@@ -101,7 +106,10 @@ std::string WhenUserStarts(std::initializer_list<std::string_view> scripts);
 // For hosts without frame metadata on isolated-world messages. Only a
 // top-frame, trustworthy site may offer synced details. Require direct
 // edits to save passwords alongside an OS autofill service.
-std::string SavedDetailsScript(bool passwords);
+// cards: the host can keep payment cards; without it no card leaves the page.
+// list: the host lists the entries under the field and leaves it the keyboard,
+// so typing filters them; else it asks in a dialog.
+std::string SavedDetailsScript(bool passwords, bool cards = false, bool list = false);
 // Click to load (#469), in the top document, in the browser's world, through
 // summitEmbeds: {type: "state"} answers "on" when the blocker stops this
 // page's embedded players and posts (contentblocker::EmbedRules); the script

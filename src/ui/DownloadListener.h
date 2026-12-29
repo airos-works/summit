@@ -1,12 +1,15 @@
 #pragma once
 #if SUMMIT_MODERN_WEBKIT
 #include <WebKit/WebKitContext.h>
+#include <Application.h>
 #include <Entry.h>
 #include <FilePanel.h>
 #include <Handler.h>
 #include <Message.h>
 #include <Messenger.h>
 #include <Path.h>
+#include <Screen.h>
+#include <Roster.h>
 #include <Window.h>
 #include <deque>
 #include <functional>
@@ -86,8 +89,24 @@ private:
         // The name before the folder: the panel looks at it then to enable Save.
         fPanel->SetSaveText(request.filename.c_str());
         if (!request.directory.empty()) fPanel->SetPanelDirectory(request.directory.c_str());
-        fPanel->Window()->SetTitle("Summit: Save Download As");
+        fPanel->Window()->SetTitle("Summit: Save download as");
+        // The panel belongs to no window, so the system puts it where the last
+        // one was. One that hung below a window's title may be remembered
+        // above the screen's edge, where it had slid to.
+        if (BWindow* window = fPanel->Window(); window->Lock()) {
+            if (!BScreen(window).Frame().Contains(window->Frame())) window->CenterOnScreen();
+            window->Unlock();
+        }
         fPanel->Show();
+        // In front of Summit's windows, and the one that is typed into: behind
+        // them nobody sees that a download waits for an answer. Not over
+        // another program.
+        app_info active;
+        if (BWindow* window = fPanel->Window(); window->Lock()) {
+            window->SetFeel(B_FLOATING_APP_WINDOW_FEEL);
+            if (be_roster->GetActiveAppInfo(&active) == B_OK && active.team == be_app->Team()) window->Activate();
+            window->Unlock();
+        }
     }
     bool fPrivate, fActive = true;
     std::weak_ptr<BWebKitContext> fContext;

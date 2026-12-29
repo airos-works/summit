@@ -66,48 +66,9 @@ std::string Unescape(std::string_view text)
     return result;
 }
 
-#ifdef __ANDROID__
-// Android's iconv only knows the Unicode encodings, and its native ICU has no
-// converters. The Western encodings are the ones old search forms use most.
-// Nothing if the charset is another one or a character is not in it.
-std::optional<std::string> InWesternCharset(std::string_view input, std::string charset)
-{
-    std::transform(charset.begin(), charset.end(), charset.begin(), [](unsigned char c) { return c >= 'A' && c <= 'Z' ? char(c + 32) : char(c); });
-    const bool latin1 = charset == "iso-8859-1" || charset == "iso8859-1" || charset == "latin1";
-    const bool windows = charset == "windows-1252" || charset == "cp1252";
-    if (!latin1 && !windows) return std::nullopt;
-    // 0x80 to 0x9f of windows-1252; 0 where it has no character.
-    static constexpr uint16_t kWindows[32] = {
-        0x20ac, 0, 0x201a, 0x0192, 0x201e, 0x2026, 0x2020, 0x2021, 0x02c6, 0x2030, 0x0160, 0x2039, 0x0152, 0, 0x017d, 0,
-        0, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014, 0x02dc, 0x2122, 0x0161, 0x203a, 0x0153, 0, 0x017e, 0x0178 };
-    std::string output;
-    for (size_t i = 0; i < input.size();) {
-        const auto first = static_cast<unsigned char>(input[i++]);
-        if (first < 0x80) { output += char(first); continue; }
-        const int more = first >= 0xc2 && first < 0xe0 ? 1 : first >= 0xe0 && first < 0xf0 ? 2 : -1;
-        if (more < 0 || input.size() - i < size_t(more)) return std::nullopt;
-        uint32_t value = first & (more == 1 ? 0x1f : 0x0f);
-        for (int n = 0; n < more; ++n) {
-            const auto next = static_cast<unsigned char>(input[i++]);
-            if ((next & 0xc0) != 0x80) return std::nullopt;
-            value = value << 6 | (next & 0x3f);
-        }
-        if (value >= 0xa0 && value <= 0xff) { output += char(value); continue; }
-        if (latin1 && value >= 0x80 && value < 0xa0) { output += char(value); continue; }
-        const auto found = windows ? std::find(std::begin(kWindows), std::end(kWindows), value) : std::end(kWindows);
-        if (found == std::end(kWindows)) return std::nullopt;
-        output += char(0x80 + (found - std::begin(kWindows)));
-    }
-    return output;
-}
-#endif
-
 std::string InCharset(const std::string& input, const std::string& charset)
 {
     if (charset.empty() || charset == "UTF-8" || charset == "utf-8") return input;
-#ifdef __ANDROID__
-    if (auto western = InWesternCharset(input, charset)) return *western;
-#endif
 #ifdef _WIN32
     // ICU ships with the Windows engine. Like iconv, reject characters that
     // cannot be represented, so the template falls back to the UTF-8 input.
@@ -121,6 +82,13 @@ std::string InCharset(const std::string& input, const std::string& charset)
     ucnv_close(converter);
     if (U_FAILURE(status)) return input;
     output.resize(size);
+#elif defined(__ANDROID__)
+    // Its iconv only knows the Unicode encodings, and its native ICU has no
+    // converters: the app asks Java, which has them all.
+    if (!gCharsetConverter) return input;
+    auto converted = gCharsetConverter(input, charset);
+    if (!converted) return input;
+    std::string output = std::move(*converted);
 #else
     struct Converter {
 #ifdef __HAIKU__
@@ -186,6 +154,10 @@ std::string Bind(const std::string& text, const std::string& encoded, const std:
     return result;
 }
 }
+
+#ifdef __ANDROID__
+std::optional<std::string> (*gCharsetConverter)(const std::string&, const std::string&) = nullptr;
+#endif
 
 std::optional<BookmarkNavigation> Bookmarks::ResolveKeyword(std::string_view input) const
 {

@@ -25,7 +25,10 @@ to watch the README's build tables and run `pkgman` by hand.
   documentation (CI's `[skip ci]` commits) are counted, not listed. **Show on
   GitHub** opens the comparison in a tab; **Later** closes the window (the
   daily check shows it again tomorrow).
-- **Install and Restart** downloads both packages with a progress bar
+- **Install and Restart** downloads both packages, and with them the optional
+  ones that are installed in another version than the release's (the Tor
+  component, and `summit_webkitlegacy`, WebPositive's `BWebView`, which is
+  built with one engine and so goes with it), with a progress bar
   ("Downloading summit_webkit (54.0 of 84.1 MiB)…"; **Cancel** stops it),
   checks them, installs them, and restarts Summit with its windows and tabs,
   also when Preferences say not to reopen them. Private windows are not

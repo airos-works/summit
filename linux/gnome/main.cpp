@@ -2,14 +2,21 @@
 // browser window; launching Summit again opens a window in the running one
 // (GApplication's D-Bus uniqueness).
 #include "../common/Profiler.h"
+#include "../common/SandboxCheck.h"
+#include "../common/StartGuard.h"
+#include "../common/SessionEnd.h"
 #include "../common/DefaultBrowser.h"
 #include "../common/Extensions.h"
+#include "../common/RecentFiles.h"
 #include "BrowserWindow.h"
+#include "GraphicsLoss.h"
+#include "KeepAbove.h"
 #include "PictureInPictureWindow.h"
 #include "Preferences.h"
 #include "WebViewWidget.h"
 
 #include "core/Address.h"
+#include "core/LogText.h"
 #include "core/TabOrganizer.h"
 #include "core/UserAgent.h"
 
@@ -20,6 +27,7 @@
 #include <string>
 
 using summit::desktop::Browser;
+using summit::desktop::FollowSessionEnd;
 using summit::gnome::BrowserWindow;
 
 namespace {
@@ -96,6 +104,7 @@ std::string FileIcon(const std::string& path, int size)
 BrowserWindow* NewWindow(GApplication* application, bool isPrivate, const char* url = nullptr, bool tor = false)
 {
     auto* window = BrowserWindow::create(ADW_APPLICATION(application), isPrivate, tor);
+    Browser::shared().takeLastFrame(window->window());
     window->window().newTab(url ? url : "");
     window->present();
     return window;
@@ -103,7 +112,8 @@ BrowserWindow* NewWindow(GApplication* application, bool isPrivate, const char* 
 
 void ShowPreferences(GtkApplication* application, const std::string& page = {});
 void Quit(GApplication* application);
-bool OpenSessionWindows(GApplication* application, const std::vector<summit::WindowSession>& session);
+
+void OpenSessionWindow(GApplication* application, const summit::WindowSession& saved);
 
 // A web app's window (#75): brought forward when open, else made.
 void OpenWebApp(GApplication* application, const std::string& id)
@@ -113,6 +123,8 @@ void OpenWebApp(GApplication* application, const std::string& id)
             open->delegate()->presentWindow();
         return;
     }
+    if (!Browser::shared().profile().FindWebApp(id))
+        Browser::shared().openWaitingSession(); // (the notice below is in a normal window)
     auto* window = BrowserWindow::create(ADW_APPLICATION(application), false);
     if (!Browser::shared().makeWebApp(window->window(), id)) {
         window->window().newTab("");
@@ -126,13 +138,65 @@ void OpenWebApp(GApplication* application, const std::string& id)
 
 // --app=ID on the command line of the first Summit.
 std::string gFirstWebApp;
+// --private-url=ADDRESS: a link rule of another profile (#715); and the
+// addresses beside --private-window.
+std::vector<std::string> gFirstPrivateURLs;
+
+// The sandbox cannot be made (#988): what is wrong, before anything of the engine starts. Whether to try again.
+bool ShowSandboxProblem(const summit::desktop::SandboxProblem& problem)
+{
+    struct Answer {
+        GMainLoop* loop = g_main_loop_new(nullptr, FALSE);
+        std::string details;
+        bool again = false;
+    } answer;
+    answer.details = problem.details();
+    auto* dialog = adw_alert_dialog_new(summit::desktop::kSandboxProblemTitle, (std::string(summit::desktop::kSandboxProblemText) + "\n\n" + problem.advice).c_str());
+    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "quit", "_Quit", "again", "_Try Again", nullptr);
+    adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "again", ADW_RESPONSE_SUGGESTED);
+    adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "again");
+    adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "quit");
+    auto* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+    auto* reason = gtk_label_new(problem.reason.c_str());
+    gtk_label_set_wrap(GTK_LABEL(reason), TRUE);
+    gtk_label_set_wrap_mode(GTK_LABEL(reason), PANGO_WRAP_WORD_CHAR);
+    gtk_label_set_selectable(GTK_LABEL(reason), TRUE);
+    gtk_label_set_justify(GTK_LABEL(reason), GTK_JUSTIFY_CENTER);
+    gtk_widget_add_css_class(reason, "monospace");
+    gtk_widget_add_css_class(reason, "dim-label");
+    gtk_box_append(GTK_BOX(box), reason);
+    auto* copy = gtk_button_new_with_mnemonic("_Copy Details");
+    gtk_widget_set_halign(copy, GTK_ALIGN_CENTER);
+    g_signal_connect(copy, "clicked", G_CALLBACK(+[](GtkButton* button, gpointer data) {
+        gdk_clipboard_set_text(gtk_widget_get_clipboard(GTK_WIDGET(button)), static_cast<Answer*>(data)->details.c_str());
+        gtk_button_set_label(button, "Copied");
+    }), &answer);
+    gtk_box_append(GTK_BOX(box), copy);
+    adw_alert_dialog_set_extra_child(ADW_ALERT_DIALOG(dialog), box);
+    g_signal_connect(dialog, "response", G_CALLBACK(+[](AdwAlertDialog*, const char* response, gpointer data) {
+        auto& answer = *static_cast<Answer*>(data);
+        answer.again = !g_strcmp0(response, "again");
+        g_main_loop_quit(answer.loop);
+    }), &answer);
+    // The reason is the first thing that takes the focus: not selected by that.
+    gboolean selects = TRUE;
+    g_object_get(gtk_settings_get_default(), "gtk-label-select-on-focus", &selects, nullptr);
+    g_object_set(gtk_settings_get_default(), "gtk-label-select-on-focus", FALSE, nullptr);
+    adw_dialog_present(ADW_DIALOG(dialog), nullptr); // in a window of its own: there is none yet
+    g_main_loop_run(answer.loop);
+    g_object_set(gtk_settings_get_default(), "gtk-label-select-on-focus", selects, nullptr);
+    g_main_loop_unref(answer.loop);
+    return answer.again;
+}
 
 void Startup(GApplication* application, gpointer)
 {
+    if (!summit::desktop::WaitForSandbox([](const auto& problem) { return !summit::desktop::AutomationRequested() && ShowSandboxProblem(problem); }))
+        exit(1);
     std::string error = Browser::start(summit_wpe_display_gtk_get());
     if (!error.empty()) {
         // As KDE's: nothing is open, so nothing after this can work.
-        g_printerr("Summit could not start: %s\n", error.c_str());
+        g_printerr("Summit could not start: %s\n", summit::log::Plain(error));
         exit(1);
     }
     // Pages follow the desktop's light or dark style, as the windows do.
@@ -142,15 +206,19 @@ void Startup(GApplication* application, gpointer)
         follow(style, nullptr, nullptr);
         g_signal_connect(style, "notify::dark", G_CALLBACK(follow), nullptr);
     }
+    Browser::shared().fontFamilies = summit::gnome::FontFamilies;
     Browser::shared().preferencesOpener = [application](const std::string& page) { ShowPreferences(GTK_APPLICATION(application), page); };
     // Safe Mode's Restore Last Session (#628).
-    Browser::shared().sessionWindowsOpener = [application](const std::vector<summit::WindowSession>& session) {
-        OpenSessionWindows(application, session);
-    };
+    Browser::shared().sessionWindowOpener = [application](const summit::WindowSession& saved) { OpenSessionWindow(application, saved); };
     Browser::shared().inspectorWindow = InspectorWindow;
     // Extensions' windows.create.
+    Browser::shared().canKeepAbove = summit::gnome::CanKeepAbove();
     Browser::shared().windowFactory = [application](bool isPrivate) -> summit::desktop::Window* {
         auto* window = BrowserWindow::create(ADW_APPLICATION(application), isPrivate);
+        if (Browser::shared().openingOrdinary())
+            Browser::shared().takeLastFrame(window->window());
+        if (auto* over = Browser::shared().openingOver())
+            gtk_window_set_transient_for(window->gtkWindow(), static_cast<BrowserWindow*>(over->delegate())->gtkWindow());
         window->present();
         return &window->window();
     };
@@ -238,15 +306,32 @@ void Startup(GApplication* application, gpointer)
             }
         adw_dialog_present(ADW_DIALOG(dialog), parent);
     };
+    Browser::shared().quitTakesTime = [application] {
+        for (GList* windows = gtk_application_get_windows(GTK_APPLICATION(application)); windows; windows = windows->next)
+            gtk_widget_set_visible(GTK_WIDGET(windows->data), FALSE);
+    };
     Browser::shared().openWebAppWindow = [application](const std::string& id) { OpenWebApp(application, id); };
     {
         // --app=ID of a later launch, in this Summit.
         GSimpleAction* openApp = g_simple_action_new("open-app", G_VARIANT_TYPE_STRING);
         g_signal_connect(openApp, "activate", G_CALLBACK(+[](GSimpleAction*, GVariant* parameter, gpointer) {
-            OpenWebApp(g_application_get_default(), g_variant_get_string(parameter, nullptr));
+            const std::string id = g_variant_get_string(parameter, nullptr);
+            if (!Browser::leaveToNextStart({ "--app=" + id }))
+                OpenWebApp(g_application_get_default(), id);
         }), nullptr);
         g_action_map_add_action(G_ACTION_MAP(application), G_ACTION(openApp));
         g_object_unref(openApp);
+        GSimpleAction* openPrivate = g_simple_action_new("open-private", G_VARIANT_TYPE_STRING_ARRAY);
+        g_signal_connect(openPrivate, "activate", G_CALLBACK(+[](GSimpleAction*, GVariant* parameter, gpointer) {
+            const auto urls = summit::desktop::Strings(parameter);
+            std::vector<std::string> arguments;
+            for (const auto& url : urls)
+                arguments.push_back("--private-url=" + url);
+            if (!Browser::leaveToNextStart(arguments))
+                Browser::shared().openInPrivateWindow(urls);
+        }), nullptr);
+        g_action_map_add_action(G_ACTION_MAP(application), G_ACTION(openPrivate));
+        g_object_unref(openPrivate);
     }
 
     struct AppAction {
@@ -254,8 +339,16 @@ void Startup(GApplication* application, gpointer)
         void (*run)(GApplication*);
     };
     static const AppAction actions[] = {
-        { "new-window", [](GApplication* app) { NewWindow(app, false); } },
-        { "new-private-window", [](GApplication* app) { NewWindow(app, true); } },
+        { "new-window", [](GApplication* app) {
+            if (Browser::leaveToNextStart({ "--new-window" }))
+                return;
+            Browser::shared().openWaitingSession(); // (only an app's or private window is open, #978)
+            NewWindow(app, false);
+        } },
+        { "new-private-window", [](GApplication* app) {
+            if (!Browser::leaveToNextStart({ "--private-window" }))
+                NewWindow(app, true);
+        } },
         { "new-tor-window", [](GApplication* app) { NewWindow(app, true, nullptr, true); } },
         { "quit", [](GApplication* app) {
             if (!Browser::shared().askBeforeQuitting([app] {
@@ -275,8 +368,10 @@ void Startup(GApplication* application, gpointer)
             adw_about_dialog_set_version(ADW_ABOUT_DIALOG(about), SUMMIT_VERSION);
             adw_about_dialog_set_comments(ADW_ABOUT_DIALOG(about), "A fast, private web browser.");
             adw_about_dialog_set_website(ADW_ABOUT_DIALOG(about), "https://summitbrowser.works");
-            adw_about_dialog_set_license_type(ADW_ABOUT_DIALOG(about), GTK_LICENSE_CUSTOM);
-            adw_about_dialog_set_license(ADW_ABOUT_DIALOG(about), "Summit is built on WebKit (LGPL 2.1 and BSD licenses).");
+            adw_about_dialog_set_issue_url(ADW_ABOUT_DIALOG(about), "https://github.com/airos-works/summit/issues");
+            adw_about_dialog_set_license_type(ADW_ABOUT_DIALOG(about), GTK_LICENSE_MIT_X11);
+            adw_about_dialog_add_legal_section(ADW_ABOUT_DIALOG(about), "WebKit", nullptr, GTK_LICENSE_CUSTOM,
+                "Summit is built on WebKit (LGPL 2.1 and BSD licenses).");
             std::string engine = "WebKit " + std::to_string(webkit_get_major_version()) + "." + std::to_string(webkit_get_minor_version())
                 + "." + std::to_string(webkit_get_micro_version());
             adw_about_dialog_set_debug_info(ADW_ABOUT_DIALOG(about), engine.c_str());
@@ -341,7 +436,8 @@ void Startup(GApplication* application, gpointer)
         { "win.fullscreen", { "F11" } },
         // As air/OS's and Firefox's.
         { "win.aid-caret-browsing", { "F7" } },
-        { "win.copy-clean-link", { "<Control><Shift>l" } },
+        // Not Ctrl+Shift+L: Bitwarden fills a login with it (#1045).
+        { "win.copy-clean-link", { "<Control><Shift><Alt>l" } },
         // Zen's keys (#644); nothing else here has Ctrl+Shift+C.
         { "win.copy-address", { "<Control><Shift>c" } },
         { "win.copy-markdown", { "<Control><Shift><Alt>c" } },
@@ -374,6 +470,8 @@ void Startup(GApplication* application, gpointer)
 
 void Quit(GApplication* app)
 {
+    if (!Browser::started())
+        exit(1); // (the sandbox's message is open)
     Browser::shared().quit();
     // Close every window: each closes its tabs.
     GList* windows = g_list_copy(gtk_application_get_windows(GTK_APPLICATION(app)));
@@ -387,34 +485,28 @@ void Quit(GApplication* app)
 // 0 none, 1 a new window, 2 a private window.
 int gFirstWindowAsked;
 
-// The windows of a saved session; false when it had none.
-bool OpenSessionWindows(GApplication* application, const std::vector<summit::WindowSession>& session)
+// A window of a saved session (Browser::openSessionWindows).
+void OpenSessionWindow(GApplication* application, const summit::WindowSession& saved)
 {
-    bool opened = false;
-    for (auto& saved : session) {
-        if (saved.tabs.empty())
-            continue;
-        auto* window = BrowserWindow::create(ADW_APPLICATION(application), false);
-        auto& model = window->window();
-        model.beginRestoring();
-        for (size_t i = 0; i < saved.tabs.size(); ++i) {
-            // In its container again (#528), unless that is gone.
-            auto& tab = model.newTab(saved.tabs[i].url, false, nullptr, 0,
-                i < saved.containers.size() ? saved.containers[i] : 0, saved.tabs[i].title, saved.tabs[i].sessionState);
-            // Pinned, with its page and name; its last use (#632, #633).
-            Browser::shared().restoreTab(tab, saved, i);
-        }
-        model.restoreSpaces(saved);
-        model.restoreChrome(saved);
-        model.restoreTilings(saved.tilings);
-        model.restoreGroups(saved.groups, saved.tabGroups);
-        model.restorePinFolders(saved);
-        Browser::shared().extensions().restoreSidebar(model, saved.sidebar);
-        Browser::shared().selectRestored(model, saved.selected);
-        window->present();
-        opened = true;
+    auto* window = BrowserWindow::create(ADW_APPLICATION(application), false);
+    auto& model = window->window();
+    model.beginRestoring();
+    for (size_t i = 0; i < saved.tabs.size(); ++i) {
+        // In its container again (#528), unless that is gone.
+        auto& tab = model.newTab(saved.tabs[i].url, false, nullptr, 0,
+            i < saved.containers.size() ? saved.containers[i] : 0, saved.tabs[i].title, saved.tabs[i].sessionState);
+        // Pinned, with its page and name; its last use (#632, #633).
+        Browser::shared().restoreTab(tab, saved, i);
     }
-    return opened;
+    model.restoreSpaces(saved);
+    model.restoreChrome(saved);
+    model.restoreFrame(saved);
+    model.restoreTilings(saved.tilings);
+    model.restoreGroups(saved.groups, saved.tabGroups);
+    model.restorePinFolders(saved);
+    Browser::shared().extensions().restoreSidebar(model, saved.sidebar);
+    Browser::shared().selectRestored(model, saved.selected);
+    window->present();
 }
 
 // Safe Mode (#628): the first normal window says so, with what can be
@@ -436,10 +528,10 @@ void OpenFirstWindows(GApplication* application)
         return;
     }
     // The first window: the last session's windows, or the home page.
-    const auto session = Browser::shared().savedSession();
+    auto session = Browser::shared().savedSession();
     if (!session.empty())
         Browser::shared().savedSessionOpened();
-    if (!OpenSessionWindows(application, session)) {
+    if (!Browser::shared().openSessionWindows(std::move(session), true)) {
         const auto pages = Browser::shared().takeStartPages();
         auto* window = NewWindow(application, false, pages.empty() ? nullptr : pages.front().c_str());
         Browser::shared().openStartPages(window->window(), pages, 1, false);
@@ -448,6 +540,10 @@ void OpenFirstWindows(GApplication* application)
 
 void Activate(GApplication* application, gpointer)
 {
+    if (!Browser::started())
+        return; // (the sandbox's message is open)
+    if (Browser::leaveToNextStart({ }))
+        return;
     if (Browser::shared().automation()) {
         // WebDriver's sessions open the windows (as air/OS's); Summit runs
         // on without any until the driver ends it.
@@ -461,15 +557,24 @@ void Activate(GApplication* application, gpointer)
         OpenWebApp(application, std::exchange(gFirstWebApp, {}));
         return;
     }
+    if (!gFirstPrivateURLs.empty()) {
+        Browser::shared().openInPrivateWindow(std::exchange(gFirstPrivateURLs, {}));
+        return;
+    }
     if (gFirstWindowAsked) {
+        if (gFirstWindowAsked == 1)
+            Browser::shared().openLastSessionFirst();
         SafeModeNotice(NewWindow(application, gFirstWindowAsked == 2));
         gFirstWindowAsked = 0;
         return;
     }
     if (auto* window = ActiveWindow(GTK_APPLICATION(application))) {
         // Launched again: a new window, as other browsers do.
+        // While only an app's or private windows are open, the last session's
+        // as an ordinary start opens them (#978).
         (void)window;
-        NewWindow(application, false);
+        if (!Browser::shared().openWaitingSession())
+            NewWindow(application, false);
         return;
     }
     static bool awaitingFirstWindow = false;
@@ -478,19 +583,23 @@ void Activate(GApplication* application, gpointer)
     g_application_hold(application);
     Browser::shared().extensions().openAtStartup([application](const std::string& url) {
         awaitingFirstWindow = false;
-        if (!url.empty()) NewWindow(application, false, url.c_str());
-        else OpenFirstWindows(application);
+        if (url.empty()) OpenFirstWindows(application);
+        else if (!Browser::shared().openLastSessionWith(url)) NewWindow(application, false, url.c_str());
         g_application_release(application);
     });
 }
 
 void Open(GApplication* application, GFile** files, int count, const char*, gpointer)
 {
+    if (!Browser::started())
+        return;
     std::vector<std::string> urls;
     for (int i = 0; i < count; ++i) {
         g_autofree char* uri = g_file_get_uri(files[i]);
         urls.push_back(uri);
     }
+    if (Browser::leaveToNextStart(urls))
+        return;
     if (auto* window = Browser::shared().openFromOutside(urls))
         SafeModeNotice(BrowserWindow::fromWindowId(window->id()));
 }
@@ -500,24 +609,25 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
 {
     auto& browser = Browser::shared();
     auto& profile = browser.profile();
-    auto* dialog = adw_preferences_dialog_new();
-    auto* general = adw_preferences_page_new();
-    adw_preferences_page_set_title(ADW_PREFERENCES_PAGE(general), "General");
-    adw_preferences_page_set_name(ADW_PREFERENCES_PAGE(general), "general");
-    adw_preferences_page_set_icon_name(ADW_PREFERENCES_PAGE(general), "preferences-system-symbolic");
+    auto* dialog = summit::gnome::NewPreferencesDialog();
+    auto addPage = [dialog](const char* name, const char* title, const char* icon) {
+        auto* page = ADW_PREFERENCES_PAGE(adw_preferences_page_new());
+        adw_preferences_page_set_name(page, name);
+        adw_preferences_page_set_title(page, title);
+        adw_preferences_page_set_icon_name(page, icon);
+        summit::gnome::AddPreferencesPage(dialog, page);
+        return page;
+    };
+    auto* general = addPage("general", "General", "preferences-system-symbolic");
+    auto* look = addPage("appearance", "Appearance", "preferences-desktop-appearance-symbolic");
+    auto* tabsPage = addPage("tabs", "Tabs", "preferences-desktop-multitasking-symbolic");
+    auto* browsing = addPage("browsing", "Browsing", "web-browser-symbolic");
+    auto* privacy = addPage("privacy", "Privacy", "preferences-system-privacy-symbolic");
+    auto* autofill = addPage("autofill", "Passwords and AutoFill", "dialog-password-symbolic");
     auto* startup = adw_preferences_group_new();
     adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(startup), "Starting");
 
     summit::gnome::AddStartRows(ADW_PREFERENCES_GROUP(startup));
-
-    auto* recentOrder = adw_switch_row_new();
-    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(recentOrder), "Cycle through recently used tabs with Ctrl+Tab");
-    adw_switch_row_set_active(ADW_SWITCH_ROW(recentOrder), profile.recentTabOrder);
-    g_signal_connect(recentOrder, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer) {
-        Browser::shared().profile().recentTabOrder = adw_switch_row_get_active(row);
-        Browser::shared().saveSoon();
-    }), nullptr);
-    adw_preferences_group_add(ADW_PREFERENCES_GROUP(startup), recentOrder);
 
     // Push messages (#148) arrive only while Summit runs.
     auto* background = adw_switch_row_new();
@@ -565,7 +675,7 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
     }), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(startup), home);
     summit::gnome::AddUpdateCheckRow(ADW_PREFERENCES_GROUP(startup));
-    adw_preferences_page_add(ADW_PREFERENCES_PAGE(general), ADW_PREFERENCES_GROUP(startup));
+    adw_preferences_page_add(general, ADW_PREFERENCES_GROUP(startup));
 
     // Tabs (#632, #633, #645): profile.tabPreferences, as air/OS's.
     {
@@ -598,12 +708,21 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
             }), reinterpret_cast<gpointer>(set));
             adw_preferences_group_add(ADW_PREFERENCES_GROUP(tabs), row);
         };
+        toggle("Cycle through recently used tabs with Ctrl+Tab", profile.recentTabOrder,
+            [](bool on) { Browser::shared().profile().recentTabOrder = on; });
+        toggle("Show the same tabs in every window", preferences.shareAcrossWindows, [](bool on) {
+            Browser::shared().profile().tabPreferences.shareAcrossWindows = on;
+            Browser::shared().sharingChanged();
+        });
         toggle("Open new tabs next to the current tab", preferences.newTabsNextToCurrent,
             [](bool on) { Browser::shared().profile().tabPreferences.newTabsNextToCurrent = on; });
         toggle("Return to the opener when closing a tab", preferences.returnToOpener,
             [](bool on) { Browser::shared().profile().tabPreferences.returnToOpener = on; });
         toggle("Open pop-up windows as tabs", Browser::shared().profile().PopUpsAsTabs(true),
             [](bool on) { Browser::shared().profile().popUps = on ? "tabs" : "windows"; });
+        if (Browser::shared().canKeepAbove)
+            toggle("Keep small windows above other windows", Browser::shared().profile().smallWindowsAbove,
+                [](bool on) { Browser::shared().profile().smallWindowsAbove = on; });
         guint hours = 0;
         for (guint i = 0; i < std::size(summit::kCloseUnusedChoices); ++i)
             if (summit::kCloseUnusedChoices[i] == summit::CloseUnusedHours(preferences.closeUnusedHours))
@@ -636,14 +755,15 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
                 if (index < std::size(choices))
                     Browser::shared().profile().tabPreferences.linkPreviewClick = summit::PreviewClickName(choices[index]);
             });
-        adw_preferences_page_add(ADW_PREFERENCES_PAGE(general), ADW_PREFERENCES_GROUP(tabs));
+        adw_preferences_page_add(tabsPage, ADW_PREFERENCES_GROUP(tabs));
     }
-    summit::gnome::AddClosingGroup(ADW_PREFERENCES_PAGE(general));
-    summit::gnome::AddLinksGroup(ADW_PREFERENCES_PAGE(general));
-    summit::gnome::AddMouseGroup(ADW_PREFERENCES_PAGE(general));
+    summit::gnome::AddLinksGroup(tabsPage);
+    summit::gnome::AddClosingGroup(general);
+    summit::gnome::AddDownloadsGroup(general);
+    summit::gnome::AddProfilesGroup(general);
 
     auto* searching = adw_preferences_group_new();
-    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(searching), "Browsing");
+    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(searching), "Search");
     auto* ownEngines = summit::gnome::AddSearchEngineRows(ADW_PREFERENCES_GROUP(searching));
 
     auto* bangs = adw_switch_row_new();
@@ -669,7 +789,11 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
     }), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(searching), bangs);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(searching), bangsAI);
+    adw_preferences_page_add(browsing, ADW_PREFERENCES_GROUP(searching));
+    adw_preferences_page_add(browsing, ADW_PREFERENCES_GROUP(ownEngines));
 
+    auto* reading = adw_preferences_group_new();
+    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(reading), "Pages");
     auto* spelling = adw_switch_row_new();
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(spelling), "Check spelling while typing");
     adw_switch_row_set_active(ADW_SWITCH_ROW(spelling), profile.spellChecking);
@@ -678,7 +802,8 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
         Browser::shared().applySettings();
         Browser::shared().saveSoon();
     }), nullptr);
-    adw_preferences_group_add(ADW_PREFERENCES_GROUP(searching), spelling);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(reading), spelling);
+    summit::gnome::AddSpellingLanguageRow(ADW_PREFERENCES_GROUP(reading), spelling);
     // Freezing hidden tabs (#617), as air/OS's Preferences › Browsing › Memory.
     auto* freeze = adw_switch_row_new();
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(freeze), "Freeze tabs left in the background for 5 minutes");
@@ -689,13 +814,17 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
         Browser::shared().updateFreezing();
         Browser::shared().saveSoon();
     }), nullptr);
-    adw_preferences_group_add(ADW_PREFERENCES_GROUP(searching), freeze);
-    summit::gnome::AddPageToolRows(ADW_PREFERENCES_GROUP(searching));
-    adw_preferences_page_add(ADW_PREFERENCES_PAGE(general), ADW_PREFERENCES_GROUP(searching));
-    adw_preferences_page_add(ADW_PREFERENCES_PAGE(general), ADW_PREFERENCES_GROUP(ownEngines));
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(reading), freeze);
+    summit::gnome::AddPageToolRows(ADW_PREFERENCES_GROUP(reading));
+    adw_preferences_page_add(browsing, ADW_PREFERENCES_GROUP(reading));
+    summit::gnome::AddMouseGroup(browsing);
+    summit::gnome::AddTranslationGroup(browsing);
+    summit::gnome::AddSinceLastVisitGroup(browsing);
+    summit::gnome::AddEnergyGroup(browsing);
+    summit::gnome::AddWebAppsGroup(browsing);
 
     auto* appearance = adw_preferences_group_new();
-    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(appearance), "Appearance");
+    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(appearance), "Window");
     auto* vertical = adw_switch_row_new();
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(vertical), "Show vertical tabs on the left");
     adw_switch_row_set_active(ADW_SWITCH_ROW(vertical), profile.verticalTabs);
@@ -703,6 +832,16 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
         Browser::shared().setVerticalTabs(adw_switch_row_get_active(row));
     }), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(appearance), vertical);
+    auto* sideAddress = adw_switch_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(sideAddress), "Show the address field in the sidebar");
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(sideAddress),
+        "With vertical tabs: Back, Forward, Reload and the address above the tabs. While the sidebar is collapsed they are in the toolbar.");
+    adw_switch_row_set_active(ADW_SWITCH_ROW(sideAddress), profile.addressInSidebar);
+    g_object_bind_property(vertical, "active", sideAddress, "sensitive", G_BINDING_SYNC_CREATE);
+    g_signal_connect(sideAddress, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer) {
+        Browser::shared().setAddressInSidebar(adw_switch_row_get_active(row));
+    }), nullptr);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(appearance), sideAddress);
     // As air/OS's Preferences (also the menu's Bookmarks Bar, Ctrl+Shift+B).
     auto* barRow = adw_switch_row_new();
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(barRow), "Show the bookmarks bar under the toolbar");
@@ -713,8 +852,8 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(appearance), barRow);
     // Website colours (#643), as air/OS's Preferences › Appearance: off by default.
     auto* websiteColors = adw_switch_row_new();
-    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(websiteColors), "Use website colours for the toolbar and the selected tab");
-    adw_action_row_set_subtitle(ADW_ACTION_ROW(websiteColors), "The page's theme colour, else its background. Not in private windows.");
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(websiteColors), "Use website colors for the toolbar and the selected tab");
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(websiteColors), "The page's theme color, else its background. Not in private windows.");
     adw_switch_row_set_active(ADW_SWITCH_ROW(websiteColors), profile.useWebsiteColors);
     g_signal_connect(websiteColors, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer) {
         Browser::shared().profile().useWebsiteColors = adw_switch_row_get_active(row);
@@ -722,7 +861,8 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
         Browser::shared().saveSoon();
     }), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(appearance), websiteColors);
-    adw_preferences_page_add(ADW_PREFERENCES_PAGE(general), ADW_PREFERENCES_GROUP(appearance));
+    summit::gnome::AddLookRows(ADW_PREFERENCES_GROUP(appearance));
+    adw_preferences_page_add(look, ADW_PREFERENCES_GROUP(appearance));
 
     // Accessibility (as air/OS's Preferences › Browsing; also the menu's
     // Accessibility submenu).
@@ -733,7 +873,7 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
     for (const auto& entry : { AidRow { "Move through pages with a text cursor (caret browsing, F7)", Aid::CaretBrowsing },
              AidRow { "Ask sites to reduce motion and animation", Aid::ReduceMotion },
              AidRow { "Ask sites for more contrast", Aid::IncreaseContrast },
-             AidRow { "Override the colours pages choose (light text on black)", Aid::OverrideColors },
+             AidRow { "Override the colors pages choose (light text on black)", Aid::OverrideColors },
              AidRow { "Zoom text only", Aid::ZoomTextOnly } }) {
         auto* row = adw_switch_row_new();
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), entry.title);
@@ -761,19 +901,8 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
         Browser::shared().setMinimumFontSize(kMinimumFontSizes[std::min<guint>(adw_combo_row_get_selected(row), G_N_ELEMENTS(kMinimumFontSizes) - 1)]);
     }), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(accessibility), fontSize);
-    adw_preferences_page_add(ADW_PREFERENCES_PAGE(general), ADW_PREFERENCES_GROUP(accessibility));
-    summit::gnome::AddTranslationGroup(ADW_PREFERENCES_PAGE(general));
-    summit::gnome::AddSinceLastVisitGroup(ADW_PREFERENCES_PAGE(general));
-    summit::gnome::AddEnergyGroup(ADW_PREFERENCES_PAGE(general));
-    summit::gnome::AddProfilesGroup(ADW_PREFERENCES_PAGE(general));
-    summit::gnome::AddWebAppsGroup(ADW_PREFERENCES_PAGE(general));
-    summit::gnome::AddDeveloperPreferences(ADW_PREFERENCES_PAGE(general));
-    adw_preferences_dialog_add(ADW_PREFERENCES_DIALOG(dialog), ADW_PREFERENCES_PAGE(general));
+    adw_preferences_page_add(look, ADW_PREFERENCES_GROUP(accessibility));
 
-    auto* privacy = adw_preferences_page_new();
-    adw_preferences_page_set_title(ADW_PREFERENCES_PAGE(privacy), "Privacy");
-    adw_preferences_page_set_name(ADW_PREFERENCES_PAGE(privacy), "privacy");
-    adw_preferences_page_set_icon_name(ADW_PREFERENCES_PAGE(privacy), "security-high-symbolic");
     auto* tracking = adw_preferences_group_new();
     auto* crossSite = adw_switch_row_new();
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(crossSite), "Prevent cross-site tracking");
@@ -785,9 +914,9 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
         Browser::shared().saveSoon();
     }), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(tracking), crossSite);
-    adw_preferences_page_add(ADW_PREFERENCES_PAGE(privacy), ADW_PREFERENCES_GROUP(tracking));
-    summit::gnome::AddProtectionPreferences(ADW_PREFERENCES_PAGE(privacy));
-    summit::gnome::AddTorGroup(ADW_PREFERENCES_PAGE(privacy));
+    adw_preferences_page_add(privacy, ADW_PREFERENCES_GROUP(tracking));
+    summit::gnome::AddProtectionPreferences(privacy);
+    summit::gnome::AddTorGroup(privacy);
 
     // Hardened mode (#456, #517). Explicit choices in the shield take priority.
     auto* security = adw_preferences_group_new();
@@ -809,9 +938,9 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
         Browser::shared().saveSoon();
     }), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(security), hardened);
-    adw_preferences_page_add(ADW_PREFERENCES_PAGE(privacy), ADW_PREFERENCES_GROUP(security));
-    summit::gnome::AddPasswordsGroup(ADW_PREFERENCES_PAGE(privacy));
-    summit::gnome::AddAutoFillGroup(ADW_PREFERENCES_PAGE(privacy));
+    adw_preferences_page_add(privacy, ADW_PREFERENCES_GROUP(security));
+    summit::gnome::AddPasswordsGroup(autofill);
+    summit::gnome::AddAutoFillGroup(autofill);
 
     auto* compatibility = adw_preferences_group_new();
     adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(compatibility), "Compatibility");
@@ -839,39 +968,45 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
         Browser::shared().saveSoon();
     }), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(compatibility), agent);
-    adw_preferences_page_add(ADW_PREFERENCES_PAGE(privacy), ADW_PREFERENCES_GROUP(compatibility));
-    summit::gnome::AddOwnConnectionsGroup(ADW_PREFERENCES_PAGE(privacy));
-    adw_preferences_dialog_add(ADW_PREFERENCES_DIALOG(dialog), ADW_PREFERENCES_PAGE(privacy));
-    summit::gnome::AddSitePermissionsPage(ADW_PREFERENCES_DIALOG(dialog));
+    adw_preferences_page_add(privacy, ADW_PREFERENCES_GROUP(compatibility));
+    summit::gnome::AddOwnConnectionsGroup(privacy);
+    summit::gnome::AddSitePermissionsPage(dialog);
     // Containers (#634, #635): none without the extension host's list.
-    summit::gnome::AddContainersPage(ADW_PREFERENCES_DIALOG(dialog));
-    summit::gnome::AddNetworkPage(ADW_PREFERENCES_DIALOG(dialog));
-    summit::gnome::AddSyncPage(ADW_PREFERENCES_DIALOG(dialog));
+    summit::gnome::AddContainersPage(dialog);
+    summit::gnome::AddNetworkPage(dialog);
+    summit::gnome::AddSyncPage(dialog);
     // Keyboard shortcuts (#642).
-    summit::gnome::AddShortcutsPage(ADW_PREFERENCES_DIALOG(dialog));
-    summit::gnome::AddPreferencesSearch(ADW_PREFERENCES_DIALOG(dialog));
+    summit::gnome::AddShortcutsPage(dialog);
+    summit::gnome::AddDeveloperPreferences(addPage("developer", "Developer", "applications-engineering-symbolic"));
+    summit::gnome::AddPreferencesSearch(dialog);
     // A section the address field's settings rows name (#631).
     const bool one = page.starts_with("setting:");
     if (!page.empty() && !one)
-        adw_preferences_dialog_set_visible_page_name(ADW_PREFERENCES_DIALOG(dialog),
-            std::string(summit::desktop::preferencesPage(page)).c_str());
+        summit::gnome::ShowPreferencesPage(dialog, std::string(summit::desktop::preferencesPage(page)));
 
-    adw_dialog_present(ADW_DIALOG(dialog), GTK_WIDGET(gtk_application_get_active_window(application)));
+    auto* window = gtk_application_get_active_window(application);
+    summit::gnome::ClosePreferencesDialog(window);
+    adw_dialog_present(dialog, GTK_WIDGET(window));
     // Or one of its settings (#740).
     if (one)
-        summit::gnome::ShowSetting(ADW_PREFERENCES_DIALOG(dialog), page.substr(8));
+        summit::gnome::ShowSetting(dialog, page.substr(8));
 }
 
 } // namespace
 
 int main(int argc, char** argv)
 {
+    argv = summit::desktop::TakeCommandLine(argc, argv);
     // The process that looks for video decoders (VideoCodecs.h).
     if (argc > 1 && !strcmp(argv[1], "--video-codecs"))
         return summit::desktop::PrintVideoCodecs();
     // The MCP profile tool's helper for Summit's own process (Profiler.h).
     if (argc > 1 && !strcmp(argv[1], "--mcp-profile"))
         return summit::desktop::profiler::HelperMain(argc, argv);
+    // A crash of NVIDIA's driver while GTK starts (#755).
+    summit::desktop::GuardStart(argc, argv);
+    summit::desktop::AllowManyFiles();
+    summit::gnome::WatchGraphicsLoss();
     // Everything Summit and its engine's processes make (the profile,
     // cookies, caches, downloads) is the user's alone (#431).
     umask(0077);
@@ -884,6 +1019,7 @@ int main(int argc, char** argv)
     summit::desktop::TakeSafeModeArgument(argc, argv);
     // --no-first-run (#647).
     summit::desktop::TakeFirstRunArgument(argc, argv);
+    gFirstPrivateURLs = summit::desktop::TakePrivateURLArguments(argc, argv);
     // Pages' own scroll bars and menus look like the desktop's.
     g_set_prgname("works.airos.Summit");
     g_set_application_name("Summit");
@@ -935,6 +1071,16 @@ int main(int argc, char** argv)
             gFirstWebApp = app;
             return -1;
         }
+        if (!gFirstPrivateURLs.empty()) {
+            GError* error = nullptr;
+            if (g_application_register(application, nullptr, &error) && g_application_get_is_remote(application)) {
+                g_action_group_activate_action(G_ACTION_GROUP(application), "open-private", summit::desktop::StringsVariant(gFirstPrivateURLs));
+                g_dbus_connection_flush_sync(g_application_get_dbus_connection(application), nullptr, nullptr);
+                return 0;
+            }
+            g_clear_error(&error);
+            return -1;
+        }
         bool isPrivate = g_variant_dict_contains(options, "private-window");
         if (!isPrivate && !g_variant_dict_contains(options, "new-window"))
             return -1;
@@ -959,7 +1105,17 @@ int main(int argc, char** argv)
             return G_SOURCE_CONTINUE;
         }, application);
     }
+    // GNOME closes the display before that signal comes (#842).
+    g_signal_connect(application, "startup", G_CALLBACK(+[](GApplication* application, gpointer) {
+        FollowSessionEnd([application] { Quit(application); });
+    }), nullptr);
+    // Its answer is there when GTK is (Startup).
+    summit::desktop::BeginSandboxCheck();
     int status = g_application_run(G_APPLICATION(application), argc, argv);
     g_object_unref(application);
+    if (auto* display = gdk_display_get_default(); display && !gdk_display_is_closed(display))
+        gdk_display_sync(display); // the windows go now, not at the end
+    summit::desktop::RecentFiles::Finish();
+    Browser::startNext();
     return status;
 }

@@ -1,4 +1,5 @@
 #include "core/SiteForgetting.h"
+#include "core/PageRecord.h"
 #include "core/PrivacyStats.h"
 #include "core/Profile.h"
 #include "TestPosix.h"
@@ -51,6 +52,76 @@ int main()
     bounces.Expire(900 + Bounces::kInteractionSeconds + 1);
     Expect(!bounces.InteractedWith("signin.example"), "interactions expire");
 
+    // A site is one with all its hosts (#952): none of its data goes while a
+    // host of it is in use.
+    const int64_t ripe = 1000 + Bounces::kGraceSeconds;
+    {
+        Bounces used; // acted on, before and after the bounce
+        used.Interacted("mail.example.com", 900);
+        Expect(!used.Record("example.com", 1000) && !used.Record("login.example.com", 1000), "a used host's site is no bounce tracker");
+        used.Record("example.org", 1000);
+        used.Interacted("mail.example.org", 1100);
+        Expect(used.DueUnused(ripe, {}).empty() && used.WaitingCount() == 0, "using a host ends the wait for its site");
+        Expect(used.InteractedWith("example.com") && used.InteractedWith("www.example.com") && !used.InteractedWith("example.net"),
+            "an interaction is the site's");
+        used.Interacted("www.example.com", 100);
+        Expect(used.ToJSON()["interacted"]["example.com"] == 900, "an older visit read from the history takes nothing back");
+        used.Record("tracker.example", 1000);
+        Bounces cleared;
+        cleared.Record("early.example", 1000);
+        cleared.Record("late.example", 5000);
+        cleared.Interacted("used.example", 6000);
+        cleared.ClearSince(5000);
+        Expect(cleared.WaitingCount() == 1 && !cleared.InteractedWith("used.example"), "cleared from a time on");
+        cleared.ClearSince(0);
+        Expect(!cleared.WaitingCount(), "cleared as a whole");
+        used.Remove("mail.example.com");
+        Expect(!used.InteractedWith("example.com") && used.WaitingCount() == 1, "a removed site leaves no record");
+    }
+    // Open in a tab, kept signed in, allowed cross-site cookies: the caller's hosts.
+    for (const char* why : { "open in a tab", "kept signed in", "allowed cross-site cookies" }) {
+        Bounces partly;
+        partly.Interacted("signedin.test", 6000);
+        partly.Interacted("gone.test", 6000);
+        partly.Interacted("before.test", 100);
+        partly.ClearSince(5000, { "www.signedin.test", "before.test", "never.test" }, 4999);
+        const auto left = partly.ToJSON();
+        Expect(partly.InteractedWith("signedin.test") && partly.InteractedWith("before.test"), "cleared: a site with data stays used");
+        Expect(!partly.InteractedWith("gone.test") && !partly.InteractedWith("never.test"), "cleared: a site without data goes, none is added");
+        Expect(left.dump().find("6000") == std::string::npos && left.dump().find("4999") != std::string::npos
+            && left.dump().find("100") != std::string::npos, "cleared: no time of the range stays");
+        Bounces bounced;
+        bounced.Record("example.com", 1000);
+        bounced.Record("tracker.example", 1000);
+        Expect(bounced.DueUnused(ripe - 1, { "mail.example.com" }).empty(), std::string("not before the time: ") + why);
+        Expect(bounced.DueUnused(ripe, { "mail.example.com" }) == std::vector<std::string>({ "tracker.example" }),
+            std::string("a site with a host ") + why + " stays, others go");
+        bounced.Forgotten("tracker.example");
+        Expect(bounced.WaitingCount() == 0 && bounced.InteractedWith("example.com") && bounced.DueUnused(ripe + 1, {}).empty(),
+            std::string("and counts as used from then on: ") + why);
+    }
+    // Other people's sites below a hosting suffix are not the same site.
+    {
+        Bounces hosted;
+        hosted.Interacted("me.github.io", 900);
+        Expect(hosted.Record("you.github.io", 1000), "another site of the same host");
+    }
+    // Records of older versions, by host.
+    {
+        const auto old = nlohmann::json { { "waiting", { { "login.example.com", 1000 }, { "example.org", 1000 }, { "t.tracker.example", 1000 }, { "plain.example", 1000 } } },
+            { "interacted", { { "example.com", 500 }, { "mail.example.org", 700 }, { "www.example.org", 600 } } } };
+        auto read = Bounces::FromJSON(old);
+        Expect(read.Due(ripe) == std::vector<std::string>({ "plain.example", "t.tracker.example" }), "a used site is not waited for");
+        Expect(read.InteractedWith("example.com") && read.InteractedWith("example.org"), "used hosts are used sites");
+        Expect(read.ToJSON()["interacted"] == nlohmann::json({ { "example.com", 500 }, { "example.org", 700 } }), "the latest use of any host counts");
+        auto visited = read;
+        visited.HostsToSites({ "tracker.example", "plain.example" });
+        Expect(visited.Due(ripe) == std::vector<std::string>({ "plain.example" }), "a host of a site in the history says too little about it");
+        read.HostsToSites({});
+        Expect(read.Due(ripe) == std::vector<std::string>({ "plain.example", "tracker.example" }), "a host becomes its site");
+        Expect(Bounces::FromJSON(read.ToJSON()).ToJSON() == read.ToJSON(), "converted once");
+    }
+
     Expect(QuitDataTypes({}) == 0 && QuitDataTypes({ "cache" }) == 2 && QuitDataTypes({ "cookies" }) == (1 | 4 | 8 | 16 | 32)
             && QuitDataTypes({ "history" }) == 32,
         "quit data types");
@@ -63,20 +134,20 @@ int main()
     // here until it is put in one list or the other.
     const std::set<std::string> perSite = { "history", "typedRedirects", "siteZoom", "trustedCertificates", "sitePermissions", "crossSiteCookieSites",
         "contentBlockingOff", "siteShields", "fingerprintingOff", "protocolHandlers", "declinedProtocolHandlers", "passwordNever",
-        "translation", "sinceLastVisit", "externalApplications", "closedSessions", "containerRules", "recentlyCleaned", "tabPreferences", "energySaver", "pageTweaks",
+        "translation", "sinceLastVisit", "externalApplications", "closedSessions", "containerRules", "recentlyCleaned", "tabPreferences", "energySaver", "pageTweaks", "localPageScripts",
         "mutedSites", "autoPictureInPicture", "darkPages", "darkPageSites", "startPages", "linkRouting", "liveFolders", "sentTabs" };
     const std::set<std::string> notPerSite = { "version", "windows", "tabs", "selected", "bookmarks", "bookmarkTree", "readingList", "homeURL",
-        "showBookmarksBar", "verticalTabs", "verticalTabsCollapsed", "verticalTabsWidth", "spaces", "spaceContainers", "compactMode", "showVpnButton", "spellingLanguage", "zoomTextOnly", "caretBrowsing", "reduceMotion", "increaseContrast",
+        "showBookmarksBar", "verticalTabs", "verticalTabsCollapsed", "verticalTabsWidth", "extensionSidebarWidth", "addressInSidebar", "pins", "pinsJoined", "spaces", "spaceThemes", "spaceThemesLost", "spaceContainers", "compactMode", "showVpnButton", "spellingLanguage", "zoomTextOnly", "caretBrowsing", "reduceMotion", "increaseContrast",
         "minimumFontSize", "overrideColors", "useWebsiteColors", "unloadWhenMemoryIsLow", "freezeHiddenTabs", "restoreSession", "recentTabOrder", "backgroundNotifications", "interfaceStyle",
         "startUnloaded", "closeWarnings", "blockNotificationRequests", "mouse", "memorySaver",
-        "customEngines", "openTabFirst", "searchEngine", "searchEngineFallback", "privateSearchEngine", "bangs", "bangsAI", "commandPicks", "shortcuts", "setupDone", "h264NoticeOff", "videoHelp", "userAgent", "unpinnedExtensions", "extensionActionAreas", "preventCrossSiteTracking", "httpsFirst", "contentBlocking",
+        "customEngines", "openTabFirst", "searchSuggestions", "searchEngine", "searchEngineFallback", "privateSearchEngine", "bangs", "bangsAI", "commandPicks", "shortcuts", "setupDone", "h264NoticeOff", "videoHelp", "userAgent", "unpinnedExtensions", "extensionActionAreas", "preventCrossSiteTracking", "httpsFirst", "contentBlocking",
         "contentBlockingNoticeShown", "fingerprintingProtection", "showPrivacyStats", "removeTrackingParameters",
-        "skipTrackingRedirects", "skipAMP", "forgetBounceTrackers", "forgetSitesOnClose", "clearOnQuit", "network",
-        "containerProxies", "mcp", "savePasswords", "autoFill", "autoFillAddresses", "formHistory", "spellChecking", "autoplay",
+        "skipTrackingRedirects", "skipAMP", "forgetBounceTrackers", "forgetSitesOnClose", "clearOnQuit", "clearFormsOnQuit", "network",
+        "containerProxies", "privateProxy", "mcp", "savePasswords", "suggestPasswords", "autoFill", "autoFillAddresses", "formHistory", "spellChecking", "autoplay",
         "webApps", "updates", "lockPrivateWindows", "lastClosedSessionID", "closePrivateWindows", "lockPrivateWindowsOnScreenSaver",
         "deviceAccess", "extensions", "fingerprintingBlendIn", "hardenedEverywhere", "hardenUnfamiliar", "httpsOnly", "preloadPages",
-        "recordDownloadOrigin", "shiftContextMenu", "selectionSearchButton", "hideToolbarWhileScrolling", "popUps", "vpnNetworkLock", "vpnTimeZoneLookup", "webrtcIPPolicy", "services", "webFonts",
-        "newTabContainer", "temporaryContainers" };
+        "recordDownloadOrigin", "downloadFolder", "askDownloadPlace", "askAfterCrash", "shiftContextMenu", "selectionSearchButton", "hideToolbarWhileScrolling", "pullToReload", "popUps", "smallWindowsAbove", "vpnNetworkLock", "trustLocalAuthorities", "vpnTimeZoneLookup", "webrtcIPPolicy", "services", "webFonts",
+        "newTabContainer", "temporaryContainers", "saves" };
     const auto directory = std::filesystem::temp_directory_path() / ("summit-forget-test-" + std::to_string(getpid()));
     std::filesystem::create_directories(directory);
     const auto path = directory / "profile.json";
@@ -174,6 +245,63 @@ int main()
         Expect(stats.ForgetSite("example.com") && !stats.ForgetSite("example.com"), "privacy statistics forget a site");
         const auto report = stats.MakeReport(1700000000, 10);
         Expect(report.trackers.size() == 1 && report.trackers[0].sites == 1, "tracker seen on the other site only");
+    }
+
+    // Clearing a time range goes by site (#1007).
+    {
+        const int64_t since = 1700000000, before = since - 100, within = since + 100;
+        auto page = [](const std::string& url, std::vector<int64_t> times) {
+            summit::PageRecord record { url, "" };
+            record.visits = int(times.size());
+            if (!times.empty()) record.visited = times.front();
+            for (auto time : times) record.visitTimes.push_back(time * 1000000);
+            return record;
+        };
+        std::vector<summit::PageRecord> history {
+            page("https://new.example.com/a", { within + 5, within }), page("https://old.example.net/", { within, before }),
+            page("https://split.example.org/now", { within }), page("https://www.example.org/then", { before }),
+            page("https://untouched.test/", { before }), page("https://keep.test/", { within }), page("https://untimed.test/", {}),
+            page("https://edge.test/", { since }), page("file:///tmp/a.html", { within }),
+        };
+        auto uses = UsesOf(history);
+        using Sites = std::vector<std::string>;
+        const std::set<std::string> kept { "www.keep.test" };
+        Expect(SitesToClearSince(uses, since, false, kept) == Sites { "edge.test", "example.com" }, "range: only sites first used within it");
+        Expect(SitesToClearSince(uses, since, true, kept) == Sites { "edge.test", "example.com", "example.net", "example.org" },
+            "range with the sites used before: those used within it, not the kept, untouched and untimed ones");
+        const auto recent = SitesToClearSince(uses, since, false, kept);
+        const auto includingOlder = SitesToClearSince(uses, since, true, kept);
+        Expect(!ClearsPermission(recent, "https://old.example.net"), "range keeps older grants");
+        Expect(ClearsPermission(includingOlder, "https://old.example.net"), "opt-in removes older grants");
+        Expect(ClearsPermission(includingOlder, "https://kept.test https://www.example.org"), "embedded origin selected");
+        Expect(ClearsPermission(recent, "https://new.example.com https://other.test"), "top-level origin selected");
+        Expect(!ClearsPermission(includingOlder, "https://keep.test"), "kept grants survive opt-in");
+        // A visit in a different container still counts when clearing every store.
+        auto combined = uses;
+        AddUsesOf(combined, { page("https://work.example.com/", { before }), page("https://edge.test/", {}),
+            page("https://only-work.test/", { within }) });
+        Expect(SitesToClearSince(combined, since, false, kept) == Sites { "only-work.test" },
+            "range: earlier and untimed visits in a separate history protect shared sites");
+        Expect(combined.at("example.com").last == within + 5, "range: adding an older history keeps the latest visit");
+        // A cookie set before the range shows an earlier use after the history
+        // was cleared; one of an unknown date may be as old.
+        uses["example.com"].At(before);
+        uses["edge.test"].At(0);
+        Expect(SitesToClearSince(uses, since, false, kept).empty(), "range: an older cookie, or one without a date, keeps the site");
+        // Another site's content: cookies, but no visit. And data only.
+        uses["frame.test"].At(within);
+        uses["data.test"];
+        Expect(SitesToClearSince(uses, since, false, kept) == Sites { "frame.test" }, "range: a site known by its cookies; of data alone nothing is known");
+        Expect(SitesToClearSince(uses, since, true, { })
+                == Sites { "data.test", "edge.test", "example.com", "example.net", "example.org", "frame.test", "keep.test" },
+            "range with the sites used before: data of which nothing is known goes too");
+        // More visits than times are kept for: the first one's is not known.
+        std::vector<int64_t> many;
+        for (int64_t i = 0; i < 128; ++i) many.push_back(within + 200 - i);
+        history = { page("https://often.test/", many) };
+        Expect(SitesToClearSince(UsesOf(history), since, false, { }) == Sites { "often.test" }, "range: all visits known");
+        history[0].visits = 300;
+        Expect(SitesToClearSince(UsesOf(history), since, false, { }).empty(), "range: visits whose times are gone");
     }
 
     if (failures) {

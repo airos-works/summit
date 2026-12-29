@@ -1,0 +1,46 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>SVG presentation attributes</title>
+<style>
+.override circle { r: 4px; fill: blue !important }
+</style>
+<h1>SVG presentation attributes</h1>
+<p>Median time over nine batches to resolve style for 3,000 SVG shapes.
+Each batch reveals an existing group and reads the last shape's computed
+style. Lower is faster.</p>
+<pre>Running…</pre>
+<svg width="400" height="180" xmlns="http://www.w3.org/2000/svg"></svg>
+<script>
+"use strict";
+const svg = document.querySelector("svg");
+const results = {};
+const circle = i => '<circle cx="' + i % 400 + '" cy="' + i % 180 + '" r="2" fill="red"/>';
+const cases = {
+    circles: circle,
+    bars: i => '<rect x="' + i % 400 + '" y="10" width="2" height="' + i % 170 + '" fill="red"/>',
+    paths: i => '<path d="M0 0 L' + i % 400 + ' ' + i % 180 + '" stroke="red"/>',
+    override: circle
+};
+for (const [name, shape] of Object.entries(cases)) {
+    svg.innerHTML = '<g class="' + name + '">' + Array.from({length: 3000}, (_, i) => shape(i)).join("") + '</g>';
+    const group = svg.firstElementChild;
+    const last = group.lastElementChild;
+    const times = [];
+    for (let batch = 0; batch < 9; ++batch) {
+        group.style.display = "none";
+        svg.getBoundingClientRect();
+        const start = performance.now();
+        group.style.display = "";
+        const style = getComputedStyle(last);
+        const color = name === "paths" ? style.stroke : style.fill;
+        times.push(performance.now() - start);
+        if (color !== (name === "override" ? "rgb(0, 0, 255)" : "rgb(255, 0, 0)"))
+            throw new Error(name + " unexpected color " + color);
+    }
+    results[name] = times.sort((a, b) => a - b)[4];
+}
+svg.remove();
+document.querySelector("pre").textContent = Object.entries(results)
+    .map(([name, ms]) => name + "  " + ms.toFixed(2) + " ms").join("\n");
+document.title = JSON.stringify(results);
+</script>

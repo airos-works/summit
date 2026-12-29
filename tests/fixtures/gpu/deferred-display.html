@@ -1,0 +1,90 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Checking remote WebGL</title>
+<style>
+  body { margin: 0; background: #123; color: white; }
+  canvas { width: 240px; height: 160px; display: inline-block; vertical-align: top; }
+  button, pre { margin: 12px; }
+</style>
+<canvas id="gl" width="720" height="480"></canvas>
+<canvas id="cpu" width="720" height="480"></canvas>
+<canvas id="draw" width="720" height="480"></canvas>
+<p><button disabled>Draw accelerated 2D canvas</button></p>
+<pre></pre>
+<script>
+// With SUMMIT_GPU_PROCESS_COMPOSITING=1 and remote WebGL, the first two
+// rectangles should appear without a local EGL display. The button adds a
+// canvas that needs a local context when using the web process for 2D.
+const statusText = document.querySelector("pre");
+const button = document.querySelector("button");
+function fail(error) {
+    document.title = "FAIL";
+    statusText.textContent = String(error);
+}
+function draw2D(id, options, color, expected) {
+    const canvas = document.getElementById(id);
+    const context = canvas.getContext("2d", options);
+    context.fillStyle = color;
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    if (context.getImageData(60, 60, 1, 1).data.some((value, i) => Math.abs(value - expected[i]) > 1))
+        throw new Error(id + " returned the wrong pixel");
+}
+function drawWebGL(canvas) {
+    const context = canvas.getContext("webgl2", { antialias: false });
+    if (!context)
+        throw new Error("WebGL 2 unavailable");
+    context.clearColor(0, 1, 0, 1);
+    context.clear(context.COLOR_BUFFER_BIT);
+    const pixel = new Uint8Array(4);
+    context.readPixels(0, 0, 1, 1, context.RGBA, context.UNSIGNED_BYTE, pixel);
+    // Summit's fingerprinting protection can change a channel by one.
+    if (pixel.some((value, i) => Math.abs(value - [0, 255, 0, 255][i]) > 1) || context.getError())
+        throw new Error("WebGL readback failed " + pixel.join());
+}
+const painted = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+async function check() {
+    drawWebGL(document.getElementById("gl"));
+    draw2D("cpu", { willReadFrequently: true }, "blue", [0, 0, 255, 255]);
+    const source = `
+        const canvas = new OffscreenCanvas(320, 180);
+        (${drawWebGL})(canvas);
+        const image = canvas.transferToImageBitmap();
+        postMessage(image, [image]);`;
+    const url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
+    const worker = new Worker(url);
+    try {
+        const image = await new Promise((resolve, reject) => {
+            const timeout = setTimeout(() => reject(new Error("Worker timed out")), 15000);
+            worker.onmessage = event => { clearTimeout(timeout); resolve(event.data); };
+            worker.onerror = event => { clearTimeout(timeout); reject(new Error(event.message)); };
+        });
+        const context = document.getElementById("cpu").getContext("2d");
+        context.drawImage(image, 0, 0);
+        image.close();
+        const snapshot = await createImageBitmap(context.canvas, 0, 0, 320, 180);
+        context.drawImage(snapshot, 320, 0);
+        snapshot.close();
+        if (context.getImageData(380, 60, 1, 1).data.some((value, i) => Math.abs(value - [0, 255, 0, 255][i]) > 1))
+            throw new Error("Worker WebGL snapshot failed");
+        draw2D("cpu", { willReadFrequently: true }, "blue", [0, 0, 255, 255]);
+    } finally {
+        worker.terminate();
+        URL.revokeObjectURL(url);
+    }
+    await painted();
+    document.title = "Ready";
+    statusText.textContent = "Green and blue";
+    button.disabled = false;
+    button.onclick = async () => {
+        try {
+            draw2D("draw", {}, "yellow", [255, 255, 0, 255]);
+            await painted();
+            statusText.textContent = "Green, blue and yellow";
+            document.title = "PASS";
+        } catch (error) {
+            fail(error);
+        }
+    };
+}
+check().catch(fail);
+</script>

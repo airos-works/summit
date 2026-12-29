@@ -3,15 +3,20 @@
 // SummitExtensionsWPE.cpp, the WPE counterpart of BWebKitContext's extension
 // methods) and the shared catalog of installed extensions (core/ExtensionCatalog,
 // as air/OS's Summit keeps it). Kotlin: works.airos.summit.extensions.ExtensionsNative.
+#include "AppNetwork.h"
+#include "core/BlockingRules.h"
 #include "core/ExtensionCatalog.h"
 #include "core/ExtensionIdentity.h"
 #include "core/ExtensionManagement.h"
 #include "core/ExtensionPackage.h"
+#include "core/ExtensionShortcut.h"
 #include "core/NetworkSettings.h"
+#include "core/RequestRoute.h"
 #include "core/ExtensionStore.h"
 #include "core/ExtensionStoreDownload.h"
 #include "core/ExtensionUpdate.h"
 #include "core/ExtensionUpdateCheck.h"
+#include "core/LinkPrivacy.h"
 #include <ctime>
 #include <map>
 #include "core/StoreOffer.h"
@@ -165,6 +170,84 @@ void* EngineSymbol(const char* name)
 SUMMIT_EXT_JNI(jstring, startupURL)(JNIEnv* env, jclass, jstring manifest)
 {
     return ToJava(env, summit::ExtensionStartupURL(json::parse(ToString(env, manifest), nullptr, false)));
+}
+
+// core/BlockingRules.h: rules that the engine still compiles (#1072, #1213).
+static std::vector<std::string> Strings(JNIEnv* env, jstring list)
+{
+    std::vector<std::string> result;
+    if (const auto items = json::parse(ToString(env, list), nullptr, false); items.is_array())
+        for (const auto& item : items)
+            if (item.is_string())
+                result.push_back(item.get<std::string>());
+    return result;
+}
+
+SUMMIT_EXT_JNI(jboolean, mayHaveBlockingRules)(JNIEnv* env, jclass, jstring permissions)
+{
+    return summit::MayHaveBlockingRules(Strings(env, permissions));
+}
+
+SUMMIT_EXT_JNI(jstring, blockingSoonText)(JNIEnv* env, jclass, jstring names, jint delay)
+{
+    return ToJava(env, summit::BlockingSoonText(Strings(env, names), static_cast<summit::BlockingDelay>(delay)));
+}
+
+// sinceLoaded: -1 while the extension is still loading. compiling: 1 or 0, and -1 when the engine does not say.
+static summit::RulesProgress Progress(jlong sinceStart, jlong sinceLoaded, jint compiling)
+{
+    summit::RulesProgress progress { sinceStart };
+    if (sinceLoaded >= 0)
+        progress.sinceLoadedMs = sinceLoaded;
+    if (compiling >= 0)
+        progress.compiling = compiling > 0;
+    return progress;
+}
+
+SUMMIT_EXT_JNI(jboolean, pagesWaitForRules)(JNIEnv*, jclass, jlong sinceStart, jlong sinceLoaded, jint compiling)
+{
+    return summit::PagesWaitForRules(Progress(sinceStart, sinceLoaded, compiling));
+}
+
+// Why it does not block yet (summit::BlockingDelay). The notice names the extensions with the smallest number.
+SUMMIT_EXT_JNI(jint, blockingDelay)(JNIEnv*, jclass, jlong sinceStart, jlong sinceLoaded, jint compiling)
+{
+    return static_cast<jint>(summit::BlockingDelayOf(Progress(sinceStart, sinceLoaded, compiling)));
+}
+
+// What the time from one look at the rules to the next counts (summit::RulesClock).
+SUMMIT_EXT_JNI(jlong, rulesTurn)(JNIEnv*, jclass, jlong last, jlong now)
+{
+    return summit::RulesClock(last).Look(now);
+}
+
+SUMMIT_EXT_JNI(jlong, blockingNoticeAfter)(JNIEnv*, jclass)
+{
+    return summit::kBlockingNoticeAfterMs;
+}
+
+// Rules that are not in force, and will not be (#1276): the engine's words, one of each for every extension.
+SUMMIT_EXT_JNI(jstring, blockingFaultText)(JNIEnv* env, jclass, jstring names, jstring faults, jbooleanArray earlier)
+{
+    const auto extensions = Strings(env, names), reasons = Strings(env, faults);
+    std::vector<jboolean> apply(env->GetArrayLength(earlier));
+    env->GetBooleanArrayRegion(earlier, 0, static_cast<jsize>(apply.size()), apply.data());
+    std::vector<summit::BlockingFault> all;
+    for (size_t i = 0; i < extensions.size() && i < reasons.size() && i < apply.size(); ++i)
+        all.push_back({ extensions[i], summit::ParseRulesFault(reasons[i]), apply[i] == JNI_TRUE });
+    return ToJava(env, summit::BlockingFaultText(all));
+}
+
+SUMMIT_EXT_JNI(jstring, blockingFaultReason)(JNIEnv* env, jclass, jstring fault, jboolean earlier)
+{
+    return ToJava(env, summit::BlockingFaultReason({ { }, summit::ParseRulesFault(ToString(env, fault)), earlier == JNI_TRUE }));
+}
+
+// Whether a tab at url shows the page an extension sets for the start: it, or another one of its site.
+SUMMIT_EXT_JNI(jboolean, isStartupPage)(JNIEnv* env, jclass, jstring url, jstring startupURL)
+{
+    const auto shown = ToString(env, url), page = ToString(env, startupURL);
+    return shown == page || summit::linkprivacy::SameSite(shown, page);
 }
 
 SUMMIT_EXT_JNI(jboolean, mayOverrideStartup)(JNIEnv* env, jclass)
@@ -606,6 +689,20 @@ SUMMIT_EXT_JNI(jstring, siteAccessMode)(JNIEnv* env, jclass, jstring requestedJs
     return ToJava(env, summit::ExtensionSiteAccessMode(StringList(env, requestedJson), StringList(env, grantedJson)));
 }
 
+// What a permission lets an extension do, in words; its name when there are none.
+SUMMIT_EXT_JNI(jstring, permissionText)(JNIEnv* env, jclass, jstring permission)
+{
+    const auto name = ToString(env, permission);
+    const char* words = summit::ExtensionPermissionDescription(name.c_str());
+    return ToJava(env, words ? std::string(words) : summit::ExtensionDisplayText(name));
+}
+
+// Text of an extension in Summit's own words: nothing in it turns their direction or breaks the line.
+SUMMIT_EXT_JNI(jstring, displayText)(JNIEnv* env, jclass, jstring text)
+{
+    return ToJava(env, summit::ExtensionDisplayText(ToString(env, text)));
+}
+
 // The patterns to grant for a host the person typed (JSON array, empty when
 // the extension does not ask for it; core ExtensionSiteGrantPatterns).
 SUMMIT_EXT_JNI(jstring, siteGrantPatterns)(JNIEnv* env, jclass, jstring requestedJson, jstring host)
@@ -687,8 +784,10 @@ SUMMIT_EXT_JNI(jboolean, setPageZoom)(JNIEnv*, jclass, jlong webView, jdouble zo
 
 // proxy.settings (#329, #399): the controlling extension's value (Chrome's or Firefox's, core/NetworkSettings'
 // ProxyFromExtension) applied to a network session (WebContext's handle); "" gives the session back its default (the
-// system's). Returns "" or why the value cannot be followed (the session keeps its proxy then).
-SUMMIT_EXT_JNI(jstring, applyProxy)(JNIEnv* env, jclass, jlong session, jstring valueJson)
+// system's). unknown: the real one comes later; the session gets a proxy that nobody answers at until then, as it does
+// with a proxy script in the profile, which the engine does not run here. Returns "" or why the value cannot be
+// followed (the session keeps its proxy then).
+SUMMIT_EXT_JNI(jstring, applyProxy)(JNIEnv* env, jclass, jlong session, jstring valueJson, jboolean unknown, jboolean privateTab)
 {
     using SettingsNew = void* (*)(const char*, const char* const*);
     using AddForScheme = void (*)(void*, const char*, const char*);
@@ -702,16 +801,17 @@ SUMMIT_EXT_JNI(jstring, applyProxy)(JNIEnv* env, jclass, jlong session, jstring 
         return ToJava(env, "the engine cannot set proxies");
     // WebKitNetworkProxyMode.
     constexpr int modeDefault = 0, modeNoProxy = 1, modeCustom = 2;
-    auto text = ToString(env, valueJson);
-    std::optional<summit::network::ProxySettings> proxy;
-    if (text.empty()) {
-        // No extension controls it: Settings › Proxy (#484), the system's unless the person chose one.
-        std::lock_guard lock(gLock);
-        proxy = gProfile.network.proxy;
-    } else
-        proxy = summit::network::ProxyFromExtension(json::parse(text, nullptr, false));
+    // Without an extension's: Settings › Proxy (#484), the system's unless the person chose one.
+    const auto proxy = summit::android::SessionProxy(ToString(env, valueJson), privateTab);
     if (!proxy)
-        return ToJava(env, "PAC scripts and automatic detection are not supported");
+        return ToJava(env, "it names no proxy, or a script or a detection, which are not followed");
+    if (unknown || proxy->mode == "pac") {
+        const char* local[] = { "localhost", "127.0.0.1", "::1", nullptr };
+        void* held = settingsNew(summit::network::kNoRoute, local);
+        setProxy(reinterpret_cast<void*>(session), modeCustom, held);
+        settingsFree(held);
+        return ToJava(env, "");
+    }
     if (proxy->mode == "none" || proxy->mode == "system" || !proxy->Manual()) {
         setProxy(reinterpret_cast<void*>(session), proxy->mode == "none" ? modeNoProxy : modeDefault, nullptr);
         return ToJava(env, "");

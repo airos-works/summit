@@ -16,7 +16,8 @@ public:
     const std::vector<live::Folder>& folders() const { return app.profile.liveFolders; }
     const live::Folder* find(const std::string& id) const;
     // None in private and Tor windows.
-    const std::vector<live::Folder>& foldersFor(const Window&) const;
+    // Those of the space on show.
+    std::vector<live::Folder> foldersFor(const Window&) const;
     const live::State& state(const std::string& id) const;
     // What to say instead of rows, or below them; empty for nothing.
     std::string message(const live::Folder&) const;
@@ -25,6 +26,7 @@ public:
     void remove(const std::string& id);
     void setCollapsed(const std::string& id, bool);
     void refresh(const std::string& id);
+    void tell(); // the windows: their folders changed
     // Selects the tab that shows it, else opens one.
     void open(Window&, const std::string& url, bool background = false);
     // Makes the window's list once there is a folder for it.
@@ -36,7 +38,6 @@ public:
 
 private:
     void ask(const live::Folder&);
-    void tell();
     bool visible(const live::Folder&) const;
     void schedule();
     Application& app;

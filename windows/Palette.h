@@ -1,6 +1,8 @@
 #pragma once
 
 #include "Browser.h"
+#include "core/AddressField.h"
+#include "core/SearchSuggest.h"
 #include "core/SiteSearch.h"
 
 // The list under the address field: pages, open tabs, searches, !bangs,
@@ -18,8 +20,13 @@ struct PaletteRow {
     std::string engine, command, result;
     // Tab's search of one site: what it is entered with.
     std::string site;
-    // Enter does this without choosing it first.
+    // Enter does this without choosing it first (AddressRow::enter).
     bool first = false;
+    // The first row, "Go to": what Enter makes of the text, or the completed address.
+    bool typed = false;
+    std::string address;
+    // What it is in the shared order (core/AddressField.h).
+    AddressRow::What what = AddressRow::What::Page;
     bool page() const { return kind == Kind::Page || kind == Kind::Bookmark || kind == Kind::Site || kind == Kind::Create; }
 };
 
@@ -40,7 +47,8 @@ public:
     // Escape: whether the list was there to be closed.
     bool escape();
     // Enter in the field.
-    void accept(Where);
+    // word: www. and .com around one word (Ctrl+Enter).
+    void accept(Where, bool word = false);
     void draw(const DRAWITEMSTRUCT&);
     int rowHeight() const;
 
@@ -51,6 +59,10 @@ public:
     bool backspace();
     void leaveSite();
 
+    // The search engine's suggestions (SearchSuggestions.cpp): what is known
+    // of them goes, as with the history.
+    void forgetSearches();
+
     HWND list = nullptr;
     std::vector<PaletteRow> rows;
     bool composing = false;
@@ -60,11 +72,19 @@ private:
     static LRESULT CALLBACK fieldProc(HWND, UINT, WPARAM, LPARAM, UINT_PTR, DWORD_PTR);
     bool enterSite(const std::string& typed);
     void build(bool complete);
+    PaletteRow row(const AddressRow&) const;
     void show();
+    void place();
+    void addToList(const PaletteRow&, int at = -1);
+    void suggestSearches(AddressMatches&);
+    void stopSearches();
+    bool askSearches(UINT_PTR timer);
+    void searchesArrived(uint64_t request, int status, const std::string& body, int64_t retryAfter);
+    PaletteRow searchRow(const Suggestion&) const;
     void select(int);
     void choose(int, Where);
     void go(const std::string& text, Where);
-    void open(const std::string& url, Where, bool typed, const std::string& title = {});
+    void open(const std::string& url, Where, bool typed, const std::string& title = {}, const std::string& http = {});
     void run(const std::string& command);
 
     Window& window;
@@ -72,5 +92,9 @@ private:
     Autofill fill;
     int selected = -1, hovered = -1;
     POINT pointer { -1, -1 };
+    SearchSuggestions searches;
+    SearchEngine askedEngine;
+    uint64_t question = 0;
+    std::shared_ptr<Palette*> alive = std::make_shared<Palette*>(this);
 };
 }

@@ -1,6 +1,7 @@
 // The debugging server's tools on Windows (docs/mcp.md, #738), named as on
 // Linux. They run on the server's threads; mcpx::sync and onMainWait take the
 // steps that need the browser to its main thread.
+#include "Processes.h"
 #include "Mcp.h"
 #include "Extensions.h"
 #include "Script.h"
@@ -45,7 +46,11 @@ Json describe(const Tab& tab)
     Json info { { "id", tabName(tab) }, { "url", tab.record.url }, { "title", utf8(label(tab)) }, { "selected", window.tab() == &tab },
         { "loading", tab.loading }, { "pinned", entry && entry->pinned }, { "audio", tab.audible }, { "muted", tab.muted },
         { "zoom", tab.zoom }, { "reader", tab.readerActive }, { "has_page", tab.page != nullptr }, { "on_screen", window.onScreen(tab) && !window.minimized } };
-    if (tab.failed) info["error"] = utf8(tab.error);
+    if (window.spacesOn()) {
+        info["space"] = window.spaceOf(tab).id;
+        info["in_strip"] = window.inStrip(tab);
+    }
+    if (tab.failed) info["error"] = utf8(tab.failureText());
     if (tab.page) info["web_process"] = WKPageGetProcessIdentifier(tab.page);
     if (tab.loading) info["progress"] = tab.progress;
     if (entry && entry->pinned) info["pin_target"] = tab.pinTarget;
@@ -76,7 +81,8 @@ std::string addressFor(const Window& window, const std::string& text)
     const auto address = window.resolve(typed);
     if (address.url.empty()) throw ToolError(address.error.empty() ? "That is no address." : address.error);
     if (address.url.starts_with("javascript:")) throw ToolError("Use evaluate for scripts.");
-    return address.url;
+    std::string ignored;
+    return window.typedAddress(address, ignored);
 }
 
 void load(Tab& tab, const std::string& url)
@@ -89,7 +95,7 @@ Window* windowWith(int64_t id)
 {
     for (const auto& window : Application::shared->windows)
         if (window->id == id && !window->closing) {
-            if (!reachable(*window)) throw ToolError("That window is private (Preferences > Developer).");
+            if (!reachable(*window)) throw ToolError("That window is private (Settings > Developer).");
             return window.get();
         }
     throw ToolError("There is no window " + std::to_string(id) + " (tabs lists them).");
@@ -112,16 +118,29 @@ void addTabTools(mcp::Server& server)
     } });
 
     server.Add({ "tabs", "The windows and their tabs: ids (\"WINDOW.TAB\" for the other tools), addresses, titles, loading, the shown tab. "
-                         "Private windows only when Preferences > Developer allows them.", Schema(), [](const Json&) {
+                         "Private windows only when Settings > Developer allows them.", Schema(), [](const Json&) {
         return ToolResult::Data(sync([] {
             const auto* front = frontWindow();
             Json windows = Json::array();
             for (const auto& window : Application::shared->windows) {
                 if (!reachable(*window)) continue;
                 Json tabs = Json::array();
-                for (const auto& tab : window->tabs) tabs.push_back(describe(*tab));
+                for (const auto& tab : window->tabs) tabs.push_back(reachable(*tab) ? describe(*tab) : Json { { "id", tabName(*tab) }, { "offTheRecord", true } });
+                // Pinned tabs that this window has not used yet: a tool that names one makes its tab.
+                if (window->pinsOn())
+                    for (const auto& place : window->app.placedPins())
+                        if (const auto item = window->listed(window->pinKey(place.id)); item.key && !item.tab && !item.url.empty())
+                            tabs.push_back({ { "id", std::to_string(window->id) + "." + std::to_string(item.key) }, { "url", item.url }, { "title", utf8(item.title) },
+                                { "selected", false }, { "loading", false }, { "pinned", true }, { "pin_target", item.url }, { "has_page", false }, { "on_screen", false } });
                 Json entry { { "id", window->id }, { "private", window->privateMode }, { "tor", window->tor }, { "active", window.get() == front }, { "tabs", std::move(tabs) } };
-                if (window->preview.tab) entry["preview"] = { { "url", window->preview.tab->record.url }, { "title", window->preview.tab->record.title } };
+                if (window->preview.tab && reachable(*window->preview.tab)) entry["preview"] = { { "url", window->preview.tab->record.url }, { "title", window->preview.tab->record.title } };
+                if (window->spacesOn()) {
+                    Json spaces = Json::array();
+                    for (const auto& each : Application::shared->spaces())
+                        spaces.push_back({ { "id", each.id }, { "name", each.space.name }, { "icon", each.space.icon }, { "color", each.space.color },
+                            { "active", each.id == window->activeSpace().id } });
+                    entry["spaces"] = std::move(spaces);
+                }
                 windows.push_back(std::move(entry));
             }
             return windows;
@@ -157,7 +176,7 @@ void addTabTools(mcp::Server& server)
         }, false });
 
     server.Add({ "open_window", "Opens a new window, with an address.",
-        Schema().String("url", "The address.").Boolean("private", "A private window (only when Preferences > Developer allows them).")
+        Schema().String("url", "The address.").Boolean("private", "A private window (only when Settings > Developer allows them).")
             .Boolean("tor", "A private window with Tor (as private)."),
         [](const Json& arguments) {
             const auto text = StringArgument(arguments, "url");
@@ -165,7 +184,7 @@ void addTabTools(mcp::Server& server)
             return ToolResult::Data(sync([=] {
                 auto& app = *Application::shared;
                 if (hidden && !app.profile.mcpPrivateWindows)
-                    throw ToolError("Private windows are left to the person (Preferences > Developer, Also in private and Tor windows).");
+                    throw ToolError("Private windows are left to the person (Settings > Developer, Also in private and Tor windows).");
                 auto* window = app.open(hidden, nullptr, tor);
                 if (!window || !window->tab()) throw ToolError("The window could not be opened.");
                 if (!text.empty()) load(*window->tab(), addressFor(*window, text));
@@ -188,14 +207,14 @@ void addTabTools(mcp::Server& server)
                 else if (!page && !tab.failed) throw ToolError(kNoPage);
                 else if (action == "back" || action == "forward") {
                     const bool back = action == "back";
-                    if (!page || !(back ? WKPageCanGoBack(page) : WKPageCanGoForward(page))) throw ToolError("There is no page to go " + action + " to.");
-                    if (back) WKPageGoBack(page);
+                    if (!page || !(back ? tab.canGoBack() : WKPageCanGoForward(page))) throw ToolError("There is no page to go " + action + " to.");
+                    if (back && tab.coversPage()) tab.leaveWarning();
+                    else if (back) WKPageGoBack(page);
                     else WKPageGoForward(page);
                 } else if (action == "stop") {
-                    if (page) WKPageStopLoading(page);
+                    tab.stop();
                 } else if (tab.failed) load(tab, tab.record.url);
-                else if (action == "reload") WKPageReload(page);
-                else WKPageReloadFromOrigin(page);
+                else tab.reload(action != "reload", LoadStart::Page);
                 return Json(tab.id);
             }).get<int64_t>();
             // The load starts on the main thread; then it is waited for.
@@ -845,64 +864,6 @@ void addPictureTools(mcp::Server& server)
 }
 
 // ---- The browser and its processes ----
-
-struct Process {
-    DWORD id = 0, parent = 0, threads = 0;
-    std::string name;
-};
-
-struct CloseIt {
-    void operator()(HANDLE handle) const { if (handle && handle != INVALID_HANDLE_VALUE) CloseHandle(handle); }
-};
-using Handle = std::unique_ptr<void, CloseIt>;
-
-uint64_t ticks(FILETIME time) { return uint64_t(time.dwHighDateTime) << 32 | time.dwLowDateTime; }
-
-// Kernel and user time, in units of 100 ns.
-uint64_t processTime(HANDLE process, uint64_t* created = nullptr)
-{
-    FILETIME start {}, end {}, kernel {}, user {};
-    if (!process || !GetProcessTimes(process, &start, &end, &kernel, &user)) return 0;
-    if (created) *created = ticks(start);
-    return ticks(kernel) + ticks(user);
-}
-
-Handle openProcess(DWORD id) { return Handle(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, id)); }
-
-// Summit, and every process it and they started.
-std::vector<Process> processes()
-{
-    std::vector<Process> all, ours;
-    const Handle snapshot(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0));
-    PROCESSENTRY32W entry { sizeof(entry) };
-    if (snapshot.get() != INVALID_HANDLE_VALUE)
-        for (auto more = Process32FirstW(snapshot.get(), &entry); more; more = Process32NextW(snapshot.get(), &entry))
-            all.push_back({ entry.th32ProcessID, entry.th32ParentProcessID, entry.cntThreads, utf8(entry.szExeFile) });
-    for (const auto& process : all) if (process.id == GetCurrentProcessId()) ours.push_back(process);
-    for (size_t i = 0; i < ours.size(); ++i) {
-        uint64_t parentStart = 0;
-        processTime(openProcess(ours[i].id).get(), &parentStart);
-        for (const auto& process : all) {
-            if (process.parent != ours[i].id || std::ranges::find(ours, process.id, &Process::id) != ours.end()) continue;
-            // A number that was used again is not the parent's.
-            uint64_t start = 0;
-            processTime(openProcess(process.id).get(), &start);
-            if (start >= parentStart) ours.push_back(process);
-        }
-    }
-    return ours;
-}
-
-const char* role(const Process& process)
-{
-    if (process.id == GetCurrentProcessId()) return "browser";
-    if (process.name == "WebKitWebProcess.exe") return "web";
-    if (process.name == "WebKitNetworkProcess.exe") return "network";
-    if (process.name == "WebKitGPUProcess.exe") return "gpu";
-    if (process.name == "tor.exe" || process.name == "lyrebird.exe") return "tor";
-    if (process.name == "summit-rclone.exe") return "sync";
-    return "other";
-}
 
 Json memoryOf(HANDLE process)
 {

@@ -46,6 +46,10 @@ void Containers::Sync(const std::shared_ptr<BWebKitContext>& profile)
     } else contexts.clear();
     std::lock_guard lock(fLock);
     // Contexts of removed containers go when their last tab closes.
+    if (profile) {
+        fNames.clear();
+        for (const auto& container : list) fNames[container.id] = container.name;
+    }
     fList = std::move(list);
     fContexts = std::move(contexts);
 }
@@ -95,6 +99,8 @@ std::optional<StoreRequests::Request> StoreRequests::Reply(const BMessage& messa
     const char* site = nullptr;
     for (int32 i = 0; message.FindString("site", i, &site) == B_OK; ++i)
         request->sizes[site] += message.GetUInt64("size", i, 0);
+    for (int32 i = 0; message.FindString("cookieDomain", i, &site) == B_OK; ++i)
+        request->cookies.emplace_back(site, message.GetInt64("cookieDate", i, 0));
     if (--request->remaining > 0) return std::nullopt;
     return *request;
 }
@@ -164,6 +170,18 @@ bool Containers::RoutedNavigation(const BMessenger& view, bool userStarted, bool
     }
     return true;
 }
+void Containers::NoteView(const BMessenger& view, uint32 container)
+{
+    std::lock_guard lock(fLock);
+    if (container) fViews[view] = container;
+    else fViews.erase(view);
+}
+uint32 Containers::ContainerOf(const BMessenger& view) const
+{
+    std::lock_guard lock(fLock);
+    const auto found = fViews.find(view);
+    return found == fViews.end() ? 0 : found->second;
+}
 void Containers::ForgetRouted(const BMessenger& view)
 {
     std::lock_guard lock(fLock);
@@ -185,5 +203,19 @@ std::optional<ContainerInfo> Containers::Find(uint32 id) const
     std::lock_guard lock(fLock);
     for (const auto& container : fList) if (container.id == id) return container;
     return std::nullopt;
+}
+uint32 ContainerNumberOf(const std::string& name)
+{
+    auto& containers = Containers::Shared();
+    std::lock_guard lock(containers.fLock);
+    for (const auto& [id, each] : containers.fNames) if (each == name && !containers.fTemporary.contains(id)) return id;
+    return 0;
+}
+std::string ContainerNameOf(uint32 id)
+{
+    auto& containers = Containers::Shared();
+    std::lock_guard lock(containers.fLock);
+    const auto found = containers.fNames.find(id);
+    return found == containers.fNames.end() || containers.fTemporary.contains(id) ? std::string() : found->second;
 }
 } // namespace summit

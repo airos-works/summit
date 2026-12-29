@@ -30,6 +30,11 @@ PAGE = """<!doctype html><meta charset=utf-8>
 class Handler(BaseHTTPRequestHandler):
     ids = itertools.count(1)
 
+    def setup(self):
+        # Record speculative connections too, even if no request follows.
+        print("Connection", flush=True)
+        super().setup()
+
     def do_GET(self):
         if self.path not in ('/', '/ask', '/check'):
             return self.send_error(404)
@@ -55,10 +60,17 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('cert')
-    parser.add_argument('key')
+    parser.add_argument('cert', nargs='?')
+    parser.add_argument('key', nargs='?')
+    parser.add_argument('--listed', action='store_true', help='HTTP on 127.0.0.2 for the before-contact test')
     parser.add_argument('--port', type=int, default=8931)
     args = parser.parse_args()
+    if args.listed:
+        with ThreadingHTTPServer(('127.0.0.2', args.port), Handler) as server:
+            server.serve_forever()
+        raise SystemExit
+    if not args.cert or not args.key:
+        parser.error('Supply CERT KEY for the HTTPS test or use --listed')
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(args.cert, args.key)
     with ThreadingHTTPServer(('127.0.0.1', args.port), Handler) as server:

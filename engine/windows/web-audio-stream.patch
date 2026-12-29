@@ -1,0 +1,21 @@
+diff --git a/Source/WebCore/Modules/webaudio/MediaStreamAudioSource.cpp b/Source/WebCore/Modules/webaudio/MediaStreamAudioSource.cpp
+--- a/Source/WebCore/Modules/webaudio/MediaStreamAudioSource.cpp
++++ b/Source/WebCore/Modules/webaudio/MediaStreamAudioSource.cpp
+@@ -37,7 +37,7 @@
+ #include <wtf/RunLoop.h>
+ #endif
+ 
+-#if PLATFORM(HAIKU)
++#if PLATFORM(HAIKU) || (PLATFORM(WIN) && USE(SUMMIT))
+ #include "AudioBus.h"
+ #include "AudioChannel.h"
+ #include "HaikuAudioData.h"
+@@ -188,7 +188,7 @@
+ }
+ #endif
+ 
+-#if PLATFORM(HAIKU)
++#if PLATFORM(HAIKU) || (PLATFORM(WIN) && USE(SUMMIT))
+ // MediaStreamAudioDestinationNode: the context's output as interleaved float
+ // (HaikuAudioData), the format of every Haiku audio source.
+ void MediaStreamAudioSource::consumeAudio(AudioBus& bus, size_t numberOfFrames)

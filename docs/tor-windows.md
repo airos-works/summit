@@ -125,6 +125,12 @@ network process ignores prefetch requests from the session. In the engine
   prevention, fingerprinting protection and the content blocker (at least
   Standard) on for every site, with no exceptions; the shield panel cannot
   turn them off. Location is refused outright.
+- **HTTPS-Only** (#343): an http address, typed, followed or redirected to,
+  loads over https, whatever Preferences and the site's shield say. On Linux
+  and Windows the page that says that a site has no secure connection offers
+  to go on over http; that counts for that host in Tor windows only, in memory, until
+  the last one closes, and a normal window's Continue does not count here.
+  air/OS offers no way on. Onion sites load over http as they are.
 - **certificate exceptions** (#513): "Continue to HOST" on a certificate
   warning trusts that certificate for that host in the Tor session only, in
   memory, until the last Tor window closes, as Tor Browser's temporary
@@ -150,8 +156,19 @@ network process ignores prefetch requests from the session. In the engine
   Summit does not offer to allow one (Brave does, per extension).
 - Safe Browsing checks addresses against lists kept on disk: no address
   leaves Summit. Its list downloads and the update checks are the
-  application's own requests, the same with or without Tor windows, and
-  never use the session.
+  application's own requests: they go over the ordinary network and never
+  use the session.
+- **While only Tor windows are open** (Linux and air/OS, #831), what Summit
+  asks for by a schedule waits: the filter, link privacy and site warning
+  lists, certificate revocations, the checks for updates of Summit and of
+  extensions, the list of malicious extensions, and feeds. It goes out within
+  about five minutes after another window opens; the lists Summit has stay in
+  use meanwhile. Update Now and Check for Updates work at once, over the
+  ordinary network. A connected Sync does not wait. Opening only Tor windows
+  for weeks therefore means old lists. With *Tor for lists, updates and
+  extension downloads* on air/OS only feeds and live folders wait. Windows and
+  Android do the same (`ScheduledConnectionsWait` in `core/OwnConnections.h`);
+  the update check and live folders of Windows need an ordinary window anyway.
 
 ### Onion names
 
@@ -259,7 +276,10 @@ protection, and the common user agent (Chrome's reduced Android one, or the
 desktop one with Request Desktop Site). Settings › Tor has the bridges, the
 onion auto-open switch and tor's state. A finished download's notice says
 that an app that opens it may connect outside Tor. Onion-Location is read
-from the header only (not from `<meta http-equiv>`).
+from the header only (not from `<meta http-equiv>`). The engine tells the app
+of the load of the main frame's document for that and of no other load, which
+would cost the app's thread time (`WebLocalFrameLoaderClient`,
+`m_mainResourceIdentifier`).
 
 - **tor comes with the app.** `tools/android/build-tor.sh <abi>` builds tor
   (static OpenSSL and libevent) and lyrebird (Go, cgo) for the NDK at the
@@ -311,7 +331,8 @@ menu (Shift+Alt+N). It opens a Tor window with the same page, session rules
 and engine path as Android's Tor tabs. The window has a purple header and a
 "Tor" badge, and its title ends in "Private with Tor". **New Tor Connection
 for This Site** (Ctrl+Shift+U) is in the window's menu. A link's context menu
-in other windows has **Open Link in New Tor Window**, and an onion address
+in other windows has **Open Link in New Tor Window** (Linux: **Open Link in ▸
+New Tor Window**), and an onion address
 there shows **Open in a Tor Window**.
 
 - **tor is the system's.** Summit runs the distribution's tor program
@@ -352,7 +373,9 @@ there shows **Open in a Tor Window**.
   always sent. Location is refused. Certificate exceptions last only for
   the Tor session (slot 2), and the profile's exceptions don't apply.
   Downloads are retried only through tor, and opening one asks first,
-  because another program opens it outside Tor.
+  because another program opens it outside Tor. They leave the list with the
+  last Tor window; one that still runs goes on, tor with it, and leaves when
+  it ends. The files stay.
 - **Rounded size.** When a Tor window is shown, its page is rounded down
   to steps of 200 x 100 (core `RoundedContentSize`, as air/OS), unless the
   window is maximized, full screen or tiled. Wayland gives windows no
@@ -423,6 +446,11 @@ for tor, tor's error and "Press Ctrl+R to try again" when it failed, and
 that Summit isn't Tor Browser. Searches go to DuckDuckGo's onion service.
 An onion address typed in another window offers to open it in a Tor
 window; Tor windows open it, as http when no scheme was given.
+An http address of any other site loads over https in a Tor window (#343),
+also when a link, a script or a redirect leads to it
+(`windows/HttpsOnly.cpp`). If https fails there, or sends back to http, the
+page says so, and the bar above it has **Continue to the http Page**. A form
+for an http address is not sent.
 
 - **tor comes with Summit.** [`tools/windows/build-tor.sh`](../tools/windows/build-tor.sh)
   cross-builds `tor.exe` from the revisions of air/OS's `summit_tor` and
@@ -463,6 +491,16 @@ window; Tor windows open it, as http when no scheme was given.
   circuits and libcurl never reuses a connection across sites; TLS session
   resumption is off. **New Tor circuits** makes a new secret. WebSockets
   use the session's proxy without the per-site name.
+- **UTC, en-US and 100 ms timers.** The engine marks the session with a
+  network process of its own as the Tor one when it gives the session to a
+  web process, new or spare (`WebProcessDataStoreParameters::isTorSummit`,
+  [`engine/windows/tor-process.patch`](../engine/windows/tor-process.patch)).
+  The process then has the UTC zone, en-US as the only language and 100 ms
+  timer steps before its first page, in frames and workers too, and
+  requests send `Accept-Language: en-US,en;q=0.5`. On 25 December, with Windows
+  set to Asia/Tokyo and the test's language to German, pages, frames and
+  all kinds of workers in a Tor window gave these values; ordinary and
+  private windows beside it kept Tokyo and German.
 - **The pages.** No DNS prefetching (it would ask the system's resolver),
   the Safari macOS user agent, no extensions, history, suggestions, session
   restore or Sync. The page area of a new Tor window is rounded down to
@@ -513,8 +551,6 @@ another site).
 
 - **Not yet on Windows** (air/OS or Linux have them): **New Tor Connection
   for This Site** (only new circuits for the whole session), your own
-  bridge lines, Onion-Location, the UTC / en-US / 100 ms timer hardening,
-  Accept-Language and fingerprinting protection settings of the Tor
-  session, per-session content blocker choices, the prompt before opening
+  bridge lines, Onion-Location, the limit on installed fonts, per-session content blocker choices, the prompt before opening
   a download (another program opens it outside Tor), and an MCP tool.
 

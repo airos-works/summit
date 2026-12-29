@@ -30,6 +30,7 @@ namespace summit::mouse {
 // Strokes are "L", "R", "U", "D"; a gesture is one or two different ones.
 struct Settings {
     bool gestures = false;
+    bool historySwipe = false;
     // Strokes -> command id; the defaults with the user's changes ("" turns
     // one off).
     std::map<std::string, std::string> strokes;

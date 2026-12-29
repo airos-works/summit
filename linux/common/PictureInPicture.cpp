@@ -1,8 +1,11 @@
 // Summit for Linux: Picture in Picture (PictureInPicture.h).
 #include "common/PictureInPicture.h"
+#include "core/AutoPictureInPicture.h"
+#include "core/SyncVault.h"
 #include "core/TestingSwitches.h"
 
 #include "common/Browser.h"
+#include "WorldScripts.h"
 #include "ui/PageScripts.h"
 
 #include <nlohmann/json.hpp>
@@ -18,13 +21,17 @@ void webkit_summit_web_view_enter_picture_in_picture(WebKitWebView*, const char*
 void webkit_summit_web_view_set_picture_in_picture_size(WebKitWebView*, int width, int height);
 void webkit_summit_web_view_picture_in_picture_command(WebKitWebView*, const char* command);
 void webkit_summit_web_view_exit_picture_in_picture(WebKitWebView*);
+void webkit_summit_web_view_refuse_picture_in_picture(WebKitWebView*, const char* token);
 }
 
 namespace summit::desktop {
 
 namespace {
 constexpr const char* kHandler = "summitPip";
+constexpr const char* kProtectedHandler = "summitDrm";
 constexpr const char* kMarker = "summit-pip";
+// That of Automatic Picture in Picture: the two share a video's mark.
+constexpr const char* kWorld = summit::autopip::kWorldName;
 
 bool ValidToken(const std::string& token)
 {
@@ -37,6 +44,39 @@ bool ValidToken(const std::string& token)
     return true;
 }
 } // namespace
+
+void PictureInPictureView::minimized(bool minimized)
+{
+    fMinimized = minimized;
+    tell();
+}
+
+void PictureInPictureView::given()
+{
+    // About a second of them.
+    if (++fUnpainted < 30)
+        return;
+    fUnseen = true;
+    tell();
+}
+
+void PictureInPictureView::painted()
+{
+    fUnpainted = 0;
+    if (!fUnseen)
+        return;
+    fUnseen = false;
+    tell();
+}
+
+void PictureInPictureView::tell()
+{
+    const bool hidden = fMinimized || fUnseen;
+    if (hidden == fHidden)
+        return;
+    fHidden = hidden;
+    Browser::shared().pictureInPicture().command(hidden ? "hidden" : "shown");
+}
 
 PictureInPicture::PictureInPicture(Browser& browser)
     : fBrowser(browser)
@@ -56,14 +96,45 @@ void PictureInPicture::pageCreated(WebKitWebView* view)
     if (!manager || g_object_get_data(G_OBJECT(manager), kMarker))
         return;
     g_object_set_data(G_OBJECT(manager), kMarker, GINT_TO_POINTER(1));
-    // In the page's own world, as on air/OS: it gives the page the API.
-    auto* script = webkit_user_script_new(kPictureInPictureScript, WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
-        WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, nullptr, nullptr);
-    if (summit::testing::PageScriptEnabled("pip"))
-        webkit_user_content_manager_add_script(manager, script);
-    webkit_user_script_unref(script);
-    webkit_user_content_manager_register_script_message_handler(manager, kHandler, nullptr);
+    if (!summit::testing::PageScriptEnabled("pip"))
+        return;
+    // Pages have the engine's own API (requested()). What Summit adds, and the
+    // handler, is in its own world: one handler in the page's would show it
+    // window.webkit (#789). The marks come first: the other scripts of this
+    // world, Automatic Picture in Picture's too, look for them as they start.
+    const auto channel = "c" + summit::sync::Hex(summit::sync::RandomBytes(16));
+    const auto scripts = summit::StandInsForPages(false, false, true, channel);
+    if (!webkit_user_content_manager_register_script_message_handler(manager, kHandler, kWorld))
+        return;
     g_signal_connect(manager, "script-message-received::summitPip", G_CALLBACK(message), this);
+    for (const char* source : { summit::kVideoMarks, scripts.browser.c_str() }) {
+        auto* script = webkit_user_script_new_for_world(source, WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
+            WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, kWorld, nullptr, nullptr);
+        webkit_user_content_manager_add_script(manager, script);
+        webkit_user_script_unref(script);
+    }
+    // The engine is built without protected media, so a page that asks for it
+    // gets the answer of a browser without the key system, and the person a
+    // notice (PageNotices).
+    if (!webkit_user_content_manager_register_script_message_handler(manager, kProtectedHandler, kWorld))
+        return;
+    g_signal_connect(manager, "script-message-received::summitDrm", G_CALLBACK(protectedMedia), this);
+    auto* script = webkit_user_script_new(summit::StandInsForPages(false, true, false, channel).page.c_str(), WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
+        WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, nullptr, nullptr);
+    webkit_user_content_manager_add_script(manager, script);
+    webkit_user_script_unref(script);
+}
+
+void PictureInPicture::protectedMedia(WebKitUserContentManager* manager, JSCValue* value, PictureInPicture* self)
+{
+    if (!jsc_value_is_string(value))
+        return;
+    g_autofree char* text = jsc_value_to_string(value);
+    const auto json = nlohmann::json::parse(text ? text : "", nullptr, false);
+    if (!json.is_object() || !json.contains("keySystem") || !json["keySystem"].is_string())
+        return;
+    if (Tab* tab = self->tabFor(manager))
+        self->fBrowser.pageNotices().protectedMedia(*tab, json["keySystem"].get<std::string>());
 }
 
 Tab* PictureInPicture::tabFor(WebKitUserContentManager* manager) const
@@ -116,6 +187,15 @@ void PictureInPicture::message(WebKitUserContentManager* manager, JSCValue* valu
         self->stop();
 }
 
+void PictureInPicture::requested(WebKitWebView* view, Tab* tab, const std::string& token)
+{
+    // Only the tab the person sees starts one (air/OS's rule).
+    if (tab && tab->window().selected() == tab)
+        start(*tab, token);
+    if (!tab || !showing(*tab))
+        webkit_summit_web_view_refuse_picture_in_picture(view, token.c_str());
+}
+
 void PictureInPicture::start(Tab& tab, const std::string& token, bool automatic)
 {
     if (!ValidToken(token) || !tab.view() || !viewFactory)
@@ -142,9 +222,8 @@ void PictureInPicture::startLargest(Tab& tab)
 {
     if (!tab.view())
         return;
-    static constexpr char kSource[] = "window.__summitPipLargest ? window.__summitPipLargest() : ''";
     const uint64_t id = tab.id();
-    webkit_web_view_evaluate_javascript(tab.view(), kSource, -1, nullptr, nullptr, nullptr,
+    webkit_web_view_evaluate_javascript(tab.view(), summit::kLargestVideoScript, -1, HeldWorld(kWorld), nullptr, nullptr,
         +[](GObject* object, GAsyncResult* result, gpointer data) {
             auto id = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(data));
             g_autoptr(JSCValue) value = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(object), result, nullptr);

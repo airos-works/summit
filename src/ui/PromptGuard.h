@@ -6,6 +6,7 @@
 #include <View.h>
 #include <Window.h>
 #include <memory>
+#include <utility>
 #include <vector>
 
 namespace summit {
@@ -19,6 +20,48 @@ constexpr bigtime_t kPromptInputDelay = 700000;
 constexpr uint32 kPromptArm = 'pgar';
 constexpr uint32 kPromptOwner = 'pgow';
 constexpr uint32 kPromptWatch = 'pgwt';
+constexpr uint32 kPromptPlace = 'pgpl';
+// Another page waits for the same answer (view, its BWebKitView messenger).
+constexpr uint32 kPromptAlso = 'pgal';
+// A page (view) is in another window, with another messenger (to).
+constexpr uint32 kPromptMoved = 'pgmv';
+
+// Whether the page that asked is the one on show in its window: that of a tab
+// which is not chosen is hidden. The view's window is locked.
+inline bool PromptViewShown(const BView* view, const BWindow* owner)
+{
+    return !view || view->Window() != owner || owner->IsHidden() || !view->IsHidden();
+}
+
+// Puts a prompt at the top left of the asking page's view (under the
+// address field, as Chrome's and Firefox's are), floating over that window
+// only. waiting: another tab is in front, and the prompt belongs to its page's
+// (#1236). B_WOULD_BLOCK: the browser window was too busy to be asked.
+inline status_t PlacePrompt(BWindow* prompt, const BMessenger& view, bool& waiting)
+{
+    BLooper* looper = nullptr;
+    auto* target = dynamic_cast<BView*>(view.Target(&looper));
+    auto* owner = dynamic_cast<BWindow*>(looper);
+    if (!owner) return B_BAD_VALUE;
+    const status_t locked = owner->LockWithTimeout(100000);
+    if (locked != B_OK) return locked == B_TIMED_OUT || locked == B_WOULD_BLOCK ? B_WOULD_BLOCK : B_BAD_VALUE;
+    BRect frame = owner->Frame();
+    if (target && target->Window() == owner) frame = target->ConvertToScreen(target->Bounds());
+    waiting = !PromptViewShown(target, owner);
+    prompt->Lock();
+    prompt->SetFeel(B_FLOATING_SUBSET_WINDOW_FEEL);
+    prompt->AddToSubset(owner);
+    prompt->ResizeToPreferred();
+    prompt->MoveTo(frame.left + 24, frame.top + 8);
+    BMessage watch(kPromptOwner);
+    watch.AddMessenger("owner", BMessenger(owner));
+    watch.AddMessenger("view", view);
+    watch.AddBool("waiting", waiting);
+    prompt->PostMessage(&watch);
+    prompt->Unlock();
+    owner->Unlock();
+    return B_OK;
+}
 
 // The buttons of a guarded window: disabled until kPromptArm with the
 // current serial arrives.
@@ -51,8 +94,39 @@ public:
         case kPromptOwner: {
             // AnchorPrompt: watch the browser window's activation.
             message->FindMessenger("owner", &fOwner);
+            message->FindMessenger("view", &fView);
+            fWaiting = message->GetBool("waiting", false);
             BMessage watch(kPromptWatch);
             fWatch = std::make_unique<BMessageRunner>(BMessenger(window), &watch, 100000);
+            return true;
+        }
+        case kPromptPlace: {
+            // AnchorPrompt found the browser window busy.
+            BMessenger view;
+            if (message->FindMessenger("view", &view) != B_OK) return true;
+            bool waiting = false;
+            const status_t placed = PlacePrompt(window, view, waiting);
+            if (placed == B_OK) {
+                Wait(window, waiting);
+                // It moved, perhaps to under the pointer.
+                Disarm(window, true);
+            }
+            const int32 tries = message->GetInt32("tries", 0);
+            if (placed != B_WOULD_BLOCK || tries >= 100) return true;
+            BMessage again(kPromptPlace);
+            again.AddMessenger("view", view);
+            again.AddInt32("tries", tries + 1);
+            BMessageRunner::StartSending(BMessenger(window), &again, 100000, 1);
+            return true;
+        }
+        case kPromptAlso:
+            if (BMessenger view; message->FindMessenger("view", &view) == B_OK && view != fView) fOthers.push_back(view);
+            return true;
+        case kPromptMoved: {
+            BMessenger from, to;
+            if (message->FindMessenger("view", &from) != B_OK || message->FindMessenger("to", &to) != B_OK) return true;
+            for (auto& other : fOthers) if (other == from) other = to;
+            if (fView == from) Move(window, fView = to);
             return true;
         }
         case kPromptWatch: {
@@ -61,7 +135,18 @@ public:
             fOwner.Target(&looper);
             auto* owner = dynamic_cast<BWindow*>(looper);
             const bool active = owner && owner->IsActive();
+            BLooper* viewLooper = nullptr;
+            auto* view = dynamic_cast<BView*>(fView.Target(&viewLooper));
+            // As it was while the view is on its way to another window.
+            const bool waiting = view && view->Window() == owner ? !PromptViewShown(view, owner) : fWaiting;
             if (looper) looper->Unlock();
+            if (waiting)
+                for (auto& other : fOthers) {
+                    if (!Shown(other)) continue;
+                    Move(window, std::exchange(other, fView));
+                    return true;
+                }
+            Wait(window, waiting);
             if (active && !fOwnerActive) Disarm(window, true);
             fOwnerActive = active;
             return true;
@@ -71,11 +156,42 @@ public:
     }
 
 private:
+    static bool Shown(const BMessenger& page)
+    {
+        if (page.LockTargetWithTimeout(0) != B_OK) return false;
+        BLooper* looper = nullptr;
+        auto* view = dynamic_cast<BView*>(page.Target(&looper));
+        const bool shown = view && !view->IsHidden();
+        if (looper) looper->Unlock();
+        return shown;
+    }
+    // Hidden while its page's tab is behind. Show() starts the pause again.
+    void Wait(BWindow* window, bool waiting)
+    {
+        if (std::exchange(fWaiting, waiting) == waiting) return;
+        if (waiting) window->Hide();
+        else window->Show();
+    }
+    void Move(BWindow* window, BMessenger view)
+    {
+        fWatch.reset();
+        if (fOwner.LockTargetWithTimeout(0) == B_OK) {
+            BLooper* looper = nullptr;
+            fOwner.Target(&looper);
+            if (auto* owner = dynamic_cast<BWindow*>(looper)) window->RemoveFromSubset(owner);
+            if (looper) looper->Unlock();
+        }
+        BMessage place(kPromptPlace);
+        place.AddMessenger("view", view);
+        window->PostMessage(&place);
+    }
+
     std::vector<BButton*> fButtons;
-    BMessenger fOwner;
+    BMessenger fOwner, fView;
+    std::vector<BMessenger> fOthers;
     std::unique_ptr<BMessageRunner> fWatch;
     int32 fSerial = 0;
-    bool fArmed = false, fOwnerActive = true;
+    bool fArmed = false, fOwnerActive = true, fWaiting = false;
 };
 
 // A BAlert with the guard and no default button: Return does not answer it.
@@ -113,26 +229,22 @@ private:
     PromptGuard fGuard;
 };
 
-// Puts a prompt at the top left of the asking page's view (under the
-// address field, as Chrome's and Firefox's are), floating over that window
-// only. view: the page's BWebKitView messenger.
+// Places the prompt over the asking page. view: the page's BWebKitView
+// messenger. While the browser window is too busy to answer, the prompt is in
+// the middle of the screen, and moves as soon as it can (PromptGuard).
 inline void AnchorPrompt(BWindow* prompt, BMessenger view)
 {
-    BLooper* looper = nullptr;
-    auto* target = dynamic_cast<BView*>(view.Target(&looper));
-    auto* owner = dynamic_cast<BWindow*>(looper);
-    if (!owner || owner->LockWithTimeout(100000) != B_OK) return;
-    BRect frame = owner->Frame();
-    if (target && target->Window() == owner) frame = target->ConvertToScreen(target->Bounds());
+    bool waiting = false;
+    if (PlacePrompt(prompt, view, waiting) != B_WOULD_BLOCK) {
+        // Before the first Show(), which then leaves it hidden.
+        if (waiting) prompt->Hide();
+        return;
+    }
     prompt->Lock();
-    prompt->SetFeel(B_FLOATING_SUBSET_WINDOW_FEEL);
-    prompt->AddToSubset(owner);
-    prompt->ResizeToPreferred();
-    prompt->MoveTo(frame.left + 24, frame.top + 8);
-    BMessage watch(kPromptOwner);
-    watch.AddMessenger("owner", BMessenger(owner));
-    prompt->PostMessage(&watch);
+    prompt->CenterOnScreen();
+    BMessage place(kPromptPlace);
+    place.AddMessenger("view", view);
+    prompt->PostMessage(&place);
     prompt->Unlock();
-    owner->Unlock();
 }
 }

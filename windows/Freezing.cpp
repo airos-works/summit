@@ -16,6 +16,7 @@
 // soon as any of it can be seen.
 #include "Browser.h"
 #include "LiveFolders.h"
+#include "MediaPanel.h"
 #include "Mcp.h"
 #include "core/Protocol.h"
 #include <WebKit/WKPagePrivate.h>
@@ -52,12 +53,12 @@ bool Tab::playingAudio() const
 Tab* Application::findTab(int64_t id) const
 {
     for (auto& window : windows)
-        if (auto* tab = window->findTab(id)) return tab;
+        if (auto* tab = window->findTab(id); tab && !tab->mirror) return tab;
     return nullptr;
 }
 
 // Tabs that stay awake however long they are hidden, as on Linux and air/OS:
-// what the user would miss (sound, capture, notifications, Picture in Picture) and pages that are
+// what the user would miss (sound, capture, notifications, Picture in Picture), pinned tabs and pages that are
 // not ordinary web pages. Tiles of a split view and link previews are on
 // screen (Tab::visible); the engine refuses the rest itself. A tab still
 // loading too: while the blocker's lists are prepared its load has not reached
@@ -65,7 +66,10 @@ Tab* Application::findTab(int64_t id) const
 // without a word.
 bool Application::freezeExempt(const Tab& tab) const
 {
-    if (!tab.page || tab.failed || tab.loading || tab.readerActive || tab.popped || tab.playingAudio() || tab.capturing() || tab.window.fullscreenTab == &tab)
+    if (!tab.page || tab.failed || tab.loading || tab.readerActive || tab.popped || tab.playingAudio() || systemMediaAwake(tab) || tab.capturing() || tab.window.fullscreenTab == &tab)
+        return true;
+    // A page the user keeps at hand.
+    if (const auto* entry = tab.window.strip.Find(tab.id); entry && entry->pinned)
         return true;
     // A debugging client acts in it, or opened it for itself (#738).
     if (mcp && mcp->control(tab))
