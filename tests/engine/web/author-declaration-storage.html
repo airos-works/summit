@@ -1,0 +1,45 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>FAIL</title>
+<style>
+@layer priority { .box {color:blue !important} }
+svg rect {stroke:green}
+svg rect.active {width:20px}
+</style>
+<div id="root"></div>
+<svg width="64" height="64">
+  <rect x="0" y="0" width="10" height="30" fill="red" class="active" style="fill:blue"/>
+</svg>
+<script>
+"use strict";
+const root = document.querySelector("#root");
+const rect = document.querySelector("rect");
+function check(value, expected) {
+    if (value !== expected) {
+        document.title = "FAIL " + value + " vs " + expected;
+        throw new Error(document.title);
+    }
+}
+const style = document.head.appendChild(document.createElement("style"));
+for (let n = 0; n < 20; ++n) {
+    style.textContent = Array.from({length:n}, (_, i) => ".item {width:" + (80 + i) + "px}").join("");
+    root.innerHTML = "<div class='item' style='color:red;width:40px'></div>";
+    const item = root.firstChild;
+    const computed = getComputedStyle(item);
+    check(computed.width, "40px");
+    item.classList.add("box");
+    check(computed.color, "rgb(0, 0, 255)");
+    item.style.width = "";
+    if (n)
+        check(computed.width, (79+n) + "px");
+    item.classList.remove("box");
+    check(computed.color, "rgb(255, 0, 0)");
+}
+check(getComputedStyle(rect).fill, "rgb(0, 0, 255)");
+check(rect.getBBox().width, 20);
+rect.setAttribute("class", "");
+rect.style.fill = "";
+check(getComputedStyle(rect).fill, "rgb(255, 0, 0)");
+check(rect.getBBox().width, 10);
+document.title="PASS";
+</script>
