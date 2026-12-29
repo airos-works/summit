@@ -1,5 +1,27 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 30 December 2026 — Comparing inherited CSS custom properties
+
+Descendants often compare inherited custom properties that differ at
+the same name. During one style update, remember the last name where
+two maps differed. Look up that name in both current maps, including
+local overrides. If the values differ, the comparison can stop. Otherwise
+run the full comparison. The hint lives on the stack, with nested style
+updates saving and restoring the previous hint. No comparison result
+or reference to a property map survives an update.
+
+[Inherited custom property updates](../tools/bench/pages/custom-property-updates.html)
+changes a variable above 1,600 items and reads computed style. Across
+96 alternating pairs of fresh Linux x86-64 WPE browsers, mean main-thread
+CPU fell from 19.66 to 13.57 ms with 256 other properties and from
+25.82 to 15.13 ms with 128 and section overrides. With four other
+properties the difference was 2%. A repeat in reverse order over 56
+pairs gave reductions of 32%, 42% and 4% respectively. Each browser
+supplied the median of nine repetitions after warmup. Pages without
+custom properties showed no consistent slowdown across 72 and 64
+pairs. All 7,200 style records matched, as did the serialized computed
+properties of 604 elements on the larger custom property page.
+
 ## 30 December 2026 — Rechecking intersection targets
 
 An observed element without a renderer always computes a threshold
