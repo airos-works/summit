@@ -19,5 +19,5 @@ exec docker run --rm --init --user "$(id -u):$(id -g)" --network none --memory 4
     -v "$SUMMIT_LINUX_ROOT/engine/x86_64:/opt/summit:ro" \
     -v "$app_build/summit-web-tests:/runner:ro" -v "$SUMMIT_REPO/tests/engine/web:/cases:ro" \
     -e LD_LIBRARY_PATH=/opt/summit/lib:/opt/summit-deps/lib -e HOME=/tmp -e XDG_RUNTIME_DIR=/tmp \
-    -e WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 "${media[@]}" \
+    -e SUMMIT_WEB_TEST_SPEECH -e WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 "${media[@]}" \
     "${SUMMIT_WEB_TEST_MEDIA_IMAGE:-$SUMMIT_LINUX_IMAGE}" /runner /cases

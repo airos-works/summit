@@ -152,6 +152,10 @@ add_executable(engine_webgpu_bitmap_tests ${SUMMIT}/tests/EngineWebGPUDisplayBit
 target_include_directories(engine_webgpu_bitmap_tests PRIVATE ${CMAKE_SOURCE_DIR} ${WEBKIT}/Source/WebKit/Shared/WebGPU)
 add_test(NAME engine_webgpu_bitmap COMMAND engine_webgpu_bitmap_tests)
 
+add_executable(engine_fingerprinting_capabilities_tests ${SUMMIT}/tests/EngineFingerprintingCapabilities.cpp)
+target_include_directories(engine_fingerprinting_capabilities_tests PRIVATE ${CMAKE_SOURCE_DIR} ${WEBKIT}/Source/WebCore/page)
+add_test(NAME engine_fingerprinting_capabilities COMMAND engine_fingerprinting_capabilities_tests)
+
 add_executable(engine_canvas_noise_tests ${SUMMIT}/tests/EngineCanvasNoisePixels.cpp)
 target_include_directories(engine_canvas_noise_tests PRIVATE ${CMAKE_SOURCE_DIR} ${WEBKIT}/Source/WebCore/html)
 add_test(NAME engine_canvas_noise COMMAND engine_canvas_noise_tests)

@@ -27299,10 +27299,10 @@ index e67c0dbc798dd775e548194b8d4de08e4198f556..3358535632cf2819344467d86b6b614a
  
  } // namespace WebCore
 diff --git a/Source/WebCore/Modules/speech/SpeechSynthesis.cpp b/Source/WebCore/Modules/speech/SpeechSynthesis.cpp
-index d430bc2d31d8df9a955cd3e05c5697cc9a0069bb..2f62965f7b590a20c2c46414de4f946585d7ccbd 100644
+index d430bc2d31d8df9a955cd3e05c5697cc9a0069bb..b0e868afd84238960e0120326f55a8294ead8e4f 100644
 --- a/Source/WebCore/Modules/speech/SpeechSynthesis.cpp
 +++ b/Source/WebCore/Modules/speech/SpeechSynthesis.cpp
-@@ -28,6 +28,7 @@
+@@ -28,10 +28,14 @@
  
  #if ENABLE(SPEECH_SYNTHESIS)
  
@@ -27310,7 +27310,14 @@ index d430bc2d31d8df9a955cd3e05c5697cc9a0069bb..2f62965f7b590a20c2c46414de4f9465
  #include "ContextDestructionObserverInlines.h"
  #include "DocumentPage.h"
  #include "EventNames.h"
-@@ -42,6 +43,7 @@
+ #include "EventTargetInlines.h"
++#if USE(SUMMIT)
++#include "FingerprintingCapabilitiesSummit.h"
++#endif
+ #include "FrameDestructionObserverInlines.h"
+ #include "LocalFrame.h"
+ #include "Page.h"
+@@ -42,6 +46,7 @@
  #include "SpeechSynthesisEvent.h"
  #include "SpeechSynthesisUtterance.h"
  #include "UserGestureIndicator.h"
@@ -27318,38 +27325,99 @@ index d430bc2d31d8df9a955cd3e05c5697cc9a0069bb..2f62965f7b590a20c2c46414de4f9465
  #include <wtf/NeverDestroyed.h>
  #include <wtf/TZoneMallocInlines.h>
  
-@@ -125,6 +127,31 @@ const Vector<Ref<SpeechSynthesisVoice>>& SpeechSynthesis::getVoices()
-     m_voiceList = voiceList.map([](const Ref<PlatformSpeechSynthesisVoice>& voice) {
-         return SpeechSynthesisVoice::create(voice);
-     });
+@@ -94,8 +99,25 @@ void SpeechSynthesis::setPlatformSynthesizer(Ref<PlatformSpeechSynthesizer>&& sy
+ 
+ void SpeechSynthesis::voicesDidChange()
+ {
+-    if (m_voiceList)
+-        m_voiceList = std::nullopt;
 +#if USE(SUMMIT)
-+    // Fingerprinting protection (Summit #323): only the voices of the
-+    // user's language (else the default voice), not every voice installed.
++    if (RefPtr context = scriptExecutionContext(); context && context->advancedPrivacyProtections().contains(AdvancedPrivacyProtections::FingerprintingProtections)) {
++        // A change of installed packs or system default must not announce
++        // itself when the page still has the same generic voice.
++        RefPtr<SpeechSynthesisVoice> previous;
++        if (m_voiceList && !m_voiceList->isEmpty())
++            previous = m_voiceList->first().ptr();
++        m_voiceList.reset();
++        auto& current = getVoices();
++        if (previous && !current.isEmpty()) {
++            previous->setPlaybackVoiceSummit(current.first()->platformVoice());
++            m_voiceList->first() = previous.releaseNonNull();
++            return;
++        }
++        if (!previous && current.isEmpty())
++            return;
++    } else
++#endif
++        m_voiceList.reset();
+ 
+     dispatchEvent(Event::create(eventNames().voiceschangedEvent, Event::CanBubble::No, Event::IsCancelable::No));
+ }
+@@ -122,10 +144,30 @@ const Vector<Ref<SpeechSynthesisVoice>>& SpeechSynthesis::getVoices()
+     // If the voiceList is empty, that's the cue to get the voices from the platform again.
+     RefPtr speechSynthesisClient = m_speechSynthesisClient.get();
+     auto& voiceList = speechSynthesisClient ? speechSynthesisClient->voiceList() : protect(ensurePlatformSpeechSynthesizer())->voiceList();
++#if USE(SUMMIT)
 +    if (RefPtr context = scriptExecutionContext(); context && context->advancedPrivacyProtections().contains(AdvancedPrivacyProtections::FingerprintingProtections)) {
 +        auto primarySubtag = [](const String& language) {
 +            auto end = language.find([](char16_t character) { return character == '-' || character == '_'; });
 +            return end == notFound ? language : language.left(end);
 +        };
-+        auto language = primarySubtag(defaultLanguage());
-+        Vector<Ref<SpeechSynthesisVoice>> reduced;
-+        for (auto& voice : *m_voiceList) {
-+            if (equalIgnoringASCIICase(primarySubtag(voice->lang()), language))
-+                reduced.append(voice);
++        String language { defaultLanguage() };
++        auto primary = primarySubtag(language);
++        auto selected = protectedSpeechVoiceSummit(voiceList, [&](auto& voice) {
++            return equalIgnoringASCIICase(primarySubtag(voice->lang()), primary);
++        });
++        m_voiceList.emplace();
++        if (selected < voiceList.size()) {
++            auto metadata = PlatformSpeechSynthesisVoice::create("Default"_s, "Default"_s, language, true, true);
++            auto voice = SpeechSynthesisVoice::create(metadata.get());
++            voice->setPlaybackVoiceSummit(voiceList[selected].get());
++            m_voiceList->append(WTF::move(voice));
 +        }
-+        if (reduced.isEmpty()) {
-+            for (auto& voice : *m_voiceList) {
-+                if (voice->isDefault()) {
-+                    reduced.append(voice);
-+                    break;
-+                }
-+            }
-+        }
-+        m_voiceList = WTF::move(reduced);
++        return *m_voiceList;
 +    }
 +#endif
- 
+     m_voiceList = voiceList.map([](const Ref<PlatformSpeechSynthesisVoice>& voice) {
+         return SpeechSynthesisVoice::create(voice);
+     });
+-
      return *m_voiceList;
  }
+ 
+diff --git a/Source/WebCore/Modules/speech/SpeechSynthesisVoice.h b/Source/WebCore/Modules/speech/SpeechSynthesisVoice.h
+index 83fb0fa340b395d668d3b22c8c819e6907779325..a150033ee9fe979e5322638afbca0dacd27a8e61 100644
+--- a/Source/WebCore/Modules/speech/SpeechSynthesisVoice.h
++++ b/Source/WebCore/Modules/speech/SpeechSynthesisVoice.h
+@@ -44,12 +44,27 @@ public:
+     bool localService() const { return m_platformVoice->localService(); }
+     bool isDefault() const { return m_platformVoice->isDefault(); }
+ 
+-    PlatformSpeechSynthesisVoice& platformVoice() LIFETIME_BOUND { return m_platformVoice; }
++#if USE(SUMMIT)
++    // Script reads the generic metadata above. Only a native utterance
++    // needs the actual voice, including the backend's lookup key.
++    void setPlaybackVoiceSummit(PlatformSpeechSynthesisVoice& voice) { m_playbackVoiceSummit = &voice; }
++#endif
++    PlatformSpeechSynthesisVoice& platformVoice() LIFETIME_BOUND
++    {
++#if USE(SUMMIT)
++        if (m_playbackVoiceSummit)
++            return *m_playbackVoiceSummit;
++#endif
++        return m_platformVoice;
++    }
+ 
+ private:
+     explicit SpeechSynthesisVoice(PlatformSpeechSynthesisVoice&);
+ 
+     const Ref<PlatformSpeechSynthesisVoice> m_platformVoice;
++#if USE(SUMMIT)
++    RefPtr<PlatformSpeechSynthesisVoice> m_playbackVoiceSummit;
++#endif
+ };
+ 
+ } // namespace WebCore
 diff --git a/Source/WebCore/Modules/speech/haiku/SpeechEndpointerHaiku.h b/Source/WebCore/Modules/speech/haiku/SpeechEndpointerHaiku.h
 new file mode 100644
 index 0000000000000000000000000000000000000000..9070d2e03aee699d22f6951de04213b47358245c
@@ -53308,14 +53376,15 @@ index 02b7e08be26021d346c42ff30292e1c29f587dc3..2dcee2f3143d237de0aeca8d20dcbc90
  }
  
 diff --git a/Source/WebCore/html/canvas/WebGLRenderingContextBase.cpp b/Source/WebCore/html/canvas/WebGLRenderingContextBase.cpp
-index 16ea026892e462abaca9a7f4e333d18930069c3d..1ab95aa9fa7cc878d1bd0591732ba5d00ddab2e3 100644
+index 16ea026892e462abaca9a7f4e333d18930069c3d..cb0d96e914424e9d565c95e81aec35895133d791 100644
 --- a/Source/WebCore/html/canvas/WebGLRenderingContextBase.cpp
 +++ b/Source/WebCore/html/canvas/WebGLRenderingContextBase.cpp
-@@ -26,12 +26,23 @@
+@@ -26,12 +26,24 @@
  #include "config.h"
  #include "WebGLRenderingContextBase.h"
  
 +#if USE(SUMMIT)
++#include "FingerprintingCapabilitiesSummit.h"
 +#include "FingerprintingLedgerSummit.h"
 +#endif
 +
@@ -53335,7 +53404,7 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..1ab95aa9fa7cc878d1bd0591732ba5d0
  #include "ContextDestructionObserverInlines.h"
  #include "ContainerNodeInlines.h"
  #include "DiagnosticLoggingClient.h"
-@@ -98,6 +109,9 @@
+@@ -98,6 +110,9 @@
  #include "OESVertexArrayObject.h"
  #include "Page.h"
  #include "PermissionsPolicy.h"
@@ -53345,7 +53414,14 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..1ab95aa9fa7cc878d1bd0591732ba5d0
  #include "RenderBox.h"
  #include "Settings.h"
  #include "ScriptExecutionContextInlines.h"
-@@ -538,6 +552,7 @@ void WebGLRenderingContextBase::initializeContextState()
+@@ -534,10 +549,14 @@ bool WebGLRenderingContextBase::initializeNewContext(Ref<GraphicsContextGL> cont
+ 
+ void WebGLRenderingContextBase::initializeContextState()
+ {
++#if USE(SUMMIT)
++    m_protectedExtensionsSummit.reset();
++#endif
+     m_errors = { };
      m_readDisplayBuffer.clear();
      m_readDrawingBuffer.clear();
      m_compositingResultsNeedUpdating = false;
@@ -53353,7 +53429,7 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..1ab95aa9fa7cc878d1bd0591732ba5d0
      m_activeTextureUnit = 0;
      m_packParameters = { };
      m_unpackParameters = { };
-@@ -720,11 +735,14 @@ void WebGLRenderingContextBase::willUpdateDrawingBufferContents(WebGLRenderingCo
+@@ -720,11 +739,14 @@ void WebGLRenderingContextBase::willUpdateDrawingBufferContents(WebGLRenderingCo
      if (m_framebufferBinding)
          return;
  
@@ -53369,7 +53445,7 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..1ab95aa9fa7cc878d1bd0591732ba5d0
      willUpdateCanvasContents();
  }
  
-@@ -819,7 +837,14 @@ bool WebGLRenderingContextBase::clearIfComposited(WebGLRenderingContextBase::Cal
+@@ -819,7 +841,14 @@ bool WebGLRenderingContextBase::clearIfComposited(WebGLRenderingContextBase::Cal
  // Temporary function to create image buffer for backing store reads until NativeImages are used.
  static RefPtr<ImageBuffer> createImageBufferForWebGLContextReads(IntSize size, ScriptExecutionContext& scriptExecutionContext)
  {
@@ -53385,7 +53461,7 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..1ab95aa9fa7cc878d1bd0591732ba5d0
  }
  
  static void fillLostContextContents(ImageBuffer& buffer, const WebGLContextAttributes& attributes)
-@@ -1110,6 +1135,10 @@ void WebGLRenderingContextBase::activeTexture(GCGLenum texture)
+@@ -1110,6 +1139,10 @@ void WebGLRenderingContextBase::activeTexture(GCGLenum texture)
          synthesizeGLError(GraphicsContextGL::INVALID_ENUM, "activeTexture"_s, "texture unit out of range"_s);
          return;
      }
@@ -53396,7 +53472,7 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..1ab95aa9fa7cc878d1bd0591732ba5d0
      m_activeTextureUnit = texture - GraphicsContextGL::TEXTURE0;
      protect(graphicsContextGL())->activeTexture(texture);
  }
-@@ -1261,12 +1290,31 @@ void WebGLRenderingContextBase::bindTexture(GCGLenum target, WebGLTexture* textu
+@@ -1261,12 +1294,31 @@ void WebGLRenderingContextBase::bindTexture(GCGLenum target, WebGLTexture* textu
      }
      auto& textureUnit = m_textureUnits[m_activeTextureUnit];
      if (target == GraphicsContextGL::TEXTURE_2D) {
@@ -53428,7 +53504,7 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..1ab95aa9fa7cc878d1bd0591732ba5d0
          textureUnit.texture3DBinding = texture;
      } else {
          synthesizeGLError(GraphicsContextGL::INVALID_ENUM, "bindTexture"_s, "invalid target"_s);
-@@ -2073,6 +2121,50 @@ WebGLAny WebGLRenderingContextBase::getParameter(GCGLenum pname)
+@@ -2073,6 +2125,50 @@ WebGLAny WebGLRenderingContextBase::getParameter(GCGLenum pname)
      if (isContextLost())
          return nullptr;
  
@@ -53479,7 +53555,7 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..1ab95aa9fa7cc878d1bd0591732ba5d0
      switch (pname) {
      case GraphicsContextGL::ACTIVE_TEXTURE:
          return getUnsignedIntParameter(pname);
-@@ -2295,8 +2387,13 @@ WebGLAny WebGLRenderingContextBase::getParameter(GCGLenum pname)
+@@ -2295,8 +2391,13 @@ WebGLAny WebGLRenderingContextBase::getParameter(GCGLenum pname)
          synthesizeGLError(GraphicsContextGL::INVALID_ENUM, "getParameter"_s, "invalid parameter name, OES_standard_derivatives not enabled"_s);
          return nullptr;
      case WebGLDebugRendererInfo::UNMASKED_RENDERER_WEBGL:
@@ -53494,7 +53570,7 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..1ab95aa9fa7cc878d1bd0591732ba5d0
          synthesizeGLError(GraphicsContextGL::INVALID_ENUM, "getParameter"_s, "invalid parameter name, WEBGL_debug_renderer_info not enabled"_s);
          return nullptr;
      case WebGLDebugRendererInfo::UNMASKED_VENDOR_WEBGL:
-@@ -2570,6 +2667,14 @@ RefPtr<WebGLShaderPrecisionFormat> WebGLRenderingContextBase::getShaderPrecision
+@@ -2570,6 +2671,14 @@ RefPtr<WebGLShaderPrecisionFormat> WebGLRenderingContextBase::getShaderPrecision
          return nullptr;
      }
  
@@ -53509,7 +53585,7 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..1ab95aa9fa7cc878d1bd0591732ba5d0
      std::array<GCGLint, 2> range = { };
      GCGLint precision = 0;
      protect(graphicsContextGL())->getShaderPrecisionFormat(shaderType, precisionType, range, &precision);
-@@ -3167,6 +3272,51 @@ void WebGLRenderingContextBase::polygonOffset(GCGLfloat factor, GCGLfloat units)
+@@ -3167,6 +3276,49 @@ void WebGLRenderingContextBase::polygonOffset(GCGLfloat factor, GCGLfloat units)
      protect(graphicsContextGL())->polygonOffset(factor, units);
  }
  
@@ -53520,25 +53596,7 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..1ab95aa9fa7cc878d1bd0591732ba5d0
 +    return context && context->advancedPrivacyProtections().contains(AdvancedPrivacyProtections::FingerprintingProtections);
 +}
 +
-+static bool isCommonWebGLExtensionSummit(const String& name)
-+{
-+    static constexpr ASCIILiteral commonExtensions[] = {
-+        "ANGLE_instanced_arrays"_s, "EXT_blend_minmax"_s, "EXT_color_buffer_float"_s, "EXT_color_buffer_half_float"_s,
-+        "EXT_float_blend"_s, "EXT_frag_depth"_s, "EXT_sRGB"_s, "EXT_shader_texture_lod"_s, "EXT_texture_filter_anisotropic"_s,
-+        "KHR_parallel_shader_compile"_s, "OES_element_index_uint"_s, "OES_fbo_render_mipmap"_s, "OES_standard_derivatives"_s,
-+        "OES_texture_float"_s, "OES_texture_float_linear"_s, "OES_texture_half_float"_s, "OES_texture_half_float_linear"_s,
-+        "OES_vertex_array_object"_s, "WEBGL_color_buffer_float"_s, "WEBGL_compressed_texture_s3tc"_s,
-+        "WEBGL_depth_texture"_s, "WEBGL_draw_buffers"_s, "WEBGL_lose_context"_s,
-+        "WEBGL_multi_draw"_s,
-+    };
-+    for (auto common : commonExtensions) {
-+        if (equalIgnoringASCIICase(name, common))
-+            return true;
-+    }
-+    return false;
-+}
-+
-+bool WebGLRenderingContextBase::hidesExtensionForFingerprintingProtection(const String& name) const
++bool WebGLRenderingContextBase::hidesExtensionForFingerprintingProtection(const String& name)
 +{
 +    if (!isFingerprintingProtectedSummit())
 +        return false;
@@ -53548,20 +53606,36 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..1ab95aa9fa7cc878d1bd0591732ba5d0
 +        if (RefPtr context = scriptExecutionContext())
 +            noteFingerprintingReadSummit(*context, "webgl"_s);
 +    }
-+    return !isCommonWebGLExtensionSummit(name);
++    // Use exactly the list exposed by this context, even for requests
++    // before enumeration. Native getExtension still checks support.
++    if (!m_protectedExtensionsSummit)
++        m_protectedExtensionsSummit = getSupportedExtensions();
++    return !m_protectedExtensionsSummit || !m_protectedExtensionsSummit->containsIf([&](auto& item) {
++        return equalIgnoringASCIICase(item, name);
++    });
 +}
 +
 +void WebGLRenderingContextBase::removeHiddenExtensions(Vector<String>& names) const
 +{
-+    if (isFingerprintingProtectedSummit())
-+        names.removeAllMatching([](auto& name) { return !isCommonWebGLExtensionSummit(name); });
++    if (!isFingerprintingProtectedSummit())
++        return;
++    if (RefPtr context = scriptExecutionContext())
++        noteFingerprintingReadSummit(*context, "webgl"_s);
++    auto profile = protectedWebGLProfileSummit(isWebGL2(), [&](std::string_view extension) {
++        return names.contains(StringView { std::span { extension } });
++    });
++    names.removeAllMatching([&](auto& name) {
++        return std::ranges::none_of(profile, [&](auto extension) {
++            return name == StringView { std::span { extension } };
++        });
++    });
 +}
 +#endif
 +
  void WebGLRenderingContextBase::readPixels(GCGLint x, GCGLint y, GCGLsizei width, GCGLsizei height, GCGLenum format, GCGLenum type, RefPtr<ArrayBufferView>&& maybePixels)
  {
      if (isContextLost())
-@@ -3209,12 +3359,80 @@ void WebGLRenderingContextBase::readPixels(GCGLint x, GCGLint y, GCGLsizei width
+@@ -3209,12 +3361,80 @@ void WebGLRenderingContextBase::readPixels(GCGLint x, GCGLint y, GCGLsizei width
              return;
          clearIfComposited(CallerTypeOther);
      }
@@ -53642,7 +53716,7 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..1ab95aa9fa7cc878d1bd0591732ba5d0
  void WebGLRenderingContextBase::renderbufferStorage(GCGLenum target, GCGLenum internalformat, GCGLsizei width, GCGLsizei height)
  {
      auto functionName = "renderbufferStorage"_s;
-@@ -4652,6 +4870,16 @@ RefPtr<NativeImage> WebGLRenderingContextBase::drawImageIntoBuffer(const Drawabl
+@@ -4652,6 +4872,16 @@ RefPtr<NativeImage> WebGLRenderingContextBase::drawImageIntoBuffer(const Drawabl
  
  RefPtr<NativeImage> WebGLRenderingContextBase::videoFrameToNativeImage(HTMLVideoElement& video, ASCIILiteral functionName)
  {
@@ -53659,7 +53733,7 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..1ab95aa9fa7cc878d1bd0591732ba5d0
      RefPtr<ImageBuffer> imageBuffer;
      // FIXME: When texImage2D is passed an HTMLVideoElement, implementations
      // interoperably use the native RGB color values of the video frame (e.g.
-@@ -5180,10 +5408,33 @@ bool WebGLRenderingContextBase::isContextUnrecoverablyLost() const
+@@ -5180,10 +5410,33 @@ bool WebGLRenderingContextBase::isContextUnrecoverablyLost() const
      return isContextLost() && !m_contextLostState->restoreRequested;
  }
  
@@ -53694,7 +53768,7 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..1ab95aa9fa7cc878d1bd0591732ba5d0
      return protect(graphicsContextGL())->layerContentsDisplayDelegate();
  }
  
-@@ -5802,6 +6053,15 @@ void WebGLRenderingContextBase::maybeRestoreContext()
+@@ -5802,6 +6055,15 @@ void WebGLRenderingContextBase::maybeRestoreContext()
          return;
  
      if (auto context = graphicsClient->createGraphicsContextGL(resolveGraphicsContextGLAttributes(m_creationAttributes, isWebGL2(), *scriptExecutionContext))) {
@@ -53710,7 +53784,7 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..1ab95aa9fa7cc878d1bd0591732ba5d0
          bool initialized = initializeNewContext(context.releaseNonNull());
          updateMemoryCost();
          if (initialized) {
-@@ -6203,6 +6463,30 @@ Lock& WebGLRenderingContextBase::objectGraphLock()
+@@ -6203,6 +6465,30 @@ Lock& WebGLRenderingContextBase::objectGraphLock()
      return m_objectGraphLock;
  }
  
@@ -53741,7 +53815,7 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..1ab95aa9fa7cc878d1bd0591732ba5d0
  void WebGLRenderingContextBase::prepareForDisplay()
  {
      if (!m_context || !m_compositingResultsNeedUpdating)
-@@ -6216,6 +6500,7 @@ void WebGLRenderingContextBase::prepareForDisplay()
+@@ -6216,6 +6502,7 @@ void WebGLRenderingContextBase::prepareForDisplay()
      m_defaultFramebuffer->markAllUnpreservedBuffersDirty();
  
      m_compositingResultsNeedUpdating = false;
@@ -53750,24 +53824,22 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..1ab95aa9fa7cc878d1bd0591732ba5d0
      m_readDrawingBuffer.clear();
      updateMemoryCost();
 diff --git a/Source/WebCore/html/canvas/WebGLRenderingContextBase.h b/Source/WebCore/html/canvas/WebGLRenderingContextBase.h
-index 64e4af0a40ac3927ca28dbab857f08d5a4955d4a..7000a0199ff0bb55510adde1f432e26ab801b7fc 100644
+index 64e4af0a40ac3927ca28dbab857f08d5a4955d4a..96409cfea9f3fca74e89ae492198709544c01d0e 100644
 --- a/Source/WebCore/html/canvas/WebGLRenderingContextBase.h
 +++ b/Source/WebCore/html/canvas/WebGLRenderingContextBase.h
-@@ -276,6 +276,13 @@ public:
+@@ -276,6 +276,11 @@ public:
      RefPtr<WebGLShaderPrecisionFormat> getShaderPrecisionFormat(GCGLenum shaderType, GCGLenum precisionType);
      String getShaderSource(WebGLShader&);
      virtual std::optional<Vector<String>> getSupportedExtensions() = 0;
 +#if USE(SUMMIT)
-+    // Fingerprinting protection (Summit #323): pages see only extensions
-+    // that nearly every WebGL implementation has, not the GPU's own list.
-+    bool hidesExtensionForFingerprintingProtection(const String& name) const;
++    bool hidesExtensionForFingerprintingProtection(const String& name);
 +    bool isFingerprintingProtectedSummit() const;
 +    void removeHiddenExtensions(Vector<String>&) const;
 +#endif
      virtual WebGLAny getTexParameter(GCGLenum target, GCGLenum pname);
      WebGLAny getUniform(WebGLProgram&, WebGLUniformLocation&);
      RefPtr<WebGLUniformLocation> getUniformLocation(WebGLProgram&, const String&);
-@@ -508,6 +515,17 @@ public:
+@@ -508,6 +513,17 @@ public:
      void forceContextLost() final;
      void addDebugMessage(GCGLenum, GCGLenum, GCGLenum, std::span<const char8_t>) final;
      void didChangeMemoryCost() final;
@@ -53785,7 +53857,17 @@ index 64e4af0a40ac3927ca28dbab857f08d5a4955d4a..7000a0199ff0bb55510adde1f432e26a
  
      void recycleContext();
  
-@@ -770,6 +788,11 @@ protected:
+@@ -739,6 +755,9 @@ protected:
+ 
+     GCGLint m_maxDrawBuffers;
+     GCGLint m_maxColorAttachments;
++#if USE(SUMMIT)
++    std::optional<Vector<String>> m_protectedExtensionsSummit;
++#endif
+     bool m_drawBuffersWebGLRequirementsChecked;
+     bool m_drawBuffersSupported;
+ 
+@@ -770,6 +789,11 @@ protected:
      int m_numGLErrorsToConsoleAllowed;
  
      bool m_compositingResultsNeedUpdating { false };
@@ -59898,6 +59980,70 @@ index 0000000000000000000000000000000000000000..8e86748d483b13458e9c7f87540915c5
 +// are counted whether or not the page is protected; the caller's script is
 +// found on the stack only until the document's ledger is full.
 +void noteFingerprintingReadSummit(ScriptExecutionContext&, ASCIILiteral surface);
++
++} // namespace WebCore
++
++#endif
+diff --git a/Source/WebCore/page/FingerprintingCapabilitiesSummit.h b/Source/WebCore/page/FingerprintingCapabilitiesSummit.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..932a5a0f66bd5389bfd5e5ed4fa3d81401a18277
+--- /dev/null
++++ b/Source/WebCore/page/FingerprintingCapabilitiesSummit.h
+@@ -0,0 +1,58 @@
++/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#pragma once
++
++#if USE(SUMMIT)
++
++#include <algorithm>
++#include <cstddef>
++#include <span>
++#include <string_view>
++
++namespace WebCore {
++
++// A partial list identifies the missing capabilities even after sorting.
++// Keep one common group per API. The fallback is implemented by WebKit
++// itself and is available on every live context.
++inline std::span<const std::string_view> protectedWebGLProfileSummit(bool webGL2, auto supported)
++{
++    static constexpr std::string_view webGL1Names[] {
++        "WEBGL_lose_context", "ANGLE_instanced_arrays", "OES_element_index_uint",
++        "OES_standard_derivatives", "OES_texture_float", "OES_texture_half_float",
++        "OES_vertex_array_object"
++    };
++    static constexpr std::string_view webGL2Names[] {
++        "WEBGL_lose_context", "EXT_color_buffer_float", "EXT_texture_filter_anisotropic",
++        "OES_texture_float_linear"
++    };
++    std::span<const std::string_view> profile = webGL1Names;
++    if (webGL2)
++        profile = webGL2Names;
++    if (std::ranges::all_of(profile, supported))
++        return profile;
++    return profile.first(supported(profile.front()) ? 1 : 0);
++}
++
++// Expose at most one local voice. The underlying choice is private, even
++// when the preferred language has only one voice or no matching default.
++inline auto protectedSpeechVoiceSummit(const auto& voices, auto matchesLanguage)
++{
++    size_t best = voices.size();
++    for (size_t i = 0; i < voices.size(); ++i) {
++        auto& voice = voices[i];
++        if (!voice->localService())
++            continue;
++        if (matchesLanguage(voice)) {
++            if (voice->isDefault())
++                return i;
++            if (best == voices.size() || !matchesLanguage(voices[best]))
++                best = i;
++        } else if (voice->isDefault() && best == voices.size())
++            best = i;
++    }
++    return best;
++}
 +
 +} // namespace WebCore
 +

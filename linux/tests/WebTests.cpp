@@ -18,6 +18,8 @@ extern "C" void webkit_summit_web_view_set_wheel_observer(WebKitWebView*, WheelO
 using FrozenReply = void (*)(WebKitWebView*, gboolean, const char*, gpointer);
 extern "C" void webkit_summit_web_view_set_frozen(WebKitWebView*, gboolean, FrozenReply, gpointer);
 
+extern "C" void webkit_summit_fingerprinting_set_site_policy(WebKitNetworkSession*, const char*, gint32);
+
 namespace {
 namespace fs = std::filesystem;
 
@@ -494,6 +496,25 @@ struct Page {
         GSList* addresses = soup_server_get_uris(server);
         g_autofree char* uri = g_uri_to_string(static_cast<GUri*>(addresses->data));
         g_slist_free_full(addresses, [](gpointer data) { g_uri_unref(static_cast<GUri*>(data)); });
+        if (path.filename() == "fingerprinting-capabilities.http.html") {
+            // Compare with the native inventory on the same origin. Change
+            // the query to force a new document and a new navigation policy.
+            if (!EnableFeature(view, "AllowWebGLInWorkers"))
+                return "Worker WebGL setting unavailable";
+            auto* session = webkit_web_view_get_network_session(view);
+            webkit_summit_fingerprinting_set_site_policy(session, "127.0.0.1", 0);
+            Load((std::string(uri) + "?native").c_str());
+            auto failure = CheckTitle();
+            if (failure.empty()) {
+                webkit_summit_fingerprinting_set_site_policy(session, "127.0.0.1", 1);
+                const char* query = g_getenv("SUMMIT_WEB_TEST_SPEECH") ? "?protected#playback" : "?protected";
+                Load((std::string(uri) + query).c_str());
+                failure = CheckTitle();
+            }
+            webkit_summit_fingerprinting_set_site_policy(session, "127.0.0.1", -1);
+            soup_server_disconnect(server);
+            return failure;
+        }
         Load((std::string(uri) + fragment).c_str());
         auto result = path.filename() == "frozen-load.http.html" ? FreezeAndResume(state.requests, state.unexpected) : CheckTitle();
         soup_server_disconnect(server);

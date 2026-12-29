@@ -116,14 +116,14 @@ has a Vulkan driver; Hardened mode turns it off, as it does WebGL.
 | `screen.*`, `outerWidth/Height`, `screenX/Y`, `availLeft/Top`, `device-width` media queries | the page's window: the screen is the window's size, at 0,0 (WebKit's screen fingerprinting protections), in frames too (#537: WebKit answered a frame with its own size, 0 x 0 in a frame just inserted) |
 | System font keywords (`font: menu`, `caption`, ..., unstyled form controls) | a default install's: Noto Sans, 12px (10px for `-webkit-mini-control`), whatever font and size the user chose in Appearance (#535) |
 | `navigator.languages`, `Accept-Language` | the first language only (`en-AU,en;q=0.9` for an `en-AU` user). WebKit already reported one language to scripts; the header used to list them all. Private windows send the same: a generic `en-US` would give sites the wrong language and is itself rare outside the US |
-| `speechSynthesis.getVoices()` | the voices of the user's language (else the default voice) |
+| `speechSynthesis.getVoices()` | One generic local `Default` voice when available, with the browser language and no installed name or URI (#1351). |
 | WebGL `VENDOR`/`RENDERER` | "WebKit", "WebKit WebGL". WebGL 1 and 2 omit `WEBGL_debug_renderer_info` from the list and decline explicit requests for it. |
 | Performance clocks | A minimum step of 2 ms for `performance.now()`, time origin, frame callbacks and relative event timestamps in protected contexts, including workers. Tor retains its coarser clock. |
 | `history.length` | The number of contiguous same-origin entries visible through the Navigation API, at least one. This leaves the actual back and forward list alone. |
 | `enumerateDevices()` | No anonymous camera or microphone placeholders before access. A site can still request capture and list permitted devices. |
 | Web Audio `baseLatency` | One render quantum at the context's sample rate, independent of the driver's buffer size. |
 | Media Capabilities | Encoding and decoding queries retain codec support and smoothness, with `powerEfficient` false to withhold the hardware acceleration hint. |
-| WebGL `getSupportedExtensions()` / `getExtension()` | a fixed common set of 24 WebGL 1 and 2 extensions, where the GPU has them |
+| WebGL `getSupportedExtensions()` / `getExtension()` | A complete common set per WebGL version, falling back to `WEBGL_lose_context` alone (#1350). |
 | WebGPU `GPUAdapterInfo` | empty vendor, architecture, device and description |
 | `navigator.platform`, `navigator.vendor` | the user agent's: a Chrome-on-Windows preset (#123) reports `Win32` and `Google Inc.`, Firefox on macOS `MacIntel` and an empty vendor, Summit's own agent (which says "Macintosh; Intel Haiku") `MacIntel` (#531: `Haiku` contradicted the agent's Mac token) and `Apple Computer, Inc.` (`platform` in workers too, where `vendor` doesn't exist; also without protection, because they must agree with the user agent anyway). On air/OS, Linux and Android (#1176): there the agent is Chrome's, so `Linux armv8l` on every phone, and `Google Inc.`; Desktop Site gives `MacIntel`, and Control arrives as `metaKey` |
 | WebGL limits (#465): `MAX_TEXTURE_SIZE`, `MAX_VIEWPORT_DIMS`, uniform and varying vectors, texture units, point and line ranges, WebGL 2's block, sample and component limits | 8192 for 2D textures, cube maps, renderbuffers and viewport dimensions, 256 for 3D textures and array layers, 16 KiB per uniform block with matching combined limits, 4 samples, or the GPU's own where lower |
@@ -138,6 +138,27 @@ colour), and the speech voices' `voiceURI` is the voice's name, as in Chrome
 `navigator.deviceMemory` and `userAgentData`
 are not exposed, `enumerateDevices()` gives no labels or ids before a
 permission is granted, and gamepads appear only after input.
+
+### WebGL extensions and local voices
+
+A site can sort extension names and request each one directly. WebGL 1 and 2
+therefore expose the same set through both APIs, including on worker canvases.
+A live context has two possible sets per version. WebGL 1 keeps instancing,
+32-bit indices, derivatives, float and half-float textures, vertex arrays
+and context loss. WebGL 2 keeps float colour buffers,
+anisotropic filtering, linear filtering of float textures and context loss.
+If any member is unavailable, only context loss remains. The choice of
+set is still observable. A page that needs a hidden extension may use a
+slower path or require a site exception.
+
+A protected page can select a local voice through the same generic entry
+on every read. Summit chooses a matching local default, another local voice
+in the browser language, or the local default in another language. It keeps
+the real identifier for playback. With no eligible voice the list is empty.
+A change in availability fires `voiceschanged`. Replacing one available
+voice with another keeps the same public entry. Voice pickers on protected
+sites lose individual voice choices. A site exception restores the native
+list. The stricter rules for known third-party scripts still apply.
 
 ### Known fingerprinting scripts
 
@@ -561,6 +582,16 @@ video for a moment while it goes to Picture in Picture (all the time with
 Automatic Picture in Picture, while it plays). Those need the engine.
 
 ## Tests
+
+- `engine_fingerprinting_capabilities` varies extension support and local
+  voice inventories. `tools/linux/test-web.sh` runs
+  `fingerprinting-capabilities.http.html` with a site exception and then
+  protection on the same loopback origin. It checks sorted names, direct
+  requests, rendering, offscreen canvases, worker contexts where available
+  and speech metadata. Set
+  `SUMMIT_WEB_TEST_SPEECH=1` with a `SUMMIT_WEB_TEST_MEDIA_IMAGE` containing
+  eSpeak NG, voice data and GStreamer to exercise selected and default
+  playback at zero volume.
 
 - tests/FingerprintingTests.cpp (script list parsing, the shipped list) and
   CoreTests (profile round trip).
