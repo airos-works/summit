@@ -1324,6 +1324,23 @@ costs 76 to 103 + 74 to 96 % CPU (103 to 119 + 126 to 129 % before, 148 to
 26 to 34. Canvases and composited images, with and without alpha, are identical to
 the last pixel to the switch off.
 
+**Text in a recorded drawing.** Skia can cache glyphs for a drawing
+context with a platform canvas. A recording context can only send
+drawing commands. Reusing a text blob from the first context in the
+second could end the web process during a repaint. Both lookups in the
+glyph cache now distinguish the contexts. Direct drawing and replay of
+an existing blob also check for a platform canvas. The shared engine
+patch includes these checks on Windows and air/OS.
+
+Open [svg-text.html](../tests/windows/svg-text.html) in a view at
+least 520 by 320 CSS pixels. Run
+`tools/haiku-vm/test-gpu-display.py --svg-text`. One SVG is used as
+a canvas pattern before the page draws it. Compare the background
+and both lines in each image before and after a repaint. Try local
+compositing, remote compositing and the experimental GPU tile recorder.
+For the recorder also switch between CPU and GPU painting in the same
+page to exercise reuse of cached text.
+
 **Drawing canvas labels.** On Skia the width and glyphs for a
 left-to-right Latin-1 run can come from one layout. The result lives
 only for the draw. Existing cached runs, expansion and text requiring

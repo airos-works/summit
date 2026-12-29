@@ -76,6 +76,9 @@ For --readback-rects, open tests/fixtures/gpu/readback-rects.html with
 SUMMIT_GPU_PROCESS_COMPOSITING=1 and SUMMIT_GPU_PROCESS_DIRECT_PRESENT=0.
 Use a view at least 864 × 420 CSS pixels. With SUMMIT_GPU_DISPLAY_TRACE=1
 add --require-strided-read for direct reads into the destination rows.
+For --svg-text, open tests/windows/svg-text.html with a viewport at
+least 520 by 320 CSS pixels to check SVG and HTML text in an image
+also used as a canvas pattern.
 For --tile-edges, open tests/fixtures/gpu/tile-edges.html in a view at
 least 768 × 384 CSS pixels. With SUMMIT_GPU_DISPLAY_TRACE=1, add
 --require-combined-upload to check that the edge pixels travelled with the tile.
@@ -139,6 +142,8 @@ def check(options):
         fixture = 'small-grid.html'
     elif options.readback_rects:
         fixture = 'readback-rects.html'
+    elif options.svg_text:
+        fixture = 'svg-text.html'
     elif options.tile_edges:
         fixture = 'tile-edges.html'
     elif options.empty_tiles:
@@ -179,6 +184,16 @@ def check(options):
                 offset = 0.5 if native_grid else 0
                 actual = [image.getpixel((round(x * scale - offset), round(y * scale - offset)))
                           for x, y in positions]
+                if options.svg_text:
+                    # Check both the pale image and dark ink in each line.
+                    # Exclude the border and the other row, even at a
+                    # fractional device scale or with font substitution.
+                    for top in (53, 183):
+                        for start, end in ((4, 47), (52, 103)):
+                            rect = (5, top + start, 440, top + end)
+                            line = image.crop(tuple(round(v * scale) for v in rect))
+                            ink = sum(line.convert('L').histogram()[:128])
+                            actual.append(80 <= ink < line.width * line.height // 2)
                 if options.webgl_edges:
                     # Both halves must contain red. Only the opaque canvas
                     # should show the green of fully transparent texels.
@@ -509,6 +524,16 @@ def check(options):
                 raise SystemExit('No strided GPU process readback was recorded')
         print(f"Web process {page['webProcess']} displayed seven updates across 180 cells")
         return
+    if options.svg_text:
+        page = wait_for('SVG text ready', None)
+        if page['view']['width'] < 520 or page['view']['height'] < 320:
+            raise SystemExit('Use a viewport at least 520 by 320 CSS pixels')
+        positions = [(475, 80), (475, 210)]
+        shown = wait_for('SVG text ready', [(221, 238, 255)] * 2 + [True] * 4)
+        if (page['id'], page['webProcess']) != (shown['id'], shown['webProcess']):
+            raise SystemExit('The tab or web process changed')
+        print(f"Web process {page['webProcess']} displayed four lines of SVG and HTML text")
+        return
     if options.tile_edges:
         positions = [(64 * (i % 12) + x, 64 * (i // 12) + y) for i in range(72)
                      for x, y in [(12, 12), (51, 12), (12, 51), (51, 51), (61, 61)]]
@@ -704,6 +729,8 @@ if __name__ == '__main__':
                        help='check layer promotion on a page of small animated canvases')
     group.add_argument('--readback-rects', action='store_true',
                        help='check the old and new positions of layers read back in rectangles')
+    group.add_argument('--svg-text', action='store_true',
+                       help='check text in SVG images after drawing one as a pattern')
     group.add_argument('--tile-edges', action='store_true',
                        help='check scaled tiles, edge updates, resizes and clears')
     group.add_argument('--empty-tiles', action='store_true',
