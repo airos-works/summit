@@ -1,0 +1,218 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Checking draw order</title>
+<style>
+body { margin: 0; background: #123; color: white; font: 14px monospace }
+canvas { display: block }
+</style>
+<canvas id="picture" width="1024" height="256"></canvas>
+<pre id="result">Running</pre>
+<script>
+// Interleave operations that can be sent together with ones that must
+// end a batch. Read each large canvas once, after all the drawing.
+function exercise(canvas, source, sprite) {
+    const ctx = canvas.getContext('2d');
+    const other = source.getContext('2d');
+    const expected = [];
+    const red = [255, 0, 0, 255];
+    const green = [0, 255, 0, 255];
+    const blue = [0, 0, 255, 255];
+    const clear = [0, 0, 0, 0];
+    const colors = [red, green, blue];
+    const style = ['#f00', '#0f0', '#00f'];
+    const expect = (name, x, y, rgba) => expected.push({name, x, y, rgba});
+    const counts = [1, 2, 63, 64, 65, 127, 128, 129, 1001];
+    for (const [row, count] of counts.entries()) {
+        const y = row * 8;
+        for (let i = 0; i < count; ++i) {
+            ctx.fillStyle = style[i % 3];
+            ctx.fillRect(i, y, 1, 6);
+            expect('column', i, y + 2, colors[i % 3]);
+        }
+        ctx.beginPath();
+        ctx.rect(1010, y, 8, 6);
+        ctx.fill();
+        expect('last brush', 1012, y + 3, colors[(count - 1) % 3]);
+    }
+
+    ctx.fillStyle = '#f00';
+    ctx.fillRect(0, 75, 200, 30);
+    ctx.lineWidth = 12;
+    ctx.strokeStyle = '#0f0';
+    ctx.beginPath();
+    ctx.moveTo(0, 90);
+    ctx.lineTo(200, 90);
+    ctx.stroke();
+    ctx.fillStyle = '#00f';
+    ctx.fillRect(40, 75, 20, 30);
+    ctx.strokeStyle = '#f00';
+    ctx.beginPath();
+    ctx.arc(40, 90, 10, 0, 2 * Math.PI);
+    ctx.stroke();
+    ctx.fillStyle = '#0f0';
+    ctx.fillRect(26, 82, 8, 16);
+    expect('fill before line', 10, 90, green);
+    expect('line before fill', 41, 90, blue);
+    expect('fill before arc', 50, 90, red);
+    expect('arc before fill', 30, 90, green);
+    expect('background', 75, 78, red);
+
+    ctx.save();
+    ctx.translate(200, 80);
+    ctx.beginPath();
+    ctx.rect(0, 0, 50, 50);
+    ctx.clip();
+    const gradient = ctx.createLinearGradient(0, 0, 80, 0);
+    gradient.addColorStop(0, '#00f');
+    gradient.addColorStop(1, '#00f');
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, 100, 20);
+    ctx.fillStyle = '#f00';
+    ctx.fillRect(0, 20, 100, 20);
+    ctx.restore();
+    ctx.fillRect(275, 80, 16, 16);
+    expect('gradient', 215, 90, blue);
+    expect('clipped fill', 215, 110, red);
+    expect('outside clip', 255, 110, clear);
+    expect('restored brush', 280, 90, green);
+
+    ctx.globalAlpha = 0.5;
+    ctx.fillRect(400, 80, 20, 20);
+    ctx.globalAlpha = 1;
+    ctx.fillRect(420, 80, 20, 20);
+    ctx.clearRect(430, 80, 5, 20);
+    expect('alpha', 410, 90, [0, 255, 0, 128]);
+    expect('opaque', 425, 90, green);
+    expect('clear', 432, 90, clear);
+
+    // The destination must sample the source at the time of each draw.
+    for (let i = 0; i < 131; ++i) {
+        other.fillStyle = style[i % 3];
+        other.fillRect(0, 0, 8, 8);
+        ctx.drawImage(source, 0, 0, 8, 8, 6 * i, 150, 6, 6);
+        expect('other canvas', 6 * i + 3, 153, colors[i % 3]);
+    }
+    ctx.fillStyle = '#00f';
+    ctx.fillRect(0, 180, 80, 8);
+    ctx.drawImage(canvas, 0, 180, 80, 8, 0, 200, 80, 8);
+    ctx.fillStyle = '#0f0';
+    ctx.fillRect(0, 180, 80, 8);
+    expect('self copy', 4, 203, blue);
+    expect('after self copy', 4, 183, green);
+
+    // The same image and source rect can cross several batch boundaries.
+    // A changed source rect, state or snapshot must end the run.
+    other.fillStyle = '#f00';
+    other.fillRect(0, 0, 8, 8);
+    other.fillStyle = '#00f';
+    other.fillRect(8, 0, 8, 8);
+    for (let i = 0; i < 193; ++i) {
+        ctx.drawImage(source, 0, 0, 8, 8, i * 5, 220, 5, 8);
+        expect('repeated image', i * 5 + 2, 224, red);
+    }
+    ctx.drawImage(source, 8, 0, 8, 8, 0, 236, 8, 8);
+    expect('different source rect', 4, 240, blue);
+    ctx.globalAlpha = 0.5;
+    ctx.drawImage(source, 8, 0, 8, 8, 8, 236, 8, 8);
+    expect('alpha change', 12, 240, [0, 0, 255, 128]);
+    ctx.globalAlpha = 1;
+    ctx.save();
+    ctx.translate(16, 236);
+    ctx.drawImage(source, 8, 0, 8, 8, 0, 0, 8, 8);
+    ctx.restore();
+    expect('transformed image', 20, 240, blue);
+    ctx.fillStyle = '#0f0';
+    ctx.fillRect(24, 236, 16, 8);
+    ctx.globalCompositeOperation = 'destination-over';
+    ctx.drawImage(source, 8, 0, 8, 8, 24, 236, 8, 8);
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.drawImage(source, 8, 0, 8, 8, 32, 236, 8, 8);
+    expect('destination over', 28, 240, green);
+    expect('source over', 36, 240, blue);
+    ctx.drawImage(source, 8, 0, 8, 8, 40, 236, 8, 8);
+    other.fillStyle = '#0f0';
+    other.fillRect(8, 0, 8, 8);
+    ctx.drawImage(source, 8, 0, 8, 8, 48, 236, 8, 8);
+    expect('old snapshot', 44, 240, blue);
+    expect('new snapshot', 52, 240, green);
+
+    // A small software source reaches the remote canvas as a NativeImage.
+    // Hold the same snapshot for two full batches, then change it and
+    // change the destination state while reads are still pending.
+    const pixels = sprite.getContext('2d', { willReadFrequently: true });
+    pixels.fillStyle = '#0f0';
+    pixels.fillRect(0, 0, 64, 64);
+    for (let i = 0; i < 129; ++i) {
+        ctx.drawImage(sprite, i * 6, 246, 6, 8);
+        expect('small source', i * 6 + 3, 250, green);
+    }
+    pixels.fillStyle = '#00f';
+    pixels.fillRect(0, 0, 32, 64);
+    ctx.drawImage(sprite, 0, 0, 32, 64, 780, 246, 8, 8);
+    ctx.drawImage(sprite, 32, 0, 32, 64, 788, 246, 8, 8);
+    expect('left source', 784, 250, blue);
+    expect('right source', 792, 250, green);
+    ctx.globalAlpha = 0.5;
+    ctx.drawImage(sprite, 0, 0, 32, 64, 796, 246, 8, 8);
+    ctx.globalAlpha = 1;
+    ctx.drawImage(sprite, 0, 0, 32, 64, 804, 246, 8, 8);
+    expect('half alpha', 800, 250, [0, 0, 255, 128]);
+    expect('full alpha', 808, 250, blue);
+    ctx.fillStyle = '#f00';
+    ctx.fillRect(812, 246, 16, 8);
+    ctx.globalCompositeOperation = 'destination-over';
+    ctx.drawImage(sprite, 0, 0, 32, 64, 812, 246, 8, 8);
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.drawImage(sprite, 0, 0, 32, 64, 820, 246, 8, 8);
+    expect('small destination over', 816, 250, red);
+    expect('small source over', 821, 250, blue);
+    ctx.clearRect(822, 246, 4, 8);
+    expect('clear after small draw', 824, 249, clear);
+
+    const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const errors = [];
+    for (const { name, x, y, rgba } of expected) {
+        const offset = (y * canvas.width + x) * 4;
+        const actual = Array.from(data.subarray(offset, offset + 4));
+        if (actual.some((value, i) => Math.abs(value - rgba[i]) > 1))
+            errors.push({ name, x, y, actual, rgba });
+    }
+    return { checks: expected.length, failed: errors.length, errors: errors.slice(0, 10) };
+}
+
+function report(state) {
+    window.orderResult = state;
+    document.title = state.failed ? 'FAIL' : 'PASS';
+    document.querySelector('#result').textContent = JSON.stringify(state, null, 2);
+}
+function fail(error) {
+    report({ failed: 1, error: String(error) });
+}
+try {
+    const picture = document.querySelector('#picture');
+    const options = new URLSearchParams(location.search);
+    if (options.has('native')) {
+        picture.style.width = picture.width / devicePixelRatio + 'px';
+        picture.style.height = picture.height / devicePixelRatio + 'px';
+    }
+    if (options.has('worker')) {
+        const code = exercise.toString() + '\nonmessage = ({data}) => postMessage(exercise(data, new OffscreenCanvas(data.width, data.height), new OffscreenCanvas(64, 64)));';
+        const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
+        const worker = new Worker(url);
+        URL.revokeObjectURL(url);
+        worker.onmessage = ({ data }) => report(data);
+        worker.onerror = event => fail(event.message);
+        const offscreen = picture.transferControlToOffscreen();
+        worker.postMessage(offscreen, [offscreen]);
+    } else {
+        const source = document.createElement('canvas');
+        source.width = picture.width;
+        source.height = picture.height;
+        const sprite = document.createElement('canvas');
+        sprite.width = sprite.height = 64;
+        report(exercise(picture, source, sprite));
+    }
+} catch (error) {
+    fail(error);
+}
+</script>
