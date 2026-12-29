@@ -113,6 +113,13 @@ def check(options):
         actual = trace.count(prefix + 'made its display')
         if actual != count:
             raise SystemExit(f'Expected {count} local display creations in {team}, saw {actual}')
+        report = json.loads(text_of(call('engine_report', team=team, topics=['compositor'])))
+        fields = ['glRenderer', 'glVendor', 'glVersion']
+        details = [report['compositor'][key] for key in fields]
+        if count and not all(details):
+            raise SystemExit(f'Missing GL details after opening the local display in {team}: {details}')
+        if not count and any(details):
+            raise SystemExit(f'Unexpected local renderer in {team}: {details}')
 
     def check_reset():
         marker = "marking the raster thread's GL context lost"

@@ -294,9 +294,13 @@ HTTP. Start a fresh Summit with that page, `--testing`,
 `SUMMIT_GPU_PROCESS_COMPOSITING=1` and `SUMMIT_GPU_DISPLAY_TRACE=1`. Set
 `MCP_URL` and `MCP_TOKEN` for Summit and run
 [`python3 tools/haiku-vm/test-gpu-display.py`](../tools/haiku-vm/test-gpu-display.py)
-with Pillow installed. It checks both the trace and the frame presented to
-the view. The first two rectangles are green and blue. The button adds a
-yellow one and only then should the web process make its display.
+with Pillow installed. It checks the trace, the frame presented to the
+view and the web process's compositor report. The first two rectangles
+are green and blue, with no local GL renderer. The button adds a yellow
+one. Only then should the web process make its display and report a GL
+renderer, vendor and version. These fields describe the local context.
+They also update when restoring a hidden page or falling back to local
+compositing after a GPU process failure.
 
 On an Intel Iris Xe Detachable running air/OS hrev60207+5087, the previous
 build (063a60672) opened `/dev/dri/renderD128` twice in the first web
