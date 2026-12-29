@@ -1,0 +1,89 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Checking canvas reads</title>
+<canvas width="513" height="267"></canvas>
+<pre></pre>
+<script>
+// Run with fingerprinting protection off for byte comparisons. Add
+// ?reset and SUMMIT_CANVAS_RASTER_LOSE_AFTER=20 for an interrupted read.
+// The reads run in one task. A loss may interrupt the raster thread
+// before the corresponding event can reach this page.
+const canvas = document.querySelector('canvas');
+const g = canvas.getContext('2d');
+const reset = new URLSearchParams(location.search).has('reset');
+const result = window.readResult = { complete: 0, empty: 0, events: [], errors: [] };
+const w = canvas.width, h = canvas.height;
+function report() {
+    document.querySelector('pre').textContent = JSON.stringify(result, null, 2);
+    if (result.errors.length)
+        document.title = 'FAIL';
+    else if (result.complete && (!reset || result.events.join(',') === 'lost,restored' && result.empty))
+        document.title = 'PASS';
+}
+function fail(error) {
+    result.errors.push(String(error));
+    report();
+}
+function read(index, x, y, width, height) {
+    const channel = index % 3;
+    g.fillStyle = ['#f00', '#0f0', '#00f'][channel];
+    g.fillRect(0, 0, w, h);
+    const a = g.getImageData(x, y, width, height).data;
+    let allZero = true, correct = true;
+    for (let i = 0, offset = 0; i < height; ++i) {
+        for (let j = 0; j < width; ++j, offset += 4) {
+            const inside = x + j >= 0 && x + j < w && y + i >= 0 && y + i < h;
+            const zero = !(a[offset] || a[offset + 1] || a[offset + 2] || a[offset + 3]);
+            if (!zero)
+                allZero = false;
+            if (inside ? a[offset + channel] !== 255 || a[offset + (channel + 1) % 3]
+                || a[offset + (channel + 2) % 3] || a[offset + 3] !== 255 : !zero)
+                correct = false;
+        }
+    }
+    if (correct)
+        ++result.complete;
+    else if (reset && allZero)
+        ++result.empty;
+    else
+        throw new Error('Incomplete or stale pixels at read ' + index);
+}
+canvas.addEventListener('contextlost', () => {
+    result.events.push('lost');
+    if (!reset)
+        fail('Unexpected loss');
+    report();
+});
+canvas.addEventListener('contextrestored', () => {
+    result.events.push('restored');
+    try {
+        const count = result.complete;
+        read(54, 0, 0, w, h);
+        if (result.complete !== count + 1)
+            throw new Error('No new pixels after restoration');
+        report();
+    } catch (error) {
+        fail(error);
+    }
+});
+try {
+    for (let i = 0; i < 48; ++i)
+        read(i, 0, 0, w, h);
+    // Grow the mapping, then reuse it for smaller reads and clipping.
+    read(48, -5, -9, w + 17, h + 13);
+    read(49, 0, 0, w, h);
+    read(50, w - 1, h - 1, 5, 3);
+    read(51, -97, -83, 45, 37);
+    read(52, 47, 39, 1, 1);
+    read(53, -3, 30, 17, 31);
+    report();
+    if (reset) {
+        setTimeout(() => {
+            if (document.title !== 'PASS' && !result.errors.length)
+                fail('Expected an interrupted read followed by loss and restoration');
+        }, 8000);
+    }
+} catch (error) {
+    fail(error);
+}
+</script>

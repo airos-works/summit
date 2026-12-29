@@ -15,6 +15,8 @@ reset with tests/fixtures/canvas-still-loss.html and SUMMIT_KEEP_STILL_CANVASES=
 To cover a CPU canvas with its own display layer, add --require-cpu-layer
 to --raster-loss with SUMMIT_CANVAS_CPU_LAYER=1 and SUMMIT_CANVAS_READ_LOG=1.
 
+For --read-reset use tests/fixtures/gpu/canvas-read-reset.html?reset
+with SUMMIT_CANVAS_RASTER_LOSE_AFTER=20 and SUMMIT_FINGERPRINTING_PROTECTION=0.
 For --worker-canvas use tests/fixtures/gpu/worker-placeholder.html. Repeat
 with ?small and ?cpu for the smaller and CPU canvases. Add &busy to
 hold up the page while the worker draws.
@@ -50,6 +52,8 @@ def check(options):
         fixture = 'canvas-still-loss.html'
     elif options.raster_loss:
         fixture = 'canvas-recovery.html'
+    elif options.read_reset:
+        fixture = 'canvas-read-reset.html'
     elif options.worker_canvas:
         fixture = 'worker-placeholder.html'
     elif options.webgl_frames:
@@ -116,6 +120,12 @@ def check(options):
             raise SystemExit('Missing the forced raster context loss')
 
     red = (255, 0, 0)
+    if options.read_reset:
+        positions = [(32, 32), (250, 120), (490, 249)]
+        page = wait_for('PASS', [red] * len(positions))
+        check_reset()
+        print(f"Web process {page['webProcess']} cleared the interrupted read and drew after restoration")
+        return
     if options.still_canvas:
         positions = [(80, 62), (320, 62), (80, 300), (320, 300)]
         page = wait_for('PASS', [red] * len(positions))
@@ -233,6 +243,8 @@ if __name__ == '__main__':
                        help='require a successful kernel denial test and no local EGL')
     group.add_argument('--raster-loss', action='store_true',
                        help='check idle canvas events, cancellation and the next frame')
+    group.add_argument('--read-reset', action='store_true',
+                       help='check clipped and interrupted pixel reads and the restored canvas')
     group.add_argument('--still-canvas', action='store_true',
                        help='verify the restored pixels on screen after a raster reset')
     group.add_argument('--worker-canvas', action='store_true',

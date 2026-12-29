@@ -129,6 +129,36 @@ class MarkCPUTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'inconsistent rendering'):
             steps(self.result, log)
 
+    def test_cached_style_updates_and_invalidation_counts(self):
+        old = [line.replace(' name=', ' svg=0 rects=0 rectUpdateNS=0 rectElements=0 rectBlocks=0 name=')
+               for line in self.counter_log()]
+        self.assertIsNone(steps(self.result, old)[0].invalidation_queries)
+        counts = [(0, 0, 0, 0, 0), (1, 1, 3, 0, 1), (5, 2, 7, 2, 4),
+                  (16, 5, 8, 3, 10), (18, 7, 9, 4, 13), (18, 7, 9, 4, 13)]
+        log = [line.replace(' name=', ' invalidationQueries=%d invalidationTriggers=%d partialUpdates=%d'
+                            ' svgUpdates=%d continuedBoxes=%d name=' % values)
+               for line, values in zip(old, counts)]
+        log = [line.replace('rectUpdateNS=0', 'rectUpdateNS=1250000') if i >= 2 else line
+               for i, line in enumerate(log)]
+        sync, other = steps(self.result, log)
+        self.assertEqual(sync.bounding_rect_update_ms, 1.25)
+        self.assertEqual((sync.invalidation_queries, sync.invalidation_triggers, sync.partial_style_updates,
+                          sync.direct_svg_updates, sync.continued_inline_boxes), (4, 1, 4, 2, 3))
+        self.assertEqual((other.invalidation_queries, other.invalidation_triggers, other.partial_style_updates,
+                          other.direct_svg_updates, other.continued_inline_boxes), (2, 2, 1, 1, 3))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            PROFILE['report']([sync, other])
+        self.assertIn('Charts-chartjs invalidation queries 6.0, triggers 3.0, partial updates 5.0,'
+                      ' direct SVG updates 3.0, continued boxes 6.0', out.getvalue())
+        with self.assertRaisesRegex(ValueError, 'more invalidation triggers'):
+            steps(self.result, [line.replace('invalidationQueries=5', 'invalidationQueries=1') for line in log])
+        with self.assertRaisesRegex(ValueError, 'more direct SVG updates'):
+            steps(self.result, [line.replace('partialUpdates=7', 'partialUpdates=4') for line in log])
+        log[2] = old[2]
+        with self.assertRaisesRegex(ValueError, 'inconsistent rendering'):
+            steps(self.result, log)
+
     def test_bounding_rect_updates_exclude_gaps(self):
         self.assertIsNone(steps(self.result, self.counter_log())[0].bounding_rect_reads)
         counts = [(0, 0, 0, 0), (1, 500, 1, 1), (4, 1250500, 6, 3),

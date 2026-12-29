@@ -1,5 +1,104 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 29 December 2026 — Counting style updates and wrapped boxes
+
+With `SUMMIT_MARK_CPU_TRACE=1`, [mark-cpu.py](../tools/bench/mark-cpu.py)
+reports five more counters by suite. The CSV keeps them by measured
+step. Counts are differences between boundary marks and exclude gaps
+between steps. Older recordings leave unavailable columns blank.
+
+| CSV field | What advances the counter |
+| --- | --- |
+| `invalidation_queries` | A rule set is tested against an element during style invalidation. |
+| `invalidation_triggers` | The query leads to an invalidation call after accounting for negation. |
+| `partial_style_updates` | The per-element match result cache allows a subset of properties to be applied. |
+| `direct_svg_updates` | The subset is applied through the SVG presentation setters. |
+| `continued_inline_boxes` | An inline box continues onto a new line and is included in the reservation. |
+
+The existing `direct_svg_hits` field counts a different path through
+the matched declarations cache. Adding updates to that field would
+make the reported partial hit rate misleading.
+
+Four ten-iteration profiles on Linux x86-64 WPE averaged 14,133
+invalidation queries per iteration. Only 2,666 triggered invalidation.
+The stock chart accounted for 3,155 of the 3,180 partial style
+updates, including all 3,022 direct SVG updates. Of the 2,840
+continuation boxes, 2,144 were in Editor-TipTap and 416 in
+Perf-Dashboard. These are work counts. They do not measure time saved.
+
+The [parser tests](../tests/test_mark_cpu.py) exercise old and new
+records, mixed versions, decreasing counters, gaps and inconsistent
+subtotals. Replaying four ten-iteration logs across three format
+versions preserved every previously recorded field in 4,640 steps.
+
+## 29 December 2026 — Updating SVG presentation attributes
+
+WebKit can reuse an element's matched declarations after an attribute
+change if the property IDs still match. For a single eligible SVG
+presentation block, Summit applies just the changed values through the
+generated property setters and runs the builder adjustments. It uses
+the same eligibility checks as the direct path for new styles. Extra
+author rules, user styles, CSS-wide keywords, substitutions, links and
+important user-agent rules still take the ordinary cascade.
+
+The [update test](../tests/engine/web/svg-changed-hints.html)
+compares the shapes with copies that have an extra author rule.
+A separate comparison between builds matched all 11,520 samples
+of computed styles and bounding boxes across 12 rounds of updates.
+The 24 SVG pixel cases also matched byte for byte.
+
+On the [updates page](../tools/bench/pages/svg-presentation-updates.html)
+each batch changes 900 shapes four times and reads computed style
+after each change. We used Linux x86-64 WPE and native marks in a
+local copy. Each run took the median of nine batches after warmup.
+Both series alternated order and used a single logical CPU, with a
+different CPU for the repeat.
+
+| Main-thread CPU (ms) | 44 pairs, before → after | 52 pairs, before → after | Repeat paired standard error | Repeat faster pairs |
+| --- | ---: | ---: | ---: | ---: |
+| Rectangle position | 20.81 → 20.72 | 24.22 → 22.40 | 0.65 | 36/52 |
+| Position, width and fill | 37.05 → 35.36 | 41.65 → 37.55 | 1.03 | 39/52 |
+| Circle position | 20.82 → 20.26 | 24.02 → 21.98 | 0.60 | 39/52 |
+| Author overrides | 32.45 → 33.47 | 35.66 → 35.47 | 0.84 | 23/52 |
+
+The override case was slower on the first CPU (paired standard error
+0.44 ms). The repeat did not confirm that difference.
+
+For Observable Plot and React Stockcharts SVG together, 36 alternating
+pairs gave 466.56 vs 466.54 ms of main-thread CPU per Speedometer
+iteration (paired standard error 4.31 ms). The isolated improvement
+did not translate to a measurable gain across the two chart suites.
+
+## 29 December 2026 — CSS invalidation queries
+
+The invalidator needs to know whether any selector matches an
+element. It previously allocated a 96-byte result object to hold
+declarations, then discarded it without storing any. A local trace
+attributed about 14,070 allocation requests per Speedometer iteration
+to this call site on Linux x86-64 WPE.
+
+Summit now runs this query through a private constructor that leaves
+the result empty. It still checks selectors, pseudo-elements and
+shadow scopes. Other callers retain their usual result, including
+accessibility queries that inspect cursor styles in invalidation mode.
+The [query test](../tests/engine/web/invalidation-queries.html)
+covers adjacent and general siblings, negation, generated content,
+links, rule insertion and removal in document and shadow trees.
+
+We measured the class changes alone on the
+[descendant invalidation page](../tools/bench/pages/descendant-invalidation.html).
+Every batch toggles a class on 2,000 rows. The computed style read
+and color check follow the timed interval. These are means of
+nine-batch medians of main-thread CPU in 44 alternating pairs, with
+both browsers pinned to the same logical CPU.
+
+| Descendants per row | Before (ms) | After (ms) | Paired standard error (ms) | Faster pairs |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 3.57 | 3.10 | 0.12 | 34/44 |
+| 7 | 5.61 | 4.66 | 0.16 | 37/44 |
+| 9 | 8.15 | 6.92 | 0.22 | 36/44 |
+| 32 | 14.68 | 11.35 | 0.25 | 43/44 |
+
 ## 29 December 2026 — Wrapped inline boxes
 
 An inline element that continues onto the next line needs another

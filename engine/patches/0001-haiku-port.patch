@@ -54308,10 +54308,20 @@ index 6e4c17fa74a0601d9719c38ec8ee55d80ed8ba61..5c082e1ec7468ab85c0de621b754971b
      for (auto endPosition : breakingPositions) {
          auto startPosition = std::exchange(previousPosition, endPosition);
 diff --git a/Source/WebCore/layout/formattingContexts/inline/InlineLineBoxBuilder.cpp b/Source/WebCore/layout/formattingContexts/inline/InlineLineBoxBuilder.cpp
-index f6b00e6d79e32e38ee949ec9067c570974c3352c..200e873288597d083fbb4f89745c8e82a7832e3b 100644
+index f6b00e6d79e32e38ee949ec9067c570974c3352c..5e955e349038f1a431d24051e71ad80e0bbc1d42 100644
 --- a/Source/WebCore/layout/formattingContexts/inline/InlineLineBoxBuilder.cpp
 +++ b/Source/WebCore/layout/formattingContexts/inline/InlineLineBoxBuilder.cpp
-@@ -60,7 +60,19 @@ LineBox LineBoxBuilder::build(size_t lineIndex)
+@@ -26,6 +26,9 @@
+ 
+ #include "config.h"
+ #include "InlineLineBoxBuilder.h"
++#if USE(SUMMIT)
++#include "../../../style/SummitRenderingCounters.h"
++#endif
+ 
+ #include "BaselineAlignment.h"
+ #include "InlineLevelBoxInlines.h"
+@@ -60,7 +63,21 @@ LineBox LineBoxBuilder::build(size_t lineIndex)
          // For now just include the hanging content in the root inline box as if it was not hanging (this is how legacy line layout works).
          return lineLayoutResult.contentGeometry.logicalWidth;
      };
@@ -54324,6 +54334,8 @@ index f6b00e6d79e32e38ee949ec9067c570974c3352c..200e873288597d083fbb4f89745c8e82
 +            break;
 +        ++boxCount;
 +    }
++    if (summitRenderingCounters) [[unlikely]]
++        summitRenderingCounters->continuedInlineBoxes += boxCount - lineLayoutResult.nonSpanningInlineLevelBoxCount;
 +    auto lineBox = LineBox { protect(rootBox()), lineLayoutResult.contentGeometry.logicalLeft, contentLogicalWidth(), lineIndex, isFirstFormattedLine(), lineLayoutResult.hasBlockEllipsisContentOnly(), boxCount };
 +#else
      auto lineBox = LineBox { protect(rootBox()), lineLayoutResult.contentGeometry.logicalLeft, contentLogicalWidth(), lineIndex, isFirstFormattedLine(), lineLayoutResult.hasBlockEllipsisContentOnly(), lineLayoutResult.nonSpanningInlineLevelBoxCount };
@@ -60920,7 +60932,7 @@ index 0000000000000000000000000000000000000000..fb13d04fd602531d082bb7eeab718951
 +
 +#endif
 diff --git a/Source/WebCore/page/Performance.cpp b/Source/WebCore/page/Performance.cpp
-index 0be569fe41552638366980580aaa5c92ae7b5837..8676006afe44efbeb088682df79d3ada91d6ee36 100644
+index 0be569fe41552638366980580aaa5c92ae7b5837..bded452918ee36489de3c0995d9c33de6bc5da7a 100644
 --- a/Source/WebCore/page/Performance.cpp
 +++ b/Source/WebCore/page/Performance.cpp
 @@ -32,6 +32,16 @@
@@ -60990,7 +61002,7 @@ index 0be569fe41552638366980580aaa5c92ae7b5837..8676006afe44efbeb088682df79d3ada
  }
  
  void Performance::clearResourceTimings()
-@@ -531,6 +563,37 @@ std::optional<uint64_t> Performance::signpostTime(DOMHighResTimeStamp relativeTi
+@@ -531,6 +563,39 @@ std::optional<uint64_t> Performance::signpostTime(DOMHighResTimeStamp relativeTi
  #endif
  }
  
@@ -61014,21 +61026,23 @@ index 0be569fe41552638366980580aaa5c92ae7b5837..8676006afe44efbeb088682df79d3ada
 +    auto process = CPUTime::get();
 +    static SummitRenderingCounters counters;
 +    summitRenderingCounters = &counters;
-+    WTFLogAlways("SummitMarkCPU pid=%d origin=%lld wall=%lld thread=%lld process=%lld elements=%llu lookups=%llu full=%llu partial=%llu blocks=%llu repeated=%llu svg=%llu rects=%llu rectUpdateNS=%llu rectElements=%llu rectBlocks=%llu name=%s\n",
++    WTFLogAlways("SummitMarkCPU pid=%d origin=%lld wall=%lld thread=%lld process=%lld elements=%llu lookups=%llu full=%llu partial=%llu blocks=%llu repeated=%llu svg=%llu rects=%llu rectUpdateNS=%llu rectElements=%llu rectBlocks=%llu invalidationQueries=%llu invalidationTriggers=%llu partialUpdates=%llu svgUpdates=%llu continuedBoxes=%llu name=%s\n",
 +        static_cast<int>(getCurrentProcessID()), origin.secondsSinceEpoch().microsecondsAs<long long>(),
 +        now.secondsSinceEpoch().microsecondsAs<long long>(), thread.microsecondsAs<long long>(),
 +        process ? (process->userTime + process->systemTime).microsecondsAs<long long>() : -1LL,
 +        counters.elementResolutions, counters.declarationLookups, counters.fullHits, counters.partialHits,
 +        counters.blockLayouts, counters.repeatedChildLayouts, counters.directSVGHits,
 +        counters.boundingRectReads, counters.boundingRectUpdateNanoseconds, counters.boundingRectElementResolutions,
-+        counters.boundingRectBlockLayouts, makeUTF8CString(name).legacyCStringPointer());
++        counters.boundingRectBlockLayouts, counters.invalidationQueries, counters.invalidationTriggers,
++        counters.partialStyleUpdates, counters.directSVGUpdates, counters.continuedInlineBoxes,
++        makeUTF8CString(name).legacyCStringPointer());
 +}
 +#endif
 +
  ExceptionOr<Ref<PerformanceMark>> Performance::mark(JSC::JSGlobalObject& globalObject, const String& markName, std::optional<PerformanceMarkOptions>&& markOptions)
  {
      if (!m_userTiming)
-@@ -549,6 +612,14 @@ ExceptionOr<Ref<PerformanceMark>> Performance::mark(JSC::JSGlobalObject& globalO
+@@ -549,6 +614,14 @@ ExceptionOr<Ref<PerformanceMark>> Performance::mark(JSC::JSGlobalObject& globalO
  
      addToEntryBuffer(mark.returnValue().get());
      queueEntry(mark.returnValue().get());
@@ -61043,7 +61057,7 @@ index 0be569fe41552638366980580aaa5c92ae7b5837..8676006afe44efbeb088682df79d3ada
      return mark.releaseReturnValue();
  }
  
-@@ -637,7 +708,7 @@ void Performance::unregisterPerformanceObserver(PerformanceObserver& observer)
+@@ -637,7 +710,7 @@ void Performance::unregisterPerformanceObserver(PerformanceObserver& observer)
      m_observers.remove(observer);
  }
  
@@ -61052,7 +61066,7 @@ index 0be569fe41552638366980580aaa5c92ae7b5837..8676006afe44efbeb088682df79d3ada
  {
      bool shouldScheduleTask = false;
      for (auto& observer : m_observers) {
-@@ -645,6 +716,15 @@ void Performance::queueEntry(PerformanceEntry& entry)
+@@ -645,6 +718,15 @@ void Performance::queueEntry(PerformanceEntry& entry)
          if (entry.performanceEntryType() == PerformanceEntry::Type::Event && entry.duration() < observer->durationThreshold().milliseconds())
              isObserverInterested = false;
  
@@ -113708,7 +113722,7 @@ index 60eeda8d6c095b39c87be6f15e4c35276f25dad6..69d4f07f95743b350784a81eddd9871d
      std::unique_ptr<SkiaImageAtlasLayoutBuilder> m_atlasLayoutBuilder;
      const ColorSpace m_colorSpace;
 diff --git a/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp b/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp
-index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..89b66e1a5121ad7eb11500c0796b1039bd93d0bf 100644
+index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..a91eced7a86a00b97fec2d60e869ef717748fff7 100644
 --- a/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp
 +++ b/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp
 @@ -38,18 +38,46 @@
@@ -113889,8 +113903,8 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..89b66e1a5121ad7eb11500c0796b1039
 +        return value && !std::strcmp(value, "1");
 +    }();
 +    return enabled;
- }
- 
++}
++
 +struct StillCanvasesSummit {
 +    HashMap<uint64_t, SkBitmap> images;
 +    size_t bytes { 0 };
@@ -113932,8 +113946,8 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..89b66e1a5121ad7eb11500c0796b1039
 +    if (!m_stillTimer)
 +        m_stillTimer = makeUnique<Timer>(*this, &ImageBufferSkiaAcceleratedBackend::saveStillCanvasSummit);
 +    m_stillTimer->startOneShot(1_s);
-+}
-+
+ }
+ 
 +void ImageBufferSkiaAcceleratedBackend::saveStillCanvasSummit()
 +{
 +    if (m_lostContentsSummit || m_rasterGenerationHaiku != SkiaCanvasRasterQueue::contextGeneration())
@@ -114261,7 +114275,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..89b66e1a5121ad7eb11500c0796b1039
      replayCanvasRecordingContextIfNeeded();
  
      auto* grContext = this->grContext();
-@@ -393,6 +807,22 @@ RefPtr<NativeImage> ImageBufferSkiaAcceleratedBackend::createNativeImageReferenc
+@@ -393,8 +807,34 @@ RefPtr<NativeImage> ImageBufferSkiaAcceleratedBackend::createNativeImageReferenc
  
  void ImageBufferSkiaAcceleratedBackend::getPixelBuffer(const IntRect& srcRect, PixelBuffer& destination)
  {
@@ -114273,18 +114287,30 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..89b66e1a5121ad7eb11500c0796b1039
 +            replayOnRasterThreadHaiku(*m_surface, grContext, WTF::move(recording));
 +            if (grContext)
 +                ImageBufferSkiaSurfaceBackend::getPixelBuffer(srcRect, destination);
++            else
++                destination.zeroFill();
 +        });
 +        return;
 +    }
 +#endif
 +#if USE(SUMMIT)
-+    if (!ensureSurfaceAfterContextLossHaiku())
++    if (!ensureSurfaceAfterContextLossHaiku()) {
++        destination.zeroFill();
 +        return;
-+#endif
++    }
++    auto* glContext = PlatformDisplay::sharedDisplay().skiaGLContext();
++    if (!glContext || !glContext->makeContextCurrent()) {
++        destination.zeroFill();
++        return;
++    }
++#else
      if (!PlatformDisplay::sharedDisplay().skiaGLContext()->makeContextCurrent())
          return;
++#endif
  
-@@ -404,6 +834,23 @@ void ImageBufferSkiaAcceleratedBackend::getPixelBuffer(const IntRect& srcRect, P
+     // CPU needs to read pixels now, replay the recording.
+     replayCanvasRecordingContextIfNeeded();
+@@ -404,6 +844,23 @@ void ImageBufferSkiaAcceleratedBackend::getPixelBuffer(const IntRect& srcRect, P
  
  void ImageBufferSkiaAcceleratedBackend::putPixelBuffer(const PixelBufferSourceView& pixelBuffer, const IntRect& srcRect, const IntPoint& destPoint, AlphaPremultiplication destFormat)
  {
@@ -114308,7 +114334,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..89b66e1a5121ad7eb11500c0796b1039
      if (!PlatformDisplay::sharedDisplay().skiaGLContext()->makeContextCurrent())
          return;
  
-@@ -413,6 +860,154 @@ void ImageBufferSkiaAcceleratedBackend::putPixelBuffer(const PixelBufferSourceVi
+@@ -413,6 +870,154 @@ void ImageBufferSkiaAcceleratedBackend::putPixelBuffer(const PixelBufferSourceVi
      ImageBufferSkiaSurfaceBackend::putPixelBuffer(pixelBuffer, srcRect, destPoint, destFormat);
  }
  
@@ -114530,7 +114556,7 @@ index 2dbd8821e275cf69128a5d9332ebfb5960537792..8a1ddbd14b5073cd5a061721a664a0b6
      RefPtr<GraphicsLayerContentsDisplayDelegate> layerContentsDisplayDelegate() final;
  
 diff --git a/Source/WebCore/platform/graphics/skia/ImageBufferSkiaSurfaceBackend.cpp b/Source/WebCore/platform/graphics/skia/ImageBufferSkiaSurfaceBackend.cpp
-index 4e112c5eb2e94b9be34f8a6da3d6e6014be73bb1..703c4241558e4c752f58de8957d56e6a32c17f9a 100644
+index 4e112c5eb2e94b9be34f8a6da3d6e6014be73bb1..8ac76febdc854fdf4213e503447c72fb0867a926 100644
 --- a/Source/WebCore/platform/graphics/skia/ImageBufferSkiaSurfaceBackend.cpp
 +++ b/Source/WebCore/platform/graphics/skia/ImageBufferSkiaSurfaceBackend.cpp
 @@ -59,9 +59,9 @@ unsigned ImageBufferSkiaSurfaceBackend::calculateBytesPerRow(const IntSize& back
@@ -114545,6 +114571,63 @@ index 4e112c5eb2e94b9be34f8a6da3d6e6014be73bb1..703c4241558e4c752f58de8957d56e6a
  }
  
  ImageBufferSkiaSurfaceBackend::~ImageBufferSkiaSurfaceBackend() = default;
+@@ -80,6 +80,14 @@ void ImageBufferSkiaSurfaceBackend::getPixelBuffer(const IntRect& srcRect, Pixel
+ {
+     const IntRect backendRect { { }, size() };
+     const auto sourceRectClipped = intersection(backendRect, srcRect);
++#if USE(SUMMIT)
++    // A read can be entirely outside the surface. Avoid computing an
++    // offset from an arbitrarily distant origin in that case.
++    if (sourceRectClipped.isEmpty()) {
++        destination.zeroFill();
++        return;
++    }
++#endif
+     IntRect destinationRect { IntPoint::zero(), sourceRectClipped.size() };
+ 
+     if (srcRect.x() < 0)
+@@ -90,14 +98,32 @@ void ImageBufferSkiaSurfaceBackend::getPixelBuffer(const IntRect& srcRect, Pixel
+     if (destination.size() != sourceRectClipped.size())
+         destination.zeroFill();
+ 
+-    const auto destinationColorType = (destination.format().pixelFormat == PixelFormat::RGBA8)
++    auto destinationColorType = (destination.format().pixelFormat == PixelFormat::RGBA8)
+         ? SkColorType::kRGBA_8888_SkColorType : SkColorType::kBGRA_8888_SkColorType;
++#if USE(SUMMIT) && ENABLE(PIXEL_FORMAT_RGBA16F)
++    if (destination.format().pixelFormat == PixelFormat::RGBA16F)
++        destinationColorType = kRGBA_F16_SkColorType;
++#endif
++#if USE(SUMMIT) && ENABLE(PIXEL_FORMAT_RGBA16)
++    if (destination.format().pixelFormat == PixelFormat::RGBA16)
++        destinationColorType = kR16G16B16A16_unorm_SkColorType;
++#endif
+ 
+     const auto destinationAlphaType = (destination.format().alphaFormat == AlphaPremultiplication::Premultiplied)
+         ? SkAlphaType::kPremul_SkAlphaType : SkAlphaType::kUnpremul_SkAlphaType;
+ 
+     auto destinationInfo = SkImageInfo::Make(destination.size().width(), destination.size().height(),
+         destinationColorType, destinationAlphaType, destination.format().colorSpace.platformColorSpace());
++#if USE(SUMMIT)
++    // The allocator may return uninitialized storage or a previous
++    // frame's shared memory. A reset during readPixels must leave a
++    // completely transparent result, even if Skia wrote some rows.
++    SkPixmap pixmap(destinationInfo, destination.bytes().data(), destinationInfo.minRowBytes());
++    SkPixmap dstPixmap;
++    if (!pixmap.extractSubset(&dstPixmap, destinationRect)
++        || !m_surface->readPixels(dstPixmap, sourceRectClipped.x(), sourceRectClipped.y()))
++        destination.zeroFill();
++#else
+     SkPixmap pixmap(destinationInfo, destination.bytes().data(), destination.size().width() * 4);
+ 
+     SkPixmap dstPixmap;
+@@ -105,6 +131,7 @@ void ImageBufferSkiaSurfaceBackend::getPixelBuffer(const IntRect& srcRect, Pixel
+         return;
+ 
+     m_surface->readPixels(dstPixmap, sourceRectClipped.x(), sourceRectClipped.y());
++#endif
+ }
+ 
+ void ImageBufferSkiaSurfaceBackend::putPixelBuffer(const PixelBufferSourceView& pixelBuffer, const IntRect& srcRect, const IntPoint& destPoint, AlphaPremultiplication destFormat)
 diff --git a/Source/WebCore/platform/graphics/skia/ImageBufferSkiaSurfaceBackend.h b/Source/WebCore/platform/graphics/skia/ImageBufferSkiaSurfaceBackend.h
 index 35c4b60e3951b26e8fca34edc00907bc786f0693..f89a2bb20bf16c78ac1cde9e8cf3fd444e6b7428 100644
 --- a/Source/WebCore/platform/graphics/skia/ImageBufferSkiaSurfaceBackend.h
@@ -171304,7 +171387,7 @@ index 75e86f25addedbd99002a48bb5dce0b06c3b16ef..676e87e57dbf013b6757f94fb8f51dec
  
      if (wasFixed) {
 diff --git a/Source/WebCore/style/ElementRuleCollector.cpp b/Source/WebCore/style/ElementRuleCollector.cpp
-index 9545aadf27d67a607507aaeabb700567710229b9..d205590fc9b76ec3d496737252442709000bc279 100644
+index 9545aadf27d67a607507aaeabb700567710229b9..f2b2effdc48b842185a2ccd94bdfb7bb0a1dce64 100644
 --- a/Source/WebCore/style/ElementRuleCollector.cpp
 +++ b/Source/WebCore/style/ElementRuleCollector.cpp
 @@ -103,6 +103,9 @@ ElementRuleCollector::ElementRuleCollector(const Element& element, const ScopeRu
@@ -171317,7 +171400,51 @@ index 9545aadf27d67a607507aaeabb700567710229b9..d205590fc9b76ec3d496737252442709
      , m_quirkStyle(ruleSets.quirkStyle())
      , m_userAgentMediaQueryStyle(ruleSets.userAgentMediaQueryStyle())
      , m_dynamicViewTransitionsStyle(ruleSets.dynamicViewTransitionsStyle())
-@@ -157,6 +160,15 @@ inline void ElementRuleCollector::addElementStyleProperties(RefPtr<const StylePr
+@@ -123,15 +126,43 @@ ElementRuleCollector::ElementRuleCollector(const Element& element, Ref<const Rul
+     ASSERT(!m_selectorMatchingState || m_selectorMatchingState->selectorFilter.parentStackIsConsistent(element.parentNode()));
+ }
+ 
++#if USE(SUMMIT)
++// A yes/no query never transfers declarations. Keep this constructor
++// private because accessibility also uses StyleInvalidation mode but
++// needs a complete MatchResult to inspect the matched cursor styles.
++ElementRuleCollector::ElementRuleCollector(InvalidationQuery, const Element& element, const RuleSet& rules, SelectorMatchingState* selectorMatchingState)
++    : m_element(element)
++    , m_authorStyle(rules)
++    , m_selectorMatchingState(selectorMatchingState)
++    , m_mode(SelectorChecker::Mode::StyleInvalidation)
++{
++    ASSERT(!m_selectorMatchingState || m_selectorMatchingState->selectorFilter.parentStackIsConsistent(element.parentNode()));
++}
++
++bool ElementRuleCollector::matchesForInvalidation(const Element& element, const RuleSet& rules, SelectorMatchingState* selectorMatchingState)
++{
++    ElementRuleCollector collector(InvalidationQuery { }, element, rules, selectorMatchingState);
++    return collector.matchesAnyAuthorRules();
++}
++#endif
++
+ const MatchResult& ElementRuleCollector::matchResult() const
+ {
+     ASSERT(m_mode == SelectorChecker::Mode::ResolvingStyle);
++#if USE(SUMMIT)
++    return *m_result;
++#else
+     return m_result;
++#endif
+ }
+ 
+ Ref<MatchResult> ElementRuleCollector::releaseMatchResult()
+ {
++#if USE(SUMMIT)
++    return m_result.releaseNonNull();
++#else
+     return WTF::move(m_result);
++#endif
+ }
+ 
+ const Vector<MatchedStyleRule>& ElementRuleCollector::matchedRuleList() const
+@@ -157,6 +188,15 @@ inline void ElementRuleCollector::addElementStyleProperties(RefPtr<const StylePr
      if (!propertySet || propertySet->isEmpty())
          return;
  
@@ -171333,7 +171460,7 @@ index 9545aadf27d67a607507aaeabb700567710229b9..d205590fc9b76ec3d496737252442709
      auto matchedProperty = MatchedProperties { propertySet.releaseNonNull() };
      matchedProperty.cascadeLayerPriority = priority;
      matchedProperty.fromStyleAttribute = fromStyleAttribute;
-@@ -190,6 +202,15 @@ void ElementRuleCollector::collectMatchingRules(DeclarationOrigin origin)
+@@ -190,6 +230,15 @@ void ElementRuleCollector::collectMatchingRules(DeclarationOrigin origin)
              if (isFirstMatchModeAndHasMatchedAnyRules())
                  return;
          }
@@ -171349,7 +171476,7 @@ index 9545aadf27d67a607507aaeabb700567710229b9..d205590fc9b76ec3d496737252442709
          break;
  
      case DeclarationOrigin::Quirk:
-@@ -232,6 +253,10 @@ void ElementRuleCollector::collectMatchingRules(const RuleSet& ruleSet, const Ma
+@@ -232,6 +281,10 @@ void ElementRuleCollector::collectMatchingRules(const RuleSet& ruleSet, const Ma
  {
      ASSERT_WITH_MESSAGE(!(m_mode == SelectorChecker::Mode::StyleInvalidation && m_pseudoElementRequest), "When in StyleInvalidation or SharingRules, SelectorChecker does not try to match the pseudo ID. While ElementRuleCollector supports matching a particular pseudoId in this case, this would indicate a error at the call site since matching a particular element should be unnecessary.");
  
@@ -171360,7 +171487,7 @@ index 9545aadf27d67a607507aaeabb700567710229b9..d205590fc9b76ec3d496737252442709
      auto& element = this->element();
      if (element.isInUserAgentShadowTree())
          collectMatchingUserAgentPartRules(ruleSet, matchRequest);
-@@ -266,6 +291,19 @@ void ElementRuleCollector::collectMatchingRules(const RuleSet& ruleSet, const Ma
+@@ -266,6 +319,19 @@ void ElementRuleCollector::collectMatchingRules(const RuleSet& ruleSet, const Ma
  
      if (element.isLink())
          collectMatchingRulesForList(ruleSet.linkPseudoClassRules(), ruleSet, matchRequest);
@@ -171380,7 +171507,7 @@ index 9545aadf27d67a607507aaeabb700567710229b9..d205590fc9b76ec3d496737252442709
      if (matchesFocusPseudoClass(element))
          collectMatchingRulesForList(ruleSet.focusPseudoClassRules(), ruleSet, matchRequest);
      if (matchesFocusVisiblePseudoClass(element))
-@@ -273,6 +311,7 @@ void ElementRuleCollector::collectMatchingRules(const RuleSet& ruleSet, const Ma
+@@ -273,6 +339,7 @@ void ElementRuleCollector::collectMatchingRules(const RuleSet& ruleSet, const Ma
  #if ENABLE(FULLSCREEN_API)
      if (auto* fullscreen = element.document().fullscreenIfExists(); fullscreen && fullscreen->isFullscreen())
          collectMatchingRulesForList(ruleSet.fullscreenPseudoClassRules(), ruleSet, matchRequest);
@@ -171388,7 +171515,7 @@ index 9545aadf27d67a607507aaeabb700567710229b9..d205590fc9b76ec3d496737252442709
  #endif
      if (&element == element.document().documentElement())
          collectMatchingRulesForList(ruleSet.rootElementRules(), ruleSet, matchRequest);
-@@ -317,6 +356,10 @@ void ElementRuleCollector::sortAndTransferMatchedRules(DeclarationOrigin declara
+@@ -317,6 +384,10 @@ void ElementRuleCollector::sortAndTransferMatchedRules(DeclarationOrigin declara
  
  void ElementRuleCollector::transferMatchedRules(DeclarationOrigin declarationOrigin, std::optional<ScopeOrdinal> fromScope)
  {
@@ -171399,7 +171526,7 @@ index 9545aadf27d67a607507aaeabb700567710229b9..d205590fc9b76ec3d496737252442709
      if (m_mode != SelectorChecker::Mode::CollectingRules) {
          auto& declarations = declarationsForOrigin(declarationOrigin);
          declarations.reserveCapacity(declarations.size() + (m_matchedRules.size() - m_matchedRuleTransferIndex));
-@@ -752,6 +795,11 @@ void ElementRuleCollector::collectMatchingRulesForListSlow(const RuleSet::RuleDa
+@@ -752,6 +823,11 @@ void ElementRuleCollector::collectMatchingRulesForListSlow(const RuleSet::RuleDa
      }
  }
  
@@ -171411,7 +171538,7 @@ index 9545aadf27d67a607507aaeabb700567710229b9..d205590fc9b76ec3d496737252442709
  bool ElementRuleCollector::containerQueriesMatch(const RuleData& ruleData, const RuleSet& ruleSet, const MatchRequest& matchRequest)
  {
      auto queries = ruleSet.containerQueriesFor(ruleData);
-@@ -779,6 +827,9 @@ bool ElementRuleCollector::containerQueriesMatch(const RuleData& ruleData, const
+@@ -779,6 +855,9 @@ bool ElementRuleCollector::containerQueriesMatch(const RuleData& ruleData, const
      return true;
  }
  
@@ -171421,7 +171548,7 @@ index 9545aadf27d67a607507aaeabb700567710229b9..d205590fc9b76ec3d496737252442709
  std::pair<bool, std::optional<Vector<ElementRuleCollector::ScopingRootWithDistance>>> ElementRuleCollector::scopeRulesMatch(const RuleData& ruleData, const RuleSet& ruleSet, const MatchRequest& matchRequest)
  {
      auto scopeRules = ruleSet.scopeRulesFor(ruleData);
-@@ -976,6 +1027,15 @@ NODELETE static inline bool compareRules(MatchedRule r1, MatchedRule r2)
+@@ -976,6 +1055,15 @@ NODELETE static inline bool compareRules(MatchedRule r1, MatchedRule r2)
  
  void ElementRuleCollector::sortMatchedRules()
  {
@@ -171438,10 +171565,31 @@ index 9545aadf27d67a607507aaeabb700567710229b9..d205590fc9b76ec3d496737252442709
  }
  
 diff --git a/Source/WebCore/style/ElementRuleCollector.h b/Source/WebCore/style/ElementRuleCollector.h
-index af1667aaa5ab46c7a3330cd80a4628374227c38c..7acd6f77e66e610ecfec59a148a7dae73206b9c8 100644
+index af1667aaa5ab46c7a3330cd80a4628374227c38c..d212e99b7cd49f0805daf8daa56810c376e1f2b9 100644
 --- a/Source/WebCore/style/ElementRuleCollector.h
 +++ b/Source/WebCore/style/ElementRuleCollector.h
-@@ -132,6 +132,10 @@ private:
+@@ -66,6 +66,9 @@ public:
+     void matchUserRules();
+ 
+     bool matchesAnyAuthorRules();
++#if USE(SUMMIT)
++    static bool matchesForInvalidation(const Element&, const RuleSet&, SelectorMatchingState*);
++#endif
+ 
+     void setPseudoElementRequest(const std::optional<PseudoElementRequest>& request) { m_pseudoElementRequest = request; }
+     void setMedium(const MQ::MediaQueryEvaluator& medium) { m_isPrintStyle = medium.isPrintMedia(); }
+@@ -85,6 +88,10 @@ public:
+     void addAuthorKeyframeRules(const StyleRuleKeyframe&);
+ 
+ private:
++#if USE(SUMMIT)
++    struct InvalidationQuery { };
++    ElementRuleCollector(InvalidationQuery, const Element&, const RuleSet&, SelectorMatchingState*);
++#endif
+     void addElementStyleProperties(RefPtr<const StyleProperties>&&, CascadeLayerPriority, IsCacheable = IsCacheable::Yes, FromStyleAttribute = FromStyleAttribute::No);
+ 
+     void matchUARules(const RuleSet&);
+@@ -132,6 +139,10 @@ private:
      const Ref<const Element> m_element;
      const Ref<const RuleSet> m_authorStyle;
      const RefPtr<const RuleSet> m_userStyle;
@@ -171452,6 +171600,18 @@ index af1667aaa5ab46c7a3330cd80a4628374227c38c..7acd6f77e66e610ecfec59a148a7dae7
      const RefPtr<const RuleSet> m_quirkStyle;
      const RefPtr<const RuleSet> m_userAgentMediaQueryStyle;
      const RefPtr<const RuleSet> m_dynamicViewTransitionsStyle;
+@@ -147,7 +158,11 @@ private:
+ 
+     // Output.
+     Vector<MatchedStyleRule> m_matchedRuleList;
++#if USE(SUMMIT)
++    RefPtr<MatchResult> m_result;
++#else
+     Ref<MatchResult> m_result;
++#endif
+     Relations m_styleRelations;
+     EnumSet<PseudoElementType> m_matchedPseudoElements;
+     PseudoElementBoxGeneration m_pseudoElementBoxGeneration { PseudoElementBoxGeneration::NoGeneratedContent };
 diff --git a/Source/WebCore/style/MatchedDeclarationsCache.cpp b/Source/WebCore/style/MatchedDeclarationsCache.cpp
 index ad70c92b411bda337baf20fc4f4004cf46943235..c5510171b715d62314e729e820fe4f4ef91988ec 100644
 --- a/Source/WebCore/style/MatchedDeclarationsCache.cpp
@@ -172398,15 +172558,16 @@ index 5811332e43cbd110ec592ac4639e5cb5f33dfeca..65b8067d94d67a76787f9595aee44e00
              return true;
          default:
 diff --git a/Source/WebCore/style/StyleInvalidator.cpp b/Source/WebCore/style/StyleInvalidator.cpp
-index 655efbe8ea8b73811fb62c6de492322519ff4d34..0d51d2c192dffeab4f09b9f6f65e1032a0db2fb3 100644
+index 655efbe8ea8b73811fb62c6de492322519ff4d34..d48a5c727242408a523f3fad0512610d55737ae4 100644
 --- a/Source/WebCore/style/StyleInvalidator.cpp
 +++ b/Source/WebCore/style/StyleInvalidator.cpp
-@@ -41,11 +41,36 @@
+@@ -41,11 +41,37 @@
  #include "StyleScopeRuleSets.h"
  #include "StyleSheetContents.h"
  #include "TypedElementDescendantIteratorInlines.h"
 +#if USE(SUMMIT)
 +#include "CSSKeyframesRule.h"
++#include "SummitRenderingCounters.h"
 +#endif
  #include <ranges>
  #include <wtf/SetForScope.h>
@@ -172438,7 +172599,7 @@ index 655efbe8ea8b73811fb62c6de492322519ff4d34..0d51d2c192dffeab4f09b9f6f65e1032
  NODELETE static bool shouldDirtyAllStyle(const Vector<Ref<StyleRuleBase>>& rules)
  {
      for (auto& rule : rules) {
-@@ -54,6 +79,17 @@ NODELETE static bool shouldDirtyAllStyle(const Vector<Ref<StyleRuleBase>>& rules
+@@ -54,6 +80,17 @@ NODELETE static bool shouldDirtyAllStyle(const Vector<Ref<StyleRuleBase>>& rules
                  return true;
              continue;
          }
@@ -172456,7 +172617,7 @@ index 655efbe8ea8b73811fb62c6de492322519ff4d34..0d51d2c192dffeab4f09b9f6f65e1032
          if (auto* styleRuleWithNesting = dynamicDowncast<StyleRuleWithNesting>(rule.get())) {
              if (shouldDirtyAllStyle(styleRuleWithNesting->nestedRules()))
                  return true;
-@@ -88,6 +124,18 @@ NODELETE static bool shouldDirtyAllStyle(const Vector<Ref<StyleSheetContents>>&
+@@ -88,6 +125,18 @@ NODELETE static bool shouldDirtyAllStyle(const Vector<Ref<StyleSheetContents>>&
      return false;
  }
  
@@ -172475,7 +172636,28 @@ index 655efbe8ea8b73811fb62c6de492322519ff4d34..0d51d2c192dffeab4f09b9f6f65e1032
  Invalidator::Invalidator(const Vector<Ref<StyleSheetContents>>& sheets, const MQ::MediaQueryEvaluator& mediaQueryEvaluator)
      : m_ownedRuleSet(RuleSet::create())
      , m_ruleSets({ { m_ownedRuleSet } })
-@@ -296,6 +344,21 @@ void Invalidator::invalidateStyleWithMatchElement(Element& element, MatchElement
+@@ -174,10 +223,20 @@ Invalidator::CheckDescendants Invalidator::invalidateIfNeeded(Element& element,
+     case Validity::AnimationInvalid:
+     case Validity::InlineOrPresentationalHintStyleInvalid: {
+         for (auto& ruleSet : m_ruleSets) {
++#if USE(SUMMIT)
++            auto matches = ElementRuleCollector::matchesForInvalidation(element, *ruleSet.ruleSet, selectorMatchingState);
++            if (summitRenderingCounters) [[unlikely]]
++                ++summitRenderingCounters->invalidationQueries;
++#else
+             ElementRuleCollector ruleCollector(element, *ruleSet.ruleSet, selectorMatchingState, SelectorChecker::Mode::StyleInvalidation);
+ 
+             auto matches = ruleCollector.matchesAnyAuthorRules();
++#endif
+             if (ruleSet.isNegation == IsNegation::No ? matches : !matches) {
++#if USE(SUMMIT)
++                if (summitRenderingCounters) [[unlikely]]
++                    ++summitRenderingCounters->invalidationTriggers;
++#endif
+                 element.invalidateStyle();
+                 break;
+             }
+@@ -296,6 +355,21 @@ void Invalidator::invalidateStyleWithMatchElement(Element& element, MatchElement
              break;
          case Relation::Ancestor: {
              // .changed .subject
@@ -172528,7 +172710,7 @@ index 7649e942d5e0eadfde2bf7fafc45b7f3a600ba84..0b833ff14d6fc482168874dd2e9062f0
          fontDescription.setKeywordSizeFromIdentifier(CSSValueID::Medium);
          int size = fontSizeForKeyword(CSSValueID::Medium, false, document);
 diff --git a/Source/WebCore/style/StyleResolver.cpp b/Source/WebCore/style/StyleResolver.cpp
-index 4437723e3b2c7d7a2103591f9542469747bd3326..b35e75c3fb49fffb56b72763b5bb714574194237 100644
+index 4437723e3b2c7d7a2103591f9542469747bd3326..33e1495630198ece9aaf11bad5b75cf93c50c77d 100644
 --- a/Source/WebCore/style/StyleResolver.cpp
 +++ b/Source/WebCore/style/StyleResolver.cpp
 @@ -29,6 +29,11 @@
@@ -172583,7 +172765,7 @@ index 4437723e3b2c7d7a2103591f9542469747bd3326..b35e75c3fb49fffb56b72763b5bb7145
      style->setFontDescription(WTF::move(fontDescription));
  
      return style;
-@@ -779,6 +798,84 @@ void Resolver::clearCachedDeclarationsAffectedByViewportUnits()
+@@ -779,6 +798,86 @@ void Resolver::clearCachedDeclarationsAffectedByViewportUnits()
      protect(m_matchedDeclarationsCache)->clearEntriesAffectedByViewportUnits();
  }
  
@@ -172647,13 +172829,15 @@ index 4437723e3b2c7d7a2103591f9542469747bd3326..b35e75c3fb49fffb56b72763b5bb7145
 +    return true;
 +}
 +
-+static void applySVGHintsDirectly(BuilderState& state, const MatchedProperties& hints)
++static void applySVGHintsDirectly(BuilderState& state, const MatchedProperties& hints, const Vector<CSSPropertyID, 4>* changedProperties = nullptr)
 +{
 +    // Keep normal conversion and dependency tracking, including SVG zoom,
 +    // relative units, invalid values and author property bookkeeping.
 +    ScriptDisallowedScope::InMainThread scriptDisallowedScope;
 +    for (auto hint : hints.properties.get()) {
 +        auto id = hint.id();
++        if (changedProperties && !changedProperties->contains(cascadeAliasProperty(id)))
++            continue;
 +        PropertyCascade::Property property { id, PropertyCascade::Origin::Author, hints.styleScopeOrdinal, hints.cascadeLayerPriority, hints.fromStyleAttribute, { }, { } };
 +        BuilderStatePropertyScope scope(state, &property);
 +        Ref value = *hint.value();
@@ -172668,7 +172852,7 @@ index 4437723e3b2c7d7a2103591f9542469747bd3326..b35e75c3fb49fffb56b72763b5bb7145
  void Resolver::applyMatchedProperties(State& state, const MatchResult& matchResult)
  {
      CheckedRef style = *state.style();
-@@ -792,6 +889,10 @@ void Resolver::applyMatchedProperties(State& state, const MatchResult& matchResu
+@@ -792,6 +891,10 @@ void Resolver::applyMatchedProperties(State& state, const MatchResult& matchResu
      unsigned cacheHash = MatchedDeclarationsCache::computeHash(matchResult, inheritedCustomProperties);
  
      auto cacheResult = matchedDeclarationsCache->find(cacheHash, matchResult, inheritedCustomProperties, parentStyle);
@@ -172679,7 +172863,7 @@ index 4437723e3b2c7d7a2103591f9542469747bd3326..b35e75c3fb49fffb56b72763b5bb7145
  
      auto hasUsableEntry = cacheResult && MatchedDeclarationsCache::isCacheable(element.get(), style, parentStyle);
      if (hasUsableEntry) {
-@@ -826,6 +927,28 @@ void Resolver::applyMatchedProperties(State& state, const MatchResult& matchResu
+@@ -826,6 +929,28 @@ void Resolver::applyMatchedProperties(State& state, const MatchResult& matchResu
          if (!matchResult.nonCacheablePropertyIds.isEmpty())
              includedProperties.types.add(PropertyCascade::PropertyType::NonCacheable);
  
@@ -172708,7 +172892,7 @@ index 4437723e3b2c7d7a2103591f9542469747bd3326..b35e75c3fb49fffb56b72763b5bb7145
          if (includedProperties.isEmpty())
              return;
      }
-@@ -835,6 +958,10 @@ void Resolver::applyMatchedProperties(State& state, const MatchResult& matchResu
+@@ -835,6 +960,10 @@ void Resolver::applyMatchedProperties(State& state, const MatchResult& matchResu
      if (builder.state().isBuildingHighlightStyle())
          builder.applyHighlightInheritance();
  
@@ -172719,7 +172903,7 @@ index 4437723e3b2c7d7a2103591f9542469747bd3326..b35e75c3fb49fffb56b72763b5bb7145
      // Top priority properties may affect resolution of high priority ones.
      builder.applyTopPriorityProperties();
  
-@@ -849,6 +976,10 @@ void Resolver::applyMatchedProperties(State& state, const MatchResult& matchResu
+@@ -849,6 +978,10 @@ void Resolver::applyMatchedProperties(State& state, const MatchResult& matchResu
      }
  
      builder.applyNonHighPriorityProperties();
@@ -172730,6 +172914,30 @@ index 4437723e3b2c7d7a2103591f9542469747bd3326..b35e75c3fb49fffb56b72763b5bb7145
      builder.adjustAfterApplying();
  
      setGlobalStateAfterApplyingProperties(builder.state());
+@@ -870,6 +1003,23 @@ void Resolver::applyMatchedPropertiesPartially(State& state, const MatchResult&
+     // The style is a copy of the element's previous style, so there is nothing to copy from the matched declarations cache,
+     // and the result is not added to it since it was not built from scratch.
+     CheckedRef style = *state.style();
++#if USE(SUMMIT)
++    if (summitRenderingCounters) [[unlikely]]
++        ++summitRenderingCounters->partialStyleUpdates;
++    // The match result cache already checked the property IDs and kept
++    // the previous computed values. Apply only the changed hints, with
++    // the same eligibility and builder adjustments as the normal paths.
++    if (state.element()->isSVGElement() && style->insideLink() == InsideLink::NotInside && !style->pseudoElementType()
++        && canApplySVGHintsDirectly(matchResult)) {
++        auto hintState = BuilderState::create(style.get(), builderContext(state));
++        if (summitRenderingCounters) [[unlikely]]
++            ++summitRenderingCounters->directSVGUpdates;
++        applySVGHintsDirectly(hintState, matchResult.authorDeclarations.first(), &properties);
++        Adjuster::adjustFromBuilder(style.get());
++        setGlobalStateAfterApplyingProperties(hintState);
++        return;
++    }
++#endif
+     Builder builder(style.get(), builderContext(state), matchResult, PropertyCascade::IncludedProperties { .types = { }, .ids = WTF::move(properties) });
+     ASSERT(!builder.state().isBuildingHighlightStyle());
+ 
 diff --git a/Source/WebCore/style/StyleResolver.h b/Source/WebCore/style/StyleResolver.h
 index a3d55b8e48d0e28a1bf5e01b04feb32019d3e985..44e98c4e9e32e759c07f5eadf4302b7de7cd726c 100644
 --- a/Source/WebCore/style/StyleResolver.h
@@ -173520,10 +173728,10 @@ index fc7c180e78eb4c67b3f69fbf919859013e00b3d8..f07248a1e14f54a9fd4295fefe62688d
  
 diff --git a/Source/WebCore/style/SummitRenderingCounters.h b/Source/WebCore/style/SummitRenderingCounters.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..bd3fbe5ef14696c666df124aba497025537ccb26
+index 0000000000000000000000000000000000000000..b528ed20191b755fefeab1dfe52805c65a16632e
 --- /dev/null
 +++ b/Source/WebCore/style/SummitRenderingCounters.h
-@@ -0,0 +1,27 @@
+@@ -0,0 +1,32 @@
 +#pragma once
 +
 +#if USE(SUMMIT)
@@ -173544,6 +173752,11 @@ index 0000000000000000000000000000000000000000..bd3fbe5ef14696c666df124aba497025
 +    unsigned long long boundingRectUpdateNanoseconds { 0 };
 +    unsigned long long boundingRectElementResolutions { 0 };
 +    unsigned long long boundingRectBlockLayouts { 0 };
++    unsigned long long invalidationQueries { 0 };
++    unsigned long long invalidationTriggers { 0 };
++    unsigned long long partialStyleUpdates { 0 };
++    unsigned long long directSVGUpdates { 0 };
++    unsigned long long continuedInlineBoxes { 0 };
 +    bool measuringBoundingRectUpdate { false };
 +};
 +

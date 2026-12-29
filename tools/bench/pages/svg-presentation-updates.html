@@ -1,0 +1,52 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>SVG presentation updates</title>
+<style>
+.override rect { x: 5px; fill: green !important }
+</style>
+<h1>SVG presentation updates</h1>
+<p>Median milliseconds for four updates of 900 shapes and computed
+style reads, over nine batches after warmup. Lower is faster.</p>
+<pre>Running…</pre>
+<svg width="300" height="240"></svg>
+<script>
+"use strict";
+const root = document.querySelector("svg");
+const count = 900;
+const results = {};
+for (const name of ["rect", "multiple", "circle", "override"]) {
+    const circle = name === "circle";
+    root.setAttribute("class", name);
+    root.innerHTML = (circle
+        ? '<circle cx="2" cy="3" r="2" fill="red" stroke="black"/>'
+        : '<rect x="2" y="3" width="3" height="4" fill="red" stroke="black"/>').repeat(count);
+    const shapes = Array.from(root.children);
+    const last = getComputedStyle(shapes.at(-1));
+    const times = [];
+    for (let batch = 0; batch < 10; ++batch) {
+        const start = performance.now();
+        for (let step = 0; step < 4; ++step) {
+            for (let i = 0; i < count; ++i) {
+                const shape = shapes[i];
+                shape.setAttribute(circle ? "cx" : "x", (i + step) % 120);
+                if (name === "multiple" || name === "override") {
+                    shape.setAttribute("width", 2 + step);
+                    shape.setAttribute("fill", step % 2 ? "red" : "blue");
+                }
+            }
+            void last.fill;
+        }
+        const elapsed = performance.now() - start;
+        if (batch)
+            times.push(elapsed);
+        const box = shapes.at(-1).getBBox();
+        const expectedX = name === "override" ? 5 : (count + 2) % 120 - (circle ? 2 : 0);
+        if (box.x !== expectedX || last.fill !== (name === "override" ? "rgb(0, 128, 0)" : "rgb(255, 0, 0)"))
+            throw new Error(name);
+    }
+    results[name] = times.sort((a, b) => a - b)[4];
+}
+root.remove();
+document.querySelector("pre").textContent = JSON.stringify(results, null, 2);
+document.title = "PASS";
+</script>
