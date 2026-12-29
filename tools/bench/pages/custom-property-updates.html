@@ -1,0 +1,48 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Inherited custom property updates</title>
+<h1>Inherited custom property updates</h1>
+<p>Median milliseconds to change an inherited variable above 1,600 items
+and read computed style over nine runs after warmup. The number of other
+variables and the depth of local overrides vary between cases.</p>
+<style>
+span {color: var(--ink)}
+section {display:block}
+</style>
+<pre>Running…</pre>
+<main></main>
+<script>
+"use strict";
+const root = document.querySelector("main");
+const results = [];
+for (const [name, count, local] of [
+    ["small", 4, false], ["medium", 64, false], ["large", 256, false],
+    ["scoped", 128, true], ["masked", 128, true], ["rotating", 128, false]
+]) {
+    root.style.cssText = Array.from({length: count}, (_, i) => "--value" + i + ":" + i).join(";") + ";--ink:black";
+    root.innerHTML = Array.from({length: 100}, (_, i) => {
+        const style = local ? ' style="--section:' + i + (name === "masked" ? ";--ink:blue" : "") + '"' : "";
+        return '<section' + style + '>' + "<span>word</span>".repeat(16) + "</section>";
+    }).join("");
+    const style = getComputedStyle(root.lastElementChild.lastElementChild);
+    void root.offsetHeight;
+    const times = [];
+    for (let i = 0; i < 10; ++i) {
+        const key = name === "rotating" ? "--value" + (i * 17 % count) : "--ink";
+        const value = "rgb(8, 10, " + (100 + i) + ")";
+        const start = performance.now();
+        root.style.setProperty(key, value);
+        const color = style.color;
+        const end = performance.now();
+        if (i)
+            times.push(end - start);
+        const expected = name === "masked" ? "rgb(0, 0, 255)" : name === "rotating" ? "rgb(0, 0, 0)" : value;
+        if (color !== expected || (name === "rotating" && style.getPropertyValue(key).trim() !== value))
+            throw new Error("Unexpected value in " + name);
+    }
+    results.push(name + " " + times.sort((a, b) => a - b)[4].toFixed(2));
+}
+root.remove();
+document.querySelector("pre").textContent = results.join("\n");
+document.title = "PASS";
+</script>

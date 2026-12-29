@@ -112,22 +112,44 @@ compositing layer's contents for display). `prepareForDisplay()`:
 1. `CompositorIntegrationImpl::prepareForDisplay` -> `PresentationContextImpl::readCurrentFrame`:
    `copyTextureToBuffer` into a persistent `MapRead` buffer (rows padded to 256
    bytes), submit, `wgpuBufferMapAsync` with `WaitAnyOnly` and
-   `wgpuInstanceWaitAny` (1 s timeout) - i.e. a synchronous read-back -
-   then rows are copied into a Skia raster image (BGRA, premultiplied; `rgba8unorm`
-   is swizzled, `rgba16float` converted; alpha forced to 255 for `opaque`).
+   `wgpuInstanceWaitAny` (1 s timeout). The GPU process waits for the map
+   and converts the rows directly into the display bitmap when possible.
+   The result is premultiplied BGRA. The conversion exchanges red and blue
+   for `rgba8unorm`, quantizes `rgba16float` and sets alpha to 255 for
+   `opaque`.
 2. The GPU process sends a read-only shared bitmap of the completed frame.
    The web process checks its size and keeps the image for snapshots.
    The picture becomes the layer contents through
    `GraphicsLayerContentsDisplayDelegateCoordinated` +
    `CoordinatedPlatformLayerBufferNativeImage` (the same buffer type the
    accelerated 2D canvas uses), which the compositor uploads to a GL texture.
-3. The texture is presented and destroyed; the next `getCurrentTexture()` makes
-   a new one.
+   With remote compositing the compositor can take the image from the GPU
+   process by identifier.
+3. Presentation ends the life of the current texture. The next
+   `getCurrentTexture()` makes a new one.
+
+By default the web process waits for the reply. With
+`SUMMIT_WEBGPU_ASYNC_DISPLAY=1` a composited page canvas can keep the
+previous image until a later layer update. It still waits on the first
+frame, after a resize, for an immediate read, or before submitting a
+second display request. OffscreenCanvas, software paint and in-process
+Dawn use the synchronous path. See [the GPU process
+measurements](gpu-process.md#asynchronous-webgpu-display) for the
+timing test and its limits.
 
 `toDataURL()`, `drawImage(webgpuCanvas)`, `createImageBitmap(canvas)` and the
 non-composited paint path read the same picture (`surfaceBufferToImageBuffer` /
 `surfaceBufferToNativeImage`, which first present a pending frame for the
 drawing buffer). `transferToImageBitmap()` of an OffscreenCanvas ends the frame.
+
+[Replacing the drawing buffer](https://www.w3.org/TR/webgpu/#canvas-context)
+also discards its display image, including when script assigns the
+current width or height again. A newly configured opaque canvas starts
+black. Premultiplied and unconfigured canvases are transparent. Transferring
+an OffscreenCanvas to an ImageBitmap leaves the transferred bitmap intact
+and replaces the canvas contents. Display, script reads and the GPU process
+agree on the replacement even if no further drawing occurs.
+
 `getPreferredCanvasFormat()` stays `bgra8unorm`, which is Skia's N32 order on
 x86_64 and arm64, so the common case is a plain row copy.
 
@@ -203,9 +225,9 @@ Done (6 Nov 2026):
 
 ## Risks
 
-- Synchronous read-back per frame: the main thread waits for the GPU each frame
-  a canvas is drawn (a 1200x1200 frame is ~5.5 MB copied twice). Fine for
-  samples, a bottleneck for heavy content and large canvases at 200% scale.
+- The GPU still reads the texture on each frame. At high resolutions
+  the transfer and conversion can take most of a frame interval.
+  Overlapping this work with the page can cost more CPU.
 - A forced GPU process exit tests device loss and reconnection. Driver
   hangs are a separate failure mode.
 - Synchronous pipeline creation still waits for shader compilation.

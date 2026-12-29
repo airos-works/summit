@@ -461,6 +461,23 @@ A separate device check ran the complete pixel loop with WebKit's
 hash on 30,842,966 pixels. The output bytes and the decision to
 write them back matched the original scalar loop in every case.
 
+For longer runs, compare another 64 bytes at a time, leaving the last
+matching pixel as a neighbour. When the first eight columns of a row
+match above and below, check the rest of the row. A sequence of identical
+rows needs the usual pixel checks only at its two ends. Compare with the
+live row above and keep the same writeback decision even when a row starts
+with transparent pixels.
+
+On the Detachable a separate comparison against the previous loop using
+WebKit's hash matched all bytes and writeback decisions on 41,465,166
+pixels in 29,000 buffers. The engine test changes individual bytes and
+checks truncated buffers. For 800×480 images the median time inside the
+pixel loop over three runs fell from 0.111 to 0.042 ms for solid grey,
+0.281 to 0.117 ms for a horizontal gradient and 0.106 to 0.068 ms for
+transparent pixels.
+Random RGBA data took 9.07 and 8.95 ms. All four browser patterns passed
+on both Iris and Zink with local and remote compositing.
+
 **A reset during a pixel read.** The raster task that notices a lost
 context can itself be a read. If the context cannot be made current or
 Skia fails to copy the requested rows, clear the entire destination.
@@ -622,15 +639,16 @@ checks in the original tab. This also worked with drawing in progress.
 After a 25-second suspension, resuming the GPU process let the worker
 draw again without reporting a spurious loss.
 
-**Displaying a CPU canvas.** With remote compositing, the web process can
-hand a CPU canvas to the compositor at canvas resolution. Skia shares a
+**Displaying a CPU canvas.** The web process can hand a CPU canvas to
+the compositor at canvas resolution. Skia shares a
 snapshot until the next write. This saves repainting the canvas into page
 tiles at the display scale. Script still draws and reads locally. Try
-`SUMMIT_CANVAS_CPU_LAYER=0` to compare with tile painting, or `=1` to try
-the same path with a local compositor.
+`SUMMIT_CANVAS_CPU_LAYER=0` to compare with tile painting.
 
-This is for HTML canvases that requested `willReadFrequently` or moved to
-the CPU after repeated reads (#798). The canvas has to meet the acceleration
+Both compositors can keep a layer when repeated reads move an HTML canvas
+to the CPU (#798). See [the measurements](performance.md#keeping-a-layer-when-a-canvas-moves).
+The remote compositor also uses a layer for `willReadFrequently`. Set
+`SUMMIT_CANVAS_CPU_LAYER=1` to try this locally too. The canvas has to meet the acceleration
 area threshold and fit in 4096 pixels on a side and 4 megapixels in all
 (16 MiB at four bytes per pixel). It must be 8-bit sRGB at scale 1. The
 page painter handles explicit image scaling modes such as `pixelated`,
@@ -1085,9 +1103,12 @@ and uploads pixels to the compositor.
 
 The preferred premultiplied BGRA8 format keeps the row copy. For RGBA8
 the conversion exchanges red and blue. Opaque canvases set alpha as
-each row is written. For RGBA16Float a 64 KiB table maps every binary16
-value to its nearest byte, clamps out-of-range values and treats NaN as
-zero. This conversion applies to the 8-bit display bitmap only.
+each row is written. For RGBA16Float the conversion rounds to the nearest
+byte, clamps out-of-range values and treats NaN as zero. This applies
+to the 8-bit display bitmap only. On x86-64, builds with GCC or Clang
+check for AVX2 at runtime and convert eight pixels at a time. Short
+tails and other CPUs use a 64 KiB table indexed by the binary16 bits.
+Set `SUMMIT_WEBGPU_HALF_VECTOR=0` to use the table for every pixel.
 
 Serve [webgpu-pixels.html](../tests/fixtures/gpu/webgpu-pixels.html)
 on localhost or HTTPS with `SUMMIT_WEBGPU=1` and
@@ -1136,6 +1157,166 @@ both the direct bitmap and identifier enabled.
 | Premultiplied BGRA8 | 59.9 | 59.8 | 61.4% | 61.7% |
 | Opaque RGBA8 | 59.9 | 59.9 | 73.3% | 60.6% |
 | Premultiplied RGBA16Float | 20.2 | 56.0 | 102.6% | 77.9% |
+
+**Converting RGBA16Float in batches.** On the Detachable, converting
+a 1920×1080 picture with four repeated channel values took 2.53 ms
+with the table and 1.64 ms with AVX2, including the red and blue swap.
+With random binary16 bits the figures were 2.88 and 1.63 ms. These are
+medians of three runs of 20 conversions with premultiplied alpha.
+
+For the full display path, alternate the table and AVX2 in fresh
+processes with the remote compositor on Iris. Use the same page with
+`format=rgba16float`, change `height` and add `opaque` for the opaque
+runs. The figures are medians of three four-second runs per setting.
+CPU adds the web and GPU processes as a percentage of one core.
+
+| Size | Alpha | Table fps | AVX2 fps | Table CPU | AVX2 CPU |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 720p | Premultiplied | 59.9 | 59.8 | 44.9% | 38.1% |
+| 720p | Opaque | 59.8 | 60.0 | 45.8% | 41.7% |
+| 1080p | Premultiplied | 52.0 | 56.0 | 76.2% | 74.6% |
+| 1080p | Opaque | 51.3 | 53.8 | 77.2% | 72.8% |
+| 1440p | Premultiplied | 23.6 | 23.7 | 69.0% | 60.8% |
+| 1440p | Opaque | 24.3 | 24.3 | 66.8% | 62.5% |
+
+**Replacing a WebGPU canvas buffer.** A resize to the same size or a
+second transfer of an OffscreenCanvas could return the previous picture.
+A fresh canvas could also leave the destination of a copy unchanged.
+The GPU process and the page now discard the old image on replacement.
+The compositor gets a solid texel for an empty buffer, and a read gets
+an image of the requested size with the configured alpha mode.
+
+Serve [webgpu-reset.html](../tests/fixtures/gpu/webgpu-reset.html) on
+localhost or HTTPS with WebGPU enabled and
+`SUMMIT_FINGERPRINTING_PROTECTION=0` in a test profile.
+Run `tools/haiku-vm/test-gpu-display.py --webgpu-reset`, then repeat
+with `?worker`. The page makes 270 pixel checks in three formats and
+two alpha modes. The device test samples the centres and corners before
+and after the reset and after drawing again. The worker makes 324 checks,
+including both transferred bitmaps. The test covers the first use,
+repeated unconfiguration, a change of alpha mode, and resizing before
+and after display.
+
+In the original reproducer 108 of 180 page checks and
+126 of 234 worker checks failed on the Detachable. All six canvases
+showed the old red frame.
+
+<a id="asynchronous-webgpu-display"></a>
+**Asynchronous WebGPU display.** Try `SUMMIT_WEBGPU_ASYNC_DISPLAY=1`
+in a new test profile. After the first frame a composited page can
+continue while the GPU process reads the next image. There is at most
+one outstanding reply per canvas. An immediate script read or another
+presentation waits for it. Its completion schedules a layer update even
+when the page makes no further changes. Timeouts and replacement of the
+drawing buffer invalidate late replies. The GPU process still waits for
+Dawn to map the pixels.
+
+Run `--webgpu-frames --require-async-webgpu` on the fixture above with
+`?reuse` and display tracing. Repeat with `?reuse&immediate` for script
+reads and `?reuse&immediate&burst` for queued frames, size changes and
+reconfiguration. The Detachable passed 31 cases with 24,696 pixel checks
+including 15 GPU process restarts. During continuous drawing, a 25-second
+pause resumed on Iris and Zink. Ending the GPU process reported device
+loss. Both drivers drew again on a new device in the same web process.
+
+For task delay, use `webgpu-display.html?height=1080&latency`. The page
+posts a message through a MessageChannel just after each submission.
+Call `begin()`, then `measurement()` eight seconds later. These are
+medians of five runs in alternating order on the Detachable with Iris,
+remote compositing, BGRA8 and the web process denied graphics devices.
+CPU includes both processes as a percentage of one core. The delay is
+from posting the message until its callback runs, measured on the page.
+It excludes display scanout.
+
+| Buffer | Asynchronous | Page frames/s | CPU | 95th percentile delay |
+| --- | --- | ---: | ---: | ---: |
+| 1920 × 1080 | Off | 59.88 | 63.2% | 8 ms |
+| 1920 × 1080 | On | 59.87 | 64.6% | 1 ms |
+| 2560 × 1440 | Off | 58.63 | 87.7% | 17 ms |
+| 2560 × 1440 | On | 59.81 | 95.1% | 9 ms |
+
+The 1080p result repeated in three shorter trials. At 1440p the shorter
+runs went the other way, from 14 to 21 ms at the 95th percentile.
+The switch stays off by default.
+
+**Scripted transforms with colour changes.** A moving layer can reuse
+its content until that content changes. If a script changes its transform
+and its text or background colour in the same update, the web process
+may repaint and transfer all of its tiles. Overlapping layers multiply
+that cost.
+
+With remote compositing, two such colour changes within 250 ms pause
+automatic promotion for 250 ms. Further changes while paused extend the
+hold to three seconds, covering the nearly constant colours at each end
+of a gradient. A single hover change leaves promotion alone. Explicit
+compositing reasons such as `will-change` still apply. Set
+`SUMMIT_SKIP_REPAINTED_TRANSFORMS=0` to use the old policy, or `=1`
+to try the pause with local compositing.
+
+Serve [transform-paint.html](../tests/fixtures/gpu/transform-paint.html)
+with remote compositing and `SUMMIT_GPU_DISPLAY_TRACE=1`. Run
+`tools/haiku-vm/test-gpu-display.py --transform-paint --require-transform-pause`
+in a fresh process. The test samples 16 cards through six phases and
+checks that automatic promotion pauses and resumes. Omit the last
+option for the control.
+
+On the Detachable with Iris, MotionMark 1.3.1 Design alone scored
+4.9 → 21.5 with remote compositing. With local compositing this change
+reduced the score from 23.2 to 8.1, so that setting retains the existing
+policy. These are medians of three 20-second ramp tests per setting.
+
+For a fixed load, set the Design stage to the indicated number of
+elements and advance it by 16 ms on each animation frame. These medians
+of three five-second samples compare automatic promotion → pausing on
+repeated colour changes with remote compositing and CPU-painted tiles.
+CPU includes the web and GPU processes at 100% per core. The pixel
+traffic is from `SUMMIT_PRESENT_STATS=1`.
+
+| Elements | Frames/s | MB per frame | CPU |
+| ---: | ---: | ---: | ---: |
+| 4 | 54.0 → 56.6 | 8.37 → 4.18 | 96.3% → 83.2% |
+| 10 | 22.0 → 56.2 | 26.55 → 4.35 | 147.2% → 163.6% |
+| 24 | 35.4 → 34.9 | 4.42 → 4.42 | 183.2% → 183.1% |
+| 40 | 23.8 → 23.3 | 4.45 → 4.45 | 184.7% → 184.0% |
+
+At ten elements CPU time per completed frame fell from about 67 ms to
+29 ms. At higher counts fewer layers could be promoted to begin with.
+
+**Sending a frame without new handles.** Frames that reuse the pixel and
+video buffers, or have no pixels to send, can travel entirely over the
+compositor's 2 MiB IPC stream. The separate message
+`CompositeWithoutHandles` omits the two optional handles. Even an empty
+optional handle in the original message required sending the whole frame
+over the ordinary connection. Both messages use the same decoder, checks,
+renderer and reply. A frame too large for the stream still goes over the
+ordinary connection, as does the first frame with a new shared buffer.
+Set `SUMMIT_GPU_PROCESS_FRAME_STREAM=0` to use the original message for all
+frames.
+
+With `SUMMIT_GPU_PROCESS_COMPOSITING_TRACE=1`, the reported hop is the
+round trip less the time spent composing in the GPU process. On the
+Detachable with Iris, the medians of the one-second averages in three
+six-second runs at each setting were as follows. The test ran with the
+web process denied GPU access and the order of the two settings alternated.
+All seven workloads stayed at 59–60 frames/s.
+
+| Workload | Original message, ms | Stream when possible, ms |
+| --- | ---: | ---: |
+| Transform only | 0.34 | 0.12 |
+| Small repaint | 0.35 | 0.10 |
+| Small repaint and occasional resize | 0.43 | 0.14 |
+| Large repaint | 0.21 | 0.07 |
+| Shared WebGL image at 1080p | 0.37 | 0.07 |
+| Repeated canvas reads | 0.44 | 0.14 |
+| Canvas text | 0.42 | 0.12 |
+
+For the first four rows use `tests/fixtures/gpu/frame-transport.html`
+with `?motion`, `?small`, `?resize` or `?large`. For a pixel check use
+`?check`, `SUMMIT_GPU_DISPLAY_TRACE=1` and
+`tools/haiku-vm/test-gpu-display.py --frame-transport --require-frame-stream`.
+Repeat in the same tab after restarting the GPU process. The test checks
+the colours at both ends of the moving and resizing layers and the
+background they uncover. Omit `--require-frame-stream` for the control.
 
 **Tiles that follow an animation.** In the GPU process each layer with a
 `CoordinatedAnimatedBackingStoreClient` gets a client that only records
@@ -1323,6 +1504,23 @@ costs 76 to 103 + 74 to 96 % CPU (103 to 119 + 126 to 129 % before, 148 to
 161 % with the switch off), and a frame's round trip is 8 to 9 ms instead of
 26 to 34. Canvases and composited images, with and without alpha, are identical to
 the last pixel to the switch off.
+
+**Text in a recorded drawing.** Skia can cache glyphs for a drawing
+context with a platform canvas. A recording context can only send
+drawing commands. Reusing a text blob from the first context in the
+second could end the web process during a repaint. Both lookups in the
+glyph cache now distinguish the contexts. Direct drawing and replay of
+an existing blob also check for a platform canvas. The shared engine
+patch includes these checks on Windows and air/OS.
+
+Open [svg-text.html](../tests/windows/svg-text.html) in a view at
+least 520 by 320 CSS pixels. Run
+`tools/haiku-vm/test-gpu-display.py --svg-text`. One SVG is used as
+a canvas pattern before the page draws it. Compare the background
+and both lines in each image before and after a repaint. Try local
+compositing, remote compositing and the experimental GPU tile recorder.
+For the recorder also switch between CPU and GPU painting in the same
+page to exercise reuse of cached text.
 
 **Drawing canvas labels.** On Skia the width and glyphs for a
 left-to-right Latin-1 run can come from one layout. The result lives

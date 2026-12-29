@@ -1,0 +1,174 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>WebGPU buffer replacement</title>
+<style>
+body { margin: 0; background: #f0f; }
+#row { display: flex; width: 768px; height: 128px; }
+canvas { flex: none; width: 128px; height: 128px; }
+pre { white-space: pre-wrap; background: white; }
+</style>
+<div id="row"></div>
+<button disabled>Next</button>
+<pre></pre>
+<script>
+// A previously presented texture must not survive a buffer replacement.
+// https://www.w3.org/TR/webgpu/#canvas-context
+async function check(page) {
+    const adapter = await navigator.gpu.requestAdapter();
+    const device = await adapter.requestDevice();
+    const errors = [];
+    const failures = [];
+    const contexts = [];
+    const red = [255, 0, 0, 255];
+    const green = [0, 255, 0, 255];
+    const transparent = [0, 0, 0, 0];
+    const black = [0, 0, 0, 255];
+    let checks = 0;
+    const result = () => ({ checks, errors, failures });
+    device.addEventListener('uncapturederror', e => errors.push(e.error.message));
+    const scratch = new OffscreenCanvas(127, 101).getContext('2d', { willReadFrequently: true });
+    function verify(image, expected, name) {
+        scratch.globalCompositeOperation = 'source-over';
+        scratch.fillStyle = '#00f';
+        scratch.fillRect(0, 0, 127, 101);
+        scratch.globalCompositeOperation = 'copy';
+        scratch.drawImage(image, 0, 0);
+        for (const [x, y] of [[0, 0], [36, 41], [image.width - 1, image.height - 1]]) {
+            const pixel = Array.from(scratch.getImageData(x, y, 1, 1).data);
+            ++checks;
+            if (pixel.some((c, index) => c !== expected[index]))
+                failures.push({ name, x, y, expected, pixel });
+        }
+    }
+    function paint(context, color) {
+        const encoder = device.createCommandEncoder();
+        const view = context.getCurrentTexture().createView();
+        encoder.beginRenderPass({ colorAttachments: [{
+            view, loadOp: 'clear', storeOp: 'store', clearValue: color.map(v => v / 255)
+        }] }).end();
+        device.queue.submit([encoder.finish()]);
+    }
+    const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+    async function finish() {
+        await device.queue.onSubmittedWorkDone();
+        if (page) {
+            await frame();
+            await frame();
+        }
+    }
+    for (let i = 0; i < 6; ++i) {
+        const canvas = page ? document.createElement('canvas') : new OffscreenCanvas(113, 89);
+        canvas.width = 113;
+        canvas.height = 89;
+        if (page)
+            document.querySelector('#row').append(canvas);
+        const ctx = canvas.getContext('webgpu');
+        const format = ['bgra8unorm', 'rgba8unorm', 'rgba16float'][i % 3];
+        const config = { device, format, alphaMode: i % 2 ? 'opaque' : 'premultiplied' };
+        const blank = i % 2 ? black : transparent;
+        verify(canvas, transparent, 'fresh ' + i);
+        ctx.unconfigure();
+        verify(canvas, transparent, 'never configured ' + i);
+        ctx.configure(config);
+        verify(canvas, blank, 'new ' + i);
+        paint(ctx, red);
+        canvas.height = canvas.height;
+        verify(canvas, blank, 'discard current ' + i);
+        paint(ctx, red);
+        verify(canvas, red, 'first ' + i);
+        canvas.width = canvas.width;
+        verify(canvas, blank, 'same size ' + i);
+        paint(ctx, green);
+        verify(canvas, green, 'second ' + i);
+        canvas.height = 97;
+        verify(canvas, blank, 'resize ' + i);
+        paint(ctx, red);
+        verify(canvas, red, 'third ' + i);
+        ctx.unconfigure();
+        verify(canvas, transparent, 'unconfigured ' + i);
+        ctx.unconfigure();
+        verify(canvas, transparent, 'unconfigured twice ' + i);
+        ctx.configure({ ...config, alphaMode: i % 2 ? 'premultiplied' : 'opaque' });
+        verify(canvas, i % 2 ? transparent : black, 'alpha change ' + i);
+        ctx.configure(config);
+        verify(canvas, blank, 'configured ' + i);
+        if (!page) {
+            paint(ctx, red);
+            const held = canvas.transferToImageBitmap();
+            verify(held, red, 'moved ' + i);
+            verify(canvas, blank, 'after transfer ' + i);
+            const empty = canvas.transferToImageBitmap();
+            verify(empty, blank, 'moved again ' + i);
+            paint(ctx, green);
+            verify(canvas, green, 'after reuse ' + i);
+            verify(held, red, 'retained ' + i);
+            empty.close();
+            held.close();
+        }
+        contexts.push({ctx, canvas, config, blank});
+    }
+    if (!page) {
+        await finish();
+        return result();
+    }
+    for (const {ctx} of contexts)
+        paint(ctx, red);
+    await finish();
+    // Wait for a picture before each change. No synchronous read may
+    // force a lazy reset before the user has seen the next picture.
+    await page(result(), 'Red');
+    for (const [i, {ctx, canvas, config}] of contexts.entries()) {
+        if (i < 2)
+            canvas.width = canvas.width;
+        else if (i < 4)
+            ctx.configure(config);
+        else
+            ctx.unconfigure();
+    }
+    await finish();
+    await page(result(), 'Cleared');
+    for (const [i, {ctx, canvas, config, blank}] of contexts.entries()) {
+        verify(canvas, i < 4 ? blank : transparent, 'clear ' + i);
+        if (i >= 4)
+            ctx.configure(config);
+        paint(ctx, green);
+    }
+    await finish();
+    for (const [i, {canvas}] of contexts.entries())
+        verify(canvas, green, 'final ' + i);
+    return result();
+}
+const button = document.querySelector('button');
+function show(result, title) {
+    window.resetResult = result;
+    document.querySelector('pre').textContent = JSON.stringify(result, null, 2);
+    document.title = title;
+}
+function next(result, title) {
+    return new Promise(resolve => {
+        button.disabled = false;
+        button.onclick = () => {
+            button.disabled = true;
+            document.title = 'Drawing';
+            resolve();
+        };
+        show(result, title);
+    });
+}
+function done(result) {
+    const expected = location.search.includes('worker') ? 324 : 270;
+    show(result, result.checks === expected && !result.errors.length && !result.failures.length ? 'PASS' : 'FAIL');
+}
+function fail(error) {
+    show({error: String(error)}, 'FAIL');
+}
+if (location.search.includes('worker')) {
+    const code = check.toString() + ';check(null).then(result => postMessage(result), error => postMessage({error:String(error)}));';
+    const url = URL.createObjectURL(new Blob([code], {type:'text/javascript'}));
+    const worker = new Worker(url);
+    worker.onmessage = event => { done(event.data); worker.terminate(); };
+    worker.onerror = event => fail(event.message);
+    URL.revokeObjectURL(url);
+} else
+    check(next).then(done, fail);
+</script>

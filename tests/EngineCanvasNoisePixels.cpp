@@ -15,7 +15,7 @@ using namespace WebCore::CanvasNoisePixelsSummit;
 
 static bool check(std::span<const uint8_t> bytes, size_t start, size_t x, size_t width, bool expected)
 {
-    if (unchangedRun(bytes, start, x, width) == expected)
+    if (!!unchangedRun(bytes, start, x, width) == expected)
         return true;
     std::fprintf(stderr, "Wrong run at byte %zu, column %zu, width %zu, size %zu\n", start, x, width, bytes.size());
     return false;
@@ -115,8 +115,67 @@ static bool checkColumns()
     return true;
 }
 
+static bool checkRows()
+{
+    constexpr size_t maximum = std::numeric_limits<size_t>::max();
+    if (unchangedRows({ }, 0, 0) || unchangedRows({ }, 4, maximum))
+        return false;
+    for (size_t width : { 1u, 2u, 7u, 8u, 31u, 32u, 73u, 800u }) {
+        size_t stride = 4 * width;
+        std::vector<uint8_t> bytes(6 * stride);
+        for (size_t i = 0; i < bytes.size(); ++i)
+            bytes[i] = static_cast<uint8_t>(i % stride);
+        if (unchangedRows(bytes, 0, width) || unchangedRows(bytes, 5 * stride, width)
+            || unchangedRows(bytes, maximum, width) || unchangedRows(bytes, stride, maximum)
+            || unchangedRows(bytes, stride + 1, width) || unchangedRows(bytes, stride, 0)
+            || unchangedRows(bytes, stride, width) != 4 || unchangedRows(bytes, 4 * stride, width) != 1)
+            return false;
+        // Include the live row above the starting point. Stop one
+        // row before the first change, including a change in alpha.
+        for (size_t i = 0; i < bytes.size(); ++i) {
+            bytes[i] ^= 1;
+            size_t expected = i / stride > 2 ? i / stride - 2 : 0;
+            if (unchangedRows(bytes, stride, width) != expected)
+                return false;
+            bytes[i] ^= 1;
+        }
+        for (size_t length = 0; length <= bytes.size(); ++length) {
+            size_t expected = length / stride > 2 ? length / stride - 2 : 0;
+            if (unchangedRows(std::span { bytes }.first(length), stride, width) != expected)
+                return false;
+        }
+    }
+    return true;
+}
+
+static bool checkLongRuns()
+{
+    constexpr size_t extra = 15;
+    constexpr size_t width = 100;
+    constexpr size_t stride = width * 4;
+    std::vector<uint8_t> bytes(stride * 2, 0x42);
+    // Move a single differing byte from the previous pixel through
+    // every colour and alpha in this row, then into the next one.
+    for (size_t i = 0; i < bytes.size(); ++i) {
+        bytes[i] ^= 1;
+        auto count = unchangedRun(bytes, 4, 1, width);
+        size_t equal = std::min(i / 4, width);
+        size_t expected = equal < runLength + 2 ? 0 : runLength + extra * ((equal - runLength - 2) / extra);
+        if (count != expected || (count && count + 1 >= width))
+            return false;
+        bytes[i] ^= 1;
+        if (unchangedRun(std::span { bytes }.first(i), 4, 1, width) != expected)
+            return false;
+    }
+    return true;
+}
+
 int main()
 {
+    if (!checkLongRuns() || !checkRows()) {
+        std::fprintf(stderr, "Unexpected comparison of rows\n");
+        return 1;
+    }
     if (!checkColumns()) {
         std::fprintf(stderr, "Unexpected comparison of columns\n");
         return 1;

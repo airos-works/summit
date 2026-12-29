@@ -1,0 +1,82 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Canvas transfer costs</title>
+<style>body { margin: 0; } canvas { display: block; width: 480px; height: 240px; }</style>
+<pre>Checking canvas reads</pre>
+<script>
+// With SUMMIT_CANVAS_READ_LOG=1 and normal canvas protection, only the
+// 802 and 803 pixel canvases should move. The widths identify each test
+// in the log, including in builds with older readback rules.
+const report = document.querySelector('pre');
+const results = [];
+const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+async function exercise(name, reads, options = {}) {
+    const w = 800 + results.length;
+    const h = 480;
+    const canvas = Object.assign(document.createElement('canvas'), {width: w, height: h});
+    document.body.append(canvas);
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#0f0';
+    ctx.fillRect(0, 0, w, h);
+    ctx.setLineDash([2, 4]);
+    ctx.lineWidth = 5;
+    ctx.font = '21px serif';
+    if (options.clip) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, 0, w - 10, h);
+        ctx.clip();
+    }
+    const state = () => JSON.stringify([ctx.getTransform().toString(), ctx.getLineDash(), ctx.lineWidth, ctx.font]);
+    const initial = state();
+    let checks = 0;
+    const times = [];
+    for (let n = 0; n < 18; ++n) {
+        await frame();
+        const start = performance.now();
+        const count = options.gaps && !(n % 5) ? 0 : reads;
+        for (let j = 0; j < count; ++j) {
+            ctx.fillStyle = j % 2 ? '#00f' : '#f00';
+            for (let k = 0; k < 50; ++k) {
+                const x = (k * 53 + n) % 655;
+                const y = k * 31 % 416;
+                if (options.expensive)
+                    ctx.strokeRect(x, y, 80, 53);
+                else
+                    ctx.fillRect(x, y, 40, 40);
+            }
+            const width = w - (options.partial ? 1 : 0);
+            const data = ctx.getImageData(0, 0, width, h);
+            const i = 4 * (width * 250 + w - 30);
+            if (data.data[i] || data.data[i + 1] !== 255 || data.data[i + 2] || data.data[i + 3] !== 255)
+                throw new Error(name + ' changed the untouched area at frame ' + n);
+            if (options.write)
+                ctx.putImageData(data, 0, 0);
+            ++checks;
+        }
+        times.push(performance.now() - start);
+    }
+    if (state() !== initial)
+        throw new Error(name + ' changed drawing state');
+    if (options.clip)
+        ctx.restore();
+    const median = values => values.sort((a, b) => a - b)[values.length >> 1];
+    results.push({name, width: w, checks, before: median(times.slice(0, 6)), after: median(times.slice(-6))});
+    canvas.remove();
+    report.textContent = JSON.stringify(results);
+}
+(async () => {
+    await exercise('single', 1);
+    await exercise('seven', 7);
+    await exercise('eight', 8);
+    await exercise('read and write', 8, {write: true});
+    await exercise('clipped', 12, {clip: true});
+    await exercise('strokes', 8, {expensive: true});
+    await exercise('partial', 8, {partial: true});
+    await exercise('gaps', 12, {gaps: true});
+    document.title = 'PASS';
+})().catch(error => {
+    report.textContent = String(error);
+    document.title = 'FAIL';
+});
+</script>

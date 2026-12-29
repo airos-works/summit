@@ -1902,8 +1902,11 @@ python3 tests/windows/results.py /tmp/summit-results.jsonl canvas --capture
 
 Open `/svg-text.html` on the test server to check text that is painted
 both to a canvas in the web process and for the page in the GPU process.
-Both boxes must show two lines; before the text cache kept the two apart,
-the web process ended.
+Both boxes must show two lines when the title becomes `SVG text ready`.
+The glyph cache separates recording and drawing contexts in the shared
+engine patch. Reusing a text blob across the two used to end the web
+process. The [air/OS check](gpu-process.md) uses the same
+fixture.
 
 To check the pixels on screen, use the same clips and open
 `/alignment.html?fit=fill` on the test server. Reset page zoom, press F11

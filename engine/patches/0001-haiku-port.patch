@@ -16685,10 +16685,10 @@ index 0000000000000000000000000000000000000000..24a57b5a916f4d0f987e09e979355283
 +#endif // USE(DAWN)
 diff --git a/Source/WebCore/Modules/WebGPU/Dawn/DawnPresentationContext.cpp b/Source/WebCore/Modules/WebGPU/Dawn/DawnPresentationContext.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..acbf96fbc29208ddcfe2d6982579a6627a7324d5
+index 0000000000000000000000000000000000000000..72aa853718c3a8a1cacaf4ae886ef4484248a550
 --- /dev/null
 +++ b/Source/WebCore/Modules/WebGPU/Dawn/DawnPresentationContext.cpp
-@@ -0,0 +1,336 @@
+@@ -0,0 +1,340 @@
 +/*
 + * Copyright (C) 2023 Apple Inc. All rights reserved.
 + *
@@ -16822,11 +16822,9 @@ index 0000000000000000000000000000000000000000..acbf96fbc29208ddcfe2d6982579a662
 +    return m_currentTexture;
 +}
 +
++#if !USE(SUMMIT)
 +static uint8_t halfToUnorm8(uint16_t half)
 +{
-+#if USE(SUMMIT)
-+    return WebCore::CanvasDisplayPixelsSummit::halfToUnorm8Table()[half];
-+#else
 +    uint32_t sign = half >> 15;
 +    uint32_t exponent = (half >> 10) & 0x1f;
 +    uint32_t mantissa = half & 0x3ff;
@@ -16840,8 +16838,8 @@ index 0000000000000000000000000000000000000000..acbf96fbc29208ddcfe2d6982579a662
 +    if (sign)
 +        return 0;
 +    return static_cast<uint8_t>(std::clamp(value, 0.f, 1.f) * 255.f + 0.5f);
-+#endif
 +}
++#endif
 +
 +#if USE(SUMMIT)
 +RefPtr<WebCore::NativeImage> PresentationContext::readCurrentFrame(RefPtr<WebCore::ShareableBitmap>* output)
@@ -16983,15 +16981,21 @@ index 0000000000000000000000000000000000000000..acbf96fbc29208ddcfe2d6982579a662
 +            break;
 +        default: { // RGBA16Float
 +            auto halves = spanReinterpretCast<const uint16_t>(sourceRow.first(static_cast<size_t>(m_width) * 8));
++#if USE(SUMMIT)
++            static const bool vectorConversion = [] {
++                const char* value = std::getenv("SUMMIT_WEBGPU_HALF_VECTOR");
++                return !value || std::strcmp(value, "0");
++            }();
++            if (!WebCore::CanvasDisplayPixelsSummit::writeHalfFloatRow(halves, destinationRow, m_isOpaque, vectorConversion)) {
++                wgpuBufferUnmap(m_readbackBuffer.get());
++                return nullptr;
++            }
++            continue;
++#else
 +            for (uint32_t x = 0; x < m_width; ++x) {
 +                destinationRow[x * 4] = halfToUnorm8(halves[x * 4 + 2]);
 +                destinationRow[x * 4 + 1] = halfToUnorm8(halves[x * 4 + 1]);
 +                destinationRow[x * 4 + 2] = halfToUnorm8(halves[x * 4]);
-+#if USE(SUMMIT)
-+                destinationRow[x * 4 + 3] = m_isOpaque ? 255 : halfToUnorm8(halves[x * 4 + 3]);
-+            }
-+            continue;
-+#else
 +                destinationRow[x * 4 + 3] = halfToUnorm8(halves[x * 4 + 3]);
 +            }
 +            break;
@@ -18902,7 +18906,7 @@ index aed2d8615868f8345bfff4143be8d9a91f327c51..49f7fcdff2c897459bd8d5f1d6d4fdeb
      case GPUTextureFormat::R8unorm: {
          auto data = MallocSpan<uint8_t>::malloc(sizeInBytes / 4);
 diff --git a/Source/WebCore/Modules/WebGPU/WebGPUCompositorIntegration.h b/Source/WebCore/Modules/WebGPU/WebGPUCompositorIntegration.h
-index 1f6aa2425b2b7c77f07dfb0ca98729c9283b8106..97f695dceed31cae05edd6a98b9993c76f9ed20a 100644
+index 1f6aa2425b2b7c77f07dfb0ca98729c9283b8106..3f0e68e50d3a80ee335e873eb578e3369c537224 100644
 --- a/Source/WebCore/Modules/WebGPU/WebGPUCompositorIntegration.h
 +++ b/Source/WebCore/Modules/WebGPU/WebGPUCompositorIntegration.h
 @@ -52,6 +52,10 @@ namespace WebCore {
@@ -18916,7 +18920,7 @@ index 1f6aa2425b2b7c77f07dfb0ca98729c9283b8106..97f695dceed31cae05edd6a98b9993c7
  class VideoFrame;
  
  // The render buffers that the compositor shows a WebGPU canvas from.
-@@ -71,6 +75,18 @@ public:
+@@ -71,6 +75,20 @@ public:
      virtual void prepareForDisplay(uint32_t frameIndex, CompletionHandler<void(MachSendRight&& displayBuffer, std::optional<uint32_t> replacedRenderBufferIndex)>&&) = 0;
  #endif
  
@@ -18927,6 +18931,8 @@ index 1f6aa2425b2b7c77f07dfb0ca98729c9283b8106..97f695dceed31cae05edd6a98b9993c7
 +    // Only the GPU process needs to send the completed frame over IPC.
 +    virtual ShareableBitmap* displayBitmapSummit() const { return nullptr; }
 +    virtual void identifyDisplaySummit(CoordinatedPlatformLayerBuffer&) const { }
++    // A composited page canvas may take its next frame on a later layer flush.
++    virtual bool tryPrepareForDisplayAsyncSummit(uint32_t, Function<void()>&&) { return false; }
 +#endif
 +    virtual void configureRenderBuffers(int width, int height, AlphaPremultiplication, bool isOpaque) = 0;
 +    virtual void prepareForDisplay(uint32_t frameIndex, CompletionHandler<void()>&&) = 0;
@@ -44059,10 +44065,20 @@ index 71c4d2e83215eca0b81064a646378b47c7621572..59a640622fbc62dd9f20c17e10035381
  
  private:
 diff --git a/Source/WebCore/dom/Document.cpp b/Source/WebCore/dom/Document.cpp
-index 97b7db6d9779be24efde944d74778642f68e6007..f2405b939b601f95e71c9e879c2a71f5307d68ce 100644
+index 97b7db6d9779be24efde944d74778642f68e6007..e5760229d9051e949d601f55ed8410a5748e1dd1 100644
 --- a/Source/WebCore/dom/Document.cpp
 +++ b/Source/WebCore/dom/Document.cpp
-@@ -394,6 +394,7 @@
+@@ -329,6 +329,9 @@
+ #include "StyleColorOptions.h"
+ #include "StyleColorScheme.h"
+ #include "StyleComputedStyle+SettersInlines.h"
++#if USE(SUMMIT)
++#include "StyleCustomPropertyData.h"
++#endif
+ #include "StyleDocumentScope.h"
+ #include "StyleFontSizeFunctions.h"
+ #include "StyleOriginatedTimelinesController.h"
+@@ -394,6 +397,7 @@
  #include <JavaScriptCore/VM.h>
  #include <JavaScriptCore/WeakInlines.h>
  #include <algorithm>
@@ -44070,7 +44086,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..f2405b939b601f95e71c9e879c2a71f5
  #include <ctime>
  #include <ranges>
  #include <wtf/ASCIICType.h>
-@@ -501,6 +502,30 @@
+@@ -501,6 +505,30 @@
  #define DOCUMENT_RELEASE_LOG(channel, fmt, ...) RELEASE_LOG(channel, "%p - [pageID=%" PRIu64 ", frameID=%" PRIu64 ", isMainFrame=%d] Document::" fmt, this, pageID() ? pageID()->toUInt64() : 0, frameID() ? frameID()->toUInt64() : 0, this->isTopDocument(), ##__VA_ARGS__)
  #define DOCUMENT_RELEASE_LOG_ERROR(channel, fmt, ...) RELEASE_LOG_ERROR(channel, "%p - [pageID=%" PRIu64 ", frameID=%" PRIu64 ", isMainFrame=%d] Document::" fmt, this, pageID() ? pageID()->toUInt64() : 0, frameID() ? frameID()->toUInt64() : 0, this->isTopDocument(), ##__VA_ARGS__)
  
@@ -44101,7 +44117,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..f2405b939b601f95e71c9e879c2a71f5
  namespace WebCore {
  
  WTF_MAKE_TZONE_ALLOCATED_IMPL(Document);
-@@ -857,6 +882,9 @@ Ref<Document> Document::createNonRenderedPlaceholder(LocalFrame& frame, const UR
+@@ -857,6 +885,9 @@ Ref<Document> Document::createNonRenderedPlaceholder(LocalFrame& frame, const UR
  Document::~Document()
  {
      ASSERT(activeDOMObjectsAreStopped());
@@ -44111,7 +44127,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..f2405b939b601f95e71c9e879c2a71f5
  
      // RejectedPromiseTracker holds a CheckedRef to us, so it must be destroyed while the CheckedPtr counter is still alive.
      removeRejectedPromiseTracker();
-@@ -2298,10 +2326,10 @@ RefPtr<CaretPosition> Document::caretPositionFromPoint(double x, double y, Caret
+@@ -2298,10 +2329,10 @@ RefPtr<CaretPosition> Document::caretPositionFromPoint(double x, double y, Caret
          return nullptr;
  
      RefPtr anchorNode = position.anchorNode();
@@ -44125,11 +44141,12 @@ index 97b7db6d9779be24efde944d74778642f68e6007..f2405b939b601f95e71c9e879c2a71f5
      }
  
      bool adjustPosition = false;
-@@ -2768,6 +2796,17 @@ void Document::updateRenderTree(std::unique_ptr<Style::Update> styleUpdate)
+@@ -2768,6 +2799,18 @@ void Document::updateRenderTree(std::unique_ptr<Style::Update> styleUpdate)
  
  void Document::resolveStyle(ResolveStyleType type)
  {
 +#if USE(SUMMIT)
++    Style::CustomPropertyData::ComparisonScope customPropertyComparisons;
 +    static bool summitStyleTraceEnabled = [] {
 +        const char* value = std::getenv("SUMMIT_PAGE_UPDATE_TRACE");
 +        return value && value[0] == '3' && !value[1];
@@ -44143,7 +44160,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..f2405b939b601f95e71c9e879c2a71f5
      ScriptDisallowedScope::InMainThread scriptDisallowedScope;
  
      ASSERT_WITH_SECURITY_IMPLICATION(!view() || !view()->isPainting());
-@@ -2818,6 +2857,9 @@ void Document::resolveStyle(ResolveStyleType type)
+@@ -2818,6 +2861,9 @@ void Document::resolveStyle(ResolveStyleType type)
          if (type == ResolveStyleType::Rebuild) {
              // This may get set again during style resolve.
              m_hasNodesWithMissingStyle = false;
@@ -44153,7 +44170,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..f2405b939b601f95e71c9e879c2a71f5
  
              auto newStyle = Style::resolveForDocument(*this);
  
-@@ -2837,19 +2879,45 @@ void Document::resolveStyle(ResolveStyleType type)
+@@ -2837,19 +2883,45 @@ void Document::resolveStyle(ResolveStyleType type)
  
          {
              Style::TreeResolver resolver(*this, WTF::move(m_pendingRenderTreeUpdate));
@@ -44199,7 +44216,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..f2405b939b601f95e71c9e879c2a71f5
              }
  
              m_lastStyleUpdateSizeForTesting = styleUpdate ? styleUpdate->size() : 0;
-@@ -2864,12 +2932,48 @@ void Document::resolveStyle(ResolveStyleType type)
+@@ -2864,12 +2936,48 @@ void Document::resolveStyle(ResolveStyleType type)
                  fontLoader->loadPendingFonts();
  
              if (styleUpdate) {
@@ -44248,7 +44265,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..f2405b939b601f95e71c9e879c2a71f5
  
          if (m_renderView->needsLayout())
              layoutContext->scheduleLayout();
-@@ -2899,6 +3003,14 @@ void Document::resolveStyle(ResolveStyleType type)
+@@ -2899,6 +3007,14 @@ void Document::resolveStyle(ResolveStyleType type)
      // Re-evaluate speculation rules after DOM changes that trigger style recalculation.
      // That helps ensure CSS selector matching works correctly.
      considerSpeculationRules();
@@ -44263,7 +44280,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..f2405b939b601f95e71c9e879c2a71f5
  }
  
  void Document::updateTextRenderer(Text& text, unsigned offsetOfReplacedText, unsigned lengthOfReplacedText)
-@@ -3022,7 +3134,11 @@ bool Document::updateStyleIfNeededIgnoringPendingStylesheets()
+@@ -3022,7 +3138,11 @@ bool Document::updateStyleIfNeededIgnoringPendingStylesheets()
      bool oldIgnore = m_ignorePendingStylesheets;
      m_ignorePendingStylesheets = true;
      // FIXME: This should just invalidate elements with missing styles.
@@ -44275,7 +44292,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..f2405b939b601f95e71c9e879c2a71f5
          scheduleFullStyleRebuild();
  
      updateRelevancyOfContentVisibilityElements();
-@@ -3067,13 +3183,27 @@ static bool renderViewStateIsCurrent(const Document& document)
+@@ -3067,13 +3187,27 @@ static bool renderViewStateIsCurrent(const Document& document)
  
  auto Document::updateLayout(OptionSet<LayoutOptions> layoutOptions, const Element* context) -> UpdateLayoutResult
  {
@@ -44303,7 +44320,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..f2405b939b601f95e71c9e879c2a71f5
                  scheduleFullStyleRebuild();
          }
  
-@@ -3104,8 +3234,15 @@ auto Document::updateLayout(OptionSet<LayoutOptions> layoutOptions, const Elemen
+@@ -3104,8 +3238,15 @@ auto Document::updateLayout(OptionSet<LayoutOptions> layoutOptions, const Elemen
                  result = UpdateLayoutResult::ChangesDone;
          }
  
@@ -44319,7 +44336,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..f2405b939b601f95e71c9e879c2a71f5
  
          // FIXME: This settings().siteIsolationEnabled() indicates a bug when laying out with site isolation.
          ASSERT(isInStyleInterleavedLayoutForSelfOrAncestor() || renderViewStateIsCurrent(*this) || settings().siteIsolationEnabled());
-@@ -3175,6 +3312,9 @@ auto Document::updateLayout(OptionSet<LayoutOptions> layoutOptions, const Elemen
+@@ -3175,6 +3316,9 @@ auto Document::updateLayout(OptionSet<LayoutOptions> layoutOptions, const Elemen
                  return true;
              };
  
@@ -44329,7 +44346,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..f2405b939b601f95e71c9e879c2a71f5
              auto didRunLayout = runForcedLayoutOnSkippedContentIfNeeded();
              if (!didRunLayout && layoutContext->needsLayout(layoutOptions)) {
                  layoutContext->layout(layoutOptions.contains(LayoutOptions::CanDeferUpdateLayerPositions));
-@@ -3182,9 +3322,18 @@ auto Document::updateLayout(OptionSet<LayoutOptions> layoutOptions, const Elemen
+@@ -3182,9 +3326,18 @@ auto Document::updateLayout(OptionSet<LayoutOptions> layoutOptions, const Elemen
              }
  
              result = didRunLayout ? UpdateLayoutResult::ChangesDone : result;
@@ -44348,7 +44365,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..f2405b939b601f95e71c9e879c2a71f5
          }
      }
  
-@@ -3192,6 +3341,14 @@ auto Document::updateLayout(OptionSet<LayoutOptions> layoutOptions, const Elemen
+@@ -3192,6 +3345,14 @@ auto Document::updateLayout(OptionSet<LayoutOptions> layoutOptions, const Elemen
          protect(view())->flushAnyPendingPostLayoutTasks();
  
      m_ignorePendingStylesheets = oldIgnore;
@@ -44363,7 +44380,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..f2405b939b601f95e71c9e879c2a71f5
      return result;
  }
  
-@@ -3230,6 +3387,12 @@ bool Document::updateLayoutIfDimensionsOutOfDate(Element& element, OptionSet<Dim
+@@ -3230,6 +3391,12 @@ bool Document::updateLayoutIfDimensionsOutOfDate(Element& element, OptionSet<Dim
  {
      ASSERT_WITH_SECURITY_IMPLICATION(isMainThread());
  
@@ -44376,7 +44393,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..f2405b939b601f95e71c9e879c2a71f5
      // If the stylesheets haven't loaded, just give up and do a full layout ignoring pending stylesheets.
      if (!haveStylesheetsLoaded()) {
          updateLayoutIgnorePendingStylesheets(layoutOptions, &element);
-@@ -3459,10 +3622,16 @@ RectEdges<std::optional<float>> Document::pageMarginInPixels(int pageIndex, Floa
+@@ -3459,10 +3626,16 @@ RectEdges<std::optional<float>> Document::pageMarginInPixels(int pageIndex, Floa
      return pageMarginForStyle(*style, pageBoxSizeInPixels);
  }
  
@@ -44394,7 +44411,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..f2405b939b601f95e71c9e879c2a71f5
      InspectorInstrumentation::fontDataChanged(*this);
  }
  
-@@ -3507,6 +3676,9 @@ void Document::createRenderTree()
+@@ -3507,6 +3680,9 @@ void Document::createRenderTree()
  
      renderView->setIsInWindow(true);
  
@@ -44404,7 +44421,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..f2405b939b601f95e71c9e879c2a71f5
      resolveStyle(ResolveStyleType::Rebuild);
  
  #if PLATFORM(MAC)
-@@ -3517,6 +3689,8 @@ void Document::createRenderTree()
+@@ -3517,6 +3693,8 @@ void Document::createRenderTree()
  
  void Document::didBecomeCurrentDocumentInFrame()
  {
@@ -44413,7 +44430,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..f2405b939b601f95e71c9e879c2a71f5
      // FIXME: Set these when the document is created.
      if (!isTopDocument())
          setCrossOriginOpenerPolicy(crossOriginOpenerPolicy());
-@@ -3601,6 +3775,7 @@ void Document::willDetachPage()
+@@ -3601,6 +3779,7 @@ void Document::willDetachPage()
  void Document::attachToCachedFrame(CachedFrameBase& cachedFrame)
  {
      RELEASE_ASSERT(cachedFrame.document() == this);
@@ -44421,7 +44438,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..f2405b939b601f95e71c9e879c2a71f5
      ASSERT(cachedFrame.view());
      ASSERT(m_backForwardCacheState == Document::InBackForwardCache);
      if (CheckedPtr localFrameView = dynamicDowncast<LocalFrameView>(cachedFrame.view()))
-@@ -3768,8 +3943,13 @@ void Document::willBeRemovedFromFrame()
+@@ -3768,8 +3947,13 @@ void Document::willBeRemovedFromFrame()
  #endif
  
  #if ENABLE(PICTURE_IN_PICTURE_API)
@@ -44436,7 +44453,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..f2405b939b601f95e71c9e879c2a71f5
  #endif
  
      protect(cachedResourceLoader())->stopUnusedPreloadsTimer();
-@@ -6375,6 +6555,37 @@ void Document::runScrollSteps()
+@@ -6375,6 +6559,37 @@ void Document::runScrollSteps()
      if (auto page = this->page(); page && page->shouldDeferScrollEvents())
          return;
  
@@ -44474,7 +44491,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..f2405b939b601f95e71c9e879c2a71f5
      // Service user scroll animations before scroll event dispatch.
      if (RefPtr frameView = view()) {
          MonotonicTime now = MonotonicTime::now();
-@@ -6396,7 +6607,13 @@ void Document::runScrollSteps()
+@@ -6396,7 +6611,13 @@ void Document::runScrollSteps()
          if (scrollAnimationsInProgress)
              protect(page())->scheduleRenderingUpdate({ RenderingUpdateStep::Scroll });
  
@@ -44488,7 +44505,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..f2405b939b601f95e71c9e879c2a71f5
      }
  
      // FIXME: The order of dispatching is not specified: https://github.com/WICG/visual-viewport/issues/66.
-@@ -6405,6 +6622,15 @@ void Document::runScrollSteps()
+@@ -6405,6 +6626,15 @@ void Document::runScrollSteps()
          auto currentTargets = WTF::move(m_pendingScrollEventTargetList->targets);
          for (auto& [reachableTarget, type] : currentTargets) {
              Ref target = reachableTarget.get();
@@ -44504,7 +44521,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..f2405b939b601f95e71c9e879c2a71f5
              auto bubbles = target->isDocumentNode() ? Event::CanBubble::Yes : Event::CanBubble::No;
              auto eventName = [&] {
                  switch (type) {
-@@ -6426,13 +6652,31 @@ void Document::runScrollSteps()
+@@ -6426,13 +6656,31 @@ void Document::runScrollSteps()
                  return frameView->scrollableAreaForNode(target);
              }();
  
@@ -44536,7 +44553,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..f2405b939b601f95e71c9e879c2a71f5
          }
      }
      if (m_needsVisualViewportScrollEvent) {
-@@ -6441,6 +6685,17 @@ void Document::runScrollSteps()
+@@ -6441,6 +6689,17 @@ void Document::runScrollSteps()
          if (RefPtr window = this->window())
              protect(window->visualViewport())->dispatchEvent(Event::create(eventNames().scrollEvent, Event::CanBubble::No, Event::IsCancelable::No));
      }
@@ -44554,7 +44571,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..f2405b939b601f95e71c9e879c2a71f5
  }
  
  void Document::flushDeferredScrollEvents()
-@@ -6738,6 +6993,11 @@ static void updateCaptureSourceToPageMutedState(Document& document, Page& page,
+@@ -6738,6 +6997,11 @@ static void updateCaptureSourceToPageMutedState(Document& document, Page& page,
          source.setMuted(page.mutedState().contains(MediaProducerMutedState::WindowCaptureIsMuted));
          break;
      case CaptureDevice::DeviceType::SystemAudio:
@@ -44566,7 +44583,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..f2405b939b601f95e71c9e879c2a71f5
      case CaptureDevice::DeviceType::Speaker:
      case CaptureDevice::DeviceType::Unknown:
          ASSERT_NOT_REACHED();
-@@ -6998,6 +7258,31 @@ void Document::invalidateEventListenerRegions()
+@@ -6998,6 +7262,31 @@ void Document::invalidateEventListenerRegions()
      CheckedRef rootStyle = renderView->mutableStyle();
      auto changed = Style::Adjuster::adjustEventListenerRegionTypesForRootStyle(rootStyle, *this);
  
@@ -44598,7 +44615,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..f2405b939b601f95e71c9e879c2a71f5
      if (changed)
          scheduleFullStyleRebuild();
      else
-@@ -8195,6 +8480,7 @@ void Document::setBackForwardCacheState(BackForwardCacheState state)
+@@ -8195,6 +8484,7 @@ void Document::setBackForwardCacheState(BackForwardCacheState state)
      if (m_backForwardCacheState == state)
          return;
  
@@ -44606,7 +44623,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..f2405b939b601f95e71c9e879c2a71f5
      m_backForwardCacheState = state;
  
      RefPtr frameView = view();
-@@ -8310,6 +8596,8 @@ void Document::resume(ReasonForSuspension reason)
+@@ -8310,6 +8600,8 @@ void Document::resume(ReasonForSuspension reason)
      if (!m_isSuspended)
          return;
  
@@ -44615,7 +44632,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..f2405b939b601f95e71c9e879c2a71f5
      for (auto element : copyToVectorOf<Ref<Element>>(m_documentSuspensionCallbackElements))
          element->resumeFromDocumentSuspension();
  
-@@ -9156,6 +9444,11 @@ void Document::initSecurityContext(RefPtr<SecurityOriginPolicy>&& securityOrigin
+@@ -9156,6 +9448,11 @@ void Document::initSecurityContext(RefPtr<SecurityOriginPolicy>&& securityOrigin
      setIsOriginKeyed(ownerDocument->isOriginKeyed());
      m_isSecureContext = ownerDocument->m_isSecureContext;
      setAgentClusterIdentifier(ownerDocument->agentClusterIdentifier());
@@ -44627,7 +44644,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..f2405b939b601f95e71c9e879c2a71f5
  
      // https://html.spec.whatwg.org/multipage/browsers.html#creating-a-new-browsing-context (Step 12)
      // If creator is non-null and creator's origin is same origin with creator's relevant settings object's top-level origin, then set coop
-@@ -9679,6 +9972,14 @@ Variant<Document::SkipTransition, Vector<AtomString>> Document::resolveViewTrans
+@@ -9679,6 +9976,14 @@ Variant<Document::SkipTransition, Vector<AtomString>> Document::resolveViewTrans
      if (hidden())
          return SkipTransition { };
  
@@ -44642,7 +44659,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..f2405b939b601f95e71c9e879c2a71f5
      RefPtr rule = protect(styleScope().resolver())->viewTransitionRule();
      if (rule && rule->computedNavigation() == ViewTransitionNavigation::Auto)
          return rule->types();
-@@ -11284,21 +11585,54 @@ void Document::removeIntersectionObserver(IntersectionObserver& observer)
+@@ -11284,21 +11589,54 @@ void Document::removeIntersectionObserver(IntersectionObserver& observer)
  static void updateAndNotifyIntersectionObservers(const Vector<WeakPtr<IntersectionObserver>>& intersectionObservers, const Frame& hostFrame)
  {
      Vector<WeakPtr<IntersectionObserver>> intersectionObserversWithPendingNotifications;
@@ -44697,7 +44714,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..f2405b939b601f95e71c9e879c2a71f5
  }
  
  void Document::updateRemoteIntersectionObservers()
-@@ -11540,9 +11874,17 @@ static bool isSourceMatchingMediaCaptureKind(const RealtimeMediaSource& source,
+@@ -11540,9 +11878,17 @@ static bool isSourceMatchingMediaCaptureKind(const RealtimeMediaSource& source,
      case MediaProducerMediaCaptureKind::Camera:
          return source.deviceType() == CaptureDevice::DeviceType::Camera;
      case MediaProducerMediaCaptureKind::Display: {
@@ -44715,7 +44732,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..f2405b939b601f95e71c9e879c2a71f5
          return source.deviceType() == CaptureDevice::DeviceType::SystemAudio;
      case MediaProducerMediaCaptureKind::EveryKind:
          return true;
-@@ -11551,6 +11893,19 @@ static bool isSourceMatchingMediaCaptureKind(const RealtimeMediaSource& source,
+@@ -11551,6 +11897,19 @@ static bool isSourceMatchingMediaCaptureKind(const RealtimeMediaSource& source,
      return false;
  }
  
@@ -44735,7 +44752,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..f2405b939b601f95e71c9e879c2a71f5
  void Document::stopMediaCapture(MediaProducerMediaCaptureKind kind)
  {
      bool didEndCapture = false;
-@@ -12449,6 +12804,16 @@ const Style::ComputedStyle& Document::initialStyle() const
+@@ -12449,6 +12808,16 @@ const Style::ComputedStyle& Document::initialStyle() const
          auto initialComputedFontSize = Style::fontSizeForKeyword(CSSValueID::Medium, false, *this);
          auto initialUsedFontSize = Style::usedFontSizeFromComputedSize(initialComputedFontSize, false, zoomForFontDescription, Style::MinimumFontSizeRule::AbsoluteAndRelative, settingsValues());
          auto allowUserInstalledFonts = settings().shouldAllowUserInstalledFonts() ? AllowUserInstalledFonts::Yes : AllowUserInstalledFonts::No;
@@ -44752,7 +44769,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..f2405b939b601f95e71c9e879c2a71f5
  
          FontCascadeDescription fontDescription;
          fontDescription.setComputedLocale(contentLanguage());
-@@ -13000,6 +13365,16 @@ std::optional<uint64_t> Document::noiseInjectionHashSalt() const
+@@ -13000,6 +13369,16 @@ std::optional<uint64_t> Document::noiseInjectionHashSalt() const
  {
      if (!page() || !noiseInjectionPolicies())
          return std::nullopt;
@@ -44769,7 +44786,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..f2405b939b601f95e71c9e879c2a71f5
      return protect(page())->noiseInjectionHashSaltForDomain(RegistrableDomain { m_url });
  }
  
-@@ -13133,6 +13508,16 @@ RefPtr<ViewTransition> Document::startViewTransition(StartViewTransitionCallback
+@@ -13133,6 +13512,16 @@ RefPtr<ViewTransition> Document::startViewTransition(StartViewTransitionCallback
          return viewTransition;
      }
  
@@ -44786,7 +44803,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..f2405b939b601f95e71c9e879c2a71f5
      if (RefPtr activeViewTransition = m_activeViewTransition)
          activeViewTransition->skipViewTransition(Exception { ExceptionCode::AbortError, "Old view transition aborted by new view transition."_s });
  
-@@ -13157,7 +13542,7 @@ void Document::performPendingViewTransitions()
+@@ -13157,7 +13546,7 @@ void Document::performPendingViewTransitions()
      else if (activeViewTransition->phase() == ViewTransitionPhase::Animating)
          activeViewTransition->handleTransitionFrame();
  
@@ -44795,7 +44812,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..f2405b939b601f95e71c9e879c2a71f5
          scheduleRenderingUpdate(RenderingUpdateStep::PerformPendingViewTransitions);
  }
  
-@@ -13339,7 +13724,10 @@ void Document::updateCachedSetInnerHTML(const String& sourceString, ContainerNod
+@@ -13339,7 +13728,10 @@ void Document::updateCachedSetInnerHTML(const String& sourceString, ContainerNod
  {
      auto& cache = cachedSetInnerHTML();
  
@@ -47974,7 +47991,7 @@ index cc3d5d80a5b71f4e5a650878d09d83e009b90385..54fad283691a4ef6a072202a1bdc8817
  
      RefPtr<ImageBuffer> createImageForNoiseInjection() const;
 diff --git a/Source/WebCore/html/CanvasNoiseInjection.cpp b/Source/WebCore/html/CanvasNoiseInjection.cpp
-index 274533fc3f655fae29037fa92b23fa517a78971a..4b32b8e088b49cf1a8a5624247064ee8fbd3ce85 100644
+index 274533fc3f655fae29037fa92b23fa517a78971a..a7d95bf67d77e514129f7e39d5988aea7e997a74 100644
 --- a/Source/WebCore/html/CanvasNoiseInjection.cpp
 +++ b/Source/WebCore/html/CanvasNoiseInjection.cpp
 @@ -25,12 +25,18 @@
@@ -48042,7 +48059,7 @@ index 274533fc3f655fae29037fa92b23fa517a78971a..4b32b8e088b49cf1a8a5624247064ee8
  bool CanvasNoiseInjection::postProcessPixelBufferResults(PixelBuffer& pixelBuffer, NoiseInjectionHashSalt salt) const
  {
      ASSERT(pixelBuffer.format().pixelFormat == PixelFormat::RGBA8);
-@@ -259,7 +304,37 @@ bool CanvasNoiseInjection::postProcessPixelBufferResults(PixelBuffer& pixelBuffe
+@@ -259,7 +304,46 @@ bool CanvasNoiseInjection::postProcessPixelBufferResults(PixelBuffer& pixelBuffe
      if (!salt)
          return false;
  
@@ -48056,16 +48073,25 @@ index 274533fc3f655fae29037fa92b23fa517a78971a..4b32b8e088b49cf1a8a5624247064ee8
 +#endif
      for (size_t i = 0; i < bytes.size_bytes(); i += bytesPerPixel) {
 +#if USE(SUMMIT)
-+        if (canSkipFlatPixels && CanvasNoisePixelsSummit::unchangedRun(bytes, i, column, width)) {
++        if (size_t length = canSkipFlatPixels ? CanvasNoisePixelsSummit::unchangedRun(bytes, i, column, width) : 0) {
 +            // The scalar loop records a modification for a flat opaque
 +            // or translucent pixel, but never for a transparent one.
 +            wasPixelBufferModified |= !!bytes[i + 3];
-+            column += CanvasNoisePixelsSummit::runLength;
-+            i += (CanvasNoisePixelsSummit::runLength - 1) * bytesPerPixel;
++            column += length;
++            i += (length - 1) * bytesPerPixel;
 +            continue;
 +        }
 +        if (canSkipFlatPixels && (wasPixelBufferModified || bytes[i + 3]) && CanvasNoisePixelsSummit::unchangedColumns(bytes, i, column, width)) {
 +            wasPixelBufferModified = true;
++            // Only test a complete row after its first eight columns
++            // match both neighbours. Detailed images rarely get here.
++            if (!column) {
++                if (size_t rows = CanvasNoisePixelsSummit::unchangedRows(bytes, i, width)) {
++                    row += rows;
++                    i += (rows * width - 1) * bytesPerPixel;
++                    continue;
++                }
++            }
 +            column += CanvasNoisePixelsSummit::columnCount;
 +            i += (CanvasNoisePixelsSummit::columnCount - 1) * bytesPerPixel;
 +            continue;
@@ -48080,7 +48106,7 @@ index 274533fc3f655fae29037fa92b23fa517a78971a..4b32b8e088b49cf1a8a5624247064ee8
          auto& redChannel = bytes[i];
          auto& greenChannel = bytes[i + 1];
          auto& blueChannel = bytes[i + 2];
-@@ -269,6 +344,21 @@ bool CanvasNoiseInjection::postProcessPixelBufferResults(PixelBuffer& pixelBuffe
+@@ -269,6 +353,21 @@ bool CanvasNoiseInjection::postProcessPixelBufferResults(PixelBuffer& pixelBuffe
          if (!alphaChannel)
              continue;
  
@@ -48102,7 +48128,7 @@ index 274533fc3f655fae29037fa92b23fa517a78971a..4b32b8e088b49cf1a8a5624247064ee8
          const auto clampedColorComponentOffset = [](int colorComponentOffset, int originalComponentValue, int minValue, int maxValue) {
              if (originalComponentValue > maxValue)
                  maxValue = 255;
-@@ -283,7 +373,15 @@ bool CanvasNoiseInjection::postProcessPixelBufferResults(PixelBuffer& pixelBuffe
+@@ -283,7 +382,15 @@ bool CanvasNoiseInjection::postProcessPixelBufferResults(PixelBuffer& pixelBuffe
  
          std::array<int, 4> lowerBoundColor { 0, 0, 0, 0 };
          std::array<int, 4> upperBoundColor { 255, 255, 255, 255 };
@@ -48118,7 +48144,7 @@ index 274533fc3f655fae29037fa92b23fa517a78971a..4b32b8e088b49cf1a8a5624247064ee8
  
          // +/- 1 is roughly ~0.5% of the 255 max value.
          // +/- 3 is roughly ~1% of the 255 max value.
-@@ -320,4 +418,89 @@ bool CanvasNoiseInjection::postProcessPixelBufferResults(PixelBuffer& pixelBuffe
+@@ -320,4 +427,89 @@ bool CanvasNoiseInjection::postProcessPixelBufferResults(PixelBuffer& pixelBuffe
      return wasPixelBufferModified;
  }
  
@@ -48264,16 +48290,17 @@ index 1de8219c9339288b672bb418e419aebde17ce893..571f69fdc34e6d46c20e145ae3d186ae
      IntRect m_postProcessDirtyRect;
 diff --git a/Source/WebCore/html/CanvasNoisePixelsSummit.h b/Source/WebCore/html/CanvasNoisePixelsSummit.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..06d6bc8fe1014392869eb34c545b6312a45bc462
+index 0000000000000000000000000000000000000000..5f12e48e563497c549a4765c1a61fd40c4cca320
 --- /dev/null
 +++ b/Source/WebCore/html/CanvasNoisePixelsSummit.h
-@@ -0,0 +1,116 @@
+@@ -0,0 +1,155 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
 +
 +#if USE(SUMMIT)
 +
++#include <algorithm>
 +#include <array>
 +#include <bit>
 +#include <cstddef>
@@ -48289,16 +48316,54 @@ index 0000000000000000000000000000000000000000..06d6bc8fe1014392869eb34c545b6312
 +// The seven centres of nine identical RGBA pixels have equal neighbours.
 +// The scalar calculation leaves all seven colours and alphas unchanged.
 +// Compare two overlapping 32-byte spans in the live row, including any
-+// change to the preceding pixel. Leave both ends for the scalar loop.
++// change to the preceding pixel. Once the first seven match, compare
++// 64 bytes at a time. The last matching pixel stays as the right
++// neighbour of the last centre skipped. Leave both row ends alone.
 +inline constexpr size_t runLength = 7;
-+inline bool unchangedRun(std::span<const uint8_t> bytes, size_t index, size_t column, size_t width)
++inline size_t unchangedRun(std::span<const uint8_t> bytes, size_t index, size_t column, size_t width)
 +{
 +    constexpr size_t bytesPerPixel = 4;
 +    constexpr size_t length = (runLength + 1) * bytesPerPixel;
 +    if (!column || column >= width || width - column <= runLength
 +        || index < bytesPerPixel || index > bytes.size() || bytes.size() - index < length)
-+        return false;
-+    return !std::memcmp(&bytes[index - bytesPerPixel], &bytes[index], length);
++        return 0;
++    if (std::memcmp(&bytes[index - bytesPerPixel], &bytes[index], length))
++        return 0;
++    constexpr size_t extra = 15;
++    size_t pixels = runLength;
++    size_t remaining = std::min(width - column, (bytes.size() - index) / bytesPerPixel);
++    while (remaining - pixels > extra) {
++        auto* start = bytes.data() + index + pixels * bytesPerPixel;
++        if (std::memcmp(start - bytesPerPixel, start, (extra + 1) * bytesPerPixel))
++            break;
++        pixels += extra;
++    }
++    return pixels;
++}
++
++// For a complete interior row every pixel has a pair above and
++// below, including the first and last columns. Compare against the
++// preceding row after any changes made by the filter. For each further
++// identical row we can skip one more row, keeping the last for the
++// usual edge checks.
++inline size_t unchangedRows(std::span<const uint8_t> bytes, size_t index, size_t width)
++{
++    if (!width || width > bytes.size() / 4)
++        return 0;
++    size_t stride = width * 4;
++    if (index < stride || index > bytes.size() - stride || index % stride
++        || bytes.size() - index - stride < stride)
++        return 0;
++    auto* start = bytes.data() + index;
++    if (std::memcmp(start, start - stride, stride))
++        return 0;
++    size_t rows = 0;
++    for (size_t next = index + stride; next <= bytes.size() - stride; next += stride) {
++        if (std::memcmp(start, bytes.data() + next, stride))
++            break;
++        ++rows;
++    }
++    return rows;
 +}
 +
 +// Consecutive columns can be flat vertically, as in a horizontal
@@ -50638,6 +50703,82 @@ index 0000000000000000000000000000000000000000..a58d126041309ec9ef4d8cceefad4482
 +    Path2D? path = null;
 +    CanvasFillRule fillRule = "nonzero";
 +};
+diff --git a/Source/WebCore/html/canvas/CanvasReadbacksSummit.h b/Source/WebCore/html/canvas/CanvasReadbacksSummit.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..0fa7fa95d0568cf861b961a1b2f0103fade0c9a9
+--- /dev/null
++++ b/Source/WebCore/html/canvas/CanvasReadbacksSummit.h
+@@ -0,0 +1,70 @@
++/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#pragma once
++
++#if USE(SUMMIT)
++
++#include <algorithm>
++#include <cstdint>
++
++namespace WebCore {
++
++// Decide from the commands alone. Elapsed GPU time would let the same
++// canvas move at different points on different runs (#798, #475).
++struct CanvasReadbacksSummit {
++    bool recordRead(uint64_t currentFrame, double canvasPixels, bool transfersWholeCanvas)
++    {
++        if (!counting || frame != currentFrame) {
++            // A skipped frame ends the sequence, even after a heavy one.
++            bool consecutive = counting && currentFrame == frame + 1;
++            heavyFrames = consecutive && readsOutweighDrawing(canvasPixels) ? heavyFrames + 1 : 0;
++            frame = currentFrame;
++            reads = 0;
++            wholeReads = 0;
++            draws = 0;
++            simpleFills = 0;
++            area = 0;
++            counting = true;
++        }
++        ++reads;
++        if (transfersWholeCanvas)
++            ++wholeReads;
++        return heavyFrames >= 10 || (reads >= 1000 && readsOutweighDrawing(canvasPixels));
++    }
++
++    bool readsOutweighDrawing(double canvasPixels) const
++    {
++        constexpr unsigned minimumReads = 8;
++        if (reads < minimumReads)
++            return false;
++
++        // Estimate the GPU wait and the extra cost of drawing on the
++        // CPU, in microseconds. Charge for both calls and pixel area.
++        double waiting = reads * 250.;
++        double drawing = draws * 20. + area / 1000;
++        if (wholeReads >= minimumReads) {
++            // A protected read can require a read, a write and another
++            // read. A remote buffer also transfers pixels. Allow 3 ns
++            // per pixel (1.15 ms at 800 x 480) for repeated full reads.
++            // Keep the area charge for a plain fill but count 1 us of
++            // setup instead of the 20 us used for a path or text.
++            waiting += wholeReads * 0.003 * canvasPixels;
++            drawing -= 19. * std::min(draws, simpleFills);
++        }
++        return waiting > 2 * drawing;
++    }
++
++    uint64_t frame { 0 };
++    unsigned reads { 0 };
++    unsigned wholeReads { 0 };
++    unsigned draws { 0 };
++    unsigned simpleFills { 0 };
++    double area { 0 };
++    unsigned heavyFrames { 0 };
++    bool counting { false };
++    bool moved { false };
++};
++
++} // namespace WebCore
++
++#endif
 diff --git a/Source/WebCore/html/canvas/CanvasRenderingContext2D.cpp b/Source/WebCore/html/canvas/CanvasRenderingContext2D.cpp
 index b92a6e6c53b6d12c0afccd78515f0e56308e9c33..07d470209ee9b6511ac7a7ea6459e99bc8d2a40f 100644
 --- a/Source/WebCore/html/canvas/CanvasRenderingContext2D.cpp
@@ -50837,7 +50978,7 @@ index 8ff191742b76ebcf8ba82da106a1e989ab5101a2..1bced4d17e710220e0fd962ab9cceaa8
      undefined setStrokeColor(DOMString color, optional unrestricted float alpha);
      undefined setStrokeColor(unrestricted float grayLevel, optional unrestricted float alpha = 1);
 diff --git a/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp b/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp
-index 6af38af0e55bd9bab6f5043525c371f79b3396e5..4fe3a1d38d4a1ee82d1292d310f06a950491a932 100644
+index 6af38af0e55bd9bab6f5043525c371f79b3396e5..6374bc7a7296efa6ebcb620385bd3df1ee8b9e34 100644
 --- a/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp
 +++ b/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp
 @@ -32,6 +32,16 @@
@@ -50857,7 +50998,13 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..4fe3a1d38d4a1ee82d1292d310f06a95
  
  #include "ApplyImageDevicePixelRatio.h"
  #include "BitmapImage.h"
-@@ -66,7 +76,12 @@
+@@ -63,10 +73,18 @@
+ #include "ColorSerialization.h"
+ #include "DOMMatrix.h"
+ #include "DOMMatrix2DInit.h"
++#if USE(SUMMIT) && ENABLE(OFFSCREEN_CANVAS_IN_WORKERS)
++#include "DedicatedWorkerGlobalScope.h"
++#endif
  #include "Document.h"
  #include "DocumentPage.h"
  #include "DocumentQuirks.h"
@@ -50870,7 +51017,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..4fe3a1d38d4a1ee82d1292d310f06a95
  #include "FloatQuad.h"
  #include "FontCascadeFonts.h"
  #include "FontCascadeInlines.h"
-@@ -114,6 +129,7 @@
+@@ -114,6 +132,7 @@
  #include <JavaScriptCore/ConsoleTypes.h>
  #include <numbers>
  #include <wtf/CheckedArithmetic.h>
@@ -50878,7 +51025,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..4fe3a1d38d4a1ee82d1292d310f06a95
  #include <wtf/NeverDestroyed.h>
  #include <wtf/TZoneMallocInlines.h>
  #include <wtf/text/MakeString.h>
-@@ -126,6 +142,17 @@ using namespace HTMLNames;
+@@ -126,6 +145,17 @@ using namespace HTMLNames;
  
  WTF_MAKE_TZONE_ALLOCATED_IMPL(CanvasRenderingContext2DBase);
  
@@ -50896,7 +51043,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..4fe3a1d38d4a1ee82d1292d310f06a95
  static constexpr InterpolationQuality defaultInterpolationQuality = InterpolationQuality::Low;
  
  static constexpr ImageSmoothingQuality defaultSmoothingQuality = ImageSmoothingQuality::Low;
-@@ -286,10 +313,27 @@ CanvasRenderingContext2DBase::CanvasRenderingContext2DBase(CanvasBase& canvas, C
+@@ -286,10 +316,27 @@ CanvasRenderingContext2DBase::CanvasRenderingContext2DBase(CanvasBase& canvas, C
  #endif
  {
      ASSERT(is2dBase());
@@ -50924,7 +51071,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..4fe3a1d38d4a1ee82d1292d310f06a95
      stopRecordingForPrinting();
      m_unrealizedSaveCount = 0;
      size_t restoreCount = m_stateStack.size() - 1;
-@@ -311,6 +355,11 @@ bool CanvasRenderingContext2DBase::isAccelerated() const
+@@ -311,6 +358,11 @@ bool CanvasRenderingContext2DBase::isAccelerated() const
  
  RefPtr<ImageBuffer> CanvasRenderingContext2DBase::surfaceBufferToImageBuffer(SurfaceBuffer)
  {
@@ -50936,20 +51083,28 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..4fe3a1d38d4a1ee82d1292d310f06a95
      return buffer();
  }
  
-@@ -332,8 +381,117 @@ bool CanvasRenderingContext2DBase::isSurfaceBufferTransparentBlack(SurfaceBuffer
+@@ -332,8 +384,125 @@ bool CanvasRenderingContext2DBase::isSurfaceBufferTransparentBlack(SurfaceBuffer
      return !m_hasCreatedImageBuffer;
  }
  
 +#if USE(SUMMIT) && USE(SKIA) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
-+static bool useCPUDisplayLayersSummit()
++static bool useCPUDisplayLayersSummit(bool moved = false)
 +{
-+    static const bool enabled = [] {
-+        const char* value = std::getenv("SUMMIT_CANVAS_CPU_LAYER");
-+        if (!value)
-+            value = std::getenv("SUMMIT_GPU_PROCESS_COMPOSITING");
++    static const std::optional<bool> forced = []() -> std::optional<bool> {
++        if (const char* value = std::getenv("SUMMIT_CANVAS_CPU_LAYER"))
++            return !std::strcmp(value, "1");
++        return std::nullopt;
++    }();
++    if (forced)
++        return *forced;
++    static const bool remote = [] {
++        const char* value = std::getenv("SUMMIT_GPU_PROCESS_COMPOSITING");
 +        return value && !std::strcmp(value, "1");
 +    }();
-+    return enabled;
++    // A read-intensive canvas that leaves the GPU can keep its own
++    // layer. Repainting the surrounding tiles at display scale would
++    // otherwise cost more CPU than the readbacks saved (#475, #798).
++    return remote || moved;
 +}
 +
 +// Only HTML canvas elements on the main thread can acquire a slot. A
@@ -51054,7 +51209,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..4fe3a1d38d4a1ee82d1292d310f06a95
      if (RefPtr buffer = this->buffer())
          return buffer->layerContentsDisplayDelegate();
      return nullptr;
-@@ -353,6 +511,9 @@ void CanvasRenderingContext2DBase::flushDeferredOperations()
+@@ -353,6 +522,9 @@ void CanvasRenderingContext2DBase::flushDeferredOperations()
      m_hasDeferredOperations = false;
      if (RefPtr buffer = this->buffer())
          buffer->flushDrawingContextAsync();
@@ -51064,7 +51219,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..4fe3a1d38d4a1ee82d1292d310f06a95
  }
  
  bool CanvasRenderingContext2DBase::drawRecordingForPrinting(GraphicsContext& context, const FloatRect& destination)
-@@ -402,6 +563,10 @@ void CanvasRenderingContext2DBase::reset()
+@@ -402,6 +574,10 @@ void CanvasRenderingContext2DBase::reset()
  
  void CanvasRenderingContext2DBase::clearContentsFromLayer()
  {
@@ -51075,7 +51230,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..4fe3a1d38d4a1ee82d1292d310f06a95
      if (RefPtr buffer = m_buffer)
          buffer->releaseLayerContentsDisplayDelegate();
  }
-@@ -415,6 +580,9 @@ void CanvasRenderingContext2DBase::didUpdateCanvasSizeProperties(bool sizeChange
+@@ -415,6 +591,9 @@ void CanvasRenderingContext2DBase::didUpdateCanvasSizeProperties(bool sizeChange
      for (size_t i = 0; i < restoreCount; ++i)
          restore();
      m_stateStack.first() = State();
@@ -51085,7 +51240,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..4fe3a1d38d4a1ee82d1292d310f06a95
      m_path.clear();
      m_hasInvertibleTransform = state().transformInverse.has_value();
      m_bufferNativeImage = nullptr;
-@@ -422,6 +590,10 @@ void CanvasRenderingContext2DBase::didUpdateCanvasSizeProperties(bool sizeChange
+@@ -422,6 +601,10 @@ void CanvasRenderingContext2DBase::didUpdateCanvasSizeProperties(bool sizeChange
      m_hasDeferredOperations = false;
      clearAccumulatedDirtyRect();
      if (sizeChanged) {
@@ -51096,7 +51251,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..4fe3a1d38d4a1ee82d1292d310f06a95
          m_hasCreatedImageBuffer = false;
          if (m_buffer) {
  #if ASSERT_ENABLED
-@@ -1625,10 +1797,79 @@ void CanvasRenderingContext2DBase::clipInternal(const Path& path, CanvasFillRule
+@@ -1625,10 +1808,79 @@ void CanvasRenderingContext2DBase::clipInternal(const Path& path, CanvasFillRule
          return;
  
      realizeSaves();
@@ -51176,7 +51331,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..4fe3a1d38d4a1ee82d1292d310f06a95
  void CanvasRenderingContext2DBase::beginCompositeLayer()
  {
  #if !USE(CAIRO)
-@@ -1738,6 +1979,14 @@ void CanvasRenderingContext2DBase::clearRect(double x, double y, double width, d
+@@ -1738,6 +1990,14 @@ void CanvasRenderingContext2DBase::clearRect(double x, double y, double width, d
          }
          context->setCompositeOperation(CompositeOperator::SourceOver);
      }
@@ -51191,7 +51346,21 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..4fe3a1d38d4a1ee82d1292d310f06a95
      context->clearRect(rect);
      if (saved)
          context->restore();
-@@ -3102,6 +3351,13 @@ void CanvasRenderingContext2DBase::willUpdateContents(GraphicsContext& context,
+@@ -1795,6 +2055,13 @@ void CanvasRenderingContext2DBase::fillRect(double x, double y, double width, do
+         c->fillRect(rect);
+     } else {
+         willUpdateContents(targetSwitcher ? targetSwitcher->expandedBounds() : rect);
++#if USE(SUMMIT)
++        // Only track the cheaper draw type during a full read workload.
++        if (m_readBacks.wholeReads && !m_readBacks.moved && !targetSwitcher && !state().fillStyle.isGradientOrPattern()
++            && !state().hasClip && !shouldDrawShadows() && state().transform.isIdentity()
++            && state().globalAlpha == 1 && state().globalComposite == CompositeOperator::SourceOver && state().globalBlend == BlendMode::Normal)
++            ++m_readBacks.simpleFills;
++#endif
+         c->fillRect(rect);
+     }
+ }
+@@ -3102,6 +3369,13 @@ void CanvasRenderingContext2DBase::willUpdateContents(GraphicsContext& context,
  {
      ASSERT(&context == effectiveDrawingContext());
      invalidateCachedContents(options);
@@ -51205,7 +51374,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..4fe3a1d38d4a1ee82d1292d310f06a95
  
      m_hasDeferredOperations = true;
  
-@@ -3141,10 +3397,37 @@ void CanvasRenderingContext2DBase::willUpdateContents(GraphicsContext& context,
+@@ -3141,10 +3415,37 @@ void CanvasRenderingContext2DBase::willUpdateContents(GraphicsContext& context,
          if (context.shouldAntialias())
              dirtyRect.inflate(1);
  #if USE(COORDINATED_GRAPHICS)
@@ -51244,7 +51413,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..4fe3a1d38d4a1ee82d1292d310f06a95
  #else
          m_dirtyRect.unite(dirtyRect);
  #endif
-@@ -3203,10 +3486,118 @@ AffineTransform CanvasRenderingContext2DBase::baseTransform() const
+@@ -3203,10 +3504,118 @@ AffineTransform CanvasRenderingContext2DBase::baseTransform() const
  
  void CanvasRenderingContext2DBase::prepareForDisplay()
  {
@@ -51363,7 +51532,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..4fe3a1d38d4a1ee82d1292d310f06a95
  bool CanvasRenderingContext2DBase::hasDrawableContent() const
  {
      RefPtr canvas = dynamicDowncast<HTMLCanvasElement>(canvasBase());
-@@ -3215,6 +3606,48 @@ bool CanvasRenderingContext2DBase::hasDrawableContent() const
+@@ -3215,6 +3624,48 @@ bool CanvasRenderingContext2DBase::hasDrawableContent() const
  
  bool CanvasRenderingContext2DBase::delegatesDisplay() const
  {
@@ -51373,7 +51542,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..4fe3a1d38d4a1ee82d1292d310f06a95
 +        // at its own resolution. Avoid painting the same pixels into page
 +        // tiles at the page scale on each frame (#475, #798).
 +        bool smallLayer = m_smallCanvasFramesSummit == smallCanvasFramesForLayerSummit;
-+        if (!useCPUDisplayLayersSummit() || (!smallLayer && !m_readBacks.moved && !willReadFrequently()))
++        if (!useCPUDisplayLayersSummit(m_readBacks.moved) || (!smallLayer && !m_readBacks.moved && !willReadFrequently()))
 +            return false;
 +        RefPtr canvas = dynamicDowncast<HTMLCanvasElement>(canvasBase());
 +        if (!canvas)
@@ -51412,17 +51581,17 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..4fe3a1d38d4a1ee82d1292d310f06a95
  #if !USE(SKIA)
      // FIXME: Delegate display of all accelerated 2D canvases.
      if (!hasDrawableContent())
-@@ -3387,6 +3820,9 @@ ExceptionOr<Ref<ImageData>> CanvasRenderingContext2DBase::getImageData(int sx, i
+@@ -3387,6 +3838,9 @@ ExceptionOr<Ref<ImageData>> CanvasRenderingContext2DBase::getImageData(int sx, i
              return imageData.releaseNonNull();
      }
  
 +#if USE(SUMMIT)
-+    const_cast<CanvasRenderingContext2DBase&>(*this).willReadBack();
++    const_cast<CanvasRenderingContext2DBase&>(*this).willReadBack(imageDataRect);
 +#endif
      RefPtr<ImageBuffer> buffer = protect(canvasBase())->makeRenderingResultsAvailable();
      if (!buffer)
          return ImageData::create(imageDataRect.width(), imageDataRect.height(), m_settings.colorSpace, settings);
-@@ -3629,7 +4065,19 @@ void CanvasRenderingContext2DBase::drawTextUnchecked(const TextRun& textRun, dou
+@@ -3629,7 +4083,19 @@ void CanvasRenderingContext2DBase::drawTextUnchecked(const TextRun& textRun, dou
          return fonts->getOrCreateCachedShapedText(textRun, fontCascade, 0, std::nullopt, ForTextEmphasis::No);
      }();
  
@@ -51442,7 +51611,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..4fe3a1d38d4a1ee82d1292d310f06a95
  
      bool useMaxWidth = maxWidth && maxWidth.value() < fontWidth;
      float width = useMaxWidth ? maxWidth.value() : fontWidth;
-@@ -3670,6 +4118,21 @@ void CanvasRenderingContext2DBase::drawTextUnchecked(const TextRun& textRun, dou
+@@ -3670,6 +4136,21 @@ void CanvasRenderingContext2DBase::drawTextUnchecked(const TextRun& textRun, dou
      }
  
      auto drawText = [&](GraphicsContext& context, const FloatPoint& point) {
@@ -51464,7 +51633,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..4fe3a1d38d4a1ee82d1292d310f06a95
          if (cachedShapedText) {
              const auto& glyphBuffer = cachedShapedText->textShapingResult.glyphBuffer;
              if (!cachedShapedText->textShapingResult.glyphBuffer.isEmpty()) {
-@@ -3849,6 +4312,33 @@ Ref<TextMetrics> CanvasRenderingContext2DBase::measureTextInternal(const TextRun
+@@ -3849,6 +4330,33 @@ Ref<TextMetrics> CanvasRenderingContext2DBase::measureTextInternal(const TextRun
      metrics->setActualBoundingBoxLeft(glyphOverflow.left - offset.x());
      metrics->setActualBoundingBoxRight(fontWidth + glyphOverflow.right + offset.x());
  
@@ -51498,7 +51667,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..4fe3a1d38d4a1ee82d1292d310f06a95
      return metrics;
  }
  
-@@ -4234,6 +4724,11 @@ bool CanvasRenderingContext2DBase::ensureBackingStore()
+@@ -4234,6 +4742,11 @@ bool CanvasRenderingContext2DBase::ensureBackingStore()
  {
      if (m_hasCreatedImageBuffer)
          return true;
@@ -51510,7 +51679,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..4fe3a1d38d4a1ee82d1292d310f06a95
      RefPtr buffer = allocateImageBuffer();
      if (!buffer)
          return false;
-@@ -4267,6 +4762,102 @@ ImageBuffer* CanvasRenderingContext2DBase::buffer() const
+@@ -4267,6 +4780,95 @@ ImageBuffer* CanvasRenderingContext2DBase::buffer() const
      return nullptr;
  }
  
@@ -51519,7 +51688,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..4fe3a1d38d4a1ee82d1292d310f06a95
 +// millisecond, however small it is. A canvas that is read many times a frame and
 +// not drawn much is faster on the CPU, as with willReadFrequently. The rule
 +// counts, it does not take the time: a page gets the same canvas every time.
-+void CanvasRenderingContext2DBase::willReadBack()
++void CanvasRenderingContext2DBase::willReadBack(const IntRect& sourceRect)
 +{
 +    static const bool enabled = [] {
 +        const char* value = std::getenv("SUMMIT_CANVAS_READ_RULE");
@@ -51529,36 +51698,29 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..4fe3a1d38d4a1ee82d1292d310f06a95
 +    if (!enabled || counts.moved || !isAccelerated())
 +        return;
 +
++    RefPtr executionContext = protect(canvasBase())->scriptExecutionContext();
 +    uint64_t frame = 0;
-+    if (RefPtr document = dynamicDowncast<Document>(protect(canvasBase())->scriptExecutionContext()); document && document->page())
++    if (RefPtr document = dynamicDowncast<Document>(executionContext.get()); document && document->page())
 +        frame = document->page()->renderingUpdateCount();
-+    else
-+        frame = static_cast<uint64_t>(MonotonicTime::now().secondsSinceEpoch().milliseconds() / 16);
-+
-+    static constexpr unsigned minimumReads = 8;
-+    static constexpr unsigned heavyFramesToMove = 10;
-+    static constexpr unsigned readsToMoveAtOnce = 1000;
-+    auto readsOutweighDrawing = [&] {
-+        // In microseconds: what the reads wait for, and what drawing costs more on
-+        // the CPU, a part for each call and a part for the area (1000 pixels each).
-+        double reads = counts.reads * 250.;
-+        double drawing = counts.draws * 20. + counts.area / 1000;
-+        return counts.reads >= minimumReads && reads > 2 * drawing;
-+    };
-+    if (!counts.counting || frame != counts.frame) {
-+        // A frame without a read ends the row too.
-+        bool follows = counts.counting && frame == counts.frame + 1;
-+        counts.heavyFrames = counts.counting && readsOutweighDrawing() ? counts.heavyFrames + 1 : 0;
-+        if (!follows)
-+            counts.heavyFrames = std::min(counts.heavyFrames, 1u);
-+        counts.frame = frame;
-+        counts.reads = 0;
-+        counts.draws = 0;
-+        counts.area = 0;
-+        counts.counting = true;
++    else {
++#if ENABLE(OFFSCREEN_CANVAS_IN_WORKERS)
++        if (RefPtr worker = dynamicDowncast<DedicatedWorkerGlobalScope>(executionContext.get()))
++            frame = worker->activeAnimationFrameSummit();
++#endif
++        // A worker can also draw outside animation callbacks. Keep
++        // those time intervals separate from animation frame numbers.
++        if (!frame)
++            frame = (uint64_t { 1 } << 63) | static_cast<uint64_t>(MonotonicTime::now().secondsSinceEpoch().milliseconds() / 16);
 +    }
-+    ++counts.reads;
-+    if (counts.heavyFrames < heavyFramesToMove && !(counts.reads >= readsToMoveAtOnce && readsOutweighDrawing()))
++
++    static const bool countTransfers = [] {
++        const char* value = std::getenv("SUMMIT_CANVAS_WHOLE_READS");
++        return !value || std::strcmp(value, "0");
++    }();
++    auto size = canvasBase().size();
++    bool transfersWholeCanvas = countTransfers && sourceRect == IntRect { { }, size }
++        && (canvasBase().havePendingCanvasNoiseInjection() || m_buffer->isRemoteImageBufferProxy());
++    if (!counts.recordRead(frame, size.unclampedArea(), transfersWholeCanvas))
 +        return;
 +
 +    // Only while nothing but the canvas and its current state has to be moved;
@@ -51613,7 +51775,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..4fe3a1d38d4a1ee82d1292d310f06a95
  RefPtr<ImageBuffer> CanvasRenderingContext2DBase::allocateImageBuffer() const
  {
      if (!protect(canvasBase())->validateArea())
-@@ -4275,6 +4866,10 @@ RefPtr<ImageBuffer> CanvasRenderingContext2DBase::allocateImageBuffer() const
+@@ -4275,6 +4877,10 @@ RefPtr<ImageBuffer> CanvasRenderingContext2DBase::allocateImageBuffer() const
      if (!scriptExecutionContext)
          return nullptr;
      RenderingMode renderingMode = !willReadFrequently() && protect(canvasBase())->shouldAccelerate() ? RenderingMode::Accelerated : RenderingMode::Unaccelerated;
@@ -51625,10 +51787,20 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..4fe3a1d38d4a1ee82d1292d310f06a95
          renderingMode = *renderingModeForTesting;
      return ImageBuffer::create(canvasBase().size(), renderingMode, RenderingPurpose::Canvas, 1, colorSpace(), pixelFormat(), scriptExecutionContext->graphicsClient());
 diff --git a/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.h b/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.h
-index 6408c69b79e7386736df0fbaf49cd4bd8d069d13..7ce828da1aa8cf34c8bc37d52b7582fabb59d52a 100644
+index 6408c69b79e7386736df0fbaf49cd4bd8d069d13..20bdaac9d1fcd685fa9d4f4d067da0035fea3049 100644
 --- a/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.h
 +++ b/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.h
-@@ -54,6 +54,7 @@
+@@ -34,6 +34,9 @@
+ #include "CanvasLineCap.h"
+ #include "CanvasLineJoin.h"
+ #include "CanvasPath.h"
++#if USE(SUMMIT)
++#include "CanvasReadbacksSummit.h"
++#endif
+ #include "CanvasRenderingContext.h"
+ #include "CanvasRenderingContext2DSettings.h"
+ #include "CanvasStyle.h"
+@@ -54,6 +57,7 @@
  #include "StyleFilter.h"
  #include "Timer.h"
  #include "TypedArrayPixelBuffer.h"
@@ -51636,7 +51808,7 @@ index 6408c69b79e7386736df0fbaf49cd4bd8d069d13..7ce828da1aa8cf34c8bc37d52b7582fa
  #include <wtf/ScopedLambda.h>
  #include <wtf/Vector.h>
  #include <wtf/text/WTFString.h>
-@@ -88,6 +89,27 @@ enum class CanvasFontStretch : uint8_t;
+@@ -88,6 +92,27 @@ enum class CanvasFontStretch : uint8_t;
  enum class CanvasFontVariantCaps : uint8_t;
  enum class CanvasTextRendering : uint8_t;
  
@@ -51664,7 +51836,7 @@ index 6408c69b79e7386736df0fbaf49cd4bd8d069d13..7ce828da1aa8cf34c8bc37d52b7582fa
  class CanvasRenderingContext2DBase : public CanvasRenderingContext, public CanvasPath {
      WTF_MAKE_TZONE_ALLOCATED(CanvasRenderingContext2DBase);
      friend class CanvasFilterContextSwitcher;
-@@ -99,8 +121,15 @@ public:
+@@ -99,8 +124,15 @@ public:
      virtual ~CanvasRenderingContext2DBase();
  
      bool isAccelerated() const;
@@ -51675,12 +51847,12 @@ index 6408c69b79e7386736df0fbaf49cd4bd8d069d13..7ce828da1aa8cf34c8bc37d52b7582fa
      bool hasDrawableContent() const;
      bool ensureBackingStore();
 +#if USE(SUMMIT)
-+    void willReadBack();
++    void willReadBack(const IntRect&);
 +#endif
  #if ENABLE(PIXEL_FORMAT_RGBA16F)
      bool isHDR() const final;
      void setDynamicRangeLimit(PlatformDynamicRangeLimit) final;
-@@ -350,6 +379,9 @@ public:
+@@ -350,6 +382,9 @@ public:
          Color shadowColor;
          double globalAlpha;
          AffineTransform transform;
@@ -51690,7 +51862,7 @@ index 6408c69b79e7386736df0fbaf49cd4bd8d069d13..7ce828da1aa8cf34c8bc37d52b7582fa
          std::optional<AffineTransform> transformInverse;
          Vector<double> lineDash;
          double lineDashOffset;
-@@ -405,6 +437,12 @@ protected:
+@@ -405,6 +440,12 @@ protected:
      static constexpr auto DefaultFontFamily = "sans-serif"_s;
  
      const State& state() const LIFETIME_BOUND { return m_stateStack.last(); }
@@ -51703,7 +51875,7 @@ index 6408c69b79e7386736df0fbaf49cd4bd8d069d13..7ce828da1aa8cf34c8bc37d52b7582fa
      void realizeSaves();
      State& modifiableState() LIFETIME_BOUND { ASSERT(!m_unrealizedSaveCount || m_stateStack.size() >= MaxSaveCount); return m_stateStack.last(); }
  
-@@ -620,6 +658,35 @@ private:
+@@ -620,6 +661,25 @@ private:
      const CanvasRenderingContext2DSettings m_settings;
      bool m_hasDeferredOperations { false };
      mutable bool m_hasCreatedImageBuffer { false };
@@ -51724,17 +51896,7 @@ index 6408c69b79e7386736df0fbaf49cd4bd8d069d13..7ce828da1aa8cf34c8bc37d52b7582fa
 +    bool m_hasQueuedContextLostStepsSummit { false };
 +#endif
 +#if USE(SUMMIT)
-+    // A canvas on the GPU that is read often is moved to the CPU, once (summit#798).
-+    struct ReadBacks {
-+        uint64_t frame { 0 };
-+        unsigned reads { 0 };
-+        unsigned draws { 0 };
-+        double area { 0 };
-+        unsigned heavyFrames { 0 };
-+        bool counting { false };
-+        bool moved { false };
-+    };
-+    ReadBacks m_readBacks;
++    CanvasReadbacksSummit m_readBacks;
 +#endif
  #if ENABLE(PIXEL_FORMAT_RGBA16F)
      const bool m_canStoreEDRContent;
@@ -51766,10 +51928,10 @@ index ea20bb59c81e9f33cae4b88b5cd022f851095863..4c4636709577fb551773da2b6386f8c3
      return nullptr;
 diff --git a/Source/WebCore/html/canvas/GPUCanvasContextDawn.cpp b/Source/WebCore/html/canvas/GPUCanvasContextDawn.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..c33a295e6b6e860b89803eaaa64cd2525aa4b06d
+index 0000000000000000000000000000000000000000..6b1ab9b8a844ce2a51a704e1d073b685a4906a42
 --- /dev/null
 +++ b/Source/WebCore/html/canvas/GPUCanvasContextDawn.cpp
-@@ -0,0 +1,345 @@
+@@ -0,0 +1,443 @@
 +/*
 + * Copyright (C) 2026 Haiku, Inc. All rights reserved.
 + *
@@ -51811,6 +51973,10 @@ index 0000000000000000000000000000000000000000..c33a295e6b6e860b89803eaaa64cd252
 +#include "ImageBuffer.h"
 +#include "InspectorInstrumentation.h"
 +#include "NativeImage.h"
++#if USE(SUMMIT)
++#include "HTMLCanvasElement.h"
++#include "RenderBox.h"
++#endif
 +#include "WebGPUCompositorIntegration.h"
 +#include <wtf/TZoneMallocInlines.h>
 +
@@ -51883,7 +52049,11 @@ index 0000000000000000000000000000000000000000..c33a295e6b6e860b89803eaaa64cd252
 +
 +bool GPUCanvasContextDawn::isOpaque() const
 +{
++#if USE(SUMMIT)
++    return m_configuration && m_configuration->compositingAlphaMode == GPUCanvasAlphaMode::Opaque;
++#else
 +    return !m_configuration || m_configuration->compositingAlphaMode == GPUCanvasAlphaMode::Opaque;
++#endif
 +}
 +
 +static bool isSupportedContextFormat(GPUTextureFormat format)
@@ -51950,10 +52120,38 @@ index 0000000000000000000000000000000000000000..c33a295e6b6e860b89803eaaa64cd252
 +        configuration.toneMapping,
 +        configuration.alphaMode,
 +    };
++#if USE(SUMMIT)
++    // A new opaque context is black even before getCurrentTexture().
++    m_compositingResultsNeedsUpdating = true;
++    willUpdateCanvasContents();
++#endif
 +    if (!dueToReshape)
 +        InspectorInstrumentation::didChangeGPUDeviceClientNodes(m_configuration->device);
 +    return { };
 +}
++
++#if USE(SUMMIT)
++// The display image outlives the texture that supplied it. Replace it
++// on both sides of the connection when the drawing buffer is replaced,
++// even if the dimensions and configuration have not changed.
++void GPUCanvasContextDawn::replaceDrawingBufferSummit()
++{
++    ++m_displayGenerationSummit;
++    m_compositorIntegration->backing().configureRenderBuffers(m_width, m_height, AlphaPremultiplication::Premultiplied, isOpaque());
++    m_compositingResultsNeedsUpdating = true;
++    willUpdateCanvasContents();
++}
++
++RefPtr<NativeImage> GPUCanvasContextDawn::clearedImageSummit(const IntSize& size) const
++{
++    RefPtr buffer = ImageBuffer::create(size, RenderingMode::Unaccelerated, RenderingPurpose::Canvas, 1, colorSpace(), PixelFormat::BGRA8);
++    if (!buffer)
++        return nullptr;
++    if (isOpaque())
++        buffer->context().fillRect(FloatRect { { }, size }, Color::black);
++    return ImageBuffer::sinkIntoNativeImage(WTF::move(buffer));
++}
++#endif
 +
 +void GPUCanvasContextDawn::unconfigure()
 +{
@@ -51961,7 +52159,11 @@ index 0000000000000000000000000000000000000000..c33a295e6b6e860b89803eaaa64cd252
 +    auto configuration = std::exchange(m_configuration, std::nullopt);
 +    if (RefPtr currentTexture = std::exchange(m_currentTexture, nullptr))
 +        currentTexture->destroy();
++#if USE(SUMMIT)
++    replaceDrawingBufferSummit();
++#else
 +    m_compositingResultsNeedsUpdating = false;
++#endif
 +    updateMemoryCost();
 +    if (configuration)
 +        InspectorInstrumentation::didChangeGPUDeviceClientNodes(configuration->device);
@@ -51987,8 +52189,13 @@ index 0000000000000000000000000000000000000000..c33a295e6b6e860b89803eaaa64cd252
 +    auto newSize = canvasBase().size();
 +    auto newWidth = static_cast<GPUIntegerCoordinate>(newSize.width());
 +    auto newHeight = static_cast<GPUIntegerCoordinate>(newSize.height());
-+    if (m_width == newWidth && m_height == newHeight && !m_currentTexture)
++    if (m_width == newWidth && m_height == newHeight && !m_currentTexture) {
++#if USE(SUMMIT)
++        if (m_configuration)
++            replaceDrawingBufferSummit();
++#endif
 +        return;
++    }
 +
 +    m_width = newWidth;
 +    m_height = newHeight;
@@ -52032,18 +52239,50 @@ index 0000000000000000000000000000000000000000..c33a295e6b6e860b89803eaaa64cd252
 +    return texture.releaseNonNull();
 +}
 +
-+void GPUCanvasContextDawn::presentPendingFrame()
++void GPUCanvasContextDawn::prepareForDisplay()
 +{
++#if USE(SUMMIT)
++    if (m_compositingResultsNeedsUpdating && !m_currentTexture) {
++        // A null buffer would leave the previous layer contents in
++        // place. A single texel covers a solid colour at any size.
++        m_compositingResultsNeedsUpdating = false;
++        if (RefPtr image = clearedImageSummit({ 1, 1 }))
++            m_layerContentsDisplayDelegate->setDisplayBuffer(CoordinatedPlatformLayerBufferNativeImage::create(image.releaseNonNull(), nullptr));
++        return;
++    }
++#endif
 +    if (!m_configuration || !m_compositingResultsNeedsUpdating)
 +        return;
 +    m_compositingResultsNeedsUpdating = false;
-+    // Reads the frame back and ends it (WebGPUCompositorIntegrationDawn).
-+    m_compositorIntegration->backing().prepareForDisplay(m_frameIndex, [] { });
++    bool pending = false;
++#if USE(SUMMIT)
++    // Offscreen canvases and software painting consume the image now.
++    // A composited page can keep showing the previous frame until the
++    // GPU replies, including when the page draws once and goes idle.
++    if (RefPtr canvas = htmlCanvas()) {
++        if (CheckedPtr box = canvas->renderBox(); box && box->hasAcceleratedCompositing()) {
++            pending = m_compositorIntegration->backing().tryPrepareForDisplayAsyncSummit(m_frameIndex, [weakThis = WeakPtr { *this }, generation = m_displayGenerationSummit] {
++                RefPtr context = weakThis.get();
++                if (!context || context->m_displayGenerationSummit != generation)
++                    return;
++                context->publishDisplayImage();
++                if (RefPtr canvas = context->htmlCanvas()) {
++                    if (CheckedPtr box = canvas->renderBox(); box && box->hasAcceleratedCompositing())
++                        box->contentChanged(ContentChangeType::CanvasPixels);
++                }
++            });
++        }
++    }
++#endif
++    if (!pending)
++        m_compositorIntegration->backing().prepareForDisplay(m_frameIndex, [] { });
 +    m_presentationContext->present();
 +    ++m_frameIndex;
 +    if (RefPtr currentTexture = std::exchange(m_currentTexture, nullptr))
 +        currentTexture->destroy();
 +    updateMemoryCost();
++    if (!pending)
++        publishDisplayImage();
 +}
 +
 +RefPtr<NativeImage> GPUCanvasContextDawn::displayImage()
@@ -52052,11 +52291,8 @@ index 0000000000000000000000000000000000000000..c33a295e6b6e860b89803eaaa64cd252
 +    return m_compositorIntegration->copyNativeImage(0);
 +}
 +
-+void GPUCanvasContextDawn::prepareForDisplay()
++void GPUCanvasContextDawn::publishDisplayImage()
 +{
-+    if (!m_compositingResultsNeedsUpdating)
-+        return;
-+    presentPendingFrame();
 +    if (RefPtr image = displayImage()) {
 +        auto buffer = CoordinatedPlatformLayerBufferNativeImage::create(image.releaseNonNull(), nullptr);
 +#if USE(SUMMIT)
@@ -52066,7 +52302,18 @@ index 0000000000000000000000000000000000000000..c33a295e6b6e860b89803eaaa64cd252
 +    }
 +}
 +
++#if USE(SUMMIT)
 +RefPtr<NativeImage> GPUCanvasContextDawn::surfaceBufferToNativeImage(SurfaceBuffer sourceBuffer)
++{
++    if (RefPtr image = imageForReadSummit(sourceBuffer))
++        return image;
++    return clearedImageSummit(canvasBase().size());
++}
++
++RefPtr<NativeImage> GPUCanvasContextDawn::imageForReadSummit(SurfaceBuffer sourceBuffer)
++#else
++RefPtr<NativeImage> GPUCanvasContextDawn::surfaceBufferToNativeImage(SurfaceBuffer sourceBuffer)
++#endif
 +{
 +    // The drawing buffer is the frame being drawn: present it so that it can be read, as
 +    // toDataURL() and drawImage() of a canvas that was just drawn into must see it.
@@ -52086,7 +52333,16 @@ index 0000000000000000000000000000000000000000..c33a295e6b6e860b89803eaaa64cd252
 +    RefPtr buffer = ImageBuffer::create(size, RenderingMode::Unaccelerated, RenderingPurpose::Canvas, 1, colorSpace(), PixelFormat::BGRA8, scriptExecutionContext->graphicsClient());
 +    if (!buffer)
 +        return nullptr;
++#if USE(SUMMIT)
++    // The destination is already transparent. Clear it directly when
++    // opaque, without allocating another image of the canvas size.
++    RefPtr image = imageForReadSummit(sourceBuffer);
++    if (!image && isOpaque())
++        buffer->context().fillRect(FloatRect { { }, size }, Color::black);
++    if (image) {
++#else
 +    if (RefPtr image = surfaceBufferToNativeImage(sourceBuffer)) {
++#endif
 +        auto& context = buffer->context();
 +        context.drawNativeImage(*image, FloatRect { { }, buffer->logicalSize() }, FloatRect { { }, image->size() }, { CompositeOperator::Copy });
 +    }
@@ -52099,6 +52355,10 @@ index 0000000000000000000000000000000000000000..c33a295e6b6e860b89803eaaa64cd252
 +    RefPtr buffer = surfaceBufferToImageBuffer(SurfaceBuffer::DrawingBuffer);
 +    if (RefPtr currentTexture = std::exchange(m_currentTexture, nullptr))
 +        currentTexture->destroy();
++#if USE(SUMMIT)
++    if (buffer)
++        replaceDrawingBufferSummit();
++#endif
 +    return buffer;
 +}
 +
@@ -52117,10 +52377,10 @@ index 0000000000000000000000000000000000000000..c33a295e6b6e860b89803eaaa64cd252
 +#endif // USE(DAWN)
 diff --git a/Source/WebCore/html/canvas/GPUCanvasContextDawn.h b/Source/WebCore/html/canvas/GPUCanvasContextDawn.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..1d295dc81e6a9372f7e38c226e6676c62c191bbd
+index 0000000000000000000000000000000000000000..d7ee9a41ced59e187c10b10cd80b8858a1a4b41a
 --- /dev/null
 +++ b/Source/WebCore/html/canvas/GPUCanvasContextDawn.h
-@@ -0,0 +1,118 @@
+@@ -0,0 +1,123 @@
 +/*
 + * Copyright (C) 2026 Haiku, Inc. All rights reserved.
 + *
@@ -52204,8 +52464,13 @@ index 0000000000000000000000000000000000000000..1d295dc81e6a9372f7e38c226e6676c6
 +
 +    CanvasType htmlOrOffscreenCanvas() const;
 +    ExceptionOr<void> configure(GPUCanvasConfiguration&&, bool dueToReshape);
-+    // Reads the frame drawn since the last one back from the GPU, and ends it.
-+    void presentPendingFrame();
++    void publishDisplayImage();
++#if USE(SUMMIT)
++    void replaceDrawingBufferSummit();
++    RefPtr<NativeImage> imageForReadSummit(SurfaceBuffer);
++    RefPtr<NativeImage> clearedImageSummit(const IntSize&) const;
++    uint64_t m_displayGenerationSummit { 0 };
++#endif
 +    RefPtr<NativeImage> displayImage();
 +    void updateMemoryCost() const;
 +
@@ -61420,7 +61685,7 @@ index e334bd2ff7f0b9a74906f9caf23de63279d4c7b6..65950582bd2e3b0fc3a79b226720559c
      }
  
 diff --git a/Source/WebCore/page/Page.cpp b/Source/WebCore/page/Page.cpp
-index 5cf294c5d5d3bb19c2ecc681f2055b7e3e738d89..953b1df196861ca6a8d89f355b8f670a9a3276fc 100644
+index 5cf294c5d5d3bb19c2ecc681f2055b7e3e738d89..59876d13375d5a6305f3fec878076a8c9d281016 100644
 --- a/Source/WebCore/page/Page.cpp
 +++ b/Source/WebCore/page/Page.cpp
 @@ -93,6 +93,10 @@
@@ -61459,7 +61724,20 @@ index 5cf294c5d5d3bb19c2ecc681f2055b7e3e738d89..953b1df196861ca6a8d89f355b8f670a
  #include <wtf/text/MakeString.h>
  #include <wtf/text/StringHash.h>
  #include <wtf/text/TextStream.h>
-@@ -1893,8 +1901,17 @@ void Page::setPageScaleFactor(float scale, const IntPoint& origin, bool inStable
+@@ -531,6 +539,12 @@ Page::Page(PageConfiguration&& pageConfiguration)
+ #endif
+     , m_mediaSessionManagerFactory(WTF::move(pageConfiguration.mediaSessionManagerFactory))
+ {
++#if USE(SUMMIT)
++    // Canvas readback counts reads per rendering update (#798, #475).
++    // Without this the counter stays at zero outside WebKit tests,
++    // and 1,000 separate frames can look like one burst of reads.
++    startTrackingRenderingUpdates();
++#endif
+     updateTimerThrottlingState();
+ 
+     protect(pluginInfoProvider())->addPage(*this);
+@@ -1893,8 +1907,17 @@ void Page::setPageScaleFactor(float scale, const IntPoint& origin, bool inStable
              if (!delegatesScaling()) {
                  view->setNeedsLayoutAfterViewConfigurationChange();
  
@@ -61478,7 +61756,7 @@ index 5cf294c5d5d3bb19c2ecc681f2055b7e3e738d89..953b1df196861ca6a8d89f355b8f670a
  
                  // Transform change on RenderView doesn't trigger repaint on non-composited contents.
                  view->invalidateRect(IntRect(LayoutRect::infiniteRect()));
-@@ -2627,6 +2644,97 @@ void Page::enumerateLocalFrameGeometry(NOESCAPE const Function<void(LocalFrame&,
+@@ -2627,6 +2650,97 @@ void Page::enumerateLocalFrameGeometry(NOESCAPE const Function<void(LocalFrame&,
      });
  }
  
@@ -61576,7 +61854,7 @@ index 5cf294c5d5d3bb19c2ecc681f2055b7e3e738d89..953b1df196861ca6a8d89f355b8f670a
  // https://html.spec.whatwg.org/multipage/webappapis.html#update-the-rendering
  void Page::updateRendering()
  {
-@@ -2645,6 +2753,9 @@ void Page::updateRendering()
+@@ -2645,6 +2759,9 @@ void Page::updateRendering()
          return;
      }
  
@@ -61586,7 +61864,7 @@ index 5cf294c5d5d3bb19c2ecc681f2055b7e3e738d89..953b1df196861ca6a8d89f355b8f670a
      m_lastRenderingUpdateTimestamp = MonotonicTime::now();
      m_renderingUpdateIsScheduled = false;
  
-@@ -2653,6 +2764,7 @@ void Page::updateRendering()
+@@ -2653,6 +2770,7 @@ void Page::updateRendering()
          tracePoint(RenderingUpdateStart);
  
      layoutIfNeeded();
@@ -61594,7 +61872,7 @@ index 5cf294c5d5d3bb19c2ecc681f2055b7e3e738d89..953b1df196861ca6a8d89f355b8f670a
  
      auto runProcessingStep = [&](RenderingUpdateStep step, NOESCAPE const Function<void(Document&)>& perDocumentFunction) {
          m_renderingUpdateRemainingSteps.last().remove(step);
-@@ -2663,6 +2775,7 @@ void Page::updateRendering()
+@@ -2663,6 +2781,7 @@ void Page::updateRendering()
          if (RefPtr frame = document.frame())
              frame->loader().restoreScrollPositionAndViewStateNowIfNeeded();
      });
@@ -61602,7 +61880,7 @@ index 5cf294c5d5d3bb19c2ecc681f2055b7e3e738d89..953b1df196861ca6a8d89f355b8f670a
  
  #if ENABLE(ASYNC_SCROLLING)
      if (RefPtr scrollingCoordinator = this->scrollingCoordinator())
-@@ -2675,37 +2788,55 @@ void Page::updateRendering()
+@@ -2675,37 +2794,55 @@ void Page::updateRendering()
          protect(document.window())->freezeNowTimestamp();
          initialDocuments.append(document);
      });
@@ -61658,7 +61936,7 @@ index 5cf294c5d5d3bb19c2ecc681f2055b7e3e738d89..953b1df196861ca6a8d89f355b8f670a
  
  #if ENABLE(FULLSCREEN_API)
      runProcessingStep(RenderingUpdateStep::Fullscreen, [] (Document& document) {
-@@ -2714,35 +2845,42 @@ void Page::updateRendering()
+@@ -2714,35 +2851,42 @@ void Page::updateRendering()
  #else
      m_renderingUpdateRemainingSteps.last().remove(RenderingUpdateStep::Fullscreen);
  #endif
@@ -61703,7 +61981,7 @@ index 5cf294c5d5d3bb19c2ecc681f2055b7e3e738d89..953b1df196861ca6a8d89f355b8f670a
  
      runProcessingStep(RenderingUpdateStep::FocusFixup, [&] (Document& document) {
          if (RefPtr focusedElement = document.focusedElement()) {
-@@ -2752,32 +2890,39 @@ void Page::updateRendering()
+@@ -2752,32 +2896,39 @@ void Page::updateRendering()
              }
          }
      });
@@ -61743,7 +62021,7 @@ index 5cf294c5d5d3bb19c2ecc681f2055b7e3e738d89..953b1df196861ca6a8d89f355b8f670a
  
      for (auto& document : initialDocuments) {
          if (document && document->window())
-@@ -2791,14 +2936,22 @@ void Page::updateRendering()
+@@ -2791,14 +2942,22 @@ void Page::updateRendering()
  
      if (m_isTrackingRenderingUpdates)
          ++m_renderingUpdateCount;
@@ -61766,7 +62044,7 @@ index 5cf294c5d5d3bb19c2ecc681f2055b7e3e738d89..953b1df196861ca6a8d89f355b8f670a
  void Page::isolatedUpdateRendering()
  {
      LOG(EventLoop, "Page %p isolatedUpdateRendering()", this);
-@@ -2950,9 +3103,32 @@ void Page::finalizeRenderingUpdate(OptionSet<FinalizeRenderingUpdateFlags> flags
+@@ -2950,9 +3109,32 @@ void Page::finalizeRenderingUpdate(OptionSet<FinalizeRenderingUpdateFlags> flags
      renderingUpdateCompleted();
  }
  
@@ -61799,7 +62077,7 @@ index 5cf294c5d5d3bb19c2ecc681f2055b7e3e738d89..953b1df196861ca6a8d89f355b8f670a
  
      ASSERT(rootFrame.isRootFrame());
      ASSERT_WITH_MESSAGE(rootFrame.isMainFrame() || !rootFrame.document() || rootFrame.document()->backForwardCacheState() == Document::NotInBackForwardCache, "A cached local root must not stay in Page::rootFrames()");
-@@ -3993,8 +4169,42 @@ void Page::setIsVisible(bool isVisible)
+@@ -3993,8 +4175,42 @@ void Page::setIsVisible(bool isVisible)
      setActivityState(state);
  }
  
@@ -61842,7 +62120,7 @@ index 5cf294c5d5d3bb19c2ecc681f2055b7e3e738d89..953b1df196861ca6a8d89f355b8f670a
      // FIXME: The visibility state should be stored on the top-level document.
      // https://bugs.webkit.org/show_bug.cgi?id=116769
  
-@@ -5350,7 +5560,11 @@ void Page::configureLoggingChannel(const String& channelName, WTFLogChannelState
+@@ -5350,7 +5566,11 @@ void Page::configureLoggingChannel(const String& channelName, WTFLogChannelState
  
  #if USE(LIBWEBRTC)
          RefPtr localMainFrame = dynamicDowncast<LocalFrame>(m_mainFrame.get());
@@ -61855,7 +62133,7 @@ index 5cf294c5d5d3bb19c2ecc681f2055b7e3e738d89..953b1df196861ca6a8d89f355b8f670a
              webRTCProvider().setLoggingLevel(LogWebRTC.level);
  #endif
      }
-@@ -5427,6 +5641,20 @@ OptionSet<FilterRenderingMode> Page::preferredFilterRenderingModes(const Graphic
+@@ -5427,6 +5647,20 @@ OptionSet<FilterRenderingMode> Page::preferredFilterRenderingModes(const Graphic
          modes.add(FilterRenderingMode::Accelerated);
  #endif
  
@@ -61876,7 +62154,7 @@ index 5cf294c5d5d3bb19c2ecc681f2055b7e3e738d89..953b1df196861ca6a8d89f355b8f670a
      UNUSED_PARAM(context);
      UNUSED_PARAM(isRenderingSVGFilter);
  
-@@ -6395,8 +6623,15 @@ bool Page::requiresScriptTrackingPrivacyProtections(const URL& scriptURL) const
+@@ -6395,8 +6629,15 @@ bool Page::requiresScriptTrackingPrivacyProtections(const URL& scriptURL) const
          if (document->quirks().needsConsistentQueryParameterFilteringQuirkForScript(scriptURL))
              return true;
      }
@@ -61892,7 +62170,7 @@ index 5cf294c5d5d3bb19c2ecc681f2055b7e3e738d89..953b1df196861ca6a8d89f355b8f670a
  
      return chrome().client().requiresScriptTrackingPrivacyProtections(scriptURL, protect(mainFrameOrigin()));
  }
-@@ -6426,6 +6661,12 @@ void Page::applyWindowFeatures(const WindowFeatures& features)
+@@ -6426,6 +6667,12 @@ void Page::applyWindowFeatures(const WindowFeatures& features)
  
      // FIXME: We should reconcile the initialization of viewport arguments between iOS and non-IOS.
  #if !PLATFORM(IOS_FAMILY)
@@ -73001,10 +73279,10 @@ index adf46331029f327d25300dad93080554eb57f2ff..6deea0125cf94a742615f7086a4a672a
  void ScrollbarsControllerGeneric::contentAreaDidHide()
 diff --git a/Source/WebCore/platform/graphics/CanvasDisplayPixelsSummit.h b/Source/WebCore/platform/graphics/CanvasDisplayPixelsSummit.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..9fe0e0f5c24d98dd153d8562d3c9932f52f76682
+index 0000000000000000000000000000000000000000..8738416eedca1c165d662380e47858063815df92
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/CanvasDisplayPixelsSummit.h
-@@ -0,0 +1,52 @@
+@@ -0,0 +1,125 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -73013,7 +73291,12 @@ index 0000000000000000000000000000000000000000..9fe0e0f5c24d98dd153d8562d3c9932f
 +
 +#include <algorithm>
 +#include <array>
++#include <cstddef>
 +#include <cstdint>
++#include <span>
++#if defined(__x86_64__) && defined(__GNUC__)
++#include <immintrin.h>
++#endif
 +
 +namespace WebCore::CanvasDisplayPixelsSummit {
 +
@@ -73052,6 +73335,74 @@ index 0000000000000000000000000000000000000000..9fe0e0f5c24d98dd153d8562d3c9932f
 +        return result;
 +    }();
 +    return table;
++}
++
++#if defined(__x86_64__) && defined(__GNUC__)
++// Expand four channels from binary16 to float by moving their 5+10
++// bits into the single-precision exponent and fraction. Adjust the
++// exponent bias by 127 - 15. Subnormals are also rounded to byte zero
++// with this expansion. The input occupies the upper half of each lane.
++__attribute__((target("avx2"))) inline __m256i halfChannelsToBytes(__m256i highWords)
++{
++    auto bits = _mm256_add_epi32(_mm256_srli_epi32(highWords, 3), _mm256_set1_epi32((127 - 15) << 23));
++    auto scaled = _mm256_mul_ps(_mm256_castsi256_ps(bits), _mm256_set1_ps(255.0f));
++    return _mm256_cvttps_epi32(_mm256_add_ps(scaled, _mm256_set1_ps(0.5f)));
++}
++
++__attribute__((target("avx2"))) inline __m256i halfPixelsToWords(const uint16_t* pixels)
++{
++    auto values = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(pixels));
++    auto zero = _mm256_setzero_si256();
++    // The signed maximum removes all negative values. Mask positive
++    // NaNs too. Saturating packs clamp positive infinity and values
++    // above one, just as the table does.
++    values = _mm256_max_epi16(values, zero);
++    values = _mm256_andnot_si256(_mm256_cmpgt_epi16(values, _mm256_set1_epi16(0x7c00)), values);
++    return _mm256_packs_epi32(halfChannelsToBytes(_mm256_unpacklo_epi16(zero, values)), halfChannelsToBytes(_mm256_unpackhi_epi16(zero, values)));
++}
++
++__attribute__((target("avx2"))) inline void writeHalfPixelsAVX2(std::span<const uint16_t> input, std::span<uint8_t> output, bool opaque)
++{
++    auto alpha = _mm256_set1_epi32(opaque ? 0xff000000u : 0);
++    auto bgra = _mm256_broadcastsi128_si256(_mm_setr_epi8(2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15));
++    for (size_t i = 0; i < output.size(); i += 32) {
++        auto a = halfPixelsToWords(input.subspan(i, 16).data());
++        auto b = halfPixelsToWords(input.subspan(i + 16, 16).data());
++        auto bytes = _mm256_packus_epi16(a, b);
++        // The packs combine each 128-bit lane separately. Exchange
++        // the middle pairs of pixels, then swap red and blue.
++        bytes = _mm256_permute4x64_epi64(bytes, _MM_SHUFFLE(3, 1, 2, 0));
++        bytes = _mm256_or_si256(_mm256_shuffle_epi8(bytes, bgra), alpha);
++        _mm256_storeu_si256(reinterpret_cast<__m256i*>(output.subspan(i, 32).data()), bytes);
++    }
++}
++#endif
++
++// One active row, excluding any alignment bytes at the end of a Dawn
++// copy. Unaligned addresses and widths that leave a short tail are valid.
++inline bool writeHalfFloatRow(std::span<const uint16_t> input, std::span<uint8_t> output, bool opaque, bool allowVector = true)
++{
++    if (input.size() != output.size() || output.size() % 4)
++        return false;
++    size_t i = 0;
++#if defined(__x86_64__) && defined(__GNUC__)
++    if (allowVector && output.size() >= 32 && __builtin_cpu_supports("avx2")) {
++        i = output.size() / 32 * 32;
++        writeHalfPixelsAVX2(input.first(i), output.first(i), opaque);
++    }
++#else
++    static_cast<void>(allowVector);
++#endif
++    if (i < output.size()) {
++        auto& bytes = halfToUnorm8Table();
++        for (; i < output.size(); i += 4) {
++            output[i] = bytes[input[i + 2]];
++            output[i + 1] = bytes[input[i + 1]];
++            output[i + 2] = bytes[input[i]];
++            output[i + 3] = opaque ? 255 : bytes[input[i + 3]];
++        }
++    }
++    return true;
 +}
 +
 +} // namespace WebCore::CanvasDisplayPixelsSummit
@@ -79568,6 +79919,22 @@ index c7e6dcc7e8dd299e13345707ac17bca2c8ae6a8f..bf2821e97c742a520d2632de28907c8d
      RefPtr<GraphicsLayerContentsDisplayDelegate> m_contentsDisplayDelegate;
      RefPtr<NativeImage> m_contentsImage;
      Color m_contentsColor;
+diff --git a/Source/WebCore/platform/graphics/displaylists/DisplayListItems.cpp b/Source/WebCore/platform/graphics/displaylists/DisplayListItems.cpp
+index 63e76b6a3a8bcb07a1c2f1263dc4369696e8942f..f5ebd1d8156e8718b009cb88dcba0a201d4748c1 100644
+--- a/Source/WebCore/platform/graphics/displaylists/DisplayListItems.cpp
++++ b/Source/WebCore/platform/graphics/displaylists/DisplayListItems.cpp
+@@ -329,6 +329,11 @@ void DrawGlyphs::dump(TextStream& ts, OptionSet<AsTextFlag>) const
+ #if USE(SKIA)
+ void DrawTextBlob::apply(GraphicsContext& context) const
+ {
++#if USE(SUMMIT)
++    // A context that only records what is painted has no canvas to draw to.
++    if (!context.hasPlatformContext())
++        return;
++#endif
+     if (m_textBlob)
+         static_cast<GraphicsContextSkia*>(&context)->drawSkiaText(m_textBlob, SkFloatToScalar(m_localAnchor.x()), SkFloatToScalar(m_localAnchor.y()), m_enableAntialiasing, m_isVertical);
+ }
 diff --git a/Source/WebCore/platform/graphics/displaylists/DisplayListRecorderImpl.cpp b/Source/WebCore/platform/graphics/displaylists/DisplayListRecorderImpl.cpp
 index 4c258a073cb9bf2ab1dee9ca309e2d5df2e75e7e..02df8c7942ffa0f685cd78d3d492f32adc742833 100644
 --- a/Source/WebCore/platform/graphics/displaylists/DisplayListRecorderImpl.cpp
@@ -114551,7 +114918,7 @@ index f75ba47ae7ddb51f80e640ecdea59bc364fa50ee..d4285a89b6308dfd111e0c86c94dca04
  
  void FontCache::platformPurgeInactiveFontData()
 diff --git a/Source/WebCore/platform/graphics/skia/FontSkia.cpp b/Source/WebCore/platform/graphics/skia/FontSkia.cpp
-index 2184cbbc776fc488c77ff7e7cd1838865b1c78b4..d9a40ddb1afe3c04507217e104a320e9772abf5c 100644
+index 2184cbbc776fc488c77ff7e7cd1838865b1c78b4..27c6878d8bf6d98a77eed5fa288f1646dcb305e0 100644
 --- a/Source/WebCore/platform/graphics/skia/FontSkia.cpp
 +++ b/Source/WebCore/platform/graphics/skia/FontSkia.cpp
 @@ -93,6 +93,13 @@ float Font::platformWidthForGlyph(Glyph glyph) const
@@ -114624,6 +114991,18 @@ index 2184cbbc776fc488c77ff7e7cd1838865b1c78b4..d9a40ddb1afe3c04507217e104a320e9
      }
  
      return builder.make();
+@@ -270,6 +294,11 @@ bool FontBase::enableAntialiasing(FontSmoothingMode smoothingMode) const
+ 
+ void FontBase::drawGlyphs(GraphicsContext& graphicsContext, std::span<const GlyphBufferGlyph> glyphs, std::span<const GlyphBufferAdvance> advances, const FloatPoint& position, FontSmoothingMode smoothingMode) const
+ {
++#if USE(SUMMIT)
++    // A context that only records what is painted has no canvas to draw to.
++    if (!graphicsContext.hasPlatformContext())
++        return;
++#endif
+     auto blob = buildTextBlob(glyphs, advances, smoothingMode);
+     if (!blob)
+         return;
 diff --git a/Source/WebCore/platform/graphics/skia/GraphicsContextSkia.cpp b/Source/WebCore/platform/graphics/skia/GraphicsContextSkia.cpp
 index 6cc052d1eb760fee8363e80c2b1cb0e893b556cd..f96a9c68d726948c4783e03bc8543496a2d5ce63 100644
 --- a/Source/WebCore/platform/graphics/skia/GraphicsContextSkia.cpp
@@ -165325,6 +165704,111 @@ index c9ecf685b49c42fa536745d3463a40e6f2145eb0..82afa4284dbf2db38cce54a701404ac2
  #if ENABLE(WHEEL_EVENT_REGIONS)
      if (needsSynchronousWheelEvents(renderer))
          eventListenerRegionTypes.add(EventListenerRegionType::NonPassiveWheel);
+diff --git a/Source/WebCore/rendering/GlyphDisplayListCache.cpp b/Source/WebCore/rendering/GlyphDisplayListCache.cpp
+index 97217229461f0e7d37d956a0d9477122ed884b0e..c7ba59046580aaf4efce8f02f521ad1a2b3d6025 100644
+--- a/Source/WebCore/rendering/GlyphDisplayListCache.cpp
++++ b/Source/WebCore/rendering/GlyphDisplayListCache.cpp
+@@ -44,6 +44,9 @@ struct GlyphDisplayListCacheKey {
+         , scaleFactor(context.scaleFactor())
+         , fontCascadeGeneration(font.generation())
+         , shouldSubpixelQuantizeFonts(context.shouldSubpixelQuantizeFonts())
++#if USE(SUMMIT)
++        , hasPlatformContext(context.hasPlatformContext())
++#endif
+     {
+     }
+ 
+@@ -51,6 +54,9 @@ struct GlyphDisplayListCacheKey {
+     const FloatSize scaleFactor;
+     const unsigned fontCascadeGeneration;
+     const bool shouldSubpixelQuantizeFonts;
++#if USE(SUMMIT)
++    const bool hasPlatformContext;
++#endif
+ };
+ 
+ NODELETE static void add(Hasher& hasher, const GlyphDisplayListCacheKey& key)
+@@ -72,7 +78,11 @@ struct GlyphDisplayListCacheKeyTranslator {
+         return entry.m_textRun == key.textRun
+             && entry.m_scaleFactor == key.scaleFactor
+             && entry.m_fontCascadeGeneration == key.fontCascadeGeneration
+-            && entry.m_shouldSubpixelQuantizeFont == key.shouldSubpixelQuantizeFonts;
++            && entry.m_shouldSubpixelQuantizeFont == key.shouldSubpixelQuantizeFonts
++#if USE(SUMMIT)
++            && entry.m_hasPlatformContext == key.hasPlatformContext
++#endif
++            ;
+     }
+ };
+ 
+@@ -106,8 +116,20 @@ RefPtr<const DisplayList::DisplayList> GlyphDisplayListCache::get(const InlineDi
+     if (font.isLoadingCustomFonts() || !font.fonts())
+         return nullptr;
+ 
++#if USE(SUMMIT)
++    // The same text can be painted for the page, in the GPU process, and to a canvas of this
++    // process: an SVG image as a canvas pattern, a cursor or an icon.
++    if (box.isInGlyphDisplayListCache()) {
++        if (RefPtr entry = m_entriesForBox.get(&box)) {
++            if (entry->isFor(context))
++                return &entry->displayList();
++            m_entriesForBox.remove(&box);
++        }
++    }
++#else
+     if (RefPtr result = getIfExists(box))
+         return result;
++#endif
+ 
+     bool isFrequentlyPainted = paintInfo.enclosingSelfPaintingLayer()->paintingFrequently();
+     if (!isFrequentlyPainted && !m_forceUseGlyphDisplayListForTesting) {
+diff --git a/Source/WebCore/rendering/GlyphDisplayListCache.h b/Source/WebCore/rendering/GlyphDisplayListCache.h
+index d7e70818931297718be7ccb0efaea80a5dca0fcd..eef7ac09c9625ba5ac8d114d90b3792130da2553 100644
+--- a/Source/WebCore/rendering/GlyphDisplayListCache.h
++++ b/Source/WebCore/rendering/GlyphDisplayListCache.h
+@@ -61,11 +61,21 @@ public:
+         return m_textRun == other.m_textRun
+             && m_scaleFactor == other.m_scaleFactor
+             && m_fontCascadeGeneration == other.m_fontCascadeGeneration
+-            && m_shouldSubpixelQuantizeFont == other.m_shouldSubpixelQuantizeFont;
++            && m_shouldSubpixelQuantizeFont == other.m_shouldSubpixelQuantizeFont
++#if USE(SUMMIT)
++            && m_hasPlatformContext == other.m_hasPlatformContext
++#endif
++            ;
+     }
+ 
+     const DisplayList::DisplayList& displayList() const LIFETIME_BOUND { return m_displayList.get(); }
+ 
++#if USE(SUMMIT)
++    // A list made for a canvas holds text blobs. Only a canvas can draw them, not a recorder
++    // that sends its items to the GPU process.
++    bool isFor(const GraphicsContext& context) const { return m_hasPlatformContext == context.hasPlatformContext(); }
++#endif
++
+ private:
+     GlyphDisplayListCacheEntry(Ref<const DisplayList::DisplayList>&& displayList, const TextRun& textRun, const FontCascade& font, GraphicsContext& context)
+         : m_displayList(WTF::move(displayList))
+@@ -73,6 +83,9 @@ private:
+         , m_scaleFactor(context.scaleFactor())
+         , m_fontCascadeGeneration(font.generation())
+         , m_shouldSubpixelQuantizeFont(context.shouldSubpixelQuantizeFonts())
++#if USE(SUMMIT)
++        , m_hasPlatformContext(context.hasPlatformContext())
++#endif
+     {
+     }
+ 
+@@ -82,6 +95,9 @@ private:
+     FloatSize m_scaleFactor;
+     unsigned m_fontCascadeGeneration;
+     bool m_shouldSubpixelQuantizeFont;
++#if USE(SUMMIT)
++    bool m_hasPlatformContext;
++#endif
+ };
+ 
+ NODELETE inline void add(Hasher& hasher, const GlyphDisplayListCacheEntry& entry)
 diff --git a/Source/WebCore/rendering/Grid.h b/Source/WebCore/rendering/Grid.h
 index fadb46aadc7a6893a7289f1e56ac459a412e0d87..1cc714e92053130ac05686a0121b07f2cf11bb7e 100644
 --- a/Source/WebCore/rendering/Grid.h
@@ -170292,7 +170776,7 @@ index 6f6047c75bdd584e863f097f62c327bc75ee5787..2816a60ef702a464049c75984244e6bb
          contentsRect = renderReplaced->replacedContentPaintRect();
      else
 diff --git a/Source/WebCore/rendering/RenderLayerCompositor.cpp b/Source/WebCore/rendering/RenderLayerCompositor.cpp
-index 5aeaf851d8076e0e985836c56691d5ed7b083875..fafd12b1d3098ae45b250c5763bd1cd75f3a672e 100644
+index 5aeaf851d8076e0e985836c56691d5ed7b083875..5757db78b9fdea0130b9b2c0896a5d92dbe6b9ba 100644
 --- a/Source/WebCore/rendering/RenderLayerCompositor.cpp
 +++ b/Source/WebCore/rendering/RenderLayerCompositor.cpp
 @@ -84,11 +84,19 @@
@@ -170315,7 +170799,7 @@ index 5aeaf851d8076e0e985836c56691d5ed7b083875..fafd12b1d3098ae45b250c5763bd1cd7
  #include <wtf/InlineWeakPtr.h>
  #include <wtf/MemoryPressureHandler.h>
  #include <wtf/ObjectIdentifier.h>
-@@ -2297,6 +2305,84 @@ static bool filterOutsetsChanged(const Style::ComputedStyle& oldStyle, const Sty
+@@ -2297,6 +2305,130 @@ static bool filterOutsetsChanged(const Style::ComputedStyle& oldStyle, const Sty
      return oldStyle.filter().calculateOutsets(oldStyle.usedZoomForLength()) != newStyle.filter().calculateOutsets(newStyle.usedZoomForLength());
  }
  
@@ -170333,6 +170817,8 @@ index 5aeaf851d8076e0e985836c56691d5ed7b083875..fafd12b1d3098ae45b250c5763bd1cd7
 +    MonotonicTime lastChange;
 +    unsigned changes { 0 };
 +    bool refused { false };
++    MonotonicTime lastColorChange;
++    MonotonicTime skipUntil;
 +};
 +
 +// Changes this far apart count as one animation; it takes this many of them,
@@ -170363,22 +170849,66 @@ index 5aeaf851d8076e0e985836c56691d5ed7b083875..fafd12b1d3098ae45b250c5763bd1cd7
 +    return !entry.refused && entry.changes >= scriptedTransformChangesHaiku && now - entry.lastChange <= scriptedTransformHoldHaiku;
 +}
 +
-+static void noteTransformChangeHaiku(const RenderLayer& layer)
++static void noteTransformChangeHaiku(const RenderLayer& layer, const Style::ComputedStyle& oldStyle)
 +{
 +    auto& map = scriptedTransformsHaiku();
 +    auto now = MonotonicTime::now();
 +    if (map.size() >= 256)
 +        map.removeIf([&](auto& entry) { return now - entry.value.lastChange > scriptedTransformHoldHaiku; });
 +    auto& entry = map.add(&layer, ScriptedTransformHaiku { }).iterator->value;
-+    if (entry.renderer != &layer.renderer() || now - entry.lastChange > scriptedTransformGapHaiku)
-+        entry = { &layer.renderer(), now, 0, false };
++    if (entry.renderer != &layer.renderer() || (now - entry.lastChange > scriptedTransformGapHaiku && now >= entry.skipUntil))
++        entry = { &layer.renderer(), now, 0, false, { }, { } };
 +    entry.lastChange = now;
++
++    // A transform saves painting while the contents stay the same.
++    // When script also animates text or background colour, each layer
++    // can need a fresh set of tiles on every frame. This sent more than
++    // 25 MB per frame for ten overlapping sheets of text (#475).
++    // Ignore a single change such as a hover. After repeated changes,
++    // wait for a quiet interval before counting transforms again.
++    static const bool skipRepainted = [] {
++        if (const char* value = getenv("SUMMIT_SKIP_REPAINTED_TRANSFORMS"))
++            return !strcmp(value, "1");
++        // The saving is in transferring repainted tiles to a separate
++        // compositor. Local painting can be faster with the layers.
++        const char* remote = getenv("SUMMIT_GPU_PROCESS_COMPOSITING");
++        return remote && !strcmp(remote, "1");
++    }();
++    static const bool trace = [] {
++        const char* value = getenv("SUMMIT_GPU_DISPLAY_TRACE");
++        return value && !strcmp(value, "1");
++    }();
++    if (skipRepainted) {
++        auto& style = layer.renderer().style();
++        if (oldStyle.color() != style.color() || oldStyle.backgroundColor() != style.backgroundColor()) {
++            // Let a brief change settle quickly. For sustained updates
++            // use the same hold as for promotion. Colours can stay the
++            // same briefly near the ends of a gradient. Promoting and
++            // demoting overlapping layers there forces more repaints.
++            if (now < entry.skipUntil)
++                entry.skipUntil = now + scriptedTransformHoldHaiku;
++            else if (entry.lastColorChange && now - entry.lastColorChange <= scriptedTransformGapHaiku)
++                entry.skipUntil = now + scriptedTransformGapHaiku;
++            entry.lastColorChange = now;
++        }
++        if (now < entry.skipUntil) {
++            static bool reported = false;
++            if (trace && !std::exchange(reported, true))
++                WTFLogAlways("Summit GPU display: skipped a transform with changing colours");
++            entry.changes = 0;
++            return;
++        }
++    }
++
 +    if (++entry.changes != scriptedTransformChangesHaiku)
 +        return;
 +    unsigned active = 0;
 +    for (auto& other : map.values())
 +        active += isActiveScriptedTransformHaiku(other, now);
 +    entry.refused = active > maxScriptedTransformLayersHaiku;
++    static bool reported = false;
++    if (trace && entry.skipUntil && !entry.refused && !std::exchange(reported, true))
++        WTFLogAlways("Summit GPU display: resumed transform promotion after colour changes");
 +}
 +
 +static bool hasActiveScriptedTransformHaiku(const RenderLayer& layer)
@@ -170400,19 +170930,19 @@ index 5aeaf851d8076e0e985836c56691d5ed7b083875..fafd12b1d3098ae45b250c5763bd1cd7
  static bool recompositeChangeRequiresGeometryUpdate(const Style::ComputedStyle& oldStyle, const Style::ComputedStyle& newStyle)
  {
      return oldStyle.transform() != newStyle.transform()
-@@ -2346,6 +2432,11 @@ void RenderLayerCompositor::layerStyleChanged(Style::Difference diff, RenderLaye
+@@ -2346,6 +2478,11 @@ void RenderLayerCompositor::layerStyleChanged(Style::Difference diff, RenderLaye
      if (diff == Style::DifferenceResult::Equal)
          return;
  
 +#if USE(SUMMIT)
 +    if (oldStyle && scriptedTransformLayersEnabledHaiku() && transformChangedHaiku(*oldStyle, layer.renderer().style()))
-+        noteTransformChangeHaiku(layer);
++        noteTransformChangeHaiku(layer, *oldStyle);
 +#endif
 +
      // Create or destroy backing here so that code that runs during layout can reliably use isComposited() (though this
      // is only true for layers composited for direct reasons).
      // Also, it allows us to avoid a tree walk in updateCompositingLayers() when no layer changed its compositing state.
-@@ -2755,6 +2846,9 @@ void RenderLayerCompositor::repaintInCompositedAncestor(RenderLayer& layer, cons
+@@ -2755,6 +2892,9 @@ void RenderLayerCompositor::repaintInCompositedAncestor(RenderLayer& layer, cons
  
  void RenderLayerCompositor::layerWillBeRemoved(RenderLayer& parent, RenderLayer& child)
  {
@@ -170422,7 +170952,7 @@ index 5aeaf851d8076e0e985836c56691d5ed7b083875..fafd12b1d3098ae45b250c5763bd1cd7
      if (parent.renderer().renderTreeBeingDestroyed())
          return;
  
-@@ -4244,11 +4338,56 @@ bool RenderLayerCompositor::requiresCompositingForCanvas(RenderLayerModelObject&
+@@ -4244,11 +4384,56 @@ bool RenderLayerCompositor::requiresCompositingForCanvas(RenderLayerModelObject&
      return false;
  }
  
@@ -170479,7 +171009,7 @@ index 5aeaf851d8076e0e985836c56691d5ed7b083875..fafd12b1d3098ae45b250c5763bd1cd7
  #if HAVE(CORE_MATERIAL)
      if (renderer.hasAppleVisualEffect())
          return true;
-@@ -4262,8 +4401,14 @@ bool RenderLayerCompositor::requiresCompositingForFilters(RenderLayerModelObject
+@@ -4262,8 +4447,14 @@ bool RenderLayerCompositor::requiresCompositingForFilters(RenderLayerModelObject
  
  bool RenderLayerCompositor::requiresCompositingForWillChange(RenderLayerModelObject& renderer) const
  {
@@ -170494,7 +171024,7 @@ index 5aeaf851d8076e0e985836c56691d5ed7b083875..fafd12b1d3098ae45b250c5763bd1cd7
  
      if (m_ignoresWillChangeOverBudget)
          return false;
-@@ -5682,9 +5827,16 @@ void RenderLayerCompositor::ensureRootLayer()
+@@ -5682,9 +5873,16 @@ void RenderLayerCompositor::ensureRootLayer()
              updateScrollLayerClipping();
              updateOverflowControlsLayers();
  
@@ -176153,6 +176683,106 @@ index 260a97b6fb3e7b1904bfe2b775c4968314578638..26b4a619b33957db1de192cecc2f0beb
  // FIXME: Support writing mode properties.
  
  inline TextDirection ComputedStyleProperties::computedDirection() const
+diff --git a/Source/WebCore/style/computed/data/StyleCustomPropertyData.cpp b/Source/WebCore/style/computed/data/StyleCustomPropertyData.cpp
+index 0a94d6613152846d469dc7d632cbc3d17c4da991..6a87de098977500194d786ea068e1e8e33855e6b 100644
+--- a/Source/WebCore/style/computed/data/StyleCustomPropertyData.cpp
++++ b/Source/WebCore/style/computed/data/StyleCustomPropertyData.cpp
+@@ -96,11 +96,39 @@ void CustomPropertyData::set(const AtomString& name, Ref<const CustomProperty>&&
+         ++m_size;
+ }
+ 
++#if USE(SUMMIT)
++static thread_local AtomString* currentDifferenceHint;
++
++CustomPropertyData::ComparisonScope::ComparisonScope()
++    : m_previous(std::exchange(currentDifferenceHint, &m_name))
++{
++}
++
++CustomPropertyData::ComparisonScope::~ComparisonScope()
++{
++    currentDifferenceHint = m_previous;
++}
++#endif
++
+ bool CustomPropertyData::operator==(const CustomPropertyData& other) const
+ {
+     if (m_size != other.m_size)
+         return false;
+ 
++#if USE(SUMMIT)
++    // Descendants often compare the same two inherited maps. Recheck
++    // the last difference against both current maps, including overrides.
++    // A match here proves nothing about the remaining properties.
++    auto equalValues = [](const CustomProperty* left, const CustomProperty* right) {
++        return left == right || (left && right && *left == *right);
++    };
++    if (!m_size)
++        return true;
++    auto* hint = currentDifferenceHint;
++    if (hint && !hint->isNull() && !equalValues(get(*hint), other.get(*hint)))
++        return false;
++#endif
++
+     if (m_parentValues == other.m_parentValues) {
+         // This relies on the values in m_ownValues never being equal to those in m_parentValues.
+         if (m_ownValues.size() != other.m_ownValues.size())
+@@ -109,16 +137,30 @@ bool CustomPropertyData::operator==(const CustomPropertyData& other) const
+         Borrow otherValues { other.m_ownValues };
+         for (auto& entry : borrow(m_ownValues)) {
+             auto it = otherValues->find(entry.key);
++#if USE(SUMMIT)
++            if (it == otherValues->end() || !equalValues(entry.value.ptr(), it->value.ptr())) {
++                if (hint)
++                    *hint = entry.key;
++                return false;
++            }
++#else
+             if (it == otherValues->end() || entry.value.get() != it->value.get())
+                 return false;
++#endif
+         }
+         return true;
+     }
+ 
+     bool isEqual = true;
+     forEachInternal([&](auto& entry) {
++#if USE(SUMMIT)
++        if (!equalValues(entry.value.ptr(), other.get(entry.key))) {
++            if (hint)
++                *hint = entry.key;
++#else
+         RefPtr otherValue = other.get(entry.key);
+         if (!otherValue || entry.value.get() != *otherValue) {
++#endif
+             isEqual = false;
+             return IterationStatus::Done;
+         }
+diff --git a/Source/WebCore/style/computed/data/StyleCustomPropertyData.h b/Source/WebCore/style/computed/data/StyleCustomPropertyData.h
+index 1275e652782765a1a22b60e50495be002cc07b43..c1eb7bbb22a8c3ffd35407a69e800b0e9ab756a4 100644
+--- a/Source/WebCore/style/computed/data/StyleCustomPropertyData.h
++++ b/Source/WebCore/style/computed/data/StyleCustomPropertyData.h
+@@ -42,6 +42,20 @@ public:
+     static Ref<CustomPropertyData> create() { return adoptRef(*new CustomPropertyData); }
+     Ref<CustomPropertyData> copy() const { return adoptRef(*new CustomPropertyData(*this)); }
+ 
++#if USE(SUMMIT)
++    // A hint shared by comparisons during a single style update. It
++    // holds no property maps and adds no storage to the maps themselves.
++    class ComparisonScope {
++        WTF_MAKE_NONCOPYABLE(ComparisonScope);
++    public:
++        ComparisonScope();
++        ~ComparisonScope();
++    private:
++        AtomString m_name;
++        AtomString* m_previous;
++    };
++#endif
++
+     bool operator==(const CustomPropertyData&) const;
+ 
+ #if !LOG_DISABLED
 diff --git a/Source/WebCore/style/computed/data/StyleNonInheritedMiscData.cpp b/Source/WebCore/style/computed/data/StyleNonInheritedMiscData.cpp
 index d436c1d482a4edfc6bb6de588a1b309f4a8a8e3a..ceaa755a3c2a65dba889be8d33c1471653e9b56b 100644
 --- a/Source/WebCore/style/computed/data/StyleNonInheritedMiscData.cpp
@@ -177628,6 +178258,38 @@ index fb8b4e59b2605f1010f814e48029f26b71ab1d8b..a01c7101693da3d70c77be4ca335cbce
      static bool isKnownAttribute(const QualifiedName& attributeName)
      {
          return findAccessor(attributeName);
+diff --git a/Source/WebCore/workers/DedicatedWorkerGlobalScope.cpp b/Source/WebCore/workers/DedicatedWorkerGlobalScope.cpp
+index 6339151cd15a8e820a1d8124030b38b9fe0273e6..2daf331b07967663d249bc02447463c73d4188c7 100644
+--- a/Source/WebCore/workers/DedicatedWorkerGlobalScope.cpp
++++ b/Source/WebCore/workers/DedicatedWorkerGlobalScope.cpp
+@@ -127,6 +127,13 @@ CallbackId DedicatedWorkerGlobalScope::requestAnimationFrame(Ref<RequestAnimatio
+     return m_workerAnimationController->requestAnimationFrame(WTF::move(callback));
+ }
+ 
++#if USE(SUMMIT)
++uint64_t DedicatedWorkerGlobalScope::activeAnimationFrameSummit() const
++{
++    return m_workerAnimationController ? m_workerAnimationController->activeAnimationFrameSummit() : 0;
++}
++#endif
++
+ void DedicatedWorkerGlobalScope::cancelAnimationFrame(CallbackId callbackId)
+ {
+     if (m_workerAnimationController)
+diff --git a/Source/WebCore/workers/DedicatedWorkerGlobalScope.h b/Source/WebCore/workers/DedicatedWorkerGlobalScope.h
+index bfb52afd442aa12404929494321a1504668c9c68..f335947e609190921ed947ea6795a483de79b62d 100644
+--- a/Source/WebCore/workers/DedicatedWorkerGlobalScope.h
++++ b/Source/WebCore/workers/DedicatedWorkerGlobalScope.h
+@@ -83,6 +83,9 @@ public:
+ #if ENABLE(OFFSCREEN_CANVAS_IN_WORKERS)
+     CallbackId requestAnimationFrame(Ref<RequestAnimationFrameCallback>&&);
+     void cancelAnimationFrame(CallbackId);
++#if USE(SUMMIT)
++    uint64_t activeAnimationFrameSummit() const;
++#endif
+ #endif
+ 
+ #if ENABLE(WEB_RTC)
 diff --git a/Source/WebCore/workers/Worker.cpp b/Source/WebCore/workers/Worker.cpp
 index 2861bb44c98237aa9332c5b3a99ce63f225cd76a..ad298a8fa947dff6a338a2d78c99cc29145a2bc1 100644
 --- a/Source/WebCore/workers/Worker.cpp
@@ -177657,6 +178319,58 @@ index 2861bb44c98237aa9332c5b3a99ce63f225cd76a..ad298a8fa947dff6a338a2d78c99cc29
      };
      m_contextProxy.startWorkerGlobalScope(scriptLoader->responseURL(), *sessionID, m_options.name, WTF::move(initializationData), scriptLoader->script(), contentSecurityPolicyResponseHeaders, m_shouldBypassMainWorldContentSecurityPolicy, scriptLoader->crossOriginEmbedderPolicy(), scriptLoader->ipAddressSpace(), m_workerCreationTime, referrerPolicy, m_options.type, m_options.credentials, m_runtimeFlags);
  
+diff --git a/Source/WebCore/workers/WorkerAnimationController.cpp b/Source/WebCore/workers/WorkerAnimationController.cpp
+index b8aa6583c0f53ea3b4d868b34e25d20a2e850a18..e436d73b1b266465bac15099c7e72bc6ed67e0b1 100644
+--- a/Source/WebCore/workers/WorkerAnimationController.cpp
++++ b/Source/WebCore/workers/WorkerAnimationController.cpp
+@@ -35,6 +35,9 @@
+ #include "RequestAnimationFrameCallback.h"
+ #include "WorkerGlobalScope.h"
+ #include <wtf/Ref.h>
++#if USE(SUMMIT)
++#include <wtf/SetForScope.h>
++#endif
+ 
+ namespace WebCore {
+ 
+@@ -135,6 +138,12 @@ void WorkerAnimationController::serviceRequestAnimationFrameCallbacks(DOMHighRes
+     // First, generate a list of callbacks to consider. Callbacks registered from this point
+     // on are considered only for the "next" frame, not this one.
+     CallbackList callbacks(m_animationCallbacks);
++#if USE(SUMMIT)
++    // All callbacks on this tick belong to one frame, even if a
++    // synchronous OffscreenCanvas read takes longer than 16 ms.
++    ++m_animationFrameSummit;
++    SetForScope inAnimationFrame(m_inAnimationFrameSummit, true);
++#endif
+ 
+     for (auto& callback : callbacks) {
+         if (callback->m_firedOrCancelled)
+diff --git a/Source/WebCore/workers/WorkerAnimationController.h b/Source/WebCore/workers/WorkerAnimationController.h
+index 660b047efd1df5364e53ce95b2d8a7418fd0b94e..09d6c41a9b74117123504d35fc4a8b9207448278 100644
+--- a/Source/WebCore/workers/WorkerAnimationController.h
++++ b/Source/WebCore/workers/WorkerAnimationController.h
+@@ -48,6 +48,9 @@ public:
+ 
+     unsigned requestAnimationFrame(Ref<RequestAnimationFrameCallback>&&);
+     void cancelAnimationFrame(unsigned);
++#if USE(SUMMIT)
++    uint64_t activeAnimationFrameSummit() const { return m_inAnimationFrameSummit ? m_animationFrameSummit : 0; }
++#endif
+ 
+     // ActiveDOMObject.
+     void ref() const final { ThreadSafeRefCountedAndCanMakeThreadSafeWeakPtr::ref(); }
+@@ -77,6 +80,10 @@ private:
+     DOMHighResTimeStamp m_lastAnimationFrameTimestamp { 0 };
+ 
+     bool m_savedIsActive { false };
++#if USE(SUMMIT)
++    uint64_t m_animationFrameSummit { 0 };
++    bool m_inAnimationFrameSummit { false };
++#endif
+ };
+ 
+ } // namespace WebCore
 diff --git a/Source/WebCore/workers/WorkerEventLoop.cpp b/Source/WebCore/workers/WorkerEventLoop.cpp
 index b130dc66c27654dca57ad9079f68ced99236463f..0245ccad5ab5acb90381952e8769621823b9631c 100644
 --- a/Source/WebCore/workers/WorkerEventLoop.cpp
@@ -179871,10 +180585,10 @@ index 62f5f4a92f6f4bda7121828b57d4423beedf32d9..0adcddbeb2ae342576e0f5fbbcc3eb90
  void GPUProcess::stopRunLoop()
 diff --git a/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.cpp b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..159c874004ac44d0853b3db64ed778ed6ca64880
+index 0000000000000000000000000000000000000000..479efe90b9484a913472b1f6ea51c3121c3801a1
 --- /dev/null
 +++ b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.cpp
-@@ -0,0 +1,1087 @@
+@@ -0,0 +1,1092 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "RemoteCompositorHaiku.h"
@@ -180792,6 +181506,11 @@ index 0000000000000000000000000000000000000000..159c874004ac44d0853b3db64ed778ed
 +    return transforms;
 +}
 +
++void RemoteCompositorHaiku::compositeWithoutHandles(uint64_t targetID, IntSize viewportSize, float deviceScaleFactor, Color clearColor, uint8_t options, Vector<uint8_t>&& scene, uint64_t commitCount, Vector<uint8_t>&& commits, CompletionHandler<void(bool, bool, uint64_t, bool, uint64_t, Vector<IntRect>&&, AnimatedTransforms&&)>&& completionHandler)
++{
++    composite(targetID, viewportSize, deviceScaleFactor, clearColor, options, WTF::move(scene), commitCount, WTF::move(commits), std::nullopt, std::nullopt, WTF::move(completionHandler));
++}
++
 +void RemoteCompositorHaiku::composite(uint64_t targetID, IntSize viewportSize, float deviceScaleFactor, Color clearColor, uint8_t options, Vector<uint8_t>&& scene, uint64_t commitCount, Vector<uint8_t>&& commits, std::optional<SharedMemory::Handle>&& pixelsHandle, std::optional<SharedMemory::Handle>&& videoHandle, CompletionHandler<void(bool, bool, uint64_t, bool, uint64_t, Vector<IntRect>&&, AnimatedTransforms&&)>&& completionHandler)
 +{
 +    auto startedAt = MonotonicTime::now();
@@ -180964,10 +181683,10 @@ index 0000000000000000000000000000000000000000..159c874004ac44d0853b3db64ed778ed
 +#endif // ENABLE(GPU_PROCESS) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && USE(SUMMIT)
 diff --git a/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.h b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..c514a3771be34be1260a60df270cbf8f7ad854dc
+index 0000000000000000000000000000000000000000..8178e6235acabf6416169c3e818133a0d556e186
 --- /dev/null
 +++ b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.h
-@@ -0,0 +1,153 @@
+@@ -0,0 +1,154 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#pragma once
 +
@@ -181053,6 +181772,7 @@ index 0000000000000000000000000000000000000000..c514a3771be34be1260a60df270cbf8f
 +    void destroyTarget(uint64_t targetID);
 +    using AnimatedTransforms = Vector<std::pair<WebCore::PlatformLayerIdentifier, WebCore::TransformationMatrix>>;
 +    void composite(uint64_t targetID, WebCore::IntSize viewportSize, float deviceScaleFactor, WebCore::Color clearColor, uint8_t options, Vector<uint8_t>&& scene, uint64_t commitCount, Vector<uint8_t>&& commits, std::optional<WebCore::SharedMemory::Handle>&& pixels, std::optional<WebCore::SharedMemory::Handle>&& videoMemory, CompletionHandler<void(bool, bool, uint64_t, bool, uint64_t, Vector<WebCore::IntRect>&&, AnimatedTransforms&&)>&&);
++    void compositeWithoutHandles(uint64_t targetID, WebCore::IntSize viewportSize, float deviceScaleFactor, WebCore::Color clearColor, uint8_t options, Vector<uint8_t>&& scene, uint64_t commitCount, Vector<uint8_t>&& commits, CompletionHandler<void(bool, bool, uint64_t, bool, uint64_t, Vector<WebCore::IntRect>&&, AnimatedTransforms&&)>&&);
 +    void setDirectPresentTarget(int32_t area);
 +    // Answers once the copy of a frame presented directly is in the screen.
 +    void waitForDirectCopy(uint64_t presentSequence, CompletionHandler<void()>&&);
@@ -181123,10 +181843,10 @@ index 0000000000000000000000000000000000000000..c514a3771be34be1260a60df270cbf8f
 +#endif // ENABLE(GPU_PROCESS) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && USE(SUMMIT)
 diff --git a/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.messages.in b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.messages.in
 new file mode 100644
-index 0000000000000000000000000000000000000000..9775aafe84106e20165e5a852bb43f4f665bf630
+index 0000000000000000000000000000000000000000..ffffc3e626fe4618908848bf75e64e4544371cf7
 --- /dev/null
 +++ b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.messages.in
-@@ -0,0 +1,19 @@
+@@ -0,0 +1,20 @@
 +# Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
 +
 +#if ENABLE(GPU_PROCESS) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && USE(SUMMIT)
@@ -181140,6 +181860,7 @@ index 0000000000000000000000000000000000000000..9775aafe84106e20165e5a852bb43f4f
 +    void CreateTarget(uint64_t targetID, WebCore::IntSize size, int32_t area, uint32_t bytesPerRow) -> (bool created) Synchronous
 +    void DestroyTarget(uint64_t targetID)
 +    void Composite(uint64_t targetID, WebCore::IntSize viewportSize, float deviceScaleFactor, WebCore::Color clearColor, uint8_t options, Vector<uint8_t> scene, uint64_t commitCount, Vector<uint8_t> commits, std::optional<WebCore::SharedMemory::Handle> pixels, std::optional<WebCore::SharedMemory::Handle> videoMemory) -> (bool drawn, bool hasRunningAnimations, uint64_t compositeMicroseconds, bool presentedDirectly, uint64_t presentSequence, Vector<WebCore::IntRect> damage, Vector<std::pair<WebCore::PlatformLayerIdentifier, WebCore::TransformationMatrix>> animatedTransforms) Synchronous NotStreamEncodable
++    void CompositeWithoutHandles(uint64_t targetID, WebCore::IntSize viewportSize, float deviceScaleFactor, WebCore::Color clearColor, uint8_t options, Vector<uint8_t> scene, uint64_t commitCount, Vector<uint8_t> commits) -> (bool drawn, bool hasRunningAnimations, uint64_t compositeMicroseconds, bool presentedDirectly, uint64_t presentSequence, Vector<WebCore::IntRect> damage, Vector<std::pair<WebCore::PlatformLayerIdentifier, WebCore::TransformationMatrix>> animatedTransforms) Synchronous
 +    void SetDirectPresentTarget(int32_t area)
 +    void WaitForDirectCopy(uint64_t presentSequence) -> ()
 +    void SetScanTiming(int64_t scanStart, int64_t period, WebCore::IntRect output, uint32_t flags, double totalLinesRatio)
@@ -181715,7 +182436,7 @@ index a79c06879dfc069397f208ce32b6d7657fbea08d..2959e9ceb269fa23e73d28e91c45cec6
  
  #endif
 diff --git a/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteCompositorIntegration.cpp b/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteCompositorIntegration.cpp
-index 4b8b6c081e7233e72cbfecb45559ae6933874ce2..5785d0b39942e920267803ddd5f3ede656ee0d4d 100644
+index 4b8b6c081e7233e72cbfecb45559ae6933874ce2..512ae493d4dba1b56603b30b433f1bb0585466cd 100644
 --- a/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteCompositorIntegration.cpp
 +++ b/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteCompositorIntegration.cpp
 @@ -39,6 +39,15 @@
@@ -181762,7 +182483,7 @@ index 4b8b6c081e7233e72cbfecb45559ae6933874ce2..5785d0b39942e920267803ddd5f3ede6
  
  void RemoteCompositorIntegration::destruct()
  {
-@@ -112,6 +137,44 @@ void RemoteCompositorIntegration::prepareForDisplay(uint32_t frameIndex, Complet
+@@ -112,6 +137,49 @@ void RemoteCompositorIntegration::prepareForDisplay(uint32_t frameIndex, Complet
  }
  #endif
  
@@ -181775,6 +182496,11 @@ index 4b8b6c081e7233e72cbfecb45559ae6933874ce2..5785d0b39942e920267803ddd5f3ede6
 +        height = 0;
 +    }
 +    protect(m_backing)->configureRenderBuffers(width, height, alphaMode, isOpaque);
++}
++
++void RemoteCompositorIntegration::prepareForDisplayAsync(uint32_t frameIndex, CompletionHandler<void(Seconds, std::optional<WebCore::ShareableBitmap::Handle>&&, uint64_t)>&& completionHandler)
++{
++    prepareForDisplay(frameIndex, WTF::move(completionHandler));
 +}
 +
 +void RemoteCompositorIntegration::prepareForDisplay(uint32_t frameIndex, CompletionHandler<void(Seconds, std::optional<WebCore::ShareableBitmap::Handle>&&, uint64_t)>&& completionHandler)
@@ -181808,7 +182534,7 @@ index 4b8b6c081e7233e72cbfecb45559ae6933874ce2..5785d0b39942e920267803ddd5f3ede6
  {
      protect(m_backing)->updateContentsHeadroom(headroom);
 diff --git a/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteCompositorIntegration.h b/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteCompositorIntegration.h
-index b36826e240d0785f1dbd5d08ddfd167d949004e0..77ad93b87ff7952ae8bcf8c6152cb946300f3c2b 100644
+index b36826e240d0785f1dbd5d08ddfd167d949004e0..d4bb1eea086ecc31e94a95c615864af201d83b3f 100644
 --- a/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteCompositorIntegration.h
 +++ b/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteCompositorIntegration.h
 @@ -36,6 +36,9 @@
@@ -181821,18 +182547,19 @@ index b36826e240d0785f1dbd5d08ddfd167d949004e0..77ad93b87ff7952ae8bcf8c6152cb946
  #include <WebCore/WebGPUCppAPI.h>
  #include <wtf/Ref.h>
  #include <wtf/Seconds.h>
-@@ -94,6 +97,10 @@ private:
+@@ -94,6 +97,11 @@ private:
  
      void didReceiveStreamMessage(IPC::StreamServerConnection&, IPC::Decoder&) final;
      void destruct();
 +#if USE(SUMMIT) && USE(DAWN)
 +    void configureRenderBuffers(int width, int height, WebCore::AlphaPremultiplication, bool isOpaque);
 +    void prepareForDisplay(uint32_t frameIndex, CompletionHandler<void(Seconds, std::optional<WebCore::ShareableBitmap::Handle>&&, uint64_t)>&&);
++    void prepareForDisplayAsync(uint32_t frameIndex, CompletionHandler<void(Seconds, std::optional<WebCore::ShareableBitmap::Handle>&&, uint64_t)>&&);
 +#endif
      void copyNativeImage(uint32_t bufferIndex, RemoteNativeImageReference);
  #if ENABLE(MEDIA_STREAM) || ENABLE(WEB_CODECS)
      void copyVideoFrame(uint32_t bufferIndex, RemoteVideoFrameReference, CompletionHandler<void(std::optional<RemoteVideoFrameProxyProperties>&&)>&&);
-@@ -111,6 +118,10 @@ private:
+@@ -111,6 +119,10 @@ private:
      const Ref<IPC::StreamServerConnection> m_streamConnection;
      WeakRef<RemoteGPU> m_gpu;
      WebGPUCompositorIntegrationIdentifier m_identifier;
@@ -181844,16 +182571,17 @@ index b36826e240d0785f1dbd5d08ddfd167d949004e0..77ad93b87ff7952ae8bcf8c6152cb946
  
  } // namespace WebKit
 diff --git a/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteCompositorIntegration.messages.in b/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteCompositorIntegration.messages.in
-index adaa0d1f1241b8f7deb19b3499336293fa253eae..162f1033826c1fd4f2f5faf08733f460f754f265 100644
+index adaa0d1f1241b8f7deb19b3499336293fa253eae..59441094b7378f0793c3007c9bafe62ff65a650c 100644
 --- a/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteCompositorIntegration.messages.in
 +++ b/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteCompositorIntegration.messages.in
-@@ -29,6 +29,10 @@
+@@ -29,6 +29,11 @@
      EnabledBy=WebGPUEnabled
  ]
  messages -> RemoteCompositorIntegration Stream {
 +#if USE(SUMMIT) && USE(DAWN)
 +    void ConfigureRenderBuffers(int width, int height, enum:uint8_t WebCore::AlphaPremultiplication alphaMode, bool isOpaque)
 +    void PrepareForDisplay(uint32_t frameIndex) -> (Seconds gpuFrameCost, std::optional<WebCore::ShareableBitmapHandle> image, uint64_t displayVersion) Synchronous NotStreamEncodableReply
++    void PrepareForDisplayAsync(uint32_t frameIndex) -> (Seconds gpuFrameCost, std::optional<WebCore::ShareableBitmapHandle> image, uint64_t displayVersion) ReplyCanDispatchOutOfOrder NotStreamEncodableReply
 +#endif
  #if PLATFORM(COCOA)
      void RecreateRenderBuffers(int width, int height, WebCore::ColorSpace destinationColorSpace, enum:uint8_t WebCore::AlphaPremultiplication alphaMode, ::WebGPU::TextureFormat textureFormat, WebKit::WebGPUDeviceIdentifier deviceIdentifier) -> (uint32_t renderBufferCount) Synchronous
@@ -212264,7 +212992,7 @@ index 630b588134260676488e859083e5645a6971265a..b5b12c0ef6e1ab44a28b47ae0a60fc9e
  
  
 diff --git a/Source/WebKit/Scripts/webkit/opaque_ipc_types.tracking.in b/Source/WebKit/Scripts/webkit/opaque_ipc_types.tracking.in
-index 467d945fb543f5f0fddf255c6bd05796b9b927c5..493ca58cf88d1beef92c75da1cd8656328ce40c3 100644
+index 467d945fb543f5f0fddf255c6bd05796b9b927c5..a34b308f25f8ede2b1ac565283c5bb0db3c3c31b 100644
 --- a/Source/WebKit/Scripts/webkit/opaque_ipc_types.tracking.in
 +++ b/Source/WebKit/Scripts/webkit/opaque_ipc_types.tracking.in
 @@ -448,6 +448,8 @@
@@ -212288,7 +213016,7 @@ index 467d945fb543f5f0fddf255c6bd05796b9b927c5..493ca58cf88d1beef92c75da1cd86563
  }
  
  [UnsafeWrapper] WebCore::SharedMemoryHandle {
-@@ -580,3 +587,58 @@
+@@ -580,3 +587,60 @@
  [NeedsReview] MessageParam NetworkTransportSession.ExportKeyingMaterial label std::span<const uint8_t>
  [NeedsReview] MessageParam NetworkTransportSession.ExportKeyingMaterial context std::span<const uint8_t>
  [NeedsReview] MessageParamReply NetworkTransportSession.ExportKeyingMaterial keyingMaterial std::optional<Vector<uint8_t>>
@@ -212320,6 +213048,8 @@ index 467d945fb543f5f0fddf255c6bd05796b9b927c5..493ca58cf88d1beef92c75da1cd86563
 +# against the frame's tables and every layer against the page's own; the
 +# pixels are tiles and contents images, whose sizes it checks against the
 +# shared memory before it copies them.
++[UnsafeWrapper, Docs='The same compositor scene decoder as Composite checks counts and page layer identifiers'] MessageParam RemoteCompositorHaiku.CompositeWithoutHandles scene Vector<uint8_t>
++[UnsafeWrapper, Docs='The same bounded CoordinatedLayerCommitCoderHaiku decoder as Composite validates each layer commit'] MessageParam RemoteCompositorHaiku.CompositeWithoutHandles commits Vector<uint8_t>
 +[UnsafeWrapper, Docs='RemoteCompositorHaiku decodes the scene with checked counts and layer identifiers of its own page only'] MessageParam RemoteCompositorHaiku.Composite scene Vector<uint8_t>
 +[UnsafeWrapper, Docs='RemoteCompositorHaiku decodes the commits with the bounded coder of CoordinatedLayerCommitCoderHaiku; a commit that fails ends the web process'] MessageParam RemoteCompositorHaiku.Composite commits Vector<uint8_t>
 +[UnsafeWrapper, Docs='RemoteCompositorHaiku checks each tile and image offset and size against the shared memory before it copies pixels'] MessageParam RemoteCompositorHaiku.Composite pixels std::optional<WebCore::SharedMemory::Handle>
@@ -363851,10 +364581,10 @@ index 0000000000000000000000000000000000000000..3fe9e02d87368513ae9dcb77a09e9438
 +
 +#endif // USE(SUMMIT)
 diff --git a/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteCompositorIntegrationProxy.cpp b/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteCompositorIntegrationProxy.cpp
-index c7ee1af689eaf8faf32a015bb9da547f6498d235..6c87223fbb185ca6b22b297880c03510c3f236c1 100644
+index c7ee1af689eaf8faf32a015bb9da547f6498d235..d9cdde4a7d73ced9d61b8f9171bdfa174681755f 100644
 --- a/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteCompositorIntegrationProxy.cpp
 +++ b/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteCompositorIntegrationProxy.cpp
-@@ -36,6 +36,13 @@
+@@ -36,6 +36,16 @@
  #include "RemoteSharedResourceCacheProxy.h"
  #include "RemoteVideoFrameObjectHeapProxy.h"
  #include "RemoteVideoFrameProxy.h"
@@ -363864,11 +364594,14 @@ index c7ee1af689eaf8faf32a015bb9da547f6498d235..6c87223fbb185ca6b22b297880c03510
 +#endif
 +#include <WebCore/NativeImage.h>
 +#include <WebCore/ShareableBitmap.h>
++#include <cstdlib>
++#include <cstring>
++#include <wtf/MainThread.h>
 +#endif
  #include <WebCore/WebGPUCppAPI.h>
  #include <wtf/TZoneMallocInlines.h>
  
-@@ -79,8 +86,48 @@ void RemoteCompositorIntegrationProxy::prepareForDisplay(uint32_t frameIndex, Co
+@@ -79,8 +89,109 @@ void RemoteCompositorIntegrationProxy::prepareForDisplay(uint32_t frameIndex, Co
  }
  #endif
  
@@ -363884,7 +364617,11 @@ index c7ee1af689eaf8faf32a015bb9da547f6498d235..6c87223fbb185ca6b22b297880c03510
 +
 +void RemoteCompositorIntegrationProxy::configureRenderBuffers(int width, int height, WebCore::AlphaPremultiplication alphaMode, bool isOpaque)
 +{
++    waitForDisplaySummit();
 +    m_displayImage = nullptr;
++#if PLATFORM(HAIKU) && USE(TEXTURE_MAPPER)
++    m_displayVersionSummit = 0;
++#endif
 +    m_renderBufferSize = { width, height };
 +    auto result = send(Messages::RemoteCompositorIntegration::ConfigureRenderBuffers(width, height, alphaMode, isOpaque));
 +    UNUSED_VARIABLE(result);
@@ -363892,8 +364629,65 @@ index c7ee1af689eaf8faf32a015bb9da547f6498d235..6c87223fbb185ca6b22b297880c03510
 +
 +void RemoteCompositorIntegrationProxy::prepareForDisplay(uint32_t frameIndex, CompletionHandler<void()>&& completionHandler)
 +{
++    waitForDisplaySummit();
 +    auto reply = sendSync(Messages::RemoteCompositorIntegration::PrepareForDisplay(frameIndex));
 +    auto [cost, handle, version] = reply.takeReplyOr(Seconds { 0 }, std::nullopt, uint64_t { 0 });
++    setDisplaySummit(cost, WTF::move(handle), version);
++    completionHandler();
++}
++
++bool RemoteCompositorIntegrationProxy::tryPrepareForDisplayAsyncSummit(uint32_t frameIndex, Function<void()>&& ready)
++{
++    static const bool enabled = [] {
++        const char* value = std::getenv("SUMMIT_WEBGPU_ASYNC_DISPLAY");
++        return value && !std::strcmp(value, "1");
++    }();
++    if (!enabled || !isMainThread())
++        return false;
++    // Keep at most one readback in flight. Prime the layer synchronously
++    // after a resize, a device change or an unsuccessful readback.
++    waitForDisplaySummit();
++    if (!m_displayImage)
++        return false;
++
++    auto generation = ++m_replyGenerationSummit;
++    m_pendingDisplayReplySummit = protect(root().streamClientConnection())->sendWithAsyncReply(Messages::RemoteCompositorIntegration::PrepareForDisplayAsync(frameIndex),
++        [weakThis = WeakPtr { *this }, generation, ready = WTF::move(ready)](Seconds cost, std::optional<WebCore::ShareableBitmapHandle>&& handle, uint64_t version) mutable {
++            RefPtr proxy = weakThis.get();
++            if (!proxy || proxy->m_replyGenerationSummit != generation || !proxy->m_pendingDisplayReplySummit)
++                return;
++            proxy->m_pendingDisplayReplySummit.reset();
++            proxy->setDisplaySummit(cost, WTF::move(handle), version);
++            if (proxy->m_displayImage)
++                ready();
++        }, backing());
++    if (!m_pendingDisplayReplySummit)
++        return false;
++    static bool traced = false;
++    if (!traced) {
++        traced = true;
++        if (const char* trace = std::getenv("SUMMIT_GPU_DISPLAY_TRACE"); trace && !std::strcmp(trace, "1"))
++            WTFLogAlways("Summit WebGPU: asynchronous page display");
++    }
++    return true;
++}
++
++void RemoteCompositorIntegrationProxy::waitForDisplaySummit()
++{
++    if (!m_pendingDisplayReplySummit)
++        return;
++    // A synchronous script read must see this frame. Invalidate the
++    // callback on a timeout, even if the next frame has the same size.
++    auto reply = *m_pendingDisplayReplySummit;
++    if (protect(root().streamClientConnection())->waitForAsyncReplyAndDispatchImmediately<Messages::RemoteCompositorIntegration::PrepareForDisplayAsync>(reply) == IPC::Error::NoError)
++        return;
++    ++m_replyGenerationSummit;
++    m_pendingDisplayReplySummit.reset();
++    setDisplaySummit(0_s, std::nullopt, 0);
++}
++
++void RemoteCompositorIntegrationProxy::setDisplaySummit(Seconds cost, std::optional<WebCore::ShareableBitmapHandle>&& handle, uint64_t version)
++{
 +#if PLATFORM(HAIKU) && USE(TEXTURE_MAPPER)
 +    m_displayVersionSummit = version;
 +#endif
@@ -363903,7 +364697,6 @@ index c7ee1af689eaf8faf32a015bb9da547f6498d235..6c87223fbb185ca6b22b297880c03510
 +        m_displayImage = (*bitmap)->createNativeImage();
 +    else
 +        m_displayImage = nullptr;
-+    completionHandler();
 +}
 +#endif
 +
@@ -363912,12 +364705,13 @@ index c7ee1af689eaf8faf32a015bb9da547f6498d235..6c87223fbb185ca6b22b297880c03510
 +#if USE(SUMMIT) && USE(DAWN)
 +    // Dawn reads the completed frame back once, with no swap chain.
 +    UNUSED_PARAM(bufferIndex);
++    waitForDisplaySummit();
 +    return m_displayImage;
 +#else
      if (bufferIndex >= m_renderBufferCount) [[unlikely]]
          return nullptr;
      RefPtr sharedResourceCache = m_parent->sharedResourceCache();
-@@ -95,6 +142,7 @@ RefPtr<WebCore::NativeImage> RemoteCompositorIntegrationProxy::copyNativeImage(u
+@@ -95,6 +206,7 @@ RefPtr<WebCore::NativeImage> RemoteCompositorIntegrationProxy::copyNativeImage(u
      if (sendResult != IPC::Error::NoError) [[unlikely]]
          return nullptr;
      return RefPtr<WebCore::NativeImage> { WTF::move(nativeImage) };
@@ -363926,16 +364720,31 @@ index c7ee1af689eaf8faf32a015bb9da547f6498d235..6c87223fbb185ca6b22b297880c03510
  
  #if ENABLE(MEDIA_STREAM) || ENABLE(WEB_CODECS)
 diff --git a/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteCompositorIntegrationProxy.h b/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteCompositorIntegrationProxy.h
-index fa0cfce4bc87fbca082e78b03075b7da7bdcb756..0e17777bede3b13a078316bfa3ef82cbb90e15e4 100644
+index fa0cfce4bc87fbca082e78b03075b7da7bdcb756..3dad9de7281061292ea29d2ed2f53b6195a30b28 100644
 --- a/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteCompositorIntegrationProxy.h
 +++ b/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteCompositorIntegrationProxy.h
-@@ -87,6 +87,15 @@ private:
+@@ -37,6 +37,9 @@
+ 
+ namespace WebCore {
+ class NativeImage;
++#if USE(SUMMIT) && USE(DAWN)
++class ShareableBitmapHandle;
++#endif
+ }
+ 
+ namespace WebKit::WebGPU {
+@@ -87,6 +90,20 @@ private:
  #endif
  
      void updateContentsHeadroom(float) override;
 +#if USE(SUMMIT) && USE(DAWN)
 +    void configureRenderBuffers(int width, int height, WebCore::AlphaPremultiplication, bool isOpaque) final;
 +    void prepareForDisplay(uint32_t frameIndex, CompletionHandler<void()>&&) final;
++    bool tryPrepareForDisplayAsyncSummit(uint32_t, Function<void()>&&) final;
++    void waitForDisplaySummit();
++    void setDisplaySummit(Seconds, std::optional<WebCore::ShareableBitmapHandle>&&, uint64_t);
++    std::optional<IPC::StreamClientConnection::AsyncReplyID> m_pendingDisplayReplySummit;
++    uint64_t m_replyGenerationSummit { 0 };
 +    RefPtr<WebCore::NativeImage> m_displayImage;
 +#if PLATFORM(HAIKU) && USE(TEXTURE_MAPPER)
 +    void identifyDisplaySummit(WebCore::CoordinatedPlatformLayerBuffer&) const final;
@@ -374626,10 +375435,10 @@ index 9365e5c7aa6eeafa436a244cd8006e53fe7d1a6c..cbf159eb94b8c87c78e2c3665975d26f
  #endif
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..cd7539c8e469ab5c0f812e902b433fa67a6912f3
+index 0000000000000000000000000000000000000000..6417c4aad3f764345c97525da0550fcb08952939
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.cpp
-@@ -0,0 +1,496 @@
+@@ -0,0 +1,522 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "RemoteCompositorProxyHaiku.h"
@@ -375101,12 +375910,38 @@ index 0000000000000000000000000000000000000000..cd7539c8e469ab5c0f812e902b433fa6
 +    // The tile buffers are done with: the GPU process has their pixels.
 +    handles = { };
 +    auto encodedAt = MonotonicTime::now();
-+    auto result = m_streamConnection->sendSync(Messages::RemoteCompositorHaiku::Composite(targetID, viewportSize, deviceScaleFactor, clearColor, options, WTF::move(sceneBytes), frame.commitCount, WTF::move(commitBytes), WTF::move(pixelsHandle), WTF::move(videoHandle)), m_identifier);
-+    if (!result.succeeded()) {
++    // A new shared area needs an IPC attachment. Subsequent frames
++    // normally use the same areas or refer to textures by identifier.
++    // Those requests fit the stream, with the same synchronous reply
++    // before either side can reuse the pixels. Large scenes still use
++    // the stream connection's ordinary out-of-stream fallback.
++    static const bool useStream = [] {
++        const char* value = std::getenv("SUMMIT_GPU_PROCESS_FRAME_STREAM");
++        return !value || std::strcmp(value, "0");
++    }();
++    auto sendFrame = [&](auto&& message) -> std::optional<Messages::RemoteCompositorHaiku::Composite::ReplyArguments> {
++        auto result = m_streamConnection->sendSync(WTF::move(message), m_identifier);
++        if (!result.succeeded())
++            return std::nullopt;
++        return result.takeReply();
++    };
++    bool withoutHandles = useStream && !pixelsHandle && !videoHandle;
++    auto reply = withoutHandles
++        ? sendFrame(Messages::RemoteCompositorHaiku::CompositeWithoutHandles(targetID, viewportSize, deviceScaleFactor, clearColor, options, WTF::move(sceneBytes), frame.commitCount, WTF::move(commitBytes)))
++        : sendFrame(Messages::RemoteCompositorHaiku::Composite(targetID, viewportSize, deviceScaleFactor, clearColor, options, WTF::move(sceneBytes), frame.commitCount, WTF::move(commitBytes), WTF::move(pixelsHandle), WTF::move(videoHandle)));
++    if (!reply) {
 +        m_lost = true;
 +        return std::nullopt;
 +    }
-+    auto [drawn, hasRunningAnimations, gpuMicroseconds, presentedDirectly, presentSequence, damage, animatedTransforms] = result.takeReply();
++    if (withoutHandles) {
++        static thread_local bool reported = false;
++        if (!reported) {
++            reported = true;
++            if (const char* value = std::getenv("SUMMIT_GPU_DISPLAY_TRACE"); value && !std::strcmp(value, "1"))
++                WTFLogAlways("Summit GPU display: sent a frame without handles");
++        }
++    }
++    auto [drawn, hasRunningAnimations, gpuMicroseconds, presentedDirectly, presentSequence, damage, animatedTransforms] = WTF::move(*reply);
 +    if (!drawn) {
 +        // The compositor there lost its GL context, and with it the page.
 +        WTFLogAlways("Summit remote compositor: a frame was not drawn");

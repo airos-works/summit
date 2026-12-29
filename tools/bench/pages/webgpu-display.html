@@ -17,15 +17,34 @@ const height = Number(options.get('height'));
 canvas.height = [360, 720, 1080, 1440].includes(height) ? height : 1080;
 canvas.width = canvas.height * 16 / 9;
 let frames = 0, initial = 0, start = 0, last = 0, lost = false;
+// With &latency, queue a task immediately after submitting a draw.
+// This measures when script can run again. It includes the remaining
+// work of this rendering update and any earlier tasks on the page.
+const channel = options.has('latency') ? new MessageChannel() : null;
+const delays = [];
+if (channel) {
+    channel.port1.onmessage = event => {
+        if (event.data >= start && delays.length < 2048)
+            delays.push(performance.now() - event.data);
+    };
+}
 function begin() {
+    delays.length = 0;
     initial = frames;
     start = performance.now();
     return 1;
 }
 function measurement() {
     const elapsed = (performance.now() - start) / 1000;
-    return { frames: frames - initial, elapsed, fps: (frames - initial) / elapsed,
+    const result = { frames: frames - initial, elapsed, fps: (frames - initial) / elapsed,
         width: canvas.width, height: canvas.height, lost };
+    if (delays.length) {
+        const sorted = delays.slice().sort((a, b) => a - b);
+        const percentile = p => sorted[Math.ceil(sorted.length * p) - 1];
+        result.taskDelay = { samples: sorted.length, medianMs: percentile(0.5),
+            p95Ms: percentile(0.95), p99Ms: percentile(0.99) };
+    }
+    return result;
 }
 function fail(error) {
     lost = true;
@@ -50,6 +69,8 @@ async function run() {
             draw.beginRenderPass({ colorAttachments: [{ view: context.getCurrentTexture().createView(),
                 loadOp: 'clear', storeOp: 'store', clearValue: colors[frames % 4] }] }).end();
             device.queue.submit([draw.finish()]);
+            if (channel)
+                channel.port2.postMessage(performance.now());
             ++frames;
             if (now - last > 1000) {
                 output.textContent = JSON.stringify(measurement());

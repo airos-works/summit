@@ -1,5 +1,113 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 30 December 2026 — Counting canvas reads per frame (#475, #798)
+
+WebKit only started counting rendering updates when asked by a test.
+In an ordinary page the count stayed at zero. A single pixel read in
+each of 1,000 frames could therefore move a canvas to the CPU. Conversely
+a short run with many reads per frame depended on reaching 1,000 reads
+in total. Summit enables the page counter when the page is created.
+
+A dedicated worker has its own animation controller. One slow batch of
+900 reads in a callback spanned enough 16 ms intervals on the Detachable
+to look like ten heavy frames. A worker now counts each animation tick
+once across all its callbacks. Outside animation callbacks, workers
+still use elapsed intervals. A frame with no reads breaks the sequence.
+
+Use `SUMMIT_CANVAS_READ_LOG=1` and accelerated canvases in a fresh
+process. Open [canvas-read-frames.html](../tests/fixtures/gpu/canvas-read-frames.html)
+and run `tools/haiku-vm/test-gpu-display.py --read-frames`.
+Repeat with `?worker`. Widths identify the cases in the log. Only the
+two sustained runs (10 or 50 reads per frame) and the 1,000-read burst
+should move. The one-read control runs for 1,020 animation frames.
+Other controls include a 900-read burst and two groups of heavy frames
+separated by a frame with no reads. Each read checks the returned pixel.
+On the Detachable all twelve page, worker and full-read checks passed
+on Iris and Zink with local and remote compositing. The original
+[readback test](../tools/bench/pages/canvas-readback.html) also kept
+the same pixels and drawing state in all 20 cases.
+
+### Repeated full-canvas reads
+
+The estimate includes the cost of transferring the pixels after
+eight full reads in the same frame when the canvas is remote or
+fingerprinting protection has new drawing to process. It allows
+3 ns per pixel in addition to 250 µs per call. A plain fill with no
+transform, clip or other effects costs 1 µs plus the usual charge for
+its area. A move still needs ten consecutive heavy frames or a burst of
+1,000 reads. One full read per frame stays on the GPU.
+
+Run [canvas-whole-reads.html](../tests/fixtures/gpu/canvas-whole-reads.html)
+with the same log setting and `--whole-reads`. Only the 802 and 803 pixel
+wide canvases should move with protection on. With
+`SUMMIT_CANVAS_WHOLE_READS=0` the previous cost estimate applies.
+`SUMMIT_CANVAS_READ_RULE=0` disables the move entirely.
+
+The Detachable ran the
+[canvas workload](https://github.com/airos-works/summit/blob/issue-475-remote-canvas/engine/experiments/475-remote-canvas/cost.html)
+with `?readall&stress` (12 reads per frame) and `?readwrite&stress`
+(eight read, edit and write cycles). Each read follows 50 fills on an
+800 × 480 canvas. Both compositor settings used the ordinary canvas on
+Iris with fingerprinting protection. In this first comparison local
+compositing painted CPU canvases into the surrounding page tiles.
+The remote compositor used a dedicated layer. Figures show the previous
+estimate → the new estimate, medians of three alternating four-second runs.
+CPU combines the web and GPU processes as a percentage of one core.
+
+| Compositor | Work | Frames/s | Script ms/frame | CPU |
+| --- | --- | ---: | ---: | ---: |
+| Local | Read | 21.6 → 46.5 | 46.09 → 15.95 | 35.9% → 142.0% |
+| Local | Read and write | 34.6 → 54.8 | 28.63 → 12.02 | 49.2% → 144.2% |
+| GPU process | Read | 23.0 → 59.6 | 43.31 → 15.72 | 42.3% → 118.4% |
+| GPU process | Read and write | 35.4 → 59.9 | 28.01 → 11.26 | 54.1% → 90.5% |
+
+### Keeping a layer when a canvas moves
+
+Repainting tiles cost more CPU than the reads saved with local
+compositing. A canvas moved by the rule can now keep a display layer
+with either compositor. Use `--require-cpu-layer` with the two checks
+above. The trace must show layers for the moved HTML canvases alone.
+The worker check rejects a layer for any of its OffscreenCanvases.
+
+These are separate four-second measurements with local compositing on
+the Detachable. Three rounds rotated the order of the previous estimate
+and tiled display, the new estimate with tiles, and the new estimate
+with the default display layer. The last workload uses
+`?readmany&stress` and already moved to the CPU with the previous
+estimate.
+
+| Work per frame | Frames/s, previous / tiles / layer | CPU %, previous / tiles / layer |
+| --- | ---: | ---: |
+| 12 full reads | 22.1 / 53.9 / 59.6 | 36.8 / 146.5 / 100.7 |
+| 8 reads with edits | 36.8 / 58.5 / 59.9 | 47.9 / 141.7 / 82.0 |
+| 100 single pixels | 58.5 / 58.3 / 60.0 | 69.1 / 68.0 / 14.4 |
+
+Full reads use more CPU each second at the higher frame rate. Dividing
+the two medians gives 16.7 → 16.9 ms of CPU per completed frame for
+full reads and 13.0 → 13.7 ms with edits.
+
+## 30 December 2026 — Comparing inherited CSS custom properties
+
+Descendants often compare inherited custom properties that differ at
+the same name. During one style update, remember the last name where
+two maps differed. Look up that name in both current maps, including
+local overrides. If the values differ, the comparison can stop. Otherwise
+run the full comparison. The hint lives on the stack, with nested style
+updates saving and restoring the previous hint. No comparison result
+or reference to a property map survives an update.
+
+[Inherited custom property updates](../tools/bench/pages/custom-property-updates.html)
+changes a variable above 1,600 items and reads computed style. Across
+96 alternating pairs of fresh Linux x86-64 WPE browsers, mean main-thread
+CPU fell from 19.66 to 13.57 ms with 256 other properties and from
+25.82 to 15.13 ms with 128 and section overrides. With four other
+properties the difference was 2%. A repeat in reverse order over 56
+pairs gave reductions of 32%, 42% and 4% respectively. Each browser
+supplied the median of nine repetitions after warmup. Pages without
+custom properties showed no consistent slowdown across 72 and 64
+pairs. All 7,200 style records matched, as did the serialized computed
+properties of 604 elements on the larger custom property page.
+
 ## 30 December 2026 — Rechecking intersection targets
 
 An observed element without a renderer always computes a threshold

@@ -2,7 +2,8 @@
 <meta charset="utf-8">
 <title>Summit SVG text test</title>
 <style>
-body { font: 24px system-ui; }
+body { margin: 0; font: 24px system-ui; }
+p { margin: 0; line-height: 44px; }
 img { display: block; margin: 8px 0; border: 1px solid red; }
 </style>
 <p>Both boxes must show two lines of text.</p>
@@ -25,5 +26,6 @@ const image = async text => {
     context.fillStyle = context.createPattern(both, 'repeat');
     context.fillRect(0, 0, 300, 150);
     document.body.append(both);
-})();
+    document.title = 'SVG text ready';
+})().catch(error => { document.title = 'FAIL ' + error; });
 </script>

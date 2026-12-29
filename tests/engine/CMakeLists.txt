@@ -148,6 +148,10 @@ add_executable(engine_canvas_noise_tests ${SUMMIT}/tests/EngineCanvasNoisePixels
 target_include_directories(engine_canvas_noise_tests PRIVATE ${CMAKE_SOURCE_DIR} ${WEBKIT}/Source/WebCore/html)
 add_test(NAME engine_canvas_noise COMMAND engine_canvas_noise_tests)
 
+add_executable(engine_canvas_readbacks_tests ${SUMMIT}/tests/EngineCanvasReadbacks.cpp)
+target_include_directories(engine_canvas_readbacks_tests PRIVATE ${CMAKE_SOURCE_DIR} ${WEBKIT}/Source/WebCore/html/canvas)
+add_test(NAME engine_canvas_readbacks COMMAND engine_canvas_readbacks_tests)
+
 add_executable(engine_readback_rows_tests ${SUMMIT}/tests/EngineReadbackRows.cpp)
 target_include_directories(engine_readback_rows_tests PRIVATE ${CMAKE_SOURCE_DIR} ${WEBKIT}/Source/WebKit/Shared/haiku)
 add_test(NAME engine_readback_rows COMMAND engine_readback_rows_tests)
