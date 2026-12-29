@@ -1161,6 +1161,44 @@ CPU adds the web and GPU processes as a percentage of one core.
 | 1440p | Premultiplied | 23.6 | 23.7 | 69.0% | 60.8% |
 | 1440p | Opaque | 24.3 | 24.3 | 66.8% | 62.5% |
 
+<a id="asynchronous-webgpu-display"></a>
+**Asynchronous WebGPU display.** Try `SUMMIT_WEBGPU_ASYNC_DISPLAY=1`
+in a new test profile. After the first frame a composited page can
+continue while the GPU process reads the next image. There is at most
+one outstanding reply per canvas. An immediate script read or another
+presentation waits for it. Its completion schedules a layer update even
+when the page makes no further changes. Timeouts and replacement of the
+drawing buffer invalidate late replies. The GPU process still waits for
+Dawn to map the pixels.
+
+Run `--webgpu-frames --require-async-webgpu` on the fixture above with
+`?reuse` and display tracing. Repeat with `?reuse&immediate` for script
+reads and `?reuse&immediate&burst` for queued frames, size changes and
+reconfiguration. The Detachable passed 31 cases with 24,696 pixel checks
+including 15 GPU process restarts. During continuous drawing, a 25-second
+pause resumed on Iris and Zink. Ending the GPU process reported device
+loss. Both drivers drew again on a new device in the same web process.
+
+For task delay, use `webgpu-display.html?height=1080&latency`. The page
+posts a message through a MessageChannel just after each submission.
+Call `begin()`, then `measurement()` eight seconds later. These are
+medians of five runs in alternating order on the Detachable with Iris,
+remote compositing, BGRA8 and the web process denied graphics devices.
+CPU includes both processes as a percentage of one core. The delay is
+from posting the message until its callback runs, measured on the page.
+It excludes display scanout.
+
+| Buffer | Asynchronous | Page frames/s | CPU | 95th percentile delay |
+| --- | --- | ---: | ---: | ---: |
+| 1920 × 1080 | Off | 59.88 | 63.2% | 8 ms |
+| 1920 × 1080 | On | 59.87 | 64.6% | 1 ms |
+| 2560 × 1440 | Off | 58.63 | 87.7% | 17 ms |
+| 2560 × 1440 | On | 59.81 | 95.1% | 9 ms |
+
+The 1080p result repeated in three shorter trials. At 1440p the shorter
+runs went the other way, from 14 to 21 ms at the 95th percentile.
+The switch stays off by default.
+
 **Tiles that follow an animation.** In the GPU process each layer with a
 `CoordinatedAnimatedBackingStoreClient` gets a client that only records
 the layer's transform (`createRecordingSummit`). The reply carries those

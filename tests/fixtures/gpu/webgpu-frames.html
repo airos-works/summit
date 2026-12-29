@@ -13,6 +13,10 @@ canvas { width: 256px; height: 128px }
 // Serve over HTTPS or from localhost with SUMMIT_WEBGPU=1. Exercise all
 // three formats with and without transparency. Odd widths force padding
 // in the copy to the mapped buffer. The top and bottom bands differ.
+// With ?reuse, keep the same textures' dimensions for two more
+// frames after configuring, then resize. ?immediate reads in the
+// same task as the draw, before the next rendering update.
+const options = new URLSearchParams(location.search);
 const button = document.querySelector('button');
 const formats = ['bgra8unorm', 'rgba8unorm', 'rgba16float'];
 const colors = [[1,0,0], [0,1,0], [0,0,1], [1,1,0], [0,1,1], [1,0,1]];
@@ -53,14 +57,17 @@ function drawGL(gl, index, phase) {
         throw new Error('WebGL ' + index + ' expected ' + expected + ' got ' + pixel);
     ++state.checks;
 }
-function upload(ctx, index, phase) {
+function upload(ctx, index, phase, resize = !options.has('reuse') || !(phase % 3)) {
     const format = formats[index % 3];
     const transparent = index >= 3;
     const half = format === 'rgba16float';
-    const width = ctx.canvas.width = 251 + 2 * ((index + phase) % 5);
-    const height = ctx.canvas.height = 123 + 2 * (phase % 3);
-    ctx.configure({ device, format, alphaMode: transparent ? 'premultiplied' : 'opaque',
-        usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_DST });
+    if (resize) {
+        ctx.canvas.width = 251 + 2 * ((index + phase) % 5);
+        ctx.canvas.height = 123 + 2 * (phase % 3);
+        ctx.configure({ device, format, alphaMode: transparent ? 'premultiplied' : 'opaque',
+            usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_DST });
+    }
+    const { width, height } = ctx.canvas;
     const data = new (half ? Uint16Array : Uint8Array)(width * height * 4);
     const unit = half ? (transparent ? 0x3800 : 0x3c00) : (transparent ? 128 : 255);
     for (let y = 0; y < height; ++y) {
@@ -91,6 +98,31 @@ function verify(ctx, index, phase) {
         }
     }
 }
+// With ?burst, present consecutive frames, then resize or unconfigure
+// while the previous reply can still be on its way. Include a frame
+// read without waiting for the submission callback and a frame read
+// synchronously in the task that drew it.
+async function burst(phase) {
+    await frame();
+    for (let n = 0; n < 24; ++n) {
+        if (n === 12) {
+            for (const ctx of contexts)
+                ctx.unconfigure();
+        }
+        const color = phase + n;
+        for (const [index, ctx] of contexts.entries())
+            upload(ctx, index, color, n % 6 === 0);
+        if (n % 6 === 3) {
+            for (const [index, ctx] of contexts.entries())
+                verify(ctx, index, color);
+        }
+        await frame();
+        if (n % 6 === 1) {
+            for (const [index, ctx] of contexts.entries())
+                verify(ctx, index, color);
+        }
+    }
+}
 async function draw(phase) {
     button.disabled = true;
     report('Drawing');
@@ -108,11 +140,17 @@ async function draw(phase) {
             readyAfterLoss();
         });
     }
+    if (options.has('burst'))
+        await burst(phase);
     for (const [index, gl] of webGL.entries())
         drawGL(gl, index, phase);
     device.pushErrorScope('validation');
     for (const [index, ctx] of contexts.entries())
         upload(ctx, index, phase);
+    if (options.has('immediate')) {
+        for (const [index, ctx] of contexts.entries())
+            verify(ctx, index, phase);
+    }
     await device.queue.onSubmittedWorkDone();
     const error = await device.popErrorScope();
     if (error)
@@ -134,7 +172,7 @@ try {
             throw new Error('No WebGPU context');
         contexts.push(ctx);
     }
-    if (new URLSearchParams(location.search).has('mixed')) {
+    if (options.has('mixed')) {
         for (let i = 0; i < 3; ++i) {
             const canvas = document.createElement('canvas');
             canvas.width = 256;

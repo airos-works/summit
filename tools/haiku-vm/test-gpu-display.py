@@ -56,6 +56,8 @@ WebGL in the same GPU process. Use a viewport at least 768 by 384. After
 terminating the GPU process, repeat with --after-gpu-restart in the same
 tab. Use SUMMIT_GPU_DISPLAY_TRACE=1 for --require-bitmap-conversion.
 Also use SUMMIT_GPU_PROCESS_COMPOSITING=1 for --require-webgpu-identifier.
+With SUMMIT_WEBGPU_ASYNC_DISPLAY=1 use ?reuse and --require-async-webgpu.
+Add &immediate to read every canvas both before and after presentation.
 For --webgl-retained, open tests/fixtures/gpu/webgl-retained.html in a
 view at least 768 by 288 CSS pixels. After the first check, leave the
 page idle for a second, terminate just that instance's GPU process and
@@ -353,12 +355,14 @@ def check(options):
                 raise SystemExit('The tab or web process changed')
             if phase != 5:
                 call('evaluate', tab=page['id'], expression='document.querySelector("button").click()')
-        if options.require_bitmap_conversion or options.require_webgpu_identifier:
+        if options.require_bitmap_conversion or options.require_webgpu_identifier or options.require_async_webgpu:
             logs = text_of(call('logs', filter='Summit WebGPU:'))
             if options.require_bitmap_conversion and 'read the frame directly into a shared bitmap' not in logs:
                 raise SystemExit('Missing the direct WebGPU bitmap read')
             if options.require_webgpu_identifier and 'composited the frame by identifier' not in logs:
                 raise SystemExit('Missing the WebGPU frame identifier')
+            if options.require_async_webgpu and 'asynchronous page display' not in logs:
+                raise SystemExit('Missing asynchronous WebGPU display')
         extra = ' alongside WebGL' if mixed else ''
         print(f"Web process {page['webProcess']} presented six frames in all three WebGPU formats{extra}")
         return
@@ -747,6 +751,8 @@ if __name__ == '__main__':
                         help='verify restored WebGL, WebGPU or GPU worker frames')
     parser.add_argument('--require-webgpu-identifier', action='store_true',
                         help='with --webgpu-frames, require compositing by frame identifier')
+    parser.add_argument('--require-async-webgpu', action='store_true',
+                        help='with --webgpu-frames, require asynchronous WebGPU display')
     parser.add_argument('--require-worker-bitmap', action='store_true',
                         help='with --worker-gpu, require delivery of the original worker bitmap')
     parser.add_argument('--require-shared-texture', action='store_true',
@@ -771,6 +777,8 @@ if __name__ == '__main__':
         parser.error('--require-layer-budget needs --tiny-canvases')
     if options.after_gpu_restart and not (options.webgl_retained or options.webgpu_frames or options.worker_gpu or options.worker_held):
         parser.error('--after-gpu-restart needs --webgl-retained, --webgpu-frames, --worker-gpu or --worker-held')
+    if options.require_async_webgpu and not options.webgpu_frames:
+        parser.error('--require-async-webgpu needs --webgpu-frames')
     if options.require_webgpu_identifier and not options.webgpu_frames:
         parser.error('--require-webgpu-identifier needs --webgpu-frames')
     if options.require_worker_bitmap and not options.worker_gpu:
