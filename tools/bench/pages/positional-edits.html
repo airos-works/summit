@@ -1,0 +1,50 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Positional styles during list edits</title>
+<h1>Positional styles during list edits</h1>
+<p>Median time to move 1,500 items to a fragment and back, in milliseconds
+over nine runs after warmup. The second time includes reading the new style.</p>
+<pre>Running…</pre>
+<style id="sheet"></style>
+<section></section>
+<script>
+"use strict";
+const list = document.querySelector("section");
+const sheet = document.querySelector("#sheet");
+const results = [];
+const cases = {
+    forward: "div:nth-child(even)",
+    backward: "div:nth-last-child(odd)",
+    both: "div:nth-child(even):nth-last-child(odd)",
+    descendants: "div:nth-child(even) span",
+    plain: ".highlight"
+};
+function median(times) {
+    return times.sort((a, b) => a - b)[4].toFixed(2);
+}
+for (const [name, selector] of Object.entries(cases)) {
+    sheet.textContent = selector + "{opacity:.5}";
+    list.innerHTML = "<div><span>Item</span></div>".repeat(1500);
+    void list.offsetHeight;
+    const mutation = [], total = [];
+    for (let i = 0; i < 10; ++i) {
+        const fragment = document.createDocumentFragment();
+        const start = performance.now();
+        while (list.firstChild)
+            fragment.append(name === "backward" ? list.lastChild : list.firstChild);
+        list.append(fragment);
+        const moved = performance.now();
+        const last = list.lastElementChild;
+        const opacity = getComputedStyle(name === "descendants" ? last.firstElementChild : last).opacity;
+        const end = performance.now();
+        if (opacity !== (name === "plain" ? "1" : "0.5"))
+            throw new Error("Unexpected opacity in " + name);
+        if (i) {
+            mutation.push(moved - start);
+            total.push(end - start);
+        }
+    }
+    results.push([name, median(mutation), median(total)].join(" "));
+}
+document.querySelector("pre").textContent = results.join("\n");
+</script>

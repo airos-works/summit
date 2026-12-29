@@ -46289,7 +46289,7 @@ index d8fb37c1208940c94c1f2fbdd46173883a9cc212..b04a030c10104e3b842f97682790416c
  }
  
 diff --git a/Source/WebCore/dom/Node.cpp b/Source/WebCore/dom/Node.cpp
-index 44081bb340400845c2763b1ad602da267a63665f..bb29bf2fa07572f544dfa1c4069aeab16226b1e7 100644
+index 44081bb340400845c2763b1ad602da267a63665f..b6a6e43936af70aa22786561e6e8e29654b02375 100644
 --- a/Source/WebCore/dom/Node.cpp
 +++ b/Source/WebCore/dom/Node.cpp
 @@ -56,6 +56,7 @@
@@ -46300,7 +46300,22 @@ index 44081bb340400845c2763b1ad602da267a63665f..bb29bf2fa07572f544dfa1c4069aeab1
  #include "JSNodeCustom.h"
  #include "KeyboardEvent.h"
  #include "LiveNodeListInlines.h"
-@@ -2298,6 +2299,10 @@ void Node::moveTreeToNewScope(Node& root, TreeScope& oldScope, TreeScope& newSco
+@@ -1022,6 +1023,14 @@ void Node::markAncestorsForInvalidatedStyle()
+ 
+ void Node::invalidateStyle(Style::Validity validity, Style::InvalidationMode mode)
+ {
++#if USE(SUMMIT)
++    // Bulk edits can invalidate the same siblings many times. A computed
++    // style read can clear its own flag independently of style validity.
++    // Other modes still need to update renderer state or mark new ancestors.
++    if (mode == Style::InvalidationMode::Normal && validity != Style::Validity::Valid
++        && styleValidity() >= validity && hasStateFlag(StateFlag::IsComputedStyleInvalidFlag))
++        return;
++#endif
+     if (!inRenderedDocument())
+         return;
+ 
+@@ -2298,6 +2307,10 @@ void Node::moveTreeToNewScope(Node& root, TreeScope& oldScope, TreeScope& newSco
      if (&oldDocument.get() != &newDocument.get()) {
          if (&oldDocument->contextDocument() != &newDocument->contextDocument()) [[unlikely]]
              willMoveTreeToAnotherRealm(root);
@@ -46311,7 +46326,7 @@ index 44081bb340400845c2763b1ad602da267a63665f..bb29bf2fa07572f544dfa1c4069aeab1
          oldDocument->incrementReferencingNodeCount();
          RefPtr oldScopeScopedRegistry = scopedCustomElementRegistry(oldScope);
          bool isFastCase = isDocumentEligibleForFastAdoption(oldDocument) && !newScopeIsUAShadowTree;
-@@ -2924,6 +2929,10 @@ void Node::defaultEventHandler(Event& event)
+@@ -2924,6 +2937,10 @@ void Node::defaultEventHandler(Event& event)
              if (enclosingLinkEventParentOrSelf())
                  return;
  
@@ -46322,7 +46337,7 @@ index 44081bb340400845c2763b1ad602da267a63665f..bb29bf2fa07572f544dfa1c4069aeab1
              for (auto* renderer = this->renderer(); renderer; renderer = renderer->parent()) {
                  CheckedPtr renderBox = dynamicDowncast<RenderBox>(*renderer);
                  if (renderBox && renderBox->canBeScrolledAndHasScrollableArea()) {
-@@ -2932,6 +2941,7 @@ void Node::defaultEventHandler(Event& event)
+@@ -2932,6 +2949,7 @@ void Node::defaultEventHandler(Event& event)
                      break;
                  }
              }
@@ -172575,6 +172590,44 @@ index 75e86f25addedbd99002a48bb5dce0b06c3b16ef..676e87e57dbf013b6757f94fb8f51dec
      LayoutRect boundingBox { boxQuadInContainer.boundingBox() };
  
      if (wasFixed) {
+diff --git a/Source/WebCore/style/ChildChangeInvalidation.cpp b/Source/WebCore/style/ChildChangeInvalidation.cpp
+index 80ce21c59d5aa5e5600984ab8b892f3e4dfa43a6..65b23f2eac4e70e4b0045beb305f13b7c8300320 100644
+--- a/Source/WebCore/style/ChildChangeInvalidation.cpp
++++ b/Source/WebCore/style/ChildChangeInvalidation.cpp
+@@ -372,6 +372,16 @@ static void invalidateForForwardPositionalRules(ContainerNode& parent, Element*
+     if (!childrenAffected && !descendantsAffected)
+         return;
+ 
++#if USE(SUMMIT)
++    // The caller holds the parent and ordinary style invalidation cannot
++    // run script or remove children. Walk directly when only children match.
++    if (!descendantsAffected) {
++        for (SUPPRESS_UNCOUNTED_LOCAL auto* sibling = elementAfterChange; sibling; sibling = ElementTraversal::nextSibling(*sibling))
++            sibling->invalidateStyle();
++        return;
++    }
++#endif
++
+     for (RefPtr sibling = elementAfterChange; sibling; sibling = sibling->nextElementSibling()) {
+         if (childrenAffected)
+             sibling->invalidateStyle();
+@@ -392,6 +402,16 @@ static void invalidateForBackwardPositionalRules(ContainerNode& parent, Element*
+     if (!childrenAffected && !descendantsAffected)
+         return;
+ 
++#if USE(SUMMIT)
++    // The caller holds the parent and ordinary style invalidation cannot
++    // run script or remove children. Walk directly when only children match.
++    if (!descendantsAffected) {
++        for (SUPPRESS_UNCOUNTED_LOCAL auto* sibling = elementBeforeChange; sibling; sibling = ElementTraversal::previousSibling(*sibling))
++            sibling->invalidateStyle();
++        return;
++    }
++#endif
++
+     for (RefPtr sibling = elementBeforeChange; sibling; sibling = sibling->previousElementSibling()) {
+         if (childrenAffected)
+             sibling->invalidateStyle();
 diff --git a/Source/WebCore/style/ElementRuleCollector.cpp b/Source/WebCore/style/ElementRuleCollector.cpp
 index 9545aadf27d67a607507aaeabb700567710229b9..f2b2effdc48b842185a2ccd94bdfb7bb0a1dce64 100644
 --- a/Source/WebCore/style/ElementRuleCollector.cpp

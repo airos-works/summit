@@ -1,5 +1,25 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 29 December 2026 — Positional selectors during DOM edits
+
+For positional rules affecting just the children, walk the affected
+siblings directly while the parent is held. All potentially affected
+siblings are still visited. Ordinary invalidation can return early when
+the requested validity and the computed-style invalidation flag are both
+already set. A computed-style read can clear that flag independently.
+Renderer changes, reparenting and layer updates still run their own
+invalidation work.
+
+[Moving 1,500 elements](../tools/bench/pages/positional-edits.html) in
+80 alternating pairs of Linux x86-64 WPE browsers showed a drop from
+30.0 to 28.3 ms for forward positional selectors, 28.8 to 26.8 ms for backward selectors
+and 33.5 to 31.5 ms for selectors on descendants. These are mean
+main-thread CPU times for the mutation, each sample the median of nine
+runs after warmup. The plain control was 7.9 to 8.0 ms. The direction
+of the three improvements agreed with a separate 40-pair run. A further
+12,474 computed-style records matched across edits, including changes to
+hidden content and shadow trees.
+
 ## 29 December 2026 — Collapsed table borders
 
 When several boxes share a border, choosing the winning width can

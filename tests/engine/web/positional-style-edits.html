@@ -1,0 +1,70 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>FAIL</title>
+<body>
+<script>
+"use strict";
+function check(root) {
+    root.innerHTML = `<style>
+        i:nth-child(odd) {opacity:.6}
+        i:nth-last-child(3n) {padding-left:3px}
+        i:nth-child(even) b {margin-left:1px}
+        i:nth-last-child(odd) b {margin-right:2px}
+    </style><section></section>`;
+    const parent = root.querySelector("section");
+    parent.innerHTML = "<i><b></b></i> text <!-- gap -->".repeat(24);
+    function verify() {
+        const items = parent.children;
+        for (let i = 0; i < items.length; ++i) {
+            const style = getComputedStyle(items[i]);
+            const child = getComputedStyle(items[i].firstElementChild);
+            const fromEnd = items.length - i;
+            if (style.opacity !== (i % 2 ? "1" : "0.6")
+                || style.paddingLeft !== (fromEnd % 3 ? "0px" : "3px")
+                || child.marginLeft !== (i % 2 ? "1px" : "0px")
+                || child.marginRight !== (fromEnd % 2 ? "2px" : "0px"))
+                throw new Error("Incorrect position at " + i + "/" + items.length);
+        }
+    }
+    verify();
+    const fragment = document.createDocumentFragment();
+    for (let i = 0; i < 11; ++i)
+        fragment.append(i % 2 ? parent.firstElementChild : parent.lastElementChild);
+    verify();
+    parent.insertBefore(fragment, parent.children[3]);
+    parent.children[5].style.color = "blue";
+    parent.children[1].remove();
+    verify();
+    parent.style.display = "none";
+    parent.firstElementChild.remove();
+    void getComputedStyle(parent.firstElementChild).opacity;
+    parent.lastElementChild.remove();
+    void getComputedStyle(parent.firstElementChild).opacity;
+    parent.style.display = "";
+    verify();
+
+    root.innerHTML = `<style>
+        i:nth-child(odd) { opacity: .6 }
+        i:nth-last-child(odd) { padding-left: 3px }
+    </style><section></section>`;
+    const row = root.querySelector("section");
+    row.innerHTML = "<i></i><!-- gap -->text".repeat(9);
+    void row.offsetWidth;
+    row.firstElementChild.remove();
+    row.lastElementChild.remove();
+    row.lastElementChild.remove();
+    row.prepend(document.createElement("i"));
+    for (let i = 0; i < row.children.length; ++i) {
+        const style = getComputedStyle(row.children[i]);
+        if (style.opacity !== (i % 2 ? "1" : "0.6") || style.paddingLeft !== (i % 2 ? "0px" : "3px"))
+            throw new Error("Incorrect child style at " + i);
+    }
+}
+try {
+    check(document.body);
+    check(document.body.appendChild(document.createElement("div")).attachShadow({mode:"open"}));
+    document.title = "PASS";
+} catch (error) {
+    document.title = "FAIL " + error.message;
+}
+</script>
