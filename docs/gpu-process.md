@@ -622,15 +622,16 @@ checks in the original tab. This also worked with drawing in progress.
 After a 25-second suspension, resuming the GPU process let the worker
 draw again without reporting a spurious loss.
 
-**Displaying a CPU canvas.** With remote compositing, the web process can
-hand a CPU canvas to the compositor at canvas resolution. Skia shares a
+**Displaying a CPU canvas.** The web process can hand a CPU canvas to
+the compositor at canvas resolution. Skia shares a
 snapshot until the next write. This saves repainting the canvas into page
 tiles at the display scale. Script still draws and reads locally. Try
-`SUMMIT_CANVAS_CPU_LAYER=0` to compare with tile painting, or `=1` to try
-the same path with a local compositor.
+`SUMMIT_CANVAS_CPU_LAYER=0` to compare with tile painting.
 
-This is for HTML canvases that requested `willReadFrequently` or moved to
-the CPU after repeated reads (#798). The canvas has to meet the acceleration
+Both compositors can keep a layer when repeated reads move an HTML canvas
+to the CPU (#798). See [the measurements](performance.md#keeping-a-layer-when-a-canvas-moves).
+The remote compositor also uses a layer for `willReadFrequently`. Set
+`SUMMIT_CANVAS_CPU_LAYER=1` to try this locally too. The canvas has to meet the acceleration
 area threshold and fit in 4096 pixels on a side and 4 megapixels in all
 (16 MiB at four bytes per pixel). It must be 8-bit sRGB at scale 1. The
 page painter handles explicit image scaling modes such as `pixelated`,

@@ -78,6 +78,15 @@ SUMMIT_CANVAS_SMALL_CPU_LAYER=2 and SUMMIT_CANVAS_READ_LOG=1.
 For --small-canvas, open tests/fixtures/gpu/small-grid.html with
 SUMMIT_CANVAS_SMALL_CPU_LAYER=1 and SUMMIT_CANVAS_READ_LOG=1. Make the
 view at least 920 by 520 CSS pixels.
+For --read-frames open tests/fixtures/gpu/canvas-read-frames.html in a
+fresh process with SUMMIT_CANVAS_READ_LOG=1 and accelerated canvases.
+Keep the window visible for 1,020 frames (17 seconds at 60 Hz). Repeat
+with ?worker for a dedicated worker. Add --require-cpu-layer to this
+or --whole-reads to check the display layer after each move. Workers
+must never allocate an HTML canvas layer.
+For --whole-reads open tests/fixtures/gpu/canvas-whole-reads.html in a
+fresh process with SUMMIT_CANVAS_READ_LOG=1, accelerated canvases and
+the default canvas noise protection.
 For --readback-rects, open tests/fixtures/gpu/readback-rects.html with
 SUMMIT_GPU_PROCESS_COMPOSITING=1 and SUMMIT_GPU_PROCESS_DIRECT_PRESENT=0.
 Use a view at least 864 × 420 CSS pixels. With SUMMIT_GPU_DISPLAY_TRACE=1
@@ -148,6 +157,10 @@ def check(options):
         fixture = 'tiny-grid.html'
     elif options.small_canvas:
         fixture = 'small-grid.html'
+    elif options.read_frames:
+        fixture = 'canvas-read-frames.html'
+    elif options.whole_reads:
+        fixture = 'canvas-whole-reads.html'
     elif options.readback_rects:
         fixture = 'readback-rects.html'
     elif options.svg_text:
@@ -168,9 +181,25 @@ def check(options):
             raise SystemExit(text_of(result))
         return result
 
+    def check_canvas_moves(page, first, last, expected):
+        trace = text_of(call('logs', filter='is drawn on the CPU now'))
+        if options.require_cpu_layer:
+            worker = 'worker' in parse_qs(urlsplit(page['url']).query, keep_blank_values=True)
+            layers = text_of(call('logs', filter='a CPU canvas of'))
+        for width in range(first, last + 1):
+            message = f'a canvas of {width} x 480 that is read often is drawn on the CPU now'
+            count = trace.count(message)
+            if count != int(width in expected):
+                raise SystemExit(f'Expected {int(width in expected)} moves for {width} x 480, saw {count}')
+            if options.require_cpu_layer:
+                message = f'a CPU canvas of {width} x 480 has its own layer'
+                wanted = width in expected and not worker
+                if (message in layers) != wanted:
+                    raise SystemExit(f'Unexpected layer choice for {width} x 480, expected layer={wanted}')
+
     def wait_for(title, expected, stripes=None, native_grid=False):
         titles = (title,) if isinstance(title, str) else title
-        deadline = time.monotonic() + 25
+        deadline = time.monotonic() + (90 if options.read_frames else 25)
         actual = []
         while time.monotonic() < deadline:
             tabs = json.loads(text_of(call('tabs')))
@@ -531,6 +560,16 @@ def check(options):
                 call('evaluate', tab=page['id'], expression='document.querySelector("button").click()')
         print(f"Web process {page['webProcess']} presented 30 small animated canvases through two resizes")
         return
+    if options.read_frames:
+        page = wait_for('PASS', None)
+        check_canvas_moves(page, 780, 785, (782, 783, 785))
+        print(f"Web process {page['webProcess']} passed {fixture}")
+        return
+    if options.whole_reads:
+        page = wait_for('PASS', None)
+        check_canvas_moves(page, 800, 807, (802, 803))
+        print(f"Web process {page['webProcess']} passed {fixture}")
+        return
     if options.readback_rects:
         positions = [(48 * col + x, 42 * row + y) for row in range(10) for col in range(18)
                      for x, y in [(24, 21), (32, 39)]]
@@ -763,6 +802,10 @@ if __name__ == '__main__':
                        help='check 320 canvases through resizes and changes of style')
     group.add_argument('--small-canvas', action='store_true',
                        help='check layer promotion on a page of small animated canvases')
+    group.add_argument('--read-frames', action='store_true',
+                       help='check that reads are counted per rendering update')
+    group.add_argument('--whole-reads', action='store_true',
+                       help='check the switch to CPU drawing after repeated full canvas reads')
     group.add_argument('--readback-rects', action='store_true',
                        help='check the old and new positions of layers read back in rectangles')
     group.add_argument('--svg-text', action='store_true',
@@ -776,7 +819,7 @@ if __name__ == '__main__':
     group.add_argument('--cpu-canvas', action='store_true',
                        help='check migration, direct presentation and pixelated scaling')
     parser.add_argument('--require-cpu-layer', action='store_true',
-                        help='with --raster-loss, require CPU layer presentation before the reset')
+                        help='check CPU layers with --raster-loss, --read-frames or --whole-reads')
     parser.add_argument('--require-bitmap-conversion', action='store_true',
                         help='require direct WebGL or WebGPU bitmap conversion')
     parser.add_argument('--after-gpu-restart', action='store_true',
@@ -819,6 +862,6 @@ if __name__ == '__main__':
         parser.error('--require-shared-texture needs --webgl-frames, --webgl-colors, --webgl-edges or --worker-held')
     if options.require_bitmap_conversion and not (options.webgl_packing or options.webgl_colors or options.webgl_edges or options.webgpu_frames):
         parser.error('--require-bitmap-conversion needs --webgl-packing, --webgl-colors, --webgl-edges or --webgpu-frames')
-    if options.require_cpu_layer and not options.raster_loss:
-        parser.error('--require-cpu-layer needs --raster-loss')
+    if options.require_cpu_layer and not (options.raster_loss or options.read_frames or options.whole_reads):
+        parser.error('--require-cpu-layer needs --raster-loss, --read-frames or --whole-reads')
     check(options)

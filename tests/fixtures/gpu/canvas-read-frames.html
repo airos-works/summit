@@ -1,0 +1,65 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Canvas read frequency</title>
+<style>body { margin: 0; } canvas { width: 240px; height: 150px; }</style>
+<pre>Checking animation frames</pre>
+<script>
+// SUMMIT_CANVAS_READ_LOG=1 identifies each case by its width.
+// Only the sustained reads (782, 785) and single burst (783) should move.
+// Add ?worker for OffscreenCanvas on a dedicated worker's animation timer.
+async function exercise() {
+    const totals = [0, 0, 0, 0, 0, 0];
+    const worker = typeof document === 'undefined';
+    const contexts = totals.map((_, i) => {
+        const width = 780 + i;
+        const canvas = worker ? new OffscreenCanvas(width, 480) :
+            Object.assign(document.createElement('canvas'), { width, height: 480 });
+        if (!worker)
+            document.body.append(canvas);
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#00ff00';
+        ctx.fillRect(0, 0, width, 480);
+        return ctx;
+    });
+    function read(i, count) {
+        for (let n = 0; n < count; ++n) {
+            const data = contexts[i].getImageData(11, 12, 1, 1).data;
+            if (data[0] || data[1] !== 255 || data[2] || data[3] !== 255)
+                throw new Error('Changed pixel on canvas ' + i + ' after ' + totals[i] + ' reads');
+            ++totals[i];
+        }
+    }
+    for (let frame = 0; frame < 1020; ++frame) {
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        read(0, 1);
+        // Nine heavy frames, a gap and ten more. There must be no
+        // migration on the tenth frame after the gap.
+        if (frame < 20 && frame !== 9)
+            read(1, 100);
+        if (frame < 11) {
+            read(2, 10);
+            read(5, 50);
+        }
+        if (!frame)
+            read(3, 1000);
+        if (frame === 2)
+            read(4, 900);
+        if (!worker && !(frame % 60))
+            document.querySelector('pre').textContent = 'Frame ' + frame;
+    }
+    return totals;
+}
+function done(result) {
+    document.querySelector('pre').textContent = JSON.stringify(result);
+    document.title = Array.isArray(result) ? 'PASS' : 'FAIL';
+}
+if (new URLSearchParams(location.search).has('worker')) {
+    const code = exercise.toString() + ';exercise().then(result => postMessage(result), e => postMessage(String(e)));';
+    const url = URL.createObjectURL(new Blob([code], {type: 'text/javascript'}));
+    const worker = new Worker(url);
+    URL.revokeObjectURL(url);
+    worker.onmessage = event => done(event.data);
+    worker.onerror = event => done(event.message);
+} else
+    exercise().then(done, error => done(String(error)));
+</script>

@@ -50655,6 +50655,82 @@ index 0000000000000000000000000000000000000000..a58d126041309ec9ef4d8cceefad4482
 +    Path2D? path = null;
 +    CanvasFillRule fillRule = "nonzero";
 +};
+diff --git a/Source/WebCore/html/canvas/CanvasReadbacksSummit.h b/Source/WebCore/html/canvas/CanvasReadbacksSummit.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..0fa7fa95d0568cf861b961a1b2f0103fade0c9a9
+--- /dev/null
++++ b/Source/WebCore/html/canvas/CanvasReadbacksSummit.h
+@@ -0,0 +1,70 @@
++/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#pragma once
++
++#if USE(SUMMIT)
++
++#include <algorithm>
++#include <cstdint>
++
++namespace WebCore {
++
++// Decide from the commands alone. Elapsed GPU time would let the same
++// canvas move at different points on different runs (#798, #475).
++struct CanvasReadbacksSummit {
++    bool recordRead(uint64_t currentFrame, double canvasPixels, bool transfersWholeCanvas)
++    {
++        if (!counting || frame != currentFrame) {
++            // A skipped frame ends the sequence, even after a heavy one.
++            bool consecutive = counting && currentFrame == frame + 1;
++            heavyFrames = consecutive && readsOutweighDrawing(canvasPixels) ? heavyFrames + 1 : 0;
++            frame = currentFrame;
++            reads = 0;
++            wholeReads = 0;
++            draws = 0;
++            simpleFills = 0;
++            area = 0;
++            counting = true;
++        }
++        ++reads;
++        if (transfersWholeCanvas)
++            ++wholeReads;
++        return heavyFrames >= 10 || (reads >= 1000 && readsOutweighDrawing(canvasPixels));
++    }
++
++    bool readsOutweighDrawing(double canvasPixels) const
++    {
++        constexpr unsigned minimumReads = 8;
++        if (reads < minimumReads)
++            return false;
++
++        // Estimate the GPU wait and the extra cost of drawing on the
++        // CPU, in microseconds. Charge for both calls and pixel area.
++        double waiting = reads * 250.;
++        double drawing = draws * 20. + area / 1000;
++        if (wholeReads >= minimumReads) {
++            // A protected read can require a read, a write and another
++            // read. A remote buffer also transfers pixels. Allow 3 ns
++            // per pixel (1.15 ms at 800 x 480) for repeated full reads.
++            // Keep the area charge for a plain fill but count 1 us of
++            // setup instead of the 20 us used for a path or text.
++            waiting += wholeReads * 0.003 * canvasPixels;
++            drawing -= 19. * std::min(draws, simpleFills);
++        }
++        return waiting > 2 * drawing;
++    }
++
++    uint64_t frame { 0 };
++    unsigned reads { 0 };
++    unsigned wholeReads { 0 };
++    unsigned draws { 0 };
++    unsigned simpleFills { 0 };
++    double area { 0 };
++    unsigned heavyFrames { 0 };
++    bool counting { false };
++    bool moved { false };
++};
++
++} // namespace WebCore
++
++#endif
 diff --git a/Source/WebCore/html/canvas/CanvasRenderingContext2D.cpp b/Source/WebCore/html/canvas/CanvasRenderingContext2D.cpp
 index b92a6e6c53b6d12c0afccd78515f0e56308e9c33..07d470209ee9b6511ac7a7ea6459e99bc8d2a40f 100644
 --- a/Source/WebCore/html/canvas/CanvasRenderingContext2D.cpp
@@ -50854,7 +50930,7 @@ index 8ff191742b76ebcf8ba82da106a1e989ab5101a2..1bced4d17e710220e0fd962ab9cceaa8
      undefined setStrokeColor(DOMString color, optional unrestricted float alpha);
      undefined setStrokeColor(unrestricted float grayLevel, optional unrestricted float alpha = 1);
 diff --git a/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp b/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp
-index 6af38af0e55bd9bab6f5043525c371f79b3396e5..4fe3a1d38d4a1ee82d1292d310f06a950491a932 100644
+index 6af38af0e55bd9bab6f5043525c371f79b3396e5..6374bc7a7296efa6ebcb620385bd3df1ee8b9e34 100644
 --- a/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp
 +++ b/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp
 @@ -32,6 +32,16 @@
@@ -50874,7 +50950,13 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..4fe3a1d38d4a1ee82d1292d310f06a95
  
  #include "ApplyImageDevicePixelRatio.h"
  #include "BitmapImage.h"
-@@ -66,7 +76,12 @@
+@@ -63,10 +73,18 @@
+ #include "ColorSerialization.h"
+ #include "DOMMatrix.h"
+ #include "DOMMatrix2DInit.h"
++#if USE(SUMMIT) && ENABLE(OFFSCREEN_CANVAS_IN_WORKERS)
++#include "DedicatedWorkerGlobalScope.h"
++#endif
  #include "Document.h"
  #include "DocumentPage.h"
  #include "DocumentQuirks.h"
@@ -50887,7 +50969,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..4fe3a1d38d4a1ee82d1292d310f06a95
  #include "FloatQuad.h"
  #include "FontCascadeFonts.h"
  #include "FontCascadeInlines.h"
-@@ -114,6 +129,7 @@
+@@ -114,6 +132,7 @@
  #include <JavaScriptCore/ConsoleTypes.h>
  #include <numbers>
  #include <wtf/CheckedArithmetic.h>
@@ -50895,7 +50977,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..4fe3a1d38d4a1ee82d1292d310f06a95
  #include <wtf/NeverDestroyed.h>
  #include <wtf/TZoneMallocInlines.h>
  #include <wtf/text/MakeString.h>
-@@ -126,6 +142,17 @@ using namespace HTMLNames;
+@@ -126,6 +145,17 @@ using namespace HTMLNames;
  
  WTF_MAKE_TZONE_ALLOCATED_IMPL(CanvasRenderingContext2DBase);
  
@@ -50913,7 +50995,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..4fe3a1d38d4a1ee82d1292d310f06a95
  static constexpr InterpolationQuality defaultInterpolationQuality = InterpolationQuality::Low;
  
  static constexpr ImageSmoothingQuality defaultSmoothingQuality = ImageSmoothingQuality::Low;
-@@ -286,10 +313,27 @@ CanvasRenderingContext2DBase::CanvasRenderingContext2DBase(CanvasBase& canvas, C
+@@ -286,10 +316,27 @@ CanvasRenderingContext2DBase::CanvasRenderingContext2DBase(CanvasBase& canvas, C
  #endif
  {
      ASSERT(is2dBase());
@@ -50941,7 +51023,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..4fe3a1d38d4a1ee82d1292d310f06a95
      stopRecordingForPrinting();
      m_unrealizedSaveCount = 0;
      size_t restoreCount = m_stateStack.size() - 1;
-@@ -311,6 +355,11 @@ bool CanvasRenderingContext2DBase::isAccelerated() const
+@@ -311,6 +358,11 @@ bool CanvasRenderingContext2DBase::isAccelerated() const
  
  RefPtr<ImageBuffer> CanvasRenderingContext2DBase::surfaceBufferToImageBuffer(SurfaceBuffer)
  {
@@ -50953,20 +51035,28 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..4fe3a1d38d4a1ee82d1292d310f06a95
      return buffer();
  }
  
-@@ -332,8 +381,117 @@ bool CanvasRenderingContext2DBase::isSurfaceBufferTransparentBlack(SurfaceBuffer
+@@ -332,8 +384,125 @@ bool CanvasRenderingContext2DBase::isSurfaceBufferTransparentBlack(SurfaceBuffer
      return !m_hasCreatedImageBuffer;
  }
  
 +#if USE(SUMMIT) && USE(SKIA) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
-+static bool useCPUDisplayLayersSummit()
++static bool useCPUDisplayLayersSummit(bool moved = false)
 +{
-+    static const bool enabled = [] {
-+        const char* value = std::getenv("SUMMIT_CANVAS_CPU_LAYER");
-+        if (!value)
-+            value = std::getenv("SUMMIT_GPU_PROCESS_COMPOSITING");
++    static const std::optional<bool> forced = []() -> std::optional<bool> {
++        if (const char* value = std::getenv("SUMMIT_CANVAS_CPU_LAYER"))
++            return !std::strcmp(value, "1");
++        return std::nullopt;
++    }();
++    if (forced)
++        return *forced;
++    static const bool remote = [] {
++        const char* value = std::getenv("SUMMIT_GPU_PROCESS_COMPOSITING");
 +        return value && !std::strcmp(value, "1");
 +    }();
-+    return enabled;
++    // A read-intensive canvas that leaves the GPU can keep its own
++    // layer. Repainting the surrounding tiles at display scale would
++    // otherwise cost more CPU than the readbacks saved (#475, #798).
++    return remote || moved;
 +}
 +
 +// Only HTML canvas elements on the main thread can acquire a slot. A
@@ -51071,7 +51161,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..4fe3a1d38d4a1ee82d1292d310f06a95
      if (RefPtr buffer = this->buffer())
          return buffer->layerContentsDisplayDelegate();
      return nullptr;
-@@ -353,6 +511,9 @@ void CanvasRenderingContext2DBase::flushDeferredOperations()
+@@ -353,6 +522,9 @@ void CanvasRenderingContext2DBase::flushDeferredOperations()
      m_hasDeferredOperations = false;
      if (RefPtr buffer = this->buffer())
          buffer->flushDrawingContextAsync();
@@ -51081,7 +51171,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..4fe3a1d38d4a1ee82d1292d310f06a95
  }
  
  bool CanvasRenderingContext2DBase::drawRecordingForPrinting(GraphicsContext& context, const FloatRect& destination)
-@@ -402,6 +563,10 @@ void CanvasRenderingContext2DBase::reset()
+@@ -402,6 +574,10 @@ void CanvasRenderingContext2DBase::reset()
  
  void CanvasRenderingContext2DBase::clearContentsFromLayer()
  {
@@ -51092,7 +51182,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..4fe3a1d38d4a1ee82d1292d310f06a95
      if (RefPtr buffer = m_buffer)
          buffer->releaseLayerContentsDisplayDelegate();
  }
-@@ -415,6 +580,9 @@ void CanvasRenderingContext2DBase::didUpdateCanvasSizeProperties(bool sizeChange
+@@ -415,6 +591,9 @@ void CanvasRenderingContext2DBase::didUpdateCanvasSizeProperties(bool sizeChange
      for (size_t i = 0; i < restoreCount; ++i)
          restore();
      m_stateStack.first() = State();
@@ -51102,7 +51192,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..4fe3a1d38d4a1ee82d1292d310f06a95
      m_path.clear();
      m_hasInvertibleTransform = state().transformInverse.has_value();
      m_bufferNativeImage = nullptr;
-@@ -422,6 +590,10 @@ void CanvasRenderingContext2DBase::didUpdateCanvasSizeProperties(bool sizeChange
+@@ -422,6 +601,10 @@ void CanvasRenderingContext2DBase::didUpdateCanvasSizeProperties(bool sizeChange
      m_hasDeferredOperations = false;
      clearAccumulatedDirtyRect();
      if (sizeChanged) {
@@ -51113,7 +51203,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..4fe3a1d38d4a1ee82d1292d310f06a95
          m_hasCreatedImageBuffer = false;
          if (m_buffer) {
  #if ASSERT_ENABLED
-@@ -1625,10 +1797,79 @@ void CanvasRenderingContext2DBase::clipInternal(const Path& path, CanvasFillRule
+@@ -1625,10 +1808,79 @@ void CanvasRenderingContext2DBase::clipInternal(const Path& path, CanvasFillRule
          return;
  
      realizeSaves();
@@ -51193,7 +51283,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..4fe3a1d38d4a1ee82d1292d310f06a95
  void CanvasRenderingContext2DBase::beginCompositeLayer()
  {
  #if !USE(CAIRO)
-@@ -1738,6 +1979,14 @@ void CanvasRenderingContext2DBase::clearRect(double x, double y, double width, d
+@@ -1738,6 +1990,14 @@ void CanvasRenderingContext2DBase::clearRect(double x, double y, double width, d
          }
          context->setCompositeOperation(CompositeOperator::SourceOver);
      }
@@ -51208,7 +51298,21 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..4fe3a1d38d4a1ee82d1292d310f06a95
      context->clearRect(rect);
      if (saved)
          context->restore();
-@@ -3102,6 +3351,13 @@ void CanvasRenderingContext2DBase::willUpdateContents(GraphicsContext& context,
+@@ -1795,6 +2055,13 @@ void CanvasRenderingContext2DBase::fillRect(double x, double y, double width, do
+         c->fillRect(rect);
+     } else {
+         willUpdateContents(targetSwitcher ? targetSwitcher->expandedBounds() : rect);
++#if USE(SUMMIT)
++        // Only track the cheaper draw type during a full read workload.
++        if (m_readBacks.wholeReads && !m_readBacks.moved && !targetSwitcher && !state().fillStyle.isGradientOrPattern()
++            && !state().hasClip && !shouldDrawShadows() && state().transform.isIdentity()
++            && state().globalAlpha == 1 && state().globalComposite == CompositeOperator::SourceOver && state().globalBlend == BlendMode::Normal)
++            ++m_readBacks.simpleFills;
++#endif
+         c->fillRect(rect);
+     }
+ }
+@@ -3102,6 +3369,13 @@ void CanvasRenderingContext2DBase::willUpdateContents(GraphicsContext& context,
  {
      ASSERT(&context == effectiveDrawingContext());
      invalidateCachedContents(options);
@@ -51222,7 +51326,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..4fe3a1d38d4a1ee82d1292d310f06a95
  
      m_hasDeferredOperations = true;
  
-@@ -3141,10 +3397,37 @@ void CanvasRenderingContext2DBase::willUpdateContents(GraphicsContext& context,
+@@ -3141,10 +3415,37 @@ void CanvasRenderingContext2DBase::willUpdateContents(GraphicsContext& context,
          if (context.shouldAntialias())
              dirtyRect.inflate(1);
  #if USE(COORDINATED_GRAPHICS)
@@ -51261,7 +51365,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..4fe3a1d38d4a1ee82d1292d310f06a95
  #else
          m_dirtyRect.unite(dirtyRect);
  #endif
-@@ -3203,10 +3486,118 @@ AffineTransform CanvasRenderingContext2DBase::baseTransform() const
+@@ -3203,10 +3504,118 @@ AffineTransform CanvasRenderingContext2DBase::baseTransform() const
  
  void CanvasRenderingContext2DBase::prepareForDisplay()
  {
@@ -51380,7 +51484,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..4fe3a1d38d4a1ee82d1292d310f06a95
  bool CanvasRenderingContext2DBase::hasDrawableContent() const
  {
      RefPtr canvas = dynamicDowncast<HTMLCanvasElement>(canvasBase());
-@@ -3215,6 +3606,48 @@ bool CanvasRenderingContext2DBase::hasDrawableContent() const
+@@ -3215,6 +3624,48 @@ bool CanvasRenderingContext2DBase::hasDrawableContent() const
  
  bool CanvasRenderingContext2DBase::delegatesDisplay() const
  {
@@ -51390,7 +51494,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..4fe3a1d38d4a1ee82d1292d310f06a95
 +        // at its own resolution. Avoid painting the same pixels into page
 +        // tiles at the page scale on each frame (#475, #798).
 +        bool smallLayer = m_smallCanvasFramesSummit == smallCanvasFramesForLayerSummit;
-+        if (!useCPUDisplayLayersSummit() || (!smallLayer && !m_readBacks.moved && !willReadFrequently()))
++        if (!useCPUDisplayLayersSummit(m_readBacks.moved) || (!smallLayer && !m_readBacks.moved && !willReadFrequently()))
 +            return false;
 +        RefPtr canvas = dynamicDowncast<HTMLCanvasElement>(canvasBase());
 +        if (!canvas)
@@ -51429,17 +51533,17 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..4fe3a1d38d4a1ee82d1292d310f06a95
  #if !USE(SKIA)
      // FIXME: Delegate display of all accelerated 2D canvases.
      if (!hasDrawableContent())
-@@ -3387,6 +3820,9 @@ ExceptionOr<Ref<ImageData>> CanvasRenderingContext2DBase::getImageData(int sx, i
+@@ -3387,6 +3838,9 @@ ExceptionOr<Ref<ImageData>> CanvasRenderingContext2DBase::getImageData(int sx, i
              return imageData.releaseNonNull();
      }
  
 +#if USE(SUMMIT)
-+    const_cast<CanvasRenderingContext2DBase&>(*this).willReadBack();
++    const_cast<CanvasRenderingContext2DBase&>(*this).willReadBack(imageDataRect);
 +#endif
      RefPtr<ImageBuffer> buffer = protect(canvasBase())->makeRenderingResultsAvailable();
      if (!buffer)
          return ImageData::create(imageDataRect.width(), imageDataRect.height(), m_settings.colorSpace, settings);
-@@ -3629,7 +4065,19 @@ void CanvasRenderingContext2DBase::drawTextUnchecked(const TextRun& textRun, dou
+@@ -3629,7 +4083,19 @@ void CanvasRenderingContext2DBase::drawTextUnchecked(const TextRun& textRun, dou
          return fonts->getOrCreateCachedShapedText(textRun, fontCascade, 0, std::nullopt, ForTextEmphasis::No);
      }();
  
@@ -51459,7 +51563,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..4fe3a1d38d4a1ee82d1292d310f06a95
  
      bool useMaxWidth = maxWidth && maxWidth.value() < fontWidth;
      float width = useMaxWidth ? maxWidth.value() : fontWidth;
-@@ -3670,6 +4118,21 @@ void CanvasRenderingContext2DBase::drawTextUnchecked(const TextRun& textRun, dou
+@@ -3670,6 +4136,21 @@ void CanvasRenderingContext2DBase::drawTextUnchecked(const TextRun& textRun, dou
      }
  
      auto drawText = [&](GraphicsContext& context, const FloatPoint& point) {
@@ -51481,7 +51585,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..4fe3a1d38d4a1ee82d1292d310f06a95
          if (cachedShapedText) {
              const auto& glyphBuffer = cachedShapedText->textShapingResult.glyphBuffer;
              if (!cachedShapedText->textShapingResult.glyphBuffer.isEmpty()) {
-@@ -3849,6 +4312,33 @@ Ref<TextMetrics> CanvasRenderingContext2DBase::measureTextInternal(const TextRun
+@@ -3849,6 +4330,33 @@ Ref<TextMetrics> CanvasRenderingContext2DBase::measureTextInternal(const TextRun
      metrics->setActualBoundingBoxLeft(glyphOverflow.left - offset.x());
      metrics->setActualBoundingBoxRight(fontWidth + glyphOverflow.right + offset.x());
  
@@ -51515,7 +51619,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..4fe3a1d38d4a1ee82d1292d310f06a95
      return metrics;
  }
  
-@@ -4234,6 +4724,11 @@ bool CanvasRenderingContext2DBase::ensureBackingStore()
+@@ -4234,6 +4742,11 @@ bool CanvasRenderingContext2DBase::ensureBackingStore()
  {
      if (m_hasCreatedImageBuffer)
          return true;
@@ -51527,7 +51631,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..4fe3a1d38d4a1ee82d1292d310f06a95
      RefPtr buffer = allocateImageBuffer();
      if (!buffer)
          return false;
-@@ -4267,6 +4762,102 @@ ImageBuffer* CanvasRenderingContext2DBase::buffer() const
+@@ -4267,6 +4780,95 @@ ImageBuffer* CanvasRenderingContext2DBase::buffer() const
      return nullptr;
  }
  
@@ -51536,7 +51640,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..4fe3a1d38d4a1ee82d1292d310f06a95
 +// millisecond, however small it is. A canvas that is read many times a frame and
 +// not drawn much is faster on the CPU, as with willReadFrequently. The rule
 +// counts, it does not take the time: a page gets the same canvas every time.
-+void CanvasRenderingContext2DBase::willReadBack()
++void CanvasRenderingContext2DBase::willReadBack(const IntRect& sourceRect)
 +{
 +    static const bool enabled = [] {
 +        const char* value = std::getenv("SUMMIT_CANVAS_READ_RULE");
@@ -51546,36 +51650,29 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..4fe3a1d38d4a1ee82d1292d310f06a95
 +    if (!enabled || counts.moved || !isAccelerated())
 +        return;
 +
++    RefPtr executionContext = protect(canvasBase())->scriptExecutionContext();
 +    uint64_t frame = 0;
-+    if (RefPtr document = dynamicDowncast<Document>(protect(canvasBase())->scriptExecutionContext()); document && document->page())
++    if (RefPtr document = dynamicDowncast<Document>(executionContext.get()); document && document->page())
 +        frame = document->page()->renderingUpdateCount();
-+    else
-+        frame = static_cast<uint64_t>(MonotonicTime::now().secondsSinceEpoch().milliseconds() / 16);
-+
-+    static constexpr unsigned minimumReads = 8;
-+    static constexpr unsigned heavyFramesToMove = 10;
-+    static constexpr unsigned readsToMoveAtOnce = 1000;
-+    auto readsOutweighDrawing = [&] {
-+        // In microseconds: what the reads wait for, and what drawing costs more on
-+        // the CPU, a part for each call and a part for the area (1000 pixels each).
-+        double reads = counts.reads * 250.;
-+        double drawing = counts.draws * 20. + counts.area / 1000;
-+        return counts.reads >= minimumReads && reads > 2 * drawing;
-+    };
-+    if (!counts.counting || frame != counts.frame) {
-+        // A frame without a read ends the row too.
-+        bool follows = counts.counting && frame == counts.frame + 1;
-+        counts.heavyFrames = counts.counting && readsOutweighDrawing() ? counts.heavyFrames + 1 : 0;
-+        if (!follows)
-+            counts.heavyFrames = std::min(counts.heavyFrames, 1u);
-+        counts.frame = frame;
-+        counts.reads = 0;
-+        counts.draws = 0;
-+        counts.area = 0;
-+        counts.counting = true;
++    else {
++#if ENABLE(OFFSCREEN_CANVAS_IN_WORKERS)
++        if (RefPtr worker = dynamicDowncast<DedicatedWorkerGlobalScope>(executionContext.get()))
++            frame = worker->activeAnimationFrameSummit();
++#endif
++        // A worker can also draw outside animation callbacks. Keep
++        // those time intervals separate from animation frame numbers.
++        if (!frame)
++            frame = (uint64_t { 1 } << 63) | static_cast<uint64_t>(MonotonicTime::now().secondsSinceEpoch().milliseconds() / 16);
 +    }
-+    ++counts.reads;
-+    if (counts.heavyFrames < heavyFramesToMove && !(counts.reads >= readsToMoveAtOnce && readsOutweighDrawing()))
++
++    static const bool countTransfers = [] {
++        const char* value = std::getenv("SUMMIT_CANVAS_WHOLE_READS");
++        return !value || std::strcmp(value, "0");
++    }();
++    auto size = canvasBase().size();
++    bool transfersWholeCanvas = countTransfers && sourceRect == IntRect { { }, size }
++        && (canvasBase().havePendingCanvasNoiseInjection() || m_buffer->isRemoteImageBufferProxy());
++    if (!counts.recordRead(frame, size.unclampedArea(), transfersWholeCanvas))
 +        return;
 +
 +    // Only while nothing but the canvas and its current state has to be moved;
@@ -51630,7 +51727,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..4fe3a1d38d4a1ee82d1292d310f06a95
  RefPtr<ImageBuffer> CanvasRenderingContext2DBase::allocateImageBuffer() const
  {
      if (!protect(canvasBase())->validateArea())
-@@ -4275,6 +4866,10 @@ RefPtr<ImageBuffer> CanvasRenderingContext2DBase::allocateImageBuffer() const
+@@ -4275,6 +4877,10 @@ RefPtr<ImageBuffer> CanvasRenderingContext2DBase::allocateImageBuffer() const
      if (!scriptExecutionContext)
          return nullptr;
      RenderingMode renderingMode = !willReadFrequently() && protect(canvasBase())->shouldAccelerate() ? RenderingMode::Accelerated : RenderingMode::Unaccelerated;
@@ -51642,10 +51739,20 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..4fe3a1d38d4a1ee82d1292d310f06a95
          renderingMode = *renderingModeForTesting;
      return ImageBuffer::create(canvasBase().size(), renderingMode, RenderingPurpose::Canvas, 1, colorSpace(), pixelFormat(), scriptExecutionContext->graphicsClient());
 diff --git a/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.h b/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.h
-index 6408c69b79e7386736df0fbaf49cd4bd8d069d13..7ce828da1aa8cf34c8bc37d52b7582fabb59d52a 100644
+index 6408c69b79e7386736df0fbaf49cd4bd8d069d13..20bdaac9d1fcd685fa9d4f4d067da0035fea3049 100644
 --- a/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.h
 +++ b/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.h
-@@ -54,6 +54,7 @@
+@@ -34,6 +34,9 @@
+ #include "CanvasLineCap.h"
+ #include "CanvasLineJoin.h"
+ #include "CanvasPath.h"
++#if USE(SUMMIT)
++#include "CanvasReadbacksSummit.h"
++#endif
+ #include "CanvasRenderingContext.h"
+ #include "CanvasRenderingContext2DSettings.h"
+ #include "CanvasStyle.h"
+@@ -54,6 +57,7 @@
  #include "StyleFilter.h"
  #include "Timer.h"
  #include "TypedArrayPixelBuffer.h"
@@ -51653,7 +51760,7 @@ index 6408c69b79e7386736df0fbaf49cd4bd8d069d13..7ce828da1aa8cf34c8bc37d52b7582fa
  #include <wtf/ScopedLambda.h>
  #include <wtf/Vector.h>
  #include <wtf/text/WTFString.h>
-@@ -88,6 +89,27 @@ enum class CanvasFontStretch : uint8_t;
+@@ -88,6 +92,27 @@ enum class CanvasFontStretch : uint8_t;
  enum class CanvasFontVariantCaps : uint8_t;
  enum class CanvasTextRendering : uint8_t;
  
@@ -51681,7 +51788,7 @@ index 6408c69b79e7386736df0fbaf49cd4bd8d069d13..7ce828da1aa8cf34c8bc37d52b7582fa
  class CanvasRenderingContext2DBase : public CanvasRenderingContext, public CanvasPath {
      WTF_MAKE_TZONE_ALLOCATED(CanvasRenderingContext2DBase);
      friend class CanvasFilterContextSwitcher;
-@@ -99,8 +121,15 @@ public:
+@@ -99,8 +124,15 @@ public:
      virtual ~CanvasRenderingContext2DBase();
  
      bool isAccelerated() const;
@@ -51692,12 +51799,12 @@ index 6408c69b79e7386736df0fbaf49cd4bd8d069d13..7ce828da1aa8cf34c8bc37d52b7582fa
      bool hasDrawableContent() const;
      bool ensureBackingStore();
 +#if USE(SUMMIT)
-+    void willReadBack();
++    void willReadBack(const IntRect&);
 +#endif
  #if ENABLE(PIXEL_FORMAT_RGBA16F)
      bool isHDR() const final;
      void setDynamicRangeLimit(PlatformDynamicRangeLimit) final;
-@@ -350,6 +379,9 @@ public:
+@@ -350,6 +382,9 @@ public:
          Color shadowColor;
          double globalAlpha;
          AffineTransform transform;
@@ -51707,7 +51814,7 @@ index 6408c69b79e7386736df0fbaf49cd4bd8d069d13..7ce828da1aa8cf34c8bc37d52b7582fa
          std::optional<AffineTransform> transformInverse;
          Vector<double> lineDash;
          double lineDashOffset;
-@@ -405,6 +437,12 @@ protected:
+@@ -405,6 +440,12 @@ protected:
      static constexpr auto DefaultFontFamily = "sans-serif"_s;
  
      const State& state() const LIFETIME_BOUND { return m_stateStack.last(); }
@@ -51720,7 +51827,7 @@ index 6408c69b79e7386736df0fbaf49cd4bd8d069d13..7ce828da1aa8cf34c8bc37d52b7582fa
      void realizeSaves();
      State& modifiableState() LIFETIME_BOUND { ASSERT(!m_unrealizedSaveCount || m_stateStack.size() >= MaxSaveCount); return m_stateStack.last(); }
  
-@@ -620,6 +658,35 @@ private:
+@@ -620,6 +661,25 @@ private:
      const CanvasRenderingContext2DSettings m_settings;
      bool m_hasDeferredOperations { false };
      mutable bool m_hasCreatedImageBuffer { false };
@@ -51741,17 +51848,7 @@ index 6408c69b79e7386736df0fbaf49cd4bd8d069d13..7ce828da1aa8cf34c8bc37d52b7582fa
 +    bool m_hasQueuedContextLostStepsSummit { false };
 +#endif
 +#if USE(SUMMIT)
-+    // A canvas on the GPU that is read often is moved to the CPU, once (summit#798).
-+    struct ReadBacks {
-+        uint64_t frame { 0 };
-+        unsigned reads { 0 };
-+        unsigned draws { 0 };
-+        double area { 0 };
-+        unsigned heavyFrames { 0 };
-+        bool counting { false };
-+        bool moved { false };
-+    };
-+    ReadBacks m_readBacks;
++    CanvasReadbacksSummit m_readBacks;
 +#endif
  #if ENABLE(PIXEL_FORMAT_RGBA16F)
      const bool m_canStoreEDRContent;
@@ -61540,7 +61637,7 @@ index e334bd2ff7f0b9a74906f9caf23de63279d4c7b6..65950582bd2e3b0fc3a79b226720559c
      }
  
 diff --git a/Source/WebCore/page/Page.cpp b/Source/WebCore/page/Page.cpp
-index 5cf294c5d5d3bb19c2ecc681f2055b7e3e738d89..953b1df196861ca6a8d89f355b8f670a9a3276fc 100644
+index 5cf294c5d5d3bb19c2ecc681f2055b7e3e738d89..59876d13375d5a6305f3fec878076a8c9d281016 100644
 --- a/Source/WebCore/page/Page.cpp
 +++ b/Source/WebCore/page/Page.cpp
 @@ -93,6 +93,10 @@
@@ -61579,7 +61676,20 @@ index 5cf294c5d5d3bb19c2ecc681f2055b7e3e738d89..953b1df196861ca6a8d89f355b8f670a
  #include <wtf/text/MakeString.h>
  #include <wtf/text/StringHash.h>
  #include <wtf/text/TextStream.h>
-@@ -1893,8 +1901,17 @@ void Page::setPageScaleFactor(float scale, const IntPoint& origin, bool inStable
+@@ -531,6 +539,12 @@ Page::Page(PageConfiguration&& pageConfiguration)
+ #endif
+     , m_mediaSessionManagerFactory(WTF::move(pageConfiguration.mediaSessionManagerFactory))
+ {
++#if USE(SUMMIT)
++    // Canvas readback counts reads per rendering update (#798, #475).
++    // Without this the counter stays at zero outside WebKit tests,
++    // and 1,000 separate frames can look like one burst of reads.
++    startTrackingRenderingUpdates();
++#endif
+     updateTimerThrottlingState();
+ 
+     protect(pluginInfoProvider())->addPage(*this);
+@@ -1893,8 +1907,17 @@ void Page::setPageScaleFactor(float scale, const IntPoint& origin, bool inStable
              if (!delegatesScaling()) {
                  view->setNeedsLayoutAfterViewConfigurationChange();
  
@@ -61598,7 +61708,7 @@ index 5cf294c5d5d3bb19c2ecc681f2055b7e3e738d89..953b1df196861ca6a8d89f355b8f670a
  
                  // Transform change on RenderView doesn't trigger repaint on non-composited contents.
                  view->invalidateRect(IntRect(LayoutRect::infiniteRect()));
-@@ -2627,6 +2644,97 @@ void Page::enumerateLocalFrameGeometry(NOESCAPE const Function<void(LocalFrame&,
+@@ -2627,6 +2650,97 @@ void Page::enumerateLocalFrameGeometry(NOESCAPE const Function<void(LocalFrame&,
      });
  }
  
@@ -61696,7 +61806,7 @@ index 5cf294c5d5d3bb19c2ecc681f2055b7e3e738d89..953b1df196861ca6a8d89f355b8f670a
  // https://html.spec.whatwg.org/multipage/webappapis.html#update-the-rendering
  void Page::updateRendering()
  {
-@@ -2645,6 +2753,9 @@ void Page::updateRendering()
+@@ -2645,6 +2759,9 @@ void Page::updateRendering()
          return;
      }
  
@@ -61706,7 +61816,7 @@ index 5cf294c5d5d3bb19c2ecc681f2055b7e3e738d89..953b1df196861ca6a8d89f355b8f670a
      m_lastRenderingUpdateTimestamp = MonotonicTime::now();
      m_renderingUpdateIsScheduled = false;
  
-@@ -2653,6 +2764,7 @@ void Page::updateRendering()
+@@ -2653,6 +2770,7 @@ void Page::updateRendering()
          tracePoint(RenderingUpdateStart);
  
      layoutIfNeeded();
@@ -61714,7 +61824,7 @@ index 5cf294c5d5d3bb19c2ecc681f2055b7e3e738d89..953b1df196861ca6a8d89f355b8f670a
  
      auto runProcessingStep = [&](RenderingUpdateStep step, NOESCAPE const Function<void(Document&)>& perDocumentFunction) {
          m_renderingUpdateRemainingSteps.last().remove(step);
-@@ -2663,6 +2775,7 @@ void Page::updateRendering()
+@@ -2663,6 +2781,7 @@ void Page::updateRendering()
          if (RefPtr frame = document.frame())
              frame->loader().restoreScrollPositionAndViewStateNowIfNeeded();
      });
@@ -61722,7 +61832,7 @@ index 5cf294c5d5d3bb19c2ecc681f2055b7e3e738d89..953b1df196861ca6a8d89f355b8f670a
  
  #if ENABLE(ASYNC_SCROLLING)
      if (RefPtr scrollingCoordinator = this->scrollingCoordinator())
-@@ -2675,37 +2788,55 @@ void Page::updateRendering()
+@@ -2675,37 +2794,55 @@ void Page::updateRendering()
          protect(document.window())->freezeNowTimestamp();
          initialDocuments.append(document);
      });
@@ -61778,7 +61888,7 @@ index 5cf294c5d5d3bb19c2ecc681f2055b7e3e738d89..953b1df196861ca6a8d89f355b8f670a
  
  #if ENABLE(FULLSCREEN_API)
      runProcessingStep(RenderingUpdateStep::Fullscreen, [] (Document& document) {
-@@ -2714,35 +2845,42 @@ void Page::updateRendering()
+@@ -2714,35 +2851,42 @@ void Page::updateRendering()
  #else
      m_renderingUpdateRemainingSteps.last().remove(RenderingUpdateStep::Fullscreen);
  #endif
@@ -61823,7 +61933,7 @@ index 5cf294c5d5d3bb19c2ecc681f2055b7e3e738d89..953b1df196861ca6a8d89f355b8f670a
  
      runProcessingStep(RenderingUpdateStep::FocusFixup, [&] (Document& document) {
          if (RefPtr focusedElement = document.focusedElement()) {
-@@ -2752,32 +2890,39 @@ void Page::updateRendering()
+@@ -2752,32 +2896,39 @@ void Page::updateRendering()
              }
          }
      });
@@ -61863,7 +61973,7 @@ index 5cf294c5d5d3bb19c2ecc681f2055b7e3e738d89..953b1df196861ca6a8d89f355b8f670a
  
      for (auto& document : initialDocuments) {
          if (document && document->window())
-@@ -2791,14 +2936,22 @@ void Page::updateRendering()
+@@ -2791,14 +2942,22 @@ void Page::updateRendering()
  
      if (m_isTrackingRenderingUpdates)
          ++m_renderingUpdateCount;
@@ -61886,7 +61996,7 @@ index 5cf294c5d5d3bb19c2ecc681f2055b7e3e738d89..953b1df196861ca6a8d89f355b8f670a
  void Page::isolatedUpdateRendering()
  {
      LOG(EventLoop, "Page %p isolatedUpdateRendering()", this);
-@@ -2950,9 +3103,32 @@ void Page::finalizeRenderingUpdate(OptionSet<FinalizeRenderingUpdateFlags> flags
+@@ -2950,9 +3109,32 @@ void Page::finalizeRenderingUpdate(OptionSet<FinalizeRenderingUpdateFlags> flags
      renderingUpdateCompleted();
  }
  
@@ -61919,7 +62029,7 @@ index 5cf294c5d5d3bb19c2ecc681f2055b7e3e738d89..953b1df196861ca6a8d89f355b8f670a
  
      ASSERT(rootFrame.isRootFrame());
      ASSERT_WITH_MESSAGE(rootFrame.isMainFrame() || !rootFrame.document() || rootFrame.document()->backForwardCacheState() == Document::NotInBackForwardCache, "A cached local root must not stay in Page::rootFrames()");
-@@ -3993,8 +4169,42 @@ void Page::setIsVisible(bool isVisible)
+@@ -3993,8 +4175,42 @@ void Page::setIsVisible(bool isVisible)
      setActivityState(state);
  }
  
@@ -61962,7 +62072,7 @@ index 5cf294c5d5d3bb19c2ecc681f2055b7e3e738d89..953b1df196861ca6a8d89f355b8f670a
      // FIXME: The visibility state should be stored on the top-level document.
      // https://bugs.webkit.org/show_bug.cgi?id=116769
  
-@@ -5350,7 +5560,11 @@ void Page::configureLoggingChannel(const String& channelName, WTFLogChannelState
+@@ -5350,7 +5566,11 @@ void Page::configureLoggingChannel(const String& channelName, WTFLogChannelState
  
  #if USE(LIBWEBRTC)
          RefPtr localMainFrame = dynamicDowncast<LocalFrame>(m_mainFrame.get());
@@ -61975,7 +62085,7 @@ index 5cf294c5d5d3bb19c2ecc681f2055b7e3e738d89..953b1df196861ca6a8d89f355b8f670a
              webRTCProvider().setLoggingLevel(LogWebRTC.level);
  #endif
      }
-@@ -5427,6 +5641,20 @@ OptionSet<FilterRenderingMode> Page::preferredFilterRenderingModes(const Graphic
+@@ -5427,6 +5647,20 @@ OptionSet<FilterRenderingMode> Page::preferredFilterRenderingModes(const Graphic
          modes.add(FilterRenderingMode::Accelerated);
  #endif
  
@@ -61996,7 +62106,7 @@ index 5cf294c5d5d3bb19c2ecc681f2055b7e3e738d89..953b1df196861ca6a8d89f355b8f670a
      UNUSED_PARAM(context);
      UNUSED_PARAM(isRenderingSVGFilter);
  
-@@ -6395,8 +6623,15 @@ bool Page::requiresScriptTrackingPrivacyProtections(const URL& scriptURL) const
+@@ -6395,8 +6629,15 @@ bool Page::requiresScriptTrackingPrivacyProtections(const URL& scriptURL) const
          if (document->quirks().needsConsistentQueryParameterFilteringQuirkForScript(scriptURL))
              return true;
      }
@@ -62012,7 +62122,7 @@ index 5cf294c5d5d3bb19c2ecc681f2055b7e3e738d89..953b1df196861ca6a8d89f355b8f670a
  
      return chrome().client().requiresScriptTrackingPrivacyProtections(scriptURL, protect(mainFrameOrigin()));
  }
-@@ -6426,6 +6661,12 @@ void Page::applyWindowFeatures(const WindowFeatures& features)
+@@ -6426,6 +6667,12 @@ void Page::applyWindowFeatures(const WindowFeatures& features)
  
      // FIXME: We should reconcile the initialization of viewport arguments between iOS and non-IOS.
  #if !PLATFORM(IOS_FAMILY)
@@ -178054,6 +178164,38 @@ index fb8b4e59b2605f1010f814e48029f26b71ab1d8b..a01c7101693da3d70c77be4ca335cbce
      static bool isKnownAttribute(const QualifiedName& attributeName)
      {
          return findAccessor(attributeName);
+diff --git a/Source/WebCore/workers/DedicatedWorkerGlobalScope.cpp b/Source/WebCore/workers/DedicatedWorkerGlobalScope.cpp
+index 6339151cd15a8e820a1d8124030b38b9fe0273e6..2daf331b07967663d249bc02447463c73d4188c7 100644
+--- a/Source/WebCore/workers/DedicatedWorkerGlobalScope.cpp
++++ b/Source/WebCore/workers/DedicatedWorkerGlobalScope.cpp
+@@ -127,6 +127,13 @@ CallbackId DedicatedWorkerGlobalScope::requestAnimationFrame(Ref<RequestAnimatio
+     return m_workerAnimationController->requestAnimationFrame(WTF::move(callback));
+ }
+ 
++#if USE(SUMMIT)
++uint64_t DedicatedWorkerGlobalScope::activeAnimationFrameSummit() const
++{
++    return m_workerAnimationController ? m_workerAnimationController->activeAnimationFrameSummit() : 0;
++}
++#endif
++
+ void DedicatedWorkerGlobalScope::cancelAnimationFrame(CallbackId callbackId)
+ {
+     if (m_workerAnimationController)
+diff --git a/Source/WebCore/workers/DedicatedWorkerGlobalScope.h b/Source/WebCore/workers/DedicatedWorkerGlobalScope.h
+index bfb52afd442aa12404929494321a1504668c9c68..f335947e609190921ed947ea6795a483de79b62d 100644
+--- a/Source/WebCore/workers/DedicatedWorkerGlobalScope.h
++++ b/Source/WebCore/workers/DedicatedWorkerGlobalScope.h
+@@ -83,6 +83,9 @@ public:
+ #if ENABLE(OFFSCREEN_CANVAS_IN_WORKERS)
+     CallbackId requestAnimationFrame(Ref<RequestAnimationFrameCallback>&&);
+     void cancelAnimationFrame(CallbackId);
++#if USE(SUMMIT)
++    uint64_t activeAnimationFrameSummit() const;
++#endif
+ #endif
+ 
+ #if ENABLE(WEB_RTC)
 diff --git a/Source/WebCore/workers/Worker.cpp b/Source/WebCore/workers/Worker.cpp
 index 2861bb44c98237aa9332c5b3a99ce63f225cd76a..ad298a8fa947dff6a338a2d78c99cc29145a2bc1 100644
 --- a/Source/WebCore/workers/Worker.cpp
@@ -178083,6 +178225,58 @@ index 2861bb44c98237aa9332c5b3a99ce63f225cd76a..ad298a8fa947dff6a338a2d78c99cc29
      };
      m_contextProxy.startWorkerGlobalScope(scriptLoader->responseURL(), *sessionID, m_options.name, WTF::move(initializationData), scriptLoader->script(), contentSecurityPolicyResponseHeaders, m_shouldBypassMainWorldContentSecurityPolicy, scriptLoader->crossOriginEmbedderPolicy(), scriptLoader->ipAddressSpace(), m_workerCreationTime, referrerPolicy, m_options.type, m_options.credentials, m_runtimeFlags);
  
+diff --git a/Source/WebCore/workers/WorkerAnimationController.cpp b/Source/WebCore/workers/WorkerAnimationController.cpp
+index b8aa6583c0f53ea3b4d868b34e25d20a2e850a18..e436d73b1b266465bac15099c7e72bc6ed67e0b1 100644
+--- a/Source/WebCore/workers/WorkerAnimationController.cpp
++++ b/Source/WebCore/workers/WorkerAnimationController.cpp
+@@ -35,6 +35,9 @@
+ #include "RequestAnimationFrameCallback.h"
+ #include "WorkerGlobalScope.h"
+ #include <wtf/Ref.h>
++#if USE(SUMMIT)
++#include <wtf/SetForScope.h>
++#endif
+ 
+ namespace WebCore {
+ 
+@@ -135,6 +138,12 @@ void WorkerAnimationController::serviceRequestAnimationFrameCallbacks(DOMHighRes
+     // First, generate a list of callbacks to consider. Callbacks registered from this point
+     // on are considered only for the "next" frame, not this one.
+     CallbackList callbacks(m_animationCallbacks);
++#if USE(SUMMIT)
++    // All callbacks on this tick belong to one frame, even if a
++    // synchronous OffscreenCanvas read takes longer than 16 ms.
++    ++m_animationFrameSummit;
++    SetForScope inAnimationFrame(m_inAnimationFrameSummit, true);
++#endif
+ 
+     for (auto& callback : callbacks) {
+         if (callback->m_firedOrCancelled)
+diff --git a/Source/WebCore/workers/WorkerAnimationController.h b/Source/WebCore/workers/WorkerAnimationController.h
+index 660b047efd1df5364e53ce95b2d8a7418fd0b94e..09d6c41a9b74117123504d35fc4a8b9207448278 100644
+--- a/Source/WebCore/workers/WorkerAnimationController.h
++++ b/Source/WebCore/workers/WorkerAnimationController.h
+@@ -48,6 +48,9 @@ public:
+ 
+     unsigned requestAnimationFrame(Ref<RequestAnimationFrameCallback>&&);
+     void cancelAnimationFrame(unsigned);
++#if USE(SUMMIT)
++    uint64_t activeAnimationFrameSummit() const { return m_inAnimationFrameSummit ? m_animationFrameSummit : 0; }
++#endif
+ 
+     // ActiveDOMObject.
+     void ref() const final { ThreadSafeRefCountedAndCanMakeThreadSafeWeakPtr::ref(); }
+@@ -77,6 +80,10 @@ private:
+     DOMHighResTimeStamp m_lastAnimationFrameTimestamp { 0 };
+ 
+     bool m_savedIsActive { false };
++#if USE(SUMMIT)
++    uint64_t m_animationFrameSummit { 0 };
++    bool m_inAnimationFrameSummit { false };
++#endif
+ };
+ 
+ } // namespace WebCore
 diff --git a/Source/WebCore/workers/WorkerEventLoop.cpp b/Source/WebCore/workers/WorkerEventLoop.cpp
 index b130dc66c27654dca57ad9079f68ced99236463f..0245ccad5ab5acb90381952e8769621823b9631c 100644
 --- a/Source/WebCore/workers/WorkerEventLoop.cpp
