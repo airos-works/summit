@@ -59407,7 +59407,7 @@ index aa47c6b13c7bf2dae2d8a72dd97d39d1749ce063..ba9f1b2873f0600eb292a036b17446f6
  }
  
 diff --git a/Source/WebCore/page/IntersectionObserver.cpp b/Source/WebCore/page/IntersectionObserver.cpp
-index 88c1c3398bec5b1deee46b9191aec509520d6d58..e53d93fce20a460b5343c6a275b7e61bb6e9c2c4 100644
+index 88c1c3398bec5b1deee46b9191aec509520d6d58..c4cc69002a8888bc987b839cf0a1fc8768f04cf2 100644
 --- a/Source/WebCore/page/IntersectionObserver.cpp
 +++ b/Source/WebCore/page/IntersectionObserver.cpp
 @@ -258,6 +258,13 @@ void IntersectionObserver::resetPreviousThresholdIndexForTarget(const Element& t
@@ -59448,18 +59448,56 @@ index 88c1c3398bec5b1deee46b9191aec509520d6d58..e53d93fce20a460b5343c6a275b7e61b
      // Cache Document::isFullyActive() because it's expensive, and it's likely that observation
      // targets all belong to a handful of documents.
      auto isDocumentFullyActive = [cache = WeakHashMap<Document, bool, WeakPtrImplWithEventTargetData> { }] (const Document &document) mutable {
-@@ -635,8 +652,10 @@ auto IntersectionObserver::updateObservations(const Frame& hostFrame) -> NeedNot
+@@ -631,12 +648,34 @@ auto IntersectionObserver::updateObservations(const Frame& hostFrame) -> NeedNot
+         return isFullyActive;
+     };
+ 
++#if USE(SUMMIT)
++    // The first document is often the only one. Keep its fully active
++    // state locally and use the document map for any others.
++    RefPtr<Document> firstDocument;
++    bool firstDocumentIsFullyActive = false;
++    auto targetDocumentIsFullyActive = [&](Document& document) {
++        if (!firstDocument) {
++            firstDocument = &document;
++            firstDocumentIsFullyActive = document.isFullyActive();
++        }
++        if (firstDocument.get() == &document)
++            return firstDocumentIsFullyActive;
++        return isDocumentFullyActive(document);
++    };
++#endif
++
+     for (const auto& target : observationTargets()) {
          // Per HTML spec, "update the rendering" step (which includes "run the update intersection
          // observations") only occurs for fully active documents. Hence skip updating the target if
          // its document is not fully active.
 +        sawTarget = true;
++#if USE(SUMMIT)
++        if (!root() && !targetDocumentIsFullyActive(target->document()))
++#else
          if (!root() && !isDocumentFullyActive(protect(target->document())))
++#endif
              continue;
 +        sawTargetInFullyActiveDocument = true;
  
          auto& targetRegistrations = target->intersectionObserverDataIfExists()->registrations;
          auto index = targetRegistrations.findIf([&](auto& registration) {
-@@ -709,6 +728,9 @@ auto IntersectionObserver::updateObservations(const Frame& hostFrame) -> NeedNot
+@@ -645,6 +684,13 @@ auto IntersectionObserver::updateObservations(const Frame& hostFrame) -> NeedNot
+         ASSERT(index != notFound);
+         Borrow borrowedRegistrations = targetRegistrations;
+         auto& registration = borrowedRegistrations[index];
++#if USE(SUMMIT)
++        // Without a renderer computeIntersectionState reports threshold
++        // zero. Still deliver initial observations and transitions out of
++        // view, and check again on every update in case a box reappears.
++        if (!target->renderer() && registration.previousThresholdIndex == 0)
++            continue;
++#endif
+ 
+         bool isSameOriginObservation = [&] () {
+             if (RefPtr hostFrameSecurityOrigin = hostFrame.frameDocumentSecurityOrigin())
+@@ -709,6 +755,9 @@ auto IntersectionObserver::updateObservations(const Frame& hostFrame) -> NeedNot
          }
      }
  

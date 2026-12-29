@@ -1,5 +1,26 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 30 December 2026 — Rechecking intersection targets
+
+An observed element without a renderer always computes a threshold
+index of zero. If that was also its last reported index, there is no
+entry to queue. The observer still checks for a renderer on every update
+and processes both initial observations and exits from view. For an
+implicit root, a local check for the first document avoids querying the
+active-document map for each target in that document. The state lasts
+for one update.
+
+[Intersection updates](../tools/bench/pages/intersection-updates.html)
+observes 3,000 rows. Over 64 alternating pairs of fresh Linux x86-64 WPE
+browsers, mean main-thread CPU time across four frames went from 4.99
+to 3.74 ms for detached rows, 4.68 to 3.74 ms for hidden rows, and 4.70
+to 3.73 ms after removal. With half the rows hidden, CPU time fell 9%.
+With every row rendered in an explicit scroll container, the times
+were 10.00 and 10.03 ms. Each browser supplied the median of nine runs
+after warmup. Elapsed time on the page also includes frame pacing.
+Tests exercise reattachment, visibility changes, new registrations and
+disconnection with both root types.
+
 ## 29 December 2026 — Sizing CSS grid tracks
 
 Both grid implementations had searches that grew with the number of
