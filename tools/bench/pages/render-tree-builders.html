@@ -1,0 +1,40 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Render tree updates</title>
+<style>section {position:absolute; left:0; top:0; width:240px}</style>
+<h1>Render tree updates</h1>
+<p>Median time in milliseconds for 640 display changes and computed style
+reads over nine batches after one warmup.</p>
+<pre>Running…</pre>
+<section></section>
+<script>
+"use strict";
+const root = document.querySelector("section");
+const results = {};
+for (const [name, markup] of Object.entries({
+    block: "<div>text</div>",
+    list: "<ul><li>item</li></ul>",
+    svg: "<svg width='30' height='30'><rect width='10' height='20'/></svg>",
+    table: "<table><tbody><tr><td>cell</td></tr></tbody></table>"
+})) {
+    root.innerHTML = markup;
+    const node = root.firstChild;
+    const times = [];
+    for (let batch = 0; batch < 10; ++batch) {
+        let total = 0;
+        const start = performance.now();
+        for (let i = 0; i < 640; ++i) {
+            node.style.display = i & 1 ? "" : "none";
+            total += getComputedStyle(node).display !== "none";
+        }
+        if (batch)
+            times.push(performance.now() - start);
+        if (total !== 320)
+            throw new Error(name);
+    }
+    results[name] = times.sort((a, b) => a - b)[4];
+}
+root.remove();
+document.querySelector("pre").textContent = JSON.stringify(results, null, 2);
+document.title = "PASS";
+</script>

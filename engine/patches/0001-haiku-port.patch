@@ -170570,22 +170570,149 @@ index e6a46b7f2a4ceae4e9d754ed00b37b8f3d36b1d4..4590f66ad227367d6ae6db404d4b2006
  
      Ref treeScope = element->treeScopeForSVGReferences();
 diff --git a/Source/WebCore/rendering/updating/RenderTreeBuilder.cpp b/Source/WebCore/rendering/updating/RenderTreeBuilder.cpp
-index adf11936ec19f3bb2b135b71ae094f2e0d1e6611..21f5903c538c86e1a2d7580932ff6eaaf4effb17 100644
+index adf11936ec19f3bb2b135b71ae094f2e0d1e6611..80949f48b4fa16a31429e50cbd8ea57f4a20ec7e 100644
 --- a/Source/WebCore/rendering/updating/RenderTreeBuilder.cpp
 +++ b/Source/WebCore/rendering/updating/RenderTreeBuilder.cpp
-@@ -87,6 +87,11 @@
+@@ -86,6 +86,14 @@
+ #include "Settings.h"
  #include "StyleComputedStyle+GettersInlines.h"
  #include <wtf/SetForScope.h>
- 
++#if USE(SUMMIT)
++#include <wtf/TZoneMallocInlines.h>
++#endif
++
 +#if USE(SUMMIT)
 +#include "FontCascadeInlines.h"
 +#include <cstdlib>
 +#endif
-+
+ 
  namespace WebCore {
  
- RenderTreeBuilder* RenderTreeBuilder::s_current;
-@@ -520,8 +525,17 @@ void RenderTreeBuilder::attachToRenderElementInternal(RenderElement& parent, Ren
+@@ -191,8 +199,115 @@ NODELETE static void getInlineRun(RenderObject* start, RenderObject* boundary, R
+     } while (!sawInline);
+ }
+ 
++#if USE(SUMMIT)
++// These helpers share a lifetime. Allocate them together, keeping the
++// definitions of the nested classes out of the public header.
++struct RenderTreeBuilder::Builders {
++    WTF_MAKE_TZONE_ALLOCATED_INLINE(Builders);
++public:
++    explicit Builders(RenderTreeBuilder& builder)
++        : firstLetter(builder)
++        , list(builder)
++        , multiColumn(builder)
++        , table(builder)
++        , ruby(builder)
++        , formControls(builder)
++        , block(builder)
++        , blockFlow(builder)
++        , inlineContent(builder)
++        , svg(builder)
++        , canvas(builder)
++#if ENABLE(MATHML)
++        , mathML(builder)
++#endif
++    {
++    }
++
++    FirstLetter firstLetter;
++    List list;
++    MultiColumn multiColumn;
++    Table table;
++    Ruby ruby;
++    FormControls formControls;
++    Block block;
++    BlockFlow blockFlow;
++    Inline inlineContent;
++    SVG svg;
++    Canvas canvas;
++#if ENABLE(MATHML)
++    MathML mathML;
++#endif
++};
++
++RenderTreeBuilder::FirstLetter& RenderTreeBuilder::firstLetterBuilder()
++{
++    return m_builders->firstLetter;
++}
++
++RenderTreeBuilder::List& RenderTreeBuilder::listBuilder()
++{
++    return m_builders->list;
++}
++
++RenderTreeBuilder::MultiColumn& RenderTreeBuilder::multiColumnBuilder()
++{
++    return m_builders->multiColumn;
++}
++
++RenderTreeBuilder::Table& RenderTreeBuilder::tableBuilder()
++{
++    return m_builders->table;
++}
++
++RenderTreeBuilder::Ruby& RenderTreeBuilder::rubyBuilder()
++{
++    return m_builders->ruby;
++}
++
++RenderTreeBuilder::FormControls& RenderTreeBuilder::formControlsBuilder()
++{
++    return m_builders->formControls;
++}
++
++RenderTreeBuilder::Block& RenderTreeBuilder::blockBuilder()
++{
++    return m_builders->block;
++}
++
++RenderTreeBuilder::BlockFlow& RenderTreeBuilder::blockFlowBuilder()
++{
++    return m_builders->blockFlow;
++}
++
++RenderTreeBuilder::Inline& RenderTreeBuilder::inlineBuilder()
++{
++    return m_builders->inlineContent;
++}
++
++RenderTreeBuilder::SVG& RenderTreeBuilder::svgBuilder()
++{
++    return m_builders->svg;
++}
++
++RenderTreeBuilder::Canvas& RenderTreeBuilder::canvasBuilder()
++{
++    return m_builders->canvas;
++}
++
++#if ENABLE(MATHML)
++RenderTreeBuilder::MathML& RenderTreeBuilder::mathMLBuilder()
++{
++    return m_builders->mathML;
++}
++
++#endif
++#endif
++
+ RenderTreeBuilder::RenderTreeBuilder(RenderView& view)
+     : m_view(view)
++#if USE(SUMMIT)
++    , m_builders(makeUniqueRef<Builders>(*this))
++#else
+     , m_firstLetterBuilder(makeUniqueRef<FirstLetter>(*this))
+     , m_listBuilder(makeUniqueRef<List>(*this))
+     , m_multiColumnBuilder(makeUniqueRef<MultiColumn>(*this))
+@@ -207,6 +322,7 @@ RenderTreeBuilder::RenderTreeBuilder(RenderView& view)
+ #if ENABLE(MATHML)
+     , m_mathMLBuilder(makeUniqueRef<MathML>(*this))
+ #endif
++#endif
+ {
+     RELEASE_ASSERT(!s_current || m_view.ptr() != s_current->m_view.ptr());
+     m_previous = s_current;
+@@ -520,8 +636,17 @@ void RenderTreeBuilder::attachToRenderElementInternal(RenderElement& parent, Ren
                  addListItemNeedingMarkerUpdate(listItem);
          }
          // Skip this until a renderer has counter nodes, as the first counter placed creates them for every renderer before it.
@@ -170603,7 +170730,7 @@ index adf11936ec19f3bb2b135b71ae094f2e0d1e6611..21f5903c538c86e1a2d7580932ff6eaa
      }
  
      newChild->setNeedsLayoutAndInvalidateContentLogicalWidths();
-@@ -1084,6 +1098,13 @@ RenderPtr<RenderObject> RenderTreeBuilder::detachFromRenderElement(RenderElement
+@@ -1084,6 +1209,13 @@ RenderPtr<RenderObject> RenderTreeBuilder::detachFromRenderElement(RenderElement
      if (child.everHadLayout())
          resetRendererStateOnDetach(parent, child, willBeDestroyed);
  
@@ -170617,7 +170744,7 @@ index adf11936ec19f3bb2b135b71ae094f2e0d1e6611..21f5903c538c86e1a2d7580932ff6eaa
      if (CheckedPtr listItemRenderer = dynamicDowncast<RenderListItem>(child); listItemRenderer && child.everHadLayout() && m_internalMovesType == IsInternalMove::No) {
          for (auto& listItem : listItemRenderer->updateListMarkerNumbers())
              addListItemNeedingMarkerUpdate(listItem);
-@@ -1124,15 +1145,76 @@ void RenderTreeBuilder::attachToRenderGrid(RenderGrid& parent, RenderPtr<RenderO
+@@ -1124,15 +1256,76 @@ void RenderTreeBuilder::attachToRenderGrid(RenderGrid& parent, RenderPtr<RenderO
      blockBuilder().attach(parent, WTF::move(child), beforeChild);
  }
  
@@ -170697,7 +170824,7 @@ index adf11936ec19f3bb2b135b71ae094f2e0d1e6611..21f5903c538c86e1a2d7580932ff6eaa
      }
      if (isAnyOf<RenderHTMLCanvas, RenderEmbeddedObject>(child)) {
 diff --git a/Source/WebCore/rendering/updating/RenderTreeBuilder.h b/Source/WebCore/rendering/updating/RenderTreeBuilder.h
-index cb8fb6c32c84f99bfdeaa192b7c74cebdd2fa754..80303a81c53ba4135f0ffcf06008dfea3cb787c3 100644
+index cb8fb6c32c84f99bfdeaa192b7c74cebdd2fa754..dd223c0bdd22a5cacc6875d309a805aad6f1201b 100644
 --- a/Source/WebCore/rendering/updating/RenderTreeBuilder.h
 +++ b/Source/WebCore/rendering/updating/RenderTreeBuilder.h
 @@ -74,6 +74,10 @@ public:
@@ -170711,6 +170838,56 @@ index cb8fb6c32c84f99bfdeaa192b7c74cebdd2fa754..80303a81c53ba4135f0ffcf06008dfea
      // Collected while the tree is being built: a marker's text is made of its list item's list-item counter value,
      // which is only settled once the tree is done changing.
      void addListItemNeedingMarkerUpdate(RenderListItem&);
+@@ -125,6 +129,22 @@ private:
+     class MathML;
+ #endif
+ 
++#if USE(SUMMIT)
++    FirstLetter& firstLetterBuilder() LIFETIME_BOUND;
++    List& listBuilder() LIFETIME_BOUND;
++    MultiColumn& multiColumnBuilder() LIFETIME_BOUND;
++    Table& tableBuilder() LIFETIME_BOUND;
++    Ruby& rubyBuilder() LIFETIME_BOUND;
++    FormControls& formControlsBuilder() LIFETIME_BOUND;
++    Block& blockBuilder() LIFETIME_BOUND;
++    BlockFlow& blockFlowBuilder() LIFETIME_BOUND;
++    Inline& inlineBuilder() LIFETIME_BOUND;
++    SVG& svgBuilder() LIFETIME_BOUND;
++    Canvas& canvasBuilder() LIFETIME_BOUND;
++#if ENABLE(MATHML)
++    MathML& mathMLBuilder() LIFETIME_BOUND;
++#endif
++#else
+     FirstLetter& firstLetterBuilder() LIFETIME_BOUND { return m_firstLetterBuilder; }
+     List& listBuilder() LIFETIME_BOUND { return m_listBuilder; }
+     MultiColumn& multiColumnBuilder() LIFETIME_BOUND { return m_multiColumnBuilder; }
+@@ -138,6 +158,7 @@ private:
+     Canvas& canvasBuilder() LIFETIME_BOUND { return m_canvasBuilder; }
+ #if ENABLE(MATHML)
+     MathML& mathMLBuilder() LIFETIME_BOUND { return m_mathMLBuilder; }
++#endif
+ #endif
+ 
+     WidgetHierarchyUpdatesSuspensionScope m_widgetHierarchyUpdatesSuspensionScope;
+@@ -146,6 +167,10 @@ private:
+     RenderTreeBuilder* m_previous { nullptr };
+     static RenderTreeBuilder* s_current;
+ 
++#if USE(SUMMIT)
++    struct Builders;
++    const UniqueRef<Builders> m_builders;
++#else
+     const UniqueRef<FirstLetter> m_firstLetterBuilder;
+     const UniqueRef<List> m_listBuilder;
+     const UniqueRef<MultiColumn> m_multiColumnBuilder;
+@@ -159,6 +184,7 @@ private:
+     const UniqueRef<Canvas> m_canvasBuilder;
+ #if ENABLE(MATHML)
+     const UniqueRef<MathML> m_mathMLBuilder;
++#endif
+ #endif
+     IsInternalMove m_internalMovesType { IsInternalMove::No };
+     TearDownType m_tearDownType { TearDownType::Root };
 diff --git a/Source/WebCore/rendering/updating/RenderTreeBuilderList.cpp b/Source/WebCore/rendering/updating/RenderTreeBuilderList.cpp
 index 6b29826e689195d3f7bab8497435b4898dabea3a..2e9816b6c9e0c6f52e5af24d63bcd9ccd399b5ed 100644
 --- a/Source/WebCore/rendering/updating/RenderTreeBuilderList.cpp

@@ -1,5 +1,42 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 29 December 2026 — Render tree updates
+
+A local allocation trace counted about 36,500 allocations per
+Speedometer iteration in the render tree builder constructor. The
+builder used a separate allocation for each helper, including those
+for lists, tables, SVG and MathML. They all have the same lifetime.
+Summit now constructs the same helpers in one allocation, preserving
+their construction order and each builder's own state.
+
+The trace counted calls to `fastMalloc`, `fastZeroedMalloc` and
+`fastRealloc` on the web main thread between marks in ten iterations.
+It attributed calls to their native return sites. This local diagnostic
+counts allocation requests, including replacements and short-lived
+objects. It cannot estimate peak memory or time saved.
+
+The [render tree page](../tools/bench/pages/render-tree-builders.html)
+toggles display and reads computed style 640 times per batch. After
+an initial 36 pairs, we repeated on one logical CPU with both engines
+on the same NUMA node. Here are the repeat results over 44 pairs in
+alternating order. Times are means of nine-batch medians after one
+warmup, using main-thread CPU marks in a local copy.
+
+| Main-thread CPU (ms) | Before | After | Paired standard error | Faster pairs |
+| --- | ---: | ---: | ---: | ---: |
+| Block | 21.52 | 20.23 | 0.25 | 34/44 |
+| List | 38.79 | 37.39 | 0.54 | 36/44 |
+| SVG | 27.98 | 25.89 | 0.33 | 40/44 |
+| Table | 30.53 | 28.79 | 0.36 | 33/44 |
+
+The [lifetime test](../tests/engine/web/render-builder-lifetime.html)
+detaches, reattaches and hides content across columns. It checks
+layout after each rebuild. A Linux x86-64 WPE build including these
+changes, the paragraph experiments and main through `9304fcee9`
+passed all 101 engine web tests in the run, including the frozen-page
+test that failed on the older tree. The 24 SVG images still matched
+byte for byte.
+
 ## 29 December 2026 — Converting canvas paths
 
 A path can share its list of drawing commands with another path until
