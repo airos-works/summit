@@ -34,6 +34,10 @@ the connection, canvas and version. A compositor serving that page takes
 the texture directly. It can retry a late frame without asking the page to
 draw again. With no remote compositor the pixels have to come back.
 
+For worker 2D canvases the default is an immutable shared bitmap.
+See [keeping worker frames on the GPU](#keeping-a-worker-canvas-in-the-gpu-process)
+for `SUMMIT_WORKER_CANVAS_TEXTURE=1` and the visual checks.
+
 Small canvases, `willReadFrequently` canvases and canvases moved to the CPU
 by the readback rule stay in the web process. The shared engine includes
 the cost of moving pixels after eight full reads in one rendering update
@@ -639,6 +643,7 @@ to this device. They do not establish which component is responsible.
 With `INTEL_DEBUG=noccs`, all 24 comparisons of repeated text also
 matched across page and worker canvases on both drivers. Each comparison
 covered 72 drawings, with text batching and blob reuse varied separately.
+
 ## Worker 2D frames and GPU recovery
 
 A remote worker used to transfer each cloned image buffer to the page's
@@ -673,9 +678,71 @@ frames/s and combined web and GPU CPU as a percentage of one core.
 | 1080 | 60 / 10.0 | 60 / 159.2 | 60 / 116.3 |
 | 1440 | 60 / 16.4 | 44 / 195.4 | 54 / 165.2 |
 
-The worker still reads a full bitmap back on every frame. Even after
-removing the page's extra copy, this costs far more CPU than drawing
-locally. A remote worker needs a way to present the texture directly.
+The shared bitmap removes one copy, but the worker still reads back all
+the pixels on every frame. At 1080p this costs more than a full CPU core.
+
+### Keeping a worker canvas in the GPU process
+
+With both remote switches on, try `SUMMIT_WORKER_CANVAS_TEXTURE=1`.
+The first frame supplies a bitmap for the layer. For subsequent frames
+the GPU process retains the raster snapshot by connection, canvas and
+version. Script can ask for that exact snapshot even when the worker
+has moved on. A quiet layer requests a copy asynchronously. After the
+last copy arrives, the page can repaint it if the GPU process exits.
+A crash while the canvas is changing can still leave an older image
+until the next successful draw. This option is off by default.
+
+The texture path accepts sRGB BGRA8 canvases up to 4,096 pixels per
+side and 4,194,304 pixels overall. This path retains up to three frames per
+canvas. Across worker 2D textures the GPU process limits retained frames
+to 256, with 32 × 1,048,576 pixels per web process and twice that in total.
+Other sizes, unsupported formats and frames that exceed the budget
+use the existing copy path. Check for `retained a worker 2D canvas texture`
+with `SUMMIT_GPU_DISPLAY_TRACE=1`.
+
+The table uses the same `?rate` test as above. Each cell is view frames/s
+and combined CPU as a percentage of one core. The columns are medians of
+three rotating five-second runs per driver on the Detachable. The worker
+drew up to 67 frames/s on a display refreshing at 60 Hz.
+
+| Driver | Height | Local | Shared bitmap | Texture |
+| --- | ---: | ---: | ---: | ---: |
+| Iris | 480 | 60 / 9.9 | 60 / 27.2 | 59 / 8.6 |
+| Iris | 720 | 60 / 14.5 | 60 / 60.8 | 59 / 12.7 |
+| Iris | 1080 | 60 / 9.9 | 60 / 115.5 | 60 / 9.0 |
+| Iris | 1440 | 60 / 16.5 | 52 / 164.4 | 59 / 14.9 |
+| Zink | 480 | 60 / 11.5 | 59 / 26.9 | 60 / 8.7 |
+| Zink | 720 | 60 / 11.5 | 60 / 60.1 | 60 / 9.4 |
+| Zink | 1080 | 60 / 17.0 | 60 / 120.5 | 60 / 11.5 |
+| Zink | 1440 | 60 / 18.2 | 54 / 163.5 | 59 / 15.0 |
+
+For a visual check, use a view at least 840 by 200 CSS pixels with
+[worker-snapshot.html?sequence&height=1080](worker-snapshot.html?sequence&height=1080).
+Use a fresh test profile with fingerprinting protection off. When the
+title reads Running, run the following from this directory with Pillow,
+`MCP_URL` and `MCP_TOKEN` for that test instance.
+
+```sh
+python3 check-worker.py --require-texture
+# End the test instance's GPU process while the same tab stays open.
+python3 check-worker.py --held
+```
+
+The checker reads two 16-bit frame numbers and six colour samples in
+each of 24 captures. It then asks for one last draw, terminates the
+worker and compares the placeholder, `drawImage` and `ImageBitmap`.
+The second check moves the canvases so the old front buffer cannot
+pass it. Repeat at 480, 720 and 1440, and with `&black`. Leave out
+`--require-texture` for the bitmap, local and `&cpu` controls.
+
+All 336 captures had consistent frame numbers and colours on Iris and
+Zink. Twelve checks after ending the GPU process displayed the final
+frame in the new position with a new GPU process. These checks include
+both remote controls and the four texture sizes on each driver. The
+local control was checked during animation and after stopping the worker.
+Separately, 48 snapshot tests with resizing and 24 worker display tests
+passed with textures enabled and disabled. The protected snapshot runs
+included remote tile painting.
 
 ### Several GPU surfaces in one tab
 

@@ -14,7 +14,8 @@ const options = new URLSearchParams(location.search);
 const [source, copy, previous] = document.querySelectorAll('canvas');
 const black = options.has('black');
 const cpu = options.has('cpu');
-const rate = options.has('rate');
+const sequence = options.has('sequence');
+const rate = sequence || options.has('rate');
 const height = [480, 720, 1080, 1440].includes(+options.get('height')) ? +options.get('height') : 480;
 const width = Math.round(height * 16 / 9);
 const statusLine = document.querySelector('pre');
@@ -25,7 +26,7 @@ function fail(error) {
     statusLine.textContent = String(error);
 }
 function render() {
-    let canvas, ctx, colours, black, count = 0, elapsed = 0;
+    let canvas, ctx, colours, black, sequence, ended = false, count = 0, elapsed = 0;
     function paint(index) {
         const start = performance.now();
         if (black) {
@@ -39,16 +40,37 @@ function render() {
         ctx.globalAlpha = 0.5;
         ctx.fillRect(0, Math.floor(canvas.height / 2), canvas.width, canvas.height);
         ctx.globalAlpha = 1;
+        if (sequence) {
+            // Two copies of a frame number. Any mix of an old top and a
+            // new bottom, or an old bitmap with new colours, is visible.
+            for (let bit = 0; bit < 16; ++bit) {
+                ctx.fillStyle = (index >> bit) & 1 ? '#fff' : '#000';
+                const left = Math.floor(bit * canvas.width / 16);
+                const width = Math.ceil(canvas.width / 16);
+                ctx.fillRect(left, canvas.height / 8, width, canvas.height / 8);
+                ctx.fillRect(left, canvas.height * 5 / 8, width, canvas.height / 8);
+            }
+        }
         elapsed += performance.now() - start;
-        postMessage({index, elapsed, count: ++count});
+        postMessage({index, elapsed, count: ++count, ended});
     }
     function animate() {
+        if (ended)
+            return;
         paint(count);
         requestAnimationFrame(animate);
     }
     onmessage = ({data}) => {
+        if (data.stop && sequence) {
+            if (!ended) {
+                ended = true;
+                paint(count);
+            }
+            return;
+        }
         if (data.canvas) {
             canvas = data.canvas;
+            sequence = data.sequence;
             colours = data.palette;
             black = data.black;
             ctx = canvas.getContext('2d', {willReadFrequently: data.cpu});
@@ -104,10 +126,12 @@ async function run() {
     source.width = width;
     source.height = height;
     const canvas = source.transferControlToOffscreen();
+    if (sequence)
+        window.stopSequence = () => worker.postMessage({stop: true});
     let snapshot;
     worker.onmessage = async ({data}) => {
         last = data;
-        if (rate) {
+        if (rate && !data.ended) {
             if (data.count === 1)
                 document.title = 'Running';
             return;
@@ -124,6 +148,21 @@ async function run() {
             if (error)
                 throw new Error(error);
             state.checks += 6;
+            if (sequence) {
+                const final = await createImageBitmap(source);
+                worker.terminate();
+                await nextFrame();
+                draw(saved, final);
+                final.close();
+                const problem = verify(saved, index);
+                if (problem)
+                    throw new Error(problem);
+                state.checks += 6;
+                state.frames = data.count;
+                statusLine.textContent = 'Final frame ' + index + ', worker stopped';
+                document.title = 'Held ' + index;
+                return;
+            }
             const delta = index - index % 3;
             if (source.width !== width + delta || source.height !== height + delta)
                 throw new Error('Worker resize did not reach the placeholder');
@@ -157,7 +196,7 @@ async function run() {
             fail(error);
         }
     };
-    worker.postMessage({canvas, palette, black, cpu, rate, index: 0}, [canvas]);
+    worker.postMessage({canvas, palette, black, cpu, rate, sequence, index: 0}, [canvas]);
 }
 run().catch(fail);
 </script>
