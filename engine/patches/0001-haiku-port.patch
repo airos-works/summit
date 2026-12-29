@@ -47919,7 +47919,7 @@ index 1e8e8fd3c7da360b99db9b64611ce9696d7b7943..28c98e4a75a0d7156458823553ff87f4
  {
      if (!validateArea())
 diff --git a/Source/WebCore/html/CanvasBase.h b/Source/WebCore/html/CanvasBase.h
-index cc3d5d80a5b71f4e5a650878d09d83e009b90385..4221f4d12d11ff207c8e06546e1b81e148eec619 100644
+index cc3d5d80a5b71f4e5a650878d09d83e009b90385..54fad283691a4ef6a072202a1bdc881742df16b5 100644
 --- a/Source/WebCore/html/CanvasBase.h
 +++ b/Source/WebCore/html/CanvasBase.h
 @@ -77,6 +77,10 @@ public:
@@ -47933,11 +47933,20 @@ index cc3d5d80a5b71f4e5a650878d09d83e009b90385..4221f4d12d11ff207c8e06546e1b81e1
  
      WEBCORE_EXPORT RefPtr<NativeImage> copyNativeImage() const;
  
-@@ -132,6 +136,15 @@ public:
+@@ -132,6 +136,24 @@ public:
      void recordLastFillText(const String&);
  
      void setNoiseInjectionSalt(NoiseInjectionHashSalt salt) { m_canvasNoiseHashSalt = salt; }
 +#if USE(SUMMIT)
++    // Display damage can cover the whole frame long after the last
++    // readback consumed the area to post-process. Record new drawing
++    // independently of the display notification (#475).
++    void markDirtyForReadbackSummit(const FloatRect& rect)
++    {
++        if (m_canvasNoiseHashSalt && !m_canvasNoiseInjection.coversCanvasSummit(size()))
++            m_canvasNoiseInjection.updateDirtyRect(intersection(IntRect { { }, size() }, enclosingIntRect(rect)));
++    }
++
 +    // Fingerprinting protection's salt for this canvas (Summit #322).
 +    std::optional<NoiseInjectionHashSalt> noiseInjectionSalt() const
 +    {
@@ -48135,7 +48144,7 @@ index 274533fc3f655fae29037fa92b23fa517a78971a..3b97caa70afb2b3b41344dbc31fe1759
 +
  } // namespace WebCore
 diff --git a/Source/WebCore/html/CanvasNoiseInjection.h b/Source/WebCore/html/CanvasNoiseInjection.h
-index 1de8219c9339288b672bb418e419aebde17ce893..f773d7d0eefd9e8c0580b46f4e81db355d5ffdef 100644
+index 1de8219c9339288b672bb418e419aebde17ce893..571f69fdc34e6d46c20e145ae3d186ae240103a6 100644
 --- a/Source/WebCore/html/CanvasNoiseInjection.h
 +++ b/Source/WebCore/html/CanvasNoiseInjection.h
 @@ -26,6 +26,7 @@
@@ -48158,11 +48167,13 @@ index 1de8219c9339288b672bb418e419aebde17ce893..f773d7d0eefd9e8c0580b46f4e81db35
  using NoiseInjectionHashSalt = uint64_t;
  
  class CanvasNoiseInjection {
-@@ -43,6 +49,27 @@ public:
+@@ -43,6 +49,29 @@ public:
      NODELETE void updateDirtyRect(const IntRect&);
      NODELETE void clearDirtyRect();
      bool haveDirtyRects() const { return !m_postProcessDirtyRect.isEmpty(); }
 +#if USE(SUMMIT)
++    bool coversCanvasSummit(const IntSize& size) const { return m_postProcessDirtyRect == IntRect { { }, size }; }
++
 +    // Fingerprinting protection (Summit #322) for pixels read back from a
 +    // WebGL or WebGPU canvas, 8-bit RGBA: about one opaque pixel in four
 +    // changes one colour channel by one, chosen by a hash of the salt, the
@@ -50639,7 +50650,7 @@ index 8ff191742b76ebcf8ba82da106a1e989ab5101a2..1bced4d17e710220e0fd962ab9cceaa8
      undefined setStrokeColor(DOMString color, optional unrestricted float alpha);
      undefined setStrokeColor(unrestricted float grayLevel, optional unrestricted float alpha = 1);
 diff --git a/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp b/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp
-index 6af38af0e55bd9bab6f5043525c371f79b3396e5..dbb77aa8e8b6405192235b7222119edbd576ea44 100644
+index 6af38af0e55bd9bab6f5043525c371f79b3396e5..5993091e10df55d02c529f763673d66cc37d9220 100644
 --- a/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp
 +++ b/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp
 @@ -32,6 +32,16 @@
@@ -50992,7 +51003,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..dbb77aa8e8b6405192235b7222119edb
  
      m_hasDeferredOperations = true;
  
-@@ -3141,10 +3382,30 @@ void CanvasRenderingContext2DBase::willUpdateContents(GraphicsContext& context,
+@@ -3141,10 +3382,37 @@ void CanvasRenderingContext2DBase::willUpdateContents(GraphicsContext& context,
          if (context.shouldAntialias())
              dirtyRect.inflate(1);
  #if USE(COORDINATED_GRAPHICS)
@@ -51002,6 +51013,13 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..dbb77aa8e8b6405192235b7222119edb
 +            return !value || std::strcmp(value, "0");
 +        }();
 +        if (coalesceCanvasDamage && is<HTMLCanvasElement>(canvasBase())) {
++            // A read consumes its pending post-processing area. A second
++            // draw can need processing even when it adds no display damage.
++            // Record just this draw, before taking the union for display.
++            if (shouldApplyPostProcessing == ShouldApplyPostProcessingToDirtyRect::Yes) {
++                canvasBase().markDirtyForReadbackSummit(dirtyRect);
++                shouldApplyPostProcessing = ShouldApplyPostProcessingToDirtyRect::No;
++            }
 +            // A frame ends when the canvas is prepared for display, which also
 +            // clears this flag; only HTMLCanvasElement::paint() cleared the
 +            // rectangle, and a composited canvas is not painted that way. After
@@ -51024,7 +51042,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..dbb77aa8e8b6405192235b7222119edb
  #else
          m_dirtyRect.unite(dirtyRect);
  #endif
-@@ -3203,10 +3464,118 @@ AffineTransform CanvasRenderingContext2DBase::baseTransform() const
+@@ -3203,9 +3471,117 @@ AffineTransform CanvasRenderingContext2DBase::baseTransform() const
  
  void CanvasRenderingContext2DBase::prepareForDisplay()
  {
@@ -51040,8 +51058,8 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..dbb77aa8e8b6405192235b7222119edb
 +    // The compositor tells of a loss too (noticeLostContextsSummit()), but only the one of a page on screen.
 +    queueContextLostStepsIfNeededSummit();
 +#endif
- }
- 
++}
++
 +#if USE(SUMMIT)
 +// https://html.spec.whatwg.org/multipage/webappapis.html#context-lost-steps
 +// In a task of its own, where the standard has it in the rendering update: a loss is found outside of one, and a
@@ -51137,13 +51155,12 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..dbb77aa8e8b6405192235b7222119edb
 +            noticeLostContextsOfThreadSummit();
 +        });
 +    }
-+}
+ }
 +#endif
-+
+ 
  bool CanvasRenderingContext2DBase::hasDrawableContent() const
  {
-     RefPtr canvas = dynamicDowncast<HTMLCanvasElement>(canvasBase());
-@@ -3215,6 +3584,38 @@ bool CanvasRenderingContext2DBase::hasDrawableContent() const
+@@ -3215,6 +3591,38 @@ bool CanvasRenderingContext2DBase::hasDrawableContent() const
  
  bool CanvasRenderingContext2DBase::delegatesDisplay() const
  {
@@ -51182,7 +51199,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..dbb77aa8e8b6405192235b7222119edb
  #if !USE(SKIA)
      // FIXME: Delegate display of all accelerated 2D canvases.
      if (!hasDrawableContent())
-@@ -3387,6 +3788,9 @@ ExceptionOr<Ref<ImageData>> CanvasRenderingContext2DBase::getImageData(int sx, i
+@@ -3387,6 +3795,9 @@ ExceptionOr<Ref<ImageData>> CanvasRenderingContext2DBase::getImageData(int sx, i
              return imageData.releaseNonNull();
      }
  
@@ -51192,7 +51209,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..dbb77aa8e8b6405192235b7222119edb
      RefPtr<ImageBuffer> buffer = protect(canvasBase())->makeRenderingResultsAvailable();
      if (!buffer)
          return ImageData::create(imageDataRect.width(), imageDataRect.height(), m_settings.colorSpace, settings);
-@@ -3629,7 +4033,19 @@ void CanvasRenderingContext2DBase::drawTextUnchecked(const TextRun& textRun, dou
+@@ -3629,7 +4040,19 @@ void CanvasRenderingContext2DBase::drawTextUnchecked(const TextRun& textRun, dou
          return fonts->getOrCreateCachedShapedText(textRun, fontCascade, 0, std::nullopt, ForTextEmphasis::No);
      }();
  
@@ -51212,7 +51229,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..dbb77aa8e8b6405192235b7222119edb
  
      bool useMaxWidth = maxWidth && maxWidth.value() < fontWidth;
      float width = useMaxWidth ? maxWidth.value() : fontWidth;
-@@ -3670,6 +4086,21 @@ void CanvasRenderingContext2DBase::drawTextUnchecked(const TextRun& textRun, dou
+@@ -3670,6 +4093,21 @@ void CanvasRenderingContext2DBase::drawTextUnchecked(const TextRun& textRun, dou
      }
  
      auto drawText = [&](GraphicsContext& context, const FloatPoint& point) {
@@ -51234,7 +51251,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..dbb77aa8e8b6405192235b7222119edb
          if (cachedShapedText) {
              const auto& glyphBuffer = cachedShapedText->textShapingResult.glyphBuffer;
              if (!cachedShapedText->textShapingResult.glyphBuffer.isEmpty()) {
-@@ -3849,6 +4280,33 @@ Ref<TextMetrics> CanvasRenderingContext2DBase::measureTextInternal(const TextRun
+@@ -3849,6 +4287,33 @@ Ref<TextMetrics> CanvasRenderingContext2DBase::measureTextInternal(const TextRun
      metrics->setActualBoundingBoxLeft(glyphOverflow.left - offset.x());
      metrics->setActualBoundingBoxRight(fontWidth + glyphOverflow.right + offset.x());
  
@@ -51268,7 +51285,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..dbb77aa8e8b6405192235b7222119edb
      return metrics;
  }
  
-@@ -4234,6 +4692,11 @@ bool CanvasRenderingContext2DBase::ensureBackingStore()
+@@ -4234,6 +4699,11 @@ bool CanvasRenderingContext2DBase::ensureBackingStore()
  {
      if (m_hasCreatedImageBuffer)
          return true;
@@ -51280,7 +51297,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..dbb77aa8e8b6405192235b7222119edb
      RefPtr buffer = allocateImageBuffer();
      if (!buffer)
          return false;
-@@ -4267,6 +4730,102 @@ ImageBuffer* CanvasRenderingContext2DBase::buffer() const
+@@ -4267,6 +4737,102 @@ ImageBuffer* CanvasRenderingContext2DBase::buffer() const
      return nullptr;
  }
  
@@ -51383,7 +51400,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..dbb77aa8e8b6405192235b7222119edb
  RefPtr<ImageBuffer> CanvasRenderingContext2DBase::allocateImageBuffer() const
  {
      if (!protect(canvasBase())->validateArea())
-@@ -4275,6 +4834,10 @@ RefPtr<ImageBuffer> CanvasRenderingContext2DBase::allocateImageBuffer() const
+@@ -4275,6 +4841,10 @@ RefPtr<ImageBuffer> CanvasRenderingContext2DBase::allocateImageBuffer() const
      if (!scriptExecutionContext)
          return nullptr;
      RenderingMode renderingMode = !willReadFrequently() && protect(canvasBase())->shouldAccelerate() ? RenderingMode::Accelerated : RenderingMode::Unaccelerated;

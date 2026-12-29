@@ -396,6 +396,20 @@ On the Detachable, 063a60672 left the first page waiting until another
 repaint. On the second, a pixel read red but the picture disappeared.
 Both tests passed with the fix, with remote compositing off and on.
 
+**Two reads and a repaint.** The display can combine drawing changes
+until the next frame. A protected pixel read can consume the work for
+fingerprinting protection earlier. Keep the two areas separate so a new
+draw within the old display damage still gets processed on the next
+read. A small update after a full read should leave distant pixels alone.
+
+Open [canvas-repaint.html](../tests/fixtures/gpu/canvas-repaint.html)
+with normal fingerprinting protection. It checks two sizes in one task,
+including a repeated read, an identical repaint, a clear and repaint,
+`putImageData()` and a partial repaint. Repeat with `?cpu`, `?worker`
+and `?worker&cpu`. With `SUMMIT_FINGERPRINTING_PROTECTION=0` add
+`unprotected` to the query to require the original bytes. The title
+should be `PASS` in each case.
+
 **A reset during a pixel read.** The raster task that notices a lost
 context can itself be a read. If the context cannot be made current or
 Skia fails to copy the requested rows, clear the entire destination.
