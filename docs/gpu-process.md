@@ -306,6 +306,13 @@ renderer, vendor and version. These fields describe the local context.
 They also update when restoring a hidden page or falling back to local
 compositing after a GPU process failure.
 
+For driver comparisons add `--require-renderer zink` or
+`--require-renderer "Mesa Intel"` on the Detachable. The check uses the
+start of the **GPU process** GL renderer name. The name for Zink also
+contains “Intel” and “Iris”. Start a fresh Summit per driver so that the
+trace only describes the current run. With `--frame-wait software` the
+prefix applies to the initial renderer before the switch to software.
+
 On an Intel Iris Xe Detachable running air/OS hrev60207+5087, the previous
 build (063a60672) opened `/dev/dri/renderD128` twice in the first web
 process before the button. With the change, `fdinfo` showed no graphics
@@ -530,8 +537,8 @@ The lower row shows their first copies. Try `?stop`, `?hidden&stop` and
 `?busy`. With the worker still running, end the test GPU process once.
 Add `--after-gpu-restart` to verify the new colours after restoration.
 
-On the Detachable the 36 checks passed, including Iris and Zink, worker
-exit, delayed layer attachment and GPU process loss. These are medians
+On the Detachable the 36 checks passed, including worker exit, delayed
+layer attachment and GPU process loss. These are medians
 of three alternating five-second runs of
 [webgl-display.html](../tools/bench/pages/webgl-display.html) with
 `?worker&height=1080` and the other heights below. Remote compositing
@@ -562,8 +569,8 @@ with `?resize&close`, `?v1&resize`, `?straight&preserve&close` and
 
 On the Detachable, the final frame had stayed at 17 in 11 consecutive
 runs with `?close`, even though the copy showed 27. After the fix all
-142 runs on Iris and Zink passed, including 96 closes and 16 GPU process
-restarts after the worker had stopped drawing.
+142 runs passed, including 96 closes and 16 GPU process restarts after
+the worker had stopped drawing.
 
 **Worker textures on air/OS.** To try this with remote compositing, set
 `SUMMIT_WEBGL_SHARED_IMAGE=1` and `SUMMIT_WORKER_WEBGL_TEXTURE=1`.
@@ -936,14 +943,16 @@ On the Detachable with remote compositing, the old control had both
 readback switches off. The medians below are from three five-second
 runs per setting, in alternating or rotating order. CPU includes the web
 and GPU processes as a percentage of one core. Both drivers used the
-same Intel GPU. All these cases ran at 59.7–60.1 fps by the page clock.
+same Intel GPU. The Zink runs used the bundled Mesa vendor file and
+confirmed the renderer in the GPU process log. The page clock showed
+59.7–60.1 fps.
 
-| Changed area | Iris CPU, old / new | Zink CPU, old / new | Iris read time, ms, old / new |
-| --- | ---: | ---: | ---: |
-| Wide | 19.1 / 9.3 | 18.5 / 9.0 | 2.36 / 0.98 |
-| Thin strips | 9.4 / 9.2 | 8.6 / 7.2 | 2.51 / 1.43 |
-| Opposite corners | 8.1 / 8.0 | 7.6 / 7.1 | 2.66 / 1.28 |
-| Almost full | 30.2 / 11.3 | 30.2 / 10.9 | 3.55 / 1.34 |
+| Changed area | Iris CPU, old / new | Zink CPU, old / new | Iris read time, ms, old / new | Zink read time, ms, old / new |
+| --- | ---: | ---: | ---: | ---: |
+| Wide | 19.1 / 9.3 | 18.8 / 9.5 | 2.36 / 0.98 | 3.82 / 1.28 |
+| Thin strips | 9.4 / 9.2 | 10.3 / 7.9 | 2.51 / 1.43 | 4.38 / 1.83 |
+| Opposite corners | 8.1 / 8.0 | 8.8 / 7.6 | 2.66 / 1.28 | 3.09 / 1.65 |
+| Almost full | 30.2 / 11.3 | 31.3 / 11.3 | 3.55 / 1.34 | 6.08 / 1.61 |
 
 In the last case several rectangles covered the same pixels. Reads fell
 from 4.94 to 1.29 megapixels per frame. With the local compositor the
@@ -964,7 +973,7 @@ Its median GPU process read time on Iris remained 1.10 ms.
 
 For the wide update above, the new rule reduced the read from 0.98 to
 0.66 megapixels per frame. Time in the GPU process fell from 1.01 to
-0.90 ms on Iris and 1.10 to 0.91 ms on Zink. With local compositing
+0.90 ms on Iris and 1.36 to 1.13 ms on Zink. With local compositing
 on Iris it fell from 0.76 to 0.61 ms. These are medians of four
 four-second runs per setting with the order alternated. Both settings
 held about 60 fps.
@@ -1077,8 +1086,7 @@ process. The web process only gets a frame identifier and recovery pixels.
 - For straight alpha the compositor premultiplies each texel as it copies
   it, before scaling or filtering. It rounds to the nearest byte in the
   shader. Rounding first to half precision and then to a byte changed
-  166 of the 65,536 colour and alpha combinations by one level on both
-  drivers.
+  166 of the 65,536 colour and alpha combinations by one level.
 - With `SUMMIT_WEBGL_TEXTURE_FENCES=1`, GL sync objects order the writes,
   the copy and the reuse of the drawing buffer. This needs native GL sync
   support. With fences off, the producer completes the writes and retires
@@ -1323,9 +1331,9 @@ with `?gpu` and `?gpu&solo` on localhost or HTTPS. Use
 `--frame-wait pause` after a seven-second GPU process suspension and
 `--frame-wait restart` after a 25-second suspension. All eight tests
 passed on Iris and Zink. The longest gap in the 40 ms page timer
-ranged from 44 to 139 ms. With `?gpu&resize` and a 25-second pause,
+ranged from 44 to 132 ms. With `?gpu&resize` and a 25-second pause,
 the replacement sent the first resized frame 99 ms after the timeout
-on Iris and 97 ms after it on Zink. A page requesting the pixels
+on Iris and 114 ms after it on Zink. A page requesting the pixels
 synchronously can still block.
 
 For two visible windows sharing one GPU process, use `?gpu&solo` in
@@ -1782,12 +1790,15 @@ were as follows.
 | Driver | GPU process, separate / combined | Web and GPU processes, separate / combined |
 | --- | ---: | ---: |
 | Iris | 60.3 / 29.3 | 101.4 / 68.1 |
-| Zink | 59.9 / 29.1 | 100.5 / 68.3 |
+| Zink | 74.0 / 27.8 | 114.8 / 62.9 |
 
 With MotionMark 1.3.1 Images held at 320 canvases, the median display
-rate rose from 53 to 60 fps on Iris and from 49 to 56 fps on Zink.
+rate rose from 53 to 60 fps on Iris and from 52 to 60 fps on Zink.
 These are three four-second runs per setting at fixed complexity,
-on the same Intel GPU.
+on the same Intel GPU. The Zink measurements were repeated with
+the bundled EGL vendor selected explicitly and the GL renderer
+confirmed in the compositor trace. Automatic selection on this
+computer uses Iris.
 
 **Restart with three tabs.** Enable the remote compositor, shared
 WebGL textures and fences, worker WebGPU and display tracing. Deny
@@ -1823,7 +1834,7 @@ SUMMIT_EMPTY_TILE_TRACE=1` in a view at least 864 × 512 CSS pixels.
 Run the device check with `--empty-tiles`. It checks the trace and
 144 positions at each of four stops, including previously painted areas.
 On the Detachable, the 44 updates that shared data saved 8.9 MiB of
-copies on both Iris and Zink. The test still cleared the right pixels
+copies on Iris. Both Iris and Zink cleared the right pixels
 after ending the GPU process. With `SUMMIT_SKIP_EMPTY_TILES=0` the trace
 check should fail. The benefit here is fewer bytes copied. Both builds
 used about 21% of one core at 60 fps during continuous updates.
@@ -1944,7 +1955,7 @@ at the new size needs a new drawing target. A timeout while requesting
 it has the same consequences as one while sending a frame.
 
 On the Detachable, the normal animation checks passed 14 times with
-Iris and Zink. The longest timer gaps were 44–146 ms. The two runs
+Iris and Zink. The longest timer gaps were 44–138 ms. The two runs
 with the old watchdog failed the timer check at 2.9 and 7.0 seconds.
 
 Resizing a paused WebGL window used to block the timer for 1.9 seconds
@@ -1953,7 +1964,7 @@ continued to run. In all four long tests the compositor reconnected to
 the same suspended GPU process and waited another nine seconds to send
 a picture. With the fix all eight resize tests passed. The short tests
 kept their GPU process. In the long tests the replacement sent a frame
-85–94 ms after the timeout. Timer gaps stayed within 81 ms. The same
+88–105 ms after the timeout. Timer gaps stayed within 91 ms. The same
 web process displayed the expected colours at the new size each time.
 
 **What stands between `=1` and the default:**

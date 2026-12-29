@@ -6,6 +6,11 @@ URL, --testing, SUMMIT_GPU_PROCESS_COMPOSITING=1 and SUMMIT_GPU_DISPLAY_TRACE=1.
 Set MCP_URL and MCP_TOKEN for Summit. Requires Pillow and a window wide
 enough for all three rectangles at the default zoom.
 
+Add --require-renderer PREFIX to check the remote compositor's GL renderer
+before testing. Compare a prefix because the Zink renderer name includes
+the underlying GPU model. Use a fresh process for each driver. With
+--frame-wait software the prefix checks the initial hardware renderer.
+
 For --no-gpu-devices also set SUMMIT_TEAM_RESTRICTIONS=test,
 SUMMIT_TEST_WEB_NO_GPU=1, SUMMIT_HARDWARE_VIDEO=0 and SUMMIT_CANVAS_ACCELERATION=0.
 
@@ -220,6 +225,23 @@ def check(options):
         if result.get('isError'):
             raise SystemExit(text_of(result))
         return result
+
+    def compositor_renderers():
+        marker = 'Summit GPU compositor: GL renderer '
+        trace = text_of(call('logs', filter=marker))
+        return [line.split(marker, 1)[1].strip() for line in trace.splitlines() if marker in line]
+
+    if options.require_renderer:
+        deadline = time.monotonic() + 5
+        while not (renderers := compositor_renderers()):
+            if time.monotonic() >= deadline:
+                raise SystemExit('Missing GPU compositor renderer trace. Set SUMMIT_GPU_DISPLAY_TRACE=1')
+            time.sleep(0.1)
+        expected = options.require_renderer.casefold()
+        names = renderers[:1] if options.frame_wait == 'software' else renderers
+        if any(not name.casefold().startswith(expected) for name in names):
+            raise SystemExit(f'Expected compositor renderer prefix {options.require_renderer!r}, saw {renderers}')
+        print(f'GPU compositor uses {names[0]}')
 
     def check_canvas_moves(page, first, last, expected):
         trace = text_of(call('logs', filter='is drawn on the CPU now'))
@@ -680,15 +702,13 @@ def check(options):
 
         software = options.frame_wait == 'software'
         if software:
-            marker = 'Summit GPU compositor: GL renderer '
             deadline = time.monotonic() + 15
 
             def is_software(name):
                 return any(driver in name for driver in ('llvmpipe', 'softpipe', 'swrast'))
 
             while True:
-                trace = text_of(call('logs', filter=marker))
-                renderers = [line.split(marker, 1)[1] for line in trace.splitlines() if marker in line]
+                renderers = compositor_renderers()
                 if len(renderers) >= 2 and not is_software(renderers[0]) and is_software(renderers[-1]):
                     break
                 if time.monotonic() >= deadline:
@@ -992,6 +1012,8 @@ if __name__ == '__main__':
                        help='check repeated tile updates, clears and changing dirty areas')
     group.add_argument('--cpu-canvas', action='store_true',
                        help='check migration, direct presentation and pixelated scaling')
+    parser.add_argument('--require-renderer', metavar='PREFIX',
+                        help='require the GL renderer in the GPU compositor trace to begin with PREFIX')
     parser.add_argument('--require-cpu-layer', action='store_true',
                         help='check CPU layers with --raster-loss, --read-frames or --whole-reads')
     parser.add_argument('--require-bitmap-conversion', action='store_true',
@@ -1020,6 +1042,8 @@ if __name__ == '__main__':
     reference.add_argument('--save-video', type=Path, help='write a reference PNG with --video-planes')
     reference.add_argument('--compare-video', type=Path, help='check a reference PNG with --video-planes')
     options = parser.parse_args()
+    if options.require_renderer is not None and not options.require_renderer.strip():
+        parser.error('--require-renderer needs a nonempty prefix')
     if (options.save_video or options.compare_video) and not options.video_planes:
         parser.error('--save-video and --compare-video need --video-planes')
     if options.require_strided_read and not options.readback_rects:
