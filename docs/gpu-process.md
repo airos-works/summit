@@ -1203,8 +1203,39 @@ pictures in padded rows:
 - After the GPU process was killed, and after it was stopped for 25 s, a
   playing video went on and four paused ones came back unchanged.
 
-10-bit pictures are narrowed to NV12 by the decoder before this point. Not
-tested: 10-bit video and a real camera (none was connected).
+On the Detachable (29 December), with hardware decoding off, five
+1280 × 720 clips played at 30 fps. They used 8-bit H.264 and 10-bit
+H.264, HEVC, VP9 and AV1. They test 10-bit input through software
+decoders. The path that narrows hardware P010 surfaces to NV12 and a
+physical camera still need their own checks.
+
+[Video planes](../tests/fixtures/gpu/video-planes.html) also generates
+synthetic camera frames from padded rows, without opening a device.
+Serve it over HTTPS or localhost at a viewport of at least 800 × 480
+CSS pixels. Use the default 641 × 361 I420, then `?even` for
+1280 × 720, `?full` for full range or `?nv12&even` for interleaved
+chroma. For clips, run
+`tools/haiku-vm/make-gpu-test-videos.sh /tmp/pictures` with FFmpeg,
+copy the fixture into that directory and serve it. Use
+`?file=avc8.mp4`, `?file=avc10.mp4`, `?file=hevc10.mp4`,
+`?file=vp910.webm` and `?file=av110.mp4`. The pictures are stationary
+so that different playback times agree.
+
+Run the first command with local compositing and the second with
+`SUMMIT_GPU_PROCESS_COMPOSITING=1`. Keep the same window size, scale,
+driver and URL for each pair.
+
+```sh
+python3 tools/haiku-vm/test-gpu-display.py --video-planes --save-video local.png
+python3 tools/haiku-vm/test-gpu-display.py --video-planes --compare-video local.png
+```
+
+Each run checks the original picture, a translucent mirror image and
+a 90-degree rotation.
+All 54 comparisons against the local Iris compositor were identical on
+the Detachable (nine sources, three transforms, Iris and Zink). After
+ending the GPU process with a clip paused or generated frames playing,
+the four tested pictures returned unchanged in the original web process.
 
 **Whole pictures.** A decoder that hands out RGB (FFmpeg on the CPU) and any
 other contents that replace earlier ones, such as a canvas, use the same

@@ -1,0 +1,125 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Waiting for video</title>
+<style>
+body { margin: 0; background: #182036; color: white }
+section { display: flex; align-items: center; justify-content: center; width: 800px; height: 480px; overflow: hidden }
+video { width: 752px; height: 426px; object-fit: fill; transform: translateZ(0) }
+.mirror { transform: scaleX(-1) translateZ(0); opacity: 0.68; border-radius: 44px }
+.turn { transform: rotate(90deg) scale(0.6) translateZ(0) }
+</style>
+<section><video muted playsinline autoplay loop></video></section>
+<pre></pre>
+<script>
+// No device capture. A worker sends video frames with padded rows.
+// Use ?even for 1280 x 720, ?nv12 for interleaved chroma, ?full for
+// full range, or pass an encoded test file in ?file= on the same host.
+function generate() {
+    onmessage = async event => {
+        try {
+            const opts = event.data;
+            const gen = new VideoTrackGenerator();
+            postMessage({ track: gen.track }, [gen.track]);
+            const writer = gen.writable.getWriter();
+            const width = opts.even ? 1280 : 641, height = opts.even ? 720 : 361;
+            const half = Math.ceil(width / 2), rows = Math.ceil(height / 2);
+            const stride = (width + 31) & ~15, chroma = stride / 2;
+            const first = height * stride;
+            const second = first + rows * chroma;
+            const data = new Uint8Array(first + rows * chroma * 2);
+            const layout = [{ offset: 0, stride }, { offset: first, stride: opts.nv12 ? stride : chroma }];
+            if (!opts.nv12)
+                layout.push({ offset: second, stride: chroma });
+            data.fill(237);
+            for (let row = 0; row < height; ++row) {
+                for (let x = 0; x < width; ++x)
+                    data[row * stride + x] = 24 + (x * 206 / width | 0);
+            }
+            for (let row = 0; row < rows; ++row) {
+                for (let x = 0; x < half; ++x) {
+                    const step = Math.floor(row * 6 / rows);
+                    const index = row * chroma + x;
+                    data[first + (opts.nv12 ? 2 * index : index)] = 52 + step * 29;
+                    data[opts.nv12 ? first + 2 * index + 1 : second + index] = 216 - step * 36;
+                }
+            }
+            const config = { format: opts.nv12 ? 'NV12' : 'I420', codedWidth: width, codedHeight: height,
+                layout, colorSpace: { primaries: 'bt709', transfer: 'bt709',
+                    matrix: opts.even ? 'bt709' : 'smpte170m', fullRange: !!opts.full } };
+            for (let index = 0; ; ++index) {
+                const frame = new VideoFrame(data, { ...config, timestamp: index * 33333 });
+                await writer.write(frame);
+                if (!(index % 10))
+                    postMessage({ index });
+                await new Promise(resolve => setTimeout(resolve, 33));
+            }
+        } catch (error) {
+            postMessage({ error: String(error) });
+        }
+    };
+}
+const params = new URLSearchParams(location.search);
+const v = document.querySelector('video');
+let callbacks = 0, sent = 0, error;
+function state() {
+    const q = v.getVideoPlaybackQuality();
+    return [v.videoWidth, v.videoHeight, v.readyState, v.paused, v.currentTime,
+        q.totalVideoFrames, q.droppedVideoFrames, callbacks, sent, error || ''];
+}
+function fail(message) {
+    error = String(message);
+    document.title = 'FAIL';
+    document.querySelector('pre').textContent = error;
+}
+function style(index) {
+    v.className = ['', 'mirror', 'turn'][index];
+    return true;
+}
+function showFrame(index) {
+    if (index < 0) {
+        style(0);
+        document.title = error ? 'FAIL' : 'Playing';
+        return true;
+    }
+    style(index);
+    let ticks = 6;
+    function check() {
+        if (error)
+            return;
+        if (v.readyState >= 2 && --ticks === 0)
+            document.title = 'Picture ' + index;
+        else
+            requestAnimationFrame(check);
+    }
+    requestAnimationFrame(check);
+    return true;
+}
+v.onplaying = () => { if (!error) document.title = 'Playing'; };
+v.onerror = () => fail('Media error ' + v.error?.code + ' ' + v.error?.message);
+if (v.requestVideoFrameCallback) {
+    const count = () => { ++callbacks; v.requestVideoFrameCallback(count); };
+    v.requestVideoFrameCallback(count);
+}
+let worker;
+if (params.has('file')) {
+    const name = params.get('file');
+    if (/^[a-zA-Z0-9-]+\.(?:webm|mp4)$/.test(name))
+        v.src = name;
+    else
+        fail('Expected a local MP4 or WebM file');
+} else {
+    const url = URL.createObjectURL(new Blob(['(' + generate + ')()'], { type: 'text/javascript' }));
+    worker = new Worker(url);
+    URL.revokeObjectURL(url);
+    worker.onerror = e => fail(e.message);
+    worker.onmessage = ({data}) => {
+        if (data.track)
+            v.srcObject = new MediaStream([data.track]);
+        if (data.error)
+            fail(data.error);
+        if (data.index)
+            sent = data.index;
+    };
+    worker.postMessage(Object.fromEntries(Array.from(params.keys(), key => [key, true])));
+}
+</script>

@@ -23,6 +23,10 @@ Repeat with ?stop, ?hidden&stop and ?busy. For live workers, terminate the
 GPU process once, then use --after-gpu-restart. Disable fingerprinting
 protection for the pixel checks. Set SUMMIT_GPU_DISPLAY_TRACE=1 for
 --require-worker-bitmap.
+For --video-planes, serve tests/fixtures/gpu/video-planes.html over HTTPS
+or localhost. Use a view at least 800 by 480 CSS pixels. Pass a PNG path
+to --save-video for the control or --compare-video to check the same
+fixture, scale and driver with the compositor in the GPU process.
 For --worker-canvas use tests/fixtures/gpu/worker-placeholder.html. Repeat
 with ?small and ?cpu for the smaller and CPU canvases. Add &busy to
 hold up the page while the worker draws.
@@ -100,6 +104,8 @@ def check(options):
         fixture = 'canvas-read-reset.html'
     elif options.worker_gpu:
         fixture = 'worker-gpu.html'
+    elif options.video_planes:
+        fixture = 'video-planes.html'
     elif options.worker_canvas:
         fixture = 'worker-placeholder.html'
     elif options.webgpu_pixels:
@@ -226,6 +232,40 @@ def check(options):
 
     positions = [(80, 62), (320, 62), (560, 62)]
     green, blue, background, yellow = (0, 255, 0), (0, 0, 255), (17, 34, 51), (255, 255, 0)
+    if options.video_planes:
+        from PIL import ImageChops
+        page = wait_for('Playing', None)
+        if page['view']['width'] < 800 or page['view']['height'] < 480:
+            raise SystemExit('Use a viewport at least 800 by 480 CSS pixels')
+        pictures = []
+        for phase in range(3):
+            call('evaluate', tab=page['id'], expression=f'showFrame({phase})')
+            shown = wait_for(f'Picture {phase}', None)
+            if (shown['id'], shown['webProcess']) != (page['id'], page['webProcess']):
+                raise SystemExit('The tab or web process changed')
+            data = call('page_frame', tab=page['id'], max_width=0)['content'][0]
+            image = Image.open(io.BytesIO(base64.b64decode(data['data']))).convert('RGB')
+            scale = image.width / shown['view']['width']
+            picture = image.crop((0, 0, round(800 * scale), round(480 * scale)))
+            if picture.getcolors(32) is not None or (pictures and not ImageChops.difference(pictures[-1], picture).getbbox()):
+                raise SystemExit(f'Missing video or transform in picture {phase}')
+            pictures.append(picture)
+        call('evaluate', tab=page['id'], expression='showFrame(-1)')
+        w, h = pictures[0].size
+        strip = Image.new('RGB', (w, 3 * h))
+        for i, picture in enumerate(pictures):
+            strip.paste(picture, (0, i * h))
+        if options.save_video:
+            strip.save(options.save_video, format='PNG')
+        if options.compare_video:
+            expected = Image.open(options.compare_video).convert('RGB')
+            if expected.size != strip.size:
+                raise SystemExit(f'Video reference size {expected.size} differs from {strip.size}')
+            bounds = ImageChops.difference(strip, expected).getbbox()
+            if bounds:
+                raise SystemExit(f'Video pixels changed within {bounds}')
+        print(f"Web process {page['webProcess']} displayed all three video transforms")
+        return
     if options.webgpu_pixels:
         page = wait_for('PASS', None)
         print(f"Web process {page['webProcess']} verified WebGPU channels with and without row padding")
@@ -585,6 +625,8 @@ if __name__ == '__main__':
                        help='verify the restored pixels on screen after a raster reset')
     group.add_argument('--worker-gpu', action='store_true',
                        help='verify worker GPU frames, placeholder copies and PNG exports')
+    group.add_argument('--video-planes', action='store_true',
+                       help='capture plain, mirrored and rotated video pictures')
     group.add_argument('--worker-canvas', action='store_true',
                        help='check the worker canvas and the first and second drawImage copies')
     group.add_argument('--webgpu-pixels', action='store_true',
@@ -633,7 +675,12 @@ if __name__ == '__main__':
                         help='with --tile-edges, require one upload for a tile and its edges')
     parser.add_argument('--require-layer-budget', action='store_true',
                         help='with --tiny-canvases, require the expected layer counts')
+    reference = parser.add_mutually_exclusive_group()
+    reference.add_argument('--save-video', type=Path, help='write a reference PNG with --video-planes')
+    reference.add_argument('--compare-video', type=Path, help='check a reference PNG with --video-planes')
     options = parser.parse_args()
+    if (options.save_video or options.compare_video) and not options.video_planes:
+        parser.error('--save-video and --compare-video need --video-planes')
     if options.require_strided_read and not options.readback_rects:
         parser.error('--require-strided-read needs --readback-rects')
     if options.require_combined_upload and not options.tile_edges:
