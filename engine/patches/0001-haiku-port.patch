@@ -44753,10 +44753,10 @@ index fbdcf22bb187bf378cbd279b18fb784bdabceb0f..eac6826c0930209f9e1efc1c2274fc29
  #if ENABLE(VIDEO)
          if (eventType == EventType::Change) {
 diff --git a/Source/WebCore/dom/Element.cpp b/Source/WebCore/dom/Element.cpp
-index cc9c78beeb71655e813c358b36c9efad6d150dda..58ce21ef9f0f6af3ddc5f3317c097bb1e35fd0c8 100644
+index cc9c78beeb71655e813c358b36c9efad6d150dda..c02b97060fc39b28d6929d689fdb20fac8239502 100644
 --- a/Source/WebCore/dom/Element.cpp
 +++ b/Source/WebCore/dom/Element.cpp
-@@ -24,6 +24,11 @@
+@@ -24,8 +24,19 @@
   */
  
  #include "config.h"
@@ -44767,8 +44767,16 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..58ce21ef9f0f6af3ddc5f3317c097bb1
 +
  #include "Element.h"
  
++#if USE(SUMMIT)
++#include "../style/SummitRenderingCounters.h"
++#include <wtf/CPUTime.h>
++#include <wtf/SetForScope.h>
++#endif
++
  #include "AXObjectCache.h"
-@@ -186,6 +191,7 @@
+ #include "AriaNotifyOptions.h"
+ #include "Attr.h"
+@@ -186,6 +197,7 @@
  #include <wtf/TZoneMallocInlines.h>
  #include <wtf/text/CString.h>
  #include <wtf/text/MakeString.h>
@@ -44776,7 +44784,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..58ce21ef9f0f6af3ddc5f3317c097bb1
  #include <wtf/text/TextStream.h>
  
  #if ENABLE(MATHML)
-@@ -1033,9 +1039,24 @@ static bool isNeverRenderedSVGElement(const Element& element)
+@@ -1033,9 +1045,24 @@ static bool isNeverRenderedSVGElement(const Element& element)
      }
  }
  
@@ -44801,7 +44809,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..58ce21ef9f0f6af3ddc5f3317c097bb1
          return false;
  
      if (!renderer()) {
-@@ -2309,8 +2330,15 @@ std::optional<std::pair<CheckedPtr<RenderElement>, FloatRect>> Element::bounding
+@@ -2309,8 +2336,15 @@ std::optional<std::pair<CheckedPtr<RenderElement>, FloatRect>> Element::bounding
      } else if (auto pair = listBoxElementBoundingBox(*this)) {
          renderer = WTF::move(pair.value().first);
          quads.append(renderer->localToAbsoluteQuad(FloatQuad { pair.value().second }));
@@ -44818,7 +44826,52 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..58ce21ef9f0f6af3ddc5f3317c097bb1
  
      if (quads.isEmpty())
          return std::nullopt;
-@@ -2442,6 +2470,14 @@ ExceptionOr<void> Element::setAttribute(const AtomString& qualifiedName, const T
+@@ -2318,14 +2352,44 @@ std::optional<std::pair<CheckedPtr<RenderElement>, FloatRect>> Element::bounding
+     return std::make_pair(WTF::move(renderer), unitedBoundingBoxes(quads));
+ }
+ 
++#if USE(SUMMIT)
++static inline void updateLayoutForBoundingRect(auto&& update)
++{
++    auto* counters = summitRenderingCounters;
++    if (!counters) [[likely]]
++        return update();
++
++    ++counters->boundingRectReads;
++    // Count nested reads, but charge their work only to the outer update.
++    if (counters->measuringBoundingRectUpdate)
++        return update();
++    SetForScope measuring(counters->measuringBoundingRectUpdate, true);
++    auto elements = counters->elementResolutions;
++    auto blocks = counters->blockLayouts;
++    auto start = CPUTime::forCurrentThread();
++    update();
++    counters->boundingRectUpdateNanoseconds += (CPUTime::forCurrentThread() - start).nanosecondsAs<unsigned long long>();
++    counters->boundingRectElementResolutions += counters->elementResolutions - elements;
++    counters->boundingRectBlockLayouts += counters->blockLayouts - blocks;
++}
++#endif
++
+ FloatRect Element::boundingClientRect()
+ {
+     Ref document = this->document();
+     OptionSet<DimensionsCheck> dimensionsCheck { DimensionsCheck::Left, DimensionsCheck::Top, DimensionsCheck::Width, DimensionsCheck::Height, DimensionsCheck::IgnoreOverflow };
+     OptionSet<LayoutOptions> layoutOptions { LayoutOptions::TreatContentVisibilityHiddenAsVisible, LayoutOptions::TreatContentVisibilityAutoAsVisible, LayoutOptions::CanDeferUpdateLayerPositions, LayoutOptions::IgnorePendingStylesheets };
++#if USE(SUMMIT)
++    updateLayoutForBoundingRect([&] {
++        document->updateLayoutIfDimensionsOutOfDate(*this, dimensionsCheck, layoutOptions);
++        if (RefPtr selectElement = listBoxSelectElement(*this))
++            document->updateLayoutIfDimensionsOutOfDate(*selectElement, dimensionsCheck, layoutOptions);
++    });
++#else
+     document->updateLayoutIfDimensionsOutOfDate(*this, dimensionsCheck, layoutOptions);
+     if (RefPtr selectElement = listBoxSelectElement(*this))
+         document->updateLayoutIfDimensionsOutOfDate(*selectElement, dimensionsCheck, layoutOptions);
++#endif
+     LocalFrameView::AutoPreventLayerAccess preventAccess(document->view());
+     auto pair = boundingAbsoluteRectWithoutLayout();
+     if (!pair)
+@@ -2442,6 +2506,14 @@ ExceptionOr<void> Element::setAttribute(const AtomString& qualifiedName, const T
          AttributeTypeAndSink type;
          if (protect(document().contextDocument())->requiresTrustedTypes())
              type = trustedTypeForAttribute(nodeName(), name.localName(), this->namespaceURI(), name.namespaceURI());
@@ -44833,7 +44886,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..58ce21ef9f0f6af3ddc5f3317c097bb1
          auto compliantValue = trustedTypesCompliantAttributeValue(protect(document().contextDocument()), type.attributeType, value, type.sink);
  
          if (compliantValue.hasException())
-@@ -2547,6 +2583,52 @@ bool Element::isElementsArrayReflectionAttribute(const QualifiedName& name)
+@@ -2547,6 +2619,52 @@ bool Element::isElementsArrayReflectionAttribute(const QualifiedName& name)
      return false;
  }
  
@@ -44886,7 +44939,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..58ce21ef9f0f6af3ddc5f3317c097bb1
  void Element::setUserInfo(JSC::JSGlobalObject& globalObject, JSC::JSValue userInfo)
  {
      auto throwScope = DECLARE_THROW_SCOPE(globalObject.vm());
-@@ -2555,9 +2637,55 @@ void Element::setUserInfo(JSC::JSGlobalObject& globalObject, JSC::JSValue userIn
+@@ -2555,9 +2673,55 @@ void Element::setUserInfo(JSC::JSGlobalObject& globalObject, JSC::JSValue userIn
      if (throwScope.exception())
          return;
  
@@ -44942,7 +44995,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..58ce21ef9f0f6af3ddc5f3317c097bb1
  String Element::userInfo() const
  {
      if (!hasRareData())
-@@ -2583,7 +2711,14 @@ void Element::notifyAttributeChanged(const QualifiedName& name, const AtomString
+@@ -2583,7 +2747,14 @@ void Element::notifyAttributeChanged(const QualifiedName& name, const AtomString
          IsMutationBySetInnerHTML isMutationBySetInnerHTML = reason == AttributeModificationReason::ParserFastPath
              ? IsMutationBySetInnerHTML::Yes
              : IsMutationBySetInnerHTML::No;
@@ -44957,7 +45010,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..58ce21ef9f0f6af3ddc5f3317c097bb1
          if (SUPPRESS_UNCOUNTED_ARG CheckedPtr cache = document().existingAXObjectCache())
              cache->deferAttributeChangeIfNeeded(*this, name, oldValue, newValue);
  
-@@ -2599,6 +2734,16 @@ void Element::parserNotifyAttributeAdded(const QualifiedName& name, const AtomSt
+@@ -2599,6 +2770,16 @@ void Element::parserNotifyAttributeAdded(const QualifiedName& name, const AtomSt
      notifyAttributeChangedCommon(name, nullAtom(), value, reason);
  }
  
@@ -44974,7 +45027,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..58ce21ef9f0f6af3ddc5f3317c097bb1
  void Element::attributeChanged(const QualifiedName& name, const AtomString& oldValue, const AtomString& newValue, AttributeModificationReason reason)
  {
      if (oldValue == newValue)
-@@ -2607,6 +2752,9 @@ void Element::attributeChanged(const QualifiedName& name, const AtomString& oldV
+@@ -2607,6 +2788,9 @@ void Element::attributeChanged(const QualifiedName& name, const AtomString& oldV
      switch (name.nodeName()) {
      case AttributeNames::classAttr:
          classAttributeChanged(newValue, reason);
@@ -44984,7 +45037,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..58ce21ef9f0f6af3ddc5f3317c097bb1
          break;
      case AttributeNames::idAttr: {
          AtomString oldId = elementData()->idForStyleResolution();
-@@ -2618,6 +2766,9 @@ void Element::attributeChanged(const QualifiedName& name, const AtomString& oldV
+@@ -2618,6 +2802,9 @@ void Element::attributeChanged(const QualifiedName& name, const AtomString& oldV
          if (newId != newValue)
              m_elementData->setIdOrClassMayBeFoldedForQuirksMode(true);
  
@@ -44994,7 +45047,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..58ce21ef9f0f6af3ddc5f3317c097bb1
          if (CheckedPtr observerRegistry = treeScope().idTargetObserverRegistryIfExists()) {
              if (!oldValue.isEmpty())
                  observerRegistry->notifyObservers(*this, oldValue);
-@@ -2895,6 +3046,14 @@ void Element::classAttributeChanged(const AtomString& newClassString, AttributeM
+@@ -2895,6 +3082,14 @@ void Element::classAttributeChanged(const AtomString& newClassString, AttributeM
              classList->associatedAttributeValueChanged();
      }
  
@@ -45009,7 +45062,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..58ce21ef9f0f6af3ddc5f3317c097bb1
      if (reason == AttributeModificationReason::Parser || reason == AttributeModificationReason::ParserFastPath) {
          // If ElementData is ShareableElementData created in parserSetAttributes,
          // it is possible that SpaceSplitString is already created and set.
-@@ -3415,6 +3574,9 @@ Node::NeedsPostConnectionSteps Element::insertionSteps(InsertionType insertionTy
+@@ -3415,6 +3610,9 @@ Node::NeedsPostConnectionSteps Element::insertionSteps(InsertionType insertionTy
      }
  
      if (insertionType.connectedToDocument) {
@@ -45019,7 +45072,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..58ce21ef9f0f6af3ddc5f3317c097bb1
          if (isCustomElementUpgradeCandidate()) [[unlikely]] {
              ASSERT(isConnected());
              if (usesNullCustomElementRegistry() || !CustomElementReactionQueue::tryToUpgradeElement(*this))
-@@ -3574,6 +3736,9 @@ void Element::removingSteps(RemovalType removalType, ContainerNode& oldParentOfR
+@@ -3574,6 +3772,9 @@ void Element::removingSteps(RemovalType removalType, ContainerNode& oldParentOfR
  void Element::movingSteps(MovingType movingType, ContainerNode& oldParent, Node& subtreeRoot)
  {
      ContainerNode::movingSteps(movingType, oldParent, subtreeRoot);
@@ -45029,7 +45082,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..58ce21ef9f0f6af3ddc5f3317c097bb1
  
      RefPtr htmlDocument = dynamicDowncast<HTMLDocument>(document());
      if (movingType.didRemoveFromOldTreeScope) {
-@@ -4034,11 +4199,13 @@ void Element::childrenChanged(const ChildChange& change)
+@@ -4034,11 +4235,13 @@ void Element::childrenChanged(const ChildChange& change)
          } else {
              // No light DOM dir=auto ancestor, but this element may be slotted
              // into a dir=auto slot whose direction depends on slotted content.
@@ -45044,7 +45097,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..58ce21ef9f0f6af3ddc5f3317c097bb1
                  }
              }
          }
-@@ -4290,6 +4457,14 @@ ExceptionOr<void> Element::setAttributeNS(const AtomString& namespaceURI, const
+@@ -4290,6 +4493,14 @@ ExceptionOr<void> Element::setAttributeNS(const AtomString& namespaceURI, const
          AttributeTypeAndSink type;
          if (protect(document().contextDocument())->requiresTrustedTypes())
              type = trustedTypeForAttribute(nodeName(), parsedAttributeName.localName(), this->namespaceURI(), parsedAttributeName.namespaceURI());
@@ -45059,7 +45112,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..58ce21ef9f0f6af3ddc5f3317c097bb1
          auto compliantValue = trustedTypesCompliantAttributeValue(protect(document().contextDocument()), type.attributeType, value, type.sink);
  
          if (compliantValue.hasException())
-@@ -4436,6 +4611,10 @@ static bool isProgramaticallyFocusable(Element& element)
+@@ -4436,6 +4647,10 @@ static bool isProgramaticallyFocusable(Element& element)
      if (element.document().haveStylesheetsLoaded()) {
          if (!element.isFocusable())
              return false;
@@ -45070,7 +45123,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..58ce21ef9f0f6af3ddc5f3317c097bb1
      }
      return element.supportsFocus();
  }
-@@ -4529,6 +4708,14 @@ void Element::focus(const FocusOptions& options)
+@@ -4529,6 +4744,14 @@ void Element::focus(const FocusOptions& options)
      if (renderer() && document->haveStylesheetsLoaded())
          document->updateStyleIfNeeded();
  
@@ -45085,7 +45138,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..58ce21ef9f0f6af3ddc5f3317c097bb1
      if (&newTarget->document() != document.ptr())
          return;
  
-@@ -4570,6 +4757,14 @@ void Element::focus(const FocusOptions& options)
+@@ -4570,6 +4793,14 @@ void Element::focus(const FocusOptions& options)
      }
  
      newTarget->findTargetAndUpdateFocusAppearance(options.selectionRestorationMode, options.preventScroll ? SelectionRevealMode::DoNotReveal : SelectionRevealMode::Reveal);
@@ -45100,7 +45153,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..58ce21ef9f0f6af3ddc5f3317c097bb1
  }
  
  void Element::focusForBindings(FocusOptions&& options)
-@@ -5936,7 +6131,13 @@ bool Element::isSpellCheckingEnabled() const
+@@ -5936,7 +6167,13 @@ bool Element::isSpellCheckingEnabled() const
  
  bool Element::computedWritingSuggestionsValue() const
  {
@@ -45114,7 +45167,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..58ce21ef9f0f6af3ddc5f3317c097bb1
          auto& value = ancestor->attributeWithoutSynchronization(HTMLNames::writingsuggestionsAttr);
          if (value.isNull())
              continue;
-@@ -6312,8 +6513,15 @@ void Element::detachAllAttrNodesFromElement()
+@@ -6312,8 +6549,15 @@ void Element::detachAllAttrNodesFromElement()
  
  void Element::resetComputedStyle()
  {
@@ -60547,7 +60600,7 @@ index 0000000000000000000000000000000000000000..fb13d04fd602531d082bb7eeab718951
 +
 +#endif
 diff --git a/Source/WebCore/page/Performance.cpp b/Source/WebCore/page/Performance.cpp
-index 0be569fe41552638366980580aaa5c92ae7b5837..8f7b1b8a57fc65fe57acdaa4a8da3c5c2d8f5f22 100644
+index 0be569fe41552638366980580aaa5c92ae7b5837..8676006afe44efbeb088682df79d3ada91d6ee36 100644
 --- a/Source/WebCore/page/Performance.cpp
 +++ b/Source/WebCore/page/Performance.cpp
 @@ -32,6 +32,16 @@
@@ -60617,7 +60670,7 @@ index 0be569fe41552638366980580aaa5c92ae7b5837..8f7b1b8a57fc65fe57acdaa4a8da3c5c
  }
  
  void Performance::clearResourceTimings()
-@@ -531,6 +563,35 @@ std::optional<uint64_t> Performance::signpostTime(DOMHighResTimeStamp relativeTi
+@@ -531,6 +563,37 @@ std::optional<uint64_t> Performance::signpostTime(DOMHighResTimeStamp relativeTi
  #endif
  }
  
@@ -60641,19 +60694,21 @@ index 0be569fe41552638366980580aaa5c92ae7b5837..8f7b1b8a57fc65fe57acdaa4a8da3c5c
 +    auto process = CPUTime::get();
 +    static SummitRenderingCounters counters;
 +    summitRenderingCounters = &counters;
-+    WTFLogAlways("SummitMarkCPU pid=%d origin=%lld wall=%lld thread=%lld process=%lld elements=%llu lookups=%llu full=%llu partial=%llu blocks=%llu repeated=%llu svg=%llu name=%s\n",
++    WTFLogAlways("SummitMarkCPU pid=%d origin=%lld wall=%lld thread=%lld process=%lld elements=%llu lookups=%llu full=%llu partial=%llu blocks=%llu repeated=%llu svg=%llu rects=%llu rectUpdateNS=%llu rectElements=%llu rectBlocks=%llu name=%s\n",
 +        static_cast<int>(getCurrentProcessID()), origin.secondsSinceEpoch().microsecondsAs<long long>(),
 +        now.secondsSinceEpoch().microsecondsAs<long long>(), thread.microsecondsAs<long long>(),
 +        process ? (process->userTime + process->systemTime).microsecondsAs<long long>() : -1LL,
 +        counters.elementResolutions, counters.declarationLookups, counters.fullHits, counters.partialHits,
-+        counters.blockLayouts, counters.repeatedChildLayouts, counters.directSVGHits, makeUTF8CString(name).legacyCStringPointer());
++        counters.blockLayouts, counters.repeatedChildLayouts, counters.directSVGHits,
++        counters.boundingRectReads, counters.boundingRectUpdateNanoseconds, counters.boundingRectElementResolutions,
++        counters.boundingRectBlockLayouts, makeUTF8CString(name).legacyCStringPointer());
 +}
 +#endif
 +
  ExceptionOr<Ref<PerformanceMark>> Performance::mark(JSC::JSGlobalObject& globalObject, const String& markName, std::optional<PerformanceMarkOptions>&& markOptions)
  {
      if (!m_userTiming)
-@@ -549,6 +610,14 @@ ExceptionOr<Ref<PerformanceMark>> Performance::mark(JSC::JSGlobalObject& globalO
+@@ -549,6 +612,14 @@ ExceptionOr<Ref<PerformanceMark>> Performance::mark(JSC::JSGlobalObject& globalO
  
      addToEntryBuffer(mark.returnValue().get());
      queueEntry(mark.returnValue().get());
@@ -60668,7 +60723,7 @@ index 0be569fe41552638366980580aaa5c92ae7b5837..8f7b1b8a57fc65fe57acdaa4a8da3c5c
      return mark.releaseReturnValue();
  }
  
-@@ -637,7 +706,7 @@ void Performance::unregisterPerformanceObserver(PerformanceObserver& observer)
+@@ -637,7 +708,7 @@ void Performance::unregisterPerformanceObserver(PerformanceObserver& observer)
      m_observers.remove(observer);
  }
  
@@ -60677,7 +60732,7 @@ index 0be569fe41552638366980580aaa5c92ae7b5837..8f7b1b8a57fc65fe57acdaa4a8da3c5c
  {
      bool shouldScheduleTask = false;
      for (auto& observer : m_observers) {
-@@ -645,6 +714,15 @@ void Performance::queueEntry(PerformanceEntry& entry)
+@@ -645,6 +716,15 @@ void Performance::queueEntry(PerformanceEntry& entry)
          if (entry.performanceEntryType() == PerformanceEntry::Type::Event && entry.duration() < observer->durationThreshold().milliseconds())
              isObserverInterested = false;
  
@@ -172832,10 +172887,10 @@ index fc7c180e78eb4c67b3f69fbf919859013e00b3d8..f07248a1e14f54a9fd4295fefe62688d
  
 diff --git a/Source/WebCore/style/SummitRenderingCounters.h b/Source/WebCore/style/SummitRenderingCounters.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..a554a3e9f5b3ad49e4bd6967889ad9f7f92febae
+index 0000000000000000000000000000000000000000..bd3fbe5ef14696c666df124aba497025537ccb26
 --- /dev/null
 +++ b/Source/WebCore/style/SummitRenderingCounters.h
-@@ -0,0 +1,22 @@
+@@ -0,0 +1,27 @@
 +#pragma once
 +
 +#if USE(SUMMIT)
@@ -172852,6 +172907,11 @@ index 0000000000000000000000000000000000000000..a554a3e9f5b3ad49e4bd6967889ad9f7
 +    unsigned long long blockLayouts { 0 };
 +    unsigned long long repeatedChildLayouts { 0 };
 +    unsigned long long directSVGHits { 0 };
++    unsigned long long boundingRectReads { 0 };
++    unsigned long long boundingRectUpdateNanoseconds { 0 };
++    unsigned long long boundingRectElementResolutions { 0 };
++    unsigned long long boundingRectBlockLayouts { 0 };
++    bool measuringBoundingRectUpdate { false };
 +};
 +
 +inline SummitRenderingCounters* summitRenderingCounters { nullptr };

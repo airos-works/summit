@@ -15,7 +15,8 @@ from typing import NamedTuple
 
 
 MARK = re.compile(r'SummitMarkCPU pid=(\d+) origin=(\d+) wall=(\d+) thread=(\d+) process=(-?\d+) '
-                  r'(?:elements=(\d+) lookups=(\d+) full=(\d+) partial=(\d+) blocks=(\d+) repeated=(\d+) (?:svg=(\d+) )?)?'
+                  r'(?:elements=(\d+) lookups=(\d+) full=(\d+) partial=(\d+) blocks=(\d+) repeated=(\d+) '
+                  r'(?:svg=(\d+) (?:rects=(\d+) rectUpdateNS=(\d+) rectElements=(\d+) rectBlocks=(\d+) )?)?)?'
                   r'name=(.+)$')
 STYLE = re.compile(r'Summit style phases: wall=\S+ document=\S+ total=(\d+(?:\.\d+)?) ')
 LAYOUT = re.compile(r'Summit document layout: wall=\S+ document=\S+ total=\S+ style=\S+ layout=(\d+(?:\.\d+)?) ')
@@ -54,6 +55,10 @@ class Step(NamedTuple):
     block_layouts: int | None = None
     repeated_child_layouts: int | None = None
     direct_svg_hits: int | None = None
+    bounding_rect_reads: int | None = None
+    bounding_rect_update_ms: float | None = None
+    bounding_rect_elements: int | None = None
+    bounding_rect_blocks: int | None = None
 
 
 def steps(result, lines):
@@ -161,8 +166,10 @@ def steps(result, lines):
             counts = [b - a for a, b in zip(start[3:], end[3:])]
             if counts and counts[2] + counts[3] > counts[1]:
                 raise ValueError(f'more declaration hits than lookups in {label}')
-            if len(counts) == 7 and counts[6] > counts[3]:
+            if len(counts) >= 7 and counts[6] > counts[3]:
                 raise ValueError(f'more direct SVG hits than partial hits in {label}')
+            if len(counts) == 11:
+                counts[8] /= 1_000_000
             other = None if start[2] < 0 or end[2] < 0 else total - cpu
             measured = metrics[f'{suite}/{test}/{phase}']['values'][iteration]
             rows.append(Step(iteration + 1, suite, test, phase, measured, elapsed, cpu, elapsed - cpu, other,
@@ -250,6 +257,20 @@ def report(rows):
             print(f'  {phase} {test}: elements {elements/n:.0f}, declaration lookups {lookups/n:.0f},'
                   f' full hits {rate}, partial {partial/n:.0f}{direct}, block layouts {blocks/n:.0f},'
                   f' repeated child layouts {repeats/n:.0f}')
+    if rows[0].bounding_rect_reads is not None:
+        print('Bounding rectangle reads and document updates per iteration, included in main CPU')
+        groups = defaultdict(list)
+        for row in rows:
+            groups[row.suite].append(row)
+        for suite, group in sorted(groups.items(), key=lambda item: -sum(r.bounding_rect_update_ms for r in item[1])):
+            n = len({r.iteration for r in group})
+            reads = sum(r.bounding_rect_reads for r in group)
+            cpu = sum(r.bounding_rect_update_ms for r in group)
+            elements = sum(r.bounding_rect_elements for r in group)
+            blocks = sum(r.bounding_rect_blocks for r in group)
+            if reads or cpu:
+                print(f'  {suite} reads {reads/n:.1f}, update CPU {cpu/n:.2f} ms,'
+                      f' elements {elements/n:.1f}, block layouts {blocks/n:.1f}')
     waits = [r for r in rows if r.max_raster_sync_ms]
     if waits:
         print('Longest synchronous canvas raster calls in ms, at most one per step')

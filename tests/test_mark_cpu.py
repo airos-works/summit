@@ -129,6 +129,28 @@ class MarkCPUTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'inconsistent rendering'):
             steps(self.result, log)
 
+    def test_bounding_rect_updates_exclude_gaps(self):
+        self.assertIsNone(steps(self.result, self.counter_log())[0].bounding_rect_reads)
+        counts = [(0, 0, 0, 0), (1, 500, 1, 1), (4, 1250500, 6, 3),
+                  (7, 1350500, 10, 4), (8, 1500500, 11, 5), (8, 1500500, 11, 5)]
+        log = [line.replace(' name=', ' svg=0 rects=%d rectUpdateNS=%d rectElements=%d rectBlocks=%d name=' % values)
+               for line, values in zip(self.counter_log(), counts)]
+        sync, other = steps(self.result, log)
+        self.assertEqual((sync.bounding_rect_reads, sync.bounding_rect_update_ms, sync.bounding_rect_elements,
+                          sync.bounding_rect_blocks), (3, 1.25, 5, 2))
+        self.assertEqual((other.bounding_rect_reads, other.bounding_rect_update_ms), (1, .15))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            PROFILE['report']([sync, other])
+        self.assertIn('Charts-chartjs reads 4.0, update CPU 1.40 ms, elements 6.0, block layouts 3.0', out.getvalue())
+        with self.assertRaisesRegex(ValueError, 'rendering counter decreased'):
+            steps(self.result, [line.replace('rects=4', 'rects=0') for line in log])
+        with self.assertRaisesRegex(ValueError, 'more direct SVG hits'):
+            steps(self.result, [line.replace('svg=0', 'svg=2') if i >= 2 else line for i, line in enumerate(log)])
+        log[2] = self.counter_log()[2].replace(' name=', ' svg=0 name=')
+        with self.assertRaisesRegex(ValueError, 'inconsistent rendering'):
+            steps(self.result, log)
+
     def test_inconsistent_counters(self):
         for before, after, message in [('blocks=9', 'blocks=1', 'decreased'),
                                        ('lookups=8', 'lookups=6', 'more declaration hits')]:

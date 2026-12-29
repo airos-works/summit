@@ -1,5 +1,26 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 29 December 2026 — Document updates during geometry reads
+
+Three Linux x86-64 WPE profiles of the full Speedometer workload each
+recorded 584 bounding rectangle reads per iteration. Updating documents
+for those reads took 143–149 ms of main-thread CPU per iteration.
+Each profile used ten iterations on the same development tree as the
+DOM tests below. The ranges are across profiles.
+
+| Suite | Reads | Update CPU (ms) | Element resolutions | Block layouts |
+| --- | ---: | ---: | ---: | ---: |
+| NewsSite-Next | 156 | 36–39 | 750 | 0 |
+| NewsSite-Nuxt | 156 | 32–35 | 761 | 0 |
+| React-Stockcharts-SVG | 23 | 37–38 | 3,497–3,543 | 0 |
+| Perf-Dashboard | 26 | 20–22 | 0 | 509 |
+| Editor-CodeMirror | 167 | 13–14 | 213 | 136 |
+
+The two news suites and the stock chart are good places to investigate
+style resolution. Perf-Dashboard's updates spent time in block layout.
+The block counter covers one layout entry point. A zero count leaves
+other kinds of layout possible.
+
 ## 29 December 2026 — DOM cloning and form controls
 
 JavaScriptCore samples in TodoMVC-jQuery pointed to the assignment to
@@ -691,7 +712,7 @@ python3 tools/bench/mark-cpu.py result.json marks.log --csv steps.csv
   iterations. Tests with the same name are grouped. This weights suites
   equally like Speedometer's geometric mean. It estimates where to look,
   without predicting the score change from a patch.
-- The CPU marks also snapshot seven counters on the web main thread.
+- The CPU marks also snapshot eleven counters on the web main thread.
   Each CSV row gives the difference inside that phase, including work
   in subframes. Older engines leave those columns blank. The text
   report groups by test and phase and divides totals by iterations.
@@ -713,6 +734,13 @@ python3 tools/bench/mark-cpu.py result.json marks.log --csv steps.csv
     second layout of the same child in one `layoutBlockChild` call
     after positioning it at an estimated logical top. Other causes
     of repeated layout are outside this counter.
+  - `bounding_rect_reads` counts calls through `Element::boundingClientRect`.
+    `bounding_rect_update_ms` measures main-thread CPU inside the document
+    updates they request, including a list box's select element when needed.
+    `bounding_rect_elements` and `bounding_rect_blocks` count element style
+    resolutions and block layouts inside those updates. Nested reads count
+    separately, with their work charged once to the outer update. These
+    values overlap the phase totals. Earlier traces leave them blank.
 - Rendering mode associates slow style and document layout records with
   the interval where they finish. Those logs have a 5 ms threshold.
   The CSV keeps the longest style pass and the largest layout component
