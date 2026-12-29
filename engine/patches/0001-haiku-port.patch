@@ -50414,7 +50414,7 @@ index 8ff191742b76ebcf8ba82da106a1e989ab5101a2..1bced4d17e710220e0fd962ab9cceaa8
      undefined setStrokeColor(DOMString color, optional unrestricted float alpha);
      undefined setStrokeColor(unrestricted float grayLevel, optional unrestricted float alpha = 1);
 diff --git a/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp b/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp
-index 6af38af0e55bd9bab6f5043525c371f79b3396e5..676edd889143c74b0c4415bda47642ae46c457d6 100644
+index 6af38af0e55bd9bab6f5043525c371f79b3396e5..da98a767a503a9419e3c7b47298276c6f8075a93 100644
 --- a/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp
 +++ b/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp
 @@ -32,6 +32,16 @@
@@ -50788,11 +50788,11 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..676edd889143c74b0c4415bda47642ae
 +        context->queueContextLostStepsIfNeededSummit();
 +#if USE(SKIA)
 +        // A still canvas can recover its pixels without losing the context
-+        // (#933). The layer's texture belonged to the old share group. Give
-+        // it the replacement even if the page never draws again. This is a
-+        // display update only, so leave drawing observers and readback noise
-+        // alone.
-+        if (context->m_hasQueuedContextLostStepsSummit || !context->m_buffer || context->m_buffer->renderingMode() != RenderingMode::Accelerated)
++        // (#933). The layer's texture belonged to the old share group. This
++        // includes a CPU canvas with its own display layer (#475). Re-submit
++        // its pixels even if script never draws again. Leave drawing observers
++        // and readback noise alone.
++        if (context->m_hasQueuedContextLostStepsSummit || !context->m_buffer)
 +            continue;
 +        if (RefPtr canvas = dynamicDowncast<HTMLCanvasElement>(context->canvasBase()); canvas && context->needsPreparationForDisplay()) {
 +            if (!context->isInPreparationForDisplayOrFlush())

@@ -12,6 +12,8 @@ SUMMIT_TEST_WEB_NO_GPU=1, SUMMIT_HARDWARE_VIDEO=0 and SUMMIT_CANVAS_ACCELERATION
 For --raster-loss use tests/fixtures/gpu/canvas-recovery.html and
 SUMMIT_CANVAS_RASTER_LOSE_AFTER=40. For --still-canvas use the same forced
 reset with tests/fixtures/canvas-still-loss.html and SUMMIT_KEEP_STILL_CANVASES=1.
+To cover a CPU canvas with its own display layer, add --require-cpu-layer
+to --raster-loss with SUMMIT_CANVAS_CPU_LAYER=1 and SUMMIT_CANVAS_READ_LOG=1.
 
 For --worker-canvas use tests/fixtures/gpu/worker-placeholder.html. Repeat
 with ?small and ?cpu for the smaller and CPU canvases. Add &busy to
@@ -135,6 +137,10 @@ def check(options):
     after = [green, background, blue] if options.raster_loss else [green, blue, yellow]
     first = wait_for('Ready', before)
     team = first['webProcess']
+    if options.require_cpu_layer:
+        trace = text_of(call('logs', filter='a CPU canvas of'))
+        if 'a CPU canvas of 720 x 480 has its own layer' not in trace:
+            raise SystemExit('The CPU canvas did not get a layer before the reset')
     if not options.raster_loss:
         check_display(team, 0)
         if 'frames are stored' not in text_of(call('logs', filter='GPU compositor')):
@@ -172,4 +178,9 @@ if __name__ == '__main__':
                        help='check the worker canvas and the first and second drawImage copies')
     group.add_argument('--cpu-canvas', action='store_true',
                        help='check migration, direct presentation and pixelated scaling')
-    check(parser.parse_args())
+    parser.add_argument('--require-cpu-layer', action='store_true',
+                        help='with --raster-loss, require CPU layer presentation before the reset')
+    options = parser.parse_args()
+    if options.require_cpu_layer and not options.raster_loss:
+        parser.error('--require-cpu-layer needs --raster-loss')
+    check(options)

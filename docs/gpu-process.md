@@ -364,6 +364,11 @@ fresh process for each case, with local 2D acceleration enabled.
   `--raster-loss`. The page and a worker each restore an idle canvas.
   A second canvas cancels restoration. The three rectangles should change
   from red, red and blue to green, the page background and blue.
+  Repeat with `--raster-loss --require-cpu-layer` and
+  `SUMMIT_CANVAS_CPU_LAYER=1 SUMMIT_CANVAS_READ_LOG=1`. The CPU canvas
+  still owns its blue pixels after a reset, but its layer also needs a
+  new texture. This case used to report success in script and show the
+  page background in place of blue.
 - Set `SUMMIT_KEEP_STILL_CANVASES=1` and use
   [canvas-still-loss.html](../tests/fixtures/canvas-still-loss.html) with
   `--still-canvas`. The script checks the forced reset and samples the red
