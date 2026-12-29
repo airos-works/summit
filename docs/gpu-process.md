@@ -410,6 +410,28 @@ and `?worker&cpu`. With `SUMMIT_FINGERPRINTING_PROTECTION=0` add
 `unprotected` to the query to require the original bytes. The title
 should be `PASS` in each case.
 
+**Reading flat colours.** With fingerprinting protection on, each pixel
+is compared with nearby pixels before any colour is adjusted. The seven
+interior pixels of nine identical RGBA pixels always keep their values.
+Compare two overlapping spans in the current row, including any earlier
+change to the left neighbour. Process the ends and all other pixels
+individually. This also preserves whether the caller needs to write the
+result back into the canvas.
+
+Open [canvas-read-patterns.html](../tests/fixtures/gpu/canvas-read-patterns.html)
+with the normal protection setting. Try `?solid`, `?bars`, `?gradient` and
+`?detail`. Each checks repeated reads and an identical repaint of 800×480
+pixels. Add `&cpu` to request a CPU canvas. After the title becomes
+`PASS`, call `begin()`, wait four seconds, then call `result()`.
+
+On the Detachable with Iris, median script time per frame over three
+four-second runs fell from 5.46 to 2.51 ms for a solid colour and
+from 7.11 to 4.39 ms for bars. The gradient took 7.71 and 6.78 ms
+and the detailed pattern took 25.88 and 25.40 ms. The earlier build
+needed `SUMMIT_CANVAS_DAMAGE_COALESCING=0` to pass the repaint check.
+With coalescing off on both builds, a separate trial gave 2.29 ms
+and 4.32 ms for the first two patterns with the faster scan.
+
 **A reset during a pixel read.** The raster task that notices a lost
 context can itself be a read. If the context cannot be made current or
 Skia fails to copy the requested rows, clear the entire destination.

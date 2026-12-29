@@ -32,6 +32,7 @@ git apply --whitespace=nowarn \
     --include='Source/JavaScriptCore/runtime/IntlLunisolar*.h' \
     --include='Source/WebCore/Modules/compression/SummitBrotliStream.h' \
     --include='Source/WebCore/Modules/speech/haiku/*' \
+    --include='Source/WebCore/html/CanvasNoisePixelsSummit.h' \
     --include='Source/WebCore/platform/bluetooth/haiku/*' \
     --include='Source/WebCore/platform/graphics/CanvasDisplayPixelsSummit.h' \
     --include='Source/WebCore/platform/graphics/haiku/CencCryptoHaiku.*' \

@@ -47959,10 +47959,19 @@ index cc3d5d80a5b71f4e5a650878d09d83e009b90385..54fad283691a4ef6a072202a1bdc8817
  
      RefPtr<ImageBuffer> createImageForNoiseInjection() const;
 diff --git a/Source/WebCore/html/CanvasNoiseInjection.cpp b/Source/WebCore/html/CanvasNoiseInjection.cpp
-index 274533fc3f655fae29037fa92b23fa517a78971a..3b97caa70afb2b3b41344dbc31fe175997b8d585 100644
+index 274533fc3f655fae29037fa92b23fa517a78971a..6ceb2804ab13fa917fe03b45cd7fea7a7f8feb72 100644
 --- a/Source/WebCore/html/CanvasNoiseInjection.cpp
 +++ b/Source/WebCore/html/CanvasNoiseInjection.cpp
-@@ -31,6 +31,9 @@
+@@ -25,12 +25,18 @@
+ 
+ #include "config.h"
+ #include "CanvasNoiseInjection.h"
++#if USE(SUMMIT)
++#include "CanvasNoisePixelsSummit.h"
++#endif
+ 
+ #include "FloatRect.h"
+ #include "ImageBuffer.h"
  #include "PixelBuffer.h"
  #include "TypedArrayPixelBuffer.h"
  #include <algorithm>
@@ -47972,7 +47981,7 @@ index 274533fc3f655fae29037fa92b23fa517a78971a..3b97caa70afb2b3b41344dbc31fe1759
  
  namespace WebCore {
  
-@@ -247,6 +250,43 @@ NODELETE static void adjustNeighborColorBounds(std::array<int, 4>& neighborColor
+@@ -247,6 +253,45 @@ NODELETE static void adjustNeighborColorBounds(std::array<int, 4>& neighborColor
      neighborColor2[3] = alphaUpperBound;
  }
  
@@ -48002,6 +48011,8 @@ index 274533fc3f655fae29037fa92b23fa517a78971a..3b97caa70afb2b3b41344dbc31fe1759
 +    if (inFirstOrLastRow && inFirstOrLastColumn)
 +        return false;
 +    const auto isFlatPair = [&](size_t offset) {
++        if (!std::memcmp(&bytes[index - offset], &bytes[index], bytesPerPixel) && !std::memcmp(&bytes[index], &bytes[index + offset], bytesPerPixel))
++            return true;
 +        return isWithinOne(bytes, index - offset, index) && isWithinOne(bytes, index, index + offset) && isWithinOne(bytes, index - offset, index + offset);
 +    };
 +    const size_t rowBytes = width * bytesPerPixel;
@@ -48016,7 +48027,7 @@ index 274533fc3f655fae29037fa92b23fa517a78971a..3b97caa70afb2b3b41344dbc31fe1759
  bool CanvasNoiseInjection::postProcessPixelBufferResults(PixelBuffer& pixelBuffer, NoiseInjectionHashSalt salt) const
  {
      ASSERT(pixelBuffer.format().pixelFormat == PixelFormat::RGBA8);
-@@ -259,7 +299,22 @@ bool CanvasNoiseInjection::postProcessPixelBufferResults(PixelBuffer& pixelBuffe
+@@ -259,7 +304,30 @@ bool CanvasNoiseInjection::postProcessPixelBufferResults(PixelBuffer& pixelBuffe
      if (!salt)
          return false;
  
@@ -48029,6 +48040,14 @@ index 274533fc3f655fae29037fa92b23fa517a78971a..3b97caa70afb2b3b41344dbc31fe1759
 +#endif
      for (size_t i = 0; i < bytes.size_bytes(); i += bytesPerPixel) {
 +#if USE(SUMMIT)
++        if (canSkipFlatPixels && CanvasNoisePixelsSummit::unchangedRun(bytes, i, column, width)) {
++            // The scalar loop records a modification for a flat opaque
++            // or translucent pixel, but never for a transparent one.
++            wasPixelBufferModified |= !!bytes[i + 3];
++            column += CanvasNoisePixelsSummit::runLength;
++            i += (CanvasNoisePixelsSummit::runLength - 1) * bytesPerPixel;
++            continue;
++        }
 +        const size_t x = column;
 +        const size_t y = row;
 +        if (++column == width) {
@@ -48039,7 +48058,7 @@ index 274533fc3f655fae29037fa92b23fa517a78971a..3b97caa70afb2b3b41344dbc31fe1759
          auto& redChannel = bytes[i];
          auto& greenChannel = bytes[i + 1];
          auto& blueChannel = bytes[i + 2];
-@@ -269,6 +324,13 @@ bool CanvasNoiseInjection::postProcessPixelBufferResults(PixelBuffer& pixelBuffe
+@@ -269,6 +337,13 @@ bool CanvasNoiseInjection::postProcessPixelBufferResults(PixelBuffer& pixelBuffe
          if (!alphaChannel)
              continue;
  
@@ -48053,7 +48072,7 @@ index 274533fc3f655fae29037fa92b23fa517a78971a..3b97caa70afb2b3b41344dbc31fe1759
          const auto clampedColorComponentOffset = [](int colorComponentOffset, int originalComponentValue, int minValue, int maxValue) {
              if (originalComponentValue > maxValue)
                  maxValue = 255;
-@@ -320,4 +382,89 @@ bool CanvasNoiseInjection::postProcessPixelBufferResults(PixelBuffer& pixelBuffe
+@@ -320,4 +395,89 @@ bool CanvasNoiseInjection::postProcessPixelBufferResults(PixelBuffer& pixelBuffe
      return wasPixelBufferModified;
  }
  
@@ -48197,6 +48216,43 @@ index 1de8219c9339288b672bb418e419aebde17ce893..571f69fdc34e6d46c20e145ae3d186ae
  
  private:
      IntRect m_postProcessDirtyRect;
+diff --git a/Source/WebCore/html/CanvasNoisePixelsSummit.h b/Source/WebCore/html/CanvasNoisePixelsSummit.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..3740cc2dcf51cf37963f416c648c430f5848c9ef
+--- /dev/null
++++ b/Source/WebCore/html/CanvasNoisePixelsSummit.h
+@@ -0,0 +1,31 @@
++/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#pragma once
++
++#if USE(SUMMIT)
++
++#include <cstddef>
++#include <cstdint>
++#include <cstring>
++#include <span>
++
++namespace WebCore::CanvasNoisePixelsSummit {
++
++// The seven centres of nine identical RGBA pixels have equal neighbours.
++// The scalar calculation leaves all seven colours and alphas unchanged.
++// Compare two overlapping 32-byte spans in the live row, including any
++// change to the preceding pixel. Leave both ends for the scalar loop.
++inline constexpr size_t runLength = 7;
++inline bool unchangedRun(std::span<const uint8_t> bytes, size_t index, size_t column, size_t width)
++{
++    constexpr size_t bytesPerPixel = 4;
++    constexpr size_t length = (runLength + 1) * bytesPerPixel;
++    if (!column || column >= width || width - column <= runLength
++        || index < bytesPerPixel || index > bytes.size() || bytes.size() - index < length)
++        return false;
++    return !std::memcmp(&bytes[index - bytesPerPixel], &bytes[index], length);
++}
++
++} // namespace WebCore::CanvasNoisePixelsSummit
++
++#endif // USE(SUMMIT)
 diff --git a/Source/WebCore/html/CollectionTraversalInlines.h b/Source/WebCore/html/CollectionTraversalInlines.h
 index 35d81009bf62c1d59a79e1cf40bbc74de75f3707..14ab16df9b07aa4122242b37f95cd7f39cd0841c 100644
 --- a/Source/WebCore/html/CollectionTraversalInlines.h
