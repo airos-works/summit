@@ -12,6 +12,10 @@ SUMMIT_TEST_WEB_NO_GPU=1, SUMMIT_HARDWARE_VIDEO=0 and SUMMIT_CANVAS_ACCELERATION
 For --raster-loss use tests/fixtures/gpu/canvas-recovery.html and
 SUMMIT_CANVAS_RASTER_LOSE_AFTER=40. For --still-canvas use the same forced
 reset with tests/fixtures/canvas-still-loss.html and SUMMIT_KEEP_STILL_CANVASES=1.
+
+For --worker-canvas use tests/fixtures/gpu/worker-placeholder.html. Repeat
+with ?small and ?cpu for the smaller and CPU canvases. Add &busy to
+hold up the page while the worker draws.
 """
 import argparse
 import base64
@@ -35,6 +39,8 @@ def check(options):
         fixture = 'canvas-still-loss.html'
     elif options.raster_loss:
         fixture = 'canvas-recovery.html'
+    elif options.worker_canvas:
+        fixture = 'worker-placeholder.html'
     client = Client(os.environ['MCP_URL'], os.environ['MCP_TOKEN']).init()
 
     def call(tool, **args):
@@ -91,6 +97,10 @@ def check(options):
 
     positions = [(80, 62), (320, 62), (560, 62)]
     green, blue, background, yellow = (0, 255, 0), (0, 0, 255), (17, 34, 51), (255, 255, 0)
+    if options.worker_canvas:
+        page = wait_for('PASS', [green] * len(positions))
+        print(f"Web process {page['webProcess']} displayed the worker frame and both copies")
+        return
     before = [red, red, blue] if options.raster_loss else [green, blue, background]
     after = [green, background, blue] if options.raster_loss else [green, blue, yellow]
     first = wait_for('Ready', before)
@@ -128,4 +138,6 @@ if __name__ == '__main__':
                        help='check idle canvas events, cancellation and the next frame')
     group.add_argument('--still-canvas', action='store_true',
                        help='verify the restored pixels on screen after a raster reset')
+    group.add_argument('--worker-canvas', action='store_true',
+                       help='check the worker canvas and the first and second drawImage copies')
     check(parser.parse_args())

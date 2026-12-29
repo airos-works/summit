@@ -1,0 +1,85 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Starting worker</title>
+<style>
+  body { margin: 0; background: #123; color: white; }
+  canvas { width: 240px; height: 160px; }
+</style>
+<canvas id="view"></canvas>
+<canvas id="first"></canvas>
+<canvas id="later"></canvas>
+<pre></pre>
+<script>
+// The worker stops drawing before the page samples its first frame.
+// The source, immediate drawImage() and a later draw should all be green.
+const options = new URLSearchParams(location.search);
+const [width, height] = options.has("small") ? [120, 80] : [720, 480];
+const [view, first, later] = document.querySelectorAll("canvas");
+for (const c of [view, first, later]) {
+    c.width = width;
+    c.height = height;
+}
+const trace = document.querySelector("pre");
+const read = context => Array.from(context.getImageData(60, 60, 1, 1).data);
+const workerCode = `
+    onmessage = event => {
+        const canvas = event.data;
+        const context = canvas.getContext("2d", { willReadFrequently: ${options.has("cpu")} });
+        if (${options.has("busy")})
+            postMessage("painting");
+        let frames = 0;
+        function paint() {
+            context.fillStyle = frames < 19 && self.requestAnimationFrame ? "#ff0000" : "#00ff00";
+            context.fillRect(0, 0, canvas.width, canvas.height);
+            context.fillStyle = "white";
+            context.fillRect(frames, 6, 5, 5);
+            if (++frames === 20 || !self.requestAnimationFrame)
+                postMessage((${read})(context));
+            else
+                requestAnimationFrame(paint);
+        }
+        paint();
+    }
+`;
+function fail(error) {
+    trace.textContent += String(error);
+    document.title = "FAIL";
+}
+const workerURL = URL.createObjectURL(new Blob([workerCode], { type: "text/javascript" }));
+const worker = new Worker(workerURL);
+worker.onerror = event => fail(event.message);
+URL.revokeObjectURL(workerURL);
+async function painted() {
+    for (let i = 0; i < 5; ++i)
+        await new Promise(requestAnimationFrame);
+}
+function sample(canvas) {
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    context.drawImage(view, 0, 0);
+    return read(context);
+}
+worker.onmessage = async event => {
+    if (event.data === "painting") {
+        // Several worker frames can be ready before the next page paint.
+        const until = performance.now() + 600;
+        while (performance.now() < until) { }
+        return;
+    }
+    try {
+        await painted();
+        const a = sample(first);
+        await painted();
+        const b = sample(later);
+        const samples = [event.data, a, b];
+        trace.textContent = JSON.stringify(samples);
+        if (!samples.every(pixel => pixel.every((value, i) => Math.abs(value - [0, 255, 0, 255][i]) <= 1)))
+            throw new Error("Unexpected pixel");
+        document.title = "PASS";
+    } catch (error) { fail(error); }
+    finally { worker.terminate(); }
+};
+try {
+    const source = view.transferControlToOffscreen();
+    worker.postMessage(source, [source]);
+} catch (error) { fail(error); }
+</script>

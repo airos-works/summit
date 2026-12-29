@@ -51430,6 +51430,123 @@ index 7911417c63c22dce74190abb3d8cfb6fdc5f0a3f..a06fb562a86b83d618701da0c5cf5cae
  
      if (auto fontCascade = Style::resolveForUnresolvedFont(*unresolvedFont, WTF::move(fontDescription), context)) {
          ASSERT(context->cssFontSelector());
+diff --git a/Source/WebCore/html/canvas/PlaceholderRenderingContext.cpp b/Source/WebCore/html/canvas/PlaceholderRenderingContext.cpp
+index 8a18d0201ddd7fd38bbb81cb293d42600a20cde9..d233370c5598b69c9a8b836f907edf76717f76dd 100644
+--- a/Source/WebCore/html/canvas/PlaceholderRenderingContext.cpp
++++ b/Source/WebCore/html/canvas/PlaceholderRenderingContext.cpp
+@@ -39,6 +39,10 @@
+ 
+ #if USE(COORDINATED_GRAPHICS)
+ #include "CoordinatedPlatformLayerBuffer.h"
++#if USE(SUMMIT) && USE(SKIA) && USE(TEXTURE_MAPPER)
++#include "CoordinatedPlatformLayerBufferNativeImage.h"
++#include "GLFence.h"
++#endif
+ #endif
+ 
+ namespace WebCore {
+@@ -50,7 +54,17 @@ void PlaceholderLayerContents::copyFrame(ImageBuffer& imageBuffer, bool opaque,
+     Locker locker { m_lock };
+     if (!m_delegate || frame <= m_frame)
+         return;
++#if USE(SUMMIT) && USE(SKIA) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
++    // This is already a private snapshot. Let the layer keep an image
++    // of the same pixels as the placeholder instead of cloning them again.
++    ASSERT(isMainThread());
++    UNUSED_PARAM(opaque);
++    RefPtr image = imageBuffer.copyNativeImage();
++    if (!image || !protect(m_delegate)->tryDisplayBuffer(CoordinatedPlatformLayerBufferNativeImage::create(image.releaseNonNull(), nullptr), frame, dirtyRect))
++        return;
++#else
+     protect(m_delegate)->tryCopyToLayer(imageBuffer, opaque, frame, dirtyRect);
++#endif
+     m_frame = frame;
+ }
+ 
+@@ -153,12 +167,19 @@ PlaceholderRenderingContextSource::~PlaceholderRenderingContextSource() = defaul
+ void PlaceholderRenderingContextSource::setPlaceholderBuffer(ImageBuffer& imageBuffer, bool originClean, bool opaque, const std::optional<IntRect>& dirtyRect)
+ {
+     auto frame = m_lastFrame.increment();
++#if USE(SUMMIT) && USE(SKIA) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
++    // TextureMapper takes each worker frame on the main thread. Deliver
++    // the buffer there along with its size and origin, so the very first
++    // drawImage() of a visible frame needs no round trip to the worker.
++    UNUSED_PARAM(dirtyRect);
++#else
+     m_layerContents->copyFrame(imageBuffer, opaque, frame, dirtyRect);
+ 
+     if (!m_layerContents->needsFrameBuffers()) {
+         setPlaceholderFrameWithoutBuffer(imageBuffer.truncatedLogicalSize(), frame, originClean, opaque);
+         return;
+     }
++#endif
+     // The next frame without a buffer has to mark the buffer of the placeholder as stale.
+     m_lastPlaceholderState = std::nullopt;
+ 
+@@ -168,7 +189,7 @@ void PlaceholderRenderingContextSource::setPlaceholderBuffer(ImageBuffer& imageB
+     std::unique_ptr serializedClone = ImageBuffer::sinkIntoSerializedImageBuffer(WTF::move(clone));
+     if (!serializedClone)
+         return;
+-    callOnMainThread([weakPlaceholder = m_placeholder, buffer = WTF::move(serializedClone), frame, originClean, opaque] () mutable {
++    auto deliver = [weakPlaceholder = m_placeholder, buffer = WTF::move(serializedClone), frame, originClean, opaque] () mutable {
+         assertIsMainThread();
+         RefPtr placeholder = weakPlaceholder.get();
+         if (!placeholder)
+@@ -180,7 +201,29 @@ void PlaceholderRenderingContextSource::setPlaceholderBuffer(ImageBuffer& imageB
+         // task does not override the newest buffer that the worker thread already set.
+         protect(placeholder->layerContents())->copyFrame(*imageBuffer, opaque, frame, std::nullopt);
+         placeholder->setPlaceholderBuffer(imageBuffer.releaseNonNull(), frame, originClean, opaque);
++    };
++#if USE(SUMMIT) && USE(SKIA) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
++    // The worker can keep painting while the main thread is busy. A
++    // queued task only needs the latest complete frame, including its
++    // origin and size. Drop the superseded pixels outside the lock.
++    Function<void()> previous;
++    {
++        Locker locker { m_pendingFrameLock };
++        previous = std::exchange(m_pendingFrame, WTF::move(deliver));
++    }
++    if (previous)
++        return;
++    callOnMainThread([protectedThis = Ref { *this }] {
++        Function<void()> pending;
++        {
++            Locker locker { protectedThis->m_pendingFrameLock };
++            pending = std::exchange(protectedThis->m_pendingFrame, nullptr);
++        }
++        pending();
+     });
++#else
++    callOnMainThread(WTF::move(deliver));
++#endif
+ }
+ 
+ #if PLATFORM(COCOA)
+diff --git a/Source/WebCore/html/canvas/PlaceholderRenderingContextSource.h b/Source/WebCore/html/canvas/PlaceholderRenderingContextSource.h
+index b395d44139487b4522e17cbf38ccc13cd011bf37..61aee810e1d825e25a0558067efbf4d642543f3e 100644
+--- a/Source/WebCore/html/canvas/PlaceholderRenderingContextSource.h
++++ b/Source/WebCore/html/canvas/PlaceholderRenderingContextSource.h
+@@ -33,6 +33,9 @@
+ #include <optional>
+ #include <wtf/Forward.h>
+ #include <wtf/Function.h>
++#if USE(SUMMIT) && USE(SKIA) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
++#include <wtf/Lock.h>
++#endif
+ #include <wtf/Noncopyable.h>
+ #include <wtf/TZoneMalloc.h>
+ #include <wtf/ThreadSafeRefCounted.h>
+@@ -86,6 +89,10 @@ private:
+         friend bool operator==(const PlaceholderState&, const PlaceholderState&) = default;
+     };
+     std::optional<PlaceholderState> m_lastPlaceholderState;
++#if USE(SUMMIT) && USE(SKIA) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
++    Lock m_pendingFrameLock;
++    Function<void()> m_pendingFrame WTF_GUARDED_BY_LOCK(m_pendingFrameLock);
++#endif
+ };
+ 
+ } // namespace WebCore
 diff --git a/Source/WebCore/html/canvas/WebGL2RenderingContext.cpp b/Source/WebCore/html/canvas/WebGL2RenderingContext.cpp
 index fb96c7d58a3be96e9ac267cd954b1f8b37508b65..25070f146d866965f0c3deb6e83f4a725f153e0e 100644
 --- a/Source/WebCore/html/canvas/WebGL2RenderingContext.cpp
