@@ -47991,7 +47991,7 @@ index cc3d5d80a5b71f4e5a650878d09d83e009b90385..54fad283691a4ef6a072202a1bdc8817
  
      RefPtr<ImageBuffer> createImageForNoiseInjection() const;
 diff --git a/Source/WebCore/html/CanvasNoiseInjection.cpp b/Source/WebCore/html/CanvasNoiseInjection.cpp
-index 274533fc3f655fae29037fa92b23fa517a78971a..4b32b8e088b49cf1a8a5624247064ee8fbd3ce85 100644
+index 274533fc3f655fae29037fa92b23fa517a78971a..a7d95bf67d77e514129f7e39d5988aea7e997a74 100644
 --- a/Source/WebCore/html/CanvasNoiseInjection.cpp
 +++ b/Source/WebCore/html/CanvasNoiseInjection.cpp
 @@ -25,12 +25,18 @@
@@ -48059,7 +48059,7 @@ index 274533fc3f655fae29037fa92b23fa517a78971a..4b32b8e088b49cf1a8a5624247064ee8
  bool CanvasNoiseInjection::postProcessPixelBufferResults(PixelBuffer& pixelBuffer, NoiseInjectionHashSalt salt) const
  {
      ASSERT(pixelBuffer.format().pixelFormat == PixelFormat::RGBA8);
-@@ -259,7 +304,37 @@ bool CanvasNoiseInjection::postProcessPixelBufferResults(PixelBuffer& pixelBuffe
+@@ -259,7 +304,46 @@ bool CanvasNoiseInjection::postProcessPixelBufferResults(PixelBuffer& pixelBuffe
      if (!salt)
          return false;
  
@@ -48073,16 +48073,25 @@ index 274533fc3f655fae29037fa92b23fa517a78971a..4b32b8e088b49cf1a8a5624247064ee8
 +#endif
      for (size_t i = 0; i < bytes.size_bytes(); i += bytesPerPixel) {
 +#if USE(SUMMIT)
-+        if (canSkipFlatPixels && CanvasNoisePixelsSummit::unchangedRun(bytes, i, column, width)) {
++        if (size_t length = canSkipFlatPixels ? CanvasNoisePixelsSummit::unchangedRun(bytes, i, column, width) : 0) {
 +            // The scalar loop records a modification for a flat opaque
 +            // or translucent pixel, but never for a transparent one.
 +            wasPixelBufferModified |= !!bytes[i + 3];
-+            column += CanvasNoisePixelsSummit::runLength;
-+            i += (CanvasNoisePixelsSummit::runLength - 1) * bytesPerPixel;
++            column += length;
++            i += (length - 1) * bytesPerPixel;
 +            continue;
 +        }
 +        if (canSkipFlatPixels && (wasPixelBufferModified || bytes[i + 3]) && CanvasNoisePixelsSummit::unchangedColumns(bytes, i, column, width)) {
 +            wasPixelBufferModified = true;
++            // Only test a complete row after its first eight columns
++            // match both neighbours. Detailed images rarely get here.
++            if (!column) {
++                if (size_t rows = CanvasNoisePixelsSummit::unchangedRows(bytes, i, width)) {
++                    row += rows;
++                    i += (rows * width - 1) * bytesPerPixel;
++                    continue;
++                }
++            }
 +            column += CanvasNoisePixelsSummit::columnCount;
 +            i += (CanvasNoisePixelsSummit::columnCount - 1) * bytesPerPixel;
 +            continue;
@@ -48097,7 +48106,7 @@ index 274533fc3f655fae29037fa92b23fa517a78971a..4b32b8e088b49cf1a8a5624247064ee8
          auto& redChannel = bytes[i];
          auto& greenChannel = bytes[i + 1];
          auto& blueChannel = bytes[i + 2];
-@@ -269,6 +344,21 @@ bool CanvasNoiseInjection::postProcessPixelBufferResults(PixelBuffer& pixelBuffe
+@@ -269,6 +353,21 @@ bool CanvasNoiseInjection::postProcessPixelBufferResults(PixelBuffer& pixelBuffe
          if (!alphaChannel)
              continue;
  
@@ -48119,7 +48128,7 @@ index 274533fc3f655fae29037fa92b23fa517a78971a..4b32b8e088b49cf1a8a5624247064ee8
          const auto clampedColorComponentOffset = [](int colorComponentOffset, int originalComponentValue, int minValue, int maxValue) {
              if (originalComponentValue > maxValue)
                  maxValue = 255;
-@@ -283,7 +373,15 @@ bool CanvasNoiseInjection::postProcessPixelBufferResults(PixelBuffer& pixelBuffe
+@@ -283,7 +382,15 @@ bool CanvasNoiseInjection::postProcessPixelBufferResults(PixelBuffer& pixelBuffe
  
          std::array<int, 4> lowerBoundColor { 0, 0, 0, 0 };
          std::array<int, 4> upperBoundColor { 255, 255, 255, 255 };
@@ -48135,7 +48144,7 @@ index 274533fc3f655fae29037fa92b23fa517a78971a..4b32b8e088b49cf1a8a5624247064ee8
  
          // +/- 1 is roughly ~0.5% of the 255 max value.
          // +/- 3 is roughly ~1% of the 255 max value.
-@@ -320,4 +418,89 @@ bool CanvasNoiseInjection::postProcessPixelBufferResults(PixelBuffer& pixelBuffe
+@@ -320,4 +427,89 @@ bool CanvasNoiseInjection::postProcessPixelBufferResults(PixelBuffer& pixelBuffe
      return wasPixelBufferModified;
  }
  
@@ -48281,16 +48290,17 @@ index 1de8219c9339288b672bb418e419aebde17ce893..571f69fdc34e6d46c20e145ae3d186ae
      IntRect m_postProcessDirtyRect;
 diff --git a/Source/WebCore/html/CanvasNoisePixelsSummit.h b/Source/WebCore/html/CanvasNoisePixelsSummit.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..06d6bc8fe1014392869eb34c545b6312a45bc462
+index 0000000000000000000000000000000000000000..5f12e48e563497c549a4765c1a61fd40c4cca320
 --- /dev/null
 +++ b/Source/WebCore/html/CanvasNoisePixelsSummit.h
-@@ -0,0 +1,116 @@
+@@ -0,0 +1,155 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
 +
 +#if USE(SUMMIT)
 +
++#include <algorithm>
 +#include <array>
 +#include <bit>
 +#include <cstddef>
@@ -48306,16 +48316,54 @@ index 0000000000000000000000000000000000000000..06d6bc8fe1014392869eb34c545b6312
 +// The seven centres of nine identical RGBA pixels have equal neighbours.
 +// The scalar calculation leaves all seven colours and alphas unchanged.
 +// Compare two overlapping 32-byte spans in the live row, including any
-+// change to the preceding pixel. Leave both ends for the scalar loop.
++// change to the preceding pixel. Once the first seven match, compare
++// 64 bytes at a time. The last matching pixel stays as the right
++// neighbour of the last centre skipped. Leave both row ends alone.
 +inline constexpr size_t runLength = 7;
-+inline bool unchangedRun(std::span<const uint8_t> bytes, size_t index, size_t column, size_t width)
++inline size_t unchangedRun(std::span<const uint8_t> bytes, size_t index, size_t column, size_t width)
 +{
 +    constexpr size_t bytesPerPixel = 4;
 +    constexpr size_t length = (runLength + 1) * bytesPerPixel;
 +    if (!column || column >= width || width - column <= runLength
 +        || index < bytesPerPixel || index > bytes.size() || bytes.size() - index < length)
-+        return false;
-+    return !std::memcmp(&bytes[index - bytesPerPixel], &bytes[index], length);
++        return 0;
++    if (std::memcmp(&bytes[index - bytesPerPixel], &bytes[index], length))
++        return 0;
++    constexpr size_t extra = 15;
++    size_t pixels = runLength;
++    size_t remaining = std::min(width - column, (bytes.size() - index) / bytesPerPixel);
++    while (remaining - pixels > extra) {
++        auto* start = bytes.data() + index + pixels * bytesPerPixel;
++        if (std::memcmp(start - bytesPerPixel, start, (extra + 1) * bytesPerPixel))
++            break;
++        pixels += extra;
++    }
++    return pixels;
++}
++
++// For a complete interior row every pixel has a pair above and
++// below, including the first and last columns. Compare against the
++// preceding row after any changes made by the filter. For each further
++// identical row we can skip one more row, keeping the last for the
++// usual edge checks.
++inline size_t unchangedRows(std::span<const uint8_t> bytes, size_t index, size_t width)
++{
++    if (!width || width > bytes.size() / 4)
++        return 0;
++    size_t stride = width * 4;
++    if (index < stride || index > bytes.size() - stride || index % stride
++        || bytes.size() - index - stride < stride)
++        return 0;
++    auto* start = bytes.data() + index;
++    if (std::memcmp(start, start - stride, stride))
++        return 0;
++    size_t rows = 0;
++    for (size_t next = index + stride; next <= bytes.size() - stride; next += stride) {
++        if (std::memcmp(start, bytes.data() + next, stride))
++            break;
++        ++rows;
++    }
++    return rows;
 +}
 +
 +// Consecutive columns can be flat vertically, as in a horizontal

@@ -461,6 +461,23 @@ A separate device check ran the complete pixel loop with WebKit's
 hash on 30,842,966 pixels. The output bytes and the decision to
 write them back matched the original scalar loop in every case.
 
+For longer runs, compare another 64 bytes at a time, leaving the last
+matching pixel as a neighbour. When the first eight columns of a row
+match above and below, check the rest of the row. A sequence of identical
+rows needs the usual pixel checks only at its two ends. Compare with the
+live row above and keep the same writeback decision even when a row starts
+with transparent pixels.
+
+On the Detachable a separate comparison against the previous loop using
+WebKit's hash matched all bytes and writeback decisions on 41,465,166
+pixels in 29,000 buffers. The engine test changes individual bytes and
+checks truncated buffers. For 800×480 images the median time inside the
+pixel loop over three runs fell from 0.111 to 0.042 ms for solid grey,
+0.281 to 0.117 ms for a horizontal gradient and 0.106 to 0.068 ms for
+transparent pixels.
+Random RGBA data took 9.07 and 8.95 ms. All four browser patterns passed
+on both Iris and Zink with local and remote compositing.
+
 **A reset during a pixel read.** The raster task that notices a lost
 context can itself be a read. If the context cannot be made current or
 Skia fails to copy the requested rows, clear the entire destination.
