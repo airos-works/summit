@@ -61,6 +61,12 @@ async function run() {
     const context = canvas.getContext('webgpu');
     context.configure({ device, format: options.get('format') || navigator.gpu.getPreferredCanvasFormat(),
         alphaMode: options.has('opaque') ? 'opaque' : 'premultiplied' });
+    // With &read, force a page read of this same frame after every
+    // submission. Check the pixel before the next animation callback.
+    const read = options.has('read');
+    const copy = read ? new OffscreenCanvas(canvas.width, canvas.height).getContext('2d', { willReadFrequently: true }) : null;
+    if (read && !copy)
+        throw new Error('No 2D canvas');
     function animate(now) {
         if (lost)
             return;
@@ -71,6 +77,12 @@ async function run() {
             device.queue.submit([draw.finish()]);
             if (channel)
                 channel.port2.postMessage(performance.now());
+            if (copy) {
+                copy.drawImage(canvas, 0, 0);
+                const pixel = copy.getImageData(66 + frames % 140, 251, 1, 1).data;
+                if (pixel.some((value, i) => value !== 255 * colors[frames % colors.length][i]))
+                    throw new Error('Unexpected pixel in frame ' + frames + ' (' + pixel + ')');
+            }
             ++frames;
             if (now - last > 1000) {
                 output.textContent = JSON.stringify(measurement());

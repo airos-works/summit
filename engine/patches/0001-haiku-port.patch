@@ -16693,10 +16693,10 @@ index 0000000000000000000000000000000000000000..24a57b5a916f4d0f987e09e979355283
 +#endif // USE(DAWN)
 diff --git a/Source/WebCore/Modules/WebGPU/Dawn/DawnPresentationContext.cpp b/Source/WebCore/Modules/WebGPU/Dawn/DawnPresentationContext.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..0e777ef0b9fa2d71499b5c0b64e8bf06d8e0cda9
+index 0000000000000000000000000000000000000000..228ab457abac7264eafc06b1d09acbd9d18396eb
 --- /dev/null
 +++ b/Source/WebCore/Modules/WebGPU/Dawn/DawnPresentationContext.cpp
-@@ -0,0 +1,378 @@
+@@ -0,0 +1,379 @@
 +/*
 + * Copyright (C) 2023 Apple Inc. All rights reserved.
 + *
@@ -16861,7 +16861,7 @@ index 0000000000000000000000000000000000000000..0e777ef0b9fa2d71499b5c0b64e8bf06
 +#endif
 +
 +#if USE(SUMMIT)
-+RefPtr<WebCore::NativeImage> PresentationContext::readCurrentFrame(RefPtr<WebCore::ShareableBitmap>* output)
++RefPtr<WebCore::NativeImage> PresentationContext::readCurrentFrame(RefPtr<WebCore::ShareableBitmap>* output, bool& reused)
 +#else
 +RefPtr<WebCore::NativeImage> PresentationContext::readCurrentFrame()
 +#endif
@@ -16964,6 +16964,7 @@ index 0000000000000000000000000000000000000000..0e777ef0b9fa2d71499b5c0b64e8bf06
 +        // Check its geometry again and replace every byte of the image.
 +        if (released && released->size() == dimensions && released->hasOneRef()) {
 +            bitmap = WTF::move(released);
++            reused = true;
 +            static const bool traced = [] {
 +                const char* value = std::getenv("SUMMIT_GPU_DISPLAY_TRACE");
 +                if (value && !std::strcmp(value, "1"))
@@ -17077,7 +17078,7 @@ index 0000000000000000000000000000000000000000..0e777ef0b9fa2d71499b5c0b64e8bf06
 +#endif // USE(DAWN)
 diff --git a/Source/WebCore/Modules/WebGPU/Dawn/DawnPresentationContext.h b/Source/WebCore/Modules/WebGPU/Dawn/DawnPresentationContext.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..73754782f6c4cb739ec64ae36e44e6ec1c201670
+index 0000000000000000000000000000000000000000..9223869e07c8951cfcdb16d0921e6247d44352a7
 --- /dev/null
 +++ b/Source/WebCore/Modules/WebGPU/Dawn/DawnPresentationContext.h
 @@ -0,0 +1,112 @@
@@ -17147,7 +17148,7 @@ index 0000000000000000000000000000000000000000..73754782f6c4cb739ec64ae36e44e6ec
 +    // Copies the current frame into a picture, waiting for the GPU. nullptr when there is no
 +    // frame or the copy failed.
 +#if USE(SUMMIT)
-+    RefPtr<WebCore::NativeImage> readCurrentFrame(RefPtr<WebCore::ShareableBitmap>*);
++    RefPtr<WebCore::NativeImage> readCurrentFrame(RefPtr<WebCore::ShareableBitmap>*, bool& reused);
 +#else
 +    RefPtr<WebCore::NativeImage> readCurrentFrame();
 +#endif
@@ -18138,10 +18139,10 @@ index 0000000000000000000000000000000000000000..419da13ecb34dcbafa380a439c6bf871
 +#endif // USE(DAWN)
 diff --git a/Source/WebCore/Modules/WebGPU/Dawn/WebGPUCompositorIntegrationDawn.cpp b/Source/WebCore/Modules/WebGPU/Dawn/WebGPUCompositorIntegrationDawn.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..88413197565b1757bc52917803238d4c74095ece
+index 0000000000000000000000000000000000000000..b510bc568d8e07cc883fe23c861f47c9746c46fe
 --- /dev/null
 +++ b/Source/WebCore/Modules/WebGPU/Dawn/WebGPUCompositorIntegrationDawn.cpp
-@@ -0,0 +1,119 @@
+@@ -0,0 +1,120 @@
 +/*
 + * Copyright (C) 2023 Apple Inc. All rights reserved.
 + *
@@ -18222,12 +18223,13 @@ index 0000000000000000000000000000000000000000..88413197565b1757bc52917803238d4c
 +    // Never hand out two different version numbers for the same shared
 +    // bitmap after a failed read. The previous image can still be copied.
 +    m_displayBitmapSummit = nullptr;
++    m_reusedDisplayBitmapSummit = false;
 +#endif
 +    if (RefPtr presentationContext = m_presentationContext) {
 +        auto start = MonotonicTime::now();
 +#if USE(SUMMIT)
 +        RefPtr bitmap = WTF::move(m_recycledBitmapSummit);
-+        if (RefPtr image = presentationContext->readCurrentFrame(isInGPUProcess() ? &bitmap : nullptr)) {
++        if (RefPtr image = presentationContext->readCurrentFrame(isInGPUProcess() ? &bitmap : nullptr, m_reusedDisplayBitmapSummit)) {
 +            m_displayImage = WTF::move(image);
 +            m_displayBitmapSummit = WTF::move(bitmap);
 +        }
@@ -18263,10 +18265,10 @@ index 0000000000000000000000000000000000000000..88413197565b1757bc52917803238d4c
 +#endif // USE(DAWN)
 diff --git a/Source/WebCore/Modules/WebGPU/Dawn/WebGPUCompositorIntegrationDawn.h b/Source/WebCore/Modules/WebGPU/Dawn/WebGPUCompositorIntegrationDawn.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..851d8bc7f68b5f0060f1ae8bba7eacab45c13163
+index 0000000000000000000000000000000000000000..4813e521429696d6d49fe91e29721f0a74d3b7da
 --- /dev/null
 +++ b/Source/WebCore/Modules/WebGPU/Dawn/WebGPUCompositorIntegrationDawn.h
-@@ -0,0 +1,89 @@
+@@ -0,0 +1,91 @@
 +/*
 + * Copyright (C) 2023 Apple Inc. All rights reserved.
 + *
@@ -18325,6 +18327,7 @@ index 0000000000000000000000000000000000000000..851d8bc7f68b5f0060f1ae8bba7eacab
 +#if USE(SUMMIT)
 +    ShareableBitmap* displayBitmapSummit() const final { return m_displayBitmapSummit.get(); }
 +    void reuseDisplayBitmapSummit(RefPtr<ShareableBitmap>&&) final;
++    bool reusedDisplayBitmapSummit() const final { return m_reusedDisplayBitmapSummit; }
 +#endif
 +    void configureRenderBuffers(int width, int height, AlphaPremultiplication, bool isOpaque) final;
 +    void prepareForDisplay(uint32_t frameIndex, CompletionHandler<void()>&&) final;
@@ -18343,6 +18346,7 @@ index 0000000000000000000000000000000000000000..851d8bc7f68b5f0060f1ae8bba7eacab
 +#if USE(SUMMIT)
 +    RefPtr<ShareableBitmap> m_displayBitmapSummit;
 +    RefPtr<ShareableBitmap> m_recycledBitmapSummit;
++    bool m_reusedDisplayBitmapSummit { false };
 +#endif
 +    Seconds m_lastFrameGPUCost;
 +};
@@ -18967,7 +18971,7 @@ index aed2d8615868f8345bfff4143be8d9a91f327c51..49f7fcdff2c897459bd8d5f1d6d4fdeb
      case GPUTextureFormat::R8unorm: {
          auto data = MallocSpan<uint8_t>::malloc(sizeInBytes / 4);
 diff --git a/Source/WebCore/Modules/WebGPU/WebGPUCompositorIntegration.h b/Source/WebCore/Modules/WebGPU/WebGPUCompositorIntegration.h
-index 1f6aa2425b2b7c77f07dfb0ca98729c9283b8106..7d91b1cc43e4d7513428b185447bac9ee6abedb7 100644
+index 1f6aa2425b2b7c77f07dfb0ca98729c9283b8106..229f647f5b84348298f9556069c02bd162ffcbbf 100644
 --- a/Source/WebCore/Modules/WebGPU/WebGPUCompositorIntegration.h
 +++ b/Source/WebCore/Modules/WebGPU/WebGPUCompositorIntegration.h
 @@ -52,6 +52,10 @@ namespace WebCore {
@@ -18981,7 +18985,7 @@ index 1f6aa2425b2b7c77f07dfb0ca98729c9283b8106..7d91b1cc43e4d7513428b185447bac9e
  class VideoFrame;
  
  // The render buffers that the compositor shows a WebGPU canvas from.
-@@ -71,6 +75,21 @@ public:
+@@ -71,6 +75,22 @@ public:
      virtual void prepareForDisplay(uint32_t frameIndex, CompletionHandler<void(MachSendRight&& displayBuffer, std::optional<uint32_t> replacedRenderBufferIndex)>&&) = 0;
  #endif
  
@@ -18992,6 +18996,7 @@ index 1f6aa2425b2b7c77f07dfb0ca98729c9283b8106..7d91b1cc43e4d7513428b185447bac9e
 +    // Only the GPU process needs to send the completed frame over IPC.
 +    virtual ShareableBitmap* displayBitmapSummit() const { return nullptr; }
 +    virtual void reuseDisplayBitmapSummit(RefPtr<ShareableBitmap>&&) { }
++    virtual bool reusedDisplayBitmapSummit() const { return false; }
 +    virtual void identifyDisplaySummit(CoordinatedPlatformLayerBuffer&) const { }
 +    // A composited page canvas may take its next frame on a later layer flush.
 +    virtual bool tryPrepareForDisplayAsyncSummit(uint32_t, Function<void()>&&) { return false; }
@@ -182750,7 +182755,7 @@ index a79c06879dfc069397f208ce32b6d7657fbea08d..2959e9ceb269fa23e73d28e91c45cec6
  
  #endif
 diff --git a/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteCompositorIntegration.cpp b/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteCompositorIntegration.cpp
-index 4b8b6c081e7233e72cbfecb45559ae6933874ce2..8932b055eba9055aa57a4821f2f076f9517a1b28 100644
+index 4b8b6c081e7233e72cbfecb45559ae6933874ce2..80d81e866a87921099700c25493772c27f7fd19b 100644
 --- a/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteCompositorIntegration.cpp
 +++ b/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteCompositorIntegration.cpp
 @@ -39,6 +39,15 @@
@@ -182797,7 +182802,7 @@ index 4b8b6c081e7233e72cbfecb45559ae6933874ce2..8932b055eba9055aa57a4821f2f076f9
  
  void RemoteCompositorIntegration::destruct()
  {
-@@ -112,6 +137,69 @@ void RemoteCompositorIntegration::prepareForDisplay(uint32_t frameIndex, Complet
+@@ -112,6 +137,82 @@ void RemoteCompositorIntegration::prepareForDisplay(uint32_t frameIndex, Complet
  }
  #endif
  
@@ -182848,15 +182853,28 @@ index 4b8b6c081e7233e72cbfecb45559ae6933874ce2..8932b055eba9055aa57a4821f2f076f9
 +            });
 +        } else if (RefPtr image = backing->copyNativeImage(0))
 +            bitmap = WebCore::ShareableBitmap::createFromImageDraw(*image, image->colorSpace());
-+        auto handle = bitmap ? bitmap->createReadOnlyHandle() : std::nullopt;
++        // If Dawn filled the released bitmap, the receiver still has a
++        // read-only mapping of that exact storage. A version with no new
++        // handle refers only to the bitmap offered with this request.
++        bool knownMapping = false;
++#if PLATFORM(HAIKU) && USE(TEXTURE_MAPPER)
++        static const bool reuseMapping = [] {
++            const char* value = std::getenv("SUMMIT_WEBGPU_REUSE_MAPPING");
++            return !value || std::strcmp(value, "0");
++        }();
++        knownMapping = reuseMapping && reusable && backing->reusedDisplayBitmapSummit();
++#endif
++        auto handle = bitmap && !knownMapping ? bitmap->createReadOnlyHandle() : std::nullopt;
 +        uint64_t version = 0;
 +        bool admitted = false;
 +#if PLATFORM(HAIKU) && USE(TEXTURE_MAPPER)
 +        // The web process keeps this bitmap for drawImage, capture and
 +        // recovery. The compositor can upload the very same storage.
-+        if (handle && protectedThis->m_webProcessIDSummit && RemoteCompositorHaiku::addDisplay(RemoteCompositorHaiku::DisplaySource::WebGPU,
++        if ((handle || knownMapping) && protectedThis->m_webProcessIDSummit && RemoteCompositorHaiku::addDisplay(RemoteCompositorHaiku::DisplaySource::WebGPU,
 +            protectedThis->m_webProcessIDSummit, protectedThis->m_identifier.toUInt64(), protectedThis->m_displayVersionSummit + 1, WTF::move(bitmap), nullptr))
 +            version = ++protectedThis->m_displayVersionSummit;
++        if (!version && knownMapping)
++            handle = reusable->createReadOnlyHandle();
 +        admitted = protectedThis->m_displayBitmapsSummit.remember(version, reusable);
 +#endif
 +        completionHandler(backing->lastFrameGPUCost(), WTF::move(handle), version, admitted);
@@ -365117,10 +365135,10 @@ index 0000000000000000000000000000000000000000..3fe9e02d87368513ae9dcb77a09e9438
 +
 +#endif // USE(SUMMIT)
 diff --git a/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteCompositorIntegrationProxy.cpp b/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteCompositorIntegrationProxy.cpp
-index c7ee1af689eaf8faf32a015bb9da547f6498d235..30e958fd65e77537d9fbd49c63e37dafae2eebae 100644
+index c7ee1af689eaf8faf32a015bb9da547f6498d235..ed57a181af4af7aadbcd45ae5a6e76ac0a73347a 100644
 --- a/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteCompositorIntegrationProxy.cpp
 +++ b/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteCompositorIntegrationProxy.cpp
-@@ -36,6 +36,19 @@
+@@ -36,6 +36,20 @@
  #include "RemoteSharedResourceCacheProxy.h"
  #include "RemoteVideoFrameObjectHeapProxy.h"
  #include "RemoteVideoFrameProxy.h"
@@ -365135,12 +365153,13 @@ index c7ee1af689eaf8faf32a015bb9da547f6498d235..30e958fd65e77537d9fbd49c63e37daf
 +#include <WebCore/ShareableBitmap.h>
 +#include <cstdlib>
 +#include <cstring>
++#include <mutex>
 +#include <wtf/MainThread.h>
 +#endif
  #include <WebCore/WebGPUCppAPI.h>
  #include <wtf/TZoneMallocInlines.h>
  
-@@ -79,8 +92,141 @@ void RemoteCompositorIntegrationProxy::prepareForDisplay(uint32_t frameIndex, Co
+@@ -79,8 +93,162 @@ void RemoteCompositorIntegrationProxy::prepareForDisplay(uint32_t frameIndex, Co
  }
  #endif
  
@@ -365161,6 +365180,7 @@ index c7ee1af689eaf8faf32a015bb9da547f6498d235..30e958fd65e77537d9fbd49c63e37daf
 +#if PLATFORM(HAIKU) && USE(TEXTURE_MAPPER)
 +    m_displayVersionSummit = 0;
 +    m_displayBitmapsSummit.clear();
++    m_pendingDisplayBitmapSummit = nullptr;
 +#endif
 +    m_renderBufferSize = { width, height };
 +    auto result = send(Messages::RemoteCompositorIntegration::ConfigureRenderBuffers(width, height, alphaMode, isOpaque));
@@ -365215,8 +365235,12 @@ index c7ee1af689eaf8faf32a015bb9da547f6498d235..30e958fd65e77537d9fbd49c63e37daf
 +            if (proxy->m_displayImage)
 +                ready();
 +        }, backing());
-+    if (!m_pendingDisplayReplySummit)
++    if (!m_pendingDisplayReplySummit) {
++#if PLATFORM(HAIKU) && USE(TEXTURE_MAPPER)
++        m_pendingDisplayBitmapSummit = nullptr;
++#endif
 +        return false;
++    }
 +    static bool traced = false;
 +    if (!traced) {
 +        traced = true;
@@ -365243,15 +365267,28 @@ index c7ee1af689eaf8faf32a015bb9da547f6498d235..30e958fd65e77537d9fbd49c63e37daf
 +void RemoteCompositorIntegrationProxy::setDisplaySummit(Seconds cost, std::optional<WebCore::ShareableBitmapHandle>&& handle, uint64_t version, bool reusable)
 +{
 +    m_lastFrameGPUCost = cost;
-+    auto bitmap = WebCore::ShareableBitmap::createReadOnly(WTF::move(handle));
-+    if (bitmap && (*bitmap)->size() == m_renderBufferSize)
-+        m_displayImage = (*bitmap)->createNativeImage();
++    RefPtr<WebCore::ShareableBitmap> bitmap;
++#if PLATFORM(HAIKU) && USE(TEXTURE_MAPPER)
++    RefPtr offered = WTF::move(m_pendingDisplayBitmapSummit);
++    if (!handle && version && offered) {
++        bitmap = WTF::move(offered);
++        static std::once_flag once;
++        std::call_once(once, [] {
++            if (const char* value = std::getenv("SUMMIT_GPU_DISPLAY_TRACE"); value && !std::strcmp(value, "1"))
++                WTFLogAlways("Summit WebGPU: kept the read-only display mapping");
++        });
++    }
++#endif
++    if (auto mapped = WebCore::ShareableBitmap::createReadOnly(WTF::move(handle)))
++        bitmap = WTF::move(*mapped);
++    if (bitmap && bitmap->size() == m_renderBufferSize)
++        m_displayImage = bitmap->createNativeImage();
 +    else
 +        m_displayImage = nullptr;
 +#if PLATFORM(HAIKU) && USE(TEXTURE_MAPPER)
 +    // Only hold the extra mapping if the GPU process reserved space
 +    // for this canvas. A timeout or a missing image breaks the sequence.
-+    m_displayBitmapsSummit.remember(version, reusable && m_displayImage ? bitmap->ptr() : nullptr);
++    m_displayBitmapsSummit.remember(version, reusable && m_displayImage ? bitmap : nullptr);
 +    m_displayVersionSummit = version;
 +#else
 +    UNUSED_PARAM(version);
@@ -365263,8 +365300,11 @@ index c7ee1af689eaf8faf32a015bb9da547f6498d235..30e958fd65e77537d9fbd49c63e37daf
 +{
 +#if PLATFORM(HAIKU) && USE(TEXTURE_MAPPER)
 +    // The Skia pixel data keeps the bitmap alive for every layer and
-+    // script copy. Release only our own last reference, before sending.
-+    return m_displayBitmapsSummit.takeReleased().version;
++    // script copy. Offer only an unreferenced mapping. Keep it private
++    // until this particular request completes.
++    auto released = m_displayBitmapsSummit.takeReleased();
++    m_pendingDisplayBitmapSummit = WTF::move(released.bitmap);
++    return released.version;
 +#else
 +    return 0;
 +#endif
@@ -365282,7 +365322,7 @@ index c7ee1af689eaf8faf32a015bb9da547f6498d235..30e958fd65e77537d9fbd49c63e37daf
      if (bufferIndex >= m_renderBufferCount) [[unlikely]]
          return nullptr;
      RefPtr sharedResourceCache = m_parent->sharedResourceCache();
-@@ -95,6 +241,7 @@ RefPtr<WebCore::NativeImage> RemoteCompositorIntegrationProxy::copyNativeImage(u
+@@ -95,6 +263,7 @@ RefPtr<WebCore::NativeImage> RemoteCompositorIntegrationProxy::copyNativeImage(u
      if (sendResult != IPC::Error::NoError) [[unlikely]]
          return nullptr;
      return RefPtr<WebCore::NativeImage> { WTF::move(nativeImage) };
@@ -365291,7 +365331,7 @@ index c7ee1af689eaf8faf32a015bb9da547f6498d235..30e958fd65e77537d9fbd49c63e37daf
  
  #if ENABLE(MEDIA_STREAM) || ENABLE(WEB_CODECS)
 diff --git a/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteCompositorIntegrationProxy.h b/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteCompositorIntegrationProxy.h
-index fa0cfce4bc87fbca082e78b03075b7da7bdcb756..b7c7062572377b86053ba664ee79bb9d7adb05e5 100644
+index fa0cfce4bc87fbca082e78b03075b7da7bdcb756..edb70359c4c8537cee23aaad6af2f520fc39e28c 100644
 --- a/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteCompositorIntegrationProxy.h
 +++ b/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteCompositorIntegrationProxy.h
 @@ -29,6 +29,9 @@
@@ -365315,7 +365355,7 @@ index fa0cfce4bc87fbca082e78b03075b7da7bdcb756..b7c7062572377b86053ba664ee79bb9d
  }
  
  namespace WebKit::WebGPU {
-@@ -87,6 +94,22 @@ private:
+@@ -87,6 +94,23 @@ private:
  #endif
  
      void updateContentsHeadroom(float) override;
@@ -365333,6 +365373,7 @@ index fa0cfce4bc87fbca082e78b03075b7da7bdcb756..b7c7062572377b86053ba664ee79bb9d
 +    void identifyDisplaySummit(WebCore::CoordinatedPlatformLayerBuffer&) const final;
 +    uint64_t m_displayVersionSummit { 0 };
 +    WebGPUDisplayBitmapsSummit<RefPtr<WebCore::ShareableBitmap>> m_displayBitmapsSummit;
++    RefPtr<WebCore::ShareableBitmap> m_pendingDisplayBitmapSummit;
 +#endif
 +#endif
  

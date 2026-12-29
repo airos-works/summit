@@ -1416,7 +1416,8 @@ process during a 25-second suspension. Page timers kept running in the
 same web process. The longest timer gap was 122 ms.
 
 Repeat the asynchronous display measurement above, alternating
-`SUMMIT_WEBGPU_REUSE_BITMAP=0` and `1` in fresh profiles. The table
+`SUMMIT_WEBGPU_REUSE_BITMAP=0` and `1` in fresh profiles. Set
+`SUMMIT_WEBGPU_REUSE_MAPPING=0` to reproduce these runs. The table
 gives medians of three four-second samples per setting, off → on. The
 two drivers use the same Iris Xe GPU. CPU covers the web and GPU
 processes together. The delay is for the page task after submission.
@@ -1437,6 +1438,42 @@ At 1440p in RGBA16Float, frames still take about two refresh intervals.
 Dawn still reads back eight bytes per pixel and converts them to four
 for display.
 
+**Keeping the WebGPU display mapping.** With bitmap reuse enabled,
+the web process keeps the read-only mapping of the offered bitmap
+until the matching reply arrives. When Dawn wrote the new frame into
+that bitmap and published a new identifier, the reply can omit the
+handle. The web process creates a fresh image with the existing
+mapping. A timeout or reconfiguration discards the offer. If Dawn
+allocated another bitmap, the reply still needs a handle.
+
+Set `SUMMIT_WEBGPU_REUSE_MAPPING=0` to send a new handle every time.
+Leave that variable unset and add `--require-reused-mapping` to the
+history check to verify both reuse steps. Repeat with the variable set
+to zero. The mapping check should fail and the bitmap check should pass.
+
+To measure a page that also reads the display image, open
+`webgpu-display.html?height=1440&format=bgra8unorm&latency&read`. The
+page draws the submitted frame to a second canvas on the CPU and checks
+a pixel each time. Run again without `&read` for presentation alone.
+With bitmap reuse on, alternate new handles → retained mappings. These
+are medians of four four-second samples on the Detachable. CPU covers
+both processes, with one core at 100%.
+
+| GL renderer | Height | Present only, CPU | Copy, frames/s | Copy, CPU | Copy, 95th percentile task delay |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Iris | 1080 | 39.6% → 37.95% | 59.79 → 59.89 | 56.85% → 44.0% | 7.5 → 5.0 ms |
+| Iris | 1440 | 55.15% → 52.9% | 54.41 → 59.12 | 75.5% → 65.6% | 23.5 → 20.0 ms |
+| Zink | 1080 | 41.8% → 40.1% | 59.84 → 59.84 | 58.05% → 45.45% | 7.0 → 5.0 ms |
+| Zink | 1440 | 56.35% → 55.2% | 52.84 → 59.02 | 75.05% → 65.4% | 23.5 → 19.0 ms |
+
+The updated page also checked one pixel per frame for 3,953 frames in
+24 runs with both renderers, both sizes and all three WebGPU formats.
+Each run used a fresh page. All 12 history checks with the mapping
+requirement gave the expected result, including two negative controls
+that sent new handles. All four budget checks and 31 frame tests passed,
+including 15 GPU process restarts. Both seven-second suspensions resumed
+and both 25-second suspensions recovered in a new GPU process. The
+longest page timer gap was 71 ms.
 
 **Scripted transforms with colour changes.** A moving layer can reuse
 its content until that content changes. If a script changes its transform
