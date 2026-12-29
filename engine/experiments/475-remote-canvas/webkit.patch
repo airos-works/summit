@@ -135,8 +135,95 @@ index feda2cb52ee17685d017af20331dadb841f2a23d..22474ec317c21cb898c5f7d410379c96
  
      void waitForContentsIfNeeded()
      {
+diff --git a/Source/WebCore/platform/graphics/skia/GraphicsContextSkia.cpp b/Source/WebCore/platform/graphics/skia/GraphicsContextSkia.cpp
+index 8d8c96d668e34cba38240a878de5ad20ea33e41d..fefbb4347d26e41d2103ba99c5c5072a15e3512e 100644
+--- a/Source/WebCore/platform/graphics/skia/GraphicsContextSkia.cpp
++++ b/Source/WebCore/platform/graphics/skia/GraphicsContextSkia.cpp
+@@ -71,6 +71,9 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
+ #include <skia/core/SkRegion.h>
+ #include <skia/core/SkSurface.h>
+ #include <skia/core/SkTileMode.h>
++#if USE(SUMMIT)
++#include <skia/core/SkVertices.h>
++#endif
+ #include <skia/effects/SkImageFilters.h>
+ #include <skia/gpu/ganesh/SkSurfaceGanesh.h>
+ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
+@@ -782,6 +785,58 @@ void GraphicsContextSkia::drawSkiaRect(const SkRect& boundaries, SkPaint& paint)
+         restoreLayer();
+ }
+ 
++#if USE(SUMMIT)
++bool GraphicsContextSkia::drawSolidCanvasRectsSummit(GraphicsContext& context, std::span<const FloatRect> rects, std::span<const PackedColor::RGBA> colors)
++{
++    // Only opaque solid fills with integral device-pixel edges. Skia
++    // ignores antialiasing on drawVertices, so transforms and fractional
++    // geometry must go through the regular rectangle path.
++    if (rects.size() < 8 || rects.size() > 64 || rects.size() != colors.size()
++        || context.renderingMode() != RenderingMode::Accelerated || context.alpha() != 1
++        || context.compositeOperation() != CompositeOperator::SourceOver || context.blendMode() != BlendMode::Normal
++        || context.hasDropShadow() || context.isInTransparencyLayer() || context.colorSpace() != ColorSpace::SRGB())
++        return false;
++    auto* canvas = context.platformContext();
++    if (!canvas || canvas->recordingContext() || !canvas->isClipRect() || !canvas->getLocalToDeviceAs3x3().isIdentity())
++        return false;
++    auto isPixel = [](float value) { return std::abs(value) <= 32768 && std::trunc(value) == value; };
++    for (size_t i = 0; i < rects.size(); ++i) {
++        auto& r = rects[i];
++        if ((colors[i].value & 255) != 255 || r.isEmpty()
++            || !isPixel(r.x()) || !isPixel(r.y()) || !isPixel(r.maxX()) || !isPixel(r.maxY()))
++            return false;
++    }
++
++    // Four vertices per rectangle keep all four colors constant, even
++    // on a shared edge. Preserve submission order for overlapping fills.
++    SkVertices::Builder builder(SkVertices::kTriangles_VertexMode, rects.size() * 4, rects.size() * 6, SkVertices::kHasColors_BuilderFlag);
++    if (!builder.isValid())
++        return false;
++    auto positions = unsafeMakeSpan(builder.positions(), rects.size() * 4);
++    auto vertexColors = unsafeMakeSpan(builder.colors(), rects.size() * 4);
++    auto indices = unsafeMakeSpan(builder.indices(), rects.size() * 6);
++    for (size_t i = 0; i < rects.size(); ++i) {
++        auto& r = rects[i];
++        auto start = static_cast<uint16_t>(4 * i);
++        positions[start] = { r.x(), r.y() };
++        positions[start + 1] = { r.maxX(), r.y() };
++        positions[start + 2] = { r.maxX(), r.maxY() };
++        positions[start + 3] = { r.x(), r.maxY() };
++        SkColor color = 0xff000000u | (colors[i].value >> 8);
++        std::ranges::fill(vertexColors.subspan(start, 4), color);
++        indices[6 * i] = start;
++        indices[6 * i + 1] = start + 1;
++        indices[6 * i + 2] = start + 2;
++        indices[6 * i + 3] = start;
++        indices[6 * i + 4] = start + 2;
++        indices[6 * i + 5] = start + 3;
++    }
++    // kDst selects the vertex colors. The paint uses source-over.
++    canvas->drawVertices(builder.detach(), SkBlendMode::kDst, SkPaint { });
++    return true;
++}
++#endif
++
+ void GraphicsContextSkia::fillRect(const FloatRect& boundaries, RequiresClipToRect)
+ {
+     if (!makeGLContextCurrentIfNeeded())
+diff --git a/Source/WebCore/platform/graphics/skia/GraphicsContextSkia.h b/Source/WebCore/platform/graphics/skia/GraphicsContextSkia.h
+index 69d4f07f95743b350784a81eddd9871df7d01a11..6c61603cb5c69ee14f92cee759aef03d7fc28e0d 100644
+--- a/Source/WebCore/platform/graphics/skia/GraphicsContextSkia.h
++++ b/Source/WebCore/platform/graphics/skia/GraphicsContextSkia.h
+@@ -75,6 +75,9 @@ public:
+     void setMiterLimit(float) final;
+ 
+     using GraphicsContext::fillRect;
++#if USE(SUMMIT)
++    static bool drawSolidCanvasRectsSummit(GraphicsContext&, std::span<const FloatRect>, std::span<const PackedColor::RGBA>);
++#endif
+     void fillRect(const FloatRect&, RequiresClipToRect = RequiresClipToRect::Yes) final;
+     void fillRect(const FloatRect&, const Color&) final;
+     void fillRect(const FloatRect&, const Gradient&, const AffineTransform&, RequiresClipToRect = RequiresClipToRect::Yes) final;
 diff --git a/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp b/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp
-index 89b66e1a5121ad7eb11500c0796b1039bd93d0bf..1c92009136b5ede4a4955b1dff3b6ca7741b0aab 100644
+index a91eced7a86a00b97fec2d60e869ef717748fff7..145ecb2e3ec2407e9ef4c01d15bbefef33197779 100644
 --- a/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp
 +++ b/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp
 @@ -42,6 +42,7 @@
@@ -278,7 +365,7 @@ index 89b66e1a5121ad7eb11500c0796b1039bd93d0bf..1c92009136b5ede4a4955b1dff3b6ca7
      });
  }
  
-@@ -865,6 +922,13 @@ void ImageBufferSkiaAcceleratedBackend::putPixelBuffer(const PixelBufferSourceVi
+@@ -875,6 +932,13 @@ void ImageBufferSkiaAcceleratedBackend::putPixelBuffer(const PixelBufferSourceVi
  // next recording starts in the same state (saves, clip, transform).
  ImageBufferSkiaAcceleratedBackend::RasterRecordingHaiku ImageBufferSkiaAcceleratedBackend::takeRasterRecordingHaiku()
  {
@@ -383,6 +470,65 @@ index a315968b6189b0f9a59fcdfa3ffeee426d481a0b..58bb43a64050d2991137b02fa2845b14
  // For new, independent canvases only. An existing surface must always
  // finish its queued work before a synchronous operation can use it.
  bool isStalled();
+diff --git a/Source/WebKit/GPUProcess/graphics/ImageBufferShareableAllocator.cpp b/Source/WebKit/GPUProcess/graphics/ImageBufferShareableAllocator.cpp
+index 6920d27d8f9c9ee34cb5dc6a28fa9ccbcb7b4b67..0a9f1f7797f0009ce32669853b930716c05ad3fd 100644
+--- a/Source/WebKit/GPUProcess/graphics/ImageBufferShareableAllocator.cpp
++++ b/Source/WebKit/GPUProcess/graphics/ImageBufferShareableAllocator.cpp
+@@ -90,8 +90,29 @@ RefPtr<ImageBuffer> ImageBufferShareableAllocator::createImageBuffer(const Float
+     return imageBuffer;
+ }
+ 
++#if USE(SUMMIT) && USE(SKIA)
++ImageBufferShareableAllocator::ImageBufferShareableAllocator(SharedMemory& destination)
++    : m_resourceOwner { }
++    , m_readbackMemorySummit(destination)
++{
++}
++#endif
++
+ RefPtr<PixelBuffer> ImageBufferShareableAllocator::createPixelBuffer(const PixelBufferFormat& format, const IntSize& size) const
+ {
++#if USE(SUMMIT) && USE(SKIA)
++    if (m_readbackMemorySummit) {
++        // Skia writes directly into the reply, never into the next
++        // request's memory. A smaller read can reuse a larger mapping.
++        // Keep that case on the normal bounded pixel buffer path.
++        auto length = PixelBuffer::computeBufferSize(format.pixelFormat, size);
++        if (length.hasOverflowed() || length.value() > m_readbackMemorySummit->size())
++            return nullptr;
++        if (length.value() == m_readbackMemorySummit->size())
++            return adoptRef(new ShareablePixelBuffer(format, size, Ref { *m_readbackMemorySummit }));
++        return ImageBufferAllocator::createPixelBuffer(format, size);
++    }
++#endif
+     RefPtr pixelBuffer = ShareablePixelBuffer::tryCreate(format, size);
+     if (!pixelBuffer)
+         return nullptr;
+diff --git a/Source/WebKit/GPUProcess/graphics/ImageBufferShareableAllocator.h b/Source/WebKit/GPUProcess/graphics/ImageBufferShareableAllocator.h
+index 6cf4d788c2a89acddbc5b2c2ea2dfc51e4f2b17f..3c6700b333f02ba802f99d29fb49c52308901beb 100644
+--- a/Source/WebKit/GPUProcess/graphics/ImageBufferShareableAllocator.h
++++ b/Source/WebKit/GPUProcess/graphics/ImageBufferShareableAllocator.h
+@@ -47,6 +47,10 @@ public:
+     ImageBufferShareableAllocator(const WebCore::ProcessIdentity&);
+ #endif
+ 
++#if USE(SUMMIT) && USE(SKIA)
++    explicit ImageBufferShareableAllocator(WebCore::SharedMemory&);
++#endif
++
+ private:
+     RefPtr<WebCore::ImageBuffer> createImageBuffer(const WebCore::FloatSize&, const WebCore::ColorSpace&, WebCore::RenderingMode) const final;
+     RefPtr<WebCore::PixelBuffer> createPixelBuffer(const WebCore::PixelBufferFormat&, const WebCore::IntSize&) const final;
+@@ -54,6 +58,9 @@ private:
+     void transferMemoryOwnership(WebCore::SharedMemory::Handle&&) const;
+ 
+     const WebCore::ProcessIdentity m_resourceOwner;
++#if USE(SUMMIT) && USE(SKIA)
++    RefPtr<WebCore::SharedMemory> m_readbackMemorySummit;
++#endif
+ #if HAVE(IOSURFACE)
+     const RefPtr<WebCore::IOSurfacePool> m_ioSurfacePool;
+     const bool m_useIOSurfaceWebKitBehavior { false };
 diff --git a/Source/WebKit/GPUProcess/graphics/RemoteCanvasHaiku.cpp b/Source/WebKit/GPUProcess/graphics/RemoteCanvasHaiku.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..cf47bffc530256514e6541c027e0824ee4bd7c0d
@@ -896,10 +1042,23 @@ index 399237d3b56c93130a38dbcbfd52de8c5d0ce04f..eee127432b6c4e1778dbcd3d02e59182
      // Where the web process puts the planes of video pictures. It writes the
      // next ones there once a frame is answered: nothing may point into it
 diff --git a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContext.cpp b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContext.cpp
-index fef7f7121dce1fa2fcf052f7923fa1ea2a6f99f6..b9db4172fa7ddcb56f321cc5c71c6e72a8c041fc 100644
+index fef7f7121dce1fa2fcf052f7923fa1ea2a6f99f6..d72a288649a75cb9a22ee2a1293c5757de65043e 100644
 --- a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContext.cpp
 +++ b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContext.cpp
-@@ -454,6 +454,17 @@ void RemoteGraphicsContext::drawNativeImage(RenderingResourceIdentifier imageIde
+@@ -42,6 +42,12 @@
+ #include <WebCore/FilterResults.h>
+ #include <WebCore/FreeformGradient.h>
+ #include <WebCore/MeshGradient.h>
++#if USE(SUMMIT) && USE(SKIA)
++#include <WebCore/GraphicsContextSkia.h>
++#include <cstdlib>
++#include <cstring>
++#include <mutex>
++#endif
+ #include <WebCore/SVGFilterRenderer.h>
+ #include <wtf/URL.h>
+ 
+@@ -454,6 +460,17 @@ void RemoteGraphicsContext::drawNativeImage(RenderingResourceIdentifier imageIde
      context().drawNativeImage(*image, destRect, srcRect, options);
  }
  
@@ -917,7 +1076,7 @@ index fef7f7121dce1fa2fcf052f7923fa1ea2a6f99f6..b9db4172fa7ddcb56f321cc5c71c6e72
  #if USE(SYSTEM_PREVIEW)
  void RemoteGraphicsContext::drawBadgeSystemImage(std::optional<RenderingResourceIdentifier> imageIdentifier, const FloatRect& destinationRect)
  {
-@@ -569,6 +580,20 @@ void RemoteGraphicsContext::fillRect(const FloatRect& rect, GraphicsContext::Req
+@@ -569,6 +586,35 @@ void RemoteGraphicsContext::fillRect(const FloatRect& rect, GraphicsContext::Req
      context().fillRect(rect, requiresClipToRect);
  }
  
@@ -925,6 +1084,21 @@ index fef7f7121dce1fa2fcf052f7923fa1ea2a6f99f6..b9db4172fa7ddcb56f321cc5c71c6e72
 +void RemoteGraphicsContext::fillRectsWithColors(std::span<const FloatRect> rects, std::span<const PackedColor::RGBA> colors)
 +{
 +    MESSAGE_CHECK(!rects.empty() && rects.size() <= 64 && rects.size() == colors.size());
++#if USE(SKIA)
++    static const bool drawMeshes = [] {
++        const char* value = std::getenv("SUMMIT_GPU_PROCESS_CANVAS_RECT_MESH");
++        return value && !std::strcmp(value, "1");
++    }();
++    if (drawMeshes && GraphicsContextSkia::drawSolidCanvasRectsSummit(context(), rects, colors)) {
++        setFillPackedColor(colors.back());
++        static std::once_flag once;
++        std::call_once(once, [] {
++            if (std::getenv("SUMMIT_CANVAS_READ_LOG"))
++                WTFLogAlways("Summit canvas: drew a batch of solid rectangles as triangles");
++        });
++        return;
++    }
++#endif
 +    // Match SetFillPackedColor followed by FillRect, including the brush
 +    // left behind for the next path or text draw.
 +    for (size_t i = 0; i < rects.size(); ++i) {
@@ -987,10 +1161,23 @@ index b1c4f0c72432e253e92f7f6f9270c60fb55949bc..fac0b5b0fbd4ca6f3fae1bb3d8515abb
      FillRectWithGradient(WebCore::FloatRect rect, Ref<const WebCore::Gradient> gradient) StreamBatched
      FillRectWithGradientAndSpaceTransform(WebCore::FloatRect rect, Ref<const WebCore::Gradient> gradient, WebCore::AffineTransform transform, enum:bool WebCore::RequiresClipToRect requiresClipToRect) StreamBatched
 diff --git a/Source/WebKit/GPUProcess/graphics/RemoteImageBuffer.cpp b/Source/WebKit/GPUProcess/graphics/RemoteImageBuffer.cpp
-index 596855e536bb670d2bbcbf76d01f056347d204dc..85d94853b8a4e8d20f86f0edb06ad34e2d7f0489 100644
+index 596855e536bb670d2bbcbf76d01f056347d204dc..849f4c0f5d8c3e8aebfe5af4116e57a6da697008 100644
 --- a/Source/WebKit/GPUProcess/graphics/RemoteImageBuffer.cpp
 +++ b/Source/WebKit/GPUProcess/graphics/RemoteImageBuffer.cpp
-@@ -113,6 +113,10 @@ void RemoteImageBuffer::prepareForDisplay(IPC::Semaphore&& finishedSignal, Compl
+@@ -30,6 +30,12 @@
+ 
+ #include "IPCSemaphore.h"
+ #include "ImageBufferBackendHandleSharing.h"
++#if USE(SUMMIT) && USE(SKIA)
++#include "ImageBufferShareableAllocator.h"
++#include <cstdlib>
++#include <cstring>
++#include <mutex>
++#endif
+ #include "Logging.h"
+ #include "RemoteImageBufferGraphicsContext.h"
+ #include "RemoteImageBufferMessages.h"
+@@ -113,6 +119,10 @@ void RemoteImageBuffer::prepareForDisplay(IPC::Semaphore&& finishedSignal, Compl
  RemoteImageBuffer::~RemoteImageBuffer()
  {
      m_renderingBackend->sharedResourceCache().didReleaseImageBuffer(m_imageBuffer->renderingPurpose(), m_imageBuffer->renderingMode());
@@ -1001,7 +1188,43 @@ index 596855e536bb670d2bbcbf76d01f056347d204dc..85d94853b8a4e8d20f86f0edb06ad34e
      // Volatile image buffers do not have contexts.
      if (m_imageBuffer->volatilityState() == WebCore::VolatilityState::Volatile)
          return;
-@@ -209,6 +213,19 @@ void RemoteImageBuffer::setFlushSignal(IPC::Signal&& signal)
+@@ -151,7 +161,35 @@ void RemoteImageBuffer::getPixelBuffer(WebCore::PixelBufferFormat destinationFor
+     MESSAGE_CHECK(WebCore::ImageBuffer::supportedPixelBufferFormats(destinationFormat.pixelFormat), "Pixel format not supported");
+     MESSAGE_CHECK(m_imageBuffer->renderingPurpose() != RenderingPurpose::LayerBacking, "We should not interact with the pixelBuffer for LayerBacking");
+     WebCore::IntRect srcRect(srcPoint, srcSize);
++#if USE(SUMMIT) && USE(SKIA)
++    // The renderer owns this output mapping. Use it only as the
++    // destination of a synchronous read. The raster thread completes
++    // before replying, and no graphics state depends on its contents.
++    static const bool direct = [] {
++        const char* value = std::getenv("SUMMIT_GPU_PROCESS_CANVAS_DIRECT_READ");
++        return value && !std::strcmp(value, "1");
++    }();
++    RefPtr<PixelBuffer> pixelBuffer;
++    if (direct && m_imageBuffer->renderingPurpose() == RenderingPurpose::Canvas
++        && m_imageBuffer->resolutionScale() == 1 && !srcSize.isEmpty()
++        && (destinationFormat.pixelFormat == PixelFormat::RGBA8 || destinationFormat.pixelFormat == PixelFormat::BGRA8)) {
++        auto length = PixelBuffer::computeBufferSize(destinationFormat.pixelFormat, srcSize);
++        MESSAGE_CHECK(!length.hasOverflowed() && length.value() <= memory->size(), "Invalid canvas readback size");
++        pixelBuffer = m_imageBuffer->getPixelBuffer(destinationFormat, srcRect, ImageBufferShareableAllocator { *memory });
++        if (pixelBuffer && pixelBuffer->bytes().data() == memory->mutableSpan().data()) {
++            static std::once_flag once;
++            std::call_once(once, [] {
++                if (std::getenv("SUMMIT_CANVAS_READ_LOG"))
++                    WTFLogAlways("Summit canvas: read directly into shared memory");
++            });
++            return completionHandler();
++        }
++    } else
++        pixelBuffer = m_imageBuffer->getPixelBuffer(destinationFormat, srcRect);
++    if (pixelBuffer) {
++#else
+     if (auto pixelBuffer = m_imageBuffer->getPixelBuffer(destinationFormat, srcRect)) {
++#endif
+         MESSAGE_CHECK(pixelBuffer->bytes().size() <= memory->size(), "Shmem for return of getPixelBuffer is too small");
+         memcpySpan(memory->mutableSpan(), pixelBuffer->bytes());
+     } else
+@@ -209,6 +247,19 @@ void RemoteImageBuffer::setFlushSignal(IPC::Signal&& signal)
      m_flushSignal = WTF::move(signal);
  }
  
@@ -1225,6 +1448,20 @@ index 285656f6d02e6f1a4ec563ded622d48a345b44e8..ac4e6978060e12bca33bb152f3c2bd5e
  
      HashMap<WebCore::RenderingResourceIdentifier, IPC::ScopedActiveMessageReceiveQueue<RemoteImageBuffer>> m_remoteImageBuffers WTF_GUARDED_BY_CAPABILITY(workQueue());
  
+diff --git a/Source/WebKit/GPUProcess/graphics/ShareablePixelBuffer.h b/Source/WebKit/GPUProcess/graphics/ShareablePixelBuffer.h
+index 66ccb4c14c29cb510cb5f7775032de5fb3594639..2cf726e664173bf2daf1a0271b6bebd7c359d766 100644
+--- a/Source/WebKit/GPUProcess/graphics/ShareablePixelBuffer.h
++++ b/Source/WebKit/GPUProcess/graphics/ShareablePixelBuffer.h
+@@ -43,6 +43,9 @@ public:
+     RefPtr<WebCore::PixelBuffer> createScratchPixelBuffer(const WebCore::IntSize&) const final;
+ 
+ private:
++#if USE(SUMMIT) && USE(SKIA)
++    friend class ImageBufferShareableAllocator;
++#endif
+     ShareablePixelBuffer(const WebCore::PixelBufferFormat&, const WebCore::IntSize&, Ref<WebCore::SharedMemory>&&);
+ 
+     const Ref<WebCore::SharedMemory> m_data;
 diff --git a/Source/WebKit/GPUProcess/haiku/GPUProcessHaiku.cpp b/Source/WebKit/GPUProcess/haiku/GPUProcessHaiku.cpp
 index ccd0bdb47be4c7cfa81dd08b9b7289322dcbaa69..665f6674f69c36273b1acdd4710c39e792cb3a6b 100644
 --- a/Source/WebKit/GPUProcess/haiku/GPUProcessHaiku.cpp

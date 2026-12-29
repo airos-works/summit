@@ -43,6 +43,12 @@ ten consecutive heavy frames and the state checks in #798. Set
 `SUMMIT_GPU_PROCESS_CANVAS_WHOLE_READS=0` to compare the original estimate.
 `SUMMIT_CANVAS_READ_LOG=1` reports moves and CPU canvas layers.
 
+Set `SUMMIT_GPU_PROCESS_CANVAS_DIRECT_READ=1` to read pixel data directly
+into the shared reply when its size matches. This applies to RGBA8 and
+BGRA8 canvas reads at scale 1. Smaller reads reusing a larger mapping
+still use a separate buffer. The read completes on the raster thread
+before the GPU process replies. An interrupted read clears the result.
+
 ### Drawing batches
 
 A run of up to 64 solid rectangles can carry one color per rectangle.
@@ -55,6 +61,13 @@ Set `SUMMIT_GPU_PROCESS_CANVAS_RECT_BATCH=0` or
 `SUMMIT_GPU_PROCESS_CANVAS_IMAGE_BATCH=0` to turn each improvement off.
 These controls change the number of IPC messages. The stream batch size
 below controls how often to wake the receiver.
+
+With `SUMMIT_GPU_PROCESS_CANVAS_RECT_MESH=1`, the GPU process can record
+a batch of 8 to 64 rectangles as one indexed triangle mesh. Each rectangle
+has its own four vertices. The last fill color stays current. This needs
+opaque sRGB colors, source-over, integral edges, the identity transform
+and a rectangular clip. Fractional geometry, shadows, grouped opacity
+and other unsupported state use the ordinary draw loop.
 
 ## Checks
 
@@ -75,6 +88,18 @@ export SUMMIT_HARDWARE_VIDEO=0 SUMMIT_GPU_DISPLAY_TRACE=1
 - Use `pictures.html` for gradients, paths, compositing and images. Compare
   at identical page scale and device scale. Page tiles and dedicated
   canvas layers can sample fractional edges differently.
+- Open `rect-order.html` and `rect-order.html?worker` with fingerprinting
+  protection off. Each compares 21 cases against draws separated by
+  save and restore. Repeat with the mesh option, with rectangle batching
+  off and with a CPU fallback. Look for `drew a batch of solid rectangles
+  as triangles` with `SUMMIT_CANVAS_READ_LOG=1` on a GPU canvas.
+- Run [the interrupted read test](../../../tests/fixtures/gpu/canvas-read-reset.html)
+  with `?reset` and `SUMMIT_CANVAS_RASTER_LOSE_AFTER=20`, then 31. Check
+  the red picture with `tools/haiku-vm/test-gpu-display.py --read-reset`.
+  Repeat with direct reads enabled. Check for `read directly into shared
+  memory` in the canvas log. Without the query and forced loss, all 54
+  reads should match, including those clipping the edges or missing the
+  canvas entirely.
 - Open `order.html` and `order.html?worker` for draw order at batch
   boundaries, state changes, clipping, strokes, drawing a canvas into
   itself and consuming a changing second canvas. Each page also tests a
@@ -188,3 +213,69 @@ remote compositing and a restricted renderer. Forcing CPU fallback changed
 115 pixels at a curve's antialiased edge. Five same-process navigations
 from 64,000 rectangles to arcs produced no probe timeouts. The arcs ran at
 59.8–60.0 fps.
+
+## Comparing all three modes
+
+Each entry lists local drawing, the remote compositor, then remote drawing
+with the remote compositor. The order of the three modes rotated between
+rounds. The machine, window, driver and five-second sampling period stayed
+the same. Each median uses three samples, including the sum of the two
+processes for CPU. All runs used the normal fingerprinting setting.
+
+### Normal load
+
+| Work | Frames/s | Script ms/frame | CPU % |
+| --- | ---: | ---: | ---: |
+| Arcs | 60.0 / 59.8 / 59.9 | 0.88 / 0.89 / 0.70 | 22.3 / 27.7 / 25.3 |
+| Rectangles | 59.8 / 59.9 / 59.9 | 2.09 / 2.08 / 1.65 | 39.1 / 44.3 / 40.9 |
+| Text | 59.8 / 59.9 / 59.9 | 3.38 / 3.42 / 3.26 | 34.5 / 42.4 / 38.7 |
+| Image draws | 60.0 / 59.9 / 59.7 | 0.79 / 0.72 / 0.50 | 29.2 / 34.8 / 30.8 |
+| Small canvases | 59.9 / 59.8 / 59.9 | 0.72 / 0.75 / 0.70 | 35.9 / 50.8 / 45.7 |
+| Whole reads | 59.8 / 59.8 / 59.9 | 3.40 / 3.24 / 4.17 | 23.2 / 32.7 / 33.4 |
+| Pixel reads | 58.7 / 59.9 / 59.9 | 1.63 / 1.62 / 1.63 | 68.6 / 23.4 / 23.5 |
+| Read and write | 59.8 / 59.9 / 59.9 | 3.85 / 3.74 / 4.31 | 27.0 / 33.8 / 35.1 |
+
+### Stress
+
+| Work | Frames/s | Script ms/frame | CPU % |
+| --- | ---: | ---: | ---: |
+| Arcs | 59.9 / 59.7 / 59.8 | 8.29 / 8.95 / 7.21 | 134.0 / 149.9 / 151.5 |
+| Rectangles | 36.5 / 35.6 / 35.9 | 19.09 / 20.32 / 16.60 | 174.1 / 181.0 / 186.6 |
+| Text | 22.7 / 22.2 / 21.7 | 43.29 / 44.41 / 45.38 | 131.6 / 133.2 / 140.6 |
+| Image draws | 46.4 / 45.8 / 46.9 | 6.49 / 6.58 / 3.97 | 135.4 / 140.4 / 139.8 |
+| Small canvases | 59.8 / 59.8 / 59.7 | 1.07 / 1.07 / 1.08 | 34.6 / 50.9 / 48.2 |
+| Whole reads | 59.8 / 59.9 / 59.9 | 16.17 / 15.37 / 7.86 | 68.9 / 76.1 / 82.2 |
+| Pixel reads | 58.6 / 59.9 / 59.9 | 1.50 / 1.59 / 1.62 | 68.3 / 23.3 / 23.9 |
+| Read and write | 59.5 / 59.9 / 59.8 | 15.46 / 14.89 / 7.28 | 64.7 / 71.7 / 72.4 |
+
+The largest remaining differences at normal load are small canvases and
+whole-buffer reads. Repeated single-pixel reads go the other way once the
+canvas moves to a local CPU layer. Under stress, command batching gets
+rectangle and image throughput close to local drawing. Text remains
+slightly slower and the combined CPU cost is higher for most workloads.
+Keep the experiment optional. The Intel results alone also leave the
+previous NVIDIA measurements and other drivers to recheck.
+
+## Direct reads and rectangle meshes
+
+On the same Detachable, compare the third mode with each option off and
+then on. Each number is the median of three five-second samples, alternating
+the order between rounds. The first two rows keep the normal CPU migration
+rule. The next two set `SUMMIT_GPU_PROCESS_CANVAS_WHOLE_READS=0` to keep
+measuring the GPU path even after repeated full reads.
+
+| Work per frame | Option | Frames/s | Script ms/frame | Combined CPU % |
+| --- | --- | ---: | ---: | ---: |
+| One whole read | Direct read | 59.9 → 59.9 | 3.96 → 3.71 | 31.7 → 30.7 |
+| One read and write | Direct read | 59.9 → 59.8 | 4.09 → 3.93 | 34.1 → 33.5 |
+| 12 whole reads | Direct read | 42.1 → 47.4 | 23.30 → 20.55 | 61.2 → 62.7 |
+| Eight reads and writes | Direct read | 52.7 → 55.5 | 18.24 → 17.23 | 75.4 → 74.4 |
+| 4,000 rectangles | Mesh | 59.9 → 59.8 | 1.73 → 1.69 | 44.6 → 26.5 |
+| 32,000 rectangles | Mesh | 32.4 → 56.4 | 17.48 → 16.63 | 183.6 → 135.0 |
+
+The mesh path passed all 3,096,576 pixel comparisons in each of 14 runs
+across the page and worker. These covered local drawing, the two remote
+modes, Iris, Zink, disabling batching and a forced CPU fallback. Both
+interrupted reads returned transparent pixels with and without direct
+reads. The page then painted red in the same process after restoration.
+Both options remain off by default.

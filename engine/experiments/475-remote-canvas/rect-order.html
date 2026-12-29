@@ -1,0 +1,113 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Checking rectangle runs</title>
+<style>
+body { margin: 0; background: #123; color: white }
+canvas { display: block; width: 512px; height: 288px }
+</style>
+<canvas width="512" height="288"></canvas>
+<pre></pre>
+<script>
+// Compare a long run to the identical calls separated by save/restore.
+// The barrier leaves the current fill color intact and flushes the run.
+// Disable fingerprinting protection for exact comparisons.
+function exercise(canvas) {
+    const w = 512, h = 288;
+    const result = { cases: 0, pixels: 0, failed: [] };
+    const reference = typeof document === 'object'
+        ? document.createElement('canvas') : new OffscreenCanvas(w, h);
+    reference.width = w;
+    reference.height = h;
+    const contexts = [canvas.getContext('2d'), reference.getContext('2d')];
+    function draw(c, split, kind, count) {
+        c.clearRect(0, 0, w, h);
+        c.save();
+        if (kind === 'translucent') c.globalAlpha = 0.75;
+        if (kind === 'offset') c.translate(0.25, -0.25);
+        if (kind === 'rotation') c.rotate(0.04);
+        if (kind === 'shadow') {
+            c.shadowColor = 'red';
+            c.shadowOffsetX = 3;
+            c.shadowOffsetY = 5;
+        }
+        if (kind === 'clip') {
+            c.beginPath();
+            c.ellipse(210, 132, 189, 121, 0, 0, 2 * Math.PI);
+            c.clip();
+        }
+        if (kind === 'rectangle clip') {
+            c.beginPath();
+            c.rect(21.5, 20.5, 332, 119);
+            c.clip();
+        }
+        if (kind === 'blend') c.globalCompositeOperation = 'multiply';
+        for (let i = 0; i < count; ++i) {
+            c.fillStyle = kind === 'alpha' && i % 8 === 7 ? '#3df8' :
+                'rgb(' + ((i * 71 + 3) % 256) + ',' + ((i * 53 + 2) % 256) + ',' + ((i * 31 + 57) % 256) + ')';
+            const x = ((i * 47) % 511) - 8;
+            const y = ((i * 79) % 277) - 4;
+            const width = (i % 7 ? 1 : -1) * (21 + (i * 17) % 75);
+            c.fillRect(x, y, width, 27 + (kind === 'fractional' && i % 10 === 0 ? 0.25 : 0));
+            if (split) {
+                c.save();
+                c.restore();
+            }
+        }
+        // The current brush must match the last rectangle in the run.
+        c.beginPath();
+        c.rect(232, 232, 114, 30);
+        c.fill();
+        c.restore();
+        return c.getImageData(0, 0, w, h).data;
+    }
+    function check(kind, count) {
+        const a = draw(contexts[0], false, kind, count);
+        const b = draw(contexts[1], true, kind, count);
+        let different = 0, visible = 0;
+        for (let i = 0; i < a.length; i += 4) {
+            if (a[i + 3])
+                ++visible;
+            if (a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2] || a[i + 3] !== b[i + 3])
+                ++different;
+        }
+        if (!visible || different)
+            result.failed.push({ kind, count, different, visible });
+        ++result.cases;
+        result.pixels += w * h;
+    }
+    for (const kind of ['alpha', 'offset', 'rotation', 'shadow', 'clip', 'rectangle clip', 'blend', 'translucent', 'fractional'])
+        check(kind, 129);
+    for (const count of [1, 7, 8, 9, 63, 64, 65, 127, 128, 129, 513, 1024])
+        check('solid', count);
+    return result;
+}
+async function run() {
+    const canvas = document.querySelector('canvas');
+    let result;
+    if (new URLSearchParams(location.search).has('worker')) {
+        const source = exercise.toString() + '\nonmessage = e => postMessage(exercise(e.data));';
+        const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+        const worker = new Worker(url);
+        URL.revokeObjectURL(url);
+        try {
+            const target = canvas.transferControlToOffscreen();
+            result = await new Promise((resolve, reject) => {
+                worker.onmessage = event => resolve(event.data);
+                worker.onerror = event => reject(new Error(event.message));
+                worker.postMessage(target, [target]);
+            });
+            await new Promise(resolve => setTimeout(resolve, 500));
+        } finally {
+            worker.terminate();
+        }
+    } else
+        result = exercise(canvas);
+    window.rectResult = result;
+    document.querySelector('pre').textContent = JSON.stringify(result, null, 2);
+    document.title = result.failed.length ? 'FAIL' : 'PASS';
+}
+run().catch(error => {
+    document.querySelector('pre').textContent = String(error);
+    document.title = 'FAIL';
+});
+</script>
