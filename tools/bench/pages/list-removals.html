@@ -1,0 +1,56 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Ordered list updates</title>
+<h1>Ordered list updates</h1>
+<p>Remove the first 120 of 280 list items, then read the list height.
+The first column shows the mutation time. The second includes layout.
+Times are medians in milliseconds over nine runs after warmup.</p>
+<style>li {font: 14px/18px monospace}</style>
+<pre>Running…</pre>
+<ol></ol>
+<script>
+"use strict";
+const list = document.querySelector("ol");
+const results = [];
+function median(times) {
+    return times.sort((a, b) => a - b)[4].toFixed(2);
+}
+for (const name of ["remove", "read", "inside", "reversed", "move", "rename", "one", "plain"]) {
+    list.style.listStyleType = name === "plain" ? "disc" : "decimal";
+    list.style.listStylePosition = name === "inside" ? "inside" : "outside";
+    list.reversed = name === "reversed";
+    const mutation = [], total = [];
+    for (let i = 0; i < 10; ++i) {
+        list.innerHTML = "<li>task</li>".repeat(280);
+        const before = list.offsetHeight;
+        const count = name === "one" ? 1 : 120;
+        const out = document.createDocumentFragment();
+        const start = performance.now();
+        for (let n = 0; n < count; ++n) {
+            if (name === "move")
+                out.append(list.firstElementChild);
+            else
+                list.firstElementChild.remove();
+            if (name === "read" && n % 4 === 0)
+                void list.offsetHeight;
+            if (name === "rename" && n % 20 === 0)
+                list.firstElementChild.value = n;
+        }
+        if (name === "move")
+            list.append(out);
+        const changed = performance.now();
+        const height = list.offsetHeight;
+        const end = performance.now();
+        if (height !== before - (name === "move" ? 0 : count * 18))
+            throw new Error("Unexpected height in " + name);
+        if (i) {
+            mutation.push(changed - start);
+            total.push(end - start);
+        }
+    }
+    results.push(name + "  " + median(mutation) + "  " + median(total));
+}
+list.remove();
+document.querySelector("pre").textContent = results.join("\n");
+document.title = "PASS";
+</script>

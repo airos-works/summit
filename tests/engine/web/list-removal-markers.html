@@ -1,0 +1,24 @@
+<!doctype html>
+<style>
+body { font: 18px/24px monospace }
+ol { margin: 0; padding-left: 84px }
+.inside { list-style-position: inside }
+.generated li::before { content: counter(list-item) " " }
+</style>
+<ol start="97"><li>a<li>b<li>c<li>d<li>e<li>f</ol>
+<ol reversed><li>a<li>b<li>c<li>d<li>e<li>f</ol>
+<ol class="inside"><li>a<li>b<li>c<li>d<li>e<li>f</ol>
+<ol class="generated"><li>a<li>b<li>c<li>d<li>e<li>f</ol>
+<ol start="-3"><li>a<li>b<li>c<li>d<li>e<li>f</ol>
+<script>
+void document.body.offsetHeight;
+for (const list of document.querySelectorAll("ol")) {
+    list.firstElementChild.remove();
+    list.firstElementChild.remove();
+    list.children[1].remove();
+}
+void document.body.offsetHeight;
+const last = document.querySelector("ol:last-of-type");
+last.children[1].value = 22;
+last.firstElementChild.remove();
+</script>

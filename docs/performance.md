@@ -1,5 +1,29 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 29 December 2026 — Updating numbered list markers after removals
+
+Removing an element can renumber the remaining list. Previously each
+removal formatted every affected marker, even if the next removal would
+discard that marker or change the number again. Ordinals still become
+invalid immediately. A weak set on the view now collects the affected
+items until the next render tree update or layout, whichever comes first.
+Both inside and outside markers request layout. Items that have already
+disappeared need no work.
+
+[Ordered list updates](../tools/bench/pages/list-removals.html) starts
+with 280 numbered items. Across 56 alternating pairs of fresh Linux
+x86-64 WPE browsers, removing 120 and reading layout fell from 55.4 to
+8.5 ms of mean main-thread CPU time. Inside markers went from 50.2 to
+8.6 ms and reversed lists from 48.9 to 8.2 ms. Reading layout after
+every fourth removal reduced the benefit to 14%. Single removals were
+close (11.6 and 11.4 ms), as were plain bullets (4.7 and 4.8 ms).
+Another 40 pairs in reverse order confirmed the 85% reduction for
+batches and gave 11.6 and 11.8 ms for a single removal. Each browser
+supplied the median of nine runs after warmup. In 32 pairs
+moving [600 items](../tools/bench/pages/list-edits.html), decimal
+numbering went from 306 to 25 ms. All 85 rendering comparisons matched,
+including generated counters, hidden lists and shadow trees.
+
 ## 29 December 2026 — Selector invalidation
 
 When a selector may have changed, the engine needs to know whether
