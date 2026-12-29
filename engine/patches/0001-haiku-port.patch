@@ -16685,10 +16685,10 @@ index 0000000000000000000000000000000000000000..24a57b5a916f4d0f987e09e979355283
 +#endif // USE(DAWN)
 diff --git a/Source/WebCore/Modules/WebGPU/Dawn/DawnPresentationContext.cpp b/Source/WebCore/Modules/WebGPU/Dawn/DawnPresentationContext.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..6e08e7c098cfb77ff9c31318146be4f18ae68f84
+index 0000000000000000000000000000000000000000..acbf96fbc29208ddcfe2d6982579a6627a7324d5
 --- /dev/null
 +++ b/Source/WebCore/Modules/WebGPU/Dawn/DawnPresentationContext.cpp
-@@ -0,0 +1,298 @@
+@@ -0,0 +1,336 @@
 +/*
 + * Copyright (C) 2023 Apple Inc. All rights reserved.
 + *
@@ -16724,7 +16724,9 @@ index 0000000000000000000000000000000000000000..6e08e7c098cfb77ff9c31318146be4f1
 +#include "DawnTexture.h"
 +#include "NativeImage.h"
 +#if USE(SUMMIT)
++#include "CanvasDisplayPixelsSummit.h"
 +#include "ShareableBitmap.h"
++#include <bit>
 +#include <cstdlib>
 +#include <cstring>
 +#endif
@@ -16735,6 +16737,9 @@ index 0000000000000000000000000000000000000000..6e08e7c098cfb77ff9c31318146be4f1
 +WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
 +#include <skia/core/SkData.h>
 +#include <skia/core/SkImage.h>
++#if USE(SUMMIT)
++#include <skia/core/SkSwizzle.h>
++#endif
 +WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
 +#endif
 +
@@ -16819,6 +16824,9 @@ index 0000000000000000000000000000000000000000..6e08e7c098cfb77ff9c31318146be4f1
 +
 +static uint8_t halfToUnorm8(uint16_t half)
 +{
++#if USE(SUMMIT)
++    return WebCore::CanvasDisplayPixelsSummit::halfToUnorm8Table()[half];
++#else
 +    uint32_t sign = half >> 15;
 +    uint32_t exponent = (half >> 10) & 0x1f;
 +    uint32_t mantissa = half & 0x3ff;
@@ -16832,6 +16840,7 @@ index 0000000000000000000000000000000000000000..6e08e7c098cfb77ff9c31318146be4f1
 +    if (sign)
 +        return 0;
 +    return static_cast<uint8_t>(std::clamp(value, 0.f, 1.f) * 255.f + 0.5f);
++#endif
 +}
 +
 +#if USE(SUMMIT)
@@ -16939,9 +16948,32 @@ index 0000000000000000000000000000000000000000..6e08e7c098cfb77ff9c31318146be4f1
 +        auto destinationRow = destinationBytes.subspan(static_cast<size_t>(y) * destinationBytesPerRow, destinationBytesPerRow);
 +        switch (m_backingFormat) {
 +        case WGPUTextureFormat_BGRA8Unorm:
++#if USE(SUMMIT)
++            // Copy only the active bytes in each padded Dawn row. Set
++            // opaque alpha in the same pass as the copy or conversion.
++            if (m_isOpaque && std::endian::native == std::endian::little) {
++                auto input = spanReinterpretCast<const uint32_t>(sourceRow.first(destinationBytesPerRow));
++                auto output = spanReinterpretCast<uint32_t>(destinationRow);
++                for (size_t x = 0; x < output.size(); ++x)
++                    output[x] = input[x] | 0xff000000u;
++                continue;
++            }
++#endif
 +            memcpySpan(destinationRow, sourceRow.first(destinationBytesPerRow));
 +            break;
 +        case WGPUTextureFormat_RGBA8Unorm:
++#if USE(SUMMIT)
++            if constexpr (std::endian::native == std::endian::little) {
++                auto input = spanReinterpretCast<const uint32_t>(sourceRow.first(destinationBytesPerRow));
++                auto output = spanReinterpretCast<uint32_t>(destinationRow);
++                if (m_isOpaque) {
++                    for (size_t x = 0; x < output.size(); ++x)
++                        output[x] = WebCore::CanvasDisplayPixelsSummit::opaqueBGRA(input[x]);
++                } else
++                    SkSwapRB(output.data(), input.data(), m_width);
++                continue;
++            }
++#endif
 +            for (size_t x = 0; x < destinationBytesPerRow; x += 4) {
 +                destinationRow[x] = sourceRow[x + 2];
 +                destinationRow[x + 1] = sourceRow[x + 1];
@@ -16955,9 +16987,15 @@ index 0000000000000000000000000000000000000000..6e08e7c098cfb77ff9c31318146be4f1
 +                destinationRow[x * 4] = halfToUnorm8(halves[x * 4 + 2]);
 +                destinationRow[x * 4 + 1] = halfToUnorm8(halves[x * 4 + 1]);
 +                destinationRow[x * 4 + 2] = halfToUnorm8(halves[x * 4]);
++#if USE(SUMMIT)
++                destinationRow[x * 4 + 3] = m_isOpaque ? 255 : halfToUnorm8(halves[x * 4 + 3]);
++            }
++            continue;
++#else
 +                destinationRow[x * 4 + 3] = halfToUnorm8(halves[x * 4 + 3]);
 +            }
 +            break;
++#endif
 +        }
 +        }
 +        // An opaque canvas ignores what the page wrote into alpha.
@@ -72057,6 +72095,64 @@ index adf46331029f327d25300dad93080554eb57f2ff..6deea0125cf94a742615f7086a4a672a
  }
  
  void ScrollbarsControllerGeneric::contentAreaDidHide()
+diff --git a/Source/WebCore/platform/graphics/CanvasDisplayPixelsSummit.h b/Source/WebCore/platform/graphics/CanvasDisplayPixelsSummit.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..9fe0e0f5c24d98dd153d8562d3c9932f52f76682
+--- /dev/null
++++ b/Source/WebCore/platform/graphics/CanvasDisplayPixelsSummit.h
+@@ -0,0 +1,52 @@
++/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#pragma once
++
++#if USE(SUMMIT)
++
++#include <algorithm>
++#include <array>
++#include <cstdint>
++
++namespace WebCore::CanvasDisplayPixelsSummit {
++
++// Little-endian RGBA to Skia's premultiplied BGRA. An opaque canvas
++// ignores the alpha channel even if the page wrote zero there.
++inline uint32_t opaqueBGRA(uint32_t rgba)
++{
++    return 0xff000000u | ((rgba & 0xff) << 16) | (rgba & 0xff00) | ((rgba >> 16) & 0xff);
++}
++
++inline uint32_t premultipliedBGRA(uint32_t rgba)
++{
++    auto alpha = rgba >> 24;
++    auto channel = [alpha](uint32_t value) {
++        return ((value & 0xff) * alpha + 127) / 255;
++    };
++    return (rgba & 0xff000000u) | (channel(rgba) << 16) | (channel(rgba >> 8) << 8) | channel(rgba >> 16);
++}
++
++// The 64 KiB table is shared by all float canvases. Leave negative
++// numbers and NaNs at zero. Round positive values below one to the
++// nearest byte, and saturate from one up to positive infinity.
++inline const auto& halfToUnorm8Table()
++{
++    static const auto table = [] {
++        std::array<uint8_t, 1 << 16> result { };
++        for (uint32_t bits = 0x400; bits < 0x3c00; ++bits) {
++            // Binary16 normal values are (1024 + fraction) / 2^(25 - exponent).
++            // Subnormals are all too small to round to a nonzero byte.
++            auto exponent = bits >> 10;
++            auto shift = 25 - exponent;
++            auto mantissa = (bits & 0x3ff) | 0x400;
++            result[bits] = (255 * mantissa + (1u << (shift - 1))) >> shift;
++        }
++        std::fill(result.begin() + 0x3c00, result.begin() + 0x7c01, 255);
++        return result;
++    }();
++    return table;
++}
++
++} // namespace WebCore::CanvasDisplayPixelsSummit
++
++#endif // USE(SUMMIT)
 diff --git a/Source/WebCore/platform/graphics/Color.h b/Source/WebCore/platform/graphics/Color.h
 index 5cd5de92ab14853d28c5b51fdf6f5ea9cf4d5b52..cb7eb39270e8af15998f8e9606c1709d5cebb2ec 100644
 --- a/Source/WebCore/platform/graphics/Color.h
@@ -77270,10 +77366,10 @@ index 694cea06728318f308c8df8f697cba557e8f8ff9..78d7682da3fc94da6f95b5391667444d
      // Keep the worker pool as last member to ensure it's destroyed first.
      const Ref<WorkerPool> m_paintingWorkerPool;
 diff --git a/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.cpp b/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.cpp
-index 15e8fa0cbc2323fc1b889e81f64f7e58277c4d77..3d5a8ed2cc218b4c54c7e7bb5aa4f5da425d7306 100644
+index 15e8fa0cbc2323fc1b889e81f64f7e58277c4d77..a2cf0074840d396608631c1714463090571c3bc3 100644
 --- a/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.cpp
 +++ b/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.cpp
-@@ -32,6 +32,22 @@
+@@ -32,6 +32,23 @@
  #include "GraphicsLayerContentsDisplayDelegateCoordinated.h"
  #include "PixelBuffer.h"
  #include "PlatformDisplay.h"
@@ -77283,6 +77379,7 @@ index 15e8fa0cbc2323fc1b889e81f64f7e58277c4d77..3d5a8ed2cc218b4c54c7e7bb5aa4f5da
 +#include "ShareableBitmap.h"
 +#endif
 +#if USE(SUMMIT) && USE(SKIA) && ENABLE(GPU_PROCESS) && !USE(GBM) && !OS(ANDROID)
++#include "CanvasDisplayPixelsSummit.h"
 +#include <bit>
 +#include <skia/core/SkColorType.h>
 +#include <skia/core/SkSwizzle.h>
@@ -77296,7 +77393,7 @@ index 15e8fa0cbc2323fc1b889e81f64f7e58277c4d77..3d5a8ed2cc218b4c54c7e7bb5aa4f5da
  
  #if USE(TEXTURE_MAPPER)
  #include "CoordinatedPlatformLayerBufferRGB.h"
-@@ -50,17 +66,46 @@ RefPtr<GraphicsContextGLCoordinated> GraphicsContextGLCoordinated::create(Graphi
+@@ -50,17 +67,46 @@ RefPtr<GraphicsContextGLCoordinated> GraphicsContextGLCoordinated::create(Graphi
      return context;
  }
  
@@ -77343,7 +77440,7 @@ index 15e8fa0cbc2323fc1b889e81f64f7e58277c4d77..3d5a8ed2cc218b4c54c7e7bb5aa4f5da
      while (!m_obsoleteDrawingBuffers.isEmpty()) {
          auto buffer = m_obsoleteDrawingBuffers.takeLast();
          destroyDrawingBuffer(buffer);
-@@ -88,7 +133,13 @@ GraphicsContextGLCoordinated::DrawingBuffer::DrawingBuffer(GCGLuint texture, Ref
+@@ -88,7 +134,13 @@ GraphicsContextGLCoordinated::DrawingBuffer::DrawingBuffer(GCGLuint texture, Ref
  {
  }
  
@@ -77358,7 +77455,7 @@ index 15e8fa0cbc2323fc1b889e81f64f7e58277c4d77..3d5a8ed2cc218b4c54c7e7bb5aa4f5da
  
  GraphicsContextGLCoordinated::DrawingBuffer::DrawingBuffer(GraphicsContextGLCoordinated::DrawingBuffer&& other)
      : m_texture(std::exchange(other.m_texture, 0))
-@@ -98,6 +149,10 @@ GraphicsContextGLCoordinated::DrawingBuffer::DrawingBuffer(GraphicsContextGLCoor
+@@ -98,6 +150,10 @@ GraphicsContextGLCoordinated::DrawingBuffer::DrawingBuffer(GraphicsContextGLCoor
  
  GraphicsContextGLCoordinated::DrawingBuffer& GraphicsContextGLCoordinated::DrawingBuffer::operator=(GraphicsContextGLCoordinated::DrawingBuffer&& other)
  {
@@ -77369,7 +77466,7 @@ index 15e8fa0cbc2323fc1b889e81f64f7e58277c4d77..3d5a8ed2cc218b4c54c7e7bb5aa4f5da
      m_texture = std::exchange(other.m_texture, 0);
      m_textureWrapper = WTF::move(other.m_textureWrapper);
      return *this;
-@@ -113,6 +168,10 @@ bool GraphicsContextGLCoordinated::DrawingBuffer::isInUse() const
+@@ -113,6 +169,10 @@ bool GraphicsContextGLCoordinated::DrawingBuffer::isInUse() const
  
  GCGLuint GraphicsContextGLCoordinated::DrawingBuffer::release()
  {
@@ -77380,7 +77477,7 @@ index 15e8fa0cbc2323fc1b889e81f64f7e58277c4d77..3d5a8ed2cc218b4c54c7e7bb5aa4f5da
      m_textureWrapper = nullptr;
      return std::exchange(m_texture, 0);
  }
-@@ -151,6 +210,10 @@ void GraphicsContextGLCoordinated::destroyDrawingBuffer(DrawingBuffer& buffer) c
+@@ -151,6 +211,10 @@ void GraphicsContextGLCoordinated::destroyDrawingBuffer(DrawingBuffer& buffer) c
  void GraphicsContextGLCoordinated::freeDrawingBuffers()
  {
      freeObsoleteDrawingBuffers();
@@ -77391,7 +77488,7 @@ index 15e8fa0cbc2323fc1b889e81f64f7e58277c4d77..3d5a8ed2cc218b4c54c7e7bb5aa4f5da
  
      for (auto& buffer : m_drawingBuffers) {
          if (buffer.isInUse())
-@@ -179,6 +242,14 @@ bool GraphicsContextGLCoordinated::bindNextDrawingBuffer()
+@@ -179,6 +243,14 @@ bool GraphicsContextGLCoordinated::bindNextDrawingBuffer()
  
      m_currentDrawingBufferIndex++;
      auto& buffer = drawingBuffer();
@@ -77406,7 +77503,7 @@ index 15e8fa0cbc2323fc1b889e81f64f7e58277c4d77..3d5a8ed2cc218b4c54c7e7bb5aa4f5da
      if (buffer && (buffer.isInUse() || m_failNextDrawingBufferAllocation))
          m_obsoleteDrawingBuffers.append(WTF::move(buffer));
  
-@@ -217,6 +288,14 @@ void GraphicsContextGLCoordinated::prepareForDisplay()
+@@ -217,6 +289,14 @@ void GraphicsContextGLCoordinated::prepareForDisplay()
  
      attachDrawingBufferTexture();
  
@@ -77421,7 +77518,7 @@ index 15e8fa0cbc2323fc1b889e81f64f7e58277c4d77..3d5a8ed2cc218b4c54c7e7bb5aa4f5da
      auto& displayBuffer = this->displayBuffer();
      if (!displayBuffer)
          return;
-@@ -231,11 +310,180 @@ void GraphicsContextGLCoordinated::prepareForDisplay()
+@@ -231,11 +311,188 @@ void GraphicsContextGLCoordinated::prepareForDisplay()
      buffer = CoordinatedPlatformLayerBufferRGB::create(displayBuffer.textureWrapper()->id(), fboSize, flags, WTF::move(fence));
  #else
      auto alphaMode = contextAttributes().alpha ? CoordinatedPlatformLayerBuffer::AlphaMode::Premultiplied : CoordinatedPlatformLayerBuffer::AlphaMode::Opaque;
@@ -77576,7 +77673,7 @@ index 15e8fa0cbc2323fc1b889e81f64f7e58277c4d77..3d5a8ed2cc218b4c54c7e7bb5aa4f5da
 +{
 +    if constexpr (std::endian::native != std::endian::little || kN32_SkColorType != kBGRA_8888_SkColorType)
 +        return nullptr;
-+    if (!contextAttributes().alpha || !contextAttributes().premultipliedAlpha || drawingBufferColorSpace() != ColorSpace::SRGB())
++    if (drawingBufferColorSpace() != ColorSpace::SRGB())
 +        return nullptr;
 +    RefPtr source = readCompositedResults();
 +    if (!source || source->size().isEmpty())
@@ -77593,7 +77690,15 @@ index 15e8fa0cbc2323fc1b889e81f64f7e58277c4d77..3d5a8ed2cc218b4c54c7e7bb5aa4f5da
 +        return nullptr;
 +    for (size_t y = 0; y < height; ++y) {
 +        auto row = input.subspan((height - y - 1) * width, width);
-+        SkSwapRB(output.subspan(y * width, width).data(), row.data(), size.width());
++        auto destination = output.subspan(y * width, width);
++        if (!contextAttributes().alpha) {
++            for (size_t x = 0; x < width; ++x)
++                destination[x] = CanvasDisplayPixelsSummit::opaqueBGRA(row[x]);
++        } else if (!contextAttributes().premultipliedAlpha) {
++            for (size_t x = 0; x < width; ++x)
++                destination[x] = CanvasDisplayPixelsSummit::premultipliedBGRA(row[x]);
++        } else
++            SkSwapRB(destination.data(), row.data(), size.width());
 +    }
 +    return bitmap;
 +}

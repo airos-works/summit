@@ -1,0 +1,59 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>WebGL display conversion</title>
+<style>
+    body { margin: 0; background: black; display: flex; }
+    canvas { width: 512px; height: 512px; flex: none; image-rendering: pixelated; }
+</style>
+<canvas width="256" height="256"></canvas>
+<canvas width="256" height="256"></canvas>
+<script>
+// Every red, green and blue component occurs with every alpha value.
+// The left image must ignore alpha, the right must be premultiplied
+// exactly once. Check the actual composited pixels against black.
+function draw(canvas, alpha) {
+    const gl = canvas.getContext('webgl2', { alpha, premultipliedAlpha: false, antialias: false });
+    if (!gl)
+        throw new Error('No WebGL 2 context');
+    gl.disable(gl.DITHER);
+    const program = gl.createProgram();
+    function shader(type, source) {
+        const result = gl.createShader(type);
+        gl.shaderSource(result, source);
+        gl.compileShader(result);
+        if (!gl.getShaderParameter(result, gl.COMPILE_STATUS))
+            throw new Error(gl.getShaderInfoLog(result));
+        gl.attachShader(program, result);
+    }
+    shader(gl.VERTEX_SHADER, `#version 300 es
+        void main() {
+            vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+            gl_Position = vec4(2. * p - 1., 0., 1.);
+        }`);
+    shader(gl.FRAGMENT_SHADER, `#version 300 es
+        precision highp float;
+        out vec4 color;
+        void main() {
+            int r = int(gl_FragCoord.x);
+            int a = 255 - int(gl_FragCoord.y);
+            color = vec4(r, r ^ 85, 255 - r, a) / 255.;
+        }`);
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS))
+        throw new Error(gl.getProgramInfoLog(program));
+    gl.useProgram(program);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (gl.getError())
+        throw new Error('WebGL draw failed');
+    canvas.addEventListener('webglcontextlost', () => { document.title = 'FAIL'; });
+}
+try {
+    const [opaque, straight] = document.querySelectorAll('canvas');
+    draw(opaque, false);
+    draw(straight, true);
+    document.title = 'Colour grid';
+} catch (error) {
+    document.title = 'FAIL';
+    document.body.textContent = String(error);
+}
+</script>

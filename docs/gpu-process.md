@@ -665,10 +665,12 @@ first frame of each layer as pixels, and when a named frame has gone, the
 layer keeps the one before. By default WebGL still reads the framebuffer
 into a bitmap. WebGPU is opt-in on air/OS.
 
-For a premultiplied sRGB WebGL canvas the GPU process can turn GL's
-bottom-up RGBA rows into a top-down BGRA bitmap in one pass. The read
-still goes through ANGLE's robust readback with the page's pixel pack
-buffer unbound. Other formats keep the native image conversion. Set
+For sRGB WebGL canvases the GPU process can turn GL's bottom-up RGBA
+rows into a top-down BGRA bitmap in one pass. Opaque canvases set alpha
+to 255 and straight-alpha canvases premultiply the three colour channels
+during the row swap. The read still goes through ANGLE's robust readback
+with the page's pixel pack buffer unbound. Other colour spaces keep the
+native image conversion. Set
 `SUMMIT_WEBGL_READ_INTO_BITMAP=0` to compare on air/OS. Android keeps its
 own buffer and bitmap paths.
 
@@ -685,6 +687,16 @@ Both paths presented at about 60 fps.
 | 1280×720 | 39.5 | 33.1 |
 | 1920×1080 | 75.4 | 60.0 |
 | 2560×1440 | 125.3 | 97.3 |
+
+For `?height=1080&straight` (two five-second samples per setting) the
+rate rose from 54.3 to 60.0 fps and CPU fell from 112.1% to 90.3%.
+At 1440p it rose from 33.4 to 47.6 fps at 110.1% and 113.6% CPU.
+With `&opaque` both settings reached 60 fps at 1080p, at 75.4% and
+70.4% CPU. In a view at least 1024 × 512 CSS pixels, open
+[webgl-color-grid.html](../tests/fixtures/gpu/webgl-color-grid.html).
+Run `tools/haiku-vm/test-gpu-display.py --webgl-colors` to check
+131,072 pixels against all combinations of source byte and alpha.
+Both Iris and Zink matched the reference and the control screenshots.
 
 With `SUMMIT_GPU_DISPLAY_TRACE=1`, open
 [`webgl-packing.html`](../tests/fixtures/webgl-packing.html) in a fresh test
@@ -762,6 +774,20 @@ equal WebGL and WebGPU numbers cannot name each other's frames. A new
 compositor starts with pixels. This path still reads back the GPU texture
 and uploads pixels to the compositor.
 
+The preferred premultiplied BGRA8 format keeps the row copy. For RGBA8
+the conversion exchanges red and blue. Opaque canvases set alpha as
+each row is written. For RGBA16Float a 64 KiB table maps every binary16
+value to its nearest byte, clamps out-of-range values and treats NaN as
+zero. This conversion applies to the 8-bit display bitmap only.
+
+Serve [webgpu-pixels.html](../tests/fixtures/gpu/webgpu-pixels.html)
+on localhost or HTTPS with `SUMMIT_WEBGPU=1` and
+`SUMMIT_FINGERPRINTING_PROTECTION=0` in a test profile. Run
+`tools/haiku-vm/test-gpu-display.py --webgpu-pixels`. It compares
+3,151,872 channels after `drawImage`, including every binary16 bit
+pattern, at widths 257 and 256 to test padded and packed rows. Both
+Iris and Zink passed, as did the local and extra-copy controls.
+
 Set `SUMMIT_WEBGPU_READ_INTO_BITMAP=0` to restore the extra image copy
 or `SUMMIT_WEBGPU_DISPLAY_IDS=0` to send pixels back to the compositor.
 Serve [webgpu-frames.html](../tests/fixtures/gpu/webgpu-frames.html) on
@@ -789,6 +815,18 @@ is the sum of web and GPU processes in percent of one core.
 All settings stayed close to 60 fps at the two lower resolutions.
 The mixed test passed on Iris and Zink before and after a GPU process
 restart.
+
+For the conversion comparison, alternate builds with the previous and
+new row conversions at 1080p on the same Detachable. Use
+`?height=1080&format=rgba16float` or `&format=rgba8unorm&opaque`.
+These are medians of four five-second runs per build and format, with
+both the direct bitmap and identifier enabled.
+
+| Format | Frames/s before | Frames/s after | CPU before | CPU after |
+| --- | ---: | ---: | ---: | ---: |
+| Premultiplied BGRA8 | 59.9 | 59.8 | 61.4% | 61.7% |
+| Opaque RGBA8 | 59.9 | 59.9 | 73.3% | 60.6% |
+| Premultiplied RGBA16Float | 20.2 | 56.0 | 102.6% | 77.9% |
 
 **Tiles that follow an animation.** In the GPU process each layer with a
 `CoordinatedAnimatedBackingStoreClient` gets a client that only records

@@ -23,6 +23,12 @@ hold up the page while the worker draws.
 
 For --webgl-packing, open tests/fixtures/webgl-packing.html. Start a fresh
 instance with SUMMIT_GPU_DISPLAY_TRACE=1 for --require-bitmap-conversion.
+For --webgl-colors, open tests/fixtures/gpu/webgl-color-grid.html in a
+view at least 1024 by 512 CSS pixels. The two canvases
+require WebGL 2. Use SUMMIT_GPU_DISPLAY_TRACE=1 for --require-bitmap-conversion.
+For --webgpu-pixels, serve tests/fixtures/gpu/webgpu-pixels.html from
+localhost or HTTPS. Enable WebGPU and disable fingerprinting protection
+for the exact comparisons against the 2D readback of each format.
 For --webgpu-frames, serve tests/fixtures/gpu/webgpu-frames.html from
 localhost or HTTPS and enable SUMMIT_WEBGPU=1. Add ?mixed to include
 WebGL in the same GPU process. Use a viewport at least 768 by 384. After
@@ -74,12 +80,16 @@ def check(options):
         fixture = 'canvas-read-reset.html'
     elif options.worker_canvas:
         fixture = 'worker-placeholder.html'
+    elif options.webgpu_pixels:
+        fixture = 'webgpu-pixels.html'
     elif options.webgpu_frames:
         fixture = 'webgpu-frames.html'
     elif options.webgl_retained:
         fixture = 'webgl-retained.html'
     elif options.webgl_frames:
         fixture = 'webgl-frames.html'
+    elif options.webgl_colors:
+        fixture = 'webgl-color-grid.html'
     elif options.webgl_packing:
         fixture = 'webgl-packing.html'
     elif options.small_canvas:
@@ -98,7 +108,7 @@ def check(options):
             raise SystemExit(text_of(result))
         return result
 
-    def wait_for(title, expected, stripes=None):
+    def wait_for(title, expected, stripes=None, native_grid=False):
         deadline = time.monotonic() + 25
         actual = []
         while time.monotonic() < deadline:
@@ -113,10 +123,15 @@ def check(options):
             if tab['title'] == title and not tab['loading']:
                 if expected is None:
                     return tab
-                frame = call('page_frame', tab=tab['id'], max_width=0 if stripes is not None else 1600)['content'][0]
+                if native_grid and (tab['view']['width'] < 1024 or tab['view']['height'] < 512):
+                    raise SystemExit('Use a viewport at least 1024 by 512 CSS pixels')
+                limit = 0 if stripes is not None or native_grid else 1600
+                frame = call('page_frame', tab=tab['id'], max_width=limit)['content'][0]
                 image = Image.open(io.BytesIO(base64.b64decode(frame['data']))).convert('RGB')
                 scale = image.width / tab['view']['width']
-                actual = [image.getpixel((round(x * scale), round(y * scale))) for x, y in positions]
+                offset = 0.5 if native_grid else 0
+                actual = [image.getpixel((round(x * scale - offset), round(y * scale - offset)))
+                          for x, y in positions]
                 if stripes is not None:
                     # A one-pixel blue and white pattern should still have
                     # exactly those two colours when the CSS scales it up.
@@ -129,6 +144,11 @@ def check(options):
                 if actual == expected:
                     return tab
             time.sleep(0.2)
+        if native_grid:
+            for position, wanted, got in zip(positions, expected, actual):
+                if wanted != got:
+                    raise SystemExit(f'At {position} expected {wanted}, got {got}')
+            raise SystemExit(f'Expected {title}, got {tab["title"]}')
         raise SystemExit(f'Expected {title} with {expected}, got {tab["title"]} with {actual}')
 
     def check_display(team, count):
@@ -170,6 +190,10 @@ def check(options):
 
     positions = [(80, 62), (320, 62), (560, 62)]
     green, blue, background, yellow = (0, 255, 0), (0, 0, 255), (17, 34, 51), (255, 255, 0)
+    if options.webgpu_pixels:
+        page = wait_for('PASS', None)
+        print(f"Web process {page['webProcess']} verified WebGPU channels with and without row padding")
+        return
     if options.webgpu_frames:
         positions = [(256 * (i % 3) + x, 128 * (i // 3) + y)
                      for i in range(6) for y in (32, 96) for x in (5, 126, 247)]
@@ -264,6 +288,22 @@ def check(options):
             if 'presented a texture without readback' not in logs:
                 raise SystemExit('Missing the WebGL frame without bitmap readback')
         print(f"Web process {page['webProcess']} presented six sequences on all three WebGL canvases")
+        return
+    if options.webgl_colors:
+        positions = []
+        expected = []
+        for offset in (0, 512):
+            for alpha in range(256):
+                for level in range(256):
+                    positions.append((offset + 2 * level + 1, 2 * alpha + 1))
+                    color = (level, level ^ 85, 255 - level)
+                    expected.append(tuple((v * alpha + 127) // 255 for v in color) if offset else color)
+        page = wait_for('Colour grid', expected, native_grid=True)
+        if options.require_bitmap_conversion:
+            marker = 'read the display buffer into a shared bitmap'
+            if marker not in text_of(call('logs', filter=marker)):
+                raise SystemExit('Missing the direct WebGL bitmap conversion')
+        print(f"Web process {page['webProcess']} displayed all 131072 opaque and straight-alpha pixels")
         return
     if options.webgl_packing:
         # Odd dimensions, a pixel pack buffer and non-default row length.
@@ -405,12 +445,16 @@ if __name__ == '__main__':
                        help='verify the restored pixels on screen after a raster reset')
     group.add_argument('--worker-canvas', action='store_true',
                        help='check the worker canvas and the first and second drawImage copies')
+    group.add_argument('--webgpu-pixels', action='store_true',
+                       help='verify byte and half-float WebGPU readback with and without padding')
     group.add_argument('--webgpu-frames', action='store_true',
                        help='verify WebGPU formats, alpha modes and resize')
     group.add_argument('--webgl-retained', action='store_true',
                        help='check the last frame on six stopped WebGL canvases')
     group.add_argument('--webgl-frames', action='store_true',
                        help='check multiple WebGL frames, resizes and preserved drawing buffers')
+    group.add_argument('--webgl-colors', action='store_true',
+                       help='check every channel and alpha value after WebGL presentation')
     group.add_argument('--webgl-packing', action='store_true',
                        help='check WebGL display orientation, alpha and pixel pack state')
     group.add_argument('--small-canvas', action='store_true',
@@ -424,7 +468,7 @@ if __name__ == '__main__':
     parser.add_argument('--require-cpu-layer', action='store_true',
                         help='with --raster-loss, require CPU layer presentation before the reset')
     parser.add_argument('--require-bitmap-conversion', action='store_true',
-                        help='with --webgl-packing or --webgpu-frames, require direct conversion')
+                        help='require direct WebGL or WebGPU bitmap conversion')
     parser.add_argument('--after-gpu-restart', action='store_true',
                         help='with --webgl-retained or --webgpu-frames, verify new frames')
     parser.add_argument('--require-webgpu-identifier', action='store_true',
@@ -438,8 +482,8 @@ if __name__ == '__main__':
         parser.error('--require-webgpu-identifier needs --webgpu-frames')
     if options.require_shared_texture and not options.webgl_frames:
         parser.error('--require-shared-texture needs --webgl-frames')
-    if options.require_bitmap_conversion and not (options.webgl_packing or options.webgpu_frames):
-        parser.error('--require-bitmap-conversion needs --webgl-packing or --webgpu-frames')
+    if options.require_bitmap_conversion and not (options.webgl_packing or options.webgl_colors or options.webgpu_frames):
+        parser.error('--require-bitmap-conversion needs --webgl-packing, --webgl-colors or --webgpu-frames')
     if options.require_cpu_layer and not options.raster_loss:
         parser.error('--require-cpu-layer needs --raster-loss')
     check(options)

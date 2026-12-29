@@ -136,6 +136,10 @@ function(engine_fixture name script)
     set_tests_properties(engine_fixture_${name} PROPERTIES FIXTURES_SETUP ${name})
 endfunction()
 
+add_executable(engine_canvas_display_tests ${SUMMIT}/tests/EngineCanvasDisplayPixels.cpp)
+target_include_directories(engine_canvas_display_tests PRIVATE ${CMAKE_SOURCE_DIR} ${WEBKIT}/Source/WebCore/platform/graphics)
+add_test(NAME engine_canvas_display COMMAND engine_canvas_display_tests)
+
 add_executable(engine_playback_quality_tests ${SUMMIT}/tests/EnginePlaybackQuality.cpp)
 add_test(NAME engine_playback_quality COMMAND engine_playback_quality_tests)
 

@@ -33,6 +33,7 @@ git apply --whitespace=nowarn \
     --include='Source/WebCore/Modules/compression/SummitBrotliStream.h' \
     --include='Source/WebCore/Modules/speech/haiku/*' \
     --include='Source/WebCore/platform/bluetooth/haiku/*' \
+    --include='Source/WebCore/platform/graphics/CanvasDisplayPixelsSummit.h' \
     --include='Source/WebCore/platform/graphics/haiku/CencCryptoHaiku.*' \
     --include='Source/WebCore/platform/graphics/haiku/Dash*Haiku.*' \
     --include='Source/WebCore/platform/graphics/haiku/FragmentedMP4ParserHaiku.*' \
