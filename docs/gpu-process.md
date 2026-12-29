@@ -364,6 +364,11 @@ fresh process for each case, with local 2D acceleration enabled.
   `--raster-loss`. The page and a worker each restore an idle canvas.
   A second canvas cancels restoration. The three rectangles should change
   from red, red and blue to green, the page background and blue.
+  Repeat with `--raster-loss --require-cpu-layer` and
+  `SUMMIT_CANVAS_CPU_LAYER=1 SUMMIT_CANVAS_READ_LOG=1`. The CPU canvas
+  still owns its blue pixels after a reset, but its layer also needs a
+  new texture. This case used to report success in script and show the
+  page background in place of blue.
 - Set `SUMMIT_KEEP_STILL_CANVASES=1` and use
   [canvas-still-loss.html](../tests/fixtures/canvas-still-loss.html) with
   `--still-canvas`. The script checks the forced reset and samples the red
@@ -394,6 +399,47 @@ modes. In a separate 1920 × 1080 CPU canvas animation, keeping a copy for
 each queued frame grew the web process from 82 to 380 MiB of allocated
 areas during the pause. With one pending frame it stayed near 74 MiB.
 These are `listarea` samples, including shared areas.
+
+**Displaying a CPU canvas.** With remote compositing, the web process can
+hand a CPU canvas to the compositor at canvas resolution. Skia shares a
+snapshot until the next write. This saves repainting the canvas into page
+tiles at the display scale. Script still draws and reads locally. Try
+`SUMMIT_CANVAS_CPU_LAYER=0` to compare with tile painting, or `=1` to try
+the same path with a local compositor.
+
+This is for HTML canvases that requested `willReadFrequently` or moved to
+the CPU after repeated reads (#798). The canvas has to meet the acceleration
+area threshold and fit in 4096 pixels on a side and 4 megapixels in all
+(16 MiB at four bytes per pixel). It must be 8-bit sRGB at scale 1. The
+page painter handles explicit image scaling modes such as `pixelated`,
+transforms, masks, clip paths, rounded corners, blending and filters.
+
+Run [cpu-presentation.html](../tests/fixtures/gpu/cpu-presentation.html)
+with `SUMMIT_GPU_PROCESS_COMPOSITING=1 SUMMIT_CANVAS_READ_LOG=1` and run
+the device check with `--cpu-canvas`. It checks the move to the CPU and
+both layer choices in the trace, changes the contents and scaling mode,
+and checks the displayed colours and one-pixel stripes.
+
+On the Detachable with the native Intel driver, both the local and remote
+checks passed. A separate check with device access denied to the web process
+kept the displayed pixels and script reads correct across a GPU process
+restart. In eight pictures with different CSS, seven matched tile painting
+exactly. In the plain scaled picture 270 pixels differed by at most two
+levels per channel.
+
+The table gives medians of three alternating five-second runs of the
+800 × 480 `cost.html` workload from the `issue-475-remote-canvas` branch,
+with native Intel graphics, 150% display scale and remote compositing.
+CPU is the combined web and GPU processes as a percentage of one core.
+The first canvas starts accelerated and moves to the CPU. The others
+request `willReadFrequently`.
+
+| Work per frame | Tiles, CPU | Own layer, CPU | Tiles, fps | Own layer, fps |
+| --- | ---: | ---: | ---: | ---: |
+| 100 one-pixel reads | 91.8% | 21.7% | 58.4 | 59.9 |
+| 100 one-pixel reads from a CPU canvas | 88.9% | 22.0% | 58.8 | 59.9 |
+| 12 whole reads | 145.9% | 81.9% | 58.9 | 59.9 |
+| 8 whole reads and writes | 137.0% | 70.3% | 58.9 | 59.8 |
 
 With `SUMMIT_REQUIRE_WEB_USER` set, the renderer also leaves Media Kit
 add-on discovery to the first media type query. Check the spare before
@@ -720,6 +766,78 @@ costs 76 to 103 + 74 to 96 % CPU (103 to 119 + 126 to 129 % before, 148 to
 161 % with the switch off), and a frame's round trip is 8 to 9 ms instead of
 26 to 34. Canvases and composited images, with and without alpha, are identical to
 the last pixel to the switch off.
+
+**Small paths in Skia.** WebKit asked Ganesh to generate a distance
+field for every small path. In a profile of rotating sectors on the
+Detachable, generating the fields accounted for about two thirds of the
+GPU process samples. Summit now lets the desktop renderer choose bitmap
+masks for small shapes. Larger masks and perspective transforms still use
+distance fields. This applies where Summit builds that Skia renderer,
+including 2D canvases drawn in the web process. Skia's Android policy for
+small paths stays in effect.
+
+On the Intel Iris Xe with the native Intel driver in both processes,
+MotionMark 1.3.1 gave the following scores. These are averages of two
+20-second ramp runs per test and configuration, in alternating order.
+The remote column uses the separate step 5 experiment, so it includes
+both remote drawing and remote compositing.
+
+| Test | Local, forced fields | Local, Skia choice | Remote, forced fields | Remote, Skia choice |
+| --- | ---: | ---: | ---: | ---: |
+| Canvas Arcs | 742 | 3312 | 752 | 3245 |
+| Paths | 571 | 1768 | 548 | 1782 |
+| Canvas Lines | 15766 | 14516 | 17011 | 15834 |
+| Images | 331 | 340 | 247 | 249 |
+
+Lines varied between runs. Four more Lines runs in isolation averaged
+13,764 and 13,933 locally and 16,965 and 15,994 remotely. A counter in
+`SmallPathOp` recorded no calls with 14,000 or 20,000 individual lines,
+and did record calls with arcs and connected paths. In a single diagnostic
+build with the choice switched at runtime, 6500 arcs went from 8.3 to
+27.7 fps remotely and 1500 connected path elements from 20.4 to 57.1 fps.
+In the same build 14,000, 18,000 and 24,000 individual lines gave 56.0,
+44.0 and 37.9 fps with forced fields and 55.2, 44.0 and 38.4 fps without
+them (medians of three alternating five-second runs).
+
+Open [canvas-paths.html](../tests/fixtures/gpu/canvas-paths.html) with
+`SUMMIT_FINGERPRINTING_PROTECTION=0`. It compares 384 rotated or scaled
+shapes on the default canvas against a `willReadFrequently` reference.
+The sum of absolute alpha errors divided by total reference alpha fell
+from 2.17% to 0.016% on the Detachable. The separate 14-canvas test
+picture matched the old settings pixel for pixel, and 1600 uses of
+one fixed or rescaled `Path2D` per frame still held 60 fps.
+
+**Repeated tile uploads.** With remote compositing, the web process can
+reuse a tile mapping after a synchronous reply. The first paint stands
+alone. Starting with the second consecutive update of at most 8 MiB,
+the two processes can keep the mapping and send a new handle only when
+it changes. An update that no longer fits or needs less than half the
+space drops the old mapping, as does a frame without tile data or closing
+the compositor. A page that stops producing frames can retain up to
+8 MiB until then. Pictures and video have a separate mapping.
+
+The GPU process maps the pixels read-only. Offsets and dimensions come
+from the IPC message and are checked against the mapping before use.
+The upload reads from that mapping on the compositor thread. On every
+exit from `applyFrame()`, any unconsumed tile still needed by a later
+paint gets its own copy before the web process can send the next frame.
+`SUMMIT_GPU_PROCESS_TILE_REUSE=0` disables reuse.
+`SUMMIT_GPU_PROCESS_TILE_UPLOAD=0` copies each incoming tile first.
+
+Run [tile-reuse.html](../tests/fixtures/gpu/tile-reuse.html) with
+`SUMMIT_GPU_PROCESS_COMPOSITING=1` in a viewport of at least 864 × 384
+CSS pixels and pass `--tiles` to the device check. It samples 96 canvas
+centres after each of five sequences of full and partial repaints and
+transparent clears. The Detachable passed with local and remote compositing,
+with reuse disabled, with device access denied, after ending the GPU
+process, and with the four compositor failures below.
+
+On the same machine, [scroll.html](../tools/bench/pages/scroll.html)
+with 400 cards and 241 scroll frames of 40 CSS pixels took 26.6 and
+26.8% of one core for the web and GPU processes together. With mapping
+reuse alone it took 24.7 and 24.3%, and with direct upload too it took
+23.6 and 24.2%. All six runs stayed above 59.7 fps. The screenshots at
+the same scroll position matched pixel for pixel.
 
 **A GL context lost in a GPU process that lives on.** The answer to a frame
 says whether it was drawn. When a compositor in the GPU process finds its

@@ -8062,7 +8062,7 @@ index 4f5950d60c58c74b280c3fc52e960d83b7433e38..43add4c1372f3a926f2b3acbd4bc6592
  
  
 diff --git a/Source/ThirdParty/skia/CMakeLists.txt b/Source/ThirdParty/skia/CMakeLists.txt
-index b4f35b912549d05814aeba0ef9b46de06f625a02..c1016b58b68d7d08472e2b04525464517364b58a 100644
+index b4f35b912549d05814aeba0ef9b46de06f625a02..25a0adbc07777ce842535a595fe13d2ccb5bf218 100644
 --- a/Source/ThirdParty/skia/CMakeLists.txt
 +++ b/Source/ThirdParty/skia/CMakeLists.txt
 @@ -65,6 +65,7 @@ add_library(Skia STATIC
@@ -8073,7 +8073,25 @@ index b4f35b912549d05814aeba0ef9b46de06f625a02..c1016b58b68d7d08472e2b0452546451
      src/core/SkBlitMask_opts_ssse3.cpp
      src/core/SkBlitRow_D32.cpp
      src/core/SkBlitRow_opts.cpp
-@@ -1091,6 +1092,27 @@ target_compile_definitions(Skia PUBLIC
+@@ -1076,9 +1077,16 @@ endif ()
+ target_compile_definitions(Skia PRIVATE
+     SK_GL
+     SK_GANESH
+-    SK_GANESH_SMALL_PATH_DISTANCE_FIELD_ALWAYS
+ )
+ 
++# On desktop, let Ganesh cache bitmap masks for small paths. Forcing a
++# distance field makes the raster thread compute a new one for every
++# changing arc or path. Skia still selects distance fields for larger
++# masks and perspective transforms (#475).
++if (NOT USE_SUMMIT)
++    target_compile_definitions(Skia PRIVATE SK_GANESH_SMALL_PATH_DISTANCE_FIELD_ALWAYS)
++endif ()
++
+ #
+ # FIXME: We may want to support both GLES and "traditional" GL, so we maybe
+ #       do not make Skia assume that any particular kind of API is being
+@@ -1091,6 +1099,27 @@ target_compile_definitions(Skia PUBLIC
      SK_ASSUME_WEBGL=0
  )
  
@@ -8101,7 +8119,7 @@ index b4f35b912549d05814aeba0ef9b46de06f625a02..c1016b58b68d7d08472e2b0452546451
  if (WIN32)
      target_compile_definitions(Skia PRIVATE SK_TYPEFACE_FACTORY_DIRECTWRITE)
  else ()
-@@ -1141,16 +1163,16 @@ if (WTF_CPU_X86 OR WTF_CPU_X86_64)
+@@ -1141,16 +1170,16 @@ if (WTF_CPU_X86 OR WTF_CPU_X86_64)
  
      WEBKIT_CHECK_COMPILER_FLAGS(CXX Skia_CXX_USE_x86_64_v3 "-march=x86-64-v3")
      if (Skia_CXX_USE_x86_64_v3)
@@ -45243,6 +45261,43 @@ index ef1ce33c97f4d93f26e795d10d263d2acdbbf048..e6646410b8a61fc94232b197efb538da
                  return direction;
          }
      }
+diff --git a/Source/WebCore/dom/EventContext.cpp b/Source/WebCore/dom/EventContext.cpp
+index 2827a47c2a32a72ed9dd27d6c540f2dc6453b718..43e3a4fa7ed872ce602143b0d4c27b96132c9f56 100644
+--- a/Source/WebCore/dom/EventContext.cpp
++++ b/Source/WebCore/dom/EventContext.cpp
+@@ -30,6 +30,9 @@
+ 
+ #include "Document.h"
+ #include "EventNames.h"
++#if USE(SUMMIT)
++#include "EventTargetInlines.h"
++#endif
+ #include "FocusEvent.h"
+ #include "HTMLFieldSetElement.h"
+ #include "HTMLFormElement.h"
+@@ -44,7 +47,22 @@ WTF_MAKE_TZONE_ALLOCATED_IMPL(EventContext);
+ 
+ void EventContext::handleLocalEvents(Event& event, EventInvokePhase phase) const
+ {
++#if USE(SUMMIT)
++    // Event::setTarget is a no-op for an unchanged target. Avoid taking
++    // and releasing its reference for each ancestor on the path.
++    if (event.target() != m_target.get())
++        event.setTarget(m_target.copyRef());
++
++    // Only a listener can observe currentTarget before dispatch resets
++    // it. Check the live listener map on each visit because an earlier
++    // callback may have installed one. Keep form, related target, touch
++    // and window handling even when the node has no listeners.
++    if (m_node && !m_contextNodeIsFormElement && !m_relatedTargetIsSet
++        && m_type != Type::Window && m_type != Type::Touch && !m_node->hasEventListeners())
++        return;
++#else
+     event.setTarget(m_target.copyRef());
++#endif
+     event.setCurrentTarget(m_currentTarget.copyRef(), m_currentTargetIsInShadowTree);
+ 
+     if (m_relatedTargetIsSet) {
 diff --git a/Source/WebCore/dom/EventDispatcher.cpp b/Source/WebCore/dom/EventDispatcher.cpp
 index 8fa86f2d22060597cce08e187f3a877ad13e3cb8..eb2b5cd9048703a2dfa76d76993c88d0d70f5070 100644
 --- a/Source/WebCore/dom/EventDispatcher.cpp
@@ -45513,6 +45568,36 @@ index 8921699f33c91c53e72f3de77f4473fca3971842..17fa4a47c3d80c3604777f88c9cbed04
      "webkitplaybacktargetavailabilitychanged": { },
      "webkitpresentationmodechanged": { },
      "webkitprojectionchanged": { },
+diff --git a/Source/WebCore/dom/EventPath.cpp b/Source/WebCore/dom/EventPath.cpp
+index 3b5ce7b2ae325739457538f45f482f05f767c0fa..9d2afcbc4229f0e6ea6dc4c70da7da84ce81403e 100644
+--- a/Source/WebCore/dom/EventPath.cpp
++++ b/Source/WebCore/dom/EventPath.cpp
+@@ -109,7 +109,13 @@ void EventPath::buildPath(Node& originalTarget, Event& event)
+     RefPtr<ShadowRoot> shadowRoot;
+     while (node) {
+         while (node) {
++#if USE(SUMMIT)
++            // The context takes its own references before any listeners run.
++            // Construct it in the path, including for retargeted SVG nodes.
++            m_path.constructAndAppend(contextType, *node, eventTargetRespectingTargetRules(*node), target.get(), closedShadowDepth);
++#else
+             m_path.append(EventContext { contextType, *node, protect(eventTargetRespectingTargetRules(*node)), target.get(), closedShadowDepth });
++#endif
+ 
+             if (RefPtr maybeShadowRoot = dynamicDowncast<ShadowRoot>(*node)) {
+                 shadowRoot = WTF::move(maybeShadowRoot);
+@@ -123,7 +129,11 @@ void EventPath::buildPath(Node& originalTarget, Event& event)
+                     ASSERT(target);
+                     if (target) {
+                         if (RefPtr window = document->window())
++#if USE(SUMMIT)
++                            m_path.constructAndAppend(EventContext::Type::Window, node.get(), window.get(), target.get(), closedShadowDepth);
++#else
+                             m_path.append(EventContext { EventContext::Type::Window, node.get(), window.get(), target.get(), closedShadowDepth });
++#endif
+                     }
+                 }
+                 return;
 diff --git a/Source/WebCore/dom/EventSender.h b/Source/WebCore/dom/EventSender.h
 index 7f28ab45d0dca1b4ac4bcbfe18a3384758bd39eb..24ec0005c9800e43d7ff90ff619c09363ae08381 100644
 --- a/Source/WebCore/dom/EventSender.h
@@ -50347,13 +50432,19 @@ index 8ff191742b76ebcf8ba82da106a1e989ab5101a2..1bced4d17e710220e0fd962ab9cceaa8
      undefined setStrokeColor(DOMString color, optional unrestricted float alpha);
      undefined setStrokeColor(unrestricted float grayLevel, optional unrestricted float alpha = 1);
 diff --git a/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp b/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp
-index 6af38af0e55bd9bab6f5043525c371f79b3396e5..780365975141a5dd97d358c6aa6dd3dd8c54deb7 100644
+index 6af38af0e55bd9bab6f5043525c371f79b3396e5..da98a767a503a9419e3c7b47298276c6f8075a93 100644
 --- a/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp
 +++ b/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp
-@@ -32,6 +32,10 @@
+@@ -32,6 +32,16 @@
  
  #include "config.h"
  #include "CanvasRenderingContext2DBase.h"
++#if USE(SUMMIT) && USE(SKIA) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
++#include "CoordinatedPlatformLayerBufferNativeImage.h"
++#include "GLFence.h"
++#include "GraphicsLayerContentsDisplayDelegateCoordinated.h"
++#include "RenderElementStyleInlines.h"
++#endif
 +#if ENABLE(CANVAS_HIT_REGIONS)
 +#include "PathSkia.h"
 +#include <skia/pathops/SkPathOps.h>
@@ -50361,7 +50452,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..780365975141a5dd97d358c6aa6dd3dd
  
  #include "ApplyImageDevicePixelRatio.h"
  #include "BitmapImage.h"
-@@ -67,6 +71,8 @@
+@@ -67,6 +77,8 @@
  #include "DocumentPage.h"
  #include "DocumentQuirks.h"
  #include "DrawableImage.h"
@@ -50370,7 +50461,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..780365975141a5dd97d358c6aa6dd3dd
  #include "FloatQuad.h"
  #include "FontCascadeFonts.h"
  #include "FontCascadeInlines.h"
-@@ -114,6 +120,7 @@
+@@ -114,6 +126,7 @@
  #include <JavaScriptCore/ConsoleTypes.h>
  #include <numbers>
  #include <wtf/CheckedArithmetic.h>
@@ -50378,7 +50469,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..780365975141a5dd97d358c6aa6dd3dd
  #include <wtf/NeverDestroyed.h>
  #include <wtf/TZoneMallocInlines.h>
  #include <wtf/text/MakeString.h>
-@@ -126,6 +133,17 @@ using namespace HTMLNames;
+@@ -126,6 +139,17 @@ using namespace HTMLNames;
  
  WTF_MAKE_TZONE_ALLOCATED_IMPL(CanvasRenderingContext2DBase);
  
@@ -50396,7 +50487,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..780365975141a5dd97d358c6aa6dd3dd
  static constexpr InterpolationQuality defaultInterpolationQuality = InterpolationQuality::Low;
  
  static constexpr ImageSmoothingQuality defaultSmoothingQuality = ImageSmoothingQuality::Low;
-@@ -286,10 +304,24 @@ CanvasRenderingContext2DBase::CanvasRenderingContext2DBase(CanvasBase& canvas, C
+@@ -286,10 +310,24 @@ CanvasRenderingContext2DBase::CanvasRenderingContext2DBase(CanvasBase& canvas, C
  #endif
  {
      ASSERT(is2dBase());
@@ -50421,7 +50512,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..780365975141a5dd97d358c6aa6dd3dd
      stopRecordingForPrinting();
      m_unrealizedSaveCount = 0;
      size_t restoreCount = m_stateStack.size() - 1;
-@@ -311,6 +343,11 @@ bool CanvasRenderingContext2DBase::isAccelerated() const
+@@ -311,6 +349,11 @@ bool CanvasRenderingContext2DBase::isAccelerated() const
  
  RefPtr<ImageBuffer> CanvasRenderingContext2DBase::surfaceBufferToImageBuffer(SurfaceBuffer)
  {
@@ -50433,7 +50524,48 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..780365975141a5dd97d358c6aa6dd3dd
      return buffer();
  }
  
-@@ -415,6 +452,9 @@ void CanvasRenderingContext2DBase::didUpdateCanvasSizeProperties(bool sizeChange
+@@ -332,8 +375,30 @@ bool CanvasRenderingContext2DBase::isSurfaceBufferTransparentBlack(SurfaceBuffer
+     return !m_hasCreatedImageBuffer;
+ }
+ 
++#if USE(SUMMIT) && USE(SKIA) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
++void CanvasRenderingContext2DBase::updateCPUDisplayLayerSummit()
++{
++    // Skia shares this snapshot until the next write. The compositor
++    // never reads pixels being changed by script.
++    if (RefPtr image = surfaceBufferToNativeImage(SurfaceBuffer::DisplayBuffer))
++        protect(m_cpuDisplayDelegateSummit)->setDisplayBuffer(CoordinatedPlatformLayerBufferNativeImage::create(image.releaseNonNull(), nullptr));
++}
++#endif
++
+ RefPtr<GraphicsLayerContentsDisplayDelegate> CanvasRenderingContext2DBase::layerContentsDisplayDelegate()
+ {
++#if USE(SUMMIT) && USE(SKIA) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
++    if (m_buffer && !isAccelerated() && delegatesDisplay()) {
++        if (!m_cpuDisplayDelegateSummit) {
++            m_cpuDisplayDelegateSummit = GraphicsLayerContentsDisplayDelegateCoordinated::create();
++            updateCPUDisplayLayerSummit();
++            static const bool logs = std::getenv("SUMMIT_CANVAS_READ_LOG");
++            if (logs)
++                WTFLogAlways("Summit: a CPU canvas of %d x %d has its own layer", canvasBase().size().width(), canvasBase().size().height());
++        }
++        return m_cpuDisplayDelegateSummit;
++    }
++#endif
+     if (RefPtr buffer = this->buffer())
+         return buffer->layerContentsDisplayDelegate();
+     return nullptr;
+@@ -402,6 +467,9 @@ void CanvasRenderingContext2DBase::reset()
+ 
+ void CanvasRenderingContext2DBase::clearContentsFromLayer()
+ {
++#if USE(SUMMIT) && USE(SKIA) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
++    m_cpuDisplayDelegateSummit = nullptr;
++#endif
+     if (RefPtr buffer = m_buffer)
+         buffer->releaseLayerContentsDisplayDelegate();
+ }
+@@ -415,6 +483,9 @@ void CanvasRenderingContext2DBase::didUpdateCanvasSizeProperties(bool sizeChange
      for (size_t i = 0; i < restoreCount; ++i)
          restore();
      m_stateStack.first() = State();
@@ -50443,7 +50575,17 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..780365975141a5dd97d358c6aa6dd3dd
      m_path.clear();
      m_hasInvertibleTransform = state().transformInverse.has_value();
      m_bufferNativeImage = nullptr;
-@@ -1625,10 +1665,79 @@ void CanvasRenderingContext2DBase::clipInternal(const Path& path, CanvasFillRule
+@@ -422,6 +493,9 @@ void CanvasRenderingContext2DBase::didUpdateCanvasSizeProperties(bool sizeChange
+     m_hasDeferredOperations = false;
+     clearAccumulatedDirtyRect();
+     if (sizeChanged) {
++#if USE(SUMMIT) && USE(SKIA) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
++        m_cpuDisplayDelegateSummit = nullptr;
++#endif
+         m_hasCreatedImageBuffer = false;
+         if (m_buffer) {
+ #if ASSERT_ENABLED
+@@ -1625,10 +1699,79 @@ void CanvasRenderingContext2DBase::clipInternal(const Path& path, CanvasFillRule
          return;
  
      realizeSaves();
@@ -50523,7 +50665,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..780365975141a5dd97d358c6aa6dd3dd
  void CanvasRenderingContext2DBase::beginCompositeLayer()
  {
  #if !USE(CAIRO)
-@@ -1738,6 +1847,14 @@ void CanvasRenderingContext2DBase::clearRect(double x, double y, double width, d
+@@ -1738,6 +1881,14 @@ void CanvasRenderingContext2DBase::clearRect(double x, double y, double width, d
          }
          context->setCompositeOperation(CompositeOperator::SourceOver);
      }
@@ -50538,7 +50680,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..780365975141a5dd97d358c6aa6dd3dd
      context->clearRect(rect);
      if (saved)
          context->restore();
-@@ -3102,6 +3219,13 @@ void CanvasRenderingContext2DBase::willUpdateContents(GraphicsContext& context,
+@@ -3102,6 +3253,13 @@ void CanvasRenderingContext2DBase::willUpdateContents(GraphicsContext& context,
  {
      ASSERT(&context == effectiveDrawingContext());
      invalidateCachedContents(options);
@@ -50552,7 +50694,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..780365975141a5dd97d358c6aa6dd3dd
  
      m_hasDeferredOperations = true;
  
-@@ -3141,10 +3265,30 @@ void CanvasRenderingContext2DBase::willUpdateContents(GraphicsContext& context,
+@@ -3141,10 +3299,30 @@ void CanvasRenderingContext2DBase::willUpdateContents(GraphicsContext& context,
          if (context.shouldAntialias())
              dirtyRect.inflate(1);
  #if USE(COORDINATED_GRAPHICS)
@@ -50584,8 +50726,16 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..780365975141a5dd97d358c6aa6dd3dd
  #else
          m_dirtyRect.unite(dirtyRect);
  #endif
-@@ -3205,7 +3349,109 @@ void CanvasRenderingContext2DBase::prepareForDisplay()
+@@ -3203,10 +3381,118 @@ AffineTransform CanvasRenderingContext2DBase::baseTransform() const
+ 
+ void CanvasRenderingContext2DBase::prepareForDisplay()
  {
++#if USE(SUMMIT) && USE(SKIA) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
++    if (m_cpuDisplayDelegateSummit) {
++        updateCPUDisplayLayerSummit();
++        return;
++    }
++#endif
      if (RefPtr buffer = this->buffer())
          buffer->prepareForDisplay();
 +#if USE(SUMMIT)
@@ -50607,8 +50757,8 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..780365975141a5dd97d358c6aa6dd3dd
 +        if (RefPtr protectedThis = weakThis.get())
 +            protectedThis->runContextLostStepsSummit();
 +    });
-+}
-+
+ }
+ 
 +void CanvasRenderingContext2DBase::runContextLostStepsSummit()
 +{
 +    m_hasQueuedContextLostStepsSummit = false;
@@ -50656,11 +50806,11 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..780365975141a5dd97d358c6aa6dd3dd
 +        context->queueContextLostStepsIfNeededSummit();
 +#if USE(SKIA)
 +        // A still canvas can recover its pixels without losing the context
-+        // (#933). The layer's texture belonged to the old share group. Give
-+        // it the replacement even if the page never draws again. This is a
-+        // display update only, so leave drawing observers and readback noise
-+        // alone.
-+        if (context->m_hasQueuedContextLostStepsSummit || !context->m_buffer || context->m_buffer->renderingMode() != RenderingMode::Accelerated)
++        // (#933). The layer's texture belonged to the old share group. This
++        // includes a CPU canvas with its own display layer (#475). Re-submit
++        // its pixels even if script never draws again. Leave drawing observers
++        // and readback noise alone.
++        if (context->m_hasQueuedContextLostStepsSummit || !context->m_buffer)
 +            continue;
 +        if (RefPtr canvas = dynamicDowncast<HTMLCanvasElement>(context->canvasBase()); canvas && context->needsPreparationForDisplay()) {
 +            if (!context->isInPreparationForDisplayOrFlush())
@@ -50689,12 +50839,57 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..780365975141a5dd97d358c6aa6dd3dd
 +            noticeLostContextsOfThreadSummit();
 +        });
 +    }
- }
++}
 +#endif
- 
++
  bool CanvasRenderingContext2DBase::hasDrawableContent() const
  {
-@@ -3387,6 +3633,9 @@ ExceptionOr<Ref<ImageData>> CanvasRenderingContext2DBase::getImageData(int sx, i
+     RefPtr canvas = dynamicDowncast<HTMLCanvasElement>(canvasBase());
+@@ -3215,6 +3501,43 @@ bool CanvasRenderingContext2DBase::hasDrawableContent() const
+ 
+ bool CanvasRenderingContext2DBase::delegatesDisplay() const
+ {
++#if USE(SUMMIT) && USE(SKIA) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
++    if (m_buffer && !m_buffer->isRemoteImageBufferProxy() && m_buffer->hasBackend() && m_buffer->renderingMode() == RenderingMode::Unaccelerated) {
++        // On pages with lots of reads, give the compositor the CPU canvas
++        // at its own resolution. Avoid painting the same pixels into page
++        // tiles at the page scale on each frame (#475, #798).
++        static const bool useLayer = [] {
++            const char* value = std::getenv("SUMMIT_CANVAS_CPU_LAYER");
++            if (!value)
++                value = std::getenv("SUMMIT_GPU_PROCESS_COMPOSITING");
++            return value && !std::strcmp(value, "1");
++        }();
++        if (!useLayer || (!m_readBacks.moved && !willReadFrequently()))
++            return false;
++        RefPtr canvas = dynamicDowncast<HTMLCanvasElement>(canvasBase());
++        if (!canvas)
++            return false;
++        RefPtr context = protect(canvasBase())->scriptExecutionContext();
++        auto size = canvasBase().size();
++        if (!context || size.unclampedArea() < context->settingsValues().minimumAccelerated2DContextArea)
++            return false;
++        // A changing bitmap can keep a second set of pixels. Bound that
++        // snapshot to 16 MiB and leave larger canvases tiled.
++        if (size.width() > 4096 || size.height() > 4096 || size.unclampedArea() > 4 * 1024 * 1024)
++            return false;
++        if (m_buffer->resolutionScale() != 1 || m_buffer->colorSpace() != ColorSpace::SRGB()
++            || (m_buffer->pixelFormat() != PixelFormat::BGRA8 && m_buffer->pixelFormat() != PixelFormat::RGBA8))
++            return false;
++        // TextureMapper scales layers linearly. Keep explicit sampling
++        // instructions and effects that depend on page painting together
++        // with the surrounding tiles.
++        CheckedPtr renderer = canvas->renderBox();
++        return renderer && renderer->style().imageRendering() == ImageRendering::Auto
++            && !renderer->hasTransformRelatedProperty() && !renderer->hasClipPath() && !renderer->hasMask()
++            && !renderer->hasFilter() && !renderer->hasBackdropFilter() && !renderer->hasBlendMode()
++            && !renderer->style().border().hasBorderRadius();
++    }
++#endif
+ #if !USE(SKIA)
+     // FIXME: Delegate display of all accelerated 2D canvases.
+     if (!hasDrawableContent())
+@@ -3387,6 +3710,9 @@ ExceptionOr<Ref<ImageData>> CanvasRenderingContext2DBase::getImageData(int sx, i
              return imageData.releaseNonNull();
      }
  
@@ -50704,7 +50899,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..780365975141a5dd97d358c6aa6dd3dd
      RefPtr<ImageBuffer> buffer = protect(canvasBase())->makeRenderingResultsAvailable();
      if (!buffer)
          return ImageData::create(imageDataRect.width(), imageDataRect.height(), m_settings.colorSpace, settings);
-@@ -3849,6 +4098,33 @@ Ref<TextMetrics> CanvasRenderingContext2DBase::measureTextInternal(const TextRun
+@@ -3849,6 +4175,33 @@ Ref<TextMetrics> CanvasRenderingContext2DBase::measureTextInternal(const TextRun
      metrics->setActualBoundingBoxLeft(glyphOverflow.left - offset.x());
      metrics->setActualBoundingBoxRight(fontWidth + glyphOverflow.right + offset.x());
  
@@ -50738,7 +50933,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..780365975141a5dd97d358c6aa6dd3dd
      return metrics;
  }
  
-@@ -4234,6 +4510,11 @@ bool CanvasRenderingContext2DBase::ensureBackingStore()
+@@ -4234,6 +4587,11 @@ bool CanvasRenderingContext2DBase::ensureBackingStore()
  {
      if (m_hasCreatedImageBuffer)
          return true;
@@ -50750,7 +50945,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..780365975141a5dd97d358c6aa6dd3dd
      RefPtr buffer = allocateImageBuffer();
      if (!buffer)
          return false;
-@@ -4267,6 +4548,95 @@ ImageBuffer* CanvasRenderingContext2DBase::buffer() const
+@@ -4267,6 +4625,102 @@ ImageBuffer* CanvasRenderingContext2DBase::buffer() const
      return nullptr;
  }
  
@@ -50837,8 +51032,15 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..780365975141a5dd97d358c6aa6dd3dd
 +
 +    if (RefPtr canvasElement = dynamicDowncast<HTMLCanvasElement>(canvasBase())) {
 +        canvasElement->invalidateStyleAndLayerComposition();
-+        if (CheckedPtr renderer = canvasElement->renderBox())
++        if (CheckedPtr renderer = canvasElement->renderBox()) {
++#if USE(SKIA) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
++            // A move between two drawing backends can keep the layer.
++            // Replace its delegate even when the composition policy did not change.
++            if (renderer->hasAcceleratedCompositing() && delegatesDisplay())
++                renderer->contentChanged(ContentChangeType::Canvas);
++#endif
 +            renderer->repaint();
++        }
 +    }
 +}
 +#endif
@@ -50846,7 +51048,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..780365975141a5dd97d358c6aa6dd3dd
  RefPtr<ImageBuffer> CanvasRenderingContext2DBase::allocateImageBuffer() const
  {
      if (!protect(canvasBase())->validateArea())
-@@ -4275,6 +4645,10 @@ RefPtr<ImageBuffer> CanvasRenderingContext2DBase::allocateImageBuffer() const
+@@ -4275,6 +4729,10 @@ RefPtr<ImageBuffer> CanvasRenderingContext2DBase::allocateImageBuffer() const
      if (!scriptExecutionContext)
          return nullptr;
      RenderingMode renderingMode = !willReadFrequently() && protect(canvasBase())->shouldAccelerate() ? RenderingMode::Accelerated : RenderingMode::Unaccelerated;
@@ -50858,7 +51060,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..780365975141a5dd97d358c6aa6dd3dd
          renderingMode = *renderingModeForTesting;
      return ImageBuffer::create(canvasBase().size(), renderingMode, RenderingPurpose::Canvas, 1, colorSpace(), pixelFormat(), scriptExecutionContext->graphicsClient());
 diff --git a/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.h b/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.h
-index 6408c69b79e7386736df0fbaf49cd4bd8d069d13..9f6db0afff882990ce33dcd6826c5ddd14445964 100644
+index 6408c69b79e7386736df0fbaf49cd4bd8d069d13..45d8963881429012d9592f7bab8375345caab18e 100644
 --- a/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.h
 +++ b/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.h
 @@ -54,6 +54,7 @@
@@ -50936,11 +51138,15 @@ index 6408c69b79e7386736df0fbaf49cd4bd8d069d13..9f6db0afff882990ce33dcd6826c5ddd
      void realizeSaves();
      State& modifiableState() LIFETIME_BOUND { ASSERT(!m_unrealizedSaveCount || m_stateStack.size() >= MaxSaveCount); return m_stateStack.last(); }
  
-@@ -620,6 +658,26 @@ private:
+@@ -620,6 +658,30 @@ private:
      const CanvasRenderingContext2DSettings m_settings;
      bool m_hasDeferredOperations { false };
      mutable bool m_hasCreatedImageBuffer { false };
 +#if USE(SUMMIT)
++#if USE(SKIA) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
++    void updateCPUDisplayLayerSummit();
++    RefPtr<GraphicsLayerContentsDisplayDelegate> m_cpuDisplayDelegateSummit;
++#endif
 +    static void noticeLostContextsOfThreadSummit();
 +    void queueContextLostStepsIfNeededSummit();
 +    void runContextLostStepsSummit();
@@ -72908,6 +73114,48 @@ index fb206111c7e099a83ea39707ecf104395814e3c2..79ee44d7927a1113cda51e604c9d9690
  }
  
  PlatformImagePtr NativeImage::platformImage() const
+diff --git a/Source/WebCore/platform/graphics/Path.cpp b/Source/WebCore/platform/graphics/Path.cpp
+index af0c0518c7d0fe2b78f296e7bf5e9e28af4c4185..c74c91081a2caed86053b79985642e1bdd6d945e 100644
+--- a/Source/WebCore/platform/graphics/Path.cpp
++++ b/Source/WebCore/platform/graphics/Path.cpp
+@@ -98,11 +98,21 @@ PlatformPathImpl& Path::ensurePlatformPathImpl()
+     if (auto* segment = asSingle())
+         return downcast<PlatformPathImpl>(setImpl(PlatformPathImpl::create(singleElementSpan(*segment))));
+ 
++#if USE(SUMMIT)
++    // Converting a stream only reads it. Avoid detaching shared paths
++    // and copying the segment vector into a temporary for the span.
++    if (RefPtr<const PathStream> stream = dynamicDowncast<PathStream>(std::as_const(*this).asImpl()))
++        return downcast<PlatformPathImpl>(setImpl(PlatformPathImpl::create(stream->segmentsIfExists()->span())));
++
++    if (auto* platformPathImpl = dynamicDowncast<PlatformPathImpl>(asImpl()))
++        return *platformPathImpl;
++#else
+     if (auto* platformPathImpl = dynamicDowncast<PlatformPathImpl>(asImpl()))
+         return *platformPathImpl;
+ 
+     if (RefPtr<const PathStream> stream = dynamicDowncast<PathStream>(asImpl()))
+         return downcast<PlatformPathImpl>(setImpl(PlatformPathImpl::create(stream->segments())));
++#endif
+ 
+     ASSERT(!asImpl());
+     // Generally platform path is never empty. This should only be called during Path::add() on an empty path.
+diff --git a/Source/WebCore/platform/graphics/PathStream.cpp b/Source/WebCore/platform/graphics/PathStream.cpp
+index 598e413a9b87d4144cdaed1155b8d4149ee3f70d..216771deb3e056b38fc95962d0a5437b664c320f 100644
+--- a/Source/WebCore/platform/graphics/PathStream.cpp
++++ b/Source/WebCore/platform/graphics/PathStream.cpp
+@@ -93,7 +93,11 @@ bool PathStream::definitelyEqual(const PathImpl& other) const
+     if (otherAsPathStream.get() == this)
+         return true;
+ 
++#if USE(SUMMIT)
++    return m_segments == otherAsPathStream->m_segments;
++#else
+     return segments() == otherAsPathStream->segments();
++#endif
+ }
+ 
+ Ref<PathImpl> PathStream::copy() const
 diff --git a/Source/WebCore/platform/graphics/Pattern.h b/Source/WebCore/platform/graphics/Pattern.h
 index 2dc7ac6c1adec909e215bb81effaf53c56ae1a63..e4bf78f052962a7cdae2d944e4e74d6395b38242 100644
 --- a/Source/WebCore/platform/graphics/Pattern.h
@@ -76099,7 +76347,7 @@ index ffda754c2aeed38e66877d76572630e0af1697cc..3d8442f33d4ad611b7c9f543ee4d6a6b
          }, mappedFrame.release());
  }
 diff --git a/Source/WebCore/platform/graphics/coordinated/CoordinatedTileBuffer.cpp b/Source/WebCore/platform/graphics/coordinated/CoordinatedTileBuffer.cpp
-index a825caa53af3e515e12984d30e9d767bf3795871..2f3280b45a1e91384828f5868278d672d3ebbc4d 100644
+index a825caa53af3e515e12984d30e9d767bf3795871..f8bc01601fedb54ac81c785460157431ec384851 100644
 --- a/Source/WebCore/platform/graphics/coordinated/CoordinatedTileBuffer.cpp
 +++ b/Source/WebCore/platform/graphics/coordinated/CoordinatedTileBuffer.cpp
 @@ -32,6 +32,11 @@
@@ -76132,25 +76380,33 @@ index a825caa53af3e515e12984d30e9d767bf3795871..2f3280b45a1e91384828f5868278d672
  Ref<CoordinatedTileBuffer> CoordinatedUnacceleratedTileBuffer::create(const IntSize& size, Flags flags, unsigned distance, IsInScrollDirection isInScrollDirection, std::optional<uint64_t> renderingUpdateID)
  {
      return adoptRef(*new CoordinatedUnacceleratedTileBuffer(size, flags, distance, isInScrollDirection, renderingUpdateID));
-@@ -209,6 +225,52 @@ Vector<unsigned char> CoordinatedUnacceleratedTileBuffer::takeData()
+@@ -209,6 +225,60 @@ Vector<unsigned char> CoordinatedUnacceleratedTileBuffer::takeData()
      return data;
  }
  
 +#if USE(SUMMIT)
-+RefPtr<CoordinatedTileBuffer> CoordinatedUnacceleratedTileBuffer::createPaintedHaiku(const IntSize& size, Flags flags, std::span<const uint8_t> data, bool isTransparent)
++RefPtr<CoordinatedUnacceleratedTileBuffer> CoordinatedUnacceleratedTileBuffer::createPaintedHaiku(const IntSize& size, Flags flags, std::span<const uint8_t> data, bool isTransparent)
 +{
 +    const auto checkedArea = size.area<RecordOverflow>() * 4;
 +    if (checkedArea.hasOverflowed() || checkedArea.value() != data.size())
 +        return nullptr;
 +    Ref buffer = adoptRef(*new CoordinatedUnacceleratedTileBuffer(size, flags, 0, IsInScrollDirection::No, std::nullopt));
-+    buffer->m_data = Vector<unsigned char> { data };
-+    didAllocateMemory(buffer->m_data.size());
++    buffer->m_remotePixelsSummit = data;
 +    buffer->m_isTransparent = isTransparent;
 +    {
 +        Locker locker { buffer->m_painting.lock };
 +        buffer->m_painting.state = PaintingState::Complete;
 +    }
-+    return RefPtr<CoordinatedTileBuffer> { WTF::move(buffer) };
++    return RefPtr<CoordinatedUnacceleratedTileBuffer> { WTF::move(buffer) };
++}
++
++void CoordinatedUnacceleratedTileBuffer::finishRemoteUploadSummit()
++{
++    auto pixels = std::exchange(m_remotePixelsSummit, { });
++    if (pixels.empty())
++        return;
++    m_data = Vector<unsigned char> { pixels };
++    didAllocateMemory(m_data.size());
 +}
 +
 +void CoordinatedUnacceleratedTileBuffer::noteIfTransparent()
@@ -76185,7 +76441,7 @@ index a825caa53af3e515e12984d30e9d767bf3795871..2f3280b45a1e91384828f5868278d672
  bool CoordinatedUnacceleratedTileBuffer::tryAllocateData()
  {
      const auto checkedArea = m_size.area<RecordOverflow>() * 4;
-@@ -267,6 +329,20 @@ void CoordinatedUnacceleratedTileBuffer::finishPainting()
+@@ -267,6 +337,20 @@ void CoordinatedUnacceleratedTileBuffer::finishPainting()
      m_surface = nullptr;
  }
  
@@ -76206,7 +76462,7 @@ index a825caa53af3e515e12984d30e9d767bf3795871..2f3280b45a1e91384828f5868278d672
  Ref<CoordinatedTileBuffer> CoordinatedAcceleratedTileBuffer::create(const sk_sp<GrContextThreadSafeProxy>& threadSafeGrContext, const IntSize& size, Flags flags, unsigned distance, IsInScrollDirection isInScrollDirection, std::optional<uint64_t> renderingUpdateID)
  {
      auto alphaType = (flags & SupportsAlpha) ? kPremul_SkAlphaType : kOpaque_SkAlphaType;
-@@ -284,35 +360,93 @@ CoordinatedAcceleratedTileBuffer::CoordinatedAcceleratedTileBuffer(GrSurfaceChar
+@@ -284,35 +368,93 @@ CoordinatedAcceleratedTileBuffer::CoordinatedAcceleratedTileBuffer(GrSurfaceChar
      , m_characterization(WTF::move(characterization))
  {
  }
@@ -76301,7 +76557,7 @@ index a825caa53af3e515e12984d30e9d767bf3795871..2f3280b45a1e91384828f5868278d672
  
  CoordinatedTileBuffer::CoordinatedTileBuffer(Flags flags, unsigned distance, IsInScrollDirection isInScrollDirection, std::optional<uint64_t> renderingUpdateID)
 diff --git a/Source/WebCore/platform/graphics/coordinated/CoordinatedTileBuffer.h b/Source/WebCore/platform/graphics/coordinated/CoordinatedTileBuffer.h
-index 79c3f2ca55b4def812fa6a9121ce172570cb778d..e7687b10718233a81831fadbc28e2260ad5dc6ea 100644
+index 79c3f2ca55b4def812fa6a9121ce172570cb778d..a51600f44ef6d98273738dd699f615aa16cab592 100644
 --- a/Source/WebCore/platform/graphics/coordinated/CoordinatedTileBuffer.h
 +++ b/Source/WebCore/platform/graphics/coordinated/CoordinatedTileBuffer.h
 @@ -53,6 +53,10 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
@@ -76326,7 +76582,7 @@ index 79c3f2ca55b4def812fa6a9121ce172570cb778d..e7687b10718233a81831fadbc28e2260
  
      unsigned distance() const;
  
-@@ -149,6 +157,22 @@ public:
+@@ -149,6 +157,32 @@ public:
      Vector<unsigned char> takeData();
      int stride() const { return m_size.width() * 4; }
  
@@ -76343,17 +76599,28 @@ index 79c3f2ca55b4def812fa6a9121ce172570cb778d..e7687b10718233a81831fadbc28e2260
 +    // Its pixels, to send to a compositor in the GPU process, and a buffer
 +    // made there from them, already painted (#475).
 +    std::span<const unsigned char> dataHaiku() const LIFETIME_BOUND { return m_data.span(); }
-+    WEBCORE_EXPORT static RefPtr<CoordinatedTileBuffer> createPaintedHaiku(const IntSize&, Flags, std::span<const uint8_t>, bool isTransparent);
++    WEBCORE_EXPORT static RefPtr<CoordinatedUnacceleratedTileBuffer> createPaintedHaiku(const IntSize&, Flags, std::span<const uint8_t>, bool isTransparent);
++    // The GPU compositor can borrow a frame's read-only pixels until
++    // it replies. Finish the borrow even if the tile was not uploaded.
++    WEBCORE_EXPORT void finishRemoteUploadSummit();
++    struct UploadData {
++        Vector<unsigned char> local;
++        std::span<const unsigned char> remote;
++        std::span<const unsigned char> span() const LIFETIME_BOUND { return remote.empty() ? local.span() : remote; }
++        bool isEmpty() const { return remote.empty() && local.isEmpty(); }
++    };
++    UploadData takeUploadDataSummit() { return { takeData(), std::exchange(m_remotePixelsSummit, { }) }; }
 +#endif
 +
  #if USE(CAIRO)
      RefPtr<cairo_surface_t> createSurface();
  #endif
-@@ -174,18 +198,34 @@ private:
+@@ -174,18 +208,35 @@ private:
  #if USE(SKIA)
      sk_sp<SkSurface> m_surface;
  #endif
 +#if USE(SUMMIT)
++    std::span<const unsigned char> m_remotePixelsSummit;
 +    bool m_isTransparent { false };
 +#endif
  };
@@ -76384,7 +76651,7 @@ index 79c3f2ca55b4def812fa6a9121ce172570cb778d..e7687b10718233a81831fadbc28e2260
  
      bool isBackedByOpenGL() const final { return true; }
      IntSize size() const final;
-@@ -196,9 +236,16 @@ private:
+@@ -196,9 +247,16 @@ private:
  
      SkCanvas* canvas() final;
  
@@ -122203,7 +122470,7 @@ index 2ea424b0aa98444a93655fd8ea6a26db4ac7d5e9..010fd23d7b7210f87c4c59dab0ca73db
      keepRect.unite(coverRect);
      keepRect.inflateX(m_tileSize.width() / 2);
 diff --git a/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedBackingStoreTile.cpp b/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedBackingStoreTile.cpp
-index be1e3871fa849eefb7ccfd74578d4680b1ed5b12..bc87c2a37a26fccf4ed786a67f345cb0cd12c6bc 100644
+index be1e3871fa849eefb7ccfd74578d4680b1ed5b12..da63d81b8c60a513bf94a8a08cbc8dd1094e2f1f 100644
 --- a/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedBackingStoreTile.cpp
 +++ b/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedBackingStoreTile.cpp
 @@ -25,6 +25,7 @@
@@ -122337,7 +122604,16 @@ index be1e3871fa849eefb7ccfd74578d4680b1ed5b12..bc87c2a37a26fccf4ed786a67f345cb0
                  }
  
                  // Fast path: whole tile content changed -- take ownership of the incoming texture, replacing the existing tile buffer (avoiding texture copies).
-@@ -123,14 +202,77 @@ void CoordinatedBackingStoreTile::processPendingUpdates()
+@@ -118,19 +197,86 @@ void CoordinatedBackingStoreTile::processPendingUpdates()
+         }
+ #endif
+         auto& buffer = static_cast<CoordinatedUnacceleratedTileBuffer&>(update.buffer.get());
++#if USE(SUMMIT)
++        auto data = buffer.takeUploadDataSummit();
++#else
+         auto data = buffer.takeData();
++#endif
+         if (!data.isEmpty()) {
              if (unscaledTileRect != m_rect) {
                  m_rect = unscaledTileRect;
                  m_texture = nullptr;
@@ -176666,10 +176942,10 @@ index 62f5f4a92f6f4bda7121828b57d4423beedf32d9..0adcddbeb2ae342576e0f5fbbcc3eb90
  void GPUProcess::stopRunLoop()
 diff --git a/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.cpp b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..e2d30eb308a3388ab4b0176120a2bbd696d688f6
+index 0000000000000000000000000000000000000000..0c5c3beacf9daf415d534dd9c2ed9cceb2e957c1
 --- /dev/null
 +++ b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.cpp
-@@ -0,0 +1,968 @@
+@@ -0,0 +1,1000 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "RemoteCompositorHaiku.h"
@@ -176700,11 +176976,13 @@ index 0000000000000000000000000000000000000000..e2d30eb308a3388ab4b0176120a2bbd6
 +#include <WebCore/ShareableBitmap.h>
 +#include <WebCore/TextureMapper.h>
 +#include <WebCore/TextureMapperLayer.h>
++#include <cstdlib>
 +#include <cstring>
 +#include <mutex>
 +#include <wtf/Lock.h>
 +#include <wtf/MonotonicTime.h>
 +#include <wtf/NeverDestroyed.h>
++#include <wtf/Scope.h>
 +
 +#if USE(LIBEPOXY)
 +#include <epoxy/gl.h>
@@ -177230,6 +177508,22 @@ index 0000000000000000000000000000000000000000..e2d30eb308a3388ab4b0176120a2bbd6
 +        handles.animatedBackingStoreClients.append(RefPtr { client.ptr() });
 +    }
 +
++    // Only the pixels are shared. Geometry and offsets have already
++    // been copied into the IPC message. Upload directly on this thread
++    // during applyFrame(), before the sender can reuse the mapping.
++    static const bool borrowTilePixels = [] {
++        const char* value = std::getenv("SUMMIT_GPU_PROCESS_TILE_UPLOAD");
++        return !value || std::strcmp(value, "0");
++    }();
++    Vector<Ref<CoordinatedUnacceleratedTileBuffer>> borrowedTiles;
++    auto finishUploads = makeScopeExit([&] {
++        // A tile update retained for a later paint must have its own
++        // pixels. This also covers all early returns below.
++        for (auto& tile : borrowedTiles) {
++            if (!tile->hasOneRef())
++                tile->finishRemoteUploadSummit();
++        }
++    });
 +    auto tileCount = decoder.decode<uint64_t>();
 +    if (!tileCount)
 +        REJECT_FRAME();
@@ -177245,7 +177539,14 @@ index 0000000000000000000000000000000000000000..e2d30eb308a3388ab4b0176120a2bbd6
 +            handles.tileBuffers.append(nullptr);
 +            continue;
 +        }
-+        handles.tileBuffers.append(CoordinatedUnacceleratedTileBuffer::createPaintedHaiku(*size, *supportsAlpha ? CoordinatedTileBuffer::SupportsAlpha : CoordinatedTileBuffer::NoFlags, bytes, *isTransparent));
++        auto tile = CoordinatedUnacceleratedTileBuffer::createPaintedHaiku(*size, *supportsAlpha ? CoordinatedTileBuffer::SupportsAlpha : CoordinatedTileBuffer::NoFlags, bytes, *isTransparent);
++        if (!tile)
++            REJECT_FRAME();
++        if (borrowTilePixels)
++            borrowedTiles.append(Ref { *tile });
++        else
++            tile->finishRemoteUploadSummit();
++        handles.tileBuffers.append(WTF::move(tile));
 +    }
 +
 +    auto contentsCount = decoder.decode<uint64_t>();
@@ -177496,12 +177797,19 @@ index 0000000000000000000000000000000000000000..e2d30eb308a3388ab4b0176120a2bbd6
 +    if (!makeContextCurrent())
 +        return completionHandler(false, false, 0, false, 0, { }, { });
 +
-+    RefPtr<SharedMemory> pixels;
++    bool keepMemory = options & RemoteCompositeKeepsTileMemory;
++    if (!keepMemory || pixelsHandle)
++        m_tileMemory = nullptr;
++    RefPtr pixels = m_tileMemory;
 +    if (pixelsHandle) {
 +        pixels = SharedMemory::map(WTF::move(*pixelsHandle), SharedMemory::Protection::ReadOnly);
 +        if (!pixels)
 +            WTFLogAlways("Summit GPU compositor: refused a frame whose pixels did not map");
 +        MESSAGE_CHECK_COMPLETION(pixels, completionHandler(false, false, 0, false, 0, { }, { }));
++    }
++    if (keepMemory) {
++        MESSAGE_CHECK_COMPLETION(pixels && pixels->size() <= maximumReusableTileBytes, completionHandler(false, false, 0, false, 0, { }, { }));
++        m_tileMemory = pixels;
 +    }
 +
 +    // Damage as the web process's compositor collects it (ThreadedCompositor::paintToTextureMapper()).
@@ -177640,10 +177948,10 @@ index 0000000000000000000000000000000000000000..e2d30eb308a3388ab4b0176120a2bbd6
 +#endif // ENABLE(GPU_PROCESS) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && USE(SUMMIT)
 diff --git a/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.h b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..3bc23a6e5271a65e7317e7a6f998f65991078509
+index 0000000000000000000000000000000000000000..399237d3b56c93130a38dbcbfd52de8c5d0ce04f
 --- /dev/null
 +++ b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.h
-@@ -0,0 +1,149 @@
+@@ -0,0 +1,150 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#pragma once
 +
@@ -177769,6 +178077,7 @@ index 0000000000000000000000000000000000000000..3bc23a6e5271a65e7317e7a6f998f659
 +    // next ones there once a frame is answered: nothing may point into it
 +    // after that.
 +    RefPtr<WebCore::SharedMemory> m_videoMemory;
++    RefPtr<WebCore::SharedMemory> m_tileMemory;
 +    const uint64_t m_webProcessID;
 +    const int32_t m_webProcessTeam;
 +
@@ -367351,10 +367660,10 @@ index 0000000000000000000000000000000000000000..714509808785e9e4850816cbcb6e02db
 +#endif // USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && USE(SUMMIT)
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/CoordinatedLayerCommitCoderHaiku.h b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/CoordinatedLayerCommitCoderHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..7efb189b4eb9c5a164426310d2d0f844f4f4b37a
+index 0000000000000000000000000000000000000000..06f219d470e807aba6ab08cc9698cf49d1d4bc8f
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/CoordinatedLayerCommitCoderHaiku.h
-@@ -0,0 +1,71 @@
+@@ -0,0 +1,76 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#pragma once
 +
@@ -367408,7 +367717,12 @@ index 0000000000000000000000000000000000000000..7efb189b4eb9c5a164426310d2d0f844
 +    RemoteCompositePresentsDirectly = 1 << 3,
 +    // The memory for video pictures is not needed for now.
 +    RemoteCompositeReleasesVideoMemory = 1 << 4,
++    // Keep this frame's tile memory mapped. A frame with the flag
++    // but without a new handle uses that same memory again.
++    RemoteCompositeKeepsTileMemory = 1 << 5,
 +};
++
++constexpr uint64_t maximumReusableTileBytes = 8 * 1024 * 1024;
 +
 +// A frame's commits for the GPU process (CoordinatedSceneState, then
 +// RemoteCompositorProxyHaiku::composite()).
@@ -370602,10 +370916,10 @@ index 9365e5c7aa6eeafa436a244cd8006e53fe7d1a6c..cbf159eb94b8c87c78e2c3665975d26f
  #endif
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..c65dae279ff60506ba87d1e4965c3bcf92b707ee
+index 0000000000000000000000000000000000000000..c83df8f19c10740ba31a48bd6fe10ad7100e9c39
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.cpp
-@@ -0,0 +1,447 @@
+@@ -0,0 +1,470 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "RemoteCompositorProxyHaiku.h"
@@ -370631,6 +370945,7 @@ index 0000000000000000000000000000000000000000..c65dae279ff60506ba87d1e4965c3bcf
 +#include <WebCore/SharedMemory.h>
 +#include <WebCore/TextureMapper.h>
 +#include <WebCore/TextureMapperPlatformLayer.h>
++#include <cstdlib>
 +#include <cstring>
 +#include <skia/core/SkImage.h>
 +#include <skia/core/SkPixmap.h>
@@ -370700,6 +371015,8 @@ index 0000000000000000000000000000000000000000..c65dae279ff60506ba87d1e4965c3bcf
 +    m_sentContents.clear();
 +    m_animatedClients.clear();
 +    m_videoMemory = nullptr;
++    m_tileMemory = nullptr;
++    m_sentTiles = false;
 +    if (RefPtr streamConnection = std::exchange(m_streamConnection, nullptr))
 +        streamConnection->invalidate();
 +    m_gpuProcessConnection->send(Messages::GPUConnectionToWebProcess::ReleaseRemoteCompositorHaiku(m_identifier.toUInt64()), 0, IPC::SendOption::DispatchMessageEvenWhenWaitingForSyncReply);
@@ -370979,9 +371296,23 @@ index 0000000000000000000000000000000000000000..c65dae279ff60506ba87d1e4965c3bcf
 +        return std::nullopt;
 +    };
 +
++    // The synchronous reply comes after the GPU process has taken all
++    // tile pixels. Reuse one area during a run of uploads, dropping it
++    // on the next frame without pixels. A single paint of a static page
++    // must not keep a screenful of shared memory alive (#475).
++    static const bool reuseTileMemory = [] {
++        const char* value = std::getenv("SUMMIT_GPU_PROCESS_TILE_REUSE");
++        return !value || std::strcmp(value, "0");
++    }();
++    bool eligible = reuseTileMemory && total && total <= maximumReusableTileBytes;
++    bool keepMemory = std::exchange(m_sentTiles, eligible) && eligible;
++    if (!keepMemory || (m_tileMemory && (m_tileMemory->size() < total || m_tileMemory->size() / 2 > total)))
++        m_tileMemory = nullptr;
 +    std::optional<SharedMemory::Handle> pixelsHandle;
 +    if (total) {
-+        RefPtr memory = SharedMemory::allocate(total);
++        RefPtr memory = m_tileMemory;
++        if (!memory)
++            memory = SharedMemory::allocate(total);
 +        if (!memory)
 +            return frameNotSent();
 +        auto destination = memory->mutableSpan();
@@ -370990,9 +371321,15 @@ index 0000000000000000000000000000000000000000..c65dae279ff60506ba87d1e4965c3bcf
 +            memcpy(destination.subspan(offset, piece.size()).data(), piece.data(), piece.size());
 +            offset += piece.size();
 +        }
-+        pixelsHandle = memory->createHandle(SharedMemory::Protection::ReadOnly);
-+        if (!pixelsHandle)
-+            return frameNotSent();
++        if (!m_tileMemory) {
++            pixelsHandle = memory->createHandle(SharedMemory::Protection::ReadOnly);
++            if (!pixelsHandle)
++                return frameNotSent();
++        }
++        if (keepMemory) {
++            options |= RemoteCompositeKeepsTileMemory;
++            m_tileMemory = WTF::move(memory);
++        }
 +    }
 +
 +    std::optional<SharedMemory::Handle> videoHandle;
@@ -371055,10 +371392,10 @@ index 0000000000000000000000000000000000000000..c65dae279ff60506ba87d1e4965c3bcf
 +#endif // ENABLE(GPU_PROCESS) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && USE(SUMMIT)
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.h b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..9d631661d1c582ec9f6f75ea46ab9756efb17534
+index 0000000000000000000000000000000000000000..880b896ffda80c78fd9d56d1ec86265d7334b968
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.h
-@@ -0,0 +1,127 @@
+@@ -0,0 +1,131 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#pragma once
 +
@@ -371181,6 +371518,10 @@ index 0000000000000000000000000000000000000000..9d631661d1c582ec9f6f75ea46ab9756
 +    // memory and no more is ever waiting.
 +    RefPtr<WebCore::SharedMemory> m_videoMemory;
 +    MonotonicTime m_videoMemoryUsedAt;
++    // Repeated tile uploads use a separate mapping so that a changing
++    // tile count need not reallocate a playing video's buffer.
++    RefPtr<WebCore::SharedMemory> m_tileMemory;
++    bool m_sentTiles { false };
 +};
 +
 +} // namespace WebKit

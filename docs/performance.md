@@ -1,5 +1,92 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 29 December 2026 — Converting canvas paths
+
+A path can share its list of drawing commands with another path until
+either one changes. Converting a shared stream into a native path
+previously detached that list for writing and then copied the commands
+again when passing them to the graphics backend. The converter now
+retains the stream and passes a read-only span over its commands.
+Comparing two streams also reads their vectors in place.
+
+The [path copy test](../tests/engine/web/canvas-path-copies.html)
+checks hit testing, transforms and painted pixels as the original and
+its copies change independently. All 184,320 pixels in the separate
+24-image SVG comparison matched the earlier baseline.
+
+The [canvas page](../tools/bench/pages/canvas-path-copies.html)
+creates a path and checks a point inside it. Long paths have 1,200
+line segments across their upper edge. The small paths have four.
+The rectangle control has a single command. Launch order alternated
+across 40 pairs of Linux x86-64 WPE browsers. These are means of
+per-browser medians for nine batches after warmup, measured using
+native CPU marks in a local copy.
+
+| Main-thread CPU (ms) | Paths per batch | Before | After | Paired standard error | Faster pairs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Copy a long path | 230 | 23.69 | 17.84 | 0.53 | 36/40 |
+| Build a long path | 94 | 19.04 | 17.92 | 0.43 | 30/40 |
+| Copy a small path | 10,500 | 21.78 | 17.73 | 0.46 | 38/40 |
+| Copy a rectangle | 10,500 | 16.41 | 16.21 | 0.39 | 22/40 |
+
+In a separate 28-pair comparison on the same development tree,
+Charts-chartjs and Perf-Dashboard together used 383.4 vs 382.3 ms
+of main-thread CPU per iteration (paired standard error 4.5 ms).
+The focused hit-testing savings were too small a share of those
+suites to establish an overall change.
+
+## 29 December 2026 — Event dispatch
+
+Event dispatch now constructs each context in the path and keeps
+the existing target reference until retargeting changes it. Ordinary
+nodes without listeners can skip setting the current target. The
+check runs at each visit because a capture handler can add a listener
+before bubbling. Form boundaries, related targets, touch lists and
+the window still get their normal handling.
+
+The [dispatch test](../tests/engine/web/dispatch-retarget.html) checks
+retargeting through a closed shadow root, listener changes, related
+targets, nested forms, path growth through a slot, and detachment
+during dispatch.
+
+The [event page](../tools/bench/pages/event-dispatch.html) dispatches
+8,000 synthetic events per batch. Each case has capture and bubble
+listeners on a common ancestor. The shallow tree has two levels and
+the others have sixteen. In the shadow case there are also four open
+shadow roots. We added CPU marks to a local copy, ignored one warmup
+and took the median of nine batches per browser. These are the means
+from 32 pairs on Linux x86-64 WPE with alternating launch order.
+
+| Main-thread CPU (ms) | Before | After | Paired standard error | Faster pairs |
+| --- | ---: | ---: | ---: | ---: |
+| Delegated listeners | 26.47 | 21.13 | 0.94 | 29/32 |
+| Shallow tree | 16.60 | 15.54 | 0.55 | 23/32 |
+| Listeners on every node | 95.99 | 96.92 | 2.81 | 20/32 |
+| Open shadow roots | 31.04 | 26.30 | 1.09 | 29/32 |
+
+The clearest savings came on deep paths with few listeners. In a
+separate comparison of just the listener and target checks, four
+TodoMVC suites (WebComponents, Lit, Svelte and Preact) averaged
+286.2 vs 281.5 ms of main-thread CPU over 32 pairs. The paired
+standard error was 4.3 ms. The full-suite effect remains uncertain.
+
+### Full runs of the earlier changes
+
+We ran complete, uninstrumented Speedometer 3.1 browsers in alternating
+order, one at a time on each CPU set. Each score below is the average of
+valid ten-iteration runs. The control used the identical engine on both
+sides. Other work on the shared server continued during these runs.
+
+| Comparison | Logical CPUs | Before | After | Paired standard error | Higher scores |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Control | 0–7 | 6.30 | 6.47 | 0.07 | 4/5 |
+| SVG writes and deferred animation objects | 0–7 | 6.21 | 6.37 | 0.25 | 5/10 |
+| DOM cloning and control setup | 20–23 | 5.79 | 6.06 | 0.23 | 6/8 |
+
+The control illustrates how much results can move without any code
+change. None of these comparisons establishes a whole-browser speedup.
+Local reports are under `.vm/bench/speedometer-20261229-six/`.
+
 ## 29 December 2026 — Document updates during geometry reads
 
 Three Linux x86-64 WPE profiles of the full Speedometer workload each

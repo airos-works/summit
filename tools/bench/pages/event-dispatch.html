@@ -1,0 +1,47 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Event dispatch</title>
+<h1>Event dispatch</h1>
+<p>Median elapsed time in milliseconds for 8,000 dispatches over nine
+batches after one warmup. Each case reuses a single bubbling event.</p>
+<pre>Running…</pre>
+<script>
+"use strict";
+const results = {};
+for (const name of ["delegated", "shallow", "listeners", "shadow"]) {
+    const group = document.documentElement.appendChild(document.createElement("div"));
+    let node = group;
+    const depth = name === "shallow" ? 2 : 16;
+    let fired = 0;
+    function listen(event) {
+        if (event.currentTarget !== this)
+            throw new Error(name);
+        ++fired;
+    }
+    for (let i = 0; i < depth; ++i) {
+        if (name === "shadow" && !(i % 4))
+            node = node.attachShadow({mode: "open"});
+        node = node.appendChild(document.createElement("div"));
+        if (name === "listeners")
+            node.addEventListener("demo", listen);
+    }
+    group.addEventListener("demo", listen);
+    group.addEventListener("demo", listen, true);
+    const event = new Event("demo", {bubbles: true, composed: true});
+    const times = [];
+    for (let batch = 0; batch < 10; ++batch) {
+        fired = 0;
+        const start = performance.now();
+        for (let i = 0; i < 8000; ++i)
+            node.dispatchEvent(event);
+        if (batch)
+            times.push(performance.now() - start);
+        if (fired !== 8000 * (2 + (name === "listeners" ? depth : 0)))
+            throw new Error(name);
+    }
+    group.remove();
+    results[name] = times.sort((a, b) => a - b)[4];
+}
+document.querySelector("pre").textContent = JSON.stringify(results, null, 2);
+document.title = "PASS";
+</script>

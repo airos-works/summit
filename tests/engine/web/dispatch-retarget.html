@@ -1,0 +1,74 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>FAIL</title>
+<div id="outer"><div><div id="host"></div></div></div>
+<script>
+"use strict";
+try {
+    const outer = document.getElementById("outer");
+    const host = document.getElementById("host");
+    const shadow = host.attachShadow({mode: "closed"});
+    const parent = shadow.appendChild(document.createElement("div"));
+    const leaf = parent.appendChild(document.createElement("span"));
+    const calls = [];
+    function check(condition, name) {
+        if (!condition) throw Error(name);
+    }
+    function record(e, target, current, name) {
+        const path = e.composedPath();
+        if (e.currentTarget === current && e.target === target && path[0] === target)
+            calls.push(name);
+    }
+    outer.addEventListener("demo", e => {
+        record(e, host, outer, "capture");
+        parent.addEventListener("demo", e => record(e, leaf, parent, "late"), {once:true});
+    }, true);
+    outer.addEventListener("demo", e => record(e, host, outer, "bubble"));
+    leaf.addEventListener("demo", e => {
+        record(e, leaf, leaf, "target");
+        leaf.remove();
+    });
+    const event = new Event("demo", {bubbles:true, composed:true});
+    leaf.dispatchEvent(event);
+    check(calls.join() === "capture,target,late,bubble", "dispatch " + calls);
+    check(event.currentTarget === null && event.eventPhase === 0 && !event.composedPath().length && event.target === host, "reset");
+
+    const other = parent.appendChild(document.createElement("div"));
+    parent.appendChild(leaf);
+    let seen = "";
+    outer.addEventListener("mouseover", () => { seen += "outside"; });
+    leaf.addEventListener("mouseover", e => { if (e.relatedTarget === other) seen += "inside"; });
+    leaf.dispatchEvent(new MouseEvent("mouseover", { bubbles:true, composed:true, relatedTarget:other }));
+    check(seen === "inside", "related target");
+
+    const form = outer.appendChild(document.createElement("form"));
+    const inner = form.appendChild(document.createElement("form"));
+    outer.addEventListener("submit", () => { seen += "form"; });
+    inner.dispatchEvent(new Event("submit", { bubbles:true }));
+    check(seen === "inside", "nested submit");
+    // Exercise path growth beyond its inline capacity. A slot and the
+    // window stay in the path even if a listener detaches the entire tree.
+    const wrapper = outer.appendChild(document.createElement("div"));
+    const slot = wrapper.attachShadow({mode: "open"}).appendChild(document.createElement("slot"));
+    let deep = wrapper;
+    for (let i = 0; i < 50; ++i)
+        deep = deep.appendChild(document.createElement("div"));
+    let order = "";
+    slot.addEventListener("deep", e => {
+        if (e.currentTarget === slot && e.target === deep)
+            order += "slot";
+        wrapper.remove();
+    }, true);
+    window.addEventListener("deep", e => {
+        const path = e.composedPath();
+        if (e.target === deep && e.currentTarget === window && path.includes(slot)
+            && path[0] === deep && path[path.length - 1] === window)
+            order += "window";
+    }, {once: true});
+    deep.dispatchEvent(new Event("deep", {bubbles: true, composed: true}));
+    check(order === "slotwindow", "slotted path " + order);
+    document.title = "PASS";
+} catch (error) {
+    document.title = "FAIL " + error.message;
+}
+</script>

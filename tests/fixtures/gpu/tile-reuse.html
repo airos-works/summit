@@ -1,0 +1,51 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Preparing tiles</title>
+<style>
+    body { margin: 0; background: #123; }
+    #tiles { display: grid; grid-template-columns: repeat(12, 72px); }
+</style>
+<div id="tiles"></div>
+<button disabled>Next sequence</button>
+<script>
+// Keep all these CPU canvases on page tiles. Alternate a full repaint,
+// a shrinking dirty region, transparent clears and frames without pixels.
+// The final pass updates only part of the grid, leaving older tiles visible.
+const button = document.querySelector("button");
+const colors = ["red", "lime", "blue", "yellow"];
+const contexts = Array.from({length: 96}, () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 72;
+    canvas.height = 48;
+    document.querySelector("#tiles").append(canvas);
+    return canvas.getContext("2d", {willReadFrequently: true});
+});
+let phase = 0;
+function animate() {
+    button.disabled = true;
+    document.title = "Painting";
+    let frame = 0;
+    function step() {
+        const count = [96, 96, 96, 48, 12, 12, 0, 0, 96, 96, 72, 24][frame % 12];
+        for (let i = 0; i < count; ++i) {
+            const ctx = contexts[i];
+            const color = (phase + frame + i) % 5;
+            if (color === 4)
+                ctx.clearRect(0, 0, 72, 48);
+            else {
+                ctx.fillStyle = colors[color];
+                ctx.fillRect(0, 0, 72, 48);
+            }
+        }
+        if (++frame < 36) {
+            requestAnimationFrame(step);
+            return;
+        }
+        button.disabled = false;
+        document.title = "Grid " + phase++;
+    }
+    requestAnimationFrame(step);
+}
+button.onclick = animate;
+animate();
+</script>

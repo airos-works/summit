@@ -1,0 +1,48 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Canvas path copies</title>
+<h1>Canvas path copies</h1>
+<p>Median time in milliseconds for nine batches of path creation and
+hit testing after one warmup. Each case checks the expected hit count.</p>
+<pre>Running…</pre>
+<canvas width="200" height="128"></canvas>
+<script>
+"use strict";
+const c = document.querySelector("canvas").getContext("2d");
+function createPath(count) {
+    const p = new Path2D();
+    p.moveTo(0, 0);
+    for (let x = 1; x <= count; ++x)
+        p.lineTo(180 * x / count, 4 + (x & 1));
+    p.lineTo(180, 100);
+    p.lineTo(0, 100);
+    p.closePath();
+    return p;
+}
+const base = createPath(1200);
+const small = createPath(4);
+const unit = new Path2D();
+unit.rect(0, 0, 180, 100);
+const results = {};
+for (const [key, count, build] of [
+    ["shared", 230, () => new Path2D(base)],
+    ["fresh", 94, () => createPath(1200)],
+    ["small", 10500, () => new Path2D(small)],
+    ["rectangle", 10500, () => new Path2D(unit)]
+]) {
+    const times = [];
+    for (let batch = 0; batch < 10; ++batch) {
+        let hits = 0;
+        const start = performance.now();
+        for (let i = 0; i < count; ++i)
+            hits += c.isPointInPath(build(), 90, 50);
+        if (batch)
+            times.push(performance.now() - start);
+        if (hits !== count)
+            throw new Error("hit count " + key);
+    }
+    results[key] = { count, ms: times.sort((a, b) => a - b)[4] };
+}
+document.querySelector("pre").textContent = JSON.stringify(results, null, 2);
+document.title = "PASS";
+</script>
