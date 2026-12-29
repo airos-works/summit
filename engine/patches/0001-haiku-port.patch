@@ -364002,10 +364002,10 @@ index 0f6d109600de050765f95e4d3398448d0d29ef0e..c8eb339f622b9639cb1fb2611e1514fb
      RefPtr<WebCore::Element> m_element;
      WeakPtr<WebCore::Element, WebCore::WeakPtrImplWithEventTargetData> m_elementToRestore;
 diff --git a/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.cpp b/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.cpp
-index 2541ced76c686d1b10ee6b2f9976385526d88186..a5a2aed71af6cbf35661d0fd147148896b05d6ab 100644
+index 2541ced76c686d1b10ee6b2f9976385526d88186..307cf1d1d213180f7401b74475c7bb5ed07221cd 100644
 --- a/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.cpp
 +++ b/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.cpp
-@@ -29,6 +29,9 @@
+@@ -29,7 +29,13 @@
  #if ENABLE(GPU_PROCESS) && ENABLE(WEBGL)
  
  #include "GPUConnectionToWebProcess.h"
@@ -364013,9 +364013,13 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..a5a2aed71af6cbf35661d0fd14714889
 +#include "GPUConnectionToWebProcessMessages.h"
 +#endif
  #include "GPUProcessConnection.h"
++#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && !USE(GBM) && !OS(ANDROID)
++#include "RemoteCompositorProxyHaiku.h"
++#endif
  #include "RemoteGraphicsContextGLInitializationState.h"
  #include "RemoteGraphicsContextGLMessages.h"
-@@ -40,10 +43,31 @@
+ #include "RemoteGraphicsContextGLProxyMessages.h"
+@@ -40,10 +46,31 @@
  #include "WebPage.h"
  #include "WebProcess.h"
  #include <WebCore/BitmapImage.h>
@@ -364047,7 +364051,7 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..a5a2aed71af6cbf35661d0fd14714889
  #include <wtf/StdLibExtras.h>
  #include <wtf/text/ParsingUtilities.h>
  
-@@ -83,6 +107,363 @@ std::optional<size_t> estimatedMemoryCostFromIPC(std::optional<uint64_t> memoryC
+@@ -83,6 +110,366 @@ std::optional<size_t> estimatedMemoryCostFromIPC(std::optional<uint64_t> memoryC
  
  }
  
@@ -364174,6 +364178,9 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..a5a2aed71af6cbf35661d0fd14714889
 +            }
 +            m_pendingDisplayReply = displayConnection()->sendWithAsyncReply(Messages::RemoteGraphicsContextGL::PrepareForDisplayAsync(slot), [weakThis = WeakPtr { *this }, slot](std::optional<ShareableBitmap::Handle>&& handle, bool accelerated, std::optional<RefPtr<AHardwareBuffer>>&& buffer, UnixFileDescriptor&& fence) {
 +#else
++#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && !USE(GBM) && !OS(ANDROID)
++            RemoteCanvasDisplayScope::didSubmit();
++#endif
 +            m_pendingDisplayReply = displayConnection()->sendWithAsyncReply(Messages::RemoteGraphicsContextGL::PrepareForDisplayAsync(true), [weakThis = WeakPtr { *this }](std::optional<ShareableBitmap::Handle>&& handle, uint64_t displayVersion) {
 +#endif
 +                RefPtr context = weakThis.get();
@@ -364411,7 +364418,7 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..a5a2aed71af6cbf35661d0fd14714889
  RefPtr<RemoteGraphicsContextGLProxy> RemoteGraphicsContextGLProxy::create(const WebCore::GraphicsContextGLAttributes& attributes, WebPage& page)
  {
      return RemoteGraphicsContextGLProxy::create(attributes, protect(page.ensureRemoteRenderingBackendProxy()), RunLoop::mainSingleton());
-@@ -128,6 +509,9 @@ void RemoteGraphicsContextGLProxy::initializeIPC(Ref<IPC::StreamClientConnection
+@@ -128,6 +515,9 @@ void RemoteGraphicsContextGLProxy::initializeIPC(Ref<IPC::StreamClientConnection
          Ref gpuProcessConnection = WebProcess::singleton().ensureGPUProcessConnection();
          gpuProcessConnection->createGraphicsContextGL(m_identifier, contextAttributes(), renderingBackend, WTF::move(serverHandle));
          m_gpuProcessConnection = gpuProcessConnection.get();
@@ -364421,7 +364428,7 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..a5a2aed71af6cbf35661d0fd14714889
          lazyInitialize(m_sharedResourceCache, gpuProcessConnection->sharedResourceCache());
  #if ENABLE(VIDEO)
          lazyInitialize(m_videoFrameObjectHeapProxy, Ref { gpuProcessConnection->videoFrameObjectHeapProxy() });
-@@ -186,6 +570,15 @@ void RemoteGraphicsContextGLProxy::reshape(int width, int height)
+@@ -186,6 +576,15 @@ void RemoteGraphicsContextGLProxy::reshape(int width, int height)
          return;
      if (m_currentWidth == width && m_currentHeight == height)
          return;
@@ -364437,7 +364444,7 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..a5a2aed71af6cbf35661d0fd14714889
      m_hasPreparedForDisplay = false;
      m_currentWidth = width;
      m_currentHeight = height;
-@@ -196,6 +589,10 @@ void RemoteGraphicsContextGLProxy::reshape(int width, int height)
+@@ -196,6 +595,10 @@ void RemoteGraphicsContextGLProxy::reshape(int width, int height)
  
  RefPtr<NativeImage> RemoteGraphicsContextGLProxy::copyNativeImage(SurfaceBuffer buffer)
  {
@@ -364448,7 +364455,7 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..a5a2aed71af6cbf35661d0fd14714889
      if (isContextLost()) [[unlikely]]
          return nullptr;
      RefPtr renderingBackend = m_renderingBackend.get();
-@@ -209,6 +606,24 @@ RefPtr<NativeImage> RemoteGraphicsContextGLProxy::copyNativeImage(SurfaceBuffer
+@@ -209,6 +612,24 @@ RefPtr<NativeImage> RemoteGraphicsContextGLProxy::copyNativeImage(SurfaceBuffer
          return nullptr;
      if (buffer == SurfaceBuffer::DisplayBuffer && !m_hasPreparedForDisplay) [[unlikely]]
          return nullptr;
@@ -364473,7 +364480,7 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..a5a2aed71af6cbf35661d0fd14714889
      auto attributes = contextAttributes();
      // The image contents will be published in the shared resource cache by the GPU process. Adopt it
      // into this backend's cache right away, so that drawing it needs no further set up.
-@@ -242,6 +657,11 @@ RefPtr<WebCore::VideoFrame> RemoteGraphicsContextGLProxy::surfaceBufferToVideoFr
+@@ -242,6 +663,11 @@ RefPtr<WebCore::VideoFrame> RemoteGraphicsContextGLProxy::surfaceBufferToVideoFr
      if (!pixelBuffer)
          return nullptr;
      return VideoFrame::createFromPixelBuffer(pixelBuffer.releaseNonNull(), { });
@@ -364767,16 +364774,19 @@ index 0000000000000000000000000000000000000000..3fe9e02d87368513ae9dcb77a09e9438
 +
 +#endif // USE(SUMMIT)
 diff --git a/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteCompositorIntegrationProxy.cpp b/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteCompositorIntegrationProxy.cpp
-index c7ee1af689eaf8faf32a015bb9da547f6498d235..d9cdde4a7d73ced9d61b8f9171bdfa174681755f 100644
+index c7ee1af689eaf8faf32a015bb9da547f6498d235..347984c907cc08bb8cd5da814f993491989a8ab4 100644
 --- a/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteCompositorIntegrationProxy.cpp
 +++ b/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteCompositorIntegrationProxy.cpp
-@@ -36,6 +36,16 @@
+@@ -36,6 +36,19 @@
  #include "RemoteSharedResourceCacheProxy.h"
  #include "RemoteVideoFrameObjectHeapProxy.h"
  #include "RemoteVideoFrameProxy.h"
 +#if USE(SUMMIT) && USE(DAWN)
 +#if PLATFORM(HAIKU) && USE(TEXTURE_MAPPER)
 +#include <WebCore/CoordinatedPlatformLayerBuffer.h>
++#endif
++#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && ENABLE(GPU_PROCESS)
++#include "RemoteCompositorProxyHaiku.h"
 +#endif
 +#include <WebCore/NativeImage.h>
 +#include <WebCore/ShareableBitmap.h>
@@ -364787,7 +364797,7 @@ index c7ee1af689eaf8faf32a015bb9da547f6498d235..d9cdde4a7d73ced9d61b8f9171bdfa17
  #include <WebCore/WebGPUCppAPI.h>
  #include <wtf/TZoneMallocInlines.h>
  
-@@ -79,8 +89,109 @@ void RemoteCompositorIntegrationProxy::prepareForDisplay(uint32_t frameIndex, Co
+@@ -79,8 +92,115 @@ void RemoteCompositorIntegrationProxy::prepareForDisplay(uint32_t frameIndex, Co
  }
  #endif
  
@@ -364816,6 +364826,9 @@ index c7ee1af689eaf8faf32a015bb9da547f6498d235..d9cdde4a7d73ced9d61b8f9171bdfa17
 +void RemoteCompositorIntegrationProxy::prepareForDisplay(uint32_t frameIndex, CompletionHandler<void()>&& completionHandler)
 +{
 +    waitForDisplaySummit();
++#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && ENABLE(GPU_PROCESS)
++    RemoteCanvasDisplayScope::didSubmit();
++#endif
 +    auto reply = sendSync(Messages::RemoteCompositorIntegration::PrepareForDisplay(frameIndex));
 +    auto [cost, handle, version] = reply.takeReplyOr(Seconds { 0 }, std::nullopt, uint64_t { 0 });
 +    setDisplaySummit(cost, WTF::move(handle), version);
@@ -364836,6 +364849,9 @@ index c7ee1af689eaf8faf32a015bb9da547f6498d235..d9cdde4a7d73ced9d61b8f9171bdfa17
 +    if (!m_displayImage)
 +        return false;
 +
++#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && ENABLE(GPU_PROCESS)
++    RemoteCanvasDisplayScope::didSubmit();
++#endif
 +    auto generation = ++m_replyGenerationSummit;
 +    m_pendingDisplayReplySummit = protect(root().streamClientConnection())->sendWithAsyncReply(Messages::RemoteCompositorIntegration::PrepareForDisplayAsync(frameIndex),
 +        [weakThis = WeakPtr { *this }, generation, ready = WTF::move(ready)](Seconds cost, std::optional<WebCore::ShareableBitmapHandle>&& handle, uint64_t version) mutable {
@@ -364897,7 +364913,7 @@ index c7ee1af689eaf8faf32a015bb9da547f6498d235..d9cdde4a7d73ced9d61b8f9171bdfa17
      if (bufferIndex >= m_renderBufferCount) [[unlikely]]
          return nullptr;
      RefPtr sharedResourceCache = m_parent->sharedResourceCache();
-@@ -95,6 +206,7 @@ RefPtr<WebCore::NativeImage> RemoteCompositorIntegrationProxy::copyNativeImage(u
+@@ -95,6 +215,7 @@ RefPtr<WebCore::NativeImage> RemoteCompositorIntegrationProxy::copyNativeImage(u
      if (sendResult != IPC::Error::NoError) [[unlikely]]
          return nullptr;
      return RefPtr<WebCore::NativeImage> { WTF::move(nativeImage) };
@@ -373833,10 +373849,10 @@ index fd86c725ddaea2a7f6f4a16618e31efc70d8554d..b62867e0702faf1d5d79f8f3deb7c60f
  };
  
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp
-index e6e5569fa2927fcbd954d01d084325c43a480074..be6f2d95cd1b0f11117ee4c9fac576736d4987b9 100644
+index e6e5569fa2927fcbd954d01d084325c43a480074..e8e3b4f3824e7fe4cada4e25cb8345c6afca2f83 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp
-@@ -28,19 +28,28 @@
+@@ -28,19 +28,31 @@
  
  #include "config.h"
  #include "LayerTreeHost.h"
@@ -373850,6 +373866,9 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..be6f2d95cd1b0f11117ee4c9fac57673
 +#endif
  #include "RenderProcessInfo.h"
  #include "WebPageInlines.h"
++#if USE(SUMMIT) && USE(TEXTURE_MAPPER) && ENABLE(GPU_PROCESS)
++#include "RemoteCompositorProxyHaiku.h"
++#endif
  #include "WebPageProxyMessages.h"
  #include "WebProcess.h"
  #include <WebCore/AsyncScrollingCoordinator.h>
@@ -373865,7 +373884,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..be6f2d95cd1b0f11117ee4c9fac57673
  #include <WebCore/LocalFrame.h>
  #include <WebCore/LocalFrameView.h>
  #include <WebCore/NativeImage.h>
-@@ -52,18 +61,61 @@
+@@ -52,18 +64,72 @@
  #include <WebCore/Settings.h>
  #include <WebCore/ThreadedScrollingTree.h>
  #include <WebCore/WindowEventLoop.h>
@@ -373912,6 +373931,17 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..be6f2d95cd1b0f11117ee4c9fac57673
  
  WTF_MAKE_TZONE_ALLOCATED_IMPL(LayerTreeHost);
  
++#if USE(SUMMIT) && USE(TEXTURE_MAPPER) && ENABLE(GPU_PROCESS)
++static bool waitsForGPUFrameSummit()
++{
++    static const bool enabled = [] {
++        const char* value = std::getenv("SUMMIT_GPU_PROCESS_WAIT_FOR_FRAME");
++        return !value || std::strcmp(value, "0");
++    }();
++    return enabled;
++}
++#endif
++
 +#if PLATFORM(HAIKU)
 +// SUMMIT_LAYER_UPDATE_TRACE=1: each step of the page's rendering updates.
 +static bool traceLayerUpdatesHaiku()
@@ -373927,7 +373957,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..be6f2d95cd1b0f11117ee4c9fac57673
  static bool damageOverlayForcesPropagation()
  {
      // WEBKIT_SHOW_DAMAGE draws the damage the layers report, so it needs propagation on even when the
-@@ -84,10 +136,23 @@ std::unique_ptr<LayerTreeHost> LayerTreeHost::create(WebPage& webPage)
+@@ -84,10 +150,23 @@ std::unique_ptr<LayerTreeHost> LayerTreeHost::create(WebPage& webPage)
  LayerTreeHost::LayerTreeHost(WebPage& webPage)
      : m_webPage(webPage)
      , m_sceneState(CoordinatedSceneState::create())
@@ -373951,7 +373981,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..be6f2d95cd1b0f11117ee4c9fac57673
  
      {
          auto& rootLayer = m_sceneState->rootLayer();
-@@ -127,6 +192,19 @@ LayerTreeHost::~LayerTreeHost()
+@@ -127,6 +206,19 @@ LayerTreeHost::~LayerTreeHost()
      // to invalidate pending layers in the compositor thread.
      m_compositor->invalidate();
      m_sceneState->invalidate();
@@ -373971,7 +374001,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..be6f2d95cd1b0f11117ee4c9fac57673
  }
  
  uint64_t LayerTreeHost::surfaceID() const
-@@ -134,15 +212,68 @@ uint64_t LayerTreeHost::surfaceID() const
+@@ -134,15 +226,68 @@ uint64_t LayerTreeHost::surfaceID() const
      return m_compositor->surfaceID();
  }
  
@@ -374040,7 +374070,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..be6f2d95cd1b0f11117ee4c9fac57673
          return;
      }
  
-@@ -152,6 +283,140 @@ void LayerTreeHost::scheduleRenderingUpdate()
+@@ -152,6 +297,157 @@ void LayerTreeHost::scheduleRenderingUpdate()
          m_pipelinedRenderingUpdateTimer.startOneShot(0_s);
  }
  
@@ -374072,6 +374102,23 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..be6f2d95cd1b0f11117ee4c9fac57673
 +        m_stallWatchdogHaiku.startOneShot(1_s);
 +        return;
 +    }
++#if USE(SUMMIT) && USE(TEXTURE_MAPPER) && ENABLE(GPU_PROCESS)
++    // A timed-out local frame can be skipped. Starting another rendering
++    // update while the compositor is waiting for the GPU process can
++    // instead block the page on the same process, e.g. when presenting
++    // a WebGL canvas. Let that frame finish or the 15 s stream timeout
++    // start recovery. Keep the watchdog bounded even under a debugger.
++    if (waitsForGPUFrameSummit() && waited < 20_s && m_compositor->waitingForRemoteFrameSummit()) {
++        if (!m_stallWatchdogHaiku.isActive())
++            m_stallWatchdogHaiku.startOneShot(1_s);
++        static bool reported = false;
++        if (!std::exchange(reported, true)) {
++            if (const char* value = std::getenv("SUMMIT_GPU_DISPLAY_TRACE"); value && !std::strcmp(value, "1"))
++                WTFLogAlways("Summit GPU display: deferred a rendering update until the remote frame completes");
++        }
++        return;
++    }
++#endif
 +    std::fprintf(stderr, "Summit layer tree stall: pid=%d no composition for %.1f s; updating the page without it\n",
 +        static_cast<int>(getpid()), waited.seconds());
 +    m_stallRecoveryStartedAtHaiku = std::nullopt;
@@ -374181,7 +374228,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..be6f2d95cd1b0f11117ee4c9fac57673
  void LayerTreeHost::scheduleRenderingUpdateRunLoopObserver()
  {
      m_pipelinedRenderingUpdateTimer.stop();
-@@ -166,8 +431,13 @@ void LayerTreeHost::pipelinedRenderingUpdateTimerFired()
+@@ -166,8 +462,13 @@ void LayerTreeHost::pipelinedRenderingUpdateTimerFired()
  {
      WTFEmitSignpost(this, PipelinedRenderingUpdateTimerFired, "canUpdateRendering %s", canUpdateRendering() ? "yes" : "no");
  
@@ -374195,7 +374242,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..be6f2d95cd1b0f11117ee4c9fac57673
  
      if (canUpdateRendering())
          updateRendering();
-@@ -180,9 +450,17 @@ static unsigned maximumPendingRenderingUpdates()
+@@ -180,9 +481,17 @@ static unsigned maximumPendingRenderingUpdates()
      static unsigned maxRenderingUpdates = 2;
  
      std::call_once(onceFlag, [] {
@@ -374213,7 +374260,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..be6f2d95cd1b0f11117ee4c9fac57673
      });
  
      return maxRenderingUpdates;
-@@ -195,15 +473,80 @@ bool LayerTreeHost::canUpdateRendering() const
+@@ -195,42 +504,184 @@ bool LayerTreeHost::canUpdateRendering() const
  
  void LayerTreeHost::updateRendering()
  {
@@ -374294,7 +374341,11 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..be6f2d95cd1b0f11117ee4c9fac57673
      TraceScope traceScope(LayerTreeHostRenderingUpdateStart, LayerTreeHostRenderingUpdateEnd);
  
      m_renderingUpdateID++;
-@@ -212,25 +555,99 @@ void LayerTreeHost::updateRendering()
+ 
++#if USE(SUMMIT) && USE(TEXTURE_MAPPER) && ENABLE(GPU_PROCESS)
++    RemoteCanvasDisplayScope canvasDisplayScope;
++#endif
+     m_tileManager->didStartRenderingUpdate(m_renderingUpdateID);
  
      Ref page = m_webPage;
      page->updateRendering();
@@ -374396,7 +374447,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..be6f2d95cd1b0f11117ee4c9fac57673
      // If we have an active transient zoom, we want the zoom to win over any changes
      // that WebCore makes to the relevant layers, so re-apply our changes after flushing.
      if (m_transientZoom)
-@@ -242,6 +659,16 @@ void LayerTreeHost::updateRendering()
+@@ -242,6 +693,22 @@ void LayerTreeHost::updateRendering()
  
      bool sceneNeedsComposition = m_sceneState->flush(m_renderingUpdateID);
      m_tileManager->didFinishRenderingUpdate();
@@ -374410,10 +374461,16 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..be6f2d95cd1b0f11117ee4c9fac57673
 +    if (m_compositor->hasLostContextSkia())
 +        sceneNeedsComposition = true;
 +#endif
++#if USE(SUMMIT) && USE(TEXTURE_MAPPER) && ENABLE(GPU_PROCESS)
++    // An asynchronous canvas can submit a display before its new pixels
++    // reach the layer. Ensure the compositor takes this update too.
++    if (waitsForGPUFrameSummit() && RemoteCanvasDisplayScope::needsFrame())
++        sceneNeedsComposition = true;
++#endif
      if (m_compositionRequired || m_pendingResize || m_forceFrameSync || sceneNeedsComposition)
          requestCompositionForRenderingUpdate();
  
-@@ -262,6 +689,17 @@ void LayerTreeHost::updateRendering()
+@@ -262,6 +729,17 @@ void LayerTreeHost::updateRendering()
          if (m_forcedRepaintAsyncCallback)
              m_forcedRepaintRenderingUpdateID = m_renderingUpdateID;
      }
@@ -374431,7 +374488,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..be6f2d95cd1b0f11117ee4c9fac57673
  }
  
  void LayerTreeHost::updateRootLayer()
-@@ -294,8 +732,31 @@ void LayerTreeHost::setViewOverlayRootLayer(GraphicsLayer* graphicsLayer)
+@@ -294,8 +772,31 @@ void LayerTreeHost::setViewOverlayRootLayer(GraphicsLayer* graphicsLayer)
      updateRootLayer();
  }
  
@@ -374463,7 +374520,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..be6f2d95cd1b0f11117ee4c9fac57673
      if (m_webPage->size().isEmpty()) {
          m_pendingForceRepaint = false;
          if (m_forcedRepaintAsyncCallback)
-@@ -346,14 +807,120 @@ void LayerTreeHost::sizeDidChange()
+@@ -346,14 +847,120 @@ void LayerTreeHost::sizeDidChange()
          scheduleRenderingUpdate();
  }
  
@@ -374584,7 +374641,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..be6f2d95cd1b0f11117ee4c9fac57673
      m_compositor->resume();
      FrameRenderer::resume();
  }
-@@ -383,11 +950,17 @@ void LayerTreeHost::attachLayer(CoordinatedPlatformLayer& layer)
+@@ -383,11 +990,17 @@ void LayerTreeHost::attachLayer(CoordinatedPlatformLayer& layer)
          layer.setDamageInGlobalCoordinateSpace(m_damageInGlobalCoordinateSpace);
  
      m_sceneState->addLayer(layer);
@@ -374602,7 +374659,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..be6f2d95cd1b0f11117ee4c9fac57673
  }
  
  void LayerTreeHost::notifyCompositionRequired()
-@@ -426,6 +999,24 @@ void LayerTreeHost::didApplyLayerScrollingPositions()
+@@ -426,6 +1039,24 @@ void LayerTreeHost::didApplyLayerScrollingPositions()
  #endif
  }
  
@@ -374627,7 +374684,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..be6f2d95cd1b0f11117ee4c9fac57673
  void LayerTreeHost::notifyBackingStoreUpdateRequired(CoordinatedPlatformLayer& layer)
  {
      m_sceneState->layerNeedsBackingStoreUpdate(layer);
-@@ -436,6 +1027,7 @@ void LayerTreeHost::didFlushLayers()
+@@ -436,6 +1067,7 @@ void LayerTreeHost::didFlushLayers()
      if (m_isUpdatingRendering)
          m_sceneState->updatePendingBackingStores();
  }
@@ -374635,7 +374692,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..be6f2d95cd1b0f11117ee4c9fac57673
  
  RunLoop* LayerTreeHost::compositingRunLoop() const
  {
-@@ -470,7 +1062,11 @@ Ref<CoordinatedImageBackingStore> LayerTreeHost::imageBackingStore(Ref<NativeIma
+@@ -470,7 +1102,11 @@ Ref<CoordinatedImageBackingStore> LayerTreeHost::imageBackingStore(Ref<NativeIma
  {
      auto nativeImageID = nativeImage->uniqueID();
      auto addResult = m_imageBackingStores.ensure(nativeImageID, [&] {
@@ -374647,7 +374704,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..be6f2d95cd1b0f11117ee4c9fac57673
      });
      return addResult.iterator->value;
  }
-@@ -480,14 +1076,88 @@ Ref<GraphicsLayer> LayerTreeHost::createGraphicsLayer(GraphicsLayer::Type layerT
+@@ -480,14 +1116,88 @@ Ref<GraphicsLayer> LayerTreeHost::createGraphicsLayer(GraphicsLayer::Type layerT
      return adoptRef(*new GraphicsLayerCoordinated(layerType, client, CoordinatedPlatformLayer::create(*this)));
  }
  
@@ -374736,7 +374793,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..be6f2d95cd1b0f11117ee4c9fac57673
      Ref webPage = m_webPage;
      if (RefPtr drawingArea = webPage->drawingArea())
          drawingArea->didCompleteRenderingUpdateDisplay();
-@@ -499,15 +1169,63 @@ void LayerTreeHost::didRenderFrame()
+@@ -499,15 +1209,72 @@ void LayerTreeHost::didRenderFrame()
  
  void LayerTreeHost::requestCompositionForRenderingUpdate()
  {
@@ -374749,7 +374806,16 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..be6f2d95cd1b0f11117ee4c9fac57673
 +#if PLATFORM(HAIKU)
 +    m_waitingForRendererSinceHaiku = MonotonicTime::now();
 +    m_stallRecoveryStartedAtHaiku = std::nullopt;
-+    m_compositor->setUpdateWaitsForFrameHaiku(m_pendingForceRepaint || !!m_forcedRepaintAsyncCallback);
++    bool waitForFrame = m_pendingForceRepaint || !!m_forcedRepaintAsyncCallback;
++#if USE(SUMMIT) && USE(TEXTURE_MAPPER) && ENABLE(GPU_PROCESS)
++    // Releasing this page after just committing its layers could let
++    // the next update block on the GPU process in prepareForDisplay().
++    // Keep that wait on the compositor. Other pages and frames with no
++    // WebGL or WebGPU presentation can still overlap their rendering.
++    if (waitsForGPUFrameSummit() && RemoteCanvasDisplayScope::needsFrame())
++        waitForFrame = true;
++#endif
++    m_compositor->setUpdateWaitsForFrameHaiku(waitForFrame);
 +#endif
      m_compositor->requestCompositionForRenderingUpdate(m_renderingUpdateID);
      WTFEmitSignpost(this, RequestCompositionForRenderingUpdate, "renderingUpdateID %" PRIu64, m_renderingUpdateID);
@@ -374800,7 +374866,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..be6f2d95cd1b0f11117ee4c9fac57673
  
      ASSERT(!m_pendingRenderingUpdates.isEmpty() && m_pendingRenderingUpdates.first() <= renderingUpdateID);
      m_pendingRenderingUpdates.removeAllMatching([renderingUpdateID](uint64_t id) {
-@@ -529,13 +1247,19 @@ void LayerTreeHost::didCompositeRenderingUpdate(uint64_t renderingUpdateID)
+@@ -529,13 +1296,19 @@ void LayerTreeHost::didCompositeRenderingUpdate(uint64_t renderingUpdateID)
              updateRenderingWithForcedRepaint();
          else if (m_forcedRepaintAsyncCallback)
              m_forcedRepaintAsyncCallback();
@@ -374808,10 +374874,10 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..be6f2d95cd1b0f11117ee4c9fac57673
 +    }
 +#if USE(SUMMIT)
 +    else if (!m_isSuspended && (!m_layerTreeStateIsFrozen || updatesBeforeShownHaiku()) && pendingRenderingUpdateSchedule)
-+        scheduleRenderingUpdateRunLoopObserver();
+         scheduleRenderingUpdateRunLoopObserver();
 +#else
 +    else if (!m_isSuspended && !m_layerTreeStateIsFrozen && pendingRenderingUpdateSchedule)
-         scheduleRenderingUpdateRunLoopObserver();
++        scheduleRenderingUpdateRunLoopObserver();
 +#endif
  
      WTFEndSignpost(this, DidComposite);
@@ -374822,7 +374888,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..be6f2d95cd1b0f11117ee4c9fac57673
  FloatPoint LayerTreeHost::constrainTransientZoomOrigin(double scale, FloatPoint origin) const
  {
      Ref webPage = m_webPage;
-@@ -569,6 +1293,12 @@ CoordinatedPlatformLayer* LayerTreeHost::layerForTransientZoom() const
+@@ -569,6 +1342,12 @@ CoordinatedPlatformLayer* LayerTreeHost::layerForTransientZoom() const
      if (!frameView)
          return nullptr;
  
@@ -374835,7 +374901,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..be6f2d95cd1b0f11117ee4c9fac57673
      RenderLayerBacking* renderViewBacking = frameView->renderView()->layer()->backing();
      if (!renderViewBacking)
          return nullptr;
-@@ -585,6 +1315,10 @@ void LayerTreeHost::applyTransientZoomToLayers(double scale, FloatPoint origin)
+@@ -585,6 +1364,10 @@ void LayerTreeHost::applyTransientZoomToLayers(double scale, FloatPoint origin)
      // FIXME: Scrollbars should stay in-place and change height while zooming.
      FloatPoint constrainedOrigin = constrainTransientZoomOrigin(scale, origin);
      auto* zoomLayer = layerForTransientZoom();
@@ -374846,7 +374912,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..be6f2d95cd1b0f11117ee4c9fac57673
  
      TransformationMatrix transform;
      transform.translate(constrainedOrigin.x(), constrainedOrigin.y());
-@@ -602,12 +1336,18 @@ void LayerTreeHost::adjustTransientZoom(double scale, FloatPoint origin, FloatPo
+@@ -602,12 +1385,18 @@ void LayerTreeHost::adjustTransientZoom(double scale, FloatPoint origin, FloatPo
      m_transientZoomScale = scale;
      m_transientZoomOrigin = origin;
  
@@ -374865,7 +374931,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..be6f2d95cd1b0f11117ee4c9fac57673
  }
  
  void LayerTreeHost::commitTransientZoom(double scale, FloatPoint origin, FloatPoint unscrolledOrigin)
-@@ -619,8 +1359,13 @@ void LayerTreeHost::commitTransientZoom(double scale, FloatPoint origin, FloatPo
+@@ -619,8 +1408,13 @@ void LayerTreeHost::commitTransientZoom(double scale, FloatPoint origin, FloatPo
          finalTransform.scale(scale);
  
          auto* zoomLayer = layerForTransientZoom();
@@ -374881,7 +374947,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..be6f2d95cd1b0f11117ee4c9fac57673
      }
  
      m_transientZoom = false;
-@@ -676,7 +1421,19 @@ void LayerTreeHost::fillGLInformation(RenderProcessInfo&& info, CompletionHandle
+@@ -676,7 +1470,19 @@ void LayerTreeHost::fillGLInformation(RenderProcessInfo&& info, CompletionHandle
  
  void LayerTreeHost::releaseMemory(WTF::Critical critical)
  {
@@ -375621,10 +375687,10 @@ index 9365e5c7aa6eeafa436a244cd8006e53fe7d1a6c..cbf159eb94b8c87c78e2c3665975d26f
  #endif
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..6417c4aad3f764345c97525da0550fcb08952939
+index 0000000000000000000000000000000000000000..b9caeacc261a035ef646d8aa27b040b1b078bb39
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.cpp
-@@ -0,0 +1,522 @@
+@@ -0,0 +1,545 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "RemoteCompositorProxyHaiku.h"
@@ -375672,9 +375738,17 @@ index 0000000000000000000000000000000000000000..6417c4aad3f764345c97525da0550fcb
 +    // The compositing thread can hear that the GPU process went away before
 +    // this thread does: a compositor made on the old connection would be lost
 +    // at once, and the page would wait for the next try.
-+    if (replaced && replaced->m_connectionClosed) {
++    if (replaced && (replaced->m_connectionClosed || replaced->m_frameTimedOut)) {
 +        RefPtr current = WebProcess::singleton().existingGPUProcessConnection();
 +        if (current && &current->connection() == replaced->m_gpuProcessConnection.ptr()) {
++            // A new compositor on a hung connection just blocks on the
++            // first frame again. Notify the UI process about this exact
++            // connection before asking for its replacement. A lost GL
++            // context or a rejected frame does not imply a hung process.
++            if (replaced->m_frameTimedOut && current->connection().isValid()) {
++                WTFLogAlways("Summit remote compositor: timed out waiting for a GPU frame");
++                current->didBecomeUnresponsive();
++            }
 +            WTFLogAlways("Summit remote compositor: gives up the old connection to the GPU process");
 +            current->close();
 +        }
@@ -375741,12 +375815,25 @@ index 0000000000000000000000000000000000000000..6417c4aad3f764345c97525da0550fcb
 +    m_lost = true;
 +}
 +
++// The first frame at a new size waits for a target before it can
++// submit the layers. A timeout at either point needs a new connection.
++// A streamed reply uses the stream's buffer wait, which can also fail
++// on a closed connection. Require the full timeout for that error.
++static bool remoteFrameTimedOut(IPC::Error error, MonotonicTime started)
++{
++    return error == IPC::Error::Timeout
++        || ((error == IPC::Error::FailedToAcquireReplyBufferSpan || error == IPC::Error::FailedToAcquireBufferSpan)
++            && MonotonicTime::now() - started >= WebProcess::singleton().gpuProcessTimeoutDuration());
++}
++
 +bool RemoteCompositorProxyHaiku::createTarget(uint64_t targetID, const IntSize& size, int32_t area, uint32_t bytesPerRow)
 +{
 +    if (!isUsable())
 +        return false;
++    auto started = MonotonicTime::now();
 +    auto result = m_streamConnection->sendSync(Messages::RemoteCompositorHaiku::CreateTarget(targetID, size, area, bytesPerRow), m_identifier);
 +    if (!result.succeeded()) {
++        m_frameTimedOut = remoteFrameTimedOut(result.error(), started);
 +        m_lost = true;
 +        return false;
 +    }
@@ -376107,8 +376194,10 @@ index 0000000000000000000000000000000000000000..6417c4aad3f764345c97525da0550fcb
 +    }();
 +    auto sendFrame = [&](auto&& message) -> std::optional<Messages::RemoteCompositorHaiku::Composite::ReplyArguments> {
 +        auto result = m_streamConnection->sendSync(WTF::move(message), m_identifier);
-+        if (!result.succeeded())
++        if (!result.succeeded()) {
++            m_frameTimedOut = remoteFrameTimedOut(result.error(), encodedAt);
 +            return std::nullopt;
++        }
 +        return result.takeReply();
 +    };
 +    bool withoutHandles = useStream && !pixelsHandle && !videoHandle;
@@ -376149,10 +376238,10 @@ index 0000000000000000000000000000000000000000..6417c4aad3f764345c97525da0550fcb
 +#endif // ENABLE(GPU_PROCESS) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && USE(SUMMIT)
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.h b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..880b896ffda80c78fd9d56d1ec86265d7334b968
+index 0000000000000000000000000000000000000000..efe5cb5e16635e49a122ebbffb7311b683a94fc9
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.h
-@@ -0,0 +1,131 @@
+@@ -0,0 +1,156 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#pragma once
 +
@@ -376169,6 +376258,8 @@ index 0000000000000000000000000000000000000000..880b896ffda80c78fd9d56d1ec86265d
 +#include <wtf/CompletionHandler.h>
 +#include <wtf/HashMap.h>
 +#include <wtf/MonotonicTime.h>
++#include <wtf/MainThread.h>
++#include <wtf/SetForScope.h>
 +#include <wtf/ThreadSafeRefCounted.h>
 +
 +namespace IPC {
@@ -376183,6 +376274,28 @@ index 0000000000000000000000000000000000000000..880b896ffda80c78fd9d56d1ec86265d
 +}
 +
 +namespace WebKit {
++
++// Scope this flag to one page's rendering update, including when
++// updating a second page reentrantly. Worker displays use a separate
++// stream and do not block the next update on the main thread.
++class RemoteCanvasDisplayScope {
++public:
++    static void didSubmit()
++    {
++        if (isMainThread())
++            s_submitted = true;
++    }
++
++    static bool needsFrame()
++    {
++        ASSERT(isMainThread());
++        return s_submitted && requestedLayerCommitModeHaiku() == LayerCommitModeHaiku::GPUProcess;
++    }
++
++private:
++    static inline bool s_submitted { false };
++    SetForScope<bool> m_scope { s_submitted, false };
++};
 +
 +// The web process's end of a page's compositor in the GPU process (#475,
 +// docs/gpu-process.md step 2, RemoteCompositorHaiku). Made on the main
@@ -376264,6 +376377,7 @@ index 0000000000000000000000000000000000000000..880b896ffda80c78fd9d56d1ec86265d
 +    bool m_isOpen { false };
 +    std::atomic<bool> m_lost { false };
 +    std::atomic<bool> m_connectionClosed { false };
++    std::atomic<bool> m_frameTimedOut { false };
 +    // The contents each layer was last sent: a buffer sent once is not sent again.
 +    HashMap<WebCore::PlatformLayerIdentifier, WebCore::TextureMapperPlatformLayer*> m_sentContents;
 +    // The clients of layers whose tiles follow an animation: the GPU process
@@ -376285,7 +376399,7 @@ index 0000000000000000000000000000000000000000..880b896ffda80c78fd9d56d1ec86265d
 +
 +#endif // ENABLE(GPU_PROCESS) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && USE(SUMMIT)
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
-index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..44871a9ce426bc57d83e90a6bb38158af3788a7f 100644
+index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..364a6caa4961899cdabbfffafcd73d9b0d9fee8b 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
 @@ -26,6 +26,15 @@
@@ -376747,9 +376861,9 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..44871a9ce426bc57d83e90a6bb38158a
 +    RunLoop::mainSingleton().dispatch([this, protectedThis = Ref { *this }] {
 +        if (m_layerTreeHost)
 +            m_layerTreeHost->recoverFromContextLossSkia();
-     });
- }
- 
++    });
++}
++
 +#if PLATFORM(WPE) && !OS(ANDROID)
 +// Main thread, while the compositor's thread draws nothing. False when the process has no software renderer or drew
 +// in software already.
@@ -376830,7 +376944,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..44871a9ce426bc57d83e90a6bb38158a
 +        m_state.isWaitingForTiles = false;
 +        m_state.state = State::Idle;
 +        ready = true;
-+    });
+     });
 +    if (!ready) {
 +        // The driver may still be resetting: again in 200 ms.
 +        m_workQueue->dispatchAfter(200_ms, [this, protectedThis = Ref { *this }] {
@@ -376893,8 +377007,8 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..44871a9ce426bc57d83e90a6bb38158a
 +    // a second time when the recovery coordinator retires the old object.
 +    m_context = nullptr;
 +    WTFLogAlways("Summit GL test: destroyed compositor context=1 at=%.6f", MonotonicTime::now().secondsSinceEpoch().seconds());
-+}
-+
+ }
+ 
 +void ThreadedCompositor::contextLostHaiku()
 +{
 +    ASSERT(m_workQueue->runLoop().isCurrent());
@@ -377557,7 +377671,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..44871a9ce426bc57d83e90a6bb38158a
  static void drawDamageOverlay(SkCanvas& canvas, const Damage& damage, const IntSize& size, SkColor color)
  {
      SkPaint paint;
-@@ -345,9 +1418,301 @@ static void drawDamageOverlay(SkCanvas& canvas, const Damage& damage, const IntS
+@@ -345,9 +1418,303 @@ static void drawDamageOverlay(SkCanvas& canvas, const Damage& damage, const IntS
      else
          canvas.drawPaint(paint);
  }
@@ -377777,7 +377891,9 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..44871a9ce426bc57d83e90a6bb38158a
 +    if (m_surface->plansRemoteDirectPresentHaiku())
 +        options |= RemoteCompositePresentsDirectly;
 +    auto frame = m_sceneState->takeRemoteFrameHaiku();
++    m_waitingForRemoteFrameSummit.store(true, std::memory_order_relaxed);
 +    auto result = m_remoteCompositorHaiku->composite(*targetID, m_viewportSize, m_deviceScaleFactor, m_surface->clearColorHaiku(), options, WTF::move(frame), m_textureMapper.get());
++    m_waitingForRemoteFrameSummit.store(false, std::memory_order_relaxed);
 +    // The GPU process exited, or its compositor lost its GL context: the
 +    // caller starts the recovery, as after a lost context here. Every layer
 +    // is repainted and sent in full, to another compositor.
@@ -377859,7 +377975,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..44871a9ce426bc57d83e90a6bb38158a
      auto* canvas = m_surface->canvas();
      if (!canvas)
          return TargetContents::Invalid;
-@@ -377,9 +1742,48 @@ TargetContents ThreadedCompositor::paintToCurrentGLContext(const OptionSet<Compo
+@@ -377,9 +1744,48 @@ TargetContents ThreadedCompositor::paintToCurrentGLContext(const OptionSet<Compo
      if (damageUsedForCompositing() && !drawsOverlay())
          priorTargetDamage = m_surface->renderTargetDamage();
  
@@ -377908,7 +378024,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..44871a9ce426bc57d83e90a6bb38158a
  
      // Record into every target, so each one repaints this frame's damage the next time it is used.
      if (frameDamage)
-@@ -405,11 +1809,19 @@ TargetContents ThreadedCompositor::paintToCurrentGLContext(const OptionSet<Compo
+@@ -405,11 +1811,19 @@ TargetContents ThreadedCompositor::paintToCurrentGLContext(const OptionSet<Compo
  
      if (auto* surface = canvas->getSurface())
          PlatformDisplay::sharedDisplay().skiaGrContext()->flushAndSubmit(surface, GrSyncCpu::kNo);
@@ -377928,7 +378044,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..44871a9ce426bc57d83e90a6bb38158a
  }
  
  #if HAVE(OS_SIGNPOST) || USE(SYSPROF_CAPTURE) || USE(ATRACE_CAPTURE)
-@@ -435,9 +1847,61 @@ void ThreadedCompositor::renderLayerTree()
+@@ -435,9 +1849,61 @@ void ThreadedCompositor::renderLayerTree()
  
      if (m_suspendedCount > 0)
          return;
@@ -377990,7 +378106,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..44871a9ce426bc57d83e90a6bb38158a
      {
          Locker locker { m_state.lock };
  
-@@ -458,6 +1922,12 @@ void ThreadedCompositor::renderLayerTree()
+@@ -458,6 +1924,12 @@ void ThreadedCompositor::renderLayerTree()
                  auto index = m_state.renderingUpdates.reverseFindIf([&](const auto& item) {
                      return !m_sceneState->hasPendingTiles(item);
                  });
@@ -378003,7 +378119,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..44871a9ce426bc57d83e90a6bb38158a
                  ASSERT(index != notFound);
                  renderingUpdateID = m_state.renderingUpdates[index];
                  m_state.renderingUpdates.removeAt(0, index + 1);
-@@ -468,9 +1938,78 @@ void ThreadedCompositor::renderLayerTree()
+@@ -468,9 +1940,78 @@ void ThreadedCompositor::renderLayerTree()
              }
          }
  
@@ -378082,10 +378198,21 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..44871a9ce426bc57d83e90a6bb38158a
  
      Vector<CoordinatedSceneState::RenderingUpdate, 2> renderingUpdates;
      if (renderingUpdateID) {
-@@ -512,33 +2051,294 @@ void ThreadedCompositor::renderLayerTree()
+@@ -511,34 +2052,305 @@ void ThreadedCompositor::renderLayerTree()
+         return;
      }
  
++#if USE(SUMMIT) && USE(TEXTURE_MAPPER) && ENABLE(GPU_PROCESS)
++    // Obtaining a fresh target can wait on the same GPU process,
++    // especially when resizing an otherwise idle page.
++    if (m_remoteCompositorHaiku)
++        m_waitingForRemoteFrameSummit.store(true, std::memory_order_relaxed);
++#endif
      m_surface->willRenderFrame(m_viewportSize);
++#if USE(SUMMIT) && USE(TEXTURE_MAPPER) && ENABLE(GPU_PROCESS)
++    if (m_remoteCompositorHaiku)
++        m_waitingForRemoteFrameSummit.store(false, std::memory_order_relaxed);
++#endif
 +#if PLATFORM(HAIKU)
 +    const bigtime_t surfaceAt = traceTiming ? system_time() : 0;
 +#endif
@@ -378387,7 +378514,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..44871a9ce426bc57d83e90a6bb38158a
  }
  
  void ThreadedCompositor::requestCompositionForRenderingUpdate(uint64_t renderingUpdateID)
-@@ -549,13 +2349,32 @@ void ThreadedCompositor::requestCompositionForRenderingUpdate(uint64_t rendering
+@@ -549,13 +2361,32 @@ void ThreadedCompositor::requestCompositionForRenderingUpdate(uint64_t rendering
      ASSERT(m_state.renderingUpdates.size() < 2);
      m_state.renderingUpdates.append(renderingUpdateID);
      m_state.isWaitingForTiles = m_sceneState->hasPendingTiles(m_state.renderingUpdates.first());
@@ -378420,7 +378547,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..44871a9ce426bc57d83e90a6bb38158a
      scheduleUpdateLocked();
  }
  
-@@ -579,6 +2398,17 @@ ASCIILiteral ThreadedCompositor::stateToString(ThreadedCompositor::State state)
+@@ -579,6 +2410,17 @@ ASCIILiteral ThreadedCompositor::stateToString(ThreadedCompositor::State state)
  void ThreadedCompositor::scheduleUpdateLocked()
  {
      assertIsHeld(m_state.lock);
@@ -378438,7 +378565,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..44871a9ce426bc57d83e90a6bb38158a
      WTFEmitSignpost(this, ScheduleComposition, "reasons: %s, state: %s, waiting for tiles: %s, render timer active: %s", makeUTF8CString(reasonsToString(m_state.reasons)), stateToString(m_state.state).characters(), m_state.isWaitingForTiles ? "yes" : "no", m_state.isRenderTimerActive ? "yes" : "no");
  
      switch (m_state.state) {
-@@ -588,6 +2418,10 @@ void ThreadedCompositor::scheduleUpdateLocked()
+@@ -588,6 +2430,10 @@ void ThreadedCompositor::scheduleUpdateLocked()
              startRenderTimer();
          break;
      case State::Scheduled:
@@ -378449,7 +378576,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..44871a9ce426bc57d83e90a6bb38158a
          if (!m_state.isRenderTimerActive && !m_suspendedCount.load())
              startRenderTimer();
          break;
-@@ -603,7 +2437,17 @@ void ThreadedCompositor::scheduleUpdateLocked()
+@@ -603,7 +2449,17 @@ void ThreadedCompositor::scheduleUpdateLocked()
  void ThreadedCompositor::frameComplete()
  {
      ASSERT(m_workQueue->runLoop().isCurrent());
@@ -378467,7 +378594,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..44871a9ce426bc57d83e90a6bb38158a
      Locker locker { m_state.lock };
      WTFEmitSignpost(this, FrameComplete, "reasons: %s, state: %s, waiting for tiles: %s", makeUTF8CString(reasonsToString(m_state.reasons)), stateToString(m_state.state).characters(), m_state.isWaitingForTiles ? "yes" : "no");
  
-@@ -626,6 +2470,112 @@ void ThreadedCompositor::frameComplete()
+@@ -626,6 +2482,112 @@ void ThreadedCompositor::frameComplete()
      }
  }
  
@@ -378580,7 +378707,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..44871a9ce426bc57d83e90a6bb38158a
  RunLoop* ThreadedCompositor::runLoop()
  {
      return m_surface ? &m_workQueue->runLoop() : nullptr;
-@@ -772,6 +2722,14 @@ void ThreadedCompositor::drawFPSCounter(SkCanvas& canvas)
+@@ -772,6 +2734,14 @@ void ThreadedCompositor::drawFPSCounter(SkCanvas& canvas)
  void ThreadedCompositor::fillGLInformation(RenderProcessInfo&& info, CompletionHandler<void(RenderProcessInfo&&)>&& completionHandler)
  {
      m_workQueue->dispatchSync([protectedThis = Ref { *this }, info = WTF::move(info), completionHandler = WTF::move(completionHandler)]() mutable {
@@ -378595,7 +378722,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..44871a9ce426bc57d83e90a6bb38158a
          info.glRenderer = String::fromUTF8(reinterpret_cast<const char*>(glGetString(GL_RENDERER)));
          info.glVendor = String::fromUTF8(reinterpret_cast<const char*>(glGetString(GL_VENDOR)));
          info.glVersion = String::fromUTF8(reinterpret_cast<const char*>(glGetString(GL_VERSION)));
-@@ -792,7 +2750,12 @@ void ThreadedCompositor::fillGLInformation(RenderProcessInfo&& info, CompletionH
+@@ -792,7 +2762,12 @@ void ThreadedCompositor::fillGLInformation(RenderProcessInfo&& info, CompletionH
  void ThreadedCompositor::releaseMemory(WTF::Critical critical)
  {
      m_workQueue->dispatchSync([protectedThis = Ref { *this }, critical] {
@@ -378609,7 +378736,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..44871a9ce426bc57d83e90a6bb38158a
  }
  
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.h b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.h
-index b7218fd1ffc66381d51828396d73b58eacdb6233..80947853b9f29ebe4d155cda67759e419bde1e43 100644
+index b7218fd1ffc66381d51828396d73b58eacdb6233..091bde705de992ec938411ed8fe777b09654ac36 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.h
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.h
 @@ -48,10 +48,17 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
@@ -378654,12 +378781,15 @@ index b7218fd1ffc66381d51828396d73b58eacdb6233..80947853b9f29ebe4d155cda67759e41
  
      void backgroundColorDidChange();
  #if PLATFORM(WPE) && ENABLE(WPE_PLATFORM) && (USE(GBM) || OS(ANDROID))
-@@ -91,6 +108,50 @@ public:
+@@ -91,6 +108,53 @@ public:
      void invalidate();
      void suspend();
      void resume();
 +#if PLATFORM(HAIKU)
 +    void recoverFromStallHaiku(Seconds waited);
++#if USE(SUMMIT) && USE(TEXTURE_MAPPER) && ENABLE(GPU_PROCESS)
++    bool waitingForRemoteFrameSummit() const { return m_waitingForRemoteFrameSummit.load(std::memory_order_relaxed); }
++#endif
 +#if USE(TEXTURE_MAPPER)
 +    bool recreateContextHaiku();
 +    void resumeAfterContextLossHaiku();
@@ -378705,7 +378835,7 @@ index b7218fd1ffc66381d51828396d73b58eacdb6233..80947853b9f29ebe4d155cda67759e41
  
      bool isActive() const;
  
-@@ -109,7 +170,19 @@ public:
+@@ -109,7 +173,19 @@ public:
  
      void releaseMemory(WTF::Critical);
  
@@ -378725,13 +378855,14 @@ index b7218fd1ffc66381d51828396d73b58eacdb6233..80947853b9f29ebe4d155cda67759e41
  
  private:
      ThreadedCompositor(WebPage&, LayerTreeHost&, CoordinatedSceneState&);
-@@ -122,7 +195,19 @@ private:
+@@ -122,7 +198,20 @@ private:
      void scheduleUpdateLocked();
      void renderLayerTree();
      TargetContents paintToCurrentGLContext(const OptionSet<WebCore::CompositionReason>&);
 +#if ENABLE(GPU_PROCESS) && USE(TEXTURE_MAPPER) && USE(SUMMIT)
 +    TargetContents paintInGPUProcessHaiku(const OptionSet<WebCore::CompositionReason>&);
 +    RefPtr<RemoteCompositorProxyHaiku> m_remoteCompositorHaiku;
++    std::atomic<bool> m_waitingForRemoteFrameSummit { false };
 +#endif
 +#if USE(TEXTURE_MAPPER)
 +    // air/OS composites with TextureMapper (upstream's GTK and WPE ports now
@@ -378745,7 +378876,7 @@ index b7218fd1ffc66381d51828396d73b58eacdb6233..80947853b9f29ebe4d155cda67759e41
  
      void didCompositeRunLoopObserverFired();
  
-@@ -140,9 +225,16 @@ private:
+@@ -140,9 +229,16 @@ private:
      CheckedPtr<LayerTreeHost> m_layerTreeHost;
      RefPtr<AcceleratedSurface> m_surface;
      RefPtr<CoordinatedSceneState> m_sceneState;
@@ -378762,7 +378893,7 @@ index b7218fd1ffc66381d51828396d73b58eacdb6233..80947853b9f29ebe4d155cda67759e41
      std::atomic<unsigned> m_suspendedCount { 0 };
      std::atomic<uint64_t> m_lastCompositedRenderingUpdateID { 0 };
      WebCore::IntSize m_viewportSize;
-@@ -160,6 +252,10 @@ private:
+@@ -160,6 +256,10 @@ private:
      struct {
          mutable Lock lock;
          State state WTF_GUARDED_BY_LOCK(lock) { State::Idle };
@@ -378773,7 +378904,7 @@ index b7218fd1ffc66381d51828396d73b58eacdb6233..80947853b9f29ebe4d155cda67759e41
          bool isRenderTimerActive WTF_GUARDED_BY_LOCK(lock) { false };
          bool isWaitingForTiles WTF_GUARDED_BY_LOCK(lock) { false };
          OptionSet<WebCore::CompositionReason> reasons WTF_GUARDED_BY_LOCK(lock);
-@@ -167,6 +263,89 @@ private:
+@@ -167,6 +267,89 @@ private:
      } m_state;
  
      RunLoop::Timer m_renderTimer;

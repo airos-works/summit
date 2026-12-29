@@ -1,0 +1,142 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Starting frame timer</title>
+<style>
+body { margin: 0; background: #123; color: white; font: 15px sans-serif; }
+canvas, #tile { width: 288px; height: 224px; position: absolute; top: 12px; left: 12px; }
+#tile { left: 314px; will-change: transform; background: #0ff; }
+pre { position: absolute; left: 12px; top: 244px; }
+</style>
+<canvas width="576" height="448"></canvas>
+<div id="tile"></div>
+<pre>Interrupt the GPU process after the animation starts.</pre>
+<script>
+// An animation can stop presenting while a remote frame is outstanding.
+// Timers on the page should keep running. Inspect the original tab after
+// the interruption and change both layers to check the next presentation.
+const options = new URLSearchParams(location.search);
+const canvas = document.querySelector('canvas');
+const output = document.querySelector('pre');
+const tile = document.querySelector('#tile');
+const use2D = options.has('cpu') || options.has('2d');
+if (use2D) {
+    canvas.width = 720;
+    canvas.height = 480;
+}
+const context = use2D ? canvas.getContext('2d', {willReadFrequently: options.has('cpu')}) : null;
+const useGPU = !use2D && options.has('gpu');
+const gpu = useGPU && canvas.getContext('webgpu');
+const gl = use2D || useGPU ? null : canvas.getContext(options.has('v1') ? 'webgl' : 'webgl2', {antialias: false});
+let device;
+const stats = window.timing = {frames: 0, ticks: 0, timerGap: 0, frameGap: 0, lost: 0, restored: 0, resized: false};
+let lastTick = 0, lastFrame = 0, stopped = false;
+function begin() {
+    stats.frames = stats.ticks = stats.frameGap = stats.timerGap = 0;
+    lastTick = lastFrame = performance.now();
+    return true;
+}
+canvas.addEventListener('webglcontextlost', event => {
+    event.preventDefault();
+    ++stats.lost;
+});
+canvas.addEventListener('contextlost', () => ++stats.lost);
+canvas.addEventListener(use2D ? 'contextrestored' : 'webglcontextrestored', () => {
+    ++stats.restored;
+    if (stopped)
+        paint();
+});
+function fail(error) {
+    stopped = true;
+    output.textContent = String(error);
+    document.title = 'FAIL';
+}
+// WebGPU reports loss on the device. Recreate it and configure the
+// original canvas as a page would do after a GPU process restart.
+async function configure() {
+    const adapter = await navigator.gpu.requestAdapter();
+    const current = await adapter.requestDevice();
+    gpu.configure({device: current, format: navigator.gpu.getPreferredCanvasFormat(), alphaMode: 'opaque'});
+    device = current;
+    current.lost.then(async () => {
+        device = null;
+        ++stats.lost;
+        await configure();
+        ++stats.restored;
+        if (stopped)
+            paint();
+    }).catch(fail);
+}
+function paint() {
+    const green = stopped || (stats.frames & 16);
+    if (gl && !gl.isContextLost()) {
+        gl.clearColor(green ? 0 : 1, green ? 1 : 0, 0, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+    } else if (device) {
+        const encoder = device.createCommandEncoder();
+        encoder.beginRenderPass({colorAttachments: [{
+            view: gpu.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store',
+            clearValue: green ? [0, 1, 0, 1] : [1, 0, 0, 1]
+        }]}).end();
+        device.queue.submit([encoder.finish()]);
+    } else if (context) {
+        context.fillStyle = green ? '#0f0' : '#f00';
+        context.fillRect(0, 0, canvas.width, canvas.height);
+    }
+    if (options.has('solo') && !stopped)
+        return;
+    tile.style.backgroundColor = stopped ? '#ff0' : '#0ff';
+    tile.style.transform = 'translateX(' + (stopped ? 0 : stats.frames % 11) + 'px)';
+}
+function animate() {
+    if (stopped)
+        return;
+    const now = performance.now();
+    stats.frameGap = Math.max(stats.frameGap, now - lastFrame);
+    lastFrame = now;
+    ++stats.frames;
+    paint();
+    if (stats.frames === 12) {
+        document.title = 'Timing frames';
+        if (options.has('resize') && !stats.resized) {
+            // Leave the compositor idle. Its first request after the
+            // resize must allocate a target at the new size.
+            output.textContent = 'Pause the test GPU process, then resize this window.';
+            const width = innerWidth, height = innerHeight;
+            function resized() {
+                if (width === innerWidth && height === innerHeight)
+                    return;
+                removeEventListener('resize', resized);
+                stats.resized = true;
+                requestAnimationFrame(animate);
+            }
+            addEventListener('resize', resized);
+            return;
+        }
+    }
+    requestAnimationFrame(animate);
+}
+function finish() {
+    stopped = true;
+    paint();
+    output.textContent = JSON.stringify(stats, null, 2);
+    document.title = 'Timing complete';
+    return stats;
+}
+async function start() {
+    if (gpu)
+        await configure();
+    else if (!gl && !context)
+        throw new Error('Missing graphics context');
+    begin();
+    setInterval(() => {
+        const now = performance.now();
+        if (!stopped) {
+            ++stats.ticks;
+            stats.timerGap = Math.max(stats.timerGap, now - lastTick);
+        }
+        lastTick = now;
+    }, 40);
+    requestAnimationFrame(animate);
+}
+start().catch(fail);
+</script>

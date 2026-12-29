@@ -101,6 +101,16 @@ add --require-strided-read for direct reads into the destination rows.
 For --svg-text, open tests/windows/svg-text.html with a viewport at
 least 520 by 320 CSS pixels to check SVG and HTML text in an image
 also used as a canvas pattern.
+For --frame-wait, open tests/fixtures/gpu/frame-wait.html with remote
+compositing and SUMMIT_GPU_DISPLAY_TRACE=1. Wait for Timing frames.
+Pause only the test GPU process for 7 seconds and resume it, then use
+--frame-wait pause. Repeat on a fresh profile for 25 seconds with
+--frame-wait restart. Repeat with ?cpu or ?v1. For ?gpu, enable
+SUMMIT_WEBGPU=1 and serve from localhost or HTTPS. Try &solo to
+animate just the canvas. With &resize, let the picture stop moving.
+Pause the GPU process and resize the window once during the pause.
+Keep at least 610 by 236 CSS pixels. With the remote canvas experiment, use ?2d
+for an accelerated canvas. Each run needs a fresh test instance.
 For --frame-transport, open tests/fixtures/gpu/frame-transport.html?check
 in a view at least 630 by 470 CSS pixels. With remote compositing and
 SUMMIT_GPU_DISPLAY_TRACE=1, add --require-frame-stream. Repeat in
@@ -179,6 +189,8 @@ def check(options):
         fixture = 'readback-rects.html'
     elif options.svg_text:
         fixture = 'svg-text.html'
+    elif options.frame_wait:
+        fixture = 'frame-wait.html'
     elif options.frame_transport:
         fixture = 'frame-transport.html'
     elif options.transform_paint:
@@ -643,6 +655,41 @@ def check(options):
             raise SystemExit('The tab or web process changed')
         print(f"Web process {page['webProcess']} displayed four lines of SVG and HTML text")
         return
+    if options.frame_wait:
+        page = wait_for('Timing frames', None)
+        if page['view']['width'] < 610 or page['view']['height'] < 236 or page['view']['hidden']:
+            raise SystemExit('Use a visible view at least 610 by 236 CSS pixels')
+
+        def stats(expression):
+            reply = call('evaluate', tab=page['id'], expression=expression)
+            return json.loads(text_of(reply))['value']
+
+        before = stats('window.timing')
+        time.sleep(.65)
+        after = stats('finish()')
+        if after['frames'] <= before['frames'] or after['ticks'] <= before['ticks']:
+            raise SystemExit(f'Animation and timers must resume, got {after}')
+        if after['frameGap'] < 4000 or after['timerGap'] > 1000:
+            raise SystemExit(f'Expected a long frame gap and responsive page timers, got {after}')
+        params = parse_qs(urlsplit(page['url']).query, keep_blank_values=True)
+        if 'resize' in params and not after['resized']:
+            raise SystemExit('Resize the test window while the GPU process is paused')
+        restart = options.frame_wait == 'restart'
+        losses = int(restart and 'cpu' not in params)
+        if after['lost'] != losses or after['restored'] != losses:
+            raise SystemExit(f'Expected {losses} GPU loss and restore pairs, got {after}')
+        positions = [(left + x, y) for left in (12, 314) for x in (18, 123, 247) for y in (39, 118, 201)]
+        shown = wait_for('Timing complete', [(0, 255, 0)] * 9 + [(255, 255, 0)] * 9)
+        if (shown['id'], shown['webProcess']) != (page['id'], page['webProcess']):
+            raise SystemExit('The tab or web process changed')
+        for marker, expected in [('deferred a rendering update', True),
+                                 ('timed out waiting for a GPU frame', restart)]:
+            found = marker in text_of(call('logs', filter=marker))
+            if found != expected:
+                raise SystemExit(f'Expected {marker!r} in the GPU trace to be {expected}')
+        print(f"Web process {page['webProcess']} resumed drawing, longest timer gap "
+              f"{after['timerGap']:.0f} ms and frame gap {after['frameGap']:.0f} ms")
+        return
     if options.frame_transport:
         page = wait_for(('Transport 0', 'Transport 81'), None)
         if page['view']['width'] < 630 or page['view']['height'] < 470:
@@ -891,6 +938,8 @@ if __name__ == '__main__':
                        help='check the old and new positions of layers read back in rectangles')
     group.add_argument('--svg-text', action='store_true',
                        help='check text in SVG images after drawing one as a pattern')
+    group.add_argument('--frame-wait', choices=('pause', 'restart'),
+                       help='check timers, context recovery and display after a GPU interruption')
     group.add_argument('--frame-transport', action='store_true',
                        help='check moving layers, repaints and reuse of resized pixel buffers')
     group.add_argument('--transform-paint', action='store_true',

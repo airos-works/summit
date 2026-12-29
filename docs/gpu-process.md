@@ -1774,6 +1774,65 @@ loss, and in the web process after three. WebGL pages go on, and so do a kill,
 a freeze of 25 s and hidden tabs. A real reset of a GPU is not tested: the
 test marks the context as lost.
 
+**Keeping page timers running during a stalled GPU frame**
+
+With the remote compositor, a page can wait for a frame while the
+compositor thread waits for an IPC reply. The watchdog used to start
+another rendering update after four seconds. Presenting a second canvas
+could then block the page's main thread on that same GPU process.
+
+After the page submits a WebGL or WebGPU display, Summit waits for
+composition before starting the next rendering update on that page.
+The page can still run script. Updates without such a submission
+can still overlap composition. The watchdog leaves the remote frame
+pending. A short pause can finish on the original GPU process.
+If the frame reaches the IPC timeout
+(normally 15 seconds), Summit reports the unresponsive connection to
+the UI process before requesting a replacement. A failed draw, a closed
+connection or a GL context loss alone does not trigger this timeout
+report. The watchdog can still resume page updates after 20 seconds even
+when a debugger disables IPC timeouts. Use
+`SUMMIT_GPU_PROCESS_WAIT_FOR_FRAME=0` to compare the earlier watchdog.
+A script that explicitly requests pixels can still wait for a reply.
+
+To reproduce, open [frame-wait.html](../tests/fixtures/gpu/frame-wait.html)
+in a visible test window at least 610 × 236 CSS pixels. Enable
+`SUMMIT_GPU_PROCESS_COMPOSITING=1` and `SUMMIT_GPU_DISPLAY_TRACE=1`.
+Use a fresh profile per interruption. Wait for the title **Timing frames**.
+Suspend only that instance's GPU process for seven seconds, resume it,
+then run the command below with the test instance's MCP settings.
+
+```sh
+python3 tools/haiku-vm/test-gpu-display.py --frame-wait pause
+```
+
+Repeat with a 25-second suspension and `--frame-wait restart`. The old
+process should have exited by then. Repeat both with `?cpu` and with
+`SUMMIT_WEBGL_SHARED_IMAGE=1` on the plain URL. The check requires a
+pause of at least four seconds between animation frames and no gap over
+one second in a 40 ms page timer. It checks that both resume in the same
+web process, checks WebGL loss and restoration counts, and looks for
+the final green canvas and yellow layer in a new frame.
+
+For a resize, use `?cpu&resize` or `?gl&resize`. Let the animation stop
+and suspend the test GPU process. Change the window size once during
+the pause. Keep the viewport above the minimum size. The first frame
+at the new size needs a new drawing target. A timeout while requesting
+it has the same consequences as one while sending a frame.
+
+On the Detachable, the normal animation checks passed 14 times with
+Iris and Zink. The longest timer gaps were 44–146 ms. The two runs
+with the old watchdog failed the timer check at 2.9 and 7.0 seconds.
+
+Resizing a paused WebGL window used to block the timer for 1.9 seconds
+in the short test and 15 seconds in the long one. The CPU canvas timer
+continued to run. In all four long tests the compositor reconnected to
+the same suspended GPU process and waited another nine seconds to send
+a picture. With the fix all eight resize tests passed. The short tests
+kept their GPU process. In the long tests the replacement sent a frame
+85–94 ms after the timeout. Timer gaps stayed within 81 ms. The same
+web process displayed the expected colours at the new size each time.
+
 **What stands between `=1` and the default:**
 
 - radv, Panfrost and V3D are not tested.
