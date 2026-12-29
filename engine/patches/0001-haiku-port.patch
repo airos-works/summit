@@ -364774,7 +364774,7 @@ index 0000000000000000000000000000000000000000..3fe9e02d87368513ae9dcb77a09e9438
 +
 +#endif // USE(SUMMIT)
 diff --git a/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteCompositorIntegrationProxy.cpp b/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteCompositorIntegrationProxy.cpp
-index c7ee1af689eaf8faf32a015bb9da547f6498d235..347984c907cc08bb8cd5da814f993491989a8ab4 100644
+index c7ee1af689eaf8faf32a015bb9da547f6498d235..eb0996b35308a0d17e13f599f176d86026e1acb5 100644
 --- a/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteCompositorIntegrationProxy.cpp
 +++ b/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteCompositorIntegrationProxy.cpp
 @@ -36,6 +36,19 @@
@@ -364797,7 +364797,7 @@ index c7ee1af689eaf8faf32a015bb9da547f6498d235..347984c907cc08bb8cd5da814f993491
  #include <WebCore/WebGPUCppAPI.h>
  #include <wtf/TZoneMallocInlines.h>
  
-@@ -79,8 +92,115 @@ void RemoteCompositorIntegrationProxy::prepareForDisplay(uint32_t frameIndex, Co
+@@ -79,8 +92,123 @@ void RemoteCompositorIntegrationProxy::prepareForDisplay(uint32_t frameIndex, Co
  }
  #endif
  
@@ -364838,8 +364838,16 @@ index c7ee1af689eaf8faf32a015bb9da547f6498d235..347984c907cc08bb8cd5da814f993491
 +bool RemoteCompositorIntegrationProxy::tryPrepareForDisplayAsyncSummit(uint32_t frameIndex, Function<void()>&& ready)
 +{
 +    static const bool enabled = [] {
-+        const char* value = std::getenv("SUMMIT_WEBGPU_ASYNC_DISPLAY");
-+        return value && !std::strcmp(value, "1");
++        if (const char* value = std::getenv("SUMMIT_WEBGPU_ASYNC_DISPLAY"))
++            return !std::strcmp(value, "1");
++#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && ENABLE(GPU_PROCESS)
++        // With remote compositing, the compositor can wait for the GPU
++        // while the page continues to service timers. A synchronous
++        // readback on every display would still block the page itself.
++        return requestedLayerCommitModeHaiku() == LayerCommitModeHaiku::GPUProcess;
++#else
++        return false;
++#endif
 +    }();
 +    if (!enabled || !isMainThread())
 +        return false;
@@ -364913,7 +364921,7 @@ index c7ee1af689eaf8faf32a015bb9da547f6498d235..347984c907cc08bb8cd5da814f993491
      if (bufferIndex >= m_renderBufferCount) [[unlikely]]
          return nullptr;
      RefPtr sharedResourceCache = m_parent->sharedResourceCache();
-@@ -95,6 +215,7 @@ RefPtr<WebCore::NativeImage> RemoteCompositorIntegrationProxy::copyNativeImage(u
+@@ -95,6 +223,7 @@ RefPtr<WebCore::NativeImage> RemoteCompositorIntegrationProxy::copyNativeImage(u
      if (sendResult != IPC::Error::NoError) [[unlikely]]
          return nullptr;
      return RefPtr<WebCore::NativeImage> { WTF::move(nativeImage) };

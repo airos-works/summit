@@ -67,7 +67,8 @@ WebGL in the same GPU process. Use a viewport at least 768 by 384. After
 terminating the GPU process, repeat with --after-gpu-restart in the same
 tab. Use SUMMIT_GPU_DISPLAY_TRACE=1 for --require-bitmap-conversion.
 Also use SUMMIT_GPU_PROCESS_COMPOSITING=1 for --require-webgpu-identifier.
-With SUMMIT_WEBGPU_ASYNC_DISPLAY=1 use ?reuse and --require-async-webgpu.
+Use ?reuse and --require-async-webgpu with remote compositing or with
+SUMMIT_WEBGPU_ASYNC_DISPLAY=1. Use =0 for the synchronous control.
 Add &immediate to read every canvas both before and after presentation.
 For --webgl-retained, open tests/fixtures/gpu/webgl-retained.html in a
 view at least 768 by 288 CSS pixels. After the first check, leave the

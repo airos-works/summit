@@ -1245,14 +1245,18 @@ In the original reproducer 108 of 180 page checks and
 showed the old red frame.
 
 <a id="asynchronous-webgpu-display"></a>
-**Asynchronous WebGPU display.** Try `SUMMIT_WEBGPU_ASYNC_DISPLAY=1`
-in a new test profile. After the first frame a composited page can
-continue while the GPU process reads the next image. There is at most
-one outstanding reply per canvas. An immediate script read or another
-presentation waits for it. Its completion schedules a layer update even
-when the page makes no further changes. Timeouts and replacement of the
-drawing buffer invalidate late replies. The GPU process still waits for
-Dawn to map the pixels.
+**Asynchronous WebGPU display.** With both `SUMMIT_WEBGPU=1` and
+`SUMMIT_GPU_PROCESS_COMPOSITING=1`, the page can continue while
+the GPU process reads the next image. The first frame after a resize
+or a device change is synchronous. Set `SUMMIT_WEBGPU_ASYNC_DISPLAY=0`
+to make every frame synchronous, or `=1` to try asynchronous display
+with local compositing. Workers keep their synchronous path.
+
+There is at most one outstanding reply per canvas. An immediate script
+read or another presentation waits for it. Its completion schedules a
+layer update even when the page makes no further changes. Timeouts and
+replacement of the drawing buffer invalidate late replies. The GPU
+process still waits for Dawn to map the pixels.
 
 Run `--webgpu-frames --require-async-webgpu` on the fixture above with
 `?reuse` and display tracing. Repeat with `?reuse&immediate` for script
@@ -1262,25 +1266,45 @@ including 15 GPU process restarts. During continuous drawing, a 25-second
 pause resumed on Iris and Zink. Ending the GPU process reported device
 loss. Both drivers drew again on a new device in the same web process.
 
-For task delay, use `webgpu-display.html?height=1080&latency`. The page
-posts a message through a MessageChannel just after each submission.
-Call `begin()`, then `measurement()` eight seconds later. These are
-medians of five runs in alternating order on the Detachable with Iris,
-remote compositing, BGRA8 and the web process denied graphics devices.
-CPU includes both processes as a percentage of one core. The delay is
-from posting the message until its callback runs, measured on the page.
-It excludes display scanout.
+Repeat the [frame wait test](../tests/fixtures/gpu/frame-wait.html)
+with `?gpu` and `?gpu&solo` on localhost or HTTPS. Use
+`--frame-wait pause` after a seven-second GPU process suspension and
+`--frame-wait restart` after a 25-second suspension. All eight tests
+passed on Iris and Zink. The longest gap in the 40 ms page timer
+ranged from 44 to 139 ms. With `?gpu&resize` and a 25-second pause,
+the replacement sent the first resized frame 99 ms after the timeout
+on Iris and 97 ms after it on Zink. A page requesting the pixels
+synchronously can still block.
 
-| Buffer | Asynchronous | Page frames/s | CPU | 95th percentile delay |
+For two visible windows sharing one GPU process, use `?gpu&solo` in
+one and `?gl` in the other. Repeat with `?v1&solo` and `?cpu`. On the
+Detachable with Iris, each pair recovered after a seven-second pause,
+a 25-second pause and immediate termination in separate runs. Both
+web processes stayed alive in all six runs. All 12 pages displayed
+the expected colours. The longest page timer gap was 107 ms.
+
+For task delay, use `webgpu-display.html?height=1080&latency`. Add
+`&format=rgba16float` for the half-float case. The page posts a message
+through a MessageChannel after each submission. Call `begin()`, then
+`measurement()` six seconds later. The delay is the time until the
+callback runs on the page. It excludes display scanout.
+
+These are medians of three trials in alternating order on the Detachable
+with Iris, remote compositing and graphics devices denied to the web
+process. Figures compare synchronous → asynchronous display. CPU
+includes both processes at 100% per core.
+
+| Buffer | Format | Page frames/s | CPU | 95th percentile delay |
 | --- | --- | ---: | ---: | ---: |
-| 1920 × 1080 | Off | 59.88 | 63.2% | 8 ms |
-| 1920 × 1080 | On | 59.87 | 64.6% | 1 ms |
-| 2560 × 1440 | Off | 58.63 | 87.7% | 17 ms |
-| 2560 × 1440 | On | 59.81 | 95.1% | 9 ms |
+| 1920 × 1080 | BGRA8 | 59.90 → 59.86 | 62.4% → 63.0% | 8 → 1 ms |
+| 2560 × 1440 | BGRA8 | 59.20 → 59.88 | 87.5% → 91.9% | 17 → 1 ms |
+| 1920 × 1080 | RGBA16Float | 59.76 → 59.56 | 67.1% → 67.8% | 21 → 6 ms |
+| 2560 × 1440 | RGBA16Float | 28.85 → 28.79 | 57.4% → 61.2% | 63 → 63 ms |
 
-The 1080p result repeated in three shorter trials. At 1440p the shorter
-runs went the other way, from 14 to 21 ms at the 95th percentile.
-The switch stays off by default.
+The extra handoff can cost CPU. At 1440p latency varied between runs.
+An earlier five-run comparison for BGRA8 gave 17 → 9 ms at the 95th
+percentile, and a shorter one gave 14 → 21 ms. At 1440p in RGBA16Float
+the next frame often caught up with the previous readback.
 
 **Scripted transforms with colour changes.** A moving layer can reuse
 its content until that content changes. If a script changes its transform
