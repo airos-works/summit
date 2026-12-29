@@ -50249,7 +50249,7 @@ index 8ff191742b76ebcf8ba82da106a1e989ab5101a2..1bced4d17e710220e0fd962ab9cceaa8
      undefined setStrokeColor(DOMString color, optional unrestricted float alpha);
      undefined setStrokeColor(unrestricted float grayLevel, optional unrestricted float alpha = 1);
 diff --git a/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp b/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp
-index 6af38af0e55bd9bab6f5043525c371f79b3396e5..02f155f8c3479c50584e34dbcfa1d389b8d52e84 100644
+index 6af38af0e55bd9bab6f5043525c371f79b3396e5..780365975141a5dd97d358c6aa6dd3dd8c54deb7 100644
 --- a/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp
 +++ b/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp
 @@ -32,6 +32,10 @@
@@ -50486,7 +50486,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..02f155f8c3479c50584e34dbcfa1d389
  #else
          m_dirtyRect.unite(dirtyRect);
  #endif
-@@ -3205,8 +3349,94 @@ void CanvasRenderingContext2DBase::prepareForDisplay()
+@@ -3205,7 +3349,109 @@ void CanvasRenderingContext2DBase::prepareForDisplay()
  {
      if (RefPtr buffer = this->buffer())
          buffer->prepareForDisplay();
@@ -50554,10 +50554,26 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..02f155f8c3479c50584e34dbcfa1d389
 +                contexts.append(*context);
 +        }
 +    }
-+    for (Ref context : contexts)
++    for (Ref context : contexts) {
 +        context->queueContextLostStepsIfNeededSummit();
- }
- 
++#if USE(SKIA)
++        // A still canvas can recover its pixels without losing the context
++        // (#933). The layer's texture belonged to the old share group. Give
++        // it the replacement even if the page never draws again. This is a
++        // display update only, so leave drawing observers and readback noise
++        // alone.
++        if (context->m_hasQueuedContextLostStepsSummit || !context->m_buffer || context->m_buffer->renderingMode() != RenderingMode::Accelerated)
++            continue;
++        if (RefPtr canvas = dynamicDowncast<HTMLCanvasElement>(context->canvasBase()); canvas && context->needsPreparationForDisplay()) {
++            if (!context->isInPreparationForDisplayOrFlush())
++                canvas->document().addCanvasNeedingPreparationForDisplayOrFlush(context.get());
++            if (CheckedPtr renderer = canvas->renderBox())
++                renderer->contentChanged(ContentChangeType::CanvasPixels);
++        }
++#endif
++    }
++}
++
 +void CanvasRenderingContext2DBase::noticeLostContextsSummit()
 +{
 +    ASSERT(isMainThread());
@@ -50575,13 +50591,12 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..02f155f8c3479c50584e34dbcfa1d389
 +            noticeLostContextsOfThreadSummit();
 +        });
 +    }
-+}
+ }
 +#endif
-+
+ 
  bool CanvasRenderingContext2DBase::hasDrawableContent() const
  {
-     RefPtr canvas = dynamicDowncast<HTMLCanvasElement>(canvasBase());
-@@ -3387,6 +3617,9 @@ ExceptionOr<Ref<ImageData>> CanvasRenderingContext2DBase::getImageData(int sx, i
+@@ -3387,6 +3633,9 @@ ExceptionOr<Ref<ImageData>> CanvasRenderingContext2DBase::getImageData(int sx, i
              return imageData.releaseNonNull();
      }
  
@@ -50591,7 +50606,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..02f155f8c3479c50584e34dbcfa1d389
      RefPtr<ImageBuffer> buffer = protect(canvasBase())->makeRenderingResultsAvailable();
      if (!buffer)
          return ImageData::create(imageDataRect.width(), imageDataRect.height(), m_settings.colorSpace, settings);
-@@ -3849,6 +4082,33 @@ Ref<TextMetrics> CanvasRenderingContext2DBase::measureTextInternal(const TextRun
+@@ -3849,6 +4098,33 @@ Ref<TextMetrics> CanvasRenderingContext2DBase::measureTextInternal(const TextRun
      metrics->setActualBoundingBoxLeft(glyphOverflow.left - offset.x());
      metrics->setActualBoundingBoxRight(fontWidth + glyphOverflow.right + offset.x());
  
@@ -50625,7 +50640,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..02f155f8c3479c50584e34dbcfa1d389
      return metrics;
  }
  
-@@ -4234,6 +4494,11 @@ bool CanvasRenderingContext2DBase::ensureBackingStore()
+@@ -4234,6 +4510,11 @@ bool CanvasRenderingContext2DBase::ensureBackingStore()
  {
      if (m_hasCreatedImageBuffer)
          return true;
@@ -50637,7 +50652,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..02f155f8c3479c50584e34dbcfa1d389
      RefPtr buffer = allocateImageBuffer();
      if (!buffer)
          return false;
-@@ -4267,6 +4532,95 @@ ImageBuffer* CanvasRenderingContext2DBase::buffer() const
+@@ -4267,6 +4548,95 @@ ImageBuffer* CanvasRenderingContext2DBase::buffer() const
      return nullptr;
  }
  
@@ -50733,7 +50748,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..02f155f8c3479c50584e34dbcfa1d389
  RefPtr<ImageBuffer> CanvasRenderingContext2DBase::allocateImageBuffer() const
  {
      if (!protect(canvasBase())->validateArea())
-@@ -4275,6 +4629,10 @@ RefPtr<ImageBuffer> CanvasRenderingContext2DBase::allocateImageBuffer() const
+@@ -4275,6 +4645,10 @@ RefPtr<ImageBuffer> CanvasRenderingContext2DBase::allocateImageBuffer() const
      if (!scriptExecutionContext)
          return nullptr;
      RenderingMode renderingMode = !willReadFrequently() && protect(canvasBase())->shouldAccelerate() ? RenderingMode::Accelerated : RenderingMode::Unaccelerated;
@@ -114454,10 +114469,10 @@ index 68e3d190b6221c8097d2a5f8f9a1f5e97560106e..64a4ae2af0ab012be7ff335b86a12293
 +#endif // USE(COORDINATED_GRAPHICS) && USE(SKIA) && !USE(TEXTURE_MAPPER)
 diff --git a/Source/WebCore/platform/graphics/skia/SkiaCanvasRasterQueue.cpp b/Source/WebCore/platform/graphics/skia/SkiaCanvasRasterQueue.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..db2cdf4c2301a525bc5a6868bfa9aee2e0a75331
+index 0000000000000000000000000000000000000000..d8a82229b766895666a3036ce8a7622e1d4e5894
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/skia/SkiaCanvasRasterQueue.cpp
-@@ -0,0 +1,741 @@
+@@ -0,0 +1,749 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors.
 + *
@@ -114480,6 +114495,7 @@ index 0000000000000000000000000000000000000000..db2cdf4c2301a525bc5a6868bfa9aee2
 +
 +#if USE(SKIA) && USE(SUMMIT)
 +
++#include "CanvasBase.h"
 +#include "GLContext.h"
 +#include "GLFence.h"
 +#include "PlatformDisplay.h"
@@ -114584,8 +114600,15 @@ index 0000000000000000000000000000000000000000..db2cdf4c2301a525bc5a6868bfa9aee2
 +    // address of the one before.
 +    static NeverDestroyed<sk_sp<GrDirectContext>> s_lastContext;
 +    if (grContext && grContext != s_lastContext.get().get()) {
-+        if (s_lastContext.get())
++        if (s_lastContext.get()) {
 +            s_contextGeneration.fetch_add(1);
++            // A read on an offscreen canvas can be the first work after
++            // a reset. No compositor frame need follow it, so tell idle
++            // canvases too. The raster thread must not wait on the page.
++            RunLoop::mainSingleton().dispatch([] {
++                CanvasBase::noticeLostContexts2DSummit();
++            });
++        }
 +        s_lastContext.get() = sk_ref_sp(grContext);
 +    }
 +    return grContext;

@@ -349,6 +349,30 @@ WebGPU test and 1080p playback still worked, including after ending the GPU
 process. The denial check failed as expected with the normal policy,
 `=log`, and `=test` without the extra switch.
 
+**A reset between frames.** An unrelated offscreen read can be the first
+work to notice that the raster thread has replaced its context. The queue
+tells the page and workers about the reset without waiting for another
+frame. An idle 2D canvas can then send `contextlost` and `contextrestored`
+(#867). If a saved copy survived (#933), the canvas instead gives its layer
+a fresh texture. Reading a pixel from the saved copy does not check what
+the layer displayed.
+
+Repeat the device check with `SUMMIT_CANVAS_RASTER_LOSE_AFTER=40` in a
+fresh process for each case, with local 2D acceleration enabled.
+
+- Use [canvas-recovery.html](../tests/fixtures/gpu/canvas-recovery.html) and
+  `--raster-loss`. The page and a worker each restore an idle canvas.
+  A second canvas cancels restoration. The three rectangles should change
+  from red, red and blue to green, the page background and blue.
+- Set `SUMMIT_KEEP_STILL_CANVASES=1` and use
+  [canvas-still-loss.html](../tests/fixtures/canvas-still-loss.html) with
+  `--still-canvas`. The script checks the forced reset and samples the red
+  picture in the presented frame. The page checks readback and no events.
+
+On the Detachable, 063a60672 left the first page waiting until another
+repaint. On the second, a pixel read red but the picture disappeared.
+Both tests passed with the fix, with remote compositing off and on.
+
 With `SUMMIT_REQUIRE_WEB_USER` set, the renderer also leaves Media Kit
 add-on discovery to the first media type query. Check the spare before
 and after `video.canPlayType("audio/mp4")`. The first query can now pay

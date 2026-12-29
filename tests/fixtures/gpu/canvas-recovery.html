@@ -1,0 +1,105 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Waiting for canvases</title>
+<style>
+  body { margin: 0; background: #123; color: white; }
+  canvas { width: 240px; height: 160px; }
+</style>
+<canvas id="chart" width="720" height="480"></canvas>
+<canvas id="cancel" width="720" height="480"></canvas>
+<canvas id="local" width="720" height="480"></canvas>
+<button disabled>Drive raster queue</button>
+<pre></pre>
+<script>
+// In a fresh process with SUMMIT_CANVAS_RASTER_LOSE_AFTER=40, click
+// the button once ready. Only an unrelated, offscreen canvas does work.
+// The first red canvas should turn green, the second should clear and the
+// CPU canvas should stay blue. Also check an idle worker and cancellation.
+const state = window.recovery = { ready: false, events: {}, errors: [] };
+const button = document.querySelector("button");
+const show = () => document.querySelector("pre").textContent = JSON.stringify(state);
+function fail(message) {
+    state.errors.push(message);
+    document.title = "FAIL";
+    show();
+}
+function matches(context, expected) {
+    // Fingerprinting protection can change a colour channel by one.
+    const data = context.getImageData(80, 80, 1, 1).data;
+    return data.every((value, i) => Math.abs(value - expected[i]) <= 1);
+}
+const cpu = document.querySelector("#local").getContext("2d", { willReadFrequently: true });
+cpu.fillStyle = "blue";
+cpu.fillRect(0, 0, 720, 480);
+cpu.canvas.oncontextlost = cpu.canvas.oncontextrestored = event => fail("CPU canvas received " + event.type);
+
+function watch(canvas, cancel, send) {
+    const context = canvas.getContext("2d");
+    context.fillStyle = "red";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.translate(20, 30);
+    canvas.addEventListener("contextlost", event => {
+        if (cancel)
+            event.preventDefault();
+        send("lost", context.isContextLost() && event.cancelable && !event.bubbles);
+    });
+    canvas.addEventListener("contextrestored", () => {
+        const reset = !context.isContextLost() && context.getTransform().isIdentity
+            && context.fillStyle === "#000000" && matches(context, [0, 0, 0, 0]);
+        context.fillStyle = "lime";
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        send("restored", !cancel && reset && matches(context, [0, 255, 0, 255]));
+    });
+    send("ready", matches(context, [255, 0, 0, 255]));
+    return context;
+}
+
+const expected = {
+    chart: ["ready", "lost", "restored"],
+    cancel: ["ready", "lost"],
+    worker: ["ready", "lost", "restored"]
+};
+function record(name, event, ok) {
+    const events = state.events[name] ??= [];
+    if (!ok || event !== expected[name][events.length])
+        return fail(name + " failed at " + event);
+    events.push(event);
+    if (!state.ready && Object.keys(expected).every(key => state.events[key]?.length)) {
+        state.ready = true;
+        button.disabled = false;
+        if (!state.errors.length)
+            document.title = "Ready";
+    }
+    if (Object.keys(expected).every(key => state.events[key]?.length === expected[key].length)) {
+        setTimeout(() => {
+            if (!cancelled.isContextLost() || !matches(cpu, [0, 0, 255, 255]) || !matches(chart, [0, 255, 0, 255]))
+                return fail("unexpected final state");
+            if (!state.errors.length)
+                document.title = "PASS";
+        }, 500);
+    }
+    show();
+}
+
+const chart = watch(document.querySelector("#chart"), false, (...args) => record("chart", ...args));
+const cancelled = watch(document.querySelector("#cancel"), true, (...args) => record("cancel", ...args));
+const source = `${matches}
+const context = (${watch})(new OffscreenCanvas(720, 480), false, (...args) => postMessage(args));`;
+const url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
+const worker = new Worker(url);
+worker.onmessage = event => record("worker", ...event.data);
+worker.onerror = event => fail(event.message);
+URL.revokeObjectURL(url);
+
+button.onclick = () => {
+    button.disabled = true;
+    const driver = new OffscreenCanvas(512, 512).getContext("2d");
+    let i = 0;
+    const timer = setInterval(() => {
+        driver.fillRect(i, i, 32, 32);
+        driver.getImageData(i, i, 1, 1);
+        if (++i === 80)
+            clearInterval(timer);
+    }, 18);
+};
+</script>
