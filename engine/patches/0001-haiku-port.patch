@@ -51772,10 +51772,10 @@ index ea20bb59c81e9f33cae4b88b5cd022f851095863..4c4636709577fb551773da2b6386f8c3
      return nullptr;
 diff --git a/Source/WebCore/html/canvas/GPUCanvasContextDawn.cpp b/Source/WebCore/html/canvas/GPUCanvasContextDawn.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..d76a807cf43104462ef5699f8bae23caf562eef5
+index 0000000000000000000000000000000000000000..6b1ab9b8a844ce2a51a704e1d073b685a4906a42
 --- /dev/null
 +++ b/Source/WebCore/html/canvas/GPUCanvasContextDawn.cpp
-@@ -0,0 +1,371 @@
+@@ -0,0 +1,443 @@
 +/*
 + * Copyright (C) 2026 Haiku, Inc. All rights reserved.
 + *
@@ -51893,7 +51893,11 @@ index 0000000000000000000000000000000000000000..d76a807cf43104462ef5699f8bae23ca
 +
 +bool GPUCanvasContextDawn::isOpaque() const
 +{
++#if USE(SUMMIT)
++    return m_configuration && m_configuration->compositingAlphaMode == GPUCanvasAlphaMode::Opaque;
++#else
 +    return !m_configuration || m_configuration->compositingAlphaMode == GPUCanvasAlphaMode::Opaque;
++#endif
 +}
 +
 +static bool isSupportedContextFormat(GPUTextureFormat format)
@@ -51960,21 +51964,50 @@ index 0000000000000000000000000000000000000000..d76a807cf43104462ef5699f8bae23ca
 +        configuration.toneMapping,
 +        configuration.alphaMode,
 +    };
++#if USE(SUMMIT)
++    // A new opaque context is black even before getCurrentTexture().
++    m_compositingResultsNeedsUpdating = true;
++    willUpdateCanvasContents();
++#endif
 +    if (!dueToReshape)
 +        InspectorInstrumentation::didChangeGPUDeviceClientNodes(m_configuration->device);
 +    return { };
 +}
 +
++#if USE(SUMMIT)
++// The display image outlives the texture that supplied it. Replace it
++// on both sides of the connection when the drawing buffer is replaced,
++// even if the dimensions and configuration have not changed.
++void GPUCanvasContextDawn::replaceDrawingBufferSummit()
++{
++    ++m_displayGenerationSummit;
++    m_compositorIntegration->backing().configureRenderBuffers(m_width, m_height, AlphaPremultiplication::Premultiplied, isOpaque());
++    m_compositingResultsNeedsUpdating = true;
++    willUpdateCanvasContents();
++}
++
++RefPtr<NativeImage> GPUCanvasContextDawn::clearedImageSummit(const IntSize& size) const
++{
++    RefPtr buffer = ImageBuffer::create(size, RenderingMode::Unaccelerated, RenderingPurpose::Canvas, 1, colorSpace(), PixelFormat::BGRA8);
++    if (!buffer)
++        return nullptr;
++    if (isOpaque())
++        buffer->context().fillRect(FloatRect { { }, size }, Color::black);
++    return ImageBuffer::sinkIntoNativeImage(WTF::move(buffer));
++}
++#endif
++
 +void GPUCanvasContextDawn::unconfigure()
 +{
-+#if USE(SUMMIT)
-+    ++m_displayGenerationSummit;
-+#endif
 +    m_presentationContext->unconfigure();
 +    auto configuration = std::exchange(m_configuration, std::nullopt);
 +    if (RefPtr currentTexture = std::exchange(m_currentTexture, nullptr))
 +        currentTexture->destroy();
++#if USE(SUMMIT)
++    replaceDrawingBufferSummit();
++#else
 +    m_compositingResultsNeedsUpdating = false;
++#endif
 +    updateMemoryCost();
 +    if (configuration)
 +        InspectorInstrumentation::didChangeGPUDeviceClientNodes(configuration->device);
@@ -52000,8 +52033,13 @@ index 0000000000000000000000000000000000000000..d76a807cf43104462ef5699f8bae23ca
 +    auto newSize = canvasBase().size();
 +    auto newWidth = static_cast<GPUIntegerCoordinate>(newSize.width());
 +    auto newHeight = static_cast<GPUIntegerCoordinate>(newSize.height());
-+    if (m_width == newWidth && m_height == newHeight && !m_currentTexture)
++    if (m_width == newWidth && m_height == newHeight && !m_currentTexture) {
++#if USE(SUMMIT)
++        if (m_configuration)
++            replaceDrawingBufferSummit();
++#endif
 +        return;
++    }
 +
 +    m_width = newWidth;
 +    m_height = newHeight;
@@ -52047,6 +52085,16 @@ index 0000000000000000000000000000000000000000..d76a807cf43104462ef5699f8bae23ca
 +
 +void GPUCanvasContextDawn::prepareForDisplay()
 +{
++#if USE(SUMMIT)
++    if (m_compositingResultsNeedsUpdating && !m_currentTexture) {
++        // A null buffer would leave the previous layer contents in
++        // place. A single texel covers a solid colour at any size.
++        m_compositingResultsNeedsUpdating = false;
++        if (RefPtr image = clearedImageSummit({ 1, 1 }))
++            m_layerContentsDisplayDelegate->setDisplayBuffer(CoordinatedPlatformLayerBufferNativeImage::create(image.releaseNonNull(), nullptr));
++        return;
++    }
++#endif
 +    if (!m_configuration || !m_compositingResultsNeedsUpdating)
 +        return;
 +    m_compositingResultsNeedsUpdating = false;
@@ -52098,7 +52146,18 @@ index 0000000000000000000000000000000000000000..d76a807cf43104462ef5699f8bae23ca
 +    }
 +}
 +
++#if USE(SUMMIT)
 +RefPtr<NativeImage> GPUCanvasContextDawn::surfaceBufferToNativeImage(SurfaceBuffer sourceBuffer)
++{
++    if (RefPtr image = imageForReadSummit(sourceBuffer))
++        return image;
++    return clearedImageSummit(canvasBase().size());
++}
++
++RefPtr<NativeImage> GPUCanvasContextDawn::imageForReadSummit(SurfaceBuffer sourceBuffer)
++#else
++RefPtr<NativeImage> GPUCanvasContextDawn::surfaceBufferToNativeImage(SurfaceBuffer sourceBuffer)
++#endif
 +{
 +    // The drawing buffer is the frame being drawn: present it so that it can be read, as
 +    // toDataURL() and drawImage() of a canvas that was just drawn into must see it.
@@ -52118,7 +52177,16 @@ index 0000000000000000000000000000000000000000..d76a807cf43104462ef5699f8bae23ca
 +    RefPtr buffer = ImageBuffer::create(size, RenderingMode::Unaccelerated, RenderingPurpose::Canvas, 1, colorSpace(), PixelFormat::BGRA8, scriptExecutionContext->graphicsClient());
 +    if (!buffer)
 +        return nullptr;
++#if USE(SUMMIT)
++    // The destination is already transparent. Clear it directly when
++    // opaque, without allocating another image of the canvas size.
++    RefPtr image = imageForReadSummit(sourceBuffer);
++    if (!image && isOpaque())
++        buffer->context().fillRect(FloatRect { { }, size }, Color::black);
++    if (image) {
++#else
 +    if (RefPtr image = surfaceBufferToNativeImage(sourceBuffer)) {
++#endif
 +        auto& context = buffer->context();
 +        context.drawNativeImage(*image, FloatRect { { }, buffer->logicalSize() }, FloatRect { { }, image->size() }, { CompositeOperator::Copy });
 +    }
@@ -52131,6 +52199,10 @@ index 0000000000000000000000000000000000000000..d76a807cf43104462ef5699f8bae23ca
 +    RefPtr buffer = surfaceBufferToImageBuffer(SurfaceBuffer::DrawingBuffer);
 +    if (RefPtr currentTexture = std::exchange(m_currentTexture, nullptr))
 +        currentTexture->destroy();
++#if USE(SUMMIT)
++    if (buffer)
++        replaceDrawingBufferSummit();
++#endif
 +    return buffer;
 +}
 +
@@ -52149,10 +52221,10 @@ index 0000000000000000000000000000000000000000..d76a807cf43104462ef5699f8bae23ca
 +#endif // USE(DAWN)
 diff --git a/Source/WebCore/html/canvas/GPUCanvasContextDawn.h b/Source/WebCore/html/canvas/GPUCanvasContextDawn.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..fc6d9776a255838ac13059213714a41ac486ebac
+index 0000000000000000000000000000000000000000..d7ee9a41ced59e187c10b10cd80b8858a1a4b41a
 --- /dev/null
 +++ b/Source/WebCore/html/canvas/GPUCanvasContextDawn.h
-@@ -0,0 +1,120 @@
+@@ -0,0 +1,123 @@
 +/*
 + * Copyright (C) 2026 Haiku, Inc. All rights reserved.
 + *
@@ -52238,6 +52310,9 @@ index 0000000000000000000000000000000000000000..fc6d9776a255838ac13059213714a41a
 +    ExceptionOr<void> configure(GPUCanvasConfiguration&&, bool dueToReshape);
 +    void publishDisplayImage();
 +#if USE(SUMMIT)
++    void replaceDrawingBufferSummit();
++    RefPtr<NativeImage> imageForReadSummit(SurfaceBuffer);
++    RefPtr<NativeImage> clearedImageSummit(const IntSize&) const;
 +    uint64_t m_displayGenerationSummit { 0 };
 +#endif
 +    RefPtr<NativeImage> displayImage();

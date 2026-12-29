@@ -141,6 +141,15 @@ timing test and its limits.
 non-composited paint path read the same picture (`surfaceBufferToImageBuffer` /
 `surfaceBufferToNativeImage`, which first present a pending frame for the
 drawing buffer). `transferToImageBitmap()` of an OffscreenCanvas ends the frame.
+
+[Replacing the drawing buffer](https://www.w3.org/TR/webgpu/#canvas-context)
+also discards its display image, including when script assigns the
+current width or height again. A newly configured opaque canvas starts
+black. Premultiplied and unconfigured canvases are transparent. Transferring
+an OffscreenCanvas to an ImageBitmap leaves the transferred bitmap intact
+and replaces the canvas contents. Display, script reads and the GPU process
+agree on the replacement even if no further drawing occurs.
+
 `getPreferredCanvasFormat()` stays `bgra8unorm`, which is Skia's N32 order on
 x86_64 and arm64, so the common case is a plain row copy.
 

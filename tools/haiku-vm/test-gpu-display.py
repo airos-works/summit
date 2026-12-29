@@ -50,6 +50,10 @@ transparent pixels. Both checks can also use --require-shared-texture.
 For --webgpu-pixels, serve tests/fixtures/gpu/webgpu-pixels.html from
 localhost or HTTPS. Enable WebGPU and disable fingerprinting protection
 for the exact comparisons against the 2D readback of each format.
+For --webgpu-reset, serve tests/fixtures/gpu/webgpu-reset.html from
+localhost or HTTPS. Set SUMMIT_WEBGPU=1 and SUMMIT_FINGERPRINTING_PROTECTION=0
+in a fresh test profile. Use a 768 by 170 CSS pixel view or larger. Repeat
+with ?worker for OffscreenCanvas transfers and retained bitmaps.
 For --webgpu-frames, serve tests/fixtures/gpu/webgpu-frames.html from
 localhost or HTTPS and enable SUMMIT_WEBGPU=1. Add ?mixed to include
 WebGL in the same GPU process. Use a viewport at least 768 by 384. After
@@ -128,6 +132,8 @@ def check(options):
         fixture = 'worker-placeholder.html'
     elif options.webgpu_pixels:
         fixture = 'webgpu-pixels.html'
+    elif options.webgpu_reset:
+        fixture = 'webgpu-reset.html'
     elif options.webgpu_frames:
         fixture = 'webgpu-frames.html'
     elif options.webgl_retained:
@@ -163,6 +169,7 @@ def check(options):
         return result
 
     def wait_for(title, expected, stripes=None, native_grid=False):
+        titles = (title,) if isinstance(title, str) else title
         deadline = time.monotonic() + 25
         actual = []
         while time.monotonic() < deadline:
@@ -174,7 +181,7 @@ def check(options):
             tab = matches[0]
             if tab['title'].startswith('FAIL') or tab.get('loadOutcome') in ('failed', 'process-exited'):
                 raise SystemExit(f"Fixture failed in web process {tab['webProcess']}")
-            if tab['title'] == title and not tab['loading']:
+            if tab['title'] in titles and not tab['loading']:
                 if expected is None:
                     return tab
                 if native_grid and (tab['view']['width'] < 1024 or tab['view']['height'] < 512):
@@ -319,6 +326,29 @@ def check(options):
     if options.webgpu_pixels:
         page = wait_for('PASS', None)
         print(f"Web process {page['webProcess']} verified WebGPU channels with and without row padding")
+        return
+    if options.webgpu_reset:
+        page = wait_for(('Red', 'PASS'), None)
+        if 'worker' in parse_qs(urlsplit(page['url']).query, keep_blank_values=True):
+            if page['title'] != 'PASS':
+                raise SystemExit('The worker did not complete its transfers')
+            print(f"Web process {page['webProcess']} checked WebGPU worker resets and transfers")
+            return
+        if page['title'] != 'Red':
+            raise SystemExit('Reload webgpu-reset.html to start with the red frame')
+        if page['view']['width'] < 768 or page['view']['height'] < 170:
+            raise SystemExit('Use a viewport at least 768 by 170 CSS pixels')
+        probes = [(6, 6), (121, 6), (64, 64), (6, 121), (121, 121)]
+        positions = [(128 * index + x, y) for index in range(6) for x, y in probes]
+        background, black = (255, 0, 255), (0, 0, 0)
+        cleared = [background, black, background, black, background, background]
+        for title, colours in [('Red', [red] * 6), ('Cleared', cleared), ('PASS', [green] * 6)]:
+            shown = wait_for(title, [colour for colour in colours for _ in probes])
+            if (page['id'], page['webProcess']) != (shown['id'], shown['webProcess']):
+                raise SystemExit('The tab or web process changed')
+            if title != 'PASS':
+                call('evaluate', tab=page['id'], expression='document.querySelector("button").click()')
+        print(f"Web process {page['webProcess']} displayed six WebGPU canvases before and after reset")
         return
     if options.webgpu_frames:
         positions = [(256 * (i % 3) + x, 128 * (i // 3) + y)
@@ -715,6 +745,8 @@ if __name__ == '__main__':
                        help='check the worker canvas and the first and second drawImage copies')
     group.add_argument('--webgpu-pixels', action='store_true',
                        help='verify byte and half-float WebGPU readback with and without padding')
+    group.add_argument('--webgpu-reset', action='store_true',
+                       help='verify WebGPU buffer replacement and OffscreenCanvas transfers')
     group.add_argument('--webgpu-frames', action='store_true',
                        help='verify WebGPU formats, alpha modes and resize')
     group.add_argument('--webgl-retained', action='store_true',

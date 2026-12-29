@@ -1161,6 +1161,28 @@ CPU adds the web and GPU processes as a percentage of one core.
 | 1440p | Premultiplied | 23.6 | 23.7 | 69.0% | 60.8% |
 | 1440p | Opaque | 24.3 | 24.3 | 66.8% | 62.5% |
 
+**Replacing a WebGPU canvas buffer.** A resize to the same size or a
+second transfer of an OffscreenCanvas could return the previous picture.
+A fresh canvas could also leave the destination of a copy unchanged.
+The GPU process and the page now discard the old image on replacement.
+The compositor gets a solid texel for an empty buffer, and a read gets
+an image of the requested size with the configured alpha mode.
+
+Serve [webgpu-reset.html](../tests/fixtures/gpu/webgpu-reset.html) on
+localhost or HTTPS with WebGPU enabled and
+`SUMMIT_FINGERPRINTING_PROTECTION=0` in a test profile.
+Run `tools/haiku-vm/test-gpu-display.py --webgpu-reset`, then repeat
+with `?worker`. The page makes 270 pixel checks in three formats and
+two alpha modes. The device test samples the centres and corners before
+and after the reset and after drawing again. The worker makes 324 checks,
+including both transferred bitmaps. The test covers the first use,
+repeated unconfiguration, a change of alpha mode, and resizing before
+and after display.
+
+In the original reproducer 108 of 180 page checks and
+126 of 234 worker checks failed on the Detachable. All six canvases
+showed the old red frame.
+
 <a id="asynchronous-webgpu-display"></a>
 **Asynchronous WebGPU display.** Try `SUMMIT_WEBGPU_ASYNC_DISPLAY=1`
 in a new test profile. After the first frame a composited page can
