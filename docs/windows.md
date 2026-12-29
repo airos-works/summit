@@ -3375,6 +3375,50 @@ frame loss, seeking, canvas reads, resizing, sound sync, activity after
 closing the video and 125% and multiple-display presentation still need
 a browser session on the physical output.
 
+##### Full-size D3D11VA readback (#1343)
+
+On 29 December the same physical Intel UHD 8086:46d1 (31.0.101.4502,
+3840×2160 at 200%) ran the 180-frame H.264 2160p60 clip twice per mode.
+Full-size NV12 conversion now reads a CPU-readable D3D11 staging texture
+directly into the BGRA image. This saves an intermediate copy of both
+planes. The first automatic pass used 411,788 KiB private working set
+versus 423,256 KiB before. Reduced paint that keeps the original planes,
+P010 and the composited video path keep their existing handling.
+
+| DecoderBench, first / reopen | Readback + conversion (ms/frame) | Frames/s | CPU (s) | First frame (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Automatic before | 35.2 / 34.7 | 27.5 / 27.9 | 1.859 / 1.703 | 238 / 127 |
+| Automatic after | 35.2 / 33.6 | 27.6 / 28.9 | 1.719 / 1.656 | 155 / 92 |
+| Forced D3D11VA before | 34.8 / 32.5 | 27.9 / 29.7 | 1.938 / 1.656 | 175 / 132 |
+| Forced D3D11VA after | 31.9 / 32.0 | 30.3 / 30.3 | 1.656 / 1.672 | 153 / 92 |
+| Software before | 9.3 / 8.9 | 96.6 / 104.5 | 5.562 / 5.547 | 69 / 56 |
+| Software after | 9.0 / 9.0 | 104.3 / 104.0 | 5.547 / 5.734 | 58 / 58 |
+
+Automatic selected D3D11VA. All passes gave 570095576. In the four direct
+passes submission averaged 0.009–0.010 ms/frame, blocking `Map` 22.5–25.3 ms
+and libyuv 8.9–9.9 ms. For a separate diagnostic build, bracket
+`CopySubresourceRegion` with D3D11 timestamp queries inside one disjoint
+query per frame. Read them after unmapping, discarding disjoint samples.
+All 180 samples per pass were valid. GPU intervals averaged 15.17 / 14.83 ms
+automatic and 14.19 / 15.61 ms forced, within CPU waits of 24.26 / 23.65
+and 22.72 / 24.92 ms respectively. The wait includes the transfer and
+queued work such as decoding. Adding the GPU interval again double counts it.
+An earlier direct run gave 30.1 / 33.7 ms automatic and 33.9 / 34.5 ms
+forced overall. The timing varies and still exceeds 16.7 ms.
+
+Run `DecoderBench.exe clip.mp4 D3D11VA --verify --repeat` separately
+from timing. It compares every BGRA byte with the retained-plane path
+from the same decoded surface. Both passes matched on H.264 2160p and
+1080p, HEVC 1080p and HEVC Main 10 2160p (1,380 direct NV12 frames
+and 180 Main 10 controls). The earlier Main 10 GPU/software checksum
+difference and AV1 software fallback reproduced. Forced AV1 returned 8.
+
+The player translation unit compiled. These numbers cover DecoderBench
+only. Reopening the decoder does not exercise browser seeking. Browser
+startup, CPU, displayed drops, canvas, seek and A/V sync still need a
+physical test-profile run. On this visit only one output was attached,
+there was no audio output and an existing Summit session was left running.
+
 ##### Other decoder and scaling benchmarks
 
 To compare automatic selection with a forced device for a small clip,

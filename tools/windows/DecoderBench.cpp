@@ -36,7 +36,7 @@ struct Paint {
     bool eager = false;
 };
 
-static int measure(std::vector<uint8_t>& bytes, std::string_view required, VideoDevice& device, Paint paint)
+static int measure(std::vector<uint8_t>& bytes, std::string_view required, VideoDevice& device, Paint paint, bool verify)
 {
     MemoryInput reader;
     auto* format = reader.open(bytes);
@@ -53,13 +53,14 @@ static int measure(std::vector<uint8_t>& bytes, std::string_view required, Video
         return 5;
     auto release = [](AVPacket* p) { av_packet_free(&p); };
     std::unique_ptr<AVPacket, decltype(release)> packet(av_packet_alloc(), release);
-    VideoPicture pictures[2];
-    std::vector<uint8_t> output, scratch, full[2];
+    VideoPicture pictures[2], reference;
+    std::vector<uint8_t> output, scratch, full[2], expected;
     unsigned count = 0;
     uint64_t checksum = 0;
     const char* backend = "";
     const auto start = Clock::now();
     double firstMs = 0;
+    VideoPicture::Timing timing;
     Clock::duration conversion { };
     double cpu = cpuTime();
     while (true) {
@@ -86,10 +87,10 @@ static int measure(std::vector<uint8_t>& bytes, std::string_view required, Video
             auto before = Clock::now();
             // Keep the displayed frame alive while preparing the next one.
             auto& picture = pictures[paint.width && !paint.eager ? count % 2 : 0];
-            if (!picture.read(frame))
+            if (paint.width && !picture.read(frame))
                 return 10;
             if (!paint.width) {
-                if (!picture.copyBGRA(output))
+                if (!picture.readBGRA(frame, output, &timing))
                     return 10;
             } else if (paint.eager) {
                 auto& bgra = full[count % 2];
@@ -99,6 +100,15 @@ static int measure(std::vector<uint8_t>& bytes, std::string_view required, Video
             } else if (!picture.downsample(output, paint.width, paint.height, scratch))
                 return 13;
             conversion += Clock::now() - before;
+            if (verify) {
+                // Compare the same decoded surface, including padded 1080p
+                // textures. A sampled checksum can miss a chroma offset.
+                expected.resize(fullBytes);
+                if (!reference.read(frame) || !reference.copyBGRA(expected) || expected != output) {
+                    std::fprintf(stderr, "Readback mismatch on frame %u\n", count);
+                    return 14;
+                }
+            }
             if (!count)
                 firstMs = std::chrono::duration<double, std::milli>(Clock::now() - opening).count();
             for (size_t i = 0; i < output.size(); i += 4096)
@@ -116,6 +126,14 @@ static int measure(std::vector<uint8_t>& bytes, std::string_view required, Video
         elapsed, count / elapsed, cpuTime() - cpu, firstMs,
         std::chrono::duration<double, std::milli>(conversion).count() / (count ? count : 1),
         static_cast<unsigned long long>(checksum));
+    if (timing.frames)
+        std::printf("Direct NV12 (%u frames), ms/frame: %.3f copy submission, %.3f Map wait, %.3f conversion\n",
+            timing.frames, timing.submit / timing.frames, timing.wait / timing.frames, timing.convert / timing.frames);
+    if (verify) {
+        std::printf("Verified %u frames against retained planes (timings include verification)\n", count);
+        if (std::string_view(backend) == "D3D11VA" && stream->codecpar->codec_id == AV_CODEC_ID_H264 && !timing.frames)
+            return 15;
+    }
     // Keep the device and surfaces alive while sampling. The old page
     // walk stalled playback for up to a second with a CUDA context open.
     // Exclude this diagnostic from throughput and CPU time.
@@ -133,6 +151,9 @@ int main(int argc, char** argv)
     bool repeat = argc > 2 && !std::strcmp(argv[argc - 1], "--repeat");
     if (repeat)
         --argc;
+    bool verify = argc > 2 && !std::strcmp(argv[argc - 1], "--verify");
+    if (verify)
+        --argc;
     Paint paint;
     if (argc >= 5 && (!std::strcmp(argv[argc - 3], "--paint") || !std::strcmp(argv[argc - 3], "--eager"))) {
         auto size = [](std::string_view text) {
@@ -142,13 +163,13 @@ int main(int argc, char** argv)
             return result.ec == std::errc() && result.ptr == end && n > 0 && n <= 4096 ? n : 0;
         };
         paint = { size(argv[argc - 2]), size(argv[argc - 1]), !std::strcmp(argv[argc - 3], "--eager") };
-        if (paint.width < 2 || !paint.height || paint.width * paint.height > 2097152)
+        if (verify || paint.width < 2 || !paint.height || paint.width * paint.height > 2097152)
             return 2;
         argc -= 3;
     }
     if (argc < 2 || argc > 3) {
         std::fprintf(stderr, "Usage: DecoderBench.exe --adapters\n"
-            "       DecoderBench.exe clip [NVDEC|D3D11VA|software] [--paint W H|--eager W H] [--repeat]\n");
+            "       DecoderBench.exe clip [NVDEC|D3D11VA|software] [--paint W H|--eager W H|--verify] [--repeat]\n");
         return 2;
     }
     std::string_view required = argc == 3 ? argv[2] : "";
@@ -166,8 +187,8 @@ int main(int argc, char** argv)
     if (!input.seekg(0).read(reinterpret_cast<char*>(bytes.data()), size))
         return 2;
     VideoDevice device;
-    int result = measure(bytes, required, device, paint);
+    int result = measure(bytes, required, device, paint, verify);
     if (repeat && !result)
-        result = measure(bytes, required, device, paint);
+        result = measure(bytes, required, device, paint, verify);
     return result;
 }

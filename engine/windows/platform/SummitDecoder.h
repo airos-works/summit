@@ -59,16 +59,24 @@ private:
 // from GPU memory. Never keep a reference to a hardware surface.
 class VideoPicture {
 public:
-    VideoPicture() = default;
+    VideoPicture();
     VideoPicture(const VideoPicture&) = delete;
     VideoPicture& operator=(const VideoPicture&) = delete;
     ~VideoPicture();
+    struct Timing {
+        double submit { 0 }, wait { 0 }, convert { 0 }; // milliseconds
+        unsigned frames { 0 };
+    };
     bool read(const AVFrame&);
+    // One-shot full image. Use read() for retained planes and downsampling.
+    bool readBGRA(const AVFrame&, std::span<uint8_t>, Timing* = nullptr);
     bool copyBGRA(std::span<uint8_t>);
     bool downsample(std::span<uint8_t>, int width, int height, std::vector<uint8_t>&);
 
 private:
     bool rows(uint8_t*, int first, int count) const;
+    struct Readback;
+    std::unique_ptr<Readback> m_staging;
     AVFrame* m_pixels { nullptr };
     SwsContext* m_scale { nullptr };
     bool m_readback { false };

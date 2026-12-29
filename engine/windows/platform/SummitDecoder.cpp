@@ -386,14 +386,113 @@ const char* Decoder::backend() const
     }
 }
 
+static int colorMatrix(const AVFrame& input)
+{
+    return input.colorspace == AVCOL_SPC_BT709 ? SWS_CS_ITU709
+        : input.colorspace == AVCOL_SPC_BT2020_NCL ? SWS_CS_BT2020
+        : input.colorspace == AVCOL_SPC_UNSPECIFIED && input.height >= 720 ? SWS_CS_ITU709 : SWS_CS_ITU601;
+}
+
+static const auto& yuvConstants(int matrix, bool full)
+{
+    return matrix == SWS_CS_ITU709 ? (full ? libyuv::kYuvF709Constants : libyuv::kYuvH709Constants)
+        : matrix == SWS_CS_BT2020 ? (full ? libyuv::kYuvV2020Constants : libyuv::kYuv2020Constants)
+        : (full ? libyuv::kYuvJPEGConstants : libyuv::kYuvI601Constants);
+}
+
+// Full-resolution paint and repeated canvas reads consume BGRA immediately.
+// Convert straight from a read-only staging texture instead of copying both
+// NV12 planes to a second allocation first. Never retain a decoder surface.
+struct VideoPicture::Readback {
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> staging;
+
+    bool copy(const AVFrame& input, std::span<uint8_t> output, Timing* timing)
+    {
+        using Clock = std::chrono::steady_clock;
+        auto start = timing ? Clock::now() : Clock::time_point { };
+        auto* frames = reinterpret_cast<AVHWFramesContext*>(input.hw_frames_ctx->data);
+        auto* device = static_cast<AVD3D11VADeviceContext*>(frames->device_ctx->hwctx);
+        auto* source = reinterpret_cast<ID3D11Texture2D*>(input.data[0]);
+        D3D11_TEXTURE2D_DESC desc;
+        source->GetDesc(&desc);
+        if (desc.Format != DXGI_FORMAT_NV12 || frames->sw_format != AV_PIX_FMT_NV12
+            || desc.Width < static_cast<UINT>(input.width) || desc.Height < static_cast<UINT>(input.height))
+            return false;
+        if (staging) {
+            D3D11_TEXTURE2D_DESC previous;
+            staging->GetDesc(&previous);
+            Microsoft::WRL::ComPtr<ID3D11Device> owner;
+            staging->GetDevice(&owner);
+            if (owner.Get() != device->device || previous.Width != desc.Width || previous.Height != desc.Height)
+                staging.Reset();
+        }
+        if (!staging) {
+            desc.ArraySize = 1;
+            desc.BindFlags = desc.MiscFlags = 0;
+            desc.Usage = D3D11_USAGE_STAGING;
+            desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            if (FAILED(device->device->CreateTexture2D(&desc, nullptr, &staging)))
+                return false;
+        }
+        auto* context = device->device_context;
+        device->lock(device->lock_ctx);
+        context->CopySubresourceRegion(staging.Get(), 0, 0, 0, 0, source, static_cast<UINT>(reinterpret_cast<uintptr_t>(input.data[1])), nullptr);
+        auto submitted = timing ? Clock::now() : Clock::time_point { };
+        D3D11_MAPPED_SUBRESOURCE map;
+        if (FAILED(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &map))) {
+            device->unlock(device->lock_ctx);
+            return false;
+        }
+        device->unlock(device->lock_ctx);
+        auto mapped = timing ? Clock::now() : Clock::time_point { };
+        // The chroma plane follows the padded texture, not the visible crop.
+        auto* data = static_cast<const uint8_t*>(map.pData);
+        const auto& constants = yuvConstants(colorMatrix(input), input.color_range == AVCOL_RANGE_JPEG);
+        int result = libyuv::NV12ToARGBMatrix(data, map.RowPitch, data + static_cast<size_t>(map.RowPitch) * desc.Height, map.RowPitch,
+            output.data(), input.width * 4, &constants, input.width, input.height);
+        auto converted = timing ? Clock::now() : Clock::time_point { };
+        device->lock(device->lock_ctx);
+        context->Unmap(staging.Get(), 0);
+        device->unlock(device->lock_ctx);
+        if (timing) {
+            timing->submit += std::chrono::duration<double, std::milli>(submitted - start).count();
+            timing->wait += std::chrono::duration<double, std::milli>(mapped - submitted).count();
+            timing->convert += std::chrono::duration<double, std::milli>(converted - mapped).count();
+            ++timing->frames;
+        }
+        return !result;
+    }
+};
+
+VideoPicture::VideoPicture() = default;
+
 VideoPicture::~VideoPicture()
 {
     sws_freeContext(m_scale);
     av_frame_free(&m_pixels);
 }
 
+bool VideoPicture::readBGRA(const AVFrame& input, std::span<uint8_t> output, Timing* timing)
+{
+    if (input.width <= 0 || input.height <= 0 || input.width > 16384 || input.height > 16384
+        || int64_t(input.width) * input.height > Decoder::maxPixels
+        || output.size() < static_cast<size_t>(input.width) * input.height * 4)
+        return false;
+    if (input.format == AV_PIX_FMT_D3D11 && input.hw_frames_ctx && input.data[0]) {
+        if (!m_staging)
+            m_staging = std::make_unique<Readback>();
+        if (m_staging->copy(input, output, timing)) {
+            av_frame_free(&m_pixels);
+            m_readback = false;
+            return true;
+        }
+    }
+    return read(input) && copyBGRA(output);
+}
+
 bool VideoPicture::read(const AVFrame& input)
 {
+    m_staging.reset();
     if (input.width <= 0 || input.height <= 0 || input.width > 16384 || input.height > 16384
         || int64_t(input.width) * input.height > Decoder::maxPixels)
         return false;
@@ -414,9 +513,7 @@ bool VideoPicture::read(const AVFrame& input)
         if (av_frame_ref(m_pixels, &input) < 0)
             return false;
     }
-    m_matrix = input.colorspace == AVCOL_SPC_BT709 ? SWS_CS_ITU709
-        : input.colorspace == AVCOL_SPC_BT2020_NCL ? SWS_CS_BT2020
-        : input.colorspace == AVCOL_SPC_UNSPECIFIED && input.height >= 720 ? SWS_CS_ITU709 : SWS_CS_ITU601;
+    m_matrix = colorMatrix(input);
     m_full = input.color_range == AVCOL_RANGE_JPEG || m_pixels->format == AV_PIX_FMT_YUVJ420P;
     return true;
 }
@@ -436,9 +533,7 @@ bool VideoPicture::rows(uint8_t* output, int first, int count) const
     // Convert the common layouts directly into Skia's output allocation.
     // ARGB is packed as BGRA bytes on little-endian Windows. libyuv selects
     // SIMD kernels for the CPU at runtime and is already used by libavif.
-    const auto& constants = m_matrix == SWS_CS_ITU709 ? (m_full ? libyuv::kYuvF709Constants : libyuv::kYuvH709Constants)
-        : m_matrix == SWS_CS_BT2020 ? (m_full ? libyuv::kYuvV2020Constants : libyuv::kYuv2020Constants)
-        : (m_full ? libyuv::kYuvJPEGConstants : libyuv::kYuvI601Constants);
+    const auto& constants = yuvConstants(m_matrix, m_full);
     // P010 stores the significant bits high, planar 10-bit stores them
     // low. These libyuv paths take strides in samples for 16-bit inputs.
     if (frame->format == AV_PIX_FMT_P010LE)

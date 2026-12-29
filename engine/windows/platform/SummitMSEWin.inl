@@ -405,7 +405,7 @@ public:
         if (!m_converting)
             m_converting = std::make_unique<SummitMedia::VideoPicture>();
         sk_sp<SkImage> picture, paintImage;
-        if (wantsPixels && (!m_converting->read(frame) || !prepareImages({ frame.width, frame.height }, picture, paintImage)))
+        if (wantsPixels && !prepareImages(frame, picture, paintImage))
             return false;
         while (current(generation) && m_ready) {
             double rate = m_clock.rate();
@@ -542,8 +542,9 @@ private:
         return m_image;
     }
 
-    bool prepareImages(IntSize input, sk_sp<SkImage>& full, sk_sp<SkImage>& paint)
+    bool prepareImages(const AVFrame& frame, sk_sp<SkImage>& full, sk_sp<SkImage>& paint)
     {
+        IntSize input { frame.width, frame.height };
         IntSize size;
         bool defer;
         {
@@ -560,16 +561,27 @@ private:
         else
             m_paintPixels = { };
 
-        // For stable reductions convert just the rows needed for display.
-        // Publish the CPU planes alongside them for full-resolution reads.
-        if (!dst.empty() && defer && m_converting->downsample(dst, size.width(), size.height(), m_scratch)) {
-            paint = SkImages::RasterFromData(imageInfo(size), m_paintPixels[slot], size.width() * 4);
-            if (paint) {
-                m_pixels = { };
-                return true;
+        // Only a reduced paint needs to keep the original planes for later.
+        if (dst.empty() || !defer) {
+            auto format = imageInfo(input);
+            auto pixels = buffer(m_pixels[slot], format.computeMinByteSize());
+            if (pixels.empty() || !m_converting->readBGRA(frame, pixels))
+                return false;
+            full = SkImages::RasterFromData(format, m_pixels[slot], format.minRowBytes());
+        } else {
+            if (!m_converting->read(frame))
+                return false;
+            // For stable reductions convert just the rows needed for display.
+            // Publish the CPU planes alongside them for full-resolution reads.
+            if (m_converting->downsample(dst, size.width(), size.height(), m_scratch)) {
+                paint = SkImages::RasterFromData(imageInfo(size), m_paintPixels[slot], size.width() * 4);
+                if (paint) {
+                    m_pixels = { };
+                    return true;
+                }
             }
+            full = convert(*m_converting, input, m_pixels[slot]);
         }
-        full = convert(*m_converting, input, m_pixels[slot]);
         if (!full || dst.empty())
             return !!full;
         SkPixmap original(imageInfo(input), m_pixels[slot]->data(), input.width() * 4);
