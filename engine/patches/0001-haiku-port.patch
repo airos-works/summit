@@ -169751,7 +169751,7 @@ index a2a4fe5806c50cb8e0380482048e2d3675f0ee6e..734dadb01bfc7617e0aa58247a0ba169
              if (clampedScrollOffset != scrollOffset)
                  scrollToOffset(clampedScrollOffset);
 diff --git a/Source/WebCore/rendering/RenderListItem.cpp b/Source/WebCore/rendering/RenderListItem.cpp
-index ae0799ebee2b35618609589c291343c66cdc017e..2da307c08278ba06fce46921d0da2a371c0481bb 100644
+index ae0799ebee2b35618609589c291343c66cdc017e..4b27df88794eac4a7da80b8ddb8f5af340fa8948 100644
 --- a/Source/WebCore/rendering/RenderListItem.cpp
 +++ b/Source/WebCore/rendering/RenderListItem.cpp
 @@ -31,6 +31,9 @@
@@ -169878,6 +169878,29 @@ index ae0799ebee2b35618609589c291343c66cdc017e..2da307c08278ba06fce46921d0da2a37
  }
  
  void RenderListItem::placeOutsideMarker(RenderBlockFlow& marker)
+@@ -1010,7 +1059,22 @@ ListMarkerTextContent listMarkerTextContent(const Style::ComputedStyle& markerSt
+         },
+         [&](const auto& counterStyle) {
+             auto counter = listItem.document().counterStyleRegistry().resolvedCounterStyle(counterStyle);
++#if USE(SUMMIT)
++            // A single cyclic symbol with automatic range and no padding
++            // represents every integer, including zero and negative values.
++            // Like string markers, it need not subscribe to renumbering.
++            auto representation = [&]() -> RefPtr<StringImpl> {
++                if (counter->system() == CSSCounterStyleDescriptors::System::Cyclic && counter->symbols().size() == 1
++                    && counter->ranges().isEmpty() && !counter->pad().m_padMinimumLength) {
++                    if (auto* symbol = counter->symbols().first().text.impl())
++                        return symbol;
++                }
++                return counter->text(listItem.value(), markerStyle.writingMode());
++            }();
++            auto text = makeString(counter->prefix().text, representation);
++#else
+             auto text = makeString(counter->prefix().text, counter->text(listItem.value(), markerStyle.writingMode()));
++#endif
+             return ListMarkerTextContent { .textWithSuffix = makeString(text, counter->suffix().text), .textWithoutSuffixLength = text.length() };
+         }
+     );
 diff --git a/Source/WebCore/rendering/RenderListItem.h b/Source/WebCore/rendering/RenderListItem.h
 index c3a11c42e06e06b7e4614fa1b058e9c24b446163..958ff9e0488735e81abab363c52709ba02cd4043 100644
 --- a/Source/WebCore/rendering/RenderListItem.h

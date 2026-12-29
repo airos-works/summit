@@ -1,5 +1,26 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 29 December 2026 — List edits and counter styles
+
+A cyclic counter with one symbol, automatic range and no padding has the
+same representation at every ordinal. The marker can use the symbol
+directly, retaining the prefix and suffix. Numbered markers, explicit
+ranges, padding and generated counters still resolve the ordinal when
+needed. The rendering test mixes bullets and numbers, changes a marker
+type, and adds and removes items in both counting directions.
+
+[Moving 600 items](../tools/bench/pages/list-edits.html) from a rendered
+list to a fragment and back made the cost of renumbering visible.
+In 30 alternating pairs of fresh Linux x86-64 WPE browsers, mean main-thread
+CPU time for the move and style read fell from 184.7 to 20.1 ms for disc
+markers, 190.7 to 20.3 ms for square, and 178.5 to 20.6 ms for a custom
+single symbol. All three improved in every pair. Decimal (338.8 to
+340.8 ms) and alternating symbols (253.4 to 257.8 ms) were within one
+paired standard error. Each browser supplied the median of nine repetitions
+after warmup. These are timings for this operation on a shared host.
+The page itself shows elapsed time. The CPU measurements used the same
+code with performance marks around the move and style read.
+
 ## 29 December 2026 — Combined Speedometer 3.1 comparisons
 
 Each pair ran two fresh Linux x86-64 WPE browsers sequentially.
