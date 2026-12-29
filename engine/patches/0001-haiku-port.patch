@@ -180851,10 +180851,10 @@ index 62f5f4a92f6f4bda7121828b57d4423beedf32d9..0adcddbeb2ae342576e0f5fbbcc3eb90
  void GPUProcess::stopRunLoop()
 diff --git a/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.cpp b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..479efe90b9484a913472b1f6ea51c3121c3801a1
+index 0000000000000000000000000000000000000000..6980d67dfa0a248f75c61e341634aa525b2b55e6
 --- /dev/null
 +++ b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.cpp
-@@ -0,0 +1,1092 @@
+@@ -0,0 +1,1109 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "RemoteCompositorHaiku.h"
@@ -181103,13 +181103,16 @@ index 0000000000000000000000000000000000000000..479efe90b9484a913472b1f6ea51c312
 +// SUMMIT_TEST_GPU_COMPOSITOR_LOSS_MODE: "painted" after that frame was drawn;
 +// "repeat" at every compositor's Nth frame; "refuse" and no compositor gets a
 +// context after that; else once.
-+enum class TestLossHaiku : uint8_t { Once, Painted, Repeat, Refuse };
++// "hardware" repeats on hardware contexts only.
++enum class TestLossHaiku : uint8_t { Once, Painted, Repeat, Refuse, Hardware };
 +static TestLossHaiku testLossModeHaiku()
 +{
 +    static const TestLossHaiku mode = [] {
 +        const char* value = getenv("SUMMIT_TEST_GPU_COMPOSITOR_LOSS_MODE");
 +        if (value && !strcmp(value, "painted"))
 +            return TestLossHaiku::Painted;
++        if (value && !strcmp(value, "hardware"))
++            return TestLossHaiku::Hardware;
 +        if (value && !strcmp(value, "repeat"))
 +            return TestLossHaiku::Repeat;
 +        if (value && !strcmp(value, "refuse"))
@@ -181133,7 +181136,11 @@ index 0000000000000000000000000000000000000000..479efe90b9484a913472b1f6ea51c312
 +    }();
 +    if (afterFrames <= 0 || !m_context || painted != (testLossModeHaiku() == TestLossHaiku::Painted) || ++m_testFrames != static_cast<unsigned>(afterFrames))
 +        return;
-+    if (s_testedLossHaiku.exchange(true) && testLossModeHaiku() != TestLossHaiku::Repeat)
++    if (testLossModeHaiku() == TestLossHaiku::Hardware) {
++        const char* renderer = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
++        if (renderer && (strstr(renderer, "llvmpipe") || strstr(renderer, "softpipe") || strstr(renderer, "swrast")))
++            return;
++    } else if (s_testedLossHaiku.exchange(true) && testLossModeHaiku() != TestLossHaiku::Repeat)
 +        return;
 +    WTFLogAlways("Summit GPU compositor test: context lost at frame %u", m_testFrames);
 +    m_context->resourceState().markLost();
@@ -181180,8 +181187,14 @@ index 0000000000000000000000000000000000000000..479efe90b9484a913472b1f6ea51c312
 +    if (!ends)
 +        return;
 +    callOnMainRunLoop([weakConnection = m_gpuConnectionToWebProcess] {
-+        if (RefPtr connection = weakConnection.get())
-+            protect(connection->gpuProcess().parentProcessConnection())->send(Messages::GPUProcessProxy::ProcessIsReadyToExit(), 0);
++        if (RefPtr connection = weakConnection.get()) {
++            auto parent = protect(connection->gpuProcess().parentProcessConnection());
++            const char* software = getenv("LIBGL_ALWAYS_SOFTWARE");
++            if (software && !strcmp(software, "1"))
++                parent->send(Messages::GPUProcessProxy::ProcessIsReadyToExit(), 0);
++            else
++                parent->send(Messages::GPUProcessProxy::CompositorDeviceLostSummit(), 0);
++        }
 +    });
 +}
 +
@@ -181193,9 +181206,13 @@ index 0000000000000000000000000000000000000000..479efe90b9484a913472b1f6ea51c312
 +        // In a new share group when the last one was lost.
 +        if (!testRefusesContextsHaiku())
 +            m_context = GLContext::createOffscreen(*display);
-+        if (m_context && m_context->makeContextCurrent())
++        if (m_context && m_context->makeContextCurrent()) {
++            if (const char* value = getenv("SUMMIT_GPU_DISPLAY_TRACE"); value && !strcmp(value, "1")) {
++                if (auto* renderer = reinterpret_cast<const char*>(glGetString(GL_RENDERER)))
++                    WTFLogAlways("Summit GPU compositor: GL renderer %s", renderer);
++            }
 +            m_textureMapper = TextureMapper::create();
-+        else
++        } else
 +            m_context = nullptr;
 +    }
 +    if (!m_context)
@@ -289852,7 +289869,7 @@ index 0000000000000000000000000000000000000000..718b44ab4704b55a54e421da66f9ac63
 +// extension's background page, popups and other extension pages.
 +#include "ExtensionWebViewWPE.h"
 diff --git a/Source/WebKit/UIProcess/GPU/GPUProcessProxy.cpp b/Source/WebKit/UIProcess/GPU/GPUProcessProxy.cpp
-index 433323448347c15dfdd83064f1fec8989aa1a699..2010214e6b5aae397c4d0b912d84642ed4ef294d 100644
+index 433323448347c15dfdd83064f1fec8989aa1a699..b51d08b2c60a45ec634132a8f4783bd41b59c7b6 100644
 --- a/Source/WebKit/UIProcess/GPU/GPUProcessProxy.cpp
 +++ b/Source/WebKit/UIProcess/GPU/GPUProcessProxy.cpp
 @@ -25,6 +25,10 @@
@@ -289866,7 +289883,19 @@ index 433323448347c15dfdd83064f1fec8989aa1a699..2010214e6b5aae397c4d0b912d84642e
  #include <wtf/Borrow.h>
  
  #if ENABLE(GPU_PROCESS)
-@@ -239,6 +243,14 @@ GPUProcessProxy::GPUProcessProxy()
+@@ -57,6 +61,11 @@
+ #include <WebCore/MockRealtimeMediaSourceCenter.h>
+ #include <WebCore/ScreenProperties.h>
+ #include <algorithm>
++#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
++#include <cstdlib>
++#include <cstring>
++#include <wtf/MonotonicTime.h>
++#endif
+ #include <wtf/CompletionHandler.h>
+ #include <wtf/LogInitialization.h>
+ #include <wtf/MachSendRight.h>
+@@ -239,6 +248,14 @@ GPUProcessProxy::GPUProcessProxy()
  
      platformInitializeGPUProcessParameters(parameters);
  
@@ -289881,10 +289910,36 @@ index 433323448347c15dfdd83064f1fec8989aa1a699..2010214e6b5aae397c4d0b912d84642e
  #if PLATFORM(COCOA)
      m_hasSentGPUToolsSandboxExtensions = !parameters.gpuToolsExtensionHandles.isEmpty();
  #endif
-@@ -569,6 +581,15 @@ void GPUProcessProxy::getLaunchOptions(ProcessLauncher::LaunchOptions& launchOpt
+@@ -565,10 +582,41 @@ void GPUProcessProxy::tabCaptureDidEnd(TabCaptureWindowIdentifier identifier, Ta
+ }
+ #endif
+ 
++#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
++// Two newly created compositors have failed in one GPU process. The
++// replacement can try Mesa's software driver before the page resorts
++// to local GL. Only the next launch during recovery gets the override.
++static MonotonicTime softwareRetryRequestedSummit;
++
++void GPUProcessProxy::compositorDeviceLostSummit()
++{
++    ASSERT(RunLoop::isMain());
++    if (singleton() == this) {
++        const char* value = std::getenv("SUMMIT_GPU_PROCESS_SOFTWARE_RETRY");
++        if (value && !std::strcmp(value, "1"))
++            softwareRetryRequestedSummit = MonotonicTime::now();
++    }
++    processIsReadyToExit();
++}
++#endif
++
+ void GPUProcessProxy::getLaunchOptions(ProcessLauncher::LaunchOptions& launchOptions)
  {
      launchOptions.processType = ProcessLauncher::ProcessType::GPU;
      AuxiliaryProcessProxy::getLaunchOptions(launchOptions);
++#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
++    if (auto requested = std::exchange(softwareRetryRequestedSummit, MonotonicTime { }); requested && MonotonicTime::now() - requested < 5_s)
++        launchOptions.extraInitializationData.set("software-compositor-retry"_s, "1"_s);
++#endif
 +#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
 +    // The GPU process accepts shader programs from web content (#475).
 +    for (Ref pool : WebProcessPool::allProcessPools()) {
@@ -289897,7 +289952,7 @@ index 433323448347c15dfdd83064f1fec8989aa1a699..2010214e6b5aae397c4d0b912d84642e
  }
  
  void GPUProcessProxy::connectionWillOpen(IPC::Connection&)
-@@ -659,13 +680,24 @@ void GPUProcessProxy::gpuProcessExited(ProcessTerminationReason reason)
+@@ -659,13 +707,24 @@ void GPUProcessProxy::gpuProcessExited(ProcessTerminationReason reason)
          DisplayCaptureSessionManager::singleton().tabCaptureDidEnd(identifier, consumerIdentifier);
  #endif
  
@@ -289923,7 +289978,7 @@ index 433323448347c15dfdd83064f1fec8989aa1a699..2010214e6b5aae397c4d0b912d84642e
  
  void GPUProcessProxy::processIsReadyToExit()
 diff --git a/Source/WebKit/UIProcess/GPU/GPUProcessProxy.h b/Source/WebKit/UIProcess/GPU/GPUProcessProxy.h
-index e1f00edcd6eea961d1deaa9880ec78af1199e2c9..3755d64571470cd7422018eb4c191ba19e08e3bb 100644
+index e1f00edcd6eea961d1deaa9880ec78af1199e2c9..f8e694e7f437c27350ba3ccb692301345af67547 100644
 --- a/Source/WebKit/UIProcess/GPU/GPUProcessProxy.h
 +++ b/Source/WebKit/UIProcess/GPU/GPUProcessProxy.h
 @@ -32,6 +32,12 @@
@@ -289939,9 +289994,13 @@ index e1f00edcd6eea961d1deaa9880ec78af1199e2c9..3755d64571470cd7422018eb4c191ba1
  #include <WebCore/ColorSpace.h>
  #include "RemoteSnapshotIdentifier.h"
  #include "TabCaptureWindowConsumerIdentifier.h"
-@@ -266,6 +272,10 @@ private:
+@@ -265,7 +271,14 @@ private:
+     void didBecomeUnresponsive() final;
  
      void terminateWebProcess(WebCore::ProcessIdentifier, IPC::MessageName);
++#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
++    void compositorDeviceLostSummit();
++#endif
      void processIsReadyToExit();
 +#if USE(SUMMIT) && OS(ANDROID) && ENABLE(WEBGL)
 +    void directCanvasFrameSummit(WebCore::ProcessIdentifier, RemoteGraphicsContextGLIdentifier, uint64_t version, uint64_t bufferID, std::optional<RefPtr<AHardwareBuffer>>&&, WebCore::IntSize, bool isOpaque, UnixFileDescriptor&&);
@@ -289950,7 +290009,7 @@ index e1f00edcd6eea961d1deaa9880ec78af1199e2c9..3755d64571470cd7422018eb4c191ba1
      void shutdownPreventingScopeCountDidChange(RefCounterEvent);
      void terminateIdleProcess();
  
-@@ -302,6 +312,9 @@ private:
+@@ -302,6 +315,9 @@ private:
      RefPtr<ProcessThrottler::Activity> m_activityFromWebProcesses;
      ShutdownPreventingScopeCounter m_shutdownPreventingScopeCounter;
      bool m_needsIdleExitCheck { false };
@@ -289961,10 +290020,10 @@ index e1f00edcd6eea961d1deaa9880ec78af1199e2c9..3755d64571470cd7422018eb4c191ba1
      bool m_useMockCaptureDevices { false };
      WebCore::IntDegrees m_orientation { 0 };
 diff --git a/Source/WebKit/UIProcess/GPU/GPUProcessProxy.messages.in b/Source/WebKit/UIProcess/GPU/GPUProcessProxy.messages.in
-index bd8a4954d69043f08225bccb2bad0b7505bcdac6..0f0aa38bbd9db6d12b9dad495e5388832dc5cac6 100644
+index bd8a4954d69043f08225bccb2bad0b7505bcdac6..593fc2735dc37c460444b8580b92fad03d0950f2 100644
 --- a/Source/WebKit/UIProcess/GPU/GPUProcessProxy.messages.in
 +++ b/Source/WebKit/UIProcess/GPU/GPUProcessProxy.messages.in
-@@ -56,6 +56,11 @@ messages -> GPUProcessProxy {
+@@ -56,6 +56,14 @@ messages -> GPUProcessProxy {
      TabCaptureDidEnd(WebKit::TabCaptureWindowIdentifier identifier, WebKit::TabCaptureWindowConsumerIdentifier consumerIdentifier)
  #endif
  
@@ -289973,6 +290032,9 @@ index bd8a4954d69043f08225bccb2bad0b7505bcdac6..0f0aa38bbd9db6d12b9dad495e538883
 +    DirectCanvasGoneSummit(WebCore::ProcessIdentifier process, WebKit::RemoteGraphicsContextGLIdentifier context)
 +#endif
 +
++#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
++    CompositorDeviceLostSummit()
++#endif
      ProcessIsReadyToExit()
      TerminateWebProcess(WebCore::ProcessIdentifier webProcessIdentifier, enum:uint16_t IPC::MessageName invalidMessageName)
  }
@@ -292289,10 +292351,10 @@ index 0000000000000000000000000000000000000000..bb0afae84f73ddb004c9beabdf0704e8
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/Launcher/haiku/ProcessLauncherHaiku.cpp b/Source/WebKit/UIProcess/Launcher/haiku/ProcessLauncherHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..54dbd186070e8a17ac99a0490a3401a293935e08
+index 0000000000000000000000000000000000000000..4a3066c6695d52b84ce46e6474fd2f62037876c5
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Launcher/haiku/ProcessLauncherHaiku.cpp
-@@ -0,0 +1,317 @@
+@@ -0,0 +1,333 @@
 +/*
 + *  Copyright (C) 2019 Haiku, Inc.
 + *
@@ -292566,16 +292628,32 @@ index 0000000000000000000000000000000000000000..54dbd186070e8a17ac99a0490a3401a2
 +    // load_image() returns once the new team has loaded its libraries, a
 +    // third of a second for a web process: not on the main thread, and not
 +    // one launch after another.
++#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && ENABLE(GPU_PROCESS)
++    bool softwareRetry = m_launchOptions.processType == ProcessType::GPU
++        && m_launchOptions.extraInitializationData.get<HashTranslatorASCIILiteral>("software-compositor-retry"_s) == "1"_s;
++#endif
 +    ++pendingProcessLaunches;
 +    Thread::create("WebKit process launcher"_s, [protectedThis = Ref { *this }, executable = makeUTF8CString(executable), processIdentifier = m_launchOptions.processIdentifier.toUInt64(),
 +        failForTesting = m_launchOptions.shouldMakeProcessLaunchFailForTesting, client = WTF::move(sockets.client), server = WTF::move(sockets.server),
++#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && ENABLE(GPU_PROCESS)
++        softwareRetry,
++#endif
 +        arguments = WTF::move(arguments)] mutable {
 +        const char* name = strrchr(executable.legacyCStringPointer(), '/');
 +        name = name ? name + 1 : executable.legacyCStringPointer();
 +        SUMMIT_STARTUP_TRACE("launching %s", name);
++        auto environment = childEnvironmentOverrides();
++#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && ENABLE(GPU_PROCESS)
++        if (softwareRetry) {
++            // Mesa reads this when it first loads. Never change the
++            // browser environment or another child's choice of driver.
++            environment.emplace_back("LIBGL_ALWAYS_SOFTWARE=1");
++            WTFLogAlways("Summit compositor: trying software GL in the replacement GPU process");
++        }
++#endif
 +        auto result = failForTesting
 +            ? HaikuProcessResult { 0, ENOENT }
-+            : spawnHaikuProcess(executable.legacyCStringPointer(), processIdentifier, client.value(), arguments, childEnvironmentOverrides());
++            : spawnHaikuProcess(executable.legacyCStringPointer(), processIdentifier, client.value(), arguments, environment);
 +        SUMMIT_STARTUP_TRACE("%s team %d has loaded its libraries", name, static_cast<int>(result.process));
 +        client = { };
 +        if (result.error) {

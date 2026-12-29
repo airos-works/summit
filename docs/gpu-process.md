@@ -1842,13 +1842,60 @@ target with an older frame in it.
   the page gets another web process. If that fails too, the page gets one.
 - `SUMMIT_TEST_GPU_COMPOSITOR_LOSS_AFTER_FRAMES=N` loses the contexts at a
   compositor's Nth frame, `SUMMIT_TEST_GPU_COMPOSITOR_LOSS_MODE` says how
-  (`painted`, `repeat`, `refuse`; else once).
+  (`painted`, `repeat`, `refuse` or `hardware`, otherwise once).
 
-In the air/OS VM all four modes end with the page identical to the last pixel,
+In the air/OS VM the original four modes end with every pixel matching,
 with canvases and images and with four paused videos: about 0.3 s after one
 loss, and in the web process after three. WebGL pages go on, and so do a kill,
 a freeze of 25 s and hidden tabs. A real reset of a GPU is not tested: the
 test marks the context as lost.
+
+**Retrying the compositor with software GL.** With
+`SUMMIT_GPU_PROCESS_SOFTWARE_RETRY=1` on air/OS, a GPU process that
+cannot recover its compositor requests software rendering for its
+replacement. The browser passes `LIBGL_ALWAYS_SOFTWARE=1` only to
+the next GPU process launched within five seconds. It leaves the
+browser and web processes alone. The choice applies to Mesa GL for
+that whole GPU process, including WebGL. It does not switch Dawn's
+Vulkan device. Some Mesa builds may lack a software driver. A further
+compositor failure can still lead to composition in the web process.
+
+Use a fresh test instance on a hardware driver, enable
+`SUMMIT_GPU_PROCESS_COMPOSITING=1` and `SUMMIT_GPU_DISPLAY_TRACE=1`,
+then add these settings.
+
+```sh
+export SUMMIT_GPU_PROCESS_SOFTWARE_RETRY=1
+export SUMMIT_TEST_GPU_COMPOSITOR_LOSS_AFTER_FRAMES=50
+export SUMMIT_TEST_GPU_COMPOSITOR_LOSS_MODE=hardware
+```
+
+Open [frame-wait.html](../tests/fixtures/gpu/frame-wait.html) in a
+visible tab, leave it animating and run
+`tools/haiku-vm/test-gpu-display.py --frame-wait software`.
+The test mode marks hardware contexts lost and spares software
+contexts. The check requires a hardware renderer followed by a
+software renderer, no local GL display, matching losses and restores,
+responsive timers and the final green and yellow pictures. Repeat with
+`?v1`, `?cpu` and, on localhost or HTTPS with `SUMMIT_WEBGPU=1`, `?gpu`.
+
+To verify the driver, check `Summit GPU compositor: GL renderer` in
+the trace. Summit can select Iris on i915 automatically. For the
+bundled Zink driver on the Detachable set this before launch.
+
+```sh
+export __EGL_VENDOR_LIBRARY_FILENAMES=/boot/system/lib/summit-webkit/mesa/egl_vendor.d/50_mesa.json
+```
+
+On the Intel Detachable the eight cases on Iris and Zink passed
+with graphics device access denied to the web processes. The
+replacement used llvmpipe. The original web process kept drawing
+without loading Mesa. The longest frame gaps were 251–267 ms.
+Ending that replacement in a separate test brought back the original
+hardware driver. A single context loss stayed in the original GPU
+process. With `repeat` or `refuse` the forced failure also affects
+software GL, exercising the existing fallback to the web process.
+These tests simulate context loss.
 
 **Keeping page timers running during a stalled GPU frame**
 

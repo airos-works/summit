@@ -115,6 +115,10 @@ animate just the canvas. With &resize, let the picture stop moving.
 Pause the GPU process and resize the window once during the pause.
 Keep at least 610 by 236 CSS pixels. With the remote canvas experiment, use ?2d
 for an accelerated canvas. Each run needs a fresh test instance.
+For --frame-wait software, enable SUMMIT_GPU_PROCESS_SOFTWARE_RETRY=1,
+SUMMIT_TEST_GPU_COMPOSITOR_LOSS_AFTER_FRAMES=50 and
+SUMMIT_TEST_GPU_COMPOSITOR_LOSS_MODE=hardware. Start the same visible
+page on a hardware driver and leave it drawing. Omit &resize.
 For --frame-transport, open tests/fixtures/gpu/frame-transport.html?check
 in a view at least 630 by 470 CSS pixels. With remote compositing and
 SUMMIT_GPU_DISPLAY_TRACE=1, add --require-frame-stream. Repeat in
@@ -674,26 +678,50 @@ def check(options):
             reply = call('evaluate', tab=page['id'], expression=expression)
             return json.loads(text_of(reply))['value']
 
+        software = options.frame_wait == 'software'
+        if software:
+            marker = 'Summit GPU compositor: GL renderer '
+            deadline = time.monotonic() + 15
+
+            def is_software(name):
+                return any(driver in name for driver in ('llvmpipe', 'softpipe', 'swrast'))
+
+            while True:
+                trace = text_of(call('logs', filter=marker))
+                renderers = [line.split(marker, 1)[1] for line in trace.splitlines() if marker in line]
+                if len(renderers) >= 2 and not is_software(renderers[0]) and is_software(renderers[-1]):
+                    break
+                if time.monotonic() >= deadline:
+                    raise SystemExit(f'Expected hardware and then software GL, saw {renderers}')
+                time.sleep(.2)
+            check_display(page['webProcess'], 0)
         before = stats('window.timing')
         time.sleep(.65)
         after = stats('finish()')
         if after['frames'] <= before['frames'] or after['ticks'] <= before['ticks']:
             raise SystemExit(f'Animation and timers must resume, got {after}')
-        if after['frameGap'] < 4000 or after['timerGap'] > 1000:
-            raise SystemExit(f'Expected a long frame gap and responsive page timers, got {after}')
+        if after['timerGap'] > 1000 or (not software and after['frameGap'] < 4000):
+            raise SystemExit(f'Unexpected timer or frame gap in {options.frame_wait} test, got {after}')
         params = parse_qs(urlsplit(page['url']).query, keep_blank_values=True)
         if 'resize' in params and not after['resized']:
             raise SystemExit('Resize the test window while the GPU process is paused')
         restart = options.frame_wait == 'restart'
-        losses = int(restart and 'cpu' not in params)
-        if after['lost'] != losses or after['restored'] != losses:
-            raise SystemExit(f'Expected {losses} GPU loss and restore pairs, got {after}')
+        expected_losses = (int(restart and 'cpu' not in params),)
+        if software and 'cpu' not in params:
+            # A second context can be created between the first reset and
+            # the exit of the GPU process. It also needs a matching restore.
+            expected_losses = (1, 2)
+        if after['lost'] != after['restored'] or after['lost'] not in expected_losses:
+            raise SystemExit(f'Unexpected GPU loss and restore counts, got {after}')
         positions = [(left + x, y) for left in (12, 314) for x in (18, 123, 247) for y in (39, 118, 201)]
         shown = wait_for('Timing complete', [(0, 255, 0)] * 9 + [(255, 255, 0)] * 9)
         if (shown['id'], shown['webProcess']) != (page['id'], page['webProcess']):
             raise SystemExit('The tab or web process changed')
-        for marker, expected in [('deferred a rendering update', True),
-                                 ('timed out waiting for a GPU frame', restart)]:
+        markers = [('deferred a rendering update', True), ('timed out waiting for a GPU frame', restart)]
+        if software:
+            markers = [('trying software GL in the replacement GPU process', True),
+                       ('compositing in the web process from now on', False)]
+        for marker, expected in markers:
             found = marker in text_of(call('logs', filter=marker))
             if found != expected:
                 raise SystemExit(f'Expected {marker!r} in the GPU trace to be {expected}')
@@ -950,7 +978,7 @@ if __name__ == '__main__':
                        help='check the old and new positions of layers read back in rectangles')
     group.add_argument('--svg-text', action='store_true',
                        help='check text in SVG images after drawing one as a pattern')
-    group.add_argument('--frame-wait', choices=('pause', 'restart'),
+    group.add_argument('--frame-wait', choices=('pause', 'restart', 'software'),
                        help='check timers, context recovery and display after a GPU interruption')
     group.add_argument('--frame-transport', action='store_true',
                        help='check moving layers, repaints and reuse of resized pixel buffers')
