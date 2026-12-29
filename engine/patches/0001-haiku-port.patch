@@ -47974,7 +47974,7 @@ index cc3d5d80a5b71f4e5a650878d09d83e009b90385..54fad283691a4ef6a072202a1bdc8817
  
      RefPtr<ImageBuffer> createImageForNoiseInjection() const;
 diff --git a/Source/WebCore/html/CanvasNoiseInjection.cpp b/Source/WebCore/html/CanvasNoiseInjection.cpp
-index 274533fc3f655fae29037fa92b23fa517a78971a..6ceb2804ab13fa917fe03b45cd7fea7a7f8feb72 100644
+index 274533fc3f655fae29037fa92b23fa517a78971a..4b32b8e088b49cf1a8a5624247064ee8fbd3ce85 100644
 --- a/Source/WebCore/html/CanvasNoiseInjection.cpp
 +++ b/Source/WebCore/html/CanvasNoiseInjection.cpp
 @@ -25,12 +25,18 @@
@@ -48042,14 +48042,15 @@ index 274533fc3f655fae29037fa92b23fa517a78971a..6ceb2804ab13fa917fe03b45cd7fea7a
  bool CanvasNoiseInjection::postProcessPixelBufferResults(PixelBuffer& pixelBuffer, NoiseInjectionHashSalt salt) const
  {
      ASSERT(pixelBuffer.format().pixelFormat == PixelFormat::RGBA8);
-@@ -259,7 +304,30 @@ bool CanvasNoiseInjection::postProcessPixelBufferResults(PixelBuffer& pixelBuffe
+@@ -259,7 +304,37 @@ bool CanvasNoiseInjection::postProcessPixelBufferResults(PixelBuffer& pixelBuffe
      if (!salt)
          return false;
  
 +#if USE(SUMMIT)
 +    const size_t width = pixelBuffer.size().width();
 +    const size_t height = pixelBuffer.size().height();
-+    const bool canSkipFlatPixels = width && height && bytes.size_bytes() == width * height * bytesPerPixel;
++    const bool canSkipFlatPixels = width && height && width <= bytes.size_bytes() / bytesPerPixel / height
++        && bytes.size_bytes() == width * height * bytesPerPixel;
 +    size_t column = 0;
 +    size_t row = 0;
 +#endif
@@ -48063,6 +48064,12 @@ index 274533fc3f655fae29037fa92b23fa517a78971a..6ceb2804ab13fa917fe03b45cd7fea7a
 +            i += (CanvasNoisePixelsSummit::runLength - 1) * bytesPerPixel;
 +            continue;
 +        }
++        if (canSkipFlatPixels && (wasPixelBufferModified || bytes[i + 3]) && CanvasNoisePixelsSummit::unchangedColumns(bytes, i, column, width)) {
++            wasPixelBufferModified = true;
++            column += CanvasNoisePixelsSummit::columnCount;
++            i += (CanvasNoisePixelsSummit::columnCount - 1) * bytesPerPixel;
++            continue;
++        }
 +        const size_t x = column;
 +        const size_t y = row;
 +        if (++column == width) {
@@ -48073,12 +48080,20 @@ index 274533fc3f655fae29037fa92b23fa517a78971a..6ceb2804ab13fa917fe03b45cd7fea7a
          auto& redChannel = bytes[i];
          auto& greenChannel = bytes[i + 1];
          auto& blueChannel = bytes[i + 2];
-@@ -269,6 +337,13 @@ bool CanvasNoiseInjection::postProcessPixelBufferResults(PixelBuffer& pixelBuffe
+@@ -269,6 +344,21 @@ bool CanvasNoiseInjection::postProcessPixelBufferResults(PixelBuffer& pixelBuffe
          if (!alphaChannel)
              continue;
  
 +#if USE(SUMMIT)
-+        if (canSkipFlatPixels && keepsColorUnderNoise(bytes, i, x, y, width, height)) {
++#if defined(__SSE2__) || defined(_M_X64)
++        // Keep the scalar loop until it requests a writeback. Only
++        // then is testing all four pairs at once equivalent also for
++        // that flag. Leave edges and short rows to boundingNeighbors.
++        bool usePairs = wasPixelBufferModified && canSkipFlatPixels && x && x + 2 < width && y && y + 1 < height;
++#else
++        constexpr bool usePairs = false;
++#endif
++        if (!usePairs && canSkipFlatPixels && keepsColorUnderNoise(bytes, i, x, y, width, height)) {
 +            wasPixelBufferModified = true;
 +            continue;
 +        }
@@ -48087,7 +48102,23 @@ index 274533fc3f655fae29037fa92b23fa517a78971a..6ceb2804ab13fa917fe03b45cd7fea7a
          const auto clampedColorComponentOffset = [](int colorComponentOffset, int originalComponentValue, int minValue, int maxValue) {
              if (originalComponentValue > maxValue)
                  maxValue = 255;
-@@ -320,4 +395,89 @@ bool CanvasNoiseInjection::postProcessPixelBufferResults(PixelBuffer& pixelBuffe
+@@ -283,7 +373,15 @@ bool CanvasNoiseInjection::postProcessPixelBufferResults(PixelBuffer& pixelBuffe
+ 
+         std::array<int, 4> lowerBoundColor { 0, 0, 0, 0 };
+         std::array<int, 4> upperBoundColor { 255, 255, 255, 255 };
++#if USE(SUMMIT) && (defined(__SSE2__) || defined(_M_X64))
++        auto [neighborColor1, neighborColor2] = usePairs
++            ? CanvasNoisePixelsSummit::nearbyBounds(&bytes[i], width * bytesPerPixel)
++            : boundingNeighbors(i, bytes, pixelBuffer.size());
++        if (usePairs && neighborColor1 == neighborColor2)
++            continue;
++#else
+         auto [neighborColor1, neighborColor2] = boundingNeighbors(i, bytes, pixelBuffer.size());
++#endif
+ 
+         // +/- 1 is roughly ~0.5% of the 255 max value.
+         // +/- 3 is roughly ~1% of the 255 max value.
+@@ -320,4 +418,89 @@ bool CanvasNoiseInjection::postProcessPixelBufferResults(PixelBuffer& pixelBuffe
      return wasPixelBufferModified;
  }
  
@@ -48233,20 +48264,25 @@ index 1de8219c9339288b672bb418e419aebde17ce893..571f69fdc34e6d46c20e145ae3d186ae
      IntRect m_postProcessDirtyRect;
 diff --git a/Source/WebCore/html/CanvasNoisePixelsSummit.h b/Source/WebCore/html/CanvasNoisePixelsSummit.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..3740cc2dcf51cf37963f416c648c430f5848c9ef
+index 0000000000000000000000000000000000000000..06d6bc8fe1014392869eb34c545b6312a45bc462
 --- /dev/null
 +++ b/Source/WebCore/html/CanvasNoisePixelsSummit.h
-@@ -0,0 +1,31 @@
+@@ -0,0 +1,116 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
 +
 +#if USE(SUMMIT)
 +
++#include <array>
++#include <bit>
 +#include <cstddef>
 +#include <cstdint>
 +#include <cstring>
 +#include <span>
++#if defined(__SSE2__) || defined(_M_X64)
++#include <emmintrin.h>
++#endif
 +
 +namespace WebCore::CanvasNoisePixelsSummit {
 +
@@ -48264,6 +48300,86 @@ index 0000000000000000000000000000000000000000..3740cc2dcf51cf37963f416c648c430f
 +        return false;
 +    return !std::memcmp(&bytes[index - bytesPerPixel], &bytes[index], length);
 +}
++
++// Consecutive columns can be flat vertically, as in a horizontal
++// gradient. Both adjacent rows must be present in the live buffer.
++inline constexpr size_t columnCount = 8;
++inline bool unchangedColumns(std::span<const uint8_t> bytes, size_t index, size_t column, size_t width)
++{
++    constexpr size_t length = columnCount * 4;
++    if (column >= width || width - column <= columnCount || width > bytes.size() / 4)
++        return false;
++    const size_t rowBytes = width * 4;
++    if (index < rowBytes || index > bytes.size() - rowBytes || bytes.size() - rowBytes - index < length)
++        return false;
++    return !std::memcmp(&bytes[index - rowBytes], &bytes[index], length)
++        && !std::memcmp(&bytes[index], &bytes[index + rowBytes], length);
++}
++
++#if defined(__SSE2__) || defined(_M_X64)
++using Bounds = std::pair<std::array<int, 4>, std::array<int, 4>>;
++
++// Four pairs in the scalar search order. The middle pixel is bounded
++// first from the sides, then vertically and then diagonally. Each lane
++// is one RGBA pixel. Loads start one pixel to the left and end two to
++// the right, including on the rows above and below.
++inline Bounds nearbyBounds(const uint8_t* pixel, size_t rowBytes)
++{
++    auto read = [](const uint8_t* start) {
++        return _mm_loadu_si128(reinterpret_cast<const __m128i*>(start - 4));
++    };
++    auto replaceFirst = [](__m128i four, __m128i first) {
++        return _mm_castps_si128(_mm_move_ss(_mm_castsi128_ps(four), _mm_castsi128_ps(first)));
++    };
++    auto delta = [](__m128i a, __m128i b) {
++        return _mm_sub_epi8(_mm_max_epu8(a, b), _mm_min_epu8(a, b));
++    };
++    auto within = [](__m128i differences, int8_t limit) {
++        auto excess = _mm_subs_epu8(differences, _mm_set1_epi8(limit));
++        return _mm_cmpeq_epi32(excess, _mm_setzero_si128());
++    };
++    auto color = [](const uint8_t* p) -> std::array<int, 4> { return { p[0], p[1], p[2], p[3] }; };
++    auto middle = read(pixel);
++    auto current = _mm_shuffle_epi32(middle, _MM_SHUFFLE(1, 1, 1, 1));
++    auto first = replaceFirst(_mm_shuffle_epi32(read(pixel - rowBytes), _MM_SHUFFLE(2, 0, 1, 3)), middle);
++    auto second = replaceFirst(_mm_shuffle_epi32(read(pixel + rowBytes), _MM_SHUFFLE(0, 2, 1, 3)), _mm_srli_si128(middle, 8));
++    auto fromFirst = delta(first, current);
++    auto fromSecond = delta(second, current);
++    auto related = _mm_or_si128(within(fromFirst, 8), within(fromSecond, 8));
++    auto differences = delta(first, second);
++    if (_mm_movemask_epi8(within(_mm_max_epu8(differences, _mm_max_epu8(fromFirst, fromSecond)), 1)))
++        return { color(pixel), color(pixel) };
++
++    // A pair replaces the previous one only when all four channel
++    // differences are strictly smaller. One zero locks in that pair.
++    constexpr Bounds unrestricted { { 0, 0, 0, 0 }, { 255, 255, 255, 255 } };
++    int candidates = _mm_movemask_epi8(related) & ~_mm_movemask_epi8(_mm_cmpeq_epi8(differences, _mm_set1_epi8(-1)));
++    candidates &= candidates >> 1;
++    candidates &= candidates >> 2;
++    candidates &= 0x1111;
++    if (!candidates)
++        return unrestricted;
++
++    // Only the low bit of each four-bit group remains. An equal
++    // pair of bounding colours always gives the centre's own colour.
++    auto chosen = std::countr_zero(static_cast<unsigned>(candidates)) / 4;
++    auto locked = _mm_movemask_epi8(_mm_cmpeq_epi8(differences, _mm_setzero_si128()));
++    if (!(locked & (0xf << (chosen * 4))) && (candidates & (candidates - 1))) {
++        alignas(16) std::array<uint8_t, 16> d;
++        _mm_store_si128(reinterpret_cast<__m128i*>(d.data()), differences);
++        for (int next = chosen + 1; next < 4; ++next) {
++            auto k = 4 * next;
++            auto b = 4 * chosen;
++            if ((candidates & (1 << k)) && d[k] < d[b] && d[k + 1] < d[b + 1] && d[k + 2] < d[b + 2] && d[k + 3] < d[b + 3])
++                chosen = next;
++        }
++    }
++    if (((locked >> (4 * chosen)) & 0xf) == 0xf)
++        return { color(pixel), color(pixel) };
++    size_t offset = std::array<size_t, 4> { 4, rowBytes, rowBytes + 4, rowBytes - 4 }[static_cast<unsigned>(chosen)];
++    return { color(pixel - offset), color(pixel + offset) };
++}
++#endif
 +
 +} // namespace WebCore::CanvasNoisePixelsSummit
 +

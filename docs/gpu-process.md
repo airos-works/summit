@@ -432,6 +432,35 @@ needed `SUMMIT_CANVAS_DAMAGE_COALESCING=0` to pass the repaint check.
 With coalescing off on both builds, a separate trial gave 2.29 ms
 and 4.32 ms for the first two patterns with the faster scan.
 
+For a horizontal gradient, eight adjacent pixels can each match the
+pixels immediately above and below. Check both rows against the current
+row before skipping these columns. The check uses the live pixels, so
+a change on the preceding row still counts.
+
+On SSE2, after the first writeback request, compare the four opposing
+pairs of neighbours at once for interior pixels. Select the bounds
+in the original order, preserving strict comparisons on every channel.
+The first and last rows, the ends of each row and other CPUs use the
+scalar search. The salt, hash and clamping rules are unchanged.
+
+Repeating the same three four-second measurements with the normal
+protection and damage settings gave these medians in ms per frame.
+
+| Pattern | Horizontal runs | With columns and paired comparisons |
+| --- | ---: | ---: |
+| Solid | 2.51 | 2.33 |
+| Bars | 4.39 | 3.61 |
+| Gradient | 6.78 | 2.45 |
+| Detail | 25.40 | 21.98 |
+
+Detail went from 39.0 to 44.5 fps. The other three stayed near 60.
+The device passed the repaint checks on the page and worker with
+the local and remote compositors. The engine test also compares the
+paired search against a scalar reference on 240,000 neighbourhoods.
+A separate device check ran the complete pixel loop with WebKit's
+hash on 30,842,966 pixels. The output bytes and the decision to
+write them back matched the original scalar loop in every case.
+
 **A reset during a pixel read.** The raster task that notices a lost
 context can itself be a read. If the context cannot be made current or
 Skia fails to copy the requested rows, clear the entire destination.
