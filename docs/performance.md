@@ -1,5 +1,36 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 29 December 2026 — Counting style updates and wrapped boxes
+
+With `SUMMIT_MARK_CPU_TRACE=1`, [mark-cpu.py](../tools/bench/mark-cpu.py)
+reports five more counters by suite. The CSV keeps them by measured
+step. Counts are differences between boundary marks and exclude gaps
+between steps. Older recordings leave unavailable columns blank.
+
+| CSV field | What advances the counter |
+| --- | --- |
+| `invalidation_queries` | A rule set is tested against an element during style invalidation. |
+| `invalidation_triggers` | The query leads to an invalidation call after accounting for negation. |
+| `partial_style_updates` | The per-element match result cache allows a subset of properties to be applied. |
+| `direct_svg_updates` | The subset is applied through the SVG presentation setters. |
+| `continued_inline_boxes` | An inline box continues onto a new line and is included in the reservation. |
+
+The existing `direct_svg_hits` field counts a different path through
+the matched declarations cache. Adding updates to that field would
+make the reported partial hit rate misleading.
+
+Four ten-iteration profiles on Linux x86-64 WPE averaged 14,133
+invalidation queries per iteration. Only 2,666 triggered invalidation.
+The stock chart accounted for 3,155 of the 3,180 partial style
+updates, including all 3,022 direct SVG updates. Of the 2,840
+continuation boxes, 2,144 were in Editor-TipTap and 416 in
+Perf-Dashboard. These are work counts. They do not measure time saved.
+
+The [parser tests](../tests/test_mark_cpu.py) exercise old and new
+records, mixed versions, decreasing counters, gaps and inconsistent
+subtotals. Replaying four ten-iteration logs across three format
+versions preserved every previously recorded field in 4,640 steps.
+
 ## 29 December 2026 — Updating SVG presentation attributes
 
 WebKit can reuse an element's matched declarations after an attribute
