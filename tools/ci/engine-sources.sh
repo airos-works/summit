@@ -46,6 +46,7 @@ git apply --whitespace=nowarn \
     --include='Source/bmalloc/*' \
     --include='Source/JavaScriptCore/yarr/*.h' \
     --include='Source/WebCore/contentextensions/*' \
+    --include='Source/WebKit/GPUProcess/graphics/WorkerWebGLFrameBudgetSummit.h' \
     --include='Source/WebKit/Shared/haiku/ReadbackRowsHaiku.h' \
     --include='Source/WebKit/UIProcess/Extensions/haiku/WebExtensionCRXHaiku.*' \
     --include='Source/WebKit/UIProcess/Extensions/haiku/WebExtensionDeclarativeNetRequestRulesHaiku.*' \

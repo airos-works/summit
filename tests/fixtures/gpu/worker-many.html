@@ -1,0 +1,150 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Starting workers</title>
+<style>
+body { margin: 0; background: black; color: white }
+main { display: grid; grid-template-columns: repeat(3, 300px) }
+canvas { display: block; width: 300px; height: 162px }
+</style>
+<main></main>
+<pre></pre>
+<script>
+// Three workers each publish three independent WebGL canvases. Keep the
+// main thread in one task while they advance, then close the middle
+// worker. Read the previously published frames before yielding. Both
+// script and the compositor must receive frame 24 after the page resumes.
+function bands(index, frame) {
+    return [
+        [(frame * 13 + 27 * index) & 255, (index * 33 + 17) & 255, (frame * 44 + 110) & 255],
+        [(index * 21 + 179) & 255, (frame * 19 + 39) & 255, (index * 13 + 88) & 255]
+    ];
+}
+function painter() {
+    const entries = [];
+    let frame = 0;
+    function paint() {
+        ++frame;
+        for (const {gl, index} of entries) {
+            const [top, bottom] = bands(index, frame);
+            if (gl.isContextLost())
+                throw new Error('Lost context ' + index);
+            const width = gl.drawingBufferWidth, height = gl.drawingBufferHeight;
+            gl.disable(gl.SCISSOR_TEST);
+            gl.clearColor(...bottom.map(v => v / 255), 1);
+            gl.clear(gl.COLOR_BUFFER_BIT);
+            gl.enable(gl.SCISSOR_TEST);
+            gl.scissor(0, height >> 1, width, height - (height >> 1));
+            gl.clearColor(...top.map(v => v / 255), 1);
+            gl.clear(gl.COLOR_BUFFER_BIT);
+            if (gl.getError())
+                throw new Error('Drawing failed on canvas ' + index);
+        }
+        if (frame === 14 || frame === 24) {
+            requestAnimationFrame(() => {
+                postMessage(frame);
+                if (frame === 24 && entries[0].index === 3)
+                    close();
+            });
+        } else
+            requestAnimationFrame(paint);
+    }
+    onmessage = event => {
+        if (event.data === 'advance')
+            return paint();
+        for (const {canvas, index} of event.data) {
+            const gl = canvas.getContext(index % 2 ? 'webgl' : 'webgl2', {
+                alpha: index % 4 !== 3, antialias: false, premultipliedAlpha: index % 3 !== 2
+            });
+            if (!gl)
+                throw new Error('Missing WebGL context ' + index);
+            gl.pixelStorei(gl.PACK_ALIGNMENT, 8);
+            if (index % 2 === 0) {
+                gl.pixelStorei(gl.PACK_ROW_LENGTH, 4100);
+                gl.pixelStorei(gl.PACK_SKIP_PIXELS, 3);
+            }
+            entries.push({gl, index});
+        }
+        requestAnimationFrame(paint);
+    };
+}
+const state = window.many = {frames: [], checks: 0, errors: []};
+const requested = Number(new URLSearchParams(location.search).get('width'));
+const width = [515, 1619, 2051].includes(requested) ? requested : 515;
+const height = Math.round(width * 0.54);
+const canvases = [], workers = [];
+const source = bands.toString() + '\n(' + painter.toString() + ')()';
+const url = URL.createObjectURL(new Blob([source], {type: 'text/javascript'}));
+function status(title) {
+    document.title = state.errors.length ? 'FAIL' : title;
+    document.querySelector('pre').textContent = JSON.stringify(state);
+}
+function fail(error) {
+    state.errors.push(String(error));
+    status('FAIL');
+}
+function capture(frame) {
+    const copy = document.createElement('canvas');
+    copy.width = canvases.length;
+    copy.height = 2;
+    const ctx = copy.getContext('2d', {willReadFrequently: true});
+    for (const [i, canvas] of canvases.entries()) {
+        if (canvas.width !== width || canvas.height !== height)
+            throw new Error('Wrong size on canvas ' + i);
+        const colors = bands(i, frame);
+        for (let row = 0; row < 2; ++row) {
+            for (let n = 0; n < 3; ++n) {
+                const x = Math.floor(width * (n + 0.5) / 3);
+                const y = Math.floor(height * (0.25 + 0.5 * row));
+                ctx.clearRect(i, row, 1, 1);
+                ctx.drawImage(canvas, x, y, 1, 1, i, row, 1, 1);
+                const pixel = ctx.getImageData(i, row, 1, 1).data;
+                if ([...colors[row], 255].some((v, k) => Math.abs(pixel[k] - v) > 1))
+                    throw new Error('Canvas ' + i + ' frame ' + frame + ' row ' + row +
+                        ' got ' + Array.from(pixel) + ' expected ' + colors[row]);
+                ++state.checks;
+            }
+        }
+    }
+    state.frames.push(frame);
+}
+const tick = () => new Promise(resolve => requestAnimationFrame(resolve));
+let replies = 0;
+async function receive(frame) {
+    if (frame !== (state.frames.length ? 24 : 14))
+        throw new Error('Unexpected worker frame ' + frame);
+    if (++replies !== workers.length)
+        return;
+    replies = 0;
+    await tick();
+    await tick();
+    if (frame === 14) {
+        for (const worker of workers)
+            worker.postMessage('advance');
+        const end = performance.now() + 310;
+        while (performance.now() < end) { }
+        capture(frame);
+        status('Drawing');
+    } else {
+        await tick();
+        capture(frame);
+        status('PASS');
+    }
+}
+for (let w = 0; w < 3; ++w) {
+    const worker = new Worker(url);
+    worker.onmessage = event => receive(event.data).catch(fail);
+    worker.onerror = event => fail(event.message);
+    workers.push(worker);
+    const items = [];
+    for (let j = 0; j < 3; ++j) {
+        const index = canvases.length;
+        const canvas = document.querySelector('main').appendChild(document.createElement('canvas'));
+        canvas.width = width;
+        canvas.height = height;
+        canvases.push(canvas);
+        items.push({index, canvas: canvas.transferControlToOffscreen()});
+    }
+    worker.postMessage(items, items.map(item => item.canvas));
+}
+URL.revokeObjectURL(url);
+</script>

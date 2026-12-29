@@ -140,6 +140,10 @@ add_executable(engine_canvas_display_tests ${SUMMIT}/tests/EngineCanvasDisplayPi
 target_include_directories(engine_canvas_display_tests PRIVATE ${CMAKE_SOURCE_DIR} ${WEBKIT}/Source/WebCore/platform/graphics)
 add_test(NAME engine_canvas_display COMMAND engine_canvas_display_tests)
 
+add_executable(engine_worker_webgl_tests ${SUMMIT}/tests/EngineWorkerWebGLFrames.cpp)
+target_include_directories(engine_worker_webgl_tests PRIVATE ${CMAKE_SOURCE_DIR} ${WEBKIT}/Source/WebKit/GPUProcess/graphics)
+add_test(NAME engine_worker_webgl COMMAND engine_worker_webgl_tests)
+
 add_executable(engine_canvas_noise_tests ${SUMMIT}/tests/EngineCanvasNoisePixels.cpp)
 target_include_directories(engine_canvas_noise_tests PRIVATE ${CMAKE_SOURCE_DIR} ${WEBKIT}/Source/WebCore/html)
 add_test(NAME engine_canvas_noise COMMAND engine_canvas_noise_tests)

@@ -548,6 +548,48 @@ runs with `?close`, even though the copy showed 27. After the fix all
 142 runs on Iris and Zink passed, including 96 closes and 16 GPU process
 restarts after the worker had stopped drawing.
 
+**Worker textures on air/OS.** To try this with remote compositing, set
+`SUMMIT_WEBGL_SHARED_IMAGE=1` and `SUMMIT_WORKER_WEBGL_TEXTURE=1`.
+The two switches are off by default. An eligible worker can publish a
+texture while the page keeps a reference to that exact frame. A page
+that needs the pixels can read the frame even after a resize, further
+draws or worker exit. The GPU process reads any outstanding versions
+before releasing their drawing buffers. The connection that created a
+frame owns it. Closing that connection drops all of its versions.
+
+The GPU process retains up to three frames per context, 16 megapixels
+per frame, 32 per web process and 64 in all, with at most 256 frames
+across the process. The pixel limits use multiples of 1,048,576.
+A frame that does not fit takes the bitmap path. The first frame and
+periodic recovery frames still include pixels. The page requests a
+snapshot after the frame stops changing. A GPU process exit before
+that copy completes can lose recent texture-only pixels.
+
+For the same worker test, set `SUMMIT_GPU_DISPLAY_TRACE=1` and add
+`--require-shared-texture`. With `?single` and `?single&delay` the
+worker must still be able to publish frame 18 after a script read or
+a snapshot. With `?idle`, wait one second after “Awaiting read”, end
+the test GPU process and add `--after-gpu-restart`.
+
+[worker-many.html](../tests/fixtures/gpu/worker-many.html) uses three
+workers and nine WebGL canvases. The middle worker closes while the
+page is busy. Run `tools/haiku-vm/test-gpu-display.py --worker-many`
+on the plain URL and with `?width=1619` and `?width=2051`. The page
+makes 108 checks. The display test samples 54 places after the middle
+worker exits. All 18 runs passed on Iris and Zink with shared textures,
+the bitmap path alone and shared images disabled.
+
+The table compares the worker texture switch off and on, both with
+shared images enabled. These are medians of three alternating five-second
+runs of the worker display benchmark above, on the Detachable with Iris.
+The 18 captures had the expected colours and marker positions.
+
+| Drawing buffer | Display fps, bitmap → texture | Combined CPU, bitmap → texture |
+| --- | ---: | ---: |
+| 1280 × 720 | 60 → 60 | 34.0% → 15.8% |
+| 1920 × 1080 | 60 → 60 | 66.4% → 17.8% |
+| 2560 × 1440 | 60 → 60 | 104.3% → 27.6% |
+
 **WebGPU in a dedicated worker.** With Dawn, a dedicated worker can
 request WebGPU through its own connection to the GPU process. A nested
 worker uses its own dispatcher too. This requires a secure context, an

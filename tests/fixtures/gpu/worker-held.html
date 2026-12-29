@@ -62,6 +62,11 @@ function render() {
     }
     onmessage = event => {
         const data = event.data;
+        if (data === 'step') {
+            paint();
+            requestAnimationFrame(() => publish('next'));
+            return;
+        }
         if (data === 'go') {
             advance(1);
             return;
@@ -131,6 +136,14 @@ async function receive(data) {
     }
     if (data.what === 'held') {
         await tick();
+        if (options.single) {
+            if (options.delay)
+                await new Promise(resolve => setTimeout(resolve, 450));
+            capture(data);
+            status('Waiting for one more frame');
+            worker.postMessage('step');
+            return;
+        }
         if (options.stop || options.idle) {
             if (options.stop)
                 worker.terminate();
@@ -156,6 +169,11 @@ async function receive(data) {
         state.readAt = Date.now();
         capture(data);
         status('Reading last frame');
+    } else if (data.what === 'next') {
+        await tick();
+        await tick();
+        capture(data);
+        status('PASS');
     } else if (data.what === 'last') {
         state.publishedAt = data.time;
         if (!state.advancedAt || state.advancedAt >= state.readAt || (options.close && data.time + 14 >= state.readAt))
