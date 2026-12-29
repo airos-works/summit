@@ -113708,7 +113708,7 @@ index 60eeda8d6c095b39c87be6f15e4c35276f25dad6..69d4f07f95743b350784a81eddd9871d
      std::unique_ptr<SkiaImageAtlasLayoutBuilder> m_atlasLayoutBuilder;
      const ColorSpace m_colorSpace;
 diff --git a/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp b/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp
-index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..89b66e1a5121ad7eb11500c0796b1039bd93d0bf 100644
+index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..a91eced7a86a00b97fec2d60e869ef717748fff7 100644
 --- a/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp
 +++ b/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp
 @@ -38,18 +38,46 @@
@@ -113889,8 +113889,8 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..89b66e1a5121ad7eb11500c0796b1039
 +        return value && !std::strcmp(value, "1");
 +    }();
 +    return enabled;
- }
- 
++}
++
 +struct StillCanvasesSummit {
 +    HashMap<uint64_t, SkBitmap> images;
 +    size_t bytes { 0 };
@@ -113932,8 +113932,8 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..89b66e1a5121ad7eb11500c0796b1039
 +    if (!m_stillTimer)
 +        m_stillTimer = makeUnique<Timer>(*this, &ImageBufferSkiaAcceleratedBackend::saveStillCanvasSummit);
 +    m_stillTimer->startOneShot(1_s);
-+}
-+
+ }
+ 
 +void ImageBufferSkiaAcceleratedBackend::saveStillCanvasSummit()
 +{
 +    if (m_lostContentsSummit || m_rasterGenerationHaiku != SkiaCanvasRasterQueue::contextGeneration())
@@ -114261,7 +114261,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..89b66e1a5121ad7eb11500c0796b1039
      replayCanvasRecordingContextIfNeeded();
  
      auto* grContext = this->grContext();
-@@ -393,6 +807,22 @@ RefPtr<NativeImage> ImageBufferSkiaAcceleratedBackend::createNativeImageReferenc
+@@ -393,8 +807,34 @@ RefPtr<NativeImage> ImageBufferSkiaAcceleratedBackend::createNativeImageReferenc
  
  void ImageBufferSkiaAcceleratedBackend::getPixelBuffer(const IntRect& srcRect, PixelBuffer& destination)
  {
@@ -114273,18 +114273,30 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..89b66e1a5121ad7eb11500c0796b1039
 +            replayOnRasterThreadHaiku(*m_surface, grContext, WTF::move(recording));
 +            if (grContext)
 +                ImageBufferSkiaSurfaceBackend::getPixelBuffer(srcRect, destination);
++            else
++                destination.zeroFill();
 +        });
 +        return;
 +    }
 +#endif
 +#if USE(SUMMIT)
-+    if (!ensureSurfaceAfterContextLossHaiku())
++    if (!ensureSurfaceAfterContextLossHaiku()) {
++        destination.zeroFill();
 +        return;
-+#endif
++    }
++    auto* glContext = PlatformDisplay::sharedDisplay().skiaGLContext();
++    if (!glContext || !glContext->makeContextCurrent()) {
++        destination.zeroFill();
++        return;
++    }
++#else
      if (!PlatformDisplay::sharedDisplay().skiaGLContext()->makeContextCurrent())
          return;
++#endif
  
-@@ -404,6 +834,23 @@ void ImageBufferSkiaAcceleratedBackend::getPixelBuffer(const IntRect& srcRect, P
+     // CPU needs to read pixels now, replay the recording.
+     replayCanvasRecordingContextIfNeeded();
+@@ -404,6 +844,23 @@ void ImageBufferSkiaAcceleratedBackend::getPixelBuffer(const IntRect& srcRect, P
  
  void ImageBufferSkiaAcceleratedBackend::putPixelBuffer(const PixelBufferSourceView& pixelBuffer, const IntRect& srcRect, const IntPoint& destPoint, AlphaPremultiplication destFormat)
  {
@@ -114308,7 +114320,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..89b66e1a5121ad7eb11500c0796b1039
      if (!PlatformDisplay::sharedDisplay().skiaGLContext()->makeContextCurrent())
          return;
  
-@@ -413,6 +860,154 @@ void ImageBufferSkiaAcceleratedBackend::putPixelBuffer(const PixelBufferSourceVi
+@@ -413,6 +870,154 @@ void ImageBufferSkiaAcceleratedBackend::putPixelBuffer(const PixelBufferSourceVi
      ImageBufferSkiaSurfaceBackend::putPixelBuffer(pixelBuffer, srcRect, destPoint, destFormat);
  }
  
@@ -114530,7 +114542,7 @@ index 2dbd8821e275cf69128a5d9332ebfb5960537792..8a1ddbd14b5073cd5a061721a664a0b6
      RefPtr<GraphicsLayerContentsDisplayDelegate> layerContentsDisplayDelegate() final;
  
 diff --git a/Source/WebCore/platform/graphics/skia/ImageBufferSkiaSurfaceBackend.cpp b/Source/WebCore/platform/graphics/skia/ImageBufferSkiaSurfaceBackend.cpp
-index 4e112c5eb2e94b9be34f8a6da3d6e6014be73bb1..703c4241558e4c752f58de8957d56e6a32c17f9a 100644
+index 4e112c5eb2e94b9be34f8a6da3d6e6014be73bb1..8ac76febdc854fdf4213e503447c72fb0867a926 100644
 --- a/Source/WebCore/platform/graphics/skia/ImageBufferSkiaSurfaceBackend.cpp
 +++ b/Source/WebCore/platform/graphics/skia/ImageBufferSkiaSurfaceBackend.cpp
 @@ -59,9 +59,9 @@ unsigned ImageBufferSkiaSurfaceBackend::calculateBytesPerRow(const IntSize& back
@@ -114545,6 +114557,63 @@ index 4e112c5eb2e94b9be34f8a6da3d6e6014be73bb1..703c4241558e4c752f58de8957d56e6a
  }
  
  ImageBufferSkiaSurfaceBackend::~ImageBufferSkiaSurfaceBackend() = default;
+@@ -80,6 +80,14 @@ void ImageBufferSkiaSurfaceBackend::getPixelBuffer(const IntRect& srcRect, Pixel
+ {
+     const IntRect backendRect { { }, size() };
+     const auto sourceRectClipped = intersection(backendRect, srcRect);
++#if USE(SUMMIT)
++    // A read can be entirely outside the surface. Avoid computing an
++    // offset from an arbitrarily distant origin in that case.
++    if (sourceRectClipped.isEmpty()) {
++        destination.zeroFill();
++        return;
++    }
++#endif
+     IntRect destinationRect { IntPoint::zero(), sourceRectClipped.size() };
+ 
+     if (srcRect.x() < 0)
+@@ -90,14 +98,32 @@ void ImageBufferSkiaSurfaceBackend::getPixelBuffer(const IntRect& srcRect, Pixel
+     if (destination.size() != sourceRectClipped.size())
+         destination.zeroFill();
+ 
+-    const auto destinationColorType = (destination.format().pixelFormat == PixelFormat::RGBA8)
++    auto destinationColorType = (destination.format().pixelFormat == PixelFormat::RGBA8)
+         ? SkColorType::kRGBA_8888_SkColorType : SkColorType::kBGRA_8888_SkColorType;
++#if USE(SUMMIT) && ENABLE(PIXEL_FORMAT_RGBA16F)
++    if (destination.format().pixelFormat == PixelFormat::RGBA16F)
++        destinationColorType = kRGBA_F16_SkColorType;
++#endif
++#if USE(SUMMIT) && ENABLE(PIXEL_FORMAT_RGBA16)
++    if (destination.format().pixelFormat == PixelFormat::RGBA16)
++        destinationColorType = kR16G16B16A16_unorm_SkColorType;
++#endif
+ 
+     const auto destinationAlphaType = (destination.format().alphaFormat == AlphaPremultiplication::Premultiplied)
+         ? SkAlphaType::kPremul_SkAlphaType : SkAlphaType::kUnpremul_SkAlphaType;
+ 
+     auto destinationInfo = SkImageInfo::Make(destination.size().width(), destination.size().height(),
+         destinationColorType, destinationAlphaType, destination.format().colorSpace.platformColorSpace());
++#if USE(SUMMIT)
++    // The allocator may return uninitialized storage or a previous
++    // frame's shared memory. A reset during readPixels must leave a
++    // completely transparent result, even if Skia wrote some rows.
++    SkPixmap pixmap(destinationInfo, destination.bytes().data(), destinationInfo.minRowBytes());
++    SkPixmap dstPixmap;
++    if (!pixmap.extractSubset(&dstPixmap, destinationRect)
++        || !m_surface->readPixels(dstPixmap, sourceRectClipped.x(), sourceRectClipped.y()))
++        destination.zeroFill();
++#else
+     SkPixmap pixmap(destinationInfo, destination.bytes().data(), destination.size().width() * 4);
+ 
+     SkPixmap dstPixmap;
+@@ -105,6 +131,7 @@ void ImageBufferSkiaSurfaceBackend::getPixelBuffer(const IntRect& srcRect, Pixel
+         return;
+ 
+     m_surface->readPixels(dstPixmap, sourceRectClipped.x(), sourceRectClipped.y());
++#endif
+ }
+ 
+ void ImageBufferSkiaSurfaceBackend::putPixelBuffer(const PixelBufferSourceView& pixelBuffer, const IntRect& srcRect, const IntPoint& destPoint, AlphaPremultiplication destFormat)
 diff --git a/Source/WebCore/platform/graphics/skia/ImageBufferSkiaSurfaceBackend.h b/Source/WebCore/platform/graphics/skia/ImageBufferSkiaSurfaceBackend.h
 index 35c4b60e3951b26e8fca34edc00907bc786f0693..f89a2bb20bf16c78ac1cde9e8cf3fd444e6b7428 100644
 --- a/Source/WebCore/platform/graphics/skia/ImageBufferSkiaSurfaceBackend.h

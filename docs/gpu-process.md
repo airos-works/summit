@@ -388,6 +388,20 @@ On the Detachable, 063a60672 left the first page waiting until another
 repaint. On the second, a pixel read red but the picture disappeared.
 Both tests passed with the fix, with remote compositing off and on.
 
+**A reset during a pixel read.** The raster task that notices a lost
+context can itself be a read. If the context cannot be made current or
+Skia fails to copy the requested rows, clear the entire destination.
+The allocation can be uninitialized. Clearing every row also prevents a
+partial read from looking like a complete frame.
+
+Open [canvas-read-reset.html](../tests/fixtures/gpu/canvas-read-reset.html)
+with `SUMMIT_FINGERPRINTING_PROTECTION=0` for byte comparisons. The page
+checks solid fills, clipped reads, an entirely outside read and one pixel.
+Repeat in a fresh instance with `?reset` and
+`SUMMIT_CANVAS_RASTER_LOSE_AFTER=20`. Run
+`tools/haiku-vm/test-gpu-display.py --read-reset` to check a transparent
+interrupted read, both events and the restored red canvas on screen.
+
 **Reading a worker canvas.** With Skia and TextureMapper, a worker could
 show its last frame while the first `drawImage()` from the page still read
 transparent black. The page only requested a copy from the worker on that
