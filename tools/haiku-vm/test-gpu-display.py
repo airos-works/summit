@@ -23,6 +23,10 @@ Repeat with ?stop, ?hidden&stop and ?busy. For live workers, terminate the
 GPU process once, then use --after-gpu-restart. Disable fingerprinting
 protection for the pixel checks. Set SUMMIT_GPU_DISPLAY_TRACE=1 for
 --require-worker-bitmap.
+For --worker-held, open tests/fixtures/gpu/worker-held.html, also with
+?close, ?resize&close, ?v1&resize or ?stop. Use a view at least 720 by
+200 CSS pixels. For ?idle wait a second after "Awaiting read", terminate
+just the test GPU process and use --after-gpu-restart.
 For --video-planes, serve tests/fixtures/gpu/video-planes.html over HTTPS
 or localhost. Use a view at least 800 by 480 CSS pixels. Pass a PNG path
 to --save-video for the control or --compare-video to check the same
@@ -104,6 +108,8 @@ def check(options):
         fixture = 'canvas-read-reset.html'
     elif options.worker_gpu:
         fixture = 'worker-gpu.html'
+    elif options.worker_held:
+        fixture = 'worker-held.html'
     elif options.video_planes:
         fixture = 'video-planes.html'
     elif options.worker_canvas:
@@ -232,6 +238,22 @@ def check(options):
 
     positions = [(80, 62), (320, 62), (560, 62)]
     green, blue, background, yellow = (0, 255, 0), (0, 0, 255), (17, 34, 51), (255, 255, 0)
+    if options.worker_held:
+        if options.after_gpu_restart:
+            page = wait_for('Awaiting read', None)
+            call('evaluate', tab=page['id'], expression='readHeld()')
+        page = wait_for('PASS', None)
+        if page['view']['width'] < 720 or page['view']['height'] < 200:
+            raise SystemExit('Use a viewport at least 720 by 200 CSS pixels')
+        params = parse_qs(urlsplit(page['url']).query, keep_blank_values=True)
+        serial = 17 if 'stop' in params or 'idle' in params else 27
+        colors = [(serial * 31 & 255, serial * 83 & 255, 212), (35, 220, serial)]
+        positions = [(left + x, y) for left in (0, 360) for y in (50, 150) for x in (38, 217, 318)]
+        shown = wait_for('PASS', [color for color in colors for _ in range(3)] * 2)
+        if (shown['id'], shown['webProcess']) != (page['id'], page['webProcess']):
+            raise SystemExit('The tab or web process changed')
+        print(f"Web process {page['webProcess']} displayed worker frame {serial} and its exact copy")
+        return
     if options.video_planes:
         from PIL import ImageChops
         page = wait_for('Playing', None)
@@ -625,6 +647,8 @@ if __name__ == '__main__':
                        help='verify the restored pixels on screen after a raster reset')
     group.add_argument('--worker-gpu', action='store_true',
                        help='verify worker GPU frames, placeholder copies and PNG exports')
+    group.add_argument('--worker-held', action='store_true',
+                       help='compare the last worker WebGL frame and the first copy after the worker advances')
     group.add_argument('--video-planes', action='store_true',
                        help='capture plain, mirrored and rotated video pictures')
     group.add_argument('--worker-canvas', action='store_true',
@@ -687,8 +711,8 @@ if __name__ == '__main__':
         parser.error('--require-combined-upload needs --tile-edges')
     if options.require_layer_budget and not options.tiny_canvases:
         parser.error('--require-layer-budget needs --tiny-canvases')
-    if options.after_gpu_restart and not (options.webgl_retained or options.webgpu_frames or options.worker_gpu):
-        parser.error('--after-gpu-restart needs --webgl-retained, --webgpu-frames or --worker-gpu')
+    if options.after_gpu_restart and not (options.webgl_retained or options.webgpu_frames or options.worker_gpu or options.worker_held):
+        parser.error('--after-gpu-restart needs --webgl-retained, --webgpu-frames, --worker-gpu or --worker-held')
     if options.require_webgpu_identifier and not options.webgpu_frames:
         parser.error('--require-webgpu-identifier needs --webgpu-frames')
     if options.require_worker_bitmap and not options.worker_gpu:

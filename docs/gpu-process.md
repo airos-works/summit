@@ -527,6 +527,27 @@ GPU processes together in percent of one core.
 | 1920 × 1080 | 60 → 60 | 125.0% → 64.3% |
 | 2560 × 1440 | 42 → 60 | 127.1% → 105.4% |
 
+**Worker exit during a busy task.** An identifier can outlive its GPU
+context. If the worker closes before the page can present the last
+frame, the page may still show an older frame even when a script reads
+the right pixels. After delivering the last queued frame, the page
+submits its immutable bitmap again without the identifier and asks the
+renderer to flush the layer.
+
+Open [worker-held.html](../tests/fixtures/gpu/worker-held.html) with
+`?close` and run `tools/haiku-vm/test-gpu-display.py --worker-held`.
+Use remote compositing and disable fingerprinting protection in the
+test profile. The page keeps one task busy for 180 ms while the worker
+draws ten more frames. The first read still has to see frame 17. After
+the task ends, the canvas and its copy must both show frame 27. Repeat
+with `?resize&close`, `?v1&resize`, `?straight&preserve&close` and
+`?opaque&close`. With `?stop` the worker is terminated on frame 17.
+
+On the Detachable, the final frame had stayed at 17 in 11 consecutive
+runs with `?close`, even though the copy showed 27. After the fix all
+142 runs on Iris and Zink passed, including 96 closes and 16 GPU process
+restarts after the worker had stopped drawing.
+
 **WebGPU in a dedicated worker.** With Dawn, a dedicated worker can
 request WebGPU through its own connection to the GPU process. A nested
 worker uses its own dispatcher too. This requires a secure context, an

@@ -52265,16 +52265,17 @@ index 7911417c63c22dce74190abb3d8cfb6fdc5f0a3f..a06fb562a86b83d618701da0c5cf5cae
      if (auto fontCascade = Style::resolveForUnresolvedFont(*unresolvedFont, WTF::move(fontDescription), context)) {
          ASSERT(context->cssFontSelector());
 diff --git a/Source/WebCore/html/canvas/PlaceholderRenderingContext.cpp b/Source/WebCore/html/canvas/PlaceholderRenderingContext.cpp
-index 8a18d0201ddd7fd38bbb81cb293d42600a20cde9..fa740a69ed4cfafbc197729ec35d9d32f95e035e 100644
+index 8a18d0201ddd7fd38bbb81cb293d42600a20cde9..435d6a38ddec04ae1b7213bdcc4202aa788dfcf0 100644
 --- a/Source/WebCore/html/canvas/PlaceholderRenderingContext.cpp
 +++ b/Source/WebCore/html/canvas/PlaceholderRenderingContext.cpp
-@@ -39,6 +39,14 @@
+@@ -39,6 +39,15 @@
  
  #if USE(COORDINATED_GRAPHICS)
  #include "CoordinatedPlatformLayerBuffer.h"
 +#if USE(SUMMIT) && USE(SKIA) && USE(TEXTURE_MAPPER)
 +#include "CoordinatedPlatformLayerBufferNativeImage.h"
 +#include "GraphicsContext.h"
++#include "RenderBox.h"
 +#include <cstdlib>
 +#include <cstring>
 +#include <skia/core/SkImage.h>
@@ -52283,7 +52284,7 @@ index 8a18d0201ddd7fd38bbb81cb293d42600a20cde9..fa740a69ed4cfafbc197729ec35d9d32
  #endif
  
  namespace WebCore {
-@@ -50,7 +58,17 @@ void PlaceholderLayerContents::copyFrame(ImageBuffer& imageBuffer, bool opaque,
+@@ -50,7 +59,17 @@ void PlaceholderLayerContents::copyFrame(ImageBuffer& imageBuffer, bool opaque,
      Locker locker { m_lock };
      if (!m_delegate || frame <= m_frame)
          return;
@@ -52301,7 +52302,27 @@ index 8a18d0201ddd7fd38bbb81cb293d42600a20cde9..fa740a69ed4cfafbc197729ec35d9d32
      m_frame = frame;
  }
  
-@@ -153,12 +171,19 @@ PlaceholderRenderingContextSource::~PlaceholderRenderingContextSource() = defaul
+@@ -148,17 +167,39 @@ PlaceholderRenderingContextSource::PlaceholderRenderingContextSource(Placeholder
+ {
+ }
+ 
++#if USE(SUMMIT) && USE(SKIA) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
++PlaceholderRenderingContextSource::~PlaceholderRenderingContextSource()
++{
++    // The worker can close while the page is busy. Its final frame
++    // then reaches the page after the GPU process has dropped the
++    // corresponding context and its display identifiers. The source
++    // dies on the main thread after the last queued frame is delivered.
++    ASSERT(isMainThread());
++    if (!m_remoteImageFrameSummit || m_remoteImageFrameSummit != m_lastFrame)
++        return;
++    if (RefPtr placeholder = m_placeholder.get())
++        placeholder->displaySnapshotSummit(m_lastFrame);
++}
++#else
+ PlaceholderRenderingContextSource::~PlaceholderRenderingContextSource() = default;
++#endif
+ 
  void PlaceholderRenderingContextSource::setPlaceholderBuffer(ImageBuffer& imageBuffer, bool originClean, bool opaque, const std::optional<IntRect>& dirtyRect)
  {
      auto frame = m_lastFrame.increment();
@@ -52321,7 +52342,7 @@ index 8a18d0201ddd7fd38bbb81cb293d42600a20cde9..fa740a69ed4cfafbc197729ec35d9d32
      // The next frame without a buffer has to mark the buffer of the placeholder as stale.
      m_lastPlaceholderState = std::nullopt;
  
-@@ -168,7 +193,7 @@ void PlaceholderRenderingContextSource::setPlaceholderBuffer(ImageBuffer& imageB
+@@ -168,7 +209,7 @@ void PlaceholderRenderingContextSource::setPlaceholderBuffer(ImageBuffer& imageB
      std::unique_ptr serializedClone = ImageBuffer::sinkIntoSerializedImageBuffer(WTF::move(clone));
      if (!serializedClone)
          return;
@@ -52330,7 +52351,7 @@ index 8a18d0201ddd7fd38bbb81cb293d42600a20cde9..fa740a69ed4cfafbc197729ec35d9d32
          assertIsMainThread();
          RefPtr placeholder = weakPlaceholder.get();
          if (!placeholder)
-@@ -180,8 +205,37 @@ void PlaceholderRenderingContextSource::setPlaceholderBuffer(ImageBuffer& imageB
+@@ -180,8 +221,37 @@ void PlaceholderRenderingContextSource::setPlaceholderBuffer(ImageBuffer& imageB
          // task does not override the newest buffer that the worker thread already set.
          protect(placeholder->layerContents())->copyFrame(*imageBuffer, opaque, frame, std::nullopt);
          placeholder->setPlaceholderBuffer(imageBuffer.releaseNonNull(), frame, originClean, opaque);
@@ -52368,7 +52389,7 @@ index 8a18d0201ddd7fd38bbb81cb293d42600a20cde9..fa740a69ed4cfafbc197729ec35d9d32
  
  #if PLATFORM(COCOA)
  bool PlaceholderRenderingContextSource::setPlaceholderSurface(const MachSendRight& surface, ContentsFormat contentsFormat, const IntSize& size, bool originClean, bool opaque)
-@@ -208,6 +262,41 @@ bool PlaceholderRenderingContextSource::acceptsDisplayBuffer() const
+@@ -208,6 +278,43 @@ bool PlaceholderRenderingContextSource::acceptsDisplayBuffer() const
  bool PlaceholderRenderingContextSource::setPlaceholderDisplayBuffer(std::unique_ptr<CoordinatedPlatformLayerBuffer>&& buffer, const IntSize& size, bool originClean, bool opaque, const std::optional<IntRect>& dirtyRect)
  {
      auto frame = m_lastFrame.increment();
@@ -52381,6 +52402,8 @@ index 8a18d0201ddd7fd38bbb81cb293d42600a20cde9..fa740a69ed4cfafbc197729ec35d9d32
 +        if (!pixels || pixels->isTextureBacked() || pixels->width() != size.width() || pixels->height() != size.height())
 +            return false;
 +        auto display = native->remoteDisplaySummit();
++        if (display && !display->textureOnly)
++            m_remoteImageFrameSummit = frame;
 +        if (display && display->textureOnly)
 +            return false;
 +        m_lastPlaceholderState = std::nullopt;
@@ -52410,7 +52433,7 @@ index 8a18d0201ddd7fd38bbb81cb293d42600a20cde9..fa740a69ed4cfafbc197729ec35d9d32
      if (!m_layerContents->displayBuffer(WTF::move(buffer), frame, dirtyRect))
          return false;
      setPlaceholderFrameWithoutBuffer(size, frame, originClean, opaque);
-@@ -270,6 +359,10 @@ IntSize PlaceholderRenderingContext::size() const
+@@ -270,6 +377,10 @@ IntSize PlaceholderRenderingContext::size() const
  
  void PlaceholderRenderingContext::setContentsToLayer(GraphicsLayer& layer)
  {
@@ -52421,11 +52444,36 @@ index 8a18d0201ddd7fd38bbb81cb293d42600a20cde9..fa740a69ed4cfafbc197729ec35d9d32
      auto layerID = m_layerContents->attach(layer, m_bufferIsStale ? nullptr : protect(m_buffer).get(), m_opaque, m_frame);
      if (m_layerID.asOptional() == layerID)
          return;
-@@ -297,6 +390,23 @@ void PlaceholderRenderingContext::setPlaceholderBuffer(Ref<ImageBuffer>&& newBuf
+@@ -297,6 +408,48 @@ void PlaceholderRenderingContext::setPlaceholderBuffer(Ref<ImageBuffer>&& newBuf
      updateCanvasForFrame(newSize, originClean);
  }
  
 +#if USE(SUMMIT) && USE(SKIA) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
++// Publish the same immutable pixels without referring to the worker's
++// context. This does not change the size, taint or contents for script.
++void PlaceholderRenderingContext::displaySnapshotSummit(PlaceholderFrameIdentifier frame)
++{
++    ASSERT(isMainThread());
++    if (frame != m_frame || !m_bufferNativeImage)
++        return;
++    auto buffer = CoordinatedPlatformLayerBufferNativeImage::create(Ref { *m_bufferNativeImage }, nullptr);
++    if (!protect(m_layerContents)->displayBuffer(WTF::move(buffer), m_frame.next(), std::nullopt))
++        return;
++    m_frame.increment();
++    // TextureMapper only takes the delegate's buffer on a layer flush.
++    // The worker may never draw again. Notify the renderer directly
++    // without generating a new change for capture or canvas observers.
++    if (CheckedPtr renderer = protect(canvas())->renderBox(); renderer && renderer->hasAcceleratedCompositing())
++        renderer->contentChanged(ContentChangeType::CanvasPixels);
++    static const bool trace = [] {
++        const char* value = std::getenv("SUMMIT_GPU_DISPLAY_TRACE");
++        return value && !std::strcmp(value, "1");
++    }();
++    static bool logged;
++    if (trace && !std::exchange(logged, true))
++        WTFLogAlways("Summit GPU display: queued the final worker bitmap for a layer flush");
++}
++
 +void PlaceholderRenderingContext::setPlaceholderImageSummit(Ref<NativeImage>&& image, PlaceholderFrameIdentifier frame, bool originClean, bool opaque)
 +{
 +    if (frame <= m_frame)
@@ -52445,7 +52493,7 @@ index 8a18d0201ddd7fd38bbb81cb293d42600a20cde9..fa740a69ed4cfafbc197729ec35d9d32
  void PlaceholderRenderingContext::setPlaceholderFrameWithoutBuffer(const IntSize& size, PlaceholderFrameIdentifier frame, bool originClean, bool opaque)
  {
      if (frame <= m_frame)
-@@ -337,6 +447,16 @@ PixelFormat PlaceholderRenderingContext::pixelFormat() const
+@@ -337,6 +490,16 @@ PixelFormat PlaceholderRenderingContext::pixelFormat() const
  RefPtr<ImageBuffer> PlaceholderRenderingContext::surfaceBufferToImageBuffer(SurfaceBuffer)
  {
      requestFrameBuffersIfStale();
@@ -52462,7 +52510,7 @@ index 8a18d0201ddd7fd38bbb81cb293d42600a20cde9..fa740a69ed4cfafbc197729ec35d9d32
      if (!m_buffer) {
          // Transparent black bitmaps are not cached.
          return protect(canvas())->createTransparentBlackImageBuffer();
-@@ -364,6 +484,10 @@ RefPtr<NativeImage> PlaceholderRenderingContext::surfaceBufferToNativeImage(Surf
+@@ -364,6 +527,10 @@ RefPtr<NativeImage> PlaceholderRenderingContext::surfaceBufferToNativeImage(Surf
  
  bool PlaceholderRenderingContext::isSurfaceBufferTransparentBlack(SurfaceBuffer) const
  {
@@ -52474,21 +52522,22 @@ index 8a18d0201ddd7fd38bbb81cb293d42600a20cde9..fa740a69ed4cfafbc197729ec35d9d32
  }
  
 diff --git a/Source/WebCore/html/canvas/PlaceholderRenderingContext.h b/Source/WebCore/html/canvas/PlaceholderRenderingContext.h
-index cac7a02ca17917ddadcc8071f41a8c516f5aa8a4..43babfd89a7dfa78e1539f0482a4088b48527338 100644
+index cac7a02ca17917ddadcc8071f41a8c516f5aa8a4..eec9bfd91e5ed41c5d1aa3f310f636c26b34d228 100644
 --- a/Source/WebCore/html/canvas/PlaceholderRenderingContext.h
 +++ b/Source/WebCore/html/canvas/PlaceholderRenderingContext.h
-@@ -86,6 +86,9 @@ public:
+@@ -86,6 +86,10 @@ public:
      NODELETE HTMLCanvasElement& canvas() const;
      NODELETE IntSize size() const;
      void setPlaceholderBuffer(Ref<ImageBuffer>&&, PlaceholderFrameIdentifier, bool originClean, bool opaque);
 +#if USE(SUMMIT) && USE(SKIA) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
++    void displaySnapshotSummit(PlaceholderFrameIdentifier);
 +    void setPlaceholderImageSummit(Ref<NativeImage>&&, PlaceholderFrameIdentifier, bool originClean, bool opaque);
 +#endif
      void setPlaceholderFrameWithoutBuffer(const IntSize&, PlaceholderFrameIdentifier, bool originClean, bool opaque);
      void updateNeedsFrameNotifications();
  
 diff --git a/Source/WebCore/html/canvas/PlaceholderRenderingContextSource.h b/Source/WebCore/html/canvas/PlaceholderRenderingContextSource.h
-index b395d44139487b4522e17cbf38ccc13cd011bf37..d864782527b06d2a65548168e105eacd45138d89 100644
+index b395d44139487b4522e17cbf38ccc13cd011bf37..eec3cd209db7ee4d55c89ae98d9f73f19fed35a0 100644
 --- a/Source/WebCore/html/canvas/PlaceholderRenderingContextSource.h
 +++ b/Source/WebCore/html/canvas/PlaceholderRenderingContextSource.h
 @@ -33,6 +33,9 @@
@@ -52501,12 +52550,13 @@ index b395d44139487b4522e17cbf38ccc13cd011bf37..d864782527b06d2a65548168e105eacd
  #include <wtf/Noncopyable.h>
  #include <wtf/TZoneMalloc.h>
  #include <wtf/ThreadSafeRefCounted.h>
-@@ -86,6 +89,11 @@ private:
+@@ -86,6 +89,12 @@ private:
          friend bool operator==(const PlaceholderState&, const PlaceholderState&) = default;
      };
      std::optional<PlaceholderState> m_lastPlaceholderState;
 +#if USE(SUMMIT) && USE(SKIA) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
 +    void queueFrameSummit(Function<void()>&&);
++    PlaceholderFrameIdentifier m_remoteImageFrameSummit;
 +    Lock m_pendingFrameLock;
 +    Function<void()> m_pendingFrame WTF_GUARDED_BY_LOCK(m_pendingFrameLock);
 +#endif

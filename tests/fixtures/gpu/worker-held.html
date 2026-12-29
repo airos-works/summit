@@ -1,0 +1,174 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>WebGL worker drawing</title>
+<style>
+body { margin: 0; background: #000; color: white }
+canvas { width: 360px; height: 200px; display: block }
+div { display: flex }
+</style>
+<div><canvas id="surface"></canvas><canvas id="copy"></canvas></div>
+<pre></pre>
+<script>
+// A drawImage of the placeholder must still see the published frame
+// when the worker has already drawn into the swap chain several times.
+// Keep the page in one task while the worker advances and, optionally,
+// resizes or closes. The page makes its first read before yielding.
+function colors(id) {
+    return [[(id * 31) & 255, (id * 83) & 255, 212], [35, 220, id & 255]];
+}
+function render() {
+    let gl, canvas, options, serial = 0;
+    const fail = message => postMessage({ error: message });
+    function paint() {
+        if (!gl || gl.isContextLost())
+            throw new Error('Missing WebGL context');
+        const width = gl.drawingBufferWidth, height = gl.drawingBufferHeight;
+        const [top, bottom] = colors(++serial);
+        gl.disable(gl.SCISSOR_TEST);
+        gl.clearColor(...bottom.map(v => v / 255), 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        gl.enable(gl.SCISSOR_TEST);
+        gl.scissor(0, height >> 1, width, height - (height >> 1));
+        gl.clearColor(...top.map(v => v / 255), 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        if (gl.getError())
+            throw new Error('WebGL state error');
+    }
+    function publish(what) {
+        postMessage({ what, serial, width: canvas.width, height: canvas.height, time: Date.now() });
+    }
+    function warm() {
+        paint();
+        if (serial < 17)
+            requestAnimationFrame(warm);
+        else
+            requestAnimationFrame(() => publish('held'));
+    }
+    function advance(i) {
+        if (i === 4 && options.resize) {
+            canvas.width += 6;
+            canvas.height += 2;
+        }
+        paint();
+        if (i === 1)
+            postMessage({ what: 'advanced', serial, time: Date.now() });
+        if (i < 10)
+            setTimeout(() => advance(i + 1), 6);
+        else {
+            publish('last');
+            if (options.close)
+                setTimeout(() => close(), 14);
+        }
+    }
+    onmessage = event => {
+        const data = event.data;
+        if (data === 'go') {
+            advance(1);
+            return;
+        }
+        canvas = data.canvas;
+        options = data.options;
+        gl = canvas.getContext(options.v1 ? 'webgl' : 'webgl2',
+            { alpha: !options.opaque, antialias: false, premultipliedAlpha: !options.straight,
+                preserveDrawingBuffer: options.preserve });
+        if (!gl)
+            return fail('No worker WebGL');
+        gl.pixelStorei(gl.PACK_ALIGNMENT, 8);
+        if (!options.v1) {
+            gl.pixelStorei(gl.PACK_ROW_LENGTH, 768);
+            gl.pixelStorei(gl.PACK_SKIP_ROWS, 1);
+            gl.pixelStorei(gl.PACK_SKIP_PIXELS, 2);
+        }
+        warm();
+    };
+}
+const params = new URLSearchParams(location.search);
+const options = Object.fromEntries(Array.from(params.keys(), key => [key, true]));
+const state = window.heldResult = { checks: 0, errors: [], frames: [] };
+const surface = document.getElementById('surface');
+surface.width = 515;
+surface.height = 313;
+const copy = document.getElementById('copy');
+const context = copy.getContext('2d', { willReadFrequently: true });
+const source = colors.toString() + '\n(' + render + ')()';
+const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+const worker = new Worker(url);
+URL.revokeObjectURL(url);
+const tick = () => new Promise(resolve => requestAnimationFrame(resolve));
+function status(title) {
+    document.title = state.errors.length ? 'FAIL' : title;
+    document.querySelector('pre').textContent = JSON.stringify(state, null, 2);
+}
+function fail(message) {
+    state.errors.push(String(message));
+    status('FAIL');
+}
+function capture({serial, width, height}) {
+    if (surface.width !== width || surface.height !== height)
+        throw new Error('Wrong dimensions ' + surface.width + ' by ' + surface.height);
+    copy.width = width;
+    copy.height = height;
+    context.drawImage(surface, 0, 0);
+    const expected = colors(serial);
+    for (const x of [4, width >> 1, width - 5]) {
+        for (let row = 0; row < 2; ++row) {
+            const y = row ? height - 7 : 6;
+            const sample = Array.from(context.getImageData(x, y, 1, 1).data);
+            const wanted = [...expected[row], 255];
+            if (sample.some((v, k) => Math.abs(v - wanted[k]) > 1))
+                throw new Error('Frame ' + serial + ' at ' + x + ',' + y + ' expected ' + wanted + ' got ' + sample);
+            ++state.checks;
+        }
+    }
+    state.frames.push(serial);
+}
+async function receive(data) {
+    if (data.error)
+        throw new Error(data.error);
+    if (data.what === 'advanced') {
+        state.advancedAt = data.time;
+        return;
+    }
+    if (data.what === 'held') {
+        await tick();
+        if (options.stop || options.idle) {
+            if (options.stop)
+                worker.terminate();
+            if (options.idle) {
+                window.readHeld = () => {
+                    try {
+                        capture(data);
+                        status('PASS');
+                        return true;
+                    } catch (error) {
+                        fail(error);
+                        return false;
+                    }
+                };
+                return status('Awaiting read');
+            }
+            capture(data);
+            return status('PASS');
+        }
+        worker.postMessage('go');
+        const end = performance.now() + 180;
+        while (performance.now() < end) { }
+        state.readAt = Date.now();
+        capture(data);
+        status('Reading last frame');
+    } else if (data.what === 'last') {
+        state.publishedAt = data.time;
+        if (!state.advancedAt || state.advancedAt >= state.readAt || (options.close && data.time + 14 >= state.readAt))
+            throw new Error('Worker did not advance in time to test the held frame');
+        await tick();
+        await tick();
+        await tick();
+        capture(data);
+        status('PASS');
+    }
+}
+worker.onmessage = event => receive(event.data).catch(fail);
+worker.onerror = event => fail(event.message);
+const offscreen = surface.transferControlToOffscreen();
+worker.postMessage({ canvas: offscreen, options }, [offscreen]);
+</script>
