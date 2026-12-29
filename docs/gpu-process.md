@@ -373,6 +373,28 @@ On the Detachable, 063a60672 left the first page waiting until another
 repaint. On the second, a pixel read red but the picture disappeared.
 Both tests passed with the fix, with remote compositing off and on.
 
+**Reading a worker canvas.** With Skia and TextureMapper, a worker could
+show its last frame while the first `drawImage()` from the page still read
+transparent black. The page only requested a copy from the worker on that
+first read. The layer and the canvas element now use the same snapshot.
+If the page is busy, the next task takes only the latest complete frame,
+including its size and origin-clean flag.
+
+Run the device check with
+[worker-placeholder.html](../tests/fixtures/gpu/worker-placeholder.html)
+and `--worker-canvas`. The worker stops on green. The first and second copies
+and the worker's own canvas must all show green. Try the plain URL,
+`?small`, `?cpu`, `?small&cpu`, `?busy` and `?busy&cpu`. The last two hold
+the page for 600 ms while the worker draws.
+
+The Detachable passed all six cases with local compositing, remote
+compositing and remote compositing with graphics devices denied and CPU
+canvases. Before the fix the first copy was blank in both compositing
+modes. In a separate 1920 × 1080 CPU canvas animation, keeping a copy for
+each queued frame grew the web process from 82 to 380 MiB of allocated
+areas during the pause. With one pending frame it stayed near 74 MiB.
+These are `listarea` samples, including shared areas.
+
 With `SUMMIT_REQUIRE_WEB_USER` set, the renderer also leaves Media Kit
 add-on discovery to the first media type query. Check the spare before
 and after `video.canPlayType("audio/mp4")`. The first query can now pay

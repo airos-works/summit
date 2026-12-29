@@ -1,0 +1,40 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>SVG construction</title>
+<h1>SVG construction</h1>
+<p>Median time over nine batches of 8,000 detached elements. The last
+case also reads the class, transform and path length of each rectangle. Lower times are faster. The score is 1,000
+divided by the geometric mean of the four medians.</p>
+<pre>Running…</pre>
+<script>
+"use strict";
+const ns = "http://www.w3.org/2000/svg";
+const parts = {};
+const times = {};
+for (const name of ["rect", "circle", "g", "accessed"]) {
+    const tag = name === "accessed" ? "rect" : name;
+    const samples = [];
+    for (let batch = 0; batch < 10; ++batch) {
+        const elements = new Array(8000);
+        let sum = 0;
+        const start = performance.now();
+        for (let i = 0; i < elements.length; ++i) {
+            const element = elements[i] = document.createElementNS(ns, tag);
+            if (name === "accessed")
+                sum += element.className.baseVal.length + element.transform.baseVal.numberOfItems + element.pathLength.baseVal;
+        }
+        const elapsed = performance.now() - start;
+        if (sum || elements.at(-1).localName !== tag)
+            throw new Error("Invalid element in " + name);
+        if (batch)
+            samples.push(elapsed);
+    }
+    times[name] = samples;
+    parts[name] = [...samples].sort((a, b) => a - b)[4];
+}
+const values = Object.values(parts);
+const score = 1000 / Math.exp(values.reduce((sum, ms) => sum + Math.log(ms), 0) / values.length);
+window.summitBenchResult = {score, parts, times};
+document.querySelector("pre").textContent = JSON.stringify(window.summitBenchResult, null, 2);
+document.title = JSON.stringify(parts);
+</script>

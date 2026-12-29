@@ -1,5 +1,95 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 29 December 2026 — DOM cloning and form controls
+
+JavaScriptCore samples in TodoMVC-jQuery pointed to the assignment to
+`innerHTML`. WebCore already clones unchanged rows when a list changes.
+A detached clone with no rare data has no ancestors or live collections
+to invalidate. Cloning can also reuse the tokenized class list when
+the class key matches and the destination uses standards mode. The
+[clone test](../tests/engine/web/clone-attributes.html) checks live lists,
+selectors, cross-document imports, mutation records and custom elements.
+
+Creating each form control checks whether the running script is subject
+to tracking protection. When the VM reports it cannot be running tainted
+code, Summit takes JavaScriptCore's existing early return before retaining
+the VM. Fingerprinting counters still run first. The policy and stack
+walk for potentially tainted code are unchanged.
+
+The two changes were measured separately on the same Linux WPE tree
+as the SVG tests. Times are means of per-browser median main-thread
+CPU milliseconds, nine timed batches after warm-up. The two browsers
+ran sequentially, alternating order. The first four rows use 24 pairs
+on CPU 21 with 18 operations per batch. The remaining rows use 36 pairs
+on CPU 11, cloning 250 elements 32 times, with both libraries on the
+same NUMA node.
+
+| Work per batch | Before | After | Paired standard error | Faster pairs |
+| --- | ---: | ---: | ---: | ---: |
+| Edit a row in a 250-item checkbox list | 28.11 | 23.86 | 0.87 | 22/24 |
+| Replace HTML with 450 pairs of classed elements | 15.29 | 13.14 | 0.65 | 21/24 |
+| Deep clone of the classed elements | 13.69 | 11.01 | 0.42 | 22/24 |
+| Replace HTML without classes | 11.36 | 10.87 | 0.46 | 15/24 |
+| Clone inputs | 11.15 | 10.12 | 0.30 | 26/36 |
+| Clone buttons | 5.19 | 4.67 | 0.16 | 27/36 |
+| Clone text areas | 26.33 | 23.47 | 0.58 | 31/36 |
+| Clone divs | 2.59 | 2.65 | 0.11 | 19/36 |
+
+Over 24 pairs of ten-iteration TodoMVC-jQuery profiles, cloning changes
+reduced main-thread CPU from 593.4 to 548.0 ms per iteration (paired
+standard error 17.9 ms). The form-control follow-up measured 488.7 vs
+483.0 ms over 20 pairs (standard error 11.0 ms). The second comparison
+was inconclusive. These are instrumented measurements of a single suite.
+
+## 29 December 2026 — Creating SVG elements
+
+Most chart elements never animate. Summit now creates the SVG animator
+factory on first use. It also defers the animated class, transform and
+path length until an attribute, script or animation needs them. Reading
+ordinary geometry still gives the default identity transform and zero
+path length. The registry can synchronize or detach a whole subtree
+without creating the missing properties.
+
+The [web test](../tests/engine/web/svg-animated-properties.html) covers
+wrapper identity, mutation, removal, cloning and animations that start
+before script reads a property. A separate 24-image comparison matched
+all 184,320 pixels.
+
+The [construction page](../tools/bench/pages/svg-construction.html)
+creates 8,000 detached elements per batch. The last case reads all three
+properties on every new rectangle. We also reran the six-write page
+described below. Each row gives main-thread CPU ms measured with native
+marks, averaging the median of nine timed batches after warm-up over
+16 pairs. The two browsers shared one logical CPU for each pair, with
+alternating launch order.
+
+| Case | Before | After | Paired standard error | Faster pairs |
+| --- | ---: | ---: | ---: | ---: |
+| Rectangles | 17.03 | 13.09 | 0.26 | 16/16 |
+| Circles | 15.56 | 11.44 | 0.20 | 16/16 |
+| Groups | 9.31 | 6.65 | 0.18 | 16/16 |
+| Rectangles with property reads | 37.33 | 36.57 | 0.88 | 10/16 |
+| Create and set rectangle attributes | 15.81 | 14.62 | 0.15 | 16/16 |
+| Create and set circle attributes | 14.45 | 13.37 | 0.18 | 15/16 |
+| Update existing rectangles | 9.23 | 9.07 | 0.20 | 10/16 |
+| Create and set HTML attributes | 8.22 | 8.28 | 0.11 | 5/16 |
+
+The two SVG chart suites averaged 605.1 and 608.1 ms of main-thread CPU
+per iteration over six pairs. The paired standard error was 7.5 ms.
+We could measure the construction savings in isolation. The chart
+profiles were inconclusive.
+
+Six full pairs without instrumentation averaged 6.28 before and 6.56
+after, with a paired standard error of 0.12 points. Five pairs improved.
+Observable Plot averaged 193 vs 178 ms, Stockcharts 337 vs 315 ms.
+Both engines ran one at a time with ten iterations, on CPUs 0–7,
+alternating order, with the libraries on the same NUMA node. Shared
+server load changed during the tests. The size of the score change
+is uncertain, particularly given the variation below.
+
+The WPE tree and frozen-page limitation are the same as for painting.
+Local results are in `.vm/bench/speedometer-20261229-six/`.
+
 ## 29 December 2026 — Attribute writes from JavaScript
 
 Both chart suites showed time in `Element::setAttribute` and conversion
@@ -36,6 +126,15 @@ shared server was compiling WebKit during these tests. The browsers
 swapped the two sets of eight logical CPUs between pairs. The focused
 tests show savings in attribute writes. The full runs were inconclusive.
 We used the Linux WPE development tree described below.
+
+A follow-up with each browser running alone initially showed a slowdown
+in all four full pairs (6.43 vs 6.00). With both libraries on the same
+NUMA node, six more pairs gave 5.76 vs 5.60 with a paired standard error
+of 0.24. Another six pairs with deferred SVG properties on both sides
+gave 6.07 vs 5.74, with a standard error of 0.51. The median paired
+change in the last group was −1%. Eighteen additional chart profiles
+gave 459.6 vs 459.1 ms. The attribute benchmarks improved consistently,
+but the full runs leave open the possibility of a regression.
 
 ## 29 December 2026 — Painting SVG shapes
 

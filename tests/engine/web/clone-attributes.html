@@ -1,0 +1,59 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>FAIL</title>
+<div id="root"></div>
+<script>
+"use strict";
+function check(value, message) {
+    if (!value)
+        throw new Error(message);
+}
+try {
+    const root = document.getElementById("root");
+    const active = root.getElementsByClassName("Active");
+    const controls = document.getElementsByName("choice");
+    const observer = new MutationObserver(() => {});
+    observer.observe(root, { subtree: true, childList: true, attributes: true });
+    const rows = '<section class="item  Active"><input class="choice" name="choice" type="checkbox"></section>'.repeat(25);
+    root.innerHTML = rows;
+    const first = root.firstChild;
+    check(active.length === 25 && controls.length === 25, "initial collections");
+    const copy = first.cloneNode(true);
+    check(active.length === 25 && copy.matches(".item.Active") && !copy.matches(".active"), "detached copy");
+    check(copy.classList.length === 2 && copy.className === "item  Active", "class tokens");
+    copy.classList.remove("Active");
+    check(first.matches(".Active") && !copy.matches(".Active"), "independent class mutation");
+    root.innerHTML = rows;
+    check(active.length === 25 && active[0] !== first && active[0] === root.firstChild, "fragment replacement");
+    check(controls.length === 25 && controls[0] === active[0].firstChild, "named collection");
+    root.append(copy);
+    check(controls.length === 26 && active.length === 25, "connected clone");
+    copy.classList.add("Active");
+    check(active.length === 26 && active[25] === copy, "live class collection");
+    const records = observer.takeRecords();
+    check(records.length === 4 && records[3].target === copy && records[3].attributeName === "class", "observer records");
+
+    const quirks = new DOMParser().parseFromString("<body>", "text/html");
+    check(quirks.compatMode === "BackCompat", "quirks setup");
+    const imported = quirks.importNode(first, true);
+    check(imported.matches(".active") && imported.getAttribute("class") === first.className, "standards to quirks");
+    const restored = document.importNode(imported, true);
+    check(restored.matches(".Active") && !restored.matches(".active"), "quirks to standards");
+
+    const reactions = [];
+    customElements.define("test-clone", class extends HTMLElement {
+        static get observedAttributes() { return ["class", "data-value"]; }
+        attributeChangedCallback(name, oldValue, newValue) {
+            reactions.push([name, oldValue, newValue]);
+        }
+    });
+    const element = document.createElement("test-clone");
+    element.className = "box";
+    element.dataset.value = "42";
+    reactions.length = 0;
+    check(element.cloneNode().matches(".box") && JSON.stringify(reactions) === '[["class",null,"box"],["data-value",null,"42"]]', "custom element callbacks");
+    document.title = "PASS";
+} catch (error) {
+    document.title = "FAIL " + error.message;
+}
+</script>

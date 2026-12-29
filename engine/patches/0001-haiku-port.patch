@@ -44753,7 +44753,7 @@ index fbdcf22bb187bf378cbd279b18fb784bdabceb0f..eac6826c0930209f9e1efc1c2274fc29
  #if ENABLE(VIDEO)
          if (eventType == EventType::Change) {
 diff --git a/Source/WebCore/dom/Element.cpp b/Source/WebCore/dom/Element.cpp
-index cc9c78beeb71655e813c358b36c9efad6d150dda..7876c7d2f1c656e26c8857846cc068e790b0644e 100644
+index cc9c78beeb71655e813c358b36c9efad6d150dda..58ce21ef9f0f6af3ddc5f3317c097bb1e35fd0c8 100644
 --- a/Source/WebCore/dom/Element.cpp
 +++ b/Source/WebCore/dom/Element.cpp
 @@ -24,6 +24,11 @@
@@ -44942,7 +44942,22 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..7876c7d2f1c656e26c8857846cc068e7
  String Element::userInfo() const
  {
      if (!hasRareData())
-@@ -2599,6 +2727,16 @@ void Element::parserNotifyAttributeAdded(const QualifiedName& name, const AtomSt
+@@ -2583,7 +2711,14 @@ void Element::notifyAttributeChanged(const QualifiedName& name, const AtomString
+         IsMutationBySetInnerHTML isMutationBySetInnerHTML = reason == AttributeModificationReason::ParserFastPath
+             ? IsMutationBySetInnerHTML::Yes
+             : IsMutationBySetInnerHTML::No;
++#if USE(SUMMIT)
++        // A fresh clone has no ancestors and cannot belong to a document
++        // collection. A collection rooted on the clone requires rare data.
++        if (reason != AttributeModificationReason::ByCloning || parentNode() || hasRareData())
++            invalidateNodeListCollectionAndInnerHTMLPrefixCachesInAncestorsForAttribute(name, isMutationBySetInnerHTML);
++#else
+         invalidateNodeListCollectionAndInnerHTMLPrefixCachesInAncestorsForAttribute(name, isMutationBySetInnerHTML);
++#endif
+         if (SUPPRESS_UNCOUNTED_ARG CheckedPtr cache = document().existingAXObjectCache())
+             cache->deferAttributeChangeIfNeeded(*this, name, oldValue, newValue);
+ 
+@@ -2599,6 +2734,16 @@ void Element::parserNotifyAttributeAdded(const QualifiedName& name, const AtomSt
      notifyAttributeChangedCommon(name, nullAtom(), value, reason);
  }
  
@@ -44959,7 +44974,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..7876c7d2f1c656e26c8857846cc068e7
  void Element::attributeChanged(const QualifiedName& name, const AtomString& oldValue, const AtomString& newValue, AttributeModificationReason reason)
  {
      if (oldValue == newValue)
-@@ -2607,6 +2745,9 @@ void Element::attributeChanged(const QualifiedName& name, const AtomString& oldV
+@@ -2607,6 +2752,9 @@ void Element::attributeChanged(const QualifiedName& name, const AtomString& oldV
      switch (name.nodeName()) {
      case AttributeNames::classAttr:
          classAttributeChanged(newValue, reason);
@@ -44969,7 +44984,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..7876c7d2f1c656e26c8857846cc068e7
          break;
      case AttributeNames::idAttr: {
          AtomString oldId = elementData()->idForStyleResolution();
-@@ -2618,6 +2759,9 @@ void Element::attributeChanged(const QualifiedName& name, const AtomString& oldV
+@@ -2618,6 +2766,9 @@ void Element::attributeChanged(const QualifiedName& name, const AtomString& oldV
          if (newId != newValue)
              m_elementData->setIdOrClassMayBeFoldedForQuirksMode(true);
  
@@ -44979,7 +44994,22 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..7876c7d2f1c656e26c8857846cc068e7
          if (CheckedPtr observerRegistry = treeScope().idTargetObserverRegistryIfExists()) {
              if (!oldValue.isEmpty())
                  observerRegistry->notifyObservers(*this, oldValue);
-@@ -3415,6 +3559,9 @@ Node::NeedsPostConnectionSteps Element::insertionSteps(InsertionType insertionTy
+@@ -2895,6 +3046,14 @@ void Element::classAttributeChanged(const AtomString& newClassString, AttributeM
+             classList->associatedAttributeValueChanged();
+     }
+ 
++#if USE(SUMMIT)
++    // cloneAttributesFromElement copied the tokenized class list with
++    // ElementData. Importing into a quirks document can require case folding.
++    if (reason == AttributeModificationReason::ByCloning && !parentNode()
++        && !document().inQuirksMode() && elementData()->classNames().keyString() == newClassString)
++        return;
++#endif
++
+     if (reason == AttributeModificationReason::Parser || reason == AttributeModificationReason::ParserFastPath) {
+         // If ElementData is ShareableElementData created in parserSetAttributes,
+         // it is possible that SpaceSplitString is already created and set.
+@@ -3415,6 +3574,9 @@ Node::NeedsPostConnectionSteps Element::insertionSteps(InsertionType insertionTy
      }
  
      if (insertionType.connectedToDocument) {
@@ -44989,7 +45019,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..7876c7d2f1c656e26c8857846cc068e7
          if (isCustomElementUpgradeCandidate()) [[unlikely]] {
              ASSERT(isConnected());
              if (usesNullCustomElementRegistry() || !CustomElementReactionQueue::tryToUpgradeElement(*this))
-@@ -3574,6 +3721,9 @@ void Element::removingSteps(RemovalType removalType, ContainerNode& oldParentOfR
+@@ -3574,6 +3736,9 @@ void Element::removingSteps(RemovalType removalType, ContainerNode& oldParentOfR
  void Element::movingSteps(MovingType movingType, ContainerNode& oldParent, Node& subtreeRoot)
  {
      ContainerNode::movingSteps(movingType, oldParent, subtreeRoot);
@@ -44999,7 +45029,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..7876c7d2f1c656e26c8857846cc068e7
  
      RefPtr htmlDocument = dynamicDowncast<HTMLDocument>(document());
      if (movingType.didRemoveFromOldTreeScope) {
-@@ -4034,11 +4184,13 @@ void Element::childrenChanged(const ChildChange& change)
+@@ -4034,11 +4199,13 @@ void Element::childrenChanged(const ChildChange& change)
          } else {
              // No light DOM dir=auto ancestor, but this element may be slotted
              // into a dir=auto slot whose direction depends on slotted content.
@@ -45014,7 +45044,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..7876c7d2f1c656e26c8857846cc068e7
                  }
              }
          }
-@@ -4290,6 +4442,14 @@ ExceptionOr<void> Element::setAttributeNS(const AtomString& namespaceURI, const
+@@ -4290,6 +4457,14 @@ ExceptionOr<void> Element::setAttributeNS(const AtomString& namespaceURI, const
          AttributeTypeAndSink type;
          if (protect(document().contextDocument())->requiresTrustedTypes())
              type = trustedTypeForAttribute(nodeName(), parsedAttributeName.localName(), this->namespaceURI(), parsedAttributeName.namespaceURI());
@@ -45029,7 +45059,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..7876c7d2f1c656e26c8857846cc068e7
          auto compliantValue = trustedTypesCompliantAttributeValue(protect(document().contextDocument()), type.attributeType, value, type.sink);
  
          if (compliantValue.hasException())
-@@ -4436,6 +4596,10 @@ static bool isProgramaticallyFocusable(Element& element)
+@@ -4436,6 +4611,10 @@ static bool isProgramaticallyFocusable(Element& element)
      if (element.document().haveStylesheetsLoaded()) {
          if (!element.isFocusable())
              return false;
@@ -45040,7 +45070,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..7876c7d2f1c656e26c8857846cc068e7
      }
      return element.supportsFocus();
  }
-@@ -4529,6 +4693,14 @@ void Element::focus(const FocusOptions& options)
+@@ -4529,6 +4708,14 @@ void Element::focus(const FocusOptions& options)
      if (renderer() && document->haveStylesheetsLoaded())
          document->updateStyleIfNeeded();
  
@@ -45055,7 +45085,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..7876c7d2f1c656e26c8857846cc068e7
      if (&newTarget->document() != document.ptr())
          return;
  
-@@ -4570,6 +4742,14 @@ void Element::focus(const FocusOptions& options)
+@@ -4570,6 +4757,14 @@ void Element::focus(const FocusOptions& options)
      }
  
      newTarget->findTargetAndUpdateFocusAppearance(options.selectionRestorationMode, options.preventScroll ? SelectionRevealMode::DoNotReveal : SelectionRevealMode::Reveal);
@@ -45070,7 +45100,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..7876c7d2f1c656e26c8857846cc068e7
  }
  
  void Element::focusForBindings(FocusOptions&& options)
-@@ -5936,7 +6116,13 @@ bool Element::isSpellCheckingEnabled() const
+@@ -5936,7 +6131,13 @@ bool Element::isSpellCheckingEnabled() const
  
  bool Element::computedWritingSuggestionsValue() const
  {
@@ -45084,7 +45114,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..7876c7d2f1c656e26c8857846cc068e7
          auto& value = ancestor->attributeWithoutSynchronization(HTMLNames::writingsuggestionsAttr);
          if (value.isNull())
              continue;
-@@ -6312,8 +6498,15 @@ void Element::detachAllAttrNodesFromElement()
+@@ -6312,8 +6513,15 @@ void Element::detachAllAttrNodesFromElement()
  
  void Element::resetComputedStyle()
  {
@@ -46427,7 +46457,7 @@ index 3525a2b4e265ab30f7d46641f46abe525dbf78df..1660542174a57442a77d587638ea1e0e
      virtual ScriptType scriptType() const = 0;
      bool isClassicScript() const { return scriptType() == ScriptType::Classic; }
 diff --git a/Source/WebCore/dom/ScriptExecutionContext.cpp b/Source/WebCore/dom/ScriptExecutionContext.cpp
-index ab2e8e09310d4d4fa17e76986bd1a5310e5c019c..7ef2920095d2f40b2174dfef49d37e34f9700ff9 100644
+index ab2e8e09310d4d4fa17e76986bd1a5310e5c019c..31fe06480c4cdc038b6f267cb2618e483f146c81 100644
 --- a/Source/WebCore/dom/ScriptExecutionContext.cpp
 +++ b/Source/WebCore/dom/ScriptExecutionContext.cpp
 @@ -28,6 +28,8 @@
@@ -46454,7 +46484,7 @@ index ab2e8e09310d4d4fa17e76986bd1a5310e5c019c..7ef2920095d2f40b2174dfef49d37e34
  #include "FrameDestructionObserverInlines.h"
  #include "JSDOMExceptionHandling.h"
  #include "JSDOMGlobalObject.h"
-@@ -1091,8 +1101,77 @@ GuaranteedSerialFunctionDispatcher& ScriptExecutionContext::nativePromiseDispatc
+@@ -1091,14 +1101,92 @@ GuaranteedSerialFunctionDispatcher& ScriptExecutionContext::nativePromiseDispatc
      return *m_nativePromiseDispatcher;
  }
  
@@ -46529,10 +46559,25 @@ index ab2e8e09310d4d4fa17e76986bd1a5310e5c019c..7ef2920095d2f40b2174dfef49d37e34
 +        break;
 +    }
 +#endif
++#if USE(SUMMIT)
++    // Match the early return in highestSourceTaintednessOnStack before
++    // retaining the VM. Creating form controls frequently takes this path.
++    auto* currentVM = vmIfExists();
++    if (!currentVM || !currentVM->topCallFrame || !currentVM->mightBeExecutingTaintedCode())
++        return false;
++    RefPtr vm = currentVM;
++#else
      RefPtr vm = vmIfExists();
      if (!vm)
          return false;
-@@ -1110,6 +1189,14 @@ bool ScriptExecutionContext::requiresScriptTrackingPrivacyProtection(ScriptTrack
+ 
+     if (!vm->topCallFrame)
+         return false;
++#endif
+ 
+     auto [taintedness, taintedURL] = JSC::sourceTaintedOriginFromStack(*vm, vm->topCallFrame);
+     switch (taintedness) {
+@@ -1110,6 +1198,14 @@ bool ScriptExecutionContext::requiresScriptTrackingPrivacyProtection(ScriptTrack
          break;
      }
  
@@ -51385,6 +51430,123 @@ index 7911417c63c22dce74190abb3d8cfb6fdc5f0a3f..a06fb562a86b83d618701da0c5cf5cae
  
      if (auto fontCascade = Style::resolveForUnresolvedFont(*unresolvedFont, WTF::move(fontDescription), context)) {
          ASSERT(context->cssFontSelector());
+diff --git a/Source/WebCore/html/canvas/PlaceholderRenderingContext.cpp b/Source/WebCore/html/canvas/PlaceholderRenderingContext.cpp
+index 8a18d0201ddd7fd38bbb81cb293d42600a20cde9..d233370c5598b69c9a8b836f907edf76717f76dd 100644
+--- a/Source/WebCore/html/canvas/PlaceholderRenderingContext.cpp
++++ b/Source/WebCore/html/canvas/PlaceholderRenderingContext.cpp
+@@ -39,6 +39,10 @@
+ 
+ #if USE(COORDINATED_GRAPHICS)
+ #include "CoordinatedPlatformLayerBuffer.h"
++#if USE(SUMMIT) && USE(SKIA) && USE(TEXTURE_MAPPER)
++#include "CoordinatedPlatformLayerBufferNativeImage.h"
++#include "GLFence.h"
++#endif
+ #endif
+ 
+ namespace WebCore {
+@@ -50,7 +54,17 @@ void PlaceholderLayerContents::copyFrame(ImageBuffer& imageBuffer, bool opaque,
+     Locker locker { m_lock };
+     if (!m_delegate || frame <= m_frame)
+         return;
++#if USE(SUMMIT) && USE(SKIA) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
++    // This is already a private snapshot. Let the layer keep an image
++    // of the same pixels as the placeholder instead of cloning them again.
++    ASSERT(isMainThread());
++    UNUSED_PARAM(opaque);
++    RefPtr image = imageBuffer.copyNativeImage();
++    if (!image || !protect(m_delegate)->tryDisplayBuffer(CoordinatedPlatformLayerBufferNativeImage::create(image.releaseNonNull(), nullptr), frame, dirtyRect))
++        return;
++#else
+     protect(m_delegate)->tryCopyToLayer(imageBuffer, opaque, frame, dirtyRect);
++#endif
+     m_frame = frame;
+ }
+ 
+@@ -153,12 +167,19 @@ PlaceholderRenderingContextSource::~PlaceholderRenderingContextSource() = defaul
+ void PlaceholderRenderingContextSource::setPlaceholderBuffer(ImageBuffer& imageBuffer, bool originClean, bool opaque, const std::optional<IntRect>& dirtyRect)
+ {
+     auto frame = m_lastFrame.increment();
++#if USE(SUMMIT) && USE(SKIA) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
++    // TextureMapper takes each worker frame on the main thread. Deliver
++    // the buffer there along with its size and origin, so the very first
++    // drawImage() of a visible frame needs no round trip to the worker.
++    UNUSED_PARAM(dirtyRect);
++#else
+     m_layerContents->copyFrame(imageBuffer, opaque, frame, dirtyRect);
+ 
+     if (!m_layerContents->needsFrameBuffers()) {
+         setPlaceholderFrameWithoutBuffer(imageBuffer.truncatedLogicalSize(), frame, originClean, opaque);
+         return;
+     }
++#endif
+     // The next frame without a buffer has to mark the buffer of the placeholder as stale.
+     m_lastPlaceholderState = std::nullopt;
+ 
+@@ -168,7 +189,7 @@ void PlaceholderRenderingContextSource::setPlaceholderBuffer(ImageBuffer& imageB
+     std::unique_ptr serializedClone = ImageBuffer::sinkIntoSerializedImageBuffer(WTF::move(clone));
+     if (!serializedClone)
+         return;
+-    callOnMainThread([weakPlaceholder = m_placeholder, buffer = WTF::move(serializedClone), frame, originClean, opaque] () mutable {
++    auto deliver = [weakPlaceholder = m_placeholder, buffer = WTF::move(serializedClone), frame, originClean, opaque] () mutable {
+         assertIsMainThread();
+         RefPtr placeholder = weakPlaceholder.get();
+         if (!placeholder)
+@@ -180,7 +201,29 @@ void PlaceholderRenderingContextSource::setPlaceholderBuffer(ImageBuffer& imageB
+         // task does not override the newest buffer that the worker thread already set.
+         protect(placeholder->layerContents())->copyFrame(*imageBuffer, opaque, frame, std::nullopt);
+         placeholder->setPlaceholderBuffer(imageBuffer.releaseNonNull(), frame, originClean, opaque);
++    };
++#if USE(SUMMIT) && USE(SKIA) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
++    // The worker can keep painting while the main thread is busy. A
++    // queued task only needs the latest complete frame, including its
++    // origin and size. Drop the superseded pixels outside the lock.
++    Function<void()> previous;
++    {
++        Locker locker { m_pendingFrameLock };
++        previous = std::exchange(m_pendingFrame, WTF::move(deliver));
++    }
++    if (previous)
++        return;
++    callOnMainThread([protectedThis = Ref { *this }] {
++        Function<void()> pending;
++        {
++            Locker locker { protectedThis->m_pendingFrameLock };
++            pending = std::exchange(protectedThis->m_pendingFrame, nullptr);
++        }
++        pending();
+     });
++#else
++    callOnMainThread(WTF::move(deliver));
++#endif
+ }
+ 
+ #if PLATFORM(COCOA)
+diff --git a/Source/WebCore/html/canvas/PlaceholderRenderingContextSource.h b/Source/WebCore/html/canvas/PlaceholderRenderingContextSource.h
+index b395d44139487b4522e17cbf38ccc13cd011bf37..61aee810e1d825e25a0558067efbf4d642543f3e 100644
+--- a/Source/WebCore/html/canvas/PlaceholderRenderingContextSource.h
++++ b/Source/WebCore/html/canvas/PlaceholderRenderingContextSource.h
+@@ -33,6 +33,9 @@
+ #include <optional>
+ #include <wtf/Forward.h>
+ #include <wtf/Function.h>
++#if USE(SUMMIT) && USE(SKIA) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
++#include <wtf/Lock.h>
++#endif
+ #include <wtf/Noncopyable.h>
+ #include <wtf/TZoneMalloc.h>
+ #include <wtf/ThreadSafeRefCounted.h>
+@@ -86,6 +89,10 @@ private:
+         friend bool operator==(const PlaceholderState&, const PlaceholderState&) = default;
+     };
+     std::optional<PlaceholderState> m_lastPlaceholderState;
++#if USE(SUMMIT) && USE(SKIA) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
++    Lock m_pendingFrameLock;
++    Function<void()> m_pendingFrame WTF_GUARDED_BY_LOCK(m_pendingFrameLock);
++#endif
+ };
+ 
+ } // namespace WebCore
 diff --git a/Source/WebCore/html/canvas/WebGL2RenderingContext.cpp b/Source/WebCore/html/canvas/WebGL2RenderingContext.cpp
 index fb96c7d58a3be96e9ac267cd954b1f8b37508b65..25070f146d866965f0c3deb6e83f4a725f153e0e 100644
 --- a/Source/WebCore/html/canvas/WebGL2RenderingContext.cpp
@@ -173579,11 +173741,163 @@ index fab80d80a1139fe74aeeb7fdcaee5dab5b25da94..e27d611a91e27da96cc2726996a1303e
          InstanceInvalidationGuard guard(*this);
          invalidatePresentationalHintStyle(attrName);
          invalidateResourceImageBuffersIfNeeded();
+diff --git a/Source/WebCore/svg/SVGElement.cpp b/Source/WebCore/svg/SVGElement.cpp
+index 676a8b2d1df3acf502cb5df90dbda2901b940417..ae636c5398df017c5582262dad60c267cdf88661 100644
+--- a/Source/WebCore/svg/SVGElement.cpp
++++ b/Source/WebCore/svg/SVGElement.cpp
+@@ -91,17 +91,35 @@ WTF_MAKE_TZONE_ALLOCATED_IMPL(SVGElement);
+ 
+ SVGElement::SVGElement(const QualifiedName& tagName, Document& document, const SVGPropertyRegistry& propertyRegistry, OptionSet<TypeFlag> typeFlags)
+     : StyledElement(tagName, document, typeFlags | TypeFlag::IsSVGElement | TypeFlag::HasCustomStyleResolveCallbacks)
++#if !USE(SUMMIT)
+     , m_propertyAnimatorFactory(makeUniqueRef<SVGPropertyAnimatorFactory>())
++#endif
+     , m_propertyRegistry(propertyRegistry)
++#if !USE(SUMMIT)
+     , m_className(SVGAnimatedString::create(this))
++#endif
+ {
+     static bool didRegistration = false;
+     if (!didRegistration) [[unlikely]] {
+         didRegistration = true;
++#if USE(SUMMIT)
++        static NeverDestroyed<SVGLazyAnimatedPropertyAccessor<SVGElement, SVGAnimatedString, SVGAnimatedStringAnimator>> accessor { &SVGElement::m_className, &SVGElement::classNameAnimated };
++        PropertyRegistry::registerPropertyAccessor(HTMLNames::classAttr, accessor.get());
++#else
+         PropertyRegistry::registerProperty<HTMLNames::classAttr, &SVGElement::m_className>();
++#endif
+     }
+ }
+ 
++#if USE(SUMMIT)
++SVGPropertyAnimatorFactory& SVGElement::propertyAnimatorFactory()
++{
++    if (!m_propertyAnimatorFactory)
++        m_propertyAnimatorFactory = makeUnique<SVGPropertyAnimatorFactory>();
++    return *m_propertyAnimatorFactory;
++}
++#endif
++
+ SVGElement::~SVGElement()
+ {
+     if (m_svgRareData) {
+@@ -549,6 +567,15 @@ bool SVGElement::childShouldCreateRenderer(const Node& child) const
+     return svgChild->isValid();
+ }
+ 
++#if USE(SUMMIT)
++SVGAnimatedString& SVGElement::classNameAnimated()
++{
++    if (!m_className)
++        m_className = SVGAnimatedString::create(this);
++    return *m_className;
++}
++#endif
++
+ void SVGElement::attributeChanged(const QualifiedName& name, const AtomString& oldValue, const AtomString& newValue, AttributeModificationReason attributeModificationReason)
+ {
+     StyledElement::attributeChanged(name, oldValue, newValue, attributeModificationReason);
+@@ -558,7 +585,11 @@ void SVGElement::attributeChanged(const QualifiedName& name, const AtomString& o
+         protect(protect(document())->svgExtensions())->rebuildAllElementReferencesForTarget(*this);
+         break;
+     case AttributeNames::classAttr:
++#if USE(SUMMIT)
++        Ref { classNameAnimated() }->setBaseValInternal(newValue);
++#else
+         m_className->setBaseValInternal(newValue);
++#endif
+         break;
+     case AttributeNames::tabindexAttr:
+         if (auto optionalTabIndex = parseHTMLInteger(newValue))
+diff --git a/Source/WebCore/svg/SVGElement.h b/Source/WebCore/svg/SVGElement.h
+index d0f217cde892d4448de0e7be8492023f1f2af582..516b4adc2f8cc30afdb075157c7eeb919bcd8c8a 100644
+--- a/Source/WebCore/svg/SVGElement.h
++++ b/Source/WebCore/svg/SVGElement.h
+@@ -180,7 +180,11 @@ public:
+     void commitPropertyChange(SVGAnimatedPropertyBase&);
+ 
+     const SVGElement* attributeContextElement() const override { return this; }
++#if USE(SUMMIT)
++    SVGPropertyAnimatorFactory& propertyAnimatorFactory() LIFETIME_BOUND;
++#else
+     SVGPropertyAnimatorFactory& propertyAnimatorFactory() LIFETIME_BOUND { return m_propertyAnimatorFactory; }
++#endif
+     RefPtr<SVGAttributeAnimator> createAnimator(const QualifiedName&, AnimationMode, CalcMode, bool isAccumulated, bool isAdditive);
+     void animatorWillBeDeleted(const QualifiedName&);
+ 
+@@ -191,7 +195,11 @@ public:
+ 
+     // These are needed for the RenderTree, animation and DOM.
+     inline AtomString className() const; // Defined in SVGElementInlines.h
++#if USE(SUMMIT)
++    SVGAnimatedString& classNameAnimated() LIFETIME_BOUND;
++#else
+     SVGAnimatedString& classNameAnimated() LIFETIME_BOUND { return m_className; }
++#endif
+ 
+     SVGConditionalProcessingAttributes& conditionalProcessingAttributes();
+     NODELETE SVGConditionalProcessingAttributes* conditionalProcessingAttributesIfExists() const;
+@@ -246,10 +254,18 @@ private:
+     bool m_hasInitializedRelativeLengthsState { false };
+     mutable TriState m_isInSVGResourceContainer { TriState::Indeterminate };
+ 
++#if USE(SUMMIT)
++    std::unique_ptr<SVGPropertyAnimatorFactory> m_propertyAnimatorFactory;
++#else
+     const UniqueRef<SVGPropertyAnimatorFactory> m_propertyAnimatorFactory;
++#endif
+ 
+     const SVGPropertyRegistry& m_propertyRegistry;
++#if USE(SUMMIT)
++    RefPtr<SVGAnimatedString> m_className;
++#else
+     const Ref<SVGAnimatedString> m_className;
++#endif
+ };
+ 
+ class SVGElement::InstanceInvalidationGuard {
 diff --git a/Source/WebCore/svg/SVGGeometryElement.cpp b/Source/WebCore/svg/SVGGeometryElement.cpp
-index d5c3191b2a2054c48a327a47c32d71ec6e3d3799..776e6d482fff6db597052d2e13da10bba08d1a32 100644
+index d5c3191b2a2054c48a327a47c32d71ec6e3d3799..44ff8c9231af85a5c2bf9a803716d514443b09bc 100644
 --- a/Source/WebCore/svg/SVGGeometryElement.cpp
 +++ b/Source/WebCore/svg/SVGGeometryElement.cpp
-@@ -152,7 +152,13 @@ void SVGGeometryElement::attributeChanged(const QualifiedName& name, const AtomS
+@@ -46,7 +46,12 @@ SVGGeometryElement::SVGGeometryElement(const QualifiedName& tagName, Document& d
+     static bool didRegistration = false;
+     if (!didRegistration) [[unlikely]] {
+         didRegistration = true;
++#if USE(SUMMIT)
++        static NeverDestroyed<SVGLazyAnimatedPropertyAccessor<SVGGeometryElement, SVGAnimatedNumber, SVGAnimatedNumberAnimator>> accessor { &SVGGeometryElement::m_pathLength, &SVGGeometryElement::pathLengthAnimated };
++        PropertyRegistry::registerPropertyAccessor(SVGNames::pathLengthAttr, accessor.get());
++#else
+         PropertyRegistry::registerProperty<SVGNames::pathLengthAttr, &SVGGeometryElement::m_pathLength>();
++#endif
+     }
+ }
+ 
+@@ -138,10 +143,23 @@ bool SVGGeometryElement::isPointInStroke(DOMPointInit&& pointInit)
+     return false;
+ }
+ 
++#if USE(SUMMIT)
++SVGAnimatedNumber& SVGGeometryElement::pathLengthAnimated()
++{
++    if (!m_pathLength)
++        m_pathLength = SVGAnimatedNumber::create(this);
++    return *m_pathLength;
++}
++#endif
++
+ void SVGGeometryElement::attributeChanged(const QualifiedName& name, const AtomString& oldValue, const AtomString& newValue, AttributeModificationReason attributeModificationReason)
+ {
+     if (name == SVGNames::pathLengthAttr) {
++#if USE(SUMMIT)
++        Ref pathLength = pathLengthAnimated();
++#else
+         Ref pathLength = m_pathLength;
++#endif
+         pathLength->setBaseValInternal(parseNumber(newValue));
+         if (pathLength->baseVal() < 0)
+             protect(protect(document())->svgExtensions())->reportError("A negative value for path attribute <pathLength> is not allowed"_s);
+@@ -152,7 +170,13 @@ void SVGGeometryElement::attributeChanged(const QualifiedName& name, const AtomS
  
  void SVGGeometryElement::svgAttributeChanged(const QualifiedName& attrName)
  {
@@ -173597,11 +173911,101 @@ index d5c3191b2a2054c48a327a47c32d71ec6e3d3799..776e6d482fff6db597052d2e13da10bb
          ASSERT(attrName == SVGNames::pathLengthAttr);
          InstanceInvalidationGuard guard(*this);
          updateSVGRendererForElementChange();
+diff --git a/Source/WebCore/svg/SVGGeometryElement.h b/Source/WebCore/svg/SVGGeometryElement.h
+index af4fecc678758d983e442260d1af61d9262b0a7b..8fcbaae7f7ed862612dfdd6b14abf05338d47c08 100644
+--- a/Source/WebCore/svg/SVGGeometryElement.h
++++ b/Source/WebCore/svg/SVGGeometryElement.h
+@@ -44,8 +44,16 @@ public:
+ 
+     using PropertyRegistry = SVGPropertyOwnerRegistry<SVGGeometryElement, SVGGraphicsElement>;
+ 
++#if USE(SUMMIT)
++    float pathLength() const { return m_pathLength ? m_pathLength->currentValue() : 0; }
++#else
+     float pathLength() const { return m_pathLength->currentValue(); }
++#endif
++#if USE(SUMMIT)
++    SVGAnimatedNumber& pathLengthAnimated() LIFETIME_BOUND;
++#else
+     SVGAnimatedNumber& pathLengthAnimated() LIFETIME_BOUND { return m_pathLength; }
++#endif
+ 
+ protected:
+     SVGGeometryElement(const QualifiedName&, Document&, const SVGPropertyRegistry&);
+@@ -59,7 +67,11 @@ private:
+     float calculateTotalLength() const;
+     ExceptionOr<Ref<SVGPoint>> calculatePointAtLength(float distance) const;
+ 
++#if USE(SUMMIT)
++    RefPtr<SVGAnimatedNumber> m_pathLength;
++#else
+     const Ref<SVGAnimatedNumber> m_pathLength { SVGAnimatedNumber::create(this) };
++#endif
+ };
+ 
+ } // namespace WebCore
 diff --git a/Source/WebCore/svg/SVGGraphicsElement.cpp b/Source/WebCore/svg/SVGGraphicsElement.cpp
-index 8a8d9faab5997ea14d2eb08585224d84f11e3b86..f39a060000fa534b11638b0cbee7c4f90da9a0d1 100644
+index 8a8d9faab5997ea14d2eb08585224d84f11e3b86..a852694c7c99013395fed9f578bcf1200f3d8d7f 100644
 --- a/Source/WebCore/svg/SVGGraphicsElement.cpp
 +++ b/Source/WebCore/svg/SVGGraphicsElement.cpp
-@@ -239,7 +239,13 @@ void SVGGraphicsElement::attributeChanged(const QualifiedName& name, const AtomS
+@@ -152,12 +152,19 @@ AffineTransform SVGGraphicsElement::computeCTM(SVGElement* element, CTMScope mod
+ SVGGraphicsElement::SVGGraphicsElement(const QualifiedName& tagName, Document& document, const SVGPropertyRegistry& propertyRegistry, OptionSet<TypeFlag> typeFlags)
+     : SVGElement(tagName, document, propertyRegistry, typeFlags)
+     , SVGTests(this)
++#if !USE(SUMMIT)
+     , m_transform(SVGAnimatedTransformList::create(this))
++#endif
+ {
+     static bool didRegistration = false;
+     if (!didRegistration) [[unlikely]] {
+         didRegistration = true;
++#if USE(SUMMIT)
++        static NeverDestroyed<SVGLazyAnimatedPropertyAccessor<SVGGraphicsElement, SVGAnimatedTransformList, SVGAnimatedTransformListAnimator>> accessor { &SVGGraphicsElement::m_transform, &SVGGraphicsElement::transformAnimated };
++        PropertyRegistry::registerPropertyAccessor(SVGNames::transformAttr, accessor.get());
++#else
+         PropertyRegistry::registerProperty<SVGNames::transformAttr, &SVGGraphicsElement::m_transform>();
++#endif
+     }
+ }
+ 
+@@ -209,7 +216,11 @@ AffineTransform SVGGraphicsElement::animatedLocalTransform() const
+     }
+ 
+     // If we didn't have the CSS "transform" property set, we must account for the "transform" attribute.
++#if USE(SUMMIT)
++    if (!hasSpecifiedTransform && style && m_transform && !transform().isEmpty()) {
++#else
+     if (!hasSpecifiedTransform && style && !transform().isEmpty()) {
++#endif
+         auto t = Style::TransformResolver::computeTransformOrigin(*style, renderer->transformReferenceBoxRect()).xy();
+         matrix.translate(t);
+         matrix *= *transform().concatenate();
+@@ -228,10 +239,24 @@ AffineTransform* SVGGraphicsElement::ensureSupplementalTransform()
+     return m_supplementalTransform.get();
+ }
+ 
++#if USE(SUMMIT)
++SVGAnimatedTransformList& SVGGraphicsElement::transformAnimated()
++{
++    if (!m_transform)
++        m_transform = SVGAnimatedTransformList::create(this);
++    return *m_transform;
++}
++#endif
++
+ void SVGGraphicsElement::attributeChanged(const QualifiedName& name, const AtomString& oldValue, const AtomString& newValue, AttributeModificationReason attributeModificationReason)
+ {
++#if USE(SUMMIT)
++    if (name == SVGNames::transformAttr)
++        protect(Ref { transformAnimated() }->baseVal())->parse(newValue);
++#else
+     if (name == SVGNames::transformAttr)
+         protect(protect(m_transform)->baseVal())->parse(newValue);
++#endif
+ 
+     SVGTests::parseAttribute(name, newValue);
+     SVGElement::attributeChanged(name, oldValue, newValue, attributeModificationReason);
+@@ -239,7 +264,13 @@ void SVGGraphicsElement::attributeChanged(const QualifiedName& name, const AtomS
  
  void SVGGraphicsElement::svgAttributeChanged(const QualifiedName& attrName)
  {
@@ -173615,6 +174019,50 @@ index 8a8d9faab5997ea14d2eb08585224d84f11e3b86..f39a060000fa534b11638b0cbee7c4f9
          ASSERT(attrName == SVGNames::transformAttr);
          InstanceInvalidationGuard guard(*this);
  
+diff --git a/Source/WebCore/svg/SVGGraphicsElement.h b/Source/WebCore/svg/SVGGraphicsElement.h
+index ebf23e22008d3037bc52770a27531093959b0f8a..acffde4b837249e018b235d5387333a5714e75d2 100644
+--- a/Source/WebCore/svg/SVGGraphicsElement.h
++++ b/Source/WebCore/svg/SVGGraphicsElement.h
+@@ -60,6 +60,10 @@ public:
+ 
+     const AffineTransform& concatenatedTransform() const LIFETIME_BOUND
+     {
++#if USE(SUMMIT)
++        if (!m_transform)
++            return identity;
++#endif
+         if (!m_cachedConcatenatedTransform)
+             m_cachedConcatenatedTransform = transform().concatenate().value_or(AffineTransform { });
+         return *m_cachedConcatenatedTransform;
+@@ -84,8 +88,16 @@ public:
+ 
+     using PropertyRegistry = SVGPropertyOwnerRegistry<SVGGraphicsElement, SVGElement, SVGTests>;
+ 
++#if USE(SUMMIT)
++    const SVGTransformList& transform() const LIFETIME_BOUND { return const_cast<SVGGraphicsElement&>(*this).transformAnimated().currentValue(); }
++#else
+     const SVGTransformList& transform() const LIFETIME_BOUND { return m_transform->currentValue(); }
++#endif
++#if USE(SUMMIT)
++    SVGAnimatedTransformList& transformAnimated() LIFETIME_BOUND;
++#else
+     SVGAnimatedTransformList& transformAnimated() LIFETIME_BOUND { return m_transform; }
++#endif
+ 
+ protected:
+     SVGGraphicsElement(const QualifiedName&, Document&, const SVGPropertyRegistry&, OptionSet<TypeFlag> = { });
+@@ -110,7 +122,11 @@ private:
+     // Used to isolate blend operations caused by masking.
+     bool m_shouldIsolateBlending { false };
+ 
++#if USE(SUMMIT)
++    RefPtr<SVGAnimatedTransformList> m_transform;
++#else
+     const Ref<SVGAnimatedTransformList> m_transform;
++#endif
+ };
+ 
+ } // namespace WebCore
 diff --git a/Source/WebCore/svg/SVGLineElement.cpp b/Source/WebCore/svg/SVGLineElement.cpp
 index 355e12d6ee26ce4297f377e1e427c5e326a55083..5396db575db0121e9e3e141f48fe06d1acd0e861 100644
 --- a/Source/WebCore/svg/SVGLineElement.cpp
@@ -173898,10 +174346,72 @@ index 0d36b967599ef99778fbeefe5ded33b90b844672..ecd8907fa11aec7fa362046ab0eb410c
  
      bool rendererIsNeeded(const Style::ComputedStyle&) final { return false; }
 diff --git a/Source/WebCore/svg/properties/SVGPropertyOwnerRegistry.h b/Source/WebCore/svg/properties/SVGPropertyOwnerRegistry.h
-index fb8b4e59b2605f1010f814e48029f26b71ab1d8b..5fb979e740f758d770db0e9fea7d494791172a17 100644
+index fb8b4e59b2605f1010f814e48029f26b71ab1d8b..a01c7101693da3d70c77be4ca335cbce0a0203b2 100644
 --- a/Source/WebCore/svg/properties/SVGPropertyOwnerRegistry.h
 +++ b/Source/WebCore/svg/properties/SVGPropertyOwnerRegistry.h
-@@ -197,6 +197,15 @@ public:
+@@ -46,6 +46,61 @@ concept HasFastPropertyForAttribute = requires(const T& element, const Qualified
+     { element.propertyForAttribute(name) } -> std::same_as<SVGAnimatedPropertyBase*>;
+ };
+ 
++#if USE(SUMMIT)
++// A missing property still has an entry in the registry. Reading a DOM
++// wrapper or starting an animation materializes it, but a search through
++// the registry and detaching the element must not create new wrappers.
++template<typename Owner, typename Property, typename Animator>
++class SVGLazyAnimatedPropertyAccessor final : public SVGMemberAccessor<Owner> {
++public:
++    using Member = RefPtr<Property> Owner::*;
++    using Ensure = Property& (Owner::*)();
++
++    SVGLazyAnimatedPropertyAccessor(Member member, Ensure ensure)
++        : m_member(member)
++        , m_ensure(ensure)
++    {
++    }
++
++private:
++    void detach(const Owner& owner) const final
++    {
++        if (RefPtr property = owner.*m_member)
++            property->detach();
++    }
++    bool isAnimatedProperty() const final { return true; }
++    bool matches(const Owner& owner, const SVGAnimatedPropertyBase& animatedProperty) const final
++    {
++        return (owner.*m_member).get() == &animatedProperty;
++    }
++    void resetBaseVal(const Owner& owner) const final
++    {
++        if constexpr (std::is_same_v<Property, SVGAnimatedNumber>) {
++            if (RefPtr property = owner.*m_member)
++                property->setBaseValInternal(0);
++        } else
++            SVGMemberAccessor<Owner>::resetBaseVal(owner);
++    }
++    std::optional<String> synchronize(const Owner& owner) const final
++    {
++        if (RefPtr property = owner.*m_member)
++            return property->synchronize();
++        return std::nullopt;
++    }
++    RefPtr<SVGAttributeAnimator> createAnimator(Owner& owner, const QualifiedName& name, AnimationMode mode, CalcMode calcMode, bool accumulated, bool additive) const final
++    {
++        return Animator::create(name, (owner.*m_ensure)(), mode, calcMode, accumulated, additive);
++    }
++    void appendAnimatedInstance(Owner& owner, SVGAttributeAnimator& animator) const final
++    {
++        downcast<Animator>(animator).appendAnimatedInstance((owner.*m_ensure)());
++    }
++
++    Member m_member;
++    Ensure m_ensure;
++};
++#endif
++
+ struct SVGAttributeHashTranslator {
+     static unsigned hash(const QualifiedName& key)
+     {
+@@ -197,6 +252,15 @@ public:
      }
  
      // Returns true if OwnerType owns a property whose name is attributeName.
