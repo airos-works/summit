@@ -114214,7 +114214,7 @@ index 2184cbbc776fc488c77ff7e7cd1838865b1c78b4..d9a40ddb1afe3c04507217e104a320e9
  
      return builder.make();
 diff --git a/Source/WebCore/platform/graphics/skia/GraphicsContextSkia.cpp b/Source/WebCore/platform/graphics/skia/GraphicsContextSkia.cpp
-index 6cc052d1eb760fee8363e80c2b1cb0e893b556cd..8d8c96d668e34cba38240a878de5ad20ea33e41d 100644
+index 6cc052d1eb760fee8363e80c2b1cb0e893b556cd..f96a9c68d726948c4783e03bc8543496a2d5ce63 100644
 --- a/Source/WebCore/platform/graphics/skia/GraphicsContextSkia.cpp
 +++ b/Source/WebCore/platform/graphics/skia/GraphicsContextSkia.cpp
 @@ -48,9 +48,20 @@
@@ -114324,7 +114324,10 @@ index 6cc052d1eb760fee8363e80c2b1cb0e893b556cd..8d8c96d668e34cba38240a878de5ad20
 +    const auto& shadowColor = shadow->color;
 +    if (!shadowColor.isVisible() || (!offset.width() && !offset.height() && !shadow->radius))
 +        return false;
-+
+ 
+-    paint.setImageFilter(shadow);
+-    drawFunction(paint);
+-    paint.setImageFilter(nullptr);
 +    // As with DropShadowOnly: the shape's coverage times its opacity, in the
 +    // shadow's colour, blurred with sigma radius / 2, offset, and composited
 +    // with the paint's blend mode.
@@ -114336,10 +114339,7 @@ index 6cc052d1eb760fee8363e80c2b1cb0e893b556cd..8d8c96d668e34cba38240a878de5ad20
 +    const float sigma = shadow->radius / 2.0;
 +    if (sigma > 0)
 +        shadowPaint.setMaskFilter(SkMaskFilter::MakeBlur(kNormal_SkBlurStyle, sigma, !ignoreTransforms));
- 
--    paint.setImageFilter(shadow);
--    drawFunction(paint);
--    paint.setImageFilter(nullptr);
++
 +    m_canvas.save();
 +    if (ignoreTransforms) {
 +        // Offset and blur are in device space whatever the transform (canvas
@@ -114383,7 +114383,7 @@ index 6cc052d1eb760fee8363e80c2b1cb0e893b556cd..8d8c96d668e34cba38240a878de5ad20
      } else if (auto fillGradient = fillBrush().gradient())
          paint.setShader(fillGradient->shader(alpha(), fillBrush().gradientSpaceTransform()));
      else
-@@ -628,21 +700,82 @@ SkPaint GraphicsContextSkia::createStrokePaint() const
+@@ -628,21 +700,128 @@ SkPaint GraphicsContextSkia::createStrokePaint() const
  
  void GraphicsContextSkia::setupStrokeSource(SkPaint& paint)
  {
@@ -114400,6 +114400,33 @@ index 6cc052d1eb760fee8363e80c2b1cb0e893b556cd..8d8c96d668e34cba38240a878de5ad20
          setPaintColor(paint, strokeBrush().color().colorWithAlphaMultipliedBy(alpha()));
  }
  
++#if USE(SUMMIT)
++static bool updateSolidPaintSummit()
++{
++    static const bool enabled = [] {
++        const char* value = std::getenv("SUMMIT_CANVAS_SOLID_PAINT");
++        return !value || std::strcmp(value, "0");
++    }();
++    return enabled;
++}
++
++// Keep the paint's other attributes when a chart only changes colour
++// or stroke width. A stored byte colour is already sRGB. Use WebCore's
++// conversion to floats, including its rounding, with Skia's default
++// sRGB source space. Wide colours and global alpha take the normal path.
++static void updateSolidColorSummit(SkPaint& paint, const Color& color, float alpha)
++{
++    if (alpha == 1) {
++        if (auto bytes = color.tryGetAsSRGBABytes()) {
++            auto [r, g, b, a] = asColorComponents(convertColor<SRGBA<float>>(*bytes).resolved());
++            paint.setColor4f(SkColor4f { r, g, b, a }, nullptr);
++            return;
++        }
++    }
++    setPaintColor(paint, color.colorWithAlphaMultipliedBy(alpha));
++}
++#endif
++
 +SkPaint GraphicsContextSkia::fillPaintForCurrentState()
 +{
 +    if (fillBrush().pattern() || fillBrush().gradient()) {
@@ -114414,8 +114441,15 @@ index 6cc052d1eb760fee8363e80c2b1cb0e893b556cd..8d8c96d668e34cba38240a878de5ad20
 +    float alpha = this->alpha();
 +    const auto& color = fillColor();
 +    if (!cache.valid || cache.antialias != antialias || cache.blendMode != blendMode || cache.alpha != alpha || cache.color != color) {
-+        cache.paint = createFillPaint();
-+        setupFillSource(cache.paint);
++#if USE(SUMMIT)
++        if (cache.valid && cache.antialias == antialias && cache.blendMode == blendMode && updateSolidPaintSummit())
++            updateSolidColorSummit(cache.paint, color, alpha);
++        else
++#endif
++        {
++            cache.paint = createFillPaint();
++            setupFillSource(cache.paint);
++        }
 +        cache.antialias = antialias;
 +        cache.blendMode = blendMode;
 +        cache.alpha = alpha;
@@ -114442,8 +114476,20 @@ index 6cc052d1eb760fee8363e80c2b1cb0e893b556cd..8d8c96d668e34cba38240a878de5ad20
 +    const auto& stroke = m_skiaState.stroke;
 +    if (!cache.valid || cache.antialias != antialias || cache.blendMode != blendMode || cache.alpha != alpha || cache.color != color
 +        || cache.width != width || cache.miter != stroke.miter || cache.cap != stroke.cap || cache.join != stroke.join || cache.dash != stroke.dash) {
-+        cache.paint = createStrokePaint();
-+        setupStrokeSource(cache.paint);
++#if USE(SUMMIT)
++        if (cache.valid && cache.antialias == antialias && cache.blendMode == blendMode
++            && cache.miter == stroke.miter && cache.cap == stroke.cap && cache.join == stroke.join
++            && cache.dash == stroke.dash && width >= 0 && updateSolidPaintSummit()) {
++            if (cache.alpha != alpha || cache.color != color)
++                updateSolidColorSummit(cache.paint, color, alpha);
++            if (cache.width != width)
++                cache.paint.setStrokeWidth(width);
++        } else
++#endif
++        {
++            cache.paint = createStrokePaint();
++            setupStrokeSource(cache.paint);
++        }
 +        cache.antialias = antialias;
 +        cache.blendMode = blendMode;
 +        cache.alpha = alpha;
@@ -114469,7 +114515,7 @@ index 6cc052d1eb760fee8363e80c2b1cb0e893b556cd..8d8c96d668e34cba38240a878de5ad20
      }
      m_canvas.drawRect(boundaries, paint);
      if (inExtraTransparencyLayer)
-@@ -654,8 +787,7 @@ void GraphicsContextSkia::fillRect(const FloatRect& boundaries, RequiresClipToRe
+@@ -654,8 +833,7 @@ void GraphicsContextSkia::fillRect(const FloatRect& boundaries, RequiresClipToRe
      if (!makeGLContextCurrentIfNeeded())
          return;
  
@@ -114479,7 +114525,7 @@ index 6cc052d1eb760fee8363e80c2b1cb0e893b556cd..8d8c96d668e34cba38240a878de5ad20
      drawSkiaRect(boundaries, paint);
  }
  
-@@ -743,8 +875,12 @@ void GraphicsContextSkia::clipToNativeImage(const NativeImage& nativeImage, cons
+@@ -743,8 +921,12 @@ void GraphicsContextSkia::clipToNativeImage(const NativeImage& nativeImage, cons
      auto image = nativeImage.platformImage();
      if (!image)
          return;
@@ -114492,7 +114538,7 @@ index 6cc052d1eb760fee8363e80c2b1cb0e893b556cd..8d8c96d668e34cba38240a878de5ad20
  
      auto shader = image->makeShader(SkTileMode::kDecal, SkTileMode::kDecal, { }, SkMatrix::Translate(SkFloatToScalar(destRect.x()), SkFloatToScalar(destRect.y())));
  
-@@ -1086,7 +1222,7 @@ void GraphicsContextSkia::fillRoundedRectImpl(const FloatRoundedRect& rect, cons
+@@ -1086,7 +1268,7 @@ void GraphicsContextSkia::fillRoundedRectImpl(const FloatRoundedRect& rect, cons
      if (hasDropShadow()) {
          inExtraTransparencyLayer = drawOutsetShadow(paint, [&](const SkPaint& paint) {
              m_canvas.drawRRect(rect, paint);
@@ -114501,7 +114547,7 @@ index 6cc052d1eb760fee8363e80c2b1cb0e893b556cd..8d8c96d668e34cba38240a878de5ad20
      }
      m_canvas.drawRRect(rect, paint);
      if (inExtraTransparencyLayer)
-@@ -1142,6 +1278,121 @@ static sk_sp<SkSurface> createAcceleratedSurface(const IntSize& size)
+@@ -1142,6 +1324,121 @@ static sk_sp<SkSurface> createAcceleratedSurface(const IntSize& size)
      return surface;
  }
  
@@ -114623,7 +114669,7 @@ index 6cc052d1eb760fee8363e80c2b1cb0e893b556cd..8d8c96d668e34cba38240a878de5ad20
  void GraphicsContextSkia::drawPattern(const NativeImage& nativeImage, const FloatRect& destRect, const FloatRect& tileRect, const AffineTransform& patternTransform, const FloatPoint& phase, const FloatSize& spacing, RasterDrawingOptions options)
  {
      if (!patternTransform.isInvertible())
-@@ -1183,11 +1434,60 @@ void GraphicsContextSkia::drawPattern(const NativeImage& nativeImage, const Floa
+@@ -1183,11 +1480,60 @@ void GraphicsContextSkia::drawPattern(const NativeImage& nativeImage, const Floa
              repeatY = imageSampledRect.y() < 0 || std::trunc(imageSampledRect.bottom()) > size.height();
          }
  
@@ -114684,7 +114730,7 @@ index 6cc052d1eb760fee8363e80c2b1cb0e893b556cd..8d8c96d668e34cba38240a878de5ad20
          auto tileFloatRectWithSpacing = FloatRect(0, 0, tileRect.width() + spacing.width() / patternTransform.a(), tileRect.height() + spacing.height() / patternTransform.d());
          if (image->isTextureBacked()) {
              auto enclosingTileIntRect = enclosingIntRect(tileRect);
-@@ -1197,20 +1497,35 @@ void GraphicsContextSkia::drawPattern(const NativeImage& nativeImage, const Floa
+@@ -1197,20 +1543,35 @@ void GraphicsContextSkia::drawPattern(const NativeImage& nativeImage, const Floa
                  surface->getCanvas()->drawImageRect(image, tileRect, dstRect, samplingOptions, nullptr, SkCanvas::kStrict_SrcRectConstraint);
                  auto tileImage = surface->makeImageSnapshot();
  
@@ -114728,7 +114774,7 @@ index 6cc052d1eb760fee8363e80c2b1cb0e893b556cd..8d8c96d668e34cba38240a878de5ad20
              paint.setShader(picture->makeShader(SkTileMode::kRepeat, SkTileMode::kRepeat, samplingOptions.filter, &shaderMatrix, nullptr));
          }
      }
-@@ -1225,7 +1540,9 @@ void GraphicsContextSkia::beginRecording(RecordingMode recordingMode, const sk_s
+@@ -1225,7 +1586,9 @@ void GraphicsContextSkia::beginRecording(RecordingMode recordingMode, const sk_s
      case RecordingMode::Tile:
          m_contextMode = ContextMode::TileRecordingMode;
          if (m_renderingMode == RenderingMode::Accelerated) {
@@ -114738,7 +114784,7 @@ index 6cc052d1eb760fee8363e80c2b1cb0e893b556cd..8d8c96d668e34cba38240a878de5ad20
              m_threadSafeGrContext = threadSafeGrContext;
              m_atlasLayoutBuilder = makeUnique<SkiaImageAtlasLayoutBuilder>(PlatformDisplay::sharedDisplay().skiaGrContext()->maxTextureSize());
          } else
-@@ -1261,12 +1578,16 @@ SkiaRecordingData GraphicsContextSkia::endRecording()
+@@ -1261,12 +1624,16 @@ SkiaRecordingData GraphicsContextSkia::endRecording()
              imageSetFingerprint = m_atlasLayoutBuilder->imageSetFingerprint();
              m_atlasLayoutBuilder = nullptr;
          }
@@ -114755,7 +114801,7 @@ index 6cc052d1eb760fee8363e80c2b1cb0e893b556cd..8d8c96d668e34cba38240a878de5ad20
      }
      case ContextMode::CanvasRecordingMode:
          ASSERT(!m_threadSafeGrContext);
-@@ -1310,6 +1631,44 @@ void GraphicsContextSkia::replayStateOnCanvas(SkCanvas& canvas) const
+@@ -1310,6 +1677,44 @@ void GraphicsContextSkia::replayStateOnCanvas(SkCanvas& canvas) const
      canvas.setMatrix(m_canvas.getTotalMatrix());
  }
  
@@ -114800,7 +114846,7 @@ index 6cc052d1eb760fee8363e80c2b1cb0e893b556cd..8d8c96d668e34cba38240a878de5ad20
  void GraphicsContextSkia::drawSkiaText(const sk_sp<SkTextBlob>& blob, SkScalar x, SkScalar y, bool enableAntialias, bool isVertical)
  {
      if (isVertical) {
-@@ -1328,7 +1687,7 @@ void GraphicsContextSkia::drawSkiaText(const sk_sp<SkTextBlob>& blob, SkScalar x
+@@ -1328,7 +1733,7 @@ void GraphicsContextSkia::drawSkiaText(const sk_sp<SkTextBlob>& blob, SkScalar x
          if (hasDropShadow()) {
              inExtraTransparencyLayer = drawOutsetShadow(paint, [&](const SkPaint& paint) {
                  m_canvas.drawTextBlob(blob, x, y, paint);

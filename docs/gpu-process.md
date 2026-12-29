@@ -1233,6 +1233,26 @@ For 400 labels a frame, combined CPU with local drawing went from
 rose from 18.0 to 22.7 fps and the time in script fell from 54.8 to
 43.4 ms per frame. These are medians of three five-second runs.
 
+**Solid fills and strokes.** Skia can keep the same paint when just the
+colour or stroke width changes. Byte colours with a global alpha of 1
+need only the usual sRGB byte-to-float conversion. Set
+`SUMMIT_CANVAS_SOLID_PAINT=0` to compare with rebuilding the paint.
+
+[Solid paint](../tests/fixtures/gpu/solid-paint.html) compares eight
+drawings with and without other paints between strokes and fills. Check
+for PASS and compare the results with the previous build on the same
+device. Include `?cpu`, `?worker` and `?worker&cpu`. All eight matched in
+each configuration with local and remote compositing on both Iris and
+Zink on the Detachable.
+
+For 4,000 rectangles per frame with local drawing, time in script fell
+from 2.12 to 1.83 ms and CPU from 39.4% to 36.7% of one core. With the
+compositor in the GPU process it fell from 2.26 to 1.94 ms and combined
+CPU from 46.2% to 43.3%. All four held 60 fps (medians of three
+five-second runs). With 32,000 rectangles and local drawing, script
+time fell from 23.49 to 20.07 ms but throughput stayed at 35 fps
+(four runs each).
+
 **Small paths in Skia.** WebKit asked Ganesh to generate a distance
 field for every small path. In a profile of rotating sectors on the
 Detachable, generating the fields accounted for about two thirds of the
