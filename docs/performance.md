@@ -1,5 +1,25 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 29 December 2026 — Collapsed table borders
+
+When several boxes share a border, choosing the winning width can
+require checking adjacent cells, rows, columns and sections. Sampling
+a table page put 9.1% of main-thread load time in the two block-axis
+border comparisons alone. During intrinsic width measurement and layout
+a cell now retains the inner half widths it has already requested.
+The values live on the stack for that call. A nested cell gets its own
+set, and other cells, outer widths and painting still resolve normally.
+
+[Table layout](../tools/bench/pages/table-cell-layout.html) replaces
+2,400 cells and forces layout. Across 64 alternating pairs of fresh
+Linux x86-64 WPE browsers, mean main-thread CPU time fell from 82.0 to
+65.6 ms with row borders, 80.9 to 54.4 ms with boxed cells and 55.7 to
+49.4 ms with no visible collapsed borders. The separate-border control
+went from 47.8 to 46.5 ms (paired standard error 1.1 ms). Each browser
+supplied the median of nine runs after warmup using performance marks.
+All 15,120 geometry records matched across border edits, row moves, spans,
+nested tables, writing directions and zoom changes.
+
 ## 29 December 2026 — List edits and counter styles
 
 A cyclic counter with one symbol, automatic range and no padding has the

@@ -1,0 +1,42 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Table cell layout</title>
+<h1>Table cell layout</h1>
+<p>Median layout time in milliseconds for 2,400 cells over nine runs
+after warmup. Each change replaces the rows of a table.</p>
+<pre>Running…</pre>
+<style>
+table { font: 14px/1.2 sans-serif; width: 80%; border-collapse: collapse }
+td { padding: 2px 6px }
+.lines td { border-block-end: 1px solid #aaa }
+.boxes td { border: 2px solid #555 }
+.boxes tr:nth-child(even) { border: 3px double navy }
+.separate { border-collapse: separate }
+.separate td { border: 1px solid }
+</style>
+<table></table>
+<script>
+"use strict";
+const table = document.querySelector("table");
+const results = [];
+const rows = Array.from({length: 300}, (_, i) =>
+    "<tr>" + Array.from({length: 8}, (_, j) => "<td>" + (i * 8 + j) + "</td>").join("") + "</tr>").join("");
+for (const name of ["lines", "boxes", "plain", "separate"]) {
+    table.className = name;
+    let expected;
+    const samples = [];
+    for (let i = 0; i < 10; ++i) {
+        table.innerHTML = rows;
+        const start = performance.now();
+        const size = table.offsetHeight;
+        const elapsed = performance.now() - start;
+        if (!size || (i && size !== expected))
+            throw new Error("Inconsistent height in " + name);
+        expected = size;
+        if (i)
+            samples.push(elapsed);
+    }
+    results.push(name + " " + samples.sort((a, b) => a - b)[4].toFixed(2));
+}
+document.querySelector("pre").textContent = results.join("\n");
+</script>
