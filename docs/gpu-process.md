@@ -357,11 +357,21 @@ frame. An idle 2D canvas can then send `contextlost` and `contextrestored`
 a fresh texture. Reading a pixel from the saved copy does not check what
 the layer displayed.
 
+An idle worker may hold only the context. The JavaScript bindings for
+`OffscreenCanvas` and its 2D context must keep each other reachable through
+the same `CanvasBase` address. Otherwise garbage collection can discard
+the canvas wrapper and its listeners before a reset. Open
+[offscreen-listeners.html](../tests/fixtures/gpu/offscreen-listeners.html)
+to check both directions and listener delivery on the page and in a worker.
+Look for `PASS` with `collected` true in both results. If collection did
+not run, repeat the test.
+
 Repeat the device check with `SUMMIT_CANVAS_RASTER_LOSE_AFTER=40` in a
 fresh process for each case, with local 2D acceleration enabled.
 
 - Use [canvas-recovery.html](../tests/fixtures/gpu/canvas-recovery.html) and
   `--raster-loss`. The page and a worker each restore an idle canvas.
+  Also try the check after 25 seconds idle to allow garbage collection.
   A second canvas cancels restoration. The three rectangles should change
   from red, red and blue to green, the page background and blue.
   Repeat with `--raster-loss --require-cpu-layer` and

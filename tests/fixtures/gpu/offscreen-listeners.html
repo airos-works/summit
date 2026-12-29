@@ -1,0 +1,71 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Checking offscreen listeners</title>
+<pre id="result"></pre>
+<script>
+// Keep just the 2D context, as an idle worker drawing to an offscreen
+// canvas can do between frames. Its canvas must retain listeners and
+// JS properties while the context is reachable. No GL reset is needed.
+async function exercise() {
+    let calls = 0;
+    function makeContext() {
+        const canvas = new OffscreenCanvas(320, 240);
+        const context = canvas.getContext('2d');
+        canvas.marker = 17;
+        canvas.addEventListener('contextlost', () => ++calls);
+        return context;
+    }
+    function makeCanvas() {
+        const canvas = new OffscreenCanvas(320, 240);
+        canvas.getContext('2d').marker = 23;
+        return canvas;
+    }
+    const context = makeContext();
+    const canvas = makeCanvas();
+    const errors = [];
+    const weak = typeof WeakRef === 'function' ? new WeakRef({}) : null;
+    let count = 0;
+    for (let attempt = 0; attempt < 12; ++attempt) {
+        await new Promise(resolve => setTimeout(resolve, 10));
+        // Encourage collection between tasks on builds without gc().
+        if (typeof gc === 'function')
+            gc();
+        else {
+            const values = [];
+            for (let i = 0; i < 80000; ++i)
+                values.push({ index: i, value: i * i });
+            count += values[attempt].value;
+        }
+    }
+    context.canvas.dispatchEvent(new Event('contextlost'));
+    if (calls !== 1)
+        errors.push('lost the contextlost listener');
+    if (context.canvas.marker !== 17)
+        errors.push('lost the canvas wrapper');
+    if (canvas.getContext('2d').marker !== 23)
+        errors.push('lost the context wrapper');
+    return { errors, collected: weak ? !weak.deref() : null, count };
+}
+async function run() {
+    const code = exercise.toString() + '\nexercise().then(result => postMessage(result));';
+    const url = URL.createObjectURL(new Blob([code], {type: 'text/javascript'}));
+    const worker = new Worker(url);
+    URL.revokeObjectURL(url);
+    const remote = new Promise((resolve, reject) => {
+        worker.onmessage = ({data}) => resolve(data);
+        worker.onerror = event => reject(new Error(event.message));
+    });
+    try {
+        const [page, other] = await Promise.all([exercise(), remote]);
+        window.retention = { page, worker: other };
+        document.getElementById('result').textContent = JSON.stringify(window.retention, null, 2);
+        document.title = page.errors.length || other.errors.length ? 'FAIL' : 'PASS';
+    } finally {
+        worker.terminate();
+    }
+}
+run().catch(error => {
+    document.getElementById('result').textContent = String(error);
+    document.title = 'FAIL';
+});
+</script>

@@ -37489,6 +37489,44 @@ index 58336992bdf6b77267d8e99d6870cc83a5b20970..0567dd1c01a40a6bf95d2d088488d79f
 +WEBCORE_EXPORT const JSC::PrivateName& extensionEventDetailKey();
 +}
 +#endif
+diff --git a/Source/WebCore/bindings/js/JSOffscreenCanvasRenderingContext2DCustom.cpp b/Source/WebCore/bindings/js/JSOffscreenCanvasRenderingContext2DCustom.cpp
+index 5ee42b9368464d32f970d563fa5aa8b54cf60f9f..e1ddeaadc7d18a697904707df3b5d1b99cced61f 100644
+--- a/Source/WebCore/bindings/js/JSOffscreenCanvasRenderingContext2DCustom.cpp
++++ b/Source/WebCore/bindings/js/JSOffscreenCanvasRenderingContext2DCustom.cpp
+@@ -21,16 +21,33 @@
+ 
+ #if ENABLE(OFFSCREEN_CANVAS)
+ 
++#if USE(SUMMIT)
++#include "JSOffscreenCanvas.h"
++#endif
+ #include "JSOffscreenCanvasRenderingContext2D.h"
+ #include "WebCoreOpaqueRootInlines.h"
+ 
+ namespace WebCore {
+ using namespace JSC;
+ 
++#if USE(SUMMIT)
++// JSOffscreenCanvasOwner checks the CanvasBase root. OffscreenCanvas
++// inherits CanvasBase after ActiveDOMObject, so the two pointers differ.
++// Mark the same root from either wrapper. A worker retaining just the
++// context must keep the canvas's loss listeners through GC (#475).
++template<typename Visitor>
++void JSOffscreenCanvas::visitAdditionalChildrenInGCThread(Visitor& visitor)
++{
++    SUPPRESS_UNCOUNTED_ARG addWebCoreOpaqueRoot(visitor, static_cast<CanvasBase&>(wrapped()));
++}
++
++DEFINE_VISIT_ADDITIONAL_CHILDREN_IN_GC_THREAD(JSOffscreenCanvas);
++#else
+ NODELETE inline WebCoreOpaqueRoot root(OffscreenCanvas* canvas)
+ {
+     return WebCoreOpaqueRoot { canvas };
+ }
++#endif
+ 
+ bool JSOffscreenCanvasRenderingContext2DOwner::isReachableFromOpaqueRoots(JSC::Handle<JSC::Unknown> handle, void*, AbstractSlotVisitor& visitor, ASCIILiteral* reason)
+ {
 diff --git a/Source/WebCore/bindings/js/ScriptBytecodeCacheStore.h b/Source/WebCore/bindings/js/ScriptBytecodeCacheStore.h
 new file mode 100644
 index 0000000000000000000000000000000000000000..a69347a55557780a08109deff61edc822d487183
@@ -49305,10 +49343,20 @@ index ce5ab4484fdad44c1ff8dca499199e93d5b05528..174934a7a6b931b7cf38659558ca82f5
              auto scope = DECLARE_THROW_SCOPE(state.vm());
              RETURN_IF_EXCEPTION(scope, Exception { ExceptionCode::ExistingExceptionError });
 diff --git a/Source/WebCore/html/OffscreenCanvas.idl b/Source/WebCore/html/OffscreenCanvas.idl
-index feca8ba339322915488e395b6beab98431acc326..7411ad38a441edd1a0245a1bf2fc55f83e5123f7 100644
+index feca8ba339322915488e395b6beab98431acc326..50d7776b82dbb7e79af795a4ab0506223cebac06 100644
 --- a/Source/WebCore/html/OffscreenCanvas.idl
 +++ b/Source/WebCore/html/OffscreenCanvas.idl
-@@ -78,8 +78,8 @@ typedef (Element or CanvasElementImage) CanvasElementImageSource;
+@@ -57,6 +57,9 @@ typedef (Element or CanvasElementImage) CanvasElementImageSource;
+ [
+     ActiveDOMObject,
+     GenerateIsReachable=Impl,
++#if defined(USE_SUMMIT) && USE_SUMMIT
++    JSCustomMarkFunction,
++#endif
+     EnabledBySetting=OffscreenCanvasEnabled,
+     Conditional=OFFSCREEN_CANVAS,
+     ConditionalForWorker=OFFSCREEN_CANVAS_IN_WORKERS,
+@@ -78,8 +81,8 @@ typedef (Element or CanvasElementImage) CanvasElementImageSource;
      ImageBitmap transferToImageBitmap();
      Promise<Blob> convertToBlob(optional ImageEncodeOptions options = {});
  
