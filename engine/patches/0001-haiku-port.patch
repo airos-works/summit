@@ -50639,7 +50639,7 @@ index 8ff191742b76ebcf8ba82da106a1e989ab5101a2..1bced4d17e710220e0fd962ab9cceaa8
      undefined setStrokeColor(DOMString color, optional unrestricted float alpha);
      undefined setStrokeColor(unrestricted float grayLevel, optional unrestricted float alpha = 1);
 diff --git a/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp b/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp
-index 6af38af0e55bd9bab6f5043525c371f79b3396e5..11968e8ee3c44a50bd47a27b396006888f4dd17e 100644
+index 6af38af0e55bd9bab6f5043525c371f79b3396e5..dbb77aa8e8b6405192235b7222119edbd576ea44 100644
 --- a/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp
 +++ b/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp
 @@ -32,6 +32,16 @@
@@ -51040,8 +51040,8 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..11968e8ee3c44a50bd47a27b39600688
 +    // The compositor tells of a loss too (noticeLostContextsSummit()), but only the one of a page on screen.
 +    queueContextLostStepsIfNeededSummit();
 +#endif
-+}
-+
+ }
+ 
 +#if USE(SUMMIT)
 +// https://html.spec.whatwg.org/multipage/webappapis.html#context-lost-steps
 +// In a task of its own, where the standard has it in the rendering update: a loss is found outside of one, and a
@@ -51087,8 +51087,8 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..11968e8ee3c44a50bd47a27b39600688
 +    // The new buffer is made when it is drawn into (ensureBackingStore()), as a new canvas's.
 +    m_isContextLostSummit = false;
 +    canvas->dispatchEvent(Event::create(eventNames().contextrestoredEvent, Event::CanBubble::No, Event::IsCancelable::No));
- }
- 
++}
++
 +void CanvasRenderingContext2DBase::noticeLostContextsOfThreadSummit()
 +{
 +    Vector<Ref<CanvasRenderingContext2DBase>> contexts;
@@ -51192,7 +51192,49 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..11968e8ee3c44a50bd47a27b39600688
      RefPtr<ImageBuffer> buffer = protect(canvasBase())->makeRenderingResultsAvailable();
      if (!buffer)
          return ImageData::create(imageDataRect.width(), imageDataRect.height(), m_settings.colorSpace, settings);
-@@ -3849,6 +4253,33 @@ Ref<TextMetrics> CanvasRenderingContext2DBase::measureTextInternal(const TextRun
+@@ -3629,7 +4033,19 @@ void CanvasRenderingContext2DBase::drawTextUnchecked(const TextRun& textRun, dou
+         return fonts->getOrCreateCachedShapedText(textRun, fontCascade, 0, std::nullopt, ForTextEmphasis::No);
+     }();
+ 
++#if USE(SUMMIT) && USE(SKIA)
++    // A left-to-right Latin-1 run has exactly one visual subrun. Measure
++    // and paint from the same layout. Keep the glyphs only for this draw
++    // and leave display-list caching and bidi reordering alone (#475).
++    std::optional<TextShapingResult> singleRun;
++    if (!cachedShapedText && textRun.length() && textRun.is8Bit() && textRun.ltr() && !textRun.expansion()) {
++        singleRun = fontCascade.layoutText(fontCascade.codePath(textRun), textRun, 0, textRun.length());
++        singleRun->glyphBuffer.flatten();
++    }
++    float fontWidth = singleRun ? singleRun->width : cachedShapedText ? cachedShapedText->textShapingResult.width : fontCascade.width(textRun);
++#else
+     float fontWidth = cachedShapedText ? cachedShapedText->textShapingResult.width : fontCascade.width(textRun);
++#endif
+ 
+     bool useMaxWidth = maxWidth && maxWidth.value() < fontWidth;
+     float width = useMaxWidth ? maxWidth.value() : fontWidth;
+@@ -3670,6 +4086,21 @@ void CanvasRenderingContext2DBase::drawTextUnchecked(const TextRun& textRun, dou
+     }
+ 
+     auto drawText = [&](GraphicsContext& context, const FloatPoint& point) {
++#if USE(SUMMIT) && USE(SKIA)
++        if (singleRun) {
++            // Match FontCascade::drawText, including its notification for
++            // an empty glyph buffer and the first glyph's initial advance.
++            if (!context.drawsText())
++                return;
++            const auto& glyphBuffer = singleRun->glyphBuffer;
++            context.willDrawGlyphsForText(textRun.text(), glyphBuffer, 0, textRun.length(), true);
++            if (!glyphBuffer.isEmpty()) {
++                FloatPoint startPoint = point + WebCore::size(glyphBuffer.initialAdvance());
++                fontCascade.drawGlyphBuffer(context, glyphBuffer, startPoint, FontCascade::CustomFontNotReadyAction::UseFallbackIfFontNotReady);
++            }
++            return;
++        }
++#endif
+         if (cachedShapedText) {
+             const auto& glyphBuffer = cachedShapedText->textShapingResult.glyphBuffer;
+             if (!cachedShapedText->textShapingResult.glyphBuffer.isEmpty()) {
+@@ -3849,6 +4280,33 @@ Ref<TextMetrics> CanvasRenderingContext2DBase::measureTextInternal(const TextRun
      metrics->setActualBoundingBoxLeft(glyphOverflow.left - offset.x());
      metrics->setActualBoundingBoxRight(fontWidth + glyphOverflow.right + offset.x());
  
@@ -51226,7 +51268,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..11968e8ee3c44a50bd47a27b39600688
      return metrics;
  }
  
-@@ -4234,6 +4665,11 @@ bool CanvasRenderingContext2DBase::ensureBackingStore()
+@@ -4234,6 +4692,11 @@ bool CanvasRenderingContext2DBase::ensureBackingStore()
  {
      if (m_hasCreatedImageBuffer)
          return true;
@@ -51238,7 +51280,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..11968e8ee3c44a50bd47a27b39600688
      RefPtr buffer = allocateImageBuffer();
      if (!buffer)
          return false;
-@@ -4267,6 +4703,102 @@ ImageBuffer* CanvasRenderingContext2DBase::buffer() const
+@@ -4267,6 +4730,102 @@ ImageBuffer* CanvasRenderingContext2DBase::buffer() const
      return nullptr;
  }
  
@@ -51341,7 +51383,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..11968e8ee3c44a50bd47a27b39600688
  RefPtr<ImageBuffer> CanvasRenderingContext2DBase::allocateImageBuffer() const
  {
      if (!protect(canvasBase())->validateArea())
-@@ -4275,6 +4807,10 @@ RefPtr<ImageBuffer> CanvasRenderingContext2DBase::allocateImageBuffer() const
+@@ -4275,6 +4834,10 @@ RefPtr<ImageBuffer> CanvasRenderingContext2DBase::allocateImageBuffer() const
      if (!scriptExecutionContext)
          return nullptr;
      RenderingMode renderingMode = !willReadFrequently() && protect(canvasBase())->shouldAccelerate() ? RenderingMode::Accelerated : RenderingMode::Unaccelerated;

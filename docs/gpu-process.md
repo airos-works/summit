@@ -1033,6 +1033,24 @@ costs 76 to 103 + 74 to 96 % CPU (103 to 119 + 126 to 129 % before, 148 to
 26 to 34. Canvases and composited images, with and without alpha, are identical to
 the last pixel to the switch off.
 
+**Drawing canvas labels.** On Skia the width and glyphs for a
+left-to-right Latin-1 run can come from one layout. The result lives
+only for the draw. Existing cached runs, expansion and text requiring
+reordering keep their usual paths. The same code runs for page and
+worker canvases, before sending any drawing commands to a GPU process.
+
+[Text metrics](../tests/fixtures/gpu/text-metrics.html) draws 576
+labels with different fonts, spacing, widths and alignment. Compare
+the pixels with a previous build using the same fonts and display
+settings, also with `?worker`, `?cpu` and `?worker&cpu`. The four
+screenshots matched on the Detachable. A separate comparison of
+12,000 draws with varied widths also matched.
+
+For 400 labels a frame, combined CPU with local drawing went from
+36.6% to 34.0% of one core at 59.9 fps. With 4,800 labels, the rate
+rose from 18.0 to 22.7 fps and the time in script fell from 54.8 to
+43.4 ms per frame. These are medians of three five-second runs.
+
 **Small paths in Skia.** WebKit asked Ganesh to generate a distance
 field for every small path. In a profile of rotating sectors on the
 Detachable, generating the fields accounted for about two thirds of the

@@ -1,0 +1,95 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Canvas text layout</title>
+<style>
+body { margin: 0; background: white; color: black }
+canvas { display: block }
+</style>
+<canvas width="896" height="576"></canvas>
+<pre></pre>
+<script>
+function paint(canvas, frequent) {
+    const c = canvas.getContext('2d', { willReadFrequently: frequent });
+    const labels = [
+        'AVATAR', 'ffi To 9', ' To ffi  ', 'fit me', 'Résumé åøæ', 'H₂O ☎️', 'Start עברית 23',
+        '\x01a\x7fb\x80c\xa0d', '  ', 'OK\n\t X', '0\u00ad1', '0123456789', 'a'.repeat(80),
+        '€ ½ ¼', 'M\u0308', 'العربية 12', 'a\0b', 'coöperate', '...', '🙂', 'W._', 'AßB'
+    ];
+    const fonts = ['sans-serif', 'serif', 'monospace', 'Georgia, serif', 'Arial, sans-serif'];
+    const results = { runs: 0, invalid: 0 };
+    c.fillStyle = 'white';
+    c.fillRect(0, 0, canvas.width, canvas.height);
+    for (let i = 0; i < 576; ++i) {
+        const x = i % 8 * 112, y = (Math.floor(i / 8) % 24) * 24;
+        const s = labels[i % labels.length];
+        c.save();
+        c.beginPath();
+        c.rect(x, y, 110, 23);
+        c.clip();
+        c.fillStyle = ['#05667a', '#933040', '#353a95'][Math.floor(i / 192)];
+        c.globalAlpha = 0.66;
+        c.font = (i % 4 ? '' : 'bold italic ') + (9 + i % 13 + (i % 7) / 8) + 'px ' + fonts[i % fonts.length];
+        c.textAlign = ['left', 'right', 'center'][i % 3];
+        c.fontKerning = ['auto', 'normal', 'none'][Math.floor(i / 3) % 3];
+        if (i % 5 === 1)
+            c.letterSpacing = '0.25px';
+        if (i % 5 === 2)
+            c.wordSpacing = '1px';
+        if (i % 8 === 3)
+            c.textRendering = 'geometricPrecision';
+        const pos = x + [3, 108, 55][i % 3];
+        const args = [s, pos + (i % 5) / 8, y + 18];
+        if (i % 3 === 2)
+            args.push(59.33);
+        if (i % 17 === 1)
+            c.strokeText(...args);
+        else
+            c.fillText(...args);
+        ++results.runs;
+        c.restore();
+    }
+    const data = c.getImageData(0, 0, canvas.width, canvas.height).data;
+    let ink = 0;
+    for (let i = 0; i < data.length; i += 4) {
+        if (data[i] < 220)
+            ++ink;
+        if (data[i + 3] !== 255)
+            ++results.invalid;
+    }
+    results.ink = ink;
+    return results;
+}
+async function run() {
+    const canvas = document.querySelector('canvas');
+    const query = new URLSearchParams(location.search);
+    const frequent = query.has('cpu');
+    let result;
+    if (query.has('worker')) {
+        const code = paint.toString() + '\nonmessage = e => postMessage(paint(...e.data))';
+        const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
+        const worker = new Worker(url);
+        try {
+            const surface = canvas.transferControlToOffscreen();
+            result = await new Promise((resolve, reject) => {
+                worker.onmessage = e => resolve(e.data);
+                worker.onerror = e => reject(new Error(e.message));
+                worker.postMessage([surface, frequent], [surface]);
+            });
+        } finally {
+            // Let the worker commit before stopping its event loop.
+            for (let frame = 0; frame < 5; ++frame)
+                await new Promise(resolve => requestAnimationFrame(resolve));
+            worker.terminate();
+            URL.revokeObjectURL(url);
+        }
+    } else
+        result = paint(canvas, frequent);
+    window.textResult = result;
+    document.querySelector('pre').textContent = JSON.stringify(result);
+    document.title = !result.invalid && result.ink > 20000 && result.runs === 576 ? 'PASS' : 'FAIL';
+}
+run().catch(error => {
+    document.querySelector('pre').textContent = String(error);
+    document.title = 'FAIL';
+});
+</script>
