@@ -293,7 +293,7 @@ index 89b66e1a5121ad7eb11500c0796b1039bd93d0bf..1c92009136b5ede4a4955b1dff3b6ca7
      if (!m_canvasRecordingContext || !m_hasActiveRecording)
          return recording;
 diff --git a/Source/WebCore/platform/graphics/skia/SkiaCanvasRasterQueue.cpp b/Source/WebCore/platform/graphics/skia/SkiaCanvasRasterQueue.cpp
-index d8a82229b766895666a3036ce8a7622e1d4e5894..4d89726ae3176b88b96529d9841cf7d35783de74 100644
+index d8a82229b766895666a3036ce8a7622e1d4e5894..e010619f1730df8305a12bfa59597854c03bfec0 100644
 --- a/Source/WebCore/platform/graphics/skia/SkiaCanvasRasterQueue.cpp
 +++ b/Source/WebCore/platform/graphics/skia/SkiaCanvasRasterQueue.cpp
 @@ -69,8 +69,22 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
@@ -331,7 +331,29 @@ index d8a82229b766895666a3036ce8a7622e1d4e5894..4d89726ae3176b88b96529d9841cf7d3
              });
          }
          s_lastContext.get() = sk_ref_sp(grContext);
-@@ -705,6 +722,7 @@ private:
+@@ -173,14 +190,18 @@ bool isStalled()
+         return false;
+ 
+     // The marker owns no references to the creator's stack. Share one
+-    // 50 ms budget across a burst of new canvases until the queue catches
+-    // up. Leave the queue and the compositor running after a timeout.
++    // budget across a burst of new canvases until the queue catches up.
++    // The remote rendering backend can wait up to the compositor's canvas
++    // budget. A busy frame from the previous page can take longer than
++    // 50 ms, permanently costing the new page acceleration (#475).
++    // Keep the shorter limit in the web process and on the main thread.
+     auto start = traceRasterQueue() ? MonotonicTime::now() : MonotonicTime { };
+     bool timedOut;
+     {
+         Locker locker { s_probeLock };
+         if (!s_probeDeadline) {
+-            s_probeDeadline = MonotonicTime::now() + 50_ms;
++            auto budget = isRequiredForCanvases() && !isMainThread() ? 100_ms : 50_ms;
++            s_probeDeadline = MonotonicTime::now() + budget;
+             queue().dispatch([] {
+                 Locker locker { s_probeLock };
+                 s_probeDeadline = { };
+@@ -705,6 +726,7 @@ private:
      }
      void prepareForPaintingHaiku() override { ensureBuffer(); }
      bool isImmutableHaiku() const override { return true; }
@@ -873,6 +895,97 @@ index 399237d3b56c93130a38dbcbfd52de8c5d0ce04f..eee127432b6c4e1778dbcd3d02e59182
      HashMap<uint64_t, std::unique_ptr<Target>> m_targets;
      // Where the web process puts the planes of video pictures. It writes the
      // next ones there once a frame is answered: nothing may point into it
+diff --git a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContext.cpp b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContext.cpp
+index fef7f7121dce1fa2fcf052f7923fa1ea2a6f99f6..b9db4172fa7ddcb56f321cc5c71c6e72a8c041fc 100644
+--- a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContext.cpp
++++ b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContext.cpp
+@@ -454,6 +454,17 @@ void RemoteGraphicsContext::drawNativeImage(RenderingResourceIdentifier imageIde
+     context().drawNativeImage(*image, destRect, srcRect, options);
+ }
+ 
++#if USE(SUMMIT)
++void RemoteGraphicsContext::drawNativeImages(RenderingResourceIdentifier imageIdentifier, std::span<const FloatRect> destinations, const FloatRect& srcRect, RasterDrawingOptions options)
++{
++    MESSAGE_CHECK(!destinations.empty() && destinations.size() <= 64);
++    RefPtr image = resourceCache().cachedNativeImage(imageIdentifier);
++    MESSAGE_CHECK(image);
++    for (auto& destination : destinations)
++        context().drawNativeImage(*image, destination, srcRect, options);
++}
++#endif
++
+ #if USE(SYSTEM_PREVIEW)
+ void RemoteGraphicsContext::drawBadgeSystemImage(std::optional<RenderingResourceIdentifier> imageIdentifier, const FloatRect& destinationRect)
+ {
+@@ -569,6 +580,20 @@ void RemoteGraphicsContext::fillRect(const FloatRect& rect, GraphicsContext::Req
+     context().fillRect(rect, requiresClipToRect);
+ }
+ 
++#if USE(SUMMIT)
++void RemoteGraphicsContext::fillRectsWithColors(std::span<const FloatRect> rects, std::span<const PackedColor::RGBA> colors)
++{
++    MESSAGE_CHECK(!rects.empty() && rects.size() <= 64 && rects.size() == colors.size());
++    // Match SetFillPackedColor followed by FillRect, including the brush
++    // left behind for the next path or text draw.
++    for (size_t i = 0; i < rects.size(); ++i) {
++        if (!i || colors[i] != colors[i - 1])
++            setFillPackedColor(colors[i]);
++        context().fillRect(rects[i]);
++    }
++}
++#endif
++
+ void RemoteGraphicsContext::fillRectWithColor(const FloatRect& rect, const Color& color)
+ {
+     context().fillRect(rect, color);
+diff --git a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContext.h b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContext.h
+index 6c44a46c66454d2eefe1cb505fe6ea214638a8c8..9872e1ae25f8cc4dc3d2c6641ea366eff139e687 100644
+--- a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContext.h
++++ b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContext.h
+@@ -106,6 +106,9 @@ public:
+     void drawFilteredImageBuffer(std::optional<WebCore::RenderingResourceIdentifier> sourceImageIdentifier, const WebCore::FloatRect& sourceImageRect, Ref<WebCore::Filter>&&);
+     virtual void drawImageBuffer(WebCore::RenderingResourceIdentifier imageBufferIdentifier, const WebCore::FloatRect& destinationRect, const WebCore::FloatRect& srcRect, WebCore::RasterDrawingOptions);
+     void drawNativeImage(WebCore::RenderingResourceIdentifier imageIdentifier, const WebCore::FloatRect& destRect, const WebCore::FloatRect& srcRect, WebCore::RasterDrawingOptions);
++#if USE(SUMMIT)
++    void drawNativeImages(WebCore::RenderingResourceIdentifier, std::span<const WebCore::FloatRect>, const WebCore::FloatRect&, WebCore::RasterDrawingOptions);
++#endif
+ #if USE(SYSTEM_PREVIEW)
+     void drawBadgeSystemImage(std::optional<WebCore::RenderingResourceIdentifier> imageIdentifier, const WebCore::FloatRect& destinationRect);
+ #endif
+@@ -129,6 +132,9 @@ public:
+     void drawFocusRingPath(const WebCore::Path&, float outlineWidth, const WebCore::Color&, float zoomFactor);
+     void drawFocusRingRects(const Vector<WebCore::FloatRect>&, float outlineWidth, const WebCore::Color&, float zoomFactor);
+     void fillRect(const WebCore::FloatRect&, WebCore::RequiresClipToRect);
++#if USE(SUMMIT)
++    void fillRectsWithColors(std::span<const WebCore::FloatRect>, std::span<const WebCore::PackedColor::RGBA>);
++#endif
+     void fillRectWithColor(const WebCore::FloatRect&, const WebCore::Color&);
+     void fillRectWithGradient(const WebCore::FloatRect&, Ref<const WebCore::Gradient>&&);
+     void fillRectWithGradientAndSpaceTransform(const WebCore::FloatRect&, Ref<const WebCore::Gradient>&&, const WebCore::AffineTransform&, WebCore::RequiresClipToRect);
+diff --git a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContext.messages.in b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContext.messages.in
+index b1c4f0c72432e253e92f7f6f9270c60fb55949bc..fac0b5b0fbd4ca6f3fae1bb3d8515abb6c2d57d6 100644
+--- a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContext.messages.in
++++ b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContext.messages.in
+@@ -81,6 +81,9 @@ messages -> RemoteGraphicsContext Stream {
+     DrawFilteredImageBuffer(std::optional<WebCore::RenderingResourceIdentifier> sourceImageIdentifier, WebCore::FloatRect sourceImageRect, Ref<WebCore::Filter> filter) StreamBatched
+     DrawImageBuffer(WebCore::RenderingResourceIdentifier imageBufferIdentifier, WebCore::FloatRect destinationRect, WebCore::FloatRect srcRect, struct WebCore::RasterDrawingOptions options) StreamBatched
+     DrawNativeImage(WebCore::RenderingResourceIdentifier imageIdentifier, WebCore::FloatRect destRect, WebCore::FloatRect srcRect, struct WebCore::RasterDrawingOptions options) StreamBatched
++#if USE(SUMMIT)
++    DrawNativeImages(WebCore::RenderingResourceIdentifier imageIdentifier, std::span<const WebCore::FloatRect> destinations, WebCore::FloatRect srcRect, struct WebCore::RasterDrawingOptions options) StreamBatched
++#endif
+ #if USE(SYSTEM_PREVIEW)
+     DrawBadgeSystemImage(std::optional<WebCore::RenderingResourceIdentifier> imageIdentifier, WebCore::FloatRect destinationRect) StreamBatched
+ #endif
+@@ -101,6 +104,9 @@ messages -> RemoteGraphicsContext Stream {
+     DrawFocusRingPath(WebCore::Path path, float outlineWidth, WebCore::Color color, float zoomFactor) StreamBatched
+     DrawFocusRingRects(Vector<WebCore::FloatRect> rects, float outlineWidth, WebCore::Color color, float zoomFactor) StreamBatched
+     FillRect(WebCore::FloatRect rect, enum:bool WebCore::RequiresClipToRect requiresClipToRect) StreamBatched
++#if USE(SUMMIT)
++    FillRectsWithColors(std::span<const WebCore::FloatRect> rects, std::span<const WebCore::PackedColor::RGBA> colors) StreamBatched
++#endif
+     FillRectWithColor(WebCore::FloatRect rect, WebCore::Color color) StreamBatched
+     FillRectWithGradient(WebCore::FloatRect rect, Ref<const WebCore::Gradient> gradient) StreamBatched
+     FillRectWithGradientAndSpaceTransform(WebCore::FloatRect rect, Ref<const WebCore::Gradient> gradient, WebCore::AffineTransform transform, enum:bool WebCore::RequiresClipToRect requiresClipToRect) StreamBatched
 diff --git a/Source/WebKit/GPUProcess/graphics/RemoteImageBuffer.cpp b/Source/WebKit/GPUProcess/graphics/RemoteImageBuffer.cpp
 index 596855e536bb670d2bbcbf76d01f056347d204dc..85d94853b8a4e8d20f86f0edb06ad34e2d7f0489 100644
 --- a/Source/WebKit/GPUProcess/graphics/RemoteImageBuffer.cpp
@@ -1253,6 +1366,250 @@ index 0000000000000000000000000000000000000000..c45fd3d5751c18286f91e36990c258a6
 +} // namespace WebKit
 +
 +#endif // ENABLE(GPU_PROCESS) && PLATFORM(HAIKU)
+diff --git a/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextProxy.cpp b/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextProxy.cpp
+index f92c729f46536e81c3d4ac1a4d7d2c309174d3fd..e147605cade12bdb9d7df0a00e6185d65296cf2f 100644
+--- a/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextProxy.cpp
++++ b/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextProxy.cpp
+@@ -50,6 +50,11 @@
+ #include <wtf/URL.h>
+ #include <wtf/text/TextStream.h>
+ 
++#if USE(SUMMIT)
++#include <cstdlib>
++#include <cstring>
++#endif
++
+ #if USE(SYSTEM_PREVIEW)
+ #include <WebCore/ARKitBadgeSystemImage.h>
+ #endif
+@@ -83,10 +88,14 @@ RemoteGraphicsContextProxy::~RemoteGraphicsContextProxy() = default;
+ template<typename T>
+ ALWAYS_INLINE void RemoteGraphicsContextProxy::send(T&& message)
+ {
+-    // Buffered line strokes sit in front of the IPC stream; each sender is
++    // Buffered draws sit in front of the IPC stream; each sender is
+     // responsible for calling sendPendingDrawsIfNecessary() before reaching
+     // here (see its declaration). This catches a missed call site: the buffer
+     // must be empty unless we are sending the batch message itself.
++#if USE(SUMMIT)
++    ASSERT(m_pendingFillRects.isEmpty() || (std::is_same_v<std::decay_t<T>, Messages::RemoteGraphicsContext::FillRectsWithColors>));
++    ASSERT(!m_pendingImage || (std::is_same_v<std::decay_t<T>, Messages::RemoteGraphicsContext::DrawNativeImages>) || (std::is_same_v<std::decay_t<T>, Messages::RemoteGraphicsContext::DrawNativeImage>));
++#endif
+     ASSERT(m_pendingLineStrokes.isEmpty() || (std::is_same_v<std::decay_t<T>, Messages::RemoteGraphicsContext::StrokeLinesWithColorAndThickness>));
+     ASSERT(m_pendingArcStrokes.isEmpty() || (std::is_same_v<std::decay_t<T>, Messages::RemoteGraphicsContext::StrokeArcsWithColorAndThickness>));
+     RefPtr connection = m_connection;
+@@ -380,6 +389,25 @@ void RemoteGraphicsContextProxy::drawImageBuffer(ImageBuffer& imageBuffer, const
+     send(Messages::RemoteGraphicsContext::DrawImageBuffer(imageBuffer.renderingResourceIdentifier(), destRect, srcRect, options));
+ }
+ 
++#if USE(SUMMIT)
++static bool sameRasterOptions(const RasterDrawingOptions& a, const RasterDrawingOptions& b)
++{
++    return a.compositeOperator() == b.compositeOperator()
++        && a.blendMode() == b.blendMode()
++        && a.orientation() == b.orientation()
++        && a.interpolationQuality() == b.interpolationQuality()
++#if ENABLE(ADAPTIVE_DARK_MODE)
++        && a.invertContent() == b.invertContent()
++#endif
++#if USE(SKIA)
++        && a.strictImageClamping() == b.strictImageClamping()
++#endif
++        && a.drawsHDRContent() == b.drawsHDRContent()
++        && a.headroom() == b.headroom()
++        && a.dynamicRangeLimit() == b.dynamicRangeLimit();
++}
++#endif
++
+ void RemoteGraphicsContextProxy::drawNativeImage(const NativeImage& image, const FloatRect& destRect, const FloatRect& srcRect, RasterDrawingOptions options)
+ {
+ #if HAVE(SUPPORT_HDR_DISPLAY_APIS)
+@@ -393,11 +421,42 @@ void RemoteGraphicsContextProxy::drawNativeImage(const NativeImage& image, const
+     m_maxPaintedEDRHeadroom = std::max(m_maxPaintedEDRHeadroom, headroom.headroom);
+     m_maxRequestedEDRHeadroom = std::max(m_maxRequestedEDRHeadroom, image.headroom().headroom);
+     RasterDrawingOptions clampedOptions(options, headroom);
++#endif
++#if USE(SUMMIT)
++#if HAVE(SUPPORT_HDR_DISPLAY_APIS)
++    auto& batchOptions = clampedOptions;
++#else
++    auto& batchOptions = options;
++#endif
++    // NativeImage is the snapshot, not the canvas that produced it. A
++    // source mutation changes the snapshot and therefore ends this run.
++    static const bool batchImages = [] {
++        const char* value = std::getenv("SUMMIT_GPU_PROCESS_CANVAS_IMAGE_BATCH");
++        return !value || std::strcmp(value, "0");
++    }();
++    constexpr size_t maximum = 64;
++    if (m_pendingImage.get() == &image && m_pendingSource == srcRect && sameRasterOptions(m_pendingOptions, batchOptions) && !computeStateChanges()) {
++        m_pendingDestinations.append(destRect);
++        if (m_pendingDestinations.size() >= maximum)
++            sendPendingDraws();
++        return;
++    }
+ #endif
+     sendPendingDrawsIfNecessary();
+     appendStateChangeItemIfNecessary();
+     if (!recordResourceUse(const_cast<NativeImage&>(image)))
+         return;
++#if USE(SUMMIT)
++    if (batchImages) {
++        m_pendingImage = &image;
++        m_pendingSource = srcRect;
++        m_pendingOptions = batchOptions;
++        if (!m_pendingDestinations.capacity())
++            m_pendingDestinations.reserveInitialCapacity(maximum);
++        m_pendingDestinations.append(destRect);
++        return;
++    }
++#endif
+ #if HAVE(SUPPORT_HDR_DISPLAY_APIS)
+     send(Messages::RemoteGraphicsContext::DrawNativeImage(image.renderingResourceIdentifier(), destRect, srcRect, clampedOptions));
+ #else
+@@ -584,8 +643,47 @@ void RemoteGraphicsContextProxy::fillPath(const Path& path)
+     send(Messages::RemoteGraphicsContext::FillPath(path));
+ }
+ 
++#if USE(SUMMIT)
++bool RemoteGraphicsContextProxy::tryBufferFillRect(const FloatRect& rect)
++{
++    static const bool enabled = [] {
++        const char* value = std::getenv("SUMMIT_GPU_PROCESS_CANVAS_RECT_BATCH");
++        return !value || std::strcmp(value, "0");
++    }();
++    if (!enabled)
++        return false;
++    auto changes = computeStateChanges();
++    if (changes && !changes.containsOnly({ GraphicsContextState::Change::FillBrush }))
++        return false;
++    auto packedColor = m_state.fillBrush().packedColor();
++    if (!packedColor)
++        return false;
++    if (m_pendingImage || !m_pendingLineStrokes.isEmpty() || !m_pendingArcStrokes.isEmpty())
++        sendPendingDraws();
++    if (changes)
++        commitStateChanges(changes);
++
++    // Like line and arc batches, only fold state carried by the message.
++    // Other draws, state changes and reads flush the batch first (#475).
++    constexpr size_t maximum = 64;
++    if (!m_pendingFillRects.capacity()) {
++        m_pendingFillRects.reserveInitialCapacity(maximum);
++        m_pendingFillColors.reserveInitialCapacity(maximum);
++    }
++    m_pendingFillRects.append(rect);
++    m_pendingFillColors.append(*packedColor);
++    if (m_pendingFillRects.size() >= maximum)
++        sendPendingDraws();
++    return true;
++}
++#endif
++
+ void RemoteGraphicsContextProxy::fillRect(const FloatRect& rect, RequiresClipToRect requiresClipToRect)
+ {
++#if USE(SUMMIT)
++    if (requiresClipToRect == RequiresClipToRect::Yes && tryBufferFillRect(rect))
++        return;
++#endif
+     sendPendingDrawsIfNecessary();
+     appendStateChangeItemIfNecessary();
+     send(Messages::RemoteGraphicsContext::FillRect(rect, requiresClipToRect));
+@@ -768,6 +866,26 @@ void RemoteGraphicsContextProxy::bufferArc(const PathArc& arc, const InlineStrok
+ 
+ void RemoteGraphicsContextProxy::sendPendingDraws()
+ {
++#if USE(SUMMIT)
++    if (m_pendingImage) {
++        ASSERT(m_pendingLineStrokes.isEmpty() && m_pendingArcStrokes.isEmpty() && m_pendingFillRects.isEmpty());
++        auto identifier = m_pendingImage->renderingResourceIdentifier();
++        if (m_pendingDestinations.size() == 1)
++            send(Messages::RemoteGraphicsContext::DrawNativeImage(identifier, m_pendingDestinations.first(), m_pendingSource, m_pendingOptions));
++        else
++            send(Messages::RemoteGraphicsContext::DrawNativeImages(identifier, m_pendingDestinations.span(), m_pendingSource, m_pendingOptions));
++        m_pendingDestinations.shrink(0);
++        m_pendingImage = nullptr;
++        return;
++    }
++    if (!m_pendingFillRects.isEmpty()) {
++        ASSERT(m_pendingLineStrokes.isEmpty() && m_pendingArcStrokes.isEmpty());
++        send(Messages::RemoteGraphicsContext::FillRectsWithColors(m_pendingFillRects.span(), m_pendingFillColors.span()));
++        m_pendingFillRects.shrink(0);
++        m_pendingFillColors.shrink(0);
++        return;
++    }
++#endif
+     ASSERT(m_pendingLineStrokes.isEmpty() || m_pendingArcStrokes.isEmpty());
+ 
+     if (!m_pendingLineStrokes.isEmpty()) {
+@@ -864,8 +982,8 @@ bool RemoteGraphicsContextProxy::recordResourceUse(ImageBuffer& imageBuffer)
+     RefPtr cachedImageBuffer = renderingBackend->cachedImageBuffer(imageBuffer);
+     if (!cachedImageBuffer)
+         return false;
+-    // This draw consumes the source buffer's contents, so its buffered line
+-    // strokes must reach the GPU process first.
++    // This draw consumes the source buffer's contents, so its buffered
++    // draws must reach the GPU process first.
+     cachedImageBuffer->sendPendingDrawsIfNecessary();
+     return true;
+ }
+@@ -1066,6 +1184,10 @@ void RemoteGraphicsContextProxy::appendStateChangeItemIfNecessary()
+ 
+ std::optional<RemoteGraphicsContextProxy::InlineStrokeData> RemoteGraphicsContextProxy::inlineStrokeStateIfBatchable()
+ {
++#if USE(SUMMIT)
++    if (m_pendingImage || !m_pendingFillRects.isEmpty())
++        sendPendingDraws();
++#endif
+     auto& state = m_state;
+     auto changes = computeStateChanges();
+     // Only fold the line into the batch if the sole pending state changes are
+diff --git a/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextProxy.h b/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextProxy.h
+index 31ba6c0cc4259ef62ba36f8f678f628ff8501b27..bb7575f91ceac2737c5f25477b42ba0d1d49d236 100644
+--- a/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextProxy.h
++++ b/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextProxy.h
+@@ -70,8 +70,8 @@ public:
+     // Returns true if there has been potential draws since last call.
+     bool consumeHasDrawn();
+ 
+-    // Single-line and single-arc strokes are coalesced into a batch message that is written
+-    // into the IPC stream lazily, so the buffered strokes sit *in front of* the
++    // Consecutive draws are coalesced into a batch message that is written
++    // into the IPC stream lazily, so the buffered draws sit *in front of* the
+     // stream. They must be sent into the stream before any other command is
+     // written to it (otherwise they would be reordered behind it) and before
+     // any path that observes the buffer's pixels. Drawing commands call this
+@@ -80,6 +80,10 @@ public:
+     // read-backs) call it explicitly.
+     void sendPendingDrawsIfNecessary()
+     {
++#if USE(SUMMIT)
++        if (!m_pendingFillRects.isEmpty() || m_pendingImage) [[unlikely]]
++            return sendPendingDraws();
++#endif
+         if (!m_pendingLineStrokes.isEmpty() || !m_pendingArcStrokes.isEmpty()) [[unlikely]]
+             sendPendingDraws();
+     }
+@@ -200,6 +204,19 @@ private:
+     void bufferArc(const WebCore::PathArc&, const InlineStrokeData&);
+     void sendPendingDraws();
+ 
++#if USE(SUMMIT)
++    bool tryBufferFillRect(const WebCore::FloatRect&);
++    Vector<WebCore::FloatRect> m_pendingFillRects;
++    Vector<WebCore::PackedColor::RGBA> m_pendingFillColors;
++
++    // Keep the snapshot alive until the batch goes into the stream, so
++    // the cache cannot send its release ahead of these draws.
++    RefPtr<const WebCore::NativeImage> m_pendingImage;
++    WebCore::FloatRect m_pendingSource;
++    WebCore::RasterDrawingOptions m_pendingOptions;
++    Vector<WebCore::FloatRect> m_pendingDestinations;
++#endif
++
+     static constexpr size_t maxPendingLineStrokes = 64;
+     Vector<WebCore::PathDataLineColorThickness> m_pendingLineStrokes;
+     // At most one of m_pendingLineStrokes and m_pendingArcStrokes is non-empty:
 diff --git a/Source/WebKit/WebProcess/GPU/graphics/RemoteImageBufferProxy.cpp b/Source/WebKit/WebProcess/GPU/graphics/RemoteImageBufferProxy.cpp
 index 44cc061c187e415294e40c2046ec8d6f0af30d5e..1078dd3af881ee3599791311fe5f67aeb2c24acc 100644
 --- a/Source/WebKit/WebProcess/GPU/graphics/RemoteImageBufferProxy.cpp
@@ -1746,7 +2103,8 @@ diff --git a/Source/WebKit/WebProcess/WebProcess.cpp b/Source/WebKit/WebProcess/
 index a234d4a2fdb5da90e7175e4db37041eeca5ce452..e244e2e057f797695313676e3a2cafbf14f852d9 100644
 --- a/Source/WebKit/WebProcess/WebProcess.cpp
 +++ b/Source/WebKit/WebProcess/WebProcess.cpp
-@@ -3282,6 +3282,15 @@ void WebProcess::setUseGPUProcessFromPreferences(const WebPreferencesStore& stor
+@@ -3281,8 +3281,17 @@ void WebProcess::setUseGPUProcessFromPreferences(const WebPreferencesStore& stor
+ }
  
  void WebProcess::setUseGPUProcessForCanvasRendering(bool useGPUProcessForCanvasRendering)
  {
@@ -1762,3 +2120,4 @@ index a234d4a2fdb5da90e7175e4db37041eeca5ce452..e244e2e057f797695313676e3a2cafbf
      m_useGPUProcessForCanvasRendering = useGPUProcessForCanvasRendering;
  }
  
+ #if !PLATFORM(COCOA)

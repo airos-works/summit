@@ -2,9 +2,11 @@
 <canvas id=c width=800 height=480></canvas><div id=o>-</div><script>
 // ?kind: one kind of frame, over and over. Reports the frame rate and the script's time a frame.
 // Add &stress for a busy frame (for example ?readall&stress).
-const [kind='arcs', option]=location.search.slice(1).split('&').filter(Boolean);
+const [kind='arcs', option, load]=location.search.slice(1).split('&').filter(Boolean);
 const stress=option==='stress';
-const arcs=stress?15000:1500, rects=stress?32000:4000, lines=stress?4800:400;
+// ?rects&stress&backlog leaves a long frame on the raster queue
+// when navigating to a fresh canvas in the same web process.
+const arcs=stress?15000:1500, rects=stress?(load==='backlog'?64000:32000):4000, lines=stress?4800:400;
 const sprites=stress?16000:2000, strips=stress?40:12, reads=stress?12:1, rewrites=stress?8:1;
 const x=c.getContext('2d',{willReadFrequently:kind.startsWith('wrf')}),W=800,H=480,h=i=>'hsl('+(i*37%360)+',80%,50%)';
 const sprite=document.createElement('canvas');sprite.width=sprite.height=64;{const s=sprite.getContext('2d');s.fillStyle='#fc3';s.beginPath();s.arc(32,32,30,0,7);s.fill()}
