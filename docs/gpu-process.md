@@ -716,6 +716,64 @@ process records it as its own, so the UI process copies only that, and a
 frame that changed nothing draws, reads and copies nothing.
 `SUMMIT_GPU_PROCESS_DAMAGE=0` sends whole frames as in step 2.
 
+**Reading a frame into shared memory.** When app_server needs the
+pixels, group overlapping or nearby rectangles. Keep sparse damage
+separate when the gap would cost more than both rectangles and
+sixteen reads suffice. Only widen a single remaining band.
+On a GL 3 context, a stride in whole pixels lets GL put the rows in
+place in one pass. With no usable stride, a narrow rectangle or a padded
+full-width target still needs a row copy. The padding belongs to the
+destination and must stay untouched.
+
+For the old grouping set `SUMMIT_GPU_PROCESS_READBACK_RECTS=0`. To test
+the copy path independently use `SUMMIT_GPU_PROCESS_READBACK_ROWS=0`.
+With `SUMMIT_PRESENT_STATS=1`, the GPU process reports pixels read per
+frame. The frame trace also reports damage, which can include the same
+region more than once.
+
+Open [readback-rects.html](../tests/fixtures/gpu/readback-rects.html)
+with `SUMMIT_GPU_PROCESS_COMPOSITING=1`, `SUMMIT_GPU_PROCESS_DIRECT_PRESENT=0`
+and `SUMMIT_GPU_DISPLAY_TRACE=1`. Run
+`tools/haiku-vm/test-gpu-display.py --readback-rects --require-strided-read`.
+Omit `--require-strided-read` for controls and older GL contexts. Repeat
+with `SUMMIT_READBACK_BAND_KB=256` to split tall reads across calls.
+
+A separate GL comparison on the Detachable used arbitrary target
+strides. The old path first differed at byte 132 on a 17-pixel target
+with four bytes of padding. Both Iris and Zink passed all 360 cases
+with packing enabled and again with the row-copy fallback. The page
+test passed all seven updates to 180 cells, including the compositor
+loss, band size and row-copy controls.
+
+To measure repeated damage, serve
+[readback-motion.html](../tools/bench/pages/readback-motion.html)
+with the same switches and `SUMMIT_PRESENT_STATS=1`. Use `?small`,
+`?wide`, `?middle`, `?thin`, `?diagonal` and `?full`. Call `begin()`
+and after five seconds read `result()`. Sample process CPU time
+over the same interval.
+
+On the Detachable with remote compositing, the old control had both
+readback switches off. The medians below are from three five-second
+runs per setting, in alternating or rotating order. CPU includes the web
+and GPU processes as a percentage of one core. Both drivers used the
+same Intel GPU. All these cases ran at 59.7–60.1 fps by the page clock.
+
+| Changed area | Iris CPU, old / new | Zink CPU, old / new | Iris read time, ms, old / new |
+| --- | ---: | ---: | ---: |
+| Wide | 19.1 / 9.3 | 18.5 / 9.0 | 2.36 / 0.98 |
+| Thin strips | 9.4 / 9.2 | 8.6 / 7.2 | 2.51 / 1.43 |
+| Opposite corners | 8.1 / 8.0 | 7.6 / 7.1 | 2.66 / 1.28 |
+| Almost full | 30.2 / 11.3 | 30.2 / 10.9 | 3.55 / 1.34 |
+
+In the last case several rectangles covered the same pixels. Reads fell
+from 4.94 to 1.29 megapixels per frame. With the local compositor the
+same workload cost 10.0% on Iris. A single band can still read more
+pixels. For the 800 × 480 canvas drawing 1,500 arcs per frame at 150%
+scale, widening took the read from 0.86 to 1.21 megapixels. Read time
+fell from 1.43 to 1.11 ms but combined CPU rose from 26.9% to 29.3%.
+The GPU process itself used 6.1% and 5.8%. Use `SUMMIT_READBACK_BANDS=0`
+to compare without widening.
+
 **Direct present and pacing (step 3).** The web process still decides,
 frame by frame, whether a frame goes into the screen or through
 app_server (`AcceleratedSurface::frameGoesThroughAppServerHaiku`), now

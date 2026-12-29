@@ -54,6 +54,10 @@ SUMMIT_GPU_PROCESS_COMPOSITING=1 and SUMMIT_WEBGL_SHARED_IMAGE=1.
 For --small-canvas, open tests/fixtures/gpu/small-grid.html with
 SUMMIT_CANVAS_SMALL_CPU_LAYER=1 and SUMMIT_CANVAS_READ_LOG=1. Make the
 view at least 920 by 520 CSS pixels.
+For --readback-rects, open tests/fixtures/gpu/readback-rects.html with
+SUMMIT_GPU_PROCESS_COMPOSITING=1 and SUMMIT_GPU_PROCESS_DIRECT_PRESENT=0.
+Use a view at least 864 × 420 CSS pixels. With SUMMIT_GPU_DISPLAY_TRACE=1
+add --require-strided-read for direct reads into the destination rows.
 For --empty-tiles, open tests/fixtures/gpu/tile-clear.html with
 SUMMIT_GPU_PROCESS_COMPOSITING=1, SUMMIT_CANVAS_CPU_LAYER=0 and
 SUMMIT_EMPTY_TILE_TRACE=1. Use a view at least 864 by 512.
@@ -104,6 +108,8 @@ def check(options):
         fixture = 'webgl-packing.html'
     elif options.small_canvas:
         fixture = 'small-grid.html'
+    elif options.readback_rects:
+        fixture = 'readback-rects.html'
     elif options.empty_tiles:
         fixture = 'tile-clear.html'
     elif options.tiles:
@@ -371,6 +377,33 @@ def check(options):
                 call('evaluate', tab=page['id'], expression='document.querySelector("button").click()')
         print(f"Web process {page['webProcess']} presented 30 small animated canvases through two resizes")
         return
+    if options.readback_rects:
+        positions = [(48 * col + x, 42 * row + y) for row in range(10) for col in range(18)
+                     for x, y in [(24, 21), (32, 39)]]
+        previous = None
+        for phase in range(7):
+            cells = {(phase * 5 % 17, phase * 3 % 4): red,
+                     (0 if phase < 2 else phase * 7 % 18, 4): green,
+                     (17 if phase < 2 else phase * 9 % 18, 9): blue}
+            for col in range(1, 17):
+                cells[col, 5 + (0 if phase < 3 else phase % 4)] = yellow
+            expected = []
+            for row in range(10):
+                for col in range(18):
+                    expected.extend([cells.get((col, row), background), background])
+            page = wait_for(f'Rects {phase}', expected)
+            current = page['id'], page['webProcess']
+            if previous is not None and current != previous:
+                raise SystemExit('The tab or web process changed')
+            previous = current
+            if phase != 6:
+                call('evaluate', tab=page['id'], expression='document.querySelector("button").click()')
+        if options.require_strided_read:
+            marker = 'read a rectangle directly into the shared rows'
+            if marker not in text_of(call('logs', filter=marker)):
+                raise SystemExit('No strided GPU process readback was recorded')
+        print(f"Web process {page['webProcess']} displayed seven updates across 180 cells")
+        return
     if options.empty_tiles:
         positions = [(96 * x + u, 64 * y + v) for x in range(9) for y in range(8)
                      for u, v in [(26, 24), (81, 54)]]
@@ -511,6 +544,8 @@ if __name__ == '__main__':
                        help='check WebGL display orientation, alpha and pixel pack state')
     group.add_argument('--small-canvas', action='store_true',
                        help='check layer promotion on a page of small animated canvases')
+    group.add_argument('--readback-rects', action='store_true',
+                       help='check the old and new positions of layers read back in rectangles')
     group.add_argument('--empty-tiles', action='store_true',
                        help='check tile clears and sharing of empty tile storage')
     group.add_argument('--tiles', action='store_true',
@@ -529,7 +564,11 @@ if __name__ == '__main__':
                         help='with --worker-gpu, require delivery of the original worker bitmap')
     parser.add_argument('--require-shared-texture', action='store_true',
                         help='require GL sharing and presentation without readback')
+    parser.add_argument('--require-strided-read', action='store_true',
+                        help='with --readback-rects, require GL to read directly into shared rows')
     options = parser.parse_args()
+    if options.require_strided_read and not options.readback_rects:
+        parser.error('--require-strided-read needs --readback-rects')
     if options.after_gpu_restart and not (options.webgl_retained or options.webgpu_frames or options.worker_gpu):
         parser.error('--after-gpu-restart needs --webgl-retained, --webgpu-frames or --worker-gpu')
     if options.require_webgpu_identifier and not options.webgpu_frames:

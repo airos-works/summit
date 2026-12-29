@@ -1,0 +1,47 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Starting</title>
+<style>
+body { margin: 0; background: #123; overflow: hidden }
+div { position: absolute; top: 0; left: 0; will-change: transform; width: 34px; height: 30px }
+button { position: absolute; top: 425px; left: 8px }
+</style>
+<div style="background: red"></div>
+<div style="background: lime"></div>
+<div style="background: blue"></div>
+<div style="background: yellow"></div>
+<button disabled>Next frame</button>
+<script>
+// Move a single small layer, then change distant regions, then move a
+// horizontal band. Every old position must revert to the background.
+const layers = document.querySelectorAll('div');
+const button = document.querySelector('button');
+let phase = 0;
+function move(index, col, row, cells = 1) {
+    const style = layers[index].style;
+    style.width = (cells * 48 - 14) + 'px';
+    style.transform = 'translate3d(' + (col * 48 + 7) + 'px,' + (row * 42 + 6) + 'px,0)';
+}
+function paint(n) {
+    move(0, (n * 5) % 17, (n * 3) % 4);
+    move(1, n < 2 ? 0 : (n * 7) % 18, 4);
+    move(2, n < 2 ? 17 : (n * 9) % 18, 9);
+    move(3, 1, 5 + (n < 3 ? 0 : n % 4), 16);
+}
+const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+async function advance() {
+    button.disabled = true;
+    document.title = 'Drawing';
+    for (let i = 0; i < 9; ++i) {
+        paint(phase);
+        if (i < 8)
+            move(0, (phase + i) % 17, (phase + i) % 4);
+        await frame();
+    }
+    await frame();
+    document.title = 'Rects ' + phase;
+    button.disabled = false;
+}
+button.onclick = () => { ++phase; advance(); };
+advance();
+</script>
