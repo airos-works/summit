@@ -71,8 +71,32 @@ static bool check(int width, int padding, bool pack, int bandRows)
     return true;
 }
 
+static bool checkBands()
+{
+    using namespace WebKit;
+    constexpr const char* iris = "Mesa Intel(R) Iris(R) Xe Graphics (TGL GT2)";
+    constexpr const char* zink = "zink Vulkan 1.4(Intel(R) Iris(R) Xe Graphics (TGL GT2) (INTEL_OPEN_SOURCE_MESA))";
+    for (auto renderer : { iris, zink }) {
+        auto mode = readbackBandsHaiku(nullptr, renderer);
+        if (allowReadbackBandHaiku(mode, true, 1100, 1682)
+            || allowReadbackBandHaiku(mode, true, 699, 1000)
+            || !allowReadbackBandHaiku(mode, true, 700, 1000)
+            || !allowReadbackBandHaiku(mode, false, 1100, 1682)
+            || !allowReadbackBandHaiku(readbackBandsHaiku("1", renderer), true, 1100, 1682)
+            || allowReadbackBandHaiku(readbackBandsHaiku("0", renderer), false, 1000, 1000))
+            return false;
+    }
+    return allowReadbackBandHaiku(readbackBandsHaiku(nullptr, "zink (NVK)"), true, 1100, 1682)
+        && allowReadbackBandHaiku(readbackBandsHaiku(nullptr, nullptr), true, 1100, 1682)
+        && !allowReadbackBandHaiku(readbackBandsHaiku("0", nullptr), true, 1100, 1682);
+}
+
 int main()
 {
+    if (!checkBands()) {
+        std::fprintf(stderr, "Readback band selection failed\n");
+        return 1;
+    }
     for (int width : { 17, 257, 513, 1682 }) {
         for (int padding : { 0, 1, 2, 4, 7, 20 }) {
             for (int bandRows : { 0, 1, 8, 27, 39, 40 }) {

@@ -823,12 +823,27 @@ same Intel GPU. All these cases ran at 59.7–60.1 fps by the page clock.
 
 In the last case several rectangles covered the same pixels. Reads fell
 from 4.94 to 1.29 megapixels per frame. With the local compositor the
-same workload cost 10.0% on Iris. A single band can still read more
-pixels. For the 800 × 480 canvas drawing 1,500 arcs per frame at 150%
-scale, widening took the read from 0.86 to 1.21 megapixels. Read time
-fell from 1.43 to 1.11 ms but combined CPU rose from 26.9% to 29.3%.
-The GPU process itself used 6.1% and 5.8%. Use `SUMMIT_READBACK_BANDS=0`
-to compare without widening.
+same workload cost 10.0% on Iris.
+
+**When to widen a band.** On Intel Iris Xe, the local and remote
+compositors now consider reading complete rows only if the band covers
+at least 70% of the width or GL needs a scratch buffer. The existing
+cost test still applies. Other renderers keep that test alone. Use
+`SUMMIT_READBACK_BANDS=1` for the old rule or `SUMMIT_READBACK_BANDS=0`
+to disable widening.
+
+A separate GL test on the Detachable made 2,070 reads per driver. At
+71% of the width, a strided read was faster at all five target sizes
+on Iris and Zink. That did not always save CPU on a page drawing
+1,500 arcs each frame, so the new rule keeps widening that update.
+Its median GPU process read time on Iris remained 1.10 ms.
+
+For the wide update above, the new rule reduced the read from 0.98 to
+0.66 megapixels per frame. Time in the GPU process fell from 1.01 to
+0.90 ms on Iris and 1.10 to 0.91 ms on Zink. With local compositing
+on Iris it fell from 0.76 to 0.61 ms. These are medians of four
+four-second runs per setting with the order alternated. Both settings
+held about 60 fps.
 
 **Direct present and pacing (step 3).** The web process still decides,
 frame by frame, whether a frame goes into the screen or through
