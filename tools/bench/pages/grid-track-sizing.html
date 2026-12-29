@@ -1,0 +1,48 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Intrinsic grid track sizing</title>
+<h1>Intrinsic grid track sizing</h1>
+<p>Median time in milliseconds to resize a grid over nine runs after warmup.
+Each child contains a fixed height block. The cases vary the number of
+tracks, spans, and whether track heights are fixed or content-based.
+Run <a href="?rtl">right to left</a> or <a href="?ltr">left to right</a>.</p>
+<style>
+section {display:grid; grid-template-columns: repeat(2, minmax(0, 1fr))}
+section div {height:10px}
+</style>
+<pre>Running…</pre>
+<section></section>
+<script>
+"use strict";
+const grid = document.querySelector("section");
+grid.dir = new URLSearchParams(location.search).has("rtl") ? "rtl" : "ltr";
+const results = [];
+for (const [name, count, trackSizes] of [
+    ["short", 120, "auto"],
+    ["medium", 1200, "auto"],
+    ["tall", 6000, "auto"],
+    ["varied", 6000, "12px auto 10px min-content"],
+    ["spans", 3000, "auto 10px"],
+    ["fixed", 6000, "10px"]
+]) {
+    grid.style.gridAutoRows = trackSizes;
+    const item = name === "spans" ? '<div style="grid-row:span 2"></div>' : "<div></div>";
+    grid.innerHTML = item.repeat(count);
+    const samples = [];
+    let expected;
+    for (let i = 0; i < 10; ++i) {
+        const start = performance.now();
+        grid.style.width = (i % 2 ? 640 : 560) + "px";
+        const height = grid.offsetHeight;
+        const end = performance.now();
+        if (!height || (i && height !== expected))
+            throw new Error("Unstable grid height in " + name);
+        expected = height;
+        if (i)
+            samples.push(end - start);
+    }
+    results.push(name + " " + samples.sort((a, b) => a - b)[4].toFixed(2));
+}
+document.querySelector("pre").textContent = results.join("\n");
+document.title = "PASS";
+</script>

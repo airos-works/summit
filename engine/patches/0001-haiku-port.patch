@@ -54454,6 +54454,117 @@ index d90203a72c228f6681a471580bd7e8b0dbfeb7c6..ee52834ee354c6f5614184c3f7c0c2bc
      static LayoutUnit innerCrossSizeForFlexItem(const RenderBox& flexItem);
      LayoutUnit innerCrossSizeForFlexItem(const FlexLayoutItem&) const;
      LayoutUnit columnInnerMainSize(LayoutUnit hypotheticalMainSize) const;
+diff --git a/Source/WebCore/layout/formattingContexts/grid/ExtraSpaceDistributor.cpp b/Source/WebCore/layout/formattingContexts/grid/ExtraSpaceDistributor.cpp
+index 04ad398a4c080fcb75e1acf85fd2c8d58216f5fb..2e9664d68bd2bcb3473acb170f2f66b80df6bb33 100644
+--- a/Source/WebCore/layout/formattingContexts/grid/ExtraSpaceDistributor.cpp
++++ b/Source/WebCore/layout/formattingContexts/grid/ExtraSpaceDistributor.cpp
+@@ -28,6 +28,9 @@
+ 
+ #include "GridLayoutUtils.h"
+ #include "TrackSizingAlgorithm.h"
++#if USE(SUMMIT)
++#include <wtf/BitVector.h>
++#endif
+ #include <wtf/ZippedRange.h>
+ 
+ namespace WebCore::Layout {
+@@ -218,6 +221,18 @@ TrackIndexes ExtraSpaceDistributor::distributeExtraSpace(ExtraSpaceDistributionT
+ 
+     TrackIndexes spannedAffectedTracksIndexes;
+     TrackIndexes nonAffectedTracksIndexes;
++#if USE(SUMMIT)
++    // Membership is fixed for the entire pass. A track belongs to only
++    // one of the two output lists, so one seen bit preserves their
++    // first-encounter order without repeated searches.
++    BitVector affected(unsizedTracks.size());
++    BitVector recorded(unsizedTracks.size());
++    for (auto index : affectedTracksIndexes)
++        affected.quickSet(index);
++    Vector<LayoutUnit> itemIncurredIncreases;
++    Vector<size_t> spannedAffectedTracks;
++    Vector<size_t> spannedNonAffectedTracks;
++#endif
+ 
+     // 2. For each accommodated item...
+     for (auto [contributionIndex, gridItemIndex] : WTF::indexedRange(accommodatedItemsIndexes)) {
+@@ -226,16 +241,32 @@ TrackIndexes ExtraSpaceDistributor::distributeExtraSpace(ExtraSpaceDistributionT
+ 
+         // Partition the spanned tracks into the affected tracks, which receive space in 2.2, and
+         // the non-affected tracks, which can only receive space in 2.3.
++#if USE(SUMMIT)
++        spannedAffectedTracks.shrink(0);
++        spannedNonAffectedTracks.shrink(0);
++#else
+         Vector<size_t> spannedAffectedTracks;
+         Vector<size_t> spannedNonAffectedTracks;
++#endif
+         for (size_t trackIndex = itemSpan.begin(); trackIndex < itemSpan.end(); ++trackIndex) {
++#if USE(SUMMIT)
++            if (affected.quickGet(trackIndex))
++#else
+             if (affectedTracksIndexes.contains(trackIndex))
++#endif
+                 spannedAffectedTracks.append(trackIndex);
+             else
+                 spannedNonAffectedTracks.append(trackIndex);
+         }
++#if USE(SUMMIT)
++        for (auto trackIndex : spannedAffectedTracks) {
++            if (!recorded.quickSet(trackIndex))
++                spannedAffectedTracksIndexes.append(trackIndex);
++        }
++#else
+         for (auto trackIndex : spannedAffectedTracks)
+             spannedAffectedTracksIndexes.appendIfNotContains(trackIndex);
++#endif
+ 
+         // https://drafts.csswg.org/css-grid-1/#extra-space
+         // 2.1. "Find the space to distribute: Subtract the affected size of every spanned track
+@@ -255,7 +286,14 @@ TrackIndexes ExtraSpaceDistributor::distributeExtraSpace(ExtraSpaceDistributionT
+             continue;
+ 
+         // 2.2. Distribute space up to limits:
++#if USE(SUMMIT)
++        // Only the current span can be touched. Clear it when merging
++        // the planned increases, and reuse the storage for the next item.
++        if (itemIncurredIncreases.isEmpty())
++            itemIncurredIncreases.grow(unsizedTracks.size());
++#else
+         Vector<LayoutUnit> itemIncurredIncreases(unsizedTracks.size());
++#endif
+         if (phase == ResolveIntrinsicTrackSizesPhase::FlexibleTracks)
+             distributeSpaceAmongFlexibleTracks(spaceToDistribute, spannedAffectedTracks, unsizedTracks, itemIncurredIncreases);
+         else
+@@ -269,8 +307,13 @@ TrackIndexes ExtraSpaceDistributor::distributeExtraSpace(ExtraSpaceDistributionT
+             distributeSpaceEquallyAmongTracks(spaceToDistribute, spannedNonAffectedTracks, unsizedTracks, itemIncurredIncreases, spaceDistributionTarget, SpaceDistributionStep::ToNonAffectedTracks);
+             // Several items can span the same non-affected track, so only record it once.
+             for (auto trackIndex : spannedNonAffectedTracks) {
++#if USE(SUMMIT)
++                if (itemIncurredIncreases[trackIndex] && !recorded.quickSet(trackIndex))
++                    nonAffectedTracksIndexes.append(trackIndex);
++#else
+                 if (itemIncurredIncreases[trackIndex])
+                     nonAffectedTracksIndexes.appendIfNotContains(trackIndex);
++#endif
+             }
+         }
+ 
+@@ -291,8 +334,15 @@ TrackIndexes ExtraSpaceDistributor::distributeExtraSpace(ExtraSpaceDistributionT
+         // 2.5. For each affected track, if its item-incurred increase is larger than its planned
+         // increase, set the planned increase to that value. This covers every spanned track, since
+         // non-affected tracks can also have received space in 2.3.
++#if USE(SUMMIT)
++        for (size_t trackIndex = itemSpan.begin(); trackIndex < itemSpan.end(); ++trackIndex) {
++            plannedIncreases[trackIndex] = std::max(plannedIncreases[trackIndex], itemIncurredIncreases[trackIndex]);
++            itemIncurredIncreases[trackIndex] = 0_lu;
++        }
++#else
+         for (size_t trackIndex = itemSpan.begin(); trackIndex < itemSpan.end(); ++trackIndex)
+             plannedIncreases[trackIndex] = std::max(plannedIncreases[trackIndex], itemIncurredIncreases[trackIndex]);
++#endif
+     }
+ 
+     // 3. "Update the tracks' affected sizes by adding in the planned increase [...] (If the affected
 diff --git a/Source/WebCore/layout/formattingContexts/grid/GridFormattingContext.cpp b/Source/WebCore/layout/formattingContexts/grid/GridFormattingContext.cpp
 index 7bbe105dd5887fae6f29465b28f29223a6351e5f..da1309f92d4b5bf03f5515b4d1f26c5c41267b5e 100644
 --- a/Source/WebCore/layout/formattingContexts/grid/GridFormattingContext.cpp
@@ -54752,6 +54863,48 @@ index 05692f18b9d1bda586c5b5bd12605cf1e347a2c1..2edcfc0eb103f3de127e38abd2ddbaa5
  
      // 3. Then, if the min-content contribution of any grid item has changed based on the
      // row sizes and alignment calculated in step 2, re-resolve the sizes of the grid
+diff --git a/Source/WebCore/layout/formattingContexts/grid/TrackSizingAlgorithm.cpp b/Source/WebCore/layout/formattingContexts/grid/TrackSizingAlgorithm.cpp
+index 75b6844b60cb24a91d4632503ca0a694c37df164..a2583d4cf5e50d8221c5dc1a8b94fb01ade458fc 100644
+--- a/Source/WebCore/layout/formattingContexts/grid/TrackSizingAlgorithm.cpp
++++ b/Source/WebCore/layout/formattingContexts/grid/TrackSizingAlgorithm.cpp
+@@ -330,9 +330,37 @@ static void sizeTracksToFitNonSpanningItems(const ResolveIntrinsicTrackSizesCont
+     auto& gridItemSizingFunctions = resolveIntrinsicTrackSizesContext.gridItemSizingFunctions;
+ 
+     // For each track with an intrinsic track sizing function and not a flexible sizing function, consider the items in it with a span of 1:
++#if USE(SUMMIT)
++    auto intrinsicTracks = tracksWithIntrinsicSizingFunction(unsizedTracks);
++    Vector<size_t> firstItem;
++    Vector<size_t> nextItem;
++    if (intrinsicTracks.size() > 1) {
++        // Build one chain per track instead of scanning every item once
++        // per intrinsic track. Prepending in reverse keeps source order.
++        firstItem.fill(notFound, unsizedTracks.size());
++        nextItem.grow(trackSizingItems.size());
++        for (size_t i = trackSizingItems.size(); i; --i) {
++            auto& span = trackSizingItems[i - 1].spannedLines;
++            if (span.distance() == 1 && span.begin() < firstItem.size())
++                nextItem[i - 1] = std::exchange(firstItem[span.begin()], i - 1);
++        }
++    }
++
++    GridItemIndexes singleSpanningItemsIndexes;
++    for (auto trackIndex : intrinsicTracks) {
++        auto& track = unsizedTracks[trackIndex];
++        if (firstItem.isEmpty())
++            singleSpanningItemsIndexes = singleSpanningItemsWithinTrack(trackIndex, trackSizingItems);
++        else {
++            singleSpanningItemsIndexes.shrink(0);
++            for (size_t i = firstItem[trackIndex]; i != notFound; i = nextItem[i])
++                singleSpanningItemsIndexes.append(i);
++        }
++#else
+     for (auto trackIndex : tracksWithIntrinsicSizingFunction(unsizedTracks)) {
+         auto& track = unsizedTracks[trackIndex];
+         auto singleSpanningItemsIndexes = singleSpanningItemsWithinTrack(trackIndex, trackSizingItems);
++#endif
+         // A track with no such items keeps the base size and the growth limit it was initialized with.
+         if (singleSpanningItemsIndexes.isEmpty())
+             continue;
 diff --git a/Source/WebCore/layout/formattingContexts/inline/InlineFormattingContext.cpp b/Source/WebCore/layout/formattingContexts/inline/InlineFormattingContext.cpp
 index 76db0c81e54b787e9aea1a1c15835c1fece065a9..cd6f446c7cb522a02579766694a5ff6a02372d98 100644
 --- a/Source/WebCore/layout/formattingContexts/inline/InlineFormattingContext.cpp
@@ -165154,7 +165307,7 @@ index ce5e3dc2701183108c7be03d0a6493fb0de79202..dcd9ac926fde90e82913eaf0e44f8d1f
  NODELETE bool hasAutoMarginsInRowAxis(const RenderBox&, WritingMode parentWritingMode);
  
 diff --git a/Source/WebCore/rendering/GridTrackSizingAlgorithm.cpp b/Source/WebCore/rendering/GridTrackSizingAlgorithm.cpp
-index 09742e838286c3a977fce80681557866cba045e1..8567a7f7a63a7866d460c561ee778c826da5bb21 100644
+index 09742e838286c3a977fce80681557866cba045e1..5e11915e9216eb0549a32bbce78169f12ef74618 100644
 --- a/Source/WebCore/rendering/GridTrackSizingAlgorithm.cpp
 +++ b/Source/WebCore/rendering/GridTrackSizingAlgorithm.cpp
 @@ -41,6 +41,10 @@
@@ -165459,7 +165612,102 @@ index 09742e838286c3a977fce80681557866cba045e1..8567a7f7a63a7866d460c561ee778c82
              return true;
          return direction == gridItemInlineDirection && gridItem.needsLayout() && shouldClearOverridingContainingBlockContentSizeForGridItem(gridItem, Style::GridTrackSizingDirection::Columns);
      }();
-@@ -2267,6 +2326,20 @@ void GridTrackSizingAlgorithm::computeBaselineAlignmentContext()
+@@ -1853,6 +1912,23 @@ void GridTrackSizingAlgorithm::traverseSubgridTreeForIntrinsicSizing(NOESCAPE co
+         Vector<LayoutUnit> accumulatedSubgridMarginBorderPadding;
+     };
+ 
++#if USE(SUMMIT)
++    // Only subgrids add to the accumulated per-track insets. An empty
++    // vector represents zero insets until the first descent. A leaf can
++    // pass its vector straight to the next sibling.
++    Vector<SizingData, 1> sizingDataStack;
++    if (CheckedPtr firstChild = m_renderGrid->firstInFlowChildBox())
++        sizingDataStack.append({ *firstChild, { } });
++
++    while (!sizingDataStack.isEmpty()) {
++        auto sizingData = sizingDataStack.takeLast();
++        if (CheckedPtr nextGridItem = sizingData.gridItem->nextInFlowSiblingBox()) {
++            if (is<RenderGrid>(sizingData.gridItem))
++                sizingDataStack.append({ *nextGridItem, sizingData.accumulatedSubgridMarginBorderPadding });
++            else
++                sizingDataStack.append({ *nextGridItem, WTF::move(sizingData.accumulatedSubgridMarginBorderPadding) });
++        }
++#else
+     Vector<SizingData> sizingDataStack;
+     if (CheckedPtr firstChild = m_renderGrid->firstInFlowChildBox())
+         sizingDataStack.append({ *firstChild, Vector<LayoutUnit>(trackCount) });
+@@ -1861,6 +1937,7 @@ void GridTrackSizingAlgorithm::traverseSubgridTreeForIntrinsicSizing(NOESCAPE co
+         auto sizingData = sizingDataStack.takeLast();
+         if (CheckedPtr nextGridItem = sizingData.gridItem->nextInFlowSiblingBox())
+             sizingDataStack.append({ *nextGridItem, sizingData.accumulatedSubgridMarginBorderPadding });
++#endif
+ 
+         CheckedRef gridItem = sizingData.gridItem;
+         if (m_renderGrid->currentGrid().orderIterator().shouldSkipChild(gridItem.get()))
+@@ -1869,13 +1946,21 @@ void GridTrackSizingAlgorithm::traverseSubgridTreeForIntrinsicSizing(NOESCAPE co
+         auto gridItemSpan = m_renderGrid->gridSpanForGridItem(gridItem, m_direction);
+ 
+         if (CheckedPtr subgrid = dynamicDowncast<RenderGrid>(sizingData.gridItem); subgrid && subgrid->isSubgrid(GridLayoutFunctions::flowAwareDirection(*m_renderGrid, *subgrid, m_direction))) {
++#if USE(SUMMIT)
++            if (sizingData.accumulatedSubgridMarginBorderPadding.isEmpty())
++                sizingData.accumulatedSubgridMarginBorderPadding.grow(trackCount);
++#endif
+             for (auto trackIndex : gridItemSpan) {
+                 sizingData.accumulatedSubgridMarginBorderPadding[trackIndex] += computeSubgridMarginBorderPadding(m_renderGrid, m_direction, protect(allTracks[trackIndex].get()), trackIndex, gridItemSpan, subgrid.get());
+                 auto& track = allTracks[trackIndex];
+                 track->setBaseSize(std::max(track->baseSize(), sizingData.accumulatedSubgridMarginBorderPadding[trackIndex] + extraMarginFromSubgridAncestorGutters(*subgrid, gridItemSpan, trackIndex, m_direction).value_or(0_lu)));
+             }
+             if (CheckedPtr firstChildBox = subgrid->firstChildBox())
++#if USE(SUMMIT)
++                sizingDataStack.append({ *firstChildBox, WTF::move(sizingData.accumulatedSubgridMarginBorderPadding) });
++#else
+                 sizingDataStack.append({ *firstChildBox, sizingData.accumulatedSubgridMarginBorderPadding });
++#endif
+             continue;
+         }
+ 
+@@ -1888,10 +1973,14 @@ void GridTrackSizingAlgorithm::aggregateGridItemsForIntrinsicSizing(Vector<GridI
+     auto& allTracks = tracks(m_direction);
+ 
+     traverseSubgridTreeForIntrinsicSizing([&](RenderBox& gridItem, GridSpan gridItemSpan) {
++#if USE(SUMMIT)
++        if (!includesContentSizedTrack(gridItemSpan))
++#else
+         bool spansContentSizedTracks = std::ranges::any_of(m_contentSizedTracksIndex, [startLine = gridItemSpan.startLine(), endLine = gridItemSpan.endLine()](auto trackIndex) {
+             return trackIndex >= startLine && trackIndex < endLine;
+         });
+         if (!spansContentSizedTracks)
++#endif
+             return;
+ 
+         if (spanningItemCrossesFlexibleSizedTracks(gridItemSpan))
+@@ -1933,9 +2022,25 @@ static std::optional<GridSpan> gridLanesPlacementRangeForGridItem(const RenderGr
+ 
+ bool GridTrackSizingAlgorithm::includesContentSizedTrack(const GridSpan& tracks) const
+ {
++#if USE(SUMMIT)
++    // initializeTrackSizes appends each content-sized track once, in
++    // increasing order. Avoid scanning the whole prefix for every item.
++    auto& indices = m_contentSizedTracksIndex;
++    if (indices.isEmpty())
++        return false;
++    auto start = tracks.startLine();
++    auto end = tracks.endLine();
++    if (start >= end || start > indices.last() || end <= indices.first())
++        return false;
++    if (indices.last() - indices.first() + 1 == indices.size())
++        return true;
++    auto it = std::lower_bound(indices.begin(), indices.end(), start);
++    return it != indices.end() && *it < end;
++#else
+     return std::ranges::any_of(m_contentSizedTracksIndex, [startLine = tracks.startLine(), endLine = tracks.endLine()](auto trackIndex) {
+         return trackIndex >= startLine && trackIndex < endLine;
+     });
++#endif
+ }
+ 
+ // "Every item is placed into every possible parent grid track that could be spanned by the subgrid", keeping the item's own span.
+@@ -2267,6 +2372,20 @@ void GridTrackSizingAlgorithm::computeBaselineAlignmentContext()
      }
  }
  

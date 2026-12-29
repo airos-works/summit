@@ -1,5 +1,30 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 29 December 2026 — Sizing CSS grid tracks
+
+Both grid implementations had searches that grew with the number of
+items times the number of tracks. The grid formatting context now groups
+single-track items in one pass, retaining source order. For items spanning
+several tracks, bit vectors record which tracks can receive extra space
+and which have already been visited. Each item clears only its span in
+the shared scratch vector. The other layout path searches sorted track
+indices and allocates accumulated subgrid insets only on descent into a
+subgrid. Sibling subgrids retain independent insets.
+
+[Grid track sizing](../tools/bench/pages/grid-track-sizing.html) resizes
+two-column grids. Across 56 alternating pairs of fresh Linux x86-64 WPE
+browsers comparing both changes with the original sizing code, mean
+main-thread CPU time fell from 161.8 to 95.5 ms for 6,000 items in auto
+rows, 115.3 to 81.1 ms for mixed tracks, and 80.1 to 46.9 ms for 3,000
+items spanning two rows. The 120-item case stayed at about 2 ms. In 96
+[right-to-left pairs](../tools/bench/pages/grid-track-sizing.html?rtl)
+using the other layout path, 6,000 items in auto rows went from 69.9 to
+47.3 ms. The fixed-height control varied from 3.4% slower in the first
+48 right-to-left pairs to 1.1% faster in the repeat. Each browser
+supplied the median of nine resizes after warmup. All 95,568 geometry
+records matched, including out-of-order placement, overlapping spans,
+mixed track sizes, nested subgrids and vertical writing modes.
+
 ## 29 December 2026 — Updating numbered list markers after removals
 
 Removing an element can renumber the remaining list. Previously each

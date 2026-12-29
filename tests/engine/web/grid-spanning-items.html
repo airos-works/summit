@@ -1,0 +1,46 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>FAIL</title>
+<style>
+section {display:grid; grid-template-columns:repeat(3, 50px); grid-auto-rows:auto; width:150px}
+section > div {grid-row:span 2; height:30px}
+</style>
+<body>
+<script>
+"use strict";
+function check(actual, expected, name) {
+    if (actual !== expected)
+        throw new Error(name + " expected " + expected + " got " + actual);
+}
+try {
+    const grid = document.body.appendChild(document.createElement("section"));
+    grid.innerHTML = "<div></div>".repeat(300);
+    for (const direction of ["ltr", "rtl"]) {
+        grid.dir = direction;
+        check(grid.offsetHeight, 3000, "spanning items");
+        check(grid.lastElementChild.offsetTop - grid.firstElementChild.offsetTop, 2970, "last pair of tracks");
+        grid.children[16].style.height = "40px";
+        check(grid.offsetHeight, 3010, "shared rows");
+        grid.style.gridAutoRows = "10px auto";
+        check(grid.offsetHeight, 3010, "fixed and intrinsic");
+        grid.children[16].style.height = "";
+        check(grid.offsetHeight, 3000, "reset contribution");
+        grid.style.gridAutoRows = "";
+    }
+    grid.innerHTML = "<div></div>".repeat(300);
+    for (const [index, item] of Array.from(grid.children).entries()) {
+        item.style.gridRow = 100 - Math.floor(index / 3);
+        item.style.gridColumn = 1 + index % 3;
+        item.style.height = 10 + index % 3 + "px";
+    }
+    grid.dir = "ltr";
+    check(grid.offsetHeight, 1200, "out of order placement");
+    grid.children[2].style.height = "22px";
+    check(grid.offsetHeight, 1210, "maximum contribution");
+    grid.children[2].remove();
+    check(grid.offsetHeight, 1199, "next highest contribution");
+    document.title = "PASS";
+} catch (error) {
+    document.title = "FAIL " + error.message;
+}
+</script>
