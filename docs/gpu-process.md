@@ -767,6 +767,46 @@ costs 76 to 103 + 74 to 96 % CPU (103 to 119 + 126 to 129 % before, 148 to
 26 to 34. Canvases and composited images, with and without alpha, are identical to
 the last pixel to the switch off.
 
+**Small paths in Skia.** WebKit asked Ganesh to generate a distance
+field for every small path. In a profile of rotating sectors on the
+Detachable, generating the fields accounted for about two thirds of the
+GPU process samples. Summit now lets the desktop renderer choose bitmap
+masks for small shapes. Larger masks and perspective transforms still use
+distance fields. This applies where Summit builds that Skia renderer,
+including 2D canvases drawn in the web process. Skia's Android policy for
+small paths stays in effect.
+
+On the Intel Iris Xe with the native Intel driver in both processes,
+MotionMark 1.3.1 gave the following scores. These are averages of two
+20-second ramp runs per test and configuration, in alternating order.
+The remote column uses the separate step 5 experiment, so it includes
+both remote drawing and remote compositing.
+
+| Test | Local, forced fields | Local, Skia choice | Remote, forced fields | Remote, Skia choice |
+| --- | ---: | ---: | ---: | ---: |
+| Canvas Arcs | 742 | 3312 | 752 | 3245 |
+| Paths | 571 | 1768 | 548 | 1782 |
+| Canvas Lines | 15766 | 14516 | 17011 | 15834 |
+| Images | 331 | 340 | 247 | 249 |
+
+Lines varied between runs. Four more Lines runs in isolation averaged
+13,764 and 13,933 locally and 16,965 and 15,994 remotely. A counter in
+`SmallPathOp` recorded no calls with 14,000 or 20,000 individual lines,
+and did record calls with arcs and connected paths. In a single diagnostic
+build with the choice switched at runtime, 6500 arcs went from 8.3 to
+27.7 fps remotely and 1500 connected path elements from 20.4 to 57.1 fps.
+In the same build 14,000, 18,000 and 24,000 individual lines gave 56.0,
+44.0 and 37.9 fps with forced fields and 55.2, 44.0 and 38.4 fps without
+them (medians of three alternating five-second runs).
+
+Open [canvas-paths.html](../tests/fixtures/gpu/canvas-paths.html) with
+`SUMMIT_FINGERPRINTING_PROTECTION=0`. It compares 384 rotated or scaled
+shapes on the default canvas against a `willReadFrequently` reference.
+The sum of absolute alpha errors divided by total reference alpha fell
+from 2.17% to 0.016% on the Detachable. The separate 14-canvas test
+picture matched the old settings pixel for pixel, and 1600 uses of
+one fixed or rescaled `Path2D` per frame still held 60 fps.
+
 **Repeated tile uploads.** With remote compositing, the web process can
 reuse a tile mapping after a synchronous reply. The first paint stands
 alone. Starting with the second consecutive update of at most 8 MiB,

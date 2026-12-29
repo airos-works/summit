@@ -1,0 +1,79 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Checking canvas paths</title>
+<style>
+    body { background: #fff; margin: 0; font: 16px sans-serif; }
+    canvas { width: 480px; height: 320px; }
+</style>
+<canvas width="768" height="512"></canvas>
+<canvas width="768" height="512"></canvas>
+<pre>Drawing the same paths on the default canvas and a CPU canvas.</pre>
+<script>
+// Check small changing paths and a reused Path2D at several scales. Compare
+// alpha coverage per cell, including the edges. Run without readback noise.
+const [drawing, reference] = Array.from(document.querySelectorAll('canvas'),
+    (canvas, i) => canvas.getContext('2d', {willReadFrequently: i === 1}));
+const report = document.querySelector('pre');
+const width = 768, height = 512, side = 64;
+const icon = new Path2D('M-25 -3 C-24 -35 4 -17 6 -6 Q30 -30 23 3 L5 23 Z');
+function draw(context, frame) {
+    context.clearRect(0, 0, width, height);
+    for (let i = 0; i < 96; ++i) {
+        context.save();
+        context.translate(side * (i % 12) + 32.5, side * Math.floor(i / 12) + 32);
+        context.rotate((i * 29 + frame * 3) / 10);
+        context.fillStyle = context.strokeStyle = '#086';
+        if (i % 3 === 0) {
+            context.beginPath();
+            context.moveTo(0, 0);
+            context.arc(0, 0, 12 + i % 17, -1.5, 2.6 + frame / 17);
+            context.closePath();
+            context.fill();
+        } else {
+            const scale = 0.5 + (i % 13) / 30;
+            context.scale(scale, scale);
+            if (i % 3 === 1)
+                context.fill(icon);
+            else {
+                context.lineJoin = 'round';
+                context.lineWidth = 2.5 + i % 3;
+                context.stroke(icon);
+            }
+        }
+        context.restore();
+    }
+    return context.getImageData(0, 0, width, height).data;
+}
+let frame = 0, maxDifference = 0, totalError = 0, coverage = 0;
+function check() {
+    try {
+        const actual = draw(drawing, frame), wanted = draw(reference, frame);
+        for (let top = 0; top < height; top += side) {
+            for (let left = 0; left < width; left += side) {
+                let a = 0, b = 0;
+                for (let y = top; y < top + side; ++y) {
+                    for (let x = left; x < left + side; ++x) {
+                        const index = (y * width + x) * 4 + 3;
+                        a += actual[index];
+                        b += wanted[index];
+                        totalError += Math.abs(actual[index] - wanted[index]);
+                    }
+                }
+                if (!b || Math.abs(a - b) > b * 0.1)
+                    throw new Error('Coverage at ' + [frame, left, top] + ' was ' + a + ', expected ' + b);
+                maxDifference = Math.max(maxDifference, Math.abs(a - b) / b);
+                coverage += b;
+            }
+        }
+        if (++frame < 4)
+            return requestAnimationFrame(check);
+        const error = totalError / coverage;
+        report.textContent = JSON.stringify({maxDifference, error, shapes: frame * 96});
+        document.title = error < 0.1 ? 'PASS' : 'FAIL';
+    } catch (error) {
+        report.textContent = String(error);
+        document.title = 'FAIL';
+    }
+}
+requestAnimationFrame(check);
+</script>

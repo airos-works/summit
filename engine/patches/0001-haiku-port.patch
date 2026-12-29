@@ -8062,7 +8062,7 @@ index 4f5950d60c58c74b280c3fc52e960d83b7433e38..43add4c1372f3a926f2b3acbd4bc6592
  
  
 diff --git a/Source/ThirdParty/skia/CMakeLists.txt b/Source/ThirdParty/skia/CMakeLists.txt
-index b4f35b912549d05814aeba0ef9b46de06f625a02..c1016b58b68d7d08472e2b04525464517364b58a 100644
+index b4f35b912549d05814aeba0ef9b46de06f625a02..25a0adbc07777ce842535a595fe13d2ccb5bf218 100644
 --- a/Source/ThirdParty/skia/CMakeLists.txt
 +++ b/Source/ThirdParty/skia/CMakeLists.txt
 @@ -65,6 +65,7 @@ add_library(Skia STATIC
@@ -8073,7 +8073,25 @@ index b4f35b912549d05814aeba0ef9b46de06f625a02..c1016b58b68d7d08472e2b0452546451
      src/core/SkBlitMask_opts_ssse3.cpp
      src/core/SkBlitRow_D32.cpp
      src/core/SkBlitRow_opts.cpp
-@@ -1091,6 +1092,27 @@ target_compile_definitions(Skia PUBLIC
+@@ -1076,9 +1077,16 @@ endif ()
+ target_compile_definitions(Skia PRIVATE
+     SK_GL
+     SK_GANESH
+-    SK_GANESH_SMALL_PATH_DISTANCE_FIELD_ALWAYS
+ )
+ 
++# On desktop, let Ganesh cache bitmap masks for small paths. Forcing a
++# distance field makes the raster thread compute a new one for every
++# changing arc or path. Skia still selects distance fields for larger
++# masks and perspective transforms (#475).
++if (NOT USE_SUMMIT)
++    target_compile_definitions(Skia PRIVATE SK_GANESH_SMALL_PATH_DISTANCE_FIELD_ALWAYS)
++endif ()
++
+ #
+ # FIXME: We may want to support both GLES and "traditional" GL, so we maybe
+ #       do not make Skia assume that any particular kind of API is being
+@@ -1091,6 +1099,27 @@ target_compile_definitions(Skia PUBLIC
      SK_ASSUME_WEBGL=0
  )
  
@@ -8101,7 +8119,7 @@ index b4f35b912549d05814aeba0ef9b46de06f625a02..c1016b58b68d7d08472e2b0452546451
  if (WIN32)
      target_compile_definitions(Skia PRIVATE SK_TYPEFACE_FACTORY_DIRECTWRITE)
  else ()
-@@ -1141,16 +1163,16 @@ if (WTF_CPU_X86 OR WTF_CPU_X86_64)
+@@ -1141,16 +1170,16 @@ if (WTF_CPU_X86 OR WTF_CPU_X86_64)
  
      WEBKIT_CHECK_COMPILER_FLAGS(CXX Skia_CXX_USE_x86_64_v3 "-march=x86-64-v3")
      if (Skia_CXX_USE_x86_64_v3)
