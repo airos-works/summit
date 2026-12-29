@@ -1,5 +1,6 @@
 #include "core/Fingerprinting.h"
 #include "core/Profile.h"
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -68,6 +69,8 @@ int main(int argc, char** argv)
         while (std::getline(text, line))
             if (!line.empty() && line[0] != '#') ++lines;
         auto shipped = ParseScriptSites(text.str());
+        Expect(std::find(shipped.begin(), shipped.end(), "fpjscdn.net") != shipped.end(),
+            "Fingerprint's documented JavaScript agent CDN gets script tracking protection");
         Expect(!shipped.empty() && shipped.size() == lines, "every listed site parses (" + std::to_string(shipped.size()) + " of " + std::to_string(lines) + ")");
     }
 

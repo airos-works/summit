@@ -9,6 +9,7 @@
 
 # Fingerprint (FingerprintJS Pro): agent CDNs and identification API.
 fpjs.io
+fpjscdn.net
 fpcdn.io
 fpnpmcdn.net
 # FingerprintJS (open source) on its CDN.
