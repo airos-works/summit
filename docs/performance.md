@@ -1,5 +1,40 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 29 December 2026 — Converting canvas paths
+
+A path can share its list of drawing commands with another path until
+either one changes. Converting a shared stream into a native path
+previously detached that list for writing and then copied the commands
+again when passing them to the graphics backend. The converter now
+retains the stream and passes a read-only span over its commands.
+Comparing two streams also reads their vectors in place.
+
+The [path copy test](../tests/engine/web/canvas-path-copies.html)
+checks hit testing, transforms and painted pixels as the original and
+its copies change independently. All 184,320 pixels in the separate
+24-image SVG comparison matched the earlier baseline.
+
+The [canvas page](../tools/bench/pages/canvas-path-copies.html)
+creates a path and checks a point inside it. Long paths have 1,200
+line segments across their upper edge. The small paths have four.
+The rectangle control has a single command. Launch order alternated
+across 40 pairs of Linux x86-64 WPE browsers. These are means of
+per-browser medians for nine batches after warmup, measured using
+native CPU marks in a local copy.
+
+| Main-thread CPU (ms) | Paths per batch | Before | After | Paired standard error | Faster pairs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Copy a long path | 230 | 23.69 | 17.84 | 0.53 | 36/40 |
+| Build a long path | 94 | 19.04 | 17.92 | 0.43 | 30/40 |
+| Copy a small path | 10,500 | 21.78 | 17.73 | 0.46 | 38/40 |
+| Copy a rectangle | 10,500 | 16.41 | 16.21 | 0.39 | 22/40 |
+
+In a separate 28-pair comparison on the same development tree,
+Charts-chartjs and Perf-Dashboard together used 383.4 vs 382.3 ms
+of main-thread CPU per iteration (paired standard error 4.5 ms).
+The focused hit-testing savings were too small a share of those
+suites to establish an overall change.
+
 ## 29 December 2026 — Event dispatch
 
 Event dispatch now constructs each context in the path and keeps

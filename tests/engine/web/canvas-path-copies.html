@@ -1,0 +1,45 @@
+<!doctype html>
+<title>FAIL</title>
+<canvas width="100" height="80"></canvas>
+<script>
+"use strict";
+const ctx = document.querySelector("canvas").getContext("2d");
+const original = new Path2D();
+original.moveTo(5, 5);
+for (let i = 1; i <= 256; ++i)
+    original.lineTo(5 + i / 8, 5 + (i & 1));
+original.quadraticCurveTo(39, 20, 37, 35);
+original.lineTo(5, 35);
+original.closePath();
+
+const a = new Path2D(original);
+const b = new Path2D(original);
+function check(path, first, second, third) {
+    for (const [x, expected] of [[20, first], [50, second], [80, third]]) {
+        if (ctx.isPointInPath(path, x, 20) !== expected)
+            throw new Error("Wrong hit at " + x);
+    }
+}
+check(a, true, false, false);
+a.rect(45, 5, 10, 30);
+original.rect(75, 5, 10, 30);
+check(original, true, false, true);
+check(a, true, true, false);
+check(b, true, false, false);
+const translated = new Path2D();
+translated.addPath(b, { e: 40 });
+check(translated, false, true, false);
+const copy = new Path2D(a);
+a.rect(75, 5, 10, 30);
+check(a, true, true, true);
+check(copy, true, true, false);
+ctx.fill(copy);
+ctx.fillStyle = "red";
+ctx.fill(original);
+function pixel(x) {
+    return Array.from(ctx.getImageData(x, 20, 1, 1).data).join(",");
+}
+if (pixel(20) !== "255,0,0,255" || pixel(50) !== "0,0,0,255" || pixel(80) !== "255,0,0,255")
+    throw new Error("Unexpected canvas pixels");
+document.title = "PASS";
+</script>

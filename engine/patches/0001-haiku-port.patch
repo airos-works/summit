@@ -73096,6 +73096,48 @@ index fb206111c7e099a83ea39707ecf104395814e3c2..79ee44d7927a1113cda51e604c9d9690
  }
  
  PlatformImagePtr NativeImage::platformImage() const
+diff --git a/Source/WebCore/platform/graphics/Path.cpp b/Source/WebCore/platform/graphics/Path.cpp
+index af0c0518c7d0fe2b78f296e7bf5e9e28af4c4185..c74c91081a2caed86053b79985642e1bdd6d945e 100644
+--- a/Source/WebCore/platform/graphics/Path.cpp
++++ b/Source/WebCore/platform/graphics/Path.cpp
+@@ -98,11 +98,21 @@ PlatformPathImpl& Path::ensurePlatformPathImpl()
+     if (auto* segment = asSingle())
+         return downcast<PlatformPathImpl>(setImpl(PlatformPathImpl::create(singleElementSpan(*segment))));
+ 
++#if USE(SUMMIT)
++    // Converting a stream only reads it. Avoid detaching shared paths
++    // and copying the segment vector into a temporary for the span.
++    if (RefPtr<const PathStream> stream = dynamicDowncast<PathStream>(std::as_const(*this).asImpl()))
++        return downcast<PlatformPathImpl>(setImpl(PlatformPathImpl::create(stream->segmentsIfExists()->span())));
++
++    if (auto* platformPathImpl = dynamicDowncast<PlatformPathImpl>(asImpl()))
++        return *platformPathImpl;
++#else
+     if (auto* platformPathImpl = dynamicDowncast<PlatformPathImpl>(asImpl()))
+         return *platformPathImpl;
+ 
+     if (RefPtr<const PathStream> stream = dynamicDowncast<PathStream>(asImpl()))
+         return downcast<PlatformPathImpl>(setImpl(PlatformPathImpl::create(stream->segments())));
++#endif
+ 
+     ASSERT(!asImpl());
+     // Generally platform path is never empty. This should only be called during Path::add() on an empty path.
+diff --git a/Source/WebCore/platform/graphics/PathStream.cpp b/Source/WebCore/platform/graphics/PathStream.cpp
+index 598e413a9b87d4144cdaed1155b8d4149ee3f70d..216771deb3e056b38fc95962d0a5437b664c320f 100644
+--- a/Source/WebCore/platform/graphics/PathStream.cpp
++++ b/Source/WebCore/platform/graphics/PathStream.cpp
+@@ -93,7 +93,11 @@ bool PathStream::definitelyEqual(const PathImpl& other) const
+     if (otherAsPathStream.get() == this)
+         return true;
+ 
++#if USE(SUMMIT)
++    return m_segments == otherAsPathStream->m_segments;
++#else
+     return segments() == otherAsPathStream->segments();
++#endif
+ }
+ 
+ Ref<PathImpl> PathStream::copy() const
 diff --git a/Source/WebCore/platform/graphics/Pattern.h b/Source/WebCore/platform/graphics/Pattern.h
 index 2dc7ac6c1adec909e215bb81effaf53c56ae1a63..e4bf78f052962a7cdae2d944e4e74d6395b38242 100644
 --- a/Source/WebCore/platform/graphics/Pattern.h
