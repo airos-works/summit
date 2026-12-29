@@ -1,0 +1,157 @@
+// Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
+#include "config.h"
+#include "WebGPUDisplayBitmapsSummit.h"
+
+#include <array>
+#include <atomic>
+#include <barrier>
+#include <cstdio>
+#include <limits>
+#include <memory>
+#include <thread>
+#include <vector>
+
+namespace {
+
+constexpr size_t MiB = 1024 * 1024;
+
+struct Bitmap : public std::enable_shared_from_this<Bitmap> {
+    explicit Bitmap(size_t bytes = 8 * MiB)
+        : bytes(bytes) { }
+
+    size_t sizeInBytes() const { return bytes; }
+    bool hasOneRef() const { return weak_from_this().use_count() == 1; }
+    size_t bytes;
+};
+
+using History = WebKit::WebGPUDisplayBitmapsSummit<std::shared_ptr<Bitmap>>;
+
+bool retirement()
+{
+    History history;
+    auto first = std::make_shared<Bitmap>();
+    auto* address = first.get();
+    if (!history.remember(1, first) || history.takeReleased().bitmap)
+        return false;
+    first.reset();
+    auto held = std::make_shared<Bitmap>();
+    if (!history.remember(2, held) || history.takeReleased().bitmap)
+        return false;
+    if (!history.remember(3, std::make_shared<Bitmap>()))
+        return false;
+    auto released = history.takeReleased();
+    if (released.version != 1 || released.bitmap.get() != address || history.takeReleased().bitmap)
+        return false;
+    // A retained script image or a late layer on either side prevents reuse.
+    if (!history.remember(4, released.bitmap) || history.takeReleased().version)
+        return false;
+    if (!held->hasOneRef())
+        return false;
+    held.reset();
+    if (history.takeReleased().bitmap)
+        return false;
+    if (!history.remember(5, std::make_shared<Bitmap>()) || history.takeReleased().version != 3)
+        return false;
+    history.clear();
+    return !history.takeReleased().bitmap && released.bitmap->hasOneRef();
+}
+
+bool interruptions()
+{
+    History history;
+    for (uint64_t version : { 1, 2, 4, 4, 5, 9, 10 }) {
+        if (!history.remember(version, std::make_shared<Bitmap>()) || history.takeReleased().version)
+            return false;
+    }
+    if (history.remember(11, nullptr) || history.takeReleased().version)
+        return false;
+    if (!history.remember(12, std::make_shared<Bitmap>()) || history.takeReleased().bitmap)
+        return false;
+    if (history.remember(0, std::make_shared<Bitmap>()) || history.remember(1, std::make_shared<Bitmap>(0)))
+        return false;
+    // A new sequence can start at any version after configuration or a lost reply.
+    constexpr uint64_t last = std::numeric_limits<uint64_t>::max();
+    for (auto version : { last - 2, last - 1, last }) {
+        if (!history.remember(version, std::make_shared<Bitmap>()))
+            return false;
+    }
+    if (history.takeReleased().version != last - 2)
+        return false;
+    if (!history.remember(1, std::make_shared<Bitmap>()) || history.takeReleased().bitmap)
+        return false;
+    if (!history.remember(2, std::make_shared<Bitmap>()) || !history.remember(3, std::make_shared<Bitmap>(4 * MiB)))
+        return false;
+    return !history.takeReleased().bitmap;
+}
+
+bool capacity()
+{
+    History next;
+    if (next.remember(1, std::make_shared<Bitmap>(16 * MiB + 1)))
+        return false;
+    {
+        std::array<History, 4> canvases;
+        for (auto& canvas : canvases) {
+            for (uint64_t version = 1; version <= 10; ++version) {
+                if (!canvas.remember(version, std::make_shared<Bitmap>(16 * MiB)))
+                    return false;
+            }
+        }
+        if (next.remember(1, std::make_shared<Bitmap>(1)))
+            return false;
+        canvases[0].clear();
+        if (!next.remember(2, std::make_shared<Bitmap>(16 * MiB)))
+            return false;
+    }
+    next.clear();
+    // Tiny canvases also occupy shared memory handles.
+    std::vector<History> tiny(256);
+    for (auto& canvas : tiny) {
+        if (!canvas.remember(1, std::make_shared<Bitmap>(4)))
+            return false;
+    }
+    if (next.remember(1, std::make_shared<Bitmap>(4)))
+        return false;
+    tiny.clear();
+    return next.remember(2, std::make_shared<Bitmap>(16 * MiB));
+}
+
+bool concurrentCapacity()
+{
+    // Independent connections race to reserve a fourth and final slot.
+    // Hold all the reservations until everyone has tried to get one.
+    constexpr unsigned count = 8;
+    std::atomic<unsigned> admitted { 0 };
+    bool passed = true;
+    std::barrier start(count);
+    std::barrier finish(count, [&]() noexcept {
+        if (admitted.exchange(0) != 4)
+            passed = false;
+    });
+    {
+        std::array<std::jthread, count> connections;
+        for (auto& connection : connections) {
+            connection = std::jthread([&] {
+                for (unsigned i = 0; i < 256; ++i) {
+                    History history;
+                    auto bitmap = std::make_shared<Bitmap>(16 * MiB);
+                    start.arrive_and_wait();
+                    if (history.remember(1, bitmap))
+                        ++admitted;
+                    finish.arrive_and_wait();
+                }
+            });
+        }
+    }
+    return passed;
+}
+
+} // namespace
+
+int main()
+{
+    if (retirement() && interruptions() && capacity() && concurrentCapacity())
+        return 0;
+    std::fprintf(stderr, "WebGPU display bitmap retirement or budget failed\n");
+    return 1;
+}

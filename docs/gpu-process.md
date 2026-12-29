@@ -1178,8 +1178,8 @@ Dawn reads the display texture through a mapped buffer. For a GPU process
 presenting an opaque or premultiplied canvas, it can now convert the
 padded rows straight into a shared bitmap. The web process maps it
 read-only for snapshots and recovery. With remote compositing on air/OS,
-the compositor can take the same bitmap by identifier. Each context keeps
-at most two versions. The key includes the web process and the API, so
+the compositor can take the same bitmap by identifier. The registry keeps
+at most two versions per context. The key includes the web process and the API, so
 equal WebGL and WebGPU numbers cannot name each other's frames. A new
 compositor starts with pixels. This path still reads back the GPU texture
 and uploads pixels to the compositor.
@@ -1365,6 +1365,78 @@ The extra handoff can cost CPU. At 1440p latency varied between runs.
 An earlier five-run comparison for BGRA8 gave 17 → 9 ms at the 95th
 percentile, and a shorter one gave 14 → 21 ms. At 1440p in RGBA16Float
 the next frame often caught up with the previous readback.
+
+**Reusing WebGPU display storage.** With remote compositing on air/OS,
+`SUMMIT_WEBGPU_REUSE_BITMAP=1` lets Dawn fill a retired display bitmap
+instead of allocating one for every frame. The compositor still knows
+only the newest two versions. On the next presentation the web process
+can release the older, third version if no image still refers to it.
+The GPU process checks the version against the history of this exact
+context and checks its own references independently. A busy image,
+a missing reply, a change of size or a new configuration breaks reuse.
+Dawn writes every pixel before publishing the new version.
+
+This keeps up to one additional frame per context, including when
+drawing stops. It is off by default. Each process reserves at most
+64 MiB for extra frames across all of its contexts. A frame over
+16 MiB is ineligible and one below 256 KiB counts as 256 KiB. These
+limits cover the extra display storage. The two published versions,
+other live images, Dawn textures and the readback buffer still use
+memory. Turning off direct bitmap conversion or display identifiers
+also disables reuse.
+
+For device checks set `SUMMIT_WEBGPU=1`, `SUMMIT_GPU_PROCESS_COMPOSITING=1`,
+`SUMMIT_WEBGPU_REUSE_BITMAP=1` and `SUMMIT_GPU_DISPLAY_TRACE=1`. Use
+`SUMMIT_FINGERPRINTING_PROTECTION=0` in a fresh test profile for the
+exact pixel comparisons. Serve the fixtures from localhost or HTTPS.
+
+- Open [webgpu-history.html](../tests/fixtures/gpu/webgpu-history.html)
+  with a view at least 780 × 341 CSS pixels. Run
+  `test-gpu-display.py --webgpu-history --require-reused-bitmap`.
+  Repeat with `?immediate` and `?worker`. For `?hold`, end the GPU
+  process when the title says **Holding pictures** and run the same
+  check with `--after-gpu-restart`. Each test checks 72 live frames
+  and 18 retained images across the three formats, two alpha modes
+  and two sizes. Page cases also sample 162 displayed pixels.
+- Open [webgpu-budget.html](../tests/fixtures/gpu/webgpu-budget.html)
+  in a new process. At **Waiting for space** the log should still have
+  no `reused a released display bitmap` line. Click **Release space**.
+  The line should appear and the title should change to PASS. This
+  shrinks a 2049 × 2048 surface to 2048 × 2048. Repeat with `?many`
+  in another fresh process. Four 16 MiB surfaces reserve all the slots
+  that size. Unconfiguring one leaves room for the fifth canvas.
+
+On 30 December the Detachable passed all 16 history cases on Iris and
+Zink, including negative controls for the reuse check, with 12,960
+pixel checks across 288 retained images and the corresponding live
+frames. All four budget tests passed. WebGPU and WebGL passed 31 frame
+tests including 15 GPU process restarts. With reuse enabled, both
+drivers resumed after a seven-second suspension and replaced the GPU
+process during a 25-second suspension. Page timers kept running in the
+same web process. The longest timer gap was 122 ms.
+
+Repeat the asynchronous display measurement above, alternating
+`SUMMIT_WEBGPU_REUSE_BITMAP=0` and `1` in fresh profiles. The table
+gives medians of three four-second samples per setting, off → on. The
+two drivers use the same Iris Xe GPU. CPU covers the web and GPU
+processes together. The delay is for the page task after submission.
+
+| GL renderer | Height | WebGPU format | Frames/s | CPU | 95th percentile delay |
+| --- | ---: | --- | ---: | ---: | ---: |
+| Iris | 1080 | BGRA8 | 59.82 → 59.79 | 60.5% → 39.4% | 1 → 1 ms |
+| Iris | 1440 | BGRA8 | 59.85 → 59.80 | 97.1% → 55.6% | 8 → 2 ms |
+| Iris | 1080 | RGBA16Float | 59.65 → 59.54 | 76.2% → 52.9% | 8 → 3 ms |
+| Iris | 1440 | RGBA16Float | 28.20 → 29.56 | 63.3% → 48.1% | 64 → 61 ms |
+| Zink | 1080 | BGRA8 | 59.76 → 59.90 | 62.0% → 42.6% | 1 → 1 ms |
+| Zink | 1440 | BGRA8 | 58.01 → 59.80 | 101.5% → 58.6% | 14 → 2 ms |
+| Zink | 1080 | RGBA16Float | 59.16 → 59.51 | 80.3% → 55.6% | 20 → 3 ms |
+| Zink | 1440 | RGBA16Float | 28.08 → 29.75 | 61.6% → 48.7% | 65 → 62 ms |
+
+Reusing the output reduces CPU time for all eight combinations here.
+At 1440p in RGBA16Float, frames still take about two refresh intervals.
+Dawn still reads back eight bytes per pixel and converts them to four
+for display.
+
 
 **Scripted transforms with colour changes.** A moving layer can reuse
 its content until that content changes. If a script changes its transform

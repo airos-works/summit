@@ -1,0 +1,94 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Drawing WebGPU pictures</title>
+<style>
+body { margin: 0; background: #123; color: white; }
+canvas { display: inline-block; vertical-align: top; width: 120px; height: 108px; }
+</style>
+<div></div>
+<button hidden>Release space</button>
+<pre></pre>
+<script>
+// Use a fresh GPU process for each test. Look for the first reuse trace
+// only after the click. A larger surface and a full pool are separate cases.
+const result = window.budgetResult = { errors: [], checks: 0, lost: false };
+const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+
+async function start() {
+    const adapter = await navigator.gpu.requestAdapter();
+    if (!adapter)
+        throw new Error('No WebGPU adapter');
+    const device = await adapter.requestDevice();
+    device.lost.then(() => result.lost = true);
+    device.addEventListener('uncapturederror', event => result.errors.push(event.error.message));
+    const sample = new OffscreenCanvas(3, 3).getContext('2d', { willReadFrequently: true });
+
+    function make(width, height) {
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        document.querySelector('div').append(canvas);
+        const context = canvas.getContext('webgpu');
+        context.configure({ device, format: 'bgra8unorm' });
+        return { canvas, context };
+    }
+
+    async function draw({ canvas, context }, n) {
+        const color = [n & 1 ? 255 : 0, n & 2 ? 255 : 0, n & 4 ? 255 : 0, 255];
+        const encoder = device.createCommandEncoder();
+        encoder.beginRenderPass({ colorAttachments: [{
+            view: context.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store',
+            clearValue: color.map(value => value / 255)
+        }] }).end();
+        device.queue.submit([encoder.finish()]);
+        await frame();
+        await frame();
+        sample.clearRect(0, 0, 3, 3);
+        sample.drawImage(canvas, 0, 0, 3, 3);
+        const bytes = sample.getImageData(0, 0, 3, 3).data;
+        for (let i = 0; i < bytes.length; i += 4) {
+            ++result.checks;
+            const pixel = bytes.subarray(i, i + 4);
+            if (pixel.some((value, channel) => value !== color[channel]) && result.errors.length < 6)
+                result.errors.push(n + ' pixel ' + (i / 4) + ' expected ' + color + ' got ' + pixel);
+        }
+    }
+
+    const many = new URLSearchParams(location.search).has('many');
+    const holders = [];
+    if (many) {
+        for (let i = 0; i < 4; ++i) {
+            const holder = make(2048, 2048);
+            await draw(holder, i + 1);
+            holders.push(holder);
+        }
+    }
+    const target = many ? make(1024, 640) : make(2049, 2048);
+    for (let n = 0; n < 18; ++n)
+        await draw(target, n);
+
+    const button = document.querySelector('button');
+    button.hidden = false;
+    document.title = 'Waiting for space';
+    await new Promise(resolve => { button.onclick = resolve; });
+    button.hidden = true;
+    if (many)
+        holders[0].context.unconfigure();
+    else
+        target.canvas.width = 2048;
+    for (let n = 0; n < 18; ++n)
+        await draw(target, n);
+
+    if (result.checks !== (36 + holders.length) * 9)
+        throw new Error('Wrong number of colour checks');
+}
+
+function done() {
+    document.querySelector('pre').textContent = JSON.stringify(result, null, 2);
+    document.title = result.errors.length || result.lost ? 'FAIL' : 'PASS';
+}
+start().then(done, error => {
+    result.errors.push(String(error));
+    done();
+});
+</script>
