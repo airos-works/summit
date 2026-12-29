@@ -1,0 +1,46 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Author declarations</title>
+<style>
+.alt > span {color:blue}
+.alt > span.b {color:green}
+.alt > span.b[data-i] {opacity:0.8}
+.alt > svg > rect {opacity:0.8}
+</style>
+<h1>Author declarations</h1>
+<p>Median milliseconds over nine batches after warmup to reveal
+3,000 elements and read the last element's computed style.</p>
+<pre>Running…</pre>
+<section></section>
+<script>
+"use strict";
+const root = document.querySelector("section");
+const count = 3000;
+const results = {};
+for (const [name, markup] of Object.entries({
+    inline: '<span style="color:red">x</span>',
+    mixed: '<span class="b" data-i="x" style="color:red">x</span>',
+    stylesheet: '<span class="b" data-i="x">x</span>',
+    svg: '<svg width="400" height="400">' + '<rect height="4" width="12" x="1" fill="red"/>'.repeat(count) + '</svg>'
+})) {
+    root.className = name === "inline" ? "" : "alt";
+    root.innerHTML = name === "svg" ? markup : markup.repeat(count);
+    const times = [];
+    for (let batch = 0; batch < 10; ++batch) {
+        root.style.display = "none";
+        void root.offsetWidth;
+        const start = performance.now();
+        root.style.display = "";
+        const last = name === "svg" ? root.firstElementChild.lastElementChild : root.lastElementChild;
+        const value = getComputedStyle(last)[name === "svg" ? "fill" : "color"];
+        if (batch)
+            times.push(performance.now() - start);
+        if (value !== (name === "stylesheet" ? "rgb(0, 128, 0)" : "rgb(255, 0, 0)"))
+            throw new Error(name);
+    }
+    results[name] = times.sort((a, b) => a - b)[4];
+}
+root.remove();
+document.querySelector("pre").textContent = JSON.stringify(results, null, 2);
+document.title = "PASS";
+</script>

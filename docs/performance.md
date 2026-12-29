@@ -1,5 +1,33 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 29 December 2026 — Storage for short CSS declaration lists
+
+The style resolver reserves space for the rules it has matched.
+Inline styles and presentation attributes arrive separately.
+Appending one of these to a full vector could grow a short list to
+16 entries. When the list has fewer than eight entries, Summit now
+reserves two extra slots for this append. It also skips transferring
+rules when there are none left to transfer. The [cascade test](../tests/engine/web/author-declaration-storage.html)
+checks inline styles, layers, rule order and SVG presentation hints.
+
+A local counter summed author vector capacities at the point where
+the collector releases each result. In two full ten-iteration
+Speedometer 3.1 profiles on Linux x86-64 WPE, the first 548,864
+results in each browser (including setup) reserved 3,448,371 slots
+before and 1,638,427 after. At 16 bytes per slot that is 27.6 MiB
+less cumulative reserved space. This measurement includes short-lived
+lists and says nothing about peak memory.
+
+Across 32 alternating pairs, the two news suites, Observable Plot and
+React Stockcharts SVG took 1,081.7 vs 1,071.0 ms of main-thread CPU
+per iteration (paired standard error 7.9 ms). In the
+[declarations page](../tools/bench/pages/css-declarations.html)
+the SVG case initially took 27.97 vs 25.80 ms over 42 pairs. A repeat
+on a single logical CPU gave 22.63 vs 22.64 ms over 40 pairs.
+Inline, mixed and stylesheet cases also stayed within one paired
+standard error in the repeat. The gain here is smaller vectors.
+We did not establish a consistent timing improvement.
+
 ## 29 December 2026 — Repeated text and cached line breaks
 
 When checking whether a run of at least 64 code units can use simple

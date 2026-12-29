@@ -171193,7 +171193,7 @@ index 75e86f25addedbd99002a48bb5dce0b06c3b16ef..676e87e57dbf013b6757f94fb8f51dec
  
      if (wasFixed) {
 diff --git a/Source/WebCore/style/ElementRuleCollector.cpp b/Source/WebCore/style/ElementRuleCollector.cpp
-index 9545aadf27d67a607507aaeabb700567710229b9..58fa069db14819b79c6c46b2f32dc3207c78d4a6 100644
+index 9545aadf27d67a607507aaeabb700567710229b9..d205590fc9b76ec3d496737252442709000bc279 100644
 --- a/Source/WebCore/style/ElementRuleCollector.cpp
 +++ b/Source/WebCore/style/ElementRuleCollector.cpp
 @@ -103,6 +103,9 @@ ElementRuleCollector::ElementRuleCollector(const Element& element, const ScopeRu
@@ -171206,7 +171206,23 @@ index 9545aadf27d67a607507aaeabb700567710229b9..58fa069db14819b79c6c46b2f32dc320
      , m_quirkStyle(ruleSets.quirkStyle())
      , m_userAgentMediaQueryStyle(ruleSets.userAgentMediaQueryStyle())
      , m_dynamicViewTransitionsStyle(ruleSets.dynamicViewTransitionsStyle())
-@@ -190,6 +193,15 @@ void ElementRuleCollector::collectMatchingRules(DeclarationOrigin origin)
+@@ -157,6 +160,15 @@ inline void ElementRuleCollector::addElementStyleProperties(RefPtr<const StylePr
+     if (!propertySet || propertySet->isEmpty())
+         return;
+ 
++#if USE(SUMMIT)
++    // Rule transfers reserve their own space. Presentation hints and
++    // inline styles arrive separately, often as the only declaration.
++    // Avoid growing a short list to Vector's minimum of sixteen entries.
++    auto& declarations = m_result->authorDeclarations;
++    if (declarations.size() == declarations.capacity() && declarations.size() < 8)
++        declarations.reserveCapacity(declarations.size() + 2);
++#endif
++
+     auto matchedProperty = MatchedProperties { propertySet.releaseNonNull() };
+     matchedProperty.cascadeLayerPriority = priority;
+     matchedProperty.fromStyleAttribute = fromStyleAttribute;
+@@ -190,6 +202,15 @@ void ElementRuleCollector::collectMatchingRules(DeclarationOrigin origin)
              if (isFirstMatchModeAndHasMatchedAnyRules())
                  return;
          }
@@ -171222,7 +171238,7 @@ index 9545aadf27d67a607507aaeabb700567710229b9..58fa069db14819b79c6c46b2f32dc320
          break;
  
      case DeclarationOrigin::Quirk:
-@@ -232,6 +244,10 @@ void ElementRuleCollector::collectMatchingRules(const RuleSet& ruleSet, const Ma
+@@ -232,6 +253,10 @@ void ElementRuleCollector::collectMatchingRules(const RuleSet& ruleSet, const Ma
  {
      ASSERT_WITH_MESSAGE(!(m_mode == SelectorChecker::Mode::StyleInvalidation && m_pseudoElementRequest), "When in StyleInvalidation or SharingRules, SelectorChecker does not try to match the pseudo ID. While ElementRuleCollector supports matching a particular pseudoId in this case, this would indicate a error at the call site since matching a particular element should be unnecessary.");
  
@@ -171233,7 +171249,7 @@ index 9545aadf27d67a607507aaeabb700567710229b9..58fa069db14819b79c6c46b2f32dc320
      auto& element = this->element();
      if (element.isInUserAgentShadowTree())
          collectMatchingUserAgentPartRules(ruleSet, matchRequest);
-@@ -266,6 +282,19 @@ void ElementRuleCollector::collectMatchingRules(const RuleSet& ruleSet, const Ma
+@@ -266,6 +291,19 @@ void ElementRuleCollector::collectMatchingRules(const RuleSet& ruleSet, const Ma
  
      if (element.isLink())
          collectMatchingRulesForList(ruleSet.linkPseudoClassRules(), ruleSet, matchRequest);
@@ -171253,7 +171269,7 @@ index 9545aadf27d67a607507aaeabb700567710229b9..58fa069db14819b79c6c46b2f32dc320
      if (matchesFocusPseudoClass(element))
          collectMatchingRulesForList(ruleSet.focusPseudoClassRules(), ruleSet, matchRequest);
      if (matchesFocusVisiblePseudoClass(element))
-@@ -273,6 +302,7 @@ void ElementRuleCollector::collectMatchingRules(const RuleSet& ruleSet, const Ma
+@@ -273,6 +311,7 @@ void ElementRuleCollector::collectMatchingRules(const RuleSet& ruleSet, const Ma
  #if ENABLE(FULLSCREEN_API)
      if (auto* fullscreen = element.document().fullscreenIfExists(); fullscreen && fullscreen->isFullscreen())
          collectMatchingRulesForList(ruleSet.fullscreenPseudoClassRules(), ruleSet, matchRequest);
@@ -171261,7 +171277,18 @@ index 9545aadf27d67a607507aaeabb700567710229b9..58fa069db14819b79c6c46b2f32dc320
  #endif
      if (&element == element.document().documentElement())
          collectMatchingRulesForList(ruleSet.rootElementRules(), ruleSet, matchRequest);
-@@ -752,6 +782,11 @@ void ElementRuleCollector::collectMatchingRulesForListSlow(const RuleSet::RuleDa
+@@ -317,6 +356,10 @@ void ElementRuleCollector::sortAndTransferMatchedRules(DeclarationOrigin declara
+ 
+ void ElementRuleCollector::transferMatchedRules(DeclarationOrigin declarationOrigin, std::optional<ScopeOrdinal> fromScope)
+ {
++#if USE(SUMMIT)
++    if (m_matchedRuleTransferIndex == m_matchedRules.size())
++        return;
++#endif
+     if (m_mode != SelectorChecker::Mode::CollectingRules) {
+         auto& declarations = declarationsForOrigin(declarationOrigin);
+         declarations.reserveCapacity(declarations.size() + (m_matchedRules.size() - m_matchedRuleTransferIndex));
+@@ -752,6 +795,11 @@ void ElementRuleCollector::collectMatchingRulesForListSlow(const RuleSet::RuleDa
      }
  }
  
@@ -171273,7 +171300,7 @@ index 9545aadf27d67a607507aaeabb700567710229b9..58fa069db14819b79c6c46b2f32dc320
  bool ElementRuleCollector::containerQueriesMatch(const RuleData& ruleData, const RuleSet& ruleSet, const MatchRequest& matchRequest)
  {
      auto queries = ruleSet.containerQueriesFor(ruleData);
-@@ -779,6 +814,9 @@ bool ElementRuleCollector::containerQueriesMatch(const RuleData& ruleData, const
+@@ -779,6 +827,9 @@ bool ElementRuleCollector::containerQueriesMatch(const RuleData& ruleData, const
      return true;
  }
  
@@ -171283,7 +171310,7 @@ index 9545aadf27d67a607507aaeabb700567710229b9..58fa069db14819b79c6c46b2f32dc320
  std::pair<bool, std::optional<Vector<ElementRuleCollector::ScopingRootWithDistance>>> ElementRuleCollector::scopeRulesMatch(const RuleData& ruleData, const RuleSet& ruleSet, const MatchRequest& matchRequest)
  {
      auto scopeRules = ruleSet.scopeRulesFor(ruleData);
-@@ -976,6 +1014,15 @@ NODELETE static inline bool compareRules(MatchedRule r1, MatchedRule r2)
+@@ -976,6 +1027,15 @@ NODELETE static inline bool compareRules(MatchedRule r1, MatchedRule r2)
  
  void ElementRuleCollector::sortMatchedRules()
  {
