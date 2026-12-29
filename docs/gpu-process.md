@@ -651,16 +651,15 @@ in the GPU process, `RemoteGraphicsContextGL` keeps the last two frames of
 each context there (`RemoteCompositorHaiku::addWebGLDisplay`), and the web
 process names the frame it shows by context and version instead of
 sending its pixels (`CoordinatedPlatformLayerBuffer::remoteDisplaySummit`).
-The compositor wraps the bitmap without copying it (or takes the newer
+The compositor can wrap the bitmap without copying it (or take the newer
 one, if the named one is gone). The name says which connection to a GPU
 process it belongs to: a frame named by a GPU process that has gone since is
 sent as pixels, which the web process has too. A frame is kept until its
 context goes. That can be before a compositor asks for it: a GPU process
 that hangs for a while loses contexts and lives on. So a compositor gets the
 first frame of each layer as pixels, and when a named frame has gone, the
-layer keeps the one before. WebGL still reads the framebuffer into a bitmap
-and the compositor uploads it. WebGPU is opt-in on air/OS and uses a
-separate presentation path.
+layer keeps the one before. By default WebGL still reads the framebuffer
+into a bitmap. WebGPU is opt-in on air/OS.
 
 For a premultiplied sRGB WebGL canvas the GPU process can turn GL's
 bottom-up RGBA rows into a top-down BGRA bitmap in one pass. The read
@@ -693,6 +692,60 @@ open [`webgl-frames.html`](../tests/fixtures/gpu/webgl-frames.html) and run
 the same tool with `--webgl-frames`. Repeat with the compositor loss
 settings below. Ending the GPU process should restore all three canvases
 in the same web process.
+
+**Sharing a WebGL texture with the compositor.** For an air/OS test build
+with the GPU process handling WebGL and compositing, set
+`SUMMIT_GPU_PROCESS_COMPOSITING=1 SUMMIT_WEBGL_SHARED_IMAGE=1`. This
+second switch is off by default. ANGLE wraps a native context on its own
+queue. Its offscreen textures and the compositor's textures belong to
+one share group. The compositor copies the frame into a texture it owns
+before the drawing buffer can be reused. The GL names stay in the GPU
+process. The web process only gets a frame identifier and recovery pixels.
+
+- New and resized canvases start with pixels. After a successful texture
+  copy at that size, the GPU process can skip the readback on subsequent
+  frames. `SUMMIT_WEBGL_TEXTURE_FRAMES=0` keeps a bitmap on every frame
+  for comparison. Workers, unpremultiplied alpha, other colour spaces and
+  drivers without a suitable native sharing context keep the bitmap path.
+- With `SUMMIT_WEBGL_TEXTURE_FENCES=1`, GL sync objects order the writes,
+  the copy and the reuse of the drawing buffer. This needs native GL sync
+  support. With fences off, the producer completes the writes and retires
+  a texture after the compositor queues a copy. `SUMMIT_GL_FENCE=0`
+  also disables this use of fences.
+- Capture can request the current display pixels without swapping. During
+  animation the GPU process also sends a recovery bitmap on the next frame
+  after 100 ms. After drawing stops, a delayed request saves the last
+  frame. A reply for a superseded frame is discarded. A GPU process killed
+  during animation can leave an older frame visible until drawing resumes.
+  On the Detachable the six canvases were one to six frames behind in two
+  such tests. Stopped canvases retained the exact frame on both drivers.
+
+On [webgl-frames.html](../tests/fixtures/gpu/webgl-frames.html), use
+`SUMMIT_GPU_DISPLAY_TRACE=1` and run the device check with
+`--webgl-frames --require-shared-texture`. This requires both the copy and
+a frame without readback. On
+[webgl-retained.html](../tests/fixtures/gpu/webgl-retained.html), run
+`--webgl-retained`, wait a second, end the test instance's GPU process,
+then run `--webgl-retained --after-gpu-restart`. It checks the colour and
+frame number on six canvases at frame 120, after restoration and again at
+frame 240. Use a view at least 768 × 288 CSS pixels.
+
+On the Detachable with Iris and remote compositing, the WebGL display
+test above gave the following medians of three alternating five-second
+runs with `SUMMIT_WEBGL_TEXTURE_FENCES=1`. CPU is the web and GPU
+processes together, in percent of one core. Both held about 60 fps.
+
+| Drawing buffer | Bitmap | Shared texture |
+| --- | ---: | ---: |
+| 1280 × 720 | 33.2% | 15.8% |
+| 1920 × 1080 | 60.1% | 19.2% |
+| 2560 × 1440 | 97.3% | 25.0% |
+
+The [400-cube scene](../tools/bench/pages/webgl.html) cost 41.8% and
+28.4% respectively. After ending the GPU process with the test tab hidden,
+both Iris and Zink retained frame 120 and reached 240 in the original tab.
+A 25-second suspension of the GPU process also recovered on the three-canvas
+page. These tests used one Intel GPU. They do not simulate a hardware reset.
 
 **Tiles that follow an animation.** In the GPU process each layer with a
 `CoordinatedAnimatedBackingStoreClient` gets a client that only records
@@ -952,8 +1005,8 @@ test marks the context as lost.
   Accelerated 2D canvas is 2.3 times faster than a CPU canvas on the X399
   (59.9 against 26.3 fps, 1500 arcs and 3000 lines), so it has to move to
   the GPU process, not fall back to the CPU.
-- WebGL frames are still read back into a bitmap in the GPU process and
-  uploaded again to the compositor's context (no shared textures).
+- Shared WebGL textures need testing on more drivers, including recovery
+  from a real GPU reset. The bitmap path remains the default.
 - Tiles are painted on the CPU, which costs MotionMark 619 to 457 on NVK
   (step 7).
 - Mesa lets two presents be in flight for each process, which all pages in

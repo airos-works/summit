@@ -23,8 +23,14 @@ hold up the page while the worker draws.
 
 For --webgl-packing, open tests/fixtures/webgl-packing.html. Start a fresh
 instance with SUMMIT_GPU_DISPLAY_TRACE=1 for --require-bitmap-conversion.
+For --webgl-retained, open tests/fixtures/gpu/webgl-retained.html in a
+view at least 768 by 288 CSS pixels. After the first check, leave the
+page idle for a second, terminate just that instance's GPU process and
+repeat with --after-gpu-restart.
 For --webgl-frames, open tests/fixtures/gpu/webgl-frames.html in a fresh
-window. Both require WebGL 2 and a viewport at least 480 x 303.
+window at least 480 by 303. Both WebGL frame fixtures require WebGL 2.
+For --require-shared-texture, also set SUMMIT_GPU_DISPLAY_TRACE=1,
+SUMMIT_GPU_PROCESS_COMPOSITING=1 and SUMMIT_WEBGL_SHARED_IMAGE=1.
 For --small-canvas, open tests/fixtures/gpu/small-grid.html with
 SUMMIT_CANVAS_SMALL_CPU_LAYER=1 and SUMMIT_CANVAS_READ_LOG=1. Make the
 view at least 920 by 520 CSS pixels.
@@ -59,6 +65,8 @@ def check(options):
         fixture = 'canvas-read-reset.html'
     elif options.worker_canvas:
         fixture = 'worker-placeholder.html'
+    elif options.webgl_retained:
+        fixture = 'webgl-retained.html'
     elif options.webgl_frames:
         fixture = 'webgl-frames.html'
     elif options.webgl_packing:
@@ -147,6 +155,31 @@ def check(options):
 
     positions = [(80, 62), (320, 62), (560, 62)]
     green, blue, background, yellow = (0, 255, 0), (0, 0, 255), (17, 34, 51), (255, 255, 0)
+    if options.webgl_retained:
+        def check_frame(title, number):
+            positions.clear()
+            expected = []
+            for i, marker in enumerate([red, green, blue, yellow, (0, 255, 255), (255, 0, 255)]):
+                x, y = (i % 3) * 256, (i // 3) * 144
+                positions.append((x + 123, y + 24))
+                expected.append(marker)
+                for bit in range(8):
+                    middle = x + 16 + 32 * bit
+                    positions.extend([(middle, y + 72), (middle, y + 120)])
+                    one = (number + i * 11) & (1 << bit)
+                    expected.extend([red, green] if one else [green, red])
+            return wait_for(f'{title} {number}', expected)
+
+        page = check_frame('Restored' if options.after_gpu_restart else 'Frame', 120)
+        if options.after_gpu_restart:
+            call('evaluate', tab=page['id'], expression='document.querySelector("button").click()')
+            later = check_frame('Frame', 240)
+            if (page['id'], page['webProcess']) != (later['id'], later['webProcess']):
+                raise SystemExit('The tab or web process changed')
+            print(f"Web process {page['webProcess']} retained WebGL frame 120 and advanced to 240")
+        else:
+            print(f"Web process {page['webProcess']} displayed frame 120 on all six WebGL canvases")
+        return
     if options.webgl_frames:
         positions = [(160 * i + 80, y) for i in range(3) for y in (28, 84)]
         palette = [red, green, blue, yellow]
@@ -165,6 +198,12 @@ def check(options):
             previous = current
             if phase != 5:
                 call('evaluate', tab=page['id'], expression='document.querySelector("button").click()')
+        if options.require_shared_texture:
+            logs = text_of(call('logs', filter='Summit WebGL:'))
+            if 'copied a shared GL texture' not in logs:
+                raise SystemExit('Missing the shared WebGL texture import')
+            if 'presented a texture without readback' not in logs:
+                raise SystemExit('Missing the WebGL frame without bitmap readback')
         print(f"Web process {page['webProcess']} presented six sequences on all three WebGL canvases")
         return
     if options.webgl_packing:
@@ -285,6 +324,8 @@ if __name__ == '__main__':
                        help='verify the restored pixels on screen after a raster reset')
     group.add_argument('--worker-canvas', action='store_true',
                        help='check the worker canvas and the first and second drawImage copies')
+    group.add_argument('--webgl-retained', action='store_true',
+                       help='check the last frame on six stopped WebGL canvases')
     group.add_argument('--webgl-frames', action='store_true',
                        help='check multiple WebGL frames, resizes and preserved drawing buffers')
     group.add_argument('--webgl-packing', action='store_true',
@@ -299,7 +340,15 @@ if __name__ == '__main__':
                         help='with --raster-loss, require CPU layer presentation before the reset')
     parser.add_argument('--require-bitmap-conversion', action='store_true',
                         help='with --webgl-packing, require the single-pass WebGL conversion')
+    parser.add_argument('--after-gpu-restart', action='store_true',
+                        help='with --webgl-retained, verify restoration and new frames')
+    parser.add_argument('--require-shared-texture', action='store_true',
+                        help='with --webgl-frames, require GL sharing and presentation without readback')
     options = parser.parse_args()
+    if options.after_gpu_restart and not options.webgl_retained:
+        parser.error('--after-gpu-restart needs --webgl-retained')
+    if options.require_shared_texture and not options.webgl_frames:
+        parser.error('--require-shared-texture needs --webgl-frames')
     if options.require_bitmap_conversion and not options.webgl_packing:
         parser.error('--require-bitmap-conversion needs --webgl-packing')
     if options.require_cpu_layer and not options.raster_loss:

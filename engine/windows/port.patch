@@ -988,14 +988,14 @@ diff --git a/Source/WebCore/platform/graphics/egl/GraphicsContextGLEGL.cpp b/Sou
 index 0374c93615..86c1818bc9 100644
 --- a/Source/WebCore/platform/graphics/egl/GraphicsContextGLEGL.cpp
 +++ b/Source/WebCore/platform/graphics/egl/GraphicsContextGLEGL.cpp
-@@ -428,5 +428,4 @@ bool GraphicsContextGLEGL::platformInitializeContext()
+@@ -479,5 +479,4 @@ bool GraphicsContextGLEGL::platformInitializeContext()
      eglContextAttributes.append(EGL_FALSE);
  #if USE(COORDINATED_GRAPHICS) || USE(SUMMIT)
 -    eglContextAttributes.append(EGL_CONTEXT_VIRTUALIZATION_GROUP_ANGLE);
  #if USE(SUMMIT)
      // ANGLE reuses a group's native context even if a different share context
-@@ -443,6 +442,12 @@ bool GraphicsContextGLEGL::platformInitializeContext()
-         }
+@@ -517,6 +516,12 @@ bool GraphicsContextGLEGL::platformInitializeContext()
+         virtualizationGroup = ++nextVirtualizationGroup;
      }
 -    eglContextAttributes.append(virtualizationGroup);
 +    // ANGLE's Direct3D renderer rejects this EGL attribute. Only its
@@ -1008,14 +1008,14 @@ index 0374c93615..86c1818bc9 100644
 +    eglContextAttributes.append(EGL_CONTEXT_VIRTUALIZATION_GROUP_ANGLE);
      eglContextAttributes.append(0);
  #endif
-@@ -457,5 +462,7 @@ bool GraphicsContextGLEGL::platformInitializeContext()
+@@ -531,5 +536,7 @@ bool GraphicsContextGLEGL::platformInitializeContext()
      eglContextAttributes.append(EGL_NONE);
  
 -#if USE(SUMMIT)
 +#if USE(SUMMIT) && !PLATFORM(WIN)
 +    // (Not on Windows: there every WebGL context is the GPU process's, made
 +    // and drawn on the thread that also composites, and has to share with it.)
-     if (!isMainThread() && !isWebGLThreadSummit()) {
+     if (!isMainThread() && !isWebGLThreadSummit() && !m_nativeSharingContextHaiku) {
          // Worker OffscreenCanvas publishes CPU snapshots/ImageBitmaps. It has
 diff --git a/Source/WebCore/platform/graphics/haiku/DashResourceLoaderHaiku.cpp b/Source/WebCore/platform/graphics/haiku/DashResourceLoaderHaiku.cpp
 index ca5f86db29..c0803fae67 100644
