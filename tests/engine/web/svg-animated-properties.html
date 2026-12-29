@@ -1,0 +1,67 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>FAIL</title>
+<svg width="200" height="100" xmlns="http://www.w3.org/2000/svg">
+    <rect id="animated" width="12" height="10">
+        <animate attributeName="pathLength" from="10" to="30" dur="2s" fill="freeze"/>
+        <animateTransform attributeName="transform" type="translate" from="2" to="10" dur="2s" fill="freeze"/>
+        <animate attributeName="opacity" from="0" to="1" dur="2s" fill="freeze"/>
+    </rect>
+    <use href="#animated" y="30"/>
+</svg>
+<script>
+"use strict";
+const svg = document.querySelector("svg");
+function check(condition, detail) {
+    if (!condition)
+        throw new Error(detail);
+}
+function verify() {
+    const rect = document.createElementNS(svg.namespaceURI, "rect");
+    rect.setAttribute("width", 20);
+    rect.setAttribute("height", 20);
+    svg.append(rect);
+    check(rect.getCTM().e === 0 && rect.getTotalLength() === 80, "default geometry");
+    const pathLength = rect.pathLength, className = rect.className, transform = rect.transform;
+    check(pathLength.baseVal === 0 && className.baseVal === "" && transform.baseVal.numberOfItems === 0, "default properties");
+    check(!rect.hasAttribute("class") && !rect.hasAttribute("transform") && !rect.hasAttribute("pathLength"), "read created attribute");
+    className.baseVal = "active";
+    pathLength.baseVal = 24;
+    const shift = svg.createSVGTransform();
+    shift.setTranslate(9, 4);
+    transform.baseVal.appendItem(shift);
+    check(rect.matches(".active") && rect.getAttribute("pathLength") === "24", "synchronization");
+    check(rect.getCTM().e === 9 && rect.getCTM().f === 4, "transform list mutation");
+    const copy = rect.cloneNode();
+    check(copy.className !== className && copy.className.baseVal === "active" && copy.pathLength.baseVal === 24, "clone properties");
+    rect.setAttribute("class", "second");
+    rect.setAttribute("pathLength", 50);
+    rect.setAttribute("transform", "translate(7 1)");
+    check(rect.className === className && className.animVal === "second" && rect.pathLength === pathLength && pathLength.animVal === 50, "live wrappers");
+    check(rect.transform === transform && transform.baseVal.getItem(0).matrix.e === 7, "live transform");
+    for (const name of ["class", "pathLength", "transform"])
+        rect.removeAttribute(name);
+    check(className.baseVal === "" && pathLength.baseVal === 0 && !transform.baseVal.numberOfItems && !rect.getCTM().e, "removal");
+    rect.remove();
+    pathLength.baseVal = 12;
+    check(rect.getAttribute("pathLength") === "12" && copy.pathLength.baseVal === 24, "detached mutation");
+
+    // The animators start before any of these wrappers is requested by script.
+    svg.pauseAnimations();
+    svg.setCurrentTime(1);
+    const animated = document.getElementById("animated");
+    check(Math.abs(animated.pathLength.animVal - 20) < 0.01 && animated.pathLength.baseVal === 0, "animated path length");
+    check(Math.abs(animated.getCTM().e - 6) < 0.01 && !animated.transform.baseVal.numberOfItems, "animated transform");
+    check(Math.abs(Number(getComputedStyle(animated).opacity) - 0.5) < 0.01, "animated style");
+    const box = document.querySelector("use").getBBox();
+    check(box.width === 12 && box.height === 10, "animated instance");
+}
+window.onload = () => setTimeout(() => {
+    try {
+        verify();
+        document.title = "PASS";
+    } catch (error) {
+        document.title = "FAIL " + error.message;
+    }
+}, 0);
+</script>
