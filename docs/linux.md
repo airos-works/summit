@@ -3042,8 +3042,8 @@ three-pair series gave 322.0 / 462.1 and 328.7 / 479.9 MiB respectively.
 The paired measurements meet the target with the existing process policy.
 There was no allocator or engine change between these series.
 
-With isolation off, this engine and the release of 21 December both have 613
-full passes and the same 102 timeouts in total; three or so tests come and go.
+In the earlier comparison with isolation off, both the 21 December
+release and the build under test had 613 full passes and 102 timeouts.
 
 Going to another site and back passes too, and frames keep drawing an
 animated canvas. The accessibility walk finds the button of a cross-site frame
@@ -3060,7 +3060,8 @@ Thresholds for turning the switch on by default on Linux:
   with no new timeouts or crashes. The December 25 comparison passed
   625 vs 616 with no crashes. After 8940d120, the former
   `forward-triggers-hashchange.html` hang passed 180 of 180 runs.
-  Repeat the comparison with separate frame processes (#1345).
+  With separate frame processes the 29 December comparison passed
+  653 vs 649 with equal timeout totals and no crashes (#1345).
 - `LayoutTests/http/tests/site-isolation` renderings matching isolation off:
   12 of the 13 sampled, the other but for its edges.
 - At most about 40 MiB PSS per added frame process: met (25 to 32).
@@ -3068,13 +3069,13 @@ Thresholds for turning the switch on by default on Linux:
 - Busy-site tab memory at most 1.5 times the default. The paired eight-site
   medians meet the target on both desktops (#1344).
 
-The switch stays off by default. Outstanding checks include touch,
-rotated frame edges, DMA-BUF on real GPUs, arm64 and scales beyond
-1 and 1.25 (#1345).
+The switch stays off by default. See the scaled desktop checks below
+for the remaining rotated-edge difference and the failure with optional
+child GPU compositing (#1345).
 Video in a cross-site frame, downloads, file inputs, pop-ups, context menus,
 find, copy and paste, and keyboard scrolling work as with isolation off on both
-desktops. So do permission prompts on GNOME; on KDE the location prompt appears,
-and answering it was not tested.
+desktops. So do permission prompts on GNOME and denying a location
+request on KDE.
 
 The GNOME front end now embeds the page's AT-SPI tree in the window's (see
 [Accessibility](#accessibility)). KDE does not.
@@ -3087,6 +3088,92 @@ Before enabling this on air/OS, the compositor needs to place and clip
 each process's surface. Input, accessibility and operations on the
 whole frame tree need to work across processes. Measure memory with
 the tab-memory tests on air/OS before deciding on a default.
+
+#### Scaled desktop and browser rerun (#1345)
+
+On 29 December 2026 we used 791031630 (engine patch 176884455fdcf7af,
+SDK e9465857), GNOME and KDE on x86_64, NVIDIA Tesla P4 driver 580.196.07.
+Sway used the GLES2 renderer and a 2560×1600 headless output at scale 2
+(1280×800 logical). Wayland traces showed linux-dmabuf buffer creation on
+both desktops in both modes. This exercises a physical render node with
+a virtual screen and injected input. Normally the child still paints
+its slots on the CPU.
+
+Use an empty profile and one Sway output with a pointer on seat0. Set
+`SUMMIT_HTTPS_FIRST=0` and `SUMMIT_SITE_ISOLATION=0` for both WPEWebDriver
+and the fixture. Restart with a fresh profile and the switch set to 1,
+and keep separate screen directories for each combination.
+
+```sh
+shots=$(mktemp -d)
+SITE_SCREEN_DIR="$shots" python3 linux/tests/site-isolation.py --sway --scale 2 \
+    --touch --navigate /opt/summit/bin/summit-gnome
+```
+
+Repeat with `summit-kde`. The fixture needs Pillow, grim and swaymsg on
+Sway. The X11 version uses ImageMagick and xdotool. For each desktop,
+off and on, all eight pages painted and delivered the native click,
+wheel and WebDriver touch to the intended frame. The two child navigations
+per run changed green to blue on the third site and Back restored green.
+The main page also changed sites and returned.
+
+We compared the physical screenshot area x = [0, 1500), y = [240, 1050)
+including the frame bounds. Eleven of twelve views per desktop were
+identical, including both navigation pairs. On the 30° rotation exactly
+946 pixels differed on each desktop. All were within 0.7 physical pixel
+of an edge. The inset and outset colour checks passed. This smaller
+fixture complements the earlier 13 layout references.
+
+In a separate control, `SUMMIT_REMOTE_FRAME_COMPOSITING=1` with isolation
+on failed the two-same-site-children paint check twice on each desktop.
+The parent background showed through both frame centres. Both frames
+still accepted clicks. Touch missed the two final pages once
+on GNOME and passed on repeat. Keep that override unset.
+
+**Arm64.** We also ran the 791031630 arm64 Debian packages
+(0.1.0.git20261229.0114) under QEMU user emulation 10.0.13 with Debian 13
+libraries. The browser, driver and WPE subprocesses were arm64. Xvfb
+and the input tools ran on the x86_64 host at 1280×900, scale 1, software
+rendering. Run with `--touch --navigate` without `--sway`. We extended
+the driver request timeout to 160 seconds, script polling to 45 seconds
+and screenshot polling to 30 seconds for emulation. Both settings on
+both desktops passed all eight pages and both child round trips. The
+only pixel differences in the frame area (x = [0, 760), y = [130, 560))
+were 460 rotated-edge pixels on each desktop, within 0.65 pixel of an
+edge. This covers arm64 code and the P4 run covers real GPU buffers.
+A physical arm64 GPU and a touchscreen remain untested.
+
+**Video and permissions on the P4.** A loopback parent embedded a muted
+looping WebM on localhost with
+`allow="autoplay; geolocation"`. Across two native screen captures the
+frame counter advanced 277→313 off and 279→319 on for GNOME, 277→313
+and 278→318 for KDE. On KDE we clicked the child, chose **Don't Allow**
+on the location prompt and received error code 1 in the child in both
+modes. The video kept playing.
+
+**WPT.** GNOME, six shards per setting, `html/browsers` snapshot
+056c528ccb5844b, 838 matching URLs. A full pass requires a passing
+harness and every subtest passing. These are the original results.
+
+| Per-site processes | Full passes | Harness timeouts | Harness errors | Crashes |
+| --- | ---: | ---: | ---: | ---: |
+| Off | 649 | 53 | 11 | 0 |
+| On | 653 | 53 | 8 | 0 |
+
+- `srcdoc-history-entries.html` changed from ERROR to TIMEOUT. Three
+  repeats timed out in each mode. The other 52 timeouts with isolation
+  on were also timeouts with it off in the full run.
+- Three subtests in `cross-origin-objects.html` failed on every isolated
+  repeat (99/102 vs 102/102, three runs each). All three named the
+  runner's injected `window.__wptrunner_testdriver_callback`. As a control
+  we made only that property non-enumerable in the runner's
+  `message-queue.js`. Both settings passed 102/102 on all three repeats
+  with the unmodified test page. This identifies a harness interaction.
+- The remaining three PASS → FAIL subtests were in
+  `open-features-non-integer-height.html`. Four repeats passed 1 of 14
+  each time off and 2, 1, 3 and 1 on. Neither this comparison nor the
+  harness timeout changes established a repeatable new browser hang or
+  crash.
 
 ### Frame sites outside Linux (#1346)
 

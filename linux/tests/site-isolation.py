@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Exercise frame painting and input on a disposable Weston X11 desktop.
+"""Exercise frame painting and input on a disposable X11 or Sway desktop.
 
-Requires Pillow, ImageMagick, xdotool and a running WPEWebDriver in the
-same test environment, with an empty HOME and SUMMIT_HTTPS_FIRST=0.
+Requires Pillow, ImageMagick and xdotool (grim and swaymsg with --sway)
+and a running WPEWebDriver in the same test environment, with an empty
+HOME and SUMMIT_HTTPS_FIRST=0.
 Pass the absolute path to summit-gnome or summit-kde. See docs/linux.md.
 It checks a same-site frame, a cross-site frame, two cross-site frames of one
 site, and a cross-site frame filled by a frame of the main page's site and by
-one of a third site, and that the main frame can go to another site and back.
+one of a third site, a rotated frame, and navigation between sites.
 SITE_SCREEN_DIR keeps the screen each check read.
 """
 import argparse
@@ -15,6 +16,7 @@ import http.client
 import http.server
 import io
 import json
+import math
 import os
 from pathlib import Path
 import statistics
@@ -25,7 +27,7 @@ import time
 from urllib.parse import urlsplit
 
 
-MARKER = {"/same": "#d0068f", "/cross": "#db0712", "/cross2": "#c8a00c",
+MARKER = {"/same": "#d0068f", "/cross": "#db0712", "/cross2": "#c8a00c", "/crossrotate": "#c700a1",
           "/crossback": "#0cb8c8", "/crossthird": "#e06c10"}
 # The third site: http://127.0.0.2 on a port of its own (run()).
 THIRD_SITE = []
@@ -35,6 +37,11 @@ CHILD = b"""<!doctype html>
 <script>
     parent.postMessage("ready", "*");
     onclick = () => parent.postMessage("clicked", "*");
+    addEventListener("touchstart", () => parent.postMessage("touch", "*"));
+    addEventListener("wheel", event => {
+        event.preventDefault();
+        parent.postMessage("wheel", "*");
+    }, {passive: false});
 </script>"""
 
 
@@ -83,6 +90,7 @@ class Fixture(http.server.BaseHTTPRequestHandler):
             host = "localhost" if self.path.startswith("/cross") else self.server.server_address[0]
             origin = f"http://{host}:{self.server.server_port}"
             second = f'<iframe class=b src="{origin}/child2"></iframe>' if self.path == "/cross2" else ""
+            rotation = "rotate(30deg)" if self.path == "/crossrotate" else ""
             child = "/around" + self.path if self.path in ("/crossback", "/crossthird") else "/child"
             body = f"""<!doctype html>
 <style>
@@ -90,7 +98,7 @@ class Fixture(http.server.BaseHTTPRequestHandler):
     div {{ position: fixed; top: 20px; left: 40px; width: 20px; height: 20px;
            background: {MARKER[self.path]} }}
     iframe {{ position: absolute; top: 0; left: 0; width: 240px; height: 150px;
-              border: 0; transform: translate(140px, 180px) }}
+              border: 0; transform: translate(140px, 180px) {rotation} }}
     iframe.b {{ transform: translate(400px, 180px) }}
 </style>
 <div></div>
@@ -147,33 +155,67 @@ def wait_for(check):
     return False
 
 
-def desktop_frame(marker, name):
+def rotated_frame(screen, x, y, scale):
+    # Sample all four sides in frame coordinates. Leave the antialiased
+    # edge alone, but require both the last inset and first outset to be
+    # the right colour after rotation.
+    cos = math.cos(math.pi / 6)
+    for dx in (-124, -116, 0, 116, 124):
+        for dy in (-79, -71, 0, 71, 79):
+            inside = abs(dx) < 120 and abs(dy) < 75
+            point = (round(x + scale * (cos * dx - .5 * dy)),
+                     round(y + scale * (.5 * dx + cos * dy)))
+            if screen.getpixel(point) != ((10, 155, 55) if inside else (24, 24, 108)):
+                return False
+    return True
+
+
+def pointer(x, y, button=None):
+    if args.sway:
+        def seat(*command):
+            subprocess.run(["swaymsg", "-q", "seat", "seat0", "cursor", *command], check=True)
+        seat("set", str(x // args.scale), str(y // args.scale))
+        if button:
+            seat("press", "button" + button)
+            seat("release", "button" + button)
+    else:
+        command = ["xdotool", "mousemove", str(x), str(y)]
+        if button:
+            command.extend(["click", button])
+        subprocess.run(command, check=True)
+
+
+def desktop_frame(marker, name, color=(10, 155, 55)):
+    scale = args.scale
     from PIL import Image
     # Wait for this page's marker to avoid measuring the previous frame.
-    pixels = bytes.fromhex(marker[1:]) * 20
+    pixels = bytes.fromhex(marker[1:]) * (20 * scale)
     point, painted = None, False
     deadline = time.monotonic() + 5
     while not painted and time.monotonic() < deadline:
-        raw = subprocess.check_output(["import", "-window", "root", "-depth", "8", "png:-"])
+        command = ["grim", "-l", "0", "-"] if args.sway else ["import", "-window", "root", "-depth", "8", "png:-"]
+        raw = subprocess.check_output(command)
         screen = Image.open(io.BytesIO(raw)).convert("RGB")
         offset = screen.tobytes().find(pixels)
         if offset >= 0 and not offset % 3:
             y, x = divmod(offset // 3, screen.width)
             # The frame starts at (140, 100) after scrolling, marker at (40, 20).
-            x, y = x + 100, y + 80
-            point = x + 120, y + 75
-            child = screen.crop((x, y, x + 240, y + 150))
-            painted = child.getextrema() == ((10, 10), (155, 155), (55, 55))
+            x, y = x + 100 * scale, y + 80 * scale
+            point = x + 120 * scale, y + 75 * scale
+            child = screen.crop((x, y, x + 240 * scale, y + 150 * scale))
+            painted = child.getextrema() == tuple((c, c) for c in color)
+            if marker == MARKER["/crossrotate"]:
+                painted = rotated_frame(screen, *point, scale)
             if marker == MARKER["/cross2"]:
                 # The second frame, 260 pixels to the right, in its own colour.
-                second = screen.crop((x + 260, y, x + 500, y + 150))
+                second = screen.crop((x + 260 * scale, y, x + 500 * scale, y + 150 * scale))
                 painted = painted and second.getextrema() == ((42, 42), (91, 91), (215, 215))
         if not painted:
             time.sleep(0.2)
     if os.environ.get("SITE_SCREEN_DIR"):
         screen.save(os.path.join(os.environ["SITE_SCREEN_DIR"], f"{name}.png"))
     if not point:
-        raise RuntimeError("Cannot locate the marker. Use an unobscured 1x test display.")
+        raise RuntimeError("Cannot locate the marker. Check the test display and --scale.")
     return point, painted
 
 
@@ -196,13 +238,46 @@ def check_frame(session, url, marker, name):
         print(url, "no ready message from the second frame")
         return False
     (x, y), painted = desktop_frame(marker, name)
-    subprocess.run(["xdotool", "mousemove", str(x), str(y), "click", "1"], check=True)
+    pointer(x, y, "1")
     clicked = wait_for(lambda: js("return received.includes('clicked')"))
     if marker == MARKER["/cross2"]:
-        subprocess.run(["xdotool", "mousemove", str(x + 260), str(y), "click", "1"], check=True)
+        pointer(x + 260 * args.scale, y, "1")
         clicked = clicked and wait_for(lambda: js("return received1.includes('clicked') && !received.slice(received.indexOf('clicked') + 1).includes('clicked')"))
-    print(url, "ready, painted", painted, "clicked", clicked, flush=True)
-    return painted and clicked
+    pointer(x, y, "5")
+    wheel = wait_for(lambda: js("return received.includes('wheel') && !received1.includes('wheel')"))
+    if args.touch:
+        finger = {"type": "pointer", "id": "finger", "parameters": {"pointerType": "touch"},
+                  "actions": [{"type": "pointerMove", "duration": 0, "x": 260, "y": 175},
+                              {"type": "pointerDown", "button": 0}, {"type": "pointerUp", "button": 0}]}
+        request("POST", session + "/actions", {"actions": [finger]})
+        touched = wait_for(lambda: js("return received.includes('touch') && !received1.includes('touch')"))
+        print(url, "touch", touched, flush=True)
+        if not touched:
+            return False
+    print(url, "ready, painted", painted, "clicked", clicked, "wheel", wheel, flush=True)
+    if args.navigate and marker == MARKER["/cross"]:
+        pointer(0, 0)  # Keep the cursor out of the colour checks.
+        js("scrollTo(0, 80)")
+        # Cross an actual site boundary in the child, keeping the parent
+        # alive. A load event alone could leave a stale surface visible.
+        js(f"""window.visits = [];
+               addEventListener('message', e => {{
+                   if (e.source === frames[0] && e.data === 'ready') visits.push(e.origin);
+               }});
+               document.querySelector('iframe').src = '{THIRD_SITE[0]}/child2';""")
+        if not wait_for(lambda: js(f"return visits[0] === '{THIRD_SITE[0]}'")):
+            print(url, "child navigation failed")
+            return False
+        _, changed = desktop_frame(marker, name + "-away", (42, 91, 215))
+        js("history.back()")
+        if not wait_for(lambda: js("return visits[1] === 'http://localhost:' + location.port")):
+            print(url, "child history failed")
+            return False
+        js("scrollTo(0, 80)")
+        _, restored = desktop_frame(marker, name + "-restored")
+        print(url, "child navigation", changed, "Back", restored, flush=True)
+        painted = painted and changed and restored
+    return painted and clicked and wheel
 
 
 def memory_sample():
@@ -323,7 +398,7 @@ def run(origin, binary, memory, stack):
         # The main frame goes to another site and back again.
         pages += [THIRD_SITE[0] + "/same", origin + "/cross"]
         for number, url in enumerate(pages):
-            subprocess.run(["xdotool", "mousemove", "0", "0"], check=True)
+            pointer(0, 0)
             results.append(check_frame(session, url, MARKER["/" + url.rsplit("/", 1)[1]], f"{number}-{urlsplit(url).hostname}-{urlsplit(url).path[1:]}"))
         return all(results)
     finally:
@@ -333,6 +408,10 @@ def run(origin, binary, memory, stack):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary")
+    parser.add_argument("--navigate", action="store_true", help="also navigate the child to another site and back")
+    parser.add_argument("--touch", action="store_true", help="also send a WebDriver touch action")
+    parser.add_argument("--sway", action="store_true", help="use grim and swaymsg on a single Sway output")
+    parser.add_argument("--scale", type=int, default=1, choices=(1, 2, 3), help="integer display scale")
     parser.add_argument("--memory", help="measure web process count and PSS: same, cross (frames added one by one), busy (a local busy page), sites (eight .test hosts on loopback) or a URL")
     args = parser.parse_args()
     with contextlib.ExitStack() as stack:
