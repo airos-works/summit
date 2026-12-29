@@ -217204,10 +217204,10 @@ index 0000000000000000000000000000000000000000..e5b76e31655a3a7a3f07c4ba7cd992ad
 +#endif // PLATFORM(HAIKU)
 diff --git a/Source/WebKit/Shared/haiku/TeamRestrictionsHaiku.cpp b/Source/WebKit/Shared/haiku/TeamRestrictionsHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..a838a2a47f3db8233ec3ec2bbeda3026ed197b9c
+index 0000000000000000000000000000000000000000..6b304ac3a1f3064d3fe1663c6c6b26610bcda4b1
 --- /dev/null
 +++ b/Source/WebKit/Shared/haiku/TeamRestrictionsHaiku.cpp
-@@ -0,0 +1,734 @@
+@@ -0,0 +1,765 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -217302,6 +217302,14 @@ index 0000000000000000000000000000000000000000..a838a2a47f3db8233ec3ec2bbeda3026
 +    if (!std::strcmp(setting, "test"))
 +        return Mode::Test;
 +    return Mode::On;
++}
++
++// Test the remote graphics paths without permission to open a driver
++// (#475). Only in the restriction self-test, never the normal policy.
++bool testWithoutGraphicsDevices(Mode mode)
++{
++    const char* value = std::getenv("SUMMIT_TEST_WEB_NO_GPU");
++    return mode == Mode::Test && value && !std::strcmp(value, "1");
 +}
 +
 +// Stock Haiku and air/OS before restrict_team(): none (=log and =test say so).
@@ -217605,6 +217613,7 @@ index 0000000000000000000000000000000000000000..a838a2a47f3db8233ec3ec2bbeda3026
 +    std::string settingsFolder;
 +    port_id registrarPort { -1 };
 +    std::string program;
++    std::vector<std::string> graphicsDevices;
 +
 +    // A file in folder or in its subfolders, depth levels down.
 +    static std::string findFile(const std::string& folder, int depth)
@@ -217634,8 +217643,17 @@ index 0000000000000000000000000000000000000000..a838a2a47f3db8233ec3ec2bbeda3026
 +        return found;
 +    }
 +
-+    void prepare()
++    void prepare(bool checkGraphicsDevices)
 +    {
++        if (checkGraphicsDevices) {
++            // Look for known device nodes before the kernel hides them.
++            for (const char* path : { "/dev/dri/renderD128", "/dev/dri/card0", "/dev/graphics/framebuffer",
++                     "/dev/nvidia0", "/dev/nvidiactl", "/dev/misc/sunxi_ve", "/dev/misc/rpi_hevc", "/dev/misc/vchiq" }) {
++                struct stat info;
++                if (!stat(path, &info))
++                    graphicsDevices.emplace_back(path);
++            }
++        }
 +        for (auto& folder : networkProcessFolders()) {
 +            profileFile = findFile(folder, 2);
 +            if (!profileFile.empty())
@@ -217680,6 +217698,13 @@ index 0000000000000000000000000000000000000000..a838a2a47f3db8233ec3ec2bbeda3026
 +                failures++;
 +            std::fprintf(stderr, "Summit team restrictions: %s %ld: %s: %s (%ld)\n", process, static_cast<long>(getpid()), passed ? "ok" : "FAILED", what, detail);
 +        };
++        for (const auto& device : graphicsDevices) {
++            int file = open(device.c_str(), O_RDONLY | O_CLOEXEC);
++            int error = file < 0 ? errno : 0;
++            if (file >= 0)
++                close(file);
++            check(file < 0 && error == EACCES, ("cannot open " + device).c_str(), error);
++        }
 +        if (!profileFile.empty()) {
 +            int file = open(profileFile.c_str(), O_RDONLY | O_CLOEXEC);
 +            int error = file < 0 ? errno : 0;
@@ -217731,7 +217756,7 @@ index 0000000000000000000000000000000000000000..a838a2a47f3db8233ec3ec2bbeda3026
 +{
 +    SelfTest selfTest;
 +    if (mode == Mode::Test)
-+        selfTest.prepare();
++        selfTest.prepare(!profileAllowed && testWithoutGraphicsDevices(mode));
 +    if (mode != Mode::On) {
 +        flags |= restrictLogDenials;
 +        policy.print(process);
@@ -217743,6 +217768,42 @@ index 0000000000000000000000000000000000000000..a838a2a47f3db8233ec3ec2bbeda3026
 +    }
 +    if (mode == Mode::Test)
 +        selfTest.run(process, profileAllowed);
++}
++
++void addGraphicsPaths(Policy& policy)
++{
++    // Mesa's shader cache. A web process that runs under its own account
++    // (summit#522) has a cache of its own, which only web processes load:
++    // it keeps writing there. The user's cache, which other programs' drivers
++    // load, is read, not written: a web process could otherwise leave code
++    // there for them (llvmpipe keeps machine code in it).
++    if (const char* own = std::getenv("MESA_SHADER_CACHE_DIR"); own && *own == '/' && std::getenv("SUMMIT_WEB_CACHE") && !tooBroad(own))
++        policy.addPath(own, pathRead | pathWrite);
++    else {
++        std::string cache;
++        if (const char* base = std::getenv("XDG_CACHE_HOME"); base && *base == '/')
++            cache = base;
++        else if (const char* home = std::getenv("HOME"); home && *home == '/')
++            cache = std::string(home) + "/.cache";
++        if (!cache.empty()) {
++            policy.addPath(cache + "/mesa_shader_cache", pathRead);
++            policy.addPath(cache + "/mesa_shader_cache_db", pathRead);
++        }
++    }
++    // The GPU and the video decoders: WebGL, GPU painting and hardware video
++    // open them when a page first needs them (with Mesa's drirc).
++    policy.addDirectory(B_SYSTEM_SETTINGS_DIRECTORY, "drirc", pathRead);
++    policy.addPath("/dev/graphics", pathRead | pathWrite);
++    policy.addPath("/dev/dri", pathRead | pathWrite);
++    if (DIR* devices = opendir("/dev")) {
++        while (auto* entry = readdir(devices)) {
++            if (!std::strncmp(entry->d_name, "nvidia", 6))
++                policy.addPath(std::string("/dev/") + entry->d_name, pathRead | pathWrite);
++        }
++        closedir(devices);
++    }
++    for (const char* decoder : { "/dev/misc/sunxi_ve", "/dev/misc/rpi_hevc", "/dev/misc/vchiq" })
++        policy.addPath(decoder, pathRead | pathWrite);
 +}
 +
 +} // namespace
@@ -217784,38 +217845,8 @@ index 0000000000000000000000000000000000000000..a838a2a47f3db8233ec3ec2bbeda3026
 +        if (folder.size() > 6 && !folder.compare(folder.size() - 6, 6, "/Fonts"))
 +            policy.addPath(folder, pathRead);
 +    }
-+    // Mesa's shader cache. A web process that runs under its own account
-+    // (summit#522) has a cache of its own, which only web processes load:
-+    // it keeps writing there. The user's cache, which other programs' drivers
-+    // load, is read, not written: a web process could otherwise leave code
-+    // there for them (llvmpipe keeps machine code in it).
-+    if (const char* own = std::getenv("MESA_SHADER_CACHE_DIR"); own && *own == '/' && std::getenv("SUMMIT_WEB_CACHE") && !tooBroad(own))
-+        policy.addPath(own, pathRead | pathWrite);
-+    else {
-+        std::string cache;
-+        if (const char* base = std::getenv("XDG_CACHE_HOME"); base && *base == '/')
-+            cache = base;
-+        else if (const char* home = std::getenv("HOME"); home && *home == '/')
-+            cache = std::string(home) + "/.cache";
-+        if (!cache.empty()) {
-+            policy.addPath(cache + "/mesa_shader_cache", pathRead);
-+            policy.addPath(cache + "/mesa_shader_cache_db", pathRead);
-+        }
-+    }
-+    // The GPU and the video decoders: WebGL, GPU painting and hardware video
-+    // open them when a page first needs them (with Mesa's drirc).
-+    policy.addDirectory(B_SYSTEM_SETTINGS_DIRECTORY, "drirc", pathRead);
-+    policy.addPath("/dev/graphics", pathRead | pathWrite);
-+    policy.addPath("/dev/dri", pathRead | pathWrite);
-+    if (DIR* devices = opendir("/dev")) {
-+        while (auto* entry = readdir(devices)) {
-+            if (!std::strncmp(entry->d_name, "nvidia", 6))
-+                policy.addPath(std::string("/dev/") + entry->d_name, pathRead | pathWrite);
-+        }
-+        closedir(devices);
-+    }
-+    for (const char* decoder : { "/dev/misc/sunxi_ve", "/dev/misc/rpi_hevc", "/dev/misc/vchiq" })
-+        policy.addPath(decoder, pathRead | pathWrite);
++    if (!testWithoutGraphicsDevices(mode))
++        addGraphicsPaths(policy);
 +
 +    // The servers it still talks to: app_server (drawing, bitmaps), and the
 +    // media servers (sound; capture runs in the browser, summit#525, unless

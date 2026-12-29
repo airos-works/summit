@@ -305,7 +305,10 @@ team N (WebProcess), thread N: refused read of PATH`); `=test` also checks, in
 each process after it restricted itself, that it cannot open a profile file
 (web; under the summitweb account, list the profile folder), list the user's
 settings folder, write the registrar's port, `load_image()` or make a socket
-(web), and prints the result.
+(web), and prints the result. In `=test` only, `SUMMIT_TEST_WEB_NO_GPU=1`
+also leaves graphics and decoder devices out of the web process's list and
+checks that it cannot open them. See the [GPU process device test](gpu-process.md#steps-1-and-2-what-is-in)
+for the required graphics settings.
 
 Limits: ports have no owner-level access control on Haiku, so a listed server
 is reachable on all its ports (a compromised web process can still ask

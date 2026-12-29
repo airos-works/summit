@@ -5,7 +5,11 @@ Serve tests/fixtures/gpu/deferred-display.html and start Summit with that
 URL, --testing, SUMMIT_GPU_PROCESS_COMPOSITING=1 and SUMMIT_GPU_DISPLAY_TRACE=1.
 Set MCP_URL and MCP_TOKEN for Summit. Requires Pillow and a window wide
 enough for all three rectangles at the default zoom.
+
+For --no-gpu-devices also set SUMMIT_TEAM_RESTRICTIONS=test,
+SUMMIT_TEST_WEB_NO_GPU=1, SUMMIT_HARDWARE_VIDEO=0 and SUMMIT_CANVAS_ACCELERATION=0.
 """
+import argparse
 import base64
 import io
 import json
@@ -21,7 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'interop2026'))
 from mcp import Client, text_of
 
 
-def check():
+def check(no_gpu_devices):
     client = Client(os.environ['MCP_URL'], os.environ['MCP_TOKEN']).init()
 
     def call(tool, **args):
@@ -74,9 +78,20 @@ def check():
     second = wait_for('PASS', [green, blue, yellow])
     if (second['id'], second['webProcess']) != (first['id'], team):
         raise SystemExit('The tab or web process changed')
+    if no_gpu_devices:
+        check_display(team, 0)
+        prefix = f'Summit team restrictions: web process {team}: '
+        trace = text_of(call('logs', filter=prefix))
+        if prefix + 'passed (' not in trace or prefix + 'ok: cannot open /dev/' not in trace:
+            raise SystemExit(f'Missing a successful graphics device denial test for {team}')
+        print(f'Web process {team} presented all three rectangles with graphics devices denied')
+        return
     check_display(team, 1)
     print(f'Web process {team} presented WebGL and CPU 2D before opening EGL for accelerated 2D')
 
 
 if __name__ == '__main__':
-    check()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--no-gpu-devices', action='store_true',
+                        help='require a successful kernel denial test and no local EGL')
+    check(parser.parse_args().no_gpu_devices)

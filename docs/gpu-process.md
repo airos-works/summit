@@ -325,6 +325,30 @@ each mode against itself.
   descriptors and the clip played at 30 fps. The web process still has
   permission to open the device.
 
+**Testing without device access.** On air/OS with `restrict_team()`, repeat
+the test above with these extra settings and pass `--no-gpu-devices` to
+the script.
+
+```sh
+export SUMMIT_TEAM_RESTRICTIONS=test SUMMIT_TEST_WEB_NO_GPU=1
+export SUMMIT_CANVAS_ACCELERATION=0 SUMMIT_HARDWARE_VIDEO=0
+```
+
+The first line removes the web process's grants for graphics and decoder
+devices, Mesa's cache and driver settings in the restriction self-test only.
+It also checks that opening the device nodes fails with access denied. The
+second line selects CPU canvases and software video decoding. All three
+rectangles should be visible without opening a local display. The test
+requires a successful probe of at least one device. A system without
+`restrict_team()` or a recognised device cannot pass it.
+
+On the Detachable, both the page and the spare got access denied for
+`/dev/dri/renderD128`, `/dev/dri/card0` and `/dev/graphics/framebuffer`.
+The GPU process held the graphics descriptors. The 98 WebGL checks, the
+WebGPU test and 1080p playback still worked, including after ending the GPU
+process. The denial check failed as expected with the normal policy,
+`=log`, and `=test` without the extra switch.
+
 With `SUMMIT_REQUIRE_WEB_USER` set, the renderer also leaves Media Kit
 add-on discovery to the first media type query. Check the spare before
 and after `video.canPlayType("audio/mp4")`. The first query can now pay
