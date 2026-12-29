@@ -1,0 +1,274 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Starting mixed GPU surfaces</title>
+<style>
+body { margin: 0; background: #123; color: white; font: 16px sans-serif; }
+main { width: 880px; display: grid; grid-template-columns: repeat(4, 220px); }
+figure { margin: 0; width: 220px; height: 168px; }
+canvas, video, #tile { display: block; width: 210px; height: 130px; }
+#tile { will-change: transform; }
+button, pre { margin: 8px; }
+pre { white-space: pre-wrap; width: 864px; }
+</style>
+<main>
+    <figure><canvas width="601" height="371" id="page2d"></canvas>Page 2D</figure>
+    <figure><canvas width="603" height="373" id="pageGL"></canvas>Page WebGL</figure>
+    <figure><canvas width="605" height="375" id="gpu"></canvas>Page WebGPU</figure>
+    <figure><canvas width="607" height="377" id="cpu"></canvas>CPU layer</figure>
+    <figure><canvas width="609" height="379" id="worker2d"></canvas>Worker 2D</figure>
+    <figure><canvas width="611" height="381" id="workerGL"></canvas>Worker WebGL</figure>
+    <figure><div id="tile"></div>CSS layer</figure>
+    <figure><video muted playsinline autoplay></video>Generated video</figure>
+</main>
+<button disabled>Next frame</button>
+<pre></pre>
+<script>
+// One page creates every surface. Only the GPU process is restarted.
+// Add ?active to keep drawing, or ?still to omit the generated video.
+const options = new URLSearchParams(location.search);
+const live = options.has('active');
+const video = document.querySelector('video');
+const button = document.querySelector('button');
+const state = window.mixed = {
+    phase: -1, ticks: 0, worker: -1, video: -1, waiting: 'start',
+    lost: {}, restored: {}, errors: []
+};
+const palette = ['#ff0000', '#00ff00', '#0000ff', '#ffff00', '#00ffff', '#ff00ff', '#ffffff'];
+function show() {
+    document.querySelector('pre').textContent = JSON.stringify(state);
+}
+function fail(error) {
+    state.errors.push(String(error));
+    document.title = 'FAIL';
+    show();
+}
+function note(name, event) {
+    state[event][name] = (state[event][name] || 0) + 1;
+    show();
+}
+function setup(canvas, name, cpu, send, report) {
+    const gl = name.endsWith('GL');
+    const context = gl ? canvas.getContext('webgl', {antialias: false}) :
+        canvas.getContext('2d', {willReadFrequently: cpu});
+    if (!context)
+        throw new Error('Missing context for ' + name);
+    let last, tick = 0;
+    function draw(color) {
+        last = color;
+        if (context.isContextLost())
+            return;
+        ++tick;
+        if (gl) {
+            context.disable(context.SCISSOR_TEST);
+            context.clearColor(...color.match(/[0-9a-f]{2}/g).map(x => parseInt(x, 16) / 255), 1);
+            context.clear(context.COLOR_BUFFER_BIT);
+            context.enable(context.SCISSOR_TEST);
+            context.scissor(tick % 100, 0, 12, 8);
+            context.clearColor(0, 0, 0, 1);
+            context.clear(context.COLOR_BUFFER_BIT);
+        } else {
+            context.fillStyle = color;
+            context.fillRect(0, 0, canvas.width, canvas.height);
+            context.fillStyle = '#000';
+            context.fillRect(tick % 100, 0, 12, 8);
+        }
+    }
+    const prefix = gl ? 'webglcontext' : 'context';
+    canvas.addEventListener(prefix + 'lost', e => {
+        if (gl)
+            e.preventDefault();
+        if (cpu)
+            report('CPU canvas lost its context');
+        send(name, 'lost');
+    });
+    canvas.addEventListener(prefix + 'restored', () => {
+        send(name, 'restored');
+        draw(last);
+    });
+    return draw;
+}
+function paintWorker() {
+    let two, gl;
+    onmessage = ({ data }) => {
+        try {
+            if (data.two) {
+                const send = (name, event) => postMessage({ name, event });
+                const report = error => postMessage({ error: String(error) });
+                two = setup(data.two, 'worker2d', false, send, report);
+                gl = setup(data.gl, 'workerGL', false, send, report);
+            }
+            two(data.left);
+            gl(data.right);
+            postMessage({ phase: data.phase });
+        } catch (error) {
+            postMessage({ error: String(error) });
+        }
+    };
+}
+function videoWorker() {
+    let phase = -1;
+    onmessage = async ({ data }) => {
+        if (phase >= 0) {
+            phase = data;
+            return;
+        }
+        try {
+            phase = data;
+            const gen = new VideoTrackGenerator();
+            postMessage({ track: gen.track }, [gen.track]);
+            const writer = gen.writable.getWriter();
+            const config = { format: 'NV12', codedWidth: 480, codedHeight: 300,
+                colorSpace: { primaries: 'bt709', transfer: 'bt709', matrix: 'bt709', fullRange: false } };
+            const bytes = new Uint8Array(480 * 300 * 3 / 2).fill(128);
+            for (let index = 0; ; ++index) {
+                const current = phase;
+                bytes.fill(current % 2 ? 16 : 235, 0, 480 * 300);
+                const frame = new VideoFrame(bytes, { ...config, timestamp: index * 33333 });
+                try {
+                    await writer.write(frame);
+                } finally {
+                    frame.close();
+                }
+                if (!(index % 4))
+                    postMessage({ phase: current });
+                await new Promise(resolve => setTimeout(resolve, 33));
+            }
+        } catch (error) {
+            postMessage({ error: String(error) });
+        }
+    };
+}
+function spawn(source, receive) {
+    const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+    const worker = new Worker(url);
+    URL.revokeObjectURL(url);
+    worker.onerror = e => fail(e.message);
+    worker.onmessage = ({ data }) => data.error ? fail(data.error) : receive(data);
+    return worker;
+}
+let device, gpu, page2d, pageGL, cpu, painter, camera, pending = false;
+function webgpu(color) {
+    if (!device)
+        return;
+    const encoder = device.createCommandEncoder();
+    const [r, g, b] = color.match(/[0-9a-f]{2}/g).map(x => parseInt(x, 16) / 255);
+    const pass = encoder.beginRenderPass({ colorAttachments: [{
+        view: gpu.getCurrentTexture().createView(), clearValue: {r, g, b, a: 1},
+        loadOp: 'clear', storeOp: 'store'
+    }] });
+    pass.end();
+    device.queue.submit([encoder.finish()]);
+}
+function draw() {
+    const n = state.phase;
+    const color = i => palette[(i + n) % palette.length];
+    page2d(color(0));
+    pageGL(color(1));
+    webgpu(color(2));
+    cpu(color(3));
+    if (!pending) {
+        const message = { left: color(4), right: color(5), phase: n };
+        const transfer = [];
+        if (!state.ticks) {
+            message.two = document.getElementById('worker2d').transferControlToOffscreen();
+            message.gl = document.getElementById('workerGL').transferControlToOffscreen();
+            transfer.push(message.two, message.gl);
+        }
+        pending = true;
+        painter.postMessage(message, transfer);
+    }
+    const tile = document.getElementById('tile');
+    tile.style.background = color(6);
+    tile.style.transform = 'translateX(' + state.ticks % 6 + 'px)';
+    ++state.ticks;
+}
+async function advance() {
+    if (state.errors.length)
+        return;
+    document.title = 'Drawing';
+    button.disabled = true;
+    if (!device) {
+        state.waiting = 'adapter';
+        const adapter = await navigator.gpu.requestAdapter();
+        if (!adapter)
+            throw new Error('No WebGPU adapter');
+        state.waiting = 'device';
+        const current = device = await adapter.requestDevice();
+        current.addEventListener('uncapturederror', event => fail(event.error.message));
+        const format = navigator.gpu.getPreferredCanvasFormat();
+        gpu.configure({ device, format, alphaMode: 'opaque' });
+        current.lost.then(() => {
+            if (current !== device)
+                return;
+            device = null;
+            note('gpu', 'lost');
+        });
+        if (state.lost.gpu)
+            note('gpu', 'restored');
+    }
+    state.waiting = 'draw';
+    ++state.phase;
+    if (camera)
+        camera.postMessage(state.phase);
+    draw();
+    state.waiting = 'queue';
+    await device.queue.onSubmittedWorkDone();
+    state.waiting = 'worker or video';
+    for (let i = 0; i < 600; ++i) {
+        await new Promise(requestAnimationFrame);
+        if (state.errors.length)
+            return;
+        if (state.worker !== state.phase && !pending)
+            draw();
+        if (state.worker !== state.phase || (camera && (state.video !== state.phase || video.readyState < 2)))
+            continue;
+        state.waiting = 'ready';
+        document.title = 'Mixed ' + state.phase;
+        button.disabled = false;
+        show();
+        return;
+    }
+    fail('Missing worker or video frame');
+}
+async function start() {
+    if (!isSecureContext || !navigator.gpu)
+        throw new Error('Enable WebGPU and use localhost or HTTPS');
+    page2d = setup(document.getElementById('page2d'), 'page2d', false, note, fail);
+    pageGL = setup(document.getElementById('pageGL'), 'pageGL', false, note, fail);
+    cpu = setup(document.getElementById('cpu'), 'cpu', true, note, fail);
+    gpu = document.getElementById('gpu').getContext('webgpu');
+    if (!gpu)
+        throw new Error('Missing WebGPU context');
+    painter = spawn(setup.toString() + '\n(' + paintWorker + ')()', data => {
+        if (data.event)
+            note(data.name, data.event);
+        else {
+            pending = false;
+            state.worker = data.phase;
+        }
+    });
+    if (!options.has('still')) {
+        camera = spawn('(' + videoWorker + ')()', data => {
+            if (data.track)
+                video.srcObject = new MediaStream([data.track]);
+            else
+                state.video = data.phase;
+        });
+    }
+    button.onclick = () => advance().catch(fail);
+    await advance();
+    if (live) {
+        const animate = () => {
+            try {
+                if (!button.disabled)
+                    draw();
+                requestAnimationFrame(animate);
+            } catch (error) {
+                fail(error);
+            }
+        };
+        requestAnimationFrame(animate);
+    }
+}
+start().catch(fail);
+</script>

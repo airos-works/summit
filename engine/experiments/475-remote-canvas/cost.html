@@ -43,6 +43,19 @@ icons(n, scale) {
     x.resetTransform();
 },
 rects(n){for(let i=0;i<rects;i++){x.fillStyle=h(i);x.fillRect((i*53+n)%W,(i*31)%H,12,12)}},
+digits(n) {
+    x.font = '14px monospace';
+    for (let i = 0; i < lines; ++i) {
+        x.fillStyle = i % 4 === 0 ? '#ccffdd' : '#0ff';
+        x.fillText(String((i + n) % 10), i % 80 * 10, 12 + (i / 80 | 0) * 15 % H);
+    }
+},
+labels(n) {
+    x.font = '14px sans-serif';
+    x.fillStyle = '#ccffdd';
+    for (let i = 0; i < lines; ++i)
+        x.fillText('Label ' + (i % 128), (i * 53 + n) % W, (i * 31) % H);
+},
 text(n){x.font='14px sans-serif';for(let i=0;i<lines;i++){x.fillStyle=h(i);x.fillText('Summit '+i+' '+n%10,(i*53)%W,(i*31+n)%H)}},
 sprites(n){for(let i=0;i<sprites;i++)x.drawImage(sprite,(i*53+n)%W,(i*31)%H,32,32)},
 readall(n){for(let k=0;k<reads;k++){F.few(n);const d=x.getImageData(0,0,W,H);window.sum=d.data[4*(n%W)]}},

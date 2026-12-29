@@ -13,104 +13,142 @@ index 9f93ed0f00d0d4b198119e18cfcaa54a0e620bb9..6184d4e1553671e56b957daf77925dcc
          )
          # ScrollbarsControllerCoordinated derives from this one.
          list(APPEND WebCore_SOURCES
+diff --git a/Source/WebCore/html/CanvasNoiseInjection.cpp b/Source/WebCore/html/CanvasNoiseInjection.cpp
+index a7d95bf67d77e514129f7e39d5988aea7e997a74..6b031d41fb474ac9bd84350c101e0d58bcbd0f13 100644
+--- a/Source/WebCore/html/CanvasNoiseInjection.cpp
++++ b/Source/WebCore/html/CanvasNoiseInjection.cpp
+@@ -204,6 +204,16 @@ void CanvasNoiseInjection::postProcessDirtyCanvasBuffer(ImageBuffer* imageBuffer
+     auto dirtyRect = postProcessArea == CanvasNoiseInjectionPostProcessArea::DirtyRect ? m_postProcessDirtyRect : IntRect(IntPoint::zero(), imageBuffer->truncatedLogicalSize());
+ 
+     PixelBufferFormat format { AlphaPremultiplication::Unpremultiplied, PixelFormat::RGBA8, imageBuffer->colorSpace() };
++#if USE(SUMMIT) && USE(SKIA)
++    // The salt and filter stay here. Only the intermediate buffer can
++    // be shared. Reads that go to script still return a private copy.
++    if (imageBuffer->isRemoteImageBufferProxy() && imageBuffer->filterCanvasPixelsSummit(format, dirtyRect, [&](PixelBuffer& pixels) {
++        return postProcessPixelBufferResults(pixels, salt);
++    })) {
++        m_postProcessDirtyRect = { };
++        return;
++    }
++#endif
+     auto pixelBuffer = imageBuffer->getPixelBuffer(format, dirtyRect);
+     if (!is<ByteArrayPixelBuffer>(pixelBuffer))
+         return;
 diff --git a/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp b/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp
-index da98a767a503a9419e3c7b47298276c6f8075a93..9a81d9fefc06b9a9b52e668e63b4aae701076467 100644
+index 6374bc7a7296efa6ebcb620385bd3df1ee8b9e34..6c026c8b047c50c7fd41722f377fd37f189cc61e 100644
 --- a/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp
 +++ b/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp
-@@ -1946,6 +1946,12 @@ void CanvasRenderingContext2DBase::fillRect(double x, double y, double width, do
-         c->fillRect(rect);
-     } else {
-         willUpdateContents(targetSwitcher ? targetSwitcher->expandedBounds() : rect);
-+#if USE(SUMMIT)
-+        if (m_readBacks.remote && !m_readBacks.moved && !targetSwitcher && !state().fillStyle.isGradientOrPattern()
-+            && !state().hasClip && !shouldDrawShadows() && state().transform.isIdentity()
-+            && state().globalComposite == CompositeOperator::SourceOver && state().globalBlend == BlendMode::Normal)
-+            ++m_readBacks.simpleFills;
+@@ -4262,7 +4262,21 @@ void CanvasRenderingContext2DBase::drawTextUnchecked(const TextRun& textRun, dou
+ 
+     c->setTextDrawingMode(fill ? TextDrawingMode::Fill : TextDrawingMode::Stroke);
+ 
++#if USE(SUMMIT) && USE(SKIA)
++    // Ordinary fills neither transform nor switch the target. Omitting
++    // this save/restore lets a remote canvas send consecutive runs in one
++    // message. Leave shadows, masks, scaling and other blends alone.
++    static const bool batchText = [] {
++        const char* value = std::getenv("SUMMIT_GPU_PROCESS_CANVAS_TEXT_BATCH");
++        return value && !std::strcmp(value, "1");
++    }();
++    bool simpleFill = batchText && fill && singleRun && !useMaxWidth && !targetSwitcher
++        && state().globalComposite == CompositeOperator::SourceOver && !shouldDrawShadows() && !state().fillStyle.isGradientOrPattern()
++        && m_buffer && m_buffer->isRemoteImageBufferProxy();
++    GraphicsContextStateSaver stateSaver(*c, !simpleFill);
++#else
+     GraphicsContextStateSaver stateSaver(*c);
 +#endif
-         c->fillRect(rect);
-     }
- }
-@@ -3711,7 +3717,7 @@ ExceptionOr<Ref<ImageData>> CanvasRenderingContext2DBase::getImageData(int sx, i
-     }
+     if (useMaxWidth) {
+         c->translate(location);
+         // We draw when fontWidth is 0 so compositing operations (eg, a "copy" op) still work.
+diff --git a/Source/WebCore/html/canvas/PlaceholderRenderingContext.cpp b/Source/WebCore/html/canvas/PlaceholderRenderingContext.cpp
+index a29c4b869a5feade4e0ed4dd48f5be058180aaba..fd04945fb3222c1268a1357904f3005084330428 100644
+--- a/Source/WebCore/html/canvas/PlaceholderRenderingContext.cpp
++++ b/Source/WebCore/html/canvas/PlaceholderRenderingContext.cpp
+@@ -187,13 +187,12 @@ PlaceholderRenderingContextSource::~PlaceholderRenderingContextSource() = defaul
  
- #if USE(SUMMIT)
--    const_cast<CanvasRenderingContext2DBase&>(*this).willReadBack();
-+    const_cast<CanvasRenderingContext2DBase&>(*this).willReadBack(imageDataRect);
- #endif
-     RefPtr<ImageBuffer> buffer = protect(canvasBase())->makeRenderingResultsAvailable();
-     if (!buffer)
-@@ -4630,7 +4636,7 @@ ImageBuffer* CanvasRenderingContext2DBase::buffer() const
- // millisecond, however small it is. A canvas that is read many times a frame and
- // not drawn much is faster on the CPU, as with willReadFrequently. The rule
- // counts, it does not take the time: a page gets the same canvas every time.
--void CanvasRenderingContext2DBase::willReadBack()
-+void CanvasRenderingContext2DBase::willReadBack(const IntRect& sourceRect)
+ void PlaceholderRenderingContextSource::setPlaceholderBuffer(ImageBuffer& imageBuffer, bool originClean, bool opaque, const std::optional<IntRect>& dirtyRect)
  {
-     static const bool enabled = [] {
-         const char* value = std::getenv("SUMMIT_CANVAS_READ_RULE");
-@@ -4654,6 +4660,14 @@ void CanvasRenderingContext2DBase::willReadBack()
-         // the CPU, a part for each call and a part for the area (1000 pixels each).
-         double reads = counts.reads * 250.;
-         double drawing = counts.draws * 20. + counts.area / 1000;
-+        if (counts.wholeReads >= minimumReads) {
-+            // Repeated full reads of the remote canvas also pay for moving
-+            // the pixels. On the Detachable the difference was about 1.3 ms
-+            // for 800 x 480. Count 3 ns per pixel. A plain fillRect is much
-+            // cheaper than a path or text. Keep the charge for its area.
-+            reads += counts.wholeReads * 0.003 * canvasBase().size().unclampedArea();
-+            drawing -= 19. * std::min(counts.draws, counts.simpleFills);
-+        }
-         return counts.reads >= minimumReads && reads > 2 * drawing;
-     };
-     if (!counts.counting || frame != counts.frame) {
-@@ -4665,10 +4679,19 @@ void CanvasRenderingContext2DBase::willReadBack()
-         counts.frame = frame;
-         counts.reads = 0;
-         counts.draws = 0;
-+        counts.wholeReads = 0;
-+        counts.simpleFills = 0;
-         counts.area = 0;
-         counts.counting = true;
-+        static const bool countTransfers = [] {
-+            const char* value = std::getenv("SUMMIT_GPU_PROCESS_CANVAS_WHOLE_READS");
-+            return !value || std::strcmp(value, "0");
-+        }();
-+        counts.remote = countTransfers && m_buffer->isRemoteImageBufferProxy();
-     }
-     ++counts.reads;
-+    if (counts.remote && sourceRect == IntRect { { }, canvasBase().size() })
-+        ++counts.wholeReads;
-     if (counts.heavyFrames < heavyFramesToMove && !(counts.reads >= readsToMoveAtOnce && readsOutweighDrawing()))
-         return;
+-    auto frame = m_lastFrame.increment();
+ #if USE(SUMMIT) && USE(SKIA) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
+     // TextureMapper takes each worker frame on the main thread. Deliver
+     // the buffer there along with its size and origin, so the very first
+     // drawImage() of a visible frame needs no round trip to the worker.
+-    UNUSED_PARAM(dirtyRect);
+ #else
++    auto frame = m_lastFrame.increment();
+     m_layerContents->copyFrame(imageBuffer, opaque, frame, dirtyRect);
  
-diff --git a/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.h b/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.h
-index 45d8963881429012d9592f7bab8375345caab18e..7bdac6a49d8b863f57e119ae4c5d6779535c872d 100644
---- a/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.h
-+++ b/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.h
-@@ -128,7 +128,7 @@ public:
-     bool hasDrawableContent() const;
-     bool ensureBackingStore();
+     if (!m_layerContents->needsFrameBuffers()) {
+@@ -207,6 +206,36 @@ void PlaceholderRenderingContextSource::setPlaceholderBuffer(ImageBuffer& imageB
+     RefPtr clone = imageBuffer.clone();
+     if (!clone)
+         return;
++#if USE(SUMMIT) && USE(SKIA) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
++    // A remote 2D canvas clones into a shared bitmap. Finish the copy on
++    // its own stream and let the page keep the pixels. Moving the clone
++    // to the page's stream first could leave the page waiting for a worker
++    // frame across a GPU process restart. A superseded frame also needs
++    // no entry in the GPU process's transfer heap (#475).
++    static const bool shareWorkerBitmap = [] {
++        const char* value = std::getenv("SUMMIT_WORKER_CANVAS_BITMAP");
++        return !value || std::strcmp(value, "0");
++    }();
++    if (shareWorkerBitmap && !isMainThread() && clone->isRemoteImageBufferProxy() && clone->renderingMode() == RenderingMode::Unaccelerated
++        && clone->resolutionScale() == 1 && clone->colorSpace() == ColorSpace::SRGB() && (clone->pixelFormat() == PixelFormat::BGRA8 || clone->pixelFormat() == PixelFormat::BGRX8)) {
++        // No further drawing targets this private clone. The SkImage
++        // keeps its mapping alive after the worker releases the proxy.
++        RefPtr image = clone->createNativeImageReference();
++        if (imageBuffer.hasLostContentsSummit())
++            return;
++        if (image && setPlaceholderDisplayBuffer(CoordinatedPlatformLayerBufferNativeImage::create(image.releaseNonNull(), nullptr), clone->truncatedLogicalSize(), originClean, opaque, dirtyRect)) {
++            static const bool trace = [] {
++                const char* value = std::getenv("SUMMIT_GPU_DISPLAY_TRACE");
++                return value && !std::strcmp(value, "1");
++            }();
++            static thread_local bool logged = false;
++            if (trace && !std::exchange(logged, true))
++                WTFLogAlways("Summit GPU display: shared a worker canvas bitmap without transferring the buffer");
++            return;
++        }
++    }
++    auto frame = m_lastFrame.increment();
++#endif
+     std::unique_ptr serializedClone = ImageBuffer::sinkIntoSerializedImageBuffer(WTF::move(clone));
+     if (!serializedClone)
+         return;
+diff --git a/Source/WebCore/platform/graphics/ImageBuffer.h b/Source/WebCore/platform/graphics/ImageBuffer.h
+index 007d26413ee46bc9043ca192e11a288ab9245c5c..b8c8fd93446bef0777abc7c1889c4049bd6eae5e 100644
+--- a/Source/WebCore/platform/graphics/ImageBuffer.h
++++ b/Source/WebCore/platform/graphics/ImageBuffer.h
+@@ -183,6 +183,12 @@ public:
+     size_t memoryCost() const { return m_backend->memoryCost(); }
  #if USE(SUMMIT)
--    void willReadBack();
-+    void willReadBack(const IntRect&);
+     bool hasLostContentsSummit() const { return m_backend && m_backend->hasLostContentsSummit(); }
++#if USE(SKIA)
++    // A remote buffer can lend its readback bytes for a synchronous
++    // filter. The callback cannot retain them or re-enter the backend.
++    // Return false without calling the filter to use the ordinary path.
++    virtual bool filterCanvasPixelsSummit(const PixelBufferFormat&, const IntRect&, NOESCAPE const Function<bool(PixelBuffer&)>&) { return false; }
++#endif
  #endif
- #if ENABLE(PIXEL_FORMAT_RGBA16F)
-     bool isHDR() const final;
-@@ -675,9 +675,12 @@ private:
-         uint64_t frame { 0 };
-         unsigned reads { 0 };
-         unsigned draws { 0 };
-+        unsigned wholeReads { 0 };
-+        unsigned simpleFills { 0 };
-         double area { 0 };
-         unsigned heavyFrames { 0 };
-         bool counting { false };
-+        bool remote { false };
-         bool moved { false };
-     };
-     ReadBacks m_readBacks;
+ 
+     // Returns NativeImage of the current drawing results. Results in an immutable copy of the current back buffer.
+diff --git a/Source/WebCore/platform/graphics/coordinated/CoordinatedBackingStoreProxy.h b/Source/WebCore/platform/graphics/coordinated/CoordinatedBackingStoreProxy.h
+index d70868d504c1ee71c61b6e353551d8a534a808cb..3b8a41631d702f07bc7045990e777d120ac333ba 100644
+--- a/Source/WebCore/platform/graphics/coordinated/CoordinatedBackingStoreProxy.h
++++ b/Source/WebCore/platform/graphics/coordinated/CoordinatedBackingStoreProxy.h
+@@ -182,6 +182,9 @@ private:
+         IntRect dirtyRect;
+ #if USE(SKIA)
+         Vector<IntRect, 1> damageRects;
++#if USE(SUMMIT) && USE(TEXTURE_MAPPER)
++        bool paintedRemotelySummit { false };
++#endif
+         unsigned distance { std::numeric_limits<unsigned>::max() };
+         bool isInScrollDirection { false };
+         bool isVisible { false };
 diff --git a/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBuffer.h b/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBuffer.h
-index feda2cb52ee17685d017af20331dadb841f2a23d..22474ec317c21cb898c5f7d410379c96aa80ba05 100644
+index 5eba1f5edea9936526cd4ffd19214bc65890f3ad..2f0cb0ec0aca8b4dff76a25789ff69a6e6f7db41 100644
 --- a/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBuffer.h
 +++ b/Source/WebCore/platform/graphics/coordinated/CoordinatedPlatformLayerBuffer.h
 @@ -46,6 +46,10 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
@@ -135,25 +173,552 @@ index feda2cb52ee17685d017af20331dadb841f2a23d..22474ec317c21cb898c5f7d410379c96
  
      void waitForContentsIfNeeded()
      {
+diff --git a/Source/WebCore/platform/graphics/coordinated/CoordinatedTileBuffer.cpp b/Source/WebCore/platform/graphics/coordinated/CoordinatedTileBuffer.cpp
+index f8bc01601fedb54ac81c785460157431ec384851..e5365f9bbbfb92a2c85218feac265c7ef78f00d2 100644
+--- a/Source/WebCore/platform/graphics/coordinated/CoordinatedTileBuffer.cpp
++++ b/Source/WebCore/platform/graphics/coordinated/CoordinatedTileBuffer.cpp
+@@ -34,6 +34,18 @@
+ #if USE(SKIA)
+ #if USE(TEXTURE_MAPPER)
+ #include "BitmapTexturePool.h"
++#if USE(SUMMIT)
++#include "CoordinatedPlatformLayerBuffer.h"
++#include "CoordinatedPlatformLayerBufferNativeImage.h"
++#include "ImageBuffer.h"
++#include "NativeImage.h"
++#include "SkiaCanvasRasterQueue.h"
++WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
++#include <skia/core/SkImage.h>
++#include <skia/core/SkPixmap.h>
++#include <skia/gpu/ganesh/gl/GrGLBackendSurface.h>
++WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
++#endif
+ #include "GLContext.h"
+ #include "GLFence.h"
+ #endif
+@@ -226,6 +238,121 @@ Vector<unsigned char> CoordinatedUnacceleratedTileBuffer::takeData()
+ }
+ 
+ #if USE(SUMMIT)
++#if USE(SKIA) && USE(TEXTURE_MAPPER)
++RemoteTileImageSummit::RemoteTileImageSummit(Ref<ImageBuffer>&& image, uint64_t connectionID, uint64_t contextID, uint64_t displayVersion)
++    : connection(connectionID)
++    , context(contextID)
++    , version(displayVersion)
++    , m_image(WTF::move(image))
++{
++}
++
++RemoteTileImageSummit::~RemoteTileImageSummit() = default;
++
++Ref<CoordinatedTileBuffer> CoordinatedUnacceleratedTileBuffer::createRemoteSummit(const IntSize& size, Flags flags, Ref<RemoteTileImageSummit>&& image, const IntSize& offset)
++{
++    Ref buffer = adoptRef(*new CoordinatedUnacceleratedTileBuffer(size, flags, 0, IsInScrollDirection::No, std::nullopt));
++    buffer->m_remoteImageSummit = WTF::move(image);
++    buffer->m_remoteOffsetSummit = offset;
++    {
++        Locker locker { buffer->m_painting.lock };
++        buffer->m_painting.state = PaintingState::Complete;
++    }
++    return buffer;
++}
++
++// A reservation over the canvas GPU budget can yield a CPU image
++// instead. Copy its rows while holding the snapshot so this is an
++// ordinary CPU tile. This case needs no recovery or context reset.
++RefPtr<CoordinatedTileBuffer> CoordinatedUnacceleratedTileBuffer::copyRemotePixelsSummit(const CoordinatedPlatformLayerBuffer& layer, const IntSize& size, Flags flags, const IntSize& offset)
++{
++    auto* source = dynamicDowncast<CoordinatedPlatformLayerBufferNativeImage>(layer);
++    if (!source || !source->image())
++        return nullptr;
++    auto image = source->image()->platformImage();
++    SkPixmap pixmap;
++    if (!image || image->isTextureBacked() || !image->peekPixels(&pixmap)
++        || offset.width() > pixmap.width() - size.width() || offset.height() > pixmap.height() - size.height())
++        return nullptr;
++    const auto area = size.area<RecordOverflow>() * 4;
++    if (area.hasOverflowed())
++        return nullptr;
++    Ref tile = adoptRef(*new CoordinatedUnacceleratedTileBuffer(size, flags, 0, IsInScrollDirection::No, std::nullopt));
++    if (!tile->m_data.tryReserveCapacity(area.value()))
++        return nullptr;
++    tile->m_data.resize(area.value());
++    didAllocateMemory(tile->m_data.size());
++    auto info = SkImageInfo::Make(size.width(), size.height(), kBGRA_8888_SkColorType, kPremul_SkAlphaType, SkColorSpace::MakeSRGB());
++    if (!pixmap.readPixels(info, tile->m_data.mutableSpan().data(), info.minRowBytes(), offset.width(), offset.height()))
++        return nullptr;
++    {
++        Locker locker { tile->m_painting.lock };
++        tile->m_painting.state = PaintingState::Complete;
++    }
++    return RefPtr<CoordinatedTileBuffer> { WTF::move(tile) };
++}
++
++// Hold each recording until its last copy has finished. Queue just one
++// wait on the raster context for the batch, before it can reuse a source
++// texture. With no fences the compositor completes its copies here.
++void CoordinatedAcceleratedTileBuffer::finishRemoteCopiesSummit(const Vector<std::unique_ptr<CoordinatedPlatformLayerBuffer>>& layers)
++{
++    Vector<Ref<SkiaCanvasRasterFrame>> frames;
++    for (auto& layer : layers) {
++        auto* frame = layer->canvasRasterFrameSummit();
++        if (frame && (frames.isEmpty() || frames.last().ptr() != frame))
++            frames.append(Ref { *frame });
++    }
++    if (frames.isEmpty())
++        return;
++    auto fence = GLFence::create(PlatformDisplay::sharedDisplay().glDisplay());
++    if (!fence) {
++        glFinish();
++        return;
++    }
++    SkiaCanvasRasterQueue::dispatch([frames = WTF::move(frames), fence = WTF::move(fence)](GrDirectContext* context) mutable {
++        if (context)
++            fence->serverWait();
++        frames.clear();
++        fence = nullptr;
++    });
++}
++
++// This runs on the compositor's thread in the GPU process. The frame
++// owns the original texture. Each tile gets its own exactly sized copy,
++// just as on the local GPU painting path. No GL names cross the IPC.
++RefPtr<CoordinatedTileBuffer> CoordinatedAcceleratedTileBuffer::copyFromFrameSummit(CoordinatedPlatformLayerBuffer& layer, const IntSize& size, Flags flags, const IntSize& offset, Seconds longest)
++{
++    if (size.isEmpty() || offset.width() < 0 || offset.height() < 0
++        || offset.width() > layer.size().width() - size.width() || offset.height() > layer.size().height() - size.height())
++        return nullptr;
++    RefPtr frame = layer.canvasRasterFrameSummit();
++    if (!frame)
++        return CoordinatedUnacceleratedTileBuffer::copyRemotePixelsSummit(layer, size, flags, offset);
++    std::unique_ptr<GLFence> fence;
++    auto texture = frame->waitForTexture(fence, longest);
++    GrGLTextureInfo info;
++    if (!texture || !texture->isValid() || !GrBackendTextures::GetGLTextureInfo(*texture, &info)
++        || info.fTarget != 0x0DE1 /* GL_TEXTURE_2D */ || !info.fID
++        || offset.width() > texture->width() - size.width() || offset.height() > texture->height() - size.height())
++        return nullptr;
++    if (fence)
++        fence->serverWait();
++
++    Ref tile = adoptRef(*new CoordinatedAcceleratedTileBuffer(size, flags, 0, IsInScrollDirection::No, std::nullopt));
++    OptionSet<BitmapTexture::Flags> textureFlags;
++    if (tile->supportsAlpha())
++        textureFlags.add(BitmapTexture::Flags::SupportsAlpha);
++    tile->m_texture = BitmapTexturePool::singleton().acquireTexture(size, textureFlags);
++    tile->m_texture->copyFromExternalTextureSummit(info.fID, IntSize { texture->width(), texture->height() }, IntRect { { }, size }, offset);
++    {
++        Locker locker { tile->m_painting.lock };
++        tile->m_painting.state = PaintingState::Complete;
++    }
++    return RefPtr<CoordinatedTileBuffer> { WTF::move(tile) };
++}
++#endif
++
+ RefPtr<CoordinatedUnacceleratedTileBuffer> CoordinatedUnacceleratedTileBuffer::createPaintedHaiku(const IntSize& size, Flags flags, std::span<const uint8_t> data, bool isTransparent)
+ {
+     const auto checkedArea = size.area<RecordOverflow>() * 4;
+diff --git a/Source/WebCore/platform/graphics/coordinated/CoordinatedTileBuffer.h b/Source/WebCore/platform/graphics/coordinated/CoordinatedTileBuffer.h
+index a51600f44ef6d98273738dd699f615aa16cab592..b599d8f8541c9f760d0d1c05cf5a15b7dfcd3979 100644
+--- a/Source/WebCore/platform/graphics/coordinated/CoordinatedTileBuffer.h
++++ b/Source/WebCore/platform/graphics/coordinated/CoordinatedTileBuffer.h
+@@ -36,6 +36,9 @@
+ #include <wtf/Lock.h>
+ #include <wtf/Ref.h>
+ #include <wtf/ThreadSafeRefCounted.h>
++#if USE(SUMMIT) && USE(SKIA) && USE(TEXTURE_MAPPER)
++#include <wtf/Seconds.h>
++#endif
+ #include <wtf/Vector.h>
+ 
+ #if USE(SKIA)
+@@ -149,11 +152,36 @@ private:
+     Flags m_flags;
+ };
+ 
++#if USE(SUMMIT) && USE(SKIA) && USE(TEXTURE_MAPPER)
++class ImageBuffer;
++class CoordinatedPlatformLayerBuffer;
++
++// One recording covers the dirty part of a layer. Its proxy belongs
++// to the main thread and must outlive the last tile read in the GPU process.
++class RemoteTileImageSummit final : public ThreadSafeRefCounted<RemoteTileImageSummit, WTF::DestructionThread::Main> {
++public:
++    RemoteTileImageSummit(Ref<ImageBuffer>&&, uint64_t, uint64_t, uint64_t);
++    ~RemoteTileImageSummit();
++    const uint64_t connection;
++    const uint64_t context;
++    const uint64_t version;
++
++private:
++    const Ref<ImageBuffer> m_image;
++};
++#endif
++
+ class CoordinatedUnacceleratedTileBuffer final : public CoordinatedTileBuffer {
+ public:
+     WEBCORE_EXPORT static Ref<CoordinatedTileBuffer> create(const IntSize&, Flags, unsigned distance, IsInScrollDirection, std::optional<uint64_t> renderingUpdateID);
+     WEBCORE_EXPORT virtual ~CoordinatedUnacceleratedTileBuffer();
+ 
++#if USE(SUMMIT) && USE(SKIA) && USE(TEXTURE_MAPPER)
++    static RefPtr<CoordinatedTileBuffer> copyRemotePixelsSummit(const CoordinatedPlatformLayerBuffer&, const IntSize&, Flags, const IntSize&);
++    static Ref<CoordinatedTileBuffer> createRemoteSummit(const IntSize&, Flags, Ref<RemoteTileImageSummit>&&, const IntSize& offset);
++    RemoteTileImageSummit* remoteImageSummit() const LIFETIME_BOUND { return m_remoteImageSummit.get(); }
++    IntSize remoteOffsetSummit() const { return m_remoteOffsetSummit; }
++#endif
+     Vector<unsigned char> takeData();
+     int stride() const { return m_size.width() * 4; }
+ 
+@@ -209,6 +237,10 @@ private:
+     sk_sp<SkSurface> m_surface;
+ #endif
+ #if USE(SUMMIT)
++#if USE(SKIA) && USE(TEXTURE_MAPPER)
++    RefPtr<RemoteTileImageSummit> m_remoteImageSummit;
++    IntSize m_remoteOffsetSummit;
++#endif
+     std::span<const unsigned char> m_remotePixelsSummit;
+     bool m_isTransparent { false };
+ #endif
+@@ -218,6 +250,10 @@ private:
+ class CoordinatedAcceleratedTileBuffer final : public CoordinatedTileBuffer {
+ public:
+ #if USE(TEXTURE_MAPPER)
++#if USE(SUMMIT)
++    WEBCORE_EXPORT static void finishRemoteCopiesSummit(const Vector<std::unique_ptr<CoordinatedPlatformLayerBuffer>>&);
++    WEBCORE_EXPORT static RefPtr<CoordinatedTileBuffer> copyFromFrameSummit(CoordinatedPlatformLayerBuffer&, const IntSize&, Flags, const IntSize&, Seconds);
++#endif
+     // The TextureMapper compositor (air/OS): Skia paints the tile into a texture.
+     WEBCORE_EXPORT static Ref<CoordinatedTileBuffer> create(const IntSize&, Flags, unsigned distance, IsInScrollDirection, std::optional<uint64_t> renderingUpdateID);
+ #else
+diff --git a/Source/WebCore/platform/graphics/coordinated/CoordinatedTileManager.cpp b/Source/WebCore/platform/graphics/coordinated/CoordinatedTileManager.cpp
+index cdad65592bb6dbe88f84468f04e3fea64abecb44..d10006cf7a1e63077b7ef4974076925552b136bb 100644
+--- a/Source/WebCore/platform/graphics/coordinated/CoordinatedTileManager.cpp
++++ b/Source/WebCore/platform/graphics/coordinated/CoordinatedTileManager.cpp
+@@ -44,6 +44,11 @@
+ #if USE(SKIA)
+ #include "SkiaPaintingEngine.h"
+ #include "SkiaRecordingResult.h"
++#if USE(SUMMIT) && USE(TEXTURE_MAPPER)
++#include "CoordinatedPlatformLayerBuffer.h"
++#include "GraphicsLayerContentsDisplayDelegate.h"
++#include "ImageBuffer.h"
++#endif
+ #if USE(SUMMIT)
+ #include <cstdlib>
+ #include <cstring>
+@@ -175,6 +180,34 @@ void CoordinatedTileManager::setThreadSafeGrContextSummit(sk_sp<GrContextThreadS
+ }
+ #endif
+ 
++#if USE(SUMMIT) && USE(TEXTURE_MAPPER)
++RefPtr<RemoteTileImageSummit> CoordinatedTileManager::tryPaintRemoteSummit(const GraphicsLayerCoordinated& layer, const IntRect& rect, bool contentsOpaque, float contentsScale, unsigned dirtyTilesCount)
++{
++    // Keep isolated small tiles on the worker pool. Never paint a
++    // screenful just to change two small areas in opposite corners.
++    if (!m_tileImageFactorySummit || dirtyTilesCount < 2 || rect.isEmpty() || layer.isMaskLayer()
++        || rect.width() > 4096 || rect.height() > 4096)
++        return nullptr;
++    size_t pixels = static_cast<size_t>(rect.width()) * rect.height();
++    if (pixels < 65536 || pixels > 4096 * 1024 || pixels > 256 * 1024ULL * dirtyTilesCount
++        || m_remotePixelsSummit + pixels > 8192 * 1024)
++        return nullptr;
++
++    RefPtr image = m_tileImageFactorySummit(rect.size());
++    if (!image || !image->isRemoteImageBufferProxy() || !image->hasBackend() || image->renderingMode() != RenderingMode::Accelerated)
++        return nullptr;
++    m_remotePixelsSummit += pixels;
++    m_paintingEngine->paintIntoGraphicsContext(layer, image->context(), rect, contentsOpaque, contentsScale);
++    // The remote canvas delegate prepares the first frame on creation.
++    RefPtr delegate = image->layerContentsDisplayDelegate();
++    auto buffer = delegate ? delegate->takeDisplayBuffer() : nullptr;
++    if (!buffer || !buffer->remoteDisplaySummit())
++        return nullptr;
++    auto display = *buffer->remoteDisplaySummit();
++    return adoptRef(*new RemoteTileImageSummit(image.releaseNonNull(), display.connection, display.context, display.version));
++}
++#endif
++
+ Ref<SkiaRecordingResult> CoordinatedTileManager::record(const GraphicsLayerCoordinated& layer, const IntRect& recordRect, bool contentsOpaque, float contentsScale, unsigned dirtyTilesCount)
+ {
+     return m_paintingEngine->record(layer, recordRect, canPerformAcceleratedRendering() ? RenderingMode::Accelerated : RenderingMode::Unaccelerated, contentsOpaque, contentsScale, dirtyTilesCount);
+@@ -327,6 +360,9 @@ void CoordinatedTileManager::paintTaskSummit(PaintingTask&& task)
+ 
+ void CoordinatedTileManager::didFinishRenderingUpdate()
+ {
++#if USE(SUMMIT) && USE(TEXTURE_MAPPER)
++    m_remotePixelsSummit = 0;
++#endif
+     if (!m_paintingTaskQueueNeedsUpdate)
+         return;
+ 
+diff --git a/Source/WebCore/platform/graphics/coordinated/CoordinatedTileManager.h b/Source/WebCore/platform/graphics/coordinated/CoordinatedTileManager.h
+index 78d7682da3fc94da6f95b5391667444d03b56c48..cf7b1ac17ad4be0eacd62731ebaf5ef8824eaf17 100644
+--- a/Source/WebCore/platform/graphics/coordinated/CoordinatedTileManager.h
++++ b/Source/WebCore/platform/graphics/coordinated/CoordinatedTileManager.h
+@@ -37,6 +37,9 @@
+ #include <wtf/TZoneMalloc.h>
+ #include <wtf/Vector.h>
+ #include <wtf/WorkerPool.h>
++#if USE(SUMMIT) && USE(SKIA) && USE(TEXTURE_MAPPER)
++#include <wtf/Function.h>
++#endif
+ 
+ #if USE(SKIA)
+ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
+@@ -52,6 +55,10 @@ class GraphicsLayerCoordinated;
+ #if USE(SKIA)
+ class SkiaPaintingEngine;
+ class SkiaRecordingResult;
++#if USE(SUMMIT) && USE(TEXTURE_MAPPER)
++class RemoteTileImageSummit;
++class ImageBuffer;
++#endif
+ #elif USE(CAIRO)
+ namespace Cairo {
+ class PaintingEngine;
+@@ -83,6 +90,12 @@ public:
+ #endif
+ 
+     void didStartRenderingUpdate(uint64_t renderingUpdateID) { m_currentRenderingUpdate = renderingUpdateID; }
++#if USE(SUMMIT) && USE(TEXTURE_MAPPER)
++    using TileImageFactorySummit = Function<RefPtr<ImageBuffer>(const IntSize&)>;
++    void setTileImageFactorySummit(TileImageFactorySummit&& factory) { m_tileImageFactorySummit = WTF::move(factory); }
++    bool canPaintRemoteSummit() const { return !!m_tileImageFactorySummit; }
++    RefPtr<RemoteTileImageSummit> tryPaintRemoteSummit(const GraphicsLayerCoordinated&, const IntRect&, bool contentsOpaque, float contentsScale, unsigned dirtyTilesCount);
++#endif
+     void didFinishRenderingUpdate();
+     uint64_t currentRenderingUpdate() const { return m_currentRenderingUpdate; }
+ 
+@@ -135,6 +148,10 @@ private:
+     void paintTaskSummit(PaintingTask&&);
+ #endif
+ 
++#if USE(SUMMIT) && USE(TEXTURE_MAPPER)
++    TileImageFactorySummit m_tileImageFactorySummit;
++    size_t m_remotePixelsSummit { 0 };
++#endif
+     const std::unique_ptr<SkiaPaintingEngine> m_paintingEngine;
+     Lock m_paintingTaskQueueLock;
+     Vector<PaintingTask> m_paintingTaskQueue WTF_GUARDED_BY_LOCK(m_paintingTaskQueueLock);
+diff --git a/Source/WebCore/platform/graphics/egl/BitmapTexture.cpp b/Source/WebCore/platform/graphics/egl/BitmapTexture.cpp
+index 28b2bfc5bb36e79a1d007a7ba9f3f5eabae72d92..34f41e893f0707b230b37360799de5bd5dbad1c5 100644
+--- a/Source/WebCore/platform/graphics/egl/BitmapTexture.cpp
++++ b/Source/WebCore/platform/graphics/egl/BitmapTexture.cpp
+@@ -688,8 +688,18 @@ void BitmapTexture::updateContents(GraphicsLayer* sourceLayer, const IntRect& ta
+ 
+ void BitmapTexture::copyFromExternalTexture(GLuint sourceTextureID, const IntRect& targetRect, const IntSize& sourceOffset)
+ {
++#if USE(SUMMIT)
++    copyFromExternalTextureSummit(sourceTextureID, m_size, targetRect, sourceOffset);
++}
++
++void BitmapTexture::copyFromExternalTextureSummit(GLuint sourceTextureID, const IntSize& sourceSize, const IntRect& targetRect, const IntSize& sourceOffset)
++{
++    RELEASE_ASSERT(sourceOffset.width() >= 0 && sourceOffset.width() <= sourceSize.width() - targetRect.width());
++    RELEASE_ASSERT(sourceOffset.height() >= 0 && sourceOffset.height() <= sourceSize.height() - targetRect.height());
++#else
+     RELEASE_ASSERT(sourceOffset.width() + targetRect.width() <= m_size.width());
+     RELEASE_ASSERT(sourceOffset.height() + targetRect.height() <= m_size.height());
++#endif
+ 
+     if (m_pixelFormat != PixelFormat::RGBA8) {
+         // Only allow pixel format changes, if the whole texture content changes.
+diff --git a/Source/WebCore/platform/graphics/egl/BitmapTexture.h b/Source/WebCore/platform/graphics/egl/BitmapTexture.h
+index 8fc81a6b35c5dd0eb7dcf82805413c1223c17337..a19ca7682b9dee36fccf2d3f264d9ee50f11342e 100644
+--- a/Source/WebCore/platform/graphics/egl/BitmapTexture.h
++++ b/Source/WebCore/platform/graphics/egl/BitmapTexture.h
+@@ -160,6 +160,9 @@ public:
+ #endif
+ 
+     void copyFromExternalTexture(unsigned sourceTextureID, const IntRect& targetRect, const IntSize& sourceOffset);
++#if USE(SUMMIT)
++    void copyFromExternalTextureSummit(unsigned, const IntSize& sourceSize, const IntRect& targetRect, const IntSize& sourceOffset);
++#endif
+ 
+ #if USE(SKIA)
+     GrBackendTexture createSkiaBackendTexture() const;
+diff --git a/Source/WebCore/platform/graphics/skia/FontSkia.cpp b/Source/WebCore/platform/graphics/skia/FontSkia.cpp
+index 27c6878d8bf6d98a77eed5fa288f1646dcb305e0..fcf582e1c113557169b27233f7398e8bcbe0653f 100644
+--- a/Source/WebCore/platform/graphics/skia/FontSkia.cpp
++++ b/Source/WebCore/platform/graphics/skia/FontSkia.cpp
+@@ -298,8 +298,10 @@ void FontBase::drawGlyphs(GraphicsContext& graphicsContext, std::span<const Glyp
+     // A context that only records what is painted has no canvas to draw to.
+     if (!graphicsContext.hasPlatformContext())
+         return;
+-#endif
++    auto blob = static_cast<GraphicsContextSkia&>(graphicsContext).canvasTextBlobSummit(*this, glyphs, advances, smoothingMode);
++#else
+     auto blob = buildTextBlob(glyphs, advances, smoothingMode);
++#endif
+     if (!blob)
+         return;
+ 
 diff --git a/Source/WebCore/platform/graphics/skia/GraphicsContextSkia.cpp b/Source/WebCore/platform/graphics/skia/GraphicsContextSkia.cpp
-index 8d8c96d668e34cba38240a878de5ad20ea33e41d..fefbb4347d26e41d2103ba99c5c5072a15e3512e 100644
+index f96a9c68d726948c4783e03bc8543496a2d5ce63..01f5e93a702bad159f121100b234e63ecd99617b 100644
 --- a/Source/WebCore/platform/graphics/skia/GraphicsContextSkia.cpp
 +++ b/Source/WebCore/platform/graphics/skia/GraphicsContextSkia.cpp
-@@ -71,6 +71,9 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
+@@ -31,6 +31,9 @@
+ #include "ColorSpaceSkia.h"
+ #include "FloatRect.h"
+ #include "FloatRoundedRect.h"
++#if USE(SUMMIT)
++#include "FontBase.h"
++#endif
+ #include "FontRenderOptions.h"
+ #include "GLContext.h"
+ #include "ImageBuffer.h"
+@@ -49,6 +52,10 @@
+ #include <cmath>
+ #include <ranges>
+ #if USE(SUMMIT)
++#include <algorithm>
++#include <array>
++#include <mutex>
++#include <wtf/TZoneMallocInlines.h>
+ #include <cstdio>
+ #include <cstdlib>
+ #include <cstring>
+@@ -71,6 +78,12 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
  #include <skia/core/SkRegion.h>
  #include <skia/core/SkSurface.h>
  #include <skia/core/SkTileMode.h>
 +#if USE(SUMMIT)
++#include <skia/core/SkColorSpace.h>
++#include <skia/core/SkFont.h>
++#include <skia/core/SkRSXform.h>
 +#include <skia/core/SkVertices.h>
 +#endif
  #include <skia/effects/SkImageFilters.h>
  #include <skia/gpu/ganesh/SkSurfaceGanesh.h>
  WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
-@@ -782,6 +785,58 @@ void GraphicsContextSkia::drawSkiaRect(const SkRect& boundaries, SkPaint& paint)
+@@ -123,6 +136,85 @@ static void setPaintColor(SkPaint& paint, const Color& color)
+     paint.setColor4f(skColor, skColorSpace.get());
+ }
+ 
++#if USE(SUMMIT)
++// For example, a graph can draw the same numbers at many different
++// positions. Preserve Skia's immutable blob to let its glyph atlas use
++// the same ID. Keep at most one system font on the drawing context.
++// The origin, transform and paint are still applied on every draw.
++struct GraphicsContextSkia::CanvasTextBlobs {
++    WTF_MAKE_STRUCT_TZONE_ALLOCATED(CanvasTextBlobs);
++    static constexpr size_t maxGlyphs = 16;
++
++    struct Entry {
++        sk_sp<SkTextBlob> blob;
++        std::array<GlyphBufferGlyph, maxGlyphs> glyphs;
++        std::array<GlyphBufferAdvance, maxGlyphs> advances;
++        size_t count { 0 };
++    };
++
++    CanvasTextBlobs(const FontBase& source, FontSmoothingMode mode)
++        : font(source.platformData().skFont())
++        , smoothingMode(mode)
++        , antialias(source.allowsAntialiasing())
++    {
++    }
++
++    SkFont font;
++    FontSmoothingMode smoothingMode;
++    bool antialias;
++    std::array<Entry, 128> entries;
++};
++
++WTF_MAKE_TZONE_ALLOCATED_IMPL(GraphicsContextSkia::CanvasTextBlobs);
++
++sk_sp<SkTextBlob> GraphicsContextSkia::canvasTextBlobSummit(const FontBase& font, std::span<const GlyphBufferGlyph> glyphs, std::span<const GlyphBufferAdvance> advances, FontSmoothingMode smoothingMode)
++{
++    auto build = [&] { return font.buildTextBlob(glyphs, advances, smoothingMode); };
++    if (m_renderingPurpose != RenderingPurpose::Canvas || m_renderingMode != RenderingMode::Accelerated)
++        return build();
++    static const bool enabled = [] {
++        const char* value = std::getenv("SUMMIT_CANVAS_TEXT_BLOBS");
++        return value && !std::strcmp(value, "1");
++    }();
++    auto& platform = font.platformData();
++    if (!enabled || glyphs.empty() || glyphs.size() > CanvasTextBlobs::maxGlyphs || glyphs.size() != advances.size()
++        || platform.orientation() != FontOrientation::Horizontal || platform.customPlatformData() || font.origin() != FontOrigin::Local)
++        return build();
++
++    // Avoid allocating a table for a handful of labels or a one-shot
++    // recording. Skip unrelated fonts instead of flushing on fallback.
++    if (!m_canvasTextBlobs) {
++        if (++m_shortTextDraws < 64)
++            return build();
++        m_canvasTextBlobs = makeUnique<CanvasTextBlobs>(font, smoothingMode);
++    }
++    auto& cache = *m_canvasTextBlobs;
++    if (cache.font != platform.skFont() || cache.smoothingMode != smoothingMode || cache.antialias != font.allowsAntialiasing())
++        return build();
++
++    unsigned hash = 0;
++    for (auto glyph : glyphs)
++        hash = 33 * hash + glyph;
++    auto& entry = cache.entries[(hash ^ (hash >> 7)) % cache.entries.size()];
++    if (entry.blob && entry.count == glyphs.size()
++        && std::ranges::equal(glyphs, std::span { entry.glyphs }.first(entry.count))
++        && std::ranges::equal(advances, std::span { entry.advances }.first(entry.count))) {
++        static std::once_flag once;
++        std::call_once(once, [] {
++            if (std::getenv("SUMMIT_CANVAS_TRACE"))
++                WTFLogAlways("Summit canvas: reused a text blob");
++        });
++        return entry.blob;
++    }
++
++    entry.blob = build();
++    entry.count = glyphs.size();
++    memcpySpan(std::span { entry.glyphs }.first(entry.count), glyphs);
++    memcpySpan(std::span { entry.advances }.first(entry.count), advances);
++    return entry.blob;
++}
++#endif
++
+ GraphicsContextSkia::GraphicsContextSkia(SkCanvas& canvas, RenderingMode renderingMode, RenderingPurpose renderingPurpose, CompletionHandler<void()>&& destroyNotify)
+     : m_canvas(canvas)
+     , m_renderingMode(renderingMode)
+@@ -828,6 +920,94 @@ void GraphicsContextSkia::drawSkiaRect(const SkRect& boundaries, SkPaint& paint)
          restoreLayer();
  }
  
 +#if USE(SUMMIT)
++bool GraphicsContextSkia::drawCanvasSpritesSummit(GraphicsContext& context, const NativeImage& image, std::span<const FloatRect> destinations, const FloatRect& source, RasterDrawingOptions options)
++{
++    // drawAtlas uses one source and one paint. Restrict the positions
++    // to integer pixel edges and sample the full image so no sprite can
++    // pick up its neighbours. Keep texture fences on the ordinary path.
++    if (destinations.size() < 8 || destinations.size() > 64 || source.isEmpty() || source != FloatRect { { }, image.size() }
++        || context.renderingMode() != RenderingMode::Accelerated || context.alpha() != 1
++        || context.compositeOperation() != CompositeOperator::SourceOver || context.blendMode() != BlendMode::Normal
++        || options.compositeOperator() != CompositeOperator::SourceOver || options.blendMode() != BlendMode::Normal
++        || options.orientation() != ImageOrientation::Orientation::None || context.hasDropShadow() || context.isInTransparencyLayer()
++        || context.colorSpace() != ColorSpace::SRGB())
++        return false;
++    auto* canvas = context.platformContext();
++    auto pixels = image.platformImage();
++    if (!canvas || canvas->recordingContext() || !canvas->isClipRect() || !canvas->getLocalToDeviceAs3x3().isIdentity()
++        || !pixels || pixels->isTextureBacked() || pixels->isAlphaOnly() || (pixels->colorSpace() && !pixels->colorSpace()->isSRGB()))
++        return false;
++    auto quality = options.interpolationQuality() == InterpolationQuality::Default ? context.imageInterpolationQuality() : options.interpolationQuality();
++    if (quality == InterpolationQuality::High)
++        return false;
++    std::array<SkRSXform, 64> transforms;
++    std::array<SkRect, 64> sources;
++    auto isPixel = [](float value) { return std::abs(value) <= 32768 && std::trunc(value) == value; };
++    for (size_t i = 0; i < destinations.size(); ++i) {
++        auto destination = destinations[i];
++        float scale = destination.width() / source.width();
++        if ((scale != 1 && scale != 0.5f && scale != 2) || destination.height() != scale * source.height()
++            || !isPixel(destination.x()) || !isPixel(destination.y()) || !isPixel(destination.maxX()) || !isPixel(destination.maxY()))
++            return false;
++        transforms[i] = SkRSXform::Make(scale, 0, destination.x(), destination.y());
++        sources[i] = SkRect::MakeWH(source.width(), source.height());
++    }
++    canvas->drawAtlas(pixels.get(), { transforms.data(), destinations.size() }, { sources.data(), destinations.size() }, { }, SkBlendMode::kSrcOver, toSkSamplingOptions(quality), nullptr, nullptr);
++    return true;
++}
++
 +bool GraphicsContextSkia::drawSolidCanvasRectsSummit(GraphicsContext& context, std::span<const FloatRect> rects, std::span<const PackedColor::RGBA> colors)
 +{
 +    // Only opaque solid fills with integral device-pixel edges. Skia
@@ -209,19 +774,42 @@ index 8d8c96d668e34cba38240a878de5ad20ea33e41d..fefbb4347d26e41d2103ba99c5c5072a
  {
      if (!makeGLContextCurrentIfNeeded())
 diff --git a/Source/WebCore/platform/graphics/skia/GraphicsContextSkia.h b/Source/WebCore/platform/graphics/skia/GraphicsContextSkia.h
-index 69d4f07f95743b350784a81eddd9871df7d01a11..6c61603cb5c69ee14f92cee759aef03d7fc28e0d 100644
+index 69d4f07f95743b350784a81eddd9871df7d01a11..3f691e21be7d736bdc532a27448029c0c7b809bd 100644
 --- a/Source/WebCore/platform/graphics/skia/GraphicsContextSkia.h
 +++ b/Source/WebCore/platform/graphics/skia/GraphicsContextSkia.h
-@@ -75,6 +75,9 @@ public:
+@@ -75,6 +75,10 @@ public:
      void setMiterLimit(float) final;
  
      using GraphicsContext::fillRect;
 +#if USE(SUMMIT)
++    static bool drawCanvasSpritesSummit(GraphicsContext&, const NativeImage&, std::span<const FloatRect>, const FloatRect&, RasterDrawingOptions);
 +    static bool drawSolidCanvasRectsSummit(GraphicsContext&, std::span<const FloatRect>, std::span<const PackedColor::RGBA>);
 +#endif
      void fillRect(const FloatRect&, RequiresClipToRect = RequiresClipToRect::Yes) final;
      void fillRect(const FloatRect&, const Color&) final;
      void fillRect(const FloatRect&, const Gradient&, const AffineTransform&, RequiresClipToRect = RequiresClipToRect::Yes) final;
+@@ -128,6 +132,9 @@ public:
+     SkPaint createStrokePaint() const;
+ 
+     void drawSkiaText(const sk_sp<SkTextBlob>&, SkScalar, SkScalar, bool, bool);
++#if USE(SUMMIT)
++    sk_sp<SkTextBlob> canvasTextBlobSummit(const FontBase&, std::span<const GlyphBufferGlyph>, std::span<const GlyphBufferAdvance>, FontSmoothingMode);
++#endif
+ 
+ private:
+     enum class ContextMode : uint8_t {
+@@ -241,6 +248,11 @@ private:
+     };
+     SolidPaintCache m_solidFillPaint;
+     SolidPaintCache m_solidStrokePaint;
++#if USE(SUMMIT)
++    struct CanvasTextBlobs;
++    std::unique_ptr<CanvasTextBlobs> m_canvasTextBlobs;
++    unsigned m_shortTextDraws { 0 };
++#endif
+     sk_sp<GrContextThreadSafeProxy> m_threadSafeGrContext;
+ #if USE(TEXTURE_MAPPER)
+     SkiaImageToFenceMap m_imageToFenceMap;
 diff --git a/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp b/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp
 index a91eced7a86a00b97fec2d60e869ef717748fff7..145ecb2e3ec2407e9ef4c01d15bbefef33197779 100644
 --- a/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp
@@ -470,11 +1058,121 @@ index a315968b6189b0f9a59fcdfa3ffeee426d481a0b..58bb43a64050d2991137b02fa2845b14
  // For new, independent canvases only. An existing surface must always
  // finish its queued work before a synchronous operation can use it.
  bool isStalled();
+diff --git a/Source/WebCore/platform/graphics/skia/SkiaPaintingEngine.h b/Source/WebCore/platform/graphics/skia/SkiaPaintingEngine.h
+index 9de331f8f19f6d4917f966e081812c2bc9034d1c..c131d4db3a113e331302b11bd63e9300ad6b6f09 100644
+--- a/Source/WebCore/platform/graphics/skia/SkiaPaintingEngine.h
++++ b/Source/WebCore/platform/graphics/skia/SkiaPaintingEngine.h
+@@ -97,6 +97,9 @@ public:
+ #endif
+ 
+ private:
++#if USE(SUMMIT) && USE(TEXTURE_MAPPER)
++    friend class CoordinatedTileManager;
++#endif
+     void paintIntoGraphicsContext(const GraphicsLayer&, GraphicsContext&, const IntRect&, bool contentsOpaque, float contentsScale) const;
+     RefPtr<SkiaGPUAtlas> createAtlas(const SkiaImageAtlasLayout&, AtlasUploadCondition&);
+     bool tryReuseCachedAtlases(SkiaRecordingResult&, unsigned fingerprint);
+diff --git a/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedBackingStoreProxyTextureMapper.cpp b/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedBackingStoreProxyTextureMapper.cpp
+index 010fd23d7b7210f87c4c59dab0ca73db74bd7b76..ad91a85662fcaefb862d7096093fa6c57147a592 100644
+--- a/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedBackingStoreProxyTextureMapper.cpp
++++ b/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedBackingStoreProxyTextureMapper.cpp
+@@ -247,6 +247,10 @@ OptionSet<CoordinatedBackingStoreProxy::UpdateResult> CoordinatedBackingStorePro
+     auto& tileManager = layer.tileManager();
+ 
+     IntRect tileDirtyRectUnion;
++#if USE(SUMMIT) && USE(SKIA)
++    IntRect remoteRect;
++    uint64_t dirtyPixels = 0;
++#endif
+     unsigned dirtyTilesCount = 0;
+     HashMap<uint32_t, bool> tilesToUpdateVisibility;
+     for (auto& tile : m_tiles.values()) {
+@@ -256,6 +260,16 @@ OptionSet<CoordinatedBackingStoreProxy::UpdateResult> CoordinatedBackingStorePro
+                 tilesWaitForPainting = true;
+                 continue;
+             }
++#endif
++#if USE(SUMMIT) && USE(SKIA)
++            if (tileManager.canPaintRemoteSummit()) {
++                dirtyPixels += static_cast<uint64_t>(tile.dirtyRect.width()) * tile.dirtyRect.height();
++                remoteRect.unite(tile.rect);
++            }
++            // GPU tiles have RGBA storage. CPU tiles are BGRA. A swap
++            // in either direction has to replace the entire tile.
++            if (tile.paintedRemotelySummit)
++                tile.markDirty();
+ #endif
+             tileDirtyRectUnion.unite(tile.dirtyRect);
+             ++dirtyTilesCount;
+@@ -268,7 +282,16 @@ OptionSet<CoordinatedBackingStoreProxy::UpdateResult> CoordinatedBackingStorePro
+ 
+ #if USE(SKIA)
+         // Record only once the whole layer.
++#if USE(SUMMIT)
++        RefPtr<RemoteTileImageSummit> remoteImage;
++        if (dirtyPixels && dirtyPixels * 4 >= static_cast<uint64_t>(remoteRect.width()) * remoteRect.height())
++            remoteImage = tileManager.tryPaintRemoteSummit(*layer.owner(), remoteRect, contentsOpaque, contentsScale, dirtyTilesCount);
++        RefPtr<SkiaRecordingResult> recording;
++        if (!remoteImage)
++            recording = tileManager.record(*layer.owner(), tileDirtyRectUnion, contentsOpaque, contentsScale, dirtyTilesCount);
++#else
+         auto recording = tileManager.record(*layer.owner(), tileDirtyRectUnion, contentsOpaque, contentsScale, dirtyTilesCount);
++#endif
+ #endif
+ 
+         unsigned dirtyTileIndex = 0;
+@@ -283,13 +306,26 @@ OptionSet<CoordinatedBackingStoreProxy::UpdateResult> CoordinatedBackingStorePro
+             WTFBeginSignpost(this, UpdateTile, "%u/%u, id: %d, rect: %ix%i+%i+%i, dirty: %ix%i+%i+%i", ++dirtyTileIndex, dirtyTilesCount, tile.id,
+                 tile.rect.x(), tile.rect.y(), tile.rect.width(), tile.rect.height(), tile.dirtyRect.x(), tile.dirtyRect.y(), tile.dirtyRect.width(), tile.dirtyRect.height());
+ 
+-#if USE(SKIA) && PLATFORM(HAIKU)
++#if USE(SKIA)
++#if PLATFORM(HAIKU)
+             // A tile in view is painted at distance 0: the composition of the rendering update waits for it.
+             const unsigned distance = paintingDistance(tile);
++#else
++            constexpr unsigned distance = 0;
++#endif
++#if USE(SUMMIT)
++            tile.paintedRemotelySummit = !!remoteImage;
++            if (remoteImage)
++                tile.markDirty();
++            auto buffer = remoteImage
++                ? CoordinatedUnacceleratedTileBuffer::createRemoteSummit(tile.dirtyRect.size(), contentsOpaque ? CoordinatedTileBuffer::NoFlags : CoordinatedTileBuffer::SupportsAlpha, Ref { *remoteImage }, tile.dirtyRect.location() - remoteRect.location())
++                : tileManager.scheduleReplay(*layer.owner(), Ref { *recording }, tile.rect, tile.dirtyRect, distance, false);
++#else
+             auto buffer = tileManager.scheduleReplay(*layer.owner(), recording, tile.rect, tile.dirtyRect, distance, false);
++#endif
++#if PLATFORM(HAIKU)
+             tile.paintingAheadHaiku = distance ? RefPtr { buffer.ptr() } : nullptr;
+-#elif USE(SKIA)
+-            auto buffer = tileManager.scheduleReplay(*layer.owner(), recording, tile.rect, tile.dirtyRect, 0, false);
++#endif
+ #else
+             auto buffer = tileManager.schedulePaint(*layer.owner(), tile.dirtyRect, contentsOpaque, contentsScale);
+ #endif
+diff --git a/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedBackingStoreTile.cpp b/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedBackingStoreTile.cpp
+index 0f2247ace75024201811d7f3a3707e8c11f12977..d14ab8010792728545a574ec80a60689f935cd65 100644
+--- a/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedBackingStoreTile.cpp
++++ b/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedBackingStoreTile.cpp
+@@ -178,10 +178,10 @@ void CoordinatedBackingStoreTile::processPendingUpdates()
+                 if (unscaledTileRect != m_rect) {
+                     m_rect = unscaledTileRect;
+                     m_texture = nullptr;
++                }
+ #if USE(SUMMIT)
+-                    m_isTransparent = false;
++                m_isTransparent = false;
+ #endif
+-                }
+ 
+                 // Fast path: whole tile content changed -- take ownership of the incoming texture, replacing the existing tile buffer (avoiding texture copies).
+                 if (update.sourceRect.size() == update.tileRect.size()) {
 diff --git a/Source/WebKit/GPUProcess/graphics/ImageBufferShareableAllocator.cpp b/Source/WebKit/GPUProcess/graphics/ImageBufferShareableAllocator.cpp
-index 6920d27d8f9c9ee34cb5dc6a28fa9ccbcb7b4b67..0a9f1f7797f0009ce32669853b930716c05ad3fd 100644
+index 6920d27d8f9c9ee34cb5dc6a28fa9ccbcb7b4b67..944646e2a3ad07cee6e1f5cc230c08f2c9afc984 100644
 --- a/Source/WebKit/GPUProcess/graphics/ImageBufferShareableAllocator.cpp
 +++ b/Source/WebKit/GPUProcess/graphics/ImageBufferShareableAllocator.cpp
-@@ -90,8 +90,29 @@ RefPtr<ImageBuffer> ImageBufferShareableAllocator::createImageBuffer(const Float
+@@ -90,8 +90,25 @@ RefPtr<ImageBuffer> ImageBufferShareableAllocator::createImageBuffer(const Float
      return imageBuffer;
  }
  
@@ -490,15 +1188,11 @@ index 6920d27d8f9c9ee34cb5dc6a28fa9ccbcb7b4b67..0a9f1f7797f0009ce32669853b930716
  {
 +#if USE(SUMMIT) && USE(SKIA)
 +    if (m_readbackMemorySummit) {
-+        // Skia writes directly into the reply, never into the next
-+        // request's memory. A smaller read can reuse a larger mapping.
-+        // Keep that case on the normal bounded pixel buffer path.
++        // ShareablePixelBuffer limits Skia to the bytes of this read.
 +        auto length = PixelBuffer::computeBufferSize(format.pixelFormat, size);
 +        if (length.hasOverflowed() || length.value() > m_readbackMemorySummit->size())
 +            return nullptr;
-+        if (length.value() == m_readbackMemorySummit->size())
-+            return adoptRef(new ShareablePixelBuffer(format, size, Ref { *m_readbackMemorySummit }));
-+        return ImageBufferAllocator::createPixelBuffer(format, size);
++        return adoptRef(new ShareablePixelBuffer(format, size, Ref { *m_readbackMemorySummit }));
 +    }
 +#endif
      RefPtr pixelBuffer = ShareablePixelBuffer::tryCreate(format, size);
@@ -875,7 +1569,7 @@ index 0000000000000000000000000000000000000000..c22fed8024123a4b5b8b6a660e47064f
 +
 +#endif // ENABLE(GPU_PROCESS) && PLATFORM(HAIKU)
 diff --git a/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.cpp b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.cpp
-index 0c5c3beacf9daf415d534dd9c2ed9cceb2e957c1..064b6181707285b799eab4129de02de2f717e80a 100644
+index 479efe90b9484a913472b1f6ea51c3121c3801a1..8ec44ddd912d2d51fe318237283615ff1723c6a5 100644
 --- a/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.cpp
 +++ b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.cpp
 @@ -4,6 +4,7 @@
@@ -886,7 +1580,7 @@ index 0c5c3beacf9daf415d534dd9c2ed9cceb2e957c1..064b6181707285b799eab4129de02de2
  #include "CoordinatedLayerCommitCoderHaiku.h"
  #include "Decoder.h"
  #include "DirectPresentHaiku.h"
-@@ -19,6 +20,8 @@
+@@ -22,6 +23,8 @@
  #include <WebCore/CoordinatedPlatformLayer.h>
  #include <WebCore/CoordinatedPlatformLayerBufferNativeImage.h>
  #include <WebCore/CoordinatedPlatformLayerBufferVideoPlanesHaiku.h>
@@ -895,7 +1589,7 @@ index 0c5c3beacf9daf415d534dd9c2ed9cceb2e957c1..064b6181707285b799eab4129de02de2
  #include <WebCore/CoordinatedTileBuffer.h>
  #include <WebCore/Damage.h>
  #include <WebCore/FloatRoundedRect.h>
-@@ -321,6 +324,7 @@ void RemoteCompositorHaiku::workQueueUninitialize()
+@@ -358,6 +361,7 @@ void RemoteCompositorHaiku::workQueueUninitialize()
      m_layers.clear();
      m_animatedClients.clear();
      m_contents.clear();
@@ -903,7 +1597,7 @@ index 0c5c3beacf9daf415d534dd9c2ed9cceb2e957c1..064b6181707285b799eab4129de02de2
      m_backingStores.clear();
      for (auto& target : m_targets.values())
          destroyTargetObjects(*target);
-@@ -512,6 +516,7 @@ bool RemoteCompositorHaiku::applyFrame(std::span<const uint8_t> scene, uint64_t
+@@ -549,6 +553,7 @@ bool RemoteCompositorHaiku::applyFrame(std::span<const uint8_t> scene, uint64_t
      for (auto& id : *removedLayers) {
          m_layers.remove(id);
          m_contents.remove(id);
@@ -911,7 +1605,69 @@ index 0c5c3beacf9daf415d534dd9c2ed9cceb2e957c1..064b6181707285b799eab4129de02de2
          m_backingStores.remove(id);
          m_animatedClients.remove(id);
      }
-@@ -604,11 +609,15 @@ bool RemoteCompositorHaiku::applyFrame(std::span<const uint8_t> scene, uint64_t
+@@ -613,6 +618,16 @@ bool RemoteCompositorHaiku::applyFrame(std::span<const uint8_t> scene, uint64_t
+                 tile->finishRemoteUploadSummit();
+         }
+     });
++    // A single deadline for all recordings, including the first
++    // creation of the Skia context. Never reuse a previous tile frame.
++    auto tileDeadline = MonotonicTime::now() + 2_s;
++    Vector<std::unique_ptr<CoordinatedPlatformLayerBuffer>> tileFrames;
++    auto finishCopies = makeScopeExit([&] {
++        if (!tileFrames.isEmpty())
++            CoordinatedAcceleratedTileBuffer::finishRemoteCopiesSummit(tileFrames);
++    });
++    size_t remoteTilePixels = 0;
++    unsigned remoteSoftwareTiles = 0;
+     auto tileCount = decoder.decode<uint64_t>();
+     if (!tileCount)
+         REJECT_FRAME();
+@@ -623,6 +638,36 @@ bool RemoteCompositorHaiku::applyFrame(std::span<const uint8_t> scene, uint64_t
+         auto offset = decoder.decode<uint64_t>();
+         if (!size || !supportsAlpha || !isTransparent || !offset)
+             REJECT_FRAME();
++        if (*offset == std::numeric_limits<uint64_t>::max()) {
++            auto canvas = decoder.decode<uint64_t>();
++            auto version = decoder.decode<uint64_t>();
++            auto origin = decoder.decode<IntSize>();
++            if (!canvas || !*canvas || !version || !*version || !origin || *isTransparent
++                || size->isEmpty() || size->width() > 4096 || size->height() > 4096
++                || origin->width() < 0 || origin->width() > 4096 - size->width()
++                || origin->height() < 0 || origin->height() > 4096 - size->height())
++                REJECT_FRAME();
++            remoteTilePixels += static_cast<size_t>(size->width()) * size->height();
++            if (remoteTilePixels > 16 * 1024 * 1024 || tileFrames.size() >= 4096)
++                REJECT_FRAME();
++            bool isCurrent = false;
++            auto layer = RemoteCanvasHaiku::takeDisplay(m_webProcessID, *canvas, *version, std::max(0_s, tileDeadline - MonotonicTime::now()), isCurrent);
++            RefPtr<CoordinatedTileBuffer> tile;
++            if (layer && isCurrent)
++                tile = CoordinatedAcceleratedTileBuffer::copyFromFrameSummit(*layer, *size, *supportsAlpha ? CoordinatedTileBuffer::SupportsAlpha : CoordinatedTileBuffer::NoFlags, *origin, std::max(0_s, tileDeadline - MonotonicTime::now()));
++            if (!tile) {
++                // A lost context or missed deadline forces a full CPU
++                // repaint through the usual compositor recovery path.
++                WTFLogAlways("Summit remote tiles: missed image, repainting");
++                m_tilePaintingFailed = true;
++                return true;
++            }
++            if (!tile->isBackedByOpenGL())
++                ++remoteSoftwareTiles;
++            tileFrames.append(WTF::move(layer));
++            handles.tileBuffers.append(WTF::move(tile));
++            continue;
++        }
+         auto bytes = pixelsAt(*offset, *size);
+         if (bytes.empty()) {
+             handles.tileBuffers.append(nullptr);
+@@ -638,14 +683,23 @@ bool RemoteCompositorHaiku::applyFrame(std::span<const uint8_t> scene, uint64_t
+         handles.tileBuffers.append(WTF::move(tile));
+     }
+ 
++    if (!tileFrames.isEmpty()) {
++        if (const char* trace = std::getenv("SUMMIT_GPU_DISPLAY_TRACE"); trace && !std::strcmp(trace, "1"))
++            WTFLogAlways("Summit GPU process: painted %zu remote tiles (%zu pixels, %u software)", tileFrames.size(), remoteTilePixels, remoteSoftwareTiles);
++    }
++
      auto contentsCount = decoder.decode<uint64_t>();
      if (!contentsCount)
          REJECT_FRAME();
@@ -920,37 +1676,66 @@ index 0c5c3beacf9daf415d534dd9c2ed9cceb2e957c1..064b6181707285b799eab4129de02de2
      for (uint64_t i = 0; i < *contentsCount; ++i) {
          auto owner = decoder.decode<PlatformLayerIdentifier>();
          auto kind = decoder.decode<uint8_t>();
-         if (!owner || !kind || *kind > 4)
+         if (!owner || !kind || *kind > 5)
              REJECT_FRAME();
 +        if (*kind != 1)
 +            m_lateCanvases.remove(*owner);
          if (!*kind) {
              m_contents.remove(*owner);
              handles.contentsLayers.append(nullptr);
-@@ -620,13 +629,20 @@ bool RemoteCompositorHaiku::applyFrame(std::span<const uint8_t> scene, uint64_t
+@@ -657,28 +711,36 @@ bool RemoteCompositorHaiku::applyFrame(std::span<const uint8_t> scene, uint64_t
              continue;
          }
-         if (*kind == 3) {
--            // A WebGL frame of this process's, by identifier (step 4).
-+            // A frame of this process's, by identifier: a WebGL context's
-+            // (step 4), or a 2D canvas's (step 5).
+         if (*kind == 3 || *kind == 5) {
+-            // A WebGL or WebGPU frame of this process, by identifier.
++            // A WebGL, WebGPU or 2D canvas frame of this process, by identifier.
              auto context = decoder.decode<uint64_t>();
              auto version = decoder.decode<uint64_t>();
              if (!context || !version)
                  REJECT_FRAME();
              std::unique_ptr<CoordinatedPlatformLayerBuffer> buffer;
--            if (RefPtr bitmap = webGLDisplayHaiku(m_webProcessID, *context, *version)) {
-+            if (*context & RemoteDisplayIsCanvas) {
+-            auto source = *kind == 5 ? DisplaySource::WebGPU : DisplaySource::WebGL;
+-            auto frame = canvasDisplayHaiku(source, m_webProcessID, *context, *version);
+-            if (frame.bitmap && source == DisplaySource::WebGPU) {
+-                static std::once_flag once;
+-                std::call_once(once, [] {
+-                    if (const char* trace = std::getenv("SUMMIT_GPU_DISPLAY_TRACE"); trace && !std::strcmp(trace, "1"))
+-                        WTFLogAlways("Summit WebGPU: composited the frame by identifier");
+-                });
+-            }
++            if (*kind == 3 && (*context & RemoteDisplayIsCanvas)) {
 +                bool isCurrent = false;
 +                const auto canvas = *context & ~RemoteDisplayIsCanvas;
 +                buffer = RemoteCanvasHaiku::takeDisplay(m_webProcessID, canvas, *version, std::max(0_s, latestCanvas - MonotonicTime::now()), isCurrent);
 +                if (!isCurrent)
 +                    m_lateCanvases.set(*owner, LateCanvas { canvas, *version, MonotonicTime::now() + 60_s });
-+            } else if (RefPtr bitmap = webGLDisplayHaiku(m_webProcessID, *context, *version)) {
-                 if (RefPtr image = bitmap->createNativeImage())
-                     buffer = CoordinatedPlatformLayerBufferNativeImage::create(image.releaseNonNull(), nullptr);
++            } else {
++                auto source = *kind == 5 ? DisplaySource::WebGPU : DisplaySource::WebGL;
++                auto frame = canvasDisplayHaiku(source, m_webProcessID, *context, *version);
++                if (frame.bitmap && source == DisplaySource::WebGPU) {
++                    static std::once_flag once;
++                    std::call_once(once, [] {
++                        if (const char* trace = std::getenv("SUMMIT_GPU_DISPLAY_TRACE"); trace && !std::strcmp(trace, "1"))
++                            WTFLogAlways("Summit WebGPU: composited the frame by identifier");
++                    });
++                }
+ #if ENABLE(WEBGL) && USE(LIBEPOXY) && !USE(GBM)
+-            if (frame.image)
+-                buffer = frame.image->createBuffer(*m_textureMapper);
++                if (frame.image)
++                    buffer = frame.image->createBuffer(*m_textureMapper);
+ #endif
+-            if (!buffer && frame.bitmap) {
+-                if (RefPtr image = frame.bitmap->createNativeImage())
+-                    buffer = CoordinatedPlatformLayerBufferNativeImage::create(image.releaseNonNull(), nullptr);
++                if (!buffer && frame.bitmap) {
++                    if (RefPtr image = frame.bitmap->createNativeImage())
++                        buffer = CoordinatedPlatformLayerBufferNativeImage::create(image.releaseNonNull(), nullptr);
++                }
              }
-@@ -818,6 +834,34 @@ bool RemoteCompositorHaiku::readBack(Target& target, const std::optional<Damage>
+             if (!buffer) {
+                 // Its context was lost before the frame was asked for: the
+@@ -905,6 +967,34 @@ bool RemoteCompositorHaiku::readBack(Target& target, const std::optional<Damage>
      return true;
  }
  
@@ -985,7 +1770,68 @@ index 0c5c3beacf9daf415d534dd9c2ed9cceb2e957c1..064b6181707285b799eab4129de02de2
  auto RemoteCompositorHaiku::takeAnimatedTransforms() -> AnimatedTransforms
  {
      AnimatedTransforms transforms;
-@@ -886,6 +930,7 @@ void RemoteCompositorHaiku::composite(uint64_t targetID, IntSize viewportSize, f
+@@ -915,18 +1005,18 @@ auto RemoteCompositorHaiku::takeAnimatedTransforms() -> AnimatedTransforms
+     return transforms;
+ }
+ 
+-void RemoteCompositorHaiku::compositeWithoutHandles(uint64_t targetID, IntSize viewportSize, float deviceScaleFactor, Color clearColor, uint8_t options, Vector<uint8_t>&& scene, uint64_t commitCount, Vector<uint8_t>&& commits, CompletionHandler<void(bool, bool, uint64_t, bool, uint64_t, Vector<IntRect>&&, AnimatedTransforms&&)>&& completionHandler)
++void RemoteCompositorHaiku::compositeWithoutHandles(uint64_t targetID, IntSize viewportSize, float deviceScaleFactor, Color clearColor, uint8_t options, Vector<uint8_t>&& scene, uint64_t commitCount, Vector<uint8_t>&& commits, CompletionHandler<void(bool, bool, uint64_t, bool, uint64_t, Vector<IntRect>&&, AnimatedTransforms&&, bool)>&& completionHandler)
+ {
+     composite(targetID, viewportSize, deviceScaleFactor, clearColor, options, WTF::move(scene), commitCount, WTF::move(commits), std::nullopt, std::nullopt, WTF::move(completionHandler));
+ }
+ 
+-void RemoteCompositorHaiku::composite(uint64_t targetID, IntSize viewportSize, float deviceScaleFactor, Color clearColor, uint8_t options, Vector<uint8_t>&& scene, uint64_t commitCount, Vector<uint8_t>&& commits, std::optional<SharedMemory::Handle>&& pixelsHandle, std::optional<SharedMemory::Handle>&& videoHandle, CompletionHandler<void(bool, bool, uint64_t, bool, uint64_t, Vector<IntRect>&&, AnimatedTransforms&&)>&& completionHandler)
++void RemoteCompositorHaiku::composite(uint64_t targetID, IntSize viewportSize, float deviceScaleFactor, Color clearColor, uint8_t options, Vector<uint8_t>&& scene, uint64_t commitCount, Vector<uint8_t>&& commits, std::optional<SharedMemory::Handle>&& pixelsHandle, std::optional<SharedMemory::Handle>&& videoHandle, CompletionHandler<void(bool, bool, uint64_t, bool, uint64_t, Vector<IntRect>&&, AnimatedTransforms&&, bool)>&& completionHandler)
+ {
+     auto startedAt = MonotonicTime::now();
+     auto* target = m_targets.get(targetID);
+     if (!target || !(deviceScaleFactor > 0 && deviceScaleFactor <= 16))
+         WTFLogAlways("Summit GPU compositor: refused a frame for target %llu (%s), scale %.2f", static_cast<unsigned long long>(targetID), target ? "known" : "unknown", deviceScaleFactor);
+-    MESSAGE_CHECK_COMPLETION(target && deviceScaleFactor > 0 && deviceScaleFactor <= 16, completionHandler(false, false, 0, false, 0, { }, { }));
++    MESSAGE_CHECK_COMPLETION(target && deviceScaleFactor > 0 && deviceScaleFactor <= 16, completionHandler(false, false, 0, false, 0, { }, { }, false));
+     // Also for a frame that is not drawn: the web process sends it once.
+     if (options & RemoteCompositeReleasesVideoMemory)
+         m_videoMemory = nullptr;
+@@ -934,12 +1024,12 @@ void RemoteCompositorHaiku::composite(uint64_t targetID, IntSize viewportSize, f
+         m_videoMemory = SharedMemory::map(WTF::move(*videoHandle), SharedMemory::Protection::ReadOnly);
+         if (!m_videoMemory)
+             WTFLogAlways("Summit GPU compositor: refused a frame whose video memory did not map");
+-        MESSAGE_CHECK_COMPLETION(m_videoMemory, completionHandler(false, false, 0, false, 0, { }, { }));
++        MESSAGE_CHECK_COMPLETION(m_videoMemory, completionHandler(false, false, 0, false, 0, { }, { }, false));
+     }
+ 
+     testContextLoss(false);
+     if (!makeContextCurrent())
+-        return completionHandler(false, false, 0, false, 0, { }, { });
++        return completionHandler(false, false, 0, false, 0, { }, { }, false);
+ 
+     bool keepMemory = options & RemoteCompositeKeepsTileMemory;
+     if (!keepMemory || pixelsHandle)
+@@ -949,10 +1039,10 @@ void RemoteCompositorHaiku::composite(uint64_t targetID, IntSize viewportSize, f
+         pixels = SharedMemory::map(WTF::move(*pixelsHandle), SharedMemory::Protection::ReadOnly);
+         if (!pixels)
+             WTFLogAlways("Summit GPU compositor: refused a frame whose pixels did not map");
+-        MESSAGE_CHECK_COMPLETION(pixels, completionHandler(false, false, 0, false, 0, { }, { }));
++        MESSAGE_CHECK_COMPLETION(pixels, completionHandler(false, false, 0, false, 0, { }, { }, false));
+     }
+     if (keepMemory) {
+-        MESSAGE_CHECK_COMPLETION(pixels && pixels->size() <= maximumReusableTileBytes, completionHandler(false, false, 0, false, 0, { }, { }));
++        MESSAGE_CHECK_COMPLETION(pixels && pixels->size() <= maximumReusableTileBytes, completionHandler(false, false, 0, false, 0, { }, { }, false));
+         m_tileMemory = pixels;
+     }
+ 
+@@ -971,13 +1061,17 @@ void RemoteCompositorHaiku::composite(uint64_t targetID, IntSize viewportSize, f
+     // Every tile in the frame is uploaded: the web process paced the frame.
+     CoordinatedBackingStore::setUploadDeadlineHaiku(0);
+     CoordinatedBackingStore::setViewportHaiku(IntRect({ }, viewportSize));
+-    MESSAGE_CHECK_COMPLETION(applyFrame(scene.span(), commitCount, commits.span(), pixels ? pixels->span() : std::span<const uint8_t> { }), completionHandler(false, false, 0, false, 0, { }, { }));
++    MESSAGE_CHECK_COMPLETION(applyFrame(scene.span(), commitCount, commits.span(), pixels ? pixels->span() : std::span<const uint8_t> { }), completionHandler(false, false, 0, false, 0, { }, { }, false));
++
++    if (std::exchange(m_tilePaintingFailed, false))
++        return completionHandler(false, false, 0, false, 0, { }, { }, true);
+ 
+     auto size = target->size;
+     glBindFramebuffer(GL_FRAMEBUFFER, target->framebuffer);
      glViewport(0, 0, size.width(), size.height());
      glDisable(GL_SCISSOR_TEST);
  
@@ -993,7 +1839,7 @@ index 0c5c3beacf9daf415d534dd9c2ed9cceb2e957c1..064b6181707285b799eab4129de02de2
      bool hasRunningAnimations = false;
      std::optional<Damage> frameDamage;
      auto root = m_rootLayerID ? m_layers.find(*m_rootLayerID) : m_layers.end();
-@@ -895,8 +940,12 @@ void RemoteCompositorHaiku::composite(uint64_t targetID, IntSize viewportSize, f
+@@ -987,8 +1081,12 @@ void RemoteCompositorHaiku::composite(uint64_t targetID, IntSize viewportSize, f
          matrix.scale(deviceScaleFactor);
          if (rootLayer.transform() != matrix)
              rootLayer.setTransform(matrix);
@@ -1007,7 +1853,7 @@ index 0c5c3beacf9daf415d534dd9c2ed9cceb2e957c1..064b6181707285b799eab4129de02de2
          m_textureMapper->beginPainting(TextureMapper::FlipY::Yes);
          const FloatRect wholeRect { { }, size };
          m_textureMapper->beginClip(TransformationMatrix(), FloatRoundedRect(wholeRect));
-@@ -904,7 +953,7 @@ void RemoteCompositorHaiku::composite(uint64_t targetID, IntSize viewportSize, f
+@@ -996,7 +1094,7 @@ void RemoteCompositorHaiku::composite(uint64_t targetID, IntSize viewportSize, f
          if (m_propagatesDamage) {
              Damage damage(size, (options & RemoteCompositeUnifiedDamage) ? Damage::Mode::BoundingBox : Damage::Mode::Rectangles);
              rootLayer.collectDamage(*m_textureMapper, damage);
@@ -1016,11 +1862,40 @@ index 0c5c3beacf9daf415d534dd9c2ed9cceb2e957c1..064b6181707285b799eab4129de02de2
                  damage = Damage(size, Damage::Mode::Full);
              TextureMapperLayer::noteFrameDamageHaiku(&damage);
              for (auto& other : m_targets.values()) {
+@@ -1079,8 +1177,8 @@ void RemoteCompositorHaiku::composite(uint64_t targetID, IntSize viewportSize, f
+     }
+     testContextLoss(true);
+     if (checkForContextLoss())
+-        return completionHandler(false, false, 0, false, 0, { }, { });
+-    completionHandler(true, hasRunningAnimations, (MonotonicTime::now() - startedAt).microsecondsAs<uint64_t>(), presentedDirectly, presentSequence, WTF::move(damageRects), takeAnimatedTransforms());
++        return completionHandler(false, false, 0, false, 0, { }, { }, false);
++    completionHandler(true, hasRunningAnimations, (MonotonicTime::now() - startedAt).microsecondsAs<uint64_t>(), presentedDirectly, presentSequence, WTF::move(damageRects), takeAnimatedTransforms(), false);
+ }
+ 
+ } // namespace WebKit
 diff --git a/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.h b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.h
-index 399237d3b56c93130a38dbcbfd52de8c5d0ce04f..eee127432b6c4e1778dbcd3d02e5918230d0708c 100644
+index 8178e6235acabf6416169c3e818133a0d556e186..8b69365997d7c9571a53ae8998399aeed63f9df8 100644
 --- a/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.h
 +++ b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.h
-@@ -102,6 +102,7 @@ private:
+@@ -82,8 +82,8 @@ private:
+     void createTarget(uint64_t targetID, WebCore::IntSize, int32_t area, uint32_t bytesPerRow, CompletionHandler<void(bool)>&&);
+     void destroyTarget(uint64_t targetID);
+     using AnimatedTransforms = Vector<std::pair<WebCore::PlatformLayerIdentifier, WebCore::TransformationMatrix>>;
+-    void composite(uint64_t targetID, WebCore::IntSize viewportSize, float deviceScaleFactor, WebCore::Color clearColor, uint8_t options, Vector<uint8_t>&& scene, uint64_t commitCount, Vector<uint8_t>&& commits, std::optional<WebCore::SharedMemory::Handle>&& pixels, std::optional<WebCore::SharedMemory::Handle>&& videoMemory, CompletionHandler<void(bool, bool, uint64_t, bool, uint64_t, Vector<WebCore::IntRect>&&, AnimatedTransforms&&)>&&);
+-    void compositeWithoutHandles(uint64_t targetID, WebCore::IntSize viewportSize, float deviceScaleFactor, WebCore::Color clearColor, uint8_t options, Vector<uint8_t>&& scene, uint64_t commitCount, Vector<uint8_t>&& commits, CompletionHandler<void(bool, bool, uint64_t, bool, uint64_t, Vector<WebCore::IntRect>&&, AnimatedTransforms&&)>&&);
++    void composite(uint64_t targetID, WebCore::IntSize viewportSize, float deviceScaleFactor, WebCore::Color clearColor, uint8_t options, Vector<uint8_t>&& scene, uint64_t commitCount, Vector<uint8_t>&& commits, std::optional<WebCore::SharedMemory::Handle>&& pixels, std::optional<WebCore::SharedMemory::Handle>&& videoMemory, CompletionHandler<void(bool, bool, uint64_t, bool, uint64_t, Vector<WebCore::IntRect>&&, AnimatedTransforms&&, bool)>&&);
++    void compositeWithoutHandles(uint64_t targetID, WebCore::IntSize viewportSize, float deviceScaleFactor, WebCore::Color clearColor, uint8_t options, Vector<uint8_t>&& scene, uint64_t commitCount, Vector<uint8_t>&& commits, CompletionHandler<void(bool, bool, uint64_t, bool, uint64_t, Vector<WebCore::IntRect>&&, AnimatedTransforms&&, bool)>&&);
+     void setDirectPresentTarget(int32_t area);
+     // Answers once the copy of a frame presented directly is in the screen.
+     void waitForDirectCopy(uint64_t presentSequence, CompletionHandler<void()>&&);
+@@ -100,12 +100,14 @@ private:
+     struct Target;
+     void destroyTargetObjects(Target&);
+     WebCore::TextureMapperLayer& ensureLayer(WebCore::PlatformLayerIdentifier);
++    bool m_tilePaintingFailed { false };
+     bool applyFrame(std::span<const uint8_t> scene, uint64_t commitCount, std::span<const uint8_t> commits, std::span<const uint8_t> pixels);
+     void processPendingBackingStoreUpdates();
+     void setPropagatesDamage(bool);
      void damageAllTargets();
      bool readBack(Target&, const std::optional<WebCore::Damage>&);
      AnimatedTransforms takeAnimatedTransforms();
@@ -1028,7 +1903,7 @@ index 399237d3b56c93130a38dbcbfd52de8c5d0ce04f..eee127432b6c4e1778dbcd3d02e59182
  
      ThreadSafeWeakPtr<GPUConnectionToWebProcess> m_gpuConnectionToWebProcess;
      const RemoteCompositorHaikuIdentifier m_identifier;
-@@ -118,6 +119,12 @@ private:
+@@ -122,6 +124,12 @@ private:
      HashMap<WebCore::PlatformLayerIdentifier, std::unique_ptr<WebCore::TextureMapperLayer>> m_layers;
      HashMap<WebCore::PlatformLayerIdentifier, RefPtr<WebCore::CoordinatedBackingStore>> m_backingStores;
      HashMap<WebCore::PlatformLayerIdentifier, std::unique_ptr<WebCore::CoordinatedPlatformLayerBuffer>> m_contents;
@@ -1041,8 +1916,23 @@ index 399237d3b56c93130a38dbcbfd52de8c5d0ce04f..eee127432b6c4e1778dbcd3d02e59182
      HashMap<uint64_t, std::unique_ptr<Target>> m_targets;
      // Where the web process puts the planes of video pictures. It writes the
      // next ones there once a frame is answered: nothing may point into it
+diff --git a/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.messages.in b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.messages.in
+index ffffc3e626fe4618908848bf75e64e4544371cf7..4c2c34055c3ab222cbaa2cfbe70d35fe3fc9c477 100644
+--- a/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.messages.in
++++ b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.messages.in
+@@ -10,8 +10,8 @@
+ messages -> RemoteCompositorHaiku Stream {
+     void CreateTarget(uint64_t targetID, WebCore::IntSize size, int32_t area, uint32_t bytesPerRow) -> (bool created) Synchronous
+     void DestroyTarget(uint64_t targetID)
+-    void Composite(uint64_t targetID, WebCore::IntSize viewportSize, float deviceScaleFactor, WebCore::Color clearColor, uint8_t options, Vector<uint8_t> scene, uint64_t commitCount, Vector<uint8_t> commits, std::optional<WebCore::SharedMemory::Handle> pixels, std::optional<WebCore::SharedMemory::Handle> videoMemory) -> (bool drawn, bool hasRunningAnimations, uint64_t compositeMicroseconds, bool presentedDirectly, uint64_t presentSequence, Vector<WebCore::IntRect> damage, Vector<std::pair<WebCore::PlatformLayerIdentifier, WebCore::TransformationMatrix>> animatedTransforms) Synchronous NotStreamEncodable
+-    void CompositeWithoutHandles(uint64_t targetID, WebCore::IntSize viewportSize, float deviceScaleFactor, WebCore::Color clearColor, uint8_t options, Vector<uint8_t> scene, uint64_t commitCount, Vector<uint8_t> commits) -> (bool drawn, bool hasRunningAnimations, uint64_t compositeMicroseconds, bool presentedDirectly, uint64_t presentSequence, Vector<WebCore::IntRect> damage, Vector<std::pair<WebCore::PlatformLayerIdentifier, WebCore::TransformationMatrix>> animatedTransforms) Synchronous
++    void Composite(uint64_t targetID, WebCore::IntSize viewportSize, float deviceScaleFactor, WebCore::Color clearColor, uint8_t options, Vector<uint8_t> scene, uint64_t commitCount, Vector<uint8_t> commits, std::optional<WebCore::SharedMemory::Handle> pixels, std::optional<WebCore::SharedMemory::Handle> videoMemory) -> (bool drawn, bool hasRunningAnimations, uint64_t compositeMicroseconds, bool presentedDirectly, uint64_t presentSequence, Vector<WebCore::IntRect> damage, Vector<std::pair<WebCore::PlatformLayerIdentifier, WebCore::TransformationMatrix>> animatedTransforms, bool missedTile) Synchronous NotStreamEncodable
++    void CompositeWithoutHandles(uint64_t targetID, WebCore::IntSize viewportSize, float deviceScaleFactor, WebCore::Color clearColor, uint8_t options, Vector<uint8_t> scene, uint64_t commitCount, Vector<uint8_t> commits) -> (bool drawn, bool hasRunningAnimations, uint64_t compositeMicroseconds, bool presentedDirectly, uint64_t presentSequence, Vector<WebCore::IntRect> damage, Vector<std::pair<WebCore::PlatformLayerIdentifier, WebCore::TransformationMatrix>> animatedTransforms, bool missedTile) Synchronous
+     void SetDirectPresentTarget(int32_t area)
+     void WaitForDirectCopy(uint64_t presentSequence) -> ()
+     void SetScanTiming(int64_t scanStart, int64_t period, WebCore::IntRect output, uint32_t flags, double totalLinesRatio)
 diff --git a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContext.cpp b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContext.cpp
-index fef7f7121dce1fa2fcf052f7923fa1ea2a6f99f6..d72a288649a75cb9a22ee2a1293c5757de65043e 100644
+index fef7f7121dce1fa2fcf052f7923fa1ea2a6f99f6..d45614c49f4dec18042af527983ab50a4c5800e4 100644
 --- a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContext.cpp
 +++ b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContext.cpp
 @@ -42,6 +42,12 @@
@@ -1058,7 +1948,160 @@ index fef7f7121dce1fa2fcf052f7923fa1ea2a6f99f6..d72a288649a75cb9a22ee2a1293c5757
  #include <WebCore/SVGFilterRenderer.h>
  #include <wtf/URL.h>
  
-@@ -454,6 +460,17 @@ void RemoteGraphicsContext::drawNativeImage(RenderingResourceIdentifier imageIde
+@@ -104,6 +110,10 @@ std::optional<SourceImage> RemoteGraphicsContext::sourceImage(RenderingResourceI
+ void RemoteGraphicsContext::save()
+ {
+     context().save();
++#if USE(SUMMIT) && USE(SKIA)
++    if (m_clippedDepthSummit)
++        ++m_clippedDepthSummit;
++#endif
+ }
+ 
+ void RemoteGraphicsContext::restore()
+@@ -113,6 +123,10 @@ void RemoteGraphicsContext::restore()
+     if (!context().stackSize())
+         return;
+     MESSAGE_CHECK(context().restore());
++#if USE(SUMMIT) && USE(SKIA)
++    if (m_clippedDepthSummit)
++        --m_clippedDepthSummit;
++#endif
+ }
+ 
+ void RemoteGraphicsContext::translate(float x, float y)
+@@ -307,26 +321,41 @@ void RemoteGraphicsContext::setMiterLimit(float limit)
+ 
+ void RemoteGraphicsContext::clip(const FloatRect& rect)
+ {
++#if USE(SUMMIT) && USE(SKIA)
++    noteClipSummit();
++#endif
+     context().clip(rect);
+ }
+ 
+ void RemoteGraphicsContext::clipRoundedRect(const FloatRoundedRect& rect)
+ {
++#if USE(SUMMIT) && USE(SKIA)
++    noteClipSummit();
++#endif
+     context().clipRoundedRect(rect);
+ }
+ 
+ void RemoteGraphicsContext::clipOut(const FloatRect& rect)
+ {
++#if USE(SUMMIT) && USE(SKIA)
++    noteClipSummit();
++#endif
+     context().clipOut(rect);
+ }
+ 
+ void RemoteGraphicsContext::clipOutRoundedRect(const FloatRoundedRect& rect)
+ {
++#if USE(SUMMIT) && USE(SKIA)
++    noteClipSummit();
++#endif
+     context().clipOutRoundedRect(rect);
+ }
+ 
+ void RemoteGraphicsContext::clipToNativeImage(RenderingResourceIdentifier imageIdentifier, const FloatRect& destinationRect)
+ {
++#if USE(SUMMIT) && USE(SKIA)
++    noteClipSummit();
++#endif
+     RefPtr image = resourceCache().cachedNativeImage(imageIdentifier);
+     MESSAGE_CHECK(image);
+     context().clipToNativeImage(*image, destinationRect);
+@@ -334,16 +363,25 @@ void RemoteGraphicsContext::clipToNativeImage(RenderingResourceIdentifier imageI
+ 
+ void RemoteGraphicsContext::clipOutToPath(const Path& path)
+ {
++#if USE(SUMMIT) && USE(SKIA)
++    noteClipSummit();
++#endif
+     context().clipOut(path);
+ }
+ 
+ void RemoteGraphicsContext::clipPath(const Path& path, WindRule rule)
+ {
++#if USE(SUMMIT) && USE(SKIA)
++    noteClipSummit();
++#endif
+     context().clipPath(path, rule);
+ }
+ 
+ void RemoteGraphicsContext::clipCachedPath(RemotePathImplIdentifier identifier, WebCore::WindRule rule)
+ {
++#if USE(SUMMIT) && USE(SKIA)
++    noteClipSummit();
++#endif
+     RefPtr pathImpl = resourceCache().cachedPathImpl(identifier);
+     MESSAGE_CHECK(pathImpl);
+ 
+@@ -353,11 +391,17 @@ void RemoteGraphicsContext::clipCachedPath(RemotePathImplIdentifier identifier,
+ 
+ void RemoteGraphicsContext::clipTransformedPath(const AffineTransform& pathTransform, const Path& path, WindRule rule)
+ {
++#if USE(SUMMIT) && USE(SKIA)
++    noteClipSummit();
++#endif
+     context().clipTransformedPath(pathTransform, path, rule);
+ }
+ 
+ void RemoteGraphicsContext::clipTransformedCachedPath(const AffineTransform& pathTransform, RemotePathImplIdentifier identifier, WebCore::WindRule rule)
+ {
++#if USE(SUMMIT) && USE(SKIA)
++    noteClipSummit();
++#endif
+     RefPtr pathImpl = resourceCache().cachedPathImpl(identifier);
+     MESSAGE_CHECK(pathImpl);
+ 
+@@ -423,6 +467,44 @@ void RemoteGraphicsContext::drawFilteredImageBuffer(std::optional<RenderingResou
+     drawFilteredImageBufferInternal(sourceImageIdentifier, sourceImageRect, *cachedSVGFilter, results);
+ }
+ 
++#if USE(SUMMIT) && USE(SKIA)
++void RemoteGraphicsContext::drawGlyphRuns(RenderingResourceIdentifier fontIdentifier, IPC::ArrayReferenceTuple<GlyphBufferGlyph, FloatSize> glyphsAdvances, std::span<const uint16_t> lengths, std::span<const FloatPoint> anchors, std::span<const PackedColor::RGBA> colors, FontSmoothingMode smoothingMode)
++{
++    MESSAGE_CHECK(!lengths.empty() && lengths.size() <= 64 && anchors.size() == lengths.size() && colors.size() == lengths.size());
++    MESSAGE_CHECK(glyphsAdvances.span<0>().size() <= 1024 && glyphsAdvances.span<1>().size() == glyphsAdvances.span<0>().size());
++    RefPtr font = resourceCache().cachedFont(fontIdentifier);
++    MESSAGE_CHECK(font);
++
++    // Keep a private copy before checking the lengths and replaying
++    // each run. The sender can write to the stream while we draw.
++    const Vector<uint16_t, 64> counts { lengths };
++    const Vector<FloatPoint, 64> positions { anchors };
++    const Vector<PackedColor::RGBA, 64> fillColors { colors };
++    const Vector<GlyphBufferGlyph, 128> glyphs { glyphsAdvances.span<0>() };
++    const Vector<GlyphBufferAdvance, 128> advances { glyphsAdvances.span<1>() };
++    size_t total = 0;
++    for (auto length : counts) {
++        MESSAGE_CHECK(length && length <= 128);
++        total += length;
++    }
++    MESSAGE_CHECK(total == glyphs.size() && total == advances.size());
++    if (counts.size() > 1) {
++        static std::once_flag once;
++        std::call_once(once, [] {
++            if (std::getenv("SUMMIT_CANVAS_READ_LOG"))
++                WTFLogAlways("Summit canvas: drew a batch of glyph runs");
++        });
++    }
++    size_t offset = 0;
++    for (size_t i = 0; i < counts.size(); ++i) {
++        auto count = counts[i];
++        setFillPackedColor(fillColors[i]);
++        context().drawGlyphsImmediate(*font, glyphs.span().subspan(offset, count), advances.span().subspan(offset, count), positions[i], smoothingMode);
++        offset += count;
++    }
++}
++#endif
++
+ void RemoteGraphicsContext::drawGlyphs(RenderingResourceIdentifier fontIdentifier, IPC::ArrayReferenceTuple<GlyphBufferGlyph, FloatSize> glyphsAdvances, FloatPoint localAnchor, FontSmoothingMode fontSmoothingMode)
+ {
+     RefPtr font = resourceCache().cachedFont(fontIdentifier);
+@@ -454,6 +536,31 @@ void RemoteGraphicsContext::drawNativeImage(RenderingResourceIdentifier imageIde
      context().drawNativeImage(*image, destRect, srcRect, options);
  }
  
@@ -1068,6 +2111,20 @@ index fef7f7121dce1fa2fcf052f7923fa1ea2a6f99f6..d72a288649a75cb9a22ee2a1293c5757
 +    MESSAGE_CHECK(!destinations.empty() && destinations.size() <= 64);
 +    RefPtr image = resourceCache().cachedNativeImage(imageIdentifier);
 +    MESSAGE_CHECK(image);
++#if USE(SKIA)
++    static const bool drawSprites = [] {
++        const char* value = std::getenv("SUMMIT_GPU_PROCESS_CANVAS_SPRITES");
++        return value && !std::strcmp(value, "1");
++    }();
++    if (drawSprites && !m_clippedDepthSummit && GraphicsContextSkia::drawCanvasSpritesSummit(context(), *image, destinations, srcRect, options)) {
++        static std::once_flag once;
++        std::call_once(once, [] {
++            if (std::getenv("SUMMIT_CANVAS_READ_LOG"))
++                WTFLogAlways("Summit canvas: drew repeated images with drawAtlas");
++        });
++        return;
++    }
++#endif
 +    for (auto& destination : destinations)
 +        context().drawNativeImage(*image, destination, srcRect, options);
 +}
@@ -1076,7 +2133,7 @@ index fef7f7121dce1fa2fcf052f7923fa1ea2a6f99f6..d72a288649a75cb9a22ee2a1293c5757
  #if USE(SYSTEM_PREVIEW)
  void RemoteGraphicsContext::drawBadgeSystemImage(std::optional<RenderingResourceIdentifier> imageIdentifier, const FloatRect& destinationRect)
  {
-@@ -569,6 +586,35 @@ void RemoteGraphicsContext::fillRect(const FloatRect& rect, GraphicsContext::Req
+@@ -569,6 +676,35 @@ void RemoteGraphicsContext::fillRect(const FloatRect& rect, GraphicsContext::Req
      context().fillRect(rect, requiresClipToRect);
  }
  
@@ -1089,7 +2146,7 @@ index fef7f7121dce1fa2fcf052f7923fa1ea2a6f99f6..d72a288649a75cb9a22ee2a1293c5757
 +        const char* value = std::getenv("SUMMIT_GPU_PROCESS_CANVAS_RECT_MESH");
 +        return value && !std::strcmp(value, "1");
 +    }();
-+    if (drawMeshes && GraphicsContextSkia::drawSolidCanvasRectsSummit(context(), rects, colors)) {
++    if (drawMeshes && !m_clippedDepthSummit && GraphicsContextSkia::drawSolidCanvasRectsSummit(context(), rects, colors)) {
 +        setFillPackedColor(colors.back());
 +        static std::once_flag once;
 +        std::call_once(once, [] {
@@ -1113,10 +2170,18 @@ index fef7f7121dce1fa2fcf052f7923fa1ea2a6f99f6..d72a288649a75cb9a22ee2a1293c5757
  {
      context().fillRect(rect, color);
 diff --git a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContext.h b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContext.h
-index 6c44a46c66454d2eefe1cb505fe6ea214638a8c8..9872e1ae25f8cc4dc3d2c6641ea366eff139e687 100644
+index 6c44a46c66454d2eefe1cb505fe6ea214638a8c8..8e847518c0653e70a4653742c0f7c938a09d9ab8 100644
 --- a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContext.h
 +++ b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContext.h
-@@ -106,6 +106,9 @@ public:
+@@ -101,11 +101,17 @@ public:
+     void clipTransformedPath(const WebCore::AffineTransform&, const WebCore::Path&, WebCore::WindRule);
+     void clipTransformedCachedPath(const WebCore::AffineTransform&, RemotePathImplIdentifier, WebCore::WindRule);
+     void resetClip();
++#if USE(SUMMIT) && USE(SKIA)
++    void drawGlyphRuns(WebCore::RenderingResourceIdentifier, IPC::ArrayReferenceTuple<WebCore::GlyphBufferGlyph, WebCore::FloatSize>, std::span<const uint16_t> lengths, std::span<const WebCore::FloatPoint> anchors, std::span<const WebCore::PackedColor::RGBA> colors, WebCore::FontSmoothingMode);
++#endif
+     void drawGlyphs(WebCore::RenderingResourceIdentifier fontIdentifier, IPC::ArrayReferenceTuple<WebCore::GlyphBufferGlyph, WebCore::FloatSize>, WebCore::FloatPoint localAnchor, WebCore::FontSmoothingMode);
+     void drawDisplayList(RemoteDisplayListIdentifier);
      void drawFilteredImageBuffer(std::optional<WebCore::RenderingResourceIdentifier> sourceImageIdentifier, const WebCore::FloatRect& sourceImageRect, Ref<WebCore::Filter>&&);
      virtual void drawImageBuffer(WebCore::RenderingResourceIdentifier imageBufferIdentifier, const WebCore::FloatRect& destinationRect, const WebCore::FloatRect& srcRect, WebCore::RasterDrawingOptions);
      void drawNativeImage(WebCore::RenderingResourceIdentifier imageIdentifier, const WebCore::FloatRect& destRect, const WebCore::FloatRect& srcRect, WebCore::RasterDrawingOptions);
@@ -1126,7 +2191,7 @@ index 6c44a46c66454d2eefe1cb505fe6ea214638a8c8..9872e1ae25f8cc4dc3d2c6641ea366ef
  #if USE(SYSTEM_PREVIEW)
      void drawBadgeSystemImage(std::optional<WebCore::RenderingResourceIdentifier> imageIdentifier, const WebCore::FloatRect& destinationRect);
  #endif
-@@ -129,6 +132,9 @@ public:
+@@ -129,6 +135,9 @@ public:
      void drawFocusRingPath(const WebCore::Path&, float outlineWidth, const WebCore::Color&, float zoomFactor);
      void drawFocusRingRects(const Vector<WebCore::FloatRect>&, float outlineWidth, const WebCore::Color&, float zoomFactor);
      void fillRect(const WebCore::FloatRect&, WebCore::RequiresClipToRect);
@@ -1136,8 +2201,26 @@ index 6c44a46c66454d2eefe1cb505fe6ea214638a8c8..9872e1ae25f8cc4dc3d2c6641ea366ef
      void fillRectWithColor(const WebCore::FloatRect&, const WebCore::Color&);
      void fillRectWithGradient(const WebCore::FloatRect&, Ref<const WebCore::Gradient>&&);
      void fillRectWithGradientAndSpaceTransform(const WebCore::FloatRect&, Ref<const WebCore::Gradient>&&, const WebCore::AffineTransform&, WebCore::RequiresClipToRect);
+@@ -188,6 +197,17 @@ protected:
+     void setSharedVideoFrameMemory(WebCore::SharedMemory::Handle&&);
+ #endif
+ 
++#if USE(SUMMIT) && USE(SKIA)
++    // isClipRect() includes antialiased fractional edges. Count saves
++    // from the first clip until restore pops it. A transform-only save
++    // never pushes or restores a Skia clip.
++    void noteClipSummit()
++    {
++        if (!m_clippedDepthSummit)
++            m_clippedDepthSummit = 1;
++    }
++    unsigned m_clippedDepthSummit { 0 };
++#endif
+     WebCore::GraphicsContext& m_context;
+     const Ref<RemoteRenderingBackend> m_renderingBackend;
+     const Ref<RemoteSharedResourceCache> m_sharedResourceCache;
 diff --git a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContext.messages.in b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContext.messages.in
-index b1c4f0c72432e253e92f7f6f9270c60fb55949bc..fac0b5b0fbd4ca6f3fae1bb3d8515abb6c2d57d6 100644
+index b1c4f0c72432e253e92f7f6f9270c60fb55949bc..e0935674963b591bf982508de71ad695da3bb3a4 100644
 --- a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContext.messages.in
 +++ b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContext.messages.in
 @@ -81,6 +81,9 @@ messages -> RemoteGraphicsContext Stream {
@@ -1150,10 +2233,13 @@ index b1c4f0c72432e253e92f7f6f9270c60fb55949bc..fac0b5b0fbd4ca6f3fae1bb3d8515abb
  #if USE(SYSTEM_PREVIEW)
      DrawBadgeSystemImage(std::optional<WebCore::RenderingResourceIdentifier> imageIdentifier, WebCore::FloatRect destinationRect) StreamBatched
  #endif
-@@ -101,6 +104,9 @@ messages -> RemoteGraphicsContext Stream {
+@@ -101,6 +104,12 @@ messages -> RemoteGraphicsContext Stream {
      DrawFocusRingPath(WebCore::Path path, float outlineWidth, WebCore::Color color, float zoomFactor) StreamBatched
      DrawFocusRingRects(Vector<WebCore::FloatRect> rects, float outlineWidth, WebCore::Color color, float zoomFactor) StreamBatched
      FillRect(WebCore::FloatRect rect, enum:bool WebCore::RequiresClipToRect requiresClipToRect) StreamBatched
++#if USE(SUMMIT) && USE(SKIA)
++    DrawGlyphRuns(WebCore::RenderingResourceIdentifier fontIdentifier, IPC::ArrayReferenceTuple<WebCore::GlyphBufferGlyph, WebCore::FloatSize> glyphsAdvances, std::span<const uint16_t> lengths, std::span<const WebCore::FloatPoint> anchors, std::span<const WebCore::PackedColor::RGBA> colors, enum:uint8_t WebCore::FontSmoothingMode smoothingMode) StreamBatched
++#endif
 +#if USE(SUMMIT)
 +    FillRectsWithColors(std::span<const WebCore::FloatRect> rects, std::span<const WebCore::PackedColor::RGBA> colors) StreamBatched
 +#endif
@@ -1161,10 +2247,10 @@ index b1c4f0c72432e253e92f7f6f9270c60fb55949bc..fac0b5b0fbd4ca6f3fae1bb3d8515abb
      FillRectWithGradient(WebCore::FloatRect rect, Ref<const WebCore::Gradient> gradient) StreamBatched
      FillRectWithGradientAndSpaceTransform(WebCore::FloatRect rect, Ref<const WebCore::Gradient> gradient, WebCore::AffineTransform transform, enum:bool WebCore::RequiresClipToRect requiresClipToRect) StreamBatched
 diff --git a/Source/WebKit/GPUProcess/graphics/RemoteImageBuffer.cpp b/Source/WebKit/GPUProcess/graphics/RemoteImageBuffer.cpp
-index 596855e536bb670d2bbcbf76d01f056347d204dc..849f4c0f5d8c3e8aebfe5af4116e57a6da697008 100644
+index 596855e536bb670d2bbcbf76d01f056347d204dc..22809fdd4bb6d262277c3991dea55ff4de4c80ec 100644
 --- a/Source/WebKit/GPUProcess/graphics/RemoteImageBuffer.cpp
 +++ b/Source/WebKit/GPUProcess/graphics/RemoteImageBuffer.cpp
-@@ -30,6 +30,12 @@
+@@ -30,6 +30,13 @@
  
  #include "IPCSemaphore.h"
  #include "ImageBufferBackendHandleSharing.h"
@@ -1172,12 +2258,13 @@ index 596855e536bb670d2bbcbf76d01f056347d204dc..849f4c0f5d8c3e8aebfe5af4116e57a6
 +#include "ImageBufferShareableAllocator.h"
 +#include <cstdlib>
 +#include <cstring>
++#include <limits>
 +#include <mutex>
 +#endif
  #include "Logging.h"
  #include "RemoteImageBufferGraphicsContext.h"
  #include "RemoteImageBufferMessages.h"
-@@ -113,6 +119,10 @@ void RemoteImageBuffer::prepareForDisplay(IPC::Semaphore&& finishedSignal, Compl
+@@ -113,6 +120,10 @@ void RemoteImageBuffer::prepareForDisplay(IPC::Semaphore&& finishedSignal, Compl
  RemoteImageBuffer::~RemoteImageBuffer()
  {
      m_renderingBackend->sharedResourceCache().didReleaseImageBuffer(m_imageBuffer->renderingPurpose(), m_imageBuffer->renderingMode());
@@ -1188,14 +2275,13 @@ index 596855e536bb670d2bbcbf76d01f056347d204dc..849f4c0f5d8c3e8aebfe5af4116e57a6
      // Volatile image buffers do not have contexts.
      if (m_imageBuffer->volatilityState() == WebCore::VolatilityState::Volatile)
          return;
-@@ -151,7 +161,35 @@ void RemoteImageBuffer::getPixelBuffer(WebCore::PixelBufferFormat destinationFor
+@@ -151,7 +162,48 @@ void RemoteImageBuffer::getPixelBuffer(WebCore::PixelBufferFormat destinationFor
      MESSAGE_CHECK(WebCore::ImageBuffer::supportedPixelBufferFormats(destinationFormat.pixelFormat), "Pixel format not supported");
      MESSAGE_CHECK(m_imageBuffer->renderingPurpose() != RenderingPurpose::LayerBacking, "We should not interact with the pixelBuffer for LayerBacking");
      WebCore::IntRect srcRect(srcPoint, srcSize);
 +#if USE(SUMMIT) && USE(SKIA)
-+    // The renderer owns this output mapping. Use it only as the
-+    // destination of a synchronous read. The raster thread completes
-+    // before replying, and no graphics state depends on its contents.
++    // The raster thread finishes the read into the renderer's
++    // mapping before we return it to the web process.
 +    static const bool direct = [] {
 +        const char* value = std::getenv("SUMMIT_GPU_PROCESS_CANVAS_DIRECT_READ");
 +        return value && !std::strcmp(value, "1");
@@ -1206,13 +2292,27 @@ index 596855e536bb670d2bbcbf76d01f056347d204dc..849f4c0f5d8c3e8aebfe5af4116e57a6
 +        && (destinationFormat.pixelFormat == PixelFormat::RGBA8 || destinationFormat.pixelFormat == PixelFormat::BGRA8)) {
 +        auto length = PixelBuffer::computeBufferSize(destinationFormat.pixelFormat, srcSize);
 +        MESSAGE_CHECK(!length.hasOverflowed() && length.value() <= memory->size(), "Invalid canvas readback size");
-+        pixelBuffer = m_imageBuffer->getPixelBuffer(destinationFormat, srcRect, ImageBufferShareableAllocator { *memory });
++        static const bool exactOnly = [] {
++            const char* value = std::getenv("SUMMIT_TEST_GPU_PROCESS_CANVAS_EXACT_READ");
++            return value && !std::strcmp(value, "1");
++        }();
++        if (exactOnly && length.value() != memory->size())
++            pixelBuffer = m_imageBuffer->getPixelBuffer(destinationFormat, srcRect);
++        else
++            pixelBuffer = m_imageBuffer->getPixelBuffer(destinationFormat, srcRect, ImageBufferShareableAllocator { *memory });
 +        if (pixelBuffer && pixelBuffer->bytes().data() == memory->mutableSpan().data()) {
 +            static std::once_flag once;
 +            std::call_once(once, [] {
 +                if (std::getenv("SUMMIT_CANVAS_READ_LOG"))
 +                    WTFLogAlways("Summit canvas: read directly into shared memory");
 +            });
++            if (length.value() < memory->size()) {
++                static std::once_flag subset;
++                std::call_once(subset, [] {
++                    if (std::getenv("SUMMIT_CANVAS_READ_LOG"))
++                        WTFLogAlways("Summit canvas: read into a prefix of shared memory");
++                });
++            }
 +            return completionHandler();
 +        }
 +    } else
@@ -1224,7 +2324,53 @@ index 596855e536bb670d2bbcbf76d01f056347d204dc..849f4c0f5d8c3e8aebfe5af4116e57a6
          MESSAGE_CHECK(pixelBuffer->bytes().size() <= memory->size(), "Shmem for return of getPixelBuffer is too small");
          memcpySpan(memory->mutableSpan(), pixelBuffer->bytes());
      } else
-@@ -209,6 +247,19 @@ void RemoteImageBuffer::setFlushSignal(IPC::Signal&& signal)
+@@ -169,6 +221,45 @@ void RemoteImageBuffer::getPixelBufferWithNewMemory(WebCore::SharedMemory::Handl
+     getPixelBuffer(WTF::move(destinationFormat), WTF::move(srcPoint), WTF::move(srcSize), WTF::move(completionHandler));
+ }
+ 
++#if USE(SUMMIT) && USE(SKIA)
++void RemoteImageBuffer::putSharedCanvasPixelsWithNewMemory(SharedMemory::Handle&& handle, PixelBufferFormat format, IntSize size, IntPoint srcPoint, IntSize srcSize, IntPoint destPoint, AlphaPremultiplication destFormat, CompletionHandler<void(bool)>&& completionHandler)
++{
++    assertIsCurrent(workQueue());
++    MESSAGE_CHECK(handle.size() && handle.size() <= 32 * 1024 * 1024, "Invalid shared canvas mapping size");
++    auto memory = SharedMemory::map(WTF::move(handle), SharedMemory::Protection::ReadWrite);
++    MESSAGE_CHECK(memory, "Could not map shared canvas pixels");
++    m_renderingBackend->setSharedMemoryForGetPixelBuffer(WTF::move(memory));
++    putSharedCanvasPixels(WTF::move(format), size, srcPoint, srcSize, destPoint, destFormat, WTF::move(completionHandler));
++}
++
++void RemoteImageBuffer::putSharedCanvasPixels(PixelBufferFormat format, IntSize size, IntPoint srcPoint, IntSize srcSize, IntPoint destPoint, AlphaPremultiplication destFormat, CompletionHandler<void(bool)>&& completionHandler)
++{
++    assertIsCurrent(workQueue());
++    auto memory = m_renderingBackend->sharedMemoryForGetPixelBuffer();
++    MESSAGE_CHECK(memory && m_imageBuffer->renderingPurpose() == RenderingPurpose::Canvas, "Missing canvas write buffer");
++    MESSAGE_CHECK(format.pixelFormat == PixelFormat::RGBA8 || format.pixelFormat == PixelFormat::BGRA8, "Invalid shared canvas format");
++    MESSAGE_CHECK(!size.isEmpty() && size.width() <= std::numeric_limits<int>::max() / 4, "Invalid shared canvas size");
++    auto length = PixelBuffer::computeBufferSize(format.pixelFormat, size);
++    MESSAGE_CHECK(!length.hasOverflowed() && length.value() <= 32 * 1024 * 1024 && length.value() <= memory->size(), "Shared canvas write exceeds buffer");
++    MESSAGE_CHECK(srcPoint.x() >= 0 && srcPoint.y() >= 0 && !srcSize.isEmpty()
++        && srcPoint.x() <= size.width() - srcSize.width() && srcPoint.y() <= size.height() - srcSize.height(), "Invalid shared canvas source");
++    MESSAGE_CHECK(destPoint.x() <= std::numeric_limits<int>::max() - srcPoint.x() - srcSize.width()
++        && destPoint.y() <= std::numeric_limits<int>::max() - srcPoint.y() - srcSize.height(), "Invalid shared canvas destination");
++    auto view = PixelBufferSourceView::create(format, size, memory->span().first(length.value()));
++    MESSAGE_CHECK(view, "Invalid shared canvas pixels");
++    // Only pixel bytes are shared. The geometry and format are local
++    // to this message. Skia consumes the view before returning, including
++    // a synchronous write on the raster thread for an accelerated surface.
++    putPixelBuffer(*view, srcPoint, srcSize, destPoint, destFormat);
++    completionHandler(true);
++    static std::once_flag once;
++    std::call_once(once, [] {
++        if (std::getenv("SUMMIT_CANVAS_READ_LOG"))
++            WTFLogAlways("Summit canvas: wrote from the readback mapping");
++    });
++}
++#endif
++
+ void RemoteImageBuffer::putPixelBuffer(const WebCore::PixelBufferSourceView& pixelBuffer, WebCore::IntPoint srcPoint, WebCore::IntSize srcSize, WebCore::IntPoint destPoint, WebCore::AlphaPremultiplication destFormat)
+ {
+     assertIsCurrent(workQueue());
+@@ -209,6 +300,19 @@ void RemoteImageBuffer::setFlushSignal(IPC::Signal&& signal)
      m_flushSignal = WTF::move(signal);
  }
  
@@ -1245,10 +2391,21 @@ index 596855e536bb670d2bbcbf76d01f056347d204dc..849f4c0f5d8c3e8aebfe5af4116e57a6
  {
      MESSAGE_CHECK(m_flushSignal, "Cannot flush context without a valid flush signal. Use FlushContextSync for synchronous flushing.");
 diff --git a/Source/WebKit/GPUProcess/graphics/RemoteImageBuffer.h b/Source/WebKit/GPUProcess/graphics/RemoteImageBuffer.h
-index 94f142c4b67928587f04e6946c0c6817e250732f..dde66783bb369958b05cf1cc481060a1d6891430 100644
+index 94f142c4b67928587f04e6946c0c6817e250732f..82822dbe873ae4f098cd53f1ff08edc246a4d066 100644
 --- a/Source/WebKit/GPUProcess/graphics/RemoteImageBuffer.h
 +++ b/Source/WebKit/GPUProcess/graphics/RemoteImageBuffer.h
-@@ -81,6 +81,9 @@ private:
+@@ -70,6 +70,10 @@ private:
+     // This is using location and size as opposed to rect because invalid rect object gets restricted by IPC rect object decoder and triggers timeout in WebContent process.
+     void getPixelBuffer(WebCore::PixelBufferFormat, WebCore::IntPoint srcPoint, WebCore::IntSize srcSize, CompletionHandler<void()>&&);
+     void getPixelBufferWithNewMemory(WebCore::SharedMemory::Handle&&, WebCore::PixelBufferFormat, WebCore::IntPoint srcPoint, WebCore::IntSize srcSize, CompletionHandler<void()>&&);
++#if USE(SUMMIT) && USE(SKIA)
++    void putSharedCanvasPixels(WebCore::PixelBufferFormat, WebCore::IntSize, WebCore::IntPoint, WebCore::IntSize, WebCore::IntPoint, WebCore::AlphaPremultiplication, CompletionHandler<void(bool)>&&);
++    void putSharedCanvasPixelsWithNewMemory(WebCore::SharedMemory::Handle&&, WebCore::PixelBufferFormat, WebCore::IntSize, WebCore::IntPoint, WebCore::IntSize, WebCore::IntPoint, WebCore::AlphaPremultiplication, CompletionHandler<void(bool)>&&);
++#endif
+     void putPixelBuffer(const WebCore::PixelBufferSourceView&, WebCore::IntPoint srcPoint, WebCore::IntSize srcSize, WebCore::IntPoint destPoint, WebCore::AlphaPremultiplication destFormat);
+     void copyNativeImage(WebCore::RenderingResourceIdentifier imageIdentifier);
+     void getEffectiveRenderingModeForTesting(CompletionHandler<void(std::optional<WebCore::RenderingMode>)>&&);
+@@ -81,6 +85,9 @@ private:
      void transformToColorSpace(const WebCore::ColorSpace&);
      void setFlushSignal(IPC::Signal&&);
      void flushContext();
@@ -1258,7 +2415,7 @@ index 94f142c4b67928587f04e6946c0c6817e250732f..dde66783bb369958b05cf1cc481060a1
      void flushContextSync(CompletionHandler<void()>&&);
  
  #if ENABLE(RE_DYNAMIC_CONTENT_SCALING)
-@@ -96,6 +99,9 @@ private:
+@@ -96,6 +103,9 @@ private:
      IPC::ScopedActiveMessageReceiveQueue<RemoteImageBufferGraphicsContext> m_context;
      ScopedRenderingResourcesRequest m_renderingResourcesRequest { ScopedRenderingResourcesRequest::acquire() };
      std::optional<IPC::Signal> m_flushSignal;
@@ -1269,10 +2426,19 @@ index 94f142c4b67928587f04e6946c0c6817e250732f..dde66783bb369958b05cf1cc481060a1
  
  } // namespace WebKit
 diff --git a/Source/WebKit/GPUProcess/graphics/RemoteImageBuffer.messages.in b/Source/WebKit/GPUProcess/graphics/RemoteImageBuffer.messages.in
-index 4024b05eafef44b45a3e1dd74b1af419ab24dfd6..242172e9e7bc5bdcafd10010a935d9a293ed4678 100644
+index 4024b05eafef44b45a3e1dd74b1af419ab24dfd6..778170b9695403355248b23d6a821fe4ba9b5330 100644
 --- a/Source/WebKit/GPUProcess/graphics/RemoteImageBuffer.messages.in
 +++ b/Source/WebKit/GPUProcess/graphics/RemoteImageBuffer.messages.in
-@@ -37,6 +37,9 @@ messages -> RemoteImageBuffer Stream {
+@@ -32,11 +32,18 @@ messages -> RemoteImageBuffer Stream {
+     GetPixelBuffer(struct WebCore::PixelBufferFormat outputFormat, WebCore::IntPoint srcPoint, WebCore::IntSize srcSize) -> () Synchronous
+     GetPixelBufferWithNewMemory(WebCore::SharedMemory::Handle handle, struct WebCore::PixelBufferFormat outputFormat, WebCore::IntPoint srcPoint, WebCore::IntSize srcSize) -> () Synchronous NotStreamEncodable
+     PutPixelBuffer(WebCore::PixelBufferSourceView pixelBuffer, WebCore::IntPoint srcPoint, WebCore::IntSize srcSize, WebCore::IntPoint destPoint, enum:uint8_t WebCore::AlphaPremultiplication destFormat) StreamBatched
++#if USE(SUMMIT) && USE(SKIA)
++    PutSharedCanvasPixels(struct WebCore::PixelBufferFormat format, WebCore::IntSize size, WebCore::IntPoint srcPoint, WebCore::IntSize srcSize, WebCore::IntPoint destPoint, enum:uint8_t WebCore::AlphaPremultiplication destFormat) -> (bool consumed)
++    PutSharedCanvasPixelsWithNewMemory(WebCore::SharedMemory::Handle handle, struct WebCore::PixelBufferFormat format, WebCore::IntSize size, WebCore::IntPoint srcPoint, WebCore::IntSize srcSize, WebCore::IntPoint destPoint, enum:uint8_t WebCore::AlphaPremultiplication destFormat) -> (bool consumed) NotStreamEncodable
++#endif
+     CopyNativeImage(WebCore::RenderingResourceIdentifier image)
+     ConvertToLuminanceMask()
      TransformToColorSpace(WebCore::ColorSpace colorSpace)
      SetFlushSignal(IPC::Signal signal) NotStreamEncodable
      FlushContext()
@@ -1448,16 +2614,45 @@ index 285656f6d02e6f1a4ec563ded622d48a345b44e8..ac4e6978060e12bca33bb152f3c2bd5e
  
      HashMap<WebCore::RenderingResourceIdentifier, IPC::ScopedActiveMessageReceiveQueue<RemoteImageBuffer>> m_remoteImageBuffers WTF_GUARDED_BY_CAPABILITY(workQueue());
  
+diff --git a/Source/WebKit/GPUProcess/graphics/ShareablePixelBuffer.cpp b/Source/WebKit/GPUProcess/graphics/ShareablePixelBuffer.cpp
+index d631704cee147760feb1763a414d7fc0678d018c..375544a7f044fa7b82e901564ca867e7e8824c5a 100644
+--- a/Source/WebKit/GPUProcess/graphics/ShareablePixelBuffer.cpp
++++ b/Source/WebKit/GPUProcess/graphics/ShareablePixelBuffer.cpp
+@@ -45,8 +45,23 @@ RefPtr<ShareablePixelBuffer> ShareablePixelBuffer::tryCreate(const PixelBufferFo
+     return adoptRef(new ShareablePixelBuffer(format, size, sharedMemory.releaseNonNull()));
+ }
+ 
++#if USE(SUMMIT) && USE(SKIA)
++// A read can reuse a larger mapping. Limit the pixel buffer itself so
++// filling or converting it can never touch the tail of the mapping.
++static std::span<uint8_t> activeBytesSummit(const PixelBufferFormat& format, const IntSize& size, SharedMemory& data)
++{
++    auto length = PixelBuffer::computeBufferSize(format.pixelFormat, size);
++    RELEASE_ASSERT_WITH_SECURITY_IMPLICATION(!length.hasOverflowed() && length.value() <= data.size());
++    return data.mutableSpan().first(length.value());
++}
++#endif
++
+ ShareablePixelBuffer::ShareablePixelBuffer(const PixelBufferFormat& format, const IntSize& size, Ref<SharedMemory>&& data)
++#if USE(SUMMIT) && USE(SKIA)
++    : PixelBuffer(format, size, activeBytesSummit(format, size, data.get()))
++#else
+     : PixelBuffer(format, size, data->mutableSpan())
++#endif
+     , m_data(WTF::move(data))
+ {
+     RELEASE_ASSERT_WITH_SECURITY_IMPLICATION(computeBufferSize(format.pixelFormat, size).value() <= bytes().size());
 diff --git a/Source/WebKit/GPUProcess/graphics/ShareablePixelBuffer.h b/Source/WebKit/GPUProcess/graphics/ShareablePixelBuffer.h
-index 66ccb4c14c29cb510cb5f7775032de5fb3594639..2cf726e664173bf2daf1a0271b6bebd7c359d766 100644
+index 66ccb4c14c29cb510cb5f7775032de5fb3594639..e904b126f73e58900e45a265facda31305cd5bc3 100644
 --- a/Source/WebKit/GPUProcess/graphics/ShareablePixelBuffer.h
 +++ b/Source/WebKit/GPUProcess/graphics/ShareablePixelBuffer.h
-@@ -43,6 +43,9 @@ public:
+@@ -43,6 +43,10 @@ public:
      RefPtr<WebCore::PixelBuffer> createScratchPixelBuffer(const WebCore::IntSize&) const final;
  
  private:
 +#if USE(SUMMIT) && USE(SKIA)
 +    friend class ImageBufferShareableAllocator;
++    friend class RemoteRenderingBackendProxy;
 +#endif
      ShareablePixelBuffer(const WebCore::PixelBufferFormat&, const WebCore::IntSize&, Ref<WebCore::SharedMemory>&&);
  
@@ -1517,6 +2712,20 @@ index 1bdbfd2efdb174eb1e559269af6583c9424d4615..43d4c9cd33b6d83bc6cf46302f42634a
          GPUProcess/graphics/RemoteCompositorHaiku.cpp
          WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.cpp
          GPUProcess/media/RemoteAudioDestinationManager.cpp
+diff --git a/Source/WebKit/Scripts/webkit/opaque_ipc_types.tracking.in b/Source/WebKit/Scripts/webkit/opaque_ipc_types.tracking.in
+index a34b308f25f8ede2b1ac565283c5bb0db3c3c31b..ac1b8eb6a5b0c320fd2e9b4a3b2f9687b65f4cc1 100644
+--- a/Source/WebKit/Scripts/webkit/opaque_ipc_types.tracking.in
++++ b/Source/WebKit/Scripts/webkit/opaque_ipc_types.tracking.in
+@@ -622,6 +622,9 @@
+ [UnsafeWrapper, Docs='RemoteCompositorHaiku checks each tile and image offset and size against the shared memory before it copies pixels'] MessageParam RemoteCompositorHaiku.Composite pixels std::optional<WebCore::SharedMemory::Handle>
+ [UnsafeWrapper, Docs='RemoteCompositorHaiku maps it read-only and works out where the planes of a video picture are from its size and format; both are checked against the memory it mapped'] MessageParam RemoteCompositorHaiku.Composite videoMemory std::optional<WebCore::SharedMemory::Handle>
+ 
++# Summit's 2D canvas uses the same area for reads and large writes (#475).
++[UnsafeWrapper, Docs='RemoteImageBuffer limits a new mapping to 32 MiB and checks the format and bounds of the pixel data against the mapping before consuming raw pixels'] MessageParam RemoteImageBuffer.PutSharedCanvasPixelsWithNewMemory handle WebCore::SharedMemory::Handle
++
+ # Summit's compiled-script cache (#461): bytecode a web process compiled for a
+ # site it has loaded, written to that site's file as bytes; the network process
+ # never decodes it (the web processes of that site do, as before).
 diff --git a/Source/WebKit/Shared/haiku/RemoteCompositorHaikuIdentifier.h b/Source/WebKit/Shared/haiku/RemoteCompositorHaikuIdentifier.h
 index 6523aa76602af3217389536dcf29a215004eccb8..6d81786fd99cc391aa92c2e2206e50ec4d02ed89 100644
 --- a/Source/WebKit/Shared/haiku/RemoteCompositorHaikuIdentifier.h
@@ -1604,7 +2813,7 @@ index 0000000000000000000000000000000000000000..c45fd3d5751c18286f91e36990c258a6
 +
 +#endif // ENABLE(GPU_PROCESS) && PLATFORM(HAIKU)
 diff --git a/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextProxy.cpp b/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextProxy.cpp
-index f92c729f46536e81c3d4ac1a4d7d2c309174d3fd..e147605cade12bdb9d7df0a00e6185d65296cf2f 100644
+index f92c729f46536e81c3d4ac1a4d7d2c309174d3fd..224121f9ea59ea29cfae540eded59be3e24c91b9 100644
 --- a/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextProxy.cpp
 +++ b/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextProxy.cpp
 @@ -50,6 +50,11 @@
@@ -1619,7 +2828,7 @@ index f92c729f46536e81c3d4ac1a4d7d2c309174d3fd..e147605cade12bdb9d7df0a00e6185d6
  #if USE(SYSTEM_PREVIEW)
  #include <WebCore/ARKitBadgeSystemImage.h>
  #endif
-@@ -83,10 +88,14 @@ RemoteGraphicsContextProxy::~RemoteGraphicsContextProxy() = default;
+@@ -83,10 +88,17 @@ RemoteGraphicsContextProxy::~RemoteGraphicsContextProxy() = default;
  template<typename T>
  ALWAYS_INLINE void RemoteGraphicsContextProxy::send(T&& message)
  {
@@ -1629,13 +2838,73 @@ index f92c729f46536e81c3d4ac1a4d7d2c309174d3fd..e147605cade12bdb9d7df0a00e6185d6
      // here (see its declaration). This catches a missed call site: the buffer
      // must be empty unless we are sending the batch message itself.
 +#if USE(SUMMIT)
++#if USE(SKIA)
++    ASSERT(!m_pendingFont || (std::is_same_v<std::decay_t<T>, Messages::RemoteGraphicsContext::DrawGlyphRuns>));
++#endif
 +    ASSERT(m_pendingFillRects.isEmpty() || (std::is_same_v<std::decay_t<T>, Messages::RemoteGraphicsContext::FillRectsWithColors>));
 +    ASSERT(!m_pendingImage || (std::is_same_v<std::decay_t<T>, Messages::RemoteGraphicsContext::DrawNativeImages>) || (std::is_same_v<std::decay_t<T>, Messages::RemoteGraphicsContext::DrawNativeImage>));
 +#endif
      ASSERT(m_pendingLineStrokes.isEmpty() || (std::is_same_v<std::decay_t<T>, Messages::RemoteGraphicsContext::StrokeLinesWithColorAndThickness>));
      ASSERT(m_pendingArcStrokes.isEmpty() || (std::is_same_v<std::decay_t<T>, Messages::RemoteGraphicsContext::StrokeArcsWithColorAndThickness>));
      RefPtr connection = m_connection;
-@@ -380,6 +389,25 @@ void RemoteGraphicsContextProxy::drawImageBuffer(ImageBuffer& imageBuffer, const
+@@ -348,9 +360,56 @@ void RemoteGraphicsContextProxy::drawGlyphs(const Font& font, std::span<const Gl
+     drawGlyphsImmediate(font, glyphs, advances, localAnchor, smoothingMode);
+ }
+ 
++#if USE(SUMMIT) && USE(SKIA)
++bool RemoteGraphicsContextProxy::tryBufferGlyphs(const FontBase& font, std::span<const GlyphBufferGlyph> glyphs, std::span<const GlyphBufferAdvance> advances, const FloatPoint& anchor, FontSmoothingMode smoothingMode)
++{
++    static const bool enabled = [] {
++        const char* value = std::getenv("SUMMIT_GPU_PROCESS_CANVAS_TEXT_BATCH");
++        return value && !std::strcmp(value, "1");
++    }();
++    // A cached display list can inherit its fill from the replaying
++    // context. Baking a colour into such a run changes the result.
++    if (!enabled || m_state.indeterminateProperties().contains(GraphicsContextState::Change::FillBrush)
++        || glyphs.empty() || glyphs.size() != advances.size() || glyphs.size() > 128 || textDrawingMode() != TextDrawingMode::Fill)
++        return false;
++    auto changes = computeStateChanges();
++    if (changes && !changes.containsOnly({ GraphicsContextState::Change::FillBrush }))
++        return false;
++    auto color = m_state.fillBrush().packedColor();
++    if (!color)
++        return false;
++
++    // Only fill colour and the run's own origin may change. The strong
++    // reference holds off releasing the font until the command is sent.
++    constexpr size_t maximumGlyphs = 1024;
++    constexpr size_t maximumRuns = 64;
++    if (m_pendingFont.get() != &font || smoothingMode != m_pendingSmoothingMode || m_pendingGlyphs.size() + glyphs.size() > maximumGlyphs)
++        sendPendingDrawsIfNecessary();
++    if (!m_pendingFont) {
++        recordResourceUse(const_cast<FontBase&>(font));
++        m_pendingFont = &font;
++        m_pendingSmoothingMode = smoothingMode;
++    }
++    if (changes)
++        commitStateChanges(changes);
++    m_pendingGlyphs.append(glyphs);
++    m_pendingAdvances.append(advances);
++    m_pendingLengths.append(static_cast<uint16_t>(glyphs.size()));
++    m_pendingAnchors.append(anchor);
++    m_pendingTextColors.append(*color);
++    if (m_pendingLengths.size() == maximumRuns || m_pendingGlyphs.size() == maximumGlyphs)
++        sendPendingDraws();
++    return true;
++}
++#endif
++
+ void RemoteGraphicsContextProxy::drawGlyphsImmediate(const FontBase& font, std::span<const GlyphBufferGlyph> glyphs, std::span<const GlyphBufferAdvance> advances, const FloatPoint& localAnchor, FontSmoothingMode smoothingMode)
+ {
+     ASSERT_WITH_SECURITY_IMPLICATION(glyphs.size() == advances.size());
++#if USE(SUMMIT) && USE(SKIA)
++    if (tryBufferGlyphs(font, glyphs, advances, localAnchor, smoothingMode))
++        return;
++#endif
+     sendPendingDrawsIfNecessary();
+     appendStateChangeItemIfNecessary();
+     recordResourceUse(const_cast<FontBase&>(font));
+@@ -380,6 +439,25 @@ void RemoteGraphicsContextProxy::drawImageBuffer(ImageBuffer& imageBuffer, const
      send(Messages::RemoteGraphicsContext::DrawImageBuffer(imageBuffer.renderingResourceIdentifier(), destRect, srcRect, options));
  }
  
@@ -1661,7 +2930,7 @@ index f92c729f46536e81c3d4ac1a4d7d2c309174d3fd..e147605cade12bdb9d7df0a00e6185d6
  void RemoteGraphicsContextProxy::drawNativeImage(const NativeImage& image, const FloatRect& destRect, const FloatRect& srcRect, RasterDrawingOptions options)
  {
  #if HAVE(SUPPORT_HDR_DISPLAY_APIS)
-@@ -393,11 +421,42 @@ void RemoteGraphicsContextProxy::drawNativeImage(const NativeImage& image, const
+@@ -393,11 +471,42 @@ void RemoteGraphicsContextProxy::drawNativeImage(const NativeImage& image, const
      m_maxPaintedEDRHeadroom = std::max(m_maxPaintedEDRHeadroom, headroom.headroom);
      m_maxRequestedEDRHeadroom = std::max(m_maxRequestedEDRHeadroom, image.headroom().headroom);
      RasterDrawingOptions clampedOptions(options, headroom);
@@ -1704,7 +2973,7 @@ index f92c729f46536e81c3d4ac1a4d7d2c309174d3fd..e147605cade12bdb9d7df0a00e6185d6
  #if HAVE(SUPPORT_HDR_DISPLAY_APIS)
      send(Messages::RemoteGraphicsContext::DrawNativeImage(image.renderingResourceIdentifier(), destRect, srcRect, clampedOptions));
  #else
-@@ -584,8 +643,47 @@ void RemoteGraphicsContextProxy::fillPath(const Path& path)
+@@ -584,8 +693,51 @@ void RemoteGraphicsContextProxy::fillPath(const Path& path)
      send(Messages::RemoteGraphicsContext::FillPath(path));
  }
  
@@ -1715,7 +2984,7 @@ index f92c729f46536e81c3d4ac1a4d7d2c309174d3fd..e147605cade12bdb9d7df0a00e6185d6
 +        const char* value = std::getenv("SUMMIT_GPU_PROCESS_CANVAS_RECT_BATCH");
 +        return !value || std::strcmp(value, "0");
 +    }();
-+    if (!enabled)
++    if (!enabled || m_state.indeterminateProperties().contains(GraphicsContextState::Change::FillBrush))
 +        return false;
 +    auto changes = computeStateChanges();
 +    if (changes && !changes.containsOnly({ GraphicsContextState::Change::FillBrush }))
@@ -1723,6 +2992,10 @@ index f92c729f46536e81c3d4ac1a4d7d2c309174d3fd..e147605cade12bdb9d7df0a00e6185d6
 +    auto packedColor = m_state.fillBrush().packedColor();
 +    if (!packedColor)
 +        return false;
++#if USE(SKIA)
++    if (m_pendingFont)
++        sendPendingDraws();
++#endif
 +    if (m_pendingImage || !m_pendingLineStrokes.isEmpty() || !m_pendingArcStrokes.isEmpty())
 +        sendPendingDraws();
 +    if (changes)
@@ -1752,11 +3025,24 @@ index f92c729f46536e81c3d4ac1a4d7d2c309174d3fd..e147605cade12bdb9d7df0a00e6185d6
      sendPendingDrawsIfNecessary();
      appendStateChangeItemIfNecessary();
      send(Messages::RemoteGraphicsContext::FillRect(rect, requiresClipToRect));
-@@ -768,6 +866,26 @@ void RemoteGraphicsContextProxy::bufferArc(const PathArc& arc, const InlineStrok
+@@ -768,6 +920,39 @@ void RemoteGraphicsContextProxy::bufferArc(const PathArc& arc, const InlineStrok
  
  void RemoteGraphicsContextProxy::sendPendingDraws()
  {
 +#if USE(SUMMIT)
++#if USE(SKIA)
++    if (m_pendingFont) {
++        ASSERT(!m_pendingImage && m_pendingFillRects.isEmpty() && m_pendingLineStrokes.isEmpty() && m_pendingArcStrokes.isEmpty());
++        send(Messages::RemoteGraphicsContext::DrawGlyphRuns(m_pendingFont->renderingResourceIdentifier(), { m_pendingGlyphs.span().data(), m_pendingAdvances.span().data(), m_pendingGlyphs.size() }, m_pendingLengths.span(), m_pendingAnchors.span(), m_pendingTextColors.span(), m_pendingSmoothingMode));
++        m_pendingGlyphs.shrink(0);
++        m_pendingAdvances.shrink(0);
++        m_pendingLengths.shrink(0);
++        m_pendingAnchors.shrink(0);
++        m_pendingTextColors.shrink(0);
++        m_pendingFont = nullptr;
++        return;
++    }
++#endif
 +    if (m_pendingImage) {
 +        ASSERT(m_pendingLineStrokes.isEmpty() && m_pendingArcStrokes.isEmpty() && m_pendingFillRects.isEmpty());
 +        auto identifier = m_pendingImage->renderingResourceIdentifier();
@@ -1779,7 +3065,7 @@ index f92c729f46536e81c3d4ac1a4d7d2c309174d3fd..e147605cade12bdb9d7df0a00e6185d6
      ASSERT(m_pendingLineStrokes.isEmpty() || m_pendingArcStrokes.isEmpty());
  
      if (!m_pendingLineStrokes.isEmpty()) {
-@@ -864,8 +982,8 @@ bool RemoteGraphicsContextProxy::recordResourceUse(ImageBuffer& imageBuffer)
+@@ -864,8 +1049,8 @@ bool RemoteGraphicsContextProxy::recordResourceUse(ImageBuffer& imageBuffer)
      RefPtr cachedImageBuffer = renderingBackend->cachedImageBuffer(imageBuffer);
      if (!cachedImageBuffer)
          return false;
@@ -1790,19 +3076,25 @@ index f92c729f46536e81c3d4ac1a4d7d2c309174d3fd..e147605cade12bdb9d7df0a00e6185d6
      cachedImageBuffer->sendPendingDrawsIfNecessary();
      return true;
  }
-@@ -1066,6 +1184,10 @@ void RemoteGraphicsContextProxy::appendStateChangeItemIfNecessary()
+@@ -1066,6 +1251,16 @@ void RemoteGraphicsContextProxy::appendStateChangeItemIfNecessary()
  
  std::optional<RemoteGraphicsContextProxy::InlineStrokeData> RemoteGraphicsContextProxy::inlineStrokeStateIfBatchable()
  {
 +#if USE(SUMMIT)
++#if USE(SKIA)
++    if (m_pendingFont)
++        sendPendingDraws();
++#endif
 +    if (m_pendingImage || !m_pendingFillRects.isEmpty())
 +        sendPendingDraws();
++    if (m_state.indeterminateProperties().containsAny({ GraphicsContextState::Change::StrokeBrush, GraphicsContextState::Change::StrokeThickness }))
++        return std::nullopt;
 +#endif
      auto& state = m_state;
      auto changes = computeStateChanges();
      // Only fold the line into the batch if the sole pending state changes are
 diff --git a/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextProxy.h b/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextProxy.h
-index 31ba6c0cc4259ef62ba36f8f678f628ff8501b27..bb7575f91ceac2737c5f25477b42ba0d1d49d236 100644
+index 31ba6c0cc4259ef62ba36f8f678f628ff8501b27..d4c616d79e83bb30bfac43c73ad83ca92844c088 100644
 --- a/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextProxy.h
 +++ b/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextProxy.h
 @@ -70,8 +70,8 @@ public:
@@ -1816,22 +3108,36 @@ index 31ba6c0cc4259ef62ba36f8f678f628ff8501b27..bb7575f91ceac2737c5f25477b42ba0d
      // stream. They must be sent into the stream before any other command is
      // written to it (otherwise they would be reordered behind it) and before
      // any path that observes the buffer's pixels. Drawing commands call this
-@@ -80,6 +80,10 @@ public:
+@@ -80,6 +80,14 @@ public:
      // read-backs) call it explicitly.
      void sendPendingDrawsIfNecessary()
      {
 +#if USE(SUMMIT)
++#if USE(SKIA)
++        if (m_pendingFont) [[unlikely]]
++            return sendPendingDraws();
++#endif
 +        if (!m_pendingFillRects.isEmpty() || m_pendingImage) [[unlikely]]
 +            return sendPendingDraws();
 +#endif
          if (!m_pendingLineStrokes.isEmpty() || !m_pendingArcStrokes.isEmpty()) [[unlikely]]
              sendPendingDraws();
      }
-@@ -200,6 +204,19 @@ private:
+@@ -200,6 +208,29 @@ private:
      void bufferArc(const WebCore::PathArc&, const InlineStrokeData&);
      void sendPendingDraws();
  
 +#if USE(SUMMIT)
++#if USE(SKIA)
++    bool tryBufferGlyphs(const WebCore::FontBase&, std::span<const WebCore::GlyphBufferGlyph>, std::span<const WebCore::GlyphBufferAdvance>, const WebCore::FloatPoint&, WebCore::FontSmoothingMode);
++    RefPtr<const WebCore::FontBase> m_pendingFont;
++    WebCore::FontSmoothingMode m_pendingSmoothingMode { };
++    Vector<WebCore::GlyphBufferGlyph> m_pendingGlyphs;
++    Vector<WebCore::GlyphBufferAdvance> m_pendingAdvances;
++    Vector<uint16_t> m_pendingLengths;
++    Vector<WebCore::FloatPoint> m_pendingAnchors;
++    Vector<WebCore::PackedColor::RGBA> m_pendingTextColors;
++#endif
 +    bool tryBufferFillRect(const WebCore::FloatRect&);
 +    Vector<WebCore::FloatRect> m_pendingFillRects;
 +    Vector<WebCore::PackedColor::RGBA> m_pendingFillColors;
@@ -1848,10 +3154,20 @@ index 31ba6c0cc4259ef62ba36f8f678f628ff8501b27..bb7575f91ceac2737c5f25477b42ba0d
      Vector<WebCore::PathDataLineColorThickness> m_pendingLineStrokes;
      // At most one of m_pendingLineStrokes and m_pendingArcStrokes is non-empty:
 diff --git a/Source/WebKit/WebProcess/GPU/graphics/RemoteImageBufferProxy.cpp b/Source/WebKit/WebProcess/GPU/graphics/RemoteImageBufferProxy.cpp
-index 44cc061c187e415294e40c2046ec8d6f0af30d5e..1078dd3af881ee3599791311fe5f67aeb2c24acc 100644
+index 44cc061c187e415294e40c2046ec8d6f0af30d5e..ab7d403910d5de482386135f1b94e30e8d6a9cf3 100644
 --- a/Source/WebKit/WebProcess/GPU/graphics/RemoteImageBufferProxy.cpp
 +++ b/Source/WebKit/WebProcess/GPU/graphics/RemoteImageBufferProxy.cpp
-@@ -48,6 +48,15 @@
+@@ -43,11 +43,25 @@
+ #include <WebCore/WorkerGlobalScope.h>
+ #include <wtf/SystemTracing.h>
+ #include <wtf/TZoneMallocInlines.h>
++#if USE(SUMMIT) && USE(SKIA)
++#include <cstdlib>
++#include <cstring>
++#include <mutex>
++#endif
+ 
+ #if HAVE(IOSURFACE)
  #include "ImageBufferRemoteIOSurfaceBackend.h"
  #endif
  
@@ -1867,7 +3183,7 @@ index 44cc061c187e415294e40c2046ec8d6f0af30d5e..1078dd3af881ee3599791311fe5f67ae
  #if PLATFORM(COCOA)
  #include "DisplayBufferDisplayDelegate.h"
  #include <WebCore/GraphicsLayerCA.h>
-@@ -234,6 +243,17 @@ void RemoteImageBufferProxy::backingStoreWillChange()
+@@ -234,6 +248,17 @@ void RemoteImageBufferProxy::backingStoreWillChange()
      prepareForBackingStoreChange();
  }
  
@@ -1885,7 +3201,7 @@ index 44cc061c187e415294e40c2046ec8d6f0af30d5e..1078dd3af881ee3599791311fe5f67ae
  void RemoteImageBufferProxy::didFailToCreateBackend()
  {
      m_context.abandon();
-@@ -324,11 +344,59 @@ void RemoteImageBufferProxy::prepareForDisplay()
+@@ -324,11 +349,59 @@ void RemoteImageBufferProxy::prepareForDisplay()
      Ref displayBufferFence = DisplayBufferFence::create(WTF::move(finishedSignal));
      m_displayBufferFence = displayBufferFence.copyRef();
      displayDelegate->setDisplayBuffer(WTF::move(displayBuffer), WTF::move(displayBufferFence));
@@ -1945,8 +3261,120 @@ index 44cc061c187e415294e40c2046ec8d6f0af30d5e..1078dd3af881ee3599791311fe5f67ae
  #if PLATFORM(COCOA)
  RefPtr<GraphicsLayerContentsDisplayDelegate> RemoteImageBufferProxy::layerContentsDisplayDelegate()
  {
+@@ -457,6 +530,33 @@ RefPtr<PixelBuffer> RemoteImageBufferProxy::getPixelBuffer(const PixelBufferForm
+     return pixelBuffer;
+ }
+ 
++#if USE(SUMMIT) && USE(SKIA)
++bool RemoteImageBufferProxy::filterCanvasPixelsSummit(const PixelBufferFormat& format, const IntRect& rect, NOESCAPE const Function<bool(PixelBuffer&)>& filter)
++{
++    if (renderingPurpose() != RenderingPurpose::Canvas || resolutionScale() != 1 || format.pixelFormat != PixelFormat::RGBA8 || rect.isEmpty())
++        return false;
++    auto* backend = ImageBuffer::backend();
++    if (!backend || backend->canMapBackingStore())
++        return false;
++    RefPtr renderingBackend = m_renderingBackend.get();
++    if (!renderingBackend)
++        return false;
++    static const bool enabled = [] {
++        const char* value = std::getenv("SUMMIT_GPU_PROCESS_CANVAS_FILTER");
++        return value && !std::strcmp(value, "1");
++    }();
++    if (!enabled)
++        return false;
++    sendPendingDrawsIfNecessary();
++    RefPtr pixels = renderingBackend->borrowCanvasPixelsSummit(renderingResourceIdentifier(), format, rect);
++    if (!pixels)
++        return false;
++    if (filter(*pixels))
++        putPixelBuffer(*pixels, { IntPoint::zero(), rect.size() }, rect.location());
++    return true;
++}
++#endif
++
+ void RemoteImageBufferProxy::disconnect()
+ {
+     m_context.consumeHasDrawn();
+@@ -486,6 +586,42 @@ GraphicsContext& RemoteImageBufferProxy::context() const
+     return m_context;
+ }
+ 
++#if USE(SUMMIT) && USE(SKIA)
++// A small putImageData() region can refer to a multi-megabyte source.
++// Pass a slice for consecutive rows and pack only the dirty pixels for
++// other small updates. The stream encodes the view before we return.
++static std::optional<PixelBufferSourceView> canvasUploadSubsetSummit(const PixelBufferSourceView& source, const IntRect& rect, Vector<uint8_t>& storage)
++{
++    constexpr size_t bytesPerPixel = 4;
++    auto data = source.bytes();
++    if (data.size() < 64 * 1024 || rect.size() == source.size())
++        return std::nullopt;
++    static const bool enabled = [] {
++        const char* value = std::getenv("SUMMIT_GPU_PROCESS_CANVAS_CROP_WRITE");
++        return !value || std::strcmp(value, "0");
++    }();
++    if (!enabled)
++        return std::nullopt;
++
++    // The caller checked that this nonempty RGBA8 or BGRA8 rectangle
++    // fits in the validated source view. Bound the extra allocation and
++    // leave large writes to the backend's shared mapping.
++    size_t stride = source.size().width() * bytesPerPixel;
++    size_t rowBytes = rect.width() * bytesPerPixel;
++    size_t total = rowBytes * rect.height();
++    if (total > 1024 * 1024 || total > data.size() / 2)
++        return std::nullopt;
++    auto rows = data.subspan(rect.y() * stride + rect.x() * bytesPerPixel);
++    if (stride == rowBytes || rect.height() == 1)
++        return PixelBufferSourceView::create(source.format(), rect.size(), rows.first(total));
++    if (!storage.tryGrow(total))
++        return std::nullopt;
++    for (int row = 0; row < rect.height(); ++row)
++        memcpySpan(storage.mutableSpan().subspan(row * rowBytes, rowBytes), rows.subspan(row * stride, rowBytes));
++    return PixelBufferSourceView::create(source.format(), rect.size(), storage.span());
++}
++#endif
++
+ void RemoteImageBufferProxy::putPixelBuffer(const PixelBufferSourceView& pixelBuffer, const IntRect& srcRect, const IntPoint& destPoint, AlphaPremultiplication destFormat)
+ {
+     auto* backend = ImageBuffer::backend();
+@@ -509,6 +645,34 @@ void RemoteImageBufferProxy::putPixelBuffer(const PixelBufferSourceView& pixelBu
+     // line strokes first so they are not reordered behind it.
+     sendPendingDrawsIfNecessary();
+     backingStoreWillChange();
++#if USE(SUMMIT) && USE(SKIA)
++    if (renderingPurpose() == RenderingPurpose::Canvas && !srcRect.isEmpty() && IntRect(IntPoint::zero(), pixelBuffer.size()).contains(srcRect)
++        && (pixelBuffer.format().pixelFormat == PixelFormat::RGBA8 || pixelBuffer.format().pixelFormat == PixelFormat::BGRA8)) {
++        Vector<uint8_t> storage;
++        if (auto subset = canvasUploadSubsetSummit(pixelBuffer, srcRect, storage)) {
++            // Preserve the offset within the original ImageData. Only
++            // rebase a region already clipped to the destination.
++            int64_t x = static_cast<int64_t>(destPoint.x()) + srcRect.x();
++            int64_t y = static_cast<int64_t>(destPoint.y()) + srcRect.y();
++            if (x >= 0 && y >= 0 && x + srcRect.width() <= truncatedLogicalSize().width() && y + srcRect.height() <= truncatedLogicalSize().height()) {
++                IntPoint destination { static_cast<int>(x), static_cast<int>(y) };
++                send(Messages::RemoteImageBuffer::PutPixelBuffer(*subset, IntPoint::zero(), subset->size(), destination, destFormat));
++                if (subset->size().unclampedArea() > putPixelBufferBatchedAreaLimit) {
++                    if (RefPtr connection = this->connection())
++                        connection->flushBatch();
++                }
++                static std::once_flag once;
++                std::call_once(once, [] {
++                    if (std::getenv("SUMMIT_CANVAS_READ_LOG"))
++                        WTFLogAlways("Summit canvas: sent only the dirty part of the upload");
++                });
++                return;
++            }
++        }
++        if (renderingBackend->putSharedCanvasPixelsSummit(renderingResourceIdentifier(), pixelBuffer, srcRect, destPoint, destFormat))
++            return;
++    }
++#endif
+     send(Messages::RemoteImageBuffer::PutPixelBuffer(pixelBuffer, srcRect.location(), srcRect.size(), destPoint, destFormat));
+     // Small putPixelBuffers are batched, large ones are not.
+     if (pixelBuffer.size().unclampedArea() > putPixelBufferBatchedAreaLimit) {
 diff --git a/Source/WebKit/WebProcess/GPU/graphics/RemoteImageBufferProxy.h b/Source/WebKit/WebProcess/GPU/graphics/RemoteImageBufferProxy.h
-index 3b10b68c2b72a6624ea7596aac7105ce2f2a3df4..cece7d366fad16b368585f806e935fb8cac2013a 100644
+index 3b10b68c2b72a6624ea7596aac7105ce2f2a3df4..a72894fb84b01388d9ffabfa7adfd4af356ab7c8 100644
 --- a/Source/WebKit/WebProcess/GPU/graphics/RemoteImageBufferProxy.h
 +++ b/Source/WebKit/WebProcess/GPU/graphics/RemoteImageBufferProxy.h
 @@ -95,6 +95,9 @@ public:
@@ -1959,7 +3387,17 @@ index 3b10b68c2b72a6624ea7596aac7105ce2f2a3df4..cece7d366fad16b368585f806e935fb8
  
      RemoteGraphicsContextIdentifier contextIdentifier() const { return m_context.identifier(); }
  
-@@ -135,6 +138,9 @@ private:
+@@ -109,6 +112,9 @@ private:
+     RefPtr<WebCore::NativeImage> copyNativeImage() const final;
+     RefPtr<WebCore::NativeImage> createNativeImageReference() const final;
+     bool isRemoteImageBufferProxy() const final { return true; }
++#if USE(SUMMIT) && USE(SKIA)
++    bool filterCanvasPixelsSummit(const WebCore::PixelBufferFormat&, const WebCore::IntRect&, NOESCAPE const Function<bool(WebCore::PixelBuffer&)>&) final;
++#endif
+     RefPtr<WebCore::NativeImage> sinkIntoNativeImage() final;
+ 
+     RefPtr<ImageBuffer> sinkIntoBufferForDifferentThread() final;
+@@ -135,6 +141,9 @@ private:
      RefPtr<WebCore::GraphicsLayerContentsDisplayDelegate> layerContentsDisplayDelegate() final;
      void releaseLayerContentsDisplayDelegate() final;
  #endif
@@ -1969,7 +3407,7 @@ index 3b10b68c2b72a6624ea7596aac7105ce2f2a3df4..cece7d366fad16b368585f806e935fb8
  
      template<typename T> bool send(T&& message) const;
      template<typename T> auto sendSync(T&& message) const;
-@@ -149,6 +155,11 @@ private:
+@@ -149,6 +158,11 @@ private:
  #if PLATFORM(COCOA)
      RefPtr<DisplayBufferDisplayDelegate> m_displayDelegate;
      RefPtr<DisplayBufferFence> m_displayBufferFence;
@@ -1982,10 +3420,22 @@ index 3b10b68c2b72a6624ea7596aac7105ce2f2a3df4..cece7d366fad16b368585f806e935fb8
      mutable RemoteGraphicsContextProxy m_context;
      WeakPtr<RemoteRenderingBackendProxy> m_renderingBackend;
 diff --git a/Source/WebKit/WebProcess/GPU/graphics/RemoteRenderingBackendProxy.cpp b/Source/WebKit/WebProcess/GPU/graphics/RemoteRenderingBackendProxy.cpp
-index 97eb6e09bc82a253fe13647fdceb4bf618d463f1..1a976a037e48ccba8c41ee422ee5bc36291ebce5 100644
+index 97eb6e09bc82a253fe13647fdceb4bf618d463f1..809bc736be335dc31ebf92bd51a5eb39f9c95c7d 100644
 --- a/Source/WebKit/WebProcess/GPU/graphics/RemoteRenderingBackendProxy.cpp
 +++ b/Source/WebKit/WebProcess/GPU/graphics/RemoteRenderingBackendProxy.cpp
-@@ -58,6 +58,13 @@
+@@ -50,6 +50,11 @@
+ #include "WebProcess.h"
+ #include <JavaScriptCore/TypedArrayInlines.h>
+ #include <WebCore/FontCustomPlatformData.h>
++#if USE(SUMMIT) && USE(SKIA)
++#include "ShareablePixelBuffer.h"
++#include <WebCore/PixelBuffer.h>
++#include <mutex>
++#endif
+ #include <WebCore/PixelFormat.h>
+ #include <wtf/Borrow.h>
+ #include <wtf/StdLibExtras.h>
+@@ -58,14 +63,29 @@
  #if HAVE(IOSURFACE)
  #include "ImageBufferRemoteIOSurfaceBackend.h"
  #endif
@@ -1995,11 +3445,17 @@ index 97eb6e09bc82a253fe13647fdceb4bf618d463f1..1a976a037e48ccba8c41ee422ee5bc36
 +#endif
 +#if USE(SUMMIT)
 +#include <cstdlib>
++#include <cstring>
 +#endif
  
  namespace WebKit {
  
-@@ -66,6 +73,9 @@ using namespace WebCore;
+ using namespace WebCore;
+ 
++#if USE(SUMMIT) && USE(SKIA)
++static constexpr unsigned renderingStreamSizeLog2Summit = 21;
++#endif
++
  Ref<RemoteRenderingBackendProxy> RemoteRenderingBackendProxy::create(WebPage& webPage)
  {
      Ref instance = adoptRef(*new RemoteRenderingBackendProxy(RunLoop::mainSingleton()));
@@ -2009,7 +3465,17 @@ index 97eb6e09bc82a253fe13647fdceb4bf618d463f1..1a976a037e48ccba8c41ee422ee5bc36
      RELEASE_LOG_FORWARDABLE(RemoteLayerBuffers, RemoteRenderingBackendProxyCreatedRenderingBackend, instance->renderingBackendIdentifier().toUInt64(),  webPage.webPageProxyIdentifier().toUInt64(), webPage.identifier().toUInt64());
      return instance;
  }
-@@ -141,6 +151,15 @@ void RemoteRenderingBackendProxy::ensureGPUProcessConnection()
+@@ -135,12 +155,25 @@ void RemoteRenderingBackendProxy::ensureGPUProcessConnection()
+         }
+         return;
+     }
++#if USE(SUMMIT) && USE(SKIA)
++    constexpr unsigned connectionBufferSizeLog2 = renderingStreamSizeLog2Summit;
++#else
+     constexpr unsigned connectionBufferSizeLog2 = 21u;
++#endif
+     auto connectionPair = IPC::StreamClientConnection::create(connectionBufferSizeLog2, WebProcess::singleton().gpuProcessTimeoutDuration());
+     if (!connectionPair)
          CRASH();
      Ref streamConnection = WTF::move(connectionPair->streamConnection);
      auto serverHandle = WTF::move(connectionPair->connectionHandle);
@@ -2025,7 +3491,7 @@ index 97eb6e09bc82a253fe13647fdceb4bf618d463f1..1a976a037e48ccba8c41ee422ee5bc36
      m_connection = streamConnection.ptr();
      // RemoteRenderingBackendProxy behaves as the dispatcher for the connection to obtain isolated state for its
      // connection. This prevents waits on RemoteRenderingBackendProxy to process messages from other connections.
-@@ -247,6 +266,13 @@ void RemoteRenderingBackendProxy::gpuProcessConnectionDidClose()
+@@ -247,6 +280,13 @@ void RemoteRenderingBackendProxy::gpuProcessConnectionDidClose()
          imageBufferSet->disconnect();
      }
  
@@ -2039,7 +3505,17 @@ index 97eb6e09bc82a253fe13647fdceb4bf618d463f1..1a976a037e48ccba8c41ee422ee5bc36
      // Note: sends below will re-enter at ensureGPUProcessConnection.
      for (auto& weakImageBuffer : borrow(m_imageBuffers).values()) {
          RefPtr imageBuffer = weakImageBuffer.get();
-@@ -321,6 +347,12 @@ RefPtr<RemoteImageBufferProxy> RemoteRenderingBackendProxy::createImageBuffer(co
+@@ -299,6 +339,9 @@ void RemoteRenderingBackendProxy::disconnectGPUProcess()
+     if (m_destroyGetPixelBufferSharedMemoryTimer.isActive())
+         m_destroyGetPixelBufferSharedMemoryTimer.stop();
+     m_getPixelBufferSharedMemory = nullptr;
++#if USE(SUMMIT) && USE(SKIA)
++    m_lastUploadConsumedSummit = nullptr;
++#endif
+     m_renderingUpdateID = { };
+     m_didRenderingUpdateID = { };
+     protect(m_connection)->invalidate();
+@@ -321,6 +364,12 @@ RefPtr<RemoteImageBufferProxy> RemoteRenderingBackendProxy::createImageBuffer(co
      case RenderingMode::Accelerated:
  #if HAVE(IOSURFACE)
          imageBuffer = RemoteImageBufferProxy::create<ImageBufferRemoteIOSurfaceBackend>(parameters, *this);
@@ -2052,7 +3528,7 @@ index 97eb6e09bc82a253fe13647fdceb4bf618d463f1..1a976a037e48ccba8c41ee422ee5bc36
  #endif
          [[fallthrough]];
  
-@@ -410,6 +442,9 @@ static std::unique_ptr<ImageBufferBackend> createBackendForSerializedBuffer(cons
+@@ -410,6 +459,9 @@ static std::unique_ptr<ImageBufferBackend> createBackendForSerializedBuffer(cons
  #if HAVE(IOSURFACE)
          if (!handle)
              return ImageBufferRemoteIOSurfaceBackend::create(parameters);
@@ -2062,7 +3538,115 @@ index 97eb6e09bc82a253fe13647fdceb4bf618d463f1..1a976a037e48ccba8c41ee422ee5bc36
  #endif
          [[fallthrough]];
      case RenderingMode::Unaccelerated:
-@@ -761,6 +796,19 @@ void RemoteRenderingBackendProxy::markSurfacesVolatile(Vector<std::pair<Ref<Remo
+@@ -510,10 +562,86 @@ bool RemoteRenderingBackendProxy::getPixelBufferForImageBuffer(RenderingResource
+         if (!sendResult.succeeded())
+             return false;
+     }
++#if USE(SUMMIT) && USE(SKIA)
++    if (!m_getPixelBufferSharedMemory || result.size() > m_getPixelBufferSharedMemory->size())
++        return false;
++    m_lastUploadConsumedSummit = nullptr;
++    if (result.data() == m_getPixelBufferSharedMemory->span().data())
++        return true;
++#endif
+     memcpySpan(result, m_getPixelBufferSharedMemory->span().first(result.size()));
+     return true;
+ }
+ 
++#if USE(SUMMIT) && USE(SKIA)
++RefPtr<PixelBuffer> RemoteRenderingBackendProxy::borrowCanvasPixelsSummit(RenderingResourceIdentifier identifier, const PixelBufferFormat& format, const IntRect& rect)
++{
++    // Let the first ordinary read create or grow the mapping. A sync
++    // read on this stream follows any pending upload. It must complete
++    // before either side can reuse the bytes for another operation.
++    auto length = PixelBuffer::computeBufferSize(format.pixelFormat, rect.size());
++    if (length.hasOverflowed() || length.value() < 256 * 1024 || length.value() > 32 * 1024 * 1024)
++        return nullptr;
++    if (!m_getPixelBufferSharedMemory || length.value() > m_getPixelBufferSharedMemory->size())
++        return nullptr;
++    auto pixels = adoptRef(new ShareablePixelBuffer(format, rect.size(), Ref { *m_getPixelBufferSharedMemory }));
++    if (!getPixelBufferForImageBuffer(identifier, format, rect, pixels->bytes()))
++        return nullptr;
++    return pixels;
++}
++
++bool RemoteRenderingBackendProxy::putSharedCanvasPixelsSummit(RenderingResourceIdentifier identifier, const PixelBufferSourceView& pixels, const IntRect& source, IntPoint destination, AlphaPremultiplication destFormat)
++{
++    // Reuse a shared mapping for large writes. Even below the 2 MiB
++    // stream capacity there may not be enough contiguous space left.
++    static const size_t minimum = []() -> size_t {
++        if (const char* value = std::getenv("SUMMIT_TEST_GPU_PROCESS_CANVAS_WRITE_KB")) {
++            auto kb = std::strtoul(value, nullptr, 10);
++            if (kb && kb <= 32768)
++                return kb * 1024;
++        }
++        return 256 * 1024;
++    }();
++    auto bytes = pixels.bytes();
++    if (bytes.size() < minimum || bytes.size() > 32 * 1024 * 1024)
++        return false;
++    static const bool enabled = [] {
++        const char* value = std::getenv("SUMMIT_GPU_PROCESS_CANVAS_SHARED_WRITE");
++        return value && !std::strcmp(value, "1");
++    }();
++    if (!enabled)
++        return false;
++
++    // All canvases on the backend share one area. A completed read
++    // also drains earlier writes. Each upload has its own reply flag
++    // so a delayed reply cannot free the area under a later upload.
++    // While busy, use the normal ordered message without waiting.
++    if (m_lastUploadConsumedSummit && !m_lastUploadConsumedSummit->load(std::memory_order_acquire))
++        return false;
++    auto handle = updateSharedMemoryForGetPixelBuffer(bytes.size());
++    if (!m_getPixelBufferSharedMemory || bytes.size() > m_getPixelBufferSharedMemory->size())
++        return false;
++    if (bytes.data() != m_getPixelBufferSharedMemory->span().data())
++        memcpySpan(m_getPixelBufferSharedMemory->mutableSpan().first(bytes.size()), bytes);
++    else {
++        static std::once_flag once;
++        std::call_once(once, [] {
++            if (std::getenv("SUMMIT_CANVAS_READ_LOG"))
++                WTFLogAlways("Summit canvas: filtered pixels in the readback mapping");
++        });
++    }
++    m_lastUploadConsumedSummit = std::make_shared<std::atomic<bool>>(false);
++    auto completion = [flag = m_lastUploadConsumedSummit](bool consumed) {
++        flag->store(consumed, std::memory_order_release);
++    };
++    if (handle)
++        sendWithAsyncReply(Messages::RemoteImageBuffer::PutSharedCanvasPixelsWithNewMemory(WTF::move(*handle), pixels.format(), pixels.size(), source.location(), source.size(), destination, destFormat), WTF::move(completion), identifier);
++    else
++        sendWithAsyncReply(Messages::RemoteImageBuffer::PutSharedCanvasPixels(pixels.format(), pixels.size(), source.location(), source.size(), destination, destFormat), WTF::move(completion), identifier);
++    return true;
++}
++#endif
++
+ std::optional<SharedMemory::Handle> RemoteRenderingBackendProxy::updateSharedMemoryForGetPixelBuffer(size_t dataSize)
+ {
+     if (m_destroyGetPixelBufferSharedMemoryTimer.isActive())
+@@ -541,6 +669,9 @@ void RemoteRenderingBackendProxy::destroyGetPixelBufferSharedMemory()
+ {
+     if (!m_getPixelBufferSharedMemory)
+         return;
++#if USE(SUMMIT) && USE(SKIA)
++    m_lastUploadConsumedSummit = nullptr;
++#endif
+     m_getPixelBufferSharedMemory = nullptr;
+     send(Messages::RemoteRenderingBackend::DestroyGetPixelBufferSharedMemory());
+ }
+@@ -664,6 +795,10 @@ void RemoteRenderingBackendProxy::cacheDisplayList(RemoteDisplayListIdentifier i
+     auto recorderIdentifier = recorder.identifier();
+     send(Messages::RemoteRenderingBackend::CreateDisplayListRecorder(recorderIdentifier));
+     recorder.appendDisplayList(displayList);
++#if USE(SUMMIT)
++    // The last draw in a cached list may still be in a batch.
++    recorder.sendPendingDrawsIfNecessary();
++#endif
+     send(Messages::RemoteRenderingBackend::SinkDisplayListRecorderIntoDisplayList(recorderIdentifier, identifier));
+ }
+ 
+@@ -761,6 +896,19 @@ void RemoteRenderingBackendProxy::markSurfacesVolatile(Vector<std::pair<Ref<Remo
          completionHandler(false);
  }
  
@@ -2083,10 +3667,31 @@ index 97eb6e09bc82a253fe13647fdceb4bf618d463f1..1a976a037e48ccba8c41ee422ee5bc36
  {
      auto completionHandler = m_markAsVolatileRequests.take(requestIdentifier);
 diff --git a/Source/WebKit/WebProcess/GPU/graphics/RemoteRenderingBackendProxy.h b/Source/WebKit/WebProcess/GPU/graphics/RemoteRenderingBackendProxy.h
-index 6760dc2332f8d56030019b39b64a1898146c099d..aaf3af5972048ab6e0b84d2d5074be03478bf1ab 100644
+index 6760dc2332f8d56030019b39b64a1898146c099d..ad5eb4dc97562bce8b573ca944c5a5accf27bd1c 100644
 --- a/Source/WebKit/WebProcess/GPU/graphics/RemoteRenderingBackendProxy.h
 +++ b/Source/WebKit/WebProcess/GPU/graphics/RemoteRenderingBackendProxy.h
-@@ -106,6 +106,9 @@ public:
+@@ -51,6 +51,10 @@
+ #include <WebCore/RenderingResourceIdentifier.h>
+ #include <WebCore/SharedMemory.h>
+ #include <WebCore/Timer.h>
++#if USE(SUMMIT) && USE(SKIA)
++#include <atomic>
++#include <memory>
++#endif
+ #include <span>
+ #include <wtf/Deque.h>
+ #include <wtf/HashMap.h>
+@@ -64,6 +68,9 @@ class ColorSpace;
+ class Filter;
+ class FloatSize;
+ class PixelBuffer;
++#if USE(SUMMIT) && USE(SKIA)
++class PixelBufferSourceView;
++#endif
+ 
+ enum class AlphaPremultiplication : uint8_t;
+ enum class RenderingMode : uint8_t;
+@@ -106,6 +113,9 @@ public:
      void deref() const final { RefCounted::deref(); }
  
      ~RemoteRenderingBackendProxy();
@@ -2096,7 +3701,18 @@ index 6760dc2332f8d56030019b39b64a1898146c099d..aaf3af5972048ab6e0b84d2d5074be03
  
  
      RemoteResourceCacheProxy& remoteResourceCacheProxy() const LIFETIME_BOUND { return m_remoteResourceCacheProxy; }
-@@ -255,6 +258,9 @@ private:
+@@ -122,6 +132,10 @@ public:
+ 
+     RefPtr<RemoteImageBufferProxy> createImageBuffer(const WebCore::FloatSize&, WebCore::RenderingMode, WebCore::RenderingPurpose, float resolutionScale, const WebCore::ColorSpace&, WebCore::ImageBufferFormat);
+     void releaseImageBuffer(RemoteImageBufferProxy&);
++#if USE(SUMMIT) && USE(SKIA)
++    RefPtr<WebCore::PixelBuffer> borrowCanvasPixelsSummit(WebCore::RenderingResourceIdentifier, const WebCore::PixelBufferFormat&, const WebCore::IntRect&);
++    bool putSharedCanvasPixelsSummit(WebCore::RenderingResourceIdentifier, const WebCore::PixelBufferSourceView&, const WebCore::IntRect&, WebCore::IntPoint, WebCore::AlphaPremultiplication);
++#endif
+     bool getPixelBufferForImageBuffer(WebCore::RenderingResourceIdentifier, const WebCore::PixelBufferFormat& destinationFormat, const WebCore::IntRect& srcRect, std::span<uint8_t> result);
+     // Returns backing store bitmap for the RemoteNativeImageProxy.
+     RefPtr<WebCore::ShareableBitmap> nativeImageBitmap(const RemoteNativeImageProxy&);
+@@ -255,6 +269,9 @@ private:
      // Messages to be received.
      void didCreateImageBufferBackend(ImageBufferBackendHandle&&, WebCore::RenderingResourceIdentifier);
      void didFinalizeRenderingUpdate(RenderingUpdateID didRenderingUpdateID);
@@ -2106,7 +3722,7 @@ index 6760dc2332f8d56030019b39b64a1898146c099d..aaf3af5972048ab6e0b84d2d5074be03
      void didMarkLayersAsVolatile(MarkSurfacesAsVolatileRequestIdentifier, Vector<std::pair<ImageBufferSetIdentifier, OptionSet<BufferInSetType>>>, bool didMarkAllLayerAsVolatile);
  
      // SerialFunctionDispatcher
-@@ -264,6 +270,9 @@ private:
+@@ -264,9 +281,15 @@ private:
      ThreadSafeWeakPtr<GPUProcessConnection> m_gpuProcessConnection; // Only for main thread operation.
      RefPtr<IPC::StreamClientConnection> m_connection;
      RefPtr<IPC::Connection> m_gpuProcessIPCConnection;
@@ -2116,6 +3732,12 @@ index 6760dc2332f8d56030019b39b64a1898146c099d..aaf3af5972048ab6e0b84d2d5074be03
      RefPtr<RemoteSharedResourceCacheProxy> m_sharedResourceCache;
      RemoteRenderingBackendIdentifier m_identifier { RemoteRenderingBackendIdentifier::generate() };
      const UniqueRef<RemoteResourceCacheProxy> m_remoteResourceCacheProxy { RemoteResourceCacheProxy::create(*this) };
++#if USE(SUMMIT) && USE(SKIA)
++    std::shared_ptr<std::atomic<bool>> m_lastUploadConsumedSummit;
++#endif
+     RefPtr<WebCore::SharedMemory> m_getPixelBufferSharedMemory;
+     WebCore::Timer m_destroyGetPixelBufferSharedMemoryTimer { *this, &RemoteRenderingBackendProxy::destroyGetPixelBufferSharedMemory };
+     HashMap<MarkSurfacesAsVolatileRequestIdentifier, CompletionHandler<void(bool)>> m_markAsVolatileRequests;
 diff --git a/Source/WebKit/WebProcess/GPU/graphics/RemoteRenderingBackendProxy.messages.in b/Source/WebKit/WebProcess/GPU/graphics/RemoteRenderingBackendProxy.messages.in
 index a2f0ea04d7df0b6d6aa2f1fc2bd2f54c31f6dec9..1f4b81624036cf363b274c1774cc933d3c4806d9 100644
 --- a/Source/WebKit/WebProcess/GPU/graphics/RemoteRenderingBackendProxy.messages.in
@@ -2149,7 +3771,7 @@ index e7200395bb8f33a23922e63a4ee1ec9ee319a1be..408e8772f168fd155dda77bfcc5e20a2
          RefPtr page = m_page.get();
          if (!page)
 diff --git a/Source/WebKit/WebProcess/WebCoreSupport/WebWorkerClient.cpp b/Source/WebKit/WebProcess/WebCoreSupport/WebWorkerClient.cpp
-index 740e31b011c9a80b52193fa597a4368ef8972cc0..7cc549117cdfc04df585813152965e8149f663ab 100644
+index 5454ee37e54d3f8514083236c2ff881e713443a7..fa2b8910583a288e37f5aba5d37ccad402ae0b60 100644
 --- a/Source/WebKit/WebProcess/WebCoreSupport/WebWorkerClient.cpp
 +++ b/Source/WebKit/WebProcess/WebCoreSupport/WebWorkerClient.cpp
 @@ -120,6 +120,13 @@ RefPtr<ImageBuffer> GPUProcessWebWorkerClient::createImageBuffer(const FloatSize
@@ -2166,8 +3788,59 @@ index 740e31b011c9a80b52193fa597a4368ef8972cc0..7cc549117cdfc04df585813152965e81
      if (WebProcess::singleton().shouldUseRemoteRenderingFor(purpose))
          return protect(ensureRenderingBackend())->createImageBuffer(size, renderingMode, purpose, resolutionScale, colorSpace, pixelFormat);
  #if USE(SUMMIT) && PLATFORM(HAIKU)
+diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp
+index be6f2d95cd1b0f11117ee4c9fac576736d4987b9..1be7bac0608faec12fdc0c9d48a0e9f27e06559f 100644
+--- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp
++++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp
+@@ -39,6 +39,12 @@
+ #include "RenderProcessInfo.h"
+ #include "WebPageInlines.h"
+ #include "WebPageProxyMessages.h"
++#if PLATFORM(HAIKU) && USE(SUMMIT) && USE(SKIA) && USE(TEXTURE_MAPPER) && ENABLE(GPU_PROCESS)
++#include "RemoteImageBufferProxy.h"
++#include "RemoteRenderingBackendProxy.h"
++#include "WebProcess.h"
++#include <WebCore/ImageBuffer.h>
++#endif
+ #include "WebProcess.h"
+ #include <WebCore/AsyncScrollingCoordinator.h>
+ #include <WebCore/CanvasBase.h>
+@@ -171,6 +177,18 @@ LayerTreeHost::LayerTreeHost(WebPage& webPage)
+ 
+     lazyInitialize(m_compositor, ThreadedCompositor::create(webPage, *this, m_sceneState.get()));
+     m_tileManager = CoordinatedTileManager::create(m_compositor->threadSafeGrContext());
++#if PLATFORM(HAIKU) && USE(SUMMIT) && USE(SKIA) && USE(TEXTURE_MAPPER) && ENABLE(GPU_PROCESS)
++    const char* tileOption = std::getenv("SUMMIT_GPU_PROCESS_TILES");
++    if (tileOption && !std::strcmp(tileOption, "1") && m_sceneState->layerCommitModeHaiku() == LayerCommitModeHaiku::GPUProcess
++        && WebProcess::singleton().shouldUseRemoteRenderingFor(RenderingPurpose::Canvas)) {
++        m_tileManager->setTileImageFactorySummit([this](const IntSize& size) -> RefPtr<ImageBuffer> {
++            if (m_sceneState->layerCommitModeHaiku() != LayerCommitModeHaiku::GPUProcess)
++                return nullptr;
++            Ref backend { protect(m_webPage)->ensureRemoteRenderingBackendProxy() };
++            return backend->createImageBuffer(FloatSize(size), RenderingMode::Accelerated, RenderingPurpose::Canvas, 1, ColorSpace::SRGB(), { PixelFormat::BGRA8 });
++        });
++    }
++#endif
+ 
+     std::optional<OptionSet<ThreadedCompositor::DamagePropagationFlags>> damagePropagationFlags;
+     const auto& settings = webPage.corePage()->settings();
+@@ -1080,6 +1098,14 @@ Ref<GraphicsLayer> LayerTreeHost::createGraphicsLayer(GraphicsLayer::Type layerT
+ void LayerTreeHost::recoverFromContextLossHaiku(bool needsNewProcess)
+ {
+     ASSERT(RunLoop::isMain());
++#if USE(SUMMIT) && USE(SKIA) && ENABLE(GPU_PROCESS)
++    // A missed tile (such as an exhausted canvas budget) would
++    // otherwise fail every replacement. A replacement GL context or
++    // GPU process can keep painting tiles. The factory checks the new
++    // layer commit mode before it starts another recording.
++    if (m_compositor->missedRemoteTileHaiku())
++        m_tileManager->setTileImageFactorySummit({ });
++#endif
+     invalidateRenderingUpdateRunLoopObserver();
+     if (std::exchange(m_renderingFrameStartedHaiku, false)) {
+         if (RefPtr drawingArea = protect(m_webPage)->drawingArea())
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.cpp
-index c83df8f19c10740ba31a48bd6fe10ad7100e9c39..ba234e964d60657a699f0c7c5b1f372e54c72ac8 100644
+index 6417c4aad3f764345c97525da0550fcb08952939..6c1b9411cb8bd93f8293e1ff59c1652750109667 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.cpp
 @@ -29,6 +29,7 @@
@@ -2253,28 +3926,67 @@ index c83df8f19c10740ba31a48bd6fe10ad7100e9c39..ba234e964d60657a699f0c7c5b1f372e
      m_sentContents.clear();
      m_animatedClients.clear();
      m_videoMemory = nullptr;
-@@ -320,8 +354,18 @@ auto RemoteCompositorProxyHaiku::composite(uint64_t targetID, const IntSize& vie
-         // sent that way, so that a compositor which replaces another one in
-         // the same GPU process has a picture of every canvas.
+@@ -278,6 +312,7 @@ auto RemoteCompositorProxyHaiku::composite(uint64_t targetID, const IntSize& vie
+     size_t transparentBytes = 0;
+     uint64_t transparentOffset = 0;
+     uint64_t savedBytes = 0;
++    Vector<Ref<RemoteTileImageSummit>> remoteTiles;
+     scene << static_cast<uint64_t>(handles.tileBuffers.size());
+     for (auto& buffer : handles.tileBuffers) {
+         // Tiles painted on the GPU stay in the web process's GL context:
+@@ -287,6 +322,19 @@ auto RemoteCompositorProxyHaiku::composite(uint64_t targetID, const IntSize& vie
+             continue;
+         }
+         auto& unaccelerated = static_cast<CoordinatedUnacceleratedTileBuffer&>(*buffer);
++        if (auto* tile = unaccelerated.remoteImageSummit()) {
++            if (!(tile->context & RemoteDisplayIsCanvas) || tile->connection != m_gpuProcessConnection->uniqueID().toUInt64()) {
++                m_lost = true;
++                return std::nullopt;
++            }
++            // Retain the recording until sendSync returns, even after
++            // dropping the CPU buffers below. A layer can span many tiles.
++            if (remoteTiles.isEmpty() || remoteTiles.last().ptr() != tile)
++                remoteTiles.append(Ref { *tile });
++            scene << buffer->size() << buffer->supportsAlpha() << false << std::numeric_limits<uint64_t>::max()
++                << (tile->context & ~RemoteDisplayIsCanvas) << tile->version << unaccelerated.remoteOffsetSummit();
++            continue;
++        }
+         unaccelerated.waitUntilPaintedSummit();
+         auto data = unaccelerated.dataHaiku();
+         auto size = buffer->size();
+@@ -346,7 +394,15 @@ auto RemoteCompositorProxyHaiku::composite(uint64_t targetID, const IntSize& vie
          std::optional<CoordinatedPlatformLayerBuffer::RemoteDisplaySummit> display;
--        if (layer && m_sentContents.contains(owner))
-+        if (layer)
+         if (layer)
              display = static_cast<CoordinatedPlatformLayerBuffer&>(*layer).remoteDisplaySummit();
+-        if (display && !display->textureOnly && !m_sentContents.contains(owner))
 +        // A 2D canvas the GPU process keeps (step 5) is only there: by
 +        // identifier always, and nothing to show when that process is gone.
-+        const bool isCanvas = display && display->context & RemoteDisplayIsCanvas;
++        const bool isCanvas = display && !display->webGPU && (display->context & RemoteDisplayIsCanvas);
 +        if (isCanvas && display->connection != m_gpuProcessConnection->uniqueID().toUInt64()) {
 +            m_sentContents.remove(owner);
 +            scene << owner << static_cast<uint8_t>(0);
 +            continue;
 +        }
-+        if (!isCanvas && !m_sentContents.contains(owner))
-+            display = std::nullopt;
++        if (display && !isCanvas && !display->textureOnly && !m_sentContents.contains(owner))
+             display = std::nullopt;
          if (display && display->connection != m_gpuProcessConnection->uniqueID().toUInt64())
              display = std::nullopt;
-         if (display) {
+@@ -500,9 +556,11 @@ auto RemoteCompositorProxyHaiku::composite(uint64_t targetID, const IntSize& vie
+                 WTFLogAlways("Summit GPU display: sent a frame without handles");
+         }
+     }
+-    auto [drawn, hasRunningAnimations, gpuMicroseconds, presentedDirectly, presentSequence, damage, animatedTransforms] = WTF::move(*reply);
++    auto [drawn, hasRunningAnimations, gpuMicroseconds, presentedDirectly, presentSequence, damage, animatedTransforms, missedTile] = WTF::move(*reply);
+     if (!drawn) {
+-        // The compositor there lost its GL context, and with it the page.
++        // Both failures need a full repaint. Only a failed recording
++        // needs to disable remote tiles when we rebuild the scene.
++        m_missedTile = missedTile;
+         WTFLogAlways("Summit remote compositor: a frame was not drawn");
+         m_lost = true;
+         return std::nullopt;
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.h b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.h
-index 880b896ffda80c78fd9d56d1ec86265d7334b968..bca1a70f9b22ce84eec4dfcb939c3ed177199fd6 100644
+index 880b896ffda80c78fd9d56d1ec86265d7334b968..540e74f2ebddb1cb3a6088477cdc7e93052c0211 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.h
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.h
 @@ -41,7 +41,7 @@ class RemoteCompositorProxyHaiku final : public ThreadSafeRefCounted<RemoteCompo
@@ -2286,7 +3998,7 @@ index 880b896ffda80c78fd9d56d1ec86265d7334b968..bca1a70f9b22ce84eec4dfcb939c3ed1
      ~RemoteCompositorProxyHaiku();
  
      void ref() const final { ThreadSafeRefCounted::ref(); }
-@@ -51,6 +51,10 @@ public:
+@@ -51,9 +51,14 @@ public:
      bool open(SerialFunctionDispatcher&);
      void close();
      bool isUsable() const { return m_isOpen && !m_lost; }
@@ -2297,7 +4009,11 @@ index 880b896ffda80c78fd9d56d1ec86265d7334b968..bca1a70f9b22ce84eec4dfcb939c3ed1
      // The GPU process went away (or sent nonsense): ThreadedCompositor
      // recovers as after a lost GL context, with a new compositor there.
      bool isLost() const { return m_lost; }
-@@ -86,7 +90,7 @@ public:
++    bool missedTile() const { return m_missedTile; }
+ 
+     // Frames are read into the area, one of this process's own.
+     bool createTarget(uint64_t targetID, const WebCore::IntSize&, int32_t area, uint32_t bytesPerRow);
+@@ -86,7 +91,7 @@ public:
      std::optional<CompositeResult> composite(uint64_t targetID, const WebCore::IntSize& viewportSize, float deviceScaleFactor, const WebCore::Color& clearColor, uint8_t options, CoordinatedRemoteFrameHaiku&&, WebCore::TextureMapper*);
  
  private:
@@ -2306,7 +4022,7 @@ index 880b896ffda80c78fd9d56d1ec86265d7334b968..bca1a70f9b22ce84eec4dfcb939c3ed1
  
      // IPC::Connection::Client.
      void didClose(IPC::Connection&) final;
-@@ -103,6 +107,7 @@ private:
+@@ -103,11 +108,13 @@ private:
      bool readContents(WebCore::TextureMapper*, WebCore::TextureMapperPlatformLayer&, Contents&);
      bool ensureVideoMemory(size_t);
  
@@ -2314,11 +4030,17 @@ index 880b896ffda80c78fd9d56d1ec86265d7334b968..bca1a70f9b22ce84eec4dfcb939c3ed1
      const Ref<IPC::Connection> m_gpuProcessConnection;
      const RemoteCompositorHaikuIdentifier m_identifier;
      RefPtr<IPC::StreamClientConnection> m_streamConnection;
+     bool m_isOpen { false };
+     std::atomic<bool> m_lost { false };
++    std::atomic<bool> m_missedTile { false };
+     std::atomic<bool> m_connectionClosed { false };
+     // The contents each layer was last sent: a buffer sent once is not sent again.
+     HashMap<WebCore::PlatformLayerIdentifier, WebCore::TextureMapperPlatformLayer*> m_sentContents;
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
-index 68c38a8cd7435ad92bc1a6448ede370bd6738ef4..57ed1202d49fab10a1d8fa2feaba26823097ec0c 100644
+index 44871a9ce426bc57d83e90a6bb38158af3788a7f..c230a52ea1f5e96824185b24334647128dc50ad5 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
-@@ -261,7 +261,7 @@ ThreadedCompositor::ThreadedCompositor(WebPage& webPage, LayerTreeHost& layerTre
+@@ -272,7 +272,7 @@ ThreadedCompositor::ThreadedCompositor(WebPage& webPage, LayerTreeHost& layerTre
      m_surface->didCreateCompositingRunLoop(m_workQueue->runLoop());
  #if ENABLE(GPU_PROCESS) && USE(TEXTURE_MAPPER) && USE(SUMMIT)
      if (requestedLayerCommitModeHaiku() == LayerCommitModeHaiku::GPUProcess) {
@@ -2327,7 +4049,22 @@ index 68c38a8cd7435ad92bc1a6448ede370bd6738ef4..57ed1202d49fab10a1d8fa2feaba2682
  #if PLATFORM(HAIKU)
          if (!PlatformDisplay::sharedDisplayIfExists()) {
              // CPU tiles need no local GL limit (computeTileSize leaves
-@@ -672,7 +672,7 @@ bool ThreadedCompositor::recreateContextHaiku()
+@@ -667,6 +667,14 @@ void ThreadedCompositor::scheduleContextRecoveryHaiku()
+     });
+ }
+ 
++#if USE(SUMMIT) && ENABLE(GPU_PROCESS)
++bool ThreadedCompositor::missedRemoteTileHaiku() const
++{
++    ASSERT(RunLoop::isMain());
++    return m_remoteCompositorHaiku && m_remoteCompositorHaiku->missedTile();
++}
++#endif
++
+ bool ThreadedCompositor::recreateContextHaiku()
+ {
+     ASSERT(RunLoop::isMain());
+@@ -681,7 +689,7 @@ bool ThreadedCompositor::recreateContextHaiku()
      const bool remoteCompositorWasLost = m_remoteCompositorHaiku && m_remoteCompositorHaiku->isLost();
      RefPtr<RemoteCompositorProxyHaiku> newRemoteCompositor;
      if (remoteCompositorWasLost && m_contextRecoveryAttemptsHaiku < 2)
@@ -2336,6 +4073,20 @@ index 68c38a8cd7435ad92bc1a6448ede370bd6738ef4..57ed1202d49fab10a1d8fa2feaba2682
      if (!newRemoteCompositor)
          initializePlatformDisplayIfNeededHaiku();
  #endif
+diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.h b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.h
+index 80947853b9f29ebe4d155cda67759e419bde1e43..7a2afeedd28897772714fc7b8c857b524e9fed2b 100644
+--- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.h
++++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.h
+@@ -112,6 +112,9 @@ public:
+     void recoverFromStallHaiku(Seconds waited);
+ #if USE(TEXTURE_MAPPER)
+     bool recreateContextHaiku();
++#if USE(SUMMIT) && ENABLE(GPU_PROCESS)
++    bool missedRemoteTileHaiku() const;
++#endif
+     void resumeAfterContextLossHaiku();
+     // A page hidden for a while gives back its GPU memory, and gets it again
+     // when shown (LayerTreeHost::releaseGraphicsWhileHiddenHaiku()). Main
 diff --git a/Source/WebKit/WebProcess/WebProcess.cpp b/Source/WebKit/WebProcess/WebProcess.cpp
 index a234d4a2fdb5da90e7175e4db37041eeca5ce452..e244e2e057f797695313676e3a2cafbf14f852d9 100644
 --- a/Source/WebKit/WebProcess/WebProcess.cpp

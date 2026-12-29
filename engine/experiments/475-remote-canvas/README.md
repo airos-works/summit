@@ -35,19 +35,52 @@ the texture directly. It can retry a late frame without asking the page to
 draw again. With no remote compositor the pixels have to come back.
 
 Small canvases, `willReadFrequently` canvases and canvases moved to the CPU
-by the readback rule stay in the web process. For a remote canvas, a frame
-with at least eight complete reads includes the cost of moving all those
-pixels in the estimate. A solid, unclipped, untransformed rectangle with
-ordinary blending has a lower estimated draw cost. This keeps the usual
-ten consecutive heavy frames and the state checks in #798. Set
-`SUMMIT_GPU_PROCESS_CANVAS_WHOLE_READS=0` to compare the original estimate.
+by the readback rule stay in the web process. The shared engine includes
+the cost of moving pixels after eight full reads in one rendering update
+when the canvas is remote or has pending fingerprinting protection.
+A simple solid fill has a lower estimated draw cost. Set
+`SUMMIT_CANVAS_WHOLE_READS=0` to compare the original estimate.
 `SUMMIT_CANVAS_READ_LOG=1` reports moves and CPU canvas layers.
 
 Set `SUMMIT_GPU_PROCESS_CANVAS_DIRECT_READ=1` to read pixel data directly
-into the shared reply when its size matches. This applies to RGBA8 and
-BGRA8 canvas reads at scale 1. Smaller reads reusing a larger mapping
-still use a separate buffer. The read completes on the raster thread
-before the GPU process replies. An interrupted read clears the result.
+into the shared reply. This applies to RGBA8 and BGRA8 canvas reads
+at scale 1. A small read can use the start of a larger mapping. Only
+the bytes needed for this read belong to its pixel buffer. The read
+finishes on the raster thread before the GPU process replies. An
+interrupted read clears the result. Set
+`SUMMIT_TEST_GPU_PROCESS_CANVAS_EXACT_READ=1` to use a separate buffer
+for a read smaller than the mapping.
+
+Set `SUMMIT_GPU_PROCESS_CANVAS_SHARED_WRITE=1` to let `putImageData()`
+reuse the backend's readback mapping. The backend owns one mapping
+for all of its canvases. It sends a handle when it creates or grows
+the mapping and keeps at most one upload outstanding. The reply or a
+subsequent successful read means that the GPU process has finished
+using the bytes. While the mapping is busy, the next upload takes the
+ordinary ordered path. Each upload has a separate completion flag so
+a late reply cannot release the next upload. The mapping expires after
+five idle seconds. Shared writes accept 256 KiB to 32 MiB of RGBA8 or
+BGRA8 data. Use `SUMMIT_TEST_GPU_PROCESS_CANVAS_WRITE_KB` to vary the
+lower limit.
+
+Set `SUMMIT_GPU_PROCESS_CANVAS_FILTER=1` to apply the canvas privacy
+filter directly to a scratch buffer in the readback mapping. The web
+process keeps the salt and runs the usual filter. It can borrow 256 KiB
+to 32 MiB of RGBA8 storage on a scale-1 remote canvas. A synchronous
+read follows any pending upload on the same stream. The first read, a
+read that needs a larger mapping or one after expiry still uses a fresh
+buffer. With shared writes, a modified scratch buffer can go back to the
+GPU process without a second copy. The trace then reports
+`filtered pixels in the readback mapping`. Every `ImageData` returned to
+script still has its own storage.
+
+A small update to a large ImageData can travel on its own. The source
+must hold at least 64 KiB and the update can occupy at most half of it,
+up to 1 MiB. Contiguous updates use a view of the original bytes. For
+a narrower rectangle, Summit copies the affected parts of the rows into
+a temporary buffer. The source offset moves into the destination point.
+With `SUMMIT_GPU_PROCESS_CANVAS_CROP_WRITE=0` every update sends the
+whole source again.
 
 ### Drawing batches
 
@@ -66,8 +99,57 @@ With `SUMMIT_GPU_PROCESS_CANVAS_RECT_MESH=1`, the GPU process can record
 a batch of 8 to 64 rectangles as one indexed triangle mesh. Each rectangle
 has its own four vertices. The last fill color stays current. This needs
 opaque sRGB colors, source-over, integral edges, the identity transform
-and a rectangular clip. Fractional geometry, shadows, grouped opacity
-and other unsupported state use the ordinary draw loop.
+and no explicit clip. Fractional geometry, shadows, grouped opacity
+and other unsupported state use the ordinary draw loop. A rectangular
+clip can still cut a triangle along a different edge than Skia uses
+for an individual rectangle. Remember a clip across nested saves
+until the restore that removes it.
+
+With `SUMMIT_GPU_PROCESS_CANVAS_SPRITES=1`, Skia can use `drawAtlas`
+for 8 to 64 draws of the same software image. The source covers the
+whole image. Each destination has integral edges and a uniform scale
+of ½, 1 or 2. Use the usual image operations for a cropped source,
+a texture, an explicit clip, a transform or high-quality sampling.
+
+With `SUMMIT_GPU_PROCESS_CANVAS_TEXT_BATCH=1`, glyph runs can share
+one font, smoothing mode and drawing state. Each run retains its own
+position, advances and fill colour. Each message carries at most 64
+runs and 1,024 glyphs. A run with more than 128 glyphs is sent alone.
+The GPU process checks the lengths and replays the runs in order.
+
+The separate `SUMMIT_CANVAS_TEXT_BLOBS=1` option reuses Skia text
+blobs in an accelerated canvas, whether local or remote. At the 64th
+eligible draw it creates 128 slots for one local horizontal font. It
+checks the font, smoothing, antialiasing, glyph IDs and advances and
+skips runs over 16 glyphs. This avoids allocating blobs for the same
+short labels. It does little for strings that change often.
+
+### Painting page tiles in the GPU process
+
+For step 7, add `SUMMIT_GPU_PROCESS_TILES=1` to the third mode. The page
+records drawing for the rectangle enclosing the changed tiles into a
+remote canvas. The GPU process copies those parts of the completed
+image into the corresponding tiles. The images stay in the GPU process.
+The web process still paints sparse updates and mask layers on the CPU.
+Switching between CPU and GPU repaints a complete tile because their
+channel orders differ.
+
+Each recording covers at least two tiles. The changed pixels must cover
+at least a quarter of the enclosing rectangle. A recording has between
+65,536 and 4,194,304 pixels, at most 4,096 per side and at most 262,144
+per dirty tile on average. A rendering update can record up to 8,388,608
+pixels. The compositor must have the requested version of each tile.
+If it misses one it asks for a full repaint and uses CPU tiles for
+that page. Losing the GL context or GPU process also forces a full
+repaint. In those cases the replacement can still paint tiles on the
+GPU. The normal fallback after repeated losses is unchanged.
+
+Reusing a Skia glyph display list during remote recording could crash
+the web process. The recorder now uses only lists it can replay. A
+second problem appeared with text batching. The glyph cache recorded
+a fill before the caller supplied its colour, so a layer could lose
+all 28 labels. Paint inherited from the caller stays outside the cached
+list, and the recorder flushes any pending glyphs before returning it.
 
 ## Checks
 
@@ -80,6 +162,34 @@ export SUMMIT_TEAM_RESTRICTIONS=test SUMMIT_TEST_WEB_NO_GPU=1
 export SUMMIT_HARDWARE_VIDEO=0 SUMMIT_GPU_DISPLAY_TRACE=1
 ```
 
+- Open `text-compare.html` and `?worker`. These run the same 12
+  tests on two canvases primed with different fonts. Add `&repeat`
+  for 12 passes over six of the cases. Try the text batch and blob
+  options separately and together. A difference with both disabled
+  is worth checking against the redraw test below.
+- Use `redraw.html`, `?worker` and `?white` to compare two canvases
+  that draw exactly the same text and rectangles. Each run compares
+  360 pairs for each of three pictures. After any difference it reads
+  both canvases again without drawing. `repeatChanges` counts pixels
+  that change on those extra reads. Add `&fixed` to draw just once or
+  `&cpu` to request `willReadFrequently`. The page reports counts and
+  examples in `window.redraw`.
+- Use `upload-check.html` with and without `?worker`. Repeat with
+  `?subset` and `?worker&subset` for narrow updates and clipped source
+  rectangles. Add `&idle` to outlive the mapping. Each run checks the
+  bytes after interleaved uploads, including consecutive calls and
+  immediate changes to the source. With `SUMMIT_CANVAS_READ_LOG=1`
+  look for `wrote from the readback mapping`, `read into a prefix of
+  shared memory` and `sent only the dirty part of the upload`.
+- Open `tile-text.html` and `tile-paint.html` one at a time in a viewport
+  at least 896 × 448 CSS pixels. Use the Summit MCP connection variables
+  and Pillow. First use local painting with `SUMMIT_GPU_TILES=1` and run
+  `python3 check-tiles.py --save reference` on each page. Repeat with
+  remote tiles and `python3 check-tiles.py --compare reference --require-remote`.
+  Keep the viewport and scale fixed. Repeat with text batching enabled
+  and with `SUMMIT_GL_FENCE=0`. The checker verifies colours and ink in
+  each label even when no reference directory is supplied.
+
 - Open `checks.html` and `checks.html?big` to exercise small and accelerated
   canvases. A disabled feature such as canvas filters is a separate skip.
   Repeat with `SUMMIT_TEST_GPU_PROCESS_CANVAS_LATE_MS=150` to miss the
@@ -89,10 +199,20 @@ export SUMMIT_HARDWARE_VIDEO=0 SUMMIT_GPU_DISPLAY_TRACE=1
   at identical page scale and device scale. Page tiles and dedicated
   canvas layers can sample fractional edges differently.
 - Open `rect-order.html` and `rect-order.html?worker` with fingerprinting
-  protection off. Each compares 21 cases against draws separated by
-  save and restore. Repeat with the mesh option, with rectangle batching
-  off and with a CPU fallback. Look for `drew a batch of solid rectangles
-  as triangles` with `SUMMIT_CANVAS_READ_LOG=1` on a GPU canvas.
+  protection off. Each compares 24 cases against draws separated by
+  a save, a translation and a restore. An empty save and restore can
+  disappear before reaching the GPU process. Repeat with the mesh
+  option, with rectangle batching off and with a CPU fallback. Look for
+  `drew a batch of solid rectangles as triangles` with `SUMMIT_CANVAS_READ_LOG=1` on a GPU canvas.
+- Repeat both page and worker checks with `sprite-order.html`. Its
+  34 cases include transparency, a changing source, clipping, sampling
+  and nonuniform scale. With sprites on, look for `drew repeated
+  images with drawAtlas`. Try `SUMMIT_GPU_PROCESS_CANVAS_IMAGE_BATCH=0`
+  to compare individual draws.
+- Run `text-order.html` and `text-order.html?worker` with text batching
+  on and off. Each checks 14 cases including long runs, fallback fonts,
+  interleaving with shapes, opacity and colour changes. Look for
+  `drew a batch of glyph runs` on the accelerated path.
 - Run [the interrupted read test](../../../tests/fixtures/gpu/canvas-read-reset.html)
   with `?reset` and `SUMMIT_CANVAS_RASTER_LOSE_AFTER=20`, then 31. Check
   the red picture with `tools/haiku-vm/test-gpu-display.py --read-reset`.
@@ -153,19 +273,38 @@ wrong colours.
 ## Measuring
 
 Open `cost.html?rects` or `cost.html?rects&stress`. Other workloads are
-`arcs`, `wedges`, `fixed`, `scaled`, `text`, `sprites`, `small`, `readall`,
+`arcs`, `wedges`, `fixed`, `scaled`, `text`, `digits`, `labels`, `sprites`,
+`small`, `readall`,
 `readmany`, `readwrite`, `wrfall`, `wrfmany` and `wrfwrite`. The last three
-ask for a CPU canvas explicitly. Wait for the frame rate to settle, then
-use the test instance's Summit MCP endpoint and token.
+ask for a CPU canvas explicitly. To measure uploads, open
+`canvas-upload.html?size=1080` instead. Add `&read` to read the
+image before each upload or `&partial=box` to update one rectangle.
+Wait for the frame rate to settle, then use the test instance's
+Summit MCP endpoint and token.
 
 ```sh
 python3 engine/experiments/475-remote-canvas/measure.py --seconds 5 --samples 3
 ```
 
+To run the eight workloads below, start on `cost.html?arcs` and keep
+the tab visible. The command navigates this tab through all eight pages.
+Each page gets two seconds to settle before measurement. For the stress
+workloads replace `normal` with `stress`.
+
+```sh
+python3 engine/experiments/475-remote-canvas/measure.py --suite normal --seconds 5 --samples 1
+```
+
 Each JSON line includes the animation rate, script time per frame and the
-CPU cost of the page and GPU process, with 100% equal to one core. Keep the
-driver, display scale, power settings and window size fixed. Rotate the mode
-order between rounds. To compare how often the drawing stream wakes the
+CPU cost of the page and GPU process. `totalPercent` sums the two,
+with 100% equal to one core. `cpuMsPerFrame` estimates their combined
+CPU time for one animation frame. Keep the driver, display scale, power
+settings and window size fixed. Rotate the mode order between rounds.
+Use `--offset 3` in the second round and `--offset 6` in the third to
+rotate the workload order too. With multiple samples the suite advances
+the start by three workloads on each pass.
+
+To compare how often the drawing stream wakes the
 receiver, use `SUMMIT_TEST_GPU_PROCESS_CANVAS_BATCH` with 100, 1024 and
 4096 in separate runs. A read or presentation still flushes pending work.
 
@@ -214,54 +353,79 @@ remote compositing and a restricted renderer. Forcing CPU fallback changed
 from 64,000 rectangles to arcs produced no probe timeouts. The arcs ran at
 59.8–60.0 fps.
 
-## Comparing all three modes
+## Comparing all three modes, 30 December 2026
 
-Each entry lists local drawing, the remote compositor, then remote drawing
-with the remote compositor. The order of the three modes rotated between
-rounds. The machine, window, driver and five-second sampling period stayed
-the same. Each median uses three samples, including the sum of the two
-processes for CPU. All runs used the normal fingerprinting setting.
+The Detachable ran the two suites above at 1920×1280 and 150% scale
+using the packaged Iris driver. The viewport was 1121 × 536 CSS pixels.
+Each cell lists **local / remote compositor / remote canvas and compositor**.
+These are medians of three rounds with a fresh profile for each mode and
+suite. The order rotated through 0/1/2, 1/2/0 and 2/0/1. The offsets were
+0, 3 and 6. Each of the 144 samples lasted five seconds. CPU is the sum
+for the web and GPU processes, in percent of one core.
+
+All three used fingerprinting protection and `SUMMIT_CANVAS_CPU_LAYER=1`.
+None of the eight workloads request `willReadFrequently`. The two remote modes used
+`SUMMIT_CANVAS_SMALL_CPU_LAYER=2`. The third also enabled the following.
+
+```sh
+export SUMMIT_GPU_PROCESS_CANVAS_DIRECT_READ=1
+export SUMMIT_GPU_PROCESS_CANVAS_SHARED_WRITE=1
+export SUMMIT_GPU_PROCESS_CANVAS_RECT_MESH=1
+export SUMMIT_GPU_PROCESS_CANVAS_SPRITES=1
+export SUMMIT_GPU_PROCESS_CANVAS_TEXT_BATCH=1
+```
+
+Remote tile painting, direct filtering of the shared pixels and the
+stream for frames without handles were off. The 100 single-pixel reads
+moved their canvas to the CPU in both suites. Only the stress suite
+also moved the whole-read and read-and-write canvases. Both remote
+modes gave all 30 small canvases their own layers.
 
 ### Normal load
 
 | Work | Frames/s | Script ms/frame | CPU % |
 | --- | ---: | ---: | ---: |
-| Arcs | 60.0 / 59.8 / 59.9 | 0.88 / 0.89 / 0.70 | 22.3 / 27.7 / 25.3 |
-| Rectangles | 59.8 / 59.9 / 59.9 | 2.09 / 2.08 / 1.65 | 39.1 / 44.3 / 40.9 |
-| Text | 59.8 / 59.9 / 59.9 | 3.38 / 3.42 / 3.26 | 34.5 / 42.4 / 38.7 |
-| Image draws | 60.0 / 59.9 / 59.7 | 0.79 / 0.72 / 0.50 | 29.2 / 34.8 / 30.8 |
-| Small canvases | 59.9 / 59.8 / 59.9 | 0.72 / 0.75 / 0.70 | 35.9 / 50.8 / 45.7 |
-| Whole reads | 59.8 / 59.8 / 59.9 | 3.40 / 3.24 / 4.17 | 23.2 / 32.7 / 33.4 |
-| Pixel reads | 58.7 / 59.9 / 59.9 | 1.63 / 1.62 / 1.63 | 68.6 / 23.4 / 23.5 |
-| Read and write | 59.8 / 59.9 / 59.9 | 3.85 / 3.74 / 4.31 | 27.0 / 33.8 / 35.1 |
+| Arcs | 59.9 / 59.9 / 59.9 | 0.90 / 0.88 / 0.81 | 23.0 / 29.0 / 27.0 |
+| Rectangles | 59.9 / 59.9 / 59.9 | 1.96 / 1.94 / 1.74 | 38.0 / 44.0 / 27.0 |
+| Text | 59.9 / 59.9 / 59.9 | 3.15 / 3.13 / 2.87 | 35.0 / 38.0 / 36.0 |
+| Image draws | 59.9 / 59.9 / 59.9 | 0.79 / 0.75 / 0.54 | 29.0 / 32.0 / 17.0 |
+| Small canvases | 59.9 / 59.9 / 59.9 | 0.64 / 0.62 / 0.77 | 34.0 / 22.0 / 25.0 |
+| Whole reads | 59.9 / 59.9 / 59.9 | 2.41 / 2.38 / 2.79 | 17.0 / 26.0 / 25.0 |
+| Pixel reads | 59.9 / 59.9 / 59.9 | 0.88 / 0.82 / 0.86 | 15.0 / 17.0 / 17.0 |
+| Read and write | 59.9 / 59.9 / 59.9 | 2.80 / 2.65 / 3.33 | 22.0 / 28.0 / 28.0 |
 
 ### Stress
 
 | Work | Frames/s | Script ms/frame | CPU % |
 | --- | ---: | ---: | ---: |
-| Arcs | 59.9 / 59.7 / 59.8 | 8.29 / 8.95 / 7.21 | 134.0 / 149.9 / 151.5 |
-| Rectangles | 36.5 / 35.6 / 35.9 | 19.09 / 20.32 / 16.60 | 174.1 / 181.0 / 186.6 |
-| Text | 22.7 / 22.2 / 21.7 | 43.29 / 44.41 / 45.38 | 131.6 / 133.2 / 140.6 |
-| Image draws | 46.4 / 45.8 / 46.9 | 6.49 / 6.58 / 3.97 | 135.4 / 140.4 / 139.8 |
-| Small canvases | 59.8 / 59.8 / 59.7 | 1.07 / 1.07 / 1.08 | 34.6 / 50.9 / 48.2 |
-| Whole reads | 59.8 / 59.9 / 59.9 | 16.17 / 15.37 / 7.86 | 68.9 / 76.1 / 82.2 |
-| Pixel reads | 58.6 / 59.9 / 59.9 | 1.50 / 1.59 / 1.62 | 68.3 / 23.3 / 23.9 |
-| Read and write | 59.5 / 59.9 / 59.8 | 15.46 / 14.89 / 7.28 | 64.7 / 71.7 / 72.4 |
+| Arcs | 59.9 / 59.8 / 59.9 | 7.24 / 7.92 / 6.95 | 125.0 / 139.0 / 144.0 |
+| Rectangles | 41.0 / 37.5 / 59.5 | 15.05 / 17.41 / 13.14 | 171.0 / 176.0 / 115.0 |
+| Text | 25.7 / 25.8 / 27.5 | 38.47 / 38.17 / 35.59 | 136.0 / 139.0 / 152.0 |
+| Image draws | 45.0 / 45.1 / 59.9 | 6.89 / 6.85 / 3.69 | 135.0 / 141.0 / 41.0 |
+| Small canvases | 59.9 / 59.9 / 59.9 | 1.13 / 0.95 / 0.96 | 32.0 / 25.0 / 23.0 |
+| Whole reads | 59.9 / 59.8 / 59.7 | 13.43 / 13.48 / 13.38 | 115.0 / 118.0 / 118.0 |
+| Pixel reads | 59.9 / 59.9 / 59.9 | 0.83 / 0.86 / 0.79 | 15.0 / 17.0 / 17.0 |
+| Read and write | 59.9 / 59.9 / 59.9 | 10.07 / 10.11 / 10.21 | 85.0 / 87.0 / 87.0 |
 
-The largest remaining differences at normal load are small canvases and
-whole-buffer reads. Repeated single-pixel reads go the other way once the
-canvas moves to a local CPU layer. Under stress, command batching gets
-rectangle and image throughput close to local drawing. Text remains
-slightly slower and the combined CPU cost is higher for most workloads.
-Keep the experiment optional. The Intel results alone also leave the
-previous NVIDIA measurements and other drivers to recheck.
+Under stress, drawing 32,000 rectangles took 40.2 ms of combined CPU
+time per frame locally and 19.3 ms with remote drawing. For 16,000 image
+draws the times were 30.0 and 6.8 ms. These are medians of CPU time per
+frame, calculated separately for each sample. All 18 browser processes
+completed their suites without a recorded GPU exit, raster probe timeout
+or stalled frame.
+
+The extra cost of remote drawing is still visible. For 15,000 arcs the
+same measure rose from 20.9 to 24.1 ms. At normal load a single full read
+took 2.84 ms of CPU per frame locally and 4.18 ms remotely. Repeated
+reads stayed near 60 frames/s after migration to the CPU. These results
+describe Iris on one device. Recheck other drivers before choosing defaults.
 
 ## Direct reads and rectangle meshes
 
 On the same Detachable, compare the third mode with each option off and
 then on. Each number is the median of three five-second samples, alternating
 the order between rounds. The first two rows keep the normal CPU migration
-rule. The next two set `SUMMIT_GPU_PROCESS_CANVAS_WHOLE_READS=0` to keep
+rule. The next two set `SUMMIT_CANVAS_WHOLE_READS=0` to keep
 measuring the GPU path even after repeated full reads.
 
 | Work per frame | Option | Frames/s | Script ms/frame | Combined CPU % |
@@ -273,9 +437,330 @@ measuring the GPU path even after repeated full reads.
 | 4,000 rectangles | Mesh | 59.9 → 59.8 | 1.73 → 1.69 | 44.6 → 26.5 |
 | 32,000 rectangles | Mesh | 32.4 → 56.4 | 17.48 → 16.63 | 183.6 → 135.0 |
 
-The mesh path passed all 3,096,576 pixel comparisons in each of 14 runs
-across the page and worker. These covered local drawing, the two remote
-modes, Iris, Zink, disabling batching and a forced CPU fallback. Both
-interrupted reads returned transparent pixels with and without direct
+Both interrupted reads returned transparent pixels with and without direct
 reads. The page then painted red in the same process after restoration.
 Both options remain off by default.
+
+## Clipping, repeated images and text
+
+The first rectangle test separated draws with an empty save and restore.
+Canvas could skip that pair, so the two sides of the comparison could
+both be batched. Adding a translation inside each pair and testing
+rectangular, nested and full-canvas clips exposed differences on Iris
+and Zink. In the rectangular case 28 pixels differed with triangles
+and four with sprites. Those cases now keep the ordinary drawing calls
+until the clip is gone.
+
+After that change, each of 14 runs passed 3,538,944 comparisons for
+rectangles and 5,013,504 for images. The runs covered page and worker
+canvases, local drawing, the two remote modes, Iris, Zink, batching
+disabled and CPU fallback. The log confirmed the use of triangles and
+`drawAtlas` on eligible draws. The text test passed on the page and
+worker with batching on and off on both drivers. It also passed with
+all three drawing options on. Screenshots in the six pairs matched.
+
+The following measurements use the GPU process for drawing and
+compositing on the Detachable. Compare the corresponding drawing option
+off and on, keeping the other settings fixed. Each number is the median
+of three alternating or rotating five-second runs on Iris.
+
+| Work per frame | Option | Frames/s | Script ms/frame | Combined CPU % |
+| --- | --- | ---: | ---: | ---: |
+| 2,000 image draws | Sprites | 59.9 → 59.9 | 0.47 → 0.41 | 31.6 → 16.3 |
+| 16,000 image draws | Sprites | 40.1 → 59.9 | 4.92 → 4.09 | 139.1 → 46.7 |
+| 4,800 digits | Text batching | 59.9 → 59.9 | 4.97 → 2.99 | 122.8 → 97.7 |
+| 4,800 labels | Text batching | 59.8 → 59.8 | 5.97 → 3.83 | 152.7 → 123.3 |
+
+For comparison, local drawing took 94.0% CPU for the digits and 120.3%
+for the labels. The labels and digits use simple repeated strings.
+The ordinary text test above changes the string more often.
+
+The blob option took combined CPU from 97.2% to 55.7% for repeated
+digits and from 123.1% to 109.3% for short labels with batching.
+Local drawing changed from 95.6% to 59.4% and from 119.1% to 100.3%.
+All four comparisons stayed at 59.8–59.9 frames/s. For changing text,
+remote drawing went from 27.9 to 27.7 frames/s and local from 26.2 to
+24.7. These are medians of three alternating five-second runs per
+setting. Leave the option off for the regular matrix.
+
+## Large canvas uploads
+
+Serve `canvas-upload.html` and use `?size=boundary`, `?size=720`,
+`?size=1080` and `?size=1440`. Add `&read` for a full read before each
+upload. Call `begin()` after warmup, then `result()` after four seconds
+and sample process CPU over the same interval.
+
+These Detachable runs used Iris, normal fingerprinting protection
+and a 2 MiB cutoff for shared writes. Each entry gives local drawing,
+remote drawing and remote drawing with shared writes. Both remote modes
+used the remote compositor and direct reads. Values are medians of
+three rounds, rotating the order of the modes. CPU includes the page
+and GPU processes and uses one core as 100%.
+
+| Operation | Frames/s | Script ms/frame | CPU % |
+| --- | ---: | ---: | ---: |
+| Upload 1024 × 512 | 59.8 / 59.9 / 59.9 | 0.81 / 0.40 / 0.43 | 13.2 / 28.9 / 16.7 |
+| Upload 1280 × 720 | 60.0 / 59.9 / 59.8 | 1.00 / 0.72 / 0.72 | 15.3 / 39.1 / 20.8 |
+| Upload 1920 × 1080 | 59.8 / 59.9 / 59.9 | 1.58 / 1.65 / 1.49 | 23.9 / 69.1 / 27.5 |
+| Upload 2560 × 1440 | 59.8 / 59.9 / 59.7 | 2.28 / 2.76 / 2.72 | 35.6 / 110.2 / 42.9 |
+| Read and write 1280 × 720 | 59.8 / 59.9 / 59.8 | 6.01 / 8.90 / 6.77 | 43.1 / 83.0 / 53.2 |
+| Read and write 1920 × 1080 | 59.9 / 37.1 / 59.8 | 12.32 / 26.57 / 14.36 | 88.7 / 104.0 / 107.8 |
+| Read and write 2560 × 1440 | 45.2 / 23.3 / 37.3 | 21.51 / 42.43 / 26.25 | 110.2 / 103.6 / 109.1 |
+
+The large uploads are much closer to local drawing. The largest read
+and write case still costs almost five additional milliseconds in
+script per frame. The 1080p case still uses more CPU, even though it
+now keeps up with the display. In 26 page and worker runs on Iris and
+Zink, 534,660,620 pixels matched the expected bytes. This included
+a five-second mapping expiry, CPU fallback and ordinary copies.
+
+### Partial uploads
+
+Use `canvas-upload.html?size=1080&partial=box` and repeat with `pixel`,
+`rows` and `strip`. These are medians of three four-second runs at
+1920 × 1080 on Iris. Each column gives script time per frame in
+milliseconds and CPU as a percentage of one core. All four modes ran
+at 59.8–60.0 frames/s. The remote modes used ordinary messages for
+the whole source, shared memory for the whole source, or ordinary
+messages carrying only the selected rectangle.
+
+| Changed area | Local | Whole source | Shared source | Rectangle only |
+| --- | ---: | ---: | ---: | ---: |
+| 1 pixel | 0.34 / 9.7 | 0.95 / 55.3 | 0.80 / 15.2 | 0.02 / 11.4 |
+| 127 × 89 | 0.33 / 10.4 | 0.90 / 57.9 | 0.83 / 15.9 | 0.04 / 13.1 |
+| 1920 × 16 | 0.33 / 10.3 | 0.93 / 57.9 | 0.90 / 15.7 | 0.03 / 13.3 |
+| 47 × 1080 | 0.48 / 11.4 | 0.95 / 58.7 | 0.88 / 19.3 | 0.11 / 15.1 |
+
+The subset fixture passed 81 checks on each of 30 page and worker
+runs on the Detachable, covering 1,451,093,280 pixels. The runs included
+Iris and Zink, a local control, restricted web processes, clipped
+updates, changes to the source immediately after the call, CPU drawing
+after exhausting the GPU budget and an idle interval longer than the
+mapping lifetime.
+
+### Shared uploads below 2 MiB
+
+To exercise smaller uploads, enable shared writes and direct reads.
+Compare `SUMMIT_TEST_GPU_PROCESS_CANVAS_WRITE_KB=2048` with `64`
+using `canvas-upload.html?size=256k` and the other sizes below. Each
+pair gives combined CPU as a percentage of one core, ordinary upload
+first, then shared. Each number is the median of three four-second
+samples on Iris. Add `&read` for the last column.
+
+| Size argument | Source | Upload | Read and upload |
+| --- | --- | ---: | ---: |
+| `128k` | 256 × 128 | 13.0 → 11.4 | 18.4 → 16.5 |
+| `256k` | 256 × 256 | 15.1 → 11.6 | 19.8 → 17.2 |
+| `512k` | 512 × 256 | 17.6 → 13.3 | 21.6 → 21.8 |
+| `1m` | 512 × 512 | 22.7 → 17.7 | 39.1 → 39.9 |
+| `small` | 800 × 480 | 23.4 → 15.2 | 28.9 → 29.3 |
+| `below` | 1024 × 511 | 26.8 → 16.1 | 33.9 → 33.8 |
+
+The experiment uses 256 KiB as the first size where sharing an upload
+alone saved more than three percentage points. The read and upload
+case changed little from 512 KiB upwards. All uploads held 59.8–60.0
+frames/s. The 512 × 512 read and upload ran at 56.2 and 56.4 frames/s.
+
+### Reusing a larger readback mapping
+
+Use `canvas-upload.html?size=1080&read&prime`. The first, oversized
+read leaves room for the following reads. Enable direct reads and shared
+writes. Compare `SUMMIT_TEST_GPU_PROCESS_CANVAS_EXACT_READ=1` with the
+default. A single `read into a prefix of shared memory` message should
+appear in the second run. In the table each pair compares the separate
+buffer with writing straight into the start of the mapping. These are
+medians of three four-second samples on Iris.
+
+| Image | Frames/s | Script ms/frame | Combined CPU % |
+| --- | ---: | ---: | ---: |
+| 800 × 480 | 59.9 → 59.9 | 3.25 → 3.15 | 27.6 → 27.0 |
+| 1280 × 720 | 59.9 → 59.8 | 6.15 → 5.73 | 50.9 → 49.4 |
+| 1920 × 1080 | 59.6 → 59.8 | 12.31 → 11.22 | 92.9 → 86.9 |
+| 2560 × 1440 | 43.1 → 46.9 | 22.46 → 20.42 | 110.7 → 112.5 |
+
+At 1440p the extra frames cost slightly more CPU in total. Page script
+still receives its own copy of the returned pixels.
+
+## Checking remote tile painting on the Detachable
+
+The two tile fixtures passed 144 picture checks in 16 runs with
+local GPU painting, remote painting, text batching on and off, and
+the fallback without GL fences. Both drivers matched their respective
+local reference images. Another 64 captures alternated sparse and
+full-layer changes. All 28 labels remained visible. Twenty more
+pictures of the coloured wall and the translucent overlay matched
+the local GPU renderer at every pixel.
+
+With the web process denied graphics devices, both Iris and Zink
+recovered the animation after a GPU process exit, a 25-second pause,
+a raster reset, and compositor context loss before or after painting.
+All 30 captures matched local GPU painting, the original page process
+survived, and the log showed new GPU tile recordings after recovery.
+With both canvas budgets at 1 MiB the six captures matched CPU tile
+painting. Repeated losses and a refused replacement reached the local
+fallback on both drivers. Its translucent overlay differed by at most
+one channel value from the GPU compositor using CPU tiles. All 12
+captures in the fallback matched the local software compositor with
+`LIBGL_ALWAYS_SOFTWARE=1` exactly.
+
+Scrolling 400 cards by 40 CSS pixels per frame gave 59.88 and 59.94
+frames/s with remote GPU tiles, using 18.9% combined CPU on each
+driver. The corresponding CPU tile runs with the remote compositor
+used 23.5% and 23.8%. These figures come from a single 241-frame run
+per mode and driver. Both final pictures with remote GPU tiles had
+two pixels differing by five channel levels from local GPU painting.
+No pixel differed by more.
+
+## Repeated text draws on the Detachable
+
+On this Iris Xe device, a pair of independent draws can differ at a
+few glyph pixels. Two reads of the same draw always agreed. Comparing
+two fixed canvases can therefore count a single drawing difference
+360 times. The rectangle and CPU drawing controls agreed throughout.
+
+The table uses the three redraw URLs above, with remote drawing, direct
+reads and glyph batching. Each entry covers 955,514,880 pixel pairs.
+The last column sets `INTEL_DEBUG=noccs` for just the test session
+before starting Summit. This is a Mesa diagnostic that disables Intel
+colour compression. Summit leaves the driver settings alone.
+
+| Driver | Different pixels | Different with `noccs` |
+| --- | ---: | ---: |
+| Iris | 35 | 0 |
+| Zink | 43 | 0 |
+
+The packaged build at `063a60672` also reproduced the differences on
+both drivers with local drawing. A separate local test of text alone
+compared 849,346,560 pixels per setting on each driver. On Iris and Zink
+respectively, 60 and 51 differed at the normal settings, 31 and 21 with
+fast clears disabled, and zero with `noccs`. These observations apply
+to this device. They do not establish which component is responsible.
+
+With `INTEL_DEBUG=noccs`, all 24 comparisons of repeated text also
+matched across page and worker canvases on both drivers. Each comparison
+covered 72 drawings, with text batching and blob reuse varied separately.
+## Worker 2D frames and GPU recovery
+
+A remote worker used to transfer each cloned image buffer to the page's
+rendering stream. During recovery a page could wait in `FlushContextSync`
+for that transfer. In a captured stall the main thread was in
+`PlaceholderLayerContents::copyFrame` while the GPU process was idle.
+The worker now finishes its own bitmap copy and shares the immutable
+pixels with the page. An older queued frame can be discarded without
+putting a buffer into the GPU process's transfer heap. The page keeps
+the mapping alive for presentation, `drawImage` and `ImageBitmap`.
+Other formats and colour spaces keep the transfer path.
+
+Use `SUMMIT_GPU_DISPLAY_TRACE=1` and look for
+`shared a worker canvas bitmap`. Set `SUMMIT_WORKER_CANVAS_BITMAP=0` for
+the transfer path. With fingerprinting protection off in a test profile,
+open [worker-snapshot.html](worker-snapshot.html). Try `?black`, `?cpu`,
+`?black&cpu`, `?height=1080` and `?height=1080&black`. The worker draws
+16 frames, resizes and holds still while the page checks the new frame
+and its snapshot of the previous one. Expect PASS and 192 checks.
+
+For animation use `?rate&height=1080`. Call `begin()`, wait five seconds
+and call `measurement()`. This reports frames drawn by the worker, which
+can exceed the refresh rate. Use Summit's frame counter for the view.
+On the Detachable the following medians are from three rounds on Iris,
+rotating local drawing and the two remote modes. Each cell gives view
+frames/s and combined web and GPU CPU as a percentage of one core.
+
+| Height | Local | Transfer | Shared bitmap |
+| ---: | ---: | ---: | ---: |
+| 480 | 60 / 9.8 | 60 / 31.7 | 60 / 27.2 |
+| 720 | 60 / 12.7 | 60 / 81.6 | 60 / 61.1 |
+| 1080 | 60 / 10.0 | 60 / 159.2 | 60 / 116.3 |
+| 1440 | 60 / 16.4 | 44 / 195.4 | 54 / 165.2 |
+
+The worker still reads a full bitmap back on every frame. Even after
+removing the page's extra copy, this costs far more CPU than drawing
+locally. A remote worker needs a way to present the texture directly.
+
+### Several GPU surfaces in one tab
+
+Use [mixed-recovery.html](mixed-recovery.html) on localhost or HTTPS
+with remote canvas and compositor, GPU tiles and WebGPU. Enable the
+following in a fresh test profile.
+
+```sh
+export SUMMIT_WEBGPU=1 SUMMIT_GPU_PROCESS_TILES=1
+export SUMMIT_WEBGL_SHARED_IMAGE=1 SUMMIT_WORKER_WEBGL_TEXTURE=1
+export SUMMIT_WEBGPU_ASYNC_DISPLAY=1 SUMMIT_VIDEO_PLANES=1
+export SUMMIT_CANVAS_ACCELERATION=1 SUMMIT_FINGERPRINTING_PROTECTION=0
+```
+
+Use `?active` to keep all the canvases drawing between checks. Add
+`&still` to leave out the generated NV12 video track. With Pillow,
+`MCP_URL` and `MCP_TOKEN` set for the test instance, run
+`python3 check-mixed.py --before state.json`. End only the listed GPU
+process. Then run `python3 check-mixed.py --after-restart state.json`.
+Use `--save directory` on both runs to keep the pictures. Repeat with a
+pause and resume of that GPU process. Use `--after-resume state.json` if
+the process stayed alive and `--after-restart state.json` if the timeout
+replaced it. The helper never signals a process.
+
+The test checks nine positions on each of eight surfaces, including the
+last colours before the interruption and two new sets of colours. It
+requires the original tab and web process. A restart must lose and restore
+each of the two 2D and two WebGL contexts once. WebGPU loses its device
+once and the page obtains another on the next draw. A CPU canvas must
+keep its context. A resume with the same GPU process must cause no losses.
+
+On the Detachable, 30 snapshot cases and 24 worker display checks
+passed across Iris and Zink. The mixed workload passed 20 active GPU
+process restarts in fresh profiles, ten per driver. The web process was
+denied GPU access. Each run logged one GPU process exit and no page or
+compositor stalls. With the page still drawing, a four-second pause
+resumed on the same GPU process. A 25-second pause replaced it on both
+drivers. The active page can block during the pause. An idle page
+kept the same GPU process across a 25-second pause on both drivers.
+A physical GPU reset remains untested.
+
+## Checking the scratch buffer for protected canvas reads
+
+Keep fingerprinting protection on and open
+[filter-check.html](filter-check.html) and `?worker`. Repeat with
+`?alpha` for translucent pixels, `?peer` to use an accelerated reference
+and both together. With the worker, append options as `&alpha` or
+`&peer`. The test changes the size of the readback mapping, alternates
+between two canvases and checks full, partial, out-of-bounds and
+single-pixel reads. It overwrites returned arrays and retains them while
+using the canvas again. Changing the array must leave the canvas alone,
+and subsequent reads and uploads must leave that array alone.
+
+Each page should report PASS, 48 checks and 10,791,320 pixels. Examine
+`window.filterResult`. The number of changed channels can vary with the
+salt. Compare independent accelerated canvases for all byte values.
+For comparisons with the CPU canvas, the input avoids ties in conversion
+to premultiplied colour, where CPU and GPU round differently.
+
+All 120 runs on the Detachable passed, covering 5,760 checks and
+1,294,958,400 pixel comparisons. The local control used Iris. Each driver
+also ran seven remote configurations. These covered direct reads and
+shared writes separately and together, both off, filtering off, a 1 MiB
+GPU canvas budget and a test profile without fingerprinting protection.
+The trace confirmed use of the mapping with shared writes and protection
+enabled on both Iris and Zink.
+
+On Iris we also timed three rounds of five seconds per setting, with
+direct reads, shared writes and protection on throughout. The two columns
+show medians with `SUMMIT_GPU_PROCESS_CANVAS_FILTER` off and on. CPU sums
+the percentage of one core used by the web and GPU processes.
+
+| Work per frame | Script ms, off / on | CPU %, off / on |
+| --- | ---: | ---: |
+| One full read | 2.49 / 2.32 | 20.5 / 19.6 |
+| One full read and write | 2.70 / 2.47 | 23.8 / 22.7 |
+| Solid colour | 2.65 / 2.46 | 22.4 / 21.5 |
+| Bars | 4.04 / 3.56 | 29.7 / 25.8 |
+| Gradient | 2.76 / 2.55 | 20.8 / 19.5 |
+| Detail | 22.42 / 22.52 | 95.9 / 95.7 |
+
+Use `cost.html?readall` and `?readwrite` for the first two and
+[canvas-read-patterns.html](../../../tests/fixtures/gpu/canvas-read-patterns.html)
+for the rest. The detailed image spent almost all its time in the filter
+and showed little change. With `SUMMIT_CANVAS_READ_RULE=0` to keep the
+heavy cases on the GPU, twelve reads improved from 19.1 to 20.1 frames/s
+and eight reads and writes from 30.4 to 33.5. These cases still benefit
+much more from moving the canvas to the CPU.

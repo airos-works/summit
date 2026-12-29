@@ -8,8 +8,9 @@ canvas { display: block; width: 512px; height: 288px }
 <canvas width="512" height="288"></canvas>
 <pre></pre>
 <script>
-// Compare a long run to the identical calls separated by save/restore.
-// The barrier leaves the current fill color intact and flushes the run.
+// A save immediately followed by restore can be elided. Translate
+// inside the pair to force pending operations out of the batch without
+// changing the state of the next draw.
 // Disable fingerprinting protection for exact comparisons.
 function exercise(canvas) {
     const w = 512, h = 288;
@@ -35,13 +36,30 @@ function exercise(canvas) {
             c.ellipse(210, 132, 189, 121, 0, 0, 2 * Math.PI);
             c.clip();
         }
-        if (kind === 'rectangle clip') {
+        if (kind === 'rectangle clip' || kind === 'nested clip' || kind === 'restored clip') {
             c.beginPath();
             c.rect(21.5, 20.5, 332, 119);
             c.clip();
         }
+        if (kind === 'whole clip') {
+            c.beginPath();
+            c.rect(0.25, 0.25, w - 0.5, h - 0.5);
+            c.clip();
+        }
+        if (kind === 'nested clip') {
+            c.save();
+            c.beginPath();
+            c.rect(58.25, 13.75, 310, 161);
+            c.clip();
+        }
+        if (kind === 'restored clip') {
+            c.restore();
+            c.save();
+        }
         if (kind === 'blend') c.globalCompositeOperation = 'multiply';
         for (let i = 0; i < count; ++i) {
+            if (kind === 'nested clip' && i === 64)
+                c.restore();
             c.fillStyle = kind === 'alpha' && i % 8 === 7 ? '#3df8' :
                 'rgb(' + ((i * 71 + 3) % 256) + ',' + ((i * 53 + 2) % 256) + ',' + ((i * 31 + 57) % 256) + ')';
             const x = ((i * 47) % 511) - 8;
@@ -50,6 +68,7 @@ function exercise(canvas) {
             c.fillRect(x, y, width, 27 + (kind === 'fractional' && i % 10 === 0 ? 0.25 : 0));
             if (split) {
                 c.save();
+                c.translate(0.5, 0);
                 c.restore();
             }
         }
@@ -75,7 +94,7 @@ function exercise(canvas) {
         ++result.cases;
         result.pixels += w * h;
     }
-    for (const kind of ['alpha', 'offset', 'rotation', 'shadow', 'clip', 'rectangle clip', 'blend', 'translucent', 'fractional'])
+    for (const kind of ['alpha', 'offset', 'rotation', 'shadow', 'clip', 'rectangle clip', 'nested clip', 'whole clip', 'restored clip', 'blend', 'translucent', 'fractional'])
         check(kind, 129);
     for (const count of [1, 7, 8, 9, 63, 64, 65, 127, 128, 129, 513, 1024])
         check('solid', count);
