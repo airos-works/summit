@@ -1,0 +1,59 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>FAIL</title>
+<style>
+svg { color: purple; fill: green; font-size: 10px; --size: 19px }
+.reference { outline-width: 0 }
+.override { inline-size: 37px; x: 11px !important; stroke: orange !important }
+</style>
+<svg width="300" height="120"></svg>
+<script>
+"use strict";
+const svg = document.querySelector("svg");
+function exercise(tag, initial, changes) {
+    const actual = document.createElementNS(svg.namespaceURI, tag);
+    const expected = document.createElementNS(svg.namespaceURI, tag);
+    svg.append(actual, expected);
+    // An extra author rule on the reference shape forces a full cascade.
+    expected.classList.add("reference");
+    function snapshot(element) {
+        const {x, y, width, height} = element.getBBox();
+        const style = getComputedStyle(element);
+        return [x, y, width, height, style.fill, style.stroke, style.strokeWidth, style.fillOpacity].join();
+    }
+    for (const update of [initial, ...changes]) {
+        for (const element of [actual, expected]) {
+            for (const [attribute, value] of Object.entries(update)) {
+                if (attribute === "override")
+                    element.classList.toggle("override", value);
+                else if (value === null)
+                    element.removeAttribute(attribute);
+                else
+                    element.setAttribute(attribute, value);
+            }
+        }
+        const result = snapshot(actual);
+        const reference = snapshot(expected);
+        if (result !== reference)
+            throw new Error(tag + " " + result + " vs " + reference);
+    }
+}
+try {
+    exercise("rect", {x: 1, y: 2, width: 15, height: 6, fill: "red", stroke: "blue"}, [
+        {x: 20}, {x: 23}, {y: "1em"}, {width: "50%", fill: "currentColor"},
+        {height: "2em", x: "12%"}, {fill: "inherit", width: "var(--size)"},
+        {fill: "blue", width: 40}, {override: true}, {width: 7, stroke: "red"},
+        {override: false}, {width: 9}, {fill: null}, {fill: "orange"}, {y: 11}
+    ]);
+    exercise("circle", {cx: 10, cy: 10, r: 3, stroke: "green", "stroke-width": 2, "fill-opacity": .3}, [
+        {cx: 11}, {cy: 16}, {r: 4, "fill-opacity": .7}, {r: "1em", "stroke-width": "0.5em"},
+        {stroke: "currentColor"}, {r: "invalid"}, {r: 6}, {cx: 30}
+    ]);
+    exercise("path", {d: "M1 2L3 4", stroke: "red"}, [
+        {d: "M2 3L30 40"}, {stroke: "blue"}, {d: "M4 3H20V25"}, {d: "M8 9L10 20"}
+    ]);
+    document.title = "PASS";
+} catch (error) {
+    document.title = "FAIL " + error.message;
+}
+</script>

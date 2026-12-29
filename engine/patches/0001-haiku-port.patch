@@ -172619,7 +172619,7 @@ index 7649e942d5e0eadfde2bf7fafc45b7f3a600ba84..0b833ff14d6fc482168874dd2e9062f0
          fontDescription.setKeywordSizeFromIdentifier(CSSValueID::Medium);
          int size = fontSizeForKeyword(CSSValueID::Medium, false, document);
 diff --git a/Source/WebCore/style/StyleResolver.cpp b/Source/WebCore/style/StyleResolver.cpp
-index 4437723e3b2c7d7a2103591f9542469747bd3326..b35e75c3fb49fffb56b72763b5bb714574194237 100644
+index 4437723e3b2c7d7a2103591f9542469747bd3326..eb1466cf6eeed3a4d07adf480a9354a7bd417c18 100644
 --- a/Source/WebCore/style/StyleResolver.cpp
 +++ b/Source/WebCore/style/StyleResolver.cpp
 @@ -29,6 +29,11 @@
@@ -172674,7 +172674,7 @@ index 4437723e3b2c7d7a2103591f9542469747bd3326..b35e75c3fb49fffb56b72763b5bb7145
      style->setFontDescription(WTF::move(fontDescription));
  
      return style;
-@@ -779,6 +798,84 @@ void Resolver::clearCachedDeclarationsAffectedByViewportUnits()
+@@ -779,6 +798,86 @@ void Resolver::clearCachedDeclarationsAffectedByViewportUnits()
      protect(m_matchedDeclarationsCache)->clearEntriesAffectedByViewportUnits();
  }
  
@@ -172738,13 +172738,15 @@ index 4437723e3b2c7d7a2103591f9542469747bd3326..b35e75c3fb49fffb56b72763b5bb7145
 +    return true;
 +}
 +
-+static void applySVGHintsDirectly(BuilderState& state, const MatchedProperties& hints)
++static void applySVGHintsDirectly(BuilderState& state, const MatchedProperties& hints, const Vector<CSSPropertyID, 4>* changedProperties = nullptr)
 +{
 +    // Keep normal conversion and dependency tracking, including SVG zoom,
 +    // relative units, invalid values and author property bookkeeping.
 +    ScriptDisallowedScope::InMainThread scriptDisallowedScope;
 +    for (auto hint : hints.properties.get()) {
 +        auto id = hint.id();
++        if (changedProperties && !changedProperties->contains(cascadeAliasProperty(id)))
++            continue;
 +        PropertyCascade::Property property { id, PropertyCascade::Origin::Author, hints.styleScopeOrdinal, hints.cascadeLayerPriority, hints.fromStyleAttribute, { }, { } };
 +        BuilderStatePropertyScope scope(state, &property);
 +        Ref value = *hint.value();
@@ -172759,7 +172761,7 @@ index 4437723e3b2c7d7a2103591f9542469747bd3326..b35e75c3fb49fffb56b72763b5bb7145
  void Resolver::applyMatchedProperties(State& state, const MatchResult& matchResult)
  {
      CheckedRef style = *state.style();
-@@ -792,6 +889,10 @@ void Resolver::applyMatchedProperties(State& state, const MatchResult& matchResu
+@@ -792,6 +891,10 @@ void Resolver::applyMatchedProperties(State& state, const MatchResult& matchResu
      unsigned cacheHash = MatchedDeclarationsCache::computeHash(matchResult, inheritedCustomProperties);
  
      auto cacheResult = matchedDeclarationsCache->find(cacheHash, matchResult, inheritedCustomProperties, parentStyle);
@@ -172770,7 +172772,7 @@ index 4437723e3b2c7d7a2103591f9542469747bd3326..b35e75c3fb49fffb56b72763b5bb7145
  
      auto hasUsableEntry = cacheResult && MatchedDeclarationsCache::isCacheable(element.get(), style, parentStyle);
      if (hasUsableEntry) {
-@@ -826,6 +927,28 @@ void Resolver::applyMatchedProperties(State& state, const MatchResult& matchResu
+@@ -826,6 +929,28 @@ void Resolver::applyMatchedProperties(State& state, const MatchResult& matchResu
          if (!matchResult.nonCacheablePropertyIds.isEmpty())
              includedProperties.types.add(PropertyCascade::PropertyType::NonCacheable);
  
@@ -172799,7 +172801,7 @@ index 4437723e3b2c7d7a2103591f9542469747bd3326..b35e75c3fb49fffb56b72763b5bb7145
          if (includedProperties.isEmpty())
              return;
      }
-@@ -835,6 +958,10 @@ void Resolver::applyMatchedProperties(State& state, const MatchResult& matchResu
+@@ -835,6 +960,10 @@ void Resolver::applyMatchedProperties(State& state, const MatchResult& matchResu
      if (builder.state().isBuildingHighlightStyle())
          builder.applyHighlightInheritance();
  
@@ -172810,7 +172812,7 @@ index 4437723e3b2c7d7a2103591f9542469747bd3326..b35e75c3fb49fffb56b72763b5bb7145
      // Top priority properties may affect resolution of high priority ones.
      builder.applyTopPriorityProperties();
  
-@@ -849,6 +976,10 @@ void Resolver::applyMatchedProperties(State& state, const MatchResult& matchResu
+@@ -849,6 +978,10 @@ void Resolver::applyMatchedProperties(State& state, const MatchResult& matchResu
      }
  
      builder.applyNonHighPriorityProperties();
@@ -172821,6 +172823,26 @@ index 4437723e3b2c7d7a2103591f9542469747bd3326..b35e75c3fb49fffb56b72763b5bb7145
      builder.adjustAfterApplying();
  
      setGlobalStateAfterApplyingProperties(builder.state());
+@@ -870,6 +1003,19 @@ void Resolver::applyMatchedPropertiesPartially(State& state, const MatchResult&
+     // The style is a copy of the element's previous style, so there is nothing to copy from the matched declarations cache,
+     // and the result is not added to it since it was not built from scratch.
+     CheckedRef style = *state.style();
++#if USE(SUMMIT)
++    // The match result cache already checked the property IDs and kept
++    // the previous computed values. Apply only the changed hints, with
++    // the same eligibility and builder adjustments as the normal paths.
++    if (state.element()->isSVGElement() && style->insideLink() == InsideLink::NotInside && !style->pseudoElementType()
++        && canApplySVGHintsDirectly(matchResult)) {
++        auto hintState = BuilderState::create(style.get(), builderContext(state));
++        applySVGHintsDirectly(hintState, matchResult.authorDeclarations.first(), &properties);
++        Adjuster::adjustFromBuilder(style.get());
++        setGlobalStateAfterApplyingProperties(hintState);
++        return;
++    }
++#endif
+     Builder builder(style.get(), builderContext(state), matchResult, PropertyCascade::IncludedProperties { .types = { }, .ids = WTF::move(properties) });
+     ASSERT(!builder.state().isBuildingHighlightStyle());
+ 
 diff --git a/Source/WebCore/style/StyleResolver.h b/Source/WebCore/style/StyleResolver.h
 index a3d55b8e48d0e28a1bf5e01b04feb32019d3e985..44e98c4e9e32e759c07f5eadf4302b7de7cd726c 100644
 --- a/Source/WebCore/style/StyleResolver.h

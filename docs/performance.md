@@ -1,5 +1,43 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 29 December 2026 — Updating SVG presentation attributes
+
+WebKit can reuse an element's matched declarations after an attribute
+change if the property IDs still match. For a single eligible SVG
+presentation block, Summit applies just the changed values through the
+generated property setters and runs the builder adjustments. It uses
+the same eligibility checks as the direct path for new styles. Extra
+author rules, user styles, CSS-wide keywords, substitutions, links and
+important user-agent rules still take the ordinary cascade.
+
+The [update test](../tests/engine/web/svg-changed-hints.html)
+compares the shapes with copies that have an extra author rule.
+A separate comparison between builds matched all 11,520 samples
+of computed styles and bounding boxes across 12 rounds of updates.
+The 24 SVG pixel cases also matched byte for byte.
+
+On the [updates page](../tools/bench/pages/svg-presentation-updates.html)
+each batch changes 900 shapes four times and reads computed style
+after each change. We used Linux x86-64 WPE and native marks in a
+local copy. Each run took the median of nine batches after warmup.
+Both series alternated order and used a single logical CPU, with a
+different CPU for the repeat.
+
+| Main-thread CPU (ms) | 44 pairs, before → after | 52 pairs, before → after | Repeat paired standard error | Repeat faster pairs |
+| --- | ---: | ---: | ---: | ---: |
+| Rectangle position | 20.81 → 20.72 | 24.22 → 22.40 | 0.65 | 36/52 |
+| Position, width and fill | 37.05 → 35.36 | 41.65 → 37.55 | 1.03 | 39/52 |
+| Circle position | 20.82 → 20.26 | 24.02 → 21.98 | 0.60 | 39/52 |
+| Author overrides | 32.45 → 33.47 | 35.66 → 35.47 | 0.84 | 23/52 |
+
+The override case was slower on the first CPU (paired standard error
+0.44 ms). The repeat did not confirm that difference.
+
+For Observable Plot and React Stockcharts SVG together, 36 alternating
+pairs gave 466.56 vs 466.54 ms of main-thread CPU per Speedometer
+iteration (paired standard error 4.31 ms). The isolated improvement
+did not translate to a measurable gain across the two chart suites.
+
 ## 29 December 2026 — CSS invalidation queries
 
 The invalidator needs to know whether any selector matches an
