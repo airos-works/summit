@@ -1222,6 +1222,26 @@ CPU adds the web and GPU processes as a percentage of one core.
 | 1440p | Premultiplied | 23.6 | 23.7 | 69.0% | 60.8% |
 | 1440p | Opaque | 24.3 | 24.3 | 66.8% | 62.5% |
 
+**WebGPU canvas texture usage.** Dawn needs to copy a canvas to present
+it. Adding `COPY_SRC` to the texture's public usage also let page and
+worker commands copy a canvas configured for rendering alone. Where
+Dawn supports internal usages, the presentation encoder now requests
+that copy privately. An application that requests `COPY_SRC` still
+gets it. Older Dawn headers and adapters without the feature retain
+the previous presentation path.
+
+Serve [webgpu-usage.html](../tests/fixtures/gpu/webgpu-usage.html)
+over localhost or HTTPS with `SUMMIT_WEBGPU=1` and
+`SUMMIT_FINGERPRINTING_PROTECTION=0` in a test profile. Run
+`tools/haiku-vm/test-gpu-display.py --webgpu-usage` and repeat with
+`?worker`. For three formats the test checks rendering with and without
+copy and binding usage. It compares validation against an ordinary
+texture and reads the displayed colour. Before the change, six of the
+96 checks failed each time on the Detachable.
+After the change all 672 checks passed across the page and worker
+tests with the remote compositor on Iris and Zink, the local compositor
+on Iris and a page with WebGPU in the web process.
+
 **Replacing a WebGPU canvas buffer.** A resize to the same size or a
 second transfer of an OffscreenCanvas could return the previous picture.
 A fresh canvas could also leave the destination of a copy unchanged.

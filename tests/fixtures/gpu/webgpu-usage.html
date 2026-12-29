@@ -1,0 +1,100 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Testing WebGPU canvas usage</title>
+<canvas width="113" height="77"></canvas>
+<pre></pre>
+<script>
+// Serve from localhost or HTTPS. Repeat with ?worker.
+// A browser may copy out the frame even when the page only asked to
+// render. Include ordinary textures as a control for both operations.
+async function check(inWorker) {
+    const adapter = await navigator.gpu.requestAdapter();
+    if (!adapter)
+        throw new Error('No WebGPU adapter');
+    const device = await adapter.requestDevice();
+    const canvas = inWorker ? new OffscreenCanvas(113, 77) : document.querySelector('canvas');
+    const context = canvas.getContext('webgpu');
+    const output = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });
+    const layout = device.createBindGroupLayout({ entries: [{
+        binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'unfilterable-float' }
+    }] });
+    const destination = device.createBuffer({ size: 256, usage: GPUBufferUsage.COPY_DST });
+    const { RENDER_ATTACHMENT, COPY_SRC, TEXTURE_BINDING } = GPUTextureUsage;
+    const errors = [];
+    let checks = 0;
+    function expect(condition, message) {
+        ++checks;
+        if (!condition)
+            errors.push(message);
+    }
+    async function permits(draw) {
+        device.pushErrorScope('validation');
+        draw();
+        return !await device.popErrorScope();
+    }
+    const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+    device.onuncapturederror = event => errors.push(event.error.message);
+    for (const format of ['bgra8unorm', 'rgba8unorm', 'rgba16float']) {
+        for (const extra of [0, COPY_SRC, TEXTURE_BINDING, COPY_SRC | TEXTURE_BINDING]) {
+            const usage = RENDER_ATTACHMENT | extra;
+            context.configure({ device, format, usage });
+            const label = format + ' ' + usage;
+            expect(context.getConfiguration().usage === usage, label + ' configuration');
+            const control = device.createTexture({ size: [113, 77], format, usage });
+            for (const source of ['control', 'canvas']) {
+                const name = label + ' ' + source;
+                const texture = () => source === 'control' ? control : context.getCurrentTexture();
+                expect(texture().usage === usage, name + ' reported usage');
+                const copy = await permits(() => {
+                    const encoder = device.createCommandEncoder();
+                    encoder.copyTextureToBuffer({ texture: texture() }, { buffer: destination }, [1, 1]);
+                    encoder.finish();
+                });
+                expect(copy === !!(extra & COPY_SRC), name + ' copy');
+                const bind = await permits(() => {
+                    device.createBindGroup({ layout, entries: [{ binding: 0, resource: texture().createView() }] });
+                });
+                expect(bind === !!(extra & TEXTURE_BINDING), name + ' binding');
+            }
+            control.destroy();
+            const encoder = device.createCommandEncoder();
+            const red = extra & COPY_SRC ? 1 : 0;
+            const green = extra & TEXTURE_BINDING ? 1 : 0;
+            encoder.beginRenderPass({ colorAttachments: [{
+                view: context.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store',
+                clearValue: [red, green, 1, 1]
+            }] }).end();
+            device.queue.submit([encoder.finish()]);
+            await device.queue.onSubmittedWorkDone();
+            if (!inWorker) {
+                await frame();
+                await frame();
+            }
+            output.clearRect(0, 0, 1, 1);
+            output.drawImage(canvas, 0, 0);
+            const actual = output.getImageData(0, 0, 1, 1).data;
+            const expected = [red * 255, green * 255, 255, 255];
+            expect(actual.every((value, index) => value === expected[index]), label + ' display ' + actual);
+        }
+    }
+    destination.destroy();
+    return { checks, errors };
+}
+function done(result) {
+    window.usageResult = result;
+    document.querySelector('pre').textContent = JSON.stringify(result, null, 2);
+    document.title = result.checks === 96 && !result.errors.length ? 'PASS' : 'FAIL';
+}
+if (new URLSearchParams(location.search).has('worker')) {
+    const script = '(' + check.toString() + ')(true).then(result => postMessage(result), error => postMessage({ errors: [String(error)] }))';
+    const url = URL.createObjectURL(new Blob([script], { type: 'text/javascript' }));
+    const worker = new Worker(url);
+    worker.onmessage = event => {
+        done(event.data);
+        worker.terminate();
+        URL.revokeObjectURL(url);
+    };
+    worker.onerror = event => done({ errors: [event.message] });
+} else
+    check(false).then(done, error => done({ errors: [String(error)] }));
+</script>

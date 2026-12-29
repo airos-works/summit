@@ -12498,10 +12498,10 @@ index 7f27d20283ebac42626df9b403fb467f44f601dd..e484b4adc19eb85f0899155e46c6c20f
      platform/mock/MediaPlaybackTargetPickerMock.h
 diff --git a/Source/WebCore/Modules/WebGPU/Dawn/DawnAdapter.cpp b/Source/WebCore/Modules/WebGPU/Dawn/DawnAdapter.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..9183d6d7550a507098931c6e59ef1b8d93a37614
+index 0000000000000000000000000000000000000000..74ff8da739e12e139884421fd6c03b24e178c868
 --- /dev/null
 +++ b/Source/WebCore/Modules/WebGPU/Dawn/DawnAdapter.cpp
-@@ -0,0 +1,236 @@
+@@ -0,0 +1,244 @@
 +/*
 + * Copyright (C) 2023 Apple Inc. All rights reserved.
 + *
@@ -12672,6 +12672,14 @@ index 0000000000000000000000000000000000000000..9183d6d7550a507098931c6e59ef1b8d
 +        features.append(feature);
 +        backingFeatures.append(*backingFeature);
 +    }
++
++#if USE(SUMMIT) && USE(SKIA) && defined(WGPU_DAWN_TEXTURE_INTERNAL_USAGE_DESCRIPTOR_INIT) && defined(WGPU_DAWN_ENCODER_INTERNAL_USAGE_DESCRIPTOR_INIT)
++    // Presentation needs to copy a canvas even when its author only
++    // requested RENDER_ATTACHMENT. The extra usage belongs to Dawn's
++    // presentation encoder. Keep it out of the web device's features.
++    if (m_backingFeatures.contains(WGPUFeatureName_DawnInternalUsages))
++        backingFeatures.append(WGPUFeatureName_DawnInternalUsages);
++#endif
 +
 +    auto limits = descriptor.requiredLimits.value_or(defaultLimits());
 +    // The default immediate size is the API's largest, which a Dawn adapter may not have.
@@ -16685,10 +16693,10 @@ index 0000000000000000000000000000000000000000..24a57b5a916f4d0f987e09e979355283
 +#endif // USE(DAWN)
 diff --git a/Source/WebCore/Modules/WebGPU/Dawn/DawnPresentationContext.cpp b/Source/WebCore/Modules/WebGPU/Dawn/DawnPresentationContext.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..72aa853718c3a8a1cacaf4ae886ef4484248a550
+index 0000000000000000000000000000000000000000..e572f0ff24bd5d5b490a0c1ca0f9c9d0d4ef026c
 --- /dev/null
 +++ b/Source/WebCore/Modules/WebGPU/Dawn/DawnPresentationContext.cpp
-@@ -0,0 +1,340 @@
+@@ -0,0 +1,363 @@
 +/*
 + * Copyright (C) 2023 Apple Inc. All rights reserved.
 + *
@@ -16777,6 +16785,10 @@ index 0000000000000000000000000000000000000000..72aa853718c3a8a1cacaf4ae886ef448
 +    m_backingFormat = toWGPU(configuration.format);
 +    // The frame is copied out for display, whatever the page asked to use it for.
 +    m_usage = configuration.usage | TextureUsage::CopySource;
++#if USE(SUMMIT) && USE(SKIA) && defined(WGPU_DAWN_TEXTURE_INTERNAL_USAGE_DESCRIPTOR_INIT) && defined(WGPU_DAWN_ENCODER_INTERNAL_USAGE_DESCRIPTOR_INIT)
++    if (wgpuDeviceHasFeature(m_device->backing(), WGPUFeatureName_DawnInternalUsages))
++        m_usage = configuration.usage;
++#endif
 +    m_viewFormats = Vector<TextureFormat>(configuration.viewFormats);
 +    m_width = configuration.width;
 +    m_height = configuration.height;
@@ -16806,6 +16818,13 @@ index 0000000000000000000000000000000000000000..72aa853718c3a8a1cacaf4ae886ef448
 +        WGPUTextureDescriptor descriptor = WGPU_TEXTURE_DESCRIPTOR_INIT;
 +        descriptor.label = toBackingStringView("canvas backing"_s);
 +        descriptor.usage = toWGPU(m_usage);
++#if USE(SUMMIT) && USE(SKIA) && defined(WGPU_DAWN_TEXTURE_INTERNAL_USAGE_DESCRIPTOR_INIT) && defined(WGPU_DAWN_ENCODER_INTERNAL_USAGE_DESCRIPTOR_INIT)
++        WGPUDawnTextureInternalUsageDescriptor internal = WGPU_DAWN_TEXTURE_INTERNAL_USAGE_DESCRIPTOR_INIT;
++        if (!m_usage.contains(TextureUsage::CopySource)) {
++            internal.internalUsage = WGPUTextureUsage_CopySrc;
++            descriptor.nextInChain = &internal.chain;
++        }
++#endif
 +        descriptor.dimension = WGPUTextureDimension_2D;
 +        descriptor.size = { m_width, m_height, 1 };
 +        descriptor.format = m_backingFormat;
@@ -16867,7 +16886,19 @@ index 0000000000000000000000000000000000000000..72aa853718c3a8a1cacaf4ae886ef448
 +        m_readbackBufferSize = size;
 +    }
 +
++#if USE(SUMMIT) && USE(SKIA) && defined(WGPU_DAWN_TEXTURE_INTERNAL_USAGE_DESCRIPTOR_INIT) && defined(WGPU_DAWN_ENCODER_INTERNAL_USAGE_DESCRIPTOR_INIT)
++    // Use the internal copy permission only for this readback. Dawn
++    // validates page encoders against the original canvas configuration.
++    WGPUCommandEncoderDescriptor encoderDescriptor = WGPU_COMMAND_ENCODER_DESCRIPTOR_INIT;
++    WGPUDawnEncoderInternalUsageDescriptor encoderUsage = WGPU_DAWN_ENCODER_INTERNAL_USAGE_DESCRIPTOR_INIT;
++    if (!m_usage.contains(TextureUsage::CopySource)) {
++        encoderUsage.useInternalUsages = true;
++        encoderDescriptor.nextInChain = &encoderUsage.chain;
++    }
++    auto encoder = adoptWebGPU(wgpuDeviceCreateCommandEncoder(device->backing(), &encoderDescriptor));
++#else
 +    auto encoder = adoptWebGPU(wgpuDeviceCreateCommandEncoder(device->backing(), nullptr));
++#endif
 +    WGPUTexelCopyTextureInfo source {
 +        .texture = currentTexture->backing(),
 +        .mipLevel = 0,

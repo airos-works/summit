@@ -57,6 +57,9 @@ transparent pixels. Both checks can also use --require-shared-texture.
 For --webgpu-pixels, serve tests/fixtures/gpu/webgpu-pixels.html from
 localhost or HTTPS. Enable WebGPU and disable fingerprinting protection
 for the exact comparisons against the 2D readback of each format.
+For --webgpu-usage, use those settings with webgpu-usage.html to check
+the declared texture usage, copies, bindings and presentation. Repeat
+with ?worker for OffscreenCanvas.
 For --webgpu-reset, serve tests/fixtures/gpu/webgpu-reset.html from
 localhost or HTTPS. Set SUMMIT_WEBGPU=1 and SUMMIT_FINGERPRINTING_PROTECTION=0
 in a fresh test profile. Use a 768 by 170 CSS pixel view or larger. Repeat
@@ -166,6 +169,8 @@ def check(options):
         fixture = 'worker-placeholder.html'
     elif options.webgpu_pixels:
         fixture = 'webgpu-pixels.html'
+    elif options.webgpu_usage:
+        fixture = 'webgpu-usage.html'
     elif options.webgpu_reset:
         fixture = 'webgpu-reset.html'
     elif options.webgpu_frames:
@@ -404,6 +409,10 @@ def check(options):
     if options.webgpu_pixels:
         page = wait_for('PASS', None)
         print(f"Web process {page['webProcess']} verified WebGPU channels with and without row padding")
+        return
+    if options.webgpu_usage:
+        page = wait_for('PASS', None)
+        print(f"Web process {page['webProcess']} passed 96 WebGPU texture usage and display checks")
         return
     if options.webgpu_reset:
         page = wait_for(('Red', 'PASS'), None)
@@ -913,6 +922,8 @@ if __name__ == '__main__':
                        help='check the worker canvas and the first and second drawImage copies')
     group.add_argument('--webgpu-pixels', action='store_true',
                        help='verify byte and half-float WebGPU readback with and without padding')
+    group.add_argument('--webgpu-usage', action='store_true',
+                        help='check WebGPU canvas texture usage and presentation')
     group.add_argument('--webgpu-reset', action='store_true',
                        help='verify WebGPU buffer replacement and OffscreenCanvas transfers')
     group.add_argument('--webgpu-frames', action='store_true',
