@@ -1,5 +1,38 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 29 December 2026 — Wrapped inline boxes
+
+An inline element that continues onto the next line needs another
+box on that line. The original reservation counted only new boxes.
+Summit now also counts the leading continuation runs when reserving
+the line's list and index. There is no change to the way the boxes
+are constructed or looked up.
+
+The [geometry test](../tests/engine/web/wrapped-inlines.html)
+checks the line rectangles and paragraph heights at three widths
+in both text directions, with up to 24 nested spans. The
+[wrapping page](../tools/bench/pages/wrapped-inlines.html) changes
+the width of eight paragraphs 14 times per batch. We measured
+main-thread CPU on Linux x86-64 WPE with a local copy using native
+marks. Times are means of nine-batch medians after warmup.
+
+A first run of 36 pairs was slower across all four cases, including
+plain text (10.71 vs 11.43 ms) and three spans (31.48 vs 34.39 ms).
+We repeated twice with both engines on the same NUMA node and the
+browser pinned to one logical CPU. Both repeats used alternating order.
+
+| Nested spans | 40 pairs, before → after (ms) | 72 pairs, before → after (ms) | 72 pairs, paired standard error (ms) |
+| ---: | ---: | ---: | ---: |
+| 0 | 9.14 → 9.31 | 9.72 → 9.73 | 0.15 |
+| 1 | 12.74 → 12.60 | 13.42 → 13.25 | 0.18 |
+| 3 | 27.79 → 27.06 | 28.96 → 28.18 | 0.30 |
+| 8 | 42.75 → 41.37 | 43.97 → 43.53 | 0.37 |
+
+The clearest repeatable improvement was at three nested spans.
+Over 40 paired profiles the two Speedometer editor suites together
+took 298.85 vs 298.14 ms per iteration (paired standard error
+1.59 ms), too close to establish a broader gain.
+
 ## 29 December 2026 — Storage for short CSS declaration lists
 
 The style resolver reserves space for the rules it has matched.

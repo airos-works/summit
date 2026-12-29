@@ -54259,6 +54259,30 @@ index 6e4c17fa74a0601d9719c38ec8ee55d80ed8ba61..5c082e1ec7468ab85c0de621b754971b
      unsigned previousPosition = 0;
      for (auto endPosition : breakingPositions) {
          auto startPosition = std::exchange(previousPosition, endPosition);
+diff --git a/Source/WebCore/layout/formattingContexts/inline/InlineLineBoxBuilder.cpp b/Source/WebCore/layout/formattingContexts/inline/InlineLineBoxBuilder.cpp
+index f6b00e6d79e32e38ee949ec9067c570974c3352c..200e873288597d083fbb4f89745c8e82a7832e3b 100644
+--- a/Source/WebCore/layout/formattingContexts/inline/InlineLineBoxBuilder.cpp
++++ b/Source/WebCore/layout/formattingContexts/inline/InlineLineBoxBuilder.cpp
+@@ -60,7 +60,19 @@ LineBox LineBoxBuilder::build(size_t lineIndex)
+         // For now just include the hanging content in the root inline box as if it was not hanging (this is how legacy line layout works).
+         return lineLayoutResult.contentGeometry.logicalWidth;
+     };
++#if USE(SUMMIT)
++    // Continuations of wrapping inline boxes lead the run list. They
++    // also need a box on this line, even when no new inline starts here.
++    auto boxCount = lineLayoutResult.nonSpanningInlineLevelBoxCount;
++    for (auto& run : lineLayoutResult.runs) {
++        if (!run.isLineSpanningInlineBoxStart())
++            break;
++        ++boxCount;
++    }
++    auto lineBox = LineBox { protect(rootBox()), lineLayoutResult.contentGeometry.logicalLeft, contentLogicalWidth(), lineIndex, isFirstFormattedLine(), lineLayoutResult.hasBlockEllipsisContentOnly(), boxCount };
++#else
+     auto lineBox = LineBox { protect(rootBox()), lineLayoutResult.contentGeometry.logicalLeft, contentLogicalWidth(), lineIndex, isFirstFormattedLine(), lineLayoutResult.hasBlockEllipsisContentOnly(), lineLayoutResult.nonSpanningInlineLevelBoxCount };
++#endif
+     if (lineLayoutResult.isBlockContent())
+         constructBlockContent(lineBox);
+     else {
 diff --git a/Source/WebCore/layout/formattingContexts/inline/InlineLineBuilder.cpp b/Source/WebCore/layout/formattingContexts/inline/InlineLineBuilder.cpp
 index badf24a06c71a14bd93580786a4ae16bf2f16c59..803042234d1d3c91150c336fd63a59e67b99975c 100644
 --- a/Source/WebCore/layout/formattingContexts/inline/InlineLineBuilder.cpp
