@@ -4,6 +4,7 @@
 <style>
     body { margin: 0; background: black; display: flex; }
     canvas { width: 512px; height: 512px; flex: none; image-rendering: pixelated; }
+    .edges canvas { width: 451.5px; height: 449px; image-rendering: auto; }
 </style>
 <canvas width="256" height="256"></canvas>
 <canvas width="256" height="256"></canvas>
@@ -11,6 +12,10 @@
 // Every red, green and blue component occurs with every alpha value.
 // The left image must ignore alpha, the right must be premultiplied
 // exactly once. Check the actual composited pixels against black.
+// With ?edges, the transparent green pixels should contribute no green
+// when interpolated with opaque red ones on the right.
+const edges = new URLSearchParams(location.search).has('edges');
+document.body.classList.toggle('edges', edges);
 function draw(canvas, alpha) {
     const gl = canvas.getContext('webgl2', { alpha, premultipliedAlpha: false, antialias: false });
     if (!gl)
@@ -32,26 +37,47 @@ function draw(canvas, alpha) {
         }`);
     shader(gl.FRAGMENT_SHADER, `#version 300 es
         precision highp float;
+        uniform bool edges;
         out vec4 color;
         void main() {
             int r = int(gl_FragCoord.x);
             int a = 255 - int(gl_FragCoord.y);
-            color = vec4(r, r ^ 85, 255 - r, a) / 255.;
+            if (edges)
+                color = ((r + a) & 1) == 1 ? vec4(0., 1., 0., 0.) : vec4(1., 0., 0., 1.);
+            else
+                color = vec4(r, r ^ 85, 255 - r, a) / 255.;
         }`);
     gl.linkProgram(program);
     if (!gl.getProgramParameter(program, gl.LINK_STATUS))
         throw new Error(gl.getProgramInfoLog(program));
     gl.useProgram(program);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
-    if (gl.getError())
-        throw new Error('WebGL draw failed');
+    gl.uniform1i(gl.getUniformLocation(program, 'edges'), edges);
     canvas.addEventListener('webglcontextlost', () => { document.title = 'FAIL'; });
+    return () => {
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        if (gl.getError())
+            throw new Error('WebGL draw failed');
+    };
 }
 try {
     const [opaque, straight] = document.querySelectorAll('canvas');
-    draw(opaque, false);
-    draw(straight, true);
-    document.title = 'Colour grid';
+    const paintOpaque = draw(opaque, false);
+    const paintStraight = draw(straight, true);
+    let remaining = 12;
+    function paint() {
+        try {
+            paintOpaque();
+            paintStraight();
+            if (--remaining)
+                requestAnimationFrame(paint);
+            else if (document.title !== 'FAIL')
+                document.title = edges ? 'Colour edges' : 'Colour grid';
+        } catch (error) {
+            document.title = 'FAIL';
+            document.body.textContent = String(error);
+        }
+    }
+    paint();
 } catch (error) {
     document.title = 'FAIL';
     document.body.textContent = String(error);

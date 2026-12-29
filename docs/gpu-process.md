@@ -721,8 +721,13 @@ process. The web process only gets a frame identifier and recovery pixels.
 - New and resized canvases start with pixels. After a successful texture
   copy at that size, the GPU process can skip the readback on subsequent
   frames. `SUMMIT_WEBGL_TEXTURE_FRAMES=0` keeps a bitmap on every frame
-  for comparison. Workers, unpremultiplied alpha, other colour spaces and
-  drivers without a suitable native sharing context keep the bitmap path.
+  for comparison. Workers, other colour spaces and drivers without a
+  suitable native sharing context keep the bitmap path.
+- For straight alpha the compositor premultiplies each texel as it copies
+  it, before scaling or filtering. It rounds to the nearest byte in the
+  shader. Rounding first to half precision and then to a byte changed
+  166 of the 65,536 colour and alpha combinations by one level on both
+  drivers.
 - With `SUMMIT_WEBGL_TEXTURE_FENCES=1`, GL sync objects order the writes,
   the copy and the reuse of the drawing buffer. This needs native GL sync
   support. With fences off, the producer completes the writes and retires
@@ -739,8 +744,14 @@ process. The web process only gets a frame identifier and recovery pixels.
 On [webgl-frames.html](../tests/fixtures/gpu/webgl-frames.html), use
 `SUMMIT_GPU_DISPLAY_TRACE=1` and run the device check with
 `--webgl-frames --require-shared-texture`. This requires both the copy and
-a frame without readback. On
-[webgl-retained.html](../tests/fixtures/gpu/webgl-retained.html), run
+a frame without readback. Repeat with
+[webgl-color-grid.html](../tests/fixtures/gpu/webgl-color-grid.html)
+and `--webgl-colors --require-shared-texture`. With `?edges` use
+`--webgl-edges --require-shared-texture`. At a fractional scale the
+green of fully transparent texels must disappear on the right, while
+the opaque canvas on the left must show red and green.
+
+On [webgl-retained.html](../tests/fixtures/gpu/webgl-retained.html), run
 `--webgl-retained`, wait a second, end the test instance's GPU process,
 then run `--webgl-retained --after-gpu-restart`. It checks the colour and
 frame number on six canvases at frame 120, after restoration and again at
@@ -756,6 +767,14 @@ processes together, in percent of one core. Both held about 60 fps.
 | 1280 × 720 | 33.2% | 15.8% |
 | 1920 × 1080 | 60.1% | 19.2% |
 | 2560 × 1440 | 97.3% | 25.0% |
+
+With `&straight` added to the same display test, 1920 × 1080 took
+84.6% with bitmaps and 22.8% with shared textures, both near 60 fps.
+At 2560 × 1440 the page went from 49.0 to 59.9 fps and CPU fell from
+114.5% to 30.9%. The colour grid matched the expected bytes on both
+Iris and Zink. In the separate scaled-edge test, filtered values differed
+from bitmap sampling by at most one level. No green leaked through on
+the straight-alpha side.
 
 The [400-cube scene](../tools/bench/pages/webgl.html) cost 41.8% and
 28.4% respectively. After ending the GPU process with the test tab hidden,

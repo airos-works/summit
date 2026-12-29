@@ -77708,10 +77708,10 @@ index 15e8fa0cbc2323fc1b889e81f64f7e58277c4d77..a2cf0074840d396608631c1714463090
  {
      auto& displayBuffer = this->displayBuffer();
 diff --git a/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.h b/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.h
-index 3e5df642e31d76e2440cdda84a7b04dafabf1674..96122dd0cb3ed2b8efe4909019d1915d0dc07c65 100644
+index 3e5df642e31d76e2440cdda84a7b04dafabf1674..0d9417d1334d1fe4f2ed4fb70d4649a452f787c1 100644
 --- a/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.h
 +++ b/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.h
-@@ -28,17 +28,92 @@
+@@ -28,17 +28,94 @@
  #if ENABLE(WEBGL) && USE(COORDINATED_GRAPHICS)
  #include <WebCore/GraphicsContextGLEGL.h>
  #include <wtf/ThreadSafeRefCounted.h>
@@ -77731,12 +77731,13 @@ index 3e5df642e31d76e2440cdda84a7b04dafabf1674..96122dd0cb3ed2b8efe4909019d1915d
 +#if USE(SUMMIT) && USE(TEXTURE_MAPPER) && USE(LIBEPOXY) && ENABLE(GPU_PROCESS) && !USE(GBM)
 +class CoordinatedPlatformLayerBuffer;
 +class GLContextState;
++class TextureMapper;
 +
 +// Only the GPU process sees the native name. Revoke it before the
 +// drawing buffer is reused or destroyed, even on context loss (#475).
 +class WebGLDisplayImageSummit final {
 +public:
-+    WebGLDisplayImageSummit(GLContextState&, GCGLuint, const IntSize&, bool hasAlpha);
++    WebGLDisplayImageSummit(GLContextState&, GCGLuint, const IntSize&, bool hasAlpha, bool premultipliedAlpha);
 +    ~WebGLDisplayImageSummit();
 +
 +    void revoke();
@@ -77744,7 +77745,7 @@ index 3e5df642e31d76e2440cdda84a7b04dafabf1674..96122dd0cb3ed2b8efe4909019d1915d
 +    bool revokeForReuse();
 +    bool wasCopied() const { return m_copied.load(std::memory_order_relaxed); }
 +    IntSize size() const { return m_size; }
-+    WEBCORE_EXPORT std::unique_ptr<CoordinatedPlatformLayerBuffer> createBuffer() const;
++    WEBCORE_EXPORT std::unique_ptr<CoordinatedPlatformLayerBuffer> createBuffer(TextureMapper&) const;
 +
 +private:
 +    bool waitForFence() const WTF_REQUIRES_LOCK(m_lock);
@@ -77759,6 +77760,7 @@ index 3e5df642e31d76e2440cdda84a7b04dafabf1674..96122dd0cb3ed2b8efe4909019d1915d
 +    mutable bool m_copyQueued WTF_GUARDED_BY_LOCK(m_lock) { false };
 +    const IntSize m_size;
 +    const bool m_hasAlpha;
++    const bool m_needsPremultiplication;
 +};
 +#endif
 +
@@ -77804,7 +77806,7 @@ index 3e5df642e31d76e2440cdda84a7b04dafabf1674..96122dd0cb3ed2b8efe4909019d1915d
  
  protected:
      explicit GraphicsContextGLCoordinated(GraphicsContextGLAttributes&&);
-@@ -84,6 +159,26 @@ private:
+@@ -84,6 +161,26 @@ private:
      std::array<DrawingBuffer, maxReusedDrawingBuffers> m_drawingBuffers;
      size_t m_currentDrawingBufferIndex { 0 };
      Vector<DrawingBuffer> m_obsoleteDrawingBuffers;
@@ -77831,7 +77833,7 @@ index 3e5df642e31d76e2440cdda84a7b04dafabf1674..96122dd0cb3ed2b8efe4909019d1915d
  };
  
  class CoordinatedWebGLTextureWrapper final : public ThreadSafeRefCounted<CoordinatedWebGLTextureWrapper> {
-@@ -96,6 +191,27 @@ public:
+@@ -96,6 +193,27 @@ public:
      ~CoordinatedWebGLTextureWrapper() = default;
  
      GCGLuint id() const { return m_textureID; }
@@ -77859,7 +77861,7 @@ index 3e5df642e31d76e2440cdda84a7b04dafabf1674..96122dd0cb3ed2b8efe4909019d1915d
  
  private:
      explicit CoordinatedWebGLTextureWrapper(GCGLuint textureID)
-@@ -104,6 +220,14 @@ private:
+@@ -104,6 +222,14 @@ private:
      }
  
      GCGLuint m_textureID { 0 };
@@ -77875,10 +77877,10 @@ index 3e5df642e31d76e2440cdda84a7b04dafabf1674..96122dd0cb3ed2b8efe4909019d1915d
  
  } // namespace WebCore
 diff --git a/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinatedEpoxy.cpp b/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinatedEpoxy.cpp
-index c7062e38840ef6d609946b299a8dfd0257fd5cfc..b3c0013a72123654cc2ce198479e426fc8afb44f 100644
+index c7062e38840ef6d609946b299a8dfd0257fd5cfc..173cba40f25be2655e73ee592fd6d27016f3e4ee 100644
 --- a/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinatedEpoxy.cpp
 +++ b/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinatedEpoxy.cpp
-@@ -27,6 +27,16 @@
+@@ -27,6 +27,17 @@
  #include "GraphicsContextGLCoordinated.h"
  
  #if ENABLE(WEBGL) && USE(COORDINATED_GRAPHICS) && USE(LIBEPOXY)
@@ -77886,6 +77888,7 @@ index c7062e38840ef6d609946b299a8dfd0257fd5cfc..b3c0013a72123654cc2ce198479e426f
 +#include "BitmapTexture.h"
 +#include "CoordinatedPlatformLayerBufferRGB.h"
 +#include "GLContext.h"
++#include "TextureMapper.h"
 +#include "TextureMapperFlags.h"
 +#include <cstdlib>
 +#include <cstring>
@@ -77895,17 +77898,18 @@ index c7062e38840ef6d609946b299a8dfd0257fd5cfc..b3c0013a72123654cc2ce198479e426f
  #include <epoxy/gl.h>
  
  namespace WebCore {
-@@ -49,6 +59,174 @@ GCGLuint GraphicsContextGLCoordinated::setupCurrentTexture() const
+@@ -49,6 +60,186 @@ GCGLuint GraphicsContextGLCoordinated::setupCurrentTexture() const
      return texture;
  }
  
 +#if USE(SUMMIT) && USE(TEXTURE_MAPPER) && ENABLE(GPU_PROCESS) && !USE(GBM)
-+WebGLDisplayImageSummit::WebGLDisplayImageSummit(GLContextState& state, GCGLuint texture, const IntSize& size, bool hasAlpha)
++WebGLDisplayImageSummit::WebGLDisplayImageSummit(GLContextState& state, GCGLuint texture, const IntSize& size, bool hasAlpha, bool premultipliedAlpha)
 +    : m_state(state)
 +    , m_texture(texture)
 +    , m_producerContext(eglGetCurrentContext())
 +    , m_size(size)
 +    , m_hasAlpha(hasAlpha)
++    , m_needsPremultiplication(hasAlpha && !premultipliedAlpha)
 +{
 +}
 +
@@ -78000,8 +78004,6 @@ index c7062e38840ef6d609946b299a8dfd0257fd5cfc..b3c0013a72123654cc2ce198479e426f
 +    auto size = getInternalFramebufferSize();
 +    if (!buffer || size.isEmpty() || drawingBufferColorSpace() != ColorSpace::SRGB())
 +        return nullptr;
-+    if (contextAttributes().alpha && !contextAttributes().premultipliedAlpha)
-+        return nullptr;
 +    if (!m_nativeSharingContextHaiku || m_nativeSharingContextHaiku->resourceState().isLost()) {
 +        static std::once_flag once;
 +        std::call_once(once, [] {
@@ -78014,11 +78016,11 @@ index c7062e38840ef6d609946b299a8dfd0257fd5cfc..b3c0013a72123654cc2ce198479e426f
 +    if (!texture->id())
 +        return nullptr;
 +    if (!texture->exportedImage())
-+        texture->setExportedImage(std::make_shared<WebGLDisplayImageSummit>(m_nativeSharingContextHaiku->resourceState(), texture->id(), size, contextAttributes().alpha));
++        texture->setExportedImage(std::make_shared<WebGLDisplayImageSummit>(m_nativeSharingContextHaiku->resourceState(), texture->id(), size, contextAttributes().alpha, contextAttributes().premultipliedAlpha));
 +    return texture->exportedImage();
 +}
 +
-+std::unique_ptr<CoordinatedPlatformLayerBuffer> WebGLDisplayImageSummit::createBuffer() const
++std::unique_ptr<CoordinatedPlatformLayerBuffer> WebGLDisplayImageSummit::createBuffer(TextureMapper& mapper) const
 +{
 +    auto state = GLContext::currentState();
 +    if (!state || m_state->isLost() || !m_state->sharesObjectsWith(*state)) {
@@ -78042,7 +78044,20 @@ index c7062e38840ef6d609946b299a8dfd0257fd5cfc..b3c0013a72123654cc2ce198479e426f
 +        bool canFenceCopy = !m_copyQueued || m_fence;
 +        if (m_fence && !waitForFence())
 +            return nullptr;
-+        texture->copyFromExternalTexture(m_texture, { { }, m_size }, { });
++        if (m_needsPremultiplication) {
++            // Convert at the source size. Multiplication after filtering
++            // would mix the RGB of transparent texels into their neighbours.
++            mapper.beginPainting(TextureMapper::FlipY::No, texture.ptr());
++            mapper.drawTexture(m_texture, TextureMapperFlags::ShouldPremultiply, FloatRect { { }, m_size }, TransformationMatrix(), 1);
++            mapper.bindSurface(nullptr);
++            mapper.endPainting();
++            static std::once_flag once;
++            std::call_once(once, [] {
++                if (traceSharedTextures())
++                    WTFLogAlways("Summit WebGL: premultiplied a shared GL texture");
++            });
++        } else
++            texture->copyFromExternalTexture(m_texture, { { }, m_size }, { });
 +        if (canFenceCopy)
 +            m_fence = sharedTextureFence();
 +        m_copyQueued = true;
@@ -122245,7 +122260,7 @@ index 271b076b101e307f8e4dc09ec7450da3c7bc898e..74404270760fe21c1524581bdeb1d835
      void setClient(TextureMapperPlatformLayer::Client* client) { m_client = client; }
  
 diff --git a/Source/WebCore/platform/graphics/texmap/TextureMapperShaderProgram.cpp b/Source/WebCore/platform/graphics/texmap/TextureMapperShaderProgram.cpp
-index caa5ae84f8e67ae3b21e5aac20b870dd1f7b8b44..c77bdb024981c880721f33d426c1ed3403037760 100644
+index caa5ae84f8e67ae3b21e5aac20b870dd1f7b8b44..1e344756f6f2d75395294b1102b12bf4876297bf 100644
 --- a/Source/WebCore/platform/graphics/texmap/TextureMapperShaderProgram.cpp
 +++ b/Source/WebCore/platform/graphics/texmap/TextureMapperShaderProgram.cpp
 @@ -21,6 +21,9 @@
@@ -122299,16 +122314,31 @@ index caa5ae84f8e67ae3b21e5aac20b870dd1f7b8b44..c77bdb024981c880721f33d426c1ed34
  
  // Input/output variables definition for both OpenGL ES < 3.2.
  static const char* fragmentTemplateLT320Vars =
-@@ -381,6 +393,8 @@ static const char* fragmentTemplateCommon =
+@@ -381,9 +393,22 @@ static const char* fragmentTemplateCommon =
          }
  
          void applyTextureRGB(inout vec4 color, vec2 texCoord) { color = u_textureColorSpaceMatrix * texture2D(s_sampler, texCoord); }
 +        void applyTextureRGBIdentity(inout vec4 color, vec2 texCoord) { color = texture2D(s_sampler, texCoord); }
 +        void applyTextureBGRA(inout vec4 color, vec2 texCoord) { color = texture2D(s_sampler, texCoord).bgra; }
  
++    )
++#if USE(SUMMIT)
++    // Round the product to the target byte here. A conversion via
++    // half-float on the way to the framebuffer can round twice (#475).
++    STRINGIFY(
++        void applyPremultiply(inout vec4 color) { color.rgb = floor(color.rgb * color.a * 255. + .5) / 255.; }
++    )
++#else
++    STRINGIFY(
          void applyPremultiply(inout vec4 color) { color = vec4(color.rgb * color.a, color.a); }
+-
++    )
++#endif
++    STRINGIFY(
+         void applyToneMapPQ(inout vec4 color);
  
-@@ -501,6 +515,13 @@ static const char* fragmentTemplateCommon =
+         void applyTextureExternalOESYUV(inout vec4 color, vec2 texCoord);
+@@ -501,6 +526,13 @@ static const char* fragmentTemplateCommon =
              color = texture2D(s_sampler, coord);
          }
  
@@ -122322,7 +122352,7 @@ index caa5ae84f8e67ae3b21e5aac20b870dd1f7b8b44..c77bdb024981c880721f33d426c1ed34
          void applyBlurFilter(inout vec4 color, vec2 texCoord)
          {
              vec2 step = u_blurDirection * u_texelSize;
-@@ -511,8 +532,8 @@ static const char* fragmentTemplateCommon =
+@@ -511,8 +543,8 @@ static const char* fragmentTemplateCommon =
  
              for (int i = 1; i < GaussianKernelHalfSize; i++) {
                  vec2 offset = step * u_gaussianKernelOffset[i];
@@ -122333,7 +122363,7 @@ index caa5ae84f8e67ae3b21e5aac20b870dd1f7b8b44..c77bdb024981c880721f33d426c1ed34
              }
  
              color = total;
-@@ -575,10 +596,14 @@ static const char* fragmentTemplateCommon =
+@@ -575,10 +607,14 @@ static const char* fragmentTemplateCommon =
              return clamp(0.5 - d, 0.0, 1.0);
          }
  
@@ -122350,7 +122380,7 @@ index caa5ae84f8e67ae3b21e5aac20b870dd1f7b8b44..c77bdb024981c880721f33d426c1ed34
  
              highp vec2 topLeftCenter = bounds.xy + topLeftRadii;
              highp vec2 topRightCenter = bounds.zy + (topRightRadii * vec2(-1, 1));
-@@ -586,18 +611,18 @@ static const char* fragmentTemplateCommon =
+@@ -586,18 +622,18 @@ static const char* fragmentTemplateCommon =
              highp vec2 bottomRightCenter = bounds.zw + (bottomRightRadii * vec2(-1, -1));
  
              if (p.x < topLeftCenter.x && p.y < topLeftCenter.y)
@@ -122374,7 +122404,7 @@ index caa5ae84f8e67ae3b21e5aac20b870dd1f7b8b44..c77bdb024981c880721f33d426c1ed34
          }
  
          void applyRoundedRectClip(inout vec4 color)
-@@ -629,7 +654,8 @@ static const char* fragmentTemplateCommon =
+@@ -629,7 +665,8 @@ static const char* fragmentTemplateCommon =
                  highp vec2 topRightRadii = u_roundedRect[(rectIndex * 3) + 1].zw;
                  highp vec2 bottomLeftRadii = u_roundedRect[(rectIndex * 3) + 2].xy;
                  highp vec2 bottomRightRadii = u_roundedRect[(rectIndex * 3) + 2].zw;
@@ -122384,7 +122414,7 @@ index caa5ae84f8e67ae3b21e5aac20b870dd1f7b8b44..c77bdb024981c880721f33d426c1ed34
  
                  // Pixels outside the rect have coverage 0.0.
                  // Pixels inside the rect have coverage 1.0.
-@@ -697,6 +723,14 @@ Ref<TextureMapperShaderProgram> TextureMapperShaderProgram::create(TextureMapper
+@@ -697,6 +734,14 @@ Ref<TextureMapperShaderProgram> TextureMapperShaderProgram::create(TextureMapper
  
      StringBuilder optionsApplierBuilder;
      SET_APPLIER_FROM_OPTIONS(TextureRGB);
@@ -122399,7 +122429,7 @@ index caa5ae84f8e67ae3b21e5aac20b870dd1f7b8b44..c77bdb024981c880721f33d426c1ed34
      SET_APPLIER_FROM_OPTIONS(TextureYUV);
      SET_APPLIER_FROM_OPTIONS(TextureYUVA);
      SET_APPLIER_FROM_OPTIONS(TextureNV12);
-@@ -757,6 +791,9 @@ Ref<TextureMapperShaderProgram> TextureMapperShaderProgram::create(TextureMapper
+@@ -757,6 +802,9 @@ Ref<TextureMapperShaderProgram> TextureMapperShaderProgram::create(TextureMapper
      else
          fragmentShaderBuilder.append(unsafeSpan(GLSL_DIRECTIVE(define GaussianKernelHalfSize GAUSSIAN_KERNEL_MAX_HALF_SIZE)));
  
@@ -122409,7 +122439,18 @@ index caa5ae84f8e67ae3b21e5aac20b870dd1f7b8b44..c77bdb024981c880721f33d426c1ed34
      // Append the common header.
      fragmentShaderBuilder.append(unsafeSpan(fragmentTemplateHeaderCommon));
  
-@@ -818,6 +855,9 @@ static UTF8CString getProgramLog(GLuint program)
+@@ -766,6 +814,10 @@ Ref<TextureMapperShaderProgram> TextureMapperShaderProgram::create(TextureMapper
+         fragmentShaderBuilder.append(unsafeSpan(GLSL_DIRECTIVE(define SamplerExternalOESYUVType sampler2D)));
+ 
+     fragmentShaderBuilder.append(unsafeSpan(fragmentTemplateHeaderCommonVariables));
++#if USE(SUMMIT)
++    if (options.contains(TextureMapperShaderProgram::Premultiply))
++        fragmentShaderBuilder.append("precision TextureSpaceMatrixPrecision float; precision TextureSpaceMatrixPrecision sampler2D;\n"_s);
++#endif
+ 
+     // Append the appropriate input/output variable definitions.
+     fragmentShaderBuilder.append(unsafeSpan(fragmentTemplateLT320Vars));
+@@ -818,6 +870,9 @@ static UTF8CString getProgramLog(GLuint program)
  
  TextureMapperShaderProgram::TextureMapperShaderProgram(const String& vertex, const String& fragment)
  {
@@ -122419,7 +122460,7 @@ index caa5ae84f8e67ae3b21e5aac20b870dd1f7b8b44..c77bdb024981c880721f33d426c1ed34
      m_vertexShader = glCreateShader(GL_VERTEX_SHADER);
      {
          auto vertexCString = makeUTF8CString(vertex);
-@@ -851,6 +891,10 @@ TextureMapperShaderProgram::TextureMapperShaderProgram(const String& vertex, con
+@@ -851,6 +906,10 @@ TextureMapperShaderProgram::TextureMapperShaderProgram(const String& vertex, con
  
  TextureMapperShaderProgram::~TextureMapperShaderProgram()
  {
@@ -178128,7 +178169,7 @@ index 62f5f4a92f6f4bda7121828b57d4423beedf32d9..0adcddbeb2ae342576e0f5fbbcc3eb90
  void GPUProcess::stopRunLoop()
 diff --git a/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.cpp b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..0e1cabcab5fb226f9b7a80e7ce3bb43f4a345e15
+index 0000000000000000000000000000000000000000..3627c299f14558b5b6202a902e2d202043da3070
 --- /dev/null
 +++ b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.cpp
 @@ -0,0 +1,1047 @@
@@ -178805,7 +178846,7 @@ index 0000000000000000000000000000000000000000..0e1cabcab5fb226f9b7a80e7ce3bb43f
 +            }
 +#if ENABLE(WEBGL) && USE(LIBEPOXY) && !USE(GBM)
 +            if (frame.image)
-+                buffer = frame.image->createBuffer();
++                buffer = frame.image->createBuffer(*m_textureMapper);
 +#endif
 +            if (!buffer && frame.bitmap) {
 +                if (RefPtr image = frame.bitmap->createNativeImage())
