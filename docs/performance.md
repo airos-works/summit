@@ -1,5 +1,97 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 30 December 2026 — Page loads and interactions across six local pages
+
+We measured the [local browser pages](../tools/pgo/pages/) in fresh
+Linux x86-64 WPE browsers. We kept both builds on the same logical CPUs
+and alternated which ran first. The host was shared. For each browser
+we summed the median of ten loads per page. For interactions we summed
+the work on the article, gallery, table, form, canvas and offline app,
+including both form runs. The runner checked navigation and
+interaction results, including database and service worker activity.
+
+The first comparison covers list markers, table borders, sibling and
+selector invalidation, and grid track sizing through `ab90c121b`. Both
+builds used the same underlying engine revision. Temporary performance
+marks in `pgo.js` measured main-thread CPU from script startup to the
+load handler and around each page's work function. Navigation timings
+cover the full page load. Each row reports 44 alternating pairs on
+logical CPUs 0–7. Times and paired standard errors are in milliseconds.
+
+| Sum across pages | Before | After | Change | Paired standard error | Faster pairs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Main-thread CPU during load | 775.2 | 723.2 | −6.7% | 4.1 | 43/44 |
+| Main-thread CPU during interactions | 21,733 | 20,991 | −3.4% | 143 | 40/44 |
+| Navigation to load | 1,275 | 1,223 | −4.1% | 4.9 | 41/44 |
+| Navigation to first contentful paint | 1,202 | 1,145 | −4.7% | 3.8 | 44/44 |
+| Elapsed time during interactions | 54,466 | 53,554 | −1.7% | 253 | 32/44 |
+
+The table accounted for most of the CPU savings. Loading it took
+53.6 ms less main-thread CPU and interacting with it took 511.5 ms
+less. Gallery loading took 2.9 ms more CPU on average. The gallery
+interaction used 205 ms less, with a paired standard error of 109 ms.
+Page mix matters when interpreting the totals.
+
+We also compared the starting engine with the build through `58cd1bf75`,
+including the intersection, custom property, grid alignment and isolated
+style changes. Other engine updates, including graphics and canvas work,
+landed between those builds. This comparison measures their combined effect.
+We used logical CPUs 20, 21 and 23 for loading and 18, 19, 42 and 43 for
+interactions. The smaller interaction sample gives a less precise estimate.
+Compare within each row. The two comparisons overlap.
+
+| Sum across pages | Before | After | Change | Paired standard error | Faster pairs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Main-thread CPU during load | 831.5 | 776.9 | −6.6% | 7.3 | 25/28 |
+| Main-thread CPU during interactions | 27,960.6 | 26,844.9 | −4.0% | 248.4 | 7/7 |
+| Navigation to load | 1,355.1 | 1,298.7 | −4.2% | 8.5 | 23/28 |
+| Navigation to first contentful paint | 1,274.2 | 1,209.3 | −5.1% | 7.3 | 27/28 |
+| Elapsed time during interactions | 75,558.2 | 73,825.9 | −2.3% | 893.0 | 5/7 |
+
+We repeated focused measurements on the same two builds. Times are
+mean main-thread CPU milliseconds per operation or batch as described
+on each linked page.
+
+| Operation | Before | After | Change | Pairs |
+| --- | ---: | ---: | ---: | ---: |
+| [Resize a grid](../tools/bench/pages/grid-track-sizing.html), 6,000 items | 177.00 | 103.40 | −41.6% | 36 |
+| [Lay out boxed cells](../tools/bench/pages/table-cell-layout.html), collapsed borders | 86.64 | 59.94 | −30.8% | 36 |
+| Lay out 2,400 cells with separate borders | 51.70 | 51.88 | +0.3% | 36 |
+| [Update a theme](../tools/bench/pages/custom-property-updates.html), 256 properties | 20.22 | 14.47 | −28.4% | 64 |
+| [Edit one item at a time](../tools/bench/pages/isolated-style-edits.html), 1,500 siblings | 8.86 | 7.36 | −17.0% | 64 |
+| Change the parent of all 1,500 siblings | 14.36 | 14.34 | −0.2% | 64 |
+
+### Checking the cost of insertions
+
+An experiment remembered a parent whose remaining children all needed
+style updates after a removal. Across 52 pairs, [moving 1,500 elements
+and reading style](../tools/bench/pages/positional-edits.html) took 40%
+less main-thread CPU for forward positional selectors and 27% less
+for backward selectors. We left this change out because checking when
+to clear that state made ordinary insertion slower.
+
+The [HTML insertion page](../tools/bench/pages/html-insertion.html)
+measures insertion into a live document, a detached element and a
+template, and replacement of existing contents. Each browser supplies
+the median of 13 assignments after warmup. The page reports elapsed
+milliseconds. We added performance marks around the assignment to
+measure main-thread CPU time.
+
+In two runs of 90 pairs, the removal experiment added
+8.3% and 4.9% CPU for markup with attributes. Inserting into an empty
+section took 10.1% and 7.4% more CPU. The second run reversed the build
+order. A same-build control varied by 2.9% and 0.8% respectively.
+
+The comparison of the starting engine with the build through
+`58cd1bf75` also showed a cost worth tracking. Inserting 2,600 empty
+`<b>` elements went from 2.19 to 2.31 ms of CPU (+5.6%, 90 pairs).
+The markup with attributes took 0.7% longer and replacing existing
+contents took 1.1% less CPU. These measurements cover all intervening
+engine changes. Follow-up comparisons split at `ab90c121b` did not
+reproduce the empty-element slowdown consistently. Across two runs
+of 44 pairs per stage the differences for this case ranged from
+−1.1% to +1.5%.
+
 ## 30 December 2026 — Isolated style edits
 
 When a sibling needs no new style, its existing style can answer whether

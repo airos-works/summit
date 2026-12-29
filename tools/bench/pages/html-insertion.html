@@ -1,0 +1,51 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>HTML insertion and replacement</title>
+<h1>HTML insertion and replacement</h1>
+<p>Median milliseconds per innerHTML assignment over 13 runs after warmup.
+Each assignment inserts 2,600 elements or 600 nested lists at the top level.
+Only replacement includes removing the previous contents. Layout runs outside
+the timed region.</p>
+<pre>Running…</pre>
+<section></section>
+<script>
+"use strict";
+const section = document.querySelector("section");
+const detached = document.createElement("div");
+const template = document.createElement("template");
+const results = [];
+const item = "<div><span>Item</span></div>";
+const cases = [
+    ["empty", section, item],
+    ["replace", section, item],
+    ["attributes", section, '<div class="item"><span data-code="2">Item</span></div>'],
+    ["nested", section, '<ul><li>First <b>Bold</b></li><li>Next <a href="/nowhere">Link</a></li></ul>'],
+    ["text", section, "<div>Text and several words</div>"],
+    ["simple", section, "<b></b>"],
+    ["detached", detached, item],
+    ["template", template, item]
+];
+
+for (const [name, target, markup] of cases) {
+    const count = name === "nested" ? 600 : 2600;
+    const html = markup.repeat(count);
+    const children = target === template ? template.content : target;
+    const samples = [];
+    for (let i = 0; i < 14; ++i) {
+        if (name !== "replace")
+            children.replaceChildren();
+        void section.offsetHeight;
+        const start = performance.now();
+        target.innerHTML = html;
+        const elapsed = performance.now() - start;
+        if (i)
+            samples.push(elapsed);
+    }
+    if (children.childElementCount !== count || children.lastElementChild.outerHTML !== markup)
+        throw new Error("Unexpected content in " + name);
+    results.push(name + " " + samples.sort((a, b) => a - b)[6].toFixed(2));
+    children.replaceChildren();
+}
+section.remove();
+document.querySelector("pre").textContent = results.join("\n");
+</script>
