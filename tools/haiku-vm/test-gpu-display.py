@@ -30,8 +30,15 @@ just the test GPU process and use --after-gpu-restart. To check retained
 textures, use --require-shared-texture with SUMMIT_WEBGL_SHARED_IMAGE=1,
 SUMMIT_WORKER_WEBGL_TEXTURE=1 and SUMMIT_GPU_DISPLAY_TRACE=1.
 With ?single or ?single&delay the worker draws once more after a read.
+Add &2d for a 2D canvas, &large for 1080p. Use ?2d&stop&idle for the
+picture left by an exited worker. Try ?exit&idle to have the worker
+close itself. For both cases also end the GPU process as soon as
+"Awaiting read" appears. A live remote 2D canvas can check context loss
+with ?2d&idle&reset or ?2d&idle&redraw. With the remote canvas experiment,
+SUMMIT_WORKER_CANVAS_TEXTURE=1 and display tracing, add --require-shared-texture.
 For --worker-many, use tests/fixtures/gpu/worker-many.html in a view at
 least 900 by 486 CSS pixels. Repeat with ?width=1619 and ?width=2051.
+Add &contexts=2d or &contexts=mixed to include worker 2D canvases.
 For --video-planes, serve tests/fixtures/gpu/video-planes.html over HTTPS
 or localhost. Use a view at least 800 by 480 CSS pixels. Pass a PNG path
 to --save-video for the control or --compare-video to check the same
@@ -311,22 +318,40 @@ def check(options):
     green, blue, background, yellow = (0, 255, 0), (0, 0, 255), (17, 34, 51), (255, 255, 0)
     if options.worker_held:
         if options.after_gpu_restart:
-            page = wait_for('Awaiting read', None)
-            call('evaluate', tab=page['id'], expression='readHeld()')
+            held = wait_for('Awaiting read', None)
+            call('evaluate', tab=held['id'], expression='readHeld()')
         page = wait_for('PASS', None)
+        if options.after_gpu_restart and (held['id'], held['webProcess']) != (page['id'], page['webProcess']):
+            raise SystemExit('The tab or web process changed during the first read')
         if page['view']['width'] < 720 or page['view']['height'] < 200:
             raise SystemExit('Use a viewport at least 720 by 200 CSS pixels')
         params = parse_qs(urlsplit(page['url']).query, keep_blank_values=True)
-        serial = 18 if 'single' in params else 17 if 'stop' in params or 'idle' in params else 27
-        colors = [(serial * 31 & 255, serial * 83 & 255, 212), (35, 220, serial)]
+        if 'reset' in params:
+            serial = 0
+        elif 'single' in params or 'redraw' in params:
+            serial = 18
+        elif 'stop' in params or 'exit' in params or 'idle' in params:
+            serial = 17
+        else:
+            serial = 27
+        colors = [(serial * 31 & 255, serial * 83 & 255, 212), (35, 220, serial)] if serial else [(0, 0, 0)] * 2
         positions = [(left + x, y) for left in (0, 360) for y in (50, 150) for x in (38, 217, 318)]
         shown = wait_for('PASS', [color for color in colors for _ in range(3)] * 2)
         if (shown['id'], shown['webProcess']) != (page['id'], page['webProcess']):
             raise SystemExit('The tab or web process changed')
         if options.require_shared_texture:
-            logs = text_of(call('logs', filter='Summit WebGL:'))
-            if 'retained a worker texture' not in logs or 'copied a shared GL texture' not in logs:
-                raise SystemExit('Missing the worker texture or its import by the compositor')
+            if '2d' in params:
+                marker = 'retained a worker 2D canvas texture'
+                if marker not in text_of(call('logs', filter=marker)):
+                    raise SystemExit('Missing the retained worker 2D texture')
+            else:
+                logs = text_of(call('logs', filter='Summit WebGL:'))
+                if 'retained a worker texture' not in logs or 'copied a shared GL texture' not in logs:
+                    raise SystemExit('Missing the worker texture or its import by the compositor')
+            if options.after_gpu_restart and ('exit' in params or 'stop' in params):
+                marker = 'copied an exact worker frame to the placeholder'
+                if marker not in text_of(call('logs', filter=marker)):
+                    raise SystemExit('Missing the snapshot of the final worker texture')
         print(f"Web process {page['webProcess']} displayed worker frame {serial} and its exact copy")
         return
     if options.video_planes:
@@ -829,11 +854,11 @@ if __name__ == '__main__':
     group.add_argument('--still-canvas', action='store_true',
                        help='verify the restored pixels on screen after a raster reset')
     group.add_argument('--worker-many', action='store_true',
-                       help='check nine WebGL canvases after one of the three workers has closed')
+                       help='check nine canvases after one of the three workers has closed')
     group.add_argument('--worker-gpu', action='store_true',
                        help='verify worker GPU frames, placeholder copies and PNG exports')
     group.add_argument('--worker-held', action='store_true',
-                       help='compare the last worker WebGL frame and the first copy after the worker advances')
+                       help='check the worker picture and its first copy after advancing, stopping or restarting the GPU')
     group.add_argument('--video-planes', action='store_true',
                        help='capture plain, mirrored and rotated video pictures')
     group.add_argument('--worker-canvas', action='store_true',
@@ -891,7 +916,7 @@ if __name__ == '__main__':
     parser.add_argument('--require-worker-bitmap', action='store_true',
                         help='with --worker-gpu, require delivery of the original worker bitmap')
     parser.add_argument('--require-shared-texture', action='store_true',
-                        help='require GL sharing and presentation without readback')
+                        help='require GPU texture sharing for the displayed canvas')
     parser.add_argument('--require-strided-read', action='store_true',
                         help='with --readback-rects, require GL to read directly into shared rows')
     parser.add_argument('--require-frame-stream', action='store_true',

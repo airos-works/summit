@@ -1,6 +1,6 @@
 <!doctype html>
 <meta charset="utf-8">
-<title>WebGL worker drawing</title>
+<title>Worker drawing</title>
 <style>
 body { margin: 0; background: #000; color: white }
 canvas { width: 360px; height: 200px; display: block }
@@ -10,16 +10,29 @@ div { display: flex }
 <pre></pre>
 <script>
 // A drawImage of the placeholder must still see the published frame
-// when the worker has already drawn into the swap chain several times.
+// when the worker has already drawn several more frames.
 // Keep the page in one task while the worker advances and, optionally,
 // resizes or closes. The page makes its first read before yielding.
+// With ?stop the page terminates the worker. With ?exit the worker
+// closes itself just after posting frame 17.
+// With ?2d&stop&idle, make the first read after a GPU restart. For
+// a live remote 2D worker use ?2d&idle&reset or ?2d&idle&redraw.
 function colors(id) {
     return [[(id * 31) & 255, (id * 83) & 255, 212], [35, 220, id & 255]];
 }
 function render() {
-    let gl, canvas, options, serial = 0;
+    let gl, context, canvas, options, serial = 0;
     const fail = message => postMessage({ error: message });
     function paint() {
+        if (context) {
+            const [top, bottom] = colors(++serial);
+            const middle = Math.ceil(canvas.height / 2);
+            context.fillStyle = 'rgb(' + top + ')';
+            context.fillRect(0, 0, canvas.width, middle);
+            context.fillStyle = 'rgb(' + bottom + ')';
+            context.fillRect(0, middle, canvas.width, canvas.height - middle);
+            return;
+        }
         if (!gl || gl.isContextLost())
             throw new Error('Missing WebGL context');
         const width = gl.drawingBufferWidth, height = gl.drawingBufferHeight;
@@ -41,8 +54,13 @@ function render() {
         paint();
         if (serial < 17)
             requestAnimationFrame(warm);
-        else
-            requestAnimationFrame(() => publish('held'));
+        else {
+            requestAnimationFrame(() => {
+                publish('held');
+                if (options.exit)
+                    close();
+            });
+        }
     }
     function advance(i) {
         if (i === 4 && options.resize) {
@@ -73,6 +91,18 @@ function render() {
         }
         canvas = data.canvas;
         options = data.options;
+        if (options['2d']) {
+            context = canvas.getContext('2d', {alpha: !options.opaque, willReadFrequently: !!options.cpu});
+            if (!context)
+                return fail('No worker 2D context');
+            canvas.addEventListener('contextlost', () => publish('lost'));
+            canvas.addEventListener('contextrestored', () => {
+                if (options.redraw)
+                    paint();
+                publish('restored');
+            });
+            return warm();
+        }
         gl = canvas.getContext(options.v1 ? 'webgl' : 'webgl2',
             { alpha: !options.opaque, antialias: false, premultipliedAlpha: !options.straight,
                 preserveDrawingBuffer: options.preserve });
@@ -89,10 +119,10 @@ function render() {
 }
 const params = new URLSearchParams(location.search);
 const options = Object.fromEntries(Array.from(params.keys(), key => [key, true]));
-const state = window.heldResult = { checks: 0, errors: [], frames: [] };
+const state = window.heldResult = { checks: 0, errors: [], frames: [], events: [] };
 const surface = document.getElementById('surface');
-surface.width = 515;
-surface.height = 313;
+surface.width = options.large ? 1920 : 515;
+surface.height = options.large ? 1080 : 313;
 const copy = document.getElementById('copy');
 const context = copy.getContext('2d', { willReadFrequently: true });
 const source = colors.toString() + '\n(' + render + ')()';
@@ -114,12 +144,13 @@ function capture({serial, width, height}) {
     copy.width = width;
     copy.height = height;
     context.drawImage(surface, 0, 0);
-    const expected = colors(serial);
+    // Frame zero denotes a restored context before the first redraw.
+    const expected = serial ? colors(serial) : [[0, 0, 0], [0, 0, 0]];
     for (const x of [4, width >> 1, width - 5]) {
         for (let row = 0; row < 2; ++row) {
             const y = row ? height - 7 : 6;
             const sample = Array.from(context.getImageData(x, y, 1, 1).data);
-            const wanted = [...expected[row], 255];
+            const wanted = [...expected[row], serial || options.opaque ? 255 : 0];
             if (sample.some((v, k) => Math.abs(v - wanted[k]) > 1))
                 throw new Error('Frame ' + serial + ' at ' + x + ',' + y + ' expected ' + wanted + ' got ' + sample);
             ++state.checks;
@@ -130,6 +161,10 @@ function capture({serial, width, height}) {
 async function receive(data) {
     if (data.error)
         throw new Error(data.error);
+    if (data.what === 'lost' || data.what === 'restored') {
+        state.events.push(data.what);
+        return;
+    }
     if (data.what === 'advanced') {
         state.advancedAt = data.time;
         return;
@@ -144,13 +179,21 @@ async function receive(data) {
             worker.postMessage('step');
             return;
         }
-        if (options.stop || options.idle) {
+        if (options.stop || options.exit || options.idle) {
             if (options.stop)
                 worker.terminate();
             if (options.idle) {
                 window.readHeld = () => {
                     try {
-                        capture(data);
+                        // An exited worker leaves a picture. A live remote
+                        // 2D context is reset, and can redraw on restoration.
+                        if (options['2d']) {
+                            const events = options.redraw || options.reset ? 'lost,restored' : '';
+                            if (state.events.join(',') !== events)
+                                throw new Error('Unexpected 2D events ' + state.events);
+                        }
+                        const serial = options.reset ? 0 : data.serial + (options.redraw ? 1 : 0);
+                        capture({...data, serial});
                         status('PASS');
                         return true;
                     } catch (error) {

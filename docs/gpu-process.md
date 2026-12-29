@@ -607,6 +607,49 @@ The 18 captures had the expected colours and marker positions.
 | 1920 × 1080 | 60 → 60 | 66.4% → 17.8% |
 | 2560 × 1440 | 60 → 60 | 104.3% → 27.6% |
 
+Use `?contexts=2d` or `?contexts=mixed` to repeat the nine-canvas
+test with 2D or a mixture of all three contexts in each worker. Add
+`&width=1619` or `&width=2051` to change the drawing buffer widths.
+
+**A worker ending just before the GPU process exits.** Stopping the
+worker releases its placeholder source. If a delivery is queued, it keeps
+the source alive until the page has taken the last frame. For a texture
+without pixels the page requests the final bitmap straight away. Only
+one asynchronous copy can be outstanding. A reply for an older frame
+cannot replace a newer frame.
+
+With the two texture switches and tracing on, try
+[worker-held.html](../tests/fixtures/gpu/worker-held.html) with
+`?stop&idle` and `?exit&idle`. The first ends the worker from the page.
+In the second the worker calls `close()` itself. Add `&large` for
+1920 × 1080. Wait for **Awaiting read**, end only the test instance's
+GPU process, then run the following command.
+
+```sh
+python3 tools/haiku-vm/test-gpu-display.py --worker-held --after-gpu-restart --require-shared-texture
+```
+
+The first read after the restart must see frame 17. The original and
+the copy must both display that frame in the same web process. The
+trace must show that the page copied the texture. For the ordinary
+bitmap path omit `--require-shared-texture`.
+
+A kill can still race the final read. In 24 runs at 1080p on Iris and
+Zink the test requested termination 0, 6 or 30 ms after observing
+**Awaiting read**. All 16 delayed requests passed.
+An immediate request on Zink with `?stop` lost the last frame. Allow
+time for the copy to complete when checking the steady state.
+
+A quiet worker may still be alive. The page waits for a gap in its
+frames, allowing for recent slow frames, before requesting a backup.
+This delay ranges from 25 to 100 ms. On the Detachable the live worker
+test (`?idle&large`) used two trials on each driver at each of four
+delays. The test requested GPU termination 0, 30, 60 or 120 ms after
+observing **Awaiting read**. The previous 100 ms polling loop preserved
+the frame only at 120 ms, in 4 of 16 trials. The new delay preserved it
+in 14. Both misses were on Iris with no additional wait. This still
+leaves a window before the copy completes.
+
 **WebGPU in a dedicated worker.** With Dawn, a dedicated worker can
 request WebGPU through its own connection to the GPU process. A nested
 worker uses its own dispatcher too. This requires a secure context, an

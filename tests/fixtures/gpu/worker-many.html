@@ -9,8 +9,9 @@ canvas { display: block; width: 300px; height: 162px }
 <main></main>
 <pre></pre>
 <script>
-// Three workers each publish three independent WebGL canvases. Keep the
-// main thread in one task while they advance, then close the middle
+// Each of three workers publishes three canvases. In mixed mode each
+// worker uses 2D, WebGL and WebGL 2. Keep the main thread in one task
+// while the workers advance, then close the middle
 // worker. Read the previously published frames before yielding. Both
 // script and the compositor must receive frame 24 after the page resumes.
 function bands(index, frame) {
@@ -24,8 +25,17 @@ function painter() {
     let frame = 0;
     function paint() {
         ++frame;
-        for (const {gl, index} of entries) {
+        for (const {gl, context, index} of entries) {
             const [top, bottom] = bands(index, frame);
+            if (context) {
+                const {width, height} = context.canvas;
+                const middle = Math.ceil(height / 2);
+                context.fillStyle = 'rgb(' + top + ')';
+                context.fillRect(0, 0, width, middle);
+                context.fillStyle = 'rgb(' + bottom + ')';
+                context.fillRect(0, middle, width, height - middle);
+                continue;
+            }
             if (gl.isContextLost())
                 throw new Error('Lost context ' + index);
             const width = gl.drawingBufferWidth, height = gl.drawingBufferHeight;
@@ -51,7 +61,14 @@ function painter() {
     onmessage = event => {
         if (event.data === 'advance')
             return paint();
-        for (const {canvas, index} of event.data) {
+        for (const {canvas, index, use2D} of event.data) {
+            if (use2D) {
+                const context = canvas.getContext('2d', {alpha: index % 2 === 0});
+                if (!context)
+                    throw new Error('Missing 2D context ' + index);
+                entries.push({context, index});
+                continue;
+            }
             const gl = canvas.getContext(index % 2 ? 'webgl' : 'webgl2', {
                 alpha: index % 4 !== 3, antialias: false, premultipliedAlpha: index % 3 !== 2
             });
@@ -68,7 +85,9 @@ function painter() {
     };
 }
 const state = window.many = {frames: [], checks: 0, errors: []};
-const requested = Number(new URLSearchParams(location.search).get('width'));
+const options = new URLSearchParams(location.search);
+const requested = Number(options.get('width'));
+const contexts = options.get('contexts');
 const width = [515, 1619, 2051].includes(requested) ? requested : 515;
 const height = Math.round(width * 0.54);
 const canvases = [], workers = [];
@@ -142,7 +161,8 @@ for (let w = 0; w < 3; ++w) {
         canvas.width = width;
         canvas.height = height;
         canvases.push(canvas);
-        items.push({index, canvas: canvas.transferControlToOffscreen()});
+        const use2D = contexts === '2d' || (contexts === 'mixed' && index % 3 === 0);
+        items.push({index, use2D, canvas: canvas.transferControlToOffscreen()});
     }
     worker.postMessage(items, items.map(item => item.canvas));
 }
