@@ -170728,7 +170728,7 @@ index 6f6047c75bdd584e863f097f62c327bc75ee5787..2816a60ef702a464049c75984244e6bb
          contentsRect = renderReplaced->replacedContentPaintRect();
      else
 diff --git a/Source/WebCore/rendering/RenderLayerCompositor.cpp b/Source/WebCore/rendering/RenderLayerCompositor.cpp
-index 5aeaf851d8076e0e985836c56691d5ed7b083875..fafd12b1d3098ae45b250c5763bd1cd75f3a672e 100644
+index 5aeaf851d8076e0e985836c56691d5ed7b083875..5757db78b9fdea0130b9b2c0896a5d92dbe6b9ba 100644
 --- a/Source/WebCore/rendering/RenderLayerCompositor.cpp
 +++ b/Source/WebCore/rendering/RenderLayerCompositor.cpp
 @@ -84,11 +84,19 @@
@@ -170751,7 +170751,7 @@ index 5aeaf851d8076e0e985836c56691d5ed7b083875..fafd12b1d3098ae45b250c5763bd1cd7
  #include <wtf/InlineWeakPtr.h>
  #include <wtf/MemoryPressureHandler.h>
  #include <wtf/ObjectIdentifier.h>
-@@ -2297,6 +2305,84 @@ static bool filterOutsetsChanged(const Style::ComputedStyle& oldStyle, const Sty
+@@ -2297,6 +2305,130 @@ static bool filterOutsetsChanged(const Style::ComputedStyle& oldStyle, const Sty
      return oldStyle.filter().calculateOutsets(oldStyle.usedZoomForLength()) != newStyle.filter().calculateOutsets(newStyle.usedZoomForLength());
  }
  
@@ -170769,6 +170769,8 @@ index 5aeaf851d8076e0e985836c56691d5ed7b083875..fafd12b1d3098ae45b250c5763bd1cd7
 +    MonotonicTime lastChange;
 +    unsigned changes { 0 };
 +    bool refused { false };
++    MonotonicTime lastColorChange;
++    MonotonicTime skipUntil;
 +};
 +
 +// Changes this far apart count as one animation; it takes this many of them,
@@ -170799,22 +170801,66 @@ index 5aeaf851d8076e0e985836c56691d5ed7b083875..fafd12b1d3098ae45b250c5763bd1cd7
 +    return !entry.refused && entry.changes >= scriptedTransformChangesHaiku && now - entry.lastChange <= scriptedTransformHoldHaiku;
 +}
 +
-+static void noteTransformChangeHaiku(const RenderLayer& layer)
++static void noteTransformChangeHaiku(const RenderLayer& layer, const Style::ComputedStyle& oldStyle)
 +{
 +    auto& map = scriptedTransformsHaiku();
 +    auto now = MonotonicTime::now();
 +    if (map.size() >= 256)
 +        map.removeIf([&](auto& entry) { return now - entry.value.lastChange > scriptedTransformHoldHaiku; });
 +    auto& entry = map.add(&layer, ScriptedTransformHaiku { }).iterator->value;
-+    if (entry.renderer != &layer.renderer() || now - entry.lastChange > scriptedTransformGapHaiku)
-+        entry = { &layer.renderer(), now, 0, false };
++    if (entry.renderer != &layer.renderer() || (now - entry.lastChange > scriptedTransformGapHaiku && now >= entry.skipUntil))
++        entry = { &layer.renderer(), now, 0, false, { }, { } };
 +    entry.lastChange = now;
++
++    // A transform saves painting while the contents stay the same.
++    // When script also animates text or background colour, each layer
++    // can need a fresh set of tiles on every frame. This sent more than
++    // 25 MB per frame for ten overlapping sheets of text (#475).
++    // Ignore a single change such as a hover. After repeated changes,
++    // wait for a quiet interval before counting transforms again.
++    static const bool skipRepainted = [] {
++        if (const char* value = getenv("SUMMIT_SKIP_REPAINTED_TRANSFORMS"))
++            return !strcmp(value, "1");
++        // The saving is in transferring repainted tiles to a separate
++        // compositor. Local painting can be faster with the layers.
++        const char* remote = getenv("SUMMIT_GPU_PROCESS_COMPOSITING");
++        return remote && !strcmp(remote, "1");
++    }();
++    static const bool trace = [] {
++        const char* value = getenv("SUMMIT_GPU_DISPLAY_TRACE");
++        return value && !strcmp(value, "1");
++    }();
++    if (skipRepainted) {
++        auto& style = layer.renderer().style();
++        if (oldStyle.color() != style.color() || oldStyle.backgroundColor() != style.backgroundColor()) {
++            // Let a brief change settle quickly. For sustained updates
++            // use the same hold as for promotion. Colours can stay the
++            // same briefly near the ends of a gradient. Promoting and
++            // demoting overlapping layers there forces more repaints.
++            if (now < entry.skipUntil)
++                entry.skipUntil = now + scriptedTransformHoldHaiku;
++            else if (entry.lastColorChange && now - entry.lastColorChange <= scriptedTransformGapHaiku)
++                entry.skipUntil = now + scriptedTransformGapHaiku;
++            entry.lastColorChange = now;
++        }
++        if (now < entry.skipUntil) {
++            static bool reported = false;
++            if (trace && !std::exchange(reported, true))
++                WTFLogAlways("Summit GPU display: skipped a transform with changing colours");
++            entry.changes = 0;
++            return;
++        }
++    }
++
 +    if (++entry.changes != scriptedTransformChangesHaiku)
 +        return;
 +    unsigned active = 0;
 +    for (auto& other : map.values())
 +        active += isActiveScriptedTransformHaiku(other, now);
 +    entry.refused = active > maxScriptedTransformLayersHaiku;
++    static bool reported = false;
++    if (trace && entry.skipUntil && !entry.refused && !std::exchange(reported, true))
++        WTFLogAlways("Summit GPU display: resumed transform promotion after colour changes");
 +}
 +
 +static bool hasActiveScriptedTransformHaiku(const RenderLayer& layer)
@@ -170836,19 +170882,19 @@ index 5aeaf851d8076e0e985836c56691d5ed7b083875..fafd12b1d3098ae45b250c5763bd1cd7
  static bool recompositeChangeRequiresGeometryUpdate(const Style::ComputedStyle& oldStyle, const Style::ComputedStyle& newStyle)
  {
      return oldStyle.transform() != newStyle.transform()
-@@ -2346,6 +2432,11 @@ void RenderLayerCompositor::layerStyleChanged(Style::Difference diff, RenderLaye
+@@ -2346,6 +2478,11 @@ void RenderLayerCompositor::layerStyleChanged(Style::Difference diff, RenderLaye
      if (diff == Style::DifferenceResult::Equal)
          return;
  
 +#if USE(SUMMIT)
 +    if (oldStyle && scriptedTransformLayersEnabledHaiku() && transformChangedHaiku(*oldStyle, layer.renderer().style()))
-+        noteTransformChangeHaiku(layer);
++        noteTransformChangeHaiku(layer, *oldStyle);
 +#endif
 +
      // Create or destroy backing here so that code that runs during layout can reliably use isComposited() (though this
      // is only true for layers composited for direct reasons).
      // Also, it allows us to avoid a tree walk in updateCompositingLayers() when no layer changed its compositing state.
-@@ -2755,6 +2846,9 @@ void RenderLayerCompositor::repaintInCompositedAncestor(RenderLayer& layer, cons
+@@ -2755,6 +2892,9 @@ void RenderLayerCompositor::repaintInCompositedAncestor(RenderLayer& layer, cons
  
  void RenderLayerCompositor::layerWillBeRemoved(RenderLayer& parent, RenderLayer& child)
  {
@@ -170858,7 +170904,7 @@ index 5aeaf851d8076e0e985836c56691d5ed7b083875..fafd12b1d3098ae45b250c5763bd1cd7
      if (parent.renderer().renderTreeBeingDestroyed())
          return;
  
-@@ -4244,11 +4338,56 @@ bool RenderLayerCompositor::requiresCompositingForCanvas(RenderLayerModelObject&
+@@ -4244,11 +4384,56 @@ bool RenderLayerCompositor::requiresCompositingForCanvas(RenderLayerModelObject&
      return false;
  }
  
@@ -170915,7 +170961,7 @@ index 5aeaf851d8076e0e985836c56691d5ed7b083875..fafd12b1d3098ae45b250c5763bd1cd7
  #if HAVE(CORE_MATERIAL)
      if (renderer.hasAppleVisualEffect())
          return true;
-@@ -4262,8 +4401,14 @@ bool RenderLayerCompositor::requiresCompositingForFilters(RenderLayerModelObject
+@@ -4262,8 +4447,14 @@ bool RenderLayerCompositor::requiresCompositingForFilters(RenderLayerModelObject
  
  bool RenderLayerCompositor::requiresCompositingForWillChange(RenderLayerModelObject& renderer) const
  {
@@ -170930,7 +170976,7 @@ index 5aeaf851d8076e0e985836c56691d5ed7b083875..fafd12b1d3098ae45b250c5763bd1cd7
  
      if (m_ignoresWillChangeOverBudget)
          return false;
-@@ -5682,9 +5827,16 @@ void RenderLayerCompositor::ensureRootLayer()
+@@ -5682,9 +5873,16 @@ void RenderLayerCompositor::ensureRootLayer()
              updateScrollLayerClipping();
              updateOverflowControlsLayers();
  

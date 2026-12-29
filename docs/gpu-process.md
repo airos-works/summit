@@ -1222,6 +1222,49 @@ The 1080p result repeated in three shorter trials. At 1440p the shorter
 runs went the other way, from 14 to 21 ms at the 95th percentile.
 The switch stays off by default.
 
+**Scripted transforms with colour changes.** A moving layer can reuse
+its content until that content changes. If a script changes its transform
+and its text or background colour in the same update, the web process
+may repaint and transfer all of its tiles. Overlapping layers multiply
+that cost.
+
+With remote compositing, two such colour changes within 250 ms pause
+automatic promotion for 250 ms. Further changes while paused extend the
+hold to three seconds, covering the nearly constant colours at each end
+of a gradient. A single hover change leaves promotion alone. Explicit
+compositing reasons such as `will-change` still apply. Set
+`SUMMIT_SKIP_REPAINTED_TRANSFORMS=0` to use the old policy, or `=1`
+to try the pause with local compositing.
+
+Serve [transform-paint.html](../tests/fixtures/gpu/transform-paint.html)
+with remote compositing and `SUMMIT_GPU_DISPLAY_TRACE=1`. Run
+`tools/haiku-vm/test-gpu-display.py --transform-paint --require-transform-pause`
+in a fresh process. The test samples 16 cards through six phases and
+checks that automatic promotion pauses and resumes. Omit the last
+option for the control.
+
+On the Detachable with Iris, MotionMark 1.3.1 Design alone scored
+4.9 → 21.5 with remote compositing. With local compositing this change
+reduced the score from 23.2 to 8.1, so that setting retains the existing
+policy. These are medians of three 20-second ramp tests per setting.
+
+For a fixed load, set the Design stage to the indicated number of
+elements and advance it by 16 ms on each animation frame. These medians
+of three five-second samples compare automatic promotion → pausing on
+repeated colour changes with remote compositing and CPU-painted tiles.
+CPU includes the web and GPU processes at 100% per core. The pixel
+traffic is from `SUMMIT_PRESENT_STATS=1`.
+
+| Elements | Frames/s | MB per frame | CPU |
+| ---: | ---: | ---: | ---: |
+| 4 | 54.0 → 56.6 | 8.37 → 4.18 | 96.3% → 83.2% |
+| 10 | 22.0 → 56.2 | 26.55 → 4.35 | 147.2% → 163.6% |
+| 24 | 35.4 → 34.9 | 4.42 → 4.42 | 183.2% → 183.1% |
+| 40 | 23.8 → 23.3 | 4.45 → 4.45 | 184.7% → 184.0% |
+
+At ten elements CPU time per completed frame fell from about 67 ms to
+29 ms. At higher counts fewer layers could be promoted to begin with.
+
 **Tiles that follow an animation.** In the GPU process each layer with a
 `CoordinatedAnimatedBackingStoreClient` gets a client that only records
 the layer's transform (`createRecordingSummit`). The reply carries those

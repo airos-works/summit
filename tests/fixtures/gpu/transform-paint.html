@@ -1,0 +1,66 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Starting</title>
+<style>
+body { margin: 0; background: #123 }
+div { position: absolute; width: 44px; height: 124px; font: bold 22px/30px sans-serif; text-align: center }
+div.ink::before { content: ""; display: block; height: 48px; background: currentColor }
+button { position: absolute; top: 310px }
+</style>
+<button disabled>Next phase</button>
+<script>
+// Each moving card has two possible stops. A stale layer leaves a second
+// copy in the other position. Exercise both inherited and background colour.
+const cards = Array.from({ length: 16 }, (_, i) => {
+    const card = document.createElement('div');
+    card.className = i < 8 ? 'ink' : 'paper';
+    card.style.left = (i % 8 * 96 + 2) + 'px';
+    card.style.top = (i < 8 ? 6 : 156) + 'px';
+    if (i < 8)
+        card.textContent = 'Aa ' + i;
+    document.body.append(card);
+    return card;
+});
+const button = document.querySelector('button');
+const colors = ['red', 'lime', 'blue', 'yellow'];
+const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+let phase = 0;
+async function advance() {
+    button.disabled = true;
+    document.title = 'Moving';
+    const changing = !(phase % 2);
+    // Keep both the changing and the stable part of phase 1
+    // inside the same animation. Capturing the previous phase can
+    // take longer than the interval that ends a run of transforms.
+    let frames = changing ? 16 : 48;
+    let settleUntil = 0;
+    for (let tick = 0; tick < frames; ++tick) {
+        await frame();
+        if (phase === 1 && tick === 8)
+            settleUntil = performance.now() + 3400;
+        // Add pairs of moves so the final position stays the same
+        // on displays with different refresh rates.
+        if (tick === frames - 1 && performance.now() < settleUntil)
+            frames += 2;
+        const remaining = frames - tick - 1;
+        for (const [i, card] of cards.entries()) {
+            card.style.willChange = phase === 4 ? 'transform' : 'auto';
+            const offset = (i + phase + remaining) % 2;
+            card.style.transform = 'translateX(' + 48 * offset + 'px)';
+            // Phase 3 changes the colour only once during the run.
+            let change = changing ? remaining : 0;
+            if (phase === 1 && tick < 8)
+                change = 8 - tick;
+            if (phase === 3 && tick < 24)
+                change = 1;
+            card.style[i < 8 ? 'color' : 'backgroundColor'] = colors[(i + phase + change) % 4];
+        }
+    }
+    await frame();
+    await frame();
+    document.title = 'Cards ' + phase++;
+    button.disabled = false;
+}
+button.onclick = advance;
+advance();
+</script>

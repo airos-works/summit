@@ -94,6 +94,9 @@ add --require-strided-read for direct reads into the destination rows.
 For --svg-text, open tests/windows/svg-text.html with a viewport at
 least 520 by 320 CSS pixels to check SVG and HTML text in an image
 also used as a canvas pattern.
+For --transform-paint, open tests/fixtures/gpu/transform-paint.html in a
+view at least 768 by 352. With SUMMIT_GPU_DISPLAY_TRACE=1 add
+--require-transform-pause to check that promotion pauses and resumes.
 For --tile-edges, open tests/fixtures/gpu/tile-edges.html in a view at
 least 768 × 384 CSS pixels. With SUMMIT_GPU_DISPLAY_TRACE=1, add
 --require-combined-upload to check that the edge pixels travelled with the tile.
@@ -165,6 +168,8 @@ def check(options):
         fixture = 'readback-rects.html'
     elif options.svg_text:
         fixture = 'svg-text.html'
+    elif options.transform_paint:
+        fixture = 'transform-paint.html'
     elif options.tile_edges:
         fixture = 'tile-edges.html'
     elif options.empty_tiles:
@@ -607,6 +612,27 @@ def check(options):
             raise SystemExit('The tab or web process changed')
         print(f"Web process {page['webProcess']} displayed four lines of SVG and HTML text")
         return
+    if options.transform_paint:
+        page = wait_for('Cards 0', None)
+        if page['view']['width'] < 768 or page['view']['height'] < 352:
+            raise SystemExit('Use a viewport at least 768 by 352 CSS pixels')
+        palette = [red, green, blue, yellow]
+        positions = [(96 * (i % 8) + 24 + 48 * side, 30 + 150 * (i // 8))
+                     for i in range(16) for side in range(2)]
+        for phase in range(6):
+            colors = [palette[(i + phase) % 4] if (i + phase) % 2 == side else background
+                      for i in range(16) for side in range(2)]
+            current = wait_for(f'Cards {phase}', colors)
+            if (page['id'], page['webProcess']) != (current['id'], current['webProcess']):
+                raise SystemExit('The tab or web process changed')
+            if phase < 5:
+                call('evaluate', tab=page['id'], expression='document.querySelector("button").click()')
+        if options.require_transform_pause:
+            for marker in ('skipped a transform with changing colours', 'resumed transform promotion after colour changes'):
+                if marker not in text_of(call('logs', filter=marker)):
+                    raise SystemExit(f'Missing transform trace for "{marker}"')
+        print(f"Web process {page['webProcess']} displayed six phases of moving and recolouring 16 cards")
+        return
     if options.tile_edges:
         positions = [(64 * (i % 12) + x, 64 * (i // 12) + y) for i in range(72)
                      for x, y in [(12, 12), (51, 12), (12, 51), (51, 51), (61, 61)]]
@@ -810,6 +836,8 @@ if __name__ == '__main__':
                        help='check the old and new positions of layers read back in rectangles')
     group.add_argument('--svg-text', action='store_true',
                        help='check text in SVG images after drawing one as a pattern')
+    group.add_argument('--transform-paint', action='store_true',
+                       help='check moving cards during and after colour animation')
     group.add_argument('--tile-edges', action='store_true',
                        help='check scaled tiles, edge updates, resizes and clears')
     group.add_argument('--empty-tiles', action='store_true',
@@ -834,6 +862,8 @@ if __name__ == '__main__':
                         help='require GL sharing and presentation without readback')
     parser.add_argument('--require-strided-read', action='store_true',
                         help='with --readback-rects, require GL to read directly into shared rows')
+    parser.add_argument('--require-transform-pause', action='store_true',
+                        help='with --transform-paint, require a pause and resumption of promotion')
     parser.add_argument('--require-combined-upload', action='store_true',
                         help='with --tile-edges, require one upload for a tile and its edges')
     parser.add_argument('--require-layer-budget', action='store_true',
@@ -846,6 +876,8 @@ if __name__ == '__main__':
         parser.error('--save-video and --compare-video need --video-planes')
     if options.require_strided_read and not options.readback_rects:
         parser.error('--require-strided-read needs --readback-rects')
+    if options.require_transform_pause and not options.transform_paint:
+        parser.error('--require-transform-pause needs --transform-paint')
     if options.require_combined_upload and not options.tile_edges:
         parser.error('--require-combined-upload needs --tile-edges')
     if options.require_layer_budget and not options.tiny_canvases:
