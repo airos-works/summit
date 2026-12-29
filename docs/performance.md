@@ -1,5 +1,31 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 30 December 2026 — Reusing grid item alignment
+
+The legacy grid layout code resolved an item's alignment twice when
+positioning it and again when choosing the baseline track. Pass the
+position already resolved for that item and axis into the direction
+calculation. Only baseline-aligned items can participate in a baseline
+group, so other items can skip the group lookup and subgrid traversal.
+Writing direction, static positions and overflow alignment still use
+the same rules.
+
+[Grid positioning](../tools/bench/pages/grid-positioning.html) resizes
+a right-to-left grid of 1,200 items. Over 72 alternating pairs of fresh
+Linux x86-64 WPE browsers, mean main-thread CPU fell from 1.74 to
+1.49 ms for normal alignment and from 1.63 to 1.52 ms for center.
+Reordering an item in flexible columns took 9% less CPU. Each browser
+supplied the median of nine repetitions after warmup.
+
+With 2,400 items in 54 further pairs, the right-to-left cases used
+5–18% less CPU. Most left-to-right cases used a different layout path
+and were within 1%. Center was 2.5% slower in this run and flat in
+a separate 96-pair run. Nested flex cases initially took 2–3% more
+CPU. Repeating with the updated style code in 56 and 72 pairs in
+opposite orders put the flex and wrapping controls within 1%.
+All 170,688 geometry records matched across alignment changes, spanning
+items, subgrids, mixed writing modes and layout path changes.
+
 ## 30 December 2026 — Counting canvas reads per frame (#475, #798)
 
 WebKit only started counting rendering updates when asked by a test.

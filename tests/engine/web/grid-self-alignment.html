@@ -1,0 +1,40 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>FAIL</title>
+<style>
+main { display:grid; grid-template:80px / 100px; width:100px; height:80px }
+div { width:40px; height:20px; margin:4px 6px }
+</style>
+<main><div>Item</div></main>
+<script>
+"use strict";
+const grid = document.querySelector("main");
+const item = grid.firstElementChild;
+function check(x, y) {
+    const parent = grid.getBoundingClientRect();
+    const child = item.getBoundingClientRect();
+    if (child.left - parent.left !== x || child.top - parent.top !== y)
+        throw Error("Expected " + x + ", " + y);
+}
+try {
+    for (const direction of ["ltr", "rtl"]) {
+        grid.dir = direction;
+        const rtl = direction === "rtl";
+        grid.style.placeItems = "center";
+        item.style.placeSelf = "auto";
+        check(30, 30);
+        for (const alignment of ["start", "stretch", "normal"]) {
+            item.style.placeSelf = alignment;
+            check(rtl ? 54 : 6, 4);
+            item.style.marginInlineStart = "auto";
+            check(rtl ? 6 : 54, 4);
+            item.style.marginInlineStart = "";
+            item.style.placeSelf = "end";
+            check(rtl ? 6 : 54, 56);
+        }
+    }
+    document.title = "PASS";
+} catch (error) {
+    document.title = "FAIL " + error.message;
+}
+</script>

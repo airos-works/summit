@@ -169506,7 +169506,7 @@ index 2aa3db9e755b8d00915ab12046a5958608e38cce..0b0f992fe61c9389951378ce82929163
              flexItem->repaintDuringLayoutIfMoved(oldFlexItemRects[index]);
          ++index;
 diff --git a/Source/WebCore/rendering/RenderGrid.cpp b/Source/WebCore/rendering/RenderGrid.cpp
-index 517279d1019789a03955467355e021047622b0de..6f1ecb59a9de5d73d2915d40252623842cf563da 100644
+index 517279d1019789a03955467355e021047622b0de..00ca55da28adf523d0245d952464e268e4a1658f 100644
 --- a/Source/WebCore/rendering/RenderGrid.cpp
 +++ b/Source/WebCore/rendering/RenderGrid.cpp
 @@ -49,6 +49,10 @@
@@ -169809,7 +169809,7 @@ index 517279d1019789a03955467355e021047622b0de..6f1ecb59a9de5d73d2915d4025262384
  }
  
  std::optional<LayoutUnit> RenderGrid::lastLineBaseline() const
-@@ -2074,62 +2129,100 @@ std::optional<LayoutUnit> RenderGrid::lastLineBaseline() const
+@@ -2074,62 +2129,104 @@ std::optional<LayoutUnit> RenderGrid::lastLineBaseline() const
          return m_gridLayout->lastLineBaseline();
      }
  
@@ -169826,7 +169826,11 @@ index 517279d1019789a03955467355e021047622b0de..6f1ecb59a9de5d73d2915d4025262384
 +    auto parentAxis = GridLayoutFunctions::flowAwareDirection(*this, parentGrid, direction);
 +    auto preference = parentGrid.selfAlignmentForGridItem(gridItem, Style::logicalAxis(parentAxis), protect(parentGrid.style())).position();
 +    ASSERT(isBaselinePosition(preference));
++#if USE(SUMMIT)
++    auto position = parentAxis == Style::GridTrackSizingDirection::Rows ? parentGrid.columnAxisPositionForGridItem(gridItem, preference) : parentGrid.rowAxisPositionForGridItem(gridItem, preference);
++#else
 +    auto position = parentAxis == Style::GridTrackSizingDirection::Rows ? parentGrid.columnAxisPositionForGridItem(gridItem) : parentGrid.rowAxisPositionForGridItem(gridItem);
++#endif
 +    auto trackAtStart = position == GridAxisPosition::GridAxisStart;
 +    if (GridLayoutFunctions::isFlippedDirection(*this, direction) != GridLayoutFunctions::isFlippedDirection(parentGrid, parentAxis))
 +        trackAtStart = !trackAtStart;
@@ -169952,7 +169956,7 @@ index 517279d1019789a03955467355e021047622b0de..6f1ecb59a9de5d73d2915d4025262384
  
      if (isSubgridRows()) {
          CheckedPtr outer = downcast<RenderGrid>(parent());
-@@ -2140,12 +2233,12 @@ LayoutUnit RenderGrid::columnAxisBaselineOffsetForGridItem(const RenderBox& grid
+@@ -2140,12 +2237,12 @@ LayoutUnit RenderGrid::columnAxisBaselineOffsetForGridItem(const RenderBox& grid
      return m_trackSizingAlgorithm.baselineOffsetForGridItem(gridItem, Style::GridTrackSizingDirection::Rows);
  }
  
@@ -169967,7 +169971,55 @@ index 517279d1019789a03955467355e021047622b0de..6f1ecb59a9de5d73d2915d4025262384
  
      if (isSubgridColumns()) {
          CheckedPtr outer = downcast<RenderGrid>(parent());
-@@ -2252,14 +2345,8 @@ GridAxisPosition RenderGrid::rowAxisPositionForGridItem(const RenderBox& gridIte
+@@ -2156,7 +2253,11 @@ LayoutUnit RenderGrid::rowAxisBaselineOffsetForGridItem(const RenderBox& gridIte
+     return m_trackSizingAlgorithm.baselineOffsetForGridItem(gridItem, Style::GridTrackSizingDirection::Columns);
+ }
+ 
++#if USE(SUMMIT)
++GridAxisPosition RenderGrid::columnAxisPositionForGridItem(const RenderBox& gridItem, ItemPosition gridItemAlignSelf) const
++#else
+ GridAxisPosition RenderGrid::columnAxisPositionForGridItem(const RenderBox& gridItem) const
++#endif
+ {
+     if (gridItem.isOutOfFlowPositioned() && !hasStaticPositionForGridItem(gridItem, Style::GridTrackSizingDirection::Rows))
+         return GridAxisPosition::GridAxisStart;
+@@ -2165,7 +2266,11 @@ GridAxisPosition RenderGrid::columnAxisPositionForGridItem(const RenderBox& grid
+         ? writingMode().isBlockTopToBottom() == gridItem.writingMode().isAnyTopToBottom()
+         : writingMode().isBlockLeftToRight() == gridItem.writingMode().isAnyLeftToRight();
+ 
++#if USE(SUMMIT)
++    switch (gridItemAlignSelf) {
++#else
+     switch (const auto gridItemAlignSelf = selfAlignmentForGridItem(gridItem, LogicalBoxAxis::Block, protect(style())).position()) {
++#endif
+     case ItemPosition::SelfStart:
+         // self-start is based on the grid item's block-flow direction.
+         return hasSameDirection ? GridAxisPosition::GridAxisStart : GridAxisPosition::GridAxisEnd;
+@@ -2214,7 +2319,11 @@ GridAxisPosition RenderGrid::columnAxisPositionForGridItem(const RenderBox& grid
+     return GridAxisPosition::GridAxisStart;
+ }
+ 
++#if USE(SUMMIT)
++GridAxisPosition RenderGrid::rowAxisPositionForGridItem(const RenderBox& gridItem, ItemPosition gridItemAlignSelf) const
++#else
+ GridAxisPosition RenderGrid::rowAxisPositionForGridItem(const RenderBox& gridItem) const
++#endif
+ {
+     if (gridItem.isOutOfFlowPositioned() && !hasStaticPositionForGridItem(gridItem, Style::GridTrackSizingDirection::Columns))
+         return GridAxisPosition::GridAxisStart;
+@@ -2223,7 +2332,11 @@ GridAxisPosition RenderGrid::rowAxisPositionForGridItem(const RenderBox& gridIte
+         ? writingMode().isInlineLeftToRight() == gridItem.writingMode().isAnyLeftToRight()
+         : writingMode().isInlineTopToBottom() == gridItem.writingMode().isAnyTopToBottom();
+ 
++#if USE(SUMMIT)
++    switch (gridItemAlignSelf) {
++#else
+     switch (selfAlignmentForGridItem(gridItem, LogicalBoxAxis::Inline, protect(style())).position()) {
++#endif
+     case ItemPosition::SelfStart:
+         // self-start is based on the grid item's inline-flow direction.
+         return hasSameDirection ? GridAxisPosition::GridAxisStart : GridAxisPosition::GridAxisEnd;
+@@ -2252,14 +2365,8 @@ GridAxisPosition RenderGrid::rowAxisPositionForGridItem(const RenderBox& gridIte
      case ItemPosition::Stretch:
          return GridAxisPosition::GridAxisStart;
      case ItemPosition::Baseline:
@@ -169982,7 +170034,7 @@ index 517279d1019789a03955467355e021047622b0de..6f1ecb59a9de5d73d2915d4025262384
          return hasSameDirection ? GridAxisPosition::GridAxisEnd : GridAxisPosition::GridAxisStart;
      case ItemPosition::Legacy:
      case ItemPosition::Auto:
-@@ -2271,7 +2358,7 @@ GridAxisPosition RenderGrid::rowAxisPositionForGridItem(const RenderBox& gridIte
+@@ -2271,7 +2378,7 @@ GridAxisPosition RenderGrid::rowAxisPositionForGridItem(const RenderBox& gridIte
      return GridAxisPosition::GridAxisStart;
  }
  
@@ -169991,7 +170043,7 @@ index 517279d1019789a03955467355e021047622b0de..6f1ecb59a9de5d73d2915d4025262384
  {
      auto [start, end] = gridAreaPositionForInFlowGridItem(gridItem, direction);
      if (isStackingAxis(direction)) {
-@@ -2279,7 +2366,6 @@ std::pair<LayoutUnit, LayoutUnit> RenderGrid::alignmentStartAndOffsetForGridItem
+@@ -2279,7 +2386,6 @@ std::pair<LayoutUnit, LayoutUnit> RenderGrid::alignmentStartAndOffsetForGridItem
          start += alignmentContainer.start;
          end = start + alignmentContainer.size;
      }
@@ -169999,18 +170051,28 @@ index 517279d1019789a03955467355e021047622b0de..6f1ecb59a9de5d73d2915d4025262384
      return { start, computeOverflowAlignmentOffset(overflow, end - start, gridItemSize) };
  }
  
-@@ -2288,14 +2374,18 @@ LayoutUnit RenderGrid::columnAxisOffsetForGridItem(const RenderBox& gridItem, Gr
+@@ -2288,14 +2394,28 @@ LayoutUnit RenderGrid::columnAxisOffsetForGridItem(const RenderBox& gridItem, Gr
      if (GridLayoutFunctions::hasAutoMarginsInColumnAxis(gridItem, writingMode()))
          return gridAreaPositionForInFlowGridItem(gridItem, Style::GridTrackSizingDirection::Rows).first + marginBeforeForChild(gridItem);
      LayoutUnit columnAxisGridItemSize = GridLayoutFunctions::isOrthogonalGridItem(*this, gridItem) ? gridItem.logicalWidth() + gridItem.marginLogicalWidth() : gridItem.logicalHeight() + gridItem.marginLogicalHeight();
 -    auto [alignmentStart, offsetFromStartPosition] = alignmentStartAndOffsetForGridItem(gridItem, Style::GridTrackSizingDirection::Rows, gridLanesResult, columnAxisGridItemSize);
 +    auto alignment = selfAlignmentForGridItem(gridItem, LogicalBoxAxis::Block, protect(style()));
++#if USE(SUMMIT)
++    // Baseline groups contain only baseline-aligned items. Avoid the
++    // subgrid walk and participation lookup for other alignments.
++    auto baselineOffset = isBaselinePosition(alignment.position()) ? columnAxisBaselineOffsetForGridItem(gridItem) : std::nullopt;
++#else
 +    auto baselineOffset = columnAxisBaselineOffsetForGridItem(gridItem);
++#endif
 +    // A baseline-aligned item that shares no baseline uses its fallback alignment, which is safe.
 +    auto overflow = isBaselinePosition(alignment.position()) && !baselineOffset ? OverflowAlignment::Safe : alignment.overflow();
 +    auto [alignmentStart, offsetFromStartPosition] = alignmentStartAndOffsetForGridItem(gridItem, Style::GridTrackSizingDirection::Rows, gridLanesResult, columnAxisGridItemSize, overflow);
      LayoutUnit startPosition = alignmentStart + marginBeforeForChild(gridItem);
++#if USE(SUMMIT)
++    GridAxisPosition axisPosition = columnAxisPositionForGridItem(gridItem, alignment.position());
++#else
      GridAxisPosition axisPosition = columnAxisPositionForGridItem(gridItem);
++#endif
      switch (axisPosition) {
      case GridAxisPosition::GridAxisStart:
 -        return startPosition + columnAxisBaselineOffsetForGridItem(gridItem);
@@ -170021,19 +170083,29 @@ index 517279d1019789a03955467355e021047622b0de..6f1ecb59a9de5d73d2915d4025262384
      case GridAxisPosition::GridAxisCenter:
          return startPosition + (offsetFromStartPosition / 2);
      }
-@@ -2309,15 +2399,18 @@ LayoutUnit RenderGrid::rowAxisOffsetForGridItem(const RenderBox& gridItem, GridL
+@@ -2309,15 +2429,28 @@ LayoutUnit RenderGrid::rowAxisOffsetForGridItem(const RenderBox& gridItem, GridL
      if (GridLayoutFunctions::hasAutoMarginsInRowAxis(gridItem, writingMode()))
          return gridAreaPositionForInFlowGridItem(gridItem, Style::GridTrackSizingDirection::Columns).first + marginStartForChild(gridItem);
      LayoutUnit rowAxisGridItemSize = GridLayoutFunctions::isOrthogonalGridItem(*this, gridItem) ? gridItem.logicalHeight() + gridItem.marginLogicalHeight() : gridItem.logicalWidth() + gridItem.marginLogicalWidth();
 -    auto rowAxisBaselineOffset = rowAxisBaselineOffsetForGridItem(gridItem);
 -    auto [alignmentStart, offsetFromStartPosition] = alignmentStartAndOffsetForGridItem(gridItem, Style::GridTrackSizingDirection::Columns, gridLanesResult, rowAxisGridItemSize);
 +    auto alignment = selfAlignmentForGridItem(gridItem, LogicalBoxAxis::Inline, protect(style()));
++#if USE(SUMMIT)
++    // Baseline groups contain only baseline-aligned items. Avoid the
++    // subgrid walk and participation lookup for other alignments.
++    auto baselineOffset = isBaselinePosition(alignment.position()) ? rowAxisBaselineOffsetForGridItem(gridItem) : std::nullopt;
++#else
 +    auto baselineOffset = rowAxisBaselineOffsetForGridItem(gridItem);
++#endif
 +    // A baseline-aligned item that shares no baseline uses its fallback alignment, which is safe.
 +    auto overflow = isBaselinePosition(alignment.position()) && !baselineOffset ? OverflowAlignment::Safe : alignment.overflow();
 +    auto [alignmentStart, offsetFromStartPosition] = alignmentStartAndOffsetForGridItem(gridItem, Style::GridTrackSizingDirection::Columns, gridLanesResult, rowAxisGridItemSize, overflow);
      LayoutUnit startPosition = alignmentStart + marginStartForChild(gridItem);
++#if USE(SUMMIT)
++    GridAxisPosition axisPosition = rowAxisPositionForGridItem(gridItem, alignment.position());
++#else
      GridAxisPosition axisPosition = rowAxisPositionForGridItem(gridItem);
++#endif
      switch (axisPosition) {
      case GridAxisPosition::GridAxisStart:
 -        return startPosition + rowAxisBaselineOffset;
@@ -170044,7 +170116,7 @@ index 517279d1019789a03955467355e021047622b0de..6f1ecb59a9de5d73d2915d4025262384
      case GridAxisPosition::GridAxisCenter:
          return startPosition + offsetFromStartPosition / 2;
      }
-@@ -2659,7 +2752,12 @@ LayoutUnit RenderGrid::logicalOffsetForGridItem(const RenderBox& gridItem, Style
+@@ -2659,7 +2792,12 @@ LayoutUnit RenderGrid::logicalOffsetForGridItem(const RenderBox& gridItem, Style
  
  unsigned RenderGrid::nonCollapsedTracks(Style::GridTrackSizingDirection direction) const
  {
@@ -170058,7 +170130,7 @@ index 517279d1019789a03955467355e021047622b0de..6f1ecb59a9de5d73d2915d4025262384
      size_t numberOfTracks = tracks.size();
      bool hasCollapsedTracks = currentGrid().hasAutoRepeatEmptyTracks(direction);
      size_t numberOfCollapsedTracks = hasCollapsedTracks ? currentGrid().autoRepeatEmptyTracks(direction)->size() : 0;
-@@ -2758,8 +2856,19 @@ void RenderGrid::updateIntrinsicLogicalHeightsForRowSizingFirstPassCacheAvailabi
+@@ -2758,8 +2896,19 @@ void RenderGrid::updateIntrinsicLogicalHeightsForRowSizingFirstPassCacheAvailabi
  
      if (canCreateIntrinsicLogicalHeightsCacheForRowSizingFirstPass && m_intrinsicLogicalHeightsForRowSizingFirstPass) {
          for (CheckedRef gridItem : childrenOfType<RenderBox>(*this)) {
@@ -170080,7 +170152,7 @@ index 517279d1019789a03955467355e021047622b0de..6f1ecb59a9de5d73d2915d4025262384
      } else if (canCreateIntrinsicLogicalHeightsCacheForRowSizingFirstPass)
          m_intrinsicLogicalHeightsForRowSizingFirstPass.emplace();
 diff --git a/Source/WebCore/rendering/RenderGrid.h b/Source/WebCore/rendering/RenderGrid.h
-index 8a6cb1c3510accfc56a83d05ca3ac248498ca807..bc3c5e442161929e9701e926412decbdaa0d4e23 100644
+index 8a6cb1c3510accfc56a83d05ca3ac248498ca807..beb20b5b0d17e14fd0e226ff1276d1d4640f1b3c 100644
 --- a/Source/WebCore/rendering/RenderGrid.h
 +++ b/Source/WebCore/rendering/RenderGrid.h
 @@ -236,7 +236,7 @@ private:
@@ -170092,19 +170164,24 @@ index 8a6cb1c3510accfc56a83d05ca3ac248498ca807..bc3c5e442161929e9701e926412decbd
      std::pair<LayoutUnit, LayoutUnit> computeTrackSizesForIndefiniteSize(GridTrackSizingAlgorithm&, Style::GridTrackSizingDirection, RenderGridLayoutState&) const;
      LayoutUnit computeTrackBasedLogicalHeight() const;
  
-@@ -252,9 +252,10 @@ private:
+@@ -252,9 +252,15 @@ private:
  
      std::pair<LayoutUnit, LayoutUnit> gridAreaPositionForInFlowGridItem(const RenderBox&, Style::GridTrackSizingDirection) const;
  
 +    std::pair<ItemPosition, unsigned> baselineAlignmentContextForGridItem(const RenderBox&, Style::GridTrackSizingDirection) const;
++#if USE(SUMMIT)
++    GridAxisPosition columnAxisPositionForGridItem(const RenderBox&, ItemPosition) const;
++    GridAxisPosition rowAxisPositionForGridItem(const RenderBox&, ItemPosition) const;
++#else
      GridAxisPosition columnAxisPositionForGridItem(const RenderBox&) const;
      GridAxisPosition rowAxisPositionForGridItem(const RenderBox&) const;
 -    std::pair<LayoutUnit, LayoutUnit> alignmentStartAndOffsetForGridItem(const RenderBox&, Style::GridTrackSizingDirection, GridLanesResultRef, LayoutUnit gridItemSize) const;
++#endif
 +    std::pair<LayoutUnit, LayoutUnit> alignmentStartAndOffsetForGridItem(const RenderBox&, Style::GridTrackSizingDirection, GridLanesResultRef, LayoutUnit gridItemSize, OverflowAlignment) const;
      LayoutUnit columnAxisOffsetForGridItem(const RenderBox&, GridLanesResultRef) const;
      LayoutUnit rowAxisOffsetForGridItem(const RenderBox&, GridLanesResultRef) const;
      ContentAlignmentData computeContentPositionAndDistributionOffset(Style::GridTrackSizingDirection, const LayoutUnit& availableFreeSpace, unsigned numberOfGridTracks) const;
-@@ -274,12 +275,13 @@ private:
+@@ -274,12 +280,13 @@ private:
  
      std::optional<LayoutUnit> firstLineBaseline() const final;
      std::optional<LayoutUnit> lastLineBaseline() const final;
