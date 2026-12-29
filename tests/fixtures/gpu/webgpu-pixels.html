@@ -1,0 +1,102 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Testing WebGPU readback</title>
+<style>
+    body { margin: 0; background: white; }
+    canvas { display: block; }
+</style>
+<canvas width="257" height="256"></canvas>
+<pre></pre>
+<script>
+// Serve on localhost or HTTPS. Every possible 16-bit channel value occurs
+// in each channel. The extra column forces row padding on readback.
+// Repeat with the same context at a width that needs no padding.
+const state = window.pixelResults = { checks: 0, formats: [], errors: [] };
+const canvas = document.querySelector('canvas');
+const height = canvas.height;
+const sample = document.createElement('canvas');
+sample.width = canvas.width;
+sample.height = height;
+const read = sample.getContext('2d', { willReadFrequently: true });
+const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+function report(title) {
+    document.title = state.errors.length ? 'FAIL' : title;
+    document.querySelector('pre').textContent = JSON.stringify(state, null, 2);
+}
+function unorm(bits) {
+    const negative = bits & 0x8000;
+    const exponent = bits >> 10 & 31;
+    const fraction = bits & 1023;
+    if (negative || (exponent === 31 && fraction))
+        return 0;
+    if (exponent >= 15)
+        return 255;
+    const value = exponent ? (1 + fraction / 1024) * 2 ** (exponent - 15) : fraction * 2 ** -24;
+    return Math.round(value * 255);
+}
+async function test(device, context, format, alphaMode) {
+    const width = canvas.width;
+    const half = format === 'rgba16float';
+    const blueFirst = format === 'bgra8unorm';
+    const opaque = alphaMode === 'opaque';
+    const pixels = new (half ? Uint16Array : Uint8Array)(width * height * 4);
+    for (let i = 0; i < width * height; ++i) {
+        if (opaque) {
+            pixels[i * 4] = i;
+            pixels[i * 4 + 1] = i ^ 0x5555;
+            pixels[i * 4 + 2] = ~i;
+            // Leave alpha at zero. Opaque presentation must ignore it.
+        } else
+            pixels[i * 4 + 3] = i;
+    }
+    device.pushErrorScope('validation');
+    context.configure({ device, format, alphaMode,
+        usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_DST });
+    device.queue.writeTexture({ texture: context.getCurrentTexture() },
+        pixels, { bytesPerRow: width * 4 * pixels.BYTES_PER_ELEMENT }, [width, height]);
+    await device.queue.onSubmittedWorkDone();
+    const error = await device.popErrorScope();
+    if (error)
+        throw new Error(error.message);
+    await frame();
+    await frame();
+    read.clearRect(0, 0, width, height);
+    read.drawImage(canvas, 0, 0);
+    const actual = read.getImageData(0, 0, width, height).data;
+    const channels = blueFirst ? [2, 1, 0, 3] : [0, 1, 2, 3];
+    for (let i = 0; i < width * height; ++i) {
+        for (let channel = 0; channel < 4; ++channel) {
+            const input = pixels[i * 4 + channels[channel]];
+            const expected = opaque && channel === 3 ? 255 : half ? unorm(input) : input;
+            const got = actual[i * 4 + channel];
+            if (got !== expected)
+                throw new Error(format + ' ' + alphaMode + ' pixel ' + i + ' channel ' + channel
+                    + ' value ' + input + ' expected ' + expected + ' got ' + got);
+            ++state.checks;
+        }
+    }
+    state.formats.push(width + ' ' + format + ' ' + alphaMode);
+    report('Testing WebGPU readback');
+}
+async function run() {
+    const adapter = await navigator.gpu.requestAdapter();
+    if (!adapter)
+        throw new Error('No WebGPU adapter');
+    const device = await adapter.requestDevice();
+    const context = canvas.getContext('webgpu');
+    for (const width of [257, 256]) {
+        canvas.width = width;
+        for (const format of ['bgra8unorm', 'rgba8unorm', 'rgba16float']) {
+            for (const alphaMode of ['opaque', 'premultiplied'])
+                await test(device, context, format, alphaMode);
+        }
+    }
+    if (state.checks !== (257 + 256) * 256 * 4 * 6)
+        throw new Error('Incomplete pixel comparison');
+    report('PASS');
+}
+run().catch(error => {
+    state.errors.push(String(error));
+    report('FAIL');
+});
+</script>

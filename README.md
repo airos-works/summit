@@ -55,35 +55,35 @@ runs WebPositive and other `BWebView` programs on Summit's engine
 <!-- airos-ci:latest-builds:start -->
 ## Latest builds
 
-Built automatically by air/OS CI from commit `7910316` on 2026-12-29 ([all files](https://github.com/airos-works/summit/releases/tag/latest)).
+Built automatically by air/OS CI from commit `ed594cd` on 2026-12-29 ([all files](https://github.com/airos-works/summit/releases/tag/latest)).
 
 | Architecture | Package |
 |---|---|
-| arm64 | [summit-0.1.0.git20261229.0114-1-arm64.hpkg](https://github.com/airos-works/summit/releases/download/latest/summit-0.1.0.git20261229.0114-1-arm64.hpkg) |
+| arm64 | [summit-0.1.0.git20261229.0812-1-arm64.hpkg](https://github.com/airos-works/summit/releases/download/latest/summit-0.1.0.git20261229.0812-1-arm64.hpkg) |
 | arm64 | [summit_tor-0.4.9.18-5-arm64.hpkg](https://github.com/airos-works/summit/releases/download/latest/summit_tor-0.4.9.18-5-arm64.hpkg) |
-| arm64 | [summit_webkit-1.10.1.git20261229.0114-1-arm64.hpkg](https://github.com/airos-works/summit/releases/download/latest/summit_webkit-1.10.1.git20261229.0114-1-arm64.hpkg) |
-| arm64 | [summit_webkitlegacy-1.10.1.git20261229.0114-1-arm64.hpkg](https://github.com/airos-works/summit/releases/download/latest/summit_webkitlegacy-1.10.1.git20261229.0114-1-arm64.hpkg) |
-| x86_64 | [summit-0.1.0.git20261229.0114-1-x86_64.hpkg](https://github.com/airos-works/summit/releases/download/latest/summit-0.1.0.git20261229.0114-1-x86_64.hpkg) |
+| arm64 | [summit_webkit-1.10.1.git20261229.0812-1-arm64.hpkg](https://github.com/airos-works/summit/releases/download/latest/summit_webkit-1.10.1.git20261229.0812-1-arm64.hpkg) |
+| arm64 | [summit_webkitlegacy-1.10.1.git20261229.0812-1-arm64.hpkg](https://github.com/airos-works/summit/releases/download/latest/summit_webkitlegacy-1.10.1.git20261229.0812-1-arm64.hpkg) |
+| x86_64 | [summit-0.1.0.git20261229.0812-1-x86_64.hpkg](https://github.com/airos-works/summit/releases/download/latest/summit-0.1.0.git20261229.0812-1-x86_64.hpkg) |
 | x86_64 | [summit_tor-0.4.9.18-5-x86_64.hpkg](https://github.com/airos-works/summit/releases/download/latest/summit_tor-0.4.9.18-5-x86_64.hpkg) |
-| x86_64 | [summit_webkit-1.10.1.git20261229.0114-1-x86_64.hpkg](https://github.com/airos-works/summit/releases/download/latest/summit_webkit-1.10.1.git20261229.0114-1-x86_64.hpkg) |
-| x86_64 | [summit_webkitlegacy-1.10.1.git20261229.0114-1-x86_64.hpkg](https://github.com/airos-works/summit/releases/download/latest/summit_webkitlegacy-1.10.1.git20261229.0114-1-x86_64.hpkg) |
+| x86_64 | [summit_webkit-1.10.1.git20261229.0812-1-x86_64.hpkg](https://github.com/airos-works/summit/releases/download/latest/summit_webkit-1.10.1.git20261229.0812-1-x86_64.hpkg) |
+| x86_64 | [summit_webkitlegacy-1.10.1.git20261229.0812-1-x86_64.hpkg](https://github.com/airos-works/summit/releases/download/latest/summit_webkitlegacy-1.10.1.git20261229.0812-1-x86_64.hpkg) |
 
-Install with `pkgman install <file>`. Haiku SDK: x86_64 hrev60207-5087-g0692778572, arm64 hrev60207-5087-g0692778572. Needs air/OS hrev60207_4896 or newer: if yours is older, update it first with the System Updater app.
+Install with `pkgman install <file>`. Haiku SDK: x86_64 hrev60207-5088-gccd1a9c462, arm64 hrev60207-5088-gccd1a9c462. Needs air/OS hrev60207_4896 or newer: if yours is older, update it first with the System Updater app.
 <!-- airos-ci:latest-builds:end -->
 
 <!-- airos-ci:haiku-builds:start -->
 ## Latest Haiku builds
 
-Built automatically by air/OS CI from commit `7910316` on 2026-12-29 ([all files](https://github.com/airos-works/summit/releases/tag/latest-haiku)).
+Built automatically by air/OS CI from commit `ed594cd` on 2026-12-29 ([all files](https://github.com/airos-works/summit/releases/tag/latest-haiku)).
 
 | Architecture | Package |
 |---|---|
-| arm64 | [summit-0.1.0.git20261229.0114-1-arm64.hpkg](https://github.com/airos-works/summit/releases/download/latest-haiku/summit-0.1.0.git20261229.0114-1-arm64.hpkg) |
+| arm64 | [summit-0.1.0.git20261229.0812-1-arm64.hpkg](https://github.com/airos-works/summit/releases/download/latest-haiku/summit-0.1.0.git20261229.0812-1-arm64.hpkg) |
 | arm64 | [summit_tor-0.4.9.18-5-arm64.hpkg](https://github.com/airos-works/summit/releases/download/latest-haiku/summit_tor-0.4.9.18-5-arm64.hpkg) |
-| arm64 | [summit_webkit-1.10.1.git20261229.0114-1-arm64.hpkg](https://github.com/airos-works/summit/releases/download/latest-haiku/summit_webkit-1.10.1.git20261229.0114-1-arm64.hpkg) |
-| x86_64 | [summit-0.1.0.git20261229.0114-1-x86_64.hpkg](https://github.com/airos-works/summit/releases/download/latest-haiku/summit-0.1.0.git20261229.0114-1-x86_64.hpkg) |
+| arm64 | [summit_webkit-1.10.1.git20261229.0812-1-arm64.hpkg](https://github.com/airos-works/summit/releases/download/latest-haiku/summit_webkit-1.10.1.git20261229.0812-1-arm64.hpkg) |
+| x86_64 | [summit-0.1.0.git20261229.0812-1-x86_64.hpkg](https://github.com/airos-works/summit/releases/download/latest-haiku/summit-0.1.0.git20261229.0812-1-x86_64.hpkg) |
 | x86_64 | [summit_tor-0.4.9.18-5-x86_64.hpkg](https://github.com/airos-works/summit/releases/download/latest-haiku/summit_tor-0.4.9.18-5-x86_64.hpkg) |
-| x86_64 | [summit_webkit-1.10.1.git20261229.0114-1-x86_64.hpkg](https://github.com/airos-works/summit/releases/download/latest-haiku/summit_webkit-1.10.1.git20261229.0114-1-x86_64.hpkg) |
+| x86_64 | [summit_webkit-1.10.1.git20261229.0812-1-x86_64.hpkg](https://github.com/airos-works/summit/releases/download/latest-haiku/summit_webkit-1.10.1.git20261229.0812-1-x86_64.hpkg) |
 
 For a stock Haiku installation, not air/OS: Haiku R1/beta6 or any later Haiku, including nightlies and other systems built on Haiku (the packages require `haiku >= r1~beta6`, not the SDK's hrev). Install the packages together with `pkgman install ./<file>...`, which also installs what they need from HaikuPorts (on x86_64; the arm64 packages need nothing more). Haiku SDK: x86_64 Haiku R1/beta6 (r1~beta6_hrev59866_79); arm64 Haiku hrev60523 (r1~beta6_hrev60523), not air/OS.
 <!-- airos-ci:haiku-builds:end -->
@@ -91,18 +91,18 @@ For a stock Haiku installation, not air/OS: Haiku R1/beta6 or any later Haiku, i
 <!-- summit-linux:builds:start -->
 ## Latest Linux builds
 
-Built automatically by CI from commit `40d85fb` on 2026-12-29 ([all files](https://github.com/airos-works/summit/releases/tag/latest-linux)).
+Built automatically by CI from commit `cd677cf` on 2026-12-29 ([all files](https://github.com/airos-works/summit/releases/tag/latest-linux)).
 
 | Architecture | Debian, Ubuntu | Fedora |
 |---|---|---|
-| x86_64 | [summit-browser_0.1.0.git20261228.2308-1_amd64.deb](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser_0.1.0.git20261228.2308-1_amd64.deb) | [summit-browser-0.1.0.git20261228.2308-1.x86_64.rpm](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser-0.1.0.git20261228.2308-1.x86_64.rpm) |
-| x86_64 | [summit-browser-gnome_0.1.0.git20261228.2308-1_amd64.deb](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser-gnome_0.1.0.git20261228.2308-1_amd64.deb) | [summit-browser-gnome-0.1.0.git20261228.2308-1.x86_64.rpm](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser-gnome-0.1.0.git20261228.2308-1.x86_64.rpm) |
-| x86_64 | [summit-browser-kde_0.1.0.git20261228.2308-1_amd64.deb](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser-kde_0.1.0.git20261228.2308-1_amd64.deb) | [summit-browser-kde-0.1.0.git20261228.2308-1.x86_64.rpm](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser-kde-0.1.0.git20261228.2308-1.x86_64.rpm) |
-| arm64 | [summit-browser_0.1.0.git20261228.2308-1_arm64.deb](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser_0.1.0.git20261228.2308-1_arm64.deb) | [summit-browser-0.1.0.git20261228.2308-1.aarch64.rpm](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser-0.1.0.git20261228.2308-1.aarch64.rpm) |
-| arm64 | [summit-browser-gnome_0.1.0.git20261228.2308-1_arm64.deb](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser-gnome_0.1.0.git20261228.2308-1_arm64.deb) | [summit-browser-gnome-0.1.0.git20261228.2308-1.aarch64.rpm](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser-gnome-0.1.0.git20261228.2308-1.aarch64.rpm) |
-| arm64 | [summit-browser-kde_0.1.0.git20261228.2308-1_arm64.deb](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser-kde_0.1.0.git20261228.2308-1_arm64.deb) | [summit-browser-kde-0.1.0.git20261228.2308-1.aarch64.rpm](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser-kde-0.1.0.git20261228.2308-1.aarch64.rpm) |
+| x86_64 | [summit-browser_0.1.0.git20261229.0850-1_amd64.deb](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser_0.1.0.git20261229.0850-1_amd64.deb) | [summit-browser-0.1.0.git20261229.0850-1.x86_64.rpm](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser-0.1.0.git20261229.0850-1.x86_64.rpm) |
+| x86_64 | [summit-browser-gnome_0.1.0.git20261229.0850-1_amd64.deb](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser-gnome_0.1.0.git20261229.0850-1_amd64.deb) | [summit-browser-gnome-0.1.0.git20261229.0850-1.x86_64.rpm](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser-gnome-0.1.0.git20261229.0850-1.x86_64.rpm) |
+| x86_64 | [summit-browser-kde_0.1.0.git20261229.0850-1_amd64.deb](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser-kde_0.1.0.git20261229.0850-1_amd64.deb) | [summit-browser-kde-0.1.0.git20261229.0850-1.x86_64.rpm](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser-kde-0.1.0.git20261229.0850-1.x86_64.rpm) |
+| arm64 | [summit-browser_0.1.0.git20261229.0850-1_arm64.deb](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser_0.1.0.git20261229.0850-1_arm64.deb) | [summit-browser-0.1.0.git20261229.0850-1.aarch64.rpm](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser-0.1.0.git20261229.0850-1.aarch64.rpm) |
+| arm64 | [summit-browser-gnome_0.1.0.git20261229.0850-1_arm64.deb](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser-gnome_0.1.0.git20261229.0850-1_arm64.deb) | [summit-browser-gnome-0.1.0.git20261229.0850-1.aarch64.rpm](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser-gnome-0.1.0.git20261229.0850-1.aarch64.rpm) |
+| arm64 | [summit-browser-kde_0.1.0.git20261229.0850-1_arm64.deb](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser-kde_0.1.0.git20261229.0850-1_arm64.deb) | [summit-browser-kde-0.1.0.git20261229.0850-1.aarch64.rpm](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser-kde-0.1.0.git20261229.0850-1.aarch64.rpm) |
 
-Other distributions (Arch, openSUSE and others with glibc 2.39 or later): AppImage [x86_64](https://github.com/airos-works/summit/releases/download/latest-linux/Summit-0.1.0.git20261228.2308-x86_64.AppImage) · [arm64](https://github.com/airos-works/summit/releases/download/latest-linux/Summit-0.1.0.git20261228.2308-aarch64.AppImage),
+Other distributions (Arch, openSUSE and others with glibc 2.39 or later): AppImage [x86_64](https://github.com/airos-works/summit/releases/download/latest-linux/Summit-0.1.0.git20261229.0850-x86_64.AppImage) · [arm64](https://github.com/airos-works/summit/releases/download/latest-linux/Summit-0.1.0.git20261229.0850-aarch64.AppImage),
 with both interfaces: `chmod +x Summit-*.AppImage` and start it.
 
 Choose the [install command for your desktop](https://summitbrowser.works/download/#linux).
@@ -113,13 +113,13 @@ selects one at launch. See [Summit for Linux](docs/linux.md).
 <!-- summit-android:builds:start -->
 ## Latest Android build
 
-Built automatically by CI from commit `89b49b3` on 2026-12-28 ([all files](https://github.com/airos-works/summit/releases/tag/latest-android)).
+Built automatically by CI from commit `cbf6b3c` on 2026-12-29 ([all files](https://github.com/airos-works/summit/releases/tag/latest-android)).
 
 | APK | For |
 |---|---|
-| [summit-0.1.0.git20261227.2127-universal.apk](https://github.com/airos-works/summit/releases/download/latest-android/summit-0.1.0.git20261227.2127-universal.apk) | Every Android 13+ device (all ABIs) |
-| [summit-0.1.0.git20261227.2127-arm64-v8a.apk](https://github.com/airos-works/summit/releases/download/latest-android/summit-0.1.0.git20261227.2127-arm64-v8a.apk) | ARM64 phones and tablets |
-| [summit-0.1.0.git20261227.2127-x86_64.apk](https://github.com/airos-works/summit/releases/download/latest-android/summit-0.1.0.git20261227.2127-x86_64.apk) | x86_64 emulators and Chromebooks |
+| [summit-0.1.0.git20261229.0159-universal.apk](https://github.com/airos-works/summit/releases/download/latest-android/summit-0.1.0.git20261229.0159-universal.apk) | Every Android 13+ device (all ABIs) |
+| [summit-0.1.0.git20261229.0159-arm64-v8a.apk](https://github.com/airos-works/summit/releases/download/latest-android/summit-0.1.0.git20261229.0159-arm64-v8a.apk) | ARM64 phones and tablets |
+| [summit-0.1.0.git20261229.0159-x86_64.apk](https://github.com/airos-works/summit/releases/download/latest-android/summit-0.1.0.git20261229.0159-x86_64.apk) | x86_64 emulators and Chromebooks |
 
 Open the APK on the device and allow installing from that app, or `adb install summit-*-universal.apk` ([Summit for Android](docs/android.md)).
 <!-- summit-android:builds:end -->
@@ -322,7 +322,7 @@ desktops and laptops) and arm64 boards (ROCK 5, Raspberry Pi 4, Cubie A7S).
 | Graphics | [WebGL and WebGL2](docs/webgl.md); [WebGPU](docs/webgpu.md) on Dawn's Vulkan backend where the machine has a Vulkan driver; GPU-backed 2D canvases on x86_64; [2D hit regions](docs/canvas-hit-regions.md), main-thread and worker OffscreenCanvas, ImageBitmap transfer, and display-p3 canvases. |
 | Images | Standard web formats plus JPEG XL and HEIC decoding, and JPEG XR decoding/encoding. |
 | Media | HTML audio/video, [MediaSource streaming](docs/streaming-media.md) for MP4, WebM, ADTS AAC, MPEG audio and MPEG-TS, [native HLS](docs/streaming-media.md#native-hls-115-30-october) (live, AES-128) and direct [MPEG-DASH](docs/dash-playback.md). Hardware decoding where air/OS has a decoder for the machine (NVIDIA NVDEC, AMD, Rockchip, Allwinner and Raspberry Pi video engines). Media Session and Picture in Picture. |
-| Encrypted media | [Clear Key EME](docs/encrypted-media.md) with temporary sessions for MP4 (`cenc`, `cbc1`, `cens`, `cbcs`) and encrypted WebM. On Android also [Widevine](docs/android-widevine.md) (L3, from the system, asked per site). Elsewhere Widevine is unsupported, as are PlayReady, FairPlay and persistent licenses everywhere; Summit says so when a page asks for them. |
+| Encrypted media | [Clear Key EME](docs/encrypted-media.md) with temporary sessions for MP4 (`cenc`, `cbc1`, `cens`, `cbcs`) and encrypted WebM. On Android also [Widevine](docs/android-widevine.md) (L3, from the system), on Windows also [Windows' PlayReady](docs/windows-playready.md), each asked per site. Elsewhere both are unsupported, as are FairPlay and persistent licenses everywhere; Summit says so when a page asks for them. |
 | Calls and real time | [WebRTC](docs/webrtc.md) (camera, microphone, screen sharing with the computer's sound, data channels), Web Audio, MediaRecorder (MP4 and WebM), [WebCodecs](docs/webcodecs.md) (VP8, VP9, H.264), and [WebTransport](docs/webtransport.md) over HTTP/3. |
 | Devices | [WebUSB](docs/web-platform-issues.md), [Web Bluetooth](docs/bluetooth-transport.md), [Gamepad and Pointer Lock](docs/web-apis.md), geolocation from air/OS's location service, and USB security keys (CTAP2 and U2F). |
 | Apps and storage | Notifications and Web Push (Summit keeps running without windows to receive them), service workers, the origin private file system, the Cookie Store API, the Navigation API, the async Clipboard API, Web Share and speech synthesis ([Web APIs](docs/web-apis.md)). |

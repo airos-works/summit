@@ -8,6 +8,7 @@
 #include "HLSPlaylistHaiku.h"
 #include "MPEGAudioParserHaiku.h"
 #include "MPEGTSParserHaiku.h"
+#include "ProtectedSamplesCheck.h"
 #include "SummitBrotliStream.h"
 #include "WebExtensionCRXHaiku.h"
 #include "WebMParserHaiku.h"
@@ -331,6 +332,12 @@ void MDNS(std::string_view input)
     }
 }
 
+void ProtectedSamples(std::string_view input)
+{
+    const auto bytes = Bytes(input);
+    checkProtectedSamples(bytes);
+}
+
 void ExtensionCrx(std::string_view input)
 {
     const auto bytes = Bytes(input);
@@ -356,6 +363,7 @@ const std::vector<Target>& Targets()
         { "mp4", Mp4 },
         { "mpeg-audio", MpegAudio },
         { "mpeg-ts", MpegTs },
+        { "protected-samples", ProtectedSamples },
         { "streaming-player", StreamingPlayer },
         { "webm", WebM },
     };

@@ -1,0 +1,113 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Checking canvas repaints</title>
+<canvas width="513" height="267"></canvas>
+<pre></pre>
+<script>
+// Run in a normal profile. Use ?unprotected only with fingerprinting
+// protection off. Add &cpu or &worker to test the other canvas paths.
+function check(canvas, query) {
+    const params = new URLSearchParams(query);
+    const cpu = params.has('cpu');
+    const protect = !params.has('unprotected');
+    const target = canvas.getContext('2d', { willReadFrequently: cpu });
+    const result = { checks: 0, changes: [], errors: [] };
+    function expect(condition, message) {
+        ++result.checks;
+        if (!condition)
+            result.errors.push(message);
+    }
+    function same(a, b) {
+        return a.length === b.length && a.every((v, i) => v === b[i]);
+    }
+    function paintAndCheck() {
+        const w = canvas.width, h = canvas.height;
+        const source = new OffscreenCanvas(w, h);
+        const brush = source.getContext('2d', { willReadFrequently: true });
+        const original = brush.createImageData(w, h);
+        let n = 1;
+        for (let i = 0; i < original.data.length; i += 4) {
+            n = (Math.imul(1664525, n) + 1013904223) >>> 0;
+            const c = 32 + ((n >>> 24) % 190);
+            original.data[i] = c;
+            original.data[i + 1] = 230 - c;
+            original.data[i + 2] = c + 7;
+            original.data[i + 3] = 255;
+        }
+        brush.putImageData(original, 0, 0);
+        target.fillStyle = target.createPattern(source, 'repeat');
+        const read = () => target.getImageData(0, 0, w, h).data;
+        const paint = () => target.fillRect(0, 0, w, h);
+        // Keep every draw in the same task. The display needs only one
+        // update, while each new painting needs its own readback work.
+        paint();
+        const first = read();
+        let changed = 0;
+        for (let i = 0; i < first.length; ++i) {
+            if (first[i] !== original.data[i])
+                ++changed;
+        }
+        result.changes.push(changed);
+        expect(protect ? changed > 0 : !changed, 'Unexpected protection at width ' + w);
+        expect(same(first, read()), 'Repeated read at width ' + w);
+        paint();
+        expect(same(first, read()), 'Repaint at width ' + w);
+        target.clearRect(0, 0, w, h);
+        paint();
+        expect(same(first, read()), 'Repaint after clear at width ' + w);
+        target.save();
+        target.beginPath();
+        target.rect(4, 4, 6, 6);
+        target.clip();
+        target.putImageData(original, 0, 0);
+        target.restore();
+        expect(same(original.data, read()), 'Unchanged putImageData at width ' + w);
+        // A smaller repaint must leave distant pixels alone.
+        target.fillRect(10, 10, 80, 64);
+        const small = read();
+        let changes = 0, outside = 0;
+        for (let i = 0; i < small.length; ++i) {
+            if (small[i] === original.data[i])
+                continue;
+            const x = (i >> 2) % w, y = Math.floor((i >> 2) / w);
+            if (x < 9 || x >= 91 || y < 9 || y >= 75)
+                ++outside;
+            else
+                ++changes;
+        }
+        expect(!outside && (protect ? changes > 0 : !changes), 'Partial repaint at width ' + w);
+    }
+    paintAndCheck();
+    canvas.width = 387;
+    paintAndCheck();
+    return result;
+}
+function report(data) {
+    window.repaintResult = data;
+    document.querySelector('pre').textContent = JSON.stringify(data, null, 2);
+    document.title = data.checks === 12 && !data.errors.length ? 'PASS' : 'FAIL';
+}
+function fail(error) {
+    report({ errors: [String(error)] });
+}
+const canvas = document.querySelector('canvas');
+if (new URLSearchParams(location.search).has('worker')) {
+    const source = 'onmessage = e => postMessage((' + check + ')(e.data.canvas, e.data.query))';
+    const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+    const worker = new Worker(url);
+    URL.revokeObjectURL(url);
+    worker.onmessage = event => {
+        worker.terminate();
+        report(event.data);
+    };
+    worker.onerror = event => fail(event.message);
+    const offscreen = canvas.transferControlToOffscreen();
+    worker.postMessage({ canvas: offscreen, query: location.search }, [offscreen]);
+} else {
+    try {
+        report(check(canvas, location.search));
+    } catch (error) {
+        fail(error);
+    }
+}
+</script>

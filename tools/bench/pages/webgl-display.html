@@ -15,11 +15,13 @@ const output = document.querySelector("pre");
 const height = Number(options.get("height"));
 canvas.height = [360, 720, 1080, 1440].includes(height) ? height : 1080;
 canvas.width = canvas.height * 16 / 9;
-const gl = canvas.getContext(options.has("v1") ? "webgl" : "webgl2", {
+const version = options.has("v1") ? "webgl" : "webgl2";
+const attributes = {
     alpha: !options.has("opaque"),
     premultipliedAlpha: !options.has("straight"),
     antialias: false,
-});
+};
+let gl, worker, lost = false;
 let frames = 0, start = 0, initial = 0, last = 0;
 function begin() {
     start = performance.now();
@@ -29,13 +31,9 @@ function begin() {
 function measurement() {
     const elapsed = (performance.now() - start) / 1000;
     return {frames: frames - initial, elapsed, fps: (frames - initial) / elapsed,
-        width: canvas.width, height: canvas.height, lost: gl.isContextLost()};
+        width: canvas.width, height: canvas.height, lost: lost || !!gl?.isContextLost()};
 }
-function animate(now) {
-    if (gl.isContextLost()) {
-        document.title = "FAIL";
-        return;
-    }
+function draw(canvas, gl, frames) {
     gl.disable(gl.SCISSOR_TEST);
     gl.clearColor(0, 0, 1, 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
@@ -46,16 +44,59 @@ function animate(now) {
     gl.scissor((frames * 7) % canvas.width, 0, 8, canvas.height);
     gl.clearColor(0, 1, 0, 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
-    ++frames;
+}
+function show(now) {
     if (now - last > 1000) {
         output.textContent = JSON.stringify(measurement());
         last = now;
     }
+}
+function fail() {
+    lost = true;
+    document.title = "FAIL";
+}
+function animate(now) {
+    if (gl.isContextLost())
+        return fail();
+    draw(canvas, gl, frames++);
+    show(now);
     requestAnimationFrame(animate);
 }
-if (gl) {
-    begin();
-    requestAnimationFrame(animate);
-} else
-    document.title = "FAIL";
+function workerMain({ data }) {
+    const { canvas, version, attributes } = data;
+    const gl = canvas.getContext(version, attributes);
+    let frames = 0;
+    function tick() {
+        if (!gl || gl.isContextLost()) {
+            postMessage(0);
+            return;
+        }
+        draw(canvas, gl, frames++);
+        postMessage(frames);
+        requestAnimationFrame(tick);
+    }
+    tick();
+}
+begin();
+if (options.has("worker")) {
+    const source = draw.toString() + "\nonmessage = " + workerMain.toString();
+    const url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
+    worker = new Worker(url);
+    URL.revokeObjectURL(url);
+    worker.onerror = fail;
+    worker.onmessage = event => {
+        if (!event.data)
+            return fail();
+        frames = event.data;
+        show(performance.now());
+    };
+    const surface = canvas.transferControlToOffscreen();
+    worker.postMessage({ canvas: surface, version, attributes }, [surface]);
+} else {
+    gl = canvas.getContext(version, attributes);
+    if (gl)
+        requestAnimationFrame(animate);
+    else
+        fail();
+}
 </script>

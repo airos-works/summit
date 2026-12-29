@@ -1,0 +1,167 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Drawing</title>
+<pre>Checking solid fills and strokes</pre>
+<script>
+// Compare a run of colour and width changes with the same drawing
+// interrupted by a different paint. The extra marks lie in a margin
+// outside the comparison, but inside the canvas.
+function check(create, cpu) {
+    const width = 640, height = 384;
+    const make = () => create(width, height + 24).getContext('2d', { willReadFrequently: cpu });
+    const fast = make(), reference = make();
+    const cases = [];
+    const colors = Array.from({length: 256}, (_, i) => {
+        const rgb = [i, (i * 73) % 256, 255 - i];
+        return 'rgba(' + rgb.join(',') + ',' + ((i * 53) % 256) / 255 + ')';
+    });
+    const stamp = create(4, 4);
+    const stampContext = stamp.getContext('2d');
+    stampContext.fillStyle = '#2d8';
+    stampContext.fillRect(1, 0, 2, 4);
+    function interrupt(c) {
+        c.save();
+        c.globalCompositeOperation = 'destination-over';
+        c.fillStyle = c.strokeStyle = '#345';
+        c.lineWidth = 1;
+        c.lineCap = 'round';
+        c.lineJoin = 'round';
+        c.setLineDash([]);
+        c.fillRect(10, height + 8, 4, 4);
+        c.beginPath();
+        c.moveTo(20, height + 8);
+        c.lineTo(30, height + 8);
+        c.stroke();
+        c.restore();
+    }
+    function compare(name, setup, draw, count = 256) {
+        for (const c of [fast, reference]) {
+            c.clearRect(0, 0, width, height + 24);
+            c.save();
+            setup(c);
+            for (let i = 0; i < count; ++i) {
+                if (c === reference)
+                    interrupt(c);
+                draw(c, i, 20 + (i % 16) * 40, 12 + (i >> 4) * 24);
+            }
+            c.restore();
+        }
+        const a = fast.getImageData(0, 0, width, height).data;
+        const b = reference.getImageData(0, 0, width, height).data;
+        let different = 0, ink = 0, value = 0;
+        for (let i = 0; i < a.length; ++i) {
+            if (a[i] !== b[i])
+                ++different;
+            if (a[i])
+                ++ink;
+            value = (Math.imul(31, value) + a[i]) >>> 0;
+        }
+        cases.push({ name, different, ink, value });
+    }
+    const plain = () => {};
+    function arc(c, i, x, y) {
+        c.beginPath();
+        c.arc(x, y, 6 + i % 4, i / 32, 4.7 + i / 32, i % 2 === 0);
+        c.stroke();
+    }
+    function line(c, i, x, y) {
+        c.beginPath();
+        c.moveTo(x - 12, y + 4);
+        c.lineTo(x + 3, y - 5);
+        c.lineTo(x + 11, y + 4);
+        c.stroke();
+    }
+    function fill(c, i, x, y) {
+        c.beginPath();
+        c.moveTo(x - 8, y - 7);
+        c.lineTo(x - 4, y + 7);
+        c.lineTo(x + 9, y + 4);
+        c.closePath();
+        c.fill();
+    }
+    compare('rectangles', plain, (c, i, x, y) => {
+        c.fillStyle = colors[i];
+        c.fillRect(x - 11.5, y - 6, 22.75, 12.25);
+    });
+    compare('paths', plain, (c, i, x, y) => {
+        c.fillStyle = colors[i];
+        fill(c, i, x, y);
+    });
+    compare('arcs', plain, (c, i, x, y) => {
+        c.strokeStyle = colors[i];
+        arc(c, i, x, y);
+    });
+    compare('width', c => c.strokeStyle = '#107dcc', (c, i, x, y) => {
+        c.lineWidth = (1 + i % 13) / 3;
+        arc(c, i, x, y);
+    });
+    compare('cap, join and dash', plain, (c, i, x, y) => {
+        c.lineWidth = (1 + i % 16) / 4;
+        c.strokeStyle = colors[i];
+        c.setLineDash(i & 16 ? [2, 1, 5, 3] : []);
+        c.lineDashOffset = (i >> 2) / 4;
+        c.lineCap = ['butt', 'round', 'square'][(i >> 3) % 3];
+        c.lineJoin = ['miter', 'bevel', 'round'][(i >> 2) % 3];
+        c.miterLimit = 1 + (i % 5);
+        line(c, i, x, y);
+    });
+    compare('alpha', plain, (c, i, x, y) => {
+        c.globalAlpha = (i % 13) / 12;
+        c.fillStyle = c.strokeStyle = colors[i];
+        c.fillRect(x - 10, y - 6, 20, 12);
+        arc(c, i, x, y);
+    });
+    compare('paint sources', plain, (c, i, x, y) => {
+        const gradient = c.createLinearGradient(x - 12, y, x + 12, y);
+        gradient.addColorStop(0, '#dc3');
+        gradient.addColorStop(1, '#1458');
+        c.fillStyle = c.strokeStyle = i % 7 === 3 ? gradient :
+            i % 7 === 5 ? c.createPattern(stamp, 'repeat') :
+            i % 7 === 1 ? 'color(display-p3 0.87 0.51 0.2 / 0.6)' : colors[i];
+        fill(c, i, x, y);
+        line(c, i, x, y);
+    });
+    compare('restore', c => {
+        c.strokeStyle = '#621';
+        c.fillStyle = '#ac5';
+        c.setLineDash([6, 1]);
+    }, (c, i, x, y) => {
+        c.save();
+        c.translate(x, y);
+        c.rotate(i / 120);
+        c.lineWidth = 0.5 + i % 3;
+        c.strokeStyle = c.fillStyle = colors[i];
+        c.globalCompositeOperation = i % 5 ? 'source-over' : 'multiply';
+        arc(c, i, 0, 0);
+        fill(c, i, 0, 0);
+        c.restore();
+        line(c, i, x, y);
+        c.fillRect(x - 2, y - 2, 4, 4);
+    });
+    return cases;
+}
+function report(data) {
+    window.paintResult = data;
+    document.querySelector('pre').textContent = JSON.stringify(data, null, 2);
+    document.title = Array.isArray(data) && data.length === 8 &&
+        data.every(r => !r.different && r.ink > 1000) ? 'PASS' : 'FAIL';
+}
+const options = new URLSearchParams(location.search);
+const cpu = options.has('cpu');
+if (options.has('worker')) {
+    const code = check.toString() +
+        ';postMessage(check((w, h) => new OffscreenCanvas(w, h), ' + cpu + '));';
+    const url = URL.createObjectURL(new Blob([code], {type: 'text/javascript'}));
+    const worker = new Worker(url);
+    worker.onmessage = e => { report(e.data); worker.terminate(); };
+    worker.onerror = e => report(e.message);
+    URL.revokeObjectURL(url);
+} else {
+    try {
+        report(check((width, height) =>
+            Object.assign(document.createElement('canvas'), {width, height}), cpu));
+    } catch (e) {
+        report(String(e));
+    }
+}
+</script>

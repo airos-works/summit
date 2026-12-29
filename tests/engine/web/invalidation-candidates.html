@@ -1,0 +1,77 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>FAIL</title>
+<body>
+<script>
+"use strict";
+function check(actual, expected, name) {
+    if (actual !== expected)
+        throw new Error(name + " expected " + expected + " got " + actual);
+}
+
+function exercise(root) {
+    root.innerHTML = `<style>
+        .active .notice::before {content:"updated"}
+        .active .notice {opacity:.2}
+        .active #selection {margin-top:4px}
+        .active STRONG {padding-left:8px}
+        .flag [data-flag] {color:green}
+        .flag :is(.notice, strong) {letter-spacing:1px}
+        .active svg .mark {fill:blue}
+        .active linearGradient {color:blue}
+        .active .notice:has(+ strong) {padding-right:3px}
+        .active .disabled:not(.notice) {opacity:.7}
+        .flag > :not(.disabled) {margin-left:7px}
+    </style>
+    <section>
+        <b class="disabled"></b><i class="notice" id="selection"></i>
+        <strong data-flag></strong><u></u>
+        <svg><linearGradient></linearGradient><rect class="mark"/></svg>
+    </section>`;
+    const parent = root.querySelector("section");
+    const [disabled, notice, strong, other, svg] = parent.children;
+    const gradient = svg.firstElementChild;
+    for (const active of [false, true, false, true, false]) {
+        parent.classList.toggle("active", active);
+        check(getComputedStyle(disabled).opacity, active ? "0.7" : "1", "negation");
+        check(getComputedStyle(notice).opacity, active ? "0.2" : "1", "class");
+        check(getComputedStyle(notice, "::before").content, active ? '"updated"' : "none", "pseudo");
+        check(getComputedStyle(notice).marginTop, active ? "4px" : "0px", "ID");
+        check(getComputedStyle(strong).paddingLeft, active ? "8px" : "0px", "HTML tag");
+        parent.classList.toggle("flag", active);
+        check(getComputedStyle(strong).color, active ? "rgb(0, 128, 0)" : "rgb(0, 0, 0)", "attribute");
+        check(getComputedStyle(strong).letterSpacing, active ? "1px" : "normal", "selector list");
+        check(getComputedStyle(svg.lastElementChild).fill, active ? "rgb(0, 0, 255)" : "rgb(0, 0, 0)", "SVG class");
+        check(getComputedStyle(gradient).color, active ? "rgb(0, 0, 255)" : "rgb(0, 0, 0)", "SVG tag");
+        check(getComputedStyle(notice).paddingRight, active ? "3px" : "0px", "sibling");
+        check(getComputedStyle(other).marginLeft, active ? "7px" : "0px", "unkeyed");
+    }
+    const sheet = root.querySelector("style").sheet;
+    for (const selector of [".notice", "#selection", "i", "[id]", "*"]) {
+        const index = sheet.insertRule(selector + " { margin-bottom: 11px }", sheet.cssRules.length);
+        check(getComputedStyle(notice).marginBottom, "11px", "insert " + selector);
+        sheet.deleteRule(index);
+        check(getComputedStyle(notice).marginBottom, "0px", "delete " + selector);
+    }
+}
+try {
+    exercise(document.body.appendChild(document.createElement("div")));
+    exercise(document.body.appendChild(document.createElement("div")).attachShadow({mode:"open"}));
+    const host = document.body.appendChild(document.createElement("div"));
+    const light = host.appendChild(document.createElement("span"));
+    const shadow = host.attachShadow({mode:"open"});
+    shadow.innerHTML = `<style>
+        :host(.active) {padding-left:6px}
+        :host(.active) ::slotted(.label) {opacity:.4}
+    </style><slot></slot>`;
+    light.className = "label";
+    for (const active of [false, true, false]) {
+        host.classList.toggle("active", active);
+        check(getComputedStyle(host).paddingLeft, active ? "6px" : "0px", "host");
+        check(getComputedStyle(light).opacity, active ? "0.4" : "1", "slot");
+    }
+    document.title = "PASS";
+} catch (error) {
+    document.title = "FAIL " + error.message;
+}
+</script>

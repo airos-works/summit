@@ -10,7 +10,9 @@ on:
     paths: &paths
       - 'engine/patches/0001-haiku-port.patch'
       - 'engine/sources.lock.json'
+      - 'engine/windows/platform/ProtectedSamplesWin.h'
       - 'tests/Engine*'
+      - 'tests/ProtectedSamplesTests.cpp'
       - 'tests/engine/**'
       - 'tests/fuzz/*'
       - 'tools/bench/*-fixture.py'

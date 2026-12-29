@@ -1,7 +1,7 @@
 # Encrypted Media Extensions
 
-On Android Summit also offers the system's Widevine: see
-[Protected video on Android](android-widevine.md).
+Summit uses the system's [Widevine on Android](android-widevine.md) and
+[PlayReady on Windows](windows-playready.md) with per-site permission.
 
 Summit implements `navigator.requestMediaKeySystemAccess()`, `MediaKeys`,
 `MediaKeySession`, encrypted initialization-data events, key status changes,
@@ -20,13 +20,12 @@ wildcards (below).
 **Where it is built.** The air/OS engine is configured with
 `engine/arm64/rpi4-gl/init-cache-rtc.cmake` for both architectures, which has
 set `ENABLE_ENCRYPTED_MEDIA` to `ON` since 30 October (34a25b64; before that,
-from 5 October, it was off). Summit for Windows is built without EME: see
-[Windows](#windows-608) below.
+from 5 October, it was off). Summit for Windows has had EME since #1059, with
+Clear Key and [Windows' PlayReady](windows-playready.md).
 
 **Protected streaming video (#194).** Streaming services (YouTube TV's
 live and recorded programmes, Netflix, Disney+ and the like) need Widevine,
-FairPlay or PlayReady, which only browsers with a license from Google, Apple
-or Microsoft get; Clear Key does not do. Their unprotected parts (YouTube
+FairPlay or PlayReady. Clear Key cannot play their protected streams. Their unprotected parts (YouTube
 TV's channel previews, trailers) play. Without EME the sites say "This video
 format is not supported" or similar, so Summit tells the user why: where
 the engine has no `navigator.requestMediaKeySystemAccess`, a page script
@@ -51,9 +50,8 @@ canvas, even when the manifest itself is same-origin. Set the media element's
 Clear Key is the interoperable key system defined by the
 [EME specification](https://www.w3.org/TR/encrypted-media/#clear-key).
 It does not provide Widevine, PlayReady, FairPlay, hardware robustness,
-persistent licenses, or commercial streaming-service certification. Those
-key systems and unsupported configurations are rejected. Keys remain in
-memory and are removed when their temporary session closes or is removed.
+persistent licenses, or commercial streaming-service certification. Clear Key keeps keys
+in memory and removes them when their temporary session closes or is removed.
 
 **What pages are told, as a test.** `tests/fixtures/protected-media.html` asks
 both ways, `requestMediaKeySystemAccess()` and `decodingInfo()`, and wants them
@@ -68,13 +66,17 @@ of `SecurityError`. No engine with a key system has run it yet.
 
 ## Windows (#608)
 
-Summit for Windows is built without EME (`ENABLE_ENCRYPTED_MEDIA` keeps
-WebKit's default, off, in `tools/windows/build-engine.sh`): the engine has no
-`MediaKeys`, `MediaKeySession`, `HTMLMediaElement.setMediaKeys()` or
+Summit for Windows plays protected video with the PlayReady of Windows since
+#1059: see [Protected video on Windows](windows-playready.md). The rest of
+this section is how it was before, on 17 December, and why Widevine and
+FairPlay are not there.
+
+Until then the engine was built without EME (`ENABLE_ENCRYPTED_MEDIA` off):
+it had no `MediaKeys`, `MediaKeySession`, `HTMLMediaElement.setMediaKeys()` or
 `encrypted` event, and no key system, Clear Key included. The page script
-above stands in for `navigator.requestMediaKeySystemAccess()` there, so
-sites learn that their key system is missing in the usual way and the
-window can say why their video won't play.
+above stood in for `navigator.requestMediaKeySystemAccess()`, so sites learned
+that their key system was missing in the usual way and the window could say why
+their video wouldn't play. Tor windows have neither the script nor EME.
 
 **What pages get** (17 December, test builds of this change on the Windows 10
 and 11 guests, a test page and Chromium's `bear-640x360-v_frag*.mp4` vectors
@@ -114,14 +116,7 @@ belongs to the tab, closes with its button, and goes with the next page.
 
 **Routes to protected video, assessed.** What each would take:
 
-- **Clear Key.** The engine code is portable (the parsers and decrypter are
-  tested on the host) and works on air/OS. Windows would need
-  `ENABLE_ENCRYPTED_MEDIA=ON`, `CDMProxyHaiku.cpp`, `CencCryptoHaiku.cpp`
-  and the Clear Key CDM factory added to
-  `engine/windows/platform/WebCore.cmake`, a full engine rebuild, and a
-  Windows run of the EME checks (the native harness above is air/OS's). It
-  would serve test pages and open players, not streaming services, which
-  do not accept Clear Key.
+- **Clear Key.** Built in since #1059, with the code of air/OS.
 - **Widevine.** Google licenses its CDM, a closed library that implements
   Chromium's CDM interface, to browser makers under agreement and ships it
   through its own updater. Summit would need that licence, a host for
@@ -152,11 +147,7 @@ belongs to the tab, closes with its button, and goes with the next page.
   Windows 10 PC saw the protected video play at both licence levels.
 
   So Windows does give its PlayReady to a program like Summit, on Windows 10
-  under the older names. The frames can't be read back, and Summit's media
-  path composes what it decodes itself, so it takes a separate Media
-  Foundation player whose DirectComposition surface lies under a hole in the
-  page, besides EME in the Windows engine and the question to the user per
-  site. Services choose which browsers they serve PlayReady content to.
+  under the older names, and Summit [uses it](windows-playready.md).
 
   Linux, Haiku and air/OS have no PlayReady of their own. Microsoft's
   [Device Porting Kit](https://www.microsoft.com/playready/sampleAgreements)
@@ -165,10 +156,7 @@ belongs to the tab, closes with its button, and goes with the next page.
   result to users, and its source may not be passed on to others.
 - **FairPlay** exists only in Safari on Apple's platforms.
 
-So the honest answer stays, for now: Summit for Windows does not play
-DRM-protected video, and says so. Clear Key and PlayReady are routes Summit
-can take on its own; PlayReady works outside Summit and is still to be built
-into the engine. Widevine depends on Google.
+Widevine depends on Google.
 
 ## Supported encryption
 

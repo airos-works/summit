@@ -1,0 +1,78 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Canvas readback patterns</title>
+<style>body { margin: 0; background: #123; color: white } canvas { display: block }</style>
+<canvas width="800" height="480"></canvas>
+<pre></pre>
+<script>
+// Read freshly painted pixels with the normal fingerprinting setting.
+// The work per read varies with flat areas and edges in the source.
+// Add ?gradient, ?bars or ?detail to select a different pattern.
+const nameOfPattern = location.search.slice(1).split('&')[0] || 'solid';
+const canvas = document.querySelector('canvas');
+const w = canvas.width, h = canvas.height;
+const source = document.createElement('canvas');
+source.width = w;
+source.height = h;
+const brush = source.getContext('2d', { willReadFrequently: true });
+const target = canvas.getContext('2d', { willReadFrequently: location.search.includes('cpu') });
+const original = brush.createImageData(w, h);
+let n = 1;
+for (let y = 0; y < h; ++y) {
+    for (let x = 0; x < w; ++x) {
+        const i = (x + w * y) * 4;
+        n = (Math.imul(1664525, n) + 1013904223) >>> 0;
+        const c = nameOfPattern === 'gradient' ? 32 + (x % 168) :
+            nameOfPattern === 'bars' ? ((x >> 5) * 79 + y) % 190 + 32 :
+            nameOfPattern === 'detail' ? 32 + ((n >>> 24) % 190) : 121;
+        original.data[i] = c;
+        original.data[i + 1] = 230 - c;
+        original.data[i + 2] = c + 7;
+        original.data[i + 3] = 255;
+    }
+}
+brush.putImageData(original, 0, 0);
+target.fillStyle = target.createPattern(source, 'repeat');
+function read() {
+    target.fillRect(0, 0, w, h);
+    return target.getImageData(0, 0, w, h).data;
+}
+const first = read();
+const second = target.getImageData(0, 0, w, h).data;
+const third = read();
+let errors = 0, changed = 0, reread = 0, repainted = 0;
+for (let i = 0; i < first.length; ++i) {
+    if (first[i] !== second[i])
+        ++reread;
+    if (first[i] !== third[i])
+        ++repainted;
+    if (first[i] !== second[i] || first[i] !== third[i])
+        ++errors;
+    if (first[i] !== original.data[i])
+        ++changed;
+}
+window.patternResult = { pattern: nameOfPattern, errors, changed, reread, repainted, channels: first.length };
+document.querySelector('pre').textContent = JSON.stringify(patternResult);
+let frames = 0, spent = 0, started = 0;
+function begin() {
+    frames = spent = 0;
+    started = performance.now();
+}
+function result() {
+    return nameOfPattern + ' ' + (frames * 1000 / (performance.now() - started)).toFixed(2)
+        + ' fps, script ' + (spent / frames).toFixed(3) + ' ms a frame';
+}
+function paint() {
+    const timer = performance.now();
+    const frame = read();
+    spent += performance.now() - timer;
+    window.level = frame[(frames % w) * 4];
+    ++frames;
+    requestAnimationFrame(paint);
+}
+document.title = errors ? 'FAIL' : 'PASS';
+if (!errors) {
+    begin();
+    requestAnimationFrame(paint);
+}
+</script>

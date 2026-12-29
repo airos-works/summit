@@ -17,14 +17,71 @@ to --raster-loss with SUMMIT_CANVAS_CPU_LAYER=1 and SUMMIT_CANVAS_READ_LOG=1.
 
 For --read-reset use tests/fixtures/gpu/canvas-read-reset.html?reset
 with SUMMIT_CANVAS_RASTER_LOSE_AFTER=20 and SUMMIT_FINGERPRINTING_PROTECTION=0.
+For --worker-gpu, use tests/fixtures/gpu/worker-gpu.html in a view at
+least 720 × 320 CSS pixels. Use ?webgpu from localhost or HTTPS for WebGPU.
+Repeat with ?stop, ?hidden&stop and ?busy. For live workers, terminate the
+GPU process once, then use --after-gpu-restart. Disable fingerprinting
+protection for the pixel checks. Set SUMMIT_GPU_DISPLAY_TRACE=1 for
+--require-worker-bitmap.
+For --worker-held, open tests/fixtures/gpu/worker-held.html, also with
+?close, ?resize&close, ?v1&resize or ?stop. Use a view at least 720 by
+200 CSS pixels. For ?idle wait a second after "Awaiting read", terminate
+just the test GPU process and use --after-gpu-restart. To check retained
+textures, use --require-shared-texture with SUMMIT_WEBGL_SHARED_IMAGE=1,
+SUMMIT_WORKER_WEBGL_TEXTURE=1 and SUMMIT_GPU_DISPLAY_TRACE=1.
+With ?single or ?single&delay the worker draws once more after a read.
+For --worker-many, use tests/fixtures/gpu/worker-many.html in a view at
+least 900 by 486 CSS pixels. Repeat with ?width=1619 and ?width=2051.
+For --video-planes, serve tests/fixtures/gpu/video-planes.html over HTTPS
+or localhost. Use a view at least 800 by 480 CSS pixels. Pass a PNG path
+to --save-video for the control or --compare-video to check the same
+fixture, scale and driver with the compositor in the GPU process.
 For --worker-canvas use tests/fixtures/gpu/worker-placeholder.html. Repeat
 with ?small and ?cpu for the smaller and CPU canvases. Add &busy to
 hold up the page while the worker draws.
 
 For --webgl-packing, open tests/fixtures/webgl-packing.html. Start a fresh
 instance with SUMMIT_GPU_DISPLAY_TRACE=1 for --require-bitmap-conversion.
+For --webgl-colors, open tests/fixtures/gpu/webgl-color-grid.html in a
+view at least 1024 by 512 CSS pixels. The two canvases
+require WebGL 2. Use SUMMIT_GPU_DISPLAY_TRACE=1 for --require-bitmap-conversion.
+For --webgl-edges, use the same page with ?edges to check filtering of
+transparent pixels. Both checks can also use --require-shared-texture.
+For --webgpu-pixels, serve tests/fixtures/gpu/webgpu-pixels.html from
+localhost or HTTPS. Enable WebGPU and disable fingerprinting protection
+for the exact comparisons against the 2D readback of each format.
+For --webgpu-frames, serve tests/fixtures/gpu/webgpu-frames.html from
+localhost or HTTPS and enable SUMMIT_WEBGPU=1. Add ?mixed to include
+WebGL in the same GPU process. Use a viewport at least 768 by 384. After
+terminating the GPU process, repeat with --after-gpu-restart in the same
+tab. Use SUMMIT_GPU_DISPLAY_TRACE=1 for --require-bitmap-conversion.
+Also use SUMMIT_GPU_PROCESS_COMPOSITING=1 for --require-webgpu-identifier.
+For --webgl-retained, open tests/fixtures/gpu/webgl-retained.html in a
+view at least 768 by 288 CSS pixels. After the first check, leave the
+page idle for a second, terminate just that instance's GPU process and
+repeat with --after-gpu-restart.
 For --webgl-frames, open tests/fixtures/gpu/webgl-frames.html in a fresh
-window. Both require WebGL 2 and a viewport at least 480 x 303.
+window at least 480 by 303. Both WebGL frame fixtures require WebGL 2.
+For --require-shared-texture, also set SUMMIT_GPU_DISPLAY_TRACE=1,
+SUMMIT_GPU_PROCESS_COMPOSITING=1 and SUMMIT_WEBGL_SHARED_IMAGE=1.
+For --tiny-canvases, use tests/fixtures/gpu/tiny-grid.html (optionally
+with ?identity) and a view at least 960 by 512 CSS pixels. To check the
+layer limit add --require-layer-budget, SUMMIT_GPU_PROCESS_COMPOSITING=1,
+SUMMIT_CANVAS_SMALL_CPU_LAYER=2 and SUMMIT_CANVAS_READ_LOG=1.
+
+For --small-canvas, open tests/fixtures/gpu/small-grid.html with
+SUMMIT_CANVAS_SMALL_CPU_LAYER=1 and SUMMIT_CANVAS_READ_LOG=1. Make the
+view at least 920 by 520 CSS pixels.
+For --readback-rects, open tests/fixtures/gpu/readback-rects.html with
+SUMMIT_GPU_PROCESS_COMPOSITING=1 and SUMMIT_GPU_PROCESS_DIRECT_PRESENT=0.
+Use a view at least 864 × 420 CSS pixels. With SUMMIT_GPU_DISPLAY_TRACE=1
+add --require-strided-read for direct reads into the destination rows.
+For --tile-edges, open tests/fixtures/gpu/tile-edges.html in a view at
+least 768 × 384 CSS pixels. With SUMMIT_GPU_DISPLAY_TRACE=1, add
+--require-combined-upload to check that the edge pixels travelled with the tile.
+For --empty-tiles, open tests/fixtures/gpu/tile-clear.html with
+SUMMIT_GPU_PROCESS_COMPOSITING=1, SUMMIT_CANVAS_CPU_LAYER=0 and
+SUMMIT_EMPTY_TILE_TRACE=1. Use a view at least 864 by 512.
 For --tiles, open tests/fixtures/gpu/tile-reuse.html with
 SUMMIT_GPU_PROCESS_COMPOSITING=1. Use a viewport at least 864 x 384.
 For --cpu-canvas use tests/fixtures/gpu/cpu-presentation.html with
@@ -38,7 +95,7 @@ import os
 from pathlib import Path
 import sys
 import time
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from PIL import Image
 
@@ -54,12 +111,38 @@ def check(options):
         fixture = 'canvas-recovery.html'
     elif options.read_reset:
         fixture = 'canvas-read-reset.html'
+    elif options.worker_many:
+        fixture = 'worker-many.html'
+    elif options.worker_gpu:
+        fixture = 'worker-gpu.html'
+    elif options.worker_held:
+        fixture = 'worker-held.html'
+    elif options.video_planes:
+        fixture = 'video-planes.html'
     elif options.worker_canvas:
         fixture = 'worker-placeholder.html'
+    elif options.webgpu_pixels:
+        fixture = 'webgpu-pixels.html'
+    elif options.webgpu_frames:
+        fixture = 'webgpu-frames.html'
+    elif options.webgl_retained:
+        fixture = 'webgl-retained.html'
     elif options.webgl_frames:
         fixture = 'webgl-frames.html'
+    elif options.webgl_colors or options.webgl_edges:
+        fixture = 'webgl-color-grid.html'
     elif options.webgl_packing:
         fixture = 'webgl-packing.html'
+    elif options.tiny_canvases:
+        fixture = 'tiny-grid.html'
+    elif options.small_canvas:
+        fixture = 'small-grid.html'
+    elif options.readback_rects:
+        fixture = 'readback-rects.html'
+    elif options.tile_edges:
+        fixture = 'tile-edges.html'
+    elif options.empty_tiles:
+        fixture = 'tile-clear.html'
     elif options.tiles:
         fixture = 'tile-reuse.html'
     elif options.cpu_canvas:
@@ -72,7 +155,7 @@ def check(options):
             raise SystemExit(text_of(result))
         return result
 
-    def wait_for(title, expected, stripes=None):
+    def wait_for(title, expected, stripes=None, native_grid=False):
         deadline = time.monotonic() + 25
         actual = []
         while time.monotonic() < deadline:
@@ -85,10 +168,25 @@ def check(options):
             if tab['title'].startswith('FAIL') or tab.get('loadOutcome') in ('failed', 'process-exited'):
                 raise SystemExit(f"Fixture failed in web process {tab['webProcess']}")
             if tab['title'] == title and not tab['loading']:
-                frame = call('page_frame', tab=tab['id'], max_width=0 if stripes is not None else 1600)['content'][0]
+                if expected is None:
+                    return tab
+                if native_grid and (tab['view']['width'] < 1024 or tab['view']['height'] < 512):
+                    raise SystemExit('Use a viewport at least 1024 by 512 CSS pixels')
+                limit = 0 if stripes is not None or native_grid else 1600
+                frame = call('page_frame', tab=tab['id'], max_width=limit)['content'][0]
                 image = Image.open(io.BytesIO(base64.b64decode(frame['data']))).convert('RGB')
                 scale = image.width / tab['view']['width']
-                actual = [image.getpixel((round(x * scale), round(y * scale))) for x, y in positions]
+                offset = 0.5 if native_grid else 0
+                actual = [image.getpixel((round(x * scale - offset), round(y * scale - offset)))
+                          for x, y in positions]
+                if options.webgl_edges:
+                    # Both halves must contain red. Only the opaque canvas
+                    # should show the green of fully transparent texels.
+                    actual = []
+                    for left in (12, 463):
+                        bounds = (left, 15, left + 426, 424)
+                        area = image.crop(tuple(round(v * scale) for v in bounds))
+                        actual.extend(maximum > 0 for _, maximum in area.getextrema()[:2])
                 if stripes is not None:
                     # A one-pixel blue and white pattern should still have
                     # exactly those two colours when the CSS scales it up.
@@ -101,6 +199,11 @@ def check(options):
                 if actual == expected:
                     return tab
             time.sleep(0.2)
+        if native_grid and not options.webgl_edges:
+            for position, wanted, got in zip(positions, expected, actual):
+                if wanted != got:
+                    raise SystemExit(f'At {position} expected {wanted}, got {got}')
+            raise SystemExit(f'Expected {title}, got {tab["title"]}')
         raise SystemExit(f'Expected {title} with {expected}, got {tab["title"]} with {actual}')
 
     def check_display(team, count):
@@ -113,6 +216,13 @@ def check(options):
         actual = trace.count(prefix + 'made its display')
         if actual != count:
             raise SystemExit(f'Expected {count} local display creations in {team}, saw {actual}')
+        report = json.loads(text_of(call('engine_report', team=team, topics=['compositor'])))
+        fields = ['glRenderer', 'glVendor', 'glVersion']
+        details = [report['compositor'][key] for key in fields]
+        if count and not all(details):
+            raise SystemExit(f'Missing GL details after opening the local display in {team}: {details}')
+        if not count and any(details):
+            raise SystemExit(f'Unexpected local renderer in {team}: {details}')
 
     def check_reset():
         marker = "marking the raster thread's GL context lost"
@@ -135,6 +245,133 @@ def check(options):
 
     positions = [(80, 62), (320, 62), (560, 62)]
     green, blue, background, yellow = (0, 255, 0), (0, 0, 255), (17, 34, 51), (255, 255, 0)
+    if options.worker_held:
+        if options.after_gpu_restart:
+            page = wait_for('Awaiting read', None)
+            call('evaluate', tab=page['id'], expression='readHeld()')
+        page = wait_for('PASS', None)
+        if page['view']['width'] < 720 or page['view']['height'] < 200:
+            raise SystemExit('Use a viewport at least 720 by 200 CSS pixels')
+        params = parse_qs(urlsplit(page['url']).query, keep_blank_values=True)
+        serial = 18 if 'single' in params else 17 if 'stop' in params or 'idle' in params else 27
+        colors = [(serial * 31 & 255, serial * 83 & 255, 212), (35, 220, serial)]
+        positions = [(left + x, y) for left in (0, 360) for y in (50, 150) for x in (38, 217, 318)]
+        shown = wait_for('PASS', [color for color in colors for _ in range(3)] * 2)
+        if (shown['id'], shown['webProcess']) != (page['id'], page['webProcess']):
+            raise SystemExit('The tab or web process changed')
+        if options.require_shared_texture:
+            logs = text_of(call('logs', filter='Summit WebGL:'))
+            if 'retained a worker texture' not in logs or 'copied a shared GL texture' not in logs:
+                raise SystemExit('Missing the worker texture or its import by the compositor')
+        print(f"Web process {page['webProcess']} displayed worker frame {serial} and its exact copy")
+        return
+    if options.video_planes:
+        from PIL import ImageChops
+        page = wait_for('Playing', None)
+        if page['view']['width'] < 800 or page['view']['height'] < 480:
+            raise SystemExit('Use a viewport at least 800 by 480 CSS pixels')
+        pictures = []
+        for phase in range(3):
+            call('evaluate', tab=page['id'], expression=f'showFrame({phase})')
+            shown = wait_for(f'Picture {phase}', None)
+            if (shown['id'], shown['webProcess']) != (page['id'], page['webProcess']):
+                raise SystemExit('The tab or web process changed')
+            data = call('page_frame', tab=page['id'], max_width=0)['content'][0]
+            image = Image.open(io.BytesIO(base64.b64decode(data['data']))).convert('RGB')
+            scale = image.width / shown['view']['width']
+            picture = image.crop((0, 0, round(800 * scale), round(480 * scale)))
+            if picture.getcolors(32) is not None or (pictures and not ImageChops.difference(pictures[-1], picture).getbbox()):
+                raise SystemExit(f'Missing video or transform in picture {phase}')
+            pictures.append(picture)
+        call('evaluate', tab=page['id'], expression='showFrame(-1)')
+        w, h = pictures[0].size
+        strip = Image.new('RGB', (w, 3 * h))
+        for i, picture in enumerate(pictures):
+            strip.paste(picture, (0, i * h))
+        if options.save_video:
+            strip.save(options.save_video, format='PNG')
+        if options.compare_video:
+            expected = Image.open(options.compare_video).convert('RGB')
+            if expected.size != strip.size:
+                raise SystemExit(f'Video reference size {expected.size} differs from {strip.size}')
+            bounds = ImageChops.difference(strip, expected).getbbox()
+            if bounds:
+                raise SystemExit(f'Video pixels changed within {bounds}')
+        print(f"Web process {page['webProcess']} displayed all three video transforms")
+        return
+    if options.webgpu_pixels:
+        page = wait_for('PASS', None)
+        print(f"Web process {page['webProcess']} verified WebGPU channels with and without row padding")
+        return
+    if options.webgpu_frames:
+        positions = [(256 * (i % 3) + x, 128 * (i // 3) + y)
+                     for i in range(6) for y in (32, 96) for x in (5, 126, 247)]
+        palette = [red, green, blue, yellow, (0, 255, 255), (255, 0, 255)]
+        page = wait_for('Lost' if options.after_gpu_restart else 'Frame 0', None)
+        previous = page['id'], page['webProcess']
+        mixed = 'mixed' in parse_qs(urlsplit(page['url']).query, keep_blank_values=True)
+        if mixed:
+            positions.extend((256 * i + x, 256 + y)
+                             for i in range(3) for y in (32, 96) for x in (5, 126, 247))
+
+        def frame_colors(phase):
+            expected = []
+            for i in range(6):
+                for band in (0, 1):
+                    color = palette[(i + phase + band) % len(palette)]
+                    if i >= 3:
+                        color = tuple(128 if channel else 0 for channel in color)
+                    expected.extend([color] * 3)
+            if mixed:
+                for i in range(3):
+                    expected.extend([palette[(i + phase + 3) % len(palette)]] * 6)
+            return expected
+
+        if options.after_gpu_restart:
+            # Check the retained pixels before asking the page to draw again.
+            page = wait_for('Lost', frame_colors(5))
+            call('evaluate', tab=page['id'], expression='document.querySelector("button").click()')
+        for phase in range(6):
+            page = wait_for(f'Frame {phase}', frame_colors(phase))
+            current = page['id'], page['webProcess']
+            if previous != current:
+                raise SystemExit('The tab or web process changed')
+            if phase != 5:
+                call('evaluate', tab=page['id'], expression='document.querySelector("button").click()')
+        if options.require_bitmap_conversion or options.require_webgpu_identifier:
+            logs = text_of(call('logs', filter='Summit WebGPU:'))
+            if options.require_bitmap_conversion and 'read the frame directly into a shared bitmap' not in logs:
+                raise SystemExit('Missing the direct WebGPU bitmap read')
+            if options.require_webgpu_identifier and 'composited the frame by identifier' not in logs:
+                raise SystemExit('Missing the WebGPU frame identifier')
+        extra = ' alongside WebGL' if mixed else ''
+        print(f"Web process {page['webProcess']} presented six frames in all three WebGPU formats{extra}")
+        return
+    if options.webgl_retained:
+        def check_frame(title, number):
+            positions.clear()
+            expected = []
+            for i, marker in enumerate([red, green, blue, yellow, (0, 255, 255), (255, 0, 255)]):
+                x, y = (i % 3) * 256, (i // 3) * 144
+                positions.append((x + 123, y + 24))
+                expected.append(marker)
+                for bit in range(8):
+                    middle = x + 16 + 32 * bit
+                    positions.extend([(middle, y + 72), (middle, y + 120)])
+                    one = (number + i * 11) & (1 << bit)
+                    expected.extend([red, green] if one else [green, red])
+            return wait_for(f'{title} {number}', expected)
+
+        page = check_frame('Restored' if options.after_gpu_restart else 'Frame', 120)
+        if options.after_gpu_restart:
+            call('evaluate', tab=page['id'], expression='document.querySelector("button").click()')
+            later = check_frame('Frame', 240)
+            if (page['id'], page['webProcess']) != (later['id'], later['webProcess']):
+                raise SystemExit('The tab or web process changed')
+            print(f"Web process {page['webProcess']} retained WebGL frame 120 and advanced to 240")
+        else:
+            print(f"Web process {page['webProcess']} displayed frame 120 on all six WebGL canvases")
+        return
     if options.webgl_frames:
         positions = [(160 * i + 80, y) for i in range(3) for y in (28, 84)]
         palette = [red, green, blue, yellow]
@@ -153,7 +390,41 @@ def check(options):
             previous = current
             if phase != 5:
                 call('evaluate', tab=page['id'], expression='document.querySelector("button").click()')
+        if options.require_shared_texture:
+            logs = text_of(call('logs', filter='Summit WebGL:'))
+            if 'copied a shared GL texture' not in logs:
+                raise SystemExit('Missing the shared WebGL texture import')
+            if 'presented a texture without readback' not in logs:
+                raise SystemExit('Missing the WebGL frame without bitmap readback')
         print(f"Web process {page['webProcess']} presented six sequences on all three WebGL canvases")
+        return
+    if options.webgl_colors or options.webgl_edges:
+        positions = []
+        expected = []
+        if options.webgl_edges:
+            page = wait_for('Colour edges', [True, True, True, False], native_grid=True)
+        else:
+            for offset in (0, 512):
+                for alpha in range(256):
+                    for level in range(256):
+                        positions.append((offset + 2 * level + 1, 2 * alpha + 1))
+                        color = (level, level ^ 85, 255 - level)
+                        expected.append(tuple((v * alpha + 127) // 255 for v in color) if offset else color)
+            page = wait_for('Colour grid', expected, native_grid=True)
+        if options.require_bitmap_conversion:
+            marker = 'read the display buffer into a shared bitmap'
+            if marker not in text_of(call('logs', filter=marker)):
+                raise SystemExit('Missing the direct WebGL bitmap conversion')
+        if options.require_shared_texture:
+            logs = text_of(call('logs', filter='Summit WebGL:'))
+            if 'premultiplied a shared GL texture' not in logs:
+                raise SystemExit('Missing the straight-alpha WebGL texture conversion')
+            if 'presented a texture without readback' not in logs:
+                raise SystemExit('Missing the WebGL frame without bitmap readback')
+        if options.webgl_edges:
+            print(f"Web process {page['webProcess']} filtered the straight-alpha texture without colour bleed")
+        else:
+            print(f"Web process {page['webProcess']} displayed all 131072 opaque and straight-alpha pixels")
         return
     if options.webgl_packing:
         # Odd dimensions, a pixel pack buffer and non-default row length.
@@ -166,6 +437,126 @@ def check(options):
             if marker not in text_of(call('logs', filter=marker)):
                 raise SystemExit('Missing the single-pass WebGL bitmap conversion')
         print(f"Web process {page['webProcess']} displayed all three alpha modes and kept the pack state")
+        return
+    if options.tiny_canvases:
+        page = wait_for('Tiny 0', None)
+        if page['view']['width'] < 960 or page['view']['height'] < 512:
+            raise SystemExit('Use a viewport at least 960 by 512 CSS pixels')
+        positions = [(44 * (i % 20) + 20, 32 * (i // 20) + 14) for i in range(320)]
+        palette = [red, green, blue, yellow]
+        for phase in range(7):
+            current = wait_for(f'Tiny {phase}', [palette[(i + phase) % 4] for i in range(320)])
+            if page['id'] != current['id'] or page['webProcess'] != current['webProcess']:
+                raise SystemExit('The tab or web process changed')
+            if options.require_layer_budget and phase in (0, 1, 4):
+                size, wanted = {0: (50, 0), 1: (50, 256), 4: (128, 64)}[phase]
+                marker = f'a CPU canvas of {size} x {size} has its own layer'
+                count = text_of(call('logs', filter=marker, limit=1000)).count(marker)
+                if count != wanted:
+                    raise SystemExit(f'Expected {wanted} layers at {size} by {size}, saw {count}')
+            if phase < 6:
+                call('evaluate', tab=page['id'], expression='document.querySelector("button").click()')
+        print(f"Web process {page['webProcess']} displayed seven updates to 320 canvases")
+        return
+    if options.small_canvas:
+        positions = [(154 * (i % 6) + x, 104 * (i // 6) + 48)
+                     for i in range(30) for x in (24, 75, 126)]
+        palette = [red, green, blue, yellow]
+        previous = None
+        for phase in range(4):
+            expected = []
+            for i in range(30):
+                color = palette[(i + phase) % 4]
+                expected.extend([color, background, color])
+            page = wait_for(f'Grid {phase}', expected)
+            current = page['id'], page['webProcess']
+            if previous is not None and previous != current:
+                raise SystemExit('The tab or web process changed')
+            previous = current
+            if phase < 2:
+                message = 'a CPU canvas of 150 x 100 has its own layer'
+                count = text_of(call('logs', filter=message)).count(message)
+                if count != 30 * phase:
+                    raise SystemExit(f'Expected {30 * phase} small CPU canvas layers, saw {count}')
+            if phase != 3:
+                call('evaluate', tab=page['id'], expression='document.querySelector("button").click()')
+        print(f"Web process {page['webProcess']} presented 30 small animated canvases through two resizes")
+        return
+    if options.readback_rects:
+        positions = [(48 * col + x, 42 * row + y) for row in range(10) for col in range(18)
+                     for x, y in [(24, 21), (32, 39)]]
+        previous = None
+        for phase in range(7):
+            cells = {(phase * 5 % 17, phase * 3 % 4): red,
+                     (0 if phase < 2 else phase * 7 % 18, 4): green,
+                     (17 if phase < 2 else phase * 9 % 18, 9): blue}
+            for col in range(1, 17):
+                cells[col, 5 + (0 if phase < 3 else phase % 4)] = yellow
+            expected = []
+            for row in range(10):
+                for col in range(18):
+                    expected.extend([cells.get((col, row), background), background])
+            page = wait_for(f'Rects {phase}', expected)
+            current = page['id'], page['webProcess']
+            if previous is not None and current != previous:
+                raise SystemExit('The tab or web process changed')
+            previous = current
+            if phase != 6:
+                call('evaluate', tab=page['id'], expression='document.querySelector("button").click()')
+        if options.require_strided_read:
+            marker = 'read a rectangle directly into the shared rows'
+            if marker not in text_of(call('logs', filter=marker)):
+                raise SystemExit('No strided GPU process readback was recorded')
+        print(f"Web process {page['webProcess']} displayed seven updates across 180 cells")
+        return
+    if options.tile_edges:
+        positions = [(64 * (i % 12) + x, 64 * (i // 12) + y) for i in range(72)
+                     for x, y in [(12, 12), (51, 12), (12, 51), (51, 51), (61, 61)]]
+        palette = [red, green, blue, yellow]
+        # Each entry names the last draw that touched a probe. A clear,
+        # or shrinking past a probe on resize, shows the page background.
+        phases = [(0, 0, 0, 0), (0, 1, 0, 1), (0, 1, 2, 2), (0, 1, 2, None),
+                  (4, None, None, None), (None, None, None, None), (6, 6, 6, 6)]
+        previous = None
+        for phase, draws in enumerate(phases):
+            expected = []
+            for i in range(72):
+                expected.extend(background if step is None else palette[(i + step) % 4] for step in draws)
+                expected.append(background)
+            page = wait_for(f'Edges {phase}', expected)
+            current = page['id'], page['webProcess']
+            if previous is not None and current != previous:
+                raise SystemExit('The tab or web process changed')
+            previous = current
+            if phase + 1 < len(phases):
+                call('evaluate', tab=page['id'], expression='document.querySelector("button").click()')
+        if options.require_combined_upload:
+            marker = 'uploaded a tile with its edge pixels'
+            if marker not in text_of(call('logs', filter=marker)):
+                raise SystemExit('Missing the combined tile upload')
+        print(f"Web process {page['webProcess']} displayed seven updates to 72 scaled tiles")
+        return
+    if options.empty_tiles:
+        positions = [(96 * x + u, 64 * y + v) for x in range(9) for y in range(8)
+                     for u, v in [(26, 24), (81, 54)]]
+        palette = [red, green, blue, yellow]
+        previous = None
+        for phase in range(4):
+            cells = {((i * 7 + phase) % 9, (i + phase) % 8): palette[(i + phase) % 4] for i in range(6)}
+            expected = []
+            for x in range(9):
+                for y in range(8):
+                    expected.extend([cells.get((x, y), background), background])
+            page = wait_for(f'Clear {phase}', expected)
+            current = page['id'], page['webProcess']
+            if previous is not None and current != previous:
+                raise SystemExit('The tab or web process changed')
+            previous = current
+            if phase != 3:
+                call('evaluate', tab=page['id'], expression='document.querySelector("button").click()')
+        if 'empty bytes' not in text_of(call('logs', filter='tile bytes, shared')):
+            raise SystemExit('Missing the trace of shared transparent tiles')
+        print(f"Web process {page['webProcess']} cleared and reused transparent tiles")
         return
     if options.tiles:
         positions = [(72 * (i % 12) + 36, 48 * (i // 12) + 24) for i in range(96)]
@@ -183,6 +574,42 @@ def check(options):
             if phase != 4:
                 call('evaluate', tab=page['id'], expression='document.querySelector("button").click()')
         print(f"Web process {page['webProcess']} presented five sequences of partial tile updates")
+        return
+    if options.worker_many:
+        page = wait_for('PASS', None)
+        if page['view']['width'] < 900 or page['view']['height'] < 486:
+            raise SystemExit('Use a viewport at least 900 by 486 CSS pixels')
+        positions = []
+        expected = []
+        for i in range(9):
+            top = ((24 * 13 + 27 * i) & 255, (i * 33 + 17) & 255, (24 * 44 + 110) & 255)
+            bottom = ((i * 21 + 179) & 255, (24 * 19 + 39) & 255, (i * 13 + 88) & 255)
+            for row, color in enumerate((top, bottom)):
+                for x in (30, 150, 275):
+                    positions.append((i % 3 * 300 + x, i // 3 * 162 + 40 + 81 * row))
+                    expected.append(color)
+        shown = wait_for('PASS', expected)
+        if (shown['id'], shown['webProcess']) != (page['id'], page['webProcess']):
+            raise SystemExit('The tab or web process changed')
+        print(f"Web process {page['webProcess']} displayed frame 24 from all nine worker canvases")
+        return
+    if options.worker_gpu:
+        phase = int(options.after_gpu_restart)
+        positions = []
+        expected = []
+        for row in (0, 160):
+            for i in range(3):
+                top = [0, 0, 0]
+                top[(i + phase) % 3] = 128 if i else 255
+                for x in (10, 110, 220):
+                    positions.extend([(240 * i + x, row + 32), (240 * i + x, row + 123)])
+                    expected.extend([tuple(top), (0, 255, 255)])
+        page = wait_for(f'Frame {phase}', expected)
+        if options.require_worker_bitmap:
+            marker = 'reused worker bitmap'
+            if marker not in text_of(call('logs', filter=marker)):
+                raise SystemExit('Missing the worker bitmap delivery')
+        print(f"Web process {page['webProcess']} displayed three worker frames and first copies, and checked their PNG exports")
         return
     if options.worker_canvas:
         page = wait_for('PASS', [green] * len(positions))
@@ -247,12 +674,40 @@ if __name__ == '__main__':
                        help='check clipped and interrupted pixel reads and the restored canvas')
     group.add_argument('--still-canvas', action='store_true',
                        help='verify the restored pixels on screen after a raster reset')
+    group.add_argument('--worker-many', action='store_true',
+                       help='check nine WebGL canvases after one of the three workers has closed')
+    group.add_argument('--worker-gpu', action='store_true',
+                       help='verify worker GPU frames, placeholder copies and PNG exports')
+    group.add_argument('--worker-held', action='store_true',
+                       help='compare the last worker WebGL frame and the first copy after the worker advances')
+    group.add_argument('--video-planes', action='store_true',
+                       help='capture plain, mirrored and rotated video pictures')
     group.add_argument('--worker-canvas', action='store_true',
                        help='check the worker canvas and the first and second drawImage copies')
+    group.add_argument('--webgpu-pixels', action='store_true',
+                       help='verify byte and half-float WebGPU readback with and without padding')
+    group.add_argument('--webgpu-frames', action='store_true',
+                       help='verify WebGPU formats, alpha modes and resize')
+    group.add_argument('--webgl-retained', action='store_true',
+                       help='check the last frame on six stopped WebGL canvases')
     group.add_argument('--webgl-frames', action='store_true',
                        help='check multiple WebGL frames, resizes and preserved drawing buffers')
+    group.add_argument('--webgl-colors', action='store_true',
+                       help='check every channel and alpha value after WebGL presentation')
+    group.add_argument('--webgl-edges', action='store_true',
+                       help='check transparent WebGL pixels with fractional scaling')
     group.add_argument('--webgl-packing', action='store_true',
                        help='check WebGL display orientation, alpha and pixel pack state')
+    group.add_argument('--tiny-canvases', action='store_true',
+                       help='check 320 canvases through resizes and changes of style')
+    group.add_argument('--small-canvas', action='store_true',
+                       help='check layer promotion on a page of small animated canvases')
+    group.add_argument('--readback-rects', action='store_true',
+                       help='check the old and new positions of layers read back in rectangles')
+    group.add_argument('--tile-edges', action='store_true',
+                       help='check scaled tiles, edge updates, resizes and clears')
+    group.add_argument('--empty-tiles', action='store_true',
+                       help='check tile clears and sharing of empty tile storage')
     group.add_argument('--tiles', action='store_true',
                        help='check repeated tile updates, clears and changing dirty areas')
     group.add_argument('--cpu-canvas', action='store_true',
@@ -260,10 +715,43 @@ if __name__ == '__main__':
     parser.add_argument('--require-cpu-layer', action='store_true',
                         help='with --raster-loss, require CPU layer presentation before the reset')
     parser.add_argument('--require-bitmap-conversion', action='store_true',
-                        help='with --webgl-packing, require the single-pass WebGL conversion')
+                        help='require direct WebGL or WebGPU bitmap conversion')
+    parser.add_argument('--after-gpu-restart', action='store_true',
+                        help='verify restored WebGL, WebGPU or GPU worker frames')
+    parser.add_argument('--require-webgpu-identifier', action='store_true',
+                        help='with --webgpu-frames, require compositing by frame identifier')
+    parser.add_argument('--require-worker-bitmap', action='store_true',
+                        help='with --worker-gpu, require delivery of the original worker bitmap')
+    parser.add_argument('--require-shared-texture', action='store_true',
+                        help='require GL sharing and presentation without readback')
+    parser.add_argument('--require-strided-read', action='store_true',
+                        help='with --readback-rects, require GL to read directly into shared rows')
+    parser.add_argument('--require-combined-upload', action='store_true',
+                        help='with --tile-edges, require one upload for a tile and its edges')
+    parser.add_argument('--require-layer-budget', action='store_true',
+                        help='with --tiny-canvases, require the expected layer counts')
+    reference = parser.add_mutually_exclusive_group()
+    reference.add_argument('--save-video', type=Path, help='write a reference PNG with --video-planes')
+    reference.add_argument('--compare-video', type=Path, help='check a reference PNG with --video-planes')
     options = parser.parse_args()
-    if options.require_bitmap_conversion and not options.webgl_packing:
-        parser.error('--require-bitmap-conversion needs --webgl-packing')
+    if (options.save_video or options.compare_video) and not options.video_planes:
+        parser.error('--save-video and --compare-video need --video-planes')
+    if options.require_strided_read and not options.readback_rects:
+        parser.error('--require-strided-read needs --readback-rects')
+    if options.require_combined_upload and not options.tile_edges:
+        parser.error('--require-combined-upload needs --tile-edges')
+    if options.require_layer_budget and not options.tiny_canvases:
+        parser.error('--require-layer-budget needs --tiny-canvases')
+    if options.after_gpu_restart and not (options.webgl_retained or options.webgpu_frames or options.worker_gpu or options.worker_held):
+        parser.error('--after-gpu-restart needs --webgl-retained, --webgpu-frames, --worker-gpu or --worker-held')
+    if options.require_webgpu_identifier and not options.webgpu_frames:
+        parser.error('--require-webgpu-identifier needs --webgpu-frames')
+    if options.require_worker_bitmap and not options.worker_gpu:
+        parser.error('--require-worker-bitmap needs --worker-gpu')
+    if options.require_shared_texture and not (options.webgl_frames or options.webgl_colors or options.webgl_edges or options.worker_held):
+        parser.error('--require-shared-texture needs --webgl-frames, --webgl-colors, --webgl-edges or --worker-held')
+    if options.require_bitmap_conversion and not (options.webgl_packing or options.webgl_colors or options.webgl_edges or options.webgpu_frames):
+        parser.error('--require-bitmap-conversion needs --webgl-packing, --webgl-colors, --webgl-edges or --webgpu-frames')
     if options.require_cpu_layer and not options.raster_loss:
         parser.error('--require-cpu-layer needs --raster-loss')
     check(options)

@@ -1,0 +1,62 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Selector invalidation</title>
+<h1>Selector invalidation</h1>
+<p>Toggle a class on the parent of 6,000 elements. Times are medians in
+milliseconds over nine runs after warmup. The first column measures the
+change itself. The second includes reading the updated style.</p>
+<pre>Running…</pre>
+<style id="sheet"></style>
+<section></section>
+<script>
+"use strict";
+const section = document.querySelector("section");
+const sheet = document.querySelector("#sheet");
+const results = [];
+const selectors = {
+    sparse: ".open .notice",
+    tags: ".open strong",
+    id: ".open #latest",
+    mixed: ".open #latest, .open .notice, .open strong",
+    dense: ".open .entry",
+    complex: ".open .entry:not(.normal)",
+    attribute: ".open [data-active]",
+    universal: ".open *"
+};
+function median(times) {
+    return times.sort((a, b) => a - b)[4].toFixed(2);
+}
+for (const [name, selector] of Object.entries(selectors)) {
+    section.className = "";
+    sheet.textContent = selector + " { opacity: .5 }";
+    section.innerHTML = Array.from({length: 6000}, (_, i) => {
+        const tag = i % 20 === 19 ? "strong" : "span";
+        const attrs = i % 20 === 19 ? 'class="entry notice" data-active' : 'class="entry normal"';
+        const id = i === 5999 ? ' id="latest"' : "";
+        return '<' + tag + ' ' + attrs + id + '>word</' + tag + '>';
+    }).join("");
+    const last = getComputedStyle(section.lastElementChild);
+    const first = getComputedStyle(section.firstElementChild);
+    void section.offsetWidth;
+    const mutation = [], total = [];
+    for (let i = 0; i < 10; ++i) {
+        const start = performance.now();
+        section.classList.toggle("open");
+        const changed = performance.now();
+        const opacity = last.opacity;
+        const end = performance.now();
+        if (i) {
+            mutation.push(changed - start);
+            total.push(end - start);
+        }
+        const active = !(i % 2);
+        const all = name === "dense" || name === "universal";
+        if (opacity !== (active ? "0.5" : "1") || first.opacity !== (all && active ? "0.5" : "1"))
+            throw new Error("Unexpected opacity in " + name);
+    }
+    results.push(name + "  " + median(mutation) + "  " + median(total));
+}
+section.remove();
+document.querySelector("pre").textContent = results.join("\n");
+document.title = "PASS";
+</script>

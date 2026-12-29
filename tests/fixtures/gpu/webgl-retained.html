@@ -1,0 +1,109 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Drawing WebGL frames</title>
+<style>
+body { margin: 0; background: black; color: white; font: 14px system-ui }
+section { display: flex; width: 768px; flex-wrap: wrap }
+canvas { width: 256px; height: 144px }
+</style>
+<section></section>
+<button disabled>Draw the next 120 frames</button>
+<pre></pre>
+<script>
+// Each canvas identifies itself in the top band. The middle band
+// encodes the frame number, with the complement underneath. Stop on
+// a known frame and keep it through a GPU process restart without
+// drawing in the restoration handler.
+const button = document.querySelector('button');
+const state = window.retained = { frame: 0, lost: 0, restored: 0, errors: [] };
+const colors = [[1,0,0], [0,1,0], [0,0,1], [1,1,0], [0,1,1], [1,0,1]];
+const contexts = [];
+function report(title) {
+    document.querySelector('pre').textContent = JSON.stringify(state, null, 2);
+    document.title = state.errors.length ? 'FAIL' : title;
+}
+function fail(error) {
+    state.errors.push(String(error));
+    button.disabled = true;
+    report('FAIL');
+}
+function draw(gl, index) {
+    if (state.frame % 29 === 0 && index % 2 === 0)
+        gl.canvas.width = 511 + 2 * ((state.frame / 29 + index) % 5);
+    const w = gl.drawingBufferWidth;
+    const h = gl.drawingBufferHeight;
+    gl.disable(gl.SCISSOR_TEST);
+    gl.clearColor(...colors[index], 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.enable(gl.SCISSOR_TEST);
+    for (let b = 0; b < 8; ++b) {
+        const bit = ((state.frame + index * 11) >> b) & 1;
+        const x = Math.floor(b * w / 8);
+        gl.scissor(x, 0, Math.ceil(w / 8), Math.floor(h * 2 / 3));
+        gl.clearColor(bit, 1 - bit, 0, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        gl.scissor(x, 0, Math.ceil(w / 8), Math.floor(h / 3));
+        gl.clearColor(1 - bit, bit, 0, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+    }
+    if (!(state.frame % 5)) {
+        const error = gl.getError();
+        if (error && error !== gl.CONTEXT_LOST_WEBGL)
+            throw new Error('GL error ' + error + ' in canvas ' + index);
+    }
+}
+function frame() {
+    if (state.errors.length || state.lost !== state.restored)
+        return;
+    ++state.frame;
+    try {
+        for (const [index, gl] of contexts.entries())
+            draw(gl, index);
+    } catch (error) {
+        fail(error);
+        return;
+    }
+    if (state.frame % 120)
+        requestAnimationFrame(frame);
+    else {
+        button.disabled = false;
+        report('Frame ' + state.frame);
+    }
+}
+try {
+    for (let index = 0; index < colors.length; ++index) {
+        const canvas = document.createElement('canvas');
+        canvas.width = 511;
+        canvas.height = 287;
+        document.querySelector('section').appendChild(canvas);
+        canvas.addEventListener('webglcontextlost', event => {
+            event.preventDefault();
+            ++state.lost;
+            button.disabled = true;
+            report('Lost');
+        });
+        canvas.addEventListener('webglcontextrestored', () => {
+            ++state.restored;
+            if (state.restored === colors.length && state.lost === state.restored) {
+                button.disabled = false;
+                report('Restored ' + state.frame);
+            }
+        });
+        const gl = canvas.getContext(index % 2 ? 'webgl2' : 'webgl', {
+            antialias: index < 3, alpha: index % 3 !== 1,
+            premultipliedAlpha: index !== 5, preserveDrawingBuffer: index % 3 === 0
+        });
+        if (!gl)
+            throw new Error('No WebGL context for canvas ' + index);
+        contexts.push(gl);
+    }
+    button.onclick = () => {
+        button.disabled = true;
+        report('Drawing');
+        requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+} catch (error) {
+    fail(error);
+}
+</script>

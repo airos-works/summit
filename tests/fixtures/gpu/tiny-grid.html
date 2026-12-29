@@ -1,0 +1,63 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Starting</title>
+<style>
+html, body { margin: 0; background: #123 }
+canvas { position: absolute; width: 40px; height: 28px }
+body.tall canvas { width: 50px; height: 50px }
+button { position: fixed; bottom: 0; right: 0 }
+</style>
+<button disabled>Next</button>
+<script>
+// Use ?tall for a scrolling grid or ?identity for translateZ(0). Change
+// their backing sizes, then turn sampling and clipping on and off.
+const options = new URLSearchParams(location.search);
+const identity = options.has('identity');
+const tall = options.has('tall');
+if (tall)
+    document.body.classList.add('tall');
+const cells = Array.from({ length: 320 }, (_, i) => {
+    const canvas = document.createElement('canvas');
+    canvas.style.left = (i % 20) * (tall ? 54 : 44) + 'px';
+    canvas.style.top = (i / 20 | 0) * (tall ? 54 : 32) + 'px';
+    if (identity)
+        canvas.style.transform = 'translateZ(0)';
+    document.body.append(canvas);
+    return canvas.getContext('2d');
+});
+const button = document.querySelector('button');
+const palette = ['#f00', '#0f0', '#00f', '#ff0'];
+let step = 0;
+const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+async function advance() {
+    button.disabled = true;
+    document.title = 'Drawing';
+    for (const [i, ctx] of cells.entries()) {
+        const canvas = ctx.canvas;
+        // After drawing once, animate, resize half, and restore all.
+        // Then fit fewer large canvases into the same budget and
+        // change sampling, clipping and transforms on the small ones.
+        if (step !== 1 && step !== 6) {
+            let size = 50;
+            if (step === 2 && i < 160) size = 12;
+            if (step === 4) size = 128;
+            canvas.width = canvas.height = size;
+        }
+        canvas.style.imageRendering = step === 5 && !(i % 4) ? 'pixelated' : 'auto';
+        canvas.style.clipPath = step === 5 && i % 4 === 1 ? 'inset(3px)' : 'none';
+        canvas.style.transform = step === 5 && i % 4 === 2 ? 'rotate(4deg)' : identity ? 'translateZ(0)' : 'none';
+    }
+    for (let n = step ? 11 : 0; n >= 0; --n) {
+        cells.forEach((ctx, i) => {
+            ctx.fillStyle = palette[(i + n + step) % 4];
+            ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+        });
+        await frame();
+    }
+    await frame();
+    document.title = 'Tiny ' + step++;
+    button.disabled = step === 7;
+}
+button.onclick = advance;
+advance();
+</script>

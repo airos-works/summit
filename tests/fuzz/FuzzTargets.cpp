@@ -16,6 +16,7 @@
 #include "core/FeedPages.h"
 #include "core/Feeds.h"
 #include "core/HTMLCharacterReferences.h"
+#include "core/LinkPrivacy.h"
 #include "core/LiveFolders.h"
 #include "core/Mcp.h"
 #include "core/PageLinks.h"
@@ -205,6 +206,9 @@ void PrintPaper(std::string_view input)
 
 void URLs(std::string_view input)
 {
+    auto cleaned = linkprivacy::ForSharing(nullptr, input);
+    if (linkprivacy::RemoveParameters(cleaned, { "utm_*", "fbclid" }) && !linkprivacy::HostOf(input).empty())
+        Broken("a clean web link has no campaign or click identifiers");
     network::PrivateProxy(input);
     forgetting::ClearsPermission({ "example.org" }, input);
     std::string text(input);

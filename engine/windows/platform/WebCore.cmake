@@ -55,6 +55,19 @@ if (ENABLE_MEDIA_SOURCE)
         "${SUMMIT_WINDOWS_PORT}/FilePlayerWin.cpp"
         "${SUMMIT_WINDOWS_PORT}/MediaCapabilitiesWin.cpp"
     )
+    # Protected media with Windows' own PlayReady (docs/encrypted-media.md).
+    if (ENABLE_ENCRYPTED_MEDIA)
+        set_source_files_properties("${SUMMIT_WINDOWS_PORT}/PlayReadyWin.cpp" PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+        list(APPEND WebCore_SOURCES
+            platform/graphics/haiku/CDMProxyHaiku.cpp
+            platform/graphics/haiku/CencCryptoHaiku.cpp
+            "${SUMMIT_WINDOWS_PORT}/CDMPlayReadyWin.cpp"
+            "${SUMMIT_WINDOWS_PORT}/PlayReadyWin.cpp"
+            "${SUMMIT_WINDOWS_PORT}/ProtectedPlaybackWin.cpp"
+            "${SUMMIT_WINDOWS_PORT}/ProtectedVideoWin.cpp"
+        )
+        list(APPEND WebCore_LIBRARIES d3d11 propsys runtimeobject)
+    endif ()
     list(APPEND WebCore_LIBRARIES "${SUMMIT_DEPS}/lib/opus.lib")
 endif ()
 

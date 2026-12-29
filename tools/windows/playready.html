@@ -1,0 +1,157 @@
+<!doctype html>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Summit PlayReady test</title>
+<style>
+  body { font: 17px system-ui; background: #101720; color: #eff5ff; margin: 1em; }
+  video { display: block; width: 100%; max-width: 640px; background: black; }
+  #box { position: relative; width: 640px; } #box div { position: absolute; left: 20px; top: 20px; background: red; padding: 6px; }
+  #log { white-space: pre-wrap; line-height: 1.5; }
+</style>
+<h2>PlayReady</h2>
+<p id="over">This line and the red box are part of the page.</p>
+<div id="box"><video muted controls playsinline></video><div>above the video</div></div>
+<div id="log"></div>
+<script>
+// tools/windows/test-playready.py fills this in:
+// system, robustness, tracks: [{file, type, scheme}], pssh, seek, license.
+const test = /*TEST*/null;
+const video = document.querySelector('video');
+const log = document.querySelector('#log');
+const system = test?.system;
+let finished = false;
+let step = 'start';
+function report(message) {
+    if (finished) return;
+    finished = /^(PASS|FAIL) /.test(message);
+    log.textContent += message + '\n';
+    fetch('progress', {method: 'POST', body: message}).catch(() => {});
+}
+const once = (object, event) => new Promise(resolve => object.addEventListener(event, resolve, {once: true}));
+const hex = data => Array.from(new Uint8Array(data), c => c.toString(16).padStart(2, '0')).join('');
+video.addEventListener('error', () => report(`FAIL video error ${video.error.code} ${video.error.message} at ${step}`));
+
+// PlayReady's message is the request itself or, as in Edge, an XML envelope
+// (UTF-16) with the request in base64 and the headers to send.
+async function license(session, message) {
+    const headers = {'Content-Type': 'text/xml; charset=utf-8'};
+    let body = message;
+    const text = new TextDecoder('utf-16le').decode(message);
+    if (text.includes('PlayReadyKeyMessage')) {
+        const xml = new DOMParser().parseFromString(text.slice(text.indexOf('<')), 'application/xml');
+        for (const header of xml.getElementsByTagName('HttpHeader'))
+            headers[header.getElementsByTagName('name')[0].textContent] = header.getElementsByTagName('value')[0].textContent;
+        body = Uint8Array.from(atob(xml.getElementsByTagName('Challenge')[0].textContent), c => c.charCodeAt(0));
+        report('The message has an envelope');
+    }
+    const response = await fetch(test.license, {method: 'POST', body, credentials: 'omit', headers});
+    if (!response.ok) throw new Error('licence HTTP ' + response.status);
+    return response.arrayBuffer();
+}
+
+async function run() {
+    if (!isSecureContext) return report('FAIL requires a secure context');
+    if (!navigator.requestMediaKeySystemAccess) {
+        if (window.MediaKeys || window.MediaKeySession || video.setMediaKeys) return report('FAIL partial EME API');
+        return report('FAIL EME unavailable');
+    }
+    const capabilities = kind => test.tracks.filter(t => t.type.startsWith(kind))
+        .map(t => ({contentType: t.type, encryptionScheme: t.scheme, robustness: test.robustness}));
+    const config = {initDataTypes: ['cenc'], sessionTypes: ['temporary'],
+        videoCapabilities: capabilities('video'), audioCapabilities: capabilities('audio')};
+    step = 'unsupported configurations';
+    for (const change of [{sessionTypes: ['persistent-license']},
+        {videoCapabilities: [{contentType: 'video/mp4; codecs="avc1.42c01e"', robustness: '3000'}]},
+        {videoCapabilities: [], audioCapabilities: [{contentType: 'audio/mp4; codecs="ec-3"'}]}]) {
+        const accepted = await navigator.requestMediaKeySystemAccess(system, [{...config, ...change}]).then(() => true, () => false);
+        if (accepted) return report('FAIL accepted ' + JSON.stringify(change));
+    }
+    step = 'request access';
+    report('Asking for ' + system);
+    // Two capability requests must not prompt. Only createMediaKeys asks.
+    const [access] = await Promise.all([1, 2].map(() => navigator.requestMediaKeySystemAccess(system, [config])));
+    const chosen = access.getConfiguration();
+    report(`Access granted, identifier ${chosen.distinctiveIdentifier}, state ${chosen.persistentState}`);
+    step = 'create MediaKeys';
+    const keys = await access.createMediaKeys();
+    if (!test.license) return report('FAIL unexpectedly created keys');
+    const known = new Set();
+    let messages = 0;
+    video.addEventListener('waitingforkey', () => report('Waiting for a key'));
+    const start = async (type, data) => {
+        const id = hex(data);
+        if (known.has(id)) return;
+        known.add(id);
+        const session = keys.createSession('temporary');
+        session.addEventListener('message', async event => {
+            report(`Message ${++messages}: ${event.messageType}, ${event.message.byteLength} bytes`);
+            try { await session.update(await license(session, event.message)); } catch (error) { report('FAIL update ' + error.message); }
+        });
+        session.addEventListener('keystatuseschange', () =>
+            report('Keys: ' + [...session.keyStatuses].map(([id, status]) => hex(id).slice(0, 6) + ' ' + status).join(', ')));
+        await session.generateRequest(type, data);
+    };
+    const failed = error => report('FAIL session ' + error.name + ' ' + error.message);
+    // Files without PlayReady's box: its data comes beside them, as in a DASH manifest.
+    video.addEventListener('encrypted', event => {
+        report('Encrypted: ' + event.initDataType);
+        if (!test.pssh) start(event.initDataType, event.initData).catch(failed);
+    });
+    step = 'attach MediaKeys';
+    await video.setMediaKeys(keys);
+    if (test.pssh) start('cenc', await (await fetch(test.pssh)).arrayBuffer()).catch(failed);
+
+    const source = new MediaSource();
+    const opened = once(source, 'sourceopen');
+    video.src = URL.createObjectURL(source);
+    await opened;
+    step = 'add SourceBuffers';
+    const buffers = {};
+    for (const track of test.tracks) {
+        const kind = track.type.split('/')[0];
+        buffers[kind] ??= {buffer: source.addSourceBuffer(track.type), tracks: []};
+        buffers[kind].tracks.push(track);
+    }
+    // Several files of a kind play one after another: other qualities, keys or codecs.
+    let duration = 0;
+    for (const [kind, {buffer, tracks}] of Object.entries(buffers)) {
+        buffer.addEventListener('error', () => report('FAIL append ' + kind));
+        let end = 0;
+        for (const track of tracks) {
+            step = 'append ' + track.file;
+            const data = await (await fetch(track.file)).arrayBuffer();
+            if (track !== tracks[0]) buffer.changeType(track.type);
+            buffer.timestampOffset = end;
+            const done = once(buffer, 'updateend');
+            buffer.appendBuffer(data);
+            await done;
+            end = buffer.buffered.end(buffer.buffered.length - 1);
+        }
+        duration = Math.max(duration, end);
+    }
+    source.endOfStream();
+    report(`Appended ${duration.toFixed(1)} s`);
+    step = 'play';
+    let frames = 0, last = 0;
+    const sizes = new Set();
+    const frame = (now, data) => { ++frames; last = data.mediaTime; sizes.add(data.width + 'x' + data.height); video.requestVideoFrameCallback(frame); };
+    video.requestVideoFrameCallback(frame);
+    await video.play();
+    if (test.seek) {
+        await new Promise(resolve => setTimeout(resolve, 2500));
+        step = 'seek';
+        const sought = once(video, 'seeked');
+        video.currentTime = duration - 4;
+        await sought;
+        report(`Seeked to ${video.currentTime.toFixed(1)}`);
+        step = 'play after the seek';
+    }
+    await once(video, 'ended');
+    const quality = video.getVideoPlaybackQuality();
+    report(`Drawn ${quality.totalVideoFrames - quality.droppedVideoFrames}, dropped ${quality.droppedVideoFrames}, ${video.videoWidth}x${video.videoHeight}`);
+    const expected = buffers.video ? frames >= 20 && last > duration - 1.5 : video.currentTime > duration - 1.5;
+    report(`${expected ? 'PASS' : 'FAIL'} ended at ${video.currentTime.toFixed(1)} of ${duration.toFixed(1)}, ${frames} pictures, last ${last.toFixed(1)}, ${[...sizes]}`);
+}
+if (!test) report('FAIL open this page through test-playready.py');
+else setTimeout(() => report(`FAIL timeout at ${step}, time ${video.currentTime.toFixed(1)}`), 100000);
+if (test) run().catch(error => report(`FAIL ${step}: ${error.name} ${error.message}`));
+</script>

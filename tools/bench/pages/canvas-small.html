@@ -1,0 +1,66 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Small canvas pictures</title>
+<style>
+body { overflow: hidden; margin: 0; background: #123 }
+canvas { position: absolute }
+</style>
+<body>
+<script>
+// Read and rewrite a separate 50 by 50 picture on each canvas.
+// ?count=240&hidden does the same work without displaying the images.
+const params = new URLSearchParams(location.search);
+const count = Math.min(1024, Math.max(1, Math.floor(Number(params.get('count')) || 240)));
+const hidden = params.has('hidden');
+const size = 50;
+const contexts = [];
+let seed = 123;
+const random = () => seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+const source = document.createElement('canvas');
+source.width = source.height = size;
+const brush = source.getContext('2d');
+const picture = brush.createImageData(size, size);
+for (let j = 0; j < picture.data.length; j += 4) {
+    const value = random() >>> 24;
+    picture.data.set([value, 246 - value, 96, value > 100 ? 255 : value + 32], j);
+}
+brush.putImageData(picture, 0, 0);
+for (let i = 0; i < count; ++i) {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = size;
+    canvas.style.left = i % 22 * size + 'px';
+    canvas.style.top = Math.floor(i / 22) % 10 * size + 'px';
+    if (!hidden)
+        document.body.append(canvas);
+    const context = canvas.getContext('2d');
+    context.drawImage(source, 0, 0);
+    contexts.push(context);
+}
+
+let frame, spent, started;
+function begin() {
+    frame = spent = 0;
+    started = performance.now();
+    return true;
+}
+function result() {
+    return [count, 1000 * frame / (performance.now() - started), spent / frame];
+}
+function tick() {
+    const start = performance.now();
+    for (let i = 0; i < count; ++i) {
+        const context = contexts[i];
+        const image = context.getImageData(0, 0, size, size);
+        const pixels = new Uint32Array(image.data.buffer);
+        const first = pixels[0];
+        pixels.copyWithin(0, 1);
+        pixels[pixels.length - 1] = first;
+        context.putImageData(image, 0, 0);
+    }
+    ++frame;
+    spent += performance.now() - start;
+    requestAnimationFrame(tick);
+}
+begin();
+tick();
+</script>

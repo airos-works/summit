@@ -75,6 +75,7 @@ void Application::privateSessionEnded()
     std::erase_if(visits, [](auto& visit) { return visit.expired(); });
     if (!privateSessionOpen()) {
         answersEnd(BrowsingKind::Private);
+        removeProtectedStores();
         privateCertificates.clear();
         forgetPrivateIcons();
         if (std::ranges::none_of(windows, [](auto& window) { return window->tor; })) ContentBlockerService::Shared().SetPrivateSessions(false);

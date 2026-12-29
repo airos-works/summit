@@ -1,0 +1,43 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>FAIL</title>
+<style>
+section { display: grid; grid-template-columns: 100px; grid-auto-rows: 12px auto 14px min-content }
+section > div { height: 21px }
+article { display: grid; grid-template-rows: subgrid; padding-block: 3px; grid-row: span 2 }
+i { display: block; height: 17px }
+</style>
+<body>
+<script>
+"use strict";
+function equal(actual, expected, message) {
+    if (actual !== expected)
+        throw new Error(message + " expected " + expected + " got " + actual);
+}
+try {
+    const grid = document.body.appendChild(document.createElement("section"));
+    grid.innerHTML = "<div></div>".repeat(40);
+    equal(grid.offsetHeight, 680, "alternating fixed and intrinsic tracks");
+    grid.lastElementChild.style.height = "48px";
+    equal(grid.offsetHeight, 707, "last intrinsic track");
+    grid.children[38].style.height = "70px";
+    equal(grid.offsetHeight, 707, "fixed track");
+    grid.style.gridAutoRows = "auto";
+    equal(grid.offsetHeight, 916, "all intrinsic tracks");
+
+    grid.innerHTML = "<div></div><article><i></i><i></i></article><div></div><article><i></i><i></i></article>";
+    equal(grid.offsetHeight, 122, "sibling subgrids");
+    const first = grid.querySelector("article");
+    first.style.paddingBlock = "13px";
+    equal(grid.offsetHeight, 142, "independent subgrid insets");
+    equal(grid.lastElementChild.offsetHeight, 40, "later sibling");
+    grid.prepend(grid.lastElementChild);
+    equal(grid.offsetHeight, 142, "moved subgrid");
+    first.remove();
+    equal(grid.offsetHeight, 82, "removed subgrid");
+
+    document.title = "PASS";
+} catch (error) {
+    document.title = "FAIL " + error.message;
+}
+</script>

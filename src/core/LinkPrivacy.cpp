@@ -256,7 +256,7 @@ size_t RemoveParameters(std::string& url, const std::vector<std::string>& names)
         for (const auto& name : names) {
             if (!name.empty() && name.back() == '*') {
                 const std::string_view prefix(name.data(), name.size() - 1);
-                if (key.substr(0, prefix.size()) == prefix) return true;
+                if (key.starts_with(prefix) || decoded.starts_with(prefix)) return true;
             } else if (key == name || decoded == name)
                 return true;
         }

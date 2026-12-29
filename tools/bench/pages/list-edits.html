@@ -1,0 +1,44 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>List marker updates</title>
+<h1>List marker updates</h1>
+<p>Median time to move 600 items to a fragment and back, in milliseconds
+over nine runs after warmup. The second time includes reading the new style.</p>
+<pre>Running…</pre>
+<style id="sheet"></style>
+<ol></ol>
+<script>
+"use strict";
+const list = document.querySelector("ol");
+document.querySelector("#sheet").textContent = "@counter-style single {system:cyclic;symbols:'*'} @counter-style alternating {system:cyclic;symbols:'*' '+'}";
+const results = [];
+const cases = ["disc", "square", "single", "alternating", "decimal", "none"];
+function median(times) {
+    return times.sort((a, b) => a - b)[4].toFixed(2);
+}
+for (const name of cases) {
+    list.style.listStyleType = name;
+    list.innerHTML = "<li><span>Item</span></li>".repeat(600);
+    void list.offsetHeight;
+    const mutation = [], total = [];
+    for (let i = 0; i < 10; ++i) {
+        const fragment = document.createDocumentFragment();
+        const start = performance.now();
+        while (list.firstChild)
+            fragment.append(list.firstChild);
+        list.append(fragment);
+        const moved = performance.now();
+        const last = list.lastElementChild;
+        const type = getComputedStyle(last).listStyleType;
+        const end = performance.now();
+        if (type !== name)
+            throw new Error("Unexpected marker in " + name);
+        if (i) {
+            mutation.push(moved - start);
+            total.push(end - start);
+        }
+    }
+    results.push([name, median(mutation), median(total)].join(" "));
+}
+document.querySelector("pre").textContent = results.join("\n");
+</script>

@@ -281,7 +281,7 @@ bool windowsAllows(const wchar_t* capability)
     return !denied(HKEY_LOCAL_MACHINE, store) && !denied(HKEY_CURRENT_USER, store) && !denied(HKEY_CURRENT_USER, store + L"\\NonPackaged");
 }
 
-void Tab::configureCapture(WKPageUIClientV13& ui)
+void Tab::configureCapture(WKPageUIClientV16& ui)
 {
     ui.decidePolicyForUserMediaPermissionRequest = [](WKPageRef, WKFrameRef, WKSecurityOriginRef, WKSecurityOriginRef topOrigin,
         WKUserMediaPermissionRequestRef request, const void* info) {

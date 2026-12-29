@@ -136,6 +136,26 @@ function(engine_fixture name script)
     set_tests_properties(engine_fixture_${name} PROPERTIES FIXTURES_SETUP ${name})
 endfunction()
 
+add_executable(engine_canvas_display_tests ${SUMMIT}/tests/EngineCanvasDisplayPixels.cpp)
+target_include_directories(engine_canvas_display_tests PRIVATE ${CMAKE_SOURCE_DIR} ${WEBKIT}/Source/WebCore/platform/graphics)
+add_test(NAME engine_canvas_display COMMAND engine_canvas_display_tests)
+
+add_executable(engine_worker_webgl_tests ${SUMMIT}/tests/EngineWorkerWebGLFrames.cpp)
+target_include_directories(engine_worker_webgl_tests PRIVATE ${CMAKE_SOURCE_DIR} ${WEBKIT}/Source/WebKit/GPUProcess/graphics)
+add_test(NAME engine_worker_webgl COMMAND engine_worker_webgl_tests)
+
+add_executable(engine_canvas_noise_tests ${SUMMIT}/tests/EngineCanvasNoisePixels.cpp)
+target_include_directories(engine_canvas_noise_tests PRIVATE ${CMAKE_SOURCE_DIR} ${WEBKIT}/Source/WebCore/html)
+add_test(NAME engine_canvas_noise COMMAND engine_canvas_noise_tests)
+
+add_executable(engine_readback_rows_tests ${SUMMIT}/tests/EngineReadbackRows.cpp)
+target_include_directories(engine_readback_rows_tests PRIVATE ${CMAKE_SOURCE_DIR} ${WEBKIT}/Source/WebKit/Shared/haiku)
+add_test(NAME engine_readback_rows COMMAND engine_readback_rows_tests)
+
+add_executable(engine_tile_upload_tests ${SUMMIT}/tests/EngineTileUpload.cpp)
+target_include_directories(engine_tile_upload_tests PRIVATE ${CMAKE_SOURCE_DIR} ${WEBKIT}/Source/WebCore/platform/graphics/texmap/coordinated)
+add_test(NAME engine_tile_upload COMMAND engine_tile_upload_tests)
+
 add_executable(engine_playback_quality_tests ${SUMMIT}/tests/EnginePlaybackQuality.cpp)
 add_test(NAME engine_playback_quality COMMAND engine_playback_quality_tests)
 
@@ -145,6 +165,10 @@ add_test(NAME engine_mdns COMMAND engine_mdns_tests)
 add_executable(engine_footprint_tests ${SUMMIT}/tests/EngineFootprintPolicy.cpp)
 target_include_directories(engine_footprint_tests PRIVATE ${WTF})
 add_test(NAME engine_footprint COMMAND engine_footprint_tests)
+
+# Windows' protected samples (PlayReady), a header without Windows types.
+engine_test(protected_samples ProtectedSamplesTests engine_media)
+target_include_directories(engine_protected_samples_tests PRIVATE ${SUMMIT}/engine/windows/platform)
 
 engine_fixture(dash bench/dash-fixture.py --generate-only --directory ${FIXTURES}/dash)
 engine_fixture(eme bench/eme-fixture.py --schemes --packager ${ENGINE_SOURCES}/packager
@@ -187,12 +211,12 @@ add_test(NAME engine_mpegts_parser COMMAND ${Python3_EXECUTABLE} ${SUMMIT}/tools
     --engine ${WEBKIT} --output ${FIXTURES}/mpegts --headers /usr)
 
 add_executable(engine_fuzz_corpus_tests ${SUMMIT}/tests/fuzz/FuzzCorpusTests.cpp EngineFuzzTargets.cpp)
-target_include_directories(engine_fuzz_corpus_tests PRIVATE ${SUMMIT}/tests/fuzz)
+target_include_directories(engine_fuzz_corpus_tests PRIVATE ${SUMMIT}/tests/fuzz ${SUMMIT}/engine/windows/platform)
 target_link_libraries(engine_fuzz_corpus_tests PRIVATE engine_media engine_bluetooth engine_brotli engine_crx)
 add_test(NAME engine_fuzz_corpus COMMAND engine_fuzz_corpus_tests ${CMAKE_SOURCE_DIR}/corpus)
 if(SUMMIT_FUZZ)
     add_executable(engine_fuzz ${SUMMIT}/tests/fuzz/LibFuzzer.cpp EngineFuzzTargets.cpp)
-    target_include_directories(engine_fuzz PRIVATE ${SUMMIT}/tests/fuzz)
+    target_include_directories(engine_fuzz PRIVATE ${SUMMIT}/tests/fuzz ${SUMMIT}/engine/windows/platform)
     target_link_libraries(engine_fuzz PRIVATE engine_media engine_bluetooth engine_brotli engine_crx)
     target_link_options(engine_fuzz PRIVATE -fsanitize=fuzzer)
 endif()

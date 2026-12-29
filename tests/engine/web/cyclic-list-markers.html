@@ -1,0 +1,40 @@
+<!doctype html>
+<style>
+body { font: 20px/24px monospace }
+ol { margin: 0; padding-left: 100px }
+@counter-style bullet { system: cyclic; symbols: "x"; prefix: "["; suffix: "] " }
+@counter-style limited { system: cyclic; symbols: "y"; range: 2 3 }
+@counter-style alternating { system: cyclic; symbols: "a" "b" }
+.bullet { list-style-type: bullet }
+.disc { list-style-type: disc }
+.limited { list-style-type: limited }
+.alternating { list-style-type: alternating }
+.generated li::before { content: counter(list-item) " " }
+</style>
+<ol start="-2" id="forward">
+    <li class="bullet">negative</li>
+    <li class="disc">bullet</li>
+    <li class="limited">fallback</li>
+    <li>numbered</li>
+    <li class="alternating">two symbols</li>
+</ol>
+<ol reversed class="generated">
+    <li class="disc">first</li>
+    <li id="remove">removed</li>
+    <li class="bullet">second</li>
+    <li>third</li>
+</ol>
+<ol>
+    <li class="bullet" value="7">seven</li>
+    <li class="disc" id="swap">eight</li>
+    <li>nine</li>
+</ol>
+<script>
+void document.body.offsetTop;
+document.getElementById("remove").remove();
+document.getElementById("swap").className = "";
+const extra = document.createElement("li");
+extra.className = "bullet";
+extra.textContent = "inserted";
+document.getElementById("forward").prepend(extra);
+</script>

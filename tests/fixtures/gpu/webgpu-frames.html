@@ -1,0 +1,161 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Starting WebGPU</title>
+<style>
+body { margin: 0; background: black; color: white; font: 14px system-ui }
+section { display: flex; flex-wrap: wrap; width: 768px }
+canvas { width: 256px; height: 128px }
+</style>
+<section></section>
+<button disabled>Next frame</button>
+<pre></pre>
+<script>
+// Serve over HTTPS or from localhost with SUMMIT_WEBGPU=1. Exercise all
+// three formats with and without transparency. Odd widths force padding
+// in the copy to the mapped buffer. The top and bottom bands differ.
+const button = document.querySelector('button');
+const formats = ['bgra8unorm', 'rgba8unorm', 'rgba16float'];
+const colors = [[1,0,0], [0,1,0], [0,0,1], [1,1,0], [0,1,1], [1,0,1]];
+const state = window.gpuFrames = { phase: -1, checks: 0, lost: 0, errors: [] };
+const sample = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+const contexts = [];
+// With ?mixed, show a WebGL row too. The two APIs must have distinct
+// frame lookups even when they use the same numbers for their objects.
+const webGL = [];
+state.webGLRestored = 0;
+let device;
+function report(title) {
+    document.querySelector('pre').textContent = JSON.stringify(state, null, 2);
+    document.title = state.errors.length ? 'FAIL' : title;
+}
+function fail(error) {
+    state.errors.push(String(error));
+    button.disabled = true;
+    report('FAIL');
+}
+function readyAfterLoss() {
+    if (device || state.webGLRestored !== webGL.length)
+        return;
+    button.disabled = false;
+    report('Lost');
+}
+function drawGL(gl, index, phase) {
+    const color = colors[(index + phase + 3) % colors.length];
+    gl.clearColor(...color, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    // A non-preserved drawing buffer is readable only before presentation.
+    sample.clearRect(0, 0, 300, 150);
+    sample.drawImage(gl.canvas, 0, 0);
+    const pixel = sample.getImageData(123, 70, 1, 1).data;
+    const expected = [...color, 1].map(c => 255 * c);
+    if (pixel.some((channel, i) => channel !== expected[i]))
+        throw new Error('WebGL ' + index + ' expected ' + expected + ' got ' + pixel);
+    ++state.checks;
+}
+function upload(ctx, index, phase) {
+    const format = formats[index % 3];
+    const transparent = index >= 3;
+    const half = format === 'rgba16float';
+    const width = ctx.canvas.width = 251 + 2 * ((index + phase) % 5);
+    const height = ctx.canvas.height = 123 + 2 * (phase % 3);
+    ctx.configure({ device, format, alphaMode: transparent ? 'premultiplied' : 'opaque',
+        usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_DST });
+    const data = new (half ? Uint16Array : Uint8Array)(width * height * 4);
+    const unit = half ? (transparent ? 0x3800 : 0x3c00) : (transparent ? 128 : 255);
+    for (let y = 0; y < height; ++y) {
+        const [r, g, b] = colors[(index + phase + (y < height / 2 ? 0 : 1)) % colors.length];
+        for (let x = 0, offset = y * width * 4; x < width; ++x, offset += 4) {
+            data[offset] = (index % 3 ? r : b) * unit;
+            data[offset + 1] = g * unit;
+            data[offset + 2] = (index % 3 ? b : r) * unit;
+            // An opaque canvas must ignore the zero alpha from the page.
+            data[offset + 3] = transparent ? unit : 0;
+        }
+    }
+    const texture = ctx.getCurrentTexture();
+    device.queue.writeTexture({ texture }, data, { bytesPerRow: width * (half ? 8 : 4) }, [width, height]);
+}
+function verify(ctx, index, phase) {
+    sample.clearRect(0, 0, 300, 150);
+    sample.drawImage(ctx.canvas, 0, 0);
+    for (const [band, y] of [31, 96].entries()) {
+        const expected = colors[(index + phase + band) % colors.length].map(c => 255 * c);
+        expected.push(index >= 3 ? 128 : 255);
+        for (const x of [0, 126, ctx.canvas.width - 1]) {
+            const pixel = sample.getImageData(x, y, 1, 1).data;
+            if (pixel.some((v, i) => Math.abs(v - expected[i]) > 1))
+                throw new Error('Phase ' + phase + ' canvas ' + index + ' at ' + x + ',' + y
+                    + ' expected ' + expected + ' got ' + pixel);
+            ++state.checks;
+        }
+    }
+}
+async function draw(phase) {
+    button.disabled = true;
+    report('Drawing');
+    if (!device) {
+        const adapter = await navigator.gpu.requestAdapter();
+        if (!adapter)
+            throw new Error('No WebGPU adapter');
+        const current = device = await adapter.requestDevice();
+        current.addEventListener('uncapturederror', event => fail(event.error.message));
+        current.lost.then(info => {
+            if (current !== device)
+                return;
+            device = null;
+            ++state.lost;
+            readyAfterLoss();
+        });
+    }
+    for (const [index, gl] of webGL.entries())
+        drawGL(gl, index, phase);
+    device.pushErrorScope('validation');
+    for (const [index, ctx] of contexts.entries())
+        upload(ctx, index, phase);
+    await device.queue.onSubmittedWorkDone();
+    const error = await device.popErrorScope();
+    if (error)
+        throw error;
+    await frame();
+    await frame();
+    for (const [index, ctx] of contexts.entries())
+        verify(ctx, index, phase);
+    state.phase = phase;
+    button.disabled = false;
+    report('Frame ' + phase);
+}
+try {
+    for (let i = 0; i < 6; ++i) {
+        const canvas = document.createElement('canvas');
+        document.querySelector('section').appendChild(canvas);
+        const ctx = canvas.getContext('webgpu');
+        if (!ctx)
+            throw new Error('No WebGPU context');
+        contexts.push(ctx);
+    }
+    if (new URLSearchParams(location.search).has('mixed')) {
+        for (let i = 0; i < 3; ++i) {
+            const canvas = document.createElement('canvas');
+            canvas.width = 256;
+            canvas.height = 128;
+            document.querySelector('section').appendChild(canvas);
+            canvas.addEventListener('webglcontextlost', event => event.preventDefault());
+            canvas.addEventListener('webglcontextrestored', () => {
+                ++state.webGLRestored;
+                readyAfterLoss();
+            });
+            const gl = canvas.getContext(i ? 'webgl2' : 'webgl', {
+                alpha: i !== 1, preserveDrawingBuffer: i === 1
+            });
+            if (!gl)
+                throw new Error('No WebGL context');
+            webGL.push(gl);
+        }
+    }
+    button.onclick = () => draw(device ? state.phase + 1 : 0).catch(fail);
+    draw(0).catch(fail);
+} catch (error) {
+    fail(error);
+}
+</script>

@@ -1,0 +1,47 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Starting</title>
+<style>
+body { margin: 0; background: #123; }
+canvas { display: block; will-change: transform; }
+</style>
+<canvas width="864" height="512"></canvas>
+<button disabled>Next frame</button>
+<script>
+const canvas = document.querySelector('canvas');
+const button = document.querySelector('button');
+const context = canvas.getContext('2d', {willReadFrequently: true});
+const colors = ['red', 'lime', 'blue', 'yellow'];
+const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+let phase = 0;
+function paint(n) {
+    context.clearRect(0, 0, canvas.width, canvas.height);
+    for (let i = 0; i < 6; i++) {
+        context.fillStyle = colors[(n + i) % 4];
+        context.fillRect(96 * ((i * 7 + n) % 9), 64 * ((i + n) % 8), 72, 48);
+    }
+}
+let running = false;
+let count = 0;
+function animate() {
+    if (!running)
+        return;
+    paint(count++);
+    requestAnimationFrame(animate);
+}
+async function draw() {
+    button.disabled = true;
+    document.title = 'Drawing';
+    for (let i = 0; i < 15; ++i) {
+        paint(i + phase);
+        await frame();
+    }
+    paint(phase);
+    await frame();
+    await frame();
+    document.title = 'Clear ' + phase;
+    button.disabled = false;
+}
+button.onclick = () => { ++phase; draw(); };
+draw();
+</script>

@@ -115,8 +115,11 @@ when the proxy or the network changes (`engine/windows/connections.patch`,
   session of their own that ends with the last Tor window. The **Tor** button
   beside the tabs shows the connection and has **New Tor circuits**, **End
   Tor session** and the bridges. Onion addresses open only in Tor windows.
-* A page that asks for Widevine, PlayReady or FairPlay gets a notice that
-  Summit for Windows can't play DRM-protected video ([details](encrypted-media.md#windows-608)).
+* Protected video plays with [Windows' own PlayReady](windows-playready.md),
+  once you allow it for the site, where the service offers PlayReady to
+  Summit. A page that asks for Widevine or FairPlay gets a notice that
+  Summit for Windows doesn't have them. Tor windows, and windows behind a
+  proxy, play no protected video.
 * A page can ask for your camera, microphone or screen and make WebRTC
   calls ([details](webrtc.md#windows-606)). Summit asks first, and you can
   remember the answer for the site, except in private windows. A screen or
@@ -149,7 +152,7 @@ This is a native Win32 shell around the same pinned WebKit revision as the
 other Summit builds. It shares profile handling, address parsing, search,
 history, bookmarks, filter lists, update verification and other browser
 logic in [src/core](../src/core). Features in the main README describe the
-other ports too. Protected video requiring a DRM module is unavailable in
+other ports too. Protected video requiring Widevine or FairPlay is unavailable in
 this preview. [WebCodecs](webcodecs.md) and [MediaRecorder](webrtc.md#mediarecorder)
 write H.264 with Windows' own encoder, and MediaRecorder AAC too.
 
@@ -3119,6 +3122,29 @@ For a single 125% display use `--scales 125`. Add `--resize` only when
 also testing narrowing and restoring the window. Record audio sync and
 the Video Decode counter separately.
 
+For #1342, start the test profile with an empty tab and keep it open.
+Use the PID of that Summit window's main process. In a separate Windows
+PowerShell window, start the sampler, wait for three samples, play the
+clip, then close just the video tab and collect at least three more.
+Save the probe JSONL, the decoder name from the player trace, display
+inventory, times of the moves and tab close, and audible sync observations
+with the CSV. Record the test profile's PID separately from any other
+Summit session.
+
+```powershell
+.\tests\windows\VideoDecode.ps1 -BrowserId $testBrowser.Id -Seconds 30 |
+    Export-Csv -NoTypeInformation -Path monitors-file.csv
+```
+
+The counter path uses English Windows names. The interval is approximately
+one second plus query time. The sampler checks for new child processes and
+engines each time. Compare the same adapter and engine over time. Status
+0 or 1 with a numeric value is a reading. A missing instance or unavailable
+sample cannot establish zero utilisation. In a standalone control, starting
+a D3D11VA decoder under an already sampled process produced 23.8–26.0%
+on one decode engine. Its counters disappeared when the decoder exited.
+The browser tab-close test still needs a physical two-display session.
+
 #### Display adapters and decoder selection
 
 Copy **DecoderBench.exe** from `$SUMMIT_WINDOWS_ROOT/app` to a test directory
@@ -3351,6 +3377,50 @@ teardown was invalid. This measures the standalone decoder. Browser
 frame loss, seeking, canvas reads, resizing, sound sync, activity after
 closing the video and 125% and multiple-display presentation still need
 a browser session on the physical output.
+
+##### Full-size D3D11VA readback (#1343)
+
+On 29 December the same physical Intel UHD 8086:46d1 (31.0.101.4502,
+3840×2160 at 200%) ran the 180-frame H.264 2160p60 clip twice per mode.
+Full-size NV12 conversion now reads a CPU-readable D3D11 staging texture
+directly into the BGRA image. This saves an intermediate copy of both
+planes. The first automatic pass used 411,788 KiB private working set
+versus 423,256 KiB before. Reduced paint that keeps the original planes,
+P010 and the composited video path keep their existing handling.
+
+| DecoderBench, first / reopen | Readback + conversion (ms/frame) | Frames/s | CPU (s) | First frame (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Automatic before | 35.2 / 34.7 | 27.5 / 27.9 | 1.859 / 1.703 | 238 / 127 |
+| Automatic after | 35.2 / 33.6 | 27.6 / 28.9 | 1.719 / 1.656 | 155 / 92 |
+| Forced D3D11VA before | 34.8 / 32.5 | 27.9 / 29.7 | 1.938 / 1.656 | 175 / 132 |
+| Forced D3D11VA after | 31.9 / 32.0 | 30.3 / 30.3 | 1.656 / 1.672 | 153 / 92 |
+| Software before | 9.3 / 8.9 | 96.6 / 104.5 | 5.562 / 5.547 | 69 / 56 |
+| Software after | 9.0 / 9.0 | 104.3 / 104.0 | 5.547 / 5.734 | 58 / 58 |
+
+Automatic selected D3D11VA. All passes gave 570095576. In the four direct
+passes submission averaged 0.009–0.010 ms/frame, blocking `Map` 22.5–25.3 ms
+and libyuv 8.9–9.9 ms. For a separate diagnostic build, bracket
+`CopySubresourceRegion` with D3D11 timestamp queries inside one disjoint
+query per frame. Read them after unmapping, discarding disjoint samples.
+All 180 samples per pass were valid. GPU intervals averaged 15.17 / 14.83 ms
+automatic and 14.19 / 15.61 ms forced, within CPU waits of 24.26 / 23.65
+and 22.72 / 24.92 ms respectively. The wait includes the transfer and
+queued work such as decoding. Adding the GPU interval again double counts it.
+An earlier direct run gave 30.1 / 33.7 ms automatic and 33.9 / 34.5 ms
+forced overall. The timing varies and still exceeds 16.7 ms.
+
+Run `DecoderBench.exe clip.mp4 D3D11VA --verify --repeat` separately
+from timing. It compares every BGRA byte with the retained-plane path
+from the same decoded surface. Both passes matched on H.264 2160p and
+1080p, HEVC 1080p and HEVC Main 10 2160p (1,380 direct NV12 frames
+and 180 Main 10 controls). The earlier Main 10 GPU/software checksum
+difference and AV1 software fallback reproduced. Forced AV1 returned 8.
+
+The player translation unit compiled. These numbers cover DecoderBench
+only. Reopening the decoder does not exercise browser seeking. Browser
+startup, CPU, displayed drops, canvas, seek and A/V sync still need a
+physical test-profile run. On this visit only one output was attached,
+there was no audio output and an existing Summit session was left running.
 
 ##### Other decoder and scaling benchmarks
 

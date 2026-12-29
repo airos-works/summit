@@ -67,7 +67,7 @@ bool decide(Tab& tab, const std::string& site, const std::string& embedded)
 }
 }
 
-void Tab::configureStorageAccess(WKPageUIClientV13& ui)
+void Tab::configureStorageAccess(WKPageUIClientV16& ui)
 {
     ui.requestStorageAccessConfirm = [](WKPageRef, WKFrameRef, WKStringRef requesting, WKStringRef current,
         WKPageRequestStorageAccessConfirmResultListenerRef listener, const void* info) {

@@ -89,6 +89,14 @@ int main(int argc, char** argv)
         "Copy Clean Link: Spotify si");
     Expect(rules.CleanForSharing("https://blog.example/post?utm_source=tw&utm_medium=social&page=2")
         == "https://blog.example/post?page=2", "Copy Clean Link: utm_*");
+    const auto encoded = "https://blog.example/?%75tm_source=tw&id=a%26b&utm%5Fmedium=ad&%2575tm_id=1#utm_source";
+    for (const Rules* lists : { static_cast<const Rules*>(&rules), static_cast<const Rules*>(nullptr) })
+        Expect(ForSharing(lists, encoded) == "https://blog.example/?id=a%26b&%2575tm_id=1#utm_source",
+            "Copy Clean Link matches encoded prefixes once and preserves values and fragments");
+    Rules wildcard;
+    Expect(wildcard.AddQueryFilter(R"([{"include":["*://*/*"],"params":["track_*"]}])"), "wildcard navigation rule");
+    ExpectEqual(wildcard.CleanNavigation("https://shop.example/?track%5fid=x&sku=1&%74rack_id=y", "https://other.example/"),
+        std::string("https://shop.example/?sku=1"), "encoded wildcard names on cross-site navigation");
     Expect(rules.CleanForSharing("https://www.youtube.com/watch?v=x&si=abc") == "https://www.youtube.com/watch?v=x",
         "Copy Clean Link: YouTube si (navigation list)");
     Expect(rules.CleanForSharing("about:blank") == "about:blank", "Copy Clean Link: other schemes untouched");

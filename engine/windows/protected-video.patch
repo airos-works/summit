@@ -1,0 +1,1595 @@
+diff --git a/Source/WebCore/Modules/encryptedmedia/CDM.cpp b/Source/WebCore/Modules/encryptedmedia/CDM.cpp
+index 16b20ac6a9..6b2fbda219 100644
+--- a/Source/WebCore/Modules/encryptedmedia/CDM.cpp
++++ b/Source/WebCore/Modules/encryptedmedia/CDM.cpp
+@@ -102,7 +102,7 @@ void CDM::getSupportedConfiguration(MediaKeySystemConfiguration&& candidateConfi
+ 
+     RefPtr page = document->page();
+     auto access = CDMPrivate::LocalStorageAccess::Allowed;
+-#if USE(SUMMIT) && OS(ANDROID)
++#if USE(SUMMIT) && (OS(ANDROID) || PLATFORM(WIN))
+     // A private window has an identity and a store of its own, which go with
+     // it. Refusing there would tell every page that the window is private.
+     bool isEphemeral = !page;
+diff --git a/Source/WebCore/Modules/encryptedmedia/MediaKeySystemAccess.cpp b/Source/WebCore/Modules/encryptedmedia/MediaKeySystemAccess.cpp
+index 093bb9e5a1..61e44c6a5d 100644
+--- a/Source/WebCore/Modules/encryptedmedia/MediaKeySystemAccess.cpp
++++ b/Source/WebCore/Modules/encryptedmedia/MediaKeySystemAccess.cpp
+@@ -38,9 +38,12 @@
+ #include "JSDOMConvertInterface.h"
+ #include "JSDOMPromiseDeferred.h"
+ #include "JSMediaKeys.h"
+-#if USE(SUMMIT) && OS(ANDROID)
++#if USE(SUMMIT) && (OS(ANDROID) || PLATFORM(WIN))
+ #include "MediaKeySystemRequest.h"
+ #endif
++#if USE(SUMMIT) && PLATFORM(WIN)
++#include "CDMPlayReadyWin.h"
++#endif
+ #include "MediaKeys.h"
+ #include "MediaKeysRequirement.h"
+ #include <JavaScriptCore/HeapCellInlines.h>
+@@ -69,10 +72,15 @@ void MediaKeySystemAccess::createMediaKeys(Document& document, Ref<DeferredPromi
+     // https://w3c.github.io/encrypted-media/#dom-mediakeysystemaccess-createmediakeys
+     // W3C Editor's Draft 09 November 2016
+ 
+-#if USE(SUMMIT) && OS(ANDROID)
++#if USE(SUMMIT) && (OS(ANDROID) || PLATFORM(WIN))
++#if PLATFORM(WIN)
++    bool asks = isPlayReadyWin(m_keySystem);
++#else
++    bool asks = m_keySystem == "com.widevine.alpha"_s;
++#endif
+     // requestMediaKeySystemAccess() asked nobody. With the person's answer comes
+     // the value that keeps this site's identity apart from other sites'.
+-    if (m_keySystem == "com.widevine.alpha"_s && m_implementation->mediaKeysHashSalt().isEmpty()) {
++    if (asks && m_implementation->mediaKeysHashSalt().isEmpty()) {
+         auto request = MediaKeySystemRequest::create(document, m_keySystem, WTF::move(promise));
+         request->setAllowCallback([weakDocument = WeakPtr<Document, WeakPtrImplWithEventTargetData> { document }, keySystem = m_keySystem, configuration = *m_configuration](String&& mediaKeysHashSalt, RefPtr<DeferredPromise>&& promise) mutable {
+             RefPtr document = weakDocument.get();
+diff --git a/Source/WebCore/Modules/encryptedmedia/NavigatorEME.cpp b/Source/WebCore/Modules/encryptedmedia/NavigatorEME.cpp
+index 397ae6f060..741bbd5825 100644
+--- a/Source/WebCore/Modules/encryptedmedia/NavigatorEME.cpp
++++ b/Source/WebCore/Modules/encryptedmedia/NavigatorEME.cpp
+@@ -36,6 +36,9 @@
+ #if USE(SUMMIT) && OS(ANDROID)
+ #include "CDMAndroid.h"
+ #endif
++#if USE(SUMMIT) && PLATFORM(WIN)
++#include "CDMPlayReadyWin.h"
++#endif
+ #include "Document.h"
+ #include "JSDOMConvertInterface.h"
+ #include "JSDOMPromiseDeferred.h"
+@@ -121,6 +124,18 @@ void NavigatorEME::requestMediaKeySystemAccess(Navigator& navigator, Document& d
+ #if USE(SUMMIT) && !PLATFORM(WIN)
+         if (RefPtr window = document.window())
+             window->keySystemRefusedSummit(keySystem);
++#elif USE(SUMMIT)
++        // The browser says why the video won't play. It hears of it with a
++        // request that can only be refused.
++        if (keySystem.length() <= 200) {
++            Ref request = MediaKeySystemRequest::create(document, keySystem, WTF::move(promise));
++            request->setAllowCallback([](String&&, RefPtr<DeferredPromise>&& promise) {
++                if (promise)
++                    promise->reject(ExceptionCode::NotSupportedError);
++            });
++            request->start();
++            return;
++        }
+ #endif
+         promise->reject(ExceptionCode::NotSupportedError);
+         return;
+@@ -142,6 +157,20 @@ void NavigatorEME::requestMediaKeySystemAccess(Navigator& navigator, Document& d
+         return;
+     }
+ #endif
++#if USE(SUMMIT) && PLATFORM(WIN)
++    if (isPlayReadyWin(keySystem)) {
++        // As on Android: nobody is asked yet, and nothing of PlayReady is loaded.
++        if (!canRequestPlayReadyWin(keySystem, supportedConfigurations)) {
++            promise->reject(ExceptionCode::NotSupportedError);
++            return;
++        }
++        document.postTask([promise = WTF::move(promise), keySystem, logger = WTF::move(logger), identifier = WTF::move(identifier), supportedConfigurations = WTF::move(supportedConfigurations)](ScriptExecutionContext& context) mutable {
++            auto& document = downcast<Document>(context);
++            tryNextSupportedConfiguration(document, CDM::create(document, keySystem, { }), WTF::move(supportedConfigurations), WTF::move(promise), WTF::move(logger), WTF::move(identifier));
++        });
++        return;
++    }
++#endif
+ 
+     auto request = MediaKeySystemRequest::create(document, keySystem, WTF::move(promise));
+     request->setAllowCallback([keySystem, supportedConfigurations = WTF::move(supportedConfigurations), weakDocument = WeakPtr { document }, logger = WTF::move(logger), identifier = WTF::move(identifier)](String&& mediaKeysHashSalt, RefPtr<DeferredPromise>&& promiseMoveIn) mutable {
+diff --git a/Source/WebCore/platform/encryptedmedia/CDMFactory.cpp b/Source/WebCore/platform/encryptedmedia/CDMFactory.cpp
+index ff98ce0f13..fd21e6ee10 100644
+--- a/Source/WebCore/platform/encryptedmedia/CDMFactory.cpp
++++ b/Source/WebCore/platform/encryptedmedia/CDMFactory.cpp
+@@ -33,6 +33,9 @@
+ #include "MediaStrategy.h"
+ #if OS(HAIKU)
+ #include "CDMClearKey.h"
++#elif USE(SUMMIT) && PLATFORM(WIN)
++#include "CDMClearKey.h"
++#include "CDMPlayReadyWin.h"
+ #endif
+ #include "PlatformStrategies.h"
+ #include <mutex>
+@@ -69,6 +72,9 @@ void CDMFactory::platformRegisterFactories(Vector<WeakRef<CDMFactory>>& factorie
+ {
+ #if OS(HAIKU)
+     factories.append(CDMFactoryClearKey::singleton());
++#elif USE(SUMMIT) && PLATFORM(WIN)
++    factories.append(CDMFactoryClearKey::singleton());
++    factories.append(playReadyFactoryWin());
+ #else
+     UNUSED_PARAM(factories);
+ #endif
+diff --git a/Source/WebCore/platform/encryptedmedia/CDMInstance.h b/Source/WebCore/platform/encryptedmedia/CDMInstance.h
+index a36cea71e8..b6ca37b3ee 100644
+--- a/Source/WebCore/platform/encryptedmedia/CDMInstance.h
++++ b/Source/WebCore/platform/encryptedmedia/CDMInstance.h
+@@ -104,6 +104,9 @@ public:
+ #if USE(SUMMIT) && OS(ANDROID)
+         Android,
+ #endif
++#if USE(SUMMIT) && PLATFORM(WIN)
++        PlayReady,
++#endif
+ #if ENABLE(THUNDER)
+         Thunder,
+ #endif
+diff --git a/Source/WebCore/platform/encryptedmedia/CDMProxy.cpp b/Source/WebCore/platform/encryptedmedia/CDMProxy.cpp
+index 7cd339c81b..55b517c1e8 100644
+--- a/Source/WebCore/platform/encryptedmedia/CDMProxy.cpp
++++ b/Source/WebCore/platform/encryptedmedia/CDMProxy.cpp
+@@ -80,7 +80,7 @@ RefPtr<CDMProxy> CDMProxyFactory::createCDMProxyForKeySystem(const String& keySy
+     return cdmProxy;
+ }
+ 
+-#if !USE(GSTREAMER) && !OS(HAIKU)
++#if !USE(GSTREAMER) && !OS(HAIKU) && !(USE(SUMMIT) && OS(WINDOWS)) // CDMProxyHaiku.cpp has them.
+ Vector<CDMProxyFactory*> CDMProxyFactory::platformRegisterFactories()
+ {
+     Vector<CDMProxyFactory*> factories;
+diff --git a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.cpp b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.cpp
+index cb3fe854ef..f8c5b2d2de 100644
+--- a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.cpp
++++ b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.cpp
+@@ -2687,6 +2687,10 @@ MediaPlayerPrivateHaikuMSE::~MediaPlayerPrivateHaikuMSE()
+ #if USE(SUMMIT) && PLATFORM(WIN)
+     m_videoIsComposited = false;
+     m_videoLayer = nullptr;
++#if ENABLE(ENCRYPTED_MEDIA)
++    if (m_protected)
++        m_protected->stop();
++#endif
+ #endif
+     m_playbackTimer.stop();
+     m_dash = nullptr;
+@@ -2717,6 +2721,15 @@ std::optional<bool> MediaPlayerPrivateHaikuMSE::isCrossOrigin(const SecurityOrig
+ #if ENABLE(ENCRYPTED_MEDIA)
+ void MediaPlayerPrivateHaikuMSE::cdmInstanceAttached(CDMInstance& instance)
+ {
++#if USE(SUMMIT) && PLATFORM(WIN)
++    if (is<CDMInstancePlayReadyWin>(instance)) {
++        if (m_cdmInstance.get() != &instance)
++            stopProtectedPlaybackWin();
++        m_cdmInstance = &instance;
++        startProtectedPlaybackWin();
++        return;
++    }
++#endif
+     if (instance.implementationType() != CDMInstance::ImplementationType::ClearKey) return;
+     m_cdmInstance = &instance;
+     auto& clearKey = downcast<CDMInstanceClearKey>(instance);
+@@ -2728,6 +2741,9 @@ void MediaPlayerPrivateHaikuMSE::cdmInstanceDetached(CDMInstance& instance)
+     if (m_cdmInstance.get() != &instance) return;
+     m_decryptionContext->setProxy(nullptr);
+     m_cdmInstance = nullptr;
++#if USE(SUMMIT) && PLATFORM(WIN)
++    stopProtectedPlaybackWin();
++#endif
+ }
+ 
+ void MediaPlayerPrivateHaikuMSE::attemptToDecryptWithInstance(CDMInstance& instance)
+@@ -2749,6 +2765,9 @@ void MediaPlayerPrivateHaikuMSE::initializationDataEncountered(std::vector<uint8
+ void MediaPlayerPrivateHaikuMSE::encryptionStateChanged()
+ {
+     bool waiting = (m_videoRenderer && m_videoRenderer->waitingForKey()) || (m_audioRenderer && m_audioRenderer->waitingForKey());
++#if USE(SUMMIT) && PLATFORM(WIN)
++    waiting |= m_protected && m_protected->waitingForKey();
++#endif
+     if (std::exchange(m_waitingForKey, waiting) != waiting) {
+         if (RefPtr player = m_player.get()) player->waitingForKeyChanged();
+     }
+@@ -2760,6 +2779,138 @@ void MediaPlayerPrivateHaikuMSE::encryptionStateChanged()
+ }
+ #endif
+ 
++#if USE(SUMMIT) && PLATFORM(WIN) && ENABLE(ENCRYPTED_MEDIA)
++void MediaPlayerPrivateHaikuMSE::encryptedTrackFoundWin()
++{
++    if (!m_protected)
++        startProtectedPlaybackWin();
++    else if (!m_protected->setEncrypted(encryptedTracksWin()))
++        restartProtectedPlaybackWin();
++}
++
++std::array<bool, 2> MediaPlayerPrivateHaikuMSE::encryptedTracksWin() const
++{
++    std::array<bool, 2> result { };
++    if (RefPtr mediaSource = m_mediaSourcePrivate) {
++        for (auto& buffer : mediaSource->sourceBuffers()) {
++            if (buffer->platformType() != MediaPlatformType::Haiku)
++                continue;
++            auto& haikuBuffer = static_cast<SourceBufferPrivateHaiku&>(buffer.get());
++            result[ProtectedPlaybackWin::Video] |= haikuBuffer.hasEncryptedVideoWin();
++            result[ProtectedPlaybackWin::Audio] |= haikuBuffer.hasEncryptedAudioWin();
++        }
++    }
++    return result;
++}
++
++void MediaPlayerPrivateHaikuMSE::restartProtectedPlaybackWin()
++{
++    stopProtectedPlaybackWin();
++    startProtectedPlaybackWin();
++    updatePlaybackState();
++}
++
++// Once the page has both named PlayReady and given an encrypted stream,
++// Windows' media engine takes over from the two renderers: only it may
++// decrypt, and it shows the pictures itself.
++void MediaPlayerPrivateHaikuMSE::startProtectedPlaybackWin()
++{
++    RefPtr instance = dynamicDowncast<CDMInstancePlayReadyWin>(m_cdmInstance.get());
++    if (m_protected || !instance || !m_mediaSourcePrivate)
++        return;
++    auto encrypted = encryptedTracksWin();
++    if (!encrypted[ProtectedPlaybackWin::Video] && !encrypted[ProtectedPlaybackWin::Audio])
++        return;
++    auto position = currentTime();
++    m_clock.stop();
++    m_videoRenderer = nullptr;
++    m_audioRenderer = nullptr;
++    m_hiddenVideoTimerHaiku.stop();
++    // The layer shows the ordinary renderer's pictures: a clear part before.
++    if (std::exchange(m_videoIsComposited, false)) {
++        if (RefPtr player = m_player.get())
++            player->renderingModeChanged();
++    }
++    m_videoLayer = nullptr;
++    m_protected = ProtectedPlaybackWin::create(instance->module(), position, {
++        [weakThis = WeakPtr { *this }] {
++            if (RefPtr protectedThis = weakThis.get())
++                protectedThis->protectedPlaybackChangedWin();
++        },
++        [weakThis = WeakPtr { *this }] {
++            if (RefPtr protectedThis = weakThis.get()) {
++                protectedThis->m_clock.stop();
++                protectedThis->decodingFailed();
++            }
++        } });
++    m_protected->setEncrypted(encrypted);
++    m_protected->setVolume(m_muted ? 0 : m_volume);
++    m_protected->setRate(rate());
++    MSE_TRACE("protected playback from %.3f\n", position.toDouble());
++    reenqueueAllWin();
++    encryptionStateChanged();
++}
++
++void MediaPlayerPrivateHaikuMSE::stopProtectedPlaybackWin()
++{
++    if (!m_protected)
++        return;
++    auto position = currentTime();
++    std::exchange(m_protected, nullptr)->stop();
++    m_clock.stop();
++    m_clock.set(toMicroseconds(position));
++    if (std::exchange(m_videoIsComposited, false)) {
++        if (RefPtr player = m_player.get())
++            player->renderingModeChanged();
++    }
++    m_videoLayer = nullptr;
++    // The samples wait in the ordinary renderers for another key.
++    reenqueueAllWin();
++    encryptionStateChanged();
++}
++
++void MediaPlayerPrivateHaikuMSE::reenqueueAllWin()
++{
++    if (RefPtr mediaSource = m_mediaSourcePrivate) {
++        for (auto& buffer : mediaSource->sourceBuffers()) {
++            if (buffer->platformType() == MediaPlatformType::Haiku)
++                static_cast<SourceBufferPrivateHaiku&>(buffer.get()).reenqueueAllWin();
++        }
++    }
++}
++
++void MediaPlayerPrivateHaikuMSE::protectedPlaybackChangedWin()
++{
++    RefPtr player = m_player.get();
++    if (!player || !m_protected)
++        return;
++    Ref protectedThis { *this };
++    if (auto size = FloatSize(m_protected->videoSize()); !size.isEmpty() && size != m_naturalSize) {
++        m_naturalSize = size;
++        player->sizeChanged();
++    }
++    if (m_protected && m_protected->videoID()) {
++        if (!m_videoLayer) {
++            m_videoLayer = makeUnique<VideoLayerWin>([this]() -> std::optional<SummitMedia::SharedPicture> {
++                if (!m_protected || !m_protected->videoID())
++                    return std::nullopt;
++                auto size = m_protected->videoSize();
++                return SummitMedia::SharedPicture { m_protected->videoID(), 0, size.width(), size.height(), true };
++            });
++        }
++        if (!std::exchange(m_videoIsComposited, true))
++            player->renderingModeChanged();
++        m_videoLayer->pictureChanged();
++    }
++    if (m_protected && m_protected->hasPicture() && !std::exchange(m_announcedFirstFrame, true)) {
++        if (hasVideo())
++            player->firstVideoFrameAvailable();
++        player->readyStateChanged();
++    }
++    encryptionStateChanged();
++}
++#endif
++
+ HaikuMSEVideoRenderer& MediaPlayerPrivateHaikuMSE::videoRenderer()
+ {
+     if (!m_videoRenderer)
+@@ -3063,6 +3214,10 @@ void MediaPlayerPrivateHaikuMSE::load(const URL&, const LoadOptions& options, Me
+     if (RefPtr mediaSourcePrivate = dynamicDowncast<MediaSourcePrivateHaiku>(client.mediaSourcePrivate())) {
+         mediaSourcePrivate->setPlayer(this);
+         m_mediaSourcePrivate = WTF::move(mediaSourcePrivate);
++#if USE(SUMMIT) && PLATFORM(WIN) && ENABLE(ENCRYPTED_MEDIA)
++        // Its source buffers can have protected streams already.
++        startProtectedPlaybackWin();
++#endif
+         client.reOpen();
+     } else
+         m_mediaSourcePrivate = MediaSourcePrivateHaiku::create(*this, client);
+@@ -3082,6 +3237,10 @@ void MediaPlayerPrivateHaikuMSE::cancelLoad()
+     m_clock.stop();
+     if (m_audioRenderer)
+         m_audioRenderer->setPlaying(false);
++#if USE(SUMMIT) && PLATFORM(WIN) && ENABLE(ENCRYPTED_MEDIA)
++    if (m_protected)
++        m_protected->setPlaying(false);
++#endif
+ }
+ 
+ #if USE(SUMMIT)
+@@ -3124,6 +3283,10 @@ void MediaPlayerPrivateHaikuMSE::setRateDouble(double requestedRate)
+     if (m_audioRenderer)
+         m_audioRenderer->playbackRateChanged();
+     m_clock.setRate(newRate);
++#if USE(SUMMIT) && PLATFORM(WIN) && ENABLE(ENCRYPTED_MEDIA)
++    if (m_protected)
++        m_protected->setRate(newRate);
++#endif
+     updatePlaybackState();
+ }
+ 
+@@ -3161,6 +3324,14 @@ MediaTime MediaPlayerPrivateHaikuMSE::currentTime() const
+         return m_pendingSeek->time;
+     auto time = fromMicroseconds(m_clock.now());
+     auto duration = this->duration();
++#if USE(SUMMIT) && PLATFORM(WIN) && ENABLE(ENCRYPTED_MEDIA)
++    if (m_protected) {
++        time = MediaTime::createWithDouble(m_protected->currentTime());
++        // The last sample may end a little before the stated duration.
++        if (m_protected->ended() && m_mediaSourcePrivate && m_mediaSourcePrivate->isEnded() && duration.isValid() && !duration.isIndefinite())
++            time = duration;
++    }
++#endif
+ #if USE(SUMMIT)
+     // HTML can observe the duration and pause playback before the next
+     // timer tick. Keep the decoder running until the last picture and
+@@ -3233,6 +3404,14 @@ Ref<MediaTimePromise> MediaPlayerPrivateHaikuMSE::seekToTarget(const SeekTarget&
+         RefPtr mediaSource = protectedThis->m_mediaSourcePrivate;
+         if (!mediaSource)
+             return;
++#if USE(SUMMIT) && PLATFORM(WIN) && ENABLE(ENCRYPTED_MEDIA)
++        if (protectedThis->m_protected && protectedThis->m_protected->leftOutTrack()) {
++            protectedThis->stopProtectedPlaybackWin();
++            protectedThis->startProtectedPlaybackWin();
++        }
++        if (protectedThis->m_protected)
++            protectedThis->m_protected->seek(seekTime);
++#endif
+         mediaSource->reenqueueMediaForTime(seekTime)->whenSettled(RunLoop::currentSingleton(), [weakThis, seekTime](auto&& result) {
+             RefPtr protectedThis = weakThis.get();
+             if (!protectedThis || !result)
+@@ -3378,7 +3557,15 @@ void MediaPlayerPrivateHaikuMSE::resolveSeekWhenShown(MediaTime seekTime, unsign
+     if (generation != m_seekGeneration || !m_seekPromise)
+         return;
+     // Give up waiting after a second in case no picture comes (no decoder).
+-    if (hasVideo() && m_videoRenderer && !m_videoRenderer->hasFrameSinceFlush() && !m_videoRenderer->isSuspendedHaiku() && MonotonicTime::now() - since < 1_s) {
++    bool waitsForPicture = false;
++#if USE(SUMMIT) && PLATFORM(WIN) && ENABLE(ENCRYPTED_MEDIA)
++    // Paused, no timer asks the engine.
++    if (m_protected) {
++        m_protected->update();
++        waitsForPicture = !m_protected->hasPicture() && !m_protected->waitingForKey() && MonotonicTime::now() - since < 5_s;
++    }
++#endif
++    if (waitsForPicture || (hasVideo() && m_videoRenderer && !m_videoRenderer->hasFrameSinceFlush() && !m_videoRenderer->isSuspendedHaiku() && MonotonicTime::now() - since < 1_s)) {
+         RunLoop::mainSingleton().dispatchAfter(10_ms, [weakThis = WeakPtr { *this }, seekTime, generation, since] {
+             if (RefPtr protectedThis = weakThis.get())
+                 protectedThis->resolveSeekWhenShown(seekTime, generation, since);
+@@ -3402,6 +3589,10 @@ void MediaPlayerPrivateHaikuMSE::setPreservesPitch(bool value)
+ void MediaPlayerPrivateHaikuMSE::setVolume(float volume)
+ {
+     m_volume = volume;
++#if USE(SUMMIT) && PLATFORM(WIN) && ENABLE(ENCRYPTED_MEDIA)
++    if (m_protected)
++        m_protected->setVolume(m_muted ? 0 : m_volume);
++#endif
+     if (m_audioRenderer)
+         m_audioRenderer->setVolume(volume);
+ }
+@@ -3409,6 +3600,10 @@ void MediaPlayerPrivateHaikuMSE::setVolume(float volume)
+ void MediaPlayerPrivateHaikuMSE::setMuted(bool muted)
+ {
+     m_muted = muted;
++#if USE(SUMMIT) && PLATFORM(WIN) && ENABLE(ENCRYPTED_MEDIA)
++    if (m_protected)
++        m_protected->setVolume(m_muted ? 0 : m_volume);
++#endif
+     if (m_audioRenderer)
+         m_audioRenderer->setMuted(muted);
+ }
+@@ -3547,6 +3742,13 @@ void MediaPlayerPrivateHaikuMSE::updatePlaybackState()
+             // can be made for the video.
+             bool preroll = run && hasVideo() && (!m_videoRenderer || (!m_videoRenderer->hasFrameSinceFlush() && !m_videoRenderer->isSuspendedHaiku()));
+             auto maximumWait = 1_s;
++#if USE(SUMMIT) && PLATFORM(WIN) && ENABLE(ENCRYPTED_MEDIA)
++            // Windows first starts its protected process.
++            if (m_protected) {
++                preroll = run && !m_protected->hasPicture();
++                maximumWait = 10_s;
++            }
++#endif
+ #if USE(SUMMIT) && PLATFORM(WIN)
+             // Prepare sound and picture concurrently. Allow extra time for
+             // a cold audio device only while actually opening it and only
+@@ -3595,6 +3797,15 @@ void MediaPlayerPrivateHaikuMSE::updatePlaybackState()
+ #if USE(SUMMIT) && PLATFORM(WIN)
+     if (m_videoRenderer)
+         m_videoRenderer->clockChanged();
++#if ENABLE(ENCRYPTED_MEDIA)
++    if (m_protected) {
++        // By now every source buffer has named its streams.
++        if (mediaSource && mediaSource->mediaPlayerReadyState() >= MediaPlayer::ReadyState::HaveMetadata)
++            m_protected->setTracks(hasVideo(), hasAudio());
++        m_protected->setPlaying(run);
++        m_protected->update();
++    }
++#endif
+ #endif
+ #if USE(SUMMIT) && PLATFORM(WIN)
+     if (m_audioRenderer)
+@@ -3722,6 +3933,14 @@ void MediaPlayerPrivateHaikuMSE::setPlatformLayerBufferProxy(Ref<CoordinatedPlat
+ 
+ void MediaPlayerPrivateHaikuMSE::paint(GraphicsContext& context, const FloatRect& rect)
+ {
++#if USE(SUMMIT) && PLATFORM(WIN) && ENABLE(ENCRYPTED_MEDIA)
++    // Nobody but Windows' compositor gets these pictures.
++    if (m_protected) {
++        if (!context.paintingDisabled())
++            context.fillRect(rect, Color::black);
++        return;
++    }
++#endif
+     if (context.paintingDisabled() || !m_videoRenderer)
+         return;
+ #if USE(SKIA)
+@@ -3779,6 +3998,24 @@ RefPtr<NativeImage> MediaPlayerPrivateHaikuMSE::nativeImageForCurrentTime()
+ 
+ std::optional<VideoFrameMetadata> MediaPlayerPrivateHaikuMSE::videoFrameMetadata()
+ {
++#if PLATFORM(WIN) && ENABLE(ENCRYPTED_MEDIA)
++    // The pictures stay in the media engine: their number, and the clock's time.
++    if (m_protected) {
++        unsigned shown = m_protected->framesShown();
++        auto size = m_protected->videoSize();
++        if (!shown || shown == m_lastMetadataFrames || size.isEmpty())
++            return std::nullopt;
++        m_lastMetadataFrames = shown;
++        VideoFrameMetadata metadata;
++        metadata.width = size.width();
++        metadata.height = size.height();
++        metadata.presentedFrames = shown;
++        metadata.mediaTime = m_protected->currentTime();
++        metadata.presentationTime = MonotonicTime::now().secondsSinceEpoch().seconds();
++        metadata.expectedDisplayTime = metadata.presentationTime;
++        return metadata;
++    }
++#endif
+     if (!m_videoRenderer)
+         return std::nullopt;
+     auto frame = m_videoRenderer->lastPresentedFrame();
+@@ -3832,6 +4069,16 @@ String MediaPlayerPrivateHaikuMSE::engineDescription() const
+         video->setInteger("unshownFrames"_s, m_videoRenderer->unshownFrames());
+         object->setObject("video"_s, WTF::move(video));
+     }
++#if USE(SUMMIT) && PLATFORM(WIN) && ENABLE(ENCRYPTED_MEDIA)
++    object->setBoolean("protected"_s, !!m_protected);
++    if (m_protected) {
++        auto video = JSON::Object::create();
++        video->setString("decoder"_s, "Media Foundation with PlayReady"_s);
++        video->setInteger("presentedFrames"_s, m_protected->framesShown());
++        video->setInteger("droppedFrames"_s, m_protected->framesDropped());
++        object->setObject("video"_s, WTF::move(video));
++    }
++#endif
+     object->setBoolean("audio"_s, !!m_audioRenderer);
+     object->setBoolean("muted"_s, m_muted);
+     object->setDouble("volume"_s, m_volume);
+@@ -3848,6 +4095,12 @@ std::optional<VideoPlaybackQualityMetrics> MediaPlayerPrivateHaikuMSE::videoPlay
+         return std::nullopt;
+     unsigned presented = m_videoRenderer ? m_videoRenderer->presentedFrames() : 0;
+     unsigned dropped = m_videoRenderer ? m_videoRenderer->droppedFrames() : 0;
++#if USE(SUMMIT) && PLATFORM(WIN) && ENABLE(ENCRYPTED_MEDIA)
++    if (m_protected) {
++        presented = m_protected->framesShown();
++        dropped = m_protected->framesDropped();
++    }
++#endif
+     return VideoPlaybackQualityMetrics {
+         presented + dropped,
+         dropped,
+@@ -4109,6 +4362,16 @@ void SourceBufferPrivateHaiku::didParseInitializationSegment(SummitMP4::InitSegm
+         player->initializationDataEncountered(WTF::move(init.protectionSystemHeaders));
+         for (auto& keyID : init.webmKeyIDs)
+             player->initializationDataEncountered(std::vector<uint8_t>(keyID.begin(), keyID.end()), "webm"_s);
++#if USE(SUMMIT) && PLATFORM(WIN)
++        for (auto& track : init.tracks) {
++            if (!track.encrypted)
++                continue;
++            m_hasEncryptedVideo = m_hasEncryptedVideo || track.kind == SummitMP4::TrackInfo::Kind::Video;
++            m_hasEncryptedAudio = m_hasEncryptedAudio || track.kind == SummitMP4::TrackInfo::Kind::Audio;
++        }
++        if (m_hasEncryptedVideo || m_hasEncryptedAudio)
++            player->encryptedTrackFoundWin();
++#endif
+     }
+ #endif
+ }
+@@ -4163,6 +4426,18 @@ void SourceBufferPrivateHaiku::reenqueueVideoHaiku()
+     });
+ }
+ 
++#if USE(SUMMIT) && PLATFORM(WIN)
++void SourceBufferPrivateHaiku::reenqueueAllWin()
++{
++    ensureOnDispatcher([protectedThis = Ref { *this }] {
++        for (auto track : { protectedThis->m_videoTrackID, protectedThis->m_audioTrackID }) {
++            if (track)
++                protectedThis->reenqueSamples(*track);
++        }
++    });
++}
++#endif
++
+ SourceBufferPrivateHaiku::Renderer SourceBufferPrivateHaiku::rendererForTrack(TrackID trackID) const
+ {
+     if (m_videoTrackID && *m_videoTrackID == trackID)
+@@ -4177,6 +4452,13 @@ void SourceBufferPrivateHaiku::flush(TrackID trackID)
+     RefPtr player = this->player();
+     if (!player)
+         return;
++#if USE(SUMMIT) && PLATFORM(WIN) && ENABLE(ENCRYPTED_MEDIA)
++    if (auto* playback = player->protectedPlayback(); playback && rendererForTrack(trackID) != Renderer::None) {
++        auto kind = rendererForTrack(trackID) == Renderer::Video ? ProtectedPlaybackWin::Video : ProtectedPlaybackWin::Audio;
++        playback->flush(kind);
++        return;
++    }
++#endif
+     switch (rendererForTrack(trackID)) {
+     case Renderer::Video:
+         player->videoRenderer().flush();
+@@ -4200,6 +4482,13 @@ void SourceBufferPrivateHaiku::enqueueSample(Ref<MediaSample>&& sample, TrackID
+     RefPtr player = this->player();
+     if (!player)
+         return;
++#if USE(SUMMIT) && PLATFORM(WIN) && ENABLE(ENCRYPTED_MEDIA)
++    if (auto* playback = player->protectedPlayback(); playback && rendererForTrack(trackID) != Renderer::None) {
++        auto kind = rendererForTrack(trackID) == Renderer::Video ? ProtectedPlaybackWin::Video : ProtectedPlaybackWin::Audio;
++        playback->enqueue(kind, static_cast<MediaSampleHaiku&>(sample.get()));
++        return;
++    }
++#endif
+     Ref haikuSample = static_cast<MediaSampleHaiku&>(sample.get());
+     switch (rendererForTrack(trackID)) {
+     case Renderer::Video:
+@@ -4218,6 +4507,13 @@ void SourceBufferPrivateHaiku::allSamplesInTrackEnqueued(TrackID trackID)
+     RefPtr player = this->player();
+     if (!player)
+         return;
++#if USE(SUMMIT) && PLATFORM(WIN) && ENABLE(ENCRYPTED_MEDIA)
++    if (auto* playback = player->protectedPlayback(); playback && rendererForTrack(trackID) != Renderer::None) {
++        auto kind = rendererForTrack(trackID) == Renderer::Video ? ProtectedPlaybackWin::Video : ProtectedPlaybackWin::Audio;
++        playback->setEndOfStream(kind);
++        return;
++    }
++#endif
+     switch (rendererForTrack(trackID)) {
+     case Renderer::Video:
+         player->videoRenderer().setEndOfStream();
+@@ -4235,6 +4531,12 @@ bool SourceBufferPrivateHaiku::isReadyForMoreSamples(TrackID trackID)
+     RefPtr player = this->player();
+     if (!player)
+         return false;
++#if USE(SUMMIT) && PLATFORM(WIN) && ENABLE(ENCRYPTED_MEDIA)
++    if (auto* playback = player->protectedPlayback(); playback && rendererForTrack(trackID) != Renderer::None) {
++        auto kind = rendererForTrack(trackID) == Renderer::Video ? ProtectedPlaybackWin::Video : ProtectedPlaybackWin::Audio;
++        return playback->isReadyForMore(kind);
++    }
++#endif
+     switch (rendererForTrack(trackID)) {
+     case Renderer::Video:
+         return player->videoRenderer().isReadyForMore();
+@@ -4251,6 +4553,16 @@ void SourceBufferPrivateHaiku::notifyClientWhenReadyForMoreSamples(TrackID track
+     RefPtr player = this->player();
+     if (!player)
+         return;
++#if USE(SUMMIT) && PLATFORM(WIN) && ENABLE(ENCRYPTED_MEDIA)
++    if (auto* playback = player->protectedPlayback(); playback && rendererForTrack(trackID) != Renderer::None) {
++        auto kind = rendererForTrack(trackID) == Renderer::Video ? ProtectedPlaybackWin::Video : ProtectedPlaybackWin::Audio;
++        playback->requestReadyNotification(kind, [weakThis = ThreadSafeWeakPtr { *this }, trackID] {
++            if (RefPtr protectedThis = weakThis.get())
++                protectedThis->rendererReadyForMoreSamples(trackID);
++        });
++        return;
++    }
++#endif
+     switch (rendererForTrack(trackID)) {
+     case Renderer::Video:
+         player->videoRenderer().requestReadyNotification(ThreadSafeWeakPtr { *this }, trackID);
+@@ -4285,9 +4597,9 @@ void SourceBufferPrivateHaiku::removedFromMediaSource()
+ {
+     if (RefPtr player = this->player()) {
+         if (m_videoTrackID)
+-            player->videoRenderer().flush();
++            flush(*m_videoTrackID);
+         if (m_audioTrackID)
+-            player->audioRenderer().flush();
++            flush(*m_audioTrackID);
+     }
+     SourceBufferPrivate::removedFromMediaSource();
+ }
+diff --git a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.h b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.h
+index 5b5a37ad4a..de9678b3db 100644
+--- a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.h
++++ b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.h
+@@ -48,6 +48,9 @@
+ #if USE(SUMMIT) && PLATFORM(WIN)
+ #include "ElementSoundWin.h"
+ #include "VideoLayerWin.h"
++#if ENABLE(ENCRYPTED_MEDIA)
++#include "ProtectedPlaybackWin.h"
++#endif
+ #endif
+ #include <atomic>
+ #include <memory>
+@@ -257,6 +260,12 @@ public:
+     // "cenc" (PSSH boxes) or "webm" (one key ID).
+     void initializationDataEncountered(std::vector<uint8_t>&&, ASCIILiteral initDataType = "cenc"_s);
+ #endif
++#if USE(SUMMIT) && PLATFORM(WIN) && ENABLE(ENCRYPTED_MEDIA)
++    // Protected streams that Windows plays with PlayReady, instead of the
++    // two renderers, or null.
++    ProtectedPlaybackWin* protectedPlayback() const { return m_protected.get(); }
++    void encryptedTrackFoundWin();
++#endif
+ 
+ #if !RELEASE_LOG_DISABLED
+     uint64_t mediaPlayerLogIdentifier();
+@@ -272,6 +281,15 @@ private:
+     Ref<HaikuCencDecryptionContext> m_decryptionContext;
+     RefPtr<CDMInstance> m_cdmInstance;
+     bool m_waitingForKey { false };
++#endif
++#if USE(SUMMIT) && PLATFORM(WIN) && ENABLE(ENCRYPTED_MEDIA)
++    void startProtectedPlaybackWin();
++    void stopProtectedPlaybackWin();
++    void protectedPlaybackChangedWin();
++    void reenqueueAllWin();
++    RefPtr<ProtectedPlaybackWin> m_protected;
++    std::array<bool, 2> encryptedTracksWin() const;
++    void restartProtectedPlaybackWin();
+ #endif
+     void load(const String&) final;
+     void load(const URL&, const LoadOptions&, MediaSourcePrivateClient&) final;
+@@ -459,10 +477,20 @@ public:
+     // The video track's samples again from the key frame before the current
+     // time, after the player stopped decoding them for a hidden page (#209).
+     void reenqueueVideoHaiku();
++#if USE(SUMMIT) && PLATFORM(WIN)
++    void reenqueueAllWin();
++    // Whether an initialization segment so far had a protected stream.
++    bool hasEncryptedVideoWin() const { return m_hasEncryptedVideo; }
++    bool hasEncryptedAudioWin() const { return m_hasEncryptedAudio; }
++#endif
+     bool requiresParserFlush() const final { return m_parserNeedsEndFlush; }
+ 
+ private:
+     SourceBufferPrivateHaiku(MediaSourcePrivateHaiku&, const MIMEType&);
++#if USE(SUMMIT) && PLATFORM(WIN)
++    std::atomic<bool> m_hasEncryptedVideo { false };
++    std::atomic<bool> m_hasEncryptedAudio { false };
++#endif
+     void configureParser(const MIMEType&);
+ 
+     Ref<MediaPromise> appendInternal(Ref<SharedBuffer>&&) final;
+diff --git a/Source/WebCore/storage/StorageUtilities.cpp b/Source/WebCore/storage/StorageUtilities.cpp
+index d410d651bb..2b772e856c 100644
+--- a/Source/WebCore/storage/StorageUtilities.cpp
++++ b/Source/WebCore/storage/StorageUtilities.cpp
+@@ -79,6 +79,21 @@ bool writeOriginToFile(const String& filePath, const ClientOrigin& origin)
+     return true;
+ }
+ 
++#if USE(SUMMIT) && PLATFORM(WIN)
++// An embedded player has a separate identity for each embedding site.
++// Keep the folder name short for Media Foundation and preserve first-party names.
++String mediaKeysDirectoryName(FileSystem::Salt salt, const ClientOrigin& origin)
++{
++    if (origin.topOrigin == origin.clientOrigin)
++        return encodeSecurityOriginForFileName(salt, origin.clientOrigin);
++    auto crypto = PAL::Crypto::CryptoDigest::create(PAL::Crypto::CryptoDigest::Algorithm::SHA_256);
++    auto pair = makeUTF8CString(makeString(origin.topOrigin.toString(), ' ', origin.clientOrigin.toString()));
++    crypto->addBytes(std::as_bytes(pair.span()));
++    crypto->addBytes(salt);
++    return base64URLEncodeToString(crypto->computeHash());
++}
++#endif
++
+ String encodeSecurityOriginForFileName(FileSystem::Salt salt, const SecurityOriginData& origin)
+ {
+     auto crypto = PAL::Crypto::CryptoDigest::create(PAL::Crypto::CryptoDigest::Algorithm::SHA_256);
+diff --git a/Source/WebCore/storage/StorageUtilities.h b/Source/WebCore/storage/StorageUtilities.h
+index 7f0e716a94..0541cbbb93 100644
+--- a/Source/WebCore/storage/StorageUtilities.h
++++ b/Source/WebCore/storage/StorageUtilities.h
+@@ -38,6 +38,9 @@ namespace StorageUtilities {
+ WEBCORE_EXPORT std::optional<ClientOrigin> readOriginFromFile(const String& path);
+ WEBCORE_EXPORT bool writeOriginToFile(const String& path, const ClientOrigin&);
+ WEBCORE_EXPORT String encodeSecurityOriginForFileName(FileSystem::Salt, const SecurityOriginData&);
++#if USE(SUMMIT) && PLATFORM(WIN)
++WEBCORE_EXPORT String mediaKeysDirectoryName(FileSystem::Salt, const ClientOrigin&);
++#endif
+ 
+ } // namespace StorageUtilities
+ } // namespace WebCore
+diff --git a/Source/WebKit/GPUProcess/graphics/wc/RemoteWCLayerTreeHost.cpp b/Source/WebKit/GPUProcess/graphics/wc/RemoteWCLayerTreeHost.cpp
+index ed58e3ed23..a2f8238315 100644
+--- a/Source/WebKit/GPUProcess/graphics/wc/RemoteWCLayerTreeHost.cpp
++++ b/Source/WebKit/GPUProcess/graphics/wc/RemoteWCLayerTreeHost.cpp
+@@ -105,14 +105,15 @@ uint64_t RemoteWCLayerTreeHost::messageSenderDestinationID() const
+ }
+ 
+ #if USE(SUMMIT)
+-void RemoteWCLayerTreeHost::update(WCUpdateInfo&& update, CompletionHandler<void(std::optional<WebKit::UpdateInfo>, bool needsFullUpdate, bool videoFailed)>&& completionHandler)
++void RemoteWCLayerTreeHost::update(WCUpdateInfo&& update, CompletionHandler<void(std::optional<WebKit::UpdateInfo>, bool needsFullUpdate, bool videoFailed, std::optional<ProtectedFrameWin>&&)>&& completionHandler)
+ {
+     remoteGraphicsStreamWorkQueue().dispatch([scene = m_scene.get(), update = WTF::move(update), completionHandler = WTF::move(completionHandler)]() mutable {
+         bool needsFullUpdate = false;
+         bool videoFailed = false;
+-        auto updateInfo = scene->update(WTF::move(update), needsFullUpdate, videoFailed);
+-        RunLoop::mainSingleton().dispatch([updateInfo = WTF::move(updateInfo), needsFullUpdate, videoFailed, completionHandler = WTF::move(completionHandler)]() mutable {
+-            completionHandler(WTF::move(updateInfo), needsFullUpdate, videoFailed);
++        std::optional<ProtectedFrameWin> protectedFrame;
++        auto updateInfo = scene->update(WTF::move(update), needsFullUpdate, videoFailed, protectedFrame);
++        RunLoop::mainSingleton().dispatch([updateInfo = WTF::move(updateInfo), needsFullUpdate, videoFailed, protectedFrame = WTF::move(protectedFrame), completionHandler = WTF::move(completionHandler)]() mutable {
++            completionHandler(WTF::move(updateInfo), needsFullUpdate, videoFailed, WTF::move(protectedFrame));
+         });
+     });
+ }
+diff --git a/Source/WebKit/GPUProcess/graphics/wc/RemoteWCLayerTreeHost.h b/Source/WebKit/GPUProcess/graphics/wc/RemoteWCLayerTreeHost.h
+index 8b89dc0f43..cb3b725c69 100644
+--- a/Source/WebKit/GPUProcess/graphics/wc/RemoteWCLayerTreeHost.h
++++ b/Source/WebKit/GPUProcess/graphics/wc/RemoteWCLayerTreeHost.h
+@@ -27,6 +27,7 @@
+ 
+ #if USE(GRAPHICS_LAYER_WC)
+ 
++#include "ProtectedFrameWin.h"
+ #include "Connection.h"
+ #include "MessageReceiver.h"
+ #include "MessageSender.h"
+@@ -53,7 +54,7 @@ public:
+     ~RemoteWCLayerTreeHost();
+     // message handlers
+ #if USE(SUMMIT)
+-    void update(WCUpdateInfo&&, CompletionHandler<void(std::optional<WebKit::UpdateInfo>, bool needsFullUpdate, bool videoFailed)>&&);
++    void update(WCUpdateInfo&&, CompletionHandler<void(std::optional<WebKit::UpdateInfo>, bool needsFullUpdate, bool videoFailed, std::optional<ProtectedFrameWin>&&)>&&);
+ #else
+     void update(WCUpdateInfo&&, CompletionHandler<void(std::optional<WebKit::UpdateInfo>)>&&);
+ #endif
+diff --git a/Source/WebKit/GPUProcess/graphics/wc/RemoteWCLayerTreeHost.messages.in b/Source/WebKit/GPUProcess/graphics/wc/RemoteWCLayerTreeHost.messages.in
+index 833b5535da..402f7b64de 100644
+--- a/Source/WebKit/GPUProcess/graphics/wc/RemoteWCLayerTreeHost.messages.in
++++ b/Source/WebKit/GPUProcess/graphics/wc/RemoteWCLayerTreeHost.messages.in
+@@ -28,7 +28,7 @@
+     ExceptionForEnabledBy
+ ]
+ messages -> RemoteWCLayerTreeHost {
+-    Update(struct WebKit::WCUpdateInfo updateInfo) -> (std::optional<WebKit::UpdateInfo> updateInfo, bool needsFullUpdate, bool videoFailed)
++    Update(struct WebKit::WCUpdateInfo updateInfo) -> (std::optional<WebKit::UpdateInfo> updateInfo, bool needsFullUpdate, bool videoFailed, std::optional<WebKit::ProtectedFrameWin> protectedFrame)
+ }
+ 
+ #endif // USE(GRAPHICS_LAYER_WC)
+diff --git a/Source/WebKit/GPUProcess/graphics/wc/WCScene.cpp b/Source/WebKit/GPUProcess/graphics/wc/WCScene.cpp
+index 7e71a376aa..fe13b5450d 100644
+--- a/Source/WebKit/GPUProcess/graphics/wc/WCScene.cpp
++++ b/Source/WebKit/GPUProcess/graphics/wc/WCScene.cpp
+@@ -44,6 +44,7 @@
+ #include <WebCore/TextureMapperPlatformLayer.h>
+ #include <WebCore/TextureMapperSparseBackingStore.h>
+ #if USE(SUMMIT) && PLATFORM(WIN)
++#include "ProtectedVideoWin.h"
+ #include "VideoLayerWin.h"
+ #endif
+ #include <wtf/HashSet.h>
+@@ -90,6 +91,7 @@ public:
+     WCContentBuffer* contentBuffer { nullptr };
+ #if USE(SUMMIT) && PLATFORM(WIN)
+     std::unique_ptr<WebCore::SharedVideoLayerWin> video;
++    std::unique_ptr<WebCore::ProtectedVideoLayerWin> protectedVideo;
+ #endif
+     Markable<WebCore::LayerHostingContextIdentifier> hostIdentifier;
+ };
+@@ -113,6 +115,7 @@ WCScene::~WCScene()
+ {
+     if (!m_context->makeContextCurrent())
+         return;
++    m_pageSurface = nullptr;
+     m_textureMapper = nullptr;
+ }
+ 
+@@ -185,7 +188,7 @@ void WCScene::replaceLayers(const WCUpdateInfo& update)
+     }
+ }
+ 
+-std::optional<UpdateInfo> WCScene::update(WCUpdateInfo&& update, bool& needsFullUpdate, bool& videoFailed)
++std::optional<UpdateInfo> WCScene::update(WCUpdateInfo&& update, bool& needsFullUpdate, bool& videoFailed, std::optional<ProtectedFrameWin>& protectedFrame)
+ {
+ #if !PLATFORM(WIN)
+     UNUSED_PARAM(videoFailed);
+@@ -341,7 +344,19 @@ std::optional<UpdateInfo> WCScene::update(WCUpdateInfo&& update)
+                 layer->texmapLayer->setContentsLayer(nullptr);
+ #if USE(SUMMIT) && PLATFORM(WIN)
+                 layer->video = nullptr;
+-            } else if (auto& changes = layerUpdate.platformLayer; changes.videoID) {
++                layer->protectedVideo = nullptr;
++            } else if (auto& changes = layerUpdate.platformLayer; changes.videoID && changes.videoIsProtected) {
++                if (!layer->protectedVideo || layer->protectedVideo->id() != changes.videoID) {
++                    if (layer->contentBuffer) {
++                        layer->contentBuffer->setClient(nullptr);
++                        layer->contentBuffer = nullptr;
++                    }
++                    auto protectedVideo = makeUnique<WebCore::ProtectedVideoLayerWin>(changes.videoID, changes.videoSize);
++                    layer->texmapLayer->setContentsLayer(protectedVideo.get());
++                    layer->protectedVideo = WTF::move(protectedVideo);
++                    layer->video = nullptr;
++                }
++            } else if (changes.videoID) {
+                 if (!layer->video)
+                     layer->video = makeUnique<WebCore::SharedVideoLayerWin>();
+                 if (!layer->video->setPicture({ changes.videoID, changes.videoHandle, changes.videoSize.width(), changes.videoSize.height() }))
+@@ -351,6 +366,7 @@ std::optional<UpdateInfo> WCScene::update(WCUpdateInfo&& update)
+                     layer->contentBuffer = nullptr;
+                 }
+                 layer->texmapLayer->setContentsLayer(layer->video.get());
++                layer->protectedVideo = nullptr;
+ #endif
+             } else {
+                 WCContentBuffer* contentBuffer = nullptr;
+@@ -400,6 +416,26 @@ std::optional<UpdateInfo> WCScene::update(WCUpdateInfo&& update)
+     } else
+         glViewport(0, 0, update.viewport.width(), update.viewport.height());
+ 
++#if USE(SUMMIT) && PLATFORM(WIN)
++    Vector<WebCore::ProtectedVideoLayerWin*, 1> protectedVideos;
++    for (auto& layer : m_layers.values()) {
++        if (layer->protectedVideo)
++            protectedVideos.append(layer->protectedVideo.get());
++    }
++    if (protectedVideos.isEmpty() || surface)
++        m_pageSurface = nullptr;
++    else {
++        if (!m_pageSurface)
++            m_pageSurface = WebCore::PageSurfaceWin::create();
++        if (m_pageSurface && !m_pageSurface->begin(update.viewport)) {
++            m_pageSurface = nullptr;
++            glBindFramebuffer(GL_FRAMEBUFFER, 0);
++        }
++    }
++    for (auto* video : protectedVideos)
++        video->prepare(!!m_pageSurface);
++#endif
++
+ #if USE(SUMMIT) && PLATFORM(WIN)
+     // The window's surface is upside down (GLContext::createWindowContext()).
+     m_textureMapper->beginPainting(surface ? WebCore::TextureMapper::FlipY::No : WebCore::TextureMapper::FlipY::Yes, surface);
+@@ -437,6 +473,18 @@ std::optional<UpdateInfo> WCScene::update(WCUpdateInfo&& update)
+             result->updateRects.append(viewport);
+             result->bitmapHandle = WTF::move(*handle);
+         }
++#if USE(SUMMIT) && PLATFORM(WIN)
++    } else if (m_pageSurface) {
++        if (m_pageSurface->present()) {
++            protectedFrame.emplace();
++            protectedFrame->surface = m_pageSurface->takeSurface();
++            for (auto* video : protectedVideos) {
++                if (auto& rect = video->rect())
++                    protectedFrame->videos.append({ video->id(), video->size(), *rect, std::nullopt });
++            }
++        } else
++            m_pageSurface = nullptr;
++#endif
+     } else
+         m_context->swapBuffers();
+     return result;
+diff --git a/Source/WebKit/GPUProcess/graphics/wc/WCScene.h b/Source/WebKit/GPUProcess/graphics/wc/WCScene.h
+index 4906d60505..5397ffb26d 100644
+--- a/Source/WebKit/GPUProcess/graphics/wc/WCScene.h
++++ b/Source/WebKit/GPUProcess/graphics/wc/WCScene.h
+@@ -27,6 +27,7 @@
+ 
+ #if USE(GRAPHICS_LAYER_WC)
+ 
++#include "ProtectedFrameWin.h"
+ #include "UpdateInfo.h"
+ #include <WebCore/GraphicsLayer.h>
+ #include <WebCore/ProcessIdentifier.h>
+@@ -36,6 +37,7 @@
+ #include <wtf/TZoneMalloc.h>
+ 
+ namespace WebCore {
++class PageSurfaceWin;
+ class TextureMapper;
+ class TextureMapperLayer;
+ class TextureMapperPlatformLayer;
+@@ -54,7 +56,7 @@ public:
+     ~WCScene();
+     void initialize(WCSceneContext&);
+ #if USE(SUMMIT)
+-    std::optional<UpdateInfo> update(WCUpdateInfo&&, bool& needsFullUpdate, bool& videoFailed);
++    std::optional<UpdateInfo> update(WCUpdateInfo&&, bool& needsFullUpdate, bool& videoFailed, std::optional<ProtectedFrameWin>&);
+ #else
+     std::optional<UpdateInfo> update(WCUpdateInfo&&);
+ #endif
+@@ -72,6 +74,8 @@ private:
+     WebCore::ProcessIdentifier m_webProcessIdentifier;
+     WCSceneContext* m_context { nullptr };
+     std::unique_ptr<WebCore::TextureMapper> m_textureMapper;
++    // While the page has protected video.
++    std::unique_ptr<WebCore::PageSurfaceWin> m_pageSurface;
+     WebCore::TextureMapperFPSCounter m_fpsCounter;
+     LayerMap m_layers;
+ #if USE(SUMMIT)
+diff --git a/Source/WebKit/PlatformWin.cmake b/Source/WebKit/PlatformWin.cmake
+index 97645ed312..ec1d2588f9 100644
+--- a/Source/WebKit/PlatformWin.cmake
++++ b/Source/WebKit/PlatformWin.cmake
+@@ -202,6 +202,7 @@ if (USE_SUMMIT AND SUMMIT_WINDOWS_PORT)
+     # DelayLoadWin.cpp stands in for the C runtime's helper, with which the
+     # first call into such a DLL can lose its floating point arguments.
+     list(APPEND WebKit_SOURCES "${SUMMIT_WINDOWS_PORT}/DelayLoadWin.cpp")
++    list(APPEND WebKit_SOURCES "${SUMMIT_WINDOWS_PORT}/ProtectedVideoHostWin.cpp")
+     list(APPEND WebKit_PRIVATE_LIBRARIES delayimp)
+     foreach (dll avcodec-63 avfilter-12 avformat-63 avutil-61 swresample-7 swscale-10 opus xaudio2_9
+         avif jxl libwebp libwebpdemux libwebpmux libEGL libGLESv2)
+diff --git a/Source/WebKit/Scripts/webkit/messages.py b/Source/WebKit/Scripts/webkit/messages.py
+index b5b12c0ef6..f9996de63b 100644
+--- a/Source/WebKit/Scripts/webkit/messages.py
++++ b/Source/WebKit/Scripts/webkit/messages.py
+@@ -232,6 +232,7 @@ def types_that_must_be_moved():
+         'std::optional<WebCore::SharedMemory::Handle>',
+         'std::optional<WebKit::SharedVideoFrame::Buffer>',
+         'std::optional<Win32Handle>',
++        'std::optional<WebKit::ProtectedFrameWin>',
+         'WebKit::ImageBufferSetPrepareBufferForDisplayOutputData',
+         'HashMap<WebKit::ImageBufferSetIdentifier, std::unique_ptr<WebKit::BufferSetBackendHandle>>',
+         'WebCore::DMABufBufferAttributes',
+@@ -844,6 +845,7 @@ def types_that_cannot_be_forward_declared():
+         'WebCore::UnvalidatedDigitalCredentialRequest',
+         'WebCore::UserGestureTokenIdentifier',
+         'WebCore::WebLockIdentifier',
++        'WebKit::ProtectedFrameWin',
+         'WebKit::ActivityStateChangeID',
+         'WebKit::ContentWorldIdentifier',
+         'WebKit::DirectCanvasPlacementSummit',
+diff --git a/Source/WebKit/UIProcess/DrawingAreaProxy.h b/Source/WebKit/UIProcess/DrawingAreaProxy.h
+index 59b7a97d22..b6421eb715 100644
+--- a/Source/WebKit/UIProcess/DrawingAreaProxy.h
++++ b/Source/WebKit/UIProcess/DrawingAreaProxy.h
+@@ -26,6 +26,7 @@
+ 
+ #pragma once
+ 
++#include "ProtectedFrameWin.h"
+ #include "Connection.h"
+ #include "DrawingAreaInfo.h"
+ #include "MessageReceiver.h"
+@@ -197,6 +198,9 @@ private:
+ 
+ #if !USE(ACCELERATED_SURFACE) && (USE(COORDINATED_GRAPHICS) || USE(TEXTURE_MAPPER))
+     virtual void update(uint64_t /* backingStoreStateID */, UpdateInfo&&) { }
++#if USE(GRAPHICS_LAYER_WC)
++    virtual void showProtectedFrameWin(std::optional<ProtectedFrameWin>&&) { }
++#endif
+     virtual void exitAcceleratedCompositingMode(uint64_t /* backingStoreStateID */, UpdateInfo&&) { }
+ #endif
+ 
+diff --git a/Source/WebKit/UIProcess/DrawingAreaProxy.messages.in b/Source/WebKit/UIProcess/DrawingAreaProxy.messages.in
+index 5665a7953b..2a7dd823e5 100644
+--- a/Source/WebKit/UIProcess/DrawingAreaProxy.messages.in
++++ b/Source/WebKit/UIProcess/DrawingAreaProxy.messages.in
+@@ -39,4 +39,7 @@ messages -> DrawingAreaProxy {
+     Update(uint64_t stateID, struct WebKit::UpdateInfo updateInfo) CanDispatchOutOfOrder
+     ExitAcceleratedCompositingMode(uint64_t backingStoreStateID, struct WebKit::UpdateInfo updateInfo)
+ #endif
++#if USE(GRAPHICS_LAYER_WC)
++    ShowProtectedFrameWin(std::optional<WebKit::ProtectedFrameWin> frame)
++#endif
+ }
+diff --git a/Source/WebKit/UIProcess/WebProcessProxy.cpp b/Source/WebKit/UIProcess/WebProcessProxy.cpp
+index 6541f6fdee..a7e261381a 100644
+--- a/Source/WebKit/UIProcess/WebProcessProxy.cpp
++++ b/Source/WebKit/UIProcess/WebProcessProxy.cpp
+@@ -4409,9 +4409,18 @@ void WebProcessProxy::ensureMediaKeysStorageDirectory(WebCore::FrameIdentifier f
+         return;
+     auto origin = frame->documentSecurityOriginData();
+ 
++#if USE(SUMMIT) && PLATFORM(WIN)
++    RefPtr mainFrame = page->mainFrame();
++    if (!mainFrame)
++        return;
++    WebCore::ClientOrigin client { mainFrame->documentSecurityOriginData(), origin };
++    auto originDirectoryName = WebCore::StorageUtilities::mediaKeysDirectoryName(mediaKeysStorageSalt, client);
++#else
++    WebCore::ClientOrigin client { origin, origin };
+     auto originDirectoryName = WebCore::StorageUtilities::encodeSecurityOriginForFileName(mediaKeysStorageSalt, origin);
++#endif
+     auto originDirectory = FileSystem::pathByAppendingComponent(mediaKeysStorageDirectory, originDirectoryName);
+-    WebCore::StorageUtilities::writeOriginToFile(FileSystem::pathByAppendingComponent(originDirectory, "origin"_s), WebCore::ClientOrigin { origin, origin });
++    WebCore::StorageUtilities::writeOriginToFile(FileSystem::pathByAppendingComponent(originDirectory, "origin"_s), client);
+ }
+ 
+ WebCore::CertificateInfo WebProcessProxy::certificateInfoForHostAndPort(const String& hostAndPort) const
+diff --git a/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp b/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp
+index 41e4251d0b..2872fe6514 100644
+--- a/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp
++++ b/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp
+@@ -90,6 +90,9 @@
+ #include <WebCore/TrackingPreventionTypes.h>
+ #include <WebCore/WebLockRegistry.h>
+ #include <algorithm>
++#include <array>
++#include <mutex>
++#include <wtf/NeverDestroyed.h>
+ #include <wtf/Borrow.h>
+ #include <wtf/CallbackAggregator.h>
+ #include <wtf/CheckedPtr.h>
+@@ -408,6 +411,10 @@ void WebsiteDataStore::unregisterProcess(WebProcessProxy& process)
+     m_processes.remove(process);
+ }
+ 
++#if USE(SUMMIT) && PLATFORM(WIN)
++static void deleteMarkedMediaKeysStoresLater(const String& mediaKeysStorageDirectory, unsigned attempt = 0);
++#endif
++
+ static std::pair<String, FileSystem::Salt> migrateMediaKeysStorageIfNecessary(const String& directory)
+ {
+     if (directory.isEmpty())
+@@ -576,6 +583,11 @@ void WebsiteDataStore::handleResolvedDirectoriesAsynchronously(const WebsiteData
+         };
+     }
+ 
++#if USE(SUMMIT) && PLATFORM(WIN)
++    if (!directories.mediaKeysStorageDirectory.isEmpty())
++        deleteMarkedMediaKeysStoresLater(directories.mediaKeysStorageDirectory);
++#endif
++
+     // Clear data of deprecated types.
+     m_queue->dispatch([webSQLDirectory = crossThreadCopy(directories.webSQLDatabaseDirectory), directoriesToExclude = WTF::move(allCacheDirectories)]() {
+         if (!webSQLDirectory.isEmpty()) {
+@@ -2013,6 +2025,83 @@ void WebsiteDataStore::allowTLSCertificateChainForLocalPCMTesting(const WebCore:
+     protect(networkProcess())->send(Messages::NetworkProcess::AllowTLSCertificateChainForLocalPCMTesting(sessionID(), certificate), 0);
+ }
+ 
++#if USE(SUMMIT) && PLATFORM(WIN)
++// PlayReady's own files, in folders of their own, instead of secure stops.
++static std::optional<WallTime> lastUseOfMediaKeysDirectory(const String& directory, unsigned depth = 0)
++{
++    std::optional<WallTime> last;
++    for (const auto& name : FileSystem::listDirectory(directory.impl())) {
++        String path = FileSystem::pathByAppendingComponent(directory, name);
++        auto time = FileSystem::fileModificationTime(path.impl());
++        if (auto inside = depth < 4 && FileSystem::fileType(path.impl()) == FileSystem::FileType::Directory ? lastUseOfMediaKeysDirectory(path, depth + 1) : std::nullopt; inside && (!time || *inside > *time))
++            time = inside;
++        if (time && (!last || *time > *last))
++            last = time;
++    }
++    return last;
++}
++
++// Windows doesn't delete the files that a page or its own protected process
++// still has open. Such a store gets a mark: it is of no use any more, as the
++// site has a new salt, and it goes a little later, or at the next start.
++static bool deleteMediaKeysStore(const String& store)
++{
++    if (FileSystem::deleteNonEmptyDirectory(store.impl()) || !FileSystem::fileExists(store.impl()))
++        return true;
++    FileSystem::overwriteEntireFile(FileSystem::pathByAppendingComponent(store, "removed"_s).get(), byteCast<uint8_t>("1"_span8));
++    return false;
++}
++
++static bool deleteMarkedMediaKeysStores(const String& mediaKeysStorageDirectory)
++{
++    bool all = true;
++    for (const auto& name : FileSystem::listDirectory(mediaKeysStorageDirectory.impl())) {
++        String originDirectory = FileSystem::pathByAppendingComponent(mediaKeysStorageDirectory, name);
++        if (FileSystem::fileType(originDirectory.impl()) != FileSystem::FileType::Directory)
++            continue;
++        bool any = false;
++        for (const auto& storeName : FileSystem::listDirectory(originDirectory.impl())) {
++            String store = FileSystem::pathByAppendingComponent(originDirectory, storeName);
++            if (!FileSystem::fileExists(FileSystem::pathByAppendingComponent(store, "removed"_s)))
++                continue;
++            any = true;
++            all &= deleteMediaKeysStore(store);
++        }
++        // Only if the site has not come back since.
++        if (any)
++            FileSystem::deleteEmptyDirectory(originDirectory.impl());
++    }
++    return all;
++}
++
++static void deleteMarkedMediaKeysStoresLater(const String& mediaKeysStorageDirectory, unsigned attempt)
++{
++    static constexpr std::array<unsigned, 5> waits { 2, 5, 15, 60, 300 };
++    if (attempt >= waits.size())
++        return;
++    static LazyNeverDestroyed<Ref<WorkQueue>> queue;
++    static std::once_flag once;
++    std::call_once(once, [] {
++        queue.construct(WorkQueue::create("works.airos.summit.MediaKeysStores"_s));
++    });
++    queue.get()->dispatchAfter(Seconds(waits[attempt]), [directory = mediaKeysStorageDirectory.isolatedCopy(), attempt] {
++        if (!deleteMarkedMediaKeysStores(directory))
++            deleteMarkedMediaKeysStoresLater(directory, attempt + 1);
++    });
++}
++
++// The name of the site goes first. True if nothing is left.
++static bool deleteMediaKeysDirectory(const String& directory)
++{
++    FileSystem::deleteFile(FileSystem::pathByAppendingComponent(directory, "origin"_s));
++    bool all = true;
++    for (const auto& name : FileSystem::listDirectory(directory.impl()))
++        all &= deleteMediaKeysStore(FileSystem::pathByAppendingComponent(directory, name));
++    FileSystem::deleteEmptyDirectory(directory.impl());
++    return all;
++}
++#endif
++
+ Vector<WebCore::SecurityOriginData> WebsiteDataStore::mediaKeysStorageOrigins(const String& mediaKeysStorageDirectory)
+ {
+     ASSERT(!mediaKeysStorageDirectory.isEmpty());
+@@ -2021,13 +2110,20 @@ Vector<WebCore::SecurityOriginData> WebsiteDataStore::mediaKeysStorageOrigins(co
+ 
+     for (const auto& originDirectoryName : FileSystem::listDirectory(mediaKeysStorageDirectory.impl())) {
+         String originDirectory = FileSystem::pathByAppendingComponent(mediaKeysStorageDirectory, originDirectoryName);
++#if !(USE(SUMMIT) && PLATFORM(WIN))
+         auto mediaKeysStorageFile = computeMediaKeyFile(originDirectory);
+         if (!FileSystem::fileExists(mediaKeysStorageFile.impl()))
+             continue;
++#endif
+ 
+         String originFile = FileSystem::pathByAppendingComponent(originDirectory, "origin"_s);
+-        if (auto origin = WebCore::StorageUtilities::readOriginFromFile(originFile))
++        if (auto origin = WebCore::StorageUtilities::readOriginFromFile(originFile)) {
+             origins.append(origin->clientOrigin);
++#if USE(SUMMIT) && PLATFORM(WIN)
++            if (origin->clientOrigin != origin->topOrigin)
++                origins.append(origin->topOrigin);
++#endif
++        }
+     }
+ 
+     return origins;
+@@ -2037,8 +2133,18 @@ void WebsiteDataStore::removeMediaKeysStorage(const String& mediaKeysStorageDire
+ {
+     ASSERT(!mediaKeysStorageDirectory.isEmpty());
+ 
++#if USE(SUMMIT) && PLATFORM(WIN)
++    bool all = true;
++#endif
+     for (const auto& originDirectoryName : FileSystem::listDirectory(mediaKeysStorageDirectory.impl())) {
+         String originDirectory = FileSystem::pathByAppendingComponent(mediaKeysStorageDirectory, originDirectoryName);
++#if USE(SUMMIT) && PLATFORM(WIN)
++        if (FileSystem::fileType(originDirectory.impl()) != FileSystem::FileType::Directory)
++            continue;
++        if (auto last = lastUseOfMediaKeysDirectory(originDirectory); !last || *last >= modifiedSince)
++            all &= deleteMediaKeysDirectory(originDirectory);
++        continue;
++#endif
+         auto mediaKeysStorageFile = computeMediaKeyFile(originDirectory);
+         auto modificationTime = FileSystem::fileModificationTime(mediaKeysStorageFile.impl());
+         // A site that asked for keys and stored none has only its name here.
+@@ -2054,20 +2160,42 @@ void WebsiteDataStore::removeMediaKeysStorage(const String& mediaKeysStorageDire
+         FileSystem::deleteFile(FileSystem::pathByAppendingComponent(originDirectory, "origin"_s));
+         FileSystem::deleteEmptyDirectory(originDirectory.impl());
+     }
++#if USE(SUMMIT) && PLATFORM(WIN)
++    if (!all)
++        deleteMarkedMediaKeysStoresLater(mediaKeysStorageDirectory);
++#endif
+ }
+ 
+ void WebsiteDataStore::removeMediaKeysStorage(const String& mediaKeysStorageDirectory, const HashSet<WebCore::SecurityOriginData>& origins, const FileSystem::Salt& salt)
+ {
+     ASSERT(!mediaKeysStorageDirectory.isEmpty());
+ 
++#if USE(SUMMIT) && PLATFORM(WIN)
++    bool all = true;
++    // By the site's name in each folder: the folders of an earlier salt go too.
++    for (const auto& name : FileSystem::listDirectory(mediaKeysStorageDirectory.impl())) {
++        String originDirectory = FileSystem::pathByAppendingComponent(mediaKeysStorageDirectory, name);
++        auto origin = WebCore::StorageUtilities::readOriginFromFile(FileSystem::pathByAppendingComponent(originDirectory, "origin"_s));
++        if (origin && (origins.contains(origin->clientOrigin) || origins.contains(origin->topOrigin)))
++            all &= deleteMediaKeysDirectory(originDirectory);
++    }
++#endif
+     for (const auto& origin : origins) {
+         auto originDirectoryName = WebCore::StorageUtilities::encodeSecurityOriginForFileName(salt, origin);
+         String originDirectory = FileSystem::pathByAppendingComponent(mediaKeysStorageDirectory, originDirectoryName);
++#if USE(SUMMIT) && PLATFORM(WIN)
++        all &= deleteMediaKeysDirectory(originDirectory);
++        continue;
++#endif
+         auto mediaKeysStorageFile = computeMediaKeyFile(originDirectory);
+         FileSystem::deleteFile(mediaKeysStorageFile.impl());
+         FileSystem::deleteFile(FileSystem::pathByAppendingComponent(originDirectory, "origin"_s));
+         FileSystem::deleteEmptyDirectory(originDirectory.impl());
+     }
++#if USE(SUMMIT) && PLATFORM(WIN)
++    if (!all)
++        deleteMarkedMediaKeysStoresLater(mediaKeysStorageDirectory);
++#endif
+ }
+ 
+ void WebsiteDataStore::getNetworkProcessConnection(WebProcessProxy& webProcessProxy, CompletionHandler<void(NetworkProcessConnectionInfo&&)>&& reply, ShouldRetryOnFailure shouldRetryOnFailure)
+diff --git a/Source/WebKit/UIProcess/wc/DrawingAreaProxyWC.cpp b/Source/WebKit/UIProcess/wc/DrawingAreaProxyWC.cpp
+index c75e9f6dfc..003e2a4eae 100644
+--- a/Source/WebKit/UIProcess/wc/DrawingAreaProxyWC.cpp
++++ b/Source/WebKit/UIProcess/wc/DrawingAreaProxyWC.cpp
+@@ -82,6 +82,24 @@ void DrawingAreaProxyWC::update(uint64_t backingStoreStateID, UpdateInfo&& updat
+     send(Messages::DrawingArea::DisplayDidRefresh(MonotonicTime::now()));
+ }
+ 
++#if USE(SUMMIT) && PLATFORM(WIN)
++void DrawingAreaProxyWC::showProtectedFrameWin(std::optional<ProtectedFrameWin>&& frame)
++{
++    RefPtr page = this->page();
++    if (!frame || !page) {
++        m_protectedVideoHost = nullptr;
++        return;
++    }
++    // The videos alone would lie over an old picture of the page.
++    if (!m_protectedVideoHost && !frame->surface)
++        return;
++    if (!m_protectedVideoHost)
++        m_protectedVideoHost = ProtectedVideoHostWin::create(reinterpret_cast<HWND>(page->viewWidget()));
++    if (m_protectedVideoHost && !m_protectedVideoHost->update(WTF::move(*frame)))
++        m_protectedVideoHost = nullptr;
++}
++#endif
++
+ void DrawingAreaProxyWC::enterAcceleratedCompositingMode(uint64_t backingStoreStateID, const LayerTreeContext&)
+ {
+     discardBackingStore();
+diff --git a/Source/WebKit/UIProcess/wc/DrawingAreaProxyWC.h b/Source/WebKit/UIProcess/wc/DrawingAreaProxyWC.h
+index 8ed23a064b..44ba3c6012 100644
+--- a/Source/WebKit/UIProcess/wc/DrawingAreaProxyWC.h
++++ b/Source/WebKit/UIProcess/wc/DrawingAreaProxyWC.h
+@@ -29,6 +29,9 @@
+ 
+ #include "BackingStore.h"
+ #include "DrawingAreaProxy.h"
++#if USE(SUMMIT) && PLATFORM(WIN)
++#include "ProtectedVideoHostWin.h"
++#endif
+ #include <wtf/RefCounted.h>
+ #include <wtf/TZoneMallocInlines.h>
+ 
+@@ -66,6 +69,10 @@ private:
+ 
+     // message handers
+     void update(uint64_t, UpdateInfo&&) override;
++#if USE(SUMMIT) && PLATFORM(WIN)
++    void showProtectedFrameWin(std::optional<ProtectedFrameWin>&&) override;
++    std::unique_ptr<ProtectedVideoHostWin> m_protectedVideoHost;
++#endif
+     void enterAcceleratedCompositingMode(uint64_t, const LayerTreeContext&) override;
+ #if USE(SUMMIT) && PLATFORM(WIN)
+     void updateAcceleratedCompositingMode(uint64_t, const LayerTreeContext&) override;
+diff --git a/Source/WebKit/WebProcess/GPU/graphics/wc/RemoteWCLayerTreeHostProxy.cpp b/Source/WebKit/WebProcess/GPU/graphics/wc/RemoteWCLayerTreeHostProxy.cpp
+index 89acc96788..f14e78c1e6 100644
+--- a/Source/WebKit/WebProcess/GPU/graphics/wc/RemoteWCLayerTreeHostProxy.cpp
++++ b/Source/WebKit/WebProcess/GPU/graphics/wc/RemoteWCLayerTreeHostProxy.cpp
+@@ -94,7 +94,7 @@ bool RemoteWCLayerTreeHostProxy::release()
+ #endif
+ 
+ #if USE(SUMMIT)
+-void RemoteWCLayerTreeHostProxy::update(WCUpdateInfo&& updateInfo, CompletionHandler<void(std::optional<WebKit::UpdateInfo>, bool needsFullUpdate, bool videoFailed)>&& completionHandler)
++void RemoteWCLayerTreeHostProxy::update(WCUpdateInfo&& updateInfo, CompletionHandler<void(std::optional<WebKit::UpdateInfo>, bool needsFullUpdate, bool videoFailed, std::optional<ProtectedFrameWin>&&)>&& completionHandler)
+ #else
+ void RemoteWCLayerTreeHostProxy::update(WCUpdateInfo&& updateInfo, CompletionHandler<void(std::optional<WebKit::UpdateInfo>)>&& completionHandler)
+ #endif
+diff --git a/Source/WebKit/WebProcess/GPU/graphics/wc/RemoteWCLayerTreeHostProxy.h b/Source/WebKit/WebProcess/GPU/graphics/wc/RemoteWCLayerTreeHostProxy.h
+index 479e4495bc..7870ab1111 100644
+--- a/Source/WebKit/WebProcess/GPU/graphics/wc/RemoteWCLayerTreeHostProxy.h
++++ b/Source/WebKit/WebProcess/GPU/graphics/wc/RemoteWCLayerTreeHostProxy.h
+@@ -27,6 +27,7 @@
+ 
+ #if USE(GRAPHICS_LAYER_WC)
+ 
++#include "ProtectedFrameWin.h"
+ #include "GPUProcessConnection.h"
+ #include "MessageReceiver.h"
+ #include "UpdateInfo.h"
+@@ -48,7 +49,7 @@ public:
+     ~RemoteWCLayerTreeHostProxy();
+ 
+ #if USE(SUMMIT)
+-    void update(WCUpdateInfo&&, CompletionHandler<void(std::optional<WebKit::UpdateInfo>, bool needsFullUpdate, bool videoFailed)>&&);
++    void update(WCUpdateInfo&&, CompletionHandler<void(std::optional<WebKit::UpdateInfo>, bool needsFullUpdate, bool videoFailed, std::optional<ProtectedFrameWin>&&)>&&);
+     // Lets go of the layers in the GPU process; the next update makes them anew
+     // and has to be a full one. False if there were none.
+     bool release();
+diff --git a/Source/WebKit/WebProcess/WebCoreSupport/WebStorageProvider.h b/Source/WebKit/WebProcess/WebCoreSupport/WebStorageProvider.h
+index b333a0fbca..76ea1ff91c 100644
+--- a/Source/WebKit/WebProcess/WebCoreSupport/WebStorageProvider.h
++++ b/Source/WebKit/WebProcess/WebCoreSupport/WebStorageProvider.h
+@@ -27,6 +27,12 @@
+ 
+ #include "Logging.h"
+ #include "MessageSender.h"
++#if USE(SUMMIT) && PLATFORM(WIN)
++#include "WebFrame.h"
++#include <WebCore/ClientOrigin.h>
++#include <WebCore/Frame.h>
++#include <WebCore/SecurityOrigin.h>
++#endif
+ #include "WebProcess.h"
+ #include "WebProcessProxyMessages.h"
+ #include "WebStorageConnection.h"
+@@ -76,9 +82,16 @@ private:
+         if (!frameID)
+             return emptyString();
+ 
+-        WebProcess::singleton().send(Messages::WebProcessProxy::EnsureMediaKeysStorageDirectory(*frameID));
+-
++#if USE(SUMMIT) && PLATFORM(WIN)
++        RefPtr frame = WebProcess::singleton().webFrame(frameID);
++        RefPtr coreFrame = frame ? frame->coreFrame() : nullptr;
++        if (!coreFrame)
++            return emptyString();
++        auto originDirectoryName = WebCore::StorageUtilities::mediaKeysDirectoryName(m_mediaKeysStorageSalt, { coreFrame->topOrigin().data(), origin });
++#else
+         auto originDirectoryName = WebCore::StorageUtilities::encodeSecurityOriginForFileName(m_mediaKeysStorageSalt, origin);
++#endif
++        WebProcess::singleton().send(Messages::WebProcessProxy::EnsureMediaKeysStorageDirectory(*frameID));
+         auto originDirectory = FileSystem::pathByAppendingComponent(m_mediaKeysStorageDirectory, originDirectoryName);
+         return originDirectory;
+     }
+diff --git a/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.cpp b/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.cpp
+index 292f5d71ef..100681d6c9 100644
+--- a/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.cpp
++++ b/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.cpp
+@@ -50,6 +50,7 @@
+ #include <wtf/text/MakeString.h>
+ #if USE(SUMMIT) && PLATFORM(WIN)
+ #include <cmath>
++#include "ProtectedVideoWin.h"
+ #include "VideoSurface.h"
+ #endif
+ 
+@@ -318,7 +319,7 @@ void DrawingAreaWC::sendUpdateAC()
+ 
+ #if USE(SUMMIT) && PLATFORM(WIN)
+         bool sendsVideo = m_updateInfo.changedLayers.containsIf([](auto& layer) {
+-            return layer.changes.contains(WCLayerChange::PlatformLayer) && layer.platformLayer.videoID;
++            return layer.changes.contains(WCLayerChange::PlatformLayer) && layer.platformLayer.videoID && !layer.platformLayer.videoIsProtected;
+         });
+ #else
+         constexpr bool sendsVideo = false;
+@@ -332,7 +333,7 @@ void DrawingAreaWC::sendUpdateAC()
+                     return;
+                 m_remoteWCLayerTreeHostProxy->update(WTF::move(updateInfo), [this, weakThis = WTF::move(weakThis), sendsVideo, stateID, willCallDisplayDidRefresh](std::optional<UpdateInfo> updateInfo
+ #if USE(SUMMIT)
+-                    , bool needsFullUpdate, bool videoFailed
++                    , bool needsFullUpdate, bool videoFailed, std::optional<ProtectedFrameWin>&& protectedFrame
+ #endif
+                 ) {
+                     if (!weakThis)
+@@ -342,6 +343,10 @@ void DrawingAreaWC::sendUpdateAC()
+                     // nothing about the pictures.
+                     if (sendsVideo && (videoFailed || !needsFullUpdate))
+                         SummitMedia::VideoSurface::compositorResult(!videoFailed);
++                    if (protectedFrame && protectedFrame->surface)
++                        m_protectedSurface.emplace(*protectedFrame->surface);
++                    if (willCallDisplayDidRefresh && !needsFullUpdate && isCompositingMode())
++                        showProtectedFrame(WTF::move(protectedFrame));
+ #else
+                     UNUSED_PARAM(sendsVideo);
+                     UNUSED_PARAM(videoFailed);
+@@ -451,8 +456,45 @@ void DrawingAreaWC::releaseLocalBuffer()
+ }
+ #endif
+ 
++#if USE(SUMMIT) && PLATFORM(WIN)
++void DrawingAreaWC::showProtectedFrame(std::optional<ProtectedFrameWin>&& frame)
++{
++    if (!frame) {
++        if (std::exchange(m_showsProtectedFrame, false))
++            send(Messages::DrawingAreaProxy::ShowProtectedFrameWin(std::nullopt));
++        m_sentProtectedVideos.clear();
++        m_sentProtectedRects.clear();
++        return;
++    }
++    // The browser's window forgets the surface when the page is hidden.
++    if (!m_showsProtectedFrame && !frame->surface && m_protectedSurface)
++        frame->surface.emplace(*m_protectedSurface);
++    // Most frames change neither the surfaces nor the places.
++    bool changed = !m_showsProtectedFrame || frame->surface;
++    Vector<FloatRect> rects;
++    HashSet<uint64_t> videos;
++    for (auto& video : frame->videos) {
++        rects.append(video.rect);
++        videos.add(video.id);
++        if (!m_sentProtectedVideos.contains(video.id)) {
++            video.surface = ProtectedVideosWin::surface(video.id);
++            changed = true;
++        }
++    }
++    if (!changed && rects == m_sentProtectedRects && videos == m_sentProtectedVideos)
++        return;
++    m_showsProtectedFrame = true;
++    m_sentProtectedVideos = WTF::move(videos);
++    m_sentProtectedRects = WTF::move(rects);
++    send(Messages::DrawingAreaProxy::ShowProtectedFrameWin(WTF::move(frame)));
++}
++#endif
++
+ void DrawingAreaWC::sendUpdateNonAC()
+ {
++#if USE(SUMMIT) && PLATFORM(WIN)
++    showProtectedFrame(std::nullopt);
++#endif
+     if (m_dirtyRegion.isEmpty()) {
+         displayDidRefresh();
+         return;
+diff --git a/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.h b/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.h
+index 09d7a63bf0..1a41a9a045 100644
+--- a/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.h
++++ b/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.h
+@@ -114,6 +114,13 @@ private:
+     RefPtr<WebCore::ImageBuffer> m_localUpdateBuffer;
+     WebCore::Timer m_releaseLocalBufferTimer;
+     void releaseLocalBuffer();
++    // What the browser's window shows of a page with protected video.
++    void showProtectedFrame(std::optional<ProtectedFrameWin>&&);
++    bool m_showsProtectedFrame { false };
++    // The page's surface, which the GPU process names once.
++    std::optional<Win32Handle> m_protectedSurface;
++    HashSet<uint64_t> m_sentProtectedVideos;
++    Vector<WebCore::FloatRect> m_sentProtectedRects;
+     // The GPU process let go of a hidden page's layers.
+     bool m_layersReleased { false };
+ #endif
+diff --git a/Source/WebKit/WebProcess/WebPage/wc/GraphicsLayerWC.cpp b/Source/WebKit/WebProcess/WebPage/wc/GraphicsLayerWC.cpp
+index aec79fea34..72cb739f0a 100644
+--- a/Source/WebKit/WebProcess/WebPage/wc/GraphicsLayerWC.cpp
++++ b/Source/WebKit/WebProcess/WebPage/wc/GraphicsLayerWC.cpp
+@@ -714,6 +714,7 @@ void GraphicsLayerWC::flushCompositingStateForThisLayerOnly()
+                 update.platformLayer.videoID = picture->id;
+                 update.platformLayer.videoHandle = picture->handle;
+                 update.platformLayer.videoSize = { picture->width, picture->height };
++                update.platformLayer.videoIsProtected = picture->isProtected;
+             }
+         }
+ #else
+diff --git a/Source/WebKit/WebProcess/WebPage/wc/ProtectedFrameWin.h b/Source/WebKit/WebProcess/WebPage/wc/ProtectedFrameWin.h
+new file mode 100644
+index 0000000000..1047b081b3
+--- /dev/null
++++ b/Source/WebKit/WebProcess/WebPage/wc/ProtectedFrameWin.h
+@@ -0,0 +1,31 @@
++/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
++#pragma once
++
++#if USE(GRAPHICS_LAYER_WC)
++
++#include <WebCore/FloatRect.h>
++#include <WebCore/IntSize.h>
++#include <optional>
++#include <wtf/Vector.h>
++#include <wtf/win/Win32Handle.h>
++
++namespace WebKit {
++
++// A frame of a page with protected video (ProtectedVideoWin.h), for the
++// browser's window. The surfaces are named once, when they are new.
++struct ProtectedVideoPlaneWin {
++    uint64_t id { 0 };
++    WebCore::IntSize size;
++    // In the window's pixels.
++    WebCore::FloatRect rect;
++    std::optional<Win32Handle> surface;
++};
++
++struct ProtectedFrameWin {
++    std::optional<Win32Handle> surface;
++    Vector<ProtectedVideoPlaneWin> videos;
++};
++
++} // namespace WebKit
++
++#endif // USE(GRAPHICS_LAYER_WC)
+diff --git a/Source/WebKit/WebProcess/WebPage/wc/WCUpdateInfo.h b/Source/WebKit/WebProcess/WebPage/wc/WCUpdateInfo.h
+index e7850b4ffa..f081a48fb8 100644
+--- a/Source/WebKit/WebProcess/WebPage/wc/WCUpdateInfo.h
++++ b/Source/WebKit/WebProcess/WebPage/wc/WCUpdateInfo.h
+@@ -121,6 +121,7 @@ struct WCLayerUpdateInfo {
+         uint64_t videoID { 0 };
+         uint64_t videoHandle { 0 };
+         WebCore::IntSize videoSize { };
++        bool videoIsProtected { false };
+ #endif
+     } platformLayer { };
+ 
+diff --git a/Source/WebKit/WebProcess/WebPage/wc/WCUpdateInfo.serialization.in b/Source/WebKit/WebProcess/WebPage/wc/WCUpdateInfo.serialization.in
+index c66f8bce9f..396d3861ba 100644
+--- a/Source/WebKit/WebProcess/WebPage/wc/WCUpdateInfo.serialization.in
++++ b/Source/WebKit/WebProcess/WebPage/wc/WCUpdateInfo.serialization.in
+@@ -77,6 +77,7 @@ header: "WCUpdateInfo.h"
+     uint64_t videoID;
+     uint64_t videoHandle;
+     WebCore::IntSize videoSize;
++    bool videoIsProtected;
+ #endif
+ }
+ 
+@@ -114,6 +115,19 @@ header: "WCUpdateInfo.h"
+     [OptionalTupleBit=WebKit::WCLayerChange::RemoteFrame] Markable<WebCore::LayerHostingContextIdentifier> hostIdentifier;
+ }
+ 
++headers: "ProtectedFrameWin.h"
++[RValue, CustomHeader] struct WebKit::ProtectedVideoPlaneWin {
++    uint64_t id;
++    WebCore::IntSize size;
++    WebCore::FloatRect rect;
++    std::optional<Win32Handle> surface;
++}
++
++[RValue, CustomHeader] struct WebKit::ProtectedFrameWin {
++    std::optional<Win32Handle> surface;
++    Vector<WebKit::ProtectedVideoPlaneWin> videos;
++}
++
+ struct WebKit::WCUpdateInfo {
+     WebCore::IntSize viewport;
+     Markable<WebCore::LayerHostingContextIdentifier> remoteContextHostedIdentifier;

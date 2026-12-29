@@ -1,0 +1,57 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Drawing small canvases</title>
+<style>
+body { margin: 0; background: #123; color: white }
+canvas { position: absolute; width: 150px; height: 100px }
+button { position: fixed; bottom: 0; right: 0 }
+</style>
+<button disabled>Next</button>
+<script>
+// At least 920 by 520 CSS pixels shows five rows. The scrolling version
+// also puts canvases outside the viewport. The first picture is static.
+const count = new URLSearchParams(location.search).has('long') ? 360 : 30;
+const state = window.gridResult = { phase: -1, errors: [] };
+const canvases = Array.from({ length: count }, (_, i) => {
+    const canvas = document.createElement('canvas');
+    canvas.style.left = (i % 6) * 154 + 'px';
+    canvas.style.top = Math.floor(i / 6) * 104 + 'px';
+    document.body.append(canvas);
+    return canvas;
+});
+const button = document.querySelector('button');
+const palette = ['#f00', '#0f0', '#00f', '#ff0'];
+const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+async function draw(phase) {
+    document.title = 'Drawing';
+    button.disabled = true;
+    for (const [i, canvas] of canvases.entries()) {
+        if (!phase || phase === 2 || phase === 3) {
+            const tiny = phase === 2 && i % 3 === 0;
+            canvas.width = tiny ? 60 : 150;
+            canvas.height = tiny ? 40 : 100;
+            canvas.style.imageRendering = phase === 2 && i % 3 === 1 ? 'pixelated' : 'auto';
+        }
+    }
+    for (let step = phase ? 11 : 0; step >= 0; --step) {
+        for (const [i, canvas] of canvases.entries()) {
+            const context = canvas.getContext('2d');
+            context.fillStyle = palette[(i + step + phase) % palette.length];
+            context.fillRect(0, 0, canvas.width, canvas.height);
+            context.clearRect(canvas.width / 3, 0, canvas.width / 3, canvas.height);
+        }
+        await frame();
+    }
+    await frame();
+    await frame();
+    state.phase = phase;
+    document.title = 'Grid ' + phase;
+    button.disabled = false;
+}
+function fail(error) {
+    state.errors.push(String(error));
+    document.title = 'FAIL';
+}
+button.onclick = () => draw(state.phase + 1).catch(fail);
+draw(0).catch(fail);
+</script>

@@ -1,5 +1,221 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 30 December 2026 — Rechecking intersection targets
+
+An observed element without a renderer always computes a threshold
+index of zero. If that was also its last reported index, there is no
+entry to queue. The observer still checks for a renderer on every update
+and processes both initial observations and exits from view. For an
+implicit root, a local check for the first document avoids querying the
+active-document map for each target in that document. The state lasts
+for one update.
+
+[Intersection updates](../tools/bench/pages/intersection-updates.html)
+observes 3,000 rows. Over 64 alternating pairs of fresh Linux x86-64 WPE
+browsers, mean main-thread CPU time across four frames went from 4.99
+to 3.74 ms for detached rows, 4.68 to 3.74 ms for hidden rows, and 4.70
+to 3.73 ms after removal. With half the rows hidden, CPU time fell 9%.
+With every row rendered in an explicit scroll container, the times
+were 10.00 and 10.03 ms. Each browser supplied the median of nine runs
+after warmup. Elapsed time on the page also includes frame pacing.
+Tests exercise reattachment, visibility changes, new registrations and
+disconnection with both root types.
+
+## 29 December 2026 — Sizing CSS grid tracks
+
+Both grid implementations had searches that grew with the number of
+items times the number of tracks. The grid formatting context now groups
+single-track items in one pass, retaining source order. For items spanning
+several tracks, bit vectors record which tracks can receive extra space
+and which have already been visited. Each item clears only its span in
+the shared scratch vector. The other layout path searches sorted track
+indices and allocates accumulated subgrid insets only on descent into a
+subgrid. Sibling subgrids retain independent insets.
+
+[Grid track sizing](../tools/bench/pages/grid-track-sizing.html) resizes
+two-column grids. Across 56 alternating pairs of fresh Linux x86-64 WPE
+browsers comparing both changes with the original sizing code, mean
+main-thread CPU time fell from 161.8 to 95.5 ms for 6,000 items in auto
+rows, 115.3 to 81.1 ms for mixed tracks, and 80.1 to 46.9 ms for 3,000
+items spanning two rows. The 120-item case stayed at about 2 ms. In 96
+[right-to-left pairs](../tools/bench/pages/grid-track-sizing.html?rtl)
+using the other layout path, 6,000 items in auto rows went from 69.9 to
+47.3 ms. The fixed-height control varied from 3.4% slower in the first
+48 right-to-left pairs to 1.1% faster in the repeat. Each browser
+supplied the median of nine resizes after warmup. All 95,568 geometry
+records matched, including out-of-order placement, overlapping spans,
+mixed track sizes, nested subgrids and vertical writing modes.
+
+## 29 December 2026 — Updating numbered list markers after removals
+
+Removing an element can renumber the remaining list. Previously each
+removal formatted every affected marker, even if the next removal would
+discard that marker or change the number again. Ordinals still become
+invalid immediately. A weak set on the view now collects the affected
+items until the next render tree update or layout, whichever comes first.
+Both inside and outside markers request layout. Items that have already
+disappeared need no work.
+
+[Ordered list updates](../tools/bench/pages/list-removals.html) starts
+with 280 numbered items. Across 56 alternating pairs of fresh Linux
+x86-64 WPE browsers, removing 120 and reading layout fell from 55.4 to
+8.5 ms of mean main-thread CPU time. Inside markers went from 50.2 to
+8.6 ms and reversed lists from 48.9 to 8.2 ms. Reading layout after
+every fourth removal reduced the benefit to 14%. Single removals were
+close (11.6 and 11.4 ms), as were plain bullets (4.7 and 4.8 ms).
+Another 40 pairs in reverse order confirmed the 85% reduction for
+batches and gave 11.6 and 11.8 ms for a single removal. Each browser
+supplied the median of nine runs after warmup. In 32 pairs
+moving [600 items](../tools/bench/pages/list-edits.html), decimal
+numbering went from 306 to 25 ms. All 85 rendering comparisons matched,
+including generated counters, hidden lists and shadow trees.
+
+## 29 December 2026 — Selector invalidation
+
+When a selector may have changed, the engine needs to know whether
+any rule in an invalidation set matches. For sets indexed by ID, class,
+attribute, tag or the universal selector, it now constructs a collector
+only when a candidate list exists and stops at the first matching list.
+Each list still goes through the selector checker, including pseudo-element
+matching. Hosts, shadow descendants, potentially slotted children and sets
+with specialized rule buckets keep the full search.
+
+[Selector invalidation](../tools/bench/pages/selector-invalidation.html)
+changes a class above 6,000 children. In 64 alternating pairs of fresh
+Linux x86-64 WPE browsers, mean main-thread CPU time for the change fell
+38% for a sparse class, 39% for a tag, 51% for an ID, 35% for an attribute,
+13% for a dense class and 10% for a universal selector. Another 80 pairs
+with the starting order reversed gave 40%, 40%, 49%, 38%, 15% and 10%.
+Each browser supplied the median of nine repetitions after warmup. With
+the style read included, the ID case improved 21% and 19%, but dense and
+universal totals showed no consistent change. These comparisons use the
+earlier engine build before the table and list work. All 32,256 style
+records agreed in standards mode, quirks mode and shadow trees.
+
+## 29 December 2026 — Positional selectors during DOM edits
+
+For positional rules affecting just the children, walk the affected
+siblings directly while the parent is held. All potentially affected
+siblings are still visited. Ordinary invalidation can return early when
+the requested validity and the computed-style invalidation flag are both
+already set. A computed-style read can clear that flag independently.
+Renderer changes, reparenting and layer updates still run their own
+invalidation work.
+
+[Moving 1,500 elements](../tools/bench/pages/positional-edits.html) in
+80 alternating pairs of Linux x86-64 WPE browsers showed a drop from
+30.0 to 28.3 ms for forward positional selectors, 28.8 to 26.8 ms for backward selectors
+and 33.5 to 31.5 ms for selectors on descendants. These are mean
+main-thread CPU times for the mutation, each sample the median of nine
+runs after warmup. The plain control was 7.9 to 8.0 ms. The direction
+of the three improvements agreed with a separate 40-pair run. A further
+12,474 computed-style records matched across edits, including changes to
+hidden content and shadow trees.
+
+## 29 December 2026 — Collapsed table borders
+
+When several boxes share a border, choosing the winning width can
+require checking adjacent cells, rows, columns and sections. Sampling
+a table page put 9.1% of main-thread load time in the two block-axis
+border comparisons alone. During intrinsic width measurement and layout
+a cell now retains the inner half widths it has already requested.
+The values live on the stack for that call. A nested cell gets its own
+set, and other cells, outer widths and painting still resolve normally.
+
+[Table layout](../tools/bench/pages/table-cell-layout.html) replaces
+2,400 cells and forces layout. Across 64 alternating pairs of fresh
+Linux x86-64 WPE browsers, mean main-thread CPU time fell from 82.0 to
+65.6 ms with row borders, 80.9 to 54.4 ms with boxed cells and 55.7 to
+49.4 ms with no visible collapsed borders. The separate-border control
+went from 47.8 to 46.5 ms (paired standard error 1.1 ms). Each browser
+supplied the median of nine runs after warmup using performance marks.
+All 15,120 geometry records matched across border edits, row moves, spans,
+nested tables, writing directions and zoom changes.
+
+## 29 December 2026 — List edits and counter styles
+
+A cyclic counter with one symbol, automatic range and no padding has the
+same representation at every ordinal. The marker can use the symbol
+directly, retaining the prefix and suffix. Numbered markers, explicit
+ranges, padding and generated counters still resolve the ordinal when
+needed. The rendering test mixes bullets and numbers, changes a marker
+type, and adds and removes items in both counting directions.
+
+[Moving 600 items](../tools/bench/pages/list-edits.html) from a rendered
+list to a fragment and back made the cost of renumbering visible.
+In 30 alternating pairs of fresh Linux x86-64 WPE browsers, mean main-thread
+CPU time for the move and style read fell from 184.7 to 20.1 ms for disc
+markers, 190.7 to 20.3 ms for square, and 178.5 to 20.6 ms for a custom
+single symbol. All three improved in every pair. Decimal (338.8 to
+340.8 ms) and alternating symbols (253.4 to 257.8 ms) were within one
+paired standard error. Each browser supplied the median of nine repetitions
+after warmup. These are timings for this operation on a shared host.
+The page itself shows elapsed time. The CPU measurements used the same
+code with performance marks around the move and style read.
+
+## 29 December 2026 — Combined Speedometer 3.1 comparisons
+
+Each pair ran two fresh Linux x86-64 WPE browsers sequentially.
+We alternated which build went first. Each run used the full workload,
+ten iterations, cross-origin isolation and the normal validity check.
+Tracing was off. The libraries were on the same NUMA node. The host
+was shared, with concurrent builds and measurements on other CPU
+sets. Compare scores within a row. The rows cover different times,
+CPU sets and degrees of contention.
+
+The control predates the attribute writes change in `d92eff275`.
+The first eight changes through `73d762197` include SVG construction,
+cloning, rectangle profiling, event dispatch, path commands, render
+tree construction and text layout. The next four through `9268d0c9a`
+cover CSS list capacity, inline continuations, invalidation and SVG
+style updates. The final build adds counters from `a427ec398`.
+
+The first comparison used an earlier development tree. We repeated
+on a refreshed tree with unrelated engine work through `9304fcee9`,
+holding that work constant for both sides. In the last test build, all
+28 engine source files touched in this series matched the final
+patch byte for byte.
+The measurements exclude subsequent independent canvas, GPU and
+Skia changes. They do not measure a packaged build of main.
+
+| Comparison and logical CPUs | Before | After | Paired standard error (points) | Median paired change | Higher scores |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Earlier tree, first eight, 0–7 | 6.397 | 6.474 | 0.071 | +0.72% | 11/16 |
+| Refreshed tree, first eight, 0–7 | 6.403 | 6.586 | 0.058 | +1.66% | 20/28 |
+| Same engine both sides, 0–7 | 6.598 | 6.574 | 0.033 | -0.16% | 2/5 |
+| Control to first twelve, 20–23 | 5.903 | 6.002 | 0.107 | +0.53% | 9/14 |
+| First eight to first twelve, 8–11 | 5.968 | 6.111 | 0.090 | +0.94% | 5/9 |
+| First twelve to final, 16–19 | 6.086 | 6.080 | 0.080 | +0.53% | 6/10 |
+| Control to final, 0–7 | 6.503 | 6.491 | 0.086 | -0.63% | 4/8 |
+
+The final build and the control split the eight pairs on CPUs 0–7
+evenly. The difference of −0.012 points is small compared with its
+paired standard error of 0.086. TodoMVC-jQuery was faster in seven
+of eight pairs, averaging 513.7 vs 502.7 ms. The comparison of the
+counter change alone, with tracing off, also showed no clear effect.
+
+The first eight changes averaged 2.85% higher over 28 pairs. The mean
+difference was +0.24 points when the control ran first and +0.12 when
+it ran second. TodoMVC-jQuery fell from 522.3 to 496.7 ms (paired
+standard error 4.6 ms) and improved in 24 pairs. React Stockcharts SVG
+fell from 328.5 to 317.6 ms (standard error 4.0 ms). The short follow-up
+series are less precise. We did not establish a score of 7.75.
+
+The instrumented runs tell a less consistent story. For the first
+eight changes, summed main-thread CPU over all measured steps moved
+from 3,760 to 3,729 ms per iteration on the earlier tree (12 pairs,
+paired standard error 45 ms) and from 3,597 to 3,630 ms on the
+refreshed tree (20 pairs, standard error 44 ms). Neither resolves
+a change in total main-thread CPU. The benchmark score also reflects
+waits, scheduling and the relative cost of each suite.
+
+In separate focused profiles, removing the allocation for invalidation
+queries gave 275.3 vs 272.0 ms across TodoMVC Lit, Preact, Svelte and
+WebComponents (32 pairs, standard error 2.9 ms). A further experiment
+to avoid descending into leaf nodes during fragment cloning gave
+485.6 vs 481.8 ms for TodoMVC-jQuery (40 pairs, standard error 3.5 ms)
+and lost 21 pairs. We left that experiment out.
+
 ## 29 December 2026 — Counting style updates and wrapped boxes
 
 With `SUMMIT_MARK_CPU_TRACE=1`, [mark-cpu.py](../tools/bench/mark-cpu.py)

@@ -1,0 +1,46 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>FAIL</title>
+<style>
+table { border-collapse: collapse }
+td { padding: 0; border: 4px solid }
+div { width: 40px; height: 20px }
+</style>
+<body>
+<script>
+"use strict";
+function check(actual, expected, name) {
+    if (actual !== expected)
+        throw new Error(name + " expected " + expected + " got " + actual);
+}
+for (const mode of ["horizontal-tb", "vertical-rl", "vertical-lr"]) {
+    for (const direction of ["ltr", "rtl"]) {
+        const table = document.createElement("table");
+        table.style.writingMode = mode;
+        table.dir = direction;
+        table.innerHTML = "<tr><td><div></div></td><td><div></div></td></tr>";
+        document.body.append(table);
+        const [first, second] = table.rows[0].cells;
+        const inlineSize = cell => mode === "horizontal-tb" ? cell.offsetWidth : cell.offsetHeight;
+        const initial = mode === "horizontal-tb" ? 44 : 24;
+        check(inlineSize(first), initial, "initial");
+        second.style.borderInlineStart = "12px double blue";
+        check(inlineSize(first), initial + 4, "stronger neighbor");
+        first.style.borderInlineEnd = "hidden";
+        check(inlineSize(second), initial - 2, "hidden");
+        first.style.borderInlineEnd = "";
+        second.style.borderInlineStart = "";
+        check(inlineSize(first), initial, "restored");
+        second.innerHTML = "<table><tr><td style='border:10px solid'><div></div></td></tr></table>";
+        check(inlineSize(second), initial + 20, "nested");
+        second.querySelector("td").style.borderWidth = "6px";
+        check(inlineSize(second), initial + 12, "nested relayout");
+        table.style.borderCollapse = "separate";
+        check(inlineSize(first), initial + 4, "separate");
+        table.style.borderCollapse = "collapse";
+        check(inlineSize(first), initial, "collapsed again");
+        table.remove();
+    }
+}
+document.title = "PASS";
+</script>
