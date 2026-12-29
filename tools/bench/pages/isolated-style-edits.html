@@ -1,0 +1,47 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Styles during isolated edits</title>
+<style>
+main { width:600px }
+i { display:block; height:1px }
+.active { color:green }
+.items i { padding-left:2px }
+.pseudo i::before { content:"." }
+.container i { container-type:inline-size }
+.contents i { display:contents }
+</style>
+<h1>Styles during isolated edits</h1>
+<p>Median milliseconds for each batch of style edits and computed style
+reads over nine repetitions after warmup. Each batch has 30 edits among
+1,500 items. The short case has 40 items, the container case uses six edits
+and the last case changes the parent once.</p>
+<pre>Running…</pre>
+<main></main>
+<script>
+"use strict";
+const main = document.querySelector("main");
+const results = [];
+for (const name of ["short", "long", "items", "pseudo", "container", "contents", "all"]) {
+    main.className = name;
+    const count = name === "short" ? 40 : 1500;
+    main.innerHTML = "<i><b></b></i>".repeat(count);
+    void main.offsetHeight;
+    const items = Array.from(main.children);
+    const samples = [];
+    for (let i = 0; i < 10; ++i) {
+        const start = performance.now();
+        const reps = name === "all" ? 1 : name === "container" ? 6 : 30;
+        for (let j = 0; j < reps; ++j) {
+            const target = name === "all" ? main : items[(i * 31 + j * 17) % count];
+            const active = target.classList.toggle("active");
+            if (getComputedStyle(target.firstElementChild).color !== (active ? "rgb(0, 128, 0)" : "rgb(0, 0, 0)"))
+                throw Error("check " + name);
+        }
+        if (i)
+            samples.push(performance.now() - start);
+    }
+    results.push(name + " " + samples.sort((a, b) => a - b)[4].toFixed(2));
+}
+main.remove();
+document.querySelector("pre").textContent = results.join("\n");
+</script>

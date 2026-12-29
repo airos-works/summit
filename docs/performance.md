@@ -1,5 +1,24 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 30 December 2026 — Isolated style edits
+
+When a sibling needs no new style, its existing style can answer whether
+it has size containment. Skip the second style lookup and container state
+check for unchanged non-containers. The document element still takes
+the full path because it can have an adjusted style. Anchor positioning
+only requires a default-anchor check for out-of-flow boxes. Pseudo-elements
+and pending anchor states continue to be checked separately.
+
+[Isolated edits](../tools/bench/pages/isolated-style-edits.html) changes
+individual items and reads the computed color of their children. In 72
+alternating pairs of fresh Linux x86-64 WPE browsers, mean main-thread CPU
+for 30 edits among 1,500 siblings fell from 7.24 to 6.57 ms and from 10.68
+to 9.86 ms with generated content. The container query and display contents
+cases used 7% and 6% less CPU respectively. The 40-item and full subtree
+controls were within 1.3%. Each browser supplied the median of nine runs
+after warmup. All 15,048 style and geometry records matched, including
+changes to anchors, container size, writing direction and generated content.
+
 ## 30 December 2026 — Reusing grid item alignment
 
 The legacy grid layout code resolved an item's alignment twice when

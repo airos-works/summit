@@ -176306,7 +176306,7 @@ index d5954f2c38a336d286dc59c40e4a8356743eaa58..c4719f0db609677d8c96558034a59fcf
  
      const SingleThreadWeakRef<Resolver> m_styleResolver;
 diff --git a/Source/WebCore/style/StyleTreeResolver.cpp b/Source/WebCore/style/StyleTreeResolver.cpp
-index fc7c180e78eb4c67b3f69fbf919859013e00b3d8..f07248a1e14f54a9fd4295fefe62688d65600289 100644
+index fc7c180e78eb4c67b3f69fbf919859013e00b3d8..e30f260fbb98758f922bf94ef91c6e1f48159f1e 100644
 --- a/Source/WebCore/style/StyleTreeResolver.cpp
 +++ b/Source/WebCore/style/StyleTreeResolver.cpp
 @@ -25,6 +25,9 @@
@@ -176571,7 +176571,37 @@ index fc7c180e78eb4c67b3f69fbf919859013e00b3d8..f07248a1e14f54a9fd4295fefe62688d
  
      auto mayNeedRebuildRoot = [&, newStyle = newStyle.get()] {
          if (changes.contains(Change::Renderer))
-@@ -2007,6 +2196,12 @@ std::optional<ResolvedStyle> TreeResolver::tryChoosePositionOption(const Styleab
+@@ -1574,7 +1763,14 @@ void TreeResolver::resolveComposedTree()
+         if (!style)
+             resetStyleForNonRenderedDescendants(element.get());
+ 
++#if USE(SUMMIT)
++        // Without a resolution the existing style is still current. Only
++        // the document element can have a separately adjusted style.
++        auto queryContainerAction = !resolutionType && style && !style->containerType().hasSizeContainment() && element.ptr() != m_document->documentElement()
++            ? LayoutInterleavingAction::None : updateStateForQueryContainer(element.get(), style, descendantsToResolve);
++#else
+         auto queryContainerAction = updateStateForQueryContainer(element.get(), style, descendantsToResolve);
++#endif
+         auto anchorPositionedElementAction = updateAnchorPositioningState(element.get(), style);
+ 
+         resumeDescendantResolutionIfNeeded(element.get(), changes, descendantsToResolve);
+@@ -1831,7 +2027,14 @@ auto TreeResolver::updateAnchorPositioningState(Element& element, const Style::C
+         AnchorPositionEvaluator::updateAnchorPositionedStateForDefaultAnchorAndPositionVisibility(element, *style, m_treeResolutionState->anchorPositionedStates);
+     };
+ 
++#if USE(SUMMIT)
++    // Default anchors and position-visibility apply to out-of-flow boxes.
++    // Pseudo-elements and unresolved anchors still need their own checks.
++    if (style->hasOutOfFlowPosition())
++        update(style);
++#else
+     update(style);
++#endif
+     if (style->hasPseudoElementStyles()) {
+         update(protect(style->pseudoElementStyle({ PseudoElementType::Before })));
+         update(protect(style->pseudoElementStyle({ PseudoElementType::After })));
+@@ -2007,6 +2210,12 @@ std::optional<ResolvedStyle> TreeResolver::tryChoosePositionOption(const Styleab
  {
      // https://drafts.csswg.org/css-anchor-position-1/#fallback-apply
  
@@ -176584,7 +176614,7 @@ index fc7c180e78eb4c67b3f69fbf919859013e00b3d8..f07248a1e14f54a9fd4295fefe62688d
      auto optionIt = m_positionOptions.find(styleable);
      if (optionIt == m_positionOptions.end())
          return { };
-@@ -2135,6 +2330,10 @@ const Style::ComputedStyle* TreeResolver::beforeResolutionStyle(const Element& e
+@@ -2135,6 +2344,10 @@ const Style::ComputedStyle* TreeResolver::beforeResolutionStyle(const Element& e
          return style->pseudoElementStyle(*pseudo);
      };
  
@@ -176595,7 +176625,7 @@ index fc7c180e78eb4c67b3f69fbf919859013e00b3d8..f07248a1e14f54a9fd4295fefe62688d
      auto it = m_savedBeforeResolutionStylesForInterleaving.find(element);
      if (it != m_savedBeforeResolutionStylesForInterleaving.end())
          return resolvePseudoStyle(it->value.get());
-@@ -2149,6 +2348,10 @@ void TreeResolver::saveBeforeResolutionStyleForInterleaving(const Element& eleme
+@@ -2149,6 +2362,10 @@ void TreeResolver::saveBeforeResolutionStyleForInterleaving(const Element& eleme
  
  bool TreeResolver::hasUnresolvedAnchorPosition(const Styleable& styleable) const
  {
@@ -176606,7 +176636,7 @@ index fc7c180e78eb4c67b3f69fbf919859013e00b3d8..f07248a1e14f54a9fd4295fefe62688d
      auto* anchorPositionedState = m_treeResolutionState->anchorPositionedStates.get(styleable);
      if (anchorPositionedState && anchorPositionedState->stage < AnchorPositionResolutionStage::Resolved)
          return true;
-@@ -2158,6 +2361,10 @@ bool TreeResolver::hasUnresolvedAnchorPosition(const Styleable& styleable) const
+@@ -2158,6 +2375,10 @@ bool TreeResolver::hasUnresolvedAnchorPosition(const Styleable& styleable) const
  
  bool TreeResolver::hasResolvedAnchorPosition(const Styleable& styleable) const
  {
@@ -176617,7 +176647,7 @@ index fc7c180e78eb4c67b3f69fbf919859013e00b3d8..f07248a1e14f54a9fd4295fefe62688d
      auto* anchorPositionedState = m_treeResolutionState->anchorPositionedStates.get(styleable);
      if (anchorPositionedState && anchorPositionedState->stage >= AnchorPositionResolutionStage::Resolved)
          return true;
-@@ -2167,6 +2374,10 @@ bool TreeResolver::hasResolvedAnchorPosition(const Styleable& styleable) const
+@@ -2167,6 +2388,10 @@ bool TreeResolver::hasResolvedAnchorPosition(const Styleable& styleable) const
  
  bool TreeResolver::isTryingPositionOption(const Styleable& styleable) const
  {
