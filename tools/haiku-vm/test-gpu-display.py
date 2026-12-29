@@ -19,6 +19,8 @@ For --worker-canvas use tests/fixtures/gpu/worker-placeholder.html. Repeat
 with ?small and ?cpu for the smaller and CPU canvases. Add &busy to
 hold up the page while the worker draws.
 
+For --tiles, open tests/fixtures/gpu/tile-reuse.html with
+SUMMIT_GPU_PROCESS_COMPOSITING=1. Use a viewport at least 864 x 384.
 For --cpu-canvas use tests/fixtures/gpu/cpu-presentation.html with
 SUMMIT_CANVAS_READ_LOG=1 and SUMMIT_GPU_PROCESS_COMPOSITING=1.
 """
@@ -46,6 +48,8 @@ def check(options):
         fixture = 'canvas-recovery.html'
     elif options.worker_canvas:
         fixture = 'worker-placeholder.html'
+    elif options.tiles:
+        fixture = 'tile-reuse.html'
     elif options.cpu_canvas:
         fixture = 'cpu-presentation.html'
     client = Client(os.environ['MCP_URL'], os.environ['MCP_TOKEN']).init()
@@ -113,6 +117,23 @@ def check(options):
 
     positions = [(80, 62), (320, 62), (560, 62)]
     green, blue, background, yellow = (0, 255, 0), (0, 0, 255), (17, 34, 51), (255, 255, 0)
+    if options.tiles:
+        positions = [(72 * (i % 12) + 36, 48 * (i // 12) + 24) for i in range(96)]
+        palette = [red, green, blue, yellow, background]
+        # The last three frames touch 96, 72, then 24 cells.
+        last_frames = [35] * 24 + [34] * 48 + [33] * 24
+        previous = None
+        for phase in range(5):
+            expected = [palette[(phase + i + frame) % 5] for i, frame in enumerate(last_frames)]
+            page = wait_for(f'Grid {phase}', expected)
+            current = page['id'], page['webProcess']
+            if previous is not None and previous != current:
+                raise SystemExit('The tab or web process changed')
+            previous = current
+            if phase != 4:
+                call('evaluate', tab=page['id'], expression='document.querySelector("button").click()')
+        print(f"Web process {page['webProcess']} presented five sequences of partial tile updates")
+        return
     if options.worker_canvas:
         page = wait_for('PASS', [green] * len(positions))
         print(f"Web process {page['webProcess']} displayed the worker frame and both copies")
@@ -176,6 +197,8 @@ if __name__ == '__main__':
                        help='verify the restored pixels on screen after a raster reset')
     group.add_argument('--worker-canvas', action='store_true',
                        help='check the worker canvas and the first and second drawImage copies')
+    group.add_argument('--tiles', action='store_true',
+                       help='check repeated tile updates, clears and changing dirty areas')
     group.add_argument('--cpu-canvas', action='store_true',
                        help='check migration, direct presentation and pixelated scaling')
     parser.add_argument('--require-cpu-layer', action='store_true',

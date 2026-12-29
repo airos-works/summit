@@ -767,6 +767,38 @@ costs 76 to 103 + 74 to 96 % CPU (103 to 119 + 126 to 129 % before, 148 to
 26 to 34. Canvases and composited images, with and without alpha, are identical to
 the last pixel to the switch off.
 
+**Repeated tile uploads.** With remote compositing, the web process can
+reuse a tile mapping after a synchronous reply. The first paint stands
+alone. Starting with the second consecutive update of at most 8 MiB,
+the two processes can keep the mapping and send a new handle only when
+it changes. An update that no longer fits or needs less than half the
+space drops the old mapping, as does a frame without tile data or closing
+the compositor. A page that stops producing frames can retain up to
+8 MiB until then. Pictures and video have a separate mapping.
+
+The GPU process maps the pixels read-only. Offsets and dimensions come
+from the IPC message and are checked against the mapping before use.
+The upload reads from that mapping on the compositor thread. On every
+exit from `applyFrame()`, any unconsumed tile still needed by a later
+paint gets its own copy before the web process can send the next frame.
+`SUMMIT_GPU_PROCESS_TILE_REUSE=0` disables reuse.
+`SUMMIT_GPU_PROCESS_TILE_UPLOAD=0` copies each incoming tile first.
+
+Run [tile-reuse.html](../tests/fixtures/gpu/tile-reuse.html) with
+`SUMMIT_GPU_PROCESS_COMPOSITING=1` in a viewport of at least 864 × 384
+CSS pixels and pass `--tiles` to the device check. It samples 96 canvas
+centres after each of five sequences of full and partial repaints and
+transparent clears. The Detachable passed with local and remote compositing,
+with reuse disabled, with device access denied, after ending the GPU
+process, and with the four compositor failures below.
+
+On the same machine, [scroll.html](../tools/bench/pages/scroll.html)
+with 400 cards and 241 scroll frames of 40 CSS pixels took 26.6 and
+26.8% of one core for the web and GPU processes together. With mapping
+reuse alone it took 24.7 and 24.3%, and with direct upload too it took
+23.6 and 24.2%. All six runs stayed above 59.7 fps. The screenshots at
+the same scroll position matched pixel for pixel.
+
 **A GL context lost in a GPU process that lives on.** The answer to a frame
 says whether it was drawn. When a compositor in the GPU process finds its
 context lost, before or after it drew, the web process replaces it with

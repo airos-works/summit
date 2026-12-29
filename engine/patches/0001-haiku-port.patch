@@ -76329,7 +76329,7 @@ index ffda754c2aeed38e66877d76572630e0af1697cc..3d8442f33d4ad611b7c9f543ee4d6a6b
          }, mappedFrame.release());
  }
 diff --git a/Source/WebCore/platform/graphics/coordinated/CoordinatedTileBuffer.cpp b/Source/WebCore/platform/graphics/coordinated/CoordinatedTileBuffer.cpp
-index a825caa53af3e515e12984d30e9d767bf3795871..2f3280b45a1e91384828f5868278d672d3ebbc4d 100644
+index a825caa53af3e515e12984d30e9d767bf3795871..f8bc01601fedb54ac81c785460157431ec384851 100644
 --- a/Source/WebCore/platform/graphics/coordinated/CoordinatedTileBuffer.cpp
 +++ b/Source/WebCore/platform/graphics/coordinated/CoordinatedTileBuffer.cpp
 @@ -32,6 +32,11 @@
@@ -76362,25 +76362,33 @@ index a825caa53af3e515e12984d30e9d767bf3795871..2f3280b45a1e91384828f5868278d672
  Ref<CoordinatedTileBuffer> CoordinatedUnacceleratedTileBuffer::create(const IntSize& size, Flags flags, unsigned distance, IsInScrollDirection isInScrollDirection, std::optional<uint64_t> renderingUpdateID)
  {
      return adoptRef(*new CoordinatedUnacceleratedTileBuffer(size, flags, distance, isInScrollDirection, renderingUpdateID));
-@@ -209,6 +225,52 @@ Vector<unsigned char> CoordinatedUnacceleratedTileBuffer::takeData()
+@@ -209,6 +225,60 @@ Vector<unsigned char> CoordinatedUnacceleratedTileBuffer::takeData()
      return data;
  }
  
 +#if USE(SUMMIT)
-+RefPtr<CoordinatedTileBuffer> CoordinatedUnacceleratedTileBuffer::createPaintedHaiku(const IntSize& size, Flags flags, std::span<const uint8_t> data, bool isTransparent)
++RefPtr<CoordinatedUnacceleratedTileBuffer> CoordinatedUnacceleratedTileBuffer::createPaintedHaiku(const IntSize& size, Flags flags, std::span<const uint8_t> data, bool isTransparent)
 +{
 +    const auto checkedArea = size.area<RecordOverflow>() * 4;
 +    if (checkedArea.hasOverflowed() || checkedArea.value() != data.size())
 +        return nullptr;
 +    Ref buffer = adoptRef(*new CoordinatedUnacceleratedTileBuffer(size, flags, 0, IsInScrollDirection::No, std::nullopt));
-+    buffer->m_data = Vector<unsigned char> { data };
-+    didAllocateMemory(buffer->m_data.size());
++    buffer->m_remotePixelsSummit = data;
 +    buffer->m_isTransparent = isTransparent;
 +    {
 +        Locker locker { buffer->m_painting.lock };
 +        buffer->m_painting.state = PaintingState::Complete;
 +    }
-+    return RefPtr<CoordinatedTileBuffer> { WTF::move(buffer) };
++    return RefPtr<CoordinatedUnacceleratedTileBuffer> { WTF::move(buffer) };
++}
++
++void CoordinatedUnacceleratedTileBuffer::finishRemoteUploadSummit()
++{
++    auto pixels = std::exchange(m_remotePixelsSummit, { });
++    if (pixels.empty())
++        return;
++    m_data = Vector<unsigned char> { pixels };
++    didAllocateMemory(m_data.size());
 +}
 +
 +void CoordinatedUnacceleratedTileBuffer::noteIfTransparent()
@@ -76415,7 +76423,7 @@ index a825caa53af3e515e12984d30e9d767bf3795871..2f3280b45a1e91384828f5868278d672
  bool CoordinatedUnacceleratedTileBuffer::tryAllocateData()
  {
      const auto checkedArea = m_size.area<RecordOverflow>() * 4;
-@@ -267,6 +329,20 @@ void CoordinatedUnacceleratedTileBuffer::finishPainting()
+@@ -267,6 +337,20 @@ void CoordinatedUnacceleratedTileBuffer::finishPainting()
      m_surface = nullptr;
  }
  
@@ -76436,7 +76444,7 @@ index a825caa53af3e515e12984d30e9d767bf3795871..2f3280b45a1e91384828f5868278d672
  Ref<CoordinatedTileBuffer> CoordinatedAcceleratedTileBuffer::create(const sk_sp<GrContextThreadSafeProxy>& threadSafeGrContext, const IntSize& size, Flags flags, unsigned distance, IsInScrollDirection isInScrollDirection, std::optional<uint64_t> renderingUpdateID)
  {
      auto alphaType = (flags & SupportsAlpha) ? kPremul_SkAlphaType : kOpaque_SkAlphaType;
-@@ -284,35 +360,93 @@ CoordinatedAcceleratedTileBuffer::CoordinatedAcceleratedTileBuffer(GrSurfaceChar
+@@ -284,35 +368,93 @@ CoordinatedAcceleratedTileBuffer::CoordinatedAcceleratedTileBuffer(GrSurfaceChar
      , m_characterization(WTF::move(characterization))
  {
  }
@@ -76531,7 +76539,7 @@ index a825caa53af3e515e12984d30e9d767bf3795871..2f3280b45a1e91384828f5868278d672
  
  CoordinatedTileBuffer::CoordinatedTileBuffer(Flags flags, unsigned distance, IsInScrollDirection isInScrollDirection, std::optional<uint64_t> renderingUpdateID)
 diff --git a/Source/WebCore/platform/graphics/coordinated/CoordinatedTileBuffer.h b/Source/WebCore/platform/graphics/coordinated/CoordinatedTileBuffer.h
-index 79c3f2ca55b4def812fa6a9121ce172570cb778d..e7687b10718233a81831fadbc28e2260ad5dc6ea 100644
+index 79c3f2ca55b4def812fa6a9121ce172570cb778d..a51600f44ef6d98273738dd699f615aa16cab592 100644
 --- a/Source/WebCore/platform/graphics/coordinated/CoordinatedTileBuffer.h
 +++ b/Source/WebCore/platform/graphics/coordinated/CoordinatedTileBuffer.h
 @@ -53,6 +53,10 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
@@ -76556,7 +76564,7 @@ index 79c3f2ca55b4def812fa6a9121ce172570cb778d..e7687b10718233a81831fadbc28e2260
  
      unsigned distance() const;
  
-@@ -149,6 +157,22 @@ public:
+@@ -149,6 +157,32 @@ public:
      Vector<unsigned char> takeData();
      int stride() const { return m_size.width() * 4; }
  
@@ -76573,17 +76581,28 @@ index 79c3f2ca55b4def812fa6a9121ce172570cb778d..e7687b10718233a81831fadbc28e2260
 +    // Its pixels, to send to a compositor in the GPU process, and a buffer
 +    // made there from them, already painted (#475).
 +    std::span<const unsigned char> dataHaiku() const LIFETIME_BOUND { return m_data.span(); }
-+    WEBCORE_EXPORT static RefPtr<CoordinatedTileBuffer> createPaintedHaiku(const IntSize&, Flags, std::span<const uint8_t>, bool isTransparent);
++    WEBCORE_EXPORT static RefPtr<CoordinatedUnacceleratedTileBuffer> createPaintedHaiku(const IntSize&, Flags, std::span<const uint8_t>, bool isTransparent);
++    // The GPU compositor can borrow a frame's read-only pixels until
++    // it replies. Finish the borrow even if the tile was not uploaded.
++    WEBCORE_EXPORT void finishRemoteUploadSummit();
++    struct UploadData {
++        Vector<unsigned char> local;
++        std::span<const unsigned char> remote;
++        std::span<const unsigned char> span() const LIFETIME_BOUND { return remote.empty() ? local.span() : remote; }
++        bool isEmpty() const { return remote.empty() && local.isEmpty(); }
++    };
++    UploadData takeUploadDataSummit() { return { takeData(), std::exchange(m_remotePixelsSummit, { }) }; }
 +#endif
 +
  #if USE(CAIRO)
      RefPtr<cairo_surface_t> createSurface();
  #endif
-@@ -174,18 +198,34 @@ private:
+@@ -174,18 +208,35 @@ private:
  #if USE(SKIA)
      sk_sp<SkSurface> m_surface;
  #endif
 +#if USE(SUMMIT)
++    std::span<const unsigned char> m_remotePixelsSummit;
 +    bool m_isTransparent { false };
 +#endif
  };
@@ -76614,7 +76633,7 @@ index 79c3f2ca55b4def812fa6a9121ce172570cb778d..e7687b10718233a81831fadbc28e2260
  
      bool isBackedByOpenGL() const final { return true; }
      IntSize size() const final;
-@@ -196,9 +236,16 @@ private:
+@@ -196,9 +247,16 @@ private:
  
      SkCanvas* canvas() final;
  
@@ -122433,7 +122452,7 @@ index 2ea424b0aa98444a93655fd8ea6a26db4ac7d5e9..010fd23d7b7210f87c4c59dab0ca73db
      keepRect.unite(coverRect);
      keepRect.inflateX(m_tileSize.width() / 2);
 diff --git a/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedBackingStoreTile.cpp b/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedBackingStoreTile.cpp
-index be1e3871fa849eefb7ccfd74578d4680b1ed5b12..bc87c2a37a26fccf4ed786a67f345cb0cd12c6bc 100644
+index be1e3871fa849eefb7ccfd74578d4680b1ed5b12..da63d81b8c60a513bf94a8a08cbc8dd1094e2f1f 100644
 --- a/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedBackingStoreTile.cpp
 +++ b/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedBackingStoreTile.cpp
 @@ -25,6 +25,7 @@
@@ -122567,7 +122586,16 @@ index be1e3871fa849eefb7ccfd74578d4680b1ed5b12..bc87c2a37a26fccf4ed786a67f345cb0
                  }
  
                  // Fast path: whole tile content changed -- take ownership of the incoming texture, replacing the existing tile buffer (avoiding texture copies).
-@@ -123,14 +202,77 @@ void CoordinatedBackingStoreTile::processPendingUpdates()
+@@ -118,19 +197,86 @@ void CoordinatedBackingStoreTile::processPendingUpdates()
+         }
+ #endif
+         auto& buffer = static_cast<CoordinatedUnacceleratedTileBuffer&>(update.buffer.get());
++#if USE(SUMMIT)
++        auto data = buffer.takeUploadDataSummit();
++#else
+         auto data = buffer.takeData();
++#endif
+         if (!data.isEmpty()) {
              if (unscaledTileRect != m_rect) {
                  m_rect = unscaledTileRect;
                  m_texture = nullptr;
@@ -176896,10 +176924,10 @@ index 62f5f4a92f6f4bda7121828b57d4423beedf32d9..0adcddbeb2ae342576e0f5fbbcc3eb90
  void GPUProcess::stopRunLoop()
 diff --git a/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.cpp b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..e2d30eb308a3388ab4b0176120a2bbd696d688f6
+index 0000000000000000000000000000000000000000..0c5c3beacf9daf415d534dd9c2ed9cceb2e957c1
 --- /dev/null
 +++ b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.cpp
-@@ -0,0 +1,968 @@
+@@ -0,0 +1,1000 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "RemoteCompositorHaiku.h"
@@ -176930,11 +176958,13 @@ index 0000000000000000000000000000000000000000..e2d30eb308a3388ab4b0176120a2bbd6
 +#include <WebCore/ShareableBitmap.h>
 +#include <WebCore/TextureMapper.h>
 +#include <WebCore/TextureMapperLayer.h>
++#include <cstdlib>
 +#include <cstring>
 +#include <mutex>
 +#include <wtf/Lock.h>
 +#include <wtf/MonotonicTime.h>
 +#include <wtf/NeverDestroyed.h>
++#include <wtf/Scope.h>
 +
 +#if USE(LIBEPOXY)
 +#include <epoxy/gl.h>
@@ -177460,6 +177490,22 @@ index 0000000000000000000000000000000000000000..e2d30eb308a3388ab4b0176120a2bbd6
 +        handles.animatedBackingStoreClients.append(RefPtr { client.ptr() });
 +    }
 +
++    // Only the pixels are shared. Geometry and offsets have already
++    // been copied into the IPC message. Upload directly on this thread
++    // during applyFrame(), before the sender can reuse the mapping.
++    static const bool borrowTilePixels = [] {
++        const char* value = std::getenv("SUMMIT_GPU_PROCESS_TILE_UPLOAD");
++        return !value || std::strcmp(value, "0");
++    }();
++    Vector<Ref<CoordinatedUnacceleratedTileBuffer>> borrowedTiles;
++    auto finishUploads = makeScopeExit([&] {
++        // A tile update retained for a later paint must have its own
++        // pixels. This also covers all early returns below.
++        for (auto& tile : borrowedTiles) {
++            if (!tile->hasOneRef())
++                tile->finishRemoteUploadSummit();
++        }
++    });
 +    auto tileCount = decoder.decode<uint64_t>();
 +    if (!tileCount)
 +        REJECT_FRAME();
@@ -177475,7 +177521,14 @@ index 0000000000000000000000000000000000000000..e2d30eb308a3388ab4b0176120a2bbd6
 +            handles.tileBuffers.append(nullptr);
 +            continue;
 +        }
-+        handles.tileBuffers.append(CoordinatedUnacceleratedTileBuffer::createPaintedHaiku(*size, *supportsAlpha ? CoordinatedTileBuffer::SupportsAlpha : CoordinatedTileBuffer::NoFlags, bytes, *isTransparent));
++        auto tile = CoordinatedUnacceleratedTileBuffer::createPaintedHaiku(*size, *supportsAlpha ? CoordinatedTileBuffer::SupportsAlpha : CoordinatedTileBuffer::NoFlags, bytes, *isTransparent);
++        if (!tile)
++            REJECT_FRAME();
++        if (borrowTilePixels)
++            borrowedTiles.append(Ref { *tile });
++        else
++            tile->finishRemoteUploadSummit();
++        handles.tileBuffers.append(WTF::move(tile));
 +    }
 +
 +    auto contentsCount = decoder.decode<uint64_t>();
@@ -177726,12 +177779,19 @@ index 0000000000000000000000000000000000000000..e2d30eb308a3388ab4b0176120a2bbd6
 +    if (!makeContextCurrent())
 +        return completionHandler(false, false, 0, false, 0, { }, { });
 +
-+    RefPtr<SharedMemory> pixels;
++    bool keepMemory = options & RemoteCompositeKeepsTileMemory;
++    if (!keepMemory || pixelsHandle)
++        m_tileMemory = nullptr;
++    RefPtr pixels = m_tileMemory;
 +    if (pixelsHandle) {
 +        pixels = SharedMemory::map(WTF::move(*pixelsHandle), SharedMemory::Protection::ReadOnly);
 +        if (!pixels)
 +            WTFLogAlways("Summit GPU compositor: refused a frame whose pixels did not map");
 +        MESSAGE_CHECK_COMPLETION(pixels, completionHandler(false, false, 0, false, 0, { }, { }));
++    }
++    if (keepMemory) {
++        MESSAGE_CHECK_COMPLETION(pixels && pixels->size() <= maximumReusableTileBytes, completionHandler(false, false, 0, false, 0, { }, { }));
++        m_tileMemory = pixels;
 +    }
 +
 +    // Damage as the web process's compositor collects it (ThreadedCompositor::paintToTextureMapper()).
@@ -177870,10 +177930,10 @@ index 0000000000000000000000000000000000000000..e2d30eb308a3388ab4b0176120a2bbd6
 +#endif // ENABLE(GPU_PROCESS) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && USE(SUMMIT)
 diff --git a/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.h b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..3bc23a6e5271a65e7317e7a6f998f65991078509
+index 0000000000000000000000000000000000000000..399237d3b56c93130a38dbcbfd52de8c5d0ce04f
 --- /dev/null
 +++ b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.h
-@@ -0,0 +1,149 @@
+@@ -0,0 +1,150 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#pragma once
 +
@@ -177999,6 +178059,7 @@ index 0000000000000000000000000000000000000000..3bc23a6e5271a65e7317e7a6f998f659
 +    // next ones there once a frame is answered: nothing may point into it
 +    // after that.
 +    RefPtr<WebCore::SharedMemory> m_videoMemory;
++    RefPtr<WebCore::SharedMemory> m_tileMemory;
 +    const uint64_t m_webProcessID;
 +    const int32_t m_webProcessTeam;
 +
@@ -367581,10 +367642,10 @@ index 0000000000000000000000000000000000000000..714509808785e9e4850816cbcb6e02db
 +#endif // USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && USE(SUMMIT)
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/CoordinatedLayerCommitCoderHaiku.h b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/CoordinatedLayerCommitCoderHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..7efb189b4eb9c5a164426310d2d0f844f4f4b37a
+index 0000000000000000000000000000000000000000..06f219d470e807aba6ab08cc9698cf49d1d4bc8f
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/CoordinatedLayerCommitCoderHaiku.h
-@@ -0,0 +1,71 @@
+@@ -0,0 +1,76 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#pragma once
 +
@@ -367638,7 +367699,12 @@ index 0000000000000000000000000000000000000000..7efb189b4eb9c5a164426310d2d0f844
 +    RemoteCompositePresentsDirectly = 1 << 3,
 +    // The memory for video pictures is not needed for now.
 +    RemoteCompositeReleasesVideoMemory = 1 << 4,
++    // Keep this frame's tile memory mapped. A frame with the flag
++    // but without a new handle uses that same memory again.
++    RemoteCompositeKeepsTileMemory = 1 << 5,
 +};
++
++constexpr uint64_t maximumReusableTileBytes = 8 * 1024 * 1024;
 +
 +// A frame's commits for the GPU process (CoordinatedSceneState, then
 +// RemoteCompositorProxyHaiku::composite()).
@@ -370832,10 +370898,10 @@ index 9365e5c7aa6eeafa436a244cd8006e53fe7d1a6c..cbf159eb94b8c87c78e2c3665975d26f
  #endif
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..c65dae279ff60506ba87d1e4965c3bcf92b707ee
+index 0000000000000000000000000000000000000000..c83df8f19c10740ba31a48bd6fe10ad7100e9c39
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.cpp
-@@ -0,0 +1,447 @@
+@@ -0,0 +1,470 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "RemoteCompositorProxyHaiku.h"
@@ -370861,6 +370927,7 @@ index 0000000000000000000000000000000000000000..c65dae279ff60506ba87d1e4965c3bcf
 +#include <WebCore/SharedMemory.h>
 +#include <WebCore/TextureMapper.h>
 +#include <WebCore/TextureMapperPlatformLayer.h>
++#include <cstdlib>
 +#include <cstring>
 +#include <skia/core/SkImage.h>
 +#include <skia/core/SkPixmap.h>
@@ -370930,6 +370997,8 @@ index 0000000000000000000000000000000000000000..c65dae279ff60506ba87d1e4965c3bcf
 +    m_sentContents.clear();
 +    m_animatedClients.clear();
 +    m_videoMemory = nullptr;
++    m_tileMemory = nullptr;
++    m_sentTiles = false;
 +    if (RefPtr streamConnection = std::exchange(m_streamConnection, nullptr))
 +        streamConnection->invalidate();
 +    m_gpuProcessConnection->send(Messages::GPUConnectionToWebProcess::ReleaseRemoteCompositorHaiku(m_identifier.toUInt64()), 0, IPC::SendOption::DispatchMessageEvenWhenWaitingForSyncReply);
@@ -371209,9 +371278,23 @@ index 0000000000000000000000000000000000000000..c65dae279ff60506ba87d1e4965c3bcf
 +        return std::nullopt;
 +    };
 +
++    // The synchronous reply comes after the GPU process has taken all
++    // tile pixels. Reuse one area during a run of uploads, dropping it
++    // on the next frame without pixels. A single paint of a static page
++    // must not keep a screenful of shared memory alive (#475).
++    static const bool reuseTileMemory = [] {
++        const char* value = std::getenv("SUMMIT_GPU_PROCESS_TILE_REUSE");
++        return !value || std::strcmp(value, "0");
++    }();
++    bool eligible = reuseTileMemory && total && total <= maximumReusableTileBytes;
++    bool keepMemory = std::exchange(m_sentTiles, eligible) && eligible;
++    if (!keepMemory || (m_tileMemory && (m_tileMemory->size() < total || m_tileMemory->size() / 2 > total)))
++        m_tileMemory = nullptr;
 +    std::optional<SharedMemory::Handle> pixelsHandle;
 +    if (total) {
-+        RefPtr memory = SharedMemory::allocate(total);
++        RefPtr memory = m_tileMemory;
++        if (!memory)
++            memory = SharedMemory::allocate(total);
 +        if (!memory)
 +            return frameNotSent();
 +        auto destination = memory->mutableSpan();
@@ -371220,9 +371303,15 @@ index 0000000000000000000000000000000000000000..c65dae279ff60506ba87d1e4965c3bcf
 +            memcpy(destination.subspan(offset, piece.size()).data(), piece.data(), piece.size());
 +            offset += piece.size();
 +        }
-+        pixelsHandle = memory->createHandle(SharedMemory::Protection::ReadOnly);
-+        if (!pixelsHandle)
-+            return frameNotSent();
++        if (!m_tileMemory) {
++            pixelsHandle = memory->createHandle(SharedMemory::Protection::ReadOnly);
++            if (!pixelsHandle)
++                return frameNotSent();
++        }
++        if (keepMemory) {
++            options |= RemoteCompositeKeepsTileMemory;
++            m_tileMemory = WTF::move(memory);
++        }
 +    }
 +
 +    std::optional<SharedMemory::Handle> videoHandle;
@@ -371285,10 +371374,10 @@ index 0000000000000000000000000000000000000000..c65dae279ff60506ba87d1e4965c3bcf
 +#endif // ENABLE(GPU_PROCESS) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && USE(SUMMIT)
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.h b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..9d631661d1c582ec9f6f75ea46ab9756efb17534
+index 0000000000000000000000000000000000000000..880b896ffda80c78fd9d56d1ec86265d7334b968
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.h
-@@ -0,0 +1,127 @@
+@@ -0,0 +1,131 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#pragma once
 +
@@ -371411,6 +371500,10 @@ index 0000000000000000000000000000000000000000..9d631661d1c582ec9f6f75ea46ab9756
 +    // memory and no more is ever waiting.
 +    RefPtr<WebCore::SharedMemory> m_videoMemory;
 +    MonotonicTime m_videoMemoryUsedAt;
++    // Repeated tile uploads use a separate mapping so that a changing
++    // tile count need not reallocate a playing video's buffer.
++    RefPtr<WebCore::SharedMemory> m_tileMemory;
++    bool m_sentTiles { false };
 +};
 +
 +} // namespace WebKit
