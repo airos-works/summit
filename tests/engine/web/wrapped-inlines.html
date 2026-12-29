@@ -1,0 +1,39 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>FAIL</title>
+<style>
+section { font:16px/24px monospace; }
+span { color:green; }
+</style>
+<section></section>
+<script>
+"use strict";
+const root = document.querySelector("section");
+const range = document.createRange();
+const text = "some words that wrap and wrap again. ".repeat(10);
+function measure(depth, width) {
+    root.style.width = width + "px";
+    root.innerHTML = "<span>".repeat(depth) + text + "</span>".repeat(depth);
+    let leaf = root;
+    while (leaf.firstChild)
+        leaf = leaf.firstChild;
+    range.selectNodeContents(leaf);
+    const lines = [...range.getClientRects()].map(r => [r.left, r.top, r.width, r.height]);
+    if (lines.length < 5)
+        throw new Error("No wrapping");
+    return JSON.stringify([root.offsetHeight, lines]);
+}
+for (const direction of ["ltr", "rtl"]) {
+    root.dir = direction;
+    for (const width of [180, 270, 220]) {
+        const expected = measure(0, width);
+        for (const depth of [1, 3, 4, 5, 8, 24]) {
+            if (measure(depth, width) !== expected) {
+                document.title = "FAIL wrapper at depth " + depth;
+                throw new Error(document.title);
+            }
+        }
+    }
+}
+document.title = "PASS";
+</script>

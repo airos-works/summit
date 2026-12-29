@@ -1,0 +1,42 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Wrapped inline boxes</title>
+<style>
+section { font: 16px/24px sans-serif }
+span { color: green }
+</style>
+<h1>Wrapped inline boxes</h1>
+<p>Median milliseconds for 14 width changes and layout reads across
+eight paragraphs, over nine batches after warmup. Each row gives the
+number of spans around the text. Lower is faster.</p>
+<pre>Running…</pre>
+<section></section>
+<script>
+"use strict";
+const root = document.querySelector("section");
+const text = "When the dog woke up it was time to chase a stick. ".repeat(12);
+const results = {};
+for (const depth of [0, 1, 3, 8]) {
+    const row = "<div>" + "<span>".repeat(depth) + text + "</span>".repeat(depth) + "</div>";
+    root.innerHTML = row.repeat(8);
+    const times = [];
+    let expected = 0;
+    for (let batch = 0; batch < 10; ++batch) {
+        let total = 0;
+        const start = performance.now();
+        for (let i = 0; i < 14; ++i) {
+            root.style.width = 220 + i * 11 + "px";
+            total += root.offsetHeight;
+        }
+        if (batch)
+            times.push(performance.now() - start);
+        if (!total || (batch && total !== expected))
+            throw new Error("Layout changed at depth " + depth);
+        expected = total;
+    }
+    results[depth] = times.sort((a, b) => a - b)[4];
+}
+root.remove();
+document.querySelector("pre").textContent = JSON.stringify(results, null, 2);
+document.title = "PASS";
+</script>

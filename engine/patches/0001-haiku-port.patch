@@ -37489,6 +37489,44 @@ index 58336992bdf6b77267d8e99d6870cc83a5b20970..0567dd1c01a40a6bf95d2d088488d79f
 +WEBCORE_EXPORT const JSC::PrivateName& extensionEventDetailKey();
 +}
 +#endif
+diff --git a/Source/WebCore/bindings/js/JSOffscreenCanvasRenderingContext2DCustom.cpp b/Source/WebCore/bindings/js/JSOffscreenCanvasRenderingContext2DCustom.cpp
+index 5ee42b9368464d32f970d563fa5aa8b54cf60f9f..e1ddeaadc7d18a697904707df3b5d1b99cced61f 100644
+--- a/Source/WebCore/bindings/js/JSOffscreenCanvasRenderingContext2DCustom.cpp
++++ b/Source/WebCore/bindings/js/JSOffscreenCanvasRenderingContext2DCustom.cpp
+@@ -21,16 +21,33 @@
+ 
+ #if ENABLE(OFFSCREEN_CANVAS)
+ 
++#if USE(SUMMIT)
++#include "JSOffscreenCanvas.h"
++#endif
+ #include "JSOffscreenCanvasRenderingContext2D.h"
+ #include "WebCoreOpaqueRootInlines.h"
+ 
+ namespace WebCore {
+ using namespace JSC;
+ 
++#if USE(SUMMIT)
++// JSOffscreenCanvasOwner checks the CanvasBase root. OffscreenCanvas
++// inherits CanvasBase after ActiveDOMObject, so the two pointers differ.
++// Mark the same root from either wrapper. A worker retaining just the
++// context must keep the canvas's loss listeners through GC (#475).
++template<typename Visitor>
++void JSOffscreenCanvas::visitAdditionalChildrenInGCThread(Visitor& visitor)
++{
++    SUPPRESS_UNCOUNTED_ARG addWebCoreOpaqueRoot(visitor, static_cast<CanvasBase&>(wrapped()));
++}
++
++DEFINE_VISIT_ADDITIONAL_CHILDREN_IN_GC_THREAD(JSOffscreenCanvas);
++#else
+ NODELETE inline WebCoreOpaqueRoot root(OffscreenCanvas* canvas)
+ {
+     return WebCoreOpaqueRoot { canvas };
+ }
++#endif
+ 
+ bool JSOffscreenCanvasRenderingContext2DOwner::isReachableFromOpaqueRoots(JSC::Handle<JSC::Unknown> handle, void*, AbstractSlotVisitor& visitor, ASCIILiteral* reason)
+ {
 diff --git a/Source/WebCore/bindings/js/ScriptBytecodeCacheStore.h b/Source/WebCore/bindings/js/ScriptBytecodeCacheStore.h
 new file mode 100644
 index 0000000000000000000000000000000000000000..a69347a55557780a08109deff61edc822d487183
@@ -49305,10 +49343,20 @@ index ce5ab4484fdad44c1ff8dca499199e93d5b05528..174934a7a6b931b7cf38659558ca82f5
              auto scope = DECLARE_THROW_SCOPE(state.vm());
              RETURN_IF_EXCEPTION(scope, Exception { ExceptionCode::ExistingExceptionError });
 diff --git a/Source/WebCore/html/OffscreenCanvas.idl b/Source/WebCore/html/OffscreenCanvas.idl
-index feca8ba339322915488e395b6beab98431acc326..7411ad38a441edd1a0245a1bf2fc55f83e5123f7 100644
+index feca8ba339322915488e395b6beab98431acc326..50d7776b82dbb7e79af795a4ab0506223cebac06 100644
 --- a/Source/WebCore/html/OffscreenCanvas.idl
 +++ b/Source/WebCore/html/OffscreenCanvas.idl
-@@ -78,8 +78,8 @@ typedef (Element or CanvasElementImage) CanvasElementImageSource;
+@@ -57,6 +57,9 @@ typedef (Element or CanvasElementImage) CanvasElementImageSource;
+ [
+     ActiveDOMObject,
+     GenerateIsReachable=Impl,
++#if defined(USE_SUMMIT) && USE_SUMMIT
++    JSCustomMarkFunction,
++#endif
+     EnabledBySetting=OffscreenCanvasEnabled,
+     Conditional=OFFSCREEN_CANVAS,
+     ConditionalForWorker=OFFSCREEN_CANVAS_IN_WORKERS,
+@@ -78,8 +81,8 @@ typedef (Element or CanvasElementImage) CanvasElementImageSource;
      ImageBitmap transferToImageBitmap();
      Promise<Blob> convertToBlob(optional ImageEncodeOptions options = {});
  
@@ -54259,6 +54307,30 @@ index 6e4c17fa74a0601d9719c38ec8ee55d80ed8ba61..5c082e1ec7468ab85c0de621b754971b
      unsigned previousPosition = 0;
      for (auto endPosition : breakingPositions) {
          auto startPosition = std::exchange(previousPosition, endPosition);
+diff --git a/Source/WebCore/layout/formattingContexts/inline/InlineLineBoxBuilder.cpp b/Source/WebCore/layout/formattingContexts/inline/InlineLineBoxBuilder.cpp
+index f6b00e6d79e32e38ee949ec9067c570974c3352c..200e873288597d083fbb4f89745c8e82a7832e3b 100644
+--- a/Source/WebCore/layout/formattingContexts/inline/InlineLineBoxBuilder.cpp
++++ b/Source/WebCore/layout/formattingContexts/inline/InlineLineBoxBuilder.cpp
+@@ -60,7 +60,19 @@ LineBox LineBoxBuilder::build(size_t lineIndex)
+         // For now just include the hanging content in the root inline box as if it was not hanging (this is how legacy line layout works).
+         return lineLayoutResult.contentGeometry.logicalWidth;
+     };
++#if USE(SUMMIT)
++    // Continuations of wrapping inline boxes lead the run list. They
++    // also need a box on this line, even when no new inline starts here.
++    auto boxCount = lineLayoutResult.nonSpanningInlineLevelBoxCount;
++    for (auto& run : lineLayoutResult.runs) {
++        if (!run.isLineSpanningInlineBoxStart())
++            break;
++        ++boxCount;
++    }
++    auto lineBox = LineBox { protect(rootBox()), lineLayoutResult.contentGeometry.logicalLeft, contentLogicalWidth(), lineIndex, isFirstFormattedLine(), lineLayoutResult.hasBlockEllipsisContentOnly(), boxCount };
++#else
+     auto lineBox = LineBox { protect(rootBox()), lineLayoutResult.contentGeometry.logicalLeft, contentLogicalWidth(), lineIndex, isFirstFormattedLine(), lineLayoutResult.hasBlockEllipsisContentOnly(), lineLayoutResult.nonSpanningInlineLevelBoxCount };
++#endif
+     if (lineLayoutResult.isBlockContent())
+         constructBlockContent(lineBox);
+     else {
 diff --git a/Source/WebCore/layout/formattingContexts/inline/InlineLineBuilder.cpp b/Source/WebCore/layout/formattingContexts/inline/InlineLineBuilder.cpp
 index badf24a06c71a14bd93580786a4ae16bf2f16c59..803042234d1d3c91150c336fd63a59e67b99975c 100644
 --- a/Source/WebCore/layout/formattingContexts/inline/InlineLineBuilder.cpp
@@ -77001,17 +77073,22 @@ index 694cea06728318f308c8df8f697cba557e8f8ff9..78d7682da3fc94da6f95b5391667444d
      // Keep the worker pool as last member to ensure it's destroyed first.
      const Ref<WorkerPool> m_paintingWorkerPool;
 diff --git a/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.cpp b/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.cpp
-index 15e8fa0cbc2323fc1b889e81f64f7e58277c4d77..347e3db93d97a7882351b60cb645c01f36a6487c 100644
+index 15e8fa0cbc2323fc1b889e81f64f7e58277c4d77..ac64266596627949eb2f3b826bc23f7ff5b84d3f 100644
 --- a/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.cpp
 +++ b/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.cpp
-@@ -32,6 +32,17 @@
+@@ -32,6 +32,22 @@
  #include "GraphicsLayerContentsDisplayDelegateCoordinated.h"
  #include "PixelBuffer.h"
  #include "PlatformDisplay.h"
 +#include <wtf/HashSet.h>
 +#include <wtf/NeverDestroyed.h>
-+#if USE(SUMMIT) && OS(ANDROID) && ENABLE(GPU_PROCESS)
++#if USE(SUMMIT) && ENABLE(GPU_PROCESS) && (OS(ANDROID) || (USE(SKIA) && !USE(GBM)))
 +#include "ShareableBitmap.h"
++#endif
++#if USE(SUMMIT) && USE(SKIA) && ENABLE(GPU_PROCESS) && !USE(GBM) && !OS(ANDROID)
++#include <bit>
++#include <skia/core/SkColorType.h>
++#include <skia/core/SkSwizzle.h>
 +#endif
 +#if USE(SUMMIT) && OS(ANDROID) && ENABLE(GPU_PROCESS)
 +#include <android/hardware_buffer.h>
@@ -77022,7 +77099,7 @@ index 15e8fa0cbc2323fc1b889e81f64f7e58277c4d77..347e3db93d97a7882351b60cb645c01f
  
  #if USE(TEXTURE_MAPPER)
  #include "CoordinatedPlatformLayerBufferRGB.h"
-@@ -50,17 +61,46 @@ RefPtr<GraphicsContextGLCoordinated> GraphicsContextGLCoordinated::create(Graphi
+@@ -50,17 +66,46 @@ RefPtr<GraphicsContextGLCoordinated> GraphicsContextGLCoordinated::create(Graphi
      return context;
  }
  
@@ -77069,7 +77146,7 @@ index 15e8fa0cbc2323fc1b889e81f64f7e58277c4d77..347e3db93d97a7882351b60cb645c01f
      while (!m_obsoleteDrawingBuffers.isEmpty()) {
          auto buffer = m_obsoleteDrawingBuffers.takeLast();
          destroyDrawingBuffer(buffer);
-@@ -151,6 +191,10 @@ void GraphicsContextGLCoordinated::destroyDrawingBuffer(DrawingBuffer& buffer) c
+@@ -151,6 +196,10 @@ void GraphicsContextGLCoordinated::destroyDrawingBuffer(DrawingBuffer& buffer) c
  void GraphicsContextGLCoordinated::freeDrawingBuffers()
  {
      freeObsoleteDrawingBuffers();
@@ -77080,7 +77157,7 @@ index 15e8fa0cbc2323fc1b889e81f64f7e58277c4d77..347e3db93d97a7882351b60cb645c01f
  
      for (auto& buffer : m_drawingBuffers) {
          if (buffer.isInUse())
-@@ -217,6 +261,14 @@ void GraphicsContextGLCoordinated::prepareForDisplay()
+@@ -217,6 +266,14 @@ void GraphicsContextGLCoordinated::prepareForDisplay()
  
      attachDrawingBufferTexture();
  
@@ -77095,7 +77172,7 @@ index 15e8fa0cbc2323fc1b889e81f64f7e58277c4d77..347e3db93d97a7882351b60cb645c01f
      auto& displayBuffer = this->displayBuffer();
      if (!displayBuffer)
          return;
-@@ -231,11 +283,149 @@ void GraphicsContextGLCoordinated::prepareForDisplay()
+@@ -231,11 +288,180 @@ void GraphicsContextGLCoordinated::prepareForDisplay()
      buffer = CoordinatedPlatformLayerBufferRGB::create(displayBuffer.textureWrapper()->id(), fboSize, flags, WTF::move(fence));
  #else
      auto alphaMode = contextAttributes().alpha ? CoordinatedPlatformLayerBuffer::AlphaMode::Premultiplied : CoordinatedPlatformLayerBuffer::AlphaMode::Opaque;
@@ -77242,11 +77319,42 @@ index 15e8fa0cbc2323fc1b889e81f64f7e58277c4d77..347e3db93d97a7882351b60cb645c01f
 +}
 +#endif
 +
++#if USE(SUMMIT) && USE(SKIA) && ENABLE(GPU_PROCESS) && !USE(GBM) && !OS(ANDROID)
++// Readback gives us bottom-up RGBA bytes. Convert to Skia's shared
++// bitmap and turn it upright in the same pass, leaving other formats
++// to the usual NativeImage conversion (#475).
++RefPtr<ShareableBitmap> GraphicsContextGLCoordinated::displayBufferToBitmapSummit()
++{
++    if constexpr (std::endian::native != std::endian::little || kN32_SkColorType != kBGRA_8888_SkColorType)
++        return nullptr;
++    if (!contextAttributes().alpha || !contextAttributes().premultipliedAlpha || drawingBufferColorSpace() != ColorSpace::SRGB())
++        return nullptr;
++    RefPtr source = readCompositedResults();
++    if (!source || source->size().isEmpty())
++        return nullptr;
++    auto size = source->size();
++    RefPtr bitmap = ShareableBitmap::create({ size });
++    if (!bitmap)
++        return nullptr;
++    const size_t width = size.width();
++    const size_t height = size.height();
++    auto input = spanReinterpretCast<const uint32_t>(source->bytes());
++    auto output = spanReinterpretCast<uint32_t>(bitmap->mutableSpan());
++    if (bitmap->bytesPerRow() != width * 4 || input.size() / width < height || output.size() / width < height)
++        return nullptr;
++    for (size_t y = 0; y < height; ++y) {
++        auto row = input.subspan((height - y - 1) * width, width);
++        SkSwapRB(output.subspan(y * width, width).data(), row.data(), size.width());
++    }
++    return bitmap;
++}
++#endif
++
  RefPtr<PixelBuffer> GraphicsContextGLCoordinated::readCompositedResults()
  {
      auto& displayBuffer = this->displayBuffer();
 diff --git a/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.h b/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.h
-index 3e5df642e31d76e2440cdda84a7b04dafabf1674..60f1e5f1cbcc103e9649c0fc3b6891fa606650ca 100644
+index 3e5df642e31d76e2440cdda84a7b04dafabf1674..c95b20a293a3d7855d46d63cd588930c149ec291 100644
 --- a/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.h
 +++ b/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.h
 @@ -28,10 +28,18 @@
@@ -77262,13 +77370,13 @@ index 3e5df642e31d76e2440cdda84a7b04dafabf1674..60f1e5f1cbcc103e9649c0fc3b6891fa
  namespace WebCore {
  
  class CoordinatedWebGLTextureWrapper;
-+#if USE(SUMMIT) && OS(ANDROID) && ENABLE(GPU_PROCESS)
++#if USE(SUMMIT) && ENABLE(GPU_PROCESS) && (OS(ANDROID) || (USE(SKIA) && !USE(GBM)))
 +class ShareableBitmap;
 +#endif
  
  class GraphicsContextGLCoordinated : public GraphicsContextGLEGL {
  public:
-@@ -39,6 +47,29 @@ public:
+@@ -39,6 +47,32 @@ public:
      virtual ~GraphicsContextGLCoordinated();
  
      void prepareForDisplay() override;
@@ -77276,6 +77384,9 @@ index 3e5df642e31d76e2440cdda84a7b04dafabf1674..60f1e5f1cbcc103e9649c0fc3b6891fa
 +    // After the compositor replaced its lost GL context, on the main thread: the contexts that shared its textures learn
 +    // of the loss, also those the page does not draw with again (#852).
 +    WEBCORE_EXPORT static void noticeLostContextsSummit();
++#endif
++#if USE(SUMMIT) && USE(SKIA) && ENABLE(GPU_PROCESS) && !USE(GBM) && !OS(ANDROID)
++    WEBCORE_EXPORT RefPtr<ShareableBitmap> displayBufferToBitmapSummit();
 +#endif
 +#if USE(SUMMIT) && OS(ANDROID) && ENABLE(GPU_PROCESS)
 +    static constexpr uint8_t androidBufferCount = 3;
@@ -77298,7 +77409,7 @@ index 3e5df642e31d76e2440cdda84a7b04dafabf1674..60f1e5f1cbcc103e9649c0fc3b6891fa
  
  protected:
      explicit GraphicsContextGLCoordinated(GraphicsContextGLAttributes&&);
-@@ -84,6 +115,26 @@ private:
+@@ -84,6 +118,26 @@ private:
      std::array<DrawingBuffer, maxReusedDrawingBuffers> m_drawingBuffers;
      size_t m_currentDrawingBufferIndex { 0 };
      Vector<DrawingBuffer> m_obsoleteDrawingBuffers;
@@ -77325,7 +77436,7 @@ index 3e5df642e31d76e2440cdda84a7b04dafabf1674..60f1e5f1cbcc103e9649c0fc3b6891fa
  };
  
  class CoordinatedWebGLTextureWrapper final : public ThreadSafeRefCounted<CoordinatedWebGLTextureWrapper> {
-@@ -96,6 +147,17 @@ public:
+@@ -96,6 +150,17 @@ public:
      ~CoordinatedWebGLTextureWrapper() = default;
  
      GCGLuint id() const { return m_textureID; }
@@ -77343,7 +77454,7 @@ index 3e5df642e31d76e2440cdda84a7b04dafabf1674..60f1e5f1cbcc103e9649c0fc3b6891fa
  
  private:
      explicit CoordinatedWebGLTextureWrapper(GCGLuint textureID)
-@@ -104,6 +166,11 @@ private:
+@@ -104,6 +169,11 @@ private:
      }
  
      GCGLuint m_textureID { 0 };
@@ -178374,16 +178485,19 @@ index 0000000000000000000000000000000000000000..9775aafe84106e20165e5a852bb43f4f
 +
 +#endif
 diff --git a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.cpp b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.cpp
-index 100570798d1116a04c0111d7de8f2c9a5dfde9fe..d3c6d6d6439c38617f36052dcba29805e2b879c6 100644
+index 100570798d1116a04c0111d7de8f2c9a5dfde9fe..b14ba243a9ee1faee71538c8a8f2db6d90560fb7 100644
 --- a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.cpp
 +++ b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.cpp
-@@ -41,6 +41,13 @@
+@@ -41,6 +41,16 @@
  #include <WebCore/NativeImage.h>
  #include <WebCore/NotImplemented.h>
  #include <WebCore/TypedArrayPixelBuffer.h>
 +#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && !USE(GBM)
 +#include <WebCore/GraphicsContextGLCoordinated.h>
 +#include <WebCore/PlatformDisplay.h>
++#include <cstdlib>
++#include <cstring>
++#include <mutex>
 +#if PLATFORM(HAIKU) && USE(TEXTURE_MAPPER)
 +#include "RemoteCompositorHaiku.h"
 +#endif
@@ -178391,7 +178505,7 @@ index 100570798d1116a04c0111d7de8f2c9a5dfde9fe..d3c6d6d6439c38617f36052dcba29805
  #include <wtf/MainThread.h>
  #include <wtf/NeverDestroyed.h>
  
-@@ -69,6 +76,14 @@ std::optional<uint64_t> estimatedMemoryCostForIPC(GraphicsContextGL& context)
+@@ -69,6 +79,14 @@ std::optional<uint64_t> estimatedMemoryCostForIPC(GraphicsContextGL& context)
  }
  }
  
@@ -178406,7 +178520,7 @@ index 100570798d1116a04c0111d7de8f2c9a5dfde9fe..d3c6d6d6439c38617f36052dcba29805
  // Currently we have one global WebGL processing instance.
  IPC::StreamConnectionWorkQueue& remoteGraphicsContextGLStreamWorkQueueSingleton()
  {
-@@ -78,9 +93,13 @@ IPC::StreamConnectionWorkQueue& remoteGraphicsContextGLStreamWorkQueueSingleton(
+@@ -78,9 +96,13 @@ IPC::StreamConnectionWorkQueue& remoteGraphicsContextGLStreamWorkQueueSingleton(
  }
  
  #if !PLATFORM(COCOA) && !USE(GRAPHICS_LAYER_WC) && !USE(GBM)
@@ -178420,7 +178534,7 @@ index 100570798d1116a04c0111d7de8f2c9a5dfde9fe..d3c6d6d6439c38617f36052dcba29805
      auto instance = adoptRef(*new RemoteGraphicsContextGL(gpuConnectionToWebProcess, graphicsContextGLIdentifier, renderingBackend, WTF::move(streamConnection)));
      instance->initialize(WTF::move(attributes));
      return instance;
-@@ -102,8 +121,18 @@ RemoteGraphicsContextGL::RemoteGraphicsContextGL(GPUConnectionToWebProcess& gpuC
+@@ -102,8 +124,18 @@ RemoteGraphicsContextGL::RemoteGraphicsContextGL(GPUConnectionToWebProcess& gpuC
  #endif
      , m_renderingResourcesRequest(ScopedWebGLRenderingResourcesRequest::acquire())
      , m_sharedPreferencesForWebProcess(gpuConnectionToWebProcess.sharedPreferencesForWebProcessValue())
@@ -178439,7 +178553,7 @@ index 100570798d1116a04c0111d7de8f2c9a5dfde9fe..d3c6d6d6439c38617f36052dcba29805
  }
  
  // <https://gcc.gnu.org/bugzilla/show_bug.cgi?id=121717>
-@@ -133,7 +162,20 @@ void RemoteGraphicsContextGL::stopListeningForIPC(Ref<RemoteGraphicsContextGL>&&
+@@ -133,7 +165,20 @@ void RemoteGraphicsContextGL::stopListeningForIPC(Ref<RemoteGraphicsContextGL>&&
  void RemoteGraphicsContextGL::workQueueInitialize(WebCore::GraphicsContextGLAttributes&& attributes)
  {
      assertIsCurrent(workQueue());
@@ -178460,7 +178574,7 @@ index 100570798d1116a04c0111d7de8f2c9a5dfde9fe..d3c6d6d6439c38617f36052dcba29805
      m_connection->open(*this, m_workQueue);
      if (RefPtr context = m_context) {
          context->setClient(this);
-@@ -174,6 +216,12 @@ void RemoteGraphicsContextGL::workQueueInitialize(WebCore::GraphicsContextGLAttr
+@@ -174,6 +219,12 @@ void RemoteGraphicsContextGL::workQueueInitialize(WebCore::GraphicsContextGLAttr
  void RemoteGraphicsContextGL::workQueueUninitialize()
  {
      assertIsCurrent(workQueue());
@@ -178473,7 +178587,7 @@ index 100570798d1116a04c0111d7de8f2c9a5dfde9fe..d3c6d6d6439c38617f36052dcba29805
      if (m_context) {
          m_context->setClient(nullptr);
          m_context = nullptr;
-@@ -181,6 +229,13 @@ void RemoteGraphicsContextGL::workQueueUninitialize()
+@@ -181,6 +232,13 @@ void RemoteGraphicsContextGL::workQueueUninitialize()
      }
      m_connection->invalidate();
      m_renderingResourcesRequest = { };
@@ -178487,12 +178601,38 @@ index 100570798d1116a04c0111d7de8f2c9a5dfde9fe..d3c6d6d6439c38617f36052dcba29805
  }
  
  void RemoteGraphicsContextGL::didReceiveInvalidMessage(IPC::StreamServerConnection&, IPC::MessageName messageName, const Vector<uint32_t>&)
-@@ -246,7 +301,70 @@ void RemoteGraphicsContextGL::reshape(int32_t width, int32_t height)
+@@ -246,7 +304,89 @@ void RemoteGraphicsContextGL::reshape(int32_t width, int32_t height)
          forceContextLost();
  }
  
 -#if !PLATFORM(COCOA) && !USE(GRAPHICS_LAYER_WC) && !USE(GBM)
 +#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && !USE(GBM)
++static RefPtr<ShareableBitmap> copyDisplayBitmapSummit(GraphicsContextGLCoordinated& context)
++{
++#if OS(ANDROID)
++    if (RefPtr bitmap = context.displayBufferToBitmapAndroid())
++        return bitmap;
++#elif USE(SKIA)
++    static const bool readIntoBitmap = [] {
++        const char* value = std::getenv("SUMMIT_WEBGL_READ_INTO_BITMAP");
++        return !value || std::strcmp(value, "0");
++    }();
++    if (readIntoBitmap) {
++        if (RefPtr bitmap = context.displayBufferToBitmapSummit()) {
++            static const bool trace = std::getenv("SUMMIT_GPU_DISPLAY_TRACE");
++            if (trace) {
++                static std::once_flag once;
++                std::call_once(once, [] { WTFLogAlways("Summit WebGL: read the display buffer into a shared bitmap"); });
++            }
++            return bitmap;
++        }
++    }
++#endif
++    if (RefPtr image = context.copyNativeImage(GraphicsContextGL::SurfaceBuffer::DisplayBuffer))
++        return ShareableBitmap::createFromImageDraw(*image, image->colorSpace());
++    return nullptr;
++}
++
 +#if OS(ANDROID)
 +void RemoteGraphicsContextGL::prepareForDisplayAsync(uint8_t slot, CompletionHandler<void(std::optional<ShareableBitmap::Handle>&&, bool, std::optional<RefPtr<AHardwareBuffer>>&&, UnixFileDescriptor&&)>&& completionHandler)
 +{
@@ -178521,14 +178661,8 @@ index 100570798d1116a04c0111d7de8f2c9a5dfde9fe..d3c6d6d6439c38617f36052dcba29805
 +    if (present)
 +#endif
 +        context->prepareForDisplay();
-+#if OS(ANDROID)
-+    if (RefPtr bitmap = context->displayBufferToBitmapAndroid())
++    if (RefPtr bitmap = copyDisplayBitmapSummit(context.get()))
 +        return completionHandler(bitmap->createReadOnlyHandle());
-+#endif
-+    if (RefPtr image = context->copyNativeImage(GraphicsContextGL::SurfaceBuffer::DisplayBuffer)) {
-+        if (RefPtr bitmap = ShareableBitmap::createFromImageDraw(*image, image->colorSpace()))
-+            return completionHandler(bitmap->createReadOnlyHandle());
-+    }
 +    completionHandler(std::nullopt);
 +}
 +
@@ -178541,8 +178675,7 @@ index 100570798d1116a04c0111d7de8f2c9a5dfde9fe..d3c6d6d6439c38617f36052dcba29805
 +    assertIsCurrent(workQueue());
 +    Ref context = *m_context;
 +    context->prepareForDisplay();
-+    RefPtr image = context->copyNativeImage(GraphicsContextGL::SurfaceBuffer::DisplayBuffer);
-+    RefPtr bitmap = image ? ShareableBitmap::createFromImageDraw(*image, image->colorSpace()) : nullptr;
++    RefPtr bitmap = copyDisplayBitmapSummit(context.get());
 +    if (!bitmap)
 +        return completionHandler(std::nullopt, 0);
 +    // Named only when it is kept here: the web process sends the pixels of a
@@ -178560,23 +178693,21 @@ index 100570798d1116a04c0111d7de8f2c9a5dfde9fe..d3c6d6d6439c38617f36052dcba29805
  {
      assertIsCurrent(workQueue());
 diff --git a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.h b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.h
-index 4b705294cee8fcd605b66cf9f59c94103febca86..231c3a7f5d3d2e9f4d014601a91e0d9b74f03e8b 100644
+index 4b705294cee8fcd605b66cf9f59c94103febca86..a7ec52bee5b5ea03df404048e8b6889945944b5f 100644
 --- a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.h
 +++ b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.h
-@@ -54,6 +54,12 @@
+@@ -54,6 +54,10 @@
  #include <WebCore/GraphicsContextGLGBM.h>
  #else
  #include <WebCore/GraphicsContextGLEGL.h>
 +#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS)
-+#include <WebCore/ShareableBitmap.h>
-+#if OS(ANDROID)
 +#include <WebCore/GraphicsContextGLCoordinated.h>
-+#endif
++#include <WebCore/ShareableBitmap.h>
 +#endif
  #endif
  
  #if PLATFORM(MAC)
-@@ -82,15 +88,36 @@ class RemoteVideoFrameObjectHeap;
+@@ -82,15 +86,36 @@ class RemoteVideoFrameObjectHeap;
  
  IPC::StreamConnectionWorkQueue& remoteGraphicsContextGLStreamWorkQueueSingleton();
  
@@ -178613,7 +178744,7 @@ index 4b705294cee8fcd605b66cf9f59c94103febca86..231c3a7f5d3d2e9f4d014601a91e0d9b
  
      std::optional<SharedPreferencesForWebProcess> sharedPreferencesForWebProcess() const { return m_sharedPreferencesForWebProcess; }
  
-@@ -126,6 +153,18 @@ protected:
+@@ -126,6 +151,18 @@ protected:
      virtual void prepareForDisplay(CompletionHandler<void(std::optional<WCContentBufferIdentifier>)>&&) = 0;
  #elif USE(GBM)
      virtual void prepareForDisplay(Vector<uint64_t>&&, CompletionHandler<void(uint64_t, std::optional<WebCore::DMABufBuffer::Attributes>&&, UnixFileDescriptor&&, Vector<uint64_t>&&)>&&) = 0;
@@ -178632,16 +178763,16 @@ index 4b705294cee8fcd605b66cf9f59c94103febca86..231c3a7f5d3d2e9f4d014601a91e0d9b
  #else
      void prepareForDisplay(CompletionHandler<void()>&&);
  #endif
-@@ -165,6 +204,8 @@ protected:
+@@ -165,6 +202,8 @@ protected:
      using GCGLContext = WebCore::GraphicsContextGLCocoa;
  #elif USE(GBM)
      using GCGLContext = WebCore::GraphicsContextGLGBM;
-+#elif USE(SUMMIT) && OS(ANDROID) && USE(COORDINATED_GRAPHICS)
++#elif USE(SUMMIT) && USE(COORDINATED_GRAPHICS)
 +    using GCGLContext = WebCore::GraphicsContextGLCoordinated;
  #else
      using GCGLContext = WebCore::GraphicsContextGLEGL;
  #endif
-@@ -195,6 +236,20 @@ protected:
+@@ -195,6 +234,20 @@ protected:
      HashMap<uint32_t, PlatformGLObject> m_objectNames;
      std::optional<uint64_t> m_estimatedMemoryCost WTF_GUARDED_BY_CAPABILITY(workQueue());
      bool m_memoryCostUpdateScheduled WTF_GUARDED_BY_CAPABILITY(workQueue()) { false };

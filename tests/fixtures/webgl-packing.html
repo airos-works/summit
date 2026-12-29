@@ -52,6 +52,7 @@ async function draw(canvas, alpha, premultipliedAlpha) {
             state.errors.push(String(result.reason));
     }
     state.done = true;
+    document.title = state.checks === 45 && !state.errors.length ? 'PASS' : 'FAIL';
     document.querySelector('pre').textContent = JSON.stringify(state, null, 2);
 })();
 </script>

@@ -19,6 +19,10 @@ For --worker-canvas use tests/fixtures/gpu/worker-placeholder.html. Repeat
 with ?small and ?cpu for the smaller and CPU canvases. Add &busy to
 hold up the page while the worker draws.
 
+For --webgl-packing, open tests/fixtures/webgl-packing.html. Start a fresh
+instance with SUMMIT_GPU_DISPLAY_TRACE=1 for --require-bitmap-conversion.
+For --webgl-frames, open tests/fixtures/gpu/webgl-frames.html in a fresh
+window. Both require WebGL 2 and a viewport at least 480 x 303.
 For --tiles, open tests/fixtures/gpu/tile-reuse.html with
 SUMMIT_GPU_PROCESS_COMPOSITING=1. Use a viewport at least 864 x 384.
 For --cpu-canvas use tests/fixtures/gpu/cpu-presentation.html with
@@ -48,6 +52,10 @@ def check(options):
         fixture = 'canvas-recovery.html'
     elif options.worker_canvas:
         fixture = 'worker-placeholder.html'
+    elif options.webgl_frames:
+        fixture = 'webgl-frames.html'
+    elif options.webgl_packing:
+        fixture = 'webgl-packing.html'
     elif options.tiles:
         fixture = 'tile-reuse.html'
     elif options.cpu_canvas:
@@ -117,6 +125,38 @@ def check(options):
 
     positions = [(80, 62), (320, 62), (560, 62)]
     green, blue, background, yellow = (0, 255, 0), (0, 0, 255), (17, 34, 51), (255, 255, 0)
+    if options.webgl_frames:
+        positions = [(160 * i + 80, y) for i in range(3) for y in (28, 84)]
+        palette = [red, green, blue, yellow]
+        previous = None
+        for phase in range(6):
+            expected = []
+            for i in range(3):
+                color = palette[(phase + i) % 4]
+                if i != 1:
+                    color = tuple(128 if channel else 0 for channel in color)
+                expected.extend([color, palette[(phase + i + 1) % 4]])
+            page = wait_for(f'Frame {phase}', expected)
+            current = page['id'], page['webProcess']
+            if previous is not None and previous != current:
+                raise SystemExit('The tab or web process changed')
+            previous = current
+            if phase != 5:
+                call('evaluate', tab=page['id'], expression='document.querySelector("button").click()')
+        print(f"Web process {page['webProcess']} presented six sequences on all three WebGL canvases")
+        return
+    if options.webgl_packing:
+        # Odd dimensions, a pixel pack buffer and non-default row length.
+        # Check the final on-screen frame in addition to the page's GL state.
+        positions = [(60, 101 * i + y) for i in range(3) for y in (24, 75)]
+        half_red = (128, 0, 0)
+        page = wait_for('PASS', [red, blue, half_red, blue, half_red, blue])
+        if options.require_bitmap_conversion:
+            marker = 'read the display buffer into a shared bitmap'
+            if marker not in text_of(call('logs', filter=marker)):
+                raise SystemExit('Missing the single-pass WebGL bitmap conversion')
+        print(f"Web process {page['webProcess']} displayed all three alpha modes and kept the pack state")
+        return
     if options.tiles:
         positions = [(72 * (i % 12) + 36, 48 * (i // 12) + 24) for i in range(96)]
         palette = [red, green, blue, yellow, background]
@@ -197,13 +237,21 @@ if __name__ == '__main__':
                        help='verify the restored pixels on screen after a raster reset')
     group.add_argument('--worker-canvas', action='store_true',
                        help='check the worker canvas and the first and second drawImage copies')
+    group.add_argument('--webgl-frames', action='store_true',
+                       help='check multiple WebGL frames, resizes and preserved drawing buffers')
+    group.add_argument('--webgl-packing', action='store_true',
+                       help='check WebGL display orientation, alpha and pixel pack state')
     group.add_argument('--tiles', action='store_true',
                        help='check repeated tile updates, clears and changing dirty areas')
     group.add_argument('--cpu-canvas', action='store_true',
                        help='check migration, direct presentation and pixelated scaling')
     parser.add_argument('--require-cpu-layer', action='store_true',
                         help='with --raster-loss, require CPU layer presentation before the reset')
+    parser.add_argument('--require-bitmap-conversion', action='store_true',
+                        help='with --webgl-packing, require the single-pass WebGL conversion')
     options = parser.parse_args()
+    if options.require_bitmap_conversion and not options.webgl_packing:
+        parser.error('--require-bitmap-conversion needs --webgl-packing')
     if options.require_cpu_layer and not options.raster_loss:
         parser.error('--require-cpu-layer needs --raster-loss')
     check(options)

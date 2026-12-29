@@ -1,0 +1,61 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>WebGL display throughput</title>
+<style>
+    body { margin: 0; background: #123; color: white; }
+    canvas { width: 800px; height: 450px; }
+</style>
+<canvas></canvas><pre></pre>
+<script>
+// Measure the cost of displaying frames. Keep the scene simple and the
+// page size fixed while changing the number of pixels sent by WebGL.
+const options = new URLSearchParams(location.search);
+const canvas = document.querySelector("canvas");
+const output = document.querySelector("pre");
+const height = Number(options.get("height"));
+canvas.height = [360, 720, 1080, 1440].includes(height) ? height : 1080;
+canvas.width = canvas.height * 16 / 9;
+const gl = canvas.getContext(options.has("v1") ? "webgl" : "webgl2", {
+    alpha: !options.has("opaque"),
+    premultipliedAlpha: !options.has("straight"),
+    antialias: false,
+});
+let frames = 0, start = 0, initial = 0, last = 0;
+function begin() {
+    start = performance.now();
+    initial = frames;
+    return 1;
+}
+function measurement() {
+    const elapsed = (performance.now() - start) / 1000;
+    return {frames: frames - initial, elapsed, fps: (frames - initial) / elapsed,
+        width: canvas.width, height: canvas.height, lost: gl.isContextLost()};
+}
+function animate(now) {
+    if (gl.isContextLost()) {
+        document.title = "FAIL";
+        return;
+    }
+    gl.disable(gl.SCISSOR_TEST);
+    gl.clearColor(0, 0, 1, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.enable(gl.SCISSOR_TEST);
+    gl.scissor(0, canvas.height / 2, canvas.width, canvas.height / 2);
+    gl.clearColor(1, 0, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.scissor((frames * 7) % canvas.width, 0, 8, canvas.height);
+    gl.clearColor(0, 1, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    ++frames;
+    if (now - last > 1000) {
+        output.textContent = JSON.stringify(measurement());
+        last = now;
+    }
+    requestAnimationFrame(animate);
+}
+if (gl) {
+    begin();
+    requestAnimationFrame(animate);
+} else
+    document.title = "FAIL";
+</script>
