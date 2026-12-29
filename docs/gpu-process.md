@@ -606,10 +606,41 @@ sent as pixels, which the web process has too. A frame is kept until its
 context goes. That can be before a compositor asks for it: a GPU process
 that hangs for a while loses contexts and lives on. So a compositor gets the
 first frame of each layer as pixels, and when a named frame has gone, the
-layer keeps the one before. The frame is still read back from WebGL's
-framebuffer into the bitmap and uploaded to the compositor's context: the
-two contexts share no textures yet. WebGPU is off on air/OS and was not
-done.
+layer keeps the one before. WebGL still reads the framebuffer into a bitmap
+and the compositor uploads it. WebGPU is opt-in on air/OS and uses a
+separate presentation path.
+
+For a premultiplied sRGB WebGL canvas the GPU process can turn GL's
+bottom-up RGBA rows into a top-down BGRA bitmap in one pass. The read
+still goes through ANGLE's robust readback with the page's pixel pack
+buffer unbound. Other formats keep the native image conversion. Set
+`SUMMIT_WEBGL_READ_INTO_BITMAP=0` to compare on air/OS. Android keeps its
+own buffer and bitmap paths.
+
+On the Detachable (Iris Xe, 1920×1280 at 60 Hz, 29 December 2026) the
+combined web and GPU process CPU time fell at each size. Medians of
+three alternating five-second samples of
+[`webgl-display.html`](../tools/bench/pages/webgl-display.html) with
+`SUMMIT_GPU_PROCESS_COMPOSITING=1`, in percent of one core. Use
+`?height=1080` to vary the drawing buffer while the CSS size stays fixed.
+Both paths presented at about 60 fps.
+
+| Drawing buffer | Native image | One pass |
+| --- | ---: | ---: |
+| 1280×720 | 39.5 | 33.1 |
+| 1920×1080 | 75.4 | 60.0 |
+| 2560×1440 | 125.3 | 97.3 |
+
+With `SUMMIT_GPU_DISPLAY_TRACE=1`, open
+[`webgl-packing.html`](../tests/fixtures/webgl-packing.html) in a fresh test
+instance. Run `tools/haiku-vm/test-gpu-display.py --webgl-packing --require-bitmap-conversion`
+to check the trace, 45 pack state checks and displayed pixels for three
+alpha modes. Use `--webgl-packing` alone for the control. For repeated
+resizes, cycling through the swap chain, and stopped WebGL 1 and 2 frames,
+open [`webgl-frames.html`](../tests/fixtures/gpu/webgl-frames.html) and run
+the same tool with `--webgl-frames`. Repeat with the compositor loss
+settings below. Ending the GPU process should restore all three canvases
+in the same web process.
 
 **Tiles that follow an animation.** In the GPU process each layer with a
 `CoordinatedAnimatedBackingStoreClient` gets a client that only records
