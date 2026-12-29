@@ -45243,6 +45243,43 @@ index ef1ce33c97f4d93f26e795d10d263d2acdbbf048..e6646410b8a61fc94232b197efb538da
                  return direction;
          }
      }
+diff --git a/Source/WebCore/dom/EventContext.cpp b/Source/WebCore/dom/EventContext.cpp
+index 2827a47c2a32a72ed9dd27d6c540f2dc6453b718..43e3a4fa7ed872ce602143b0d4c27b96132c9f56 100644
+--- a/Source/WebCore/dom/EventContext.cpp
++++ b/Source/WebCore/dom/EventContext.cpp
+@@ -30,6 +30,9 @@
+ 
+ #include "Document.h"
+ #include "EventNames.h"
++#if USE(SUMMIT)
++#include "EventTargetInlines.h"
++#endif
+ #include "FocusEvent.h"
+ #include "HTMLFieldSetElement.h"
+ #include "HTMLFormElement.h"
+@@ -44,7 +47,22 @@ WTF_MAKE_TZONE_ALLOCATED_IMPL(EventContext);
+ 
+ void EventContext::handleLocalEvents(Event& event, EventInvokePhase phase) const
+ {
++#if USE(SUMMIT)
++    // Event::setTarget is a no-op for an unchanged target. Avoid taking
++    // and releasing its reference for each ancestor on the path.
++    if (event.target() != m_target.get())
++        event.setTarget(m_target.copyRef());
++
++    // Only a listener can observe currentTarget before dispatch resets
++    // it. Check the live listener map on each visit because an earlier
++    // callback may have installed one. Keep form, related target, touch
++    // and window handling even when the node has no listeners.
++    if (m_node && !m_contextNodeIsFormElement && !m_relatedTargetIsSet
++        && m_type != Type::Window && m_type != Type::Touch && !m_node->hasEventListeners())
++        return;
++#else
+     event.setTarget(m_target.copyRef());
++#endif
+     event.setCurrentTarget(m_currentTarget.copyRef(), m_currentTargetIsInShadowTree);
+ 
+     if (m_relatedTargetIsSet) {
 diff --git a/Source/WebCore/dom/EventDispatcher.cpp b/Source/WebCore/dom/EventDispatcher.cpp
 index 8fa86f2d22060597cce08e187f3a877ad13e3cb8..eb2b5cd9048703a2dfa76d76993c88d0d70f5070 100644
 --- a/Source/WebCore/dom/EventDispatcher.cpp
@@ -45513,6 +45550,36 @@ index 8921699f33c91c53e72f3de77f4473fca3971842..17fa4a47c3d80c3604777f88c9cbed04
      "webkitplaybacktargetavailabilitychanged": { },
      "webkitpresentationmodechanged": { },
      "webkitprojectionchanged": { },
+diff --git a/Source/WebCore/dom/EventPath.cpp b/Source/WebCore/dom/EventPath.cpp
+index 3b5ce7b2ae325739457538f45f482f05f767c0fa..9d2afcbc4229f0e6ea6dc4c70da7da84ce81403e 100644
+--- a/Source/WebCore/dom/EventPath.cpp
++++ b/Source/WebCore/dom/EventPath.cpp
+@@ -109,7 +109,13 @@ void EventPath::buildPath(Node& originalTarget, Event& event)
+     RefPtr<ShadowRoot> shadowRoot;
+     while (node) {
+         while (node) {
++#if USE(SUMMIT)
++            // The context takes its own references before any listeners run.
++            // Construct it in the path, including for retargeted SVG nodes.
++            m_path.constructAndAppend(contextType, *node, eventTargetRespectingTargetRules(*node), target.get(), closedShadowDepth);
++#else
+             m_path.append(EventContext { contextType, *node, protect(eventTargetRespectingTargetRules(*node)), target.get(), closedShadowDepth });
++#endif
+ 
+             if (RefPtr maybeShadowRoot = dynamicDowncast<ShadowRoot>(*node)) {
+                 shadowRoot = WTF::move(maybeShadowRoot);
+@@ -123,7 +129,11 @@ void EventPath::buildPath(Node& originalTarget, Event& event)
+                     ASSERT(target);
+                     if (target) {
+                         if (RefPtr window = document->window())
++#if USE(SUMMIT)
++                            m_path.constructAndAppend(EventContext::Type::Window, node.get(), window.get(), target.get(), closedShadowDepth);
++#else
+                             m_path.append(EventContext { EventContext::Type::Window, node.get(), window.get(), target.get(), closedShadowDepth });
++#endif
+                     }
+                 }
+                 return;
 diff --git a/Source/WebCore/dom/EventSender.h b/Source/WebCore/dom/EventSender.h
 index 7f28ab45d0dca1b4ac4bcbfe18a3384758bd39eb..24ec0005c9800e43d7ff90ff619c09363ae08381 100644
 --- a/Source/WebCore/dom/EventSender.h
