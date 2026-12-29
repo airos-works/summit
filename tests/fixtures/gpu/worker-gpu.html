@@ -1,0 +1,165 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Worker GPU frames</title>
+<style>
+body { margin: 0; background: black; color: white }
+section { display: flex }
+canvas { width: 240px; height: 160px; flex: none }
+</style>
+<section><canvas></canvas><canvas></canvas><canvas></canvas></section>
+<section><canvas></canvas><canvas></canvas><canvas></canvas></section>
+<pre></pre>
+<script>
+// The top row comes from a worker. The lower row shows the first
+// drawImage of each placeholder after the last frame. Use ?stop for
+// a worker that has exited, ?busy to delay delivery and ?hidden to
+// exercise layer attachment after drawing stops.
+function webGLWorker() {
+    const gls = [];
+    let phase = 0;
+    const red = [1, 0, 0], green = [0, 1, 0], blue = [0, 0, 1];
+    function draw(frame) {
+        for (let i = 0; i < gls.length; ++i) {
+            const gl = gls[i];
+            const c = gl.canvas;
+            if (frame === 8) {
+                c.width = 515 + 2 * i;
+                c.height = 313 + 2 * i;
+            }
+            const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
+            const top = frame === 20 ? [red, green, blue][(i + phase) % 3] : [1, 1, 1];
+            const scale = i === 2 ? 0.5 : 1;
+            gl.enable(gl.SCISSOR_TEST);
+            gl.scissor(0, 0, w, h);
+            gl.clearColor(0, 1, 1, 1);
+            gl.clear(gl.COLOR_BUFFER_BIT);
+            gl.scissor(0, h >> 1, w, h - (h >> 1));
+            gl.clearColor(...top.map(x => x * scale), i ? 0.5 : 0);
+            gl.clear(gl.COLOR_BUFFER_BIT);
+            if (gl.getError())
+                throw new Error('WebGL error');
+        }
+        if (frame < 20) {
+            if (self.requestAnimationFrame)
+                requestAnimationFrame(() => draw(frame + 1));
+            else
+                setTimeout(() => draw(frame + 1), 12);
+        } else
+            postMessage({ painted: phase });
+    }
+    onmessage = ({ data }) => {
+        if (data.canvases) {
+            data.canvases.forEach((canvas, i) => {
+                canvas.addEventListener('webglcontextlost', event => {
+                    event.preventDefault();
+                    postMessage({ lost: i });
+                });
+                canvas.addEventListener('webglcontextrestored', () => postMessage({ restored: i }));
+                const gl = canvas.getContext(i === 0 ? 'webgl' : 'webgl2', {
+                    antialias: false, alpha: i !== 0, premultipliedAlpha: i === 2,
+                    preserveDrawingBuffer: i === 1
+                });
+                if (!gl)
+                    throw new Error('No worker WebGL for ' + i);
+                gls.push(gl);
+            });
+        }
+        phase = data.phase;
+        postMessage({ start: phase });
+        draw(0);
+    };
+}
+const options = new URLSearchParams(location.search);
+const originals = Array.from(document.querySelectorAll('section:first-of-type canvas'));
+const copies = Array.from(document.querySelectorAll('section:last-of-type canvas'));
+const row = document.querySelector('section');
+const output = document.querySelector('pre');
+const state = window.workerResult = { phase: -1, checks: 0, lost: [], restored: [], errors: [] };
+const update = title => {
+    output.textContent = JSON.stringify(state, null, 2);
+    document.title = state.errors.length ? 'FAIL' : title;
+};
+const fail = error => {
+    state.errors.push(String(error));
+    update('FAIL');
+};
+const workerMain = webGLWorker;
+const url = URL.createObjectURL(new Blob(['(' + workerMain + ')()'], { type: 'text/javascript' }));
+const worker = new Worker(url);
+URL.revokeObjectURL(url);
+const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+async function check(phase) {
+    for (let i = 0; i < 5; ++i)
+        await frame();
+    if (options.has('stop'))
+        worker.terminate();
+    if (options.has('hidden')) {
+        row.style.display = 'flex';
+        for (let i = 0; i < 3; ++i)
+            await frame();
+    }
+    for (let i = 0; i < originals.length; ++i) {
+        const c = originals[i], copy = copies[i];
+        if (c.width !== 515 + 2 * i || c.height !== 313 + 2 * i)
+            throw new Error('Wrong placeholder size ' + c.width + ' × ' + c.height);
+        copy.width = c.width;
+        copy.height = c.height;
+        const ctx = copy.getContext('2d', { willReadFrequently: true });
+        ctx.drawImage(c, 0, 0);
+        const expected = [0, 0, 0, i ? 128 : 255];
+        expected[(i + phase) % 3] = 255;
+        for (const x of [1, c.width >> 1, c.width - 2]) {
+            for (const [y, wanted] of [[8, expected], [c.height - 9, [0, 255, 255, 255]]]) {
+                const got = Array.from(ctx.getImageData(x, y, 1, 1).data);
+                if (got.some((v, index) => Math.abs(v - wanted[index]) > 1))
+                    throw new Error('Canvas ' + i + ' at ' + x + ',' + y + ' got ' + got + ' expected ' + wanted);
+                ++state.checks;
+            }
+        }
+        const image = new Image();
+        image.src = c.toDataURL();
+        await image.decode();
+        if (image.naturalWidth !== c.width || image.naturalHeight !== c.height)
+            throw new Error('Wrong exported size');
+        const read = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+        read.drawImage(image, 0, 0);
+        const exported = Array.from(read.getImageData(5, 5, 1, 1).data);
+        if (exported.some((v, index) => Math.abs(v - expected[index]) > 1))
+            throw new Error('PNG ' + i + ' got ' + exported + ' expected ' + expected);
+        ++state.checks;
+    }
+    state.phase = phase;
+    update('Frame ' + phase);
+}
+function nextFrame() {
+    worker.postMessage({ phase: state.phase + 1 });
+}
+worker.onerror = event => fail(event.message);
+worker.onmessage = ({ data }) => {
+    if ('error' in data)
+        fail(data.error);
+    if ('start' in data && options.has('busy')) {
+        const end = performance.now() + 425;
+        while (performance.now() < end) { }
+    }
+    if ('painted' in data)
+        check(data.painted).catch(fail);
+    if ('lost' in data) {
+        state.lost.push(data.lost);
+        update('Lost');
+    }
+    if ('restored' in data) {
+        state.restored.push(data.restored);
+        if (state.restored.length === 3)
+            nextFrame();
+    }
+};
+if (options.has('hidden'))
+    row.style.display = 'none';
+const canvases = originals.map((canvas, i) => {
+    canvas.width = 255 + i * 2;
+    canvas.height = 191 + i * 2;
+    return canvas.transferControlToOffscreen();
+});
+worker.postMessage({ canvases, phase: 0 }, canvases);
+</script>

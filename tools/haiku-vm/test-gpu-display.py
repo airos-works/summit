@@ -17,6 +17,12 @@ to --raster-loss with SUMMIT_CANVAS_CPU_LAYER=1 and SUMMIT_CANVAS_READ_LOG=1.
 
 For --read-reset use tests/fixtures/gpu/canvas-read-reset.html?reset
 with SUMMIT_CANVAS_RASTER_LOSE_AFTER=20 and SUMMIT_FINGERPRINTING_PROTECTION=0.
+For --worker-gpu, use tests/fixtures/gpu/worker-gpu.html in a view at
+least 720 × 320 CSS pixels.
+Repeat with ?stop, ?hidden&stop and ?busy. For live workers, terminate the
+GPU process once, then use --after-gpu-restart. Disable fingerprinting
+protection for the pixel checks. Set SUMMIT_GPU_DISPLAY_TRACE=1 for
+--require-worker-bitmap.
 For --worker-canvas use tests/fixtures/gpu/worker-placeholder.html. Repeat
 with ?small and ?cpu for the smaller and CPU canvases. Add &busy to
 hold up the page while the worker draws.
@@ -80,6 +86,8 @@ def check(options):
         fixture = 'canvas-recovery.html'
     elif options.read_reset:
         fixture = 'canvas-read-reset.html'
+    elif options.worker_gpu:
+        fixture = 'worker-gpu.html'
     elif options.worker_canvas:
         fixture = 'worker-placeholder.html'
     elif options.webgpu_pixels:
@@ -402,6 +410,24 @@ def check(options):
                 call('evaluate', tab=page['id'], expression='document.querySelector("button").click()')
         print(f"Web process {page['webProcess']} presented five sequences of partial tile updates")
         return
+    if options.worker_gpu:
+        phase = int(options.after_gpu_restart)
+        positions = []
+        expected = []
+        for row in (0, 160):
+            for i in range(3):
+                top = [0, 0, 0]
+                top[(i + phase) % 3] = 128 if i else 255
+                for x in (10, 110, 220):
+                    positions.extend([(240 * i + x, row + 32), (240 * i + x, row + 123)])
+                    expected.extend([tuple(top), (0, 255, 255)])
+        page = wait_for(f'Frame {phase}', expected)
+        if options.require_worker_bitmap:
+            marker = 'reused worker bitmap'
+            if marker not in text_of(call('logs', filter=marker)):
+                raise SystemExit('Missing the worker bitmap delivery')
+        print(f"Web process {page['webProcess']} displayed three worker frames and first copies, and checked their PNG exports")
+        return
     if options.worker_canvas:
         page = wait_for('PASS', [green] * len(positions))
         print(f"Web process {page['webProcess']} displayed the worker frame and both copies")
@@ -465,6 +491,8 @@ if __name__ == '__main__':
                        help='check clipped and interrupted pixel reads and the restored canvas')
     group.add_argument('--still-canvas', action='store_true',
                        help='verify the restored pixels on screen after a raster reset')
+    group.add_argument('--worker-gpu', action='store_true',
+                       help='verify worker GPU frames, placeholder copies and PNG exports')
     group.add_argument('--worker-canvas', action='store_true',
                        help='check the worker canvas and the first and second drawImage copies')
     group.add_argument('--webgpu-pixels', action='store_true',
@@ -494,16 +522,20 @@ if __name__ == '__main__':
     parser.add_argument('--require-bitmap-conversion', action='store_true',
                         help='require direct WebGL or WebGPU bitmap conversion')
     parser.add_argument('--after-gpu-restart', action='store_true',
-                        help='with --webgl-retained or --webgpu-frames, verify new frames')
+                        help='verify restored WebGL, WebGPU or GPU worker frames')
     parser.add_argument('--require-webgpu-identifier', action='store_true',
                         help='with --webgpu-frames, require compositing by frame identifier')
+    parser.add_argument('--require-worker-bitmap', action='store_true',
+                        help='with --worker-gpu, require delivery of the original worker bitmap')
     parser.add_argument('--require-shared-texture', action='store_true',
                         help='require GL sharing and presentation without readback')
     options = parser.parse_args()
-    if options.after_gpu_restart and not (options.webgl_retained or options.webgpu_frames):
-        parser.error('--after-gpu-restart needs --webgl-retained or --webgpu-frames')
+    if options.after_gpu_restart and not (options.webgl_retained or options.webgpu_frames or options.worker_gpu):
+        parser.error('--after-gpu-restart needs --webgl-retained, --webgpu-frames or --worker-gpu')
     if options.require_webgpu_identifier and not options.webgpu_frames:
         parser.error('--require-webgpu-identifier needs --webgpu-frames')
+    if options.require_worker_bitmap and not options.worker_gpu:
+        parser.error('--require-worker-bitmap needs --worker-gpu')
     if options.require_shared_texture and not (options.webgl_frames or options.webgl_colors or options.webgl_edges):
         parser.error('--require-shared-texture needs --webgl-frames, --webgl-colors or --webgl-edges')
     if options.require_bitmap_conversion and not (options.webgl_packing or options.webgl_colors or options.webgl_edges or options.webgpu_frames):

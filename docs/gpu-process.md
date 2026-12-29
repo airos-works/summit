@@ -432,6 +432,36 @@ each queued frame grew the web process from 82 to 380 MiB of allocated
 areas during the pause. With one pending frame it stayed near 74 MiB.
 These are `listarea` samples, including shared areas.
 
+**WebGL in a worker.** With Skia and TextureMapper, the GPU process
+already returns an immutable picture to the worker. The page can use
+the same pixels for the layer, the first `drawImage()` and PNG export,
+even when the worker has exited. With remote compositing on air/OS the
+reply also identifies that frame to the compositor. The page only makes
+an image buffer if it needs one, for example when attaching a layer
+after drawing stops. Set `SUMMIT_WORKER_GPU_BITMAP=0` for comparison.
+
+Use [worker-gpu.html](../tests/fixtures/gpu/worker-gpu.html) and
+`--worker-gpu --require-worker-bitmap` with `SUMMIT_GPU_DISPLAY_TRACE=1`
+and fingerprinting protection off for exact pixels. The upper row shows
+three resized canvases with opaque, straight and premultiplied alpha.
+The lower row shows their first copies. Try `?stop`, `?hidden&stop` and
+`?busy`. With the worker still running, end the test GPU process once.
+Add `--after-gpu-restart` to verify the new colours after restoration.
+
+On the Detachable the 36 checks passed, including Iris and Zink, worker
+exit, delayed layer attachment and GPU process loss. These are medians
+of three alternating five-second runs of
+[webgl-display.html](../tools/bench/pages/webgl-display.html) with
+`?worker&height=1080` and the other heights below. Remote compositing
+was on, with Iris. The rate counts presented frames. CPU is the web and
+GPU processes together in percent of one core.
+
+| Drawing buffer | Display fps, copy → reuse | CPU, copy → reuse |
+| --- | ---: | ---: |
+| 1280 × 720 | 60 → 60 | 66.0% → 35.4% |
+| 1920 × 1080 | 60 → 60 | 125.0% → 64.3% |
+| 2560 × 1440 | 42 → 60 | 127.1% → 105.4% |
+
 **Displaying a CPU canvas.** With remote compositing, the web process can
 hand a CPU canvas to the compositor at canvas resolution. Skia shares a
 snapshot until the next write. This saves repainting the canvas into page
