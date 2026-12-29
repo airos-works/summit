@@ -16,6 +16,9 @@ reset with tests/fixtures/canvas-still-loss.html and SUMMIT_KEEP_STILL_CANVASES=
 For --worker-canvas use tests/fixtures/gpu/worker-placeholder.html. Repeat
 with ?small and ?cpu for the smaller and CPU canvases. Add &busy to
 hold up the page while the worker draws.
+
+For --cpu-canvas use tests/fixtures/gpu/cpu-presentation.html with
+SUMMIT_CANVAS_READ_LOG=1 and SUMMIT_GPU_PROCESS_COMPOSITING=1.
 """
 import argparse
 import base64
@@ -41,6 +44,8 @@ def check(options):
         fixture = 'canvas-recovery.html'
     elif options.worker_canvas:
         fixture = 'worker-placeholder.html'
+    elif options.cpu_canvas:
+        fixture = 'cpu-presentation.html'
     client = Client(os.environ['MCP_URL'], os.environ['MCP_TOKEN']).init()
 
     def call(tool, **args):
@@ -49,7 +54,7 @@ def check(options):
             raise SystemExit(text_of(result))
         return result
 
-    def wait_for(title, expected):
+    def wait_for(title, expected, stripes=None):
         deadline = time.monotonic() + 25
         actual = []
         while time.monotonic() < deadline:
@@ -62,10 +67,19 @@ def check(options):
             if tab['title'].startswith('FAIL') or tab.get('loadOutcome') in ('failed', 'process-exited'):
                 raise SystemExit(f"Fixture failed in web process {tab['webProcess']}")
             if tab['title'] == title and not tab['loading']:
-                frame = call('page_frame', tab=tab['id'])['content'][0]
+                frame = call('page_frame', tab=tab['id'], max_width=0 if stripes is not None else 1600)['content'][0]
                 image = Image.open(io.BytesIO(base64.b64decode(frame['data']))).convert('RGB')
                 scale = image.width / tab['view']['width']
                 actual = [image.getpixel((round(x * scale), round(y * scale))) for x, y in positions]
+                if stripes is not None:
+                    # A one-pixel blue and white pattern should still have
+                    # exactly those two colours when the CSS scales it up.
+                    left = round((240 * stripes + 30) * scale)
+                    right = round((240 * stripes + 210) * scale)
+                    row = image.crop((left, 80, right, 81))
+                    colors = row.getcolors()
+                    if not colors or {rgb for count, rgb in colors} != {(0, 0, 255), (255, 255, 255)}:
+                        actual.append('blurred or missing stripes')
                 if actual == expected:
                     return tab
             time.sleep(0.2)
@@ -100,6 +114,22 @@ def check(options):
     if options.worker_canvas:
         page = wait_for('PASS', [green] * len(positions))
         print(f"Web process {page['webProcess']} displayed the worker frame and both copies")
+        return
+    if options.cpu_canvas:
+        positions = [(80, 62), (320, 62)]
+        first = wait_for('Ready', [red, green], stripes=2)
+        trace = text_of(call('logs', filter='canvas of'))
+        for message in ('a canvas of 720 x 480 that is read often is drawn on the CPU now',
+                        'a CPU canvas of 720 x 480 has its own layer',
+                        'a CPU canvas of 180 x 120 has its own layer'):
+            if message not in trace:
+                raise SystemExit(f'Missing canvas trace: {message}')
+        call('evaluate', tab=first['id'], expression='document.querySelector("button").click()')
+        positions = [(80, 62), (560, 62)]
+        second = wait_for('PASS', [yellow, green], stripes=1)
+        if (second['id'], second['webProcess']) != (first['id'], first['webProcess']):
+            raise SystemExit('The tab or web process changed')
+        print(f"Web process {first['webProcess']} presented CPU canvases and kept the stripes sharp")
         return
     before = [red, red, blue] if options.raster_loss else [green, blue, background]
     after = [green, background, blue] if options.raster_loss else [green, blue, yellow]
@@ -140,4 +170,6 @@ if __name__ == '__main__':
                        help='verify the restored pixels on screen after a raster reset')
     group.add_argument('--worker-canvas', action='store_true',
                        help='check the worker canvas and the first and second drawImage copies')
+    group.add_argument('--cpu-canvas', action='store_true',
+                       help='check migration, direct presentation and pixelated scaling')
     check(parser.parse_args())

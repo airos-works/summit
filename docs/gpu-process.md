@@ -395,6 +395,47 @@ each queued frame grew the web process from 82 to 380 MiB of allocated
 areas during the pause. With one pending frame it stayed near 74 MiB.
 These are `listarea` samples, including shared areas.
 
+**Displaying a CPU canvas.** With remote compositing, the web process can
+hand a CPU canvas to the compositor at canvas resolution. Skia shares a
+snapshot until the next write. This saves repainting the canvas into page
+tiles at the display scale. Script still draws and reads locally. Try
+`SUMMIT_CANVAS_CPU_LAYER=0` to compare with tile painting, or `=1` to try
+the same path with a local compositor.
+
+This is for HTML canvases that requested `willReadFrequently` or moved to
+the CPU after repeated reads (#798). The canvas has to meet the acceleration
+area threshold and fit in 4096 pixels on a side and 4 megapixels in all
+(16 MiB at four bytes per pixel). It must be 8-bit sRGB at scale 1. The
+page painter handles explicit image scaling modes such as `pixelated`,
+transforms, masks, clip paths, rounded corners, blending and filters.
+
+Run [cpu-presentation.html](../tests/fixtures/gpu/cpu-presentation.html)
+with `SUMMIT_GPU_PROCESS_COMPOSITING=1 SUMMIT_CANVAS_READ_LOG=1` and run
+the device check with `--cpu-canvas`. It checks the move to the CPU and
+both layer choices in the trace, changes the contents and scaling mode,
+and checks the displayed colours and one-pixel stripes.
+
+On the Detachable with the native Intel driver, both the local and remote
+checks passed. A separate check with device access denied to the web process
+kept the displayed pixels and script reads correct across a GPU process
+restart. In eight pictures with different CSS, seven matched tile painting
+exactly. In the plain scaled picture 270 pixels differed by at most two
+levels per channel.
+
+The table gives medians of three alternating five-second runs of the
+800 × 480 `cost.html` workload from the `issue-475-remote-canvas` branch,
+with native Intel graphics, 150% display scale and remote compositing.
+CPU is the combined web and GPU processes as a percentage of one core.
+The first canvas starts accelerated and moves to the CPU. The others
+request `willReadFrequently`.
+
+| Work per frame | Tiles, CPU | Own layer, CPU | Tiles, fps | Own layer, fps |
+| --- | ---: | ---: | ---: | ---: |
+| 100 one-pixel reads | 91.8% | 21.7% | 58.4 | 59.9 |
+| 100 one-pixel reads from a CPU canvas | 88.9% | 22.0% | 58.8 | 59.9 |
+| 12 whole reads | 145.9% | 81.9% | 58.9 | 59.9 |
+| 8 whole reads and writes | 137.0% | 70.3% | 58.9 | 59.8 |
+
 With `SUMMIT_REQUIRE_WEB_USER` set, the renderer also leaves Media Kit
 add-on discovery to the first media type query. Check the spare before
 and after `video.canPlayType("audio/mp4")`. The first query can now pay

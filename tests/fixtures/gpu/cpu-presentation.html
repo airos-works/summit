@@ -1,0 +1,73 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Preparing canvases</title>
+<style>
+    body { margin: 0; background: #123; color: white; }
+    canvas { width: 240px; height: 160px; vertical-align: top; }
+    .nearest { image-rendering: pixelated; }
+</style>
+<canvas width="720" height="480"></canvas><canvas width="180" height="120"></canvas><canvas width="192" height="128" class="nearest"></canvas>
+<br><button disabled>Change the canvases</button>
+<pre></pre>
+<script>
+// The first canvas moves to the CPU after repeated reads. The second
+// starts there. Keep the striped canvas sharp when scaling it up.
+const [moved, cpu, striped] = Array.from(document.querySelectorAll("canvas"),
+    (canvas, i) => canvas.getContext("2d", { willReadFrequently: i !== 0 }));
+const button = document.querySelector("button");
+function fill(context, color) {
+    context.fillStyle = color;
+    context.fillRect(0, 0, context.canvas.width, context.canvas.height);
+}
+function stripes(context) {
+    fill(context, "blue");
+    context.fillStyle = "white";
+    for (let x = 0; x < context.canvas.width; x += 2)
+        context.fillRect(x, 0, 1, context.canvas.height);
+}
+function check(context, expected) {
+    const pixel = context.getImageData(60, 60, 1, 1).data;
+    // Summit may add up to three levels of noise to script readback.
+    if (!pixel.every((value, i) => Math.abs(value - expected[i]) <= 3))
+        throw new Error("Read back " + pixel.join(","));
+}
+function fail(error) {
+    document.querySelector("pre").textContent = String(error);
+    document.title = "FAIL";
+}
+fill(moved, "red");
+fill(cpu, "lime");
+stripes(striped);
+let frames = 0;
+function step() {
+    try {
+        for (let i = 0; i < 100; ++i) {
+            moved.fillStyle = "red";
+            moved.fillRect(i, 5, 1, 1);
+            check(moved, [255, 0, 0, 255]);
+        }
+        if (++frames < 24) {
+            requestAnimationFrame(step);
+            return;
+        }
+        check(cpu, [0, 255, 0, 255]);
+        // Inspect the stripes in the presented frame. Reading back the
+        // high-contrast pattern can itself add fingerprinting noise.
+        button.disabled = false;
+        document.title = "Ready";
+    } catch (error) { fail(error); }
+}
+requestAnimationFrame(step);
+button.onclick = () => {
+    try {
+        fill(moved, "yellow");
+        cpu.canvas.classList.add("nearest");
+        striped.canvas.classList.remove("nearest");
+        stripes(cpu);
+        fill(striped, "lime");
+        check(moved, [255, 255, 0, 255]);
+        check(striped, [0, 255, 0, 255]);
+        document.title = "PASS";
+    } catch (error) { fail(error); }
+};
+</script>

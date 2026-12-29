@@ -50414,13 +50414,19 @@ index 8ff191742b76ebcf8ba82da106a1e989ab5101a2..1bced4d17e710220e0fd962ab9cceaa8
      undefined setStrokeColor(DOMString color, optional unrestricted float alpha);
      undefined setStrokeColor(unrestricted float grayLevel, optional unrestricted float alpha = 1);
 diff --git a/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp b/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp
-index 6af38af0e55bd9bab6f5043525c371f79b3396e5..780365975141a5dd97d358c6aa6dd3dd8c54deb7 100644
+index 6af38af0e55bd9bab6f5043525c371f79b3396e5..676edd889143c74b0c4415bda47642ae46c457d6 100644
 --- a/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp
 +++ b/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp
-@@ -32,6 +32,10 @@
+@@ -32,6 +32,16 @@
  
  #include "config.h"
  #include "CanvasRenderingContext2DBase.h"
++#if USE(SUMMIT) && USE(SKIA) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
++#include "CoordinatedPlatformLayerBufferNativeImage.h"
++#include "GLFence.h"
++#include "GraphicsLayerContentsDisplayDelegateCoordinated.h"
++#include "RenderElementStyleInlines.h"
++#endif
 +#if ENABLE(CANVAS_HIT_REGIONS)
 +#include "PathSkia.h"
 +#include <skia/pathops/SkPathOps.h>
@@ -50428,7 +50434,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..780365975141a5dd97d358c6aa6dd3dd
  
  #include "ApplyImageDevicePixelRatio.h"
  #include "BitmapImage.h"
-@@ -67,6 +71,8 @@
+@@ -67,6 +77,8 @@
  #include "DocumentPage.h"
  #include "DocumentQuirks.h"
  #include "DrawableImage.h"
@@ -50437,7 +50443,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..780365975141a5dd97d358c6aa6dd3dd
  #include "FloatQuad.h"
  #include "FontCascadeFonts.h"
  #include "FontCascadeInlines.h"
-@@ -114,6 +120,7 @@
+@@ -114,6 +126,7 @@
  #include <JavaScriptCore/ConsoleTypes.h>
  #include <numbers>
  #include <wtf/CheckedArithmetic.h>
@@ -50445,7 +50451,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..780365975141a5dd97d358c6aa6dd3dd
  #include <wtf/NeverDestroyed.h>
  #include <wtf/TZoneMallocInlines.h>
  #include <wtf/text/MakeString.h>
-@@ -126,6 +133,17 @@ using namespace HTMLNames;
+@@ -126,6 +139,17 @@ using namespace HTMLNames;
  
  WTF_MAKE_TZONE_ALLOCATED_IMPL(CanvasRenderingContext2DBase);
  
@@ -50463,7 +50469,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..780365975141a5dd97d358c6aa6dd3dd
  static constexpr InterpolationQuality defaultInterpolationQuality = InterpolationQuality::Low;
  
  static constexpr ImageSmoothingQuality defaultSmoothingQuality = ImageSmoothingQuality::Low;
-@@ -286,10 +304,24 @@ CanvasRenderingContext2DBase::CanvasRenderingContext2DBase(CanvasBase& canvas, C
+@@ -286,10 +310,24 @@ CanvasRenderingContext2DBase::CanvasRenderingContext2DBase(CanvasBase& canvas, C
  #endif
  {
      ASSERT(is2dBase());
@@ -50488,7 +50494,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..780365975141a5dd97d358c6aa6dd3dd
      stopRecordingForPrinting();
      m_unrealizedSaveCount = 0;
      size_t restoreCount = m_stateStack.size() - 1;
-@@ -311,6 +343,11 @@ bool CanvasRenderingContext2DBase::isAccelerated() const
+@@ -311,6 +349,11 @@ bool CanvasRenderingContext2DBase::isAccelerated() const
  
  RefPtr<ImageBuffer> CanvasRenderingContext2DBase::surfaceBufferToImageBuffer(SurfaceBuffer)
  {
@@ -50500,7 +50506,48 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..780365975141a5dd97d358c6aa6dd3dd
      return buffer();
  }
  
-@@ -415,6 +452,9 @@ void CanvasRenderingContext2DBase::didUpdateCanvasSizeProperties(bool sizeChange
+@@ -332,8 +375,30 @@ bool CanvasRenderingContext2DBase::isSurfaceBufferTransparentBlack(SurfaceBuffer
+     return !m_hasCreatedImageBuffer;
+ }
+ 
++#if USE(SUMMIT) && USE(SKIA) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
++void CanvasRenderingContext2DBase::updateCPUDisplayLayerSummit()
++{
++    // Skia shares this snapshot until the next write. The compositor
++    // never reads pixels being changed by script.
++    if (RefPtr image = surfaceBufferToNativeImage(SurfaceBuffer::DisplayBuffer))
++        protect(m_cpuDisplayDelegateSummit)->setDisplayBuffer(CoordinatedPlatformLayerBufferNativeImage::create(image.releaseNonNull(), nullptr));
++}
++#endif
++
+ RefPtr<GraphicsLayerContentsDisplayDelegate> CanvasRenderingContext2DBase::layerContentsDisplayDelegate()
+ {
++#if USE(SUMMIT) && USE(SKIA) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
++    if (m_buffer && !isAccelerated() && delegatesDisplay()) {
++        if (!m_cpuDisplayDelegateSummit) {
++            m_cpuDisplayDelegateSummit = GraphicsLayerContentsDisplayDelegateCoordinated::create();
++            updateCPUDisplayLayerSummit();
++            static const bool logs = std::getenv("SUMMIT_CANVAS_READ_LOG");
++            if (logs)
++                WTFLogAlways("Summit: a CPU canvas of %d x %d has its own layer", canvasBase().size().width(), canvasBase().size().height());
++        }
++        return m_cpuDisplayDelegateSummit;
++    }
++#endif
+     if (RefPtr buffer = this->buffer())
+         return buffer->layerContentsDisplayDelegate();
+     return nullptr;
+@@ -402,6 +467,9 @@ void CanvasRenderingContext2DBase::reset()
+ 
+ void CanvasRenderingContext2DBase::clearContentsFromLayer()
+ {
++#if USE(SUMMIT) && USE(SKIA) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
++    m_cpuDisplayDelegateSummit = nullptr;
++#endif
+     if (RefPtr buffer = m_buffer)
+         buffer->releaseLayerContentsDisplayDelegate();
+ }
+@@ -415,6 +483,9 @@ void CanvasRenderingContext2DBase::didUpdateCanvasSizeProperties(bool sizeChange
      for (size_t i = 0; i < restoreCount; ++i)
          restore();
      m_stateStack.first() = State();
@@ -50510,7 +50557,17 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..780365975141a5dd97d358c6aa6dd3dd
      m_path.clear();
      m_hasInvertibleTransform = state().transformInverse.has_value();
      m_bufferNativeImage = nullptr;
-@@ -1625,10 +1665,79 @@ void CanvasRenderingContext2DBase::clipInternal(const Path& path, CanvasFillRule
+@@ -422,6 +493,9 @@ void CanvasRenderingContext2DBase::didUpdateCanvasSizeProperties(bool sizeChange
+     m_hasDeferredOperations = false;
+     clearAccumulatedDirtyRect();
+     if (sizeChanged) {
++#if USE(SUMMIT) && USE(SKIA) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
++        m_cpuDisplayDelegateSummit = nullptr;
++#endif
+         m_hasCreatedImageBuffer = false;
+         if (m_buffer) {
+ #if ASSERT_ENABLED
+@@ -1625,10 +1699,79 @@ void CanvasRenderingContext2DBase::clipInternal(const Path& path, CanvasFillRule
          return;
  
      realizeSaves();
@@ -50590,7 +50647,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..780365975141a5dd97d358c6aa6dd3dd
  void CanvasRenderingContext2DBase::beginCompositeLayer()
  {
  #if !USE(CAIRO)
-@@ -1738,6 +1847,14 @@ void CanvasRenderingContext2DBase::clearRect(double x, double y, double width, d
+@@ -1738,6 +1881,14 @@ void CanvasRenderingContext2DBase::clearRect(double x, double y, double width, d
          }
          context->setCompositeOperation(CompositeOperator::SourceOver);
      }
@@ -50605,7 +50662,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..780365975141a5dd97d358c6aa6dd3dd
      context->clearRect(rect);
      if (saved)
          context->restore();
-@@ -3102,6 +3219,13 @@ void CanvasRenderingContext2DBase::willUpdateContents(GraphicsContext& context,
+@@ -3102,6 +3253,13 @@ void CanvasRenderingContext2DBase::willUpdateContents(GraphicsContext& context,
  {
      ASSERT(&context == effectiveDrawingContext());
      invalidateCachedContents(options);
@@ -50619,7 +50676,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..780365975141a5dd97d358c6aa6dd3dd
  
      m_hasDeferredOperations = true;
  
-@@ -3141,10 +3265,30 @@ void CanvasRenderingContext2DBase::willUpdateContents(GraphicsContext& context,
+@@ -3141,10 +3299,30 @@ void CanvasRenderingContext2DBase::willUpdateContents(GraphicsContext& context,
          if (context.shouldAntialias())
              dirtyRect.inflate(1);
  #if USE(COORDINATED_GRAPHICS)
@@ -50651,8 +50708,16 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..780365975141a5dd97d358c6aa6dd3dd
  #else
          m_dirtyRect.unite(dirtyRect);
  #endif
-@@ -3205,7 +3349,109 @@ void CanvasRenderingContext2DBase::prepareForDisplay()
+@@ -3203,10 +3381,118 @@ AffineTransform CanvasRenderingContext2DBase::baseTransform() const
+ 
+ void CanvasRenderingContext2DBase::prepareForDisplay()
  {
++#if USE(SUMMIT) && USE(SKIA) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
++    if (m_cpuDisplayDelegateSummit) {
++        updateCPUDisplayLayerSummit();
++        return;
++    }
++#endif
      if (RefPtr buffer = this->buffer())
          buffer->prepareForDisplay();
 +#if USE(SUMMIT)
@@ -50674,8 +50739,8 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..780365975141a5dd97d358c6aa6dd3dd
 +        if (RefPtr protectedThis = weakThis.get())
 +            protectedThis->runContextLostStepsSummit();
 +    });
-+}
-+
+ }
+ 
 +void CanvasRenderingContext2DBase::runContextLostStepsSummit()
 +{
 +    m_hasQueuedContextLostStepsSummit = false;
@@ -50756,12 +50821,57 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..780365975141a5dd97d358c6aa6dd3dd
 +            noticeLostContextsOfThreadSummit();
 +        });
 +    }
- }
++}
 +#endif
- 
++
  bool CanvasRenderingContext2DBase::hasDrawableContent() const
  {
-@@ -3387,6 +3633,9 @@ ExceptionOr<Ref<ImageData>> CanvasRenderingContext2DBase::getImageData(int sx, i
+     RefPtr canvas = dynamicDowncast<HTMLCanvasElement>(canvasBase());
+@@ -3215,6 +3501,43 @@ bool CanvasRenderingContext2DBase::hasDrawableContent() const
+ 
+ bool CanvasRenderingContext2DBase::delegatesDisplay() const
+ {
++#if USE(SUMMIT) && USE(SKIA) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
++    if (m_buffer && !m_buffer->isRemoteImageBufferProxy() && m_buffer->hasBackend() && m_buffer->renderingMode() == RenderingMode::Unaccelerated) {
++        // On pages with lots of reads, give the compositor the CPU canvas
++        // at its own resolution. Avoid painting the same pixels into page
++        // tiles at the page scale on each frame (#475, #798).
++        static const bool useLayer = [] {
++            const char* value = std::getenv("SUMMIT_CANVAS_CPU_LAYER");
++            if (!value)
++                value = std::getenv("SUMMIT_GPU_PROCESS_COMPOSITING");
++            return value && !std::strcmp(value, "1");
++        }();
++        if (!useLayer || (!m_readBacks.moved && !willReadFrequently()))
++            return false;
++        RefPtr canvas = dynamicDowncast<HTMLCanvasElement>(canvasBase());
++        if (!canvas)
++            return false;
++        RefPtr context = protect(canvasBase())->scriptExecutionContext();
++        auto size = canvasBase().size();
++        if (!context || size.unclampedArea() < context->settingsValues().minimumAccelerated2DContextArea)
++            return false;
++        // A changing bitmap can keep a second set of pixels. Bound that
++        // snapshot to 16 MiB and leave larger canvases tiled.
++        if (size.width() > 4096 || size.height() > 4096 || size.unclampedArea() > 4 * 1024 * 1024)
++            return false;
++        if (m_buffer->resolutionScale() != 1 || m_buffer->colorSpace() != ColorSpace::SRGB()
++            || (m_buffer->pixelFormat() != PixelFormat::BGRA8 && m_buffer->pixelFormat() != PixelFormat::RGBA8))
++            return false;
++        // TextureMapper scales layers linearly. Keep explicit sampling
++        // instructions and effects that depend on page painting together
++        // with the surrounding tiles.
++        CheckedPtr renderer = canvas->renderBox();
++        return renderer && renderer->style().imageRendering() == ImageRendering::Auto
++            && !renderer->hasTransformRelatedProperty() && !renderer->hasClipPath() && !renderer->hasMask()
++            && !renderer->hasFilter() && !renderer->hasBackdropFilter() && !renderer->hasBlendMode()
++            && !renderer->style().border().hasBorderRadius();
++    }
++#endif
+ #if !USE(SKIA)
+     // FIXME: Delegate display of all accelerated 2D canvases.
+     if (!hasDrawableContent())
+@@ -3387,6 +3710,9 @@ ExceptionOr<Ref<ImageData>> CanvasRenderingContext2DBase::getImageData(int sx, i
              return imageData.releaseNonNull();
      }
  
@@ -50771,7 +50881,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..780365975141a5dd97d358c6aa6dd3dd
      RefPtr<ImageBuffer> buffer = protect(canvasBase())->makeRenderingResultsAvailable();
      if (!buffer)
          return ImageData::create(imageDataRect.width(), imageDataRect.height(), m_settings.colorSpace, settings);
-@@ -3849,6 +4098,33 @@ Ref<TextMetrics> CanvasRenderingContext2DBase::measureTextInternal(const TextRun
+@@ -3849,6 +4175,33 @@ Ref<TextMetrics> CanvasRenderingContext2DBase::measureTextInternal(const TextRun
      metrics->setActualBoundingBoxLeft(glyphOverflow.left - offset.x());
      metrics->setActualBoundingBoxRight(fontWidth + glyphOverflow.right + offset.x());
  
@@ -50805,7 +50915,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..780365975141a5dd97d358c6aa6dd3dd
      return metrics;
  }
  
-@@ -4234,6 +4510,11 @@ bool CanvasRenderingContext2DBase::ensureBackingStore()
+@@ -4234,6 +4587,11 @@ bool CanvasRenderingContext2DBase::ensureBackingStore()
  {
      if (m_hasCreatedImageBuffer)
          return true;
@@ -50817,7 +50927,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..780365975141a5dd97d358c6aa6dd3dd
      RefPtr buffer = allocateImageBuffer();
      if (!buffer)
          return false;
-@@ -4267,6 +4548,95 @@ ImageBuffer* CanvasRenderingContext2DBase::buffer() const
+@@ -4267,6 +4625,102 @@ ImageBuffer* CanvasRenderingContext2DBase::buffer() const
      return nullptr;
  }
  
@@ -50904,8 +51014,15 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..780365975141a5dd97d358c6aa6dd3dd
 +
 +    if (RefPtr canvasElement = dynamicDowncast<HTMLCanvasElement>(canvasBase())) {
 +        canvasElement->invalidateStyleAndLayerComposition();
-+        if (CheckedPtr renderer = canvasElement->renderBox())
++        if (CheckedPtr renderer = canvasElement->renderBox()) {
++#if USE(SKIA) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
++            // A move between two drawing backends can keep the layer.
++            // Replace its delegate even when the composition policy did not change.
++            if (renderer->hasAcceleratedCompositing() && delegatesDisplay())
++                renderer->contentChanged(ContentChangeType::Canvas);
++#endif
 +            renderer->repaint();
++        }
 +    }
 +}
 +#endif
@@ -50913,7 +51030,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..780365975141a5dd97d358c6aa6dd3dd
  RefPtr<ImageBuffer> CanvasRenderingContext2DBase::allocateImageBuffer() const
  {
      if (!protect(canvasBase())->validateArea())
-@@ -4275,6 +4645,10 @@ RefPtr<ImageBuffer> CanvasRenderingContext2DBase::allocateImageBuffer() const
+@@ -4275,6 +4729,10 @@ RefPtr<ImageBuffer> CanvasRenderingContext2DBase::allocateImageBuffer() const
      if (!scriptExecutionContext)
          return nullptr;
      RenderingMode renderingMode = !willReadFrequently() && protect(canvasBase())->shouldAccelerate() ? RenderingMode::Accelerated : RenderingMode::Unaccelerated;
@@ -50925,7 +51042,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..780365975141a5dd97d358c6aa6dd3dd
          renderingMode = *renderingModeForTesting;
      return ImageBuffer::create(canvasBase().size(), renderingMode, RenderingPurpose::Canvas, 1, colorSpace(), pixelFormat(), scriptExecutionContext->graphicsClient());
 diff --git a/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.h b/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.h
-index 6408c69b79e7386736df0fbaf49cd4bd8d069d13..9f6db0afff882990ce33dcd6826c5ddd14445964 100644
+index 6408c69b79e7386736df0fbaf49cd4bd8d069d13..45d8963881429012d9592f7bab8375345caab18e 100644
 --- a/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.h
 +++ b/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.h
 @@ -54,6 +54,7 @@
@@ -51003,11 +51120,15 @@ index 6408c69b79e7386736df0fbaf49cd4bd8d069d13..9f6db0afff882990ce33dcd6826c5ddd
      void realizeSaves();
      State& modifiableState() LIFETIME_BOUND { ASSERT(!m_unrealizedSaveCount || m_stateStack.size() >= MaxSaveCount); return m_stateStack.last(); }
  
-@@ -620,6 +658,26 @@ private:
+@@ -620,6 +658,30 @@ private:
      const CanvasRenderingContext2DSettings m_settings;
      bool m_hasDeferredOperations { false };
      mutable bool m_hasCreatedImageBuffer { false };
 +#if USE(SUMMIT)
++#if USE(SKIA) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
++    void updateCPUDisplayLayerSummit();
++    RefPtr<GraphicsLayerContentsDisplayDelegate> m_cpuDisplayDelegateSummit;
++#endif
 +    static void noticeLostContextsOfThreadSummit();
 +    void queueContextLostStepsIfNeededSummit();
 +    void runContextLostStepsSummit();
