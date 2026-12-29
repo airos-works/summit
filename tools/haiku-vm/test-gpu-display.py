@@ -18,7 +18,7 @@ to --raster-loss with SUMMIT_CANVAS_CPU_LAYER=1 and SUMMIT_CANVAS_READ_LOG=1.
 For --read-reset use tests/fixtures/gpu/canvas-read-reset.html?reset
 with SUMMIT_CANVAS_RASTER_LOSE_AFTER=20 and SUMMIT_FINGERPRINTING_PROTECTION=0.
 For --worker-gpu, use tests/fixtures/gpu/worker-gpu.html in a view at
-least 720 × 320 CSS pixels.
+least 720 × 320 CSS pixels. Use ?webgpu from localhost or HTTPS for WebGPU.
 Repeat with ?stop, ?hidden&stop and ?busy. For live workers, terminate the
 GPU process once, then use --after-gpu-restart. Disable fingerprinting
 protection for the pixel checks. Set SUMMIT_GPU_DISPLAY_TRACE=1 for

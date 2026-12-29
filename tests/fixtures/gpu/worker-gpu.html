@@ -14,6 +14,7 @@ canvas { width: 240px; height: 160px; flex: none }
 // drawImage of each placeholder after the last frame. Use ?stop for
 // a worker that has exited, ?busy to delay delivery and ?hidden to
 // exercise layer attachment after drawing stops.
+// Use ?webgpu from localhost or HTTPS to try the three WebGPU formats.
 function webGLWorker() {
     const gls = [];
     let phase = 0;
@@ -69,6 +70,66 @@ function webGLWorker() {
         draw(0);
     };
 }
+function webGPUWorker() {
+    let contexts, device;
+    function upload(ctx, i, phase, final) {
+        const width = ctx.canvas.width, height = ctx.canvas.height;
+        const half = i === 2;
+        const data = new (half ? Uint16Array : Uint8Array)(width * height * 4);
+        const full = half ? 0x3c00 : 255;
+        const unit = half ? 0x3800 : i ? 128 : 255;
+        const channel = (i + phase) % 3;
+        const top = [0, 0, 0, i ? unit : 0];
+        top[i ? channel : 2 - channel] = unit;
+        const bottom = [i ? 0 : full, full, i ? full : 0, i ? full : 0];
+        const split = Math.ceil(height / 2);
+        for (let y = 0; y < height; ++y) {
+            const color = final && y < split ? top : bottom;
+            for (let x = 0, offset = y * width * 4; x < width; ++x, offset += 4) {
+                data[offset] = color[0];
+                data[offset + 1] = color[1];
+                data[offset + 2] = color[2];
+                data[offset + 3] = color[3];
+            }
+        }
+        device.queue.writeTexture({ texture: ctx.getCurrentTexture() }, data,
+            { bytesPerRow: width * 4 * data.BYTES_PER_ELEMENT }, [width, height]);
+    }
+    async function draw({ canvases, phase }) {
+        if (canvases)
+            contexts = canvases.map(canvas => canvas.getContext('webgpu'));
+        if (!device) {
+            const adapter = await navigator.gpu.requestAdapter();
+            if (!adapter)
+                throw new Error('No worker WebGPU adapter');
+            const current = device = await adapter.requestDevice();
+            current.lost.then(info => {
+                if (device !== current)
+                    return;
+                device = null;
+                postMessage({ lost: 0 });
+            });
+            current.addEventListener('uncapturederror', event => postMessage({ error: event.error.message }));
+        }
+        postMessage({ start: phase });
+        const formats = ['bgra8unorm', 'rgba8unorm', 'rgba16float'];
+        for (let frame = 0; frame < 8; ++frame) {
+            for (const [i, ctx] of contexts.entries()) {
+                if (!frame || frame === 3) {
+                    ctx.canvas.width = (frame ? 515 : 255) + 2 * i;
+                    ctx.canvas.height = (frame ? 313 : 191) + 2 * i;
+                    ctx.configure({ device, format: formats[i], alphaMode: i ? 'premultiplied' : 'opaque',
+                        usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_DST });
+                }
+                upload(ctx, i, phase, frame === 7);
+            }
+            await device.queue.onSubmittedWorkDone();
+            await new Promise(resolve => self.requestAnimationFrame ? requestAnimationFrame(resolve) : setTimeout(resolve, 16));
+        }
+        postMessage({ painted: phase });
+    }
+    onmessage = event => draw(event.data).catch(error => postMessage({ error: String(error) }));
+}
 const options = new URLSearchParams(location.search);
 const originals = Array.from(document.querySelectorAll('section:first-of-type canvas'));
 const copies = Array.from(document.querySelectorAll('section:last-of-type canvas'));
@@ -83,7 +144,7 @@ const fail = error => {
     state.errors.push(String(error));
     update('FAIL');
 };
-const workerMain = webGLWorker;
+const workerMain = options.has('webgpu') ? webGPUWorker : webGLWorker;
 const url = URL.createObjectURL(new Blob(['(' + workerMain + ')()'], { type: 'text/javascript' }));
 const worker = new Worker(url);
 URL.revokeObjectURL(url);
@@ -147,6 +208,8 @@ worker.onmessage = ({ data }) => {
     if ('lost' in data) {
         state.lost.push(data.lost);
         update('Lost');
+        if (options.has('webgpu'))
+            setTimeout(nextFrame, 500);
     }
     if ('restored' in data) {
         state.restored.push(data.restored);

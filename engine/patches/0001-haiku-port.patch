@@ -63227,6 +63227,98 @@ index 51f704217fb6f8def4c01bba798e6bb2fa4c99f0..0745eb482661e091c644d96aadb61685
  
      Error m_error { Error::Invalid };
      bool m_matchSubdomains { false };
+diff --git a/Source/WebCore/page/WorkerClient.h b/Source/WebCore/page/WorkerClient.h
+index 83d19b245aa4f3da0190a675d03f93fefefe0d1d..d9b45b515bcbab29d979965332200e7c5bde0b30 100644
+--- a/Source/WebCore/page/WorkerClient.h
++++ b/Source/WebCore/page/WorkerClient.h
+@@ -39,6 +39,10 @@ public:
+     // Used for constructing clients for nested workers. Created on the worker thread of the outer worker, and then transferred to the nested worker.
+     virtual UniqueRef<WorkerClient> createNestedWorkerClient(SerialFunctionDispatcher&) = 0;
+ 
++#if USE(SUMMIT) && USE(DAWN) && ENABLE(GPU_PROCESS) && !HAVE(WEBGPU_IMPLEMENTATION)
++    // Dawn workers can use the remote backend on their own dispatcher.
++    virtual RefPtr<WebGPUIntegration> createGPUForWebGPU() const = 0;
++#endif
+     virtual ~WorkerClient() = default;
+ };
+ 
+diff --git a/Source/WebCore/page/WorkerNavigator.cpp b/Source/WebCore/page/WorkerNavigator.cpp
+index d8da8ef101f17d0bc26db7ad254449bab2f88771..5d273616236174b37b55e969735b40514b26145f 100644
+--- a/Source/WebCore/page/WorkerNavigator.cpp
++++ b/Source/WebCore/page/WorkerNavigator.cpp
+@@ -27,6 +27,14 @@
+ #include "config.h"
+ #include "WorkerNavigator.h"
+ 
++#if USE(SUMMIT) && USE(DAWN) && ENABLE(GPU_PROCESS)
++#include "AdvancedPrivacyProtections.h"
++#include "DedicatedWorkerGlobalScope.h"
++#include "WebGPU.h"
++#include "WorkerClient.h"
++#include <cstdlib>
++#include <cstring>
++#endif
+ #include "Chrome.h"
+ #include "ContextDestructionObserverInlines.h"
+ #include "GPU.h"
+@@ -75,11 +83,23 @@ bool WorkerNavigator::onLine() const
+ 
+ #if ENABLE(WEBGPU)
+ 
+-#if HAVE(WEBGPU_IMPLEMENTATION)
++#if HAVE(WEBGPU_IMPLEMENTATION) || (USE(SUMMIT) && USE(DAWN) && ENABLE(GPU_PROCESS))
+ // Used both for the first backing of navigator.gpu and for each one that replaces a lost backing.
+ static RefPtr<WebGPUIntegration> createGPUForWebGPU(WorkerGlobalScope& context)
+ {
++#if USE(SUMMIT) && USE(DAWN) && ENABLE(GPU_PROCESS)
++    // OffscreenCanvas also calls this directly. Apply the setting and
++    // secure-context check even when the JS getter was never called.
++    if (!is<DedicatedWorkerGlobalScope>(context) || !context.isSecureContext() || !context.settingsValues().webGPUEnabled)
++        return nullptr;
++    // Only the main thread has a local Dawn instance. Never open a
++    // driver in the worker if remote WebGPU is unavailable (#475).
++    if (const char* remote = std::getenv("SUMMIT_GPU_PROCESS_WEBGPU"); remote && !std::strcmp(remote, "0"))
++        return nullptr;
++    auto* graphicsClient = context.workerClient();
++#else
+     auto* graphicsClient = context.graphicsClient();
++#endif
+     if (!graphicsClient)
+         return nullptr;
+     return graphicsClient->createGPUForWebGPU();
+@@ -88,7 +108,7 @@ static RefPtr<WebGPUIntegration> createGPUForWebGPU(WorkerGlobalScope& context)
+ 
+ GPU* WorkerNavigator::gpu()
+ {
+-#if HAVE(WEBGPU_IMPLEMENTATION)
++#if HAVE(WEBGPU_IMPLEMENTATION) || (USE(SUMMIT) && USE(DAWN) && ENABLE(GPU_PROCESS))
+     if (!m_gpuForWebGPU) {
+         Ref context = downcast<WorkerGlobalScope>(*this->scriptExecutionContext());
+         RefPtr gpu = createGPUForWebGPU(context);
+@@ -101,6 +121,10 @@ GPU* WorkerNavigator::gpu()
+                 return nullptr;
+             return createGPUForWebGPU(*context);
+         }));
++#if USE(SUMMIT) && USE(DAWN) && ENABLE(GPU_PROCESS)
++        if (context->advancedPrivacyProtections().contains(AdvancedPrivacyProtections::FingerprintingProtections))
++            m_gpuForWebGPU->setHidesAdapterInfo(true);
++#endif
+     }
+ 
+     return m_gpuForWebGPU.get();
+diff --git a/Source/WebCore/page/WorkerNavigator.h b/Source/WebCore/page/WorkerNavigator.h
+index c85f2f0ae51d0d153d6a02c1494296a805679e12..ad7a994750b35b4e13355be218f37b49958c6b3d 100644
+--- a/Source/WebCore/page/WorkerNavigator.h
++++ b/Source/WebCore/page/WorkerNavigator.h
+@@ -63,7 +63,7 @@ private:
+     String m_userAgent;
+     String m_platform;
+     bool m_isOnline;
+-#if ENABLE(WEBGPU) && HAVE(WEBGPU_IMPLEMENTATION)
++#if ENABLE(WEBGPU) && (HAVE(WEBGPU_IMPLEMENTATION) || (USE(SUMMIT) && USE(DAWN) && ENABLE(GPU_PROCESS)))
+     const RefPtr<GPU> m_gpuForWebGPU;
+ #endif
+ };
 diff --git a/Source/WebCore/page/csp/ContentSecurityPolicy.cpp b/Source/WebCore/page/csp/ContentSecurityPolicy.cpp
 index c732fc3af77d4fb3b3a7eed19738d30ba49cd9be..717a260c0d5255bc72f4a3f3fc3f00ed5c57da1c 100644
 --- a/Source/WebCore/page/csp/ContentSecurityPolicy.cpp
@@ -365034,7 +365126,7 @@ index 33560bc2a2a7faadb39aef6626ef85e486627088..3f3da3bd97ec3adeecfe2b0667768955
  
      DeviceChangeObserverToken addDeviceChangeObserver(WTF::Function<void()>&&) final;
 diff --git a/Source/WebKit/WebProcess/WebCoreSupport/WebWorkerClient.cpp b/Source/WebKit/WebProcess/WebCoreSupport/WebWorkerClient.cpp
-index d1f249d5c208c1e1546bae0679529246137d6eaa..740e31b011c9a80b52193fa597a4368ef8972cc0 100644
+index d1f249d5c208c1e1546bae0679529246137d6eaa..5454ee37e54d3f8514083236c2ff881e713443a7 100644
 --- a/Source/WebKit/WebProcess/WebCoreSupport/WebWorkerClient.cpp
 +++ b/Source/WebKit/WebProcess/WebCoreSupport/WebWorkerClient.cpp
 @@ -36,6 +36,10 @@
@@ -365059,6 +365151,15 @@ index d1f249d5c208c1e1546bae0679529246137d6eaa..740e31b011c9a80b52193fa597a4368e
  #if ENABLE(GPU_PROCESS)
  class GPUProcessWebWorkerClient final : public WebWorkerClient {
      WTF_MAKE_TZONE_ALLOCATED_INLINE(GPUProcessWebWorkerClient);
+@@ -61,7 +69,7 @@ public:
+ #if ENABLE(WEBGL)
+     RefPtr<WebCore::GraphicsContextGL> createGraphicsContextGL(const WebCore::GraphicsContextGLAttributes&) const final;
+ #endif
+-#if HAVE(WEBGPU_IMPLEMENTATION)
++#if HAVE(WEBGPU_IMPLEMENTATION) || (USE(SUMMIT) && USE(DAWN) && ENABLE(GPU_PROCESS))
+     RefPtr<WebCore::WebGPUIntegration> createGPUForWebGPU() const override;
+ #endif
+ private:
 @@ -114,6 +122,10 @@ RefPtr<ImageBuffer> GPUProcessWebWorkerClient::createImageBuffer(const FloatSize
          assertIsCurrent(*dispatcher);
      if (WebProcess::singleton().shouldUseRemoteRenderingFor(purpose))
@@ -365070,7 +365171,7 @@ index d1f249d5c208c1e1546bae0679529246137d6eaa..740e31b011c9a80b52193fa597a4368e
  #if HAVE(IOSURFACE)
      LOG_WITH_STREAM(RemoteLayerBuffers, stream << "GPUProcessWebWorkerClient::createImageBuffer - not remoting (purpose=" << purpose << "); using unaccelerated CPU buffer to avoid in-process IOSurface");
      return ImageBuffer::create(size, RenderingMode::Unaccelerated, purpose, resolutionScale, colorSpace, pixelFormat);
-@@ -136,8 +148,19 @@ RefPtr<GraphicsContextGL> GPUProcessWebWorkerClient::createGraphicsContextGL(con
+@@ -136,15 +148,26 @@ RefPtr<GraphicsContextGL> GPUProcessWebWorkerClient::createGraphicsContextGL(con
      });
  #endif
      if (!WebProcess::singleton().shouldUseRemoteRenderingForWebGL()) {
@@ -365090,6 +365191,14 @@ index d1f249d5c208c1e1546bae0679529246137d6eaa..740e31b011c9a80b52193fa597a4368e
      }
  #endif
      return RemoteGraphicsContextGLProxy::create(attributes, protect(ensureRenderingBackend()), *dispatcher);
+ }
+ #endif
+ 
+-#if HAVE(WEBGPU_IMPLEMENTATION)
++#if HAVE(WEBGPU_IMPLEMENTATION) || (USE(SUMMIT) && USE(DAWN) && ENABLE(GPU_PROCESS))
+ RefPtr<WebCore::WebGPUIntegration> GPUProcessWebWorkerClient::createGPUForWebGPU() const
+ {
+     RefPtr dispatcher = this->dispatcher();
 @@ -161,6 +184,12 @@ WTF_MAKE_TZONE_ALLOCATED_IMPL(WebWorkerClient);
  
  UniqueRef<WebWorkerClient> WebWorkerClient::create(Page& page, SerialFunctionDispatcher& dispatcher)
@@ -365118,7 +365227,7 @@ index d1f249d5c208c1e1546bae0679529246137d6eaa..740e31b011c9a80b52193fa597a4368e
      return nullptr;
  }
  
-@@ -211,8 +248,14 @@ RefPtr<ImageBuffer> WebWorkerClient::createImageBuffer(const FloatSize& size, Re
+@@ -211,12 +248,18 @@ RefPtr<ImageBuffer> WebWorkerClient::createImageBuffer(const FloatSize& size, Re
  RefPtr<GraphicsContextGL> WebWorkerClient::createGraphicsContextGL(const GraphicsContextGLAttributes& attributes) const
  {
      assertIsCurrent(*dispatcher().get());
@@ -365132,6 +365241,24 @@ index d1f249d5c208c1e1546bae0679529246137d6eaa..740e31b011c9a80b52193fa597a4368e
      return nullptr;
 +#endif
  }
+ #endif
+ 
+-#if HAVE(WEBGPU_IMPLEMENTATION)
++#if HAVE(WEBGPU_IMPLEMENTATION) || (USE(SUMMIT) && USE(DAWN) && ENABLE(GPU_PROCESS))
+ RefPtr<WebCore::WebGPUIntegration> WebWorkerClient::createGPUForWebGPU() const
+ {
+     return nullptr;
+diff --git a/Source/WebKit/WebProcess/WebCoreSupport/WebWorkerClient.h b/Source/WebKit/WebProcess/WebCoreSupport/WebWorkerClient.h
+index d4a9713cc02eacc214a9ea3d655c3564a5bcf490..ae741008d37d9a8674f6563dadff42ebfaa9d60b 100644
+--- a/Source/WebKit/WebProcess/WebCoreSupport/WebWorkerClient.h
++++ b/Source/WebKit/WebProcess/WebCoreSupport/WebWorkerClient.h
+@@ -62,7 +62,7 @@ public:
+     RefPtr<WebCore::GraphicsContextGL> createGraphicsContextGL(const WebCore::GraphicsContextGLAttributes&) const override;
+ #endif
+ 
+-#if HAVE(WEBGPU_IMPLEMENTATION)
++#if HAVE(WEBGPU_IMPLEMENTATION) || (USE(SUMMIT) && USE(DAWN) && ENABLE(GPU_PROCESS))
+     RefPtr<WebCore::WebGPUIntegration> createGPUForWebGPU() const override;
  #endif
  
 diff --git a/Source/WebKit/WebProcess/WebCoreSupport/gtk/WebDragClientGtk.cpp b/Source/WebKit/WebProcess/WebCoreSupport/gtk/WebDragClientGtk.cpp

@@ -1,0 +1,101 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Worker WebGPU access</title>
+<pre></pre>
+<script>
+// Use ?off when the WebGPU setting or GPU process route is disabled,
+// and ?unprotected only in a profile without fingerprinting protection.
+async function checkAccess(mode) {
+    const canvas = new OffscreenCanvas(64, 32);
+    // Ask for the context first, before examining the JS getter.
+    const context = canvas.getContext('webgpu');
+    const gpu = navigator.gpu;
+    const result = { secure: isSecureContext, context: !!context, gpu: !!gpu };
+    if (mode === 'off') {
+        if (gpu || context)
+            throw new Error('Unexpected worker WebGPU access');
+        return result;
+    }
+    if (!context || !gpu || navigator.gpu !== gpu || canvas.getContext('webgpu') !== context)
+        throw new Error('Missing or unstable worker WebGPU objects');
+    const adapter = await gpu.requestAdapter();
+    if (!adapter)
+        throw new Error('No adapter');
+    const device = await adapter.requestDevice();
+    const hasName = info => !!(info.vendor || info.architecture || info.device || info.description);
+    result.namedAdapter = hasName(adapter.info);
+    if (device.adapterInfo)
+        result.namedDevice = hasName(device.adapterInfo);
+    const guarded = mode !== 'unprotected';
+    if (guarded && (result.namedAdapter || result.namedDevice))
+        throw new Error('Unexpected adapter information');
+    // The same bytes copied from a texture are protected, while a plain
+    // buffer copy used by a computation must preserve every bit (#464).
+    const width = 64, height = 32;
+    const bytes = new Uint8Array(width * height * 4);
+    for (let i = 0; i < bytes.length; ++i)
+        bytes[i] = (i % 4 === 3) ? 255 : (i % 239) + 8;
+    const texture = device.createTexture({ size: [width, height], format: 'rgba8unorm',
+        usage: GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST });
+    device.queue.writeTexture({ texture }, bytes, { bytesPerRow: 256 }, [width, height]);
+    const source = device.createBuffer({ size: bytes.length, usage: GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
+    device.queue.writeBuffer(source, 0, bytes);
+    for (const kind of ['texture', 'buffer']) {
+        const buffer = device.createBuffer({ size: bytes.length, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+        const encoder = device.createCommandEncoder();
+        if (kind === 'texture')
+            encoder.copyTextureToBuffer({ texture }, { buffer, bytesPerRow: 256 }, [width, height]);
+        else
+            encoder.copyBufferToBuffer(source, 0, buffer, 0, bytes.length);
+        device.queue.submit([encoder.finish()]);
+        await buffer.mapAsync(GPUMapMode.READ);
+        const mapped = new Uint8Array(buffer.getMappedRange());
+        let changed = 0;
+        for (let i = 0; i < bytes.length; ++i) {
+            if (mapped[i] !== bytes[i])
+                ++changed;
+        }
+        result[kind] = changed;
+        buffer.unmap();
+        if (!!changed !== (guarded && kind === 'texture'))
+            throw new Error(kind + ' changed ' + changed + ' bytes');
+    }
+    device.destroy();
+    return result;
+}
+// With ?nested a worker starts the worker under test. Add &repeat to
+// request and destroy ten devices in that worker without navigating.
+async function run({ mode, count }) {
+    let result;
+    for (let i = 0; i < count; ++i)
+        result = await checkAccess(mode);
+    return { ...result, count };
+}
+function launch(source, data, report) {
+    const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+    const worker = new Worker(url);
+    URL.revokeObjectURL(url);
+    worker.onmessage = event => {
+        worker.terminate();
+        report(event.data);
+    };
+    worker.onerror = event => {
+        worker.terminate();
+        report({ error: event.message || 'Worker error' });
+    };
+    worker.postMessage(data);
+}
+const params = new URLSearchParams(location.search);
+const mode = params.has('off') ? 'off' : params.has('unprotected') ? 'unprotected' : 'protected';
+let data = { mode, count: params.has('repeat') ? 10 : 1 };
+let source = checkAccess + '\n' + run + '\nonmessage = event => run(event.data).then(result => postMessage(result), error => postMessage({error: String(error)}))';
+if (params.has('nested')) {
+    data = { source, data };
+    source = launch + '\nonmessage = event => launch(event.data.source, event.data.data, result => postMessage(result))';
+}
+launch(source, data, result => {
+    window.accessResult = result;
+    document.querySelector('pre').textContent = JSON.stringify(result, null, 2);
+    document.title = result.error ? 'FAIL' : 'PASS';
+});
+</script>

@@ -498,6 +498,38 @@ GPU processes together in percent of one core.
 | 1920 × 1080 | 60 → 60 | 125.0% → 64.3% |
 | 2560 × 1440 | 42 → 60 | 127.1% → 105.4% |
 
+**WebGPU in a dedicated worker.** With Dawn, a dedicated worker can
+request WebGPU through its own connection to the GPU process. A nested
+worker uses its own dispatcher too. This requires a secure context, an
+enabled WebGPU setting and the remote backend. Asking an OffscreenCanvas
+for the context before reading `navigator.gpu` must satisfy the same
+checks. There is no fallback to a local driver on a worker thread.
+
+Serve [worker-webgpu-access.html](../tests/fixtures/gpu/worker-webgpu-access.html)
+on localhost with `SUMMIT_WEBGPU=1`. With normal protection the test
+checks for hidden adapter and device information, changed bytes from
+a texture and exact bytes from a computation buffer. Test
+`?unprotected` with `SUMMIT_FINGERPRINTING_PROTECTION=0`. Test `?off`
+separately with WebGPU disabled, with `SUMMIT_GPU_PROCESS_WEBGPU=0` and
+over ordinary HTTP away from localhost. Add `nested` to run inside a
+second worker and `repeat` to request and destroy ten devices. Each
+case should report `PASS`.
+
+For display and recovery open
+[worker-gpu.html?webgpu](../tests/fixtures/gpu/worker-gpu.html?webgpu)
+on localhost with protection off. Run the same worker display check
+as for WebGL above. Use `&stop`, `&hidden&stop` and `&busy`. The worker
+draws BGRA8, RGBA8 and half-float RGBA. After device loss, it requests
+another adapter and device and configures the three canvases again.
+
+On the Detachable, the access checks passed for workers and nested
+workers, including ten successive devices in one worker. With Iris
+or Zink and GPU device access denied to the web processes, a GPU
+process restart produced a device loss and a second set of 21 passing
+checks in the original tab. This also worked with drawing in progress.
+After a 25-second suspension, resuming the GPU process let the worker
+draw again without reporting a spurious loss.
+
 **Displaying a CPU canvas.** With remote compositing, the web process can
 hand a CPU canvas to the compositor at canvas resolution. Skia shares a
 snapshot until the next write. This saves repainting the canvas into page
