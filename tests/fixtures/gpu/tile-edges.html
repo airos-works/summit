@@ -1,0 +1,79 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Starting</title>
+<style>
+body { margin: 0; background: #123; overflow: hidden }
+canvas { position: absolute; transform: translate3d(.25px, .5px, 0) scale(1.125); transform-origin: 0 0 }
+button { position: absolute; top: 390px }
+</style>
+<button disabled>Next update</button>
+<script>
+// A scaled layer can sample just past its right or bottom edge.
+// Change one edge, both together, then the storage size and alpha.
+const button = document.querySelector('button');
+const colors = ['red', 'lime', 'blue', 'yellow'];
+const animate = new URLSearchParams(location.search).has('animate');
+const contexts = Array.from({ length: animate ? 240 : 72 }, (_, i) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 50;
+    const columns = animate ? 20 : 12;
+    const spacing = animate ? 42 : 64;
+    canvas.style.left = ((i % columns) * spacing) + 'px';
+    canvas.style.top = (Math.floor(i / columns) * spacing) + 'px';
+    document.body.append(canvas);
+    return canvas.getContext('2d', { willReadFrequently: true });
+});
+function paint(step) {
+    for (const [i, ctx] of contexts.entries()) {
+        ctx.fillStyle = colors[(i + step) % colors.length];
+        if (step === 1)
+            ctx.fillRect(38, 0, 12, 50);
+        else if (step === 2)
+            ctx.fillRect(0, 38, 50, 12);
+        else if (step === 3)
+            ctx.clearRect(39, 39, 11, 11);
+        else if (step === 4 || step === 6) {
+            ctx.canvas.width = ctx.canvas.height = step === 4 ? 40 : 50;
+            ctx.fillStyle = colors[(i + step) % colors.length];
+            ctx.fillRect(0, 0, 50, 50);
+        } else if (step === 5)
+            ctx.clearRect(0, 0, 40, 40);
+        else
+            ctx.fillRect(0, 0, 50, 50);
+    }
+}
+let phase = 0;
+const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+async function advance() {
+    button.disabled = true;
+    document.title = 'Drawing';
+    paint(phase);
+    await frame();
+    await frame();
+    document.title = 'Edges ' + phase++;
+    button.disabled = false;
+}
+let frames = 0, started = 0, elapsed = 0;
+function begin() {
+    frames = elapsed = 0;
+    started = performance.now();
+}
+function result() {
+    return [contexts.length, frames * 1000 / (performance.now() - started), elapsed / frames];
+}
+function tick() {
+    const start = performance.now();
+    paint(7 + frames++);
+    elapsed += performance.now() - start;
+    requestAnimationFrame(tick);
+}
+if (animate) {
+    button.remove();
+    document.title = 'Moving';
+    begin();
+    tick();
+} else {
+    button.onclick = advance;
+    advance();
+}
+</script>

@@ -58,6 +58,9 @@ For --readback-rects, open tests/fixtures/gpu/readback-rects.html with
 SUMMIT_GPU_PROCESS_COMPOSITING=1 and SUMMIT_GPU_PROCESS_DIRECT_PRESENT=0.
 Use a view at least 864 × 420 CSS pixels. With SUMMIT_GPU_DISPLAY_TRACE=1
 add --require-strided-read for direct reads into the destination rows.
+For --tile-edges, open tests/fixtures/gpu/tile-edges.html in a view at
+least 768 × 384 CSS pixels. With SUMMIT_GPU_DISPLAY_TRACE=1, add
+--require-combined-upload to check that the edge pixels travelled with the tile.
 For --empty-tiles, open tests/fixtures/gpu/tile-clear.html with
 SUMMIT_GPU_PROCESS_COMPOSITING=1, SUMMIT_CANVAS_CPU_LAYER=0 and
 SUMMIT_EMPTY_TILE_TRACE=1. Use a view at least 864 by 512.
@@ -110,6 +113,8 @@ def check(options):
         fixture = 'small-grid.html'
     elif options.readback_rects:
         fixture = 'readback-rects.html'
+    elif options.tile_edges:
+        fixture = 'tile-edges.html'
     elif options.empty_tiles:
         fixture = 'tile-clear.html'
     elif options.tiles:
@@ -404,6 +409,33 @@ def check(options):
                 raise SystemExit('No strided GPU process readback was recorded')
         print(f"Web process {page['webProcess']} displayed seven updates across 180 cells")
         return
+    if options.tile_edges:
+        positions = [(64 * (i % 12) + x, 64 * (i // 12) + y) for i in range(72)
+                     for x, y in [(12, 12), (51, 12), (12, 51), (51, 51), (61, 61)]]
+        palette = [red, green, blue, yellow]
+        # Each entry names the last draw that touched a probe. A clear,
+        # or shrinking past a probe on resize, shows the page background.
+        phases = [(0, 0, 0, 0), (0, 1, 0, 1), (0, 1, 2, 2), (0, 1, 2, None),
+                  (4, None, None, None), (None, None, None, None), (6, 6, 6, 6)]
+        previous = None
+        for phase, draws in enumerate(phases):
+            expected = []
+            for i in range(72):
+                expected.extend(background if step is None else palette[(i + step) % 4] for step in draws)
+                expected.append(background)
+            page = wait_for(f'Edges {phase}', expected)
+            current = page['id'], page['webProcess']
+            if previous is not None and current != previous:
+                raise SystemExit('The tab or web process changed')
+            previous = current
+            if phase + 1 < len(phases):
+                call('evaluate', tab=page['id'], expression='document.querySelector("button").click()')
+        if options.require_combined_upload:
+            marker = 'uploaded a tile with its edge pixels'
+            if marker not in text_of(call('logs', filter=marker)):
+                raise SystemExit('Missing the combined tile upload')
+        print(f"Web process {page['webProcess']} displayed seven updates to 72 scaled tiles")
+        return
     if options.empty_tiles:
         positions = [(96 * x + u, 64 * y + v) for x in range(9) for y in range(8)
                      for u, v in [(26, 24), (81, 54)]]
@@ -546,6 +578,8 @@ if __name__ == '__main__':
                        help='check layer promotion on a page of small animated canvases')
     group.add_argument('--readback-rects', action='store_true',
                        help='check the old and new positions of layers read back in rectangles')
+    group.add_argument('--tile-edges', action='store_true',
+                       help='check scaled tiles, edge updates, resizes and clears')
     group.add_argument('--empty-tiles', action='store_true',
                        help='check tile clears and sharing of empty tile storage')
     group.add_argument('--tiles', action='store_true',
@@ -566,9 +600,13 @@ if __name__ == '__main__':
                         help='require GL sharing and presentation without readback')
     parser.add_argument('--require-strided-read', action='store_true',
                         help='with --readback-rects, require GL to read directly into shared rows')
+    parser.add_argument('--require-combined-upload', action='store_true',
+                        help='with --tile-edges, require one upload for a tile and its edges')
     options = parser.parse_args()
     if options.require_strided_read and not options.readback_rects:
         parser.error('--require-strided-read needs --readback-rects')
+    if options.require_combined_upload and not options.tile_edges:
+        parser.error('--require-combined-upload needs --tile-edges')
     if options.after_gpu_restart and not (options.webgl_retained or options.webgpu_frames or options.worker_gpu):
         parser.error('--after-gpu-restart needs --webgl-retained, --webgpu-frames or --worker-gpu')
     if options.require_webgpu_identifier and not options.webgpu_frames:

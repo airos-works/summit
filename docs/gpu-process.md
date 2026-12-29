@@ -1249,6 +1249,66 @@ reuse alone it took 24.7 and 24.3%, and with direct upload too it took
 23.6 and 24.2%. All six runs stayed above 59.7 fps. The screenshots at
 the same scroll position matched pixel for pixel.
 
+**Uploading tile edges.** A tile can use part of a larger texture to
+avoid allocating a new texture on every resize. Bilinear filtering
+then needs the last visible row, column and corner repeated just beyond
+the edge. For a small update, copy these pixels and the visible part
+into a single rectangle and upload it once. Each compositor thread reuses a
+buffer for up to 64 KiB of pixels. Large updates keep the separate
+uploads. Set `SUMMIT_TILE_UPLOAD_EDGES=0` to compare.
+
+Open [tile-edges.html](../tests/fixtures/gpu/tile-edges.html) in a view
+at least 768 × 384 CSS pixels with `SUMMIT_GPU_DISPLAY_TRACE=1`.
+Run `tools/haiku-vm/test-gpu-display.py --tile-edges --require-combined-upload`.
+It checks 72 fractionally scaled tiles across seven updates including
+individual edges, cleared corners and resizes. Omit the trace
+requirement for the control. With `?animate` the page instead animates
+240 layers. Call `begin()`, wait five seconds, then call `result()` for
+the count, frames per second and script milliseconds per frame.
+
+On the Detachable with remote compositing, the fixture and the
+separate-upload control produced identical images on Iris and Zink.
+That included a GPU process restart and a forced compositor loss. A
+separate comparison read back 1,680 uploads on each driver. The
+54,814,656 bytes on each matched the reference, including the repeated
+texels next to a partial update.
+
+At 240 animated layers both versions held about 60 fps. Medians of
+three alternating five-second runs, as a percentage of one CPU core,
+were as follows.
+
+| Driver | GPU process, separate / combined | Web and GPU processes, separate / combined |
+| --- | ---: | ---: |
+| Iris | 60.3 / 29.3 | 101.4 / 68.1 |
+| Zink | 59.9 / 29.1 | 100.5 / 68.3 |
+
+With MotionMark 1.3.1 Images held at 320 canvases, the median display
+rate rose from 53 to 60 fps on Iris and from 49 to 56 fps on Zink.
+These are three four-second runs per setting at fixed complexity,
+on the same Intel GPU.
+
+**Restart with three tabs.** Enable the remote compositor, shared
+WebGL textures and fences, worker WebGPU and display tracing. Deny
+GPU device access to web processes as in the restriction test. Set
+`SUMMIT_CANVAS_ACCELERATION=0` and turn off fingerprinting protection
+for these pixel comparisons. Keep the tabs in separate web processes.
+
+1. In the first tab, stop [webgl-retained.html](../tests/fixtures/gpu/webgl-retained.html)
+   at frame 120 with `--webgl-retained`.
+2. In a second tab, serve [worker-gpu.html?webgpu](../tests/fixtures/gpu/worker-gpu.html?webgpu)
+   on localhost. Run `--worker-gpu --require-worker-bitmap`.
+3. Open the tile fixture in a third tab. After `Edges 0`, end the
+   test instance's GPU process. Run `--tile-edges --require-combined-upload`
+   in that tab.
+4. Select the second tab and run `--worker-gpu --after-gpu-restart`.
+   In the first, run `--webgl-retained --after-gpu-restart`.
+
+On Iris and Zink the three original web processes survived. The worker
+drew its second frame, the tile test passed and the WebGL canvases
+kept frame 120 and reached frame 240. The replacement GPU process
+had the graphics device access. The spare web process also passed
+all eight restriction checks.
+
 **Empty tile data.** When Skia has checked that every byte is zero, two
 tiles in the same frame can share a read-only range. A smaller tile can
 take the prefix of a larger empty tile even when their strides differ.

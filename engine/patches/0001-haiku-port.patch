@@ -79039,7 +79039,7 @@ index 4c258a073cb9bf2ab1dee9ca309e2d5df2e75e7e..02df8c7942ffa0f685cd78d3d492f32a
  
  void RecorderImpl::strokeRect(const FloatRect& rect, float width)
 diff --git a/Source/WebCore/platform/graphics/egl/BitmapTexture.cpp b/Source/WebCore/platform/graphics/egl/BitmapTexture.cpp
-index 0753897d5cd137f0fb8079594c8f60217a055fd7..230fb838b896eaf1862cfdb6580e3af3ddb117a5 100644
+index 0753897d5cd137f0fb8079594c8f60217a055fd7..28b2bfc5bb36e79a1d007a7ba9f3f5eabae72d92 100644
 --- a/Source/WebCore/platform/graphics/egl/BitmapTexture.cpp
 +++ b/Source/WebCore/platform/graphics/egl/BitmapTexture.cpp
 @@ -27,8 +27,16 @@
@@ -79319,7 +79319,7 @@ index 0753897d5cd137f0fb8079594c8f60217a055fd7..230fb838b896eaf1862cfdb6580e3af3
  
      determineRenderTargetAndBinding();
  
-@@ -301,7 +481,14 @@ void BitmapTexture::reset(const IntSize& size, OptionSet<Flags> flags)
+@@ -301,15 +481,28 @@ void BitmapTexture::reset(const IntSize& size, OptionSet<Flags> flags)
  #endif
  
      glBindTexture(m_renderTarget, m_id);
@@ -79334,7 +79334,22 @@ index 0753897d5cd137f0fb8079594c8f60217a055fd7..230fb838b896eaf1862cfdb6580e3af3
      glBindTexture(m_renderTarget, boundTexture);
  }
  
-@@ -328,7 +515,12 @@ void BitmapTexture::updateContents(const void* srcData, const IntRect& targetRec
+ void BitmapTexture::updateContents(const void* srcData, const IntRect& targetRect, const IntPoint& sourceOffset, int bytesPerLine, PixelFormat pixelFormat)
+ {
+     if (m_pixelFormat != pixelFormat) {
+-        // Only allow pixel format changes, if the whole texture content changes.
++        // Only allow pixel format changes if all visible pixels change.
++#if USE(SUMMIT)
++        // A complete tile upload can include the repeated edge texels.
++        ASSERT(targetRect.width() >= m_size.width() && targetRect.width() <= allocatedSize().width());
++        ASSERT(targetRect.height() >= m_size.height() && targetRect.height() <= allocatedSize().height());
++#else
+         ASSERT(targetRect.size() == m_size);
++#endif
+         ASSERT(targetRect.location().isZero());
+         m_pixelFormat = pixelFormat;
+     }
+@@ -328,7 +521,12 @@ void BitmapTexture::updateContents(const void* srcData, const IntRect& targetRec
      }
  #endif
  
@@ -79347,7 +79362,7 @@ index 0753897d5cd137f0fb8079594c8f60217a055fd7..230fb838b896eaf1862cfdb6580e3af3
      auto data = static_cast<const uint8_t*>(srcData);
      Vector<uint8_t> temporaryData;
      IntPoint adjustedSourceOffset = sourceOffset;
-@@ -367,7 +559,16 @@ void BitmapTexture::updateContents(const void* srcData, const IntRect& targetRec
+@@ -367,7 +565,16 @@ void BitmapTexture::updateContents(const void* srcData, const IntRect& targetRec
          glPixelStorei(GL_UNPACK_SKIP_PIXELS, adjustedSourceOffset.x());
      }
  
@@ -79364,7 +79379,7 @@ index 0753897d5cd137f0fb8079594c8f60217a055fd7..230fb838b896eaf1862cfdb6580e3af3
  
      if (supportsUnpackSubimage) {
          glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
-@@ -394,6 +595,57 @@ void BitmapTexture::updateContents(NativeImage* frameImage, const IntRect& targe
+@@ -394,6 +601,57 @@ void BitmapTexture::updateContents(NativeImage* frameImage, const IntRect& targe
      SkPixmap pixmap;
      if (surface->peekPixels(&pixmap))
          updateContents(pixmap.addr(), targetRect, offset, pixmap.rowBytes(), PixelFormat::BGRA8);
@@ -79422,7 +79437,7 @@ index 0753897d5cd137f0fb8079594c8f60217a055fd7..230fb838b896eaf1862cfdb6580e3af3
  #else
      UNUSED_PARAM(targetRect);
      UNUSED_PARAM(offset);
-@@ -476,6 +728,20 @@ void BitmapTexture::copyFromExternalTexture(GLuint sourceTextureID, const IntRec
+@@ -476,6 +734,20 @@ void BitmapTexture::copyFromExternalTexture(GLuint sourceTextureID, const IntRec
      glDeleteFramebuffers(1, &copyFbo);
  }
  
@@ -79443,7 +79458,7 @@ index 0753897d5cd137f0fb8079594c8f60217a055fd7..230fb838b896eaf1862cfdb6580e3af3
  #if USE(TEXTURE_MAPPER)
  void BitmapTexture::swapTexture(BitmapTexture& other)
  {
-@@ -486,6 +752,9 @@ void BitmapTexture::swapTexture(BitmapTexture& other)
+@@ -486,6 +758,9 @@ void BitmapTexture::swapTexture(BitmapTexture& other)
  #endif
      std::swap(m_flags, other.m_flags);
      std::swap(m_id, other.m_id);
@@ -79453,7 +79468,7 @@ index 0753897d5cd137f0fb8079594c8f60217a055fd7..230fb838b896eaf1862cfdb6580e3af3
  
      determineRenderTargetAndBinding();
      other.determineRenderTargetAndBinding();
-@@ -503,11 +772,26 @@ void BitmapTexture::initializeStencil()
+@@ -503,11 +778,26 @@ void BitmapTexture::initializeStencil()
  
      glGenRenderbuffers(1, &m_stencilBufferObject);
      glBindRenderbuffer(GL_RENDERBUFFER, m_stencilBufferObject);
@@ -123754,18 +123769,24 @@ index 2ea424b0aa98444a93655fd8ea6a26db4ac7d5e9..010fd23d7b7210f87c4c59dab0ca73db
      keepRect.unite(coverRect);
      keepRect.inflateX(m_tileSize.width() / 2);
 diff --git a/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedBackingStoreTile.cpp b/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedBackingStoreTile.cpp
-index be1e3871fa849eefb7ccfd74578d4680b1ed5b12..da63d81b8c60a513bf94a8a08cbc8dd1094e2f1f 100644
+index be1e3871fa849eefb7ccfd74578d4680b1ed5b12..0f2247ace75024201811d7f3a3707e8c11f12977 100644
 --- a/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedBackingStoreTile.cpp
 +++ b/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedBackingStoreTile.cpp
-@@ -25,6 +25,7 @@
+@@ -24,7 +24,13 @@
+ #if USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
  #include "BitmapTexturePool.h"
  #include "CoordinatedTileBuffer.h"
++#if USE(SUMMIT)
++#include "TileUploadSummit.h"
++#include <cstdlib>
++#include <mutex>
++#endif
  #include "GraphicsLayer.h"
 +#include <wtf/MallocSpan.h>
  #include <wtf/SystemTracing.h>
  
  #if USE(SKIA)
-@@ -32,8 +33,36 @@
+@@ -32,8 +38,36 @@
  #include "SkiaPaintingEngine.h"
  #endif
  
@@ -123802,7 +123823,7 @@ index be1e3871fa849eefb7ccfd74578d4680b1ed5b12..da63d81b8c60a513bf94a8a08cbc8dd1
  CoordinatedBackingStoreTile::CoordinatedBackingStoreTile(float scale)
      : m_scale(scale)
  {
-@@ -43,6 +72,16 @@ CoordinatedBackingStoreTile::~CoordinatedBackingStoreTile() = default;
+@@ -43,6 +77,16 @@ CoordinatedBackingStoreTile::~CoordinatedBackingStoreTile() = default;
  
  void CoordinatedBackingStoreTile::addUpdate(Update&& update)
  {
@@ -123819,7 +123840,7 @@ index be1e3871fa849eefb7ccfd74578d4680b1ed5b12..da63d81b8c60a513bf94a8a08cbc8dd1
      m_updates.append(WTF::move(update));
  }
  
-@@ -63,13 +102,37 @@ void CoordinatedBackingStoreTile::ensureTexture(const IntSize& size, Coordinated
+@@ -63,13 +107,37 @@ void CoordinatedBackingStoreTile::ensureTexture(const IntSize& size, Coordinated
  #endif
  
      WTFBeginSignpost(this, AcquireTexture);
@@ -123857,7 +123878,7 @@ index be1e3871fa849eefb7ccfd74578d4680b1ed5b12..da63d81b8c60a513bf94a8a08cbc8dd1
  void CoordinatedBackingStoreTile::processPendingUpdates()
  {
      auto updates = WTF::move(m_updates);
-@@ -83,7 +146,20 @@ void CoordinatedBackingStoreTile::processPendingUpdates()
+@@ -83,7 +151,20 @@ void CoordinatedBackingStoreTile::processPendingUpdates()
  
          WTFBeginSignpost(this, CoordinatedSwapBuffer, "%u/%zu, rect %ix%i+%i+%i", updateIndex + 1, updatesCount, update.tileRect.x(), update.tileRect.y(), update.tileRect.width(), update.tileRect.height());
  
@@ -123878,7 +123899,7 @@ index be1e3871fa849eefb7ccfd74578d4680b1ed5b12..da63d81b8c60a513bf94a8a08cbc8dd1
  
          FloatRect unscaledTileRect(update.tileRect);
          unscaledTileRect.scale(1. / m_scale);
-@@ -97,6 +173,9 @@ void CoordinatedBackingStoreTile::processPendingUpdates()
+@@ -97,6 +178,9 @@ void CoordinatedBackingStoreTile::processPendingUpdates()
                  if (unscaledTileRect != m_rect) {
                      m_rect = unscaledTileRect;
                      m_texture = nullptr;
@@ -123888,7 +123909,7 @@ index be1e3871fa849eefb7ccfd74578d4680b1ed5b12..da63d81b8c60a513bf94a8a08cbc8dd1
                  }
  
                  // Fast path: whole tile content changed -- take ownership of the incoming texture, replacing the existing tile buffer (avoiding texture copies).
-@@ -118,19 +197,86 @@ void CoordinatedBackingStoreTile::processPendingUpdates()
+@@ -118,19 +202,102 @@ void CoordinatedBackingStoreTile::processPendingUpdates()
          }
  #endif
          auto& buffer = static_cast<CoordinatedUnacceleratedTileBuffer&>(update.buffer.get());
@@ -123904,7 +123925,7 @@ index be1e3871fa849eefb7ccfd74578d4680b1ed5b12..da63d81b8c60a513bf94a8a08cbc8dd1
 +#if USE(SUMMIT)
 +                m_isTransparent = false;
 +#endif
-+            }
+             }
 +#if USE(SUMMIT)
 +            const bool hadTexture = !!m_texture;
 +            const bool coversTile = update.sourceRect.location().isZero() && update.sourceRect.size() == update.tileRect.size();
@@ -123925,7 +123946,7 @@ index be1e3871fa849eefb7ccfd74578d4680b1ed5b12..da63d81b8c60a513bf94a8a08cbc8dd1
 +                auto storage = m_texture->allocatedSize();
 +                auto nothing = MallocSpan<unsigned char>::zeroedMalloc(static_cast<size_t>(storage.width()) * storage.height() * 4);
 +                m_texture->updateContents(nothing.span().data(), IntRect({ }, storage), { }, storage.width() * 4, update.buffer->pixelFormat());
-             }
++            }
 +            m_isTransparent = false;
 +#endif
  
@@ -123936,22 +123957,36 @@ index be1e3871fa849eefb7ccfd74578d4680b1ed5b12..da63d81b8c60a513bf94a8a08cbc8dd1
  
              WTFBeginSignpost(this, CopyTextureCPUToGPU);
              ASSERT(!update.buffer->isBackedByOpenGL());
-             m_texture->updateContents(data.span().data(), update.sourceRect, update.bufferOffset, buffer.stride(), update.buffer->pixelFormat());
 +#if USE(SUMMIT)
-+            // A texture larger than the tile gets the tile's last column and row
-+            // once more just past them. Drawn at a fraction of a pixel (or
-+            // scaled), bilinear filtering reads up to one texel past the tile's
-+            // edge, which a texture of the tile's size clamps to the edge texel;
-+            // this gives the same pixels without clamping in the shader (whose
-+            // clamp runs at medium precision: text came out shifted by a
-+            // fraction of a pixel on the laptop's GPU).
-+            {
-+                const auto size = m_texture->size();
-+                const auto storage = m_texture->allocatedSize();
-+                const auto& rect = update.sourceRect;
-+                const IntPoint offset = update.bufferOffset;
-+                const bool right = storage.width() > size.width() && rect.maxX() == size.width();
-+                const bool bottom = storage.height() > size.height() && rect.maxY() == size.height();
++            // Bilinear filtering can sample one texel beyond a tile in
++            // bucketed storage. Keep those pixels identical to a clamped
++            // texture. On small updates the extra GL calls for the column,
++            // row and corner cost more than copying the pixels once.
++            const auto size = m_texture->size();
++            const auto storage = m_texture->allocatedSize();
++            const auto& rect = update.sourceRect;
++            const IntPoint offset = update.bufferOffset;
++            const bool right = storage.width() > size.width() && rect.maxX() == size.width();
++            const bool bottom = storage.height() > size.height() && rect.maxY() == size.height();
++            static const bool combine = [] {
++                const char* value = std::getenv("SUMMIT_TILE_UPLOAD_EDGES");
++                return !value || std::strcmp(value, "0");
++            }();
++            static thread_local Vector<uint8_t> packed;
++            if (combine && (right || bottom)
++                && TileUploadSummit::pack(data.span(), buffer.stride(), offset.x(), offset.y(), rect.width(), rect.height(), right, bottom, packed)) {
++                IntRect extended { rect.x(), rect.y(), rect.width() + right, rect.height() + bottom };
++                m_texture->updateContents(packed.span().data(), extended, { }, extended.width() * 4, update.buffer->pixelFormat());
++                static const bool trace = [] {
++                    const char* value = std::getenv("SUMMIT_GPU_DISPLAY_TRACE");
++                    return value && !std::strcmp(value, "1");
++                }();
++                if (trace) {
++                    static std::once_flag once;
++                    std::call_once(once, [] { WTFLogAlways("Summit GPU display: uploaded a tile with its edge pixels"); });
++                }
++            } else {
++                m_texture->updateContents(data.span().data(), rect, offset, buffer.stride(), update.buffer->pixelFormat());
 +                if (right)
 +                    m_texture->updateContents(data.span().data(), IntRect(size.width(), rect.y(), 1, rect.height()), offset + IntSize(rect.width() - 1, 0), buffer.stride(), update.buffer->pixelFormat());
 +                if (bottom)
@@ -123959,6 +123994,8 @@ index be1e3871fa849eefb7ccfd74578d4680b1ed5b12..da63d81b8c60a513bf94a8a08cbc8dd1
 +                if (right && bottom)
 +                    m_texture->updateContents(data.span().data(), IntRect(size.width(), size.height(), 1, 1), offset + IntSize(rect.width() - 1, rect.height() - 1), buffer.stride(), update.buffer->pixelFormat());
 +            }
++#else
+             m_texture->updateContents(data.span().data(), update.sourceRect, update.bufferOffset, buffer.stride(), update.buffer->pixelFormat());
 +#endif
              WTFEndSignpost(this, CopyTextureCPUToGPU);
 +#if PLATFORM(HAIKU)
@@ -125458,6 +125495,67 @@ index a67a5246ddf230259fcbd154dcf00a86b20717a4..2578b858a36f96519cde422a23e6bbaf
  bool CoordinatedPlatformLayer::hasPendingBackingStoreTileUpdates() const
  {
      ASSERT(!isMainThread());
+diff --git a/Source/WebCore/platform/graphics/texmap/coordinated/TileUploadSummit.h b/Source/WebCore/platform/graphics/texmap/coordinated/TileUploadSummit.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..cbc0820393a9bc630d7a4441eb57a718faa806f4
+--- /dev/null
++++ b/Source/WebCore/platform/graphics/texmap/coordinated/TileUploadSummit.h
+@@ -0,0 +1,55 @@
++/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#pragma once
++
++#if USE(SUMMIT)
++
++#include <cstddef>
++#include <cstdint>
++#include <cstring>
++#include <span>
++
++namespace WebCore::TileUploadSummit {
++
++// The texture is larger than the tile. Repeat the last column or row
++// of this update, including their intersection, for bilinear filtering.
++// Limit both the copy cost and the staging space per compositor thread.
++inline constexpr size_t maximumPixels = 128 * 128;
++
++template<typename Buffer>
++bool pack(std::span<const uint8_t> source, int stride, int x, int y, int width, int height, bool right, bool bottom, Buffer& packed)
++{
++    if ((!right && !bottom) || stride <= 0 || x < 0 || y < 0 || width <= 0 || height <= 0)
++        return false;
++    constexpr size_t bytesPerPixel = 4;
++    if (static_cast<size_t>(x) + width > static_cast<size_t>(stride) / bytesPerPixel
++        || static_cast<size_t>(y) + height > source.size() / stride)
++        return false;
++    const size_t columns = static_cast<size_t>(width) + right;
++    const size_t rows = static_cast<size_t>(height) + bottom;
++    if (columns > maximumPixels / rows)
++        return false;
++
++    const size_t inputBytes = static_cast<size_t>(width) * bytesPerPixel;
++    const size_t rowBytes = columns * bytesPerPixel;
++    packed.resize(rowBytes * rows);
++    const auto* input = source.data() + static_cast<size_t>(y) * stride + static_cast<size_t>(x) * bytesPerPixel;
++    auto* output = &packed[0];
++    if (!right && static_cast<size_t>(stride) == inputBytes)
++        std::memcpy(output, input, inputBytes * height);
++    else {
++        for (int row = 0; row < height; ++row) {
++            auto* dest = output + static_cast<size_t>(row) * rowBytes;
++            std::memcpy(dest, input + static_cast<size_t>(row) * stride, inputBytes);
++            if (right)
++                std::memcpy(dest + inputBytes, dest + inputBytes - bytesPerPixel, bytesPerPixel);
++        }
++    }
++    if (bottom)
++        std::memcpy(output + height * rowBytes, output + (height - 1) * rowBytes, rowBytes);
++    return true;
++}
++
++} // namespace WebCore::TileUploadSummit
++
++#endif // USE(SUMMIT)
 diff --git a/Source/WebCore/platform/graphics/transforms/AffineTransform.h b/Source/WebCore/platform/graphics/transforms/AffineTransform.h
 index d098b8eb2c97215dd849f08bc14c7ddab6ed158d..377e564673991a32ec28804d5976078ea98efb55 100644
 --- a/Source/WebCore/platform/graphics/transforms/AffineTransform.h
