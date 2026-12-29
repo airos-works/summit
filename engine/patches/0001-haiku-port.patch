@@ -372275,10 +372275,10 @@ index 9365e5c7aa6eeafa436a244cd8006e53fe7d1a6c..cbf159eb94b8c87c78e2c3665975d26f
  #endif
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..d7082c0a2f13e5e03f0fdaa1949d21017aba0527
+index 0000000000000000000000000000000000000000..cd7539c8e469ab5c0f812e902b433fa67a6912f3
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.cpp
-@@ -0,0 +1,471 @@
+@@ -0,0 +1,496 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "RemoteCompositorProxyHaiku.h"
@@ -372553,6 +372553,12 @@ index 0000000000000000000000000000000000000000..d7082c0a2f13e5e03f0fdaa1949d2101
 +        return offset;
 +    };
 +
++    // Empty tiles are all zeroes, including the colour channels.
++    // The GPU process reads them without modifying the mapping. A
++    // smaller tile can use the same prefix even if its stride differs.
++    size_t transparentBytes = 0;
++    uint64_t transparentOffset = 0;
++    uint64_t savedBytes = 0;
 +    scene << static_cast<uint64_t>(handles.tileBuffers.size());
 +    for (auto& buffer : handles.tileBuffers) {
 +        // Tiles painted on the GPU stay in the web process's GL context:
@@ -372569,7 +372575,26 @@ index 0000000000000000000000000000000000000000..d7082c0a2f13e5e03f0fdaa1949d2101
 +            scene << IntSize { } << false << false << static_cast<uint64_t>(0);
 +            continue;
 +        }
-+        scene << size << buffer->supportsAlpha() << unaccelerated.isTransparent() << addPiece(data);
++        bool transparent = unaccelerated.isTransparent();
++        scene << size << buffer->supportsAlpha() << transparent;
++        if (!transparent)
++            scene << addPiece(data);
++        else {
++            if (data.size() > transparentBytes) {
++                transparentOffset = addPiece(data);
++                transparentBytes = data.size();
++            } else
++                savedBytes += data.size();
++            scene << transparentOffset;
++        }
++    }
++    if (savedBytes) {
++        static const bool trace = [] {
++            const char* value = std::getenv("SUMMIT_EMPTY_TILE_TRACE");
++            return value && !std::strcmp(value, "1");
++        }();
++        if (trace)
++            WTFLogAlways("Summit remote compositor: sent %llu tile bytes, shared %llu empty bytes", static_cast<unsigned long long>(total), static_cast<unsigned long long>(savedBytes));
 +    }
 +
 +    RELEASE_ASSERT(handles.contentsLayerOwners.size() == handles.contentsLayers.size());

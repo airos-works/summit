@@ -40,6 +40,9 @@ SUMMIT_GPU_PROCESS_COMPOSITING=1 and SUMMIT_WEBGL_SHARED_IMAGE=1.
 For --small-canvas, open tests/fixtures/gpu/small-grid.html with
 SUMMIT_CANVAS_SMALL_CPU_LAYER=1 and SUMMIT_CANVAS_READ_LOG=1. Make the
 view at least 920 by 520 CSS pixels.
+For --empty-tiles, open tests/fixtures/gpu/tile-clear.html with
+SUMMIT_GPU_PROCESS_COMPOSITING=1, SUMMIT_CANVAS_CPU_LAYER=0 and
+SUMMIT_EMPTY_TILE_TRACE=1. Use a view at least 864 by 512.
 For --tiles, open tests/fixtures/gpu/tile-reuse.html with
 SUMMIT_GPU_PROCESS_COMPOSITING=1. Use a viewport at least 864 x 384.
 For --cpu-canvas use tests/fixtures/gpu/cpu-presentation.html with
@@ -81,6 +84,8 @@ def check(options):
         fixture = 'webgl-packing.html'
     elif options.small_canvas:
         fixture = 'small-grid.html'
+    elif options.empty_tiles:
+        fixture = 'tile-clear.html'
     elif options.tiles:
         fixture = 'tile-reuse.html'
     elif options.cpu_canvas:
@@ -296,6 +301,28 @@ def check(options):
                 call('evaluate', tab=page['id'], expression='document.querySelector("button").click()')
         print(f"Web process {page['webProcess']} presented 30 small animated canvases through two resizes")
         return
+    if options.empty_tiles:
+        positions = [(96 * x + u, 64 * y + v) for x in range(9) for y in range(8)
+                     for u, v in [(26, 24), (81, 54)]]
+        palette = [red, green, blue, yellow]
+        previous = None
+        for phase in range(4):
+            cells = {((i * 7 + phase) % 9, (i + phase) % 8): palette[(i + phase) % 4] for i in range(6)}
+            expected = []
+            for x in range(9):
+                for y in range(8):
+                    expected.extend([cells.get((x, y), background), background])
+            page = wait_for(f'Clear {phase}', expected)
+            current = page['id'], page['webProcess']
+            if previous is not None and current != previous:
+                raise SystemExit('The tab or web process changed')
+            previous = current
+            if phase != 3:
+                call('evaluate', tab=page['id'], expression='document.querySelector("button").click()')
+        if 'empty bytes' not in text_of(call('logs', filter='tile bytes, shared')):
+            raise SystemExit('Missing the trace of shared transparent tiles')
+        print(f"Web process {page['webProcess']} cleared and reused transparent tiles")
+        return
     if options.tiles:
         positions = [(72 * (i % 12) + 36, 48 * (i // 12) + 24) for i in range(96)]
         palette = [red, green, blue, yellow, background]
@@ -388,6 +415,8 @@ if __name__ == '__main__':
                        help='check WebGL display orientation, alpha and pixel pack state')
     group.add_argument('--small-canvas', action='store_true',
                        help='check layer promotion on a page of small animated canvases')
+    group.add_argument('--empty-tiles', action='store_true',
+                       help='check tile clears and sharing of empty tile storage')
     group.add_argument('--tiles', action='store_true',
                        help='check repeated tile updates, clears and changing dirty areas')
     group.add_argument('--cpu-canvas', action='store_true',

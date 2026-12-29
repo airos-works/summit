@@ -1018,6 +1018,23 @@ reuse alone it took 24.7 and 24.3%, and with direct upload too it took
 23.6 and 24.2%. All six runs stayed above 59.7 fps. The screenshots at
 the same scroll position matched pixel for pixel.
 
+**Empty tile data.** When Skia has checked that every byte is zero, two
+tiles in the same frame can share a read-only range. A smaller tile can
+take the prefix of a larger empty tile even when their strides differ.
+Each update still has its own size, offset and transparency flag. A
+partial clear can still erase old content.
+
+Serve [tile-clear.html](../tests/fixtures/gpu/tile-clear.html) with
+`SUMMIT_GPU_PROCESS_COMPOSITING=1 SUMMIT_CANVAS_CPU_LAYER=0
+SUMMIT_EMPTY_TILE_TRACE=1` in a view at least 864 × 512 CSS pixels.
+Run the device check with `--empty-tiles`. It checks the trace and
+144 positions at each of four stops, including previously painted areas.
+On the Detachable, the 44 updates that shared data saved 8.9 MiB of
+copies on both Iris and Zink. The test still cleared the right pixels
+after ending the GPU process. With `SUMMIT_SKIP_EMPTY_TILES=0` the trace
+check should fail. The benefit here is fewer bytes copied. Both builds
+used about 21% of one core at 60 fps during continuous updates.
+
 **A GL context lost in a GPU process that lives on.** The answer to a frame
 says whether it was drawn. When a compositor in the GPU process finds its
 context lost, before or after it drew, the web process replaces it with
