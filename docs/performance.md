@@ -1,5 +1,27 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 29 December 2026 — Selector invalidation
+
+When a selector may have changed, the engine needs to know whether
+any rule in an invalidation set matches. For sets indexed by ID, class,
+attribute, tag or the universal selector, it now constructs a collector
+only when a candidate list exists and stops at the first matching list.
+Each list still goes through the selector checker, including pseudo-element
+matching. Hosts, shadow descendants, potentially slotted children and sets
+with specialized rule buckets keep the full search.
+
+[Selector invalidation](../tools/bench/pages/selector-invalidation.html)
+changes a class above 6,000 children. In 64 alternating pairs of fresh
+Linux x86-64 WPE browsers, mean main-thread CPU time for the change fell
+38% for a sparse class, 39% for a tag, 51% for an ID, 35% for an attribute,
+13% for a dense class and 10% for a universal selector. Another 80 pairs
+with the starting order reversed gave 40%, 40%, 49%, 38%, 15% and 10%.
+Each browser supplied the median of nine repetitions after warmup. With
+the style read included, the ID case improved 21% and 19%, but dense and
+universal totals showed no consistent change. These comparisons use the
+earlier engine build before the table and list work. All 32,256 style
+records agreed in standards mode, quirks mode and shadow trees.
+
 ## 29 December 2026 — Positional selectors during DOM edits
 
 For positional rules affecting just the children, walk the affected

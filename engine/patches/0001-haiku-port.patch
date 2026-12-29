@@ -172916,7 +172916,7 @@ index 80ce21c59d5aa5e5600984ab8b892f3e4dfa43a6..65b23f2eac4e70e4b0045beb305f13b7
          if (childrenAffected)
              sibling->invalidateStyle();
 diff --git a/Source/WebCore/style/ElementRuleCollector.cpp b/Source/WebCore/style/ElementRuleCollector.cpp
-index 9545aadf27d67a607507aaeabb700567710229b9..f2b2effdc48b842185a2ccd94bdfb7bb0a1dce64 100644
+index 9545aadf27d67a607507aaeabb700567710229b9..55bda78b5ff988cdcc556949a32500c986f221ce 100644
 --- a/Source/WebCore/style/ElementRuleCollector.cpp
 +++ b/Source/WebCore/style/ElementRuleCollector.cpp
 @@ -103,6 +103,9 @@ ElementRuleCollector::ElementRuleCollector(const Element& element, const ScopeRu
@@ -172929,7 +172929,7 @@ index 9545aadf27d67a607507aaeabb700567710229b9..f2b2effdc48b842185a2ccd94bdfb7bb
      , m_quirkStyle(ruleSets.quirkStyle())
      , m_userAgentMediaQueryStyle(ruleSets.userAgentMediaQueryStyle())
      , m_dynamicViewTransitionsStyle(ruleSets.dynamicViewTransitionsStyle())
-@@ -123,15 +126,43 @@ ElementRuleCollector::ElementRuleCollector(const Element& element, Ref<const Rul
+@@ -123,15 +126,84 @@ ElementRuleCollector::ElementRuleCollector(const Element& element, Ref<const Rul
      ASSERT(!m_selectorMatchingState || m_selectorMatchingState->selectorFilter.parentStackIsConsistent(element.parentNode()));
  }
  
@@ -172948,6 +172948,47 @@ index 9545aadf27d67a607507aaeabb700567710229b9..f2b2effdc48b842185a2ccd94bdfb7bb
 +
 +bool ElementRuleCollector::matchesForInvalidation(const Element& element, const RuleSet& rules, SelectorMatchingState* selectorMatchingState)
 +{
++    // Hosts, shadow descendants and possible slotted children can match in
++    // other scopes. With ordinary buckets in a single scope, check just
++    // the candidate lists and stop at the first match. A miss needs no
++    // collector. The normal selector checker still handles each list.
++    if (rules.hasOnlyOrdinaryRules() && !element.isInShadowTree() && !element.shadowRoot()
++        && !(element.parentElement() && element.parentElement()->shadowRoot())) {
++        auto matches = [&](const RuleSet::RuleDataVector* candidates) {
++            if (!candidates)
++                return false;
++            ElementRuleCollector collector(InvalidationQuery { }, element, rules, selectorMatchingState);
++            collector.collectMatchingRulesForListSlow(*candidates, rules, MatchRequest { });
++            return !collector.m_matchedRules.isEmpty() || collector.m_matchedPseudoElements;
++        };
++
++        auto& id = element.idForStyleResolution();
++        if (!id.isNull() && matches(rules.idRules(id)))
++            return true;
++        if (element.hasClass()) {
++            for (auto& className : element.classNames()) {
++                if (matches(rules.classRules(className)))
++                    return true;
++            }
++        }
++        bool isCaseInsensitiveForHTML = element.isHTMLElement() && element.document().isHTMLDocument();
++        if (rules.hasAttributeRules() && element.hasAttributesWithoutUpdate()) {
++            // Finish iterating attributes before matching can synchronize them.
++            Vector<const RuleSet::RuleDataVector*, 4> candidates;
++            for (auto& attribute : element.attributes()) {
++                if (auto* list = rules.attributeRules(attribute.localName(), isCaseInsensitiveForHTML))
++                    candidates.append(list);
++            }
++            for (auto* list : candidates) {
++                if (matches(list))
++                    return true;
++            }
++        }
++        if (matches(rules.tagRules(element.localName(), isCaseInsensitiveForHTML)))
++            return true;
++        return !rules.universalRules().isEmpty() && matches(&rules.universalRules());
++    }
++
 +    ElementRuleCollector collector(InvalidationQuery { }, element, rules, selectorMatchingState);
 +    return collector.matchesAnyAuthorRules();
 +}
@@ -172973,7 +173014,7 @@ index 9545aadf27d67a607507aaeabb700567710229b9..f2b2effdc48b842185a2ccd94bdfb7bb
  }
  
  const Vector<MatchedStyleRule>& ElementRuleCollector::matchedRuleList() const
-@@ -157,6 +188,15 @@ inline void ElementRuleCollector::addElementStyleProperties(RefPtr<const StylePr
+@@ -157,6 +229,15 @@ inline void ElementRuleCollector::addElementStyleProperties(RefPtr<const StylePr
      if (!propertySet || propertySet->isEmpty())
          return;
  
@@ -172989,7 +173030,7 @@ index 9545aadf27d67a607507aaeabb700567710229b9..f2b2effdc48b842185a2ccd94bdfb7bb
      auto matchedProperty = MatchedProperties { propertySet.releaseNonNull() };
      matchedProperty.cascadeLayerPriority = priority;
      matchedProperty.fromStyleAttribute = fromStyleAttribute;
-@@ -190,6 +230,15 @@ void ElementRuleCollector::collectMatchingRules(DeclarationOrigin origin)
+@@ -190,6 +271,15 @@ void ElementRuleCollector::collectMatchingRules(DeclarationOrigin origin)
              if (isFirstMatchModeAndHasMatchedAnyRules())
                  return;
          }
@@ -173005,7 +173046,7 @@ index 9545aadf27d67a607507aaeabb700567710229b9..f2b2effdc48b842185a2ccd94bdfb7bb
          break;
  
      case DeclarationOrigin::Quirk:
-@@ -232,6 +281,10 @@ void ElementRuleCollector::collectMatchingRules(const RuleSet& ruleSet, const Ma
+@@ -232,6 +322,10 @@ void ElementRuleCollector::collectMatchingRules(const RuleSet& ruleSet, const Ma
  {
      ASSERT_WITH_MESSAGE(!(m_mode == SelectorChecker::Mode::StyleInvalidation && m_pseudoElementRequest), "When in StyleInvalidation or SharingRules, SelectorChecker does not try to match the pseudo ID. While ElementRuleCollector supports matching a particular pseudoId in this case, this would indicate a error at the call site since matching a particular element should be unnecessary.");
  
@@ -173016,7 +173057,7 @@ index 9545aadf27d67a607507aaeabb700567710229b9..f2b2effdc48b842185a2ccd94bdfb7bb
      auto& element = this->element();
      if (element.isInUserAgentShadowTree())
          collectMatchingUserAgentPartRules(ruleSet, matchRequest);
-@@ -266,6 +319,19 @@ void ElementRuleCollector::collectMatchingRules(const RuleSet& ruleSet, const Ma
+@@ -266,6 +360,19 @@ void ElementRuleCollector::collectMatchingRules(const RuleSet& ruleSet, const Ma
  
      if (element.isLink())
          collectMatchingRulesForList(ruleSet.linkPseudoClassRules(), ruleSet, matchRequest);
@@ -173036,7 +173077,7 @@ index 9545aadf27d67a607507aaeabb700567710229b9..f2b2effdc48b842185a2ccd94bdfb7bb
      if (matchesFocusPseudoClass(element))
          collectMatchingRulesForList(ruleSet.focusPseudoClassRules(), ruleSet, matchRequest);
      if (matchesFocusVisiblePseudoClass(element))
-@@ -273,6 +339,7 @@ void ElementRuleCollector::collectMatchingRules(const RuleSet& ruleSet, const Ma
+@@ -273,6 +380,7 @@ void ElementRuleCollector::collectMatchingRules(const RuleSet& ruleSet, const Ma
  #if ENABLE(FULLSCREEN_API)
      if (auto* fullscreen = element.document().fullscreenIfExists(); fullscreen && fullscreen->isFullscreen())
          collectMatchingRulesForList(ruleSet.fullscreenPseudoClassRules(), ruleSet, matchRequest);
@@ -173044,7 +173085,7 @@ index 9545aadf27d67a607507aaeabb700567710229b9..f2b2effdc48b842185a2ccd94bdfb7bb
  #endif
      if (&element == element.document().documentElement())
          collectMatchingRulesForList(ruleSet.rootElementRules(), ruleSet, matchRequest);
-@@ -317,6 +384,10 @@ void ElementRuleCollector::sortAndTransferMatchedRules(DeclarationOrigin declara
+@@ -317,6 +425,10 @@ void ElementRuleCollector::sortAndTransferMatchedRules(DeclarationOrigin declara
  
  void ElementRuleCollector::transferMatchedRules(DeclarationOrigin declarationOrigin, std::optional<ScopeOrdinal> fromScope)
  {
@@ -173055,7 +173096,7 @@ index 9545aadf27d67a607507aaeabb700567710229b9..f2b2effdc48b842185a2ccd94bdfb7bb
      if (m_mode != SelectorChecker::Mode::CollectingRules) {
          auto& declarations = declarationsForOrigin(declarationOrigin);
          declarations.reserveCapacity(declarations.size() + (m_matchedRules.size() - m_matchedRuleTransferIndex));
-@@ -752,6 +823,11 @@ void ElementRuleCollector::collectMatchingRulesForListSlow(const RuleSet::RuleDa
+@@ -752,6 +864,11 @@ void ElementRuleCollector::collectMatchingRulesForListSlow(const RuleSet::RuleDa
      }
  }
  
@@ -173067,7 +173108,7 @@ index 9545aadf27d67a607507aaeabb700567710229b9..f2b2effdc48b842185a2ccd94bdfb7bb
  bool ElementRuleCollector::containerQueriesMatch(const RuleData& ruleData, const RuleSet& ruleSet, const MatchRequest& matchRequest)
  {
      auto queries = ruleSet.containerQueriesFor(ruleData);
-@@ -779,6 +855,9 @@ bool ElementRuleCollector::containerQueriesMatch(const RuleData& ruleData, const
+@@ -779,6 +896,9 @@ bool ElementRuleCollector::containerQueriesMatch(const RuleData& ruleData, const
      return true;
  }
  
@@ -173077,7 +173118,7 @@ index 9545aadf27d67a607507aaeabb700567710229b9..f2b2effdc48b842185a2ccd94bdfb7bb
  std::pair<bool, std::optional<Vector<ElementRuleCollector::ScopingRootWithDistance>>> ElementRuleCollector::scopeRulesMatch(const RuleData& ruleData, const RuleSet& ruleSet, const MatchRequest& matchRequest)
  {
      auto scopeRules = ruleSet.scopeRulesFor(ruleData);
-@@ -976,6 +1055,15 @@ NODELETE static inline bool compareRules(MatchedRule r1, MatchedRule r2)
+@@ -976,6 +1096,15 @@ NODELETE static inline bool compareRules(MatchedRule r1, MatchedRule r2)
  
  void ElementRuleCollector::sortMatchedRules()
  {
@@ -173302,6 +173343,83 @@ index 1cc591bd3a89067e857d3cfc96571609b7b25ba0..2246479496395dd1309fa3c5af616580
  
      AtomString attributeName;
      AtomString className;
+diff --git a/Source/WebCore/style/RuleSet.cpp b/Source/WebCore/style/RuleSet.cpp
+index f6cf306c99bb8b57239e2f92c92faa3b4f78ce83..69b77817d8fea3f3b7142eab7855cb204ab036b2 100644
+--- a/Source/WebCore/style/RuleSet.cpp
++++ b/Source/WebCore/style/RuleSet.cpp
+@@ -403,17 +403,26 @@ void RuleSet::addRuleToBucket(RuleData& ruleData)
+ 
+     if (idSelector) {
+         addToRuleSet(idSelector->value(), m_idRules, ruleData);
++#if USE(SUMMIT)
++        ++m_ordinaryRuleCount;
++#endif
+         return;
+     }
+ 
+     if (classSelector) {
+         addToRuleSet(classSelector->value(), m_classRules, ruleData);
++#if USE(SUMMIT)
++        ++m_ordinaryRuleCount;
++#endif
+         return;
+     }
+ 
+     if (attributeSelector) {
+         addToRuleSet(attributeSelector->attribute().localName(), m_attributeLocalNameRules, ruleData);
+         addToRuleSet(attributeSelector->attribute().localNameLowercase(), m_attributeLowercaseLocalNameRules, ruleData);
++#if USE(SUMMIT)
++        ++m_ordinaryRuleCount;
++#endif
+         return;
+     }
+ 
+@@ -450,6 +459,9 @@ void RuleSet::addRuleToBucket(RuleData& ruleData)
+     if (tagSelector) {
+         addToRuleSet(tagSelector->tagQName().localName(), m_tagLocalNameRules, ruleData);
+         addToRuleSet(tagSelector->tagLowercaseLocalName(), m_tagLowercaseLocalNameRules, ruleData);
++#if USE(SUMMIT)
++        ++m_ordinaryRuleCount;
++#endif
+         return;
+     }
+ 
+@@ -525,6 +537,9 @@ void RuleSet::addRuleToBucket(RuleData& ruleData)
+ 
+     // If we didn't find a specialized map to stick it in, file under universal rules.
+     m_universalRules.append(ruleData);
++#if USE(SUMMIT)
++    ++m_ordinaryRuleCount;
++#endif
+     // Only a rule whose subject compound is allowed to match a featureless element can match the shadow host.
+     if (SelectorChecker::isCompoundSelectorAllowedToMatchFeaturelessShadowHost(ruleData.selector()))
+         m_shadowHostRulesInUniversalBucket.append(ruleData);
+diff --git a/Source/WebCore/style/RuleSet.h b/Source/WebCore/style/RuleSet.h
+index 8a2c28cd374be78b02941db40741cd29ee521a09..0704e6019f47e9d77bdcbd4d0bb355fc14b3f1d2 100644
+--- a/Source/WebCore/style/RuleSet.h
++++ b/Source/WebCore/style/RuleSet.h
+@@ -135,6 +135,11 @@ public:
+     const Vector<Ref<StyleRulePage>>& pageRules() const LIFETIME_BOUND { return m_pageRules; }
+ 
+     unsigned ruleCount() const { return m_ruleCount; }
++#if USE(SUMMIT)
++    // Count rules filed by ID, class, attribute or tag, or under universal
++    // rules. Other buckets require the full collector, even for a miss.
++    bool hasOnlyOrdinaryRules() const { return m_ordinaryRuleCount == m_ruleCount; }
++#endif
+ 
+     bool hasAttributeRules() const { return !m_attributeLocalNameRules.isEmpty(); }
+     bool hasUserAgentPartRules() const { return !m_userAgentPartRules.isEmpty(); }
+@@ -256,6 +261,9 @@ private:
+     Vector<DynamicMediaQueryRules> m_dynamicMediaQueryRules;
+     HashMap<Vector<size_t>, Ref<const RuleSet>> m_mediaQueryInvalidationRuleSetCache;
+     unsigned m_ruleCount { 0 };
++#if USE(SUMMIT)
++    unsigned m_ordinaryRuleCount { 0 };
++#endif
+ 
+     Vector<CascadeLayer> m_cascadeLayers;
+     // This is a side vector to hold layer identifiers without bloating RuleData.
 diff --git a/Source/WebCore/style/RuleSetBuilder.cpp b/Source/WebCore/style/RuleSetBuilder.cpp
 index 9a1299e655df85011989bee2ce25a719ef043e4b..040af806c5b52166d7d20ad228a4544198ee5622 100644
 --- a/Source/WebCore/style/RuleSetBuilder.cpp
