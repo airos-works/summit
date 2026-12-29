@@ -16685,10 +16685,10 @@ index 0000000000000000000000000000000000000000..24a57b5a916f4d0f987e09e979355283
 +#endif // USE(DAWN)
 diff --git a/Source/WebCore/Modules/WebGPU/Dawn/DawnPresentationContext.cpp b/Source/WebCore/Modules/WebGPU/Dawn/DawnPresentationContext.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..acbf96fbc29208ddcfe2d6982579a6627a7324d5
+index 0000000000000000000000000000000000000000..72aa853718c3a8a1cacaf4ae886ef4484248a550
 --- /dev/null
 +++ b/Source/WebCore/Modules/WebGPU/Dawn/DawnPresentationContext.cpp
-@@ -0,0 +1,336 @@
+@@ -0,0 +1,340 @@
 +/*
 + * Copyright (C) 2023 Apple Inc. All rights reserved.
 + *
@@ -16822,11 +16822,9 @@ index 0000000000000000000000000000000000000000..acbf96fbc29208ddcfe2d6982579a662
 +    return m_currentTexture;
 +}
 +
++#if !USE(SUMMIT)
 +static uint8_t halfToUnorm8(uint16_t half)
 +{
-+#if USE(SUMMIT)
-+    return WebCore::CanvasDisplayPixelsSummit::halfToUnorm8Table()[half];
-+#else
 +    uint32_t sign = half >> 15;
 +    uint32_t exponent = (half >> 10) & 0x1f;
 +    uint32_t mantissa = half & 0x3ff;
@@ -16840,8 +16838,8 @@ index 0000000000000000000000000000000000000000..acbf96fbc29208ddcfe2d6982579a662
 +    if (sign)
 +        return 0;
 +    return static_cast<uint8_t>(std::clamp(value, 0.f, 1.f) * 255.f + 0.5f);
-+#endif
 +}
++#endif
 +
 +#if USE(SUMMIT)
 +RefPtr<WebCore::NativeImage> PresentationContext::readCurrentFrame(RefPtr<WebCore::ShareableBitmap>* output)
@@ -16983,15 +16981,21 @@ index 0000000000000000000000000000000000000000..acbf96fbc29208ddcfe2d6982579a662
 +            break;
 +        default: { // RGBA16Float
 +            auto halves = spanReinterpretCast<const uint16_t>(sourceRow.first(static_cast<size_t>(m_width) * 8));
++#if USE(SUMMIT)
++            static const bool vectorConversion = [] {
++                const char* value = std::getenv("SUMMIT_WEBGPU_HALF_VECTOR");
++                return !value || std::strcmp(value, "0");
++            }();
++            if (!WebCore::CanvasDisplayPixelsSummit::writeHalfFloatRow(halves, destinationRow, m_isOpaque, vectorConversion)) {
++                wgpuBufferUnmap(m_readbackBuffer.get());
++                return nullptr;
++            }
++            continue;
++#else
 +            for (uint32_t x = 0; x < m_width; ++x) {
 +                destinationRow[x * 4] = halfToUnorm8(halves[x * 4 + 2]);
 +                destinationRow[x * 4 + 1] = halfToUnorm8(halves[x * 4 + 1]);
 +                destinationRow[x * 4 + 2] = halfToUnorm8(halves[x * 4]);
-+#if USE(SUMMIT)
-+                destinationRow[x * 4 + 3] = m_isOpaque ? 255 : halfToUnorm8(halves[x * 4 + 3]);
-+            }
-+            continue;
-+#else
 +                destinationRow[x * 4 + 3] = halfToUnorm8(halves[x * 4 + 3]);
 +            }
 +            break;
@@ -73001,10 +73005,10 @@ index adf46331029f327d25300dad93080554eb57f2ff..6deea0125cf94a742615f7086a4a672a
  void ScrollbarsControllerGeneric::contentAreaDidHide()
 diff --git a/Source/WebCore/platform/graphics/CanvasDisplayPixelsSummit.h b/Source/WebCore/platform/graphics/CanvasDisplayPixelsSummit.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..9fe0e0f5c24d98dd153d8562d3c9932f52f76682
+index 0000000000000000000000000000000000000000..8738416eedca1c165d662380e47858063815df92
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/CanvasDisplayPixelsSummit.h
-@@ -0,0 +1,52 @@
+@@ -0,0 +1,125 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -73013,7 +73017,12 @@ index 0000000000000000000000000000000000000000..9fe0e0f5c24d98dd153d8562d3c9932f
 +
 +#include <algorithm>
 +#include <array>
++#include <cstddef>
 +#include <cstdint>
++#include <span>
++#if defined(__x86_64__) && defined(__GNUC__)
++#include <immintrin.h>
++#endif
 +
 +namespace WebCore::CanvasDisplayPixelsSummit {
 +
@@ -73052,6 +73061,74 @@ index 0000000000000000000000000000000000000000..9fe0e0f5c24d98dd153d8562d3c9932f
 +        return result;
 +    }();
 +    return table;
++}
++
++#if defined(__x86_64__) && defined(__GNUC__)
++// Expand four channels from binary16 to float by moving their 5+10
++// bits into the single-precision exponent and fraction. Adjust the
++// exponent bias by 127 - 15. Subnormals are also rounded to byte zero
++// with this expansion. The input occupies the upper half of each lane.
++__attribute__((target("avx2"))) inline __m256i halfChannelsToBytes(__m256i highWords)
++{
++    auto bits = _mm256_add_epi32(_mm256_srli_epi32(highWords, 3), _mm256_set1_epi32((127 - 15) << 23));
++    auto scaled = _mm256_mul_ps(_mm256_castsi256_ps(bits), _mm256_set1_ps(255.0f));
++    return _mm256_cvttps_epi32(_mm256_add_ps(scaled, _mm256_set1_ps(0.5f)));
++}
++
++__attribute__((target("avx2"))) inline __m256i halfPixelsToWords(const uint16_t* pixels)
++{
++    auto values = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(pixels));
++    auto zero = _mm256_setzero_si256();
++    // The signed maximum removes all negative values. Mask positive
++    // NaNs too. Saturating packs clamp positive infinity and values
++    // above one, just as the table does.
++    values = _mm256_max_epi16(values, zero);
++    values = _mm256_andnot_si256(_mm256_cmpgt_epi16(values, _mm256_set1_epi16(0x7c00)), values);
++    return _mm256_packs_epi32(halfChannelsToBytes(_mm256_unpacklo_epi16(zero, values)), halfChannelsToBytes(_mm256_unpackhi_epi16(zero, values)));
++}
++
++__attribute__((target("avx2"))) inline void writeHalfPixelsAVX2(std::span<const uint16_t> input, std::span<uint8_t> output, bool opaque)
++{
++    auto alpha = _mm256_set1_epi32(opaque ? 0xff000000u : 0);
++    auto bgra = _mm256_broadcastsi128_si256(_mm_setr_epi8(2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15));
++    for (size_t i = 0; i < output.size(); i += 32) {
++        auto a = halfPixelsToWords(input.subspan(i, 16).data());
++        auto b = halfPixelsToWords(input.subspan(i + 16, 16).data());
++        auto bytes = _mm256_packus_epi16(a, b);
++        // The packs combine each 128-bit lane separately. Exchange
++        // the middle pairs of pixels, then swap red and blue.
++        bytes = _mm256_permute4x64_epi64(bytes, _MM_SHUFFLE(3, 1, 2, 0));
++        bytes = _mm256_or_si256(_mm256_shuffle_epi8(bytes, bgra), alpha);
++        _mm256_storeu_si256(reinterpret_cast<__m256i*>(output.subspan(i, 32).data()), bytes);
++    }
++}
++#endif
++
++// One active row, excluding any alignment bytes at the end of a Dawn
++// copy. Unaligned addresses and widths that leave a short tail are valid.
++inline bool writeHalfFloatRow(std::span<const uint16_t> input, std::span<uint8_t> output, bool opaque, bool allowVector = true)
++{
++    if (input.size() != output.size() || output.size() % 4)
++        return false;
++    size_t i = 0;
++#if defined(__x86_64__) && defined(__GNUC__)
++    if (allowVector && output.size() >= 32 && __builtin_cpu_supports("avx2")) {
++        i = output.size() / 32 * 32;
++        writeHalfPixelsAVX2(input.first(i), output.first(i), opaque);
++    }
++#else
++    static_cast<void>(allowVector);
++#endif
++    if (i < output.size()) {
++        auto& bytes = halfToUnorm8Table();
++        for (; i < output.size(); i += 4) {
++            output[i] = bytes[input[i + 2]];
++            output[i + 1] = bytes[input[i + 1]];
++            output[i + 2] = bytes[input[i]];
++            output[i + 3] = opaque ? 255 : bytes[input[i + 3]];
++        }
++    }
++    return true;
 +}
 +
 +} // namespace WebCore::CanvasDisplayPixelsSummit

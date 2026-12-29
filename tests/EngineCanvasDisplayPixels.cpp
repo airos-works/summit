@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <vector>
 
 using namespace WebCore::CanvasDisplayPixelsSummit;
 
@@ -22,8 +23,44 @@ static uint8_t referenceHalf(uint16_t bits)
     return static_cast<uint8_t>(std::round(std::clamp(value, 0.0, 1.0) * 255));
 }
 
+// Give each channel each possible binary16 value, in both the vector
+// and scalar paths. Exercise unaligned rows, padding and every tail.
+static bool checkHalfRows()
+{
+    std::vector<uint16_t> input(4 * 65536 + 16);
+    for (size_t i = 0; i < input.size(); ++i)
+        input[i] = static_cast<uint16_t>(i / 4 + 1933 * (i % 4));
+    for (bool opaque : { false, true }) {
+        for (unsigned padding = 0; padding < 8; ++padding) {
+            size_t length = 4 * (65536 - padding);
+            auto source = std::span { input }.subspan(padding, length);
+            std::vector<uint8_t> expected(input.size(), 0xa5);
+            for (size_t i = 0; i < length; i += 4) {
+                expected[padding + i] = referenceHalf(source[i + 2]);
+                expected[padding + i + 1] = referenceHalf(source[i + 1]);
+                expected[padding + i + 2] = referenceHalf(source[i]);
+                expected[padding + i + 3] = opaque ? 255 : referenceHalf(source[i + 3]);
+            }
+            for (bool allowVector : { false, true }) {
+                std::vector<uint8_t> output(input.size(), 0xa5);
+                auto row = std::span { output }.subspan(padding, length);
+                if (!writeHalfFloatRow(source, row, opaque, allowVector) || output != expected)
+                    return false;
+            }
+        }
+    }
+    std::array<uint8_t, 4> shortRow { };
+    return !writeHalfFloatRow(input, shortRow, true)
+        && !writeHalfFloatRow(std::span { input }.first(3), std::span { shortRow }.first(3), false)
+        && writeHalfFloatRow({ }, { }, true);
+}
+
 int main()
 {
+    if (!checkHalfRows()) {
+        std::fprintf(stderr, "Wrong WebGPU half-float row conversion\n");
+        return 1;
+    }
     const auto& table = halfToUnorm8Table();
     for (unsigned bits = 0; bits < 65536; ++bits) {
         if (table[bits] != referenceHalf(static_cast<uint16_t>(bits))) {

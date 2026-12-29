@@ -1085,9 +1085,12 @@ and uploads pixels to the compositor.
 
 The preferred premultiplied BGRA8 format keeps the row copy. For RGBA8
 the conversion exchanges red and blue. Opaque canvases set alpha as
-each row is written. For RGBA16Float a 64 KiB table maps every binary16
-value to its nearest byte, clamps out-of-range values and treats NaN as
-zero. This conversion applies to the 8-bit display bitmap only.
+each row is written. For RGBA16Float the conversion rounds to the nearest
+byte, clamps out-of-range values and treats NaN as zero. This applies
+to the 8-bit display bitmap only. On x86-64, builds with GCC or Clang
+check for AVX2 at runtime and convert eight pixels at a time. Short
+tails and other CPUs use a 64 KiB table indexed by the binary16 bits.
+Set `SUMMIT_WEBGPU_HALF_VECTOR=0` to use the table for every pixel.
 
 Serve [webgpu-pixels.html](../tests/fixtures/gpu/webgpu-pixels.html)
 on localhost or HTTPS with `SUMMIT_WEBGPU=1` and
@@ -1136,6 +1139,27 @@ both the direct bitmap and identifier enabled.
 | Premultiplied BGRA8 | 59.9 | 59.8 | 61.4% | 61.7% |
 | Opaque RGBA8 | 59.9 | 59.9 | 73.3% | 60.6% |
 | Premultiplied RGBA16Float | 20.2 | 56.0 | 102.6% | 77.9% |
+
+**Converting RGBA16Float in batches.** On the Detachable, converting
+a 1920×1080 picture with four repeated channel values took 2.53 ms
+with the table and 1.64 ms with AVX2, including the red and blue swap.
+With random binary16 bits the figures were 2.88 and 1.63 ms. These are
+medians of three runs of 20 conversions with premultiplied alpha.
+
+For the full display path, alternate the table and AVX2 in fresh
+processes with the remote compositor on Iris. Use the same page with
+`format=rgba16float`, change `height` and add `opaque` for the opaque
+runs. The figures are medians of three four-second runs per setting.
+CPU adds the web and GPU processes as a percentage of one core.
+
+| Size | Alpha | Table fps | AVX2 fps | Table CPU | AVX2 CPU |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 720p | Premultiplied | 59.9 | 59.8 | 44.9% | 38.1% |
+| 720p | Opaque | 59.8 | 60.0 | 45.8% | 41.7% |
+| 1080p | Premultiplied | 52.0 | 56.0 | 76.2% | 74.6% |
+| 1080p | Opaque | 51.3 | 53.8 | 77.2% | 72.8% |
+| 1440p | Premultiplied | 23.6 | 23.7 | 69.0% | 60.8% |
+| 1440p | Opaque | 24.3 | 24.3 | 66.8% | 62.5% |
 
 **Tiles that follow an animation.** In the GPU process each layer with a
 `CoordinatedAnimatedBackingStoreClient` gets a client that only records
