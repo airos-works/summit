@@ -3058,6 +3058,51 @@ each process's surface. Input, accessibility and operations on the
 whole frame tree need to work across processes. Measure memory with
 the tab-memory tests on air/OS before deciding on a default.
 
+### Frame sites outside Linux (#1346)
+
+On 29 December 2026 we ran [the three-site control](../tests/frame-sites.html)
+with the ordinary port settings. Serve the same file at the same path and
+port on all three HTTP hosts. Open it on the parent with
+`?sites=alpha.test,bravo.test` (substitute the child hostnames below).
+A starts green and B blue. Click A twice, then B twice. Each should turn
+red on its own hash navigation, then restore its colour on `history.back()`.
+Only that panel should change. The parent checks the message source, origin
+and panel before showing each step in the title.
+
+To identify the active renderer on a build with several web processes, add
+`&pulse` and sample CPU time per PID before and after separate clicks on the
+parent background, A and B. Each click runs 1.5 seconds of script in the
+target document. Omit this option for normal input tests.
+
+| Port and test build | Parent → children | Observed process activity |
+| --- | --- | --- |
+| air/OS x86_64 hrev60207+5054, Summit and WebKit 20261223.1440, QEMU | parent.test → alpha.test, bravo.test | One page WebProcess team (579) and one explicitly prewarmed team (679). |
+| Windows 11 guest, Summit 0.1.838.1 | 127.0.0.1 → localhost, 127.0.0.2 | The same WebKitWebProcess gained 1.50, 1.50 and 1.52 CPU seconds. Four others stayed idle. |
+| Android API 36 x86_64 emulator, ordinary launcher, WPE artifact from 1e1b4cda5 | 127.0.0.1 → localhost, 10.0.2.2 | One WPEWebProcess rose from 249 to 386, 540 and 671 CPU ticks. Each of three others gained at most five. |
+
+All three painted both panels, delivered the clicks or taps independently
+and restored each child on Back. None separated the three active documents.
+For air/OS, point the three guest names at the host server. For Windows,
+serve on the guest loopback addresses. For Android, use
+`adb reverse tcp:18349 tcp:18349` and a host server reachable via both the
+reverse mapping and the emulator gateway. Use the loopback parent shown
+above. With the gateway as parent the children did not load in this setup.
+
+- [air/OS #1347](https://github.com/airos-works/summit/issues/1347).
+  The coordinated compositor presents a page scene. Cross-team child
+  surface registration, clipping, lifetime and input forwarding still need
+  a Haiku implementation.
+- [Windows #1348](https://github.com/airos-works/summit/issues/1348).
+  The drawing area supports compositing. Child layer hosting and routing
+  transformed input to a different web process are missing from this port.
+- [Android #1349](https://github.com/airos-works/summit/issues/1349).
+  WPE builds the surface relay and remote-frame code in
+  `RemoteFrameSurfaceRelayHaiku.cpp` and `WebPageRemoteFramesHaiku.cpp`,
+  including remote input support. The Android view lacks the Linux test
+  configuration. Verify per-site service assignment, native buffer import
+  and touch delivery together. Service UID isolation (#708) answers a
+  different question.
+
 ## Web Inspector
 
 As air/OS's developer tools, in a window of their own (15 December 2026):

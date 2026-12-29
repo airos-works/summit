@@ -1,0 +1,58 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Summit frame sites</title>
+<style>
+  body { background:#18186c; color:white; text-align:center; margin:0; font:16px sans-serif }
+  iframe { border:0; width:44vw; height:160px; margin:2vw; vertical-align:top }
+  p { margin:10px }
+</style>
+<body>
+<script>
+'use strict';
+// Serve this same file on three distinct sites. Tap each panel once to
+// navigate it, then again to traverse back. The sibling should not change.
+const params = new URLSearchParams(location.search);
+const panel = params.get('panel');
+// Optional process check. Sample per-process CPU around each tap, including
+// a tap below the panels. Only the tapped document runs this main-thread loop.
+if (params.has('pulse')) {
+    addEventListener('click', () => {
+        const end = performance.now() + 1500;
+        while (performance.now() < end) { }
+    });
+}
+if (panel) {
+    const paint = () => {
+        const next = location.hash === '#next';
+        document.body.style.background = next ? '#a12848' : panel === 'A' ? '#0a9b37' : '#2a5bd7';
+        document.body.textContent = panel + (next ? ' · Back' : ' · Next');
+        parent.postMessage({panel, next}, '*');
+    };
+    onhashchange = paint;
+    onclick = () => location.hash ? history.back() : location.hash = 'next';
+    paint();
+} else {
+    const hosts = (params.get('sites') || 'localhost,127.0.0.2').split(',');
+    const frames = [];
+    const status = document.createElement('p');
+    document.body.append(status);
+    const steps = ['loading', 'loading'];
+    onmessage = event => {
+        const i = frames.findIndex(f => f.contentWindow === event.source);
+        if (i < 0 || event.origin !== new URL(frames[i].src).origin || event.data?.panel !== 'AB'[i]) return;
+        steps[i] = event.data.next ? 'next' : steps[i] === 'next' ? 'back' : 'ready';
+        status.textContent = 'A ' + steps[0] + ' / B ' + steps[1];
+        document.title = status.textContent;
+    };
+    for (const [i, host] of hosts.entries()) {
+        const frame = document.createElement('iframe');
+        const url = new URL(location.href);
+        url.hostname = host;
+        url.search = '?panel=' + 'AB'[i] + (params.has('pulse') ? '&pulse' : '');
+        frame.src = url;
+        frames.push(frame);
+        document.body.append(frame);
+    }
+}
+</script>
