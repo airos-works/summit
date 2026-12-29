@@ -180537,10 +180537,10 @@ index 62f5f4a92f6f4bda7121828b57d4423beedf32d9..0adcddbeb2ae342576e0f5fbbcc3eb90
  void GPUProcess::stopRunLoop()
 diff --git a/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.cpp b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..159c874004ac44d0853b3db64ed778ed6ca64880
+index 0000000000000000000000000000000000000000..479efe90b9484a913472b1f6ea51c3121c3801a1
 --- /dev/null
 +++ b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.cpp
-@@ -0,0 +1,1087 @@
+@@ -0,0 +1,1092 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "RemoteCompositorHaiku.h"
@@ -181458,6 +181458,11 @@ index 0000000000000000000000000000000000000000..159c874004ac44d0853b3db64ed778ed
 +    return transforms;
 +}
 +
++void RemoteCompositorHaiku::compositeWithoutHandles(uint64_t targetID, IntSize viewportSize, float deviceScaleFactor, Color clearColor, uint8_t options, Vector<uint8_t>&& scene, uint64_t commitCount, Vector<uint8_t>&& commits, CompletionHandler<void(bool, bool, uint64_t, bool, uint64_t, Vector<IntRect>&&, AnimatedTransforms&&)>&& completionHandler)
++{
++    composite(targetID, viewportSize, deviceScaleFactor, clearColor, options, WTF::move(scene), commitCount, WTF::move(commits), std::nullopt, std::nullopt, WTF::move(completionHandler));
++}
++
 +void RemoteCompositorHaiku::composite(uint64_t targetID, IntSize viewportSize, float deviceScaleFactor, Color clearColor, uint8_t options, Vector<uint8_t>&& scene, uint64_t commitCount, Vector<uint8_t>&& commits, std::optional<SharedMemory::Handle>&& pixelsHandle, std::optional<SharedMemory::Handle>&& videoHandle, CompletionHandler<void(bool, bool, uint64_t, bool, uint64_t, Vector<IntRect>&&, AnimatedTransforms&&)>&& completionHandler)
 +{
 +    auto startedAt = MonotonicTime::now();
@@ -181630,10 +181635,10 @@ index 0000000000000000000000000000000000000000..159c874004ac44d0853b3db64ed778ed
 +#endif // ENABLE(GPU_PROCESS) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && USE(SUMMIT)
 diff --git a/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.h b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..c514a3771be34be1260a60df270cbf8f7ad854dc
+index 0000000000000000000000000000000000000000..8178e6235acabf6416169c3e818133a0d556e186
 --- /dev/null
 +++ b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.h
-@@ -0,0 +1,153 @@
+@@ -0,0 +1,154 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#pragma once
 +
@@ -181719,6 +181724,7 @@ index 0000000000000000000000000000000000000000..c514a3771be34be1260a60df270cbf8f
 +    void destroyTarget(uint64_t targetID);
 +    using AnimatedTransforms = Vector<std::pair<WebCore::PlatformLayerIdentifier, WebCore::TransformationMatrix>>;
 +    void composite(uint64_t targetID, WebCore::IntSize viewportSize, float deviceScaleFactor, WebCore::Color clearColor, uint8_t options, Vector<uint8_t>&& scene, uint64_t commitCount, Vector<uint8_t>&& commits, std::optional<WebCore::SharedMemory::Handle>&& pixels, std::optional<WebCore::SharedMemory::Handle>&& videoMemory, CompletionHandler<void(bool, bool, uint64_t, bool, uint64_t, Vector<WebCore::IntRect>&&, AnimatedTransforms&&)>&&);
++    void compositeWithoutHandles(uint64_t targetID, WebCore::IntSize viewportSize, float deviceScaleFactor, WebCore::Color clearColor, uint8_t options, Vector<uint8_t>&& scene, uint64_t commitCount, Vector<uint8_t>&& commits, CompletionHandler<void(bool, bool, uint64_t, bool, uint64_t, Vector<WebCore::IntRect>&&, AnimatedTransforms&&)>&&);
 +    void setDirectPresentTarget(int32_t area);
 +    // Answers once the copy of a frame presented directly is in the screen.
 +    void waitForDirectCopy(uint64_t presentSequence, CompletionHandler<void()>&&);
@@ -181789,10 +181795,10 @@ index 0000000000000000000000000000000000000000..c514a3771be34be1260a60df270cbf8f
 +#endif // ENABLE(GPU_PROCESS) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && USE(SUMMIT)
 diff --git a/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.messages.in b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.messages.in
 new file mode 100644
-index 0000000000000000000000000000000000000000..9775aafe84106e20165e5a852bb43f4f665bf630
+index 0000000000000000000000000000000000000000..ffffc3e626fe4618908848bf75e64e4544371cf7
 --- /dev/null
 +++ b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.messages.in
-@@ -0,0 +1,19 @@
+@@ -0,0 +1,20 @@
 +# Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
 +
 +#if ENABLE(GPU_PROCESS) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && USE(SUMMIT)
@@ -181806,6 +181812,7 @@ index 0000000000000000000000000000000000000000..9775aafe84106e20165e5a852bb43f4f
 +    void CreateTarget(uint64_t targetID, WebCore::IntSize size, int32_t area, uint32_t bytesPerRow) -> (bool created) Synchronous
 +    void DestroyTarget(uint64_t targetID)
 +    void Composite(uint64_t targetID, WebCore::IntSize viewportSize, float deviceScaleFactor, WebCore::Color clearColor, uint8_t options, Vector<uint8_t> scene, uint64_t commitCount, Vector<uint8_t> commits, std::optional<WebCore::SharedMemory::Handle> pixels, std::optional<WebCore::SharedMemory::Handle> videoMemory) -> (bool drawn, bool hasRunningAnimations, uint64_t compositeMicroseconds, bool presentedDirectly, uint64_t presentSequence, Vector<WebCore::IntRect> damage, Vector<std::pair<WebCore::PlatformLayerIdentifier, WebCore::TransformationMatrix>> animatedTransforms) Synchronous NotStreamEncodable
++    void CompositeWithoutHandles(uint64_t targetID, WebCore::IntSize viewportSize, float deviceScaleFactor, WebCore::Color clearColor, uint8_t options, Vector<uint8_t> scene, uint64_t commitCount, Vector<uint8_t> commits) -> (bool drawn, bool hasRunningAnimations, uint64_t compositeMicroseconds, bool presentedDirectly, uint64_t presentSequence, Vector<WebCore::IntRect> damage, Vector<std::pair<WebCore::PlatformLayerIdentifier, WebCore::TransformationMatrix>> animatedTransforms) Synchronous
 +    void SetDirectPresentTarget(int32_t area)
 +    void WaitForDirectCopy(uint64_t presentSequence) -> ()
 +    void SetScanTiming(int64_t scanStart, int64_t period, WebCore::IntRect output, uint32_t flags, double totalLinesRatio)
@@ -212937,7 +212944,7 @@ index 630b588134260676488e859083e5645a6971265a..b5b12c0ef6e1ab44a28b47ae0a60fc9e
  
  
 diff --git a/Source/WebKit/Scripts/webkit/opaque_ipc_types.tracking.in b/Source/WebKit/Scripts/webkit/opaque_ipc_types.tracking.in
-index 467d945fb543f5f0fddf255c6bd05796b9b927c5..493ca58cf88d1beef92c75da1cd8656328ce40c3 100644
+index 467d945fb543f5f0fddf255c6bd05796b9b927c5..a34b308f25f8ede2b1ac565283c5bb0db3c3c31b 100644
 --- a/Source/WebKit/Scripts/webkit/opaque_ipc_types.tracking.in
 +++ b/Source/WebKit/Scripts/webkit/opaque_ipc_types.tracking.in
 @@ -448,6 +448,8 @@
@@ -212961,7 +212968,7 @@ index 467d945fb543f5f0fddf255c6bd05796b9b927c5..493ca58cf88d1beef92c75da1cd86563
  }
  
  [UnsafeWrapper] WebCore::SharedMemoryHandle {
-@@ -580,3 +587,58 @@
+@@ -580,3 +587,60 @@
  [NeedsReview] MessageParam NetworkTransportSession.ExportKeyingMaterial label std::span<const uint8_t>
  [NeedsReview] MessageParam NetworkTransportSession.ExportKeyingMaterial context std::span<const uint8_t>
  [NeedsReview] MessageParamReply NetworkTransportSession.ExportKeyingMaterial keyingMaterial std::optional<Vector<uint8_t>>
@@ -212993,6 +213000,8 @@ index 467d945fb543f5f0fddf255c6bd05796b9b927c5..493ca58cf88d1beef92c75da1cd86563
 +# against the frame's tables and every layer against the page's own; the
 +# pixels are tiles and contents images, whose sizes it checks against the
 +# shared memory before it copies them.
++[UnsafeWrapper, Docs='The same compositor scene decoder as Composite checks counts and page layer identifiers'] MessageParam RemoteCompositorHaiku.CompositeWithoutHandles scene Vector<uint8_t>
++[UnsafeWrapper, Docs='The same bounded CoordinatedLayerCommitCoderHaiku decoder as Composite validates each layer commit'] MessageParam RemoteCompositorHaiku.CompositeWithoutHandles commits Vector<uint8_t>
 +[UnsafeWrapper, Docs='RemoteCompositorHaiku decodes the scene with checked counts and layer identifiers of its own page only'] MessageParam RemoteCompositorHaiku.Composite scene Vector<uint8_t>
 +[UnsafeWrapper, Docs='RemoteCompositorHaiku decodes the commits with the bounded coder of CoordinatedLayerCommitCoderHaiku; a commit that fails ends the web process'] MessageParam RemoteCompositorHaiku.Composite commits Vector<uint8_t>
 +[UnsafeWrapper, Docs='RemoteCompositorHaiku checks each tile and image offset and size against the shared memory before it copies pixels'] MessageParam RemoteCompositorHaiku.Composite pixels std::optional<WebCore::SharedMemory::Handle>
@@ -375378,10 +375387,10 @@ index 9365e5c7aa6eeafa436a244cd8006e53fe7d1a6c..cbf159eb94b8c87c78e2c3665975d26f
  #endif
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..cd7539c8e469ab5c0f812e902b433fa67a6912f3
+index 0000000000000000000000000000000000000000..6417c4aad3f764345c97525da0550fcb08952939
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.cpp
-@@ -0,0 +1,496 @@
+@@ -0,0 +1,522 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "RemoteCompositorProxyHaiku.h"
@@ -375853,12 +375862,38 @@ index 0000000000000000000000000000000000000000..cd7539c8e469ab5c0f812e902b433fa6
 +    // The tile buffers are done with: the GPU process has their pixels.
 +    handles = { };
 +    auto encodedAt = MonotonicTime::now();
-+    auto result = m_streamConnection->sendSync(Messages::RemoteCompositorHaiku::Composite(targetID, viewportSize, deviceScaleFactor, clearColor, options, WTF::move(sceneBytes), frame.commitCount, WTF::move(commitBytes), WTF::move(pixelsHandle), WTF::move(videoHandle)), m_identifier);
-+    if (!result.succeeded()) {
++    // A new shared area needs an IPC attachment. Subsequent frames
++    // normally use the same areas or refer to textures by identifier.
++    // Those requests fit the stream, with the same synchronous reply
++    // before either side can reuse the pixels. Large scenes still use
++    // the stream connection's ordinary out-of-stream fallback.
++    static const bool useStream = [] {
++        const char* value = std::getenv("SUMMIT_GPU_PROCESS_FRAME_STREAM");
++        return !value || std::strcmp(value, "0");
++    }();
++    auto sendFrame = [&](auto&& message) -> std::optional<Messages::RemoteCompositorHaiku::Composite::ReplyArguments> {
++        auto result = m_streamConnection->sendSync(WTF::move(message), m_identifier);
++        if (!result.succeeded())
++            return std::nullopt;
++        return result.takeReply();
++    };
++    bool withoutHandles = useStream && !pixelsHandle && !videoHandle;
++    auto reply = withoutHandles
++        ? sendFrame(Messages::RemoteCompositorHaiku::CompositeWithoutHandles(targetID, viewportSize, deviceScaleFactor, clearColor, options, WTF::move(sceneBytes), frame.commitCount, WTF::move(commitBytes)))
++        : sendFrame(Messages::RemoteCompositorHaiku::Composite(targetID, viewportSize, deviceScaleFactor, clearColor, options, WTF::move(sceneBytes), frame.commitCount, WTF::move(commitBytes), WTF::move(pixelsHandle), WTF::move(videoHandle)));
++    if (!reply) {
 +        m_lost = true;
 +        return std::nullopt;
 +    }
-+    auto [drawn, hasRunningAnimations, gpuMicroseconds, presentedDirectly, presentSequence, damage, animatedTransforms] = result.takeReply();
++    if (withoutHandles) {
++        static thread_local bool reported = false;
++        if (!reported) {
++            reported = true;
++            if (const char* value = std::getenv("SUMMIT_GPU_DISPLAY_TRACE"); value && !std::strcmp(value, "1"))
++                WTFLogAlways("Summit GPU display: sent a frame without handles");
++        }
++    }
++    auto [drawn, hasRunningAnimations, gpuMicroseconds, presentedDirectly, presentSequence, damage, animatedTransforms] = WTF::move(*reply);
 +    if (!drawn) {
 +        // The compositor there lost its GL context, and with it the page.
 +        WTFLogAlways("Summit remote compositor: a frame was not drawn");

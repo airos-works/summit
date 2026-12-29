@@ -1,0 +1,58 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Composited frames with reused pixel storage</title>
+<style>
+body { margin: 0; background: #123; }
+#small, #large { position: absolute; top: 12px; left: 12px; will-change: transform; }
+#small { width: 180px; height: 140px; background: #f00; }
+#large { top: 200px; width: 600px; height: 270px; background: #00f; }
+</style>
+<div id="small"></div><div id="large"></div>
+<script>
+// Use ?check with test-gpu-display.py, or ?motion, ?small, ?large
+// and ?resize to measure continuous updates with begin() and measurement().
+const check = location.search === '?check';
+const mode = check ? 'resize' : location.search.slice(1);
+const small = document.querySelector('#small'), large = document.querySelector('#large');
+let count = 0, start = 0, first = 0, active = true, total = 0, initial = 0;
+function draw(frame) {
+    const offset = 20 + frame % 80;
+    small.style.transform = 'translate(' + offset + 'px,0)';
+    if (mode === 'small' || mode === 'resize' || mode === 'large')
+        small.style.backgroundColor = frame % 2 ? '#f00' : '#0f0';
+    if (mode === 'large' || (mode === 'resize' && frame % 40 < 4)) {
+        large.style.width = (mode === 'resize' && frame % 80 < 40 ? 336 : 600) + 'px';
+        large.style.backgroundColor = frame % 2 ? '#00f' : '#ff0';
+    }
+}
+function animate() {
+    if (!active)
+        return;
+    const now = performance.now();
+    draw(++count);
+    total += performance.now() - now;
+    requestAnimationFrame(animate);
+}
+function begin() {
+    first = count;
+    start = performance.now();
+    initial = total;
+    return true;
+}
+function measurement() {
+    const elapsed = (performance.now() - start) / 1000;
+    const frames = count - first;
+    return {frames, elapsed, fps: frames / elapsed, scriptMs: (total - initial) / frames};
+}
+function stopAt(frame) {
+    active = false;
+    draw(frame);
+    if (check)
+        document.title = 'Transport ' + frame;
+    return true;
+}
+if (check)
+    stopAt(0);
+else
+    requestAnimationFrame(animate);
+</script>

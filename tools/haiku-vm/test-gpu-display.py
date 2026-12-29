@@ -94,6 +94,10 @@ add --require-strided-read for direct reads into the destination rows.
 For --svg-text, open tests/windows/svg-text.html with a viewport at
 least 520 by 320 CSS pixels to check SVG and HTML text in an image
 also used as a canvas pattern.
+For --frame-transport, open tests/fixtures/gpu/frame-transport.html?check
+in a view at least 630 by 470 CSS pixels. With remote compositing and
+SUMMIT_GPU_DISPLAY_TRACE=1, add --require-frame-stream. Repeat in
+the same tab after restarting just the GPU process.
 For --transform-paint, open tests/fixtures/gpu/transform-paint.html in a
 view at least 768 by 352. With SUMMIT_GPU_DISPLAY_TRACE=1 add
 --require-transform-pause to check that promotion pauses and resumes.
@@ -168,6 +172,8 @@ def check(options):
         fixture = 'readback-rects.html'
     elif options.svg_text:
         fixture = 'svg-text.html'
+    elif options.frame_transport:
+        fixture = 'frame-transport.html'
     elif options.transform_paint:
         fixture = 'transform-paint.html'
     elif options.tile_edges:
@@ -612,6 +618,30 @@ def check(options):
             raise SystemExit('The tab or web process changed')
         print(f"Web process {page['webProcess']} displayed four lines of SVG and HTML text")
         return
+    if options.frame_transport:
+        page = wait_for(('Transport 0', 'Transport 81'), None)
+        if page['view']['width'] < 630 or page['view']['height'] < 470:
+            raise SystemExit('Use a viewport at least 630 by 470 CSS pixels')
+        positions = [(7, 7), (40, 62), (104, 62), (245, 62), (134, 277), (520, 277)]
+        # Check both ends of each layer. Moving and shrinking them
+        # must uncover the background, including after a GPU restart.
+        initial = int(page['title'].split()[1])
+        for index, step in enumerate((initial, 1, 40, 41, 80, 81)):
+            if index:
+                call('evaluate', tab=page['id'], expression=f'stopAt({step})')
+            right = step in (40, 41)
+            small, large = (red, blue) if step % 2 else (green, yellow)
+            expected = [background, background if right else small, small,
+                        small if right else background, large, large if right else background]
+            current = wait_for(f'Transport {step}', expected)
+            if (page['id'], page['webProcess']) != (current['id'], current['webProcess']):
+                raise SystemExit('The tab or web process changed')
+        if options.require_frame_stream:
+            marker = 'sent a frame without handles'
+            if marker not in text_of(call('logs', filter=marker)):
+                raise SystemExit('Missing frame stream trace')
+        print(f"Web process {page['webProcess']} checked motion, repaints and uncovered pixels after resize")
+        return
     if options.transform_paint:
         page = wait_for('Cards 0', None)
         if page['view']['width'] < 768 or page['view']['height'] < 352:
@@ -836,6 +866,8 @@ if __name__ == '__main__':
                        help='check the old and new positions of layers read back in rectangles')
     group.add_argument('--svg-text', action='store_true',
                        help='check text in SVG images after drawing one as a pattern')
+    group.add_argument('--frame-transport', action='store_true',
+                       help='check moving layers, repaints and reuse of resized pixel buffers')
     group.add_argument('--transform-paint', action='store_true',
                        help='check moving cards during and after colour animation')
     group.add_argument('--tile-edges', action='store_true',
@@ -862,6 +894,8 @@ if __name__ == '__main__':
                         help='require GL sharing and presentation without readback')
     parser.add_argument('--require-strided-read', action='store_true',
                         help='with --readback-rects, require GL to read directly into shared rows')
+    parser.add_argument('--require-frame-stream', action='store_true',
+                        help='with --frame-transport, require a frame sent without handles')
     parser.add_argument('--require-transform-pause', action='store_true',
                         help='with --transform-paint, require a pause and resumption of promotion')
     parser.add_argument('--require-combined-upload', action='store_true',
@@ -876,6 +910,8 @@ if __name__ == '__main__':
         parser.error('--save-video and --compare-video need --video-planes')
     if options.require_strided_read and not options.readback_rects:
         parser.error('--require-strided-read needs --readback-rects')
+    if options.require_frame_stream and not options.frame_transport:
+        parser.error('--require-frame-stream needs --frame-transport')
     if options.require_transform_pause and not options.transform_paint:
         parser.error('--require-transform-pause needs --transform-paint')
     if options.require_combined_upload and not options.tile_edges:

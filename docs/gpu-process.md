@@ -1265,6 +1265,42 @@ traffic is from `SUMMIT_PRESENT_STATS=1`.
 At ten elements CPU time per completed frame fell from about 67 ms to
 29 ms. At higher counts fewer layers could be promoted to begin with.
 
+**Sending a frame without new handles.** Frames that reuse the pixel and
+video buffers, or have no pixels to send, can travel entirely over the
+compositor's 2 MiB IPC stream. The separate message
+`CompositeWithoutHandles` omits the two optional handles. Even an empty
+optional handle in the original message required sending the whole frame
+over the ordinary connection. Both messages use the same decoder, checks,
+renderer and reply. A frame too large for the stream still goes over the
+ordinary connection, as does the first frame with a new shared buffer.
+Set `SUMMIT_GPU_PROCESS_FRAME_STREAM=0` to use the original message for all
+frames.
+
+With `SUMMIT_GPU_PROCESS_COMPOSITING_TRACE=1`, the reported hop is the
+round trip less the time spent composing in the GPU process. On the
+Detachable with Iris, the medians of the one-second averages in three
+six-second runs at each setting were as follows. The test ran with the
+web process denied GPU access and the order of the two settings alternated.
+All seven workloads stayed at 59–60 frames/s.
+
+| Workload | Original message, ms | Stream when possible, ms |
+| --- | ---: | ---: |
+| Transform only | 0.34 | 0.12 |
+| Small repaint | 0.35 | 0.10 |
+| Small repaint and occasional resize | 0.43 | 0.14 |
+| Large repaint | 0.21 | 0.07 |
+| Shared WebGL image at 1080p | 0.37 | 0.07 |
+| Repeated canvas reads | 0.44 | 0.14 |
+| Canvas text | 0.42 | 0.12 |
+
+For the first four rows use `tests/fixtures/gpu/frame-transport.html`
+with `?motion`, `?small`, `?resize` or `?large`. For a pixel check use
+`?check`, `SUMMIT_GPU_DISPLAY_TRACE=1` and
+`tools/haiku-vm/test-gpu-display.py --frame-transport --require-frame-stream`.
+Repeat in the same tab after restarting the GPU process. The test checks
+the colours at both ends of the moving and resizing layers and the
+background they uncover. Omit `--require-frame-stream` for the control.
+
 **Tiles that follow an animation.** In the GPU process each layer with a
 `CoordinatedAnimatedBackingStoreClient` gets a client that only records
 the layer's transform (`createRecordingSummit`). The reply carries those
