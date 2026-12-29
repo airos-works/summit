@@ -469,6 +469,30 @@ request `willReadFrequently`.
 | 12 whole reads | 145.9% | 81.9% | 58.9 | 59.9 |
 | 8 whole reads and writes | 137.0% | 70.3% | 58.9 | 59.8 |
 
+**Small animated canvases.** With CPU layers enabled, try
+`SUMMIT_CANVAS_SMALL_CPU_LAYER=1` to give a small CPU canvas its own layer
+after it changes in three different rendering updates at most 100 ms apart.
+This is off by default. It applies below the acceleration threshold, from
+8,192 through 32,768 pixels, with the same format and CSS limits as above.
+A web process can reserve 32 such layers. That bounds the extra snapshots
+to 4 MiB. Transport buffers and compositor textures take additional space.
+Changing the canvas size, clearing its layer or destroying its context
+releases the reservation.
+
+Open [small-grid.html](../tests/fixtures/gpu/small-grid.html) with remote
+compositing, the small canvas switch and `SUMMIT_CANVAS_READ_LOG=1`. Run
+the device check with `--small-canvas`. It checks 90 points including
+transparent areas at each step. Drawing once should create no layers.
+Animation should create 30. The check then changes the dimensions and
+scaling of some canvases and restores them.
+
+On the Detachable, 30 animated 150 × 100 canvases in `cost.html` used
+46.9% of one core in tiles and 31.0% with layers. With the heavier workload
+the figures were 49.2% and 32.7%. All four stayed near 60 fps (same
+measurement as above). In the grid check, combined allocations reported by
+`listarea` after animation grew from 98.7 to 103.5 MiB, including shared
+areas. With 360 canvases the trace showed 32 promotions.
+
 With `SUMMIT_REQUIRE_WEB_USER` set, the renderer also leaves Media Kit
 add-on discovery to the first media type query. Check the spare before
 and after `video.canPlayType("audio/mp4")`. The first query can now pay

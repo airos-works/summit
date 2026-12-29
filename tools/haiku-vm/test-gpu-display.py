@@ -25,6 +25,9 @@ For --webgl-packing, open tests/fixtures/webgl-packing.html. Start a fresh
 instance with SUMMIT_GPU_DISPLAY_TRACE=1 for --require-bitmap-conversion.
 For --webgl-frames, open tests/fixtures/gpu/webgl-frames.html in a fresh
 window. Both require WebGL 2 and a viewport at least 480 x 303.
+For --small-canvas, open tests/fixtures/gpu/small-grid.html with
+SUMMIT_CANVAS_SMALL_CPU_LAYER=1 and SUMMIT_CANVAS_READ_LOG=1. Make the
+view at least 920 by 520 CSS pixels.
 For --tiles, open tests/fixtures/gpu/tile-reuse.html with
 SUMMIT_GPU_PROCESS_COMPOSITING=1. Use a viewport at least 864 x 384.
 For --cpu-canvas use tests/fixtures/gpu/cpu-presentation.html with
@@ -60,6 +63,8 @@ def check(options):
         fixture = 'webgl-frames.html'
     elif options.webgl_packing:
         fixture = 'webgl-packing.html'
+    elif options.small_canvas:
+        fixture = 'small-grid.html'
     elif options.tiles:
         fixture = 'tile-reuse.html'
     elif options.cpu_canvas:
@@ -174,6 +179,30 @@ def check(options):
                 raise SystemExit('Missing the single-pass WebGL bitmap conversion')
         print(f"Web process {page['webProcess']} displayed all three alpha modes and kept the pack state")
         return
+    if options.small_canvas:
+        positions = [(154 * (i % 6) + x, 104 * (i // 6) + 48)
+                     for i in range(30) for x in (24, 75, 126)]
+        palette = [red, green, blue, yellow]
+        previous = None
+        for phase in range(4):
+            expected = []
+            for i in range(30):
+                color = palette[(i + phase) % 4]
+                expected.extend([color, background, color])
+            page = wait_for(f'Grid {phase}', expected)
+            current = page['id'], page['webProcess']
+            if previous is not None and previous != current:
+                raise SystemExit('The tab or web process changed')
+            previous = current
+            if phase < 2:
+                message = 'a CPU canvas of 150 x 100 has its own layer'
+                count = text_of(call('logs', filter=message)).count(message)
+                if count != 30 * phase:
+                    raise SystemExit(f'Expected {30 * phase} small CPU canvas layers, saw {count}')
+            if phase != 3:
+                call('evaluate', tab=page['id'], expression='document.querySelector("button").click()')
+        print(f"Web process {page['webProcess']} presented 30 small animated canvases through two resizes")
+        return
     if options.tiles:
         positions = [(72 * (i % 12) + 36, 48 * (i // 12) + 24) for i in range(96)]
         palette = [red, green, blue, yellow, background]
@@ -260,6 +289,8 @@ if __name__ == '__main__':
                        help='check multiple WebGL frames, resizes and preserved drawing buffers')
     group.add_argument('--webgl-packing', action='store_true',
                        help='check WebGL display orientation, alpha and pixel pack state')
+    group.add_argument('--small-canvas', action='store_true',
+                       help='check layer promotion on a page of small animated canvases')
     group.add_argument('--tiles', action='store_true',
                        help='check repeated tile updates, clears and changing dirty areas')
     group.add_argument('--cpu-canvas', action='store_true',
