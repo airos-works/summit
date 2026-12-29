@@ -1,5 +1,68 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 29 December 2026 — Combined Speedometer 3.1 comparisons
+
+Each pair ran two fresh Linux x86-64 WPE browsers sequentially.
+We alternated which build went first. Each run used the full workload,
+ten iterations, cross-origin isolation and the normal validity check.
+Tracing was off. The libraries were on the same NUMA node. The host
+was shared, with concurrent builds and measurements on other CPU
+sets. Compare scores within a row. The rows cover different times,
+CPU sets and degrees of contention.
+
+The control predates the attribute writes change in `d92eff275`.
+The first eight changes through `73d762197` include SVG construction,
+cloning, rectangle profiling, event dispatch, path commands, render
+tree construction and text layout. The next four through `9268d0c9a`
+cover CSS list capacity, inline continuations, invalidation and SVG
+style updates. The final build adds counters from `a427ec398`.
+
+The first comparison used an earlier development tree. We repeated
+on a refreshed tree with unrelated engine work through `9304fcee9`,
+holding that work constant for both sides. In the last test build, all
+28 engine source files touched in this series matched the final
+patch byte for byte.
+The measurements exclude subsequent independent canvas, GPU and
+Skia changes. They do not measure a packaged build of main.
+
+| Comparison and logical CPUs | Before | After | Paired standard error (points) | Median paired change | Higher scores |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Earlier tree, first eight, 0–7 | 6.397 | 6.474 | 0.071 | +0.72% | 11/16 |
+| Refreshed tree, first eight, 0–7 | 6.403 | 6.586 | 0.058 | +1.66% | 20/28 |
+| Same engine both sides, 0–7 | 6.598 | 6.574 | 0.033 | -0.16% | 2/5 |
+| Control to first twelve, 20–23 | 5.903 | 6.002 | 0.107 | +0.53% | 9/14 |
+| First eight to first twelve, 8–11 | 5.968 | 6.111 | 0.090 | +0.94% | 5/9 |
+| First twelve to final, 16–19 | 6.086 | 6.080 | 0.080 | +0.53% | 6/10 |
+| Control to final, 0–7 | 6.503 | 6.491 | 0.086 | -0.63% | 4/8 |
+
+The final build and the control split the eight pairs on CPUs 0–7
+evenly. The difference of −0.012 points is small compared with its
+paired standard error of 0.086. TodoMVC-jQuery was faster in seven
+of eight pairs, averaging 513.7 vs 502.7 ms. The comparison of the
+counter change alone, with tracing off, also showed no clear effect.
+
+The first eight changes averaged 2.85% higher over 28 pairs. The mean
+difference was +0.24 points when the control ran first and +0.12 when
+it ran second. TodoMVC-jQuery fell from 522.3 to 496.7 ms (paired
+standard error 4.6 ms) and improved in 24 pairs. React Stockcharts SVG
+fell from 328.5 to 317.6 ms (standard error 4.0 ms). The short follow-up
+series are less precise. We did not establish a score of 7.75.
+
+The instrumented runs tell a less consistent story. For the first
+eight changes, summed main-thread CPU over all measured steps moved
+from 3,760 to 3,729 ms per iteration on the earlier tree (12 pairs,
+paired standard error 45 ms) and from 3,597 to 3,630 ms on the
+refreshed tree (20 pairs, standard error 44 ms). Neither resolves
+a change in total main-thread CPU. The benchmark score also reflects
+waits, scheduling and the relative cost of each suite.
+
+In separate focused profiles, removing the allocation for invalidation
+queries gave 275.3 vs 272.0 ms across TodoMVC Lit, Preact, Svelte and
+WebComponents (32 pairs, standard error 2.9 ms). A further experiment
+to avoid descending into leaf nodes during fragment cloning gave
+485.6 vs 481.8 ms for TodoMVC-jQuery (40 pairs, standard error 3.5 ms)
+and lost 21 pairs. We left that experiment out.
+
 ## 29 December 2026 — Counting style updates and wrapped boxes
 
 With `SUMMIT_MARK_CPU_TRACE=1`, [mark-cpu.py](../tools/bench/mark-cpu.py)
