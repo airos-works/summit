@@ -1,5 +1,46 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 29 December 2026 — DOM cloning and form controls
+
+JavaScriptCore samples in TodoMVC-jQuery pointed to the assignment to
+`innerHTML`. WebCore already clones unchanged rows when a list changes.
+A detached clone with no rare data has no ancestors or live collections
+to invalidate. Cloning can also reuse the tokenized class list when
+the class key matches and the destination uses standards mode. The
+[clone test](../tests/engine/web/clone-attributes.html) checks live lists,
+selectors, cross-document imports, mutation records and custom elements.
+
+Creating each form control checks whether the running script is subject
+to tracking protection. When the VM reports it cannot be running tainted
+code, Summit takes JavaScriptCore's existing early return before retaining
+the VM. Fingerprinting counters still run first. The policy and stack
+walk for potentially tainted code are unchanged.
+
+The two changes were measured separately on the same Linux WPE tree
+as the SVG tests. Times are means of per-browser median main-thread
+CPU milliseconds, nine timed batches after warm-up. The two browsers
+ran sequentially, alternating order. The first four rows use 24 pairs
+on CPU 21 with 18 operations per batch. The remaining rows use 36 pairs
+on CPU 11, cloning 250 elements 32 times, with both libraries on the
+same NUMA node.
+
+| Work per batch | Before | After | Paired standard error | Faster pairs |
+| --- | ---: | ---: | ---: | ---: |
+| Edit a row in a 250-item checkbox list | 28.11 | 23.86 | 0.87 | 22/24 |
+| Replace HTML with 450 pairs of classed elements | 15.29 | 13.14 | 0.65 | 21/24 |
+| Deep clone of the classed elements | 13.69 | 11.01 | 0.42 | 22/24 |
+| Replace HTML without classes | 11.36 | 10.87 | 0.46 | 15/24 |
+| Clone inputs | 11.15 | 10.12 | 0.30 | 26/36 |
+| Clone buttons | 5.19 | 4.67 | 0.16 | 27/36 |
+| Clone text areas | 26.33 | 23.47 | 0.58 | 31/36 |
+| Clone divs | 2.59 | 2.65 | 0.11 | 19/36 |
+
+Over 24 pairs of ten-iteration TodoMVC-jQuery profiles, cloning changes
+reduced main-thread CPU from 593.4 to 548.0 ms per iteration (paired
+standard error 17.9 ms). The form-control follow-up measured 488.7 vs
+483.0 ms over 20 pairs (standard error 11.0 ms). The second comparison
+was inconclusive. These are instrumented measurements of a single suite.
+
 ## 29 December 2026 — Creating SVG elements
 
 Most chart elements never animate. Summit now creates the SVG animator

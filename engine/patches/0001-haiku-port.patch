@@ -44753,7 +44753,7 @@ index fbdcf22bb187bf378cbd279b18fb784bdabceb0f..eac6826c0930209f9e1efc1c2274fc29
  #if ENABLE(VIDEO)
          if (eventType == EventType::Change) {
 diff --git a/Source/WebCore/dom/Element.cpp b/Source/WebCore/dom/Element.cpp
-index cc9c78beeb71655e813c358b36c9efad6d150dda..7876c7d2f1c656e26c8857846cc068e790b0644e 100644
+index cc9c78beeb71655e813c358b36c9efad6d150dda..58ce21ef9f0f6af3ddc5f3317c097bb1e35fd0c8 100644
 --- a/Source/WebCore/dom/Element.cpp
 +++ b/Source/WebCore/dom/Element.cpp
 @@ -24,6 +24,11 @@
@@ -44942,7 +44942,22 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..7876c7d2f1c656e26c8857846cc068e7
  String Element::userInfo() const
  {
      if (!hasRareData())
-@@ -2599,6 +2727,16 @@ void Element::parserNotifyAttributeAdded(const QualifiedName& name, const AtomSt
+@@ -2583,7 +2711,14 @@ void Element::notifyAttributeChanged(const QualifiedName& name, const AtomString
+         IsMutationBySetInnerHTML isMutationBySetInnerHTML = reason == AttributeModificationReason::ParserFastPath
+             ? IsMutationBySetInnerHTML::Yes
+             : IsMutationBySetInnerHTML::No;
++#if USE(SUMMIT)
++        // A fresh clone has no ancestors and cannot belong to a document
++        // collection. A collection rooted on the clone requires rare data.
++        if (reason != AttributeModificationReason::ByCloning || parentNode() || hasRareData())
++            invalidateNodeListCollectionAndInnerHTMLPrefixCachesInAncestorsForAttribute(name, isMutationBySetInnerHTML);
++#else
+         invalidateNodeListCollectionAndInnerHTMLPrefixCachesInAncestorsForAttribute(name, isMutationBySetInnerHTML);
++#endif
+         if (SUPPRESS_UNCOUNTED_ARG CheckedPtr cache = document().existingAXObjectCache())
+             cache->deferAttributeChangeIfNeeded(*this, name, oldValue, newValue);
+ 
+@@ -2599,6 +2734,16 @@ void Element::parserNotifyAttributeAdded(const QualifiedName& name, const AtomSt
      notifyAttributeChangedCommon(name, nullAtom(), value, reason);
  }
  
@@ -44959,7 +44974,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..7876c7d2f1c656e26c8857846cc068e7
  void Element::attributeChanged(const QualifiedName& name, const AtomString& oldValue, const AtomString& newValue, AttributeModificationReason reason)
  {
      if (oldValue == newValue)
-@@ -2607,6 +2745,9 @@ void Element::attributeChanged(const QualifiedName& name, const AtomString& oldV
+@@ -2607,6 +2752,9 @@ void Element::attributeChanged(const QualifiedName& name, const AtomString& oldV
      switch (name.nodeName()) {
      case AttributeNames::classAttr:
          classAttributeChanged(newValue, reason);
@@ -44969,7 +44984,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..7876c7d2f1c656e26c8857846cc068e7
          break;
      case AttributeNames::idAttr: {
          AtomString oldId = elementData()->idForStyleResolution();
-@@ -2618,6 +2759,9 @@ void Element::attributeChanged(const QualifiedName& name, const AtomString& oldV
+@@ -2618,6 +2766,9 @@ void Element::attributeChanged(const QualifiedName& name, const AtomString& oldV
          if (newId != newValue)
              m_elementData->setIdOrClassMayBeFoldedForQuirksMode(true);
  
@@ -44979,7 +44994,22 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..7876c7d2f1c656e26c8857846cc068e7
          if (CheckedPtr observerRegistry = treeScope().idTargetObserverRegistryIfExists()) {
              if (!oldValue.isEmpty())
                  observerRegistry->notifyObservers(*this, oldValue);
-@@ -3415,6 +3559,9 @@ Node::NeedsPostConnectionSteps Element::insertionSteps(InsertionType insertionTy
+@@ -2895,6 +3046,14 @@ void Element::classAttributeChanged(const AtomString& newClassString, AttributeM
+             classList->associatedAttributeValueChanged();
+     }
+ 
++#if USE(SUMMIT)
++    // cloneAttributesFromElement copied the tokenized class list with
++    // ElementData. Importing into a quirks document can require case folding.
++    if (reason == AttributeModificationReason::ByCloning && !parentNode()
++        && !document().inQuirksMode() && elementData()->classNames().keyString() == newClassString)
++        return;
++#endif
++
+     if (reason == AttributeModificationReason::Parser || reason == AttributeModificationReason::ParserFastPath) {
+         // If ElementData is ShareableElementData created in parserSetAttributes,
+         // it is possible that SpaceSplitString is already created and set.
+@@ -3415,6 +3574,9 @@ Node::NeedsPostConnectionSteps Element::insertionSteps(InsertionType insertionTy
      }
  
      if (insertionType.connectedToDocument) {
@@ -44989,7 +45019,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..7876c7d2f1c656e26c8857846cc068e7
          if (isCustomElementUpgradeCandidate()) [[unlikely]] {
              ASSERT(isConnected());
              if (usesNullCustomElementRegistry() || !CustomElementReactionQueue::tryToUpgradeElement(*this))
-@@ -3574,6 +3721,9 @@ void Element::removingSteps(RemovalType removalType, ContainerNode& oldParentOfR
+@@ -3574,6 +3736,9 @@ void Element::removingSteps(RemovalType removalType, ContainerNode& oldParentOfR
  void Element::movingSteps(MovingType movingType, ContainerNode& oldParent, Node& subtreeRoot)
  {
      ContainerNode::movingSteps(movingType, oldParent, subtreeRoot);
@@ -44999,7 +45029,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..7876c7d2f1c656e26c8857846cc068e7
  
      RefPtr htmlDocument = dynamicDowncast<HTMLDocument>(document());
      if (movingType.didRemoveFromOldTreeScope) {
-@@ -4034,11 +4184,13 @@ void Element::childrenChanged(const ChildChange& change)
+@@ -4034,11 +4199,13 @@ void Element::childrenChanged(const ChildChange& change)
          } else {
              // No light DOM dir=auto ancestor, but this element may be slotted
              // into a dir=auto slot whose direction depends on slotted content.
@@ -45014,7 +45044,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..7876c7d2f1c656e26c8857846cc068e7
                  }
              }
          }
-@@ -4290,6 +4442,14 @@ ExceptionOr<void> Element::setAttributeNS(const AtomString& namespaceURI, const
+@@ -4290,6 +4457,14 @@ ExceptionOr<void> Element::setAttributeNS(const AtomString& namespaceURI, const
          AttributeTypeAndSink type;
          if (protect(document().contextDocument())->requiresTrustedTypes())
              type = trustedTypeForAttribute(nodeName(), parsedAttributeName.localName(), this->namespaceURI(), parsedAttributeName.namespaceURI());
@@ -45029,7 +45059,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..7876c7d2f1c656e26c8857846cc068e7
          auto compliantValue = trustedTypesCompliantAttributeValue(protect(document().contextDocument()), type.attributeType, value, type.sink);
  
          if (compliantValue.hasException())
-@@ -4436,6 +4596,10 @@ static bool isProgramaticallyFocusable(Element& element)
+@@ -4436,6 +4611,10 @@ static bool isProgramaticallyFocusable(Element& element)
      if (element.document().haveStylesheetsLoaded()) {
          if (!element.isFocusable())
              return false;
@@ -45040,7 +45070,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..7876c7d2f1c656e26c8857846cc068e7
      }
      return element.supportsFocus();
  }
-@@ -4529,6 +4693,14 @@ void Element::focus(const FocusOptions& options)
+@@ -4529,6 +4708,14 @@ void Element::focus(const FocusOptions& options)
      if (renderer() && document->haveStylesheetsLoaded())
          document->updateStyleIfNeeded();
  
@@ -45055,7 +45085,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..7876c7d2f1c656e26c8857846cc068e7
      if (&newTarget->document() != document.ptr())
          return;
  
-@@ -4570,6 +4742,14 @@ void Element::focus(const FocusOptions& options)
+@@ -4570,6 +4757,14 @@ void Element::focus(const FocusOptions& options)
      }
  
      newTarget->findTargetAndUpdateFocusAppearance(options.selectionRestorationMode, options.preventScroll ? SelectionRevealMode::DoNotReveal : SelectionRevealMode::Reveal);
@@ -45070,7 +45100,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..7876c7d2f1c656e26c8857846cc068e7
  }
  
  void Element::focusForBindings(FocusOptions&& options)
-@@ -5936,7 +6116,13 @@ bool Element::isSpellCheckingEnabled() const
+@@ -5936,7 +6131,13 @@ bool Element::isSpellCheckingEnabled() const
  
  bool Element::computedWritingSuggestionsValue() const
  {
@@ -45084,7 +45114,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..7876c7d2f1c656e26c8857846cc068e7
          auto& value = ancestor->attributeWithoutSynchronization(HTMLNames::writingsuggestionsAttr);
          if (value.isNull())
              continue;
-@@ -6312,8 +6498,15 @@ void Element::detachAllAttrNodesFromElement()
+@@ -6312,8 +6513,15 @@ void Element::detachAllAttrNodesFromElement()
  
  void Element::resetComputedStyle()
  {
@@ -46427,7 +46457,7 @@ index 3525a2b4e265ab30f7d46641f46abe525dbf78df..1660542174a57442a77d587638ea1e0e
      virtual ScriptType scriptType() const = 0;
      bool isClassicScript() const { return scriptType() == ScriptType::Classic; }
 diff --git a/Source/WebCore/dom/ScriptExecutionContext.cpp b/Source/WebCore/dom/ScriptExecutionContext.cpp
-index ab2e8e09310d4d4fa17e76986bd1a5310e5c019c..7ef2920095d2f40b2174dfef49d37e34f9700ff9 100644
+index ab2e8e09310d4d4fa17e76986bd1a5310e5c019c..31fe06480c4cdc038b6f267cb2618e483f146c81 100644
 --- a/Source/WebCore/dom/ScriptExecutionContext.cpp
 +++ b/Source/WebCore/dom/ScriptExecutionContext.cpp
 @@ -28,6 +28,8 @@
@@ -46454,7 +46484,7 @@ index ab2e8e09310d4d4fa17e76986bd1a5310e5c019c..7ef2920095d2f40b2174dfef49d37e34
  #include "FrameDestructionObserverInlines.h"
  #include "JSDOMExceptionHandling.h"
  #include "JSDOMGlobalObject.h"
-@@ -1091,8 +1101,77 @@ GuaranteedSerialFunctionDispatcher& ScriptExecutionContext::nativePromiseDispatc
+@@ -1091,14 +1101,92 @@ GuaranteedSerialFunctionDispatcher& ScriptExecutionContext::nativePromiseDispatc
      return *m_nativePromiseDispatcher;
  }
  
@@ -46529,10 +46559,25 @@ index ab2e8e09310d4d4fa17e76986bd1a5310e5c019c..7ef2920095d2f40b2174dfef49d37e34
 +        break;
 +    }
 +#endif
++#if USE(SUMMIT)
++    // Match the early return in highestSourceTaintednessOnStack before
++    // retaining the VM. Creating form controls frequently takes this path.
++    auto* currentVM = vmIfExists();
++    if (!currentVM || !currentVM->topCallFrame || !currentVM->mightBeExecutingTaintedCode())
++        return false;
++    RefPtr vm = currentVM;
++#else
      RefPtr vm = vmIfExists();
      if (!vm)
          return false;
-@@ -1110,6 +1189,14 @@ bool ScriptExecutionContext::requiresScriptTrackingPrivacyProtection(ScriptTrack
+ 
+     if (!vm->topCallFrame)
+         return false;
++#endif
+ 
+     auto [taintedness, taintedURL] = JSC::sourceTaintedOriginFromStack(*vm, vm->topCallFrame);
+     switch (taintedness) {
+@@ -1110,6 +1198,14 @@ bool ScriptExecutionContext::requiresScriptTrackingPrivacyProtection(ScriptTrack
          break;
      }
  
