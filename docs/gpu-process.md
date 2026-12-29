@@ -278,13 +278,52 @@ the switch. Steps 5, 6 and 7 are to do.
 | `in-process` | step 1: each frame's layer changes are encoded, decoded and applied in the web process, then composited there |
 | `1` | step 2: composited in the GPU process; `in-process` when the web process gets no GPU process |
 
-On air/OS with `1`, a spare renderer skips EGL display initialization,
-sharing context warm-up and the GPU painting pool. An explicit
-`SUMMIT_EAGER_GPU_DISPLAY=1` still requests a display. Remote tile
-selection happens before asking Skia for a GL context. To verify, set
-`SUMMIT_GPU_DISPLAY_TRACE=1` and compare the spare PID at startup with
-the PID that creates a display on the first page. That page still needs
-the local display for canvas and fallback paths.
+On air/OS with `1`, neither a spare nor its first composited page needs a
+local EGL display. The compositor opens its stream to the GPU process and
+sends CPU tiles. Remote WebGL, including workers, and opt-in remote WebGPU
+can draw without a local GL context. An image bitmap or a WebGL readback uses
+a CPU buffer if the process has no display yet. An accelerated 2D canvas,
+local WebGL or fallback to local compositing still opens the display. A
+local texture then gets a context in its share group on the compositor
+thread before the first frame that reads it. `SUMMIT_EAGER_GPU_DISPLAY=1`
+still requests a display at startup.
+
+**Device check, 29 December 2026.** Serve
+[`deferred-display.html`](../tests/fixtures/gpu/deferred-display.html) over
+HTTP. Start a fresh Summit with that page, `--testing`,
+`SUMMIT_GPU_PROCESS_COMPOSITING=1` and `SUMMIT_GPU_DISPLAY_TRACE=1`. Set
+`MCP_URL` and `MCP_TOKEN` for Summit and run
+[`python3 tools/haiku-vm/test-gpu-display.py`](../tools/haiku-vm/test-gpu-display.py)
+with Pillow installed. It checks both the trace and the frame presented to
+the view. The first two rectangles are green and blue. The button adds a
+yellow one and only then should the web process make its display.
+
+On an Intel Iris Xe Detachable running air/OS hrev60207+5087, the previous
+build (063a60672) opened `/dev/dri/renderD128` twice in the first web
+process before the button. With the change, `fdinfo` showed no graphics
+device there and `listimage` showed neither Mesa's EGL driver nor Intel's
+Vulkan driver until the button. The spare stayed clear, including when it
+took a tab with animated CSS. The plain page and the 14-canvas test picture
+matched the old build pixel for pixel with the switch off and on, comparing
+each mode against itself.
+
+- In six fresh launches (three per setting, ordered off/on/on/off/off/on
+  for `SUMMIT_EAGER_GPU_DISPLAY`), the first web process of a plain page
+  with a fixed layer had a median 52.2 MiB allocated with deferred EGL and
+  88.3 MiB with eager EGL. These are sums of the `alloc.` column of
+  `listarea` two seconds after launch. They include shared areas.
+- The WebGL process and packing fixtures passed 53 and 45 checks. Ending
+  the GPU process delivered loss and restoration in the same web process.
+  The WebGPU fixture passed before and after a restart with a
+  `willReadFrequently` sampling canvas.
+- Losing the remote compositor's GL context before or after drawing frame
+  seven recovered in about 40 ms without local EGL. Repeated loss or
+  refusal fell back to local compositing in about 1.1 s. All four runs
+  returned to 60 fps.
+- The hardware decoder still opened the render device while playing a
+  1080p clip. With `SUMMIT_HARDWARE_VIDEO=0` the web process held no graphics
+  descriptors and the clip played at 30 fps. The web process still has
+  permission to open the device.
 
 With `SUMMIT_REQUIRE_WEB_USER` set, the renderer also leaves Media Kit
 add-on discovery to the first media type query. Check the spare before
@@ -349,8 +388,8 @@ first one held in all of 18 kills, back after 0.57 to 1.24 s.
 
 With `=1` the web process paints its tiles on the CPU. Pictures and WebGL
 frames (shared bitmaps from the GPU process) are copied as they are.
-Accelerated 2D canvases are still drawn and read back in the web process, so
-it still opens the GPU device. Video pictures go as planes, see below.
+An accelerated 2D canvas still needs the GPU device for drawing and
+readback in the web process. Video pictures go as planes, see below.
 
 Damage, direct present (step 3), WebGL frames by identifier (step 4) and
 tiles that follow an animation came next; see the section after the
