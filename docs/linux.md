@@ -3012,6 +3012,36 @@ Both desktops now gave ten with isolation and two without. A single
 run per setting measured 443.9 vs 262.1 MiB PSS on GNOME and 456.1 vs
 270.2 MiB on KDE. Both ratios are about 1.69, above the 1.5 target (#1344).
 
+For the paired run (#1344), build both front ends against their matching
+x86_64 SDK, then run this on the Docker host with that
+`SUMMIT_LINUX_ROOT`. Use `SUMMIT_LINUX_IMAGE` to select the SDK build
+image (here `summit-linux-build:5`).
+
+```sh
+python3 linux/tests/site-memory.py --pairs 3 >sites.csv
+```
+
+The runner starts one fresh network-disabled Xvfb container at a time,
+alternating which setting runs first. Parallel browsers share file-backed
+pages and split their PSS, even across containers. Keep other Summit
+instances using this SDK out of the measurement. Each entry below is
+the median of seven sums of WPEWebProcess PSS after all eight widgets
+reported ready and the page settled for 12 seconds.
+
+| 29 December, 791031630, software rendering | Pair 1 off/on (MiB) | Pair 2 off/on | Pair 3 off/on | Medians off/on | On ÷ off |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| GNOME | 320.6 / 462.9 | 288.4 / 461.2 | 333.3 / 466.6 | 320.6 / 462.9 | 1.444× |
+| KDE | 327.9 / 467.8 | 340.6 / 456.3 | 328.4 / 469.2 | 328.4 / 467.8 | 1.424× |
+
+All pairs had two processes off and ten on (parent, eight sites, one
+spare). The runner rejects sharing or a spare per frame by checking these
+counts, allowing the single spare to be absent. It compares the two
+medians per desktop against 1.5×. The median of the individual ratios
+also passes on each desktop, though GNOME pair 2 reached 1.60×. A separate
+three-pair series gave 322.0 / 462.1 and 328.7 / 479.9 MiB respectively.
+The paired measurements meet the target with the existing process policy.
+There was no allocator or engine change between these series.
+
 With isolation off, this engine and the release of 21 December both have 613
 full passes and the same 102 timeouts in total; three or so tests come and go.
 
@@ -3035,8 +3065,8 @@ Thresholds for turning the switch on by default on Linux:
   12 of the 13 sampled, the other but for its edges.
 - At most about 40 MiB PSS per added frame process: met (25 to 32).
 - No idle spares counted per frame: met (one spare, whatever the number of frames).
-- Busy-site tab memory at most 1.5 times the default. The eight-site
-  result above exceeds the target.
+- Busy-site tab memory at most 1.5 times the default. The paired eight-site
+  medians meet the target on both desktops (#1344).
 
 The switch stays off by default. Outstanding checks include touch,
 rotated frame edges, DMA-BUF on real GPUs, arm64 and scales beyond
