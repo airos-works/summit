@@ -171304,7 +171304,7 @@ index 75e86f25addedbd99002a48bb5dce0b06c3b16ef..676e87e57dbf013b6757f94fb8f51dec
  
      if (wasFixed) {
 diff --git a/Source/WebCore/style/ElementRuleCollector.cpp b/Source/WebCore/style/ElementRuleCollector.cpp
-index 9545aadf27d67a607507aaeabb700567710229b9..d205590fc9b76ec3d496737252442709000bc279 100644
+index 9545aadf27d67a607507aaeabb700567710229b9..f2b2effdc48b842185a2ccd94bdfb7bb0a1dce64 100644
 --- a/Source/WebCore/style/ElementRuleCollector.cpp
 +++ b/Source/WebCore/style/ElementRuleCollector.cpp
 @@ -103,6 +103,9 @@ ElementRuleCollector::ElementRuleCollector(const Element& element, const ScopeRu
@@ -171317,7 +171317,51 @@ index 9545aadf27d67a607507aaeabb700567710229b9..d205590fc9b76ec3d496737252442709
      , m_quirkStyle(ruleSets.quirkStyle())
      , m_userAgentMediaQueryStyle(ruleSets.userAgentMediaQueryStyle())
      , m_dynamicViewTransitionsStyle(ruleSets.dynamicViewTransitionsStyle())
-@@ -157,6 +160,15 @@ inline void ElementRuleCollector::addElementStyleProperties(RefPtr<const StylePr
+@@ -123,15 +126,43 @@ ElementRuleCollector::ElementRuleCollector(const Element& element, Ref<const Rul
+     ASSERT(!m_selectorMatchingState || m_selectorMatchingState->selectorFilter.parentStackIsConsistent(element.parentNode()));
+ }
+ 
++#if USE(SUMMIT)
++// A yes/no query never transfers declarations. Keep this constructor
++// private because accessibility also uses StyleInvalidation mode but
++// needs a complete MatchResult to inspect the matched cursor styles.
++ElementRuleCollector::ElementRuleCollector(InvalidationQuery, const Element& element, const RuleSet& rules, SelectorMatchingState* selectorMatchingState)
++    : m_element(element)
++    , m_authorStyle(rules)
++    , m_selectorMatchingState(selectorMatchingState)
++    , m_mode(SelectorChecker::Mode::StyleInvalidation)
++{
++    ASSERT(!m_selectorMatchingState || m_selectorMatchingState->selectorFilter.parentStackIsConsistent(element.parentNode()));
++}
++
++bool ElementRuleCollector::matchesForInvalidation(const Element& element, const RuleSet& rules, SelectorMatchingState* selectorMatchingState)
++{
++    ElementRuleCollector collector(InvalidationQuery { }, element, rules, selectorMatchingState);
++    return collector.matchesAnyAuthorRules();
++}
++#endif
++
+ const MatchResult& ElementRuleCollector::matchResult() const
+ {
+     ASSERT(m_mode == SelectorChecker::Mode::ResolvingStyle);
++#if USE(SUMMIT)
++    return *m_result;
++#else
+     return m_result;
++#endif
+ }
+ 
+ Ref<MatchResult> ElementRuleCollector::releaseMatchResult()
+ {
++#if USE(SUMMIT)
++    return m_result.releaseNonNull();
++#else
+     return WTF::move(m_result);
++#endif
+ }
+ 
+ const Vector<MatchedStyleRule>& ElementRuleCollector::matchedRuleList() const
+@@ -157,6 +188,15 @@ inline void ElementRuleCollector::addElementStyleProperties(RefPtr<const StylePr
      if (!propertySet || propertySet->isEmpty())
          return;
  
@@ -171333,7 +171377,7 @@ index 9545aadf27d67a607507aaeabb700567710229b9..d205590fc9b76ec3d496737252442709
      auto matchedProperty = MatchedProperties { propertySet.releaseNonNull() };
      matchedProperty.cascadeLayerPriority = priority;
      matchedProperty.fromStyleAttribute = fromStyleAttribute;
-@@ -190,6 +202,15 @@ void ElementRuleCollector::collectMatchingRules(DeclarationOrigin origin)
+@@ -190,6 +230,15 @@ void ElementRuleCollector::collectMatchingRules(DeclarationOrigin origin)
              if (isFirstMatchModeAndHasMatchedAnyRules())
                  return;
          }
@@ -171349,7 +171393,7 @@ index 9545aadf27d67a607507aaeabb700567710229b9..d205590fc9b76ec3d496737252442709
          break;
  
      case DeclarationOrigin::Quirk:
-@@ -232,6 +253,10 @@ void ElementRuleCollector::collectMatchingRules(const RuleSet& ruleSet, const Ma
+@@ -232,6 +281,10 @@ void ElementRuleCollector::collectMatchingRules(const RuleSet& ruleSet, const Ma
  {
      ASSERT_WITH_MESSAGE(!(m_mode == SelectorChecker::Mode::StyleInvalidation && m_pseudoElementRequest), "When in StyleInvalidation or SharingRules, SelectorChecker does not try to match the pseudo ID. While ElementRuleCollector supports matching a particular pseudoId in this case, this would indicate a error at the call site since matching a particular element should be unnecessary.");
  
@@ -171360,7 +171404,7 @@ index 9545aadf27d67a607507aaeabb700567710229b9..d205590fc9b76ec3d496737252442709
      auto& element = this->element();
      if (element.isInUserAgentShadowTree())
          collectMatchingUserAgentPartRules(ruleSet, matchRequest);
-@@ -266,6 +291,19 @@ void ElementRuleCollector::collectMatchingRules(const RuleSet& ruleSet, const Ma
+@@ -266,6 +319,19 @@ void ElementRuleCollector::collectMatchingRules(const RuleSet& ruleSet, const Ma
  
      if (element.isLink())
          collectMatchingRulesForList(ruleSet.linkPseudoClassRules(), ruleSet, matchRequest);
@@ -171380,7 +171424,7 @@ index 9545aadf27d67a607507aaeabb700567710229b9..d205590fc9b76ec3d496737252442709
      if (matchesFocusPseudoClass(element))
          collectMatchingRulesForList(ruleSet.focusPseudoClassRules(), ruleSet, matchRequest);
      if (matchesFocusVisiblePseudoClass(element))
-@@ -273,6 +311,7 @@ void ElementRuleCollector::collectMatchingRules(const RuleSet& ruleSet, const Ma
+@@ -273,6 +339,7 @@ void ElementRuleCollector::collectMatchingRules(const RuleSet& ruleSet, const Ma
  #if ENABLE(FULLSCREEN_API)
      if (auto* fullscreen = element.document().fullscreenIfExists(); fullscreen && fullscreen->isFullscreen())
          collectMatchingRulesForList(ruleSet.fullscreenPseudoClassRules(), ruleSet, matchRequest);
@@ -171388,7 +171432,7 @@ index 9545aadf27d67a607507aaeabb700567710229b9..d205590fc9b76ec3d496737252442709
  #endif
      if (&element == element.document().documentElement())
          collectMatchingRulesForList(ruleSet.rootElementRules(), ruleSet, matchRequest);
-@@ -317,6 +356,10 @@ void ElementRuleCollector::sortAndTransferMatchedRules(DeclarationOrigin declara
+@@ -317,6 +384,10 @@ void ElementRuleCollector::sortAndTransferMatchedRules(DeclarationOrigin declara
  
  void ElementRuleCollector::transferMatchedRules(DeclarationOrigin declarationOrigin, std::optional<ScopeOrdinal> fromScope)
  {
@@ -171399,7 +171443,7 @@ index 9545aadf27d67a607507aaeabb700567710229b9..d205590fc9b76ec3d496737252442709
      if (m_mode != SelectorChecker::Mode::CollectingRules) {
          auto& declarations = declarationsForOrigin(declarationOrigin);
          declarations.reserveCapacity(declarations.size() + (m_matchedRules.size() - m_matchedRuleTransferIndex));
-@@ -752,6 +795,11 @@ void ElementRuleCollector::collectMatchingRulesForListSlow(const RuleSet::RuleDa
+@@ -752,6 +823,11 @@ void ElementRuleCollector::collectMatchingRulesForListSlow(const RuleSet::RuleDa
      }
  }
  
@@ -171411,7 +171455,7 @@ index 9545aadf27d67a607507aaeabb700567710229b9..d205590fc9b76ec3d496737252442709
  bool ElementRuleCollector::containerQueriesMatch(const RuleData& ruleData, const RuleSet& ruleSet, const MatchRequest& matchRequest)
  {
      auto queries = ruleSet.containerQueriesFor(ruleData);
-@@ -779,6 +827,9 @@ bool ElementRuleCollector::containerQueriesMatch(const RuleData& ruleData, const
+@@ -779,6 +855,9 @@ bool ElementRuleCollector::containerQueriesMatch(const RuleData& ruleData, const
      return true;
  }
  
@@ -171421,7 +171465,7 @@ index 9545aadf27d67a607507aaeabb700567710229b9..d205590fc9b76ec3d496737252442709
  std::pair<bool, std::optional<Vector<ElementRuleCollector::ScopingRootWithDistance>>> ElementRuleCollector::scopeRulesMatch(const RuleData& ruleData, const RuleSet& ruleSet, const MatchRequest& matchRequest)
  {
      auto scopeRules = ruleSet.scopeRulesFor(ruleData);
-@@ -976,6 +1027,15 @@ NODELETE static inline bool compareRules(MatchedRule r1, MatchedRule r2)
+@@ -976,6 +1055,15 @@ NODELETE static inline bool compareRules(MatchedRule r1, MatchedRule r2)
  
  void ElementRuleCollector::sortMatchedRules()
  {
@@ -171438,10 +171482,31 @@ index 9545aadf27d67a607507aaeabb700567710229b9..d205590fc9b76ec3d496737252442709
  }
  
 diff --git a/Source/WebCore/style/ElementRuleCollector.h b/Source/WebCore/style/ElementRuleCollector.h
-index af1667aaa5ab46c7a3330cd80a4628374227c38c..7acd6f77e66e610ecfec59a148a7dae73206b9c8 100644
+index af1667aaa5ab46c7a3330cd80a4628374227c38c..d212e99b7cd49f0805daf8daa56810c376e1f2b9 100644
 --- a/Source/WebCore/style/ElementRuleCollector.h
 +++ b/Source/WebCore/style/ElementRuleCollector.h
-@@ -132,6 +132,10 @@ private:
+@@ -66,6 +66,9 @@ public:
+     void matchUserRules();
+ 
+     bool matchesAnyAuthorRules();
++#if USE(SUMMIT)
++    static bool matchesForInvalidation(const Element&, const RuleSet&, SelectorMatchingState*);
++#endif
+ 
+     void setPseudoElementRequest(const std::optional<PseudoElementRequest>& request) { m_pseudoElementRequest = request; }
+     void setMedium(const MQ::MediaQueryEvaluator& medium) { m_isPrintStyle = medium.isPrintMedia(); }
+@@ -85,6 +88,10 @@ public:
+     void addAuthorKeyframeRules(const StyleRuleKeyframe&);
+ 
+ private:
++#if USE(SUMMIT)
++    struct InvalidationQuery { };
++    ElementRuleCollector(InvalidationQuery, const Element&, const RuleSet&, SelectorMatchingState*);
++#endif
+     void addElementStyleProperties(RefPtr<const StyleProperties>&&, CascadeLayerPriority, IsCacheable = IsCacheable::Yes, FromStyleAttribute = FromStyleAttribute::No);
+ 
+     void matchUARules(const RuleSet&);
+@@ -132,6 +139,10 @@ private:
      const Ref<const Element> m_element;
      const Ref<const RuleSet> m_authorStyle;
      const RefPtr<const RuleSet> m_userStyle;
@@ -171452,6 +171517,18 @@ index af1667aaa5ab46c7a3330cd80a4628374227c38c..7acd6f77e66e610ecfec59a148a7dae7
      const RefPtr<const RuleSet> m_quirkStyle;
      const RefPtr<const RuleSet> m_userAgentMediaQueryStyle;
      const RefPtr<const RuleSet> m_dynamicViewTransitionsStyle;
+@@ -147,7 +158,11 @@ private:
+ 
+     // Output.
+     Vector<MatchedStyleRule> m_matchedRuleList;
++#if USE(SUMMIT)
++    RefPtr<MatchResult> m_result;
++#else
+     Ref<MatchResult> m_result;
++#endif
+     Relations m_styleRelations;
+     EnumSet<PseudoElementType> m_matchedPseudoElements;
+     PseudoElementBoxGeneration m_pseudoElementBoxGeneration { PseudoElementBoxGeneration::NoGeneratedContent };
 diff --git a/Source/WebCore/style/MatchedDeclarationsCache.cpp b/Source/WebCore/style/MatchedDeclarationsCache.cpp
 index ad70c92b411bda337baf20fc4f4004cf46943235..c5510171b715d62314e729e820fe4f4ef91988ec 100644
 --- a/Source/WebCore/style/MatchedDeclarationsCache.cpp
@@ -172398,7 +172475,7 @@ index 5811332e43cbd110ec592ac4639e5cb5f33dfeca..65b8067d94d67a76787f9595aee44e00
              return true;
          default:
 diff --git a/Source/WebCore/style/StyleInvalidator.cpp b/Source/WebCore/style/StyleInvalidator.cpp
-index 655efbe8ea8b73811fb62c6de492322519ff4d34..0d51d2c192dffeab4f09b9f6f65e1032a0db2fb3 100644
+index 655efbe8ea8b73811fb62c6de492322519ff4d34..1502a5ebf6170724b014a71e3289c95fd8fea02e 100644
 --- a/Source/WebCore/style/StyleInvalidator.cpp
 +++ b/Source/WebCore/style/StyleInvalidator.cpp
 @@ -41,11 +41,36 @@
@@ -172475,7 +172552,21 @@ index 655efbe8ea8b73811fb62c6de492322519ff4d34..0d51d2c192dffeab4f09b9f6f65e1032
  Invalidator::Invalidator(const Vector<Ref<StyleSheetContents>>& sheets, const MQ::MediaQueryEvaluator& mediaQueryEvaluator)
      : m_ownedRuleSet(RuleSet::create())
      , m_ruleSets({ { m_ownedRuleSet } })
-@@ -296,6 +344,21 @@ void Invalidator::invalidateStyleWithMatchElement(Element& element, MatchElement
+@@ -174,9 +222,13 @@ Invalidator::CheckDescendants Invalidator::invalidateIfNeeded(Element& element,
+     case Validity::AnimationInvalid:
+     case Validity::InlineOrPresentationalHintStyleInvalid: {
+         for (auto& ruleSet : m_ruleSets) {
++#if USE(SUMMIT)
++            auto matches = ElementRuleCollector::matchesForInvalidation(element, *ruleSet.ruleSet, selectorMatchingState);
++#else
+             ElementRuleCollector ruleCollector(element, *ruleSet.ruleSet, selectorMatchingState, SelectorChecker::Mode::StyleInvalidation);
+ 
+             auto matches = ruleCollector.matchesAnyAuthorRules();
++#endif
+             if (ruleSet.isNegation == IsNegation::No ? matches : !matches) {
+                 element.invalidateStyle();
+                 break;
+@@ -296,6 +348,21 @@ void Invalidator::invalidateStyleWithMatchElement(Element& element, MatchElement
              break;
          case Relation::Ancestor: {
              // .changed .subject

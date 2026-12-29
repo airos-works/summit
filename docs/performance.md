@@ -1,5 +1,35 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 29 December 2026 — CSS invalidation queries
+
+The invalidator needs to know whether any selector matches an
+element. It previously allocated a 96-byte result object to hold
+declarations, then discarded it without storing any. A local trace
+attributed about 14,070 allocation requests per Speedometer iteration
+to this call site on Linux x86-64 WPE.
+
+Summit now runs this query through a private constructor that leaves
+the result empty. It still checks selectors, pseudo-elements and
+shadow scopes. Other callers retain their usual result, including
+accessibility queries that inspect cursor styles in invalidation mode.
+The [query test](../tests/engine/web/invalidation-queries.html)
+covers adjacent and general siblings, negation, generated content,
+links, rule insertion and removal in document and shadow trees.
+
+We measured the class changes alone on the
+[descendant invalidation page](../tools/bench/pages/descendant-invalidation.html).
+Every batch toggles a class on 2,000 rows. The computed style read
+and color check follow the timed interval. These are means of
+nine-batch medians of main-thread CPU in 44 alternating pairs, with
+both browsers pinned to the same logical CPU.
+
+| Descendants per row | Before (ms) | After (ms) | Paired standard error (ms) | Faster pairs |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 3.57 | 3.10 | 0.12 | 34/44 |
+| 7 | 5.61 | 4.66 | 0.16 | 37/44 |
+| 9 | 8.15 | 6.92 | 0.22 | 36/44 |
+| 32 | 14.68 | 11.35 | 0.25 | 43/44 |
+
 ## 29 December 2026 — Wrapped inline boxes
 
 An inline element that continues onto the next line needs another

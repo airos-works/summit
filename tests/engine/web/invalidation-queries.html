@@ -1,0 +1,46 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>FAIL</title>
+<body>
+<script>
+"use strict";
+function check(value, expected) {
+    if (value !== expected)
+        throw new Error(value + " vs " + expected);
+}
+function exercise(root) {
+    root.innerHTML = `<style>
+        .switch.on + a { opacity: .4 }
+        .switch.on ~ span::after { content: "ready" }
+        .switch:not(.on) + a b { padding-left: 7px }
+        section:has(> .switch.on) > .box { margin-right: 5px }
+    </style>
+    <section><i class="switch"></i><a href="#label"><b>text</b></a>
+        <span></span><div class="box"></div></section>`;
+    const trigger = root.querySelector("i");
+    const link = root.querySelector("a");
+    const label = root.querySelector("b");
+    const suffix = root.querySelector("span");
+    const box = root.querySelector(".box");
+    for (const on of [false, true, false, true, false]) {
+        trigger.classList.toggle("on", on);
+        check(getComputedStyle(link).opacity, on ? "0.4" : "1");
+        check(getComputedStyle(label).paddingLeft, on ? "0px" : "7px");
+        check(getComputedStyle(suffix, "::after").content, on ? '"ready"' : "none");
+        check(getComputedStyle(box).marginRight, on ? "5px" : "0px");
+    }
+    const sheet = root.querySelector("style").sheet;
+    const index = sheet.insertRule("section > a:link { cursor: pointer; opacity: .7 }", sheet.cssRules.length);
+    check(getComputedStyle(link).opacity, "0.7");
+    check(getComputedStyle(link).cursor, "pointer");
+    sheet.deleteRule(index);
+    check(getComputedStyle(link).opacity, "1");
+}
+try {
+    exercise(document.body.appendChild(document.createElement("div")));
+    exercise(document.body.appendChild(document.createElement("div")).attachShadow({mode: "open"}));
+    document.title = "PASS";
+} catch (error) {
+    document.title = "FAIL " + error.message;
+}
+</script>
