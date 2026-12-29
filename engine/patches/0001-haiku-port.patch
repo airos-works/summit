@@ -54111,7 +54111,7 @@ index 76db0c81e54b787e9aea1a1c15835c1fece065a9..cd6f446c7cb522a02579766694a5ff6a
          minimumContentSize = minimumContentSize.value_or(0.f);
          maximumContentSize = maximumContentSize.value_or(0.f);
 diff --git a/Source/WebCore/layout/formattingContexts/inline/InlineItemsBuilder.cpp b/Source/WebCore/layout/formattingContexts/inline/InlineItemsBuilder.cpp
-index 6e4c17fa74a0601d9719c38ec8ee55d80ed8ba61..b193cfe16d50aa3904ae978f09b54b1672bc6e5c 100644
+index 6e4c17fa74a0601d9719c38ec8ee55d80ed8ba61..5c082e1ec7468ab85c0de621b754971b848d4d6a 100644
 --- a/Source/WebCore/layout/formattingContexts/inline/InlineItemsBuilder.cpp
 +++ b/Source/WebCore/layout/formattingContexts/inline/InlineItemsBuilder.cpp
 @@ -47,6 +47,11 @@
@@ -54246,6 +54246,19 @@ index 6e4c17fa74a0601d9719c38ec8ee55d80ed8ba61..b193cfe16d50aa3904ae978f09b54b16
              ASSERT(cachedWidth == nonWhitespaceContentWidth(inlineTextBox, startPosition, endPosition, mayHaveGlyphOverflow).width);
              ASSERT(!mayHaveGlyphOverflow);
              return { cachedWidth, { } };
+@@ -1168,6 +1246,12 @@ bool InlineItemsBuilder::buildInlineItemListForTextFromBreakingPositionsCache(co
+         return measured;
+     };
+ 
++#if USE(SUMMIT)
++    // Each cached break emits one item. Keep normal geometric growth
++    // for short runs or when the existing buffer is nearly large enough.
++    if (breakingPositions.size() > 16)
++        InlineFormattingUtils::reserveCapacityForEstimatedSize(inlineItemList, inlineItemList.size() + breakingPositions.size());
++#endif
+     unsigned previousPosition = 0;
+     for (auto endPosition : breakingPositions) {
+         auto startPosition = std::exchange(previousPosition, endPosition);
 diff --git a/Source/WebCore/layout/formattingContexts/inline/InlineLineBuilder.cpp b/Source/WebCore/layout/formattingContexts/inline/InlineLineBuilder.cpp
 index badf24a06c71a14bd93580786a4ae16bf2f16c59..803042234d1d3c91150c336fd63a59e67b99975c 100644
 --- a/Source/WebCore/layout/formattingContexts/inline/InlineLineBuilder.cpp
@@ -54302,10 +54315,18 @@ index badf24a06c71a14bd93580786a4ae16bf2f16c59..803042234d1d3c91150c336fd63a59e6
              // Word spacing does not make the run longer, but it produces an offset instead. See Line::appendTextContent as well.
              currentLogicalRight += logicalWidth + (inlineTextItem->isWordSeparator() ? style->fontCascade().wordSpacing() : 0.f);
 diff --git a/Source/WebCore/layout/formattingContexts/inline/text/TextUtil.cpp b/Source/WebCore/layout/formattingContexts/inline/text/TextUtil.cpp
-index 45a3d6a05425698e9b1527be05ae5f818d6ef329..1755cd72582620396d976b69582a2d0ef563cd03 100644
+index 45a3d6a05425698e9b1527be05ae5f818d6ef329..65eaeac328799a9b520fabddadab1413e4617ced 100644
 --- a/Source/WebCore/layout/formattingContexts/inline/text/TextUtil.cpp
 +++ b/Source/WebCore/layout/formattingContexts/inline/text/TextUtil.cpp
-@@ -52,6 +52,13 @@
+@@ -47,11 +47,21 @@
+ #include "UnicodeHelpers.h"
+ #include "WidthIterator.h"
+ #include <numeric>
++#if USE(SUMMIT)
++#include <wtf/BitSet.h>
++#endif
+ #include <wtf/text/CharacterProperties.h>
+ #include <wtf/text/ParsingUtilities.h>
  #include <wtf/text/StringBuilder.h>
  #include <wtf/text/TextBreakIterator.h>
  
@@ -54319,7 +54340,28 @@ index 45a3d6a05425698e9b1527be05ae5f818d6ef329..1755cd72582620396d976b69582a2d0e
  namespace WebCore::Layout {
  
  InlineLayoutUnit TextUtil::singleSpaceWidth(const FontCascade& fontCascade, bool canUseSimplifiedContentMeasuring)
-@@ -891,8 +898,14 @@ bool TextUtil::canUseSimplifiedTextMeasuring(StringView textContent, const FontC
+@@ -868,6 +878,20 @@ float TextUtil::hangableStopOrCommaEndWidth(const InlineTextItem& inlineTextItem
+ template<typename CharacterType>
+ static bool canUseSimplifiedTextMeasuringForCharacters(std::span<const CharacterType> characters, const FontCascade& fontCascade, const Font& primaryFont, bool whitespaceIsCollapsed)
+ {
++#if USE(SUMMIT)
++    // The font, variant and whitespace mode stay fixed throughout this
++    // run. Long passages repeat the same letters and spaces frequently.
++    if (characters.size() >= 64) {
++        WTF::BitSet<256> seen;
++        for (auto character : characters) {
++            if (isLatin1(character) && seen.testAndSet(character))
++                continue;
++            if (!fontCascade.canUseSimplifiedTextMeasuring(character, FontVariant::Auto, whitespaceIsCollapsed, primaryFont))
++                return false;
++        }
++        return true;
++    }
++#endif
+     for (auto character : characters) {
+         if (!fontCascade.canUseSimplifiedTextMeasuring(character, FontVariant::Auto, whitespaceIsCollapsed, primaryFont))
+             return false;
+@@ -891,8 +915,14 @@ bool TextUtil::canUseSimplifiedTextMeasuring(StringView textContent, const FontC
      // Additional check on the font codepath.
      auto run = TextRun { textContent };
      run.setCharacterScanForCodePath(false);
