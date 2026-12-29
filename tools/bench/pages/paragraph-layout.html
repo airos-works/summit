@@ -1,0 +1,63 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Paragraph layout</title>
+<style>section {font:16px/20px sans-serif; width:540px}</style>
+<h1>Paragraph layout</h1>
+<p>Median milliseconds for nine batches after warmup. The first four
+cases change a single paragraph. The others replace a set of identical
+paragraphs six times per batch. Every change forces layout.</p>
+<pre>Running…</pre>
+<section></section>
+<script>
+"use strict";
+const root = document.querySelector("section");
+const results = {};
+function measure(name, count, mode, replace) {
+    const times = [];
+    let expected = 0;
+    root.style.whiteSpace = mode;
+    for (let batch = 0; batch < 10; ++batch) {
+        let total = 0;
+        const start = performance.now();
+        for (let i = 0; i < count; ++i) {
+            replace(i);
+            total += root.offsetHeight;
+        }
+        if (batch)
+            times.push(performance.now() - start);
+        if (!total || (batch && expected !== total))
+            throw new Error(name);
+        expected = total;
+    }
+    results[name] = times.sort((a, b) => a - b)[4];
+}
+const sentence = "This sentence fills the space between the paragraphs on the page. ";
+root.style.width = "640px";
+for (const [name, count, text] of [
+    ["short", 215, "Seven hundred windows and six birds. "],
+    ["latin", 46, sentence.repeat(48)],
+    ["wide", 46, sentence.repeat(48) + " –"],
+    ["tabs", 16, sentence.replace("between ", "between\t").repeat(48)]
+]) {
+    const strings = Array.from({length: count}, (_, i) => text + i);
+    measure(name, count, name === "tabs" ? "pre-wrap" : "normal", i => {
+        root.textContent = strings[i];
+    });
+}
+root.style.width = "540px";
+const paragraph = "The sun is low over the red hills as the town and the valley come into view. ";
+for (const [name, count, text] of [
+    ["repeatShort", 96, "Four short words."],
+    ["repeatMedium", 96, paragraph.repeat(4)],
+    ["repeatLong", 30, paragraph.repeat(28)],
+    ["repeatTabs", 18, (paragraph + "\t Two\nmore lines.\n").repeat(5)]
+]) {
+    const html = ("<div>" + text + "</div>").repeat(count);
+    measure(name, 6, name === "repeatTabs" ? "pre-wrap" : "normal", () => {
+        root.innerHTML = html;
+    });
+}
+root.remove();
+document.querySelector("pre").textContent = JSON.stringify(results, null, 2);
+document.title = "PASS";
+</script>

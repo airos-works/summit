@@ -1,0 +1,43 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>FAIL</title>
+<style>
+div { width: 260px; font: 16px/24px monospace; }
+</style>
+<div></div>
+<script>
+"use strict";
+const box = document.querySelector("div");
+box.style.fontKerning = "none";
+const range = document.createRange();
+function geometry(text, split) {
+    box.replaceChildren();
+    if (split) {
+        for (const part of text.split("|"))
+            box.append(document.createTextNode(part));
+    } else
+        box.textContent = text.replaceAll("|", "");
+    range.selectNodeContents(box);
+    const lines = new Map();
+    for (const rect of range.getClientRects())
+        lines.set(rect.top, Math.max(lines.get(rect.top) || 0, rect.right));
+    return JSON.stringify([box.offsetHeight, ...lines.values()].map(x => Math.round(x * 10)));
+}
+for (const whitespace of ["normal", "pre-wrap", "pre-line"]) {
+    box.style.whiteSpace = whitespace;
+    for (const unit of ["abc xyz ", "   a ", "a  c    d ", "a\nb c ", "déjà vu ", "a\tb c ", "a\u00a0b c ", "ab\u200bc d ", "abc\u1680d ", "abc\u00add ", "a🌿b c "]) {
+        const content = (unit + "|").repeat(24) + "end";
+        const expected = geometry(content, true);
+        // Rebuild after removing the text to cover both cold and cached breaks.
+        for (let i = 0; i < 3; ++i) {
+            box.replaceChildren();
+            void box.offsetHeight;
+            if (geometry(content, false) !== expected) {
+                document.title = "FAIL " + whitespace + " " + unit;
+                throw new Error(document.title);
+            }
+        }
+    }
+}
+document.title = "PASS";
+</script>

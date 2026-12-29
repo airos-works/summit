@@ -1,0 +1,43 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>FAIL</title>
+<style>
+#root {width:300px; columns: 2}
+li::first-letter {color:blue}
+</style>
+<div id="root"></div>
+<script>
+"use strict";
+const root = document.getElementById("root");
+const html = `<ul><li>One <b>word</b></li></ul>
+<table><tr><td>cell</td></tr></table>
+<ruby>text<rt>annotation</rt></ruby>
+<input type="text" value="value">
+<canvas width="12" height="18"></canvas>
+<svg width="32" height="32"><rect width="16" height="20"/></svg>
+<math><mrow><mn>1</mn><mo>+</mo><mn>2</mn></mrow></math>`;
+for (let i = 0; i < 10; ++i) {
+    root.innerHTML = html;
+    const elements = Array.from(root.children);
+    const dimensions = () => elements.map(e => {
+        const r = e.getBoundingClientRect();
+        if (!r.width || !r.height)
+            throw new Error(e.localName);
+        return r.width + "," + r.height;
+    }).join(" ");
+    const expected = dimensions();
+    for (const e of elements) {
+        e.remove();
+        void root.offsetHeight;
+        root.appendChild(e);
+        void root.offsetHeight;
+    }
+    root.hidden = true;
+    if (root.offsetHeight) throw new Error("hidden");
+    root.hidden = false;
+    if (expected !== dimensions()) throw new Error("geometry changed");
+    root.replaceChildren();
+    void root.offsetHeight;
+}
+document.title = "PASS";
+</script>
