@@ -1,0 +1,25 @@
+<!doctype html>
+<title>Referrer across two ports on the same host</title>
+<script>
+(async () => {
+    const port = new URL(location.href).searchParams.get("other");
+    if (!port || port === location.port)
+        throw new Error("Need two loopback ports");
+    const other = new URL("/referrer", location.href);
+    other.port = port;
+    history.replaceState(null, "", "/account?private=value");
+    async function check(target, policy, expected) {
+        const response = await fetch(target, { referrerPolicy: policy, cache: "no-store" });
+        const value = await response.text();
+        if (!response.ok || value !== expected)
+            throw new Error(policy + " sent " + JSON.stringify(value) + " to " + target);
+    }
+    await check("/referrer", "unsafe-url", location.href);
+    await check(other, "unsafe-url", location.origin + "/");
+    await check("/redirect-referrer", "unsafe-url", location.origin + "/");
+    await check(other, "no-referrer-when-downgrade", location.origin + "/");
+    await check(other, "no-referrer", "");
+    await check(other, "same-origin", "");
+    document.title = "PASS";
+})().catch(error => document.title = "FAIL " + error);
+</script>

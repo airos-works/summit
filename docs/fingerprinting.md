@@ -32,14 +32,19 @@ main-frame navigations are.
 
 ### Noise (#322)
 
-Each protected page has a 64-bit salt: the first 8 bytes of
-HMAC-SHA256(secret, site), where *site* is the top-level page's registrable
-domain (else its host), and *secret* is 32 random bytes made when the browsing
-context first needs one. The normal profile, each private session and each
-container have their own secret, which lasts as long as Summit runs (or the
-private session lasts). So:
+Each website data store keeps a random 64-bit salt for each protected
+top-level site in memory. The lookup key is the first eight bytes of
+HMAC-SHA256(secret, site), where *site* is the registrable domain or host
+and *secret* is 32 random bytes unique to the store. The table holds no
+host names. The salt is independent of the key, so removing the entry
+gives the site fresh noise on its next load.
 
-- the same site reads the same values in every tab and on every reload, and
+Removing a site's cookies or device identifiers also removes its salt.
+Time-based clearing uses the last time the store supplied the salt.
+Cache-only clearing leaves it alone. A running document keeps the salt
+it loaded with. Each private session and container has its own store.
+
+- the same site reads the same values in every tab and on every reload until clearing, and
   scripts that hash twice to detect noise see none;
 - another site, the next Summit run and a private window read other values;
 - frames read with the top-level site's salt, so a third-party script embedded
@@ -116,14 +121,14 @@ has a Vulkan driver; Hardened mode turns it off, as it does WebGL.
 | `screen.*`, `outerWidth/Height`, `screenX/Y`, `availLeft/Top`, `device-width` media queries | the page's window: the screen is the window's size, at 0,0 (WebKit's screen fingerprinting protections), in frames too (#537: WebKit answered a frame with its own size, 0 x 0 in a frame just inserted) |
 | System font keywords (`font: menu`, `caption`, ..., unstyled form controls) | a default install's: Noto Sans, 12px (10px for `-webkit-mini-control`), whatever font and size the user chose in Appearance (#535) |
 | `navigator.languages`, `Accept-Language` | the first language only (`en-AU,en;q=0.9` for an `en-AU` user). WebKit already reported one language to scripts; the header used to list them all. Private windows send the same: a generic `en-US` would give sites the wrong language and is itself rare outside the US |
-| `speechSynthesis.getVoices()` | the voices of the user's language (else the default voice) |
+| `speechSynthesis.getVoices()` | The default voice if it matches the user's language, plus up to two matching alternatives selected per site. With no matches, only the default voice. Website voice pickers can offer fewer choices. |
 | WebGL `VENDOR`/`RENDERER` | "WebKit", "WebKit WebGL". WebGL 1 and 2 omit `WEBGL_debug_renderer_info` from the list and decline explicit requests for it. |
 | Performance clocks | A minimum step of 2 ms for `performance.now()`, time origin, frame callbacks and relative event timestamps in protected contexts, including workers. Tor retains its coarser clock. |
 | `history.length` | The number of contiguous same-origin entries visible through the Navigation API, at least one. This leaves the actual back and forward list alone. |
 | `enumerateDevices()` | No anonymous camera or microphone placeholders before access. A site can still request capture and list permitted devices. |
 | Web Audio `baseLatency` | One render quantum at the context's sample rate, independent of the driver's buffer size. |
 | Media Capabilities | Encoding and decoding queries retain codec support and smoothness, with `powerEfficient` false to withhold the hardware acceleration hint. |
-| WebGL `getSupportedExtensions()` / `getExtension()` | a fixed common set of 24 WebGL 1 and 2 extensions, where the GPU has them |
+| WebGL `getSupportedExtensions()` / `getExtension()` | Up to 24 common extensions supported by the GPU. The list order depends on the site's salt. Direct lookups keep the same capabilities. |
 | WebGPU `GPUAdapterInfo` | empty vendor, architecture, device and description |
 | `navigator.platform`, `navigator.vendor` | the user agent's: a Chrome-on-Windows preset (#123) reports `Win32` and `Google Inc.`, Firefox on macOS `MacIntel` and an empty vendor, Summit's own agent (which says "Macintosh; Intel Haiku") `MacIntel` (#531: `Haiku` contradicted the agent's Mac token) and `Apple Computer, Inc.` (`platform` in workers too, where `vendor` doesn't exist; also without protection, because they must agree with the user agent anyway). On air/OS, Linux and Android (#1176): there the agent is Chrome's, so `Linux armv8l` on every phone, and `Google Inc.`; Desktop Site gives `MacIntel`, and Control arrives as `metaKey` |
 | WebGL limits (#465): `MAX_TEXTURE_SIZE`, `MAX_VIEWPORT_DIMS`, uniform and varying vectors, texture units, point and line ranges, WebGL 2's block, sample and component limits | 8192 for 2D textures, cube maps, renderbuffers and viewport dimensions, 256 for 3D textures and array layers, 16 KiB per uniform block with matching combined limits, 4 samples, or the GPU's own where lower |
@@ -218,7 +223,7 @@ reaches three different features. Only the daily count is saved.
   Android) and given once at start.
 - **UI process** (WebKit/UIProcess/haiku): `WebViewContextHaiku::fingerprintingSaltFor(url)`
   decides protection (site entry, else `*`; `SUMMIT_FINGERPRINTING_PROTECTION=0/1`
-  forces it for tests) and computes the salt. `WebView`'s
+  forces it for tests) and asks the website data store for its salt. `WebView`'s
   `decidePolicyForNavigationAction` sets `FingerprintingProtections |
   ScriptTrackingPrivacy` and the salt on main-frame `http(s)` navigations not
   controlled by WebDriver.
@@ -270,9 +275,8 @@ noise, the reduced values and the known scripts above are all `USE(SUMMIT)`.
   calls `webkit_summit_fingerprinting_set_site_policy(session, site, value)`,
   `webkit_summit_fingerprinting_set_script_hosts(sites)` and
   `webkit_summit_fingerprinting_get_salt(session, uri)` (0 when the next load
-  would not be protected; the page menu's switch reads it). The choices and a
-  random 32-byte secret live with the `WebKitNetworkSession`, so a private
-  session has its own secret and a new one reads other values.
+  would not be protected; the page menu's switch reads it). The choices live
+  with the `WebKitNetworkSession` and the salts with its website data store.
   `WebKitNavigationClient::decidePolicyForNavigationAction` adds
   `FingerprintingProtections | ScriptTrackingPrivacy` and the salt to the
   policies of main-frame `http(s)` navigations through
@@ -281,8 +285,7 @@ noise, the reduced values and the known scripts above are all `USE(SUMMIT)`.
   Pages driven by WebDriver and extension pages are never protected. New web
   processes get the known-scripts list in their creation parameters
   (`WebProcessPoolGLib.cpp`); running ones are sent it.
-- **Shared with air/OS**: the salt (HMAC-SHA256 of the registrable domain,
-  the first 8 bytes, never 0 or `INT64_MAX`) and the list's rules are in
+- **Shared with air/OS**: the random salts (never 0 or `INT64_MAX`) and the list's rules are in
   WebKit/Platform/summit/SummitFingerprinting.cpp, which
   `WebViewContextHaiku` uses too.
 - **Fonts**: protected pages see only Android's standard families, the names
@@ -501,8 +504,9 @@ for installed font names (#565–572).
   `openDatabase` stays as it is: upstream WebKit, which Safari ships, keeps
   it on `window` with Web SQL off and makes it look undefined (`typeof`
   `"undefined"`, the checker's "Open Database" false), and so does Summit.
-- The noise is per session: a site that sees the same Summit in two sessions
-  gets two fingerprints, but within a session it can link tabs, as in Brave.
+- A site can link tabs that share a store and have loaded with the same salt.
+  A script that sorts WebGL extensions can still compare the supported subset.
+  The order has at most 256 possibilities and two sites can get the same one.
 - A page's own cookies, the IP address and server-side signals are not
   fingerprinting. fingerprint.com's demo still recognises the X399 in a new
   session and in a private window: same IP, and a user agent only Haiku sends.
@@ -560,7 +564,38 @@ Still visible: `toString` of those functions, the stack of what is passed to
 video for a moment while it goes to Picture in Picture (all the time with
 Automatic Picture in Picture, while it plays). Those need the engine.
 
+## Comparison with Brave
+
+[Brave's protections](https://github.com/brave/brave-browser/wiki/Fingerprinting-Protections)
+use the top-level site and session as boundaries. Clearing site data is
+another boundary. Summit applies that rule on the next load. Test it with
+two sites and two stores. A named clear should change only the chosen
+site in the chosen store.
+
+In an offline Linux run of Brave Stable 1.101.68, canvas pixels and offline
+audio samples repeated on a reload and changed on a second loopback site
+and after a restart. Direct requests with an explicit `unsafe-url` policy
+kept the full referrer on the same origin and sent only the origin across
+ports. The redirect case did not meet Summit's stricter test. See
+[Brave's referrer handling](https://github.com/brave/brave-core/blob/master/components/brave_shields/content/browser/brave_shields_util.cc)
+and [Summit's test](../tests/engine/web/referrer.http.html).
+
+[Brave's GPU protections](https://brave.com/privacy-updates/38-webgl-webgpu-fingerprinting-protections/)
+and [voice tests](https://github.com/brave/brave-core/blob/master/browser/farbling/brave_speech_synthesis_farbling_browsertest.cc)
+describe variation that can survive sorting. The headless reference run
+had no voices. With SwiftShader, the same 36 WebGL extensions appeared in
+the same order in all six samples. These observations cover one software
+renderer. Summit exposes only real extensions and voices. Sorting defeats
+the WebGL order change, and a rare default voice may still identify a
+machine. Compare on hardware with multiple voices before drawing
+conclusions about those surfaces.
+
 ## Tests
+
+- `tools/linux/test-web.sh` checks site and session boundaries, named
+  and whole-store clearing, and referrers across two loopback ports.
+  `tools/privacy-session-probe.py` checks the resulting canvas and audio
+  values in a running browser. Use a disposable profile since it clears data.
 
 - tests/FingerprintingTests.cpp (script list parsing, the shipped list) and
   CoreTests (profile round trip).

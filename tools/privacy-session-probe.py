@@ -14,10 +14,9 @@ The fixture keeps each run's state, so the phases can span a restart of Summit:
             (else the probe itself is broken) and the fingerprint the same
   clear     Clear History, site data and cache (the clear_data MCP tool, as
             Preferences › History and Data), then waits for the engine
-  cleared   reads them back: nothing may be left
+  cleared   nothing may be left and both fingerprints must change
   restarted after Summit was restarted (by hand or --restart-command): the
-            fingerprint must differ from set's (docs/fingerprinting.md: the
-            noise secret lasts one run of Summit)
+            fingerprints must differ from the previous session
   all       set, check, clear, cleared; then restarted if --restart-command is given
 
 --private runs set and check in a new private window, closes it, and checks in
@@ -193,12 +192,12 @@ def main():
             if 'check' in phases:
                 checks += [('check ' + c, s, d) for c, s, d in verdicts(summary, 'check', True, 'set', True)]
             if 'cleared' in phases:
-                checks += [('after clearing ' + c, s, d) for c, s, d in verdicts(summary, 'cleared', False, 'set', None)]
-                # Same session: the noise secret lasts the run, clearing or not (as documented).
-                checks += [('after clearing ' + c, 'info', d) for c, s, d in verdicts(summary, 'cleared', False, 'set', True) if c.startswith('fingerprint')]
+                checks += [('after clearing ' + c, s, d) for c, s, d in verdicts(summary, 'cleared', False, 'set', False)]
             if 'restarted' in phases:
-                checks += [('next session ' + c, s, d) for c, s, d in verdicts(summary, 'restarted', False, 'set', False)
-                           if c.startswith('fingerprint')]
+                for previous in ('set', 'cleared'):
+                    if previous in summary['phases']:
+                        checks += [('next session ' + c, s, d) for c, s, d in verdicts(summary, 'restarted', False, previous, False)
+                                   if c.startswith('fingerprint')]
     except Exception as error:  # noqa: BLE001
         print('the run could not finish:', error, file=sys.stderr)
         return 2

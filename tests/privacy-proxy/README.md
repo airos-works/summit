@@ -118,7 +118,7 @@ traffic and Summit's background requests.
 HttpOnly cookie, localStorage, IndexedDB, CacheStorage, a service worker, the
 HTTP cache (a max-age script), an ETag and the favicon, and hashes a canvas and an
 `OfflineAudioContext` rendering; later phases read them back. The fixture keeps
-what it gave and saw per run, so phases can span a restart. Expected
-(docs/fingerprinting.md): the same fingerprint for one site in one run of
-Summit, clearing or not, and another one after a restart or in another private
-session. The transport checks use the trusted names in the VM above.
+what it gave and saw per run, so phases can span a restart. Both fingerprints
+should stay stable until the site's data is cleared. They should change on
+the next load after clearing, after a restart and in a new private session.
+The transport checks use the trusted names in the VM above.

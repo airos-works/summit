@@ -152,6 +152,10 @@ add_executable(engine_tile_upload_tests ${SUMMIT}/tests/EngineTileUpload.cpp)
 target_include_directories(engine_tile_upload_tests PRIVATE ${CMAKE_SOURCE_DIR} ${WEBKIT}/Source/WebCore/platform/graphics/texmap/coordinated)
 add_test(NAME engine_tile_upload COMMAND engine_tile_upload_tests)
 
+add_executable(engine_fingerprinting_lists_tests ${SUMMIT}/tests/EngineFingerprintingLists.cpp)
+target_include_directories(engine_fingerprinting_lists_tests PRIVATE ${CMAKE_SOURCE_DIR} ${WEBKIT}/Source/WebCore/page)
+add_test(NAME engine_fingerprinting_lists COMMAND engine_fingerprinting_lists_tests)
+
 add_executable(engine_playback_quality_tests ${SUMMIT}/tests/EnginePlaybackQuality.cpp)
 add_test(NAME engine_playback_quality COMMAND engine_playback_quality_tests)
 

@@ -50,7 +50,7 @@ diff --git a/Source/WebKit/Platform/summit/SummitFingerprintingWin.cpp b/Source/
 new file mode 100644
 --- /dev/null
 +++ b/Source/WebKit/Platform/summit/SummitFingerprintingWin.cpp
-@@ -0,0 +1,183 @@
+@@ -0,0 +1,176 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -86,11 +86,10 @@ new file mode 100644
 +
 +namespace {
 +
-+// A session's choices and secret, as SummitFingerprintingWPE.cpp keeps them with the network session.
++// A session's choices, as SummitFingerprintingWPE.cpp keeps them with the network session.
 +struct SessionFingerprinting {
 +    // "*" (the default) and sites (lower-case host names, covering their subdomains): 1 protected, 0 not.
 +    HashMap<String, int32_t> sites;
-+    std::optional<SummitFingerprintingSecret> secret;
 +    String blendInUserAgent;
 +
 +    bool protects(const String& host) const
@@ -105,13 +104,6 @@ new file mode 100644
 +            name = name.substring(dot + 1);
 +        }
 +        return sites.get("*"_s) > 0;
-+    }
-+
-+    uint64_t saltFor(const URL& url)
-+    {
-+        if (!secret)
-+            secret = makeSummitFingerprintingSecret();
-+        return summitFingerprintingSalt(*secret, url);
 +    }
 +};
 +
@@ -139,9 +131,10 @@ new file mode 100644
 +        defaults.choices.set(name, value > 0);
 +        isProtected |= value > 0 && name != "*"_s;
 +    }
-+    if (isProtected) {
++    RefPtr store = WebsiteDataStore::existingDataStoreForSessionID(sessionID);
++    if (isProtected && store) {
 +        defaults.advancedPrivacyProtections = protections;
-+        defaults.noiseInjectionHashSalt = state->value.saltFor(site);
++        defaults.noiseInjectionHashSalt = store->fingerprintingSalts().saltFor(site);
 +        defaults.userAgent = state->value.blendInUserAgent;
 +    }
 +    return defaults;
@@ -167,7 +160,7 @@ new file mode 100644
 +    // A copy: the policies the application gave may be shared.
 +    Ref result = policies ? policies->copy() : page.configuration().defaultWebsitePolicies().copy();
 +    result->setAdvancedPrivacyProtections(result->advancedPrivacyProtections() | protections);
-+    result->setNoiseInjectionHashSalt(state->value.saltFor(url));
++    result->setNoiseInjectionHashSalt(page.websiteDataStore().fingerprintingSalts().saltFor(url));
 +    if (!state->value.blendInUserAgent.isEmpty())
 +        result->setCustomUserAgent(String { state->value.blendInUserAgent });
 +    return result;

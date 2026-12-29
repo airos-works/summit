@@ -928,14 +928,12 @@ its "state partitioning" tests make for the HTTP cache and connections.
 
 From the privacy audit of 5 December 2026 (#406).
 
-- **Referrers across sites** (#467): a request to another site, top-level
-  navigations included, carries at most the referring page's origin, whatever
-  `Referrer-Policy` the page set (`unsafe-url`, `no-referrer-when-downgrade`
-  and `origin-when-cross-origin` count as `strict-origin-when-cross-origin`
-  there), as in Firefox and Safari. WebCore's `SecurityPolicy::generateReferrerHeader`
-  does it, so `document.referrer` agrees; the network process trims the
-  header of any cross-site request again (`NetworkDataTask::restrictRequestReferrerToOriginIfNeeded`),
-  redirects included. Same-site requests keep the page's policy.
+- **Referrers across origins** (#467). A change of scheme, host or port
+  limits the referrer to the origin, including on top-level navigations.
+  HTTPS to HTTP sends no referrer. Stricter policies still apply.
+  WebCore's `SecurityPolicy::generateReferrerHeader` applies the limit and
+  `NetworkDataTask::restrictRequestReferrerToOriginIfNeeded` checks the
+  destination again after redirects. Same-origin requests keep the page's policy.
 - **Private Click Measurement** (#466): off. WebKit's ad attribution
   (`attributionsourceid` on links, reports sent later from the user's
   address) serves advertisers; the attributes are ignored, as in LibreWolf.

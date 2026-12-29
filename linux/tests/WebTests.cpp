@@ -18,8 +18,54 @@ extern "C" void webkit_summit_web_view_set_wheel_observer(WebKitWebView*, WheelO
 using FrozenReply = void (*)(WebKitWebView*, gboolean, const char*, gpointer);
 extern "C" void webkit_summit_web_view_set_frozen(WebKitWebView*, gboolean, FrozenReply, gpointer);
 
+extern "C" void webkit_summit_fingerprinting_set_site_policy(WebKitNetworkSession*, const char*, gint32);
+extern "C" guint64 webkit_summit_fingerprinting_get_salt(WebKitNetworkSession*, const char*);
+extern "C" void webkit_summit_network_session_forget_site_sign_ins(WebKitNetworkSession*, const char*);
+
 namespace {
 namespace fs = std::filesystem;
+
+std::string CheckFingerprintingSalts()
+{
+    g_autoptr(WebKitNetworkSession) session = webkit_network_session_new_ephemeral();
+    g_autoptr(WebKitNetworkSession) other = webkit_network_session_new_ephemeral();
+    webkit_summit_fingerprinting_set_site_policy(session, "*", 1);
+    webkit_summit_fingerprinting_set_site_policy(other, "*", 1);
+    auto salt = [session](const char* url) { return webkit_summit_fingerprinting_get_salt(session, url); };
+    const char* site = "https://www.example.com/";
+    const char* sibling = "https://news.example.com:8443/";
+    const char* kept = "https://example.org/";
+    const auto initial = salt(site);
+    const auto unrelated = salt(kept);
+    const auto separate = webkit_summit_fingerprinting_get_salt(other, site);
+    if (!initial || !unrelated || !separate || initial != salt(sibling) || initial == unrelated || initial == separate)
+        return "incorrect partitioning by top-level site or session";
+
+    // No cookies or storage. Explicitly forgetting this site must still work.
+    webkit_summit_network_session_forget_site_sign_ins(session, "example.com");
+    const auto fresh = salt(site);
+    if (!fresh || fresh == initial || salt(sibling) != fresh || salt(kept) != unrelated
+        || webkit_summit_fingerprinting_get_salt(other, site) != separate)
+        return "named clearing did not rotate exactly one site's salt";
+
+    auto* manager = webkit_network_session_get_website_data_manager(session);
+    auto clear = [manager](WebKitWebsiteDataTypes types) {
+        GAsyncResult* pending = nullptr;
+        webkit_website_data_manager_clear(manager, types, 0, nullptr, [](GObject*, GAsyncResult* result, gpointer data) {
+            *static_cast<GAsyncResult**>(data) = G_ASYNC_RESULT(g_object_ref(result));
+        }, &pending);
+        while (!pending)
+            g_main_context_iteration(nullptr, TRUE);
+        bool ok = webkit_website_data_manager_clear_finish(manager, pending, nullptr);
+        g_object_unref(pending);
+        return ok;
+    };
+    if (!clear(WEBKIT_WEBSITE_DATA_MEMORY_CACHE) || salt(site) != fresh)
+        return "cache clearing changed the salt";
+    if (!clear(WEBKIT_WEBSITE_DATA_COOKIES) || !salt(site) || !salt(kept) || salt(site) == fresh || salt(kept) == unrelated)
+        return "clearing cookies did not rotate both salts";
+    return { };
+}
 
 bool EnableFeature(WebKitWebView* view, const std::string& identifier)
 {
@@ -450,6 +496,7 @@ struct Page {
             const char* source;
             unsigned requests = 0;
             bool unexpected = false;
+            std::string redirectTarget { };
         } state { source };
         g_autoptr(SoupServer) server = soup_server_new(nullptr, nullptr);
         soup_server_add_handler(server, nullptr, [](SoupServer*, SoupServerMessage* message,
@@ -471,7 +518,16 @@ struct Page {
                 ++state.requests;
             else if (g_str_equal(path, "/unexpected"))
                 state.unexpected = true;
-            else if (g_str_equal(path, "/echo-header")) {
+            else if (g_str_equal(path, "/referrer")) {
+                soup_message_headers_append(soup_server_message_get_response_headers(message), "Access-Control-Allow-Origin", "*");
+                type = "text/plain";
+                body = soup_message_headers_get_one(soup_server_message_get_request_headers(message), "Referer");
+                if (!body)
+                    body = "";
+            } else if (g_str_equal(path, "/redirect-referrer") && !state.redirectTarget.empty()) {
+                soup_server_message_set_redirect(message, SOUP_STATUS_FOUND, state.redirectTarget.c_str());
+                return;
+            } else if (g_str_equal(path, "/echo-header")) {
                 type = "application/octet-stream";
                 body = soup_message_headers_get_one(soup_server_message_get_request_headers(message), "X-Summit-Test");
             } else if (g_str_has_prefix(path, "/status/")) {
@@ -491,10 +547,20 @@ struct Page {
         }, &state, nullptr);
         if (!soup_server_listen_local(server, 0, SOUP_SERVER_LISTEN_IPV4_ONLY, &error))
             return error->message;
+        const bool crossPort = path.filename() == "referrer.http.html";
+        if (crossPort && !soup_server_listen_local(server, 0, SOUP_SERVER_LISTEN_IPV4_ONLY, &error))
+            return error->message;
         GSList* addresses = soup_server_get_uris(server);
         g_autofree char* uri = g_uri_to_string(static_cast<GUri*>(addresses->data));
+        std::string url = std::string(uri) + fragment;
+        if (crossPort && addresses->next) {
+            auto* other = static_cast<GUri*>(addresses->next->data);
+            g_autofree char* origin = g_uri_to_string(other);
+            state.redirectTarget = std::string(origin) + "referrer";
+            url += "?other=" + std::to_string(g_uri_get_port(other));
+        }
         g_slist_free_full(addresses, [](gpointer data) { g_uri_unref(static_cast<GUri*>(data)); });
-        Load((std::string(uri) + fragment).c_str());
+        Load(url.c_str());
         auto result = path.filename() == "frozen-load.http.html" ? FreezeAndResume(state.requests, state.unexpected) : CheckTitle();
         soup_server_disconnect(server);
         return result;
@@ -575,6 +641,16 @@ int main(int argc, char** argv)
     }
     g_autoptr(WebKitNetworkSession) session = webkit_network_session_new_ephemeral();
     unsigned failed = 0;
+    auto saltTimer = g_timeout_add_seconds(30, [](gpointer) -> gboolean {
+        std::fprintf(stderr, "FAIL fingerprinting salts timed out\n");
+        std::exit(1);
+    }, nullptr);
+    if (auto failure = CheckFingerprintingSalts(); !failure.empty()) {
+        std::fprintf(stderr, "FAIL fingerprinting salts %s\n", failure.c_str());
+        ++failed;
+    } else
+        std::puts("PASS fingerprinting salts");
+    g_source_remove(saltTimer);
     for (auto& path : tests) {
         const auto name = path.lexically_relative(directory).string();
         g_autoptr(WebKitWebView) view = WEBKIT_WEB_VIEW(g_object_new(WEBKIT_TYPE_WEB_VIEW,

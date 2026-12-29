@@ -27226,10 +27226,10 @@ index e67c0dbc798dd775e548194b8d4de08e4198f556..3358535632cf2819344467d86b6b614a
  
  } // namespace WebCore
 diff --git a/Source/WebCore/Modules/speech/SpeechSynthesis.cpp b/Source/WebCore/Modules/speech/SpeechSynthesis.cpp
-index d430bc2d31d8df9a955cd3e05c5697cc9a0069bb..2f62965f7b590a20c2c46414de4f946585d7ccbd 100644
+index d430bc2d31d8df9a955cd3e05c5697cc9a0069bb..1604235c1dcc32c73c73cf5508b4c5da156acd6d 100644
 --- a/Source/WebCore/Modules/speech/SpeechSynthesis.cpp
 +++ b/Source/WebCore/Modules/speech/SpeechSynthesis.cpp
-@@ -28,6 +28,7 @@
+@@ -28,10 +28,15 @@
  
  #if ENABLE(SPEECH_SYNTHESIS)
  
@@ -27237,7 +27237,15 @@ index d430bc2d31d8df9a955cd3e05c5697cc9a0069bb..2f62965f7b590a20c2c46414de4f9465
  #include "ContextDestructionObserverInlines.h"
  #include "DocumentPage.h"
  #include "EventNames.h"
-@@ -42,6 +43,7 @@
+ #include "EventTargetInlines.h"
++#if USE(SUMMIT)
++#include "FingerprintingListsSummit.h"
++#include <wtf/Hasher.h>
++#endif
+ #include "FrameDestructionObserverInlines.h"
+ #include "LocalFrame.h"
+ #include "Page.h"
+@@ -42,6 +47,7 @@
  #include "SpeechSynthesisEvent.h"
  #include "SpeechSynthesisUtterance.h"
  #include "UserGestureIndicator.h"
@@ -27245,7 +27253,7 @@ index d430bc2d31d8df9a955cd3e05c5697cc9a0069bb..2f62965f7b590a20c2c46414de4f9465
  #include <wtf/NeverDestroyed.h>
  #include <wtf/TZoneMallocInlines.h>
  
-@@ -125,6 +127,31 @@ const Vector<Ref<SpeechSynthesisVoice>>& SpeechSynthesis::getVoices()
+@@ -125,6 +131,36 @@ const Vector<Ref<SpeechSynthesisVoice>>& SpeechSynthesis::getVoices()
      m_voiceList = voiceList.map([](const Ref<PlatformSpeechSynthesisVoice>& voice) {
          return SpeechSynthesisVoice::create(voice);
      });
@@ -27271,6 +27279,11 @@ index d430bc2d31d8df9a955cd3e05c5697cc9a0069bb..2f62965f7b590a20c2c46414de4f9465
 +                }
 +            }
 +        }
++        // Exposing all installed voices of one language still reveals
++        // optional voice packs. Keep a stable selection for this site.
++        auto seed = computeHash(context->noiseInjectionHashSalt().value_or(0), "speech"_s);
++        auto count = selectSpeechVoicesSummit(reduced.mutableSpan(), seed, [](auto& voice) { return voice->isDefault(); });
++        reduced.shrink(count);
 +        m_voiceList = WTF::move(reduced);
 +    }
 +#endif
@@ -52705,15 +52718,16 @@ index 02b7e08be26021d346c42ff30292e1c29f587dc3..2dcee2f3143d237de0aeca8d20dcbc90
  }
  
 diff --git a/Source/WebCore/html/canvas/WebGLRenderingContextBase.cpp b/Source/WebCore/html/canvas/WebGLRenderingContextBase.cpp
-index 16ea026892e462abaca9a7f4e333d18930069c3d..1ab95aa9fa7cc878d1bd0591732ba5d00ddab2e3 100644
+index 16ea026892e462abaca9a7f4e333d18930069c3d..07c1cccd4e442c042eb8325479bdd18390f7e13e 100644
 --- a/Source/WebCore/html/canvas/WebGLRenderingContextBase.cpp
 +++ b/Source/WebCore/html/canvas/WebGLRenderingContextBase.cpp
-@@ -26,12 +26,23 @@
+@@ -26,12 +26,24 @@
  #include "config.h"
  #include "WebGLRenderingContextBase.h"
  
 +#if USE(SUMMIT)
 +#include "FingerprintingLedgerSummit.h"
++#include "FingerprintingListsSummit.h"
 +#endif
 +
  #if ENABLE(WEBGL)
@@ -52732,7 +52746,7 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..1ab95aa9fa7cc878d1bd0591732ba5d0
  #include "ContextDestructionObserverInlines.h"
  #include "ContainerNodeInlines.h"
  #include "DiagnosticLoggingClient.h"
-@@ -98,6 +109,9 @@
+@@ -98,6 +110,9 @@
  #include "OESVertexArrayObject.h"
  #include "Page.h"
  #include "PermissionsPolicy.h"
@@ -52742,7 +52756,7 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..1ab95aa9fa7cc878d1bd0591732ba5d0
  #include "RenderBox.h"
  #include "Settings.h"
  #include "ScriptExecutionContextInlines.h"
-@@ -538,6 +552,7 @@ void WebGLRenderingContextBase::initializeContextState()
+@@ -538,6 +553,7 @@ void WebGLRenderingContextBase::initializeContextState()
      m_readDisplayBuffer.clear();
      m_readDrawingBuffer.clear();
      m_compositingResultsNeedUpdating = false;
@@ -52750,7 +52764,7 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..1ab95aa9fa7cc878d1bd0591732ba5d0
      m_activeTextureUnit = 0;
      m_packParameters = { };
      m_unpackParameters = { };
-@@ -720,11 +735,14 @@ void WebGLRenderingContextBase::willUpdateDrawingBufferContents(WebGLRenderingCo
+@@ -720,11 +736,14 @@ void WebGLRenderingContextBase::willUpdateDrawingBufferContents(WebGLRenderingCo
      if (m_framebufferBinding)
          return;
  
@@ -52766,7 +52780,7 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..1ab95aa9fa7cc878d1bd0591732ba5d0
      willUpdateCanvasContents();
  }
  
-@@ -819,7 +837,14 @@ bool WebGLRenderingContextBase::clearIfComposited(WebGLRenderingContextBase::Cal
+@@ -819,7 +838,14 @@ bool WebGLRenderingContextBase::clearIfComposited(WebGLRenderingContextBase::Cal
  // Temporary function to create image buffer for backing store reads until NativeImages are used.
  static RefPtr<ImageBuffer> createImageBufferForWebGLContextReads(IntSize size, ScriptExecutionContext& scriptExecutionContext)
  {
@@ -52782,7 +52796,7 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..1ab95aa9fa7cc878d1bd0591732ba5d0
  }
  
  static void fillLostContextContents(ImageBuffer& buffer, const WebGLContextAttributes& attributes)
-@@ -1110,6 +1135,10 @@ void WebGLRenderingContextBase::activeTexture(GCGLenum texture)
+@@ -1110,6 +1136,10 @@ void WebGLRenderingContextBase::activeTexture(GCGLenum texture)
          synthesizeGLError(GraphicsContextGL::INVALID_ENUM, "activeTexture"_s, "texture unit out of range"_s);
          return;
      }
@@ -52793,7 +52807,7 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..1ab95aa9fa7cc878d1bd0591732ba5d0
      m_activeTextureUnit = texture - GraphicsContextGL::TEXTURE0;
      protect(graphicsContextGL())->activeTexture(texture);
  }
-@@ -1261,12 +1290,31 @@ void WebGLRenderingContextBase::bindTexture(GCGLenum target, WebGLTexture* textu
+@@ -1261,12 +1291,31 @@ void WebGLRenderingContextBase::bindTexture(GCGLenum target, WebGLTexture* textu
      }
      auto& textureUnit = m_textureUnits[m_activeTextureUnit];
      if (target == GraphicsContextGL::TEXTURE_2D) {
@@ -52825,7 +52839,7 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..1ab95aa9fa7cc878d1bd0591732ba5d0
          textureUnit.texture3DBinding = texture;
      } else {
          synthesizeGLError(GraphicsContextGL::INVALID_ENUM, "bindTexture"_s, "invalid target"_s);
-@@ -2073,6 +2121,50 @@ WebGLAny WebGLRenderingContextBase::getParameter(GCGLenum pname)
+@@ -2073,6 +2122,50 @@ WebGLAny WebGLRenderingContextBase::getParameter(GCGLenum pname)
      if (isContextLost())
          return nullptr;
  
@@ -52876,7 +52890,7 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..1ab95aa9fa7cc878d1bd0591732ba5d0
      switch (pname) {
      case GraphicsContextGL::ACTIVE_TEXTURE:
          return getUnsignedIntParameter(pname);
-@@ -2295,8 +2387,13 @@ WebGLAny WebGLRenderingContextBase::getParameter(GCGLenum pname)
+@@ -2295,8 +2388,13 @@ WebGLAny WebGLRenderingContextBase::getParameter(GCGLenum pname)
          synthesizeGLError(GraphicsContextGL::INVALID_ENUM, "getParameter"_s, "invalid parameter name, OES_standard_derivatives not enabled"_s);
          return nullptr;
      case WebGLDebugRendererInfo::UNMASKED_RENDERER_WEBGL:
@@ -52891,7 +52905,7 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..1ab95aa9fa7cc878d1bd0591732ba5d0
          synthesizeGLError(GraphicsContextGL::INVALID_ENUM, "getParameter"_s, "invalid parameter name, WEBGL_debug_renderer_info not enabled"_s);
          return nullptr;
      case WebGLDebugRendererInfo::UNMASKED_VENDOR_WEBGL:
-@@ -2570,6 +2667,14 @@ RefPtr<WebGLShaderPrecisionFormat> WebGLRenderingContextBase::getShaderPrecision
+@@ -2570,6 +2668,14 @@ RefPtr<WebGLShaderPrecisionFormat> WebGLRenderingContextBase::getShaderPrecision
          return nullptr;
      }
  
@@ -52906,7 +52920,7 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..1ab95aa9fa7cc878d1bd0591732ba5d0
      std::array<GCGLint, 2> range = { };
      GCGLint precision = 0;
      protect(graphicsContextGL())->getShaderPrecisionFormat(shaderType, precisionType, range, &precision);
-@@ -3167,6 +3272,51 @@ void WebGLRenderingContextBase::polygonOffset(GCGLfloat factor, GCGLfloat units)
+@@ -3167,6 +3273,57 @@ void WebGLRenderingContextBase::polygonOffset(GCGLfloat factor, GCGLfloat units)
      protect(graphicsContextGL())->polygonOffset(factor, units);
  }
  
@@ -52950,15 +52964,21 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..1ab95aa9fa7cc878d1bd0591732ba5d0
 +
 +void WebGLRenderingContextBase::removeHiddenExtensions(Vector<String>& names) const
 +{
-+    if (isFingerprintingProtectedSummit())
-+        names.removeAllMatching([](auto& name) { return !isCommonWebGLExtensionSummit(name); });
++    if (!isFingerprintingProtectedSummit())
++        return;
++    names.removeAllMatching([](auto& name) { return !isCommonWebGLExtensionSummit(name); });
++    if (RefPtr context = scriptExecutionContext()) {
++        noteFingerprintingReadSummit(*context, "webgl"_s);
++        if (auto salt = context->noiseInjectionHashSalt())
++            orderFingerprintingListSummit(names.mutableSpan(), computeHash(*salt, "webgl"_s));
++    }
 +}
 +#endif
 +
  void WebGLRenderingContextBase::readPixels(GCGLint x, GCGLint y, GCGLsizei width, GCGLsizei height, GCGLenum format, GCGLenum type, RefPtr<ArrayBufferView>&& maybePixels)
  {
      if (isContextLost())
-@@ -3209,12 +3359,80 @@ void WebGLRenderingContextBase::readPixels(GCGLint x, GCGLint y, GCGLsizei width
+@@ -3209,11 +3366,79 @@ void WebGLRenderingContextBase::readPixels(GCGLint x, GCGLint y, GCGLsizei width
              return;
          clearIfComposited(CallerTypeOther);
      }
@@ -53011,8 +53031,8 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..1ab95aa9fa7cc878d1bd0591732ba5d0
 +        return salt;
 +    m_exemptReadbackPixels += pixels;
 +    return std::nullopt;
- }
- 
++}
++
 +ReadbackElement WebGLRenderingContextBase::readbackElementForType(GCGLenum type)
 +{
 +    switch (type) {
@@ -53033,13 +53053,12 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..1ab95aa9fa7cc878d1bd0591732ba5d0
 +    default:
 +        return ReadbackElement::Int;
 +    }
-+}
+ }
 +#endif
-+
+ 
  void WebGLRenderingContextBase::renderbufferStorage(GCGLenum target, GCGLenum internalformat, GCGLsizei width, GCGLsizei height)
  {
-     auto functionName = "renderbufferStorage"_s;
-@@ -4652,6 +4870,16 @@ RefPtr<NativeImage> WebGLRenderingContextBase::drawImageIntoBuffer(const Drawabl
+@@ -4652,6 +4877,16 @@ RefPtr<NativeImage> WebGLRenderingContextBase::drawImageIntoBuffer(const Drawabl
  
  RefPtr<NativeImage> WebGLRenderingContextBase::videoFrameToNativeImage(HTMLVideoElement& video, ASCIILiteral functionName)
  {
@@ -53056,7 +53075,7 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..1ab95aa9fa7cc878d1bd0591732ba5d0
      RefPtr<ImageBuffer> imageBuffer;
      // FIXME: When texImage2D is passed an HTMLVideoElement, implementations
      // interoperably use the native RGB color values of the video frame (e.g.
-@@ -5180,10 +5408,33 @@ bool WebGLRenderingContextBase::isContextUnrecoverablyLost() const
+@@ -5180,10 +5415,33 @@ bool WebGLRenderingContextBase::isContextUnrecoverablyLost() const
      return isContextLost() && !m_contextLostState->restoreRequested;
  }
  
@@ -53091,7 +53110,7 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..1ab95aa9fa7cc878d1bd0591732ba5d0
      return protect(graphicsContextGL())->layerContentsDisplayDelegate();
  }
  
-@@ -5802,6 +6053,15 @@ void WebGLRenderingContextBase::maybeRestoreContext()
+@@ -5802,6 +6060,15 @@ void WebGLRenderingContextBase::maybeRestoreContext()
          return;
  
      if (auto context = graphicsClient->createGraphicsContextGL(resolveGraphicsContextGLAttributes(m_creationAttributes, isWebGL2(), *scriptExecutionContext))) {
@@ -53107,7 +53126,7 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..1ab95aa9fa7cc878d1bd0591732ba5d0
          bool initialized = initializeNewContext(context.releaseNonNull());
          updateMemoryCost();
          if (initialized) {
-@@ -6203,6 +6463,30 @@ Lock& WebGLRenderingContextBase::objectGraphLock()
+@@ -6203,6 +6470,30 @@ Lock& WebGLRenderingContextBase::objectGraphLock()
      return m_objectGraphLock;
  }
  
@@ -53138,7 +53157,7 @@ index 16ea026892e462abaca9a7f4e333d18930069c3d..1ab95aa9fa7cc878d1bd0591732ba5d0
  void WebGLRenderingContextBase::prepareForDisplay()
  {
      if (!m_context || !m_compositingResultsNeedUpdating)
-@@ -6216,6 +6500,7 @@ void WebGLRenderingContextBase::prepareForDisplay()
+@@ -6216,6 +6507,7 @@ void WebGLRenderingContextBase::prepareForDisplay()
      m_defaultFramebuffer->markAllUnpreservedBuffersDirty();
  
      m_compositingResultsNeedUpdating = false;
@@ -59146,6 +59165,55 @@ index 0000000000000000000000000000000000000000..8e86748d483b13458e9c7f87540915c5
 +} // namespace WebCore
 +
 +#endif
+diff --git a/Source/WebCore/page/FingerprintingListsSummit.h b/Source/WebCore/page/FingerprintingListsSummit.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..8cceab084649012536af6954eea871cfc04248b3
+--- /dev/null
++++ b/Source/WebCore/page/FingerprintingListsSummit.h
+@@ -0,0 +1,43 @@
++/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#pragma once
++
++#if USE(SUMMIT)
++
++#include <algorithm>
++#include <cstddef>
++#include <random>
++#include <span>
++#include <utility>
++
++namespace WebCore {
++
++// Shuffle a filtered list of real capabilities. Limit the observable
++// choice to eight bits even when the list could encode a larger ID.
++template<typename T>
++inline void orderFingerprintingListSummit(std::span<T> names, unsigned seed)
++{
++    std::minstd_rand random(1 + (seed & 255));
++    for (size_t count = names.size(); count > 1; --count)
++        std::swap(names[count - 1], names[random() % count]);
++}
++
++// Keep the preferred voice first when present, then at most two
++// alternatives. Never manufacture a voice the synthesizer cannot use.
++template<typename T>
++inline size_t selectSpeechVoicesSummit(std::span<T> voices, unsigned seed, auto isDefault)
++{
++    auto preferred = std::find_if(voices.begin(), voices.end(), isDefault);
++    if (preferred != voices.end()) {
++        if (preferred != voices.begin())
++            std::iter_swap(voices.begin(), preferred);
++        orderFingerprintingListSummit(voices.subspan(1), seed);
++        return std::min<size_t>(voices.size(), 3);
++    }
++    orderFingerprintingListSummit(voices, seed);
++    return std::min<size_t>(voices.size(), 2);
++}
++
++} // namespace WebCore
++
++#endif
 diff --git a/Source/WebCore/page/History.cpp b/Source/WebCore/page/History.cpp
 index aa47c6b13c7bf2dae2d8a72dd97d39d1749ce063..ba9f1b2873f0600eb292a036b17446f660f2a6ca 100644
 --- a/Source/WebCore/page/History.cpp
@@ -62504,31 +62572,21 @@ index fb45205ae5ef0828d3de7e5bc8acaa7d2ec49a4c..2a48a41bedac056bdd70aae30b82a7cf
  #endif
  
 diff --git a/Source/WebCore/page/SecurityPolicy.cpp b/Source/WebCore/page/SecurityPolicy.cpp
-index 3be8f544a0037db2574e13959d739f30a9bbb984..e8c1a8c433b0391d399b9c5c7428ce4da1bfa044 100644
+index 3be8f544a0037db2574e13959d739f30a9bbb984..789425a396f2b960e271f462f23e2b0874c63c50 100644
 --- a/Source/WebCore/page/SecurityPolicy.cpp
 +++ b/Source/WebCore/page/SecurityPolicy.cpp
-@@ -31,6 +31,9 @@
- 
- #include "OriginAccessEntry.h"
- #include "OriginAccessPatterns.h"
-+#if USE(SUMMIT)
-+#include "RegistrableDomain.h"
-+#endif
- #include "SecurityOrigin.h"
- #include "UserContentURLPattern.h"
- #include <memory>
-@@ -95,6 +98,16 @@ String SecurityPolicy::generateReferrerHeader(ReferrerPolicy referrerPolicy, con
+@@ -95,6 +95,16 @@ String SecurityPolicy::generateReferrerHeader(ReferrerPolicy referrerPolicy, con
      if (!referrer.protocolIsInHTTPFamily())
          return String();
  
 +#if USE(SUMMIT)
-+    // Summit (#467): policies that would send the whole address (path and
-+    // query) to another site count as strict-origin-when-cross-origin
-+    // there, as in Firefox and Safari: a cross-site navigation or load
-+    // learns at most the origin of the page it came from.
-+    if ((referrerPolicy == ReferrerPolicy::UnsafeUrl || referrerPolicy == ReferrerPolicy::NoReferrerWhenDowngrade || referrerPolicy == ReferrerPolicy::OriginWhenCrossOrigin)
-+        && RegistrableDomain { url } != RegistrableDomain { referrer })
-+        referrerPolicy = ReferrerPolicy::StrictOriginWhenCrossOrigin;
++    // Cap cross-origin referrers, including sibling hosts and port
++    // changes. Never relax a policy that would send less.
++    if (!protocolHostAndPortAreEqual(url, referrer)) {
++        if (referrerPolicy == ReferrerPolicy::NoReferrer || referrerPolicy == ReferrerPolicy::SameOrigin || shouldHideReferrer(url, referrer))
++            return String();
++        return referrerToOriginString(referrer);
++    }
 +#endif
 +
      switch (referrerPolicy) {
@@ -177170,7 +177228,7 @@ index 6b09eee4e99496318b8be7c5b7e158a2b6fac553..e7342a309663418f48ae838c63580fe0
  
      return result;
 diff --git a/Source/WebCore/workers/service/server/SWServer.cpp b/Source/WebCore/workers/service/server/SWServer.cpp
-index 867f3f4e8509184be499ab5efde5ae591803dc7e..d39617b7e59173cda8eecb5fff9955e160ab732b 100644
+index 867f3f4e8509184be499ab5efde5ae591803dc7e..adaf99e1e757d29a3dee7e4580a6c03a3a27868c 100644
 --- a/Source/WebCore/workers/service/server/SWServer.cpp
 +++ b/Source/WebCore/workers/service/server/SWServer.cpp
 @@ -181,11 +181,32 @@ std::optional<ServiceWorkerClientData> SWServer::topLevelServiceWorkerClientFrom
@@ -177206,7 +177264,7 @@ index 867f3f4e8509184be499ab5efde5ae591803dc7e..d39617b7e59173cda8eecb5fff9955e1
  SWServerWorker* SWServer::activeWorkerFromRegistrationID(ServiceWorkerRegistrationIdentifier identifier)
  {
      RefPtr registration = m_registrations.get(identifier);
-@@ -482,18 +503,57 @@ void SWServer::storeRegistrationsOnDisk(CompletionHandler<void()>&& completionHa
+@@ -482,18 +503,59 @@ void SWServer::storeRegistrationsOnDisk(CompletionHandler<void()>&& completionHa
      store->closeFiles(WTF::move(completionHandler));
  }
  
@@ -177225,6 +177283,8 @@ index 867f3f4e8509184be499ab5efde5ae591803dc7e..d39617b7e59173cda8eecb5fff9955e1
      // No need to import all origins first: store->clearAll() below wipes the entire database,
      // and in-flight store callbacks discard their stale results (see importRegistrationsForOrigin).
 +#if USE(SUMMIT)
++    m_noiseInjectionHashSalts.clear();
++    m_lastClientsSummit.clear();
 +    // An extension's worker is part of the extension, not website data. It is
 +    // never stored, and the extension can't be reached without it.
 +    m_jobQueues.removeIf([](auto& entry) {
@@ -177264,7 +177324,20 @@ index 867f3f4e8509184be499ab5efde5ae591803dc7e..d39617b7e59173cda8eecb5fff9955e1
      m_originsYetToBeImported.clear();
      m_originListImportComplete = true;
      ++m_clearAllCounter;
-@@ -712,7 +772,12 @@ void SWServer::scheduleJob(ServiceWorkerJobData&& jobData)
+@@ -523,6 +585,12 @@ void SWServer::clear(const ClientOrigin& origin, CompletionHandler<void()>&& com
+ 
+ void SWServer::clearInternal(const SecurityOriginData& topOrigin, Function<bool(const ServiceWorkerRegistrationKey&)>&& matches, CompletionHandler<void()>&& completionHandler)
+ {
++#if USE(SUMMIT)
++    // Drop the fallback state of a worker with no clients. A later
++    // registration must not inherit a forgotten site's previous salt.
++    m_noiseInjectionHashSalts.remove(topOrigin);
++    m_lastClientsSummit.remove(topOrigin);
++#endif
+     // FIXME: We should clear registrations directly in the store by origin instead of importing them into memory first.
+     importRegistrationsForOrigin(topOrigin, [weakThis = WeakPtr { *this }, matches = WTF::move(matches), completionHandler = WTF::move(completionHandler)]() mutable {
+         RefPtr protectedThis = weakThis;
+@@ -712,7 +780,12 @@ void SWServer::scheduleJob(ServiceWorkerJobData&& jobData)
          ASSERT(protectedThis->m_connections.contains(jobData.connectionIdentifier()) || jobData.connectionIdentifier() == Process::identifier());
  
          auto registrationKey = jobData.registrationKey();
@@ -177278,7 +177351,7 @@ index 867f3f4e8509184be499ab5efde5ae591803dc7e..d39617b7e59173cda8eecb5fff9955e1
              RefPtr protectedThis = weakThis.get();
              if (!protectedThis)
                  return;
-@@ -1117,7 +1182,11 @@ void SWServer::unregisterServiceWorkerConnection(Connection& connection, Service
+@@ -1117,7 +1190,11 @@ void SWServer::unregisterServiceWorkerConnection(Connection& connection, Service
  
  void SWServer::updateWorker(const ServiceWorkerJobDataIdentifier& jobDataIdentifier, const std::optional<ProcessIdentifier>& requestingProcessIdentifier, SWServerRegistration& registration, const URL& url, const ScriptBuffer& script, const CertificateInfo& certificateInfo, const ContentSecurityPolicyResponseHeaders& contentSecurityPolicy, const CrossOriginEmbedderPolicy& coep, IPAddressSpace ipAddressSpace, const String& referrerPolicy, WorkerType type, MemoryCompactRobinHoodHashMap<URL, ServiceWorkerContextData::ImportedScript>&& scriptResourceMap, std::optional<ScriptExecutionContextIdentifier> serviceWorkerPageIdentifier)
  {
@@ -177291,7 +177364,7 @@ index 867f3f4e8509184be499ab5efde5ae591803dc7e..d39617b7e59173cda8eecb5fff9955e1
  }
  
  LastNavigationWasAppInitiated SWServer::clientIsAppInitiatedForRegistrableDomain(const RegistrableDomain& domain)
-@@ -1236,6 +1305,31 @@ std::optional<bool> SWServer::globalPrivacyControlEnabledFromClient(const Client
+@@ -1236,6 +1313,31 @@ std::optional<bool> SWServer::globalPrivacyControlEnabledFromClient(const Client
      return result;
  }
  
@@ -177300,7 +177373,7 @@ index 867f3f4e8509184be499ab5efde5ae591803dc7e..d39617b7e59173cda8eecb5fff9955e1
 +{
 +    // Fingerprinting protection (Summit #538): a service worker reads with
 +    // the noise salt of its clients, which is their top-level site's (the
-+    // embedder derives it from the site and the browsing session's secret),
++    // website data store keeps it for the site until data is cleared),
 +    // so it reads what its pages, their dedicated workers and their shared
 +    // workers read. Every client of a top-level site has the same salt, so
 +    // a worker shared by several of them has it by construction. With no
@@ -177323,7 +177396,7 @@ index 867f3f4e8509184be499ab5efde5ae591803dc7e..d39617b7e59173cda8eecb5fff9955e1
  void SWServer::addRoutes(ServiceWorkerRegistrationIdentifier identifier, Vector<ServiceWorkerRoute>&& routes, CompletionHandler<void(std::expected<void, ExceptionData>&&)>&& callback)
  {
      RefPtr registration = getRegistration(identifier);
-@@ -1288,7 +1382,17 @@ void SWServer::installContextData(const ServiceWorkerContextData& data)
+@@ -1288,7 +1390,17 @@ void SWServer::installContextData(const ServiceWorkerContextData& data)
  
      auto contextData = data.copy();
      contextData.globalPrivacyControlEnabled = globalPrivacyControlEnabledFromClient(worker->registrationKey().clientOrigin());
@@ -177342,7 +177415,7 @@ index 867f3f4e8509184be499ab5efde5ae591803dc7e..d39617b7e59173cda8eecb5fff9955e1
  }
  
  void SWServer::runServiceWorkerIfNecessary(ServiceWorkerIdentifier identifier, RunServiceWorkerCallback&& callback)
-@@ -1386,7 +1490,17 @@ bool SWServer::runServiceWorker(SWServerWorker& worker)
+@@ -1386,7 +1498,17 @@ bool SWServer::runServiceWorker(SWServerWorker& worker)
  
      auto contextData = worker.contextData();
      contextData.globalPrivacyControlEnabled = globalPrivacyControlEnabledFromClient(worker.registrationKey().clientOrigin());
@@ -177361,7 +177434,7 @@ index 867f3f4e8509184be499ab5efde5ae591803dc7e..d39617b7e59173cda8eecb5fff9955e1
  
      return true;
  }
-@@ -1514,6 +1628,14 @@ void SWServer::registerServiceWorkerClient(ClientOrigin&& clientOrigin, ServiceW
+@@ -1514,6 +1636,14 @@ void SWServer::registerServiceWorkerClient(ClientOrigin&& clientOrigin, ServiceW
  {
      auto clientIdentifier = data.identifier;
  
@@ -177376,7 +177449,7 @@ index 867f3f4e8509184be499ab5efde5ae591803dc7e..d39617b7e59173cda8eecb5fff9955e1
      // Update the app-bound value if the new client is app-bound and the current clients for the origin are not marked app-bound.
      if (data.lastNavigationWasAppInitiated == LastNavigationWasAppInitiated::Yes) {
          if (clientIsAppInitiatedForRegistrableDomain(clientOrigin.clientRegistrableDomain()) == LastNavigationWasAppInitiated::No)
-@@ -2016,8 +2138,20 @@ void SWServer::softUpdate(SWServerRegistration& registration)
+@@ -2016,8 +2146,20 @@ void SWServer::softUpdate(SWServerRegistration& registration)
  
  void SWServer::processPushMessage(std::optional<Vector<uint8_t>>&& data, std::optional<NotificationPayload>&& notificationPayload, URL&& registrationURL, CompletionHandler<void(bool, std::optional<NotificationPayload>&&)>&& callback)
  {
@@ -177399,7 +177472,7 @@ index 867f3f4e8509184be499ab5efde5ae591803dc7e..d39617b7e59173cda8eecb5fff9955e1
          LOG(Push, "ServiceWorker import is complete for origin, can handle push message now");
          RefPtr protectedThis = weakThis;
          if (!protectedThis) {
-@@ -2025,8 +2159,6 @@ void SWServer::processPushMessage(std::optional<Vector<uint8_t>>&& data, std::op
+@@ -2025,8 +2167,6 @@ void SWServer::processPushMessage(std::optional<Vector<uint8_t>>&& data, std::op
              return;
          }
  
@@ -182833,24 +182906,41 @@ index 5f1ecad7f184d40bb18a091c75652ddcf1aba0ae..790cfaf57baf2a9e2c798932411ffb5f
 +#endif
  }
 diff --git a/Source/WebKit/NetworkProcess/NetworkDataTask.cpp b/Source/WebKit/NetworkProcess/NetworkDataTask.cpp
-index 539858a327c1b2eca3e965d291979e581f2a671b..6a6e30f048aacb12f2d733ededb0f4e4beb9363b 100644
+index 539858a327c1b2eca3e965d291979e581f2a671b..cd92a7cd77a04762ce5d47ee36af433f90911401 100644
 --- a/Source/WebKit/NetworkProcess/NetworkDataTask.cpp
 +++ b/Source/WebKit/NetworkProcess/NetworkDataTask.cpp
-@@ -228,6 +228,14 @@ void NetworkDataTask::restrictRequestReferrerToOriginIfNeeded(WebCore::ResourceR
+@@ -33,7 +33,9 @@
+ #include "NetworkProcess.h"
+ #include "NetworkSession.h"
+ #include <WebCore/FormData.h>
+-#include <WebCore/RegistrableDomain.h>
++#if USE(SUMMIT)
++#include <WebCore/SecurityPolicy.h>
++#endif
+ #include <WebCore/ResourceError.h>
+ #include <WebCore/ResourceRequest.h>
+ #include <WebCore/ResourceResponse.h>
+@@ -226,6 +228,20 @@ void NetworkDataTask::restrictRequestReferrerToOriginIfNeeded(WebCore::ResourceR
+ {
+     CheckedPtr session = m_session.get();
  
++#if USE(SUMMIT)
++    // Redirects can change the destination after WebCore chose a referrer.
++    if (request.hasHTTPReferrer()) {
++        URL referrer { request.httpReferrer().releaseImpl() };
++        if (WebCore::SecurityPolicy::shouldHideReferrer(request.url(), referrer)) {
++            request.clearHTTPReferrer();
++            return;
++        }
++        if (!protocolHostAndPortAreEqual(request.url(), referrer)) {
++            request.setExistingHTTPReferrerToOriginString();
++            return;
++        }
++    }
++#endif
      if ((session->sessionID().isEphemeral() || session->isTrackingPreventionEnabled()) && session->shouldDowngradeReferrer() && request.isThirdParty())
          request.setExistingHTTPReferrerToOriginString();
-+#if USE(SUMMIT)
-+    // Summit (#467): a request to another site, top-level navigations
-+    // included, carries at most the referring page's origin, whatever
-+    // referrer policy the page set (SecurityPolicy::generateReferrerHeader
-+    // does the same in the web process, so document.referrer agrees).
-+    else if (request.hasHTTPReferrer() && WebCore::RegistrableDomain { request.url() } != WebCore::RegistrableDomain { URL { request.httpReferrer().releaseImpl() } })
-+        request.setExistingHTTPReferrerToOriginString();
-+#endif
  }
- 
- String NetworkDataTask::attributedBundleIdentifier(WebPageProxyIdentifier pageID)
 diff --git a/Source/WebKit/NetworkProcess/NetworkDataTask.h b/Source/WebKit/NetworkProcess/NetworkDataTask.h
 index 64bdbbc7498fd23fcf92acf138c4ddcf4243f3f6..7559207953a5bad41871fbe9b09dd756e63b8557 100644
 --- a/Source/WebKit/NetworkProcess/NetworkDataTask.h
@@ -208906,10 +208996,10 @@ index 0000000000000000000000000000000000000000..e4a2ed8a61b8e48d2344b473a3574a38
 +#endif // ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT) && PLATFORM(WPE)
 diff --git a/Source/WebKit/Platform/summit/SummitFingerprinting.cpp b/Source/WebKit/Platform/summit/SummitFingerprinting.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..937e4db14e262ad5d3c80d8f2f4490ba450b04dc
+index 0000000000000000000000000000000000000000..8d6060da1ccc8d496b7153821070d51321504cf8
 --- /dev/null
 +++ b/Source/WebKit/Platform/summit/SummitFingerprinting.cpp
-@@ -0,0 +1,94 @@
+@@ -0,0 +1,117 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -208932,18 +209022,11 @@ index 0000000000000000000000000000000000000000..937e4db14e262ad5d3c80d8f2f4490ba
 +
 +namespace WebKit {
 +
-+SummitFingerprintingSecret makeSummitFingerprintingSecret()
++uint64_t SummitFingerprintingSalts::siteKey(const String& host) const
 +{
-+    SummitFingerprintingSecret secret;
-+    cryptographicallyRandomValues(std::span { secret });
-+    return secret;
-+}
-+
-+uint64_t summitFingerprintingSalt(const SummitFingerprintingSecret& secret, const URL& url)
-+{
-+    auto host = url.host().toString();
-+    WebCore::RegistrableDomain domain { url };
++    auto domain = WebCore::RegistrableDomain::uncheckedCreateFromHost(host);
 +    auto site = makeUTF8CString((domain.isEmpty() ? host : domain.string()).convertToASCIILowercase());
++    auto& secret = *m_secret;
 +
 +    // HMAC-SHA256 (RFC 2104) of the site, keyed by the context's secret.
 +    constexpr size_t blockSize = 64;
@@ -208963,14 +209046,44 @@ index 0000000000000000000000000000000000000000..937e4db14e262ad5d3c80d8f2f4490ba
 +    outer->addBytes(std::span<const uint8_t> { outerPad });
 +    outer->addBytes(innerHash.span());
 +    auto hash = outer->computeHash();
-+    uint64_t salt = 0;
-+    for (size_t i = 0; i < sizeof(uint64_t) && i < hash.size(); ++i)
-+        salt = (salt << 8) | hash[i];
-+    // 0 means "testing" to the canvas noise (no noise), and int64_t's
-+    // maximum is the canvas's "no salt" marker.
-+    if (!salt || salt == static_cast<uint64_t>(std::numeric_limits<int64_t>::max()))
-+        salt = 1;
-+    return salt;
++    uint64_t key = 0;
++    for (size_t i = 0; i < sizeof(key); ++i)
++        key = (key << 8) | hash[i];
++    // Reserve the empty and deleted keys of HashMap.
++    return key && key != std::numeric_limits<uint64_t>::max() ? key : 1;
++}
++
++uint64_t SummitFingerprintingSalts::saltFor(const URL& url)
++{
++    ASSERT(RunLoop::isMain());
++    if (!m_secret)
++        cryptographicallyRandomValues(std::span { m_secret.emplace() });
++    auto& entry = m_salts.ensure(siteKey(url.host().toString()), [] {
++        // Independent of the lookup key so erasing a site also erases
++        // its noise. Skip both canvas sentinel values.
++        uint64_t salt;
++        do {
++            salt = cryptographicallyRandomNumber<uint64_t>();
++        } while (!salt || salt == static_cast<uint64_t>(std::numeric_limits<int64_t>::max()));
++        return Entry { salt, { } };
++    }).iterator->value;
++    entry.lastUsed = WallTime::now();
++    return entry.salt;
++}
++
++bool SummitFingerprintingSalts::forget(const String& host)
++{
++    ASSERT(RunLoop::isMain());
++    return m_secret && !host.isEmpty() && m_salts.remove(siteKey(host));
++}
++
++bool SummitFingerprintingSalts::forgetSince(WallTime since)
++{
++    ASSERT(RunLoop::isMain());
++    bool removed = m_salts.removeIf([&](auto& pair) { return pair.value.lastUsed >= since; });
++    if (m_salts.isEmpty())
++        m_secret.reset();
++    return removed;
 +}
 +
 +static ScriptTrackingPrivacyRules& scriptRules()
@@ -209006,10 +209119,10 @@ index 0000000000000000000000000000000000000000..937e4db14e262ad5d3c80d8f2f4490ba
 +} // namespace WebKit
 diff --git a/Source/WebKit/Platform/summit/SummitFingerprinting.h b/Source/WebKit/Platform/summit/SummitFingerprinting.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..24f54f9575bad428a5eaf2a131ee9bca7361daed
+index 0000000000000000000000000000000000000000..6f01db16e416bd35126dc5f27db1c2bddb944f7c
 --- /dev/null
 +++ b/Source/WebKit/Platform/summit/SummitFingerprinting.h
-@@ -0,0 +1,38 @@
+@@ -0,0 +1,43 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -209018,27 +209131,32 @@ index 0000000000000000000000000000000000000000..24f54f9575bad428a5eaf2a131ee9bca
 +
 +#include <array>
 +#include <cstdint>
++#include <optional>
 +#include <wtf/Forward.h>
++#include <wtf/HashMap.h>
++#include <wtf/WallTime.h>
 +
 +namespace WebKit {
 +
 +struct ScriptTrackingPrivacyRules;
 +
-+// Summit's fingerprinting protection (#322, #323), the parts air/OS
-+// (UIProcess/haiku) and WPE (Android, SummitFingerprintingWPE.cpp) share.
++// Owned by one website data store. Keep only session-keyed site identifiers
++// in memory, never a list of visited or forgotten host names.
++class SummitFingerprintingSalts {
++public:
++    uint64_t saltFor(const URL&);
++    bool forget(const String& host);
++    bool forgetSince(WallTime);
 +
-+// A browsing context's secret: 32 random bytes, made when the context first
-+// protects a page. The normal profile, each private session and each
-+// container have their own, so a new session reads other values.
-+using SummitFingerprintingSecret = std::array<uint8_t, 32>;
-+SummitFingerprintingSecret makeSummitFingerprintingSecret();
-+
-+// The noise salt of url's site under secret: the first 8 bytes of
-+// HMAC-SHA256(secret, site), site being the registrable domain (else the
-+// host), lower-cased. Never 0 (the canvas code's "no noise") nor INT64_MAX
-+// (its "no salt"). So the same site reads the same values in every tab of
-+// the context, and frames read with their top-level page's salt.
-+uint64_t summitFingerprintingSalt(const SummitFingerprintingSecret&, const URL&);
++private:
++    uint64_t siteKey(const String&) const;
++    struct Entry {
++        uint64_t salt;
++        WallTime lastUsed;
++    };
++    std::optional<std::array<uint8_t, 32>> m_secret;
++    HashMap<uint64_t, Entry> m_salts;
++};
 +
 +// The known-fingerprinting-scripts list (resources/fingerprinting/
 +// script-sites.txt, one site per line) as the web processes' script tracking
@@ -209050,7 +209168,7 @@ index 0000000000000000000000000000000000000000..24f54f9575bad428a5eaf2a131ee9bca
 +} // namespace WebKit
 diff --git a/Source/WebKit/Platform/summit/SummitFingerprintingWPE.cpp b/Source/WebKit/Platform/summit/SummitFingerprintingWPE.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..bdefcc8c81f3113e4d2fd6ed00968ff7824ef19e
+index 0000000000000000000000000000000000000000..a06f9ff1fb76ca9fd8ee207061ab5b1ff7624a98
 --- /dev/null
 +++ b/Source/WebKit/Platform/summit/SummitFingerprintingWPE.cpp
 @@ -0,0 +1,356 @@
@@ -209092,14 +209210,13 @@ index 0000000000000000000000000000000000000000..bdefcc8c81f3113e4d2fd6ed00968ff7
 +
 +namespace {
 +
-+// A network session's choices and secret, kept with the session object.
++// The session keeps its choices. Its website data store owns the noise salts.
 +struct SessionFingerprinting {
 +    WTF_DEPRECATED_MAKE_FAST_ALLOCATED(SessionFingerprinting);
 +public:
 +    // "*" (the default) and sites (lower-case host names, covering their
 +    // subdomains): 1 protected, 0 not.
 +    HashMap<String, int32_t> sites;
-+    std::optional<SummitFingerprintingSecret> secret;
 +    // Blend in (#472): the user agent protected pages get; empty for their
 +    // own (webkit_summit_fingerprinting_set_blend_in_user_agent).
 +    String blendInUserAgent;
@@ -209114,9 +209231,14 @@ index 0000000000000000000000000000000000000000..bdefcc8c81f3113e4d2fd6ed00968ff7
 +    return quark;
 +}
 +
++WebsiteDataStore& dataStoreForFingerprinting(WebKitNetworkSession* session)
++{
++    return webkitWebsiteDataManagerGetDataStore(webkit_network_session_get_website_data_manager(session));
++}
++
 +PAL::SessionID sessionID(WebKitNetworkSession* session)
 +{
-+    return webkitWebsiteDataManagerGetDataStore(webkit_network_session_get_website_data_manager(session)).sessionID();
++    return dataStoreForFingerprinting(session).sessionID();
 +}
 +
 +ServiceWorkerDefaultsSummit serviceWorkerDefaults(WebKitNetworkSession*, const URL& site);
@@ -209217,17 +209339,15 @@ index 0000000000000000000000000000000000000000..bdefcc8c81f3113e4d2fd6ed00968ff7
 +}
 +
 +// Gives the policies of a protected page.
-+void applyProtection(SessionFingerprinting& state, const URL& url, API::WebsitePolicies& policies)
++void applyProtection(WebKitNetworkSession* session, const SessionFingerprinting& state, const URL& url, API::WebsitePolicies& policies)
 +{
-+    if (!state.secret)
-+        state.secret = makeSummitFingerprintingSecret();
 +    // ScriptTrackingPrivacy: the scripts of known fingerprinters
 +    // (webkit_summit_fingerprinting_set_script_hosts) lose canvas, audio,
 +    // screen and the other WebKit script-tracking categories. Under
 +    // USE(SUMMIT) WebKit no longer adds it by itself.
 +    policies.setAdvancedPrivacyProtections(policies.advancedPrivacyProtections()
 +        | WebCore::AdvancedPrivacyProtections::FingerprintingProtections | WebCore::AdvancedPrivacyProtections::ScriptTrackingPrivacy);
-+    policies.setNoiseInjectionHashSalt(summitFingerprintingSalt(*state.secret, url));
++    policies.setNoiseInjectionHashSalt(dataStoreForFingerprinting(session).fingerprintingSalts().saltFor(url));
 +    // Blend in (#472, air/OS's #465): Safari's user agent on macOS
 +    // (navigator.platform and vendor follow it: NavigatorBase).
 +    if (!state.blendInUserAgent.isEmpty())
@@ -209257,7 +209377,7 @@ index 0000000000000000000000000000000000000000..bdefcc8c81f3113e4d2fd6ed00968ff7
 +    if (auto forced = forcedProtection())
 +        choices = { { "*"_s, *forced } };
 +    if (isProtected)
-+        applyProtection(*state, site, policies);
++        applyProtection(session, *state, site, policies);
 +    return { policies->advancedPrivacyProtections(), policies->noiseInjectionHashSalt(), policies->globalPrivacyControlEnabled(), policies->customUserAgent(), WTF::move(choices) };
 +}
 +
@@ -209279,7 +209399,7 @@ index 0000000000000000000000000000000000000000..bdefcc8c81f3113e4d2fd6ed00968ff7
 +        return policies;
 +    // A copy: the policies the application gave may be shared.
 +    policies = policies ? policies->copy() : page.configuration().defaultWebsitePolicies().copy();
-+    applyProtection(*state, url, *policies);
++    applyProtection(session, *state, url, *policies);
 +    return policies;
 +}
 +
@@ -209402,9 +209522,7 @@ index 0000000000000000000000000000000000000000..bdefcc8c81f3113e4d2fd6ed00968ff7
 +    auto* state = sessionFingerprinting(session, false);
 +    if (!url.protocolIsInHTTPFamily() || host.isEmpty() || !state || !protects(*state, host))
 +        return 0;
-+    if (!state->secret)
-+        state->secret = makeSummitFingerprintingSecret();
-+    return summitFingerprintingSalt(*state->secret, url);
++    return dataStoreForFingerprinting(session).fingerprintingSalts().saltFor(url);
 +}
 +
 +} // extern "C"
@@ -224436,7 +224554,7 @@ index ff634c58c8df43437fb1f675a55fc9d4bcdbe29d..9728f24805e4cbfa040811e70dfbd5d1
      }
  
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitNetworkSession.cpp b/Source/WebKit/UIProcess/API/glib/WebKitNetworkSession.cpp
-index ea4d7c3386fd6ac0d83590dbc96de78abbfa34eb..69c8a88fde6e7f455fccabac6538623e08caaf1b 100644
+index ea4d7c3386fd6ac0d83590dbc96de78abbfa34eb..b607521dba677efb8e115012120b1521e5d4e6fc 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitNetworkSession.cpp
 +++ b/Source/WebKit/UIProcess/API/glib/WebKitNetworkSession.cpp
 @@ -26,6 +26,7 @@
@@ -224639,9 +224757,9 @@ index ea4d7c3386fd6ac0d83590dbc96de78abbfa34eb..69c8a88fde6e7f455fccabac6538623e
 +    websiteDataStore->setPersistedSiteURLs(WTF::move(urls));
  }
  
-+// Forgets the names and passwords given to the sign-in questions of a site's
-+// hosts in this session. They are no website data that
-+// webkit_website_data_manager_fetch() lists.
++// Named cookie clearing on Linux and Android also forgets the session's
++// sign-ins and fingerprinting salt. Neither has to have a stored record
++// that webkit_website_data_manager_fetch() would list.
 +extern "C" WEBKIT_API void webkit_summit_network_session_forget_site_sign_ins(WebKitNetworkSession*, const char* site);
 +
 +void webkit_summit_network_session_forget_site_sign_ins(WebKitNetworkSession* session, const char* site)
@@ -224651,7 +224769,7 @@ index ea4d7c3386fd6ac0d83590dbc96de78abbfa34eb..69c8a88fde6e7f455fccabac6538623e
 +    WebsiteDataRecord record;
 +    record.add(WebsiteDataType::Credentials, WebCore::SecurityOriginData { "https"_s, String::fromUTF8(site), std::nullopt });
 +    Ref websiteDataStore = webkitWebsiteDataManagerGetDataStore(session->priv->websiteDataManager.get());
-+    websiteDataStore->removeData(WebsiteDataType::Credentials, { record }, [] { });
++    websiteDataStore->removeData({ WebsiteDataType::Credentials, WebsiteDataType::DeviceIdHashSalt }, { record }, [] { });
 +}
 +
 +#if PLATFORM(WPE)
@@ -226750,10 +226868,10 @@ index 0000000000000000000000000000000000000000..574ed16658f0c14b1aa2e63208e990b8
 +#define WEBKIT_ENGINE_VERSION_HAIKU "@WebKit_HAIKU_MAJOR_VERSION@.@WebKit_HAIKU_MINOR_VERSION@.@WebKit_HAIKU_TINY_VERSION@"
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitContext.cpp b/Source/WebKit/UIProcess/API/haiku/WebKitContext.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..1bec8afbaed73810194a928fbd5b933cc684a291
+index 0000000000000000000000000000000000000000..26b9ab1214f18f3801a879a64b344d9adb13b272
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitContext.cpp
-@@ -0,0 +1,2284 @@
+@@ -0,0 +1,2292 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -228880,6 +228998,14 @@ index 0000000000000000000000000000000000000000..1bec8afbaed73810194a928fbd5b933c
 +            for (auto& record : records) {
 +                if (names.contains(record.displayName) && websiteRecordWithoutExtensionsHaiku(record))
 +                    removable.append(WTF::move(record));
++            }
++            // A site that never wrote storage can still have a noise salt.
++            if (dataTypes.contains(WebKit::WebsiteDataType::Cookies)) {
++                for (auto& name : names) {
++                    WebKit::WebsiteDataRecord record;
++                    record.displayName = name;
++                    removable.append(WTF::move(record));
++                }
 +            }
 +            if (removable.isEmpty()) {
 +                endContainerDataOperationHaiku(context);
@@ -303406,7 +303532,7 @@ index 0000000000000000000000000000000000000000..ecd7f23b79ca6855aa3621a664087105
 +
 +#endif // USE(SUMMIT)
 diff --git a/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp b/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp
-index 1f5b1bb5183b491172c96dce1b3a683edf7b0bbb..bf4cb120a8498c98b1d981720f059f86b09ef423 100644
+index 1f5b1bb5183b491172c96dce1b3a683edf7b0bbb..cc4d73f4e9c065fb42bc77e70989e3953cc1a7ba 100644
 --- a/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp
 +++ b/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp
 @@ -25,24 +25,34 @@
@@ -303569,7 +303695,22 @@ index 1f5b1bb5183b491172c96dce1b3a683edf7b0bbb..bf4cb120a8498c98b1d981720f059f86
      networkProcess->deleteWebsiteData(m_sessionID, dataTypes, modifiedSince, activeWebProcesses(), WTF::move(completionHandler));
  }
  
-@@ -1050,7 +1115,12 @@ void WebsiteDataStore::removeData(OptionSet<WebsiteDataType> dataTypes, const Ve
+@@ -955,8 +1020,13 @@ void WebsiteDataStore::removeData(OptionSet<WebsiteDataType> dataTypes, WallTime
+ 
+     removeDataInNetworkProcess(networkProcessAccessType, dataTypes, modifiedSince, [callbackAggregator] { });
+ 
+-    if (dataTypes.contains(WebsiteDataType::DeviceIdHashSalt) || (dataTypes.contains(WebsiteDataType::Cookies)))
++    if (dataTypes.contains(WebsiteDataType::DeviceIdHashSalt) || (dataTypes.contains(WebsiteDataType::Cookies))) {
+         protect(ensureDeviceIdHashSaltStorage())->deleteDeviceIdHashSaltOriginsModifiedSince(modifiedSince, [callbackAggregator] { });
++#if USE(SUMMIT)
++        if (m_fingerprintingSalts.forgetSince(modifiedSince))
++            updateRemoteWorkerSiteDefaultsSummit(m_sessionID);
++#endif
++    }
+ 
+ #if ENABLE(ENCRYPTED_MEDIA)
+     if (dataTypes.contains(WebsiteDataType::MediaKeys) || (dataTypes.contains(WebsiteDataType::Cookies)))
+@@ -1050,7 +1120,12 @@ void WebsiteDataStore::removeData(OptionSet<WebsiteDataType> dataTypes, const Ve
                  registrableDomains.appendRange(dataRecord.resourceLoadStatisticsRegistrableDomains.begin(), dataRecord.resourceLoadStatisticsRegistrableDomains.end());
              }
  
@@ -303583,7 +303724,34 @@ index 1f5b1bb5183b491172c96dce1b3a683edf7b0bbb..bf4cb120a8498c98b1d981720f059f86
          }
      }
  
-@@ -1959,6 +2029,9 @@ void WebsiteDataStore::removeMediaKeysStorage(const String& mediaKeysStorageDire
+@@ -1063,8 +1138,25 @@ void WebsiteDataStore::removeData(OptionSet<WebsiteDataType> dataTypes, const Ve
+         }
+     }
+ 
+-    if (dataTypes.contains(WebsiteDataType::DeviceIdHashSalt) || (dataTypes.contains(WebsiteDataType::Cookies)))
++    if (dataTypes.contains(WebsiteDataType::DeviceIdHashSalt) || (dataTypes.contains(WebsiteDataType::Cookies))) {
+         protect(ensureDeviceIdHashSaltStorage())->deleteDeviceIdHashSaltForOrigins(origins, [callbackAggregator] { });
++#if USE(SUMMIT)
++        bool removed = false;
++        for (auto& record : borrowedDataRecords) {
++            // Site-only records (including cookies without any storage
++            // origins) and filtered records with no display name.
++            removed |= m_fingerprintingSalts.forget(record.displayName);
++            if (record.displayName.isEmpty()) {
++                for (auto& origin : record.origins)
++                    removed |= m_fingerprintingSalts.forget(origin.host());
++                for (auto& host : record.cookieHostNames)
++                    removed |= m_fingerprintingSalts.forget(host);
++            }
++        }
++        if (removed)
++            updateRemoteWorkerSiteDefaultsSummit(m_sessionID);
++#endif
++    }
+ 
+ #if ENABLE(ENCRYPTED_MEDIA)
+     if (dataTypes.contains(WebsiteDataType::MediaKeys) || (dataTypes.contains(WebsiteDataType::Cookies)))
+@@ -1959,6 +2051,9 @@ void WebsiteDataStore::removeMediaKeysStorage(const String& mediaKeysStorageDire
          String originDirectory = FileSystem::pathByAppendingComponent(mediaKeysStorageDirectory, originDirectoryName);
          auto mediaKeysStorageFile = computeMediaKeyFile(originDirectory);
          auto modificationTime = FileSystem::fileModificationTime(mediaKeysStorageFile.impl());
@@ -303593,7 +303761,7 @@ index 1f5b1bb5183b491172c96dce1b3a683edf7b0bbb..bf4cb120a8498c98b1d981720f059f86
          if (!modificationTime)
              continue;
  
-@@ -2297,6 +2370,30 @@ void WebsiteDataStore::askPageForLocalNetworkAccess(const LocalNetworkAccessPerm
+@@ -2297,6 +2392,30 @@ void WebsiteDataStore::askPageForLocalNetworkAccess(const LocalNetworkAccessPerm
          promptIdentifier = iterator->value.identifier;
      }
  
@@ -303624,7 +303792,7 @@ index 1f5b1bb5183b491172c96dce1b3a683edf7b0bbb..bf4cb120a8498c98b1d981720f059f86
      if (!page)
          return finishLocalNetworkAccessPrompt(key, WebCore::PermissionState::Prompt, RecordLocalNetworkAccessDecision::No);
  
-@@ -2319,6 +2416,17 @@ void WebsiteDataStore::askPageForLocalNetworkAccess(const LocalNetworkAccessPerm
+@@ -2319,6 +2438,17 @@ void WebsiteDataStore::askPageForLocalNetworkAccess(const LocalNetworkAccessPerm
  
  void WebsiteDataStore::finishLocalNetworkAccessPrompt(const LocalNetworkAccessPermissionKey& key, WebCore::PermissionState state, RecordLocalNetworkAccessDecision record)
  {
@@ -303642,7 +303810,7 @@ index 1f5b1bb5183b491172c96dce1b3a683edf7b0bbb..bf4cb120a8498c98b1d981720f059f86
      auto pending = m_pendingLocalNetworkAccessPrompts.take(key);
      if (record == RecordLocalNetworkAccessDecision::Yes)
          m_localNetworkAccessPermissions.set(key, state);
-@@ -2631,7 +2739,7 @@ void WebsiteDataStore::addSecKeyProxyStore(Ref<SecKeyProxyStore>&& store)
+@@ -2631,7 +2761,7 @@ void WebsiteDataStore::addSecKeyProxyStore(Ref<SecKeyProxyStore>&& store)
  }
  #endif
  
@@ -303651,7 +303819,7 @@ index 1f5b1bb5183b491172c96dce1b3a683edf7b0bbb..bf4cb120a8498c98b1d981720f059f86
  void WebsiteDataStore::setMockWebAuthenticationConfiguration(WebCore::MockWebAuthenticationConfiguration&& configuration)
  {
      if (RefPtr manager = dynamicDowncast<MockAuthenticatorManager>(m_authenticatorManager))
-@@ -2975,6 +3083,15 @@ bool WebsiteDataStore::shouldMakeNextNetworkProcessLaunchFailForTesting()
+@@ -2975,6 +3105,15 @@ bool WebsiteDataStore::shouldMakeNextNetworkProcessLaunchFailForTesting()
  
  bool WebsiteDataStore::showPersistentNotification(IPC::Connection* connection, const WebCore::NotificationData& notificationData)
  {
@@ -303667,7 +303835,7 @@ index 1f5b1bb5183b491172c96dce1b3a683edf7b0bbb..bf4cb120a8498c98b1d981720f059f86
      if (m_client->showNotification(notificationData))
          return true;
  
-@@ -3075,18 +3192,39 @@ void WebsiteDataStore::download(const DownloadProxy& downloadProxy, const String
+@@ -3075,18 +3214,39 @@ void WebsiteDataStore::download(const DownloadProxy& downloadProxy, const String
  #endif
  
          auto& initiatingPageURL = initiatingPage->pageLoadState().url();
@@ -303710,7 +303878,7 @@ index 1f5b1bb5183b491172c96dce1b3a683edf7b0bbb..bf4cb120a8498c98b1d981720f059f86
      protect(networkProcess())->send(Messages::NetworkProcess::DownloadRequest(m_sessionID, downloadProxy.downloadID(), updatedRequest, topOrigin, isAppBound, advancedPrivacyProtections, suggestedFilename), 0);
  }
  
-@@ -3302,6 +3440,14 @@ void WebsiteDataStore::setCookies(Vector<WebCore::Cookie>&& cookies, CompletionH
+@@ -3302,6 +3462,14 @@ void WebsiteDataStore::setCookies(Vector<WebCore::Cookie>&& cookies, CompletionH
      protect(networkProcess())->sendWithAsyncReply(Messages::WebCookieManager::SetCookie(m_sessionID, WTF::move(cookies), ++m_cookiesVersion), WTF::move(completionHandler));
  }
  
@@ -303726,10 +303894,20 @@ index 1f5b1bb5183b491172c96dce1b3a683edf7b0bbb..bf4cb120a8498c98b1d981720f059f86
  {
      protect(networkProcess())->sendWithAsyncReply(Messages::NetworkProcess::SetStorageAccessPermissionForTesting(m_sessionID, granted, webPageProxyID, WebCore::RegistrableDomain(URL(topFrame.impl())), WebCore::RegistrableDomain(URL(subFrame.impl()))), WTF::move(completionHandler));
 diff --git a/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.h b/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.h
-index eb0633911bb8fa3581c31c32e5d3f0252ce5b993..a16b55aa3b6e340e689a951bbc996b5bf9bd85c2 100644
+index eb0633911bb8fa3581c31c32e5d3f0252ce5b993..4e54e5799250fe2dd1ac87d5fa9273cdd558846c 100644
 --- a/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.h
 +++ b/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.h
-@@ -166,6 +166,12 @@ public:
+@@ -30,6 +30,9 @@
+ #include "IsolatedSiteStore.h"
+ #include "NetworkActivityTracker.h"
+ #include "NetworkSessionCreationParameters.h"
++#if USE(SUMMIT)
++#include "SummitFingerprinting.h"
++#endif
+ #include "WebDeviceOrientationAndMotionAccessController.h"
+ #include "WebFramePolicyListenerProxy.h"
+ #include "WebPageProxyIdentifier.h"
+@@ -166,6 +169,12 @@ public:
      NetworkProcessProxy& networkProcess() LIFETIME_BOUND;
      NetworkProcessProxy* networkProcessIfExists() LIFETIME_BOUND { return m_networkProcess.get(); }
      void setNetworkProcess(NetworkProcessProxy&);
@@ -303742,7 +303920,17 @@ index eb0633911bb8fa3581c31c32e5d3f0252ce5b993..a16b55aa3b6e340e689a951bbc996b5b
      
      NODELETE static WebsiteDataStore* existingDataStoreForSessionID(PAL::SessionID);
  
-@@ -380,7 +386,11 @@ public:
+@@ -345,6 +354,9 @@ public:
+ #endif
+     void allowTLSCertificateChainForLocalPCMTesting(const WebCore::CertificateInfo&);
+ 
++#if USE(SUMMIT)
++    SummitFingerprintingSalts& fingerprintingSalts() LIFETIME_BOUND { return m_fingerprintingSalts; }
++#endif
+     DeviceIdHashSaltStorage& ensureDeviceIdHashSaltStorage() LIFETIME_BOUND;
+ 
+ #if ENABLE(ENCRYPTED_MEDIA)
+@@ -380,7 +392,11 @@ public:
      void addSecKeyProxyStore(Ref<SecKeyProxyStore>&&);
  #endif
  
@@ -303755,7 +303943,7 @@ index eb0633911bb8fa3581c31c32e5d3f0252ce5b993..a16b55aa3b6e340e689a951bbc996b5b
      AuthenticatorManager& authenticatorManager() LIFETIME_BOUND { return m_authenticatorManager.get(); }
      void setMockWebAuthenticationConfiguration(WebCore::MockWebAuthenticationConfiguration&&);
  #if PLATFORM(COCOA)
-@@ -554,6 +564,9 @@ public:
+@@ -554,6 +570,9 @@ public:
  
      bool isRemovingData() const { return!!m_removeDataTaskCounter.value(); }
      uint64_t cookiesVersion() const { return m_cookiesVersion; }
@@ -303765,7 +303953,17 @@ index eb0633911bb8fa3581c31c32e5d3f0252ce5b993..a16b55aa3b6e340e689a951bbc996b5b
      void setCookies(Vector<WebCore::Cookie>&&, CompletionHandler<void()>&&);
  
      void setStorageAccessPermissionForTesting(bool, WebPageProxyIdentifier, const String& topFrameDomain, const String& subFrameDomain, CompletionHandler<void()>&&);
-@@ -693,7 +706,7 @@ private:
+@@ -650,6 +669,9 @@ private:
+     std::optional<WebsiteDataStoreConfiguration::Directories> m_resolvedDirectories WTF_GUARDED_BY_LOCK(m_resolveDirectoriesLock);
+     FileSystem::Salt m_mediaKeysStorageSalt WTF_GUARDED_BY_LOCK(m_resolveDirectoriesLock) { };
+     const Ref<const WebsiteDataStoreConfiguration> m_configuration;
++#if USE(SUMMIT)
++    SummitFingerprintingSalts m_fingerprintingSalts;
++#endif
+     const RefPtr<DeviceIdHashSaltStorage> m_deviceIdHashSaltStorage;
+ #if ENABLE(ENCRYPTED_MEDIA)
+     const RefPtr<DeviceIdHashSaltStorage> m_mediaKeysHashSaltStorage;
+@@ -693,7 +715,7 @@ private:
      Vector<Ref<SecKeyProxyStore>> m_secKeyProxyStores;
  #endif
  
@@ -303774,7 +303972,7 @@ index eb0633911bb8fa3581c31c32e5d3f0252ce5b993..a16b55aa3b6e340e689a951bbc996b5b
      Ref<AuthenticatorManager> m_authenticatorManager;
  #endif
  
-@@ -724,6 +737,9 @@ private:
+@@ -724,6 +746,9 @@ private:
  
      const RefPtr<API::HTTPCookieStore> m_cookieStore;
      RefPtr<NetworkProcessProxy> m_networkProcess;
@@ -323096,10 +323294,10 @@ index 0000000000000000000000000000000000000000..3e943dfad3de2b81fae254a8a9199959
 +}
 diff --git a/Source/WebKit/UIProcess/haiku/WebViewContextHaiku.cpp b/Source/WebKit/UIProcess/haiku/WebViewContextHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..402fc0bae041d5bd8a23f6baf1b1a2e235e1e07d
+index 0000000000000000000000000000000000000000..196c2712af498e633d1712dea7832cda51726a01
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebViewContextHaiku.cpp
-@@ -0,0 +1,956 @@
+@@ -0,0 +1,950 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -323662,11 +323860,7 @@ index 0000000000000000000000000000000000000000..402fc0bae041d5bd8a23f6baf1b1a2e2
 +    auto host = url.host().toString();
 +    if (host.isEmpty() || !fingerprintingProtectionFor(host))
 +        return std::nullopt;
-+    if (!m_fingerprintingSecret)
-+        m_fingerprintingSecret = makeSummitFingerprintingSecret();
-+    // HMAC-SHA256 of the site under this context's secret
-+    // (Platform/summit/SummitFingerprinting.cpp, shared with WPE).
-+    return summitFingerprintingSalt(*m_fingerprintingSecret, url);
++    return m_dataStore->fingerprintingSalts().saltFor(url);
 +}
 +
 +bool WebViewContextHaiku::blendsInHaiku() const
@@ -323803,10 +323997,8 @@ index 0000000000000000000000000000000000000000..402fc0bae041d5bd8a23f6baf1b1a2e2
 +        defaults.choices = { { "*"_s, isProtected } };
 +    if (!isProtected)
 +        return defaults;
-+    if (!m_fingerprintingSecret)
-+        m_fingerprintingSecret = makeSummitFingerprintingSecret();
 +    defaults.advancedPrivacyProtections = { WebCore::AdvancedPrivacyProtections::FingerprintingProtections, WebCore::AdvancedPrivacyProtections::ScriptTrackingPrivacy };
-+    defaults.noiseInjectionHashSalt = summitFingerprintingSalt(*m_fingerprintingSecret, site);
++    defaults.noiseInjectionHashSalt = m_dataStore->fingerprintingSalts().saltFor(site);
 +    // A user agent that the user chose is left alone.
 +    auto userAgent = remoteWorkerUserAgentSummit(m_dataStore->sessionID());
 +    if (blendsInHaiku() && (userAgent.isEmpty() || userAgent.contains("Haiku"_s)))
@@ -324058,10 +324250,10 @@ index 0000000000000000000000000000000000000000..402fc0bae041d5bd8a23f6baf1b1a2e2
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebViewContextHaiku.h b/Source/WebKit/UIProcess/haiku/WebViewContextHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..f99a39f73485926303b19acbaaf337ebc8590c2c
+index 0000000000000000000000000000000000000000..0d031043f30537d6453a024b44debd1e8adf5186
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebViewContextHaiku.h
-@@ -0,0 +1,200 @@
+@@ -0,0 +1,199 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -324248,7 +324440,6 @@ index 0000000000000000000000000000000000000000..f99a39f73485926303b19acbaaf337eb
 +#if USE(SUMMIT)
 +    HashMap<String, String> m_siteUserAgents;
 +#endif
-+    mutable std::optional<std::array<uint8_t, 32>> m_fingerprintingSecret;
 +    bool m_sendsGlobalPrivacyControl { false };
 +    bool m_isTorHaiku { false };
 +    std::shared_ptr<BWebKitNavigationFilter> m_navigationFilter;
