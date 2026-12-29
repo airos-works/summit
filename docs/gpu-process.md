@@ -624,6 +624,33 @@ measurement as above). In the grid check, combined allocations reported by
 `listarea` after animation grew from 98.7 to 103.5 MiB, including shared
 areas. With 360 canvases the trace showed 32 promotions.
 
+For more canvases, try `SUMMIT_CANVAS_SMALL_CPU_LAYER=2`. This lowers the
+minimum to 2,048 pixels and charges one unit per 4,096 backing pixels,
+rounded up. A web process gets 256 units. This keeps the same 4 MiB
+limit on snapshots. A canvas with an identity transform such as
+`translateZ(0)` can also use a layer it already has. A non-identity
+transform, a clip path or a change to nearest-neighbour sampling still
+prevents use of the snapshot.
+
+Open [tiny-grid.html](../tests/fixtures/gpu/tiny-grid.html) with a fresh
+log and a view at least 960 × 512 CSS pixels. With remote compositing,
+mode 2 and `SUMMIT_CANVAS_READ_LOG=1`, run
+`tools/haiku-vm/test-gpu-display.py --tiny-canvases --require-layer-budget`.
+The count should start at zero, reach 256 after animation at 50 × 50,
+then reach 64 at 128 × 128. The seven steps cover 320 canvases including
+those painted into tiles after the budget fills. Repeat with `?identity`
+for the identity transform. For a local compositor or other settings,
+omit `--require-layer-budget`. Use `?tall` for a manual scrolling check.
+
+On the Detachable with remote compositing, 240 pictures in
+[canvas-small.html](../tools/bench/pages/canvas-small.html) used 119.9% of
+one core at 57.6 fps with small layers off and 56.5% at 59.9 fps with
+mode 2. With `?count=240&hidden` the same reads and writes took 18.0% and
+18.1%. These are four seconds of web and GPU process CPU time on Iris.
+With MotionMark Images held at 240 pictures the change was 116.1% to
+95.8% and at 320 pictures, 161.0% to 135.2%. Both stayed near 60 fps
+(medians of three four-second samples).
+
 With `SUMMIT_REQUIRE_WEB_USER` set, the renderer also leaves Media Kit
 add-on discovery to the first media type query. Check the spare before
 and after `video.canPlayType("audio/mp4")`. The first query can now pay

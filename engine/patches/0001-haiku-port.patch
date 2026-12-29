@@ -50837,7 +50837,7 @@ index 8ff191742b76ebcf8ba82da106a1e989ab5101a2..1bced4d17e710220e0fd962ab9cceaa8
      undefined setStrokeColor(DOMString color, optional unrestricted float alpha);
      undefined setStrokeColor(unrestricted float grayLevel, optional unrestricted float alpha = 1);
 diff --git a/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp b/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp
-index 6af38af0e55bd9bab6f5043525c371f79b3396e5..5993091e10df55d02c529f763673d66cc37d9220 100644
+index 6af38af0e55bd9bab6f5043525c371f79b3396e5..4fe3a1d38d4a1ee82d1292d310f06a950491a932 100644
 --- a/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp
 +++ b/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp
 @@ -32,6 +32,16 @@
@@ -50936,7 +50936,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..5993091e10df55d02c529f763673d66c
      return buffer();
  }
  
-@@ -332,8 +381,102 @@ bool CanvasRenderingContext2DBase::isSurfaceBufferTransparentBlack(SurfaceBuffer
+@@ -332,8 +381,117 @@ bool CanvasRenderingContext2DBase::isSurfaceBufferTransparentBlack(SurfaceBuffer
      return !m_hasCreatedImageBuffer;
  }
  
@@ -50957,35 +50957,49 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..5993091e10df55d02c529f763673d66c
 +// Bound these separately from large read-intensive canvases. Even at
 +// the upper size bound, a full set of snapshots costs at most 4 MiB.
 +static constexpr uint8_t smallCanvasFramesForLayerSummit = 3;
-+static constexpr unsigned maximumSmallCanvasLayersSummit = 32;
-+static unsigned smallCanvasLayersSummit;
++static constexpr unsigned smallCanvasUnitPixelsSummit = 4096;
++static constexpr unsigned maximumSmallCanvasUnitsSummit = 256;
++static unsigned smallCanvasUnitsSummit;
++
++static unsigned smallCanvasLayerModeSummit()
++{
++    static const unsigned mode = [] {
++        const char* value = std::getenv("SUMMIT_CANVAS_SMALL_CPU_LAYER");
++        if (value && !std::strcmp(value, "2"))
++            return 2u;
++        return value && !std::strcmp(value, "1") ? 1u : 0u;
++    }();
++    return mode;
++}
 +
 +void CanvasRenderingContext2DBase::releaseSmallCPUDisplayLayerSummit()
 +{
-+    if (m_smallCanvasFramesSummit == smallCanvasFramesForLayerSummit) {
++    if (m_smallCanvasLayerUnitsSummit) {
 +        ASSERT(isMainThread());
-+        ASSERT(smallCanvasLayersSummit);
-+        --smallCanvasLayersSummit;
++        ASSERT(smallCanvasUnitsSummit >= m_smallCanvasLayerUnitsSummit);
++        smallCanvasUnitsSummit -= std::exchange(m_smallCanvasLayerUnitsSummit, 0);
 +    }
 +    m_smallCanvasFramesSummit = 0;
 +}
 +
 +void CanvasRenderingContext2DBase::considerSmallCPUDisplayLayerSummit()
 +{
-+    static const bool enabled = [] {
-+        const char* value = std::getenv("SUMMIT_CANVAS_SMALL_CPU_LAYER");
-+        return value && !std::strcmp(value, "1");
-+    }();
-+    if (!enabled || !useCPUDisplayLayersSummit() || m_smallCanvasFramesSummit == smallCanvasFramesForLayerSummit)
++    unsigned mode = smallCanvasLayerModeSummit();
++    if (!mode || !useCPUDisplayLayersSummit() || m_smallCanvasFramesSummit == smallCanvasFramesForLayerSummit)
 +        return;
 +    RefPtr canvas = dynamicDowncast<HTMLCanvasElement>(canvasBase());
 +    if (!canvas)
 +        return;
 +    ASSERT(isMainThread());
-+    if (smallCanvasLayersSummit >= maximumSmallCanvasLayersSummit)
++    if (smallCanvasUnitsSummit >= maximumSmallCanvasUnitsSummit)
 +        return;
 +    auto area = canvas->size().unclampedArea();
-+    if (area < 8192 || area > 32768 || area >= canvas->document().settingsValues().minimumAccelerated2DContextArea)
++    if (area < (mode == 2 ? 2048 : 8192) || area > 32768 || area >= canvas->document().settingsValues().minimumAccelerated2DContextArea)
++        return;
++    // Mode 1 keeps the original 32 slots of 32,768 pixels. Mode 2
++    // shares the same space in smaller units, up to 256 layers.
++    unsigned units = mode == 1 ? 8 : (static_cast<unsigned>(area) + smallCanvasUnitPixelsSummit - 1) / smallCanvasUnitPixelsSummit;
++    if (units > maximumSmallCanvasUnitsSummit - smallCanvasUnitsSummit)
 +        return;
 +    if (!m_buffer || m_buffer->isRemoteImageBufferProxy() || !m_buffer->hasBackend() || m_buffer->renderingMode() != RenderingMode::Unaccelerated)
 +        return;
@@ -51009,7 +51023,8 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..5993091e10df55d02c529f763673d66c
 +        m_smallCanvasFramesSummit = 0;
 +        return;
 +    }
-+    ++smallCanvasLayersSummit;
++    m_smallCanvasLayerUnitsSummit = static_cast<uint8_t>(units);
++    smallCanvasUnitsSummit += units;
 +    canvas->invalidateStyleAndLayerComposition();
 +}
 +
@@ -51039,7 +51054,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..5993091e10df55d02c529f763673d66c
      if (RefPtr buffer = this->buffer())
          return buffer->layerContentsDisplayDelegate();
      return nullptr;
-@@ -353,6 +496,9 @@ void CanvasRenderingContext2DBase::flushDeferredOperations()
+@@ -353,6 +511,9 @@ void CanvasRenderingContext2DBase::flushDeferredOperations()
      m_hasDeferredOperations = false;
      if (RefPtr buffer = this->buffer())
          buffer->flushDrawingContextAsync();
@@ -51049,7 +51064,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..5993091e10df55d02c529f763673d66c
  }
  
  bool CanvasRenderingContext2DBase::drawRecordingForPrinting(GraphicsContext& context, const FloatRect& destination)
-@@ -402,6 +548,10 @@ void CanvasRenderingContext2DBase::reset()
+@@ -402,6 +563,10 @@ void CanvasRenderingContext2DBase::reset()
  
  void CanvasRenderingContext2DBase::clearContentsFromLayer()
  {
@@ -51060,7 +51075,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..5993091e10df55d02c529f763673d66c
      if (RefPtr buffer = m_buffer)
          buffer->releaseLayerContentsDisplayDelegate();
  }
-@@ -415,6 +565,9 @@ void CanvasRenderingContext2DBase::didUpdateCanvasSizeProperties(bool sizeChange
+@@ -415,6 +580,9 @@ void CanvasRenderingContext2DBase::didUpdateCanvasSizeProperties(bool sizeChange
      for (size_t i = 0; i < restoreCount; ++i)
          restore();
      m_stateStack.first() = State();
@@ -51070,7 +51085,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..5993091e10df55d02c529f763673d66c
      m_path.clear();
      m_hasInvertibleTransform = state().transformInverse.has_value();
      m_bufferNativeImage = nullptr;
-@@ -422,6 +575,10 @@ void CanvasRenderingContext2DBase::didUpdateCanvasSizeProperties(bool sizeChange
+@@ -422,6 +590,10 @@ void CanvasRenderingContext2DBase::didUpdateCanvasSizeProperties(bool sizeChange
      m_hasDeferredOperations = false;
      clearAccumulatedDirtyRect();
      if (sizeChanged) {
@@ -51081,7 +51096,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..5993091e10df55d02c529f763673d66c
          m_hasCreatedImageBuffer = false;
          if (m_buffer) {
  #if ASSERT_ENABLED
-@@ -1625,10 +1782,79 @@ void CanvasRenderingContext2DBase::clipInternal(const Path& path, CanvasFillRule
+@@ -1625,10 +1797,79 @@ void CanvasRenderingContext2DBase::clipInternal(const Path& path, CanvasFillRule
          return;
  
      realizeSaves();
@@ -51161,7 +51176,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..5993091e10df55d02c529f763673d66c
  void CanvasRenderingContext2DBase::beginCompositeLayer()
  {
  #if !USE(CAIRO)
-@@ -1738,6 +1964,14 @@ void CanvasRenderingContext2DBase::clearRect(double x, double y, double width, d
+@@ -1738,6 +1979,14 @@ void CanvasRenderingContext2DBase::clearRect(double x, double y, double width, d
          }
          context->setCompositeOperation(CompositeOperator::SourceOver);
      }
@@ -51176,7 +51191,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..5993091e10df55d02c529f763673d66c
      context->clearRect(rect);
      if (saved)
          context->restore();
-@@ -3102,6 +3336,13 @@ void CanvasRenderingContext2DBase::willUpdateContents(GraphicsContext& context,
+@@ -3102,6 +3351,13 @@ void CanvasRenderingContext2DBase::willUpdateContents(GraphicsContext& context,
  {
      ASSERT(&context == effectiveDrawingContext());
      invalidateCachedContents(options);
@@ -51190,7 +51205,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..5993091e10df55d02c529f763673d66c
  
      m_hasDeferredOperations = true;
  
-@@ -3141,10 +3382,37 @@ void CanvasRenderingContext2DBase::willUpdateContents(GraphicsContext& context,
+@@ -3141,10 +3397,37 @@ void CanvasRenderingContext2DBase::willUpdateContents(GraphicsContext& context,
          if (context.shouldAntialias())
              dirtyRect.inflate(1);
  #if USE(COORDINATED_GRAPHICS)
@@ -51229,7 +51244,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..5993091e10df55d02c529f763673d66c
  #else
          m_dirtyRect.unite(dirtyRect);
  #endif
-@@ -3203,9 +3471,117 @@ AffineTransform CanvasRenderingContext2DBase::baseTransform() const
+@@ -3203,10 +3486,118 @@ AffineTransform CanvasRenderingContext2DBase::baseTransform() const
  
  void CanvasRenderingContext2DBase::prepareForDisplay()
  {
@@ -51245,8 +51260,8 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..5993091e10df55d02c529f763673d66c
 +    // The compositor tells of a loss too (noticeLostContextsSummit()), but only the one of a page on screen.
 +    queueContextLostStepsIfNeededSummit();
 +#endif
-+}
-+
+ }
+ 
 +#if USE(SUMMIT)
 +// https://html.spec.whatwg.org/multipage/webappapis.html#context-lost-steps
 +// In a task of its own, where the standard has it in the rendering update: a loss is found outside of one, and a
@@ -51342,12 +51357,13 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..5993091e10df55d02c529f763673d66c
 +            noticeLostContextsOfThreadSummit();
 +        });
 +    }
- }
++}
 +#endif
- 
++
  bool CanvasRenderingContext2DBase::hasDrawableContent() const
  {
-@@ -3215,6 +3591,38 @@ bool CanvasRenderingContext2DBase::hasDrawableContent() const
+     RefPtr canvas = dynamicDowncast<HTMLCanvasElement>(canvasBase());
+@@ -3215,6 +3606,48 @@ bool CanvasRenderingContext2DBase::hasDrawableContent() const
  
  bool CanvasRenderingContext2DBase::delegatesDisplay() const
  {
@@ -51377,8 +51393,18 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..5993091e10df55d02c529f763673d66c
 +        // instructions and effects that depend on page painting together
 +        // with the surrounding tiles.
 +        CheckedPtr renderer = canvas->renderBox();
-+        return renderer && renderer->style().imageRendering() == ImageRendering::Auto
-+            && !renderer->hasTransformRelatedProperty() && !renderer->hasClipPath() && !renderer->hasMask()
++        if (!renderer || renderer->style().imageRendering() != ImageRendering::Auto)
++            return false;
++        if (renderer->hasTransformRelatedProperty()) {
++            if (!smallLayer || smallCanvasLayerModeSummit() != 2)
++                return false;
++            // A translateZ(0) can already give this element a backing.
++            // Use the existing layer only for the identity transform.
++            CheckedPtr layer = renderer->layer();
++            if (!layer || !layer->isComposited() || !layer->transform() || !layer->transform()->isIdentity())
++                return false;
++        }
++        return !renderer->hasClipPath() && !renderer->hasMask()
 +            && !renderer->hasFilter() && !renderer->hasBackdropFilter() && !renderer->hasBlendMode()
 +            && !renderer->style().border().hasBorderRadius();
 +    }
@@ -51386,7 +51412,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..5993091e10df55d02c529f763673d66c
  #if !USE(SKIA)
      // FIXME: Delegate display of all accelerated 2D canvases.
      if (!hasDrawableContent())
-@@ -3387,6 +3795,9 @@ ExceptionOr<Ref<ImageData>> CanvasRenderingContext2DBase::getImageData(int sx, i
+@@ -3387,6 +3820,9 @@ ExceptionOr<Ref<ImageData>> CanvasRenderingContext2DBase::getImageData(int sx, i
              return imageData.releaseNonNull();
      }
  
@@ -51396,7 +51422,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..5993091e10df55d02c529f763673d66c
      RefPtr<ImageBuffer> buffer = protect(canvasBase())->makeRenderingResultsAvailable();
      if (!buffer)
          return ImageData::create(imageDataRect.width(), imageDataRect.height(), m_settings.colorSpace, settings);
-@@ -3629,7 +4040,19 @@ void CanvasRenderingContext2DBase::drawTextUnchecked(const TextRun& textRun, dou
+@@ -3629,7 +4065,19 @@ void CanvasRenderingContext2DBase::drawTextUnchecked(const TextRun& textRun, dou
          return fonts->getOrCreateCachedShapedText(textRun, fontCascade, 0, std::nullopt, ForTextEmphasis::No);
      }();
  
@@ -51416,7 +51442,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..5993091e10df55d02c529f763673d66c
  
      bool useMaxWidth = maxWidth && maxWidth.value() < fontWidth;
      float width = useMaxWidth ? maxWidth.value() : fontWidth;
-@@ -3670,6 +4093,21 @@ void CanvasRenderingContext2DBase::drawTextUnchecked(const TextRun& textRun, dou
+@@ -3670,6 +4118,21 @@ void CanvasRenderingContext2DBase::drawTextUnchecked(const TextRun& textRun, dou
      }
  
      auto drawText = [&](GraphicsContext& context, const FloatPoint& point) {
@@ -51438,7 +51464,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..5993091e10df55d02c529f763673d66c
          if (cachedShapedText) {
              const auto& glyphBuffer = cachedShapedText->textShapingResult.glyphBuffer;
              if (!cachedShapedText->textShapingResult.glyphBuffer.isEmpty()) {
-@@ -3849,6 +4287,33 @@ Ref<TextMetrics> CanvasRenderingContext2DBase::measureTextInternal(const TextRun
+@@ -3849,6 +4312,33 @@ Ref<TextMetrics> CanvasRenderingContext2DBase::measureTextInternal(const TextRun
      metrics->setActualBoundingBoxLeft(glyphOverflow.left - offset.x());
      metrics->setActualBoundingBoxRight(fontWidth + glyphOverflow.right + offset.x());
  
@@ -51472,7 +51498,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..5993091e10df55d02c529f763673d66c
      return metrics;
  }
  
-@@ -4234,6 +4699,11 @@ bool CanvasRenderingContext2DBase::ensureBackingStore()
+@@ -4234,6 +4724,11 @@ bool CanvasRenderingContext2DBase::ensureBackingStore()
  {
      if (m_hasCreatedImageBuffer)
          return true;
@@ -51484,7 +51510,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..5993091e10df55d02c529f763673d66c
      RefPtr buffer = allocateImageBuffer();
      if (!buffer)
          return false;
-@@ -4267,6 +4737,102 @@ ImageBuffer* CanvasRenderingContext2DBase::buffer() const
+@@ -4267,6 +4762,102 @@ ImageBuffer* CanvasRenderingContext2DBase::buffer() const
      return nullptr;
  }
  
@@ -51587,7 +51613,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..5993091e10df55d02c529f763673d66c
  RefPtr<ImageBuffer> CanvasRenderingContext2DBase::allocateImageBuffer() const
  {
      if (!protect(canvasBase())->validateArea())
-@@ -4275,6 +4841,10 @@ RefPtr<ImageBuffer> CanvasRenderingContext2DBase::allocateImageBuffer() const
+@@ -4275,6 +4866,10 @@ RefPtr<ImageBuffer> CanvasRenderingContext2DBase::allocateImageBuffer() const
      if (!scriptExecutionContext)
          return nullptr;
      RenderingMode renderingMode = !willReadFrequently() && protect(canvasBase())->shouldAccelerate() ? RenderingMode::Accelerated : RenderingMode::Unaccelerated;
@@ -51599,7 +51625,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..5993091e10df55d02c529f763673d66c
          renderingMode = *renderingModeForTesting;
      return ImageBuffer::create(canvasBase().size(), renderingMode, RenderingPurpose::Canvas, 1, colorSpace(), pixelFormat(), scriptExecutionContext->graphicsClient());
 diff --git a/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.h b/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.h
-index 6408c69b79e7386736df0fbaf49cd4bd8d069d13..d71ab0908ad393ee20a6eb2231ff0bc7feb72271 100644
+index 6408c69b79e7386736df0fbaf49cd4bd8d069d13..7ce828da1aa8cf34c8bc37d52b7582fabb59d52a 100644
 --- a/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.h
 +++ b/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.h
 @@ -54,6 +54,7 @@
@@ -51677,7 +51703,7 @@ index 6408c69b79e7386736df0fbaf49cd4bd8d069d13..d71ab0908ad393ee20a6eb2231ff0bc7
      void realizeSaves();
      State& modifiableState() LIFETIME_BOUND { ASSERT(!m_unrealizedSaveCount || m_stateStack.size() >= MaxSaveCount); return m_stateStack.last(); }
  
-@@ -620,6 +658,34 @@ private:
+@@ -620,6 +658,35 @@ private:
      const CanvasRenderingContext2DSettings m_settings;
      bool m_hasDeferredOperations { false };
      mutable bool m_hasCreatedImageBuffer { false };
@@ -51688,6 +51714,7 @@ index 6408c69b79e7386736df0fbaf49cd4bd8d069d13..d71ab0908ad393ee20a6eb2231ff0bc7
 +    void releaseSmallCPUDisplayLayerSummit();
 +    MonotonicTime m_lastSmallCanvasFrameSummit;
 +    uint8_t m_smallCanvasFramesSummit { 0 };
++    uint8_t m_smallCanvasLayerUnitsSummit { 0 };
 +    RefPtr<GraphicsLayerContentsDisplayDelegate> m_cpuDisplayDelegateSummit;
 +#endif
 +    static void noticeLostContextsOfThreadSummit();

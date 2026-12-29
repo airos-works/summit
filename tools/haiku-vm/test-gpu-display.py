@@ -51,6 +51,11 @@ For --webgl-frames, open tests/fixtures/gpu/webgl-frames.html in a fresh
 window at least 480 by 303. Both WebGL frame fixtures require WebGL 2.
 For --require-shared-texture, also set SUMMIT_GPU_DISPLAY_TRACE=1,
 SUMMIT_GPU_PROCESS_COMPOSITING=1 and SUMMIT_WEBGL_SHARED_IMAGE=1.
+For --tiny-canvases, use tests/fixtures/gpu/tiny-grid.html (optionally
+with ?identity) and a view at least 960 by 512 CSS pixels. To check the
+layer limit add --require-layer-budget, SUMMIT_GPU_PROCESS_COMPOSITING=1,
+SUMMIT_CANVAS_SMALL_CPU_LAYER=2 and SUMMIT_CANVAS_READ_LOG=1.
+
 For --small-canvas, open tests/fixtures/gpu/small-grid.html with
 SUMMIT_CANVAS_SMALL_CPU_LAYER=1 and SUMMIT_CANVAS_READ_LOG=1. Make the
 view at least 920 by 520 CSS pixels.
@@ -109,6 +114,8 @@ def check(options):
         fixture = 'webgl-color-grid.html'
     elif options.webgl_packing:
         fixture = 'webgl-packing.html'
+    elif options.tiny_canvases:
+        fixture = 'tiny-grid.html'
     elif options.small_canvas:
         fixture = 'small-grid.html'
     elif options.readback_rects:
@@ -358,6 +365,26 @@ def check(options):
                 raise SystemExit('Missing the single-pass WebGL bitmap conversion')
         print(f"Web process {page['webProcess']} displayed all three alpha modes and kept the pack state")
         return
+    if options.tiny_canvases:
+        page = wait_for('Tiny 0', None)
+        if page['view']['width'] < 960 or page['view']['height'] < 512:
+            raise SystemExit('Use a viewport at least 960 by 512 CSS pixels')
+        positions = [(44 * (i % 20) + 20, 32 * (i // 20) + 14) for i in range(320)]
+        palette = [red, green, blue, yellow]
+        for phase in range(7):
+            current = wait_for(f'Tiny {phase}', [palette[(i + phase) % 4] for i in range(320)])
+            if page['id'] != current['id'] or page['webProcess'] != current['webProcess']:
+                raise SystemExit('The tab or web process changed')
+            if options.require_layer_budget and phase in (0, 1, 4):
+                size, wanted = {0: (50, 0), 1: (50, 256), 4: (128, 64)}[phase]
+                marker = f'a CPU canvas of {size} x {size} has its own layer'
+                count = text_of(call('logs', filter=marker, limit=1000)).count(marker)
+                if count != wanted:
+                    raise SystemExit(f'Expected {wanted} layers at {size} by {size}, saw {count}')
+            if phase < 6:
+                call('evaluate', tab=page['id'], expression='document.querySelector("button").click()')
+        print(f"Web process {page['webProcess']} displayed seven updates to 320 canvases")
+        return
     if options.small_canvas:
         positions = [(154 * (i % 6) + x, 104 * (i // 6) + 48)
                      for i in range(30) for x in (24, 75, 126)]
@@ -574,6 +601,8 @@ if __name__ == '__main__':
                        help='check transparent WebGL pixels with fractional scaling')
     group.add_argument('--webgl-packing', action='store_true',
                        help='check WebGL display orientation, alpha and pixel pack state')
+    group.add_argument('--tiny-canvases', action='store_true',
+                       help='check 320 canvases through resizes and changes of style')
     group.add_argument('--small-canvas', action='store_true',
                        help='check layer promotion on a page of small animated canvases')
     group.add_argument('--readback-rects', action='store_true',
@@ -602,11 +631,15 @@ if __name__ == '__main__':
                         help='with --readback-rects, require GL to read directly into shared rows')
     parser.add_argument('--require-combined-upload', action='store_true',
                         help='with --tile-edges, require one upload for a tile and its edges')
+    parser.add_argument('--require-layer-budget', action='store_true',
+                        help='with --tiny-canvases, require the expected layer counts')
     options = parser.parse_args()
     if options.require_strided_read and not options.readback_rects:
         parser.error('--require-strided-read needs --readback-rects')
     if options.require_combined_upload and not options.tile_edges:
         parser.error('--require-combined-upload needs --tile-edges')
+    if options.require_layer_budget and not options.tiny_canvases:
+        parser.error('--require-layer-budget needs --tiny-canvases')
     if options.after_gpu_restart and not (options.webgl_retained or options.webgpu_frames or options.worker_gpu):
         parser.error('--after-gpu-restart needs --webgl-retained, --webgpu-frames or --worker-gpu')
     if options.require_webgpu_identifier and not options.webgpu_frames:
