@@ -356,13 +356,8 @@ std::wstring Window::notice() const
     if (!app.unprotected.empty() && !app.unprotectedClosed) return app.unprotected;
     const auto& key = current->drmKeySystem;
     if (key.empty() || key == "-") return {};
-    auto system = key.starts_with("com.widevine") ? std::string("Widevine")
-        : key.starts_with("com.apple.fps") ? std::string("FairPlay")
-        : key.starts_with("com.microsoft.playready") || key.starts_with("com.youtube.playready") ? std::string("PlayReady")
-        : DisplayText(key, 60);
     auto host = AddressHost(current->record.url);
-    return wide((host.empty() ? std::string("This site") : DisplayText(host, 80)) + " wants to play protected video ("
-        + system + " DRM). Summit for Windows can’t play DRM-protected video, so it won’t play here.");
+    return protectedMediaNotice(*this, host.empty() ? "This site" : DisplayText(host, 80), key);
 }
 
 std::optional<TranslationNotice> Window::translationNotice() const

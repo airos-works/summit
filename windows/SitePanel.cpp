@@ -466,6 +466,7 @@ std::wstring sitePermissionLabel(const std::string& permission)
     if (permission == "storage-access") return L"Cross-site cookies";
     if (permission == "local-network") return L"Local network devices";
     if (permission == "loopback-network") return L"Programs on this computer";
+    if (permission == "protected-media") return L"Protected video and audio";
     if (permission == "autoplay") return L"Media that play by themselves";
     if (permission.starts_with("opens:")) return L"Open " + wide(permission.substr(6)) + L": links in other applications";
     auto text = wide(permission);

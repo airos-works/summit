@@ -17,6 +17,8 @@ struct SharedPicture {
     uint64_t handle { 0 };
     int width { 0 };
     int height { 0 };
+    // Protected video: the id is one of ProtectedVideosWin's, with no handle.
+    bool isProtected { false };
 };
 
 // Pictures that never leave the GPU. The video processor converts a D3D11VA

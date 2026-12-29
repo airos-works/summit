@@ -115,8 +115,11 @@ when the proxy or the network changes (`engine/windows/connections.patch`,
   session of their own that ends with the last Tor window. The **Tor** button
   beside the tabs shows the connection and has **New Tor circuits**, **End
   Tor session** and the bridges. Onion addresses open only in Tor windows.
-* A page that asks for Widevine, PlayReady or FairPlay gets a notice that
-  Summit for Windows can't play DRM-protected video ([details](encrypted-media.md#windows-608)).
+* Protected video plays with [Windows' own PlayReady](windows-playready.md),
+  once you allow it for the site, where the service offers PlayReady to
+  Summit. A page that asks for Widevine or FairPlay gets a notice that
+  Summit for Windows doesn't have them. Tor windows, and windows behind a
+  proxy, play no protected video.
 * A page can ask for your camera, microphone or screen and make WebRTC
   calls ([details](webrtc.md#windows-606)). Summit asks first, and you can
   remember the answer for the site, except in private windows. A screen or
@@ -149,7 +152,7 @@ This is a native Win32 shell around the same pinned WebKit revision as the
 other Summit builds. It shares profile handling, address parsing, search,
 history, bookmarks, filter lists, update verification and other browser
 logic in [src/core](../src/core). Features in the main README describe the
-other ports too. Protected video requiring a DRM module is unavailable in
+other ports too. Protected video requiring Widevine or FairPlay is unavailable in
 this preview. [WebCodecs](webcodecs.md) and [MediaRecorder](webrtc.md#mediarecorder)
 write H.264 with Windows' own encoder, and MediaRecorder AAC too.
 

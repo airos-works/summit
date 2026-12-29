@@ -84,9 +84,13 @@ struct Tab;
 // name it was given, a pin's own name, or its page's title.
 std::wstring label(const Tab&);
 bool update(HWND, bool automatic);
-// The page-world scripts every window's pages get (#608: protected video).
+// The page-world scripts every window's pages get.
 enum class PageKind;
 void installPageScripts(WKUserContentControllerRef, PageKind);
+void removeProtectedStores(); // of private windows (ProtectedMedia.cpp)
+// Why a site's protected video may not play here (ProtectedMedia.cpp).
+struct Window;
+std::wstring protectedMediaNotice(const Window&, const std::string& site, const std::string& keySystem);
 // Summit.exe --prepare-blocker (Setup, #599): compiles this version's default
 // filter lists for new profiles.
 bool prepareBlocker();
@@ -442,12 +446,13 @@ struct Tab {
     void fail(WKErrorRef);
     // The texts of LoadErrors.cpp in the page's place.
     void showFailure();
-    void configureDialogs(WKPageUIClientV13&);
+    void configureDialogs(WKPageUIClientV16&);
     void configureMenu();
     // Capture.cpp (#606).
-    void configureCapture(WKPageUIClientV13&);
-    void configureStorageAccess(WKPageUIClientV13&);
-    void configureSiteQuestions(WKPageUIClientV13&); // notifications (#942)
+    void configureCapture(WKPageUIClientV16&);
+    void configureStorageAccess(WKPageUIClientV16&);
+    void configureProtectedMedia(WKPageUIClientV16&); // #1059
+    void configureSiteQuestions(WKPageUIClientV16&); // notifications (#942)
     uint32_t captureKinds() const;
     std::wstring captureNotice() const;
     void stopCapture();
@@ -1577,7 +1582,7 @@ std::wstring siteIconFile(const std::string& url);
 bool savePicture(HICON, HBITMAP, const std::wstring& path);
 void endWebNotifications();
 void endLocation();
-void configureLocation(WKPageUIClientV13&);
+void configureLocation(WKPageUIClientV16&);
 void startIcons(const fs::path& directory);
 void forgetIcons();
 void forgetPrivateIcons();

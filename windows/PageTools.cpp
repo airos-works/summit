@@ -113,10 +113,11 @@ void PageTools::install(WKUserContentControllerRef ref, PageKind kind)
         std::ranges::fill(known->on, false);
         known->tweaked.clear();
     }
-    const auto page = StandInsForPages(false, true, true, known->channel).page;
+    // The engine has encrypted media of its own and reports what it refuses. In
+    // a Tor window pages find no such functions, as in Tor Browser.
+    const auto page = StandInsForPages(false, false, true, known->channel).page;
     WKUserContentControllerAddUserScript(ref, adopt(WKUserScriptCreateWithSource(text(page.c_str()).get(), kWKInjectAtDocumentStart, false)).get());
     setWorldScript(ref, kPageWorld, "summitPip", {}, PictureInPicture::message);
-    setWorldScript(ref, kPageWorld, "summitDrm", {}, protectedMedia);
     setWorldScript(ref, kPageWorld, autopip::kHandlerName, {}, message, &scripts[Pictures]);
     standIns(*known);
     update(*known, again);
@@ -126,7 +127,7 @@ void PageTools::install(WKUserContentControllerRef ref, PageKind kind)
 // The page scripts of kPageWorld. Its handlers stay, for the open pages.
 void PageTools::standIns(const Controller& controller)
 {
-    setWorldScript(controller.ref, kPageWorld, "summitPage", StandInsForPages(false, true, true, controller.channel).browser + (controller.on[Pictures] ? autopip::kScript : ""),
+    setWorldScript(controller.ref, kPageWorld, "summitPage", StandInsForPages(false, false, true, controller.channel).browser + (controller.on[Pictures] ? autopip::kScript : ""),
         [](WKScriptMessageRef, WKCompletionListenerRef listener, const void*) { if (listener) WKCompletionListenerComplete(listener, text("").get()); });
 }
 

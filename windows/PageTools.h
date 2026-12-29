@@ -23,7 +23,6 @@ bool runInWorld(WKPageRef, WKFrameInfoRef, const char* world, const std::string&
 // protected media (StandInsForPages in ui/PageScripts.h), with automatic
 // Picture in Picture. The page has the APIs only, no name of Summit's (#789).
 inline constexpr const char* kPageWorld = autopip::kWorldName;
-void protectedMedia(WKScriptMessageRef, WKCompletionListenerRef, const void*); // Browser.cpp
 
 // The browser's own tools for pages: the toolbar that goes while scrolling
 // (#732), the Search button at selected text (#720), dark pages (#739) and

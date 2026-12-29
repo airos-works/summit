@@ -212,31 +212,6 @@ bool update(HWND window, bool automatic)
     return true;
 }
 
-// Protected video (#608): the engine has no EME and no CDM, so the page
-// script answers like a browser without the key system. A page that asks
-// for Widevine, PlayReady or FairPlay gets a notice that says why its
-// video won't play, where the site's own message is often a format error.
-void protectedMedia(WKScriptMessageRef message, WKCompletionListenerRef listener, const void*)
-{
-    if (listener) WKCompletionListenerComplete(listener, adopt(WKStringCreateWithUTF8CString("")).get());
-    auto frame = WKScriptMessageGetFrameInfo(message);
-    auto page = frame ? WKFrameInfoGetPage(frame) : nullptr;
-    auto body = WKScriptMessageGetBody(message);
-    if (!application || !page || !body || WKGetTypeID(body) != WKStringGetTypeID()) return;
-    auto text = static_cast<WKStringRef>(body);
-    if (WKStringGetLength(text) > 512) return;
-    auto json = nlohmann::json::parse(utf8(string(text)), nullptr, false);
-    auto keySystem = json.is_object() && json["keySystem"].is_string() ? json["keySystem"].get<std::string>() : std::string();
-    if (keySystem.empty() || keySystem.size() >= 200) return;
-    for (auto& window : application->windows)
-        for (auto& tab : window->tabs)
-            if (tab->page == page && tab->drmKeySystem.empty()) {
-                tab->drmKeySystem = keySystem;
-                window->noticeChanged(*tab);
-                return;
-            }
-}
-
 void installPageScripts(WKUserContentControllerRef controller, PageKind kind)
 {
     Window::installUndoKeys(controller);
@@ -352,6 +327,7 @@ Application::Application()
     for (OwnPage* page : { static_cast<OwnPage*>(readingList.get()), static_cast<OwnPage*>(offlineCopies.get()), static_cast<OwnPage*>(privacyReport.get()), static_cast<OwnPage*>(feeds.get()) }) bookmarkPages->add(*page);
     takeProxy();
     watchProxy();
+    removeProtectedStores();
     startBlocker();
     startSiteWarnings();
     loadOffTheRecordSites();
@@ -480,6 +456,9 @@ Owned<WKPageConfigurationRef> Application::configuration(bool privateMode, bool 
         // Hardened mode for every page and its workers, as on air/OS (#456): no
         // JIT, WebAssembly, WebGL, WebGPU or service workers.
         WKPreferencesSetBoolValueForKeyForTesting(torPreferences.get(), true, wkString(L"ForceLockdownMode").get());
+        // PlayReady gives a site an identifier, and Windows may connect
+        // for it outside tor (#1059).
+        WKPreferencesSetBoolValueForKeyForTesting(torPreferences.get(), false, wkString(L"EncryptedMediaAPIEnabled").get());
         // Another program would get the page's address (#816).
         for (auto key : { L"WebShareEnabled", L"WebShareFileAPIEnabled" })
             WKPreferencesSetBoolValueForKeyForTesting(torPreferences.get(), false, wkString(key).get());

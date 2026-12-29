@@ -14,6 +14,8 @@
 #include <WebCore/TextureMapperPlatformLayer.h>
 #endif
 
+struct ID3D11Device;
+
 namespace WebCore {
 
 // A video's pictures on their way to the compositor. The player owns one in
@@ -66,6 +68,9 @@ private:
     // Newest last.
     Vector<std::unique_ptr<Texture>, 3> m_textures;
 };
+
+// The device ANGLE draws with, or null.
+ID3D11Device* compositorDeviceWin();
 
 // Gives back what the compositor no longer uses. On the compositor's thread.
 WEBCORE_EXPORT void releaseCompositorMemoryWin();

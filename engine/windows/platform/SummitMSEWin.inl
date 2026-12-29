@@ -49,6 +49,10 @@ public:
     }
     void flush() { m_queue.flush(); m_timer.wake(); }
     void setEndOfStream() { m_queue.setEndOfStream(); }
+#if ENABLE(ENCRYPTED_MEDIA)
+    bool waitingForKey() const { return m_queue.waitingForKey(); }
+    bool decryptionFailed() const { return m_queue.decryptionFailed(); }
+#endif
 
 protected:
     bool current(unsigned generation) const

@@ -344,8 +344,8 @@ void Tab::connect()
     };
     WKPageSetPageNavigationClient(page, &nav.base);
 
-    WKPageUIClientV13 ui {};
-    ui.base = { 13, this };
+    WKPageUIClientV16 ui {};
+    ui.base = { 16, this };
     ui.close = [](WKPageRef, const void* info) {
         PostMessageW(from(info).window.hwnd, closePage, 0, reinterpret_cast<LPARAM>(info));
     };
@@ -390,6 +390,7 @@ void Tab::connect()
     };
     configureDialogs(ui);
     configureCapture(ui);
+    configureProtectedMedia(ui);
     configureStorageAccess(ui);
     configureSiteQuestions(ui);
     WKPageSetPageUIClient(page, &ui.base);

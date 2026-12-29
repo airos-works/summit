@@ -89,7 +89,7 @@ void openPanel(HWND parent, bool ownLists, const std::string& url, WKOpenPanelPa
 }
 }
 
-void Tab::configureDialogs(WKPageUIClientV13& ui)
+void Tab::configureDialogs(WKPageUIClientV16& ui)
 {
     ui.runJavaScriptAlert = [](WKPageRef, WKStringRef text, WKFrameRef, WKSecurityOriginRef origin,
         WKPageRunJavaScriptAlertResultListenerRef listener, const void* info) {

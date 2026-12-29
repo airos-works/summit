@@ -160,7 +160,7 @@ void endLocation()
     manager = nullptr;
 }
 
-void configureLocation(WKPageUIClientV13& ui)
+void configureLocation(WKPageUIClientV16& ui)
 {
     ui.decidePolicyForGeolocationPermissionRequest = [](WKPageRef, WKFrameRef, WKSecurityOriginRef from, WKGeolocationPermissionRequestRef request, const void* info) {
         auto& tab = *static_cast<Tab*>(const_cast<void*>(info));

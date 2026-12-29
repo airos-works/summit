@@ -73,7 +73,7 @@ SharedVideoLayerWin::~SharedVideoLayerWin()
 }
 
 // The device ANGLE draws with, if it draws with Direct3D 11.
-static ID3D11Device* compositorDevice()
+ID3D11Device* compositorDeviceWin()
 {
     static ID3D11Device* device = []() -> ID3D11Device* {
         auto queryDisplay = function<PFNEGLQUERYDISPLAYATTRIBEXTPROC>("eglQueryDisplayAttribEXT");
@@ -90,7 +90,7 @@ static ID3D11Device* compositorDevice()
 
 void releaseCompositorMemoryWin()
 {
-    auto* device = compositorDevice();
+    auto* device = compositorDeviceWin();
     if (!device)
         return;
     // Direct3D destroys what was let go of at its next flush, which with
@@ -108,7 +108,7 @@ std::unique_ptr<SharedVideoLayerWin::Texture> SharedVideoLayerWin::open(const Su
 {
     static auto createImage = function<PFNEGLCREATEIMAGEKHRPROC>("eglCreateImageKHR");
     static auto imageTarget = function<PFNGLEGLIMAGETARGETTEXTURE2DOESPROC>("glEGLImageTargetTexture2DOES");
-    auto* device = compositorDevice();
+    auto* device = compositorDeviceWin();
     if (!device || !createImage || !imageTarget)
         return nullptr;
     auto result = makeUnique<Texture>();

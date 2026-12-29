@@ -367,7 +367,7 @@ void refuseNotifications(WKNotificationPermissionRequestRef request, int64_t id,
 }
 }
 
-void Tab::configureSiteQuestions(WKPageUIClientV13& ui)
+void Tab::configureSiteQuestions(WKPageUIClientV16& ui)
 {
     configureLocation(ui);
     ui.decidePolicyForNotificationPermissionRequest = [](WKPageRef, WKSecurityOriginRef from, WKNotificationPermissionRequestRef request, const void* info) {

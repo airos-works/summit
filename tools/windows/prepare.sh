@@ -94,6 +94,7 @@ git -C "$checkout" apply "$repo/engine/windows/screen-sound.patch"
 git -C "$checkout" apply "$repo/engine/windows/auto-proxy.patch"
 git -C "$checkout" apply "$repo/engine/windows/call-trust.patch"
 git -C "$checkout" apply "$repo/engine/windows/touch-events.patch"
+git -C "$checkout" apply "$repo/engine/windows/protected-video.patch"
 
 mkdir -p "$src"
 touch "$root/.summit-windows-source"
