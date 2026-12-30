@@ -93954,7 +93954,7 @@ index 0000000000000000000000000000000000000000..77289f74b34c5d6b8502f739b918054d
 +#endif
 diff --git a/Source/WebCore/platform/graphics/haiku/CoordinatedPlatformLayerBufferPlanesHaiku.h b/Source/WebCore/platform/graphics/haiku/CoordinatedPlatformLayerBufferPlanesHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..b68edc43ce58eeff9c2d0ed442b34410df546062
+index 0000000000000000000000000000000000000000..b56a53996250864c439648116fdb4ceb13de3e6c
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/CoordinatedPlatformLayerBufferPlanesHaiku.h
 @@ -0,0 +1,99 @@
@@ -94030,7 +94030,7 @@ index 0000000000000000000000000000000000000000..b68edc43ce58eeff9c2d0ed442b34410
 +        if (!m_planes)
 +            return std::nullopt;
 +        auto* bytes = static_cast<const uint8_t*>(m_planes->data());
-+        VideoPlanesHaiku picture { m_size, m_layout.nv12, m_layout.bt709(), { } };
++        VideoPlanesHaiku picture { m_size, m_layout.nv12, m_layout.bt709(), { }, m_layout.signal.fullRange };
 +        picture.planes[0] = { bytes, m_layout.lumaRowBytes };
 +        for (unsigned plane = 1; plane < picture.planeCount(); ++plane)
 +            picture.planes[plane] = { bytes + m_layout.chromaOffset(plane), m_layout.chromaRowBytes() };
@@ -102622,10 +102622,10 @@ index 0000000000000000000000000000000000000000..c87bc8c087edd855e17a9d94d145ab2b
 +} // namespace SummitMPEGTS
 diff --git a/Source/WebCore/platform/graphics/haiku/MediaDecoderSelectionHaiku.cpp b/Source/WebCore/platform/graphics/haiku/MediaDecoderSelectionHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..18bc5502634d1ab58ad3f99376c0a062f6912bcd
+index 0000000000000000000000000000000000000000..374ea3d7f05426065215a6ded65c056485f99b06
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/MediaDecoderSelectionHaiku.cpp
-@@ -0,0 +1,1444 @@
+@@ -0,0 +1,1305 @@
 +/*
 + * Copyright (C) 2026 Haiku, Inc. All rights reserved.
 + *
@@ -102683,139 +102683,6 @@ index 0000000000000000000000000000000000000000..18bc5502634d1ab58ad3f99376c0a062
 +namespace WebCore {
 +
 +namespace {
-+
-+// Reads the bits of a NAL unit's payload, with its emulation prevention bytes
-+// (00 00 03) already removed.
-+class BitReader {
-+public:
-+    explicit BitReader(std::vector<uint8_t>&& bytes)
-+        : m_bytes(std::move(bytes))
-+    {
-+    }
-+
-+    bool failed() const { return m_failed; }
-+
-+    unsigned bit()
-+    {
-+        if (m_position >= m_bytes.size() * 8) {
-+            m_failed = true;
-+            return 0;
-+        }
-+        unsigned value = (m_bytes[m_position / 8] >> (7 - m_position % 8)) & 1;
-+        ++m_position;
-+        return value;
-+    }
-+
-+    unsigned bits(unsigned count)
-+    {
-+        unsigned value = 0;
-+        while (count--)
-+            value = (value << 1) | bit();
-+        return value;
-+    }
-+
-+    // Exp-Golomb, ue(v).
-+    unsigned unsignedGolomb()
-+    {
-+        unsigned zeros = 0;
-+        while (!bit()) {
-+            if (m_failed || ++zeros > 31) {
-+                m_failed = true;
-+                return 0;
-+            }
-+        }
-+        return (1u << zeros) - 1 + bits(zeros);
-+    }
-+
-+    int signedGolomb()
-+    {
-+        unsigned value = unsignedGolomb();
-+        return value & 1 ? static_cast<int>((value + 1) / 2) : -static_cast<int>(value / 2);
-+    }
-+
-+private:
-+    std::vector<uint8_t> m_bytes;
-+    size_t m_position { 0 };
-+    bool m_failed { false };
-+};
-+
-+bool skipScalingList(BitReader& reader, unsigned size)
-+{
-+    int lastScale = 8;
-+    int nextScale = 8;
-+    for (unsigned i = 0; i < size && !reader.failed(); ++i) {
-+        if (nextScale) {
-+            int delta = reader.signedGolomb();
-+            // delta_scale is se(v), constrained to [-128, 127]. Check it
-+            // before addition: a malformed Golomb value can reach INT_MAX.
-+            if (delta < -128 || delta > 127)
-+                return false;
-+            nextScale = (lastScale + delta + 256) % 256;
-+        }
-+        lastScale = nextScale ? nextScale : lastScale;
-+    }
-+    return !reader.failed();
-+}
-+
-+// Section 7.3.2.1.1 of ITU-T H.264, as far as frame_mbs_only_flag.
-+std::optional<H264SequenceInfoHaiku> sequenceInfoFromSPS(std::span<const uint8_t> nal)
-+{
-+    if (nal.size() < 4 || (nal[0] & 0x1f) != 7)
-+        return std::nullopt;
-+    std::vector<uint8_t> payload;
-+    payload.reserve(nal.size());
-+    unsigned zeros = 0;
-+    for (size_t i = 1; i < nal.size(); ++i) {
-+        if (zeros >= 2 && nal[i] == 3) {
-+            zeros = 0;
-+            continue;
-+        }
-+        zeros = nal[i] ? 0 : zeros + 1;
-+        payload.push_back(nal[i]);
-+    }
-+    BitReader reader(std::move(payload));
-+    H264SequenceInfoHaiku info;
-+    info.profile = reader.bits(8);
-+    reader.bits(16); // constraint flags, level
-+    reader.unsignedGolomb(); // seq_parameter_set_id
-+    static constexpr unsigned highProfiles[] = { 100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135 };
-+    if (std::find(std::begin(highProfiles), std::end(highProfiles), info.profile) != std::end(highProfiles)) {
-+        info.chromaFormat = reader.unsignedGolomb();
-+        if (info.chromaFormat == 3)
-+            reader.bit(); // separate_colour_plane_flag
-+        info.bitDepthLuma = 8 + reader.unsignedGolomb();
-+        info.bitDepthChroma = 8 + reader.unsignedGolomb();
-+        reader.bit(); // qpprime_y_zero_transform_bypass_flag
-+        if (reader.bit()) { // seq_scaling_matrix_present_flag
-+            for (unsigned i = 0; i < (info.chromaFormat == 3 ? 12u : 8u); ++i) {
-+                if (reader.bit() && !skipScalingList(reader, i < 6 ? 16 : 64))
-+                    return std::nullopt;
-+            }
-+        }
-+    }
-+    reader.unsignedGolomb(); // log2_max_frame_num_minus4
-+    unsigned pictureOrderCountType = reader.unsignedGolomb();
-+    if (!pictureOrderCountType)
-+        reader.unsignedGolomb(); // log2_max_pic_order_cnt_lsb_minus4
-+    else if (pictureOrderCountType == 1) {
-+        reader.bit(); // delta_pic_order_always_zero_flag
-+        reader.signedGolomb(); // offset_for_non_ref_pic
-+        reader.signedGolomb(); // offset_for_top_to_bottom_field
-+        unsigned cycle = reader.unsignedGolomb();
-+        if (cycle > 255)
-+            return std::nullopt;
-+        for (unsigned i = 0; i < cycle; ++i)
-+            reader.signedGolomb();
-+    }
-+    info.maxReferenceFrames = reader.unsignedGolomb();
-+    reader.bit(); // gaps_in_frame_num_value_allowed_flag
-+    reader.unsignedGolomb(); // pic_width_in_mbs_minus1
-+    reader.unsignedGolomb(); // pic_height_in_map_units_minus1
-+    info.frameMbsOnly = reader.bit();
-+    if (reader.failed())
-+        return std::nullopt;
-+    return info;
-+}
 +
 +unsigned hardwareDecoderReferenceLimit()
 +{
@@ -103289,18 +103156,8 @@ index 0000000000000000000000000000000000000000..18bc5502634d1ab58ad3f99376c0a062
 +    }
 +}
 +
-+// Limited-range YCbCr to RGB in sixths of 64 (Q6): BT.709 for pictures of
-+// 720 lines and more, BT.601 below, which is what streams that say nothing
-+// else mean in practice.
-+struct YCbCrToRGB {
-+    int16_t y;
-+    int16_t crToR;
-+    int16_t cbToG;
-+    int16_t crToG;
-+    int16_t cbToB;
-+};
-+constexpr YCbCrToRGB bt601 { 75, 102, 25, 52, 129 };
-+constexpr YCbCrToRGB bt709 { 75, 115, 14, 34, 135 };
++// Match the compositor for canvas draws and non-composited playback.
++using YCbCrToRGB = VideoSignalHaiku::YCbCrToRGB;
 +
 +inline uint8_t clampQ6(int value)
 +{
@@ -103318,7 +103175,8 @@ index 0000000000000000000000000000000000000000..18bc5502634d1ab58ad3f99376c0a062
 +    // pixels are interleaved with zips and stored as four vectors: built in
 +    // a uint8x16x4_t for st4, GCC 13 sends the channels through the stack.
 +    const uint8x8_t chromaZero = vdup_n_u8(128);
-+    const uint8x16_t lumaZero = vdupq_n_u8(16);
++    const uint8x16_t yScale = vdupq_n_u8(matrix.yScale);
++    const int16x8_t yBias = vdupq_n_s16(matrix.yBias);
 +    const uint8x16_t alpha = vdupq_n_u8(255);
 +    for (; x + 16 <= width; x += 16) {
 +        uint8x16_t y = vld1q_u8(luma + x);
@@ -103327,8 +103185,10 @@ index 0000000000000000000000000000000000000000..18bc5502634d1ab58ad3f99376c0a062
 +        int16x8_t r = vmulq_n_s16(v, matrix.crToR);
 +        int16x8_t g = vmlaq_n_s16(vmulq_n_s16(u, matrix.cbToG), v, matrix.crToG);
 +        int16x8_t b = vmulq_n_s16(u, matrix.cbToB);
-+        int16x8_t yLow = vmulq_n_s16(vreinterpretq_s16_u16(vsubl_u8(vget_low_u8(y), vget_low_u8(lumaZero))), matrix.y);
-+        int16x8_t yHigh = vmulq_n_s16(vreinterpretq_s16_u16(vsubl_high_u8(y, lumaZero)), matrix.y);
++        uint16x8_t low = vmull_u8(vget_low_u8(y), vget_low_u8(yScale));
++        uint16x8_t high = vmull_high_u8(y, yScale);
++        int16x8_t yLow = vaddq_s16(vreinterpretq_s16_u16(vshrq_n_u16(low, 1)), yBias);
++        int16x8_t yHigh = vaddq_s16(vreinterpretq_s16_u16(vshrq_n_u16(high, 1)), yBias);
 +        uint8x16_t blue = vcombine_u8(vqrshrun_n_s16(vqaddq_s16(yLow, vzip1q_s16(b, b)), 6), vqrshrun_n_s16(vqaddq_s16(yHigh, vzip2q_s16(b, b)), 6));
 +        uint8x16_t green = vcombine_u8(vqrshrun_n_s16(vqsubq_s16(yLow, vzip1q_s16(g, g)), 6), vqrshrun_n_s16(vqsubq_s16(yHigh, vzip2q_s16(g, g)), 6));
 +        uint8x16_t red = vcombine_u8(vqrshrun_n_s16(vqaddq_s16(yLow, vzip1q_s16(r, r)), 6), vqrshrun_n_s16(vqaddq_s16(yHigh, vzip2q_s16(r, r)), 6));
@@ -103344,7 +103204,7 @@ index 0000000000000000000000000000000000000000..18bc5502634d1ab58ad3f99376c0a062
 +    }
 +#endif
 +    for (; x < width; ++x) {
-+        int y = (luma[x] - 16) * matrix.y;
++        int y = matrix.luma(luma[x]);
 +        int u = cb[x / 2] - 128;
 +        int v = cr[x / 2] - 128;
 +        bgra[x * 4] = clampQ6(y + matrix.cbToB * u);
@@ -103368,7 +103228,7 @@ index 0000000000000000000000000000000000000000..18bc5502634d1ab58ad3f99376c0a062
 +        int g = matrix.cbToG * u + matrix.crToG * v;
 +        int b = matrix.cbToB * u;
 +        for (unsigned i = 0; i < 2; ++i) {
-+            int y = (luma[x + i] - 16) * matrix.y;
++            int y = matrix.luma(luma[x + i]);
 +            uint8_t* out = bgra + (x + i) * 4;
 +            out[0] = clampQ6(y + b);
 +            out[1] = clampQ6(y - g);
@@ -103380,17 +103240,16 @@ index 0000000000000000000000000000000000000000..18bc5502634d1ab58ad3f99376c0a062
 +
 +} // namespace
 +
-+std::optional<H264SequenceInfoHaiku> h264SequenceInfo(std::span<const uint8_t> avcC)
++VideoSignalHaiku videoSignalHaiku(const media_format& encoded, std::span<const uint8_t> codecConfig)
 +{
-+    if (avcC.size() < 8 || avcC[0] != 1)
-+        return std::nullopt;
-+    unsigned sequenceParameterSets = avcC[5] & 0x1f;
-+    if (!sequenceParameterSets)
-+        return std::nullopt;
-+    size_t length = (size_t(avcC[6]) << 8) | avcC[7];
-+    if (8 + length > avcC.size())
-+        return std::nullopt;
-+    return sequenceInfoFromSPS(avcC.subspan(8, length));
++    auto codec = ffmpegCodecOf(encoded);
++    if (codec == ffmpegCodecHEVC)
++        return hevcVideoSignalHaiku(codecConfig);
++    if (codec == ffmpegCodecH264) {
++        if (auto info = h264SequenceInfo(codecConfig))
++            return info->signal;
++    }
++    return { };
 +}
 +
 +std::optional<unsigned> h264MaxReferenceFrames(std::span<const uint8_t> avcC)
@@ -103520,7 +103379,7 @@ index 0000000000000000000000000000000000000000..18bc5502634d1ab58ad3f99376c0a062
 +    return nv12PlanesWantedHaiku() && !std::strncmp(decoder.short_name, "nvdec", 5);
 +}
 +
-+std::optional<AddOnVideoDecoderHaiku::I420Layout> nv12LayoutHaiku(const media_format& format)
++std::optional<AddOnVideoDecoderHaiku::I420Layout> nv12LayoutHaiku(const media_format& format, VideoSignalHaiku signal)
 +{
 +    if (format.type != B_MEDIA_RAW_VIDEO)
 +        return std::nullopt;
@@ -103536,6 +103395,7 @@ index 0000000000000000000000000000000000000000..18bc5502634d1ab58ad3f99376c0a062
 +    layout.height = display.line_count;
 +    layout.lumaRowBytes = display.bytes_per_row;
 +    layout.nv12 = true;
++    layout.signal = signal;
 +    return layout;
 +}
 +
@@ -103649,6 +103509,8 @@ index 0000000000000000000000000000000000000000..18bc5502634d1ab58ad3f99376c0a062
 +        closeFailedDecoder(*addOn, std::exchange(result->m_decoder, nullptr));
 +        return nullptr;
 +    }
++    if (!rgb)
++        result->m_signal = videoSignalHaiku(encoded, codecConfig);
 +    result->m_backend = addOn - s_namedAddOns;
 +    result->m_nativeRGB = rgb;
 +    result->m_nv12 = !rgb && (nv12 || p010);
@@ -103726,9 +103588,9 @@ index 0000000000000000000000000000000000000000..18bc5502634d1ab58ad3f99376c0a062
 +
 +void AddOnVideoDecoderHaiku::convertToBGRA(const uint8_t* planes, const I420Layout& layout, uint8_t* bgra, size_t rowBytes)
 +{
++    auto matrix = layout.signal.conversion(layout.height);
 +    if (layout.nv12) {
 +        const uint8_t* chroma = planes + layout.chromaOffset(1);
-+        const auto& matrix = layout.bt709() ? bt709 : bt601;
 +        for (unsigned row = 0; row < layout.height; ++row) {
 +            convertRowNV12(planes + row * layout.lumaRowBytes, chroma + (row / 2) * layout.chromaRowBytes(),
 +                bgra + row * rowBytes, layout.width, matrix);
@@ -103738,7 +103600,6 @@ index 0000000000000000000000000000000000000000..18bc5502634d1ab58ad3f99376c0a062
 +    const size_t chromaRowBytes = layout.lumaRowBytes / 2;
 +    const uint8_t* cb = planes + layout.chromaOffset(1);
 +    const uint8_t* cr = planes + layout.chromaOffset(2);
-+    const auto& matrix = layout.bt709() ? bt709 : bt601;
 +    for (unsigned row = 0; row < layout.height; ++row) {
 +        convertRowI420(planes + row * layout.lumaRowBytes, cb + (row / 2) * chromaRowBytes, cr + (row / 2) * chromaRowBytes,
 +            bgra + row * rowBytes, layout.width, matrix);
@@ -104072,10 +103933,10 @@ index 0000000000000000000000000000000000000000..18bc5502634d1ab58ad3f99376c0a062
 +} // namespace WebCore
 diff --git a/Source/WebCore/platform/graphics/haiku/MediaDecoderSelectionHaiku.h b/Source/WebCore/platform/graphics/haiku/MediaDecoderSelectionHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..1dcf411a68740834a50bfb4fbe0df5db57dfe0e2
+index 0000000000000000000000000000000000000000..950028ff89ca913168dfbf29fa58277d1c836762
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/MediaDecoderSelectionHaiku.h
-@@ -0,0 +1,260 @@
+@@ -0,0 +1,251 @@
 +/*
 + * Copyright (C) 2026 Haiku, Inc. All rights reserved.
 + *
@@ -104103,6 +103964,7 @@ index 0000000000000000000000000000000000000000..1dcf411a68740834a50bfb4fbe0df5db
 +
 +#pragma once
 +
++#include "VideoSequenceHaiku.h"
 +#include <MediaDecoder.h>
 +#include <MediaDefs.h>
 +#include <MediaTrack.h>
@@ -104146,17 +104008,7 @@ index 0000000000000000000000000000000000000000..1dcf411a68740834a50bfb4fbe0df5db
 +
 +namespace WebCore {
 +
-+// What the first sequence parameter set of an avcC record (ISO/IEC 14496-15)
-+// says about decoding the stream, or nullopt if the record cannot be read.
-+struct H264SequenceInfoHaiku {
-+    unsigned profile { 0 };
-+    unsigned chromaFormat { 1 };
-+    unsigned bitDepthLuma { 8 };
-+    unsigned bitDepthChroma { 8 };
-+    unsigned maxReferenceFrames { 0 };
-+    bool frameMbsOnly { true };
-+};
-+std::optional<H264SequenceInfoHaiku> h264SequenceInfo(std::span<const uint8_t> avcC);
++VideoSignalHaiku videoSignalHaiku(const media_format& encoded, std::span<const uint8_t> codecConfig);
 +
 +// max_num_ref_frames of the first sequence parameter set in an avcC record,
 +// or nullopt if the record cannot be read.
@@ -104222,14 +104074,13 @@ index 0000000000000000000000000000000000000000..1dcf411a68740834a50bfb4fbe0df5db
 +        unsigned height { 0 };
 +        size_t lumaRowBytes { 0 };
 +        bool nv12 { false };
++        VideoSignalHaiku signal;
 +        size_t chromaRowBytes() const { return nv12 ? lumaRowBytes : lumaRowBytes / 2; }
 +        size_t chromaOffset(unsigned plane) const { return lumaRowBytes * height + (nv12 ? 0 : (plane - 1) * chromaRowBytes() * ((height + 1) / 2)); }
 +        size_t byteSize() const { return lumaRowBytes * height + (nv12 ? 1 : 2) * chromaRowBytes() * ((height + 1) / 2); }
-+        // BT.709 for pictures of 720 lines and more, BT.601 below, as
-+        // streams that say nothing else mean in practice.
-+        bool bt709() const { return height >= 720; }
++        bool bt709() const { return signal.usesBT709(height); }
 +    };
-+    I420Layout layout() const { return { m_width, m_height, m_planesRowBytes, m_nv12 }; }
++    I420Layout layout() const { return { m_width, m_height, m_planesRowBytes, m_nv12, m_signal }; }
 +    // Converts I420 or NV12 planes of `layout` into rows of B_RGB32 `rowBytes` apart.
 +    static void convertToBGRA(const uint8_t* planes, const I420Layout&, uint8_t* bgra, size_t rowBytes);
 +    // Forgets pictures on their way, after the source was moved.
@@ -104247,6 +104098,7 @@ index 0000000000000000000000000000000000000000..1dcf411a68740834a50bfb4fbe0df5db
 +    size_t m_backend { 0 };
 +    bool m_nativeRGB { false };
 +    bool m_nv12 { false };
++    VideoSignalHaiku m_signal;
 +    // The decoder reads from it until it is gone or given another.
 +    ChunkSource m_source;
 +    std::unique_ptr<BPrivate::media::Decoder> m_decoder;
@@ -104279,7 +104131,7 @@ index 0000000000000000000000000000000000000000..1dcf411a68740834a50bfb4fbe0df5db
 +bool nvdecNV12WantedHaiku(const media_codec_info& decoder);
 +// The layout of the pictures a decoder agreed to deliver in `format`, if
 +// that is NV12 the compositor can take.
-+std::optional<AddOnVideoDecoderHaiku::I420Layout> nv12LayoutHaiku(const media_format&);
++std::optional<AddOnVideoDecoderHaiku::I420Layout> nv12LayoutHaiku(const media_format&, VideoSignalHaiku);
 +
 +// A BMediaTrack's pictures decoded by another decoder than the track's own:
 +// a named hardware add-on, or libavcodec. Its encoded chunks are read raw.
@@ -104338,10 +104190,10 @@ index 0000000000000000000000000000000000000000..1dcf411a68740834a50bfb4fbe0df5db
 +} // namespace WebCore
 diff --git a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaiku.cpp b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..2382e2fea5d74016e467ee575b114957795fa7dd
+index 0000000000000000000000000000000000000000..a7cc3d92efd254c30d111305a4fc289cdaef558c
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaiku.cpp
-@@ -0,0 +1,2365 @@
+@@ -0,0 +1,2372 @@
 +/*
 + * Copyright (C) 2014-2016 Haiku, Inc.
 + *
@@ -105056,7 +104908,14 @@ index 0000000000000000000000000000000000000000..2382e2fea5d74016e467ee575b114957
 +        media_format nv12 = format;
 +        nv12.u.raw_video.display.format = colorSpaceNV12Haiku;
 +        if (track.DecodedFormat(&nv12) == B_OK) {
-+            planes = nv12LayoutHaiku(nv12);
++            VideoSignalHaiku signal;
++            media_format encoded { };
++            if (track.EncodedFormat(&encoded) == B_OK) {
++                auto* meta = static_cast<const uint8_t*>(encoded.MetaData());
++                if (meta && encoded.MetaDataSize() > 0)
++                    signal = videoSignalHaiku(encoded, { meta, static_cast<size_t>(encoded.MetaDataSize()) });
++            }
++            planes = nv12LayoutHaiku(nv12, signal);
 +            // An add-on that does not know NV12 gives RGB32.
 +            if (planes || nv12.u.raw_video.display.format == B_RGB32) {
 +                format = nv12;
@@ -107063,7 +106922,7 @@ index 0000000000000000000000000000000000000000..55b6bbd7e25a02537024e1a2ee320d13
 +#endif
 diff --git a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.cpp b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..324003f5d44d95b8b2aad92dde3e9ff604947bc0
+index 0000000000000000000000000000000000000000..ce9dd57a1ed853eb0f4380ca9adc3e32cfa89053
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.cpp
 @@ -0,0 +1,3947 @@
@@ -108329,7 +108188,7 @@ index 0000000000000000000000000000000000000000..324003f5d44d95b8b2aad92dde3e9ff6
 +                media_format nv12 = output;
 +                nv12.u.raw_video.display.format = colorSpaceNV12Haiku;
 +                if (decoder.SetOutputFormat(&nv12) == B_OK)
-+                    nv12Layout = nv12LayoutHaiku(nv12);
++                    nv12Layout = nv12LayoutHaiku(nv12, videoSignalHaiku(format, codecConfig));
 +                if (nv12Layout)
 +                    output = nv12;
 +            }
@@ -115763,6 +115622,463 @@ index 0000000000000000000000000000000000000000..28344fa87031dce227821c00dfacb08e
 +private:
 +    std::vector<int64_t> m_timestamps;
 +};
++
++} // namespace WebCore
+diff --git a/Source/WebCore/platform/graphics/haiku/VideoSequenceHaiku.h b/Source/WebCore/platform/graphics/haiku/VideoSequenceHaiku.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..6baa596a8de997f3d7250526b23a61fa3ee95e66
+--- /dev/null
++++ b/Source/WebCore/platform/graphics/haiku/VideoSequenceHaiku.h
+@@ -0,0 +1,451 @@
++/*
++ * Copyright (C) 2026 Haiku, Inc. All rights reserved.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY APPLE INC. AND ITS CONTRIBUTORS ``AS IS''
++ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO,
++ * THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
++ * PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL APPLE INC. OR ITS CONTRIBUTORS
++ * BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
++ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
++ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
++ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
++ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
++ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF
++ * THE POSSIBILITY OF SUCH DAMAGE.
++ */
++
++#pragma once
++
++#include <algorithm>
++#include <array>
++#include <cstdint>
++#include <iterator>
++#include <optional>
++#include <span>
++#include <vector>
++
++namespace WebCore {
++
++// The planar decoder interface gives us the samples but no range or matrix.
++// Use the stream's video signal information when available. For unspecified
++// or unsupported matrices keep the same fallback as VideoFrameHaiku.
++struct VideoSignalHaiku {
++    std::optional<bool> bt709;
++    bool fullRange { false };
++
++    // Six fractional bits for chroma keep its products within signed
++    // 16 bits. Widen luma unsigned with seven bits of precision first:
++    // 149/128 approximates 255/219 within 0.1 levels over the entire
++    // range. Subtract the black level after reducing it to six bits.
++    struct YCbCrToRGB {
++        uint8_t yScale;
++        int16_t yBias;
++        int16_t crToR;
++        int16_t cbToG;
++        int16_t crToG;
++        int16_t cbToB;
++
++        int luma(uint8_t sample) const { return ((sample * yScale) >> 1) + yBias; }
++    };
++
++    YCbCrToRGB conversion(unsigned height) const
++    {
++        if (usesBT709(height)) {
++            if (fullRange)
++                return { 128, 0, 101, 12, 30, 119 };
++            return { 149, -16 * 149 / 2, 115, 14, 34, 135 };
++        }
++        if (fullRange)
++            return { 128, 0, 90, 22, 46, 113 };
++        return { 149, -16 * 149 / 2, 102, 25, 52, 129 };
++    }
++
++    bool usesBT709(unsigned height) const { return bt709.value_or(height >= 720); }
++};
++
++// What the first sequence parameter set of an avcC record (ISO/IEC 14496-15)
++// says about decoding the stream, or nullopt if the record cannot be read.
++struct H264SequenceInfoHaiku {
++    unsigned profile { 0 };
++    unsigned chromaFormat { 1 };
++    unsigned bitDepthLuma { 8 };
++    unsigned bitDepthChroma { 8 };
++    unsigned maxReferenceFrames { 0 };
++    bool frameMbsOnly { true };
++    VideoSignalHaiku signal;
++};
++
++namespace VideoSequenceHaiku {
++
++// Read a NAL payload of at most 65535 bytes, removing 00 00 03 escapes.
++class BitReader {
++public:
++    explicit BitReader(std::span<const uint8_t> bytes)
++    {
++        m_bytes.reserve(bytes.size());
++        unsigned zeros = 0;
++        for (uint8_t byte : bytes) {
++            if (zeros >= 2 && byte == 3) {
++                zeros = 0;
++                continue;
++            }
++            zeros = byte ? 0 : zeros + 1;
++            m_bytes.push_back(byte);
++        }
++    }
++
++    void skip(unsigned count)
++    {
++        if (count > m_bytes.size() * 8 - m_position) {
++            m_failed = true;
++            return;
++        }
++        m_position += count;
++    }
++
++    bool failed() const { return m_failed; }
++
++    unsigned bit()
++    {
++        if (m_position >= m_bytes.size() * 8) {
++            m_failed = true;
++            return 0;
++        }
++        unsigned value = (m_bytes[m_position / 8] >> (7 - m_position % 8)) & 1;
++        ++m_position;
++        return value;
++    }
++
++    unsigned bits(unsigned count)
++    {
++        unsigned value = 0;
++        while (count--)
++            value = (value << 1) | bit();
++        return value;
++    }
++
++    // Exp-Golomb, ue(v).
++    unsigned unsignedGolomb()
++    {
++        unsigned zeros = 0;
++        while (!bit()) {
++            if (m_failed || ++zeros > 31) {
++                m_failed = true;
++                return 0;
++            }
++        }
++        return (1u << zeros) - 1 + bits(zeros);
++    }
++
++    int signedGolomb()
++    {
++        unsigned value = unsignedGolomb();
++        return value & 1 ? static_cast<int>((value + 1) / 2) : -static_cast<int>(value / 2);
++    }
++
++private:
++    std::vector<uint8_t> m_bytes;
++    size_t m_position { 0 };
++    bool m_failed { false };
++};
++
++// The beginning of vui_parameters() is common to AVC and HEVC. Read
++// just through matrix_coefficients. An incomplete video signal description
++// must not change the interpretation of otherwise decodable pictures.
++inline VideoSignalHaiku videoSignal(BitReader& reader)
++{
++    if (reader.bit() && reader.bits(8) == 255) // aspect_ratio_idc == Extended_SAR
++        reader.bits(32);
++    if (reader.bit()) // overscan_info_present_flag
++        reader.bit();
++    if (!reader.bit()) // video_signal_type_present_flag
++        return { };
++    reader.bits(3); // video_format
++    VideoSignalHaiku signal;
++    signal.fullRange = reader.bit();
++    if (reader.bit()) { // colour_description_present_flag
++        reader.bits(16); // colour_primaries and transfer_characteristics
++        switch (reader.bits(8)) {
++        case 1: // BT.709
++            signal.bt709 = true;
++            break;
++        case 5: // BT.470 BG
++        case 6: // SMPTE 170M
++            signal.bt709 = false;
++            break;
++        }
++    }
++    if (reader.failed())
++        return { };
++    return signal;
++}
++
++inline bool skipScalingList(BitReader& reader, unsigned size)
++{
++    int lastScale = 8;
++    int nextScale = 8;
++    for (unsigned i = 0; i < size && !reader.failed(); ++i) {
++        if (nextScale) {
++            int delta = reader.signedGolomb();
++            // delta_scale is se(v), constrained to [-128, 127]. Check it
++            // before addition: a malformed Golomb value can reach INT_MAX.
++            if (delta < -128 || delta > 127)
++                return false;
++            nextScale = (lastScale + delta + 256) % 256;
++        }
++        lastScale = nextScale ? nextScale : lastScale;
++    }
++    return !reader.failed();
++}
++
++// Section 7.3.2.1.1 of ITU-T H.264, through the start of the VUI.
++inline std::optional<H264SequenceInfoHaiku> sequenceInfoFromSPS(std::span<const uint8_t> nal)
++{
++    if (nal.size() < 4 || (nal[0] & 0x1f) != 7)
++        return std::nullopt;
++    BitReader reader(nal.subspan(1));
++    H264SequenceInfoHaiku info;
++    info.profile = reader.bits(8);
++    reader.bits(16); // constraint flags, level
++    reader.unsignedGolomb(); // seq_parameter_set_id
++    static constexpr unsigned highProfiles[] = { 100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135 };
++    if (std::find(std::begin(highProfiles), std::end(highProfiles), info.profile) != std::end(highProfiles)) {
++        info.chromaFormat = reader.unsignedGolomb();
++        if (info.chromaFormat == 3)
++            reader.bit(); // separate_colour_plane_flag
++        info.bitDepthLuma = 8 + reader.unsignedGolomb();
++        info.bitDepthChroma = 8 + reader.unsignedGolomb();
++        reader.bit(); // qpprime_y_zero_transform_bypass_flag
++        if (reader.bit()) { // seq_scaling_matrix_present_flag
++            for (unsigned i = 0; i < (info.chromaFormat == 3 ? 12u : 8u); ++i) {
++                if (reader.bit() && !skipScalingList(reader, i < 6 ? 16 : 64))
++                    return std::nullopt;
++            }
++        }
++    }
++    reader.unsignedGolomb(); // log2_max_frame_num_minus4
++    unsigned pictureOrderCountType = reader.unsignedGolomb();
++    if (!pictureOrderCountType)
++        reader.unsignedGolomb(); // log2_max_pic_order_cnt_lsb_minus4
++    else if (pictureOrderCountType == 1) {
++        reader.bit(); // delta_pic_order_always_zero_flag
++        reader.signedGolomb(); // offset_for_non_ref_pic
++        reader.signedGolomb(); // offset_for_top_to_bottom_field
++        unsigned cycle = reader.unsignedGolomb();
++        if (cycle > 255)
++            return std::nullopt;
++        for (unsigned i = 0; i < cycle; ++i)
++            reader.signedGolomb();
++    }
++    info.maxReferenceFrames = reader.unsignedGolomb();
++    reader.bit(); // gaps_in_frame_num_value_allowed_flag
++    reader.unsignedGolomb(); // pic_width_in_mbs_minus1
++    reader.unsignedGolomb(); // pic_height_in_map_units_minus1
++    info.frameMbsOnly = reader.bit();
++    if (reader.failed())
++        return std::nullopt;
++    if (!info.frameMbsOnly)
++        reader.bit(); // mb_adaptive_frame_field_flag
++    reader.bit(); // direct_8x8_inference_flag
++    if (reader.bit()) { // frame_cropping_flag
++        for (unsigned i = 0; i < 4; ++i)
++            reader.unsignedGolomb();
++    }
++    if (reader.bit()) // vui_parameters_present_flag
++        info.signal = videoSignal(reader);
++    return info;
++}
++
++// H.265 7.3.4. Skip the coded scaling lists to reach the VUI.
++inline void skipHEVCScalingLists(BitReader& reader)
++{
++    for (unsigned size = 0; size < 4; ++size) {
++        for (unsigned matrix = 0; matrix < (size == 3 ? 2u : 6u) && !reader.failed(); ++matrix) {
++            if (!reader.bit()) {
++                reader.unsignedGolomb(); // scaling_list_pred_matrix_id_delta
++                continue;
++            }
++            if (size > 1)
++                reader.signedGolomb(); // scaling_list_dc_coef_minus8
++            for (unsigned i = 0; i < (size ? 64u : 16u); ++i)
++                reader.signedGolomb();
++        }
++    }
++}
++
++// H.265 7.3.7. A predicted set in the SPS refers to the preceding one.
++// Keep the picture order differences to find the length of the next set.
++// A difference of zero drops out when a predicted set is derived.
++inline bool skipHEVCShortTermSets(BitReader& reader)
++{
++    unsigned count = reader.unsignedGolomb();
++    if (count > 64)
++        return false;
++    std::array<int, 16> previous { };
++    unsigned length = 0;
++    for (unsigned i = 0; i < count && !reader.failed(); ++i) {
++        if (i && reader.bit()) {
++            int sign = reader.bit() ? -1 : 1;
++            unsigned offset = reader.unsignedGolomb();
++            if (offset > 32767)
++                return false;
++            int delta = sign * static_cast<int>(offset + 1);
++            unsigned used = 0;
++            for (unsigned j = 0; j <= length; ++j) {
++                int value = (j < length ? previous[j] : 0) + delta;
++                if ((reader.bit() || reader.bit()) && value) { // used_by_curr_pic_flag || use_delta_flag
++                    if (used >= previous.size())
++                        return false;
++                    previous[used++] = value;
++                }
++            }
++            length = used;
++            // Negative differences closest first, then positive ones.
++            std::sort(previous.begin(), previous.begin() + length, [](int a, int b) {
++                if ((a < 0) != (b < 0))
++                    return a < 0;
++                return a < 0 ? a > b : a < b;
++            });
++        } else {
++            unsigned negative = reader.unsignedGolomb();
++            unsigned positive = reader.unsignedGolomb();
++            if (negative > previous.size() || positive > previous.size() - negative)
++                return false;
++            length = negative + positive;
++            int value = 0;
++            for (unsigned j = 0; j < length; ++j) {
++                if (j == negative)
++                    value = 0;
++                unsigned distance = reader.unsignedGolomb();
++                if (distance > 32767)
++                    return false;
++                value += (j < negative ? -1 : 1) * static_cast<int>(distance + 1);
++                previous[j] = value;
++                reader.bit(); // used_by_curr_pic_s0_flag or used_by_curr_pic_s1_flag
++            }
++        }
++    }
++    return !reader.failed();
++}
++
++// H.265 7.3.2.2.1. Only the base layer is used by the hardware decoders.
++inline VideoSignalHaiku hevcSignalFromSPS(std::span<const uint8_t> nal)
++{
++    if (nal.size() < 3 || nal[0] != (33 << 1) || nal[1] != 1)
++        return { };
++    BitReader reader(nal.subspan(2));
++    reader.bits(4); // sps_video_parameter_set_id
++    unsigned subLayers = reader.bits(3); // sps_max_sub_layers_minus1
++    if (subLayers > 6)
++        return { };
++    reader.bit(); // sps_temporal_id_nesting_flag
++    reader.skip(96); // general profile, tier, constraints and level
++    unsigned subLayerBits = 0;
++    for (unsigned i = 0; i < subLayers; ++i) {
++        if (reader.bit())
++            subLayerBits += 88; // sub_layer_profile_present_flag
++        if (reader.bit())
++            subLayerBits += 8; // sub_layer_level_present_flag
++    }
++    if (subLayers)
++        reader.skip(2 * (8 - subLayers) + subLayerBits);
++    reader.unsignedGolomb(); // sps_seq_parameter_set_id
++    unsigned chromaFormat = reader.unsignedGolomb();
++    if (chromaFormat > 3)
++        return { };
++    if (chromaFormat == 3)
++        reader.bit(); // separate_colour_plane_flag
++    reader.unsignedGolomb(); // picture width
++    reader.unsignedGolomb(); // picture height
++    if (reader.bit()) { // conformance_window_flag
++        for (unsigned i = 0; i < 4; ++i)
++            reader.unsignedGolomb();
++    }
++    reader.unsignedGolomb(); // bit_depth_luma_minus8
++    reader.unsignedGolomb(); // bit_depth_chroma_minus8
++    unsigned log2PocMinus4 = reader.unsignedGolomb();
++    if (log2PocMinus4 > 12)
++        return { };
++    for (unsigned i = reader.bit() ? 0 : subLayers; i <= subLayers; ++i) {
++        reader.unsignedGolomb(); // max_dec_pic_buffering_minus1
++        reader.unsignedGolomb(); // max_num_reorder_pics
++        reader.unsignedGolomb(); // max_latency_increase_plus1
++    }
++    for (unsigned i = 0; i < 6; ++i) // coding and transform block sizes and hierarchy depths
++        reader.unsignedGolomb();
++    if (reader.bit() && reader.bit()) // scaling_list_enabled_flag and sps_scaling_list_data_present_flag
++        skipHEVCScalingLists(reader);
++    reader.bits(2); // amp_enabled_flag and sample_adaptive_offset_enabled_flag
++    if (reader.bit()) { // pcm_enabled_flag
++        reader.bits(8);
++        reader.unsignedGolomb();
++        reader.unsignedGolomb();
++        reader.bit();
++    }
++    if (!skipHEVCShortTermSets(reader))
++        return { };
++    if (reader.bit()) { // long_term_ref_pics_present_flag
++        unsigned count = reader.unsignedGolomb();
++        if (count > 32)
++            return { };
++        reader.skip(count * (log2PocMinus4 + 5));
++    }
++    reader.bits(2); // sps_temporal_mvp_enabled_flag and strong_intra_smoothing_enabled_flag
++    return reader.bit() ? videoSignal(reader) : VideoSignalHaiku { };
++}
++
++} // namespace VideoSequenceHaiku
++
++inline std::optional<H264SequenceInfoHaiku> h264SequenceInfo(std::span<const uint8_t> avcC)
++{
++    if (avcC.size() < 8 || avcC[0] != 1)
++        return std::nullopt;
++    unsigned sequenceParameterSets = avcC[5] & 0x1f;
++    if (!sequenceParameterSets)
++        return std::nullopt;
++    size_t length = (size_t(avcC[6]) << 8) | avcC[7];
++    if (8 + length > avcC.size())
++        return std::nullopt;
++    return VideoSequenceHaiku::sequenceInfoFromSPS(avcC.subspan(8, length));
++}
++
++// ISO/IEC 14496-15 HEVCDecoderConfigurationRecord. Look for the first
++// SPS in the length-delimited NAL arrays. The decoder still decides if
++// the stream is playable, even if the record has no usable colour data.
++inline VideoSignalHaiku hevcVideoSignalHaiku(std::span<const uint8_t> hvcC)
++{
++    if (hvcC.size() < 23 || hvcC[0] != 1)
++        return { };
++    unsigned arrayCount = hvcC[22];
++    auto bytes = hvcC.subspan(23);
++    for (unsigned i = 0; i < arrayCount; ++i) {
++        if (bytes.size() < 3)
++            return { };
++        unsigned type = bytes[0] & 0x3f;
++        unsigned count = (bytes[1] << 8) | bytes[2];
++        bytes = bytes.subspan(3);
++        for (unsigned j = 0; j < count; ++j) {
++            if (bytes.size() < 2)
++                return { };
++            size_t length = (bytes[0] << 8) | bytes[1];
++            bytes = bytes.subspan(2);
++            if (length > bytes.size() || length < 2)
++                return { };
++            if (type == 33)
++                return VideoSequenceHaiku::hevcSignalFromSPS(bytes.first(length));
++            bytes = bytes.subspan(length);
++        }
++    }
++    return { };
++}
 +
 +} // namespace WebCore
 diff --git a/Source/WebCore/platform/graphics/haiku/WebMParserHaiku.cpp b/Source/WebCore/platform/graphics/haiku/WebMParserHaiku.cpp

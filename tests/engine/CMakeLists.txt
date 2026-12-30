@@ -180,6 +180,10 @@ add_executable(engine_video_color_matrix_tests ${SUMMIT}/tests/EngineVideoColorM
 target_include_directories(engine_video_color_matrix_tests PRIVATE ${CMAKE_SOURCE_DIR} ${WEBKIT}/Source/WebCore/platform/graphics/texmap/coordinated)
 add_test(NAME engine_video_color_matrix COMMAND engine_video_color_matrix_tests)
 
+add_executable(engine_video_sequence_tests ${SUMMIT}/tests/EngineVideoSequence.cpp)
+target_include_directories(engine_video_sequence_tests PRIVATE ${CMAKE_SOURCE_DIR} ${MEDIA})
+add_test(NAME engine_video_sequence COMMAND engine_video_sequence_tests ${CMAKE_SOURCE_DIR}/corpus/video-sequence)
+
 add_executable(engine_playback_quality_tests ${SUMMIT}/tests/EnginePlaybackQuality.cpp)
 add_test(NAME engine_playback_quality COMMAND engine_playback_quality_tests)
 

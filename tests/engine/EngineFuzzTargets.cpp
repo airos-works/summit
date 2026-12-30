@@ -11,6 +11,7 @@
 #include "ProtectedSamplesCheck.h"
 #include "SimpleHTMLCommentSummit.h"
 #include "SummitBrotliStream.h"
+#include "VideoSequenceHaiku.h"
 #include "WebExtensionCRXHaiku.h"
 #include "WebMParserHaiku.h"
 #include <algorithm>
@@ -353,6 +354,23 @@ void ProtectedSamples(std::string_view input)
     checkProtectedSamples(bytes);
 }
 
+void VideoSequence(std::string_view input)
+{
+    const auto bytes = Bytes(input);
+    auto check = [](WebCore::VideoSignalHaiku signal) {
+        const auto low = signal.conversion(480);
+        const auto high = signal.conversion(720);
+        Expect(low.luma(0) == high.luma(0), "the matrix does not affect the luma offset");
+        Expect(low.luma(signal.fullRange ? 0 : 16) == 0, "black maps to zero");
+        Expect((high.luma(signal.fullRange ? 255 : 235) + 32) / 64 == 255, "white maps to 255");
+        if (signal.bt709)
+            Expect(low.crToR == high.crToR, "an explicit matrix takes precedence over height");
+    };
+    if (auto info = WebCore::h264SequenceInfo(bytes))
+        check(info->signal);
+    check(WebCore::hevcVideoSignalHaiku(bytes));
+}
+
 void ExtensionCrx(std::string_view input)
 {
     const auto bytes = Bytes(input);
@@ -381,6 +399,7 @@ const std::vector<Target>& Targets()
         { "mpeg-ts", MpegTs },
         { "protected-samples", ProtectedSamples },
         { "streaming-player", StreamingPlayer },
+        { "video-sequence", VideoSequence },
         { "webm", WebM },
     };
     return targets;
