@@ -963,7 +963,10 @@ From the privacy audit of 5 December 2026 (#406).
   `getInfo()` returns an empty dictionary and USB filters match no ports.
   To check the API without sending data, serve
   `tools/bench/pages/webserial.html` on localhost. The page also checks
-  cross-origin delegation using 127.0.0.1.
+  cross-origin delegation using 127.0.0.1. Click *Test serial click* in
+  both frames with the mouse. The delegated frame should reach the port
+  broker and return `NotFoundError` for its unmatched USB filter. The
+  undelegated frame should return `SecurityError`. Neither opens a port.
 - **WebRTC IP handling** (#339): Preferences › Privacy › *WebRTC may use*:
   *Every network connection* (every interface), *The main connection* (the
   default: the default route, with host addresses behind random `.local`

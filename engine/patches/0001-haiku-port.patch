@@ -322381,10 +322381,10 @@ index 0000000000000000000000000000000000000000..b12e656b2046acc0f1325d1b28ee8be2
 +#endif
 diff --git a/Source/WebKit/UIProcess/haiku/WebPageProxyHaiku.cpp b/Source/WebKit/UIProcess/haiku/WebPageProxyHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..57b371943db7fb00174c04b1dc664622e860d4b6
+index 0000000000000000000000000000000000000000..222d9938d07ddeb7751648104a505a37c6193edd
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebPageProxyHaiku.cpp
-@@ -0,0 +1,236 @@
+@@ -0,0 +1,244 @@
 +/*
 + * Copyright (C) 2014-2021 Haiku, inc.
 + *
@@ -322537,13 +322537,21 @@ index 0000000000000000000000000000000000000000..57b371943db7fb00174c04b1dc664622
 +    // Only Serial supports delegation. Use the committed document's policy,
 +    // never a boolean or an origin supplied with the device request.
 +    bool permitted = origin->isSameOriginAs(topOrigin);
++    bool needsActivation = object && object->getString("operation"_s) == "requestDevice"_s;
++    bool missingActivation = needsActivation && !frame->hasTransientActivation();
 +    if (object && object->getString("api"_s) == "serial"_s) {
 +        auto policy = frame->documentSecurityPolicy();
 +        permitted = policy && policy->serialAllowed && policy->isSecureContext == WebCore::IsSecureContext::Yes
 +            && !topOrigin->isOpaque() && topOrigin->isPotentiallyTrustworthy() && preferences().webUSBEnabled();
++        // Mouse events go to the process root. WebCore hit-tests the actual
++        // child and Serial::requestPort checks that window's activation.
++        // WebFrameProxy only mirrors the click to same-origin descendants.
++        // For a delegated, focused child, verify the original UI event on
++        // its own process root without activating the child for other APIs.
++        if (permitted && missingActivation && focusedFrame() == frame.get())
++            missingActivation = !frame->rootFrame()->hasTransientActivation();
 +    }
-+    if (!object || origin->isOpaque() || !origin->isPotentiallyTrustworthy() || !permitted
-+        || (object->getString("operation"_s) == "requestDevice"_s && !frame->hasTransientActivation())) {
++    if (!object || origin->isOpaque() || !origin->isPotentiallyTrustworthy() || !permitted || missingActivation) {
 +        completion("{\"error\":\"SecurityError\"}"_s, { });
 +        return;
 +    }

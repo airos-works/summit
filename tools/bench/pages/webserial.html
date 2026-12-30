@@ -41,6 +41,25 @@ async function policy(allow, origin) {
 }
 
 async function run() {
+    if (location.search === '?delegated' || location.search === '?denied') {
+        // Like MeshCore, request the port in the cross-origin frame's click
+        // handler. getPorts() alone misses the UI process activation check.
+        // Haiku cannot match VID filters, so a permitted request reaches
+        // the broker and returns NotFoundError without touching any port.
+        const delegated = location.search === '?delegated';
+        const request = () => navigator.serial.requestPort({ filters: [{ usbVendorId: 65535 }] });
+        document.querySelector('h1').textContent = delegated ? 'Delegated frame' : 'Undelegated frame';
+        document.querySelector('p').remove();
+        choose.textContent = 'Test serial click';
+        check('no gesture', await outcome(request) === 'SecurityError');
+        choose.onclick = async () => {
+            const result = await outcome(request);
+            check('click returned ' + result, result === (delegated ? 'NotFoundError' : 'SecurityError'));
+            if (delegated) check('no grants', !(await navigator.serial.getPorts()).length);
+        };
+        choose.disabled = false;
+        return;
+    }
     if (location.search === '?child') {
         parent.postMessage(await outcome(() => navigator.serial.getPorts()), '*');
         return;
@@ -61,6 +80,14 @@ async function run() {
         check('cross-origin default deny', await policy('', alternate.origin) === 'SecurityError');
         check('delegated serial without USB', await policy("serial *; usb 'none'", alternate.origin) === 'allowed');
         check('USB does not delegate serial', await policy('usb *', alternate.origin) === 'SecurityError');
+        for (const mode of ['delegated', 'denied']) {
+            const frame = document.createElement('iframe');
+            frame.title = mode + ' serial click';
+            frame.height = 240;
+            frame.allow = mode === 'delegated' ? "serial *; usb 'none'" : 'usb *';
+            frame.src = alternate.origin + location.pathname + '?' + mode;
+            document.body.append(frame);
+        }
     }
     choose.disabled = false;
     choose.onclick = async () => {
