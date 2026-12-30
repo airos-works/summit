@@ -532,12 +532,16 @@ std::optional<std::string> SafariWebExtensionArchiveFolder(const fs::path& path)
     return folders.front();
 }
 
-void ExtractArchiveFolder(const fs::path& path, const std::string& folder, const fs::path& destination, uint64_t limit)
+void ExtractArchiveFolder(const fs::path& path, const std::string& folder, const fs::path& destination, uint64_t limit,
+    std::optional<uint64_t> expectedBase)
 {
     Archive archive;
     if (!OpenArchive(path, archive)) throw std::runtime_error("The archive cannot be read");
     std::error_code error;
-    fs::create_directory(destination, error);
+    if (expectedBase && archive.base != *expectedBase)
+        throw std::runtime_error("Extension archive does not begin at the signed offset");
+    if (!fs::create_directory(destination, error) && !error)
+        throw std::runtime_error("Extension destination already exists");
     if (error) throw std::runtime_error(error.message());
     uint64_t total = 0;
     unsigned entries = 0;
@@ -549,7 +553,7 @@ void ExtractArchiveFolder(const fs::path& path, const std::string& folder, const
         const auto parts = SplitPath(directory ? relative.substr(0, relative.size() - 1) : relative);
         if (parts.size() > 32) throw std::runtime_error("Extension directory nesting is too deep");
         for (const auto& part : parts)
-            if (part.empty() || part == "." || part == ".." || part.find('\\') != std::string::npos)
+            if (part.empty() || part == "." || part == ".." || part.find('\0') != std::string::npos || part.find('\\') != std::string::npos)
                 throw std::runtime_error("Extension archive has an unsafe path");
         const uint32_t mode = (member.versionMadeBy >> 8) == 3 ? member.externalAttributes >> 16 : 0;
         if ((mode & 0170000) == 0120000) throw std::runtime_error("Extension archive has a symbolic link");
@@ -567,6 +571,7 @@ void ExtractArchiveFolder(const fs::path& path, const std::string& folder, const
         auto contents = ReadMember(archive, member, member.size);
         if (!contents) throw std::runtime_error("Extension archive member is damaged: " + relative);
         total += contents->size();
+        if (fs::exists(target)) throw std::runtime_error("Duplicate extension archive file");
         std::ofstream output(target, std::ios::binary | std::ios::trunc);
         if (!output.write(contents->data(), std::streamsize(contents->size())) || !output.flush())
             throw std::runtime_error("Extension file cannot be written: " + relative);

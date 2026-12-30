@@ -1,5 +1,8 @@
 #include "core/BlockingRules.h"
 #include "core/ExtensionPackage.h"
+#ifdef SUMMIT_STORE_VERIFIER
+#include "core/SignedExtensionFolder.h"
+#endif
 #include "TestPosix.h"
 #include <cstdlib>
 #include <fstream>
@@ -128,6 +131,26 @@ int main(int argc, char** argv)
         for (const char* package : { "package.zip", "package.crx", "stored.xpi" })
             check(!SafariWebExtensionArchiveFolder(fixtures / package), std::string(package) + " is not a Safari app");
         check(!SafariWebExtensionArchiveFolder(fixtures / "unpacked"), "directory is not an archive");
+        const auto folder = root / "review";
+        auto refusedBase = [&](uint64_t offset) {
+            try {
+                ExtractArchiveFolder(fixtures / "package.zip", "", folder, 1 << 20, offset);
+            } catch (const std::runtime_error&) { return true; }
+            return false;
+        };
+        check(refusedBase(8) && !fs::exists(folder), "reject an unexpected ZIP offset before writing files");
+        check(!refusedBase(0) && fs::exists(folder / "manifest.json"), "unpack a complete ZIP");
+        check(refusedBase(0), "never overwrite a previous review folder");
+#ifdef SUMMIT_STORE_VERIFIER
+        const auto catalog = root / "catalog";
+        for (const char* package : { "package.zip", "package.crx", "stored.xpi", "safari.ipa" }) {
+            bool rejected = false;
+            try { StageSignedExtension(catalog, fixtures / package, "", ""); }
+            catch (const std::runtime_error&) { rejected = true; }
+            check(rejected && !fs::exists(catalog / "catalog.json") && fs::is_empty(catalog / "packages"),
+                std::string(package) + " must have a valid store signature before review");
+        }
+#endif
         for (const char* package : { "safari-app.zip", "safari.ipa" }) {
             const auto out = root / package;
             ExtractArchiveFolder(fixtures / package, *SafariWebExtensionArchiveFolder(fixtures / package), out, 1 << 20);
