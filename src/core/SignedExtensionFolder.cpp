@@ -1,3 +1,6 @@
+// Only folder-based loaders link the standalone engine verifier. Other
+// platforms compile all of src/core but verify archives in WebKit itself.
+#ifdef SUMMIT_STORE_VERIFIER
 #include "SignedExtensionFolder.h"
 #include "ExtensionBlocklist.h"
 #include "ExtensionIdentity.h"
@@ -121,3 +124,4 @@ SignedExtensionFolder StageSignedExtension(const std::filesystem::path& root, co
     return result;
 }
 }
+#endif

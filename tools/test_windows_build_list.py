@@ -19,6 +19,7 @@ NOT_BUILT = {
     'PrivacyTest': 'Windows has no privacy self-test yet',
     'ProfileLock': 'air/OS',
     'ProxyTimeZone': 'not used on Windows',
+    'SignedExtensionFolder': 'Apple loads folders, Windows uses ExtensionArchiveInstall',
     'Spelling': 'Hunspell dictionaries, for air/OS',
     'TestingSwitches': 'Windows does not name the switches that are set',
     'UploadFolder': 'Linux',
