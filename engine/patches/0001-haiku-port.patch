@@ -949,6 +949,95 @@ index 2ae30190f2b9485a3567fe928a981e6dfa1a6972..23f525bc614bb0e3a8b1c41464275f2a
              StringBuilder builder(OverflowPolicy::RecordOverflow);
  
              unsigned lastIndex = 0;
+diff --git a/Source/JavaScriptCore/heap/GCActivityCallback.cpp b/Source/JavaScriptCore/heap/GCActivityCallback.cpp
+index e72c3a6470a9550ea1b9913dc00b932533707b9a..29e3fc32cd0aa71eb291e6aabe0c1ebafe5c9d9e 100644
+--- a/Source/JavaScriptCore/heap/GCActivityCallback.cpp
++++ b/Source/JavaScriptCore/heap/GCActivityCallback.cpp
+@@ -97,9 +97,33 @@ void GCActivityCallback::didAllocate(JSC::Heap& heap, size_t bytes)
+     // We pretend it's one byte so that we don't ignore this allocation entirely.
+     if (!bytes)
+         bytes = 1;
++#if USE(SUMMIT)
++    // Each weak handle (including every DOM wrapper) reports its allocation.
++    // Eden's time slice is nondecreasing in the byte count. If even the
++    // upper end of a range cannot advance the timer, skip the calculations
++    // within that range. The heap still accounts for every allocation.
++    if (bytes <= m_allocationLimit) {
++        ASSERT(lastGCLength(heap) / gcTimeSlice(static_cast<double>(bytes) * deathRate(heap)) * timerSlop > m_delay);
++        return;
++    }
++
++    double rate = deathRate(heap);
++    Seconds duration = lastGCLength(heap);
++    Seconds newDelay = duration / gcTimeSlice(static_cast<double>(bytes) * rate);
++    if (newDelay * timerSlop > m_delay)
++        return;
++    scheduleTimer(newDelay);
++
++    if (this == heap.edenActivityCallback() && !heap.collectionScope() && bytes <= std::numeric_limits<size_t>::max() / 2) {
++        auto limit = bytes * 2 - bytes / 16;
++        if (duration / gcTimeSlice(static_cast<double>(limit) * rate) * timerSlop > m_delay)
++            m_allocationLimit = limit;
++    }
++#else
+     double bytesExpectedToReclaim = static_cast<double>(bytes) * deathRate(heap);
+     Seconds newDelay = lastGCLength(heap) / gcTimeSlice(bytesExpectedToReclaim);
+     scheduleTimer(newDelay);
++#endif
+ }
+ 
+ void GCActivityCallback::willCollect()
+@@ -109,6 +133,9 @@ void GCActivityCallback::willCollect()
+ 
+ void GCActivityCallback::cancel()
+ {
++#if USE(SUMMIT)
++    resetAllocationLimit();
++#endif
+     m_delay = s_decade;
+     cancelTimer();
+ }
+diff --git a/Source/JavaScriptCore/heap/GCActivityCallback.h b/Source/JavaScriptCore/heap/GCActivityCallback.h
+index d7d2ad241b4999266b36a573f0c860528a22d057..f49f4caa18ab5a982e343aa85485d3fe78e3ea5e 100644
+--- a/Source/JavaScriptCore/heap/GCActivityCallback.h
++++ b/Source/JavaScriptCore/heap/GCActivityCallback.h
+@@ -50,6 +50,9 @@ public:
+ 
+     void didAllocate(Heap&, size_t);
+     void willCollect();
++#if USE(SUMMIT)
++    void resetAllocationLimit() { m_allocationLimit = 0; }
++#endif
+     JS_EXPORT_PRIVATE void cancel();
+     bool isEnabled() const { return m_enabled; }
+     void setEnabled(bool enabled) { m_enabled = enabled; }
+@@ -71,6 +74,9 @@ protected:
+     bool m_enabled { true };
+     bool m_didGCRecently { false };
+     Seconds m_delay { s_decade };
++#if USE(SUMMIT)
++    size_t m_allocationLimit { 0 };
++#endif
+ };
+ 
+ } // namespace JSC
+diff --git a/Source/JavaScriptCore/heap/Heap.cpp b/Source/JavaScriptCore/heap/Heap.cpp
+index aa95a876f8f81e38911c098ca484308890e8a1a2..00ad14ebd4cb25fb4b6558b35e8380c0747e9285 100644
+--- a/Source/JavaScriptCore/heap/Heap.cpp
++++ b/Source/JavaScriptCore/heap/Heap.cpp
+@@ -2095,6 +2095,12 @@ void Heap::recordCollectionTime(Seconds duration)
+     else
+         m_lastEdenGCLength = duration;
+ 
++#if USE(SUMMIT)
++    // Allocations during collection may have seen the previous duration.
++    if (m_edenActivityCallback)
++        m_edenActivityCallback->resetAllocationLimit();
++#endif
++
+     MonotonicTime now = MonotonicTime::now();
+     if (m_maxEdenSizeForRateLimiting) {
+         m_gcRateLimitingValue = projectedGCRateLimitingValue(now);
 diff --git a/Source/JavaScriptCore/inspector/remote/RemoteInspector.h b/Source/JavaScriptCore/inspector/remote/RemoteInspector.h
 index cd43cd452fbfd8c23b09508c0eb5e92132ba4986..cd8c5f3e52adfa61d7ab264ca8451d4ec3cbd4b1 100644
 --- a/Source/JavaScriptCore/inspector/remote/RemoteInspector.h
@@ -45217,7 +45306,7 @@ index 71c4d2e83215eca0b81064a646378b47c7621572..59a640622fbc62dd9f20c17e10035381
  
  private:
 diff --git a/Source/WebCore/dom/Document.cpp b/Source/WebCore/dom/Document.cpp
-index 97b7db6d9779be24efde944d74778642f68e6007..e5760229d9051e949d601f55ed8410a5748e1dd1 100644
+index 97b7db6d9779be24efde944d74778642f68e6007..2c636019c82e1772599b65b3ceaa32ac3a32951e 100644
 --- a/Source/WebCore/dom/Document.cpp
 +++ b/Source/WebCore/dom/Document.cpp
 @@ -329,6 +329,9 @@
@@ -45230,15 +45319,18 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e5760229d9051e949d601f55ed8410a5
  #include "StyleDocumentScope.h"
  #include "StyleFontSizeFunctions.h"
  #include "StyleOriginatedTimelinesController.h"
-@@ -394,6 +397,7 @@
+@@ -394,6 +397,10 @@
  #include <JavaScriptCore/VM.h>
  #include <JavaScriptCore/WeakInlines.h>
  #include <algorithm>
++#if USE(SUMMIT)
++#include <array>
++#endif
 +#include <cstdlib>
  #include <ctime>
  #include <ranges>
  #include <wtf/ASCIICType.h>
-@@ -501,6 +505,30 @@
+@@ -501,6 +508,30 @@
  #define DOCUMENT_RELEASE_LOG(channel, fmt, ...) RELEASE_LOG(channel, "%p - [pageID=%" PRIu64 ", frameID=%" PRIu64 ", isMainFrame=%d] Document::" fmt, this, pageID() ? pageID()->toUInt64() : 0, frameID() ? frameID()->toUInt64() : 0, this->isTopDocument(), ##__VA_ARGS__)
  #define DOCUMENT_RELEASE_LOG_ERROR(channel, fmt, ...) RELEASE_LOG_ERROR(channel, "%p - [pageID=%" PRIu64 ", frameID=%" PRIu64 ", isMainFrame=%d] Document::" fmt, this, pageID() ? pageID()->toUInt64() : 0, frameID() ? frameID()->toUInt64() : 0, this->isTopDocument(), ##__VA_ARGS__)
  
@@ -45269,7 +45361,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e5760229d9051e949d601f55ed8410a5
  namespace WebCore {
  
  WTF_MAKE_TZONE_ALLOCATED_IMPL(Document);
-@@ -857,6 +885,9 @@ Ref<Document> Document::createNonRenderedPlaceholder(LocalFrame& frame, const UR
+@@ -857,6 +888,9 @@ Ref<Document> Document::createNonRenderedPlaceholder(LocalFrame& frame, const UR
  Document::~Document()
  {
      ASSERT(activeDOMObjectsAreStopped());
@@ -45279,7 +45371,49 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e5760229d9051e949d601f55ed8410a5
  
      // RejectedPromiseTracker holds a CheckedRef to us, so it must be destroyed while the CheckedPtr counter is still alive.
      removeRejectedPromiseTracker();
-@@ -2298,10 +2329,10 @@ RefPtr<CaretPosition> Document::caretPositionFromPoint(double x, double y, Caret
+@@ -1709,9 +1743,41 @@ static ExceptionOr<Ref<Element>> createHTMLElementWithNameValidation(Document& d
+     return Ref<Element> { createUpgradeCandidateElement(document, name, kind) };
+ }
+ 
++#if USE(SUMMIT)
++static inline ElementName findBuiltinHTMLName(const AtomString& name)
++{
++    // The case-sensitive tag table already recognizes canonical names.
++    // HTML tagName, on the other hand, returns uppercase names. Fold short
++    // ones on the stack instead of allocating and interning a lowercase copy.
++    if (name.is8Bit() && !name.isEmpty() && isASCIIUpper(name[0])) {
++        std::array<Latin1Character, 16> buffer;
++        if (name.length() <= buffer.size()) {
++            auto input = name.span8();
++            auto output = std::span { buffer }.first(input.size());
++            for (size_t i = 0; i < input.size(); ++i)
++                output[i] = toASCIILower(input[i]);
++            return findHTMLElementName(output);
++        }
++    }
++    return findHTMLElementName(name);
++}
++#endif
++
+ ExceptionOr<Ref<Element>> Document::createElementForBindings(const AtomString& name, Variant<String, ElementCreationOptions>&& argument)
+ {
+     Ref document = *this;
++#if USE(SUMMIT)
++    // Explicit registries, including null, need the registration steps below.
++    auto* creationOptions = std::get_if<ElementCreationOptions>(&argument);
++    if (isHTMLDocument() && (!creationOptions || !creationOptions->customElementRegistry)) {
++        auto elementName = findBuiltinHTMLName(name);
++        if (elementName != ElementName::Unknown) {
++            if (RefPtr element = HTMLElementFactory::createKnownElement(tagNameForElementName(elementName), document))
++                return Ref<Element> { element.releaseNonNull() };
++        }
++    }
++#endif
++
+     RefPtr<CustomElementRegistry> registry;
+     bool shouldUseNullRegistry = false;
+     if (auto* options = std::get_if<ElementCreationOptions>(&argument)) {
+@@ -2298,10 +2364,10 @@ RefPtr<CaretPosition> Document::caretPositionFromPoint(double x, double y, Caret
          return nullptr;
  
      RefPtr anchorNode = position.anchorNode();
@@ -45293,7 +45427,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e5760229d9051e949d601f55ed8410a5
      }
  
      bool adjustPosition = false;
-@@ -2768,6 +2799,18 @@ void Document::updateRenderTree(std::unique_ptr<Style::Update> styleUpdate)
+@@ -2768,6 +2834,18 @@ void Document::updateRenderTree(std::unique_ptr<Style::Update> styleUpdate)
  
  void Document::resolveStyle(ResolveStyleType type)
  {
@@ -45312,7 +45446,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e5760229d9051e949d601f55ed8410a5
      ScriptDisallowedScope::InMainThread scriptDisallowedScope;
  
      ASSERT_WITH_SECURITY_IMPLICATION(!view() || !view()->isPainting());
-@@ -2818,6 +2861,9 @@ void Document::resolveStyle(ResolveStyleType type)
+@@ -2818,6 +2896,9 @@ void Document::resolveStyle(ResolveStyleType type)
          if (type == ResolveStyleType::Rebuild) {
              // This may get set again during style resolve.
              m_hasNodesWithMissingStyle = false;
@@ -45322,7 +45456,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e5760229d9051e949d601f55ed8410a5
  
              auto newStyle = Style::resolveForDocument(*this);
  
-@@ -2837,19 +2883,45 @@ void Document::resolveStyle(ResolveStyleType type)
+@@ -2837,19 +2918,45 @@ void Document::resolveStyle(ResolveStyleType type)
  
          {
              Style::TreeResolver resolver(*this, WTF::move(m_pendingRenderTreeUpdate));
@@ -45368,7 +45502,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e5760229d9051e949d601f55ed8410a5
              }
  
              m_lastStyleUpdateSizeForTesting = styleUpdate ? styleUpdate->size() : 0;
-@@ -2864,12 +2936,48 @@ void Document::resolveStyle(ResolveStyleType type)
+@@ -2864,12 +2971,48 @@ void Document::resolveStyle(ResolveStyleType type)
                  fontLoader->loadPendingFonts();
  
              if (styleUpdate) {
@@ -45417,7 +45551,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e5760229d9051e949d601f55ed8410a5
  
          if (m_renderView->needsLayout())
              layoutContext->scheduleLayout();
-@@ -2899,6 +3007,14 @@ void Document::resolveStyle(ResolveStyleType type)
+@@ -2899,6 +3042,14 @@ void Document::resolveStyle(ResolveStyleType type)
      // Re-evaluate speculation rules after DOM changes that trigger style recalculation.
      // That helps ensure CSS selector matching works correctly.
      considerSpeculationRules();
@@ -45432,7 +45566,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e5760229d9051e949d601f55ed8410a5
  }
  
  void Document::updateTextRenderer(Text& text, unsigned offsetOfReplacedText, unsigned lengthOfReplacedText)
-@@ -3022,7 +3138,11 @@ bool Document::updateStyleIfNeededIgnoringPendingStylesheets()
+@@ -3022,7 +3173,11 @@ bool Document::updateStyleIfNeededIgnoringPendingStylesheets()
      bool oldIgnore = m_ignorePendingStylesheets;
      m_ignorePendingStylesheets = true;
      // FIXME: This should just invalidate elements with missing styles.
@@ -45444,7 +45578,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e5760229d9051e949d601f55ed8410a5
          scheduleFullStyleRebuild();
  
      updateRelevancyOfContentVisibilityElements();
-@@ -3067,13 +3187,27 @@ static bool renderViewStateIsCurrent(const Document& document)
+@@ -3067,13 +3222,27 @@ static bool renderViewStateIsCurrent(const Document& document)
  
  auto Document::updateLayout(OptionSet<LayoutOptions> layoutOptions, const Element* context) -> UpdateLayoutResult
  {
@@ -45472,7 +45606,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e5760229d9051e949d601f55ed8410a5
                  scheduleFullStyleRebuild();
          }
  
-@@ -3104,8 +3238,15 @@ auto Document::updateLayout(OptionSet<LayoutOptions> layoutOptions, const Elemen
+@@ -3104,8 +3273,15 @@ auto Document::updateLayout(OptionSet<LayoutOptions> layoutOptions, const Elemen
                  result = UpdateLayoutResult::ChangesDone;
          }
  
@@ -45488,7 +45622,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e5760229d9051e949d601f55ed8410a5
  
          // FIXME: This settings().siteIsolationEnabled() indicates a bug when laying out with site isolation.
          ASSERT(isInStyleInterleavedLayoutForSelfOrAncestor() || renderViewStateIsCurrent(*this) || settings().siteIsolationEnabled());
-@@ -3175,6 +3316,9 @@ auto Document::updateLayout(OptionSet<LayoutOptions> layoutOptions, const Elemen
+@@ -3175,6 +3351,9 @@ auto Document::updateLayout(OptionSet<LayoutOptions> layoutOptions, const Elemen
                  return true;
              };
  
@@ -45498,7 +45632,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e5760229d9051e949d601f55ed8410a5
              auto didRunLayout = runForcedLayoutOnSkippedContentIfNeeded();
              if (!didRunLayout && layoutContext->needsLayout(layoutOptions)) {
                  layoutContext->layout(layoutOptions.contains(LayoutOptions::CanDeferUpdateLayerPositions));
-@@ -3182,9 +3326,18 @@ auto Document::updateLayout(OptionSet<LayoutOptions> layoutOptions, const Elemen
+@@ -3182,9 +3361,18 @@ auto Document::updateLayout(OptionSet<LayoutOptions> layoutOptions, const Elemen
              }
  
              result = didRunLayout ? UpdateLayoutResult::ChangesDone : result;
@@ -45517,7 +45651,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e5760229d9051e949d601f55ed8410a5
          }
      }
  
-@@ -3192,6 +3345,14 @@ auto Document::updateLayout(OptionSet<LayoutOptions> layoutOptions, const Elemen
+@@ -3192,6 +3380,14 @@ auto Document::updateLayout(OptionSet<LayoutOptions> layoutOptions, const Elemen
          protect(view())->flushAnyPendingPostLayoutTasks();
  
      m_ignorePendingStylesheets = oldIgnore;
@@ -45532,7 +45666,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e5760229d9051e949d601f55ed8410a5
      return result;
  }
  
-@@ -3230,6 +3391,12 @@ bool Document::updateLayoutIfDimensionsOutOfDate(Element& element, OptionSet<Dim
+@@ -3230,6 +3426,12 @@ bool Document::updateLayoutIfDimensionsOutOfDate(Element& element, OptionSet<Dim
  {
      ASSERT_WITH_SECURITY_IMPLICATION(isMainThread());
  
@@ -45545,7 +45679,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e5760229d9051e949d601f55ed8410a5
      // If the stylesheets haven't loaded, just give up and do a full layout ignoring pending stylesheets.
      if (!haveStylesheetsLoaded()) {
          updateLayoutIgnorePendingStylesheets(layoutOptions, &element);
-@@ -3459,10 +3626,16 @@ RectEdges<std::optional<float>> Document::pageMarginInPixels(int pageIndex, Floa
+@@ -3459,10 +3661,16 @@ RectEdges<std::optional<float>> Document::pageMarginInPixels(int pageIndex, Floa
      return pageMarginForStyle(*style, pageBoxSizeInPixels);
  }
  
@@ -45563,7 +45697,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e5760229d9051e949d601f55ed8410a5
      InspectorInstrumentation::fontDataChanged(*this);
  }
  
-@@ -3507,6 +3680,9 @@ void Document::createRenderTree()
+@@ -3507,6 +3715,9 @@ void Document::createRenderTree()
  
      renderView->setIsInWindow(true);
  
@@ -45573,7 +45707,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e5760229d9051e949d601f55ed8410a5
      resolveStyle(ResolveStyleType::Rebuild);
  
  #if PLATFORM(MAC)
-@@ -3517,6 +3693,8 @@ void Document::createRenderTree()
+@@ -3517,6 +3728,8 @@ void Document::createRenderTree()
  
  void Document::didBecomeCurrentDocumentInFrame()
  {
@@ -45582,7 +45716,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e5760229d9051e949d601f55ed8410a5
      // FIXME: Set these when the document is created.
      if (!isTopDocument())
          setCrossOriginOpenerPolicy(crossOriginOpenerPolicy());
-@@ -3601,6 +3779,7 @@ void Document::willDetachPage()
+@@ -3601,6 +3814,7 @@ void Document::willDetachPage()
  void Document::attachToCachedFrame(CachedFrameBase& cachedFrame)
  {
      RELEASE_ASSERT(cachedFrame.document() == this);
@@ -45590,7 +45724,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e5760229d9051e949d601f55ed8410a5
      ASSERT(cachedFrame.view());
      ASSERT(m_backForwardCacheState == Document::InBackForwardCache);
      if (CheckedPtr localFrameView = dynamicDowncast<LocalFrameView>(cachedFrame.view()))
-@@ -3768,8 +3947,13 @@ void Document::willBeRemovedFromFrame()
+@@ -3768,8 +3982,13 @@ void Document::willBeRemovedFromFrame()
  #endif
  
  #if ENABLE(PICTURE_IN_PICTURE_API)
@@ -45605,7 +45739,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e5760229d9051e949d601f55ed8410a5
  #endif
  
      protect(cachedResourceLoader())->stopUnusedPreloadsTimer();
-@@ -6375,6 +6559,37 @@ void Document::runScrollSteps()
+@@ -6375,6 +6594,37 @@ void Document::runScrollSteps()
      if (auto page = this->page(); page && page->shouldDeferScrollEvents())
          return;
  
@@ -45643,7 +45777,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e5760229d9051e949d601f55ed8410a5
      // Service user scroll animations before scroll event dispatch.
      if (RefPtr frameView = view()) {
          MonotonicTime now = MonotonicTime::now();
-@@ -6396,7 +6611,13 @@ void Document::runScrollSteps()
+@@ -6396,7 +6646,13 @@ void Document::runScrollSteps()
          if (scrollAnimationsInProgress)
              protect(page())->scheduleRenderingUpdate({ RenderingUpdateStep::Scroll });
  
@@ -45657,7 +45791,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e5760229d9051e949d601f55ed8410a5
      }
  
      // FIXME: The order of dispatching is not specified: https://github.com/WICG/visual-viewport/issues/66.
-@@ -6405,6 +6626,15 @@ void Document::runScrollSteps()
+@@ -6405,6 +6661,15 @@ void Document::runScrollSteps()
          auto currentTargets = WTF::move(m_pendingScrollEventTargetList->targets);
          for (auto& [reachableTarget, type] : currentTargets) {
              Ref target = reachableTarget.get();
@@ -45673,7 +45807,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e5760229d9051e949d601f55ed8410a5
              auto bubbles = target->isDocumentNode() ? Event::CanBubble::Yes : Event::CanBubble::No;
              auto eventName = [&] {
                  switch (type) {
-@@ -6426,13 +6656,31 @@ void Document::runScrollSteps()
+@@ -6426,13 +6691,31 @@ void Document::runScrollSteps()
                  return frameView->scrollableAreaForNode(target);
              }();
  
@@ -45705,7 +45839,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e5760229d9051e949d601f55ed8410a5
          }
      }
      if (m_needsVisualViewportScrollEvent) {
-@@ -6441,6 +6689,17 @@ void Document::runScrollSteps()
+@@ -6441,6 +6724,17 @@ void Document::runScrollSteps()
          if (RefPtr window = this->window())
              protect(window->visualViewport())->dispatchEvent(Event::create(eventNames().scrollEvent, Event::CanBubble::No, Event::IsCancelable::No));
      }
@@ -45723,7 +45857,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e5760229d9051e949d601f55ed8410a5
  }
  
  void Document::flushDeferredScrollEvents()
-@@ -6738,6 +6997,11 @@ static void updateCaptureSourceToPageMutedState(Document& document, Page& page,
+@@ -6738,6 +7032,11 @@ static void updateCaptureSourceToPageMutedState(Document& document, Page& page,
          source.setMuted(page.mutedState().contains(MediaProducerMutedState::WindowCaptureIsMuted));
          break;
      case CaptureDevice::DeviceType::SystemAudio:
@@ -45735,7 +45869,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e5760229d9051e949d601f55ed8410a5
      case CaptureDevice::DeviceType::Speaker:
      case CaptureDevice::DeviceType::Unknown:
          ASSERT_NOT_REACHED();
-@@ -6998,6 +7262,31 @@ void Document::invalidateEventListenerRegions()
+@@ -6998,6 +7297,31 @@ void Document::invalidateEventListenerRegions()
      CheckedRef rootStyle = renderView->mutableStyle();
      auto changed = Style::Adjuster::adjustEventListenerRegionTypesForRootStyle(rootStyle, *this);
  
@@ -45767,7 +45901,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e5760229d9051e949d601f55ed8410a5
      if (changed)
          scheduleFullStyleRebuild();
      else
-@@ -8195,6 +8484,7 @@ void Document::setBackForwardCacheState(BackForwardCacheState state)
+@@ -8195,6 +8519,7 @@ void Document::setBackForwardCacheState(BackForwardCacheState state)
      if (m_backForwardCacheState == state)
          return;
  
@@ -45775,7 +45909,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e5760229d9051e949d601f55ed8410a5
      m_backForwardCacheState = state;
  
      RefPtr frameView = view();
-@@ -8310,6 +8600,8 @@ void Document::resume(ReasonForSuspension reason)
+@@ -8310,6 +8635,8 @@ void Document::resume(ReasonForSuspension reason)
      if (!m_isSuspended)
          return;
  
@@ -45784,7 +45918,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e5760229d9051e949d601f55ed8410a5
      for (auto element : copyToVectorOf<Ref<Element>>(m_documentSuspensionCallbackElements))
          element->resumeFromDocumentSuspension();
  
-@@ -9156,6 +9448,11 @@ void Document::initSecurityContext(RefPtr<SecurityOriginPolicy>&& securityOrigin
+@@ -9156,6 +9483,11 @@ void Document::initSecurityContext(RefPtr<SecurityOriginPolicy>&& securityOrigin
      setIsOriginKeyed(ownerDocument->isOriginKeyed());
      m_isSecureContext = ownerDocument->m_isSecureContext;
      setAgentClusterIdentifier(ownerDocument->agentClusterIdentifier());
@@ -45796,7 +45930,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e5760229d9051e949d601f55ed8410a5
  
      // https://html.spec.whatwg.org/multipage/browsers.html#creating-a-new-browsing-context (Step 12)
      // If creator is non-null and creator's origin is same origin with creator's relevant settings object's top-level origin, then set coop
-@@ -9679,6 +9976,14 @@ Variant<Document::SkipTransition, Vector<AtomString>> Document::resolveViewTrans
+@@ -9679,6 +10011,14 @@ Variant<Document::SkipTransition, Vector<AtomString>> Document::resolveViewTrans
      if (hidden())
          return SkipTransition { };
  
@@ -45811,7 +45945,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e5760229d9051e949d601f55ed8410a5
      RefPtr rule = protect(styleScope().resolver())->viewTransitionRule();
      if (rule && rule->computedNavigation() == ViewTransitionNavigation::Auto)
          return rule->types();
-@@ -11284,21 +11589,54 @@ void Document::removeIntersectionObserver(IntersectionObserver& observer)
+@@ -11284,21 +11624,54 @@ void Document::removeIntersectionObserver(IntersectionObserver& observer)
  static void updateAndNotifyIntersectionObservers(const Vector<WeakPtr<IntersectionObserver>>& intersectionObservers, const Frame& hostFrame)
  {
      Vector<WeakPtr<IntersectionObserver>> intersectionObserversWithPendingNotifications;
@@ -45866,7 +46000,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e5760229d9051e949d601f55ed8410a5
  }
  
  void Document::updateRemoteIntersectionObservers()
-@@ -11540,9 +11878,17 @@ static bool isSourceMatchingMediaCaptureKind(const RealtimeMediaSource& source,
+@@ -11540,9 +11913,17 @@ static bool isSourceMatchingMediaCaptureKind(const RealtimeMediaSource& source,
      case MediaProducerMediaCaptureKind::Camera:
          return source.deviceType() == CaptureDevice::DeviceType::Camera;
      case MediaProducerMediaCaptureKind::Display: {
@@ -45884,7 +46018,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e5760229d9051e949d601f55ed8410a5
          return source.deviceType() == CaptureDevice::DeviceType::SystemAudio;
      case MediaProducerMediaCaptureKind::EveryKind:
          return true;
-@@ -11551,6 +11897,19 @@ static bool isSourceMatchingMediaCaptureKind(const RealtimeMediaSource& source,
+@@ -11551,6 +11932,19 @@ static bool isSourceMatchingMediaCaptureKind(const RealtimeMediaSource& source,
      return false;
  }
  
@@ -45904,7 +46038,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e5760229d9051e949d601f55ed8410a5
  void Document::stopMediaCapture(MediaProducerMediaCaptureKind kind)
  {
      bool didEndCapture = false;
-@@ -12449,6 +12808,16 @@ const Style::ComputedStyle& Document::initialStyle() const
+@@ -12449,6 +12843,16 @@ const Style::ComputedStyle& Document::initialStyle() const
          auto initialComputedFontSize = Style::fontSizeForKeyword(CSSValueID::Medium, false, *this);
          auto initialUsedFontSize = Style::usedFontSizeFromComputedSize(initialComputedFontSize, false, zoomForFontDescription, Style::MinimumFontSizeRule::AbsoluteAndRelative, settingsValues());
          auto allowUserInstalledFonts = settings().shouldAllowUserInstalledFonts() ? AllowUserInstalledFonts::Yes : AllowUserInstalledFonts::No;
@@ -45921,7 +46055,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e5760229d9051e949d601f55ed8410a5
  
          FontCascadeDescription fontDescription;
          fontDescription.setComputedLocale(contentLanguage());
-@@ -13000,6 +13369,16 @@ std::optional<uint64_t> Document::noiseInjectionHashSalt() const
+@@ -13000,6 +13404,16 @@ std::optional<uint64_t> Document::noiseInjectionHashSalt() const
  {
      if (!page() || !noiseInjectionPolicies())
          return std::nullopt;
@@ -45938,7 +46072,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e5760229d9051e949d601f55ed8410a5
      return protect(page())->noiseInjectionHashSaltForDomain(RegistrableDomain { m_url });
  }
  
-@@ -13133,6 +13512,16 @@ RefPtr<ViewTransition> Document::startViewTransition(StartViewTransitionCallback
+@@ -13133,6 +13547,16 @@ RefPtr<ViewTransition> Document::startViewTransition(StartViewTransitionCallback
          return viewTransition;
      }
  
@@ -45955,7 +46089,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e5760229d9051e949d601f55ed8410a5
      if (RefPtr activeViewTransition = m_activeViewTransition)
          activeViewTransition->skipViewTransition(Exception { ExceptionCode::AbortError, "Old view transition aborted by new view transition."_s });
  
-@@ -13157,7 +13546,7 @@ void Document::performPendingViewTransitions()
+@@ -13157,7 +13581,7 @@ void Document::performPendingViewTransitions()
      else if (activeViewTransition->phase() == ViewTransitionPhase::Animating)
          activeViewTransition->handleTransitionFrame();
  
@@ -45964,7 +46098,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e5760229d9051e949d601f55ed8410a5
          scheduleRenderingUpdate(RenderingUpdateStep::PerformPendingViewTransitions);
  }
  
-@@ -13339,7 +13728,10 @@ void Document::updateCachedSetInnerHTML(const String& sourceString, ContainerNod
+@@ -13339,7 +13763,10 @@ void Document::updateCachedSetInnerHTML(const String& sourceString, ContainerNod
  {
      auto& cache = cachedSetInnerHTML();
  

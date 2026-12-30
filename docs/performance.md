@@ -1,5 +1,97 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 30 December 2026 — Creating elements and JavaScript wrappers
+
+A profile of repeated `createElement("div")` calls put 20% of main-thread
+samples in native construction. Across the element and wrapper cases,
+registering wrappers accounted for 8% and finalizing them for 5%.
+Each new wrapper uses a weak handle. Allocating that handle also asks
+JavaScriptCore whether to advance its next young-generation collection.
+
+Summit uses the HTML tag table directly for canonical built-in names.
+For short 8-bit names beginning with an uppercase letter, including
+names read back from `tagName`, it lowercases up to 16 characters on
+the stack for the lookup. WebKit's element factory still selects the
+implementation according to document settings. Misses, explicit
+custom-element registries and non-HTML documents follow the original
+creation steps.
+
+JavaScriptCore still counts every allocation and performs incremental
+marking. After scheduling the Eden timer, it tests a larger byte count
+just below twice the current count. With the same collection statistics,
+more bytes can only increase the CPU share up to the existing cap.
+If even that larger count cannot bring the timer forward, the intervening
+allocations can skip recalculating the delay. The limit resets on
+cancellation and when collection statistics change. Debug builds check
+the original scheduling condition on each skipped calculation.
+
+We alternated fresh processes on both sockets of a Linux x86-64 host,
+pinning both sides of each pair to the same CPU. The incremental WPE
+builds used the same development tree with the DOM changes from
+`ef67a0ba5`. The [element and wrapper page](../tools/bench/pages/element-wrappers.html)
+creates or visits 4,000 nodes. The first traversal of parsed markup
+creates wrappers on demand. The cached traversal holds the previous
+wrappers alive. The last seven cases come from the
+[document construction page](../tools/bench/pages/document-construction.html).
+Each process discarded one warmup and timed nine runs with temporary
+performance marks. The pages show elapsed time. The table gives mean
+per-process medians for main-thread CPU in milliseconds and the standard
+error of paired differences.
+
+| Work | Before | After | Change | Paired SE | Faster pairs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Create div elements | 1.778 | 1.535 | −13.66% | 0.029 | 102/128 |
+| Create twelve kinds of elements | 2.167 | 1.898 | −12.39% | 0.034 | 98/128 |
+| Create from uppercase names | 2.330 | 1.761 | −24.42% | 0.035 | 126/128 |
+| Create and append to a detached parent | 3.282 | 2.991 | −8.86% | 0.052 | 91/128 |
+| Create and append to a connected parent | 3.721 | 3.427 | −7.93% | 0.051 | 88/128 |
+| First traversal of div elements | 0.561 | 0.480 | −14.48% | 0.010 | 110/128 |
+| First traversal of mixed elements | 0.848 | 0.760 | −10.44% | 0.014 | 99/128 |
+| Repeat traversal with live wrappers | 0.163 | 0.164 | +0.23% | 0.002 | 65/128 |
+| First traversal in a separate HTML document | 1.331 | 1.244 | −6.54% | 0.020 | 81/128 |
+| Create text nodes | 1.264 | 1.215 | −3.84% | 0.021 | 73/128 |
+| Parse 1,250 articles | 6.645 | 6.733 | +1.32% | 0.068 | 87/192 |
+| Parse 1,250 table rows | 5.677 | 5.807 | +2.29% | 0.060 | 89/192 |
+| Build 1,250 detached entries | 2.436 | 2.318 | −4.85% | 0.032 | 122/192 |
+| Build 1,250 connected entries | 2.934 | 2.914 | −0.66% | 0.047 | 96/192 |
+| Build 1,250 entries in a fragment | 3.058 | 2.963 | −3.13% | 0.038 | 120/192 |
+| Clone 1,250 entries | 1.155 | 1.140 | −1.33% | 0.016 | 98/192 |
+| Parse ten articles | 0.145 | 0.141 | −2.54% | 0.003 | 100/192 |
+
+The mixed document workload used 1.3% more CPU for articles and 2.3%
+more for table rows. The row result varied from +0.1% to +6.4% across
+three groups of 64 pairs. When we ran just the two parse cases with
+15 timings per process, articles went from 6.624 to 6.584 ms and rows
+from 5.748 to 5.737 ms across 128 pairs. Both isolated differences were
+smaller than one standard error. We saw the clearest gains in element
+creation and first access from JavaScript.
+
+To isolate the timer change we compared builds with the same direct
+tag lookup. Across 48 pairs it cut first traversal CPU by 18.4% for
+identical elements and 12.2% for mixed elements. Repeated access with
+wrappers already cached was within 0.003 ms. In another 48 pairs with
+the timer change present on both sides, folding short names on the
+stack cut CPU for uppercase names by 22.0%.
+
+In the page-world observer from the [wrapper workload](../tools/bench/pages/wrappers.html),
+the combined build went from 2.116 to 1.997 ms over 48 pairs. We timed
+the callback that examines 1,000 list items and their descendants.
+This test used the page's own JavaScript environment without extensions.
+
+The [regression page](../tests/engine/web/element-wrapper-creation.html)
+checks constructor identity, name validation, XML and XHTML, iframe
+realms, adoption and wrapper reuse after removal. Separate comparisons
+of 164 names, three spellings, five option combinations and five
+documents produced matching results. We also checked retained wrappers
+through repeated subtree replacement under both full and Eden collection
+pressure with concurrent collection enabled and disabled.
+
+A standalone check compiled the original and revised timer calculations
+with simulated heap statistics. They agreed on every scheduling decision
+over 16,777,216 allocations, including collections, cancellations and
+changes in the estimated fraction of memory reclaimed. These measurements
+do not establish a BrowserBench score or results on other ports.
+
 ## 30 December 2026 — DOM insertion and text nodes
 
 In a profile of 2,000 insertions with an observer on another subtree,

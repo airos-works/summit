@@ -1,0 +1,76 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Testing element creation and wrapper identity</title>
+<body>
+<script>
+"use strict";
+function check(ok, message) {
+    if (!ok)
+        throw new Error(message);
+}
+
+try {
+    for (const [name, type] of [
+        ["div", HTMLDivElement], ["sPaN", HTMLSpanElement], ["p", HTMLParagraphElement],
+        ["input", HTMLInputElement], ["article", HTMLElement], ["template", HTMLTemplateElement],
+        ["notbuiltin", HTMLUnknownElement], ["a-thing", HTMLElement]
+    ]) {
+        const first = document.createElement(name);
+        const second = document.createElement(name, {});
+        check(first !== second && first instanceof type && second instanceof type, name);
+        check(first.localName === name.toLowerCase() && first.ownerDocument === document, "canonical name");
+    }
+    for (const name of ["", "a b", "a\0b", "<div>"]) {
+        let error;
+        try { document.createElement(name); } catch (e) { error = e; }
+        check(error?.name === "InvalidCharacterError", "invalid name");
+    }
+    const xml = document.implementation.createDocument(null, "root");
+    check(xml.createElement("DIV").localName === "DIV" && xml.createElement("div").namespaceURI === null, "XML case");
+    const xhtml = new DOMParser().parseFromString('<html xmlns="http://www.w3.org/1999/xhtml"/>', "application/xhtml+xml");
+    check(xhtml.createElement("DIV").localName === "DIV" && xhtml.createElement("div") instanceof HTMLDivElement, "XHTML case");
+
+    let constructed;
+    class TestElement extends HTMLElement {
+        constructor() {
+            super();
+            constructed = this;
+            this.appended = document.createElement("b");
+        }
+    }
+    customElements.define("test-wrapper", TestElement);
+    const custom = document.createElement("TEST-WRAPPER");
+    check(custom === constructed && custom.appended instanceof HTMLElement, "constructor identity");
+    if ("customElementRegistry" in Element.prototype) {
+        const node = document.createElement("div", { customElementRegistry: null });
+        check(node.customElementRegistry === null, "null registry");
+    }
+
+    const frame = document.body.appendChild(document.createElement("iframe"));
+    const foreign = frame.contentDocument;
+    const parent = foreign.createElement("div");
+    check(parent instanceof frame.contentWindow.HTMLDivElement, "frame realm");
+    parent.innerHTML = "<span></span><strong></strong>";
+    const first = parent.firstChild;
+    first.marker = custom;
+    check(first instanceof frame.contentWindow.HTMLSpanElement, "child realm");
+    document.adoptNode(parent);
+    document.body.appendChild(parent);
+    frame.remove();
+    check(parent.firstElementChild === first && first.marker === custom, "adoption");
+
+    const container = document.createElement("section");
+    const markup = "<p><i></i></p>".repeat(512);
+    for (let round = 0; round < 24; ++round) {
+        container.innerHTML = markup;
+        const nodes = Array.from(container.querySelectorAll("i"));
+        check(nodes[round].parentNode === container.children[round], "access paths");
+        container.replaceChildren();
+        check(nodes[round].parentNode.firstChild === nodes[round], "detached wrapper");
+    }
+    check(first.marker === custom && parent.childNodes[0] === first, "retained wrapper");
+    document.title = "PASS";
+} catch (error) {
+    document.title = "FAIL " + error.message;
+}
+</script>
