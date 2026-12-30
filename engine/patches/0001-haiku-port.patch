@@ -53879,6 +53879,36 @@ index 64e4af0a40ac3927ca28dbab857f08d5a4955d4a..96409cfea9f3fca74e89ae4921987095
      bool m_memoryCostUpdateScheduled { false };
  
      // Temporary holder for both ImageBuffer and NativeImage requests.
+diff --git a/Source/WebCore/html/parser/AtomHTMLToken.h b/Source/WebCore/html/parser/AtomHTMLToken.h
+index a0b456ca255e48a9576968cfd5e4e213da4b5885..2f37bb0a2ddb0b8e3fbb96562c6038b86bc0f031 100644
+--- a/Source/WebCore/html/parser/AtomHTMLToken.h
++++ b/Source/WebCore/html/parser/AtomHTMLToken.h
+@@ -253,6 +253,25 @@ inline void AtomHTMLToken::initializeAttributes(const HTMLToken::AttributeList&
+     if (!size)
+         return;
+ 
++#if USE(SUMMIT)
++    // For small lists, check the names already stored on the token instead
++    // of building a second sorted vector. The first occurrence wins.
++    if (size <= 8) {
++        m_attributes.reserveInitialCapacity(size);
++        for (auto& attribute : attributes) {
++            if (attribute.name.isEmpty())
++                continue;
++            auto name = HTMLNameCache::makeAttributeQualifiedName(attribute.name);
++            if (hasAttribute(m_attributes, name.localName())) [[unlikely]] {
++                m_hasDuplicateAttribute = true;
++                continue;
++            }
++            m_attributes.append(Attribute(WTF::move(name), HTMLNameCache::makeAttributeValue(attribute.value)));
++        }
++        return;
++    }
++#endif
++
+     Vector<AtomStringImpl*, 8> addedAttributes(ReserveCapacityTag { }, size);
+ 
+     m_attributes = WTF::compactMap(attributes, [&](auto& attribute) -> std::optional<Attribute> {
 diff --git a/Source/WebCore/html/parser/HTMLConstructionSite.cpp b/Source/WebCore/html/parser/HTMLConstructionSite.cpp
 index a80d550c058b39995d9ee261ca57766b3676be13..d5e3fba3b784a979bf75b7981b93bb2e0f3443db 100644
 --- a/Source/WebCore/html/parser/HTMLConstructionSite.cpp
@@ -54730,6 +54760,95 @@ index 7c8dd82adeda9f46a1bfca19f99831d402297bc2..6b9d99e6f218a786f59e7ac19fee154c
  }
  
  bool tryFastParsingHTMLFragment(StringView source, Document& document, ContainerNode& destinationParent, Element& contextElement, OptionSet<ParserContentPolicy> policy)
+diff --git a/Source/WebCore/html/parser/HTMLEntityParser.cpp b/Source/WebCore/html/parser/HTMLEntityParser.cpp
+index ea1e95b4d64711d9c6c514570ddc87d1d57e5e5d..c371444cff245b1e1839fd209d98365d5465b419 100644
+--- a/Source/WebCore/html/parser/HTMLEntityParser.cpp
++++ b/Source/WebCore/html/parser/HTMLEntityParser.cpp
+@@ -276,18 +276,84 @@ template<typename SourceType> DecodedHTMLEntity consumeHTMLEntity(SourceType sou
+     return { };
+ }
+ 
++#if USE(SUMMIT)
++// Exact, terminated markup escapes need neither prefix search nor rollback.
++// Leave partial names and omitted semicolons to the full HTML entity rules.
++template<typename CharacterType>
++static inline char16_t consumeMarkupEscape(std::span<const CharacterType> input, NOESCAPE const auto& advance)
++{
++    if (input.size() < 3)
++        return 0;
++
++    auto consume = [&](ASCIILiteral name, char16_t decoded) ALWAYS_INLINE_LAMBDA -> char16_t {
++        if (input.size() < name.length())
++            return 0;
++        for (unsigned i = 0; i < name.length(); ++i) {
++            if (input[i] != name.span8()[i])
++                return 0;
++        }
++        advance(name.length());
++        return decoded;
++    };
++    switch (input.front()) {
++    case 'a':
++        if (input[1] == 'm')
++            return consume("amp;"_s, '&');
++        return consume("apos;"_s, '\'');
++    case 'l':
++        return consume("lt;"_s, '<');
++    case 'g':
++        return consume("gt;"_s, '>');
++    case 'q':
++        return consume("quot;"_s, '"');
++    case 'n':
++        return consume("nbsp;"_s, 0xA0);
++    default:
++        return 0;
++    }
++}
++
++template<typename CharacterType>
++static inline char16_t consumeMarkupEscape(StringParsingBuffer<CharacterType>& source)
++{
++    return consumeMarkupEscape(source.span(), [&](unsigned count) { source += count; });
++}
++
++static inline char16_t consumeMarkupEscape(SegmentedString& source)
++{
++    // Both bulk advances must leave one character in the current substring.
++    if (auto bytes = source.currentSubstringSpan8(); !bytes.empty())
++        return consumeMarkupEscape(bytes.first(bytes.size() - 1), [&](unsigned count) { source.advancePastMultiple8(count); });
++    if (auto words = source.currentSubstringSpan16(); !words.empty())
++        return consumeMarkupEscape(words.first(words.size() - 1), [&](unsigned count) { source.advancePastMultiple16(count); });
++    return 0;
++}
++#endif
++
+ DecodedHTMLEntity consumeHTMLEntity(SegmentedString& source, char16_t additionalAllowedCharacter)
+ {
++#if USE(SUMMIT)
++    if (auto character = consumeMarkupEscape(source))
++        return { character };
++#endif
+     return consumeHTMLEntity(SegmentedStringSource { source }, additionalAllowedCharacter);
+ }
+ 
+ DecodedHTMLEntity consumeHTMLEntity(StringParsingBuffer<Latin1Character>& source, char16_t additionalAllowedCharacter)
+ {
++#if USE(SUMMIT)
++    if (auto character = consumeMarkupEscape(source))
++        return { character };
++#endif
+     return consumeHTMLEntity(StringParsingBufferSource<Latin1Character> { source }, additionalAllowedCharacter);
+ }
+ 
+ DecodedHTMLEntity consumeHTMLEntity(StringParsingBuffer<char16_t>& source, char16_t additionalAllowedCharacter)
+ {
++#if USE(SUMMIT)
++    if (auto character = consumeMarkupEscape(source))
++        return { character };
++#endif
+     return consumeHTMLEntity(StringParsingBufferSource<char16_t> { source }, additionalAllowedCharacter);
+ }
+ 
 diff --git a/Source/WebCore/html/parser/HTMLParserScheduler.cpp b/Source/WebCore/html/parser/HTMLParserScheduler.cpp
 index 4cb59f2f7f955a91896eac76a62bf0f7e0f0ae78..9074c9fa52caab1d2b297c30bba68dffaa3cd857 100644
 --- a/Source/WebCore/html/parser/HTMLParserScheduler.cpp
@@ -54868,6 +54987,147 @@ index 3697954b9dfabba54f1ec39b6ceacc0632924954..4b5d80c4cf643c2a07367bd4c11ff017
  
      CheckedPtr<HTMLDocumentParser> m_parser;
  
+diff --git a/Source/WebCore/html/parser/HTMLTokenizer.cpp b/Source/WebCore/html/parser/HTMLTokenizer.cpp
+index 6c520f78bc6580d54fece90a26451c446da3e9fd..5ce73db8a360df319d30fe832532b2105fde2e68 100644
+--- a/Source/WebCore/html/parser/HTMLTokenizer.cpp
++++ b/Source/WebCore/html/parser/HTMLTokenizer.cpp
+@@ -32,6 +32,10 @@
+ #include "HTMLEntityParser.h"
+ #include "HTMLNames.h"
+ #include "MarkupTokenizerInlines.h"
++#if USE(SUMMIT)
++#include "SimpleHTMLCommentSummit.h"
++#include <wtf/SIMDHelpers.h>
++#endif
+ #include <wtf/text/MakeString.h>
+ #include <wtf/text/StringBuilder.h>
+ 
+@@ -39,6 +43,46 @@ namespace WebCore {
+ 
+ using namespace HTMLNames;
+ 
++#if USE(SUMMIT)
++// Keep the vector loop out of the state machine. All three states stop
++// at character references, line endings and NUL in addition to their delimiter.
++template<typename CharacterType>
++static NEVER_INLINE std::span<const CharacterType> findPlainRun(std::span<const CharacterType> rest, char delimiter)
++{
++    auto scalarMatch = [delimiter](auto c) ALWAYS_INLINE_LAMBDA {
++        return c == delimiter || c == '&' || c == '\r' || c == '\n' || !c;
++    };
++    auto vectorMatch = [delimiter](auto v) ALWAYS_INLINE_LAMBDA {
++        return SIMD::findFirstNonZeroIndex(SIMD::bitOr(
++            SIMD::equal(v, SIMD::splat<CharacterType>(delimiter)),
++            SIMD::equal(v, SIMD::splat<CharacterType>('&')),
++            SIMD::equal(v, SIMD::splat<CharacterType>('\r')),
++            SIMD::equal(v, SIMD::splat<CharacterType>('\n')),
++            SIMD::equal(v, SIMD::splat<CharacterType>(0))));
++    };
++    size_t length = SIMD::find(rest, vectorMatch, scalarMatch) - rest.data();
++    return rest.first(length);
++}
++
++// A single-line comment entirely within this substring can be copied at
++// once. Leave '>' for normal emission and newlines for line accounting.
++static inline bool consumeSimpleComment(SegmentedString& source, HTMLToken& token)
++{
++    auto input = source.currentSubstringSpan8();
++    auto length = simpleHTMLCommentLength(input);
++    if (!length)
++        return false;
++
++    auto body = input.subspan(3, length - 6);
++    if (std::ranges::find(body, Latin1Character { '\n' }) != body.end())
++        return false;
++    token.beginComment();
++    token.appendToComment(body);
++    source.advancePastMultiple8(length - 1);
++    return true;
++}
++#endif
++
+ // https://html.spec.whatwg.org/multipage/parsing.html#data-state
+ // In the Data state, '<' switches to TagOpenState, '&' switches to a character
+ // reference, and '\0' is a parse error. '\r' and '\n' require special handling
+@@ -53,6 +97,16 @@ NODELETE static bool isDataStateSpecialCharacter(Latin1Character c)
+ // (i.e. characters that don't require special handling in the Data state).
+ static std::span<const Latin1Character> findPlainTextInDataState(std::span<const Latin1Character> span)
+ {
++#if USE(SUMMIT)
++    // Most text nodes are short. Check their prefix before entering the vector loop.
++    constexpr size_t prefixLength = 8;
++    if (span.size() >= prefixLength + SIMD::stride<Latin1Character>) {
++        auto prefix = span.first(prefixLength);
++        if (auto it = std::ranges::find_if(prefix, isDataStateSpecialCharacter); it != prefix.end())
++            return prefix.first(it - prefix.begin());
++        return span.first(prefixLength + findPlainRun(span.subspan(prefixLength), '<').size());
++    }
++#endif
+     auto it = std::ranges::find_if(span, isDataStateSpecialCharacter);
+     return span.first(it - span.begin());
+ }
+@@ -311,6 +365,16 @@ bool HTMLTokenizer::processToken(SegmentedString& source)
+                     SWITCH_TO(DataState);
+                 }
+             }
++#if USE(SUMMIT)
++            else if (auto wide = source.currentSubstringSpan16(); wide.size() > 2 && !m_preprocessor.skipNextNewLine()) {
++                auto plainText = findPlainRun(wide.subspan(1, wide.size() - 2), '<');
++                if (!plainText.empty()) {
++                    bufferCharacters(plainText);
++                    source.advancePastMultiple16(plainText.size() + 1);
++                    SWITCH_TO(DataState);
++                }
++            }
++#endif
+         }
+         ADVANCE_TO(DataState);
+     END_STATE()
+@@ -364,6 +428,10 @@ bool HTMLTokenizer::processToken(SegmentedString& source)
+     END_STATE()
+ 
+     BEGIN_STATE(TagOpenState)
++#if USE(SUMMIT)
++        if (character == '!' && consumeSimpleComment(source, m_token))
++            return emitAndResumeInDataState(source);
++#endif
+         if (character == '!')
+             ADVANCE_PAST_NON_NEWLINE_TO(MarkupDeclarationOpenState);
+         if (character == '/')
+@@ -909,6 +977,16 @@ bool HTMLTokenizer::processToken(SegmentedString& source)
+                     SWITCH_TO(AttributeValueDoubleQuotedState);
+                 }
+             }
++#if USE(SUMMIT)
++            else if (auto wide = source.currentSubstringSpan16(); wide.size() > 2 && !m_preprocessor.skipNextNewLine()) {
++                auto plainText = findPlainRun(wide.subspan(1, wide.size() - 2), '"');
++                if (!plainText.empty()) {
++                    m_token.appendToAttributeValue(plainText);
++                    source.advancePastMultiple16(plainText.size() + 1);
++                    SWITCH_TO(AttributeValueDoubleQuotedState);
++                }
++            }
++#endif
+         }
+         ADVANCE_TO(AttributeValueDoubleQuotedState);
+     END_STATE()
+@@ -946,6 +1024,16 @@ bool HTMLTokenizer::processToken(SegmentedString& source)
+                     SWITCH_TO(AttributeValueSingleQuotedState);
+                 }
+             }
++#if USE(SUMMIT)
++            else if (auto wide = source.currentSubstringSpan16(); wide.size() > 2 && !m_preprocessor.skipNextNewLine()) {
++                auto plainText = findPlainRun(wide.subspan(1, wide.size() - 2), '\'');
++                if (!plainText.empty()) {
++                    m_token.appendToAttributeValue(plainText);
++                    source.advancePastMultiple16(plainText.size() + 1);
++                    SWITCH_TO(AttributeValueSingleQuotedState);
++                }
++            }
++#endif
+         }
+         ADVANCE_TO(AttributeValueSingleQuotedState);
+     END_STATE()
 diff --git a/Source/WebCore/html/parser/SimpleHTMLCommentSummit.h b/Source/WebCore/html/parser/SimpleHTMLCommentSummit.h
 new file mode 100644
 index 0000000000000000000000000000000000000000..27b183eee58d14e69ef0112ff0108d0f09e66c74
@@ -165305,6 +165565,37 @@ index 8787b261b8d62567b2ec09af5ec94dd212e19acf..a649202a6c54f43d8cc90df5ba1ec4e0
  #endif
  }
  
+diff --git a/Source/WebCore/platform/text/SegmentedString.h b/Source/WebCore/platform/text/SegmentedString.h
+index 1478df297d12a2e13b6cda0fdf2a9a27e3821042..87fb0f86c9c867afdbc5263200c5b00c2a9b59c8 100644
+--- a/Source/WebCore/platform/text/SegmentedString.h
++++ b/Source/WebCore/platform/text/SegmentedString.h
+@@ -63,6 +63,26 @@ public:
+ 
+     std::span<const Latin1Character> currentSubstringSpan8() const;
+     void advancePastMultiple8(unsigned count);
++#if USE(SUMMIT)
++    std::span<const char16_t> currentSubstringSpan16() const
++    {
++        if (m_currentSubstring.is8Bit || isEmpty())
++            return { };
++        return m_currentSubstring.s.currentCharacter16;
++    }
++
++    // Stay within this substring. Only the first character may be a newline.
++    void advancePastMultiple16(unsigned count)
++    {
++        ASSERT(!m_currentSubstring.is8Bit);
++        ASSERT(count && count < m_currentSubstring.length());
++        if (m_currentSubstring.doNotExcludeLineNumbers)
++            processPossibleNewline();
++        skip(m_currentSubstring.s.currentCharacter16, count);
++        m_currentCharacter = m_currentSubstring.s.currentCharacter16.front();
++        updateAdvanceFunctionPointersIfNecessary();
++    }
++#endif
+ 
+     enum AdvancePastResult { DidNotMatch, DidMatch, NotEnoughCharacters };
+     AdvancePastResult advancePast(ASCIILiteral literal) { return advancePast<false>(literal); }
 diff --git a/Source/WebCore/platform/text/TextCheckerClient.h b/Source/WebCore/platform/text/TextCheckerClient.h
 index 8da8a7534e2838f9a80bb507178bd87c305107ea..a867b0eb64b236af565ba73e8c9b84b95a551aba 100644
 --- a/Source/WebCore/platform/text/TextCheckerClient.h

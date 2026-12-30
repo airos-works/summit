@@ -1,0 +1,38 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Parsing complete HTML documents</title>
+<h1>Parsing complete HTML documents</h1>
+<p>Median milliseconds over nine DOMParser runs after one warmup. The input is constructed before each series.</p>
+<pre>Running…</pre>
+<script>
+"use strict";
+const parser = new DOMParser();
+const results = [];
+const cases = [
+    ["tags", "<div><p><b>One</b></p><br></div>".repeat(1200)],
+    ["articles", "<article><header>Hello</header><section><p>News</p></section></article>".repeat(1000)],
+    ["attributes", Array.from({ length: 1200 }, (_, i) => '<div class="row" data-item-index="' + i + '" title="Item ' + i + '" aria-selected="false">Item</div>').join("")],
+    ["unicode", '<section title="東京 &amp; Zürich"><p>世界 🌏 Καλημέρα</p></section>'.repeat(1200)],
+    ["prose", "<p>" + "The rain fell softly on the hills. ".repeat(14000) + "</p>"],
+    ["wide", "<p>" + "Καλημέρα κόσμε. 東京は晴れ。".repeat(14000) + "</p>"],
+    ["entities", '<span title="&#x2603; &amp; &#65;">a &lt; b &amp; b &gt; c</span>'.repeat(1400)],
+    ["comments", '<!-- section --><div><!-- content -->note</div>'.repeat(1300)],
+    ["mixed", '<DIV CLASS=sample><p>first\r\nsecond</p><SpAn title=\'a&amp;b\'>text</span></DIV>'.repeat(1000)]
+];
+for (const [name, body] of cases) {
+    const source = "<!doctype html><html><head><title>Test</title></head><body>" + body + "</body></html>";
+    const samples = [];
+    for (let i = 0; i < 10; ++i) {
+        const start = performance.now();
+        const doc = parser.parseFromString(source, "text/html");
+        const elapsed = performance.now() - start;
+        if (i)
+            samples.push(elapsed);
+        if (!doc.body.firstElementChild || !doc.body.lastElementChild.lastChild)
+            throw new Error(name);
+    }
+    results.push(name + " " + samples.sort((a, b) => a - b)[4].toFixed(2));
+}
+document.querySelector("pre").textContent = results.join("\n");
+document.title = "PASS";
+</script>

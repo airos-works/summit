@@ -1,5 +1,92 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 30 December 2026 — HTML tokenization and DOM construction
+
+In a sample of full document parses, the tokenizer accounted for 20% of
+main-thread samples. On long multilingual text, tokenization and advancing
+the UTF-16 input together accounted for 77%. On the page with many character
+references, the two entity table searches accounted for 14%. These shares
+describe the inputs below.
+
+Summit now scans runs of ordinary UTF-16 text and quoted attribute values
+using WebKit's SIMD helpers. For Latin text, the tokenizer checks a short
+prefix before starting the vector loop. The preprocessor still handles line
+breaks, NULs and substring boundaries. The document and fragment parsers
+decode six complete markup escapes directly. Partial references and omitted
+semicolons still use the full HTML entity rules. Complete single-line
+comments in an 8-bit substring can reuse the fragment parser's comment
+scanner. Other comments still go through the regular tokenizer.
+
+For elements with up to eight attributes, the parser now checks the names
+already on the token for duplicates. This avoids maintaining a second
+sorted vector. The first occurrence still wins. Longer lists retain the
+sorted lookup. We dropped an experiment that skipped setup for elements
+without attributes. We also dropped batching tag and attribute names
+after the combined trial slowed down table and template parsing.
+
+We compared incremental Linux x86-64 WPE builds on the same development
+tree with the previous fragment parser from `d3d3dfc46`. We alternated
+the order of fresh browser processes pinned to the same logical CPU in
+each pair and ran on both processor sockets. Temporary performance marks
+surrounded the measured regions of the
+[tokenization page](../tools/bench/pages/tokenization.html).
+The table shows mean main-thread CPU in milliseconds across per-browser
+medians, with the standard error of the paired differences. The page
+itself shows elapsed time. Each browser discarded one warmup and ran
+nine timed parses. The last seven cases used 13 timings each on a
+separate page. The 1,250-entry cases used the markup from
+[document construction](../tools/bench/pages/document-construction.html).
+The other five used `innerHTML` with a leading text node and either a
+700-row table or 1,800 `div` elements each containing a `span`.
+Shared host load and memory placement vary, so small differences can
+be noise.
+
+| Work | Before | After | Change | Paired SE | Faster pairs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1,200 short subtrees | 5.626 | 5.714 | +1.57% | 0.126 | 63/144 |
+| 1,000 articles | 6.282 | 6.392 | +1.74% | 0.145 | 69/144 |
+| 1,200 elements with four attributes | 5.024 | 4.939 | −1.69% | 0.110 | 74/144 |
+| 1,200 multilingual sections | 5.283 | 4.562 | −13.64% | 0.120 | 117/144 |
+| 490,000 Latin characters | 1.458 | 1.018 | −30.21% | 0.050 | 139/144 |
+| 14,000 multilingual sentences | 5.536 | 1.062 | −80.81% | 0.130 | 144/144 |
+| 1,400 spans with character references | 5.574 | 4.118 | −26.11% | 0.128 | 125/144 |
+| 1,300 sections with comments | 4.012 | 3.783 | −5.70% | 0.093 | 88/144 |
+| 1,000 mixed-case subtrees | 6.341 | 5.753 | −9.27% | 0.140 | 101/144 |
+| 700 rows in an article | 2.001 | 1.978 | −1.14% | 0.047 | 70/144 |
+| 700 rows in a div | 1.986 | 2.017 | +1.54% | 0.047 | 73/144 |
+| 1,250 articles with class attributes | 8.444 | 8.437 | −0.08% | 0.193 | 81/144 |
+| 1,250 table rows | 7.234 | 7.231 | −0.05% | 0.137 | 78/144 |
+| 1,800 subtrees in a template | 4.268 | 4.386 | +2.76% | 0.110 | 62/144 |
+| 1,800 subtrees in a fieldset | 5.359 | 5.537 | +3.33% | 0.120 | 64/144 |
+| 1,800 subtrees in an article | 1.854 | 1.898 | +2.39% | 0.053 | 68/144 |
+
+The largest improvements were in long text and character references.
+The full article and table documents were essentially flat. Short
+subtrees, articles and some fragment cases took 1.6–3.3% more CPU in
+this run, all within two standard errors of zero. We repeated the
+tokenization page with fresh copies of both libraries on each socket
+and two concurrent browsers to check sensitivity to host load.
+
+| Repeat | Before | After | Change | Paired SE | Faster pairs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1,200 short subtrees | 4.554 | 4.696 | +3.13% | 0.182 | 31/64 |
+| 1,000 articles | 5.257 | 5.228 | −0.55% | 0.178 | 30/64 |
+| 1,200 elements with four attributes | 4.193 | 4.032 | −3.84% | 0.133 | 40/64 |
+| 1,200 multilingual sections | 4.461 | 3.783 | −15.19% | 0.153 | 49/64 |
+| 490,000 Latin characters | 1.304 | 0.835 | −35.95% | 0.030 | 64/64 |
+| 14,000 multilingual sentences | 4.651 | 0.887 | −80.92% | 0.127 | 64/64 |
+| 1,400 spans with character references | 4.733 | 3.243 | −31.49% | 0.155 | 59/64 |
+| 1,300 sections with comments | 3.427 | 3.155 | −7.94% | 0.120 | 45/64 |
+| 1,000 mixed-case subtrees | 5.321 | 4.865 | −8.57% | 0.176 | 43/64 |
+
+The [regression page](../tests/engine/web/tokenizer-runs.html) covers
+both input widths, character references, duplicate attributes, comments
+and input split across writes. The development engines agreed on serialized
+DOM hashes for 4,000 generated inputs and 8,192 comment cases. We also
+checked all 2,231 entries in WebKit's entity table in text and both quote
+styles in documents and fragments. The comparison measures local parser
+work. It does not establish a BrowserBench score or results on other ports.
+
 ## 30 December 2026 — HTML fragments and DOM construction
 
 The shared fast fragment parser now handles 12 more flow containers,

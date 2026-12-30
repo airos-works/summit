@@ -1,0 +1,102 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>FAIL</title>
+<body>
+<script>
+"use strict";
+function equal(actual, expected, label) {
+    if (actual !== expected)
+        throw new Error(label + " got " + JSON.stringify(actual));
+}
+try {
+    const parser = new DOMParser();
+    // Several of these UTF-16 code units have the same low byte as a delimiter.
+    for (const suffix of ["café", "ĀĦĊčĢħļ東京😀"]) {
+        const cases = [];
+        for (let length = 0; length <= 65; ++length) {
+            const run = "x".repeat(length);
+            const raw = run + "&amp;" + run + "\r\n" + run + "\r" + run + "\n" + suffix;
+            const value = raw.replace("&amp;", "&").replace(/\r\n?/g, "\n");
+            cases.push({ raw, value, run });
+        }
+        const source = cases.map(({ raw, run }) =>
+            '<p title="' + raw + run + '" data-b=\'' + raw + run + '\'>' + raw + run + '<b>end</b></p>').join("");
+        const doc = parser.parseFromString(source, "text/html");
+        equal(doc.body.children.length, cases.length, "count");
+        cases.forEach(({ value, run }, i) => {
+            const p = doc.body.children[i];
+            equal(p.title, value + run, "double quote " + i);
+            equal(p.dataset.b, value + run, "single quote " + i);
+            equal(p.textContent, value + run + "end", "data " + i);
+            equal(p.lastElementChild.localName, "b", "markup " + i);
+        });
+        const text = suffix.repeat(20);
+        const nul = parser.parseFromString('<p title="' + text + '\0a">' + text + '\0b</p>', "text/html").body.firstChild;
+        equal(nul.title, text + "\ufffda", "attribute NUL");
+        equal(nul.textContent, text + "b", "text NUL");
+    }
+
+    for (const prefix of ["", "🌏"]) {
+        const escapes = "&lt;&gt;&amp;&quot;&apos;&nbsp;&AMP;&notin;&ltcc;&gtrsim;";
+        const decoded = "<>&\"'\u00a0&∉⪦≳";
+        const html = '<p title="' + prefix + escapes + '">' + prefix + escapes + '</p>';
+        const fragment = document.createElement("div");
+        fragment.innerHTML = html;
+        for (const parent of [fragment, parser.parseFromString(html, "text/html").body]) {
+            equal(parent.firstChild.title, prefix + decoded, "escaped attribute");
+            equal(parent.firstChild.textContent, prefix + decoded, "escaped text");
+        }
+        const partial = parser.parseFromString('<p title="&amp=1 &ltx &notit;">&amp=1 &ltx &notit;</p>', "text/html");
+        equal(partial.body.firstChild.title, "&amp=1 &ltx &notit;", "legacy attribute");
+        equal(partial.body.textContent, "&=1 <x ¬it;", "legacy text");
+    }
+
+    const names = ["DiV", "H2", "My-Custom-Node", "a-文", "tag".repeat(100)];
+    for (const name of names) {
+        const tag = parser.parseFromString('<' + name + ' ID=x>first</' + name + '><em>second</em>', "text/html").body;
+        equal(tag.firstChild.localName, name.toLowerCase(), "name");
+        equal(tag.firstChild.id, "x", "name before whitespace");
+        equal(tag.lastChild.localName, "em", "closing tag");
+    }
+
+    for (const count of [1, 2, 4, 7, 8, 9, 16]) {
+        const names = Array.from({ length: count }, (_, i) => "data-x-" + i);
+        const attributes = names.map((name, i) => name + '="' + i + '"').join(" ");
+        for (const extra of ["", " DATA-X-0=other"]) {
+            const html = "<div " + attributes + extra + "></div>";
+            const div = parser.parseFromString(html, "text/html").body.firstChild;
+            equal(div.getAttributeNames().join(" "), names.join(" "), "attribute order");
+            names.forEach((name, i) => equal(div.getAttribute(name), String(i), "attribute value"));
+        }
+    }
+
+    for (const body of ["", "a", "-abc", " a-b ", "café", "東京", "a\nb", "a\r\nb", "a<z>", "x".repeat(4096)]) {
+        const doc = parser.parseFromString("<body><!--" + body + "--><i>after</i>", "text/html");
+        equal(doc.body.firstChild.nodeType, Node.COMMENT_NODE, "comment type");
+        equal(doc.body.firstChild.data, body.replace(/\r\n?/g, "\n"), "comment text");
+        equal(doc.body.lastChild.localName, "i", "comment end");
+    }
+    const malformed = parser.parseFromString("<body><!--x--!><i>after</i><!--open", "text/html");
+    equal(malformed.body.firstChild.data, "x", "alternate comment ending");
+    equal(malformed.body.lastChild.data, "open", "unterminated comment");
+
+    const frame = document.createElement("iframe");
+    document.body.appendChild(frame);
+    const doc = frame.contentDocument;
+    doc.open();
+    for (const piece of ['<!doctype html><p title="東京\r', '\nnext &am', 'p; end">café\r', '\n世界 &', 'lt; ok<', '/p><in', 'put><inpu', 't type=number TYPE=text><!--sp', 'lit--', '>'])
+        doc.write(piece);
+    doc.close();
+    equal(doc.querySelector("p").title, "東京\nnext & end", "split attribute");
+    equal(doc.querySelector("p").textContent, "café\n世界 < ok", "split data");
+    equal(doc.body.lastChild.data, "split", "split comment");
+    const inputs = doc.querySelectorAll("input");
+    equal(inputs[0].type, "text", "default input");
+    inputs[0].value = "a\nb";
+    equal(inputs[0].value, "ab", "text input sanitization");
+    equal(inputs[1].type, "number", "first attribute wins");
+    document.title = "PASS";
+} catch (error) {
+    document.title = "FAIL " + error.message;
+}
+</script>
