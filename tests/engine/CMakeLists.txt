@@ -218,6 +218,10 @@ set_tests_properties(engine_hls_playback PROPERTIES FIXTURES_REQUIRED hls)
 set_tests_properties(engine_cenc engine_cenc_schemes PROPERTIES FIXTURES_REQUIRED eme)
 set_tests_properties(engine_extension_crx PROPERTIES FIXTURES_REQUIRED crx)
 
+# The display tool must verify restrictions for the page, even when a
+# spare web process has already passed. No device or graphics stack needed.
+add_test(NAME engine_gpu_display_tool COMMAND ${Python3_EXECUTABLE} -B ${SUMMIT}/tests/test_gpu_display.py)
+
 # These build their own probe, and compare it with ffprobe.
 add_test(NAME engine_webm_parser COMMAND ${Python3_EXECUTABLE} ${SUMMIT}/tools/bench/test-webm-parser.py
     --engine ${WEBKIT} --output ${FIXTURES}/webm)

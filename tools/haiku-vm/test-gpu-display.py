@@ -13,6 +13,8 @@ the underlying GPU model. Use a fresh process for each driver. With
 
 For --no-gpu-devices also set SUMMIT_TEAM_RESTRICTIONS=test,
 SUMMIT_TEST_WEB_NO_GPU=1, SUMMIT_HARDWARE_VIDEO=0 and SUMMIT_CANVAS_ACCELERATION=0.
+Use it alone for the three rectangles or alongside another fixture check.
+The remote canvas experiment can also run it with SUMMIT_CANVAS_ACCELERATION=1.
 
 For --raster-loss use tests/fixtures/gpu/canvas-recovery.html and
 SUMMIT_CANVAS_RASTER_LOSE_AFTER=40. For --still-canvas use the same forced
@@ -72,7 +74,8 @@ with ?worker for OffscreenCanvas transfers and retained bitmaps.
 For --webgpu-history, serve tests/fixtures/gpu/webgpu-history.html from
 localhost or HTTPS with SUMMIT_WEBGPU=1 and SUMMIT_FINGERPRINTING_PROTECTION=0
 in a fresh test profile. Use a view at least 780 by 341 CSS pixels.
-Repeat with ?immediate, ?worker and ?hold. For ?hold end the GPU process
+Repeat with ?immediate, ?worker and ?hold. Also add translucent to vary
+the alpha of live and saved images. For ?hold end the GPU process
 after "Holding pictures" and run with --after-gpu-restart. With remote
 compositing, SUMMIT_WEBGPU_REUSE_BITMAP=1 and SUMMIT_GPU_DISPLAY_TRACE=1,
 use --require-reused-bitmap to verify reuse in a fresh process. Add
@@ -164,8 +167,6 @@ from pathlib import Path
 import sys
 import time
 from urllib.parse import parse_qs, urlsplit
-
-from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'interop2026'))
 from mcp import Client, text_of
@@ -274,6 +275,28 @@ def check(options):
                 if (message in layers) != wanted:
                     raise SystemExit(f'Unexpected layer choice for {width} x 480, expected layer={wanted}')
 
+    restricted = set()
+
+    def checked_tab(tab):
+        if not options.no_gpu_devices:
+            return tab
+        team = tab['webProcess']
+        check_display(team, 0)
+        if team not in restricted:
+            # A spare can pass the same test. Check the page's own team
+            # and require a graphics node even on a system with decoders.
+            prefix = f'Summit team restrictions: web process {team}: '
+            trace = text_of(call('logs', filter=prefix))
+            graphics = ('/dev/dri/', '/dev/graphics/', '/dev/nvidia')
+            denied = any(prefix + 'ok: cannot open ' + path in trace for path in graphics)
+            passed = any(prefix + 'passed (' in line and ' checks, 0 failed)' in line
+                         for line in trace.splitlines())
+            if not denied or not passed or prefix + 'FAILED' in trace:
+                raise SystemExit(f'Missing a successful graphics device denial test for {team}')
+            restricted.add(team)
+            print(f'Web process {team} passed the graphics device denial test')
+        return tab
+
     def wait_for(title, expected, stripes=None, native_grid=False):
         titles = (title,) if isinstance(title, str) else title
         deadline = time.monotonic() + (90 if options.read_frames else 25)
@@ -289,9 +312,10 @@ def check(options):
                 raise SystemExit(f"Fixture failed in web process {tab['webProcess']}")
             if tab['title'] in titles and not tab['loading']:
                 if expected is None:
-                    return tab
+                    return checked_tab(tab)
                 if native_grid and (tab['view']['width'] < 1024 or tab['view']['height'] < 512):
                     raise SystemExit('Use a viewport at least 1024 by 512 CSS pixels')
+                from PIL import Image
                 limit = 0 if stripes is not None or native_grid else 1600
                 frame = call('page_frame', tab=tab['id'], max_width=limit)['content'][0]
                 image = Image.open(io.BytesIO(base64.b64decode(frame['data']))).convert('RGB')
@@ -327,7 +351,7 @@ def check(options):
                     if not colors or {rgb for count, rgb in colors} != {(0, 0, 255), (255, 255, 255)}:
                         actual.append('blurred or missing stripes')
                 if actual == expected:
-                    return tab
+                    return checked_tab(tab)
             time.sleep(0.2)
         if native_grid and not options.webgl_edges:
             for position, wanted, got in zip(positions, expected, actual):
@@ -414,7 +438,7 @@ def check(options):
         print(f"Web process {page['webProcess']} displayed worker frame {serial} and its exact copy")
         return
     if options.video_planes:
-        from PIL import ImageChops
+        from PIL import Image, ImageChops
         page = wait_for('Playing', None)
         if page['view']['width'] < 800 or page['view']['height'] < 480:
             raise SystemExit('Use a viewport at least 800 by 480 CSS pixels')
@@ -497,6 +521,10 @@ def check(options):
             for i in range(18):
                 frame = 12 * (i // 3) + 5 * (i % 3)
                 colour = ((43 * frame + 21) % 256, (37 * frame + 61) % 256, (89 * frame + 82) % 256)
+                if 'translucent' in query:
+                    opaque = 'opaque' in query if options.webgl_history else frame // 12 % 2
+                    factor = 3 if opaque else 1 + frame % 3
+                    colour = tuple(channel // 3 * factor for channel in colour)
                 for dx in (10, 65, 120):
                     for dy in (13, 40, 66):
                         positions.append((130 * (i % 6) + dx, 101 + 80 * (i // 6) + dy))
@@ -768,7 +796,8 @@ def check(options):
                 if time.monotonic() >= deadline:
                     raise SystemExit(f'Expected hardware and then software GL, saw {renderers}')
                 time.sleep(.2)
-            check_display(page['webProcess'], 0)
+            if not options.no_gpu_devices:
+                check_display(page['webProcess'], 0)
         before = stats('window.timing')
         time.sleep(.65)
         after = stats('finish()')
@@ -978,7 +1007,8 @@ def check(options):
         if 'a CPU canvas of 720 x 480 has its own layer' not in trace:
             raise SystemExit('The CPU canvas did not get a layer before the reset')
     if not options.raster_loss:
-        check_display(team, 0)
+        if not options.no_gpu_devices:
+            check_display(team, 0)
         if 'frames are stored' not in text_of(call('logs', filter='GPU compositor')):
             raise SystemExit('Missing GPU compositor frame trace')
     call('evaluate', tab=first['id'], expression='document.querySelector("button").click()')
@@ -990,11 +1020,6 @@ def check(options):
         print(f'Web process {team} handled the reset on the page and in the worker')
         return
     if options.no_gpu_devices:
-        check_display(team, 0)
-        prefix = f'Summit team restrictions: web process {team}: '
-        trace = text_of(call('logs', filter=prefix))
-        if prefix + 'passed (' not in trace or prefix + 'ok: cannot open /dev/' not in trace:
-            raise SystemExit(f'Missing a successful graphics device denial test for {team}')
         print(f'Web process {team} presented all three rectangles with graphics devices denied')
         return
     check_display(team, 1)
@@ -1004,8 +1029,6 @@ def check(options):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group()
-    group.add_argument('--no-gpu-devices', action='store_true',
-                       help='require a successful kernel denial test and no local EGL')
     group.add_argument('--raster-loss', action='store_true',
                        help='check idle canvas events, cancellation and the next frame')
     group.add_argument('--read-reset', action='store_true',
@@ -1070,6 +1093,8 @@ if __name__ == '__main__':
                        help='check repeated tile updates, clears and changing dirty areas')
     group.add_argument('--cpu-canvas', action='store_true',
                        help='check migration, direct presentation and pixelated scaling')
+    parser.add_argument('--no-gpu-devices', action='store_true',
+                        help='require a successful kernel graphics denial test and no local EGL for the selected fixture')
     parser.add_argument('--require-renderer', metavar='PREFIX',
                         help='require the GL renderer in the GPU compositor trace to begin with PREFIX')
     parser.add_argument('--require-cpu-layer', action='store_true',

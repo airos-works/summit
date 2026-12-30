@@ -355,15 +355,28 @@ devices, Mesa's cache and driver settings in the restriction self-test only.
 It also checks that opening the device nodes fails with access denied. The
 second line selects CPU canvases and software video decoding. All three
 rectangles should be visible without opening a local display. The test
-requires a successful probe of at least one device. A system without
-`restrict_team()` or a recognised device cannot pass it.
+requires access denied on at least one graphics node under `/dev/dri/`,
+`/dev/graphics/` or `/dev/nvidia*`. The probe must pass in the web
+process displaying the page. A decoder device alone or a successful
+test in the spare process is insufficient.
+
+You can combine `--no-gpu-devices` with another fixture. For example,
+add it to `--webgl-history` or `--webgpu-history`. The script checks
+the selected page's process, the kernel self-test result, the local
+display trace and the process's renderer report. Use
+`--require-renderer` to check the GPU process too. With the remote
+canvas experiment, keep accelerated canvas enabled when checking
+its drawing and recovery.
 
 On the Detachable, both the page and the spare got access denied for
 `/dev/dri/renderD128`, `/dev/dri/card0` and `/dev/graphics/framebuffer`.
 The GPU process held the graphics descriptors. The 98 WebGL checks, the
 WebGPU test and 1080p playback still worked, including after ending the GPU
 process. The denial check failed as expected with the normal policy,
-`=log`, and `=test` without the extra switch.
+`=log`, and `=test` without the extra switch. On both Iris and Zink,
+20 history tests and 20 more with translucent pixels passed with
+graphics devices denied, including held images across a GPU process
+restart.
 
 **A reset between frames.** An unrelated offscreen read can be the first
 work to notice that the raster thread has replaced its context. The queue
@@ -1133,6 +1146,10 @@ in the test profile. Use a fresh process per case.
   with `?gl` in a view at least 780 × 341 CSS pixels. Run
   `tools/haiku-vm/test-gpu-display.py --webgl-history --require-reused-mapping`.
   Repeat with `&webgl1`, `&straight`, `&opaque` and `&worker`.
+  For WebGL and WebGPU add `&translucent` to exercise one-third,
+  two-thirds and full alpha. The test checks the saved pixels and
+  how they look over black, including after a resize or reconfiguration.
+  A canvas configured as opaque should ignore the written alpha.
   For `&hold`, end the GPU process at **Holding pictures**, then run the
   check with `--after-gpu-restart`. Each case compares 72 live frames
   and 18 saved images. The page cases also check 162 displayed pixels.
