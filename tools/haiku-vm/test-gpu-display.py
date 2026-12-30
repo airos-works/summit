@@ -59,6 +59,8 @@ to --save-video for the control or --compare-video to check the same
 fixture, scale and driver with the compositor in the GPU process.
 For generated video add ?grid to check the displayed RGB values against
 the signal. Combine with &nv12, &full, &even, &bt601 or &bt709.
+For ?file= clips, use --require-video-format NV12 to reject an RGB
+fallback. Use --require-video-decoder TEXT to check the decoder name.
 For --worker-canvas use tests/fixtures/gpu/worker-placeholder.html. Repeat
 with ?small and ?cpu for the smaller and CPU canvases. Add &busy to
 hold up the page while the worker draws.
@@ -205,6 +207,26 @@ def check_video_grid(picture, params):
             if any(abs(a - b) > 1 for a, b in zip(actual, expected)):
                 raise SystemExit(f'Video patch YCbCr {level, cb, cr} gave RGB {actual}, expected {expected}')
     print('Verified all 128 video colour patches')
+
+
+def check_video_player(page, report, pixel_format, decoder):
+    players = [element.get('player') for process in report.get('processes', [])
+               if process.get('team') == page['webProcess']
+               for element in process.get('media', {}).get('elements', [])
+               if element.get('document') == page['url'] and element.get('kind') == 'video'
+               and element.get('connected')]
+    if len(players) != 1 or not isinstance(players[0], dict):
+        raise SystemExit('Expected one connected video player in the selected fixture')
+    player = players[0]
+    actual = player.get('pixelFormat')
+    name = player.get('videoDecoder', '')
+    if not actual or not name or not player.get('decodedFrames'):
+        raise SystemExit('Missing decoder details or decoded frames for this video')
+    if pixel_format and actual != pixel_format:
+        raise SystemExit(f'Expected video format {pixel_format}, saw {actual} from {name}')
+    if decoder and decoder.casefold() not in name.casefold():
+        raise SystemExit(f'Expected video decoder containing {decoder!r}, saw {name}')
+    print(f'Video decoder {name} produced {actual}')
 
 
 def check(options):
@@ -552,6 +574,11 @@ def check(options):
         if page['view']['width'] < 800 or page['view']['height'] < 480:
             raise SystemExit('Use a viewport at least 800 by 480 CSS pixels')
         params = parse_qs(urlsplit(page['url']).query, keep_blank_values=True)
+        if options.require_video_format or options.require_video_decoder:
+            if 'file' not in params:
+                raise SystemExit('Decoder checks need a video-planes.html?file= clip')
+            report = json.loads(text_of(call('media', tab=page['id'])))
+            check_video_player(page, report, options.require_video_format, options.require_video_decoder)
         pictures = []
         for phase in range(3):
             call('evaluate', tab=page['id'], expression=f'showFrame({phase})')
@@ -1234,14 +1261,21 @@ if __name__ == '__main__':
                         help='with --tile-edges, require one upload for a tile and its edges')
     parser.add_argument('--require-layer-budget', action='store_true',
                         help='with --tiny-canvases, require the expected layer counts')
+    parser.add_argument('--require-video-format', choices=('NV12', 'I420', 'BGRA'),
+                        help='with --video-planes and ?file=, require this decoded format')
+    parser.add_argument('--require-video-decoder', metavar='TEXT',
+                        help='with --video-planes and ?file=, require this text in the decoder name')
     reference = parser.add_mutually_exclusive_group()
     reference.add_argument('--save-video', type=Path, help='write a reference PNG with --video-planes')
     reference.add_argument('--compare-video', type=Path, help='check a reference PNG with --video-planes')
     options = parser.parse_args()
     if options.require_renderer is not None and not options.require_renderer.strip():
         parser.error('--require-renderer needs a nonempty prefix')
-    if (options.save_video or options.compare_video) and not options.video_planes:
-        parser.error('--save-video and --compare-video need --video-planes')
+    if options.require_video_decoder is not None and not options.require_video_decoder.strip():
+        parser.error('--require-video-decoder needs a nonempty name')
+    if (options.save_video or options.compare_video or options.require_video_format
+            or options.require_video_decoder) and not options.video_planes:
+        parser.error('Video comparisons and decoder checks need --video-planes')
     if options.require_strided_read and not options.readback_rects:
         parser.error('--require-strided-read needs --readback-rects')
     if options.require_frame_stream and not options.frame_transport:

@@ -1934,8 +1934,8 @@ pictures in padded rows:
 On the Detachable (29 December), with hardware decoding off, five
 1280 × 720 clips played at 30 fps. They used 8-bit H.264 and 10-bit
 H.264, HEVC, VP9 and AV1. They test 10-bit input through software
-decoders. The path that narrows hardware P010 surfaces to NV12 and a
-physical camera still need their own checks.
+decoders. A later test on the same machine also enabled hardware
+decoding. See the checks below.
 
 [Video planes](../tests/fixtures/gpu/video-planes.html) also generates
 synthetic camera frames from padded rows, without opening a device.
@@ -1975,9 +1975,43 @@ The test used generated frames, with hardware decoding disabled and the
 remote page processes denied access to graphics devices.
 
 In the earlier test without the colour grid, all 54 comparisons against
-the local Iris compositor were identical on the Detachable (nine sources, three transforms, Iris and Zink). After
+the local Iris compositor were identical on the Detachable (nine sources,
+three transforms, Iris and Zink). After
 ending the GPU process with a clip paused or generated frames playing,
 the four tested pictures returned unchanged in the original web process.
+
+**Checking the decoded format.** For a clip, add
+`--require-video-decoder VA-API --require-video-format NV12` to both
+commands above. A software fallback can otherwise give a matching
+picture. The tool checks the player for the selected URL in its web
+process, including a nonzero decoded frame count. Use a normal window
+so the media report includes the URL. To check RGB output from the
+same hardware decoder on this machine, set `SUMMIT_AMD_NV12=0` and
+require `BGRA`.
+
+On 30 December the Detachable used the amduvd Media Kit add-on, backed
+by Intel's VA-API driver, for 8-bit H.264 and 10-bit HEVC, VP9 and AV1.
+The player reported NV12 for these clips and BGRA with the RGB override.
+10-bit H.264 used software decoding and BGRA. These checks cover the
+output handed to Summit. They do not inspect the decoder's internal
+surfaces. Hardware decoding still needs access to graphics devices in
+the web process. With hardware decoding disabled, all five clips also
+played with the remote page denied those devices.
+
+With the same decoder output and driver for each pair, all 57 remote
+captures matched local compositing. Comparing Zink with Iris instead
+changed one channel by one level at one pixel on the rounded edge of
+the mirrored HEVC, VP9 and AV1 pictures. After each of 24 GPU process
+exits with the video paused, the last picture was unchanged. Playback
+resumed in the same web process with a new GPU process and no additional
+dropped frames. The test compared the resumed picture with the original.
+
+[MediaStream frame callbacks](../tests/fixtures/media-stream-frames.html)
+also exercises a local WebRTC call with a generated video track. Run
+`testRemoteStreamFrameCallbacks()` for the two peers and
+`testStreamFrameCallbacks()` for the local preview. On the Detachable
+all seven calls and five preview tests passed, including a GPU process
+exit during a call on each driver. A physical camera remains untested.
 
 **Whole pictures.** A decoder that hands out RGB (FFmpeg on the CPU) and any
 other contents that replace earlier ones, such as a canvas, use the same

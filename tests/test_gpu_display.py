@@ -64,6 +64,33 @@ class DisplayTests(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, 'YCbCr .*16, 128, 128'):
             check_grid(Picture(), {'full': ['']})
 
+    def test_video_player(self):
+        with patch.object(sys, 'path', list(sys.path)):
+            check_player = runpy.run_path(str(SCRIPT))['check_video_player']
+        page = dict(webProcess=93, url='http://localhost/video-planes.html?file=a.mp4')
+        player = dict(videoDecoder='H.264 (VA-API)', pixelFormat='NV12', decodedFrames=3)
+        element = dict(document=page['url'], kind='video', connected=True, player=player)
+        process = dict(team=93, media=dict(elements=[element]))
+
+        def check(**changes):
+            report = dict(processes=[dict(process, **changes)])
+            check_player(page, report, 'NV12', 'va-api')
+
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            check()
+        self.assertIn('produced NV12', output.getvalue())
+        with self.assertRaisesRegex(SystemExit, 'one connected video'):
+            check(team=94)
+        for elements in ([], [dict(element, connected=False)], [dict(element, document='other')],
+                         [element, element], [dict(element, player='none')]):
+            with self.subTest(elements=elements), self.assertRaisesRegex(SystemExit, 'one connected video'):
+                check(media=dict(elements=elements))
+        for changes, message in ((dict(pixelFormat='BGRA'), 'saw BGRA'),
+                                 (dict(videoDecoder='software'), 'saw software'),
+                                 (dict(decodedFrames=0), 'decoded frames')):
+            with self.subTest(changes=changes), self.assertRaisesRegex(SystemExit, message):
+                check(media=dict(elements=[dict(element, player=dict(player, **changes))]))
+
     def test_graphics_devices(self):
         for path in ('dri/renderD128', 'dri/card0', 'graphics/framebuffer', 'nvidia0', 'nvidiactl'):
             with self.subTest(path=path):
