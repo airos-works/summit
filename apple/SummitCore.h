@@ -15,6 +15,12 @@ NS_ASSUME_NONNULL_BEGIN
 - (instancetype)initWithAddress:(NSString *)address title:(NSString *)title;
 @end
 
+@interface SummitOfflineCapture : NSObject
+@property(nonatomic, readonly) NSString *identifier;
+@property(nonatomic, readonly) NSString *address;
+- (BOOL)stage:(NSData *)pdf;
+@end
+
 @interface SummitWindow : NSObject
 @property(nonatomic, readonly) NSArray<SummitPage *> *tabs;
 @property(nonatomic, readonly) NSUInteger selected;
@@ -36,6 +42,13 @@ NS_ASSUME_NONNULL_BEGIN
 - (BOOL)approved:(NSArray<NSString *> *)permissions sites:(NSArray<NSString *> *)sites;
 - (BOOL)enable:(BOOL)enabled error:(NSError **)error;
 - (BOOL)removeWithError:(NSError **)error;
+@end
+
+// An exact account identity. A display title would shorten or normalize
+// a username, which could make Edit or Remove target a different account.
+@interface SummitAccount : NSObject
+@property(nonatomic, readonly) NSString *origin;
+@property(nonatomic, readonly) NSString *user;
 @end
 
 @interface SummitFieldOffer : NSObject
@@ -116,7 +129,13 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)visit:(SummitPage *)page;
 - (BOOL)bookmarked:(NSString *)url;
 - (void)toggleBookmark:(SummitPage *)page;
-- (void)readLater:(SummitPage *)page;
+- (nullable NSString *)readLater:(SummitPage *)page;
+- (nullable SummitOfflineCapture *)beginCopy:(NSString *)identifier address:(NSString *)address privateMode:(BOOL)hidden;
+- (BOOL)finishCopy:(SummitOfflineCapture *)capture;
+- (nullable NSURL *)offlineFile:(NSString *)address;
+- (void)removeCopy:(NSString *)address;
+- (BOOL)unread:(NSString *)address;
+- (void)markReading:(NSString *)address read:(BOOL)read;
 - (void)removeReading:(NSString *)url;
 - (void)clearHistory;
 - (NSData *)exportBookmarks;
@@ -137,8 +156,12 @@ NS_ASSUME_NONNULL_BEGIN
 - (nullable SummitFieldOffer *)offer:(NSString *)text address:(NSString *)address secure:(BOOL)secure
                          privateMode:(BOOL)hidden passwords:(BOOL)passwords;
 - (BOOL)saveAddress:(SummitFieldOffer *)offer;
-- (nullable NSArray<SummitPage *> *)signInAccounts;
-- (BOOL)forgetAccount:(SummitPage *)item;
+- (nullable NSArray<SummitAccount *> *)signInAccounts;
+- (BOOL)forgetAccount:(SummitAccount *)item NS_SWIFT_NAME(forgetAccount(_:));
+- (BOOL)changeAccount:(SummitAccount *)item user:(NSString *)user password:(NSString *)password
+    NS_SWIFT_NAME(changeAccount(_:user:password:));
+- (nullable NSString *)passwordReport;
+- (NSString *)importPasswords:(NSURL *)file;
 - (NSArray<NSString *> *)neverSave;
 - (void)excludePasswords:(BOOL)exclude origin:(NSString *)origin;
 - (void)clearForms;

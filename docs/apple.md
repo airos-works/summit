@@ -123,6 +123,13 @@ to the bundled rules. While updates are enabled, open **Filter Subscriptions
 and Personal Rules** to select optional lists, subscribe to a trusted HTTPS
 address or enter your own filters. Reload existing tabs after compilation.
 
+In a regular tab, choose **Save for Offline Reading** after the page
+loads. Summit keeps a local PDF of up to 32 MiB, which can include private
+information shown on the page. Only reading-list metadata syncs. Open the
+copy from **Reading List** or after a failed navigation. Use the list's
+menu to change read status or delete just the copy. Removing the entry
+also removes its copy. Private tabs cannot capture pages.
+
 On iOS the converter emits standard WebKit network and CSS rules for
 both the bundled lists and updates. Standard blocks third-party requests
 and honors exceptions. Site selectors and the cookie notice list can hide
@@ -174,6 +181,11 @@ The separate sign-in option uses a device-local Keychain key to encrypt
 the password file. It requests device authentication when saving or
 filling passwords and when enabling password sync. If the build cannot
 access its Keychain or authenticate, password features may be unavailable.
+From **Saved Details**, authenticate to show, edit or delete accounts, or
+import a CSV with URL, username and password columns (up to 8 MiB).
+Import preserves existing accounts. Protect the original CSV, which
+contains unencrypted passwords. Editing a password changes Summit's
+saved copy only. The weak and reused password check runs on-device.
 Use a signed build to check authentication, cancellation, restart and
 recovery on a test device. Verify that private tabs and insecure pages
 never show Summit offers. Summit passkeys and payment cards are not part
@@ -189,7 +201,8 @@ a fresh key using OpenSSL. WebKit must request a Clear Key license and
 present frames through the end of the encrypted HLS stream. The test
 checks that an HttpOnly cookie stays available to a second private tab and
 disappears after the last private tab closes. It unloads and reloads a
-background tab in a new web view. It downloads a displayable
+background tab in a new web view. It saves and reopens an offline PDF
+after closing its tab and checks that private capture is refused. It downloads a displayable
 HTML attachment and checks that the file stays on disk without an entry
 in regular download history. It also installs, restores,
 modifies and removes a temporary extension. When a WebGPU adapter is
@@ -197,7 +210,8 @@ available the test renders and reads back a texture. A missing engine or
 failed check fails the job. Add `--filters` to exercise the shared update
 service with local data and no network downloads. Add `--sync` to run
 two temporary profiles against a loopback WebDAV server. This checks
-encrypted vault creation and joining, password and address round trips,
+CSV import, account edits, the local password report, encrypted vault
+creation and joining, password and address round trips,
 bookmarks, reading list, open tabs, single delivery, lock and authorization
 URL exclusion. The test uses synthetic values and independent temporary
 keys. It does not touch the user's Keychain or verify device authentication,
@@ -234,7 +248,7 @@ sustained 4K playback, identify the key system in use, or cover other
 services, external displays or iOS.
 
 Full feature parity is outstanding, including store extension installation,
-extension updates and full extension API coverage, password import and editing,
+extension updates and full extension API coverage,
 Summit passkeys, VPN and Tor, and distribution packaging. The optional network process disk
 bytecode cache currently uses Unix descriptor IPC, unavailable on Cocoa's
 Mach transport. The Mac engine leaves that optional cache disconnected.

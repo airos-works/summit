@@ -1,5 +1,6 @@
 #if DEBUG
 import WebKit
+import PDFKit
 import CryptoKit
 
 extension Browser {
@@ -129,11 +130,35 @@ extension Browser {
               DeviceVault.protect(false, sealed, using: otherKey) == nil,
               let savedAddress = request(first, form, password: false), first.saveAddress(savedAddress)
         else { print("Local saved details check failed"); return false }
+        // Use only synthetic accounts in the disposable test folder. The
+        // duplicate must leave the original password intact for sync.
+        let csv = smokeProfileURL.appending(path: "synthetic.csv")
+        let longUser = String(repeating: "x", count: 300)
+        let rows = """
+        url,username,password
+        https://example.org,sample,ignored
+        https://example.org,\(longUser),123456
+        """
+        do {
+            try Data(rows.utf8).write(to: csv, options: .withoutOverwriting)
+            defer { try? FileManager.default.removeItem(at: csv) }
+            let summary = first.importPasswords(csv)
+            guard summary.contains("Added 1."), summary.contains("Kept 1 "),
+                  let imported = first.signInAccounts()?.first(where: { $0.user == longUser }),
+                  let report = first.passwordReport(), report.contains("Weak"), !report.contains("123456"),
+                  !first.changeAccount(imported, user: "sample", password: "replacement"),
+                  first.changeAccount(imported, user: "renamed", password: "replacement"),
+                  !first.forgetAccount(imported),
+                  let edited = first.signInAccounts()?.first(where: { $0.user == "renamed" }),
+                  first.forgetAccount(edited), first.signInAccounts()?.count == 1
+            else { print("Account tools check failed"); return false }
+            print("CSV merge, exact username, local password report, edit and removal verified")
+        } catch { return false }
         first.restoreSession = false
         first.saveWindows([SummitWindow(tabs: [item, oauth], selected: 0)])
         second.saveWindows([SummitWindow(tabs: [other], selected: 0)])
         first.toggleBookmark(item)
-        second.readLater(other)
+        guard second.readLater(other) != nil else { return false }
         let a = first.syncPanel(), b = second.syncPanel()
         for (core, panel, action, name) in [(first, a, "create", "First"), (second, b, "join", "Second")] {
             guard panel.refresh() != nil else { return false }
@@ -244,6 +269,7 @@ extension Browser {
         let fresh = newTab(hidden: true)
         guard downloads.isEmpty, FileManager.default.fileExists(atPath: file.path),
               await load("fresh", in: fresh, expecting: "Absent") else { return false }
+        guard !(await fresh.saveOffline()), core.reading.isEmpty else { return false }
         print("Private download kept its file without a history entry")
         let previous = fresh.view
         guard !canUnload(fresh) else { return false }
@@ -260,7 +286,28 @@ extension Browser {
         print("Unloaded private tab reloaded in a fresh web view")
         close(fresh)
         print("Private tabs shared a cookie and discarded it on last close")
-        return core.history.isEmpty && core.windows.isEmpty
+        guard core.history.isEmpty && core.windows.isEmpty else { return false }
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        let article = newTab(configuration: configuration)
+        guard await load("offline", in: article, expecting: "Absent"),
+              await article.saveOffline(), core.unread(article.address),
+              let local = core.offlineFile(article.address) else {
+            print("Offline save failed")
+            return false
+        }
+        let address = article.address
+        close(article)
+        guard let document = PDFDocument(url: local), document.pageCount > 0,
+              document.string?.contains("Absent") == true else {
+            print("Offline PDF could not be read after closing the tab")
+            return false
+        }
+        core.removeReading(address)
+        clearHistory()
+        guard core.reading.isEmpty, !FileManager.default.fileExists(atPath: local.path) else { return false }
+        print("Saved a regular page offline, read it after closing and removed its copy")
+        return true
     }
 
     // A fresh profile and nonpersistent data store. Exercise navigation in a

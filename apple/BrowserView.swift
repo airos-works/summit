@@ -50,6 +50,8 @@ private struct Chrome: View {
     @State private var text = ""
     @State private var findText = ""
     @State private var reply = ""
+    @State private var offline: OfflinePage?
+    @State private var savingOffline = false
     @FocusState private var editing: Bool
     @FocusState private var finding: Bool
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -104,6 +106,7 @@ private struct Chrome: View {
         .buttonStyle(.borderless)
         .tint(tab.hidden ? .indigo : .accentColor)
         .modifier(UnloadConfirmation(browser: browser, inTabs: false))
+        .sheet(item: $offline) { OfflineReader(browser: browser, copy: $0) }
         .onAppear { editing = browser.focusAddress }
         .onChange(of: browser.focusAddress) { _, value in editing = value }
         .onChange(of: editing) { _, value in
@@ -258,7 +261,24 @@ private struct Chrome: View {
                         }
                     }
                 }
-                Button("Add to Reading List", systemImage: "eyeglasses") { core.readLater(page) }
+                if !SummitCore.isSyncAuthorization(page.address) {
+                    Button("Add to Reading List", systemImage: "eyeglasses") {
+                        if core.readLater(page) == nil { browser.notice = "Could not add this page to the Reading List." }
+                        browser.objectWillChange.send()
+                    }
+                    if !tab.hidden {
+                        Button(savingOffline ? "Saving Offline Copy…" : "Save for Offline Reading", systemImage: "arrow.down.circle") {
+                            savingOffline = true
+                            Task {
+                                let saved = await tab.saveOffline()
+                                savingOffline = false
+                                if browser.active === tab {
+                                    browser.notice = saved ? "Saved an offline copy in the Reading List." : "Could not save an offline copy of this page."
+                                }
+                            }
+                        }.disabled(savingOffline || tab.loading || tab.failure != nil || tab.existingView == nil)
+                    }
+                }
                 Button(tab.reader ? "Show Original" : "Show Reader", systemImage: "doc.plaintext") {
                     Task { await tab.toggleReader() }
                 }
@@ -316,7 +336,12 @@ private struct Chrome: View {
         } else if let failure = tab.failure {
             ContentUnavailableView {
                 Label("Page couldn’t open", systemImage: "wifi.exclamationmark")
-            } description: { Text(failure) } actions: { Button("Try Again") { tab.reload() } }
+            } description: { Text(failure) } actions: {
+                Button("Try Again") { tab.reload() }
+                if let file = core.offlineFile(tab.address) {
+                    Button("Read Offline") { offline = OfflinePage(file: file, address: tab.address) }
+                }
+            }
         } else if !tab.address.isEmpty || tab.existingView != nil {
             WebSurface(web: tab.view)
         } else {
@@ -497,6 +522,8 @@ private struct LibraryPanel: View {
     @State private var query = ""
     @State private var clearing = false
     @State private var clearingDownloads = false
+    @State private var offline: OfflinePage?
+    @State private var onlyUnread = false
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var importing = false
     @State private var exporting = false
@@ -589,11 +616,39 @@ private struct LibraryPanel: View {
             if panel == .history {
                 Button("Clear History…", role: .destructive) { clearing = true }
             }
-            ForEach(pages.filter { query.isEmpty || ($0.title + " " + $0.address).localizedCaseInsensitiveContains(query) },
+            if panel == .reading {
+                Toggle("Unread Only", isOn: $onlyUnread)
+            }
+            ForEach(pages.filter { (!onlyUnread || core.unread($0.address))
+                        && (query.isEmpty || ($0.title + " " + $0.address).localizedCaseInsensitiveContains(query)) },
                     id: \.address) { page in
                 HStack {
+                    if panel == .reading && core.unread(page.address) {
+                        Circle().fill(Color.accentColor).frame(width: 7, height: 7).accessibilityLabel("Unread")
+                    }
                     Button { tab.open(page.address) } label: { PageRow(page: page) }
                     Spacer()
+                    if panel == .reading {
+                        let file = core.offlineFile(page.address)
+                        if let file {
+                            Button("Read Offline", systemImage: "arrow.down.circle.fill") {
+                                offline = OfflinePage(file: file, address: page.address)
+                            }.labelStyle(.iconOnly)
+                        }
+                        Menu {
+                            let unread = core.unread(page.address)
+                            Button(unread ? "Mark as Read" : "Mark as Unread") {
+                                core.markReading(page.address, read: unread)
+                                browser.objectWillChange.send()
+                            }
+                            if file != nil {
+                                Button("Remove Offline Copy", role: .destructive) {
+                                    core.removeCopy(page.address)
+                                    browser.objectWillChange.send()
+                                }
+                            }
+                        } label: { Image(systemName: "ellipsis.circle") }.accessibilityLabel("Reading Options")
+                    }
                     if panel != .history {
                         Button("Remove", systemImage: "trash", role: .destructive) {
                             if panel == .reading { core.removeReading(page.address); browser.objectWillChange.send() }
@@ -604,6 +659,7 @@ private struct LibraryPanel: View {
             }
             if pages.isEmpty { Text("Nothing saved yet").foregroundStyle(.secondary) }
         }.searchable(text: $query)
+        .sheet(item: $offline) { OfflineReader(browser: browser, copy: $0) }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.html, .json]) { selection in
             do {
                 let url = try selection.get()

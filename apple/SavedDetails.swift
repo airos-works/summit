@@ -2,6 +2,7 @@ import CryptoKit
 import LocalAuthentication
 import Security
 import SwiftUI
+import UniformTypeIdentifiers
 import WebKit
 
 // No profile secrets are kept in UserDefaults. The two switches only
@@ -166,12 +167,93 @@ final class FieldPrompt: Identifiable {
     }
 }
 
+extension SummitAccount: Identifiable {}
+
+private struct AccountEditor: View {
+    @ObservedObject var browser: Browser
+    let account: SummitAccount
+    let changed: () async -> Void
+    @State private var name = ""
+    @State private var password = ""
+    @State private var confirming = ""
+    @State private var saving = false
+    @State private var error = ""
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
+
+    private func save() async {
+        saving = true
+        defer { saving = false }
+        let approved = await DeviceVault.verify("Update this saved Summit sign-in")
+        let core = browser.core
+        guard approved, core.detailsAvailable, !browser.active.hidden, phase != .background,
+              !password.isEmpty, password == confirming else { return }
+        let ok = await Task.detached { [name, password, account] in
+            core.changeAccount(account, user: name, password: password)
+        }.value
+        password = ""
+        confirming = ""
+        guard ok else {
+            error = "Could not update this sign-in. Check that the username is available."
+            return
+        }
+        await changed()
+        dismiss()
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section(account.origin) {
+                    TextField("Username", text: $name).autocorrectionDisabled()
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        #endif
+                    SecureField("New password", text: $password)
+                    SecureField("Confirm password", text: $confirming)
+                    if !confirming.isEmpty && password != confirming {
+                        Text("Passwords differ.").foregroundStyle(.red)
+                    }
+                    Text("This updates the saved copy in Summit. Change your password on the website separately.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    if !error.isEmpty { Text(error).foregroundStyle(.red) }
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle("Edit Saved Sign-in")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { Task { await save() } }
+                        .disabled(password.isEmpty || password != confirming || !browser.core.detailsAvailable)
+                }
+            }
+        }
+        .privacySensitive()
+        .disabled(saving)
+        .interactiveDismissDisabled(saving)
+        .onAppear { name = account.user }
+        .onDisappear { password = ""; confirming = "" }
+        .onChange(of: phase) { _, next in
+            if next == .background { password = ""; confirming = ""; dismiss() }
+        }
+        #if os(macOS)
+        .frame(width: 440, height: 360)
+        #endif
+    }
+}
+
 struct SavedDetailsPanel: View {
     @ObservedObject var browser: Browser
     @AppStorage(DeviceVault.passwords) private var passwords = false
     @AppStorage(DeviceVault.forms) private var forms = false
-    @State private var accounts: [SummitPage] = []
-    @State private var removing: SummitPage?
+    @State private var accounts: [SummitAccount] = []
+    @State private var removing: SummitAccount?
+    @State private var editing: SummitAccount?
+    @State private var importing = false
+    @State private var busy = false
+    @State private var result = ""
+    @State private var report = ""
     @State private var error = ""
     @State private var clear = false
     @State private var verified = false
@@ -184,11 +266,39 @@ struct SavedDetailsPanel: View {
             error = "Summit couldn’t unlock its saved sign-ins on this device."
             return
         }
+        guard phase != .background, core.detailsAvailable, !browser.active.hidden else { return }
+        report = ""
         accounts = list
         verified = true
     }
 
-    var body: some View {
+    private func importFile(_ file: URL) async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        guard await DeviceVault.verify("Import saved website passwords into Summit", prepare: true),
+              core.detailsAvailable, !browser.active.hidden, phase != .background else { return }
+        result = await Task.detached { [core] in
+            let scoped = file.startAccessingSecurityScopedResource()
+            defer { if scoped { file.stopAccessingSecurityScopedResource() } }
+            return core.importPasswords(file)
+        }.value
+        await refresh()
+    }
+
+    private func checkHealth() async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        guard await DeviceVault.verify("Check Summit for weak and reused passwords"), core.detailsAvailable else { return }
+        await refresh()
+        let summary = await Task.detached { [core] in core.passwordReport() }.value
+        if verified && core.detailsAvailable && !browser.active.hidden && phase != .background {
+            report = summary ?? "Summit couldn’t open its saved sign-ins."
+        }
+    }
+
+    private var settings: some View {
         Form {
             Section("New regular tabs") {
                 Toggle("Offer saved sign-ins", isOn: Binding(get: { passwords }, set: { value in
@@ -208,6 +318,17 @@ struct SavedDetailsPanel: View {
                 Button("Clear Form History…", role: .destructive) { clear = true }
             }
             if !error.isEmpty { Text(error).foregroundStyle(.red) }
+            if core.detailsAvailable {
+                Section("Password Tools") {
+                    Button("Import Passwords from CSV…") { importing = true }
+                    Text("Select an export with URL, username and password columns. Existing accounts keep their saved password. A CSV is unencrypted. Keep it private.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    if !result.isEmpty { Text(result) }
+                    Button("Check for Weak and Reused Passwords") { Task { await checkHealth() } }
+                    Text("This check runs on this device.").font(.caption).foregroundStyle(.secondary)
+                    if !report.isEmpty { Text(report).privacySensitive() }
+                }
+            }
             Section("Saved sign-ins") {
                 if !core.detailsAvailable { Text("Unlock Sync in a writable profile first.") }
                 else if !verified {
@@ -222,11 +343,14 @@ struct SavedDetailsPanel: View {
                         let account = accounts[index]
                         HStack {
                             VStack(alignment: .leading) {
-                                Text(account.address)
-                                Text(account.title).foregroundStyle(.secondary)
-                            }
+                                Text(account.origin)
+                                Text(account.user).foregroundStyle(.secondary)
+                            }.privacySensitive()
                             Spacer()
-                            Button("Remove", role: .destructive) { removing = account }
+                            Menu {
+                                Button("Edit…") { editing = account }
+                                Button("Remove…", role: .destructive) { removing = account }
+                            } label: { Image(systemName: "ellipsis.circle") }.accessibilityLabel("Account Options")
                         }
                     }
                 }
@@ -240,8 +364,22 @@ struct SavedDetailsPanel: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    var body: some View {
+        settings
+        .disabled(busy)
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.commaSeparatedText]) { selection in
+            if case .success(let file) = selection { Task { await importFile(file) } }
+        }
+        .sheet(item: $editing) { account in
+            AccountEditor(browser: browser, account: account) { await refresh() }
+        }
         .onChange(of: phase) { _, next in
-            if next != .active { accounts = []; verified = false }
+            if next != .active { accounts = []; verified = false; report = "" }
+        }
+        .onChange(of: core.detailsAvailable) { _, available in
+            if !available { accounts = []; verified = false; report = ""; editing = nil; removing = nil }
         }
         .confirmationDialog("Clear all remembered form values?", isPresented: $clear) {
             Button("Clear Form History", role: .destructive) { core.clearForms() }
@@ -251,7 +389,8 @@ struct SavedDetailsPanel: View {
             Button("Remove", role: .destructive) {
                 Task {
                     if await DeviceVault.verify("Remove this Summit sign-in"), core.detailsAvailable {
-                        if !core.forgetAccount(account) { error = "Could not remove the account." }
+                        let removed = await Task.detached { [core] in core.forgetAccount(account) }.value
+                        if !removed { error = "Could not remove the account." }
                         await refresh()
                     }
                 }

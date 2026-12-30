@@ -8,6 +8,10 @@
 #include <TargetConditionals.h>
 #include "core/Bangs.h"
 #include "core/BookmarkIO.h"
+#include "core/BrowserImport.h"
+#include "core/PasswordReport.h"
+#include <fstream>
+#include <unistd.h>
 #include "core/ContainerRules.h"
 #include "core/ContentBlocker.h"
 #include "core/FrequentSites.h"
@@ -78,6 +82,50 @@ template<class Pages> NSArray<SummitPage *> *Rows(const Pages& pages)
         _title = String(DisplayText(Native(title), 256));
     }
     return self;
+}
+@end
+
+static bool ReadingFolder(NSURL *folder)
+{
+    if (!folder) return false;
+    auto attributes = [NSFileManager.defaultManager attributesOfItemAtPath:folder.path error:nil];
+    return [attributes.fileType isEqual:NSFileTypeDirectory];
+}
+
+// The PDF is produced by WKWebView, never fetched as a document from the
+// network. Stage bytes off the profile thread, then rename on the profile
+// thread only after checking the original item still owns the destination.
+@implementation SummitOfflineCapture {
+    NSURL *_temporary;
+}
+- (instancetype)initWithID:(NSString *)identifier address:(NSString *)address folder:(NSURL *)folder
+{
+    if (!(self = [super init])) return nil;
+    _identifier = [identifier copy];
+    _address = [address copy];
+    _temporary = [folder URLByAppendingPathComponent:[NSUUID.UUID.UUIDString stringByAppendingString:@".tmp"]];
+    return self;
+}
+- (BOOL)stage:(NSData *)pdf
+{
+    if (!pdf.length || pdf.length > 32 * 1024 * 1024) return NO;
+    auto manager = NSFileManager.defaultManager;
+    auto folder = _temporary.URLByDeletingLastPathComponent;
+    if (![manager createDirectoryAtURL:folder withIntermediateDirectories:YES
+        attributes:@{NSFilePosixPermissions: @0700} error:nil]) return NO;
+    if (!ReadingFolder(folder)) return NO;
+    return [pdf writeToURL:_temporary options:NSDataWritingWithoutOverwriting error:nil];
+}
+- (BOOL)publish:(NSURL *)destination
+{
+    if (!ReadingFolder(destination.URLByDeletingLastPathComponent)) return NO;
+    if (rename(_temporary.fileSystemRepresentation, destination.fileSystemRepresentation)) return NO;
+    _temporary = nil;
+    return YES;
+}
+- (void)dealloc
+{
+    if (ReadingFolder(_temporary.URLByDeletingLastPathComponent)) unlink(_temporary.fileSystemRepresentation);
 }
 @end
 
@@ -203,6 +251,16 @@ static void ExtensionError(NSError **error, const std::string& message)
 @end
 
 namespace cloud = summit::sync;
+
+@implementation SummitAccount
+- (instancetype)initWithOrigin:(NSString *)origin user:(NSString *)user
+{
+    if (!(self = [super init])) return nil;
+    _origin = [origin copy];
+    _user = [user copy];
+    return self;
+}
+@end
 
 @implementation SummitFieldOffer {
     cloud::DetailOffer _offer;
@@ -332,6 +390,8 @@ static cloud::ReadField Fields(NSDictionary<NSString *, NSString *> *values)
     Profile _profile;
     ProfileLock _lock;
     ProfileWriter _writer;
+    NSMapTable<NSString *, SummitOfflineCapture *> *_captures;
+    NSURL *_copies;
     std::filesystem::path _path;
     linkprivacy::Rules _rules;
     BOOL _writable;
@@ -358,6 +418,8 @@ static cloud::ReadField Fields(NSDictionary<NSString *, NSString *> *values)
         _profile = std::move(loaded.profile);
         _writable = loaded.writable;
         if (_writable) {
+            _copies = [folder URLByAppendingPathComponent:@"OfflinePages" isDirectory:YES];
+            _captures = [NSMapTable strongToWeakObjectsMapTable];
             _extensionDirectory = [folder URLByAppendingPathComponent:@"Extensions" isDirectory:YES];
             _filterDirectory = [folder URLByAppendingPathComponent:@"ContentBlocker" isDirectory:YES];
         }
@@ -473,21 +535,65 @@ static cloud::ReadField Fields(NSDictionary<NSString *, NSString *> *values)
     return YES;
 }
 
-- (NSArray<SummitPage *> *)signInAccounts
+- (NSArray<SummitAccount *> *)signInAccounts
 {
     std::vector<cloud::SignInSummary> accounts;
     if (!_signIns || !_signIns->Summaries(accounts)) return nil;
     NSMutableArray *result = [NSMutableArray array];
     for (const auto& item : accounts) {
-        if (!item.id.empty()) continue;
-        [result addObject:[[SummitPage alloc] initWithAddress:String(item.site) title:String(item.user)]];
+        if (item.id.empty())
+            [result addObject:[[SummitAccount alloc] initWithOrigin:String(item.site) user:String(item.user)]];
     }
     return result;
 }
-
-- (BOOL)forgetAccount:(SummitPage *)item
+- (BOOL)forgetAccount:(SummitAccount *)item
 {
-    return _signIns && _signIns->Forget(Native(item.address), Native(item.title));
+    return _signIns && _signIns->Forget(Native(item.origin), Native(item.user));
+}
+- (BOOL)changeAccount:(SummitAccount *)item user:(NSString *)user password:(NSString *)password
+{
+    if (!_signIns) return NO;
+    cloud::Login updated { Native(item.origin), Native(user), Native(password) };
+    const bool changed = _signIns->Change(updated.origin, Native(item.user), updated);
+    cloud::Erase(updated.password);
+    return changed;
+}
+- (NSString *)passwordReport
+{
+    cloud::Secrets saved;
+    if (!_signIns || !_signIns->All(saved.logins)) return nil;
+    auto report = PasswordReport(saved.logins);
+    for (auto& item : saved.logins) cloud::Erase(item.password);
+    return String(report);
+}
+- (NSString *)importPasswords:(NSURL *)file
+{
+    // The user selects one CSV. Read only that file, without creating a
+    // temporary plaintext copy or including account data in diagnostics.
+    if (!_signIns || !file.isFileURL) return @"Password storage unavailable.";
+    auto info = [file resourceValuesForKeys:@[NSURLIsRegularFileKey, NSURLIsSymbolicLinkKey, NSURLFileSizeKey] error:nil];
+    if (![info[NSURLIsRegularFileKey] boolValue] || [info[NSURLIsSymbolicLinkKey] boolValue])
+        return @"Select a CSV file on this device.";
+    auto size = [info[NSURLFileSizeKey] unsignedLongLongValue];
+    if (!size || size > 8 * 1024 * 1024) return @"Choose a nonempty CSV file up to 8 MiB.";
+    std::ifstream input(file.fileSystemRepresentation, std::ios::binary);
+    std::string text(size, '\0');
+    importing::Imported imported;
+    std::string error;
+    if (!input.read(text.data(), size) || input.peek() != std::char_traits<char>::eof()) {
+        cloud::Erase(text);
+        return @"Could not read the entire file.";
+    }
+    const bool valid = importing::ReadPasswordsCSV(text, imported, error);
+    cloud::Erase(text);
+    if (!valid) return String(error);
+    cloud::LocalSignIns::Added counts;
+    if (!_signIns->Add(imported.logins, counts)) return @"Could not save the imported accounts.";
+    auto message = [NSString stringWithFormat:@"Added %zu. Kept %zu existing accounts. Skipped %zu.",
+        counts.added, counts.kept, counts.refused];
+    for (auto& note : imported.notes)
+        message = [message stringByAppendingFormat:@"\n%@", String(note)];
+    return message;
 }
 
 - (NSArray<NSString *> *)neverSave
@@ -548,6 +654,19 @@ static cloud::ReadField Fields(NSDictionary<NSString *, NSString *> *values)
 {
     if (!_sync) return NO;
     auto changes = _sync->Process(_profile, _writer, _path);
+    if ((changes & cloud::ReadingList) && ReadingFolder(_copies)) {
+        // Only metadata travels. Discard copies whose local item vanished
+        // or changed address on another device.
+        NSMutableSet *kept = [NSMutableSet set];
+        for (const auto& item : _profile.readingList)
+            if (item.archived) [kept addObject:String(item.id)];
+        auto files = [NSFileManager.defaultManager contentsOfDirectoryAtURL:_copies includingPropertiesForKeys:nil options:0 error:nil];
+        for (NSURL *file in files) {
+            auto key = file.lastPathComponent.stringByDeletingPathExtension;
+            if ([file.pathExtension isEqual:@"pdf"] && IsReadingListID(Native(key)) && ![kept containsObject:key])
+                unlink(file.fileSystemRepresentation);
+        }
+    }
     if (changes & cloud::Preferences) {
         _profile.ApplySearchSettings();
         [self updateContainerNames];
@@ -870,16 +989,83 @@ static cloud::ReadField Fields(NSDictionary<NSString *, NSString *> *values)
     if (!_profile.RemoveBookmark(record.url)) _profile.AddBookmark(record, true);
     [self save];
 }
-- (void)readLater:(SummitPage *)page
+- (NSURL *)copyPath:(NSString *)identifier
+{
+    if (!_copies || !IsReadingListID(Native(identifier))) return nil;
+    return [_copies URLByAppendingPathComponent:[identifier stringByAppendingString:@".pdf"]];
+}
+- (void)discardCopy:(NSString *)identifier
+{
+    [_captures removeObjectForKey:identifier];
+    auto file = [self copyPath:identifier];
+    if (file && ReadingFolder(_copies)) unlink(file.fileSystemRepresentation);
+}
+- (NSString *)readLater:(SummitPage *)page
 {
     auto record = Record(page);
-    AddToReadingList(_profile.readingList, record.url, record.title, time(nullptr));
+    if (!_writable || SyncAuthorizationURL(record.url)) return nil;
+    std::vector<std::string> dropped;
+    auto identifier = AddToReadingList(_profile.readingList, record.url, record.title, time(nullptr), &dropped);
+    for (auto& id : dropped) [self discardCopy:String(id)];
+    if (identifier.empty()) return nil;
     [self save];
+    return String(identifier);
+}
+- (SummitOfflineCapture *)beginCopy:(NSString *)identifier address:(NSString *)address privateMode:(BOOL)hidden
+{
+    if (!_writable || !ReadingListArchiveTarget(_profile.readingList, Native(identifier), Native(address), hidden))
+        return nil;
+    auto capture = [[SummitOfflineCapture alloc] initWithID:identifier address:address folder:_copies];
+    [_captures setObject:capture forKey:identifier];
+    return capture;
+}
+- (BOOL)finishCopy:(SummitOfflineCapture *)capture
+{
+    if ([_captures objectForKey:capture.identifier] != capture) return NO;
+    [_captures removeObjectForKey:capture.identifier];
+    auto* item = ReadingListArchiveTarget(_profile.readingList, Native(capture.identifier), Native(capture.address), false);
+    if (!item || ![capture publish:[self copyPath:capture.identifier]]) return NO;
+    item->archived = time(nullptr);
+    [self save];
+    return YES;
+}
+- (NSURL *)offlineFile:(NSString *)address
+{
+    const auto* item = FindReadingListURL(_profile.readingList, Native(address));
+    if (!item || !item->archived || !ReadingFolder(_copies)) return nil;
+    auto file = [self copyPath:String(item->id)];
+    auto info = [file resourceValuesForKeys:@[NSURLIsRegularFileKey, NSURLIsSymbolicLinkKey, NSURLFileSizeKey] error:nil];
+    return [info[NSURLIsRegularFileKey] boolValue] && ![info[NSURLIsSymbolicLinkKey] boolValue]
+        && [info[NSURLFileSizeKey] unsignedLongLongValue] <= 32 * 1024 * 1024 ? file : nil;
+}
+- (void)removeCopy:(NSString *)address
+{
+    if (auto* found = FindReadingListURL(_profile.readingList, Native(address))) {
+        [self discardCopy:String(found->id)];
+        FindReadingListItem(_profile.readingList, found->id)->archived = 0;
+        [self save];
+    }
+}
+- (BOOL)unread:(NSString *)address
+{
+    const auto* item = FindReadingListURL(_profile.readingList, Native(address));
+    return item && !item->read;
+}
+- (void)markReading:(NSString *)address read:(BOOL)read
+{
+    if (auto* found = FindReadingListURL(_profile.readingList, Native(address))) {
+        FindReadingListItem(_profile.readingList, found->id)->read = read ? time(nullptr) : 0;
+        [self save];
+    }
 }
 - (void)removeReading:(NSString *)url
 {
     auto address = Native(url);
-    std::erase_if(_profile.readingList, [&](const auto& item) { return SameReadingListPage(item.url, address); });
+    std::erase_if(_profile.readingList, [&](const auto& item) {
+        if (!SameReadingListPage(item.url, address)) return false;
+        [self discardCopy:String(item.id)];
+        return true;
+    });
     [self save];
 }
 - (double)zoom:(NSString *)url

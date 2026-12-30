@@ -2234,6 +2234,15 @@ int main()
         const auto first = AddToReadingList(list, "https://a.example/one#top", "One", 10);
         const auto second = AddToReadingList(list, "https://a.example/two", "Two", 20);
         CHECK(IsReadingListID(first) && IsReadingListID(second) && first != second && list.size() == 2 && list[0].id == second);
+        CHECK(ReadingListArchiveTarget(list, first, "https://a.example/one#other", false) == &list[1]);
+        CHECK(!ReadingListArchiveTarget(list, first, "https://a.example/one", true));
+        CHECK(!ReadingListArchiveTarget(list, second, "https://a.example/one", false));
+        CHECK(!ReadingListArchiveTarget(list, "../x", "https://a.example/one", false));
+        auto replaced = list;
+        replaced.erase(replaced.begin() + 1);
+        CHECK(!ReadingListArchiveTarget(replaced, first, "https://a.example/one", false));
+        replaced.push_back({ "1234", "https://a.example/one", "Replacement" });
+        CHECK(!ReadingListArchiveTarget(replaced, first, "https://a.example/one", false));
         list[1].read = 30;
         list[1].archived = 30;
         // Again: to the top, unread, the same id and copy.
