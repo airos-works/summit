@@ -33,11 +33,15 @@ class DisplayTests(unittest.TestCase):
                 value = json.dumps({'compositor': dict(glRenderer=renderer, glVersion='', glVendor='')})
             return {'content': [{'type': 'text', 'text': value}]}
 
-        args = [str(SCRIPT), '--webgpu-pixels']
+        args = ['--webgpu-pixels']
         if restricted:
             args.append('--no-gpu-devices')
+        return self.run_tool(answer, args)
+
+    def run_tool(self, answer, args):
         with (patch.object(sys, 'path', [str(TOOLS / 'interop2026'), *sys.path]),
-              patch.object(sys, 'argv', args),
+              patch.object(sys, 'argv', [str(SCRIPT), *args]),
+              patch('time.sleep'), contextlib.redirect_stderr(io.StringIO()),
               patch.dict(os.environ, MCP_URL='local', MCP_TOKEN='unused'),
               patch('mcp.Client') as client, contextlib.redirect_stdout(io.StringIO()) as output):
             client.return_value.init.return_value.call.side_effect = answer
@@ -69,6 +73,69 @@ class DisplayTests(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, 'Unexpected local renderer'):
             self.check(log, renderer='Mesa')
         self.assertIn('verified WebGPU channels', self.check('', display='', restricted=False))
+
+
+    def measure(self, api='webgl', fault=None):
+        measured = False
+        title = 'Running' if api == 'webgpu' else 'WebGL display throughput'
+
+        def answer(tool, args, timeout):
+            nonlocal measured
+            if tool == 'tabs':
+                page = dict(url=f'http://localhost/{api}-display.html?height=1080', selected=True,
+                            loading=False, title=title, id='1.2', webProcess=93, view=dict(hidden=False))
+                if measured and fault == 'hidden':
+                    page['view']['hidden'] = True
+                if measured and fault == 'web':
+                    page['webProcess'] = 94
+                result = dict(windows=[dict(tabs=[page])])
+            elif tool == 'summit_info':
+                result = dict(processes=[dict(role='gpu', team=99 if measured and fault == 'gpu' else 88)])
+            elif tool == 'evaluate':
+                self.assertEqual(args['expression'], 'measurement()' if measured else 'begin()')
+                data = dict(frames=132, elapsed=2, fps=66, width=1920, height=1080, lost=fault == 'lost')
+                if fault == 'inconsistent':
+                    data['frames'] = 137
+                result = dict(value=data if measured else 1)
+            elif tool == 'processes':
+                self.assertEqual(args['sample_ms'], 2000)
+                measured = True
+                cpu = [dict(team=93, cores=0.36), dict(team=88, cores=0.30)]
+                result = dict(sampleMs=2000, processes=cpu[:1] if fault == 'cpu' else cpu)
+            elif tool == 'frame_stats':
+                self.assertEqual(args, dict(tab='1.2', seconds=2))
+                frames = {'view': 0, 'overflow': 1024}.get(fault, 120)
+                result = dict(frames=dict(windowSeconds=2, frames=frames, fps=frames / 2))
+            else:
+                self.assertEqual(tool, 'logs')
+                marker = args['filter']
+                if 'GL renderer' in marker:
+                    marker += 'Mesa' if measured and fault == 'driver' else 'zink Intel'
+                elif 'read-only' in marker and fault == 'mapping':
+                    marker = ''
+                return {'content': [dict(type='text', text=marker)]}
+            return {'content': [dict(type='text', text=json.dumps(result))]}
+
+        return json.loads(self.run_tool(answer, ['--measure-display', api, '--seconds', '2',
+                                                 '--require-renderer', 'zink', '--require-reused-mapping']))
+
+    def test_draws_and_delivery(self):
+        for api in ('webgl', 'webgpu'):
+            with self.subTest(api=api):
+                sample = self.measure(api)
+                self.assertEqual(sample['renderer'], 'zink Intel')
+                self.assertEqual((sample['fps'], sample['viewFps']), (66, 60))
+                self.assertEqual((sample['webPercent'], sample['gpuPercent']), (36, 30))
+                self.assertEqual(sample['cpuMsPerFrame'], 10)
+                self.assertEqual(sample['cpuMsPerViewFrame'], 11)
+
+    def test_incomplete_samples(self):
+        for fault, reason in [('hidden', 'changed'), ('web', 'changed'), ('gpu', 'changed'),
+                              ('lost', 'lost context'), ('cpu', 'CPU sample'), ('view', 'No frames'),
+                              ('driver', 'renderer changed'), ('mapping', 'mapping was reused'),
+                              ('inconsistent', 'intervals'), ('overflow', 'shorter sample')]:
+            with self.subTest(fault=fault), self.assertRaisesRegex(SystemExit, reason):
+                self.measure(fault=fault)
 
 
 if __name__ == '__main__':

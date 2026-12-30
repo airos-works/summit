@@ -16,6 +16,13 @@ SUMMIT_TEST_WEB_NO_GPU=1, SUMMIT_HARDWARE_VIDEO=0 and SUMMIT_CANVAS_ACCELERATION
 Use it alone for the three rectangles or alongside another fixture check.
 The remote canvas experiment can also run it with SUMMIT_CANVAS_ACCELERATION=1.
 
+For --measure-display webgl or webgpu, open the corresponding
+tools/bench/pages/webgl-display.html or webgpu-display.html in a fresh
+instance. Use localhost or HTTPS and SUMMIT_WEBGPU=1 for WebGPU.
+After two seconds to warm up, print a single JSON record on stdout.
+The page counts draws. The view counts frames delivered to its window.
+CPU covers the web and GPU processes, in percent of one core.
+
 For --raster-loss use tests/fixtures/gpu/canvas-recovery.html and
 SUMMIT_CANVAS_RASTER_LOSE_AFTER=40. For --still-canvas use the same forced
 reset with tests/fixtures/canvas-still-loss.html and SUMMIT_KEEP_STILL_CANVASES=1.
@@ -162,6 +169,7 @@ import argparse
 import base64
 import io
 import json
+import math
 import os
 from pathlib import Path
 import sys
@@ -174,7 +182,9 @@ from mcp import Client, text_of
 
 def check(options):
     fixture = 'deferred-display.html'
-    if options.still_canvas:
+    if options.measure_display:
+        fixture = options.measure_display + '-display.html'
+    elif options.still_canvas:
         fixture = 'canvas-still-loss.html'
     elif options.raster_loss:
         fixture = 'canvas-recovery.html'
@@ -247,17 +257,18 @@ def check(options):
         trace = text_of(call('logs', filter=marker))
         return [line.split(marker, 1)[1].strip() for line in trace.splitlines() if marker in line]
 
+    status = sys.stderr if options.measure_display else sys.stdout
     if options.require_renderer:
         deadline = time.monotonic() + 5
         while not (renderers := compositor_renderers()):
             if time.monotonic() >= deadline:
                 raise SystemExit('Missing GPU compositor renderer trace. Set SUMMIT_GPU_DISPLAY_TRACE=1')
             time.sleep(0.1)
-        expected = options.require_renderer.casefold()
+        expected = options.require_renderer.strip().casefold()
         names = renderers[:1] if options.frame_wait == 'software' else renderers
         if any(not name.casefold().startswith(expected) for name in names):
             raise SystemExit(f'Expected compositor renderer prefix {options.require_renderer!r}, saw {renderers}')
-        print(f'GPU compositor uses {names[0]}')
+        print(f'GPU compositor uses {names[0]}', file=status)
 
     def check_canvas_moves(page, first, last, expected):
         trace = text_of(call('logs', filter='is drawn on the CPU now'))
@@ -294,7 +305,7 @@ def check(options):
             if not denied or not passed or prefix + 'FAILED' in trace:
                 raise SystemExit(f'Missing a successful graphics device denial test for {team}')
             restricted.add(team)
-            print(f'Web process {team} passed the graphics device denial test')
+            print(f'Web process {team} passed the graphics device denial test', file=status)
         return tab
 
     def wait_for(title, expected, stripes=None, native_grid=False):
@@ -382,6 +393,77 @@ def check(options):
         marker = "marking the raster thread's GL context lost"
         if marker not in text_of(call('logs', filter=marker)):
             raise SystemExit('Missing the forced raster context loss')
+
+    def check_reuse(api):
+        if options.require_reused_bitmap or options.require_reused_mapping:
+            marker = f'Summit {api}: reused a released display bitmap'
+            if marker not in text_of(call('logs', filter=marker)):
+                raise SystemExit(f'No {api} display bitmap was reused')
+        if options.require_reused_mapping:
+            marker = f'Summit {api}: kept the read-only display mapping'
+            if marker not in text_of(call('logs', filter=marker)):
+                raise SystemExit(f'No {api} display mapping was reused')
+
+    if options.measure_display:
+        api = 'WebGL' if options.measure_display == 'webgl' else 'WebGPU'
+        title = 'WebGL display throughput' if api == 'WebGL' else 'Running'
+        seconds = options.seconds or 5
+        page = wait_for(title, None)
+        if page['view']['hidden']:
+            raise SystemExit('Keep the test tab visible')
+
+        def gpu_team():
+            info = json.loads(text_of(call('summit_info')))
+            teams = [p['team'] for p in info['processes'] if p['role'] == 'gpu']
+            if len(teams) != 1:
+                raise SystemExit('Expected a single GPU process')
+            return teams[0]
+
+        def evaluate(expression):
+            reply = call('evaluate', tab=page['id'], expression=expression)
+            return json.loads(text_of(reply)).get('value')
+
+        time.sleep(2)
+        web, gpu = page['webProcess'], gpu_team()
+        if evaluate('begin()') != 1:
+            raise SystemExit('The display benchmark did not start')
+        sample = json.loads(text_of(call('processes', sample_ms=1000 * seconds)))
+        result = evaluate('measurement()')
+        # The worker can draw faster than the compositor presents. Ask
+        # for the full sample window instead of tabs' last second.
+        view = json.loads(text_of(call('frame_stats', tab=page['id'], seconds=seconds)))['frames']
+        shown = wait_for(title, None)
+        if gpu_team() != gpu or any(page[key] != shown[key] for key in ('id', 'webProcess', 'url', 'view')):
+            raise SystemExit('The tab, view or a process changed during the sample')
+        if (not isinstance(result, dict) or result.get('lost') is not False
+                or not all(type(result.get(key)) in (int, float) and math.isfinite(result[key])
+                           and result[key] > 0 for key in ('frames', 'fps', 'elapsed', 'width', 'height'))):
+            raise SystemExit('Missing canvas frames or a lost context')
+        if not view.get('frames'):
+            raise SystemExit('No frames delivered to the view')
+        if view['frames'] >= 1024:
+            raise SystemExit('Full frame history. Try a shorter sample')
+        if (sample.get('sampleMs') != seconds * 1000 or view.get('windowSeconds') != seconds
+                or not seconds - 0.1 <= result['elapsed'] <= seconds + 1
+                or not math.isclose(result['frames'], result['fps'] * result['elapsed'])
+                or not math.isclose(view['frames'], view['fps'] * seconds)):
+            raise SystemExit('Inconsistent measurement intervals')
+        cpu = {p['team']: round(100 * p['cores'], 1) for p in sample['processes']}
+        if web not in cpu or gpu not in cpu:
+            raise SystemExit('Missing web or GPU process CPU sample')
+        total = round(cpu[web] + cpu[gpu], 1)
+        check_reuse(api)
+        if options.require_renderer:
+            if set(compositor_renderers()) != {names[0]}:
+                raise SystemExit('The compositor renderer changed during the sample')
+            result['renderer'] = names[0]
+        print(json.dumps(dict(result, api=api, query=urlsplit(page['url']).query,
+                              viewFrames=view['frames'], viewFps=view['fps'],
+                              viewGapP95Ms=view.get('gapP95Ms'), webPercent=cpu[web],
+                              gpuPercent=cpu[gpu], totalPercent=total,
+                              cpuMsPerFrame=round(10 * total / result['fps'], 2),
+                              cpuMsPerViewFrame=round(10 * total / view['fps'], 2)), allow_nan=False))
+        return
 
     red = (255, 0, 0)
     if options.read_reset:
@@ -535,14 +617,7 @@ def check(options):
         result = json.loads(text_of(call('evaluate', tab=page['id'], expression='window.historyResult')))['value']
         if result != dict(checks=810, images=18, lost=int(options.after_gpu_restart), errors=[]):
             raise SystemExit(f'Unexpected {api} history result {result}')
-        if options.require_reused_bitmap or options.require_reused_mapping:
-            marker = f'Summit {api}: reused a released display bitmap'
-            if marker not in text_of(call('logs', filter=marker)):
-                raise SystemExit(f'No {api} display bitmap was reused')
-        if options.require_reused_mapping:
-            marker = f'Summit {api}: kept the read-only display mapping'
-            if marker not in text_of(call('logs', filter=marker)):
-                raise SystemExit(f'No {api} display mapping was reused')
+        check_reuse(api)
         print(f"Web process {page['webProcess']} verified 72 live frames and 18 retained {api} images")
         return
     if options.webgpu_frames:
@@ -1029,6 +1104,10 @@ def check(options):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group()
+    group.add_argument('--measure-display', choices=('webgl', 'webgpu'),
+                       help='measure canvas draws, frames delivered to the view and process CPU')
+    parser.add_argument('--seconds', type=int, choices=range(1, 11), metavar='N',
+                        help='measure for 1 to 10 seconds with --measure-display (default 5)')
     group.add_argument('--raster-loss', action='store_true',
                        help='check idle canvas events, cancellation and the next frame')
     group.add_argument('--read-reset', action='store_true',
@@ -1104,9 +1183,9 @@ if __name__ == '__main__':
     parser.add_argument('--after-gpu-restart', action='store_true',
                         help='verify restored WebGL, WebGPU or GPU worker frames')
     parser.add_argument('--require-reused-bitmap', action='store_true',
-                        help='with --webgpu-history or --webgl-history, verify use of a released display bitmap')
+                        help='verify use of a released display bitmap in a history or display measurement')
     parser.add_argument('--require-reused-mapping', action='store_true',
-                        help='with --webgpu-history or --webgl-history, require bitmap reuse with the original read-only mapping')
+                        help='require the original read-only mapping in a history or display measurement')
     parser.add_argument('--require-webgpu-identifier', action='store_true',
                         help='with --webgpu-frames, require compositing by frame identifier')
     parser.add_argument('--require-async-webgpu', action='store_true',
@@ -1145,8 +1224,11 @@ if __name__ == '__main__':
         parser.error('--require-layer-budget needs --tiny-canvases')
     if options.after_gpu_restart and not (options.webgl_retained or options.webgpu_frames or options.webgpu_history or options.webgl_history or options.worker_gpu or options.worker_held):
         parser.error('--after-gpu-restart needs --webgl-retained, --webgpu-frames, --webgpu-history, --webgl-history, --worker-gpu or --worker-held')
-    if (options.require_reused_bitmap or options.require_reused_mapping) and not (options.webgpu_history or options.webgl_history):
-        parser.error('Checking bitmap reuse requires --webgpu-history or --webgl-history')
+    if options.seconds is not None and not options.measure_display:
+        parser.error('--seconds needs --measure-display')
+    if (options.require_reused_bitmap or options.require_reused_mapping) and not (
+            options.webgpu_history or options.webgl_history or options.measure_display):
+        parser.error('Checking bitmap reuse requires --webgpu-history, --webgl-history or --measure-display')
     if options.require_async_webgpu and not options.webgpu_frames:
         parser.error('--require-async-webgpu needs --webgpu-frames')
     if options.require_webgpu_identifier and not options.webgpu_frames:

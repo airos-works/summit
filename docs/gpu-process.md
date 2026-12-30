@@ -378,6 +378,49 @@ process. The denial check failed as expected with the normal policy,
 graphics devices denied, including held images across a GPU process
 restart.
 
+**Measuring WebGL and WebGPU on air/OS.** Serve the corresponding
+[WebGL](../tools/bench/pages/webgl-display.html) or
+[WebGPU](../tools/bench/pages/webgpu-display.html) page. Open one
+visible tab in a fresh test instance with the environment described
+under **Testing without device access**. Use localhost or HTTPS and
+`SUMMIT_WEBGPU=1` for WebGPU. For example, open
+`webgl-display.html?height=1440&worker` with `SUMMIT_WEBGL_REUSE_BITMAP=1`
+and `SUMMIT_WEBGL_SHARED_IMAGE=0`. Set `MCP_URL` and `MCP_TOKEN` for
+that instance.
+
+```sh
+tools/haiku-vm/test-gpu-display.py --measure-display webgl --seconds 4 \
+    --require-renderer 'Mesa Intel' --no-gpu-devices --require-reused-mapping
+```
+
+For `webgpu-display.html?height=1080&latency`, use
+`--measure-display webgpu`. Change the renderer prefix to match the
+driver being tested. It identifies the GL compositor. A WebGPU adapter
+can use a different driver. Omit the mapping requirement when testing
+new handles or textures. Each invocation waits two seconds, then
+samples for 1–10 seconds (default 5). Only the JSON result goes to
+standard output.
+
+- `fps` counts canvas draws, including those a worker finishes between
+  frames. `viewFps` counts frames delivered to the page view over the
+  last sample window. The two intervals can differ by the time spent
+  issuing the measurement commands. Neither counts physical scanouts.
+- `webPercent` and `gpuPercent` use 100% for one CPU core. Multiplying their
+  sum by 10 and dividing by the relevant frame rate gives
+  `cpuMsPerFrame` for draws and `cpuMsPerViewFrame` for delivered frames.
+  Keep the viewport, refresh rate and scale fixed when comparing runs.
+- `viewGapP95Ms` measures gaps between delivered frames. With `&latency`
+  on the WebGPU page, `taskDelay` also describes how soon a queued
+  script task ran after submission. A lost context or a change of tab
+  or process invalidates the sample.
+
+Two-second samples on the Detachable illustrate the distinction. A
+1080p worker drew 66.6 frames/s on each driver. The view received
+59.5 frames/s on Iris and 60 on Zink. On Iris that was 5.56 CPU ms
+per draw and 6.22 per delivered frame. Across both drivers the tool
+accepted twelve WebGL and WebGPU samples. It rejected four controls
+that lacked the requested bitmap reuse or graphics device denial.
+
 **A reset between frames.** An unrelated offscreen read can be the first
 work to notice that the raster thread has replaced its context. The queue
 tells the page and workers about the reset without waiting for another
