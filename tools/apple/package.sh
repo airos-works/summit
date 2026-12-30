@@ -55,7 +55,7 @@ with open(sys.argv[1], 'rb') as file:
 if set(info['UIDeviceFamily']) != {1, 2} or info['MinimumOSVersion'] != '17.0':
     raise SystemExit('Expected an iOS 17.0 build for both iPhone and iPad')
 VERIFY
-    xcrun lipo -verify_arch arm64 "$executable"
+    xcrun lipo "$executable" -verify_arch arm64
     dependencies=$(xcrun otool -L "$executable")
     grep -Fq '/System/Library/Frameworks/WebKit.framework/WebKit ' <<< "$dependencies"
     if [[ -e "$bundle/Summit.app/Frameworks/WebKit.framework" ]] ||

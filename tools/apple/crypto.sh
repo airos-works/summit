@@ -31,7 +31,7 @@ if [[ ! -e "$prefix/ready" ]]; then
     ./Configure "$target" no-shared no-tests no-docs no-apps --prefix="$prefix" --libdir=lib "-target $triple" >&2
     make -j"${JOBS:-6}" build_libs > /dev/null
     make install_dev > /dev/null
-    xcrun lipo -verify_arch "$arch" "$prefix/lib/libcrypto.a"
+    xcrun lipo "$prefix/lib/libcrypto.a" -verify_arch "$arch"
     touch "$prefix/ready"
 fi
 echo "$prefix"
