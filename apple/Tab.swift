@@ -19,7 +19,7 @@ final class Tab: NSObject, ObservableObject, Identifiable {
     @Published var reader = false
     @Published var dialog: WebDialog?
     @Published var fieldPrompt: FieldPrompt?
-    private(set) var document = UUID()
+    @Published private(set) var document = UUID()
     @Published var metrics = ""
     @Published var zoom = 1.0
     private var restored: SummitPage?

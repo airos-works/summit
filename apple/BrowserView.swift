@@ -581,12 +581,7 @@ private struct LibraryPanel: View {
                 case .savedDetails: SavedDetailsPanel(browser: browser)
                 case .settings: settings
                 case .downloads: downloads
-                case .media:
-                    Form {
-                        Text(tab.metrics).textSelection(.enabled)
-                        Text("These checks report the current page’s capabilities. Playback also depends on the service, license and connected displays.")
-                            .foregroundStyle(.secondary)
-                    }.formStyle(.grouped).task { await tab.inspectMedia() }
+                case .media: MediaPanel(browser: browser, tab: tab)
                 default: saved
                 }
             }

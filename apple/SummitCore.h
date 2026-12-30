@@ -175,6 +175,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly) BOOL detailsAvailable;
 @property(nonatomic) BOOL savePasswords;
 @property(nonatomic) BOOL suggestPasswords;
++ (NSString *)mediaScript;
 + (NSString *)detailScript:(BOOL)passwords;
 - (nullable SummitFieldOffer *)offer:(NSString *)text address:(NSString *)address secure:(BOOL)secure
                          privateMode:(BOOL)hidden passwords:(BOOL)passwords;

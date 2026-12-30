@@ -18,6 +18,21 @@ inline constexpr char kMediaControls[] = R"JS(((command, value, artwork) => {
     const seekable = Number.isFinite(duration) && duration > 0 && ranges.length > 0;
     if (command === 'play') e.play().catch(() => {});
     if (command === 'pause') e.pause();
+    if (command === 'mute') e.muted = true;
+    if (command === 'unmute') e.muted = false;
+    // Picture in Picture applies to the same player as the timeline. Never
+    // move an unrelated or disabled video when the active player is audio.
+    const video = result.video && e.localName === 'video' && !e.disablePictureInPicture;
+    const standard = video && document.pictureInPictureEnabled && typeof e.requestPictureInPicture === 'function';
+    const mode = 'picture-in-picture';
+    const native = video && typeof e.webkitSetPresentationMode === 'function' && e.webkitSupportsPresentationMode?.(mode);
+    result.pipAvailable = !!(standard || native);
+    result.inPicture = video && (document.pictureInPictureElement === e || e.webkitPresentationMode === mode);
+    if (command === 'picture' && result.pipAvailable) {
+      if (standard) return (result.inPicture ? document.exitPictureInPicture() : e.requestPictureInPicture()).then(() => true);
+      e.webkitSetPresentationMode(result.inPicture ? 'inline' : mode);
+      return true;
+    }
     if (command === 'volume' && Number.isFinite(value)) {
       e.volume = Math.max(0, Math.min(1, value / 100));
       if (value > 0) e.muted = false;
@@ -28,7 +43,8 @@ inline constexpr char kMediaControls[] = R"JS(((command, value, artwork) => {
       if (Number.isFinite(target)) e.currentTime = Math.max(ranges.start(0), Math.min(target, duration, ranges.end(ranges.length - 1)));
     }
     Object.assign(result, { time: e.currentTime, duration: Number.isFinite(duration) ? duration : -1,
-      paused: e.paused, volume: e.muted ? 0 : Math.round(100 * e.volume), seekable });
+      paused: e.paused, muted: e.muted, level: Math.round(100 * e.volume),
+      volume: e.muted ? 0 : Math.round(100 * e.volume), seekable });
   }
   if (artwork) artwork(meta, result);
   return result;
@@ -40,6 +56,7 @@ inline constexpr char kMediaControls[] = R"JS(((command, value, artwork) => {
 // them next and previous are not offered. fresh: send the picture again, also
 // when it is the one of the last call.
 inline constexpr char kSystemMediaControls[] = R"JS(((controls, command, value, fresh) => {
+  if (command === 'picture') return controls(command, value);
   const session = navigator.mediaSession, actions = Array.from(session?.summitActions || []);
   const names = { play: ['play'], pause: ['pause'], next: ['nexttrack', 'nextslide'], previous: ['previoustrack', 'previousslide'] };
   const own = name => names[name].find(action => actions.includes(action));

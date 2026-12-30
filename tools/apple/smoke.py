@@ -110,6 +110,10 @@ def check(sdk, device=None, filters=False, sync=None, stores=False):
         Thread(target=server.serve_forever, daemon=True).start()
         try:
             arguments = ['--summit-smoke', sample, *options]
+            if sdk == 'macosx':
+                # The fixture starts in Browser.init. A previous run can
+                # otherwise restore an empty AppKit session with no window.
+                arguments.extend(['-ApplePersistenceIgnoreState', 'YES'])
             if stores:
                 arguments.extend(['--test-stores', 'YES'])
             if filters:
@@ -128,7 +132,7 @@ def check(sdk, device=None, filters=False, sync=None, stores=False):
     if stores and 'Signed extension reviews passed' not in process.stdout.splitlines():
         raise SystemExit('Store reviews failed or WebKit does not support extensions on this OS')
     if process.returncode or 'SUMMIT_SMOKE_PASSED' not in process.stdout.splitlines():
-        raise SystemExit(f'Summit smoke test failed on {device or sdk}')
+        raise SystemExit(f'Summit smoke test failed on {device or sdk} (exit {process.returncode})')
 
 
 def main():

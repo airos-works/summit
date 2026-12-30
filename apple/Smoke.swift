@@ -368,6 +368,47 @@ extension Browser {
         return true
     }
 
+    private func checkPlayer(_ tab: Tab) async throws {
+        let expected = tab.document
+        guard mediaTabs.contains(tab), mediaTabs.allSatisfy(\.hidden),
+              let playing = try await tab.player(.status, document: expected), !playing.paused, playing.muted,
+              try await tab.player(.pause, document: UUID()) == nil,
+              try await tab.player(.status, document: expected)?.paused == false,
+              let paused = try await tab.player(.pause, document: expected), paused.paused, paused.seekable else {
+            print("Could not isolate, read or pause the active player")
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        _ = try await tab.player(.seek, document: expected, value: 4000)
+        let position = try await tab.view.callAsyncJavaScript("""
+            const video = document.querySelector('video');
+            if (video.seeking) await new Promise(resolve => {
+                video.addEventListener('seeked', resolve, {once:true});
+                setTimeout(resolve, 5000);
+            });
+            return video.currentTime / video.duration;
+            """, arguments: [:], in: nil, contentWorld: .defaultClient)
+        guard let fraction = position as? Double, abs(fraction - 0.4) < 0.15,
+              try await tab.player(.unmute, document: expected)?.muted == false,
+              try await tab.player(.mute, document: expected)?.muted == true,
+              try await tab.player(.play, document: expected)?.paused == false else {
+            print("Could not seek, mute or resume the active player")
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        _ = try await tab.view.callAsyncJavaScript("""
+            const video = document.querySelector('video');
+            video.loop = false;
+            try {
+                if (!video.ended) await new Promise((resolve, reject) => {
+                    video.onended = () => resolve(true);
+                    video.onerror = () => reject(Error('H.264 decode failed after resume'));
+                    setTimeout(() => reject(Error('Playback did not finish after resume')), 15000);
+                });
+            } finally { URL.revokeObjectURL(video.src); video.remove(); }
+            """, arguments: [:], in: nil, contentWorld: .defaultClient)
+        guard try await tab.player(.status, document: expected) == nil else { throw CocoaError(.fileReadCorruptFile) }
+        print("Media controls verified selection, stale command refusal, pause, seek, mute and resume")
+    }
+
     // A fresh profile and nonpersistent data store. Exercise navigation in a
     // real web process without relying on a public site or a simulator login.
     func smokeTest() async {
@@ -442,22 +483,18 @@ extension Browser {
                 const bytes = Uint8Array.from(atob(sample), c => c.charCodeAt(0));
                 video.src = URL.createObjectURL(new Blob([bytes], {type:'video/mp4'}));
                 try {
-                    const done = new Promise((resolve, reject) => {
-                        video.onended = () => resolve();
+                    const failure = new Promise((_, reject) => {
                         video.onerror = () => reject(Error('H.264 decode failed'));
                         setTimeout(() => reject(Error('H.264 playback timed out')), 15000);
                     });
                     // AVFoundation may discard the last frame at end of stream.
                     // Sample the presented image before waiting for playback to end.
                     const frame = new Promise(resolve => video.requestVideoFrameCallback(() => {
-                        video.loop = false;
                         const ctx = document.createElement('canvas').getContext('2d');
                         ctx.drawImage(video, 0, 0, 1, 1);
                         resolve(Array.from(ctx.getImageData(0, 0, 1, 1).data));
                     }));
-                    await video.play();
-                    const pixel = await Promise.race([frame, done.then(() => [])]);
-                    await done;
+                    const pixel = await Promise.race([video.play().then(() => frame), failure]);
                     const [r, g, b, a] = pixel;
                     // AVAssetImageGenerator converts this clip to sRGB (247,36,0).
                     // Accept that conversion and the (255,0,0) decoder output.
@@ -465,10 +502,12 @@ extension Browser {
                     if (video.videoWidth !== 160 || video.videoHeight !== 90 || !red)
                         throw Error('Unexpected video frame ' + video.videoWidth + 'x' + video.videoHeight + ' RGBA ' + pixel);
                     return true;
-                } finally { URL.revokeObjectURL(video.src); video.remove(); }
+                } catch (error) { URL.revokeObjectURL(video.src); video.remove(); throw error; }
                 """, arguments: ["sample": CommandLine.arguments[index + 1]], in: nil, contentWorld: .defaultClient)
             guard result as? Bool == true else { throw CocoaError(.fileReadCorruptFile) }
             print("WebGL 2 readback and H.264 frame verified")
+            fflush(stdout)
+            try await checkPlayer(tab)
             let gpu = try await web.callAsyncJavaScript("""
                 if (!navigator.gpu) return 'WebGPU unavailable';
                 const adapter = await navigator.gpu.requestAdapter();

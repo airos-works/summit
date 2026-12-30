@@ -3,6 +3,7 @@
 #include "core/SignedExtensionFolder.h"
 #include "core/ExtensionUpdate.h"
 #include "core/Address.h"
+#include "core/MediaControls.h"
 #include "core/TabHygiene.h"
 #include "core/TabOrganizer.h"
 #include "core/SyncPanel.h"
@@ -645,6 +646,11 @@ static cloud::ReadField Fields(NSDictionary<NSString *, NSString *> *values)
     if (!_signIns || !_sync) return NO;
     const auto status = _sync->GetStatus();
     return !status.connected || !status.locked;
+}
+
++ (NSString *)mediaScript
+{
+    return String(std::string("return ") + kSystemMediaControls + "(" + kMediaControls + ", command, value, false)");
 }
 
 + (NSString *)detailScript:(BOOL)passwords { return String(SavedDetailsScript(passwords)); }

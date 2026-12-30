@@ -167,6 +167,16 @@ closes. On HTTPS
 pages, Settings stores camera and microphone choices for the exact origin.
 Private tabs keep saved refusals and always ask before granting access.
 
+Open **More → Media and Graphics** to see the main audio or video player
+in each loaded tab in the current window and browsing mode. Pause or
+resume, mute or unmute, change player volume or choose **Show Tab**.
+For seekable streams use the timeline or skip ten seconds. The device may
+control volume directly. When the selected player is the only eligible
+video and WebKit supports it, try Picture in Picture. The Apple builds
+currently lack access to Previous and Next track handlers. Embedded
+players and Web Audio may have no controls. Closing the panel stops
+polling. Restored tabs stay unloaded until opened.
+
 On macOS 15.4 or iOS 18.4 and newer, open an extension's detail page in
 a regular tab on the Chrome Web Store or Firefox Add-ons. Choose
 **Extensions → Download for Review**. You can also paste the detail URL
@@ -217,7 +227,9 @@ The debug app uses a temporary profile, loads an in-memory document in a private
 checks JavaScript execution, private history and tab closure, and compiles
 the bundled filter lists. The test also clears and reads a WebGL 2 buffer,
 plays the same silent H.264 clip as the Windows test, and checks its frame
-size and decoded colour. A loopback server also encrypts the test clip with
+size and decoded colour. It rejects a command with a stale document
+identifier, pauses, seeks and checks the position, toggles mute and
+resumes the clip through the end. A loopback server also encrypts the test clip with
 a fresh key using OpenSSL. WebKit must request a Clear Key license and
 present frames through the end of the encrypted HLS stream. The test
 checks that an HttpOnly cookie stays available to a second private tab and
