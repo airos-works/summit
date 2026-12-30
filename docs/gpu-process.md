@@ -1070,6 +1070,40 @@ the same tool with `--webgl-frames`. Repeat with the compositor loss
 settings below. Ending the GPU process should restore all three canvases
 in the same web process.
 
+**Converting alpha when writing an 8-bit canvas.** On x86-64 with
+GCC or Clang, WebGL can convert eight pixels at a time for straight
+alpha and opaque sRGB canvases. Straight alpha still rounds to the
+nearest byte for every combination of colour and alpha. This requires
+AVX2. Other CPUs and the end of a row use the ordinary loop. Set
+`SUMMIT_CANVAS_ALPHA_VECTOR=0` to use that loop throughout.
+
+The Detachable matched all 1,572,864 samples across twelve colour
+grids. Four GPU process restarts each restored all three WebGL
+canvases.
+
+Medians of three four-second runs on the Detachable, 30 December
+2026, in CPU milliseconds per frame for the web and GPU processes
+together. For WebGL the figures are **ordinary loop / AVX2 / AVX2
+with bitmap and mapping reuse**. The first two use a new bitmap.
+Both drivers use the same Intel GPU.
+
+| Canvas | Iris | Zink |
+| --- | ---: | ---: |
+| WebGL, straight alpha, 1080p | 12.07 / 9.31 / 6.59 | 13.21 / 10.68 / 7.52 |
+| WebGL, straight alpha, 1440p | 19.42 / 16.64 / 10.35 | 20.82 / 16.82 / 11.47 |
+| WebGL, opaque, 1080p | 12.21 / 9.69 / 6.48 | 12.03 / 9.88 / 6.44 |
+| WebGL, opaque, 1440p | 19.00 / 15.45 / 10.32 | 19.20 / 16.27 / 11.63 |
+
+With straight alpha at 1440p the earlier code in the next table
+took 29.70 ms on Iris and 32.37 ms on Zink for a new bitmap.
+The new ordinary loop itself ran faster on this build. With AVX2
+enabled, the median frame rates were 59.83 and 59.76 fps.
+
+The same experiment on opaque RGBA8 WebGPU canvases showed no
+consistent gain. At 1440p the ordinary loop and AVX2 used 9.42 and
+9.45 ms on Iris and 9.90 and 10.25 ms on Zink. WebGPU keeps its
+existing 8-bit conversion.
+
 **Reusing WebGL display bitmaps.** Try `SUMMIT_WEBGL_REUSE_BITMAP=1`
 with remote compositing on air/OS. It works for both a page and a worker
 when WebGL reads sRGB pixels directly into a shared bitmap. It is off by

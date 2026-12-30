@@ -73952,10 +73952,10 @@ index adf46331029f327d25300dad93080554eb57f2ff..6deea0125cf94a742615f7086a4a672a
  void ScrollbarsControllerGeneric::contentAreaDidHide()
 diff --git a/Source/WebCore/platform/graphics/CanvasDisplayPixelsSummit.h b/Source/WebCore/platform/graphics/CanvasDisplayPixelsSummit.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..8738416eedca1c165d662380e47858063815df92
+index 0000000000000000000000000000000000000000..f4a6a9d2fb3234b48938e26635906eb8a58fdd20
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/CanvasDisplayPixelsSummit.h
-@@ -0,0 +1,125 @@
+@@ -0,0 +1,186 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -73966,6 +73966,8 @@ index 0000000000000000000000000000000000000000..8738416eedca1c165d662380e4785806
 +#include <array>
 +#include <cstddef>
 +#include <cstdint>
++#include <cstdlib>
++#include <cstring>
 +#include <span>
 +#if defined(__x86_64__) && defined(__GNUC__)
 +#include <immintrin.h>
@@ -73987,6 +73989,65 @@ index 0000000000000000000000000000000000000000..8738416eedca1c165d662380e4785806
 +        return ((value & 0xff) * alpha + 127) / 255;
 +    };
 +    return (rgba & 0xff000000u) | (channel(rgba) << 16) | (channel(rgba >> 8) << 8) | channel(rgba >> 16);
++}
++
++#if defined(__x86_64__) && defined(__GNUC__)
++// For all products through 255 * 255, the high half of (product + 128)
++// times 257 is exactly (product + 127) / 255 with integer division.
++__attribute__((target("avx2"))) inline __m256i multiplyChannelsAVX2(__m256i components, __m256i alpha)
++{
++    auto products = _mm256_mullo_epi16(components, alpha);
++    return _mm256_mulhi_epu16(_mm256_add_epi16(products, _mm256_set1_epi16(128)), _mm256_set1_epi16(257));
++}
++
++__attribute__((target("avx2"))) inline void writeAlphaPixelsAVX2(std::span<const uint32_t> input, std::span<uint32_t> output, bool opaque)
++{
++    auto swap = _mm256_broadcastsi128_si256(_mm_setr_epi8(2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15));
++    auto alphas = _mm256_broadcastsi128_si256(_mm_setr_epi8(3, -1, 3, -1, 7, -1, 7, -1, 11, -1, 11, -1, 15, -1, 15, -1));
++    for (size_t i = 0; i < output.size(); i += 8) {
++        auto rgba = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(input.subspan(i, 8).data()));
++        auto bgra = _mm256_shuffle_epi8(rgba, swap);
++        if (opaque)
++            bgra = _mm256_or_si256(bgra, _mm256_set1_epi32(0xff000000u));
++        else {
++            // Multiply B and R by alpha, G by alpha, and A by 255.
++            auto alpha = _mm256_shuffle_epi8(rgba, alphas);
++            auto br = multiplyChannelsAVX2(_mm256_and_si256(bgra, _mm256_set1_epi32(0x00ff00ff)), alpha);
++            auto ga = multiplyChannelsAVX2(_mm256_srli_epi16(bgra, 8), _mm256_or_si256(alpha, _mm256_set1_epi32(0x00ff0000)));
++            bgra = _mm256_or_si256(br, _mm256_slli_epi16(ga, 8));
++        }
++        _mm256_storeu_si256(reinterpret_cast<__m256i*>(output.subspan(i, 8).data()), bgra);
++    }
++}
++#endif
++
++inline bool allowAlphaVector()
++{
++    static const bool enabled = [] {
++        const char* value = std::getenv("SUMMIT_CANVAS_ALPHA_VECTOR");
++        return !value || std::strcmp(value, "0");
++    }();
++    return enabled;
++}
++
++// Convert one tight RGBA row from straight alpha or an opaque canvas.
++// Already premultiplied canvases use Skia's red/blue swap directly.
++inline bool writeAlphaRow(std::span<const uint32_t> input, std::span<uint32_t> output, bool opaque, bool allowVector = allowAlphaVector())
++{
++    if (input.size() != output.size())
++        return false;
++    size_t i = 0;
++#if defined(__x86_64__) && defined(__GNUC__)
++    if (allowVector && output.size() >= 8 && __builtin_cpu_supports("avx2")) {
++        i = output.size() / 8 * 8;
++        writeAlphaPixelsAVX2(input.first(i), output.first(i), opaque);
++    }
++#else
++    static_cast<void>(allowVector);
++#endif
++    for (; i < output.size(); ++i)
++        output[i] = opaque ? opaqueBGRA(input[i]) : premultipliedBGRA(input[i]);
++    return true;
 +}
 +
 +// The 64 KiB table is shared by all float canvases. Leave negative
@@ -79346,7 +79407,7 @@ index 694cea06728318f308c8df8f697cba557e8f8ff9..78d7682da3fc94da6f95b5391667444d
      // Keep the worker pool as last member to ensure it's destroyed first.
      const Ref<WorkerPool> m_paintingWorkerPool;
 diff --git a/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.cpp b/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.cpp
-index 15e8fa0cbc2323fc1b889e81f64f7e58277c4d77..9c9b4890d493fd717e4ad924d7363bd62c0a6b4b 100644
+index 15e8fa0cbc2323fc1b889e81f64f7e58277c4d77..fd0c442798dcae2d8c27b685464d752a7a4658f4 100644
 --- a/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.cpp
 +++ b/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.cpp
 @@ -32,6 +32,23 @@
@@ -79501,7 +79562,7 @@ index 15e8fa0cbc2323fc1b889e81f64f7e58277c4d77..9c9b4890d493fd717e4ad924d7363bd6
      auto& displayBuffer = this->displayBuffer();
      if (!displayBuffer)
          return;
-@@ -231,11 +314,217 @@ void GraphicsContextGLCoordinated::prepareForDisplay()
+@@ -231,11 +314,214 @@ void GraphicsContextGLCoordinated::prepareForDisplay()
      buffer = CoordinatedPlatformLayerBufferRGB::create(displayBuffer.textureWrapper()->id(), fboSize, flags, WTF::move(fence));
  #else
      auto alphaMode = contextAttributes().alpha ? CoordinatedPlatformLayerBuffer::AlphaMode::Premultiplied : CoordinatedPlatformLayerBuffer::AlphaMode::Opaque;
@@ -79703,12 +79764,9 @@ index 15e8fa0cbc2323fc1b889e81f64f7e58277c4d77..9c9b4890d493fd717e4ad924d7363bd6
 +    for (size_t y = 0; y < height; ++y) {
 +        auto row = input.subspan((height - y - 1) * width, width);
 +        auto destination = output.subspan(y * width, width);
-+        if (!contextAttributes().alpha) {
-+            for (size_t x = 0; x < width; ++x)
-+                destination[x] = CanvasDisplayPixelsSummit::opaqueBGRA(row[x]);
-+        } else if (!contextAttributes().premultipliedAlpha) {
-+            for (size_t x = 0; x < width; ++x)
-+                destination[x] = CanvasDisplayPixelsSummit::premultipliedBGRA(row[x]);
++        if (!contextAttributes().alpha || !contextAttributes().premultipliedAlpha) {
++            if (!CanvasDisplayPixelsSummit::writeAlphaRow(row, destination, !contextAttributes().alpha))
++                return nullptr;
 +        } else
 +            SkSwapRB(destination.data(), row.data(), size.width());
 +    }
