@@ -62,6 +62,31 @@ removes it: the compositor would use the WebGL texture where it was drawn.
 The default stays as it is: the GPU process on x86-64, the command thread on
 ARM64.
 
+## Testing the GPU process on air/OS
+
+Use a fresh `--testing` instance for each comparison. Start with
+`SUMMIT_GPU_PROCESS_COMPOSITING=1` and `SUMMIT_GPU_DISPLAY_TRACE=1`.
+On x86-64 this runs the compositor and WebGL in the GPU process.
+WebGPU also needs `SUMMIT_WEBGPU=1`. The
+[display checker](../tools/haiku-vm/test-gpu-display.py) connects to that instance
+through `MCP_URL` and `MCP_TOKEN`.
+
+| What to check | Additional setting or test |
+| --- | --- |
+| [A web process without graphics devices](#testing-without-device-access) | Use the restriction self-test, software video decoding and CPU canvases. Check the selected tab with `--no-gpu-devices`. |
+| [Draw rate, delivered frames and CPU](#measuring-webgl-and-webgpu-on-airos) | Use `--measure-display webgl` or `--measure-display webgpu` with the matching benchmark. |
+| [WebGL bitmap reuse](#reusing-webgl-display-bitmaps) | Set `SUMMIT_WEBGL_REUSE_BITMAP=1`. This keeps extra storage for released frames. |
+| [WebGL textures](#sharing-a-webgl-texture-with-the-compositor) | Set `SUMMIT_WEBGL_SHARED_IMAGE=1`. For [workers](#worker-textures-on-airos), add `SUMMIT_WORKER_WEBGL_TEXTURE=1`. Test recovery as well as speed. |
+| [WebGPU bitmap reuse](#reusing-webgpu-display-storage) | Set `SUMMIT_WEBGPU_REUSE_BITMAP=1`. The [display path](#webgpu-presentation) still reads back the texture. |
+| [Video planes](#video-pictures-as-planes) | Use generated frames or clips. Check the decoder separately from where the picture is composited. |
+| [Recovery](#a-gl-context-lost-in-a-gpu-process-that-lives-on) | Check context loss, process exit and [a stalled frame](#keeping-page-timers-running-during-a-stalled-gpu-frame) separately. |
+
+Bitmap reuse and shared WebGL textures are opt-in. Test them separately
+to distinguish the cost of allocating storage from the cost of reading
+pixels. The [accelerated 2D canvas experiment](https://github.com/airos-works/summit/tree/issue-475-remote-canvas/engine/experiments/475-remote-canvas)
+requires a separate build. See
+[what remains before changing the default](#what-remains-before-enabling-remote-compositing-by-default).
+
 ## Measurements for the compositing design
 
 Two costs decide where compositing and painting should go: painting tiles on
@@ -341,6 +366,7 @@ each mode against itself.
   descriptors and the clip played at 30 fps. The web process still has
   permission to open the device.
 
+<a id="testing-without-device-access"></a>
 **Testing without device access.** On air/OS with `restrict_team()`, repeat
 the test above with these extra settings and pass `--no-gpu-devices` to
 the script.
@@ -378,6 +404,7 @@ process. The denial check failed as expected with the normal policy,
 graphics devices denied, including held images across a GPU process
 restart.
 
+<a id="measuring-webgl-and-webgpu-on-airos"></a>
 **Measuring WebGL and WebGPU on air/OS.** Serve the corresponding
 [WebGL](../tools/bench/pages/webgl-display.html) or
 [WebGPU](../tools/bench/pages/webgpu-display.html) page. Open one
@@ -629,6 +656,7 @@ runs with `?close`, even though the copy showed 27. After the fix all
 142 runs passed, including 96 closes and 16 GPU process restarts after
 the worker had stopped drawing.
 
+<a id="worker-textures-on-airos"></a>
 **Worker textures on air/OS.** To try this with remote compositing, set
 `SUMMIT_WEBGL_SHARED_IMAGE=1` and `SUMMIT_WORKER_WEBGL_TEXTURE=1`.
 The two switches are off by default. An eligible worker can publish a
@@ -1160,6 +1188,7 @@ consistent gain. At 1440p the ordinary loop and AVX2 used 9.42 and
 9.45 ms on Iris and 9.90 and 10.25 ms on Zink. WebGPU keeps its
 existing 8-bit conversion.
 
+<a id="reusing-webgl-display-bitmaps"></a>
 **Reusing WebGL display bitmaps.** Try `SUMMIT_WEBGL_REUSE_BITMAP=1`
 with remote compositing on air/OS. It works for both a page and a worker
 when WebGL reads sRGB pixels directly into a shared bitmap. It is off by
@@ -1212,7 +1241,10 @@ checked WebGL and WebGPU in the same tab, nine canvases on three workers,
 and three tabs in separate web processes. Seven-second suspensions
 resumed in the same GPU process. At 25 seconds the frame timeout
 had already replaced it. The longest gap in a 40 ms page timer
-was 119 ms across the four tests.
+was 119 ms across the four tests. A repeat on 30 December with the
+alpha conversion enabled passed the same checks plus 20 translucent
+history cases. During the longer suspensions both drivers replaced the
+GPU process after 15 seconds. The longest timer gap on that run was 94 ms.
 
 For throughput use [webgl-display.html](../tools/bench/pages/webgl-display.html)
 with `?height=1080` or `?height=1440`, adding `&worker` or `&straight` as
@@ -1246,6 +1278,7 @@ With straight alpha at 1440p, the page drew 36.79 / 46.15 / 47.24
 frames/s on Iris and 35.41 / 44.12 / 45.93 on Zink. The straight-alpha
 measurements used scalar conversion.
 
+<a id="sharing-a-webgl-texture-with-the-compositor"></a>
 **Sharing a WebGL texture with the compositor.** For an air/OS test build
 with the GPU process handling WebGL and compositing, set
 `SUMMIT_GPU_PROCESS_COMPOSITING=1 SUMMIT_WEBGL_SHARED_IMAGE=1`. This
@@ -1350,6 +1383,7 @@ both Iris and Zink retained frame 120 and reached 240 in the original tab.
 A 25-second suspension of the GPU process also recovered on the three-canvas
 page. These tests used one Intel GPU. They do not simulate a hardware reset.
 
+<a id="webgpu-presentation"></a>
 **WebGPU presentation.** WebGPU still requires `SUMMIT_WEBGPU=1`.
 Dawn reads the display texture through a mapped buffer. For a GPU process
 presenting an opaque or premultiplied canvas, it can now convert the
@@ -1543,6 +1577,7 @@ An earlier five-run comparison for BGRA8 gave 17 → 9 ms at the 95th
 percentile, and a shorter one gave 14 → 21 ms. At 1440p in RGBA16Float
 the next frame often caught up with the previous readback.
 
+<a id="reusing-webgpu-display-storage"></a>
 **Reusing WebGPU display storage.** With remote compositing on air/OS,
 `SUMMIT_WEBGPU_REUSE_BITMAP=1` lets Dawn fill a retired display bitmap
 instead of allocating one for every frame. The compositor still knows
@@ -1839,6 +1874,7 @@ runs of 8 s for each page, web process + GPU process):
   during the video, and after 0.06, 0.50 and 1.04 s for three losses in a row
   on the canvas page, the last one in the web process.
 
+<a id="video-pictures-as-planes"></a>
 **Video pictures as planes.** Pictures that a decoder hands out as NV12 or
 I420, and camera and WebRTC pictures (I420), go to the GPU process as they
 are, 3 MB instead of 8 MB for 1920x1080. The compositor there uploads and
@@ -2125,6 +2161,7 @@ after ending the GPU process. With `SUMMIT_SKIP_EMPTY_TILES=0` the trace
 check should fail. The benefit here is fewer bytes copied. Both builds
 used about 21% of one core at 60 fps during continuous updates.
 
+<a id="a-gl-context-lost-in-a-gpu-process-that-lives-on"></a>
 **A GL context lost in a GPU process that lives on.** The answer to a frame
 says whether it was drawn. When a compositor in the GPU process finds its
 context lost, before or after it drew, the web process replaces it with
@@ -2194,6 +2231,7 @@ process. With `repeat` or `refuse` the forced failure also affects
 software GL, exercising the existing fallback to the web process.
 These tests simulate context loss.
 
+<a id="keeping-page-timers-running-during-a-stalled-gpu-frame"></a>
 **Keeping page timers running during a stalled GPU frame**
 
 With the remote compositor, a page can wait for a frame while the
@@ -2253,14 +2291,15 @@ kept their GPU process. In the long tests the replacement sent a frame
 88–105 ms after the timeout. Timer gaps stayed within 91 ms. The same
 web process displayed the expected colours at the new size each time.
 
-**What stands between `=1` and the default:**
+## What remains before enabling remote compositing by default
 
 - radv, Panfrost and V3D are not tested.
 - 2D canvas is drawn and read back in the web process (step 5), which the
   table above shows as its extra CPU.
   Accelerated 2D canvas is 2.3 times faster than a CPU canvas on the X399
-  (59.9 against 26.3 fps, 1500 arcs and 3000 lines), so it has to move to
-  the GPU process, not fall back to the CPU.
+  (59.9 against 26.3 fps with 1,500 arcs and 3,000 lines). The remote canvas
+  experiment still needs to match local drawing speed and CPU use on
+  ordinary pages as well as the heaviest tests.
 - Shared WebGL textures need testing on more drivers, including recovery
   from a real GPU reset. The bitmap path remains the default.
 - Tiles are painted on the CPU, which costs MotionMark 619 to 457 on NVK
