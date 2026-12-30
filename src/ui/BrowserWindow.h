@@ -2380,7 +2380,7 @@ public:
         // Preload pages and connect ahead (#416): the profile's choice, off
         // with Strict blocking and in private windows.
         bool preloadPages = true;
-        // Websites may ask for USB, HID and Bluetooth devices (#470): off
+        // Websites may ask for USB, serial, HID and Bluetooth devices (#470): off
         // in private and Tor windows.
         bool deviceAccess = true;
         // The WebRTC IP handling policy (#339; Profile::WebRTCIPPolicyValue).

@@ -682,8 +682,8 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     fPreloadPages->SetValue(B_CONTROL_ON);
     auto* preloadHint = new BStringView("preload-pages-hint", "Faster pages; sites may see a connection for a page you "
         "never open. Always off in private windows and with Strict blocking.");
-    // WebUSB, WebHID and Web Bluetooth (#470).
-    fDeviceAccess = new BCheckBox("device-access", "Let websites ask to use USB, HID and Bluetooth devices", new BMessage(deviceAccessToggled));
+    // WebUSB, Web Serial, WebHID and Web Bluetooth (#470).
+    fDeviceAccess = new BCheckBox("device-access", "Let websites ask to use USB, serial, HID and Bluetooth devices", new BMessage(deviceAccessToggled));
     fDeviceAccess->SetValue(B_CONTROL_ON);
     auto* deviceHint = new BStringView("device-access-hint", "For keyboards, headsets (WebHID) and device tools; a site "
         "asks for each device. Always off in private and Tor windows.");

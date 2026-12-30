@@ -677,7 +677,7 @@ struct Profile {
     // connection while typing. Off in private windows and with the
     // blocker set to strict, whatever this says.
     bool preloadPages = true;
-    // Let websites ask to use USB, HID and Bluetooth devices (#470):
+    // Let websites ask to use USB, serial, HID and Bluetooth devices (#470):
     // navigator.usb, .hid and .bluetooth. Never in private or Tor windows.
     bool deviceAccess = true;
     // WebRTC IP handling policy (#339), Chrome's names:

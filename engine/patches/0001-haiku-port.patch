@@ -12008,7 +12008,7 @@ index 42a08f454800d74ae105fa80b756742858002199..50f93b2e5b8a18ce00b3af0eac14ce25
      return true;
  }
 diff --git a/Source/WebCore/CMakeLists.txt b/Source/WebCore/CMakeLists.txt
-index 2c48fbc2ad8b1392f8501544f8f03b37db982277..6e5deadb19904c6639c28c00380d8f1c62d00d6b 100644
+index 2c48fbc2ad8b1392f8501544f8f03b37db982277..20b3f030f014a9cfcb6f4b71f4cc64dcd1b7cf8c 100644
 --- a/Source/WebCore/CMakeLists.txt
 +++ b/Source/WebCore/CMakeLists.txt
 @@ -68,6 +68,7 @@ set(WebCore_PRIVATE_INCLUDE_DIRECTORIES
@@ -12153,7 +12153,7 @@ index 2c48fbc2ad8b1392f8501544f8f03b37db982277..6e5deadb19904c6639c28c00380d8f1c
      page/NavigatorCookies.idl
      page/NavigatorGlobalPrivacyControl.idl
      page/NavigatorID.idl
-@@ -2257,6 +2283,61 @@ if (USE_APPLE_INTERNAL_SDK)
+@@ -2257,6 +2283,69 @@ if (USE_APPLE_INTERNAL_SDK)
      )
  endif ()
  
@@ -12186,9 +12186,17 @@ index 2c48fbc2ad8b1392f8501544f8f03b37db982277..6e5deadb19904c6639c28c00380d8f1c
 +        Modules/webhid/HIDDeviceFilter.idl
 +        Modules/webhid/HIDDeviceRequestOptions.idl
 +        Modules/webhid/HIDInputReportEvent.idl
++        Modules/webserial/Serial.idl
++        Modules/webserial/SerialPort.idl
++        Modules/webserial/SerialPortFilter.idl
++        Modules/webserial/SerialPortInfo.idl
++        Modules/webserial/SerialPortRequestOptions.idl
++        Modules/webserial/SerialOptions.idl
++        Modules/webserial/SerialOutputSignals.idl
++        Modules/webserial/SerialInputSignals.idl
 +    )
-+    list(APPEND WebCore_SUPPLEMENTAL_IDL_FILES Modules/webusb/Navigator+USB.idl Modules/webhid/Navigator+HID.idl)
-+    list(APPEND WebCore_PRIVATE_INCLUDE_DIRECTORIES "${WEBCORE_DIR}/Modules/webusb" "${WEBCORE_DIR}/Modules/webhid")
++    list(APPEND WebCore_SUPPLEMENTAL_IDL_FILES Modules/webusb/Navigator+USB.idl Modules/webhid/Navigator+HID.idl Modules/webserial/Navigator+Serial.idl)
++    list(APPEND WebCore_PRIVATE_INCLUDE_DIRECTORIES "${WEBCORE_DIR}/Modules/webusb" "${WEBCORE_DIR}/Modules/webhid" "${WEBCORE_DIR}/Modules/webserial")
 +endif ()
 +
 +if (ENABLE_WEB_BLUETOOTH)
@@ -12215,7 +12223,7 @@ index 2c48fbc2ad8b1392f8501544f8f03b37db982277..6e5deadb19904c6639c28c00380d8f1c
  set(WebCore_IDL_FILES
      ${WebCore_NON_SVG_IDL_FILES}
      ${WebCore_SVG_IDL_FILES}
-@@ -2411,6 +2492,9 @@ endif ()
+@@ -2411,6 +2500,9 @@ endif ()
  list(APPEND WebCore_CSS_VALUE_KEYWORDS
      ${WEBCORE_DIR}/css/SVGCSSValueKeywords.in
  )
@@ -12225,7 +12233,7 @@ index 2c48fbc2ad8b1392f8501544f8f03b37db982277..6e5deadb19904c6639c28c00380d8f1c
  
  if (ENABLE_WEBGL)
      list(APPEND WebCore_SOURCES
-@@ -2625,6 +2709,26 @@ if (USE_WOFF2)
+@@ -2625,6 +2717,26 @@ if (USE_WOFF2)
      list(APPEND WebCore_LIBRARIES WOFF2::dec)
  endif ()
  
@@ -12252,7 +12260,7 @@ index 2c48fbc2ad8b1392f8501544f8f03b37db982277..6e5deadb19904c6639c28c00380d8f1c
  if (USE_XDGMIME)
      list(APPEND WebCore_PRIVATE_INCLUDE_DIRECTORIES "${THIRDPARTY_DIR}/xdgmime/src")
      list(APPEND WebCore_LIBRARIES xdgmime)
-@@ -2632,7 +2736,8 @@ endif ()
+@@ -2632,7 +2744,8 @@ endif ()
  
  if (USE_LIBWEBRTC)
      add_definitions(-DWEBRTC_ALLOW_DEPRECATED_NAMESPACES)
@@ -12262,7 +12270,7 @@ index 2c48fbc2ad8b1392f8501544f8f03b37db982277..6e5deadb19904c6639c28c00380d8f1c
          "${THIRDPARTY_DIR}/libwebrtc/Source"
          "${THIRDPARTY_DIR}/libwebrtc/Source/webrtc"
          "${THIRDPARTY_DIR}/libwebrtc/Source/third_party/libvpx/source/libvpx"
-@@ -3081,13 +3186,17 @@ add_custom_command(
+@@ -3081,13 +3194,17 @@ add_custom_command(
  list(APPEND WebCore_SOURCES ${WebCore_DERIVED_SOURCES_DIR}/CSSValueKeywords.cpp)
  
  # Generate code and maps for CSS pseudo class & element selectors.
@@ -12281,7 +12289,7 @@ index 2c48fbc2ad8b1392f8501544f8f03b37db982277..6e5deadb19904c6639c28c00380d8f1c
      VERBATIM)
  list(APPEND WebCore_SOURCES ${WebCore_DERIVED_SOURCES_DIR}/SelectorPseudoClassAndCompatibilityElementMap.cpp)
  list(APPEND WebCore_SOURCES ${WebCore_DERIVED_SOURCES_DIR}/SelectorPseudoElementMap.cpp)
-@@ -3095,11 +3204,15 @@ list(APPEND WebCore_SOURCES ${WebCore_DERIVED_SOURCES_DIR}/UserAgentParts.cpp)
+@@ -3095,11 +3212,15 @@ list(APPEND WebCore_SOURCES ${WebCore_DERIVED_SOURCES_DIR}/UserAgentParts.cpp)
  list(APPEND WebCore_SOURCES ${WebCore_DERIVED_SOURCES_DIR}/UserAgentParts.h)
  
  # Generate user agent styles
@@ -12298,7 +12306,7 @@ index 2c48fbc2ad8b1392f8501544f8f03b37db982277..6e5deadb19904c6639c28c00380d8f1c
      VERBATIM)
  list(APPEND WebCore_SOURCES ${WebCore_DERIVED_SOURCES_DIR}/UserAgentStyleSheetsData.cpp)
  
-@@ -3120,6 +3233,9 @@ if (WebCore_USER_AGENT_SCRIPTS)
+@@ -3120,6 +3241,9 @@ if (WebCore_USER_AGENT_SCRIPTS)
  endif ()
  
  set(FEATURE_DEFINES_JAVASCRIPT "LANGUAGE_JAVASCRIPT ${FEATURE_DEFINES_WITH_SPACE_SEPARATOR}")
@@ -12308,7 +12316,7 @@ index 2c48fbc2ad8b1392f8501544f8f03b37db982277..6e5deadb19904c6639c28c00380d8f1c
  
  set(SETTINGS_TEMPLATES
      ${WEBCORE_DIR}/Scripts/SettingsTemplates/InternalSettingsGenerated.cpp.erb
-@@ -3353,6 +3469,19 @@ endif ()
+@@ -3353,6 +3477,19 @@ endif ()
  
  WEBKIT_COMPUTE_SOURCES(WebCore)
  
@@ -12328,7 +12336,7 @@ index 2c48fbc2ad8b1392f8501544f8f03b37db982277..6e5deadb19904c6639c28c00380d8f1c
  WEBKIT_DEFINE_SUBTARGET_WITH_PREFIX(WebCore WebCoreJSBindings
      PREFIX WebCoreJSBindingsPrefix.h
      PREFIX_LANGUAGES CXX
-@@ -3383,6 +3512,7 @@ WEBKIT_DEFINE_SUBTARGET_WITH_PREFIX(WebCore WebCoreAVFoundation
+@@ -3383,6 +3520,7 @@ WEBKIT_DEFINE_SUBTARGET_WITH_PREFIX(WebCore WebCoreAVFoundation
  WEBKIT_ADD_PREFIX_HEADER(WebCore WebCorePrefix.h PREFIX_LANGUAGES CXX OBJCXX)
  
  list(APPEND WebCore_PRIVATE_FRAMEWORK_HEADERS
@@ -33000,6 +33008,794 @@ index 0000000000000000000000000000000000000000..936e6889a985bf2b0bbd9515846024d6
 +partial interface Navigator {
 +    [SecureContext, SameObject] readonly attribute HID hid;
 +};
+diff --git a/Source/WebCore/Modules/webserial/Navigator+Serial.idl b/Source/WebCore/Modules/webserial/Navigator+Serial.idl
+new file mode 100644
+index 0000000000000000000000000000000000000000..43cef52360873974dc7ea3b9e8aaf6f94ea09b1b
+--- /dev/null
++++ b/Source/WebCore/Modules/webserial/Navigator+Serial.idl
+@@ -0,0 +1,5 @@
++/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
++[Conditional=WEBUSB, EnabledBySetting=WebUSBEnabled]
++partial interface Navigator {
++    [SecureContext, SameObject] readonly attribute Serial serial;
++};
+diff --git a/Source/WebCore/Modules/webserial/Serial.cpp b/Source/WebCore/Modules/webserial/Serial.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..63c6da95f6af6289e7973e65ec73aa672b980d22
+--- /dev/null
++++ b/Source/WebCore/Modules/webserial/Serial.cpp
+@@ -0,0 +1,141 @@
++/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
++#include "config.h"
++#if USE(SUMMIT) && ENABLE(WEBUSB)
++#include "Serial.h"
++#include "Document.h"
++#include "EventNames.h"
++#include "EventTargetInlines.h"
++#include "JSDOMConvertInterface.h"
++#include "JSDOMConvertSequences.h"
++#include "JSDOMPromiseDeferred.h"
++#include "JSSerialPort.h"
++#include "LocalDOMWindow.h"
++#include "USB.h"
++#include <wtf/TZoneMallocInlines.h>
++
++namespace WebCore {
++WTF_MAKE_TZONE_ALLOCATED_IMPL(Serial);
++
++Ref<Serial> Serial::create(Document& document)
++{
++    auto serial = adoptRef(*new Serial(document));
++    serial->suspendIfNeeded();
++    return serial;
++}
++
++Serial::Serial(Document& document)
++    : ActiveDOMObject(&document)
++    , m_timer(*this, &Serial::poll)
++{
++}
++
++Serial::~Serial() = default;
++
++Document* Serial::document() const
++{
++    return dynamicDowncast<Document>(scriptExecutionContext());
++}
++
++void Serial::requestPort(SerialPortRequestOptions&& options, DOMPromiseDeferred<IDLInterface<SerialPort>>&& promise)
++{
++    RefPtr doc = document();
++    if (m_stopped || !doc || !doc->window() || !doc->window()->hasTransientActivation()) {
++        promise.reject(ExceptionCode::SecurityError, "Choosing a serial port requires a user gesture"_s);
++        return;
++    }
++    if (std::ranges::any_of(options.filters, [](auto& filter) { return !filter.usbVendorId; })) {
++        promise.reject(ExceptionCode::TypeError, "A USB filter needs a vendor ID"_s);
++        return;
++    }
++    auto args = JSON::Object::create();
++    args->setString("api"_s, "serial"_s);
++    args->setString("operation"_s, "requestDevice"_s);
++    args->setBoolean("filtered"_s, !options.filters.isEmpty());
++    USB::perform(doc.get(), WTF::move(args), { }, [this, protectedThis = Ref { *this }, promise = WTF::move(promise)](auto&& result, auto&&) mutable {
++        if (result.hasException())
++            return promise.reject(result.releaseException());
++        String id = result.releaseReturnValue()->getString("id"_s);
++        if (m_stopped || !document() || id.isEmpty())
++            return promise.reject(ExceptionCode::AbortError);
++        auto entry = m_ports.ensure(id, [&] { return SerialPort::create(*document(), id); });
++        Ref port = entry.iterator->value.copyRef();
++        resume();
++        promise.resolve(port.copyRef());
++        if (entry.isNewEntry) {
++            port->dispatchEvent(Event::create(eventNames().connectEvent, Event::CanBubble::No, Event::IsCancelable::No));
++            dispatchEvent(Event::create(eventNames().connectEvent, Event::CanBubble::No, Event::IsCancelable::No));
++        }
++    });
++}
++
++void Serial::getPorts(DOMPromiseDeferred<IDLSequence<IDLInterface<SerialPort>>>&& promise)
++{
++    refresh([promise = WTF::move(promise)](ExceptionOr<Ports>&& result) mutable {
++        if (result.hasException())
++            return promise.reject(result.releaseException());
++        promise.resolve(result.releaseReturnValue());
++    });
++}
++
++void Serial::refresh(CompletionHandler<void(ExceptionOr<Ports>&&)>&& completion)
++{
++    auto args = JSON::Object::create();
++    args->setString("api"_s, "serial"_s);
++    args->setString("operation"_s, "getDevices"_s);
++    // Only consider ports known at dispatch. A chooser can complete while
++    // the previous enumeration is still in flight.
++    auto snapshot = copyToVector(m_ports.keys());
++    USB::perform(document(), WTF::move(args), { }, [this, protectedThis = Ref { *this }, snapshot = WTF::move(snapshot), completion = WTF::move(completion)](auto&& result, auto&&) mutable {
++        if (result.hasException())
++            return completion(result.releaseException());
++        if (m_stopped)
++            return completion(Exception { ExceptionCode::AbortError });
++        auto ids = result.releaseReturnValue()->getArray("devices"_s);
++        Ports ports;
++        Ports removed;
++        for (auto& id : snapshot) {
++            auto it = m_ports.find(id);
++            if (it == m_ports.end())
++                continue;
++            if (ids && std::ranges::any_of(*ids, [&](auto& value) { return String(value->asString()) == id; }))
++                ports.append(it->value.copyRef());
++            else {
++                removed.append(it->value.copyRef());
++                m_ports.remove(it);
++            }
++        }
++        if (m_ports.isEmpty())
++            m_timer.stop();
++        for (auto& port : removed) {
++            if (m_stopped || !port->connected())
++                continue;
++            port->disconnect();
++            port->dispatchEvent(Event::create(eventNames().disconnectEvent, Event::CanBubble::No, Event::IsCancelable::No));
++            dispatchEvent(Event::create(eventNames().disconnectEvent, Event::CanBubble::No, Event::IsCancelable::No));
++        }
++        completion(WTF::move(ports));
++    });
++}
++
++void Serial::poll()
++{
++    if (m_polling || m_stopped)
++        return;
++    m_polling = true;
++    refresh([this](auto&&) { m_polling = false; });
++}
++
++void Serial::resume()
++{
++    if (!m_stopped && !m_ports.isEmpty() && !m_timer.isActive())
++        m_timer.startRepeating(500_ms);
++}
++
++void Serial::stop()
++{
++    m_stopped = true;
++    m_timer.stop();
++    m_ports.clear();
++}
++}
++#endif
+diff --git a/Source/WebCore/Modules/webserial/Serial.h b/Source/WebCore/Modules/webserial/Serial.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..9cb574a545c633da4274f74bf2bac16ee6c1f92a
+--- /dev/null
++++ b/Source/WebCore/Modules/webserial/Serial.h
+@@ -0,0 +1,48 @@
++/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
++#pragma once
++#if USE(SUMMIT) && ENABLE(WEBUSB)
++#include "ActiveDOMObject.h"
++#include "ContextDestructionObserverInlines.h"
++#include "EventTarget.h"
++#include "EventTargetInterfaces.h"
++#include "IDLTypes.h"
++#include "JSDOMPromiseDeferredForward.h"
++#include "SerialPort.h"
++#include "SerialPortRequestOptions.h"
++#include "Timer.h"
++#include <wtf/HashMap.h>
++#include <wtf/text/StringHash.h>
++
++namespace WebCore {
++class Serial final : public RefCounted<Serial>, public EventTarget, public ActiveDOMObject {
++    WTF_MAKE_TZONE_ALLOCATED(Serial);
++public:
++    static Ref<Serial> create(Document&);
++    ~Serial();
++    void ref() const final { RefCounted::ref(); }
++    void deref() const final { RefCounted::deref(); }
++    USING_CAN_MAKE_WEAKPTR(EventTarget);
++    ScriptExecutionContext* scriptExecutionContext() const final { return ActiveDOMObject::scriptExecutionContext(); }
++    void getPorts(DOMPromiseDeferred<IDLSequence<IDLInterface<SerialPort>>>&&);
++    void requestPort(SerialPortRequestOptions&&, DOMPromiseDeferred<IDLInterface<SerialPort>>&&);
++private:
++    explicit Serial(Document&);
++    EventTargetInterfaceType eventTargetInterface() const final { return EventTargetInterfaceType::Serial; }
++    void refEventTarget() final { ref(); }
++    void derefEventTarget() final { deref(); }
++    void stop() final;
++    void suspend(ReasonForSuspension) final { m_timer.stop(); }
++    void resume() final;
++    bool virtualHasPendingActivity() const final { return !m_stopped && !m_ports.isEmpty(); }
++    void poll();
++    using Ports = Vector<Ref<SerialPort>>;
++    void refresh(CompletionHandler<void(ExceptionOr<Ports>&&)>&&);
++    Document* document() const;
++    Timer m_timer;
++    HashMap<String, Ref<SerialPort>> m_ports;
++    bool m_polling { false };
++    bool m_stopped { false };
++};
++}
++SPECIALIZE_TYPE_TRAITS_EVENTTARGET(Serial)
++#endif
+diff --git a/Source/WebCore/Modules/webserial/Serial.idl b/Source/WebCore/Modules/webserial/Serial.idl
+new file mode 100644
+index 0000000000000000000000000000000000000000..2e70b31731c46e6014ddc308f4e18ed1a11f7317
+--- /dev/null
++++ b/Source/WebCore/Modules/webserial/Serial.idl
+@@ -0,0 +1,8 @@
++/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
++[Conditional=WEBUSB, EnabledBySetting=WebUSBEnabled, Exposed=Window, SecureContext, ActiveDOMObject]
++interface Serial : EventTarget {
++    attribute EventHandler onconnect;
++    attribute EventHandler ondisconnect;
++    Promise<sequence<SerialPort>> getPorts();
++    Promise<SerialPort> requestPort(optional SerialPortRequestOptions options = {});
++};
+diff --git a/Source/WebCore/Modules/webserial/SerialInputSignals.h b/Source/WebCore/Modules/webserial/SerialInputSignals.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..4485ba9b1f6eb9c7eb870e4d4980ca6425e7cf83
+--- /dev/null
++++ b/Source/WebCore/Modules/webserial/SerialInputSignals.h
+@@ -0,0 +1,11 @@
++/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
++#pragma once
++#include <optional>
++namespace WebCore {
++struct SerialInputSignals {
++    bool dataCarrierDetect;
++    bool clearToSend;
++    bool ringIndicator;
++    bool dataSetReady;
++};
++}
+diff --git a/Source/WebCore/Modules/webserial/SerialInputSignals.idl b/Source/WebCore/Modules/webserial/SerialInputSignals.idl
+new file mode 100644
+index 0000000000000000000000000000000000000000..5dc5326193179926786e336f6fa70ecc21520762
+--- /dev/null
++++ b/Source/WebCore/Modules/webserial/SerialInputSignals.idl
+@@ -0,0 +1,7 @@
++/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
++[JSGenerateToJSObject] dictionary SerialInputSignals {
++    required boolean dataCarrierDetect;
++    required boolean clearToSend;
++    required boolean ringIndicator;
++    required boolean dataSetReady;
++};
+diff --git a/Source/WebCore/Modules/webserial/SerialOptions.h b/Source/WebCore/Modules/webserial/SerialOptions.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..18df9519670bbb8d4b0768f4603d6e38e7268016
+--- /dev/null
++++ b/Source/WebCore/Modules/webserial/SerialOptions.h
+@@ -0,0 +1,13 @@
++/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
++#pragma once
++#include <wtf/text/WTFString.h>
++namespace WebCore {
++struct SerialOptions {
++    uint32_t baudRate { 0 };
++    uint8_t dataBits { 8 };
++    uint8_t stopBits { 1 };
++    String parity;
++    uint32_t bufferSize { 255 };
++    String flowControl;
++};
++}
+diff --git a/Source/WebCore/Modules/webserial/SerialOptions.idl b/Source/WebCore/Modules/webserial/SerialOptions.idl
+new file mode 100644
+index 0000000000000000000000000000000000000000..f14c955a5a8ca779ac9744620489cad17171580d
+--- /dev/null
++++ b/Source/WebCore/Modules/webserial/SerialOptions.idl
+@@ -0,0 +1,9 @@
++/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
++dictionary SerialOptions {
++    required [EnforceRange] unsigned long baudRate;
++    [EnforceRange] octet dataBits = 8;
++    [EnforceRange] octet stopBits = 1;
++    DOMString parity = "none";
++    [EnforceRange] unsigned long bufferSize = 255;
++    DOMString flowControl = "none";
++};
+diff --git a/Source/WebCore/Modules/webserial/SerialOutputSignals.h b/Source/WebCore/Modules/webserial/SerialOutputSignals.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..1791d55e45f5ae96c6ba4e93aff4ec5734eb03bb
+--- /dev/null
++++ b/Source/WebCore/Modules/webserial/SerialOutputSignals.h
+@@ -0,0 +1,10 @@
++/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
++#pragma once
++#include <optional>
++namespace WebCore {
++struct SerialOutputSignals {
++    std::optional<bool> dataTerminalReady;
++    std::optional<bool> requestToSend;
++    std::optional<bool> breakValue;
++};
++}
+diff --git a/Source/WebCore/Modules/webserial/SerialOutputSignals.idl b/Source/WebCore/Modules/webserial/SerialOutputSignals.idl
+new file mode 100644
+index 0000000000000000000000000000000000000000..237d476b6785f42a43f62c4a476d013e3dc358d6
+--- /dev/null
++++ b/Source/WebCore/Modules/webserial/SerialOutputSignals.idl
+@@ -0,0 +1,6 @@
++/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
++dictionary SerialOutputSignals {
++    boolean dataTerminalReady;
++    boolean requestToSend;
++    [ImplementedAs=breakValue] boolean break;
++};
+diff --git a/Source/WebCore/Modules/webserial/SerialPort.h b/Source/WebCore/Modules/webserial/SerialPort.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..b054781335481be28d882c21ee71977646264f1e
+--- /dev/null
++++ b/Source/WebCore/Modules/webserial/SerialPort.h
+@@ -0,0 +1,67 @@
++/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
++#pragma once
++#if USE(SUMMIT) && ENABLE(WEBUSB)
++#include "ActiveDOMObject.h"
++#include "ContextDestructionObserverInlines.h"
++#include "EventTarget.h"
++#include "EventTargetInterfaces.h"
++#include "IDLTypes.h"
++#include "JSDOMPromiseDeferredForward.h"
++#include "SerialInputSignals.h"
++#include "SerialOptions.h"
++#include "SerialOutputSignals.h"
++#include "SerialPortInfo.h"
++#include <wtf/JSONValues.h>
++
++namespace WebCore {
++class ReadableStream;
++class WritableStream;
++class SerialSink;
++
++class SerialPort final : public RefCounted<SerialPort>, public EventTarget, public ActiveDOMObject {
++    WTF_MAKE_TZONE_ALLOCATED(SerialPort);
++public:
++    static Ref<SerialPort> create(Document&, const String&);
++    ~SerialPort();
++    void ref() const final { RefCounted::ref(); }
++    void deref() const final { RefCounted::deref(); }
++    USING_CAN_MAKE_WEAKPTR(EventTarget);
++    ScriptExecutionContext* scriptExecutionContext() const final { return ActiveDOMObject::scriptExecutionContext(); }
++
++    bool connected() const { return m_connected; }
++    SerialPortInfo getInfo() const { return { }; }
++    ReadableStream* readable() const { return m_readable.get(); }
++    WritableStream* writable() const { return m_writable.get(); }
++    void open(SerialOptions&&, DOMPromiseDeferred<void>&&);
++    void close(DOMPromiseDeferred<void>&&);
++    void forget(DOMPromiseDeferred<void>&&);
++    void setSignals(SerialOutputSignals&&, DOMPromiseDeferred<void>&&);
++    void getSignals(DOMPromiseDeferred<IDLDictionary<SerialInputSignals>>&&);
++    void disconnect();
++
++private:
++    friend class SerialSink;
++    SerialPort(Document&, const String&);
++    EventTargetInterfaceType eventTargetInterface() const final { return EventTargetInterfaceType::SerialPort; }
++    void refEventTarget() final { ref(); }
++    void derefEventTarget() final { deref(); }
++    void stop() final;
++    bool virtualHasPendingActivity() const final { return m_state != State::Closed; }
++    Document* document() const;
++    Ref<JSON::Object> arguments(ASCIILiteral) const;
++    ExceptionOr<void> createStreams();
++    void pull(Ref<DeferredPromise>&&, uint64_t);
++    void finishStreams(bool error);
++
++    enum class State : uint8_t { Closed, Opening, Open, Closing };
++    State m_state { State::Closed };
++    String m_id;
++    RefPtr<ReadableStream> m_readable;
++    RefPtr<WritableStream> m_writable;
++    unsigned m_bufferSize { 0 };
++    uint64_t m_generation { 0 };
++    bool m_connected { true };
++};
++}
++SPECIALIZE_TYPE_TRAITS_EVENTTARGET(SerialPort)
++#endif
+diff --git a/Source/WebCore/Modules/webserial/SerialPort.idl b/Source/WebCore/Modules/webserial/SerialPort.idl
+new file mode 100644
+index 0000000000000000000000000000000000000000..148cfd09d2bd39c8fcb0d2e9ad026830cc404236
+--- /dev/null
++++ b/Source/WebCore/Modules/webserial/SerialPort.idl
+@@ -0,0 +1,15 @@
++/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
++[Conditional=WEBUSB, EnabledBySetting=WebUSBEnabled, Exposed=Window, SecureContext, ActiveDOMObject]
++interface SerialPort : EventTarget {
++    attribute EventHandler onconnect;
++    attribute EventHandler ondisconnect;
++    readonly attribute boolean connected;
++    readonly attribute ReadableStream? readable;
++    readonly attribute WritableStream? writable;
++    SerialPortInfo getInfo();
++    Promise<undefined> open(SerialOptions options);
++    Promise<undefined> close();
++    Promise<undefined> forget();
++    Promise<undefined> setSignals(optional SerialOutputSignals signals = {});
++    Promise<SerialInputSignals> getSignals();
++};
+diff --git a/Source/WebCore/Modules/webserial/SerialPortFilter.h b/Source/WebCore/Modules/webserial/SerialPortFilter.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..d94ec21aee3aeab47b7668887737c0ce0ca75a2c
+--- /dev/null
++++ b/Source/WebCore/Modules/webserial/SerialPortFilter.h
+@@ -0,0 +1,9 @@
++/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
++#pragma once
++#include <optional>
++namespace WebCore {
++struct SerialPortFilter {
++    std::optional<uint16_t> usbVendorId;
++    std::optional<uint16_t> usbProductId;
++};
++}
+diff --git a/Source/WebCore/Modules/webserial/SerialPortFilter.idl b/Source/WebCore/Modules/webserial/SerialPortFilter.idl
+new file mode 100644
+index 0000000000000000000000000000000000000000..2e688f6e89b2590975e224b10488b44b2037a543
+--- /dev/null
++++ b/Source/WebCore/Modules/webserial/SerialPortFilter.idl
+@@ -0,0 +1,5 @@
++/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
++dictionary SerialPortFilter {
++    [EnforceRange] unsigned short usbVendorId;
++    [EnforceRange] unsigned short usbProductId;
++};
+diff --git a/Source/WebCore/Modules/webserial/SerialPortInfo.h b/Source/WebCore/Modules/webserial/SerialPortInfo.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..d79c4e3f6f0a3ef53a5310c26851db62b8a59fce
+--- /dev/null
++++ b/Source/WebCore/Modules/webserial/SerialPortInfo.h
+@@ -0,0 +1,9 @@
++/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
++#pragma once
++#include <optional>
++namespace WebCore {
++struct SerialPortInfo {
++    std::optional<uint16_t> usbVendorId;
++    std::optional<uint16_t> usbProductId;
++};
++}
+diff --git a/Source/WebCore/Modules/webserial/SerialPortInfo.idl b/Source/WebCore/Modules/webserial/SerialPortInfo.idl
+new file mode 100644
+index 0000000000000000000000000000000000000000..77bae274c1da0d71906694198663dd4738d3d37d
+--- /dev/null
++++ b/Source/WebCore/Modules/webserial/SerialPortInfo.idl
+@@ -0,0 +1,5 @@
++/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
++[JSGenerateToJSObject] dictionary SerialPortInfo {
++    unsigned short usbVendorId;
++    unsigned short usbProductId;
++};
+diff --git a/Source/WebCore/Modules/webserial/SerialPortRequestOptions.h b/Source/WebCore/Modules/webserial/SerialPortRequestOptions.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..13a73a8a6dd2434a1a46ba05963fe1635cedfd51
+--- /dev/null
++++ b/Source/WebCore/Modules/webserial/SerialPortRequestOptions.h
+@@ -0,0 +1,9 @@
++/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
++#pragma once
++#include "SerialPortFilter.h"
++#include <wtf/Vector.h>
++namespace WebCore {
++struct SerialPortRequestOptions {
++    Vector<SerialPortFilter> filters;
++};
++}
+diff --git a/Source/WebCore/Modules/webserial/SerialPortRequestOptions.idl b/Source/WebCore/Modules/webserial/SerialPortRequestOptions.idl
+new file mode 100644
+index 0000000000000000000000000000000000000000..966ccf1dc40e8a67a3496898ddcefe58c1e090f5
+--- /dev/null
++++ b/Source/WebCore/Modules/webserial/SerialPortRequestOptions.idl
+@@ -0,0 +1,4 @@
++/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
++dictionary SerialPortRequestOptions {
++    sequence<SerialPortFilter> filters = [];
++};
+diff --git a/Source/WebCore/Modules/webserial/WebSerialPort.cpp b/Source/WebCore/Modules/webserial/WebSerialPort.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..5f45049090bfd6323e33ed00512e8042685eb8d5
+--- /dev/null
++++ b/Source/WebCore/Modules/webserial/WebSerialPort.cpp
+@@ -0,0 +1,293 @@
++/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
++#include "config.h"
++#if USE(SUMMIT) && ENABLE(WEBUSB)
++#include "SerialPort.h"
++#include "Document.h"
++#include "EventTargetInlines.h"
++#include "JSDOMConvertBufferSource.h"
++#include "JSDOMConvertDictionary.h"
++#include "JSDOMConvertUnion.h"
++#include "JSDOMGlobalObject.h"
++#include "JSDOMPromise.h"
++#include "JSDOMPromiseDeferred.h"
++#include "JSSerialInputSignals.h"
++#include "ReadableStream.h"
++#include "SummitPageFreezing.h"
++#include "USB.h"
++#include "WritableStream.h"
++#include "WritableStreamSink.h"
++#include <JavaScriptCore/JSLock.h>
++#include <wtf/TZoneMallocInlines.h>
++
++namespace WebCore {
++WTF_MAKE_TZONE_ALLOCATED_IMPL(SerialPort);
++
++Ref<SerialPort> SerialPort::create(Document& document, const String& id)
++{
++    auto port = adoptRef(*new SerialPort(document, id));
++    port->suspendIfNeeded();
++    return port;
++}
++
++SerialPort::SerialPort(Document& document, const String& id)
++    : ActiveDOMObject(&document)
++    , m_id(id)
++{
++    summitNoteLiveObject(*this, "device"_s);
++}
++
++SerialPort::~SerialPort()
++{
++    summitForgetLiveObject(*this);
++}
++
++Document* SerialPort::document() const
++{
++    return dynamicDowncast<Document>(scriptExecutionContext());
++}
++
++Ref<JSON::Object> SerialPort::arguments(ASCIILiteral operation) const
++{
++    auto args = JSON::Object::create();
++    args->setString("api"_s, "serial"_s);
++    args->setString("operation"_s, operation);
++    args->setString("id"_s, m_id.impl());
++    return args;
++}
++
++class SerialSink final : public WritableStreamSink {
++public:
++    explicit SerialSink(SerialPort& port)
++        : m_port(port)
++        , m_generation(port.m_generation)
++    {
++    }
++
++private:
++    void write(ScriptExecutionContext& context, JSC::JSValue value, DOMPromiseDeferred<void>&& promise) final
++    {
++        RefPtr port = m_port.get();
++        if (!port || port->m_state != SerialPort::State::Open || m_generation != port->m_generation || !context.globalObject())
++            return promise.reject(ExceptionCode::InvalidStateError);
++        auto& global = *downcast<JSDOMGlobalObject>(context.globalObject());
++        auto scope = DECLARE_THROW_SCOPE(global.vm());
++        auto source = convert<IDLUnion<IDLArrayBuffer, IDLArrayBufferView>>(global, value);
++        if (source.hasException(scope))
++            return promise.settle(Exception { ExceptionCode::ExistingExceptionError });
++        WTF::switchOn(source.releaseReturnValue(), [&](auto&& buffer) {
++            if (buffer->byteLength() > 16 * 1024 * 1024)
++                return promise.reject(ExceptionCode::RangeError);
++            Vector<uint8_t> bytes;
++            bytes.append(buffer->span());
++            USB::perform(port->document(), port->arguments("write"_s), WTF::move(bytes),
++                [promise = WTF::move(promise)](auto&& result, auto&&) mutable {
++                    if (result.hasException())
++                        return promise.reject(result.releaseException());
++                    promise.resolve();
++                });
++        });
++    }
++
++    void close(JSDOMGlobalObject&, DOMPromiseDeferred<void>&& promise) final { promise.resolve(); }
++    WeakPtr<SerialPort, WeakPtrImplWithEventTargetData> m_port;
++    uint64_t m_generation;
++};
++
++ExceptionOr<void> SerialPort::createStreams()
++{
++    RefPtr doc = document();
++    if (!doc || !doc->globalObject())
++        return Exception { ExceptionCode::InvalidStateError };
++    auto& global = *downcast<JSDOMGlobalObject>(doc->globalObject());
++    JSC::JSLockHolder lock(global.vm());
++    auto writable = WritableStream::create(global, adoptRef(*new SerialSink(*this)));
++    if (writable.hasException())
++        return writable.releaseException();
++    m_writable = writable.releaseReturnValue();
++    m_readable = ReadableStream::createReadableByteStream(global,
++        [weak = WeakPtr { *this }, generation = m_generation](auto& global, auto&) {
++            auto [promise, deferred] = createPromiseAndWrapper(global);
++            if (RefPtr port = weak.get())
++                port->pull(WTF::move(deferred), generation);
++            else
++                deferred->reject(ExceptionCode::InvalidStateError);
++            return promise;
++        }, [weak = WeakPtr { *this }, generation = m_generation](auto& global, auto&, auto&&) {
++            auto [promise, deferred] = createPromiseAndWrapper(global);
++            if (RefPtr port = weak.get(); port && port->m_generation == generation)
++                port->m_readable = nullptr;
++            deferred->resolve();
++            return promise;
++        }, { });
++    return { };
++}
++
++void SerialPort::pull(Ref<DeferredPromise>&& deferred, uint64_t generation)
++{
++    if (m_state != State::Open || !m_readable || generation != m_generation)
++        return deferred->resolve();
++    auto args = arguments("read"_s);
++    args->setInteger("size"_s, m_bufferSize);
++    USB::perform(document(), WTF::move(args), { }, [this, protectedThis = Ref { *this }, generation, deferred = WTF::move(deferred)](auto&& result, Vector<uint8_t>&& bytes) mutable {
++        if (generation != m_generation || m_state != State::Open || !m_readable)
++            return deferred->resolve();
++        if (result.hasException())
++            return deferred->reject(result.releaseException());
++        // Leave this pull pending across idle polls. Without a chunk the
++        // byte stream controller need not schedule a second pull.
++        if (bytes.isEmpty())
++            return pull(WTF::move(deferred), generation);
++        Ref stream = *m_readable;
++        auto* global = stream->globalObject();
++        if (!global)
++            return deferred->reject(ExceptionCode::AbortError);
++        JSC::JSLockHolder lock(global->vm());
++        auto buffer = JSC::ArrayBuffer::create(bytes.span());
++        auto queued = stream->controller()->enqueue(*global, buffer.get());
++        if (queued.hasException())
++            return deferred->reject(queued.releaseException());
++        deferred->resolve();
++    });
++}
++
++void SerialPort::open(SerialOptions&& options, DOMPromiseDeferred<void>&& promise)
++{
++    if (m_state != State::Closed || !m_connected)
++        return promise.reject(ExceptionCode::InvalidStateError);
++    if (!options.baudRate || options.baudRate > 230400 || (options.dataBits != 7 && options.dataBits != 8)
++        || (options.stopBits != 1 && options.stopBits != 2) || !options.bufferSize || options.bufferSize > 16 * 1024 * 1024
++        || (options.parity != "none"_s && options.parity != "even"_s && options.parity != "odd"_s)
++        || (options.flowControl != "none"_s && options.flowControl != "hardware"_s))
++        return promise.reject(ExceptionCode::TypeError, "Invalid serial options"_s);
++    m_bufferSize = std::min(options.bufferSize, 65536u);
++    m_state = State::Opening;
++    auto args = arguments("open"_s);
++    args->setInteger("baudRate"_s, options.baudRate);
++    args->setInteger("dataBits"_s, options.dataBits);
++    args->setInteger("stopBits"_s, options.stopBits);
++    args->setString("flowControl"_s, options.flowControl.impl());
++    args->setString("parity"_s, options.parity.impl());
++    USB::perform(document(), WTF::move(args), { }, [this, protectedThis = Ref { *this }, promise = WTF::move(promise)](auto&& result, auto&&) mutable {
++        if (m_state != State::Opening)
++            return promise.reject(ExceptionCode::AbortError);
++        if (result.hasException()) {
++            m_state = State::Closed;
++            m_connected = false;
++            return promise.reject(result.releaseException());
++        }
++        ++m_generation;
++        auto streams = createStreams();
++        if (streams.hasException()) {
++            m_state = State::Closed;
++            USB::perform(document(), arguments("close"_s), { }, [](auto&&, auto&&) { });
++            return promise.reject(streams.releaseException());
++        }
++        m_state = State::Open;
++        promise.resolve();
++    });
++}
++
++void SerialPort::finishStreams(bool error)
++{
++    ++m_generation;
++    auto readable = std::exchange(m_readable, nullptr);
++    auto writable = std::exchange(m_writable, nullptr);
++    if (readable) {
++        if (auto* global = readable->globalObject()) {
++            JSC::JSLockHolder lock(global->vm());
++            if (error)
++                readable->controller()->error(*global, Exception { ExceptionCode::NetworkError });
++            else
++                readable->controller()->closeAndRespondToPendingPullIntos(*global);
++        }
++    }
++    if (writable) {
++        if (error)
++            writable->errorIfPossible(Exception { ExceptionCode::NetworkError });
++        else
++            writable->closeIfPossible();
++    }
++}
++
++void SerialPort::close(DOMPromiseDeferred<void>&& promise)
++{
++    if (m_state != State::Open || (m_readable && m_readable->isLocked()) || (m_writable && m_writable->locked()))
++        return promise.reject(ExceptionCode::InvalidStateError, "Release stream locks before closing a serial port"_s);
++    m_state = State::Closing;
++    finishStreams(false);
++    USB::perform(document(), arguments("close"_s), { }, [this, protectedThis = Ref { *this }, promise = WTF::move(promise)](auto&& result, auto&&) mutable {
++        m_state = State::Closed;
++        m_connected = false;
++        if (result.hasException())
++            return promise.reject(result.releaseException());
++        promise.resolve();
++    });
++}
++
++void SerialPort::forget(DOMPromiseDeferred<void>&& promise)
++{
++    if (!m_connected)
++        return promise.resolve();
++    if (m_state != State::Closed)
++        return promise.reject(ExceptionCode::InvalidStateError);
++    m_state = State::Closing;
++    USB::perform(document(), arguments("forget"_s), { }, [this, protectedThis = Ref { *this }, promise = WTF::move(promise)](auto&& result, auto&&) mutable {
++        m_state = State::Closed;
++        if (result.hasException())
++            return promise.reject(result.releaseException());
++        m_connected = false;
++        promise.resolve();
++    });
++}
++
++void SerialPort::getSignals(DOMPromiseDeferred<IDLDictionary<SerialInputSignals>>&& promise)
++{
++    if (m_state != State::Open)
++        return promise.reject(ExceptionCode::InvalidStateError);
++    USB::perform(document(), arguments("getSignals"_s), { }, [promise = WTF::move(promise)](auto&& result, auto&&) mutable {
++        if (result.hasException())
++            return promise.reject(result.releaseException());
++        auto signals = result.releaseReturnValue();
++        promise.resolve(SerialInputSignals { signals->getBoolean("dcd"_s).value_or(false), signals->getBoolean("cts"_s).value_or(false),
++            signals->getBoolean("ri"_s).value_or(false), signals->getBoolean("dsr"_s).value_or(false) });
++    });
++}
++
++void SerialPort::setSignals(SerialOutputSignals&& signals, DOMPromiseDeferred<void>&& promise)
++{
++    if (m_state != State::Open)
++        return promise.reject(ExceptionCode::InvalidStateError);
++    if (signals.breakValue)
++        return promise.reject(ExceptionCode::NotSupportedError);
++    if (!signals.dataTerminalReady && !signals.requestToSend)
++        return promise.reject(ExceptionCode::TypeError);
++    auto args = arguments("setSignals"_s);
++    if (signals.dataTerminalReady)
++        args->setBoolean("dtr"_s, *signals.dataTerminalReady);
++    if (signals.requestToSend)
++        args->setBoolean("rts"_s, *signals.requestToSend);
++    USB::perform(document(), WTF::move(args), { }, [promise = WTF::move(promise)](auto&& result, auto&&) mutable {
++        if (result.hasException())
++            return promise.reject(result.releaseException());
++        promise.resolve();
++    });
++}
++
++void SerialPort::disconnect()
++{
++    m_connected = false;
++    m_state = State::Closed;
++    finishStreams(true);
++}
++
++void SerialPort::stop()
++{
++    // Frame commit/disconnect independently cancels broker operations.
++    m_connected = false;
++    m_state = State::Closed;
++    ++m_generation;
++    m_readable = nullptr;
++    m_writable = nullptr;
++}
++}
++#endif
 diff --git a/Source/WebCore/Modules/websockets/WebSocket.cpp b/Source/WebCore/Modules/websockets/WebSocket.cpp
 index 0521ef8ef8eb0815ef1e9b32667e781106e66569..b21d8c54ead94cdde24d377af9fe6d1abe167795 100644
 --- a/Source/WebCore/Modules/websockets/WebSocket.cpp
@@ -33107,10 +33903,10 @@ index 0000000000000000000000000000000000000000..8c1d0ac4baf5a83835b37aedb54dd1a9
 +};
 diff --git a/Source/WebCore/Modules/webusb/USB.cpp b/Source/WebCore/Modules/webusb/USB.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..3dc8ce3a281325d57713be6d2e797423ed1c7654
+index 0000000000000000000000000000000000000000..044a9158a9d543e8410b695416a76134bef24c96
 --- /dev/null
 +++ b/Source/WebCore/Modules/webusb/USB.cpp
-@@ -0,0 +1,276 @@
+@@ -0,0 +1,281 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#if ENABLE(WEBUSB)
@@ -33183,8 +33979,13 @@ index 0000000000000000000000000000000000000000..3dc8ce3a281325d57713be6d2e797423
 +        completion(Exception { ExceptionCode::InvalidStateError, "The USB document is no longer active"_s }, { });
 +        return;
 +    }
++    auto feature = PermissionsPolicy::Feature::USB;
++#if USE(SUMMIT)
++    if (arguments->getString("api"_s) == "serial"_s)
++        feature = PermissionsPolicy::Feature::Serial;
++#endif
 +    if (!document->isSecureContext() || document->securityOrigin().isOpaque()
-+        || !PermissionsPolicy::isFeatureEnabled(PermissionsPolicy::Feature::USB, *document)) {
++        || !PermissionsPolicy::isFeatureEnabled(feature, *document)) {
 +        completion(Exception { ExceptionCode::SecurityError, "USB access is not allowed in this document"_s }, { });
 +        return;
 +    }
@@ -34878,7 +35679,7 @@ index 85d8caf8925e45109af6f1fb74f47896d30f68c2..ac9da6c9626beafc673b7f5f966d906b
          return makeUnique<TextCodecSingleByte>(Encoding::Windows_874);
      });
 diff --git a/Source/WebCore/PlatformHaiku.cmake b/Source/WebCore/PlatformHaiku.cmake
-index b6c24e619a3f0a8db081578e9fe7fbc8524e30b7..9f93ed0f00d0d4b198119e18cfcaa54a0e620bb9 100644
+index b6c24e619a3f0a8db081578e9fe7fbc8524e30b7..c4316745c288c6caaf5ac070b8aacc4ec7c26b73 100644
 --- a/Source/WebCore/PlatformHaiku.cmake
 +++ b/Source/WebCore/PlatformHaiku.cmake
 @@ -1,26 +1,260 @@
@@ -35351,7 +36152,7 @@ index b6c24e619a3f0a8db081578e9fe7fbc8524e30b7..9f93ed0f00d0d4b198119e18cfcaa54a
    textencoding
    translation
    ${WEBP_LIBRARIES}
-@@ -63,6 +472,247 @@ list(APPEND WebCore_SYSTEM_INCLUDE_DIRECTORIES
+@@ -63,6 +472,249 @@ list(APPEND WebCore_SYSTEM_INCLUDE_DIRECTORIES
    ${SQLITE_INCLUDE_DIR}
    ${WEBP_INCLUDE_DIRS}
    ${ZLIB_INCLUDE_DIRS}
@@ -35571,6 +36372,8 @@ index b6c24e619a3f0a8db081578e9fe7fbc8524e30b7..9f93ed0f00d0d4b198119e18cfcaa54a
 +        Modules/webusb/USBTransferResultCustom.cpp
 +        Modules/webhid/HID.cpp
 +        Modules/webhid/HIDDevice.cpp
++        Modules/webserial/Serial.cpp
++        Modules/webserial/WebSerialPort.cpp
 +    )
 +endif ()
 +
@@ -38003,10 +38806,20 @@ index 608d186fcb33569a62adca3c1a6876c0137b897f..ab32f26b017b8d96af7d2c5007806fa5
      for (auto& readableStream : readableStreams) {
          auto detachedOrException = readableStream->runTransferSteps(downcast<JSDOMGlobalObject>(lexicalGlobalObject));
 diff --git a/Source/WebCore/bindings/js/WebCoreBuiltinNames.h b/Source/WebCore/bindings/js/WebCoreBuiltinNames.h
-index 265d6330929eaf8b0edc13a206e29b53f304b1be..dcf83442540e41285789bd294bcd51208ad3dab4 100644
+index 265d6330929eaf8b0edc13a206e29b53f304b1be..e1f0c0234cbdeca8c68d8e55da3ba1fe39d82ca5 100644
 --- a/Source/WebCore/bindings/js/WebCoreBuiltinNames.h
 +++ b/Source/WebCore/bindings/js/WebCoreBuiltinNames.h
-@@ -44,7 +44,10 @@ namespace WebCore {
+@@ -41,10 +41,20 @@ namespace WebCore {
+ #define WEBCORE_ADDITIONAL_PRIVATE_IDENTIFIERS(macro)
+ #endif
+ 
++#if USE(SUMMIT) && ENABLE(WEBUSB)
++#define WEBCORE_SERIAL_PRIVATE_IDENTIFIERS(macro) \
++    macro(Serial) \
++    macro(SerialPort)
++#else
++#define WEBCORE_SERIAL_PRIVATE_IDENTIFIERS(macro)
++#endif
  
  #define WEBCORE_COMMON_PRIVATE_IDENTIFIERS_EACH_PROPERTY_NAME(macro) \
      macro(AbortSignal) \
@@ -38017,7 +38830,7 @@ index 265d6330929eaf8b0edc13a206e29b53f304b1be..dcf83442540e41285789bd294bcd5120
      macro(AnalyserNode) \
      macro(Animation) \
      macro(AnimationEffect) \
-@@ -257,6 +260,8 @@ namespace WebCore {
+@@ -257,6 +267,8 @@ namespace WebCore {
      macro(GeolocationCoordinates) \
      macro(GeolocationPosition) \
      macro(GeolocationPositionError) \
@@ -38026,7 +38839,7 @@ index 265d6330929eaf8b0edc13a206e29b53f304b1be..dcf83442540e41285789bd294bcd5120
      macro(HighlightRegistry) \
      macro(Highlight) \
      macro(HTMLAttachmentElement) \
-@@ -294,8 +299,10 @@ namespace WebCore {
+@@ -294,8 +306,10 @@ namespace WebCore {
      macro(IntersectionObserverEntry) \
      macro(LargestContentfulPaint) \
      macro(KeyframeEffect) \
@@ -38037,7 +38850,7 @@ index 265d6330929eaf8b0edc13a206e29b53f304b1be..dcf83442540e41285789bd294bcd5120
      macro(ManagedMediaSource) \
      macro(ManagedSourceBuffer) \
      macro(MathMLAnchorElement) \
-@@ -348,6 +355,7 @@ namespace WebCore {
+@@ -348,6 +362,7 @@ namespace WebCore {
      macro(OfflineAudioContext) \
      macro(OffscreenCanvas) \
      macro(OffscreenCanvasRenderingContext2D) \
@@ -38045,7 +38858,7 @@ index 265d6330929eaf8b0edc13a206e29b53f304b1be..dcf83442540e41285789bd294bcd5120
      macro(Origin) \
      macro(OscillatorNode) \
      macro(PaintEvent) \
-@@ -385,6 +393,7 @@ namespace WebCore {
+@@ -385,6 +400,7 @@ namespace WebCore {
      macro(PushSubscription) \
      macro(PushSubscriptionChangeEvent) \
      macro(PushSubscriptionOptions) \
@@ -38053,7 +38866,7 @@ index 265d6330929eaf8b0edc13a206e29b53f304b1be..dcf83442540e41285789bd294bcd5120
      macro(ReportingObserver) \
      macro(ResizeObserver) \
      macro(ResizeObserverEntry) \
-@@ -399,6 +408,7 @@ namespace WebCore {
+@@ -399,6 +415,7 @@ namespace WebCore {
      macro(RTCError) \
      macro(RTCErrorEvent) \
      macro(RTCIceCandidate) \
@@ -38061,7 +38874,7 @@ index 265d6330929eaf8b0edc13a206e29b53f304b1be..dcf83442540e41285789bd294bcd5120
      macro(RTCIceTransport) \
      macro(RTCPeerConnection) \
      macro(RTCPeerConnectionIceEvent) \
-@@ -424,6 +434,8 @@ namespace WebCore {
+@@ -424,6 +441,8 @@ namespace WebCore {
      macro(RemotePlayback) \
      macro(Request) \
      macro(Response) \
@@ -38070,10 +38883,11 @@ index 265d6330929eaf8b0edc13a206e29b53f304b1be..dcf83442540e41285789bd294bcd5120
      macro(SFrameTransformErrorEvent) \
      macro(SQLError) \
      macro(SQLResultSet) \
-@@ -475,6 +487,32 @@ namespace WebCore {
+@@ -475,6 +494,33 @@ namespace WebCore {
      macro(TrustedTypePolicyFactory) \
      macro(TrustedTypePolicyOptions) \
      macro(URLPattern) \
++    WEBCORE_SERIAL_PRIVATE_IDENTIFIERS(macro) \
 +    macro(USB) \
 +    macro(USBAlternateInterface) \
 +    macro(USBConfiguration) \
@@ -38103,7 +38917,7 @@ index 265d6330929eaf8b0edc13a206e29b53f304b1be..dcf83442540e41285789bd294bcd5120
      macro(UndoItem) \
      macro(UndoManager) \
      macro(VideoDecoder) \
-@@ -686,6 +724,7 @@ namespace WebCore {
+@@ -686,6 +732,7 @@ namespace WebCore {
      macro(ondeviceorientation) \
      macro(onnotificationclick) \
      macro(onnotificationclose) \
@@ -45082,6 +45896,20 @@ index fbdcf22bb187bf378cbd279b18fb784bdabceb0f..eac6826c0930209f9e1efc1c2274fc29
  
  #if ENABLE(VIDEO)
          if (eventType == EventType::Change) {
+diff --git a/Source/WebCore/dom/DocumentSecurityPolicy.h b/Source/WebCore/dom/DocumentSecurityPolicy.h
+index 10a9d82c56df8ebacdbe3b9c7414451fb78485c3..287d413abbe3271b4184190245d7cc271c71c27e 100644
+--- a/Source/WebCore/dom/DocumentSecurityPolicy.h
++++ b/Source/WebCore/dom/DocumentSecurityPolicy.h
+@@ -40,6 +40,9 @@ struct DocumentSecurityPolicy {
+     bool isSandboxedOrigin { false };
+     bool isContentDispositionAttachmentSandboxed { false };
+     bool hasUpgradeInsecureRequests { false };
++#if USE(SUMMIT) && ENABLE(WEBUSB)
++    bool serialAllowed { false };
++#endif
+ };
+ 
+ } // namespace WebCore
 diff --git a/Source/WebCore/dom/Element.cpp b/Source/WebCore/dom/Element.cpp
 index cc9c78beeb71655e813c358b36c9efad6d150dda..c02b97060fc39b28d6929d689fdb20fac8239502 100644
 --- a/Source/WebCore/dom/Element.cpp
@@ -46010,7 +46838,7 @@ index 81ce9a3185c13a64c4f747c2bd3f6ada91a7f3b6..c1365644c5d542a13aff05f2502227be
  
          if (registeredListener->isPassive())
 diff --git a/Source/WebCore/dom/EventTargetFactory.in b/Source/WebCore/dom/EventTargetFactory.in
-index f5452a2d608971f27902008771097402348b9204..a869fa3e4770ec317c5e64a91a3d830c8cfae890 100644
+index f5452a2d608971f27902008771097402348b9204..47fbb586d0cddbbaf26ab2da7437e56594eca32a 100644
 --- a/Source/WebCore/dom/EventTargetFactory.in
 +++ b/Source/WebCore/dom/EventTargetFactory.in
 @@ -4,6 +4,9 @@ useNamespaceAsSuffix=true
@@ -46046,13 +46874,15 @@ index f5452a2d608971f27902008771097402348b9204..a869fa3e4770ec317c5e64a91a3d830c
  RemotePlayback conditional=WIRELESS_PLAYBACK_TARGET
  RTCDataChannel conditional=WEB_RTC
  RTCDtlsTransport conditional=WEB_RTC
-@@ -89,3 +97,11 @@ WebXRLayer conditional=WEBXR
+@@ -89,3 +97,13 @@ WebXRLayer conditional=WEBXR
  WebXRSession conditional=WEBXR
  WebXRSpace conditional=WEBXR
  WebXRSystem conditional=WEBXR
 +USB conditional=WEBUSB
 +HID conditional=WEBUSB
 +HIDDevice conditional=WEBUSB
++Serial conditional=WEBUSB
++SerialPort conditional=WEBUSB
 +
 +Bluetooth conditional=WEB_BLUETOOTH
 +BluetoothDevice conditional=WEB_BLUETOOTH
@@ -50093,7 +50923,7 @@ index a9fbbce2092bc854d3dd72e278353e3b7ca93530..377e5f695860354e908b89fbd6f458ae
  private:
      PDFJSDocument(LocalFrame&, const URL&);
 diff --git a/Source/WebCore/html/PermissionsPolicy.cpp b/Source/WebCore/html/PermissionsPolicy.cpp
-index 0e885e4c2bc7608df22d167332791ae47ce4087e..0ead50884ecd4bbd9c506224cb1efd89de066125 100644
+index 0e885e4c2bc7608df22d167332791ae47ce4087e..19973e2ccc20b83310d7db3699a1eb40c656006e 100644
 --- a/Source/WebCore/html/PermissionsPolicy.cpp
 +++ b/Source/WebCore/html/PermissionsPolicy.cpp
 @@ -28,13 +28,24 @@
@@ -50121,7 +50951,7 @@ index 0e885e4c2bc7608df22d167332791ae47ce4087e..0ead50884ecd4bbd9c506224cb1efd89
  #include <wtf/Borrow.h>
  #include <wtf/TZoneMalloc.h>
  #include <wtf/text/MakeString.h>
-@@ -72,8 +83,16 @@ static ASCIILiteral toFeatureNameForLogging(PermissionsPolicy::Feature feature)
+@@ -72,8 +83,20 @@ static ASCIILiteral toFeatureNameForLogging(PermissionsPolicy::Feature feature)
          return "SyncXHR"_s;
      case PermissionsPolicy::Feature::Fullscreen:
          return "Fullscreen"_s;
@@ -50129,6 +50959,10 @@ index 0e885e4c2bc7608df22d167332791ae47ce4087e..0ead50884ecd4bbd9c506224cb1efd89
 +        return "PictureInPicture"_s;
      case PermissionsPolicy::Feature::WebShare:
          return "WebShare"_s;
++#if USE(SUMMIT) && ENABLE(WEBUSB)
++    case PermissionsPolicy::Feature::Serial:
++        return "Serial"_s;
++#endif
 +    case PermissionsPolicy::Feature::USB:
 +        return "USB"_s;
 +    case PermissionsPolicy::Feature::EncryptedMedia:
@@ -50138,7 +50972,7 @@ index 0e885e4c2bc7608df22d167332791ae47ce4087e..0ead50884ecd4bbd9c506224cb1efd89
  #if ENABLE(DEVICE_ORIENTATION)
      case PermissionsPolicy::Feature::Gyroscope:
          return "Gyroscope"_s;
-@@ -82,6 +101,10 @@ static ASCIILiteral toFeatureNameForLogging(PermissionsPolicy::Feature feature)
+@@ -82,6 +105,10 @@ static ASCIILiteral toFeatureNameForLogging(PermissionsPolicy::Feature feature)
      case PermissionsPolicy::Feature::Magnetometer:
          return "Magnetometer"_s;
  #endif
@@ -50149,7 +50983,7 @@ index 0e885e4c2bc7608df22d167332791ae47ce4087e..0ead50884ecd4bbd9c506224cb1efd89
  #if ENABLE(WEB_AUTHN)
      case PermissionsPolicy::Feature::PublickeyCredentialsGetRule:
          return "PublickeyCredentialsGet"_s;
-@@ -109,6 +132,82 @@ static ASCIILiteral toFeatureNameForLogging(PermissionsPolicy::Feature feature)
+@@ -109,6 +136,86 @@ static ASCIILiteral toFeatureNameForLogging(PermissionsPolicy::Feature feature)
      return ""_s;
  }
  
@@ -50185,6 +51019,10 @@ index 0e885e4c2bc7608df22d167332791ae47ce4087e..0ead50884ecd4bbd9c506224cb1efd89
 +        return "picture-in-picture"_s;
 +    case PermissionsPolicy::Feature::WebShare:
 +        return "web-share"_s;
++#if USE(SUMMIT) && ENABLE(WEBUSB)
++    case PermissionsPolicy::Feature::Serial:
++        return "serial"_s;
++#endif
 +    case PermissionsPolicy::Feature::USB:
 +        return "usb"_s;
 +    case PermissionsPolicy::Feature::EncryptedMedia:
@@ -50232,7 +51070,7 @@ index 0e885e4c2bc7608df22d167332791ae47ce4087e..0ead50884ecd4bbd9c506224cb1efd89
  // https://w3c.github.io/webappsec-permissions-policy/#serialized-policy-directive
  static std::pair<PermissionsPolicy::Feature, StringView> readFeatureIdentifier(StringView value)
  {
-@@ -129,12 +228,16 @@ static std::pair<PermissionsPolicy::Feature, StringView> readFeatureIdentifier(S
+@@ -129,12 +236,16 @@ static std::pair<PermissionsPolicy::Feature, StringView> readFeatureIdentifier(S
      constexpr auto screenWakeLockToken { "screen-wake-lock"_s };
      constexpr auto syncXHRToken { "sync-xhr"_s };
      constexpr auto fullscreenToken { "fullscreen"_s };
@@ -50249,11 +51087,14 @@ index 0e885e4c2bc7608df22d167332791ae47ce4087e..0ead50884ecd4bbd9c506224cb1efd89
  #if ENABLE(WEB_AUTHN)
      constexpr auto publickeyCredentialsGetRuleToken { "publickey-credentials-get"_s };
      constexpr auto digitalCredentialsGetRuleToken { "digital-credentials-get"_s };
-@@ -142,13 +245,27 @@ static std::pair<PermissionsPolicy::Feature, StringView> readFeatureIdentifier(S
+@@ -142,13 +253,36 @@ static std::pair<PermissionsPolicy::Feature, StringView> readFeatureIdentifier(S
  #if ENABLE(WEBXR)
      constexpr auto xrSpatialTrackingToken { "xr-spatial-tracking"_s };
  #endif
 +    constexpr auto usbToken { "usb"_s };
++#if USE(SUMMIT) && ENABLE(WEBUSB)
++    constexpr auto serialToken { "serial"_s };
++#endif
 +    constexpr auto bluetoothToken { "bluetooth"_s };
 +    constexpr auto encryptedMediaToken { "encrypted-media"_s };
      constexpr auto privateTokenToken { "private-token"_s };
@@ -50271,6 +51112,12 @@ index 0e885e4c2bc7608df22d167332791ae47ce4087e..0ead50884ecd4bbd9c506224cb1efd89
 +        && isASCIIWhitespace(value[bluetoothToken.length()]))) {
 +        feature = PermissionsPolicy::Feature::Bluetooth;
 +        remainingValue = value.substring(bluetoothToken.length());
++#if USE(SUMMIT) && ENABLE(WEBUSB)
++    } else if (value == serialToken || (value.startsWith(serialToken)
++        && isASCIIWhitespace(value[serialToken.length()]))) {
++        feature = PermissionsPolicy::Feature::Serial;
++        remainingValue = value.substring(serialToken.length());
++#endif
 +    } else if (value.startsWith(usbToken)) {
 +        feature = PermissionsPolicy::Feature::USB;
 +        remainingValue = value.substring(usbToken.length());
@@ -50278,7 +51125,7 @@ index 0e885e4c2bc7608df22d167332791ae47ce4087e..0ead50884ecd4bbd9c506224cb1efd89
          feature = PermissionsPolicy::Feature::Camera;
          remainingValue = value.substring(cameraToken.length());
      } else if (value.startsWith(microphoneToken)) {
-@@ -184,6 +301,9 @@ static std::pair<PermissionsPolicy::Feature, StringView> readFeatureIdentifier(S
+@@ -184,6 +318,9 @@ static std::pair<PermissionsPolicy::Feature, StringView> readFeatureIdentifier(S
      } else if (value.startsWith(fullscreenToken)) {
          feature = PermissionsPolicy::Feature::Fullscreen;
          remainingValue = value.substring(fullscreenToken.length());
@@ -50288,7 +51135,7 @@ index 0e885e4c2bc7608df22d167332791ae47ce4087e..0ead50884ecd4bbd9c506224cb1efd89
      } else if (value.startsWith(webShareToken)) {
          feature = PermissionsPolicy::Feature::WebShare;
          remainingValue = value.substring(webShareToken.length());
-@@ -198,6 +318,11 @@ static std::pair<PermissionsPolicy::Feature, StringView> readFeatureIdentifier(S
+@@ -198,6 +335,11 @@ static std::pair<PermissionsPolicy::Feature, StringView> readFeatureIdentifier(S
          feature = PermissionsPolicy::Feature::Magnetometer;
          remainingValue = value.substring(magnetometerToken.length());
  #endif
@@ -50300,7 +51147,7 @@ index 0e885e4c2bc7608df22d167332791ae47ce4087e..0ead50884ecd4bbd9c506224cb1efd89
  #if ENABLE(WEB_AUTHN)
      } else if (value.startsWith(publickeyCredentialsGetRuleToken)) {
          feature = PermissionsPolicy::Feature::PublickeyCredentialsGetRule;
-@@ -244,6 +369,7 @@ static ASCIILiteral defaultAllowlistValue(PermissionsPolicy::Feature feature)
+@@ -244,6 +386,7 @@ static ASCIILiteral defaultAllowlistValue(PermissionsPolicy::Feature feature)
      case PermissionsPolicy::Feature::Gamepad:
      case PermissionsPolicy::Feature::SyncXHR:
      case PermissionsPolicy::Feature::StorageAccess:
@@ -50308,10 +51155,13 @@ index 0e885e4c2bc7608df22d167332791ae47ce4087e..0ead50884ecd4bbd9c506224cb1efd89
          return "*"_s;
      case PermissionsPolicy::Feature::Camera:
      case PermissionsPolicy::Feature::Microphone:
-@@ -255,11 +381,17 @@ static ASCIILiteral defaultAllowlistValue(PermissionsPolicy::Feature feature)
+@@ -255,11 +398,20 @@ static ASCIILiteral defaultAllowlistValue(PermissionsPolicy::Feature feature)
      case PermissionsPolicy::Feature::ScreenWakeLock:
      case PermissionsPolicy::Feature::Fullscreen:
      case PermissionsPolicy::Feature::WebShare:
++#if USE(SUMMIT) && ENABLE(WEBUSB)
++    case PermissionsPolicy::Feature::Serial:
++#endif
 +    case PermissionsPolicy::Feature::USB:
 +    case PermissionsPolicy::Feature::EncryptedMedia:
 +    case PermissionsPolicy::Feature::Bluetooth:
@@ -50326,7 +51176,7 @@ index 0e885e4c2bc7608df22d167332791ae47ce4087e..0ead50884ecd4bbd9c506224cb1efd89
  #if ENABLE(WEB_AUTHN)
      case PermissionsPolicy::Feature::PublickeyCredentialsGetRule:
      case PermissionsPolicy::Feature::DigitalCredentialsGetRule:
-@@ -298,12 +430,47 @@ static bool isFeatureAllowedByDefaultAllowlist(PermissionsPolicy::Feature featur
+@@ -298,12 +450,47 @@ static bool isFeatureAllowedByDefaultAllowlist(PermissionsPolicy::Feature featur
      return false;
  }
  
@@ -50374,13 +51224,16 @@ index 0e885e4c2bc7608df22d167332791ae47ce4087e..0ead50884ecd4bbd9c506224cb1efd89
      return isFeatureAllowedByDefaultAllowlist(feature, origin, documentOrigin);
  }
  
-@@ -341,14 +508,81 @@ static Ref<SecurityOrigin> declaredOrigin(const HTMLIFrameElement& iframe)
+@@ -341,14 +528,84 @@ static Ref<SecurityOrigin> declaredOrigin(const HTMLIFrameElement& iframe)
      return document->securityOrigin();
  }
  
 +static constexpr std::array headerPolicyFeatures {
 +    std::pair { "encrypted-media"_s, PermissionsPolicy::Feature::EncryptedMedia },
 +    std::pair { "bluetooth"_s, PermissionsPolicy::Feature::Bluetooth },
++#if USE(SUMMIT) && ENABLE(WEBUSB)
++    std::pair { "serial"_s, PermissionsPolicy::Feature::Serial },
++#endif
 +#if USE(SUMMIT)
 +    std::pair { "local-network"_s, PermissionsPolicy::Feature::LocalNetwork },
 +    std::pair { "loopback-network"_s, PermissionsPolicy::Feature::LoopbackNetwork },
@@ -50457,7 +51310,7 @@ index 0e885e4c2bc7608df22d167332791ae47ce4087e..0ead50884ecd4bbd9c506224cb1efd89
      }
  
      return enabled;
-@@ -388,17 +622,43 @@ static Allowlist parseAllowlist(StringView value, const SecurityOriginData& cont
+@@ -388,17 +645,43 @@ static Allowlist parseAllowlist(StringView value, const SecurityOriginData& cont
      return Allowlist { WTF::move(allowedOrigins) };
  }
  
@@ -50501,7 +51354,7 @@ index 0e885e4c2bc7608df22d167332791ae47ce4087e..0ead50884ecd4bbd9c506224cb1efd89
  
      return result;
  }
-@@ -416,10 +676,13 @@ PermissionsPolicy::PolicyDirective PermissionsPolicy::processPermissionsPolicyAt
+@@ -416,10 +699,13 @@ PermissionsPolicy::PolicyDirective PermissionsPolicy::processPermissionsPolicyAt
  }
  
  // https://w3c.github.io/webappsec-permissions-policy/#algo-get-feature-value-for-origin
@@ -50518,7 +51371,7 @@ index 0e885e4c2bc7608df22d167332791ae47ce4087e..0ead50884ecd4bbd9c506224cb1efd89
  }
  
  // https://w3c.github.io/webappsec-permissions-policy/#algo-define-inherited-policy-in-container
-@@ -439,7 +702,7 @@ bool PermissionsPolicy::computeInheritedPolicyValueInContainer(Feature feature,
+@@ -439,7 +725,7 @@ bool PermissionsPolicy::computeInheritedPolicyValueInContainer(Feature feature,
      auto containerPolicy = ownerPermissionsPolicy->containerPolicy;
      Borrow borrowedContainerPolicy { containerPolicy };
      if (auto iterator = borrowedContainerPolicy->find(feature); iterator != borrowedContainerPolicy->end())
@@ -50527,7 +51380,7 @@ index 0e885e4c2bc7608df22d167332791ae47ce4087e..0ead50884ecd4bbd9c506224cb1efd89
  
      return isFeatureAllowedByDefaultAllowlist(feature, origin, documentOrigin);
  }
-@@ -451,8 +714,70 @@ bool PermissionsPolicy::inheritedPolicyValueForFeature(Feature feature) const
+@@ -451,8 +737,70 @@ bool PermissionsPolicy::inheritedPolicyValueForFeature(Feature feature) const
      return m_inheritedPolicy.get(static_cast<size_t>(feature));
  }
  
@@ -50598,7 +51451,7 @@ index 0e885e4c2bc7608df22d167332791ae47ce4087e..0ead50884ecd4bbd9c506224cb1efd89
  {
      auto ownerPermissionsPolicy = document.ownerPermissionsPolicy();
      forEachFeature([&](auto feature) {
-@@ -477,7 +802,7 @@ std::array<uint64_t, PermissionsPolicy::ipcWordCount> PermissionsPolicy::enabled
+@@ -477,7 +825,7 @@ std::array<uint64_t, PermissionsPolicy::ipcWordCount> PermissionsPolicy::enabled
      return words;
  }
  
@@ -50607,7 +51460,7 @@ index 0e885e4c2bc7608df22d167332791ae47ce4087e..0ead50884ecd4bbd9c506224cb1efd89
  {
      InheritedPolicy inheritedPolicy;
      for (size_t index = 0; index < ipcWordCount * 64; ++index) {
-@@ -488,7 +813,7 @@ std::optional<PermissionsPolicy> PermissionsPolicy::fromEnabledFeaturesForIPC(st
+@@ -488,7 +836,7 @@ std::optional<PermissionsPolicy> PermissionsPolicy::fromEnabledFeaturesForIPC(st
              return std::nullopt;
          inheritedPolicy.set(index);
      }
@@ -50617,10 +51470,10 @@ index 0e885e4c2bc7608df22d167332791ae47ce4087e..0ead50884ecd4bbd9c506224cb1efd89
  
  bool PermissionsPolicy::isFeatureEnabled(Feature feature, const Document& document, ShouldReportViolation shouldReportViolation)
 diff --git a/Source/WebCore/html/PermissionsPolicy.h b/Source/WebCore/html/PermissionsPolicy.h
-index 51d4642a2740ddf0dd3c58051757598e586f478b..0361b3e2f965a1ce09f81ebd094494a61739c84b 100644
+index 51d4642a2740ddf0dd3c58051757598e586f478b..df16ed69603d5f1d837a5dd0e8df0acb81b30237 100644
 --- a/Source/WebCore/html/PermissionsPolicy.h
 +++ b/Source/WebCore/html/PermissionsPolicy.h
-@@ -59,12 +59,19 @@ public:
+@@ -59,12 +59,22 @@ public:
          ScreenWakeLock,
          SyncXHR,
          Fullscreen,
@@ -50628,6 +51481,9 @@ index 51d4642a2740ddf0dd3c58051757598e586f478b..0361b3e2f965a1ce09f81ebd094494a6
          WebShare,
 +        USB,
 +        EncryptedMedia,
++#if USE(SUMMIT) && ENABLE(WEBUSB)
++        Serial,
++#endif
 +        Bluetooth,
  #if ENABLE(DEVICE_ORIENTATION)
          Gyroscope,
@@ -50640,7 +51496,7 @@ index 51d4642a2740ddf0dd3c58051757598e586f478b..0361b3e2f965a1ce09f81ebd094494a6
  #if ENABLE(WEB_AUTHN)
          PublickeyCredentialsGetRule,
          DigitalCredentialsGetRule,
-@@ -85,23 +92,26 @@ public:
+@@ -85,23 +95,26 @@ public:
  
      // InheritedPolicy contains enabled features.
      using InheritedPolicy = WTF::BitSet<static_cast<size_t>(Feature::Invalid)>;
@@ -57657,7 +58513,7 @@ index 4258423c70b7ac3411bf9c70ba5a39e9c8becbc9..0bc6b3f5b97066d20d07b207bccc9916
  
      // FIXME: Do we need to consult the content security policy here about blocked plug-ins?
 diff --git a/Source/WebCore/loader/FrameLoader.cpp b/Source/WebCore/loader/FrameLoader.cpp
-index c03bc4274b80e7fa3ab72475776be1dbeecb751f..f7de4015ecef3d84648a71ac2201a866a8f3274c 100644
+index c03bc4274b80e7fa3ab72475776be1dbeecb751f..76da304a33e5b865b899fbd78b9269e044776c48 100644
 --- a/Source/WebCore/loader/FrameLoader.cpp
 +++ b/Source/WebCore/loader/FrameLoader.cpp
 @@ -36,6 +36,7 @@
@@ -57718,7 +58574,20 @@ index c03bc4274b80e7fa3ab72475776be1dbeecb751f..f7de4015ecef3d84648a71ac2201a866
  void FrameLoader::reportBlockedLoadFailed(LocalFrame& frame, const URL& url)
  {
      ASSERT(!url.isEmpty());
-@@ -3381,6 +3401,10 @@ void FrameLoader::checkLoadCompleteForThisFrame(LoadWillContinueInAnotherProcess
+@@ -2882,7 +2902,11 @@ void FrameLoader::commitProvisionalLoad()
+             cachedPage->cachedMainFrame()->wasPrivateRelayed(),
+             restoredDocument->identifier(),
+             restoredDocument->securityOrigin().data(),
+-            DocumentSecurityPolicy { restoredDocument->crossOriginEmbedderPolicy(), restoredDocument->crossOriginOpenerPolicy(), restoredDocument->isSecureContext() ? IsSecureContext::Yes : IsSecureContext::No, restoredDocument->agentClusterIdentifier(), restoredDocument->isSandboxed(SandboxFlag::Origin), restoredDocument->shouldEnforceContentDispositionAttachmentSandbox(), hasUpgradeInsecureRequests },
++            DocumentSecurityPolicy { restoredDocument->crossOriginEmbedderPolicy(), restoredDocument->crossOriginOpenerPolicy(), restoredDocument->isSecureContext() ? IsSecureContext::Yes : IsSecureContext::No, restoredDocument->agentClusterIdentifier(), restoredDocument->isSandboxed(SandboxFlag::Origin), restoredDocument->shouldEnforceContentDispositionAttachmentSandbox(), hasUpgradeInsecureRequests
++#if USE(SUMMIT) && ENABLE(WEBUSB)
++                , PermissionsPolicy::isFeatureEnabled(PermissionsPolicy::Feature::Serial, restoredDocument.get(), PermissionsPolicy::ShouldReportViolation::No)
++#endif
++            },
+             restoredContentSecurityPolicy ? restoredContentSecurityPolicy->insecureNavigationRequestsToUpgrade() : HashSet<SecurityOriginData> { },
+             restoredDocument->isPluginDocument()
+         });
+@@ -3381,6 +3405,10 @@ void FrameLoader::checkLoadCompleteForThisFrame(LoadWillContinueInAnotherProcess
          bool isHTTPSFirstApplicable = (isHTTPSByDefaultEnabled || provisionalDocumentLoader->httpsByDefaultMode() == HTTPSByDefaultMode::UpgradeWithAutomaticFallback)
              && provisionalDocumentLoader->httpsByDefaultMode() != HTTPSByDefaultMode::UpgradeWithUserMediatedFallback
              && !isHTTPFallbackInProgressOrUpgradeDisabled()
@@ -57729,7 +58598,7 @@ index c03bc4274b80e7fa3ab72475776be1dbeecb751f..f7de4015ecef3d84648a71ac2201a866
              && provisionalDocumentLoader->request().wasSchemeOptimisticallyUpgraded();
  
          // Only reset if we aren't already going to a new provisional item.
-@@ -3718,18 +3742,32 @@ String FrameLoader::userAgent(const URL& url) const
+@@ -3718,18 +3746,32 @@ String FrameLoader::userAgent(const URL& url) const
  
      InspectorInstrumentation::applyUserAgentOverride(protect(m_frame), userAgent);
  
@@ -57763,7 +58632,7 @@ index c03bc4274b80e7fa3ab72475776be1dbeecb751f..f7de4015ecef3d84648a71ac2201a866
              auto topFullURL = document->topURL();
              auto topFullURLPath = topFullURL.path();
              if (RegistrableDomain(topFullURL).string() == "easyjet.com"_s && topFullURLPath.contains("routemap"_s)) {
-@@ -3886,6 +3924,45 @@ URL FrameLoader::partitionedFirstPartyForCookiesForSubframeNavigation(const Docu
+@@ -3886,6 +3928,45 @@ URL FrameLoader::partitionedFirstPartyForCookiesForSubframeNavigation(const Docu
      return document.firstPartyForCookies();
  }
  
@@ -57809,7 +58678,7 @@ index c03bc4274b80e7fa3ab72475776be1dbeecb751f..f7de4015ecef3d84648a71ac2201a866
  void FrameLoader::updateRequestAndAddExtraFields(Frame& targetFrame, ResourceRequest& request, IsMainResource mainResource, FrameLoadType loadType, ShouldUpdateAppInitiatedValue shouldUpdate, IsServiceWorkerNavigationLoad isServiceWorkerNavigationLoad, WillOpenInNewWindow willOpenInNewWindow, Document* initiator)
  {
      ASSERT(isServiceWorkerNavigationLoad == IsServiceWorkerNavigationLoad::No || mainResource != IsMainResource::Yes);
-@@ -3975,6 +4052,15 @@ void FrameLoader::updateRequestAndAddExtraFields(Frame& targetFrame, ResourceReq
+@@ -3975,6 +4056,15 @@ void FrameLoader::updateRequestAndAddExtraFields(Frame& targetFrame, ResourceReq
  
      applyUserAgentIfNeeded(request);
  
@@ -57825,7 +58694,7 @@ index c03bc4274b80e7fa3ab72475776be1dbeecb751f..f7de4015ecef3d84648a71ac2201a866
      if (isMainResource)
          request.setHTTPHeaderField(HTTPHeaderName::Accept, CachedResourceRequest::acceptHeaderValueFromType(CachedResource::Type::MainResource, request.url().protocolIsSecure()));
  
-@@ -4160,7 +4246,7 @@ void FrameLoader::loadPostRequest(FrameLoadRequest&& request, const String& refe
+@@ -4160,7 +4250,7 @@ void FrameLoader::loadPostRequest(FrameLoadRequest&& request, const String& refe
      });
  }
  
@@ -57834,7 +58703,7 @@ index c03bc4274b80e7fa3ab72475776be1dbeecb751f..f7de4015ecef3d84648a71ac2201a866
  {
      ASSERT(m_frame->document());
      String referrer = SecurityPolicy::generateReferrerHeader(m_frame->document()->referrerPolicy(), request.url(), outgoingReferrerURL(), OriginAccessPatternsForWebProcess::singleton());
-@@ -4732,8 +4818,14 @@ void FrameLoader::continueLoadAfterNavigationPolicy(const ResourceRequest& reque
+@@ -4732,8 +4822,14 @@ void FrameLoader::continueLoadAfterNavigationPolicy(const ResourceRequest& reque
  
      if (auto pendingDispatchNavigateEvent = m_policyDocumentLoader ? m_policyDocumentLoader->triggeringAction().takePendingDispatchNavigateEvent() : NavigationAction::DispatchNavigateEventFunction { }) {
          if (pendingDispatchNavigateEvent().isNotCompleted()) {
@@ -57849,7 +58718,7 @@ index c03bc4274b80e7fa3ab72475776be1dbeecb751f..f7de4015ecef3d84648a71ac2201a866
              return;
          }
      }
-@@ -5138,9 +5230,27 @@ void FrameLoader::loadSameDocumentItem(HistoryItem& item)
+@@ -5138,9 +5234,27 @@ void FrameLoader::loadSameDocumentItem(HistoryItem& item)
          history->restoreScrollPositionAndViewState();
  }
  
@@ -57877,7 +58746,7 @@ index c03bc4274b80e7fa3ab72475776be1dbeecb751f..f7de4015ecef3d84648a71ac2201a866
  }
  
  void FrameLoader::resumeDeferredTraversal()
-@@ -5158,6 +5268,13 @@ void FrameLoader::setRedirectedRequestForContinuingHistoryLoad(std::optional<Res
+@@ -5158,6 +5272,13 @@ void FrameLoader::setRedirectedRequestForContinuingHistoryLoad(std::optional<Res
      m_redirectedRequestForContinuingHistoryLoad = request ? makeUnique<ResourceRequest>(WTF::move(*request)) : nullptr;
  }
  
@@ -57891,7 +58760,7 @@ index c03bc4274b80e7fa3ab72475776be1dbeecb751f..f7de4015ecef3d84648a71ac2201a866
  // FIXME: This function should really be split into a couple pieces, some of
  // which should be methods of HistoryController and some of which should be
  // methods of FrameLoader.
-@@ -5167,6 +5284,9 @@ void FrameLoader::loadDifferentDocumentItem(HistoryItem& item, HistoryItem* from
+@@ -5167,6 +5288,9 @@ void FrameLoader::loadDifferentDocumentItem(HistoryItem& item, HistoryItem* from
  
      Ref frame = m_frame.get();
      auto redirectedRequest = std::exchange(m_redirectedRequestForContinuingHistoryLoad, nullptr);
@@ -57901,7 +58770,7 @@ index c03bc4274b80e7fa3ab72475776be1dbeecb751f..f7de4015ecef3d84648a71ac2201a866
  
      // History items should not be reported to the parent.
      m_shouldReportResourceTimingToParentFrame = false;
-@@ -5280,6 +5400,15 @@ void FrameLoader::loadDifferentDocumentItem(HistoryItem& item, HistoryItem* from
+@@ -5280,6 +5404,15 @@ void FrameLoader::loadDifferentDocumentItem(HistoryItem& item, HistoryItem* from
      action.setNavigationAPIType(determineNavigationType(loadType, NavigationHistoryBehavior::Auto));
      action.setPolicyAlreadyDecided(policyAlreadyDecided);
  
@@ -57917,7 +58786,7 @@ index c03bc4274b80e7fa3ab72475776be1dbeecb751f..f7de4015ecef3d84648a71ac2201a866
      ResourceRequest originalRequest;
      if (redirectedRequest && shouldTreatAsContinuingLoad != ShouldTreatAsContinuingLoad::No)
          originalRequest = std::exchange(request, WTF::move(*redirectedRequest));
-@@ -5315,8 +5444,12 @@ void FrameLoader::loadItem(HistoryItem& item, HistoryItem* fromItem, FrameLoadTy
+@@ -5315,8 +5448,12 @@ void FrameLoader::loadItem(HistoryItem& item, HistoryItem* fromItem, FrameLoadTy
              if (RefPtr window = frame().document()->window()) {
                  if (RefPtr navigation = window->navigation(); navigation->frame()) {
                      auto dispatchResult = navigation->dispatchTraversalNavigateEvent(item);
@@ -57931,7 +58800,7 @@ index c03bc4274b80e7fa3ab72475776be1dbeecb751f..f7de4015ecef3d84648a71ac2201a866
                      if (dispatchResult.isDeferredCommit()) {
                          // A precommit handler is still pending, so the traverse history step must
                          // not be applied yet. Navigation resumes it once the precommit handler
-@@ -5691,6 +5824,10 @@ RefPtr<DocumentLoader> FrameLoader::loaderForWebsitePolicies(CanIncludeCurrentDo
+@@ -5691,6 +5828,10 @@ RefPtr<DocumentLoader> FrameLoader::loaderForWebsitePolicies(CanIncludeCurrentDo
  
  void FrameLoader::prefetchDNSIfNeeded(const URL& url)
  {
@@ -61486,10 +62355,20 @@ index 01744bf474b0d047a8749374beefc9d2a2d3ca4b..bad888a92ec824cf0e6c76bd23203b61
      struct ForcedActivation {
          UserGestureTokenIdentifier grantingToken;
 diff --git a/Source/WebCore/page/LocalFrame.cpp b/Source/WebCore/page/LocalFrame.cpp
-index d59a8b1df3459943df435e97b64f55f409faf91b..a396dd85c87ba19e7537e9521f4fe44866e0b4be 100644
+index d59a8b1df3459943df435e97b64f55f409faf91b..bef07a42ae2a069889a13e403159b79c18208cfa 100644
 --- a/Source/WebCore/page/LocalFrame.cpp
 +++ b/Source/WebCore/page/LocalFrame.cpp
-@@ -115,6 +115,9 @@
+@@ -29,6 +29,9 @@
+ 
+ #include "config.h"
+ #include "LocalFrame.h"
++#if USE(SUMMIT) && ENABLE(WEBUSB)
++#include "PermissionsPolicy.h"
++#endif
+ 
+ #include "AdjustViewSize.h"
+ #include "AnimationTimelinesController.h"
+@@ -115,6 +118,9 @@
  #include "SVGDocumentExtensions.h"
  #include "SVGElementTypeHelpers.h"
  #include "ScriptController.h"
@@ -61499,7 +62378,7 @@ index d59a8b1df3459943df435e97b64f55f409faf91b..a396dd85c87ba19e7537e9521f4fe448
  #include "ScriptSourceCode.h"
  #include "ScrollingCoordinator.h"
  #include "SecurityOrigin.h"
-@@ -130,6 +133,7 @@
+@@ -130,6 +136,7 @@
  #include "UserContentURLPattern.h"
  #include "UserGestureIndicator.h"
  #include "UserScript.h"
@@ -61507,7 +62386,7 @@ index d59a8b1df3459943df435e97b64f55f409faf91b..a396dd85c87ba19e7537e9521f4fe448
  #include "UserTypingGestureIndicator.h"
  #include "VisibleUnits.h"
  #include "WindowProxy.h"
-@@ -818,19 +822,67 @@ bool LocalFrame::hasUserContentProvider(const UserContentProvider& provider)
+@@ -818,19 +825,67 @@ bool LocalFrame::hasUserContentProvider(const UserContentProvider& provider)
      return userContentProvider() == &provider;
  }
  
@@ -61575,7 +62454,7 @@ index d59a8b1df3459943df435e97b64f55f409faf91b..a396dd85c87ba19e7537e9521f4fe448
  }
  
  void LocalFrame::injectUserScriptImmediately(DOMWrapperWorld& world, const UserScript& script)
-@@ -865,6 +917,10 @@ void LocalFrame::injectUserScriptImmediately(DOMWrapperWorld& world, const UserS
+@@ -865,6 +920,10 @@ void LocalFrame::injectUserScriptImmediately(DOMWrapperWorld& world, const UserS
      auto url = UserContentURLPattern::urlForMatching(*document, script.matchParentFrame());
      if (!UserContentURLPattern::matchesPatterns(url, script.allowlist(), script.blocklist()))
          return;
@@ -61586,6 +62465,19 @@ index d59a8b1df3459943df435e97b64f55f409faf91b..a396dd85c87ba19e7537e9521f4fe448
  
      // We may attempt to add the same script more than once, so ensure it's only added once per document in a world.
      if (!document->recordInjectedUserScript(world, script))
+@@ -1871,7 +1930,11 @@ std::optional<DocumentSecurityPolicy> LocalFrame::frameDocumentSecurityPolicy()
+ 
+     CheckedPtr contentSecurityPolicy = document->contentSecurityPolicy();
+     bool hasUpgradeInsecureRequests = contentSecurityPolicy && contentSecurityPolicy->upgradeInsecureRequests();
+-    return DocumentSecurityPolicy { document->crossOriginEmbedderPolicy(), document->crossOriginOpenerPolicy(), document->isSecureContext() ? IsSecureContext::Yes : IsSecureContext::No, document->agentClusterIdentifier(), document->isSandboxed(SandboxFlag::Origin), document->shouldEnforceContentDispositionAttachmentSandbox(), hasUpgradeInsecureRequests };
++    return DocumentSecurityPolicy { document->crossOriginEmbedderPolicy(), document->crossOriginOpenerPolicy(), document->isSecureContext() ? IsSecureContext::Yes : IsSecureContext::No, document->agentClusterIdentifier(), document->isSandboxed(SandboxFlag::Origin), document->shouldEnforceContentDispositionAttachmentSandbox(), hasUpgradeInsecureRequests
++#if USE(SUMMIT) && ENABLE(WEBUSB)
++        , PermissionsPolicy::isFeatureEnabled(PermissionsPolicy::Feature::Serial, *document, PermissionsPolicy::ShouldReportViolation::No)
++#endif
++    };
+ }
+ 
+ std::optional<AgentClusterIdentifier> LocalFrame::frameAgentClusterIdentifier() const
 diff --git a/Source/WebCore/page/LocalFrameView.cpp b/Source/WebCore/page/LocalFrameView.cpp
 index b2efbd5f90cb4d2c3c9b82c6f9dfe3cb34292c09..37fc43b3c58ddb2f6aea6ff29e3d047f2b635d7b 100644
 --- a/Source/WebCore/page/LocalFrameView.cpp
@@ -62223,10 +63115,10 @@ index dcd75996b94514c53fc6b33ed082183d1bd65acd..0f67591ad86f54296cae4d22a0363856
  
      onMainThenDispatchToAllWorkerOrWorkletThreads([] {
 diff --git a/Source/WebCore/page/Navigator.cpp b/Source/WebCore/page/Navigator.cpp
-index 431782fd3609e78d0206e6e7cd07e6c9582ba491..77a8736f20880483a294a05b96e9b5a39b125c4a 100644
+index 431782fd3609e78d0206e6e7cd07e6c9582ba491..01b8e270feea8c91bfcc938b8f87e04cea96cac1 100644
 --- a/Source/WebCore/page/Navigator.cpp
 +++ b/Source/WebCore/page/Navigator.cpp
-@@ -23,8 +23,22 @@
+@@ -23,8 +23,25 @@
  #include "config.h"
  #include "Navigator.h"
  
@@ -62235,6 +63127,9 @@ index 431782fd3609e78d0206e6e7cd07e6c9582ba491..77a8736f20880483a294a05b96e9b5a3
 +#endif
 +#if ENABLE(WEBUSB)
 +#include "HID.h"
++#if USE(SUMMIT)
++#include "Serial.h"
++#endif
 +#include "USB.h"
 +#endif
 +#if ENABLE(WEB_BLUETOOTH)
@@ -62249,7 +63144,7 @@ index 431782fd3609e78d0206e6e7cd07e6c9582ba491..77a8736f20880483a294a05b96e9b5a3
  #include "CookieJar.h"
  #include "DOMMimeType.h"
  #include "DOMMimeTypeArray.h"
-@@ -57,6 +71,10 @@
+@@ -57,6 +74,10 @@
  #include "UserAgentStringParser.h"
  #include "inspector/InspectorInstrumentation.h"
  #include <JavaScriptCore/ConsoleTypes.h>
@@ -62260,11 +63155,19 @@ index 431782fd3609e78d0206e6e7cd07e6c9582ba491..77a8736f20880483a294a05b96e9b5a3
  #include <optional>
  #include <wtf/Borrow.h>
  #include <wtf/Language.h>
-@@ -66,6 +84,29 @@
+@@ -66,6 +87,37 @@
  #include <wtf/WeakPtr.h>
  
  namespace WebCore {
 +#if ENABLE(WEBUSB)
++#if USE(SUMMIT)
++Serial& Navigator::serial()
++{
++    if (!m_serial)
++        m_serial = Serial::create(*document());
++    return *m_serial;
++}
++#endif
 +USB& Navigator::usb()
 +{
 +    if (!m_usb)
@@ -62290,7 +63193,7 @@ index 431782fd3609e78d0206e6e7cd07e6c9582ba491..77a8736f20880483a294a05b96e9b5a3
  
  WTF_MAKE_TZONE_ALLOCATED_IMPL(Navigator);
  
-@@ -131,6 +172,52 @@ bool Navigator::onLine() const
+@@ -131,6 +183,52 @@ bool Navigator::onLine() const
      return platformStrategies()->loaderStrategy()->isOnLine();
  }
  
@@ -62343,7 +63246,7 @@ index 431782fd3609e78d0206e6e7cd07e6c9582ba491..77a8736f20880483a294a05b96e9b5a3
  static std::optional<URL> shareableURLForShareData(ScriptExecutionContext& context, const ShareData& data)
  {
      if (data.url.isNull())
-@@ -376,7 +463,7 @@ bool Navigator::standalone() const
+@@ -376,7 +474,7 @@ bool Navigator::standalone() const
  
  #if ENABLE(WEBGPU)
  
@@ -62352,7 +63255,7 @@ index 431782fd3609e78d0206e6e7cd07e6c9582ba491..77a8736f20880483a294a05b96e9b5a3
  // Used both for the first backing of navigator.gpu and for each one that replaces a lost backing.
  static RefPtr<WebGPUIntegration> createGPUForWebGPU(LocalFrame& frame)
  {
-@@ -385,13 +472,26 @@ static RefPtr<WebGPUIntegration> createGPUForWebGPU(LocalFrame& frame)
+@@ -385,13 +483,26 @@ static RefPtr<WebGPUIntegration> createGPUForWebGPU(LocalFrame& frame)
      RefPtr page = frame.page();
      if (!page)
          return nullptr;
@@ -62380,7 +63283,7 @@ index 431782fd3609e78d0206e6e7cd07e6c9582ba491..77a8736f20880483a294a05b96e9b5a3
      if (!m_gpuForWebGPU) {
          RefPtr frame = this->frame();
          if (!frame)
-@@ -406,6 +506,11 @@ GPU* Navigator::gpu()
+@@ -406,6 +517,11 @@ GPU* Navigator::gpu()
                  return nullptr;
              return createGPUForWebGPU(*frame);
          }));
@@ -62393,7 +63296,7 @@ index 431782fd3609e78d0206e6e7cd07e6c9582ba491..77a8736f20880483a294a05b96e9b5a3
  #endif
  
 diff --git a/Source/WebCore/page/Navigator.h b/Source/WebCore/page/Navigator.h
-index 1f37560be983a3034109a270c39189e383e1453d..ae3bb57262f2a81e66a13c05858f0f4c2f21182a 100644
+index 1f37560be983a3034109a270c39189e383e1453d..ca4fb115c9884fcee9064e922b49c066e065305b 100644
 --- a/Source/WebCore/page/Navigator.h
 +++ b/Source/WebCore/page/Navigator.h
 @@ -19,6 +19,7 @@
@@ -62404,13 +63307,16 @@ index 1f37560be983a3034109a270c39189e383e1453d..ae3bb57262f2a81e66a13c05858f0f4c
  #include <WebCore/LocalDOMWindowProperty.h>
  #include <WebCore/NavigatorBase.h>
  #include <WebCore/ScriptWrappable.h>
-@@ -36,6 +37,13 @@ class DOMPluginArray;
+@@ -36,6 +37,16 @@ class DOMPluginArray;
  class Page;
  class ShareDataReader;
  class NavigatorUAData;
 +#if ENABLE(WEBUSB)
 +class USB;
 +class HID;
++#if USE(SUMMIT)
++class Serial;
++#endif
 +#endif
 +#if ENABLE(WEB_BLUETOOTH)
 +class Bluetooth;
@@ -62418,7 +63324,7 @@ index 1f37560be983a3034109a270c39189e383e1453d..ae3bb57262f2a81e66a13c05858f0f4c
  
  class Navigator final
      : public NavigatorBase
-@@ -59,9 +67,20 @@ public:
+@@ -59,9 +70,23 @@ public:
      String platform() const final;
      void userAgentChanged();
      bool onLine() const final;
@@ -62432,6 +63338,9 @@ index 1f37560be983a3034109a270c39189e383e1453d..ae3bb57262f2a81e66a13c05858f0f4c
 +#if ENABLE(WEBUSB)
 +    USB& usb();
 +    HID& hid();
++#if USE(SUMMIT)
++    Serial& serial();
++#endif
 +#endif
 +#if ENABLE(WEB_BLUETOOTH)
 +    Bluetooth& bluetooth();
@@ -62439,13 +63348,16 @@ index 1f37560be983a3034109a270c39189e383e1453d..ae3bb57262f2a81e66a13c05858f0f4c
      
  #if ENABLE(NAVIGATOR_STANDALONE)
      NODELETE bool standalone() const;
-@@ -98,5 +117,12 @@ private:
+@@ -98,5 +123,15 @@ private:
  #if ENABLE(WEBGPU)
      const RefPtr<GPU> m_gpuForWebGPU;
  #endif
 +#if ENABLE(WEBUSB)
 +    RefPtr<USB> m_usb;
 +    RefPtr<HID> m_hid;
++#if USE(SUMMIT)
++    RefPtr<Serial> m_serial;
++#endif
 +#endif
 +#if ENABLE(WEB_BLUETOOTH)
 +    RefPtr<Bluetooth> m_bluetooth;
@@ -213393,10 +214305,10 @@ index 537fcb910f2abea5220ca9150d0997503e85c4e3..e5a85d11eaf9b26f5ddad8569319c6af
  #endif
 diff --git a/Source/WebKit/PlatformHaiku.cmake b/Source/WebKit/PlatformHaiku.cmake
 new file mode 100644
-index 0000000000000000000000000000000000000000..1bdbfd2efdb174eb1e559269af6583c9424d4615
+index 0000000000000000000000000000000000000000..820fed000bae6d7a372fd559cf236ecd0e0b79b2
 --- /dev/null
 +++ b/Source/WebKit/PlatformHaiku.cmake
-@@ -0,0 +1,530 @@
+@@ -0,0 +1,531 @@
 +include(Headers.cmake)
 +include(Platform/Curl.cmake)
 +
@@ -213872,6 +214784,7 @@ index 0000000000000000000000000000000000000000..1bdbfd2efdb174eb1e559269af6583c9
 +        UIProcess/haiku/usb/WebUSBBrokerHaiku.cpp
 +        UIProcess/haiku/usb/HIDDeviceHaiku.cpp
 +        UIProcess/haiku/usb/WebHIDBrokerHaiku.cpp
++        UIProcess/haiku/usb/WebSerialBrokerHaiku.cpp
 +    )
 +    list(APPEND WebKit_PRIVATE_INCLUDE_DIRECTORIES "${WEBKIT_DIR}/UIProcess/haiku/usb")
 +    list(APPEND WebKit_LIBRARIES device)
@@ -221351,7 +222264,7 @@ index 458bdcc798c548f6bfa6e836e3ffae9dbdde0982..1aa185a8c78fd0e4e7e507f069a6f20e
  
  #endif // ENABLE(CONTENT_EXTENSIONS)
 diff --git a/Source/WebKit/Shared/WebCoreArgumentCoders.serialization.in b/Source/WebKit/Shared/WebCoreArgumentCoders.serialization.in
-index f3c6b0f591c5c14de0906a39e991091ca8aefea4..5e0b39e5c8512235bee1d9c44f042a408af876a6 100644
+index f3c6b0f591c5c14de0906a39e991091ca8aefea4..cb84f7d01ef84ef2ea9d897d146e7f08698bfd96 100644
 --- a/Source/WebKit/Shared/WebCoreArgumentCoders.serialization.in
 +++ b/Source/WebKit/Shared/WebCoreArgumentCoders.serialization.in
 @@ -1827,7 +1827,7 @@ header: <wtf/MachSendRight.h>
@@ -221442,7 +222355,7 @@ index f3c6b0f591c5c14de0906a39e991091ca8aefea4..5e0b39e5c8512235bee1d9c44f042a40
  
  enum class WebCore::ContentExtensionDefaultEnablement : bool
  using WebCore::ContentExtensionEnablement = std::pair<WebCore::ContentExtensionDefaultEnablement, HashSet<String>>;
-@@ -7169,12 +7194,19 @@ struct WebCore::OwnerPermissionsPolicyData {
+@@ -7169,12 +7194,22 @@ struct WebCore::OwnerPermissionsPolicyData {
      ScreenWakeLock,
      SyncXHR,
      Fullscreen,
@@ -221450,6 +222363,9 @@ index f3c6b0f591c5c14de0906a39e991091ca8aefea4..5e0b39e5c8512235bee1d9c44f042a40
      WebShare,
 +    USB,
 +    EncryptedMedia,
++#if USE(SUMMIT) && ENABLE(WEBUSB)
++    Serial,
++#endif
 +    Bluetooth,
  #if ENABLE(DEVICE_ORIENTATION)
      Gyroscope,
@@ -221462,7 +222378,7 @@ index f3c6b0f591c5c14de0906a39e991091ca8aefea4..5e0b39e5c8512235bee1d9c44f042a40
  #if ENABLE(WEB_AUTHN)
      PublickeyCredentialsGetRule,
      DigitalCredentialsGetRule,
-@@ -7192,7 +7224,9 @@ struct WebCore::OwnerPermissionsPolicyData {
+@@ -7192,7 +7227,9 @@ struct WebCore::OwnerPermissionsPolicyData {
  
  [CreateUsing=fromEnabledFeaturesForIPC] class WebCore::PermissionsPolicy {
      std::array<uint64_t, 1> enabledFeaturesForIPC()
@@ -221472,6 +222388,16 @@ index f3c6b0f591c5c14de0906a39e991091ca8aefea4..5e0b39e5c8512235bee1d9c44f042a40
  using WebCore::OwnerPermissionsPolicyData::PolicyDirective = HashMap<WebCore::PermissionsPolicy::Feature, WebCore::Allowlist, IntHash<WebCore::PermissionsPolicy::Feature>>;
  
  #if PLATFORM(COCOA)
+@@ -7604,6 +7641,9 @@ struct WebCore::DocumentSecurityPolicy {
+     bool isSandboxedOrigin;
+     bool isContentDispositionAttachmentSandboxed;
+     bool hasUpgradeInsecureRequests;
++#if USE(SUMMIT) && ENABLE(WEBUSB)
++    bool serialAllowed;
++#endif
+ };
+ 
+ struct WebCore::MessageForTesting {
 diff --git a/Source/WebKit/Shared/WebCoreArgumentCodersMedia.serialization.in b/Source/WebKit/Shared/WebCoreArgumentCodersMedia.serialization.in
 index 8ea7a6e76c51f9d97f448dae607d74c1440416e3..752062aac6afb22dc1d4cf05605a26cbfdd62465 100644
 --- a/Source/WebKit/Shared/WebCoreArgumentCodersMedia.serialization.in
@@ -294841,7 +295767,7 @@ index 316b6364182e66eb2dc8fd845334bd3ae7c62194..62dd0356aaae87949c643b7685992711
      DeleteWebsiteDataInWebProcessesForOrigin(OptionSet<WebKit::WebsiteDataType> websiteDataTypes, struct WebCore::ClientOrigin origin, PAL::SessionID sessionID, WebKit::WebPageProxyIdentifier webPageProxyID) -> ()
      ReloadExecutionContextsForOrigin(struct WebCore::ClientOrigin origin, PAL::SessionID sessionID, std::optional<WebCore::FrameIdentifier> triggeringFrame) -> ()
 diff --git a/Source/WebKit/UIProcess/PageClient.h b/Source/WebKit/UIProcess/PageClient.h
-index f7ee8fac79615ed8b7c7600e82dcbb1a0dc59ed0..2d6731a576bc135bcfc629956717c34b8aef35d5 100644
+index f7ee8fac79615ed8b7c7600e82dcbb1a0dc59ed0..4fbb4516046baa7490a7ad4ec18848fff9b2fc7a 100644
 --- a/Source/WebKit/UIProcess/PageClient.h
 +++ b/Source/WebKit/UIProcess/PageClient.h
 @@ -160,6 +160,7 @@ template <typename> class RectEdges;
@@ -294879,7 +295805,7 @@ index f7ee8fac79615ed8b7c7600e82dcbb1a0dc59ed0..2d6731a576bc135bcfc629956717c34b
  #endif
      virtual void didPerformDragOperation(bool) { }
      virtual void didPerformDragControllerAction() { }
-@@ -694,6 +708,18 @@ public:
+@@ -694,6 +708,21 @@ public:
      virtual void cancelTextRecognitionForVideoInElementFullscreen() { }
  #endif
  
@@ -294887,6 +295813,9 @@ index f7ee8fac79615ed8b7c7600e82dcbb1a0dc59ed0..2d6731a576bc135bcfc629956717c34b
 +    virtual void protocolHandlerRequested(const String&, const URL&, bool) { }
 +#endif
 +#if ENABLE(WEBUSB)
++#if USE(SUMMIT)
++    virtual void serialFrameDisconnected(uint64_t) { }
++#endif
 +    virtual void usbRequest(uint64_t, const String&, const String&, Vector<uint8_t>&&, CompletionHandler<void(String&&, Vector<uint8_t>&&)>&& completion)
 +    { completion("{\"error\":\"NotSupportedError\"}"_s, { }); }
 +#endif
@@ -302310,7 +303239,7 @@ index cf3722cc2454b808af2a1c5aedabd9d6f5cd222d..af0b5c42c2b4ac3b335c4e32da05ee84
  
  #if PLATFORM(COCOA)
 diff --git a/Source/WebKit/UIProcess/WebFrameProxy.cpp b/Source/WebKit/UIProcess/WebFrameProxy.cpp
-index e621edea9b1d253b95f7b40ac029219754faf0d2..3e6380c8b37f62cfe56a34b5b6aa6d77561165f0 100644
+index e621edea9b1d253b95f7b40ac029219754faf0d2..937660a164db2c3be3ad5a54911d6bdd51d63b54 100644
 --- a/Source/WebKit/UIProcess/WebFrameProxy.cpp
 +++ b/Source/WebKit/UIProcess/WebFrameProxy.cpp
 @@ -58,6 +58,9 @@
@@ -302368,10 +303297,29 @@ index e621edea9b1d253b95f7b40ac029219754faf0d2..3e6380c8b37f62cfe56a34b5b6aa6d77
      for (Ref childFrame : std::exchange(m_childFrames, { })) {
          childFrame->m_parentFrame = nullptr;
          childFrame->webProcessWillShutDown();
-@@ -630,6 +662,15 @@ void WebFrameProxy::collapseSelection()
+@@ -407,6 +439,12 @@ void WebFrameProxy::didFailProvisionalLoad()
+ 
+ void WebFrameProxy::didCommitLoad(const String& contentType, bool containsPluginDocument, DocumentSecurityPolicy&& documentSecurityPolicy, HashSet<WebCore::SecurityOriginData>&& cspOriginsThatUpgradeInsecureNavigations, std::optional<WebCore::SecurityOriginData>&& webArchiveMainFrameOrigin, std::optional<WebCore::ProcessQualified<WebCore::OpaqueOriginIdentifier>>&& reportedOpaqueOriginIdentifier, WebCore::SandboxFlags responseSandboxFlags)
+ {
++#if USE(SUMMIT) && ENABLE(WEBUSB)
++    if (RefPtr page = m_page.get()) {
++        if (auto* client = page->pageClient())
++            client->serialFrameDisconnected(frameID().toUInt64());
++    }
++#endif
+     m_frameLoadState.didCommitLoad();
+ 
+     if (m_isShowingInitialAboutBlank && !url().isAboutBlank())
+@@ -630,6 +668,21 @@ void WebFrameProxy::collapseSelection()
  
  void WebFrameProxy::disconnect()
  {
++#if USE(SUMMIT) && ENABLE(WEBUSB)
++    if (RefPtr page = m_page.get()) {
++        if (auto* client = page->pageClient())
++            client->serialFrameDisconnected(frameID().toUInt64());
++    }
++#endif
 +#if USE(SUMMIT) && USE(SUMMIT_EXTENSIONS) && ENABLE(WK_WEB_EXTENSIONS)
 +    endLegacyUserScripts();
 +#endif
@@ -320516,10 +321464,10 @@ index 0000000000000000000000000000000000000000..b12e656b2046acc0f1325d1b28ee8be2
 +#endif
 diff --git a/Source/WebKit/UIProcess/haiku/WebPageProxyHaiku.cpp b/Source/WebKit/UIProcess/haiku/WebPageProxyHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..b6f4f4dd563a57b0f15fdced9ce0f9fb821485b3
+index 0000000000000000000000000000000000000000..57b371943db7fb00174c04b1dc664622e860d4b6
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebPageProxyHaiku.cpp
-@@ -0,0 +1,233 @@
+@@ -0,0 +1,236 @@
 +/*
 + * Copyright (C) 2014-2021 Haiku, inc.
 + *
@@ -320667,15 +321615,18 @@ index 0000000000000000000000000000000000000000..b6f4f4dd563a57b0f15fdced9ce0f9fb
 +    }
 +    Ref origin = WebCore::SecurityOrigin::create(frame->documentSecurityOriginData());
 +    Ref topOrigin = WebCore::SecurityOrigin::create(topFrame->documentSecurityOriginData());
-+    // Haiku currently allows top-level and same-origin child documents. Cross-
-+    // origin delegation requires a UI-process policy representation first.
-+    if (origin->isOpaque() || !origin->isPotentiallyTrustworthy() || !origin->isSameOriginAs(topOrigin)) {
-+        completion("{\"error\":\"SecurityError\"}"_s, { });
-+        return;
-+    }
 +    auto value = JSON::Value::parseJSON(arguments);
 +    auto object = value ? value->asObject() : nullptr;
-+    if (!object || (object->getString("operation"_s) == "requestDevice"_s && !frame->hasTransientActivation())) {
++    // Only Serial supports delegation. Use the committed document's policy,
++    // never a boolean or an origin supplied with the device request.
++    bool permitted = origin->isSameOriginAs(topOrigin);
++    if (object && object->getString("api"_s) == "serial"_s) {
++        auto policy = frame->documentSecurityPolicy();
++        permitted = policy && policy->serialAllowed && policy->isSecureContext == WebCore::IsSecureContext::Yes
++            && !topOrigin->isOpaque() && topOrigin->isPotentiallyTrustworthy() && preferences().webUSBEnabled();
++    }
++    if (!object || origin->isOpaque() || !origin->isPotentiallyTrustworthy() || !permitted
++        || (object->getString("operation"_s) == "requestDevice"_s && !frame->hasTransientActivation())) {
 +        completion("{\"error\":\"SecurityError\"}"_s, { });
 +        return;
 +    }
@@ -321465,10 +322416,10 @@ index 0000000000000000000000000000000000000000..638c14c0e12f050e1731766bb41fb0f6
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebView.cpp b/Source/WebKit/UIProcess/haiku/WebView.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..3e943dfad3de2b81fae254a8a91999593192c120
+index 0000000000000000000000000000000000000000..4deba48d57d9a7ab8beff69ee35646a1f570ad23
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebView.cpp
-@@ -0,0 +1,4922 @@
+@@ -0,0 +1,4928 @@
 +/*
 + * Copyright (C) 2013 Intel Corporation. All rights reserved.
 + *
@@ -322541,8 +323492,8 @@ index 0000000000000000000000000000000000000000..3e943dfad3de2b81fae254a8a9199959
 +static bool formResendAnsweredHaiku;
 +
 +// Blend in (summit#539): a page that blends in as Safari on macOS has none of
-+// the interfaces Safari lacks: WebUSB, WebHID, Web Bluetooth (navigator.usb,
-+// .hid, .bluetooth and their USB*, HID*, Bluetooth* interfaces) and the
++// the interfaces Safari lacks: WebUSB, Web Serial, WebHID, Web Bluetooth (navigator.usb,
++// .serial, .hid, .bluetooth and their USB*, Serial*, HID*, Bluetooth* interfaces) and the
 +// Generic Sensor API (Accelerometer and the others; permissions.query()
 +// does not support their names). WebCore reads these preferences when it
 +// makes a frame's global object, so a main-frame navigation sets the page's
@@ -324909,6 +325860,12 @@ index 0000000000000000000000000000000000000000..3e943dfad3de2b81fae254a8a9199959
 +#endif
 +
 +#if ENABLE(WEBUSB)
++void WebView::serialFrameDisconnected(uint64_t frame)
++{
++    if (m_page && m_state->context)
++        m_state->context->usb()->cancelSerialFrame(m_page->identifier().toUInt64(), frame);
++}
++
 +void WebView::usbRequest(uint64_t frame, const String& origin, const String& arguments, Vector<uint8_t>&& bytes,
 +    CompletionHandler<void(String&&, Vector<uint8_t>&&)>&& completion)
 +{
@@ -324928,7 +325885,7 @@ index 0000000000000000000000000000000000000000..3e943dfad3de2b81fae254a8a9199959
 +    auto page = m_page->identifier().toUInt64();
 +    auto generation = m_state->usbGeneration;
 +    auto owner = makeString(page, '/', frame, '/', document);
-+    m_state->context->usb()->request(page, owner, origin, nativeView(), arguments, WTF::move(bytes),
++    m_state->context->usb()->request(page, frame, owner, origin, nativeView(), arguments, WTF::move(bytes),
 +        [state = std::weak_ptr { m_state }, generation] {
 +            auto current = state.lock();
 +            return current && !current->closed && current->usbGeneration == generation;
@@ -327561,10 +328518,10 @@ index 0000000000000000000000000000000000000000..f99a39f73485926303b19acbaaf337eb
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebViewPrivate.h b/Source/WebKit/UIProcess/haiku/WebViewPrivate.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..c246f029be732026da804060bd183a78532ce056
+index 0000000000000000000000000000000000000000..5189ac5017996494bd31cdd26546260f3002b5d8
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebViewPrivate.h
-@@ -0,0 +1,293 @@
+@@ -0,0 +1,294 @@
 +/*
 +   Copyright (C) 2014 Haiku, inc.
 +
@@ -327653,6 +328610,7 @@ index 0000000000000000000000000000000000000000..c246f029be732026da804060bd183a78
 +    void protocolHandlerRequested(const String&, const URL&, bool) override;
 +#endif
 +#if ENABLE(WEBUSB)
++    void serialFrameDisconnected(uint64_t) override;
 +    void usbRequest(uint64_t, const String&, const String&, Vector<uint8_t>&&, CompletionHandler<void(String&&, Vector<uint8_t>&&)>&&) override;
 +#endif
 +#if ENABLE(WEB_BLUETOOTH)
@@ -330198,6 +331156,241 @@ index 0000000000000000000000000000000000000000..ec126b75192cfe38c42c8b536562266e
 +}
 +
 +} // namespace WebKit::HIDHaiku
+diff --git a/Source/WebKit/UIProcess/haiku/usb/SerialSessionHaiku.h b/Source/WebKit/UIProcess/haiku/usb/SerialSessionHaiku.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..450defdc53de9ebe0f313bea7932ba78242a63fc
+--- /dev/null
++++ b/Source/WebKit/UIProcess/haiku/usb/SerialSessionHaiku.h
+@@ -0,0 +1,229 @@
++/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
++#pragma once
++
++// Keep device paths and file descriptors on the browser side. Only the
++// usb_serial driver's character nodes are eligible, never a console or a
++// path supplied by a website. A re-enumerated port needs a fresh selection.
++#include <algorithm>
++#include <atomic>
++#include <cerrno>
++#include <cstring>
++#include <dirent.h>
++#include <fcntl.h>
++#include <optional>
++#include <poll.h>
++#include <span>
++#include <string>
++#include <string_view>
++#include <sys/ioctl.h>
++#include <sys/stat.h>
++#include <termios.h>
++#include <unistd.h>
++#include <vector>
++
++namespace WebKit::SerialHaiku {
++
++struct Port {
++    std::string path;
++    dev_t device;
++    ino_t node;
++    bool operator==(const Port&) const = default;
++
++    bool matches(const struct stat& info) const
++    {
++        return S_ISCHR(info.st_mode) && device == info.st_dev && node == info.st_ino;
++    }
++
++    bool present() const
++    {
++        struct stat info;
++        return !lstat(path.c_str(), &info) && matches(info);
++    }
++};
++
++inline bool isUSBPort(std::string_view name)
++{
++    return name.starts_with("usb") && name.size() > 3 && name.size() <= 6
++        && name.find_first_not_of("0123456789", 3) == std::string_view::npos;
++}
++
++inline std::vector<Port> enumerate()
++{
++    std::vector<Port> ports;
++    DIR* directory = opendir("/dev/ports");
++    if (!directory)
++        return ports;
++    while (auto* entry = readdir(directory)) {
++        if (!isUSBPort(entry->d_name))
++            continue;
++        auto path = std::string("/dev/ports/") + entry->d_name;
++        struct stat info;
++        if (!lstat(path.c_str(), &info) && S_ISCHR(info.st_mode))
++            ports.push_back({ std::move(path), info.st_dev, info.st_ino });
++    }
++    closedir(directory);
++    return ports;
++}
++
++struct Options {
++    unsigned baudRate;
++    unsigned dataBits;
++    unsigned stopBits;
++    enum class Parity { None, Even, Odd } parity;
++    bool hardwareFlowControl;
++};
++
++inline std::optional<speed_t> speed(unsigned rate)
++{
++    switch (rate) {
++    case 300: return B300;
++    case 600: return B600;
++    case 1200: return B1200;
++    case 2400: return B2400;
++    case 4800: return B4800;
++    case 9600: return B9600;
++    case 19200: return B19200;
++    case 38400: return B38400;
++    case 57600: return B57600;
++    case 115200: return B115200;
++    case 230400: return B230400;
++    default: return std::nullopt;
++    }
++}
++
++// All descriptor operations run on a serial work queue. cancel() is also
++// callable from the UI thread when the owning frame goes away.
++class Session {
++public:
++    Session() = default;
++    Session(const Session&) = delete;
++    Session& operator=(const Session&) = delete;
++    ~Session() { close(); }
++    void cancel() { m_cancelled = true; }
++
++    bool open(const Port& port, Options options)
++    {
++        auto baud = speed(options.baudRate);
++        if (m_fd >= 0 || m_cancelled || !baud || (options.dataBits != 7 && options.dataBits != 8)
++            || (options.stopBits != 1 && options.stopBits != 2) || !port.present())
++            return false;
++        int fd = ::open(port.path.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK | O_EXCL | O_CLOEXEC);
++        if (fd < 0)
++            return false;
++        struct stat info;
++        termios attributes { };
++        if (fstat(fd, &info) || !port.matches(info) || tcgetattr(fd, &attributes) || m_cancelled) {
++            ::close(fd);
++            return false;
++        }
++        attributes.c_iflag = attributes.c_oflag = attributes.c_lflag = 0;
++        attributes.c_cflag = CREAD | CLOCAL | HUPCL | (options.dataBits == 8 ? CS8 : CS7);
++        if (options.stopBits == 2)
++            attributes.c_cflag |= CSTOPB;
++        if (options.parity != Options::Parity::None)
++            attributes.c_cflag |= PARENB;
++        if (options.parity == Options::Parity::Odd)
++            attributes.c_cflag |= PARODD;
++        if (options.hardwareFlowControl)
++            attributes.c_cflag |= CRTSCTS;
++        attributes.c_cc[VMIN] = attributes.c_cc[VTIME] = 0;
++        if (cfsetispeed(&attributes, *baud) || cfsetospeed(&attributes, *baud)
++            || tcsetattr(fd, TCSANOW, &attributes)) {
++            ::close(fd);
++            return false;
++        }
++        m_fd = fd;
++        setSignals(true, true);
++        return true;
++    }
++
++    // An unplugged usb_serial node remains published until the last
++    // descriptor is closed. The driver rejects tty controls immediately.
++    bool connected() const
++    {
++        termios attributes;
++        return m_fd >= 0 && !m_cancelled && !tcgetattr(m_fd, &attributes);
++    }
++
++    void close()
++    {
++        if (m_fd < 0)
++            return;
++        // Dropping DTR at 1200 baud is the nRF52 bootloader touch.
++        setSignals(false, std::nullopt);
++        ::close(m_fd);
++        m_fd = -1;
++    }
++
++    // Bound idle reads so cancellation and queued writes can always run.
++    ssize_t read(std::span<uint8_t> bytes)
++    {
++        if (m_fd < 0 || m_cancelled)
++            return -1;
++        pollfd descriptor { m_fd, POLLIN, 0 };
++        int ready = poll(&descriptor, 1, 12);
++        if (!ready || (ready < 0 && errno == EINTR))
++            return 0;
++        if (ready < 0 || (descriptor.revents & (POLLHUP | POLLERR | POLLNVAL)) || m_cancelled)
++            return -1;
++        auto result = ::read(m_fd, bytes.data(), bytes.size());
++        return result < 0 && (errno == EINTR || errno == EAGAIN) ? 0 : result;
++    }
++
++    bool write(std::span<const uint8_t> bytes)
++    {
++        if (m_fd < 0 || m_cancelled)
++            return false;
++        unsigned stalls = 0;
++        while (!bytes.empty()) {
++            if (m_cancelled || stalls >= 100)
++                return false;
++            auto count = ::write(m_fd, bytes.data(), std::min<size_t>(bytes.size(), 4096));
++            if (count > 0) {
++                bytes = bytes.subspan(count);
++                stalls = 0;
++                continue;
++            }
++            if (count < 0 && errno != EAGAIN && errno != EINTR)
++                return false;
++            ++stalls;
++            pollfd descriptor { m_fd, POLLOUT, 0 };
++            if (poll(&descriptor, 1, 20) < 0 && errno != EINTR)
++                return false;
++        }
++        return true;
++    }
++
++    bool setSignals(std::optional<bool> dtr, std::optional<bool> rts)
++    {
++        if (m_fd < 0)
++            return false;
++#ifdef __HAIKU__
++        return (!dtr || ioctl(m_fd, TCSETDTR, &*dtr, sizeof(bool)) >= 0)
++            && (!rts || ioctl(m_fd, TCSETRTS, &*rts, sizeof(bool)) >= 0);
++#else
++        int dataTerminal = TIOCM_DTR;
++        int requestToSend = TIOCM_RTS;
++        return (!dtr || !ioctl(m_fd, *dtr ? TIOCMBIS : TIOCMBIC, &dataTerminal))
++            && (!rts || !ioctl(m_fd, *rts ? TIOCMBIS : TIOCMBIC, &requestToSend));
++#endif
++    }
++
++    int signals() const
++    {
++        if (m_fd < 0 || m_cancelled)
++            return -1;
++#ifdef __HAIKU__
++        return ioctl(m_fd, TCGETBITS, 0);
++#else
++        int value;
++        return ioctl(m_fd, TIOCMGET, &value) ? -1 : value;
++#endif
++    }
++
++private:
++    std::atomic<bool> m_cancelled { false };
++    int m_fd { -1 };
++};
++
++} // namespace WebKit::SerialHaiku
 diff --git a/Source/WebKit/UIProcess/haiku/usb/USBDevicePolicyHaiku.h b/Source/WebKit/UIProcess/haiku/usb/USBDevicePolicyHaiku.h
 new file mode 100644
 index 0000000000000000000000000000000000000000..fece383da7906574b8bfdcaf6a877c1f7c2a99ad
@@ -331729,18 +332922,356 @@ index 0000000000000000000000000000000000000000..dbe546b6669300076a64bd58b03bc4fb
 +};
 +}
 +#endif
+diff --git a/Source/WebKit/UIProcess/haiku/usb/WebSerialBrokerHaiku.cpp b/Source/WebKit/UIProcess/haiku/usb/WebSerialBrokerHaiku.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..66f687fc2d10bcd2afd577314b3223f0d2bb06d7
+--- /dev/null
++++ b/Source/WebKit/UIProcess/haiku/usb/WebSerialBrokerHaiku.cpp
+@@ -0,0 +1,278 @@
++/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
++#include "config.h"
++#if ENABLE(WEBUSB)
++#include "WebSerialBrokerHaiku.h"
++#include "SitePermissionsHaiku.h"
++#include <wtf/RunLoop.h>
++#include <wtf/UUID.h>
++
++namespace WebKit {
++using namespace SerialHaiku;
++
++static String serialError(ASCIILiteral error)
++{
++    auto result = JSON::Object::create();
++    result->setString("error"_s, error);
++    return result->toJSONString();
++}
++
++WebSerialBrokerHaiku::WebSerialBrokerHaiku(std::shared_ptr<SitePermissionsHaiku> permissions)
++    : m_permissions(std::move(permissions))
++    , m_queue(WorkQueue::create("WebKit.Serial"_s, WorkQueue::QOS::Utility))
++{
++}
++
++void WebSerialBrokerHaiku::release(Grant& grant)
++{
++    if (auto session = std::exchange(grant.session, nullptr)) {
++        session->cancel();
++        m_queue->dispatch([session] { session->close(); });
++    }
++}
++
++void WebSerialBrokerHaiku::cancel(std::optional<uint64_t> page, std::optional<uint64_t> frame)
++{
++    std::erase_if(m_clients, [&](auto& client) {
++        if ((page && *page != client->page) || (frame && *frame != client->frame))
++            return false;
++        client->cancelled = true;
++        for (auto& grant : client->grants)
++            release(grant);
++        return true;
++    });
++}
++
++void WebSerialBrokerHaiku::choose(std::shared_ptr<Client> client, const BMessenger& view,
++    std::function<bool()>&& current, Completion&& completion)
++{
++    if (client->choosing) {
++        completion(serialError("InvalidStateError"_s), { });
++        return;
++    }
++    client->choosing = true;
++    m_queue->dispatch([self = shared_from_this(), client, view, current = std::move(current), completion = WTF::move(completion)]() mutable {
++        auto ports = enumerate();
++        RunLoop::mainSingleton().dispatch([self, client, view, ports = std::move(ports), current = std::move(current), completion = WTF::move(completion)]() mutable {
++            if (client->cancelled || !current() || ports.empty()) {
++                client->choosing = false;
++                completion(serialError(client->cancelled || !current() ? "AbortError"_s : "NotFoundError"_s), { });
++                return;
++            }
++            Vector<std::pair<String, String>> choices;
++            Vector<String> tokens;
++            for (auto& port : ports) {
++                String token = WTF::UUID::createVersion4().toString();
++                choices.append({ token, String::fromUTF8(port.path.c_str()) });
++                tokens.append(token);
++            }
++            self->m_permissions->requestUSB(client->origin, view, WTF::move(choices),
++                [client, ports = std::move(ports), tokens = WTF::move(tokens), current = std::move(current),
++                    completion = WTF::move(completion)](bool allowed, const String& selected) mutable {
++                    client->choosing = false;
++                    if (client->cancelled || !current()) {
++                        completion(serialError("AbortError"_s), { });
++                        return;
++                    }
++                    auto index = tokens.find(selected);
++                    if (!allowed || index == notFound || !ports[index].present()) {
++                        completion(serialError("NotFoundError"_s), { });
++                        return;
++                    }
++                    auto found = std::ranges::find(client->grants, ports[index], &Grant::port);
++                    if (found == client->grants.end()) {
++                        if (client->grants.size() >= 32) {
++                            completion(serialError("NotAllowedError"_s), { });
++                            return;
++                        }
++                        client->grants.push_back({ selected, ports[index], nullptr });
++                        found = std::prev(client->grants.end());
++                    }
++                    auto result = JSON::Object::create();
++                    result->setString("id"_s, found->token.impl());
++                    completion(result->toJSONString(), { });
++                }, "serial"_s);
++        });
++    });
++}
++
++static std::optional<Options> optionsForPort(const JSON::Object& args)
++{
++    auto baud = args.getInteger("baudRate"_s).value_or(0);
++    auto bits = args.getInteger("dataBits"_s).value_or(0);
++    auto stops = args.getInteger("stopBits"_s).value_or(0);
++    String parity = args.getString("parity"_s);
++    String flow = args.getString("flowControl"_s);
++    if (!speed(baud) || (bits != 7 && bits != 8) || (stops != 1 && stops != 2)
++        || (parity != "none"_s && parity != "odd"_s && parity != "even"_s)
++        || (flow != "none"_s && flow != "hardware"_s))
++        return std::nullopt;
++    return Options { static_cast<unsigned>(baud), static_cast<unsigned>(bits), static_cast<unsigned>(stops),
++        parity == "even"_s ? Options::Parity::Even : parity == "odd"_s ? Options::Parity::Odd : Options::Parity::None, flow == "hardware"_s };
++}
++
++void WebSerialBrokerHaiku::request(uint64_t page, uint64_t frame, const String& owner, const String& origin,
++    const BMessenger& view, const JSON::Object& args, Vector<uint8_t>&& bytes, std::function<bool()>&& current, Completion&& completion)
++{
++    ASSERT(RunLoop::isMain());
++    String op = args.getString("operation"_s);
++    if (op != "write"_s && !bytes.isEmpty()) {
++        completion(serialError("TypeError"_s), { });
++        return;
++    }
++    auto it = std::ranges::find_if(m_clients, [&](auto& client) {
++        return client->page == page && client->frame == frame && client->owner == owner && client->origin == origin;
++    });
++    std::shared_ptr<Client> client = it == m_clients.end() ? nullptr : *it;
++    if (op == "requestDevice"_s) {
++        // usb_serial exposes tty nodes without a VID/PID association. Do
++        // not broaden a filtered request to show every serial device.
++        if (args.getBoolean("filtered"_s).value_or(false)) {
++            completion(serialError("NotFoundError"_s), { });
++            return;
++        }
++        if (!client) {
++            if (m_clients.size() >= 128) {
++                completion(serialError("NotAllowedError"_s), { });
++                return;
++            }
++            client = std::make_shared<Client>(Client { page, frame, owner, origin, { } });
++            m_clients.push_back(client);
++        }
++        choose(client, view, std::move(current), WTF::move(completion));
++        return;
++    }
++    if (op == "getDevices"_s) {
++        if (!client || client->grants.empty()) {
++            completion("{\"devices\":[]}"_s, { });
++            return;
++        }
++        if (client->polls >= 4) {
++            completion(serialError("InvalidStateError"_s), { });
++            return;
++        }
++        ++client->polls;
++        struct Probe {
++            Port port;
++            std::shared_ptr<Session> session;
++            bool missing { false };
++        };
++        std::vector<Probe> probes;
++        for (auto& grant : client->grants)
++            probes.push_back({ grant.port, grant.session });
++        m_queue->dispatch([self = shared_from_this(), client, probes = std::move(probes), current = std::move(current), completion = WTF::move(completion)]() mutable {
++            auto present = enumerate();
++            for (auto& probe : probes) {
++                probe.missing = std::ranges::find(present, probe.port) == present.end()
++                    || (probe.session && !probe.session->connected());
++            }
++            RunLoop::mainSingleton().dispatch([self, client, probes = std::move(probes), current = std::move(current), completion = WTF::move(completion)]() mutable {
++                --client->polls;
++                if (client->cancelled || !current()) {
++                    completion(serialError("AbortError"_s), { });
++                    return;
++                }
++                auto ids = JSON::Array::create();
++                std::erase_if(client->grants, [&](auto& grant) {
++                    auto found = std::ranges::find(probes, grant.port, &Probe::port);
++                    if (found != probes.end() && found->session == grant.session && found->missing) {
++                        self->release(grant);
++                        return true;
++                    }
++                    ids->pushString(grant.token.impl());
++                    return false;
++                });
++                auto result = JSON::Object::create();
++                result->setArray("devices"_s, WTF::move(ids));
++                completion(result->toJSONString(), { });
++            });
++        });
++        return;
++    }
++    String id = args.getString("id"_s);
++    if (!client || id.isEmpty()) {
++        completion(serialError("SecurityError"_s), { });
++        return;
++    }
++    auto grant = std::ranges::find(client->grants, id, &Grant::token);
++    if (grant == client->grants.end()) {
++        completion(serialError("NotFoundError"_s), { });
++        return;
++    }
++    if (op == "forget"_s) {
++        release(*grant);
++        client->grants.erase(grant);
++        completion("{}"_s, { });
++        return;
++    }
++
++    bool opening = op == "open"_s;
++    if (opening == !!grant->session || grant->pending >= 16) {
++        completion(serialError("InvalidStateError"_s), { });
++        return;
++    }
++    auto options = opening ? optionsForPort(args) : std::nullopt;
++    int size = args.getInteger("size"_s).value_or(0);
++    auto dtr = args.getBoolean("dtr"_s);
++    auto rts = args.getBoolean("rts"_s);
++    if ((opening && !options) || (op == "read"_s && (size < 1 || size > 65536))
++        || (op == "setSignals"_s && !dtr && !rts)) {
++        completion(serialError("TypeError"_s), { });
++        return;
++    }
++    if (opening)
++        grant->session = std::make_shared<Session>();
++    auto session = grant->session;
++    ++grant->pending;
++    m_queue->dispatch([client, id = id.isolatedCopy(), session, port = grant->port, op = op.isolatedCopy(), options, size, dtr, rts,
++        bytes = WTF::move(bytes), current = std::move(current), completion = WTF::move(completion)]() mutable {
++        int signals = 0;
++        bool ok = false;
++        if (op == "open"_s)
++            ok = session->open(port, *options);
++        else if (op == "close"_s) {
++            session->close();
++            ok = true;
++        } else if (op == "read"_s) {
++            bytes.resize(size);
++            auto count = session->read(bytes.mutableSpan());
++            ok = count >= 0;
++            bytes.resize(ok ? count : 0);
++        } else if (op == "write"_s) {
++            ok = session->write(bytes.span());
++            bytes.clear();
++        } else if (op == "setSignals"_s)
++            ok = session->setSignals(dtr, rts);
++        else if (op == "getSignals"_s) {
++            signals = session->signals();
++            ok = signals >= 0;
++        }
++        RunLoop::mainSingleton().dispatch([client, id = id.isolatedCopy(), session, op = op.isolatedCopy(), ok, signals, bytes = WTF::move(bytes),
++            current = std::move(current), completion = WTF::move(completion)]() mutable {
++            auto grant = std::ranges::find(client->grants, id, &Grant::token);
++            if (client->cancelled || !current() || grant == client->grants.end() || grant->session != session) {
++                completion(serialError("AbortError"_s), { });
++                return;
++            }
++            --grant->pending;
++            // usb_serial may reuse the same devfs node for a different
++            // device. A selection authorizes only one connection.
++            if (op == "close"_s || (op == "open"_s && !ok))
++                client->grants.erase(grant);
++            if (!ok) {
++                completion(serialError("NetworkError"_s), { });
++                return;
++            }
++            auto result = JSON::Object::create();
++            if (op == "getSignals"_s) {
++                result->setBoolean("cts"_s, signals & TIOCM_CTS);
++                result->setBoolean("dsr"_s, signals & TIOCM_DSR);
++                result->setBoolean("dcd"_s, signals & TIOCM_CD);
++                result->setBoolean("ri"_s, signals & TIOCM_RI);
++            }
++            completion(result->toJSONString(), WTF::move(bytes));
++        });
++    });
++}
++
++} // namespace WebKit
++#endif
+diff --git a/Source/WebKit/UIProcess/haiku/usb/WebSerialBrokerHaiku.h b/Source/WebKit/UIProcess/haiku/usb/WebSerialBrokerHaiku.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..3400aad84806deb90eade58f68e8ea02eb44f079
+--- /dev/null
++++ b/Source/WebKit/UIProcess/haiku/usb/WebSerialBrokerHaiku.h
+@@ -0,0 +1,47 @@
++/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
++#pragma once
++#if ENABLE(WEBUSB)
++#include "SerialSessionHaiku.h"
++#include <Messenger.h>
++#include <functional>
++#include <memory>
++#include <wtf/CompletionHandler.h>
++#include <wtf/JSONValues.h>
++#include <wtf/WorkQueue.h>
++
++namespace WebKit {
++class SitePermissionsHaiku;
++
++class WebSerialBrokerHaiku final : public std::enable_shared_from_this<WebSerialBrokerHaiku> {
++public:
++    explicit WebSerialBrokerHaiku(std::shared_ptr<SitePermissionsHaiku>);
++    using Completion = CompletionHandler<void(String&&, Vector<uint8_t>&&)>;
++    void request(uint64_t page, uint64_t frame, const String& owner, const String& origin, const BMessenger&,
++        const JSON::Object&, Vector<uint8_t>&&, std::function<bool()>&&, Completion&&);
++    void cancel(std::optional<uint64_t> page = { }, std::optional<uint64_t> frame = { });
++
++private:
++    struct Grant {
++        String token;
++        SerialHaiku::Port port;
++        std::shared_ptr<SerialHaiku::Session> session;
++        unsigned pending { 0 };
++    };
++    struct Client {
++        uint64_t page;
++        uint64_t frame;
++        String owner;
++        String origin;
++        std::vector<Grant> grants;
++        unsigned polls { 0 };
++        bool choosing { false };
++        bool cancelled { false };
++    };
++    void choose(std::shared_ptr<Client>, const BMessenger&, std::function<bool()>&&, Completion&&);
++    void release(Grant&);
++    std::shared_ptr<SitePermissionsHaiku> m_permissions;
++    Ref<WorkQueue> m_queue;
++    std::vector<std::shared_ptr<Client>> m_clients;
++};
++}
++#endif
 diff --git a/Source/WebKit/UIProcess/haiku/usb/WebUSBBrokerHaiku.cpp b/Source/WebKit/UIProcess/haiku/usb/WebUSBBrokerHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..7b84d6a62baa4e5817af08a9ed4901b01aec7cc7
+index 0000000000000000000000000000000000000000..67d33c0964d9a99910939f74fde30b805b8d621f
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/usb/WebUSBBrokerHaiku.cpp
-@@ -0,0 +1,493 @@
+@@ -0,0 +1,506 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#if ENABLE(WEBUSB)
 +#include "WebUSBBrokerHaiku.h"
 +#include "SitePermissionsHaiku.h"
 +#include "WebHIDBrokerHaiku.h"
++#include "WebSerialBrokerHaiku.h"
 +#include <wtf/NeverDestroyed.h>
 +#include <wtf/RunLoop.h>
 +#include <wtf/UUID.h>
@@ -331886,7 +333417,8 @@ index 0000000000000000000000000000000000000000..7b84d6a62baa4e5817af08a9ed4901b0
 +    return std::shared_ptr<WebUSBBrokerHaiku>(new WebUSBBrokerHaiku(std::move(permissions)));
 +}
 +WebUSBBrokerHaiku::WebUSBBrokerHaiku(std::shared_ptr<SitePermissionsHaiku> permissions)
-+    : m_permissions(permissions), m_queue(usbQueue()), m_hid(WebHIDBrokerHaiku::create(std::move(permissions), usbQueue())) { }
++    : m_permissions(permissions), m_queue(usbQueue()), m_hid(WebHIDBrokerHaiku::create(permissions, usbQueue()))
++    , m_serial(std::make_shared<WebSerialBrokerHaiku>(std::move(permissions))) { }
 +WebUSBBrokerHaiku::~WebUSBBrokerHaiku() { shutdown(); }
 +
 +void WebUSBBrokerHaiku::enumerate(uint64_t page, const String& owner, const String& origin, const BMessenger& view,
@@ -332070,7 +333602,7 @@ index 0000000000000000000000000000000000000000..7b84d6a62baa4e5817af08a9ed4901b0
 +    return Result::failure(Error::NotSupported);
 +}
 +
-+void WebUSBBrokerHaiku::request(uint64_t page, const String& owner, const String& origin, const BMessenger& view,
++void WebUSBBrokerHaiku::request(uint64_t page, uint64_t frame, const String& owner, const String& origin, const BMessenger& view,
 +    const String& arguments, Vector<uint8_t>&& bytes, std::function<bool()>&& isCurrent, Completion&& completion)
 +{
 +    ASSERT(RunLoop::isMain());
@@ -332086,6 +333618,10 @@ index 0000000000000000000000000000000000000000..7b84d6a62baa4e5817af08a9ed4901b0
 +    auto args = parsed ? parsed->asObject() : nullptr;
 +    if (!args) {
 +        completion(usbError("TypeError"_s, "Invalid USB request"_s), { });
++        return;
++    }
++    if (String(args->getString("api"_s)) == "serial"_s) {
++        m_serial->request(page, frame, owner, origin, view, *args, WTF::move(bytes), std::move(isCurrent), WTF::move(completion));
 +        return;
 +    }
 +    if (String(args->getString("api"_s)) == "hid"_s) {
@@ -332206,10 +333742,16 @@ index 0000000000000000000000000000000000000000..7b84d6a62baa4e5817af08a9ed4901b0
 +    grant.pending = 0;
 +    grant.closing = false;
 +}
++void WebUSBBrokerHaiku::cancelSerialFrame(uint64_t page, uint64_t frame)
++{
++    m_serial->cancel(page, frame);
++}
++
 +void WebUSBBrokerHaiku::cancelPage(uint64_t page)
 +{
 +    ASSERT(RunLoop::isMain());
 +    m_hid->cancelPage(page);
++    m_serial->cancel(page);
 +    for (auto& grant : m_grants) {
 +        if (grant.value.page == page)
 +            closeGrant(grant.value);
@@ -332222,6 +333764,7 @@ index 0000000000000000000000000000000000000000..7b84d6a62baa4e5817af08a9ed4901b0
 +        return;
 +    m_shutdown = true;
 +    m_hid->shutdown();
++    m_serial->cancel();
 +    for (auto& grant : m_grants)
 +        closeGrant(grant.value);
 +    m_grants.clear();
@@ -332230,10 +333773,10 @@ index 0000000000000000000000000000000000000000..7b84d6a62baa4e5817af08a9ed4901b0
 +#endif
 diff --git a/Source/WebKit/UIProcess/haiku/usb/WebUSBBrokerHaiku.h b/Source/WebKit/UIProcess/haiku/usb/WebUSBBrokerHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..1c0727fa23ca440ace4a93b1f1841affa1c62506
+index 0000000000000000000000000000000000000000..1f8f7ef95ca35f94c296c66ff5b0e8edd90dd08e
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/usb/WebUSBBrokerHaiku.h
-@@ -0,0 +1,52 @@
+@@ -0,0 +1,55 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#pragma once
 +#if ENABLE(WEBUSB)
@@ -332250,6 +333793,7 @@ index 0000000000000000000000000000000000000000..1c0727fa23ca440ace4a93b1f1841aff
 +namespace WebKit {
 +class SitePermissionsHaiku;
 +class WebHIDBrokerHaiku;
++class WebSerialBrokerHaiku;
 +
 +// The browser process owns all device capabilities. Paths, serial identifiers
 +// of unapproved devices and native USB handles never reach the web process.
@@ -332259,9 +333803,10 @@ index 0000000000000000000000000000000000000000..1c0727fa23ca440ace4a93b1f1841aff
 +    using Completion = CompletionHandler<void(String&&, Vector<uint8_t>&&)>;
 +    static std::shared_ptr<WebUSBBrokerHaiku> create(std::shared_ptr<SitePermissionsHaiku>);
 +    ~WebUSBBrokerHaiku();
-+    void request(uint64_t page, const String& owner, const String& origin, const BMessenger&,
++    void request(uint64_t page, uint64_t frame, const String& owner, const String& origin, const BMessenger&,
 +        const String& arguments, Vector<uint8_t>&&, std::function<bool()>&& isCurrent, Completion&&);
 +    void cancelPage(uint64_t page);
++    void cancelSerialFrame(uint64_t page, uint64_t frame);
 +    void shutdown();
 +private:
 +    explicit WebUSBBrokerHaiku(std::shared_ptr<SitePermissionsHaiku>);
@@ -332280,6 +333825,7 @@ index 0000000000000000000000000000000000000000..1c0727fa23ca440ace4a93b1f1841aff
 +    const std::shared_ptr<SitePermissionsHaiku> m_permissions;
 +    const Ref<WorkQueue> m_queue;
 +    const std::shared_ptr<WebHIDBrokerHaiku> m_hid;
++    const std::shared_ptr<WebSerialBrokerHaiku> m_serial;
 +    HashMap<String, Grant> m_grants;
 +    bool m_shutdown { false };
 +    unsigned m_enumerations { 0 };

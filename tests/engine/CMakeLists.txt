@@ -199,6 +199,10 @@ add_executable(engine_lunisolar_tests ${SUMMIT}/tests/EngineLunisolarTests.cpp)
 target_include_directories(engine_lunisolar_tests PRIVATE ${CMAKE_SOURCE_DIR} ${WEBKIT}/Source/JavaScriptCore/runtime)
 add_test(NAME engine_lunisolar COMMAND engine_lunisolar_tests)
 
+add_executable(engine_serial_tests ${SUMMIT}/tests/EngineSerialTests.cpp)
+target_include_directories(engine_serial_tests PRIVATE ${WEBKIT}/Source/WebKit/UIProcess/haiku/usb)
+add_test(NAME engine_serial COMMAND engine_serial_tests)
+
 add_executable(engine_speech_endpoint_tests ${SUMMIT}/tests/EngineSpeechEndpointTests.cpp)
 target_include_directories(engine_speech_endpoint_tests PRIVATE ${WEBKIT}/Source/WebCore/Modules/speech/haiku)
 add_test(NAME engine_speech_endpoint COMMAND engine_speech_endpoint_tests)

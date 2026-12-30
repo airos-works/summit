@@ -113,7 +113,7 @@ static bool SharesCoveredWindows()
 // Permissions answered by choosing a device, for this browsing session only.
 bool DeviceChooser(const std::string& permission)
 {
-    return permission == "usb" || permission == "hid" || permission == "bluetooth";
+    return permission == "serial" || permission == "usb" || permission == "hid" || permission == "bluetooth";
 }
 
 // getDisplayMedia(): which screen or window to share, asked every time, and
@@ -124,6 +124,7 @@ class DevicePermissionPicker final : public BWindow {
 public:
     DevicePermissionPicker(const BMessage& request, const std::string& question, BMessenger service)
         : BWindow(BRect(0, 0, 380, 260), std::strcmp(request.GetString("permission", ""), "bluetooth") == 0 ? "Connect Bluetooth device"
+            : std::strcmp(request.GetString("permission", ""), "serial") == 0 ? "Connect serial port"
             : std::strcmp(request.GetString("permission", ""), "usb") == 0 ? "Connect USB device"
             : std::strcmp(request.GetString("permission", ""), "hid") == 0 ? "Connect HID device" : "Share your screen", B_FLOATING_WINDOW_LOOK, B_FLOATING_APP_WINDOW_FEEL,
             B_NOT_ZOOMABLE | B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE)
@@ -133,7 +134,9 @@ public:
         , fIdentifier(request.GetUInt64("identifier", 0))
     {
         auto* text = new BStringView("question", question.c_str());
-        auto* note = new BStringView("note", DeviceChooser(fPermission)
+        auto* note = new BStringView("note", fPermission == "serial"
+            ? "Choose again after closing or unplugging the port."
+            : DeviceChooser(fPermission)
             ? "Access lasts for this browsing session."
             : SharesCoveredWindows()
                 ? "The page sees everything in it while you share. A shared window's tab turns green."
@@ -499,6 +502,7 @@ void SitePermissionService::Ask(const BMessage& request)
     }
     if (permission == "screen" || DeviceChooser(permission)) {
         std::string question = Asker(origin) + (permission == "bluetooth" ? " wants to connect to a Bluetooth device."
+            : permission == "serial" ? " wants to connect to a serial port."
             : permission == "usb" ? " wants to connect to a USB device."
             : permission == "hid" ? " wants to connect to a HID device."
             : " wants to see your screen.");

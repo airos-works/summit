@@ -77,6 +77,7 @@ int main(int argc, char** argv)
             std::cout << found.score << " " << found.setting->id << " \"" << found.setting->label << "\"\n";
         return 0;
     }
+    Expect(Lists("Web Serial", si::kAirOS, "device-access"), "Web Serial device access switch");
     Expect(Lists("typos", si::kWindows, "spell-checking"), "Windows spelling switch");
     Expect(Lists("dictionary", si::kWindows, "spelling-language"), "Windows spelling languages");
     Expect(Lists("blend in", si::kWindows, "fingerprinting-blend-in"), "Windows Blend in");

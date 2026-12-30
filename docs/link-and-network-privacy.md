@@ -939,9 +939,9 @@ From the privacy audit of 5 December 2026 (#406).
 - **Private Click Measurement** (#466): off. WebKit's ad attribution
   (`attributionsourceid` on links, reports sent later from the user's
   address) serves advertisers; the attributes are ignored, as in LibreWolf.
-- **USB, HID and Bluetooth devices** (#470): Preferences › Privacy › *Let
-  websites ask to use USB, HID and Bluetooth devices* (on, for WebHID
-  keyboards and headsets and Zoom). Off, `navigator.usb`, `navigator.hid` and
+- **USB, serial, HID and Bluetooth devices** (#470): Preferences › Privacy › *Let
+  websites ask to use USB, serial, HID and Bluetooth devices* (on, for WebHID
+  keyboards and headsets and Zoom). Off, `navigator.usb`, `navigator.serial`, `navigator.hid` and
   `navigator.bluetooth` (and their interfaces) are not there at all. Private
   windows have the objects as a normal window does (#533: their absence told
   a page it was in a private window, `'usb' in navigator`), but reach no
@@ -950,6 +950,20 @@ From the privacy audit of 5 December 2026 (#406).
   (`WebView::usbRequest` and `bluetoothRequest` answer for a private
   context). Tor windows never have them (preferences `WebUSBEnabled`,
   `WebHIDEnabled`, `WebBluetoothEnabled`; page setting `deviceAPIs`).
+- **Web Serial on air/OS and Haiku** (#1352) uses the device access switch
+  and the WebUSB privacy settings above. A secure frame needs the `serial`
+  permissions policy and a user gesture to request a port. An embedded
+  cross-origin flasher needs explicit delegation, such as `allow="serial *"`.
+  The chooser names the requesting origin and lists USB serial ports.
+  Cancelling it leaves the port closed. A selection is valid for one
+  connection in the requesting document. After close, disconnect or
+  navigation, select the port again. This matters when a device enters
+  its bootloader and Haiku reuses its port name.
+  The driver does not associate USB vendor or product IDs with tty nodes.
+  `getInfo()` returns an empty dictionary and USB filters match no ports.
+  To check the API without sending data, serve
+  `tools/bench/pages/webserial.html` on localhost. The page also checks
+  cross-origin delegation using 127.0.0.1.
 - **WebRTC IP handling** (#339): Preferences › Privacy › *WebRTC may use*:
   *Every network connection* (every interface), *The main connection* (the
   default: the default route, with host addresses behind random `.local`

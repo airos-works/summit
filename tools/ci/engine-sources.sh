@@ -31,6 +31,7 @@ git apply --whitespace=nowarn \
     --include='Source/ThirdParty/libwebrtc/Source/third_party/libwebm/*' \
     --include='Source/JavaScriptCore/runtime/IntlLunisolar*.h' \
     --include='Source/WebCore/Modules/compression/SummitBrotliStream.h' \
+    --include='Source/WebKit/UIProcess/haiku/usb/SerialSessionHaiku.h' \
     --include='Source/WebCore/Modules/speech/haiku/*' \
     --include='Source/WebCore/page/FingerprintingCapabilitiesSummit.h' \
     --include='Source/WebCore/html/CanvasNoisePixelsSummit.h' \

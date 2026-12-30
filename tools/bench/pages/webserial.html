@@ -1,0 +1,86 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Web Serial checks</title>
+<h1>Web Serial</h1>
+<p>These checks never open or configure a port. Cancel the chooser to test cancellation, or select a port to check its grant and forget it.</p>
+<button id="choose" disabled>Choose a serial port</button>
+<pre id="log"></pre>
+<script>
+const log = document.querySelector('#log');
+const choose = document.querySelector('#choose');
+function check(name, ok) {
+    log.textContent += (ok ? 'PASS ' : 'FAIL ') + name + '\n';
+    if (!ok) throw Error(name);
+}
+
+async function outcome(action) {
+    try { await action(); return 'allowed'; }
+    catch (e) { return e.name; }
+}
+
+async function policy(allow, origin) {
+    const frame = document.createElement('iframe');
+    if (allow) frame.allow = allow;
+    frame.src = origin + location.pathname + '?child';
+    try {
+        return await new Promise((resolve, reject) => {
+            const timer = setTimeout(() => {
+                removeEventListener('message', listener);
+                reject(Error('frame timeout'));
+            }, 10000);
+            function listener(e) {
+                if (e.source !== frame.contentWindow || e.origin !== origin) return;
+                clearTimeout(timer);
+                removeEventListener('message', listener);
+                resolve(e.data);
+            }
+            addEventListener('message', listener);
+            document.body.append(frame);
+        });
+    } finally { frame.remove(); }
+}
+
+async function run() {
+    if (location.search === '?child') {
+        parent.postMessage(await outcome(() => navigator.serial.getPorts()), '*');
+        return;
+    }
+    check('secure context', isSecureContext);
+    check('navigator.serial exists', 'serial' in navigator);
+    check('same object', navigator.serial === navigator.serial);
+    check('Serial EventTarget', navigator.serial instanceof Serial && navigator.serial instanceof EventTarget);
+    for (const method of ['open', 'close', 'forget', 'getInfo', 'getSignals', 'setSignals'])
+        check(method, typeof SerialPort.prototype[method] === 'function');
+    check('no initial grants', (await navigator.serial.getPorts()).length === 0);
+    check('user gesture required', await outcome(() => navigator.serial.requestPort({})) === 'SecurityError');
+    check('explicit deny', await policy("serial 'none'", location.origin) === 'SecurityError');
+    check('same origin', await policy('', location.origin) === 'allowed');
+    if (location.hostname === '127.0.0.1' || location.hostname === 'localhost') {
+        const alternate = new URL(location.origin);
+        alternate.hostname = location.hostname === 'localhost' ? '127.0.0.1' : 'localhost';
+        check('cross-origin default deny', await policy('', alternate.origin) === 'SecurityError');
+        check('delegated serial without USB', await policy("serial *; usb 'none'", alternate.origin) === 'allowed');
+        check('USB does not delegate serial', await policy('usb *', alternate.origin) === 'SecurityError');
+    }
+    choose.disabled = false;
+    choose.onclick = async () => {
+        let port;
+        try { port = await navigator.serial.requestPort({}); }
+        catch (error) {
+            check('cancel or no devices', error.name === 'NotFoundError');
+            check('no grant', !(await navigator.serial.getPorts()).length);
+            return;
+        }
+        check('closed after selection', port.connected && !port.readable && !port.writable);
+        check('identity', (await navigator.serial.getPorts())[0] === port);
+        check('invalid rate', await outcome(() => port.open({baudRate: 0})) === 'TypeError');
+        await port.forget();
+        check('grant removed', !(await navigator.serial.getPorts()).length);
+    };
+    document.title = 'Web Serial passed';
+}
+run().catch(error => {
+    document.title = 'Web Serial failed';
+    log.textContent += error + '\n';
+});
+</script>

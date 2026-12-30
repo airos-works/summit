@@ -499,8 +499,8 @@ for installed font names (#565–572).
   fresh `Intl.DateTimeFormat().resolvedOptions().timeZone` and
   `new Date().getTimezoneOffset()` reads after an exit change.
 - **Blend in hides what Safari lacks** (#539): a page that blends in has no
-  WebUSB, WebHID or Web Bluetooth (`navigator.usb`, `.hid`, `.bluetooth`
-  and every `USB*`, `HID*`, `Bluetooth*` interface) and no Generic Sensor
+  WebUSB, Web Serial, WebHID or Web Bluetooth (`navigator.usb`, `.serial`, `.hid`, `.bluetooth`
+  and every `USB*`, `Serial*`, `HID*`, `Bluetooth*` interface) and no Generic Sensor
   API (`Accelerometer` and the rest); `permissions.query()` rejects
   `accelerometer`, `gyroscope` and `magnetometer` with NotSupportedError, as
   Safari does (its permission names include them, it answers none). These
@@ -515,9 +515,9 @@ for installed font names (#565–572).
   call. The window's own property count drops by 37 (1022 to 985 in the
   CreepJS checker). Turning Blend in on or
   off, or the shield for a site, takes effect at the page's next
-  navigation. Sites that need a USB, HID or Bluetooth device or a sensor
+  navigation. Sites that need a USB, serial, HID or Bluetooth device or a sensor
   work again with protection off for the site (shield). Whatever the page,
-  the `USB*`, `HID*` and `Bluetooth*` interfaces now come and go with their
+  the `USB*`, `Serial*`, `HID*` and `Bluetooth*` interfaces now come and go with their
   `navigator` object (the device setting, Tor windows, hardened mode).
   `openDatabase` stays as it is: upstream WebKit, which Safari ships, keeps
   it on `window` with Web SQL off and makes it look undefined (`typeof`

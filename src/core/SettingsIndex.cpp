@@ -201,7 +201,7 @@ const std::vector<Setting> kSettings {
         "certificate, root certificate, ca, company network, inspection, own server, self-signed, update-ca-certificates", L, "", "", "", "", "security"},
     {"hardened-field", "Hardened mode", "privacy", "lockdown mode, jit, javascript hardening, security", All4},
     {"preload-pages", "Preload pages and connect to sites ahead of time", "privacy", "prefetch, prerender, preconnect, faster pages", All4},
-    {"device-access", "Let websites ask to use USB, HID and Bluetooth devices", "privacy", "webusb, webhid, web bluetooth", A},
+    {"device-access", "Let websites ask to use USB, serial, HID and Bluetooth devices", "privacy", "webusb, web serial, webserial, webhid, web bluetooth", A},
     {"webrtc-ip-policy-field", "WebRTC may use", "privacy", "webrtc leak, ip address, calls, local address", All4},
     {"show-privacy-stats", "Show privacy statistics on the start page", "privacy", "privacy report, trackers blocked, start page", A},
     {"remove-tracking-parameters", "Remove tracking parameters from links", "privacy", "clean links, utm, fbclid, gclid, link tracking, links and network", D},
