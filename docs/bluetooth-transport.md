@@ -31,17 +31,49 @@ with the Apache-2.0 license included beside the generated aliases.
 The native layer discovers adapters through `bluetooth_server`, receives
 advertisements through a private listener, and opens an L2CAP ATT socket only
 after acquiring its own LE link. Scan stop, connection cancellation, and
-disconnect always identify that listener. A controller already serving
-another client returns busy; this code never forces an existing link closed.
-It does not initiate pairing or access the OS bond-key store.
+disconnect always identify that listener. Other clients can keep their own
+links on the same adapter. Summit never forces an existing link closed.
+
+## Protected characteristics
+
+The air/OS server advertises `can_pair` starting with
+[haiku e487d2b3ff](https://github.com/airos-works/haiku/commit/e487d2b3ff2c9c792f981bb74909559f4011cd68).
+On these servers an ATT Insufficient Authentication
+(0x05) or Insufficient Encryption (0x0f) response to a read, write request,
+or prepare write can trigger one `BT_MSG_LE_PAIR` request per connection.
+This includes enabling notifications on a protected CCCD. The device address,
+adapter and listener identify the link. The server reuses a stored bond or
+prompts the user for pairing, including entering a six-digit peripheral PIN.
+Only the OS handles the PIN and bond keys.
+
+After the server confirms encryption, Summit retries just the rejected
+request once. Cancellation, an older server, or continued refusal leaves
+the operation denied. Reconnect to try pairing again. Access denied by
+the website grant or the device's authorization policy (0x08) never triggers
+pairing. Write commands without a response cannot signal that pairing is
+needed and are never replayed. Closing the page aborts the wait and releases
+the link.
+
+To check with a MeshCore Companion Bluetooth tag, choose it in the Summit
+chooser on `https://app.meshcore.nz`, enter the tag's PIN in the system
+window when prompted and check for device information. Disconnect and
+reconnect to check bond reuse. To check refusal, use an unbonded test
+peripheral and cancel the system prompt. A queued write should leave
+the prompt closed.
 
 ## Current evidence
 
-`tests/EngineBluetoothTests.cpp` passes on the host under ASan/UBSan and
-natively on X399. It exercises 268 assigned aliases, full UUID discovery,
+`tests/EngineBluetoothTests.cpp` passes on the host under ASan/UBSan.
+The original suite also ran natively on X399. The current suite exercises 268 assigned aliases, full UUID discovery,
 512-byte reads/writes, prepare-write cancellation, notifications interleaved
 with transactions, 5,000 malformed inputs, service grants, forged handles,
-blocked attributes, internal CCCD access, and Service Changed invalidation.
+blocked attributes, internal CCCD access, Service Changed invalidation,
+protected reads and writes, refusal, and the one-retry limit.
+
+In x86_64 QEMU the native system prompt passed input, cancellation,
+disconnect and timeout checks. A simulated Bluetooth server and ATT peer
+exercised Summit's pairing messages, including stored bond reuse. A
+physical tag and encrypted radio link remain unverified.
 
 Build it with C++20 and the `BluetoothTypesHaiku.cpp`,
 `BluetoothATTClientHaiku.cpp`, and `BluetoothGATTHaiku.cpp` sources, using their
@@ -79,10 +111,8 @@ native prompt so a late response cannot answer its replacement.
 
 Current scope is the top-level origin and same-origin children permitted by
 policy. Cross-origin delegation, persistent grants, Web Bluetooth scanning /
-advertisement observation APIs, and new pairing are not implemented. The
-native stack offers one LE link per controller; another client's link remains
-owned by that client. GATT services requiring a newly authenticated pairing
-are not usable through this backend.
+advertisement observation APIs are not implemented. Pairing a device with
+the OS does not grant a website access to it.
 
 `tools/bench/bluetooth-fixture.py` serves the browser fixture on port 8775.
 `tests/ModernBluetoothTests.cpp` runs it through native WebKit and Inspector,

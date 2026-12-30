@@ -73655,10 +73655,10 @@ index 0000000000000000000000000000000000000000..288eb75b724bd1a51deec45305f10e2f
 +#endif // ENABLE(WEB_CODECS) && (PLATFORM(HAIKU) || PLATFORM(WIN))
 diff --git a/Source/WebCore/platform/bluetooth/haiku/BluetoothATTClientHaiku.cpp b/Source/WebCore/platform/bluetooth/haiku/BluetoothATTClientHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..62efe2bc95db02703e878b09c8d94a35c6f7d5cc
+index 0000000000000000000000000000000000000000..d1b689d63b045e11becca83ca69107955aa9986f
 --- /dev/null
 +++ b/Source/WebCore/platform/bluetooth/haiku/BluetoothATTClientHaiku.cpp
-@@ -0,0 +1,214 @@
+@@ -0,0 +1,230 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "BluetoothATTClientHaiku.h"
 +#include <algorithm>
@@ -73693,6 +73693,22 @@ index 0000000000000000000000000000000000000000..62efe2bc95db02703e878b09c8d94a35
 +    return {};
 +}
 +ATTResult ATTClient::exchange(std::span<const uint8_t> request, uint8_t responseOpcode, std::vector<uint8_t>& response)
++{
++    auto result = exchangeOnce(request, responseOpcode, response);
++    // Only a rejected attribute request can be repeated. Never replay an
++    // unacknowledged command, Execute Write, a timeout or an authorization denial.
++    if (m_securityAttempted || result.error != ATTError::Remote
++        || (result.remoteError != 0x05 && result.remoteError != 0x0f)
++        || (request[0] != 0x0a && request[0] != 0x0c && request[0] != 0x12 && request[0] != 0x16)
++        || response.size() != 5 || read16(response, 2) != read16(request, 1))
++        return result;
++    // Declining also consumes this connection's attempt. A queued write
++    // following a refused notification subscription must not prompt again.
++    m_securityAttempted = true;
++    if (!m_transport.secureLink()) return result;
++    return exchangeOnce(request, responseOpcode, response);
++}
++ATTResult ATTClient::exchangeOnce(std::span<const uint8_t> request, uint8_t responseOpcode, std::vector<uint8_t>& response)
 +{
 +    if (request.empty() || request.size() > 23) return { ATTError::InvalidLength };
 +    if (auto result = m_transport.send(request); !result) return result;
@@ -73875,10 +73891,10 @@ index 0000000000000000000000000000000000000000..62efe2bc95db02703e878b09c8d94a35
 +}
 diff --git a/Source/WebCore/platform/bluetooth/haiku/BluetoothATTClientHaiku.h b/Source/WebCore/platform/bluetooth/haiku/BluetoothATTClientHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..f900e9fc3465729567cb107a6a3eb566c0130343
+index 0000000000000000000000000000000000000000..9e1d5257b28c6189ce630122f1eda15e573ee6bb
 --- /dev/null
 +++ b/Source/WebCore/platform/bluetooth/haiku/BluetoothATTClientHaiku.h
-@@ -0,0 +1,43 @@
+@@ -0,0 +1,48 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#pragma once
 +#include "BluetoothTypesHaiku.h"
@@ -73898,6 +73914,8 @@ index 0000000000000000000000000000000000000000..f900e9fc3465729567cb107a6a3eb566
 +    virtual ~ATTTransport() = default;
 +    virtual ATTResult send(std::span<const uint8_t>) = 0;
 +    virtual ATTResult receive(std::vector<uint8_t>&, unsigned timeoutMilliseconds) = 0;
++    // Secures the current link through the system, without exposing keys.
++    virtual bool secureLink() { return false; }
 +    // air/OS confirms indications in the kernel, including when no user-space
 +    // receiver exists. Other transports must let this client confirm them.
 +    virtual bool confirmsIndications() const { return false; }
@@ -73908,6 +73926,7 @@ index 0000000000000000000000000000000000000000..f900e9fc3465729567cb107a6a3eb566
 +class ATTClient {
 +public:
 +    explicit ATTClient(ATTTransport& transport) : m_transport(transport) { }
++    void reset() { m_securityAttempted = false; m_notifications.clear(); }
 +    ATTResult services(std::vector<Service>&, bool primary = true);
 +    ATTResult includedServices(const Service&, std::vector<Service>&);
 +    ATTResult characteristics(const Service&, std::vector<Characteristic>&);
@@ -73917,8 +73936,10 @@ index 0000000000000000000000000000000000000000..f900e9fc3465729567cb107a6a3eb566
 +    ATTResult pollNotifications(std::vector<Notification>&);
 +private:
 +    ATTResult exchange(std::span<const uint8_t>, uint8_t responseOpcode, std::vector<uint8_t>&);
++    ATTResult exchangeOnce(std::span<const uint8_t>, uint8_t responseOpcode, std::vector<uint8_t>&);
 +    ATTResult unsolicited(std::span<const uint8_t>, bool& handled);
 +    ATTTransport& m_transport;
++    bool m_securityAttempted { false };
 +    std::deque<Notification> m_notifications;
 +};
 +}
@@ -330098,10 +330119,10 @@ index 0000000000000000000000000000000000000000..9b588d32536f97f0a690d2553b0a1b3a
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/bluetooth/BluetoothSessionHaiku.cpp b/Source/WebKit/UIProcess/haiku/bluetooth/BluetoothSessionHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..7891ad70470ae7a9b0b89d7be92002f22ffbf32c
+index 0000000000000000000000000000000000000000..aa3f7a6dcc699f9d8fb1edb8f02e0ad92de2ba82
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/bluetooth/BluetoothSessionHaiku.cpp
-@@ -0,0 +1,316 @@
+@@ -0,0 +1,362 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "BluetoothSessionHaiku.h"
 +#include "BluetoothTestTransportHaiku.h"
@@ -330141,6 +330162,7 @@ index 0000000000000000000000000000000000000000..7891ad70470ae7a9b0b89d7be92002f2
 +constexpr uint32_t scanStart = code("leSS"), scanStop = code("leST"), advertisement = code("leAD");
 +constexpr uint32_t linkConnect = code("leCN"), linkCancel = code("leCC"), linkDisconnect = code("leDC");
 +constexpr uint32_t linkConnected = code("leCD"), linkFailed = code("leCF"), linkDisconnected = code("leDD");
++constexpr uint32_t linkPair = code("lePR"), linkPairResult = code("lePD");
 +constexpr bigtime_t messageTimeout = 1000000;
 +
 +status_t request(BMessage& message, BMessage& reply)
@@ -330175,6 +330197,8 @@ index 0000000000000000000000000000000000000000..7891ad70470ae7a9b0b89d7be92002f2
 +    std::mutex mutex;
 +    std::vector<Device> devices;
 +    std::atomic<uint32_t> link { 0 };
++    std::atomic<team_id> pairingServer { -1 };
++    std::atomic<status_t> pairing { B_WOULD_BLOCK };
 +};
 +class Listener final : public BLooper {
 +public:
@@ -330184,6 +330208,13 @@ index 0000000000000000000000000000000000000000..7891ad70470ae7a9b0b89d7be92002f2
 +        switch (message->what) {
 +        case linkConnected: case linkFailed: case linkDisconnected:
 +            m_notices->link = message->what;
++            return;
++        case linkPairResult:
++            if (message->IsReply() && message->ReturnAddress().Team() == m_notices->pairingServer
++                && m_notices->pairingServer >= 0) {
++                m_notices->pairing = message->GetInt32("status", B_ERROR) == B_OK
++                    && message->GetBool("encrypted", false) ? B_OK : B_ERROR;
++            }
 +            return;
 +        case advertisement: {
 +            const void* address = nullptr;
@@ -330286,7 +330317,11 @@ index 0000000000000000000000000000000000000000..7891ad70470ae7a9b0b89d7be92002f2
 +    return NativeError::None;
 +}
 +
-+struct Session::State { ScopedListener listener; bool attempted { false }; };
++struct Session::State {
++    ScopedListener listener;
++    bool attempted { false };
++    bool canPair { false };
++};
 +Session::Session(Device device) : m_device(std::move(device)), m_client(*this) { }
 +Session::~Session() { disconnect(); }
 +bool Session::connected() const
@@ -330316,6 +330351,7 @@ index 0000000000000000000000000000000000000000..7891ad70470ae7a9b0b89d7be92002f2
 +        disconnect();
 +        return status == B_BUSY ? NativeError::Busy : NativeError::Network;
 +    }
++    m_state->canPair = reply.GetBool("can_pair", false);
 +    auto deadline = system_time() + 20000000;
 +    while (!m_aborted && !m_state->listener.notices->link && system_time() < deadline) snooze(50000);
 +    if (m_aborted || m_state->listener.notices->link != linkConnected) {
@@ -330355,6 +330391,7 @@ index 0000000000000000000000000000000000000000..7891ad70470ae7a9b0b89d7be92002f2
 +void Session::disconnect()
 +{
 +    m_connected = false;
++    m_client.reset();
 +    m_testTransport.reset();
 +    if (m_socket >= 0) { close(m_socket); m_socket = -1; }
 +    if (!m_state) return;
@@ -330373,6 +330410,36 @@ index 0000000000000000000000000000000000000000..7891ad70470ae7a9b0b89d7be92002f2
 +        }
 +    }
 +    m_state.reset();
++}
++
++bool Session::secureLink()
++{
++    if (!connected() || !m_state || !m_state->canPair) return false;
++    auto& listener = m_state->listener;
++    auto& notices = *listener.notices;
++    BMessenger server(serverSignature);
++    if (notices.link != linkConnected || !server.IsValid()) return false;
++
++    // BT_MSG_LE_PAIR, the asynchronous form of SecureLELink. The system
++    // owns the bond and any PIN entry. Each link has its own reply target.
++    BMessage message(linkPair);
++    message.AddInt32("hci_id", m_device.adapter);
++    message.AddMessenger("listener", listener.messenger);
++    message.AddData("address", B_RAW_TYPE, m_device.address.data(), m_device.address.size());
++    message.AddString("device_name", m_device.advertisement.name.c_str());
++    notices.pairingServer = server.Team();
++    if (server.SendMessage(&message, listener.messenger, messageTimeout) != B_OK) return false;
++
++    // Keep document cancellation responsive even while the user is typing.
++    auto deadline = system_time() + 180000000;
++    while (connected() && notices.link == linkConnected && notices.pairing == B_WOULD_BLOCK) {
++        if (system_time() >= deadline) {
++            m_connected = false;
++            return false;
++        }
++        snooze(50000);
++    }
++    return connected() && notices.link == linkConnected && notices.pairing == B_OK;
 +}
 +
 +ATTResult Session::send(std::span<const uint8_t> bytes)
@@ -330420,10 +330487,10 @@ index 0000000000000000000000000000000000000000..7891ad70470ae7a9b0b89d7be92002f2
 +}
 diff --git a/Source/WebKit/UIProcess/haiku/bluetooth/BluetoothSessionHaiku.h b/Source/WebKit/UIProcess/haiku/bluetooth/BluetoothSessionHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..800bd4bb48b9c51f11d0f1592e22701203ea2170
+index 0000000000000000000000000000000000000000..c6d93cf11dc1465fda365b0b05424b33213719f3
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/bluetooth/BluetoothSessionHaiku.h
-@@ -0,0 +1,44 @@
+@@ -0,0 +1,45 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#pragma once
 +#include "BluetoothATTClientHaiku.h"
@@ -330455,6 +330522,7 @@ index 0000000000000000000000000000000000000000..800bd4bb48b9c51f11d0f1592e227012
 +    bool connected() const;
 +    ATTResult send(std::span<const uint8_t>) override;
 +    ATTResult receive(std::vector<uint8_t>&, unsigned timeoutMilliseconds) override;
++    bool secureLink() override;
 +    bool confirmsIndications() const override { return true; }
 +    ATTClient& client() { return m_client; }
 +private:
@@ -330470,10 +330538,10 @@ index 0000000000000000000000000000000000000000..800bd4bb48b9c51f11d0f1592e227012
 +}
 diff --git a/Source/WebKit/UIProcess/haiku/bluetooth/WebBluetoothBrokerHaiku.cpp b/Source/WebKit/UIProcess/haiku/bluetooth/WebBluetoothBrokerHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..8192b08e34c18f5f989c5eebbc66badd6eaadf1b
+index 0000000000000000000000000000000000000000..820004868d31a27ba952e6d6ea4895fcaea65b39
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/bluetooth/WebBluetoothBrokerHaiku.cpp
-@@ -0,0 +1,418 @@
+@@ -0,0 +1,429 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#if ENABLE(WEB_BLUETOOTH)
@@ -330842,7 +330910,18 @@ index 0000000000000000000000000000000000000000..8192b08e34c18f5f989c5eebbc66badd
 +        }
 +        if (!result) {
 +            object->setString("error"_s, gattErrorName(result));
-+            object->setString("message"_s, result.error == GATTError::Security ? "The requested GATT attribute is not permitted"_s : "The Bluetooth operation could not be completed"_s);
++            auto message = "The Bluetooth operation could not be completed"_s;
++            if (result.error == GATTError::Security)
++                message = "The requested GATT attribute is not permitted"_s;
++            else if (result.error == GATTError::ATT && result.att.error == ATTError::Remote) {
++                if (result.att.remoteError == 5)
++                    message = "The Bluetooth device requires authentication"_s;
++                else if (result.att.remoteError == 15)
++                    message = "The Bluetooth device requires an encrypted connection"_s;
++                else if (result.att.remoteError == 8)
++                    message = "The Bluetooth device denied access to this attribute"_s;
++            }
++            object->setString("message"_s, message);
 +            close |= result.error == GATTError::InvalidState || (result.error == GATTError::ATT && result.att.error != ATTError::Remote && result.att.error != ATTError::InvalidLength);
 +        }
 +        if (close) {
