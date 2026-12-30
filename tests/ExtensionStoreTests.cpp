@@ -118,6 +118,25 @@ int main()
     check(!StoreTitleShowsExtension("Dark Reader \xe2\x80\x93 Holen Sie sich diese Erweiterung f\xc3\xbcr \xf0\x9f\xa6\x8a Firefox (de)"),
         "other language");
 
+    const auto metadata = nlohmann::json::parse(R"({"type": "extension", "guid": "a@example.com", "current_version": {"file": {"status": "public", "url": "https://addons.mozilla.org/firefox/downloads/file/7/sample.xpi", "size": 42, "hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}})");
+    auto parsed = ParseFirefoxStoreFile(metadata.dump());
+    check(parsed.identifier == "a@example.com" && parsed.size == 42 && parsed.hash == "sha256:" + std::string(64, 'a')
+        && parsed.url == metadata["current_version"]["file"]["url"].get<std::string>(), "Mozilla download");
+    auto rejected = [&](auto key, auto value) {
+        auto invalid = metadata;
+        invalid[nlohmann::json::json_pointer(key)] = value;
+        try { ParseFirefoxStoreFile(invalid.dump()); }
+        catch (const std::runtime_error&) { return true; }
+        return false;
+    };
+    check(rejected("/type", "theme") && rejected("/guid", "") && rejected("/is_disabled", true)
+        && rejected("/status", "disabled") && rejected("/current_version/file/status", "pending"), "unavailable add-ons");
+    check(rejected("/current_version/file/url", "https://example.com/firefox/downloads/file/1")
+        && rejected("/current_version/file/url", "https://addons.mozilla.org/firefox/downloads/file/1\n")
+        && rejected("/current_version/file/hash", "sha256:" + std::string(64, 'g')), "invalid package origin or digest");
+    for (auto size : {0, -1, 134217729}) check(rejected("/current_version/file/size", size), "invalid size");
+    check(rejected("/current_version/file/size", 1.5), "fractional size");
+
     // Mozilla's translated names.
     check(FirefoxTranslatedText(nlohmann::json("Dark Reader")) == "Dark Reader", "plain name");
     check(FirefoxTranslatedText(nlohmann::json::parse(R"({"en-US": "Dark Reader"})")) == "Dark Reader", "en-US name");

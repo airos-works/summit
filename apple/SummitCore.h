@@ -38,6 +38,12 @@ NS_ASSUME_NONNULL_BEGIN
 @end
 
 @interface SummitExtension : NSObject
++ (BOOL)isStorePage:(NSString *)address;
++ (nullable instancetype)reviewStore:(NSString *)address root:(NSURL *)folder
+    replacing:(nullable SummitExtension *)previous error:(NSError **)error;
+@property(nonatomic, readonly) NSString *source;
+@property(nonatomic, readonly) NSString *version;
+@property(nonatomic, readonly) BOOL updating;
 + (nullable NSString *)digest:(NSURL *)folder error:(NSError **)error;
 + (nullable instancetype)stage:(NSURL *)source root:(NSURL *)folder error:(NSError **)error;
 + (nullable NSArray<SummitExtension *> *)installed:(NSURL *)folder error:(NSError **)error;

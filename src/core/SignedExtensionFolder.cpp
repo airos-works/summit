@@ -4,13 +4,25 @@
 #include "ExtensionPackage.h"
 #include "ExtensionUpdate.h"
 #include "WebExtensionCRXHaiku.h"
+#include <openssl/sha.h>
 #include <ctime>
 #include <fstream>
 #include <stdexcept>
 
 namespace summit {
+void PrepareStoreReplacement(InstalledExtension& next, const InstalledExtension& previous)
+{
+    if (next.identifier != previous.identifier || next.source != previous.source
+        || (next.source != "chrome" && next.source != "firefox"))
+        throw std::runtime_error("The update belongs to another extension or store.");
+    if (CompareExtensionVersions(next.version, previous.version) <= 0)
+        throw std::runtime_error("No newer version is available.");
+    next.enabled = previous.enabled;
+}
+
 SignedExtensionFolder StageSignedExtension(const std::filesystem::path& root, const std::filesystem::path& archive,
-    const std::string& store, const std::string& expectedID, const InstalledExtension* replacing)
+    const std::string& store, const std::string& expectedID, const InstalledExtension* replacing,
+    const FirefoxStoreFile* metadata)
 {
     namespace fs = std::filesystem;
     if ((store.empty() != expectedID.empty()) || (!store.empty() && store != "chrome" && store != "firefox"))
@@ -31,6 +43,19 @@ SignedExtensionFolder StageSignedExtension(const std::filesystem::path& root, co
     std::string bytes(size, '\0');
     if (!input.read(bytes.data(), size) || input.peek() != std::char_traits<char>::eof())
         throw std::runtime_error("The extension could not be read.");
+
+    if (metadata) {
+        unsigned char digest[SHA256_DIGEST_LENGTH];
+        if (store != "firefox" || metadata->identifier != expectedID || metadata->size != size
+            || !SHA256(reinterpret_cast<const unsigned char*>(bytes.data()), size, digest))
+            throw std::runtime_error("The package does not match Mozilla's metadata.");
+        std::string hash = "sha256:";
+        for (auto byte : digest) {
+            hash += "0123456789abcdef"[byte >> 4];
+            hash += "0123456789abcdef"[byte & 15];
+        }
+        if (metadata->hash != hash) throw std::runtime_error("The package does not match Mozilla's published hash.");
+    }
 
     ExtensionPackageFacts facts;
     facts.storeSignatureRequired = true;
@@ -82,11 +107,7 @@ SignedExtensionFolder StageSignedExtension(const std::filesystem::path& root, co
     entry.autoUpdate = false;
     entry.updated = std::time(nullptr);
     if (replacing) {
-        if (entry.identifier != replacing->identifier || entry.source != replacing->source)
-            throw std::runtime_error("The update belongs to another extension or store.");
-        if (CompareExtensionVersions(entry.version, replacing->version) <= 0)
-            throw std::runtime_error("No newer version is available.");
-        entry.enabled = replacing->enabled;
+        PrepareStoreReplacement(entry, *replacing);
     } else {
         std::vector<InstalledExtension> installed;
         if (!catalog.Load(installed, error)) throw std::runtime_error(error);

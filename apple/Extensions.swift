@@ -50,6 +50,9 @@ final class Extensions: NSObject, ObservableObject {
             throw CocoaError(.fileReadCorruptFile)
         }
         let item = try await WKWebExtension(resourceBaseURL: folder)
+        guard record.source.isEmpty || record.version == item.version else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
         let context = WKWebExtensionContext(for: item)
         context.uniqueIdentifier = record.identifier
         return Entry(record: record, digest: digest, context: context)
@@ -57,7 +60,9 @@ final class Extensions: NSObject, ObservableObject {
 
     private func load(_ entry: Entry) throws {
         let context = entry.context
-        guard entry.record.approved(entry.permissions, sites: entry.sites) else {
+        // The pending context is only loaded by allow(), after rechecking
+        // its digest. All other loads must match the grants on disk.
+        guard pending?.context === context || entry.record.approved(entry.permissions, sites: entry.sites) else {
             throw CocoaError(.fileReadNoPermission)
         }
         for permission in context.webExtension.requestedPermissions {
@@ -88,9 +93,24 @@ final class Extensions: NSObject, ObservableObject {
         await task.value
     }
 
+    func reviewStore(_ address: String, replacing: SummitExtension? = nil) async {
+        guard !busy, pending == nil else { return }
+        guard let directory else { error = "A writable profile is required."; return }
+        error = nil
+        busy = true
+        defer { busy = false }
+        do {
+            let record = try await Task.detached {
+                try SummitExtension.reviewStore(address, root: directory, replacing: replacing)
+            }.value
+            pending = try await prepare(record)
+        } catch { self.error = error.localizedDescription }
+    }
+
     func inspect(_ url: URL) async {
         guard !busy, pending == nil else { return }
         guard let directory else { error = "A writable profile is required."; return }
+        error = nil
         busy = true
         defer { busy = false }
         do {
@@ -112,15 +132,34 @@ final class Extensions: NSObject, ObservableObject {
             let folder = record.folder
             let digest = try await Task.detached { try SummitExtension.digest(folder) }.value
             guard digest == entry.digest else { throw CocoaError(.fileReadCorruptFile) }
-            try record.install(entry.name, version: entry.context.webExtension.version ?? "0",
-                               fingerprint: digest, permissions: entry.permissions, sites: entry.sites)
-            records.append(record)
-            try load(entry)
+            let previous = loaded.first { $0.id == entry.id }
+            if let previous {
+                guard record.updating else { throw CocoaError(.fileWriteFileExists) }
+                try controller.unload(previous.context)
+                loaded.removeAll { $0.id == previous.id }
+            }
+            // Only the explicit approval action reaches this point. Keep the
+            // old catalog entry and folder until WebKit accepts the new one.
+            do {
+                if record.enabled { try load(entry) }
+                try record.install(entry.name, version: entry.context.webExtension.version ?? "0",
+                                   fingerprint: digest, permissions: entry.permissions, sites: entry.sites)
+                if let index = records.firstIndex(where: { $0.identifier == entry.id }) {
+                    records[index] = record
+                } else { records.append(record) }
+            } catch {
+                if loaded.contains(where: { $0.id == entry.id }) {
+                    try controller.unload(entry.context)
+                    loaded.removeAll { $0.id == entry.id }
+                }
+                if let previous { try load(previous) }
+                throw error
+            }
         } catch { self.error = error.localizedDescription }
     }
 
     func change(_ record: SummitExtension, remove: Bool = false) async {
-        guard !busy else { return }
+        guard !busy, pending == nil else { return }
         busy = true
         error = nil
         defer { busy = false }
@@ -147,41 +186,78 @@ final class Extensions: NSObject, ObservableObject {
 @available(macOS 15.4, iOS 18.4, *)
 struct ExtensionPanel: View {
     @ObservedObject var extensions: Extensions
+    let page: String
+    @State private var address = ""
     @State private var choosing = false
+    @State private var folder = false
+
+    private var types: [UTType] {
+        folder ? [.folder] : ["crx", "xpi"].compactMap { UTType(filenameExtension: $0) }
+    }
+
+    private func origin(_ record: SummitExtension) -> String {
+        switch record.source {
+        case "chrome": "Chrome Web Store"
+        case "firefox": "Firefox Add-ons"
+        default: "Developer folder"
+        }
+    }
 
     var body: some View {
         Form {
             if let pending = extensions.pending {
-                Section("Install \(pending.name) in regular tabs?") {
+                Section(pending.record.updating ? "Update \(pending.name)?" : "Install \(pending.name) in regular tabs?") {
+                    Text("\(origin(pending.record)) · \(pending.context.webExtension.version ?? "0")")
+                    if !pending.record.source.isEmpty {
+                        Text(pending.id).font(.caption).textSelection(.enabled)
+                    }
                     Text("Load only extensions you trust. They can read and change content on the sites you allow.")
                     ForEach(pending.permissions + pending.sites, id: \.self) { permission in Text(permission) }
-                    Button("Allow and Install") { Task { await extensions.allow() } }.disabled(extensions.busy)
+                    Button(pending.record.updating ? "Allow and Update" : "Allow and Install") {
+                        Task { await extensions.allow() }
+                    }.disabled(extensions.busy)
                     Button("Cancel", role: .cancel) { extensions.pending = nil }.disabled(extensions.busy)
                 }
             } else {
-                Section("Developer extensions") {
-                    Text("Choose an unpacked extension folder containing manifest.json. Summit keeps a separate copy in this profile. Reload open pages to apply changes.")
-                    Button("Choose Folder…") { choosing = true }.disabled(extensions.busy)
+                Section("Chrome Web Store and Firefox Add-ons") {
+                    TextField("Extension page URL", text: $address)
+                        .autocorrectionDisabled()
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        .keyboardType(.URL)
+                        #endif
+                    Button("Download for Review") { Task { await extensions.reviewStore(address) } }
+                        .disabled(!SummitExtension.isStorePage(address))
+                    Button("Choose Signed CRX or XPI…") { folder = false; choosing = true }
                     if extensions.busy { ProgressView() }
                     if let error = extensions.error { Text(error).foregroundStyle(.red) }
-                }
+                }.disabled(extensions.busy)
                 ForEach(extensions.records, id: \.identifier) { record in
                     VStack(alignment: .leading) {
                         Text(record.name).font(.headline)
+                        Text("\(origin(record)) · \(record.version)").font(.caption)
                         if record.enabled && !extensions.loaded.contains(where: { $0.id == record.identifier }) {
                             Text("Inactive").foregroundStyle(.secondary)
+                        }
+                        if !record.source.isEmpty {
+                            Button("Check for Update") { Task { await extensions.reviewStore("", replacing: record) } }
+                                .buttonStyle(.bordered)
                         }
                         HStack {
                             Button(record.enabled ? "Disable" : "Enable") { Task { await extensions.change(record) } }
                             Button("Remove", role: .destructive) { Task { await extensions.change(record, remove: true) } }
-                        }.buttonStyle(.bordered).disabled(extensions.busy)
-                    }
+                        }.buttonStyle(.bordered)
+                    }.disabled(extensions.busy)
+                }
+                Section("Developer extensions") {
+                    Text("Choose an unpacked extension folder containing manifest.json. Summit keeps a separate copy in this profile. Reload open pages to apply changes.")
+                    Button("Choose Folder…") { folder = true; choosing = true }.disabled(extensions.busy)
                 }
             }
         }
         .formStyle(.grouped)
-        .fileImporter(isPresented: $choosing, allowedContentTypes: [.folder]) { result in
-            extensions.error = nil
+        .onAppear { if address.isEmpty, SummitExtension.isStorePage(page) { address = page } }
+        .fileImporter(isPresented: $choosing, allowedContentTypes: types) { result in
             switch result {
             case .success(let url): Task { await extensions.inspect(url) }
             case .failure(let error): extensions.error = error.localizedDescription

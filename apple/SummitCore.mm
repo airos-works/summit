@@ -1,4 +1,7 @@
 #import "SummitCore.h"
+#import "SummitFetch.h"
+#include "core/SignedExtensionFolder.h"
+#include "core/ExtensionUpdate.h"
 #include "core/Address.h"
 #include "core/TabHygiene.h"
 #include "core/TabOrganizer.h"
@@ -180,6 +183,7 @@ static bool ReadingFolder(NSURL *folder)
     std::unique_ptr<StagedExtensionPackage> _staged;
     std::filesystem::path _root;
     InstalledExtension _entry;
+    std::string _replacing;
 }
 
 static void ExtensionError(NSError **error, const std::string& message)
@@ -194,11 +198,80 @@ static void ExtensionError(NSError **error, const std::string& message)
     catch (const std::exception& exception) { ExtensionError(error, exception.what()); return nil; }
 }
 
++ (BOOL)isStorePage:(NSString *)address
+{
+    return ParseExtensionStoreURL(Native(address)).has_value();
+}
+
+static NSData *StoreDownload(const std::string& url, NSUInteger limit, NSFileHandle *file)
+{
+    auto address = [NSURL URLWithString:String(url)];
+    if (!address) throw std::runtime_error("Invalid store address.");
+    auto download = [SummitFetch fetch:[NSURLRequest requestWithURL:address] limit:limit file:file stopping:nil];
+    if (download.failure) throw std::runtime_error(Native(download.failure));
+    if (download.response.statusCode != 200) throw std::runtime_error("The store did not return an available extension.");
+    return download.bytes;
+}
+
++ (instancetype)reviewStore:(NSString *)address root:(NSURL *)folder replacing:(SummitExtension *)previous error:(NSError **)error
+{
+    auto temporary = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:NSUUID.UUID.UUIDString];
+    try {
+        const auto prior = previous ? &previous->_entry : nullptr;
+        auto request = ParseExtensionStoreURL(Native(address));
+        if (prior) {
+            if (prior->source != "chrome" && prior->source != "firefox")
+                throw std::runtime_error("This extension has no store updates.");
+            const bool chrome = prior->source == "chrome";
+            request = ExtensionStoreItem { chrome ? ExtensionStoreItem::Store::Chrome : ExtensionStoreItem::Store::Firefox,
+                prior->identifier, chrome ? ChromePackageURL(prior->identifier) : FirefoxAddonURL(prior->identifier) };
+        }
+        if (!request) throw std::runtime_error("Use a Chrome Web Store or Firefox Add-ons extension page.");
+        const bool chrome = request->store == ExtensionStoreItem::Store::Chrome;
+        std::optional<FirefoxStoreFile> metadata;
+        if (!chrome) {
+            auto data = StoreDownload(request->requestURL, 2 * 1024 * 1024, nil);
+            metadata = ParseFirefoxStoreFile({static_cast<const char *>(data.bytes), data.length});
+            if (prior && prior->identifier != metadata->identifier)
+                throw std::runtime_error("Mozilla returned another extension.");
+        }
+        auto manager = NSFileManager.defaultManager;
+        if (![manager createDirectoryAtURL:temporary withIntermediateDirectories:NO attributes:nil error:error]) return nil;
+        struct Cleanup {
+            NSURL *url;
+            ~Cleanup() { [NSFileManager.defaultManager removeItemAtURL:url error:nil]; }
+        } cleanup { temporary };
+        auto archive = [temporary URLByAppendingPathComponent:chrome ? @"package.crx" : @"package.xpi"];
+        if (![NSData.data writeToURL:archive options:NSDataWritingWithoutOverwriting error:error]) return nil;
+        auto file = [NSFileHandle fileHandleForWritingToURL:archive error:error];
+        if (!file) return nil;
+        StoreDownload(chrome ? request->requestURL : metadata->url, chrome ? 128 * 1024 * 1024 : metadata->size, file);
+        if (![file closeAndReturnError:error]) return nil;
+        auto item = [SummitExtension new];
+        item->_root = folder.fileSystemRepresentation;
+        auto result = StageSignedExtension(item->_root, archive.fileSystemRepresentation, chrome ? "chrome" : "firefox",
+            chrome ? request->identifier : metadata->identifier, prior, chrome ? nullptr : &*metadata);
+        item->_staged = std::move(result.folder);
+        item->_entry = std::move(result.entry);
+        if (prior) item->_replacing = prior->package;
+        return item;
+    } catch (const std::exception& exception) { ExtensionError(error, exception.what()); return nil; }
+}
+
 + (instancetype)stage:(NSURL *)source root:(NSURL *)folder error:(NSError **)error
 {
     auto item = [SummitExtension new];
     item->_root = folder.fileSystemRepresentation;
     std::string message;
+    std::error_code statusError;
+    if (!std::filesystem::is_directory(std::filesystem::symlink_status(source.fileSystemRepresentation, statusError))) {
+        try {
+            auto result = StageSignedExtension(item->_root, source.fileSystemRepresentation, "", "");
+            item->_staged = std::move(result.folder);
+            item->_entry = std::move(result.entry);
+            return item;
+        } catch (const std::exception& exception) { ExtensionError(error, exception.what()); return nil; }
+    }
     item->_staged = ExtensionCatalog(item->_root).Stage(source.fileSystemRepresentation, message);
     if (!item->_staged) { ExtensionError(error, message); return nil; }
     item->_entry.identifier = Native(NSUUID.UUID.UUIDString.lowercaseString);
@@ -226,6 +299,9 @@ static void ExtensionError(NSError **error, const std::string& message)
 
 - (NSString *)identifier { return String(_entry.identifier); }
 - (NSString *)name { return String(_entry.name); }
+- (NSString *)source { return String(_entry.source); }
+- (NSString *)version { return String(_entry.version); }
+- (BOOL)updating { return !_replacing.empty(); }
 - (NSString *)fingerprint { return String(_entry.fingerprint); }
 - (BOOL)enabled { return _entry.enabled; }
 - (BOOL)blocked { return !_entry.blockReason.empty() || !_entry.unpacked; }
@@ -239,6 +315,10 @@ static void ExtensionError(NSError **error, const std::string& message)
     permissions:(NSArray<NSString *> *)permissions sites:(NSArray<NSString *> *)sites error:(NSError **)error
 {
     if (!_staged) { ExtensionError(error, "Select an extension first."); return NO; }
+    if (!_entry.source.empty() && (_entry.version != Native(version) || _entry.fingerprint != Native(digest))) {
+        ExtensionError(error, "The signed package changed during review.");
+        return NO;
+    }
     _entry.name = Native(name);
     _entry.version = Native(version);
     _entry.fingerprint = Native(digest);
@@ -248,7 +328,22 @@ static void ExtensionError(NSError **error, const std::string& message)
     for (NSString *value in permissions) _entry.permissions.push_back(Native(value));
     for (NSString *value in sites) _entry.origins.push_back(Native(value));
     std::string message;
-    if (!ExtensionCatalog(_root).Install(*_staged, _entry, message)) { ExtensionError(error, message); return NO; }
+    ExtensionCatalog catalog(_root);
+    if (_replacing.empty()) {
+        if (!catalog.Install(*_staged, _entry, message)) { ExtensionError(error, message); return NO; }
+    } else {
+        std::vector<InstalledExtension> entries;
+        if (!catalog.Load(entries, message)) { ExtensionError(error, message); return NO; }
+        if (std::none_of(entries.begin(), entries.end(), [&](const auto& entry) {
+            return entry.identifier == _entry.identifier && entry.package == _replacing && entry.enabled == _entry.enabled;
+        })) {
+            ExtensionError(error, "The installed extension changed during review.");
+            return NO;
+        }
+        if (!catalog.Replace(*_staged, _entry, message)) { ExtensionError(error, message); return NO; }
+        catalog.RemovePackage(_replacing, message);
+        _replacing.clear();
+    }
     _entry.package = _staged->Path().parent_path().filename().string();
     _staged.reset();
     return YES;

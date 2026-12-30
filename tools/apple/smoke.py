@@ -95,7 +95,7 @@ def drive(executable):
                 server.terminate()
 
 
-def check(sdk, device=None, filters=False, sync=None):
+def check(sdk, device=None, filters=False, sync=None, stores=False):
     env = dict(os.environ)
     if device:
         env['DEVICE'] = device
@@ -110,6 +110,8 @@ def check(sdk, device=None, filters=False, sync=None):
         Thread(target=server.serve_forever, daemon=True).start()
         try:
             arguments = ['--summit-smoke', sample, *options]
+            if stores:
+                arguments.extend(['--test-stores', 'YES'])
             if filters:
                 # Keep switches paired with values. Otherwise AppKit can
                 # interpret the last argument as a file to open at launch.
@@ -123,6 +125,8 @@ def check(sdk, device=None, filters=False, sync=None):
         finally:
             server.shutdown()
     print(process.stdout, flush=True)
+    if stores and 'Signed extension reviews passed' not in process.stdout.splitlines():
+        raise SystemExit('Store reviews failed or WebKit does not support extensions on this OS')
     if process.returncode or 'SUMMIT_SMOKE_PASSED' not in process.stdout.splitlines():
         raise SystemExit(f'Summit smoke test failed on {device or sdk}')
 
@@ -132,6 +136,8 @@ def main():
     parser.add_argument('sdk', choices=['macosx', 'iphonesimulator'])
     parser.add_argument('--filters', action='store_true', help='also test offline compilation by the shared updater')
     parser.add_argument('--sync', action='store_true', help='also sync two fresh profiles over a local WebDAV drive')
+    parser.add_argument('--stores', action='store_true',
+                        help='review signed packages from both live stores without installing them')
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument('--all', action='store_true',
                            help='test every installed iPhone and iPad on the newest simulator runtime')
@@ -145,7 +151,7 @@ def main():
     if args.sdk == 'macosx':
         if args.all or args.device:
             parser.error('device selection requires iphonesimulator')
-        check(args.sdk, filters=args.filters, sync=sync)
+        check(args.sdk, filters=args.filters, sync=sync, stores=args.stores)
         return
     available = simulator('list', 'devices', 'available', '-j', capture_output=True).stdout
     runtimes = json.loads(available)['devices']
@@ -172,7 +178,7 @@ def main():
         boot = device['state'] == 'Shutdown'
         try:
             simulator('bootstatus', udid, '-b', timeout=300)
-            check(args.sdk, udid, filters=args.filters, sync=sync)
+            check(args.sdk, udid, filters=args.filters, sync=sync, stores=args.stores)
         except (SystemExit, subprocess.SubprocessError) as error:
             failures.append(device['name'])
             print(f'{device["name"]} failed ({type(error).__name__})', flush=True)

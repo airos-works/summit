@@ -1,6 +1,6 @@
 #pragma once
 #include "ExtensionCatalog.h"
-#include <string_view>
+#include "ExtensionStore.h"
 
 namespace summit {
 // For platforms whose extension loader requires an unpacked directory.
@@ -11,6 +11,10 @@ struct SignedExtensionFolder {
     std::unique_ptr<StagedExtensionPackage> folder;
     InstalledExtension entry;
 };
+// Enforce the original store and identity, a strictly newer version and
+// preservation of the user's enabled setting.
+void PrepareStoreReplacement(InstalledExtension& next, const InstalledExtension& previous);
 SignedExtensionFolder StageSignedExtension(const std::filesystem::path& root, const std::filesystem::path& archive,
-    const std::string& store, const std::string& expectedID, const InstalledExtension* replacing = nullptr);
+    const std::string& store, const std::string& expectedID, const InstalledExtension* replacing = nullptr,
+    const FirefoxStoreFile* metadata = nullptr);
 }

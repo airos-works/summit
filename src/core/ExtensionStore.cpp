@@ -2,8 +2,35 @@
 #include "Address.h"
 #include <algorithm>
 #include <vector>
+#include <stdexcept>
 
 namespace summit {
+FirefoxStoreFile ParseFirefoxStoreFile(std::string_view text)
+{
+    if (text.size() > 2 * 1024 * 1024) throw std::runtime_error("Mozilla returned too much metadata.");
+    try {
+        const auto addon = nlohmann::json::parse(text);
+        if (addon.at("type") != "extension" || addon.value("is_disabled", false) || addon.value("status", "") == "disabled")
+            throw std::runtime_error("This store item is not an available browser extension.");
+        const auto& file = addon.at("current_version").at("file");
+        if (file.at("status") != "public") throw std::runtime_error("This extension version is not publicly available.");
+        if (!file.at("size").is_number_unsigned()) throw std::runtime_error("Invalid extension size.");
+        FirefoxStoreFile result { file.at("url").get<std::string>(), addon.at("guid").get<std::string>(),
+            file.at("hash").get<std::string>(), file.at("size").get<uint64_t>() };
+        constexpr std::string_view prefix = "https://addons.mozilla.org/firefox/downloads/file/";
+        if (result.url.compare(0, prefix.size(), prefix) || result.url.size() == prefix.size()
+            || std::any_of(result.url.begin(), result.url.end(), [](unsigned char c) { return c <= 32 || c == 127 || c == '\\'; }))
+            throw std::runtime_error("Mozilla returned an unexpected package address.");
+        if (result.identifier.empty() || result.hash.size() != 71 || result.hash.compare(0, 7, "sha256:")
+            || result.hash.find_first_not_of("0123456789abcdef", 7) != std::string::npos
+            || !result.size || result.size > 128 * 1024 * 1024)
+            throw std::runtime_error("Mozilla returned invalid package verification data.");
+        return result;
+    } catch (const nlohmann::json::exception&) {
+        throw std::runtime_error("Mozilla returned invalid extension metadata.");
+    }
+}
+
 std::string ChromePackageURL(const std::string& identifier)
 {
     return std::string("https://clients2.google.com/service/update2/crx?response=redirect&prodversion=") + kChromeStoreVersion

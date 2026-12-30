@@ -142,7 +142,34 @@ int main(int argc, char** argv)
         check(!refusedBase(0) && fs::exists(folder / "manifest.json"), "unpack a complete ZIP");
         check(refusedBase(0), "never overwrite a previous review folder");
 #ifdef SUMMIT_STORE_VERIFIER
+        InstalledExtension previous;
+        previous.identifier = "a@example.org";
+        previous.version = "2.10";
+        previous.source = "firefox";
+        previous.enabled = false;
+        auto accepts = [&](std::string id, std::string source, std::string version) {
+            InstalledExtension next;
+            next.identifier = id;
+            next.source = source;
+            next.version = version;
+            next.enabled = true;
+            try { PrepareStoreReplacement(next, previous); }
+            catch (const std::runtime_error&) { return false; }
+            check(!next.enabled, "updating a disabled extension leaves it disabled");
+            return true;
+        };
+        check(accepts(previous.identifier, "firefox", "2.11"), "accept a newer release");
+        check(!accepts(previous.identifier, "firefox", "2.9") && !accepts(previous.identifier, "firefox", "2.10.0"),
+            "no downgrade or reinstall");
+        check(!accepts(previous.identifier, "chrome", "3") && !accepts("b@example.org", "firefox", "3"),
+            "an update cannot switch extension or store");
         const auto catalog = root / "catalog";
+        FirefoxStoreFile metadata { "", previous.identifier, "sha256:" + std::string(64, '0'), fs::file_size(fixtures / "stored.xpi") };
+        bool badDigest = false;
+        try { StageSignedExtension(catalog, fixtures / "stored.xpi", "firefox", previous.identifier, nullptr, &metadata); }
+        catch (const std::runtime_error& error) { badDigest = std::string(error.what()).find("hash") != std::string::npos; }
+        check(badDigest && fs::is_empty(catalog / "packages"), "check Mozilla hash before unpacking");
+
         for (const char* package : { "package.zip", "package.crx", "stored.xpi", "safari.ipa" }) {
             bool rejected = false;
             try { StageSignedExtension(catalog, fixtures / package, "", ""); }

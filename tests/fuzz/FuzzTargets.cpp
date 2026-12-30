@@ -10,6 +10,7 @@
 #include "core/ExtensionBlocklist.h"
 #include "core/ExtensionPackage.h"
 #include "core/ExtensionUpdate.h"
+#include "core/ExtensionStore.h"
 #include "core/Favicon.h"
 #include "core/PrintPaper.h"
 #include "core/NetworkSettings.h"
@@ -135,6 +136,8 @@ void Updates(std::string_view input)
 {
     const std::string text(input);
     std::string error;
+    ParseExtensionStoreURL(input);
+    try { ParseFirefoxStoreFile(input); } catch (const std::runtime_error&) { }
     ParseRelease(text, error);
     ParseComparison(text, error);
     ParseChecksums(input);

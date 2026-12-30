@@ -552,7 +552,7 @@ private struct LibraryPanel: View {
                 switch panel {
                 case .extensions:
                     if #available(macOS 15.4, iOS 18.4, *) {
-                        ExtensionPanel(extensions: browser.extensions)
+                        ExtensionPanel(extensions: browser.extensions, page: browser.active.hidden ? "" : browser.active.address)
                     } else {
                         Text("Extensions require macOS 15.4 or iOS 18.4 or later.")
                     }

@@ -1,4 +1,5 @@
 #import "SummitBridge.h"
+#import "SummitFetch.h"
 #include "core/FilterListText.h"
 
 using namespace summit;
@@ -11,50 +12,6 @@ NSString *String(const std::string& value)
     return [NSString stringWithUTF8String:value.c_str()] ?: @"";
 }
 }
-
-// A separate session per fetch. Do not share any cookies, credentials or cache
-// with a tab, even for redirects. Enforce the size limit on decoded data.
-@interface SummitListRequest : NSObject <NSURLSessionDataDelegate>
-@property(nonatomic) NSMutableData *bytes;
-@property(nonatomic) NSHTTPURLResponse *response;
-@property(nonatomic) NSString *failure;
-@property(nonatomic) dispatch_semaphore_t finished;
-@end
-
-@implementation SummitListRequest
-- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task
-    willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request
-    completionHandler:(void (^)(NSURLRequest *))completion
-{
-    completion([request.URL.scheme.lowercaseString isEqual:@"https"] && !request.URL.user
-        && !request.URL.password ? request : nil);
-}
-- (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task
-    didReceiveResponse:(NSURLResponse *)response completionHandler:(void (^)(NSURLSessionResponseDisposition))completion
-{
-    if (![response isKindOfClass:NSHTTPURLResponse.class] || response.expectedContentLength > (int64_t)limit) {
-        self.failure = @"Invalid or oversized list";
-        completion(NSURLSessionResponseCancel);
-        return;
-    }
-    self.response = (NSHTTPURLResponse *)response;
-    completion(NSURLSessionResponseAllow);
-}
-- (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task didReceiveData:(NSData *)data
-{
-    if (data.length > limit - self.bytes.length) {
-        self.failure = @"List exceeds 32 MiB";
-        [task cancel];
-        return;
-    }
-    [self.bytes appendData:data];
-}
-- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error
-{
-    if (error && !self.failure) self.failure = error.localizedDescription;
-    dispatch_semaphore_signal(self.finished);
-}
-@end
 
 namespace {
 class FilterPlatform final : public ContentBlockerPlatform {
@@ -155,28 +112,11 @@ public:
                 error = "Filter list updates need an enabled HTTPS connection";
                 return {};
             }
-            auto config = NSURLSessionConfiguration.ephemeralSessionConfiguration;
-            config.HTTPCookieStorage = nil;
-            config.URLCredentialStorage = nil;
-            config.URLCache = nil;
-            config.timeoutIntervalForResource = 60;
-            auto delegate = [SummitListRequest new];
-            delegate.bytes = [NSMutableData data];
-            delegate.finished = dispatch_semaphore_create(0);
-            auto session = [NSURLSession sessionWithConfiguration:config delegate:delegate delegateQueue:nil];
             auto request = [NSMutableURLRequest requestWithURL:address];
             if (!etag.empty()) [request setValue:String(etag) forHTTPHeaderField:@"If-None-Match"];
             if (!modified.empty()) [request setValue:String(modified) forHTTPHeaderField:@"If-Modified-Since"];
-            [[session dataTaskWithRequest:request] resume];
-            // This is the service's worker, never the UI thread.
-            while (dispatch_semaphore_wait(delegate.finished, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 4))) {
-                if (stopping || !online) {
-                    [session invalidateAndCancel];
-                    error = "Updates stopped";
-                    return {};
-                }
-            }
-            [session finishTasksAndInvalidate];
+            auto stop = &stopping;
+            auto delegate = [SummitFetch fetch:request limit:limit file:nil stopping:^BOOL { return *stop || !online; }];
             if (delegate.failure) { error = delegate.failure.UTF8String; return {}; }
             Download result;
             result.status = delegate.response.statusCode;

@@ -1,5 +1,6 @@
 #pragma once
 #include <nlohmann/json.hpp>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -21,6 +22,13 @@ std::optional<ExtensionStoreItem> ParseExtensionStoreURL(std::string_view);
 inline constexpr const char* kChromeStoreVersion = "140.0";
 // The address of an item's current package.
 std::string ChromePackageURL(const std::string& identifier);
+struct FirefoxStoreFile {
+    std::string url, identifier, hash;
+    uint64_t size;
+};
+// Validate Mozilla's metadata before fetching a signed package. Throws on
+// unavailable add-ons, malformed fields or an unexpected download origin.
+FirefoxStoreFile ParseFirefoxStoreFile(std::string_view);
 // The text of one of Mozilla's translated fields (a string, or one per
 // language with "_default" naming the add-on's own language).
 std::string FirefoxTranslatedText(const nlohmann::json& field);

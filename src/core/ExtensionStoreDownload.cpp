@@ -138,20 +138,11 @@ std::unique_ptr<StagedExtensionPackage> DownloadStoreExtension(const ExtensionSt
         if (item.store == ExtensionStoreItem::Store::Firefox) {
             Transfer metadata { cancelled, nullptr, {}, 0, 2 * 1024 * 1024 };
             Get(item.requestURL, metadata);
-            const auto addon = nlohmann::json::parse(metadata.text);
-            if (addon.at("type") != "extension" || addon.value("is_disabled", false))
-                throw std::runtime_error("This store item is not an available browser extension.");
-            const auto& file = addon.at("current_version").at("file");
-            if (file.at("status") != "public") throw std::runtime_error("This extension version is not publicly available.");
-            packageURL = file.at("url").get<std::string>();
-            constexpr std::string_view prefix = "https://addons.mozilla.org/firefox/downloads/file/";
-            if (packageURL.compare(0, prefix.size(), prefix) != 0)
-                throw std::runtime_error("Mozilla returned an unexpected package address.");
-            expectedIdentity = addon.at("guid").get<std::string>();
-            hash = file.at("hash").get<std::string>();
-            expectedSize = file.at("size").get<uint64_t>();
-            if (hash.size() != 71 || hash.compare(0, 7, "sha256:") != 0 || !expectedSize || expectedSize > 128 * 1024 * 1024)
-                throw std::runtime_error("Mozilla returned invalid package verification data.");
+            const auto file = ParseFirefoxStoreFile(metadata.text);
+            packageURL = file.url;
+            expectedIdentity = file.identifier;
+            hash = file.hash;
+            expectedSize = file.size;
         } else expectedIdentity = item.identifier;
         std::filesystem::create_directories(temporaryRoot);
         TemporaryDirectory temporary { NewDirectory(temporaryRoot) };

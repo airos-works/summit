@@ -49,6 +49,40 @@ extension Browser {
         try Data(manifest.utf8).write(to: url.appending(path: "manifest.json"))
         guard let directory = core.extensionDirectory else { throw CocoaError(.fileWriteNoPermission) }
         await extensions.restore()
+        let unsigned = smokeProfileURL.appending(path: "unsigned.xpi")
+        try Data(manifest.utf8).write(to: unsigned)
+        await extensions.inspect(unsigned)
+        guard extensions.pending == nil, extensions.error != nil, extensions.records.isEmpty else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        await extensions.reviewStore("https://example.com/fake-extension")
+        guard extensions.pending == nil, extensions.error != nil, extensions.records.isEmpty else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        if CommandLine.arguments.contains("--test-stores") {
+            let chrome = "eimadpbcbfnmbkopoojfekhnkhdbieeh"
+            for (page, id) in [("https://chromewebstore.google.com/detail/" + chrome, chrome),
+                               ("https://addons.mozilla.org/firefox/addon/darkreader/", "addon@darkreader.org")] {
+                await extensions.reviewStore(page)
+                guard let review = extensions.pending, review.id == id, !review.record.version.isEmpty,
+                      review.record.version == review.context.webExtension.version,
+                      review.record.fingerprint == review.digest, extensions.loaded.isEmpty,
+                      try SummitExtension.installed(directory).isEmpty else {
+                    print(extensions.error ?? "Store review mismatch")
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                print("Reviewed \(id) \(review.record.version) without installation")
+                extensions.pending = nil
+            }
+            print("Signed extension reviews passed")
+        }
+        await extensions.inspect(url)
+        guard let staged = extensions.pending?.record.folder else { throw CocoaError(.fileReadUnknown) }
+        try Data("changed".utf8).write(to: staged.appending(path: "unexpected.js"))
+        await extensions.allow()
+        guard extensions.error != nil, extensions.loaded.isEmpty, try SummitExtension.installed(directory).isEmpty else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
         await extensions.inspect(url)
         await extensions.allow()
         guard let entry = extensions.loaded.first else {

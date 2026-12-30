@@ -167,11 +167,23 @@ closes. On HTTPS
 pages, Settings stores camera and microphone choices for the exact origin.
 Private tabs keep saved refusals and always ask before granting access.
 
-On macOS 15.4 and iOS 18.4 or newer, choose **Extensions** to install an
-unpacked developer extension. Summit stages its own copy and presents
-WebKit's requested permissions and site patterns. Enabling or restoring it
-checks the files and requested grants against the shared extension catalog.
-Disable or remove it in the same panel. Only regular tabs are exposed.
+On macOS 15.4 or iOS 18.4 and newer, open an extension's detail page in
+a regular tab on the Chrome Web Store or Firefox Add-ons. Choose
+**Extensions → Download for Review**. You can also paste the detail URL
+or choose a signed CRX3 or XPI file. Summit uses an isolated session and
+checks the package with the verifier from the pinned engine patch.
+The iOS build compiles that verifier without building WebKit. A developer
+folder is unsigned and gets its own local identifier.
+
+Review the name, version, source, permissions and site access before
+approving. Only regular tabs are exposed. Cancel discards the staged
+copy. Reopening an installed extension checks its files and requested
+grants against the shared catalog. **Check for Update** downloads the
+store's current package. Only a newer release with the original store
+and identity can proceed to approval. Updating a disabled extension
+keeps it disabled. Reload open pages after changes. Support depends on
+the APIs implemented by the device's WebKit. A verified signature does
+not establish that an extension is safe or compatible.
 
 In a regular tab, open **Settings → Sync and Tabs from Other Devices**
 to create or join an [encrypted Summit vault](sync.md). The Apple apps use
@@ -212,7 +224,12 @@ tab and survives closing it. It saves and reopens an offline PDF
 after closing its tab and checks that private capture is refused. It downloads a displayable
 HTML attachment and checks that the file stays on disk without an entry
 in regular download history. It also installs, restores,
-modifies and removes a temporary extension. When a WebGPU adapter is
+modifies and removes a temporary extension. It rejects unsigned archives,
+unexpected store URLs and changes between review and approval. The
+optional `--stores` flag contacts both live stores, verifies their Dark
+Reader packages, compares WebKit's version to the manifest and cancels
+both reviews without installing or running the packages. This requires
+WebKit extension support. When a WebGPU adapter is
 available the test renders and reads back a texture. A missing engine or
 failed check fails the job. Add `--filters` to exercise the shared update
 service with local data and no network downloads. Add `--sync` to run
@@ -254,8 +271,8 @@ checks playback through one service on one Mac. It does not establish
 sustained 4K playback, identify the key system in use, or cover other
 services, external displays or iOS.
 
-Full feature parity is outstanding, including store extension installation,
-extension updates and full extension API coverage,
+Full feature parity is outstanding, including automatic extension and
+blocklist updates, full extension API coverage,
 Summit passkeys, VPN and Tor, and distribution packaging. The optional network process disk
 bytecode cache currently uses Unix descriptor IPC, unavailable on Cocoa's
 Mach transport. The Mac engine leaves that optional cache disconnected.

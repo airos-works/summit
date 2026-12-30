@@ -54,7 +54,7 @@ list(APPEND resources
     ../resources/reader/NOTICE-Readability)
 
 set_source_files_properties(${resources} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
-add_executable(SummitBrowser MACOSX_BUNDLE ../src/ui/PageScripts.cpp SummitFilters.mm SummitCore.mm SummitCore.h SummitApp.swift ${interface} ${resources})
+add_executable(SummitBrowser MACOSX_BUNDLE ../src/ui/PageScripts.cpp SummitFilters.mm SummitFetch.mm SummitCore.mm SummitCore.h SummitApp.swift ${interface} ${resources})
 target_link_libraries(SummitBrowser PRIVATE summit_store_verifier "-framework Foundation" "-lc++")
 if(sync_sdk STREQUAL "macosx")
     set_property(TARGET SummitBrowser APPEND PROPERTY LINK_DEPENDS "${sync_transport}")

@@ -10,6 +10,11 @@ int main()
         auto path = summit::MakeTestFolder("summit-apple");
         CHECK(!path.empty());
         NSURL *folder = [NSURL fileURLWithPath:@(path.c_str()) isDirectory:YES];
+        CHECK([SummitExtension isStorePage:@"https://addons.mozilla.org/firefox/addon/test/"]);
+        CHECK(![SummitExtension isStorePage:@"https://example.org/firefox/addon/test/"]);
+        NSError *storeError = nil;
+        CHECK(![SummitExtension reviewStore:@"https://example.org/" root:folder replacing:nil error:&storeError]);
+        CHECK(storeError && [SummitExtension installed:folder error:nil].count == 0);
         SummitPage *page = [[SummitPage alloc] initWithAddress:@"https://example.org/ridge" title:@"Summit Ridge"];
         SummitPage *second = [[SummitPage alloc] initWithAddress:@"https://example.com/" title:@"Two"];
         @autoreleasepool {
