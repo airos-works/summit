@@ -14,17 +14,30 @@ canvas { display: block; width: 193px; height: 101px; }
 <script>
 // Keep older frames alive while the canvas is presented, resized and
 // reconfigured. Repeat with a worker or with synchronous reads.
-async function draw(options, page) {
+async function draw(options, page, transferred) {
     const result = { checks: 0, images: 0, lost: 0, errors: [] };
     const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
-    const adapter = await navigator.gpu.requestAdapter();
-    if (!adapter)
-        throw new Error('No WebGPU adapter');
-    const device = await adapter.requestDevice();
-    device.addEventListener('uncapturederror', event => result.errors.push(event.error.message));
-    device.lost.then(() => ++result.lost);
-    const canvas = page ? document.querySelector('canvas') : new OffscreenCanvas(193, 101);
-    const context = canvas.getContext('webgpu');
+    const canvas = transferred || (page ? document.querySelector('canvas') : new OffscreenCanvas(193, 101));
+    let device, context, gl;
+    if (options.gl) {
+        gl = canvas.getContext(options.webgl1 ? 'webgl' : 'webgl2', {
+            preserveDrawingBuffer: true, premultipliedAlpha: !options.straight, alpha: !options.opaque
+        });
+        if (!gl)
+            throw new Error('No WebGL context');
+        canvas.addEventListener('webglcontextlost', event => {
+            event.preventDefault();
+            ++result.lost;
+        });
+    } else {
+        const adapter = await navigator.gpu.requestAdapter();
+        if (!adapter)
+            throw new Error('No WebGPU adapter');
+        device = await adapter.requestDevice();
+        device.addEventListener('uncapturederror', event => result.errors.push(event.error.message));
+        device.lost.then(() => ++result.lost);
+        context = canvas.getContext('webgpu');
+    }
     const sample = new OffscreenCanvas(3, 3).getContext('2d', { willReadFrequently: true });
     const retained = [];
     function check(source, color, id) {
@@ -42,17 +55,25 @@ async function draw(options, page) {
         const format = ['bgra8unorm', 'rgba8unorm', 'rgba16float'][batch % 3];
         canvas.width = batch < 3 ? 193 : 257;
         canvas.height = batch < 3 ? 101 : 127;
-        context.configure({ device, format, alphaMode: batch % 2 ? 'opaque' : 'premultiplied' });
+        if (context)
+            context.configure({ device, format, alphaMode: batch % 2 ? 'opaque' : 'premultiplied' });
         for (let n = 0; n < 12; ++n) {
             const id = 12 * batch + n;
             const color = [(id * 43 + 21) % 256, (id * 37 + 61) % 256, (id * 89 + 82) % 256, 255];
-            const encoder = device.createCommandEncoder();
-            encoder.beginRenderPass({ colorAttachments: [{
-                view: context.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store',
-                clearValue: color.map(value => value / 255)
-            }] }).end();
-            device.queue.submit([encoder.finish()]);
-            if (page && !options.immediate) {
+            if (gl) {
+                gl.clearColor(...color.map(value => value / 255));
+                gl.clear(gl.COLOR_BUFFER_BIT);
+                if (gl.getError() !== gl.NO_ERROR)
+                    throw new Error('Failed to draw WebGL frame ' + id);
+            } else {
+                const encoder = device.createCommandEncoder();
+                encoder.beginRenderPass({ colorAttachments: [{
+                    view: context.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store',
+                    clearValue: color.map(value => value / 255)
+                }] }).end();
+                device.queue.submit([encoder.finish()]);
+            }
+            if ((page || transferred) && !options.immediate) {
                 await frame();
                 await frame();
             }
@@ -63,7 +84,8 @@ async function draw(options, page) {
                 ++result.images;
             }
         }
-        context.unconfigure();
+        if (context)
+            context.unconfigure();
     }
     if (page && options.hold) {
         const button = document.querySelector('button');
@@ -92,8 +114,10 @@ function done(result) {
     document.title = result.checks === 810 && result.images === 18 && !result.errors.length ? 'PASS' : 'FAIL';
 }
 const params = new URLSearchParams(location.search);
+const options = Object.fromEntries(['gl', 'webgl1', 'straight', 'opaque', 'hold', 'immediate'].map(key => [key, params.has(key)]));
 if (params.has('worker')) {
-    const script = '(' + draw.toString() + ')({}, false).then(result => postMessage(result), error => postMessage({ errors: [String(error)] }))';
+    const script = `onmessage = ({data}) => (${draw.toString()})(data.options, false, data.canvas)
+        .then(result => postMessage(result), error => postMessage({ errors: [String(error)] }))`;
     const url = URL.createObjectURL(new Blob([script], { type: 'text/javascript' }));
     const worker = new Worker(url);
     worker.onmessage = event => {
@@ -102,7 +126,9 @@ if (params.has('worker')) {
         URL.revokeObjectURL(url);
     };
     worker.onerror = event => done({ errors: [event.message] });
+    const canvas = options.gl ? document.querySelector('canvas').transferControlToOffscreen() : null;
+    worker.postMessage({ options, canvas }, canvas ? [canvas] : []);
 } else
-    draw({ hold: params.has('hold'), immediate: params.has('immediate') }, true)
+    draw(options, true)
         .then(done, error => done({ errors: [String(error)] }));
 </script>

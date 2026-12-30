@@ -1,6 +1,6 @@
 // Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
 #include "config.h"
-#include "WebGPUDisplayBitmapsSummit.h"
+#include "CanvasDisplayBitmapsSummit.h"
 
 #include <array>
 #include <atomic>
@@ -24,7 +24,7 @@ struct Bitmap : public std::enable_shared_from_this<Bitmap> {
     size_t bytes;
 };
 
-using History = WebKit::WebGPUDisplayBitmapsSummit<std::shared_ptr<Bitmap>>;
+using History = WebKit::CanvasDisplayBitmapsSummit<std::shared_ptr<Bitmap>>;
 
 bool retirement()
 {
@@ -54,6 +54,28 @@ bool retirement()
         return false;
     history.clear();
     return !history.takeReleased().bitmap && released.bitmap->hasOneRef();
+}
+
+bool matchingReleases()
+{
+    // An offer from the other process cannot release a newer frame or
+    // a frame still in use by the compositor on this side.
+    History history;
+    for (unsigned i = 1; i <= 3; ++i) {
+        if (!history.remember(i, std::make_shared<Bitmap>()))
+            return false;
+    }
+    if (history.takeIfReleased(2) || history.takeIfReleased(1))
+        return false;
+    auto held = std::make_shared<Bitmap>();
+    if (!history.remember(4, held) || !history.takeIfReleased(2) || history.takeIfReleased(2))
+        return false;
+    if (!history.remember(5, std::make_shared<Bitmap>()) || history.takeIfReleased(0) || history.takeIfReleased(3))
+        return false;
+    if (!history.remember(6, std::make_shared<Bitmap>()) || history.takeIfReleased(4))
+        return false;
+    held.reset();
+    return !history.takeIfReleased(4);
 }
 
 bool interruptions()
@@ -150,8 +172,8 @@ bool concurrentCapacity()
 
 int main()
 {
-    if (retirement() && interruptions() && capacity() && concurrentCapacity())
+    if (retirement() && matchingReleases() && interruptions() && capacity() && concurrentCapacity())
         return 0;
-    std::fprintf(stderr, "WebGPU display bitmap retirement or budget failed\n");
+    std::fprintf(stderr, "Canvas display bitmap retirement or budget failed\n");
     return 1;
 }

@@ -79346,7 +79346,7 @@ index 694cea06728318f308c8df8f697cba557e8f8ff9..78d7682da3fc94da6f95b5391667444d
      // Keep the worker pool as last member to ensure it's destroyed first.
      const Ref<WorkerPool> m_paintingWorkerPool;
 diff --git a/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.cpp b/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.cpp
-index 15e8fa0cbc2323fc1b889e81f64f7e58277c4d77..807fd23f291e1d7ee611b6a252725a69e55d0c58 100644
+index 15e8fa0cbc2323fc1b889e81f64f7e58277c4d77..9c9b4890d493fd717e4ad924d7363bd62c0a6b4b 100644
 --- a/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.cpp
 +++ b/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.cpp
 @@ -32,6 +32,23 @@
@@ -79501,7 +79501,7 @@ index 15e8fa0cbc2323fc1b889e81f64f7e58277c4d77..807fd23f291e1d7ee611b6a252725a69
      auto& displayBuffer = this->displayBuffer();
      if (!displayBuffer)
          return;
-@@ -231,11 +314,213 @@ void GraphicsContextGLCoordinated::prepareForDisplay()
+@@ -231,11 +314,217 @@ void GraphicsContextGLCoordinated::prepareForDisplay()
      buffer = CoordinatedPlatformLayerBufferRGB::create(displayBuffer.textureWrapper()->id(), fboSize, flags, WTF::move(fence));
  #else
      auto alphaMode = contextAttributes().alpha ? CoordinatedPlatformLayerBuffer::AlphaMode::Premultiplied : CoordinatedPlatformLayerBuffer::AlphaMode::Opaque;
@@ -79652,11 +79652,11 @@ index 15e8fa0cbc2323fc1b889e81f64f7e58277c4d77..807fd23f291e1d7ee611b6a252725a69
 +// Readback gives us bottom-up RGBA bytes. Convert to Skia's shared
 +// bitmap and turn it upright in the same pass, leaving other formats
 +// to the usual NativeImage conversion (#475).
-+RefPtr<ShareableBitmap> GraphicsContextGLCoordinated::displayBufferToBitmapSummit()
++RefPtr<ShareableBitmap> GraphicsContextGLCoordinated::displayBufferToBitmapSummit(RefPtr<ShareableBitmap>&& released)
 +{
 +    if (!displayBuffer())
 +        return nullptr;
-+    return bitmapForTextureSummit(displayBuffer().texture());
++    return bitmapForTextureSummit(displayBuffer().texture(), WTF::move(released));
 +}
 +
 +#if USE(TEXTURE_MAPPER) && USE(LIBEPOXY)
@@ -79676,7 +79676,7 @@ index 15e8fa0cbc2323fc1b889e81f64f7e58277c4d77..807fd23f291e1d7ee611b6a252725a69
 +}
 +#endif
 +
-+RefPtr<ShareableBitmap> GraphicsContextGLCoordinated::bitmapForTextureSummit(GCGLuint texture)
++RefPtr<ShareableBitmap> GraphicsContextGLCoordinated::bitmapForTextureSummit(GCGLuint texture, RefPtr<ShareableBitmap>&& released)
 +{
 +    if constexpr (std::endian::native != std::endian::little || kN32_SkColorType != kBGRA_8888_SkColorType)
 +        return nullptr;
@@ -79687,7 +79687,11 @@ index 15e8fa0cbc2323fc1b889e81f64f7e58277c4d77..807fd23f291e1d7ee611b6a252725a69
 +    if (!source || source->size().isEmpty())
 +        return nullptr;
 +    auto size = source->size();
-+    RefPtr bitmap = ShareableBitmap::create({ size });
++    RefPtr<ShareableBitmap> bitmap;
++    if (released && released->size() == size && released->hasOneRef())
++        bitmap = WTF::move(released);
++    else
++        bitmap = ShareableBitmap::create({ size });
 +    if (!bitmap)
 +        return nullptr;
 +    const size_t width = size.width();
@@ -79716,7 +79720,7 @@ index 15e8fa0cbc2323fc1b889e81f64f7e58277c4d77..807fd23f291e1d7ee611b6a252725a69
  {
      auto& displayBuffer = this->displayBuffer();
 diff --git a/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.h b/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.h
-index 3e5df642e31d76e2440cdda84a7b04dafabf1674..7d58bd47f3d3e4530cf52dcdb047cbbe8f6d0d36 100644
+index 3e5df642e31d76e2440cdda84a7b04dafabf1674..daa1fefdef32a735ead9fabf2047ae2271006736 100644
 --- a/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.h
 +++ b/Source/WebCore/platform/graphics/coordinated/GraphicsContextGLCoordinated.h
 @@ -28,17 +28,97 @@
@@ -79791,7 +79795,7 @@ index 3e5df642e31d76e2440cdda84a7b04dafabf1674..7d58bd47f3d3e4530cf52dcdb047cbbe
 +    WEBCORE_EXPORT static void noticeLostContextsSummit();
 +#endif
 +#if USE(SUMMIT) && USE(SKIA) && ENABLE(GPU_PROCESS) && !USE(GBM) && !OS(ANDROID)
-+    WEBCORE_EXPORT RefPtr<ShareableBitmap> displayBufferToBitmapSummit();
++    WEBCORE_EXPORT RefPtr<ShareableBitmap> displayBufferToBitmapSummit(RefPtr<ShareableBitmap>&&);
 +#if USE(TEXTURE_MAPPER) && USE(LIBEPOXY)
 +    WEBCORE_EXPORT Function<RefPtr<ShareableBitmap>()> holdDisplayBufferSummit();
 +#endif
@@ -79822,7 +79826,7 @@ index 3e5df642e31d76e2440cdda84a7b04dafabf1674..7d58bd47f3d3e4530cf52dcdb047cbbe
      RefPtr<PixelBuffer> readCompositedResults() override;
  
 +#if USE(SUMMIT) && USE(SKIA) && ENABLE(GPU_PROCESS) && !USE(GBM) && !OS(ANDROID)
-+    RefPtr<ShareableBitmap> bitmapForTextureSummit(GCGLuint);
++    RefPtr<ShareableBitmap> bitmapForTextureSummit(GCGLuint, RefPtr<ShareableBitmap>&& = nullptr);
 +#endif
      GCGLuint setupCurrentTexture() const;
      void freeDrawingBuffers();
@@ -182717,7 +182721,7 @@ index 0000000000000000000000000000000000000000..ffffc3e626fe4618908848bf75e64e45
 +
 +#endif
 diff --git a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.cpp b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.cpp
-index 100570798d1116a04c0111d7de8f2c9a5dfde9fe..f1ebd6538e6181dcf035b52e30f9f8b39473517e 100644
+index 100570798d1116a04c0111d7de8f2c9a5dfde9fe..9bb89a058605cf9257e475fdae1e6a845391a2c3 100644
 --- a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.cpp
 +++ b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.cpp
 @@ -41,6 +41,17 @@
@@ -182908,10 +182912,13 @@ index 100570798d1116a04c0111d7de8f2c9a5dfde9fe..f1ebd6538e6181dcf035b52e30f9f8b3
  }
  
  void RemoteGraphicsContextGL::didReceiveInvalidMessage(IPC::StreamServerConnection&, IPC::MessageName messageName, const Vector<uint32_t>&)
-@@ -240,13 +370,185 @@ void RemoteGraphicsContextGL::updateMemoryCost()
+@@ -240,13 +370,226 @@ void RemoteGraphicsContextGL::updateMemoryCost()
  void RemoteGraphicsContextGL::reshape(int32_t width, int32_t height)
  {
      assertIsCurrent(workQueue());
++#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && !USE(GBM) && !OS(ANDROID)
++    m_displayBitmapsSummit.clear();
++#endif
 +#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && USE(SKIA) && USE(LIBEPOXY) && !USE(GBM) && !OS(ANDROID)
 +    snapshotWorkerDisplaysSummit(m_webProcessIDSummit, m_identifier.toUInt64());
 +#endif
@@ -182923,7 +182930,7 @@ index 100570798d1116a04c0111d7de8f2c9a5dfde9fe..f1ebd6538e6181dcf035b52e30f9f8b3
  
 -#if !PLATFORM(COCOA) && !USE(GRAPHICS_LAYER_WC) && !USE(GBM)
 +#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && !USE(GBM)
-+static RefPtr<ShareableBitmap> copyDisplayBitmapSummit(GraphicsContextGLCoordinated& context)
++static RefPtr<ShareableBitmap> copyDisplayBitmapSummit(GraphicsContextGLCoordinated& context, [[maybe_unused]] RefPtr<ShareableBitmap>&& released = nullptr, [[maybe_unused]] bool* direct = nullptr)
 +{
 +#if OS(ANDROID)
 +    if (RefPtr bitmap = context.displayBufferToBitmapAndroid())
@@ -182934,7 +182941,9 @@ index 100570798d1116a04c0111d7de8f2c9a5dfde9fe..f1ebd6538e6181dcf035b52e30f9f8b3
 +        return !value || std::strcmp(value, "0");
 +    }();
 +    if (readIntoBitmap) {
-+        if (RefPtr bitmap = context.displayBufferToBitmapSummit()) {
++        if (RefPtr bitmap = context.displayBufferToBitmapSummit(WTF::move(released))) {
++            if (direct)
++                *direct = true;
 +            static const bool trace = std::getenv("SUMMIT_GPU_DISPLAY_TRACE");
 +            if (trace) {
 +                static std::once_flag once;
@@ -182980,20 +182989,20 @@ index 100570798d1116a04c0111d7de8f2c9a5dfde9fe..f1ebd6538e6181dcf035b52e30f9f8b3
 +#else
 +// Workers consume the frame immediately. Return pixels or a retained
 +// version that the page can read even after the worker has advanced.
-+void RemoteGraphicsContextGL::prepareForDisplay(bool present, CompletionHandler<void(std::optional<ShareableBitmap::Handle>&&, uint64_t)>&& completionHandler)
++void RemoteGraphicsContextGL::prepareForDisplay(bool present, uint64_t releasedVersion, CompletionHandler<void(std::optional<ShareableBitmap::Handle>&&, uint64_t, bool)>&& completionHandler)
 +{
-+    prepareFrameSummit(present, false, WTF::move(completionHandler));
++    prepareFrameSummit(present, false, releasedVersion, WTF::move(completionHandler));
 +}
 +
 +// The page's frames, versioned: a compositor in the GPU process takes them
 +// from here by context and version (#475 step 4), without their pixels going
 +// to the web process and back.
-+void RemoteGraphicsContextGL::prepareForDisplayAsync(bool present, CompletionHandler<void(std::optional<ShareableBitmap::Handle>&&, uint64_t)>&& completionHandler)
++void RemoteGraphicsContextGL::prepareForDisplayAsync(bool present, uint64_t releasedVersion, CompletionHandler<void(std::optional<ShareableBitmap::Handle>&&, uint64_t, bool)>&& completionHandler)
 +{
-+    prepareFrameSummit(present, true, WTF::move(completionHandler));
++    prepareFrameSummit(present, true, releasedVersion, WTF::move(completionHandler));
 +}
 +
-+void RemoteGraphicsContextGL::prepareFrameSummit(bool present, [[maybe_unused]] bool allowTextureOnly, CompletionHandler<void(std::optional<ShareableBitmap::Handle>&&, uint64_t)>&& completionHandler)
++void RemoteGraphicsContextGL::prepareFrameSummit(bool present, [[maybe_unused]] bool allowTextureOnly, uint64_t releasedVersion, CompletionHandler<void(std::optional<ShareableBitmap::Handle>&&, uint64_t, bool)>&& completionHandler)
 +{
 +    assertIsCurrent(workQueue());
 +    Ref context = *m_context;
@@ -183001,8 +183010,8 @@ index 100570798d1116a04c0111d7de8f2c9a5dfde9fe..f1ebd6538e6181dcf035b52e30f9f8b3
 +        // One recovery copy when an animation stops. Do not present the
 +        // next drawing buffer or advance the version.
 +        if (RefPtr bitmap = copyDisplayBitmapSummit(context.get()))
-+            return completionHandler(bitmap->createReadOnlyHandle(), m_displayVersionSummit);
-+        return completionHandler(std::nullopt, 0);
++            return completionHandler(bitmap->createReadOnlyHandle(), m_displayVersionSummit, false);
++        return completionHandler(std::nullopt, 0, false);
 +    }
 +    context->prepareForDisplay();
 +#if PLATFORM(HAIKU) && USE(TEXTURE_MAPPER)
@@ -183040,7 +183049,7 @@ index 100570798d1116a04c0111d7de8f2c9a5dfde9fe..f1ebd6538e6181dcf035b52e30f9f8b3
 +        if (!image->fenceWrites())
 +            context->finish();
 +        if (context->isContextLost())
-+            return completionHandler(std::nullopt, 0);
++            return completionHandler(std::nullopt, 0, false);
 +        bool canShow = !worker;
 +#if USE(SKIA)
 +        Function<RefPtr<ShareableBitmap>()> reader;
@@ -183067,17 +183076,45 @@ index 100570798d1116a04c0111d7de8f2c9a5dfde9fe..f1ebd6538e6181dcf035b52e30f9f8b3
 +                if (const char* trace = std::getenv("SUMMIT_GPU_DISPLAY_TRACE"); trace && !std::strcmp(trace, "1"))
 +                    WTFLogAlways("Summit WebGL: presented a texture without readback");
 +            });
-+            return completionHandler(std::nullopt, ++m_displayVersionSummit);
++            m_displayBitmapsSummit.clear();
++            return completionHandler(std::nullopt, ++m_displayVersionSummit, false);
 +        }
 +    }
 +#endif
 +#endif
-+    RefPtr bitmap = copyDisplayBitmapSummit(context.get());
-+    if (!bitmap)
-+        return completionHandler(std::nullopt, 0);
-+    auto handle = bitmap->createReadOnlyHandle();
-+    if (!handle)
-+        return completionHandler(std::nullopt, 0);
++    static const bool reuse = [] {
++        const char* setting = std::getenv("SUMMIT_WEBGL_REUSE_BITMAP");
++        return setting && !std::strcmp(setting, "1");
++    }();
++    // Only reuse the direct copy. A fallback can have different colour
++    // or alpha settings. Both processes must have released this version.
++    RefPtr released = reuse ? m_displayBitmapsSummit.takeIfReleased(releasedVersion) : nullptr;
++    auto* offered = released.get();
++    bool direct = false;
++    RefPtr bitmap = copyDisplayBitmapSummit(context.get(), WTF::move(released), &direct);
++    if (!bitmap) {
++        m_displayBitmapsSummit.clear();
++        return completionHandler(std::nullopt, 0, false);
++    }
++    RefPtr candidate = reuse && direct ? bitmap : nullptr;
++    static const bool reuseMapping = [] {
++        const char* value = std::getenv("SUMMIT_WEBGL_REUSE_MAPPING");
++        return !value || std::strcmp(value, "0");
++    }();
++    bool knownMapping = false;
++    if (candidate && offered == candidate.get()) {
++        knownMapping = reuseMapping;
++        static std::once_flag once;
++        std::call_once(once, [] {
++            if (const char* value = std::getenv("SUMMIT_GPU_DISPLAY_TRACE"); value && !std::strcmp(value, "1"))
++                WTFLogAlways("Summit WebGL: reused a released display bitmap");
++        });
++    }
++    auto handle = knownMapping ? std::nullopt : bitmap->createReadOnlyHandle();
++    if (!handle && !knownMapping) {
++        m_displayBitmapsSummit.clear();
++        return completionHandler(std::nullopt, 0, false);
++    }
 +    uint64_t version = 0;
 +#if PLATFORM(HAIKU) && USE(TEXTURE_MAPPER)
 +    if (RemoteCompositorHaiku::addDisplay(RemoteCompositorHaiku::DisplaySource::WebGL, m_webProcessIDSummit, m_identifier.toUInt64(), m_displayVersionSummit + 1, WTF::move(bitmap), WTF::move(image))) {
@@ -183088,14 +183125,22 @@ index 100570798d1116a04c0111d7de8f2c9a5dfde9fe..f1ebd6538e6181dcf035b52e30f9f8b3
 +#endif
 +    }
 +#endif
-+    completionHandler(WTF::move(handle), version);
++    bool reusable = m_displayBitmapsSummit.remember(version, candidate);
++    // Without a new handle the reply must identify a reusable bitmap.
++    // A version alone means a texture in the compositor.
++    if (knownMapping && !reusable) {
++        handle = candidate->createReadOnlyHandle();
++        if (!handle)
++            version = 0;
++    }
++    completionHandler(WTF::move(handle), version, reusable);
 +}
 +#endif
 +#elif !PLATFORM(COCOA) && !USE(GRAPHICS_LAYER_WC) && !USE(GBM)
  void RemoteGraphicsContextGL::prepareForDisplay(CompletionHandler<void()>&& completionHandler)
  {
      assertIsCurrent(workQueue());
-@@ -258,7 +560,16 @@ void RemoteGraphicsContextGL::prepareForDisplay(CompletionHandler<void()>&& comp
+@@ -258,7 +601,16 @@ void RemoteGraphicsContextGL::prepareForDisplay(CompletionHandler<void()>&& comp
  void RemoteGraphicsContextGL::getErrors(CompletionHandler<void(GCGLErrorCodeSet)>&& completionHandler)
  {
      assertIsCurrent(workQueue());
@@ -183112,7 +183157,7 @@ index 100570798d1116a04c0111d7de8f2c9a5dfde9fe..f1ebd6538e6181dcf035b52e30f9f8b3
  }
  
  void RemoteGraphicsContextGL::ensureExtensionEnabled(GCGLExtension extension)
-@@ -525,6 +836,9 @@ void RemoteGraphicsContextGL::framebufferDiscard(uint32_t target, std::span<cons
+@@ -525,6 +877,9 @@ void RemoteGraphicsContextGL::framebufferDiscard(uint32_t target, std::span<cons
  void RemoteGraphicsContextGL::setDrawingBufferColorSpace(WebCore::ColorSpace&& colorSpace)
  {
      assertIsCurrent(workQueue());
@@ -183123,10 +183168,21 @@ index 100570798d1116a04c0111d7de8f2c9a5dfde9fe..f1ebd6538e6181dcf035b52e30f9f8b3
  }
  
 diff --git a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.h b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.h
-index 4b705294cee8fcd605b66cf9f59c94103febca86..d0428c9077cc687a7a1945f3ea9c742114a26442 100644
+index 4b705294cee8fcd605b66cf9f59c94103febca86..6a58bef041a1f833b380014ba248e9abf78e1cf7 100644
 --- a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.h
 +++ b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.h
-@@ -43,6 +43,9 @@
+@@ -31,6 +31,10 @@
+ #include "GPUConnectionToWebProcess.h"
+ #include "GPUProcess.h"
+ #include "RemoteGraphicsContextGLIdentifier.h"
++#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && !USE(GBM) && !OS(ANDROID)
++#include "CanvasDisplayBitmapsSummit.h"
++#include <WebCore/ShareableBitmap.h>
++#endif
+ #include "RemoteNativeImageIdentifier.h"
+ #include "RemoteRenderingBackend.h"
+ #include "RemoteSharedResourceCache.h"
+@@ -43,6 +47,9 @@
  #include <WebCore/PixelBuffer.h>
  #include <WebCore/ProcessIdentity.h>
  #include <WebCore/RenderingResourceIdentifier.h>
@@ -183136,7 +183192,7 @@ index 4b705294cee8fcd605b66cf9f59c94103febca86..d0428c9077cc687a7a1945f3ea9c7421
  #include <wtf/ThreadAssertions.h>
  #include <wtf/ThreadSafeWeakPtr.h>
  #include <wtf/WeakPtr.h>
-@@ -54,6 +57,10 @@
+@@ -54,6 +61,10 @@
  #include <WebCore/GraphicsContextGLGBM.h>
  #else
  #include <WebCore/GraphicsContextGLEGL.h>
@@ -183147,7 +183203,7 @@ index 4b705294cee8fcd605b66cf9f59c94103febca86..d0428c9077cc687a7a1945f3ea9c7421
  #endif
  
  #if PLATFORM(MAC)
-@@ -82,15 +89,41 @@ class RemoteVideoFrameObjectHeap;
+@@ -82,15 +93,41 @@ class RemoteVideoFrameObjectHeap;
  
  IPC::StreamConnectionWorkQueue& remoteGraphicsContextGLStreamWorkQueueSingleton();
  
@@ -183189,7 +183245,7 @@ index 4b705294cee8fcd605b66cf9f59c94103febca86..d0428c9077cc687a7a1945f3ea9c7421
  
      std::optional<SharedPreferencesForWebProcess> sharedPreferencesForWebProcess() const { return m_sharedPreferencesForWebProcess; }
  
-@@ -126,6 +159,19 @@ protected:
+@@ -126,6 +163,19 @@ protected:
      virtual void prepareForDisplay(CompletionHandler<void(std::optional<WCContentBufferIdentifier>)>&&) = 0;
  #elif USE(GBM)
      virtual void prepareForDisplay(Vector<uint64_t>&&, CompletionHandler<void(uint64_t, std::optional<WebCore::DMABufBuffer::Attributes>&&, UnixFileDescriptor&&, Vector<uint64_t>&&)>&&) = 0;
@@ -183202,14 +183258,14 @@ index 4b705294cee8fcd605b66cf9f59c94103febca86..d0428c9077cc687a7a1945f3ea9c7421
 +    void directFramesGoneSummit();
 +#else
 +    // The version names the frame to a compositor in the GPU process (#475 step 4).
-+    void prepareForDisplay(bool, CompletionHandler<void(std::optional<WebCore::ShareableBitmap::Handle>&&, uint64_t)>&&);
-+    void prepareForDisplayAsync(bool, CompletionHandler<void(std::optional<WebCore::ShareableBitmap::Handle>&&, uint64_t)>&&);
-+    void prepareFrameSummit(bool present, bool allowTextureOnly, CompletionHandler<void(std::optional<WebCore::ShareableBitmap::Handle>&&, uint64_t)>&&);
++    void prepareForDisplay(bool, uint64_t releasedVersion, CompletionHandler<void(std::optional<WebCore::ShareableBitmap::Handle>&&, uint64_t, bool)>&&);
++    void prepareForDisplayAsync(bool, uint64_t releasedVersion, CompletionHandler<void(std::optional<WebCore::ShareableBitmap::Handle>&&, uint64_t, bool)>&&);
++    void prepareFrameSummit(bool present, bool allowTextureOnly, uint64_t releasedVersion, CompletionHandler<void(std::optional<WebCore::ShareableBitmap::Handle>&&, uint64_t, bool)>&&);
 +#endif
  #else
      void prepareForDisplay(CompletionHandler<void()>&&);
  #endif
-@@ -165,6 +211,8 @@ protected:
+@@ -165,6 +215,8 @@ protected:
      using GCGLContext = WebCore::GraphicsContextGLCocoa;
  #elif USE(GBM)
      using GCGLContext = WebCore::GraphicsContextGLGBM;
@@ -183218,7 +183274,7 @@ index 4b705294cee8fcd605b66cf9f59c94103febca86..d0428c9077cc687a7a1945f3ea9c7421
  #else
      using GCGLContext = WebCore::GraphicsContextGLEGL;
  #endif
-@@ -195,6 +243,23 @@ protected:
+@@ -195,6 +247,24 @@ protected:
      HashMap<uint32_t, PlatformGLObject> m_objectNames;
      std::optional<uint64_t> m_estimatedMemoryCost WTF_GUARDED_BY_CAPABILITY(workQueue());
      bool m_memoryCostUpdateScheduled WTF_GUARDED_BY_CAPABILITY(workQueue()) { false };
@@ -183228,6 +183284,7 @@ index 4b705294cee8fcd605b66cf9f59c94103febca86..d0428c9077cc687a7a1945f3ea9c7421
 +#endif
 +#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && !USE(GBM) && !OS(ANDROID)
 +    uint64_t m_displayVersionSummit WTF_GUARDED_BY_CAPABILITY(workQueue()) { 0 };
++    CanvasDisplayBitmapsSummit<RefPtr<WebCore::ShareableBitmap>> m_displayBitmapsSummit WTF_GUARDED_BY_CAPABILITY(workQueue());
 +#if PLATFORM(HAIKU) && USE(TEXTURE_MAPPER) && USE(LIBEPOXY)
 +    MonotonicTime m_lastWebGLBitmapSummit WTF_GUARDED_BY_CAPABILITY(workQueue());
 +#endif
@@ -183243,7 +183300,7 @@ index 4b705294cee8fcd605b66cf9f59c94103febca86..d0428c9077cc687a7a1945f3ea9c7421
  
  
 diff --git a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.messages.in b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.messages.in
-index 87600333b868794ebeff986cd01a515f21ed3f15..cf39e4e636b19b392d7bb197f6c65ac1267f1b5a 100644
+index 87600333b868794ebeff986cd01a515f21ed3f15..a1e74fc7e43855dd65e2951f655e61692eac2371 100644
 --- a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.messages.in
 +++ b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.messages.in
 @@ -40,7 +40,18 @@ messages -> RemoteGraphicsContextGL Stream {
@@ -183258,8 +183315,8 @@ index 87600333b868794ebeff986cd01a515f21ed3f15..cf39e4e636b19b392d7bb197f6c65ac1
 +    void PrepareForDisplayAsync(uint8_t slot) -> (std::optional<WebCore::ShareableBitmapHandle> image, bool accelerated, std::optional<RefPtr<AHardwareBuffer>> buffer, UnixFileDescriptor fenceFD) ReplyCanDispatchOutOfOrder NotStreamEncodableReply
 +#endif
 +#if !OS(ANDROID)
-+    void PrepareForDisplay(bool present) -> (std::optional<WebCore::ShareableBitmapHandle> image, uint64_t displayVersion) Synchronous NotStreamEncodableReply
-+    void PrepareForDisplayAsync(bool present) -> (std::optional<WebCore::ShareableBitmapHandle> image, uint64_t displayVersion) ReplyCanDispatchOutOfOrder NotStreamEncodableReply
++    void PrepareForDisplay(bool present, uint64_t releasedVersion) -> (std::optional<WebCore::ShareableBitmapHandle> image, uint64_t displayVersion, bool reusable) Synchronous NotStreamEncodableReply
++    void PrepareForDisplayAsync(bool present, uint64_t releasedVersion) -> (std::optional<WebCore::ShareableBitmapHandle> image, uint64_t displayVersion, bool reusable) ReplyCanDispatchOutOfOrder NotStreamEncodableReply
 +#endif
 +#endif
 +#if !PLATFORM(COCOA) && !USE(GRAPHICS_LAYER_WC) && !USE(GBM) && !(USE(SUMMIT) && USE(COORDINATED_GRAPHICS))
@@ -183285,7 +183342,7 @@ index a79c06879dfc069397f208ce32b6d7657fbea08d..2959e9ceb269fa23e73d28e91c45cec6
  
  #endif
 diff --git a/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteCompositorIntegration.cpp b/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteCompositorIntegration.cpp
-index 4b8b6c081e7233e72cbfecb45559ae6933874ce2..80d81e866a87921099700c25493772c27f7fd19b 100644
+index 4b8b6c081e7233e72cbfecb45559ae6933874ce2..2aacb68e3d1e075ec8a8ab4c88193afa664005c2 100644
 --- a/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteCompositorIntegration.cpp
 +++ b/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteCompositorIntegration.cpp
 @@ -39,6 +39,15 @@
@@ -183332,7 +183389,7 @@ index 4b8b6c081e7233e72cbfecb45559ae6933874ce2..80d81e866a87921099700c25493772c2
  
  void RemoteCompositorIntegration::destruct()
  {
-@@ -112,6 +137,82 @@ void RemoteCompositorIntegration::prepareForDisplay(uint32_t frameIndex, Complet
+@@ -112,6 +137,85 @@ void RemoteCompositorIntegration::prepareForDisplay(uint32_t frameIndex, Complet
  }
  #endif
  
@@ -183361,9 +183418,8 @@ index 4b8b6c081e7233e72cbfecb45559ae6933874ce2..80d81e866a87921099700c25493772c2
 +    // The web process can relinquish only its own reference. Take
 +    // storage from this context after the compositor has released the
 +    // very same version. A missing or delayed reply just costs a bitmap.
-+    auto released = m_displayBitmapsSummit.takeReleased();
-+    if (releasedVersion && releasedVersion == released.version)
-+        protect(m_backing)->reuseDisplayBitmapSummit(WTF::move(released.bitmap));
++    if (RefPtr bitmap = m_displayBitmapsSummit.takeIfReleased(releasedVersion))
++        protect(m_backing)->reuseDisplayBitmapSummit(WTF::move(bitmap));
 +#else
 +    UNUSED_PARAM(releasedVersion);
 +#endif
@@ -183373,7 +183429,11 @@ index 4b8b6c081e7233e72cbfecb45559ae6933874ce2..80d81e866a87921099700c25493772c2
 +#if PLATFORM(HAIKU) && USE(TEXTURE_MAPPER)
 +        // Only Dawn's own readback storage can go back to Dawn. The
 +        // fallback copy may have different colour or alpha metadata.
-+        RefPtr reusable = reuseWebGPUDisplayBitmapsSummit() ? bitmap : nullptr;
++        static const bool reuse = [] {
++            const char* value = std::getenv("SUMMIT_WEBGPU_REUSE_BITMAP");
++            return value && !std::strcmp(value, "1");
++        }();
++        RefPtr reusable = reuse ? bitmap : nullptr;
 +#endif
 +        if (bitmap) {
 +            static std::once_flag once;
@@ -183416,7 +183476,7 @@ index 4b8b6c081e7233e72cbfecb45559ae6933874ce2..80d81e866a87921099700c25493772c2
  {
      protect(m_backing)->updateContentsHeadroom(headroom);
 diff --git a/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteCompositorIntegration.h b/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteCompositorIntegration.h
-index b36826e240d0785f1dbd5d08ddfd167d949004e0..a89355c6b4154b0984df9d22ebbd9d8c06b0856b 100644
+index b36826e240d0785f1dbd5d08ddfd167d949004e0..16b688ef144d4626655ac87adc4eb309e0cc33e3 100644
 --- a/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteCompositorIntegration.h
 +++ b/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteCompositorIntegration.h
 @@ -35,7 +35,13 @@
@@ -183424,7 +183484,7 @@ index b36826e240d0785f1dbd5d08ddfd167d949004e0..a89355c6b4154b0984df9d22ebbd9d8c
  #include "StreamMessageReceiver.h"
  #include "WebGPUIdentifier.h"
 +#if USE(SUMMIT) && USE(DAWN) && PLATFORM(HAIKU) && USE(TEXTURE_MAPPER)
-+#include "WebGPUDisplayBitmapsSummit.h"
++#include "CanvasDisplayBitmapsSummit.h"
 +#endif
  #include <WebCore/AlphaPremultiplication.h>
 +#if USE(SUMMIT) && USE(DAWN)
@@ -183452,7 +183512,7 @@ index b36826e240d0785f1dbd5d08ddfd167d949004e0..a89355c6b4154b0984df9d22ebbd9d8c
 +#if USE(SUMMIT) && USE(DAWN) && PLATFORM(HAIKU) && USE(TEXTURE_MAPPER)
 +    uint64_t m_webProcessIDSummit { 0 };
 +    uint64_t m_displayVersionSummit { 0 };
-+    WebGPUDisplayBitmapsSummit<RefPtr<WebCore::ShareableBitmap>> m_displayBitmapsSummit;
++    CanvasDisplayBitmapsSummit<RefPtr<WebCore::ShareableBitmap>> m_displayBitmapsSummit;
 +#endif
  };
  
@@ -214111,6 +214171,110 @@ index 9c7d5544925cad9207c50cc091884dea5ab81083..e87b8ce452e115cf2263b89627b1b3c6
          platformFinalize();
  
          return EXIT_SUCCESS;
+diff --git a/Source/WebKit/Shared/CanvasDisplayBitmapsSummit.h b/Source/WebKit/Shared/CanvasDisplayBitmapsSummit.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..8fb615c93e36bd1362c71c374606632204db3ac3
+--- /dev/null
++++ b/Source/WebKit/Shared/CanvasDisplayBitmapsSummit.h
+@@ -0,0 +1,98 @@
++/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
++#pragma once
++
++#if USE(SUMMIT)
++
++#include <algorithm>
++#include <array>
++#include <atomic>
++#include <cstddef>
++#include <cstdint>
++#include <utility>
++
++namespace WebKit {
++
++// Each end of one presentation context tracks its own references. The
++// remote compositor can still look up the newest two versions. Only the
++// third, already retired from its registry, can be a candidate for reuse.
++// Keep at most one more frame than the registry and skip large surfaces.
++template<typename BitmapPtr> class CanvasDisplayBitmapsSummit {
++public:
++    struct Released {
++        uint64_t version { 0 };
++        BitmapPtr bitmap;
++    };
++
++    CanvasDisplayBitmapsSummit() = default;
++    CanvasDisplayBitmapsSummit(const CanvasDisplayBitmapsSummit&) = delete;
++    CanvasDisplayBitmapsSummit& operator=(const CanvasDisplayBitmapsSummit&) = delete;
++    ~CanvasDisplayBitmapsSummit() { clear(); }
++
++    void clear()
++    {
++        if (!m_charge)
++            return;
++        m_bitmaps = { };
++        m_version = 0;
++        s_reservedBytes.fetch_sub(m_charge, std::memory_order_relaxed);
++        m_charge = 0;
++    }
++
++    bool remember(uint64_t version, const BitmapPtr& bitmap)
++    {
++        size_t size = bitmap ? bitmap->sizeInBytes() : 0;
++        if (!version || !size || size > 16 * 1024 * 1024) {
++            clear();
++            return false;
++        }
++
++        // Reserve the extra frame, with a floor for small canvases and
++        // their area handles. The GPU process shares one budget across
++        // all connections. Check it only on admission or a size change.
++        size_t charge = std::max<size_t>(size, 256 * 1024);
++        if (version != m_version + 1 || charge != m_charge)
++            clear();
++        if (!m_charge) {
++            size_t reserved = s_reservedBytes.load(std::memory_order_relaxed);
++            do {
++                if (reserved > 64 * 1024 * 1024 - charge)
++                    return false;
++            } while (!s_reservedBytes.compare_exchange_weak(reserved, reserved + charge, std::memory_order_relaxed));
++            m_charge = charge;
++        }
++        m_version = version;
++        m_bitmaps[version % m_bitmaps.size()] = bitmap;
++        return true;
++    }
++
++    Released takeReleased()
++    {
++        if (m_version < m_bitmaps.size())
++            return { };
++        auto version = m_version - m_bitmaps.size() + 1;
++        auto bitmap = std::exchange(m_bitmaps[version % m_bitmaps.size()], nullptr);
++        if (!bitmap || !bitmap->hasOneRef())
++            return { };
++        return { version, std::move(bitmap) };
++    }
++
++    // Drop the candidate even on a mismatch. A late reply cannot
++    // release storage from another frame or presentation context.
++    BitmapPtr takeIfReleased(uint64_t version)
++    {
++        auto released = takeReleased();
++        if (version && released.version == version)
++            return std::move(released.bitmap);
++        return nullptr;
++    }
++
++private:
++    inline static std::atomic<size_t> s_reservedBytes { 0 };
++    size_t m_charge { 0 };
++    uint64_t m_version { 0 };
++    std::array<BitmapPtr, 3> m_bitmaps { };
++};
++
++} // namespace WebKit
++
++#endif // USE(SUMMIT)
 diff --git a/Source/WebKit/Shared/ContentWorldData.h b/Source/WebKit/Shared/ContentWorldData.h
 index 96b6ead19fa88fe616e7fc4dacd2ff52d5160f2a..7a226c56c062b1d232e8e4e38c1b751bbc8e9ee6 100644
 --- a/Source/WebKit/Shared/ContentWorldData.h
@@ -221101,112 +221265,6 @@ index 151461814fc361b211acb3e0f34b11d1580116e8..e23e283bed3f41e461d242c5203d4b21
              if (!lastMouseClickEvent || (MonotonicTime::now() - lastMouseClickEvent->time) > WebCore::LocalDOMWindow::transientActivationDuration())
                  return false;
              return lastMouseClickEvent->modifiers.contains(modifier);
-diff --git a/Source/WebKit/Shared/WebGPU/WebGPUDisplayBitmapsSummit.h b/Source/WebKit/Shared/WebGPU/WebGPUDisplayBitmapsSummit.h
-new file mode 100644
-index 0000000000000000000000000000000000000000..aa1953653e2cdd688c8955c58d0edd0016ca02e7
---- /dev/null
-+++ b/Source/WebKit/Shared/WebGPU/WebGPUDisplayBitmapsSummit.h
-@@ -0,0 +1,100 @@
-+/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
-+#pragma once
-+
-+#if USE(SUMMIT)
-+
-+#include <algorithm>
-+#include <atomic>
-+
-+#include <array>
-+#include <cstddef>
-+#include <cstdint>
-+#include <cstdlib>
-+#include <cstring>
-+#include <utility>
-+
-+namespace WebKit {
-+
-+inline bool reuseWebGPUDisplayBitmapsSummit()
-+{
-+    static const bool enabled = [] {
-+        const char* value = std::getenv("SUMMIT_WEBGPU_REUSE_BITMAP");
-+        return value && !std::strcmp(value, "1");
-+    }();
-+    return enabled;
-+}
-+
-+// Each end of one presentation context tracks its own references. The
-+// remote compositor can still look up the newest two versions. Only the
-+// third, already retired from its registry, can be a candidate for reuse.
-+// Keep at most one more frame than the registry and skip large surfaces.
-+template<typename BitmapPtr> class WebGPUDisplayBitmapsSummit {
-+public:
-+    struct Released {
-+        uint64_t version { 0 };
-+        BitmapPtr bitmap;
-+    };
-+
-+    WebGPUDisplayBitmapsSummit() = default;
-+    WebGPUDisplayBitmapsSummit(const WebGPUDisplayBitmapsSummit&) = delete;
-+    WebGPUDisplayBitmapsSummit& operator=(const WebGPUDisplayBitmapsSummit&) = delete;
-+    ~WebGPUDisplayBitmapsSummit() { clear(); }
-+
-+    void clear()
-+    {
-+        if (!m_charge)
-+            return;
-+        m_bitmaps = { };
-+        m_version = 0;
-+        s_reservedBytes.fetch_sub(m_charge, std::memory_order_relaxed);
-+        m_charge = 0;
-+    }
-+
-+    bool remember(uint64_t version, const BitmapPtr& bitmap)
-+    {
-+        size_t size = bitmap ? bitmap->sizeInBytes() : 0;
-+        if (!version || !size || size > 16 * 1024 * 1024) {
-+            clear();
-+            return false;
-+        }
-+
-+        // Reserve the extra frame, with a floor for small canvases and
-+        // their area handles. The GPU process shares one budget across
-+        // all connections. Check it only on admission or a size change.
-+        size_t charge = std::max<size_t>(size, 256 * 1024);
-+        if (version != m_version + 1 || charge != m_charge)
-+            clear();
-+        if (!m_charge) {
-+            size_t reserved = s_reservedBytes.load(std::memory_order_relaxed);
-+            do {
-+                if (reserved > 64 * 1024 * 1024 - charge)
-+                    return false;
-+            } while (!s_reservedBytes.compare_exchange_weak(reserved, reserved + charge, std::memory_order_relaxed));
-+            m_charge = charge;
-+        }
-+        m_version = version;
-+        m_bitmaps[version % m_bitmaps.size()] = bitmap;
-+        return true;
-+    }
-+
-+    Released takeReleased()
-+    {
-+        if (m_version < m_bitmaps.size())
-+            return { };
-+        auto version = m_version - m_bitmaps.size() + 1;
-+        auto bitmap = std::exchange(m_bitmaps[version % m_bitmaps.size()], nullptr);
-+        if (!bitmap || !bitmap->hasOneRef())
-+            return { };
-+        return { version, std::move(bitmap) };
-+    }
-+
-+private:
-+    inline static std::atomic<size_t> s_reservedBytes { 0 };
-+    size_t m_charge { 0 };
-+    uint64_t m_version { 0 };
-+    std::array<BitmapPtr, 3> m_bitmaps { };
-+};
-+
-+} // namespace WebKit
-+
-+#endif // USE(SUMMIT)
 diff --git a/Source/WebKit/Shared/WebKit2Initialize.cpp b/Source/WebKit/Shared/WebKit2Initialize.cpp
 index ad4ee4d1f3bea2c98fcef952860df7df3bef47e4..55dd6e0986111bb934bd5049c0820c639f9d9d86 100644
 --- a/Source/WebKit/Shared/WebKit2Initialize.cpp
@@ -364870,7 +364928,7 @@ index 0f6d109600de050765f95e4d3398448d0d29ef0e..c8eb339f622b9639cb1fb2611e1514fb
      RefPtr<WebCore::Element> m_element;
      WeakPtr<WebCore::Element, WebCore::WeakPtrImplWithEventTargetData> m_elementToRestore;
 diff --git a/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.cpp b/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.cpp
-index 2541ced76c686d1b10ee6b2f9976385526d88186..26df39e8f1a2f84e35fc4f79f19308ed87ee3889 100644
+index 2541ced76c686d1b10ee6b2f9976385526d88186..006af9b3050c203b2542c91352ac504b570421f9 100644
 --- a/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.cpp
 +++ b/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.cpp
 @@ -29,7 +29,13 @@
@@ -364887,7 +364945,7 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..26df39e8f1a2f84e35fc4f79f19308ed
  #include "RemoteGraphicsContextGLInitializationState.h"
  #include "RemoteGraphicsContextGLMessages.h"
  #include "RemoteGraphicsContextGLProxyMessages.h"
-@@ -40,10 +46,33 @@
+@@ -40,10 +46,36 @@
  #include "WebPage.h"
  #include "WebProcess.h"
  #include <WebCore/BitmapImage.h>
@@ -364907,6 +364965,9 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..26df39e8f1a2f84e35fc4f79f19308ed
 +#endif
 +#include <WebCore/GraphicsLayerContentsDisplayDelegateCoordinated.h>
 +#include <WebCore/ShareableBitmap.h>
++#include <cstdlib>
++#include <cstring>
++#include <mutex>
 +#include <wtf/MainThread.h>
 +#endif
  #include <WebCore/GCGLSpan.h>
@@ -364921,7 +364982,7 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..26df39e8f1a2f84e35fc4f79f19308ed
  #include <wtf/StdLibExtras.h>
  #include <wtf/text/ParsingUtilities.h>
  
-@@ -83,6 +112,387 @@ std::optional<size_t> estimatedMemoryCostFromIPC(std::optional<uint64_t> memoryC
+@@ -83,6 +115,405 @@ std::optional<size_t> estimatedMemoryCostFromIPC(std::optional<uint64_t> memoryC
  
  }
  
@@ -365051,7 +365112,9 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..26df39e8f1a2f84e35fc4f79f19308ed
 +#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && !USE(GBM) && !OS(ANDROID)
 +            RemoteCanvasDisplayScope::didSubmit();
 +#endif
-+            m_pendingDisplayReply = displayConnection()->sendWithAsyncReply(Messages::RemoteGraphicsContextGL::PrepareForDisplayAsync(true), [weakThis = WeakPtr { *this }](std::optional<ShareableBitmap::Handle>&& handle, uint64_t displayVersion) {
++            // Keep this request's read-only mapping private until its reply.
++            auto released = m_displayBitmapsSummit.takeReleased();
++            m_pendingDisplayReply = displayConnection()->sendWithAsyncReply(Messages::RemoteGraphicsContextGL::PrepareForDisplayAsync(true, released.version), [weakThis = WeakPtr { *this }, offered = WTF::move(released.bitmap)](std::optional<ShareableBitmap::Handle>&& handle, uint64_t displayVersion, bool reusable) mutable {
 +#endif
 +                RefPtr context = weakThis.get();
 +                if (!context || context->isContextLost())
@@ -365063,7 +365126,7 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..26df39e8f1a2f84e35fc4f79f19308ed
 +                else
 +                    context->setDisplayBuffer(WTF::move(handle));
 +#else
-+                context->setDisplayBuffer(WTF::move(handle), displayVersion);
++                context->setDisplayBuffer(WTF::move(handle), displayVersion, reusable, WTF::move(offered));
 +#endif
 +                if (!context->isContextLost() && context->m_client)
 +                    context->m_client->displayBufferReadySummit();
@@ -365072,7 +365135,12 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..26df39e8f1a2f84e35fc4f79f19308ed
 +                markContextLost();
 +            return;
 +        }
++#if OS(ANDROID)
 +        auto result = sendSync(Messages::RemoteGraphicsContextGL::PrepareForDisplay(true));
++#else
++        auto released = m_displayBitmapsSummit.takeReleased();
++        auto result = sendSync(Messages::RemoteGraphicsContextGL::PrepareForDisplay(true, released.version));
++#endif
 +        if (!result.succeeded()) {
 +            markContextLost();
 +            return;
@@ -365081,8 +365149,8 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..26df39e8f1a2f84e35fc4f79f19308ed
 +        auto [handle] = result.takeReply();
 +        setDisplayBuffer(WTF::move(handle));
 +#else
-+        auto [handle, version] = result.takeReply();
-+        setDisplayBuffer(WTF::move(handle), version);
++        auto [handle, version, reusable] = result.takeReply();
++        setDisplayBuffer(WTF::move(handle), version, reusable, WTF::move(released.bitmap));
 +#endif
 +    }
 +
@@ -365188,7 +365256,7 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..26df39e8f1a2f84e35fc4f79f19308ed
 +        }
 +        // A new frame may arrive during this copy. Let the reply
 +        // schedule its backup without adding a second read in flight.
-+        auto sent = displayConnection()->sendWithAsyncReply(Messages::RemoteGraphicsContextGL::PrepareForDisplayAsync(false), [weakThis = WeakPtr { *this }, version = m_textureVersion](std::optional<ShareableBitmap::Handle>&& handle, uint64_t snapshotVersion) {
++        auto sent = displayConnection()->sendWithAsyncReply(Messages::RemoteGraphicsContextGL::PrepareForDisplayAsync(false, 0), [weakThis = WeakPtr { *this }, version = m_textureVersion](std::optional<ShareableBitmap::Handle>&& handle, uint64_t snapshotVersion, bool) {
 +            RefPtr context = weakThis.get();
 +            if (!context)
 +                return;
@@ -365221,13 +365289,14 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..26df39e8f1a2f84e35fc4f79f19308ed
 +    bool m_snapshotScheduled { false };
 +#endif
 +
-+    void setDisplayBuffer(std::optional<ShareableBitmap::Handle>&& handle, uint64_t displayVersion = 0)
++    void setDisplayBuffer(std::optional<ShareableBitmap::Handle>&& handle, uint64_t displayVersion = 0, bool reusable = false, RefPtr<ShareableBitmap>&& offered = nullptr)
 +    {
 +#if USE(TEXTURE_MAPPER) && !OS(ANDROID)
-+        if (isMainThread() && displayVersion && displayVersion != m_textureVersion && (!handle || m_snapshotDelay.observing()))
++        if (isMainThread() && displayVersion && displayVersion != m_textureVersion && ((!handle && !reusable) || m_snapshotDelay.observing()))
 +            m_snapshotDelay.didPresent(MonotonicTime::now().secondsSinceEpoch().seconds());
 +        m_textureVersion = 0;
-+        if (!handle && displayVersion) {
++        if (!handle && displayVersion && !reusable) {
++            m_displayBitmapsSummit.clear();
 +#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && USE(SKIA) && USE(LIBEPOXY) && !USE(GBM) && !OS(ANDROID)
 +            RefPtr<WorkerWebGLFrameSummit> workerFrame;
 +            if (!isMainThread())
@@ -365249,7 +365318,7 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..26df39e8f1a2f84e35fc4f79f19308ed
 +                return;
 +            }
 +            // A newly attached or resized layer needs an initial copy.
-+            auto result = sendSync(Messages::RemoteGraphicsContextGL::PrepareForDisplay(false));
++            auto result = sendSync(Messages::RemoteGraphicsContextGL::PrepareForDisplay(false, 0));
 +            if (!result.succeeded()) {
 +                markContextLost();
 +                return;
@@ -365257,12 +365326,21 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..26df39e8f1a2f84e35fc4f79f19308ed
 +            handle = std::get<0>(result.takeReply());
 +        }
 +#endif
-+        auto bitmap = ShareableBitmap::createReadOnly(WTF::move(handle));
-+        if (!bitmap || (*bitmap)->size() != getInternalFramebufferSize()) {
++        RefPtr<ShareableBitmap> bitmap;
++        if (!handle && displayVersion && reusable && offered) {
++            bitmap = WTF::move(offered);
++            static std::once_flag once;
++            std::call_once(once, [] {
++                if (const char* value = std::getenv("SUMMIT_GPU_DISPLAY_TRACE"); value && !std::strcmp(value, "1"))
++                    WTFLogAlways("Summit WebGL: kept the read-only display mapping");
++            });
++        } else if (auto mapped = ShareableBitmap::createReadOnly(WTF::move(handle)))
++            bitmap = WTF::move(*mapped);
++        if (!bitmap || bitmap->size() != getInternalFramebufferSize()) {
 +            markContextLost();
 +            return;
 +        }
-+        m_displayImage = (*bitmap)->createNativeImage();
++        m_displayImage = bitmap->createNativeImage();
 +        if (!m_displayImage) {
 +            markContextLost();
 +            return;
@@ -365271,6 +365349,7 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..26df39e8f1a2f84e35fc4f79f19308ed
 +#if OS(ANDROID)
 +        m_directFrameSummit = std::nullopt;
 +#elif USE(TEXTURE_MAPPER)
++        m_displayBitmapsSummit.remember(displayVersion, reusable ? bitmap : nullptr);
 +        bool keepBitmap = isMainThread();
 +#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && USE(SKIA) && USE(LIBEPOXY) && !USE(GBM) && !OS(ANDROID)
 +        if (!keepBitmap) {
@@ -365309,7 +365388,7 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..26df39e8f1a2f84e35fc4f79f19308ed
  RefPtr<RemoteGraphicsContextGLProxy> RemoteGraphicsContextGLProxy::create(const WebCore::GraphicsContextGLAttributes& attributes, WebPage& page)
  {
      return RemoteGraphicsContextGLProxy::create(attributes, protect(page.ensureRemoteRenderingBackendProxy()), RunLoop::mainSingleton());
-@@ -128,6 +538,9 @@ void RemoteGraphicsContextGLProxy::initializeIPC(Ref<IPC::StreamClientConnection
+@@ -128,6 +559,9 @@ void RemoteGraphicsContextGLProxy::initializeIPC(Ref<IPC::StreamClientConnection
          Ref gpuProcessConnection = WebProcess::singleton().ensureGPUProcessConnection();
          gpuProcessConnection->createGraphicsContextGL(m_identifier, contextAttributes(), renderingBackend, WTF::move(serverHandle));
          m_gpuProcessConnection = gpuProcessConnection.get();
@@ -365319,7 +365398,7 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..26df39e8f1a2f84e35fc4f79f19308ed
          lazyInitialize(m_sharedResourceCache, gpuProcessConnection->sharedResourceCache());
  #if ENABLE(VIDEO)
          lazyInitialize(m_videoFrameObjectHeapProxy, Ref { gpuProcessConnection->videoFrameObjectHeapProxy() });
-@@ -186,6 +599,15 @@ void RemoteGraphicsContextGLProxy::reshape(int width, int height)
+@@ -186,6 +620,17 @@ void RemoteGraphicsContextGLProxy::reshape(int width, int height)
          return;
      if (m_currentWidth == width && m_currentHeight == height)
          return;
@@ -365330,12 +365409,14 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..26df39e8f1a2f84e35fc4f79f19308ed
 +    m_displayImage = nullptr;
 +#if OS(ANDROID)
 +    m_directFrameSummit = std::nullopt;
++#else
++    m_displayBitmapsSummit.clear();
 +#endif
 +#endif
      m_hasPreparedForDisplay = false;
      m_currentWidth = width;
      m_currentHeight = height;
-@@ -196,6 +618,10 @@ void RemoteGraphicsContextGLProxy::reshape(int width, int height)
+@@ -196,6 +641,10 @@ void RemoteGraphicsContextGLProxy::reshape(int width, int height)
  
  RefPtr<NativeImage> RemoteGraphicsContextGLProxy::copyNativeImage(SurfaceBuffer buffer)
  {
@@ -365346,7 +365427,7 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..26df39e8f1a2f84e35fc4f79f19308ed
      if (isContextLost()) [[unlikely]]
          return nullptr;
      RefPtr renderingBackend = m_renderingBackend.get();
-@@ -209,6 +635,24 @@ RefPtr<NativeImage> RemoteGraphicsContextGLProxy::copyNativeImage(SurfaceBuffer
+@@ -209,6 +658,28 @@ RefPtr<NativeImage> RemoteGraphicsContextGLProxy::copyNativeImage(SurfaceBuffer
          return nullptr;
      if (buffer == SurfaceBuffer::DisplayBuffer && !m_hasPreparedForDisplay) [[unlikely]]
          return nullptr;
@@ -365355,7 +365436,11 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..26df39e8f1a2f84e35fc4f79f19308ed
 +        // A texture presented entirely in the GPU process has no current
 +        // CPU copy. Read the display buffer on demand, without a swap.
 +        if (!m_displayImage) {
++#if OS(ANDROID)
 +            auto result = sendSync(Messages::RemoteGraphicsContextGL::PrepareForDisplay(false));
++#else
++            auto result = sendSync(Messages::RemoteGraphicsContextGL::PrepareForDisplay(false, 0));
++#endif
 +            if (!result.succeeded()) {
 +                markContextLost();
 +                return nullptr;
@@ -365371,7 +365456,7 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..26df39e8f1a2f84e35fc4f79f19308ed
      auto attributes = contextAttributes();
      // The image contents will be published in the shared resource cache by the GPU process. Adopt it
      // into this backend's cache right away, so that drawing it needs no further set up.
-@@ -242,6 +686,11 @@ RefPtr<WebCore::VideoFrame> RemoteGraphicsContextGLProxy::surfaceBufferToVideoFr
+@@ -242,6 +713,11 @@ RefPtr<WebCore::VideoFrame> RemoteGraphicsContextGLProxy::surfaceBufferToVideoFr
      if (!pixelBuffer)
          return nullptr;
      return VideoFrame::createFromPixelBuffer(pixelBuffer.releaseNonNull(), { });
@@ -365383,11 +365468,32 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..26df39e8f1a2f84e35fc4f79f19308ed
  #else
      auto reference = RemoteVideoFrameReference::generateForAdd();
      auto sendResult = sendSync(Messages::RemoteGraphicsContextGL::SurfaceBufferToVideoFrame(buffer, reference));
+@@ -662,6 +1138,9 @@ void RemoteGraphicsContextGLProxy::memoryCostChanged(std::optional<uint64_t> mem
+ 
+ void RemoteGraphicsContextGLProxy::markContextLost()
+ {
++#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && !USE(GBM) && !OS(ANDROID)
++    m_displayBitmapsSummit.clear();
++#endif
+     disconnectGpuProcessIfNeeded();
+     forceContextLost();
+ }
 diff --git a/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.h b/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.h
-index 7f0a51e1734229df218e6f9e5be7ad0d0149d34f..71e18a3557896eba420f38be9cd28c86379d3cca 100644
+index 7f0a51e1734229df218e6f9e5be7ad0d0149d34f..2e6a474e3674c97d05ab66c7f5c6fe8cac1bda60 100644
 --- a/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.h
 +++ b/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.h
-@@ -411,7 +411,26 @@ protected:
+@@ -31,6 +31,10 @@
+ #include "IPCSemaphore.h"
+ #include "MessageReceiver.h"
+ #include "RemoteGraphicsContextGLIdentifier.h"
++#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && !USE(GBM) && !OS(ANDROID)
++#include "CanvasDisplayBitmapsSummit.h"
++#include <WebCore/ShareableBitmap.h>
++#endif
+ #include "RemoteGraphicsContextGLMessages.h"
+ #include "RemoteRenderingBackendIdentifier.h"
+ #include "RemoteResourceCacheProxy.h"
+@@ -411,7 +415,29 @@ protected:
      }
  
      RemoteGraphicsContextGLIdentifier m_identifier { RemoteGraphicsContextGLIdentifier::generate() };
@@ -365402,6 +365508,9 @@ index 7f0a51e1734229df218e6f9e5be7ad0d0149d34f..71e18a3557896eba420f38be9cd28c86
 +#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && !USE(GBM)
 +    RefPtr<WebCore::NativeImage> m_displayImage;
 +    std::optional<IPC::StreamClientConnection::AsyncReplyID> m_pendingDisplayReply;
++#if !OS(ANDROID)
++    CanvasDisplayBitmapsSummit<RefPtr<WebCore::ShareableBitmap>> m_displayBitmapsSummit;
++#endif
 +    RefPtr<IPC::StreamClientConnection> displayConnection() const { return m_streamConnection; }
 +    void waitForDisplayBuffer();
 +#if OS(ANDROID)
@@ -365861,7 +365970,7 @@ index c7ee1af689eaf8faf32a015bb9da547f6498d235..ed57a181af4af7aadbcd45ae5a6e76ac
  
  #if ENABLE(MEDIA_STREAM) || ENABLE(WEB_CODECS)
 diff --git a/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteCompositorIntegrationProxy.h b/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteCompositorIntegrationProxy.h
-index fa0cfce4bc87fbca082e78b03075b7da7bdcb756..edb70359c4c8537cee23aaad6af2f520fc39e28c 100644
+index fa0cfce4bc87fbca082e78b03075b7da7bdcb756..976d3ebf97ace68e9cb273b019f5c97fb9f14797 100644
 --- a/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteCompositorIntegrationProxy.h
 +++ b/Source/WebKit/WebProcess/GPU/graphics/WebGPU/RemoteCompositorIntegrationProxy.h
 @@ -29,6 +29,9 @@
@@ -365869,7 +365978,7 @@ index fa0cfce4bc87fbca082e78b03075b7da7bdcb756..edb70359c4c8537cee23aaad6af2f520
  #include "RemoteGPUProxy.h"
  #include "WebGPUIdentifier.h"
 +#if USE(SUMMIT) && USE(DAWN) && PLATFORM(HAIKU) && USE(TEXTURE_MAPPER)
-+#include "WebGPUDisplayBitmapsSummit.h"
++#include "CanvasDisplayBitmapsSummit.h"
 +#endif
  #include <WebCore/ColorSpace.h>
  #include <WebCore/IntSize.h>
@@ -365902,7 +366011,7 @@ index fa0cfce4bc87fbca082e78b03075b7da7bdcb756..edb70359c4c8537cee23aaad6af2f520
 +#if PLATFORM(HAIKU) && USE(TEXTURE_MAPPER)
 +    void identifyDisplaySummit(WebCore::CoordinatedPlatformLayerBuffer&) const final;
 +    uint64_t m_displayVersionSummit { 0 };
-+    WebGPUDisplayBitmapsSummit<RefPtr<WebCore::ShareableBitmap>> m_displayBitmapsSummit;
++    CanvasDisplayBitmapsSummit<RefPtr<WebCore::ShareableBitmap>> m_displayBitmapsSummit;
 +    RefPtr<WebCore::ShareableBitmap> m_pendingDisplayBitmapSummit;
 +#endif
 +#endif

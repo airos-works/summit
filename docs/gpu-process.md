@@ -3,9 +3,10 @@
 What runs where on the GPU, what the GPU process does today, and the design
 for taking compositing out of the web process. Measured on 18 December 2026
 unless a line says otherwise. The aim is a web process that needs no GPU
-device: then driver bugs cannot be reached from a page, and the kernel
-restriction call (#523, air/OS) and bubblewrap (#486, Linux) can close the
-GPU device nodes to web processes.
+device. The GPU process still runs driver code on behalf of pages.
+Moving it out of the web process lets the kernel restriction call
+(#523, air/OS) and bubblewrap (#486, Linux) deny web processes access
+to GPU device nodes once all local GPU work has moved.
 
 ## Where the GPU is used today
 
@@ -1069,6 +1070,88 @@ the same tool with `--webgl-frames`. Repeat with the compositor loss
 settings below. Ending the GPU process should restore all three canvases
 in the same web process.
 
+**Reusing WebGL display bitmaps.** Try `SUMMIT_WEBGL_REUSE_BITMAP=1`
+with remote compositing on air/OS. It works for both a page and a worker
+when WebGL reads sRGB pixels directly into a shared bitmap. It is off by
+default. The extra storage can live as long as the context.
+
+The compositor keeps the two latest frames. Each process can offer the
+older, third bitmap once its own layers and images have released it.
+The GPU process checks that the versions match for this context and that
+the size is unchanged. It writes every pixel before publishing a new
+version. If either process still needs the old image, the next frame
+gets fresh storage. A texture-only frame or resize clears the history.
+
+The web process can also keep the read-only mapping for that particular
+request. A reply with a new handle replaces it. A reply for a texture
+has no handle and is marked ineligible for reuse. Set
+`SUMMIT_WEBGL_REUSE_MAPPING=0` to request fresh handles for comparison.
+WebGL and WebGPU share a 64 MiB limit per process for the extra bitmaps.
+Each counts for at least 256 KiB and can be at most 16 MiB. Other live
+images and the compositor's two frames still use memory.
+
+For device checks use `SUMMIT_GPU_PROCESS_COMPOSITING=1`,
+`SUMMIT_WEBGL_SHARED_IMAGE=0`, `SUMMIT_WEBGL_REUSE_BITMAP=1` and
+`SUMMIT_GPU_DISPLAY_TRACE=1`. Turn off fingerprinting protection only
+in the test profile. Use a fresh process per case.
+
+- Open [the history fixture](../tests/fixtures/gpu/webgpu-history.html)
+  with `?gl` in a view at least 780 × 341 CSS pixels. Run
+  `tools/haiku-vm/test-gpu-display.py --webgl-history --require-reused-mapping`.
+  Repeat with `&webgl1`, `&straight`, `&opaque` and `&worker`.
+  For `&hold`, end the GPU process at **Holding pictures**, then run the
+  check with `--after-gpu-restart`. Each case compares 72 live frames
+  and 18 saved images. The page cases also check 162 displayed pixels.
+  Use `&immediate` without requiring reuse for reads before presentation.
+- Add `SUMMIT_WEBGPU=1` and `SUMMIT_WEBGPU_REUSE_BITMAP=1`. Serve
+  [the budget fixture](../tests/fixtures/gpu/webgpu-budget.html) on
+  localhost or HTTPS with `?gl&many`. Four WebGPU canvases reserve the
+  full budget. At **Waiting for space** there should be no WebGL reuse
+  message. Click **Release space**. Expect PASS and the trace
+  `Summit WebGL: reused a released display bitmap`. Repeat with
+  `?gl` to cross the single-bitmap size limit.
+
+On the Detachable, Iris and Zink together passed 20 WebGL history tests,
+12 WebGPU history tests and 12 budget checks, including the controls.
+The retained images survived a GPU process restart. The mixed tests
+checked WebGL and WebGPU in the same tab, nine canvases on three workers,
+and three tabs in separate web processes. Seven-second suspensions
+resumed in the same GPU process. At 25 seconds the frame timeout
+had already replaced it. The longest gap in a 40 ms page timer
+was 119 ms across the four tests.
+
+For throughput use [webgl-display.html](../tools/bench/pages/webgl-display.html)
+with `?height=1080` or `?height=1440`, adding `&worker` or `&straight` as
+needed. Measure the web and GPU processes over the same interval as
+`begin()` and `measurement()`. In each cell the three figures are
+**new bitmap / reused bitmap with a new handle / reused bitmap and
+mapping**. These are medians of three four-second runs per setting,
+rotating the order. Shared textures were off. Both drivers ran on
+the same Intel GPU. The table gives CPU milliseconds per frame drawn.
+
+| Canvas | Iris | Zink |
+| --- | ---: | ---: |
+| Page, 1080p | 9.84 / 6.88 / 6.29 | 10.54 / 6.82 / 6.48 |
+| Page, 1440p | 15.65 / 11.13 / 10.53 | 16.69 / 12.18 / 11.78 |
+| Worker, 1080p | 9.45 / 6.42 / 6.15 | 9.66 / 6.85 / 6.28 |
+| Worker, 1440p | 14.83 / 9.57 / 13.44 | 15.20 / 9.75 / 13.84 |
+| Page, straight alpha, 1080p | 17.67 / 15.12 / 15.00 | 19.07 / 15.35 / 14.98 |
+| Page, straight alpha, 1440p | 29.70 / 24.20 / 23.81 | 32.37 / 26.79 / 26.46 |
+
+With premultiplied alpha the page held about 60 fps. The worker drew
+about 66 frames/s for a 60 Hz display. The 1440p worker varied between
+runs. A reference held by either process rules out reusing that bitmap.
+Six more runs at 1440p with a new handle / the same mapping took
+14.95 / 12.07 ms on Iris and 15.54 / 15.49 ms on Zink. With temporary
+counters, fast runs offered 284 or 285 of 288 worker frames for reuse
+and slower runs offered 119 to 124. The GPU process accepted all but
+at most one offer per run. Keeping the mapping alone cannot recover
+the cost of allocating those extra bitmaps.
+
+With straight alpha at 1440p, the page drew 36.79 / 46.15 / 47.24
+frames/s on Iris and 35.41 / 44.12 / 45.93 on Zink. The straight-alpha
+measurements used scalar conversion.
+
 **Sharing a WebGL texture with the compositor.** For an air/OS test build
 with the GPU process handling WebGL and compositing, set
 `SUMMIT_GPU_PROCESS_COMPOSITING=1 SUMMIT_WEBGL_SHARED_IMAGE=1`. This
@@ -1378,7 +1461,7 @@ Dawn writes every pixel before publishing the new version.
 
 This keeps up to one additional frame per context, including when
 drawing stops. It is off by default. Each process reserves at most
-64 MiB for extra frames across all of its contexts. A frame over
+64 MiB for extra frames across all of its WebGL and WebGPU contexts. A frame over
 16 MiB is ineligible and one below 256 KiB counts as 256 KiB. These
 limits cover the extra display storage. The two published versions,
 other live images, Dawn textures and the readback buffer still use

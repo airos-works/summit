@@ -23,24 +23,36 @@ async function start() {
     device.addEventListener('uncapturederror', event => result.errors.push(event.error.message));
     const sample = new OffscreenCanvas(3, 3).getContext('2d', { willReadFrequently: true });
 
-    function make(width, height) {
+    function make(width, height, webgl = false) {
         const canvas = document.createElement('canvas');
         canvas.width = width;
         canvas.height = height;
         document.querySelector('div').append(canvas);
+        if (webgl) {
+            const gl = canvas.getContext('webgl2', { preserveDrawingBuffer: true, antialias: false });
+            if (!gl)
+                throw new Error('No WebGL context');
+            canvas.addEventListener('webglcontextlost', () => result.lost = true);
+            return { canvas, gl };
+        }
         const context = canvas.getContext('webgpu');
         context.configure({ device, format: 'bgra8unorm' });
         return { canvas, context };
     }
 
-    async function draw({ canvas, context }, n) {
+    async function draw({ canvas, context, gl }, n) {
         const color = [n & 1 ? 255 : 0, n & 2 ? 255 : 0, n & 4 ? 255 : 0, 255];
-        const encoder = device.createCommandEncoder();
-        encoder.beginRenderPass({ colorAttachments: [{
-            view: context.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store',
-            clearValue: color.map(value => value / 255)
-        }] }).end();
-        device.queue.submit([encoder.finish()]);
+        if (gl) {
+            gl.clearColor(...color.map(value => value / 255));
+            gl.clear(gl.COLOR_BUFFER_BIT);
+        } else {
+            const encoder = device.createCommandEncoder();
+            encoder.beginRenderPass({ colorAttachments: [{
+                view: context.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store',
+                clearValue: color.map(value => value / 255)
+            }] }).end();
+            device.queue.submit([encoder.finish()]);
+        }
         await frame();
         await frame();
         sample.clearRect(0, 0, 3, 3);
@@ -54,7 +66,8 @@ async function start() {
         }
     }
 
-    const many = new URLSearchParams(location.search).has('many');
+    const params = new URLSearchParams(location.search);
+    const many = params.has('many');
     const holders = [];
     if (many) {
         for (let i = 0; i < 4; ++i) {
@@ -63,7 +76,9 @@ async function start() {
             holders.push(holder);
         }
     }
-    const target = many ? make(1024, 640) : make(2049, 2048);
+    // With ?gl, a WebGL canvas competes for the same per-process
+    // reservation as the four WebGPU canvases above.
+    const target = many ? make(1024, 640, params.has('gl')) : make(2049, 2048, params.has('gl'));
     for (let n = 0; n < 18; ++n)
         await draw(target, n);
 

@@ -77,6 +77,11 @@ after "Holding pictures" and run with --after-gpu-restart. With remote
 compositing, SUMMIT_WEBGPU_REUSE_BITMAP=1 and SUMMIT_GPU_DISPLAY_TRACE=1,
 use --require-reused-bitmap to verify reuse in a fresh process. Add
 --require-reused-mapping to check the web process kept its read-only mapping.
+Use --webgl-history with the same fixture and ?gl for WebGL 2, or
+?gl&webgl1. Add worker, immediate, straight, opaque or hold as needed.
+Use SUMMIT_WEBGL_REUSE_BITMAP=1 and --require-reused-bitmap to verify
+WebGL bitmap reuse with SUMMIT_WEBGL_SHARED_IMAGE=0. Use
+--require-reused-mapping to check the read-only mapping as well.
 For --webgpu-frames, serve tests/fixtures/gpu/webgpu-frames.html from
 localhost or HTTPS and enable SUMMIT_WEBGPU=1. Add ?mixed to include
 WebGL in the same GPU process. Use a viewport at least 768 by 384. After
@@ -190,7 +195,7 @@ def check(options):
         fixture = 'webgpu-usage.html'
     elif options.webgpu_reset:
         fixture = 'webgpu-reset.html'
-    elif options.webgpu_history:
+    elif options.webgpu_history or options.webgl_history:
         fixture = 'webgpu-history.html'
     elif options.webgpu_frames:
         fixture = 'webgpu-frames.html'
@@ -473,13 +478,17 @@ def check(options):
                 call('evaluate', tab=page['id'], expression='document.querySelector("button").click()')
         print(f"Web process {page['webProcess']} displayed six WebGPU canvases before and after reset")
         return
-    if options.webgpu_history:
+    if options.webgpu_history or options.webgl_history:
+        api = 'WebGL' if options.webgl_history else 'WebGPU'
         page = wait_for('Holding pictures' if options.after_gpu_restart else ('PASS', 'Holding pictures'), None)
         if page['title'] == 'Holding pictures':
             if not options.after_gpu_restart:
-                raise SystemExit('End the GPU process and run --webgpu-history with --after-gpu-restart')
+                raise SystemExit('End the GPU process and repeat the history check with --after-gpu-restart')
             call('evaluate', tab=page['id'], expression='document.querySelector("button").click()')
-        worker = 'worker' in parse_qs(urlsplit(page['url']).query, keep_blank_values=True)
+        query = parse_qs(urlsplit(page['url']).query, keep_blank_values=True)
+        if ('gl' in query) != bool(options.webgl_history):
+            raise SystemExit(f'Expected the {api} history fixture')
+        worker = 'worker' in query
         colours = None
         if not worker:
             if page['view']['width'] < 780 or page['view']['height'] < 341:
@@ -497,16 +506,16 @@ def check(options):
             raise SystemExit('The tab or web process changed')
         result = json.loads(text_of(call('evaluate', tab=page['id'], expression='window.historyResult')))['value']
         if result != dict(checks=810, images=18, lost=int(options.after_gpu_restart), errors=[]):
-            raise SystemExit(f'Unexpected WebGPU history result {result}')
+            raise SystemExit(f'Unexpected {api} history result {result}')
         if options.require_reused_bitmap or options.require_reused_mapping:
-            marker = 'Summit WebGPU: reused a released display bitmap'
+            marker = f'Summit {api}: reused a released display bitmap'
             if marker not in text_of(call('logs', filter=marker)):
-                raise SystemExit('No WebGPU display bitmap was reused')
+                raise SystemExit(f'No {api} display bitmap was reused')
         if options.require_reused_mapping:
-            marker = 'Summit WebGPU: kept the read-only display mapping'
+            marker = f'Summit {api}: kept the read-only display mapping'
             if marker not in text_of(call('logs', filter=marker)):
-                raise SystemExit('No WebGPU display mapping was reused')
-        print(f"Web process {page['webProcess']} verified 72 live frames and 18 retained WebGPU images")
+                raise SystemExit(f'No {api} display mapping was reused')
+        print(f"Web process {page['webProcess']} verified 72 live frames and 18 retained {api} images")
         return
     if options.webgpu_frames:
         positions = [(256 * (i % 3) + x, 128 * (i // 3) + y)
@@ -1019,6 +1028,8 @@ if __name__ == '__main__':
                         help='check WebGPU canvas texture usage and presentation')
     group.add_argument('--webgpu-reset', action='store_true',
                        help='verify WebGPU buffer replacement and OffscreenCanvas transfers')
+    group.add_argument('--webgl-history', action='store_true',
+                       help='check retained WebGL images across display and resizing')
     group.add_argument('--webgpu-history', action='store_true',
                        help='check live and retained images across WebGPU display, resizing and reconfiguration')
     group.add_argument('--webgpu-frames', action='store_true',
@@ -1068,9 +1079,9 @@ if __name__ == '__main__':
     parser.add_argument('--after-gpu-restart', action='store_true',
                         help='verify restored WebGL, WebGPU or GPU worker frames')
     parser.add_argument('--require-reused-bitmap', action='store_true',
-                        help='with --webgpu-history, verify use of a released display bitmap')
+                        help='with --webgpu-history or --webgl-history, verify use of a released display bitmap')
     parser.add_argument('--require-reused-mapping', action='store_true',
-                        help='with --webgpu-history, require bitmap reuse with the original read-only mapping')
+                        help='with --webgpu-history or --webgl-history, require bitmap reuse with the original read-only mapping')
     parser.add_argument('--require-webgpu-identifier', action='store_true',
                         help='with --webgpu-frames, require compositing by frame identifier')
     parser.add_argument('--require-async-webgpu', action='store_true',
@@ -1107,12 +1118,10 @@ if __name__ == '__main__':
         parser.error('--require-combined-upload needs --tile-edges')
     if options.require_layer_budget and not options.tiny_canvases:
         parser.error('--require-layer-budget needs --tiny-canvases')
-    if options.after_gpu_restart and not (options.webgl_retained or options.webgpu_frames or options.webgpu_history or options.worker_gpu or options.worker_held):
-        parser.error('--after-gpu-restart needs --webgl-retained, --webgpu-frames, --webgpu-history, --worker-gpu or --worker-held')
-    if options.require_reused_bitmap and not options.webgpu_history:
-        parser.error('--require-reused-bitmap needs --webgpu-history')
-    if options.require_reused_mapping and not options.webgpu_history:
-        parser.error('--require-reused-mapping needs --webgpu-history')
+    if options.after_gpu_restart and not (options.webgl_retained or options.webgpu_frames or options.webgpu_history or options.webgl_history or options.worker_gpu or options.worker_held):
+        parser.error('--after-gpu-restart needs --webgl-retained, --webgpu-frames, --webgpu-history, --webgl-history, --worker-gpu or --worker-held')
+    if (options.require_reused_bitmap or options.require_reused_mapping) and not (options.webgpu_history or options.webgl_history):
+        parser.error('Checking bitmap reuse requires --webgpu-history or --webgl-history')
     if options.require_async_webgpu and not options.webgpu_frames:
         parser.error('--require-async-webgpu needs --webgpu-frames')
     if options.require_webgpu_identifier and not options.webgpu_frames:
