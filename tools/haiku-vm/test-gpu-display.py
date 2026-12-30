@@ -58,9 +58,11 @@ or localhost. Use a view at least 800 by 480 CSS pixels. Pass a PNG path
 to --save-video for the control or --compare-video to check the same
 fixture, scale and driver with the compositor in the GPU process.
 For generated video add ?grid to check the displayed RGB values against
-the signal. Combine with &nv12, &full, &even, &bt601 or &bt709.
+the signal. Combine with &nv12, &full, &even, &1080p, &2160p, &bt601 or &bt709.
 For ?file= clips, use --require-video-format NV12 to reject an RGB
 fallback. Use --require-video-decoder TEXT to check the decoder name.
+For the clips from make-gpu-color-videos.py, add &grid to the URL to
+verify all 128 patches against the range and matrix in the filename.
 For --worker-canvas use tests/fixtures/gpu/worker-placeholder.html. Repeat
 with ?small and ?cpu for the smaller and CPU canvases. Add &busy to
 hold up the page while the worker draws.
@@ -175,6 +177,7 @@ import io
 import json
 import math
 import os
+import re
 from pathlib import Path
 import sys
 import time
@@ -184,15 +187,24 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'interop2026'))
 from mcp import Client, text_of
 
 
+def video_grid_signal(params):
+    if 'file' in params:
+        match = re.fullmatch(r'(?:mse-)?(?:(?:avc|hevc)-(?:480|720)|avc-1080)-(full|limited)-(601|709)\.mp4', params['file'][0])
+        if not match:
+            raise SystemExit('Use a clip from make-gpu-color-videos.py with ?grid&file=')
+        return match[1] == 'full', match[2] == '709'
+    hd = any(key in params for key in ('even', '1080p', '2160p'))
+    return 'full' in params, 'bt709' in params or (hd and 'bt601' not in params)
+
+
 def check_video_grid(picture, params):
     # video-planes.html fills 752 x 426 CSS pixels centred in an 800 x
     # 480 box. Sample inside each patch, away from chroma interpolation.
     luma = (0, 15, 16, 17, 32, 64, 96, 128, 160, 192, 224, 234, 235, 236, 240, 255)
     chroma = ((128, 128), (80, 128), (176, 128), (128, 80),
               (128, 176), (64, 160), (192, 96), (112, 144))
-    hd = 'bt709' in params or ('even' in params and 'bt601' not in params)
+    full, hd = video_grid_signal(params)
     kr, kb = (0.2126, 0.0722) if hd else (0.299, 0.114)
-    full = 'full' in params
     scale = 1 if full else 255 / 224
     for row, (cb, cr) in enumerate(chroma):
         y = round((27 + (row + 0.5) * 426 / len(chroma)) * picture.height / 480)
@@ -218,9 +230,19 @@ def check_video_player(page, report, pixel_format, decoder):
     if len(players) != 1 or not isinstance(players[0], dict):
         raise SystemExit('Expected one connected video player in the selected fixture')
     player = players[0]
-    actual = player.get('pixelFormat')
-    name = player.get('videoDecoder', '')
-    if not actual or not name or not player.get('decodedFrames'):
+    filename = parse_qs(urlsplit(page['url']).query).get('file', [''])[0]
+    if filename.startswith('mse-'):
+        if player.get('engine') != 'Haiku MSE' or not isinstance(player.get('video'), dict):
+            raise SystemExit('Expected a Media Source video player')
+        video = player['video']
+        actual = video.get('pixelFormat')
+        name = video.get('decoder', '')
+        frames = video.get('presentedFrames')
+    else:
+        actual = player.get('pixelFormat')
+        name = player.get('videoDecoder', '')
+        frames = player.get('decodedFrames')
+    if not actual or not name or not frames:
         raise SystemExit('Missing decoder details or decoded frames for this video')
     if pixel_format and actual != pixel_format:
         raise SystemExit(f'Expected video format {pixel_format}, saw {actual} from {name}')
@@ -591,7 +613,7 @@ def check(options):
             picture = image.crop((0, 0, round(800 * scale), round(480 * scale)))
             if picture.getcolors(32) is not None or (pictures and not ImageChops.difference(pictures[-1], picture).getbbox()):
                 raise SystemExit(f'Missing video or transform in picture {phase}')
-            if not phase and 'grid' in params and 'file' not in params:
+            if not phase and 'grid' in params:
                 check_video_grid(picture, params)
             pictures.append(picture)
         call('evaluate', tab=page['id'], expression='showFrame(-1)')

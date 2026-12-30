@@ -16,7 +16,8 @@ video { width: 752px; height: 426px; object-fit: fill; transform: translateZ(0) 
 // Add nv12 for interleaved chroma, full for full range and grid for the
 // colour patches checked by test-gpu-display.py.
 // Override the default matrix with ?bt601 or ?bt709. For an encoded
-// clip use ?file= on the same host.
+// clip use ?file= on the same host. The mse- clips produced by
+// make-gpu-color-videos.py use the Media Source player.
 function generate() {
     onmessage = async event => {
         try {
@@ -109,10 +110,41 @@ if (v.requestVideoFrameCallback) {
     const count = () => { ++callbacks; v.requestVideoFrameCallback(count); };
     v.requestVideoFrameCallback(count);
 }
+function playFragments(name, codec) {
+    const source = new MediaSource();
+    v.src = URL.createObjectURL(source);
+    source.addEventListener('sourceopen', async () => {
+        URL.revokeObjectURL(v.src);
+        try {
+            const buffer = source.addSourceBuffer('video/mp4; codecs="' + codec + '"');
+            buffer.onerror = () => fail('SourceBuffer error');
+            buffer.addEventListener('updateend', () => {
+                if (!error) {
+                    source.endOfStream();
+                    v.play().catch(fail);
+                }
+            }, { once: true });
+            const response = await fetch(name);
+            if (!response.ok)
+                throw new Error('HTTP ' + response.status);
+            buffer.appendBuffer(await response.arrayBuffer());
+        } catch (exception) {
+            fail(exception);
+        }
+    }, { once: true });
+}
 let worker;
 if (params.has('file')) {
     const name = params.get('file');
-    if (/^[a-zA-Z0-9-]+\.(?:webm|mp4)$/.test(name))
+    const fragments = /^mse-(avc|hevc)-(480|720)-(full|limited)-(601|709)\.mp4$/.exec(name);
+    if (name === 'mse-avc-1080-full-601.mp4')
+        playFragments(name, 'avc1.640028');
+    else if (fragments) {
+        const hd = fragments[2] === '720';
+        const codec = fragments[1] === 'avc' ? (hd ? 'avc1.64001f' : 'avc1.64001e')
+            : (hd ? 'hvc1.1.6.L93.90' : 'hvc1.1.6.L90.90');
+        playFragments(name, codec);
+    } else if (/^[a-zA-Z0-9-]+\.(?:webm|mp4)$/.test(name))
         v.src = name;
     else
         fail('Expected a local MP4 or WebM file');

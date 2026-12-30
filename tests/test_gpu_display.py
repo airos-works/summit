@@ -64,6 +64,23 @@ class DisplayTests(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, 'YCbCr .*16, 128, 128'):
             check_grid(Picture(), {'full': ['']})
 
+    def test_encoded_colour_grid(self):
+        with patch.object(sys, 'path', list(sys.path)):
+            signal = runpy.run_path(str(SCRIPT))['video_grid_signal']
+        # The file's name fixes the expected signal, including when it
+        # disagrees with the size heuristic or the generated-frame flags.
+        self.assertEqual(signal({'file': ['avc-720-full-601.mp4'], 'bt709': ['']}), (True, False))
+        self.assertEqual(signal({'file': ['hevc-480-limited-709.mp4'], 'full': ['']}), (False, True))
+        self.assertEqual(signal({'file': ['mse-avc-480-full-709.mp4']}), (True, True))
+        self.assertEqual(signal({'even': [''], 'bt601': ['']}), (False, False))
+        self.assertEqual(signal({'even': [''], 'full': ['']}), (True, True))
+        self.assertEqual(signal({'file': ['mse-avc-1080-full-601.mp4']}), (True, False))
+        self.assertEqual(signal({'1080p': ['']}), (False, True))
+        self.assertEqual(signal({'2160p': [''], 'bt601': ['']}), (False, False))
+        for name in ('', 'hevc10.mp4', 'avc-720-full-601Xmp4', 'avc-480-full-709.mp4.bak'):
+            with self.subTest(name=name), self.assertRaisesRegex(SystemExit, 'make-gpu-color-videos'):
+                signal({'file': [name]})
+
     def test_video_player(self):
         with patch.object(sys, 'path', list(sys.path)):
             check_player = runpy.run_path(str(SCRIPT))['check_video_player']
@@ -90,6 +107,22 @@ class DisplayTests(unittest.TestCase):
                                  (dict(decodedFrames=0), 'decoded frames')):
             with self.subTest(changes=changes), self.assertRaisesRegex(SystemExit, message):
                 check(media=dict(elements=[dict(element, player=dict(player, **changes))]))
+
+        page['url'] = 'http://localhost/video-planes.html?grid&file=mse-avc-480-full-709.mp4'
+        element['document'] = page['url']
+        with self.assertRaisesRegex(SystemExit, 'Media Source'):
+            check()
+        video = dict(pixelFormat='NV12', decoder='H.264 (VA-API)', presentedFrames=1)
+        element['player'] = dict(engine='Haiku MSE', video=video)
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            check()
+        self.assertIn('produced NV12', output.getvalue())
+        for changes, message in ((dict(pixelFormat='BGRA'), 'saw BGRA'),
+                                 (dict(decoder='software'), 'saw software'),
+                                 (dict(presentedFrames=0), 'decoded frames')):
+            with self.subTest(changes=changes), self.assertRaisesRegex(SystemExit, message):
+                element['player']['video'] = dict(video, **changes)
+                check()
 
     def test_graphics_devices(self):
         for path in ('dri/renderD128', 'dri/card0', 'graphics/framebuffer', 'nvidia0', 'nvidiactl'):
