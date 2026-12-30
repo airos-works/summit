@@ -149,6 +149,12 @@ tabs and selection in each window. Hold the Back or Forward button
 (right-click on Mac) to jump through a tab's history. **Tabs** sorts the
 active space by site or title within the current browsing mode. Other
 spaces, the opposite privacy mode, empty tabs and split panes stay in place.
+In a regular tab's menu, choose **Pin in This Space** or **Add to
+Favorites**. Favorites appear across spaces. Open **Tabs** to select a
+pin, return to its original address, rename or move it, or organize pins
+in folders. Closing the tab keeps its pin. **Unpin** keeps the open tab.
+Ungrouping a folder keeps its contents. A pin associated with a named
+container is unavailable if that name is missing or ambiguous.
 Use a tab's menu to duplicate its address or unload a background page.
 Unloading discards unsaved edits, back history and media state. Selecting
 the tab again loads its address in a fresh web view.
@@ -201,7 +207,8 @@ a fresh key using OpenSSL. WebKit must request a Clear Key license and
 present frames through the end of the encrypted HLS stream. The test
 checks that an HttpOnly cookie stays available to a second private tab and
 disappears after the last private tab closes. It unloads and reloads a
-background tab in a new web view. It saves and reopens an offline PDF
+background tab in a new web view. It checks that a favorite reuses its
+tab and survives closing it. It saves and reopens an offline PDF
 after closing its tab and checks that private capture is refused. It downloads a displayable
 HTML attachment and checks that the file stays on disk without an entry
 in regular download history. It also installs, restores,

@@ -7,6 +7,7 @@ final class Tab: NSObject, ObservableObject, Identifiable {
     let hidden: Bool
     @Published var space: String
     var container: UInt32
+    @Published var pinID = ""
     @Published var address = ""
     @Published var title = ""
     @Published var loading = false
@@ -39,6 +40,7 @@ final class Tab: NSObject, ObservableObject, Identifiable {
         suppliedConfiguration = configuration
         super.init()
         if let restored {
+            pinID = restored.pinID
             address = restored.address
             title = restored.title
         }
@@ -50,9 +52,10 @@ final class Tab: NSObject, ObservableObject, Identifiable {
     }
 
     var page: SummitPage? {
-        if let original { original.space = space; return original }
+        if let original { original.space = space; original.pinID = pinID; return original }
         guard let url = URL(string: address), url.isWeb else { return nil }
         let page = SummitPage(address: address, title: title)
+        page.pinID = pinID
         page.space = space
         page.container = container
         return page

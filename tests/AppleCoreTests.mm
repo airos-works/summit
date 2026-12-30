@@ -165,6 +165,41 @@ int main()
             CHECK(!core.history.count && !core.reading.count && !core.bookmarks.count && !core.windows.count);
             CHECK(![core flush].length);
         }
+        @autoreleasepool {
+            SummitCore *core = [[SummitCore alloc] initWithFolder:folder];
+            core.restoreSession = YES;
+            second.space = [core addSpace:@"Pinned" container:123];
+            CHECK(![core pinPage:second favorite:YES privateMode:YES]);
+            auto auth = [[SummitPage alloc] initWithAddress:@"http://127.0.0.1:53682/auth?state=fixture" title:@""];
+            CHECK(![core pinPage:auth favorite:NO privateMode:NO]);
+            CHECK(![core addPinFolder:@"  " space:second.space favorite:YES]);
+            CHECK([core addPinFolder:@"Research" space:second.space favorite:YES]);
+            second.pinID = [core pinPage:second favorite:NO privateMode:NO];
+            CHECK(second.pinID.length == 32 && core.pins.count == 2);
+            auto folderID = core.pins[0].page.pinID;
+            CHECK([core movePin:second.pinID space:@"" favorite:YES parent:folderID]);
+            CHECK([core renamePin:second.pinID title:@"Reading"]);
+            CHECK(![core movePin:folderID space:@"" favorite:YES parent:folderID]);
+            CHECK([core renameSpace:second.space name:@"Study"]);
+            CHECK(core.pins[1].available && core.pins[1].page.container == 123);
+            NSArray *entries = @[page, second];
+            [core saveWindows:@[[[SummitWindow alloc] initWithTabs:entries selected:1]]];
+            CHECK(![core flush].length);
+        }
+        @autoreleasepool {
+            SummitCore *core = [[SummitCore alloc] initWithFolder:folder];
+            CHECK(core.pins.count == 2 && core.pins[0].folder);
+            CHECK(core.pins[1].favorite && core.pins[1].depth == 1 && core.pins[1].available);
+            CHECK([core.pins[1].page.title isEqual:@"Reading"]);
+            CHECK(core.windows.count == 1 && core.windows[0].selected == 0);
+            CHECK([core.windows[0].tabs[0].pinID isEqual:second.pinID]);
+            CHECK([core.windows[0].tabs[1].address isEqual:page.address]);
+            CHECK([core unpin:core.pins[0].page.pinID]);
+            CHECK(core.pins.count == 1 && !core.pins[0].depth);
+            CHECK([core removeSpace:second.space] && !core.pins[0].available);
+            CHECK([core unpin:second.pinID] && !core.pins.count);
+            CHECK(![core unpin:second.pinID]);
+        }
         std::filesystem::remove_all(path);
     }
     return 0;

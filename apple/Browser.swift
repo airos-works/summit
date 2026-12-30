@@ -84,7 +84,11 @@ private final class BrowserProfile {
             }
         }
         let delay = core.nextSyncMilliseconds()
-        if changed { browsers.first?.updateRules() }
+        if changed {
+            browsers.first?.updateRules()
+            let ids = Set(core.pins.map { $0.page.pinID })
+            for browser in browsers { browser.reconcilePins(ids) }
+        }
         if changed || owner != nil || delay != 0 {
             for browser in browsers { browser.objectWillChange.send() }
         }
@@ -230,6 +234,50 @@ final class Browser: NSObject, ObservableObject {
     var activeSpace: SummitSpace { core.spaces.first { $0.identifier == active.space } ?? core.spaces[0] }
     @Published var tile: Tab?
     @Published var unloading: Tab?
+
+    fileprivate func reconcilePins(_ ids: Set<String>) {
+        for item in tabs where !item.pinID.isEmpty && !ids.contains(item.pinID) { item.pinID = "" }
+        objectWillChange.send()
+    }
+
+    func pinChanged(_ ok: Bool) {
+        guard ok else {
+            panel = nil
+            notice = "Could not change the pinned tabs. Check the name, folder and container."
+            return
+        }
+        let ids = Set(core.pins.map { $0.page.pinID })
+        for window in profile.browsers { window.reconcilePins(ids) }
+        save()
+    }
+
+    func pin(_ tab: Tab, favorite: Bool) {
+        guard !tab.hidden, tab.pinID.isEmpty, let page = tab.page else { return }
+        let id = core.pinPage(page, favorite: favorite, privateMode: tab.hidden)
+        tab.pinID = id ?? ""
+        pinChanged(id != nil)
+    }
+
+    func openPin(_ pin: SummitPin, reset: Bool = false) {
+        guard !active.hidden, let current = core.pins.first(where: { $0.page.pinID == pin.page.pinID }),
+              current.available else { return }
+        let page = current.page
+        page.space = current.favorite ? active.space : page.space
+        if let existing = tabs.first(where: { $0.pinID == page.pinID }) {
+            guard existing.container == page.container else {
+                panel = nil
+                notice = "This pin’s container changed. Close its tab before reopening."
+                return
+            }
+            existing.space = page.space
+            select(existing)
+            if reset { existing.open(page.address) }
+        } else {
+            let item = newTab(reopening: page)
+            item.pinID = page.pinID
+            item.open(page.address)
+        }
+    }
 
     func showSpace(_ space: SummitSpace) {
         if let tab = tabs.first(where: { $0.space == space.identifier }) { select(tab) }
@@ -416,7 +464,7 @@ final class Browser: NSObject, ObservableObject {
     func sortTabs(byTitle: Bool) {
         let slots = tabs.indices.filter { index in
             let tab = tabs[index]
-            return tab.space == active.space && tab.hidden == active.hidden && tab.page != nil
+            return tab.pinID.isEmpty && tab.space == active.space && tab.hidden == active.hidden && tab.page != nil
                 && (tile == nil || (tab !== tile && tab !== active))
         }
         let items = slots.map { tabs[$0] }

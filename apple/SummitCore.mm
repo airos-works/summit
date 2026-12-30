@@ -1,6 +1,7 @@
 #import "SummitCore.h"
 #include "core/Address.h"
 #include "core/TabHygiene.h"
+#include "core/TabOrganizer.h"
 #include "core/SyncPanel.h"
 #include "core/SavedDetails.h"
 #include "core/SyncVault.h"
@@ -79,8 +80,43 @@ template<class Pages> NSArray<SummitPage *> *Rows(const Pages& pages)
     if ((self = [super init])) {
         _address = [address copy];
         _space = @"";
+        _pinID = @"";
         _title = String(DisplayText(Native(title), 256));
     }
+    return self;
+}
+@end
+
+static std::string ContainerLabel(const std::vector<SpaceEntry>& spaces, uint32_t number)
+{
+    if (number)
+        for (const auto& entry : spaces)
+            if (entry.container == number) return entry.space.name;
+    return {};
+}
+
+@implementation SummitPin
+- (instancetype)initWithRow:(const PlacedPin&)row spaces:(const std::vector<SpaceEntry>&)spaces
+{
+    if (!(self = [super init])) return nil;
+    const auto& pin = row.pin;
+    _page = [[SummitPage alloc] initWithAddress:String(pin.url) title:String(PinLabel(pin))];
+    _page.pinID = String(row.id);
+    _favorite = row.space == kFavorites;
+    _page.space = _favorite ? @"" : String(row.space);
+    _parent = String(row.parent);
+    _depth = row.depth;
+    _folder = pin.folder;
+    // Never open a pin from another device in a different cookie jar.
+    if (!pin.container.empty()) {
+        for (const auto& entry : spaces) {
+            if (!entry.container || entry.space.name != pin.container) continue;
+            if (_page.container) return self; // Ambiguous name.
+            _page.container = entry.container;
+        }
+        if (!_page.container) return self;
+    }
+    _available = !pin.folder && PinTravels(pin) && !SyncAuthorizationURL(pin.url) && !WebActionURL(pin.url).empty();
     return self;
 }
 @end
@@ -417,6 +453,8 @@ static cloud::ReadField Fields(NSDictionary<NSString *, NSString *> *values)
         auto loaded = Profile::LoadOrRestore(_path);
         _profile = std::move(loaded.profile);
         _writable = loaded.writable;
+        auto spaces = OrderedSpaces(_profile.spaces, _profile.spaceContainers);
+        LoadPins(_profile, [&](uint32_t number) { return ContainerLabel(spaces, number); });
         if (_writable) {
             _copies = [folder URLByAppendingPathComponent:@"OfflinePages" isDirectory:YES];
             _captures = [NSMapTable strongToWeakObjectsMapTable];
@@ -810,7 +848,16 @@ static cloud::ReadField Fields(NSDictionary<NSString *, NSString *> *values)
 
 - (BOOL)renameSpace:(NSString *)identifier name:(NSString *)name
 {
-    if (!RenameSpace(_profile.spaces, Native(identifier), Native(name))) return NO;
+    auto id = Native(identifier);
+    auto spaces = OrderedSpaces(_profile.spaces, _profile.spaceContainers);
+    const auto& previous = ResolveSpace(spaces, id);
+    if (!RenameSpace(_profile.spaces, id, Native(name))) return NO;
+    if (previous.container && std::count_if(spaces.begin(), spaces.end(), [&](const auto& space) {
+        return space.container && space.space.name == previous.space.name;
+    }) == 1) {
+        for (auto& [key, pin] : _profile.pins)
+            if (pin.container == previous.space.name) pin.container = _profile.spaces.at(id).name;
+    }
     [self updateContainerNames];
     [self save];
     return YES;
@@ -909,6 +956,74 @@ static cloud::ReadField Fields(NSDictionary<NSString *, NSString *> *values)
     return RouteContainerNavigation(_profile.containerRules, navigation).container;
 }
 
+- (NSArray<SummitPin *> *)pins
+{
+    auto spaces = OrderedSpaces(_profile.spaces, _profile.spaceContainers);
+    auto result = [NSMutableArray<SummitPin *> array];
+    for (auto& row : PlacePins(_profile.pins, spaces))
+        [result addObject:[[SummitPin alloc] initWithRow:row spaces:spaces]];
+    return result;
+}
+
+- (NSString *)pinPage:(SummitPage *)page favorite:(BOOL)favorite privateMode:(BOOL)hidden
+{
+    if (!_writable || hidden) return nil;
+    auto spaces = OrderedSpaces(_profile.spaces, _profile.spaceContainers);
+    Pin pin;
+    pin.url = Native(page.address);
+    pin.pageTitle = Native(page.title);
+    pin.space = favorite ? kFavorites : Native(page.space);
+    pin.container = ContainerLabel(spaces, page.container);
+    if ((page.container && pin.container.empty()) || SyncAuthorizationURL(pin.url) || !PinTravels(pin)) return nil;
+    auto id = AddPin(_profile.pins, spaces, std::move(pin));
+    if (id.empty()) return nil;
+    [self save];
+    return String(id);
+}
+
+- (BOOL)addPinFolder:(NSString *)title space:(NSString *)space favorite:(BOOL)favorite
+{
+    Pin pin;
+    pin.folder = true;
+    pin.title = CleanTabName(Native(title));
+    pin.space = favorite ? kFavorites : Native(space);
+    if (!_writable || pin.title.empty() || AddPin(_profile.pins,
+        OrderedSpaces(_profile.spaces, _profile.spaceContainers), std::move(pin)).empty()) return NO;
+    [self save];
+    return YES;
+}
+
+- (BOOL)renamePin:(NSString *)identifier title:(NSString *)title
+{
+    auto found = _profile.pins.find(Native(identifier));
+    auto name = CleanTabName(Native(title));
+    if (!_writable || found == _profile.pins.end() || (found->second.folder && name.empty())) return NO;
+    found->second.title = name;
+    [self save];
+    return YES;
+}
+
+- (BOOL)movePin:(NSString *)identifier space:(NSString *)space favorite:(BOOL)favorite parent:(NSString *)parent
+{
+    auto spaces = OrderedSpaces(_profile.spaces, _profile.spaceContainers);
+    if (!_writable || !MovePin(_profile.pins, spaces, Native(identifier),
+        favorite ? kFavorites : Native(space), Native(parent))) return NO;
+    [self save];
+    return YES;
+}
+
+- (BOOL)unpin:(NSString *)identifier
+{
+    auto key = Native(identifier);
+    auto found = _profile.pins.find(key);
+    if (!_writable || found == _profile.pins.end()) return NO;
+    auto spaces = OrderedSpaces(_profile.spaces, _profile.spaceContainers);
+    if (found->second.folder) UngroupPin(_profile.pins, spaces, key);
+    else RemovePin(_profile.pins, spaces, key);
+    [self save];
+    return YES;
+}
+
 - (NSArray<SummitWindow *> *)windows
 {
     if (!_profile.restoreSession) return @[];
@@ -917,6 +1032,8 @@ static cloud::ReadField Fields(NSDictionary<NSString *, NSString *> *values)
         auto pages = Rows(window.tabs);
         for (NSUInteger index = 0; index < pages.count; ++index) {
             auto space = index < window.tabSpaces.size() ? String(window.tabSpaces[index]) : @"";
+            if (index < window.pinned && index < window.pinIDs.size() && _profile.pins.contains(window.pinIDs[index]))
+                pages[index].pinID = String(window.pinIDs[index]);
             pages[index].space = [self resolvedSpace:space];
             pages[index].container = index < window.containers.size() ? window.containers[index] : 0;
         }
@@ -931,12 +1048,30 @@ static cloud::ReadField Fields(NSDictionary<NSString *, NSString *> *values)
     _syncTabs.clear();
     for (SummitWindow *snapshot in windows) {
         WindowSession window;
+        // Session format places pinned tabs before ordinary ones. Preserve
+        // the selection while reordering and keep only one tab per pin.
+        std::vector<NSUInteger> order, ordinary;
+        std::set<std::string> seen;
         for (NSUInteger index = 0; index < snapshot.tabs.count; ++index) {
+            auto id = Native(snapshot.tabs[index].pinID);
+            if (_profile.pins.contains(id) && seen.insert(id).second) order.push_back(index);
+            else ordinary.push_back(index);
+        }
+        const auto count = order.size();
+        order.insert(order.end(), ordinary.begin(), ordinary.end());
+        for (size_t i = 0; i < order.size(); ++i) {
+            auto index = order[i];
             SummitPage *entry = snapshot.tabs[index];
             auto page = Record(entry);
             if (WebActionURL(page.url).empty() || SyncAuthorizationURL(page.url)) continue;
             if (_sync) _syncTabs.push_back({ page.url, page.title });
             if (!_profile.restoreSession) continue;
+            if (i < count) {
+                auto id = Native(entry.pinID);
+                ++window.pinned;
+                window.pinIDs.push_back(id);
+                window.pinTargets.push_back(_profile.pins.at(id).url);
+            }
             if (snapshot.selected == index) {
                 window.selected = window.tabs.size();
                 window.space = Native(entry.space);

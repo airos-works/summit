@@ -210,6 +210,8 @@ extension Browser {
             return false
         }
         guard await load("media", in: tab, expecting: "Encrypted playback verified") else { return false }
+        pin(tab, favorite: true)
+        guard tab.pinID.isEmpty, core.pins.isEmpty else { return false }
         print("Encrypted HLS playback verified")
         fflush(stdout)
         guard await load("set", in: tab, expecting: "Set") else { return false }
@@ -297,7 +299,15 @@ extension Browser {
             return false
         }
         let address = article.address
+        pin(article, favorite: true)
+        guard let favorite = core.pins.first, favorite.favorite, favorite.available,
+              !article.pinID.isEmpty, favorite.page.pinID == article.pinID else { return false }
+        let count = tabs.count
+        openPin(favorite)
+        guard active === article, tabs.count == count else { return false }
         close(article)
+        guard core.pins.count == 1, core.unpin(favorite.page.pinID), core.pins.isEmpty else { return false }
+        print("Private pin refused, favorite reused its tab and survived closing it")
         guard let document = PDFDocument(url: local), document.pageCount > 0,
               document.string?.contains("Absent") == true else {
             print("Offline PDF could not be read after closing the tab")

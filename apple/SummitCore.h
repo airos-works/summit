@@ -8,11 +8,21 @@ NS_ASSUME_NONNULL_BEGIN
 @end
 
 @interface SummitPage : NSObject
+@property(nonatomic, copy) NSString *pinID;
 @property(nonatomic, readonly) NSString *address;
 @property(nonatomic, readonly) NSString *title;
 @property(nonatomic, copy) NSString *space;
 @property(nonatomic) uint32_t container;
 - (instancetype)initWithAddress:(NSString *)address title:(NSString *)title;
+@end
+
+@interface SummitPin : NSObject
+@property(nonatomic, readonly) SummitPage *page;
+@property(nonatomic, readonly) BOOL favorite;
+@property(nonatomic, readonly) BOOL folder;
+@property(nonatomic, readonly) BOOL available;
+@property(nonatomic, readonly) NSInteger depth;
+@property(nonatomic, readonly) NSString *parent;
 @end
 
 @interface SummitOfflineCapture : NSObject
@@ -93,6 +103,13 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly) NSString *warning;
 @property(nonatomic, readonly) NSArray<SummitWindow *> *windows;
 @property(nonatomic, readonly) NSArray<SummitSpace *> *spaces;
+@property(nonatomic, readonly) NSArray<SummitPin *> *pins;
+- (nullable NSString *)pinPage:(SummitPage *)page favorite:(BOOL)favorite privateMode:(BOOL)hidden
+    NS_SWIFT_NAME(pinPage(_:favorite:privateMode:));
+- (BOOL)addPinFolder:(NSString *)title space:(NSString *)space favorite:(BOOL)favorite;
+- (BOOL)renamePin:(NSString *)identifier title:(NSString *)title;
+- (BOOL)movePin:(NSString *)identifier space:(NSString *)space favorite:(BOOL)favorite parent:(NSString *)parent;
+- (BOOL)unpin:(NSString *)identifier;
 - (nullable NSString *)addSpace:(NSString *)name container:(uint32_t)container;
 - (NSString *)resolvedSpace:(NSString *)identifier;
 - (BOOL)renameSpace:(NSString *)identifier name:(NSString *)name;

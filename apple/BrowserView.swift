@@ -393,6 +393,14 @@ private struct TabActions: View {
 
     var body: some View {
         if let page = item.page, !SummitCore.isSyncAuthorization(page.address) {
+            if !item.hidden {
+                if item.pinID.isEmpty {
+                    Button("Pin in This Space", systemImage: "pin") { browser.pin(item, favorite: false) }
+                    Button("Add to Favorites", systemImage: "star") { browser.pin(item, favorite: true) }
+                } else {
+                    Button("Unpin", systemImage: "pin.slash") { browser.pinChanged(browser.core.unpin(item.pinID)) }
+                }
+            }
             Button("Duplicate Tab", systemImage: "plus.square.on.square") {
                 browser.newTab(hidden: item.hidden, source: item).open(page.address)
             }
@@ -411,7 +419,7 @@ private struct TabChip: View {
     var body: some View {
         HStack(spacing: 6) {
             Button { browser.select(item) } label: {
-                Label(item.label, systemImage: item.unloaded ? "moon" : item.hidden ? "theatermasks.fill" : "globe")
+                Label(item.label, systemImage: item.unloaded ? "moon" : item.hidden ? "theatermasks.fill" : item.pinID.isEmpty ? "globe" : "pin.fill")
                     .lineLimit(1).frame(width: 145, alignment: .leading).contentShape(Rectangle())
             }
             Button { browser.close(item) } label: { Image(systemName: "xmark").frame(width: 24, height: 24) }
@@ -583,10 +591,11 @@ private struct LibraryPanel: View {
                 Button("By Website") { browser.sortTabs(byTitle: false) }
                 Button("By Title") { browser.sortTabs(byTitle: true) }
             }
+            if !tab.hidden { PinList(browser: browser) }
             ForEach(browser.visibleTabs) { item in
                 HStack {
                     Button { browser.select(item) } label: {
-                        Label(item.label, systemImage: item.hidden ? "theatermasks" : "globe").lineLimit(1)
+                        Label(item.label, systemImage: item.hidden ? "theatermasks" : item.pinID.isEmpty ? "globe" : "pin.fill").lineLimit(1)
                     }
                     Spacer()
                     if item.unloaded { Image(systemName: "moon").accessibilityLabel("Unloaded") }
