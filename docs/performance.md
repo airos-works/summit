@@ -1,5 +1,129 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 30 December 2026 — HTML fragments and DOM construction
+
+The shared fast fragment parser now handles 12 more flow containers,
+eight more phrasing elements, the six heading levels and simple comments.
+It uses the element factory to preserve interfaces such as
+`HTMLQuoteElement`. Nested buttons need the tree builder because the
+second button can implicitly close the first. Tables, malformed comments
+and unsupported markup also go through the general parser. For a simple
+closing tag at the end of a fragment, the parser checks up to 16 name
+characters against its list of supported tags. It accepts mixed case
+and skips up to 16 trailing whitespace characters. This avoids building
+the preceding nodes twice when the last tag needs the general parser.
+Unsupported markup earlier in a fragment can still require a second pass.
+
+The fast parser now shares its child loop between tags with the same
+nesting rules. The Linux WPE library contained 18 compiled copies of the
+loop, down from 32. According to `nm -S`, the combined size of
+`HTMLFastPathParser` functions fell from 100,638 to 83,653 bytes.
+The fast parser builds a detached tree directly.
+
+In the general parser, a token often queues just one task. We take
+that task out before running it. This avoids moving and iterating the
+whole queue and leaves an empty queue for reentrant parser calls.
+Multiple tasks still run in their original order. We dropped experiments
+that skipped style and render-blocker checks or inserted short text
+nodes directly. Neither delivered consistent gains on ordinary documents.
+
+We compared two Linux x86-64 WPE development builds on a shared host.
+Both used the same engine base through `58cd1bf75`. We alternated the
+order of fresh browsers, keeping both runs in each pair on the same
+logical CPU. We ran each case on both processor sockets. We added
+temporary performance marks around the timed regions of the
+[flow fragments](../tools/bench/pages/flow-fragments.html),
+[HTML insertion](../tools/bench/pages/html-insertion.html) and
+[document construction](../tools/bench/pages/document-construction.html)
+pages. The table gives mean main-thread CPU in milliseconds across
+per-browser medians and the standard error of paired differences.
+We discarded one warmup and used nine measurements per browser, or
+13 for HTML insertion, separate table and template runs and isolated
+document parsing. The late table and fieldset follow 800 divs in an
+article. The isolated runs used `DOMParser` without first constructing
+a source tree for cloning. The pages themselves display elapsed time.
+Some library pages were on a different socket from the CPU that ran
+the tests. The repeat below used fresh libraries on a single socket
+to control for memory placement.
+
+| Work | Before | After | Change | Paired SE | Faster pairs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 600 items in an article | 3.637 | 1.322 | −63.64% | 0.087 | 96/96 |
+| 600 items in a section | 3.616 | 1.262 | −65.11% | 0.098 | 96/96 |
+| Same section with a trailing comment | 3.565 | 1.231 | −65.45% | 0.093 | 96/96 |
+| Short aside | 0.064 | 0.045 | −28.54% | 0.001 | 86/96 |
+| 800 navigation links | 4.207 | 1.909 | −54.61% | 0.093 | 96/96 |
+| 900 multilingual paragraphs | 2.861 | 1.266 | −55.76% | 0.078 | 96/96 |
+| 600 nested sections | 3.041 | 1.224 | −59.74% | 0.071 | 96/96 |
+| 450 articles with linked headings | 4.408 | 1.671 | −62.10% | 0.127 | 96/96 |
+| 600 items in a div | 1.397 | 1.353 | −3.14% | 0.043 | 49/96 |
+| 700 table rows in an article | 2.415 | 2.433 | +0.76% | 0.073 | 49/96 |
+| Late table | 2.492 | 2.509 | +0.68% | 0.094 | 40/72 |
+| Late fieldset | 2.471 | 2.536 | +2.62% | 0.088 | 36/72 |
+| Late SVG | 2.522 | 2.526 | +0.15% | 0.098 | 33/72 |
+| Late form | 2.495 | 2.549 | +2.15% | 0.102 | 34/72 |
+| Insert 2,600 subtrees into a section | 8.210 | 3.158 | −61.53% | 0.241 | 72/72 |
+| Replace 2,600 subtrees in a section | 25.316 | 19.899 | −21.40% | 0.658 | 62/72 |
+| Insert into a detached div | 2.570 | 2.329 | −9.38% | 0.102 | 47/72 |
+| Insert into a template | 6.819 | 6.957 | +2.02% | 0.249 | 30/72 |
+| Parse a document with 1,250 articles | 9.791 | 9.894 | +1.05% | 0.223 | 53/108 |
+| Parse a document with 1,250 table rows | 8.290 | 8.249 | −0.49% | 0.196 | 60/108 |
+| Parse a document with ten articles | 0.203 | 0.191 | −5.87% | 0.005 | 65/108 |
+| Build detached nodes | 3.543 | 3.580 | +1.03% | 0.103 | 56/108 |
+| Build connected nodes | 4.466 | 4.473 | +0.17% | 0.114 | 52/108 |
+| Build and attach a fragment | 4.611 | 4.750 | +3.02% | 0.131 | 42/108 |
+| Deep clone | 1.616 | 1.643 | +1.65% | 0.049 | 51/108 |
+| Separate table run in an article | 2.455 | 2.449 | −0.24% | 0.064 | 59/108 |
+| Separate table run in a div | 2.339 | 2.451 | +4.82% | 0.071 | 44/108 |
+| One table row in an article | 0.054 | 0.055 | +2.10% | 0.001 | 42/108 |
+| Table after 30 paragraphs | 2.052 | 2.151 | +4.85% | 0.062 | 52/108 |
+| Separate template run | 5.075 | 5.204 | +2.54% | 0.153 | 51/108 |
+| Document with articles, parsed in isolation | 10.059 | 10.035 | −0.24% | 0.229 | 57/108 |
+| Document with rows, parsed in isolation | 8.729 | 8.590 | −1.60% | 0.180 | 57/108 |
+| Table in an article after document parsing | 2.377 | 2.390 | +0.58% | 0.073 | 54/108 |
+| Table in a div after document parsing | 2.393 | 2.377 | −0.69% | 0.062 | 59/108 |
+| Template after document parsing | 4.928 | 5.266 | +6.86% | 0.149 | 50/108 |
+| Article after document parsing | 5.519 | 2.172 | −60.65% | 0.130 | 108/108 |
+
+We stopped our other benchmarks for the repeat. The browser parsed
+the documents first, then fragments, with one warmup and 13 measurements
+per case. Both table fragments used 700 rows. The template and article
+cases used 1,800 nested div and span pairs.
+
+| Repeat | Before | After | Change | Paired SE | Faster pairs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| One socket, document with articles | 7.200 | 7.225 | +0.36% | 0.191 | 42/84 |
+| One socket, document with rows | 6.371 | 5.956 | −6.51% | 0.185 | 54/84 |
+| One socket, table in an article | 1.708 | 1.643 | −3.82% | 0.053 | 49/84 |
+| One socket, table in a div | 1.726 | 1.665 | −3.55% | 0.056 | 44/84 |
+| One socket, template | 3.537 | 3.415 | −3.45% | 0.122 | 42/84 |
+| One socket, article | 3.908 | 1.503 | −61.55% | 0.138 | 84/84 |
+
+The largest savings were in fragments that previously required the
+general parser. Replacing existing content also includes removal and
+therefore saved less than inserting into an empty section. We saw no
+clear improvement for whole documents or manual node construction.
+Template insertion varied from 6.9% more CPU after document parsing
+to 3.5% less in the repeat. Parsing a document with rows took 6.5%
+less CPU in the repeat and changed little in the first run. Treat
+those cases as inconclusive.
+
+To isolate the end-tag check, we also compared against the same code
+without that check. With 800 divs before the final element, it saved
+27.7% for a table, 25.9% for a fieldset, 22.4% for SVG and 24.4%
+for a form across 72 pairs. The comparison with the starting engine
+above shows the overall effect. These percentages cover different
+comparisons and cannot be added.
+
+We used a form ancestor to force the general parser, then compared
+the resulting DOM tree with one built without the form. All 207,213
+generated comparisons matched, including malformed nesting, heading
+names, both string widths and comment endings.
+The nested `document.write()` test checked insertion order and custom
+element callbacks. An offline comparison of 355 web-platform test pages
+had the same results on all 5,956 comparable checks. Those include
+2,779 existing failures. Another 21 pages were incomplete.
+
 ## 30 December 2026 — Page loads and interactions across six local pages
 
 We measured the [local browser pages](../tools/pgo/pages/) in fresh

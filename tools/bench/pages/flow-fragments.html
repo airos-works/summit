@@ -1,0 +1,51 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>HTML fragments in flow containers</title>
+<h1>HTML fragments in flow containers</h1>
+<p>Median milliseconds to set innerHTML after one warmup and nine measurements.
+Each run starts with an empty element and fresh text. The table and fieldset
+cases need the general parser, including when they follow ordinary markup.
+The final case adds a trailing comment to the section markup.</p>
+<pre>Running…</pre>
+<main></main>
+<script>
+"use strict";
+const host = document.querySelector("main");
+const items = '<div class="item"><span>New</span><strong>Item</strong></div>'.repeat(600);
+const links = Array.from({ length: 800 }, (_, i) => '<li><a href="#row' + i + '">Row ' + i + '</a></li>').join("");
+const prefix = '<div><span>Item</span></div>'.repeat(800);
+const results = [];
+for (const [name, tag, html] of [
+    ["div", "div", items],
+    ["article", "article", items],
+    ["section", "section", items],
+    ["short", "aside", '<p><b>Go</b> to <a href="#next">next</a></p>'],
+    ["nav", "nav", "<ul>" + links + "</ul>"],
+    ["unicode", "main", '<p title="Café">東京 &amp; Αθήνα</p>'.repeat(900)],
+    ["nested", "main", '<section><p>News <em>today</em></p></section>'.repeat(600)],
+    ["headings", "main", '<article><h2><a href="#news">News</a></h2><p>Story <em>today</em></p></article>'.repeat(450)],
+    ["table", "article", "<table>" + "<tr><td>Table</td></tr>".repeat(700) + "</table>"],
+    ["late table", "article", prefix + "<table><tr><td>End</td></tr></table>"],
+    ["late fieldset", "article", prefix + "<fieldset><legend>Name</legend></fieldset>"],
+    ["comment", "section", items + "<!--end-->"]
+]) {
+    const target = host.appendChild(document.createElement(tag));
+    const samples = [];
+    for (let i = 0; i < 10; ++i) {
+        target.replaceChildren();
+        void target.offsetHeight;
+        const source = i + html;
+        const start = performance.now();
+        target.innerHTML = source;
+        const elapsed = performance.now() - start;
+        if (i)
+            samples.push(elapsed);
+        if (target.firstChild.data !== String(i) || !target.firstElementChild)
+            throw new Error("Wrong contents in " + name);
+    }
+    target.remove();
+    results.push(name + " " + samples.sort((a, b) => a - b)[4].toFixed(2));
+}
+document.querySelector("pre").textContent = results.join("\n");
+document.title = "PASS";
+</script>

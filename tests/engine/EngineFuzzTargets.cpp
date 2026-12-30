@@ -9,6 +9,7 @@
 #include "MPEGAudioParserHaiku.h"
 #include "MPEGTSParserHaiku.h"
 #include "ProtectedSamplesCheck.h"
+#include "SimpleHTMLCommentSummit.h"
 #include "SummitBrotliStream.h"
 #include "WebExtensionCRXHaiku.h"
 #include "WebMParserHaiku.h"
@@ -332,6 +333,20 @@ void MDNS(std::string_view input)
     }
 }
 
+void HTMLComment(std::string_view input)
+{
+    const auto length = WebCore::simpleHTMLCommentLength(std::span(input));
+    // Widen every byte, including embedded nulls, without decoding UTF-8.
+    std::u16string wide(input.begin(), input.end());
+    Expect(length == WebCore::simpleHTMLCommentLength(std::span<const char16_t>(wide)),
+        "comment boundaries agree for narrow and wide input");
+    const auto end = input.find("--", 3);
+    const bool simple = input.starts_with("!--") && end != std::string_view::npos
+        && input.substr(end).starts_with("-->")
+        && input.substr(3, end - 3).find_first_of("<>\r\0", 0, 4) == std::string_view::npos;
+    Expect(length == (simple ? end + 3 : 0), "only complete simple comments consume input");
+}
+
 void ProtectedSamples(std::string_view input)
 {
     const auto bytes = Bytes(input);
@@ -359,6 +374,7 @@ const std::vector<Target>& Targets()
         { "dash-manifest", DashManifest },
         { "extension-crx", ExtensionCrx },
         { "hls-playlist", HlsPlaylist },
+        { "html-comment", HTMLComment },
         { "mdns", MDNS },
         { "mp4", Mp4 },
         { "mpeg-audio", MpegAudio },

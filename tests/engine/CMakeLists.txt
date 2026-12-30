@@ -227,12 +227,14 @@ add_test(NAME engine_mpegts_parser COMMAND ${Python3_EXECUTABLE} ${SUMMIT}/tools
     --engine ${WEBKIT} --output ${FIXTURES}/mpegts --headers /usr)
 
 add_executable(engine_fuzz_corpus_tests ${SUMMIT}/tests/fuzz/FuzzCorpusTests.cpp EngineFuzzTargets.cpp)
-target_include_directories(engine_fuzz_corpus_tests PRIVATE ${SUMMIT}/tests/fuzz ${SUMMIT}/engine/windows/platform)
+target_include_directories(engine_fuzz_corpus_tests PRIVATE ${SUMMIT}/tests/fuzz ${SUMMIT}/engine/windows/platform
+    ${WEBKIT}/Source/WebCore/html/parser)
 target_link_libraries(engine_fuzz_corpus_tests PRIVATE engine_media engine_bluetooth engine_brotli engine_crx)
 add_test(NAME engine_fuzz_corpus COMMAND engine_fuzz_corpus_tests ${CMAKE_SOURCE_DIR}/corpus)
 if(SUMMIT_FUZZ)
     add_executable(engine_fuzz ${SUMMIT}/tests/fuzz/LibFuzzer.cpp EngineFuzzTargets.cpp)
-    target_include_directories(engine_fuzz PRIVATE ${SUMMIT}/tests/fuzz ${SUMMIT}/engine/windows/platform)
+    target_include_directories(engine_fuzz PRIVATE ${SUMMIT}/tests/fuzz ${SUMMIT}/engine/windows/platform
+        ${WEBKIT}/Source/WebCore/html/parser)
     target_link_libraries(engine_fuzz PRIVATE engine_media engine_bluetooth engine_brotli engine_crx)
     target_link_options(engine_fuzz PRIVATE -fsanitize=fuzzer)
 endif()

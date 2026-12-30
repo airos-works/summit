@@ -53879,11 +53879,50 @@ index 64e4af0a40ac3927ca28dbab857f08d5a4955d4a..96409cfea9f3fca74e89ae4921987095
      bool m_memoryCostUpdateScheduled { false };
  
      // Temporary holder for both ImageBuffer and NativeImage requests.
+diff --git a/Source/WebCore/html/parser/HTMLConstructionSite.cpp b/Source/WebCore/html/parser/HTMLConstructionSite.cpp
+index a80d550c058b39995d9ee261ca57766b3676be13..d5e3fba3b784a979bf75b7981b93bb2e0f3443db 100644
+--- a/Source/WebCore/html/parser/HTMLConstructionSite.cpp
++++ b/Source/WebCore/html/parser/HTMLConstructionSite.cpp
+@@ -278,6 +278,16 @@ void HTMLConstructionSite::executeQueuedTasks()
+     if (m_taskQueue.isEmpty())
+         return;
+ 
++#if USE(SUMMIT)
++    // Most tokens enqueue one insertion. Take it off the queue before
++    // running it so reentrant parsing still sees an empty queue.
++    if (m_taskQueue.size() == 1) {
++        auto task = m_taskQueue.takeLast();
++        executeTask(task);
++        return;
++    }
++#endif
++
+     // Copy the task queue into a local variable in case executeTask
+     // re-enters the parser.
+     TaskQueue queue = WTF::move(m_taskQueue);
 diff --git a/Source/WebCore/html/parser/HTMLDocumentParserFastPath.cpp b/Source/WebCore/html/parser/HTMLDocumentParserFastPath.cpp
-index 7c8dd82adeda9f46a1bfca19f99831d402297bc2..927833f12a8a25c3ece3440a7670d6577777bef1 100644
+index 7c8dd82adeda9f46a1bfca19f99831d402297bc2..6b9d99e6f218a786f59e7ac19fee154c717d7c8c 100644
 --- a/Source/WebCore/html/parser/HTMLDocumentParserFastPath.cpp
 +++ b/Source/WebCore/html/parser/HTMLDocumentParserFastPath.cpp
-@@ -46,6 +46,8 @@
+@@ -32,6 +32,9 @@
+ #include "config.h"
+ #include "HTMLDocumentParserFastPath.h"
+ 
++#if USE(SUMMIT)
++#include "Comment.h"
++#endif
+ #include "ContainerNode.h"
+ #include "Document.h"
+ #include "ElementAncestorIteratorInlines.h"
+@@ -41,11 +44,16 @@
+ #include "HTMLBodyElement.h"
+ #include "HTMLButtonElement.h"
+ #include "HTMLDivElement.h"
++#if USE(SUMMIT)
++#include "HTMLElementFactory.h"
++#endif
+ #include "HTMLEntityParser.h"
+ #include "HTMLInputElement.h"
  #include "HTMLLIElement.h"
  #include "HTMLLabelElement.h"
  #include "HTMLNameCache.h"
@@ -53892,7 +53931,22 @@ index 7c8dd82adeda9f46a1bfca19f99831d402297bc2..927833f12a8a25c3ece3440a7670d657
  #include "HTMLNames.h"
  #include "HTMLOListElement.h"
  #include "HTMLParagraphElement.h"
-@@ -96,7 +98,10 @@ private:
+@@ -56,8 +64,14 @@
+ #include "ParserContentPolicy.h"
+ #include "QualifiedName.h"
+ #include "Settings.h"
++#if USE(SUMMIT)
++#include "SimpleHTMLCommentSummit.h"
++#endif
+ #include <span>
+ #include <wtf/CheckedRef.h>
++#if USE(SUMMIT)
++#include <wtf/SetForScope.h>
++#endif
+ #include <wtf/Vector.h>
+ #include <wtf/WeakRef.h>
+ #include <wtf/text/AtomString.h>
+@@ -96,7 +110,10 @@ private:
  
  namespace WebCore {
  
@@ -53904,7 +53958,7 @@ index 7c8dd82adeda9f46a1bfca19f99831d402297bc2..927833f12a8a25c3ece3440a7670d657
  
  NODELETE unsigned maxCachedSetInnerHTMLStringSize()
  {
-@@ -113,6 +118,83 @@ enum class FragmentReuseResult : uint8_t {
+@@ -113,6 +130,83 @@ enum class FragmentReuseResult : uint8_t {
      ParseFailure
  };
  
@@ -53988,7 +54042,7 @@ index 7c8dd82adeda9f46a1bfca19f99831d402297bc2..927833f12a8a25c3ece3440a7670d657
  ALWAYS_INLINE static bool isCachedSubtreeValid(Node& cachedContainer)
  {
      return !cachedContainer.hasDidMutateSubtreeAfterSetInnerHTML();
-@@ -144,7 +226,30 @@ NODELETE static bool isCachedPrefixMatch(const CachedSetInnerHTML& cache, std::s
+@@ -144,7 +238,30 @@ NODELETE static bool isCachedPrefixMatch(const CachedSetInnerHTML& cache, std::s
  }
  
  template<typename CharacterType>
@@ -54020,7 +54074,7 @@ index 7c8dd82adeda9f46a1bfca19f99831d402297bc2..927833f12a8a25c3ece3440a7670d657
  {
      Ref destinationParentDocument = destinationParent.document();
      auto& cache = destinationParentDocument->cachedSetInnerHTML();
-@@ -157,7 +262,7 @@ static FragmentReuseResult tryAvoidParsingByCloningExistingSubtree(std::span<con
+@@ -157,7 +274,7 @@ static FragmentReuseResult tryAvoidParsingByCloningExistingSubtree(std::span<con
      }
  
      if (!isCachedPrefixMatch<CharacterType>(cache, source, contextElement.elementName()))
@@ -54029,7 +54083,7 @@ index 7c8dd82adeda9f46a1bfca19f99831d402297bc2..927833f12a8a25c3ece3440a7670d657
  
      // Only allow prefix reuse if cached string ends with '>' or whitespace to avoid splitting text/entities.
      // Example: "<br>&apos", then "<br>&apos;" would incorrectly split the entity into "&apos" and ";".
-@@ -167,32 +272,144 @@ static FragmentReuseResult tryAvoidParsingByCloningExistingSubtree(std::span<con
+@@ -167,32 +284,144 @@ static FragmentReuseResult tryAvoidParsingByCloningExistingSubtree(std::span<con
              return FragmentReuseResult::CannotReuse;
      }
  
@@ -54180,7 +54234,7 @@ index 7c8dd82adeda9f46a1bfca19f99831d402297bc2..927833f12a8a25c3ece3440a7670d657
  // Captures the potential outcomes for fast path html parser.
  enum class HTMLFastPathResult : uint8_t {
      Succeeded,
-@@ -324,6 +541,11 @@ public:
+@@ -324,8 +553,50 @@ public:
          , m_destinationParent(destinationParent)
          , m_parsingBuffer(source)
      {
@@ -54191,8 +54245,63 @@ index 7c8dd82adeda9f46a1bfca19f99831d402297bc2..927833f12a8a25c3ece3440a7670d657
 +#endif
      }
  
++#if USE(SUMMIT)
++    // An unsupported final end tag would discard the whole speculative tree.
++    // Bound the lookback even for long text, names or trailing whitespace.
++    static bool endsWithUnsupportedTag(CharacterSpan source)
++    {
++        size_t end = source.size();
++        while (end && source.size() - end < 16 && isASCIIWhitespace(source[end - 1]))
++            --end;
++        if (end < 4 || source[end - 1] != '>')
++            return false;
++        --end;
++
++        std::array<CharacterType, 16> buffer;
++        size_t length = 0;
++        while (end > 2 && length < buffer.size()) {
++            auto c = source[end - 1];
++            if (!isASCIIAlphanumeric(c) && c != '-')
++                break;
++            ++length;
++            buffer[buffer.size() - length] = toASCIILower(c);
++            --end;
++        }
++        if (!length || source[end - 1] != '/' || source[end - 2] != '<')
++            return false;
++
++        auto name = findHTMLElementName(std::span<const CharacterType> { buffer }.last(length));
++        switch (name) {
++#define SUPPORTED_CASE(TagName, TagClassName) case ElementNames::HTML::TagName:
++            FOR_EACH_SUPPORTED_TAG(SUPPORTED_CASE)
++#undef SUPPORTED_CASE
++            return false;
++        default:
++            return !isFlowContainer(name) && !isPhrasingContainer(name);
++        }
++    }
++#endif
++
      bool parse(Element& contextElement)
-@@ -353,7 +575,24 @@ public:
+     {
+         // This switch checks that the context element is supported and applies the
+@@ -347,13 +618,40 @@ public:
+ #undef TAG_CASE
+         }
+ 
++#if USE(SUMMIT)
++        if (isFlowContainer(contextElement.elementName())) {
++            parseCompleteInput<typename TagInfo::Flow>();
++            return !parsingFailed();
++        }
++        if (isPhrasingContainer(contextElement.elementName())) {
++            parseCompleteInput<typename TagInfo::Phrasing>();
++            return !parsingFailed();
++        }
++#endif
+         didFail(HTMLFastPathResult::FailedUnsupportedContextTag);
+         return false;
+     }
  
      NODELETE HTMLFastPathResult parseResult() const { return m_parseResult; }
  
@@ -54217,7 +54326,17 @@ index 7c8dd82adeda9f46a1bfca19f99831d402297bc2..927833f12a8a25c3ece3440a7670d657
      const Ref<Document> m_document;
      const Ref<ContainerNode> m_destinationParent;
  
-@@ -370,6 +609,18 @@ private:
+@@ -362,6 +660,9 @@ private:
+     HTMLFastPathResult m_parseResult { HTMLFastPathResult::Succeeded };
+     bool m_insideOfTagA { false };
+     bool m_insideOfTagLi { false };
++#if USE(SUMMIT)
++    bool m_insideOfTagButton { false };
++#endif
+     // Used to limit how deep a hierarchy can be created. Also note that
+     // HTMLConstructionSite ends up flattening when this depth is reached.
+     unsigned m_elementDepth { 0 };
+@@ -370,6 +671,18 @@ private:
      Vector<char16_t> m_ucharBuffer;
      // The inline capacity matches HTMLToken::AttributeList.
      Vector<Attribute, 10> m_attributeBuffer;
@@ -54236,7 +54355,163 @@ index 7c8dd82adeda9f46a1bfca19f99831d402297bc2..927833f12a8a25c3ece3440a7670d657
      Vector<AtomStringImpl*> m_attributeNames;
  
      struct ScanTextResult {
-@@ -914,10 +1165,13 @@ private:
+@@ -419,6 +732,32 @@ private:
+             static constexpr bool isVoid = true;
+         };
+ 
++#if USE(SUMMIT)
++        struct FlowChildren {
++            static RefPtr<HTMLElement> parseChild(ContainerNode& parent, HTMLFastPathParser& self)
++            {
++                return self.parseElement<PhrasingContent::No>(parent);
++            }
++        };
++
++        struct PhrasingChildren {
++            static RefPtr<HTMLElement> parseChild(ContainerNode& parent, HTMLFastPathParser& self)
++            {
++                return self.parseElement<PhrasingContent::Yes>(parent);
++            }
++        };
++
++        template<typename T, PermittedParents parents, typename Children = FlowChildren>
++        struct ContainerTag : Tag<T, parents>, Children {
++            static constexpr bool isVoid = false;
++        };
++
++        template<typename T, PermittedParents parents>
++        using ContainsPhrasingContentTag = ContainerTag<T, parents, PhrasingChildren>;
++
++        using Flow = ContainerTag<HTMLElement, PermittedParents::FlowContent>;
++        using Phrasing = ContainsPhrasingContentTag<HTMLElement, PermittedParents::PhrasingOrFlowContent>;
++#else
+         template<typename T, PermittedParents parents>
+         struct ContainerTag : Tag<T, parents> {
+             static constexpr bool isVoid = false;
+@@ -440,6 +779,7 @@ private:
+                 return self.parseElement<PhrasingContent::Yes>(parent);
+             }
+         };
++#endif
+ 
+         struct A : ContainerTag<HTMLAnchorElement, PermittedParents::FlowContent> {
+             static constexpr ElementName tagName = ElementNames::HTML::a;
+@@ -610,6 +950,56 @@ private:
+         };
+     };
+ 
++#if USE(SUMMIT)
++    // Share the child rules for contexts and nested elements. Only include
++    // tags with ordinary in-body parsing and no special text handling.
++    static bool isFlowContainer(ElementName name)
++    {
++        switch (name) {
++        case ElementNames::HTML::address:
++        case ElementNames::HTML::article:
++        case ElementNames::HTML::aside:
++        case ElementNames::HTML::blockquote:
++        case ElementNames::HTML::figcaption:
++        case ElementNames::HTML::figure:
++        case ElementNames::HTML::header:
++        case ElementNames::HTML::hgroup:
++        case ElementNames::HTML::main:
++        case ElementNames::HTML::nav:
++        case ElementNames::HTML::search:
++        case ElementNames::HTML::section:
++            return true;
++        default:
++            return false;
++        }
++    }
++
++    static bool isPhrasingContainer(ElementName name, PhrasingContent parent = PhrasingContent::No)
++    {
++        switch (name) {
++        case ElementNames::HTML::h1:
++        case ElementNames::HTML::h2:
++        case ElementNames::HTML::h3:
++        case ElementNames::HTML::h4:
++        case ElementNames::HTML::h5:
++        case ElementNames::HTML::h6:
++            // A heading can close an open paragraph or another heading.
++            return parent == PhrasingContent::No;
++        case ElementNames::HTML::code:
++        case ElementNames::HTML::em:
++        case ElementNames::HTML::mark:
++        case ElementNames::HTML::s:
++        case ElementNames::HTML::small_:
++        case ElementNames::HTML::sub:
++        case ElementNames::HTML::sup:
++        case ElementNames::HTML::u:
++            return true;
++        default:
++            return false;
++        }
++    }
++#endif
++
+     template<typename ParentTag> void parseCompleteInput()
+     {
+         parseChildren<ParentTag>(m_destinationParent.get());
+@@ -646,6 +1036,11 @@ private:
+     ScanTextResult scanText()
+     {
+         auto start = m_parsingBuffer.span();
++#if USE(SUMMIT)
++        // Adjacent tags have no text to scan.
++        if (!start.empty() && start.front() == '<')
++            return { start.first(0), String() };
++#endif
+         // Check if the text is a cached whitespace string.
+         if (m_parsingBuffer.hasCharactersRemaining() && *m_parsingBuffer == '\n') {
+             m_parsingBuffer.advance();
+@@ -737,7 +1132,13 @@ private:
+                 auto c = *m_parsingBuffer;
+                 if (isASCIIUpper(c))
+                     c = toASCIILowerUnchecked(c);
++#if USE(SUMMIT)
++                // Heading names include a digit. Leave the common lowercase
++                // scan alone and use the same lookup for both cases.
++                else if (!isASCIILower(c) && !isASCIIDigit(c))
++#else
+                 else if (!isASCIILower(c))
++#endif
+                     break;
+                 m_parsingBuffer.advance();
+                 m_charBuffer.append(c);
+@@ -907,17 +1308,45 @@ private:
+         return returnValue;
+     }
+ 
++#if USE(SUMMIT)
++    bool parseSimpleComment(ContainerNode& parent)
++    {
++        auto input = m_parsingBuffer.span();
++        auto length = simpleHTMLCommentLength(input);
++        if (!length)
++            return false;
++
++        // The opening '<' was consumed. Strip "!--" and "-->".
++        parent.parserAppendChildIntoIsolatedTree(Comment::create(m_document, String(input.subspan(3, length - 6))));
++        m_parsingBuffer.advanceBy(length);
++        recordChildEnd(parent, false);
++        return true;
++    }
++#endif
++
+     template<typename ParentTag> void parseChildren(ContainerNode& parent)
++#if USE(SUMMIT)
++    {
++        // Instantiate the loop once per child rule. Tags with special nesting
++        // rules still select their own parseChild function.
++        parseChildrenWith<ParentTag::parseChild>(parent);
++    }
++
++    template<auto parseChild> void parseChildrenWith(ContainerNode& parent)
++#endif
+     {
+         while (true) {
+             auto result = scanText();
              if (parsingFailed())
                  return;
  
@@ -54252,7 +54527,22 @@ index 7c8dd82adeda9f46a1bfca19f99831d402297bc2..927833f12a8a25c3ece3440a7670d657
  
              if (m_parsingBuffer.atEnd())
                  return;
-@@ -934,11 +1188,63 @@ private:
+@@ -927,18 +1356,78 @@ private:
+                 // We assume that we found the closing tag. The tagName will be checked by the caller `parseContainerElement()`.
+                 return;
+             }
++#if USE(SUMMIT)
++            if (m_parsingBuffer.hasCharactersRemaining() && *m_parsingBuffer == '!' && parseSimpleComment(parent))
++                continue;
++#endif
+             if (++m_elementDepth == Settings::defaultMaximumHTMLParserDOMTreeDepth) [[unlikely]]
+                 return didFail(HTMLFastPathResult::FailedMaxDepth);
++#if USE(SUMMIT)
++            auto child = parseChild(parent, *this);
++#else
+             auto child = ParentTag::parseChild(parent, *this);
++#endif
+             --m_elementDepth;
              if (parsingFailed())
                  return;
              ASSERT(child);
@@ -54316,7 +54606,7 @@ index 7c8dd82adeda9f46a1bfca19f99831d402297bc2..927833f12a8a25c3ece3440a7670d657
          m_attributeBuffer.shrink(0);
          m_attributeNames.shrink(0);
  
-@@ -970,12 +1276,31 @@ private:
+@@ -970,12 +1459,31 @@ private:
                  skipWhile<isASCIIWhitespace>(m_parsingBuffer);
              } else
                  attributeValue = emptyAtom();
@@ -54348,7 +54638,57 @@ index 7c8dd82adeda9f46a1bfca19f99831d402297bc2..927833f12a8a25c3ece3440a7670d657
          parent.parserSetAttributes(m_attributeBuffer, Element::AttributeModificationReason::ParserFastPath);
          if (hasDuplicateAttributes) [[unlikely]]
              parent.setHasDuplicateAttribute(true);
-@@ -1127,14 +1452,30 @@ static bool canUseFastPath(Element& contextElement, OptionSet<ParserContentPolic
+@@ -1025,7 +1533,17 @@ private:
+             break;
+             TAG_CASE(b, B)
+             TAG_CASE(br, Br)
++#if USE(SUMMIT)
++        case ElementNames::HTML::button: {
++            // A second button closes the first, even through phrasing content.
++            if (m_insideOfTagButton)
++                break;
++            SetForScope insideButton(m_insideOfTagButton, true);
++            return parseElementAfterTagName<typename TagInfo::Button>(parent);
++        }
++#else
+             TAG_CASE(button, Button)
++#endif
+             TAG_CASE(div, Div)
+             TAG_CASE(footer, Footer)
+             TAG_CASE(i, I)
+@@ -1055,6 +1573,18 @@ private:
+         default:
+             break;
+         }
++#if USE(SUMMIT)
++        // Use the factory so elements such as article and blockquote keep
++        // their specialized classes. Never allow flow tags inside a paragraph.
++        bool flow = phrasingContent == PhrasingContent::No && isFlowContainer(tagName);
++        if (flow || isPhrasingContainer(tagName, phrasingContent)) {
++            if (RefPtr element = HTMLElementFactory::createKnownElement(tagNameForElementName(tagName), m_document, true)) {
++                if (flow)
++                    return parseContainerElement<typename TagInfo::Flow>(element.releaseNonNull(), parent);
++                return parseContainerElement<typename TagInfo::Phrasing>(element.releaseNonNull(), parent);
++            }
++        }
++#endif
+         return didFail(HTMLFastPathResult::FailedUnsupportedTag, nullptr);
+     }
+ 
+@@ -1083,6 +1613,12 @@ private:
+         ASSERT(*m_parsingBuffer == '/');
+         m_parsingBuffer.advance();
+ 
++#if USE(SUMMIT)
++        if constexpr (std::is_same_v<Tag, typename TagInfo::Flow> || std::is_same_v<Tag, typename TagInfo::Phrasing>) {
++            if (scanTagName() != element->elementName())
++                return didFail(HTMLFastPathResult::FailedEndTagNameMismatch, element);
++        } else
++#endif
+         if (!skipCharactersExactly(m_parsingBuffer, std::span { Tag::tagNameCharacters })) [[unlikely]] {
+             if (!skipLettersExactlyIgnoringASCIICase(m_parsingBuffer, std::span { Tag::tagNameCharacters })) [[unlikely]]
+                 return didFail(HTMLFastPathResult::FailedEndTagNameMismatch, element);
+@@ -1127,14 +1663,37 @@ static bool canUseFastPath(Element& contextElement, OptionSet<ParserContentPolic
  template<typename CharacterType>
  static bool tryFastParsingHTMLFragmentImpl(std::span<const CharacterType> source, Document& document, ContainerNode& destinationParent, Element& contextElement)
  {
@@ -54370,6 +54710,13 @@ index 7c8dd82adeda9f46a1bfca19f99831d402297bc2..927833f12a8a25c3ece3440a7670d657
          return false;
 +    }
  
++#if USE(SUMMIT)
++    if (HTMLFastPathParser<CharacterType>::endsWithUnsupportedTag(source)) {
++        forgetRecordedFastParse(source.data());
++        return false;
++    }
++#endif
++
 +    childEnds.clear();
      HTMLFastPathParser parser { source, document, destinationParent };
 -    return parser.parse(contextElement);
@@ -54521,6 +54868,43 @@ index 3697954b9dfabba54f1ec39b6ceacc0632924954..4b5d80c4cf643c2a07367bd4c11ff017
  
      CheckedPtr<HTMLDocumentParser> m_parser;
  
+diff --git a/Source/WebCore/html/parser/SimpleHTMLCommentSummit.h b/Source/WebCore/html/parser/SimpleHTMLCommentSummit.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..27b183eee58d14e69ef0112ff0108d0f09e66c74
+--- /dev/null
++++ b/Source/WebCore/html/parser/SimpleHTMLCommentSummit.h
+@@ -0,0 +1,31 @@
++/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#pragma once
++
++#if USE(SUMMIT)
++
++#include <cstddef>
++#include <span>
++
++namespace WebCore {
++
++// Input starts just after '<'. Return the length through the closing '>',
++// or zero when the tokenizer must handle normalization or error recovery.
++template<typename CharacterType>
++inline size_t simpleHTMLCommentLength(std::span<const CharacterType> input)
++{
++    if (input.size() < 6 || input[0] != '!' || input[1] != '-' || input[2] != '-')
++        return 0;
++    for (size_t i = 3; i + 2 < input.size(); ++i) {
++        auto c = input[i];
++        if (!c || c == '\r' || c == '<' || c == '>')
++            return 0;
++        if (c == '-' && input[i + 1] == '-')
++            return input[i + 2] == '>' ? i + 3 : 0;
++    }
++    return 0;
++}
++
++} // namespace WebCore
++
++#endif
 diff --git a/Source/WebCore/html/shadow/DateTimeEditElement.cpp b/Source/WebCore/html/shadow/DateTimeEditElement.cpp
 index 4cb79caf353727f4429b2db65fed6fe2b6a3d567..a87961a8e0e8deb844da0894069c7bccd03c1f2f 100644
 --- a/Source/WebCore/html/shadow/DateTimeEditElement.cpp
