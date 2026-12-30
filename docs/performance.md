@@ -491,7 +491,7 @@ wide canvases should move with protection on. With
 `SUMMIT_CANVAS_READ_RULE=0` disables the move entirely.
 
 The Detachable ran the
-[canvas workload](https://github.com/airos-works/summit/blob/issue-475-remote-canvas/engine/experiments/475-remote-canvas/cost.html)
+[canvas workload](../engine/experiments/475-remote-canvas/cost.html)
 with `?readall&stress` (12 reads per frame) and `?readwrite&stress`
 (eight read, edit and write cycles). Each read follows 50 fills on an
 800 × 480 canvas. Both compositor settings used the ordinary canvas on

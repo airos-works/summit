@@ -2052,6 +2052,61 @@ exits with the video paused, the last picture was unchanged. Playback
 resumed in the same web process with a new GPU process and no additional
 dropped frames. The test compared the resumed picture with the original.
 
+**Decoded video colour.** A file and a Media Source track can use
+different players. On air/OS the NV12 format supplied by the decoder
+does not say which range or colour matrix to use. Both players now look
+for this information in the first sequence parameter set in the AVC or
+HEVC decoder configuration. The compositor and the CPU path used by
+`drawImage()` share that choice. The CPU conversion also keeps an extra
+bit of precision when scaling luma. A missing range still means limited.
+An unknown matrix still selects BT.601 below 720 lines and BT.709 from
+720 lines up. This handles the initial configuration. It does not track
+changes signalled only inside later frames or add HDR conversion.
+
+To test, use an empty directory and FFmpeg with libx264 and libx265.
+The [generator](../tools/haiku-vm/make-gpu-color-videos.py) prints
+the URLs and verifies the encoded patch centres with FFmpeg.
+
+```sh
+python3 tools/haiku-vm/make-gpu-color-videos.py /tmp/video-grid
+cp tests/fixtures/gpu/video-planes.html /tmp/video-grid/
+```
+
+Serve that directory. For example, compare
+`video-planes.html?grid&file=avc-720-full-601.mp4` with
+`video-planes.html?grid&file=mse-avc-720-full-601.mp4`. The latter
+appends the same video in a fragmented MP4 to a Media Source.
+On the Detachable use `SUMMIT_HARDWARE_VIDEO=1` and, for this test,
+`SUMMIT_HARDWARE_VIDEO_MIN_PIXELS=0`. Otherwise the 480p clips use a
+software decoder on this machine. Apply both decoder checks above.
+For Media Source the tool requires the MSE player and presented frames.
+
+On 30 December on the Detachable, the earlier NV12 path missed
+1,444 of 2,048 displayed patches across 16 H.264 and HEVC clips
+on Iris. The clips cover 480p and 720p, full and limited range, and
+both matrices. The old CPU readback missed 1,604 of 2,048 patches.
+
+The fixed build also ran a longer 1080p H.264 clip. With both players,
+both drivers and both local and remote compositing, all 136 NV12 cases
+passed. All 204 remote pictures matched the local reference on the same
+driver across the three transforms. The 16 shorter files also passed
+with BGRA output on Iris. Across all 152 cases, each of the 19,456
+displayed samples and 19,456 canvas samples agreed with the equations
+within one level per colour channel.
+
+In 13 completed recovery checks the paused and resumed pictures matched, playback
+resumed in the same web process and the GPU process changed. Three
+Media Source checks each recorded one dropped frame during restart.
+In a separate attempt a third exit in 30 seconds ended the web process
+as expected. Use fresh sessions to test recovery from individual exits.
+
+With the 1080p clip on the remote compositor, median combined web and
+GPU process CPU fell from 16.28% to 13.78% of one core on Iris when
+splitting the uploads. Zink used 14.80% and 14.65% with the switch off
+and on. Its upload pattern was unchanged. Five nine-second samples per
+setting alternated the order. All 20 samples stayed near 30 fps with
+no dropped frames.
+
 [MediaStream frame callbacks](../tests/fixtures/media-stream-frames.html)
 also exercises a local WebRTC call with a generated video track. Run
 `testRemoteStreamFrameCallbacks()` for the two peers and
@@ -2407,15 +2462,20 @@ web process displayed the expected colours at the new size each time.
 
 ## What remains before enabling remote compositing by default
 
-- radv, Panfrost and V3D are not tested.
-- 2D canvas is drawn and read back in the web process (step 5), which the
-  table above shows as its extra CPU.
+- Check RADV, Panfrost and V3D. Iris and Zink on the Detachable share a GPU.
+- In normal builds accelerated 2D canvas still draws and reads back in
+  the web process (step 5).
   Accelerated 2D canvas is 2.3 times faster than a CPU canvas on the X399
   (59.9 against 26.3 fps with 1,500 arcs and 3,000 lines). The remote canvas
   experiment still needs to match local drawing speed and CPU use on
-  ordinary pages as well as the heaviest tests.
+  ordinary pages as well as the heaviest tests. Check for
+  [duplicate loss and restoration events](../engine/experiments/475-remote-canvas/README.md#four-canvas-recovery)
+  after a GPU process exit.
 - Shared WebGL textures need testing on more drivers, including recovery
-  from a real GPU reset. The bitmap path remains the default.
+  from a real GPU reset. An exit during animation can leave the last
+  saved picture one to six frames behind. Bitmaps remain the default.
+- Hardware video decoding can still open a graphics device in the web
+  process. Track removal of that access separately in #524.
 - Tiles are painted on the CPU, which costs MotionMark 619 to 457 on NVK
   (step 7).
 - Mesa lets two presents be in flight for each process, which all pages in
