@@ -1875,10 +1875,13 @@ runs of 8 s for each page, web process + GPU process):
   on the canvas page, the last one in the web process.
 
 <a id="video-pictures-as-planes"></a>
-**Video pictures as planes.** Pictures that a decoder hands out as NV12 or
-I420, and camera and WebRTC pictures (I420), go to the GPU process as they
-are, 3 MB instead of 8 MB for 1920x1080. The compositor there uploads and
-converts them with the code that the web process's compositor uses
+**Video pictures as planes.** NV12 and I420 pictures from decoders and
+MediaStreams go to the GPU process in their original plane layout. At
+1920 × 1080 this takes about 3 MB per picture, compared with 8 MB in RGB.
+NV12 keeps luma separate and interleaves the two chroma components. The
+compositor can upload these as two textures. Only a GL context without
+two-channel textures needs to split the chroma plane for display.
+The GPU process converts the pictures with the web compositor's code
 (`CoordinatedPlatformLayerBufferVideoPlanesHaiku::upload()`), so the colours
 are the same as with the switch off.
 
@@ -1955,8 +1958,8 @@ All 96 remote pictures including the transforms matched local Iris.
 The test used generated frames, with hardware decoding disabled and the
 remote page processes denied access to graphics devices.
 
-In the earlier test without the colour grid, all 54 comparisons against the local Iris compositor were identical on
-the Detachable (nine sources, three transforms, Iris and Zink). After
+In the earlier test without the colour grid, all 54 comparisons against
+the local Iris compositor were identical on the Detachable (nine sources, three transforms, Iris and Zink). After
 ending the GPU process with a clip paused or generated frames playing,
 the four tested pictures returned unchanged in the original web process.
 

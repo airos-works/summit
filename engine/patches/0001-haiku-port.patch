@@ -93973,10 +93973,10 @@ index 0000000000000000000000000000000000000000..b68edc43ce58eeff9c2d0ed442b34410
 +#endif // USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && USE(SKIA)
 diff --git a/Source/WebCore/platform/graphics/haiku/CoordinatedPlatformLayerBufferVideoFrameHaiku.h b/Source/WebCore/platform/graphics/haiku/CoordinatedPlatformLayerBufferVideoFrameHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..45c4596daa8b1fee2a5554643529094d3740ac12
+index 0000000000000000000000000000000000000000..63fb9009da82cd1b709506204e1d6add4aa0c276
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/CoordinatedPlatformLayerBufferVideoFrameHaiku.h
-@@ -0,0 +1,76 @@
+@@ -0,0 +1,81 @@
 +/*
 + * Copyright (C) 2026 Summit contributors.
 + *
@@ -94004,19 +94004,24 @@ index 0000000000000000000000000000000000000000..45c4596daa8b1fee2a5554643529094d
 +
 +namespace WebCore {
 +
-+// An I420 video frame (camera, screen or WebRTC picture) for the compositor:
-+// three single-channel textures it converts to RGB as it draws, as for the
-+// Raspberry Pi's decoder (CoordinatedPlatformLayerBufferPlanesHaiku).
++// Keep camera, screen and WebRTC frames in their original YUV layout.
++// The compositor uploads NV12 as two textures and I420 as three, just
++// as it does for decoder frames.
 +class CoordinatedPlatformLayerBufferVideoFrameHaiku final : public CoordinatedPlatformLayerBufferVideoPlanesHaiku {
 +public:
++    static bool supports(const VideoFrameHaiku& frame)
++    {
++        return frame.format() == VideoFrameHaiku::Format::I420 || frame.format() == VideoFrameHaiku::Format::NV12;
++    }
++
 +    explicit CoordinatedPlatformLayerBufferVideoFrameHaiku(Ref<VideoFrameHaiku>&& frame)
 +        : CoordinatedPlatformLayerBufferVideoPlanesHaiku(frame->size())
 +        , m_frame(WTF::move(frame))
 +    {
-+        ASSERT(m_frame->format() == VideoFrameHaiku::Format::I420);
++        ASSERT(supports(*m_frame));
 +    }
 +
-+    // I420 has no alpha (see CoordinatedPlatformLayerBufferPlanesHaiku).
++    // Neither format has alpha (see CoordinatedPlatformLayerBufferPlanesHaiku).
 +    bool coversTargetOpaquelyHaiku() final { return (m_frame || m_buffer) && !m_flags.contains(TextureMapperFlags::ShouldBlend); }
 +
 +    std::optional<VideoPlanesHaiku> planesHaiku() const final
@@ -94027,8 +94032,8 @@ index 0000000000000000000000000000000000000000..45c4596daa8b1fee2a5554643529094d
 +        bool bt709 = m_size.height() >= 720;
 +        if (colorSpace.matrix)
 +            bt709 = *colorSpace.matrix == PlatformVideoMatrixCoefficients::Bt709;
-+        VideoPlanesHaiku picture { m_size, false, bt709, { }, colorSpace.fullRange.value_or(false) };
-+        for (unsigned plane = 0; plane < 3; ++plane)
++        VideoPlanesHaiku picture { m_size, m_frame->format() == VideoFrameHaiku::Format::NV12, bt709, { }, colorSpace.fullRange.value_or(false) };
++        for (unsigned plane = 0; plane < picture.planeCount(); ++plane)
 +            picture.planes[plane] = { m_frame->plane(plane).data, m_frame->plane(plane).stride };
 +        return picture;
 +    }
@@ -111402,10 +111407,10 @@ index 0000000000000000000000000000000000000000..1da12bb9c53382af4c0ff64446975cee
 +#endif // ENABLE(MEDIA_SOURCE)
 diff --git a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateMediaStreamHaiku.cpp b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateMediaStreamHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..251ff2db1cc687ff07d216f101d030ab0c45c7b6
+index 0000000000000000000000000000000000000000..b6546ab77d2feada14007f77bb1fae860a7493c4
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateMediaStreamHaiku.cpp
-@@ -0,0 +1,549 @@
+@@ -0,0 +1,544 @@
 +/*
 + * Copyright (C) 2026 Summit contributors.
 + *
@@ -111796,11 +111801,6 @@ index 0000000000000000000000000000000000000000..251ff2db1cc687ff07d216f101d030ab
 +        if (!frame)
 +            return;
 +    }
-+    if (frame->format() == VideoFrameHaiku::Format::NV12) {
-+        frame = frame->convertedTo(VideoFrameHaiku::Format::I420);
-+        if (!frame)
-+            return;
-+    }
 +
 +#if USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && USE(SKIA)
 +    RefPtr<CoordinatedPlatformLayerBufferProxy> proxy;
@@ -111825,7 +111825,7 @@ index 0000000000000000000000000000000000000000..251ff2db1cc687ff07d216f101d030ab
 +    // Pictures go to the compositor from here, so a busy page does not hold
 +    // them back.
 +    if (proxy && proxy->isValid()) {
-+        if (frame->format() == VideoFrameHaiku::Format::I420)
++        if (CoordinatedPlatformLayerBufferVideoFrameHaiku::supports(*frame))
 +            proxy->setDisplayBuffer(makeUnique<CoordinatedPlatformLayerBufferVideoFrameHaiku>(frame.releaseNonNull()));
 +        else if (RefPtr image = frame->nativeImage())
 +            proxy->setDisplayBuffer(CoordinatedPlatformLayerBufferNativeImage::create(image.releaseNonNull(), nullptr));
@@ -111888,7 +111888,7 @@ index 0000000000000000000000000000000000000000..251ff2db1cc687ff07d216f101d030ab
 +    }
 +    if (!frame)
 +        return;
-+    if (frame->format() == VideoFrameHaiku::Format::I420)
++    if (CoordinatedPlatformLayerBufferVideoFrameHaiku::supports(*frame))
 +        proxy->setInitialDisplayBuffer(makeUnique<CoordinatedPlatformLayerBufferVideoFrameHaiku>(frame.releaseNonNull()));
 +    else if (RefPtr image = frame->nativeImage())
 +        proxy->setInitialDisplayBuffer(CoordinatedPlatformLayerBufferNativeImage::create(image.releaseNonNull(), nullptr));
