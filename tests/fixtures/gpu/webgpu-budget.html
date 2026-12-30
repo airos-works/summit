@@ -14,6 +14,24 @@ canvas { display: inline-block; vertical-align: top; width: 120px; height: 108px
 const result = window.budgetResult = { errors: [], checks: 0, lost: false };
 const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
 
+function workerMain() {
+    let gl;
+    onmessage = async ({ data }) => {
+        if (data.canvas) {
+            gl = data.canvas.getContext('webgl2', { preserveDrawingBuffer: true, antialias: false });
+            return;
+        }
+        if (!gl) {
+            postMessage('No worker WebGL context');
+            return;
+        }
+        gl.clearColor(...data.color.map(value => value / 255));
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        postMessage(gl.isContextLost() || gl.getError() !== gl.NO_ERROR ? 'Worker draw failed' : '');
+    };
+}
+
 async function start() {
     const adapter = await navigator.gpu.requestAdapter();
     if (!adapter)
@@ -23,11 +41,19 @@ async function start() {
     device.addEventListener('uncapturederror', event => result.errors.push(event.error.message));
     const sample = new OffscreenCanvas(3, 3).getContext('2d', { willReadFrequently: true });
 
-    function make(width, height, webgl = false) {
+    function make(width, height, webgl = false, useWorker = false) {
         const canvas = document.createElement('canvas');
         canvas.width = width;
         canvas.height = height;
         document.querySelector('div').append(canvas);
+        if (useWorker) {
+            const url = URL.createObjectURL(new Blob(['(' + workerMain + ')()'], { type: 'text/javascript' }));
+            const worker = new Worker(url);
+            URL.revokeObjectURL(url);
+            const offscreen = canvas.transferControlToOffscreen();
+            worker.postMessage({ canvas: offscreen }, [offscreen]);
+            return { canvas, worker };
+        }
         if (webgl) {
             const gl = canvas.getContext('webgl2', { preserveDrawingBuffer: true, antialias: false });
             if (!gl)
@@ -40,9 +66,15 @@ async function start() {
         return { canvas, context };
     }
 
-    async function draw({ canvas, context, gl }, n) {
+    async function draw({ canvas, context, gl, worker }, n) {
         const color = [n & 1 ? 255 : 0, n & 2 ? 255 : 0, n & 4 ? 255 : 0, 255];
-        if (gl) {
+        if (worker) {
+            await new Promise((resolve, reject) => {
+                worker.onerror = event => reject(new Error(event.message));
+                worker.onmessage = ({ data }) => data ? reject(new Error(data)) : resolve();
+                worker.postMessage({ color });
+            });
+        } else if (gl) {
             gl.clearColor(...color.map(value => value / 255));
             gl.clear(gl.COLOR_BUFFER_BIT);
         } else {
@@ -67,18 +99,20 @@ async function start() {
     }
 
     const params = new URLSearchParams(location.search);
-    const many = params.has('many');
+    // Three WebGPU canvases leave one 16 MiB slot. A 2048-square
+    // WebGL canvas fits on the page but needs two slots in a worker.
+    const three = params.has('three');
+    const many = three || params.has('many');
     const holders = [];
     if (many) {
-        for (let i = 0; i < 4; ++i) {
+        for (let i = 0; i < (three ? 3 : 4); ++i) {
             const holder = make(2048, 2048);
             await draw(holder, i + 1);
             holders.push(holder);
         }
     }
-    // With ?gl, a WebGL canvas competes for the same per-process
-    // reservation as the four WebGPU canvases above.
-    const target = many ? make(1024, 640, params.has('gl')) : make(2049, 2048, params.has('gl'));
+    const target = three ? make(2048, 2048, true, params.has('worker'))
+        : many ? make(1024, 640, params.has('gl')) : make(2049, 2048, params.has('gl'));
     for (let n = 0; n < 18; ++n)
         await draw(target, n);
 
@@ -94,6 +128,8 @@ async function start() {
     for (let n = 0; n < 18; ++n)
         await draw(target, n);
 
+    if (target.worker)
+        target.worker.terminate();
     if (result.checks !== (36 + holders.length) * 9)
         throw new Error('Wrong number of colour checks');
 }

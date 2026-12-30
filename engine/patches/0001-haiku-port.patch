@@ -184360,7 +184360,7 @@ index 0000000000000000000000000000000000000000..ffffc3e626fe4618908848bf75e64e45
 +
 +#endif
 diff --git a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.cpp b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.cpp
-index 100570798d1116a04c0111d7de8f2c9a5dfde9fe..9bb89a058605cf9257e475fdae1e6a845391a2c3 100644
+index 100570798d1116a04c0111d7de8f2c9a5dfde9fe..fdd66fbf77128b658aba8895c9e228840b2555af 100644
 --- a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.cpp
 +++ b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.cpp
 @@ -41,6 +41,17 @@
@@ -184653,6 +184653,7 @@ index 100570798d1116a04c0111d7de8f2c9a5dfde9fe..9bb89a058605cf9257e475fdae1e6a84
 +        return completionHandler(std::nullopt, 0, false);
 +    }
 +    context->prepareForDisplay();
++    const bool worker = !allowTextureOnly;
 +#if PLATFORM(HAIKU) && USE(TEXTURE_MAPPER)
 +    std::shared_ptr<WebGLDisplayImageSummit> image;
 +#if USE(LIBEPOXY)
@@ -184664,7 +184665,6 @@ index 100570798d1116a04c0111d7de8f2c9a5dfde9fe..9bb89a058605cf9257e475fdae1e6a84
 +        const char* value = std::getenv("SUMMIT_WEBGL_TEXTURE_FRAMES");
 +        return !value || std::strcmp(value, "0");
 +    }();
-+    const bool worker = !allowTextureOnly;
 +#if USE(SKIA)
 +    if (worker) {
 +        static const bool workerTextures = [] {
@@ -184764,7 +184764,7 @@ index 100570798d1116a04c0111d7de8f2c9a5dfde9fe..9bb89a058605cf9257e475fdae1e6a84
 +#endif
 +    }
 +#endif
-+    bool reusable = m_displayBitmapsSummit.remember(version, candidate);
++    bool reusable = m_displayBitmapsSummit.remember(version, candidate, worker);
 +    // Without a new handle the reply must identify a reusable bitmap.
 +    // A version alone means a texture in the compositor.
 +    if (knownMapping && !reusable) {
@@ -215813,10 +215813,10 @@ index 9c7d5544925cad9207c50cc091884dea5ab81083..e87b8ce452e115cf2263b89627b1b3c6
          return EXIT_SUCCESS;
 diff --git a/Source/WebKit/Shared/CanvasDisplayBitmapsSummit.h b/Source/WebKit/Shared/CanvasDisplayBitmapsSummit.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..8fb615c93e36bd1362c71c374606632204db3ac3
+index 0000000000000000000000000000000000000000..a46978b1fe8839e5c842863d7403a908910279e6
 --- /dev/null
 +++ b/Source/WebKit/Shared/CanvasDisplayBitmapsSummit.h
-@@ -0,0 +1,98 @@
+@@ -0,0 +1,101 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#pragma once
 +
@@ -215832,9 +215832,9 @@ index 0000000000000000000000000000000000000000..8fb615c93e36bd1362c71c3746066322
 +namespace WebKit {
 +
 +// Each end of one presentation context tracks its own references. The
-+// remote compositor can still look up the newest two versions. Only the
-+// third, already retired from its registry, can be a candidate for reuse.
-+// Keep at most one more frame than the registry and skip large surfaces.
++// remote compositor can still look up the newest two versions. Workers
++// hand the frame to a second thread, which can hold another version.
++// Wait one more frame in that case and charge both extra bitmaps.
 +template<typename BitmapPtr> class CanvasDisplayBitmapsSummit {
 +public:
 +    struct Released {
@@ -215857,7 +215857,7 @@ index 0000000000000000000000000000000000000000..8fb615c93e36bd1362c71c3746066322
 +        m_charge = 0;
 +    }
 +
-+    bool remember(uint64_t version, const BitmapPtr& bitmap)
++    bool remember(uint64_t version, const BitmapPtr& bitmap, bool worker = false)
 +    {
 +        size_t size = bitmap ? bitmap->sizeInBytes() : 0;
 +        if (!version || !size || size > 16 * 1024 * 1024) {
@@ -215865,11 +215865,12 @@ index 0000000000000000000000000000000000000000..8fb615c93e36bd1362c71c3746066322
 +            return false;
 +        }
 +
-+        // Reserve the extra frame, with a floor for small canvases and
++        // Charge each extra frame, with a floor for small canvases and
 +        // their area handles. The GPU process shares one budget across
 +        // all connections. Check it only on admission or a size change.
-+        size_t charge = std::max<size_t>(size, 256 * 1024);
-+        if (version != m_version + 1 || charge != m_charge)
++        size_t count = worker ? 4 : 3;
++        size_t charge = std::max<size_t>(size, 256 * 1024) * (count - 2);
++        if (version != m_version + 1 || charge != m_charge || count != m_count)
 +            clear();
 +        if (!m_charge) {
 +            size_t reserved = s_reservedBytes.load(std::memory_order_relaxed);
@@ -215878,18 +215879,19 @@ index 0000000000000000000000000000000000000000..8fb615c93e36bd1362c71c3746066322
 +                    return false;
 +            } while (!s_reservedBytes.compare_exchange_weak(reserved, reserved + charge, std::memory_order_relaxed));
 +            m_charge = charge;
++            m_count = count;
 +        }
 +        m_version = version;
-+        m_bitmaps[version % m_bitmaps.size()] = bitmap;
++        m_bitmaps[version % m_count] = bitmap;
 +        return true;
 +    }
 +
 +    Released takeReleased()
 +    {
-+        if (m_version < m_bitmaps.size())
++        if (m_version < m_count)
 +            return { };
-+        auto version = m_version - m_bitmaps.size() + 1;
-+        auto bitmap = std::exchange(m_bitmaps[version % m_bitmaps.size()], nullptr);
++        auto version = m_version - m_count + 1;
++        auto bitmap = std::exchange(m_bitmaps[version % m_count], nullptr);
 +        if (!bitmap || !bitmap->hasOneRef())
 +            return { };
 +        return { version, std::move(bitmap) };
@@ -215909,7 +215911,8 @@ index 0000000000000000000000000000000000000000..8fb615c93e36bd1362c71c3746066322
 +    inline static std::atomic<size_t> s_reservedBytes { 0 };
 +    size_t m_charge { 0 };
 +    uint64_t m_version { 0 };
-+    std::array<BitmapPtr, 3> m_bitmaps { };
++    size_t m_count { 3 };
++    std::array<BitmapPtr, 4> m_bitmaps { };
 +};
 +
 +} // namespace WebKit
@@ -367201,7 +367204,7 @@ index 0f6d109600de050765f95e4d3398448d0d29ef0e..c8eb339f622b9639cb1fb2611e1514fb
      RefPtr<WebCore::Element> m_element;
      WeakPtr<WebCore::Element, WebCore::WeakPtrImplWithEventTargetData> m_elementToRestore;
 diff --git a/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.cpp b/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.cpp
-index 2541ced76c686d1b10ee6b2f9976385526d88186..006af9b3050c203b2542c91352ac504b570421f9 100644
+index 2541ced76c686d1b10ee6b2f9976385526d88186..d1d1b840c4176cb6da115cbeeee0a95f3542cc7f 100644
 --- a/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.cpp
 +++ b/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.cpp
 @@ -29,7 +29,13 @@
@@ -367622,7 +367625,7 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..006af9b3050c203b2542c91352ac504b
 +#if OS(ANDROID)
 +        m_directFrameSummit = std::nullopt;
 +#elif USE(TEXTURE_MAPPER)
-+        m_displayBitmapsSummit.remember(displayVersion, reusable ? bitmap : nullptr);
++        m_displayBitmapsSummit.remember(displayVersion, reusable ? bitmap : nullptr, !isMainThread());
 +        bool keepBitmap = isMainThread();
 +#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && USE(SKIA) && USE(LIBEPOXY) && !USE(GBM) && !OS(ANDROID)
 +        if (!keepBitmap) {

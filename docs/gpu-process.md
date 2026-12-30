@@ -1194,8 +1194,12 @@ with remote compositing on air/OS. It works for both a page and a worker
 when WebGL reads sRGB pixels directly into a shared bitmap. It is off by
 default. The extra storage can live as long as the context.
 
-The compositor keeps the two latest frames. Each process can offer the
-older, third bitmap once its own layers and images have released it.
+The compositor keeps the two latest frames. For a page canvas each
+process can offer the third bitmap once its own layers and images have
+released it. With a worker the page often still holds that bitmap when
+the worker submits the next frame. Both processes wait one more frame
+before offering a bitmap for reuse. The worker reserves space for two
+extra bitmaps under the same shared budget.
 The GPU process checks that the versions match for this context and that
 the size is unchanged. It writes every pixel before publishing a new
 version. If either process still needs the old image, the next frame
@@ -1233,6 +1237,10 @@ in the test profile. Use a fresh process per case.
   message. Click **Release space**. Expect PASS and the trace
   `Summit WebGL: reused a released display bitmap`. Repeat with
   `?gl` to cross the single-bitmap size limit.
+- `?three` leaves 16 MiB for a 2048 × 2048 WebGL canvas. It can reuse
+  a bitmap immediately. In `?three&worker`, the worker needs 32 MiB.
+  Only after **Release space** should the WebGL reuse message appear.
+  Both runs check 351 pixels.
 
 On the Detachable, Iris and Zink together passed 20 WebGL history tests,
 12 WebGPU history tests and 12 budget checks, including the controls.
@@ -1273,6 +1281,14 @@ counters, fast runs offered 284 or 285 of 288 worker frames for reuse
 and slower runs offered 119 to 124. The GPU process accepted all but
 at most one offer per run. Keeping the mapping alone cannot recover
 the cost of allocating those extra bitmaps.
+
+Waiting one more frame in a worker raised the number of reused 1440p
+bitmaps from 2,117 to 3,795 of 3,840 submissions in a follow-up with
+temporary counters. The mapping was kept on every reuse. With the order
+rotated across five runs per driver and setting, median web and GPU CPU
+time per frame drawn fell from 14.52 to 8.89 ms on Iris and from 13.64
+to 9.39 ms on Zink. At 1080p it was 6.16 to 6.19 ms and 6.66 to 6.64 ms
+respectively. All four cases still displayed 60 frames/s.
 
 With straight alpha at 1440p, the page drew 36.79 / 46.15 / 47.24
 frames/s on Iris and 35.41 / 44.12 / 45.93 on Zink. The straight-alpha

@@ -138,6 +138,58 @@ bool capacity()
     return next.remember(2, std::make_shared<Bitmap>(16 * MiB));
 }
 
+bool workerRetirement()
+{
+    // A worker hands off to a placeholder on another thread. The page
+    // can still be using the third frame when the worker submits again.
+    History history;
+    auto first = std::make_shared<Bitmap>();
+    auto* storage = first.get();
+    if (!history.remember(1, first, true))
+        return false;
+    first.reset();
+    auto held = std::make_shared<Bitmap>();
+    if (!history.remember(2, held, true) || !history.remember(3, std::make_shared<Bitmap>(), true) || history.takeReleased().bitmap)
+        return false;
+    if (!history.remember(4, std::make_shared<Bitmap>(), true))
+        return false;
+    auto released = history.takeIfReleased(1);
+    if (!released || released.get() != storage)
+        return false;
+    if (!history.remember(5, released, true) || history.takeIfReleased(2) || !held->hasOneRef())
+        return false;
+    if (!history.remember(6, std::make_shared<Bitmap>(), true) || history.takeIfReleased(4) || history.takeIfReleased(3))
+        return false;
+    if (!history.remember(7, std::make_shared<Bitmap>(), true) || !history.takeIfReleased(4))
+        return false;
+    // The total reservation is unchanged but the ring length changes.
+    if (!history.remember(8, std::make_shared<Bitmap>(16 * MiB)) || history.takeReleased().bitmap)
+        return false;
+    if (!history.remember(9, std::make_shared<Bitmap>(), true) || history.takeReleased().bitmap)
+        return false;
+    return !history.remember(10, nullptr, true) && released->hasOneRef();
+}
+
+bool sharedWorkerCapacity()
+{
+    History worker;
+    History second;
+    History page;
+    if (!worker.remember(1, std::make_shared<Bitmap>(16 * MiB), true)
+        || !page.remember(1, std::make_shared<Bitmap>(16 * MiB))
+        || second.remember(1, std::make_shared<Bitmap>(16 * MiB), true))
+        return false;
+    if (!second.remember(2, std::make_shared<Bitmap>(8 * MiB), true))
+        return false;
+    History extra;
+    if (extra.remember(1, std::make_shared<Bitmap>(1)))
+        return false;
+    worker.clear();
+    if (!extra.remember(2, std::make_shared<Bitmap>(16 * MiB), true))
+        return false;
+    return !worker.remember(1, std::make_shared<Bitmap>(1), true);
+}
+
 bool concurrentCapacity()
 {
     // Independent connections race to reserve a fourth and final slot.
@@ -172,7 +224,7 @@ bool concurrentCapacity()
 
 int main()
 {
-    if (retirement() && matchingReleases() && interruptions() && capacity() && concurrentCapacity())
+    if (retirement() && matchingReleases() && interruptions() && capacity() && workerRetirement() && sharedWorkerCapacity() && concurrentCapacity())
         return 0;
     std::fprintf(stderr, "Canvas display bitmap retirement or budget failed\n");
     return 1;
