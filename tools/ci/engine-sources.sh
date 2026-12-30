@@ -47,6 +47,7 @@ git apply --whitespace=nowarn \
     --include='Source/WebCore/platform/graphics/haiku/MPEG*ParserHaiku.*' \
     --include='Source/WebCore/platform/graphics/haiku/WebMParserHaiku.*' \
     --include='Source/WebCore/platform/graphics/texmap/coordinated/TileUploadSummit.h' \
+    --include='Source/WebCore/platform/graphics/texmap/coordinated/VideoColorMatrixSummit.h' \
     --include='Source/WTF/*' \
     --include='Source/bmalloc/*' \
     --include='Source/JavaScriptCore/yarr/*.h' \

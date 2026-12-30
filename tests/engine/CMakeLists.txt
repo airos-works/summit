@@ -172,6 +172,10 @@ add_executable(engine_tile_upload_tests ${SUMMIT}/tests/EngineTileUpload.cpp)
 target_include_directories(engine_tile_upload_tests PRIVATE ${CMAKE_SOURCE_DIR} ${WEBKIT}/Source/WebCore/platform/graphics/texmap/coordinated)
 add_test(NAME engine_tile_upload COMMAND engine_tile_upload_tests)
 
+add_executable(engine_video_color_matrix_tests ${SUMMIT}/tests/EngineVideoColorMatrix.cpp)
+target_include_directories(engine_video_color_matrix_tests PRIVATE ${CMAKE_SOURCE_DIR} ${WEBKIT}/Source/WebCore/platform/graphics/texmap/coordinated)
+add_test(NAME engine_video_color_matrix COMMAND engine_video_color_matrix_tests)
+
 add_executable(engine_playback_quality_tests ${SUMMIT}/tests/EnginePlaybackQuality.cpp)
 add_test(NAME engine_playback_quality COMMAND engine_playback_quality_tests)
 

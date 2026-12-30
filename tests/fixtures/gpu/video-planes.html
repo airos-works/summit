@@ -13,7 +13,9 @@ video { width: 752px; height: 426px; object-fit: fill; transform: translateZ(0) 
 <script>
 // No device capture. A worker sends video frames with padded rows.
 // Use ?even for 1280 x 720, ?nv12 for interleaved chroma, ?full for
-// full range, or pass an encoded test file in ?file= on the same host.
+// full range and ?grid for the colour patches checked by test-gpu-display.py.
+// Override the default matrix with ?bt601 or ?bt709. For an encoded
+// clip use ?file= on the same host.
 function generate() {
     onmessage = async event => {
         try {
@@ -30,22 +32,27 @@ function generate() {
             const layout = [{ offset: 0, stride }, { offset: first, stride: opts.nv12 ? stride : chroma }];
             if (!opts.nv12)
                 layout.push({ offset: second, stride: chroma });
+            // Include the limits of video range and full range, neutral
+            // greys, and both signs of each chroma component.
+            const luma = [0, 15, 16, 17, 32, 64, 96, 128, 160, 192, 224, 234, 235, 236, 240, 255];
+            const cb = [128, 80, 176, 128, 128, 64, 192, 112];
+            const cr = [128, 128, 128, 80, 176, 160, 96, 144];
             data.fill(237);
             for (let row = 0; row < height; ++row) {
                 for (let x = 0; x < width; ++x)
-                    data[row * stride + x] = 24 + (x * 206 / width | 0);
+                    data[row * stride + x] = opts.grid ? luma[Math.floor(x * 16 / width)] : 24 + (x * 206 / width | 0);
             }
             for (let row = 0; row < rows; ++row) {
                 for (let x = 0; x < half; ++x) {
-                    const step = Math.floor(row * 6 / rows);
+                    const step = Math.floor(row * (opts.grid ? 8 : 6) / rows);
                     const index = row * chroma + x;
-                    data[first + (opts.nv12 ? 2 * index : index)] = 52 + step * 29;
-                    data[opts.nv12 ? first + 2 * index + 1 : second + index] = 216 - step * 36;
+                    data[first + (opts.nv12 ? 2 * index : index)] = opts.grid ? cb[step] : 52 + step * 29;
+                    data[opts.nv12 ? first + 2 * index + 1 : second + index] = opts.grid ? cr[step] : 216 - step * 36;
                 }
             }
             const config = { format: opts.nv12 ? 'NV12' : 'I420', codedWidth: width, codedHeight: height,
                 layout, colorSpace: { primaries: 'bt709', transfer: 'bt709',
-                    matrix: opts.even ? 'bt709' : 'smpte170m', fullRange: !!opts.full } };
+                    matrix: opts.bt709 || (opts.even && !opts.bt601) ? 'bt709' : 'smpte170m', fullRange: !!opts.full } };
             for (let index = 0; ; ++index) {
                 const frame = new VideoFrame(data, { ...config, timestamp: index * 33333 });
                 await writer.write(frame);

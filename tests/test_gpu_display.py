@@ -1,4 +1,4 @@
-"""Offline checks for the air/OS GPU display test's process selection."""
+"""Offline checks for the air/OS GPU display test."""
 import contextlib
 import io
 import json
@@ -47,6 +47,22 @@ class DisplayTests(unittest.TestCase):
             client.return_value.init.return_value.call.side_effect = answer
             runpy.run_path(str(SCRIPT), run_name='__main__')
             return output.getvalue()
+
+    def test_video_grid(self):
+        # Use the first two grey patches to distinguish the signals
+        # without depending on Pillow or repeating the matrix calculation.
+        class Picture:
+            width, height = 1200, 720
+
+            def getpixel(self, point):
+                return (15, 15, 15) if point == (142, 80) else (0, 0, 0)
+
+        with patch.object(sys, 'path', list(sys.path)):
+            check_grid = runpy.run_path(str(SCRIPT))['check_video_grid']
+        with self.assertRaisesRegex(SystemExit, 'YCbCr .*15, 128, 128'):
+            check_grid(Picture(), {})
+        with self.assertRaisesRegex(SystemExit, 'YCbCr .*16, 128, 128'):
+            check_grid(Picture(), {'full': ['']})
 
     def test_graphics_devices(self):
         for path in ('dri/renderD128', 'dri/card0', 'graphics/framebuffer', 'nvidia0', 'nvidiactl'):

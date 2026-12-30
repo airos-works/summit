@@ -1888,7 +1888,8 @@ are the same as with the switch off.
   cannot make memory pile up. The first frame that comes after 5 s without a
   picture lets both processes give it up.
 - The GPU process maps it read-only. From the web process it takes only the
-  size (8192 at most on a side), the format and where a picture starts. It
+  size (8192 at most on a side), format, colour matrix, sample range and
+  where a picture starts. It
   works out the planes and rows itself and checks them against the memory it
   mapped; a picture that does not fit ends the web process. It uploads before
   it answers and keeps no pointer into the memory.
@@ -1903,8 +1904,8 @@ pictures in padded rows:
   640x361 and 1280x720 (BT.601 below 720 lines, BT.709 from there), each
   plain, turned by 90 degrees, mirrored, and with round corners and opacity.
   The same for made-up camera pictures (`VideoTrackGenerator`) in BT.601 and
-  BT.709, with odd sizes and with full range, which the switch off also treats
-  as limited range. A WebRTC call from the page to itself plays.
+  BT.709. In that build both compositors treated full range as limited.
+  A WebRTC call from the page to itself plays.
 - A 1920x1080 video at 30 fps costs 89 to 90 + 153 to 164 % CPU, 236 to 255 %
   with the switch off (llvmpipe converts on the CPU in both). The web process
   prepares a frame in 0.9 ms. No frame is dropped.
@@ -1939,8 +1940,22 @@ python3 tools/haiku-vm/test-gpu-display.py --video-planes --compare-video local.
 ```
 
 Each run checks the original picture, a translucent mirror image and
-a 90-degree rotation.
-All 54 comparisons against the local Iris compositor were identical on
+a 90-degree rotation. For generated frames add `?grid` to check the
+colours independently of the other compositor. Try `?grid&nv12&full&bt709`
+and `?grid&even&bt601` to override the usual matrix for each size.
+
+Both compositors now honour the full-range flag of a MediaStream
+VideoFrame. The test compares 128 patches against the BT.601 or BT.709
+equations before comparing the two pictures. On the Detachable on 30
+December, 3,024 of 3,072 full-range patches previously missed by more
+than one level, some by 20. With the fix all were within one level.
+The 3,072 video-range samples were exact. These counts cover local Iris,
+remote Iris and remote Zink, both matrices, I420 and NV12 at both sizes.
+All 96 remote pictures including the transforms matched local Iris.
+The test used generated frames, with hardware decoding disabled and the
+remote page processes denied access to graphics devices.
+
+In the earlier test without the colour grid, all 54 comparisons against the local Iris compositor were identical on
 the Detachable (nine sources, three transforms, Iris and Zink). After
 ending the GPU process with a clip paused or generated frames playing,
 the four tested pictures returned unchanged in the original web process.

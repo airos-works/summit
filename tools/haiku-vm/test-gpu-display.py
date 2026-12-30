@@ -57,6 +57,8 @@ For --video-planes, serve tests/fixtures/gpu/video-planes.html over HTTPS
 or localhost. Use a view at least 800 by 480 CSS pixels. Pass a PNG path
 to --save-video for the control or --compare-video to check the same
 fixture, scale and driver with the compositor in the GPU process.
+For generated video add ?grid to check the displayed RGB values against
+the signal. Combine with &nv12, &full, &even, &bt601 or &bt709.
 For --worker-canvas use tests/fixtures/gpu/worker-placeholder.html. Repeat
 with ?small and ?cpu for the smaller and CPU canvases. Add &busy to
 hold up the page while the worker draws.
@@ -178,6 +180,31 @@ from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'interop2026'))
 from mcp import Client, text_of
+
+
+def check_video_grid(picture, params):
+    # video-planes.html fills 752 x 426 CSS pixels centred in an 800 x
+    # 480 box. Sample inside each patch, away from chroma interpolation.
+    luma = (0, 15, 16, 17, 32, 64, 96, 128, 160, 192, 224, 234, 235, 236, 240, 255)
+    chroma = ((128, 128), (80, 128), (176, 128), (128, 80),
+              (128, 176), (64, 160), (192, 96), (112, 144))
+    hd = 'bt709' in params or ('even' in params and 'bt601' not in params)
+    kr, kb = (0.2126, 0.0722) if hd else (0.299, 0.114)
+    full = 'full' in params
+    scale = 1 if full else 255 / 224
+    for row, (cb, cr) in enumerate(chroma):
+        y = round((27 + (row + 0.5) * 426 / len(chroma)) * picture.height / 480)
+        for col, level in enumerate(luma):
+            x = round((24 + (col + 0.5) * 752 / len(luma)) * picture.width / 800)
+            grey = level if full else (level - 16) * 255 / 219
+            red = grey + (cr - 128) * scale * 2 * (1 - kr)
+            blue = grey + (cb - 128) * scale * 2 * (1 - kb)
+            green = (grey - kr * red - kb * blue) / (1 - kr - kb)
+            expected = tuple(max(0, min(255, round(c))) for c in (red, green, blue))
+            actual = picture.getpixel((x, y))
+            if any(abs(a - b) > 1 for a, b in zip(actual, expected)):
+                raise SystemExit(f'Video patch YCbCr {level, cb, cr} gave RGB {actual}, expected {expected}')
+    print('Verified all 128 video colour patches')
 
 
 def check(options):
@@ -524,6 +551,7 @@ def check(options):
         page = wait_for('Playing', None)
         if page['view']['width'] < 800 or page['view']['height'] < 480:
             raise SystemExit('Use a viewport at least 800 by 480 CSS pixels')
+        params = parse_qs(urlsplit(page['url']).query, keep_blank_values=True)
         pictures = []
         for phase in range(3):
             call('evaluate', tab=page['id'], expression=f'showFrame({phase})')
@@ -536,6 +564,8 @@ def check(options):
             picture = image.crop((0, 0, round(800 * scale), round(480 * scale)))
             if picture.getcolors(32) is not None or (pictures and not ImageChops.difference(pictures[-1], picture).getbbox()):
                 raise SystemExit(f'Missing video or transform in picture {phase}')
+            if not phase and 'grid' in params and 'file' not in params:
+                check_video_grid(picture, params)
             pictures.append(picture)
         call('evaluate', tab=page['id'], expression='showFrame(-1)')
         w, h = pictures[0].size

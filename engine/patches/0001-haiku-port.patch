@@ -93973,7 +93973,7 @@ index 0000000000000000000000000000000000000000..b68edc43ce58eeff9c2d0ed442b34410
 +#endif // USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && USE(SKIA)
 diff --git a/Source/WebCore/platform/graphics/haiku/CoordinatedPlatformLayerBufferVideoFrameHaiku.h b/Source/WebCore/platform/graphics/haiku/CoordinatedPlatformLayerBufferVideoFrameHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..e65f46261bca3b7c73ff39bafbac54fe20f263fd
+index 0000000000000000000000000000000000000000..45c4596daa8b1fee2a5554643529094d3740ac12
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/CoordinatedPlatformLayerBufferVideoFrameHaiku.h
 @@ -0,0 +1,76 @@
@@ -94027,7 +94027,7 @@ index 0000000000000000000000000000000000000000..e65f46261bca3b7c73ff39bafbac54fe
 +        bool bt709 = m_size.height() >= 720;
 +        if (colorSpace.matrix)
 +            bt709 = *colorSpace.matrix == PlatformVideoMatrixCoefficients::Bt709;
-+        VideoPlanesHaiku picture { m_size, false, bt709, { } };
++        VideoPlanesHaiku picture { m_size, false, bt709, { }, colorSpace.fullRange.value_or(false) };
 +        for (unsigned plane = 0; plane < 3; ++plane)
 +            picture.planes[plane] = { m_frame->plane(plane).data, m_frame->plane(plane).stride };
 +        return picture;
@@ -94055,10 +94055,10 @@ index 0000000000000000000000000000000000000000..e65f46261bca3b7c73ff39bafbac54fe
 +#endif
 diff --git a/Source/WebCore/platform/graphics/haiku/CoordinatedPlatformLayerBufferVideoPlanesHaiku.h b/Source/WebCore/platform/graphics/haiku/CoordinatedPlatformLayerBufferVideoPlanesHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..7299f74138cb42689c96348e481419fec2535818
+index 0000000000000000000000000000000000000000..072bad0a4e07594a6bd7c57255a3e030f4990dba
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/CoordinatedPlatformLayerBufferVideoPlanesHaiku.h
-@@ -0,0 +1,79 @@
+@@ -0,0 +1,81 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#pragma once
 +
@@ -94070,8 +94070,9 @@ index 0000000000000000000000000000000000000000..7299f74138cb42689c96348e481419fe
 +
 +namespace WebCore {
 +
-+// A video picture as planes of eight-bit samples in memory, 4:2:0 and limited
-+// range: I420 (three planes), or NV12 (luma, and Cb and Cr in pairs).
++// A 4:2:0 picture with eight-bit samples, either I420 (three planes)
++// or NV12 (luma and interleaved Cb and Cr). Decoders default to video
++// range. A VideoFrame can explicitly request the full sample range.
 +struct VideoPlanesHaiku {
 +    struct Plane {
 +        const uint8_t* data { nullptr };
@@ -94082,6 +94083,7 @@ index 0000000000000000000000000000000000000000..7299f74138cb42689c96348e481419fe
 +    bool nv12 { false };
 +    bool bt709 { false };
 +    std::array<Plane, 3> planes { };
++    bool fullRange { false };
 +
 +    static constexpr int maximumSide = 8192;
 +    bool hasValidSize() const { return !size.isEmpty() && size.width() <= maximumSide && size.height() <= maximumSide; }
@@ -127576,10 +127578,10 @@ index 45242ec5ed899dd9f9422061261f78a1bcd611eb..1cfd561ef163c9dc28589bde2090b664
      unsigned m_textureID { 0 };
 diff --git a/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedPlatformLayerBufferYUV.cpp b/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedPlatformLayerBufferYUV.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..4d0a29322890122087dc1734d0b5ae930cf1df90
+index 0000000000000000000000000000000000000000..71e3651d2e03da76635bf4328d2ffe4045e09089
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedPlatformLayerBufferYUV.cpp
-@@ -0,0 +1,222 @@
+@@ -0,0 +1,240 @@
 +/*
 + * Copyright (C) 2015, 2024 Igalia S.L.
 + *
@@ -127612,6 +127614,9 @@ index 0000000000000000000000000000000000000000..4d0a29322890122087dc1734d0b5ae93
 +#include "BitmapTexturePool.h"
 +#include "PlatformDisplay.h"
 +#include "TextureMapper.h"
++#if USE(SUMMIT)
++#include "VideoColorMatrixSummit.h"
++#endif
 +#if PLATFORM(HAIKU)
 +#include "CoordinatedPlatformLayerBufferRGB.h"
 +#include "CoordinatedPlatformLayerBufferVideoPlanesHaiku.h"
@@ -127704,6 +127709,9 @@ index 0000000000000000000000000000000000000000..4d0a29322890122087dc1734d0b5ae93
 +            { 0, 1, 2, 0 }, { 0, 0, 0, 0 }, colorSpace, CoordinatedPlatformLayerBufferYUV::TransferFunction::Bt709, picture.size, flags, nullptr);
 +    }
 +    buffer->m_isOpaquePictureHaiku = true;
++#if USE(SUMMIT)
++    buffer->m_fullRangeSummit = picture.fullRange;
++#endif
 +    return buffer;
 +}
 +
@@ -127753,8 +127761,20 @@ index 0000000000000000000000000000000000000000..4d0a29322890122087dc1734d0b5ae93
 +    const std::array<GLfloat, 16>& yuvToRgbMatrix = [&] {
 +        switch (m_yuvToRgbColorSpace) {
 +        case YuvToRgbColorSpace::Bt601:
++#if USE(SUMMIT)
++            if (m_fullRangeSummit) {
++                static constexpr auto fullRange = fullRangeVideoMatrixSummit(s_bt601ConversionMatrix);
++                return fullRange;
++            }
++#endif
 +            return s_bt601ConversionMatrix;
 +        case YuvToRgbColorSpace::Bt709:
++#if USE(SUMMIT)
++            if (m_fullRangeSummit) {
++                static constexpr auto fullRange = fullRangeVideoMatrixSummit(s_bt709ConversionMatrix);
++                return fullRange;
++            }
++#endif
 +            return s_bt709ConversionMatrix;
 +        case YuvToRgbColorSpace::Bt2020:
 +            return s_bt2020ConversionMatrix;
@@ -127804,10 +127824,10 @@ index 0000000000000000000000000000000000000000..4d0a29322890122087dc1734d0b5ae93
 +#endif // USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
 diff --git a/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedPlatformLayerBufferYUV.h b/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedPlatformLayerBufferYUV.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..6cb2ee02a37e2ea678b64a1bcbc1f2a52a8a4a44
+index 0000000000000000000000000000000000000000..2cff993f26fd26c30f8c5cea62a705b1d75d51db
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedPlatformLayerBufferYUV.h
-@@ -0,0 +1,70 @@
+@@ -0,0 +1,73 @@
 +/*
 + * Copyright (C) 2015, 2024 Igalia S.L.
 + *
@@ -127863,6 +127883,9 @@ index 0000000000000000000000000000000000000000..6cb2ee02a37e2ea678b64a1bcbc1f2a5
 +    bool m_isOpaquePictureHaiku { false };
 +#endif
 +
++#if USE(SUMMIT)
++    bool m_fullRangeSummit { false };
++#endif
 +    Format m_format { Format::AYUV };
 +    unsigned m_planeCount { 0 };
 +    Vector<RefPtr<BitmapTexture>, 4> m_textures;
@@ -128805,6 +128828,44 @@ index 0000000000000000000000000000000000000000..cbc0820393a9bc630d7a4441eb57a718
 +}
 +
 +} // namespace WebCore::TileUploadSummit
++
++#endif // USE(SUMMIT)
+diff --git a/Source/WebCore/platform/graphics/texmap/coordinated/VideoColorMatrixSummit.h b/Source/WebCore/platform/graphics/texmap/coordinated/VideoColorMatrixSummit.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..e7cdd7df68107ceb8cd79a59451a64ae22bf0b2d
+--- /dev/null
++++ b/Source/WebCore/platform/graphics/texmap/coordinated/VideoColorMatrixSummit.h
+@@ -0,0 +1,32 @@
++/*
++ * Copyright (C) 2026 air/OS contributors.
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++#pragma once
++
++#if USE(SUMMIT)
++
++#include <array>
++#include <cstddef>
++
++namespace WebCore {
++
++// The shader samples channels in [0, 1]. For full range, luma needs no
++// scaling or offset. Chroma still has its neutral value at 128, but its
++// range spans 255 codes instead of 224. Derive both BT.601 and BT.709
++// from the same coefficients used for their video-range counterparts.
++constexpr std::array<float, 16> fullRangeVideoMatrixSummit(std::array<float, 16> matrix)
++{
++    for (size_t row = 0; row < 12; row += 4) {
++        matrix[row] = 1;
++        matrix[row + 1] *= 224.0f / 255;
++        matrix[row + 2] *= 224.0f / 255;
++        matrix[row + 3] = -(matrix[row + 1] + matrix[row + 2]) * (128.0f / 255);
++    }
++    return matrix;
++}
++
++} // namespace WebCore
 +
 +#endif // USE(SUMMIT)
 diff --git a/Source/WebCore/platform/graphics/transforms/AffineTransform.h b/Source/WebCore/platform/graphics/transforms/AffineTransform.h
@@ -182997,10 +183058,10 @@ index 62f5f4a92f6f4bda7121828b57d4423beedf32d9..0adcddbeb2ae342576e0f5fbbcc3eb90
  void GPUProcess::stopRunLoop()
 diff --git a/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.cpp b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..6980d67dfa0a248f75c61e341634aa525b2b55e6
+index 0000000000000000000000000000000000000000..6a9d6d88456859b4628516a8b5e228d6fb7f3d98
 --- /dev/null
 +++ b/Source/WebKit/GPUProcess/graphics/RemoteCompositorHaiku.cpp
-@@ -0,0 +1,1109 @@
+@@ -0,0 +1,1111 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "RemoteCompositorHaiku.h"
@@ -183721,12 +183782,14 @@ index 0000000000000000000000000000000000000000..6980d67dfa0a248f75c61e341634aa52
 +            auto size = decoder.decode<IntSize>();
 +            auto nv12 = decoder.decode<bool>();
 +            auto bt709 = decoder.decode<bool>();
++            auto fullRange = decoder.decode<bool>();
 +            auto offset = decoder.decode<uint64_t>();
-+            if (!size || !nv12 || !bt709 || !offset || !m_videoMemory)
++            if (!size || !nv12 || !bt709 || !fullRange || !offset || !m_videoMemory)
 +                REJECT_FRAME();
 +            picture.size = *size;
 +            picture.nv12 = *nv12;
 +            picture.bt709 = *bt709;
++            picture.fullRange = *fullRange;
 +            if (!picture.hasValidSize())
 +                REJECT_FRAME();
 +            auto memory = m_videoMemory->span();
@@ -378959,7 +379022,7 @@ index 9365e5c7aa6eeafa436a244cd8006e53fe7d1a6c..cbf159eb94b8c87c78e2c3665975d26f
  #endif
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..b9caeacc261a035ef646d8aa27b040b1b078bb39
+index 0000000000000000000000000000000000000000..f99fc3e735c1648fa623be692f1188ea054f37c0
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/RemoteCompositorProxyHaiku.cpp
 @@ -0,0 +1,545 @@
@@ -379346,7 +379409,7 @@ index 0000000000000000000000000000000000000000..b9caeacc261a035ef646d8aa27b040b1
 +        auto* video = layer ? dynamicDowncast<CoordinatedPlatformLayerBufferVideoPlanesHaiku>(static_cast<CoordinatedPlatformLayerBuffer&>(*layer)) : nullptr;
 +        if (auto picture = video ? video->planesHaiku() : std::nullopt; picture && picture->hasValidSize()) {
 +            m_sentContents.set(owner, layer);
-+            scene << owner << static_cast<uint8_t>(4) << picture->size << picture->nv12 << picture->bt709 << videoBytes;
++            scene << owner << static_cast<uint8_t>(4) << picture->size << picture->nv12 << picture->bt709 << picture->fullRange << videoBytes;
 +            for (unsigned plane = 0; plane < picture->planeCount(); ++plane) {
 +                const auto& source = picture->planes[plane];
 +                pictures.append({ videoBytes, source.data, source.rowBytes, picture->packedRowBytes(plane), picture->rows(plane) });
