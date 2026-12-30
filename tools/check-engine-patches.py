@@ -6,7 +6,8 @@
     tools/check-engine-patches.py --webkit DIR         use a WebKit clone that has the pinned commit
 
 It checks the checksum in engine/sources.lock.json, applies the port's patch to
-the pinned WebKit commit and then the Windows patches in the order in which
+the pinned WebKit commit, then checks the Apple patch independently of the
+Windows patches. It checks the Windows patches in the order in which
 tools/windows/prepare.sh applies them. That script is the only list: a patch in
 engine/windows that it does not name is an error. Everything happens in a
 scratch Git index: no files are checked out, and a clone given with --webkit is
@@ -19,6 +20,7 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -97,7 +99,8 @@ def check(files, webkit):
     if hashlib.sha256(files.read(port)).hexdigest() != lock['patch']['sha256']:
         print(f'FAILED  engine/sources.lock.json: the checksum is not that of {port}')
         failed = True
-    order = [port, *windows_order(files)]
+    apple = "engine/apple/cocoa.patch"
+    order = [port, apple, *windows_order(files)]
     patches = [files.read(path) for path in order]
     with tempfile.TemporaryDirectory() as scratch:
         environment = dict(os.environ, GIT_INDEX_FILE=f'{scratch}/index')
@@ -111,8 +114,14 @@ def check(files, webkit):
         git = ['git', '-C', str(webkit)]
         subprocess.run([*git, 'read-tree', pin], check=True, env=environment)
         for path, patch in zip(order, patches):
+            # Both platforms start from the port. Keep the Windows index
+            # untouched by the Cocoa build settings and engine marker.
+            patch_environment = environment
+            if path == apple:
+                index = shutil.copyfile(environment["GIT_INDEX_FILE"], f'{scratch}/apple-index')
+                patch_environment = dict(environment, GIT_INDEX_FILE=index)
             result = subprocess.run([*git, 'apply', '--cached', '--whitespace=nowarn', '-'], input=patch,
-                                    stderr=subprocess.PIPE, env=environment)
+                                    stderr=subprocess.PIPE, env=patch_environment)
             if not result.returncode:
                 print(f'ok      {path}')
                 continue

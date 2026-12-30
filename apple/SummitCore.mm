@@ -1,0 +1,938 @@
+#import "SummitCore.h"
+#include "core/Address.h"
+#include "core/TabHygiene.h"
+#include "core/SyncPanel.h"
+#include "core/SavedDetails.h"
+#include "core/SyncVault.h"
+#include "ui/PageScripts.h"
+#include <TargetConditionals.h>
+#include "core/Bangs.h"
+#include "core/BookmarkIO.h"
+#include "core/ContainerRules.h"
+#include "core/ContentBlocker.h"
+#include "core/FrequentSites.h"
+#include "core/ExtensionCatalog.h"
+#include <algorithm>
+#include "core/LinkPrivacy.h"
+#include "core/ProfileLock.h"
+#include "core/Protocol.h"
+#include "core/ProfileWriter.h"
+#include "core/Suggest.h"
+#include "core/Zoom.h"
+#include "core/DownloadPlace.h"
+#include "core/DownloadHistory.h"
+#include "core/Tor.h"
+
+using namespace summit;
+
+namespace {
+std::string Native(NSString *text)
+{
+    NSData *data = [text dataUsingEncoding:NSUTF8StringEncoding];
+    return data.length ? std::string(static_cast<const char *>(data.bytes), data.length) : std::string();
+}
+
+NSString *String(const std::string& value)
+{
+    return [[NSString alloc] initWithBytes:value.data() length:value.size() encoding:NSUTF8StringEncoding] ?: @"";
+}
+
+std::string Resource(NSString *name)
+{
+    NSString *file = [NSBundle.mainBundle pathForResource:name ofType:nil];
+    return file ? Native([NSString stringWithContentsOfFile:file encoding:NSUTF8StringEncoding error:nil]) : std::string();
+}
+
+PageRecord Record(SummitPage *page)
+{
+    return {WithoutUserInfo(Native(page.address)), Native(page.title)};
+}
+
+template<class Pages> NSArray<SummitPage *> *Rows(const Pages& pages)
+{
+    auto result = [NSMutableArray<SummitPage *> array];
+    for (auto& page : pages)
+        [result addObject:[[SummitPage alloc] initWithAddress:String(page.url) title:String(page.title)]];
+    return result;
+}
+}
+
+@implementation SummitSpace
+- (instancetype)initWithEntry:(const SpaceEntry&)entry
+{
+    if ((self = [super init])) {
+        _identifier = String(entry.id);
+        _name = String(entry.space.name);
+        _container = entry.container;
+    }
+    return self;
+}
+@end
+
+@implementation SummitPage
+- (instancetype)initWithAddress:(NSString *)address title:(NSString *)title
+{
+    if ((self = [super init])) {
+        _address = [address copy];
+        _space = @"";
+        _title = String(DisplayText(Native(title), 256));
+    }
+    return self;
+}
+@end
+
+@implementation SummitWindow
+- (instancetype)initWithTabs:(NSArray<SummitPage *> *)tabs selected:(NSUInteger)selected
+{
+    if ((self = [super init])) {
+        _tabs = [tabs copy];
+        _selected = selected;
+    }
+    return self;
+}
+@end
+
+@implementation SummitExtension {
+    std::unique_ptr<StagedExtensionPackage> _staged;
+    std::filesystem::path _root;
+    InstalledExtension _entry;
+}
+
+static void ExtensionError(NSError **error, const std::string& message)
+{
+    if (error) *error = [NSError errorWithDomain:@"works.airos.summit.extensions" code:1
+        userInfo:@{ NSLocalizedDescriptionKey: String(message) }];
+}
+
++ (NSString *)digest:(NSURL *)folder error:(NSError **)error
+{
+    try { return String(ExtensionCatalog::UnpackedFingerprint(folder.fileSystemRepresentation)); }
+    catch (const std::exception& exception) { ExtensionError(error, exception.what()); return nil; }
+}
+
++ (instancetype)stage:(NSURL *)source root:(NSURL *)folder error:(NSError **)error
+{
+    auto item = [SummitExtension new];
+    item->_root = folder.fileSystemRepresentation;
+    std::string message;
+    item->_staged = ExtensionCatalog(item->_root).Stage(source.fileSystemRepresentation, message);
+    if (!item->_staged) { ExtensionError(error, message); return nil; }
+    item->_entry.identifier = Native(NSUUID.UUID.UUIDString.lowercaseString);
+    item->_entry.unpacked = true;
+    return item;
+}
+
++ (NSArray<SummitExtension *> *)installed:(NSURL *)folder error:(NSError **)error
+{
+    std::vector<InstalledExtension> entries;
+    std::string message;
+    if (!ExtensionCatalog(folder.fileSystemRepresentation).Load(entries, message)) {
+        ExtensionError(error, message);
+        return nil;
+    }
+    auto items = [NSMutableArray<SummitExtension *> array];
+    for (auto& entry : entries) {
+        auto item = [SummitExtension new];
+        item->_root = folder.fileSystemRepresentation;
+        item->_entry = std::move(entry);
+        [items addObject:item];
+    }
+    return items;
+}
+
+- (NSString *)identifier { return String(_entry.identifier); }
+- (NSString *)name { return String(_entry.name); }
+- (NSString *)fingerprint { return String(_entry.fingerprint); }
+- (BOOL)enabled { return _entry.enabled; }
+- (BOOL)blocked { return !_entry.blockReason.empty() || !_entry.unpacked; }
+- (NSURL *)folder
+{
+    auto path = _staged ? _staged->Path() : ExtensionCatalog(_root).PackagePath(_entry);
+    return [NSURL fileURLWithFileSystemRepresentation:path.c_str() isDirectory:YES relativeToURL:nil];
+}
+
+- (BOOL)install:(NSString *)name version:(NSString *)version fingerprint:(NSString *)digest
+    permissions:(NSArray<NSString *> *)permissions sites:(NSArray<NSString *> *)sites error:(NSError **)error
+{
+    if (!_staged) { ExtensionError(error, "Select an extension first."); return NO; }
+    _entry.name = Native(name);
+    _entry.version = Native(version);
+    _entry.fingerprint = Native(digest);
+    _entry.autoUpdate = false;
+    _entry.permissions.clear();
+    _entry.origins.clear();
+    for (NSString *value in permissions) _entry.permissions.push_back(Native(value));
+    for (NSString *value in sites) _entry.origins.push_back(Native(value));
+    std::string message;
+    if (!ExtensionCatalog(_root).Install(*_staged, _entry, message)) { ExtensionError(error, message); return NO; }
+    _entry.package = _staged->Path().parent_path().filename().string();
+    _staged.reset();
+    return YES;
+}
+
+- (BOOL)approved:(NSArray<NSString *> *)permissions sites:(NSArray<NSString *> *)sites
+{
+    for (NSString *value in permissions)
+        if (std::find(_entry.permissions.begin(), _entry.permissions.end(), Native(value)) == _entry.permissions.end()) return NO;
+    for (NSString *value in sites)
+        if (std::find(_entry.origins.begin(), _entry.origins.end(), Native(value)) == _entry.origins.end()) return NO;
+    return YES;
+}
+
+- (BOOL)enable:(BOOL)enabled error:(NSError **)error
+{
+    std::string message;
+    if (!ExtensionCatalog(_root).SetEnabled(_entry.identifier, enabled, message)) {
+        ExtensionError(error, message);
+        return NO;
+    }
+    _entry.enabled = enabled;
+    return YES;
+}
+
+- (BOOL)removeWithError:(NSError **)error
+{
+    ExtensionCatalog catalog(_root);
+    std::string message;
+    if (!catalog.Forget(_entry.identifier, message) || !catalog.RemovePackage(_entry.package, message)) {
+        ExtensionError(error, message);
+        return NO;
+    }
+    return YES;
+}
+@end
+
+namespace cloud = summit::sync;
+
+@implementation SummitFieldOffer {
+    cloud::DetailOffer _offer;
+    std::shared_ptr<cloud::LocalSignIns> _store;
+}
+- (instancetype)initWithOffer:(cloud::DetailOffer)offer store:(std::shared_ptr<cloud::LocalSignIns>)store
+{
+    if (!(self = [super init])) return nil;
+    _offer = std::move(offer);
+    _store = std::move(store);
+    _origin = String(_offer.origin);
+    _summary = String(_offer.summary);
+    _saving = _offer.Saving();
+    _password = _offer.OfPassword();
+    return self;
+}
+- (cloud::DetailOffer&)data { return _offer; }
+- (void)dealloc { cloud::Erase(_offer.login.password); }
+
+// The credential file and Keychain may block. Swift calls these two methods
+// off the main thread while the native chooser owns this one offer.
+- (BOOL)prepare
+{
+    if (_offer.SignIn() && !cloud::PopulateSignIns(_offer, *_store)) return NO;
+    _updating = _offer.update;
+    NSMutableArray *choices = [NSMutableArray array];
+    for (const auto& entry : _offer.entries)
+        [choices addObject:entry.label.empty() ? @"Account without a username" : String(entry.label)];
+    _choices = choices;
+    return YES;
+}
+- (NSString *)answer:(NSUInteger)choice
+{
+    if (_offer.kind == cloud::DetailOffer::SavePassword)
+        return _store->Save(_offer.login) ? @"" : nil;
+    auto result = cloud::FillDetail(_offer, choice, *_store);
+    NSString *value = result.empty() ? nil : String(result);
+    cloud::Erase(result);
+    return value;
+}
+@end
+
+@implementation SummitSyncField
+- (instancetype)initWithRow:(const cloud::Row&)row
+{
+    if (!(self = [super init])) return nil;
+    using Kind = cloud::RowKind;
+    switch (row.kind) {
+        case Kind::Heading: _kind = @"heading"; break;
+        case Kind::Note: _kind = @"note"; break;
+        case Kind::Problem: _kind = @"problem"; break;
+        case Kind::Provider: _kind = @"provider"; break;
+        case Kind::Interval: _kind = @"interval"; break;
+        case Kind::Text: _kind = @"text"; break;
+        case Kind::Password: _kind = @"password"; break;
+        case Kind::Choice: _kind = @"choice"; break;
+        case Kind::Primary: _kind = @"primary"; break;
+        case Kind::Button: _kind = @"button"; break;
+    }
+    _identifier = String(row.id);
+    _label = String(row.label);
+    _value = String(row.value);
+    auto options = [NSMutableArray<NSString *> array];
+    auto labels = [NSMutableArray<NSString *> array];
+    for (const auto& option : row.options) {
+        [options addObject:String(option.id)];
+        [labels addObject:String(option.label)];
+    }
+    _options = options;
+    _labels = labels;
+    return self;
+}
+@end
+
+@implementation SummitSyncDevice
+- (instancetype)initWithDevice:(const cloud::DeviceTabs&)device
+{
+    if (!(self = [super init])) return nil;
+    _identifier = String(device.id);
+    _name = String(device.name);
+    _detail = String(cloud::DeviceDetail(device, time(nullptr)));
+    _tabs = Rows(device.tabs);
+    return self;
+}
+@end
+
+static cloud::ReadField Fields(NSDictionary<NSString *, NSString *> *values)
+{
+    return [values](const std::string& name) { return Native(values[String(name)] ?: @""); };
+}
+
+@implementation SummitSyncPanel {
+    SummitCore *_owner;
+    std::unique_ptr<cloud::Panel> _panel;
+}
+- (instancetype)initWithOwner:(SummitCore *)owner service:(cloud::Service *)service
+{
+    if ((self = [super init])) {
+        _owner = owner;
+        _panel = std::make_unique<cloud::Panel>(service);
+    }
+    return self;
+}
+- (NSArray<SummitSyncField *> *)refresh
+{
+    if (!_panel->Refresh()) return nil;
+    auto result = [NSMutableArray<SummitSyncField *> array];
+    for (const auto& row : _panel->Rows())
+        [result addObject:[[SummitSyncField alloc] initWithRow:row]];
+    return result;
+}
+- (BOOL)changesCategories:(NSDictionary<NSString *, NSString *> *)values
+{
+    return _panel->ChangesCategories(Fields(values));
+}
+- (BOOL)needsVerification:(NSString *)action values:(NSDictionary<NSString *, NSString *> *)values
+{
+    return _panel->NeedsVerification(Native(action), Fields(values));
+}
+- (void)press:(NSString *)action values:(NSDictionary<NSString *, NSString *> *)values
+{
+    _panel->Press(Native(action), Fields(values));
+}
+@end
+
+@implementation SummitCore {
+    Profile _profile;
+    ProfileLock _lock;
+    ProfileWriter _writer;
+    std::filesystem::path _path;
+    linkprivacy::Rules _rules;
+    BOOL _writable;
+    std::unique_ptr<FormHistory> _forms;
+    std::shared_ptr<cloud::LocalSignIns> _signIns;
+    std::vector<cloud::SyncedTab> _syncTabs;
+    std::unique_ptr<cloud::Service> _sync;
+}
+
+- (instancetype)initWithFolder:(NSURL *)folder
+{
+    if (!(self = [super init])) return nil;
+    std::filesystem::path directory(folder.fileSystemRepresentation);
+    _path = directory / "profile.json";
+    NSError *error;
+    int64_t holder = 0;
+    std::string message;
+    if (![NSFileManager.defaultManager createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:&error])
+        _warning = error.localizedDescription;
+    else if (_lock.Take(directory, NSProcessInfo.processInfo.processIdentifier, holder, message) != ProfileLock::Result::Taken)
+        _warning = @"Summit could not lock this profile. Changes will not be saved.";
+    else {
+        auto loaded = Profile::LoadOrRestore(_path);
+        _profile = std::move(loaded.profile);
+        _writable = loaded.writable;
+        if (_writable) {
+            _extensionDirectory = [folder URLByAppendingPathComponent:@"Extensions" isDirectory:YES];
+            _filterDirectory = [folder URLByAppendingPathComponent:@"ContentBlocker" isDirectory:YES];
+        }
+        _warning = String(loaded.error);
+    }
+    bangs::SetListLoader([] { return Resource(@"bangs.tsv"); });
+    _profile.ApplySearchSettings();
+    _rules.AddQueryFilter(Resource(@"query-filter.json"));
+    _rules.AddQueryFilter(Resource(@"summit-query-filter.json"));
+    _rules.AddCleanURLs(Resource(@"clean-urls.json"));
+    _rules.AddDebounce(Resource(@"debounce.json"));
+    return self;
+}
+
+- (NSURL *)downloadIndex
+{
+    return [NSURL fileURLWithFileSystemRepresentation:(_path.parent_path() / "downloads.json").c_str()
+        isDirectory:NO relativeToURL:nil];
+}
+
+- (std::vector<DownloadRecord>)downloadRecords
+{
+    if (!_writable) return {};
+    NSData *data = [NSData dataWithContentsOfURL:self.downloadIndex options:NSDataReadingMappedIfSafe error:nil];
+    if (!data.length || data.length > 16 * 1024 * 1024) return {};
+    return DecodeDownloads(std::string(static_cast<const char *>(data.bytes), data.length));
+}
+
+- (NSArray<NSString *> *)downloadNames
+{
+    NSMutableArray *names = [NSMutableArray array];
+    for (const auto& record : [self downloadRecords]) {
+        // App containers move across iOS updates. Only reuse the leaf name
+        // inside Summit's current Downloads folder, never a path from disk.
+        if (record.state != DownloadStatus::State::Succeeded || record.filename.empty()
+            || record.filename[0] == '.' || record.filename.find_first_of("/\\:") != std::string::npos) continue;
+        [names addObject:String(record.filename)];
+    }
+    return names;
+}
+
+- (BOOL)recordDownload:(NSURL *)file privateMode:(BOOL)hidden
+{
+    if (hidden || !_writable || !file.isFileURL) return NO;
+    auto records = [self downloadRecords];
+    DownloadRecord entry;
+    entry.state = DownloadStatus::State::Succeeded;
+    entry.path = file.fileSystemRepresentation;
+    entry.filename = Native(file.lastPathComponent);
+    entry.finished = static_cast<int64_t>(NSDate.date.timeIntervalSince1970);
+    entry.received = [NSFileManager.defaultManager attributesOfItemAtPath:file.path error:nil].fileSize;
+    std::erase_if(records, [&](const auto& old) { return old.filename == entry.filename; });
+    records.insert(records.begin(), std::move(entry));
+    if (records.size() > 500) records.resize(500);
+    return [String(EncodeDownloads(records)) writeToURL:self.downloadIndex atomically:YES encoding:NSUTF8StringEncoding error:nil];
+}
+
+- (BOOL)clearDownloads
+{
+    if (!_writable) return NO;
+    return [String(EncodeDownloads({})) writeToURL:self.downloadIndex atomically:YES encoding:NSUTF8StringEncoding error:nil];
+}
+
++ (BOOL)isAttachment:(NSString *)field { return IsAttachmentDisposition(Native(field)); }
+
++ (NSString *)filename:(NSString *)name number:(NSUInteger)number
+{
+    return String(downloads::FitFileName(Native(name), 220, unsigned(number)));
+}
++ (BOOL)onion:(NSString *)url { return tor::IsOnionURL(Native(url)); }
+
+- (void)prepareDetails:(NSData *(^)(BOOL, NSData *))protect
+{
+    if (_sync || !_writable || _warning.length || _signIns) return;
+    _forms = std::make_unique<FormHistory>(_path.parent_path() / "form-history.json", true);
+    _signIns = std::make_shared<cloud::LocalSignIns>(_path.parent_path() / "sign-ins.bin",
+        [operation = [protect copy]](bool seal, std::string_view input, std::string& output) {
+            @autoreleasepool {
+                NSData *data = [NSData dataWithBytesNoCopy:const_cast<char *>(input.data()) length:input.size() freeWhenDone:NO];
+                NSData *result = ((NSData *(^)(BOOL, NSData *))operation)(seal, data);
+                if (!result.length) return false;
+                output.assign(static_cast<const char *>(result.bytes), result.length);
+                return true;
+            }
+        });
+}
+
+- (BOOL)detailsAvailable
+{
+    if (!_signIns || !_sync) return NO;
+    const auto status = _sync->GetStatus();
+    return !status.connected || !status.locked;
+}
+
++ (NSString *)detailScript:(BOOL)passwords { return String(SavedDetailsScript(passwords)); }
+
+- (SummitFieldOffer *)offer:(NSString *)text address:(NSString *)address secure:(BOOL)secure
+                privateMode:(BOOL)hidden passwords:(BOOL)passwords
+{
+    if (!self.detailsAvailable || text.length > 131072) return nil;
+    auto input = Native(text);
+    auto offer = cloud::WebDetailRequest(_profile, *_forms, passwords ? cloud::Logins : cloud::Forms,
+        Native(address), secure, hidden, passwords, input);
+    cloud::Erase(input);
+    if (offer.kind == cloud::DetailOffer::None) return nil;
+    return [[SummitFieldOffer alloc] initWithOffer:std::move(offer) store:_signIns];
+}
+
+- (BOOL)saveAddress:(SummitFieldOffer *)offer
+{
+    if (!self.detailsAvailable || !cloud::SaveAddress([offer data], _profile)) return NO;
+    [self save];
+    return YES;
+}
+
+- (NSArray<SummitPage *> *)signInAccounts
+{
+    std::vector<cloud::SignInSummary> accounts;
+    if (!_signIns || !_signIns->Summaries(accounts)) return nil;
+    NSMutableArray *result = [NSMutableArray array];
+    for (const auto& item : accounts) {
+        if (!item.id.empty()) continue;
+        [result addObject:[[SummitPage alloc] initWithAddress:String(item.site) title:String(item.user)]];
+    }
+    return result;
+}
+
+- (BOOL)forgetAccount:(SummitPage *)item
+{
+    return _signIns && _signIns->Forget(Native(item.address), Native(item.title));
+}
+
+- (NSArray<NSString *> *)neverSave
+{
+    NSMutableArray *list = [NSMutableArray array];
+    for (const auto& host : _profile.passwordNever) [list addObject:String(host)];
+    return list;
+}
+
+- (void)excludePasswords:(BOOL)exclude origin:(NSString *)origin
+{
+    if (![origin hasPrefix:@"https://"] || ![[SummitCore permissionOrigin:origin] isEqual:origin]) return;
+    if (exclude) _profile.passwordNever.insert(Native(origin));
+    else _profile.passwordNever.erase(Native(origin));
+    [self save];
+}
+
+- (BOOL)savePasswords { return _profile.savePasswords; }
+- (void)setSavePasswords:(BOOL)enabled { _profile.savePasswords = enabled; [self save]; }
+- (BOOL)suggestPasswords { return _profile.suggestPasswords; }
+- (void)setSuggestPasswords:(BOOL)enabled { _profile.suggestPasswords = enabled; [self save]; }
+- (void)clearForms { if (_forms) _forms->Clear(0); }
+
+- (void)startSync:(NSString *)platform name:(NSString *)name
+{
+    if (_sync || !_writable || _warning.length) return;
+    cloud::Stores stores;
+    if (_signIns) {
+        stores.forms = _forms.get();
+        stores.available = cloud::Logins;
+        stores.read = [store = _signIns](uint32_t bits, cloud::Secrets& data) { return store->Read(bits, data); };
+        stores.save = [store = _signIns](uint32_t bits, const cloud::Secrets& before, const cloud::Secrets& after) {
+            return store->Replace(bits, before, after);
+        };
+        stores.startedAgain = [store = _signIns] { return store->StartedAgain(); };
+        stores.merged = [store = _signIns] { store->Merged(); };
+    }
+    stores.platform = Native(platform);
+    stores.deviceName = Native(name);
+    // Service invokes this only on the profile thread. Avoid a cycle back
+    // through the core object that owns it.
+    stores.openTabs = [tabs = &_syncTabs] { return *tabs; };
+#if TARGET_OS_OSX
+    auto helper = std::filesystem::path(NSBundle.mainBundle.bundleURL.fileSystemRepresentation)
+        / "Contents" / "Helpers" / "summit-rclone";
+#else
+    auto helper = std::filesystem::path(NSBundle.mainBundle.executableURL.fileSystemRepresentation);
+#endif
+    _sync = std::make_unique<cloud::Service>(_path.parent_path(), helper, std::move(stores));
+}
+
+- (SummitSyncPanel *)syncPanel
+{
+    return [[SummitSyncPanel alloc] initWithOwner:self service:_sync.get()];
+}
+
+- (BOOL)processSync
+{
+    if (!_sync) return NO;
+    auto changes = _sync->Process(_profile, _writer, _path);
+    if (changes & cloud::Preferences) {
+        _profile.ApplySearchSettings();
+        [self updateContainerNames];
+    }
+    return changes != 0;
+}
+
+- (NSInteger)nextSyncMilliseconds
+{
+    if (!_sync) return -1;
+    auto delay = _sync->NextPulseDelay();
+    return delay ? delay->count() : -1;
+}
+
++ (NSArray<NSNumber *> *)tabOrder:(NSArray<SummitPage *> *)pages byTitle:(BOOL)byTitle
+{
+    std::vector<HygieneTab> tabs;
+    for (SummitPage *page in pages)
+        tabs.push_back({ static_cast<int64_t>(tabs.size()), Native(page.address), Native(page.title) });
+    auto result = [NSMutableArray array];
+    for (auto index : SortedTabs(tabs, byTitle ? TabSort::Title : TabSort::Site))
+        [result addObject:@(index)];
+    return result;
+}
+
++ (BOOL)isSyncAuthorization:(NSString *)address { return SyncAuthorizationURL(Native(address)); }
+
+- (NSURL *)takeAuthorizationURL
+{
+    auto address = _sync ? _sync->TakeAuthorizationURL() : std::string();
+    return address.empty() ? nil : [NSURL URLWithString:String(address)];
+}
+
+- (NSArray<SummitSyncDevice *> *)syncDevices
+{
+    if (!_sync) return @[];
+    auto status = _sync->GetStatus();
+    if (status.locked || !status.connected || !(status.categories & cloud::Tabs)) return @[];
+    auto result = [NSMutableArray<SummitSyncDevice *> array];
+    for (const auto& device : _sync->Devices())
+        [result addObject:[[SummitSyncDevice alloc] initWithDevice:device]];
+    return result;
+}
+
+- (NSString *)sendPage:(SummitPage *)page to:(NSString *)device
+{
+    auto record = Record(page);
+    return _sync ? String(_sync->SendTab(Native(device), record.url, record.title)) : @"Open a writable profile first.";
+}
+
+- (void)forgetDevice:(NSString *)identifier
+{
+    if (_sync) _sync->ForgetDevice(Native(identifier));
+}
+
+- (NSString *)openArrivals:(void (^)(SummitPage *))open
+{
+    if (!_sync || _profile.sentTabs.empty()) return @"";
+    std::vector<cloud::SentTab> arrived;
+    auto pending = _profile.sentTabs;
+    for (const auto& tab : pending) {
+        if (!cloud::CanSendTab(tab.url) || tor::IsOnionURL(tab.url)) continue;
+        if (!_profile.SentTabOpened(tab.id)) continue;
+        open([[SummitPage alloc] initWithAddress:String(tab.url) title:String(tab.title)]);
+        arrived.push_back(tab);
+    }
+    return String(cloud::ArrivalText(arrived));
+}
+
+- (void)save { if (_writable) _writer.Schedule(_profile, _path); }
+- (NSString *)flush { return String(_writer.Flush()); }
+
+- (NSURLRequest *)resolve:(NSString *)text privateMode:(BOOL)hidden
+{
+    auto input = Native(text);
+    std::string url, post;
+    if (auto keyword = _profile.bookmarks.ResolveKeyword(input)) {
+        if (!keyword->error.empty()) return nil;
+        url = keyword->url;
+        if (keyword->post) post = keyword->postData;
+    } else {
+        auto address = ResolveAddress(input, [&](auto word) {
+            return _profile.bookmarks.ResolveKeyword(word).has_value();
+        });
+        url = address.search && hidden ? SearchURL(address.terms.empty() ? Trim(input) : address.terms, true) : address.url;
+    }
+    NSURL *target = [NSURL URLWithString:String(WebActionURL(url))];
+    if (!target.host.length) return nil;
+    auto request = [NSMutableURLRequest requestWithURL:target];
+    if (!post.empty()) {
+        request.HTTPMethod = @"POST";
+        request.HTTPBody = [NSData dataWithBytes:post.data() length:post.size()];
+        [request setValue:@"application/x-www-form-urlencoded" forHTTPHeaderField:@"Content-Type"];
+    }
+    return request;
+}
+
+- (NSArray<SummitPage *> *)suggest:(NSString *)text privateMode:(BOOL)hidden
+{
+    static const std::vector<PageRecord> empty;
+    return Rows(SuggestPages(hidden ? empty : _profile.history, _profile.bookmarks.Pages(), Native(text), time(nullptr), 6));
+}
+
+- (NSString *)display:(NSString *)url { return String(DisplayAddress(Native(url))); }
+- (NSString *)share:(NSString *)url privateMode:(BOOL)hidden
+{
+    return String(linkprivacy::CopiedAddress(&_rules, Native(url), _profile.removeTrackingParameters, hidden));
+}
+
+- (NSString *)navigation:(NSString *)url from:(NSString *)source
+{
+    auto target = Native(url);
+    if (_profile.skipTrackingRedirects)
+        if (auto next = _rules.Debounce(target, _profile.skipAMP)) target = *next;
+    if (_profile.removeTrackingParameters)
+        if (auto clean = _rules.CleanNavigation(target, Native(source))) target = *clean;
+    return String(target);
+}
+
+- (NSArray<SummitSpace *> *)spaces
+{
+    auto result = [NSMutableArray<SummitSpace *> array];
+    for (auto& entry : OrderedSpaces(_profile.spaces, _profile.spaceContainers))
+        [result addObject:[[SummitSpace alloc] initWithEntry:entry]];
+    return result;
+}
+
+- (NSString *)resolvedSpace:(NSString *)identifier
+{
+    return String(SpaceAfterChange(OrderedSpaces(_profile.spaces, _profile.spaceContainers), Native(identifier)));
+}
+
+- (NSString *)addSpace:(NSString *)name container:(uint32_t)container
+{
+    auto identifier = AddSpace(_profile.spaces, Native(name), "blue", "");
+    if (identifier.empty()) return nil;
+    if (container) _profile.spaceContainers[identifier] = container;
+    [self save];
+    return String(identifier);
+}
+
+- (BOOL)renameSpace:(NSString *)identifier name:(NSString *)name
+{
+    if (!RenameSpace(_profile.spaces, Native(identifier), Native(name))) return NO;
+    [self updateContainerNames];
+    [self save];
+    return YES;
+}
+
+- (BOOL)removeSpace:(NSString *)identifier
+{
+    if (!RemoveSpace(_profile.spaces, _profile.spaceContainers, Native(identifier))) return NO;
+    std::set<uint32_t> remaining;
+    for (SummitSpace *space in self.spaces) remaining.insert(space.container);
+    PruneContainerRules(_profile.containerRules, remaining);
+    [self save];
+    return YES;
+}
+
+- (void)updateContainerNames
+{
+    std::vector<NamedContainer> containers;
+    for (SummitSpace *space in self.spaces)
+        if (space.container) containers.push_back({ space.container, Native(space.name) });
+    ResolveContainerRules(_profile.containerRules, containers);
+}
+
++ (NSString *)permissionOrigin:(NSString *)address
+{
+    return String(ProtocolOrigin(Native(address)));
+}
+
+- (NSNumber *)answer:(NSString *)kind origin:(NSString *)origin privateMode:(BOOL)hidden
+{
+    const auto name = Native(kind);
+    const auto site = Native(origin);
+    const auto entries = _profile.sitePermissions.find(name);
+    if (entries == _profile.sitePermissions.end()) return nil;
+    const auto entry = entries->second.find(site);
+    if (entry == entries->second.end() || (hidden && entry->second)) return nil;
+    const auto until = _profile.SitePermissionUntil(name, site);
+    if (until && until <= NSDate.date.timeIntervalSince1970) return nil;
+    return @(entry->second);
+}
+
+- (void)remember:(NSString *)kind origin:(NSString *)origin answer:(NSNumber *)answer
+{
+    if (![kind isEqual:@"camera"] && ![kind isEqual:@"microphone"]) return;
+    if (![origin hasPrefix:@"https://"] || ![[SummitCore permissionOrigin:origin] isEqual:origin]) return;
+    std::optional<bool> value;
+    if (answer) value = answer.boolValue;
+    if (_profile.SetSitePermission(Native(kind), Native(origin), value)) [self save];
+}
+
+- (NSString *)ruleSite:(NSString *)address
+{
+    return String(ContainerRuleSite(Native(address)));
+}
+
+- (BOOL)blockingOff:(NSString *)address
+{
+    const auto host = CrossSiteCookieSite(Native(address));
+    for (auto& site : _profile.BlockerSitesOff())
+        if (contentblocker::HostInSite(host, site)) return YES;
+    return NO;
+}
+
+- (void)setBlockingOff:(BOOL)off address:(NSString *)address
+{
+    const auto site = ContainerRuleSite(Native(address));
+    if (site.empty()) return;
+    if (off) _profile.contentBlockingOff.insert(site);
+    else _profile.contentBlockingOff.erase(site);
+    [self save];
+}
+
+- (BOOL)assignSite:(NSString *)address container:(uint32_t)container
+{
+    if (container) {
+        bool found = false;
+        for (SummitSpace *space in self.spaces)
+            if (space.container == container) found = true;
+        if (!found) return NO;
+    }
+    if (!SetContainerRule(_profile.containerRules, ContainerRuleSite(Native(address)), container)) return NO;
+    [self updateContainerNames];
+    [self save];
+    return YES;
+}
+
+- (uint32_t)route:(NSString *)address current:(uint32_t)container privateMode:(BOOL)hidden
+           routed:(BOOL)routed form:(BOOL)form
+{
+    ContainerNavigation navigation;
+    navigation.url = Native(address);
+    navigation.tabContainer = container;
+    navigation.privateTab = hidden;
+    navigation.routed = routed;
+    navigation.formSubmission = form;
+    return RouteContainerNavigation(_profile.containerRules, navigation).container;
+}
+
+- (NSArray<SummitWindow *> *)windows
+{
+    if (!_profile.restoreSession) return @[];
+    auto result = [NSMutableArray<SummitWindow *> array];
+    for (auto& window : _profile.windows) {
+        auto pages = Rows(window.tabs);
+        for (NSUInteger index = 0; index < pages.count; ++index) {
+            auto space = index < window.tabSpaces.size() ? String(window.tabSpaces[index]) : @"";
+            pages[index].space = [self resolvedSpace:space];
+            pages[index].container = index < window.containers.size() ? window.containers[index] : 0;
+        }
+        [result addObject:[[SummitWindow alloc] initWithTabs:pages selected:window.selected]];
+    }
+    return result;
+}
+
+- (void)saveWindows:(NSArray<SummitWindow *> *)windows
+{
+    _profile.windows.clear();
+    _syncTabs.clear();
+    for (SummitWindow *snapshot in windows) {
+        WindowSession window;
+        for (NSUInteger index = 0; index < snapshot.tabs.count; ++index) {
+            SummitPage *entry = snapshot.tabs[index];
+            auto page = Record(entry);
+            if (WebActionURL(page.url).empty() || SyncAuthorizationURL(page.url)) continue;
+            if (_sync) _syncTabs.push_back({ page.url, page.title });
+            if (!_profile.restoreSession) continue;
+            if (snapshot.selected == index) {
+                window.selected = window.tabs.size();
+                window.space = Native(entry.space);
+            }
+            window.tabs.push_back(std::move(page));
+            window.tabSpaces.push_back(Native(entry.space));
+            window.containers.push_back(entry.container);
+        }
+        if (!window.tabs.empty()) _profile.windows.push_back(std::move(window));
+    }
+    [self save];
+}
+
+- (NSArray<SummitPage *> *)bookmarks { return Rows(_profile.bookmarks.Pages()); }
+- (NSArray<SummitPage *> *)history { return Rows(_profile.history); }
+- (NSArray<SummitPage *> *)reading { return Rows(_profile.readingList); }
+- (NSArray<SummitPage *> *)frequent { return Rows(FrequentSites(_profile.history, time(nullptr), 8)); }
+- (void)visit:(SummitPage *)page
+{
+    auto record = Record(page);
+    if (auto item = FindReadingListURL(_profile.readingList, record.url))
+        FindReadingListItem(_profile.readingList, item->id)->read = time(nullptr);
+    _profile.Visit(record);
+    [self save];
+}
+- (NSData *)exportBookmarks
+{
+    auto html = WriteNetscapeBookmarks(_profile.bookmarks);
+    return [NSData dataWithBytes:html.data() length:html.size()];
+}
+
+- (NSString *)importBookmarks:(NSURL *)file
+{
+    BookmarkImportOptions options;
+    options.history = false;
+    ImportedBookmarks imported;
+    std::string error;
+    if (!ReadImport(file.fileSystemRepresentation, options, imported, error)) return String(error);
+    auto result = _profile.bookmarks.Import(imported.bookmarks, "Imported from " + imported.source, time(nullptr));
+    if (result.Changed()) [self save];
+    return [NSString stringWithFormat:@"Added %zu bookmarks. Skipped %zu duplicates and %zu unsupported entries.",
+        result.added, result.duplicates, result.unsupported + result.overLimit];
+}
+
+- (void)clearHistory { _profile.ClearHistory(); [self save]; }
+- (BOOL)bookmarked:(NSString *)url { return _profile.bookmarks.Contains(WithoutUserInfo(Native(url))); }
+- (void)toggleBookmark:(SummitPage *)page
+{
+    auto record = Record(page);
+    if (!_profile.RemoveBookmark(record.url)) _profile.AddBookmark(record, true);
+    [self save];
+}
+- (void)readLater:(SummitPage *)page
+{
+    auto record = Record(page);
+    AddToReadingList(_profile.readingList, record.url, record.title, time(nullptr));
+    [self save];
+}
+- (void)removeReading:(NSString *)url
+{
+    auto address = Native(url);
+    std::erase_if(_profile.readingList, [&](const auto& item) { return SameReadingListPage(item.url, address); });
+    [self save];
+}
+- (double)zoom:(NSString *)url
+{
+    auto it = _profile.siteZoom.find(ZoomKey(Native(url)));
+    return it == _profile.siteZoom.end() ? 1 : it->second;
+}
+- (double)adjustZoom:(NSString *)url current:(double)value direction:(NSInteger)direction remember:(BOOL)remember
+{
+    auto zoom = direction ? NextZoomLevel(value, int(direction)) : 1.;
+    auto key = ZoomKey(Native(url));
+    if (remember && !key.empty()) {
+        if (IsDefaultZoom(zoom)) _profile.siteZoom.erase(key);
+        else _profile.siteZoom[key] = zoom;
+        [self save];
+    }
+    return zoom;
+}
+- (NSDictionary<NSString *, NSString *> *)engines
+{
+    auto result = [NSMutableDictionary<NSString *, NSString *> dictionary];
+    for (auto& engine : SearchEngines()) result[String(engine.id)] = String(engine.name);
+    return result;
+}
+- (NSString *)searchEngine { return String(_profile.searchEngine); }
+- (void)setSearchEngine:(NSString *)value
+{
+    _profile.ChooseSearchEngine(Native(value));
+    _profile.ApplySearchSettings();
+    [self save];
+}
+- (NSString *)privateEngine { return String(_profile.privateSearchEngine); }
+- (void)setPrivateEngine:(NSString *)value
+{
+    _profile.privateSearchEngine = Native(value);
+    _profile.ApplySearchSettings();
+    [self save];
+}
+- (BOOL)restoreSession { return _profile.restoreSession; }
+- (void)setRestoreSession:(BOOL)value
+{
+    _profile.restoreSession = value;
+    if (!value) _profile.windows.clear();
+    [self save];
+}
+- (BOOL)removeTracking { return _profile.removeTrackingParameters; }
+- (void)setRemoveTracking:(BOOL)value { _profile.removeTrackingParameters = value; [self save]; }
+- (BOOL)skipRedirects { return _profile.skipTrackingRedirects; }
+- (void)setSkipRedirects:(BOOL)value { _profile.skipTrackingRedirects = value; [self save]; }
+- (BOOL)httpsOnly { return _profile.httpsOnly; }
+- (void)setHttpsOnly:(BOOL)value { _profile.httpsOnly = value; [self save]; }
+- (BOOL)blockTrackers { return _profile.contentBlocking != "off"; }
+- (void)setBlockTrackers:(BOOL)value { _profile.contentBlocking = value ? "standard" : "off"; [self save]; }
+- (BOOL)allowAutoplay { return _profile.autoplay == "allow"; }
+- (void)setAllowAutoplay:(BOOL)value { _profile.autoplay = value ? "allow" : "block-audio"; [self save]; }
+@end

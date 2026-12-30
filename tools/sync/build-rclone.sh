@@ -3,7 +3,7 @@
 # supplies the rclone module, go.sum, Proton fixes and Haiku shims.
 set -euo pipefail
 if [[ $# != 3 ]]; then
-    echo "usage: $0 linux|haiku|android|windows x86_64|arm64 OUTPUT" >&2
+    echo "usage: $0 linux|haiku|android|windows|darwin|iphoneos|iphonesimulator x86_64|arm64 OUTPUT" >&2
     exit 2
 fi
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -22,7 +22,12 @@ export GOTOOLCHAIN=local GOWORK=off
 unset GOFLAGS GOEXPERIMENT
 cd "$cache"
 (
-    flock 9
+    if command -v flock >/dev/null; then
+        flock 9
+    else
+        # macOS has flock(2) but no flock command. The shell retains fd 9.
+        python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)'
+    fi
     if [[ ! -e $rev/.ready ]]; then
         src=${SUMMIT_RCLONE_SOURCE:-"$cache/source"}
         if [[ ! -d "$src" ]]; then
@@ -40,7 +45,7 @@ cd "$cache"
         # to Linux, Android and Windows.
         (cd airos/shims && tar --exclude=go.mod -cf - .) | tar -x -C vendor
         for p in airos/patches/*.patch; do
-            patch -s -d vendor -p1 --forward --fuzz=0 < "$p"
+            patch -s -d vendor -p1 -N -F 0 < "$p"
         done
         touch .ready
         mv "$work" "$cache/$rev"
@@ -84,6 +89,16 @@ export GOOS=$1 CGO_ENABLED=0
 case "$GOOS" in
     haiku|linux) mode+=(-buildmode=pie); flags+=" -bindnow" ;;
     windows) ;;
+    darwin) mode+=(-buildmode=pie) ;;
+    iphoneos|iphonesimulator)
+        suffix=""
+        if [[ $1 == iphonesimulator ]]; then suffix=-simulator; fi
+        sdk=$(xcrun --sdk "$1" --show-sdk-path)
+        export GOOS=ios CGO_ENABLED=1
+        export CC="clang -target arm64-apple-ios17.0$suffix -isysroot \"$sdk\""
+        sources+=("$root/src/rclone/channel_ios.go")
+        mode+=(-buildmode=c-archive)
+        ;;
     android)
         ndk=${SUMMIT_ANDROID_NDK:-${ANDROID_NDK_HOME:?Set SUMMIT_ANDROID_NDK}}
         export CGO_ENABLED=1 CC="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/${triple}33-clang"
@@ -94,7 +109,14 @@ esac
 "$go" build -mod=vendor -trimpath -tags noselfupdate \
     "${mode[@]}" -ldflags "$flags" \
     -o "$output" "${sources[@]}"
-python3 "$root/tools/sync/notices.py" "$go" "$output" "${SUMMIT_SYNC_NOTICES:-$output.notices.txt}" "$rev"
+notices=${SUMMIT_SYNC_NOTICES:-$output.notices.txt}
+if [[ $GOOS == ios ]]; then
+    # Archives have no Go executable build header. Read the same dependency
+    # graph used by go build for this specific SDK instead.
+    python3 "$root/tools/sync/notices.py" "$go" "$output" "$notices" "$rev" "${sources[@]}"
+else
+    python3 "$root/tools/sync/notices.py" "$go" "$output" "$notices" "$rev"
+fi
 if [[ ${SUMMIT_SYNC_TESTS:-0} == 1 ]]; then
     suffix=
     if [[ $GOOS == windows ]]; then suffix=.exe; fi

@@ -6,6 +6,7 @@
 #include "core/CertificateRevocations.h"
 #include "core/ContentBlocker.h"
 #include "core/DevToolsFormat.h"
+#include "core/DownloadHistory.h"
 #include "core/ExtensionBlocklist.h"
 #include "core/ExtensionPackage.h"
 #include "core/ExtensionUpdate.h"
@@ -23,6 +24,7 @@
 #include "core/ReleaseSignature.h"
 #include "core/SafeBrowsing.h"
 #include "core/SyncVault.h"
+#include "core/SavedDetails.h"
 #include "core/TranslationModels.h"
 #include "core/UpdateCheck.h"
 #include "core/WebAppManifest.h"
@@ -239,6 +241,14 @@ void Signed(std::string_view input)
         Broken("only a signed revocation list is accepted");
 }
 
+void DetailMessages(std::string_view input)
+{
+    Profile profile;
+    FormHistory forms({}, false);
+    for (bool passwords : {true, false})
+        sync::WebDetailRequest(profile, forms, sync::Logins | sync::Forms, "https://example.org/", true, false, passwords, input);
+}
+
 void SyncRecord(std::string_view input)
 {
     static const std::string vault(64, 'a');
@@ -287,7 +297,11 @@ const std::vector<Target>& Targets()
         { "bookmarks", Bookmarks }, { "sessions", Sessions }, { "filter-list", FilterList }, { "feed", FeedDocument },
         { "character-references", CharacterReferences }, { "feed-html", FeedHTML }, { "zip", Zip }, { "extension-manifest", ExtensionManifest }, { "icon", Icon },
         { "svg", Svg }, { "web-app", WebApp }, { "urls", URLs }, { "print-paper", PrintPaper }, { "mcp", McpRequest }, { "signed", Signed },
-        { "sync-record", SyncRecord }, { "translation-models", Models }, { "format", Format }, { "source-map", SourceMaps },
+        { "detail-messages", DetailMessages }, { "sync-record", SyncRecord }, { "translation-models", Models }, { "format", Format }, { "source-map", SourceMaps },
+        { "disposition", [](std::string_view input) {
+            if (IsAttachmentDisposition(input) && input.substr(0, input.find(';')).size() < 10)
+                Broken("Attachment disposition requires a complete token");
+        } },
         { "updates", Updates }, { "live-folder", LiveFolder }, { "calculator", Calculator },
     };
     return targets;

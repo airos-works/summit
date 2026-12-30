@@ -1,0 +1,128 @@
+name: Summit for Apple
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - 'artifacts/**'
+      - 'README.md'
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      all_simulators:
+        description: Test every installed iPhone and iPad on the newest runtime
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apple-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # Keep pull request code off the persistent engine runner.
+  interface:
+    name: Build Summit (${{ matrix.sdk }})
+    runs-on: macos-26
+    timeout-minutes: ${{ matrix.sdk == 'iphonesimulator' && inputs.all_simulators && 180 || 60 }}
+    env:
+      SDK: ${{ matrix.sdk }}
+      CONFIGURATION: ${{ matrix.sdk == 'iphoneos' && 'Release' || 'Debug' }}
+      BUILD_NUMBER: ${{ github.run_number }}
+    strategy:
+      fail-fast: false
+      matrix:
+        sdk: [macosx, iphonesimulator, iphoneos]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Go for Summit Sync
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: '1.26.x'
+          cache-dependency-path: tools/sync/build-rclone.sh
+      - name: Cache libcrypto
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/apple/crypto-*-${{ matrix.sdk }}-arm64*
+          key: apple-crypto-${{ matrix.sdk }}-${{ runner.arch }}-${{ hashFiles('tools/apple/crypto.sh') }}
+      - name: Check patched Xcode projects and source generation
+        if: matrix.sdk == 'macosx' && github.event_name == 'pull_request'
+        run: tools/apple/engine.sh macosx --check
+      - name: Compile and link without developer signing
+        run: tools/apple/build.sh "$SDK"
+      - name: Refuse stock WebKit
+        if: matrix.sdk == 'macosx'
+        run: |
+          result=0
+          build-apple/macosx-arm64/apple/Debug/Summit.app/Contents/MacOS/Summit --summit-smoke || result=$?
+          test "$result" = 78
+
+      - name: Package system WebKit builds
+        if: matrix.sdk != 'macosx'
+        run: tools/apple/package.sh "$SDK"
+      - name: Test package on iPhone and iPad
+        if: matrix.sdk == 'iphonesimulator'
+        env:
+          ALL_SIMULATORS: ${{ inputs.all_simulators }}
+        run: |
+          directory=$(mktemp -d)
+          trap 'rm -rf "$directory"' EXIT
+          name="Summit-$SDK-arm64"
+          tar -C "$directory" -xzf "build-apple/$name.tar.gz"
+          set -- --filters --sync
+          if [[ "$ALL_SIMULATORS" == true ]]; then set -- "$@" --all; fi
+          SUMMIT_APPLE_BUNDLE="$directory/$name" python3 tools/apple/smoke.py "$SDK" "$@"
+      - if: matrix.sdk != 'macosx'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Summit-${{ matrix.sdk }}-arm64
+          path: build-apple/Summit-${{ matrix.sdk }}-arm64.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  browser:
+    name: Patched WebKit and Summit for macOS
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, macOS, ARM64, airos-summit-apple]
+    timeout-minutes: 1440
+    env:
+      SDK: macosx
+      BUILD_NUMBER: ${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Go for Summit Sync
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: '1.26.x'
+          cache-dependency-path: tools/sync/build-rclone.sh
+      - name: Build pinned WebKit with Summit patches
+        run: |
+          export SUMMIT_APPLE_ROOT="$HOME/Library/Caches/SummitCI"
+          echo "SUMMIT_APPLE_ROOT=$SUMMIT_APPLE_ROOT" >> "$GITHUB_ENV"
+          xcrun metal -v
+          tools/apple/engine.sh "$SDK"
+      - name: Build Summit
+        run: tools/apple/build.sh "$SDK"
+      - name: Test with local frameworks
+        run: python3 tools/apple/smoke.py "$SDK" --filters --sync
+      - name: Bundle app and matching development frameworks
+        run: |
+          tools/apple/package.sh "$SDK"
+          directory=$(mktemp -d)
+          trap 'rm -rf "$directory"' EXIT
+          name="Summit-$SDK-arm64"
+          tar -C "$directory" -xzf "build-apple/$name.tar.gz"
+          SUMMIT_APPLE_BUNDLE="$directory/$name" python3 tools/apple/smoke.py "$SDK" --filters --sync
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Summit-macosx-arm64
+          path: build-apple/Summit-macosx-arm64.tar.gz
+          if-no-files-found: error
+          retention-days: 7

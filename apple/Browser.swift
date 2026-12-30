@@ -1,0 +1,681 @@
+import SwiftUI
+import WebKit
+
+enum Panel: String, Identifiable, CaseIterable {
+    case tabs = "Tabs", bookmarks = "Bookmarks", history = "History", reading = "Reading List"
+    case savedDetails = "Saved Details"
+    case spaces = "Spaces", extensions = "Extensions", sync = "Sync"
+    case downloads = "Downloads", settings = "Settings", media = "Media and Graphics"
+    var id: Self { self }
+    var icon: String {
+        switch self {
+        case .spaces: "square.stack.3d.up"
+        case .tabs: "square.on.square"
+        case .bookmarks: "star"
+        case .history: "clock"
+        case .reading: "eyeglasses"
+        case .extensions: "puzzlepiece.extension"
+        case .downloads: "arrow.down.circle"
+        case .settings: "gearshape"
+        case .media: "play.tv"
+        case .sync: "arrow.triangle.2.circlepath"
+        case .savedDetails: "key"
+        }
+    }
+}
+
+// All windows share one profile lock and writer. Keep weak references so
+// the registry never owns a closed window or keeps its private views alive.
+@MainActor
+private final class BrowserProfile {
+    static let shared = BrowserProfile()
+    let core = openProfile()
+    private struct Window { weak var browser: Browser? }
+    private var entries: [Window] = []
+    var browsers: [Browser] { entries.compactMap(\.browser) }
+    private lazy var pending = core.windows
+    private var started = false
+
+    private init() {
+        if !isolated { DeviceVault.configure(core) }
+    }
+
+    func attach(_ browser: Browser) -> SummitWindow? {
+        entries.removeAll { $0.browser == nil }
+        entries.append(Window(browser: browser))
+        return pending.isEmpty ? nil : pending.removeFirst()
+    }
+
+    private weak var authorizing: Browser?
+    private var pulse: Task<Void, Never>?
+
+    func startSync() {
+        #if os(macOS)
+        core.startSync("macos", name: "Mac")
+        #else
+        let tablet = UIDevice.current.userInterfaceIdiom == .pad
+        core.startSync(tablet ? "ipados" : "ios", name: tablet ? "iPad" : "iPhone")
+        #endif
+        runSync()
+    }
+
+    // Exactly one timer per profile. The service calculates its next
+    // deadline. Only a live transfer needs pulses while the sheet is closed.
+    func runSync(from owner: Browser? = nil) {
+        if let owner, !owner.active.hidden { authorizing = owner }
+        pulse?.cancel()
+        pulse = nil
+        let changed = core.processSync()
+        if let browser = authorizing, !browser.active.hidden, browsers.contains(where: { $0 === browser }),
+           let url = core.takeAuthorizationURL() {
+            browser.newTab().load(URLRequest(url: url))
+            authorizing = nil
+        }
+        if let browser = browsers.first(where: { $0.active != nil && !$0.active.hidden }) {
+            let notice = core.openArrivals { page in
+                page.space = browser.active.space
+                let tab = Tab(browser, hidden: false, restored: page)
+                browser.tabs.append(tab)
+                if #available(macOS 15.4, iOS 18.4, *) { browser.extensions.controller.didOpenTab(tab) }
+            }
+            if !notice.isEmpty {
+                save()
+                browser.notice = notice
+            }
+        }
+        let delay = core.nextSyncMilliseconds()
+        if changed { browsers.first?.updateRules() }
+        if changed || owner != nil || delay != 0 {
+            for browser in browsers { browser.objectWillChange.send() }
+        }
+        guard delay >= 0 else { return }
+        pulse = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(max(delay, 100)))
+            if !Task.isCancelled { self?.runSync() }
+        }
+    }
+
+    func remainingWindows() -> Int {
+        guard !started else { return 0 }
+        started = true
+        return pending.count
+    }
+
+    func save() {
+        core.saveWindows(browsers.map { $0.snapshot } + pending)
+    }
+
+    func detach(_ browser: Browser) {
+        entries.removeAll { $0.browser == nil || $0.browser === browser }
+        releasePrivateStore()
+        save()
+    }
+
+    func releasePrivateStore() {
+        if !browsers.contains(where: { $0.tabs.contains(where: { $0.hidden }) }) {
+            privateStore = nil
+            for window in browsers { window.privateDownloads.removeAll() }
+        }
+    }
+
+    // The engine can compile a group at a time. Retain the bundled rules
+    // until every default group has a complete replacement.
+    private var startedFilters = false
+    private(set) var refreshed: [WKContentRuleList] = []
+    var isolated: Bool {
+        #if DEBUG
+        return CommandLine.arguments.contains("--summit-smoke") || CommandLine.arguments.contains("--summit-check-playback")
+        #else
+        return false
+        #endif
+    }
+    var updates: Bool { !isolated && core.filterDirectory != nil && UserDefaults.standard.bool(forKey: "UpdateFilters") }
+    func startFilters(test: Bool = false) {
+        guard (updates || test), !startedFilters, let directory = core.filterDirectory else { return }
+        startedFilters = true
+        SummitFilters.start(directory, online: !test) { [weak self] lists in
+            guard let self else { return }
+            let names = lists.map { $0.identifier.replacingOccurrences(of: "-b-", with: "-") }
+            guard ["summit-network-", "summit-cname-network-", "summit-cookies-network-"].allSatisfy({ prefix in
+                names.contains { $0.hasPrefix(prefix) }
+            }) else { return }
+            refreshed = lists
+            browsers.first?.updateRules()
+        }
+    }
+
+    private var extensionStore: AnyObject?
+    @available(macOS 15.4, iOS 18.4, *)
+    var extensions: Extensions {
+        if let existing = extensionStore as? Extensions { return existing }
+        let store = Extensions(directory: core.extensionDirectory) { [weak self] in self?.browsers ?? [] }
+        extensionStore = store
+        return store
+    }
+    private(set) var privateStore: WKWebsiteDataStore?
+    private var containers: [UInt32: WKWebsiteDataStore] = [:]
+    func store(hidden: Bool, container: UInt32) -> WKWebsiteDataStore {
+        if !hidden {
+            guard container != 0 else { return .default() }
+            if let store = containers[container] { return store }
+            let identifier = UUID(uuidString: String(format: "52d4e886-917c-4c00-a000-0000%08x", container))!
+            let store = WKWebsiteDataStore(forIdentifier: identifier)
+            containers[container] = store
+            return store
+        }
+        if privateStore == nil { privateStore = .nonPersistent() }
+        return privateStore!
+    }
+
+}
+
+@MainActor
+final class Browser: NSObject, ObservableObject {
+    private let profile = BrowserProfile.shared
+    var core: SummitCore { profile.core }
+    var isolatedProfile: Bool { profile.isolated }
+    func remainingWindows() -> Int { profile.remainingWindows() }
+    func runSync() { profile.runSync(from: self) }
+    func send(_ page: SummitPage, to device: SummitSyncDevice) {
+        guard !active.hidden else { return }
+        let failure = core.send(page, to: device.identifier)
+        notice = failure.isEmpty ? "Sending tab to " + device.name : failure
+        profile.runSync()
+    }
+
+    func detach() {
+        if #available(macOS 15.4, iOS 18.4, *) {
+            for tab in tabs where !tab.hidden { extensions.controller.didCloseTab(tab, windowIsClosing: true) }
+            extensions.controller.didCloseWindow(self)
+            if extensions.focused === self { extensions.focus(nil) }
+        }
+        for tab in tabs { tab.dispose() }
+        profile.detach(self)
+    }
+
+    @Published var tabs: [Tab] = []
+    @Published var active: Tab!
+    @Published var panel: Panel?
+    @Published var notice: String?
+    @Published var focusAddress = false
+    @Published var finding = false
+    private static var downloadDirectory: URL {
+        #if DEBUG
+        if CommandLine.arguments.contains("--summit-smoke") {
+            return smokeProfileURL.appending(path: "Downloads", directoryHint: .isDirectory)
+        }
+        #endif
+        #if os(macOS)
+        return .downloadsDirectory
+        #else
+        return URL.documentsDirectory.appending(path: "Downloads", directoryHint: .isDirectory)
+        #endif
+    }
+    @Published fileprivate var privateDownloads: [URL] = []
+    @Published private var savedDownloads: [URL] = []
+    var downloads: [URL] { active.hidden ? privateDownloads : savedDownloads }
+
+    func clearDownloads() {
+        if active.hidden { privateDownloads.removeAll(); return }
+        if core.clearDownloads() {
+            for window in profile.browsers { window.savedDownloads.removeAll() }
+        } else {
+            notice = "Could not clear download history."
+        }
+    }
+    @Published var blockerStatus = "Preparing rules…"
+    @available(macOS 15.4, iOS 18.4, *)
+    var extensions: Extensions { profile.extensions }
+    var visibleTabs: [Tab] { tabs.filter { $0.space == active.space } }
+    var activeSpace: SummitSpace { core.spaces.first { $0.identifier == active.space } ?? core.spaces[0] }
+    @Published var tile: Tab?
+    @Published var unloading: Tab?
+
+    func showSpace(_ space: SummitSpace) {
+        if let tab = tabs.first(where: { $0.space == space.identifier }) { select(tab) }
+        else { newTab(in: space) }
+    }
+
+    func addSpace(_ name: String, separate: Bool) {
+        let used = Set(core.spaces.map(\.container) + profile.browsers.flatMap { $0.tabs.map(\.container) })
+        var container: UInt32 = 0
+        if separate {
+            repeat { container = .random(in: 1...UInt32.max) } while used.contains(container)
+        }
+        guard let id = core.addSpace(name, container: container),
+              let space = core.spaces.first(where: { $0.identifier == id }) else {
+            panel = nil
+            notice = "Enter a space name. You can have up to 32 spaces."
+            return
+        }
+        for window in profile.browsers {
+            for tab in window.tabs { tab.space = core.resolvedSpace(tab.space) }
+            window.objectWillChange.send()
+        }
+        showSpace(space)
+    }
+
+    func deleteSpace(_ space: SummitSpace) {
+        guard core.removeSpace(space.identifier) else { return }
+        // Deleting a space moves its tabs. Keep the original container
+        // attached through navigation, reopening and session restore.
+        for window in profile.browsers {
+            for tab in window.tabs { tab.space = core.resolvedSpace(tab.space) }
+            window.objectWillChange.send()
+        }
+        tile = nil
+        save()
+        objectWillChange.send()
+    }
+
+    func split(with tab: Tab) {
+        guard tab !== active, tab.space == active.space, tab.hidden == active.hidden else { return }
+        tab.activate()
+        tile = tab
+        panel = nil
+    }
+    private var closed: [SummitPage] = []
+    private var bundled: [WKContentRuleList] = []
+    private var rules: [WKContentRuleList] {
+        profile.updates && !profile.refreshed.isEmpty ? profile.refreshed : bundled
+    }
+    var canUpdateFilters: Bool { core.filterDirectory != nil && !profile.isolated }
+    func prepareSubscriptions() { profile.startFilters() }
+    var updatesFilters: Bool {
+        get { profile.updates }
+        set {
+            guard canUpdateFilters else { return }
+            UserDefaults.standard.set(newValue, forKey: "UpdateFilters")
+            profile.startFilters()
+            SummitFilters.setOnline(newValue)
+            if newValue { SummitFilters.update() }
+            updateRules()
+        }
+    }
+
+    #if DEBUG
+    func checkFilterConversion() async -> Bool {
+        profile.startFilters(test: true)
+        // This profile is temporary and its update service has no network.
+        let address = "https://example.org/summit-list.txt"
+        let rule = "||example.org/summit-ad.js$script"
+        guard !SummitFilters.subscribe("http://example.org/filters.txt").isEmpty,
+              !SummitFilters.subscribe("https://name@example.org/filters.txt").isEmpty,
+              SummitFilters.subscribe(address).isEmpty,
+              !SummitFilters.subscribe(address).isEmpty,
+              let custom = SummitFilters.subscriptions().first(where: { $0.custom }), custom.enabled
+        else { print("Filter subscription checks failed"); return false }
+        SummitFilters.enable(custom, active: false)
+        guard SummitFilters.subscriptions().first(where: { $0.custom })?.enabled == false else { return false }
+        SummitFilters.unsubscribe(custom)
+        guard !SummitFilters.subscriptions().contains(where: { $0.custom }),
+              SummitFilters.saveRules(rule).isEmpty, SummitFilters.personalRules() == rule
+        else { print("Personal filter checks failed"); return false }
+        print("Offline subscription changes and personal rules verified")
+        for _ in 0..<1500 {
+            if !profile.refreshed.isEmpty { return true }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        print("Filter conversion failed: " + SummitFilters.status())
+        return false
+    }
+    #endif
+    private(set) var preparingRules: Task<Void, Never>?
+    @Published private(set) var transfers: [WKDownload: URL] = [:]
+    // Remember the source even if the originating web view disappears.
+    private var pending: [WKDownload: Bool] = [:]
+    var visibleTransfers: [WKDownload] { transfers.keys.filter { pending[$0] == active.hidden } }
+    var visiblePaused: [Paused] { paused.filter { $0.hidden == active.hidden } }
+    struct Paused: Identifiable {
+        let id = UUID()
+        let destination: URL
+        let data: Data
+        let hidden: Bool
+        weak var view: WKWebView?
+    }
+    @Published var paused: [Paused] = []
+
+    override init() {
+        super.init()
+        if !core.warning.isEmpty { notice = core.warning }
+        let session = profile.attach(self)
+        savedDownloads = core.downloadNames().compactMap { name in
+            let file = Self.downloadDirectory.appending(component: name)
+            guard let info = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+                  info.isRegularFile == true, info.isSymbolicLink == false else { return nil }
+            return file
+        }
+        for page in session?.tabs ?? [] {
+            tabs.append(Tab(self, restored: page))
+        }
+        if tabs.isEmpty { tabs.append(Tab(self)) }
+        let selected = Int(session?.selected ?? 0)
+        active = tabs.indices.contains(selected) ? tabs[selected] : tabs[0]
+        if #available(macOS 15.4, iOS 18.4, *) {
+            extensions.controller.didOpenWindow(self)
+            extensions.focus(self)
+        }
+        preparingRules = Task {
+            if #available(macOS 15.4, iOS 18.4, *) { await extensions.restore() }
+            await loadRules()
+            preparingRules = nil
+        }
+        profile.startSync()
+        active.activate()
+        #if DEBUG
+        if CommandLine.arguments.contains("--summit-smoke") {
+            Task { await smokeTest() }
+        }
+        #if os(macOS)
+        if let index = CommandLine.arguments.firstIndex(of: "--summit-check-playback"),
+           CommandLine.arguments.indices.contains(index + 1),
+           let url = URL(string: CommandLine.arguments[index + 1]) {
+            Task { await checkPlayback(url) }
+        }
+        #endif
+        #endif
+    }
+
+    func store(hidden: Bool, container: UInt32) -> WKWebsiteDataStore {
+        profile.store(hidden: hidden, container: container)
+    }
+
+    func select(_ tab: Tab) {
+        guard tabs.contains(where: { $0 === tab }) else { return }
+        if tile === tab { tile = active }
+        else if tab !== active { tile = nil }
+        let previous = active
+        if previous !== tab { previous?.fieldPrompt?.dismiss() }
+        active = tab
+        if #available(macOS 15.4, iOS 18.4, *), !tab.hidden, tab !== previous {
+            extensions.controller.didActivateTab(tab, previousActiveTab: previous?.hidden == false ? previous : nil)
+        }
+        finding = false
+        focusAddress = false
+        panel = nil
+        tab.activate()
+        save()
+        if !tab.hidden && previous?.hidden == true { profile.runSync() }
+    }
+
+    @discardableResult
+    func newTab(hidden: Bool = false, configuration: WKWebViewConfiguration? = nil,
+                in space: SummitSpace? = nil, source: Tab? = nil, reopening page: SummitPage? = nil) -> Tab {
+        let tab = Tab(self, hidden: hidden, configuration: configuration)
+        tab.space = page.map { core.resolvedSpace($0.space) } ?? source?.space ?? space?.identifier ?? active.space
+        tab.container = hidden ? 0 : page?.container ?? source?.container ?? space?.container ?? activeSpace.container
+        tabs.append(tab)
+        if #available(macOS 15.4, iOS 18.4, *), !hidden { extensions.controller.didOpenTab(tab) }
+        select(tab)
+        if configuration == nil { focusAddress = true }
+        return tab
+    }
+
+    // Keep the other spaces, private tabs, empty tabs and split panes at
+    // their original indices. Web extensions see only regular tab indices.
+    func sortTabs(byTitle: Bool) {
+        let slots = tabs.indices.filter { index in
+            let tab = tabs[index]
+            return tab.space == active.space && tab.hidden == active.hidden && tab.page != nil
+                && (tile == nil || (tab !== tile && tab !== active))
+        }
+        let items = slots.map { tabs[$0] }
+        let order = SummitCore.tabOrder(items.compactMap(\.page), byTitle: byTitle)
+        guard order.count == slots.count else { return }
+        var arranged = tabs
+        for (slot, index) in zip(slots, order) { arranged[slot] = items[index.intValue] }
+        let previous = tabs.filter { !$0.hidden }
+        tabs = arranged
+        if #available(macOS 15.4, iOS 18.4, *), !active.hidden {
+            for (index, item) in tabs.filter({ !$0.hidden }).enumerated() where item !== previous[index] {
+                if let old = previous.firstIndex(of: item) { extensions.controller.didMoveTab(item, from: old, in: self) }
+            }
+        }
+        save()
+    }
+
+    func canUnload(_ tab: Tab) -> Bool {
+        guard tabs.contains(where: { $0 === tab }), tab !== active, tab !== tile,
+              let view = tab.existingView, let page = tab.page, !tab.loading, !view.isLoading,
+              !SummitCore.isSyncAuthorization(page.address), tab.pendingLoad == nil,
+              tab.dialog == nil, tab.fieldPrompt == nil, view.cameraCaptureState == .none,
+              view.microphoneCaptureState == .none else { return false }
+        return !paused.contains { $0.view === view } && !pending.keys.contains { $0.webView === view }
+            && !transfers.keys.contains { $0.webView === view }
+    }
+
+    func unload(_ tab: Tab) {
+        guard canUnload(tab), let page = tab.page else { return }
+        tab.unload(page)
+        objectWillChange.send()
+        save()
+    }
+
+    func close(_ tab: Tab) {
+        guard let index = tabs.firstIndex(where: { $0 === tab }) else { return }
+        if !tab.hidden, let page = tab.page {
+            closed = Array(([page] + closed).prefix(20))
+        }
+        if tile === tab || active === tab { tile = nil }
+        if let view = tab.existingView { paused.removeAll { $0.view === view } }
+        if tab.hidden && !tabs.contains(where: { $0 !== tab && $0.hidden }) {
+            for (transfer, hidden) in pending where hidden { cancel(transfer) }
+        }
+        if #available(macOS 15.4, iOS 18.4, *), !tab.hidden { extensions.controller.didCloseTab(tab) }
+        tab.dispose()
+        tabs.remove(at: index)
+        profile.releasePrivateStore()
+        if active === tab {
+            if visibleTabs.isEmpty { newTab(in: activeSpace) }
+            else {
+                let next = tabs[min(index, tabs.count - 1)]
+                select(next.space == tab.space ? next : visibleTabs.last!)
+            }
+        }
+        else { save() }
+    }
+
+    func reopen() {
+        guard let page = closed.first else { return }
+        closed.removeFirst()
+        newTab(reopening: page).open(page.address)
+    }
+
+    func cycle(_ step: Int) {
+        let tabs = visibleTabs
+        guard let index = tabs.firstIndex(where: { $0 === active }) else { return }
+        select(tabs[(index + step + tabs.count) % tabs.count])
+    }
+
+    func save() { profile.save() }
+
+    fileprivate var snapshot: SummitWindow {
+        let regular = tabs.filter { !$0.hidden && $0.page != nil }
+        let index = regular.firstIndex { $0 === active } ?? 0
+        return SummitWindow(tabs: regular.compactMap(\.page), selected: UInt(index))
+    }
+
+    func flush() {
+        save()
+        let error = core.flush()
+        if !error.isEmpty { notice = error }
+    }
+
+    func clearHistory() {
+        for window in profile.browsers { window.closed.removeAll() }
+        core.clearHistory()
+        objectWillChange.send()
+    }
+
+    func clearSiteData() async {
+        let identifiers = await WKWebsiteDataStore.allDataStoreIdentifiers
+        let stores = identifiers.map { WKWebsiteDataStore(forIdentifier: $0) }
+        for store in stores + [WKWebsiteDataStore.default(), profile.privateStore].compactMap({ $0 }) {
+            await store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
+        }
+    }
+
+    func bookmark(_ page: SummitPage) {
+        core.toggleBookmark(page)
+        objectWillChange.send()
+    }
+
+    func configureRules(_ view: WKWebView, for target: URL? = nil) {
+        let controller = view.configuration.userContentController
+        controller.removeAllContentRuleLists()
+        if view.configuration.websiteDataStore.isPersistent {
+            guard core.blockTrackers else { return }
+            #if os(iOS)
+            if let url = target ?? view.url, core.blockingOff(url.absoluteString) { return }
+            #endif
+        }
+        rules.forEach { controller.add($0) }
+    }
+
+    func applyExceptions(_ url: URL, in view: WKWebView, preferences: WKWebpagePreferences) {
+        #if os(iOS)
+        configureRules(view, for: url)
+        #else
+        if core.blockTrackers && core.blockingOff(url.absoluteString) {
+            preferences.summitExcludeRuleLists(Set(rules.map(\.identifier)))
+        }
+        #endif
+    }
+
+    func updateRules() {
+        for window in profile.browsers {
+            for tab in window.tabs {
+                if let web = tab.existingView { window.configureRules(web) }
+            }
+            window.objectWillChange.send()
+        }
+    }
+
+    private func loadRules() async {
+        do {
+            guard let store = WKContentRuleListStore.default(),
+                  let file = Bundle.main.url(forResource: "TrackerRules", withExtension: "txt"),
+                  let revision = Bundle.main.object(forInfoDictionaryKey: "TrackerRulesVersion") as? String
+            else { throw CocoaError(.fileReadUnknown) }
+            let names = try String(contentsOf: file, encoding: .utf8).split(separator: "\n").map(String.init)
+            guard !names.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
+            var compiled: [WKContentRuleList] = []
+            for (index, name) in names.enumerated() {
+                blockerStatus = "Preparing rules… \(index + 1) of \(names.count)"
+                // WebCore identifies Summit and CNAME lists by their prefix.
+                let key = name + "-" + revision
+                if let existing = try? await store.contentRuleList(forIdentifier: key) {
+                    compiled.append(existing)
+                    continue
+                }
+                guard let url = Bundle.main.url(forResource: name, withExtension: "json") else {
+                    throw CocoaError(.fileNoSuchFile)
+                }
+                let source = try await Task.detached { try String(contentsOf: url, encoding: .utf8) }.value
+                guard let list = try await store.compileContentRuleList(forIdentifier: key, encodedContentRuleList: source)
+                else { throw CocoaError(.fileReadCorruptFile) }
+                compiled.append(list)
+            }
+            bundled = compiled
+            profile.startFilters()
+            blockerStatus = "Summit lists ready"
+            updateRules()
+        } catch {
+            blockerStatus = error.localizedDescription
+            if core.blockTrackers {
+                notice = "Summit could not load the blocking lists. " + blockerStatus
+            }
+        }
+    }
+}
+
+extension Browser: WKDownloadDelegate {
+    func track(_ download: WKDownload, hidden: Bool) {
+        pending[download] = hidden
+        download.delegate = self
+    }
+
+    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
+                  suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
+        let directory = Self.downloadDirectory
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let filename = (suggestedFilename as NSString).lastPathComponent
+            guard !filename.isEmpty, !filename.hasPrefix("."), !filename.contains(":"),
+                  !filename.contains("\\"), !filename.contains("\0") else { throw CocoaError(.fileWriteInvalidFileName) }
+            for number in 1...10000 {
+                let candidate = directory.appendingPathComponent(SummitCore.filename(filename, number: UInt(number)))
+                if !FileManager.default.fileExists(atPath: candidate.path), !transfers.values.contains(candidate),
+                   !paused.contains(where: { $0.destination == candidate }) {
+                    transfers[download] = candidate
+                    completionHandler(candidate)
+                    return
+                }
+            }
+            throw CocoaError(.fileWriteFileExists)
+        } catch {
+            pending.removeValue(forKey: download)
+            notice = error.localizedDescription
+            completionHandler(nil)
+        }
+    }
+
+    func cancel(_ download: WKDownload) {
+        transfers.removeValue(forKey: download)
+        pending.removeValue(forKey: download)
+        download.cancel { _ in }
+    }
+
+    func pause(_ download: WKDownload) {
+        guard let destination = transfers[download], let view = download.webView,
+              let hidden = pending.removeValue(forKey: download) else { return }
+        download.cancel { [weak self, weak view] data in
+            guard let self else { return }
+            transfers.removeValue(forKey: download)
+            guard let view, tabs.contains(where: { $0.existingView === view }) else { return }
+            if let data {
+                paused.append(Paused(destination: destination, data: data, hidden: hidden, view: view))
+            } else {
+                panel = nil
+                notice = "This server did not provide resume data. Restart the download from its page."
+            }
+        }
+    }
+
+    func resume(_ item: Paused) {
+        guard let view = item.view, paused.contains(where: { $0.id == item.id }) else { return }
+        paused.removeAll { $0.id == item.id }
+        view.resumeDownload(fromResumeData: item.data) { [weak self] download in
+            self?.track(download, hidden: item.hidden)
+            self?.transfers[download] = item.destination
+        }
+    }
+
+    func downloadDidFinish(_ download: WKDownload) {
+        guard let hidden = pending.removeValue(forKey: download) else { return }
+        if let file = transfers.removeValue(forKey: download) {
+            if hidden {
+                guard tabs.contains(where: { $0.hidden }) else { return }
+                privateDownloads.insert(file, at: 0)
+            } else {
+                _ = core.recordDownload(file, privateMode: false)
+                for window in profile.browsers {
+                    window.savedDownloads.removeAll { $0 == file }
+                    window.savedDownloads.insert(file, at: 0)
+                }
+            }
+            if active.hidden == hidden { panel = .downloads }
+        }
+    }
+
+    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+        guard let hidden = pending.removeValue(forKey: download) else { return }
+        if let destination = transfers.removeValue(forKey: download), let data = resumeData,
+           let view = download.webView, tabs.contains(where: { $0.existingView === view }) {
+            paused.append(Paused(destination: destination, data: data, hidden: hidden, view: view))
+            if active.hidden == hidden { panel = .downloads }
+            return
+        }
+        if active.hidden == hidden { notice = error.localizedDescription }
+    }
+}

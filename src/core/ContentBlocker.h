@@ -155,6 +155,9 @@ struct Options {
     // Scriptlets, stand-ins and the procedural engine; without them those
     // rules are unsupported.
     const Resources* resources = nullptr;
+    // Emit ordinary WebKit triggers without Summit's request routing,
+    // per-page level selection or scriptlet interpreter.
+    bool systemWebKit = false;
 };
 // Options for a level as Summit uses them for its main lists.
 Options OptionsForLevel(Level);

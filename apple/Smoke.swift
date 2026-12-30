@@ -1,0 +1,446 @@
+#if DEBUG
+import WebKit
+import CryptoKit
+
+extension Browser {
+    #if os(macOS)
+    // The tester opens a player and signs in manually. Observe only aggregate
+    // video counters in our isolated content world. Never read page text,
+    // form fields, media bytes, license data, cookies or storage.
+    func checkPlayback(_ player: URL) async {
+        guard player.isWeb, player.scheme == "https", player.user == nil, player.password == nil else { return }
+        let tab = newTab(hidden: true)
+        tab.load(URLRequest(url: player))
+        var last: [Int] = []
+        var ready = false
+        while tabs.contains(where: { $0 === tab }) {
+            try? await Task.sleep(for: .seconds(2))
+            guard tab.failure == nil else {
+                print("SUMMIT_PLAYER navigation failed")
+                fflush(stdout)
+                return
+            }
+            guard !tab.loading, let view = tab.existingView, view.url?.scheme == "https" else { continue }
+            if !ready {
+                print("SUMMIT_PLAYER page loaded")
+                fflush(stdout)
+                ready = true
+            }
+            guard let values = try? await view.evaluateJavaScript("""
+                Array.from(document.querySelectorAll('video'), v => [
+                  v.videoWidth, v.videoHeight, Math.floor(v.currentTime || 0),
+                  v.getVideoPlaybackQuality().totalVideoFrames, !!(v.mediaKeys || v.webkitKeys) ? 1 : 0
+                ]).find(row => row[0] && row[1]) || []
+                """, in: nil, contentWorld: .defaultClient) as? [Int],
+                values.count == 5, last != values else { continue }
+            last = values
+            print("SUMMIT_PLAYER \(values[0])x\(values[1]) time=\(values[2]) frames=\(values[3]) keys=\(values[4])")
+            fflush(stdout)
+        }
+    }
+    #endif
+
+    @available(macOS 15.4, iOS 18.4, *)
+    private func checkExtensions() async throws {
+        let url = smokeProfileURL.appending(path: "Extension", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        let manifest = #"{"manifest_version":3,"name":"Summit Test","version":"1.0"}"#
+        try Data(manifest.utf8).write(to: url.appending(path: "manifest.json"))
+        guard let directory = core.extensionDirectory else { throw CocoaError(.fileWriteNoPermission) }
+        await extensions.restore()
+        await extensions.inspect(url)
+        await extensions.allow()
+        guard let entry = extensions.loaded.first else {
+            print(extensions.error ?? "No installed extension")
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        let context = entry.context
+        let visible = context.openTabs.count
+        let regular = newTab()
+        let withRegular = context.openTabs.count
+        let temporary = newTab(hidden: true)
+        let withPrivate = context.openTabs.count
+        close(temporary)
+        close(regular)
+        guard visible == 1, withRegular == 2, withPrivate == 2, context.openTabs.count == 1 else {
+            throw CocoaError(.validationMissingMandatoryProperty)
+        }
+        print("Web extension saw regular tabs only")
+        await extensions.change(entry.record)
+        guard extensions.loaded.isEmpty, !entry.record.enabled else { throw CocoaError(.fileWriteUnknown) }
+        try entry.record.enable(true)
+        let restart = Extensions(directory: directory) { [self] in [self] }
+        await restart.restore()
+        guard restart.loaded.first?.id == entry.id else { throw CocoaError(.fileReadCorruptFile) }
+        await restart.change(entry.record)
+        try Data("changed".utf8).write(to: entry.record.folder.appending(path: "script.js"))
+        await restart.change(entry.record)
+        guard restart.error != nil, restart.loaded.isEmpty, !entry.record.enabled else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        await restart.change(entry.record, remove: true)
+        guard try SummitExtension.installed(directory).isEmpty else { throw CocoaError(.fileWriteUnknown) }
+        print("Extension restore, change detection and removal verified")
+    }
+
+    // Two new profiles, independent stores, one disposable loopback drive.
+    private func checkSync(_ port: UInt16) async -> Bool {
+        func finish(_ core: SummitCore, _ panel: SummitSyncPanel) async -> Bool {
+            for _ in 0..<2000 {
+                _ = core.processSync()
+                if core.nextSyncMilliseconds() != 0 {
+                    if let message = panel.refresh()?.first(where: { $0.kind == "problem" }) {
+                        print("Sync fixture failed: " + message.label)
+                        return false
+                    }
+                    return true
+                }
+                try? await Task.sleep(for: .milliseconds(30))
+            }
+            print("Sync fixture timed out")
+            return false
+        }
+        let first = SummitCore(folder: smokeProfileURL.appending(path: "First", directoryHint: .isDirectory))
+        let second = SummitCore(folder: smokeProfileURL.appending(path: "Second", directoryHint: .isDirectory))
+        let item = SummitPage(address: "https://example.org/fixture-bookmark", title: "Test bookmark")
+        let other = SummitPage(address: "https://example.org/fixture-tab", title: "Test tab")
+        let oauth = SummitPage(address: "http://127.0.0.1:53682/auth?state=fixture", title: "Excluded")
+        // Independent ephemeral keys exercise the app's local encryption
+        // and encrypted Sync without using the tester's Keychain.
+        let address = "https://example.org/login"
+        let login = #"{"type":"submit","topFrame":true,"frameOrigin":"https://example.org","username":"sample","password":"fixture-value"}"#
+        let field = #"{"type":"field","topFrame":true,"frameOrigin":"https://example.org"}"#
+        let form = #"{"type":"submit","topFrame":true,"frameOrigin":"https://example.org","history":[["q","summit"]],"address":{"givenName":"Sam","email":"sample@example.org","tel":"123"}}"#
+        let query = #"{"type":"field","topFrame":true,"frameOrigin":"https://example.org","kind":"address","field":"name","keys":["name","email"]}"#
+        func request(_ core: SummitCore, _ message: String, password: Bool = true) -> SummitFieldOffer? {
+            core.offer(message, address: address, secure: true, privateMode: false, passwords: password)
+        }
+        let key = SymmetricKey(size: .bits256), otherKey = SymmetricKey(size: .bits256)
+        first.prepareDetails { DeviceVault.protect($0, $1, using: key) }
+        second.prepareDetails { DeviceVault.protect($0, $1, using: otherKey) }
+        first.startSync("macos", name: "First")
+        second.startSync("ios", name: "Second")
+        let file = smokeProfileURL.appending(path: "First/sign-ins.bin")
+        guard first.offer(login, address: address, secure: true, privateMode: true, passwords: true) == nil,
+              first.offer(login, address: address, secure: false, privateMode: false, passwords: true) == nil,
+              let save = request(first, login), save.saving, save.prepare(), save.answer(0) == "",
+              first.signInAccounts()?.count == 1, let sealed = try? Data(contentsOf: file),
+              sealed.range(of: Data("fixture-value".utf8)) == nil,
+              DeviceVault.protect(false, sealed, using: otherKey) == nil,
+              let savedAddress = request(first, form, password: false), first.saveAddress(savedAddress)
+        else { print("Local saved details check failed"); return false }
+        first.restoreSession = false
+        first.saveWindows([SummitWindow(tabs: [item, oauth], selected: 0)])
+        second.saveWindows([SummitWindow(tabs: [other], selected: 0)])
+        first.toggleBookmark(item)
+        second.readLater(other)
+        let a = first.syncPanel(), b = second.syncPanel()
+        for (core, panel, action, name) in [(first, a, "create", "First"), (second, b, "join", "Second")] {
+            guard panel.refresh() != nil else { return false }
+            panel.press("provider", values: ["provider": "webdav"])
+            guard panel.refresh() != nil else { return false }
+            panel.press(action, values: [:])
+            guard panel.refresh()?.contains(where: { $0.identifier == "connect" }) == true else { return false }
+            let settings = [
+                "username": "fixture", "phrase": "cloud phrase fixture", "confirmation": "cloud phrase fixture",
+                "url": "http://127.0.0.1:\(port)/", "account": "fixture", "password": "test-only",
+                "data-2": "1", "data-8": "1", "data-16": "1", "data-64": "1", "data-256": "1",
+                "interval": "0", "device": name
+            ]
+            guard panel.needsVerification("connect", values: settings) else { return false }
+            panel.press("connect", values: settings)
+            guard await finish(core, panel) else { return false }
+        }
+        guard let saved = request(second, field), saved.prepare(), saved.choices == ["sample"],
+              let result = saved.answer(0),
+              let filled = try? JSONSerialization.jsonObject(with: Data(result.utf8)) as? [String: Any],
+              filled["password"] as? String == "fixture-value",
+              let contact = request(second, query, password: false), contact.prepare(),
+              let entry = contact.answer(0), entry.contains("sample@example.org"), !entry.contains("tel")
+        else { print("Synced details check failed"); return false }
+        guard first.windows.isEmpty, second.bookmarked(item.address),
+              let desk = second.syncDevices().first, desk.tabs.map(\.address) == [item.address],
+              second.send(other, to: desk.identifier).isEmpty, await finish(second, b) else { return false }
+        a.press("sync", values: [:])
+        guard await finish(first, a), first.reading.contains(where: { $0.address == other.address }) else { return false }
+        var arrivals: [String] = []
+        let message = first.openArrivals { arrivals.append($0.address) }
+        guard arrivals == [other.address], !message.isEmpty, first.openArrivals({ _ in }).isEmpty else { return false }
+        a.press("lock", values: [:])
+        guard await finish(first, a), first.syncDevices().isEmpty, !first.detailsAvailable, request(first, field) == nil else { return false }
+        print("Sync verified saved sign-ins, addresses, bookmarks, reading list, open tabs, authorization exclusion, delivery and lock")
+        return true
+    }
+
+    private func checkCookies(_ tab: Tab, port: UInt16) async -> Bool {
+        func load(_ path: String, in target: Tab, expecting title: String) async -> Bool {
+            let address = "http://127.0.0.1:\(port)/\(path)"
+            target.load(URLRequest(url: URL(string: address)!))
+            for _ in 0..<600 {
+                try? await Task.sleep(for: .milliseconds(100))
+                if target.failure != nil { break }
+                if target.view.title == title && !target.view.isLoading { return true }
+            }
+            print("Private navigation failed at \(path), got \(target.view.title ?? "no title"), \(target.failure ?? "timeout")")
+            return false
+        }
+        guard await load("media", in: tab, expecting: "Encrypted playback verified") else { return false }
+        print("Encrypted HLS playback verified")
+        fflush(stdout)
+        guard await load("set", in: tab, expecting: "Set") else { return false }
+        #if os(iOS)
+        // An EasyList script rule must block the third-party path only.
+        // Load the control on the same loopback server to catch connection failures.
+        let filtered = try? await tab.view.callAsyncJavaScript("""
+            const load = url => new Promise(resolve => {
+                const script = document.createElement('script');
+                script.onload = () => resolve(true);
+                script.onerror = () => resolve(false);
+                script.src = url;
+                document.head.append(script);
+            });
+            const thirdParty = 'http://localhost:' + location.port;
+            return await load(thirdParty + '/control.js') && await load('/ads/custom_ads.js')
+                && !(await load(thirdParty + '/ads/custom_ads.js'));
+            """, arguments: [:], in: nil, contentWorld: .defaultClient)
+        guard filtered as? Bool == true else {
+            print("System WebKit failed third-party script filter check")
+            return false
+        }
+        print("System WebKit blocked a third-party script and loaded both controls")
+        #endif
+        let second = newTab(hidden: true)
+        #if targetEnvironment(simulator)
+        // This isolated test tab only requests /check and /download from
+        // the fixture. Simulator's Safe Browsing service can leave every
+        // lookup unanswered, which holds a download indefinitely. Don't
+        // depend on that external service for this offline test.
+        second.view.configuration.preferences.isFraudulentWebsiteWarningEnabled = false
+        #endif
+        guard await load("check", in: second, expecting: "Present") else { return false }
+        // The navigation must become a download even for displayable HTML.
+        let attachment = URL(string: "http://127.0.0.1:\(port)/download")!
+        second.load(URLRequest(url: attachment))
+        for _ in 0..<600 {
+            if !downloads.isEmpty || !visiblePaused.isEmpty || notice != nil || second.failure != nil { break }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        guard let file = downloads.first, file.lastPathComponent == "summit-test.bin",
+              file.path.hasPrefix(smokeProfileURL.path),
+              (try? String(contentsOf: file, encoding: .utf8))?.contains("<title>Present</title>") == true,
+              core.downloadNames().isEmpty else {
+            print("Private attachment download failed, files=\(downloads.count) transfers=\(transfers.count) "
+                  + "paused=\(paused.count) loading=\(second.view.isLoading) private=\(active.hidden), "
+                  + (notice ?? second.failure ?? "no reported error"))
+            return false
+        }
+        panel = nil
+        select(tabs[0])
+        guard !active.hidden && downloads.isEmpty && visibleTransfers.isEmpty && visiblePaused.isEmpty else { return false }
+        select(second)
+        guard downloads.first == file else { return false }
+        close(second)
+        close(tab)
+        let fresh = newTab(hidden: true)
+        guard downloads.isEmpty, FileManager.default.fileExists(atPath: file.path),
+              await load("fresh", in: fresh, expecting: "Absent") else { return false }
+        print("Private download kept its file without a history entry")
+        let previous = fresh.view
+        guard !canUnload(fresh) else { return false }
+        select(tabs[0])
+        unload(fresh)
+        guard fresh.unloaded, fresh.existingView == nil else { return false }
+        select(fresh)
+        for _ in 0..<300 {
+            if fresh.view.title == "Absent" && !fresh.view.isLoading { break }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        guard fresh.view !== previous, !fresh.unloaded, fresh.view.title == "Absent",
+              fresh.view.url?.path == "/fresh", !fresh.view.isLoading else { return false }
+        print("Unloaded private tab reloaded in a fresh web view")
+        close(fresh)
+        print("Private tabs shared a cookie and discarded it on last close")
+        return core.history.isEmpty && core.windows.isEmpty
+    }
+
+    // A fresh profile and nonpersistent data store. Exercise navigation in a
+    // real web process without relying on a public site or a simulator login.
+    func smokeTest() async {
+        #if os(macOS)
+        let process = ProcessInfo.processInfo
+        let activity = process.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Summit browser tests")
+        defer { process.endActivity(activity) }
+        #endif
+        print("Testing private web process")
+        fflush(stdout)
+        let tab = newTab(hidden: true)
+        let web = tab.view
+        web.loadHTMLString("""
+            <!doctype html><meta name="viewport" content="width=device-width">
+            <title>Summit Test</title><h1 id="test">Summit</h1>
+            <script>document.querySelector("h1").textContent += " WebKit"</script>
+            """, baseURL: URL(string: "https://example.org/"))
+        for _ in 0..<300 {
+            try? await Task.sleep(for: .milliseconds(100))
+            if web.title == "Summit Test" && !web.isLoading { break }
+        }
+        let value = try? await web.evaluateJavaScript("document.querySelector('h1').textContent")
+        #if os(macOS)
+        // Exercise a USE(SUMMIT) WebCore change in the child process as
+        // well as checking the UI framework identity at startup.
+        let reversed = try? await web.evaluateJavaScript("CSS.supports('counter-reset', 'reversed(section)')")
+        let engineMatches = reversed as? Bool == true
+        #else
+        let path = Bundle(for: WKWebView.self).bundlePath
+        let engineMatches = path.hasSuffix("/System/Library/Frameworks/WebKit.framework")
+            && !path.hasPrefix(Bundle.main.bundlePath)
+            && Bundle.main.object(forInfoDictionaryKey: "SummitEngineIdentity") == nil
+        #endif
+        let javascript = try? await web.evaluateJavaScript("""
+            (() => {
+                let result = 0;
+                with ({}) { [result] = [7]; }
+                const sorted = new Uint16Array([8, 7, 2]).toSorted();
+                return result === 7 && sorted[0] === 2 && Intl.getCanonicalLocales('iw-IL')[0] === 'he-IL'
+                    && typeof new Intl.DateTimeFormat('zh-u-ca-chinese').format(0) === 'string';
+            })()
+            """)
+        guard value as? String == "Summit WebKit", engineMatches,
+              javascript as? Bool == true,
+              !web.configuration.websiteDataStore.isPersistent,
+              core.history.isEmpty, core.windows.isEmpty,
+              core.resolve("example.org", privateMode: false)?.url?.scheme == "https" else {
+            print("SUMMIT_SMOKE_FAILED")
+            fflush(stdout)
+            exit(1)
+        }
+        await tab.inspectMedia()
+        print(tab.metrics)
+        fflush(stdout)
+        do {
+            guard let index = CommandLine.arguments.firstIndex(of: "--summit-smoke"),
+                  CommandLine.arguments.indices.contains(index + 1) else { throw CocoaError(.fileNoSuchFile) }
+            // Exercise the same silent H.264 clip as tests/windows/startup.html.
+            let result = try await web.callAsyncJavaScript("""
+                const gl = document.createElement('canvas').getContext('webgl2');
+                if (!gl) throw Error('WebGL 2 unavailable');
+                gl.clearColor(0, 1, 0, 1);
+                gl.clear(gl.COLOR_BUFFER_BIT);
+                const p = new Uint8Array(4);
+                gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, p);
+                if (p[0] > 10 || p[1] < 245 || p[2] > 10) throw Error('WebGL readback failed');
+                const video = document.createElement('video');
+                // A busy simulator can run the whole one-second clip before
+                // its first compositor callback. Loop until a frame arrives.
+                video.loop = video.muted = video.playsInline = true;
+                document.body.prepend(video);
+                const bytes = Uint8Array.from(atob(sample), c => c.charCodeAt(0));
+                video.src = URL.createObjectURL(new Blob([bytes], {type:'video/mp4'}));
+                try {
+                    const done = new Promise((resolve, reject) => {
+                        video.onended = () => resolve();
+                        video.onerror = () => reject(Error('H.264 decode failed'));
+                        setTimeout(() => reject(Error('H.264 playback timed out')), 15000);
+                    });
+                    // AVFoundation may discard the last frame at end of stream.
+                    // Sample the presented image before waiting for playback to end.
+                    const frame = new Promise(resolve => video.requestVideoFrameCallback(() => {
+                        video.loop = false;
+                        const ctx = document.createElement('canvas').getContext('2d');
+                        ctx.drawImage(video, 0, 0, 1, 1);
+                        resolve(Array.from(ctx.getImageData(0, 0, 1, 1).data));
+                    }));
+                    await video.play();
+                    const pixel = await Promise.race([frame, done.then(() => [])]);
+                    await done;
+                    const [r, g, b, a] = pixel;
+                    // AVAssetImageGenerator converts this clip to sRGB (247,36,0).
+                    // Accept that conversion and the (255,0,0) decoder output.
+                    const red = r >= 235 && g <= 45 && b < 20 && a === 255;
+                    if (video.videoWidth !== 160 || video.videoHeight !== 90 || !red)
+                        throw Error('Unexpected video frame ' + video.videoWidth + 'x' + video.videoHeight + ' RGBA ' + pixel);
+                    return true;
+                } finally { URL.revokeObjectURL(video.src); video.remove(); }
+                """, arguments: ["sample": CommandLine.arguments[index + 1]], in: nil, contentWorld: .defaultClient)
+            guard result as? Bool == true else { throw CocoaError(.fileReadCorruptFile) }
+            print("WebGL 2 readback and H.264 frame verified")
+            let gpu = try await web.callAsyncJavaScript("""
+                if (!navigator.gpu) return 'WebGPU unavailable';
+                const adapter = await navigator.gpu.requestAdapter();
+                if (!adapter) return 'No WebGPU adapter';
+                const device = await adapter.requestDevice();
+                try {
+                    const texture = device.createTexture({size:[1,1],format:'rgba8unorm',
+                        usage:GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC});
+                    const buffer = device.createBuffer({size:256,usage:GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ});
+                    const encoder = device.createCommandEncoder();
+                    const pass = encoder.beginRenderPass({colorAttachments:[{
+                        view:texture.createView(),loadOp:'clear',storeOp:'store',clearValue:[0,0,1,1]
+                    }]});
+                    pass.end();
+                    encoder.copyTextureToBuffer({texture},{buffer,bytesPerRow:256},[1,1]);
+                    device.queue.submit([encoder.finish()]);
+                    await buffer.mapAsync(GPUMapMode.READ);
+                    const [r,g,b,a] = new Uint8Array(buffer.getMappedRange());
+                    if (r || g || b !== 255 || a !== 255) throw Error('WebGPU readback failed');
+                    return 'WebGPU render pass and readback verified';
+                } finally { device.destroy(); }
+                """, arguments: [:], in: nil, contentWorld: .defaultClient)
+            print(gpu as? String ?? "WebGPU status unknown")
+        } catch {
+            print("SUMMIT_SMOKE_FAILED \(error)")
+            fflush(stdout)
+            exit(1)
+        }
+        for _ in 0..<1500 {
+            if !blockerStatus.hasPrefix("Preparing") { break }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        print("Rules: \(blockerStatus)")
+        fflush(stdout)
+        guard blockerStatus == "Summit lists ready", let port = UInt16(CommandLine.arguments.last ?? ""),
+              await checkCookies(tab, port: port), tabs.count == 1, !active.hidden else {
+            print("SUMMIT_SMOKE_FAILED")
+            fflush(stdout)
+            exit(1)
+        }
+        save()
+        if #available(macOS 15.4, iOS 18.4, *) {
+            do { try await checkExtensions() }
+            catch {
+                print("SUMMIT_SMOKE_FAILED Extension check failed \(error)")
+                fflush(stdout)
+                exit(1)
+            }
+        }
+        if CommandLine.arguments.contains("--test-filters") {
+            let converted = await checkFilterConversion()
+            SummitFilters.stop()
+            guard converted else {
+                print("SUMMIT_SMOKE_FAILED")
+                fflush(stdout)
+                exit(1)
+            }
+            print("Offline filter service compiled all default groups")
+        }
+        if let index = CommandLine.arguments.firstIndex(of: "-SummitSyncPort") {
+            guard CommandLine.arguments.indices.contains(index + 1), let port = UInt16(CommandLine.arguments[index + 1]),
+                  await checkSync(port) else {
+                print("SUMMIT_SMOKE_FAILED Sync")
+                fflush(stdout)
+                exit(1)
+            }
+        }
+        let error = core.flush()
+        guard core.warning.isEmpty, error.isEmpty else {
+            print("SUMMIT_SMOKE_FAILED \(core.warning) \(error)")
+            fflush(stdout)
+            exit(1)
+        }
+        try? FileManager.default.removeItem(at: smokeProfileURL)
+        print(blockerStatus == "Summit lists ready" ? "SUMMIT_SMOKE_PASSED" : "SUMMIT_SMOKE_FAILED")
+        fflush(stdout)
+        exit(blockerStatus == "Summit lists ready" ? 0 : 1)
+    }
+}
+#endif

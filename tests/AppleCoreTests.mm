@@ -1,0 +1,133 @@
+#import "../apple/SummitCore.h"
+#include "TestPosix.h"
+#include <filesystem>
+
+#define CHECK(test) do { if (!(test)) { NSLog(@"Failed at line %d: %s", __LINE__, #test); return 1; } } while (0)
+
+int main()
+{
+    @autoreleasepool {
+        auto path = summit::MakeTestFolder("summit-apple");
+        CHECK(!path.empty());
+        NSURL *folder = [NSURL fileURLWithPath:@(path.c_str()) isDirectory:YES];
+        SummitPage *page = [[SummitPage alloc] initWithAddress:@"https://example.org/ridge" title:@"Summit Ridge"];
+        SummitPage *second = [[SummitPage alloc] initWithAddress:@"https://example.com/" title:@"Two"];
+        @autoreleasepool {
+            SummitCore *core = [[SummitCore alloc] initWithFolder:folder];
+            CHECK(!core.warning.length);
+            NSArray *pair = @[page, second];
+            CHECK(([[SummitCore tabOrder:pair byTitle:NO] isEqual:@[@1, @0]]));
+            CHECK(([[SummitCore tabOrder:pair byTitle:YES] isEqual:@[@0, @1]]));
+            [core startSync:@"ios" name:@"Test phone"];
+            SummitSyncPanel *panel = core.syncPanel;
+            CHECK([panel.refresh.firstObject.kind isEqual:@"heading"]);
+            CHECK(panel.refresh == nil && core.nextSyncMilliseconds < 0);
+            [panel press:@"provider" values:@{@"provider": @"webdav"}];
+            CHECK(panel.refresh.count);
+            [panel press:@"create" values:@{}];
+            NSArray<SummitSyncField *> *fields = panel.refresh;
+            CHECK([[fields valueForKey:@"identifier"] containsObject:@"data-256"]);
+            CHECK([[fields valueForKey:@"identifier"] containsObject:@"confirmation"]);
+            CHECK(![[fields valueForKey:@"identifier"] containsObject:@"data-16"]);
+            CHECK([panel changesCategories:@{}]);
+            CHECK(!core.syncDevices.count && !core.takeAuthorizationURL);
+            CHECK([SummitCore isSyncAuthorization:@"http://127.0.0.1:53682/auth?state=fixture"]);
+            CHECK(![SummitCore isSyncAuthorization:page.address]);
+            CHECK([core.filterDirectory.path isEqual:[folder.path stringByAppendingPathComponent:@"ContentBlocker"]]);
+            CHECK([SummitCore isAttachment:@"Attachment; filename=test.html"]);
+            CHECK(![SummitCore isAttachment:@"inline; filename=attachment.html"]);
+            CHECK([[[core resolve:@"example.org" privateMode:NO] URL].scheme isEqual:@"https"]);
+            CHECK(![core resolve:@"file:///etc/hosts" privateMode:NO]);
+            CHECK(![core resolve:@"javascript:alert(1)" privateMode:NO]);
+            NSString *origin = [SummitCore permissionOrigin:@"https://EXAMPLE.org:443/ridge"];
+            CHECK([origin isEqual:@"https://example.org"]);
+            CHECK(![core answer:@"camera" origin:origin privateMode:NO]);
+            [core remember:@"camera" origin:origin answer:@YES];
+            [core remember:@"microphone" origin:origin answer:@NO];
+            CHECK(![core answer:@"camera" origin:origin privateMode:YES]);
+            CHECK([[core answer:@"microphone" origin:origin privateMode:YES] isEqual:@NO]);
+            CHECK(![core answer:@"camera" origin:@"https://example.org:8443" privateMode:NO]);
+            [core remember:@"camera" origin:@"http://example.org" answer:@YES];
+            CHECK(![core answer:@"camera" origin:@"http://example.org" privateMode:NO]);
+            NSURL *file = [folder URLByAppendingPathComponent:@"example.pdf"];
+            CHECK(![core recordDownload:file privateMode:YES]);
+            CHECK(!core.downloadNames.count);
+            CHECK([core recordDownload:file privateMode:NO]);
+            CHECK([core recordDownload:file privateMode:NO]);
+            [core visit:page];
+            CHECK([core suggest:@"ridge" privateMode:NO].count == 1);
+            CHECK([core suggest:@"ridge" privateMode:YES].count == 0);
+            [core toggleBookmark:page];
+            [core readLater:page];
+            CHECK([core adjustZoom:page.address current:1 direction:1 remember:NO] > 1);
+            CHECK([core zoom:page.address] == 1);
+            CHECK([core adjustZoom:page.address current:1 direction:1 remember:YES] > 1);
+            CHECK(core.spaces.count == 1);
+            CHECK(![core addSpace:@"  " container:0]);
+            second.space = [core addSpace:@"Work" container:123];
+            CHECK([[core ruleSite:@"https://www.example.com/news"] isEqual:@"example.com"]);
+            CHECK(![core assignSite:@"file:///test" container:123]);
+            CHECK(![core assignSite:second.address container:999]);
+            CHECK([core assignSite:second.address container:123]);
+            [core setBlockingOff:YES address:page.address];
+            CHECK([core blockingOff:@"https://mail.example.org/"]);
+            CHECK(![core blockingOff:@"https://fakeexample.org/"]);
+            CHECK([core route:second.address current:123 privateMode:NO routed:NO form:NO] == 0);
+            CHECK([core route:second.address current:0 privateMode:YES routed:NO form:NO] == 0);
+            CHECK([core route:second.address current:0 privateMode:NO routed:YES form:NO] == 0);
+            CHECK([core renameSpace:second.space name:@"Office"]);
+            CHECK([[core resolvedSpace:@""] isEqual:@"home"]);
+            second.container = 123;
+            NSArray *entries = @[page, second];
+            [core saveWindows:@[[[SummitWindow alloc] initWithTabs:entries selected:1],
+                                [[SummitWindow alloc] initWithTabs:@[page] selected:0]]];
+            CHECK(![core flush].length);
+        }
+        @autoreleasepool {
+            SummitCore *core = [[SummitCore alloc] initWithFolder:folder];
+            CHECK(!core.warning.length);
+            NSString *origin = [SummitCore permissionOrigin:page.address];
+            CHECK([[core answer:@"camera" origin:origin privateMode:NO] isEqual:@YES]);
+            [core remember:@"camera" origin:origin answer:nil];
+            CHECK(![core answer:@"camera" origin:origin privateMode:NO]);
+            CHECK(core.downloadNames.count == 1 && [core.downloadNames[0] isEqual:@"example.pdf"]);
+            CHECK([core clearDownloads] && !core.downloadNames.count);
+            CHECK(core.history.count == 1);
+            CHECK(core.reading.count == 1);
+            CHECK([core bookmarked:page.address]);
+            CHECK([core zoom:page.address] > 1);
+            CHECK(core.windows.count == 2);
+            CHECK(core.windows[0].tabs.count == 2 && core.windows[0].selected == 1);
+            CHECK(core.windows[1].tabs.count == 1 && core.windows[1].selected == 0);
+            CHECK([core.windows[1].tabs[0].address isEqual:page.address]);
+            CHECK([core.windows[0].tabs[1].address isEqual:second.address]);
+            CHECK(core.spaces.count == 2 && [core.spaces[1].name isEqual:@"Office"]);
+            CHECK(core.spaces[1].container == 123 && core.windows[0].tabs[1].container == 123);
+            CHECK([core.windows[0].tabs[1].space isEqual:second.space]);
+            CHECK([core.windows[0].tabs[0].space isEqual:@"home"]);
+            CHECK([core blockingOff:page.address]);
+            [core setBlockingOff:NO address:page.address];
+            CHECK(![core blockingOff:page.address]);
+            CHECK([core route:@"https://mail.example.com/" current:0 privateMode:NO routed:NO form:NO] == 123);
+            CHECK([core route:second.address current:0 privateMode:NO routed:NO form:YES] == 123);
+            CHECK([core removeSpace:second.space]);
+            CHECK([core route:second.address current:0 privateMode:NO routed:NO form:NO] == 0);
+            CHECK([[core resolvedSpace:second.space] isEqual:@"home"]);
+            CHECK(![core removeSpace:@"home"]);
+            NSURL *exported = [folder URLByAppendingPathComponent:@"bookmarks.html"];
+            CHECK([[core exportBookmarks] writeToURL:exported atomically:YES]);
+            [core toggleBookmark:page];
+            CHECK(![core bookmarked:page.address]);
+            [core importBookmarks:exported];
+            CHECK([core bookmarked:page.address]);
+            [core clearHistory];
+            [core removeReading:page.address];
+            [core toggleBookmark:page];
+            core.restoreSession = NO;
+            CHECK(!core.history.count && !core.reading.count && !core.bookmarks.count && !core.windows.count);
+            CHECK(![core flush].length);
+        }
+        std::filesystem::remove_all(path);
+    }
+    return 0;
+}

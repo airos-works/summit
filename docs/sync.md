@@ -9,7 +9,8 @@ hosted storage, recovery service or copy of your sync password.
 1. Use a normal window and a writable profile. Open **Preferences → Sync**
    on air/OS, Haiku or GNOME. On KDE, open **Settings → Configure Summit →
    Sync**. On air/OS Mobile and Android, open **Settings → Sync**.
-   On Windows, use **Settings → Summit Sync**.
+   On Windows, use **Settings → Summit Sync**. On Mac, iPhone and iPad,
+   use **Settings → Sync and Tabs from Other Devices** in a regular tab.
 2. Choose the storage provider and **Create a new vault** on the first
    device. On every other device choose **Join an existing vault**.
 3. Enter a **sync username** and a separate **sync password** of at least
@@ -167,8 +168,9 @@ categories in the local account for the same reason. The rules are in
 
 ## Manage the vault
 
-- **Unlock** once on each device. One unlock lasts until **Lock** or
-  **Disconnect**, also across restarts: Summit seals the two keys derived
+- **Unlock** on each device. On platforms with persistent unlock,
+  one unlock lasts until **Lock** or **Disconnect** across restarts.
+  Summit seals the two keys derived
   from the sync password with a key only it can use on this device, and
   opens them when it starts (Android: when it returns to the foreground,
   since Android ends background apps at any time). It never stores the
@@ -178,6 +180,9 @@ categories in the local account for the same reason. The rules are in
   - Linux keeps a random key for each profile in the desktop's Secret
     Service (GNOME Keyring, KWallet: item "Summit Sync"). Without one,
     every start asks for the sync password.
+  - Mac, iPhone and iPad ask for the sync password on each launch.
+    Their local sign-in key is separate. Enabling website password sync
+    requires device authentication and Keychain access.
   - Windows uses DPAPI for the current user.
   - Android uses the profile's Android Keystore key, which works only while
     the phone is unlocked.
@@ -193,7 +198,7 @@ categories in the local account for the same reason. The rules are in
   interval resets the timer without starting a transfer.
 - **Off** stops scheduled checks. You can still use **Sync now** for an
   immediate transfer. The timer runs while Summit is running and the
-  vault is unlocked. On Android, keep Summit in the foreground. After a
+  vault is unlocked. On Android, iPhone and iPad, keep Summit in the foreground. After a
   temporary failure, automatic retries wait an hour.
 - Use **Apply changes** after editing the categories, too. If Summit
   cannot save your choices it pauses for that session. Check available
@@ -248,7 +253,10 @@ categories in the local account for the same reason. The rules are in
    controls. No website receives the vault password.
 2. **Isolate the transport.** [summit-rclone](../src/rclone/main.go)
    links the [pinned air/OS fork](https://github.com/airos-works/rclone/tree/91f986410172c439059ee64a320467651c95ba6d).
-   One helper per transfer exchanges requests on private pipes. It uses
+   On Mac, the app bundles the helper under `Contents/Helpers`. On iPhone
+   and iPad, [the linked Go transport](../src/rclone/channel_ios.go)
+   handles each transfer over a private socket pair in the app process.
+   Other builds use a helper process per transfer. The transport uses
    in-memory provider configuration, independent of the user's rclone
    profiles. It receives a vault locator and encrypted objects. Provider
    sessions stay in the local encrypted account. Proton's one-time code,

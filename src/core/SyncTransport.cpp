@@ -26,7 +26,10 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
-#ifdef __APPLE__
+#ifdef SUMMIT_SYNC_IN_PROCESS
+extern "C" unsigned long long SummitSyncStart(int socket);
+extern "C" void SummitSyncStop(unsigned long long token);
+#elif defined(__APPLE__)
 // Apple's headers leave the declaration POSIX asks for to the program.
 extern char** environ;
 #endif
@@ -35,7 +38,9 @@ namespace summit::sync {
 namespace {
 using Clock = std::chrono::steady_clock;
 constexpr auto kMissing = "The Summit Sync helper is missing. Reinstall Summit to use sync.";
+#ifndef SUMMIT_SYNC_IN_PROCESS
 constexpr auto kLaunch = "Couldn’t start the Summit Sync helper. Try restarting Summit.";
+#endif
 constexpr auto kConnection = "Couldn’t reach your storage. Check your connection and try again.";
 constexpr auto kStorage = "Your cloud storage couldn’t finish the transfer. Try again later.";
 #ifdef __APPLE__
@@ -153,7 +158,11 @@ struct Transport::Process {
     }
 #else
     int socket = -1;
+#ifdef SUMMIT_SYNC_IN_PROCESS
+    unsigned long long transfer = 0;
+#else
     pid_t child = -1;
+#endif
     Process(const std::filesystem::path& executable, const std::atomic<bool>& stop) : cancelled(stop)
     {
         int fds[2];
@@ -168,6 +177,10 @@ struct Transport::Process {
 #else
         if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, fds)) throw Error(kStorage);
 #endif
+#ifdef SUMMIT_SYNC_IN_PROCESS
+        (void)executable;
+        transfer = SummitSyncStart(fds[1]); // the transport owns this endpoint
+#else
 #ifdef __HAIKU__
         // As for WebKit's helpers, use load_image. File actions make
         // posix_spawn fork the whole browser, which can fail on R1/beta6.
@@ -225,18 +238,23 @@ struct Transport::Process {
             close(fds[0]);
             throw Error(error == ENOENT ? kMissing : kLaunch);
         }
+#endif
         socket = fds[0];
     }
 
     ~Process()
     {
         close(socket);
+#ifdef SUMMIT_SYNC_IN_PROCESS
+        SummitSyncStop(transfer);
+#else
         if (child <= 0) return;
         // Reap even a cancelled OAuth listener or stalled backend.
         if (waitpid(child, nullptr, WNOHANG) == 0) {
             kill(child, SIGKILL);
             while (waitpid(child, nullptr, 0) < 0 && errno == EINTR) { }
         }
+#endif
     }
 
     size_t Transfer(bool writing, char* data, size_t size)
@@ -366,6 +384,11 @@ void Transport::Open(const std::string& vault, const Connection& account, const 
         if (const auto kept = previous.find("url"); kept != previous.end()) url = kept->second;
         if (const auto network = source(StorageHosts(account.provider, url))) {
             if (!network->refuse.empty()) throw Error(network->refuse);
+#ifdef SUMMIT_SYNC_IN_PROCESS
+            // The helper's network overrides mutate process-global DNS and
+            // proxy settings. Never apply them to the browser itself.
+            Fail("network", account.provider);
+#endif
             auto& given = request["network"] = nlohmann::json::object();
             for (const auto& [name, value] : { std::pair { "proxy", &network->proxy }, std::pair { "proxyUser", &network->proxyUser },
                      std::pair { "proxyPassword", &network->proxyPassword }, std::pair { "dns", &network->dns } })

@@ -2,6 +2,7 @@
 #include "DownloadText.h"
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace summit {
@@ -48,6 +49,8 @@ struct DownloadAnswer {
 // else Last-Modified. Empty when its parts cannot be asked for, and what
 // arrived could not be continued.
 std::string DownloadValidator(const DownloadAnswer&);
+// The HTTP disposition can request a download even for a displayable MIME type.
+bool IsAttachmentDisposition(std::string_view field);
 // The file's text. Private downloads are never given to it.
 std::string EncodeDownloads(const std::vector<DownloadRecord>&);
 // What EncodeDownloads wrote, newest first; unusable entries are left out,

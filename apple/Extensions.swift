@@ -1,0 +1,258 @@
+import SwiftUI
+import UniformTypeIdentifiers
+import WebKit
+
+// WKWebExtension takes a folder URL. Keep the approved copy in the shared
+// catalog and bind permissions to both its contents and the manifest WebKit
+// sees. A changed script must never inherit an earlier grant.
+@available(macOS 15.4, iOS 18.4, *)
+@MainActor
+final class Extensions: NSObject, ObservableObject {
+    fileprivate let windows: () -> [Browser]
+    private let directory: URL?
+    weak var focused: Browser?
+    private var startup: Task<Void, Never>?
+
+    init(directory: URL?, windows: @escaping () -> [Browser]) {
+        self.directory = directory
+        self.windows = windows
+        super.init()
+        controller.delegate = self
+    }
+
+    func focus(_ browser: Browser?) {
+        focused = browser
+        controller.didFocusWindow(browser)
+    }
+
+    @MainActor
+    struct Entry {
+        let record: SummitExtension
+        let digest: String
+        let context: WKWebExtensionContext
+        var id: String { record.identifier }
+        var name: String { context.webExtension.displayName ?? "Extension" }
+        var permissions: [String] { context.webExtension.requestedPermissions.map(\.rawValue).sorted() }
+        var sites: [String] { context.webExtension.requestedPermissionMatchPatterns.map { $0.string }.sorted() }
+    }
+
+    let controller = WKWebExtensionController()
+    @Published private(set) var records: [SummitExtension] = []
+    @Published private(set) var loaded: [Entry] = []
+    @Published var pending: Entry?
+    @Published var error: String?
+    @Published var busy = false
+
+    private func prepare(_ record: SummitExtension) async throws -> Entry {
+        let folder = record.folder
+        let digest = try await Task.detached { try SummitExtension.digest(folder) }.value
+        if record.blocked || (!record.fingerprint.isEmpty && record.fingerprint != digest) {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        let item = try await WKWebExtension(resourceBaseURL: folder)
+        let context = WKWebExtensionContext(for: item)
+        context.uniqueIdentifier = record.identifier
+        return Entry(record: record, digest: digest, context: context)
+    }
+
+    private func load(_ entry: Entry) throws {
+        let context = entry.context
+        guard entry.record.approved(entry.permissions, sites: entry.sites) else {
+            throw CocoaError(.fileReadNoPermission)
+        }
+        for permission in context.webExtension.requestedPermissions {
+            context.setPermissionStatus(.grantedExplicitly, for: permission)
+        }
+        for pattern in context.webExtension.requestedPermissionMatchPatterns {
+            context.setPermissionStatus(.grantedExplicitly, for: pattern)
+        }
+        try controller.load(context)
+        loaded.append(entry)
+    }
+
+    func restore() async {
+        if let startup { await startup.value; return }
+        guard let directory else { return }
+        let task = Task {
+            busy = true
+            defer { busy = false }
+            do {
+                records = try SummitExtension.installed(directory)
+                for record in records where record.enabled {
+                    do { try load(await prepare(record)) }
+                    catch { self.error = "Could not load \(record.name). " + error.localizedDescription }
+                }
+            } catch { self.error = error.localizedDescription }
+        }
+        startup = task
+        await task.value
+    }
+
+    func inspect(_ url: URL) async {
+        guard !busy, pending == nil else { return }
+        guard let directory else { error = "A writable profile is required."; return }
+        busy = true
+        defer { busy = false }
+        do {
+            let record = try await Task.detached {
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                return try SummitExtension.stage(url, root: directory)
+            }.value
+            pending = try await prepare(record)
+        } catch { self.error = error.localizedDescription }
+    }
+
+    func allow() async {
+        guard !busy, let entry = pending else { return }
+        busy = true
+        defer { busy = false; pending = nil }
+        do {
+            let record = entry.record
+            let folder = record.folder
+            let digest = try await Task.detached { try SummitExtension.digest(folder) }.value
+            guard digest == entry.digest else { throw CocoaError(.fileReadCorruptFile) }
+            try record.install(entry.name, version: entry.context.webExtension.version ?? "0",
+                               fingerprint: digest, permissions: entry.permissions, sites: entry.sites)
+            records.append(record)
+            try load(entry)
+        } catch { self.error = error.localizedDescription }
+    }
+
+    func change(_ record: SummitExtension, remove: Bool = false) async {
+        guard !busy else { return }
+        busy = true
+        error = nil
+        defer { busy = false }
+        do {
+            if let entry = loaded.first(where: { $0.id == record.identifier }) {
+                try controller.unload(entry.context)
+                loaded.removeAll { $0.id == entry.id }
+            }
+            if remove {
+                try record.remove()
+                records.removeAll { $0.identifier == record.identifier }
+            } else if record.enabled {
+                try record.enable(false)
+            } else {
+                let entry = try await prepare(record)
+                try record.enable(true)
+                do { try load(entry) }
+                catch { try record.enable(false); throw error }
+            }
+        } catch { self.error = error.localizedDescription }
+    }
+}
+
+@available(macOS 15.4, iOS 18.4, *)
+struct ExtensionPanel: View {
+    @ObservedObject var extensions: Extensions
+    @State private var choosing = false
+
+    var body: some View {
+        Form {
+            if let pending = extensions.pending {
+                Section("Install \(pending.name) in regular tabs?") {
+                    Text("Load only extensions you trust. They can read and change content on the sites you allow.")
+                    ForEach(pending.permissions + pending.sites, id: \.self) { permission in Text(permission) }
+                    Button("Allow and Install") { Task { await extensions.allow() } }.disabled(extensions.busy)
+                    Button("Cancel", role: .cancel) { extensions.pending = nil }.disabled(extensions.busy)
+                }
+            } else {
+                Section("Developer extensions") {
+                    Text("Choose an unpacked extension folder containing manifest.json. Summit keeps a separate copy in this profile. Reload open pages to apply changes.")
+                    Button("Choose Folder…") { choosing = true }.disabled(extensions.busy)
+                    if extensions.busy { ProgressView() }
+                    if let error = extensions.error { Text(error).foregroundStyle(.red) }
+                }
+                ForEach(extensions.records, id: \.identifier) { record in
+                    VStack(alignment: .leading) {
+                        Text(record.name).font(.headline)
+                        if record.enabled && !extensions.loaded.contains(where: { $0.id == record.identifier }) {
+                            Text("Inactive").foregroundStyle(.secondary)
+                        }
+                        HStack {
+                            Button(record.enabled ? "Disable" : "Enable") { Task { await extensions.change(record) } }
+                            Button("Remove", role: .destructive) { Task { await extensions.change(record, remove: true) } }
+                        }.buttonStyle(.bordered).disabled(extensions.busy)
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .fileImporter(isPresented: $choosing, allowedContentTypes: [.folder]) { result in
+            extensions.error = nil
+            switch result {
+            case .success(let url): Task { await extensions.inspect(url) }
+            case .failure(let error): extensions.error = error.localizedDescription
+            }
+        }
+    }
+}
+
+// The controller only sees regular windows and tabs. Never supply a
+// private web view, even when the extension has broad site permissions.
+@available(macOS 15.4, iOS 18.4, *)
+extension Extensions: WKWebExtensionControllerDelegate {
+    func webExtensionController(_ controller: WKWebExtensionController,
+                                openWindowsFor context: WKWebExtensionContext) -> [WKWebExtensionWindow] {
+        windows().filter { !$0.tabs(for: context).isEmpty }
+    }
+
+    func webExtensionController(_ controller: WKWebExtensionController,
+                                focusedWindowFor context: WKWebExtensionContext) -> WKWebExtensionWindow? {
+        guard let focused, !focused.active.hidden else { return nil }
+        return focused
+    }
+
+    func webExtensionController(_ controller: WKWebExtensionController,
+                                openNewTabUsing configuration: WKWebExtension.TabConfiguration,
+                                for context: WKWebExtensionContext,
+                                completionHandler: @escaping (WKWebExtensionTab?, Error?) -> Void) {
+        guard let browser = configuration.window as? Browser ?? focused,
+              !browser.active.hidden, configuration.url?.isWeb != false else {
+            completionHandler(nil, CocoaError(.featureUnsupported))
+            return
+        }
+        let previous = browser.active!
+        let tab = browser.newTab()
+        if let url = configuration.url { tab.open(url.absoluteString) }
+        if !configuration.shouldBeActive { browser.select(previous) }
+        completionHandler(tab, nil)
+    }
+}
+
+@available(macOS 15.4, iOS 18.4, *)
+extension Browser: WKWebExtensionWindow {
+    func tabs(for context: WKWebExtensionContext) -> [WKWebExtensionTab] { tabs.filter { !$0.hidden } }
+    func activeTab(for context: WKWebExtensionContext) -> WKWebExtensionTab? { active.hidden ? nil : active }
+}
+
+@available(macOS 15.4, iOS 18.4, *)
+extension Tab: WKWebExtensionTab {
+    func window(for context: WKWebExtensionContext) -> WKWebExtensionWindow? { hidden ? nil : browser }
+    func webView(for context: WKWebExtensionContext) -> WKWebView? { hidden ? nil : existingView }
+    func title(for context: WKWebExtensionContext) -> String? { hidden ? nil : title }
+    func url(for context: WKWebExtensionContext) -> URL? { hidden ? nil : URL(string: address) }
+    func isLoadingComplete(for context: WKWebExtensionContext) -> Bool { !loading }
+    func isReaderModeActive(for context: WKWebExtensionContext) -> Bool { reader }
+    func zoomFactor(for context: WKWebExtensionContext) -> Double { zoom }
+
+    func activate(for context: WKWebExtensionContext, completionHandler: @escaping (Error?) -> Void) {
+        guard !hidden, let browser else { completionHandler(CocoaError(.featureUnsupported)); return }
+        browser.select(self)
+        completionHandler(nil)
+    }
+
+    func close(for context: WKWebExtensionContext, completionHandler: @escaping (Error?) -> Void) {
+        guard !hidden, let browser else { completionHandler(CocoaError(.featureUnsupported)); return }
+        browser.close(self)
+        completionHandler(nil)
+    }
+
+    func loadURL(_ url: URL, for context: WKWebExtensionContext, completionHandler: @escaping (Error?) -> Void) {
+        guard !hidden && url.isWeb else { completionHandler(CocoaError(.featureUnsupported)); return }
+        open(url.absoluteString)
+        completionHandler(nil)
+    }
+}

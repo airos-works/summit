@@ -33,6 +33,10 @@ struct DetailOffer {
 // listed without their numbers.
 DetailOffer Details(Profile&, FormHistory&, uint32_t enabled, const std::string& topURL, bool secure,
     bool passwords, const nlohmann::json& message, bool history = true, LocalCards* cards = nullptr);
+// Decode a reply request from Summit's isolated field helper. Only service
+// live, top-level HTTPS pages, never private tabs or provider sign-in links.
+DetailOffer WebDetailRequest(Profile&, FormHistory&, uint32_t enabled, const std::string& topURL, bool secure,
+    bool privateMode, bool passwords, std::string_view message);
 bool PopulateSignIns(DetailOffer&, LocalSignIns&);
 bool SaveAddress(const DetailOffer&, Profile&);
 std::string FillDetail(const DetailOffer&, size_t choice, LocalSignIns&, LocalCards* = nullptr);

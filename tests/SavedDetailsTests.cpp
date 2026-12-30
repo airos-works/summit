@@ -48,6 +48,13 @@ int main(int argc, char** argv)
     const std::string origin = "https://example.org", url = origin + "/sign-in";
     Json submit {{"topFrame", true}, {"frameOrigin", origin}, {"type", "submit"},
         {"username", "Sam"}, {"password", "synthetic"}};
+    const auto request = submit.dump();
+    CHECK(WebDetailRequest(profile, forms, Logins, url, true, false, true, request).kind == DetailOffer::SavePassword);
+    CHECK(WebDetailRequest(profile, forms, Logins, url, true, true, true, request).kind == DetailOffer::None);
+    CHECK(WebDetailRequest(profile, forms, Logins, url, false, false, true, request).kind == DetailOffer::None);
+    CHECK(WebDetailRequest(profile, forms, Logins, "https://example.org:8080/", true, false, true, request).kind == DetailOffer::None);
+    CHECK(WebDetailRequest(profile, forms, Logins, url, true, false, true, std::string(262145, 'x')).kind == DetailOffer::None);
+    CHECK(WebDetailRequest(profile, forms, Logins, url, true, false, true, "[]").kind == DetailOffer::None);
     auto login = [&](const Json& message) { return Details(profile, forms, Logins, url, true, true, message); };
     CHECK(Details(profile, forms, Forms, url, true, true, submit).kind == DetailOffer::None);
     CHECK(Details(profile, forms, Logins, url, false, true, submit).kind == DetailOffer::None);

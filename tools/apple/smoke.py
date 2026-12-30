@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+"""Run the debug application's isolated WebKit check on Mac, iPhone and iPad."""
+import argparse
+import base64
+from contextlib import contextmanager
+import tempfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import subprocess
+from threading import Thread
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def encrypted_video(sample):
+    # This specific one-second fragmented file contains two half-second moofs.
+    header = sample.index(b'moof') - 4
+    end = sample.index(b'mfra') - 4
+    key = os.urandom(16)
+    segment = subprocess.check_output(
+        ['openssl', 'enc', '-aes-128-cbc', '-nosalt', '-K', key.hex(), '-iv', '00' * 16],
+        input=sample[header:end])
+    license_key = dict(kty='oct', alg='A128KW', kid='summit', k=base64.b64encode(key).decode('ascii'))
+    playlist = b'''#EXTM3U
+#EXT-X-VERSION:7
+#EXT-X-TARGETDURATION:1
+#EXT-X-PLAYLIST-TYPE:VOD
+#EXT-X-MAP:URI="init.mp4"
+#EXT-X-KEY:METHOD=AES-128,URI="clearkey:summit",IV=0x00000000000000000000000000000000
+#EXTINF:1.0,
+red.m4s
+#EXT-X-ENDLIST
+'''
+    return {
+        '/media': ('text/html', (ROOT / 'tests/apple/encrypted.html').read_bytes()),
+        '/red.m3u8': ('application/vnd.apple.mpegurl', playlist),
+        '/init.mp4': ('video/mp4', sample[:header]),
+        '/red.m4s': ('video/mp4', segment),
+        '/license/summit': ('application/json', json.dumps(dict(keys=[license_key])).encode()),
+    }
+
+
+class Fixture(BaseHTTPRequestHandler):
+    """Observe what the networking process sends on a real navigation."""
+    def do_GET(self):
+        cookie = 'summit_smoke=present'
+        title = 'Present' if cookie in self.headers.get('Cookie', '') else 'Absent'
+        if self.path == '/set':
+            title = 'Set'
+        body = f'<!doctype html><title>{title}</title><h1>{title}</h1>'.encode()
+        mime, body = self.server.media.get(self.path, ('text/html', body))
+        if self.path in ('/control.js', '/ads/custom_ads.js'):
+            mime, body = 'application/javascript', b'/* local script */'
+        self.send_response(200)
+        if self.path == '/download':
+            self.send_header('Content-Disposition', 'attachment; filename="summit-test.bin"')
+            # A displayable response must still honor Content-Disposition.
+            mime = 'text/html'
+        self.send_header('Content-Type', mime)
+        self.send_header('Content-Length', str(len(body)))
+        self.send_header('Cache-Control', 'no-store')
+        if self.path == '/set':
+            self.send_header('Set-Cookie', cookie + '; Path=/; HttpOnly; SameSite=Lax')
+        self.end_headers()
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            # AVFoundation can cancel speculative segment requests on seek
+            # or navigation. The browser still has to confirm playback.
+            pass
+
+    def log_message(self, *args):
+        pass
+
+
+def simulator(*args, **options):
+    return subprocess.run(['xcrun', 'simctl', *args], check=True, **options)
+
+
+@contextmanager
+def drive(executable):
+    if not executable:
+        yield []
+        return
+    with tempfile.TemporaryDirectory(prefix='summit-webdav-') as directory:
+        with subprocess.Popen([executable, directory], stdout=subprocess.PIPE, text=True) as server:
+            try:
+                url = server.stdout.readline().strip().rstrip('/')
+                if not url.startswith('http://127.0.0.1:'):
+                    raise RuntimeError('Failed to start the loopback WebDAV drive')
+                yield ['-SummitSyncPort', str(int(url.rsplit(':', 1)[1]))]
+            finally:
+                server.terminate()
+
+
+def check(sdk, device=None, filters=False, sync=None):
+    env = dict(os.environ)
+    if device:
+        env['DEVICE'] = device
+    video = (ROOT / 'tests/windows/red.mp4').read_bytes()
+    sample = base64.b64encode(video).decode('ascii')
+    bundle = env.get('SUMMIT_APPLE_BUNDLE')
+    launcher = [Path(bundle).resolve() / 'run.sh'] if bundle else [ROOT / 'tools/apple/run.sh', sdk]
+    if bundle and (Path(bundle) / 'SDK').read_text().strip() != sdk:
+        raise SystemExit('Wrong SDK in the development bundle')
+    with drive(sync) as options, ThreadingHTTPServer(('127.0.0.1', 0), Fixture) as server:
+        server.media = encrypted_video(video)
+        Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            arguments = ['--summit-smoke', sample, *options]
+            if filters:
+                # Keep switches paired with values. Otherwise AppKit can
+                # interpret the last argument as a file to open at launch.
+                arguments.extend(['--test-filters', 'YES'])
+            process = subprocess.run([*launcher, *arguments, '-SummitFixturePort', str(server.server_port)],
+                                     env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                     text=True, timeout=480 if filters else 330)
+        except subprocess.TimeoutExpired as error:
+            print((error.stdout or b'').decode(errors='replace'), flush=True)
+            raise SystemExit(f'Summit smoke test timed out on {device or sdk}') from None
+        finally:
+            server.shutdown()
+    print(process.stdout, flush=True)
+    if process.returncode or 'SUMMIT_SMOKE_PASSED' not in process.stdout.splitlines():
+        raise SystemExit(f'Summit smoke test failed on {device or sdk}')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('sdk', choices=['macosx', 'iphonesimulator'])
+    parser.add_argument('--filters', action='store_true', help='also test offline compilation by the shared updater')
+    parser.add_argument('--sync', action='store_true', help='also sync two fresh profiles over a local WebDAV drive')
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument('--all', action='store_true',
+                           help='test every installed iPhone and iPad on the newest simulator runtime')
+    selection.add_argument('--device', help='run one available iPhone or iPad simulator by UDID')
+    args = parser.parse_args()
+    sync = None
+    if args.sync:
+        sync = ROOT / '.cache/apple/sync-bin/sync-webdav'
+        subprocess.run([ROOT / 'tools/sync/build-rclone.sh', 'darwin', 'arm64', sync.with_name('summit-rclone')],
+                       env=dict(os.environ, SUMMIT_SYNC_TESTS='1'), check=True)
+    if args.sdk == 'macosx':
+        if args.all or args.device:
+            parser.error('device selection requires iphonesimulator')
+        check(args.sdk, filters=args.filters, sync=sync)
+        return
+    available = simulator('list', 'devices', 'available', '-j', capture_output=True).stdout
+    runtimes = json.loads(available)['devices']
+    ios = [runtime for runtime in runtimes if '.iOS-' in runtime and runtimes[runtime]]
+    if not ios:
+        raise SystemExit('Install an iOS simulator runtime and create iPhone and iPad devices')
+    newest = max(ios, key=lambda name: tuple(map(int, name.split('.iOS-')[1].split('-'))))
+    devices = []
+    for family in ('iPhone', 'iPad'):
+        matches = [device for device in runtimes[newest]
+                   if family in device.get('deviceTypeIdentifier', device['name'])]
+        if args.device:
+            devices.extend(device for device in matches if device['udid'] == args.device)
+        elif not matches:
+            raise SystemExit(f'Install a simulator for {family} on {newest}')
+        else:
+            devices.extend(matches if args.all else matches[:1])
+    if not devices:
+        raise SystemExit(f'Simulator {args.device} is unavailable on {newest}')
+    failures = []
+    for device in devices:
+        print(f'Testing {device["name"]}', flush=True)
+        udid = device['udid']
+        boot = device['state'] == 'Shutdown'
+        try:
+            simulator('bootstatus', udid, '-b', timeout=300)
+            check(args.sdk, udid, filters=args.filters, sync=sync)
+        except (SystemExit, subprocess.SubprocessError) as error:
+            failures.append(device['name'])
+            print(f'{device["name"]} failed ({type(error).__name__})', flush=True)
+        finally:
+            if boot:
+                simulator('shutdown', udid)
+    if failures:
+        raise SystemExit('Failed on ' + ', '.join(failures))
+
+
+if __name__ == '__main__':
+    main()

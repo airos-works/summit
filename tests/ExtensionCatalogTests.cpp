@@ -57,6 +57,28 @@ int main()
     const auto temporary = MakeTestFolder("summit-extension-catalog");
     if (temporary.empty()) return 2;
     const fs::path root(temporary), storage = root / "Extensions", source = root / "source.xpi";
+    {
+        auto folder = root / "unpacked";
+        fs::create_directories(folder / "scripts");
+        put(folder / "scripts/a", "bc");
+        put(folder / "manifest.json", "{}");
+        auto fingerprint = ExtensionCatalog::UnpackedFingerprint(folder);
+        CHECK(fingerprint.size() == 64);
+        put(folder / "scripts/a", "cd");
+        CHECK(fingerprint != ExtensionCatalog::UnpackedFingerprint(folder));
+        fs::remove(folder / "scripts/a");
+        put(folder / "scripts/ab", "c");
+        CHECK(fingerprint != ExtensionCatalog::UnpackedFingerprint(folder));
+        fs::remove(folder / "scripts/ab");
+        put(folder / "scripts/a", "bc");
+        CHECK(fingerprint == ExtensionCatalog::UnpackedFingerprint(folder));
+#ifndef _WIN32
+        fs::create_symlink("manifest.json", folder / "alias");
+        bool refused = false;
+        try { ExtensionCatalog::UnpackedFingerprint(folder); } catch (const std::exception&) { refused = true; }
+        CHECK(refused);
+#endif
+    }
     ExtensionCatalog catalog(storage);
     std::string error;
     std::vector<InstalledExtension> entries;

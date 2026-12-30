@@ -1331,6 +1331,9 @@ int main()
     CHECK(DeviceDetail({"x", "Desk", "new", 1000, {}}, 1000 + 3600) == "1 hour ago");
     CHECK(DeviceDetail({"x", "Desk", "android", 1000, {}}, 1000 + 3 * 86400) == "Android · 3 days ago");
     CHECK(DeviceDetail({"x", "Desk", "windows", 0, {}}, 1000) == "Windows");
+    CHECK(DeviceDetail({"x", "Mac", "macos", 0, {}}, 1000) == "macOS");
+    CHECK(DeviceDetail({"x", "Phone", "ios", 0, {}}, 1000) == "iOS");
+    CHECK(DeviceDetail({"x", "Tablet", "ipados", 0, {}}, 1000) == "iPadOS");
     CHECK(ArrivalText({}).empty());
     CHECK(ArrivalText({{"1", "a", "b", "Phone", "https://a.test/x", "Page", 1}}) == "Tab from Phone: Page");
     CHECK(ArrivalText({{"1", "a", "b", "", "https://a.test/x", "Page", 1}}) == "Tab from another device: Page");

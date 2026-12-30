@@ -1,0 +1,158 @@
+#import <Foundation/Foundation.h>
+
+NS_ASSUME_NONNULL_BEGIN
+@interface SummitSpace : NSObject
+@property(nonatomic, readonly) NSString *identifier;
+@property(nonatomic, readonly) NSString *name;
+@property(nonatomic, readonly) uint32_t container;
+@end
+
+@interface SummitPage : NSObject
+@property(nonatomic, readonly) NSString *address;
+@property(nonatomic, readonly) NSString *title;
+@property(nonatomic, copy) NSString *space;
+@property(nonatomic) uint32_t container;
+- (instancetype)initWithAddress:(NSString *)address title:(NSString *)title;
+@end
+
+@interface SummitWindow : NSObject
+@property(nonatomic, readonly) NSArray<SummitPage *> *tabs;
+@property(nonatomic, readonly) NSUInteger selected;
+- (instancetype)initWithTabs:(NSArray<SummitPage *> *)tabs selected:(NSUInteger)selected;
+@end
+
+@interface SummitExtension : NSObject
++ (nullable NSString *)digest:(NSURL *)folder error:(NSError **)error;
++ (nullable instancetype)stage:(NSURL *)source root:(NSURL *)folder error:(NSError **)error;
++ (nullable NSArray<SummitExtension *> *)installed:(NSURL *)folder error:(NSError **)error;
+@property(nonatomic, readonly) NSString *identifier;
+@property(nonatomic, readonly) NSString *name;
+@property(nonatomic, readonly) NSString *fingerprint;
+@property(nonatomic, readonly) NSURL *folder;
+@property(nonatomic, readonly) BOOL enabled;
+@property(nonatomic, readonly) BOOL blocked;
+- (BOOL)install:(NSString *)name version:(NSString *)version fingerprint:(NSString *)digest
+    permissions:(NSArray<NSString *> *)permissions sites:(NSArray<NSString *> *)sites error:(NSError **)error;
+- (BOOL)approved:(NSArray<NSString *> *)permissions sites:(NSArray<NSString *> *)sites;
+- (BOOL)enable:(BOOL)enabled error:(NSError **)error;
+- (BOOL)removeWithError:(NSError **)error;
+@end
+
+@interface SummitFieldOffer : NSObject
+@property(nonatomic, readonly) NSString *origin;
+@property(nonatomic, readonly) NSString *summary;
+@property(nonatomic, readonly) BOOL saving;
+@property(nonatomic, readonly) BOOL password;
+@property(nonatomic, readonly) BOOL updating;
+@property(nonatomic, readonly) NSArray<NSString *> *choices;
+- (BOOL)prepare;
+- (nullable NSString *)answer:(NSUInteger)choice;
+@end
+
+@interface SummitSyncField : NSObject
+@property(nonatomic, readonly) NSString *kind;
+@property(nonatomic, readonly) NSString *identifier;
+@property(nonatomic, readonly) NSString *label;
+@property(nonatomic, readonly) NSString *value;
+@property(nonatomic, readonly) NSArray<NSString *> *options;
+@property(nonatomic, readonly) NSArray<NSString *> *labels;
+@end
+
+@interface SummitSyncPanel : NSObject
+- (nullable NSArray<SummitSyncField *> *)refresh;
+- (BOOL)changesCategories:(NSDictionary<NSString *, NSString *> *)values;
+- (BOOL)needsVerification:(NSString *)action values:(NSDictionary<NSString *, NSString *> *)values;
+- (void)press:(NSString *)action values:(NSDictionary<NSString *, NSString *> *)values;
+@end
+
+@interface SummitSyncDevice : NSObject
+@property(nonatomic, readonly) NSString *identifier;
+@property(nonatomic, readonly) NSString *name;
+@property(nonatomic, readonly) NSString *detail;
+@property(nonatomic, readonly) NSArray<SummitPage *> *tabs;
+@end
+
+// One owner on the main actor. Only the core writer touches its snapshots.
+@interface SummitCore : NSObject
+@property(nonatomic, readonly, nullable) NSURL *extensionDirectory;
+@property(nonatomic, readonly, nullable) NSURL *filterDirectory;
+- (instancetype)initWithFolder:(NSURL *)folder;
+@property(nonatomic, readonly) NSString *warning;
+@property(nonatomic, readonly) NSArray<SummitWindow *> *windows;
+@property(nonatomic, readonly) NSArray<SummitSpace *> *spaces;
+- (nullable NSString *)addSpace:(NSString *)name container:(uint32_t)container;
+- (NSString *)resolvedSpace:(NSString *)identifier;
+- (BOOL)renameSpace:(NSString *)identifier name:(NSString *)name;
+- (BOOL)removeSpace:(NSString *)identifier;
++ (NSString *)permissionOrigin:(NSString *)address;
+// nil asks through WebKit. Private tabs only inherit saved refusals.
+- (nullable NSNumber *)answer:(NSString *)kind origin:(NSString *)origin privateMode:(BOOL)hidden;
+- (void)remember:(NSString *)kind origin:(NSString *)origin answer:(nullable NSNumber *)answer;
+- (NSString *)ruleSite:(NSString *)address;
+- (BOOL)blockingOff:(NSString *)address;
+- (void)setBlockingOff:(BOOL)off address:(NSString *)address;
+- (BOOL)assignSite:(NSString *)address container:(uint32_t)container;
+- (uint32_t)route:(NSString *)address current:(uint32_t)container privateMode:(BOOL)hidden
+           routed:(BOOL)routed form:(BOOL)form;
+@property(nonatomic, readonly) NSArray<SummitPage *> *bookmarks;
+@property(nonatomic, readonly) NSArray<SummitPage *> *history;
+@property(nonatomic, readonly) NSArray<SummitPage *> *reading;
+@property(nonatomic, readonly) NSArray<SummitPage *> *frequent;
+@property(nonatomic, readonly) NSDictionary<NSString *, NSString *> *engines;
+@property(nonatomic, copy) NSString *searchEngine;
+@property(nonatomic, copy) NSString *privateEngine;
+@property(nonatomic) BOOL restoreSession;
+@property(nonatomic) BOOL removeTracking;
+@property(nonatomic) BOOL skipRedirects;
+@property(nonatomic) BOOL blockTrackers;
+@property(nonatomic) BOOL httpsOnly;
+@property(nonatomic) BOOL allowAutoplay;
+- (nullable NSURLRequest *)resolve:(NSString *)text privateMode:(BOOL)hidden;
+- (NSArray<SummitPage *> *)suggest:(NSString *)text privateMode:(BOOL)hidden;
+- (NSString *)display:(NSString *)url;
+- (NSString *)share:(NSString *)url privateMode:(BOOL)hidden;
+- (NSString *)navigation:(NSString *)url from:(NSString *)source;
+- (void)saveWindows:(NSArray<SummitWindow *> *)windows;
+- (void)visit:(SummitPage *)page;
+- (BOOL)bookmarked:(NSString *)url;
+- (void)toggleBookmark:(SummitPage *)page;
+- (void)readLater:(SummitPage *)page;
+- (void)removeReading:(NSString *)url;
+- (void)clearHistory;
+- (NSData *)exportBookmarks;
+- (NSString *)importBookmarks:(NSURL *)file;
+- (double)zoom:(NSString *)url;
+- (double)adjustZoom:(NSString *)url current:(double)value direction:(NSInteger)direction remember:(BOOL)remember;
+- (NSArray<NSString *> *)downloadNames;
+- (BOOL)recordDownload:(NSURL *)file privateMode:(BOOL)hidden;
+- (BOOL)clearDownloads;
++ (BOOL)isAttachment:(NSString *)field;
++ (NSString *)filename:(NSString *)name number:(NSUInteger)number;
++ (BOOL)onion:(NSString *)url;
+- (void)prepareDetails:(NSData * _Nullable (^)(BOOL seal, NSData *input))protect;
+@property(nonatomic, readonly) BOOL detailsAvailable;
+@property(nonatomic) BOOL savePasswords;
+@property(nonatomic) BOOL suggestPasswords;
++ (NSString *)detailScript:(BOOL)passwords;
+- (nullable SummitFieldOffer *)offer:(NSString *)text address:(NSString *)address secure:(BOOL)secure
+                         privateMode:(BOOL)hidden passwords:(BOOL)passwords;
+- (BOOL)saveAddress:(SummitFieldOffer *)offer;
+- (nullable NSArray<SummitPage *> *)signInAccounts;
+- (BOOL)forgetAccount:(SummitPage *)item;
+- (NSArray<NSString *> *)neverSave;
+- (void)excludePasswords:(BOOL)exclude origin:(NSString *)origin;
+- (void)clearForms;
+- (void)startSync:(NSString *)platform name:(NSString *)name;
+- (SummitSyncPanel *)syncPanel;
+- (BOOL)processSync;
+- (NSInteger)nextSyncMilliseconds;
+- (nullable NSURL *)takeAuthorizationURL;
+- (NSArray<SummitSyncDevice *> *)syncDevices;
+- (NSString *)sendPage:(SummitPage *)page to:(NSString *)device;
+- (void)forgetDevice:(NSString *)identifier;
+- (NSString *)openArrivals:(void (^)(SummitPage *))open;
++ (NSArray<NSNumber *> *)tabOrder:(NSArray<SummitPage *> *)pages byTitle:(BOOL)byTitle;
++ (BOOL)isSyncAuthorization:(NSString *)address;
+- (NSString *)flush;
+@end
+NS_ASSUME_NONNULL_END

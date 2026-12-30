@@ -155,7 +155,8 @@ void MergeTabs(Archive& archive, const TabInput& input, bool chosen, const std::
 std::string DeviceDetail(const DeviceTabs& device, int64_t now)
 {
     const auto& id = device.platform;
-    const std::string platform = id == "airos" ? "air/OS" : id == "haiku" ? "Haiku" : id == "linux" ? "Linux" : id == "windows" ? "Windows" : id == "android" ? "Android" : "";
+    const std::string platform = id == "airos" ? "air/OS" : id == "haiku" ? "Haiku" : id == "linux" ? "Linux" : id == "windows" ? "Windows" : id == "android" ? "Android"
+        : id == "macos" ? "macOS" : id == "ios" ? "iOS" : id == "ipados" ? "iPadOS" : "";
     if (device.updated <= 0) return platform;
     const int64_t minutes = std::max<int64_t>(0, now - device.updated) / 60;
     auto count = [](int64_t n, const char* unit) { return std::to_string(n) + " " + unit + (n == 1 ? " ago" : "s ago"); };

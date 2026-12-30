@@ -1,0 +1,266 @@
+# Summit on Apple platforms
+
+The Mac port requires Summit’s patched WebKit. iPhone and iPad use Apple’s
+built-in WebKit with Summit’s SwiftUI interface and shared C++ browser
+logic. tvOS is deferred until a full engine can run there.
+
+## Try a development build
+
+Extract a development archive from `build-apple/` or GitHub Actions.
+The local Mac build uses Apple silicon and requires macOS 27.0 or newer.
+Test on matching OS builds because WebKit also uses system frameworks
+whose interfaces can change between releases.
+
+* **Mac** — Open the packaged `Summit.app` or run the extracted `./run.sh`.
+  The packaged app includes the launcher, matching WebKit and its processes.
+  It is ad hoc signed for local development. It has no Developer ID or
+  notarization. The loose app in the Xcode build directory needs the
+  repository launcher described below.
+* **iPhone and iPad** — Start a simulator in Xcode. From the extracted
+  folder run `./run.sh`. With multiple devices booted, run
+  `DEVICE=UDID ./run.sh` with an identifier from `xcrun simctl list devices`.
+  After installation, launch Summit directly from the Home Screen.
+* **Physical devices** — The arm64 iOS archive contains an unsigned app.
+  Use the Xcode project and a development team for installation on hardware.
+
+## Build on an Apple silicon Mac
+
+Use full Xcode, CMake, Ninja and Go 1.26 for Summit Sync. Put Go on
+`PATH` or set `SUMMIT_GO` to its executable. The Apple build also checks
+`.cache/apple/go/bin/go` if Go is missing from the path. The first build
+fetches the pinned rclone fork, module dependencies and OpenSSL sources.
+For iOS, install the iOS SDK and an iOS
+simulator runtime. Building the Mac engine also needs the Metal compiler.
+Check it with `xcrun metal -v`. If missing, use
+`xcodebuild -downloadComponent MetalToolchain`.
+A local environment works without a package manager.
+
+```sh
+python3 -m venv .cache/apple/env
+source .cache/apple/env/bin/activate
+python3 -m pip install 'cmake>=3.30,<4' ninja
+tools/apple/engine.sh macosx --check
+tools/apple/engine.sh macosx
+tools/apple/build.sh macosx
+tools/apple/run.sh macosx
+```
+
+The engine step fetches the exact upstream revision in
+[the engine lock](../engine/sources.lock.json), verifies the shared patch,
+then applies [the Cocoa changes](../engine/apple/cocoa.patch). It enables
+`USE(SUMMIT)` in Xcode, registers the port's additional sources and generated
+bindings and builds the [WebKit workspace](https://webkit.org/building-webkit/).
+The optional `--check` stops after testing Xcode project format and unified
+source generation. Keep the cache for incremental builds. Set
+`SUMMIT_APPLE_ROOT` to an absolute path outside the checkout to keep the
+engine between clean checkouts. Use separate roots for concurrent jobs.
+`JOBS` controls parallelism. Only the app step needs repeating for UI edits.
+
+The app compiles against the SDK's WebKit API. The development launcher
+sets the framework and XPC search paths as WebKit's own launchers do. The
+app checks the loaded WKWebView's Summit identity against the upstream lock,
+Apple patch and source registration script. It also checks that JavaScriptCore
+and WebCore were loaded beside WebKit before opening a profile. For
+a development archive run `tools/apple/package.sh macosx` or
+`tools/apple/package.sh iphonesimulator`. No Apple Developer credentials
+are used.
+
+### iPhone and iPad
+
+```sh
+tools/apple/build.sh iphonesimulator
+tools/apple/package.sh iphonesimulator
+python3 tools/apple/smoke.py iphonesimulator --filters --sync
+CONFIGURATION=Release tools/apple/build.sh iphoneos
+CONFIGURATION=Release tools/apple/package.sh iphoneos
+```
+
+The arm64 app targets iOS and iPadOS 17 or later. It links the public
+WebKit framework and uses no engine checkout or custom engine launcher.
+The packager checks architecture and WebKit linkage. System WebKit updates
+come from the OS. Changes to the Summit engine patches affect only the Mac
+among these builds.
+
+The smoke test boots an iPhone and an iPad in turn and shuts down the
+ones it booted. Add `--all` to exercise every installed iPhone and iPad
+on the newest runtime. For interactive testing, boot a simulator in Xcode
+and use `DEVICE=UDID tools/apple/run.sh iphonesimulator`. The UI uses
+horizontal size class for the tab strip and compact controls. On narrow screens
+the bottom bar has Back, Forward, Share, Bookmarks, Tabs and More. On
+a blank tab the Share position opens a new tab. With a hardware keyboard
+try Command-L for the address, Command-T for a tab, Shift-Command-N
+for a private tab, Command-F to find and Command-W to close. Check
+portrait, landscape, iPad split view, keyboard and touch input, camera,
+microphone and media fullscreen on hardware before release.
+
+After Apple Developer enrollment, open
+`build-apple/iphoneos-arm64/Summit.xcodeproj` in Xcode, choose the
+`SummitBrowser` scheme and select a team in Signing & Capabilities.
+Confirm the bundle identifier (`works.airos.summit`) belongs to the team
+before provisioning. Build from Xcode for a connected device. The script
+disables signing only for its command-line build. Use an incremented
+build number for an archive. No workflow uploads to TestFlight.
+
+## What to test
+
+The SwiftUI interface shares Summit's C++ profile, search engines, bangs,
+bookmark keywords, suggestions, link cleaning, reading list, history,
+session restore, per-site zoom and bookmark import/export. Reader uses the
+bundled Readability and DOMPurify in a separate content world. Private tabs
+share a nonpersistent store until the last one closes. Explicit bookmarks
+and downloaded files remain. The build Mac runs Summit's shared content blocker converter on the
+bundled default lists, including EasyPrivacy, EasyList, uBlock Origin,
+CNAME and cookie notice filters. The app compiles the results into WebKit
+rule lists at first use. A navigation that needs the lists waits for
+compilation and shows the current list number. Changes to those resources invalidate the cache.
+Private tabs keep blocking enabled even when a regular tab has a site
+exception or blocking is off. In Settings, **Keep filter lists updated**
+opts into Summit's shared updater. It fetches over HTTPS in a separate
+session without cookies or stored credentials. **Update Lists Now** asks
+for a refresh. Bundled rules stay active until the updater has replacements
+for the main, CNAME and cookie groups. Turning updates off switches back
+to the bundled rules. While updates are enabled, open **Filter Subscriptions
+and Personal Rules** to select optional lists, subscribe to a trusted HTTPS
+address or enter your own filters. Reload existing tabs after compilation.
+
+On iOS the converter emits standard WebKit network and CSS rules for
+both the bundled lists and updates. Standard blocks third-party requests
+and honors exceptions. Site selectors and the cookie notice list can hide
+elements. Summit’s custom scriptlets, procedural filters, stand-in responses,
+CSP modifications, DNS uncloaking and generic selector lookup require engine
+support. The iOS smoke test checks a real third-party script block alongside
+first-party and third-party controls on a local server.
+
+Spaces keep tabs together across launches and can give new tabs a separate
+persistent container. In a regular tab, use the page menu to assign a site
+and its subdomains to a container or turn off Summit's blocking lists for
+that site. Form submissions stay in the original tab. Deleting a space
+removes its site rules and moves its tabs to the first remaining space
+with their existing containers. On the Mac, **New Window** opens a separate
+set of tabs with the same profile. Session restore remembers the regular
+tabs and selection in each window. Hold the Back or Forward button
+(right-click on Mac) to jump through a tab's history. **Tabs** sorts the
+active space by site or title within the current browsing mode. Other
+spaces, the opposite privacy mode, empty tabs and split panes stay in place.
+Use a tab's menu to duplicate its address or unload a background page.
+Unloading discards unsaved edits, back history and media state. Selecting
+the tab again loads its address in a fresh web view.
+On wide screens choose **Tabs** and
+**Split** to tile two regular or two private tabs. Downloads can resume
+in the originating tab when the server and WebKit support it. The list of
+completed regular downloads survives a restart. Clearing the list leaves
+the files in place. The private list is discarded when the last private tab
+closes. On HTTPS
+pages, Settings stores camera and microphone choices for the exact origin.
+Private tabs keep saved refusals and always ask before granting access.
+
+On macOS 15.4 and iOS 18.4 or newer, choose **Extensions** to install an
+unpacked developer extension. Summit stages its own copy and presents
+WebKit's requested permissions and site patterns. Enabling or restoring it
+checks the files and requested grants against the shared extension catalog.
+Disable or remove it in the same panel. Only regular tabs are exposed.
+
+In a regular tab, open **Settings → Sync and Tabs from Other Devices**
+to create or join an [encrypted Summit vault](sync.md). The Apple apps use
+the shared service for preferences, bookmarks, history, addresses and form
+history, reading list, tabs and optional website passwords. When tabs are
+enabled, the page menu can send the current tab to a connected device.
+The service excludes private tabs and authorization links. Unlock the vault
+after restarting Summit. Keep the app in the foreground for mobile tests.
+
+**Settings → Saved Details** controls two opt-in features for new regular
+tabs. Summit offers addresses and remembers form history in the profile.
+The separate sign-in option uses a device-local Keychain key to encrypt
+the password file. It requests device authentication when saving or
+filling passwords and when enabling password sync. If the build cannot
+access its Keychain or authenticate, password features may be unavailable.
+Use a signed build to check authentication, cancellation, restart and
+recovery on a test device. Verify that private tabs and insecure pages
+never show Summit offers. Summit passkeys and payment cards are not part
+of these controls.
+
+For the Mac smoke test run `python3 tools/apple/smoke.py macosx --filters --sync`.
+The debug app uses a temporary profile, loads an in-memory document in a private tab,
+checks JavaScript execution, private history and tab closure, and compiles
+the bundled filter lists. The test also clears and reads a WebGL 2 buffer,
+plays the same silent H.264 clip as the Windows test, and checks its frame
+size and decoded colour. A loopback server also encrypts the test clip with
+a fresh key using OpenSSL. WebKit must request a Clear Key license and
+present frames through the end of the encrypted HLS stream. The test
+checks that an HttpOnly cookie stays available to a second private tab and
+disappears after the last private tab closes. It unloads and reloads a
+background tab in a new web view. It downloads a displayable
+HTML attachment and checks that the file stays on disk without an entry
+in regular download history. It also installs, restores,
+modifies and removes a temporary extension. When a WebGPU adapter is
+available the test renders and reads back a texture. A missing engine or
+failed check fails the job. Add `--filters` to exercise the shared update
+service with local data and no network downloads. Add `--sync` to run
+two temporary profiles against a loopback WebDAV server. This checks
+encrypted vault creation and joining, password and address round trips,
+bookmarks, reading list, open tabs, single delivery, lock and authorization
+URL exclusion. The test uses synthetic values and independent temporary
+keys. It does not touch the user's Keychain or verify device authentication,
+external providers or real account recovery.
+On Simulator, the private tab used only for the two local cookie and
+attachment requests omits the system's Safe Browsing lookup. The simulator
+service can leave requests unanswered, which holds downloads indefinitely.
+This test does not verify the lookup service. Regular Summit use, including
+private browsing, retains WebKit's normal checks.
+
+Open **Media and Graphics** on an HTTPS site to inspect WebGL 2, WebGPU,
+H.264 power efficiency and FairPlay key creation. The Cocoa media path
+uses WebKit's encrypted media support and AVFoundation. None of those
+checks proves FairPlay license acquisition, sustained hardware decode
+or protected output. Verify playback, seeking, fullscreen and external
+displays with an authorized [FairPlay](https://developer.apple.com/streaming/fps/)
+stream and test GPU activity in Instruments. Do not infer Widevine or
+PlayReady support from FairPlay results.
+
+For a manual test in a debug Mac build, start the browser with
+`tools/apple/run.sh macosx --summit-check-playback https://example.org/player`
+and substitute an authorized HTTPS player. Use a public URL without a
+sign-in token, then sign in directly in the private tab. Lines beginning
+with `SUMMIT_PLAYER` report dimensions, playback time in seconds, frame
+counts and whether the video has media keys. The check does not inspect
+license contents. Keys attached to a video do not identify its DRM system.
+Quit the test browser when finished to close the private session.
+
+In a local Apple silicon test of the patched engine, Netflix Test Patterns
+played in the private tab with media keys attached. The video element
+reported 1920 × 1080 at 19 seconds and 3840 × 2160 at 30 seconds. This
+checks playback through one service on one Mac. It does not establish
+sustained 4K playback, identify the key system in use, or cover other
+services, external displays or iOS.
+
+Full feature parity is outstanding, including store extension installation,
+extension updates and full extension API coverage, password import and editing,
+Summit passkeys, VPN and Tor, and distribution packaging. The optional network process disk
+bytecode cache currently uses Unix descriptor IPC, unavailable on Cocoa's
+Mach transport. The Mac engine leaves that optional cache disconnected.
+The development build reports Clang's buffer-usage and missing-prototype
+diagnostics as warnings in WebCore and WebKit, and its C library call diagnostics as warnings in
+JavaScriptCore. Review these before release.
+
+## GitHub Actions
+
+[Apple builds](../.github/workflows/apple.yml) compiles all three SDK targets
+on hosted Macs. Pull requests also check the Xcode sources and never run
+on the private runner. [Engine patches](../.github/workflows/engine-patches.yml)
+checks the Apple patch against the shared tree independently of Windows.
+[Apple unit tests](../.github/workflows/unit-tests-apple.yml) runs the
+shared core tests and the Mac bridge test.
+
+Register a dedicated Apple silicon Mac with the repository using the
+custom label `airos-summit-apple` and the default `self-hosted`, `macOS`
+and `ARM64` labels. Use a logged-in user with the tools above on the
+runner's PATH. Keep the runner restricted to trusted code from main. The
+full Mac job runs on main pushes and manual runs on main. It keeps WebKit
+under `~/Library/Caches/SummitCI`. Hosted Macs package unsigned arm64
+device builds and run the simulator archive on an iPhone and iPad. The
+Mac and simulator jobs upload archives after smoke tests pass. App and
+engine changes both trigger builds. For a larger simulator pass, select
+**Run workflow** and enable **Test every installed iPhone and iPad on the
+newest runtime**. This covers the simulator profiles installed on that
+runner. Physical hardware testing is separate.
+Runner registration and merging the workflow into main are separate steps.

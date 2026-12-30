@@ -18,6 +18,9 @@ page's **Send Report…** or [GitHub issues](https://github.com/airos-works/summ
 Feature notes below describe the current source. Download packages identify
 the commit they were built from.
 
+The [macOS, iPhone and iPad ports](docs/apple.md) are in development.
+Mac builds use Summit’s patched WebKit. iPhone and iPad use system WebKit.
+
 Choose the build for your system.
 
 - **air/OS** (x86_64 and arm64): [the latest release](https://github.com/airos-works/summit/releases/tag/latest).

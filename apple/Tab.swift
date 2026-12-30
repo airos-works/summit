@@ -1,0 +1,471 @@
+import SwiftUI
+import WebKit
+
+@MainActor
+final class Tab: NSObject, ObservableObject, Identifiable {
+    weak var browser: Browser?
+    let hidden: Bool
+    @Published var space: String
+    var container: UInt32
+    @Published var address = ""
+    @Published var title = ""
+    @Published var loading = false
+    @Published var progress = 0.0
+    @Published var back = false
+    @Published var forward = false
+    @Published var failure: String?
+    @Published var desktop = false
+    @Published var reader = false
+    @Published var dialog: WebDialog?
+    @Published var fieldPrompt: FieldPrompt?
+    private(set) var document = UUID()
+    @Published var metrics = ""
+    @Published var zoom = 1.0
+    private var restored: SummitPage?
+    private var observations: [NSKeyValueObservation] = []
+    private var original: SummitPage?
+    private(set) var existingView: WKWebView?
+    private var suppliedConfiguration: WKWebViewConfiguration?
+    @Published private(set) var pendingLoad: Task<Void, Never>?
+    private var routed = false
+
+    init(_ browser: Browser, hidden: Bool = false, restored: SummitPage? = nil,
+         configuration: WKWebViewConfiguration? = nil) {
+        self.browser = browser
+        self.hidden = hidden
+        space = restored?.space ?? browser.core.spaces[0].identifier
+        container = restored?.container ?? browser.core.spaces[0].container
+        self.restored = restored
+        suppliedConfiguration = configuration
+        super.init()
+        if let restored {
+            address = restored.address
+            title = restored.title
+        }
+    }
+
+    var label: String {
+        if !title.isEmpty { return title }
+        return URL(string: address)?.host ?? (hidden ? "Private Tab" : "New Tab")
+    }
+
+    var page: SummitPage? {
+        if let original { original.space = space; return original }
+        guard let url = URL(string: address), url.isWeb else { return nil }
+        let page = SummitPage(address: address, title: title)
+        page.space = space
+        page.container = container
+        return page
+    }
+
+    var view: WKWebView {
+        if let existingView { return existingView }
+        let configuration = suppliedConfiguration ?? WKWebViewConfiguration()
+        if suppliedConfiguration == nil {
+            #if os(macOS)
+            configuration.preferences.summitApply()
+            #endif
+            configuration.websiteDataStore = browser!.store(hidden: hidden, container: container)
+            if #available(macOS 15.4, iOS 18.4, *), !hidden {
+                configuration.webExtensionController = browser!.extensions.controller
+            }
+            configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
+            configuration.allowsAirPlayForMediaPlayback = true
+            configuration.mediaTypesRequiringUserActionForPlayback = browser!.core.allowAutoplay ? [] : .audio
+            #if os(iOS)
+            configuration.allowsInlineMediaPlayback = true
+            configuration.allowsPictureInPictureMediaPlayback = true
+            configuration.preferences.isElementFullscreenEnabled = true
+            #endif
+        }
+        // A window opened by a page can inherit the opener's controller.
+        // A per-site exception in that window must not change the opener.
+        if suppliedConfiguration != nil {
+            configuration.userContentController = WKUserContentController()
+        }
+        FieldChooser.install(configuration.userContentController, tab: self)
+        suppliedConfiguration = nil
+        let web = WKWebView(frame: .zero, configuration: configuration)
+        existingView = web
+        web.navigationDelegate = self
+        web.uiDelegate = self
+        web.allowsBackForwardNavigationGestures = true
+        #if os(macOS)
+        web.allowsMagnification = true
+        #endif
+        #if DEBUG
+        web.isInspectable = !hidden
+        #endif
+        browser?.configureRules(web)
+        func observe<T>(_ key: KeyPath<WKWebView, T>) -> NSKeyValueObservation {
+            web.observe(key, options: [.new]) { [weak self] _, _ in
+                Task { @MainActor in self?.refresh() }
+            }
+        }
+        observations = [observe(\.url), observe(\.title), observe(\.estimatedProgress),
+                        observe(\.isLoading), observe(\.canGoBack), observe(\.canGoForward)]
+        return web
+    }
+
+    private func refresh() {
+        guard let web = existingView else { return }
+        let oldTitle = title, oldAddress = address, oldLoading = loading
+        if !reader, let url = web.url, url.isWeb {
+            address = url.absoluteString
+            title = web.title ?? ""
+        }
+        loading = web.isLoading
+        progress = web.estimatedProgress
+        back = web.canGoBack
+        forward = web.canGoForward
+        if #available(macOS 15.4, iOS 18.4, *), !hidden {
+            var changed: WKWebExtension.TabChangedProperties = []
+            if title != oldTitle { changed.insert(.title) }
+            if address != oldAddress { changed.insert(.URL) }
+            if loading != oldLoading { changed.insert(.loading) }
+            if !changed.isEmpty { browser?.extensions.controller.didChangeTabProperties(changed, for: self) }
+        }
+    }
+
+    func activate() {
+        if let restored {
+            self.restored = nil
+            open(restored.address)
+        }
+    }
+
+    var unloaded: Bool { restored != nil }
+
+    func unload(_ page: SummitPage) {
+        dispose()
+        document = UUID()
+        original = nil
+        reader = false
+        back = false
+        forward = false
+        failure = nil
+        restored = page
+        address = page.address
+        title = page.title
+    }
+
+    func dispose() {
+        pendingLoad?.cancel()
+        fieldPrompt?.dismiss()
+        dialog?.answer(nil)
+        dialog = nil
+        observations.removeAll()
+        existingView?.stopLoading()
+        existingView?.pauseAllMediaPlayback()
+        existingView?.navigationDelegate = nil
+        existingView?.uiDelegate = nil
+        existingView = nil
+    }
+
+    func open(_ text: String) {
+        guard let request = browser?.core.resolve(text, privateMode: hidden) else {
+            browser?.notice = "Enter a web address or search terms."
+            return
+        }
+        routed = false
+        if let url = request.url, request.httpMethod == "GET", let destination = destination(url) {
+            move(url, to: destination)
+        } else {
+            load(request)
+        }
+    }
+
+    private func destination(_ url: URL, form: Bool = false) -> SummitSpace? {
+        guard let core = browser?.core else { return nil }
+        let id = core.route(url.absoluteString, current: container, privateMode: hidden, routed: routed, form: form)
+        return id == 0 ? nil : core.spaces.first { $0.container == id }
+    }
+
+    private func move(_ url: URL, to space: SummitSpace) {
+        guard let browser else { return }
+        // A fresh GET in the destination store never forwards the old
+        // container's headers, POST body or opener.
+        let target = browser.newTab(in: space)
+        target.routed = true
+        target.load(URLRequest(url: url))
+        if address.isEmpty { browser.close(self) }
+    }
+
+    func load(_ request: URLRequest) {
+        guard let url = request.url, url.isWeb else { return }
+        browser?.focusAddress = false
+        browser?.panel = nil
+        original = nil
+        reader = false
+        failure = nil
+        address = url.absoluteString
+        title = ""
+        pendingLoad?.cancel()
+        if let browser, (hidden || browser.core.blockTrackers), let task = browser.preparingRules {
+            loading = true
+            pendingLoad = Task { [weak self] in
+                await task.value
+                guard !Task.isCancelled, let self else { return }
+                pendingLoad = nil
+                view.load(request)
+            }
+        } else {
+            pendingLoad = nil
+            view.load(request)
+        }
+    }
+
+    func reload() {
+        if let pendingLoad {
+            pendingLoad.cancel()
+            self.pendingLoad = nil
+            loading = false
+            failure = "Navigation stopped."
+        }
+        else if loading { view.stopLoading() }
+        else if failure != nil || reader { open(address) }
+        else { view.reload() }
+    }
+
+    func adjustZoom(_ direction: Int) {
+        guard let core = browser?.core else { return }
+        zoom = core.adjustZoom(address, current: zoom, direction: direction, remember: !hidden)
+        view.pageZoom = zoom
+    }
+
+    func find(_ text: String, backwards: Bool) {
+        let config = WKFindConfiguration()
+        config.backwards = backwards
+        view.find(text, configuration: config) { _ in }
+    }
+
+    func toggleReader() async {
+        if reader { open(address); return }
+        guard let page else { return }
+        do {
+            let script = try ["Readability", "purify", "extract"].map { name -> String in
+                guard let url = Bundle.main.url(forResource: name, withExtension: "js") else {
+                    throw CocoaError(.fileNoSuchFile)
+                }
+                return try String(contentsOf: url, encoding: .utf8)
+            }.joined(separator: "\n;\n")
+            let value = try await view.evaluateJavaScript(script, in: nil, contentWorld: .world(name: UUID().uuidString))
+            guard let text = value as? String, !text.isEmpty, address == page.address,
+                  let data = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: String],
+                  let html = data["html"] else { throw CocoaError(.fileReadCorruptFile) }
+            original = page
+            reader = true
+            view.loadHTMLString(html, baseURL: nil)
+        } catch { browser?.notice = "Summit couldn’t find an article on this page." }
+    }
+
+    func inspectMedia() async {
+        metrics = "Checking WebKit…"
+        let code = """
+        const gl = document.createElement("canvas").getContext("webgl2");
+        const rows = ["WebGL 2: " + (gl ? gl.getParameter(gl.RENDERER) : "unavailable"),
+          "WebGPU: " + (navigator.gpu ? "available" : "unavailable")];
+        const video = {contentType:'video/mp4; codecs="avc1.42E01E"', width:1280, height:720, bitrate:3000000, framerate:30};
+        try {
+          const result = await navigator.mediaCapabilities.decodingInfo({type:"file", video});
+          rows.push("H.264: " + (result.supported ? (result.powerEfficient ? "power efficient" : "supported") : "unavailable"));
+        } catch { rows.push("H.264: unknown"); }
+        if (!isSecureContext) rows.push("Open an HTTPS site to check FairPlay.");
+        else {
+          try {
+            const access = await navigator.requestMediaKeySystemAccess("com.apple.fps",
+              [{initDataTypes:["sinf"],videoCapabilities:[{contentType:video.contentType}]}]);
+            await access.createMediaKeys();
+            rows.push("FairPlay: media keys available");
+          } catch (e) { rows.push("FairPlay: " + e.name); }
+        }
+        return rows.join("\\n");
+        """
+        do {
+            let result = try await view.callAsyncJavaScript(code, arguments: [:], in: nil, contentWorld: .defaultClient)
+            metrics = result as? String ?? "No result"
+        } catch { metrics = error.localizedDescription }
+    }
+}
+
+extension URL {
+    var isWeb: Bool { ["https", "http"].contains(scheme?.lowercased()) && host != nil && !SummitCore.onion(absoluteString) }
+}
+
+extension Tab: WKNavigationDelegate {
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, preferences: WKWebpagePreferences,
+                 decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
+        guard let url = action.request.url, let core = browser?.core else { decisionHandler(.cancel, preferences); return }
+        let main = action.targetFrame?.isMainFrame ?? true
+        guard url.isWeb || ["about", "blob", "data"].contains(url.scheme) else {
+            decisionHandler(.cancel, preferences)
+            if main { failure = "This address requires a different app or network." }
+            return
+        }
+        #if os(iOS)
+        if desktop { preferences.preferredContentMode = .desktop }
+        #endif
+        if main && url.isWeb {
+            if action.navigationType == .linkActivated { routed = false }
+            if !hidden { browser?.applyExceptions(url, in: webView, preferences: preferences) }
+            if #available(macOS 15.2, iOS 18.2, *) {
+                if core.httpsOnly { preferences.preferredHTTPSNavigationPolicy = .errorOnFailure }
+            } else if core.httpsOnly && url.scheme == "http" {
+                decisionHandler(.cancel, preferences)
+                failure = "HTTPS-Only is enabled. Open the HTTPS version of this page."
+                return
+            }
+            if action.navigationType == .linkActivated, action.request.httpMethod == "GET",
+               action.targetFrame != nil, !action.shouldPerformDownload {
+                let cleaned = core.navigation(url.absoluteString, from: address)
+                if cleaned != url.absoluteString, let next = URL(string: cleaned), next.isWeb {
+                    decisionHandler(.cancel, preferences)
+                    load(URLRequest(url: next))
+                    return
+                }
+            }
+            let form = action.request.httpMethod != "GET" || action.navigationType == .formSubmitted
+                || action.navigationType == .formResubmitted
+            if !action.shouldPerformDownload, let space = destination(url, form: form) {
+                if form {
+                    browser?.notice = "This site normally opens in \(space.name). The form stayed in its original tab."
+                } else {
+                    decisionHandler(.cancel, preferences)
+                    move(url, to: space)
+                    return
+                }
+            }
+        }
+        decisionHandler(action.shouldPerformDownload ? .download : .allow, preferences)
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
+                 decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        let http = response.response as? HTTPURLResponse
+        let disposition = http?.value(forHTTPHeaderField: "Content-Disposition") ?? ""
+        let download = SummitCore.isAttachment(disposition) || !response.canShowMIMEType
+        #if DEBUG
+        if CommandLine.arguments.contains("--summit-smoke"), response.response.url?.path == "/download" {
+            print("Attachment policy, displayable=\(response.canShowMIMEType) download=\(download)")
+            fflush(stdout)
+        }
+        #endif
+        decisionHandler(download ? .download : .allow)
+    }
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        browser?.track(download, hidden: hidden)
+    }
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        browser?.track(download, hidden: hidden)
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        document = UUID()
+        if fieldPrompt?.current == false { fieldPrompt?.dismiss() }
+        failure = nil
+        if let url = webView.url, url.isWeb {
+            original = nil
+            reader = false
+            zoom = hidden ? 1 : browser?.core.zoom(url.absoluteString) ?? 1
+            webView.pageZoom = zoom
+        }
+        refresh()
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        refresh()
+        if !hidden, !reader, webView.url?.isWeb == true, let page {
+            browser?.core.visit(page)
+            browser?.save()
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        let ns = error as NSError
+        if ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled { return }
+        // Switching from a page load to a WKDownload interrupts the
+        // provisional navigation. WebKit's Cocoa policy errors use the
+        // legacy WebKitErrorDomain, distinct from WKErrorDomain.
+        if ns.code == 102 && (ns.domain == "WebKitErrorDomain" || ns.domain == WKError.errorDomain) { return }
+        failure = error.localizedDescription
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        self.webView(webView, didFailProvisionalNavigation: navigation, withError: error)
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        failure = "The web process stopped. Reload to continue."
+    }
+}
+
+struct WebDialog: Identifiable {
+    let id = UUID()
+    let host: String
+    let text: String
+    let prompt: String?
+    let cancellable: Bool
+    let answer: (String?) -> Void
+}
+
+extension Tab: WKUIDelegate {
+    func webView(_ webView: WKWebView, decideMediaCapturePermissionsFor origin: WKSecurityOrigin,
+                 initiatedBy frame: WKFrameInfo, type: WKMediaCaptureType) async -> WKPermissionDecision {
+        // A saved grant is only for the exact top-level HTTPS origin.
+        // In particular, never grant an embedded frame the parent's answer.
+        guard let core = browser?.core, let url = webView.url, url.isWeb,
+              origin.protocol == "https", url.scheme == "https",
+              let host = url.host(), host == origin.host, url.port != 0,
+              (url.port ?? 443) == (origin.port == 0 ? 443 : origin.port) else { return .prompt }
+        let site = SummitCore.permissionOrigin(url.absoluteString)
+        guard !site.isEmpty else { return .prompt }
+        let kinds: [String]
+        switch type {
+        case .camera: kinds = ["camera"]
+        case .microphone: kinds = ["microphone"]
+        case .cameraAndMicrophone: kinds = ["camera", "microphone"]
+        @unknown default: return .prompt
+        }
+        let answers = kinds.map { core.answer($0, origin: site, privateMode: hidden)?.boolValue }
+        if answers.contains(false) { return .deny }
+        guard frame.isMainFrame, answers.allSatisfy({ $0 == true }) else { return .prompt }
+        return .grant
+    }
+
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        guard action.targetFrame == nil else { return nil }
+        return browser?.newTab(hidden: hidden, configuration: configuration, source: self).view
+    }
+
+    func webViewDidClose(_ webView: WKWebView) { browser?.close(self) }
+
+    private func ask(_ frame: WKFrameInfo, _ text: String, prompt: String? = nil, cancellable: Bool = true,
+                     answer: @escaping (String?) -> Void) {
+        guard browser?.active === self, dialog == nil else { answer(nil); return }
+        dialog = WebDialog(host: frame.securityOrigin.host, text: text, prompt: prompt, cancellable: cancellable, answer: answer)
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
+        ask(frame, message, cancellable: false) { _ in completionHandler() }
+    }
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+        ask(frame, message) { completionHandler($0 != nil) }
+    }
+    func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (String?) -> Void) {
+        ask(frame, prompt, prompt: defaultText ?? "", answer: completionHandler)
+    }
+    #if os(macOS)
+    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+        panel.canChooseDirectories = parameters.allowsDirectories
+        panel.begin { response in completionHandler(response == .OK ? panel.urls : nil) }
+    }
+    #endif
+}

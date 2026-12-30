@@ -1158,8 +1158,11 @@ bool ContentBlockerService::RebuildGroup(std::unique_lock<std::mutex>& lock, con
     contentblocker::Options options = baseOptions;
     std::string key;
     if (!views.empty()) {
-        options.resources = &Resources();
-        std::vector<std::string_view> keyParts { prefix, options.genericHiding ? "generic" : "", fResourcesKey };
+        options.systemWebKit = fPlatform->UsesSystemWebKit();
+        if (!options.systemWebKit)
+            options.resources = &Resources();
+        std::vector<std::string_view> keyParts { prefix, options.genericHiding ? "generic" : "",
+            options.systemWebKit ? std::string_view("system-webkit-1") : std::string_view(fResourcesKey) };
         keyParts.insert(keyParts.end(), views.begin(), views.end());
         key = contentblocker::ConversionKey(keyParts);
     }

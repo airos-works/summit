@@ -1,6 +1,7 @@
 #include "ExtensionCatalog.h"
 #include "ExtensionPackage.h"
 #include <nlohmann/json.hpp>
+#include <openssl/evp.h>
 #include <algorithm>
 #include <array>
 #include <cerrno>
@@ -26,9 +27,7 @@ using nlohmann::json;
 namespace {
 constexpr size_t catalogLimit = 4 * 1024 * 1024;
 constexpr uint64_t archiveLimit = 128 * 1024 * 1024;
-#ifndef _WIN32
 constexpr uint64_t expandedLimit = 256 * 1024 * 1024;
-#endif
 bool alphaNumeric(unsigned char c)
 {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
@@ -488,6 +487,74 @@ static std::optional<bool> declaresStartupPage(const fs::path& package)
     if (settings == manifest.end() || !settings->is_object()) return false;
     auto pages = settings->find("startup_pages");
     return pages != settings->end() && pages->is_array() && !pages->empty();
+}
+
+// WKWebExtension's folder API doesn't supply a digest. Hash the staged copy,
+// never the original selection. Lengths separate a path from its contents and
+// from the next file, and UTF-8 sorting makes directory order irrelevant.
+std::string ExtensionCatalog::UnpackedFingerprint(const fs::path& root)
+{
+    if (!fs::is_directory(fs::symlink_status(root)))
+        throw std::runtime_error("The extension must be an unpacked directory.");
+    std::vector<fs::path> files;
+    unsigned count = 0;
+    for (fs::recursive_directory_iterator it(root), end; it != end; ++it) {
+        if (++count > 10000 || it.depth() > 32) throw std::runtime_error("Extension directory exceeds its limits.");
+        const auto type = it->symlink_status().type();
+        if (type == fs::file_type::directory) continue;
+        if (type != fs::file_type::regular) throw std::runtime_error("Only ordinary extension files are supported.");
+        files.push_back(it->path().lexically_relative(root));
+    }
+    std::sort(files.begin(), files.end(), [](const auto& a, const auto& b) {
+        return a.generic_u8string() < b.generic_u8string();
+    });
+    std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> hash(EVP_MD_CTX_new(), EVP_MD_CTX_free);
+    if (!hash || EVP_DigestInit_ex(hash.get(), EVP_sha256(), nullptr) != 1)
+        throw std::runtime_error("Could not start the extension hash.");
+    auto append = [&](const void* data, size_t length) {
+        if (EVP_DigestUpdate(hash.get(), data, length) != 1) throw std::runtime_error("Could not hash the extension.");
+    };
+    auto length = [&](uint64_t size) {
+        std::array<unsigned char, 8> bytes;
+        for (auto& byte : bytes) {
+            byte = static_cast<unsigned char>(size);
+            size >>= 8;
+        }
+        append(bytes.data(), bytes.size());
+    };
+    std::array<char, 65536> buffer;
+    uint64_t total = 0;
+    for (const auto& relative : files) {
+        auto name = relative.generic_u8string();
+        auto path = root / relative;
+        auto size = fs::file_size(path);
+        if (size > 64 * 1024 * 1024 || size > expandedLimit - total)
+            throw std::runtime_error("Extension exceeds its size limit.");
+        total += size;
+        length(name.size());
+        append(name.data(), name.size());
+        length(size);
+        std::ifstream input(path, std::ios::binary);
+        if (!input) throw std::runtime_error("Could not open an extension file.");
+        while (size) {
+            auto chunk = static_cast<std::streamsize>(std::min<uintmax_t>(size, buffer.size()));
+            if (!input.read(buffer.data(), chunk)) throw std::runtime_error("Could not read an extension file.");
+            append(buffer.data(), static_cast<size_t>(chunk));
+            size -= static_cast<uintmax_t>(chunk);
+        }
+        if (input.peek() != std::char_traits<char>::eof() || input.bad())
+            throw std::runtime_error("The extension changed while being read.");
+    }
+    std::array<unsigned char, EVP_MAX_MD_SIZE> digest;
+    unsigned size = 0;
+    if (EVP_DigestFinal_ex(hash.get(), digest.data(), &size) != 1 || size != 32)
+        throw std::runtime_error("Could not finish the extension hash.");
+    std::string result;
+    for (unsigned i = 0; i < size; ++i) {
+        result += "0123456789abcdef"[digest[i] >> 4];
+        result += "0123456789abcdef"[digest[i] & 15];
+    }
+    return result;
 }
 
 bool ExtensionCatalog::MayOverrideStartup() const

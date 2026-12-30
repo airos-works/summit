@@ -397,6 +397,11 @@ int main()
         unresumable.acceptsRanges = false;
         CHECK(!unresumable.CanResume());
     {
+        CHECK(summit::IsAttachmentDisposition("attachment"));
+        CHECK(summit::IsAttachmentDisposition(" ATTACHMENT\t; filename=\"test.txt\""));
+        CHECK(!summit::IsAttachmentDisposition("inline; filename=attachment"));
+        CHECK(!summit::IsAttachmentDisposition("attachment-extension"));
+        CHECK(!summit::IsAttachmentDisposition("attachment\r\nInjected: header"));
         // What a paused download is continued by (#955).
         summit::DownloadAnswer answer { 200, "bytes", "", "\"abc\"", "Mon, 21 Dec 2026 10:00:00 GMT" };
         CHECK(summit::DownloadValidator(answer) == "\"abc\"");

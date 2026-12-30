@@ -432,7 +432,7 @@ func errorCode(err error) string {
 	return "unavailable"
 }
 
-func main() {
+func configure() {
 	log.SetOutput(io.Discard)
 	ctx := context.Background()
 	cfg := fs.GetConfig(ctx)
@@ -440,7 +440,11 @@ func main() {
 	cfg.LowLevelRetries = 2
 	cfg.ConnectTimeout = fs.Duration(15 * time.Second)
 	cfg.Timeout = fs.Duration(60 * time.Second)
-	serve(ctx, os.Stdin, os.Stdout)
+}
+
+func main() {
+	configure()
+	serve(context.Background(), os.Stdin, os.Stdout)
 }
 
 func serve(ctx context.Context, input io.Reader, output io.Writer) {
