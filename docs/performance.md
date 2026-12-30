@@ -1,5 +1,104 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 30 December 2026 — DOM insertion and text nodes
+
+In a profile of 2,000 insertions with an observer on another subtree,
+creating and destroying child-list accumulators accounted for 17% of
+main-thread samples. Summit now checks which observers need a single
+insertion record and queues it directly. Nested operations still use
+the existing accumulator so replacements stay together. For grouped
+additions the record already holds the last node, so there is no need
+to allocate a weak reference to each node.
+
+Editing, moving or removing a text node used to search for adjacent
+elements. Appending a run of text nodes could walk the entire run on
+every append. Character data changes now skip those searches and the
+corresponding sibling style checks. The parent still checks whether it
+gained or lost its `:empty` state, including inside `:has()`.
+
+The HTML tree builder also keeps 16 short strings per parse, with a
+maximum of 32 UTF-16 code units each. It checks the full text before
+reusing immutable storage. Each DOM text node keeps its own identity.
+An initial version checked every short string. That cost 5.7% on
+unique labels in a mixed workload and 3.9% when measured separately.
+After 16 consecutive misses the parser now skips the next 112 short
+strings and then resumes checking.
+
+In a separate memory comparison we parsed three
+documents with 80,000 paragraphs each, keeping the documents alive.
+We sampled the web process's private dirty memory before and after
+each parse. Across ten pairs the median increases were 22.2 and
+19.8 MiB for a repeated English label, 21.8 and 22.0 MiB for unique
+labels, and 23.5 and 19.3 MiB for a repeated Japanese label. These
+figures include allocator and process noise.
+
+We compared incremental Linux x86-64 WPE builds with the previous
+tokenizer from `cc52a0602` on the same development tree. Fresh
+processes alternated order within each series, with both sides of a
+pair pinned to the same logical CPU. Temporary marks on the
+[adjacent text page](../tools/bench/pages/text-siblings.html), the
+[DOM construction page](../tools/bench/pages/node-construction.html)
+and [document construction page](../tools/bench/pages/document-construction.html)
+recorded main-thread CPU. The pages show elapsed time. The table gives
+mean per-process medians in milliseconds and the standard error of
+paired differences. Each process discarded one warmup, then measured
+five times for adjacent nodes and nine times for the other cases.
+The insertion cases after the adjacent node tests use 2,000 entries.
+Only the first one runs without a child-list observer.
+The next four cases parse 2,000 paragraphs.
+
+| Work | Before | After | Change | Paired SE | Faster pairs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Append 1,000 text nodes | 3.179 | 0.201 | −93.68% | 0.067 | 36/36 |
+| Append 2,000 text nodes | 13.047 | 0.354 | −97.28% | 0.178 | 36/36 |
+| Append 4,000 text nodes | 56.504 | 0.557 | −99.02% | 0.809 | 36/36 |
+| Insert 4,000 text nodes at the start | 56.577 | 0.690 | −98.78% | 0.733 | 36/36 |
+| Edit 4,000 text nodes | 121.594 | 0.749 | −99.38% | 1.312 | 36/36 |
+| Remove 4,000 text nodes | 59.230 | 0.824 | −98.61% | 0.711 | 36/36 |
+| Parse 4,000 alternating text and comment nodes | 1.092 | 1.128 | +3.32% | 0.037 | 18/36 |
+| 2,000 entries without observers | 2.186 | 2.172 | −0.65% | 0.052 | 67/128 |
+| Observer on a separate subtree | 3.208 | 2.268 | −29.31% | 0.069 | 115/128 |
+| Observer on the parent | 5.088 | 3.512 | −30.97% | 0.084 | 122/128 |
+| Set text after attaching each entry | 7.557 | 5.020 | −33.57% | 0.118 | 123/128 |
+| Insert a fragment into an observed parent | 3.895 | 2.842 | −27.03% | 0.071 | 118/128 |
+| Set innerHTML on an observed parent | 1.827 | 1.719 | −5.91% | 0.037 | 86/128 |
+| 2,000 indented paragraphs | 3.908 | 4.014 | +2.72% | 0.085 | 53/128 |
+| Unique labels | 2.992 | 3.020 | +0.93% | 0.072 | 68/128 |
+| Repeated labels | 2.358 | 2.445 | +3.70% | 0.079 | 66/128 |
+| Repeated multilingual labels | 2.711 | 2.617 | −3.49% | 0.080 | 77/128 |
+| Parse 1,250 articles | 7.723 | 7.521 | −2.61% | 0.218 | 37/64 |
+| Parse 1,250 table rows | 6.491 | 6.235 | −3.95% | 0.158 | 45/64 |
+| Build 1,250 detached entries | 2.640 | 2.712 | +2.70% | 0.095 | 35/64 |
+| Build 1,250 connected entries | 3.291 | 3.345 | +1.64% | 0.103 | 31/64 |
+| Build 1,250 entries in a fragment | 3.391 | 3.384 | −0.20% | 0.119 | 33/64 |
+| Clone 1,250 entries | 1.256 | 1.217 | −3.09% | 0.046 | 35/64 |
+| Parse ten articles | 0.150 | 0.155 | +2.80% | 0.006 | 30/64 |
+
+The biggest savings came from long runs of adjacent text and insertions
+into documents with child-list observers. For 4,000 text nodes, every
+pair was faster for inserting, editing and removing nodes. Parsing the
+same number of alternating text and comment nodes did not show the
+same gains. Host load and memory placement varied between runs.
+
+The mixed workload used 2.7% more CPU for indented paragraphs and
+3.7% more for repeated labels. When we ran just the four paragraph
+cases for 48 pairs with 15 timings each, those differences were
+−0.9% and +0.7%. In a separate 64-pair run with 25 timings each,
+unique labels went from 2.683 to 2.650 ms. These small differences
+are within two standard errors of zero. The memory measurements
+provide clearer evidence of a benefit for repeated labels.
+
+[Observer and node identity tests](../tests/engine/web/node-insertion.html)
+cover record boundaries, transient observers, replacements, shadow
+trees and text with identical lengths and endpoints.
+[Style tests](../tests/engine/web/text-sibling-styles.html) check parent
+emptiness and element sibling relationships. In a separate run of
+20,000 mixed DOM operations, the engines agreed on hashes of observer
+records, sampled computed styles and serialized markup.
+The development builds also agreed on DOM hashes for 4,000 generated
+HTML inputs and 8,192 comment cases. These are local measurements.
+We did not measure a BrowserBench score or run the other ports.
+
 ## 30 December 2026 — HTML tokenization and DOM construction
 
 In a sample of full document parses, the tokenizer accounted for 20% of

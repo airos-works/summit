@@ -1,0 +1,98 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>FAIL</title>
+<body>
+<script>
+"use strict";
+function check(value, label) {
+    if (!value)
+        throw new Error(label);
+}
+
+try {
+    const doc = document.implementation.createHTMLDocument();
+    const root = doc.body;
+    const observer = new MutationObserver(() => {});
+    const other = new MutationObserver(() => {});
+    other.observe(doc.head, { childList: true, subtree: true });
+    const a = doc.createElement("a");
+    const b = doc.createElement("b");
+    root.append(a, b);
+    check(!other.takeRecords().length, "unrelated observer");
+
+    observer.observe(root, { childList: true, subtree: true });
+    observer.observe(a, { childList: true });
+    const text = doc.createTextNode("one");
+    root.insertBefore(text, b);
+    a.textContent = "two";
+    const old = a.firstChild;
+    a.textContent = "three";
+    const records = observer.takeRecords();
+    check(records.length === 3, "record count");
+    check(records[0].target === root && records[0].addedNodes[0] === text
+        && !records[0].removedNodes.length && records[0].previousSibling === a
+        && records[0].nextSibling === b, "middle insertion");
+    check(records[1].target === a && records[1].addedNodes[0] === old, "overlapping subscriptions");
+    check(records[2].target === a && records[2].addedNodes[0] === a.firstChild
+        && records[2].removedNodes[0] === old, "combined replacement");
+
+    const fragment = doc.createDocumentFragment();
+    const first = doc.createTextNode("first");
+    const last = doc.createComment("last");
+    fragment.append(first, last);
+    root.replaceChild(fragment, text);
+    const replaced = observer.takeRecords();
+    check(replaced.length === 1 && replaced[0].removedNodes[0] === text
+        && replaced[0].addedNodes.length === 2 && replaced[0].addedNodes[0] === first
+        && replaced[0].addedNodes[1] === last && replaced[0].previousSibling === a
+        && replaced[0].nextSibling === b, "fragment replacement");
+
+    const items = ["x", "y", "z"].map(name => doc.createElement(name));
+    a.append(items[0], items[1]);
+    a.appendChild(items[2]);
+    a.removeChild(items[1]);
+    const ordered = observer.takeRecords();
+    check(ordered.length === 3 && ordered[0].addedNodes.length === 2
+        && ordered[0].previousSibling === a.firstChild && !ordered[0].nextSibling
+        && ordered[1].previousSibling === items[1] && ordered[1].addedNodes[0] === items[2]
+        && ordered[2].previousSibling === items[0] && ordered[2].nextSibling === items[2], "record boundaries");
+
+    b.remove();
+    b.appendChild(text);
+    const transient = observer.takeRecords();
+    check(transient.length === 2 && transient[0].removedNodes[0] === b
+        && transient[1].target === b && transient[1].addedNodes[0] === text, "transient observer");
+    observer.disconnect();
+    other.disconnect();
+
+    const host = document.body.appendChild(document.createElement("div"));
+    const shadow = host.attachShadow({ mode: "open" });
+    observer.observe(host, { childList: true, subtree: true });
+    other.observe(shadow, { childList: true, subtree: true });
+    shadow.appendChild(document.createTextNode("shadow"));
+    check(!observer.takeRecords().length && other.takeRecords().length === 1, "shadow boundary");
+    host.innerHTML = "<span>one</span><span>two</span>";
+    const inserted = observer.takeRecords();
+    check(inserted.length === 1 && inserted[0].addedNodes.length === 2, "isolated insertion");
+    observer.disconnect();
+    other.disconnect();
+
+    const source = "<p>repeat</p><p>repeat</p><p>répété</p><p>日本語</p><p>日本語</p>";
+    const parsed = new DOMParser().parseFromString(source, "text/html").body;
+    const nodes = Array.from(parsed.children, p => p.firstChild);
+    check(new Set(nodes).size === 5 && parsed.innerHTML === source, "text identity");
+    nodes[0].appendData(" changed");
+    nodes[3].splitText(1);
+    check(nodes[1].data === "repeat" && nodes[4].data === "日本語", "independent text data");
+    const labels = ["one", "ore", "one", "oße", "o水e", "o水e", "a".repeat(32), "a".repeat(33)];
+    for (let i = 0; i < 260; ++i)
+        labels.push("label " + i);
+    labels.push("one", "one", "o水e", "o水e");
+    const html = labels.map(label => "<p>" + label + "</p>").join("");
+    const body = new DOMParser().parseFromString(html, "text/html").body;
+    check(body.innerHTML === html, "distinct strings with matching length and endpoints");
+    document.title = "PASS";
+} catch (error) {
+    document.title = "FAIL " + error.message;
+}
+</script>

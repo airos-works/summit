@@ -1,0 +1,77 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>FAIL</title>
+<style>
+.target:empty { --empty: yes }
+.wrap:has(> .target:empty) { --has-empty: yes }
+.wrap:has(> .target > b + i) { --adjacent: yes }
+.target > b:first-child { --first: yes }
+.target > i:last-child:nth-child(2) { --last: yes }
+.target > b + i { --next: yes }
+</style>
+<div class="wrap"><div class="target"></div></div>
+<script>
+"use strict";
+function matches(element, property, expected) {
+    if ((getComputedStyle(element).getPropertyValue(property).trim() === "yes") !== expected)
+        throw new Error(property + " expected " + expected);
+}
+try {
+    const wrap = document.querySelector(".wrap");
+    const root = wrap.firstChild;
+    function checkEmpty(expected) {
+        matches(root, "--empty", expected);
+        matches(wrap, "--has-empty", expected);
+    }
+    checkEmpty(true);
+    root.appendChild(document.createComment("comment"));
+    checkEmpty(true);
+    const text = root.appendChild(document.createTextNode("x"));
+    checkEmpty(false);
+    text.data = "";
+    checkEmpty(true);
+    text.data = "changed";
+    checkEmpty(false);
+    text.remove();
+    checkEmpty(true);
+
+    const a = root.appendChild(document.createElement("b"));
+    const b = root.appendChild(document.createElement("i"));
+    function checkSiblings(adjacent) {
+        matches(wrap, "--adjacent", adjacent);
+        matches(a, "--first", true);
+        matches(b, "--last", adjacent);
+        matches(b, "--next", adjacent);
+    }
+    checkSiblings(true);
+    for (let i = 0; i < 128; ++i)
+        root.insertBefore(document.createTextNode(String(i)), b);
+    const anchor = root.insertBefore(text, b);
+    text.data = "updated";
+    root.append(document.createComment("end"), "tail");
+    root.prepend("start");
+    checkSiblings(true);
+    const middle = root.insertBefore(document.createElement("span"), anchor);
+    checkSiblings(false);
+    if (root.moveBefore)
+        root.moveBefore(text, a);
+    checkSiblings(false);
+    middle.remove();
+    checkSiblings(true);
+    root.replaceChildren();
+    checkEmpty(true);
+    const shadow = document.body.appendChild(document.createElement("div")).attachShadow({ mode: "open" });
+    shadow.innerHTML = "<style>b + i:last-child { --match: yes }</style><b></b><i></i>";
+    const end = shadow.lastChild;
+    matches(end, "--match", true);
+    shadow.insertBefore(text, end);
+    matches(end, "--match", true);
+    shadow.insertBefore(a, end);
+    matches(end, "--match", true);
+    shadow.insertBefore(document.createElement("span"), end);
+    matches(end, "--match", false);
+    document.title = "PASS";
+} catch (error) {
+    document.title = "FAIL " + error.message;
+}
+</script>

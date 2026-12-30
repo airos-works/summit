@@ -1,0 +1,53 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Adjacent text and comment nodes</title>
+<h1>Adjacent text and comment nodes</h1>
+<p>Median milliseconds over five runs after one warmup. Each operation starts with a fresh detached div. The edit and removal runs use existing text nodes.</p>
+<pre>Running…</pre>
+<script>
+"use strict";
+const results = [];
+for (const size of [1000, 2000, 4000]) {
+    for (const name of ["append", "insert", "edit", "remove", "parse"]) {
+        const times = [];
+        const html = "<div>" + "text<!--separator-->".repeat(size / 2) + "</div>";
+        const parser = new DOMParser();
+        for (let round = 0; round < 6; ++round) {
+            const root = document.createElement("div");
+            const fragment = document.createDocumentFragment();
+            const nodes = Array.from({ length: size }, () => document.createTextNode("a"));
+            if (name === "edit" || name === "remove") {
+                for (const node of nodes)
+                    fragment.appendChild(node);
+                root.appendChild(fragment);
+            }
+            const start = performance.now();
+            let parsed;
+            if (name === "parse")
+                parsed = parser.parseFromString(html, "text/html");
+            else if (name === "append") {
+                for (const node of nodes)
+                    root.appendChild(node);
+            } else if (name === "insert") {
+                for (const node of nodes)
+                    root.insertBefore(node, root.firstChild);
+            } else if (name === "edit") {
+                for (const node of nodes)
+                    node.data = "b";
+            } else {
+                for (const node of nodes)
+                    root.removeChild(node);
+            }
+            const elapsed = performance.now() - start;
+            if (round)
+                times.push(elapsed);
+            const parent = parsed ? parsed.body.firstChild : root;
+            if (parent.childNodes.length !== (name === "remove" ? 0 : size))
+                throw new Error(name);
+        }
+        results.push(name + " " + size + " " + times.sort((a, b) => a - b)[2].toFixed(2));
+    }
+}
+document.querySelector("pre").textContent = results.join("\n");
+document.title = "PASS";
+</script>

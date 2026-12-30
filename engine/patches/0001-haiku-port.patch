@@ -44528,8 +44528,142 @@ index 624fb5b85a5aeea5c069e0c48c738e2eaee68281..98f704405fbb5de03622631735d6831e
      return Range::boundingClientRect(SimpleRange { BoundaryPoint { *m_offsetNode, m_offset }, BoundaryPoint { *m_offsetNode, m_offset } });
  }
  
+diff --git a/Source/WebCore/dom/CharacterData.cpp b/Source/WebCore/dom/CharacterData.cpp
+index 8e5920efe9d7d491ee623b6c1daaab07970f1e17..53c08f2c2560f6ebb074339b1943a266bc05d65a 100644
+--- a/Source/WebCore/dom/CharacterData.cpp
++++ b/Source/WebCore/dom/CharacterData.cpp
+@@ -94,8 +94,13 @@ NODELETE static ContainerNode::ChildChange makeChildChange(CharacterData& charac
+         textChildChangeType(characterData.length(), toEmpty),
+         nullptr,
+         nullptr,
++#if USE(SUMMIT)
++        nullptr,
++        nullptr,
++#else
+         ElementTraversal::previousSibling(characterData),
+         ElementTraversal::nextSibling(characterData),
++#endif
+         source,
+         ContainerNode::ChildChange::AffectsElements::No
+     };
+diff --git a/Source/WebCore/dom/ChildListMutationScope.cpp b/Source/WebCore/dom/ChildListMutationScope.cpp
+index 2720bf14d2f95e3e590da4d43343b269e3772335..6b207611e7d717ce68d0c0071b331f29602d5cbc 100644
+--- a/Source/WebCore/dom/ChildListMutationScope.cpp
++++ b/Source/WebCore/dom/ChildListMutationScope.cpp
+@@ -46,6 +46,28 @@ NODELETE static AccumulatorMap& accumulatorMap()
+     return map;
+ }
+ 
++#if USE(SUMMIT)
++void ChildListMutationScope::recordChildAddition(ContainerNode& target, Node& child)
++{
++    // An enclosing scope may already be collecting a combined record, for
++    // example when replacing a node. Preserve its observer list and ordering.
++    if (!accumulatorMap().isEmpty()) {
++        ChildListMutationScope(target).childAdded(child);
++        return;
++    }
++
++    // This scope would end immediately. Avoid creating a weak map entry and
++    // accumulator, even when another subtree in the document is observed.
++    auto observers = MutationObserverInterestGroup::createForChildListMutation(target);
++    if (!observers)
++        return;
++
++    Vector<Ref<Node>> added(ReserveCapacityTag { }, 1);
++    added.append(child);
++    observers->enqueueMutationRecord(MutationRecord::createChildList(target, StaticNodeList::create(WTF::move(added)), StaticNodeList::create(), child.previousSibling(), child.nextSibling()));
++}
++#endif
++
+ ChildListMutationAccumulator::ChildListMutationAccumulator(ContainerNode& target, std::unique_ptr<MutationObserverInterestGroup> observers)
+     : m_target(target)
+     , m_observers(WTF::move(observers))
+@@ -70,7 +92,16 @@ Ref<ChildListMutationAccumulator> ChildListMutationAccumulator::getOrCreate(Cont
+ 
+ inline bool ChildListMutationAccumulator::isAddedNodeInOrder(Node& child)
+ {
++#if USE(SUMMIT)
++    // The record already owns the preceding node. For a replacement,
++    // before the first addition it is the sibling preceding the removals.
++    if (isEmpty())
++        return true;
++    auto* previous = m_addedNodes.isEmpty() ? m_previousSibling.get() : m_addedNodes.last().ptr();
++    return previous == child.previousSibling() && m_nextSibling == child.nextSibling();
++#else
+     return isEmpty() || (m_lastAdded == child.previousSibling() && m_nextSibling == child.nextSibling());
++#endif
+ }
+ 
+ void ChildListMutationAccumulator::childAdded(Node& child)
+@@ -87,7 +118,9 @@ void ChildListMutationAccumulator::childAdded(Node& child)
+         m_nextSibling = child.nextSibling();
+     }
+ 
++#if !USE(SUMMIT)
+     m_lastAdded = child;
++#endif
+     m_addedNodes.append(child);
+ }
+ 
+@@ -108,7 +141,9 @@ void ChildListMutationAccumulator::willRemoveChild(Node& child)
+     if (isEmpty()) {
+         m_previousSibling = child.previousSibling();
+         m_nextSibling = child.nextSibling();
++#if !USE(SUMMIT)
+         m_lastAdded = child.previousSibling();
++#endif
+     } else
+         m_nextSibling = child.nextSibling();
+ 
+@@ -122,7 +157,9 @@ void ChildListMutationAccumulator::enqueueMutationRecord()
+ 
+     Ref record = MutationRecord::createChildList(m_target, StaticNodeList::create(WTF::move(m_addedNodes)), StaticNodeList::create(WTF::move(m_removedNodes)), WTF::move(m_previousSibling), WTF::move(m_nextSibling));
+     m_observers->enqueueMutationRecord(WTF::move(record));
++#if !USE(SUMMIT)
+     m_lastAdded = nullptr;
++#endif
+     ASSERT(isEmpty());
+ }
+ 
+@@ -133,7 +170,9 @@ bool ChildListMutationAccumulator::isEmpty()
+     if (result) {
+         ASSERT(!m_previousSibling);
+         ASSERT(!m_nextSibling);
++#if !USE(SUMMIT)
+         ASSERT(!m_lastAdded);
++#endif
+     }
+ #endif
+     return result;
+diff --git a/Source/WebCore/dom/ChildListMutationScope.h b/Source/WebCore/dom/ChildListMutationScope.h
+index 8c98e8f8a51a1ad8bfddc787dd2183512dd04df4..992050855dbf5ff6560ed03414c8e4a456212488 100644
+--- a/Source/WebCore/dom/ChildListMutationScope.h
++++ b/Source/WebCore/dom/ChildListMutationScope.h
+@@ -68,7 +68,9 @@ private:
+     Vector<Ref<Node>> m_addedNodes;
+     RefPtr<Node> m_previousSibling;
+     RefPtr<Node> m_nextSibling;
++#if !USE(SUMMIT)
+     WeakPtr<Node, WeakPtrImplWithEventTargetData> m_lastAdded;
++#endif
+ 
+     const std::unique_ptr<MutationObserverInterestGroup> m_observers;
+ };
+@@ -82,6 +84,11 @@ public:
+             lazyInitialize(m_accumulator, ChildListMutationAccumulator::getOrCreate(target));
+     }
+ 
++#if USE(SUMMIT)
++    // For a single insertion with no explicit scope around the operation.
++    static void recordChildAddition(ContainerNode&, Node&);
++#endif
++
+     bool canObserve() const { return m_accumulator; }
+ 
+     void childAdded(Node& child)
 diff --git a/Source/WebCore/dom/ContainerNode.cpp b/Source/WebCore/dom/ContainerNode.cpp
-index d5f8f6bf856d3e60b2ed5b838b2d048e32809dfd..e314930f2bbf9662963a73d0cbd10b313837f01e 100644
+index d5f8f6bf856d3e60b2ed5b838b2d048e32809dfd..b368975658fecddefb9f49b8c88f43c9ca07a05b 100644
 --- a/Source/WebCore/dom/ContainerNode.cpp
 +++ b/Source/WebCore/dom/ContainerNode.cpp
 @@ -30,6 +30,9 @@
@@ -44552,24 +44686,93 @@ index d5f8f6bf856d3e60b2ed5b838b2d048e32809dfd..e314930f2bbf9662963a73d0cbd10b31
  #include "Node.h"
  #include "NodeRareData.h"
  #include "NodeRenderStyle.h"
-@@ -484,7 +490,16 @@ static ALWAYS_INLINE void executeParserNodeInsertionIntoIsolatedTreeWithoutNotif
+@@ -207,6 +213,11 @@ static ContainerNode::ChildChange makeChildChangeForRemoval(Node& childToRemove,
+         return ContainerNode::ChildChange::Type::NonContentsChildRemoved;
+     }();
+ 
++#if USE(SUMMIT)
++    if (changeType != ContainerNode::ChildChange::Type::ElementRemoved)
++        return { changeType, nullptr, nullptr, nullptr, nullptr, source, ContainerNode::ChildChange::AffectsElements::No };
++#endif
++
+     return {
+         changeType,
+         nullptr,
+@@ -296,6 +307,11 @@ static ContainerNode::ChildChange makeChildChangeForInsertion(ContainerNode& con
+         return ContainerNode::ChildChange::Type::NonContentsChildInserted;
+     }();
+ 
++#if USE(SUMMIT)
++    if (changeType != ContainerNode::ChildChange::Type::ElementInserted)
++        return { changeType, nullptr, nullptr, nullptr, nullptr, source, ContainerNode::ChildChange::AffectsElements::No };
++#endif
++
+     auto* beforeChildElement = dynamicDowncast<Element>(beforeChild);
+     return {
+         changeType,
+@@ -318,6 +334,11 @@ static ContainerNode::ChildChange makeChildChangeForMoveRemoval(Node& child)
+         return ContainerNode::ChildChange::Type::NonContentsChildMovedFrom;
+     }();
+ 
++#if USE(SUMMIT)
++    if (changeType != ContainerNode::ChildChange::Type::ElementMovedFrom)
++        return { changeType, nullptr, nullptr, nullptr, nullptr, ContainerNode::ChildChange::Source::API, ContainerNode::ChildChange::AffectsElements::No };
++#endif
++
+     return {
+         changeType,
+         nullptr,
+@@ -339,6 +360,11 @@ static ContainerNode::ChildChange makeChildChangeForMoveInsertion(ContainerNode&
+         return ContainerNode::ChildChange::Type::NonContentsChildMovedInto;
+     }();
+ 
++#if USE(SUMMIT)
++    if (changeType != ContainerNode::ChildChange::Type::ElementMovedInto)
++        return { changeType, nullptr, nullptr, nullptr, nullptr, ContainerNode::ChildChange::Source::API, ContainerNode::ChildChange::AffectsElements::No };
++#endif
++
+     auto* beforeChildElement = dynamicDowncast<Element>(beforeChild);
+     return {
+         changeType,
+@@ -378,6 +404,11 @@ NODELETE static ContainerNode::ChildChange makeChildChangeForInsertion(Container
+         }
+     }
+ 
++#if USE(SUMMIT)
++    if (changeType != Type::ElementInserted && changeType != Type::ElementAndTextInserted)
++        return { changeType, &children, nullptr, nullptr, nullptr, source, AffectsElements::No };
++#endif
++
+     auto* beforeChildElement = dynamicDowncast<Element>(beforeChild);
+     return {
+         changeType,
+@@ -413,7 +444,12 @@ static ALWAYS_INLINE void executeNodeInsertionWithScriptAssertion(ContainerNode&
              containerNode.containingShadowRoot()->resolveSlotsBeforeNodeInsertionOrRemoval();
  
          doNodeInsertion();
 +#if USE(SUMMIT)
-+        // A child-list observer anywhere in the document would create a weak
-+        // map entry and accumulator per insertion, even in a fresh fragment.
-+        // Ask the normal observer lookup first, including transient observers.
-+        if (containerNode.document().hasMutationObserversOfType(MutationObserverOptionType::ChildList)
-+            && !containerNode.registeredMutationObservers(MutationObserverOptionType::ChildList, nullptr).isEmpty()) [[unlikely]]
-+            ChildListMutationScope(containerNode).childAdded(child);
++        if (containerNode.document().hasMutationObserversOfType(MutationObserverOptionType::ChildList)) [[unlikely]]
++            ChildListMutationScope::recordChildAddition(containerNode, child);
++#else
+         ChildListMutationScope(containerNode).childAdded(child);
++#endif
+         notifyChildNodeInserted(containerNode, child, postInsertionNotificationTargets);
+     }
+     ASSERT(postInsertionNotificationTargets.isEmpty() || child.isConnected());
+@@ -484,7 +520,12 @@ static ALWAYS_INLINE void executeParserNodeInsertionIntoIsolatedTreeWithoutNotif
+             containerNode.containingShadowRoot()->resolveSlotsBeforeNodeInsertionOrRemoval();
+ 
+         doNodeInsertion();
++#if USE(SUMMIT)
++        if (containerNode.document().hasMutationObserversOfType(MutationObserverOptionType::ChildList)) [[unlikely]]
++            ChildListMutationScope::recordChildAddition(containerNode, child);
 +#else
          ChildListMutationScope(containerNode).childAdded(child);
 +#endif
      }
      containerNode.setHasHeldBackChildrenChanged();
  }
-@@ -723,6 +738,15 @@ static inline ExceptionOr<void> checkPreReplacementValidity(ContainerNode& newPa
+@@ -723,6 +764,15 @@ static inline ExceptionOr<void> checkPreReplacementValidity(ContainerNode& newPa
      return checkAcceptChild(newParent, newChild, &oldChild, AcceptChildOperation::Replace, shouldValidateChildParent);
  }
  
@@ -44585,7 +44788,7 @@ index d5f8f6bf856d3e60b2ed5b838b2d048e32809dfd..e314930f2bbf9662963a73d0cbd10b31
  ExceptionOr<void> ContainerNode::insertBefore(Node& newChild, RefPtr<Node>&& refChildMoveIn)
  {
      RefPtr refChild = WTF::move(refChildMoveIn);
-@@ -745,6 +769,19 @@ ExceptionOr<void> ContainerNode::insertBefore(Node& newChild, RefPtr<Node>&& ref
+@@ -745,6 +795,19 @@ ExceptionOr<void> ContainerNode::insertBefore(Node& newChild, RefPtr<Node>&& ref
      Ref<ContainerNode> protectedThis(*this);
      Ref next = refChild.releaseNonNull();
  
@@ -44605,7 +44808,7 @@ index d5f8f6bf856d3e60b2ed5b838b2d048e32809dfd..e314930f2bbf9662963a73d0cbd10b31
      uint64_t beforeScriptExecutionCount = ScriptController::scriptExecutionCount();
  
      NodeVector targets;
-@@ -1080,6 +1117,19 @@ ExceptionOr<void> ContainerNode::appendChildWithoutPreInsertionValidityCheck(Nod
+@@ -1080,6 +1143,19 @@ ExceptionOr<void> ContainerNode::appendChildWithoutPreInsertionValidityCheck(Nod
  {
      Ref protectedThis { *this };
  
@@ -44625,7 +44828,7 @@ index d5f8f6bf856d3e60b2ed5b838b2d048e32809dfd..e314930f2bbf9662963a73d0cbd10b31
      uint64_t beforeScriptExecutionCount = ScriptController::scriptExecutionCount();
  
      NodeVector targets;
-@@ -1582,6 +1632,12 @@ static void runMovingStepsForShadowIncludingInclusiveDescendants(Node& root, Con
+@@ -1582,6 +1658,12 @@ static void runMovingStepsForShadowIncludingInclusiveDescendants(Node& root, Con
                  CustomElementReactionQueue::enqueueConnectedMoveCallbackIfNeeded(*element);
          }
          inclusiveDescendant->movingSteps(movingType, oldParent, subtreeRoot);
@@ -44638,7 +44841,7 @@ index d5f8f6bf856d3e60b2ed5b838b2d048e32809dfd..e314930f2bbf9662963a73d0cbd10b31
  
          if (RefPtr shadowRoot = inclusiveDescendant->shadowRoot())
              runMovingStepsForShadowIncludingInclusiveDescendants(*shadowRoot, oldParent, subtreeRoot, newParentIsConnected, { });
-@@ -1653,6 +1709,21 @@ ExceptionOr<void> ContainerNode::moveBefore(Node& node, RefPtr<Node>&& refChild)
+@@ -1653,6 +1735,21 @@ ExceptionOr<void> ContainerNode::moveBefore(Node& node, RefPtr<Node>&& refChild)
          node.notifyMutationObserversNodeWillDetach();
          nodeDocument->nodeWillBeMoved(node);
  
@@ -44660,7 +44863,7 @@ index d5f8f6bf856d3e60b2ed5b838b2d048e32809dfd..e314930f2bbf9662963a73d0cbd10b31
          {
              Style::ChildChangeInvalidation styleInvalidation(*oldParent, removalChildChange);
  
-@@ -1678,7 +1749,19 @@ ExceptionOr<void> ContainerNode::moveBefore(Node& node, RefPtr<Node>&& refChild)
+@@ -1678,7 +1775,19 @@ ExceptionOr<void> ContainerNode::moveBefore(Node& node, RefPtr<Node>&& refChild)
              node.setParentNode(nullptr);
          }
  
@@ -44680,7 +44883,7 @@ index d5f8f6bf856d3e60b2ed5b838b2d048e32809dfd..e314930f2bbf9662963a73d0cbd10b31
  
          insertionChildChange.emplace(makeChildChangeForMoveInsertion(*this, node, refChild.get()));
          {
-@@ -1692,6 +1775,15 @@ ExceptionOr<void> ContainerNode::moveBefore(Node& node, RefPtr<Node>&& refChild)
+@@ -1692,6 +1801,15 @@ ExceptionOr<void> ContainerNode::moveBefore(Node& node, RefPtr<Node>&& refChild)
              InspectorInstrumentation::didInsertDOMNode(protect(document()), node);
  
              node.setTreeScopeRecursivelyToMatch(*this);
@@ -55984,6 +56187,88 @@ index 6c520f78bc6580d54fece90a26451c446da3e9fd..5ce73db8a360df319d30fe832532b210
          }
          ADVANCE_TO(AttributeValueSingleQuotedState);
      END_STATE()
+diff --git a/Source/WebCore/html/parser/HTMLTreeBuilder.cpp b/Source/WebCore/html/parser/HTMLTreeBuilder.cpp
+index 69934596d25ef590c70c6eede8f68e8cfa1a67ff..1c98f70c4d077e4082ca2a9d9e26838c81961012 100644
+--- a/Source/WebCore/html/parser/HTMLTreeBuilder.cpp
++++ b/Source/WebCore/html/parser/HTMLTreeBuilder.cpp
+@@ -182,6 +182,35 @@ public:
+         return result;
+     }
+ 
++#if USE(SUMMIT)
++    String takeRemaining(ShortTextCache& cache)
++    {
++        auto length = m_text.length();
++        if (!length || length > 32)
++            return takeRemaining();
++
++        // When a full window of short strings has no hits, stop retaining
++        // unique text. Periodically try again as the document changes.
++        if (cache.consecutiveMisses >= cache.slots.size()) {
++            if (++cache.consecutiveMisses == 8 * cache.slots.size())
++                cache.consecutiveMisses = 0;
++            return takeRemaining();
++        }
++
++        auto& slot = cache.slots[(length + m_text[0] * 31 + m_text[length - 1]) % cache.slots.size()];
++        if (StringView(slot) == m_text) {
++            cache.consecutiveMisses = 0;
++            m_text = StringView();
++            return slot;
++        }
++
++        ++cache.consecutiveMisses;
++        auto result = takeRemaining();
++        slot = result;
++        return result;
++    }
++#endif
++
+     void giveRemainingTo(StringBuilder& recipient)
+     {
+         recipient.append(m_text);
+@@ -2643,7 +2672,11 @@ ReprocessBuffer:
+ void HTMLTreeBuilder::processCharacterBufferForInBody(ExternalCharacterTokenBuffer& buffer)
+ {
+     m_tree.reconstructTheActiveFormattingElements();
++#if USE(SUMMIT)
++    String characters = buffer.takeRemaining(m_shortTextCache);
++#else
+     String characters = buffer.takeRemaining();
++#endif
+ #if ENABLE(TELEPHONE_NUMBER_DETECTION) && PLATFORM(IOS_FAMILY)
+     if (!isParsingFragment() && m_tree.isTelephoneNumberParsingEnabled() && shouldParseTelephoneNumbersInNode(m_tree.currentNode()) && TelephoneNumberDetector::isSupported())
+         linkifyPhoneNumbers(characters);
+diff --git a/Source/WebCore/html/parser/HTMLTreeBuilder.h b/Source/WebCore/html/parser/HTMLTreeBuilder.h
+index 7e81cdbe856ab42c42080004030e7d4dca28bd85..a27367be851b9f0f33d9199e984315602846ee77 100644
+--- a/Source/WebCore/html/parser/HTMLTreeBuilder.h
++++ b/Source/WebCore/html/parser/HTMLTreeBuilder.h
+@@ -29,6 +29,9 @@
+ #include "HTMLConstructionSite.h"
+ #include "HTMLDocumentParser.h"
+ #include "HTMLParserOptions.h"
++#if USE(SUMMIT)
++#include <array>
++#endif
+ #include <wtf/TZoneMalloc.h>
+ #include <wtf/text/StringBuilder.h>
+ #include <wtf/text/TextPosition.h>
+@@ -217,6 +220,15 @@ private:
+     InsertionMode m_originalInsertionMode { InsertionMode::Initial };
+     Vector<InsertionMode, 1> m_templateInsertionModes;
+ 
++#if USE(SUMMIT)
++    // Keep repeated indentation and labels local to this parse. The nodes
++    // remain distinct and share only their immutable character data.
++    struct ShortTextCache {
++        std::array<String, 16> slots;
++        unsigned consecutiveMisses { 0 };
++    } m_shortTextCache;
++#endif
++
+     // https://html.spec.whatwg.org/multipage/syntax.html#concept-pending-table-char-tokens
+     StringBuilder m_pendingTableCharacters;
+ 
 diff --git a/Source/WebCore/html/parser/SimpleHTMLCommentSummit.h b/Source/WebCore/html/parser/SimpleHTMLCommentSummit.h
 new file mode 100644
 index 0000000000000000000000000000000000000000..27b183eee58d14e69ef0112ff0108d0f09e66c74
@@ -176160,6 +176445,36 @@ index 80ce21c59d5aa5e5600984ab8b892f3e4dfa43a6..65b23f2eac4e70e4b0045beb305f13b7
      for (RefPtr sibling = elementBeforeChange; sibling; sibling = sibling->previousElementSibling()) {
          if (childrenAffected)
              sibling->invalidateStyle();
+diff --git a/Source/WebCore/style/ChildChangeInvalidation.h b/Source/WebCore/style/ChildChangeInvalidation.h
+index d1eac936f27b9dc923f8f9f83319a91cfc1469b4..fc82e09abf45a2e698633a9e16ba11d0ee9872fb 100644
+--- a/Source/WebCore/style/ChildChangeInvalidation.h
++++ b/Source/WebCore/style/ChildChangeInvalidation.h
+@@ -73,7 +73,14 @@ inline ChildChangeInvalidation::ChildChangeInvalidation(ContainerNode& container
+     : m_parent(container.isElementOrShadowRoot() ? &container : nullptr)
+     , m_childChange(childChange)
+     , m_isEnabled(m_parent && parentNeedsStyleInvalidation())
++#if USE(SUMMIT)
++    // Text and comment changes leave all element siblings in place. Avoid
++    // finding their neighbors in long runs of character data. Parent :empty
++    // changes (including inside :has()) are handled separately below.
++    , m_needsHasInvalidation(m_isEnabled && childChange.affectsElements != ContainerNode::ChildChange::AffectsElements::No && Scope::forNode(*m_parent).usesHasPseudoClass())
++#else
+     , m_needsHasInvalidation(m_isEnabled && Scope::forNode(*m_parent).usesHasPseudoClass())
++#endif
+ {
+     if (!m_isEnabled)
+         return;
+@@ -94,6 +101,10 @@ inline ChildChangeInvalidation::~ChildChangeInvalidation()
+     if (m_needsHasInvalidation)
+         invalidateForHasAfterMutation();
+ 
++#if USE(SUMMIT)
++    if (m_childChange.affectsElements == ContainerNode::ChildChange::AffectsElements::No)
++        return;
++#endif
+     invalidateAfterChange();
+ }
+ 
 diff --git a/Source/WebCore/style/ElementRuleCollector.cpp b/Source/WebCore/style/ElementRuleCollector.cpp
 index 9545aadf27d67a607507aaeabb700567710229b9..55bda78b5ff988cdcc556949a32500c986f221ce 100644
 --- a/Source/WebCore/style/ElementRuleCollector.cpp
