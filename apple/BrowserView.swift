@@ -26,6 +26,22 @@ struct BrowserView: View {
             .sheet(item: $browser.panel) { panel in
                 LibraryPanel(browser: browser, tab: browser.active, panel: panel)
             }
+            .sheet(item: $browser.extensionPopup) { popup in
+                NavigationStack {
+                    WebSurface(web: popup.web)
+                        .navigationTitle(popup.name)
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("Done") { browser.extensionPopup = nil }
+                            }
+                        }
+                }
+                #if os(macOS)
+                .frame(minWidth: 380, idealWidth: 460, minHeight: 440, idealHeight: 580)
+                #else
+                .presentationDetents([.medium, .large])
+                #endif
+            }
             .alert("Summit", isPresented: Binding(get: { browser.notice != nil },
                                                  set: { if !$0 { browser.notice = nil } })) {
                 Button("OK") { browser.notice = nil }
@@ -318,6 +334,9 @@ private struct Chrome: View {
                 Button("Print…", systemImage: "printer") { printPage(tab.view) }
                 #endif
                 Divider()
+            }
+            if #available(macOS 15.4, iOS 18.4, *), !tab.hidden {
+                ExtensionActions(extensions: browser.extensions, tab: tab)
             }
             ForEach(Panel.allCases.filter { $0 != .tabs && (!tab.hidden || ($0 != .sync && $0 != .savedDetails)) }) { panel in
                 Button(panel.rawValue, systemImage: panel.icon) { browser.panel = panel }

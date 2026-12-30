@@ -45,7 +45,8 @@ extension Browser {
     private func checkExtensions() async throws {
         let url = smokeProfileURL.appending(path: "Extension", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        let manifest = #"{"manifest_version":3,"name":"Summit Test","version":"1.0"}"#
+        let manifest = #"{"manifest_version":3,"name":"Summit Test","version":"1.0","action":{"default_popup":"popup.html"}}"#
+        try Data("<title>Test popup</title><p>Summit action</p>".utf8).write(to: url.appending(path: "popup.html"))
         try Data(manifest.utf8).write(to: url.appending(path: "manifest.json"))
         guard let directory = core.extensionDirectory else { throw CocoaError(.fileWriteNoPermission) }
         await extensions.restore()
@@ -90,10 +91,23 @@ extension Browser {
             throw CocoaError(.fileReadCorruptFile)
         }
         let context = entry.context
+        extensions.perform(entry, on: active)
+        for _ in 0..<200 {
+            if extensionPopup != nil { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        guard let popup = extensionPopup, popup.owner == entry.id,
+              try await popup.web.evaluateJavaScript("document.body.textContent") as? String == "Summit action" else {
+            print("Extension action did not present its test page")
+            throw CocoaError(.fileReadCorruptFile)
+        }
         let visible = context.openTabs.count
         let regular = newTab()
         let withRegular = context.openTabs.count
         let temporary = newTab(hidden: true)
+        extensions.perform(entry, on: temporary)
+        guard extensionPopup == nil else { throw CocoaError(.fileReadNoPermission) }
+        print("Extension action opened and closed on tab change")
         let withPrivate = context.openTabs.count
         close(temporary)
         close(regular)

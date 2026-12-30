@@ -2,6 +2,31 @@ import SwiftUI
 import UniformTypeIdentifiers
 import WebKit
 
+struct ExtensionPopup: Identifiable {
+    let id = UUID()
+    let owner: String
+    let name: String
+    let web: WKWebView
+    let close: @MainActor () -> Void
+}
+
+@available(macOS 15.4, iOS 18.4, *)
+struct ExtensionActions: View {
+    @ObservedObject var extensions: Extensions
+    let tab: Tab
+
+    var body: some View {
+        ForEach(extensions.loaded, id: \.id) { entry in
+            if let action = entry.context.action(for: tab) {
+                let label = action.badgeText.isEmpty ? entry.name : "\(entry.name) · \(action.badgeText)"
+                Button(label, systemImage: "puzzlepiece.extension") {
+                    extensions.perform(entry, on: tab)
+                }.disabled(!action.isEnabled || extensions.busy)
+            }
+        }
+    }
+}
+
 // WKWebExtension takes a folder URL. Keep the approved copy in the shared
 // catalog and bind permissions to both its contents and the manifest WebKit
 // sees. A changed script must never inherit an earlier grant.
@@ -21,6 +46,7 @@ final class Extensions: NSObject, ObservableObject {
     }
 
     func focus(_ browser: Browser?) {
+        if focused !== browser { cancelPopupRequest(in: focused) }
         focused = browser
         controller.didFocusWindow(browser)
     }
@@ -42,6 +68,35 @@ final class Extensions: NSObject, ObservableObject {
     @Published var pending: Entry?
     @Published var error: String?
     @Published var busy = false
+
+    private weak var requestedTab: Tab?
+    private weak var requestedContext: WKWebExtensionContext?
+
+    func cancelPopupRequest(in browser: Browser?) {
+        if requestedTab?.browser === browser {
+            requestedContext = nil
+            requestedTab = nil
+        }
+    }
+
+    func perform(_ entry: Entry, on tab: Tab) {
+        guard !busy, !tab.hidden, let browser = tab.browser, browser.active === tab,
+              browser.panel == nil, browser.extensionPopup == nil,
+              loaded.contains(where: { $0.context === entry.context }),
+              let action = entry.context.action(for: tab), action.isEnabled else { return }
+        focus(browser)
+        requestedTab = action.presentsPopup ? tab : nil
+        requestedContext = action.presentsPopup ? entry.context : nil
+        entry.context.performAction(for: tab)
+    }
+
+    private func unload(_ entry: Entry) throws {
+        for browser in windows() where browser.extensionPopup?.owner == entry.id {
+            browser.extensionPopup = nil
+        }
+        try controller.unload(entry.context)
+        loaded.removeAll { $0.id == entry.id }
+    }
 
     private func prepare(_ record: SummitExtension) async throws -> Entry {
         let folder = record.folder
@@ -135,8 +190,7 @@ final class Extensions: NSObject, ObservableObject {
             let previous = loaded.first { $0.id == entry.id }
             if let previous {
                 guard record.updating else { throw CocoaError(.fileWriteFileExists) }
-                try controller.unload(previous.context)
-                loaded.removeAll { $0.id == previous.id }
+                try unload(previous)
             }
             // Only the explicit approval action reaches this point. Keep the
             // old catalog entry and folder until WebKit accepts the new one.
@@ -149,8 +203,7 @@ final class Extensions: NSObject, ObservableObject {
                 } else { records.append(record) }
             } catch {
                 if loaded.contains(where: { $0.id == entry.id }) {
-                    try controller.unload(entry.context)
-                    loaded.removeAll { $0.id == entry.id }
+                    try unload(entry)
                 }
                 if let previous { try load(previous) }
                 throw error
@@ -165,8 +218,7 @@ final class Extensions: NSObject, ObservableObject {
         defer { busy = false }
         do {
             if let entry = loaded.first(where: { $0.id == record.identifier }) {
-                try controller.unload(entry.context)
-                loaded.removeAll { $0.id == entry.id }
+                try unload(entry)
             }
             if remove {
                 try record.remove()
@@ -270,6 +322,31 @@ struct ExtensionPanel: View {
 // private web view, even when the extension has broad site permissions.
 @available(macOS 15.4, iOS 18.4, *)
 extension Extensions: WKWebExtensionControllerDelegate {
+    func webExtensionController(_ controller: WKWebExtensionController, didUpdate action: WKWebExtension.Action,
+                                forExtensionContext context: WKWebExtensionContext) {
+        objectWillChange.send()
+    }
+
+    func webExtensionController(_ controller: WKWebExtensionController, presentActionPopup action: WKWebExtension.Action,
+                                for context: WKWebExtensionContext, completionHandler: @escaping (Error?) -> Void) {
+        // A popup can finish loading after the user has changed tabs.
+        // Only honor the action requested from the same regular tab.
+        guard context === requestedContext, let tab = requestedTab, !tab.hidden,
+              let browser = tab.browser, browser.active === tab, browser === focused,
+              browser.extensionPopup == nil, browser.panel == nil,
+              action.associatedTab == nil || action.associatedTab === tab,
+              let entry = loaded.first(where: { $0.context === context }),
+              let web = action.popupWebView else {
+            completionHandler(CocoaError(.featureUnsupported))
+            return
+        }
+        requestedContext = nil
+        requestedTab = nil
+        browser.extensionPopup = ExtensionPopup(owner: entry.id, name: entry.name, web: web) { action.closePopup() }
+        completionHandler(nil)
+    }
+
+
     func webExtensionController(_ controller: WKWebExtensionController,
                                 openWindowsFor context: WKWebExtensionContext) -> [WKWebExtensionWindow] {
         windows().filter { !$0.tabs(for: context).isEmpty }

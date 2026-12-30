@@ -177,7 +177,10 @@ folder is unsigned and gets its own local identifier.
 
 Review the name, version, source, permissions and site access before
 approving. Only regular tabs are exposed. Cancel discards the staged
-copy. Reopening an installed extension checks its files and requested
+copy. In a regular tab, open **More** and choose the name of an enabled
+extension to invoke its action. An extension can show a popup or handle
+the click directly. Changing tabs dismisses the popup. Reopening an
+installed extension checks its files and requested
 grants against the shared catalog. **Check for Update** downloads the
 store's current package. Only a newer release with the original store
 and identity can proceed to approval. Updating a disabled extension
@@ -223,8 +226,9 @@ background tab in a new web view. It checks that a favorite reuses its
 tab and survives closing it. It saves and reopens an offline PDF
 after closing its tab and checks that private capture is refused. It downloads a displayable
 HTML attachment and checks that the file stays on disk without an entry
-in regular download history. It also installs, restores,
-modifies and removes a temporary extension. It rejects unsigned archives,
+in regular download history. The test installs a temporary extension,
+opens its popup, changes tabs and checks that the popup closes. It then
+restores, modifies and removes the extension. It rejects unsigned archives,
 unexpected store URLs and changes between review and approval. The
 optional `--stores` flag contacts both live stores, verifies their Dark
 Reader packages, compares WebKit's version to the manifest and cancels

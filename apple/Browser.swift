@@ -188,7 +188,9 @@ final class Browser: NSObject, ObservableObject {
     }
 
     func detach() {
+        extensionPopup = nil
         if #available(macOS 15.4, iOS 18.4, *) {
+            extensions.cancelPopupRequest(in: self)
             for tab in tabs where !tab.hidden { extensions.controller.didCloseTab(tab, windowIsClosing: true) }
             extensions.controller.didCloseWindow(self)
             if extensions.focused === self { extensions.focus(nil) }
@@ -200,6 +202,9 @@ final class Browser: NSObject, ObservableObject {
     @Published var tabs: [Tab] = []
     @Published var active: Tab!
     @Published var panel: Panel?
+    @Published var extensionPopup: ExtensionPopup? {
+        didSet { if oldValue?.id != extensionPopup?.id { oldValue?.close() } }
+    }
     @Published var notice: String?
     @Published var focusAddress = false
     @Published var finding = false
@@ -433,7 +438,11 @@ final class Browser: NSObject, ObservableObject {
         if tile === tab { tile = active }
         else if tab !== active { tile = nil }
         let previous = active
-        if previous !== tab { previous?.fieldPrompt?.dismiss() }
+        if previous !== tab {
+            previous?.fieldPrompt?.dismiss()
+            if #available(macOS 15.4, iOS 18.4, *) { extensions.cancelPopupRequest(in: self) }
+            extensionPopup = nil
+        }
         active = tab
         if #available(macOS 15.4, iOS 18.4, *), !tab.hidden, tab !== previous {
             extensions.controller.didActivateTab(tab, previousActiveTab: previous?.hidden == false ? previous : nil)
