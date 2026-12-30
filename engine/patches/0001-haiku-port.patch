@@ -332083,10 +332083,10 @@ index 0000000000000000000000000000000000000000..ec126b75192cfe38c42c8b536562266e
 +} // namespace WebKit::HIDHaiku
 diff --git a/Source/WebKit/UIProcess/haiku/usb/SerialSessionHaiku.h b/Source/WebKit/UIProcess/haiku/usb/SerialSessionHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..450defdc53de9ebe0f313bea7932ba78242a63fc
+index 0000000000000000000000000000000000000000..cae50b4f2676a4471c17bc52d7402d1e2137b60b
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/usb/SerialSessionHaiku.h
-@@ -0,0 +1,229 @@
+@@ -0,0 +1,223 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#pragma once
 +
@@ -332287,27 +332287,21 @@ index 0000000000000000000000000000000000000000..450defdc53de9ebe0f313bea7932ba78
 +    {
 +        if (m_fd < 0)
 +            return false;
-+#ifdef __HAIKU__
-+        return (!dtr || ioctl(m_fd, TCSETDTR, &*dtr, sizeof(bool)) >= 0)
-+            && (!rts || ioctl(m_fd, TCSETRTS, &*rts, sizeof(bool)) >= 0);
-+#else
++        // Haiku's tty reads an int even for TCSETDTR and TCSETRTS.
++        // Passing a bool can leave DTR high on a 1200-baud close. Use
++        // integer modem masks and change only the requested lines.
 +        int dataTerminal = TIOCM_DTR;
 +        int requestToSend = TIOCM_RTS;
 +        return (!dtr || !ioctl(m_fd, *dtr ? TIOCMBIS : TIOCMBIC, &dataTerminal))
 +            && (!rts || !ioctl(m_fd, *rts ? TIOCMBIS : TIOCMBIC, &requestToSend));
-+#endif
 +    }
 +
 +    int signals() const
 +    {
 +        if (m_fd < 0 || m_cancelled)
 +            return -1;
-+#ifdef __HAIKU__
-+        return ioctl(m_fd, TCGETBITS, 0);
-+#else
-+        int value;
++        int value = 0;
 +        return ioctl(m_fd, TIOCMGET, &value) ? -1 : value;
-+#endif
 +    }
 +
 +private:
