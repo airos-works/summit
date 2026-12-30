@@ -51,6 +51,10 @@ The time-range cookie clearing code also uses the indexed overload of
 `BMessage::GetInt64`. Both the arm64 and x86_64 libbe.so in the 4896
 updates export `_ZNK8BMessage8GetInt64EPKcil` at `LIBBE_BASE`.
 
+Web Serial uses `cfsetispeed` and `cfsetospeed` to set the baud rate.
+The arm64 and x86_64 4896 images both export these unversioned symbols
+from `libroot.so`. The 4896 `termios.h` matches both 5095 SDKs.
+
 On the published x86_64 image of exactly 4896, pkgman installed all three
 packages rebuilt from the published payloads with the new requirement.
 It also updated Brotli. Summit launched and read a Desktop file through a

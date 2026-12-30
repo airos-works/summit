@@ -2645,6 +2645,8 @@ libroot.so calloc
 libroot.so cbrt
 libroot.so cbrtf
 libroot.so ceil
+libroot.so cfsetispeed
+libroot.so cfsetospeed
 libroot.so chdir
 libroot.so chmod
 libroot.so chroot
