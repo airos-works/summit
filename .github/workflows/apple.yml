@@ -53,7 +53,11 @@ jobs:
       - name: Check patched Xcode projects and source generation
         if: matrix.sdk == 'macosx' && github.event_name == 'pull_request'
         run: tools/apple/engine.sh macosx --check
+      - name: Archive and verify the unsigned iPhone and iPad app
+        if: matrix.sdk == 'iphoneos'
+        run: tools/apple/archive.sh
       - name: Compile and link without developer signing
+        if: matrix.sdk != 'iphoneos'
         run: tools/apple/build.sh "$SDK"
       - name: Refuse stock WebKit
         if: matrix.sdk == 'macosx'
@@ -62,8 +66,8 @@ jobs:
           build-apple/macosx-arm64/apple/Debug/Summit.app/Contents/MacOS/Summit --summit-smoke || result=$?
           test "$result" = 78
 
-      - name: Package system WebKit builds
-        if: matrix.sdk != 'macosx'
+      - name: Package simulator build
+        if: matrix.sdk == 'iphonesimulator'
         run: tools/apple/package.sh "$SDK"
       - name: Test package on iPhone and iPad
         if: matrix.sdk == 'iphonesimulator'

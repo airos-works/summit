@@ -11,6 +11,20 @@ esac
 suffix=""
 if [[ "$sdk" != macosx ]]; then suffix="-$sdk"; fi
 app="build-apple/$sdk-arm64/apple/${CONFIGURATION:-Debug}$suffix/Summit.app"
+if [[ $# -gt 1 ]]; then
+    [[ $sdk == iphoneos && $# == 2 && $2 == *.xcarchive ]] || exit 2
+    archive=$2
+    app="$archive/Products/Applications/Summit.app"
+    path=$(plutil -extract ApplicationProperties.ApplicationPath raw "$archive/Info.plist")
+    [[ $path == Applications/Summit.app && -x "$app/Summit" ]]
+    symbols="$archive/dSYMs/Summit.app.dSYM/Contents/Resources/DWARF/Summit"
+    uuid=$(xcrun dwarfdump --uuid "$app/Summit" | awk '/arm64/ { print $2 }')
+    debug_uuid=$(xcrun dwarfdump --uuid "$symbols" | awk '/arm64/ { print $2 }')
+    if [[ -z $uuid || $debug_uuid != "$uuid" ]]; then
+        echo "Missing or mismatched Summit archive debug symbols" >&2
+        exit 1
+    fi
+fi
 name="Summit-$sdk-arm64"
 work=$(mktemp -d "$PWD/build-apple/package.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT

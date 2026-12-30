@@ -65,6 +65,17 @@ if(sync_sdk STREQUAL "macosx")
 else()
     set_property(SOURCE "${CMAKE_SOURCE_DIR}/src/core/SyncTransport.cpp" TARGET_DIRECTORY summit_core
         APPEND PROPERTY COMPILE_DEFINITIONS SUMMIT_SYNC_IN_PROCESS)
+    if(sync_sdk STREQUAL "iphoneos")
+        # With CMake's empty INSTALL_PATH Xcode skips the app during Archive.
+        # CMake also redirects BUILT_PRODUCTS_DIR outside the archive tree,
+        # so send the dSYM to Xcode's own products folder for collection.
+        set_target_properties(SummitBrowser PROPERTIES
+            XCODE_ATTRIBUTE_INSTALL_PATH "$(LOCAL_APPS_DIR)"
+            XCODE_ATTRIBUTE_SKIP_INSTALL NO
+            XCODE_ATTRIBUTE_GCC_GENERATE_DEBUGGING_SYMBOLS YES
+            XCODE_ATTRIBUTE_DEBUG_INFORMATION_FORMAT "$<IF:$<CONFIG:Debug>,dwarf,dwarf-with-dsym>"
+            XCODE_ATTRIBUTE_DWARF_DSYM_FOLDER_PATH "$(BUILD_DIR)/$(CONFIGURATION)$(EFFECTIVE_PLATFORM_NAME)")
+    endif()
     target_link_libraries(SummitBrowser PRIVATE "${sync_transport}" "-framework Security" "-framework CoreFoundation" "-lresolv")
 endif()
 set_target_properties(SummitBrowser PROPERTIES

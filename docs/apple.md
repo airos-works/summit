@@ -71,9 +71,16 @@ are used.
 tools/apple/build.sh iphonesimulator
 tools/apple/package.sh iphonesimulator
 python3 tools/apple/smoke.py iphonesimulator --filters --sync
-CONFIGURATION=Release tools/apple/build.sh iphoneos
-CONFIGURATION=Release tools/apple/package.sh iphoneos
+tools/apple/archive.sh
 ```
+
+The archive script runs the SummitBrowser scheme’s Release Archive action
+for a generic iOS device with signing disabled. It prints the path of the
+new `Summit.xcarchive` under `build-apple/`. It checks the application
+path recorded by Xcode and matches the arm64 debug symbols to the binary
+before packaging the app in `Summit-iphoneos-arm64.tar.gz`. Keep the
+archive for symbols. To compile without making an archive during
+development, run `CONFIGURATION=Release tools/apple/build.sh iphoneos`.
 
 The arm64 app targets iOS and iPadOS 17 or later. It links the public
 WebKit framework and uses no engine checkout or custom engine launcher.
@@ -97,9 +104,10 @@ After Apple Developer enrollment, open
 `build-apple/iphoneos-arm64/Summit.xcodeproj` in Xcode, choose the
 `SummitBrowser` scheme and select a team in Signing & Capabilities.
 Confirm the bundle identifier (`works.airos.summit`) belongs to the team
-before provisioning. Build from Xcode for a connected device. The script
-disables signing only for its command-line build. Use an incremented
-build number for an archive. No workflow uploads to TestFlight.
+before provisioning. Build from Xcode for a connected device. The scripts
+disable signing only for command-line builds. For distribution choose a
+generic iOS device in Xcode, increment the build number and make a new
+signed archive with **Product → Archive**. No workflow uploads to TestFlight.
 
 ## What to test
 
