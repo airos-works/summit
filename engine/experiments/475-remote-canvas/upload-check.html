@@ -1,0 +1,171 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Drawing</title>
+<pre>Reading and writing pixels</pre>
+<script>
+// A read completes previous uploads on the same backend. Exercise
+// several canvases on that backend, interleaved with consecutive
+// writes that cannot use the same mapping while a write is pending.
+async function check(create, idle, subset) {
+    const canvases = [[1031, 557], [1381, 781], [839, 481]].map(([w, h]) => {
+        const ctx = create(w, h).getContext('2d');
+        const expected = new Uint8ClampedArray(w * h * 4);
+        return {ctx, w, h, expected};
+    });
+    let checks = 0, pixels = 0;
+    const errors = [];
+    function read({ctx, w, h, expected}) {
+        // An actual drawing command invalidates cached ImageData.
+        ctx.fillStyle = '#00ff00';
+        ctx.fillRect(0, 0, 1, 1);
+        expected.set([0, 255, 0, 255], 0);
+        const copy = ctx.getImageData(0, 0, w, h);
+        for (let i = 0; i < expected.length; ++i) {
+            if (expected[i] !== copy.data[i]) {
+                if (errors.length < 8)
+                    errors.push([checks, i, expected[i], copy.data[i]]);
+                break;
+            }
+        }
+        pixels += w * h;
+        ++checks;
+        return copy;
+    }
+    function put({ctx, w, h, expected}, data, seed, dx = 0, dy = 0,
+        x = 0, y = 0, width = data.width, height = data.height) {
+        const bytes = data.data;
+        for (let i = 0; i < bytes.length; i += 4) {
+            const k = (i / 4) | 0;
+            if ((k + seed) % 23 === 0) {
+                bytes.fill(0, i, i + 4);
+                continue;
+            }
+            bytes[i] = (k * 31 + seed * 83) & 255;
+            bytes[i + 1] = (k + seed * 139) & 255;
+            bytes[i + 2] = (k * 17 + seed) & 255;
+            bytes[i + 3] = 255;
+        }
+        ctx.putImageData(data, dx, dy, x, y, width, height);
+        if (width < 0) {
+            x += width;
+            width = -width;
+        }
+        if (height < 0) {
+            y += height;
+            height = -height;
+        }
+        const left = Math.max(0, x, -dx);
+        const right = Math.min(x + width, data.width, w - dx);
+        const top = Math.max(0, y, -dy);
+        const bottom = Math.min(y + height, data.height, h - dy);
+        for (let row = top; left < right && row < bottom; ++row) {
+            const start = (row * data.width + left) * 4;
+            expected.set(bytes.subarray(start, start + 4 * (right - left)), ((row + dy) * w + left + dx) * 4);
+        }
+        // Any pending GPU write must be independent of script by now.
+        bytes.fill(23);
+    }
+    // Upload before the first read, repeat it after an asynchronous
+    // turn, then submit consecutive writes without waiting for replies.
+    for (const c of canvases) {
+        const image = c.ctx.createImageData(c.w, c.h);
+        put(c, image, 41);
+        await new Promise(resolve => setTimeout(resolve, 70));
+        put(c, image, 47, 11, 7);
+        put(c, image, 53, 0, 0, 5, 61, 820, 371);
+        read(c);
+    }
+    for (let i = 0; i < 3; ++i) {
+        const [a, b, c] = canvases;
+        const first = read(a);
+        if (idle && !i)
+            await new Promise(resolve => setTimeout(resolve, 5600));
+        put(a, first, i + 1);
+        put(b, first, i + 2, 13, 27, 7, 23, 481, 293);
+        read(a);
+        const large = read(b);
+        put(c, first, i + 3, -31, -7, 0, 0, 509, 333);
+        put(b, large, i + 4);
+        read(c);
+        put(b, first, i + 5, 43, 91, 31, 17, 413, 209);
+        const partial = read(c);
+        put(a, partial, i + 6, 47, 32, -2, -5, 459, 329);
+        put(c, large, i + 7, -11, 6);
+        read(b);
+        const little = a.ctx.getImageData(4, 3, 9, 27);
+        put(a, little, i + 8, 7, 6);
+        put(b, partial, i + 9, 241, 310, 9, 7, 431, 301);
+        canvases.forEach(read);
+        canvases.push(canvases.shift());
+    }
+    if (subset) {
+        // Consecutive full rows, one short row, packed strips, reversed
+        // dirty sizes, both kinds of clipping and an empty update.
+        for (const c of canvases) {
+            const image = c.ctx.createImageData(c.w, c.h);
+            const cases = [
+                [0, 17, 0, 9, c.w, 7],
+                [-67, 3, 158, 190, 4, 1],
+                [-30, -12, 8, 0, 37, c.h],
+                [19, 15, 90, 73, -87, -54],
+                [-41, -38, 39, 38, 37, 20],
+                [0, 0, c.w - 5, c.h - 2, 404, 214],
+                [c.w - 41, 50, 29, 51, 304, 71],
+                [0, 0, c.w - 1, c.h - 1, 1, 1],
+                [c.w, 0, 3, 10, 99, 32],
+                [0, -90, 4, 90, 509, 321]
+            ];
+            for (const [i, args] of cases.entries()) {
+                put(c, image, i + 100, ...args);
+                read(c);
+            }
+        }
+        // Start with the largest reply. Each subsequent read can reuse
+        // part of that allocation. Pixels outside the canvas are clear.
+        for (const {ctx, w, h, expected} of canvases) {
+            const source = new Uint32Array(expected.buffer);
+            for (const [left, top, width, height] of [
+                [-111, -211, 1613, 907], [27, 11, w - 27, h - 11],
+                [w - 1, h - 1, 1, 1], [-8, -6, 19, 17],
+                [w - 19, h - 13, 39, 31], [w, h, 15, 1], [7, 4, 721, 405]
+            ]) {
+                const bytes = ctx.getImageData(left, top, width, height).data;
+                const actual = new Uint32Array(bytes.buffer, bytes.byteOffset, width * height);
+                for (let i = 0; i < actual.length; ++i) {
+                    const x = left + i % width;
+                    const y = top + Math.floor(i / width);
+                    const pixel = x < 0 || y < 0 || x >= w || y >= h ? 0 : source[y * w + x];
+                    if (actual[i] !== pixel) {
+                        if (errors.length < 8)
+                            errors.push([checks, i, pixel, actual[i]]);
+                        break;
+                    }
+                }
+                pixels += width * height;
+                ++checks;
+            }
+        }
+    }
+    return {checks, pixels, errors};
+}
+function done(result) {
+    window.writeResult = result;
+    document.querySelector('pre').textContent = JSON.stringify(result, null, 2);
+    document.title = result.checks === (subset ? 81 : 30) && !result.errors.length ? 'PASS' : 'FAIL';
+}
+const params = new URLSearchParams(location.search);
+const idle = params.has('idle');
+const subset = params.has('subset');
+if (params.has('worker')) {
+    const code = check.toString() +
+        ';check((w,h) => new OffscreenCanvas(w,h), ' + idle + ',' + subset + ').then(postMessage.bind(self));';
+    const url = URL.createObjectURL(new Blob([code], {type: 'text/javascript'}));
+    const worker = new Worker(url);
+    worker.onmessage = event => { done(event.data); worker.terminate(); };
+    worker.onerror = event => done({error: event.message});
+    URL.revokeObjectURL(url);
+} else {
+    check((width, height) => Object.assign(document.createElement('canvas'), {width, height}), idle, subset)
+        .then(done, e => done({error: String(e)}));
+}
+</script>

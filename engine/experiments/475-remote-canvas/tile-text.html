@@ -1,0 +1,45 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Tile text</title>
+<style>
+body { margin: 0; background: #182030 }
+main { width: 896px; height: 448px; transform: translateZ(0); background: #ffd; display: grid;
+    grid-template-columns: repeat(4, 224px); grid-template-rows: repeat(7, 64px); overflow: hidden }
+span { display: block; font: 23px/64px sans-serif; text-align: center; }
+</style>
+<main></main>
+<script>
+// The same run appears in several boxes. Alternate single-tile and
+// full-layer updates without changing the text or typeface.
+const panel = document.querySelector('main');
+const tags = [];
+for (let i = 0; i < 28; ++i) {
+    const label = panel.appendChild(document.createElement('span'));
+    label.textContent = ['Summit 123', 'Current text', 'Summit 123', 'Current text'][i % 4];
+    label.style.color = ['#b11', '#046', '#073', '#126'][i % 4];
+    tags.push(label);
+}
+let step = 0;
+function toggle() {
+    ++step;
+    if (step % 2) {
+        tags[0].style.background = step % 4 === 1 ? '#fff' : '';
+        tags[0].style.color = step % 4 === 1 ? '#40a' : '#b11';
+    } else {
+        panel.style.background = step % 4 === 2 ? '#ffc' : '#ffd';
+        for (let i = 1; i < tags.length; ++i)
+            tags[i].style.color = ['#b11', '#046', '#073', '#126'][(i + (step % 4) / 2) % 4];
+    }
+    document.title = 'Tiles ' + step;
+    return step;
+}
+function animate(n) {
+    toggle();
+    if (n > 1)
+        requestAnimationFrame(() => animate(n - 1));
+    else
+        document.title = 'Done ' + step;
+    return true;
+}
+document.title = 'Tiles 0';
+</script>

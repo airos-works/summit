@@ -83,7 +83,7 @@ through `MCP_URL` and `MCP_TOKEN`.
 
 Bitmap reuse and shared WebGL textures are opt-in. Test them separately
 to distinguish the cost of allocating storage from the cost of reading
-pixels. The [accelerated 2D canvas experiment](https://github.com/airos-works/summit/tree/issue-475-remote-canvas/engine/experiments/475-remote-canvas)
+pixels. The [accelerated 2D canvas experiment](../engine/experiments/475-remote-canvas/README.md)
 requires a separate build. See
 [what remains before changing the default](#what-remains-before-enabling-remote-compositing-by-default).
 
@@ -290,12 +290,13 @@ WebGL, WebGPU when on, capture, and recovery after the GPU process exits.
    (DMA-BUF targets, memfd tiles).
 7. GPU tile painting in the GPU process where it measures faster (NVK).
 
-As of 29 December 2026, steps 1 through 4, damage and tiles that follow
+As of 30 December 2026, steps 1 through 4, damage and tiles that follow
 an animation run behind the switch on air/OS. Frame identifiers avoid
 sending the same pixels back to the compositor. Only eligible WebGL
 textures can avoid readback altogether. Step 5 includes video planes and
-CPU canvas layers. Accelerated 2D canvas in the GPU process is still on
-the `issue-475-remote-canvas` branch. Hardware decoding, the default switch,
+CPU canvas layers. Accelerated 2D canvas in the GPU process requires
+the [experimental patch](../engine/experiments/475-remote-canvas/README.md).
+Normal builds ignore that patch. Hardware decoding, the default switch,
 Linux compositing and remote GPU tile painting remain open.
 
 ## Steps 1 and 2: what is in
@@ -803,7 +804,7 @@ exactly. In the plain scaled picture 270 pixels differed by at most two
 levels per channel.
 
 The table gives medians of three alternating five-second runs of the
-800 × 480 `cost.html` workload from the `issue-475-remote-canvas` branch,
+800 × 480 [cost.html](../engine/experiments/475-remote-canvas/cost.html) workload,
 with native Intel graphics, 150% display scale and remote compositing.
 CPU is the combined web and GPU processes as a percentage of one core.
 The first canvas starts accelerated and moves to the CPU. The others

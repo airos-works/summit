@@ -1,0 +1,50 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Canvas limits</title>
+<style>
+    body { margin: 0; }
+    canvas { width: 60px; height: 40px; margin: 2px; }
+</style>
+<div id="output"></div>
+<script>
+// ?n,w,h creates n canvases of w by h pixels. Call drop() in the console
+// to release the bitmaps, then run() to allocate them again on the same page.
+const [count, width, height] = (location.search.slice(1) || '20,2000,1000').split(',').map(Number);
+const contexts = [];
+
+function drop() {
+    for (const {canvas} of contexts) {
+        canvas.width = 0;
+        canvas.remove();
+    }
+    contexts.length = 0;
+}
+
+function run() {
+    drop();
+    for (let i = 0; i < count; ++i) {
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        document.body.append(canvas);
+        const context = canvas.getContext('2d');
+        contexts.push(context);
+        context.fillStyle = 'rgb(10,' + (i * 7 % 256) + ',200)';
+        context.fillRect(0, 0, width, height);
+    }
+    let good = 0, none = 0, wrong = 0;
+    contexts.forEach((context, i) => {
+        const [r, g, b, a] = context.getImageData(width - 2, height - 2, 1, 1).data;
+        if (a === 255 && r === 10 && g === i * 7 % 256 && b === 200)
+            ++good;
+        else if (!a)
+            ++none;
+        else
+            ++wrong;
+    });
+    document.getElementById('output').textContent =
+        `canvases ${count}: ${good} right, ${none} empty, ${wrong} wrong`;
+    return {good, none, wrong};
+}
+run();
+</script>

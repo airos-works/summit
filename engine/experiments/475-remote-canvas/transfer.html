@@ -1,0 +1,60 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Sending bitmaps</title>
+<style>
+    body { margin: 0; background: #123; color: white; }
+    canvas { width: 240px; height: 160px; }
+</style>
+<canvas width="512" height="512"></canvas>
+<pre></pre>
+<script>
+// A worker hands the page a 1 MiB canvas and replaces it immediately.
+// Keep just one bitmap in flight so a low CPU budget can be used to
+// check that charges go away when the receiving side closes a bitmap.
+const count = 24;
+const output = document.querySelector("pre");
+const target = document.querySelector("canvas").getContext("2d", {willReadFrequently: true});
+const source = new Blob([`
+    const canvas = new OffscreenCanvas(512, 512);
+    const ctx = canvas.getContext("2d");
+    onmessage = ({data: n}) => {
+        ctx.fillStyle = n % 2 ? "lime" : "red";
+        ctx.fillRect(0, 0, 512, 512);
+        const frame = canvas.transferToImageBitmap();
+        postMessage({n, frame}, [frame]);
+        ctx.fillStyle = "blue";
+        ctx.fillRect(0, 0, 512, 512);
+    };
+`], {type: "text/javascript"});
+const url = URL.createObjectURL(source);
+const worker = new Worker(url);
+URL.revokeObjectURL(url);
+let received = 0;
+function finish(error) {
+    worker.terminate();
+    output.textContent = error ? String(error) : received + " bitmaps";
+    document.title = error ? "FAIL" : "PASS";
+}
+worker.onerror = event => finish(event.message || "Worker error");
+worker.onmessageerror = () => finish("Bitmap transfer failed");
+worker.onmessage = ({data: {n, frame}}) => {
+    try {
+        if (n !== received || frame.width !== 512 || frame.height !== 512)
+            throw new Error("Unexpected frame " + n);
+        target.clearRect(0, 0, 512, 512);
+        target.drawImage(frame, 0, 0);
+        frame.close();
+        const pixel = target.getImageData(256, 256, 1, 1).data;
+        const expected = n % 2 ? [0, 255, 0, 255] : [255, 0, 0, 255];
+        if (!pixel.every((value, i) => Math.abs(value - expected[i]) <= 3))
+            throw new Error("Frame " + n + " read " + pixel.join(","));
+        if (++received === count)
+            finish();
+        else
+            requestAnimationFrame(() => worker.postMessage(received));
+    } catch (error) {
+        finish(error);
+    }
+};
+worker.postMessage(0);
+</script>

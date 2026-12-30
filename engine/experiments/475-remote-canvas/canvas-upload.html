@@ -1,0 +1,85 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Writing large pictures</title>
+<style>
+body { margin: 0; background: #123; color: white }
+canvas { width: 800px; height: 450px }
+</style>
+<canvas></canvas>
+<pre></pre>
+<script>
+// Keep the displayed size fixed while varying the upload size.
+// ?size=below and ?size=boundary straddle a 2 MiB rendering stream.
+// Add &read to start each upload with a full canvas read.
+const query = new URLSearchParams(location.search);
+const sizes = new Map([
+    ['128k', [256, 128]], ['256k', [256, 256]], ['512k', [512, 256]],
+    ['1m', [512, 512]], ['small', [800, 480]], ['below', [1024, 511]], ['boundary', [1024, 512]],
+    ['720', [1280, 720]], ['900', [1600, 900]], ['1080', [1920, 1080]],
+    ['1440', [2560, 1440]], ['2160', [3840, 2160]]
+]);
+const [width, height] = sizes.get(query.get('size')) || sizes.get('1080');
+const read = query.has('read');
+// Keep the same large ImageData and vary its dirty rectangle.
+const partial = query.get('partial');
+const canvas = document.querySelector('canvas');
+canvas.width = width;
+canvas.height = height;
+const context = canvas.getContext('2d');
+// With &prime, all later reads fit in a prefix of this first reply.
+if (query.has('prime')) {
+    context.fillRect(0, 0, 1, 1);
+    context.getImageData(-10, -6, width + 43, height + 57);
+}
+let image = context.createImageData(width, height);
+new Uint32Array(image.data.buffer).fill(0xff887733);
+let frame = 0, elapsed = 0, initial, started, initialTime;
+function begin() {
+    started = performance.now();
+    initial = frame;
+    initialTime = elapsed;
+    return 1;
+}
+function measurement() {
+    const frames = frame - initial;
+    const seconds = (performance.now() - started) / 1000;
+    return { kind: 'upload', width, height, read, partial, frames, elapsed: seconds,
+        fps: frames / seconds, scriptMs: (elapsed - initialTime) / frames };
+}
+const colors = Array.from({length: 50}, (_, i) => 'hsl(' + (i * 37 % 360) + ',80%,50%)');
+function draw() {
+    const start = performance.now();
+    if (read) {
+        for (let i = 0; i < colors.length; ++i) {
+            context.fillStyle = colors[i];
+            context.fillRect((i * 53 + frame) % width, (i * 31) % height, 40, 40);
+        }
+        image = context.getImageData(0, 0, width, height);
+    }
+    if (partial) {
+        const w = partial === 'pixel' ? 1 : partial === 'box' ? 127 : partial === 'strip' ? 47 : width;
+        const h = partial === 'pixel' ? 1 : partial === 'box' ? 89 : partial === 'strip' ? height : 16;
+        const x = (frame * 13) % (width - w + 1);
+        const y = (frame * 7) % (height - h + 1);
+        image.data[4 * (width * y + x)] ^= 255;
+        context.putImageData(image, 0, 0, x, y, w, h);
+    } else {
+        const bytes = image.data;
+        for (let i = 0; i < bytes.length; i += 64)
+            bytes[i] ^= 255;
+        const pixels = new Uint32Array(bytes.buffer);
+        const stripe = frame * 8 % height;
+        const previous = (stripe + height - 8) % height;
+        pixels.fill(0xff887733, previous * width, Math.min(previous + 8, height) * width);
+        pixels.fill(0xff11dd11, stripe * width, Math.min(stripe + 8, height) * width);
+        context.putImageData(image, 0, 0);
+    }
+    elapsed += performance.now() - start;
+    ++frame;
+    if (frame % 60 === 0)
+        document.querySelector('pre').textContent = JSON.stringify(measurement());
+    requestAnimationFrame(draw);
+}
+begin();
+draw();
+</script>

@@ -1,0 +1,20 @@
+<!doctype html><title>canvaspics</title><style>html,body{height:100%;margin:0;background:repeating-linear-gradient(45deg,#0a5 0 12px,#fc3 12px 24px)}canvas{position:absolute}#o{position:absolute;left:10px;top:505px;background:#fff}</style><div id=o>-</div><script>
+const T=[],mk=(w,h,o)=>{const c=document.createElement('canvas');c.width=w;c.height=h;c.style.left=(10+(T.length%5)*220)+'px';c.style.top=(10+(T.length/5|0)*165)+'px';document.body.append(c);T.push(c);return c.getContext('2d',o)};
+const img=new Image;img.onload=()=>{let x;
+x=mk(200,150);{const g=x.createLinearGradient(0,0,200,150);g.addColorStop(0,'rgba(255,0,0,.2)');g.addColorStop(1,'#00f');x.fillStyle=g;x.fillRect(5,5,190,140);const r=x.createRadialGradient(100,75,5,100,75,60);r.addColorStop(0,'#fff');r.addColorStop(1,'rgba(255,255,255,0)');x.fillStyle=r;x.fillRect(0,0,200,150)}
+x=mk(200,150);x.fillStyle='#fff';x.fillRect(0,0,200,150);x.fillStyle='#000';x.font='20px sans-serif';x.fillText('Text Ägypten fi',8,30);x.font='italic bold 24px serif';x.strokeText('Serif 123',8,65);x.font='15px monospace';x.fillText('mono 日本 العربية',8,95);x.font='22px sans-serif';x.fillText('😀 emoji',8,130);
+x=mk(201,151);x.lineWidth=7;x.lineJoin='round';x.setLineDash([14,6]);x.strokeStyle='#c0f';x.beginPath();x.moveTo(20,130);x.bezierCurveTo(40,-60,160,240,185,20);x.stroke();x.setLineDash([]);x.fillStyle='rgba(0,0,0,.5)';x.beginPath();x.ellipse(100,75,60,30,.5,0,6.3);x.fill('evenodd');
+x=mk(200,150);x.shadowColor='#000';x.shadowBlur=10;x.shadowOffsetX=6;x.shadowOffsetY=6;x.fillStyle='#fff';x.fillRect(20,20,70,70);x.drawImage(img,100,30,80,60);
+x=mk(200,150);x.fillStyle='#f00';x.fillRect(20,20,100,100);['multiply','xor','lighter','destination-out'].forEach((m,i)=>{x.globalCompositeOperation=m;x.fillStyle='rgba(0,160,255,.8)';x.beginPath();x.arc(60+i*30,60+i*12,30,0,7);x.fill()});
+x=mk(200,150);x.filter='blur(3px) saturate(2)';x.drawImage(img,10,10,180,130);x.filter='none';
+x=mk(200,150);x.beginPath();x.arc(100,75,60,0,7);x.clip();x.imageSmoothingQuality='high';x.drawImage(img,0,0,200,150);x.translate(100,75);x.rotate(.4);x.scale(.5,.5);x.imageSmoothingEnabled=false;x.drawImage(img,-60,-60,120,120);
+x=mk(200,150);x.fillStyle=x.createPattern(img,'repeat');x.scale(.2,.2);x.fillRect(0,0,1000,750);
+x=mk(200,150);{const d=x.createImageData(200,150);for(let i=0;i<d.data.length;i+=4){const p=i/4;d.data[i]=p%200;d.data[i+1]=(p/200|0)*1.6;d.data[i+2]=p%97;d.data[i+3]=p%256}x.putImageData(d,0,0)}
+x=mk(200,150);x.drawImage(T[1],0,0,100,75);x.drawImage(T[4],100,0,100,75);x.save();x.transform(1,.3,0,1,0,60);x.globalAlpha=.6;x.drawImage(T[0],0,0,100,75);x.restore();
+x=mk(200,150);{const f=new OffscreenCanvas(120,90),y=f.getContext('2d');y.fillStyle='#0ff';y.fillRect(0,0,120,90);y.fillStyle='#808';y.fillRect(30,30,50,40);x.drawImage(f.transferToImageBitmap(),20,20)}
+x=mk(200,150,{alpha:false});x.fillStyle='rgba(255,255,255,.5)';x.fillRect(20,20,160,110);
+x=mk(200,150,{willReadFrequently:true});x.fillStyle='#39f';x.beginPath();x.moveTo(20,130);x.lineTo(100,10);x.lineTo(180,130);x.fill();
+x=mk(200,150);{const u=new Path2D('M10 80 C 40 10, 65 10, 95 80 S 150 150, 180 80');x.lineWidth=5;x.stroke(u);x.setTransform(2,0,0,2,0,0);x.lineWidth=1;x.strokeStyle='#fff';x.strokeRect(5.5,5.5,80,60)}
+requestAnimationFrame(()=>requestAnimationFrame(()=>o.textContent='done '+T.length))};img.src='pic-a.png';
+function hashes(){return T.length}
+</script>

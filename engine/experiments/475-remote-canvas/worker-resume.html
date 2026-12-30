@@ -1,0 +1,91 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Waiting for worker frames</title>
+<style>
+body { margin: 0; background: #123; color: white }
+canvas { width: 512px; height: 288px; display: block }
+</style>
+<canvas width="1024" height="576"></canvas>
+<pre></pre>
+<script>
+// Return with the Back button. The worker receives a message after
+// pageshow, but only its pending animation can draw the new colours.
+function render() {
+    let sequence = 0, count = 0, context, gl;
+    function animate() {
+        const green = sequence % 2;
+        if (context) {
+            context.fillStyle = green ? '#0f0' : '#f00';
+            context.fillRect(0, 0, 1024, 576);
+            context.fillStyle = '#00f';
+            context.fillRect(0, 288, 1024, 288);
+        }
+        if (gl) {
+            if (gl.isContextLost())
+                throw new Error('Lost WebGL context');
+            gl.disable(gl.SCISSOR_TEST);
+            gl.clearColor(green ? 0 : 1, green ? 1 : 0, 0, 1);
+            gl.clear(gl.COLOR_BUFFER_BIT);
+            gl.enable(gl.SCISSOR_TEST);
+            gl.scissor(0, 0, 1024, 288);
+            gl.clearColor(0, 0, 1, 1);
+            gl.clear(gl.COLOR_BUFFER_BIT);
+        }
+        ++count;
+        if (count === 16)
+            postMessage({ frame: sequence });
+        requestAnimationFrame(animate);
+    }
+    onmessage = ({data}) => {
+        if (data.resume) {
+            sequence = data.resume;
+            count = 0;
+            postMessage({ acknowledged: sequence });
+            return;
+        }
+        if (data.canvas) {
+            if (data.webgl)
+                gl = data.canvas.getContext('webgl2', {antialias: false});
+            else
+                context = data.canvas.getContext('2d', {willReadFrequently: data.cpu});
+            if (!gl && !context)
+                throw new Error('No canvas context');
+        }
+        requestAnimationFrame(animate);
+    };
+}
+const options = new URLSearchParams(location.search);
+const result = window.workerResume = { restores: 0, acknowledged: 0, frame: -1 };
+const output = document.querySelector('pre');
+function status(title) {
+    output.textContent = JSON.stringify(result);
+    document.title = title;
+}
+const code = '(' + render.toString() + ')()';
+const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
+const worker = new Worker(url);
+URL.revokeObjectURL(url);
+worker.onmessage = ({data}) => {
+    Object.assign(result, data);
+    if (result.frame === result.restores)
+        status('Drawing ' + result.frame);
+    else
+        status('Waiting for restored animation');
+};
+worker.onerror = event => {
+    result.error = event.message;
+    status('FAIL');
+};
+addEventListener('pageshow', event => {
+    if (!event.persisted)
+        return;
+    worker.postMessage({ resume: ++result.restores });
+    status('Restored ' + result.restores);
+});
+if (options.has('clock'))
+    worker.postMessage({});
+else {
+    const canvas = document.querySelector('canvas').transferControlToOffscreen();
+    worker.postMessage({ canvas, webgl: options.has('gl'), cpu: options.has('cpu') }, [canvas]);
+}
+</script>
