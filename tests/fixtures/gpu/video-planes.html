@@ -12,8 +12,9 @@ video { width: 752px; height: 426px; object-fit: fill; transform: translateZ(0) 
 <pre></pre>
 <script>
 // No device capture. A worker sends video frames with padded rows.
-// Use ?even for 1280 x 720, ?nv12 for interleaved chroma, ?full for
-// full range and ?grid for the colour patches checked by test-gpu-display.py.
+// Use ?even for 1280 x 720, ?1080p for 1920 x 1080 or ?2160p for 3840 x 2160.
+// Add nv12 for interleaved chroma, full for full range and grid for the
+// colour patches checked by test-gpu-display.py.
 // Override the default matrix with ?bt601 or ?bt709. For an encoded
 // clip use ?file= on the same host.
 function generate() {
@@ -23,7 +24,8 @@ function generate() {
             const gen = new VideoTrackGenerator();
             postMessage({ track: gen.track }, [gen.track]);
             const writer = gen.writable.getWriter();
-            const width = opts.even ? 1280 : 641, height = opts.even ? 720 : 361;
+            const [width, height] = opts['2160p'] ? [3840, 2160] : opts['1080p'] ? [1920, 1080]
+                : opts.even ? [1280, 720] : [641, 361];
             const half = Math.ceil(width / 2), rows = Math.ceil(height / 2);
             const stride = (width + 31) & ~15, chroma = stride / 2;
             const first = height * stride;
@@ -52,7 +54,7 @@ function generate() {
             }
             const config = { format: opts.nv12 ? 'NV12' : 'I420', codedWidth: width, codedHeight: height,
                 layout, colorSpace: { primaries: 'bt709', transfer: 'bt709',
-                    matrix: opts.bt709 || (opts.even && !opts.bt601) ? 'bt709' : 'smpte170m', fullRange: !!opts.full } };
+                    matrix: opts.bt709 || (height >= 720 && !opts.bt601) ? 'bt709' : 'smpte170m', fullRange: !!opts.full } };
             for (let index = 0; ; ++index) {
                 const frame = new VideoFrame(data, { ...config, timestamp: index * 33333 });
                 await writer.write(frame);

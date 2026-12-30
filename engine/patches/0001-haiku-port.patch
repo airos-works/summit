@@ -82204,10 +82204,18 @@ index 4c258a073cb9bf2ab1dee9ca309e2d5df2e75e7e..02df8c7942ffa0f685cd78d3d492f32a
  
  void RecorderImpl::strokeRect(const FloatRect& rect, float width)
 diff --git a/Source/WebCore/platform/graphics/egl/BitmapTexture.cpp b/Source/WebCore/platform/graphics/egl/BitmapTexture.cpp
-index 0753897d5cd137f0fb8079594c8f60217a055fd7..28b2bfc5bb36e79a1d007a7ba9f3f5eabae72d92 100644
+index 0753897d5cd137f0fb8079594c8f60217a055fd7..e03cf3260d39c5812a7d41973cec30bb92cdfcc0 100644
 --- a/Source/WebCore/platform/graphics/egl/BitmapTexture.cpp
 +++ b/Source/WebCore/platform/graphics/egl/BitmapTexture.cpp
-@@ -27,8 +27,16 @@
+@@ -24,11 +24,24 @@
+ 
+ #include "GLContext.h"
+ #include "PlatformDisplay.h"
++#if USE(SUMMIT)
++#include "TextureUploadSummit.h"
++#include <cstdlib>
++#include <cstring>
++#endif
  #include <wtf/HashMap.h>
  #include <wtf/RefCounted.h>
  #include <wtf/RefPtr.h>
@@ -82224,7 +82232,7 @@ index 0753897d5cd137f0fb8079594c8f60217a055fd7..28b2bfc5bb36e79a1d007a7ba9f3f5ea
  #if USE(TEXTURE_MAPPER)
  #include "GraphicsContext.h"
  #include "GraphicsLayer.h"
-@@ -92,6 +100,15 @@ static const GLenum s_pixelDataType = GL_UNSIGNED_BYTE;
+@@ -92,6 +105,15 @@ static const GLenum s_pixelDataType = GL_UNSIGNED_BYTE;
  #ifndef GL_DEPTH24_STENCIL8
  #define GL_DEPTH24_STENCIL8 0x88F0
  #endif
@@ -82240,7 +82248,7 @@ index 0753897d5cd137f0fb8079594c8f60217a055fd7..28b2bfc5bb36e79a1d007a7ba9f3f5ea
  
  namespace WebCore {
  
-@@ -109,14 +126,39 @@ void BitmapTexture::determineRenderTargetAndBinding()
+@@ -109,14 +131,39 @@ void BitmapTexture::determineRenderTargetAndBinding()
  
  unsigned BitmapTexture::textureFormat() const
  {
@@ -82280,7 +82288,7 @@ index 0753897d5cd137f0fb8079594c8f60217a055fd7..28b2bfc5bb36e79a1d007a7ba9f3f5ea
      determineRenderTargetAndBinding();
  
      GLint boundTexture = 0;
-@@ -159,6 +201,64 @@ BitmapTexture::BitmapTexture(const IntSize& size, OptionSet<Flags> flags)
+@@ -159,6 +206,64 @@ BitmapTexture::BitmapTexture(const IntSize& size, OptionSet<Flags> flags)
      glBindTexture(m_renderTarget, boundTexture);
  }
  
@@ -82345,7 +82353,7 @@ index 0753897d5cd137f0fb8079594c8f60217a055fd7..28b2bfc5bb36e79a1d007a7ba9f3f5ea
  void BitmapTexture::createTexture()
  {
      ASSERT(!m_id);
-@@ -177,7 +277,18 @@ void BitmapTexture::allocateTexture()
+@@ -177,7 +282,18 @@ void BitmapTexture::allocateTexture()
      createTexture();
      // EXT_texture_format_BGRA8888 mandates internalFormat == format.
      // https://registry.khronos.org/OpenGL/extensions/EXT/EXT_texture_format_BGRA8888.txt
@@ -82364,7 +82372,7 @@ index 0753897d5cd137f0fb8079594c8f60217a055fd7..28b2bfc5bb36e79a1d007a7ba9f3f5ea
  }
  
  size_t BitmapTexture::sizeInBytes() const
-@@ -186,7 +297,11 @@ size_t BitmapTexture::sizeInBytes() const
+@@ -186,7 +302,11 @@ size_t BitmapTexture::sizeInBytes() const
      if (size.isEmpty())
          return 0;
  
@@ -82376,7 +82384,7 @@ index 0753897d5cd137f0fb8079594c8f60217a055fd7..28b2bfc5bb36e79a1d007a7ba9f3f5ea
      return CheckedUint32(size.height()) * bytesPerRow;
  }
  
-@@ -219,7 +334,13 @@ bool BitmapTexture::allocateTextureFromMemoryMappedGPUBuffer()
+@@ -219,7 +339,13 @@ bool BitmapTexture::allocateTextureFromMemoryMappedGPUBuffer()
  BitmapTexture::BitmapTexture(EGLImage image, const IntSize& size, OptionSet<Flags> flags)
      : m_flags(flags)
      , m_size(size)
@@ -82390,7 +82398,7 @@ index 0753897d5cd137f0fb8079594c8f60217a055fd7..28b2bfc5bb36e79a1d007a7ba9f3f5ea
      determineRenderTargetAndBinding();
  
      GLint boundTexture = 0;
-@@ -232,20 +353,69 @@ BitmapTexture::BitmapTexture(EGLImage image, const IntSize& size, OptionSet<Flag
+@@ -232,20 +358,69 @@ BitmapTexture::BitmapTexture(EGLImage image, const IntSize& size, OptionSet<Flag
  }
  #endif
  
@@ -82464,7 +82472,7 @@ index 0753897d5cd137f0fb8079594c8f60217a055fd7..28b2bfc5bb36e79a1d007a7ba9f3f5ea
  {
  #if USE(GBM)
      // We don't support switching from dmabuf backing to regular textures -- there is no use-case for that scenario.
-@@ -273,9 +443,19 @@ void BitmapTexture::reset(const IntSize& size, OptionSet<Flags> flags)
+@@ -273,9 +448,19 @@ void BitmapTexture::reset(const IntSize& size, OptionSet<Flags> flags)
      m_clipStack = { };
  #endif
  
@@ -82484,7 +82492,7 @@ index 0753897d5cd137f0fb8079594c8f60217a055fd7..28b2bfc5bb36e79a1d007a7ba9f3f5ea
  
      determineRenderTargetAndBinding();
  
-@@ -301,15 +481,28 @@ void BitmapTexture::reset(const IntSize& size, OptionSet<Flags> flags)
+@@ -301,15 +486,28 @@ void BitmapTexture::reset(const IntSize& size, OptionSet<Flags> flags)
  #endif
  
      glBindTexture(m_renderTarget, m_id);
@@ -82514,7 +82522,7 @@ index 0753897d5cd137f0fb8079594c8f60217a055fd7..28b2bfc5bb36e79a1d007a7ba9f3f5ea
          ASSERT(targetRect.location().isZero());
          m_pixelFormat = pixelFormat;
      }
-@@ -328,7 +521,12 @@ void BitmapTexture::updateContents(const void* srcData, const IntRect& targetRec
+@@ -328,13 +526,21 @@ void BitmapTexture::updateContents(const void* srcData, const IntRect& targetRec
      }
  #endif
  
@@ -82527,7 +82535,16 @@ index 0753897d5cd137f0fb8079594c8f60217a055fd7..28b2bfc5bb36e79a1d007a7ba9f3f5ea
      auto data = static_cast<const uint8_t*>(srcData);
      Vector<uint8_t> temporaryData;
      IntPoint adjustedSourceOffset = sourceOffset;
-@@ -367,7 +565,16 @@ void BitmapTexture::updateContents(const void* srcData, const IntRect& targetRec
+ 
+     // Texture upload requires subimage buffer if driver doesn't support subimage and we don't have full image upload.
+     bool supportsUnpackSubimage = GLContext::current()->glExtensions().EXT_unpack_subimage;
++#if USE(SUMMIT)
++    supportsUnpackSubimage = supportsUnpackSubimage && TextureUploadSummit::canSetRowLength(bytesPerLine, bytesPerPixel);
++#endif
+     bool requireSubImageBuffer = !supportsUnpackSubimage
+         && !(bytesPerLine == static_cast<int>(targetRect.width() * bytesPerPixel) && adjustedSourceOffset == IntPoint::zero());
+ 
+@@ -367,7 +573,30 @@ void BitmapTexture::updateContents(const void* srcData, const IntRect& targetRec
          glPixelStorei(GL_UNPACK_SKIP_PIXELS, adjustedSourceOffset.x());
      }
  
@@ -82536,7 +82553,21 @@ index 0753897d5cd137f0fb8079594c8f60217a055fd7..28b2bfc5bb36e79a1d007a7ba9f3f5ea
 +    if (narrowPixels)
 +        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
 +#endif
++#if USE(SUMMIT)
++    auto useBands = [] {
++        static const bool enabled = [] {
++            auto* value = std::getenv("SUMMIT_TEXTURE_UPLOAD_BANDS");
++            return !value || std::strcmp(value, "0");
++        }();
++        return enabled && TextureUploadSummit::isMesaIntel(reinterpret_cast<const char*>(glGetString(GL_RENDERER)));
++    };
++    auto stride = requireSubImageBuffer ? static_cast<size_t>(targetRect.width()) * bytesPerPixel : static_cast<size_t>(bytesPerLine);
++    TextureUploadSummit::uploadRows(targetRect.width(), targetRect.height(), bytesPerPixel, stride, useBands, [&](int y, int rows, size_t offset) {
++        glTexSubImage2D(m_renderTarget, 0, targetRect.x(), targetRect.y() + y, targetRect.width(), rows, textureFormat(), s_pixelDataType, offset ? data + offset : data);
++    });
++#else
      glTexSubImage2D(m_renderTarget, 0, targetRect.x(), targetRect.y(), targetRect.width(), targetRect.height(), textureFormat(), s_pixelDataType, data);
++#endif
 +#if PLATFORM(HAIKU)
 +    if (narrowPixels)
 +        glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
@@ -82544,7 +82575,7 @@ index 0753897d5cd137f0fb8079594c8f60217a055fd7..28b2bfc5bb36e79a1d007a7ba9f3f5ea
  
      if (supportsUnpackSubimage) {
          glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
-@@ -394,6 +601,57 @@ void BitmapTexture::updateContents(NativeImage* frameImage, const IntRect& targe
+@@ -394,6 +623,57 @@ void BitmapTexture::updateContents(NativeImage* frameImage, const IntRect& targe
      SkPixmap pixmap;
      if (surface->peekPixels(&pixmap))
          updateContents(pixmap.addr(), targetRect, offset, pixmap.rowBytes(), PixelFormat::BGRA8);
@@ -82602,7 +82633,7 @@ index 0753897d5cd137f0fb8079594c8f60217a055fd7..28b2bfc5bb36e79a1d007a7ba9f3f5ea
  #else
      UNUSED_PARAM(targetRect);
      UNUSED_PARAM(offset);
-@@ -476,6 +734,20 @@ void BitmapTexture::copyFromExternalTexture(GLuint sourceTextureID, const IntRec
+@@ -476,6 +756,20 @@ void BitmapTexture::copyFromExternalTexture(GLuint sourceTextureID, const IntRec
      glDeleteFramebuffers(1, &copyFbo);
  }
  
@@ -82623,7 +82654,7 @@ index 0753897d5cd137f0fb8079594c8f60217a055fd7..28b2bfc5bb36e79a1d007a7ba9f3f5ea
  #if USE(TEXTURE_MAPPER)
  void BitmapTexture::swapTexture(BitmapTexture& other)
  {
-@@ -486,6 +758,9 @@ void BitmapTexture::swapTexture(BitmapTexture& other)
+@@ -486,6 +780,9 @@ void BitmapTexture::swapTexture(BitmapTexture& other)
  #endif
      std::swap(m_flags, other.m_flags);
      std::swap(m_id, other.m_id);
@@ -82633,7 +82664,7 @@ index 0753897d5cd137f0fb8079594c8f60217a055fd7..28b2bfc5bb36e79a1d007a7ba9f3f5ea
  
      determineRenderTargetAndBinding();
      other.determineRenderTargetAndBinding();
-@@ -503,11 +778,26 @@ void BitmapTexture::initializeStencil()
+@@ -503,11 +800,26 @@ void BitmapTexture::initializeStencil()
  
      glGenRenderbuffers(1, &m_stencilBufferObject);
      glBindRenderbuffer(GL_RENDERBUFFER, m_stencilBufferObject);
@@ -87636,6 +87667,61 @@ index cca6166f72a4d59ca4587d57852e8fc40b0c3a59..080e8c12ae201468f6e36ea0aea073e3
  
      virtual ~PlatformDisplaySurfaceless();
  private:
+diff --git a/Source/WebCore/platform/graphics/egl/TextureUploadSummit.h b/Source/WebCore/platform/graphics/egl/TextureUploadSummit.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..2cc4825a759202f8782717a94968c28e8d167b67
+--- /dev/null
++++ b/Source/WebCore/platform/graphics/egl/TextureUploadSummit.h
+@@ -0,0 +1,49 @@
++/*
++ * Copyright (C) 2026 air/OS contributors.
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++#pragma once
++
++#if USE(SUMMIT)
++
++#include <algorithm>
++#include <cstddef>
++#include <cstdint>
++#include <string_view>
++
++namespace WebCore::TextureUploadSummit {
++
++// GL_UNPACK_ROW_LENGTH counts pixels. A decoder can supply a row of
++// two-byte NV12 samples with an odd byte stride. Pack such rows first.
++constexpr bool canSetRowLength(int stride, unsigned bytesPerPixel)
++{
++    return bytesPerPixel && stride >= 0 && !(static_cast<unsigned>(stride) % bytesPerPixel);
++}
++
++constexpr bool isMesaIntel(const char* renderer)
++{
++    return renderer && std::string_view(renderer).starts_with("Mesa Intel(R)");
++}
++
++// On Mesa's Intel driver a subimage just above 512 KiB through 1 MiB
++// takes several times as much CPU as the same rows uploaded in two
++// calls. Larger transfers are fast again. Check the driver only inside
++// that interval. The source may be wider than the destination rectangle.
++template<typename UseBands, typename Upload>
++inline void uploadRows(int width, int height, unsigned bytesPerPixel, size_t stride, UseBands&& useBands, Upload&& upload)
++{
++    constexpr size_t limit = 512 * 1024;
++    uint64_t rowBytes = static_cast<uint64_t>(width) * bytesPerPixel;
++    if (width <= 0 || height < 2 || rowBytes > limit || rowBytes * height <= limit || rowBytes * height > 2 * limit || !useBands()) {
++        upload(0, height, 0);
++        return;
++    }
++    int maximumRows = static_cast<int>(limit / rowBytes);
++    for (int y = 0; y < height; y += maximumRows)
++        upload(y, std::min(maximumRows, height - y), stride * y);
++}
++
++} // namespace WebCore::TextureUploadSummit
++
++#endif // USE(SUMMIT)
 diff --git a/Source/WebCore/platform/graphics/glib/IconGLib.cpp b/Source/WebCore/platform/graphics/glib/IconGLib.cpp
 index d4763f18ecfcb1aaa2818603a9ed1b429e1a39c9..5d251d1b5ec76d27fe8eb16afbc28b19b745865d 100644
 --- a/Source/WebCore/platform/graphics/glib/IconGLib.cpp

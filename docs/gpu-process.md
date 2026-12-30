@@ -1908,10 +1908,10 @@ are the same as with the switch off.
   picture lets both processes give it up.
 - The GPU process maps it read-only. From the web process it takes only the
   size (8192 at most on a side), format, colour matrix, sample range and
-  where a picture starts. It
-  works out the planes and rows itself and checks them against the memory it
-  mapped; a picture that does not fit ends the web process. It uploads before
-  it answers and keeps no pointer into the memory.
+  where a picture starts. It works out the planes and rows itself and
+  checks them against the mapped memory. A picture that does not fit
+  ends the web process. It uploads before replying and keeps no pointer
+  into the memory.
 - A frame that finds no shared memory counts as a lost compositor, and the
   page is sent again.
 
@@ -1979,6 +1979,51 @@ the local Iris compositor were identical on the Detachable (nine sources,
 three transforms, Iris and Zink). After
 ending the GPU process with a clip paused or generated frames playing,
 the four tested pictures returned unchanged in the original web process.
+
+**Uploading the planes.** GL counts unpack row length in pixels. NV12
+stores two bytes per chroma sample, so a stride of 643 bytes cannot be
+expressed that way. Summit packs rows with these strides before uploading
+them. It still sends representable strides directly. On the Detachable,
+a test build added one byte to each NV12 chroma row. All 96 remote
+captures matched local compositing, including the mirrored and rotated
+pictures. Six GPU process exits also left the displayed picture unchanged.
+
+On Mesa Intel, a texture update larger than 512 KiB and no larger than
+1 MiB took considerably more CPU than the same transfer in two calls.
+The effect was present for one, two and four bytes per pixel. A 720p
+luma plane and a 1080p interleaved chroma plane are both in this interval.
+Larger transfers, including the 4K planes, were already fast. Summit
+splits just the affected uploads into whole rows of at most 512 KiB per
+call. Set `SUMMIT_TEXTURE_UPLOAD_BANDS=0` to compare. The decision uses
+the current GL renderer, so Zink on the same Intel card keeps one call.
+
+On the Detachable with Mesa 25.3.6, the mean of the 40 affected native
+tests fell from 440 to 67 µs of CPU time and from 1,141 to 731 µs elapsed
+per upload. A separate readback check with padded and tightly packed
+sources gave the same bytes on both drivers for 288 images each.
+
+The following measurements used the remote compositor with Iris and
+generated 30 fps frames. Use `?grid&even`, `?grid&1080p` and `?grid&2160p`
+with the fixture above, each with and without `&nv12`. Each entry is the
+median of four runs of four seconds, alternating the order. CPU is the
+GPU process alone as a percentage of one core. The page creates video
+frames from JavaScript and its CPU use varied by several points even
+on Zink.
+
+| Picture | Format | One upload per plane | Split where applicable |
+| --- | --- | ---: | ---: |
+| 1280 × 720 | I420 | 4.68 | 2.25 |
+| 1280 × 720 | NV12 | 4.59 | 2.23 |
+| 1920 × 1080 | I420 | 2.62 | 2.63 |
+| 1920 × 1080 | NV12 | 4.65 | 2.62 |
+| 3840 × 2160 | I420 | 6.05 | 6.03 |
+| 3840 × 2160 | NV12 | 6.64 | 6.87 |
+
+Across both drivers, the 96 runs delivered 11,389 video frame callbacks.
+The players reported no additional dropped frames. Every sampled patch
+matched the colour grid exactly. The 4K frames played at about 29 fps.
+On the same build the moving tile and scrolling tests still ran at
+about 60 fps. The eight paired scroll captures were identical.
 
 **Checking the decoded format.** For a clip, add
 `--require-video-decoder VA-API --require-video-format NV12` to both
