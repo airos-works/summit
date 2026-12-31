@@ -1,5 +1,30 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 31 December 2026 — Measuring items in nested grids
+
+The Modern's product cards center each title inside several grids with
+`grid-template-columns: minmax(0, 1fr)`. A carousel's scrollability check
+forced layout as soon as the cards appeared. Each grid asked repeatedly
+for its children's minimum and maximum width contributions. WebKit
+computes both together, but clearing the temporary grid area also clears
+the renderer's cached widths. Each request repeated the work below it.
+
+Summit keeps the pair for each item across the two intrinsic column
+sizing passes of one grid. The cache expires when the grid's intrinsic
+width calculation returns. Items with an imposed or definite block size
+and grids that require row sizing still use the original measurement path.
+
+In an air/OS x86_64 VM, the [three-card regression test](../tests/engine/web/nested-grid-intrinsic-widths.html)
+took 27.38 seconds on the released engine and 0.35 seconds with the fix.
+It checks text changes, wrapping, size constraints and aspect ratio.
+On the [Metsa Sideboard page](https://themodern.com.au/products/metsa-sideboard),
+showing the ten recommendations after hiding them and flushing layout
+took 36.32 seconds before and 238 and 246 ms in two runs after. The
+section measured 1121 × 515 CSS pixels in all three runs. These timings
+exclude fetching the cards. A comparison of 572 CSS Grid testharness
+pages in the VM found identical results for all 8,965 subtests, including
+67 existing failures.
+
 ## 30 December 2026 — Creating elements and JavaScript wrappers
 
 A profile of repeated `createElement("div")` calls put 20% of main-thread

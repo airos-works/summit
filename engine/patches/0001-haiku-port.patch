@@ -57143,7 +57143,7 @@ index 04ad398a4c080fcb75e1acf85fd2c8d58216f5fb..2e9664d68bd2bcb3473acb170f2f66b8
  
      // 3. "Update the tracks' affected sizes by adding in the planned increase [...] (If the affected
 diff --git a/Source/WebCore/layout/formattingContexts/grid/GridFormattingContext.cpp b/Source/WebCore/layout/formattingContexts/grid/GridFormattingContext.cpp
-index 7bbe105dd5887fae6f29465b28f29223a6351e5f..da1309f92d4b5bf03f5515b4d1f26c5c41267b5e 100644
+index 7bbe105dd5887fae6f29465b28f29223a6351e5f..2f5856970d2522da535d032eec61e84a31d3f28b 100644
 --- a/Source/WebCore/layout/formattingContexts/grid/GridFormattingContext.cpp
 +++ b/Source/WebCore/layout/formattingContexts/grid/GridFormattingContext.cpp
 @@ -34,6 +34,11 @@
@@ -57308,6 +57308,20 @@ index 7bbe105dd5887fae6f29465b28f29223a6351e5f..da1309f92d4b5bf03f5515b4d1f26c5c
  
      auto baselines = computeGridContainerBaselines(placedGridItems, gridItemRects);
  
+@@ -666,6 +764,13 @@ GridFormattingContext::IntrinsicWidths GridFormattingContext::computeIntrinsicWi
+         { AxisConstraint::minContent(), AxisConstraint::minContent() });
+ 
+     auto intrinsicWidthSizingPath = classifyIntrinsicWidthSizingPath(logicalGridItems);
++#if USE(SUMMIT)
++    // Both intrinsic constraints query the same item contributions repeatedly.
++    // Recomputing them at every level makes nested grids exponentially expensive.
++    // Only share them when no row sizing or item layout intervenes.
++    IntegrationUtils::GridItemContributionCache contributions;
++    auto contributionScope = integrationUtils().cacheGridItemContributionsForScope(intrinsicWidthSizingPath == IntrinsicWidthSizingPath::ColumnsOnly ? &contributions : nullptr);
++#endif
+     auto columnSizesForConstraint = [&](AxisConstraint intrinsicConstraint) -> TrackSizes {
+         GridLayoutConstraints layoutConstraints {
+             .inlineAxis = intrinsicConstraint,
 diff --git a/Source/WebCore/layout/formattingContexts/grid/GridItemSizingFunctions.cpp b/Source/WebCore/layout/formattingContexts/grid/GridItemSizingFunctions.cpp
 index b2f13d239d2a9993552115328f5c642d78611e65..8846d5693500fea80dd60dddc52d5326411cbc28 100644
 --- a/Source/WebCore/layout/formattingContexts/grid/GridItemSizingFunctions.cpp
@@ -57921,7 +57935,7 @@ index a48f0aaf911169fcb544d3b9127c5bc14d4c6aab..87a8e509da778edc3ac4e23d59322dac
  
      renderer.layoutIfNeeded();
 diff --git a/Source/WebCore/layout/integration/LayoutIntegrationUtils.cpp b/Source/WebCore/layout/integration/LayoutIntegrationUtils.cpp
-index bb776f23130053632df0318eb6ba26c5ce98d03b..b714d437f3a175c76266eedf69133fb1d06eda04 100644
+index bb776f23130053632df0318eb6ba26c5ce98d03b..2009ddb2edd96d6f16ba95d92c070c2f13ee3071 100644
 --- a/Source/WebCore/layout/integration/LayoutIntegrationUtils.cpp
 +++ b/Source/WebCore/layout/integration/LayoutIntegrationUtils.cpp
 @@ -34,6 +34,18 @@
@@ -58003,6 +58017,85 @@ index bb776f23130053632df0318eb6ba26c5ce98d03b..b714d437f3a175c76266eedf69133fb1
 +        return height;
      }
      }
+ 
+@@ -206,16 +260,42 @@ LayoutUnit IntegrationUtils::maxContentContributionHeightForGridItem(const Eleme
+     return blockSizeForGridItem(m_globalLayoutState, box, gridAreaInlineSize, LayoutIntegration::LogicalHeightType::MaxContentContribution);
+ }
+ 
++#if USE(SUMMIT)
++IntegrationUtils::GridItemContributions IntegrationUtils::unconstrainedGridItemContributions(const ElementBox& box) const
++{
++    return m_gridItemContributionCache->ensure(&box, [&] {
++        // RenderBox computes both contributions together. Read them before clearing
++        // the temporary grid area, which invalidates the renderer's width cache.
++        CheckedRef renderer = downcast<RenderBox>(*box.rendererForIntegration());
++        renderer->setGridAreaContentLogicalWidth(0_lu);
++        renderer->invalidateContentLogicalWidths(MarkingBehavior::OnlyThis);
++        auto minimum = m_globalLayoutState->logicalWidthWithFormattingContextForBox(box, LayoutIntegration::LogicalWidthType::MinContentContribution);
++        auto maximum = m_globalLayoutState->logicalWidthWithFormattingContextForBox(box, LayoutIntegration::LogicalWidthType::MaxContentContribution);
++        renderer->clearGridAreaContentSize();
++        renderer->invalidateContentLogicalWidths(MarkingBehavior::OnlyThis);
++        return GridItemContributions { minimum, maximum };
++    }).iterator->value;
++}
++#endif
++
+ // The inline contributions are measured while sizing the columns, so the grid area inline size is not known yet.
+ LayoutUnit IntegrationUtils::minContentContributionWidthForGridItem(const ElementBox& box, std::optional<LayoutUnit> definiteGridAreaBlockSize, std::optional<LayoutUnit> overridingBorderBoxLogicalHeight) const
+ {
+     ASSERT(box.isGridItem());
++#if USE(SUMMIT)
++    if (m_gridItemContributionCache && !definiteGridAreaBlockSize && !overridingBorderBoxLogicalHeight)
++        return unconstrainedGridItemContributions(box).first;
++#endif
+     return inlineWidthForGridItemWithGridArea(m_globalLayoutState, box, LayoutIntegration::LogicalWidthType::MinContentContribution, { }, definiteGridAreaBlockSize, overridingBorderBoxLogicalHeight);
+ }
+ 
+ LayoutUnit IntegrationUtils::maxContentContributionWidthForGridItem(const ElementBox& box, std::optional<LayoutUnit> definiteGridAreaBlockSize, std::optional<LayoutUnit> overridingBorderBoxLogicalHeight) const
+ {
+     ASSERT(box.isGridItem());
++#if USE(SUMMIT)
++    if (m_gridItemContributionCache && !definiteGridAreaBlockSize && !overridingBorderBoxLogicalHeight)
++        return unconstrainedGridItemContributions(box).second;
++#endif
+     return inlineWidthForGridItemWithGridArea(m_globalLayoutState, box, LayoutIntegration::LogicalWidthType::MaxContentContribution, { }, definiteGridAreaBlockSize, overridingBorderBoxLogicalHeight);
+ }
+ 
+diff --git a/Source/WebCore/layout/integration/LayoutIntegrationUtils.h b/Source/WebCore/layout/integration/LayoutIntegrationUtils.h
+index 0b77b222f502dcacb1d1294f49e59284c5009f06..c557045d274d3f871bea1d6c96311b1783e3b091 100644
+--- a/Source/WebCore/layout/integration/LayoutIntegrationUtils.h
++++ b/Source/WebCore/layout/integration/LayoutIntegrationUtils.h
+@@ -32,6 +32,10 @@
+ 
+ #include <optional>
+ #include <wtf/CheckedRef.h>
++#if USE(SUMMIT)
++#include <wtf/HashMap.h>
++#include <wtf/SetForScope.h>
++#endif
+ 
+ namespace WebCore::Layout {
+ 
+@@ -69,7 +73,20 @@ public:
+     static RenderBlockFlow::MarginInfo toMarginInfo(const Layout::BlockLayoutState::MarginState&);
+     NODELETE static std::pair<LayoutRect, LayoutRect> toMarginAndBorderBoxVisualRect(const BoxGeometry& logicalGeometry, const LayoutSize& containerSize, WritingMode);
+ 
++#if USE(SUMMIT)
++    using GridItemContributions = std::pair<LayoutUnit, LayoutUnit>;
++    using GridItemContributionCache = HashMap<const ElementBox*, GridItemContributions>;
++    [[nodiscard]] auto cacheGridItemContributionsForScope(GridItemContributionCache* cache) const
++    {
++        return SetForScope { m_gridItemContributionCache, cache };
++    }
++#endif
++
+ private:
++#if USE(SUMMIT)
++    GridItemContributions unconstrainedGridItemContributions(const ElementBox&) const;
++    mutable GridItemContributionCache* m_gridItemContributionCache { nullptr };
++#endif
+     const CheckedRef<const LayoutState> m_globalLayoutState;
+ };
  
 diff --git a/Source/WebCore/layout/integration/flex/FlexIntegrationUtils.cpp b/Source/WebCore/layout/integration/flex/FlexIntegrationUtils.cpp
 index 45d174f8dc4179fd3cd4f37b3d53d04e35404193..e2ee993830a7a6442c8636b209050fde5351d836 100644
