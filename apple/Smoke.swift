@@ -1260,7 +1260,11 @@ extension Browser {
                 let result = 0;
                 with ({}) { [result] = [7]; }
                 const sorted = new Uint16Array([8, 7, 2]).toSorted();
+                for (const language of [undefined, 'en-AU', 'fr-FR', 'en-US-u-ca-gregory-co-phonebk-nu-latn']) {
+                    if (!new Intl.NumberFormat(language).format(1234.56)) return false;
+                }
                 return result === 7 && sorted[0] === 2 && Intl.getCanonicalLocales('iw-IL')[0] === 'he-IL'
+                    && Intl.getCanonicalLocales('sh')[0] === 'sr-Latn'
                     && typeof new Intl.DateTimeFormat('zh-u-ca-chinese').format(0) === 'string';
             })()
             """)

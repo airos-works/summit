@@ -233,7 +233,26 @@ diff --git a/Source/JavaScriptCore/runtime/JSGenericTypedArrayViewPrototypeFunct
 diff --git a/Source/JavaScriptCore/runtime/IntlLocaleCanonicalizer.cpp b/Source/JavaScriptCore/runtime/IntlLocaleCanonicalizer.cpp
 --- a/Source/JavaScriptCore/runtime/IntlLocaleCanonicalizer.cpp
 +++ b/Source/JavaScriptCore/runtime/IntlLocaleCanonicalizer.cpp
-@@ -13,6 +13,8 @@
+@@ -2,24 +2,31 @@
+ 
+ #if USE(SUMMIT)
+ 
+-// ICU only exposes CLDR alias replacement via its C++ Locale API. Keep
+-// these headers out of the unified sources and WebKit's prefix header.
+-#undef U_SHOW_CPLUSPLUS_API
+-#define U_SHOW_CPLUSPLUS_API 1
+-#undef U_SHOW_CPLUSPLUS_HEADER_API
+-#define U_SHOW_CPLUSPLUS_HEADER_API 1
+-#include <unicode/locid.h>
++// WebKit's vendored ICU headers and the system ICU can have different
++// Locale layouts. Keep construction and field access inside libicucore.
++#include <unicode/uloc.h>
+ #include <wtf/Vector.h>
++#include <wtf/unicode/icu/ICUHelpers.h>
++
++#if !USE(APPLE_INTERNAL_SDK)
++U_CAPI int32_t U_EXPORT2 ualoc_canonicalForm(const char*, char*, int32_t, UErrorCode*) __attribute__((weak_import));
++#endif
  
  namespace JSC {
  
@@ -241,7 +260,22 @@ diff --git a/Source/JavaScriptCore/runtime/IntlLocaleCanonicalizer.cpp b/Source/
 +
  std::optional<Vector<char, 32>> canonicalizeLocaleIDWithAliases(const char* localeID)
  {
-     auto canonical = icu::Locale::createCanonical(localeID);
+-    auto canonical = icu::Locale::createCanonical(localeID);
+-    if (canonical.isBogus())
++#if !USE(APPLE_INTERNAL_SDK)
++    // The caller falls back to uloc_canonicalize on older systems.
++    if (!ualoc_canonicalForm)
+         return std::nullopt;
+-    auto name = std::string_view { canonical.getName() };
+-    return Vector<char, 32> { std::span { name } };
++#endif
++    Vector<char, 32> name;
++    if (U_FAILURE(callBufferProducingFunction(ualoc_canonicalForm, localeID, name)))
++        return std::nullopt;
++    return name;
+ }
+ 
+ } // namespace JSC
 diff --git a/Source/WebCore/Modules/push-api/PushCrypto.cpp b/Source/WebCore/Modules/push-api/PushCrypto.cpp
 --- a/Source/WebCore/Modules/push-api/PushCrypto.cpp
 +++ b/Source/WebCore/Modules/push-api/PushCrypto.cpp
