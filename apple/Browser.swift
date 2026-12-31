@@ -196,6 +196,7 @@ final class Browser: NSObject, ObservableObject {
 
     func detach() {
         guard profile.browsers.contains(self) else { return }
+        recentClose = nil
         #if os(macOS)
         nativeWindow = nil
         requestWindow = nil
@@ -350,6 +351,7 @@ final class Browser: NSObject, ObservableObject {
     @Published var unloading: Tab?
 
     fileprivate func reconcilePins(_ ids: Set<String>) {
+        if let batch = recentClose, batch.pins != tabs.filter({ !$0.pinID.isEmpty }).numbers { recentClose = nil }
         for item in tabs where !item.pinID.isEmpty && !ids.contains(item.pinID) { item.pinID = "" }
         syncStrip()
         applyOrder()
@@ -430,6 +432,7 @@ final class Browser: NSObject, ObservableObject {
         // Deleting a space moves its tabs. Keep the original container
         // attached through navigation, reopening and session restore.
         for window in profile.browsers {
+            window.recentClose = nil
             for tab in window.tabs { tab.space = core.resolvedSpace(tab.space) }
             window.objectWillChange.send()
         }
@@ -438,6 +441,7 @@ final class Browser: NSObject, ObservableObject {
     }
 
     private var closed: [SummitPage] = []
+    @Published var recentClose: ClosedTabs?
     var canReopen: Bool { !privateWindow && !closed.isEmpty }
     private var bundled: [WKContentRuleList] = []
     private var rules: [WKContentRuleList] {
@@ -715,6 +719,7 @@ final class Browser: NSObject, ObservableObject {
 
     func close(_ tab: Tab, saveAfter: Bool = true) {
         guard let index = tabs.firstIndex(where: { $0 === tab }) else { return }
+        if recentClose != nil { recentClose = nil }
         if !tab.hidden, let page = tab.page, !SummitCore.isSyncAuthorization(page.address) {
             closed = Array(([page] + closed).prefix(20))
         }
@@ -751,11 +756,62 @@ final class Browser: NSObject, ObservableObject {
 
     func reopen() {
         guard canReopen, let page = closed.first else { return }
+        recentClose = nil
         closed.removeFirst()
         let tab = newTab(reopening: page)
         tab.tabName = page.tabName
         tab.tabIcon = page.tabIcon
         tab.open(page.address)
+    }
+
+    // Keep one short-lived undo separate from Reopen Closed Tab. Restoring
+    // the old list also recovers entries pushed out by a large batch.
+    func closeTogether(_ targets: [Tab], keeping anchor: Tab? = nil) {
+        guard !targets.isEmpty, targets.allSatisfy({ tabs.contains($0) }) else { return }
+        let saved = targets.compactMap { $0.forCloseUndo() }
+        let before = saved.isEmpty ? nil : layout.arrangementSnapshot()
+        let selection = active.number
+        let prior = closed
+        let original = Set(tabs)
+        if let anchor, targets.contains(active) { select(anchor) }
+        for tab in targets.reversed() { close(tab, saveAfter: false) }
+        save()
+        guard let before, let first = saved.first else { return }
+        let batch = ClosedTabs(tabs: saved, space: first.space, selected: selection, previous: prior,
+                               placeholder: original.contains(active) ? nil : active.number,
+                               pins: tabs.filter { !$0.pinID.isEmpty }.numbers,
+                               arrangement: before, version: layout.arrangementVersion)
+        recentClose = batch
+        let id = batch.id
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(20))
+            if self?.recentClose?.id == id { self?.recentClose = nil }
+        }
+    }
+
+    var undoableClose: ClosedTabs? {
+        guard let batch = recentClose, !active.hidden, active.space == batch.space,
+              batch.version == layout.arrangementVersion,
+              batch.pins == tabs.filter({ !$0.pinID.isEmpty }).numbers else { return nil }
+        return batch
+    }
+
+    func undoClose(_ id: UUID) {
+        guard let batch = undoableClose, id == batch.id,
+              batch.tabs.allSatisfy({ tabByID($0.number) == nil }) else { return }
+        recentClose = nil
+        closed = batch.previous
+        let placeholder = batch.placeholder.flatMap(tabByID)
+        tabs += batch.tabs
+        layout.restoreArrangement(batch.arrangement)
+        let byID = Dictionary(uniqueKeysWithValues: tabs.map { ($0.number, $0) })
+        tabs = layout.order.compactMap { byID[$0.int64Value] }
+        if #available(macOS 15.4, iOS 18.4, *) {
+            for item in batch.tabs { extensions.controller.didOpenTab(item) }
+        }
+        select(tabByID(batch.selected) ?? active)
+        if let placeholder, placeholder !== active, placeholder.address.isEmpty,
+           placeholder.existingView == nil, placeholder.pendingLoad == nil { close(placeholder) }
     }
 
     // Number keys and tab cycling follow the strip, passing over tabs
@@ -803,6 +859,7 @@ final class Browser: NSObject, ObservableObject {
             window.cards.clear(window)
             #endif
             window.closed.removeAll()
+            window.recentClose = nil
             for tab in window.tabs { tab.forgetSuspendedHistory() }
             window.layout.clearChanges()
         }
@@ -812,6 +869,7 @@ final class Browser: NSObject, ObservableObject {
 
     func clearSiteData() async {
         for window in profile.browsers {
+            window.recentClose = nil
             for tab in window.tabs { tab.forgetSuspendedHistory() }
         }
         for store in await profile.storesForClearing() {

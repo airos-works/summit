@@ -50,12 +50,25 @@ CGRect Bounds(TileRect r) { return CGRectMake(r.left, r.top, r.Width(), r.Height
 
 @implementation SummitTabLayout {
     WindowTabs _model;
+    uint64_t _arrangementVersion;
     ChangeStack<WindowTabs> _changes;
     RecentTabCycle<int64_t> _cycle;
     OpenerReturn _opener;
 }
 
 - (WindowTabs&)model { return _model; }
+- (uint64_t)arrangementVersion { return _arrangementVersion; }
+- (SummitTabLayout *)arrangementSnapshot
+{
+    auto snapshot = [SummitTabLayout new];
+    snapshot->_model = _model;
+    return snapshot;
+}
+- (void)restoreArrangement:(SummitTabLayout *)snapshot
+{
+    ++_arrangementVersion;
+    _model.RestoreArrangement(snapshot->_model);
+}
 + (int64_t)nextID { return TabStrip::NewGroupID(); }
 
 - (void)sync:(NSArray<NSNumber *> *)tabs pins:(NSArray<NSNumber *> *)pins
@@ -88,19 +101,25 @@ CGRect Bounds(TileRect r) { return CGRectMake(r.left, r.top, r.Width(), r.Height
 - (NSString *)redoName { return @(_changes.RedoName().c_str()); }
 - (void)noteChange:(NSString *)name
 {
+    ++_arrangementVersion;
     using namespace std::chrono;
     _changes.Changed(_model, name.UTF8String, duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
 }
 - (void)restoreChange:(BOOL)redo
 {
     auto target = redo ? _changes.Redo(_model) : _changes.Undo(_model);
-    if (target) _model.RestoreArrangement(std::move(*target));
+    if (target) {
+        ++_arrangementVersion;
+        _model.RestoreArrangement(std::move(*target));
+    }
 }
-- (void)clearChanges { _changes.Clear(); }
+- (void)clearChanges { ++_arrangementVersion; _changes.Clear(); }
 - (BOOL)transfer:(NSArray<NSNumber *> *)numbers to:(SummitTabLayout *)destination
     unpin:(NSArray<NSNumber *> *)unpin keepGroups:(BOOL)keepGroups
 {
     if (!_model.TransferTo(destination->_model, Numbers(numbers), Numbers(unpin), keepGroups)) return NO;
+    ++_arrangementVersion;
+    ++destination->_arrangementVersion;
     for (NSNumber *number in numbers) _opener.Forget(number.longLongValue);
     _cycle.Cancel();
     destination->_cycle.Cancel();
@@ -314,8 +333,10 @@ CGRect Bounds(TileRect r) { return CGRectMake(r.left, r.top, r.Width(), r.Height
 {
     if (auto* layout = _model.TilingOf(tab)) {
         auto gaps = TileSplitters(*layout, Area(size), kTileGap);
-        if (number < 0 && number >= -int64_t(gaps.size()))
+        if (number < 0 && number >= -int64_t(gaps.size())) {
+            ++_arrangementVersion;
             MoveTileSplitter(*layout, gaps[size_t(-number - 1)], float(position), Area(size), kTileGap, kTileMinimum);
+        }
     }
 }
 @end

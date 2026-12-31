@@ -36,6 +36,9 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)selected:(int64_t)tab;
 - (int64_t)openerAfterClosing:(int64_t)tab enabled:(BOOL)enabled NS_SWIFT_NAME(opener(afterClosing:enabled:));
 @property(nonatomic, readonly) NSArray<NSNumber *> *order;
+@property(nonatomic, readonly) uint64_t arrangementVersion;
+- (SummitTabLayout *)arrangementSnapshot;
+- (void)restoreArrangement:(SummitTabLayout *)snapshot;
 @property(nonatomic, readonly) NSString *undoName;
 @property(nonatomic, readonly) NSString *redoName;
 - (void)noteChange:(NSString *)name;

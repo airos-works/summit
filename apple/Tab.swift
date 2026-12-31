@@ -174,11 +174,33 @@ final class Tab: NSObject, ObservableObject, Identifiable {
     var unloaded: Bool { restored != nil }
     func forgetSuspendedHistory() { suspendedHistory = nil }
 
-    func unload(_ page: SummitPage) {
+    private func historyForRestore(_ page: SummitPage) -> Any? {
+        if unloaded { return suspendedHistory }
         if let web = existingView, web.backForwardList.currentItem?.url.absoluteString == page.address,
            !reader && !postPage && failure == nil {
-            suspendedHistory = web.interactionState
+            return web.interactionState
         }
+        return nil
+    }
+
+    // A new, unloaded tab retains neither the old view nor its pending work.
+    func forCloseUndo() -> Tab? {
+        guard let browser, !hidden, pinID.isEmpty, !SummitCore.isSyncAuthorization(address) else { return nil }
+        let saved = page
+        guard saved != nil || address.isEmpty else { return nil }
+        let copy = Tab(browser, restored: saved)
+        copy.number = number
+        copy.space = space
+        copy.container = container
+        copy.tabName = tabName
+        copy.tabIcon = tabIcon
+        copy.desktop = desktop
+        if let saved { copy.suspendedHistory = historyForRestore(saved) }
+        return copy
+    }
+
+    func unload(_ page: SummitPage) {
+        suspendedHistory = historyForRestore(page)
         dispose()
         document = UUID()
         original = nil

@@ -81,6 +81,7 @@ struct BrowserView: View {
     @Environment(\.scenePhase) private var phase
     var body: some View {
         Chrome(browser: browser, tab: browser.active)
+            .overlay(alignment: .bottom) { CloseNotice(browser: browser) }
             #if os(macOS)
             .overlayPreferenceValue(CardBounds.self) { bounds in
                 CardOverlay(browser: browser, cards: browser.cards, bounds: bounds)
@@ -99,7 +100,7 @@ struct BrowserView: View {
                 get: { browser.closingGroup != nil }, set: { if !$0 { browser.closingGroup = nil } }),
                 presenting: browser.closingGroup) { group in
                 Button("Close \(group.count) Tabs", role: .destructive) {
-                    for item in browser.groupMembers(group.number) { browser.close(item) }
+                    browser.closeTogether(browser.groupMembers(group.number))
                 }
             }
             .sheet(item: $browser.panel) { panel in

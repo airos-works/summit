@@ -608,7 +608,7 @@ extension Browser {
         let others = TabBatch(.others, middle, batchTargets(.others, at: middle))
         let late = newTab(hidden: true, background: true)
         await applyBatch(others)
-        guard tabs == [start, middle, late], active === middle, canReopen == previouslyClosed,
+        guard tabs == [start, middle, late], active === middle, canReopen == previouslyClosed, recentClose == nil,
               core.windows.isEmpty else { throw CocoaError(.fileReadNoPermission) }
         duplicate(middle)
         guard tabs.count == 4, tabs[2] === active, active.hidden, active.address == middle.address,
@@ -721,6 +721,36 @@ extension Browser {
         guard !page.unloaded, !edited.unloaded, visible.unloaded else { throw CocoaError(.fileReadNoPermission) }
         notice = nil
         print("Memory Saver preserved a draft, visible and exempt pages, restored history and scroll, and navigated both directions")
+
+        // The edited page stays outside the close, even when its two
+        // neighbors disappear along with their group and split.
+        layout.ungroup(edited.number)
+        layoutChanged()
+        page.tabName = "One"
+        tile([page, visible], as: "side-by-side")
+        let order = tabs.numbers
+        let previouslyClosed = canReopen
+        closeTogether(groupMembers(group))
+        guard let batch = undoableClose, batch.tabs.count == 2, groupMembers(group).isEmpty,
+              tabs.contains(edited), canReopen else { throw CocoaError(.fileReadCorruptFile) }
+        let extra = newTab(background: true)
+        undoClose(batch.id)
+        guard recentClose == nil, canReopen == previouslyClosed, tabs.contains(extra),
+              tabs.filter({ $0 !== extra }).numbers == order,
+              groupMembers(group).numbers == [page, visible].numbers,
+              active.number == page.number, active !== page, active.tabName == "One",
+              paneTabs.numbers == [page, visible].numbers else { throw CocoaError(.fileReadCorruptFile) }
+        try await wait(active, 1)
+        guard active.view.canGoForward else { throw CocoaError(.fileReadUnknown) }
+        select(edited)
+        await applyBatch(TabBatch(.others, edited, groupMembers(group) + [extra]))
+        guard let second = undoableClose, tabs == [start, edited] else { throw CocoaError(.fileReadCorruptFile) }
+        undoClose(batch.id)
+        guard tabs == [start, edited] else { throw CocoaError(.fileReadCorruptFile) }
+        clearHistory()
+        undoClose(second.id)
+        guard !canReopen, recentClose == nil, tabs == [start, edited] else { throw CocoaError(.fileReadNoPermission) }
+        print("Undo restored a closed group, split, selection and history, kept a later tab and rejected stale requests")
     }
 
     private func checkBookmarks(port: UInt16) async throws {

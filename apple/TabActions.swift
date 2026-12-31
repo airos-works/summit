@@ -1,6 +1,36 @@
 import SwiftUI
 import WebKit
 
+struct ClosedTabs: Identifiable {
+    let id = UUID()
+    let tabs: [Tab]
+    let space: String
+    let selected: Int64
+    let previous: [SummitPage]
+    let placeholder: Int64?
+    let pins: [NSNumber]
+    let arrangement: SummitTabLayout
+    let version: UInt64
+}
+
+struct CloseNotice: View {
+    @ObservedObject var browser: Browser
+
+    var body: some View {
+        if let batch = browser.undoableClose {
+            HStack(spacing: 12) {
+                Text(batch.tabs.count == 1 ? "Closed 1 tab" : "Closed \(batch.tabs.count) tabs")
+                Button("Undo") { browser.undoClose(batch.id) }
+                    .accessibilityLabel("Undo Closing Tabs")
+                Button("Dismiss", systemImage: "xmark") { browser.recentClose = nil }
+                    .labelStyle(.iconOnly).buttonStyle(.plain)
+            }
+            .padding(.horizontal, 16).padding(.vertical, 10)
+            .background(.regularMaterial, in: Capsule()).padding(.bottom, 12)
+        }
+    }
+}
+
 // Keep a confirmation tied to the actual documents the user saw. A later
 // navigation or a newly opened tab must never be swept into the action.
 struct TabBatch {
@@ -99,11 +129,11 @@ extension Browser {
                 if let page = tab.page { tab.unload(page) }
             }
             objectWillChange.send()
+            save()
         } else {
-            if targets.contains(active) { select(batch.anchor) }
-            for tab in targets.reversed() { close(tab, saveAfter: false) }
+            panel = nil
+            closeTogether(targets, keeping: batch.anchor)
         }
-        save()
     }
 
     func bookmarkAllTabs() {
@@ -134,6 +164,9 @@ struct TabBatchMenu: View {
             Button("Duplicate Tabs…") { browser.askForBatch(.duplicates, at: tab) }
         }
         Button("Unload Other Tabs…") { browser.askForBatch(.unload, at: tab) }
+        if !tab.hidden, let batch = browser.undoableClose {
+            Button("Undo Closing Tabs") { browser.undoClose(batch.id) }
+        }
     }
 }
 

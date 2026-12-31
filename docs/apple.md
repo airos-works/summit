@@ -231,6 +231,15 @@ important drafts awake. **Unload Group Tabs** and **Unload Other Tabs**
 also check for edits and playback. Choosing to unload a single tab asks
 for confirmation and can discard edits.
 
+After closing a regular group, duplicates or several tabs together,
+choose **Undo** in the notice within 20 seconds. You can also choose
+**Undo Closing Tabs** in the tab menu. The last set returns to its
+positions, groups and split panes. Only visible pages load immediately.
+Back and forward history is restored when WebKit supplies it. A later
+close, reopening a tab, changing the layout or clearing history or site
+data ends this option. Private tabs and Sync authorization pages stay
+out of the undo list. Unsaved edits can still be lost.
+
 On Mac, choose **View → Vertical Tabs** (⌘⌥V). Collapse or expand the
 sidebar with ⌘⌥B. Use **Tabs → Add Tab to Group** to make a group.
 Right-click its header to nest, rename, recolor or tile it. Choose
