@@ -305,7 +305,11 @@ private struct Chrome: View {
         .onChange(of: browser.focusAddress) { _, value in if !value { editing = false } }
         #endif
         .onChange(of: editing) { _, value in
+            #if os(macOS)
+            browser.updateAddressFocus(value)
+            #else
             browser.focusAddress = value
+            #endif
             dismissedSuggestions = false
             if value { text = core.display(tab.address) }
         }
@@ -837,7 +841,11 @@ struct TabActions: View {
             Button(item.loading ? "Stop Loading" : "Reload Tab") {
                 if item.unloaded { item.activate() } else { item.reload() }
             }
-            Button("Copy Address") { browser.copyLink(.address, from: item) }
+        }
+        if !browser.selectedAddresses(at: item).isEmpty {
+            Button(browser.selection(at: item).count > 1 ? "Copy Addresses" : "Copy Address") {
+                browser.copyLink(.address, from: item)
+            }
         }
         Divider()
         #endif
@@ -902,7 +910,7 @@ struct TabChip: View {
     }
     var body: some View {
         HStack(spacing: 5) {
-            Button { browser.select(item) } label: {
+            Button { browser.clickTab(item) } label: {
                 HStack(spacing: 6) {
                     if item.tabIcon.isEmpty { Image(systemName: icon).frame(width: 16) }
                     else { Text(item.tabIcon).lineLimit(1).frame(width: 22) }
@@ -911,6 +919,7 @@ struct TabChip: View {
                 .frame(maxWidth: .infinity, minHeight: 24, alignment: collapsed ? .center : .leading)
                 .contentShape(Rectangle())
             }.accessibilityLabel(item.label)
+                .accessibilityAddTraits(browser.stripSelection(item) ? .isSelected : [])
             if !collapsed {
                 Button { browser.close(item) } label: { Image(systemName: "xmark").frame(width: 22, height: 24) }
                     .accessibilityLabel("Close \(item.label)")
@@ -920,7 +929,13 @@ struct TabChip: View {
         .foregroundStyle(selected ? .primary : .secondary)
         .padding(.horizontal, collapsed ? 3 : 8).padding(.vertical, 4)
         .frame(width: vertical ? nil : 186)
-        .background(selected ? Color.accentColor.opacity(0.16) : .clear, in: RoundedRectangle(cornerRadius: 8))
+        .background(selected ? Color.accentColor.opacity(0.20) : browser.stripSelection(item) ? Color.accentColor.opacity(0.10) : .clear,
+                    in: RoundedRectangle(cornerRadius: 8))
+        .overlay {
+            if !selected && browser.stripSelection(item) {
+                RoundedRectangle(cornerRadius: 8).strokeBorder(Color.accentColor).allowsHitTesting(false)
+            }
+        }
         .contentShape(Rectangle())
         .tabDetails(item, in: browser)
         .contextMenu { TabActions(browser: browser, item: item) }

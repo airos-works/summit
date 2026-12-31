@@ -263,10 +263,21 @@ final class Browser: NSObject, ObservableObject {
     }
     private var focusPage: Int64?
 
+    func updateAddressFocus(_ editing: Bool) {
+        // AppKit can start editing one update before SwiftUI reports it.
+        // A delayed focus notification must not undo a submitted address.
+        if editing && focusPage != nil { return }
+        if focusAddress != editing { focusAddress = editing }
+    }
+
     func focusSubmittedPage(_ tab: Tab) {
         guard focusPage == tab.number, active === tab, !focusAddress, !finding, panel == nil,
               let web = tab.existingView, let window = web.window, window === nativeWindow else { return }
         if window.makeFirstResponder(web) { focusPage = nil }
+    }
+
+    func cancelSubmittedFocus(_ tab: Tab) {
+        if focusPage == tab.number { focusPage = nil }
     }
 
     func resetChrome() {
@@ -284,6 +295,79 @@ final class Browser: NSObject, ObservableObject {
     #endif
     var layout = SummitTabLayout()
     @Published var pendingBatch: TabBatch?
+    #if os(macOS)
+    // Additional members only. The active tab is always selected.
+    @Published private(set) var highlighted = Set<Int64>()
+
+    func selection(at tab: Tab) -> [Tab] {
+        guard tabs.contains(tab) else { return [] }
+        guard !highlighted.isEmpty, tab === active || highlighted.contains(tab.number),
+              tab.space == active.space, tab.hidden == active.hidden else { return [tab] }
+        return matching(active).filter { $0 === active || highlighted.contains($0.number) }
+    }
+
+    func selectedAddresses(at tab: Tab) -> String {
+        SummitTabLayout.addressLines(selection(at: tab).compactMap { item in
+            guard let page = item.page, !SummitCore.isSyncAuthorization(page.address) else { return nil }
+            return core.share(page.address, privateMode: item.hidden)
+        })
+    }
+
+    private func setHighlights(_ ids: Set<Int64>) {
+        guard highlighted != ids else { return }
+        let before = highlighted
+        highlighted = ids
+        if #available(macOS 15.4, *) {
+            let removed = tabs.filter { !$0.hidden && before.contains($0.number) && !ids.contains($0.number) && $0 !== active }
+            let added = tabs.filter { !$0.hidden && !before.contains($0.number) && ids.contains($0.number) }
+            if !removed.isEmpty { extensions.controller.didDeselectTabs(removed) }
+            if !added.isEmpty { extensions.controller.didSelectTabs(added) }
+        }
+    }
+
+    func highlight(_ tab: Tab, selected: Bool) {
+        guard tab.hidden == active.hidden, tab.space == active.space, tabs.contains(tab) else { return }
+        let members = SummitTabLayout.highlight(selection(at: active).numbers, active: active.number,
+                                                target: tab.number, selected: selected)
+        guard let first = members.first, let next = tabByID(first.int64Value) else { return }
+        if active !== next { select(next, preservingSelection: true) }
+        setHighlights(Set(members.dropFirst().map(\.int64Value)))
+    }
+    #endif
+
+    func clickTab(_ tab: Tab) {
+        #if os(macOS)
+        clickTab(tab, modifiers: NSEvent.modifierFlags)
+        #else
+        select(tab)
+        #endif
+    }
+
+    func stripSelection(_ tab: Tab) -> Bool {
+        #if os(macOS)
+        if highlighted.contains(tab.number) { return true }
+        #endif
+        return active === tab
+    }
+
+    #if os(macOS)
+    func clickTab(_ tab: Tab, modifiers: NSEvent.ModifierFlags) {
+        if tab.hidden == active.hidden && tab.space == active.space {
+            if modifiers.contains(.shift) {
+                let shown = listedTabs.filter { $0.hidden == active.hidden }
+                if let start = shown.firstIndex(of: active), let end = shown.firstIndex(of: tab) {
+                    let range = shown[min(start, end)...max(start, end)]
+                    setHighlights(Set(range.filter { $0 !== active }.map(\.number)))
+                    return
+                }
+            } else if modifiers.contains(.command) {
+                highlight(tab, selected: tab !== active && !highlighted.contains(tab.number))
+                return
+            }
+        }
+        select(tab)
+    }
+    #endif
     @Published var resend: FormResubmission?
     @Published var tabs: [Tab] = [] {
         didSet { syncStrip() }
@@ -337,6 +421,7 @@ final class Browser: NSObject, ObservableObject {
         if !active.address.isEmpty && !focusAddress {
             let target = active!
             focusPage = target.number
+            nativeWindow?.makeFirstResponder(nil)
             // Transfer after the text field's submit event finishes. For
             // a new tab, WebKit's commit also tries after view attachment.
             DispatchQueue.main.async { [weak self, weak target] in
@@ -601,8 +686,11 @@ final class Browser: NSObject, ObservableObject {
         profile.store(hidden: hidden, container: container)
     }
 
-    func select(_ tab: Tab) {
+    func select(_ tab: Tab, preservingSelection: Bool = false) {
         guard tabs.contains(where: { $0 === tab }) else { return }
+        #if os(macOS)
+        if !preservingSelection { setHighlights([]) }
+        #endif
         let previous = active
         if previous !== tab {
             #if os(macOS)
@@ -777,6 +865,14 @@ final class Browser: NSObject, ObservableObject {
         tab.dispose()
         tabs.remove(at: index)
         profile.releasePrivateStore()
+        #if os(macOS)
+        if highlighted.contains(tab.number) { highlighted.remove(tab.number) }
+        if active === tab, let next = matching(tab).first(where: { highlighted.contains($0.number) }) {
+            select(next, preservingSelection: true)
+            highlighted.remove(next.number)
+            return
+        }
+        #endif
         if active === tab {
             if let opener, opener.space == tab.space, opener.hidden == tab.hidden { select(opener) }
             else if let neighbor { select(neighbor) }
@@ -920,7 +1016,6 @@ final class Browser: NSObject, ObservableObject {
     enum LinkFormat { case address, clean, markdown, highlight }
 
     func copyLink(_ format: LinkFormat, from target: Tab? = nil) {
-        guard let tab = target ?? active, let page = tab.page, !SummitCore.isSyncAuthorization(page.address) else { return }
         func copy(_ value: String) {
             #if os(macOS)
             NSPasteboard.general.clearContents()
@@ -929,8 +1024,17 @@ final class Browser: NSObject, ObservableObject {
             UIPasteboard.general.string = value
             #endif
         }
+        #if os(macOS)
+        if format == .address, let target {
+            let addresses = selectedAddresses(at: target)
+            if !addresses.isEmpty { copy(addresses) }
+            return
+        }
+        #endif
+        guard let tab = target ?? active, let page = tab.page, !SummitCore.isSyncAuthorization(page.address) else { return }
         switch format {
-        case .address, .clean: copy(core.share(page.address, privateMode: tab.hidden || format == .clean))
+        case .address: copy(core.share(page.address, privateMode: tab.hidden))
+        case .clean: copy(core.share(page.address, privateMode: true))
         case .markdown: copy(core.markdown(page, privateMode: tab.hidden))
         case .highlight:
             let document = tab.document
@@ -1186,6 +1290,7 @@ extension Browser {
 
         cards.finish(self, commit: false)
         destination.cards.finish(destination, commit: false)
+        setHighlights([])
         panel = nil
         if moving.contains(active) {
             pageEditor?.close(returnFocus: false)

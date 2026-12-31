@@ -70,6 +70,17 @@ CGRect Bounds(TileRect r) { return CGRectMake(r.left, r.top, r.Width(), r.Height
     _model.RestoreArrangement(snapshot->_model);
 }
 + (int64_t)nextID { return TabStrip::NewGroupID(); }
++ (NSArray<NSNumber *> *)highlight:(NSArray<NSNumber *> *)members active:(int64_t)active
+    target:(int64_t)target selected:(BOOL)selected
+{
+    return Array(UpdateTabHighlight(Numbers(members), active, target, bool(selected), false, true));
+}
++ (NSString *)addressLines:(NSArray<NSString *> *)addresses
+{
+    std::vector<std::string> urls;
+    for (NSString *address in addresses) urls.emplace_back(address.UTF8String);
+    return @(AddressLines(urls).c_str());
+}
 
 - (void)sync:(NSArray<NSNumber *> *)tabs pins:(NSArray<NSNumber *> *)pins
 {

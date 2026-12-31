@@ -31,6 +31,9 @@ NS_ASSUME_NONNULL_BEGIN
 
 @interface SummitTabLayout : NSObject
 + (int64_t)nextID;
++ (NSArray<NSNumber *> *)highlight:(NSArray<NSNumber *> *)members active:(int64_t)active
+    target:(int64_t)target selected:(BOOL)selected;
++ (NSString *)addressLines:(NSArray<NSString *> *)addresses;
 - (void)sync:(NSArray<NSNumber *> *)tabs pins:(NSArray<NSNumber *> *)pins;
 - (void)opened:(int64_t)child from:(int64_t)opener;
 - (void)selected:(int64_t)tab;

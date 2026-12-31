@@ -394,6 +394,24 @@ extension Tab: WKWebExtensionTab {
     func isReaderModeActive(for context: WKWebExtensionContext) -> Bool { reader }
     func zoomFactor(for context: WKWebExtensionContext) -> Double { zoom }
 
+    #if os(macOS)
+    func isSelected(for context: WKWebExtensionContext) -> Bool {
+        !hidden && browser?.stripSelection(self) == true
+    }
+
+    func setSelected(_ selected: Bool, for context: WKWebExtensionContext, completionHandler: @escaping (Error?) -> Void) {
+        // WebKit asks for selection without activation. The active page
+        // stays selected until the extension activates a different page.
+        guard !hidden, let browser, browser.tabs.contains(self), !browser.active.hidden,
+              browser.active.space == space, selected || browser.active !== self else {
+            completionHandler(CocoaError(.featureUnsupported))
+            return
+        }
+        browser.highlight(self, selected: selected)
+        completionHandler(nil)
+    }
+    #endif
+
     func activate(for context: WKWebExtensionContext, completionHandler: @escaping (Error?) -> Void) {
         guard !hidden, let browser else { completionHandler(CocoaError(.featureUnsupported)); return }
         browser.select(self)

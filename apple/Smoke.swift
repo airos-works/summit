@@ -631,6 +631,38 @@ extension Browser {
     }
     #endif
 
+    #if os(macOS)
+    private func checkSubmittedFocus(port: UInt16) async throws {
+        let start = active!
+        defer { select(start) }
+        // AppKit can begin editing before SwiftUI's focus binding catches
+        // up. Submit as soon as the field editor is available, repeatedly.
+        for index in 1...4 {
+            let tab = newTab(hidden: true)
+            defer { close(tab) }
+            for _ in 0..<100 {
+                if (nativeWindow?.firstResponder as? NSTextView)?.isFieldEditor == true { break }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            guard (nativeWindow?.firstResponder as? NSTextView)?.isFieldEditor == true else {
+                print("The address field did not receive focus on attempt \(index)")
+                throw CocoaError(.fileReadUnknown)
+            }
+            submitAddress("http://127.0.0.1:\(port)/tile/\(index)")
+            for _ in 0..<200 {
+                if tab.view.title == "Page \(index)", !tab.loading, nativeWindow?.firstResponder === tab.view { break }
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            guard tab.view.title == "Page \(index)", !tab.loading, nativeWindow?.firstResponder === tab.view,
+                  !focusAddress else {
+                print("Address handoff failed on attempt \(index), address \(focusAddress), attached \(tab.view.window === nativeWindow)")
+                throw CocoaError(.fileReadUnknown)
+            }
+        }
+        print("Address submission focused four consecutive new web views")
+    }
+    #endif
+
     private func checkFormResend(port: UInt16) async throws {
         let start = active!
         let tab = newTab(hidden: true)
@@ -643,20 +675,8 @@ extension Browser {
             print("Form test timed out at \(step), title=\(tab.label), loading=\(tab.loading), POST=\(tab.postPage), prompt=\(resend != nil)")
             throw CocoaError(.fileReadUnknown)
         }
-        #if os(macOS)
-        try await wait("address focus") { (nativeWindow?.firstResponder as? NSTextView)?.isFieldEditor == true }
-        #endif
         submitAddress("http://127.0.0.1:\(port)/form")
         try await wait("form") { tab.view.title == "Test form" && !tab.loading }
-        #if os(macOS)
-        do {
-            try await wait("page focus") { nativeWindow?.firstResponder === tab.view }
-        } catch {
-            print("Responder \(String(describing: nativeWindow?.firstResponder.map { type(of: $0) })), address \(focusAddress), attached \(tab.view.window === nativeWindow), active \(active === tab)")
-            throw error
-        }
-        print("Address submission focused the new web view")
-        #endif
         #if os(iOS)
         try await wait("attached form") { tab.view.window != nil }
         guard let pull = tab.pull else { throw CocoaError(.fileReadUnknown) }
@@ -938,9 +958,53 @@ extension Browser {
             select(start)
             for tab in pages { close(tab) }
         }
+        #if os(macOS)
+        clickTab(pages[1], modifiers: .command)
+        guard active === pages[3], selection(at: pages[1]) == [pages[1], pages[3]],
+              selection(at: pages[0]) == [pages[0]],
+              selectedAddresses(at: pages[3]) == pages[1].address + "\n" + pages[3].address else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        let other = newTab(hidden: true, background: true)
+        highlight(other, selected: true)
+        guard !stripSelection(other), selection(at: other) == [other] else { throw CocoaError(.fileReadNoPermission) }
+        close(other)
+        let disposable = newTab(background: true)
+        disposable.space = "another-space"
+        highlight(disposable, selected: true)
+        guard !stripSelection(disposable) else { throw CocoaError(.fileReadNoPermission) }
+        close(disposable)
+        clickTab(pages[3], modifiers: .command)
+        guard active === pages[1] && highlighted.isEmpty else { throw CocoaError(.fileReadUnknown) }
+        clickTab(pages[3], modifiers: [])
+        clickTab(pages[0], modifiers: .shift)
+        guard selection(at: active) == pages else { throw CocoaError(.fileReadCorruptFile) }
+        add(selection(at: active), to: 0, title: "Research")
+        let temporary = newTab()
+        highlight(pages[3], selected: true)
+        highlight(pages[1], selected: true)
+        guard selectedAddresses(at: temporary) == pages[1].address + "\n" + pages[3].address else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        close(temporary)
+        guard active === pages[1], selection(at: active) == [pages[1], pages[3]] else { throw CocoaError(.fileReadUnknown) }
+        tile(selection(at: active), as: "side-by-side")
+        guard paneTabs == [pages[1], pages[3]] else { throw CocoaError(.fileReadUnknown) }
+        separate(pages[1], all: true)
+        // Tiling brings the two members together. Restore their original
+        // order before testing subgroup positions below.
+        layout.move(pages[2].number, relativeTo: pages[1].number, after: true)
+        layoutChanged()
+        select(pages[3])
+        guard highlighted.isEmpty else { throw CocoaError(.fileReadUnknown) }
+        print("Tab selection verified nonadjacent addresses, privacy, toggling, range selection and grouping")
+        #else
         add(pages[0], to: 0, title: "Research")
+        #endif
         let outer = layout.groupOf(pages[0].number)
+        #if os(iOS)
         for tab in pages.dropFirst() { add(tab, to: outer) }
+        #endif
         add(pages[2], to: 0, title: "Notes", parent: outer)
         let inner = layout.groupOf(pages[2].number)
         add(pages[3], to: inner)
@@ -955,6 +1019,10 @@ extension Browser {
         }
         cycle(-1)
         guard active === pages[1] else { throw CocoaError(.fileReadUnknown) }
+        #if os(macOS)
+        clickTab(pages[0], modifiers: .shift)
+        guard selection(at: active) == Array(pages.prefix(2)) else { throw CocoaError(.fileReadCorruptFile) }
+        #endif
         layout.collapse(inner, state: false)
         selectNumber(9)
         guard active === pages[3] else { throw CocoaError(.fileReadUnknown) }
@@ -1483,6 +1551,7 @@ extension Browser {
             #if os(macOS)
             try await checkLinkedTabs(port: port)
             try await checkTabActions(port: port)
+            try await checkSubmittedFocus(port: port)
             #endif
             try await checkBookmarks(port: port)
             try await checkFormResend(port: port)

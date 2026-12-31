@@ -583,6 +583,9 @@ extension Tab: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         let ns = error as NSError
         if ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled { return }
+        #if os(macOS)
+        browser?.cancelSubmittedFocus(self)
+        #endif
         loadStart = .page
         // Switching from a page load to a WKDownload interrupts the
         // provisional navigation. WebKit's Cocoa policy errors use the

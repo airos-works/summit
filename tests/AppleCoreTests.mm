@@ -11,6 +11,14 @@ int main()
         CHECK(!path.empty());
         NSURL *folder = [NSURL fileURLWithPath:@(path.c_str()) isDirectory:YES];
         @autoreleasepool {
+            auto selection = [SummitTabLayout highlight:@[@2] active:2 target:1 selected:YES];
+            CHECK([selection isEqualToArray:(@[@2, @1])]);
+            selection = [SummitTabLayout highlight:selection active:2 target:2 selected:NO];
+            CHECK([selection isEqualToArray:@[@1]]);
+            CHECK([[SummitTabLayout highlight:selection active:1 target:1 selected:NO] isEqualToArray:@[@1]]);
+            CHECK(([[SummitTabLayout addressLines:@[@"one", @"", @"two"]] isEqualToString:@"one\ntwo"]));
+        }
+        @autoreleasepool {
             auto address = @"https://user:secret@example.org:8443/order?amount=10";
             auto question = [[SummitResend alloc] initWithAddress:address start:SummitLoadStartPerson visible:NO busy:NO refused:YES];
             CHECK(question.showTab && [question.message containsString:@"example.org:8443"]);

@@ -19,7 +19,7 @@ companion files. See [the desktop interface](browser-ui.md),
 | Opening links | ⌘-click opens links in the background beside the opener in click order. Add Shift to select the new page. Settings can put a new blank tab next to the current tab and return to the opening tab on close. | Compare physical middle-click, link previews, pop-up sizing, cross-site routing, pin boundaries and the preference for switching to an existing page. |
 | Tab selection | Control-Tab and Control-Shift-Tab cycle through shown tabs. ⌘1 to ⌘8 select by number and ⌘9 selects the last. Search in the address field to switch to an open tab. | Check shortcut dispatch while typing in a web page. |
 | Tab cards | Hover or choose **Show Tab Details**. Hold Control-Tab for a switcher with optional most-recently-used order. In-memory previews exclude private and visible pages. The details card shows a web process's footprint when available. | Check the shared-process count with multiple windows. Mute applies to a supported media player. Verify pointer transitions between tabs and cards, and keyboard focus. |
-| Names, icons and groups | Use **Tabs → Rename Tab and Change Icon** or **Add Tab to Group**. Group headers collapse, retain the selection, and offer color, name, nesting, sorting, ungroup and close actions. Drag a tab to a group header to add it. | Compare bulk selection, group movement by dragging, keyboard actions and close/reopen of whole groups. |
+| Names, icons and groups | Use **Tabs → Rename Tab and Change Icon** or **Add Tab to Group**. Group headers collapse, retain the selection, and offer color, name, nesting, sorting, ungroup and close actions. Drag a tab to a group header to add it. | Compare group movement by dragging, keyboard actions and close/reopen of whole groups. |
 | Cleanup and undo | **Tabs → Tidy Tabs** uses the shared website and title rules. Undo and redo cover grouping, sorting and tiling changes. A 20-second Undo notice reopens a regular group or batch. Reopen Closed Tab is separate. | Compare undo of pins, individual names, multiple changes and redo of close operations with `BrowserWindowTabChanges.cpp`. |
 | Two or four pages | **Window → Tiling → Tile With** adds a page. **Tile Four Tabs** makes a grid of four consecutive tabs. On a group header choose **Tile Group** for its first four members. Switch between grid, stacked and side by side. | Core tests cover up to sixteen pages. Four is the largest live layout in the automated Mac test. |
 | Split entries and custom arrangements | Adjacent tiles in one group share a strip entry. Drag onto the center of another tab to join, or to its leading or trailing quarter to reorder. Drop on a page edge to split there. Drag the gap to resize. | Verify actual pointer targets, edge preview, pinned tabs, nested groups and full-screen transitions. The preview and drop share the air/OS relative edge calculation. |
@@ -39,7 +39,7 @@ affected should be the one under the pointer.
 | --- | --- |
 | Duplicate, pin, favorite, rename, icon and tab details | Duplicate opens the address beside the original tab or split, with the same space, container and privacy mode. It starts a new back history. Check pin reset and updating a pin to the current page. |
 | Group, move between windows and tile | Available. Moving an arbitrary tab between spaces, temporary containers and reopening in another container need comparison. |
-| Reload, copy, send to device, sort, tidy and reopen closed | Reload and Copy Address target the clicked tab. Sort by Website, Sort by Title and Tidy Tabs apply to the active space and browsing mode. Reopen Closed Tab keeps up to 20 regular pages. Compare multiple selection and send to device. |
+| Reload, copy, send to device, sort, tidy and reopen closed | Reload targets the clicked tab. Copy Addresses uses the selected tabs in strip order when the clicked tab belongs to the selection. Sort by Website, Sort by Title and Tidy Tabs apply to the active space and browsing mode. Reopen Closed Tab keeps up to 20 regular pages. Compare send to device. |
 | Unload and close | **Tabs → Close Tabs** and the tab menu offer other tabs, either side and duplicates. Vertical tabs use Above and Below. **Unload Other Tabs** skips visible panes. Mac asks for confirmation. **Undo Closing Tabs** restores positions, groups and splits for the last batch, with in-memory history when available. Check timed cleanup of unused tabs separately. |
 | This Site and media commands | Compare site-wide mute, forgetting a site, tab mute, the active player, and page-specific playback controls. |
 
@@ -49,6 +49,24 @@ URL rules separately in each container and keeps pins, tiled pages and the
 selected tab. Both duplicate cleanup and unloading check WebKit playback,
 camera and microphone state. Check screen capture separately. A changed
 document or a newly opened tab is excluded when confirming the action.
+
+### Selecting several tabs on Mac
+
+In either strip, ⌘-click tabs to toggle them. Shift-click to select the
+visible range starting at the active tab. Try two nonadjacent tabs, then
+four tabs. Right-click a selected tab and choose **Copy Addresses**,
+**Group Selected Tabs** or **Tile Selected Tabs**. The grouping command
+requires unpinned tabs. Two selected pages go side by side. Larger
+selections use a grid, up to sixteen pages. Click one tab normally to
+clear the additional selection. Closing the active page selects the first
+remaining highlighted tab.
+
+The selection stays within one window, space and privacy mode. It lasts
+only in memory. The Mac uses the same highlight update and address joining
+functions as air/OS. See `BrowserWindow::SelectAfterRemoval`, the
+activation handler in `BrowserWindow.cpp` and the copy action in
+`BrowserWindowTabHygiene.cpp`. Check modifier clicks on a real strip,
+extension selection events and dragging multiple tabs separately.
 
 ## Bookmarks
 

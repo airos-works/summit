@@ -7,6 +7,7 @@ struct GroupEditor: Identifiable {
     var group: SummitTabRow?
     var customizing: Tab?
     var parent: Int64 = 0
+    var selection: [Tab] = []
 }
 
 extension Array where Element == Tab {
@@ -73,10 +74,16 @@ extension Browser {
     }
 
     func add(_ tab: Tab, to group: Int64, title: String = "", parent: Int64 = 0) {
-        guard tabs.contains(tab), tab.pinID.isEmpty else { return }
+        add([tab], to: group, title: title, parent: parent)
+    }
+
+    func add(_ pages: [Tab], to group: Int64, title: String = "", parent: Int64 = 0) {
+        guard let tab = pages.first, pages.allSatisfy({
+            tabs.contains($0) && $0.pinID.isEmpty && $0.space == tab.space && $0.hidden == tab.hidden
+        }) else { return }
         let destination = group == 0 ? parent : group
         if destination != 0 && !layout.groups(matching(tab).numbers).contains(where: { $0.number == destination }) { return }
-        _ = layout.groupTabs([NSNumber(value: tab.number)], into: group, title: title, parent: parent)
+        _ = layout.groupTabs(pages.numbers, into: group, title: title, parent: parent)
         layoutChanged()
     }
 
@@ -202,6 +209,7 @@ struct GroupForm: View {
         }
         guard !title.isEmpty else { return }
         if let tab = edit.tab { browser.add(tab, to: 0, title: title, parent: edit.parent) }
+        if !edit.selection.isEmpty { browser.add(edit.selection, to: 0, title: title) }
         if let group = edit.group {
             browser.layout.rename(group.number, title: title)
             browser.layoutChanged()
@@ -271,6 +279,24 @@ struct TabGroupMenu: View {
     @ObservedObject var browser: Browser
     let tab: Tab
     var body: some View {
+        #if os(macOS)
+        let selection = browser.selection(at: tab)
+        if selection.count > 1 {
+            if selection.allSatisfy({ $0.pinID.isEmpty }) {
+                Menu("Group Selected Tabs", systemImage: "folder.badge.plus") {
+                    Button("New Group…") { browser.editGroup(GroupEditor(selection: selection)) }
+                    ForEach(browser.layout.groups(browser.matching(tab).numbers), id: \.number) { group in
+                        Button(group.path) { browser.add(selection, to: group.number) }
+                    }
+                }
+            }
+            Button("Tile Selected Tabs", systemImage: "square.grid.2x2") {
+                browser.tile(selection, as: selection.count == 2 ? "side-by-side" : "grid")
+            }.disabled(selection.count > 16)
+            Button("Clear Selection") { browser.select(browser.active) }
+            Divider()
+        }
+        #endif
         Button("Rename Tab and Change Icon…", systemImage: "pencil") {
             browser.editGroup(GroupEditor(customizing: tab))
         }
@@ -387,7 +413,7 @@ private struct PaneChip: View {
         let active = browser.active === item
         HStack(spacing: 2) {
             Button {
-                browser.select(item)
+                browser.clickTab(item)
             } label: {
                 HStack(spacing: 4) {
                     if width >= 72 {
@@ -398,6 +424,7 @@ private struct PaneChip: View {
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
                     .contentShape(Rectangle())
             }.accessibilityLabel(item.label)
+                .accessibilityAddTraits(browser.stripSelection(item) ? .isSelected : [])
             if width > 100 || (width > 52 && active) {
                 Button("Close", systemImage: "xmark") { browser.close(item) }
                     .labelStyle(.iconOnly)
@@ -407,7 +434,7 @@ private struct PaneChip: View {
         .padding(.horizontal, 4)
         .frame(width: max(0, width - 2), height: max(0, height - 2))
         .font(.callout).buttonStyle(.plain)
-        .background(active ? Color.accentColor.opacity(0.20) : Color.secondary.opacity(0.10),
+        .background(browser.stripSelection(item) ? Color.accentColor.opacity(active ? 0.20 : 0.12) : Color.secondary.opacity(0.10),
                     in: RoundedRectangle(cornerRadius: 5))
         .overlay(alignment: .top) {
             if !vertical { Capsule().fill(Color.accentColor.opacity(active ? 1 : 0.28)).frame(height: 2) }
