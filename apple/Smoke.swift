@@ -436,6 +436,15 @@ extension Browser {
         b.webView(web, didFinish: nil)
         observation.cancel()
         guard menuUpdated else { throw CocoaError(.fileReadUnknown) }
+        var repeats = 0
+        let repeated = b.objectWillChange.sink { repeats += 1 }
+        b.webView(web, didFinish: nil)
+        repeated.cancel()
+        guard repeats == 0 else {
+            print("Unchanged WebKit state published \(repeats) tab changes")
+            throw CocoaError(.fileReadUnknown)
+        }
+        print("WebKit completion updated menu validation without republishing unchanged tab state")
         let html = try await b.exportPage(.html)
         let text = try await b.exportPage(.txt)
         let archive = try await b.exportPage(.archive)
@@ -773,8 +782,25 @@ extension Browser {
         page.view.goBack()
         try await wait(page, 2)
         guard page.view.canGoBack, page.view.canGoForward else { throw CocoaError(.fileReadUnknown) }
+        // Switching between progress and a divider must not reflow the
+        // document during navigation or session restoration.
+        try await Task.sleep(for: .milliseconds(250))
+        let idle = page.view.convert(page.view.bounds, to: nil)
+        page.loading = true
+        try await Task.sleep(for: .milliseconds(250))
+        let busy = page.view.convert(page.view.bounds, to: nil)
+        page.loading = false
+        guard busy == idle, idle.height > 0 else {
+            print("Progress changed the page frame from \(idle) to \(busy)")
+            throw CocoaError(.fileReadCorruptFile)
+        }
         _ = try await page.view.evaluateJavaScript("scrollTo(0, 712)")
         try await Task.sleep(for: .milliseconds(350))
+        guard let savedY = try await page.view.evaluateJavaScript("window.scrollY") as? NSNumber,
+              abs(savedY.doubleValue - 712) < 2 else {
+            print("Page did not settle at the requested scroll position")
+            throw CocoaError(.fileReadUnknown)
+        }
         let edited = newTab()
         edited.open(base + "1")
         try await wait(edited, 1)
@@ -814,8 +840,8 @@ extension Browser {
         try await Task.sleep(for: .milliseconds(350))
         let scroll = try await page.view.evaluateJavaScript("window.scrollY") as? NSNumber
         guard page.view.canGoBack, page.view.canGoForward, page.use.reopened > 0,
-              abs((scroll?.doubleValue ?? 0) - 712) < 2 else {
-            print("Restored history back=\(page.view.canGoBack), forward=\(page.view.canGoForward), scroll=\(scroll?.intValue ?? -1)")
+              abs((scroll?.doubleValue ?? 0) - savedY.doubleValue) < 2 else {
+            print("Restored history back=\(page.view.canGoBack), forward=\(page.view.canGoForward), scroll=\(scroll?.doubleValue ?? -1), expected=\(savedY)")
             throw CocoaError(.fileReadCorruptFile)
         }
         page.view.goForward()

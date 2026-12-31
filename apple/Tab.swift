@@ -143,14 +143,19 @@ final class Tab: NSObject, ObservableObject, Identifiable {
     private func refresh() {
         guard let web = existingView else { return }
         let oldTitle = title, oldAddress = address, oldLoading = loading
+        // A single load can trigger several KVO callbacks with the same
+        // state. @Published also invalidates the UI on equal assignments.
         if !reader, let url = web.url, url.isWeb {
-            address = url.absoluteString
-            title = web.title ?? ""
+            let nextAddress = url.absoluteString, nextTitle = web.title ?? ""
+            if address != nextAddress { address = nextAddress }
+            if title != nextTitle { title = nextTitle }
         }
-        loading = web.isLoading
-        progress = web.estimatedProgress
-        back = web.canGoBack
-        forward = web.canGoForward
+        let nextLoading = web.isLoading, nextProgress = web.estimatedProgress
+        let nextBack = web.canGoBack, nextForward = web.canGoForward
+        if loading != nextLoading { loading = nextLoading }
+        if progress != nextProgress { progress = nextProgress }
+        if back != nextBack { back = nextBack }
+        if forward != nextForward { forward = nextForward }
         #if os(macOS)
         // BrowserCommands observes the focused Browser. Refresh its menu
         // validation when a navigation finishes without a change of focus.

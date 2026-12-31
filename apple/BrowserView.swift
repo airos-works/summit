@@ -266,8 +266,14 @@ private struct Chrome: View {
             #endif
             if let prompt = tab.fieldPrompt { FieldBar(browser: browser, prompt: prompt) }
             if showTop {
-                if tab.loading { ProgressView(value: tab.progress).progressViewStyle(.linear) }
-                else { Divider() }
+                // A progress bar and a divider have different intrinsic
+                // heights. Keep the WebKit viewport fixed while loading.
+                Divider().overlay(alignment: .bottom) {
+                    if tab.loading {
+                        ProgressView(value: tab.progress).progressViewStyle(.linear)
+                            .fixedSize(horizontal: false, vertical: true).allowsHitTesting(false)
+                    }
+                }
             }
             #if os(iOS)
             if !compact { strip }
