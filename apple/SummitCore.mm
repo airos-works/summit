@@ -25,6 +25,7 @@
 #include "core/ExtensionCatalog.h"
 #include <algorithm>
 #include "core/LinkPrivacy.h"
+#include "core/PageLinks.h"
 #include "core/ProfileLock.h"
 #include "core/Protocol.h"
 #include "core/ProfileWriter.h"
@@ -969,6 +970,19 @@ static cloud::ReadField Fields(NSDictionary<NSString *, NSString *> *values)
 }
 
 - (NSString *)display:(NSString *)url { return String(DisplayAddress(Native(url))); }
+- (NSString *)markdown:(SummitPage *)page privateMode:(BOOL)hidden
+{
+    NSString *title = page.tabName.length ? page.tabName : page.title;
+    return String(MarkdownLink(Native(title), Native([self share:page.address privateMode:hidden]), Native(page.address)));
+}
+
+- (NSString *)highlight:(NSString *)address directive:(NSString *)directive
+{
+    if (SyncAuthorizationURL(Native(address))) return nil;
+    auto link = WithTextDirective(_rules.CleanForSharing(Native(address)), Native(directive));
+    return link ? String(*link) : nil;
+}
+
 - (NSString *)share:(NSString *)url privateMode:(BOOL)hidden
 {
     return String(linkprivacy::CopiedAddress(&_rules, Native(url), _profile.removeTrackingParameters, hidden));

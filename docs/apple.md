@@ -173,7 +173,23 @@ Right-click its header to nest, rename, recolor or tile it. Choose
 **Window → Tiling → Tile With** for two pages or **Tile Four Tabs**
 for a grid. Drag a divider to resize the panes. Switch panes with
 ⌘⌥[ and ⌘⌥]. Type **Split View** in the address field to tile the
-previous tab or separate a layout.
+previous tab or separate a layout. Drag a tab over a page to preview a
+split. The nearest edge is measured relative to the pane's size.
+
+Choose **Window → Move Tab to New Window** or pick an open window
+under **Move Tab to Window**. To combine windows, select **Merge All
+Windows**. Each participating window must be showing the same browsing
+mode. Other tabs stay behind. Incoming tabs join the current space and
+keep their website data stores. A merge keeps group names and nesting
+but takes the tabs out of their old splits. **File → New Private Window**
+(⇧⌘N) opens a window where even ⌘T creates a private tab. Use ⌥⌘T
+for a private tab in the current window.
+
+Under **Edit**, copy the current address, a clean link, or a Markdown
+link. Select text in the original page to use **Copy Link with Highlight**.
+Summit always removes tracking parameters for clean links, highlights
+and private tabs. These actions are also available by name in the Mac
+address field.
 
 Rest on a Mac tab for a preview or choose **Tabs → Show Tab Details**.
 Hold Control and press Tab to step forward, or Shift-Tab to go back.
@@ -262,7 +278,9 @@ background tab in a new web view. It checks that a favorite reuses its
 tab and survives closing it. It saves and reopens an offline PDF
 after closing its tab and checks that private capture is refused. It downloads a displayable
 HTML attachment and checks that the file stays on disk without an entry
-in regular download history. The test installs a temporary extension,
+in regular download history. On Mac it tests selection links, moving a
+live tab, merging windows and continuing a private download in a new
+window. The test installs a temporary extension,
 opens its popup, changes tabs and checks that the popup closes. It then
 restores, modifies and removes the extension. It rejects unsigned archives,
 unexpected store URLs and changes between review and approval. The

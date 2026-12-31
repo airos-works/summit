@@ -173,6 +173,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (NSArray<SummitPage *> *)suggest:(NSString *)text privateMode:(BOOL)hidden;
 - (NSString *)display:(NSString *)url;
 - (NSString *)share:(NSString *)url privateMode:(BOOL)hidden;
+- (NSString *)markdown:(SummitPage *)page privateMode:(BOOL)hidden;
+- (nullable NSString *)highlight:(NSString *)address directive:(NSString *)directive;
 - (NSString *)navigation:(NSString *)url from:(NSString *)source;
 - (void)saveWindows:(NSArray<SummitWindow *> *)windows;
 - (void)visit:(SummitPage *)page;

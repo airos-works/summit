@@ -16,6 +16,12 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic) uint32_t rgb;
 @end
 
+@interface SummitTileDrop : NSObject
+@property(nonatomic, readonly) NSString *edge;
+@property(nonatomic, readonly) CGRect frame;
+- (instancetype)initAtPoint:(CGPoint)point size:(CGSize)size;
+@end
+
 @interface SummitPane : NSObject
 @property(nonatomic) int64_t number;
 @property(nonatomic) CGRect frame;
@@ -32,6 +38,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)noteChange:(NSString *)name;
 - (void)restoreChange:(BOOL)redo;
 - (void)clearChanges;
+- (BOOL)transfer:(NSArray<NSNumber *> *)numbers to:(SummitTabLayout *)destination
+    unpin:(NSArray<NSNumber *> *)unpin keepGroups:(BOOL)keepGroups;
 @property(nonatomic, readonly) NSArray<NSNumber *> *cycleOrder;
 @property(nonatomic, readonly) int64_t cycleCurrent;
 - (void)stepCycle:(NSArray<NSNumber *> *)eligible reverse:(BOOL)reverse;

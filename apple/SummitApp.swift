@@ -27,6 +27,8 @@ struct SummitApp: App {
 
     #if os(macOS)
     init() {
+        // Summit controls tab grouping and window merges, including privacy boundaries.
+        NSWindow.allowsAutomaticWindowTabbing = false
         let selector = NSSelectorFromString("summitEngineIdentity")
         guard let expected = Bundle.main.object(forInfoDictionaryKey: "SummitEngineIdentity") as? String,
               expected.count == 64, WKWebView.responds(to: selector),
@@ -41,7 +43,9 @@ struct SummitApp: App {
 
     var body: some Scene {
         #if os(macOS)
-        WindowGroup("Summit", id: "browser") { BrowserScene() }
+        WindowGroup("Summit", id: "browser", for: WindowRequest.self) { request in
+            BrowserScene(request: request.wrappedValue)
+        }
             .defaultSize(width: 1220, height: 820)
             .commands { BrowserCommands() }
             // Summit restores the regular windows saved in the profile.
@@ -55,8 +59,21 @@ struct SummitApp: App {
 
 }
 
+// SwiftUI identifies a new window by a unique request. The request carries
+// only process-local IDs, never a page, URL or private browsing history.
+struct WindowRequest: Codable, Hashable {
+    var id = UUID()
+    var tab: UUID?
+    var hidden = false
+}
+
 private struct BrowserScene: View {
-    @StateObject private var browser = Browser()
+    let request: WindowRequest?
+    @StateObject private var browser: Browser
+    init(request: WindowRequest? = nil) {
+        self.request = request
+        _browser = StateObject(wrappedValue: Browser(restore: request == nil, hidden: request?.hidden ?? false))
+    }
     @Environment(\.scenePhase) private var phase
     @Environment(\.openWindow) private var openWindow
     var body: some View {
@@ -64,14 +81,14 @@ private struct BrowserScene: View {
             .focusedSceneObject(browser)
             #if os(macOS)
             .frame(minWidth: 690, minHeight: 430)
+            .background(WindowAnchor(browser: browser, request: request).frame(width: 0, height: 0))
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
-                // The shared session restores the browser windows, including
-                // the selected tab. Never restore a private window via AppKit.
-                if let window = note.object as? NSWindow, window.canBecomeMain {
-                    window.isRestorable = false
+                if let window = note.object as? NSWindow, window === browser.nativeWindow {
+                    browser.objectWillChange.send()
                 }
             }
             .onAppear {
+                browser.requestWindow = { [openWindow] request in openWindow(id: "browser", value: request) }
                 for _ in 0..<browser.remainingWindows() { openWindow(id: "browser") }
             }
             .onDisappear { browser.detach() }
@@ -82,7 +99,7 @@ private struct BrowserScene: View {
             .onChange(of: phase) { _, value in
                 if value != .active { browser.flush() }
                 if #available(macOS 15.4, iOS 18.4, *), value == .active {
-                    browser.extensions.focus(browser)
+                    browser.extensions.focus(browser.privateWindow ? nil : browser)
                 }
             }
     }
@@ -102,3 +119,36 @@ func openProfile() -> SummitCore {
     #endif
     return SummitCore(folder: root.appending(path: "works.airos.summit", directoryHint: .isDirectory))
 }
+
+#if os(macOS)
+private struct WindowAnchor: NSViewRepresentable {
+    @ObservedObject var browser: Browser
+    let request: WindowRequest?
+
+    final class Anchor: NSView {
+        weak var browser: Browser?
+        var request: WindowRequest?
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let browser, let window else { return }
+            window.isRestorable = false
+            guard browser.nativeWindow !== window else { return }
+            browser.nativeWindow = window
+            // Attach only once the destination actually exists. The source
+            // keeps the page if a window could not be opened.
+            Task { @MainActor [weak browser, weak window, request] in
+                guard let browser, let window, browser.nativeWindow === window else { return }
+                browser.windowReady(request)
+            }
+        }
+    }
+
+    func makeNSView(context: Context) -> Anchor {
+        let anchor = Anchor()
+        anchor.browser = browser
+        anchor.request = request
+        return anchor
+    }
+    func updateNSView(_ anchor: Anchor, context: Context) {}
+}
+#endif

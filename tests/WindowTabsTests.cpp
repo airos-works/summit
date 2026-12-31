@@ -75,5 +75,38 @@ int main()
     tidy.strip.Insert(6, 2);
     tidy.RestoreArrangement(before);
     check(tidy.strip.groups.empty() && tidy.strip.Find(6) && !tidy.strip.Find(5) && tidy.tilings.empty(), "undo keeps newly opened tabs");
+    WindowTabs source, target;
+    for (int i = 100; i < 109; ++i) source.strip.Insert(i, source.strip.tabs.size());
+    for (int i = 200; i < 203; ++i) target.strip.Insert(i, target.strip.tabs.size());
+    source.strip.SetPinned(100, true);
+    source.strip.SetPinned(101, true);
+    source.strip.PutInFolder(100, 0, "Pinned");
+    target.strip.SetPinned(200, true);
+    auto root = source.strip.AddToGroup({ 102, 103, 104, 105 }, 0, "Main", "pink");
+    auto child = source.strip.AddToGroup({ 104, 105 }, 0, "Nested", "green", root);
+    source.strip.SetCollapsed(child, true);
+    source.strip.AddToGroup({ 106, 107 }, 0, "Not moving");
+    source.Tile({ 102, 103, 104 }, TileArrangement::Grid);
+    target.Join(202, 201);
+    const auto originalSource = source.strip, originalTarget = target.strip;
+    check(!source.TransferTo(source, { 102 }, {}, false) && !source.TransferTo(target, { 102, 109 }, {}, true)
+        && !source.TransferTo(target, { 102, 102 }, {}, true)
+        && source.strip == originalSource && target.strip == originalTarget, "reject invalid transfer atomically");
+    check(source.TransferTo(target, { 102 }, {}, false) && !source.strip.Find(102) && target.strip.Find(102)
+        && !target.strip.Find(102)->group && !target.TilingOf(102)
+        && source.TilingOf(103) && source.TilingOf(103)->Count() == 2, "move one tab out of group and grid");
+    check(source.TransferTo(target, { 105, 104, 103, 101, 100 }, { 101 }, true), "merge windows");
+    check(target.strip.PinnedCount() == 2 && target.strip.Index(100) == 1 && target.strip.Find(101)
+        && !target.strip.Find(101)->pinned && target.strip.folders.size() == 1
+        && target.strip.folders.front().title == "Pinned", "keep pin order, folder and unpin duplicate");
+    check(target.strip.groups.size() == 2 && target.strip.Find(104)
+        && target.strip.FullTitle(target.strip.Find(104)->group) == "Main / Nested"
+        && target.strip.Hidden(104) && target.strip.groups.back().color == "green"
+        && target.strip.Index(104) < target.strip.Index(105), "merge keeps grouping, color, order and collapse");
+    check(source.strip.groups.size() == 1 && source.strip.groups.front().title == "Not moving"
+        && source.tilings.empty() && target.TilingOf(201), "keep unrelated groups and destination panes");
+    check(source.TransferTo(target, { 106 }, {}, true) && source.TransferTo(target, { 107 }, {}, true)
+        && target.strip.Find(106) && target.strip.Find(107)
+        && target.strip.Find(106)->group != target.strip.Find(107)->group, "split groups keep independent identities");
     return failures ? 1 : 0;
 }

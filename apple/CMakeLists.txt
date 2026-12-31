@@ -29,6 +29,7 @@ set(resources
     "${sync_transport}.notices.txt"
     "${icons}"
     ../resources/artwork/launcher.png
+    ../resources/text-fragment/selection-link.js
     ../resources/bangs/bangs.tsv
     ../resources/bangs/LICENSE
     ../resources/link-privacy/clean-urls.json

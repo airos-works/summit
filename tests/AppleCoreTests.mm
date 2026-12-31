@@ -30,6 +30,12 @@ int main()
             tabs[1].tabIcon = @"🍎";
             auto snapshot = [[SummitWindow alloc] initWithTabs:tabs selected:1];
             auto layout = snapshot.layout;
+            // The nearest edge is measured relative to the size of the page.
+            // On a wide page the left edge can win even when the top is closer in points.
+            auto left = [[SummitTileDrop alloc] initAtPoint:CGPointMake(120, 90) size:CGSizeMake(1000, 300)];
+            CHECK([left.edge isEqual:@"left"] && CGRectEqualToRect(left.frame, CGRectMake(0, 0, 500, 300)));
+            auto bottom = [[SummitTileDrop alloc] initAtPoint:CGPointMake(600, 280) size:CGSizeMake(1000, 300)];
+            CHECK([bottom.edge isEqual:@"bottom"] && CGRectEqualToRect(bottom.frame, CGRectMake(0, 150, 1000, 150)));
             auto ids = snapshot.numbers;
             [layout sync:ids pins:@[]];
             [layout stepCycle:ids reverse:NO];
@@ -97,6 +103,20 @@ int main()
         @autoreleasepool {
             SummitCore *core = [[SummitCore alloc] initWithFolder:folder];
             CHECK(!core.warning.length);
+            BOOL previous = core.removeTracking;
+            core.removeTracking = NO;
+            NSString *address = @"https://example.org/ridge?utm_source=test&id=1#trail";
+            auto link = [[SummitPage alloc] initWithAddress:address title:address];
+            CHECK([[core share:address privateMode:NO] isEqual:address]);
+            CHECK([[core markdown:link privateMode:YES] isEqual:
+                @"[https://example.org/ridge?id=1#trail](https://example.org/ridge?id=1#trail)"]);
+            link.tabName = @"The [summit]";
+            core.removeTracking = YES;
+            CHECK([[core markdown:link privateMode:NO] isEqual:@"[The \\[summit\\]](https://example.org/ridge?id=1#trail)"]);
+            core.removeTracking = previous;
+            CHECK([[core highlight:address directive:@"text=The%20ridge"] isEqual:
+                @"https://example.org/ridge?id=1#trail:~:text=The%20ridge"]);
+            CHECK(![core highlight:address directive:@"text=one&other=two"]);
             NSArray *pair = @[page, second];
             CHECK(([[SummitCore tabOrder:pair byTitle:NO] isEqual:@[@1, @0]]));
             CHECK(([[SummitCore tabOrder:pair byTitle:YES] isEqual:@[@0, @1]]));

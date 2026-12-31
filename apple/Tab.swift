@@ -39,7 +39,7 @@ final class Tab: NSObject, ObservableObject, Identifiable {
         self.browser = browser
         self.hidden = hidden
         space = restored?.space ?? browser.core.spaces[0].identifier
-        container = restored?.container ?? browser.core.spaces[0].container
+        container = hidden ? 0 : restored?.container ?? browser.core.spaces[0].container
         self.restored = restored
         suppliedConfiguration = configuration
         super.init()
@@ -258,6 +258,21 @@ final class Tab: NSObject, ObservableObject, Identifiable {
         let config = WKFindConfiguration()
         config.backwards = backwards
         view.find(text, configuration: config) { _ in }
+    }
+
+    // Use the same isolated selection logic as the desktop port. Never attach
+    // the result to another document, even after a reload of the same URL.
+    func highlightedLink() async -> String? {
+        guard let browser, let web = existingView, let page, !reader, failure == nil, !loading,
+              !SummitCore.isSyncAuthorization(page.address), web.url?.absoluteString == page.address,
+              let resource = Bundle.main.url(forResource: "selection-link", withExtension: "js"),
+              let script = try? String(contentsOf: resource, encoding: .utf8) else { return nil }
+        let original = document
+        let value = try? await web.evaluateJavaScript("JSON.parse(\n" + script + "\n)", in: nil, contentWorld: .defaultClient)
+        guard self.browser === browser, browser.active === self, original == document, existingView === web,
+              web.url?.absoluteString == page.address, !loading, !reader,
+              let result = value as? [String: String], let directive = result["directive"] else { return nil }
+        return browser.core.highlight(page.address, directive: directive)
     }
 
     func toggleReader() async {

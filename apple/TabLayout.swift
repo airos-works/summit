@@ -125,7 +125,13 @@ extension Browser {
     }
 
     func dropped(_ items: [TabDrag], on target: Tab, stripPosition: CGFloat? = nil, edge: String = "") -> Bool {
-        guard items.count == 1, let tab = matching(target).first(where: { $0.dragID == items[0].id }),
+        guard items.count == 1 else { return false }
+        #if os(macOS)
+        if let position = stripPosition, !tabs.contains(where: { $0.dragID == items[0].id }) {
+            return receiveDrop(items[0].id, relativeTo: target, after: position > 0.5)
+        }
+        #endif
+        guard let tab = matching(target).first(where: { $0.dragID == items[0].id }),
               tab !== target else { return false }
         if let position = stripPosition {
             guard target.pinID.isEmpty else { return false }
@@ -143,8 +149,9 @@ extension Browser {
 // is written to the drag pasteboard, including in private mode.
 struct TabDrag: Codable, Transferable {
     let id: UUID
+    static let contentType = UTType(exportedAs: "works.airos.summit.tab")
     static var transferRepresentation: some TransferRepresentation {
-        CodableRepresentation(contentType: UTType(exportedAs: "works.airos.summit.tab")).visibility(.ownProcess)
+        CodableRepresentation(contentType: contentType).visibility(.ownProcess)
     }
 }
 
@@ -576,3 +583,26 @@ struct PaneDivider: View {
                 })
     }
 }
+
+#if os(macOS)
+struct MoveTabActions: View {
+    @ObservedObject var browser: Browser
+    let tab: Tab
+    var body: some View {
+        let peers = browser.peers(for: tab)
+        Button("Move Tab to New Window") { browser.moveToNewWindow(tab) }
+            .disabled(browser.tabs.count < 2)
+        if !peers.isEmpty {
+            Menu("Move Tab to Window") {
+                ForEach(peers, id: \.self) { peer in
+                    Button(String(peer.active.label.prefix(60))) {
+                        if !browser.transfer([tab], to: peer) {
+                            browser.notice = "Finish the other window’s open dialog before moving this tab."
+                        }
+                    }.disabled(peer.panel != nil || peer.nativeWindow?.attachedSheet != nil)
+                }
+            }
+        }
+    }
+}
+#endif

@@ -40,10 +40,10 @@ private final class BrowserProfile {
         if !isolated { DeviceVault.configure(core) }
     }
 
-    func attach(_ browser: Browser) -> SummitWindow? {
+    func attach(_ browser: Browser, restore: Bool) -> SummitWindow? {
         entries.removeAll { $0.browser == nil }
         entries.append(Window(browser: browser))
-        return pending.isEmpty ? nil : pending.removeFirst()
+        return !restore || pending.isEmpty ? nil : pending.removeFirst()
     }
 
     private weak var authorizing: Browser?
@@ -188,14 +188,17 @@ final class Browser: NSObject, ObservableObject {
     }
 
     func detach() {
+        guard profile.browsers.contains(self) else { return }
         #if os(macOS)
+        nativeWindow = nil
+        requestWindow = nil
         cards.clear(self)
         #endif
         extensionPopup = nil
         if #available(macOS 15.4, iOS 18.4, *) {
             extensions.cancelPopupRequest(in: self)
             for tab in tabs where !tab.hidden { extensions.controller.didCloseTab(tab, windowIsClosing: true) }
-            extensions.controller.didCloseWindow(self)
+            if !privateWindow { extensions.controller.didCloseWindow(self) }
             if extensions.focused === self { extensions.focus(nil) }
         }
         for tab in tabs { tab.dispose() }
@@ -204,6 +207,8 @@ final class Browser: NSObject, ObservableObject {
 
     #if os(macOS)
     let cards = TabCards()
+    weak var nativeWindow: NSWindow?
+    var requestWindow: ((WindowRequest) -> Void)?
     #endif
     var layout = SummitTabLayout()
     @Published var tabs: [Tab] = [] {
@@ -411,10 +416,13 @@ final class Browser: NSObject, ObservableObject {
     }
     @Published var paused: [Paused] = []
 
-    override init() {
+    let privateWindow: Bool
+
+    init(restore: Bool, hidden: Bool) {
+        privateWindow = hidden
         super.init()
         if !core.warning.isEmpty { notice = core.warning }
-        let session = profile.attach(self)
+        let session = profile.attach(self, restore: restore && !hidden)
         savedDownloads = core.downloadNames().compactMap { name in
             let file = Self.downloadDirectory.appending(component: name)
             guard let info = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
@@ -429,7 +437,7 @@ final class Browser: NSObject, ObservableObject {
             }
             layout = session.layout
         }
-        if tabs.isEmpty { tabs.append(Tab(self)) }
+        if tabs.isEmpty { tabs.append(Tab(self, hidden: hidden)) }
         let selected = Int(session?.selected ?? 0)
         active = tabs.indices.contains(selected) ? tabs[selected] : tabs[0]
         if session != nil && layout.order.count == tabs.count {
@@ -441,8 +449,8 @@ final class Browser: NSObject, ObservableObject {
         cards.selected(active)
         #endif
         if #available(macOS 15.4, iOS 18.4, *) {
-            extensions.controller.didOpenWindow(self)
-            extensions.focus(self)
+            if !privateWindow { extensions.controller.didOpenWindow(self) }
+            extensions.focus(privateWindow ? nil : self)
         }
         preparingRules = Task {
             if #available(macOS 15.4, iOS 18.4, *) { await extensions.restore() }
@@ -452,11 +460,11 @@ final class Browser: NSObject, ObservableObject {
         profile.startSync()
         activatePanes()
         #if DEBUG
-        if CommandLine.arguments.contains("--summit-smoke") {
+        if profile.browsers.first === self && CommandLine.arguments.contains("--summit-smoke") {
             Task { await smokeTest() }
         }
         #if os(macOS)
-        if let index = CommandLine.arguments.firstIndex(of: "--summit-check-playback"),
+        if profile.browsers.first === self, let index = CommandLine.arguments.firstIndex(of: "--summit-check-playback"),
            CommandLine.arguments.indices.contains(index + 1),
            let url = URL(string: CommandLine.arguments[index + 1]) {
             Task { await checkPlayback(url) }
@@ -476,7 +484,7 @@ final class Browser: NSObject, ObservableObject {
         cards.dismissDetail()
         if layout.cycleCurrent != 0 { cards.finish(self, commit: false) }
         cards.selected(tab)
-        if let previous, previous !== tab && !tab.hidden { cards.left(previous) }
+        if let previous, previous.browser === self, previous !== tab && !tab.hidden { cards.left(previous) }
         #endif
         if previous !== tab {
             previous?.fieldPrompt?.dismiss()
@@ -498,6 +506,7 @@ final class Browser: NSObject, ObservableObject {
     @discardableResult
     func newTab(hidden: Bool = false, configuration: WKWebViewConfiguration? = nil,
                 in space: SummitSpace? = nil, source: Tab? = nil, reopening page: SummitPage? = nil) -> Tab {
+        let hidden = privateWindow || hidden
         let tab = Tab(self, hidden: hidden, configuration: configuration)
         tab.space = page.map { core.resolvedSpace($0.space) } ?? source?.space ?? space?.identifier ?? active.space
         tab.container = hidden ? 0 : page?.container ?? source?.container ?? space?.container ?? activeSpace.container
@@ -653,7 +662,39 @@ final class Browser: NSObject, ObservableObject {
         }
     }
 
+    enum LinkFormat { case address, clean, markdown, highlight }
+
+    func copyLink(_ format: LinkFormat) {
+        guard let tab = active, let page = tab.page, !SummitCore.isSyncAuthorization(page.address) else { return }
+        func copy(_ value: String) {
+            #if os(macOS)
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(value, forType: .string)
+            #else
+            UIPasteboard.general.string = value
+            #endif
+        }
+        switch format {
+        case .address, .clean: copy(core.share(page.address, privateMode: tab.hidden || format == .clean))
+        case .markdown: copy(core.markdown(page, privateMode: tab.hidden))
+        case .highlight:
+            let document = tab.document
+            Task {
+                let link = await tab.highlightedLink()
+                guard active === tab, tab.browser === self, tab.document == document else { return }
+                if let link { copy(link) }
+                else { notice = "Select a distinct passage on the original page to copy a link with a highlight." }
+            }
+        }
+    }
+
+    func readLater(_ page: SummitPage) {
+        if core.readLater(page) == nil { notice = "Could not add this page to the Reading List." }
+        objectWillChange.send()
+    }
+
     func bookmark(_ page: SummitPage) {
+        guard !SummitCore.isSyncAuthorization(page.address) else { return }
         core.toggleBookmark(page)
         objectWillChange.send()
     }
@@ -743,8 +784,10 @@ extension Browser: WKDownloadDelegate {
                   !filename.contains("\\"), !filename.contains("\0") else { throw CocoaError(.fileWriteInvalidFileName) }
             for number in 1...10000 {
                 let candidate = directory.appendingPathComponent(SummitCore.filename(filename, number: UInt(number)))
-                if !FileManager.default.fileExists(atPath: candidate.path), !transfers.values.contains(candidate),
-                   !paused.contains(where: { $0.destination == candidate }) {
+                if !FileManager.default.fileExists(atPath: candidate.path),
+                   !profile.browsers.contains(where: { window in
+                       window.transfers.values.contains(candidate) || window.paused.contains { $0.destination == candidate }
+                   }) {
                     transfers[download] = candidate
                     completionHandler(candidate)
                     return
@@ -768,14 +811,15 @@ extension Browser: WKDownloadDelegate {
         guard let destination = transfers[download], let view = download.webView,
               let hidden = pending.removeValue(forKey: download) else { return }
         download.cancel { [weak self, weak view] data in
-            guard let self else { return }
-            transfers.removeValue(forKey: download)
-            guard let view, tabs.contains(where: { $0.existingView === view }) else { return }
+            self?.transfers.removeValue(forKey: download)
+            // The tab can change windows while WebKit prepares resume data.
+            guard let view, let tab = view.navigationDelegate as? Tab, let owner = tab.browser,
+                  owner.tabs.contains(tab) else { return }
             if let data {
-                paused.append(Paused(destination: destination, data: data, hidden: hidden, view: view))
+                owner.paused.append(Paused(destination: destination, data: data, hidden: hidden, view: view))
             } else {
-                panel = nil
-                notice = "This server did not provide resume data. Restart the download from its page."
+                owner.panel = nil
+                owner.notice = "This server did not provide resume data. Restart the download from its page."
             }
         }
     }
@@ -783,9 +827,11 @@ extension Browser: WKDownloadDelegate {
     func resume(_ item: Paused) {
         guard let view = item.view, paused.contains(where: { $0.id == item.id }) else { return }
         paused.removeAll { $0.id == item.id }
-        view.resumeDownload(fromResumeData: item.data) { [weak self] download in
-            self?.track(download, hidden: item.hidden)
-            self?.transfers[download] = item.destination
+        view.resumeDownload(fromResumeData: item.data) { [weak view] download in
+            guard let tab = view?.navigationDelegate as? Tab, let owner = tab.browser,
+                  owner.tabs.contains(tab) else { download.cancel { _ in }; return }
+            owner.track(download, hidden: item.hidden)
+            owner.transfers[download] = item.destination
         }
     }
 
@@ -817,3 +863,134 @@ extension Browser: WKDownloadDelegate {
         if active.hidden == hidden { notice = error.localizedDescription }
     }
 }
+
+#if os(macOS)
+extension Browser {
+    // A Mac window can contain both kinds of tabs. Only its current
+    // browsing mode participates in a move or merge.
+    func peers(for tab: Tab) -> [Browser] {
+        profile.browsers.filter {
+            $0 !== self && $0.nativeWindow != nil && $0.active?.hidden == tab.hidden && !$0.tabs.isEmpty
+        }
+    }
+
+    func windowReady(_ request: WindowRequest?) {
+        if let dragID = request?.tab, tabs.count == 1, active.existingView == nil, active.address.isEmpty,
+           let source = profile.browsers.first(where: { $0 !== self && $0.tabs.contains { $0.dragID == dragID } }),
+           let page = source.tabs.first(where: { $0.dragID == dragID }) {
+            _ = source.transfer([page], to: self, replacingBlank: true)
+        }
+        for window in profile.browsers { window.objectWillChange.send() }
+    }
+
+    func moveToNewWindow(_ page: Tab) {
+        guard tabs.count > 1, tabs.contains(page) else { return }
+        panel = nil
+        requestWindow?(WindowRequest(tab: page.dragID, hidden: page.hidden))
+    }
+
+    func cycleSpace(previous: Bool) {
+        let spaces = core.spaces
+        guard let index = spaces.firstIndex(where: { $0.identifier == active.space }) else { return }
+        showSpace(spaces[(index + (previous ? spaces.count - 1 : 1)) % spaces.count])
+    }
+
+    func mergeWindows() {
+        for other in peers(for: active) {
+            let pages = other.tabs.filter { $0.hidden == active.hidden }
+            if !other.transfer(pages, to: self, merging: true) {
+                notice = "Some windows couldn’t be merged. Finish any open dialogs and try again."
+            }
+        }
+    }
+
+    func receiveDrop(_ dragID: UUID, relativeTo target: Tab, after: Bool) -> Bool {
+        guard target.hidden == active.hidden,
+              let source = peers(for: target).first(where: { $0.tabs.contains { $0.dragID == dragID } }),
+              let tab = source.tabs.first(where: { $0.dragID == dragID }),
+              source.transfer([tab], to: self) else { return false }
+        if tab.pinID.isEmpty == target.pinID.isEmpty {
+            layout.move(tab.number, relativeTo: target.number, after: after)
+            layoutChanged()
+        }
+        return true
+    }
+
+    @discardableResult
+    func transfer(_ pages: [Tab], to destination: Browser, merging: Bool = false, replacingBlank: Bool = false) -> Bool {
+        guard let first = pages.first, destination !== self, nativeWindow != nil,
+              peers(for: first).contains(destination), destination.panel == nil,
+              destination.nativeWindow?.attachedSheet == nil, panel == nil || panel == .tabs,
+              pages.allSatisfy({ $0.browser === self && $0.hidden == first.hidden && tabs.contains($0) }),
+              !replacingBlank || (destination.tabs.count == 1 && destination.active.address.isEmpty
+                && destination.active.existingView == nil) else { return false }
+        let moving = Set(pages)
+        let before = tabs.filter { !$0.hidden }
+        let sourceIndex = tabs.firstIndex(of: active) ?? 0
+        let nextPane = tabByID(layout.neighbor(active.number, previous: false))
+        let remaining = tabs.filter { !moving.contains($0) }
+        let placeholder = replacingBlank ? destination.active : nil
+        let space = replacingBlank ? first.space : destination.active.space
+        var pins = Set(destination.tabs.map(\.pinID))
+        let unpin = pages.filter { !$0.pinID.isEmpty && !pins.insert($0.pinID).inserted }
+        guard layout.transfer(pages.numbers, to: destination.layout, unpin: unpin.numbers, keepGroups: merging) else { return false }
+
+        cards.finish(self, commit: false)
+        destination.cards.finish(destination, commit: false)
+        panel = nil
+        if moving.contains(active) {
+            extensionPopup = nil
+            if #available(macOS 15.4, *) { extensions.cancelPopupRequest(in: self) }
+        }
+        for page in pages {
+            cards.forget(page)
+            page.fieldPrompt?.dismiss()
+            if unloading === page { unloading = nil }
+            page.space = space
+            if unpin.contains(page) { page.pinID = "" }
+            page.browser = destination
+            if let web = page.existingView {
+                for (download, hidden) in pending where download.webView === web {
+                    destination.track(download, hidden: hidden)
+                    pending.removeValue(forKey: download)
+                    if let file = transfers.removeValue(forKey: download) { destination.transfers[download] = file }
+                }
+                destination.paused.append(contentsOf: paused.filter { $0.view === web })
+                paused.removeAll { $0.view === web }
+            }
+        }
+        if first.hidden && !remaining.contains(where: { $0.hidden }) {
+            layout.clearChanges()
+            destination.privateDownloads.append(contentsOf: privateDownloads)
+            privateDownloads.removeAll()
+        }
+        // Commit both lists before selection triggers a session write. Keep
+        // the existing WKWebViews, stores, history and delegates in place.
+        let incoming = destination.tabs.filter { $0 !== placeholder } + pages
+        let lookup = Dictionary(uniqueKeysWithValues: incoming.map { ($0.number, $0) })
+        destination.tabs = destination.layout.order.compactMap { lookup[$0.int64Value] }
+        tabs = remaining
+        if #available(macOS 15.4, *) {
+            for (index, page) in before.enumerated() where moving.contains(page) {
+                extensions.controller.didMoveTab(page, from: index, in: self)
+            }
+            if let placeholder, !placeholder.hidden { extensions.controller.didCloseTab(placeholder) }
+        }
+        if !remaining.isEmpty && moving.contains(active) {
+            if let nextPane, remaining.contains(nextPane) { select(nextPane) }
+            else { select(remaining[min(sourceIndex, remaining.count - 1)]) }
+        }
+        if !merging {
+            destination.select(first)
+            destination.nativeWindow?.deminiaturize(nil)
+            destination.nativeWindow?.makeKeyAndOrderFront(nil)
+        } else { destination.save() }
+        if remaining.isEmpty {
+            let window = nativeWindow
+            detach()
+            window?.close()
+        }
+        return true
+    }
+}
+#endif

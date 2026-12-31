@@ -90,6 +90,53 @@ public:
         return true;
     }
 
+    // A single page leaves its group. A merge carries just the groups and
+    // folders containing transferred tabs. A tiling belongs to its window.
+    // The caller checks browsing modes and resolves duplicate pin targets.
+    bool TransferTo(WindowTabs& target, const std::vector<int64_t>& ids,
+        const std::vector<int64_t>& unpin, bool keepGroups)
+    {
+        if (&target == this || ids.empty()) return false;
+        const std::set<int64_t> moving(ids.begin(), ids.end());
+        if (moving.size() != ids.size()) return false;
+        for (const auto& tab : target.strip.tabs) if (moving.contains(tab.id)) return false;
+        TabStrip incoming = strip;
+        std::erase_if(incoming.tabs, [&](const auto& tab) { return !moving.contains(tab.id); });
+        if (incoming.tabs.size() != ids.size()) return false;
+        const std::set<int64_t> duplicates(unpin.begin(), unpin.end());
+        for (auto& tab : incoming.tabs) {
+            if (duplicates.contains(tab.id)) tab.pinned = false;
+            if (!keepGroups) tab.group = tab.folder = 0;
+        }
+        incoming.Normalize();
+        // Parts of a group can remain in the old window. Never give the two
+        // halves a shared identity if they meet in a later merge.
+        std::map<int64_t, int64_t> mapped { { 0, 0 } };
+        for (auto& group : incoming.groups) mapped[group.id] = TabStrip::NewGroupID();
+        for (auto& folder : incoming.folders) mapped[folder.id] = TabStrip::NewGroupID();
+        auto& out = target.strip;
+        for (auto group : incoming.groups) {
+            group.id = mapped.at(group.id);
+            group.parent = mapped.at(group.parent);
+            out.groups.push_back(std::move(group));
+        }
+        for (auto folder : incoming.folders) {
+            folder.id = mapped.at(folder.id);
+            out.folders.push_back(std::move(folder));
+        }
+        for (auto tab : incoming.tabs) {
+            tab.group = mapped.at(tab.group);
+            tab.folder = mapped.at(tab.folder);
+            out.tabs.push_back(tab);
+        }
+        std::stable_partition(out.tabs.begin(), out.tabs.end(), [](const auto& tab) { return tab.pinned; });
+        out.Normalize();
+        for (auto id : ids) Untile(id);
+        std::erase_if(strip.tabs, [&](const auto& tab) { return moving.contains(tab.id); });
+        strip.Normalize();
+        return true;
+    }
+
     // Only the front end knows which pages are busy and in this space.
     bool Tidy(std::vector<TidyTab> candidates)
     {

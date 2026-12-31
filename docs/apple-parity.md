@@ -20,9 +20,10 @@ companion files. See [the desktop interface](browser-ui.md),
 | Names, icons and groups | Use **Tabs → Rename Tab and Change Icon** or **Add Tab to Group**. Group headers collapse, retain the selection, and offer color, name, nesting, sorting, ungroup and close actions. Drag a tab to a group header to add it. | Compare bulk selection, group movement by dragging, keyboard actions and close/reopen of whole groups. |
 | Cleanup and undo | **Tabs → Tidy Tabs** uses the shared website and title rules. Undo and redo cover grouping, sorting and tiling changes. Reopen Closed Tab is separate. | Compare undo of pins, individual names, and close operations with `BrowserWindowTabChanges.cpp`. |
 | Two or four pages | **Window → Tiling → Tile With** adds a page. **Tile Four Tabs** makes a grid of four consecutive tabs. On a group header choose **Tile Group** for its first four members. Switch between grid, stacked and side by side. | Core tests cover up to sixteen pages. Four is the largest live layout in the automated Mac test. |
-| Split entries and custom arrangements | Adjacent tiles in one group share a strip entry. Drag onto the center of another tab to join, or to its leading or trailing quarter to reorder. Drop on a page edge to split there. Drag the gap to resize. | Verify actual pointer targets, edge preview, pinned tabs, nested groups and full-screen transitions. The air/OS half-page drop preview is missing. |
+| Split entries and custom arrangements | Adjacent tiles in one group share a strip entry. Drag onto the center of another tab to join, or to its leading or trailing quarter to reorder. Drop on a page edge to split there. Drag the gap to resize. | Verify actual pointer targets, edge preview, pinned tabs, nested groups and full-screen transitions. The preview and drop share the air/OS relative edge calculation. |
 | Focus, follower and restoration | Click a pane or press ⌘⌥[ or ⌘⌥]. **Follower Mode** routes ordinary link clicks to the next pane. Regular sessions save groups, splits, proportions and the leader and follower. | Verify modifier keys, fragments and download links. Compare the page context menu for opening a link in a new tiled or follower tab. |
-| Spaces, windows and pins | Separate windows, named spaces, container routing, persistent pins, favorites and pin folders. Layouts stay within a window, space and privacy mode. | Compare live moves and merges across windows, shared tabs in every window, pin indicators and reset policies. |
+| Spaces, windows and pins | Separate windows, named spaces, container routing, persistent pins, favorites and pin folders. Layouts stay within a window, space and privacy mode. | Compare shared tabs in every window, pin indicators and reset policies. |
+| Moving and merging windows | Move a live tab via **Window**, its context menu, or a drop on another window's tab strip. Merge windows showing the same browsing mode. Private windows keep new tabs private. | A merge moves all tabs of the matching mode into the current space. Source splits dissolve. Check mixed windows, full screen, download pause and resume, and closed-window restoration. Cross-profile moves and small windows remain open. |
 | Memory use | Restored pages load on demand. **Unload Tab** frees a background page. Visible tiles are protected. | Unloading currently loses back history and scroll state. Compare Memory Saver thresholds, media protection and wake behavior with `BrowserWindowEnergy.cpp` and `BrowserWindowUnloadedPage.cpp`. |
 
 ## Tests to repeat
@@ -36,10 +37,19 @@ companion files. See [the desktop interface](browser-ui.md),
 3. Untile one page and close the focused page. Stack the remaining pair
    and move the divider. Try Undo and Redo. Open a private tab and verify
    it cannot join the regular group or split. Check again after relaunch.
+4. Enter text in a form, move the tab to a new window and try Back and
+   Forward. Drop a second tab on its strip. Group the two pages. Merge
+   into the first window and verify selection, group nesting and content.
+   Repeat in private browsing and check that no private page is restored.
+5. Select a phrase in a web page. Copy a link with a highlight from Edit
+   and open it in a fresh tab. Check the selected passage, existing URL
+   fragment and removal of tracking parameters. Compare Copy Address,
+   Copy Clean Link and Copy as Markdown with tracking removal turned off.
 
 `tests/WindowTabsTests.cpp` covers the layout model, invalid joins, missing
 tabs, space boundaries, removal of private metadata and undo with tabs
-opened or closed in the meantime. `tests/AppleCoreTests.mm` writes a
+opened or closed in the meantime. Window transfers cover a rejected move,
+a tab leaving a grid, duplicate pins, folders and nested groups. `tests/AppleCoreTests.mm` writes a
 temporary profile and opens it again. It checks tab labels, sidebar state,
 nested groups, selected tab, splitter position and follower assignment.
 
@@ -49,9 +59,25 @@ web views occupy distinct rectangles, and checks the two resized frames
 after closing and separating pages. On Mac it sends mouse events directly
 to the leader web view and checks that only the follower navigates. The
 switcher checks cover deferred selection, cancel, recency, background
-previews and clearing the cache. Other checks call browser actions
+previews and clearing the cache. The window test moves a live document
+between native windows, checks a DOM edit and Back, merges nested groups,
+and completes a private download after moving the tab. Other checks call browser actions
 directly. The test does not drive menus, keyboard shortcuts or drag
 gestures.
+
+## Address field commands
+
+Of the 80 browser commands in `src/core/Commands.cpp` referenced by
+`src/ui/BrowserWindowCommands.cpp`, 46 have an address field entry and
+handler on Mac. This count includes Settings, whose title comes from a
+macro. It excludes settings subpages, calculations and quick-create
+addresses. It measures source coverage. Availability depends on the
+current page, privacy mode and open tabs.
+
+In addition to window and tab actions, try Print, Bookmark This Page,
+Add to Reading List, Copy Clean Link, Copy Address, Copy as Markdown
+and Copy Link with Highlight. The tests check the sharing rules and the
+selection on a loaded document without overwriting the system clipboard.
 
 ## Other desktop comparisons still open
 

@@ -131,6 +131,20 @@ struct BrowserView: View {
     }
 }
 
+private struct CopyLinkActions: View {
+    @ObservedObject var browser: Browser
+    var body: some View {
+        Button("Copy Address") { browser.copyLink(.address) }
+            .keyboardShortcut("c", modifiers: [.command, .shift])
+        Button("Copy Clean Link") { browser.copyLink(.clean) }
+            .keyboardShortcut("l", modifiers: [.command, .shift, .option])
+        Button("Copy as Markdown") { browser.copyLink(.markdown) }
+            .keyboardShortcut("c", modifiers: [.command, .shift, .option])
+        Button("Copy Link with Highlight") { browser.copyLink(.highlight) }
+            .disabled(browser.active.reader || browser.active.loading || browser.active.failure != nil)
+    }
+}
+
 private struct Chrome: View {
     @ObservedObject var browser: Browser
     @ObservedObject var tab: Tab
@@ -274,7 +288,8 @@ private struct Chrome: View {
 
     #if os(iOS)
     @ViewBuilder private var share: some View {
-        if let page = tab.page, let url = URL(string: core.share(page.address, privateMode: tab.hidden)) {
+        if let page = tab.page, !SummitCore.isSyncAuthorization(page.address),
+           let url = URL(string: core.share(page.address, privateMode: tab.hidden)) {
             ShareLink(item: url) {
                 Image(systemName: "square.and.arrow.up").frame(width: 44, height: 44)
                     .contentShape(Rectangle())
@@ -351,6 +366,16 @@ private struct Chrome: View {
         var available = ["vertical-tabs", "rename-tab", "tab-icon", "tidy-tabs", "new-tab", "duplicate-tab",
                          "reload", "reader", "find", "show-bookmarks", "show-history", "downloads",
                          "show-reading-list", "media-controls", "zoom-in", "zoom-out", "actual-size"]
+        available += ["preferences", "new-window", "new-private-window", "close-tab", "focus-address", "scroll-top", "scroll-bottom"]
+        if let page = tab.page, !SummitCore.isSyncAuthorization(page.address) {
+            available += ["print", "add-reading-list", "copy-address", "copy-clean-link", "copy-markdown"]
+            if !core.bookmarked(page.address) { available.append("bookmark") }
+            if !tab.reader && !tab.loading && tab.failure == nil { available.append("copy-highlight-link") }
+        }
+        if !browser.peers(for: tab).isEmpty { available.append("merge-windows") }
+        if tab.back { available.append("back") }
+        if tab.forward { available.append("forward") }
+        if browser.core.spaces.count > 1 { available += ["next-space", "previous-space"] }
         if browser.matching(tab).count > 1 { available += ["split-view", "next-tab", "previous-tab"] }
         if !browser.paneTabs.isEmpty { available += ["next-pane", "previous-pane"] }
         if !browser.layout.undoName.isEmpty { available.append("undo-tabs") }
@@ -363,9 +388,35 @@ private struct Chrome: View {
     }
 
     private func run(_ command: SummitCommand) {
-        editing = false
         if !tab.hidden { core.pickCommand(command.identifier, typed: text) }
+        if command.identifier == "focus-address" {
+            text = core.display(tab.address)
+            editing = true
+            return
+        }
+        editing = false
         switch command.identifier {
+        #if os(macOS)
+        case "new-window", "new-private-window":
+            browser.requestWindow?(WindowRequest(hidden: command.identifier == "new-private-window"))
+        case "preferences": browser.panel = .settings
+        case "merge-windows": browser.mergeWindows()
+        case "close-tab": browser.close(tab)
+        case "print": printPage(tab.view)
+        case "bookmark":
+            if let page = tab.page, !core.bookmarked(page.address) { browser.bookmark(page) }
+        case "add-reading-list":
+            if let page = tab.page { browser.readLater(page) }
+        case "copy-address": browser.copyLink(.address)
+        case "copy-clean-link": browser.copyLink(.clean)
+        case "copy-markdown": browser.copyLink(.markdown)
+        case "copy-highlight-link": browser.copyLink(.highlight)
+        case "back": tab.view.goBack()
+        case "forward": tab.view.goForward()
+        case "scroll-top": tab.view.scrollToBeginningOfDocument(nil)
+        case "scroll-bottom": tab.view.scrollToEndOfDocument(nil)
+        case "next-space", "previous-space": browser.cycleSpace(previous: command.identifier == "previous-space")
+        #endif
         case "vertical-tabs": browser.verticalTabs.toggle()
         case "tidy-tabs": Task { await browser.tidy() }
         case "rename-tab", "tab-icon": browser.editGroup(GroupEditor(customizing: tab))
@@ -450,15 +501,16 @@ private struct Chrome: View {
             Button("Reopen Closed Tab", systemImage: "arrow.uturn.backward") { browser.reopen() }
             Divider()
             if let page = tab.page {
-                #if os(macOS)
-                if let url = URL(string: core.share(page.address, privateMode: tab.hidden)) {
-                    ShareLink(item: url)
+                if !SummitCore.isSyncAuthorization(page.address) {
+                    #if os(macOS)
+                    if let url = URL(string: core.share(page.address, privateMode: tab.hidden)) {
+                        ShareLink(item: url)
+                    }
+                    #endif
+                    Menu("Copy Link", systemImage: "doc.on.doc") {
+                        CopyLinkActions(browser: browser)
+                    }
                 }
-                #else
-                Button("Copy Address", systemImage: "doc.on.doc") {
-                    UIPasteboard.general.string = core.share(page.address, privateMode: tab.hidden)
-                }
-                #endif
                 if !tab.hidden && !core.syncDevices().isEmpty && !SummitCore.isSyncAuthorization(page.address) {
                     Menu("Send to Device", systemImage: "paperplane") {
                         ForEach(core.syncDevices(), id: \.identifier) { device in
@@ -468,8 +520,7 @@ private struct Chrome: View {
                 }
                 if !SummitCore.isSyncAuthorization(page.address) {
                     Button("Add to Reading List", systemImage: "eyeglasses") {
-                        if core.readLater(page) == nil { browser.notice = "Could not add this page to the Reading List." }
-                        browser.objectWillChange.send()
+                        browser.readLater(page)
                     }
                     if !tab.hidden {
                         Button(savingOffline ? "Saving Offline Copy…" : "Save for Offline Reading", systemImage: "arrow.down.circle") {
@@ -568,18 +619,66 @@ private struct PageContent: View {
     }
 }
 
+#if os(macOS)
+private struct PageDropDelegate: DropDelegate {
+    let browser: Browser
+    let tab: Tab
+    let size: CGSize
+    @Binding var preview: SummitTileDrop?
+
+    func dropEntered(info: DropInfo) {
+        preview = SummitTileDrop(at: info.location, size: size)
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        let next = SummitTileDrop(at: info.location, size: size)
+        if next.frame != preview?.frame { preview = next }
+        return DropProposal(operation: .move)
+    }
+
+    func dropExited(info: DropInfo) { preview = nil }
+
+    func performDrop(info: DropInfo) -> Bool {
+        preview = nil
+        let providers = info.itemProviders(for: [TabDrag.contentType])
+        guard providers.count == 1 else { return false }
+        let edge = SummitTileDrop(at: info.location, size: size).edge
+        _ = providers[0].loadTransferable(type: TabDrag.self) { result in
+            guard let item = try? result.get() else { return }
+            Task { @MainActor in
+                _ = browser.dropped([item], on: tab, edge: edge)
+            }
+        }
+        return true
+    }
+}
+#endif
+
 private struct TileDrop: ViewModifier {
     @ObservedObject var browser: Browser
     let tab: Tab
+    @State private var preview: SummitTileDrop?
     func body(content: Content) -> some View {
         #if os(macOS)
         GeometryReader { area in
             content.frame(width: area.size.width, height: area.size.height)
-                .dropDestination(for: TabDrag.self) { items, point in
-                    let edges = [("left", point.x), ("top", point.y), ("right", area.size.width - point.x),
-                                 ("bottom", area.size.height - point.y)]
-                    return browser.dropped(items, on: tab, edge: edges.min { $0.1 < $1.1 }?.0 ?? "")
+                .overlay(alignment: .topLeading) {
+                    if let frame = preview?.frame {
+                        RoundedRectangle(cornerRadius: 10)
+                            .fill(Color.accentColor.opacity(0.16))
+                            .strokeBorder(Color.accentColor, lineWidth: 2)
+                            .overlay {
+                                Text("Drop to tile").font(.headline)
+                                    .padding(.horizontal, 16).padding(.vertical, 9)
+                                    .background(.regularMaterial, in: Capsule())
+                            }
+                            .frame(width: frame.width, height: frame.height)
+                            .offset(x: frame.minX, y: frame.minY)
+                            .allowsHitTesting(false)
+                    }
                 }
+                .onDrop(of: [TabDrag.contentType], delegate: PageDropDelegate(
+                    browser: browser, tab: tab, size: area.size, preview: $preview))
         }
         #else
         content
@@ -650,6 +749,7 @@ struct TabActions: View {
                 browser.cards.show(item)
             }
         }
+        MoveTabActions(browser: browser, tab: item)
         TilingMenu(browser: browser, tab: item)
         #else
         if sizeClass == .regular { TilingMenu(browser: browser, tab: item) }
@@ -737,6 +837,8 @@ private struct PageRow: View {
 private struct StartPage: View {
     #if os(iOS)
     @ScaledMetric(relativeTo: .title2) private var shortcutSize = 24.0
+    #else
+    private let shortcutSize = 19.0
     #endif
 
     // The same PNG is a file resource on all Apple targets. SwiftUI's
@@ -771,7 +873,6 @@ private struct StartPage: View {
                         .frame(maxWidth: .infinity, alignment: .leading).padding()
                         .background(.thinMaterial, in: Capsule())
                 }
-                #if os(iOS)
                 // Equal columns and a shared symbol box keep the wide glasses
                 // centered with the star and clock, even when captions wrap.
                 HStack(alignment: .top, spacing: 8) {
@@ -790,18 +891,6 @@ private struct StartPage: View {
                         }
                     }
                 }.frame(maxWidth: 332)
-                #else
-                HStack(spacing: 24) {
-                    ForEach([Panel.bookmarks, .reading, .history]) { panel in
-                        Button { browser.panel = panel } label: {
-                            VStack(spacing: 6) {
-                                Image(systemName: panel.icon).font(.title2)
-                                Text(panel.rawValue).font(.caption)
-                            }
-                        }
-                    }
-                }
-                #endif
                 if !tab.hidden {
                     ForEach(browser.core.frequent, id: \.address) { site in
                         Button { tab.open(site.address) } label: {
@@ -1132,10 +1221,16 @@ struct BrowserCommands: Commands {
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
             #if os(macOS)
-            Button("New Window") { openWindow(id: "browser") }.keyboardShortcut("n")
+            Button("New Window") { openWindow(id: "browser", value: WindowRequest()) }.keyboardShortcut("n")
+            Button("New Private Window") { openWindow(id: "browser", value: WindowRequest(hidden: true)) }
+                .keyboardShortcut("n", modifiers: [.command, .shift])
             #endif
             Button("New Tab") { browser?.newTab() }.keyboardShortcut("t")
+            #if os(macOS)
+            Button("New Private Tab") { browser?.newTab(hidden: true) }.keyboardShortcut("t", modifiers: [.command, .option])
+            #else
             Button("New Private Tab") { browser?.newTab(hidden: true) }.keyboardShortcut("n", modifiers: [.command, .shift])
+            #endif
             Button("Reopen Closed Tab") { browser?.reopen() }.keyboardShortcut("t", modifiers: [.command, .shift])
             Button("Close Tab") { if let browser { browser.close(browser.active) } }.keyboardShortcut("w")
         }
@@ -1172,6 +1267,10 @@ struct BrowserCommands: Commands {
         }
         CommandGroup(after: .windowArrangement) {
             if let browser {
+                MoveTabActions(browser: browser, tab: browser.active)
+                Button("Merge All Windows") { browser.mergeWindows() }
+                    .disabled(browser.peers(for: browser.active).isEmpty)
+                Divider()
                 Menu("Tiling") {
                     TilingMenu(browser: browser, tab: browser.active)
                     Button("Next Tile") { browser.selectPane(previous: false) }
@@ -1183,6 +1282,11 @@ struct BrowserCommands: Commands {
         }
         CommandGroup(replacing: .appSettings) {
             Button("Settings…") { browser?.panel = .settings }.keyboardShortcut(",")
+        }
+        CommandGroup(after: .pasteboard) {
+            if let browser, let page = browser.active.page, !SummitCore.isSyncAuthorization(page.address) {
+                CopyLinkActions(browser: browser)
+            }
         }
         CommandGroup(replacing: .printItem) {
             Button("Print…") { if let browser { printPage(browser.active.view) } }.keyboardShortcut("p")

@@ -9,7 +9,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
-from threading import Thread
+from threading import Event, Thread
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -61,6 +61,11 @@ class Fixture(BaseHTTPRequestHandler):
             self.send_header('Content-Disposition', 'attachment; filename="summit-test.bin"')
             # A displayable response must still honor Content-Disposition.
             mime = 'text/html'
+        if self.path == '/move-download':
+            self.send_header('Content-Disposition', 'attachment; filename="moved.bin"')
+            mime, body = 'application/octet-stream', b'Summit' * 8192
+        if self.path == '/finish-move':
+            self.server.moved.set()
         self.send_header('Content-Type', mime)
         self.send_header('Content-Length', str(len(body)))
         self.send_header('Cache-Control', 'no-store')
@@ -68,6 +73,13 @@ class Fixture(BaseHTTPRequestHandler):
             self.send_header('Set-Cookie', cookie + '; Path=/; HttpOnly; SameSite=Lax')
         self.end_headers()
         try:
+            if self.path == '/move-download':
+                # Hold the last bytes until the real download changes windows.
+                self.wfile.write(body[:-6])
+                self.wfile.flush()
+                if not self.server.moved.wait(45):
+                    return
+                body = body[-6:]
             self.wfile.write(body)
         except (BrokenPipeError, ConnectionResetError):
             # AVFoundation can cancel speculative segment requests on seek
@@ -110,6 +122,7 @@ def check(sdk, device=None, filters=False, sync=None, stores=False):
         raise SystemExit('Wrong SDK in the development bundle')
     with drive(sync) as options, ThreadingHTTPServer(('127.0.0.1', 0), Fixture) as server:
         server.media = encrypted_video(video)
+        server.moved = Event()
         Thread(target=server.serve_forever, daemon=True).start()
         try:
             arguments = ['--summit-smoke', sample, *options]

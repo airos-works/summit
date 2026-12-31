@@ -27,6 +27,23 @@ CGRect Bounds(TileRect r) { return CGRectMake(r.left, r.top, r.Width(), r.Height
 
 @implementation SummitTabRow
 @end
+@implementation SummitTileDrop
+- (instancetype)initAtPoint:(CGPoint)point size:(CGSize)size
+{
+    if (!(self = [super init])) return nil;
+    auto area = Area(size);
+    auto side = TileDropSide(area, point.x, point.y);
+    switch (side) {
+    case TileSide::Left: _edge = @"left"; break;
+    case TileSide::Right: _edge = @"right"; break;
+    case TileSide::Top: _edge = @"top"; break;
+    case TileSide::Bottom: _edge = @"bottom"; break;
+    }
+    _frame = Bounds(TileDropRect(area, side));
+    return self;
+}
+@end
+
 @implementation SummitPane
 @end
 
@@ -71,6 +88,14 @@ CGRect Bounds(TileRect r) { return CGRectMake(r.left, r.top, r.Width(), r.Height
     if (target) _model.RestoreArrangement(std::move(*target));
 }
 - (void)clearChanges { _changes.Clear(); }
+- (BOOL)transfer:(NSArray<NSNumber *> *)numbers to:(SummitTabLayout *)destination
+    unpin:(NSArray<NSNumber *> *)unpin keepGroups:(BOOL)keepGroups
+{
+    if (!_model.TransferTo(destination->_model, Numbers(numbers), Numbers(unpin), keepGroups)) return NO;
+    _cycle.Cancel();
+    destination->_cycle.Cancel();
+    return YES;
+}
 
 - (NSArray<NSNumber *> *)cycleOrder { return Array(_cycle.Order()); }
 - (int64_t)cycleCurrent { return _cycle.Current(); }

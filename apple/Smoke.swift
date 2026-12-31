@@ -245,6 +245,119 @@ extension Browser {
         return true
     }
 
+    #if os(macOS)
+    private func checkWindowTransfers(port: UInt16) async throws {
+        func waitFor(_ label: String, _ condition: () -> Bool) async throws {
+            for _ in 0..<300 {
+                if condition() { return }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            print("Window transfer timed out waiting for " + label)
+            throw CocoaError(.fileReadUnknown)
+        }
+
+        func page(_ index: Int) -> Tab {
+            let configuration = WKWebViewConfiguration()
+            configuration.websiteDataStore = .nonPersistent()
+            let tab = newTab(configuration: configuration)
+            tab.load(URLRequest(url: URL(string: "http://127.0.0.1:\(port)/tile/\(index)")!))
+            return tab
+        }
+
+        guard let originalWindow = nativeWindow, let start = active, requestWindow != nil else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        let a = page(1), b = page(2), c = page(3)
+        try await waitFor("three local pages") { [a, b, c].allSatisfy { !$0.view.isLoading && $0.view.title != nil } }
+        let web = b.view
+        b.tabName = "Document in progress"
+        b.tabIcon = "📝"
+        b.load(URLRequest(url: URL(string: "http://127.0.0.1:\(port)/tile/4")!))
+        try await waitFor("back history") { web.canGoBack && web.title == "Page 4" && !web.isLoading }
+        _ = try await web.evaluateJavaScript("document.body.dataset.unsaved = 'draft'")
+        let store = web.configuration.websiteDataStore
+        let document = b.document
+        add(a, to: 0, title: "Stay")
+        add(b, to: layout.groupOf(a.number))
+        tile([a, b], as: "side-by-side")
+        select(b)
+        try await waitFor("original split") { web.window === originalWindow && a.view.window === originalWindow }
+        _ = try await web.evaluateJavaScript("getSelection().selectAllChildren(document.querySelector('h1'))")
+        guard await b.highlightedLink() == b.address + "#:~:text=Page%204" else { throw CocoaError(.fileReadCorruptFile) }
+        _ = try await web.evaluateJavaScript("getSelection().removeAllRanges()")
+        guard await b.highlightedLink() == nil else { throw CocoaError(.fileReadCorruptFile) }
+        print("Generated a text fragment for the selected heading and rejected an empty selection")
+        moveToNewWindow(b)
+        try await waitFor("new native window") {
+            b.browser !== self && b.browser?.nativeWindow != nil && web.window === b.browser?.nativeWindow
+        }
+        guard let other = b.browser, other.nativeWindow !== originalWindow, other.active === b, other.tabs == [b],
+              active === a, paneTabs.isEmpty, other.layout.groupOf(b.number) == 0,
+              web === b.existingView, web.configuration.websiteDataStore === store, b.document == document,
+              try await web.evaluateJavaScript("document.body.dataset.unsaved") as? String == "draft" else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        print("Live move retained document, unsaved edits and store, selected the neighboring pane")
+        let hidden = newTab(hidden: true)
+        guard !transfer([hidden], to: other), !other.transfer([b], to: self),
+              hidden.browser === self && b.browser === other else { throw CocoaError(.fileReadNoPermission) }
+        close(hidden)
+        select(a)
+        guard other.dropped([TabDrag(id: c.dragID)], on: b, stripPosition: 0.9), c.browser === other,
+              other.tabs == [b, c], active === a else { throw CocoaError(.fileReadUnknown) }
+        other.add(b, to: 0, title: "Work")
+        let group = other.layout.groupOf(b.number)
+        other.add(c, to: group)
+        other.add(c, to: 0, title: "Drafts", parent: group)
+        other.layout.collapse(group, state: true)
+        other.layoutChanged()
+        guard core.windows.count == 2 else { throw CocoaError(.fileReadUnknown) }
+        mergeWindows()
+        try await waitFor("merge") { other.nativeWindow == nil && b.browser === self && c.browser === self }
+        guard active === a, tabs.contains(b), tabs.contains(c), b.tabName == "Document in progress",
+              b.tabIcon == "📝", b.document == document, web === b.existingView,
+              layout.groups(tabs.numbers).contains(where: { $0.path == "Work / Drafts" }),
+              core.windows.count == 1, core.windows[0].tabs.count == 3 else { throw CocoaError(.fileReadCorruptFile) }
+        select(b)
+        try await waitFor("reattached page") { web.window === originalWindow }
+        guard try await web.evaluateJavaScript("document.body.dataset.unsaved") as? String == "draft",
+              web.goBack() != nil else { throw CocoaError(.fileReadCorruptFile) }
+        try await waitFor("working Back after merge") { web.title == "Page 2" && !web.isLoading }
+        select(start)
+        for tab in [a, b, c] { close(tab) }
+        guard tabs == [start], core.windows.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
+        print("Window merge retained nested groups, selection, name, icon and working back history")
+        let downloading = newTab(hidden: true)
+        let download = URL(string: "http://127.0.0.1:\(port)/move-download")!
+        downloading.load(URLRequest(url: download))
+        try await waitFor("private download to start") { visibleTransfers.count == 1 }
+        moveToNewWindow(downloading)
+        try await waitFor("private transfer") {
+            downloading.browser !== self && downloading.browser?.visibleTransfers.count == 1
+        }
+        guard let destination = downloading.browser, destination.privateWindow, transfers.isEmpty,
+              !active.hidden, destination.newTab().hidden, core.windows.isEmpty else {
+            throw CocoaError(.fileReadNoPermission)
+        }
+        destination.close(destination.active)
+        _ = try await URLSession.shared.data(from: URL(string: "http://127.0.0.1:\(port)/finish-move")!)
+        try await waitFor("private download to finish in the new window") { !destination.downloads.isEmpty }
+        guard let file = destination.downloads.first, file.lastPathComponent == "moved.bin",
+              try Data(contentsOf: file) == Data(String(repeating: "Summit", count: 8192).utf8),
+              core.downloadNames().isEmpty, downloads.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
+        destination.panel = nil
+        let local = newTab(hidden: true)
+        mergeWindows()
+        guard active === local, downloading.browser === self, downloads == [file], core.windows.isEmpty else {
+            throw CocoaError(.fileReadNoPermission)
+        }
+        close(downloading)
+        close(local)
+        guard tabs == [start], downloads.isEmpty else { throw CocoaError(.fileReadUnknown) }
+        print("Private transfer kept active download, isolated new tabs and excluded private session data")
+    }
+    #endif
+
     // Verify the actual web views in the scene, not just the layout model.
     private func checkTabLayouts(port: UInt16) async throws {
         #if os(iOS)
@@ -763,7 +876,12 @@ extension Browser {
             exit(1)
         }
         save()
-        do { try await checkTabLayouts(port: port) }
+        do {
+            try await checkTabLayouts(port: port)
+            #if os(macOS)
+            try await checkWindowTransfers(port: port)
+            #endif
+        }
         catch {
             print("SUMMIT_SMOKE_FAILED Tab layouts \(error)")
             fflush(stdout)
