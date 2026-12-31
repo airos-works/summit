@@ -260,6 +260,19 @@ int main()
             SummitCore *core = [[SummitCore alloc] initWithFolder:folder];
             CHECK(!core.warning.length);
 #if TARGET_OS_OSX
+            auto metrics = @"{\"width\":600,\"height\":5000,\"viewWidth\":400,\"viewHeight\":300,\"left\":25,\"top\":100}";
+            auto picture = [[SummitCapture alloc] initWithMetrics:metrics zoom:1.5 scale:2 full:YES area:nil];
+            CHECK(picture.width == 1800 && picture.height == 15000 && !picture.question.length);
+            CHECK(picture.rectangles.count == 4 && NSMaxY(picture.rectangles.lastObject.rectValue) == 7500);
+            auto partial = [[SummitCapture alloc] initWithMetrics:metrics zoom:4 scale:2 full:YES area:nil];
+            CHECK(partial.question.length && partial.height < 40000);
+            auto picked = @"{\"state\":\"taken\",\"x\":50,\"y\":125,\"width\":75,\"height\":40}";
+            auto area = [[SummitCapture alloc] initWithMetrics:metrics zoom:2 scale:2 full:NO area:picked];
+            CHECK(NSEqualRects(area.rectangles.firstObject.rectValue, NSMakeRect(50, 50, 150, 80)));
+            CHECK(area.width == 300 && area.height == 160);
+            CHECK([SummitCapture picking:@"{\"state\":\"picking\"}"]);
+            CHECK(![[SummitCapture alloc] initWithMetrics:metrics zoom:1 scale:1 full:NO area:@"{}"]);
+            CHECK(![[SummitCapture alloc] initWithMetrics:@"{}" zoom:1 scale:1 full:YES area:nil]);
             CHECK([[SummitPageEdit findText:@"  \r\n Ridge   \n next"] isEqual:@"Ridge"]);
             CHECK(![[SummitPageEdit alloc] initWithResult:@"{}"]);
             auto edit = [[SummitPageEdit alloc] initWithResult:

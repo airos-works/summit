@@ -55,7 +55,7 @@ list(APPEND resources
     ../resources/reader/NOTICE-Readability)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
-    list(APPEND interface PageEditing.swift PageExport.swift WindowChrome.swift)
+    list(APPEND interface PageCapture.swift PageEditing.swift PageExport.swift WindowChrome.swift)
 else()
     list(APPEND interface PullToReload.swift)
 endif()

@@ -436,6 +436,105 @@ extension Browser {
         print("Modified clicks kept private tabs in order, Shift selected the new page and closing returned to its opener")
     }
 
+    private func checkCapture(_ tab: Tab) async throws {
+        let web = tab.view
+        guard let window = web.window else { throw CocoaError(.fileReadUnknown) }
+        let scale = window.backingScaleFactor
+        let original = try await web.evaluateJavaScript("document.querySelector('h1').outerHTML") as? String
+        // Put different colors on opposite sides of the tile boundaries.
+        // A blank offscreen snapshot can still have the right dimensions.
+        _ = try await web.evaluateJavaScript("""
+            (() => {
+                const style = document.createElement('style');
+                style.id = 'bands';
+                style.textContent = 'body {margin:0;height:5000px;background:linear-gradient(red 500px,lime 500px,lime 3500px,blue 3500px)} h1 {position:fixed;top:0}';
+                document.head.append(style);
+                scrollTo(0, 700);
+            })()
+            """)
+        func verify(_ image: CGImage, row: Int, channel: Int) throws {
+            let rep = NSBitmapImageRep(cgImage: image)
+            let color = rep.colorAt(x: rep.pixelsWide / 2, y: row)?.usingColorSpace(.sRGB)
+            guard let color, [color.redComponent, color.greenComponent, color.blueComponent][channel] > 0.85,
+                  color.redComponent + color.greenComponent + color.blueComponent < 1.4 else {
+                print("Capture row \(row) unexpected color \(String(describing: color))")
+                throw CocoaError(.fileReadCorruptFile)
+            }
+        }
+        let visible = try await tab.picture(.visible)
+        try verify(visible.image, row: 40, channel: 1)
+        guard abs(visible.image.height - Int(web.bounds.height * scale)) <= 2,
+              visible.filename.hasSuffix(".png"), try visible.png().starts(with: [137, 80, 78, 71]) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        let full = try await tab.picture(.full)
+        guard full.image.height == Int(5000 * scale) else {
+            print("Unexpected document capture height \(full.image.height)")
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        try verify(full.image, row: 100, channel: 0)
+        try verify(full.image, row: full.image.height / 2, channel: 1)
+        try verify(full.image, row: full.image.height - 80, channel: 2)
+        func checkRestored() async throws {
+            let restored = "scrollY === 700 && getComputedStyle(document.querySelector('h1')).position === 'fixed'"
+            guard try await web.evaluateJavaScript(restored) as? Bool == true,
+                  try await web.evaluateJavaScript("document.querySelector('h1').outerHTML") as? String == original else {
+                print("Capture changed the original header or scroll position")
+                throw CocoaError(.fileReadUnknown)
+            }
+        }
+        try await checkRestored()
+
+        let area = Task { try await tab.picture(.area) }
+        defer { area.cancel() }
+        for _ in 0..<60 {
+            if try await web.evaluateJavaScript("!!document.querySelector('[popover]')") as? Bool == true { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        guard try await web.evaluateJavaScript("!!document.querySelector('[popover]')") as? Bool == true
+            else {
+                area.cancel()
+                print("Area picker did not appear")
+                _ = try await area.value
+                throw CocoaError(.fileReadUnknown)
+            }
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseDragged, .leftMouseUp] {
+            let point = type == .leftMouseDown ? CGPoint(x: 30, y: 50) : CGPoint(x: 150, y: 130)
+            guard let event = NSEvent.mouseEvent(with: type, location: web.convert(point, to: nil), modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)
+                else { throw CocoaError(.fileReadUnknown) }
+            if type == .leftMouseDown { web.mouseDown(with: event) }
+            else if type == .leftMouseDragged { web.mouseDragged(with: event) }
+            else { web.mouseUp(with: event) }
+            try await Task.sleep(for: .milliseconds(120))
+        }
+        for _ in 0..<60 {
+            if try await web.evaluateJavaScript("!document.querySelector('[popover]')") as? Bool == true { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        if try await web.evaluateJavaScript("!!document.querySelector('[popover]')") as? Bool == true {
+            print("Area drag left the picker open")
+            area.cancel()
+        }
+        let crop = try await area.value
+        guard crop.image.width == Int(120 * scale), crop.image.height == Int(80 * scale) else {
+            print("Unexpected capture area \(crop.image.width) by \(crop.image.height)")
+            throw CocoaError(.fileReadUnknown)
+        }
+        try verify(crop.image, row: 20, channel: 1)
+        let interrupted = Task { try await tab.picture(.full) }
+        try await Task.sleep(for: .milliseconds(120))
+        interrupted.cancel()
+        do {
+            _ = try await interrupted.value
+            throw CocoaError(.fileReadUnknown)
+        } catch is CancellationError { }
+        try await checkRestored()
+        _ = try await web.evaluateJavaScript("document.querySelector('#bands').remove(); scrollTo(0,0)")
+        print("Page capture verified PNG, visible and offscreen colors, dragged area, cancellation and scroll restoration")
+    }
+
     private func checkWindowTransfers(port: UInt16) async throws {
         func waitFor(_ label: String, _ condition: () -> Bool) async throws {
             for _ in 0..<300 {
@@ -503,6 +602,7 @@ extension Browser {
             throw CocoaError(.fileReadCorruptFile)
         }
         print("Verified web archive main resource, HTML, text and PDF for the focused pane")
+        try await checkCapture(b)
         _ = try await web.evaluateJavaScript("getSelection().selectAllChildren(document.querySelector('h1'))")
         guard await b.highlightedLink() == b.address + "#:~:text=Page%204" else { throw CocoaError(.fileReadCorruptFile) }
         guard await b.useSelection(jump: false), b.findText == "Page 4", await b.useSelection(jump: true),

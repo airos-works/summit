@@ -199,6 +199,7 @@ final class Browser: NSObject, ObservableObject {
         resend?.answer(false)
         recentClose = nil
         #if os(macOS)
+        captureTask?.cancel()
         nativeWindow = nil
         requestWindow = nil
         pageEditor?.close(returnFocus: false)
@@ -296,6 +297,11 @@ final class Browser: NSObject, ObservableObject {
     var layout = SummitTabLayout()
     @Published var pendingBatch: TabBatch?
     #if os(macOS)
+    @Published var captureMode: CaptureMode?
+    @Published var captured: PagePicture?
+    @Published var confirmHistoryClear = false
+    var captureTask: Task<Void, Never>?
+
     // Additional members only. The active tab is always selected.
     @Published private(set) var highlighted = Set<Int64>()
 
@@ -700,6 +706,7 @@ final class Browser: NSObject, ObservableObject {
         let previous = active
         if previous !== tab {
             #if os(macOS)
+            captureTask?.cancel()
             focusPage = nil
             #endif
             if let resend, resend.tab !== tab { resend.answer(false) }

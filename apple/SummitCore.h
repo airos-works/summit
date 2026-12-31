@@ -17,6 +17,27 @@ typedef NS_ENUM(NSInteger, SummitLoadStart) {
 @end
 
 #if TARGET_OS_OSX
+@interface SummitCapture : NSObject
++ (NSString *)metrics;
++ (NSString *)prepare;
++ (NSString *)hideFixed;
++ (NSString *)restore;
++ (NSString *)startArea;
++ (NSString *)readArea;
++ (NSString *)stopArea;
++ (NSString *)areaHint;
++ (BOOL)picking:(NSString *)result;
++ (NSString *)filename:(NSString *)title address:(NSString *)address;
+// A nil area selects the viewport unless full is set. Full-page rectangles
+// are in document coordinates. Other rectangles are relative to the view.
+- (nullable instancetype)initWithMetrics:(NSString *)metrics zoom:(double)zoom scale:(double)scale
+                                    full:(BOOL)full area:(nullable NSString *)area;
+@property(nonatomic, readonly) NSArray<NSValue *> *rectangles;
+@property(nonatomic, readonly) NSString *question;
+@property(nonatomic, readonly) NSInteger width;
+@property(nonatomic, readonly) NSInteger height;
+@end
+
 typedef NS_ENUM(NSInteger, SummitEditAction) {
     SummitEditActionStart, SummitEditActionCount, SummitEditActionNext, SummitEditActionPrevious,
     SummitEditActionReplace, SummitEditActionReplaceAll, SummitEditActionUndoAll, SummitEditActionEnd

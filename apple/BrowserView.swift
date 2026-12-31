@@ -83,6 +83,11 @@ struct BrowserView: View {
         Chrome(browser: browser, tab: browser.active)
             .overlay(alignment: .bottom) { CloseNotice(browser: browser) }
             #if os(macOS)
+            .overlay(alignment: .bottom) { CaptureProgress(browser: browser) }
+            .sheet(item: $browser.captured) { PicturePreview(picture: $0) }
+            .confirmationDialog("Clear browsing history and recently closed tabs?", isPresented: $browser.confirmHistoryClear) {
+                Button("Clear History", role: .destructive) { browser.clearHistory() }
+            }
             .overlayPreferenceValue(CardBounds.self) { bounds in
                 CardOverlay(browser: browser, cards: browser.cards, bounds: bounds)
             }
@@ -450,10 +455,11 @@ private struct Chrome: View {
                          "reload", "reader", "find", "show-bookmarks", "show-history", "downloads",
                          "show-reading-list", "media-controls", "zoom-in", "zoom-out", "actual-size"]
         available += ["preferences", "new-window", "new-private-window", "close-tab", "focus-address", "scroll-top", "scroll-bottom"]
-        available += ["compact-mode", "focus-mode", "bookmarks-bar"]
+        available += ["compact-mode", "focus-mode", "bookmarks-bar", "clear-history"]
         if let page = tab.page, !SummitCore.isSyncAuthorization(page.address) {
             if !tab.loading && tab.failure == nil { available += ["find-selection", "jump-to-selection", "find-replace"] }
             if tab.canExport { available += ["save-page", "save-pdf"] }
+            if tab.canExport && browser.captureMode == nil { available += ["capture-visible", "capture-page", "capture-area"] }
             available += ["share", "email-page", "duplicate-tab"]
             available += ["print", "add-reading-list", "copy-address", "copy-clean-link", "copy-markdown"]
             if !core.bookmarked(page.address) { available.append("bookmark") }
@@ -499,6 +505,10 @@ private struct Chrome: View {
         case "share", "email-page": tab.sharePage(email: command.identifier == "email-page")
         case "save-page": tab.savePage(as: .archive)
         case "save-pdf": tab.savePage(as: .pdf)
+        case "capture-visible": browser.capture(.visible)
+        case "capture-page": browser.capture(.full)
+        case "capture-area": browser.capture(.area)
+        case "clear-history": browser.confirmHistoryClear = true
         case "print": printPage(tab.view)
         case "bookmark":
             if let page = tab.page, !core.bookmarked(page.address) { browser.bookmark(page) }
@@ -1441,6 +1451,11 @@ struct BrowserCommands: Commands {
                     .keyboardShortcut("s").disabled(!tab.canExport)
                 Button("Save as PDF…") { tab.savePage(as: .pdf) }
                     .keyboardShortcut("s", modifiers: [.command, .shift]).disabled(!tab.canExport)
+                Menu("Capture Page") {
+                    ForEach(CaptureMode.allCases, id: \.self) { mode in
+                        Button(mode.rawValue) { browser?.capture(mode) }
+                    }
+                }.disabled(!tab.canExport || browser?.captureMode != nil)
                 if let page = tab.page, !SummitCore.isSyncAuthorization(page.address) {
                     Button("Share…") { tab.sharePage(email: false) }
                     Button("E-mail Page Address…") { tab.sharePage(email: true) }

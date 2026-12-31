@@ -179,14 +179,15 @@ navigates. The
 switcher checks cover deferred selection, cancel, recency, background
 previews and clearing the cache. The window test moves a live document
 between native windows, checks a DOM edit and Back, merges nested groups,
-and completes a private download after moving the tab. Other checks call browser actions
-directly. The test does not drive menus, keyboard shortcuts or drag
-gestures.
+and completes a private download after moving the tab. The tab layout
+test sends modifier clicks to the strip. The area capture check sends
+a drag to the web view. Menus, keyboard shortcuts and dragging tabs
+between windows still need separate checks.
 
 ## Address field commands
 
 Of the 80 browser commands in `src/core/Commands.cpp` referenced by
-`src/ui/BrowserWindowCommands.cpp`, 56 have an address field entry and
+`src/ui/BrowserWindowCommands.cpp`, 60 have an address field entry and
 handler on Mac. This count includes Settings, whose title comes from a
 macro. It excludes settings subpages, calculations and quick-create
 addresses. It measures source coverage. Availability depends on the
@@ -197,17 +198,33 @@ Add to Reading List, Copy Clean Link, Copy Address, Copy as Markdown
 and Copy Link with Highlight. The tests check the sharing rules and the
 selection on a loaded document without overwriting the system clipboard.
 
-The remaining 24 command IDs fall into these groups. Some have related
-controls elsewhere. For example, Clear History already appears in
-Settings, but is missing from the address field.
+Clear History in the address field asks before clearing the profile's
+history and recently closed tabs. Test cancellation first. The remaining
+20 command IDs fall into these groups.
 
 | Area | Missing from the address field |
 | --- | --- |
 | Windows and tabs | New Small Window, Open in Small Window, New Live Folder |
-| Privacy and routing | New Private Window with Tor, New Tor Connection for This Site, Lock Private Windows, Privacy Report, Clear History |
+| Privacy and routing | New Private Window with Tor, New Tor Connection for This Site, Lock Private Windows, Privacy Report |
 | Page actions | Mute Site, Picture in Picture, Translate Page, Read Aloud, Page Tweaks |
-| Capture and development | Capture Visible Page, Capture Full Page, Capture Area, View Page Source, Developer Tools, Responsive Design Mode, Task Manager |
+| Development | View Page Source, Developer Tools, Responsive Design Mode, Task Manager |
 | Data and sites | Import from Another Browser, Add Search Engine, Show Feeds, Install as App |
+
+## Page capture
+
+Use **File → Capture Page** or enter **Capture Visible Page**, **Capture
+Full Page** or **Capture Area** in the address field. Only the active pane
+is captured. Drag a rectangle or start a selection with the arrow keys.
+Use Shift to resize, Option for one-point steps, Return to take it and
+Escape to cancel. The preview offers Copy and Save as PNG.
+
+The Mac uses the same preparation, area picker, sizing limits, truncation
+question and filename as `BrowserWindowCapture.cpp`. WebKit's Mac snapshot
+API clips to the viewport. Full pages use WebKit's document PDF renderer
+one rectangle at a time and Core Graphics paints those rectangles into
+the image at the display scale. Compare fonts, video, WebGL, animation
+and wide pages separately. Accelerated layers can be absent from the
+result. A page that scrolls within a panel captures the visible panel.
 
 ## Selection, editing and export
 

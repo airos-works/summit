@@ -81,8 +81,10 @@ const state = globalThis.summitCapture;
 if (!state) return false;
 delete globalThis.summitCapture;
 for (const [element, style] of state.boxes.reverse()) {
-  if (style === null) element.removeAttribute('style');
-  else element.setAttribute('style', style);
+  // Materialize lazy CSSOM writes before removal. Otherwise WebKit
+  // can leave style="" on a header that had no style attribute.
+  if (style !== null) element.setAttribute('style', style);
+  else if (element.hasAttribute('style')) element.removeAttribute('style');
 }
 for (const image of state.lazy) image.loading = 'lazy';
 scrollTo({ left: state.left, top: state.top, behavior: 'instant' });

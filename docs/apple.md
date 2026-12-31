@@ -195,6 +195,13 @@ one machine. It does not isolate the effect of the compiler setting.
 
 ## What to test
 
+On Mac, try [page capture](apple-parity.md#page-capture) from the File
+menu in a split view. Select a pane, scroll down a long page, then try
+capturing its visible area, the full page and a dragged rectangle.
+Check the resulting PNG and the page's original scroll position. The
+smoke test checks pixel colors in three bands of a 5,000 CSS pixel page,
+the size of a dragged area and restoration after success and cancellation.
+
 On both platforms use a test form with no side effects. Submit it once,
 then reload the result. Cancel the prompt and check that no second request
 arrives. Try again and choose **Send Again**. The local test server counts

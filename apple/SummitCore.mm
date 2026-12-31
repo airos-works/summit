@@ -32,7 +32,9 @@
 #include "core/PageLinks.h"
 #if TARGET_OS_OSX
 #include <libproc.h>
+#include <cmath>
 #include "core/PageSelection.h"
+#include "core/PageCapture.h"
 #include "core/FindReplace.h"
 #endif
 #include "core/ProfileLock.h"
@@ -79,6 +81,65 @@ template<class Pages> NSArray<SummitPage *> *Rows(const Pages& pages)
 }
 
 #if TARGET_OS_OSX
+@implementation SummitCapture
++ (NSString *)metrics { return String(pagecapture::kMetricsScript); }
++ (NSString *)prepare { return String(pagecapture::kPrepareScript); }
++ (NSString *)hideFixed { return String(pagecapture::kHideFixedScript); }
++ (NSString *)restore { return String(pagecapture::kRestoreScript); }
++ (NSString *)startArea { return String(pagecapture::kAreaStartScript); }
++ (NSString *)readArea { return String(pagecapture::kAreaScript); }
++ (NSString *)stopArea { return String(pagecapture::kAreaStopScript); }
++ (NSString *)areaHint { return String(pagecapture::kAreaHint); }
++ (BOOL)picking:(NSString *)result
+{
+    return pagecapture::ParseArea(Native(result)).state == pagecapture::Area::State::Picking;
+}
++ (NSString *)filename:(NSString *)title address:(NSString *)address
+{
+    auto now = std::time(nullptr);
+    std::tm local { };
+    localtime_r(&now, &local);
+    return String(pagecapture::FileName(Native(title), Native(address), local));
+}
+- (instancetype)initWithMetrics:(NSString *)text zoom:(double)zoom scale:(double)scale
+                           full:(BOOL)full area:(NSString *)area
+{
+    self = [super init];
+    auto metrics = pagecapture::ParseMetrics(Native(text));
+    if (!self || !metrics || !(scale >= 1 && scale <= 4) || !(zoom >= .05 && zoom <= 20)) return nil;
+    pagecapture::Display display { zoom, scale };
+    auto rects = [NSMutableArray<NSValue *> array];
+    _question = @"";
+    if (full) {
+        auto plan = pagecapture::PlanFullPage(*metrics, display);
+        if (plan.tiles.empty()) return nil;
+        _width = plan.pixelWidth;
+        _height = plan.pixelHeight;
+        _question = String(pagecapture::Message(plan));
+        for (auto tile : plan.tiles)
+            [rects addObject:[NSValue valueWithRect:NSMakeRect(tile.x, tile.y, tile.width, tile.height)]];
+    } else {
+        auto visible = pagecapture::VisibleTile(*metrics, display);
+        auto tile = visible;
+        if (area) {
+            auto picked = pagecapture::ParseArea(Native(area));
+            if (picked.state != pagecapture::Area::State::Taken) return nil;
+            tile = pagecapture::AreaTile(picked, *metrics, display);
+        }
+        NSRect rect = NSIntersectionRect(NSMakeRect(0, 0, visible.width, visible.height),
+            NSMakeRect(tile.x - visible.x, tile.y - visible.y, tile.width, tile.height));
+        pagecapture::Limits limits;
+        if (NSIsEmptyRect(rect) || rect.size.width * scale > limits.side || rect.size.height * scale > limits.side) return nil;
+        _width = std::lround(rect.size.width * scale);
+        _height = std::lround(rect.size.height * scale);
+        if (_width * _height > limits.pixels) return nil;
+        [rects addObject:[NSValue valueWithRect:rect]];
+    }
+    _rectangles = rects;
+    return self;
+}
+@end
+
 @implementation SummitPageEdit
 + (NSString *)selectionScript:(BOOL)jump
 {
