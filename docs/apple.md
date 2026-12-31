@@ -73,7 +73,11 @@ Apple patch and source registration script. It also checks that JavaScriptCore
 and WebCore were loaded beside WebKit before opening a profile. For
 a development archive run `tools/apple/package.sh macosx` or
 `tools/apple/package.sh iphonesimulator`. No Apple Developer credentials
-are used.
+are used. On a clean Mac build, Xcode can install helpers after signing
+the frameworks. Packaging verifies the helper signatures, signs the staged
+JavaScriptCore and WebKit frameworks again and verifies the whole app.
+The dedicated runner also compares the extracted XPC services with the
+engine products. This keeps their development entitlements intact.
 
 ### iPhone and iPad
 

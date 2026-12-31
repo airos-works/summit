@@ -51,6 +51,18 @@ if [[ $sdk == macosx ]]; then
         ditto "$item" "$frameworks/$(basename "$item")"
     done
     test -f "$frameworks/WebKit.framework/WebKit"
+    # On a clean build Xcode can finish these frameworks before installing
+    # jsc, libWebKitSwift and the XPC services. Verify the helpers and seal
+    # only the staged development frameworks, leaving service entitlements
+    # and the engine cache untouched. Verify XPC symlinks in the outer app.
+    for helper in "$frameworks"/JavaScriptCore.framework/Versions/Current/Helpers/* \
+                  "$frameworks"/WebKit.framework/Versions/Current/Frameworks/*.dylib \
+                  "$frameworks"/*.xpc; do
+        codesign --verify --strict "$helper"
+    done
+    for framework in JavaScriptCore WebKit; do
+        codesign --force --sign - "$frameworks/$framework.framework"
+    done
     # Xcode's application minimum alone can be older than the engine's.
     minimum=$(xcrun vtool -show-build "$frameworks/WebKit.framework/WebKit" | awk '$1 == "minos" { print $2 }')
     test -n "$minimum"
