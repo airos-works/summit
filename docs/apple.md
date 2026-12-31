@@ -166,8 +166,17 @@ container is unavailable if that name is missing or ambiguous.
 Use a tab's menu to duplicate its address or unload a background page.
 Unloading discards unsaved edits, back history and media state. Selecting
 the tab again loads its address in a fresh web view.
-On wide screens choose **Tabs** and
-**Split** to tile two regular or two private tabs. Downloads can resume
+
+On Mac, choose **View → Vertical Tabs** (⌘⌥V). Collapse or expand the
+sidebar with ⌘⌥B. Use **Tabs → Add Tab to Group** to make a group.
+Right-click its header to nest, rename, recolor or tile it. Choose
+**Window → Tiling → Tile With** for two pages or **Tile Four Tabs**
+for a grid. Drag a divider to resize the panes. Switch panes with
+⌘⌥[ and ⌘⌥]. Type **Split View** in the address field to tile the
+previous tab or separate a layout. On a wide iPad, use **Tabs → Split**.
+See the [air/OS comparison and manual checks](apple-parity.md).
+
+Downloads can resume
 in the originating tab when the server and WebKit support it. The list of
 completed regular downloads survives a restart. Clearing the list leaves
 the files in place. The private list is discarded when the last private tab

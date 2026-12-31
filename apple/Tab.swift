@@ -5,9 +5,13 @@ import WebKit
 final class Tab: NSObject, ObservableObject, Identifiable {
     weak var browser: Browser?
     let hidden: Bool
+    var number = SummitTabLayout.nextID()
+    let dragID = UUID()
     @Published var space: String
     var container: UInt32
     @Published var pinID = ""
+    @Published var tabName = ""
+    @Published var tabIcon = ""
     @Published var address = ""
     @Published var title = ""
     @Published var loading = false
@@ -41,21 +45,32 @@ final class Tab: NSObject, ObservableObject, Identifiable {
         super.init()
         if let restored {
             pinID = restored.pinID
+            tabName = restored.tabName
+            tabIcon = restored.tabIcon
             address = restored.address
             title = restored.title
         }
     }
 
     var label: String {
+        if !tabName.isEmpty { return tabName }
         if !title.isEmpty { return title }
         return URL(string: address)?.host ?? (hidden ? "Private Tab" : "New Tab")
     }
 
     var page: SummitPage? {
-        if let original { original.space = space; original.pinID = pinID; return original }
+        if let original {
+            original.space = space
+            original.pinID = pinID
+            original.tabName = tabName
+            original.tabIcon = tabIcon
+            return original
+        }
         guard let url = URL(string: address), url.isWeb else { return nil }
         let page = SummitPage(address: address, title: title)
         page.pinID = pinID
+        page.tabName = tabName
+        page.tabIcon = tabIcon
         page.space = space
         page.container = container
         return page
@@ -321,6 +336,18 @@ extension Tab: WKNavigationDelegate {
             if action.navigationType == .linkActivated, action.request.httpMethod == "GET",
                action.targetFrame != nil, !action.shouldPerformDownload {
                 let cleaned = core.navigation(url.absoluteString, from: address)
+                #if os(macOS)
+                // WebEventFactory::toNSButtonNumber returns a bit mask.
+                // The primary button is 1 and 0 means no mouse button.
+                if action.modifierFlags.isEmpty, action.buttonNumber == 1,
+                   action.sourceFrame.isMainFrame, let target = browser?.follower(of: self),
+                   let next = URL(string: cleaned), next.isWeb,
+                   next.absoluteString.split(separator: "#").first != webView.url?.absoluteString.split(separator: "#").first {
+                    decisionHandler(.cancel, preferences)
+                    target.load(URLRequest(url: next))
+                    return
+                }
+                #endif
                 if cleaned != url.absoluteString, let next = URL(string: cleaned), next.isWeb {
                     decisionHandler(.cancel, preferences)
                     load(URLRequest(url: next))

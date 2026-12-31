@@ -199,7 +199,24 @@ final class Browser: NSObject, ObservableObject {
         profile.detach(self)
     }
 
-    @Published var tabs: [Tab] = []
+    var layout = SummitTabLayout()
+    @Published var tabs: [Tab] = [] {
+        didSet { syncStrip() }
+    }
+    @Published var groupEditor: GroupEditor?
+    @Published var closingGroup: SummitTabRow?
+    var verticalTabs: Bool {
+        get { core.verticalTabs }
+        set {
+            core.verticalTabs = newValue
+            for window in profile.browsers { window.objectWillChange.send() }
+        }
+    }
+    func changeSidebar(collapsed: Bool, width: CGFloat? = nil) {
+        core.verticalTabsCollapsed = collapsed
+        if let width { core.verticalTabsWidth = Int(width) }
+        for window in profile.browsers { window.objectWillChange.send() }
+    }
     @Published var active: Tab!
     @Published var panel: Panel?
     @Published var extensionPopup: ExtensionPopup? {
@@ -237,11 +254,12 @@ final class Browser: NSObject, ObservableObject {
     var extensions: Extensions { profile.extensions }
     var visibleTabs: [Tab] { tabs.filter { $0.space == active.space } }
     var activeSpace: SummitSpace { core.spaces.first { $0.identifier == active.space } ?? core.spaces[0] }
-    @Published var tile: Tab?
     @Published var unloading: Tab?
 
     fileprivate func reconcilePins(_ ids: Set<String>) {
         for item in tabs where !item.pinID.isEmpty && !ids.contains(item.pinID) { item.pinID = "" }
+        syncStrip()
+        applyOrder()
         objectWillChange.send()
     }
 
@@ -274,12 +292,18 @@ final class Browser: NSObject, ObservableObject {
                 notice = "This pin’s container changed. Close its tab before reopening."
                 return
             }
+            if existing.space != page.space {
+                layout.untile(existing.number, all: false)
+                layout.clearChanges()
+            }
             existing.space = page.space
             select(existing)
             if reset { existing.open(page.address) }
         } else {
             let item = newTab(reopening: page)
             item.pinID = page.pinID
+            syncStrip()
+            applyOrder()
             item.open(page.address)
         }
     }
@@ -316,17 +340,10 @@ final class Browser: NSObject, ObservableObject {
             for tab in window.tabs { tab.space = core.resolvedSpace(tab.space) }
             window.objectWillChange.send()
         }
-        tile = nil
         save()
         objectWillChange.send()
     }
 
-    func split(with tab: Tab) {
-        guard tab !== active, tab.space == active.space, tab.hidden == active.hidden else { return }
-        tab.activate()
-        tile = tab
-        panel = nil
-    }
     private var closed: [SummitPage] = []
     private var bundled: [WKContentRuleList] = []
     private var rules: [WKContentRuleList] {
@@ -398,12 +415,22 @@ final class Browser: NSObject, ObservableObject {
                   info.isRegularFile == true, info.isSymbolicLink == false else { return nil }
             return file
         }
-        for page in session?.tabs ?? [] {
-            tabs.append(Tab(self, restored: page))
+        if let session {
+            tabs = zip(session.tabs, session.numbers).map { page, number in
+                let tab = Tab(self, restored: page)
+                tab.number = number.int64Value
+                return tab
+            }
+            layout = session.layout
         }
         if tabs.isEmpty { tabs.append(Tab(self)) }
         let selected = Int(session?.selected ?? 0)
         active = tabs.indices.contains(selected) ? tabs[selected] : tabs[0]
+        if session != nil && layout.order.count == tabs.count {
+            let byID = Dictionary(uniqueKeysWithValues: tabs.map { ($0.number, $0) })
+            tabs = layout.order.compactMap { byID[$0.int64Value] }
+        }
+        syncStrip()
         if #available(macOS 15.4, iOS 18.4, *) {
             extensions.controller.didOpenWindow(self)
             extensions.focus(self)
@@ -414,7 +441,7 @@ final class Browser: NSObject, ObservableObject {
             preparingRules = nil
         }
         profile.startSync()
-        active.activate()
+        activatePanes()
         #if DEBUG
         if CommandLine.arguments.contains("--summit-smoke") {
             Task { await smokeTest() }
@@ -435,8 +462,6 @@ final class Browser: NSObject, ObservableObject {
 
     func select(_ tab: Tab) {
         guard tabs.contains(where: { $0 === tab }) else { return }
-        if tile === tab { tile = active }
-        else if tab !== active { tile = nil }
         let previous = active
         if previous !== tab {
             previous?.fieldPrompt?.dismiss()
@@ -450,7 +475,7 @@ final class Browser: NSObject, ObservableObject {
         finding = false
         focusAddress = false
         panel = nil
-        tab.activate()
+        activatePanes()
         save()
         if !tab.hidden && previous?.hidden == true { profile.runSync() }
     }
@@ -468,31 +493,44 @@ final class Browser: NSObject, ObservableObject {
         return tab
     }
 
-    // Keep the other spaces, private tabs, empty tabs and split panes at
-    // their original indices. Web extensions see only regular tab indices.
-    func sortTabs(byTitle: Bool) {
-        let slots = tabs.indices.filter { index in
-            let tab = tabs[index]
-            return tab.pinID.isEmpty && tab.space == active.space && tab.hidden == active.hidden && tab.page != nil
-                && (tile == nil || (tab !== tile && tab !== active))
-        }
-        let items = slots.map { tabs[$0] }
-        let order = SummitCore.tabOrder(items.compactMap(\.page), byTitle: byTitle)
-        guard order.count == slots.count else { return }
-        var arranged = tabs
-        for (slot, index) in zip(slots, order) { arranged[slot] = items[index.intValue] }
+    func syncStrip() {
+        layout.sync(tabs.numbers, pins: tabs.filter { !$0.pinID.isEmpty }.numbers)
+    }
+
+    func applyOrder() {
+        let lookup = Dictionary(uniqueKeysWithValues: tabs.map { ($0.number, $0) })
+        let arranged = layout.order.compactMap { lookup[$0.int64Value] }
+        guard arranged.count == tabs.count, arranged != tabs else { return }
         let previous = tabs.filter { !$0.hidden }
         tabs = arranged
-        if #available(macOS 15.4, iOS 18.4, *), !active.hidden {
+        if #available(macOS 15.4, iOS 18.4, *) {
             for (index, item) in tabs.filter({ !$0.hidden }).enumerated() where item !== previous[index] {
                 if let old = previous.firstIndex(of: item) { extensions.controller.didMoveTab(item, from: old, in: self) }
             }
         }
-        save()
+    }
+
+    // Sort each group's own pages within its existing slots, keeping
+    // pinned, tiled, blank and other spaces' tabs where they are.
+    func sortTabs(byTitle: Bool, group: Int64? = nil) {
+        let slots = tabs.indices.filter { index in
+            let tab = tabs[index]
+            return tab.pinID.isEmpty && tab.space == active.space && tab.hidden == active.hidden && tab.page != nil
+                && layout.tiles(tab.number).isEmpty && (group == nil || layout.groupOf(tab.number) == group)
+        }
+        var arranged = tabs
+        for bucket in Dictionary(grouping: slots, by: { layout.groupOf(tabs[$0].number) }).values {
+            let items = bucket.map { tabs[$0] }
+            let order = SummitCore.tabOrder(items.compactMap(\.page), byTitle: byTitle)
+            for (slot, index) in zip(bucket, order) { arranged[slot] = items[index.intValue] }
+        }
+        layout.noteChange("Sort Tabs")
+        layout.sync(arranged.numbers, pins: arranged.filter { !$0.pinID.isEmpty }.numbers)
+        layoutChanged()
     }
 
     func canUnload(_ tab: Tab) -> Bool {
-        guard tabs.contains(where: { $0 === tab }), tab !== active, tab !== tile,
+        guard tabs.contains(where: { $0 === tab }), tab !== active, !paneTabs.contains(tab),
               let view = tab.existingView, let page = tab.page, !tab.loading, !view.isLoading,
               !SummitCore.isSyncAuthorization(page.address), tab.pendingLoad == nil,
               tab.dialog == nil, tab.fieldPrompt == nil, view.cameraCaptureState == .none,
@@ -513,9 +551,10 @@ final class Browser: NSObject, ObservableObject {
         if !tab.hidden, let page = tab.page {
             closed = Array(([page] + closed).prefix(20))
         }
-        if tile === tab || active === tab { tile = nil }
+        let neighbor = tabByID(layout.neighbor(tab.number, previous: false))
         if let view = tab.existingView { paused.removeAll { $0.view === view } }
         if tab.hidden && !tabs.contains(where: { $0 !== tab && $0.hidden }) {
+            layout.clearChanges()
             for (transfer, hidden) in pending where hidden { cancel(transfer) }
         }
         if #available(macOS 15.4, iOS 18.4, *), !tab.hidden { extensions.controller.didCloseTab(tab) }
@@ -523,7 +562,8 @@ final class Browser: NSObject, ObservableObject {
         tabs.remove(at: index)
         profile.releasePrivateStore()
         if active === tab {
-            if visibleTabs.isEmpty { newTab(in: activeSpace) }
+            if let neighbor { select(neighbor) }
+            else if visibleTabs.isEmpty { newTab(in: activeSpace) }
             else {
                 let next = tabs[min(index, tabs.count - 1)]
                 select(next.space == tab.space ? next : visibleTabs.last!)
@@ -535,11 +575,27 @@ final class Browser: NSObject, ObservableObject {
     func reopen() {
         guard let page = closed.first else { return }
         closed.removeFirst()
-        newTab(reopening: page).open(page.address)
+        let tab = newTab(reopening: page)
+        tab.tabName = page.tabName
+        tab.tabIcon = page.tabIcon
+        tab.open(page.address)
+    }
+
+    // Number keys and tab cycling follow the strip, passing over tabs
+    // hidden by a collapsed group. Command-9 selects the last shown tab.
+    var listedTabs: [Tab] {
+        let byID = Dictionary(uniqueKeysWithValues: tabs.map { ($0.number, $0) })
+        return stripRows.compactMap { $0.header ? nil : byID[$0.number] }
+    }
+
+    func selectNumber(_ number: Int) {
+        let shown = listedTabs
+        let index = number == 9 ? shown.count - 1 : number - 1
+        if shown.indices.contains(index) { select(shown[index]) }
     }
 
     func cycle(_ step: Int) {
-        let tabs = visibleTabs
+        let tabs = listedTabs
         guard let index = tabs.firstIndex(where: { $0 === active }) else { return }
         select(tabs[(index + step + tabs.count) % tabs.count])
     }
@@ -549,7 +605,8 @@ final class Browser: NSObject, ObservableObject {
     fileprivate var snapshot: SummitWindow {
         let regular = tabs.filter { !$0.hidden && $0.page != nil }
         let index = regular.firstIndex { $0 === active } ?? 0
-        return SummitWindow(tabs: regular.compactMap(\.page), selected: UInt(index))
+        return SummitWindow(tabs: regular.compactMap(\.page), selected: UInt(index),
+                            numbers: regular.numbers, layout: layout)
     }
 
     func flush() {
@@ -559,7 +616,10 @@ final class Browser: NSObject, ObservableObject {
     }
 
     func clearHistory() {
-        for window in profile.browsers { window.closed.removeAll() }
+        for window in profile.browsers {
+            window.closed.removeAll()
+            window.layout.clearChanges()
+        }
         core.clearHistory()
         objectWillChange.send()
     }

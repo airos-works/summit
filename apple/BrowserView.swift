@@ -6,23 +6,89 @@ import WebKit
 #if os(macOS)
 private struct WebSurface: NSViewRepresentable {
     let web: WKWebView
-    func makeNSView(context: Context) -> WKWebView { web }
-    func updateNSView(_ view: WKWebView, context: Context) {}
+    var pane: Tab?
+    final class Coordinator {
+        var monitor: Any?
+        deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
+    }
+    func makeCoordinator() -> Coordinator {
+        let coordinator = Coordinator()
+        if let pane {
+            coordinator.monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) {
+                [weak web, weak pane] event in
+                if let web, let pane, let browser = pane.browser, let window = web.window,
+                   event.window === window, browser.active !== pane,
+                   web.visibleRect.contains(web.convert(event.locationInWindow, from: nil)) {
+                    browser.select(pane)
+                }
+                return event
+            }
+        }
+        return coordinator
+    }
+    func makeNSView(context: Context) -> WebHost { WebHost() }
+    func updateNSView(_ host: WebHost, context: Context) { host.page = web }
 }
 #else
 private struct WebSurface: UIViewRepresentable {
     let web: WKWebView
-    func makeUIView(context: Context) -> WKWebView { web }
-    func updateUIView(_ view: WKWebView, context: Context) {}
+    var pane: Tab?
+    func makeUIView(context: Context) -> WebHost { WebHost() }
+    func updateUIView(_ host: WebHost, context: Context) { host.page = web }
 }
 #endif
+
+// SwiftUI also makes temporary views to measure layouts. Only a host
+// actually in the window may move a live page out of its current pane.
+#if os(macOS)
+private typealias PlatformHost = NSView
+#else
+private typealias PlatformHost = UIView
+#endif
+private final class WebHost: PlatformHost {
+    var page: WKWebView? {
+        didSet {
+            if oldValue !== page, oldValue?.superview === self { oldValue?.removeFromSuperview() }
+            attach()
+        }
+    }
+    #if os(macOS)
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        attach()
+    }
+    #else
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        attach()
+    }
+    #endif
+    private func attach() {
+        guard window != nil, let web = page, web.superview !== self else { return }
+        web.removeFromSuperview()
+        #if os(macOS)
+        web.autoresizingMask = [.width, .height]
+        #else
+        web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        #endif
+        web.frame = bounds
+        addSubview(web)
+    }
+}
 
 struct BrowserView: View {
     @ObservedObject var browser: Browser
     @Environment(\.scenePhase) private var phase
     var body: some View {
         Chrome(browser: browser, tab: browser.active)
-            .id(browser.active.id)
+            .sheet(item: $browser.groupEditor) { GroupForm(browser: browser, edit: $0) }
+            .confirmationDialog("Close all tabs in this group?", isPresented: Binding(
+                get: { browser.closingGroup != nil }, set: { if !$0 { browser.closingGroup = nil } }),
+                presenting: browser.closingGroup) { group in
+                Button("Close \(group.count) Tabs", role: .destructive) {
+                    for item in browser.groupMembers(group.number) { browser.close(item) }
+                }
+            }
             .sheet(item: $browser.panel) { panel in
                 LibraryPanel(browser: browser, tab: browser.active, panel: panel)
             }
@@ -73,24 +139,55 @@ private struct Chrome: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     private var compact: Bool { sizeClass == .compact }
     private var core: SummitCore { browser.core }
+    private var sidebarAddress: Bool {
+        #if os(macOS)
+        browser.verticalTabs && !core.verticalTabsCollapsed && core.addressInSidebar
+        #else
+        false
+        #endif
+    }
 
     var body: some View {
+        HStack(spacing: 0) {
+            #if os(macOS)
+            if browser.verticalTabs {
+                VerticalTabs(browser: browser) {
+                    if sidebarAddress {
+                        HStack(spacing: 5) {
+                            tool("Back", "chevron.left") { tab.view.goBack() }.disabled(!tab.back).contextMenu { historyMenu(true) }
+                            tool("Forward", "chevron.right") { tab.view.goForward() }.disabled(!tab.forward).contextMenu { historyMenu(false) }
+                            tool("Downloads", "arrow.down.circle") { browser.panel = .downloads }
+                            Spacer(minLength: 0)
+                            more
+                        }
+                        addressBar
+                    }
+                }.buttonStyle(.borderless)
+            }
+            #endif
+            toolbarAndPages
+        }
+    }
+
+    private var toolbarAndPages: some View {
         VStack(spacing: 0) {
             #if os(macOS)
-            if !compact { strip }
+            if !browser.verticalTabs { strip }
             #endif
-            HStack(spacing: 10) {
-                if !compact { controls }
-                addressBar
-                if !compact {
-                    #if os(iOS)
-                    share
-                    #endif
-                    more
+            if !sidebarAddress {
+                HStack(spacing: 10) {
+                    if !compact { controls }
+                    addressBar
+                    if !compact {
+                        #if os(iOS)
+                        share
+                        #endif
+                        more
+                    }
                 }
+                .padding(.horizontal, 12).padding(.vertical, 7)
+                .background(tab.hidden ? Color.indigo.opacity(0.16) : .clear)
             }
-            .padding(.horizontal, 12).padding(.vertical, 7)
-            .background(tab.hidden ? Color.indigo.opacity(0.16) : .clear)
             if let prompt = tab.fieldPrompt { FieldBar(browser: browser, prompt: prompt) }
             if tab.loading { ProgressView(value: tab.progress).progressViewStyle(.linear) }
             else { Divider() }
@@ -100,13 +197,13 @@ private struct Chrome: View {
             if browser.finding { findBar }
             #endif
             ZStack(alignment: .top) {
-                HStack(spacing: 0) {
-                    content.frame(maxWidth: .infinity, maxHeight: .infinity)
-                    if !compact, let other = browser.tile {
-                        Divider()
-                        Tile(browser: browser, item: other)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
+                if !compact && !browser.paneTabs.isEmpty {
+                    TileArea(browser: browser, offline: $offline)
+                } else {
+                    PageContent(browser: browser, tab: tab, offline: $offline, tiled: false)
+                        .id(tab.number)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .modifier(TileDrop(browser: browser, tab: tab))
                 }
                 if editing { suggestions }
             }
@@ -124,6 +221,13 @@ private struct Chrome: View {
         .modifier(UnloadConfirmation(browser: browser, inTabs: false))
         .sheet(item: $offline) { OfflineReader(browser: browser, copy: $0) }
         .onAppear { editing = browser.focusAddress }
+        .onChange(of: tab.number) { _, _ in
+            editing = browser.focusAddress
+            text = browser.focusAddress ? core.display(tab.address) : ""
+            finding = false
+            findText = ""
+            reply = tab.dialog?.prompt ?? ""
+        }
         .onChange(of: browser.focusAddress) { _, value in editing = value }
         .onChange(of: editing) { _, value in
             browser.focusAddress = value
@@ -146,14 +250,13 @@ private struct Chrome: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 4) {
                     Button(browser.activeSpace.name, systemImage: "square.stack.3d.up") { browser.panel = .spaces }
-                    ForEach(browser.visibleTabs) { item in
-                        TabChip(browser: browser, item: item, selected: item === tab).id(item.id)
-                    }
+                    StripEntries(browser: browser, vertical: false)
                     tool("New Tab", "plus") { browser.newTab(hidden: tab.hidden) }
                 }.padding(.horizontal, 8).padding(.top, 5)
             }
             .background(.quaternary.opacity(0.55))
-            .onAppear { proxy.scrollTo(tab.id) }
+            .onAppear { proxy.scrollTo(tab.number) }
+            .onChange(of: tab.number) { _, number in proxy.scrollTo(number) }
         }
     }
 
@@ -187,6 +290,9 @@ private struct Chrome: View {
     }
 
     @ViewBuilder private var controls: some View {
+        #if os(macOS)
+        tool(browser.verticalTabs ? "Use Horizontal Tabs" : "Use Vertical Tabs", "sidebar.leading") { browser.verticalTabs.toggle() }
+        #endif
         tool("Back", "chevron.left") { tab.view.goBack() }.disabled(!tab.back).contextMenu { historyMenu(true) }
         if compact { Spacer(minLength: 0) }
         tool("Forward", "chevron.right") { tab.view.goForward() }.disabled(!tab.forward).contextMenu { historyMenu(false) }
@@ -218,7 +324,10 @@ private struct Chrome: View {
                 #if os(iOS)
                 .keyboardType(.webSearch).textInputAutocapitalization(.never).submitLabel(.go)
                 #endif
-                .onSubmit { editing = false; tab.open(text) }
+                .onSubmit {
+                    if let learned = addressCommands.first, learned.preferred { run(learned) }
+                    else { editing = false; tab.open(text) }
+                }
             if editing {
                 Button("Cancel") { editing = false }
             } else if let page = tab.page {
@@ -231,8 +340,83 @@ private struct Chrome: View {
         .overlay(RoundedRectangle(cornerRadius: 11).stroke(editing ? Color.accentColor : .clear, lineWidth: 2))
     }
 
+    private var addressCommands: [SummitCommand] {
+        #if os(macOS)
+        guard !text.isEmpty else { return [] }
+        var available = ["vertical-tabs", "rename-tab", "tab-icon", "tidy-tabs", "new-tab", "duplicate-tab",
+                         "reload", "reader", "find", "show-bookmarks", "show-history", "downloads",
+                         "show-reading-list", "media-controls", "zoom-in", "zoom-out", "actual-size"]
+        if browser.matching(tab).count > 1 { available += ["split-view", "next-tab", "previous-tab"] }
+        if !browser.paneTabs.isEmpty { available += ["next-pane", "previous-pane"] }
+        if !browser.layout.undoName.isEmpty { available.append("undo-tabs") }
+        if !browser.layout.redoName.isEmpty { available.append("redo-tabs") }
+        if !tab.hidden { available += ["extensions", "device-tabs", "reopen-closed-tab"] }
+        return core.commands(text, available: available, page: tab.page != nil, privateMode: tab.hidden)
+        #else
+        return []
+        #endif
+    }
+
+    private func run(_ command: SummitCommand) {
+        editing = false
+        if !tab.hidden { core.pickCommand(command.identifier, typed: text) }
+        switch command.identifier {
+        case "vertical-tabs": browser.verticalTabs.toggle()
+        case "tidy-tabs": Task { await browser.tidy() }
+        case "rename-tab", "tab-icon": browser.editGroup(GroupEditor(customizing: tab))
+        case "split-view":
+            let peers = browser.matching(tab)
+            if !browser.paneTabs.isEmpty { browser.separate(tab, all: true) }
+            else if let index = peers.firstIndex(of: tab), peers.count > 1 {
+                browser.join(tab, to: peers[(index + peers.count - 1) % peers.count], focus: true)
+            }
+        case "next-pane", "previous-pane": browser.selectPane(previous: command.identifier == "previous-pane")
+        case "next-tab", "previous-tab": browser.cycle(command.identifier == "next-tab" ? 1 : -1)
+        case "undo-tabs", "redo-tabs": browser.restoreLayout(redo: command.identifier == "redo-tabs")
+        case "new-tab": browser.newTab(hidden: tab.hidden)
+        case "duplicate-tab": browser.newTab(hidden: tab.hidden, source: tab).open(tab.address)
+        case "reopen-closed-tab": browser.reopen()
+        case "reload": tab.reload()
+        case "find": browser.finding = true
+        case "reader": Task { await tab.toggleReader() }
+        case "zoom-in": tab.adjustZoom(1)
+        case "zoom-out": tab.adjustZoom(-1)
+        case "actual-size": tab.adjustZoom(0)
+        case "show-history": browser.panel = .history
+        case "show-reading-list": browser.panel = .reading
+        case "show-bookmarks": browser.panel = .bookmarks
+        case "media-controls": browser.panel = .media
+        case "downloads": browser.panel = .downloads
+        case "extensions": browser.panel = .extensions
+        case "device-tabs": browser.panel = .sync
+        default: break
+        }
+    }
+
+    private var matchingTabs: [Tab] {
+        guard !text.isEmpty else { return [] }
+        let tabs = browser.tabs.filter {
+            $0 !== tab && $0.hidden == tab.hidden && $0.page != nil && !SummitCore.isSyncAuthorization($0.address)
+        }
+        return SummitCore.openTabs(tabs.compactMap(\.page), matching: text).map { tabs[$0.intValue] }
+    }
+
     private var suggestions: some View {
         VStack(alignment: .leading, spacing: 0) {
+            ForEach(addressCommands, id: \.identifier) { command in
+                Button { run(command) } label: {
+                    Label(command.title, systemImage: "command")
+                        .padding(9).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                }
+                Divider()
+            }
+            ForEach(matchingTabs) { target in
+                Button { editing = false; browser.select(target) } label: {
+                    Label("Switch to Tab · " + target.label, systemImage: "square.on.square")
+                        .lineLimit(1).padding(9).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                }
+                Divider()
+            }
             ForEach(core.suggest(text, privateMode: tab.hidden), id: \.address) { match in
                 Button { editing = false; tab.open(match.address) } label: {
                     PageRow(page: match).padding(10).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
@@ -348,7 +532,14 @@ private struct Chrome: View {
         }.menuStyle(.borderlessButton).fixedSize().accessibilityLabel("More")
     }
 
-    @ViewBuilder private var content: some View {
+}
+
+private struct PageContent: View {
+    @ObservedObject var browser: Browser
+    @ObservedObject var tab: Tab
+    @Binding var offline: OfflinePage?
+    let tiled: Bool
+    var body: some View {
         if tab.pendingLoad != nil {
             ProgressView(browser.blockerStatus)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -357,37 +548,71 @@ private struct Chrome: View {
                 Label("Page couldn’t open", systemImage: "wifi.exclamationmark")
             } description: { Text(failure) } actions: {
                 Button("Try Again") { tab.reload() }
-                if let file = core.offlineFile(tab.address) {
+                if let file = browser.core.offlineFile(tab.address) {
                     Button("Read Offline") { offline = OfflinePage(file: file, address: tab.address) }
                 }
             }
         } else if !tab.address.isEmpty || tab.existingView != nil {
-            WebSurface(web: tab.view)
+            WebSurface(web: tab.view, pane: tiled ? tab : nil)
+                #if os(iOS)
+                .simultaneousGesture(TapGesture().onEnded { if tiled && browser.active !== tab { browser.select(tab) } })
+                #endif
         } else {
             StartPage(browser: browser, tab: tab)
         }
     }
 }
 
-private struct Tile: View {
+private struct TileDrop: ViewModifier {
     @ObservedObject var browser: Browser
-    @ObservedObject var item: Tab
+    let tab: Tab
+    func body(content: Content) -> some View {
+        #if os(macOS)
+        GeometryReader { area in
+            content.frame(width: area.size.width, height: area.size.height)
+                .dropDestination(for: TabDrag.self) { items, point in
+                    let edges = [("left", point.x), ("top", point.y), ("right", area.size.width - point.x),
+                                 ("bottom", area.size.height - point.y)]
+                    return browser.dropped(items, on: tab, edge: edges.min { $0.1 < $1.1 }?.0 ?? "")
+                }
+        }
+        #else
+        content
+        #endif
+    }
+}
+
+private struct TileArea: View {
+    @ObservedObject var browser: Browser
+    @Binding var offline: OfflinePage?
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Button("Focus", systemImage: "arrow.left.arrow.right") { browser.select(item) }
-                Text(browser.core.display(item.address)).lineLimit(1).truncationMode(.tail)
-                Spacer()
-                Button("End Split", systemImage: "rectangle") { browser.tile = nil }
-            }.padding(8)
-            Divider()
-            if let failure = item.failure {
-                Text(failure)
-                Button("Reload") { item.reload() }
-                Spacer()
-            } else {
-                WebSurface(web: item.view).id(item.id)
-            }
+        GeometryReader { area in
+            ZStack(alignment: .topLeading) {
+                ForEach(browser.layout.panes(browser.active.number, size: area.size), id: \.number) { pane in
+                    Group {
+                        if pane.splitter {
+                            PaneDivider(browser: browser, pane: pane, size: area.size)
+                        } else if let item = browser.tabByID(pane.number) {
+                            PageContent(browser: browser, tab: item, offline: $offline, tiled: true)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .modifier(TileDrop(browser: browser, tab: item))
+                                .overlay {
+                                    if browser.active === item {
+                                        Rectangle().strokeBorder(Color.accentColor, lineWidth: 2).allowsHitTesting(false)
+                                    }
+                                }
+                                .overlay(alignment: .topTrailing) {
+                                    if item.existingView == nil || item.failure != nil {
+                                        Button("Focus") { browser.select(item) }.padding(8)
+                                    }
+                                }
+                        }
+                    }
+                    .frame(width: max(0, pane.frame.width), height: max(0, pane.frame.height))
+                    .clipped().offset(x: pane.frame.minX, y: pane.frame.minY)
+                }
+            }.frame(width: area.size.width, height: area.size.height, alignment: .topLeading)
+                .coordinateSpace(name: "SummitPanes")
         }
     }
 }
@@ -406,11 +631,18 @@ private struct UnloadConfirmation: ViewModifier {
     }
 }
 
-private struct TabActions: View {
+struct TabActions: View {
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @ObservedObject var browser: Browser
     @ObservedObject var item: Tab
 
     var body: some View {
+        TabGroupMenu(browser: browser, tab: item)
+        #if os(macOS)
+        TilingMenu(browser: browser, tab: item)
+        #else
+        if sizeClass == .regular { TilingMenu(browser: browser, tab: item) }
+        #endif
         if let page = item.page, !SummitCore.isSyncAuthorization(page.address) {
             if !item.hidden {
                 if item.pinID.isEmpty {
@@ -431,23 +663,53 @@ private struct TabActions: View {
     }
 }
 
-private struct TabChip: View {
+struct TabChip: View {
     @ObservedObject var browser: Browser
     @ObservedObject var item: Tab
     let selected: Bool
+    let vertical: Bool
+    let collapsed: Bool
+    @State private var targeted = false
+    private var icon: String {
+        if item.unloaded { return "moon" }
+        if item.hidden { return "theatermasks.fill" }
+        if !item.pinID.isEmpty { return "pin.fill" }
+        return browser.layout.tiles(item.number).isEmpty ? "globe" : "square.grid.2x2"
+    }
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 5) {
             Button { browser.select(item) } label: {
-                Label(item.label, systemImage: item.unloaded ? "moon" : item.hidden ? "theatermasks.fill" : item.pinID.isEmpty ? "globe" : "pin.fill")
-                    .lineLimit(1).frame(width: 145, alignment: .leading).contentShape(Rectangle())
+                HStack(spacing: 6) {
+                    if item.tabIcon.isEmpty { Image(systemName: icon).frame(width: 16) }
+                    else { Text(item.tabIcon).lineLimit(1).frame(width: 22) }
+                    if !collapsed { Text(item.label).lineLimit(1).truncationMode(.tail) }
+                }
+                .frame(maxWidth: .infinity, minHeight: 24, alignment: collapsed ? .center : .leading)
+                .contentShape(Rectangle())
+            }.accessibilityLabel(item.label)
+            if !collapsed {
+                Button { browser.close(item) } label: { Image(systemName: "xmark").frame(width: 22, height: 24) }
+                    .accessibilityLabel("Close \(item.label)")
             }
-            Button { browser.close(item) } label: { Image(systemName: "xmark").frame(width: 24, height: 24) }
-                .accessibilityLabel("Close \(item.label)")
         }
-        .contextMenu { TabActions(browser: browser, item: item) }
+        .buttonStyle(.plain)
         .foregroundStyle(selected ? .primary : .secondary)
-        .padding(.horizontal, 8).padding(.vertical, 4)
-        .background(selected ? Color.accentColor.opacity(0.13) : .clear, in: RoundedRectangle(cornerRadius: 9))
+        .padding(.horizontal, collapsed ? 3 : 8).padding(.vertical, 4)
+        .frame(width: vertical ? nil : 186)
+        .background(selected ? Color.accentColor.opacity(0.16) : .clear, in: RoundedRectangle(cornerRadius: 8))
+        .contentShape(Rectangle())
+        .help(item.label)
+        .contextMenu { TabActions(browser: browser, item: item) }
+        .draggable(TabDrag(id: item.dragID))
+        .overlay {
+            if targeted {
+                RoundedRectangle(cornerRadius: 8).strokeBorder(Color.accentColor, lineWidth: 2).allowsHitTesting(false)
+            }
+        }
+        .dropDestination(for: TabDrag.self) { items, point in
+            let fraction = vertical ? point.y / 32 : point.x / 186
+            return browser.dropped(items, on: item, stripPosition: fraction)
+        } isTargeted: { targeted = $0 }
     }
 }
 
@@ -605,6 +867,9 @@ private struct LibraryPanel: View {
                 Button("By Website") { browser.sortTabs(byTitle: false) }
                 Button("By Title") { browser.sortTabs(byTitle: true) }
             }
+            #if os(macOS)
+            Toggle("Vertical Tabs", isOn: Binding(get: { browser.verticalTabs }, set: { browser.verticalTabs = $0 }))
+            #endif
             if !tab.hidden { PinList(browser: browser) }
             ForEach(browser.visibleTabs) { item in
                 HStack {
@@ -615,7 +880,11 @@ private struct LibraryPanel: View {
                     if item.unloaded { Image(systemName: "moon").accessibilityLabel("Unloaded") }
                     if item === tab { Image(systemName: "checkmark") }
                     else if sizeClass != .compact && item.hidden == tab.hidden && item.page != nil {
-                        Button("Split", systemImage: "rectangle.split.2x1") { browser.split(with: item) }
+                        if browser.paneTabs.contains(item) {
+                            Button("Untile") { browser.separate(item, all: false) }
+                        } else {
+                            Button("Split", systemImage: "rectangle.split.2x1") { browser.join(item, to: tab) }
+                        }
                     }
                     Menu { TabActions(browser: browser, item: item) } label: {
                         Image(systemName: "ellipsis.circle")
@@ -784,6 +1053,11 @@ private struct LibraryPanel: View {
                     Text("Same as regular tabs").tag("")
                     ForEach(core.engines.keys.sorted(), id: \.self) { id in Text(core.engines[id]!).tag(id) }
                 }
+                #if os(macOS)
+                Toggle("Vertical Tabs", isOn: Binding(get: { browser.verticalTabs }, set: { browser.verticalTabs = $0 }))
+                Toggle("Show the address field in the sidebar", isOn: preference(\.addressInSidebar))
+                    .disabled(!browser.verticalTabs)
+                #endif
                 Toggle("Restore tabs at launch", isOn: preference(\.restoreSession))
                 Toggle("Allow audible autoplay in new tabs", isOn: preference(\.allowAutoplay))
             }
@@ -852,6 +1126,48 @@ struct BrowserCommands: Commands {
             Button("Close Tab") { if let browser { browser.close(browser.active) } }.keyboardShortcut("w")
         }
         #if os(macOS)
+        CommandGroup(after: .sidebar) {
+            if let browser {
+                Toggle("Vertical Tabs", isOn: Binding(get: { browser.verticalTabs }, set: { browser.verticalTabs = $0 }))
+                    .keyboardShortcut("v", modifiers: [.command, .option])
+                Button(browser.core.verticalTabsCollapsed ? "Expand Sidebar" : "Collapse Sidebar") {
+                    browser.changeSidebar(collapsed: !browser.core.verticalTabsCollapsed)
+                }.keyboardShortcut("b", modifiers: [.command, .option]).disabled(!browser.verticalTabs)
+            }
+        }
+        CommandMenu("Tabs") {
+            if let browser {
+                Button("Manage Tabs…") { browser.panel = .tabs }
+                Button("Next Tab") { browser.cycle(1) }.keyboardShortcut(.tab, modifiers: .control)
+                Button("Previous Tab") { browser.cycle(-1) }.keyboardShortcut(.tab, modifiers: [.control, .shift])
+                Menu("Select Tab") {
+                    ForEach(1...9, id: \.self) { number in
+                        Button(number == 9 ? "Last Tab" : "Tab \(number)") { browser.selectNumber(number) }
+                            .keyboardShortcut(KeyEquivalent(Character(String(number))))
+                    }
+                }
+                Button("Tidy Tabs") { Task { await browser.tidy() } }
+                Button("Undo " + (browser.layout.undoName.isEmpty ? "Tab Change" : browser.layout.undoName)) {
+                    browser.restoreLayout(redo: false)
+                }.disabled(browser.layout.undoName.isEmpty)
+                Button("Redo " + (browser.layout.redoName.isEmpty ? "Tab Change" : browser.layout.redoName)) {
+                    browser.restoreLayout(redo: true)
+                }.disabled(browser.layout.redoName.isEmpty)
+                Divider()
+                TabGroupMenu(browser: browser, tab: browser.active)
+            }
+        }
+        CommandGroup(after: .windowArrangement) {
+            if let browser {
+                Menu("Tiling") {
+                    TilingMenu(browser: browser, tab: browser.active)
+                    Button("Next Tile") { browser.selectPane(previous: false) }
+                        .keyboardShortcut("]", modifiers: [.command, .option]).disabled(browser.paneTabs.isEmpty)
+                    Button("Previous Tile") { browser.selectPane(previous: true) }
+                        .keyboardShortcut("[", modifiers: [.command, .option]).disabled(browser.paneTabs.isEmpty)
+                }
+            }
+        }
         CommandGroup(replacing: .appSettings) {
             Button("Settings…") { browser?.panel = .settings }.keyboardShortcut(",")
         }

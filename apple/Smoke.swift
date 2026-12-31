@@ -245,6 +245,166 @@ extension Browser {
         return true
     }
 
+    // Verify the actual web views in the scene, not just the layout model.
+    private func checkTabLayouts(port: UInt16) async throws {
+        #if os(iOS)
+        guard UIDevice.current.userInterfaceIdiom == .pad else { return }
+        #else
+        core.addressInSidebar = true
+        verticalTabs = true
+        defer {
+            core.addressInSidebar = false
+            changeSidebar(collapsed: false)
+            verticalTabs = false
+        }
+        #endif
+        let start = active!
+        let pages = (1...4).map { index in
+            let configuration = WKWebViewConfiguration()
+            configuration.websiteDataStore = .nonPersistent()
+            let tab = newTab(configuration: configuration)
+            tab.load(URLRequest(url: URL(string: "http://127.0.0.1:\(port)/tile/\(index)")!))
+            return tab
+        }
+        defer {
+            select(start)
+            for tab in pages { close(tab) }
+        }
+        add(pages[0], to: 0, title: "Research")
+        let outer = layout.groupOf(pages[0].number)
+        for tab in pages.dropFirst() { add(tab, to: outer) }
+        add(pages[2], to: 0, title: "Notes", parent: outer)
+        let inner = layout.groupOf(pages[2].number)
+        add(pages[3], to: inner)
+        layout.collapse(inner, state: true)
+        layoutChanged()
+        guard outer != 0, inner != 0, outer != inner, groupMembers(outer) == pages,
+              stripRows.contains(where: { $0.header && $0.path == "Research / Notes" }),
+              !stripRows.contains(where: { $0.number == pages[2].number }),
+              stripRows.contains(where: { $0.number == pages[3].number }) else {
+            print("Tab group order or collapsed selection was lost")
+            throw CocoaError(.validationMissingMandatoryProperty)
+        }
+        cycle(-1)
+        guard active === pages[1] else { throw CocoaError(.fileReadUnknown) }
+        layout.collapse(inner, state: false)
+        selectNumber(9)
+        guard active === pages[3] else { throw CocoaError(.fileReadUnknown) }
+        tileGroup(outer)
+        var previousFrames: [CGRect] = []
+        for _ in 0..<400 {
+            let current = pages.map { $0.view.convert($0.view.bounds, to: nil) }
+            if current == previousFrames && pages.enumerated().allSatisfy({ i, tab in
+                tab.view.title == "Page \(i + 1)" && !tab.view.isLoading && tab.view.window != nil && tab.view.bounds.width > 40
+            }) { break }
+            previousFrames = current
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        guard paneTabs == pages, pages.allSatisfy({ $0.view.window != nil && !canUnload($0) }) else {
+            print("Expected four attached web views. Selected \(active.number), panes \(paneTabs.numbers)")
+            for tab in pages {
+                print("Page \(tab.number) attached=\(tab.view.window != nil) frame=\(tab.view.frame) title=\(tab.view.title ?? "-") failure=\(tab.failure ?? "-")")
+            }
+            throw CocoaError(.fileReadUnknown)
+        }
+        var frames = [CGRect]()
+        for (index, tab) in pages.enumerated() {
+            let frame = previousFrames[index]
+            let value = try await tab.view.evaluateJavaScript("document.querySelector('h1').textContent")
+            guard value as? String == "Page \(index + 1)", frame.width > 40, frame.height > 40,
+                  !frames.contains(where: { $0.intersects(frame) }) else {
+                print("Unexpected tile \(index) at \(frame), existing frames \(frames)")
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            frames.append(frame)
+        }
+        print("Four live WebKit panes: \(frames)")
+        selectPane(previous: false)
+        guard active === pages.first else { throw CocoaError(.fileReadUnknown) }
+        layout.follow(active.number)
+        guard follower(of: active) === pages[1] else { throw CocoaError(.fileReadUnknown) }
+        #if os(macOS)
+        // Deliver input only to this test window, without moving the system pointer.
+        let leader = pages[0].view
+        guard let window = leader.window else { throw CocoaError(.fileReadUnknown) }
+        try await Task.sleep(for: .milliseconds(180))
+        let hit = try await leader.evaluateJavaScript("""
+            const link = document.createElement('a');
+            link.style.cssText = 'position:fixed;inset:0;display:block';
+            link.href = '/tile/3';
+            document.body.appendChild(link);
+            document.elementFromPoint(innerWidth / 2, innerHeight / 2) === link;
+            """)
+        let point = leader.convert(CGPoint(x: leader.bounds.midX, y: leader.bounds.midY), to: nil)
+        guard hit as? Bool == true else { throw CocoaError(.fileReadUnknown) }
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0) else {
+                throw CocoaError(.fileReadUnknown)
+            }
+            if type == .leftMouseDown { leader.mouseDown(with: event) }
+            else { leader.mouseUp(with: event) }
+            try await Task.sleep(for: .milliseconds(120))
+        }
+        for _ in 0..<120 {
+            if pages[1].view.title == "Page 3" || leader.title != "Page 1" { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        guard active === pages[0], pages[1].view.title == "Page 3", leader.title == "Page 1" else {
+            print("Follower click failed. Focused leader = \(active === pages[0]), titles \(pages.map { $0.view.title ?? "-" })")
+            throw CocoaError(.fileReadUnknown)
+        }
+        print("Primary click navigated only the follower")
+        #endif
+        let privateTab = newTab(hidden: true)
+        add(privateTab, to: outer)
+        guard layout.groupOf(privateTab.number) == 0, !join(privateTab, to: pages[1]), paneTabs.isEmpty else {
+            throw CocoaError(.fileReadNoPermission)
+        }
+        close(privateTab)
+        select(pages[0])
+        guard paneTabs == pages else { throw CocoaError(.fileReadUnknown) }
+        save()
+        guard let session = core.windows.first, session.tabs.count == 4,
+              session.layout.groups(session.numbers).count == 2,
+              session.layout.tiles(session.numbers[0].int64Value) == session.numbers else {
+            print("Regular layout not restored from session")
+            throw CocoaError(.fileReadUnknown)
+        }
+        separate(pages[2], all: false)
+        close(pages[0])
+        guard active === pages[1], paneTabs.count == 2 else { throw CocoaError(.fileReadUnknown) }
+        let pair = paneTabs
+        tile(pair, as: "stacked")
+        #if os(macOS)
+        changeSidebar(collapsed: true)
+        #endif
+        // Use the same splitter that a drag in the real pane area moves.
+        let size = CGSize(width: 900, height: 720)
+        guard let divider = layout.panes(active.number, size: size).first(where: { $0.splitter && $0.horizontal }) else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        layout.resize(active.number, splitter: divider.number, position: 245, size: size)
+        layoutChanged()
+        var resized = false
+        for _ in 0..<120 {
+            let a = pair[0].view.convert(pair[0].view.bounds, to: nil)
+            let b = pair[1].view.convert(pair[1].view.bounds, to: nil)
+            if pair.allSatisfy({ $0.view.window != nil }), !a.intersects(b), abs(a.minX - b.minX) < 2,
+               a.width > frames[0].width, abs(a.width - b.width) < 2, a.height > 40, b.height > a.height * 1.25 {
+                print("Two resized live WebKit panes: \(a), \(b)")
+                resized = true
+                break
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        guard resized else { throw CocoaError(.fileReadUnknown) }
+        separate(active, all: true)
+        guard paneTabs.isEmpty else { throw CocoaError(.fileReadUnknown) }
+        print("Tab grouping, split focus, privacy, restore and untile passed")
+    }
+
     private func checkCookies(_ tab: Tab, port: UInt16) async -> Bool {
         func load(_ path: String, in target: Tab, expecting title: String) async -> Bool {
             let address = "http://127.0.0.1:\(port)/\(path)"
@@ -562,6 +722,12 @@ extension Browser {
             exit(1)
         }
         save()
+        do { try await checkTabLayouts(port: port) }
+        catch {
+            print("SUMMIT_SMOKE_FAILED Tab layouts \(error)")
+            fflush(stdout)
+            exit(1)
+        }
         if #available(macOS 15.4, iOS 18.4, *) {
             do { try await checkExtensions() }
             catch {

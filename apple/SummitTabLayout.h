@@ -1,0 +1,61 @@
+#import <Foundation/Foundation.h>
+#import <CoreGraphics/CoreGraphics.h>
+
+NS_ASSUME_NONNULL_BEGIN
+
+@interface SummitTabRow : NSObject
+@property(nonatomic) int64_t number;
+@property(nonatomic) BOOL header;
+@property(nonatomic) int64_t parent;
+@property(nonatomic) NSInteger depth;
+@property(nonatomic) NSUInteger count;
+@property(nonatomic) BOOL collapsed;
+@property(nonatomic) NSString *title;
+@property(nonatomic) NSString *path;
+@property(nonatomic) NSString *color;
+@property(nonatomic) uint32_t rgb;
+@end
+
+@interface SummitPane : NSObject
+@property(nonatomic) int64_t number;
+@property(nonatomic) CGRect frame;
+@property(nonatomic) BOOL splitter;
+@property(nonatomic) BOOL horizontal;
+@end
+
+@interface SummitTabLayout : NSObject
++ (int64_t)nextID;
+- (void)sync:(NSArray<NSNumber *> *)tabs pins:(NSArray<NSNumber *> *)pins;
+@property(nonatomic, readonly) NSArray<NSNumber *> *order;
+@property(nonatomic, readonly) NSString *undoName;
+@property(nonatomic, readonly) NSString *redoName;
+- (void)noteChange:(NSString *)name;
+- (void)restoreChange:(BOOL)redo;
+- (void)clearChanges;
+- (BOOL)tidy:(NSArray<NSNumber *> *)tabs addresses:(NSArray<NSString *> *)addresses
+    titles:(NSArray<NSString *> *)titles fixed:(NSArray<NSNumber *> *)fixed;
+- (NSArray<SummitTabRow *> *)rows:(NSArray<NSNumber *> *)visible selected:(int64_t)selected;
+- (NSArray<SummitTabRow *> *)groups:(NSArray<NSNumber *> *)visible;
+- (int64_t)groupOf:(int64_t)tab NS_SWIFT_NAME(groupOf(_:));
+- (NSArray<NSNumber *> *)members:(int64_t)group;
+- (int64_t)groupTabs:(NSArray<NSNumber *> *)tabs into:(int64_t)group title:(NSString *)title parent:(int64_t)parent;
+- (void)ungroup:(int64_t)tab;
+- (void)dissolve:(int64_t)group;
+- (void)rename:(int64_t)group title:(NSString *)title;
+- (void)color:(int64_t)group name:(NSString *)color;
+- (void)collapse:(int64_t)group state:(BOOL)state;
+- (BOOL)canNest:(int64_t)group inside:(int64_t)parent;
+- (void)nest:(int64_t)group inside:(int64_t)parent;
+- (void)move:(int64_t)tab relativeTo:(int64_t)other after:(BOOL)after;
+- (BOOL)tile:(NSArray<NSNumber *> *)tabs arrangement:(NSString *)arrangement;
+- (BOOL)join:(int64_t)tab anchor:(int64_t)anchor edge:(NSString *)edge;
+- (void)untile:(int64_t)number all:(BOOL)all;
+- (NSArray<NSNumber *> *)tiles:(int64_t)number;
+- (int64_t)neighbor:(int64_t)tab previous:(BOOL)previous;
+- (int64_t)follower:(int64_t)tab;
+- (void)follow:(int64_t)tab;
+- (NSArray<SummitPane *> *)cells:(int64_t)tab;
+- (NSArray<SummitPane *> *)panes:(int64_t)tab size:(CGSize)size;
+- (void)resize:(int64_t)tab splitter:(int64_t)splitter position:(CGFloat)position size:(CGSize)size;
+@end
+NS_ASSUME_NONNULL_END

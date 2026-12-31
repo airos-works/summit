@@ -50,6 +50,9 @@ class Fixture(BaseHTTPRequestHandler):
         if self.path == '/set':
             title = 'Set'
         body = f'<!doctype html><title>{title}</title><h1>{title}</h1>'.encode()
+        if self.path.startswith('/tile/') and self.path[6:] in ('1', '2', '3', '4'):
+            title = 'Page ' + self.path[6:]
+            body = f'<!doctype html><title>{title}</title><h1>{title}</h1>'.encode()
         mime, body = self.server.media.get(self.path, ('text/html', body))
         if self.path in ('/control.js', '/ads/custom_ads.js'):
             mime, body = 'application/javascript', b'/* local script */'

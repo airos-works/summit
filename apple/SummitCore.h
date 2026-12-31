@@ -1,6 +1,13 @@
 #import <Foundation/Foundation.h>
+#import "SummitTabLayout.h"
 
 NS_ASSUME_NONNULL_BEGIN
+@interface SummitCommand : NSObject
+@property(nonatomic) NSString *identifier;
+@property(nonatomic) NSString *title;
+@property(nonatomic) BOOL preferred;
+@end
+
 @interface SummitSpace : NSObject
 @property(nonatomic, readonly) NSString *identifier;
 @property(nonatomic, readonly) NSString *name;
@@ -8,6 +15,10 @@ NS_ASSUME_NONNULL_BEGIN
 @end
 
 @interface SummitPage : NSObject
+@property(nonatomic, copy) NSString *tabName;
+@property(nonatomic, copy) NSString *tabIcon;
++ (NSString *)cleanTabName:(NSString *)text;
++ (NSString *)cleanTabIcon:(NSString *)text;
 @property(nonatomic, copy) NSString *pinID;
 @property(nonatomic, readonly) NSString *address;
 @property(nonatomic, readonly) NSString *title;
@@ -32,9 +43,13 @@ NS_ASSUME_NONNULL_BEGIN
 @end
 
 @interface SummitWindow : NSObject
+@property(nonatomic, readonly) SummitTabLayout *layout;
+@property(nonatomic, readonly) NSArray<NSNumber *> *numbers;
 @property(nonatomic, readonly) NSArray<SummitPage *> *tabs;
 @property(nonatomic, readonly) NSUInteger selected;
 - (instancetype)initWithTabs:(NSArray<SummitPage *> *)tabs selected:(NSUInteger)selected;
+- (instancetype)initWithTabs:(NSArray<SummitPage *> *)tabs selected:(NSUInteger)selected
+    numbers:(NSArray<NSNumber *> *)numbers layout:(SummitTabLayout *)layout;
 @end
 
 @interface SummitExtension : NSObject
@@ -137,6 +152,14 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly) NSDictionary<NSString *, NSString *> *engines;
 @property(nonatomic, copy) NSString *searchEngine;
 @property(nonatomic, copy) NSString *privateEngine;
+@property(nonatomic) BOOL addressInSidebar;
+- (NSArray<SummitCommand *> *)commands:(NSString *)typed available:(NSArray<NSString *> *)available
+    page:(BOOL)page privateMode:(BOOL)hidden;
+- (void)pickCommand:(NSString *)identifier typed:(NSString *)typed;
++ (NSArray<NSNumber *> *)openTabs:(NSArray<SummitPage *> *)pages matching:(NSString *)typed;
+@property(nonatomic) BOOL verticalTabs;
+@property(nonatomic) BOOL verticalTabsCollapsed;
+@property(nonatomic) NSInteger verticalTabsWidth;
 @property(nonatomic) BOOL restoreSession;
 @property(nonatomic) BOOL removeTracking;
 @property(nonatomic) BOOL skipRedirects;

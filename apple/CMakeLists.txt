@@ -36,7 +36,7 @@ set(resources
     ../resources/link-privacy/query-filter.json
     ../resources/link-privacy/summit-query-filter.json)
 set(family "1,2")
-set(interface Browser.swift Tab.swift BrowserView.swift MediaControls.swift Extensions.swift FilterSubscriptions.swift Sync.swift SavedDetails.swift OfflineReading.swift PinList.swift Smoke.swift)
+set(interface Browser.swift Tab.swift BrowserView.swift TabLayout.swift MediaControls.swift Extensions.swift FilterSubscriptions.swift Sync.swift SavedDetails.swift OfflineReading.swift PinList.swift Smoke.swift)
 file(GLOB rule_inputs CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/resources/content-blocker/*")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${rule_inputs}
     "${CMAKE_SOURCE_DIR}/tools/apple/build-rules.cpp" "${CMAKE_SOURCE_DIR}/tools/apple/rules.sh"
@@ -54,7 +54,7 @@ list(APPEND resources
     ../resources/reader/NOTICE-Readability)
 
 set_source_files_properties(${resources} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
-add_executable(SummitBrowser MACOSX_BUNDLE ../src/ui/PageScripts.cpp SummitFilters.mm SummitFetch.mm SummitCore.mm SummitCore.h SummitApp.swift ${interface} ${resources})
+add_executable(SummitBrowser MACOSX_BUNDLE ../src/ui/PageScripts.cpp SummitFilters.mm SummitFetch.mm SummitCore.mm SummitCore.h SummitTabLayout.mm SummitTabLayout.h SummitApp.swift ${interface} ${resources})
 target_link_libraries(SummitBrowser PRIVATE summit_store_verifier "-framework Foundation" "-lc++")
 if(sync_sdk STREQUAL "macosx")
     set_property(TARGET SummitBrowser APPEND PROPERTY LINK_DEPENDS "${sync_transport}")

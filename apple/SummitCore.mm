@@ -3,8 +3,10 @@
 #include "core/SignedExtensionFolder.h"
 #include "core/ExtensionUpdate.h"
 #include "core/Address.h"
+#include "core/Commands.h"
 #include "core/MediaControls.h"
 #include "core/TabHygiene.h"
+#include "core/WindowTabs.h"
 #include "core/TabOrganizer.h"
 #include "core/SyncPanel.h"
 #include "core/SavedDetails.h"
@@ -66,6 +68,9 @@ template<class Pages> NSArray<SummitPage *> *Rows(const Pages& pages)
 }
 }
 
+@implementation SummitCommand
+@end
+
 @implementation SummitSpace
 - (instancetype)initWithEntry:(const SpaceEntry&)entry
 {
@@ -79,9 +84,13 @@ template<class Pages> NSArray<SummitPage *> *Rows(const Pages& pages)
 @end
 
 @implementation SummitPage
++ (NSString *)cleanTabName:(NSString *)text { return String(CleanTabName(Native(text))); }
++ (NSString *)cleanTabIcon:(NSString *)text { return String(CleanTabIcon(Native(text))); }
 - (instancetype)initWithAddress:(NSString *)address title:(NSString *)title
 {
     if ((self = [super init])) {
+        _tabName = @"";
+        _tabIcon = @"";
         _address = [address copy];
         _space = @"";
         _pinID = @"";
@@ -169,11 +178,24 @@ static bool ReadingFolder(NSURL *folder)
 }
 @end
 
+@interface SummitTabLayout (Session)
+- (WindowTabs&)model;
+@end
+
 @implementation SummitWindow
 - (instancetype)initWithTabs:(NSArray<SummitPage *> *)tabs selected:(NSUInteger)selected
 {
+    auto ids = [NSMutableArray<NSNumber *> array];
+    for (NSUInteger i = 0; i < tabs.count; ++i) [ids addObject:@([SummitTabLayout nextID])];
+    return [self initWithTabs:tabs selected:selected numbers:ids layout:[SummitTabLayout new]];
+}
+- (instancetype)initWithTabs:(NSArray<SummitPage *> *)tabs selected:(NSUInteger)selected
+    numbers:(NSArray<NSNumber *> *)numbers layout:(SummitTabLayout *)layout
+{
     if ((self = [super init])) {
         _tabs = [tabs copy];
+        _layout = layout;
+        _numbers = [numbers copy];
         _selected = selected;
     }
     return self;
@@ -903,6 +925,43 @@ static cloud::ReadField Fields(NSDictionary<NSString *, NSString *> *values)
     return request;
 }
 
+- (NSArray<SummitCommand *> *)commands:(NSString *)typed available:(NSArray<NSString *> *)available
+    page:(BOOL)page privateMode:(BOOL)hidden
+{
+    static const commands::Picks empty;
+    std::set<std::string, std::less<>> supported;
+    for (NSString *key in available) supported.insert(Native(key));
+    auto result = [NSMutableArray<SummitCommand *> array];
+    for (auto& command : commands::Suggest(Native(typed), { bool(page), bool(hidden), false },
+        hidden ? empty : _profile.commandPicks, time(nullptr), 3, [&](auto id) { return supported.contains(id); })) {
+        if (command.kind != Suggestion::Kind::Command) continue;
+        auto item = [SummitCommand new];
+        item.identifier = String(command.command);
+        item.title = String(command.title);
+        item.preferred = command.preferred;
+        [result addObject:item];
+    }
+    return result;
+}
+
+- (void)pickCommand:(NSString *)identifier typed:(NSString *)typed
+{
+    commands::RecordPick(_profile.commandPicks, Native(typed), Native(identifier), time(nullptr));
+    [self save];
+}
+
++ (NSArray<NSNumber *> *)openTabs:(NSArray<SummitPage *> *)pages matching:(NSString *)typed
+{
+    std::vector<OpenTab> tabs;
+    for (SummitPage *page in pages)
+        tabs.push_back({ int64_t(tabs.size()), Native(page.address), Native(page.tabName) + " " + Native(page.title), {} });
+    AddressMatches matches;
+    AddOpenTabs(matches, tabs, Native(typed), 3);
+    auto result = [NSMutableArray<NSNumber *> array];
+    for (const auto& match : matches.pages) [result addObject:@(match.tabID)];
+    return result;
+}
+
 - (NSArray<SummitPage *> *)suggest:(NSString *)text privateMode:(BOOL)hidden
 {
     static const std::vector<PageRecord> empty;
@@ -1136,9 +1195,15 @@ static cloud::ReadField Fields(NSDictionary<NSString *, NSString *> *values)
             if (index < window.pinned && index < window.pinIDs.size() && _profile.pins.contains(window.pinIDs[index]))
                 pages[index].pinID = String(window.pinIDs[index]);
             pages[index].space = [self resolvedSpace:space];
+            pages[index].tabName = String(window.tabs[index].tabName);
+            pages[index].tabIcon = String(window.tabs[index].tabIcon);
             pages[index].container = index < window.containers.size() ? window.containers[index] : 0;
         }
-        [result addObject:[[SummitWindow alloc] initWithTabs:pages selected:window.selected]];
+        auto snapshot = [[SummitWindow alloc] initWithTabs:pages selected:window.selected];
+        std::vector<int64_t> ids;
+        for (NSNumber *number in snapshot.numbers) ids.push_back(number.longLongValue);
+        [snapshot.layout model].Load(window, ids);
+        [result addObject:snapshot];
     }
     return result;
 }
@@ -1151,6 +1216,7 @@ static cloud::ReadField Fields(NSDictionary<NSString *, NSString *> *values)
         WindowSession window;
         // Session format places pinned tabs before ordinary ones. Preserve
         // the selection while reordering and keep only one tab per pin.
+        std::vector<int64_t> ids;
         std::vector<NSUInteger> order, ordinary;
         std::set<std::string> seen;
         for (NSUInteger index = 0; index < snapshot.tabs.count; ++index) {
@@ -1177,11 +1243,17 @@ static cloud::ReadField Fields(NSDictionary<NSString *, NSString *> *values)
                 window.selected = window.tabs.size();
                 window.space = Native(entry.space);
             }
+            page.tabName = CleanTabName(Native(entry.tabName));
+            page.tabIcon = CleanTabIcon(Native(entry.tabIcon));
+            ids.push_back(snapshot.numbers[index].longLongValue);
             window.tabs.push_back(std::move(page));
             window.tabSpaces.push_back(Native(entry.space));
             window.containers.push_back(entry.container);
         }
-        if (!window.tabs.empty()) _profile.windows.push_back(std::move(window));
+        if (!window.tabs.empty()) {
+            [snapshot.layout model].Save(window, ids);
+            _profile.windows.push_back(std::move(window));
+        }
     }
     [self save];
 }
@@ -1340,6 +1412,14 @@ static cloud::ReadField Fields(NSDictionary<NSString *, NSString *> *values)
     _profile.ApplySearchSettings();
     [self save];
 }
+- (BOOL)addressInSidebar { return _profile.addressInSidebar; }
+- (void)setAddressInSidebar:(BOOL)value { _profile.addressInSidebar = value; [self save]; }
+- (BOOL)verticalTabs { return _profile.verticalTabs; }
+- (void)setVerticalTabs:(BOOL)value { _profile.verticalTabs = value; [self save]; }
+- (BOOL)verticalTabsCollapsed { return _profile.verticalTabsCollapsed; }
+- (void)setVerticalTabsCollapsed:(BOOL)value { _profile.verticalTabsCollapsed = value; [self save]; }
+- (NSInteger)verticalTabsWidth { return _profile.verticalTabsWidth; }
+- (void)setVerticalTabsWidth:(NSInteger)value { _profile.verticalTabsWidth = int(value); [self save]; }
 - (BOOL)restoreSession { return _profile.restoreSession; }
 - (void)setRestoreSession:(BOOL)value
 {

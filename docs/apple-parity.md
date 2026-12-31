@@ -1,0 +1,61 @@
+# Comparing Summit for Mac with air/OS
+
+The Mac app is a development build. Use the [Apple build and testing
+instructions](apple.md) for the engine requirements and packaging steps.
+This checklist tracks visible behavior. Sharing a profile setting or a
+C++ implementation does not by itself establish that a Mac user can use it.
+
+## Tabs and windows
+
+The reference is the air/OS window in `src/ui/BrowserWindow.cpp` and its
+companion files. See [the desktop interface](browser-ui.md),
+[tiling](tab-tiling.md), [groups and links](tabs-and-links.md) and
+[unloading](tab-discarding.md).
+
+| air/OS behavior | Mac implementation | Remaining checks or differences |
+| --- | --- | --- |
+| Horizontal and vertical strips | **View → Vertical Tabs** (⌘⌥V). Drag the sidebar divider or use **Collapse Sidebar** (⌘⌥B). Settings can put the address field in the expanded sidebar. | Check pointer resizing, keyboard focus, narrow windows and multiple displays. Compare hover expansion, icon and badge behavior. |
+| Tab selection | Control-Tab and Control-Shift-Tab cycle through shown tabs. ⌘1 to ⌘8 select by number and ⌘9 selects the last. Search in the address field to switch to an open tab. | Check shortcut dispatch while typing in a web page. Compare tab cards, previews and the most-recently-used switcher. |
+| Names, icons and groups | Use **Tabs → Rename Tab and Change Icon** or **Add Tab to Group**. Group headers collapse, retain the selection, and offer color, name, nesting, sorting, ungroup and close actions. Drag a tab to a group header to add it. | Compare bulk selection, group movement by dragging, keyboard actions and close/reopen of whole groups. |
+| Cleanup and undo | **Tabs → Tidy Tabs** uses the shared website and title rules. Undo and redo cover grouping, sorting and tiling changes. Reopen Closed Tab is separate. | Compare undo of pins, individual names, and close operations with `BrowserWindowTabChanges.cpp`. |
+| Two or four pages | **Window → Tiling → Tile With** adds a page. **Tile Four Tabs** makes a grid of four consecutive tabs. On a group header choose **Tile Group** for its first four members. Switch between grid, stacked and side by side. | Core tests cover up to sixteen pages. Four is the largest live layout in the automated Mac test. |
+| Split entries and custom arrangements | Adjacent tiles in one group share a strip entry. Drag onto the center of another tab to join, or to its leading or trailing quarter to reorder. Drop on a page edge to split there. Drag the gap to resize. | Verify actual pointer targets, edge preview, pinned tabs, nested groups and full-screen transitions. The air/OS half-page drop preview is missing. |
+| Focus, follower and restoration | Click a pane or press ⌘⌥[ or ⌘⌥]. **Follower Mode** routes ordinary link clicks to the next pane. Regular sessions save groups, splits, proportions and the leader and follower. | Verify modifier keys, fragments and download links. Compare the page context menu for opening a link in a new tiled or follower tab. |
+| Spaces, windows and pins | Separate windows, named spaces, container routing, persistent pins, favorites and pin folders. Layouts stay within a window, space and privacy mode. | Compare live moves and merges across windows, shared tabs in every window, pin indicators and reset policies. |
+| Memory use | Restored pages load on demand. **Unload Tab** frees a background page. Visible tiles are protected. | Unloading currently loses back history and scroll state. Compare Memory Saver thresholds, media protection and wake behavior with `BrowserWindowEnergy.cpp` and `BrowserWindowUnloadedPage.cpp`. |
+
+## Tests to repeat
+
+1. Open four distinct pages in a regular window. Group them and make a
+   subgroup containing the last two. Collapse it with its last page
+   selected. Cycle backward and check that the hidden page is skipped.
+2. Expand the group, tile all four and change focus. Check the address,
+   history and find controls against each page. Resize the grid and switch
+   to an unrelated tab and back. Quit and reopen while the grid is visible.
+3. Untile one page and close the focused page. Stack the remaining pair
+   and move the divider. Try Undo and Redo. Open a private tab and verify
+   it cannot join the regular group or split. Check again after relaunch.
+
+`tests/WindowTabsTests.cpp` covers the layout model, invalid joins, missing
+tabs, space boundaries, removal of private metadata and undo with tabs
+opened or closed in the meantime. `tests/AppleCoreTests.mm` writes a
+temporary profile and opens it again. It checks tab labels, sidebar state,
+nested groups, selected tab, splitter position and follower assignment.
+
+The debug smoke test in `apple/Smoke.swift` uses local fixture pages on
+Mac and iPad. It reads the DOM of each page, checks that four attached
+web views occupy distinct rectangles, and checks the two resized frames
+after closing and separating pages. On Mac it sends mouse events directly
+to the leader web view and checks that only the follower navigates. The
+other checks call browser actions directly. The test does not drive menus,
+keyboard shortcuts or drag gestures.
+
+## Other desktop comparisons still open
+
+| Area | Reference and scope |
+| --- | --- |
+| Browser chrome | Compare compact and focus modes, bookmarks bar, editable shortcuts, toolbar customization and page context actions with [the desktop interface](browser-ui.md) and [window behavior](browser-windows.md). |
+| Navigation and pages | Check link rules, gestures, site search, reader, feeds, translation, page capture, page tweaks and selection tools against the corresponding `BrowserWindow*.cpp` handlers. |
+| Protection and identity | Compare site permissions, blocking exceptions, containers, saved sign-ins, [passkeys](webauthn-passkeys.md), [VPN](vpn.md) and Tor. Apple account setup and signed-device checks remain separate. |
+| Extensions and Sync | Compare the store and update lifecycle, permissions and supported APIs with [desktop extensions](extensions.md). Check real sync providers and recovery separately from the two-profile local test. |
+| Media and graphics | Repeat protected playback, seeking, output and sustained hardware decode checks on target machines. See [the media test notes](apple.md) for the limits of the local playback result. |

@@ -10,6 +10,70 @@ int main()
         auto path = summit::MakeTestFolder("summit-apple");
         CHECK(!path.empty());
         NSURL *folder = [NSURL fileURLWithPath:@(path.c_str()) isDirectory:YES];
+        @autoreleasepool {
+            auto tabsFolder = [folder URLByAppendingPathComponent:@"TabWindows"];
+            SummitCore *core = [[SummitCore alloc] initWithFolder:tabsFolder];
+            core.verticalTabs = YES;
+            core.verticalTabsWidth = 228;
+            core.verticalTabsCollapsed = YES;
+            auto tabs = [NSMutableArray<SummitPage *> array];
+            for (int i = 0; i < 4; ++i) {
+                auto url = [NSString stringWithFormat:@"https://example.org/%d", i];
+                auto tab = [[SummitPage alloc] initWithAddress:url title:@"Example"];
+                tab.space = @"home";
+                [tabs addObject:tab];
+            }
+            tabs[1].tabName = @"  Ideas  ";
+            tabs[1].tabIcon = @"🍎";
+            auto snapshot = [[SummitWindow alloc] initWithTabs:tabs selected:1];
+            auto layout = snapshot.layout;
+            auto ids = snapshot.numbers;
+            [layout sync:ids pins:@[]];
+            [layout move:ids[0].longLongValue relativeTo:ids[3].longLongValue after:YES];
+            CHECK(([layout.order isEqual:@[ids[1], ids[2], ids[3], ids[0]]]));
+            [layout move:ids[0].longLongValue relativeTo:ids[1].longLongValue after:NO];
+            CHECK([layout.order isEqual:ids]);
+            // Tidy is a separate user action. ChangeStack joins events within 100 ms.
+            [layout clearChanges];
+            CHECK(([layout tidy:ids addresses:@[@"https://site.org/a", @"https://site.org/b", @"", @""]
+                titles:@[@"A", @"B", @"C", @"D"] fixed:@[@NO, @NO, @NO, @NO]]));
+            CHECK([layout groups:ids].count == 1 && [layout.undoName isEqual:@"Tidy Tabs"]);
+            [layout restoreChange:NO];
+            CHECK(![layout groups:ids].count);
+            [layout restoreChange:YES];
+            CHECK([layout groups:ids].count == 1);
+            [layout restoreChange:NO];
+            auto group = [layout groupTabs:ids into:0 title:@"Work" parent:0];
+            auto inner = [layout groupTabs:@[ids[3]] into:0 title:@"Notes" parent:group];
+            [layout collapse:inner state:YES];
+            CHECK([layout rows:ids selected:ids[1].longLongValue].count == 5);
+            CHECK(([[SummitCore openTabs:tabs matching:@"Ideas"] isEqual:@[@1]]));
+            auto commands = [core commands:@"split view" available:@[@"split-view"] page:YES privateMode:NO];
+            CHECK(commands.count == 1 && [commands[0].identifier isEqual:@"split-view"]);
+            CHECK(![core commands:@"next pane" available:@[] page:YES privateMode:NO].count);
+            CHECK([layout tile:ids arrangement:@"grid"]);
+            [layout follow:ids[1].longLongValue];
+            [layout resize:ids[0].longLongValue splitter:-1 position:260 size:CGSizeMake(1000, 750)];
+            [core saveWindows:@[snapshot]];
+            CHECK(![core flush].length);
+        }
+        @autoreleasepool {
+            SummitCore *core = [[SummitCore alloc] initWithFolder:[folder URLByAppendingPathComponent:@"TabWindows"]];
+            CHECK(core.verticalTabs && core.verticalTabsCollapsed && core.verticalTabsWidth == 228);
+            auto restored = core.windows.firstObject;
+            auto ids = restored.numbers;
+            CHECK(ids.count == 4 && restored.selected == 1);
+            CHECK([restored.tabs[1].tabName isEqual:@"Ideas"] && [restored.tabs[1].tabIcon isEqual:@"🍎"]);
+            auto layout = restored.layout;
+            CHECK([layout groups:ids].count == 2);
+            CHECK([[layout groups:ids].lastObject.path isEqual:@"Work / Notes"]);
+            CHECK([layout groups:ids].lastObject.collapsed);
+            CHECK([[layout tiles:ids[2].longLongValue] isEqual:ids]);
+            CHECK([layout follower:ids[1].longLongValue] == ids[2].longLongValue);
+            auto frames = [layout panes:ids[1].longLongValue size:CGSizeMake(1000, 750)];
+            CHECK(frames.count == 7 && frames[4].splitter);
+            CHECK((frames[4].horizontal ? frames[4].frame.origin.y : frames[4].frame.origin.x) == 260);
+        }
         CHECK([SummitExtension isStorePage:@"https://addons.mozilla.org/firefox/addon/test/"]);
         CHECK(![SummitExtension isStorePage:@"https://example.org/firefox/addon/test/"]);
         NSError *storeError = nil;
