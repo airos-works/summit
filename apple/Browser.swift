@@ -126,13 +126,7 @@ private final class BrowserProfile {
     // until every default group has a complete replacement.
     private var startedFilters = false
     private(set) var refreshed: [WKContentRuleList] = []
-    var isolated: Bool {
-        #if DEBUG
-        return CommandLine.arguments.contains("--summit-smoke") || CommandLine.arguments.contains("--summit-check-playback")
-        #else
-        return false
-        #endif
-    }
+    var isolated: Bool { usesTestProfile }
     var updates: Bool { !isolated && core.filterDirectory != nil && UserDefaults.standard.bool(forKey: "UpdateFilters") }
     func startFilters(test: Bool = false) {
         guard (updates || test), !startedFilters, let directory = core.filterDirectory else { return }
@@ -152,23 +146,33 @@ private final class BrowserProfile {
     @available(macOS 15.4, iOS 18.4, *)
     var extensions: Extensions {
         if let existing = extensionStore as? Extensions { return existing }
-        let store = Extensions(directory: core.extensionDirectory) { [weak self] in self?.browsers ?? [] }
-        extensionStore = store
-        return store
+        let testStore = isolated ? store(hidden: false, container: 0) : nil
+        let manager = Extensions(directory: core.extensionDirectory, testStore: testStore) { [weak self] in self?.browsers ?? [] }
+        extensionStore = manager
+        return manager
     }
     private(set) var privateStore: WKWebsiteDataStore?
     private var containers: [UInt32: WKWebsiteDataStore] = [:]
     func store(hidden: Bool, container: UInt32) -> WKWebsiteDataStore {
         if !hidden {
-            guard container != 0 else { return .default() }
+            guard isolated || container != 0 else { return .default() }
             if let store = containers[container] { return store }
             let identifier = UUID(uuidString: String(format: "52d4e886-917c-4c00-a000-0000%08x", container))!
-            let store = WKWebsiteDataStore(forIdentifier: identifier)
+            let store = isolated ? WKWebsiteDataStore.nonPersistent() : WKWebsiteDataStore(forIdentifier: identifier)
             containers[container] = store
             return store
         }
         if privateStore == nil { privateStore = .nonPersistent() }
         return privateStore!
+    }
+
+    func storesForClearing() async -> [WKWebsiteDataStore] {
+        var stores = [privateStore].compactMap { $0 }
+        // An isolated test must never enumerate or clear the real stores.
+        if isolated { return stores + Array(containers.values) }
+        stores.append(.default())
+        let identifiers = await WKWebsiteDataStore.allDataStoreIdentifiers
+        return stores + identifiers.map { WKWebsiteDataStore(forIdentifier: $0) }
     }
 
 }
@@ -785,9 +789,7 @@ final class Browser: NSObject, ObservableObject {
     }
 
     func clearSiteData() async {
-        let identifiers = await WKWebsiteDataStore.allDataStoreIdentifiers
-        let stores = identifiers.map { WKWebsiteDataStore(forIdentifier: $0) }
-        for store in stores + [WKWebsiteDataStore.default(), profile.privateStore].compactMap({ $0 }) {
+        for store in await profile.storesForClearing() {
             await store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
         }
     }

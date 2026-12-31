@@ -109,6 +109,40 @@ disable signing only for command-line builds. For distribution choose a
 generic iOS device in Xcode, increment the build number and make a new
 signed archive with **Product → Archive**. No workflow uploads to TestFlight.
 
+## Comparing Speedometer with Safari
+
+Build a development copy with the Release optimizer and a fresh profile
+option. This uses the same patched Release engine as the ordinary Mac app.
+The normal Release build does not enable the test profile switch.
+
+```sh
+CONFIGURATION=Release SUMMIT_TEST_PROFILE=1 tools/apple/build.sh macosx
+CONFIGURATION=Release tools/apple/run.sh macosx --summit-test-profile
+```
+
+The switch starts with a temporary Summit profile and separate in-memory
+WebKit stores for ordinary tabs, containers and private tabs. It also
+separates extension storage, avoids device passwords and uses bundled
+filters. Downloads still go to the usual location. Debug builds, including
+the smoke and playback checks, support the same switch.
+
+Follow the [BrowserBench instructions](https://browserbench.org/Speedometer3.1/instructions.html).
+Use [Speedometer 3.1](https://browserbench.org/Speedometer3.1/) in both
+browsers on the same display. Use clean, regular windows with no extra
+extensions, default zoom and a viewport of at least 850 × 650 CSS pixels.
+Leave the browser protections on. Stop builds and simulators, then keep
+the tested window in front. Avoid screen capture, accessibility inspection
+and developer tools while measuring.
+
+Warm up both browsers once. Alternate in blocks of Safari, Summit, Summit,
+Safari and reverse the order for a second block. Run the full default suite
+each time. Record all scores and their displayed uncertainty, build IDs,
+window sizes and any interruptions. Compare medians and individual runs.
+If repeated Safari runs vary more than the difference between browsers,
+repeat under quieter conditions before attributing a gap to the engine.
+Keep the comparison on the same Mac. Scores across different hosted CI
+machines do not establish local parity.
+
 ## What to test
 
 The SwiftUI interface shares Summit's C++ profile, search engines, bangs,

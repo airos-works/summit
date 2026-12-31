@@ -105,18 +105,25 @@ private struct BrowserScene: View {
     }
 }
 
-#if DEBUG
 let smokeProfileURL = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
-#endif
+
+// Also allow an optimized test build to use a fresh profile without
+// compiling the debug-only smoke harness or the playback observer.
+let usesTestProfile: Bool = {
+    #if DEBUG || SUMMIT_TEST_PROFILE
+    if CommandLine.arguments.contains("--summit-test-profile") { return true }
+    #endif
+    #if DEBUG
+    return CommandLine.arguments.contains("--summit-smoke") || CommandLine.arguments.contains("--summit-check-playback")
+    #else
+    return false
+    #endif
+}()
 
 @MainActor
 func openProfile() -> SummitCore {
     let root = URL.applicationSupportDirectory
-    #if DEBUG
-    if CommandLine.arguments.contains("--summit-smoke") || CommandLine.arguments.contains("--summit-check-playback") {
-        return SummitCore(folder: smokeProfileURL)
-    }
-    #endif
+    if usesTestProfile { return SummitCore(folder: smokeProfileURL) }
     return SummitCore(folder: root.appending(path: "works.airos.summit", directoryHint: .isDirectory))
 }
 

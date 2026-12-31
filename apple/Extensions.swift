@@ -38,9 +38,14 @@ final class Extensions: NSObject, ObservableObject {
     weak var focused: Browser?
     private var startup: Task<Void, Never>?
 
-    init(directory: URL?, windows: @escaping () -> [Browser]) {
+    init(directory: URL?, testStore: WKWebsiteDataStore? = nil, windows: @escaping () -> [Browser]) {
         self.directory = directory
         self.windows = windows
+        if let testStore {
+            let configuration = WKWebExtensionController.Configuration.nonPersistent()
+            configuration.defaultWebsiteDataStore = testStore
+            controller = WKWebExtensionController(configuration: configuration)
+        } else { controller = WKWebExtensionController() }
         super.init()
         controller.delegate = self
     }
@@ -62,7 +67,7 @@ final class Extensions: NSObject, ObservableObject {
         var sites: [String] { context.webExtension.requestedPermissionMatchPatterns.map { $0.string }.sorted() }
     }
 
-    let controller = WKWebExtensionController()
+    let controller: WKWebExtensionController
     @Published private(set) var records: [SummitExtension] = []
     @Published private(set) var loaded: [Entry] = []
     @Published var pending: Entry?

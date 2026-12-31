@@ -17,10 +17,13 @@ cmake -S . -B "$build" -G Xcode -DSUMMIT_APPLE_APP=ON \
     -DOPENSSL_INCLUDE_DIR="$crypto/include" -DOPENSSL_CRYPTO_LIBRARY="$crypto/lib/libcrypto.a"
 if [[ ${2:-} == --generate ]]; then exit 0; fi
 configuration=${CONFIGURATION:-Debug}
+settings=(CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=NO ARCHS="$arch" CURRENT_PROJECT_VERSION="${BUILD_NUMBER:-1}")
+if [[ $sdk == macosx && $configuration == Release && ${SUMMIT_TEST_PROFILE:-0} == 1 ]]; then
+    settings+=(SWIFT_ACTIVE_COMPILATION_CONDITIONS=SUMMIT_TEST_PROFILE)
+fi
 xcodebuild -quiet -project "$build/Summit.xcodeproj" -target SummitBrowser \
     -sdk "$sdk" -configuration "$configuration" -jobs "${JOBS:-6}" \
-    CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=NO ARCHS="$arch" \
-    CURRENT_PROJECT_VERSION="${BUILD_NUMBER:-1}"
+    "${settings[@]}"
 suffix=""
 if [[ "$sdk" != macosx ]]; then suffix="-$sdk"; fi
 app="$build/apple/$configuration$suffix/Summit.app"

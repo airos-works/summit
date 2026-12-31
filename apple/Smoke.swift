@@ -121,7 +121,7 @@ extension Browser {
         await extensions.change(entry.record)
         guard extensions.loaded.isEmpty, !entry.record.enabled else { throw CocoaError(.fileWriteUnknown) }
         try entry.record.enable(true)
-        let restart = Extensions(directory: directory) { [self] in [self] }
+        let restart = Extensions(directory: directory, testStore: store(hidden: false, container: 0)) { [self] in [self] }
         await restart.restore()
         guard restart.loaded.first?.id == entry.id else { throw CocoaError(.fileReadCorruptFile) }
         await restart.change(entry.record)
@@ -1031,6 +1031,17 @@ extension Browser {
         fflush(stdout)
         let tab = newTab(hidden: true)
         let web = tab.view
+        let regular = store(hidden: false, container: 0)
+        let separate = store(hidden: false, container: 42)
+        guard isolatedProfile, !regular.isPersistent, !separate.isPersistent,
+              regular === store(hidden: false, container: 0),
+              separate === store(hidden: false, container: 42),
+              separate !== regular, regular !== web.configuration.websiteDataStore,
+              separate !== web.configuration.websiteDataStore else {
+            print("SUMMIT_SMOKE_FAILED Test site stores are not isolated")
+            exit(1)
+        }
+        print("Temporary profile kept ordinary, named and private site stores separate")
         web.loadHTMLString("""
             <!doctype html><meta name="viewport" content="width=device-width">
             <title>Summit Test</title><h1 id="test">Summit</h1>
