@@ -42,6 +42,19 @@ int main()
             core.switcherCards = NO;
             core.recentTabOrder = YES;
             CHECK(!core.newTabsNextToCurrent && !core.returnToOpener);
+            CHECK([core.switchToOpen isEqual:@"off"]);
+            core.switchToOpen = @"unknown";
+            CHECK([core.switchToOpen isEqual:@"off"]);
+            core.switchToOpen = @"all";
+            auto opened = [SummitOpenTabs new];
+            auto link = @"https://example.org/guide#bottom";
+            [opened addAddress:link container:7 local:NO lastUsed:4];
+            CHECK(![opened findAddress:link container:7 scope:@"window"]);
+            CHECK([opened findAddress:link container:7 scope:core.switchToOpen] == 1);
+            [opened addAddress:@"https://example.org/guide" container:7 local:YES lastUsed:1];
+            CHECK([opened findAddress:link container:7 scope:core.switchToOpen] == 2);
+            CHECK(![opened findAddress:link container:8 scope:core.switchToOpen]);
+            CHECK(![opened findAddress:@"https://example.org/guide#/page" container:7 scope:core.switchToOpen]);
             core.newTabsNextToCurrent = YES;
             core.returnToOpener = YES;
             core.verticalTabs = YES;
@@ -123,6 +136,7 @@ int main()
             CHECK(!core.pullToReload);
             CHECK(!core.hoverCards && !core.switcherCards && core.recentTabOrder);
             CHECK(core.newTabsNextToCurrent && core.returnToOpener);
+            CHECK([core.switchToOpen isEqual:@"all"]);
             CHECK(core.verticalTabs && core.verticalTabsCollapsed && core.verticalTabsWidth == 228);
             auto restored = core.windows.firstObject;
             CHECK(core.compactMode && core.windows.count == 2);

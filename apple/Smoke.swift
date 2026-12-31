@@ -526,9 +526,17 @@ extension Browser {
             throw CocoaError(.fileReadCorruptFile)
         }
         print("Live move retained document, unsaved edits and store, selected the neighboring pane")
+        let elsewhere = URL(string: b.address)!
+        core.switchToOpen = "window"
+        guard !goToOpenTab(elsewhere, container: b.container) else { throw CocoaError(.fileReadNoPermission) }
+        core.switchToOpen = "all"
+        guard goToOpenTab(elsewhere, container: b.container), b.document == document, other.active === b,
+              web === b.existingView else { throw CocoaError(.fileReadUnknown) }
         let hidden = newTab(hidden: true)
-        guard !transfer([hidden], to: other), !other.transfer([b], to: self),
+        guard !goToOpenTab(elsewhere, container: b.container),
+              !transfer([hidden], to: other), !other.transfer([b], to: self),
               hidden.browser === self && b.browser === other else { throw CocoaError(.fileReadNoPermission) }
+        core.switchToOpen = "off"
         close(hidden)
         select(a)
         guard other.dropped([TabDrag(id: c.dragID)], on: b, stripPosition: 0.9), c.browser === other,
@@ -752,6 +760,73 @@ extension Browser {
         stale?.answer(true)
         guard resend == nil else { throw CocoaError(.fileReadNoPermission) }
         print("Form resubmission verified explicit confirmation, cancellation, stale replies and tab switch")
+    }
+
+    private func checkOpenLinks(port: UInt16) async throws {
+        let start = active!
+        let original = tabs
+        let mode = core.switchToOpen
+        defer {
+            core.switchToOpen = mode
+            select(start)
+            for tab in tabs where !original.contains(tab) { close(tab) }
+            clearHistory()
+        }
+        let base = "http://127.0.0.1:\(port)/history/"
+        let url = URL(string: base + "2")!
+        let destination = newTab()
+        destination.open(url.absoluteString)
+        let source = newTab()
+        source.open(base + "1")
+        for _ in 0..<300 {
+            if source.view.title == "History 1", destination.view.title == "History 2",
+               !destination.loading, !source.loading, source.view.window != nil { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        guard source.view.title == "History 1", destination.view.title == "History 2",
+              !goToOpenTab(url, container: source.container, from: source) else { throw CocoaError(.fileReadUnknown) }
+        let document = destination.document
+        _ = try await destination.view.evaluateJavaScript("document.querySelector('textarea').value = 'Keep me'")
+        core.switchToOpen = "window"
+        guard !goToOpenTab(url, container: source.container &+ 1),
+              !goToOpenTab(URL(string: base + "1")!, container: source.container, from: source)
+        else { throw CocoaError(.fileReadNoPermission) }
+        let count = tabs.count
+        #if os(macOS)
+        _ = try await source.view.evaluateJavaScript("""
+            const link = document.createElement('a');
+            link.href = '/history/2#paragraph';
+            link.target = '_blank';
+            link.style.cssText = 'position:fixed;inset:0;display:block';
+            document.body.appendChild(link);
+            true;
+            """)
+        try await clickLink(in: source.view)
+        #else
+        _ = try await source.view.evaluateJavaScript("""
+            const link = document.createElement('a');
+            link.href = '/history/2#paragraph';
+            document.body.appendChild(link);
+            link.click();
+            """)
+        #endif
+        for _ in 0..<200 {
+            if active === destination && destination.view.url?.fragment == "paragraph" { break }
+            try await Task.sleep(for: .milliseconds(40))
+        }
+        guard tabs.count == count, active === destination, destination.document == document,
+              destination.view.url?.fragment == "paragraph", source.view.title == "History 1",
+              try await destination.view.evaluateJavaScript("document.querySelector('textarea').value") as? String == "Keep me"
+        else {
+            print("Open link left \(tabs.count - count) additional tabs, selected \(active.label), destination \(destination.address)")
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        select(source)
+        openExternal(url)
+        guard active === destination, tabs.count == count, destination.document == document else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        print("Open links preserved the draft and document, navigated the fragment and respected container boundaries")
     }
 
     private func checkMemorySaver(port: UInt16) async throws {
@@ -1581,6 +1656,7 @@ extension Browser {
             #endif
             try await checkBookmarks(port: port)
             try await checkFormResend(port: port)
+            try await checkOpenLinks(port: port)
             try await checkMemorySaver(port: port)
             try await checkTabLayouts(port: port)
             #if os(macOS)

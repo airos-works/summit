@@ -132,9 +132,7 @@ struct BrowserView: View {
                                                  set: { if !$0 { browser.notice = nil } })) {
                 Button("OK") { browser.notice = nil }
             } message: { Text(browser.notice ?? "") }
-            .onOpenURL { url in
-                if url.isWeb { browser.newTab().load(URLRequest(url: url)) }
-            }
+            .onOpenURL { browser.openExternal($0) }
             .overlay {
                 if phase != .active && browser.active.hidden {
                     ZStack {
@@ -1274,7 +1272,15 @@ private struct LibraryPanel: View {
                 Toggle("Cycle through recently used tabs with Control-Tab", isOn: preference(\.recentTabOrder))
                 Toggle("Open new tabs next to the current tab", isOn: preference(\.newTabsNextToCurrent))
                 Toggle("Return to the opening tab on close", isOn: preference(\.returnToOpener))
+                Picker("Switch to an open page", selection: preference(\.switchToOpen)) {
+                    Text("Off").tag("off")
+                    Text("In This Window").tag("window")
+                    Text("In Any Window").tag("all")
+                }
                 #else
+                Toggle("Switch to an open page", isOn: Binding(
+                    get: { core.switchToOpen != "off" },
+                    set: { preference(\.switchToOpen).wrappedValue = $0 ? "window" : "off" }))
                 Toggle("Pull down to reload", isOn: preference(\.pullToReload))
                 #endif
                 Toggle("Restore tabs at launch", isOn: preference(\.restoreSession))

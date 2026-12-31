@@ -734,6 +734,52 @@ final class Browser: NSObject, ObservableObject {
         if !tab.hidden && previous?.hidden == true { profile.runSync() }
     }
 
+    func openExternal(_ url: URL) {
+        guard url.isWeb else { return }
+        if !goToOpenTab(url, container: activeSpace.container) {
+            newTab().load(URLRequest(url: url))
+        }
+    }
+
+    // Use the same address, fragment and recency rules as air/OS. Only
+    // the user following a link can bring a different window forward.
+    func goToOpenTab(_ url: URL, container: UInt32, from source: Tab? = nil) -> Bool {
+        let scope = core.switchToOpen
+        guard scope != "off", !privateWindow, !active.hidden, url.isWeb,
+              source == nil || (source === active && source?.hidden == false),
+              !SummitCore.isSyncAuthorization(url.absoluteString),
+              core.route(url.absoluteString, current: container, privateMode: false, routed: false, form: false) == 0
+        else { return false }
+        var windows = [self]
+        #if os(macOS)
+        if scope == "all" {
+            windows += peers(for: active).filter { !$0.privateWindow && $0.nativeWindow?.attachedSheet == nil }
+        }
+        #endif
+        var candidates: [Tab] = []
+        let opened = SummitOpenTabs()
+        for window in windows {
+            for tab in window.tabs where tab !== source && !tab.hidden && !tab.address.isEmpty
+                && !SummitCore.isSyncAuthorization(tab.address) && tab.failure == nil {
+                candidates.append(tab)
+                opened.add(tab.address, container: tab.container, local: window === self, lastUsed: tab.use.lastUsed)
+            }
+        }
+        let index = opened.find(url.absoluteString, container: container, scope: scope) - 1
+        guard candidates.indices.contains(index), let window = candidates[index].browser else { return false }
+        let tab = candidates[index]
+        let jump = url.fragment != nil && tab.address != url.absoluteString && !tab.unloaded && !tab.reader
+        window.select(tab)
+        #if os(macOS)
+        if window !== self {
+            window.nativeWindow?.deminiaturize(nil)
+            window.nativeWindow?.makeKeyAndOrderFront(nil)
+        }
+        #endif
+        if jump { tab.existingView?.load(URLRequest(url: url)) }
+        return true
+    }
+
     func newBlankTab(hidden: Bool = false) {
         #if os(macOS)
         let opener = active!

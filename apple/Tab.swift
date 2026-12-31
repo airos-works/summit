@@ -432,16 +432,28 @@ extension URL {
     var isWeb: Bool { ["https", "http"].contains(scheme?.lowercased()) && host != nil && !SummitCore.onion(absoluteString) }
 }
 
-#if os(macOS)
 private extension WKNavigationAction {
+    var ordinaryLink: Bool {
+        guard navigationType == .linkActivated, request.httpMethod == "GET", !shouldPerformDownload else { return false }
+        #if os(macOS)
+        return buttonNumber == 1 && modifierFlags.isEmpty
+        #else
+        if #available(iOS 18.4, *) {
+            return modifierFlags.isEmpty && (buttonNumber.isEmpty || buttonNumber == .primary)
+        }
+        return true
+        #endif
+    }
+
+    #if os(macOS)
     // The Mac WebEventFactory gives WebKit a button mask, distinct from
     // NSEvent.buttonNumber. Shift brings a modified click to the front.
     var openLinkedTab: Bool {
         navigationType == .linkActivated && request.httpMethod == "GET" && !shouldPerformDownload
             && (buttonNumber == 4 || (buttonNumber == 1 && modifierFlags.contains(.command)))
     }
+    #endif
 }
-#endif
 
 extension Tab: WKNavigationDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, preferences: WKWebpagePreferences,
@@ -470,6 +482,13 @@ extension Tab: WKNavigationDelegate {
             if action.navigationType == .linkActivated, action.request.httpMethod == "GET",
                action.targetFrame != nil, !action.shouldPerformDownload {
                 let cleaned = core.navigation(url.absoluteString, from: address)
+                #if os(iOS)
+                if action.ordinaryLink, action.sourceFrame.isMainFrame, let next = URL(string: cleaned),
+                   browser?.goToOpenTab(next, container: container, from: self) == true {
+                    decisionHandler(.cancel, preferences)
+                    return
+                }
+                #endif
                 #if os(macOS)
                 if action.openLinkedTab, let browser, let next = URL(string: cleaned), next.isWeb {
                     decisionHandler(.cancel, preferences)
@@ -706,6 +725,11 @@ extension Tab: WKUIDelegate {
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         guard action.targetFrame == nil else { return nil }
+        // Leave scripted windows, modified clicks and submissions alone.
+        if action.ordinaryLink, action.sourceFrame.isMainFrame, let url = action.request.url,
+           let next = browser?.core.navigation(url.absoluteString, from: address),
+           let destination = URL(string: next),
+           browser?.goToOpenTab(destination, container: container, from: self) == true { return nil }
         #if os(macOS)
         // WebKit owns navigation for a new browsing context. Keep its
         // configuration and return the new view without loading it twice.

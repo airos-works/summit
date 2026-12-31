@@ -50,6 +50,15 @@ typedef NS_ENUM(NSInteger, SummitEditAction) {
 @property(nonatomic, readonly) uint32_t container;
 @end
 
+// A transient snapshot. Indices are local to this one lookup and start
+// at 1, so restored windows can have overlapping tab numbers.
+@interface SummitOpenTabs : NSObject
+- (void)addAddress:(NSString *)address container:(uint32_t)container local:(BOOL)local lastUsed:(int64_t)lastUsed
+    NS_SWIFT_NAME(add(_:container:local:lastUsed:));
+- (NSInteger)findAddress:(NSString *)address container:(uint32_t)container scope:(NSString *)scope
+    NS_SWIFT_NAME(find(_:container:scope:));
+@end
+
 @interface SummitPage : NSObject
 @property(nonatomic, copy) NSString *tabName;
 @property(nonatomic, copy) NSString *tabIcon;
@@ -252,6 +261,7 @@ typedef NS_ENUM(NSInteger, SummitEditAction) {
 #endif
 @property(nonatomic) BOOL newTabsNextToCurrent;
 @property(nonatomic) BOOL returnToOpener;
+@property(nonatomic, copy) NSString *switchToOpen;
 @property(nonatomic) BOOL hoverCards;
 @property(nonatomic) BOOL switcherCards;
 - (NSArray<SummitCommand *> *)commands:(NSString *)typed available:(NSArray<NSString *> *)available

@@ -16,7 +16,8 @@ companion files. See [the desktop interface](browser-ui.md),
 | --- | --- | --- |
 | Horizontal and vertical strips | **View → Vertical Tabs** (⌘⌥V). Drag the sidebar divider or use **Collapse Sidebar** (⌘⌥B). Settings can put the address field in the expanded sidebar. | Check pointer resizing, keyboard focus, narrow windows and multiple displays. Compare hover expansion, icon and badge behavior. |
 | Compact and Focus modes | **View → Compact Mode** (⇧⌥⌘S) reveals the top and side separately. **Focus Mode** (⇧⌘F) keeps the sidebar hidden. ⌘L follows the address field. Both modes persist in each restored window. Background links show a brief notice when tabs are hidden. | macOS keeps its title bar and system menu. Compare pointer behavior across displays, keyboard pane cycling and notices when opening an entire folder. |
-| Opening links | ⌘-click opens links in the background beside the opener in click order. Add Shift to select the new page. Settings can put a new blank tab next to the current tab and return to the opening tab on close. | Compare physical middle-click, link previews, pop-up sizing, cross-site routing, pin boundaries and the preference for switching to an existing page. |
+| Opening links | ⌘-click opens links in the background beside the opener in click order. Add Shift to select the new page. Settings can put a new blank tab next to the current tab and return to the opening tab on close. | Compare physical middle-click, link previews, pop-up sizing, cross-site routing and pin boundaries. |
+| Switching to an open page | **Settings → Switch to an open page** defaults to Off. Choose the current window or any ordinary window in this profile. Try a primary click on a link that opens a new tab and a web address from another app. | Compare links inside frames and minimized windows. A destination in another container follows its routing rule. |
 | Tab selection | Control-Tab and Control-Shift-Tab cycle through shown tabs. ⌘1 to ⌘8 select by number and ⌘9 selects the last. Search in the address field to switch to an open tab. | Check shortcut dispatch while typing in a web page. |
 | Tab cards | Hover or choose **Show Tab Details**. Hold Control-Tab for a switcher with optional most-recently-used order. In-memory previews exclude private and visible pages. The details card shows a web process's footprint when available. | Check the shared-process count with multiple windows. Mute applies to a supported media player. Verify pointer transitions between tabs and cards, and keyboard focus. |
 | Names, icons and groups | Use **Tabs → Rename Tab and Change Icon** or **Add Tab to Group**. Group headers collapse, retain the selection, and offer color, name, nesting, sorting, ungroup and close actions. Drag a tab to a group header to add it. | Compare group movement by dragging, keyboard actions and close/reopen of whole groups. |
@@ -67,6 +68,23 @@ functions as air/OS. See `BrowserWindow::SelectAfterRemoval`, the
 activation handler in `BrowserWindow.cpp` and the copy action in
 `BrowserWindowTabHygiene.cpp`. Check modifier clicks on a real strip,
 extension selection events and dragging multiple tabs separately.
+
+### Switching to an open page
+
+Load a form and type a draft. From another page, click a link that opens
+that address in a new tab. With the preference enabled, Summit should show
+the live tab with the draft intact. Repeat with a link to a section of
+the page. A route starting with `#/` stays separate. Try ⌘-click, a private
+tab, and a different container. Each should leave the original tab alone.
+On Mac also try moving the original page into a second ordinary window
+and compare **In This Window** with **In Any Window**.
+
+Mac follows `BrowserWindow::GoToOpenTab` for external web addresses and
+ordinary links opening new tabs. On iPhone and iPad the switch applies
+to the current window and includes ordinary links followed within a page,
+as on Android. The shared `FindOpenTab` ranks matches by window, exact
+address and last use. Explicit new-tab commands, forms and scripted
+window creation keep their normal behavior.
 
 ## Bookmarks
 

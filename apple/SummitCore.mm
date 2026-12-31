@@ -171,6 +171,19 @@ template<class Pages> NSArray<SummitPage *> *Rows(const Pages& pages)
 }
 @end
 
+@implementation SummitOpenTabs {
+    std::vector<LoadedTab> _items;
+}
+- (void)addAddress:(NSString *)address container:(uint32_t)container local:(BOOL)local lastUsed:(int64_t)lastUsed
+{
+    _items.push_back({ int64_t(_items.size() + 1), Native(address), container, bool(local), lastUsed });
+}
+- (NSInteger)findAddress:(NSString *)address container:(uint32_t)container scope:(NSString *)scope
+{
+    return FindOpenTab(_items, Native(address), container, ParseSwitchToOpen(Native(scope)));
+}
+@end
+
 @implementation SummitPage
 + (NSString *)cleanTabName:(NSString *)text { return String(CleanTabName(Native(text))); }
 + (NSString *)cleanTabIcon:(NSString *)text { return String(CleanTabIcon(Native(text))); }
@@ -1770,6 +1783,12 @@ static memory::Budget DeviceBudget(const Profile& profile)
 - (void)setNewTabsNextToCurrent:(BOOL)value { _profile.tabPreferences.newTabsNextToCurrent = value; [self save]; }
 - (BOOL)returnToOpener { return _profile.tabPreferences.returnToOpener; }
 - (void)setReturnToOpener:(BOOL)value { _profile.tabPreferences.returnToOpener = value; [self save]; }
+- (NSString *)switchToOpen { return String(SwitchToOpenName(ParseSwitchToOpen(_profile.tabPreferences.switchToOpen))); }
+- (void)setSwitchToOpen:(NSString *)value
+{
+    _profile.tabPreferences.switchToOpen = SwitchToOpenName(ParseSwitchToOpen(Native(value)));
+    [self save];
+}
 - (void)setRecentTabOrder:(BOOL)value { _profile.recentTabOrder = value; [self save]; }
 - (BOOL)hoverCards { return _profile.tabPreferences.hoverCards; }
 - (void)setHoverCards:(BOOL)value { _profile.tabPreferences.hoverCards = value; [self save]; }
