@@ -72,6 +72,12 @@ Budget PhoneBudgetFor(Mode mode, uint64_t ram, size_t most)
     return budget;
 }
 
+Budget PhoneBudgetFor(Mode mode, uint64_t ram)
+{
+    const auto gib = ram / kGiB;
+    return PhoneBudgetFor(mode, ram, gib < 3 ? 2 : gib < 5 ? 3 : gib < 7 ? 4 : gib < 11 ? 6 : 8);
+}
+
 Pressure WithSystemPressure(Budget& budget, uint64_t used, uint64_t shortage, bool severe, Pressure own)
 {
     if (!budget.soft || !used || !shortage) return own;
@@ -109,13 +115,14 @@ std::vector<uint64_t> TabsToUnload(const std::vector<Tab>& tabs, int64_t now, ui
         const uint64_t target = limit > kHysteresis ? limit - kHysteresis : 0;
         uint64_t over = used > target ? used - target : 0;
         auto list = idle(pressure == Pressure::Hard ? kMinute : 5 * kMinute, pressure != Pressure::Hard);
-        std::erase_if(list, [](const Tab* tab) { return !tab->memory; });
+        if (used) std::erase_if(list, [](const Tab* tab) { return !tab->memory; });
         std::stable_sort(list.begin(), list.end(), [](const Tab* a, const Tab* b) {
             return std::tuple(a->pinned, -double(a->memory), a->tab.lastUsed) < std::tuple(b->pinned, -double(b->memory), b->tab.lastUsed);
         });
         for (const auto* tab : list) {
-            if (!over || chosen.size() >= kMaxAtOnce) break;
+            if ((used && !over) || chosen.size() >= kMaxAtOnce) break;
             chosen.push_back(tab->tab.id);
+            if (!used && pressure == Pressure::Soft) break;
             over -= std::min(over, tab->memory);
         }
     }

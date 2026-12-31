@@ -74,7 +74,7 @@ VERIFY
     grep -Fq '/System/Library/Frameworks/WebKit.framework/WebKit ' <<< "$dependencies"
     if [[ -e "$bundle/Summit.app/Frameworks/WebKit.framework" ]] ||
         grep -Eq 'PrivateFrameworks|@rpath/WebKit.framework' <<< "$dependencies" ||
-        strings "$executable" | grep -E 'summitApplyPreferences|summitExcludeRuleLists|summitEngineIdentity'; then
+        strings "$executable" | grep -E 'summitApplyPreferences|summitExcludeRuleLists|summitEngineIdentity|^(_webProcessIdentifier|_isPlayingAudio|_isPictureInPictureActive|_displayCaptureState|_systemAudioCaptureState)$'; then
         echo "Unexpected private dependency in $sdk" >&2
         exit 1
     fi

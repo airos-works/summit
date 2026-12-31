@@ -37,7 +37,7 @@ set(resources
     ../resources/link-privacy/query-filter.json
     ../resources/link-privacy/summit-query-filter.json)
 set(family "1,2")
-set(interface Browser.swift Tab.swift BrowserView.swift Bookmarks.swift TabLayout.swift TabCards.swift MediaControls.swift Extensions.swift FilterSubscriptions.swift Sync.swift SavedDetails.swift OfflineReading.swift PinList.swift Smoke.swift)
+set(interface Browser.swift Tab.swift TabActions.swift MemorySaver.swift BrowserView.swift Bookmarks.swift TabLayout.swift TabCards.swift MediaControls.swift Extensions.swift FilterSubscriptions.swift Sync.swift SavedDetails.swift OfflineReading.swift PinList.swift Smoke.swift)
 file(GLOB rule_inputs CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/resources/content-blocker/*")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${rule_inputs}
     "${CMAKE_SOURCE_DIR}/tools/apple/build-rules.cpp" "${CMAKE_SOURCE_DIR}/tools/apple/rules.sh"
@@ -55,7 +55,7 @@ list(APPEND resources
     ../resources/reader/NOTICE-Readability)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
-    list(APPEND interface PageEditing.swift PageExport.swift WindowChrome.swift TabActions.swift)
+    list(APPEND interface PageEditing.swift PageExport.swift WindowChrome.swift)
 endif()
 set_source_files_properties(${resources} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
 add_executable(SummitBrowser MACOSX_BUNDLE ../src/ui/PageScripts.cpp SummitFilters.mm SummitFetch.mm SummitCore.mm SummitCore.h SummitTabLayout.mm SummitTabLayout.h SummitApp.swift ${interface} ${resources})

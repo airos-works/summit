@@ -631,6 +631,98 @@ extension Browser {
     }
     #endif
 
+    private func checkMemorySaver(port: UInt16) async throws {
+        let start = active!
+        let base = "http://127.0.0.1:\(port)/history/"
+        let mode = core.memorySaver
+        let sites = core.keepAwakeSites
+        defer {
+            core.memorySaver = mode
+            _ = core.saveKeepAwakeSites(sites.joined(separator: ", "))
+            select(start)
+            for item in tabs where item !== start { close(item) }
+            clearHistory()
+        }
+        func wait(_ page: Tab, _ number: Int) async throws {
+            for _ in 0..<300 {
+                if page.existingView?.title == "History \(number)", !page.loading, page.existingView?.isLoading == false { return }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            print("Memory Saver expected page \(number), got \(page.label), \(page.failure ?? "no failure")")
+            throw CocoaError(.fileReadUnknown)
+        }
+        let page = newTab()
+        for number in 1...3 {
+            page.open(base + String(number))
+            try await wait(page, number)
+        }
+        page.view.goBack()
+        try await wait(page, 2)
+        guard page.view.canGoBack, page.view.canGoForward else { throw CocoaError(.fileReadUnknown) }
+        _ = try await page.view.evaluateJavaScript("scrollTo(0, 712)")
+        try await Task.sleep(for: .milliseconds(350))
+        let edited = newTab()
+        edited.open(base + "1")
+        try await wait(edited, 1)
+        _ = try await edited.view.evaluateJavaScript("document.querySelector('textarea').value = 'Keep my draft'")
+        let visible = newTab()
+        visible.open(base + "3")
+        try await wait(visible, 3)
+        let saver = MemorySaver(profile: .shared)
+        #if os(macOS)
+        guard let memory = await cards.memoryText(page) else {
+            print("No memory reading for a loaded web process")
+            throw CocoaError(.fileReadUnknown)
+        }
+        print("Tab details measured \(memory)")
+        #endif
+        for item in [page, edited, visible] { item.use.lastUsed = TabUse.now - 120000 }
+        core.memorySaver = "off"
+        await saver.check(warning: 2)
+        guard !page.unloaded else { throw CocoaError(.fileReadNoPermission) }
+        core.memorySaver = "balanced"
+        guard core.saveKeepAwakeSites("127.0.0.1") else { throw CocoaError(.fileWriteUnknown) }
+        await saver.check(warning: 2)
+        guard !page.unloaded, core.saveKeepAwakeSites("") else { throw CocoaError(.fileReadNoPermission) }
+        await saver.check(warning: 2)
+        guard page.unloaded, page.existingView == nil, !visible.unloaded, !edited.unloaded,
+              try await edited.view.evaluateJavaScript("document.querySelector('textarea').value") as? String == "Keep my draft"
+        else {
+            print("Memory Saver results idle=\(page.unloaded), visible=\(visible.unloaded), edited=\(edited.unloaded)")
+            print("Idle page eligible=\(canUnload(page)), protected=\(page.use.protectedUntil > 0), last used \(TabUse.now - page.use.lastUsed) ms ago, failure=\(page.failure ?? "none")")
+            #if os(iOS)
+            print("Application state \(UIApplication.shared.applicationState.rawValue)")
+            #endif
+            throw CocoaError(.fileReadNoPermission)
+        }
+        select(page)
+        try await wait(page, 2)
+        try await Task.sleep(for: .milliseconds(350))
+        let scroll = try await page.view.evaluateJavaScript("window.scrollY") as? NSNumber
+        guard page.view.canGoBack, page.view.canGoForward, page.use.reopened > 0,
+              abs((scroll?.doubleValue ?? 0) - 712) < 2 else {
+            print("Restored history back=\(page.view.canGoBack), forward=\(page.view.canGoForward), scroll=\(scroll?.intValue ?? -1)")
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        page.view.goForward()
+        try await wait(page, 3)
+        page.view.goBack()
+        try await wait(page, 2)
+        page.view.goBack()
+        try await wait(page, 1)
+        add(page, to: 0, title: "Idle tabs")
+        let group = layout.groupOf(page.number)
+        add(edited, to: group)
+        add(visible, to: group)
+        let action = TabBatch.Action.group(group)
+        let targets = batchTargets(action, at: page)
+        guard Set(targets) == Set([edited, visible]) else { throw CocoaError(.fileReadCorruptFile) }
+        await applyBatch(TabBatch(action, page, targets))
+        guard !page.unloaded, !edited.unloaded, visible.unloaded else { throw CocoaError(.fileReadNoPermission) }
+        notice = nil
+        print("Memory Saver preserved a draft, visible and exempt pages, restored history and scroll, and navigated both directions")
+    }
+
     private func checkBookmarks(port: UInt16) async throws {
         let start = active!
         let folder = core.saveBookmark(0, folder: true, parent: bar.number, title: "Maps",
@@ -1036,20 +1128,25 @@ extension Browser {
             print("Could not isolate, read or pause the active player")
             throw CocoaError(.fileReadCorruptFile)
         }
-        // A slow web process can finish this one-second clip between
-        // calls. Stop looping while paused and wait for the player to
-        // settle after a seek before sending the next command.
+        // Looping makes the pause position unpredictable. Avoid a no-op
+        // seek to the frame already displayed. Require a real seeked
+        // event, not just currentTime reflecting a pending seek.
+        let seekValue = abs(paused.elapsed / paused.duration - 0.4) < 0.2 ? 7000 : 4000
         func verify(_ operation: String) async throws {
             _ = try await tab.view.callAsyncJavaScript("""
                 const video = document.querySelector('video');
                 if (!video) throw Error(operation + ': missing player');
-                if (operation === 'pause') video.loop = false;
+                if (operation === 'pause') {
+                    video.loop = false;
+                    video.playbackRate = 1;
+                }
+                const target = seekValue / 10000;
                 const ready = () => {
                     if (operation === 'play') return video.ended && video.currentTime > 0.8;
                     if (!video.paused || video.seeking || video.readyState < 2) return false;
                     if (operation === 'pause')
-                        return video.seekable.length && video.seekable.end(video.seekable.length - 1) >= 0.4 * video.duration;
-                    if (operation === 'seek') return Math.abs(video.currentTime / video.duration - 0.4) < 0.15;
+                        return video.seekable.length && video.seekable.end(video.seekable.length - 1) >= target * video.duration;
+                    if (operation === 'seek') return video.dataset.seeked === 'yes' && Math.abs(video.currentTime / video.duration - target) < 0.1;
                     return video.muted === (operation === 'mute');
                 };
                 const start = performance.now();
@@ -1057,18 +1154,23 @@ extension Browser {
                     while (!ready()) {
                         if (video.error || performance.now() - start > 20000)
                             throw Error(operation + ' failed: time=' + video.currentTime + '/' + video.duration +
+                                ' from=' + video.dataset.from + ' target=' + target + ' seeked=' + video.dataset.seeked +
                                 ' seeking=' + video.seeking + ' paused=' + video.paused + ' muted=' + video.muted +
                                 ' ready=' + video.readyState + ' error=' + (video.error?.message || 'none'));
                         await new Promise(resolve => setTimeout(resolve, 50));
                     }
+                    if (operation === 'pause') {
+                        video.dataset.from = String(video.currentTime);
+                        video.addEventListener('seeked', () => { video.dataset.seeked = 'yes'; }, {once: true});
+                    }
                 } finally {
                     if (operation === 'play') { URL.revokeObjectURL(video.src); video.remove(); }
                 }
-                """, arguments: ["operation": operation], in: nil, contentWorld: .defaultClient)
+                """, arguments: ["operation": operation, "seekValue": seekValue], in: nil, contentWorld: .defaultClient)
         }
         try await verify("pause")
         for command in [PlayerCommand.seek, .unmute, .mute, .play] {
-            let result = try await tab.player(command, document: expected, value: command == .seek ? 4000 : 0)
+            let result = try await tab.player(command, document: expected, value: command == .seek ? seekValue : 0)
             guard let result, result.document == expected else {
                 print("Lost the player during \(command.rawValue)")
                 throw CocoaError(.fileReadCorruptFile)
@@ -1237,6 +1339,7 @@ extension Browser {
             try await checkTabActions(port: port)
             #endif
             try await checkBookmarks(port: port)
+            try await checkMemorySaver(port: port)
             try await checkTabLayouts(port: port)
             #if os(macOS)
             try await checkWindowTransfers(port: port)

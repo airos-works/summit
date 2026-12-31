@@ -97,11 +97,29 @@ int main()
     Expect(PressureOf(3500 * kMiB, balanced, Pressure::None) == Pressure::None && PressureOf(3500 * kMiB, balanced, Pressure::Soft) == Pressure::Soft
         && PressureOf(4400 * kMiB, balanced, Pressure::Hard) == Pressure::Hard && PressureOf(3000 * kMiB, balanced, Pressure::Hard) == Pressure::None, "hysteresis");
     const auto phone = PhoneBudgetFor(Mode::Balanced, 8 * kGiB, 6);
+    Expect(PhoneBudgetFor(Mode::Moderate, 3 * kGiB - 1).awake == 2
+        && PhoneBudgetFor(Mode::Moderate, 3 * kGiB).awake == 3
+        && PhoneBudgetFor(Mode::Moderate, 5 * kGiB).awake == 4
+        && PhoneBudgetFor(Mode::Balanced, 7 * kGiB).awake == phone.awake
+        && PhoneBudgetFor(Mode::Moderate, 11 * kGiB).awake == 8, "mobile RAM bands");
     Expect(phone.awake == 4 && phone.idle == 20 * 60000 && phone.soft == 8 * kGiB / 5 && phone.hard == 8 * kGiB / 10 * 3, "phone");
     Expect(PhoneBudgetFor(Mode::Moderate, 8 * kGiB, 6).awake == 6 && PhoneBudgetFor(Mode::Maximum, 8 * kGiB, 6).awake == 2
         && PhoneBudgetFor(Mode::Maximum, 2 * kGiB, 2).awake == 2 && PhoneBudgetFor(Mode::Balanced, 2 * kGiB, 2).soft == 512 * kMiB
         && PhoneBudgetFor(Mode::Off, 8 * kGiB, 6).awake == 0, "phone modes");
     const int64_t now = 100 * 60000, minute = 60000;
+    {
+        std::vector<memory::Tab> pages;
+        for (uint64_t id = 1; id <= 8; ++id) pages.push_back(Idle(id, now - (12 - int64_t(id)) * minute, 0));
+        pages[0].pinned = true;
+        pages[1].tab.editedForm = true;
+        pages[2].reopened = now - minute;
+        pages[3].tab.offTheRecord = true;
+        Expect(TabsToUnload(pages, now, 0, balanced, Pressure::Soft, {}) == std::vector<uint64_t>{5}, "warning without byte counts");
+        Expect(TabsToUnload(pages, now, 0, balanced, Pressure::Hard, {}) == std::vector<uint64_t>{3, 5, 6, 7}, "critical pressure without byte counts");
+        pages[6].memory = 600 * kMiB;
+        Expect(TabsToUnload(pages, now, 0, balanced, Pressure::Soft, {}) == std::vector<uint64_t>{7}, "warning prefers heavy tabs");
+        Expect(TabsToUnload(pages, now, 0, {}, Pressure::Hard, {}).empty(), "off stays off under pressure");
+    }
     std::vector<memory::Tab> tabs;
     for (uint64_t i = 1; i <= 11; ++i) tabs.push_back(Idle(i, now - int64_t(40 - i) * minute, i == 6 ? 900 : 100));
     Expect(TabsToUnload(tabs, now, 0, balanced, Pressure::None, {}) == std::vector<uint64_t> { 1, 2, 3 }, "longest unused over the number");

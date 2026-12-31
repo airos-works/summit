@@ -21,6 +21,19 @@ final class TabCards: ObservableObject {
         recent.insert(tab.number, at: 0)
     }
 
+    func memoryText(_ tab: Tab) async -> String? {
+        guard !tab.hidden, let web = tab.existingView else { return nil }
+        let pid = web.summitProcessID()
+        guard pid > 0 else { return nil }
+        let bytes = await Task.detached(priority: .utility) { SummitCore.footprint(pid) }.value
+        guard bytes > 0, !Task.isCancelled, web === tab.existingView, pid == web.summitProcessID() else { return nil }
+        let count = BrowserProfile.shared.browsers.flatMap(\.tabs).filter {
+            !$0.hidden && $0.existingView?.summitProcessID() == pid
+        }.count
+        let size = ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .memory)
+        return count > 1 ? "\(size) shared by \(count) tabs" : "\(size) web process"
+    }
+
     func order(_ browser: Browser) -> [Tab] {
         let visible = browser.listedTabs.filter { $0.hidden == browser.active.hidden }
         guard let i = visible.firstIndex(of: browser.active) else { return [] }
@@ -219,6 +232,7 @@ private struct DetailsCard: View {
     @ObservedObject var browser: Browser
     @ObservedObject var tab: Tab
     @State private var player: PlayerState?
+    @State private var memory: String?
     @FocusState private var focused: Bool
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -226,7 +240,11 @@ private struct DetailsCard: View {
             if !tab.hidden && !tab.address.isEmpty && !SummitCore.isSyncAuthorization(tab.address) {
                 Text(browser.core.display(tab.address)).lineLimit(2).font(.caption).textSelection(.enabled)
             }
-            if let web = tab.existingView, web.cameraCaptureState != .none || web.microphoneCaptureState != .none {
+            if let memory {
+                Label(memory, systemImage: "memorychip").font(.caption).foregroundStyle(.secondary)
+            }
+            if let web = tab.existingView, web.cameraCaptureState != .none || web.microphoneCaptureState != .none
+                || web.summitDisplayCapture() != 0 || web.summitSystemAudioCapture() != 0 {
                 Label("Capturing", systemImage: "record.circle").foregroundStyle(.red)
             }
             HStack {
@@ -249,6 +267,7 @@ private struct DetailsCard: View {
             }
         }
         .task(id: tab.document) { player = try? await tab.player(.status, document: tab.document) }
+        .task(id: tab.document) { memory = await browser.cards.memoryText(tab) }
         .padding(14).frame(width: 274)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
         .shadow(color: .black.opacity(0.2), radius: 12, y: 4)

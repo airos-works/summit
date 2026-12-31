@@ -53,6 +53,9 @@ class Fixture(BaseHTTPRequestHandler):
         if self.path.startswith('/tile/') and self.path[6:] in ('1', '2', '3', '4'):
             title = 'Page ' + self.path[6:]
             body = f'<!doctype html><title>{title}</title><h1>{title}</h1>'.encode()
+        if self.path in ('/history/1', '/history/2', '/history/3'):
+            body = ('<!doctype html><meta name="viewport" content="width=device-width">'
+                    f'<title>History {self.path[-1]}</title><textarea></textarea><div style="height:5000px"></div>').encode()
         mime, body = self.server.media.get(self.path, ('text/html', body))
         if self.path in ('/control.js', '/ads/custom_ads.js'):
             mime, body = 'application/javascript', b'/* local script */'

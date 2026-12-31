@@ -65,6 +65,16 @@ jobs:
           result=0
           build-apple/macosx-arm64/apple/Debug/Summit.app/Contents/MacOS/Summit --summit-smoke || result=$?
           test "$result" = 78
+      - name: Check the optimized Mac app
+        if: matrix.sdk == 'macosx'
+        env:
+          CONFIGURATION: Release
+          SUMMIT_TEST_PROFILE: '1'
+        run: |
+          tools/apple/build.sh "$SDK"
+          result=0
+          build-apple/macosx-arm64/apple/Release/Summit.app/Contents/MacOS/Summit --summit-test-profile || result=$?
+          test "$result" = 78
 
       - name: Package simulator build
         if: matrix.sdk == 'iphonesimulator'
@@ -128,5 +138,19 @@ jobs:
         with:
           name: Summit-macosx-arm64
           path: build-apple/Summit-macosx-arm64.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+      - name: Package optimized Mac build for performance tests
+        env:
+          CONFIGURATION: Release
+          SUMMIT_TEST_PROFILE: '1'
+        run: |
+          tools/apple/build.sh "$SDK"
+          tools/apple/package.sh "$SDK"
+          mv build-apple/Summit-macosx-arm64.tar.gz build-apple/Summit-macosx-arm64-Release.tar.gz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Summit-macosx-arm64-Release
+          path: build-apple/Summit-macosx-arm64-Release.tar.gz
           if-no-files-found: error
           retention-days: 7

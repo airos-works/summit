@@ -27,8 +27,9 @@ enum Panel: String, Identifiable, CaseIterable {
 // All windows share one profile lock and writer. Keep weak references so
 // the registry never owns a closed window or keeps its private views alive.
 @MainActor
-private final class BrowserProfile {
+final class BrowserProfile {
     static let shared = BrowserProfile()
+    private lazy var saver = MemorySaver(profile: self)
     let core = openProfile()
     private struct Window { weak var browser: Browser? }
     private var entries: [Window] = []
@@ -43,6 +44,7 @@ private final class BrowserProfile {
     func attach(_ browser: Browser, restore: Bool) -> SummitWindow? {
         entries.removeAll { $0.browser == nil }
         entries.append(Window(browser: browser))
+        saver.start()
         return !restore || pending.isEmpty ? nil : pending.removeFirst()
     }
 
@@ -111,6 +113,7 @@ private final class BrowserProfile {
 
     func detach(_ browser: Browser) {
         entries.removeAll { $0.browser == nil || $0.browser === browser }
+        if entries.isEmpty { saver.stop() }
         releasePrivateStore()
         save()
     }
@@ -266,11 +269,11 @@ final class Browser: NSObject, ObservableObject {
         }
     }
     @Published var pageEditor: PageEditor?
-    @Published var pendingBatch: TabBatch?
     weak var nativeWindow: NSWindow?
     var requestWindow: ((WindowRequest) -> Void)?
     #endif
     var layout = SummitTabLayout()
+    @Published var pendingBatch: TabBatch?
     @Published var tabs: [Tab] = [] {
         didSet { syncStrip() }
     }
@@ -564,6 +567,12 @@ final class Browser: NSObject, ObservableObject {
     func select(_ tab: Tab) {
         guard tabs.contains(where: { $0 === tab }) else { return }
         let previous = active
+        if previous !== tab {
+            let now = TabUse.now
+            previous?.use.lastUsed = now
+            for pane in paneTabs { pane.use.lastUsed = now }
+            tab.use.selected(now)
+        }
         #if os(macOS)
         layout.selected(tab.number)
         if previous !== tab {
@@ -686,8 +695,13 @@ final class Browser: NSObject, ObservableObject {
         guard tabs.contains(where: { $0 === tab }), tab !== active, !paneTabs.contains(tab),
               let view = tab.existingView, let page = tab.page, !tab.loading, !view.isLoading,
               !SummitCore.isSyncAuthorization(page.address), tab.pendingLoad == nil,
+              !tab.reader, tab.failure == nil, !tab.postPage, view.fullscreenState == .notInFullscreen,
               tab.dialog == nil, tab.fieldPrompt == nil, view.cameraCaptureState == .none,
               view.microphoneCaptureState == .none else { return false }
+        #if os(macOS)
+        guard !view.summitPlayingAudio(), !view.summitPictureInPicture(),
+              view.summitDisplayCapture() == 0, view.summitSystemAudioCapture() == 0 else { return false }
+        #endif
         return !paused.contains { $0.view === view } && !pending.keys.contains { $0.webView === view }
             && !transfers.keys.contains { $0.webView === view }
     }
@@ -789,6 +803,7 @@ final class Browser: NSObject, ObservableObject {
             window.cards.clear(window)
             #endif
             window.closed.removeAll()
+            for tab in window.tabs { tab.forgetSuspendedHistory() }
             window.layout.clearChanges()
         }
         core.clearHistory()
@@ -796,6 +811,9 @@ final class Browser: NSObject, ObservableObject {
     }
 
     func clearSiteData() async {
+        for window in profile.browsers {
+            for tab in window.tabs { tab.forgetSuspendedHistory() }
+        }
         for store in await profile.storesForClearing() {
             await store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
         }

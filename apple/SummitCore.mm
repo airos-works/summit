@@ -5,6 +5,7 @@
 #include "core/Address.h"
 #include "core/Commands.h"
 #include "core/MediaControls.h"
+#include "core/MemorySaver.h"
 #include "core/TabHygiene.h"
 #include "core/WindowTabs.h"
 #include "core/TabOrganizer.h"
@@ -28,6 +29,7 @@
 #include "core/LinkPrivacy.h"
 #include "core/PageLinks.h"
 #if TARGET_OS_OSX
+#include <libproc.h>
 #include "core/PageSelection.h"
 #include "core/FindReplace.h"
 #endif
@@ -604,8 +606,23 @@ static cloud::ReadField Fields(NSDictionary<NSString *, NSString *> *values)
 }
 @end
 
+@implementation SummitMemoryTab
+@end
+
+static memory::Budget DeviceBudget(const Profile& profile)
+{
+    const auto mode = memory::ParseMode(profile.memorySaver);
+    const auto ram = NSProcessInfo.processInfo.physicalMemory;
+#if TARGET_OS_OSX
+    return memory::BudgetFor(mode, ram);
+#else
+    return memory::PhoneBudgetFor(mode, ram);
+#endif
+}
+
 @implementation SummitCore {
     Profile _profile;
+    memory::Pressure _pressure;
     NSArray<SummitBookmark *> *_bookmarkRoots;
     std::optional<Bookmarks> _beforeDeletion;
     ProfileLock _lock;
@@ -1642,6 +1659,82 @@ static cloud::ReadField Fields(NSDictionary<NSString *, NSString *> *values)
     _profile.ApplySearchSettings();
     [self save];
 }
+- (NSString *)memorySaver { return String(_profile.memorySaver); }
+- (void)setMemorySaver:(NSString *)mode
+{
+    _pressure = memory::Pressure::None;
+    _profile.memorySaver = memory::ModeName(memory::ParseMode(Native(mode)));
+    [self save];
+}
+
+- (NSString *)memorySummary
+{
+    auto budget = DeviceBudget(_profile);
+    if (!budget.awake) return @"Summit will not unload tabs automatically.";
+    return String("Above " + std::to_string(budget.awake) + " loaded tabs, Summit can unload background pages after "
+        + energy::UnloadLabel(int(budget.idle / 60000)) + ". When memory is low it can act sooner.");
+}
+
+- (NSArray<NSString *> *)keepAwakeSites
+{
+    auto sites = [NSMutableArray array];
+    for (const auto& site : _profile.keepAwakeSites) [sites addObject:String(site)];
+    return sites;
+}
+
+- (BOOL)saveKeepAwakeSites:(NSString *)sites
+{
+    std::string invalid;
+    auto list = energy::SiteList(Native(sites), &invalid);
+    if (!invalid.empty()) return NO;
+    _profile.keepAwakeSites = std::move(list);
+    [self save];
+    return YES;
+}
+
+- (BOOL)keepAwake:(NSString *)address { return energy::KeepAwake(_profile.keepAwakeSites, Native(address)); }
++ (NSString *)editedFormScript { return String(energy::kEditedFormScript); }
+
+#if TARGET_OS_OSX
++ (uint64_t)footprint:(int32_t)process
+{
+    rusage_info_v2 info { };
+    if (process <= 0 || proc_pid_rusage(process, RUSAGE_INFO_V2, reinterpret_cast<rusage_info_t *>(&info))) return 0;
+    return info.ri_phys_footprint;
+}
+#endif
+
+- (NSArray<NSNumber *> *)idlePages:(NSArray<SummitMemoryTab *> *)pages now:(int64_t)now
+    used:(uint64_t)used warning:(NSInteger)warning
+{
+    std::vector<memory::Tab> tabs;
+    for (SummitMemoryTab *page in pages) {
+        memory::Tab item;
+        item.tab.id = tabs.size();
+        item.tab.url = Native(page.address);
+        item.tab.lastUsed = page.lastUsed;
+        item.tab.busy = page.busy;
+        item.tab.offTheRecord = page.privateMode;
+        item.pinned = page.pinned;
+        item.memory = page.bytes;
+        item.audibleUntil = page.audibleUntil;
+        item.reopened = page.reopened;
+        item.switches = page.switches;
+        tabs.push_back(std::move(item));
+    }
+    const auto budget = DeviceBudget(_profile);
+    _pressure = memory::PressureOf(used, budget, _pressure);
+    auto pressure = _pressure;
+    if (warning) {
+        pressure = warning >= 2 || pressure == memory::Pressure::Hard ? memory::Pressure::Hard : memory::Pressure::Soft;
+        used = 0; // The OS reports severity without a shortage in bytes.
+    }
+    auto result = [NSMutableArray array];
+    for (auto index : memory::TabsToUnload(tabs, now, used, budget, pressure, _profile.keepAwakeSites))
+        [result addObject:@(index)];
+    return result;
+}
+
 - (BOOL)recentTabOrder { return _profile.recentTabOrder; }
 - (BOOL)newTabsNextToCurrent { return _profile.tabPreferences.newTabsNextToCurrent; }
 - (void)setNewTabsNextToCurrent:(BOOL)value { _profile.tabPreferences.newTabsNextToCurrent = value; [self save]; }

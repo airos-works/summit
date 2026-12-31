@@ -180,6 +180,35 @@ int main()
             CHECK(([[SummitTabLayout duplicateTabs:ids addresses:urls fixed:@[@NO, @YES, @NO, @NO]
                 recent:@[@1, @4, @3]] isEqual:@[@1, @3]]));
         }
+        auto memoryFolder = [folder URLByAppendingPathComponent:@"Memory"];
+        @autoreleasepool {
+            auto core = [[SummitCore alloc] initWithFolder:memoryFolder];
+            CHECK([core.memorySaver isEqual:@"balanced"]);
+            CHECK([core saveKeepAwakeSites:@"*.example.org, Mail.Test"]);
+            CHECK(![core saveKeepAwakeSites:@"oops*"]);
+            core.memorySaver = @"maximum";
+            CHECK(![core flush].length);
+        }
+        @autoreleasepool {
+            auto core = [[SummitCore alloc] initWithFolder:memoryFolder];
+            CHECK([core.memorySaver isEqual:@"maximum"] && core.memorySummary.length);
+            CHECK([core keepAwake:@"https://inbox.mail.test/"] && core.keepAwakeSites.count == 2);
+            auto live = [NSMutableArray<SummitMemoryTab *> array];
+            for (int i = 0; i < 4; ++i) {
+                auto item = [SummitMemoryTab new];
+                item.address = i ? @"https://example.com/" : @"https://www.example.org/";
+                item.busy = i == 1;
+                item.privateMode = i == 2;
+                [live addObject:item];
+            }
+            CHECK(![core idlePages:live now:59000 used:0 warning:2].count);
+            CHECK([[core idlePages:live now:61000 used:0 warning:2] isEqual:@[@3]]);
+            core.memorySaver = @"off";
+            CHECK(![core idlePages:live now:61000 used:0 warning:2].count);
+#if TARGET_OS_OSX
+            CHECK([SummitCore footprint:NSProcessInfo.processInfo.processIdentifier] > 0);
+#endif
+        }
         CHECK([SummitExtension isStorePage:@"https://addons.mozilla.org/firefox/addon/test/"]);
         CHECK(![SummitExtension isStorePage:@"https://example.org/firefox/addon/test/"]);
         NSError *storeError = nil;

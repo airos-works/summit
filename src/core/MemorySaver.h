@@ -43,6 +43,8 @@ Budget BudgetFor(Mode, uint64_t ram);
 // a fifth and 30 % of the RAM, within 0.5-2 GiB and 0.75-3 GiB (Moderate:
 // half as much again).
 Budget PhoneBudgetFor(Mode, uint64_t ram, size_t most);
+// The Android RAM bands for devices without a separate low-RAM flag.
+Budget PhoneBudgetFor(Mode, uint64_t ram);
 // Which pressure Summit's own memory means; the way back needs 256 MiB less
 // than the limit, so it doesn't flicker.
 enum class Pressure { None, Soft, Hard };
@@ -67,6 +69,9 @@ constexpr size_t kMaxAtOnce = 4;
 // A tab that played in the last minute, was selected 15 times lately, or had
 // to be loaded again within 30 minutes of an unloading (for two hours) stays,
 // except under Hard. Pinned tabs count and go like others, after them.
+// A system pressure notification without a byte count (used == 0) asks
+// for one tab under Soft or up to kMaxAtOnce under Hard. Prefer the
+// heaviest when known, otherwise the oldest.
 std::vector<uint64_t> TabsToUnload(const std::vector<Tab>&, int64_t now, uint64_t used, const Budget&, Pressure,
     const std::vector<std::string>& keepAwake);
 

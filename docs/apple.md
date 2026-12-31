@@ -207,8 +207,29 @@ in folders. Closing the tab keeps its pin. **Unpin** keeps the open tab.
 Ungrouping a folder keeps its contents. A pin associated with a named
 container is unavailable if that name is missing or ambiguous.
 Use a tab's menu to duplicate its address or unload a background page.
-Unloading discards unsaved edits, back history and media state. Selecting
-the tab again loads its address in a fresh web view.
+Selecting an unloaded page creates a fresh web view. Summit restores
+WebKit's back and forward list and scroll position when available and
+otherwise opens the saved address. This state stays in memory. Clearing
+history or site data also drops it from unloaded tabs. Closing a tab,
+quitting or restarting Summit loses that state. Unsaved changes and media
+playback can still be lost on a manual unload.
+
+**Settings → Memory Saver** offers Off, Moderate, Balanced and Maximum.
+The text under the picker gives the limit for this device. Add a list of
+sites and choose **Save Sites** to exempt them and their subdomains. The
+budget applies across windows. Desktop uses the air/OS tab budget and
+the measured footprints of the app and available web content processes.
+On iPhone and iPad the mobile budget uses Android's RAM bands. System
+WebKit does not expose individual process sizes to the app. System
+pressure warnings favor older idle tabs when sizes are unknown.
+
+Automatic unloading skips private tabs, visible panes, Reader, loading
+and failed pages, POST responses, active downloads, playback and capture
+reported by WebKit. The check for changed fields covers the main document.
+It cannot detect every application’s unsaved state. Keep sites with
+important drafts awake. **Unload Group Tabs** and **Unload Other Tabs**
+also check for edits and playback. Choosing to unload a single tab asks
+for confirmation and can discard edits.
 
 On Mac, choose **View → Vertical Tabs** (⌘⌥V). Collapse or expand the
 sidebar with ⌘⌥B. Use **Tabs → Add Tab to Group** to make a group.
@@ -341,7 +362,10 @@ a fresh key using OpenSSL. WebKit must request a Clear Key license and
 present frames through the end of the encrypted HLS stream. The test
 checks that an HttpOnly cookie stays available to a second private tab and
 disappears after the last private tab closes. It unloads and reloads a
-background tab in a new web view. It checks that a favorite reuses its
+background tab in a new web view. A simulated critical memory warning
+checks a site exception, an edited field and an idle page with both back
+and forward entries. The test checks the restored scroll offset, navigates
+in both directions and unloads a group with a draft. It checks that a favorite reuses its
 tab and survives closing it. It saves and reopens an offline PDF
 after closing its tab and checks that private capture is refused. It downloads a displayable
 HTML attachment and checks that the file stays on disk without an entry
@@ -427,3 +451,10 @@ engine changes both trigger builds. For a larger simulator pass, select
 newest runtime**. This covers the simulator profiles installed on that
 runner. Physical hardware testing is separate.
 Runner registration and merging the workflow into main are separate steps.
+
+The hosted Mac job also builds the optimized app and verifies that it
+refuses to use stock WebKit. After the dedicated runner tests the Debug
+bundle, it also uploads **Summit-macosx-arm64-Release** with the matching
+patched engine. Use that archive for performance measurements. From the
+extracted folder run `./run.sh --summit-test-profile`. It uses the same
+temporary profile switch as the local optimized test build.

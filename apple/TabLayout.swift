@@ -259,6 +259,9 @@ struct GroupActions: View {
             Button("Tile Group", systemImage: "square.grid.2x2") { browser.tileGroup(number) }
         }
         #endif
+        if let first {
+            Button("Unload Group Tabs…", systemImage: "moon") { browser.askForBatch(.group(number), at: first) }
+        }
         Button("Ungroup") { model.dissolve(number); browser.layoutChanged() }
         Button("Close Group…", role: .destructive) { browser.panel = nil; browser.closingGroup = group }
     }

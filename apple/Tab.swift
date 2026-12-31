@@ -28,6 +28,12 @@ final class Tab: NSObject, ObservableObject, Identifiable {
     @Published var metrics = ""
     @Published var zoom = 1.0
     private var restored: SummitPage?
+    // WebKit's opaque history can include form data. Keep it only in
+    // this live tab, never in SummitPage, disk snapshots or Sync.
+    private var suspendedHistory: Any?
+    private var pendingPost = false
+    private(set) var postPage = false
+    var use = TabUse()
     private var observations: [NSKeyValueObservation] = []
     private var original: SummitPage?
     private(set) var existingView: WKWebView?
@@ -156,13 +162,23 @@ final class Tab: NSObject, ObservableObject, Identifiable {
     func activate() {
         if let restored {
             self.restored = nil
+            if let state = suspendedHistory {
+                suspendedHistory = nil
+                view.interactionState = state
+                if view.backForwardList.currentItem != nil || view.isLoading { return }
+            }
             open(restored.address)
         }
     }
 
     var unloaded: Bool { restored != nil }
+    func forgetSuspendedHistory() { suspendedHistory = nil }
 
     func unload(_ page: SummitPage) {
+        if let web = existingView, web.backForwardList.currentItem?.url.absoluteString == page.address,
+           !reader && !postPage && failure == nil {
+            suspendedHistory = web.interactionState
+        }
         dispose()
         document = UUID()
         original = nil
@@ -228,6 +244,8 @@ final class Tab: NSObject, ObservableObject, Identifiable {
 
     func load(_ request: URLRequest) {
         guard let url = request.url, url.isWeb else { return }
+        suspendedHistory = nil
+        restored = nil
         if browser?.active === self {
             browser?.focusAddress = false
             browser?.panel = nil
@@ -428,6 +446,9 @@ extension Tab: WKNavigationDelegate {
                 }
             }
         }
+        if action.targetFrame?.isMainFrame == true && !action.shouldPerformDownload {
+            pendingPost = action.request.httpMethod != "GET" || action.navigationType == .formResubmitted
+        }
         decisionHandler(action.shouldPerformDownload ? .download : .allow, preferences)
     }
 
@@ -453,6 +474,9 @@ extension Tab: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        postPage = pendingPost
+        pendingPost = false
+        use.navigated()
         #if os(macOS)
         browser?.cards.drop(document)
         if browser?.pageEditor?.tab === self { browser?.pageEditor?.close(returnFocus: false) }

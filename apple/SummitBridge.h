@@ -3,6 +3,16 @@
 
 #import <TargetConditionals.h>
 #if TARGET_OS_OSX
+// Cocoa SPI from the bundled WebKit. The system iOS build has no
+// access to process IDs, so it uses the mobile budget and OS warnings.
+@interface WKWebView (SummitMemory)
+- (pid_t)_webProcessIdentifier NS_SWIFT_NAME(summitProcessID());
+- (BOOL)_isPlayingAudio NS_SWIFT_NAME(summitPlayingAudio());
+- (BOOL)_isPictureInPictureActive NS_SWIFT_NAME(summitPictureInPicture());
+- (NSInteger)_displayCaptureState NS_SWIFT_NAME(summitDisplayCapture());
+- (NSInteger)_systemAudioCaptureState NS_SWIFT_NAME(summitSystemAudioCapture());
+@end
+
 // Implemented by the matching Summit build of WebKit.
 @interface WKPreferences (Summit)
 - (void)summitApplyPreferences;

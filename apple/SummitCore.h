@@ -157,6 +157,18 @@ typedef NS_ENUM(NSInteger, SummitEditAction) {
 @property(nonatomic, readonly) NSArray<SummitPage *> *tabs;
 @end
 
+@interface SummitMemoryTab : NSObject
+@property(nonatomic, copy) NSString *address;
+@property(nonatomic) int64_t lastUsed;
+@property(nonatomic) int64_t audibleUntil;
+@property(nonatomic) int64_t reopened;
+@property(nonatomic) uint32_t switches;
+@property(nonatomic) BOOL pinned;
+@property(nonatomic) BOOL busy;
+@property(nonatomic) BOOL privateMode;
+@property(nonatomic) uint64_t bytes;
+@end
+
 // One owner on the main actor. Only the core writer touches its snapshots.
 @interface SummitCore : NSObject
 @property(nonatomic, readonly, nullable) NSURL *extensionDirectory;
@@ -208,6 +220,17 @@ typedef NS_ENUM(NSInteger, SummitEditAction) {
 @property(nonatomic, copy) NSString *privateEngine;
 @property(nonatomic) BOOL addressInSidebar;
 @property(nonatomic) BOOL recentTabOrder;
+@property(nonatomic, copy) NSString *memorySaver;
+@property(nonatomic, readonly) NSString *memorySummary;
+@property(nonatomic, readonly) NSArray<NSString *> *keepAwakeSites;
+- (BOOL)saveKeepAwakeSites:(NSString *)sites;
+- (BOOL)keepAwake:(NSString *)address;
++ (NSString *)editedFormScript;
+- (NSArray<NSNumber *> *)idlePages:(NSArray<SummitMemoryTab *> *)pages now:(int64_t)now
+    used:(uint64_t)used warning:(NSInteger)warning;
+#if TARGET_OS_OSX
++ (uint64_t)footprint:(int32_t)process;
+#endif
 @property(nonatomic) BOOL newTabsNextToCurrent;
 @property(nonatomic) BOOL returnToOpener;
 @property(nonatomic) BOOL hoverCards;

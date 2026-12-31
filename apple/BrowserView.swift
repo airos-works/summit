@@ -285,9 +285,7 @@ private struct Chrome: View {
         .buttonStyle(.borderless)
         .tint(tab.hidden ? .indigo : .accentColor)
         .modifier(UnloadConfirmation(browser: browser, inTabs: false))
-        #if os(macOS)
         .modifier(TabBatchConfirmation(browser: browser, inTabs: false))
-        #endif
         .sheet(item: $offline) { OfflineReader(browser: browser, copy: $0) }
         .onChange(of: tab.number) { _, _ in
             text = browser.focusAddress ? core.display(tab.address) : ""
@@ -815,7 +813,7 @@ private struct UnloadConfirmation: ViewModifier {
             set: { if !$0 { browser.unloading = nil } }), presenting: browser.unloading) { item in
             Button("Unload", role: .destructive) { browser.unload(item) }
         } message: { item in
-            Text("Selecting “" + item.label + "” will reload the page. Unsaved changes, media playback and back history will be lost.")
+            Text("Selecting “" + item.label + "” will reload the page. Unsaved changes may be lost and media playback will stop.")
         }
     }
 }
@@ -866,8 +864,8 @@ struct TabActions: View {
             Button("Unload Tab…", systemImage: "moon") { browser.unloading = item }
         }
         Button("Close Tab", systemImage: "xmark", role: .destructive) { browser.close(item) }
-        #if os(macOS)
         TabBatchMenu(browser: browser, tab: item)
+        #if os(macOS)
         Button("Reopen Closed Tab") { browser.reopen() }.disabled(!browser.canReopen || item.hidden)
         Divider()
         if !item.hidden { Button("Bookmark All Tabs") { browser.bookmarkAllTabs() } }
@@ -1044,9 +1042,7 @@ private struct LibraryPanel: View {
                 case .bookmarks: BookmarkLibrary(browser: browser)
                 case .spaces: SpacePanel(browser: browser)
                 case .tabs: tabs.modifier(UnloadConfirmation(browser: browser, inTabs: true))
-                    #if os(macOS)
                     .modifier(TabBatchConfirmation(browser: browser, inTabs: true))
-                    #endif
                 case .sync: SyncSettings(browser: browser)
                 case .savedDetails: SavedDetailsPanel(browser: browser)
                 case .settings: settings
@@ -1254,6 +1250,7 @@ private struct LibraryPanel: View {
                 Toggle("Restore tabs at launch", isOn: preference(\.restoreSession))
                 Toggle("Allow audible autoplay in new tabs", isOn: preference(\.allowAutoplay))
             }
+            MemorySettings(browser: browser)
             let origin = SummitCore.permissionOrigin(tab.address)
             if !tab.hidden && origin.hasPrefix("https://") {
                 Section("Permissions for \(origin)") {
