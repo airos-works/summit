@@ -1,5 +1,78 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 1 January 2027 — Shared GPU frames on the X12
+
+Summit can now let Iris write into the bitmap that the UI reads on a
+composited air/OS desktop. See [Shared GPU frames](hidpi.md#shared-gpu-frames-on-iris-xe)
+for the driver check, memory limits and fallback. WebKit still does
+page composition. The UI gives changed regions to app_server as before.
+
+Mean readback time in milliseconds per frame in the first 16 X12 runs at 150% scale
+
+| Workload | Ordinary | Shared GPU path |
+| --- | ---: | ---: |
+| Scripted scrolling | 0.93 | 0.62 |
+| 720p VP8 | 0.98 | 0.66 |
+| One small update | 0.69 | 0.69 |
+| Two separated updates | 1.03 | 0.58 |
+
+The X12 ran air/OS 5087 with Iris Xe (TGL GT2), a Vulkan desktop
+at 60 Hz and a 1682 × 804 device pixel view. The browser was the
+x86_64 release from Summit `fe322ee19`, with its library search path
+set to a private copy of the matching WebKit build. Only
+AcceleratedSurface.cpp was recompiled. Both the browser and its
+WebProcesses loaded the test library. `SUMMIT_PINNED_FRAMES=0`
+selected the control in the same binary. `SUMMIT_PRESENT_STATS=1`
+and `SUMMIT_SWAPCHAIN_TRACE=1` were on in both.
+
+Each run used a fresh launch with a warmed test profile, which could
+restore earlier test tabs in the background. There were two pairs per
+workload, reversing order for the second pair. After six seconds of
+warmup the probe sampled the published display buffer for eight seconds.
+The table averages the last three two-second pixel read or copy reports
+per run, weighted by frame count within a run, then averages the two
+runs. The pages scrolled eight CSS pixels per animation frame, looped a
+local 720p VP8 video, or toggled one or two patches every 50 ms.
+For the separated patches, Iris read 0.04 instead of 0.47 megapixels
+per update. Neither patch workload reached the import threshold.
+
+All 26,015 samples across 16 trials passed the marker and fixed background
+color checks. The scroll marker switched 119–120 times per run and the
+video marker 239–240 times. The server logged Vulkan bitmap copies at
+the view's device size. The scrolling runs used 594 → 352 ms of app_server
+CPU per eight seconds. Browser UI CPU rose from 470 to 497 ms. WebProcess
+CPU varied between launches. The tests show lower readback time at
+similar frame counts. Input latency and power were not measured.
+
+The [per-run measurements](x12-shared-frames-2027-01-01.csv) include
+18 more trials with separate profiles and no saved sessions. The
+candidate and final builds used the same Iris path. The final build
+limits the new path to Iris Xe TGL GT2. The final scrolling pair
+measured 0.93 → 0.62 ms, with 480 presents each, and video measured
+0.97 → 0.65 ms. A single patch took 0.68 ms either way. In three
+final pairs with separated patches the control ranged from 1.00 to
+1.84 ms and separate reads from 0.61 to 1.10 ms. One pair favored
+the control by 0.10 ms. The average fell from 1.29 to 0.79 ms.
+The marker and background checks passed in all 55,269 samples across
+the 34 trials.
+
+The X12 also resized a scrolling window 14 times. At sizes 1, 6 and 14
+the probe saw 15 marker changes per second and correct colors. Switching
+between tabs and disabling shared targets also passed. After scrolling,
+two separate patches stayed synchronized across 1,623 samples before and
+after restoring the window. While minimized, Summit sent no frames during
+a two-second check. Repeating this on the final binary gave one
+mismatch in 1,616 samples across the two patch locations. A recheck
+2 ms later matched. The probe reads those pixels sequentially.
+
+The [offscreen test](../tools/test-engine-pinned-frames.py) checks every
+pixel of 108 frames, including disjoint changes, retirement with a live UI
+clone and readback after disabling the GPU buffer. It also checks delayed
+import, a buffer that fails the write-through check, GL pack state,
+invalid geometry and the lifetime budget. It passed with Iris. The same
+test with `--expect-unsupported` verified that Zink on Intel declined
+the import.
+
 ## 31 December 2026 — Measuring items in nested grids
 
 The Modern's product cards center each title inside several grids with

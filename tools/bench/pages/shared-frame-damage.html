@@ -1,0 +1,57 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>DamageProbe shared frames</title>
+<style>
+  body { margin: 0; background: #abc; font: 18px sans-serif }
+  .row { height: 32px; line-height: 32px; padding-left: 245px;
+         background: linear-gradient(to right, black 220px, #eef 220px) }
+  .row:nth-child(even) { background: linear-gradient(to right, white 220px, #eef 220px) }
+  #left, #right { position: absolute; background: black }
+  #left { left: 100px; top: 104px; width: 128px; height: 124px }
+  #right { right: 150px; top: 245px; width: 44px; height: 44px }
+  aside { position: fixed; top: 10px; bottom: 20px; right: 20px; width: 100px; background: #abc }
+</style>
+<main></main>
+<aside></aside>
+<script>
+// Open in a visible window at least 640 by 400 CSS pixels. The strip
+// at the right stays #abc. After scrolling, both patches must change
+// together, including after a resize or switching away and back.
+// Reload with #scroll, #one or #two to time just one workload.
+const page = document.querySelector('main');
+const mode = location.hash.slice(1);
+
+function animatePatches() {
+    page.innerHTML = '<div id="left"></div>' + (mode === 'one' ? '' : '<div id="right"></div>');
+    scrollTo(0, 0);
+    let white = false;
+    setInterval(() => {
+        white = !white;
+        for (const patch of page.children)
+            patch.style.background = white ? 'white' : 'black';
+    }, 50);
+}
+
+if (mode === 'one' || mode === 'two')
+    animatePatches();
+else {
+    for (let i = 0; i < 500; ++i) {
+        const row = document.createElement('div');
+        row.className = 'row';
+        row.textContent = 'Summit row ' + i;
+        page.appendChild(row);
+    }
+    let frames = 0;
+    function step() {
+        if (mode !== 'scroll' && ++frames === 180) {
+            animatePatches();
+            return;
+        }
+        scrollBy(0, 8);
+        if (scrollY > 13000)
+            scrollTo(0, 0);
+        requestAnimationFrame(step);
+    }
+    requestAnimationFrame(step);
+}
+</script>
