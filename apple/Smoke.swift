@@ -378,33 +378,45 @@ extension Browser {
             print("Could not isolate, read or pause the active player")
             throw CocoaError(.fileReadCorruptFile)
         }
-        _ = try await tab.player(.seek, document: expected, value: 4000)
-        let position = try await tab.view.callAsyncJavaScript("""
-            const video = document.querySelector('video');
-            if (video.seeking) await new Promise(resolve => {
-                video.addEventListener('seeked', resolve, {once:true});
-                setTimeout(resolve, 5000);
-            });
-            return video.currentTime / video.duration;
-            """, arguments: [:], in: nil, contentWorld: .defaultClient)
-        guard let fraction = position as? Double, abs(fraction - 0.4) < 0.15,
-              try await tab.player(.unmute, document: expected)?.muted == false,
-              try await tab.player(.mute, document: expected)?.muted == true,
-              try await tab.player(.play, document: expected)?.paused == false else {
-            print("Could not seek, mute or resume the active player")
-            throw CocoaError(.fileReadCorruptFile)
+        // A slow web process can finish this one-second clip between
+        // calls. Stop looping while paused and wait for the player to
+        // settle after a seek before sending the next command.
+        func verify(_ operation: String) async throws {
+            _ = try await tab.view.callAsyncJavaScript("""
+                const video = document.querySelector('video');
+                if (!video) throw Error(operation + ': missing player');
+                if (operation === 'pause') video.loop = false;
+                const ready = () => {
+                    if (operation === 'play') return video.ended && video.currentTime > 0.8;
+                    if (!video.paused || video.seeking || video.readyState < 2) return false;
+                    if (operation === 'pause')
+                        return video.seekable.length && video.seekable.end(video.seekable.length - 1) >= 0.4 * video.duration;
+                    if (operation === 'seek') return Math.abs(video.currentTime / video.duration - 0.4) < 0.15;
+                    return video.muted === (operation === 'mute');
+                };
+                const start = performance.now();
+                try {
+                    while (!ready()) {
+                        if (video.error || performance.now() - start > 20000)
+                            throw Error(operation + ' failed: time=' + video.currentTime + '/' + video.duration +
+                                ' seeking=' + video.seeking + ' paused=' + video.paused + ' muted=' + video.muted +
+                                ' ready=' + video.readyState + ' error=' + (video.error?.message || 'none'));
+                        await new Promise(resolve => setTimeout(resolve, 50));
+                    }
+                } finally {
+                    if (operation === 'play') { URL.revokeObjectURL(video.src); video.remove(); }
+                }
+                """, arguments: ["operation": operation], in: nil, contentWorld: .defaultClient)
         }
-        _ = try await tab.view.callAsyncJavaScript("""
-            const video = document.querySelector('video');
-            video.loop = false;
-            try {
-                if (!video.ended) await new Promise((resolve, reject) => {
-                    video.onended = () => resolve(true);
-                    video.onerror = () => reject(Error('H.264 decode failed after resume'));
-                    setTimeout(() => reject(Error('Playback did not finish after resume')), 15000);
-                });
-            } finally { URL.revokeObjectURL(video.src); video.remove(); }
-            """, arguments: [:], in: nil, contentWorld: .defaultClient)
+        try await verify("pause")
+        for command in [PlayerCommand.seek, .unmute, .mute, .play] {
+            let result = try await tab.player(command, document: expected, value: command == .seek ? 4000 : 0)
+            guard let result, result.document == expected else {
+                print("Lost the player during \(command.rawValue)")
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            try await verify(command.rawValue)
+        }
         guard try await tab.player(.status, document: expected) == nil else { throw CocoaError(.fileReadCorruptFile) }
         print("Media controls verified selection, stale command refusal, pause, seek, mute and resume")
     }
@@ -479,6 +491,7 @@ extension Browser {
                 // A busy simulator can run the whole one-second clip before
                 // its first compositor callback. Loop until a frame arrives.
                 video.loop = video.muted = video.playsInline = true;
+                video.defaultPlaybackRate = video.playbackRate = 0.5;
                 document.body.prepend(video);
                 const bytes = Uint8Array.from(atob(sample), c => c.charCodeAt(0));
                 video.src = URL.createObjectURL(new Blob([bytes], {type:'video/mp4'}));
