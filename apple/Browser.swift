@@ -337,7 +337,7 @@ final class Browser: NSObject, ObservableObject {
 
     func clickTab(_ tab: Tab) {
         #if os(macOS)
-        clickTab(tab, modifiers: NSEvent.modifierFlags)
+        clickTab(tab, modifiers: Self.actionModifiers)
         #else
         select(tab)
         #endif
@@ -351,6 +351,12 @@ final class Browser: NSObject, ObservableObject {
     }
 
     #if os(macOS)
+    // A SwiftUI action can run after the user releases the modifier.
+    // Prefer the flags delivered with the click over the current keyboard state.
+    static var actionModifiers: NSEvent.ModifierFlags {
+        NSApp.currentEvent?.modifierFlags ?? NSEvent.modifierFlags
+    }
+
     func clickTab(_ tab: Tab, modifiers: NSEvent.ModifierFlags) {
         if tab.hidden == active.hidden && tab.space == active.space {
             if modifiers.contains(.shift) {

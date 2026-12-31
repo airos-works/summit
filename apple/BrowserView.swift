@@ -924,6 +924,9 @@ struct TabChip: View {
                 .contentShape(Rectangle())
             }.accessibilityLabel(item.label)
                 .accessibilityAddTraits(browser.stripSelection(item) ? .isSelected : [])
+                #if DEBUG && os(macOS)
+                .background(TabButtonProbe(tab: item).allowsHitTesting(false))
+                #endif
             if !collapsed {
                 Button { browser.close(item) } label: { Image(systemName: "xmark").frame(width: 22, height: 24) }
                     .accessibilityLabel("Close \(item.label)")

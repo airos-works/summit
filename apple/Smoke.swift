@@ -4,6 +4,19 @@ import PDFKit
 import CryptoKit
 #if os(macOS)
 import Combine
+import SwiftUI
+
+// Locate the label in the live strip without assuming a sidebar width,
+// title bar height or screen scale. The button handles both events.
+struct TabButtonProbe: NSViewRepresentable {
+    final class Marker: NSView {
+        weak var tab: Tab?
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+    let tab: Tab
+    func makeNSView(context: Context) -> Marker { Marker() }
+    func updateNSView(_ view: Marker, context: Context) { view.tab = tab }
+}
 #endif
 
 extension Browser {
@@ -317,6 +330,38 @@ extension Browser {
             page.view.title == "Page \(index + 1)" && !page.view.isLoading
         }) else { throw CocoaError(.fileReadUnknown) }
         print("Compact and Focus modes resized four live panes and revealed the correct address field")
+    }
+
+    private func clickStripButton(_ tab: Tab, modifiers: NSEvent.ModifierFlags, expecting selected: [Tab]) async throws {
+        func find(_ view: NSView) -> NSView? {
+            if let marker = view as? TabButtonProbe.Marker, marker.tab === tab { return marker }
+            for child in view.subviews {
+                if let result = find(child) { return result }
+            }
+            return nil
+        }
+        guard let window = nativeWindow, let root = window.contentView else { throw CocoaError(.fileReadUnknown) }
+        for _ in 0..<60 {
+            if let marker = find(root), !marker.visibleRect.isEmpty {
+                let point = marker.convert(CGPoint(x: marker.bounds.midX, y: marker.bounds.midY), to: nil)
+                for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                    guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: modifiers,
+                        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                        context: nil, eventNumber: 1, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)
+                        else { throw CocoaError(.fileReadUnknown) }
+                    NSApp.postEvent(event, atStart: false)
+                }
+                for _ in 0..<60 {
+                    if selection(at: active) == selected { return }
+                    try await Task.sleep(for: .milliseconds(50))
+                }
+                print("Tab strip click expected \(selected.count) selected tabs, found \(selection(at: active).count)")
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        print("No visible tab button for the selection check")
+        throw CocoaError(.fileReadUnknown)
     }
 
     private func clickLink(in view: WKWebView, modifiers: NSEvent.ModifierFlags = []) async throws {
@@ -1060,7 +1105,7 @@ extension Browser {
             for tab in pages { close(tab) }
         }
         #if os(macOS)
-        clickTab(pages[1], modifiers: .command)
+        try await clickStripButton(pages[1], modifiers: .command, expecting: [pages[1], pages[3]])
         guard active === pages[3], selection(at: pages[1]) == [pages[1], pages[3]],
               selection(at: pages[0]) == [pages[0]],
               selectedAddresses(at: pages[3]) == pages[1].address + "\n" + pages[3].address else {
@@ -1078,8 +1123,7 @@ extension Browser {
         clickTab(pages[3], modifiers: .command)
         guard active === pages[1] && highlighted.isEmpty else { throw CocoaError(.fileReadUnknown) }
         clickTab(pages[3], modifiers: [])
-        clickTab(pages[0], modifiers: .shift)
-        guard selection(at: active) == pages else { throw CocoaError(.fileReadCorruptFile) }
+        try await clickStripButton(pages[0], modifiers: .shift, expecting: pages)
         add(selection(at: active), to: 0, title: "Research")
         let temporary = newTab()
         highlight(pages[3], selected: true)

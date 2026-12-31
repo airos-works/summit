@@ -146,7 +146,7 @@ struct ReplaceBar: View {
                 TextField("Find in field", text: $editor.query)
                     .focused($focused)
                     .onSubmit {
-                        if !editor.query.isEmpty { editor.start(NSEvent.modifierFlags.contains(.shift) ? .previous : .next) }
+                        if !editor.query.isEmpty { editor.start(Browser.actionModifiers.contains(.shift) ? .previous : .next) }
                     }
                 TextField("Replace with", text: $editor.replacement)
                     .onSubmit { if !editor.query.isEmpty { editor.start(.replace) } }

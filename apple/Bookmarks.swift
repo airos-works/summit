@@ -605,7 +605,7 @@ private struct BarItem: View {
                 }.menuStyle(.borderlessButton).menuIndicator(.hidden)
             } else {
                 Button {
-                    browser.openBookmark(item, inNewTab: !NSEvent.modifierFlags.intersection([.option, .command]).isEmpty)
+                    browser.openBookmark(item, inNewTab: !Browser.actionModifiers.intersection([.option, .command]).isEmpty)
                 } label: {
                     Label(item.caption, systemImage: item.symbol)
                 }.disabled(!item.web)

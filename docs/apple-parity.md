@@ -66,8 +66,16 @@ The selection stays within one window, space and privacy mode. It lasts
 only in memory. The Mac uses the same highlight update and address joining
 functions as air/OS. See `BrowserWindow::SelectAfterRemoval`, the
 activation handler in `BrowserWindow.cpp` and the copy action in
-`BrowserWindowTabHygiene.cpp`. Check modifier clicks on a real strip,
-extension selection events and dragging multiple tabs separately.
+`BrowserWindowTabHygiene.cpp`. Check extension selection events and
+dragging multiple tabs separately.
+
+The Mac smoke test sends Command-click and Shift-click to visible tab
+buttons using AppKit events. Using the global keyboard state lost these
+modifiers and selected only one tab. A separate pointer test in the
+optimized app tiled two nonadjacent tabs, then grouped four tabs, collapsed
+and expanded the group, and used **Tile Group**. Moving the top divider
+resized just that pair. The focused lower pane retained its draft and
+the address field continued to show that pane's URL.
 
 ### Switching to an open page
 
