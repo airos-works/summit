@@ -12,7 +12,7 @@ identity=$(cat "${inputs[@]}" | shasum -a 256 | cut -d' ' -f1)
 source="$root/WebKit-$identity"
 # Keep the reference build available for same-machine A/B comparisons.
 # Both configurations use the identical patched sources and engine identity.
-lto=${SUMMIT_APPLE_LTO:-none}
+lto=${SUMMIT_APPLE_LTO:-thin}
 case "$lto" in
     none) export WEBKIT_OUTPUTDIR="$root/objects-$sdk" ;;
     thin) export WEBKIT_OUTPUTDIR="$root/objects-$sdk-thin" ;;

@@ -11,9 +11,9 @@ on:
   workflow_dispatch:
     inputs:
       thin_lto:
-        description: Build Mac WebKit with ThinLTO in a separate cache for performance comparison
+        description: Use ThinLTO for Mac WebKit (uncheck for a reference build)
         type: boolean
-        default: false
+        default: true
       all_simulators:
         description: Test every installed iPhone and iPad on the newest runtime
         type: boolean
@@ -56,7 +56,11 @@ jobs:
           key: apple-crypto-${{ matrix.sdk }}-${{ runner.arch }}-${{ hashFiles('tools/apple/crypto.sh') }}
       - name: Check patched Xcode projects and source generation
         if: matrix.sdk == 'macosx' && github.event_name == 'pull_request'
-        run: tools/apple/engine.sh macosx --check
+        run: |
+          products=$(tools/apple/engine.sh macosx --products)
+          test "$products" = "$(SUMMIT_APPLE_LTO=thin tools/apple/engine.sh macosx --products)"
+          test "$products" != "$(SUMMIT_APPLE_LTO=none tools/apple/engine.sh macosx --products)"
+          tools/apple/engine.sh macosx --check
       - name: Archive and verify the unsigned iPhone and iPad app
         if: matrix.sdk == 'iphoneos'
         run: tools/apple/archive.sh
@@ -110,7 +114,7 @@ jobs:
     timeout-minutes: 1440
     env:
       SDK: macosx
-      SUMMIT_APPLE_LTO: ${{ inputs.thin_lto && 'thin' || 'none' }}
+      SUMMIT_APPLE_LTO: ${{ github.event_name == 'workflow_dispatch' && !inputs.thin_lto && 'none' || 'thin' }}
       BUILD_NUMBER: ${{ github.run_number }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -161,7 +165,7 @@ jobs:
           mv build-apple/Summit-macosx-arm64.tar.gz build-apple/Summit-macosx-arm64-Release.tar.gz
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: Summit-macosx-arm64-Release${{ inputs.thin_lto && '-ThinLTO' || '' }}
+          name: Summit-macosx-arm64-Release${{ env.SUMMIT_APPLE_LTO == 'thin' && '-ThinLTO' || '' }}
           path: build-apple/Summit-macosx-arm64-Release.tar.gz
           if-no-files-found: error
           retention-days: 7

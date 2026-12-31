@@ -166,15 +166,32 @@ repeat under quieter conditions before attributing a gap to the engine.
 Keep the comparison on the same Mac. Scores across different hosted CI
 machines do not establish local parity.
 
-For an engine comparison on a build machine with room for another
-WebKit build, export `SUMMIT_APPLE_LTO=thin` before building the engine,
-running the app or packaging it. This enables LLVM's ThinLTO in WebKit.
-The same sources and Release app can be used for both runs. The default
-is `none`. Unset the variable to switch back to the original products.
-The two output directories share a source checkout, so build sequentially.
-The manual Apple workflow on main also accepts `thin_lto` and labels the
-optimized artifact with `-ThinLTO`. Run the same checks on both packages
-before drawing conclusions about performance.
+Mac WebKit uses LLVM ThinLTO by default, locally and on the main branch
+runner. For a reference build, export `SUMMIT_APPLE_LTO=none` before
+building, running and packaging. Unset it to return to ThinLTO. Both
+configurations use the same patched sources and separate output directories.
+Build sequentially because the checkout is shared. The manual workflow on
+main also allows unchecking `thin_lto`.
+
+### M1 iMac comparison
+
+On 1 January 2027, the ThinLTO build scored **21.15** against Safari's
+**21.25** on a 16 GB Apple M1 iMac. The 0.47% gap between medians was
+smaller than the variation between runs in each browser.
+
+| Speedometer 3.1 | Warm-up, excluded | Run 1 | Run 2 | Run 3 | Run 4 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Summit | 23.3 ± 1.4 | 21.2 ± 0.94 | 21.1 ± 0.93 | 21.5 ± 0.86 | 21.1 ± 1.0 |
+| Safari | 20.9 ± 3.5 | 21.3 ± 1.4 | 21.2 ± 0.92 | 21.4 ± 0.93 | 20.5 ± 1.4 |
+
+The two blocks followed the order above. Both browsers ran the full
+default suite on macOS 27.0 on the built-in display at 2×. Each start
+required 15 seconds of stable viewport size, visibility and focus. Summit
+used the Release app from `01de3b4f` with a separate launcher for its
+temporary test profile and default filters. Its viewport was 2240 × 996
+CSS pixels. Safari 27.0 used the existing profile with 1Password visible
+and a 2240 × 1088 viewport. This measures those two configurations on
+one machine. It does not isolate the effect of the compiler setting.
 
 ## What to test
 
@@ -503,7 +520,7 @@ Runner registration and merging the workflow into main are separate steps.
 
 The hosted Mac job also builds the optimized app and verifies that it
 refuses to use stock WebKit. After the dedicated runner tests the Debug
-bundle, it also uploads **Summit-macosx-arm64-Release** with the matching
+bundle, it also uploads **Summit-macosx-arm64-Release-ThinLTO** by default with the matching
 patched engine. Use that archive for performance measurements. From the
 extracted folder run `./run.sh --summit-test-profile`. It uses the same
 temporary profile switch as the local optimized test build.
