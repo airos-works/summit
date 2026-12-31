@@ -85,6 +85,13 @@ struct BrowserView: View {
             .overlayPreferenceValue(CardBounds.self) { bounds in
                 CardOverlay(browser: browser, cards: browser.cards, bounds: bounds)
             }
+            .overlay(alignment: .top) {
+                if let message = browser.backgroundMessage {
+                    Text(message).lineLimit(1).padding(.horizontal, 14).padding(.vertical, 8)
+                        .background(.regularMaterial, in: Capsule()).padding(.top, 12)
+                        .allowsHitTesting(false)
+                }
+            }
             #endif
             .modifier(BookmarkSheets(browser: browser))
             .sheet(item: $browser.groupEditor) { GroupForm(browser: browser, edit: $0) }
@@ -312,7 +319,7 @@ private struct Chrome: View {
                 HStack(spacing: 4) {
                     Button(browser.activeSpace.name, systemImage: "square.stack.3d.up") { browser.panel = .spaces }
                     StripEntries(browser: browser, vertical: false)
-                    tool("New Tab", "plus") { browser.newTab(hidden: tab.hidden) }
+                    tool("New Tab", "plus") { browser.newBlankTab(hidden: tab.hidden) }
                 }.padding(.horizontal, 8).padding(.top, 5)
             }
             .background(.quaternary.opacity(0.55))
@@ -337,7 +344,7 @@ private struct Chrome: View {
                     .contentShape(Rectangle())
             }.accessibilityLabel("Share")
         } else {
-            tool("New Tab", "plus") { browser.newTab(hidden: tab.hidden) }
+            tool("New Tab", "plus") { browser.newBlankTab(hidden: tab.hidden) }
         }
     }
     #endif
@@ -367,7 +374,7 @@ private struct Chrome: View {
             Spacer(minLength: 0)
         }
         #else
-        tool("New Tab", "plus") { browser.newTab(hidden: tab.hidden) }
+        tool("New Tab", "plus") { browser.newBlankTab(hidden: tab.hidden) }
         #endif
         tool("Tabs (\(browser.visibleTabs.count))", "square.on.square") { browser.panel = .tabs }
     }
@@ -502,7 +509,7 @@ private struct Chrome: View {
         case "next-pane", "previous-pane": browser.selectPane(previous: command.identifier == "previous-pane")
         case "next-tab", "previous-tab": browser.cycle(command.identifier == "next-tab" ? 1 : -1)
         case "undo-tabs", "redo-tabs": browser.restoreLayout(redo: command.identifier == "redo-tabs")
-        case "new-tab": browser.newTab(hidden: tab.hidden)
+        case "new-tab": browser.newBlankTab(hidden: tab.hidden)
         case "duplicate-tab": browser.newTab(hidden: tab.hidden, source: tab).open(tab.address)
         case "reopen-closed-tab": browser.reopen()
         case "reload": tab.reload()
@@ -569,8 +576,8 @@ private struct Chrome: View {
 
     private var more: some View {
         Menu {
-            Button("New Tab", systemImage: "plus") { browser.newTab() }
-            Button("New Private Tab", systemImage: "theatermasks") { browser.newTab(hidden: true) }
+            Button("New Tab", systemImage: "plus") { browser.newBlankTab() }
+            Button("New Private Tab", systemImage: "theatermasks") { browser.newBlankTab(hidden: true) }
             Button("Reopen Closed Tab", systemImage: "arrow.uturn.backward") { browser.reopen() }
             Divider()
             if let page = tab.page {
@@ -1030,8 +1037,8 @@ private struct LibraryPanel: View {
 
     private var tabs: some View {
         List {
-            Button("New Tab", systemImage: "plus") { browser.newTab() }
-            Button("New Private Tab", systemImage: "theatermasks") { browser.newTab(hidden: true) }
+            Button("New Tab", systemImage: "plus") { browser.newBlankTab() }
+            Button("New Private Tab", systemImage: "theatermasks") { browser.newBlankTab(hidden: true) }
             Button(browser.activeSpace.name, systemImage: "square.stack.3d.up") { browser.panel = .spaces }
             Menu(tab.hidden ? "Sort Private Tabs" : "Sort Regular Tabs") {
                 Button("By Website") { browser.sortTabs(byTitle: false) }
@@ -1210,6 +1217,8 @@ private struct LibraryPanel: View {
                 Toggle("Show tab details on hover", isOn: preference(\.hoverCards))
                 Toggle("Show tab cards when holding Control-Tab", isOn: preference(\.switcherCards))
                 Toggle("Cycle through recently used tabs with Control-Tab", isOn: preference(\.recentTabOrder))
+                Toggle("Open new tabs next to the current tab", isOn: preference(\.newTabsNextToCurrent))
+                Toggle("Return to the opening tab on close", isOn: preference(\.returnToOpener))
                 #endif
                 Toggle("Restore tabs at launch", isOn: preference(\.restoreSession))
                 Toggle("Allow audible autoplay in new tabs", isOn: preference(\.allowAutoplay))
@@ -1275,11 +1284,11 @@ struct BrowserCommands: Commands {
             Button("New Private Window") { openWindow(id: "browser", value: WindowRequest(hidden: true)) }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
             #endif
-            Button("New Tab") { browser?.newTab() }.keyboardShortcut("t")
+            Button("New Tab") { browser?.newBlankTab() }.keyboardShortcut("t")
             #if os(macOS)
-            Button("New Private Tab") { browser?.newTab(hidden: true) }.keyboardShortcut("t", modifiers: [.command, .option])
+            Button("New Private Tab") { browser?.newBlankTab(hidden: true) }.keyboardShortcut("t", modifiers: [.command, .option])
             #else
-            Button("New Private Tab") { browser?.newTab(hidden: true) }.keyboardShortcut("n", modifiers: [.command, .shift])
+            Button("New Private Tab") { browser?.newBlankTab(hidden: true) }.keyboardShortcut("n", modifiers: [.command, .shift])
             #endif
             Button("Reopen Closed Tab") { browser?.reopen() }.keyboardShortcut("t", modifiers: [.command, .shift])
             Button("Close Tab") { if let browser { browser.close(browser.active) } }.keyboardShortcut("w")

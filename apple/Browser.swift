@@ -225,6 +225,26 @@ final class Browser: NSObject, ObservableObject {
     }
     @Published var revealed = Set<ChromeEdge>()
     var autoHide: Bool { compactMode || focusMode }
+    private weak var lastBackgroundLink: Tab?
+    @Published private(set) var backgroundMessage: String?
+    private var backgroundTimer: Task<Void, Never>?
+
+    private func clearBackgroundMessage() {
+        backgroundTimer?.cancel()
+        backgroundTimer = nil
+        backgroundMessage = nil
+    }
+
+    private func showBackgroundMessage(_ url: URL?) {
+        guard autoHide && !(verticalTabs ? showSide : showTop) else { return }
+        clearBackgroundMessage()
+        let site = String((url?.host ?? "New Tab").prefix(80))
+        backgroundMessage = "Opened " + site + " in the background"
+        backgroundTimer = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(2500))
+            if !Task.isCancelled { self?.backgroundMessage = nil }
+        }
+    }
     var addressOnSide: Bool {
         verticalTabs && !focusMode && !core.verticalTabsCollapsed && core.addressInSidebar
     }
@@ -539,7 +559,12 @@ final class Browser: NSObject, ObservableObject {
         guard tabs.contains(where: { $0 === tab }) else { return }
         let previous = active
         #if os(macOS)
-        if previous !== tab { pageEditor?.close(returnFocus: false) }
+        layout.selected(tab.number)
+        if previous !== tab {
+            lastBackgroundLink = nil
+            clearBackgroundMessage()
+            pageEditor?.close(returnFocus: false)
+        }
         cards.dismissDetail()
         if layout.cycleCurrent != 0 { cards.finish(self, commit: false) }
         cards.selected(tab)
@@ -562,15 +587,52 @@ final class Browser: NSObject, ObservableObject {
         if !tab.hidden && previous?.hidden == true { profile.runSync() }
     }
 
+    func newBlankTab(hidden: Bool = false) {
+        #if os(macOS)
+        let opener = active!
+        let tab = newTab(hidden: hidden, after: core.newTabsNextToCurrent ? opener : nil)
+        if opener.hidden == tab.hidden { layout.opened(tab.number, from: opener.number) }
+        #else
+        newTab(hidden: hidden)
+        #endif
+    }
+
+    #if os(macOS)
+    func linkedTab(from opener: Tab, url: URL?, background: Bool,
+                   configuration: WKWebViewConfiguration? = nil) -> Tab {
+        // Keep a run of background links in click order. A reference also
+        // survives insertions or removals earlier in the same strip.
+        var anchor = opener
+        if background, active === opener, let previous = lastBackgroundLink,
+           previous.space == opener.space, let start = tabs.firstIndex(of: opener),
+           let end = tabs.firstIndex(of: previous), end > start {
+            anchor = previous
+        }
+        let tab = newTab(hidden: opener.hidden, configuration: configuration, source: opener,
+                         background: background, after: anchor)
+        layout.opened(tab.number, from: opener.number)
+        if background && active === opener {
+            lastBackgroundLink = tab
+            showBackgroundMessage(url)
+        }
+        return tab
+    }
+    #endif
+
     @discardableResult
     func newTab(hidden: Bool = false, configuration: WKWebViewConfiguration? = nil,
                 in space: SummitSpace? = nil, source: Tab? = nil, reopening page: SummitPage? = nil,
-                background: Bool = false) -> Tab {
+                background: Bool = false, after anchor: Tab? = nil) -> Tab {
         let hidden = privateWindow || hidden
         let tab = Tab(self, hidden: hidden, configuration: configuration)
         tab.space = page.map { core.resolvedSpace($0.space) } ?? source?.space ?? space?.identifier ?? active.space
         tab.container = hidden ? 0 : page?.container ?? source?.container ?? space?.container ?? activeSpace.container
-        tabs.append(tab)
+        if let anchor, let index = tabs.firstIndex(of: anchor) {
+            let panes = Set(layout.tiles(anchor.number).map(\.int64Value))
+            var next = index + 1
+            while next < tabs.count && (!tabs[next].pinID.isEmpty || panes.contains(tabs[next].number)) { next += 1 }
+            tabs.insert(tab, at: next)
+        } else { tabs.append(tab) }
         if #available(macOS 15.4, iOS 18.4, *), !hidden { extensions.controller.didOpenTab(tab) }
         if background { return tab }
         select(tab)
@@ -636,6 +698,7 @@ final class Browser: NSObject, ObservableObject {
         if !tab.hidden, let page = tab.page {
             closed = Array(([page] + closed).prefix(20))
         }
+        let opener = tabByID(layout.opener(afterClosing: tab.number, enabled: core.returnToOpener))
         let neighbor = tabByID(layout.neighbor(tab.number, previous: false))
         if let view = tab.existingView { paused.removeAll { $0.view === view } }
         if tab.hidden && !tabs.contains(where: { $0 !== tab && $0.hidden }) {
@@ -650,7 +713,8 @@ final class Browser: NSObject, ObservableObject {
         tabs.remove(at: index)
         profile.releasePrivateStore()
         if active === tab {
-            if let neighbor { select(neighbor) }
+            if let opener, opener.space == tab.space, opener.hidden == tab.hidden { select(opener) }
+            else if let neighbor { select(neighbor) }
             else if visibleTabs.isEmpty { newTab(in: activeSpace) }
             else {
                 let next = tabs[min(index, tabs.count - 1)]

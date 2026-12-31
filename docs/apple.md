@@ -185,6 +185,11 @@ for a grid. Drag a divider to resize the panes. Switch panes with
 previous tab or separate a layout. Drag a tab over a page to preview a
 split. The nearest edge is measured relative to the pane's size.
 
+On Mac, ⌘-click links to open them in the background in click order.
+Shift-⌘-click selects the new page. In Settings try **Open new tabs next
+to the current tab** with ⌘T and **Return to the opening tab on close**.
+Visiting a third tab cancels the return. These options start off.
+
 **View → Compact Mode** (⇧⌥⌘S) hides the toolbar and tabs. Rest the
 pointer just below the title bar or against the left edge to reveal them.
 **Focus Mode** (⇧⌘F) keeps the vertical sidebar hidden. Use ⌘L to

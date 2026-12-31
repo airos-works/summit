@@ -213,12 +213,17 @@ final class Tab: NSObject, ObservableObject, Identifiable {
 
     private func move(_ url: URL, to space: SummitSpace) {
         guard let browser else { return }
+        openRouted(url, in: space, background: browser.active !== self)
+        if address.isEmpty { browser.close(self) }
+    }
+
+    private func openRouted(_ url: URL, in space: SummitSpace, background: Bool) {
+        guard let browser else { return }
         // A fresh GET in the destination store never forwards the old
         // container's headers, POST body or opener.
-        let target = browser.newTab(in: space)
+        let target = browser.newTab(in: space, background: background)
         target.routed = true
         target.load(URLRequest(url: url))
-        if address.isEmpty { browser.close(self) }
     }
 
     func load(_ request: URLRequest) {
@@ -339,6 +344,17 @@ extension URL {
     var isWeb: Bool { ["https", "http"].contains(scheme?.lowercased()) && host != nil && !SummitCore.onion(absoluteString) }
 }
 
+#if os(macOS)
+private extension WKNavigationAction {
+    // The Mac WebEventFactory gives WebKit a button mask, distinct from
+    // NSEvent.buttonNumber. Shift brings a modified click to the front.
+    var openLinkedTab: Bool {
+        navigationType == .linkActivated && request.httpMethod == "GET" && !shouldPerformDownload
+            && (buttonNumber == 4 || (buttonNumber == 1 && modifierFlags.contains(.command)))
+    }
+}
+#endif
+
 extension Tab: WKNavigationDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, preferences: WKWebpagePreferences,
                  decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
@@ -366,6 +382,17 @@ extension Tab: WKNavigationDelegate {
                action.targetFrame != nil, !action.shouldPerformDownload {
                 let cleaned = core.navigation(url.absoluteString, from: address)
                 #if os(macOS)
+                if action.openLinkedTab, let browser, let next = URL(string: cleaned), next.isWeb {
+                    decisionHandler(.cancel, preferences)
+                    let background = !action.modifierFlags.contains(.shift)
+                    if let space = destination(next) {
+                        openRouted(next, in: space, background: background)
+                    } else {
+                        let tab = browser.linkedTab(from: self, url: next, background: background)
+                        tab.load(URLRequest(url: next))
+                    }
+                    return
+                }
                 // WebEventFactory::toNSButtonNumber returns a bit mask.
                 // The primary button is 1 and 0 means no mouse button.
                 if action.modifierFlags.isEmpty, action.buttonNumber == 1,
@@ -390,6 +417,12 @@ extension Tab: WKNavigationDelegate {
                     browser?.notice = "This site normally opens in \(space.name). The form stayed in its original tab."
                 } else {
                     decisionHandler(.cancel, preferences)
+                    #if os(macOS)
+                    if action.openLinkedTab {
+                        openRouted(url, in: space, background: !action.modifierFlags.contains(.shift))
+                        return
+                    }
+                    #endif
                     move(url, to: space)
                     return
                 }
@@ -500,7 +533,14 @@ extension Tab: WKUIDelegate {
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         guard action.targetFrame == nil else { return nil }
+        #if os(macOS)
+        // WebKit owns navigation for a new browsing context. Keep its
+        // configuration and return the new view without loading it twice.
+        return browser?.linkedTab(from: self, url: action.request.url,
+            background: action.openLinkedTab && !action.modifierFlags.contains(.shift), configuration: configuration).view
+        #else
         return browser?.newTab(hidden: hidden, configuration: configuration, source: self).view
+        #endif
     }
 
     func webViewDidClose(_ webView: WKWebView) { browser?.close(self) }

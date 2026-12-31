@@ -1623,6 +1623,10 @@ static cloud::ReadField Fields(NSDictionary<NSString *, NSString *> *values)
     [self save];
 }
 - (BOOL)recentTabOrder { return _profile.recentTabOrder; }
+- (BOOL)newTabsNextToCurrent { return _profile.tabPreferences.newTabsNextToCurrent; }
+- (void)setNewTabsNextToCurrent:(BOOL)value { _profile.tabPreferences.newTabsNextToCurrent = value; [self save]; }
+- (BOOL)returnToOpener { return _profile.tabPreferences.returnToOpener; }
+- (void)setReturnToOpener:(BOOL)value { _profile.tabPreferences.returnToOpener = value; [self save]; }
 - (void)setRecentTabOrder:(BOOL)value { _profile.recentTabOrder = value; [self save]; }
 - (BOOL)hoverCards { return _profile.tabPreferences.hoverCards; }
 - (void)setHoverCards:(BOOL)value { _profile.tabPreferences.hoverCards = value; [self save]; }

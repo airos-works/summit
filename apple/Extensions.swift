@@ -367,10 +367,8 @@ extension Extensions: WKWebExtensionControllerDelegate {
             completionHandler(nil, CocoaError(.featureUnsupported))
             return
         }
-        let previous = browser.active!
-        let tab = browser.newTab()
+        let tab = browser.newTab(background: !configuration.shouldBeActive)
         if let url = configuration.url { tab.open(url.absoluteString) }
-        if !configuration.shouldBeActive { browser.select(previous) }
         completionHandler(tab, nil)
     }
 }

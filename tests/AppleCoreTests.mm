@@ -16,6 +16,9 @@ int main()
             core.hoverCards = NO;
             core.switcherCards = NO;
             core.recentTabOrder = YES;
+            CHECK(!core.newTabsNextToCurrent && !core.returnToOpener);
+            core.newTabsNextToCurrent = YES;
+            core.returnToOpener = YES;
             core.verticalTabs = YES;
             core.compactMode = YES;
             core.verticalTabsWidth = 228;
@@ -42,6 +45,17 @@ int main()
             CHECK([bottom.edge isEqual:@"bottom"] && CGRectEqualToRect(bottom.frame, CGRectMake(0, 150, 1000, 150)));
             auto ids = snapshot.numbers;
             [layout sync:ids pins:@[]];
+            int64_t parent = ids[0].longLongValue, child = ids[1].longLongValue;
+            [layout opened:child from:parent];
+            [layout selected:child];
+            CHECK([layout openerAfterClosing:child enabled:YES] == parent);
+            CHECK([layout openerAfterClosing:child enabled:NO] == 0);
+            [layout selected:ids[2].longLongValue];
+            CHECK([layout openerAfterClosing:child enabled:YES] == 0);
+            [layout opened:child from:parent];
+            [layout sync:@[ids[1], ids[2]] pins:@[]];
+            [layout sync:ids pins:@[]];
+            CHECK([layout openerAfterClosing:child enabled:YES] == 0);
             [layout stepCycle:ids reverse:NO];
             CHECK(layout.cycleCurrent == ids[1].longLongValue && [layout.cycleOrder isEqual:ids]);
             [layout stepCycle:ids reverse:YES];
@@ -82,6 +96,7 @@ int main()
         @autoreleasepool {
             SummitCore *core = [[SummitCore alloc] initWithFolder:[folder URLByAppendingPathComponent:@"TabWindows"]];
             CHECK(!core.hoverCards && !core.switcherCards && core.recentTabOrder);
+            CHECK(core.newTabsNextToCurrent && core.returnToOpener);
             CHECK(core.verticalTabs && core.verticalTabsCollapsed && core.verticalTabsWidth == 228);
             auto restored = core.windows.firstObject;
             CHECK(core.compactMode && core.windows.count == 2);

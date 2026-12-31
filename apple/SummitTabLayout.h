@@ -32,6 +32,9 @@ NS_ASSUME_NONNULL_BEGIN
 @interface SummitTabLayout : NSObject
 + (int64_t)nextID;
 - (void)sync:(NSArray<NSNumber *> *)tabs pins:(NSArray<NSNumber *> *)pins;
+- (void)opened:(int64_t)child from:(int64_t)opener;
+- (void)selected:(int64_t)tab;
+- (int64_t)openerAfterClosing:(int64_t)tab enabled:(BOOL)enabled NS_SWIFT_NAME(opener(afterClosing:enabled:));
 @property(nonatomic, readonly) NSArray<NSNumber *> *order;
 @property(nonatomic, readonly) NSString *undoName;
 @property(nonatomic, readonly) NSString *redoName;

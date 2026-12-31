@@ -517,7 +517,7 @@ struct VerticalTabs<Header: View>: View {
                     if !collapsed {
                         Button(browser.activeSpace.name) { browser.panel = .spaces }.lineLimit(1)
                         Spacer(minLength: 0)
-                        Button("New Tab", systemImage: "plus") { browser.newTab(hidden: browser.active.hidden) }
+                        Button("New Tab", systemImage: "plus") { browser.newBlankTab(hidden: browser.active.hidden) }
                             .labelStyle(.iconOnly)
                     }
                 }.padding(.horizontal, 6)

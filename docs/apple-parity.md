@@ -15,7 +15,8 @@ companion files. See [the desktop interface](browser-ui.md),
 | air/OS behavior | Mac implementation | Remaining checks or differences |
 | --- | --- | --- |
 | Horizontal and vertical strips | **View → Vertical Tabs** (⌘⌥V). Drag the sidebar divider or use **Collapse Sidebar** (⌘⌥B). Settings can put the address field in the expanded sidebar. | Check pointer resizing, keyboard focus, narrow windows and multiple displays. Compare hover expansion, icon and badge behavior. |
-| Compact and Focus modes | **View → Compact Mode** (⇧⌥⌘S) reveals the top and side separately. **Focus Mode** (⇧⌘F) keeps the sidebar hidden. ⌘L follows the address field. Both modes persist in each restored window. | macOS keeps its title bar and system menu. Compare pointer behavior across displays, keyboard pane cycling and notices for background tabs. |
+| Compact and Focus modes | **View → Compact Mode** (⇧⌥⌘S) reveals the top and side separately. **Focus Mode** (⇧⌘F) keeps the sidebar hidden. ⌘L follows the address field. Both modes persist in each restored window. Background links show a brief notice when tabs are hidden. | macOS keeps its title bar and system menu. Compare pointer behavior across displays, keyboard pane cycling and notices when opening an entire folder. |
+| Opening links | ⌘-click opens links in the background beside the opener in click order. Add Shift to select the new page. Settings can put a new blank tab next to the current tab and return to the opening tab on close. | Compare physical middle-click, link previews, pop-up sizing, cross-site routing, pin boundaries and the preference for switching to an existing page. |
 | Tab selection | Control-Tab and Control-Shift-Tab cycle through shown tabs. ⌘1 to ⌘8 select by number and ⌘9 selects the last. Search in the address field to switch to an open tab. | Check shortcut dispatch while typing in a web page. |
 | Tab cards | Hover or choose **Show Tab Details**. Hold Control-Tab for a switcher with optional most-recently-used order. In-memory previews exclude private and visible pages. | Compare memory and shared-process indicators. Mute applies to a supported media player. Verify pointer transitions between tabs and cards, and keyboard focus. |
 | Names, icons and groups | Use **Tabs → Rename Tab and Change Icon** or **Add Tab to Group**. Group headers collapse, retain the selection, and offer color, name, nesting, sorting, ungroup and close actions. Drag a tab to a group header to add it. | Compare bulk selection, group movement by dragging, keyboard actions and close/reopen of whole groups. |
@@ -26,6 +27,21 @@ companion files. See [the desktop interface](browser-ui.md),
 | Spaces, windows and pins | Separate windows, named spaces, container routing, persistent pins, favorites and pin folders. Layouts stay within a window, space and privacy mode. | Compare shared tabs in every window, pin indicators and reset policies. |
 | Moving and merging windows | Move a live tab via **Window**, its context menu, or a drop on another window's tab strip. Merge windows showing the same browsing mode. Private windows keep new tabs private. | A merge moves all tabs of the matching mode into the current space. Source splits dissolve. Check mixed windows, full screen, download pause and resume, and closed-window restoration. Cross-profile moves and small windows remain open. |
 | Memory use | Restored pages load on demand. **Unload Tab** frees a background page. Visible tiles are protected. | Unloading currently loses back history and scroll state. Compare Memory Saver thresholds, media protection and wake behavior with `BrowserWindowEnergy.cpp` and `BrowserWindowUnloadedPage.cpp`. |
+
+### Tab context menu
+
+The reference for a right-click is `BrowserWindow::ShowTabMenu`.
+On Mac see `TabActions`, `TabGroupMenu`, `MoveTabActions` and `TilingMenu`.
+Check the menu on a background tab as well as the selected one. The page
+affected should be the one under the pointer.
+
+| air/OS action | Mac status |
+| --- | --- |
+| Duplicate, pin, favorite, rename, icon and tab details | Available on eligible tabs. Check duplicate ordering and history, pin reset and updating a pin to the current page. |
+| Group, move between windows and tile | Available. Moving an arbitrary tab between spaces, temporary containers and reopening in another container need comparison. |
+| Reload, copy, send to device, sort, tidy and reopen closed | Related controls appear elsewhere. Check individual and multiple selection in the tab menu. |
+| Unload and close | Single tab actions are available. Missing bulk actions include unloading others, closing to either side, closing duplicates and bookmarking all tabs. |
+| This Site and media commands | Compare site-wide mute, forgetting a site, tab mute, the active player, and page-specific playback controls. |
 
 ## Bookmarks
 
@@ -78,13 +94,20 @@ queries are separate from the live project folders on air/OS.
    edge. Move away and try the top edge. Repeat with Focus Mode enabled.
    Only the top should return. Use ⌘L, type a command, dismiss suggestions
    and the address field with two Escapes, and press ⌘L again.
+7. With another tab to the right, ⌘-click two links. The new pages should
+   sit between the original tabs, in click order. Enable **Return to the
+   opening tab on close**. Shift-⌘-click another link and close its tab.
+   Check that the opening page is selected. Repeat after visiting a third
+   tab. Closing the new page should now use the ordinary neighboring tab.
 
 `tests/WindowTabsTests.cpp` covers the layout model, invalid joins, missing
 tabs, space boundaries, removal of private metadata and undo with tabs
 opened or closed in the meantime. Window transfers cover a rejected move,
 a tab leaving a grid, duplicate pins, folders and nested groups. `tests/AppleCoreTests.mm` writes a
 temporary profile and opens it again. It checks tab labels, sidebar state,
-nested groups, selected tab, splitter position and follower assignment.
+nested groups, selected tab, splitter position, follower assignment and both
+tab-opening preferences. The opener checks include switching to a third
+page and removing the parent.
 
 The debug smoke test in `apple/Smoke.swift` uses local fixture pages on
 Mac and iPad. It reads the DOM of each page, checks that four attached
@@ -92,8 +115,12 @@ web views occupy distinct rectangles, and checks the two resized frames
 after closing and separating pages. On Mac it sends movement events to
 the window's tracking view and checks cancellation, the two reveal edges,
 pane geometry and the address field's first responder. This leaves the
-system pointer alone. It also sends mouse events directly
-to the leader web view and checks that only the follower navigates. The
+system pointer alone. A private page receives ⌘-clicks on ordinary links
+and links targeting a new window. The test checks the order of opened
+tabs, the shared private store, a background notice, ⇧⌘-click selection,
+return on close and exclusion from the saved session. It also sends mouse
+events directly to the leader web view and checks that only the follower
+navigates. The
 switcher checks cover deferred selection, cancel, recency, background
 previews and clearing the cache. The window test moves a live document
 between native windows, checks a DOM edit and Back, merges nested groups,

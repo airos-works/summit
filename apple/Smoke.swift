@@ -319,6 +319,78 @@ extension Browser {
         print("Compact and Focus modes resized four live panes and revealed the correct address field")
     }
 
+    private func clickLink(in view: WKWebView, modifiers: NSEvent.ModifierFlags = []) async throws {
+        guard let window = view.window else { throw CocoaError(.fileReadUnknown) }
+        let point = view.convert(CGPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: modifiers,
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0) else {
+                throw CocoaError(.fileReadUnknown)
+            }
+            if type == .leftMouseDown { view.mouseDown(with: event) }
+            else { view.mouseUp(with: event) }
+            try await Task.sleep(for: .milliseconds(120))
+        }
+    }
+
+    private func checkLinkedTabs(port: UInt16) async throws {
+        let start = active!
+        let opener = newTab(hidden: true)
+        let end = newTab(hidden: true, background: true)
+        let web = opener.view
+        core.returnToOpener = true
+        core.newTabsNextToCurrent = true
+        defer {
+            core.returnToOpener = false
+            core.newTabsNextToCurrent = false
+            focusMode = false
+            select(start)
+            for tab in tabs where tab !== start { close(tab) }
+        }
+        func wait(_ label: String, until ready: () -> Bool) async throws {
+            for _ in 0..<300 {
+                if ready() { return }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            print("Link test timed out at " + label + ", tabs " + String(describing: tabs.map(\.label)))
+            throw CocoaError(.fileReadUnknown)
+        }
+        newBlankTab(hidden: true)
+        guard tabs[2] === active && tabs.last === end else { throw CocoaError(.fileReadUnknown) }
+        close(active)
+        guard active === opener else { throw CocoaError(.fileReadUnknown) }
+        focusMode = true
+        opener.open("http://127.0.0.1:\(port)/tile/1")
+        try await wait("opener") { web.window != nil && web.title == "Page 1" && !web.isLoading }
+        _ = try await web.evaluateJavaScript("""
+            const link = document.createElement('a');
+            link.style.cssText = 'display:block;position:fixed;inset:0';
+            document.body.appendChild(link);
+            true;
+            """)
+        for n in 2...4 {
+            let target = n == 3 ? "_blank" : "_self"
+            _ = try await web.evaluateJavaScript("link.href='/tile/\(n)'; link.target='\(target)';")
+            try await clickLink(in: web, modifiers: n == 4 ? [.command, .shift] : [.command])
+            if n == 2 { try await wait("background notice") { backgroundMessage != nil } }
+            let position = n == 4 ? 2 : n
+            try await wait("modified click \(n)") {
+                tabs.count == n + 2 && tabs[position].existingView?.title == "Page \(n)"
+            }
+            let child = tabs[position]
+            guard child.hidden, child.space == opener.space, child.container == opener.container,
+                  child.view.configuration.websiteDataStore === web.configuration.websiteDataStore,
+                  web.title == "Page 1", tabs.last === end, active === (n == 4 ? child : opener) else {
+                throw CocoaError(.fileReadUnknown)
+            }
+        }
+        close(active)
+        guard active === opener, backgroundMessage == nil, tabs[2].view.title == "Page 2",
+              tabs[3].view.title == "Page 3", core.windows.isEmpty else { throw CocoaError(.fileReadUnknown) }
+        print("Modified clicks kept private tabs in order, Shift selected the new page and closing returned to its opener")
+    }
+
     private func checkWindowTransfers(port: UInt16) async throws {
         func waitFor(_ label: String, _ condition: () -> Bool) async throws {
             for _ in 0..<300 {
@@ -675,16 +747,7 @@ extension Browser {
             print("The page below the tab switcher did not receive the hit")
             throw CocoaError(.fileReadUnknown)
         }
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
-                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                context: nil, eventNumber: 1, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0) else {
-                throw CocoaError(.fileReadUnknown)
-            }
-            if type == .leftMouseDown { leader.mouseDown(with: event) }
-            else { leader.mouseUp(with: event) }
-            try await Task.sleep(for: .milliseconds(120))
-        }
+        try await clickLink(in: leader)
         for _ in 0..<120 {
             if pages[1].view.title == "Page 3" || leader.title != "Page 1" { break }
             try await Task.sleep(for: .milliseconds(50))
@@ -1098,6 +1161,9 @@ extension Browser {
         }
         save()
         do {
+            #if os(macOS)
+            try await checkLinkedTabs(port: port)
+            #endif
             try await checkBookmarks(port: port)
             try await checkTabLayouts(port: port)
             #if os(macOS)

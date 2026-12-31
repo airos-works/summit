@@ -207,6 +207,8 @@ typedef NS_ENUM(NSInteger, SummitEditAction) {
 @property(nonatomic, copy) NSString *privateEngine;
 @property(nonatomic) BOOL addressInSidebar;
 @property(nonatomic) BOOL recentTabOrder;
+@property(nonatomic) BOOL newTabsNextToCurrent;
+@property(nonatomic) BOOL returnToOpener;
 @property(nonatomic) BOOL hoverCards;
 @property(nonatomic) BOOL switcherCards;
 - (NSArray<SummitCommand *> *)commands:(NSString *)typed available:(NSArray<NSString *> *)available

@@ -2,6 +2,7 @@
 #include "core/WindowTabs.h"
 #include "core/ChangeStack.h"
 #include "core/TabSelection.h"
+#include "core/TabHygiene.h"
 #include <chrono>
 
 using namespace summit;
@@ -51,6 +52,7 @@ CGRect Bounds(TileRect r) { return CGRectMake(r.left, r.top, r.Width(), r.Height
     WindowTabs _model;
     ChangeStack<WindowTabs> _changes;
     RecentTabCycle<int64_t> _cycle;
+    OpenerReturn _opener;
 }
 
 - (WindowTabs&)model { return _model; }
@@ -70,10 +72,17 @@ CGRect Bounds(TileRect r) { return CGRectMake(r.left, r.top, r.Width(), r.Height
         strip.tabs.push_back(item);
         old.erase(id);
     }
-    for (auto& [id, unused] : old) _model.Untile(id);
+    for (auto& [id, unused] : old) {
+        _model.Untile(id);
+        _opener.Forget(id);
+    }
     std::stable_partition(strip.tabs.begin(), strip.tabs.end(), [](const auto& item) { return item.pinned; });
     strip.Normalize();
 }
+
+- (void)opened:(int64_t)child from:(int64_t)opener { _opener.Opened(child, opener); }
+- (void)selected:(int64_t)tab { _opener.Selected(tab); }
+- (int64_t)openerAfterClosing:(int64_t)tab enabled:(BOOL)enabled { return _opener.AfterClose(tab, enabled); }
 
 - (NSString *)undoName { return @(_changes.UndoName().c_str()); }
 - (NSString *)redoName { return @(_changes.RedoName().c_str()); }
@@ -92,6 +101,7 @@ CGRect Bounds(TileRect r) { return CGRectMake(r.left, r.top, r.Width(), r.Height
     unpin:(NSArray<NSNumber *> *)unpin keepGroups:(BOOL)keepGroups
 {
     if (!_model.TransferTo(destination->_model, Numbers(numbers), Numbers(unpin), keepGroups)) return NO;
+    for (NSNumber *number in numbers) _opener.Forget(number.longLongValue);
     _cycle.Cancel();
     destination->_cycle.Cancel();
     return YES;
