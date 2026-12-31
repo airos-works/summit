@@ -11,8 +11,25 @@ int main()
         CHECK(!path.empty());
         NSURL *folder = [NSURL fileURLWithPath:@(path.c_str()) isDirectory:YES];
         @autoreleasepool {
+            auto address = @"https://user:secret@example.org:8443/order?amount=10";
+            auto question = [[SummitResend alloc] initWithAddress:address start:SummitLoadStartPerson visible:NO busy:NO refused:YES];
+            CHECK(question.showTab && [question.message containsString:@"example.org:8443"]);
+            CHECK(![question.message containsString:@"secret"] && ![question.message containsString:@"amount"]);
+            CHECK(![[SummitResend alloc] initWithAddress:address start:SummitLoadStartPage visible:NO busy:NO refused:NO]);
+            CHECK(![[SummitResend alloc] initWithAddress:address start:SummitLoadStartPage visible:YES busy:NO refused:YES]);
+            CHECK(![[SummitResend alloc] initWithAddress:address start:SummitLoadStartPerson visible:YES busy:YES refused:NO]);
+            CHECK(![[SummitResend alloc] initWithAddress:address start:SummitLoadStartAutomatic visible:YES busy:NO refused:NO]);
+        }
+        @autoreleasepool {
             auto tabsFolder = [folder URLByAppendingPathComponent:@"TabWindows"];
             SummitCore *core = [[SummitCore alloc] initWithFolder:tabsFolder];
+            CHECK(core.pullToReload && [core mayPullInFullScreen:NO selecting:NO loading:NO]);
+            CHECK(![core mayPullInFullScreen:NO selecting:YES loading:NO]);
+            CHECK(![core mayPullInFullScreen:YES selecting:NO loading:NO]);
+            CHECK(![core mayPullInFullScreen:NO selecting:NO loading:YES]);
+            CHECK([SummitCore pullSign:120] == 64 && ![SummitCore pullReloads:119] && [SummitCore pullReloads:120]);
+            core.pullToReload = NO;
+            CHECK(![core mayPullInFullScreen:NO selecting:NO loading:NO]);
             core.hoverCards = NO;
             core.switcherCards = NO;
             core.recentTabOrder = YES;
@@ -95,6 +112,7 @@ int main()
         }
         @autoreleasepool {
             SummitCore *core = [[SummitCore alloc] initWithFolder:[folder URLByAppendingPathComponent:@"TabWindows"]];
+            CHECK(!core.pullToReload);
             CHECK(!core.hoverCards && !core.switcherCards && core.recentTabOrder);
             CHECK(core.newTabsNextToCurrent && core.returnToOpener);
             CHECK(core.verticalTabs && core.verticalTabsCollapsed && core.verticalTabsWidth == 228);

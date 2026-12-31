@@ -33,7 +33,12 @@ final class Tab: NSObject, ObservableObject, Identifiable {
     private var suspendedHistory: Any?
     private var pendingPost = false
     private(set) var postPage = false
+    private var loadStart: SummitLoadStart = .page
+    fileprivate var refusedResend = false
     var use = TabUse()
+    #if os(iOS)
+    private(set) var pull: PullToReload?
+    #endif
     private var observations: [NSKeyValueObservation] = []
     private var original: SummitPage?
     private(set) var existingView: WKWebView?
@@ -115,6 +120,9 @@ final class Tab: NSObject, ObservableObject, Identifiable {
         web.navigationDelegate = self
         web.uiDelegate = self
         web.allowsBackForwardNavigationGestures = true
+        #if os(iOS)
+        pull = PullToReload(self, in: web)
+        #endif
         #if os(macOS)
         web.allowsMagnification = true
         #endif
@@ -164,6 +172,7 @@ final class Tab: NSObject, ObservableObject, Identifiable {
             self.restored = nil
             if let state = suspendedHistory {
                 suspendedHistory = nil
+                loadStart = .automatic
                 view.interactionState = state
                 if view.backForwardList.currentItem != nil || view.isLoading { return }
             }
@@ -214,6 +223,11 @@ final class Tab: NSObject, ObservableObject, Identifiable {
     }
 
     func dispose() {
+        cancelResend()
+        #if os(iOS)
+        pull?.detach()
+        pull = nil
+        #endif
         #if os(macOS)
         browser?.cards.drop(document)
         if browser?.pageEditor?.tab === self { browser?.pageEditor?.close(returnFocus: false) }
@@ -266,6 +280,8 @@ final class Tab: NSObject, ObservableObject, Identifiable {
 
     func load(_ request: URLRequest) {
         guard let url = request.url, url.isWeb else { return }
+        cancelResend()
+        loadStart = .page
         suspendedHistory = nil
         restored = nil
         if browser?.active === self {
@@ -292,7 +308,27 @@ final class Tab: NSObject, ObservableObject, Identifiable {
         }
     }
 
+    func go(to item: WKBackForwardListItem?) {
+        guard let item else { return }
+        cancelResend()
+        loadStart = .person
+        if view.go(to: item) == nil { loadStart = .page }
+    }
+
+    func backOrForward(_ forward: Bool) {
+        let list = view.backForwardList
+        go(to: forward ? list.forwardItem : list.backItem)
+    }
+
+    func reloadAfterSettingChange() {
+        // A setting change is never authorization to repeat a POST.
+        guard !postPage, !loading, !reader, let web = existingView else { return }
+        loadStart = .automatic
+        if web.reload() == nil { loadStart = .page }
+    }
+
     func reload() {
+        cancelResend()
         if let pendingLoad {
             pendingLoad.cancel()
             self.pendingLoad = nil
@@ -301,7 +337,14 @@ final class Tab: NSObject, ObservableObject, Identifiable {
         }
         else if loading { view.stopLoading() }
         else if failure != nil || reader { open(address) }
-        else { view.reload() }
+        else {
+            loadStart = .person
+            if view.reload() == nil { loadStart = .page }
+        }
+    }
+
+    private func cancelResend() {
+        if let question = browser?.resend, question.tab === self { question.answer(false) }
     }
 
     func adjustZoom(_ direction: Int) {
@@ -400,6 +443,7 @@ extension Tab: WKNavigationDelegate {
                  decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
         guard let url = action.request.url, let core = browser?.core else { decisionHandler(.cancel, preferences); return }
         let main = action.targetFrame?.isMainFrame ?? true
+        if main && action.navigationType != .formResubmitted { cancelResend() }
         guard url.isWeb || ["about", "blob", "data"].contains(url.scheme) else {
             decisionHandler(.cancel, preferences)
             if main { failure = "This address requires a different app or network." }
@@ -471,6 +515,14 @@ extension Tab: WKNavigationDelegate {
         if action.targetFrame?.isMainFrame == true && !action.shouldPerformDownload {
             pendingPost = action.request.httpMethod != "GET" || action.navigationType == .formResubmitted
         }
+        if action.navigationType == .formResubmitted && !action.shouldPerformDownload {
+            let start = main ? loadStart : .page
+            if main { loadStart = .page }
+            askToResend(url, in: webView, start: start) { send in
+                decisionHandler(send ? .allow : .cancel, preferences)
+            }
+            return
+        }
         decisionHandler(action.shouldPerformDownload ? .download : .allow, preferences)
     }
 
@@ -496,10 +548,14 @@ extension Tab: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        cancelResend()
+        loadStart = .page
+        refusedResend = false
         postPage = pendingPost
         pendingPost = false
         use.navigated()
         #if os(macOS)
+        browser?.focusSubmittedPage(self)
         browser?.cards.drop(document)
         if browser?.pageEditor?.tab === self { browser?.pageEditor?.close(returnFocus: false) }
         findText = ""
@@ -527,6 +583,7 @@ extension Tab: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         let ns = error as NSError
         if ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled { return }
+        loadStart = .page
         // Switching from a page load to a WKDownload interrupts the
         // provisional navigation. WebKit's Cocoa policy errors use the
         // legacy WebKitErrorDomain, distinct from WKErrorDomain.
@@ -539,7 +596,68 @@ extension Tab: WKNavigationDelegate {
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        cancelResend()
+        loadStart = .page
+        loading = false
         failure = "The web process stopped. Reload to continue."
+    }
+}
+
+// WebKit holds the original request until this decision is answered.
+// Never copy form data into a second request or into the session.
+@MainActor
+final class FormResubmission: Identifiable {
+    weak var tab: Tab?
+    private weak var web: WKWebView?
+    private let document: UUID
+    let url: URL
+    let question: SummitResend
+    private var decision: ((Bool) -> Void)?
+
+    init(_ tab: Tab, _ web: WKWebView, _ url: URL, _ question: SummitResend, _ decision: @escaping (Bool) -> Void) {
+        self.tab = tab
+        self.web = web
+        self.document = tab.document
+        self.url = url
+        self.question = question
+        self.decision = decision
+    }
+
+    func answer(_ approved: Bool) {
+        guard let reply = decision else { return }
+        decision = nil
+        guard let tab, let owner = tab.browser, owner.resend === self else { reply(false); return }
+        owner.resend = nil
+        let send = approved && web != nil && tab.existingView === web && tab.document == document
+            && owner.tabs.contains(tab) && (owner.active === tab || owner.paneTabs.contains(tab))
+        tab.refusedResend = !send
+        reply(send)
+    }
+
+    func replaceDecision(_ next: @escaping (Bool) -> Void) {
+        let old = decision
+        decision = next
+        old?(false)
+    }
+}
+
+extension Tab {
+    private func askToResend(_ url: URL, in web: WKWebView, start: SummitLoadStart, decide: @escaping (Bool) -> Void) {
+        guard let owner = browser, owner.tabs.contains(self), existingView === web else { decide(false); return }
+        if let pending = owner.resend, pending.tab === self, pending.url == url, start != .automatic {
+            pending.replaceDecision(decide)
+            return
+        }
+        let visible = owner.active === self || owner.paneTabs.contains(self)
+        let busy = owner.resend != nil || owner.panel != nil || dialog != nil || fieldPrompt != nil
+        guard let question = SummitResend(address: url.absoluteString, start: start, visible: visible,
+                                          busy: busy, refused: refusedResend) else {
+            refusedResend = true
+            decide(false)
+            return
+        }
+        if question.showTab { owner.select(self) }
+        owner.resend = FormResubmission(self, web, url, question, decide)
     }
 }
 
@@ -549,6 +667,7 @@ struct WebDialog: Identifiable {
     let text: String
     let prompt: String?
     let cancellable: Bool
+    var confirm = "OK"
     let answer: (String?) -> Void
 }
 

@@ -6,6 +6,8 @@
 #include "core/Commands.h"
 #include "core/MediaControls.h"
 #include "core/MemorySaver.h"
+#include "core/FormResend.h"
+#include "core/PullToReload.h"
 #include "core/TabHygiene.h"
 #include "core/WindowTabs.h"
 #include "core/TabOrganizer.h"
@@ -111,6 +113,26 @@ template<class Pages> NSArray<SummitPage *> *Rows(const Pages& pages)
 #endif
 
 @implementation SummitCommand
+@end
+
+@implementation SummitResend
+- (instancetype)initWithAddress:(NSString *)address start:(SummitLoadStart)start
+    visible:(BOOL)visible busy:(BOOL)busy refused:(BOOL)refused
+{
+    const auto source = start == SummitLoadStartPerson ? LoadStart::Person
+        : start == SummitLoadStartAutomatic ? LoadStart::Summit : LoadStart::Page;
+    const auto action = BeforeFormIsSentAgain({ source, bool(visible), bool(busy), bool(refused) });
+    if (action == FormResend::Refuse) return nil;
+    if ((self = [super init])) {
+        _showTab = action == FormResend::ShowTabAndAsk;
+        const auto words = AskToSendFormAgain(Native(address));
+        _title = String(words.title);
+        _message = String(words.text);
+        _confirm = String(words.confirm);
+        _cancel = String(words.cancel);
+    }
+    return self;
+}
 @end
 
 @implementation SummitSpace
@@ -1736,6 +1758,14 @@ static memory::Budget DeviceBudget(const Profile& profile)
 }
 
 - (BOOL)recentTabOrder { return _profile.recentTabOrder; }
+- (BOOL)pullToReload { return _profile.pullToReload; }
+- (void)setPullToReload:(BOOL)value { _profile.pullToReload = value; [self save]; }
+- (BOOL)mayPullInFullScreen:(BOOL)fullScreen selecting:(BOOL)selecting loading:(BOOL)loading
+{
+    return MayPullToReload({ _profile.pullToReload, bool(fullScreen), bool(selecting), bool(loading) });
+}
++ (double)pullSign:(double)distance { return PullSign(distance); }
++ (BOOL)pullReloads:(double)distance { return PullReloads(distance); }
 - (BOOL)newTabsNextToCurrent { return _profile.tabPreferences.newTabsNextToCurrent; }
 - (void)setNewTabsNextToCurrent:(BOOL)value { _profile.tabPreferences.newTabsNextToCurrent = value; [self save]; }
 - (BOOL)returnToOpener { return _profile.tabPreferences.returnToOpener; }

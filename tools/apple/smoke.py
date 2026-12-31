@@ -44,12 +44,28 @@ red.m4s
 
 class Fixture(BaseHTTPRequestHandler):
     """Observe what the networking process sends on a real navigation."""
+    def do_POST(self):
+        if self.path != '/submit' or self.headers.get('Content-Length') != '10' or self.rfile.read(10) != b'item=apple':
+            self.send_error(400)
+            return
+        self.server.posts += 1
+        body = f'<!doctype html><title>Received {self.server.posts}</title>'.encode()
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/html')
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self):
         cookie = 'summit_smoke=present'
         title = 'Present' if cookie in self.headers.get('Cookie', '') else 'Absent'
         if self.path == '/set':
             title = 'Set'
         body = f'<!doctype html><title>{title}</title><h1>{title}</h1>'.encode()
+        if self.path == '/form':
+            body = (b'<!doctype html><title>Test form</title><form method="POST" action="/submit">'
+                    b'<input name="item" value="apple"><button>Submit</button></form>')
         if self.path.startswith('/tile/') and self.path[6:] in ('1', '2', '3', '4'):
             title = 'Page ' + self.path[6:]
             body = f'<!doctype html><title>{title}</title><h1>{title}</h1>'.encode()
@@ -125,6 +141,7 @@ def check(sdk, device=None, filters=False, sync=None, stores=False):
         raise SystemExit('Wrong SDK in the development bundle')
     with drive(sync) as options, ThreadingHTTPServer(('127.0.0.1', 0), Fixture) as server:
         server.media = encrypted_video(video)
+        server.posts = 0
         server.moved = Event()
         Thread(target=server.serve_forever, daemon=True).start()
         try:
@@ -152,6 +169,8 @@ def check(sdk, device=None, filters=False, sync=None, stores=False):
         raise SystemExit('Store reviews failed or WebKit does not support extensions on this OS')
     if process.returncode or 'SUMMIT_SMOKE_PASSED' not in process.stdout.splitlines():
         raise SystemExit(f'Summit smoke test failed on {device or sdk} (exit {process.returncode})')
+    if server.posts != 2:
+        raise SystemExit(f'Expected the initial form and one confirmed resend, got {server.posts} submissions')
 
 
 def main():
@@ -204,7 +223,7 @@ def main():
             check(args.sdk, udid, filters=args.filters, sync=sync, stores=args.stores)
         except (SystemExit, subprocess.SubprocessError) as error:
             failures.append(device['name'])
-            print(f'{device["name"]} failed ({type(error).__name__})', flush=True)
+            print(f'{device["name"]} failed ({type(error).__name__}): {error}', flush=True)
         finally:
             if boot:
                 simulator('shutdown', udid)

@@ -631,6 +631,100 @@ extension Browser {
     }
     #endif
 
+    private func checkFormResend(port: UInt16) async throws {
+        let start = active!
+        let tab = newTab(hidden: true)
+        defer { select(start); close(tab) }
+        func wait(_ step: String, _ ready: () -> Bool) async throws {
+            for _ in 0..<400 {
+                if ready() { return }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            print("Form test timed out at \(step), title=\(tab.label), loading=\(tab.loading), POST=\(tab.postPage), prompt=\(resend != nil)")
+            throw CocoaError(.fileReadUnknown)
+        }
+        #if os(macOS)
+        try await wait("address focus") { (nativeWindow?.firstResponder as? NSTextView)?.isFieldEditor == true }
+        #endif
+        submitAddress("http://127.0.0.1:\(port)/form")
+        try await wait("form") { tab.view.title == "Test form" && !tab.loading }
+        #if os(macOS)
+        do {
+            try await wait("page focus") { nativeWindow?.firstResponder === tab.view }
+        } catch {
+            print("Responder \(String(describing: nativeWindow?.firstResponder.map { type(of: $0) })), address \(focusAddress), attached \(tab.view.window === nativeWindow), active \(active === tab)")
+            throw error
+        }
+        print("Address submission focused the new web view")
+        #endif
+        #if os(iOS)
+        try await wait("attached form") { tab.view.window != nil }
+        guard let pull = tab.pull else { throw CocoaError(.fileReadUnknown) }
+        let original = tab.document
+        _ = try await tab.view.evaluateJavaScript("document.querySelector('input').value = 'pear'; document.documentElement.style.overscrollBehaviorY = 'contain';")
+        await pull.finish(original)
+        guard tab.dialog == nil && !tab.view.isLoading else { throw CocoaError(.fileReadNoPermission) }
+        _ = try await tab.view.evaluateJavaScript("""
+            document.documentElement.style.overscrollBehaviorY = 'auto';
+            const scroller = document.createElement('div');
+            scroller.id = 'nested';
+            scroller.style.cssText = 'position:fixed;inset:0;overflow-y:scroll';
+            scroller.innerHTML = '<p style="height:300vh">Scroll here</p>';
+            document.body.append(scroller);
+            scroller.scrollTop = 60;
+            """)
+        await pull.finish(original)
+        guard tab.dialog == nil && !tab.view.isLoading else { throw CocoaError(.fileReadNoPermission) }
+        _ = try await tab.view.evaluateJavaScript("""
+            document.getElementById('nested').remove();
+            document.getSelection().selectAllChildren(document.querySelector('button'));
+            """)
+        await pull.finish(original)
+        guard tab.dialog == nil && !tab.view.isLoading else { throw CocoaError(.fileReadNoPermission) }
+        _ = try await tab.view.evaluateJavaScript("document.getSelection().removeAllRanges()")
+        await pull.finish(original)
+        guard let warning = tab.dialog, warning.confirm == "Reload" else { throw CocoaError(.fileReadUnknown) }
+        tab.dialog = nil
+        warning.answer(nil)
+        guard try await tab.view.evaluateJavaScript("document.querySelector('input').value") as? String == "pear",
+              tab.document == original else { throw CocoaError(.fileReadNoPermission) }
+        _ = try await tab.view.evaluateJavaScript("document.forms[0].reset()")
+        core.pullToReload = false
+        await pull.finish(original)
+        guard tab.dialog == nil, tab.document == original, !tab.view.isLoading else { throw CocoaError(.fileReadNoPermission) }
+        core.pullToReload = true
+        await pull.finish(original)
+        try await wait("pull reload") { tab.document != original && tab.view.title == "Test form" && !tab.loading }
+        await pull.finish(original)
+        guard tab.dialog == nil && !tab.view.isLoading else { throw CocoaError(.fileReadNoPermission) }
+        print("Pull reload verified overscroll policy, a changed form, cancellation, settings and a real reload")
+        #endif
+        _ = try await tab.view.evaluateJavaScript("document.forms[0].submit()")
+        try await wait("initial POST") { tab.view.title == "Received 1" && tab.postPage && !tab.loading }
+        tab.reloadAfterSettingChange()
+        guard resend == nil, !tab.view.isLoading else { throw CocoaError(.fileReadNoPermission) }
+        tab.reload()
+        try await wait("first question") { resend?.tab === tab }
+        guard let first = resend, first.question.message.contains("127.0.0.1:\(port)") else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        first.answer(false)
+        try await wait("cancel") { !tab.loading && !tab.view.isLoading && resend == nil }
+        tab.reload()
+        try await wait("second question") { resend?.tab === tab }
+        first.answer(true)
+        guard resend?.tab === tab else { throw CocoaError(.fileReadNoPermission) }
+        resend?.answer(true)
+        try await wait("confirmed resend") { tab.view.title == "Received 2" && !tab.loading }
+        tab.reload()
+        try await wait("last question") { resend?.tab === tab }
+        let stale = resend
+        select(start)
+        stale?.answer(true)
+        guard resend == nil else { throw CocoaError(.fileReadNoPermission) }
+        print("Form resubmission verified explicit confirmation, cancellation, stale replies and tab switch")
+    }
+
     private func checkMemorySaver(port: UInt16) async throws {
         let start = active!
         let base = "http://127.0.0.1:\(port)/history/"
@@ -1163,6 +1257,8 @@ extension Browser {
         // event, not just currentTime reflecting a pending seek.
         let seekValue = abs(paused.elapsed / paused.duration - 0.4) < 0.2 ? 7000 : 4000
         func verify(_ operation: String) async throws {
+            print("Checking video \(operation) on the paused-frame fixture")
+            fflush(stdout)
             _ = try await tab.view.callAsyncJavaScript("""
                 const video = document.querySelector('video');
                 if (!video) throw Error(operation + ': missing player');
@@ -1209,6 +1305,7 @@ extension Browser {
         }
         guard try await tab.player(.status, document: expected) == nil else { throw CocoaError(.fileReadCorruptFile) }
         print("Media controls verified selection, stale command refusal, pause, seek, mute and resume")
+        fflush(stdout)
     }
 
     // A fresh profile and nonpersistent data store. Exercise navigation in a
@@ -1221,6 +1318,21 @@ extension Browser {
         #endif
         print("Testing private web process")
         fflush(stdout)
+        #if os(iOS)
+        // On a cold simulator, rule compilation and extension restoration
+        // compete with the decoder and GPU. Exercise playback only once
+        // the application is ready to show frames.
+        await preparingRules?.value
+        for _ in 0..<300 {
+            if UIApplication.shared.applicationState == .active { break }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        guard UIApplication.shared.applicationState == .active, blockerStatus == "Summit lists ready" else {
+            print("SUMMIT_SMOKE_FAILED Simulator not ready: \(UIApplication.shared.applicationState.rawValue), \(blockerStatus)")
+            fflush(stdout)
+            exit(1)
+        }
+        #endif
         let tab = newTab(hidden: true)
         let web = tab.view
         let regular = store(hidden: false, container: 0)
@@ -1373,6 +1485,7 @@ extension Browser {
             try await checkTabActions(port: port)
             #endif
             try await checkBookmarks(port: port)
+            try await checkFormResend(port: port)
             try await checkMemorySaver(port: port)
             try await checkTabLayouts(port: port)
             #if os(macOS)

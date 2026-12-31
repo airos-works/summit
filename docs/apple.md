@@ -110,6 +110,15 @@ for a private tab, Command-F to find and Command-W to close. Check
 portrait, landscape, iPad split view, keyboard and touch input, camera,
 microphone and media fullscreen on hardware before release.
 
+Try **Settings → Pull down to reload** on both sizes. At the top of a
+page pull down with one finger and release after the arrow turns into a
+reload symbol. Pull back before releasing to cancel. The distance and
+indicator use the same rules as Android. Try with selected text, an edited
+form, a nested scroller, a page with CSS overscroll containment and a
+video in full screen. Check that ordinary scrolling and pinch zoom still
+work. The simulator smoke test calls the release handler on a real page.
+It does not simulate the finger movement.
+
 After Apple Developer enrollment, open
 `build-apple/iphoneos-arm64/Summit.xcodeproj` in Xcode, choose the
 `SummitBrowser` scheme and select a team in Signing & Capabilities.
@@ -164,6 +173,13 @@ optimized artifact with `-ThinLTO`. Run the same checks on both packages
 before drawing conclusions about performance.
 
 ## What to test
+
+On both platforms use a test form with no side effects. Submit it once,
+then reload the result. Cancel the prompt and check that no second request
+arrives. Try again and choose **Send Again**. The local test server counts
+the requests and checks their bodies. The test also tries a settings
+change and a stale answer after switching tabs. Check Back and Forward
+separately. WebKit can restore a cached result without sending a request.
 
 The SwiftUI interface shares Summit's C++ profile, search engines, bangs,
 bookmark keywords, suggestions, link cleaning, reading list, history,

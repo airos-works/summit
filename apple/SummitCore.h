@@ -2,6 +2,20 @@
 #import "SummitTabLayout.h"
 
 NS_ASSUME_NONNULL_BEGIN
+typedef NS_ENUM(NSInteger, SummitLoadStart) {
+    SummitLoadStartPage, SummitLoadStartPerson, SummitLoadStartAutomatic
+};
+
+@interface SummitResend : NSObject
+@property(nonatomic, readonly) BOOL showTab;
+@property(nonatomic, readonly) NSString *title;
+@property(nonatomic, readonly) NSString *message;
+@property(nonatomic, readonly) NSString *confirm;
+@property(nonatomic, readonly) NSString *cancel;
+- (nullable instancetype)initWithAddress:(NSString *)address start:(SummitLoadStart)start
+    visible:(BOOL)visible busy:(BOOL)busy refused:(BOOL)refused;
+@end
+
 #if TARGET_OS_OSX
 typedef NS_ENUM(NSInteger, SummitEditAction) {
     SummitEditActionStart, SummitEditActionCount, SummitEditActionNext, SummitEditActionPrevious,
@@ -220,6 +234,11 @@ typedef NS_ENUM(NSInteger, SummitEditAction) {
 @property(nonatomic, copy) NSString *privateEngine;
 @property(nonatomic) BOOL addressInSidebar;
 @property(nonatomic) BOOL recentTabOrder;
+@property(nonatomic) BOOL pullToReload;
+- (BOOL)mayPullInFullScreen:(BOOL)fullScreen selecting:(BOOL)selecting loading:(BOOL)loading
+    NS_SWIFT_NAME(mayPull(inFullScreen:selecting:loading:));
++ (double)pullSign:(double)distance;
++ (BOOL)pullReloads:(double)distance;
 @property(nonatomic, copy) NSString *memorySaver;
 @property(nonatomic, readonly) NSString *memorySummary;
 @property(nonatomic, readonly) NSArray<NSString *> *keepAwakeSites;

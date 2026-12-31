@@ -196,6 +196,7 @@ final class Browser: NSObject, ObservableObject {
 
     func detach() {
         guard profile.browsers.contains(self) else { return }
+        resend?.answer(false)
         recentClose = nil
         #if os(macOS)
         nativeWindow = nil
@@ -260,6 +261,14 @@ final class Browser: NSObject, ObservableObject {
     var showSide: Bool {
         verticalTabs && !focusMode && (!compactMode || revealed.contains(.side) || (focusAddress && addressOnSide))
     }
+    private var focusPage: Int64?
+
+    func focusSubmittedPage(_ tab: Tab) {
+        guard focusPage == tab.number, active === tab, !focusAddress, !finding, panel == nil,
+              let web = tab.existingView, let window = web.window, window === nativeWindow else { return }
+        if window.makeFirstResponder(web) { focusPage = nil }
+    }
+
     func resetChrome() {
         focusAddress = false
         revealed.removeAll()
@@ -275,6 +284,7 @@ final class Browser: NSObject, ObservableObject {
     #endif
     var layout = SummitTabLayout()
     @Published var pendingBatch: TabBatch?
+    @Published var resend: FormResubmission?
     @Published var tabs: [Tab] = [] {
         didSet { syncStrip() }
     }
@@ -311,7 +321,30 @@ final class Browser: NSObject, ObservableObject {
         didSet { if oldValue?.id != extensionPopup?.id { oldValue?.close() } }
     }
     @Published var notice: String?
-    @Published var focusAddress = false
+    @Published var focusAddress = false {
+        didSet {
+            #if os(macOS)
+            if focusAddress { focusPage = nil }
+            #endif
+        }
+    }
+
+    func submitAddress(_ text: String) {
+        active.open(text)
+        #if os(macOS)
+        // A blank tab has no web view until SwiftUI installs the page.
+        // Routing can also open the address in a different tab.
+        if !active.address.isEmpty && !focusAddress {
+            let target = active!
+            focusPage = target.number
+            // Transfer after the text field's submit event finishes. For
+            // a new tab, WebKit's commit also tries after view attachment.
+            DispatchQueue.main.async { [weak self, weak target] in
+                if let target { self?.focusSubmittedPage(target) }
+            }
+        }
+        #endif
+    }
     @Published var finding = false {
         didSet {
             #if os(macOS)
@@ -572,6 +605,13 @@ final class Browser: NSObject, ObservableObject {
         guard tabs.contains(where: { $0 === tab }) else { return }
         let previous = active
         if previous !== tab {
+            #if os(macOS)
+            focusPage = nil
+            #endif
+            if let resend, resend.tab !== tab { resend.answer(false) }
+            #if os(iOS)
+            previous?.pull?.cancel()
+            #endif
             let now = TabUse.now
             previous?.use.lastUsed = now
             for pane in paneTabs { pane.use.lastUsed = now }
@@ -700,7 +740,7 @@ final class Browser: NSObject, ObservableObject {
               let view = tab.existingView, let page = tab.page, !tab.loading, !view.isLoading,
               !SummitCore.isSyncAuthorization(page.address), tab.pendingLoad == nil,
               !tab.reader, tab.failure == nil, !tab.postPage, view.fullscreenState == .notInFullscreen,
-              tab.dialog == nil, tab.fieldPrompt == nil, view.cameraCaptureState == .none,
+              tab.dialog == nil, tab.fieldPrompt == nil, resend?.tab !== tab, view.cameraCaptureState == .none,
               view.microphoneCaptureState == .none else { return false }
         #if os(macOS)
         guard !view.summitPlayingAudio(), !view.summitPictureInPicture(),
@@ -1153,6 +1193,7 @@ extension Browser {
             if #available(macOS 15.4, *) { extensions.cancelPopupRequest(in: self) }
         }
         for page in pages {
+            if resend?.tab === page { resend?.answer(false) }
             cards.forget(page)
             page.fieldPrompt?.dismiss()
             if unloading === page { unloading = nil }

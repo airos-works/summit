@@ -101,7 +101,9 @@ queries are separate from the live project folders on air/OS.
 6. Enable Compact Mode with vertical tabs. Rest the pointer at the left
    edge. Move away and try the top edge. Repeat with Focus Mode enabled.
    Only the top should return. Use ⌘L, type a command, dismiss suggestions
-   and the address field with two Escapes, and press ⌘L again.
+   and the address field with two Escapes, and press ⌘L again. Submit a URL
+   in an empty tab and use the arrow keys to scroll without clicking the
+   page. Repeat with the address in the sidebar and a suggestion selected.
 7. With another tab to the right, ⌘-click two links. The new pages should
    sit between the original tabs, in click order. Enable **Return to the
    opening tab on close**. Shift-⌘-click another link and close its tab.
@@ -122,7 +124,8 @@ Mac and iPad. It reads the DOM of each page, checks that four attached
 web views occupy distinct rectangles, and checks the two resized frames
 after closing and separating pages. On Mac it sends movement events to
 the window's tracking view and checks cancellation, the two reveal edges,
-pane geometry and the address field's first responder. This leaves the
+pane geometry and the address field's first responder. The form test
+checks the handoff to the web view after address submission. This leaves the
 system pointer alone. A private page receives ⌘-clicks on ordinary links
 and links targeting a new window. The test checks the order of opened
 tabs, the shared private store, a background notice, ⇧⌘-click selection,
@@ -184,6 +187,15 @@ Settings, but is missing from the address field.
   document, which can differ from the original response. Check large
   pages, complex print layouts, external sharing services and network
   drives separately.
+
+## Form resubmission
+
+The Apple navigation delegate uses the same `FormResend.h` decisions as
+air/OS. It holds WebKit's resubmission until the user answers. The dialog
+identifies the destination host and port. Changing a blocking setting skips
+the reload on a POST result. The local test counts an initial submission
+and one confirmed repeat. Check history navigation after eviction, a
+background tab and a page with frames separately.
 
 ## Other desktop comparisons still open
 

@@ -95,6 +95,12 @@ struct BrowserView: View {
             }
             #endif
             .modifier(BookmarkSheets(browser: browser))
+            .alert(browser.resend?.question.title ?? "", isPresented: Binding(
+                get: { browser.resend != nil }, set: { _ in }), presenting: browser.resend) { request in
+                Button(request.question.cancel, role: .cancel) { request.answer(false) }
+                    .keyboardShortcut(.defaultAction)
+                Button(request.question.confirm, role: .destructive) { request.answer(true) }
+            } message: { request in Text(request.question.message) }
             .sheet(item: $browser.groupEditor) { GroupForm(browser: browser, edit: $0) }
             .confirmationDialog("Close all tabs in this group?", isPresented: Binding(
                 get: { browser.closingGroup != nil }, set: { if !$0 { browser.closingGroup = nil } }),
@@ -193,8 +199,8 @@ private struct Chrome: View {
                 VerticalTabs(browser: browser) {
                     if sidebarAddress {
                         HStack(spacing: 5) {
-                            tool("Back", "chevron.left") { tab.view.goBack() }.disabled(!tab.back).contextMenu { historyMenu(true) }
-                            tool("Forward", "chevron.right") { tab.view.goForward() }.disabled(!tab.forward).contextMenu { historyMenu(false) }
+                            tool("Back", "chevron.left") { tab.backOrForward(false) }.disabled(!tab.back).contextMenu { historyMenu(true) }
+                            tool("Forward", "chevron.right") { tab.backOrForward(true) }.disabled(!tab.forward).contextMenu { historyMenu(false) }
                             tool("Downloads", "arrow.down.circle") { browser.panel = .downloads }
                             Spacer(minLength: 0)
                             more
@@ -311,7 +317,7 @@ private struct Chrome: View {
             if dialog.cancellable {
                 Button("Cancel", role: .cancel) { tab.dialog = nil; dialog.answer(nil) }
             }
-            Button("OK") { tab.dialog = nil; dialog.answer(reply) }
+            Button(dialog.confirm) { tab.dialog = nil; dialog.answer(reply) }
         } message: { dialog in Text(dialog.text) }
     }
 
@@ -355,7 +361,7 @@ private struct Chrome: View {
         if let web = tab.existingView {
             let pages = back ? Array(web.backForwardList.backList.reversed()) : web.backForwardList.forwardList
             ForEach(pages, id: \.self) { page in
-                Button(page.title ?? core.display(page.url.absoluteString)) { web.go(to: page) }
+                Button(page.title ?? core.display(page.url.absoluteString)) { tab.go(to: page) }
             }
         }
     }
@@ -364,9 +370,9 @@ private struct Chrome: View {
         #if os(macOS)
         tool(browser.verticalTabs ? "Use Horizontal Tabs" : "Use Vertical Tabs", "sidebar.leading") { browser.verticalTabs.toggle() }
         #endif
-        tool("Back", "chevron.left") { tab.view.goBack() }.disabled(!tab.back).contextMenu { historyMenu(true) }
+        tool("Back", "chevron.left") { tab.backOrForward(false) }.disabled(!tab.back).contextMenu { historyMenu(true) }
         if compact { Spacer(minLength: 0) }
-        tool("Forward", "chevron.right") { tab.view.goForward() }.disabled(!tab.forward).contextMenu { historyMenu(false) }
+        tool("Forward", "chevron.right") { tab.backOrForward(true) }.disabled(!tab.forward).contextMenu { historyMenu(false) }
         if compact { Spacer(minLength: 0) }
         #if os(iOS)
         if compact {
@@ -413,7 +419,7 @@ private struct Chrome: View {
                 #endif
                 .onSubmit {
                     if let learned = addressCommands.first, learned.preferred { run(learned) }
-                    else { editing = false; tab.open(text) }
+                    else { editing = false; browser.submitAddress(text) }
                 }
             if editing {
                 Button("Cancel") { editing = false }
@@ -494,8 +500,8 @@ private struct Chrome: View {
         case "copy-clean-link": browser.copyLink(.clean)
         case "copy-markdown": browser.copyLink(.markdown)
         case "copy-highlight-link": browser.copyLink(.highlight)
-        case "back": tab.view.goBack()
-        case "forward": tab.view.goForward()
+        case "back": tab.backOrForward(false)
+        case "forward": tab.backOrForward(true)
         case "scroll-top": tab.view.scrollToBeginningOfDocument(nil)
         case "scroll-bottom": tab.view.scrollToEndOfDocument(nil)
         case "next-space", "previous-space": browser.cycleSpace(previous: command.identifier == "previous-space")
@@ -557,7 +563,7 @@ private struct Chrome: View {
                 Divider()
             }
             ForEach(core.suggest(text, privateMode: tab.hidden), id: \.address) { match in
-                Button { editing = false; tab.open(match.address) } label: {
+                Button { editing = false; browser.submitAddress(match.address) } label: {
                     PageRow(page: match).padding(10).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                 }
                 Divider()
@@ -628,7 +634,7 @@ private struct Chrome: View {
                     let paused = core.blockingOff(page.address)
                     Button(paused ? "Block Trackers on \(site)" : "Allow Trackers on \(site)") {
                         core.setBlockingOff(!paused, address: page.address)
-                        tab.view.reload()
+                        tab.reloadAfterSettingChange()
                     }
                 }
                 let destinations = core.spaces.filter { $0.container != 0 }
@@ -652,7 +658,7 @@ private struct Chrome: View {
                 #if os(iOS)
                 Button(tab.desktop ? "Use Default Website" : "Request Desktop Website") {
                     tab.desktop.toggle()
-                    tab.view.reload()
+                    tab.reloadAfterSettingChange()
                 }
                 #else
                 Button("Print…", systemImage: "printer") { printPage(tab.view) }
@@ -1247,6 +1253,8 @@ private struct LibraryPanel: View {
                 Toggle("Cycle through recently used tabs with Control-Tab", isOn: preference(\.recentTabOrder))
                 Toggle("Open new tabs next to the current tab", isOn: preference(\.newTabsNextToCurrent))
                 Toggle("Return to the opening tab on close", isOn: preference(\.returnToOpener))
+                #else
+                Toggle("Pull down to reload", isOn: preference(\.pullToReload))
                 #endif
                 Toggle("Restore tabs at launch", isOn: preference(\.restoreSession))
                 Toggle("Allow audible autoplay in new tabs", isOn: preference(\.allowAutoplay))
@@ -1418,8 +1426,8 @@ struct BrowserCommands: Commands {
         }
         CommandMenu("Navigate") {
             Button("Open Location") { browser?.focusAddress = true }.keyboardShortcut("l")
-            Button("Back") { browser?.active.view.goBack() }.keyboardShortcut("[")
-            Button("Forward") { browser?.active.view.goForward() }.keyboardShortcut("]")
+            Button("Back") { browser?.active.backOrForward(false) }.keyboardShortcut("[")
+            Button("Forward") { browser?.active.backOrForward(true) }.keyboardShortcut("]")
             Button("Reload") { browser?.active.reload() }.keyboardShortcut("r")
             Button("Find on Page") { browser?.finding = true }.keyboardShortcut("f")
             Button("Next Tab") { browser?.cycle(1) }.keyboardShortcut("]", modifiers: [.command, .shift])
