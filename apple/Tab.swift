@@ -223,8 +223,10 @@ final class Tab: NSObject, ObservableObject, Identifiable {
 
     func load(_ request: URLRequest) {
         guard let url = request.url, url.isWeb else { return }
-        browser?.focusAddress = false
-        browser?.panel = nil
+        if browser?.active === self {
+            browser?.focusAddress = false
+            browser?.panel = nil
+        }
         original = nil
         reader = false
         failure = nil

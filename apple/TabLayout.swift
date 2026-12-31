@@ -522,6 +522,9 @@ struct VerticalTabs<Header: View>: View {
                     }
                 }.padding(.horizontal, 6)
                 header()
+                if browser.barVisible {
+                    SidebarBookmarks(browser: browser, collapsed: collapsed)
+                }
                 Divider()
                 ScrollViewReader { proxy in
                     ScrollView {

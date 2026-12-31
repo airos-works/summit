@@ -131,6 +131,15 @@ to the bundled rules. While updates are enabled, open **Filter Subscriptions
 and Personal Rules** to select optional lists, subscribe to a trusted HTTPS
 address or enter your own filters. Reload existing tabs after compilation.
 
+On Mac use ⌘D to bookmark a page, ⇧⌘D to add it to the bar, ⇧⌘B to show
+or hide the bar and ⌘B to open the library. Vertical tabs put the bar
+in the sidebar. On iPhone and iPad the first tap on the star saves to the
+bar folder. Tap again to edit the bookmark in its current folder. In the
+library use the options next to a folder to add a bookmark or subfolder.
+Drag using the handle or choose a destination in the editor. Search also
+matches tags, descriptions and keywords. See the [bookmark comparison](apple-parity.md#bookmarks)
+for undo, folder menus and differences from air/OS.
+
 In a regular tab, choose **Save for Offline Reading** after the page
 loads. Summit keeps a local PDF of up to 32 MiB, which can include private
 information shown on the page. Only reading-list metadata syncs. Open the

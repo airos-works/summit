@@ -100,6 +100,59 @@ int main()
             CHECK(frames.count == 7 && frames[4].splitter);
             CHECK((frames[4].horizontal ? frames[4].frame.origin.y : frames[4].frame.origin.x) == 260);
         }
+        // Imported copies of a URL may have distinct identities and metadata.
+        NSURL *library = [folder URLByAppendingPathComponent:@"BookmarkTree"];
+        @autoreleasepool {
+            auto core = [[SummitCore alloc] initWithFolder:library];
+            auto roots = core.bookmarkRoots;
+            CHECK(roots.count == 2 && roots[0].number == 1 && roots[1].number == 2 && core.showBookmarksBar);
+            core.showBookmarksBar = NO;
+            auto addFolder = [&](int64_t parent, NSString *title) {
+                return [core saveBookmark:0 folder:YES parent:parent title:title address:@"" tags:@"" keywords:@"" notes:@""];
+            };
+            auto work = addFolder(1, @"Work");
+            auto maps = addFolder(work, @"Maps");
+            CHECK(work && maps && core.bookmarkRoots != roots && roots[0].children.count == 0);
+            CHECK(![core saveBookmark:work folder:YES parent:maps title:@"Wrong" address:@"" tags:@"" keywords:@"" notes:@""]);
+            CHECK([core.bookmarkRoots[0].children[0].title isEqual:@"Work"]);
+            CHECK(![core deleteBookmark:1] && ![core moveBookmark:2 parent:work position:0]);
+            NSString *address = @"https://example.org/river";
+            auto entry = [core saveBookmark:0 folder:NO parent:maps title:@"River" address:@"example.org/river"
+                tags:@"\"red, blue\", hill" keywords:@"ridge" notes:@"Two crossings"];
+            CHECK(entry && [[core bookmarkPath:entry] containsString:@"Maps"]);
+            CHECK([[[core resolve:@"ridge" privateMode:NO] URL].absoluteString isEqual:address]);
+            auto item = [core bookmarkAtAddress:address];
+            CHECK(item.number == entry && item.parent == maps && item.web && [item.tags containsString:@"red, blue"]);
+            CHECK([item.keywords isEqual:@"ridge"] && [item.notes isEqual:@"Two crossings"]);
+            CHECK(![core saveBookmark:entry folder:NO parent:1 title:@"Wrong" address:@"http://127.0.0.1:53682/auth?state=fixture"
+                tags:@"" keywords:@"" notes:@""]);
+            CHECK([core bookmarkAtAddress:address].parent == maps);
+            auto copy = [core saveBookmark:0 folder:NO parent:2 title:@"Copy" address:@"example.org/second" tags:@"" keywords:@"" notes:@""];
+            CHECK([core saveBookmark:copy folder:NO parent:2 title:@"Copy" address:address tags:@"" keywords:@"" notes:@""] == copy);
+            CHECK(core.bookmarks.count == 2);
+            auto page = [[SummitPage alloc] initWithAddress:address title:@"River"];
+            [core toggleBookmark:page];
+            CHECK(core.bookmarks.count == 1 && [core bookmarkAtAddress:address].number == copy);
+            CHECK([core undoBookmarkDeletion] && [core bookmarkAtAddress:address].number == entry);
+            CHECK([core deleteBookmark:copy] && core.canUndoBookmarkDeletion);
+            CHECK([core placeBookmark:page parent:1 position:0] && ![core undoBookmarkDeletion]);
+            CHECK(core.bookmarks.count == 1 && core.bookmarkRoots[0].children[0].number == entry);
+            CHECK([core moveBookmark:entry parent:1 position:2] && core.bookmarkRoots[0].children[1].number == entry);
+            CHECK([core moveBookmark:entry parent:maps position:-1]);
+            CHECK([core deleteBookmark:work] && !core.bookmarks.count && [core undoBookmarkDeletion]);
+            CHECK(![core saveBookmark:entry folder:NO parent:2 title:@"Invalid" address:@"javascript:void(0)" tags:@"" keywords:@"" notes:@""]);
+            auto smart = [core saveBookmark:0 folder:NO parent:2 title:@"On the river" address:@"place:queryType=1&terms=River"
+                tags:@"" keywords:@"" notes:@""];
+            CHECK(smart && core.bookmarkRoots[1].children[0].smart);
+            CHECK([[core smartResults:smart].firstObject.address isEqual:address]);
+            CHECK(![core flush].length);
+        }
+        @autoreleasepool {
+            auto core = [[SummitCore alloc] initWithFolder:library];
+            auto entry = core.bookmarkRoots[0].children[0].children[0].children.firstObject;
+            CHECK(!core.showBookmarksBar && [entry.title isEqual:@"River"] && [entry.notes isEqual:@"Two crossings"]);
+            CHECK(!core.canUndoBookmarkDeletion && core.bookmarks.count == 2);
+        }
         CHECK([SummitExtension isStorePage:@"https://addons.mozilla.org/firefox/addon/test/"]);
         CHECK(![SummitExtension isStorePage:@"https://example.org/firefox/addon/test/"]);
         NSError *storeError = nil;

@@ -15,6 +15,7 @@
 #include <TargetConditionals.h>
 #include "core/Bangs.h"
 #include "core/BookmarkIO.h"
+#include "core/BookmarkQueries.h"
 #include "core/BrowserImport.h"
 #include "core/PasswordReport.h"
 #include <fstream>
@@ -118,6 +119,30 @@ template<class Pages> NSArray<SummitPage *> *Rows(const Pages& pages)
         _name = String(entry.space.name);
         _container = entry.container;
     }
+    return self;
+}
+@end
+
+@implementation SummitBookmark
+- (instancetype)initWithNode:(const BookmarkNode&)node parent:(int64_t)parent position:(NSInteger)position
+{
+    if (!(self = [super init])) return nil;
+    _number = node.id;
+    _parent = parent;
+    _position = position;
+    _title = String(node.title);
+    _address = String(node.url);
+    _folder = node.folder;
+    _separator = node.separator;
+    _smart = IsBookmarkQueryURL(node.url);
+    _web = !node.folder && !node.separator && !SyncAuthorizationURL(node.url) && !WebActionURL(node.url).empty();
+    _tags = String(BookmarkTagsText(node.metadata.tags));
+    _keywords = String(BookmarkKeywordsText(node.metadata.keywords));
+    _notes = String(node.metadata.description);
+    auto children = [NSMutableArray<SummitBookmark *> arrayWithCapacity:node.children.size()];
+    for (const auto& child : node.children)
+        [children addObject:[[SummitBookmark alloc] initWithNode:child parent:node.id position:children.count]];
+    _children = [children copy];
     return self;
 }
 @end
@@ -581,6 +606,8 @@ static cloud::ReadField Fields(NSDictionary<NSString *, NSString *> *values)
 
 @implementation SummitCore {
     Profile _profile;
+    NSArray<SummitBookmark *> *_bookmarkRoots;
+    std::optional<Bookmarks> _beforeDeletion;
     ProfileLock _lock;
     ProfileWriter _writer;
     NSMapTable<NSString *, SummitOfflineCapture *> *_captures;
@@ -854,6 +881,10 @@ static cloud::ReadField Fields(NSDictionary<NSString *, NSString *> *values)
 {
     if (!_sync) return NO;
     auto changes = _sync->Process(_profile, _writer, _path);
+    if (changes & cloud::Bookmarks) {
+        _bookmarkRoots = nil;
+        _beforeDeletion.reset();
+    }
     if ((changes & cloud::ReadingList) && ReadingFolder(_copies)) {
         // Only metadata travels. Discard copies whose local item vanished
         // or changed address on another device.
@@ -1334,25 +1365,148 @@ static cloud::ReadField Fields(NSDictionary<NSString *, NSString *> *values)
 
 - (NSString *)importBookmarks:(NSURL *)file
 {
+    if (!_writable) return @"This profile is read-only.";
     BookmarkImportOptions options;
     options.history = false;
     ImportedBookmarks imported;
     std::string error;
     if (!ReadImport(file.fileSystemRepresentation, options, imported, error)) return String(error);
     auto result = _profile.bookmarks.Import(imported.bookmarks, "Imported from " + imported.source, time(nullptr));
-    if (result.Changed()) [self save];
+    if (result.Changed()) [self bookmarksChanged];
     return [NSString stringWithFormat:@"Added %zu bookmarks. Skipped %zu duplicates and %zu unsupported entries.",
         result.added, result.duplicates, result.unsupported + result.overLimit];
 }
 
 - (void)clearHistory { _profile.ClearHistory(); [self save]; }
 - (BOOL)bookmarked:(NSString *)url { return _profile.bookmarks.Contains(WithoutUserInfo(Native(url))); }
-- (void)toggleBookmark:(SummitPage *)page
+- (BOOL)showBookmarksBar { return _profile.showBookmarksBar; }
+- (void)setShowBookmarksBar:(BOOL)value { _profile.showBookmarksBar = value; [self save]; }
+
+- (NSArray<SummitBookmark *> *)bookmarkRoots
 {
-    auto record = Record(page);
-    if (!_profile.RemoveBookmark(record.url)) _profile.AddBookmark(record, true);
+    if (!_bookmarkRoots) {
+        const auto& tree = _profile.bookmarks;
+        _bookmarkRoots = @[[[SummitBookmark alloc] initWithNode:tree.Bar() parent:0 position:0],
+                           [[SummitBookmark alloc] initWithNode:tree.Other() parent:0 position:1]];
+    }
+    return _bookmarkRoots;
+}
+
+- (SummitBookmark *)bookmarkAtAddress:(NSString *)address
+{
+    const auto& tree = _profile.bookmarks;
+    auto* item = tree.FindURL(WithoutUserInfo(Native(address)));
+    size_t index = 0;
+    auto* parent = item ? tree.Parent(item->id, &index) : nullptr;
+    return parent ? [[SummitBookmark alloc] initWithNode:*item parent:parent->id position:index] : nil;
+}
+
+- (NSString *)bookmarkPath:(int64_t)number { return String(_profile.bookmarks.FolderPath(number)); }
+
+- (NSArray<SummitBookmark *> *)smartResults:(int64_t)number
+{
+    const auto& tree = _profile.bookmarks;
+    const auto* node = tree.Find(number);
+    if (!node || !IsBookmarkQueryURL(node->url)) return @[];
+    auto menu = BookmarkMenuFolder(*node, tree, _profile.history);
+    return [[SummitBookmark alloc] initWithNode:menu parent:0 position:0].children;
+}
+
+- (void)bookmarksChanged
+{
+    _bookmarkRoots = nil;
+    _beforeDeletion.reset();
     [self save];
 }
+
+- (int64_t)saveBookmark:(int64_t)number folder:(BOOL)folder parent:(int64_t)parent title:(NSString *)title
+    address:(NSString *)address tags:(NSString *)tags keywords:(NSString *)keywords notes:(NSString *)notes
+{
+    if (!_writable) return 0;
+    auto& tree = _profile.bookmarks;
+    const auto* destination = tree.Find(parent);
+    if (!destination || !destination->folder) return 0;
+    const auto* item = number ? tree.Find(number) : nullptr;
+    if (number && (!item || !tree.Parent(number) || item->folder != folder || item->separator)) return 0;
+    auto name = Trim(Native(title));
+    std::string url;
+    if (folder) {
+        if (name.empty()) name = "New Folder";
+    } else {
+        url = NormalizeBookmarkAddress(Native(address));
+        // Keep imported entries editable, even if their scheme cannot
+        // be opened by the Apple application.
+        if (!item || url != item->url) {
+            if (!IsBookmarkQueryURL(url)) url = WebActionURL(WithoutUserInfo(url));
+            if (!IsBookmarkableURL(url) || SyncAuthorizationURL(url)) return 0;
+        }
+        if (!number && tree.Contains(url)) return 0;
+    }
+    BookmarkMetadata metadata;
+    metadata.description = Native(notes);
+    metadata.tags = ParseBookmarkTags(Native(tags));
+    if (!folder) metadata.keywords = EditBookmarkKeywords(item ? item->metadata.keywords
+        : std::vector<BookmarkKeyword>{}, Native(keywords));
+    if (!number) {
+        const auto now = time(nullptr);
+        number = folder ? tree.AddFolder(parent, name, kBookmarkEnd, now)
+                        : tree.Add({url, name}, parent, kBookmarkEnd, now);
+        if (!number) return 0;
+    } else {
+        // Move first: a cycle or an overly deep destination must also
+        // leave the title, URL, tags and keyword request data unchanged.
+        if (tree.Parent(number)->id != parent && !tree.Move(number, parent, kBookmarkEnd)) return 0;
+        tree.Edit(number, name, url);
+    }
+    tree.SetMetadata(number, std::move(metadata));
+    [self bookmarksChanged];
+    return number;
+}
+
+- (BOOL)moveBookmark:(int64_t)number parent:(int64_t)parent position:(NSInteger)position
+{
+    if (!_writable || !_profile.bookmarks.Move(number, parent, position < 0 ? kBookmarkEnd : size_t(position))) return NO;
+    [self bookmarksChanged];
+    return YES;
+}
+
+- (BOOL)placeBookmark:(SummitPage *)page parent:(int64_t)parent position:(NSInteger)position
+{
+    auto record = Record(page);
+    if (!_writable || WebActionURL(record.url).empty() || SyncAuthorizationURL(record.url)) return NO;
+    auto& tree = _profile.bookmarks;
+    if (const auto* item = tree.FindURL(record.url))
+        return [self moveBookmark:item->id parent:parent position:position];
+    if (!tree.Add(record, parent, position < 0 ? kBookmarkEnd : size_t(position), time(nullptr))) return NO;
+    [self bookmarksChanged];
+    return YES;
+}
+
+- (BOOL)deleteBookmark:(int64_t)number
+{
+    if (!_writable || !_profile.bookmarks.Parent(number)) return NO;
+    _beforeDeletion = _profile.bookmarks;
+    if (!_profile.bookmarks.Remove(number)) { _beforeDeletion.reset(); return NO; }
+    _bookmarkRoots = nil;
+    [self save];
+    return YES;
+}
+
+- (BOOL)canUndoBookmarkDeletion { return _beforeDeletion.has_value(); }
+- (BOOL)undoBookmarkDeletion
+{
+    if (!_writable || !_beforeDeletion) return NO;
+    _profile.bookmarks = std::move(*_beforeDeletion);
+    [self bookmarksChanged];
+    return YES;
+}
+
+- (void)toggleBookmark:(SummitPage *)page
+{
+    if (auto* item = _profile.bookmarks.FindURL(Record(page).url)) [self deleteBookmark:item->id];
+    else [self placeBookmark:page parent:kBookmarksBarFolder position:-1];
+}
+
 - (NSURL *)copyPath:(NSString *)identifier
 {
     if (!_copies || !IsReadingListID(Native(identifier))) return nil;

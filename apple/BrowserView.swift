@@ -86,6 +86,7 @@ struct BrowserView: View {
                 CardOverlay(browser: browser, cards: browser.cards, bounds: bounds)
             }
             #endif
+            .modifier(BookmarkSheets(browser: browser))
             .sheet(item: $browser.groupEditor) { GroupForm(browser: browser, edit: $0) }
             .confirmationDialog("Close all tabs in this group?", isPresented: Binding(
                 get: { browser.closingGroup != nil }, set: { if !$0 { browser.closingGroup = nil } }),
@@ -244,6 +245,11 @@ private struct Chrome: View {
                 .padding(.horizontal, 12).padding(.vertical, 7)
                 .background(tab.hidden ? Color.indigo.opacity(0.16) : .clear)
             }
+            #if os(macOS)
+            if showTop && !browser.verticalTabs && browser.barVisible {
+                BookmarkBar(browser: browser)
+            }
+            #endif
             if let prompt = tab.fieldPrompt { FieldBar(browser: browser, prompt: prompt) }
             if showTop {
                 if tab.loading { ProgressView(value: tab.progress).progressViewStyle(.linear) }
@@ -403,7 +409,9 @@ private struct Chrome: View {
             if editing {
                 Button("Cancel") { editing = false }
             } else if let page = tab.page {
-                tool("Bookmark", core.bookmarked(page.address) ? "star.fill" : "star") { browser.bookmark(page) }
+                if !SummitCore.isSyncAuthorization(page.address) {
+                    BookmarkStar(browser: browser, page: page)
+                }
                 tool(tab.loading ? "Stop" : "Reload", tab.loading ? "xmark" : "arrow.clockwise") { tab.reload() }
             }
         }
@@ -419,7 +427,7 @@ private struct Chrome: View {
                          "reload", "reader", "find", "show-bookmarks", "show-history", "downloads",
                          "show-reading-list", "media-controls", "zoom-in", "zoom-out", "actual-size"]
         available += ["preferences", "new-window", "new-private-window", "close-tab", "focus-address", "scroll-top", "scroll-bottom"]
-        available += ["compact-mode", "focus-mode"]
+        available += ["compact-mode", "focus-mode", "bookmarks-bar"]
         if let page = tab.page, !SummitCore.isSyncAuthorization(page.address) {
             if !tab.loading && tab.failure == nil { available += ["find-selection", "jump-to-selection", "find-replace"] }
             if tab.canExport { available += ["save-page", "save-pdf"] }
@@ -456,6 +464,7 @@ private struct Chrome: View {
         case "new-window", "new-private-window":
             browser.requestWindow?(WindowRequest(hidden: command.identifier == "new-private-window"))
         case "preferences": browser.panel = .settings
+        case "bookmarks-bar": browser.barVisible.toggle()
         case "compact-mode": browser.compactMode.toggle()
         case "focus-mode": browser.focusMode.toggle()
         case "merge-windows": browser.mergeWindows()
@@ -978,13 +987,9 @@ private struct LibraryPanel: View {
     @State private var offline: OfflinePage?
     @State private var onlyUnread = false
     @Environment(\.horizontalSizeClass) private var sizeClass
-    @State private var importing = false
-    @State private var exporting = false
-    @State private var result = ""
     private var core: SummitCore { browser.core }
     private var pages: [SummitPage] {
         switch panel {
-        case .bookmarks: core.bookmarks
         case .history: core.history
         case .reading: core.reading
         default: []
@@ -1001,6 +1006,7 @@ private struct LibraryPanel: View {
                     } else {
                         Text("Extensions require macOS 15.4 or iOS 18.4 or later.")
                     }
+                case .bookmarks: BookmarkLibrary(browser: browser)
                 case .spaces: SpacePanel(browser: browser)
                 case .tabs: tabs.modifier(UnloadConfirmation(browser: browser, inTabs: true))
                 case .sync: SyncSettings(browser: browser)
@@ -1061,14 +1067,6 @@ private struct LibraryPanel: View {
 
     private var saved: some View {
         List {
-            if panel == .bookmarks {
-                HStack {
-                    Button("Import…", systemImage: "square.and.arrow.down") { importing = true }
-                    Spacer()
-                    Button("Export…", systemImage: "square.and.arrow.up") { exporting = true }
-                }.buttonStyle(.borderless)
-                if !result.isEmpty { Text(result).foregroundStyle(.secondary) }
-            }
             if panel == .history {
                 Button("Clear History…", role: .destructive) { clearing = true }
             }
@@ -1105,10 +1103,10 @@ private struct LibraryPanel: View {
                             }
                         } label: { Image(systemName: "ellipsis.circle") }.accessibilityLabel("Reading Options")
                     }
-                    if panel != .history {
+                    if panel == .reading {
                         Button("Remove", systemImage: "trash", role: .destructive) {
-                            if panel == .reading { core.removeReading(page.address); browser.objectWillChange.send() }
-                            else { browser.bookmark(page) }
+                            core.removeReading(page.address)
+                            browser.objectWillChange.send()
                         }.labelStyle(.iconOnly)
                     }
                 }.buttonStyle(.borderless)
@@ -1116,19 +1114,6 @@ private struct LibraryPanel: View {
             if pages.isEmpty { Text("Nothing saved yet").foregroundStyle(.secondary) }
         }.searchable(text: $query)
         .sheet(item: $offline) { OfflineReader(browser: browser, copy: $0) }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.html, .json]) { selection in
-            do {
-                let url = try selection.get()
-                let scoped = url.startAccessingSecurityScopedResource()
-                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                result = core.importBookmarks(url)
-                browser.objectWillChange.send()
-            } catch { result = error.localizedDescription }
-        }
-        .fileExporter(isPresented: $exporting, document: exporting ? BookmarkFile(data: core.exportBookmarks()) : nil,
-                      contentType: .html, defaultFilename: "Summit Bookmarks") { export in
-            if case .failure(let error) = export { result = error.localizedDescription }
-        }
     }
 
     private var downloads: some View {
@@ -1219,6 +1204,7 @@ private struct LibraryPanel: View {
                 }
                 #if os(macOS)
                 Toggle("Vertical Tabs", isOn: Binding(get: { browser.verticalTabs }, set: { browser.verticalTabs = $0 }))
+                Toggle("Bookmarks Bar", isOn: browser.barBinding)
                 Toggle("Show the address field in the sidebar", isOn: preference(\.addressInSidebar))
                     .disabled(!browser.verticalTabs)
                 Toggle("Show tab details on hover", isOn: preference(\.hoverCards))
@@ -1307,6 +1293,7 @@ struct BrowserCommands: Commands {
                     browser.changeSidebar(collapsed: !browser.core.verticalTabsCollapsed)
                 }.keyboardShortcut("b", modifiers: [.command, .option]).disabled(!browser.verticalTabs)
                 Divider()
+                Toggle("Bookmarks Bar", isOn: browser.barBinding).keyboardShortcut("b", modifiers: [.command, .shift])
                 Toggle("Compact Mode", isOn: Binding(get: { browser.compactMode }, set: { browser.compactMode = $0 }))
                     .keyboardShortcut("s", modifiers: [.command, .shift, .option])
                 Toggle("Focus Mode", isOn: Binding(get: { browser.focusMode }, set: { browser.focusMode = $0 }))
@@ -1386,6 +1373,9 @@ struct BrowserCommands: Commands {
             Button("Print…") { if let browser { printPage(browser.active.view) } }.keyboardShortcut("p")
         }
         #endif
+        CommandMenu("Bookmarks") {
+            if let browser { BookmarkMenu(browser: browser, tab: browser.active) }
+        }
         CommandMenu("Navigate") {
             Button("Open Location") { browser?.focusAddress = true }.keyboardShortcut("l")
             Button("Back") { browser?.active.view.goBack() }.keyboardShortcut("[")
@@ -1394,27 +1384,10 @@ struct BrowserCommands: Commands {
             Button("Find on Page") { browser?.finding = true }.keyboardShortcut("f")
             Button("Next Tab") { browser?.cycle(1) }.keyboardShortcut("]", modifiers: [.command, .shift])
             Button("Previous Tab") { browser?.cycle(-1) }.keyboardShortcut("[", modifiers: [.command, .shift])
-            Button("Toggle Bookmark") {
-                if let page = browser?.active.page { browser?.bookmark(page) }
-            }.keyboardShortcut("d")
             Button("Zoom In") { browser?.active.adjustZoom(1) }.keyboardShortcut("=")
             Button("Zoom Out") { browser?.active.adjustZoom(-1) }.keyboardShortcut("-")
             Button("Actual Size") { browser?.active.adjustZoom(0) }.keyboardShortcut("0")
         }
-    }
-}
-
-private struct BookmarkFile: FileDocument {
-    static var readableContentTypes: [UTType] { [.html] }
-    let data: Data
-
-    init(data: Data) { self.data = data }
-    init(configuration: ReadConfiguration) throws {
-        guard let bytes = configuration.file.regularFileContents else { throw CocoaError(.fileReadCorruptFile) }
-        data = bytes
-    }
-    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
-        FileWrapper(regularFileWithContents: data)
     }
 }
 

@@ -27,6 +27,34 @@ companion files. See [the desktop interface](browser-ui.md),
 | Moving and merging windows | Move a live tab via **Window**, its context menu, or a drop on another window's tab strip. Merge windows showing the same browsing mode. Private windows keep new tabs private. | A merge moves all tabs of the matching mode into the current space. Source splits dissolve. Check mixed windows, full screen, download pause and resume, and closed-window restoration. Cross-profile moves and small windows remain open. |
 | Memory use | Restored pages load on demand. **Unload Tab** frees a background page. Visible tiles are protected. | Unloading currently loses back history and scroll state. Compare Memory Saver thresholds, media protection and wake behavior with `BrowserWindowEnergy.cpp` and `BrowserWindowUnloadedPage.cpp`. |
 
+## Bookmarks
+
+Compare [the air/OS library](bookmarks.md) and the menu, star and folder
+handlers in `src/ui/BrowserWindow.cpp`. Mac uses a sheet for the library.
+Closing it returns to the current page. The Mac menu shows up to 300 items
+per level, including the top level where air/OS limits Other Bookmarks to 60.
+
+| Behavior | Mac checks |
+| --- | --- |
+| Bar and sidebar | Toggle **View → Bookmarks Bar** with ⇧⌘B. Resize until the overflow menu appears. Switch to vertical tabs and collapse the sidebar. Check another window and quit and reopen to check persistence. |
+| Adding and editing | ⌘D saves in Other Bookmarks. ⇧⌘D adds to the bar. The star lists the saved folder and offers editing and moving. Search with ⌘B by title, address, tag, keyword or description. Try a tag containing a comma in quotes. |
+| Moving and deleting | Drag the handle beside a row to a folder's center or to the line above or below another item. A folder cannot move into itself. The options menu also offers moves. Delete a populated folder, confirm and choose **Undo Delete** before changing bookmarks again. Undo lasts only in memory and a bookmark sync change clears it. |
+| Folder menus | Try a nested folder and an imported Firefox Places search. **Open All in Tabs** opens up to 50 direct web pages in order. The first becomes active. Check the privacy mode and container of the new tabs. |
+
+The Apple core test checks saved folders and metadata across a profile
+reopen, editing two items with the same URL, protected roots, undo and
+smart results. The browser test passes tab and link drops to the handlers,
+checks editing a page already filed in a folder and opens local pages
+in private tabs. A separate Mac pointer test moved a bookmark from the
+bar into Other Bookmarks and then into a nested folder in the library.
+Deletion and undo restored the folder and its child.
+
+Still to compare are site icons, middle-click, keyboard navigation,
+dragging from tabs and external applications onto the bar, and browser
+history import. Imported bookmarklets and file links can be kept for
+editing and export. The Apple menus do not run them. Saved Places
+queries are separate from the live project folders on air/OS.
+
 ## Tests to repeat
 
 1. Open four distinct pages in a regular window. Group them and make a
@@ -76,7 +104,7 @@ gestures.
 ## Address field commands
 
 Of the 80 browser commands in `src/core/Commands.cpp` referenced by
-`src/ui/BrowserWindowCommands.cpp`, 55 have an address field entry and
+`src/ui/BrowserWindowCommands.cpp`, 56 have an address field entry and
 handler on Mac. This count includes Settings, whose title comes from a
 macro. It excludes settings subpages, calculations and quick-create
 addresses. It measures source coverage. Availability depends on the
@@ -87,13 +115,13 @@ Add to Reading List, Copy Clean Link, Copy Address, Copy as Markdown
 and Copy Link with Highlight. The tests check the sharing rules and the
 selection on a loaded document without overwriting the system clipboard.
 
-The remaining 25 command IDs fall into these groups. Some have related
+The remaining 24 command IDs fall into these groups. Some have related
 controls elsewhere. For example, Clear History already appears in
 Settings, but is missing from the address field.
 
 | Area | Missing from the address field |
 | --- | --- |
-| Windows and tabs | New Small Window, Open in Small Window, New Live Folder, Bookmarks Bar |
+| Windows and tabs | New Small Window, Open in Small Window, New Live Folder |
 | Privacy and routing | New Private Window with Tor, New Tor Connection for This Site, Lock Private Windows, Privacy Report, Clear History |
 | Page actions | Mute Site, Picture in Picture, Translate Page, Read Aloud, Page Tweaks |
 | Capture and development | Capture Visible Page, Capture Full Page, Capture Area, View Page Source, Developer Tools, Responsive Design Mode, Task Manager |
@@ -126,7 +154,7 @@ Settings, but is missing from the address field.
 
 | Area | Reference and scope |
 | --- | --- |
-| Browser chrome | Compare bookmarks bar, editable shortcuts, toolbar customization and page context actions with [the desktop interface](browser-ui.md) and [window behavior](browser-windows.md). |
+| Browser chrome | Compare editable shortcuts, toolbar customization and page context actions with [the desktop interface](browser-ui.md) and [window behavior](browser-windows.md). |
 | Navigation and pages | Check link rules, gestures, site search, reader, feeds, translation, page capture, page tweaks and selection tools against the corresponding `BrowserWindow*.cpp` handlers. |
 | Protection and identity | Compare site permissions, blocking exceptions, containers, saved sign-ins, [passkeys](webauthn-passkeys.md), [VPN](vpn.md) and Tor. Apple account setup and signed-device checks remain separate. |
 | Extensions and Sync | Compare the store and update lifecycle, permissions and supported APIs with [desktop extensions](extensions.md). Check real sync providers and recovery separately from the two-profile local test. |

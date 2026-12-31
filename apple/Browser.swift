@@ -250,6 +250,19 @@ final class Browser: NSObject, ObservableObject {
         didSet { syncStrip() }
     }
     @Published var groupEditor: GroupEditor?
+    @Published var bookmarkEditor: BookmarkDraft?
+    @Published var deletingBookmark: SummitBookmark?
+    func bookmarksChanged() {
+        for window in profile.browsers { window.objectWillChange.send() }
+    }
+    func pageForBookmarkDrop(_ id: UUID) -> SummitPage? {
+        for window in profile.browsers where window.active.hidden == active.hidden {
+            if let tab = window.tabs.first(where: { $0.dragID == id && $0.hidden == active.hidden }) {
+                return tab.page
+            }
+        }
+        return nil
+    }
     @Published var closingGroup: SummitTabRow?
     var verticalTabs: Bool {
         get { core.verticalTabs }
@@ -551,13 +564,15 @@ final class Browser: NSObject, ObservableObject {
 
     @discardableResult
     func newTab(hidden: Bool = false, configuration: WKWebViewConfiguration? = nil,
-                in space: SummitSpace? = nil, source: Tab? = nil, reopening page: SummitPage? = nil) -> Tab {
+                in space: SummitSpace? = nil, source: Tab? = nil, reopening page: SummitPage? = nil,
+                background: Bool = false) -> Tab {
         let hidden = privateWindow || hidden
         let tab = Tab(self, hidden: hidden, configuration: configuration)
         tab.space = page.map { core.resolvedSpace($0.space) } ?? source?.space ?? space?.identifier ?? active.space
         tab.container = hidden ? 0 : page?.container ?? source?.container ?? space?.container ?? activeSpace.container
         tabs.append(tab)
         if #available(macOS 15.4, iOS 18.4, *), !hidden { extensions.controller.didOpenTab(tab) }
+        if background { return tab }
         select(tab)
         if configuration == nil { focusAddress = true }
         return tab
@@ -741,12 +756,6 @@ final class Browser: NSObject, ObservableObject {
 
     func readLater(_ page: SummitPage) {
         if core.readLater(page) == nil { notice = "Could not add this page to the Reading List." }
-        objectWillChange.send()
-    }
-
-    func bookmark(_ page: SummitPage) {
-        guard !SummitCore.isSyncAuthorization(page.address) else { return }
-        core.toggleBookmark(page)
         objectWillChange.send()
     }
 

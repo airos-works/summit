@@ -49,6 +49,23 @@ typedef NS_ENUM(NSInteger, SummitEditAction) {
 - (instancetype)initWithAddress:(NSString *)address title:(NSString *)title;
 @end
 
+// Immutable snapshots. URLs need not be unique across imported folders.
+@interface SummitBookmark : NSObject
+@property(nonatomic, readonly) int64_t number;
+@property(nonatomic, readonly) int64_t parent;
+@property(nonatomic, readonly) NSInteger position;
+@property(nonatomic, readonly) NSString *title;
+@property(nonatomic, readonly) NSString *address;
+@property(nonatomic, readonly) NSString *tags;
+@property(nonatomic, readonly) NSString *keywords;
+@property(nonatomic, readonly) NSString *notes;
+@property(nonatomic, readonly) BOOL folder;
+@property(nonatomic, readonly) BOOL separator;
+@property(nonatomic, readonly) BOOL smart;
+@property(nonatomic, readonly) BOOL web;
+@property(nonatomic, readonly) NSArray<SummitBookmark *> *children;
+@end
+
 @interface SummitPin : NSObject
 @property(nonatomic, readonly) SummitPage *page;
 @property(nonatomic, readonly) BOOL favorite;
@@ -170,6 +187,18 @@ typedef NS_ENUM(NSInteger, SummitEditAction) {
 - (uint32_t)route:(NSString *)address current:(uint32_t)container privateMode:(BOOL)hidden
            routed:(BOOL)routed form:(BOOL)form;
 @property(nonatomic, readonly) NSArray<SummitPage *> *bookmarks;
+@property(nonatomic, readonly) NSArray<SummitBookmark *> *bookmarkRoots;
+@property(nonatomic) BOOL showBookmarksBar;
+@property(nonatomic, readonly) BOOL canUndoBookmarkDeletion;
+- (nullable SummitBookmark *)bookmarkAtAddress:(NSString *)address NS_SWIFT_NAME(bookmark(at:));
+- (NSString *)bookmarkPath:(int64_t)number;
+- (NSArray<SummitBookmark *> *)smartResults:(int64_t)number;
+- (int64_t)saveBookmark:(int64_t)number folder:(BOOL)folder parent:(int64_t)parent title:(NSString *)title
+    address:(NSString *)address tags:(NSString *)tags keywords:(NSString *)keywords notes:(NSString *)notes;
+- (BOOL)moveBookmark:(int64_t)number parent:(int64_t)parent position:(NSInteger)position;
+- (BOOL)placeBookmark:(SummitPage *)page parent:(int64_t)parent position:(NSInteger)position;
+- (BOOL)deleteBookmark:(int64_t)number;
+- (BOOL)undoBookmarkDeletion;
 @property(nonatomic, readonly) NSArray<SummitPage *> *history;
 @property(nonatomic, readonly) NSArray<SummitPage *> *reading;
 @property(nonatomic, readonly) NSArray<SummitPage *> *frequent;

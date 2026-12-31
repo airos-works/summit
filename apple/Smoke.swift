@@ -505,6 +505,55 @@ extension Browser {
     }
     #endif
 
+    private func checkBookmarks(port: UInt16) async throws {
+        let start = active!
+        let folder = core.saveBookmark(0, folder: true, parent: bar.number, title: "Maps",
+            address: "", tags: "", keywords: "", notes: "")
+        guard folder != 0 else { throw CocoaError(.fileWriteUnknown) }
+        defer {
+            select(start)
+            for item in tabs where item !== start { close(item) }
+            _ = core.deleteBookmark(folder)
+            bookmarksChanged()
+        }
+        let one = "http://127.0.0.1:\(port)/tile/1"
+        let two = "http://127.0.0.1:\(port)/tile/2"
+        let tab = newTab(hidden: true)
+        tab.open(two)
+        let drop = BookmarkDrop.tab(tab.dragID)
+        select(start)
+        guard !drop.place(in: self, parent: folder, position: -1) else { throw CocoaError(.fileWriteUnknown) }
+        select(tab)
+        guard drop.place(in: self, parent: folder, position: -1),
+              BookmarkDrop.link(one).place(in: self, parent: folder, position: 0),
+              !BookmarkDrop.link("javascript:void(0)").place(in: self, parent: folder, position: 0),
+              let item = bar.children.first(where: { $0.number == folder }),
+              item.children.map(\.address) == [one, two] else { throw CocoaError(.fileWriteUnknown) }
+        // The iOS star defaults to the bar for new pages. Tapping it for
+        // a saved page must open the editor without changing its folder.
+        bookmark(SummitPage(address: one, title: "Duplicate"), onBar: true)
+        guard bookmarkEditor?.number == item.children[0].number,
+              core.bookmark(at: one)?.parent == folder else { throw CocoaError(.fileWriteUnknown) }
+        bookmarkEditor = nil
+        openFolder(item.children)
+        let opened = Array(tabs.suffix(2))
+        for _ in 0..<300 {
+            if opened.allSatisfy({ !$0.loading && $0.existingView?.isLoading == false }),
+               opened.map({ $0.existingView?.title }) == ["Page 1", "Page 2"] { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        guard tabs.count == 4, active === opened.first, opened.allSatisfy({ $0.hidden }),
+              opened.map({ $0.view.title }) == ["Page 1", "Page 2"],
+              core.windows.isEmpty else {
+            print("Opening a folder left \(tabs.count) tabs, first selected \(active === opened.first), "
+                + "titles \(opened.map { $0.view.title ?? "-" }), saved windows \(core.windows.count)")
+            throw CocoaError(.fileReadUnknown)
+        }
+        guard core.deleteBookmark(folder), !core.bookmarked(one), core.undoBookmarkDeletion(), core.bookmarked(one)
+            else { throw CocoaError(.fileWriteUnknown) }
+        print("Bookmark drops, duplicate editing, private Open All in Tabs, folder removal and undo passed")
+    }
+
     // Verify the actual web views in the scene, not just the layout model.
     private func checkTabLayouts(port: UInt16) async throws {
         #if os(iOS)
@@ -569,15 +618,20 @@ extension Browser {
         guard active === pages[3] else { throw CocoaError(.fileReadUnknown) }
         tileGroup(outer)
         var previousFrames: [CGRect] = []
+        var ready = false
         for _ in 0..<400 {
             let current = pages.map { $0.view.convert($0.view.bounds, to: nil) }
-            if current == previousFrames && pages.enumerated().allSatisfy({ i, tab in
-                tab.view.title == "Page \(i + 1)" && !tab.view.isLoading && tab.view.window != nil && tab.view.bounds.width > 40
-            }) { break }
-            previousFrames = current
+            // WebKit can finish before the change reaches the progress bar.
+            // Only compare frames from two consecutive finished layouts.
+            let loaded = pages.enumerated().allSatisfy { i, tab in
+                tab.view.title == "Page \(i + 1)" && !tab.loading && !tab.view.isLoading
+                    && tab.view.window != nil && tab.view.bounds.width > 40
+            }
+            if loaded && current == previousFrames { ready = true; break }
+            previousFrames = loaded ? current : []
             try await Task.sleep(for: .milliseconds(50))
         }
-        guard paneTabs == pages, pages.allSatisfy({ $0.view.window != nil && !canUnload($0) }) else {
+        guard ready, paneTabs == pages, pages.allSatisfy({ $0.view.window != nil && !canUnload($0) }) else {
             print("Expected four attached web views. Selected \(active.number), panes \(paneTabs.numbers)")
             for tab in pages {
                 print("Page \(tab.number) attached=\(tab.view.window != nil) frame=\(tab.view.frame) title=\(tab.view.title ?? "-") failure=\(tab.failure ?? "-")")
@@ -1044,6 +1098,7 @@ extension Browser {
         }
         save()
         do {
+            try await checkBookmarks(port: port)
             try await checkTabLayouts(port: port)
             #if os(macOS)
             try await checkWindowTransfers(port: port)

@@ -18,6 +18,11 @@
             <key>UTTypeConformsTo</key><array><string>public.data</string></array>
             <key>UTTypeDescription</key><string>Summit Tab</string>
         </dict>
+        <dict>
+            <key>UTTypeIdentifier</key><string>works.airos.summit.bookmark</string>
+            <key>UTTypeConformsTo</key><array><string>public.data</string></array>
+            <key>UTTypeDescription</key><string>Summit Bookmark</string>
+        </dict>
     </array>
     <key>CFBundleURLTypes</key>
     <array>
