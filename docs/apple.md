@@ -56,6 +56,16 @@ source generation. Keep the cache for incremental builds. Set
 engine between clean checkouts. Use separate roots for concurrent jobs.
 `JOBS` controls parallelism. Only the app step needs repeating for UI edits.
 
+The Mac patch uses the system ICU C entry point `ualoc_canonicalForm`
+for JavaScript locale aliases. The public SDK build weak-links this Apple
+internal interface. If it is absent, JavaScriptCore falls back to
+`uloc_canonicalize`, which can miss aliases. Review this dependency before
+distribution. Constructing an ICU C++ Locale using WebKit's bundled headers
+and reading it with a different system ICU layout caused a web process
+crash during Speedometer. The smoke test covers number formatting with
+the default locale and explicit locales, including a long identifier, and
+checks that `sh` canonicalizes to `sr-Latn`.
+
 The app compiles against the SDK's WebKit API. The development launcher
 sets the framework and XPC search paths as WebKit's own launchers do. The
 app checks the loaded WKWebView's Summit identity against the upstream lock,
@@ -142,6 +152,16 @@ If repeated Safari runs vary more than the difference between browsers,
 repeat under quieter conditions before attributing a gap to the engine.
 Keep the comparison on the same Mac. Scores across different hosted CI
 machines do not establish local parity.
+
+For an engine comparison on a build machine with room for another
+WebKit build, export `SUMMIT_APPLE_LTO=thin` before building the engine,
+running the app or packaging it. This enables LLVM's ThinLTO in WebKit.
+The same sources and Release app can be used for both runs. The default
+is `none`. Unset the variable to switch back to the original products.
+The two output directories share a source checkout, so build sequentially.
+The manual Apple workflow on main also accepts `thin_lto` and labels the
+optimized artifact with `-ThinLTO`. Run the same checks on both packages
+before drawing conclusions about performance.
 
 ## What to test
 

@@ -10,7 +10,14 @@ root=${SUMMIT_APPLE_ROOT:-"$repo/.cache/apple"}
 inputs=(engine/sources.lock.json "${patches[@]}" tools/apple/xcode-sources.py)
 identity=$(cat "${inputs[@]}" | shasum -a 256 | cut -d' ' -f1)
 source="$root/WebKit-$identity"
-export WEBKIT_OUTPUTDIR="$root/objects-$sdk"
+# Keep the reference build available for same-machine A/B comparisons.
+# Both configurations use the identical patched sources and engine identity.
+lto=${SUMMIT_APPLE_LTO:-none}
+case "$lto" in
+    none) export WEBKIT_OUTPUTDIR="$root/objects-$sdk" ;;
+    thin) export WEBKIT_OUTPUTDIR="$root/objects-$sdk-thin" ;;
+    *) echo "SUMMIT_APPLE_LTO must be none or thin" >&2; exit 1 ;;
+esac
 case "${2:-}" in
     --identity) echo "$identity"; exit ;;
     --products) echo "$WEBKIT_OUTPUTDIR/Release"; exit ;;
@@ -37,6 +44,6 @@ cd -P "$source"
 grep -q "$identity" Source/WebKit/UIProcess/API/Cocoa/WKWebView.mm
 python3 "$repo/tools/apple/check-sources.py" "$PWD"
 if [[ ${2:-} == --check ]]; then exit 0; fi
-Tools/Scripts/build-webkit --sdk=macosx --release --only="Everything up to WebKit" --lto-mode=none \
+Tools/Scripts/build-webkit --sdk=macosx --release --only="Everything up to WebKit" --lto-mode="$lto" \
     -jobs "${JOBS:-5}" -quiet ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
     GCC_GENERATE_DEBUGGING_SYMBOLS=NO COMPILER_INDEX_STORE_ENABLE=NO

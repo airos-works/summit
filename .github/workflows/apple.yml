@@ -10,6 +10,10 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
+      thin_lto:
+        description: Build Mac WebKit with ThinLTO in a separate cache for performance comparison
+        type: boolean
+        default: false
       all_simulators:
         description: Test every installed iPhone and iPad on the newest runtime
         type: boolean
@@ -106,6 +110,7 @@ jobs:
     timeout-minutes: 1440
     env:
       SDK: macosx
+      SUMMIT_APPLE_LTO: ${{ inputs.thin_lto && 'thin' || 'none' }}
       BUILD_NUMBER: ${{ github.run_number }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -150,7 +155,7 @@ jobs:
           mv build-apple/Summit-macosx-arm64.tar.gz build-apple/Summit-macosx-arm64-Release.tar.gz
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: Summit-macosx-arm64-Release
+          name: Summit-macosx-arm64-Release${{ inputs.thin_lto && '-ThinLTO' || '' }}
           path: build-apple/Summit-macosx-arm64-Release.tar.gz
           if-no-files-found: error
           retention-days: 7
