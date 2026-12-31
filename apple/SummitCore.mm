@@ -1482,6 +1482,26 @@ static cloud::ReadField Fields(NSDictionary<NSString *, NSString *> *values)
     return YES;
 }
 
+- (NSUInteger)bookmarkTabs:(NSArray<SummitPage *> *)pages folder:(NSString *)name
+{
+    if (!_writable) return 0;
+    auto& tree = _profile.bookmarks;
+    const auto now = time(nullptr);
+    int64_t folder = 0;
+    NSUInteger added = 0;
+    for (SummitPage *page in pages) {
+        auto record = Record(page);
+        if (WebActionURL(record.url).empty() || SyncAuthorizationURL(record.url)) continue;
+        if (!folder) folder = tree.AddFolder(kOtherBookmarksFolder, Native(name), kBookmarkEnd, now);
+        // Save one entry per tab. Existing bookmarks keep their locations.
+        if (!folder || !tree.Add(record, folder, kBookmarkEnd, now)) break;
+        ++added;
+    }
+    if (added) [self bookmarksChanged];
+    else if (folder) tree.Remove(folder);
+    return added;
+}
+
 - (BOOL)deleteBookmark:(int64_t)number
 {
     if (!_writable || !_profile.bookmarks.Parent(number)) return NO;

@@ -575,6 +575,60 @@ extension Browser {
         guard tabs == [start], downloads.isEmpty else { throw CocoaError(.fileReadUnknown) }
         print("Private transfer kept active download, isolated new tabs and excluded private session data")
     }
+
+    private func checkTabActions(port: UInt16) async throws {
+        let start = active!
+        let previouslyClosed = canReopen
+        let left = newTab(hidden: true)
+        let middle = newTab(hidden: true)
+        let right = newTab(hidden: true)
+        defer {
+            select(start)
+            for tab in tabs where tab !== start { close(tab) }
+        }
+        let base = "http://127.0.0.1:\(port)/tile/"
+        left.open(base + "1")
+        middle.open(base + "2")
+        right.open(base + "1")
+        for _ in 0..<300 {
+            if [left, middle, right].allSatisfy({ canUnload($0) || ($0 === active && !$0.loading) }),
+               [left, middle, right].map({ $0.existingView?.title }) == ["Page 1", "Page 2", "Page 1"] { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        guard batchTargets(.left, at: middle) == [left], batchTargets(.right, at: middle) == [right],
+              batchTargets(.others, at: middle) == [left, right],
+              batchTargets(.duplicates, at: right) == [left] else { throw CocoaError(.fileReadCorruptFile) }
+        let stale = TabBatch(.left, middle, [left])
+        await applyBatch(TabBatch(.unload, right, [left]))
+        guard left.unloaded, left.existingView == nil else { throw CocoaError(.fileReadUnknown) }
+        await applyBatch(stale)
+        guard tabs.contains(left) else { throw CocoaError(.fileReadNoPermission) }
+        await applyBatch(TabBatch(.duplicates, right, batchTargets(.duplicates, at: right)))
+        guard tabs == [start, middle, right] else { throw CocoaError(.fileReadCorruptFile) }
+        let others = TabBatch(.others, middle, batchTargets(.others, at: middle))
+        let late = newTab(hidden: true, background: true)
+        await applyBatch(others)
+        guard tabs == [start, middle, late], active === middle, canReopen == previouslyClosed,
+              core.windows.isEmpty else { throw CocoaError(.fileReadNoPermission) }
+        duplicate(middle)
+        guard tabs.count == 4, tabs[2] === active, active.hidden, active.address == middle.address,
+              tabs[3] === late else { throw CocoaError(.fileReadCorruptFile) }
+        // Deferred regular pages in another store must not match a pin
+        // with exactly the same address.
+        let saved = SummitPage(address: base + "2", title: "Page 2")
+        saved.space = start.space
+        let pin = Tab(self, restored: saved)
+        pin.pinID = "fixture"
+        let other = Tab(self, restored: saved)
+        other.container = pin.container + 1
+        tabs.append(contentsOf: [pin, other])
+        guard batchTargets(.duplicates, at: pin).isEmpty,
+              !batchTargets(.others, at: other).contains(pin) else { throw CocoaError(.fileReadNoPermission) }
+        other.container = pin.container
+        guard batchTargets(.duplicates, at: pin) == [other] else { throw CocoaError(.fileReadUnknown) }
+        tabs.removeAll { $0 === pin || $0 === other }
+        print("Tab actions preserved regular, changed and newly opened tabs, unloaded a page and closed its duplicate")
+    }
     #endif
 
     private func checkBookmarks(port: UInt16) async throws {
@@ -967,6 +1021,12 @@ extension Browser {
     }
 
     private func checkPlayer(_ tab: Tab) async throws {
+        #if os(macOS)
+        guard await tab.hasActivePlayback() else {
+            print("Bulk cleanup did not recognize a playing video")
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        #endif
         let expected = tab.document
         guard mediaTabs.contains(tab), mediaTabs.allSatisfy(\.hidden),
               let playing = try await tab.player(.status, document: expected), !playing.paused, playing.muted,
@@ -1174,6 +1234,7 @@ extension Browser {
         do {
             #if os(macOS)
             try await checkLinkedTabs(port: port)
+            try await checkTabActions(port: port)
             #endif
             try await checkBookmarks(port: port)
             try await checkTabLayouts(port: port)

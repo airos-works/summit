@@ -113,6 +113,23 @@ CGRect Bounds(TileRect r) { return CGRectMake(r.left, r.top, r.Width(), r.Height
 - (int64_t)finishCycle:(NSArray<NSNumber *> *)eligible { return _cycle.Finish(Numbers(eligible)); }
 - (void)cancelCycle { _cycle.Cancel(); }
 
++ (NSArray<NSNumber *> *)duplicateTabs:(NSArray<NSNumber *> *)tabs addresses:(NSArray<NSString *> *)addresses
+    fixed:(NSArray<NSNumber *> *)fixed recent:(NSArray<NSNumber *> *)recent
+{
+    if (tabs.count != addresses.count || tabs.count != fixed.count) return @[];
+    std::vector<HygieneTab> items;
+    for (NSUInteger i = 0; i < tabs.count; ++i) {
+        HygieneTab item;
+        item.id = tabs[i].longLongValue;
+        item.url = addresses[i].UTF8String;
+        item.shown = fixed[i].boolValue;
+        auto position = [recent indexOfObject:tabs[i]];
+        if (position != NSNotFound) item.lastUsed = recent.count - position;
+        items.push_back(std::move(item));
+    }
+    return Array(DuplicateTabs(items));
+}
+
 - (BOOL)tidy:(NSArray<NSNumber *> *)tabs addresses:(NSArray<NSString *> *)addresses
     titles:(NSArray<NSString *> *)titles fixed:(NSArray<NSNumber *> *)fixed
 {

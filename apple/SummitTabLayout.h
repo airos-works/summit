@@ -48,6 +48,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)stepCycle:(NSArray<NSNumber *> *)eligible reverse:(BOOL)reverse;
 - (int64_t)finishCycle:(NSArray<NSNumber *> *)eligible;
 - (void)cancelCycle;
++ (NSArray<NSNumber *> *)duplicateTabs:(NSArray<NSNumber *> *)tabs addresses:(NSArray<NSString *> *)addresses
+    fixed:(NSArray<NSNumber *> *)fixed recent:(NSArray<NSNumber *> *)recent;
 - (BOOL)tidy:(NSArray<NSNumber *> *)tabs addresses:(NSArray<NSString *> *)addresses
     titles:(NSArray<NSString *> *)titles fixed:(NSArray<NSNumber *> *)fixed;
 - (NSArray<SummitTabRow *> *)rows:(NSArray<NSNumber *> *)visible selected:(int64_t)selected;

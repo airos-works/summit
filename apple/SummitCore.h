@@ -197,6 +197,7 @@ typedef NS_ENUM(NSInteger, SummitEditAction) {
     address:(NSString *)address tags:(NSString *)tags keywords:(NSString *)keywords notes:(NSString *)notes;
 - (BOOL)moveBookmark:(int64_t)number parent:(int64_t)parent position:(NSInteger)position;
 - (BOOL)placeBookmark:(SummitPage *)page parent:(int64_t)parent position:(NSInteger)position;
+- (NSUInteger)bookmarkTabs:(NSArray<SummitPage *> *)pages folder:(NSString *)name;
 - (BOOL)deleteBookmark:(int64_t)number;
 - (BOOL)undoBookmarkDeletion;
 @property(nonatomic, readonly) NSArray<SummitPage *> *history;

@@ -266,6 +266,7 @@ final class Browser: NSObject, ObservableObject {
         }
     }
     @Published var pageEditor: PageEditor?
+    @Published var pendingBatch: TabBatch?
     weak var nativeWindow: NSWindow?
     var requestWindow: ((WindowRequest) -> Void)?
     #endif
@@ -434,6 +435,7 @@ final class Browser: NSObject, ObservableObject {
     }
 
     private var closed: [SummitPage] = []
+    var canReopen: Bool { !privateWindow && !closed.isEmpty }
     private var bundled: [WKContentRuleList] = []
     private var rules: [WKContentRuleList] {
         profile.updates && !profile.refreshed.isEmpty ? profile.refreshed : bundled
@@ -697,9 +699,9 @@ final class Browser: NSObject, ObservableObject {
         save()
     }
 
-    func close(_ tab: Tab) {
+    func close(_ tab: Tab, saveAfter: Bool = true) {
         guard let index = tabs.firstIndex(where: { $0 === tab }) else { return }
-        if !tab.hidden, let page = tab.page {
+        if !tab.hidden, let page = tab.page, !SummitCore.isSyncAuthorization(page.address) {
             closed = Array(([page] + closed).prefix(20))
         }
         let opener = tabByID(layout.opener(afterClosing: tab.number, enabled: core.returnToOpener))
@@ -725,11 +727,16 @@ final class Browser: NSObject, ObservableObject {
                 select(next.space == tab.space ? next : visibleTabs.last!)
             }
         }
-        else { save() }
+        else if saveAfter { save() }
+    }
+
+    func duplicate(_ tab: Tab) {
+        guard tabs.contains(tab), let page = tab.page, !SummitCore.isSyncAuthorization(page.address) else { return }
+        newTab(hidden: tab.hidden, source: tab, after: tab).open(page.address)
     }
 
     func reopen() {
-        guard let page = closed.first else { return }
+        guard canReopen, let page = closed.first else { return }
         closed.removeFirst()
         let tab = newTab(reopening: page)
         tab.tabName = page.tabName
@@ -796,8 +803,8 @@ final class Browser: NSObject, ObservableObject {
 
     enum LinkFormat { case address, clean, markdown, highlight }
 
-    func copyLink(_ format: LinkFormat) {
-        guard let tab = active, let page = tab.page, !SummitCore.isSyncAuthorization(page.address) else { return }
+    func copyLink(_ format: LinkFormat, from target: Tab? = nil) {
+        guard let tab = target ?? active, let page = tab.page, !SummitCore.isSyncAuthorization(page.address) else { return }
         func copy(_ value: String) {
             #if os(macOS)
             NSPasteboard.general.clearContents()

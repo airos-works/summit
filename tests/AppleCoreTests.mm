@@ -167,6 +167,18 @@ int main()
             auto entry = core.bookmarkRoots[0].children[0].children[0].children.firstObject;
             CHECK(!core.showBookmarksBar && [entry.title isEqual:@"River"] && [entry.notes isEqual:@"Two crossings"]);
             CHECK(!core.canUndoBookmarkDeletion && core.bookmarks.count == 2);
+            auto saved = [[SummitPage alloc] initWithAddress:entry.address title:@"Saved again"];
+            auto auth = [[SummitPage alloc] initWithAddress:@"http://127.0.0.1:53682/auth?state=fixture" title:@"Auth"];
+            CHECK(![core bookmarkTabs:@[auth] folder:@"No pages"]);
+            CHECK(core.bookmarkRoots[1].children.count == 1);
+            CHECK(([core bookmarkTabs:@[saved, auth, saved] folder:@"Tabs"] == 2));
+            auto group = core.bookmarkRoots[1].children.lastObject;
+            CHECK([group.title isEqual:@"Tabs"] && group.children.count == 2);
+            CHECK([group.children[1].address isEqual:entry.address] && [core bookmarkAtAddress:entry.address].number == entry.number);
+            auto ids = @[@1, @2, @3, @4];
+            auto urls = @[@"https://example.com/", @"https://example.com", @"https://example.org/", @"https://example.org/"];
+            CHECK(([[SummitTabLayout duplicateTabs:ids addresses:urls fixed:@[@NO, @YES, @NO, @NO]
+                recent:@[@1, @4, @3]] isEqual:@[@1, @3]]));
         }
         CHECK([SummitExtension isStorePage:@"https://addons.mozilla.org/firefox/addon/test/"]);
         CHECK(![SummitExtension isStorePage:@"https://example.org/firefox/addon/test/"]);

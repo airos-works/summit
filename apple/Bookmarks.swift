@@ -572,6 +572,9 @@ struct BookmarkMenu: View {
             Button("Remove Bookmark", role: .destructive) { browser.deleteBookmark(item) }
         }
         Button("New Folder…") { browser.bookmarkEditor = BookmarkDraft(parent: browser.otherBookmarks.number) }
+        #if os(macOS)
+        Button("Bookmark All Tabs") { browser.bookmarkAllTabs() }.disabled(tab.hidden)
+        #endif
         Button("Show All Bookmarks") { browser.panel = .bookmarks }.keyboardShortcut("b")
         if browser.core.canUndoBookmarkDeletion {
             Button("Undo Delete Bookmark") {

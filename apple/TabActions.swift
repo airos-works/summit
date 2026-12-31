@@ -1,0 +1,142 @@
+import SwiftUI
+import WebKit
+
+// Keep a confirmation tied to the actual documents the user saw. A later
+// navigation or a newly opened tab must never be swept into the action.
+struct TabBatch {
+    enum Action { case others, left, right, duplicates, unload }
+    let action: Action
+    let anchor: Tab
+    struct Target {
+        let tab: Tab
+        let document: UUID
+        let address: String
+        let label: String
+    }
+    let targets: [Target]
+
+    @MainActor
+    init(_ action: Action, _ anchor: Tab, _ targets: [Tab]) {
+        self.action = action
+        self.anchor = anchor
+        self.targets = targets.map { Target(tab: $0, document: $0.document, address: $0.address, label: $0.label) }
+    }
+}
+
+extension Tab {
+    func hasActivePlayback() async -> Bool {
+        guard let web = existingView else { return false }
+        let state = await web.requestMediaPlaybackState()
+        return state == .playing || state == .suspended
+    }
+}
+
+extension Browser {
+    func batchTargets(_ action: TabBatch.Action, at anchor: Tab) -> [Tab] {
+        guard anchor.space == active.space, tabs.contains(anchor) else { return [] }
+        let scope = matching(anchor)
+        guard let position = scope.firstIndex(of: anchor) else { return [] }
+        switch action {
+        case .others: return scope.filter { $0 !== anchor && $0.pinID.isEmpty }
+        case .left: return scope[..<position].filter { $0.pinID.isEmpty }
+        case .right: return scope.dropFirst(position + 1).filter { $0.pinID.isEmpty }
+        case .unload: return scope.filter { $0 !== anchor && canUnload($0) }
+        case .duplicates:
+            var result = Set<NSNumber>()
+            // The same URL in two website data stores can be different pages.
+            for group in Dictionary(grouping: scope, by: \.container).values {
+                let pages = group.filter { $0.page != nil && !SummitCore.isSyncAuthorization($0.address) }
+                let fixed = pages.map { tab in
+                    NSNumber(value: tab === active || !tab.pinID.isEmpty || !layout.tiles(tab.number).isEmpty
+                             || (!tab.unloaded && !canUnload(tab)))
+                }
+                result.formUnion(SummitTabLayout.duplicateTabs(pages.numbers, addresses: pages.map(\.address),
+                                                              fixed: fixed, recent: cards.recent.map { NSNumber(value: $0) }))
+            }
+            return scope.filter { result.contains(NSNumber(value: $0.number)) }
+        }
+    }
+
+    func askForBatch(_ action: TabBatch.Action, at anchor: Tab) {
+        let targets = batchTargets(action, at: anchor)
+        if !targets.isEmpty { pendingBatch = TabBatch(action, anchor, targets) }
+        else {
+            panel = nil
+            notice = action == .duplicates ? "No duplicate tabs can be closed." : "No eligible tabs in this space."
+        }
+    }
+
+    func applyBatch(_ batch: TabBatch) async {
+        var protected = Set<Tab>()
+        if batch.action == .unload || batch.action == .duplicates {
+            for target in batch.targets {
+                if await target.tab.hasActivePlayback() { protected.insert(target.tab) }
+            }
+        }
+        let current = Set(batchTargets(batch.action, at: batch.anchor))
+        let targets = batch.targets.compactMap { target -> Tab? in
+            let tab = target.tab
+            guard current.contains(tab), !protected.contains(tab), tab.document == target.document,
+                  tab.address == target.address else { return nil }
+            return tab
+        }
+        guard !targets.isEmpty else { return }
+        if batch.action == .unload {
+            for tab in targets {
+                if let page = tab.page { tab.unload(page) }
+            }
+            objectWillChange.send()
+        } else {
+            if targets.contains(active) { select(batch.anchor) }
+            for tab in targets.reversed() { close(tab, saveAfter: false) }
+        }
+        save()
+    }
+
+    func bookmarkAllTabs() {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "'Tabs' yyyy-MM-dd HH:mm"
+        let name = formatter.string(from: Date())
+        let pages = tabs.filter { !$0.hidden }.compactMap(\.page).filter { !SummitCore.isSyncAuthorization($0.address) }
+        let count = core.bookmarkTabs(pages, folder: name)
+        if count > 0 { bookmarksChanged() }
+        panel = nil
+        notice = count == 0 ? "No regular tabs were bookmarked."
+            : "Saved \(count) of \(pages.count) regular tabs in Other Bookmarks › \(name)."
+    }
+}
+
+struct TabBatchMenu: View {
+    @ObservedObject var browser: Browser
+    @ObservedObject var tab: Tab
+
+    var body: some View {
+        Menu("Close Tabs") {
+            Button("Other Tabs…") { browser.askForBatch(.others, at: tab) }
+            Button(browser.verticalTabs ? "Tabs Above…" : "Tabs to the Left…") { browser.askForBatch(.left, at: tab) }
+            Button(browser.verticalTabs ? "Tabs Below…" : "Tabs to the Right…") { browser.askForBatch(.right, at: tab) }
+            Button("Duplicate Tabs…") { browser.askForBatch(.duplicates, at: tab) }
+        }
+        Button("Unload Other Tabs…") { browser.askForBatch(.unload, at: tab) }
+    }
+}
+
+struct TabBatchConfirmation: ViewModifier {
+    @ObservedObject var browser: Browser
+    let inTabs: Bool
+    func body(content: Content) -> some View {
+        let batch = browser.pendingBatch
+        let verb = batch?.action == .unload ? "Unload" : "Close"
+        let count = batch?.targets.count ?? 0
+        let title = "\(verb) \(count) \(batch?.anchor.hidden == true ? "private " : "")\(count == 1 ? "tab" : "tabs") in this space?"
+        content.confirmationDialog(title, isPresented: Binding(
+            get: { browser.pendingBatch != nil && (browser.panel == .tabs) == inTabs },
+            set: { if !$0 { browser.pendingBatch = nil } }), titleVisibility: .visible, presenting: batch) { request in
+            Button(verb, role: .destructive) { Task { await browser.applyBatch(request) } }
+        } message: { request in
+            Text("Unsaved changes and back history will be lost. " + request.targets.prefix(3).map(\.label).joined(separator: ", ")
+                 + (request.targets.count > 3 ? "…" : ""))
+        }
+    }
+}

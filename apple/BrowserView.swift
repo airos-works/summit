@@ -285,6 +285,9 @@ private struct Chrome: View {
         .buttonStyle(.borderless)
         .tint(tab.hidden ? .indigo : .accentColor)
         .modifier(UnloadConfirmation(browser: browser, inTabs: false))
+        #if os(macOS)
+        .modifier(TabBatchConfirmation(browser: browser, inTabs: false))
+        #endif
         .sheet(item: $offline) { OfflineReader(browser: browser, copy: $0) }
         .onChange(of: tab.number) { _, _ in
             text = browser.focusAddress ? core.display(tab.address) : ""
@@ -430,7 +433,7 @@ private struct Chrome: View {
     private var addressCommands: [SummitCommand] {
         #if os(macOS)
         guard !text.isEmpty else { return [] }
-        var available = ["vertical-tabs", "rename-tab", "tab-icon", "tidy-tabs", "new-tab", "duplicate-tab",
+        var available = ["vertical-tabs", "rename-tab", "tab-icon", "tidy-tabs", "new-tab",
                          "reload", "reader", "find", "show-bookmarks", "show-history", "downloads",
                          "show-reading-list", "media-controls", "zoom-in", "zoom-out", "actual-size"]
         available += ["preferences", "new-window", "new-private-window", "close-tab", "focus-address", "scroll-top", "scroll-bottom"]
@@ -438,7 +441,7 @@ private struct Chrome: View {
         if let page = tab.page, !SummitCore.isSyncAuthorization(page.address) {
             if !tab.loading && tab.failure == nil { available += ["find-selection", "jump-to-selection", "find-replace"] }
             if tab.canExport { available += ["save-page", "save-pdf"] }
-            available += ["share", "email-page"]
+            available += ["share", "email-page", "duplicate-tab"]
             available += ["print", "add-reading-list", "copy-address", "copy-clean-link", "copy-markdown"]
             if !core.bookmarked(page.address) { available.append("bookmark") }
             if !tab.reader && !tab.loading && tab.failure == nil { available.append("copy-highlight-link") }
@@ -451,7 +454,8 @@ private struct Chrome: View {
         if !browser.paneTabs.isEmpty { available += ["next-pane", "previous-pane"] }
         if !browser.layout.undoName.isEmpty { available.append("undo-tabs") }
         if !browser.layout.redoName.isEmpty { available.append("redo-tabs") }
-        if !tab.hidden { available += ["extensions", "device-tabs", "reopen-closed-tab"] }
+        if !tab.hidden { available += ["extensions", "device-tabs"] }
+        if !tab.hidden && browser.canReopen { available.append("reopen-closed-tab") }
         return core.commands(text, available: available, page: tab.page != nil, privateMode: tab.hidden)
         #else
         return []
@@ -510,7 +514,7 @@ private struct Chrome: View {
         case "next-tab", "previous-tab": browser.cycle(command.identifier == "next-tab" ? 1 : -1)
         case "undo-tabs", "redo-tabs": browser.restoreLayout(redo: command.identifier == "redo-tabs")
         case "new-tab": browser.newBlankTab(hidden: tab.hidden)
-        case "duplicate-tab": browser.newTab(hidden: tab.hidden, source: tab).open(tab.address)
+        case "duplicate-tab": browser.duplicate(tab)
         case "reopen-closed-tab": browser.reopen()
         case "reload": tab.reload()
         case "find": browser.finding = true
@@ -579,6 +583,7 @@ private struct Chrome: View {
             Button("New Tab", systemImage: "plus") { browser.newBlankTab() }
             Button("New Private Tab", systemImage: "theatermasks") { browser.newBlankTab(hidden: true) }
             Button("Reopen Closed Tab", systemImage: "arrow.uturn.backward") { browser.reopen() }
+                .disabled(!browser.canReopen)
             Divider()
             if let page = tab.page {
                 if !SummitCore.isSyncAuthorization(page.address) {
@@ -821,6 +826,16 @@ struct TabActions: View {
     @ObservedObject var item: Tab
 
     var body: some View {
+        #if os(macOS)
+        Button("New Tab") { browser.newBlankTab(hidden: item.hidden) }
+        if let page = item.page, !SummitCore.isSyncAuthorization(page.address) {
+            Button(item.loading ? "Stop Loading" : "Reload Tab") {
+                if item.unloaded { item.activate() } else { item.reload() }
+            }
+            Button("Copy Address") { browser.copyLink(.address, from: item) }
+        }
+        Divider()
+        #endif
         TabGroupMenu(browser: browser, tab: item)
         #if os(macOS)
         if item.hidden == browser.active.hidden {
@@ -844,13 +859,26 @@ struct TabActions: View {
                 }
             }
             Button("Duplicate Tab", systemImage: "plus.square.on.square") {
-                browser.newTab(hidden: item.hidden, source: item).open(page.address)
+                browser.duplicate(item)
             }
         }
         if browser.canUnload(item) {
             Button("Unload Tab…", systemImage: "moon") { browser.unloading = item }
         }
         Button("Close Tab", systemImage: "xmark", role: .destructive) { browser.close(item) }
+        #if os(macOS)
+        TabBatchMenu(browser: browser, tab: item)
+        Button("Reopen Closed Tab") { browser.reopen() }.disabled(!browser.canReopen || item.hidden)
+        Divider()
+        if !item.hidden { Button("Bookmark All Tabs") { browser.bookmarkAllTabs() } }
+        if item.hidden == browser.active.hidden {
+            Menu("Sort and Tidy") {
+                Button("Sort by Website") { browser.sortTabs(byTitle: false) }
+                Button("Sort by Title") { browser.sortTabs(byTitle: true) }
+                Button("Tidy Tabs") { browser.panel = nil; Task { await browser.tidy() } }
+            }
+        }
+        #endif
     }
 }
 
@@ -1016,6 +1044,9 @@ private struct LibraryPanel: View {
                 case .bookmarks: BookmarkLibrary(browser: browser)
                 case .spaces: SpacePanel(browser: browser)
                 case .tabs: tabs.modifier(UnloadConfirmation(browser: browser, inTabs: true))
+                    #if os(macOS)
+                    .modifier(TabBatchConfirmation(browser: browser, inTabs: true))
+                    #endif
                 case .sync: SyncSettings(browser: browser)
                 case .savedDetails: SavedDetailsPanel(browser: browser)
                 case .settings: settings
@@ -1291,6 +1322,7 @@ struct BrowserCommands: Commands {
             Button("New Private Tab") { browser?.newBlankTab(hidden: true) }.keyboardShortcut("n", modifiers: [.command, .shift])
             #endif
             Button("Reopen Closed Tab") { browser?.reopen() }.keyboardShortcut("t", modifiers: [.command, .shift])
+                .disabled(browser?.canReopen != true)
             Button("Close Tab") { if let browser { browser.close(browser.active) } }.keyboardShortcut("w")
         }
         #if os(macOS)
@@ -1313,6 +1345,7 @@ struct BrowserCommands: Commands {
             if let browser {
                 Button("Manage Tabs…") { browser.panel = .tabs }
                 Button("Show Tab Details") { browser.cards.show(browser.active) }
+                TabBatchMenu(browser: browser, tab: browser.active)
                 Menu("Select Tab") {
                     ForEach(1...9, id: \.self) { number in
                         Button(number == 9 ? "Last Tab" : "Tab \(number)") { browser.selectNumber(number) }

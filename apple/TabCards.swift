@@ -8,7 +8,7 @@ import WebKit
 final class TabCards: ObservableObject {
     @Published private(set) var detail: Int64?
     @Published private(set) var switcher = false
-    private var recent: [Int64] = []
+    private(set) var recent: [Int64] = []
     private var pendingDetail: Task<Void, Never>?
     private var pendingSwitcher: Task<Void, Never>?
     private var pictures: [UUID: (NSImage, Int)] = [:]

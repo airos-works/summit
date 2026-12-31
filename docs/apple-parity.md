@@ -31,17 +31,24 @@ companion files. See [the desktop interface](browser-ui.md),
 ### Tab context menu
 
 The reference for a right-click is `BrowserWindow::ShowTabMenu`.
-On Mac see `TabActions`, `TabGroupMenu`, `MoveTabActions` and `TilingMenu`.
+On Mac see `TabActions`, `TabBatchMenu`, `TabGroupMenu`, `MoveTabActions` and `TilingMenu`.
 Check the menu on a background tab as well as the selected one. The page
 affected should be the one under the pointer.
 
 | air/OS action | Mac status |
 | --- | --- |
-| Duplicate, pin, favorite, rename, icon and tab details | Available on eligible tabs. Check duplicate ordering and history, pin reset and updating a pin to the current page. |
+| Duplicate, pin, favorite, rename, icon and tab details | Duplicate opens the address beside the original tab or split, with the same space, container and privacy mode. It starts a new back history. Check pin reset and updating a pin to the current page. |
 | Group, move between windows and tile | Available. Moving an arbitrary tab between spaces, temporary containers and reopening in another container need comparison. |
-| Reload, copy, send to device, sort, tidy and reopen closed | Related controls appear elsewhere. Check individual and multiple selection in the tab menu. |
-| Unload and close | Single tab actions are available. Missing bulk actions include unloading others, closing to either side, closing duplicates and bookmarking all tabs. |
+| Reload, copy, send to device, sort, tidy and reopen closed | Reload and Copy Address target the clicked tab. Sort by Website, Sort by Title and Tidy Tabs apply to the active space and browsing mode. Reopen Closed Tab keeps up to 20 regular pages. Compare multiple selection and send to device. |
+| Unload and close | **Tabs → Close Tabs** and the tab menu offer other tabs, either side and duplicates. Vertical tabs use Above and Below. **Unload Other Tabs** skips visible panes. Mac asks for confirmation. Reopening a whole set with one undo remains open. |
 | This Site and media commands | Compare site-wide mute, forgetting a site, tab mute, the active player, and page-specific playback controls. |
+
+Bulk close and unload stay in the clicked tab's space and privacy mode.
+Side and other-tab closes keep pins. Duplicate cleanup uses the shared
+URL rules separately in each container and keeps pins, tiled pages and the
+selected tab. Both duplicate cleanup and unloading check WebKit playback,
+camera and microphone state. Check screen capture separately. A changed
+document or a newly opened tab is excluded when confirming the action.
 
 ## Bookmarks
 
@@ -54,6 +61,7 @@ per level, including the top level where air/OS limits Other Bookmarks to 60.
 | --- | --- |
 | Bar and sidebar | Toggle **View → Bookmarks Bar** with ⇧⌘B. Resize until the overflow menu appears. Switch to vertical tabs and collapse the sidebar. Check another window and quit and reopen to check persistence. |
 | Adding and editing | ⌘D saves in Other Bookmarks. ⇧⌘D adds to the bar. The star lists the saved folder and offers editing and moving. Search with ⌘B by title, address, tag, keyword or description. Try a tag containing a comma in quotes. |
+| Bookmark All Tabs | Save regular pages from all spaces in the current window in a dated folder under Other Bookmarks. Duplicate addresses get separate entries. Existing bookmarks stay in place. Private tabs and Sync authorization URLs are excluded. |
 | Moving and deleting | Drag the handle beside a row to a folder's center or to the line above or below another item. A folder cannot move into itself. The options menu also offers moves. Delete a populated folder, confirm and choose **Undo Delete** before changing bookmarks again. Undo lasts only in memory and a bookmark sync change clears it. |
 | Folder menus | Try a nested folder and an imported Firefox Places search. **Open All in Tabs** opens up to 50 direct web pages in order. The first becomes active. Check the privacy mode and container of the new tabs. |
 
