@@ -52,7 +52,9 @@ int main(int argc, char** argv)
     auto surface = eglCreatePbufferSurface(display, config, size);
     auto context = eglCreateContext(display, config, EGL_NO_CONTEXT, attributes);
     CHECK(eglMakeCurrent(display, surface, surface, context));
-    printf("Renderer %s\n", glGetString(GL_RENDERER));
+    auto* renderer = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
+    CHECK(renderer);
+    printf("Renderer %s\n", renderer);
 
     int32_t full[] = { 0, 0, w, h };
     int32_t partial[] = { 13, 4, 59, 71, 128, 130, 12, 19, w - 7, h - 13, 7, 13 };
@@ -106,6 +108,8 @@ int main(int argc, char** argv)
         CHECK(clone >= 0);
         auto* pixels = static_cast<const uint32_t*>(bits);
         auto& frame = *static_cast<PinnedFrameHaiku*>(target.handle);
+        // RADV keeps the ordinary merging policy for separated damage.
+        CHECK(frame.keepSparse == (strstr(renderer, "Iris") != nullptr));
         CHECK(PinnedFrameHaiku::copy(target.handle, 0, invalid, 1) < 0);
         for (int i = 0; i < 27; ++i) {
             glClearColor((i + 1) / 255.f, 0, .5, 1);

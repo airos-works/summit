@@ -1,0 +1,17 @@
+engine,profile,workload,mode,view_px,elapsed_ms,readback_ms,readback_mpx,server_cpu_ms,ui_cpu_ms,web_cpu_ms,presents,marker_changes,samples,marker_errors,background_errors,verified_imports
+radeon,separate,split,enabled,1962x938,8000.2,0.43,0.64,343.79,596.16,425.40,155,154,1623,0,0,0
+main-af4184598,separate,split,control,1962x938,8001.6,0.4533,0.64,340.48,626.11,427.90,155,154,1623,0,0,0
+main-af4184598,separate,scroll,control,1962x938,8001.3,0.5634,1.84,619.84,836.86,1403.24,482,120,1629,0,0,0
+radeon,separate,scroll,enabled,1962x938,8004.6,0.4366,1.84,522.06,840.78,1201.01,482,120,1627,0,0,2
+radeon,separate,video,enabled,1962x938,8003.4,0.4334,1.84,303.17,674.52,1038.21,240,240,1629,0,0,2
+main-af4184598,separate,video,control,1962x938,8005.2,0.5399,1.84,363.53,661.64,1130.81,240,240,1625,0,0,0
+main-af4184598,separate,sparse,control,1962x938,8002.2,0.3267,0.05,343.84,624.58,371.49,155,154,1614,0,0,0
+radeon,separate,sparse,enabled,1962x938,8001.4,0.3567,0.05,329.55,607.45,373.08,155,154,1624,0,0,0
+main-af4184598,separate,split,control,1962x938,8003.1,0.46,0.64,337.09,609.93,437.87,154,154,1620,0,0,0
+radeon,separate,split,enabled,1962x938,8005.1,0.4233,0.64,345.57,629.34,418.81,155,154,1622,0,0,0
+radeon,separate,scroll,enabled,1962x938,8000.0,0.4333,1.84,482.99,815.99,1156.65,481,120,1635,0,0,2
+main-af4184598,separate,scroll,control,1962x938,8002.5,0.53,1.84,631.81,810.51,1325.23,482,120,1636,0,0,0
+main-af4184598,separate,video,control,1962x938,8003.4,0.5467,1.84,396.98,626.40,1125.90,241,240,1630,0,0,0
+radeon,separate,video,enabled,1962x938,8005.4,0.4134,1.84,359.88,692.74,998.80,241,239,1630,0,0,2
+radeon,separate,sparse,enabled,1962x938,8005.9,0.37,0.05,333.45,656.77,378.07,155,154,1622,0,0,0
+main-af4184598,separate,sparse,control,1962x938,8005.2,0.3667,0.05,347.83,624.92,378.42,155,154,1622,0,0,0

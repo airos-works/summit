@@ -1,0 +1,9 @@
+workload,pair,mode,view_px,readback_ms,presents,elapsed_ms,post_run_samples,marker_changes,marker_errors,background_errors
+scroll,1,ordinary,1072x652,5.4793,454,8043.8,18,8,0,0
+scroll,1,shared,1072x652,2.506,471,8042.0,18,10,0,0
+video,1,ordinary,1072x652,6.6569,229,8001.2,18,8,0,0
+video,1,shared,1072x652,3.3908,225,8023.1,18,12,0,0
+video,2,shared,1072x652,3.4005,225,8049.5,18,9,0,0
+video,2,ordinary,1072x652,7.6105,218,8050.7,18,9,0,0
+scroll,2,shared,1072x652,2.72,451,8041.7,18,8,0,0
+scroll,2,ordinary,1072x652,6.3301,436,8006.8,18,13,0,0

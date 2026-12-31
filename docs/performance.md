@@ -1,9 +1,83 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 1 January 2027 — Shared GPU frames on the Framework Desktop
+
+The Radeon 8060S can use the [shared GPU frame path](hidpi.md#shared-gpu-frames-on-iris-xe-and-radeon-8060s)
+on composited air/OS. Zink on RADV GFX1151 keeps the usual merging and
+row widening for damage. In a preliminary test, forcing two narrow reads
+on this driver took 0.64 ms against 0.48 ms for one wider read. Summit
+still sends the original damage to the UI.
+
+The [per-run measurements](radeon-8060s-shared-frames-2027-01-01.csv)
+compare the WebKit library from Summit `af4184598` with the same engine
+rebuilt with Radeon support. The browser and WebProcesses loaded private
+libraries checked by path and hash. The desktop ran air/OS 5104 with
+Vulkan at 60 Hz and 175% scale. Summit drew 1962 × 938 device pixels.
+
+Mean readback time in milliseconds per frame
+
+| Workload | Main | With Radeon support |
+| --- | ---: | ---: |
+| Scripted scrolling | 0.547 | 0.435 |
+| 720p VP8 | 0.543 | 0.423 |
+| One small update | 0.347 | 0.363 |
+| Two separated updates | 0.457 | 0.427 |
+
+Each launch used a separate profile with the same cached lists and
+dictionaries and no saved session. Workloads matched the X12 tests below.
+Each ran twice per library, reversing order in the second pair. After six
+seconds of warmup, the probe sampled the published display buffer for
+eight seconds. The table averages the last three two-second pixel reports
+per run, weighted by frames within each run, then averages the two runs.
+
+Readback took 20% less time for scrolling and 22% less for video.
+Presentation rates stayed near 60 and 30 frames per second respectively.
+During scrolling, app_server CPU time fell from 626 to 503 ms and
+WebProcess CPU time from 1364 to 1179 ms per eight seconds. During
+video, those times fell from 380 to 332 ms and 1128 to 1019 ms, while
+the browser used 684 ms, up from 644 ms. With just two runs per case,
+the small differences on partial updates are inconclusive.
+
+Only scrolling and video triggered imports. Both buffers verified their
+first GPU write in every such run. The one- and two-patch pages stayed
+on ordinary reads into shared memory. These measurements cover readback
+and CPU time. They do not establish lower input latency or power use.
+
+Across 26,011 samples the marker and background matched the expected
+colors. Separate checks covered 14 resizes, switching tabs, minimizing,
+restoring and disabling shared targets. Both engines stopped presenting
+when fully covered and resumed when uncovered. The driver test passed
+108 frames including checks for damage, buffer lifetime and fallback.
+
+### Raspberry Pi 4 check
+
+The ARM64 build already uses Mesa's V3D shared targets. The x86_64
+changes leave this path unchanged. With `__x86_64__` undefined, the
+patched AcceleratedSurface.cpp matched the source from `fe322ee`
+apart from whitespace.
+
+The [Pi runs](rpi4-shared-frames-2027-01-01.csv) used the air/OS
+ARM64 release of Summit `fe322ee` (20261231.0011) on air/OS 4629.
+The private browser and web process both loaded the matching WebKit.
+Mesa came from the board’s non-packaged libraries. The view was
+1072 × 652 device pixels at 200% scale on a 1080 × 1080 display.
+The reference strip was moved into the visible part of the page.
+
+| Mean readback time per frame | `SUMMIT_SHARED_TARGETS=0` | Default V3D |
+| --- | ---: | ---: |
+| Scripted scrolling | 5.90 ms | 2.61 ms |
+| 720p VP8 | 7.13 ms | 3.40 ms |
+
+The two pairs per workload reversed order and used the same timing
+and averaging method as on the Radeon. Reading the display on the Pi
+affected throughput, so the probe checked the moving marker and the
+reference color immediately after each timed interval. All 144 samples
+matched. The comparison measures the benefit of the existing Pi path.
+
 ## 1 January 2027 — Shared GPU frames on the X12
 
 Summit can now let Iris write into the bitmap that the UI reads on a
-composited air/OS desktop. See [Shared GPU frames](hidpi.md#shared-gpu-frames-on-iris-xe)
+composited air/OS desktop. See [Shared GPU frames](hidpi.md#shared-gpu-frames-on-iris-xe-and-radeon-8060s)
 for the driver check, memory limits and fallback. WebKit still does
 page composition. The UI gives changed regions to app_server as before.
 

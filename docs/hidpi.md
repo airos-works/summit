@@ -117,20 +117,24 @@ The MCP server's `graphics` tool says which case a page is in:
 `compositedDesktop` for the view, `displayRefreshMs` and
 `frameStartsAfterScan` for the page's process.
 
-### Shared GPU frames on Iris Xe
+### Shared GPU frames on Iris Xe and Radeon 8060S
 
 On composited air/OS x86_64, Summit can let Mesa write into the same
 pages that the UI maps as a bitmap. This applies to unmirrored GL
 TextureMapper targets on the X12's Iris Xe (TGL GT2 with the native
-Iris driver). The area starts at offset zero, with one
-BGRA word per device pixel. The view continues to draw at display
+Iris driver) and the Framework Desktop's Radeon 8060S (Zink on RADV
+GFX1151). The area starts at offset zero with one BGRA word per
+device pixel. The view continues to draw at display
 density. For large one-to-one draws, app_server can use its Vulkan
 bitmap copy into the window. The compositor still controls placement,
 clipping and display.
 
 Each target tracks what has changed since it last supplied a bitmap.
-Iris reads widely separated rectangles separately to avoid transferring
-the pixels between them. The window still gets the original damage.
+Iris reads widely separated rectangles individually to avoid transferring
+the pixels between them. On RADV, waiting for a second read can cost
+more than copying the intervening pixels. Summit keeps the existing
+rectangle merging and row widening rules there. The window still gets
+the original damage on both drivers.
 
 The first eleven large updates use client memory. On the twelfth,
 Mesa gets a pixel pack buffer backed by the shared area. An update
@@ -154,9 +158,15 @@ prove the GPU wrote into it.
 
 For a driver check, run `python3 tools/test-engine-pinned-frames.py > pin.cpp`
 and compile for air/OS x86_64 with C++17, Mesa headers and
-`-lEGL -lGLESv2`. Run with the same EGL vendor manifest as Summit
-(`__EGL_VENDOR_LIBRARY_FILENAMES=/boot/system/data/Summit/i915-egl.json`).
-On another renderer, use `--expect-unsupported` to test the guard.
+`-lEGL -lGLESv2`. Set `__EGL_VENDOR_LIBRARY_FILENAMES` to the manifest
+Summit uses on the machine.
+
+| Driver | Manifest |
+| --- | --- |
+| Iris | `/boot/system/data/Summit/i915-egl.json` |
+| Zink on RADV | `/boot/system/lib/summit-webkit/mesa/egl_vendor.d/50_mesa.json` |
+
+On an unsupported renderer, use `--expect-unsupported` to test the guard.
 Open [the damage fixture](../tools/bench/pages/shared-frame-damage.html)
 to check scrolling followed by two synchronized patches in the browser.
 
