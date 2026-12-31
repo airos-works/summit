@@ -16,6 +16,7 @@ const player = () => ({
     currentTime: 15, duration: 120, seekable: { length: 1, start: () => 3, end: () => 115 },
     play() { this.paused = false; return Promise.resolve(); },
     pause() { this.paused = true; },
+    addEventListener() {},
 });
 
 assert.equal(state().volume, undefined);
@@ -81,3 +82,22 @@ media.push(player());
 assert.equal(state('forward').time, 25, 'prefer audible playback over a muted video');
 assert.equal(video.currentTime, 3);
 assert.equal(state().pipAvailable, false, 'the selected audio player has no video controls');
+
+// At the first frame WebKit can still report an empty played range. Pause
+// must keep this player available to the next command without selecting an
+// unrelated preload or keeping the next resource on that element active.
+media.length = 0;
+const events = new EventTarget();
+const firstFrame = { ...player(), currentTime: 0, played: { length: 0 },
+    addEventListener: events.addEventListener.bind(events), currentSrc: 'blob:clip' };
+media.push({ ...player(), paused: true, played: { length: 0 } }, firstFrame);
+assert.equal(state('pause').paused, true);
+assert.equal(state('seek', 4000).time, 48, 'keep a paused first frame without a played range');
+assert.equal(state('play').paused, false);
+assert.equal(state('pause').paused, true);
+firstFrame.currentSrc = 'blob:another';
+assert.equal(state().volume, undefined, 'a different preload is not the paused clip');
+firstFrame.paused = false;
+assert.equal(state('pause').paused, true);
+events.dispatchEvent(new Event('emptied'));
+assert.equal(state().volume, undefined, 'reset even on reload of the same resource');

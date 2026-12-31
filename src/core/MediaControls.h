@@ -10,14 +10,25 @@ inline constexpr char kMediaControls[] = R"JS(((command, value, artwork) => {
   const media = Array.from(document.querySelectorAll('video, audio'));
   const active = media.filter(e => !e.ended && !e.error && e.readyState > 0);
   const element = active.find(e => !e.paused && !e.muted && e.volume > 0)
-    || active.find(e => !e.paused) || active.find(e => e.played.length);
+    || active.find(e => !e.paused)
+    || active.find(e => Object.hasOwn(e, 'summitPausedSource') && e.summitPausedSource === e.currentSrc)
+    || active.find(e => e.played.length);
   const result = { title: String(meta?.title || '').slice(0, 300), artist: String(meta?.artist || '').slice(0, 300),
     session: !!meta, video: media.filter(e => e.localName === 'video' && e.readyState > 0 && !e.disablePictureInPicture).length === 1 };
   if (element) {
     const e = element, duration = e.duration, ranges = e.seekable;
     const seekable = Number.isFinite(duration) && duration > 0 && ranges.length > 0;
     if (command === 'play') e.play().catch(() => {});
-    if (command === 'pause') e.pause();
+    if (command === 'pause') {
+      // A pause at the first frame can leave played empty. Remember the
+      // exact element in this isolated world until its resource is reset.
+      if (!e.paused) {
+        if (!Object.hasOwn(e, 'summitPausedSource'))
+          e.addEventListener('emptied', () => { delete e.summitPausedSource; }, { once: true });
+        e.summitPausedSource = e.currentSrc;
+      }
+      e.pause();
+    }
     if (command === 'mute') e.muted = true;
     if (command === 'unmute') e.muted = false;
     // Picture in Picture applies to the same player as the timeline. Never
