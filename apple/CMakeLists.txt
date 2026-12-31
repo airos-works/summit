@@ -55,7 +55,7 @@ list(APPEND resources
     ../resources/reader/NOTICE-Readability)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
-    list(APPEND interface PageEditing.swift PageExport.swift)
+    list(APPEND interface PageEditing.swift PageExport.swift WindowChrome.swift)
 endif()
 set_source_files_properties(${resources} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
 add_executable(SummitBrowser MACOSX_BUNDLE ../src/ui/PageScripts.cpp SummitFilters.mm SummitFetch.mm SummitCore.mm SummitCore.h SummitTabLayout.mm SummitTabLayout.h SummitApp.swift ${interface} ${resources})

@@ -1252,6 +1252,8 @@ static cloud::ReadField Fields(NSDictionary<NSString *, NSString *> *values)
             pages[index].container = index < window.containers.size() ? window.containers[index] : 0;
         }
         auto snapshot = [[SummitWindow alloc] initWithTabs:pages selected:window.selected];
+        snapshot.compact = window.compact;
+        snapshot.focus = window.focus;
         std::vector<int64_t> ids;
         for (NSNumber *number in snapshot.numbers) ids.push_back(number.longLongValue);
         [snapshot.layout model].Load(window, ids);
@@ -1266,6 +1268,8 @@ static cloud::ReadField Fields(NSDictionary<NSString *, NSString *> *values)
     _syncTabs.clear();
     for (SummitWindow *snapshot in windows) {
         WindowSession window;
+        window.compact = snapshot.compact;
+        window.focus = snapshot.focus;
         // Session format places pinned tabs before ordinary ones. Preserve
         // the selection while reordering and keep only one tab per pin.
         std::vector<int64_t> ids;
@@ -1473,6 +1477,8 @@ static cloud::ReadField Fields(NSDictionary<NSString *, NSString *> *values)
 - (BOOL)addressInSidebar { return _profile.addressInSidebar; }
 - (void)setAddressInSidebar:(BOOL)value { _profile.addressInSidebar = value; [self save]; }
 - (BOOL)verticalTabs { return _profile.verticalTabs; }
+- (BOOL)compactMode { return _profile.compactMode; }
+- (void)setCompactMode:(BOOL)value { _profile.compactMode = value; [self save]; }
 - (void)setVerticalTabs:(BOOL)value { _profile.verticalTabs = value; [self save]; }
 - (BOOL)verticalTabsCollapsed { return _profile.verticalTabsCollapsed; }
 - (void)setVerticalTabsCollapsed:(BOOL)value { _profile.verticalTabsCollapsed = value; [self save]; }

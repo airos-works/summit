@@ -17,6 +17,7 @@ int main()
             core.switcherCards = NO;
             core.recentTabOrder = YES;
             core.verticalTabs = YES;
+            core.compactMode = YES;
             core.verticalTabsWidth = 228;
             core.verticalTabsCollapsed = YES;
             auto tabs = [NSMutableArray<SummitPage *> array];
@@ -29,6 +30,9 @@ int main()
             tabs[1].tabName = @"  Ideas  ";
             tabs[1].tabIcon = @"🍎";
             auto snapshot = [[SummitWindow alloc] initWithTabs:tabs selected:1];
+            snapshot.focus = YES;
+            auto secondWindow = [[SummitWindow alloc] initWithTabs:@[tabs.firstObject] selected:0];
+            secondWindow.compact = YES;
             auto layout = snapshot.layout;
             // The nearest edge is measured relative to the size of the page.
             // On a wide page the left edge can win even when the top is closer in points.
@@ -72,7 +76,7 @@ int main()
             CHECK([layout tile:ids arrangement:@"grid"]);
             [layout follow:ids[1].longLongValue];
             [layout resize:ids[0].longLongValue splitter:-1 position:260 size:CGSizeMake(1000, 750)];
-            [core saveWindows:@[snapshot]];
+            [core saveWindows:@[snapshot, secondWindow]];
             CHECK(![core flush].length);
         }
         @autoreleasepool {
@@ -80,6 +84,9 @@ int main()
             CHECK(!core.hoverCards && !core.switcherCards && core.recentTabOrder);
             CHECK(core.verticalTabs && core.verticalTabsCollapsed && core.verticalTabsWidth == 228);
             auto restored = core.windows.firstObject;
+            CHECK(core.compactMode && core.windows.count == 2);
+            CHECK(restored.focus && !restored.compact);
+            CHECK(!core.windows.lastObject.focus && core.windows.lastObject.compact);
             auto ids = restored.numbers;
             CHECK(ids.count == 4 && restored.selected == 1);
             CHECK([restored.tabs[1].tabName isEqual:@"Ideas"] && [restored.tabs[1].tabIcon isEqual:@"🍎"]);

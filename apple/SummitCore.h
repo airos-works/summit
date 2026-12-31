@@ -65,6 +65,8 @@ typedef NS_ENUM(NSInteger, SummitEditAction) {
 @end
 
 @interface SummitWindow : NSObject
+@property(nonatomic) BOOL compact;
+@property(nonatomic) BOOL focus;
 @property(nonatomic, readonly) SummitTabLayout *layout;
 @property(nonatomic, readonly) NSArray<NSNumber *> *numbers;
 @property(nonatomic, readonly) NSArray<SummitPage *> *tabs;
@@ -183,6 +185,7 @@ typedef NS_ENUM(NSInteger, SummitEditAction) {
 - (void)pickCommand:(NSString *)identifier typed:(NSString *)typed;
 + (NSArray<NSNumber *> *)openTabs:(NSArray<SummitPage *> *)pages matching:(NSString *)typed;
 @property(nonatomic) BOOL verticalTabs;
+@property(nonatomic) BOOL compactMode;
 @property(nonatomic) BOOL verticalTabsCollapsed;
 @property(nonatomic) NSInteger verticalTabsWidth;
 @property(nonatomic) BOOL restoreSession;

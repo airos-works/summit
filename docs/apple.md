@@ -176,6 +176,13 @@ for a grid. Drag a divider to resize the panes. Switch panes with
 previous tab or separate a layout. Drag a tab over a page to preview a
 split. The nearest edge is measured relative to the pane's size.
 
+**View → Compact Mode** (⇧⌥⌘S) hides the toolbar and tabs. Rest the
+pointer just below the title bar or against the left edge to reveal them.
+**Focus Mode** (⇧⌘F) keeps the vertical sidebar hidden. Use ⌘L to
+bring back the address field, even when it normally lives in the sidebar.
+New windows follow the last Compact Mode choice in a regular window.
+Restored windows remember both settings individually.
+
 Choose **Window → Move Tab to New Window** or pick an open window
 under **Move Tab to Window**. To combine windows, select **Merge All
 Windows**. Each participating window must be showing the same browsing

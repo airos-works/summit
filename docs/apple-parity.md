@@ -15,6 +15,7 @@ companion files. See [the desktop interface](browser-ui.md),
 | air/OS behavior | Mac implementation | Remaining checks or differences |
 | --- | --- | --- |
 | Horizontal and vertical strips | **View → Vertical Tabs** (⌘⌥V). Drag the sidebar divider or use **Collapse Sidebar** (⌘⌥B). Settings can put the address field in the expanded sidebar. | Check pointer resizing, keyboard focus, narrow windows and multiple displays. Compare hover expansion, icon and badge behavior. |
+| Compact and Focus modes | **View → Compact Mode** (⇧⌥⌘S) reveals the top and side separately. **Focus Mode** (⇧⌘F) keeps the sidebar hidden. ⌘L follows the address field. Both modes persist in each restored window. | macOS keeps its title bar and system menu. Compare pointer behavior across displays, keyboard pane cycling and notices for background tabs. |
 | Tab selection | Control-Tab and Control-Shift-Tab cycle through shown tabs. ⌘1 to ⌘8 select by number and ⌘9 selects the last. Search in the address field to switch to an open tab. | Check shortcut dispatch while typing in a web page. |
 | Tab cards | Hover or choose **Show Tab Details**. Hold Control-Tab for a switcher with optional most-recently-used order. In-memory previews exclude private and visible pages. | Compare memory and shared-process indicators. Mute applies to a supported media player. Verify pointer transitions between tabs and cards, and keyboard focus. |
 | Names, icons and groups | Use **Tabs → Rename Tab and Change Icon** or **Add Tab to Group**. Group headers collapse, retain the selection, and offer color, name, nesting, sorting, ungroup and close actions. Drag a tab to a group header to add it. | Compare bulk selection, group movement by dragging, keyboard actions and close/reopen of whole groups. |
@@ -45,6 +46,10 @@ companion files. See [the desktop interface](browser-ui.md),
    and open it in a fresh tab. Check the selected passage, existing URL
    fragment and removal of tracking parameters. Compare Copy Address,
    Copy Clean Link and Copy as Markdown with tracking removal turned off.
+6. Enable Compact Mode with vertical tabs. Rest the pointer at the left
+   edge. Move away and try the top edge. Repeat with Focus Mode enabled.
+   Only the top should return. Use ⌘L, type a command, dismiss suggestions
+   and the address field with two Escapes, and press ⌘L again.
 
 `tests/WindowTabsTests.cpp` covers the layout model, invalid joins, missing
 tabs, space boundaries, removal of private metadata and undo with tabs
@@ -56,7 +61,10 @@ nested groups, selected tab, splitter position and follower assignment.
 The debug smoke test in `apple/Smoke.swift` uses local fixture pages on
 Mac and iPad. It reads the DOM of each page, checks that four attached
 web views occupy distinct rectangles, and checks the two resized frames
-after closing and separating pages. On Mac it sends mouse events directly
+after closing and separating pages. On Mac it sends movement events to
+the window's tracking view and checks cancellation, the two reveal edges,
+pane geometry and the address field's first responder. This leaves the
+system pointer alone. It also sends mouse events directly
 to the leader web view and checks that only the follower navigates. The
 switcher checks cover deferred selection, cancel, recency, background
 previews and clearing the cache. The window test moves a live document
@@ -68,7 +76,7 @@ gestures.
 ## Address field commands
 
 Of the 80 browser commands in `src/core/Commands.cpp` referenced by
-`src/ui/BrowserWindowCommands.cpp`, 53 have an address field entry and
+`src/ui/BrowserWindowCommands.cpp`, 55 have an address field entry and
 handler on Mac. This count includes Settings, whose title comes from a
 macro. It excludes settings subpages, calculations and quick-create
 addresses. It measures source coverage. Availability depends on the
@@ -79,13 +87,13 @@ Add to Reading List, Copy Clean Link, Copy Address, Copy as Markdown
 and Copy Link with Highlight. The tests check the sharing rules and the
 selection on a loaded document without overwriting the system clipboard.
 
-The remaining 27 command IDs fall into these groups. Some have related
+The remaining 25 command IDs fall into these groups. Some have related
 controls elsewhere. For example, Clear History already appears in
 Settings, but is missing from the address field.
 
 | Area | Missing from the address field |
 | --- | --- |
-| Windows and tabs | New Small Window, Open in Small Window, New Live Folder, Bookmarks Bar, Compact Mode, Focus Mode |
+| Windows and tabs | New Small Window, Open in Small Window, New Live Folder, Bookmarks Bar |
 | Privacy and routing | New Private Window with Tor, New Tor Connection for This Site, Lock Private Windows, Privacy Report, Clear History |
 | Page actions | Mute Site, Picture in Picture, Translate Page, Read Aloud, Page Tweaks |
 | Capture and development | Capture Visible Page, Capture Full Page, Capture Area, View Page Source, Developer Tools, Responsive Design Mode, Task Manager |
@@ -118,7 +126,7 @@ Settings, but is missing from the address field.
 
 | Area | Reference and scope |
 | --- | --- |
-| Browser chrome | Compare compact and focus modes, bookmarks bar, editable shortcuts, toolbar customization and page context actions with [the desktop interface](browser-ui.md) and [window behavior](browser-windows.md). |
+| Browser chrome | Compare bookmarks bar, editable shortcuts, toolbar customization and page context actions with [the desktop interface](browser-ui.md) and [window behavior](browser-windows.md). |
 | Navigation and pages | Check link rules, gestures, site search, reader, feeds, translation, page capture, page tweaks and selection tools against the corresponding `BrowserWindow*.cpp` handlers. |
 | Protection and identity | Compare site permissions, blocking exceptions, containers, saved sign-ins, [passkeys](webauthn-passkeys.md), [VPN](vpn.md) and Tor. Apple account setup and signed-device checks remain separate. |
 | Extensions and Sync | Compare the store and update lifecycle, permissions and supported APIs with [desktop extensions](extensions.md). Check real sync providers and recovery separately from the two-profile local test. |

@@ -249,6 +249,76 @@ extension Browser {
     }
 
     #if os(macOS)
+    private func checkChrome(pages: [Tab], original: [CGRect]) async throws {
+        func extent(_ frames: [CGRect]) -> CGRect { frames.reduce(CGRect.null) { $0.union($1) } }
+        func wait(_ label: String, _ matches: (CGRect) -> Bool) async throws {
+            var frame = CGRect.zero
+            for _ in 0..<100 {
+                frame = extent(pages.map { $0.view.convert($0.view.bounds, to: nil) })
+                if pages.allSatisfy({ $0.view.window != nil }), matches(frame) { return }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            print("Failed to lay out \(label) at \(frame), initial \(extent(original)), address \(focusAddress)")
+            throw CocoaError(.fileReadUnknown)
+        }
+        let initial = extent(original)
+        func tracker(_ parent: NSView) -> ChromePointer.TrackingView? {
+            if let view = parent as? ChromePointer.TrackingView { return view }
+            for child in parent.subviews {
+                if let found = tracker(child) { return found }
+            }
+            return nil
+        }
+        func move(_ x: CGFloat, _ y: CGFloat) throws {
+            guard let window = nativeWindow, let root = window.contentView, let view = tracker(root),
+                  view.bounds.width >= initial.width, view.bounds.height >= initial.height - 6,
+                  let event = NSEvent.mouseEvent(with: .mouseMoved,
+                      location: view.convert(CGPoint(x: x, y: y), to: nil), modifierFlags: [],
+                      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                      context: nil, eventNumber: 1, clickCount: 0, pressure: 0) else {
+                print("The chrome tracker does not cover the panes")
+                throw CocoaError(.fileReadUnknown)
+            }
+            view.mouseMoved(with: event)
+        }
+        compactMode = true
+        guard core.compactMode, !showTop, !showSide, edge(at: CGPoint(x: 2, y: 30)) == .side,
+              edge(at: CGPoint(x: 6, y: 6)) == nil else { throw CocoaError(.fileReadUnknown) }
+        try await wait("Compact Mode") { $0.width > initial.width + 100 }
+        try move(3, 80)
+        try move(60, 80)
+        try await Task.sleep(for: .milliseconds(220))
+        guard revealed.isEmpty else { throw CocoaError(.fileReadUnknown) }
+        try move(3, 80)
+        try await wait("left edge") { $0.width == initial.width && revealed.contains(.side) }
+        resetChrome()
+        try await wait("concealed sidebar") { $0.width > initial.width + 100 }
+        focusAddress = true
+        func acceptingInput() -> Bool {
+            guard let editor = nativeWindow?.firstResponder as? NSTextView else { return false }
+            return editor.isFieldEditor && editor.string == core.display(active.address)
+        }
+        try await wait("sidebar address") { $0.width == initial.width && acceptingInput() }
+        focusMode = true
+        guard !addressOnSide, !showSide, edge(at: CGPoint(x: 2, y: 30)) == nil,
+              edge(at: CGPoint(x: 30, y: 2)) == .top else { throw CocoaError(.fileReadUnknown) }
+        try await wait("Focus Mode") { $0.width > initial.width + 100 && abs($0.height - initial.height) < 6 }
+        try move(80, 3)
+        try await wait("top edge") { $0.height < initial.height - 20 && revealed.contains(.top) && !showSide }
+        resetChrome()
+        try await wait("concealed toolbar") { abs($0.height - initial.height) < 6 }
+        focusAddress = true
+        try await wait("top address") { $0.width > initial.width + 100 && $0.height < initial.height - 20 && acceptingInput() }
+        focusMode = false
+        guard compactMode, !showSide else { throw CocoaError(.fileReadUnknown) }
+        compactMode = false
+        try await wait("restored sidebar") { $0 == initial }
+        guard !core.compactMode, paneTabs == pages, pages.enumerated().allSatisfy({ index, page in
+            page.view.title == "Page \(index + 1)" && !page.view.isLoading
+        }) else { throw CocoaError(.fileReadUnknown) }
+        print("Compact and Focus modes resized four live panes and revealed the correct address field")
+    }
+
     private func checkWindowTransfers(port: UInt16) async throws {
         func waitFor(_ label: String, _ condition: () -> Bool) async throws {
             for _ in 0..<300 {
@@ -440,13 +510,30 @@ extension Browser {
         #if os(iOS)
         guard UIDevice.current.userInterfaceIdiom == .pad else { return }
         #else
-        core.addressInSidebar = true
         verticalTabs = true
         defer {
             core.addressInSidebar = false
             changeSidebar(collapsed: false)
             verticalTabs = false
         }
+        // The start page has no live web view to take first responder
+        // between repeated uses of Open Location.
+        focusMode = true
+        for _ in 0..<2 {
+            try await Task.sleep(for: .milliseconds(200))
+            focusAddress = true
+            for _ in 0..<50 {
+                if (nativeWindow?.firstResponder as? NSTextView)?.isFieldEditor == true { break }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            guard (nativeWindow?.firstResponder as? NSTextView)?.isFieldEditor == true else {
+                print("Open Location revealed the field but did not focus it on the start page")
+                throw CocoaError(.fileReadUnknown)
+            }
+            resetChrome()
+        }
+        focusMode = false
+        core.addressInSidebar = true
         #endif
         let start = active!
         let pages = (1...4).map { index in
@@ -509,6 +596,9 @@ extension Browser {
             frames.append(frame)
         }
         print("Four live WebKit panes: \(frames)")
+        #if os(macOS)
+        try await checkChrome(pages: pages, original: frames)
+        #endif
         selectPane(previous: false)
         guard active === pages.first else { throw CocoaError(.fileReadUnknown) }
         layout.follow(active.number)

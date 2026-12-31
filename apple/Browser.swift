@@ -208,6 +208,39 @@ final class Browser: NSObject, ObservableObject {
 
     #if os(macOS)
     let cards = TabCards()
+    @Published var compactMode = false {
+        didSet {
+            guard active != nil, oldValue != compactMode else { return }
+            if !privateWindow { core.compactMode = compactMode }
+            resetChrome()
+            save()
+        }
+    }
+    @Published var focusMode = false {
+        didSet {
+            guard active != nil, oldValue != focusMode else { return }
+            resetChrome()
+            save()
+        }
+    }
+    @Published var revealed = Set<ChromeEdge>()
+    var autoHide: Bool { compactMode || focusMode }
+    var addressOnSide: Bool {
+        verticalTabs && !focusMode && !core.verticalTabsCollapsed && core.addressInSidebar
+    }
+    var showTop: Bool { !autoHide || revealed.contains(.top) || (focusAddress && !addressOnSide) }
+    var showSide: Bool {
+        verticalTabs && !focusMode && (!compactMode || revealed.contains(.side) || (focusAddress && addressOnSide))
+    }
+    func resetChrome() {
+        focusAddress = false
+        revealed.removeAll()
+        cards.dismissDetail()
+        if let window = nativeWindow {
+            let page = active.existingView
+            window.makeFirstResponder(page?.window === window ? page : nil)
+        }
+    }
     @Published var pageEditor: PageEditor?
     weak var nativeWindow: NSWindow?
     var requestWindow: ((WindowRequest) -> Void)?
@@ -431,6 +464,10 @@ final class Browser: NSObject, ObservableObject {
         super.init()
         if !core.warning.isEmpty { notice = core.warning }
         let session = profile.attach(self, restore: restore && !hidden)
+        #if os(macOS)
+        compactMode = session?.compact ?? core.compactMode
+        focusMode = session?.focus ?? false
+        #endif
         savedDownloads = core.downloadNames().compactMap { name in
             let file = Self.downloadDirectory.appending(component: name)
             guard let info = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
@@ -641,8 +678,13 @@ final class Browser: NSObject, ObservableObject {
     fileprivate var snapshot: SummitWindow {
         let regular = tabs.filter { !$0.hidden && $0.page != nil }
         let index = regular.firstIndex { $0 === active } ?? 0
-        return SummitWindow(tabs: regular.compactMap(\.page), selected: UInt(index),
-                            numbers: regular.numbers, layout: layout)
+        let window = SummitWindow(tabs: regular.compactMap(\.page), selected: UInt(index),
+                                  numbers: regular.numbers, layout: layout)
+        #if os(macOS)
+        window.compact = compactMode
+        window.focus = focusMode
+        #endif
+        return window
     }
 
     func flush() {

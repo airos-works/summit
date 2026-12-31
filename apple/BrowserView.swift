@@ -153,22 +153,34 @@ private struct Chrome: View {
     @State private var offline: OfflinePage?
     @State private var savingOffline = false
     @FocusState private var editing: Bool
+    @State private var dismissedSuggestions = false
+    #if os(macOS)
+    @State private var pageOrigin = CGPoint.zero
+    #endif
     @FocusState private var finding: Bool
     @Environment(\.horizontalSizeClass) private var sizeClass
     private var compact: Bool { sizeClass == .compact }
     private var core: SummitCore { browser.core }
     private var sidebarAddress: Bool {
         #if os(macOS)
-        browser.verticalTabs && !core.verticalTabsCollapsed && core.addressInSidebar
+        browser.addressOnSide
         #else
         false
+        #endif
+    }
+
+    private var showTop: Bool {
+        #if os(macOS)
+        browser.showTop
+        #else
+        true
         #endif
     }
 
     var body: some View {
         HStack(spacing: 0) {
             #if os(macOS)
-            if browser.verticalTabs {
+            if browser.showSide {
                 VerticalTabs(browser: browser) {
                     if sidebarAddress {
                         HStack(spacing: 5) {
@@ -185,14 +197,40 @@ private struct Chrome: View {
             #endif
             toolbarAndPages
         }
+        #if os(macOS)
+        .coordinateSpace(name: "browserChrome")
+        .background {
+            if browser.autoHide { ChromePointer(browser: browser, pageOrigin: pageOrigin) }
+        }
+        #endif
     }
 
-    private var toolbarAndPages: some View {
+    private var pageArea: some View {
+        ZStack(alignment: .top) {
+            if !compact && !browser.paneTabs.isEmpty {
+                TileArea(browser: browser, offline: $offline)
+            } else {
+                PageContent(browser: browser, tab: tab, offline: $offline, tiled: false)
+                    .id(tab.number)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .modifier(TileDrop(browser: browser, tab: tab))
+            }
+            if editing && !dismissedSuggestions { suggestions }
+        }
+        #if os(macOS)
+        .onGeometryChange(for: CGPoint.self) { proxy in
+            proxy.frame(in: .named("browserChrome")).origin
+        } action: { pageOrigin = $0 }
+        #endif
+    }
+
+    private var contents: some View {
         VStack(spacing: 0) {
             #if os(macOS)
-            if !browser.verticalTabs { strip }
+            if browser.focusMode && !showTop { Color.secondary.opacity(0.35).frame(height: 3) }
+            if showTop && !browser.verticalTabs { strip }
             #endif
-            if !sidebarAddress {
+            if showTop && !sidebarAddress {
                 HStack(spacing: 10) {
                     if !compact { controls }
                     addressBar
@@ -207,25 +245,17 @@ private struct Chrome: View {
                 .background(tab.hidden ? Color.indigo.opacity(0.16) : .clear)
             }
             if let prompt = tab.fieldPrompt { FieldBar(browser: browser, prompt: prompt) }
-            if tab.loading { ProgressView(value: tab.progress).progressViewStyle(.linear) }
-            else { Divider() }
+            if showTop {
+                if tab.loading { ProgressView(value: tab.progress).progressViewStyle(.linear) }
+                else { Divider() }
+            }
             #if os(iOS)
             if !compact { strip }
             #else
             if let editor = browser.pageEditor { ReplaceBar(editor: editor) }
             else if browser.finding { findBar }
             #endif
-            ZStack(alignment: .top) {
-                if !compact && !browser.paneTabs.isEmpty {
-                    TileArea(browser: browser, offline: $offline)
-                } else {
-                    PageContent(browser: browser, tab: tab, offline: $offline, tiled: false)
-                        .id(tab.number)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .modifier(TileDrop(browser: browser, tab: tab))
-                }
-                if editing { suggestions }
-            }
+            pageArea
             #if os(iOS)
             if browser.finding { findBar }
             #endif
@@ -235,20 +265,27 @@ private struct Chrome: View {
                     .padding(.horizontal, 10).frame(minHeight: 48)
             }
         }
+    }
+
+    private var toolbarAndPages: some View {
+        contents
         .buttonStyle(.borderless)
         .tint(tab.hidden ? .indigo : .accentColor)
         .modifier(UnloadConfirmation(browser: browser, inTabs: false))
         .sheet(item: $offline) { OfflineReader(browser: browser, copy: $0) }
-        .onAppear { editing = browser.focusAddress }
         .onChange(of: tab.number) { _, _ in
-            editing = browser.focusAddress
             text = browser.focusAddress ? core.display(tab.address) : ""
             finding = false
             reply = tab.dialog?.prompt ?? ""
         }
-        .onChange(of: browser.focusAddress) { _, value in editing = value }
+        #if os(iOS)
+        .onChange(of: browser.focusAddress, initial: true) { _, value in editing = value }
+        #else
+        .onChange(of: browser.focusAddress) { _, value in if !value { editing = false } }
+        #endif
         .onChange(of: editing) { _, value in
             browser.focusAddress = value
+            dismissedSuggestions = false
             if value { text = core.display(tab.address) }
         }
         .onChange(of: browser.finding) { _, value in finding = value }
@@ -342,6 +379,22 @@ private struct Chrome: View {
                 .autocorrectionDisabled()
                 #if os(iOS)
                 .keyboardType(.webSearch).textInputAutocapitalization(.never).submitLabel(.go)
+                #else
+                // Open Location can create the field as well as focus it.
+                // Let AppKit attach the new control before requesting focus.
+                .task(id: browser.focusAddress) {
+                    guard browser.focusAddress else { return }
+                    await Task.yield()
+                    if !Task.isCancelled && browser.focusAddress { editing = true }
+                }
+                .onChange(of: text) { dismissedSuggestions = false }
+                .onExitCommand {
+                    if !dismissedSuggestions && !text.isEmpty { dismissedSuggestions = true }
+                    else {
+                        editing = false
+                        browser.resetChrome()
+                    }
+                }
                 #endif
                 .onSubmit {
                     if let learned = addressCommands.first, learned.preferred { run(learned) }
@@ -366,6 +419,7 @@ private struct Chrome: View {
                          "reload", "reader", "find", "show-bookmarks", "show-history", "downloads",
                          "show-reading-list", "media-controls", "zoom-in", "zoom-out", "actual-size"]
         available += ["preferences", "new-window", "new-private-window", "close-tab", "focus-address", "scroll-top", "scroll-bottom"]
+        available += ["compact-mode", "focus-mode"]
         if let page = tab.page, !SummitCore.isSyncAuthorization(page.address) {
             if !tab.loading && tab.failure == nil { available += ["find-selection", "jump-to-selection", "find-replace"] }
             if tab.canExport { available += ["save-page", "save-pdf"] }
@@ -402,6 +456,8 @@ private struct Chrome: View {
         case "new-window", "new-private-window":
             browser.requestWindow?(WindowRequest(hidden: command.identifier == "new-private-window"))
         case "preferences": browser.panel = .settings
+        case "compact-mode": browser.compactMode.toggle()
+        case "focus-mode": browser.focusMode.toggle()
         case "merge-windows": browser.mergeWindows()
         case "close-tab": browser.close(tab)
         case "find-selection": browser.selectionCommand(jump: false)
@@ -1250,6 +1306,11 @@ struct BrowserCommands: Commands {
                 Button(browser.core.verticalTabsCollapsed ? "Expand Sidebar" : "Collapse Sidebar") {
                     browser.changeSidebar(collapsed: !browser.core.verticalTabsCollapsed)
                 }.keyboardShortcut("b", modifiers: [.command, .option]).disabled(!browser.verticalTabs)
+                Divider()
+                Toggle("Compact Mode", isOn: Binding(get: { browser.compactMode }, set: { browser.compactMode = $0 }))
+                    .keyboardShortcut("s", modifiers: [.command, .shift, .option])
+                Toggle("Focus Mode", isOn: Binding(get: { browser.focusMode }, set: { browser.focusMode = $0 }))
+                    .keyboardShortcut("f", modifiers: [.command, .shift])
             }
         }
         CommandMenu("Tabs") {
