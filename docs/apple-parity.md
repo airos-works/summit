@@ -15,7 +15,8 @@ companion files. See [the desktop interface](browser-ui.md),
 | air/OS behavior | Mac implementation | Remaining checks or differences |
 | --- | --- | --- |
 | Horizontal and vertical strips | **View → Vertical Tabs** (⌘⌥V). Drag the sidebar divider or use **Collapse Sidebar** (⌘⌥B). Settings can put the address field in the expanded sidebar. | Check pointer resizing, keyboard focus, narrow windows and multiple displays. Compare hover expansion, icon and badge behavior. |
-| Tab selection | Control-Tab and Control-Shift-Tab cycle through shown tabs. ⌘1 to ⌘8 select by number and ⌘9 selects the last. Search in the address field to switch to an open tab. | Check shortcut dispatch while typing in a web page. Compare tab cards, previews and the most-recently-used switcher. |
+| Tab selection | Control-Tab and Control-Shift-Tab cycle through shown tabs. ⌘1 to ⌘8 select by number and ⌘9 selects the last. Search in the address field to switch to an open tab. | Check shortcut dispatch while typing in a web page. |
+| Tab cards | Hover or choose **Show Tab Details**. Hold Control-Tab for a switcher with optional most-recently-used order. In-memory previews exclude private and visible pages. | Compare memory and shared-process indicators. Mute applies to a supported media player. Verify pointer transitions between tabs and cards, and keyboard focus. |
 | Names, icons and groups | Use **Tabs → Rename Tab and Change Icon** or **Add Tab to Group**. Group headers collapse, retain the selection, and offer color, name, nesting, sorting, ungroup and close actions. Drag a tab to a group header to add it. | Compare bulk selection, group movement by dragging, keyboard actions and close/reopen of whole groups. |
 | Cleanup and undo | **Tabs → Tidy Tabs** uses the shared website and title rules. Undo and redo cover grouping, sorting and tiling changes. Reopen Closed Tab is separate. | Compare undo of pins, individual names, and close operations with `BrowserWindowTabChanges.cpp`. |
 | Two or four pages | **Window → Tiling → Tile With** adds a page. **Tile Four Tabs** makes a grid of four consecutive tabs. On a group header choose **Tile Group** for its first four members. Switch between grid, stacked and side by side. | Core tests cover up to sixteen pages. Four is the largest live layout in the automated Mac test. |
@@ -47,8 +48,10 @@ Mac and iPad. It reads the DOM of each page, checks that four attached
 web views occupy distinct rectangles, and checks the two resized frames
 after closing and separating pages. On Mac it sends mouse events directly
 to the leader web view and checks that only the follower navigates. The
-other checks call browser actions directly. The test does not drive menus,
-keyboard shortcuts or drag gestures.
+switcher checks cover deferred selection, cancel, recency, background
+previews and clearing the cache. Other checks call browser actions
+directly. The test does not drive menus, keyboard shortcuts or drag
+gestures.
 
 ## Other desktop comparisons still open
 

@@ -1,6 +1,7 @@
 #import "SummitTabLayout.h"
 #include "core/WindowTabs.h"
 #include "core/ChangeStack.h"
+#include "core/TabSelection.h"
 #include <chrono>
 
 using namespace summit;
@@ -32,6 +33,7 @@ CGRect Bounds(TileRect r) { return CGRectMake(r.left, r.top, r.Width(), r.Height
 @implementation SummitTabLayout {
     WindowTabs _model;
     ChangeStack<WindowTabs> _changes;
+    RecentTabCycle<int64_t> _cycle;
 }
 
 - (WindowTabs&)model { return _model; }
@@ -69,6 +71,12 @@ CGRect Bounds(TileRect r) { return CGRectMake(r.left, r.top, r.Width(), r.Height
     if (target) _model.RestoreArrangement(std::move(*target));
 }
 - (void)clearChanges { _changes.Clear(); }
+
+- (NSArray<NSNumber *> *)cycleOrder { return Array(_cycle.Order()); }
+- (int64_t)cycleCurrent { return _cycle.Current(); }
+- (void)stepCycle:(NSArray<NSNumber *> *)eligible reverse:(BOOL)reverse { _cycle.Step(Numbers(eligible), reverse); }
+- (int64_t)finishCycle:(NSArray<NSNumber *> *)eligible { return _cycle.Finish(Numbers(eligible)); }
+- (void)cancelCycle { _cycle.Cancel(); }
 
 - (BOOL)tidy:(NSArray<NSNumber *> *)tabs addresses:(NSArray<NSString *> *)addresses
     titles:(NSArray<NSString *> *)titles fixed:(NSArray<NSNumber *> *)fixed

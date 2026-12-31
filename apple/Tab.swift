@@ -168,6 +168,9 @@ final class Tab: NSObject, ObservableObject, Identifiable {
     }
 
     func dispose() {
+        #if os(macOS)
+        browser?.cards.drop(document)
+        #endif
         pendingLoad?.cancel()
         fieldPrompt?.dismiss()
         dialog?.answer(nil)
@@ -391,6 +394,9 @@ extension Tab: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        #if os(macOS)
+        browser?.cards.drop(document)
+        #endif
         document = UUID()
         if fieldPrompt?.current == false { fieldPrompt?.dismiss() }
         failure = nil

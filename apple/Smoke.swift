@@ -336,7 +336,11 @@ extension Browser {
             document.elementFromPoint(innerWidth / 2, innerHeight / 2) === link;
             """)
         let point = leader.convert(CGPoint(x: leader.bounds.midX, y: leader.bounds.midY), to: nil)
-        guard hit as? Bool == true else { throw CocoaError(.fileReadUnknown) }
+        guard hit as? Bool == true, let target = window.contentView?.hitTest(point),
+              target === leader || target.isDescendant(of: leader) else {
+            print("The page below the tab switcher did not receive the hit")
+            throw CocoaError(.fileReadUnknown)
+        }
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
@@ -356,6 +360,24 @@ extension Browser {
             throw CocoaError(.fileReadUnknown)
         }
         print("Primary click navigated only the follower")
+        core.recentTabOrder = true
+        defer { core.recentTabOrder = false }
+        cards.step(self, reverse: false)
+        guard active === pages[0], layout.cycleCurrent == pages[3].number, !cards.switcher else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        for _ in 0..<60 {
+            if cards.switcher { break }
+            try await Task.sleep(for: .milliseconds(40))
+        }
+        guard cards.switcher else { throw CocoaError(.fileReadUnknown) }
+        cards.finish(self, commit: false)
+        guard !cards.switcher, active === pages[0] else { throw CocoaError(.fileReadUnknown) }
+        cards.step(self, reverse: false)
+        cards.finish(self, commit: true)
+        guard active === pages[3], !cards.switcher else { throw CocoaError(.fileReadUnknown) }
+        select(pages[0])
+        print("Card switcher deferred selection, cancelled and selected by recency")
         #endif
         let privateTab = newTab(hidden: true)
         add(privateTab, to: outer)
@@ -400,6 +422,21 @@ extension Browser {
             try await Task.sleep(for: .milliseconds(50))
         }
         guard resized else { throw CocoaError(.fileReadUnknown) }
+        #if os(macOS)
+        cards.hover(pages[2], inside: true)
+        for _ in 0..<90 {
+            if cards.detail == pages[2].number, cards.picture(pages[2]) != nil { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        guard cards.detail == pages[2].number, cards.picture(pages[2]) != nil,
+              cards.picture(active) == nil else {
+            print("Expected only the background page to have a preview")
+            throw CocoaError(.fileReadUnknown)
+        }
+        cards.clear(self)
+        guard cards.detail == nil, cards.picture(pages[2]) == nil else { throw CocoaError(.fileReadUnknown) }
+        print("Background tab snapshot, visible page exclusion and preview clearing verified")
+        #endif
         separate(active, all: true)
         guard paneTabs.isEmpty else { throw CocoaError(.fileReadUnknown) }
         print("Tab grouping, split focus, privacy, restore and untile passed")
@@ -445,6 +482,10 @@ extension Browser {
         print("System WebKit blocked a third-party script and loaded both controls")
         #endif
         let second = newTab(hidden: true)
+        #if os(macOS)
+        await cards.capture(tab)
+        guard cards.picture(tab) == nil else { return false }
+        #endif
         #if targetEnvironment(simulator)
         // This isolated test tab only requests /check and /download from
         // the fixture. Simulator's Safe Browsing service can leave every

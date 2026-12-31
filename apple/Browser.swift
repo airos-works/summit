@@ -188,6 +188,9 @@ final class Browser: NSObject, ObservableObject {
     }
 
     func detach() {
+        #if os(macOS)
+        cards.clear(self)
+        #endif
         extensionPopup = nil
         if #available(macOS 15.4, iOS 18.4, *) {
             extensions.cancelPopupRequest(in: self)
@@ -199,6 +202,9 @@ final class Browser: NSObject, ObservableObject {
         profile.detach(self)
     }
 
+    #if os(macOS)
+    let cards = TabCards()
+    #endif
     var layout = SummitTabLayout()
     @Published var tabs: [Tab] = [] {
         didSet { syncStrip() }
@@ -431,6 +437,9 @@ final class Browser: NSObject, ObservableObject {
             tabs = layout.order.compactMap { byID[$0.int64Value] }
         }
         syncStrip()
+        #if os(macOS)
+        cards.selected(active)
+        #endif
         if #available(macOS 15.4, iOS 18.4, *) {
             extensions.controller.didOpenWindow(self)
             extensions.focus(self)
@@ -463,6 +472,12 @@ final class Browser: NSObject, ObservableObject {
     func select(_ tab: Tab) {
         guard tabs.contains(where: { $0 === tab }) else { return }
         let previous = active
+        #if os(macOS)
+        cards.dismissDetail()
+        if layout.cycleCurrent != 0 { cards.finish(self, commit: false) }
+        cards.selected(tab)
+        if let previous, previous !== tab && !tab.hidden { cards.left(previous) }
+        #endif
         if previous !== tab {
             previous?.fieldPrompt?.dismiss()
             if #available(macOS 15.4, iOS 18.4, *) { extensions.cancelPopupRequest(in: self) }
@@ -558,6 +573,9 @@ final class Browser: NSObject, ObservableObject {
             for (transfer, hidden) in pending where hidden { cancel(transfer) }
         }
         if #available(macOS 15.4, iOS 18.4, *), !tab.hidden { extensions.controller.didCloseTab(tab) }
+        #if os(macOS)
+        cards.forget(tab)
+        #endif
         tab.dispose()
         tabs.remove(at: index)
         profile.releasePrivateStore()
@@ -617,6 +635,9 @@ final class Browser: NSObject, ObservableObject {
 
     func clearHistory() {
         for window in profile.browsers {
+            #if os(macOS)
+            window.cards.clear(window)
+            #endif
             window.closed.removeAll()
             window.layout.clearChanges()
         }

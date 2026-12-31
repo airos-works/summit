@@ -32,6 +32,11 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)noteChange:(NSString *)name;
 - (void)restoreChange:(BOOL)redo;
 - (void)clearChanges;
+@property(nonatomic, readonly) NSArray<NSNumber *> *cycleOrder;
+@property(nonatomic, readonly) int64_t cycleCurrent;
+- (void)stepCycle:(NSArray<NSNumber *> *)eligible reverse:(BOOL)reverse;
+- (int64_t)finishCycle:(NSArray<NSNumber *> *)eligible;
+- (void)cancelCycle;
 - (BOOL)tidy:(NSArray<NSNumber *> *)tabs addresses:(NSArray<NSString *> *)addresses
     titles:(NSArray<NSString *> *)titles fixed:(NSArray<NSNumber *> *)fixed;
 - (NSArray<SummitTabRow *> *)rows:(NSArray<NSNumber *> *)visible selected:(int64_t)selected;

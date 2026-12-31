@@ -153,6 +153,9 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, copy) NSString *searchEngine;
 @property(nonatomic, copy) NSString *privateEngine;
 @property(nonatomic) BOOL addressInSidebar;
+@property(nonatomic) BOOL recentTabOrder;
+@property(nonatomic) BOOL hoverCards;
+@property(nonatomic) BOOL switcherCards;
 - (NSArray<SummitCommand *> *)commands:(NSString *)typed available:(NSArray<NSString *> *)available
     page:(BOOL)page privateMode:(BOOL)hidden;
 - (void)pickCommand:(NSString *)identifier typed:(NSString *)typed;

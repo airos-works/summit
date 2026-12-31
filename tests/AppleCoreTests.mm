@@ -13,6 +13,9 @@ int main()
         @autoreleasepool {
             auto tabsFolder = [folder URLByAppendingPathComponent:@"TabWindows"];
             SummitCore *core = [[SummitCore alloc] initWithFolder:tabsFolder];
+            core.hoverCards = NO;
+            core.switcherCards = NO;
+            core.recentTabOrder = YES;
             core.verticalTabs = YES;
             core.verticalTabsWidth = 228;
             core.verticalTabsCollapsed = YES;
@@ -29,6 +32,15 @@ int main()
             auto layout = snapshot.layout;
             auto ids = snapshot.numbers;
             [layout sync:ids pins:@[]];
+            [layout stepCycle:ids reverse:NO];
+            CHECK(layout.cycleCurrent == ids[1].longLongValue && [layout.cycleOrder isEqual:ids]);
+            [layout stepCycle:ids reverse:YES];
+            CHECK([layout finishCycle:ids] == ids[0].longLongValue && layout.cycleCurrent == 0);
+            [layout stepCycle:ids reverse:YES];
+            CHECK([layout finishCycle:@[ids[0]]] == 0);
+            [layout stepCycle:ids reverse:YES];
+            [layout cancelCycle];
+            CHECK(layout.cycleOrder.count == 0);
             [layout move:ids[0].longLongValue relativeTo:ids[3].longLongValue after:YES];
             CHECK(([layout.order isEqual:@[ids[1], ids[2], ids[3], ids[0]]]));
             [layout move:ids[0].longLongValue relativeTo:ids[1].longLongValue after:NO];
@@ -59,6 +71,7 @@ int main()
         }
         @autoreleasepool {
             SummitCore *core = [[SummitCore alloc] initWithFolder:[folder URLByAppendingPathComponent:@"TabWindows"]];
+            CHECK(!core.hoverCards && !core.switcherCards && core.recentTabOrder);
             CHECK(core.verticalTabs && core.verticalTabsCollapsed && core.verticalTabsWidth == 228);
             auto restored = core.windows.firstObject;
             auto ids = restored.numbers;

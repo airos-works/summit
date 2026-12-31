@@ -81,6 +81,11 @@ struct BrowserView: View {
     @Environment(\.scenePhase) private var phase
     var body: some View {
         Chrome(browser: browser, tab: browser.active)
+            #if os(macOS)
+            .overlayPreferenceValue(CardBounds.self) { bounds in
+                CardOverlay(browser: browser, cards: browser.cards, bounds: bounds)
+            }
+            #endif
             .sheet(item: $browser.groupEditor) { GroupForm(browser: browser, edit: $0) }
             .confirmationDialog("Close all tabs in this group?", isPresented: Binding(
                 get: { browser.closingGroup != nil }, set: { if !$0 { browser.closingGroup = nil } }),
@@ -639,6 +644,12 @@ struct TabActions: View {
     var body: some View {
         TabGroupMenu(browser: browser, tab: item)
         #if os(macOS)
+        if item.hidden == browser.active.hidden {
+            Button("Show Tab Details", systemImage: "info.circle") {
+                browser.panel = nil
+                browser.cards.show(item)
+            }
+        }
         TilingMenu(browser: browser, tab: item)
         #else
         if sizeClass == .regular { TilingMenu(browser: browser, tab: item) }
@@ -698,7 +709,7 @@ struct TabChip: View {
         .frame(width: vertical ? nil : 186)
         .background(selected ? Color.accentColor.opacity(0.16) : .clear, in: RoundedRectangle(cornerRadius: 8))
         .contentShape(Rectangle())
-        .help(item.label)
+        .tabDetails(item, in: browser)
         .contextMenu { TabActions(browser: browser, item: item) }
         .draggable(TabDrag(id: item.dragID))
         .overlay {
@@ -1057,6 +1068,9 @@ private struct LibraryPanel: View {
                 Toggle("Vertical Tabs", isOn: Binding(get: { browser.verticalTabs }, set: { browser.verticalTabs = $0 }))
                 Toggle("Show the address field in the sidebar", isOn: preference(\.addressInSidebar))
                     .disabled(!browser.verticalTabs)
+                Toggle("Show tab details on hover", isOn: preference(\.hoverCards))
+                Toggle("Show tab cards when holding Control-Tab", isOn: preference(\.switcherCards))
+                Toggle("Cycle through recently used tabs with Control-Tab", isOn: preference(\.recentTabOrder))
                 #endif
                 Toggle("Restore tabs at launch", isOn: preference(\.restoreSession))
                 Toggle("Allow audible autoplay in new tabs", isOn: preference(\.allowAutoplay))
@@ -1138,8 +1152,7 @@ struct BrowserCommands: Commands {
         CommandMenu("Tabs") {
             if let browser {
                 Button("Manage Tabs…") { browser.panel = .tabs }
-                Button("Next Tab") { browser.cycle(1) }.keyboardShortcut(.tab, modifiers: .control)
-                Button("Previous Tab") { browser.cycle(-1) }.keyboardShortcut(.tab, modifiers: [.control, .shift])
+                Button("Show Tab Details") { browser.cards.show(browser.active) }
                 Menu("Select Tab") {
                     ForEach(1...9, id: \.self) { number in
                         Button(number == 9 ? "Last Tab" : "Tab \(number)") { browser.selectNumber(number) }

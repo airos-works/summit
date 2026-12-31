@@ -36,7 +36,7 @@ set(resources
     ../resources/link-privacy/query-filter.json
     ../resources/link-privacy/summit-query-filter.json)
 set(family "1,2")
-set(interface Browser.swift Tab.swift BrowserView.swift TabLayout.swift MediaControls.swift Extensions.swift FilterSubscriptions.swift Sync.swift SavedDetails.swift OfflineReading.swift PinList.swift Smoke.swift)
+set(interface Browser.swift Tab.swift BrowserView.swift TabLayout.swift TabCards.swift MediaControls.swift Extensions.swift FilterSubscriptions.swift Sync.swift SavedDetails.swift OfflineReading.swift PinList.swift Smoke.swift)
 file(GLOB rule_inputs CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/resources/content-blocker/*")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${rule_inputs}
     "${CMAKE_SOURCE_DIR}/tools/apple/build-rules.cpp" "${CMAKE_SOURCE_DIR}/tools/apple/rules.sh"

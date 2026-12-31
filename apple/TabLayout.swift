@@ -402,7 +402,7 @@ private struct PaneChip: View {
         .overlay(alignment: .top) {
             if !vertical { Capsule().fill(Color.accentColor.opacity(active ? 1 : 0.28)).frame(height: 2) }
         }
-        .help(item.label)
+        .tabDetails(item, in: browser)
         .contextMenu { TabActions(browser: browser, item: item) }
         .draggable(TabDrag(id: item.dragID))
         .dropDestination(for: TabDrag.self) { values, _ in browser.dropped(values, on: item) }

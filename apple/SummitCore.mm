@@ -1412,6 +1412,12 @@ static cloud::ReadField Fields(NSDictionary<NSString *, NSString *> *values)
     _profile.ApplySearchSettings();
     [self save];
 }
+- (BOOL)recentTabOrder { return _profile.recentTabOrder; }
+- (void)setRecentTabOrder:(BOOL)value { _profile.recentTabOrder = value; [self save]; }
+- (BOOL)hoverCards { return _profile.tabPreferences.hoverCards; }
+- (void)setHoverCards:(BOOL)value { _profile.tabPreferences.hoverCards = value; [self save]; }
+- (BOOL)switcherCards { return _profile.tabPreferences.switcherCards; }
+- (void)setSwitcherCards:(BOOL)value { _profile.tabPreferences.switcherCards = value; [self save]; }
 - (BOOL)addressInSidebar { return _profile.addressInSidebar; }
 - (void)setAddressInSidebar:(BOOL)value { _profile.addressInSidebar = value; [self save]; }
 - (BOOL)verticalTabs { return _profile.verticalTabs; }

@@ -173,7 +173,14 @@ Right-click its header to nest, rename, recolor or tile it. Choose
 **Window → Tiling → Tile With** for two pages or **Tile Four Tabs**
 for a grid. Drag a divider to resize the panes. Switch panes with
 ⌘⌥[ and ⌘⌥]. Type **Split View** in the address field to tile the
-previous tab or separate a layout. On a wide iPad, use **Tabs → Split**.
+previous tab or separate a layout.
+
+Rest on a Mac tab for a preview or choose **Tabs → Show Tab Details**.
+Hold Control and press Tab to step forward, or Shift-Tab to go back.
+A quick press switches without showing cards. Hold for the switcher,
+release Control to select or press Escape to cancel. Settings can put the
+most recently used tabs first and turn either kind of card off. Private
+tabs never supply preview images. On a wide iPad, use **Tabs → Split**.
 See the [air/OS comparison and manual checks](apple-parity.md).
 
 Downloads can resume
