@@ -191,6 +191,18 @@ Summit always removes tracking parameters for clean links, highlights
 and private tabs. These actions are also available by name in the Mac
 address field.
 
+Use **Edit → Use Selection for Find** (⌘E) and **Find Next** (⌘G).
+**Jump to Selection** (⇧⌘J) brings the passage back into view. For
+**Find and Replace** (⌥⌘F), start with the cursor in a web page's
+editable field. The bar applies to that field. Match Case and Whole
+Words affect the count and the replacements. Undo is available after
+Replace All unless you explicitly chose to continue without it.
+
+On Mac, **File → Save Page As** (⌘S) offers a WebKit web archive, HTML
+of the current document, plain text and PDF. **Save as PDF** (⇧⌘S)
+opens the PDF dialog directly. Choose **Share** or **E-mail Page
+Address** to pass the sharing URL to a Mac service.
+
 Rest on a Mac tab for a preview or choose **Tabs → Show Tab Details**.
 Hold Control and press Tab to step forward, or Shift-Tab to go back.
 A quick press switches without showing cards. Hold for the switcher,

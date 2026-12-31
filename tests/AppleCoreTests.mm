@@ -103,6 +103,14 @@ int main()
         @autoreleasepool {
             SummitCore *core = [[SummitCore alloc] initWithFolder:folder];
             CHECK(!core.warning.length);
+#if TARGET_OS_OSX
+            CHECK([[SummitPageEdit findText:@"  \r\n Ridge   \n next"] isEqual:@"Ridge"]);
+            CHECK(![[SummitPageEdit alloc] initWithResult:@"{}"]);
+            auto edit = [[SummitPageEdit alloc] initWithResult:
+                @"{\"state\":\"ok\",\"count\":5,\"current\":3,\"next\":\"ask\",\"seconds\":7,\"replaced\":2}"];
+            CHECK(edit.ready && [edit.status isEqual:@"3 of 5"] && edit.askBeforeContinuing
+                && !edit.moreSteps && edit.seconds == 7 && edit.replaced == 2);
+#endif
             BOOL previous = core.removeTracking;
             core.removeTracking = NO;
             NSString *address = @"https://example.org/ridge?utm_source=test&id=1#trail";

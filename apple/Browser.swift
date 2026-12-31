@@ -192,6 +192,7 @@ final class Browser: NSObject, ObservableObject {
         #if os(macOS)
         nativeWindow = nil
         requestWindow = nil
+        pageEditor?.close(returnFocus: false)
         cards.clear(self)
         #endif
         extensionPopup = nil
@@ -207,6 +208,7 @@ final class Browser: NSObject, ObservableObject {
 
     #if os(macOS)
     let cards = TabCards()
+    @Published var pageEditor: PageEditor?
     weak var nativeWindow: NSWindow?
     var requestWindow: ((WindowRequest) -> Void)?
     #endif
@@ -235,7 +237,13 @@ final class Browser: NSObject, ObservableObject {
     }
     @Published var notice: String?
     @Published var focusAddress = false
-    @Published var finding = false
+    @Published var finding = false {
+        didSet {
+            #if os(macOS)
+            if finding { pageEditor?.close(returnFocus: false) }
+            #endif
+        }
+    }
     private static var downloadDirectory: URL {
         #if DEBUG
         if CommandLine.arguments.contains("--summit-smoke") {
@@ -481,6 +489,7 @@ final class Browser: NSObject, ObservableObject {
         guard tabs.contains(where: { $0 === tab }) else { return }
         let previous = active
         #if os(macOS)
+        if previous !== tab { pageEditor?.close(returnFocus: false) }
         cards.dismissDetail()
         if layout.cycleCurrent != 0 { cards.finish(self, commit: false) }
         cards.selected(tab)
@@ -939,6 +948,7 @@ extension Browser {
         destination.cards.finish(destination, commit: false)
         panel = nil
         if moving.contains(active) {
+            pageEditor?.close(returnFocus: false)
             extensionPopup = nil
             if #available(macOS 15.4, *) { extensions.cancelPopupRequest(in: self) }
         }

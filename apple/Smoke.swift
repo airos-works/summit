@@ -2,6 +2,9 @@
 import WebKit
 import PDFKit
 import CryptoKit
+#if os(macOS)
+import Combine
+#endif
 
 extension Browser {
     #if os(macOS)
@@ -282,11 +285,81 @@ extension Browser {
         tile([a, b], as: "side-by-side")
         select(b)
         try await waitFor("original split") { web.window === originalWindow && a.view.window === originalWindow }
+        // Reproduce completion with no focus change. File and Edit observe
+        // Browser, so a change sent by Tab alone leaves their items disabled.
+        b.loading = true
+        guard !b.canExport else { throw CocoaError(.fileReadUnknown) }
+        var menuUpdated = false
+        let observation = objectWillChange.sink { if b.canExport { menuUpdated = true } }
+        b.webView(web, didFinish: nil)
+        observation.cancel()
+        guard menuUpdated else { throw CocoaError(.fileReadUnknown) }
+        let html = try await b.exportPage(.html)
+        let text = try await b.exportPage(.txt)
+        let archive = try await b.exportPage(.archive)
+        let pdf = try await b.exportPage(.pdf)
+        guard String(decoding: html, as: UTF8.self).contains("<h1>Page 4</h1>"),
+              String(decoding: text, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) == "Page 4",
+              let contents = try PropertyListSerialization.propertyList(from: archive, format: nil) as? [String: Any],
+              let resource = contents["WebMainResource"] as? [String: Any],
+              resource["WebResourceURL"] as? String == b.address,
+              PDFDocument(data: pdf)?.string?.contains("Page 4") == true, !a.canExport else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        print("Verified web archive main resource, HTML, text and PDF for the focused pane")
         _ = try await web.evaluateJavaScript("getSelection().selectAllChildren(document.querySelector('h1'))")
         guard await b.highlightedLink() == b.address + "#:~:text=Page%204" else { throw CocoaError(.fileReadCorruptFile) }
+        guard await b.useSelection(jump: false), b.findText == "Page 4", await b.useSelection(jump: true),
+              a.findText.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
         _ = try await web.evaluateJavaScript("getSelection().removeAllRanges()")
         guard await b.highlightedLink() == nil else { throw CocoaError(.fileReadCorruptFile) }
         print("Generated a text fragment for the selected heading and rejected an empty selection")
+        _ = try await web.evaluateJavaScript("""
+            const draft = document.createElement("textarea");
+            draft.id = "draft";
+            draft.value = "pine Pine alpine pine";
+            document.body.append(draft);
+            draft.focus();
+            draft.setSelectionRange(0, 4);
+            """)
+        beginReplacing()
+        guard let editor = pageEditor else { throw CocoaError(.fileReadUnknown) }
+        try await waitFor("active field") { !editor.busy }
+        guard editor.ready, editor.query == "pine" else { throw CocoaError(.fileReadUnknown) }
+        editor.matchCase = true
+        editor.wholeWord = true
+        editor.replacement = "oak"
+        editor.start(.replaceAll)
+        try await waitFor("Replace All") { !editor.busy }
+        let draft = "document.querySelector('#draft')"
+        guard editor.canUndo, editor.replaced == 2,
+              try await web.evaluateJavaScript(draft + ".value") as? String == "oak Pine alpine oak" else {
+            print("Unexpected replacement result", editor.status, editor.replaced)
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        editor.start(.undoAll)
+        try await waitFor("Undo Replace All") { !editor.busy }
+        guard try await web.evaluateJavaScript(draft + ".value") as? String == "pine Pine alpine pine" else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        editor.close()
+        _ = try await web.evaluateJavaScript("""
+            const secret = document.createElement("input");
+            secret.type = "password";
+            secret.value = "fixture";
+            document.body.append(secret);
+            secret.focus();
+            secret.select();
+            """)
+        beginReplacing()
+        try await waitFor("protected field") { pageEditor?.busy == false }
+        guard pageEditor?.ready == false, pageEditor?.query.isEmpty == true,
+              !(await b.useSelection(jump: false)), b.findText == "Page 4" else { throw CocoaError(.fileReadNoPermission) }
+        pageEditor?.close()
+        _ = try await web.evaluateJavaScript(draft + ".focus()")
+        beginReplacing()
+        try await waitFor("reopened replace bar") { pageEditor?.ready == true }
+        print("Selection, jump, whole-word and case-sensitive replacements, undo and password exclusion passed")
         moveToNewWindow(b)
         try await waitFor("new native window") {
             b.browser !== self && b.browser?.nativeWindow != nil && web.window === b.browser?.nativeWindow
@@ -295,6 +368,10 @@ extension Browser {
               active === a, paneTabs.isEmpty, other.layout.groupOf(b.number) == 0,
               web === b.existingView, web.configuration.websiteDataStore === store, b.document == document,
               try await web.evaluateJavaScript("document.body.dataset.unsaved") as? String == "draft" else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        guard pageEditor == nil, other.pageEditor == nil, !editor.current,
+              try await web.evaluateJavaScript(draft + ".value") as? String == "pine Pine alpine pine" else {
             throw CocoaError(.fileReadCorruptFile)
         }
         print("Live move retained document, unsaved edits and store, selected the neighboring pane")

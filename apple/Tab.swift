@@ -14,6 +14,7 @@ final class Tab: NSObject, ObservableObject, Identifiable {
     @Published var tabIcon = ""
     @Published var address = ""
     @Published var title = ""
+    @Published var findText = ""
     @Published var loading = false
     @Published var progress = 0.0
     @Published var back = false
@@ -136,6 +137,13 @@ final class Tab: NSObject, ObservableObject, Identifiable {
         progress = web.estimatedProgress
         back = web.canGoBack
         forward = web.canGoForward
+        #if os(macOS)
+        // BrowserCommands observes the focused Browser. Refresh its menu
+        // validation when a navigation finishes without a change of focus.
+        if let browser, browser.active === self, loading != oldLoading || address != oldAddress {
+            browser.objectWillChange.send()
+        }
+        #endif
         if #available(macOS 15.4, iOS 18.4, *), !hidden {
             var changed: WKWebExtension.TabChangedProperties = []
             if title != oldTitle { changed.insert(.title) }
@@ -170,6 +178,7 @@ final class Tab: NSObject, ObservableObject, Identifiable {
     func dispose() {
         #if os(macOS)
         browser?.cards.drop(document)
+        if browser?.pageEditor?.tab === self { browser?.pageEditor?.close(returnFocus: false) }
         #endif
         pendingLoad?.cancel()
         fieldPrompt?.dismiss()
@@ -411,6 +420,8 @@ extension Tab: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         #if os(macOS)
         browser?.cards.drop(document)
+        if browser?.pageEditor?.tab === self { browser?.pageEditor?.close(returnFocus: false) }
+        findText = ""
         #endif
         document = UUID()
         if fieldPrompt?.current == false { fieldPrompt?.dismiss() }

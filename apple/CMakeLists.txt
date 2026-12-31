@@ -54,6 +54,9 @@ list(APPEND resources
     ../resources/reader/LICENSE-DOMPurify ../resources/reader/LICENSE-Readability
     ../resources/reader/NOTICE-Readability)
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    list(APPEND interface PageEditing.swift PageExport.swift)
+endif()
 set_source_files_properties(${resources} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
 add_executable(SummitBrowser MACOSX_BUNDLE ../src/ui/PageScripts.cpp SummitFilters.mm SummitFetch.mm SummitCore.mm SummitCore.h SummitTabLayout.mm SummitTabLayout.h SummitApp.swift ${interface} ${resources})
 target_link_libraries(SummitBrowser PRIVATE summit_store_verifier "-framework Foundation" "-lc++")

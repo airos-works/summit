@@ -26,6 +26,10 @@
 #include <algorithm>
 #include "core/LinkPrivacy.h"
 #include "core/PageLinks.h"
+#if TARGET_OS_OSX
+#include "core/PageSelection.h"
+#include "core/FindReplace.h"
+#endif
 #include "core/ProfileLock.h"
 #include "core/Protocol.h"
 #include "core/ProfileWriter.h"
@@ -68,6 +72,40 @@ template<class Pages> NSArray<SummitPage *> *Rows(const Pages& pages)
     return result;
 }
 }
+
+#if TARGET_OS_OSX
+@implementation SummitPageEdit
++ (NSString *)selectionScript:(BOOL)jump
+{
+    return String(jump ? pageselection::kJumpToSelectionScript : pageselection::kSelectionForFindScript);
+}
++ (NSString *)findText:(NSString *)selection { return String(pageselection::FindText(Native(selection))); }
++ (NSString *)script:(SummitEditAction)action find:(NSString *)find replacement:(NSString *)replacement
+           matchCase:(BOOL)matchCase wholeWord:(BOOL)wholeWord withoutUndo:(BOOL)withoutUndo
+{
+    using Action = findreplace::Action;
+    constexpr Action actions[] = { Action::Start, Action::Count, Action::Next, Action::Previous, Action::Replace,
+        Action::ReplaceAll, Action::UndoAll, Action::End };
+    if (action < 0 || action >= NSInteger(std::size(actions))) return @"";
+    return String(findreplace::Script(actions[action], { Native(find), Native(replacement),
+        bool(matchCase), bool(wholeWord), bool(withoutUndo) }));
+}
+- (instancetype)initWithResult:(NSString *)json
+{
+    using Result = findreplace::Result;
+    const auto parsed = findreplace::ParseResult(Native(json));
+    if (!parsed || !(self = [super init])) return nil;
+    _ready = parsed->state == Result::State::Ok;
+    _status = String(_ready ? findreplace::CountText(*parsed) : findreplace::Message(*parsed));
+    _selection = String(parsed->selection);
+    _replaced = parsed->replaced;
+    _moreSteps = parsed->next == Result::Then::Continue;
+    _askBeforeContinuing = parsed->next == Result::Then::AskWithoutUndo;
+    _seconds = parsed->secondsLeft;
+    return self;
+}
+@end
+#endif
 
 @implementation SummitCommand
 @end

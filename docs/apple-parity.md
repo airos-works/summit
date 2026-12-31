@@ -68,7 +68,7 @@ gestures.
 ## Address field commands
 
 Of the 80 browser commands in `src/core/Commands.cpp` referenced by
-`src/ui/BrowserWindowCommands.cpp`, 46 have an address field entry and
+`src/ui/BrowserWindowCommands.cpp`, 53 have an address field entry and
 handler on Mac. This count includes Settings, whose title comes from a
 macro. It excludes settings subpages, calculations and quick-create
 addresses. It measures source coverage. Availability depends on the
@@ -78,6 +78,41 @@ In addition to window and tab actions, try Print, Bookmark This Page,
 Add to Reading List, Copy Clean Link, Copy Address, Copy as Markdown
 and Copy Link with Highlight. The tests check the sharing rules and the
 selection on a loaded document without overwriting the system clipboard.
+
+The remaining 27 command IDs fall into these groups. Some have related
+controls elsewhere. For example, Clear History already appears in
+Settings, but is missing from the address field.
+
+| Area | Missing from the address field |
+| --- | --- |
+| Windows and tabs | New Small Window, Open in Small Window, New Live Folder, Bookmarks Bar, Compact Mode, Focus Mode |
+| Privacy and routing | New Private Window with Tor, New Tor Connection for This Site, Lock Private Windows, Privacy Report, Clear History |
+| Page actions | Mute Site, Picture in Picture, Translate Page, Read Aloud, Page Tweaks |
+| Capture and development | Capture Visible Page, Capture Full Page, Capture Area, View Page Source, Developer Tools, Responsive Design Mode, Task Manager |
+| Data and sites | Import from Another Browser, Add Search Engine, Show Feeds, Install as App |
+
+## Selection, editing and export
+
+- Use Selection for Find and Jump to Selection run the same isolated
+  scripts as air/OS. The Mac keeps the search string in the tab and
+  clears it on navigation. air/OS keeps it in the window.
+- The Mac Find and Replace bar uses the shared field targeting, matching,
+  replacement, progress and undo code. An Apple content world must use a
+  distinct name. The engine adds an element access option to names with
+  the `summit-` prefix that conflicts with Apple's public world constructor.
+- The Mac smoke test selects a heading, reads a text area selection,
+  replaces two whole words with case matching on, undoes the edits and
+  checks password exclusion. Repeat manually with a rich editor, an
+  iframe, a long replacement and a page that changes the text on input.
+- After loading a fresh page, open Edit without changing tabs or clicking
+  the address field. Find and Replace and the copy commands should be
+  available. The smoke test checks for the window update on completion.
+- For the focused pane the test checks the archive's main resource,
+  HTML heading, visible text and text in the PDF. Mac archives use
+  `.webarchive`. air/OS writes MHTML. HTML on Mac serializes the current
+  document, which can differ from the original response. Check large
+  pages, complex print layouts, external sharing services and network
+  drives separately.
 
 ## Other desktop comparisons still open
 

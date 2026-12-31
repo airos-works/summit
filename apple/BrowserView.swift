@@ -149,7 +149,6 @@ private struct Chrome: View {
     @ObservedObject var browser: Browser
     @ObservedObject var tab: Tab
     @State private var text = ""
-    @State private var findText = ""
     @State private var reply = ""
     @State private var offline: OfflinePage?
     @State private var savingOffline = false
@@ -213,7 +212,8 @@ private struct Chrome: View {
             #if os(iOS)
             if !compact { strip }
             #else
-            if browser.finding { findBar }
+            if let editor = browser.pageEditor { ReplaceBar(editor: editor) }
+            else if browser.finding { findBar }
             #endif
             ZStack(alignment: .top) {
                 if !compact && !browser.paneTabs.isEmpty {
@@ -244,7 +244,6 @@ private struct Chrome: View {
             editing = browser.focusAddress
             text = browser.focusAddress ? core.display(tab.address) : ""
             finding = false
-            findText = ""
             reply = tab.dialog?.prompt ?? ""
         }
         .onChange(of: browser.focusAddress) { _, value in editing = value }
@@ -368,6 +367,9 @@ private struct Chrome: View {
                          "show-reading-list", "media-controls", "zoom-in", "zoom-out", "actual-size"]
         available += ["preferences", "new-window", "new-private-window", "close-tab", "focus-address", "scroll-top", "scroll-bottom"]
         if let page = tab.page, !SummitCore.isSyncAuthorization(page.address) {
+            if !tab.loading && tab.failure == nil { available += ["find-selection", "jump-to-selection", "find-replace"] }
+            if tab.canExport { available += ["save-page", "save-pdf"] }
+            available += ["share", "email-page"]
             available += ["print", "add-reading-list", "copy-address", "copy-clean-link", "copy-markdown"]
             if !core.bookmarked(page.address) { available.append("bookmark") }
             if !tab.reader && !tab.loading && tab.failure == nil { available.append("copy-highlight-link") }
@@ -402,6 +404,12 @@ private struct Chrome: View {
         case "preferences": browser.panel = .settings
         case "merge-windows": browser.mergeWindows()
         case "close-tab": browser.close(tab)
+        case "find-selection": browser.selectionCommand(jump: false)
+        case "jump-to-selection": browser.selectionCommand(jump: true)
+        case "find-replace": browser.beginReplacing()
+        case "share", "email-page": tab.sharePage(email: command.identifier == "email-page")
+        case "save-page": tab.savePage(as: .archive)
+        case "save-pdf": tab.savePage(as: .pdf)
         case "print": printPage(tab.view)
         case "bookmark":
             if let page = tab.page, !core.bookmarked(page.address) { browser.bookmark(page) }
@@ -486,10 +494,10 @@ private struct Chrome: View {
 
     private var findBar: some View {
         HStack {
-            TextField("Find on page", text: $findText).focused($finding)
-                .onSubmit { tab.find(findText, backwards: false) }
-            tool("Previous", "chevron.up") { tab.find(findText, backwards: true) }
-            tool("Next", "chevron.down") { tab.find(findText, backwards: false) }
+            TextField("Find on page", text: $tab.findText).focused($finding)
+                .onSubmit { tab.find(tab.findText, backwards: false) }
+            tool("Previous", "chevron.up") { tab.find(tab.findText, backwards: true) }
+            tool("Next", "chevron.down") { tab.find(tab.findText, backwards: false) }
             Button("Done") { browser.finding = false; tab.find("", backwards: false) }
         }.padding(8)
     }
@@ -1284,8 +1292,33 @@ struct BrowserCommands: Commands {
             Button("Settings…") { browser?.panel = .settings }.keyboardShortcut(",")
         }
         CommandGroup(after: .pasteboard) {
+            if let browser {
+                Group {
+                    Button("Find and Replace…") { browser.beginReplacing() }
+                        .keyboardShortcut("f", modifiers: [.command, .option])
+                    Button("Find Next") { browser.findAgain(backwards: false) }.keyboardShortcut("g")
+                    Button("Find Previous") { browser.findAgain(backwards: true) }
+                        .keyboardShortcut("g", modifiers: [.command, .shift])
+                    Button("Use Selection for Find") { browser.selectionCommand(jump: false) }.keyboardShortcut("e")
+                    Button("Jump to Selection") { browser.selectionCommand(jump: true) }
+                        .keyboardShortcut("j", modifiers: [.command, .shift])
+                }.disabled(browser.active.page == nil || browser.active.loading)
+                Divider()
+            }
             if let browser, let page = browser.active.page, !SummitCore.isSyncAuthorization(page.address) {
                 CopyLinkActions(browser: browser)
+            }
+        }
+        CommandGroup(replacing: .saveItem) {
+            if let tab = browser?.active {
+                Button("Save Page As…") { tab.savePage(as: .archive) }
+                    .keyboardShortcut("s").disabled(!tab.canExport)
+                Button("Save as PDF…") { tab.savePage(as: .pdf) }
+                    .keyboardShortcut("s", modifiers: [.command, .shift]).disabled(!tab.canExport)
+                if let page = tab.page, !SummitCore.isSyncAuthorization(page.address) {
+                    Button("Share…") { tab.sharePage(email: false) }
+                    Button("E-mail Page Address…") { tab.sharePage(email: true) }
+                }
             }
         }
         CommandGroup(replacing: .printItem) {

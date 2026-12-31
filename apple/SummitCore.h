@@ -2,6 +2,28 @@
 #import "SummitTabLayout.h"
 
 NS_ASSUME_NONNULL_BEGIN
+#if TARGET_OS_OSX
+typedef NS_ENUM(NSInteger, SummitEditAction) {
+    SummitEditActionStart, SummitEditActionCount, SummitEditActionNext, SummitEditActionPrevious,
+    SummitEditActionReplace, SummitEditActionReplaceAll, SummitEditActionUndoAll, SummitEditActionEnd
+};
+
+@interface SummitPageEdit : NSObject
++ (NSString *)selectionScript:(BOOL)jump;
++ (NSString *)findText:(NSString *)selection;
++ (NSString *)script:(SummitEditAction)action find:(NSString *)find replacement:(NSString *)replacement
+           matchCase:(BOOL)matchCase wholeWord:(BOOL)wholeWord withoutUndo:(BOOL)withoutUndo;
+- (nullable instancetype)initWithResult:(NSString *)json;
+@property(nonatomic, readonly) NSString *selection;
+@property(nonatomic, readonly) NSString *status;
+@property(nonatomic, readonly) BOOL ready;
+@property(nonatomic, readonly) BOOL moreSteps;
+@property(nonatomic, readonly) BOOL askBeforeContinuing;
+@property(nonatomic, readonly) NSInteger seconds;
+@property(nonatomic, readonly) NSInteger replaced;
+@end
+#endif
+
 @interface SummitCommand : NSObject
 @property(nonatomic) NSString *identifier;
 @property(nonatomic) NSString *title;
