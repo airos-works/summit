@@ -470,6 +470,30 @@ important drafts awake. **Unload Group Tabs** and **Unload Other Tabs**
 also check for edits and playback. Choosing to unload a single tab asks
 for confirmation and can discard edits.
 
+On Mac, choose **Window → Task Manager**, press **Shift-Escape** or type
+**Task Manager** in the address field. The list refreshes every two seconds.
+It uses the [desktop Task Manager](task-manager.md) grouping and ordering.
+The first reading shows a dash for CPU. Later readings show the share of
+one core used since the previous reading. Memory is resident RAM, which
+can differ from the footprint in a tab card. Private tabs omit the page
+name and address. Unloaded tabs appear at the bottom.
+
+Double-click a row or use **Show Tab** to go to the first tab. **Reload**
+also wakes unloaded tabs. **Unload** checks for edits and activity and
+keeps visible panes. If a tab has moved or navigated while the confirmation
+was open, select the task again. **End Process** can interrupt every page
+using that process, including downloads or unsaved forms. Summit asks
+before ending a WebKit process and excludes the browser itself.
+
+The Mac checks for power-hungry background tabs every ten seconds. When
+a web process averages at least 70% of one core over two minutes and all
+its tabs have been in the background that long, Summit can offer to unload
+them. Visible panes, private and temporary tabs, playing audio, capture,
+Picture in Picture and sites set to stay awake exempt the process.
+**Keep Running** silences warnings for that site for two hours.
+**Always for This Site** adds it to the keep-awake list. To turn warnings
+off independently of automatic unloading, open **Settings → Memory Saver**.
+
 After closing a regular group, duplicates or several tabs together,
 choose **Undo** in the notice within 20 seconds. You can also choose
 **Undo Closing Tabs** in the tab menu. The last set returns to its

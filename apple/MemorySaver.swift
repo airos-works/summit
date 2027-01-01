@@ -223,6 +223,10 @@ struct MemorySettings: View {
                 Text("Maximum").tag("maximum")
             }
             Text(core.memorySummary).font(.caption).foregroundStyle(.secondary)
+            #if os(macOS)
+            Toggle("Warn when a background tab keeps using a lot of power", isOn: Binding(
+                get: { core.busyTabWarnings }, set: { browser.profile.power.enable($0) }))
+            #endif
             TextField("Keep these sites awake", text: $sites, prompt: Text("example.org, mail.example.com"), axis: .vertical)
                 .lineLimit(1...5)
             Text("Separate sites with commas. Subdomains stay awake too.").font(.caption).foregroundStyle(.secondary)

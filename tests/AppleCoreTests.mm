@@ -368,6 +368,10 @@ int main()
             CHECK([core.memorySaver isEqual:@"balanced"]);
             CHECK([core saveKeepAwakeSites:@"*.example.org, Mail.Test"]);
             CHECK(![core saveKeepAwakeSites:@"oops*"]);
+#if TARGET_OS_OSX
+            CHECK(core.busyTabWarnings);
+            core.busyTabWarnings = NO;
+#endif
             core.memorySaver = @"maximum";
             CHECK(![core flush].length);
         }
@@ -388,6 +392,7 @@ int main()
             core.memorySaver = @"off";
             CHECK(![core idlePages:live now:61000 used:0 warning:2].count);
 #if TARGET_OS_OSX
+            CHECK(!core.busyTabWarnings);
             CHECK([SummitCore footprint:NSProcessInfo.processInfo.processIdentifier] > 0);
 #endif
         }

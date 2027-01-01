@@ -368,6 +368,7 @@ typedef NS_ENUM(NSInteger, SummitEditAction) {
     NS_SWIFT_NAME(pinAction(unloaded:atTarget:));
 - (BOOL)updatePin:(SummitPage *)page privateMode:(BOOL)hidden;
 - (BOOL)editPin:(SummitPin *)pin name:(NSString *)name address:(NSString *)address;
+@property(nonatomic) BOOL busyTabWarnings;
 + (uint64_t)footprint:(int32_t)process;
 + (NSString *)pictureScript;
 + (NSString *)soundSite:(NSString *)address;

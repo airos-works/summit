@@ -29,6 +29,8 @@ companion files. See [the desktop interface](browser-ui.md),
 | Spaces, windows and pins | Separate windows, named spaces, container routing, persistent pins, favorites and pin folders. Pinned pages have three close policies and per-site unread badges. | Compare unused pins across windows, nested folders and pin visibility when switching spaces. |
 | Moving and merging windows | Move a live tab via **Window**, its context menu, or a drop on another window's tab strip. Merge windows showing the same browsing mode. Private windows keep new tabs private. | A merge moves all tabs of the matching mode into the current space. Source splits dissolve. Check mixed windows, full screen, download pause and resume, and closed-window restoration. Cross-profile moves remain open. |
 | Small windows | **File → New Small Window** (⌘⌥N), **Open in Small Window**, **Open in Main Window** and the pin in the address bar. | Compare Spaces, full screen, other apps, placement and file panels across displays. |
+| Task Manager | **Window → Task Manager** (Shift-Escape) lists the browser, WebKit processes and unloaded tabs across windows. Double-click a row to show the first tab. Reload, Unload and End Process act on the selected row. | Compare non-tab workers, extension pages and recovery of shared network and graphics processes. |
+| Background power warnings | The shared two-minute rule and two-hour quiet period apply across Mac windows. The notice offers Keep Running, Always for This Site and Unload. | Exercise sustained activity on battery, minimized windows, sites with workers and media capture. |
 | Memory use | **Settings → Memory Saver** uses shared limits and keep-awake sites. Group and tab menus unload idle pages. Reselecting a tab restores its in-memory WebKit history when available. | Check sustained real pressure, screen sharing, wake locks, open inspectors, fields inside frames and pages with application-specific drafts. GPU and networking processes are outside the footprint total. Compare automatic freezing separately. |
 
 ### Spaces
@@ -248,7 +250,7 @@ between windows still need separate checks.
 ## Address field commands
 
 Of the 80 browser commands in `src/core/Commands.cpp` referenced by
-`src/ui/BrowserWindowCommands.cpp`, 68 have an address field entry and
+`src/ui/BrowserWindowCommands.cpp`, 69 have an address field entry and
 handler on Mac. This count includes Settings, whose title comes from a
 macro. It excludes settings subpages, calculations and quick-create
 addresses. It measures source coverage. Availability depends on the
@@ -261,14 +263,13 @@ selection on a loaded document without overwriting the system clipboard.
 
 Clear History in the address field asks before clearing the profile's
 shared and separate histories and recently closed tabs. Test cancellation first. The remaining
-12 command IDs fall into these groups.
+11 command IDs fall into these groups.
 
 | Area | Missing from the address field |
 | --- | --- |
 | Windows and tabs | New Live Folder |
 | Privacy and routing | New Private Window with Tor, New Tor Connection for This Site, Lock Private Windows, Privacy Report |
 | Page actions | Translate Page, Page Tweaks |
-| Development | Task Manager |
 | Data and sites | Import from Another Browser, Add Search Engine, Show Feeds, Install as App |
 
 ## Read Aloud

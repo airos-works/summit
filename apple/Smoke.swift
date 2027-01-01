@@ -1894,6 +1894,192 @@ extension Browser {
         print("Open links preserved the draft and document, navigated the fragment and respected container boundaries")
     }
 
+    #if os(macOS)
+    private func checkBusyTabs(port: UInt16) async throws {
+        let original = active!
+        let power = profile.power
+        let enabled = core.busyTabWarnings
+        let sites = core.keepAwakeSites
+        let page = newTab()
+        let other = newTab(hidden: true)
+        defer {
+            power.enable(enabled)
+            _ = core.saveKeepAwakeSites(sites.joined(separator: ", "))
+            select(original)
+            close(page)
+            close(other)
+            bringForward()
+        }
+        func failure(_ line: Int = #line) -> CocoaError {
+            print("Background power warning failed at line", line)
+            return CocoaError(.fileReadUnknown)
+        }
+        power.enable(false)
+        power.enable(true)
+        _ = core.saveKeepAwakeSites("")
+        let url = "http://127.0.0.1:\(port)/history/3"
+        page.open(url)
+        other.open(url)
+        for _ in 0..<360 {
+            if page.hasReadableDocument && other.hasReadableDocument { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        guard page.hasReadableDocument, other.hasReadableDocument else { throw failure() }
+        select(original)
+        let pid = page.view.summitProcessID()
+        let start = TabUse.now
+        let saved = page.use.lastUsed
+        var readPrivate = false
+        func sample(_ offset: Int64) {
+            power.check(at: start + offset) { process in
+                if process == other.view.summitProcessID() { readPrivate = true }
+                return process == pid ? 800 * offset : 0
+            }
+        }
+        // Feed deterministic CPU totals into the normal monitor while the
+        // real pages and the window state come from the local test profile.
+        for tick in 0...11 { sample(Int64(tick) * 10000) }
+        guard powerWarning == nil else { throw failure() }
+        sample(120000)
+        guard let warning = powerWarning, warning.site == "127.0.0.1", warning.cpu == "80 %",
+              power.current(warning, in: self) == [page], !readPrivate else { throw failure() }
+        await power.answer(.keep, warning: warning, in: self)
+        sample(240000)
+        guard powerWarning == nil else { throw failure() }
+        sample(7400000)
+        guard let renewed = powerWarning else { throw failure() }
+        await power.answer(.always, warning: renewed, in: self)
+        sample(15000000)
+        guard powerWarning == nil, core.keepAwake(url) else { throw failure() }
+        _ = core.saveKeepAwakeSites("")
+        sample(15010000)
+        sample(15130000)
+        guard let next = powerWarning else { throw failure() }
+        select(page)
+        await power.answer(.unload, warning: next, in: self)
+        guard !page.unloaded else { throw failure() }
+        sample(15140000)
+        guard powerWarning == nil else { throw failure() }
+        select(original)
+        page.use.lastUsed = saved
+        sample(23000000)
+        sample(23120000)
+        guard let final = powerWarning else { throw failure() }
+        await power.answer(.unload, warning: final, in: self)
+        guard page.unloaded, !other.unloaded, powerWarning == nil else { throw failure() }
+        power.enable(false)
+        sample(31000000)
+        guard powerWarning == nil else { throw failure() }
+        print("Background power warnings verified timing, privacy, quiet period, site exemptions, visibility and unloading with simulated CPU totals")
+    }
+
+    private func checkTaskManager(port: UInt16) async throws {
+        func failure(_ line: Int = #line) -> CocoaError {
+            print("Task Manager failed at line", line)
+            return CocoaError(.fileReadUnknown)
+        }
+        let host = TaskManagerWindow.shared
+        let original = active!
+        let a = newTab(), b = newTab(hidden: true)
+        defer {
+            host.window?.close()
+            select(original)
+            close(a)
+            close(b)
+            bringForward()
+        }
+        let base = "http://127.0.0.1:\(port)/history/"
+        func ready(_ tab: Tab, _ number: Int, after: UUID? = nil) async throws {
+            for _ in 0..<360 {
+                if tab.document != after, !tab.loading, tab.existingView?.isLoading == false,
+                   tab.title == "History \(number)", tab.hasReadableDocument { return }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            throw failure()
+        }
+        a.open(base + "1")
+        b.open(base + "2")
+        try await ready(a, 1)
+        try await ready(b, 2)
+        guard addressCommands("Task Manager", for: b, compact: false).contains(where: { $0.identifier == "task-manager" }),
+              profile.isolated else { throw failure() }
+        bringForward()
+        guard let menu = NSApp.mainMenu, let nativeWindow,
+              let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .shift,
+                  timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: nativeWindow.windowNumber,
+                  context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53),
+              menu.performKeyEquivalent(with: key) else {
+            print("Task Manager shortcut did not reach the Window menu")
+            throw failure()
+        }
+        for _ in 0..<60 {
+            if host.model != nil { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        guard let model = host.model, let window = host.window else { throw failure() }
+        host.show()
+        guard host.window === window, host.model === model else { throw failure() }
+        for _ in 0..<100 {
+            if !model.entries.isEmpty { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        guard window.isVisible, let summit = model.entries.first, summit.row.role == "browser",
+              summit.row.pid == ProcessInfo.processInfo.processIdentifier, !summit.canEnd,
+              summit.row.memory != "–", !model.entries.contains(where: { $0.row.title.contains("History 2") }),
+              model.entries.contains(where: { $0.row.role == "network" }),
+              model.entries.contains(where: { $0.row.role == "gpu" }) else {
+            print("Task Manager process roles", model.entries.map { $0.row.role })
+            throw failure()
+        }
+        func lookup(_ tab: Tab) throws -> TaskManager.Entry {
+            guard let item = model.entries.first(where: { $0.row.tabs.contains(tab.dragID.uuidString) }) else { throw failure() }
+            return item
+        }
+        let first = try lookup(a), secret = try lookup(b)
+        guard first.row.title.contains("History 1"), secret.row.title.contains("Private tab"),
+              first.canUnload, !secret.canUnload, secret.row.pid == b.view.summitProcessID() else { throw failure() }
+        model.selection = first.id
+        for _ in 0..<100 {
+            if model.selected?.row.cpu != "–" { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        guard model.selected?.id == first.id, model.selected?.row.cpu != "–",
+              !(await model.perform(.end, on: summit)) else { throw failure() }
+        let previous = a.document
+        guard await model.perform(.reload, on: first) else { throw failure() }
+        try await ready(a, 1, after: previous)
+        guard !(await model.perform(.unload, on: first)), !a.unloaded else { throw failure() }
+        _ = try await a.view.evaluateJavaScript("document.querySelector('textarea').value = 'draft'; true")
+        guard !(await model.perform(.unload, on: try lookup(a))), !a.unloaded else { throw failure() }
+        _ = try await a.view.evaluateJavaScript("document.querySelector('textarea').value = ''; true")
+        guard await model.perform(.unload, on: try lookup(a)), a.unloaded else { throw failure() }
+        let unloaded = try lookup(a)
+        guard unloaded.row.role == "unloaded", !unloaded.canEnd, unloaded.row.pid == 0,
+              await model.perform(.reload, on: unloaded) else { throw failure() }
+        try await ready(a, 1)
+        model.refresh()
+        guard await model.perform(.show, on: try lookup(a)), active === a else { throw failure() }
+
+        // Only terminate our isolated private fixture's web process. Never
+        // target the browser, a shared tab process or a system service.
+        let fixture = try lookup(b)
+        guard fixture.row.role == "web", fixture.targets.count == 1, fixture.canEnd,
+              fixture.row.pid == b.view.summitProcessID(), fixture.row.pid != a.view.summitProcessID(),
+              await model.perform(.end, on: fixture) else { throw failure() }
+        for _ in 0..<200 {
+            if b.failure != nil { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        guard b.failure != nil, a.hasReadableDocument, !(await model.perform(.end, on: fixture)) else { throw failure() }
+        select(b)
+        b.reload()
+        try await ready(b, 2)
+        window.close()
+        guard host.window == nil, host.model == nil else { throw failure() }
+        print("Task Manager verified Shift-Escape, live CPU, memory, engine roles, private labels, reload, draft protection, unload, show, stale targets and process recovery")
+    }
+    #endif
+
     private func checkMemorySaver(port: UInt16) async throws {
         let start = active!
         let base = "http://127.0.0.1:\(port)/history/"
@@ -3277,6 +3463,10 @@ extension Browser {
             try await checkFormResend(port: port)
             try await checkOpenLinks(port: port)
             try await checkMemorySaver(port: port)
+            #if os(macOS)
+            try await checkTaskManager(port: port)
+            try await checkBusyTabs(port: port)
+            #endif
             try await checkSpaces(port: port)
             try await checkContainers(port: port)
             try await checkContainerHistory(port: port)

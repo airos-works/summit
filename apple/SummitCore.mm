@@ -2382,6 +2382,9 @@ static std::string SpaceToEdit(SpaceMap& spaces, NSString *identifier)
 + (NSString *)editedFormScript { return String(energy::kEditedFormScript); }
 
 #if TARGET_OS_OSX
+- (BOOL)busyTabWarnings { return _profile.busyTabWarnings; }
+- (void)setBusyTabWarnings:(BOOL)value { _profile.busyTabWarnings = value; [self save]; }
+
 + (uint64_t)footprint:(int32_t)process
 {
     rusage_info_v2 info { };

@@ -103,6 +103,11 @@ struct BrowserView: View {
                 Button("Capture First Part") { prompt.allowed = true }
             }
             #else
+            .overlay(alignment: .bottom) {
+                if browser.undoableClose == nil, browser.captureMode == nil, browser.powerWarning != nil {
+                    PowerNotice(browser: browser)
+                }
+            }
             .overlayPreferenceValue(CardBounds.self) { bounds in
                 CardOverlay(browser: browser, cards: browser.cards, bounds: bounds)
             }
@@ -193,7 +198,7 @@ extension Browser {
         var available = ["new-tab", "new-private-window", "clear-history", "preferences", "close-tab",
                          "show-bookmarks", "show-history", "downloads", "show-reading-list", "media-controls"]
         #if os(macOS)
-        available += ["new-small-window", "new-window", "focus-address", "scroll-top", "scroll-bottom"]
+        available += ["new-small-window", "new-window", "task-manager", "focus-address", "scroll-top", "scroll-bottom"]
         if !smallWindow {
             available += ["vertical-tabs", "rename-tab", "tab-icon", "tidy-tabs", "compact-mode", "focus-mode", "bookmarks-bar"]
             if !peers(for: tab).isEmpty { available.append("merge-windows") }
@@ -618,6 +623,7 @@ private struct Chrome: View {
         case "developer-tools": tab.inspect(.tools)
         case "responsive-design": tab.toggleViewport()
         case "view-source": tab.inspect(.source)
+        case "task-manager": TaskManagerWindow.shared.show()
         case "new-small-window": browser.openSmallWindow()
         case "small-window": browser.smallWindowCommand()
         case "compact-mode": browser.compactMode.toggle()
@@ -1762,6 +1768,8 @@ struct BrowserCommands: Commands {
             }
         }
         CommandGroup(after: .windowArrangement) {
+            Button("Task Manager") { TaskManagerWindow.shared.show() }
+                .keyboardShortcut(.escape, modifiers: .shift)
             if let browser, !browser.smallWindow {
                 MoveToSpace(browser: browser, tab: browser.active)
                 ContainerActions(browser: browser, tab: browser.active)

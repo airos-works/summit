@@ -29,6 +29,9 @@ enum Panel: String, Identifiable, CaseIterable {
 @MainActor
 final class BrowserProfile {
     static let shared = BrowserProfile()
+    #if os(macOS)
+    let power = BusyTabs()
+    #endif
     private lazy var saver = MemorySaver(profile: self)
     let core = openProfile()
     private struct Window { weak var browser: Browser? }
@@ -49,6 +52,9 @@ final class BrowserProfile {
         entries.removeAll { $0.browser == nil }
         entries.append(Window(browser: browser))
         saver.start()
+        #if os(macOS)
+        power.start()
+        #endif
         return !restore || pending.isEmpty ? nil : pending.removeFirst()
     }
 
@@ -153,7 +159,12 @@ final class BrowserProfile {
 
     func detach(_ browser: Browser) {
         entries.removeAll { $0.browser == nil || $0.browser === browser }
-        if entries.isEmpty { saver.stop() }
+        if entries.isEmpty {
+            saver.stop()
+            #if os(macOS)
+            power.stop()
+            #endif
+        }
         releasePrivateStore()
         save()
     }
@@ -1123,6 +1134,7 @@ final class Browser: NSObject, ObservableObject {
     }
 
     #if os(macOS)
+    @Published var powerWarning: PowerWarning?
     @Published var editingPin: PinDraft?
 
     func savedPin(_ tab: Tab) -> SummitPin? {

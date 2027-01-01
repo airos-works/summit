@@ -3,6 +3,8 @@
 
 #import <TargetConditionals.h>
 #if TARGET_OS_OSX
+#import "SummitTasks.h"
+
 // Only move an actual link activation out of a pinned page. The bundled
 // engine distinguishes it from a redirect or script-initiated navigation.
 @interface WKNavigationAction (SummitPin)
