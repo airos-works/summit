@@ -82,7 +82,8 @@ public:
     bool Merge(uint32_t container, Profile& profile, FormHistory* forms) const;
 
     // A visit, a title...: change says whether it did anything. Saved soon.
-    bool Change(uint32_t container, const std::function<bool(Profile&)>& change);
+    // removal: it takes out what the copy beside the file is not to keep.
+    bool Change(uint32_t container, const std::function<bool(Profile&)>& change, bool removal = false);
     // A clearing, as Profile::ScrubBackups has it: of one container, or of all.
     // Nothing of what it takes stays in the files either. Values of forms last
     // used from formsSince on go too (0: all; none: they stay).

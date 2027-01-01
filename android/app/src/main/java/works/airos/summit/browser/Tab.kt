@@ -222,6 +222,8 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
   /** Who wanted the load (#912, FormResends), and the page's no to a form sent again, until another page shows. */
   internal var loadStart = FormResends.PAGE
   internal var formRefused = false
+  /** What Forget This Site loads in the tab is not recorded. */
+  internal val byForgetting = LoadedByForgetting()
   /** The page stays loaded until then (uptime): a form has changes, or the page did not answer. */
   internal var formKeptUntil = 0L
   /** Whether something was typed in the page, as it said since the tab was last shown (HiddenPages). */

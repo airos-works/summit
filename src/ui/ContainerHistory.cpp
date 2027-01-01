@@ -55,6 +55,31 @@ void SharedProfile::ChangeHistory(uint32_t container, const std::function<bool(P
     Announce(kHistoryChanged, sender);
 }
 
+bool SharedProfile::RemovePage(uint32_t container, const std::string& url, const BMessenger& sender)
+{
+    bool own;
+    {
+        std::lock_guard lock(fMutex);
+        const auto removal = [&](Profile& records) { return records.RemoveSuggestion(url); };
+        own = fContainerHistories && fContainerHistories->Has(container);
+        if (!(own ? fContainerHistories->Change(container, removal, true) : removal(fProfile))) return false;
+        if (own) ++fRevision;
+    }
+    if (!own) SaveRemoval();
+    Announce(kHistoryChanged, sender);
+    return true;
+}
+
+void SharedProfile::SaveRemoval()
+{
+    {
+        std::lock_guard lock(fMutex);
+        ++fRevision;
+        fUnsavedOtherChanges = fRemoval = true;
+    }
+    SaveSoon();
+}
+
 size_t SharedProfile::FormCount() const
 {
     std::lock_guard lock(fMutex);

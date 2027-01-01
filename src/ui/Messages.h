@@ -458,6 +458,8 @@ constexpr uint32 kAlwaysOpenSiteIn = 'aosi';
 // (the tab's), "url", "container"; or could not (a form submission,
 // "not_moved"): the window says so and offers to open the address there.
 constexpr uint32 kRouteToContainer = 'rtcn';
+// The navigation filter: a click or key press in the page starts a navigation ("view").
+constexpr uint32 kPersonNavigates = 'pnav';
 // Preferences › Containers (#634, #635), to the application: "action"
 // "create" ("name", "color", "icon"), "update" ("container", "name",
 // "color", "icon"), "remove" ("container"), "rule" ("host", "container",

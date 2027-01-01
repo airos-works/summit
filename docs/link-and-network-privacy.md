@@ -52,7 +52,13 @@ All on by default:
   same records from `profile.json`'s backup copies
   (#424-#426; `Profile::ForgetSite()`, whose test fails when `profile.json`
   gains a field not sorted into per-site or not). Saved passwords, bookmarks,
-  the reading list and web apps stay. Its open tabs reload.
+  the reading list and web apps stay. Its open tabs load again, signed out.
+  Nobody visits the site by that: the load, its redirects and where the page
+  goes on by itself are not recorded (no visit, typed address or icon) until
+  the person follows a link, reloads or enters an address in the tab
+  (`core/SiteForgetting.h` `LoadedByForgetting`). This is not saved: a tab of
+  the site that is restored at the next start counts as a visit, as every
+  restored tab does.
 - Removing a site's cookies, here or with its data, also ends the requests that
   go on after their page has closed: those its pages sent, and those another
   site's closed page sent to it.
@@ -64,6 +70,14 @@ All on by default:
   what was cleared, deletes `profile.damaged-*.json` copies (and any older than
   a week at start), and removes the pages written from history (History,
   Privacy Report, smart folders, feed previews) (#425).
+- **Remove from history** (one page) and deleting a container take what goes out of
+  `profile.json` and `profile.json.1` with the same save
+  (`Profile::SaveRemoval`): first the file, then the copy, so that one of them is
+  whole at any moment. On air/OS, Linux and Windows the daily
+  `profile-backup-DATE.json` copies still have it until they are deleted, after
+  three days with a save; Android removes the page from them too. Clear History
+  and Forget This Site leave none of it in any copy. A container's own history
+  (`own.json`, `own.json.1`) has no daily copies.
 
 ### Copy Clean Link
 

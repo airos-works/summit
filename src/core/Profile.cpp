@@ -2420,6 +2420,14 @@ void Profile::ReplaceTabsUsedSince(int64_t since, const std::vector<WindowSessio
     });
     if (used) windows = open;
 }
+bool Profile::SaveRemoval(const std::filesystem::path& path, std::string& error, int64_t now) const
+{
+    if (!Save(path, error, now)) return false;
+    std::string failed;
+    std::error_code ignored;
+    if (!Save(PreviousCopy(path), failed, 0, false)) std::filesystem::remove(PreviousCopy(path), ignored);
+    return true;
+}
 void Profile::ScrubBackups(const std::filesystem::path& path, const std::function<void(Profile&)>& removal)
 {
     std::error_code ignored;

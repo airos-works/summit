@@ -378,6 +378,8 @@ private:
     // Its page was ended, or replaced by an empty one, while its site is
     // forgotten (SiteStopping.cpp).
     bool fEndedForSite = false, fEmptiedForSite = false;
+    // What forgetting its site loads is not recorded.
+    summit::forgetting::LoadedByForgetting fByForgetting;
     uint64_t fSelectionOrder = 0;
     // Freezing while hidden (#617).
     summit::TabFreezer fFreezer;
@@ -1742,7 +1744,7 @@ public:
     ~Browser();
 
     summit::Profile& profile() { return fProfile; }
-    void saveProfile();
+    void saveProfile(bool removal = false); // ProfileWriter::Schedule()
     sync::Service* syncService() { return fSync.get(); }
     // Saves the profile soon (after changes that come in bursts, as visits).
     void saveSoon();
@@ -1754,6 +1756,8 @@ public:
     // were removed (seconds since the epoch, 0: from all time), so a copy with
     // tabs of that time gets the tabs open now.
     void saveAndScrub(std::function<void(summit::Profile&)> removal, std::optional<int64_t> historySince = { });
+    // Remove from history.
+    bool removePage(const Tab&, const std::string& url);
     // Removes the history of the last seconds since the epoch (0: all of it,
     // with the recently closed tabs).
     static std::function<void(summit::Profile&)> historyRemoval(int64_t since, int64_t until = INT64_MAX);

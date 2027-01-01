@@ -25,6 +25,7 @@
 #include "core/LinkPreview.h"
 #include "core/TabGroups.h"
 #include "core/FormResend.h"
+#include "core/SiteForgetting.h"
 #include "core/TabHygiene.h"
 #include "core/ChangeStack.h"
 #include "core/TabOrganizer.h"
@@ -390,6 +391,8 @@ private:
         // a page), whether the person said no, and the list of a tab that
         // returned without its page, for "Send the Form Again…".
         LoadStart loadStart = LoadStart::Page;
+        // What forgetting its site loads is not recorded.
+        forgetting::LoadedByForgetting byForgetting;
         uint64 loadStartGeneration = 0;
         bool formRefused = false;
         std::string unsentForm { };

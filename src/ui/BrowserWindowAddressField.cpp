@@ -159,6 +159,7 @@ void BrowserWindow::ShowPageAddress(const std::string& url)
 // navigation the browser starts): where it leads is remembered.
 void BrowserWindow::WatchTypedAddress(Tab& tab, const std::string& url, bool typed)
 {
+    tab.byForgetting.Starts(true);
     fTypedWatch.Closed(tab.id);
     if (!typed || Unrecorded(tab)) return;
     fTypedWatch.Typed(tab.id, url, Now());
@@ -174,7 +175,7 @@ void BrowserWindow::TypedLoadStarted(const Tab& tab, const std::string& url)
 
 void BrowserWindow::TypedAddressLanded(const Tab& tab, const std::string& url, const std::string& title, bool retitled)
 {
-    if (Unrecorded(tab)) return;
+    if (Unrecorded(tab) || tab.byForgetting.Quiet()) return;
     auto redirect = retitled ? fTypedWatch.Titled(tab.id, url, title, Now()) : fTypedWatch.Committed(tab.id, url, title, Now());
     if (!redirect) return;
     fShared->ChangeHistory(tab.container, [&](Profile& records) {

@@ -3430,13 +3430,13 @@ std::string Browser::homeUrl() const
     return fProfile.homeURL.empty() ? "about:blank" : fProfile.homeURL;
 }
 
-void Browser::saveProfile()
+void Browser::saveProfile(bool removal)
 {
     if (!fProfileWritable)
         return;
     if (fQuitNote)
         fQuitNote->Keep(fProfile);
-    fWriter.Schedule(fProfile, fProfilePath);
+    fWriter.Schedule(fProfile, fProfilePath, removal);
 }
 
 void Browser::saveAndScrub(std::function<void(summit::Profile&)> removal, std::optional<int64_t> historySince)
@@ -4750,6 +4750,7 @@ void Browser::navigate(Tab& tab, const std::string& url, bool entered)
 {
     if (url.empty())
         return;
+    tab.fByForgetting.Starts(true);
     fTypedRedirects.Closed(static_cast<int64_t>(tab.fId));
     // Another address is a page of no container; the same one has its question.
     bool asked = false;
@@ -6487,6 +6488,7 @@ void Browser::reload(Tab& tab, bool bypassCache, summit::LoadStart start)
         return;
     }
     tab.fLoadStart = start;
+    tab.fByForgetting.Starts(start != summit::LoadStart::Summit);
     // A tab that shows that its form was not sent again (#912).
     if (tab.fUnsentForm) {
         resendForm(tab);
@@ -6542,6 +6544,7 @@ void Browser::stop(Tab& tab)
 void Browser::goBack(Tab& tab, summit::LoadStart start)
 {
     tab.fLoadStart = start;
+    tab.fByForgetting.Starts(start != summit::LoadStart::Summit);
     if (tab.fView && webkit_web_view_can_go_back(tab.fView))
         StepIn(tab.fAddress, [&] { webkit_web_view_go_back(tab.fView); });
 }
@@ -6549,6 +6552,7 @@ void Browser::goBack(Tab& tab, summit::LoadStart start)
 void Browser::goForward(Tab& tab, summit::LoadStart start)
 {
     tab.fLoadStart = start;
+    tab.fByForgetting.Starts(start != summit::LoadStart::Summit);
     if (tab.fView && webkit_web_view_can_go_forward(tab.fView))
         StepIn(tab.fAddress, [&] { webkit_web_view_go_forward(tab.fView); });
 }
@@ -6576,6 +6580,7 @@ void Browser::goToHistoryOffset(Tab& tab, int offset)
     if (!tab.fView || !offset)
         return;
     tab.fLoadStart = summit::LoadStart::Person;
+    tab.fByForgetting.Starts(true);
     if (auto* item = webkit_back_forward_list_get_nth_item(webkit_web_view_get_back_forward_list(tab.fView), offset))
         StepIn(tab.fAddress, [&] { webkit_web_view_go_to_back_forward_list_item(tab.fView, item); });
 }
@@ -8191,6 +8196,7 @@ void Browser::noteUserGesture(WPEView* view)
     for (auto& window : fWindows) {
         for (auto& tab : window->tabs()) {
             if (tab->fView && !tab->unrecorded() && webkit_web_view_get_wpe_view(tab->fView) == view) {
+                tab->fByForgetting.Used();
                 fProtections->interacted(tab->fUrl);
                 return;
             }
@@ -9553,7 +9559,7 @@ void Browser::configurePage(Tab& tab)
             const char* uri = tab->fUrl.c_str();
             // Not Safe Browsing's warning (#483) for a listed page, nor a page
             // that says why another did not open.
-            if (showed && !tab->fErrorPage && !tab->unrecorded() && g_str_has_prefix(uri, "http") && (tab->fSafetyToken.empty() || tab->fSafetyURL != uri)) {
+            if (showed && !tab->fErrorPage && !tab->unrecorded() && !tab->fByForgetting.Quiet() && g_str_has_prefix(uri, "http") && (tab->fSafetyToken.empty() || tab->fSafetyURL != uri)) {
                 summit::PageRecord page;
                 page.url = uri;
                 if (tab->fHTTPStatus < 400) page.title = tab->fTitle;
@@ -9678,6 +9684,9 @@ void Browser::configurePage(Tab& tab)
     }));
     connect("notify::page-icons", G_CALLBACK(+[](WebKitWebView*, GParamSpec*, Tab* tab) {
         Browser::shared().updateIcon(*tab);
+        // The engine's store has the page's address beside it.
+        if (!tab->fIcon.empty() && tab->fByForgetting.Quiet() && !tab->unrecorded())
+            Browser::shared().clearSiteIcons();
         Browser::shared().changed(*tab, IconChanged);
     }));
     WatchPlayerPicture(tab.fView);
@@ -10063,6 +10072,7 @@ void Browser::configurePage(Tab& tab)
                 // unless this is the same step again. A step back first looks
                 // for a kept copy, with a POST that is not sent.
                 const auto kind = webkit_navigation_action_get_navigation_type(action);
+                tab->fByForgetting.Starts(webkit_navigation_action_is_user_gesture(action), webkit_navigation_action_is_redirect(action));
                 const bool again = tab->fPostPending && (kind == WEBKIT_NAVIGATION_TYPE_BACK_FORWARD || kind == WEBKIT_NAVIGATION_TYPE_FORM_RESUBMITTED);
                 if (tab->fFormQuestion && !(again && target && tab->fFormQuestion->mainFrame && tab->fFormQuestion->url == target))
                     Browser::shared().dropFormQuestion(*tab);

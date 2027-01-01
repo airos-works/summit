@@ -2004,6 +2004,9 @@ int64 BrowserWindow::RecordVisit(const Tab& tab, const PageRecord& visit, uint32
 {
     // Onion sites (#331) never go into history, whatever window.
     if (tor::IsOnionURL(visit.url)) return 0;
+#if SUMMIT_MODERN_WEBKIT
+    if (tab.byForgetting.Quiet()) return 0;
+#endif
     std::optional<PageRecord> recorded;
     std::optional<std::string> oldTitle;
     const std::string stored = WithoutUserInfo(visit.url);

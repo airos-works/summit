@@ -1950,6 +1950,64 @@ int main()
         }
     }
 
+    // A page that the person removed leaves the copy beside the file with the
+    // same save, and one of the two is whole at every step of it.
+    {
+        static std::filesystem::path file;
+        static int steps = 0, whole = 0;
+        file = std::filesystem::path(created) / "removal" / "profile.json";
+        const auto previous = file.parent_path() / "profile.json.1";
+        const auto has = [&](const std::filesystem::path& path) {
+            const auto copy = Profile::Load(path, error);
+            CHECK(error.empty() && copy.bookmarks.OnBar("https://kept.example/"));
+            return std::any_of(copy.history.begin(), copy.history.end(), [](const auto& page) { return page.url == "https://page.example/"; });
+        };
+        Profile profile;
+        profile.AddBookmark({"https://kept.example/", "Kept"}, true);
+        CHECK(profile.Visit({"https://page.example/", "Page"}, 100) && profile.Save(file, error) && profile.Save(file, error));
+        CHECK(has(file) && has(previous));
+        ProfileWriter writer;
+        CHECK(profile.RemoveSuggestion("https://page.example/"));
+        writer.Schedule(profile, file);
+        CHECK(writer.Flush().empty() && !has(file) && has(previous)); // as any other save
+        profile.Visit({"https://page.example/", "Page"}, 200);
+        writer.Schedule(profile, file);
+        CHECK(writer.Flush().empty() && has(file));
+        CHECK(profile.RemoveSuggestion("https://page.example/"));
+        gWriteStepForTests = [] {
+            std::string first, second;
+            Profile::Load(file, first);
+            Profile::Load(std::filesystem::path(file) += ".1", second);
+            ++steps;
+            whole += (first.empty() && std::filesystem::exists(file)) || (second.empty() && std::filesystem::exists(std::filesystem::path(file) += ".1"));
+        };
+        writer.Schedule(profile, file, true);
+        writer.Schedule(profile, file); // a later one that takes its place
+        CHECK(writer.Flush().empty());
+        gWriteStepForTests = nullptr;
+#ifndef _WIN32
+        CHECK(steps > 6);
+#endif
+        CHECK(whole == steps && !has(file) && !has(previous));
+        // The daily copy stays as it was.
+        const auto copies = Profile::Backups(file);
+        CHECK(copies.size() == 2 && has(copies.back()));
+        // While saving fails nothing is lost, and the removal is not forgotten.
+        profile.Visit({"https://page.example/", "Page"}, 300);
+        writer.Schedule(profile, file);
+        CHECK(writer.Flush().empty() && has(file));
+        CHECK(profile.RemoveSuggestion("https://page.example/"));
+        const auto aside = std::filesystem::path(created) / "removal-aside";
+        std::filesystem::rename(file.parent_path(), aside);
+        std::ofstream(file.parent_path()) << "not a folder";
+        writer.Schedule(profile, file, true);
+        CHECK(!writer.Flush().empty());
+        std::filesystem::remove(file.parent_path());
+        std::filesystem::rename(aside, file.parent_path());
+        writer.Schedule(profile, file);
+        CHECK(writer.Flush().empty() && !has(file) && !has(previous));
+    }
+
     // #837: a failed save is tried again by itself, told once, and at once by
     // the next change and by Flush().
     {

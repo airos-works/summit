@@ -36,6 +36,29 @@ int main()
     const auto due = closed.Due(330);
     Expect(due.size() == 2 && closed.NextDue() == 0, "both due once their tabs are gone");
 
+    // The load after Forget This Site is nobody's visit; the person's next one is.
+    {
+        LoadedByForgetting load;
+        Expect(!load.Quiet(), "loaded by forgetting: not a usual tab");
+        load.Used();
+        load.Begin();
+        load.Starts(false);
+        load.Starts(false, true);
+        Expect(load.Quiet(), "loaded by forgetting: the load and its redirect");
+        load.Starts(false);
+        Expect(load.Quiet(), "loaded by forgetting: where the page goes on by itself");
+        load.Used();
+        Expect(load.Quiet(), "loaded by forgetting: the page that shows stays unrecorded");
+        load.Starts(true, true);
+        Expect(load.Quiet(), "loaded by forgetting: a redirect of a load that runs is still that load");
+        load.Starts(false);
+        Expect(!load.Quiet(), "loaded by forgetting: after a click the next page is a visit");
+        load.Begin();
+        Expect(load.Quiet(), "loaded by forgetting: again");
+        load.Starts(true);
+        Expect(!load.Quiet(), "loaded by forgetting: the person's own reload or address");
+    }
+
     Bounces bounces;
     Expect(bounces.Record("tracker.example", 1000), "bounce recorded");
     Expect(!bounces.Record("tracker.example", 1100), "recorded once");

@@ -68,7 +68,7 @@ class ContainerHistoryTest {
       assertEquals(setOf(shared), visits(0))
       assertTrue(visits(work).isEmpty())
       assertFalse(own.readText().contains("projects.example"))
-      assertFalse(own.parentFile!!.resolve("own.json.1").exists())
+      assertFalse(own.parentFile!!.resolve("own.json.1").readText().contains("projects.example"))
       SummitCore.visit(project, "Project", work)
       assertEquals("", SummitCore.setOwnHistory(work, on = false, merge = true))
       open()

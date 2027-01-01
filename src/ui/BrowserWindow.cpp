@@ -4849,7 +4849,7 @@ void BrowserWindow::RemoveSuggestion(const std::string& url, bool never)
         fShared->Change([&](Profile& profile) -> uint32 { return profile.NeverSuggest(url) ? SharedProfile::kSettingsChanged : 0; });
         fStatus->SetText((SuggestionSite(url) + " is no longer suggested. Settings › Privacy has the list.").c_str());
     } else {
-        fShared->ChangeHistory(HistoryContainer(), [&](Profile& records) { return records.RemoveSuggestion(url); }, BMessenger());
+        fShared->RemovePage(HistoryContainer(), url, BMessenger());
         fStatus->SetText("Removed from the history.");
     }
     if (!fAddress->TextView()->IsFocus()) return;
@@ -8708,7 +8708,7 @@ void BrowserWindow::IconLoaded(const BMessage& message)
         if (auto* tab = FindTab(sender)) {
             if (page.empty()) page = tab->url;
             // An off-the-record visit's icon is not written to disk (#345).
-            persist = !Unrecorded(*tab);
+            persist = !Unrecorded(*tab) && !tab->byForgetting.Quiet();
         }
 #endif
     if (!fFavicons->Store(page, data, static_cast<size_t>(size), persist)) return;
@@ -10700,6 +10700,11 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kReopenInContainer: ReopenInContainer(message->GetInt64("id", 0), message->GetUInt32("container", 0)); break;
         case kAlwaysOpenSiteIn: AlwaysOpenSiteIn(message->GetInt64("id", 0), message->GetUInt32("container", 0)); break;
         case kRouteToContainer: RouteToContainer(*message); break;
+        case kPersonNavigates: {
+            BMessenger view;
+            if (auto* tab = message->FindMessenger("view", &view) == B_OK ? FindTab(view) : nullptr) tab->byForgetting.Starts(true);
+            break;
+        }
         case kExpireClosedTemporaryTabs: ExpireClosedTemporaryTabs(); break;
 #endif
 #if SUMMIT_MODERN_WEBKIT

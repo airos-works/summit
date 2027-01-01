@@ -711,7 +711,9 @@ certificate exceptions and bounce tracking protection.
   the profile's backup copies (`profile.json.1` and the daily
   `profile-backup-*.json` ones), and its damaged copies are deleted: the
   profile is saved first, then the copies are scrubbed
-  (`Browser::saveAndScrub`, as air/OS's `SharedProfile`). The copies also get the tabs open now
+  (`Browser::saveAndScrub`, as air/OS's `SharedProfile`). One page removed from
+  the history and a deleted container leave `profile.json.1` only; the daily copies
+  have them until they go, after three days. The copies also get the tabs open now
   in place of those open when they were made. The engine's store of site icons
   (`icondatabase` in the cache folder, the profile's and each container's) keeps
   every page's address beside its icon, so it is emptied whole with any of these,

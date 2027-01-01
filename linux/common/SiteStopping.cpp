@@ -201,6 +201,10 @@ void Browser::startSite(const std::string& site, const std::vector<uint64_t>& fr
                 continue;
             if (ended || (!tab->fPrivate && siteToForget(*tab) == site))
                 reload(*tab, false, summit::LoadStart::Summit);
+            else
+                continue;
+            // After it: it may go the way of an address the person entered.
+            tab->fByForgetting.Begin();
         }
     }
     for (uint64_t id : frames) {

@@ -27,16 +27,17 @@ void ProfileWriter::BeforeWriting(std::function<void(Profile&)> prepare)
     fPrepare = std::move(prepare);
 }
 
-uint64_t ProfileWriter::Schedule(const Profile& profile, const std::filesystem::path& path)
+uint64_t ProfileWriter::Schedule(const Profile& profile, const std::filesystem::path& path, bool removal)
 {
     uint64_t revision;
-    auto next = std::make_unique<Snapshot>(Snapshot{profile, path});
+    auto next = std::make_unique<Snapshot>(Snapshot{profile, path, removal});
     if (fPrepare) fPrepare(next->profile);
     {
         std::lock_guard lock(fMutex);
         if (!fThread.joinable()) fThread = std::thread(&ProfileWriter::Run, this);
         // A single writer always finishes the older revision first. Only an
         // unstarted write can be superseded, and only by a full snapshot.
+        next->removal |= fPending && fPending->removal;
         fPending.swap(next);
         revision = ++fIssued;
     }
@@ -79,6 +80,7 @@ void ProfileWriter::Run()
             // Coalesce a burst without extending the deadline on each edit.
             fChanged.wait_for(lock, std::chrono::milliseconds(200), [&] { return fFlush; });
             snapshot = std::move(fPending);
+            snapshot->removal |= fFailed && fFailed->removal;
             fFailed.reset(); // the later snapshot has its changes too
         }
         const auto revision = fIssued;
@@ -91,7 +93,10 @@ void ProfileWriter::Run()
             std::error_code ignored;
             const auto folder = [&] { return std::filesystem::exists(snapshot->path.parent_path(), ignored); };
             gone = again && snapshot->folder && !folder();
-            if (!gone && !snapshot->profile.Save(snapshot->path, error)) {
+            const auto save = [&] {
+                return snapshot->removal ? snapshot->profile.SaveRemoval(snapshot->path, error) : snapshot->profile.Save(snapshot->path, error);
+            };
+            if (!gone && !save()) {
                 if (error.empty()) error = "unknown error";
                 snapshot->folder = folder();
                 if (!again) std::fprintf(stderr, "Summit: saving the profile: %s\n", log::Private(error));

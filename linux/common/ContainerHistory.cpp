@@ -43,6 +43,19 @@ bool Browser::changeHistory(const Tab& tab, const std::function<bool(summit::Pro
     return true;
 }
 
+bool Browser::removePage(const Tab& tab, const std::string& url)
+{
+    const auto removal = [url](summit::Profile& records) { return records.RemoveSuggestion(url); };
+    if (tab.unrecorded())
+        return false;
+    if (fContainerHistories && fContainerHistories->Has(tab.fContainer))
+        return fContainerHistories->Change(tab.fContainer, removal, true);
+    if (!removal(fProfile))
+        return false;
+    saveProfile(true);
+    return true;
+}
+
 summit::FormHistory& Browser::formHistoryOf(const Tab& tab)
 {
     auto* own = !tab.fPrivate && fContainerHistories ? fContainerHistories->Forms(tab.fContainer) : nullptr;

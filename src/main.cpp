@@ -4135,6 +4135,7 @@ private:
         ForgetContainerRecords(container);
         std::vector<summit::ContainerRule> rules;
         std::set<uint32> temporary;
+        bool wasTemporary = false;
         fShared->Change([&](summit::Profile& profile) -> uint32 {
             const auto before = profile.containerRules.size();
             std::erase_if(profile.containerRules, [&](const summit::ContainerRule& rule) { return rule.container == container; });
@@ -4145,13 +4146,20 @@ private:
             }
             const auto was = profile.temporaryContainers.size();
             std::erase(profile.temporaryContainers, container);
-            changed = changed || was != profile.temporaryContainers.size();
+            wasTemporary = was != profile.temporaryContainers.size();
+            changed = changed || wasTemporary;
             rules = profile.containerRules;
             temporary.insert(profile.temporaryContainers.begin(), profile.temporaryContainers.end());
             return changed ? summit::SharedProfile::kSettingsChanged : 0;
         });
         summit::Containers::Shared().SetRules(std::move(rules));
         summit::Containers::Shared().SetTemporary(temporary, BMessenger(this));
+        // One that the person deleted leaves the copy beside the profile as
+        // well, once the windows have closed its tabs.
+        if (!wasTemporary) {
+            BMessage save(kSaveWithoutContainer);
+            fContainerSave = std::make_unique<BMessageRunner>(BMessenger(this), &save, 2000000, 1);
+        }
         // Its downloads cannot go on without it.
         for (const auto& entry : summit::DownloadList::Default().AllEntries()) {
             if (entry.container != container) continue;
@@ -4293,6 +4301,10 @@ private:
         for (const auto& held : summit::Containers::Shared().Held()) result["held"].push_back(held);
         summit::McpReply(message, result);
     }
+    void SaveWithoutContainer()
+    {
+        if (std::exchange(fContainerSave, nullptr) && fShared) fShared->SaveRemoval();
+    }
     void ScheduleTemporaryContainersCheck()
     {
         // A moment later: a tab moved to another window is held again by then.
@@ -4333,6 +4345,7 @@ private:
             case summit::kNewTemporaryContainer: NewTemporaryContainer(*message); return true;
             case summit::kTemporaryContainersCheck: ScheduleTemporaryContainersCheck(); return true;
             case kRemoveUnusedTemporaryContainers: RemoveUnusedTemporaryContainers(); return true;
+            case kSaveWithoutContainer: SaveWithoutContainer(); return true;
             case summit::kManageContainers: ManageContainers(*message); return true;
         }
         return false;
@@ -7693,6 +7706,7 @@ private:
     // person decides.
     void SaveForQuit()
     {
+        SaveWithoutContainer();
         while (fShared && !fShutdownRequest && !fSavingNotice.empty()) {
             std::string error;
             if (fShared->Save(error)) break;
@@ -8051,8 +8065,8 @@ private:
     // Temporary containers (#634): when each was made (one that no tab
     // holds yet is kept a moment), and the check after one lost a holder.
     std::map<uint32, bigtime_t> fTemporaryMade;
-    std::unique_ptr<BMessageRunner> fTemporaryCheck;
-    static constexpr uint32 kRemoveUnusedTemporaryContainers = 'rutc';
+    std::unique_ptr<BMessageRunner> fTemporaryCheck, fContainerSave;
+    static constexpr uint32 kRemoveUnusedTemporaryContainers = 'rutc', kSaveWithoutContainer = 'swct';
     // The saved session holds its temporary containers in Safe Mode.
     static constexpr uint64 kSavedSessionHolder = 1, kDownloadsHolder = 2;
 #endif

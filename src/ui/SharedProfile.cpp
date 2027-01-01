@@ -799,20 +799,26 @@ bool SharedProfile::Write(std::string& error)
     std::lock_guard saving(fSaveMutex);
     Profile snapshot;
     uint64 revision;
+    bool removal;
     {
         std::lock_guard lock(fMutex);
         if (!fWritable || fRevision == fSavedRevision) return true;
         snapshot = fProfile;
         snapshot.windows = WindowsToSave();
         revision = fRevision;
+        removal = std::exchange(fRemoval, false);
     }
 #if SUMMIT_MODERN_WEBKIT
     // A tab for every pin, for older versions.
     if (PinsWanted() && snapshot.pinsKept)
         WindowsForSaving(snapshot.windows, snapshot.pins, OrderedSpaces(snapshot.spaces, snapshot.spaceContainers), &ContainerNumberOf);
 #endif
-    if (!snapshot.Save(fPath, error)) return false;
+    const bool saved = removal ? snapshot.SaveRemoval(fPath, error) : snapshot.Save(fPath, error);
     std::lock_guard lock(fMutex);
+    if (!saved) {
+        fRemoval |= removal;
+        return false;
+    }
     fSavedRevision = std::max(fSavedRevision, revision);
     fLastSave = std::chrono::steady_clock::now();
     // Changes made while it was written are still to be written.

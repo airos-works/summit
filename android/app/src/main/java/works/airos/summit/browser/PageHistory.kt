@@ -34,12 +34,14 @@ object PageHistory {
   fun step(tab: Tab, forward: Boolean) {
     val page = tab.page ?: return
     tab.loadStart = FormResends.PERSON
+    tab.byForgetting.starts(person = true)
     if (OwnPages.shown(tab)) list(tab, forward).firstOrNull()?.let { go(tab, it) }
     else if (forward) page.goForward() else page.goBack()
   }
 
   fun go(tab: Tab, entry: Entry) {
     tab.loadStart = FormResends.PERSON
+    tab.byForgetting.starts(person = true)
     PageHistoryNative.go(tab.page?.engineHandle ?: 0, entry.offset)
   }
 }

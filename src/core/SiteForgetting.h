@@ -40,6 +40,30 @@ private:
     std::map<std::string, int64_t> fClosed;
 };
 
+// Forget This Site loads the site's open tabs again. Nobody visits the site by
+// that: the load, its redirects and where the page goes on by itself are not
+// recorded (no visit, typed address or icon), until the person goes somewhere
+// in the tab. One for each tab. Since Last Visit needs nothing of this: it
+// writes only pages that are tracked, and the site's are not any more.
+class LoadedByForgetting {
+public:
+    // The tab's page ended for it, or is loaded again now.
+    void Begin() { fQuiet = true, fUsed = false; }
+    // The person clicked or typed in the page: where it goes next is theirs.
+    void Used() { fUsed = fQuiet; }
+    // A navigation of the tab starts. person: by a click or key press in the
+    // page, or from Summit's own interface.
+    void Starts(bool person, bool redirect = false)
+    {
+        if (!redirect && (person || fUsed)) fQuiet = fUsed = false;
+    }
+    // Nothing of the page that shows or comes is recorded.
+    bool Quiet() const { return fQuiet; }
+
+private:
+    bool fQuiet = false, fUsed = false;
+};
+
 // Bounce tracking (#326): sites the browser went through on the way to
 // another site without the user acting on them (a server redirect, a page that
 // navigated on by itself, a known redirector), kept for an hour (as

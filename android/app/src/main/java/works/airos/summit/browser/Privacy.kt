@@ -436,7 +436,7 @@ class Privacy private constructor(private val appContext: Context, private val b
   }
 
   /** They come back with their pages. */
-  private fun clearIcons() = browser.persistentContexts().forEach { it.clearFavicons() }
+  internal fun clearIcons() = browser.persistentContexts().forEach { it.clearFavicons() }
 
   /** Saving works again: what was forgotten meanwhile goes from the backup copies too (#837). */
   internal fun savedAgain() = PrivacyNative.scrubWhenSaved(profileJson)
@@ -786,6 +786,7 @@ class Privacy private constructor(private val appContext: Context, private val b
   /** The user touched or typed in the page of a normal tab. */
   fun interacted(tab: Tab?) {
     if (tab == null || tab.private || tab.tor || !tab.url.startsWith("http")) return
+    tab.byForgetting.used()
     PrivacyNative.interacted(tab.url)
   }
 

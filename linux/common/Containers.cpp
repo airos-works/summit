@@ -169,6 +169,7 @@ void Browser::forgetContainer(uint32_t id)
 {
     if (!id)
         return;
+    const bool temporary = isTemporaryContainer(id);
     bool changed = std::erase_if(fProfile.containerRules, [id](const summit::ContainerRule& rule) { return rule.container == id; }) > 0;
     if (fProfile.newTabContainer == static_cast<int64_t>(id)) {
         fProfile.newTabContainer = summit::kNewTabsNoContainer;
@@ -181,6 +182,12 @@ void Browser::forgetContainer(uint32_t id)
     fTemporaryMade.erase(id);
     if (changed)
         saveSoon();
+    if (temporary || fQuitting)
+        return;
+    // One that the person deleted leaves the copy beside the profile as well,
+    // with its tabs and what was remembered of them.
+    saveSession();
+    saveProfile(true);
 }
 
 uint32_t Browser::newTemporaryContainer()
@@ -616,6 +623,7 @@ void Browser::prepareTemporaryContainers()
                 g_warning("Summit: could not make temporary container \"%s\" again: %s", log::Private(copy.name), log::Private(error));
         }
         g_message("Summit: removing last run's temporary container %u", id);
+        fProfile.temporaryContainers.push_back(id); // still one, until it is gone
         removeContainer(id);
     }
     for (auto& window : fProfile.windows)

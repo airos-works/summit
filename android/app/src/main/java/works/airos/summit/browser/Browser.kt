@@ -1436,6 +1436,7 @@ class Browser private constructor(private val appContext: Context) {
     if (tab in waiting) return
     if (stoppedWaiting.remove(tab)) tab.page?.let { return if (waitsToLoad(tab)) wait(tab) else firstLoad(tab, it) }
     tab.loadStart = FormResends.PERSON
+    tab.byForgetting.starts(person = true)
     if (tab.page?.let { offTheRecord.restoreQuestion(tab, it) } == true) return
     val asked = if (tab.loading && tab.url != tab.committedUrl) tab.url else ""
     if (AddressNative.reloadLoads(asked, !tab.hasPage, tab.url)) navigateResolved(tab, tab.url)
@@ -1465,6 +1466,7 @@ class Browser private constructor(private val appContext: Context) {
     // #529: link tracking protection and HTTPS-Only for the addresses Summit loads itself.
     val url = signIns.take(target, privacy.appNavigation(target, resolved))
     AddressNative.forgetTyped(target.id)
+    target.byForgetting.starts(person = true)
     PrivacyNative.httpsOnlyReset(target.id)
     target.httpOffer = ""
     target.httpContinued = ""
@@ -1902,7 +1904,7 @@ class Browser private constructor(private val appContext: Context) {
         tab.progress = 100
         // A failed load and its error page are no visit: they would fill History and the address suggestions with
         // "Can't connect" and "Secure connection failed" under the address.
-        if (arrived && tab.recorded && !tab.awaitingResponse && !offTheRecord.asking(tab) && url.startsWith("http") && url != tab.failedLoad
+        if (arrived && tab.recorded && !tab.byForgetting.quiet && !tab.awaitingResponse && !offTheRecord.asking(tab) && url.startsWith("http") && url != tab.failedLoad
           && !tab.readerActive) {
           val time = SummitCore.visit(url, tab.title, tab.containerId)
           if (!page.hasDocumentTitle() && page.url == url) visitAwaitingTitle = time
@@ -1965,6 +1967,7 @@ class Browser private constructor(private val appContext: Context) {
         if (externalLinks.handsOn(tab, url, request.isForMainFrame, request.hasGesture())) return true
         if (request.isForMainFrame && request.isLinkClick && !request.isRedirect
           && (linkRules.openFromPage(tab, url) || switchToOpenTab(url, tab) || openBesidePin(tab, url))) return true
+        if (request.isForMainFrame) tab.byForgetting.starts(request.hasGesture(), request.isRedirect)
         if (request.isForMainFrame && request.isLinkClick && !request.isRedirect) PrivacyNative.httpsOnlyReset(tab.id)
         // #529: the HTTPS-Only page's link, bounce tracking, link tracking protection, HTTPS-Only, Block scripts.
         if (privacy.pageNavigation(tab, page, url, request.method, request.isForMainFrame, request.hasGesture(),
@@ -2013,7 +2016,7 @@ class Browser private constructor(private val appContext: Context) {
           tab.committedDocument = tab.mediaDocument
           pictureInPicture.pageGone(tab)
         }
-        if (tab.recorded && AddressNative.committed(tab.id, url, tab.title, tab.containerId)) SummitCore.save()
+        if (tab.recorded && !tab.byForgetting.quiet && AddressNative.committed(tab.id, url, tab.title, tab.containerId)) SummitCore.save()
         tab.canGoBack = PageHistory.has(tab, page, forward = false)
         tab.canGoForward = PageHistory.has(tab, page, forward = true)
         siteStopping.committed(tab)
@@ -2125,6 +2128,8 @@ class Browser private constructor(private val appContext: Context) {
 
       override fun onFaviconChanged(page: WebPage) {
         tab.icon = page.getFavicon(64)?.asImageBitmap()
+        // The engine's store has the page's address beside it.
+        if (tab.icon != null && tab.recorded && tab.byForgetting.quiet) privacy.clearIcons()
         tab.keepIcon(tab.committedUrl)
       }
 

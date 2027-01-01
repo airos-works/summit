@@ -177,10 +177,9 @@ std::string Window::removeSuggestion(const std::string& url)
 {
     if (!fSelected || fSelected->unrecorded())
         return {};
-    if (!fBrowser->changeHistory(*fSelected, [&](summit::Profile& records) { return records.RemoveSuggestion(url); }))
+    if (!fBrowser->removePage(*fSelected, url))
         return {};
     fBrowser->pages().refresh(summit::kHistoryPage);
-    fBrowser->saveSoon();
     return "Removed from the history";
 }
 
@@ -268,7 +267,7 @@ void Browser::typedCommitted(Tab& tab)
 {
     const std::string url = tab.showsPage() ? tab.fUrl : std::string();
     // A warning in the page's place is not where the address led.
-    if (tab.unrecorded() || tab.fHTTPStatus >= 400 || url.empty() || (!tab.fSafetyToken.empty() && tab.fSafetyURL == url)) {
+    if (tab.unrecorded() || tab.fByForgetting.Quiet() || tab.fHTTPStatus >= 400 || url.empty() || (!tab.fSafetyToken.empty() && tab.fSafetyURL == url)) {
         fTypedRedirects.Closed(static_cast<int64_t>(tab.id()));
         return;
     }

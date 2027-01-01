@@ -329,10 +329,10 @@ bool ContainerHistories::Merge(uint32_t container, Profile& profile, FormHistory
     return true;
 }
 
-bool ContainerHistories::Change(uint32_t container, const std::function<bool(Profile&)>& change)
+bool ContainerHistories::Change(uint32_t container, const std::function<bool(Profile&)>& change, bool removal)
 {
     if (!Has(container) || !change(Loaded(container).records)) return false;
-    SaveSoon(container, false);
+    SaveSoon(container, removal);
     return true;
 }
 
@@ -394,14 +394,22 @@ void ContainerHistories::Write(const std::filesystem::path& path, const Job& job
     // It may be lost: the container is there, so it is made again.
     std::filesystem::create_directories(path.parent_path());
     if (job.scrub) {
-        std::filesystem::remove(Previous(path), ignored);
+        // The file first, then the copy beside it gets the same: whenever
+        // this ends, one of them is whole.
         RemoveUnfinishedFiles(path, 0);
+        RemoveUnfinishedFiles(Previous(path), 0);
         try {
             WriteProfileFile(path, document.dump());
         } catch (const std::exception&) {
             // Deleting works on a full disk, and nothing is lost by it.
-            if (job.records.history.empty() && job.records.typedRedirects.empty() && job.other.empty()) std::filesystem::remove(path, ignored);
+            if (job.records.history.empty() && job.records.typedRedirects.empty() && job.other.empty())
+                for (const auto& file : { path, Previous(path) }) std::filesystem::remove(file, ignored);
             throw;
+        }
+        try {
+            WriteProfileFile(Previous(path), document.dump());
+        } catch (const std::exception&) {
+            std::filesystem::remove(Previous(path), ignored);
         }
         return;
     }

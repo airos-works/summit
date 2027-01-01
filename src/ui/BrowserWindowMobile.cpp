@@ -1426,10 +1426,7 @@ bool BrowserWindow::MobileMessage(BMessage& message)
             } else if (kind == kHistoryRow) {
                 const std::string url = message.GetString("url", "");
                 const uint32 container = message.GetUInt32("container", 0);
-                bool erased = false;
-                fShared->ChangeHistory(container, [&](Profile& records) {
-                    return erased = std::erase_if(records.history, [&](const PageRecord& page) { return page.url == url; }) > 0;
-                }, BMessenger(this));
+                [[maybe_unused]] const bool erased = fShared->RemovePage(container, url, BMessenger(this));
 #if SUMMIT_MODERN_WEBKIT
                 if (erased && !fShared->HasOwnHistory(container))
                     fWebKitContext->NotifyHistoryChanged("removed", nlohmann::json({{"allHistory", false}, {"urls", {url}}}).dump().c_str());

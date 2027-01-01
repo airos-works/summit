@@ -988,6 +988,11 @@ struct Profile {
     // them (#425). A copy that cannot be read is deleted, and so are the
     // damaged copies LoadOrRestore() set aside.
     static void ScrubBackups(const std::filesystem::path& path, const std::function<void(Profile&)>& removal);
+    // After one page was removed from the history, or a container deleted:
+    // as Save(), and then path.1 gets the same content, in place of the file
+    // that still had it. One of the two is whole at every moment. The daily
+    // copies keep it until they go.
+    bool SaveRemoval(const std::filesystem::path& path, std::string& error, int64_t now = std::time(nullptr)) const;
     // For a copy, when the history since then (0: all of it) is cleared: a
     // copy of another day also names the tabs that were open on that day. If
     // one of them was used since, or it is not known when, the copy gets

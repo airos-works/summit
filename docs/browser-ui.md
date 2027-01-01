@@ -729,7 +729,8 @@ the keys of Find (Find Next and Previous go with it), Reload, zoom, Save
   load unchanged and older builds ignore them. `Visit` only records http(s)
   pages and says whether it did. Every save keeps the file it replaces as
   `profile.json.1` and the day's first save as `profile-backup-DATE.json`
-  (three days); a damaged `profile.json` is moved to
+  (three days; a page removed from the history, or a deleted container, is in
+  these daily copies until then, and in no other); a damaged `profile.json` is moved to
   `profile.damaged-DATE.json` (deleted after a week, or by a clearing) and
   the newest readable copy loaded. One entry that is too long, too many or odd
   does not make the file damaged: it is left out, and the file as it was is
