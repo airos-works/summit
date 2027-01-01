@@ -8677,7 +8677,7 @@ void BrowserWindow::SaveSession()
         // into the session: its tab reopens on the home page.
         // Nor is an off-the-record visit's site (#345).
         if (tor::IsOnionURL(fTabs[i].url) || Unrecorded(fTabs[i])) session.tabs.push_back({"summit:home", "New tab"});
-        else if (LeavesNoRecord(fTabs[i])) {
+        else if (LeavesNoRecord(fTabs[i]) && Unanswered(fTabs[i])) {
             // A pin has the address that it was pinned with.
             if (fTabs[i].pinned && !fTabs[i].pinTarget.empty()) session.tabs.push_back({fTabs[i].pinTarget, fTabs[i].pinTitle});
             else session.tabs.push_back({"summit:home", "New tab"});

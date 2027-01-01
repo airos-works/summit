@@ -25,8 +25,9 @@ Summit way.
     for that host until Summit quits. The choice is not saved anywhere.
   - Until the answer the address is in no list either: not among the closed
     tabs, not in Recently Cleaned, and the session keeps the tab as a New Tab.
-    A tab that showed another page before keeps that one (air/OS,
-    `BrowserWindow::LeavesNoRecord`).
+    A tab that showed a page before keeps that one, also the same address
+    after **Visit Normally** and a restart, until **Visit Off the Record** is
+    chosen (air/OS, `BrowserWindow::LeavesNoRecord`, `ListedPage`).
   - An https site can ask only when it answers. Until a page of it is there,
     the lists of closed tabs and the tabs that other devices see have the page
     that answered before in the tab (`BrowserWindow::ListedPage`). A tab
