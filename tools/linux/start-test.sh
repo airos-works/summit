@@ -56,6 +56,7 @@ const observer = new MutationObserver(() => {
     const map = document.querySelector('html > div[inert][aria-hidden="true"]');
     if (!map) return;
     observer.disconnect();
+    clearInterval(scrolling);
     const bounds = map.getBoundingClientRect();
     if (globalThis.summitPageMinimap || map.shadowRoot || getComputedStyle(map).pointerEvents !== 'none'
         || !bounds.width || bounds.width > 128 || bounds.height > innerHeight || bounds.right > innerWidth)
@@ -64,7 +65,8 @@ const observer = new MutationObserver(() => {
         .observe(document.documentElement, {childList:true});
 });
 observer.observe(document.documentElement, {childList:true});
-onload = () => scrollTo(0, innerHeight);
+// The window and its scrollable area may still be settling at load.
+const scrolling = setInterval(() => scrollTo(0, scrollY ? 0 : innerHeight), 250);
 </script>"""
         if self.path.endswith('-extension'):
             port = self.server.server_port
