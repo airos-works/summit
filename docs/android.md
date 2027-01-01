@@ -749,6 +749,19 @@ in every space. Open a folder to see its contents, or use the menu beside a
 pin to rename it or move it to a space or folder. Closing its tab keeps the
 pin. A pin that requires a container unavailable on the phone stays closed.
 
+A pinned tab that shows another page than its pin's has a dot on its icon
+(#1357). Tap that icon to go back. A favourite, and a tile of the vertical
+tabs, shows the dot; **Back to pinned page** is in its menu. **Space options**
+has **Return all pinned tabs to their pages** for the pins on view; one that
+plays or records stays where it is.
+
+**Close unpinned tabs** in **Space options** closes the other tabs of the space
+(#1356). The one on show stays, and so does one that plays sound, uses the
+camera or microphone, sends a file or still waits for its site. Undo brings them
+back. Until then they are in **Archived tabs**, except those of a container,
+which are in **Recently closed** only. All three are commands of the address
+field too.
+
 **Preferences and site settings** in Sync includes the spaces, web pins,
 folders and favourites. Open tabs and their browsing sessions stay on the
 phone unless you separately share open tabs. **Import from Arc** takes

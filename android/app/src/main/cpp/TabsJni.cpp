@@ -5,6 +5,7 @@
 #include "core/EnergySaver.h"
 #include "core/FrequentSites.h"
 #include "core/MemorySaver.h"
+#include "core/Pins.h"
 #include "core/TabGroups.h"
 #include "core/TabHygiene.h"
 #include "core/TabOrganizer.h"
@@ -88,20 +89,39 @@ TABS_JNI(jstring, cleanLabel)(JNIEnv* env, jclass, jstring name, jstring icon)
     return ToJava(env, json::array({summit::CleanTabName(ToString(env, name)), summit::CleanTabIcon(ToString(env, icon))}));
 }
 
-// Archived tabs (#741): the profile's "closed because they were not used" list.
-TABS_JNI(jstring, archiveDue)(JNIEnv* env, jclass, jstring list)
+static std::vector<summit::HygieneTab> HygieneTabs(const std::string& list)
 {
     std::vector<summit::HygieneTab> tabs;
-    for (const auto& tab : List(ToString(env, list))) {
+    for (const auto& tab : List(list)) {
         summit::HygieneTab entry;
         entry.id = tab.value("id", int64_t {});
         entry.lastUsed = tab.value("lastUsed", int64_t {});
         entry.pinned = tab.value("pinned", false);
         entry.grouped = tab.value("grouped", false);
         entry.audible = tab.value("audible", false);
+        entry.capturing = tab.value("capturing", false);
         entry.shown = tab.value("shown", false);
+        entry.space = tab.value("space", "");
         tabs.push_back(std::move(entry));
     }
+    return tabs;
+}
+
+// The ids of a space's unpinned tabs (#1356).
+TABS_JNI(jlongArray, toClear)(JNIEnv* env, jclass, jstring list, jstring space)
+{
+    return ToJava(env, summit::TabsToClear(HygieneTabs(ToString(env, list)), ToString(env, space)));
+}
+
+TABS_JNI(jboolean, leftPin)(JNIEnv* env, jclass, jstring pin, jstring page)
+{
+    return summit::LeftPin(ToString(env, pin), ToString(env, page));
+}
+
+// Archived tabs (#741): the profile's "closed because they were not used" list.
+TABS_JNI(jstring, archiveDue)(JNIEnv* env, jclass, jstring list)
+{
+    auto tabs = HygieneTabs(ToString(env, list));
     int64_t age;
     {
         std::lock_guard lock(gLock);

@@ -34,21 +34,41 @@ class TabArchive(private val browser: Browser, private val handler: Handler) {
     val ids = result.getJSONArray("due")
     val due = (0 until ids.length()).mapNotNull { i -> tabs.firstOrNull { it.id == ids.getLong(i) } }
     if (due.isNotEmpty()) {
-      TabRules.recordArchived(JSONArray(due.filter { it.url.isNotEmpty() && it.url != "about:blank" }.map {
-        JSONObject().put("url", it.url).put("title", it.displayTitle)
-      }).toString())
       Log.i("Summit", "archived ${due.size} tabs")
-      browser.closeTabs(due, undoable = true, done = if (due.size == 1) "1 unused tab archived" else "${due.size} unused tabs archived",
-        undone = {
-          val back = due.map { it.url }.toMutableList()
-          for (page in pages()) if (back.remove(page.url)) TabRules.removeArchived(page.url, page.time)
-          version++
-        })
-      version++
+      close(due, if (due.size == 1) "1 unused tab archived" else "${due.size} unused tabs archived")
     }
     val delay = result.getLong("delay")
     // The clock of delayed messages stands still while the device sleeps: coming back checks again.
     if (delay >= 0) handler.postDelayed(check, delay * 1000)
+  }
+
+  /**
+   * Close Unpinned Tabs of a space (#1356). The tab on show stays, and so does one that plays, records, sends a file or
+   * still waits for its site's answer, which Undo could not bring back.
+   */
+  fun clear(space: String) {
+    val tabs = browser.tabs.filter { it.recorded && it.app == null && it.extensionWindow == 0L && !it.extensionPage }
+    val ids = TabRules.toClear(JSONArray(tabs.map {
+      JSONObject().put("id", it.id).put("pinned", it.pinned).put("audible", it.playingAudio).put("space", it.space)
+        .put("capturing", browser.inUse(it) || it.capture != 0 || !browser.answered(it))
+        .put("shown", it === browser.selected || it.activeInWindow)
+    }).toString(), space).toSet()
+    val due = tabs.filter { it.id in ids }
+    if (due.isEmpty()) browser.showBarMessage(Browser.BarMessage("No tabs to close in this space"))
+    else close(due, null)
+  }
+
+  /** Closes tabs with one Undo and lists their pages; not those of a container, which would come back outside it. */
+  private fun close(due: List<Tab>, done: String?) {
+    val pages = due.filter { !it.isolated && it.url.isNotEmpty() && it.url != "about:blank" }
+    TabRules.recordArchived(JSONArray(pages.map { JSONObject().put("url", it.url).put("title", it.displayTitle) }).toString())
+    val urls = pages.map { it.url }
+    browser.closeTabs(due, undoable = true, done = done, undone = {
+      val back = urls.toMutableList()
+      for (page in pages()) if (back.remove(page.url)) TabRules.removeArchived(page.url, page.time)
+      version++
+    })
+    version++
   }
 
   fun pause() = handler.removeCallbacks(check)

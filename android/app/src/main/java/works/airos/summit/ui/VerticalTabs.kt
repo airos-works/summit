@@ -288,12 +288,15 @@ private fun PinnedTile(browser: Browser, tab: Tab, current: Boolean, modifier: M
         .clickable(role = Role.Tab) { browser.select(tab) }
         .tabReorder(reorder, tab, back = "Move tab back", forward = "Move tab forward") { menu = true }
         .semantics {
-          contentDescription = "Pinned: " + tab.displayTitle
+          contentDescription = "Pinned: " + tab.displayTitle + if (tab.leftPin) ", " + NOT_ON_PIN else ""
           this.selected = current
         },
       contentAlignment = Alignment.Center,
     ) {
-      TabGlyph(tab, tab.displayTitle.take(1).uppercase())
+      Box {
+        TabGlyph(tab, tab.displayTitle.take(1).uppercase())
+        if (tab.leftPin) LeftPinDot()
+      }
       if (tab.capture != 0) CaptureMark(tab, Modifier.align(Alignment.TopEnd).padding(3.dp).size(12.dp))
       else if (tab.playingAudio) {
         Icon(SummitIcons.Audio, "Playing audio", Modifier.align(Alignment.TopEnd).padding(3.dp).size(12.dp))

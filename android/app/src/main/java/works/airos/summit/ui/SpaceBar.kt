@@ -15,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -65,6 +66,14 @@ internal fun SpaceBar(browser: Browser, onDone: () -> Unit) {
       IconButton(onClick = { menu = true }) { Icon(SummitIcons.More, "Space options") }
       DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
         DropdownMenuItem(text = { Text("Rename space") }, onClick = { choose("Rename space", current.id) })
+        DropdownMenuItem(text = { Text("Close unpinned tabs") }, onClick = {
+          menu = false
+          browser.archive.clear(current.id)
+        })
+        DropdownMenuItem(text = { Text("Return all pinned tabs to their pages") }, onClick = {
+          menu = false
+          spaces.returnPins()
+        })
         DropdownMenuItem(text = { Text("Delete space") }, enabled = spaces.list.size > 1,
           onClick = { choose("Delete space", current.id) })
         DropdownMenuItem(text = { Text("New folder") }, onClick = { choose("New folder", folder?.id ?: "") })
@@ -87,14 +96,18 @@ internal fun SpaceBar(browser: Browser, onDone: () -> Unit) {
       }
     }
     items(rows, key = { it.id }) { pin ->
+      val tab = browser.tabs.find { it.pinId == pin.id }
       InputChip(selected = browser.selected?.pinId == pin.id, onClick = {
         if (pin.folder) parent = pin.id else if (spaces.open(pin.id)) onDone()
       }, label = { Text(pin.title, Modifier.widthIn(max = 140.dp), maxLines = 1, overflow = TextOverflow.Ellipsis) },
         leadingIcon = {
           when {
             pin.folder -> Icon(SummitIcons.Folder, "Folder")
-            pin.space == "*" -> Icon(SummitIcons.Star, "Favorite")
-            else -> Icon(SummitIcons.Pin, "Pinned tab")
+            pin.space == "*" -> Box {
+              Icon(SummitIcons.Star, if (tab?.leftPin == true) "Favorite, $NOT_ON_PIN" else "Favorite")
+              if (tab?.leftPin == true) LeftPinDot()
+            }
+            else -> PinnedIcon(browser, tab, DpSize(32.dp, 32.dp)) { Icon(SummitIcons.Pin, "Pinned tab") }
           }
         }, trailingIcon = {
           IconButton(onClick = { choose("Options", pin.id) }, modifier = Modifier.size(32.dp)) {
@@ -106,7 +119,7 @@ internal fun SpaceBar(browser: Browser, onDone: () -> Unit) {
   val pin = spaces.pins[item]
   val dismiss = { action = "" }
   if (action == "Options" && pin != null)
-    PinOptions(spaces, pin, dismiss) { choose("Rename", pin.id) }
+    PinOptions(browser, pin, dismiss) { choose("Rename", pin.id) }
   else if (action == "Delete space") {
     AlertDialog(onDismissRequest = dismiss, title = { Text("Delete " + current.name + "?") },
       text = { Text("Its tabs and pins will appear in the first remaining space.") },
@@ -133,7 +146,8 @@ internal fun SpaceBar(browser: Browser, onDone: () -> Unit) {
 }
 
 @Composable
-private fun PinOptions(spaces: Spaces, pin: Spaces.Pin, dismiss: () -> Unit, rename: () -> Unit) {
+private fun PinOptions(browser: Browser, pin: Spaces.Pin, dismiss: () -> Unit, rename: () -> Unit) {
+  val spaces = browser.spaces
   fun move(space: String, parent: String = "") {
     dismiss()
     spaces.change("movePin", pin.id, space = space, parent = parent)
@@ -142,6 +156,9 @@ private fun PinOptions(spaces: Spaces, pin: Spaces.Pin, dismiss: () -> Unit, ren
     text = {
       androidx.compose.foundation.lazy.LazyColumn {
         item {
+          browser.tabs.find { it.pinId == pin.id && it.leftPin }?.let { tab ->
+            TextButton(onClick = { dismiss(); spaces.backToPin(tab) }) { Text("Back to pinned page") }
+          }
           TextButton(onClick = rename) { Text("Rename") }
           TextButton(onClick = { dismiss(); spaces.change("deletePin", pin.id) }) {
             Text(if (pin.folder) "Remove folder and keep tabs" else "Unpin")

@@ -117,6 +117,8 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
   var pinId by mutableStateOf("")
   var pinned by mutableStateOf(false)
   var pinTarget by mutableStateOf("")
+  /** At another page than its pin's (#1357): it has a mark then. */
+  val leftPin by androidx.compose.runtime.derivedStateOf { pinned && pinTarget.isNotEmpty() && TabRules.leftPin(pinTarget, this.url) }
   /** The group the tab is in (#741); its tabs are next to each other. Pinned tabs are in none. */
   var group by mutableStateOf<TabGroup?>(null)
     internal set

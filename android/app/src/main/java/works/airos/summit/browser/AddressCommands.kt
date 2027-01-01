@@ -54,6 +54,10 @@ class AddressCommands(private val browser: Browser, private val context: Context
     "duplicate-tab" to { tab -> browser.duplicate(tab) },
     "rename-tab" to { tab -> browser.labelEdit = Browser.LabelEdit(tab, icon = false) },
     "tab-icon" to { tab -> browser.labelEdit = Browser.LabelEdit(tab, icon = true) },
+    "clear-space" to { _ -> browser.archive.clear(browser.spaces.current.id) },
+    "back-to-pin" to { tab -> if (tab.leftPin) browser.spaces.backToPin(tab)
+      else browser.showBarMessage(Browser.BarMessage(if (tab.pinned) "This tab is on its pinned page" else "This tab is not pinned")) },
+    "return-pins" to { _ -> browser.spaces.returnPins() },
     "tidy-tabs" to { tab -> browser.groups.tidy(tab.private) },
     "mute-site" to { tab -> browser.siteSound.set(tab, !browser.siteSound.muted(tab)) },
     "reload" to { tab -> browser.reload(tab) },

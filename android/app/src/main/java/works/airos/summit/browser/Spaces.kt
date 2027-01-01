@@ -121,6 +121,28 @@ class Spaces(private val browser: Browser) {
     return true
   }
 
+  /** Back to Pinned Page. */
+  fun backToPin(tab: Tab) {
+    if (tab !in browser.tabs || !tab.pinned || tab.pinTarget.isEmpty() || tab.url == tab.pinTarget) return
+    // An unloaded one loads when it is opened: until then it has the pin's title.
+    if (!tab.live) tab.title = pins[tab.pinId]?.title.orEmpty()
+    browser.navigateResolved(tab, tab.pinTarget)
+  }
+
+  /** Return All Pinned Tabs to Their Pages (#1357), those on view here; not one that plays or records. Unloaded ones load when opened. */
+  fun returnPins() {
+    val away = browser.windowTabs.filter { !it.private && it.leftPin }
+    val (busy, free) = away.partition { it.playingAudio || it.capture != 0 || browser.inUse(it) }
+    free.forEach(::backToPin)
+    browser.saveSession()
+    fun tabs(count: Int) = if (count == 1) "1 pinned tab" else "$count pinned tabs"
+    browser.showBarMessage(Browser.BarMessage(when {
+      away.isEmpty() -> "All pinned tabs are on their pages"
+      busy.isEmpty() -> tabs(free.size) + " returned"
+      else -> tabs(free.size) + " returned, " + busy.size + " in use"
+    }))
+  }
+
   fun restorePin(tab: Tab, kept: JSONObject) {
     val target = kept.optString("pinTarget").ifEmpty { tab.url }
     val candidates = pins.values.filter { !it.folder && it.url == target && it.container == tab.container?.title.orEmpty() }

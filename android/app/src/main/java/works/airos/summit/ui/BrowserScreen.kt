@@ -1444,7 +1444,9 @@ private fun TabStrip(browser: Browser) {
               .padding(start = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
           ) {
-            if (tab.pinned) Icon(SummitIcons.Pin, "Pinned", Modifier.padding(end = 4.dp).size(14.dp))
+            if (tab.pinned) PinnedIcon(browser, tab, androidx.compose.ui.unit.DpSize(32.dp, 40.dp)) {
+              Icon(SummitIcons.Pin, "Pinned", Modifier.padding(end = 4.dp).size(14.dp))
+            }
             GroupChip(browser, tab, Modifier.padding(end = 6.dp))
             if (tab.emblem.isNotEmpty()) TabEmblem(tab.emblem, 16.dp, Modifier.padding(end = 4.dp))
             Text(tab.displayTitle, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge,

@@ -58,6 +58,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.shadow
@@ -279,7 +280,7 @@ private fun TabCard(browser: Browser, tab: Tab, current: Boolean, aspect: Float,
     val icon = tab.icon
     Row(Modifier.fillMaxWidth().height(48.dp).padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
       val glyph = Modifier.padding(end = 6.dp).size(18.dp)
-      when {
+      PinnedIcon(browser, tab, DpSize(40.dp, 48.dp)) { when {
         tab.tor -> Icon(SummitIcons.Onion, "Tor", glyph, tint = colors.primary)
         tab.container != null -> ContainerBadge(tab.container)
         tab.emblem.isNotEmpty() -> TabEmblem(tab.emblem, 18.dp, Modifier.padding(end = 6.dp))
@@ -287,7 +288,7 @@ private fun TabCard(browser: Browser, tab: Tab, current: Boolean, aspect: Float,
         icon != null -> Image(icon, null, glyph)
         tab.private -> Icon(SummitIcons.Private, null, glyph)
         else -> Icon(SummitIcons.Layers, null, glyph, tint = colors.onSurfaceVariant)
-      }
+      } }
       Text(tab.displayTitle, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge,
         color = if (current) colors.primary else colors.onSurface, modifier = Modifier.weight(1f))
       Box {
@@ -388,10 +389,8 @@ internal fun PinMenuItems(browser: Browser, tab: Tab, dismiss: () -> Unit, onOpe
     if (tab.pinTarget.isNotEmpty()) {
       DropdownMenuItem(text = { Text("Back to pinned page · " + android.net.Uri.parse(tab.pinTarget).host) }, onClick = {
         dismiss()
-        if (tab in browser.tabs && tab.pinned) {
-          browser.navigateResolved(tab, tab.pinTarget)
-          onOpen()
-        }
+        browser.spaces.backToPin(tab)
+        if (tab in browser.tabs) onOpen()
       })
     }
     if (SummitCore.webActionURL(tab.url).isNotEmpty()) {
