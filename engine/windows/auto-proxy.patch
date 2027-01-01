@@ -133,3 +133,48 @@ diff --git a/Source/WebCore/platform/network/curl/CurlContext.cpp b/Source/WebCo
  #if PLATFORM(HAIKU) && USE(SUMMIT)
      if (m_usesProxyHaiku)
          return m_proxyURLHaiku;
+diff --git a/Source/WebKit/NetworkProcess/webrtc/RTCRouteSummit.cpp b/Source/WebKit/NetworkProcess/webrtc/RTCRouteSummit.cpp
+--- a/Source/WebKit/NetworkProcess/webrtc/RTCRouteSummit.cpp
++++ b/Source/WebKit/NetworkProcess/webrtc/RTCRouteSummit.cpp
+@@ -55,6 +55,10 @@
+ #elif USE(CURL)
+ #include <WebCore/CurlContext.h>
+ #include <WebCore/CurlProxySettings.h>
++#if USE(SUMMIT) && PLATFORM(WIN)
++#include "AutoProxyWin.h"
++#include <wtf/Threading.h>
++#endif
+ #endif
+ 
+ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
+@@ -288,6 +292,30 @@
+ static void askSession(Ref<RTCRouteQuestionSummit>&& question, PAL::SessionID, std::optional<WebPageProxyIdentifier>, const URL& url)
+ {
+     auto& settings = CurlContext::singleton().proxySettings();
++#if USE(SUMMIT) && PLATFORM(WIN)
++    // A PAC session starts with a blocking proxy until the route is known.
++    // With automatic detection there may be no script at all. Check off the
++    // main thread and keep checking on the normal route timer (not forAll).
++    if (settings.proxyScript() == "wpad:"_s) {
++        static NeverDestroyed<Vector<Ref<RTCRouteQuestionSummit>>> waiting;
++        waiting.get().append(WTF::move(question));
++        if (waiting.get().size() == 1) {
++            Thread::create("RTC WPAD"_s, [] {
++                bool noScript = SummitAutoProxy::discover() == ERROR_WINHTTP_AUTODETECTION_FAILED;
++                callOnMainRunLoop([noScript] {
++                    auto pending = std::exchange(waiting.get(), { });
++                    for (auto& request : pending) {
++                        if (noScript && CurlContext::singleton().proxySettings().proxyScript() == "wpad:"_s)
++                            request->direct();
++                        else
++                            request->refuse();
++                    }
++                });
++            }, ThreadType::Network)->detach();
++        }
++        return;
++    }
++#endif
+     auto proxy = processProxy(settings);
+     if (proxy.isEmpty())
+         return question->direct(true);

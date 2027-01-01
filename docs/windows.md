@@ -1448,6 +1448,11 @@ When a page connects a media element to Web Audio, the player supplies stereo sa
 graph. The graph can send them to a WebRTC call through `createMediaStreamDestination()` (#957).
 Use [rtc.html](../tests/windows/rtc.html) with and without `?element` to measure both ends of a call
 using a FLAC file or an oscillator. The test needs a click and uses no camera or microphone.
+For an unattended data channel test, open `probe.html?run=call&rtc=1` on the
+local test server and check the log with `tests/windows/results.py LOG call --rtc`.
+Use a direct network with the default WebRTC policy. Windows automatic proxy
+detection can stay on when the network has no proxy script. The two peers
+must exchange a message without revealing a host address.
 
 The audio worker opens XAudio2 while the video decoder prepares the
 first picture. The playback clock waits up to one second for both.

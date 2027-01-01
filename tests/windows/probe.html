@@ -40,6 +40,48 @@ function once(target, event, limit = 10000) {
         target.addEventListener('error', () => done(Error('error waiting for ' + event)), options);
     });
 }
+// A direct network, including Windows auto-detect with no script. No STUN,
+// TURN or device permission. A proxied or relay-only session must not pass.
+async function localCall() {
+    const caller = new RTCPeerConnection(), listener = new RTCPeerConnection();
+    let host = 0, exposed = 0, message;
+    async function sendDescription(from, to, description) {
+        const complete = new Promise((resolve, reject) => {
+            const timer = setTimeout(() => reject(Error('ICE gathering timeout')), 10000);
+            from.onicecandidate = ({candidate}) => {
+                if (!candidate) {
+                    clearTimeout(timer);
+                    resolve();
+                } else if (candidate.type === 'host') {
+                    ++host;
+                    if (!candidate.address?.endsWith('.local')) ++exposed;
+                }
+            };
+        });
+        await from.setLocalDescription(description);
+        await complete;
+        await to.setRemoteDescription(from.localDescription);
+    }
+    try {
+        const channel = caller.createDataChannel('test');
+        listener.ondatachannel = ({channel}) => {
+            channel.onmessage = event => channel.send(event.data);
+        };
+        await sendDescription(caller, listener, await caller.createOffer());
+        await sendDescription(listener, caller, await listener.createAnswer());
+        if (channel.readyState !== 'open') await once(channel, 'open');
+        channel.onmessage = event => { message = event.data; };
+        const received = once(channel, 'message');
+        channel.send('ping');
+        await received;
+        report('rtc', {host, exposed, message});
+    } catch (e) {
+        report('rtc', {host, exposed, failure:String(e)});
+    } finally {
+        caller.close();
+        listener.close();
+    }
+}
 // Compare timer and animation callbacks in one tab across a real visibility
 // transition. Synthetic events don't change the engine's scheduling policy.
 async function backgroundActivity() {
@@ -574,6 +616,7 @@ document.getElementById('tests').append(full);
         for (const mode of ['wait', 'slow', 'hls', 'dash']) await networkActivity(mode);
     }
     if (query.has('capture')) await captureFrames();
+    if (query.has('rtc')) await localCall();
     if (query.has('splice')) await spliceVideo();
     const requested = query.get('play');
     if (requested) for (const name of requested === 'all' ? Object.keys(clips) : requested.split(',')) await play(name);
