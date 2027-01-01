@@ -3263,7 +3263,10 @@ void Browser::loadContainers()
 void Browser::containersChanged(const std::string& event, uint32_t container)
 {
     // The engine wrote the list (ContextualIdentitiesHaiku): read it again.
+    const auto before = containerNames();
     loadContainers();
+    if (summit::NoteContainerNames(fProfile.earlierContainerNames, before, containerNames()))
+        saveSoon();
     if (event == "removed") {
         // Firefox closes a removed container's tabs; its data went with it.
         for (auto& window : windows()) {
@@ -3292,6 +3295,8 @@ void Browser::containersChanged(const std::string& event, uint32_t container)
         if (window->delegate())
             window->delegate()->containersChanged();
         for (auto& tab : window->tabs()) {
+            if (tab->fView)
+                findContainerAgain(*tab);
             if (tab->fContainer == container)
                 changed(*tab, TitleChanged);
         }
@@ -4753,6 +4758,11 @@ void Browser::navigate(Tab& tab, const std::string& url, bool entered)
             reload(tab);
             return;
         }
+        // A pin keeps its question, so that it never goes back to its page unasked.
+        if (tab.fPinned) {
+            tab.window().newTab(url, true);
+            return;
+        }
         asked = tab.fView;
         destroyPage(tab, false);
         tab.fSafetyToken.clear();
@@ -5748,6 +5758,9 @@ void Browser::createPage(Tab& tab, WebKitWebView* related)
 {
     if (tab.mirror()) return;
     tab.fImported = 0;
+    // Answered for the pin in another window, or its container is there again.
+    if (const auto pin = fProfile.pins.find(tab.fPinID); tab.containerMissing() && pin != fProfile.pins.end() && tab.window().pinsOn())
+        tab.fContainer = summit::ContainerOfPinTab(tab.fContainer, true, pin->second, containerOfPin(pin->first));
     WebKitWebView* view;
     if (related) {
         WebKitWebsitePolicies* policies = websitePolicies(tab.isTor());
@@ -5976,6 +5989,9 @@ void Browser::restoreTab(Tab& tab, const summit::WindowSession& saved, size_t in
         tab.fPinTitle = saved.PinTitle(index);
         if (index < saved.pinIDs.size())
             tab.fPinID = saved.pinIDs[index];
+        // (An older version opened it without its container.)
+        if (const auto pin = fProfile.pins.find(tab.fPinID); pin != fProfile.pins.end() && tab.window().pinsOn())
+            tab.fContainer = summit::ContainerOfPinTab(tab.fContainer, tab.containerMissing(), pin->second, containerOfPin(pin->first));
     }
     if (index < saved.tabs.size())
         restoreName(tab, saved.tabs[index]);
@@ -6466,7 +6482,8 @@ void Browser::reload(Tab& tab, bool bypassCache, summit::LoadStart start)
         return;
     }
     if (tab.containerMissing()) {
-        askAboutContainer(tab);
+        if (!findContainerAgain(tab))
+            askAboutContainer(tab);
         return;
     }
     tab.fLoadStart = start;

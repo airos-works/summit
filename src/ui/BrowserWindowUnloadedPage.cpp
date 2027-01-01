@@ -2,7 +2,7 @@
 // (#728): instead of its page, what it is and a button that loads it. Any
 // other way to load it (Reload, an address, selecting it again) does too.
 // A tab whose container is missing has the same page with a question
-// (kMissingContainer), and only its answer or another address loads in it.
+// (MissingContainerText), and only its answer or another address loads in it.
 #if SUMMIT_MODERN_WEBKIT
 #include "BrowserWindow.h"
 #include "PageCover.h"
@@ -32,7 +32,7 @@ BStringView* Line(const char* name, const std::string& text, uint32 truncation)
 
 class UnloadedPageView final : public BView, public PageCover {
 public:
-    UnloadedPageView(int64 tab, const std::string& title, const std::string& address, bool missingContainer)
+    UnloadedPageView(int64 tab, const std::string& title, const std::string& address, const std::string& question)
         : BView("unloaded-page", B_WILL_DRAW)
     {
         SetViewUIColor(B_DOCUMENT_BACKGROUND_COLOR);
@@ -43,17 +43,16 @@ public:
         fAddress = Line("address", address, B_TRUNCATE_MIDDLE);
         auto* load = new BMessage(kLoadHeldPage);
         load->AddInt64("tab", tab);
-        fLoad = new BButton("load-page", missingContainer ? PlatformCase(kOpenWithoutContainer).c_str() : "Load page", load);
+        fLoad = new BButton("load-page", !question.empty() ? PlatformCase(kOpenWithoutContainer).c_str() : "Load page", load);
         fLoad->SetExplicitAlignment(BAlignment(B_ALIGN_HORIZONTAL_CENTER, B_ALIGN_MIDDLE));
         BLayoutBuilder::Group<> layout(this, B_VERTICAL, B_USE_DEFAULT_SPACING);
         layout.AddGlue(1).Add(fTitle).Add(fAddress);
-        if (missingContainer) {
+        if (!question.empty()) {
             load->AddBool("no_container", true);
             // In two lines, for a narrow window.
-            const std::string text = kMissingContainer;
-            const size_t half = text.find(": ") + 1;
-            fQuestion[0] = Line("question", text.substr(0, half), B_TRUNCATE_END);
-            fQuestion[1] = Line("question", text.substr(half + 1), B_TRUNCATE_END);
+            const size_t half = question.rfind(": ") + 1;
+            fQuestion[0] = Line("question", question.substr(0, half), B_TRUNCATE_END);
+            fQuestion[1] = Line("question", question.substr(half + 1), B_TRUNCATE_END);
             auto* close = new BMessage(kCloseTab);
             close->AddInt64("id", tab);
             fClose = new BButton("close-tab", PlatformCase(kCloseContainerTab).c_str(), close);
@@ -97,11 +96,25 @@ private:
 // Whether the tab's page waits for the person rather than loading now.
 bool BrowserWindow::HoldPage(Tab& tab)
 {
+    if (const auto pin = fPins.find(tab.pinID); GoneContainer(tab.container) && pin != fPins.end() && PinsOn()) {
+        const uint32 container = ContainerOfPinTab(tab.container, true, pin->second, PinContainer(pin->first));
+        // Answered for the pin in another window.
+        if (!container) tab.container = 0;
+        else if (!GoneContainer(container)) {
+            // It is there again: a page made in it takes the tab's place.
+            BMessage reopen(kReopenInContainer);
+            reopen.AddInt64("id", tab.id);
+            reopen.AddUInt32("container", container);
+            PostMessage(&reopen);
+        }
+    }
     const bool missing = GoneContainer(tab.container);
     if (tab.unloadedView) return fHoldPages || missing;
     // Summit's own pages cost nothing to show.
     if (!(fHoldPages || missing) || tab.deferredURL.empty() || tab.deferredURL.starts_with("summit:") || WebActionURL(tab.url).empty()) return false;
-    auto* view = new UnloadedPageView(tab.id, tab.title.empty() ? DisplayURL(tab.url) : tab.title, DisplayURL(tab.url), missing);
+    const auto pin = fPins.find(tab.pinID);
+    auto* view = new UnloadedPageView(tab.id, tab.title.empty() ? DisplayURL(tab.url) : tab.title, DisplayURL(tab.url),
+        missing ? MissingContainerText(pin == fPins.end() ? std::string() : pin->second.container) : std::string());
     fCards->AddView(view);
     tab.unloadedView = view;
     return true;
@@ -130,6 +143,14 @@ bool BrowserWindow::LeaveMissingContainer(Tab& tab, const std::string& url)
 {
     if (!GoneContainer(tab.container)) return true;
     if (url == tab.url || LoadableURL(url) == tab.deferredURL) return false;
+    // A pin keeps its question, so that it never goes back to its page unasked.
+    if (tab.pinned) {
+        BMessage open(kNewTab);
+        open.AddString("url", url.c_str());
+        open.AddUInt32("container", 0);
+        PostMessage(&open);
+        return false;
+    }
     tab.container = 0;
     tab.sessionState.clear();
     tab.deferredURL.clear();
@@ -144,6 +165,7 @@ void BrowserWindow::LoadHeldPage(int64 id, bool withoutContainer)
     if (!tab || !tab->unloadedView || (!withoutContainer && GoneContainer(tab->container)) || !PrepareTabNavigation(*tab)) return;
     if (GoneContainer(tab->container)) {
         tab->container = 0;
+        if (const std::string pin = tab->pinID; !pin.empty() && PinsOn() && !tab->offTheRecord) KeepPinAnswer(pin, true);
         SaveSession();
     }
     LoadDeferredTab(*tab);

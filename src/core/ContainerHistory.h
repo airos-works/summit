@@ -34,8 +34,11 @@ constexpr const char* kOwnHistoryShared = "Closed tabs and downloads stay in the
 // Instead of the page of an open tab whose container is not in the list any
 // more (lost, or deleted by another version): it is never loaded with the
 // profile's cookies unasked. Until the answer the tab keeps its container's
-// number, and is neither synced nor cleaned up.
-constexpr const char* kMissingContainer = "This tab's container is missing: open the page without a container, or close the tab?";
+// number, and is neither synced nor cleaned up. name: the container's, which a
+// pin knows (ContainerOfPin in Pins.h); empty where only the number is known.
+std::string MissingContainerText(const std::string& name = {});
+// Once for all that Open all opens: missing of its pages.
+std::string MissingContainersText(size_t missing, size_t pages);
 constexpr const char* kOpenWithoutContainer = "Open Without Container";
 constexpr const char* kCloseContainerTab = "Close Tab";
 

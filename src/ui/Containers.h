@@ -30,7 +30,7 @@ struct ContainerInfo {
     // no closed tab holds it.
     bool temporary = false;
 };
-// The container of that name (0: none), and the other way; any thread. Not a
+// The container of that name, or that had it (0: none), and the other way; any thread. Not a
 // temporary one: its name is given again later to another.
 uint32 ContainerNumberOf(const std::string& name);
 std::string ContainerNameOf(uint32 id);
@@ -40,6 +40,10 @@ public:
     // Application thread: the profile's list again, with a context for each
     // container (made once); nullptr forgets them all (quitting).
     void Sync(const std::shared_ptr<BWebKitContext>& profile);
+    // Names they had before (Profile::earlierContainerNames): given before
+    // the first Sync, which keeps them up to date. Any thread.
+    void SetEarlierNames(std::map<std::string, uint32_t> names);
+    std::map<std::string, uint32_t> EarlierNames() const;
     // Called for each container context Sync makes, before a tab can use it
     // (the session's network settings and navigation filter, #329).
     void SetConfigure(std::function<void(BWebKitContext&, uint32 container)> configure) { fConfigure = std::move(configure); }
@@ -87,6 +91,8 @@ private:
     std::vector<ContainerInfo> fList;
     // Kept when they are all forgotten (quitting): the last save needs them.
     std::map<uint32, std::string> fNames;
+    std::map<std::string, uint32_t> fEarlierNames;
+    std::map<uint32_t, std::string> LastingNames() const; // with fLock held
     friend uint32 ContainerNumberOf(const std::string&);
     friend std::string ContainerNameOf(uint32);
     std::map<uint32, std::shared_ptr<BWebKitContext>> fContexts;

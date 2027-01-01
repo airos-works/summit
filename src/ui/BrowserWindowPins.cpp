@@ -88,7 +88,7 @@ void BrowserWindow::ListUnusedPins()
         tab.pinFolder = placed.parent.empty() ? 0 : PinNumber(placed.parent);
         tab.space = placed.space;
         tab.deferredURL = LoadableURL(pin.url);
-        tab.container = pin.container.empty() ? 0 : ContainerNumberOf(pin.container);
+        tab.container = PinContainer(placed.id);
         fUnusedPins.push_back(std::move(tab));
     }
 }
@@ -102,8 +102,7 @@ bool BrowserWindow::UsePin(int64 id)
     if (unused == fUnusedPins.end()) return true;
     if (fClosingWindow) return false;
     const std::string url = unused->url, title = unused->title, pin = unused->pinID;
-    // A container that is gone: without one, as a restored tab.
-    const uint32 container = unused->container && Containers::Shared().Context(unused->container) ? unused->container : 0;
+    const uint32 container = PinContainer(pin);
     int32 index = 0;
     for (const auto& placed : fPlacedPins) {
         if (placed.id == pin) break;
@@ -118,7 +117,9 @@ bool BrowserWindow::UsePin(int64 id)
     ++fTabChangeDepth;
     const bool restoring = std::exchange(fRestoringSession, true);
     fRestoringTitle = title;
-    CreateTab(url, false, nullptr, index, 0, 0, 0, container);
+    CreateTab(url, false, nullptr, index, 0, 0, 0, GoneContainer(container) ? 0 : container);
+    // Its question comes when it is shown (HoldPage).
+    if (auto* made = FindTabByID(id); made && GoneContainer(container)) made->container = container;
     fRestoringTitle.clear();
     fRestoringSession = restoring;
     --fTabChangeDepth;
@@ -155,11 +156,30 @@ void BrowserWindow::LeavePin(Tab& tab)
     if (tab.view) fWebKitContext->SetBrowserTabPinned(tab.view, false);
 }
 
+uint32 BrowserWindow::PinContainer(const std::string& pin) const
+{
+    const auto found = fPins.find(pin);
+    return found == fPins.end() ? 0 : ContainerOfPin(pin, found->second, fPinsWithoutContainer, [this](const std::string& name) -> uint32_t {
+        const uint32 container = ContainerNumberOf(name);
+        return GoneContainer(container) ? 0 : container;
+    });
+}
+
+void BrowserWindow::KeepPinAnswer(const std::string& pin, bool without)
+{
+    fShared->Change([&](Profile& profile) -> uint32 {
+        return (without ? OpenPinWithoutContainer(profile, pin) : ForgetPinAnswer(profile, pin)) ? SharedProfile::kSettingsChanged : 0;
+    });
+    ReadPins();
+    fPinsStale = true;
+}
+
 bool BrowserWindow::ReadPins()
 {
     return fShared->Read([&](const Profile& profile) {
-        if (profile.pins == fPins) return false;
+        if (profile.pins == fPins && profile.pinsWithoutContainer == fPinsWithoutContainer) return false;
         fPins = profile.pins;
+        fPinsWithoutContainer = profile.pinsWithoutContainer;
         return true;
     });
 }
@@ -296,6 +316,10 @@ void BrowserWindow::PinTab(int64 id, bool pinned, const std::string& space)
     }
     // The profile keeps nothing of a tab that is off the record.
     if (pinned && tab->offTheRecord) return;
+    if (pinned && GoneContainer(tab->container)) {
+        fStatus->SetText("A tab whose container is missing cannot be pinned.");
+        return;
+    }
     if (pinned) {
         Pin pin;
         pin.url = tab->url;
@@ -381,8 +405,15 @@ void BrowserWindow::PinCurrentPage(int64 id)
 void BrowserWindow::PinToContainer(Tab& from, Tab& to)
 {
     const std::string pin = from.pinID;
+    // Out of a container that this device doesn't have: an answer for it alone.
+    const bool answer = GoneContainer(from.container) && !to.container;
+    const uint32 container = to.container;
+    // (Not one that came back, which the pin says already.)
+    const bool kept = !answer && !Containers::Shared().IsTemporary(container)
+        && !(GoneContainer(from.container) && PinContainer(pin) == container);
+    if (answer || kept) KeepPinAnswer(pin, answer);
     // First, so Undo finds the pin at its old tab.
-    if (const uint32 container = to.container; !Containers::Shared().IsTemporary(container))
+    if (kept)
         ChangePins("Reopen in container", [&](PinMap& pins, const auto&) {
             const auto found = pins.find(pin);
             if (found == pins.end()) return false;

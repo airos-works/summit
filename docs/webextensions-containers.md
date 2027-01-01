@@ -63,6 +63,21 @@ the container's number, so a tab is right again when a lost list comes back, and
 the tab is neither synced nor cleaned up. Older versions open the same session,
 such a tab without its container. (A container that is deleted closes its tabs.)
 
+A pin has its container's name, and another device, or this one after the
+container was lost or deleted, can have none of that name. Opening such
+a pin asks the same question before anything is loaded; **Open all** of a folder
+of pins asks once for all of them (air/OS). The answer is kept for the pin on
+this device alone, so it asks once; the pin itself and the other devices stay as
+they are. Without an answer the pin opens in its container as soon as there is
+one of that name. **Reopen in Container** chooses one for the pin everywhere.
+
+A container that is renamed keeps its earlier names on this device
+(`earlierContainerNames` in the profile, not synced), so its pins go on opening
+in it. Another container that has such a name now comes first and takes it over,
+and a deleted container's names go with it. A pin whose tab is still
+in the window, loaded or not, stays in the container that tab has. Containers renamed before Summit
+kept these names have none: their pins ask once.
+
 With a deleted container also go: the history of its own if it has one, its
 website rules, its choice for new tabs and for a space's new tabs (none then),
 the pages it tracked for Since Last Visit, its proxy with its sign-in (air/OS),

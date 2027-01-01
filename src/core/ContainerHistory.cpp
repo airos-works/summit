@@ -462,6 +462,19 @@ void ContainerHistories::Run()
     }
 }
 
+std::string MissingContainerText(const std::string& name)
+{
+    return (name.empty() ? std::string("This tab's container is missing") : "This device has no container \u201c" + DisplayText(name, 60) + "\u201d")
+        + ": open the page without a container, or close the tab?";
+}
+
+std::string MissingContainersText(size_t missing, size_t pages)
+{
+    return (missing == pages ? pages == 1 ? std::string("This page is") : "All " + std::to_string(pages) + " pages are"
+                             : std::to_string(missing) + " of the " + std::to_string(pages) + (missing == 1 ? " pages is" : " pages are"))
+        + " in a container that this device doesn't have. Open " + (missing == 1 ? "it" : "them") + " without a container?";
+}
+
 std::string DeleteContainerText(bool ownHistory)
 {
     return ownHistory ? "Its tabs close, and its cookies, website data and own history are deleted. Its downloads and the settings of its sites stay."

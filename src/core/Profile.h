@@ -433,6 +433,13 @@ struct Profile {
     // not as deleted.
     PinMap pins;
     bool pinsKept = false, pinsJoined = false;
+    // The pins that the person opened without the container they name, because
+    // this device has none of that name: pin id -> that name (ContainerOfPin).
+    // Of this device alone: others can have the container.
+    std::map<std::string, std::string> pinsWithoutContainer;
+    // Names that containers had on this device before they were renamed, for
+    // the pins that still say them: name -> number (NoteContainerNames).
+    std::map<std::string, uint32_t> earlierContainerNames;
     // Compact Mode (#630) for new windows: the last window's choice.
     bool compactMode = false;
     // The toolbar's VPN button (#333): shown unless the user hid it.

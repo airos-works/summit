@@ -1185,6 +1185,9 @@ private:
     std::shared_ptr<BWebKitContext> ContainerContext(uint32 container) const;
     // Of a container that has been removed: a closed tab of it does not open again outside it.
     bool GoneContainer(uint32 container) const;
+    // Where the pin opens (ContainerOfPin): kUnknownContainer asks first.
+    uint32 PinContainer(const std::string& pin) const;
+    void KeepPinAnswer(const std::string& pin, bool without);
     void DropOfGoneContainers(std::vector<PageRecord>& pages);
     // kContainersChanged: tabs of a removed container close, the rest redraw.
     void ContainersChanged(const BMessage&);
@@ -1863,6 +1866,7 @@ private:
     // The folders of the space's pins that this window shows closed.
     std::set<std::string> fClosedPins;
     summit::PinMap fPins;
+    std::map<std::string, std::string> fPinsWithoutContainer; // Profile's
     std::vector<summit::PlacedPin> fPlacedPins;
     std::map<std::string, int64> fPinNumbers;
     // Pins without a tab, as tabs without a view; those that have one.
@@ -2053,7 +2057,9 @@ private:
     void CopyLinks(const std::vector<BookmarkNode>& links);
     void CopySpaceLinks(const std::string& space);
     void CopyGroupLinks(int64 group);
-    void OpenPinsIn(const std::string& folder, bool asked);
+    // answer: 0 not asked yet, 1 as they open by themselves, 2 those whose
+    // container is missing without one.
+    void OpenPinsIn(const std::string& folder, int32 answer);
     void ExportSpaces();
     void ExportSpacesTo(const BMessage& message);
     void GoToPlace(const std::string& id, bool folder);

@@ -140,8 +140,9 @@ void BrowserWindow::PinCommand(const BMessage& message)
         return;
     }
     if (action == "open-all") {
-        // The alert's answer has "which": 1 opens them.
-        if (!message.GetBool("asked", false) || message.GetInt32("which", 0) == 1) OpenPinsIn(pin, message.GetBool("asked", false));
+        // The alert's answer has "which", the button.
+        const int32 answer = message.GetInt32("answer", message.GetInt32("which", 0), 0);
+        if (answer || !message.HasInt32("which")) OpenPinsIn(pin, answer);
         return;
     }
     if (action == "copy-links") {

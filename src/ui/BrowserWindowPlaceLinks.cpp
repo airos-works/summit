@@ -10,8 +10,11 @@
 #include "FileWork.h"
 #include "Messages.h"
 #include "SharedProfile.h"
+#include "core/ContainerHistory.h"
 #include "core/PlaceLinks.h"
+#include "core/Wording.h"
 #include "core/Spaces.h"
+#include <algorithm>
 #include <Alert.h>
 #include <FilePanel.h>
 #include <FindDirectory.h>
@@ -62,25 +65,39 @@ void BrowserWindow::CopyGroupLinks(int64 group)
     CopyLinks(TabLinks(pages, TabGroupTitle(group)));
 }
 
-void BrowserWindow::OpenPinsIn(const std::string& folder, bool asked)
+void BrowserWindow::OpenPinsIn(const std::string& folder, int32 answer)
 {
     const auto pins = fShared->Read([&](const Profile& profile) { return PinsIn(profile, folder); });
-    if (pins.size() > kOpenAllAsks && !asked) {
-        auto* alert = new BAlert("Open all", ("Open all " + std::to_string(pins.size()) + " pinned tabs of this folder?").c_str(),
-            "Cancel", "Open all");
+    // Not those whose question is on show.
+    const auto asks = [&](const PlacedPin& pin) { return PinContainer(pin.id) == kUnknownContainer; };
+    const size_t missing = std::count_if(pins.begin(), pins.end(), asks);
+    if ((missing || pins.size() > kOpenAllAsks) && !answer) {
+        const std::string without = PlatformCase(kOpenWithoutContainer);
+        auto* alert = !missing ? new BAlert("Open all", ("Open all " + std::to_string(pins.size()) + " pinned tabs of this folder?").c_str(),
+                "Cancel", "Open all")
+            : missing == pins.size() ? new BAlert("Open all", MissingContainersText(missing, pins.size()).c_str(), "Cancel", without.c_str())
+            : new BAlert("Open all", MissingContainersText(missing, pins.size()).c_str(), "Cancel", "Leave closed", without.c_str());
         alert->SetShortcut(0, B_ESCAPE);
         auto* open = new BMessage(kPinCommand);
         open->AddString("action", "open-all");
         open->AddInt64("id", PinNumber(folder));
-        open->AddBool("asked", true);
+        // What its buttons say, in their order.
+        open->AddInt32("answer", 0);
+        if (missing < pins.size()) open->AddInt32("answer", 1);
+        if (missing) open->AddInt32("answer", 2);
         alert->Go(new BInvoker(open, this));
         return;
     }
     // In the background; the tab on show stays.
     for (const auto& pin : pins) {
+        if (asks(pin)) {
+            if (answer != 2) continue;
+            KeepPinAnswer(pin.id, true);
+        }
         if (!UsePin(PinNumber(pin.id))) continue;
         for (auto& tab : fTabs)
             if (tab.pinID == pin.id && !tab.deferredURL.empty()) {
+                if (HoldPage(tab)) break;
                 LoadDeferredTab(tab);
                 break;
             }

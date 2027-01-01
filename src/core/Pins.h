@@ -159,6 +159,27 @@ bool PinsWanted();
 // The name of a container of this device, empty for one that is gone.
 using ContainerName = std::function<std::string(uint32_t)>;
 using ContainerNumber = std::function<uint32_t(const std::string&)>;
+// A renamed container keeps its earlier names on this device, and a pin that
+// says one still opens in it. NoteContainerNames: the list (without temporary
+// ones) was before and is now; empty before: it was read for the first time.
+// The names of deleted containers go, and those that one has now.
+using ContainerNames = std::map<uint32_t, std::string>;
+bool NoteContainerNames(std::map<std::string, uint32_t>& earlier, const ContainerNames& before, const ContainerNames& now);
+// The container of that name, else the one that had it; 0: none.
+uint32_t ContainerNamed(const std::string& name, const ContainerNames&, const std::map<std::string, uint32_t>& earlier);
+// Where a pin opens. 0: in no container. kUnknownContainer: this device has
+// none of the name it has (another device's, lost or deleted), and the person
+// has not been asked: nothing is loaded before MissingContainerText
+// (ContainerHistory.h) is answered. OpenPinWithoutContainer keeps the answer,
+// on this device alone: the pin itself, which the others have too, stays as it
+// is. ForgetPinAnswer: the person chose a container for the pin.
+constexpr uint32_t kUnknownContainer = UINT32_MAX;
+uint32_t ContainerOfPin(const std::string& id, const Pin&, const std::map<std::string, std::string>& withoutContainer, const ContainerNumber&);
+// For the pin's tab, which was in container: what it opens in now. gone: that
+// one is not there. A tab keeps its own where the pin names none.
+uint32_t ContainerOfPinTab(uint32_t container, bool gone, const Pin&, uint32_t ofPin);
+bool OpenPinWithoutContainer(Profile&, const std::string& id);
+bool ForgetPinAnswer(Profile&, const std::string& id);
 // Once per profile (Profile::pinsKept): makes pins of the pinned tabs that the
 // windows have, and gives each of those tabs its pin's id. They become
 // favourites, except where only one of several spaces showed them: there they

@@ -2405,7 +2405,10 @@ public:
     const summit::PlacedPin* placeOfPin(const std::string& id) const;
     // A container's name, empty for a temporary one; and its number, 0 for none.
     std::string containerName(uint32_t id) const;
-    uint32_t containerNumber(const std::string& name) const;
+    uint32_t containerNumber(const std::string& name) const; // also by an earlier name
+    std::map<uint32_t, std::string> containerNames() const; // without temporary ones
+    // Where the pin opens (summit::ContainerOfPin): kUnknownContainer asks first.
+    uint32_t containerOfPin(const std::string& id) const;
     // A tab of the saved session (window's index'th) as it was: pinned,
     // with its pinned page and own name, and its last use (#632, #633).
     void restoreTab(Tab&, const summit::WindowSession& window, size_t index);
@@ -3021,6 +3024,8 @@ private:
     void askOffTheRecord(Tab&, const std::string& url, const char* reason);
     void startOffTheRecord(Tab&, const std::string& url);
     void askAboutContainer(Tab&);
+    bool findContainerAgain(Tab&);
+    void leaveQuestion(Tab&, uint32_t container);
     void openWithoutContainer(Tab&);
     void moveTabToVisit(Tab&, std::shared_ptr<OffTheRecordVisit>, const std::string& url);
     // Parts of a page (data: and blob:) about to be downloaded; true: ask where.

@@ -158,9 +158,10 @@ void Browser::askAboutContainer(Tab& tab)
         return;
     tab.fSafetyURL = tab.fUrl;
     tab.fSafetyToken = Token();
+    const auto pin = fProfile.pins.find(tab.fPinID);
     const std::string title = tab.fTitle.empty() ? tab.fUrl : tab.fTitle;
     const std::string link = std::string(kSafetyScheme) + ":", token = "?token=" + tab.fSafetyToken;
-    loadSafetyPage(tab, QuestionPage(title, "<h1>" + Escape(title) + "</h1><p>" + Escape(summit::kMissingContainer)
+    loadSafetyPage(tab, QuestionPage(title, "<h1>" + Escape(title) + "</h1><p>" + Escape(summit::MissingContainerText(pin == fProfile.pins.end() ? std::string() : pin->second.container))
         + "</p><nav><a class=visit href=\"" + link + "container-close" + token + "\">" + summit::kCloseContainerTab
         + "</a><a href=\"" + link + "container-open" + token + "\">" + summit::kOpenWithoutContainer + "</a></nav>"), tab.fUrl.c_str());
 }
@@ -168,10 +169,31 @@ void Browser::askAboutContainer(Tab& tab)
 // The person's answer: with its back list, as a restored tab.
 void Browser::openWithoutContainer(Tab& tab)
 {
+    if (!tab.fPinID.empty() && tab.window().mayPin(tab))
+        summit::OpenPinWithoutContainer(fProfile, tab.fPinID);
+    leaveQuestion(tab, 0);
+}
+
+// The pin's container is there again, or the question was answered for the pin
+// in another window.
+bool Browser::findContainerAgain(Tab& tab)
+{
+    const auto pin = fProfile.pins.find(tab.fPinID);
+    if (!tab.containerMissing() || !tab.window().pinsOn() || pin == fProfile.pins.end())
+        return false;
+    const auto container = summit::ContainerOfPinTab(tab.fContainer, true, pin->second, containerOfPin(pin->first));
+    if (container && !findContainer(container))
+        return false;
+    leaveQuestion(tab, container);
+    return true;
+}
+
+void Browser::leaveQuestion(Tab& tab, uint32_t container)
+{
     auto* state = std::exchange(tab.fState, nullptr);
     destroyPage(tab, false);
     tab.fState = state;
-    tab.fContainer = 0;
+    tab.fContainer = container;
     tab.fSafetyToken.clear();
     tab.fSafetyURL.clear();
     createPage(tab);

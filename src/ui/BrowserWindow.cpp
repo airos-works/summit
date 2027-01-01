@@ -2427,10 +2427,15 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
                 folderIDs.push_back(NewPinFolderID());
                 fPinFolders.push_back({folderIDs.back(), folder.title, folder.icon, folder.color});
             }
+            if (PinsOn()) ReadPins();
             for (size_t i = 0; i < options.session.tabs.size(); ++i) {
                 const auto& page = options.session.tabs[i];
                 fRestoringTitle = page.title;
                 uint32 container = i < options.session.containers.size() ? options.session.containers[i] : 0;
+                // (An older version opened the pin without its container.)
+                if (PinsOn() && i < options.session.pinned && i < options.session.pinIDs.size())
+                    if (const auto pin = fPins.find(options.session.pinIDs[i]); pin != fPins.end())
+                        container = ContainerOfPinTab(container, GoneContainer(container), pin->second, PinContainer(pin->first));
                 // A web page whose container is missing keeps its number, and
                 // is not loaded unasked (HoldPage).
                 const uint32 missing = GoneContainer(container) && !WebActionURL(page.url).empty() ? container : 0;
@@ -3274,6 +3279,8 @@ void BrowserWindow::ContainersChanged(const BMessage& message)
         std::erase_if(fClosedDetails, was);
         std::erase_if(fUndoTabs, was);
     }
+    // A question on show whose container is there now.
+    for (auto& tab : fTabs) if (tab.unloadedView && GoneContainer(tab.container) && TabOnScreen(tab.id)) HoldPage(tab);
     RefreshChrome();
 }
 

@@ -1076,8 +1076,16 @@ Profile Profile::FromJSON(const json& j, std::string& error)
             profile.pins = DecodePins(*pins);
             profile.pinsKept = true;
             profile.pinsJoined = Value(j, "pinsJoined", false);
+            if (auto without = j.find("pinsWithoutContainer"); without != j.end() && without->is_object())
+                for (const auto& [id, name] : without->items())
+                    if (const auto pin = profile.pins.find(id); pin != profile.pins.end() && name.is_string() && name == pin->second.container)
+                        profile.pinsWithoutContainer[id] = pin->second.container;
             std::erase_if(profile.windows, [](const auto& window) { return window.onlyPins; });
         }
+        if (auto names = j.find("earlierContainerNames"); names != j.end() && names->is_object())
+            for (const auto& [name, id] : names->items())
+                if (!name.empty() && id.is_number_unsigned() && id.get<uint64_t>() && id.get<uint64_t>() < kUnknownContainer)
+                    profile.earlierContainerNames[name] = id.get<uint32_t>();
         if (auto compact = j.find("compactMode"); compact != j.end() && compact->is_boolean()) profile.compactMode = compact->get<bool>();
         if (auto bar = j.find("showBookmarksBar"); bar != j.end() && bar->is_boolean()) profile.showBookmarksBar = bar->get<bool>();
         if (auto vpn = j.find("showVpnButton"); vpn != j.end() && vpn->is_boolean()) profile.showVpnButton = vpn->get<bool>();
@@ -2587,7 +2595,7 @@ ProfileLoad Profile::LoadOrRestore(const std::filesystem::path& path, int64_t no
 // versions wrote and FromJSON() still reads.
 static bool WrittenApart(std::string_view name)
 {
-    static constexpr std::string_view kNames[] = { "history", "saves", "syncReceipt", "pins", "pinsJoined", "spaceThemesLost", "lostSettings" };
+    static constexpr std::string_view kNames[] = { "history", "saves", "syncReceipt", "pins", "pinsJoined", "spaceThemesLost", "lostSettings", "pinsWithoutContainer", "earlierContainerNames" };
     return std::find(std::begin(kNames), std::end(kNames), name) != std::end(kNames);
 }
 static std::string NewerSettings(const json& document)
@@ -2922,7 +2930,9 @@ std::string Profile::Serialize(uint64_t count) const
         if (pinsKept) {
             saved["pins"] = EncodePins(pins);
             saved["pinsJoined"] = pinsJoined;
+            if (!pinsWithoutContainer.empty()) saved["pinsWithoutContainer"] = pinsWithoutContainer;
         }
+        if (!earlierContainerNames.empty()) saved["earlierContainerNames"] = earlierContainerNames;
         if (spaceThemesLost) saved["spaceThemesLost"] = true;
         if (!lostSettings.empty()) saved["lostSettings"] = lostSettings;
         if (!newerSettings.empty())
@@ -3211,6 +3221,7 @@ bool Profile::ForgetContainers(const std::function<bool(uint32_t)>& gone)
     std::erase_if(closedSessions, [](const ClosedSession& session) { return session.tabs.empty(); });
     removed += std::erase_if(containerProxies, [&](const auto& entry) { return gone(entry.first); });
     removed += std::erase_if(spaceContainers, [&](const auto& entry) { return entry.second && gone(entry.second); });
+    removed += std::erase_if(earlierContainerNames, [&](const auto& entry) { return gone(entry.second); });
     return removed;
 }
 

@@ -817,8 +817,9 @@ public:
         // Firefox's containers: a context for each, before windows restore
         // their tabs in them; last run's temporary ones go first (#634).
         PrepareTemporaryContainers();
+        summit::Containers::Shared().SetEarlierNames(fShared->Read([](const summit::Profile& profile) { return profile.earlierContainerNames; }));
         if (fWebKitContext->SetContainerListener(BMessenger(this)) == B_OK)
-            summit::Containers::Shared().Sync(fWebKitContext);
+            SyncContainers();
         // Those with a history of their own (#1318), before anything is
         // visited or cleared.
         std::vector<uint32_t> lasting;
@@ -1041,7 +1042,7 @@ public:
             // An extension made, changed or removed a container: a context
             // for a new one, and the windows redraw their tabs (and close
             // those of a removed one).
-            if (fWebKitContext && !fQuitting) summit::Containers::Shared().Sync(fWebKitContext);
+            if (fWebKitContext && !fQuitting) SyncContainers();
             // A removed container's rules, and the choice of it for new tabs, go (#634, #635).
             if (!strcmp(message->GetString("event", ""), "removed")) ForgetContainer(message->GetUInt32("container", 0));
             // Nothing of an older one that had its number.
@@ -4096,6 +4097,19 @@ private:
         if (!fWebKitContext || fWebKitContext->GetContainers(engine) != B_OK) return false;
         return std::any_of(engine.begin(), engine.end(), [&](const BWebKitContainer& entry) { return entry.identifier == container; });
     }
+    // The list again; the names containers had go into the profile.
+    void SyncContainers()
+    {
+        auto& containers = summit::Containers::Shared();
+        containers.Sync(fWebKitContext);
+        // Outside the profile's lock.
+        auto names = containers.EarlierNames();
+        fShared->Change([&](summit::Profile& profile) -> uint32 {
+            if (profile.earlierContainerNames == names) return 0;
+            profile.earlierContainerNames = std::move(names);
+            return summit::SharedProfile::kSettingsChanged;
+        });
+    }
     // What is remembered of a container's pages, its closed tabs and what only it used.
     void ForgetContainerRecords(uint32 container)
     {
@@ -4217,7 +4231,7 @@ private:
                 std::set<uint32> before;
                 for (const auto& info : summit::Containers::Shared().List()) before.insert(info.id);
                 ask("create", {"name", "color", "icon"});
-                summit::Containers::Shared().Sync(fWebKitContext);
+                SyncContainers();
                 for (const auto& info : summit::Containers::Shared().List())
                     if (!before.count(info.id)) { summit::McpReply(message, {{"container", info.id}}); return; }
                 summit::McpReplyError(message, "no container was made (name, color and icon are Firefox's)");
@@ -4347,7 +4361,7 @@ private:
                 message.GetString("icon", "circle"), &made));
             // The import (#1364) waits for it, to open tabs in it.
             if (message.IsSourceWaiting()) {
-                summit::Containers::Shared().Sync(fWebKitContext);
+                SyncContainers();
                 BMessage reply(B_REPLY);
                 reply.AddUInt32("container", made);
                 const_cast<BMessage&>(message).SendReply(&reply);
