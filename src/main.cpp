@@ -64,6 +64,7 @@
 #include "ui/Profiles.h"
 #include "ui/TorService.h"
 // Energy Saver and the task manager (#626, #640).
+#include "ui/PageWatcher.h"
 #include "ui/PowerSource.h"
 #include "ui/TaskManagerWindow.h"
 #include "core/EnergySaver.h"
@@ -278,6 +279,18 @@ public:
         // on a notification starts a Summit, which hands it to the one that
         // has the notification's profile (LockProfile; "--profile DIR" ends
         // the arguments of Summit's own notifications).
+        if (argc == 5 && !std::strcmp(argv[1], summit::PageWatcher::kClickArgument) && !std::strcmp(argv[3], "--profile")) {
+            BMessage open(summit::kPageWatch);
+            open.AddString("name", argv[2]);
+            if (fShared) PostMessage(&open);
+            else {
+                fProfile = argv[4];
+                fForwardedStarts.emplace_back(argv, argv + argc);
+                // When this start keeps the profile.
+                fClickedWatch = argv[2];
+            }
+            return;
+        }
         if (!fShared && argc >= 2 && (!std::strcmp(argv[1], summit::kNotificationClickArgument)
                 || !std::strcmp(argv[1], kExtensionNotificationClickArgument))) {
             if (argc >= 6 && !std::strcmp(argv[argc - 2], "--profile")) fProfile = argv[argc - 1];
@@ -731,6 +744,17 @@ public:
             });
         });
         AddHandler(fSitePermissions.get());
+        fPageWatcher = std::make_unique<summit::PageWatcher>(fShared,
+            [this](uint32 container) { return container ? summit::Containers::Shared().Context(container) : fWebKitContext; },
+            [this] { return !fQuitting && (!HasTorWindows() || std::any_of(fWindows.begin(), fWindows.end(), [](const auto& window) { return !window.tor; })); },
+            [this] { UpdateClosedSites(); ScheduleForgetting(); });
+        AddHandler(fPageWatcher.get());
+        fPageWatcher->Schedule();
+        if (!fClickedWatch.empty()) {
+            BMessage open(summit::kPageWatch);
+            open.AddString("name", std::exchange(fClickedWatch, {}).c_str());
+            PostMessage(&open);
+        }
         fSitePermissions->SetExtensionNames([this](const std::string& origin) { return ExtensionName(origin); });
         fWebKitContext->SetPermissionListener(BMessenger(fSitePermissions.get()));
         // readingList, power, system, fontSettings, browserSettings and
@@ -2461,6 +2485,11 @@ public:
             return;
         }
 #endif
+        if (message->what == summit::kPageWatch) {
+            if (message->HasString("name")) OpenWatchedPage(*message);
+            else if (fPageWatcher) fPageWatcher->Schedule();
+            return;
+        }
         if (message->what == summit::kPreferencesUseCurrentPage) {
             if (!fWindows.empty()) FrontWindow().SendMessage(message);
             return;
@@ -2693,6 +2722,10 @@ public:
                 }
                 RemoveHandler(fPermissionPrompts.get());
                 fPermissionPrompts.reset();
+            }
+            if (fPageWatcher) {
+                RemoveHandler(fPageWatcher.get());
+                fPageWatcher.reset();
             }
             if (fPrivateContext) EndPrivateSession();
             CancelLeavingDownloads();
@@ -3301,6 +3334,12 @@ private:
         if (message.what == B_WEBKIT_DOWNLOAD_FINISHED) PostMessage(kReleaseDownloadContexts);
         const uint64 identifier = message.GetUInt64("identifier", 0);
         if (!identifier) return;
+        // Nobody asked for what a page looked at out of sight starts (#1376).
+        if (BMessenger view; message.FindMessenger("view", &view) == B_OK && summit::PageWatcher::Owns(view)
+            && !summit::DownloadList::Default().FindByEngine(identifier)) {
+            if (const auto context = session.lock(); context && message.what != B_WEBKIT_DOWNLOAD_FINISHED) context->CancelDownload(identifier);
+            return;
+        }
         // Of an ended session only the downloads that were running still count.
         if (!active && !summit::DownloadList::Default().FindByEngine(identifier)) {
             if (message.what == B_WEBKIT_DOWNLOAD_STARTED)
@@ -4925,7 +4964,8 @@ private:
     }
     void UpdateClosedSites()
     {
-        const auto open = OpenSites();
+        auto open = OpenSites();
+        if (fPageWatcher && !fPageWatcher->Site().empty()) open.insert(fPageWatcher->Site());
         fShared->Read([&](const summit::Profile& profile) {
             fClosedSites.Update(open, std::time(nullptr), [&](const std::string& site) {
                 auto found = profile.siteShields.find(site);
@@ -7760,6 +7800,42 @@ private:
     bool fNewWindowRequested = false;
     bool fSessionWaits = false; // LetSessionWait
     std::vector<std::vector<std::string>> fForwardedStarts;
+    std::string fClickedWatch;
+    std::unique_ptr<summit::PageWatcher> fPageWatcher;
+    // A watched page's notification was clicked: the page in its container and
+    // space. Right after the start once there is a window.
+    void OpenWatchedPage(BMessage& message)
+    {
+        const std::string name = message.GetString("name", "");
+        for (const auto& watch : summit::pagewatch::Watches(fShared->SinceLastVisit()).List()) {
+            if (summit::PageWatcher::Name(watch) != name) continue;
+            const auto window = FrontNormalWindow();
+            if (!window.IsValid()) {
+                if (fBackground) LeaveBackground();
+                const int32 tries = message.GetInt32("tries", 0);
+                message.SetInt32("tries", tries + 1);
+                if (tries == 0 && !fWindows.empty()) OpenWindow(summit::BrowserWindowOptions { .frame = CascadedFrame() });
+                if (tries < 20) BMessageRunner::StartSending(BMessenger(this), &message, 500000, 1);
+                return;
+            }
+            BMessage open(summit::kPageWatch);
+            open.AddString("action", "open");
+            open.AddString("url", watch.Address().c_str());
+            open.AddUInt32("container", watch.container);
+            open.AddString("space", watch.space.c_str());
+            window.SendMessage(&open);
+            if (window.LockTarget()) {
+                BLooper* looper = nullptr;
+                window.Target(&looper);
+                if (auto* shown = dynamic_cast<BWindow*>(looper)) {
+                    if (shown->IsMinimized()) shown->Minimize(false);
+                    shown->Activate();
+                }
+                looper->Unlock();
+            }
+            return;
+        }
+    }
     bool ProfilesMessage(BMessage* message)
     {
         switch (message->what) {

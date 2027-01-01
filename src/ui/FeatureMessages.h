@@ -250,6 +250,9 @@ namespace summit {
 // Locked spaces (#1377): the person was asked; no password is set yet.
 constexpr uint32 kSpaceUnlocked = 'spul';
 constexpr uint32 kSetPrimaryPassword = 'sppw';
+// Watched pages (#1376): to a window with an "action", to the application with a
+// clicked notification's "name", or without one when there may be a new page.
+constexpr uint32 kPageWatch = 'pwac';
 constexpr uint32 kBookmarkAllTabs = 'bkat';
 }
 namespace summit {

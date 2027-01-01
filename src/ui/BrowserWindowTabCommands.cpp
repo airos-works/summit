@@ -63,6 +63,7 @@ bool BrowserWindow::TabCommandFits(const std::string& id)
     if (!tab) return false;
     if (id == "close-other-tabs")
         return std::any_of(fTabs.begin(), fTabs.end(), [&](const Tab& other) { return other.id != tab->id && !other.pinned && InStrip(other); });
+    if (id == "watch-page") return CanWatchPage(*tab);
     if (id == "unload-tab") return tab->deferredURL.empty() && NeighbourTab(tab->id);
     for (const auto& [pane, side] : kPanes)
         if (id == pane) return !fMobile && ShownTiling() && TileTowards(*ShownTiling(), tab->id, side);
@@ -208,6 +209,11 @@ void BrowserWindow::TabCommand(const std::string& id)
         PostMessage(&pin);
     } else if (id == "back-to-pin") PostMessage(kBackToPin);
     else if (id == "return-pins") ReturnPins();
+    else if (id == "watch-page") {
+        BMessage watch(kPageWatch);
+        watch.AddString("action", "ask");
+        PageWatchAction(watch);
+    }
     else if (id == "new-space") PostMessage(kNewSpace);
     else if (id == "lock-space" || id == "lock-spaces") {
         BMessage lock(kSpaceAction);

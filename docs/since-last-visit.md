@@ -190,6 +190,11 @@ lists the watched pages.
 `WatchScript()` and shows the notice. The words and the price are looked for in
 the page, so that its text never reaches the browser's process.
 
+On air/OS (`PageWatcher.cpp`) the command is in the page's menu, the list in
+Settings › General. The page is loaded in a view without a window: it gets no
+permission, shows no message, plays no sound, opens no window and saves no file.
+One that starts a download while it loads can't be read and counts as a failure.
+
 ## Privacy
 
 - **Only the pages you track.** The page script asks the browser whether the

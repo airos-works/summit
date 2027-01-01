@@ -9758,7 +9758,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             if (SearchLinksResult(*message)) break;
             if (UndoFocusResult(*message)) break;
             if (ReplaceResult(*message) || SelectionResult(*message) || CaptureResult(*message)) break;
-            if (TrackChangesResult(*message)) break;
+            if (TrackChangesResult(*message) || PageWatchResult(*message)) break;
             if (EnergyFormResult(*message) || MemorySaverFormResult(*message)) break;
 #endif
             if (ElementPickerResult(*message)) break;
@@ -11296,6 +11296,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kCopyLinkWithHighlight: CopyLinkWithHighlight(); break;
 #if SUMMIT_MODERN_WEBKIT
         case kTrackChanges: TrackChanges(FindTabByID(message->GetInt64("tab", 0)), message->GetBool("track", true)); break;
+        case kPageWatch: PageWatchAction(*message); break;
         case kSinceLastVisitStatus: fStatus->SetText(message->GetString("text", "")); break;
 #endif
         case kForgetSiteFromTab: {
@@ -11766,6 +11767,12 @@ void BrowserWindow::ShowPageContextMenu(const BMessage& message)
             track->AddInt64("tab", tab->id);
             track->AddBool("track", !tracked);
             menu->AddItem(new BMenuItem(tracked ? "Stop tracking changes" : "Track changes", track));
+        }
+        if (CanWatchPage(*tab)) {
+            auto* watch = new BMessage(kPageWatch);
+            watch->AddString("action", "ask");
+            watch->AddInt64("tab", tab->id);
+            menu->AddItem(new BMenuItem("Notify me when this page changes…", watch));
         }
 #endif
         if (DisplayURL(tab->url).empty()) {

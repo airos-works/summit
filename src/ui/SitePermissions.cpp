@@ -1,5 +1,6 @@
 #include "SitePermissions.h"
 #include "AppNetwork.h"
+#include "PageWatcher.h"
 #include "BrowserWindow.h"
 #include "core/Address.h"
 #include "core/ExtensionShortcut.h"
@@ -470,7 +471,9 @@ void SitePermissionService::Ask(const BMessage& request)
     if (!context || !identifier) return;
     // No location in a Tor window: the lookup itself goes over the clear
     // network, and the answer tells the site where the user is.
-    if (permission.empty() || origin.empty() || (fTor && permission == "geolocation")) {
+    BMessenger asker;
+    request.FindMessenger("view", &asker);
+    if (permission.empty() || origin.empty() || (fTor && permission == "geolocation") || PageWatcher::Owns(asker)) {
         context->RespondToPermissionRequest(identifier, false);
         return;
     }
@@ -764,6 +767,7 @@ void SitePermissionService::ShowNotification(const BMessage& message)
     if (!identifier) return;
     BMessenger view;
     message.FindMessenger("view", &view);
+    if (PageWatcher::Owns(view)) return;
     // Nothing of a page whose space is locked (#1377).
     const bool locked = InLockedSpace(view);
     BNotification notification(B_INFORMATION_NOTIFICATION);

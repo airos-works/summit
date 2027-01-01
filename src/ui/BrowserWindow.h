@@ -1694,6 +1694,12 @@ private:
     bool TrackChangesResult(const BMessage& result);
     bool CanTrackChanges(const Tab& tab) const;
     bool ChangesTracked(const Tab& tab) const;
+    // "Notify me when this page changes…" (#1376, BrowserWindowPageWatch.cpp).
+    bool CanWatchPage(const Tab& tab) const;
+    SinceLastVisitPreferences fTracking; // for that, which is asked while the profile is read
+    void PageWatchAction(const BMessage& message);
+    bool PageWatchResult(const BMessage& result);
+    BMessage fPageWatch; // what was chosen, until the page is read
     // group: the tab group it is in afterwards (a drag along the strip).
     void MoveTabTo(int64 id, size_t index, std::optional<int64> group = std::nullopt);
     void SetTabPinned(int64 id, bool pinned);

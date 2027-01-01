@@ -21,6 +21,7 @@
 #include "FingerprintingPreferences.h"
 #include "ForgettingPreferences.h"
 #include "NeverSuggestPreferences.h"
+#include "PageWatchPreferences.h"
 #include "SpaceLockPreferences.h"
 #include "TorPreferences.h"
 #include "TorService.h"
@@ -444,6 +445,11 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
                 .Add(previewClickField)
                 .AddGlue()
             .End()
+        .End()
+        .AddStrut(6)
+        .Add(SectionTitle("page-watches-title", "Pages you hear about when they change"))
+        .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
+            .Add(new PageWatchPreferences(state.profile))
         .End()
         .AddStrut(6)
         .Add(SectionTitle("appearance-title", "Appearance"))
