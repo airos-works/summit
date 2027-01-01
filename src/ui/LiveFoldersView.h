@@ -1,6 +1,6 @@
 #pragma once
 // Live folders (#737, core/LiveFolders.h) below the vertical tabs: each a
-// folder of pull requests or issues, a click away from a tab. One place asks
+// folder of pull requests, issues or a feed's posts, a click away from a tab. One place asks
 // for the lists for every window of the profile.
 #include "core/LiveFolders.h"
 #include <GroupView.h>
@@ -54,6 +54,7 @@ private:
     std::unique_ptr<BMessageRunner> fTick;
     float fHeight = -1;
     bool fPlace = false, fFilling = false;
+    bool fFeeds = false; // listens to the feeds
 };
 
 // The form for a folder; a new one has no id. space: the window's, for

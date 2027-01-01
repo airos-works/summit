@@ -1,6 +1,7 @@
 // Live folders in the sidebar (LiveFoldersView.h, #737).
 #if SUMMIT_MODERN_WEBKIT
 #include "LiveFoldersView.h"
+#include "FeedService.h"
 #include "Messages.h"
 #include "SessionRequest.h"
 #include "SharedProfile.h"
@@ -63,9 +64,26 @@ States& All()
     return *states;
 }
 
+// The feeds (#1368), which are asked for only once there is a folder of one.
+std::shared_ptr<FeedStore> FeedsOf(const SharedProfile& profile) { return FeedService::For(profile.Path().parent_path()).Store(); }
+
+live::State StateOf(const live::Folder& folder, const SharedProfile& profile)
+{
+    if (folder.service != live::Service::Feed) return All().Of(folder.id);
+    live::State state;
+    live::ReadFeed(folder, state, *FeedsOf(profile));
+    return state;
+}
+
+std::string NameOf(const live::Folder& folder, const SharedProfile& profile)
+{
+    return live::FolderName(folder, folder.service == live::Service::Feed ? FeedsOf(profile).get() : nullptr);
+}
+
 // What a folder says below its rows.
 std::string Note(const live::Folder& folder, const live::State& state)
 {
+    if (folder.service == live::Service::Feed) return live::Message(folder, state);
     if (!OwnConnectionAllowed("live-folders")) return "Live folders are off in Settings › Privacy.";
     return live::Message(folder, state);
 }
@@ -93,12 +111,13 @@ public:
         owner->FillRect(frame, B_SOLID_LOW);
         float x = frame.left + 4;
         if (kind == Kind::Row) {
-            // Open: a ring; draft: a dotted one; merged or closed: filled.
+            // Open: a ring; draft: a dotted one; merged or closed: filled. A feed's post: a dot.
             const float radius = std::floor(fLine * 0.26f);
             const BPoint center(x + radius + 1, frame.top + 4 + fLine / 2);
             owner->SetHighColor(mix_color(text, background, 60));
             owner->SetPenSize(1.5f);
-            if (state == live::Row::State::Merged || state == live::Row::State::Closed) owner->FillEllipse(center, radius, radius);
+            if (state == live::Row::State::Post) owner->FillRect(BRect(center.x - 2, center.y - 2, center.x + 2, center.y + 2));
+            else if (state == live::Row::State::Merged || state == live::Row::State::Closed) owner->FillEllipse(center, radius, radius);
             else if (state == live::Row::State::Draft)
                 for (int i = 0; i < 6; ++i) owner->StrokeArc(center, radius, radius, i * 60, 30);
             else owner->StrokeEllipse(center, radius, radius);
@@ -263,6 +282,7 @@ void LiveFoldersView::DetachedFromWindow()
 {
     fTick.reset();
     if (fProfile) fProfile->RemoveListener(BMessenger(this));
+    if (std::exchange(fFeeds, false)) FeedService::For(fProfile->Path().parent_path()).RemoveListener(BMessenger(this));
     {
         auto& all = All();
         std::lock_guard lock(all.lock);
@@ -288,14 +308,18 @@ void LiveFoldersView::Refresh()
             for (const auto& folder : profile.liveFolders)
                 if (folder.space.empty() || folder.space == fSpace) fFolders.push_back(folder);
         });
+    if (!fFeeds && std::any_of(fFolders.begin(), fFolders.end(), [](const auto& folder) { return folder.service == live::Service::Feed; })) {
+        fFeeds = true;
+        FeedService::For(fProfile->Path().parent_path()).AddListener(BMessenger(this));
+    }
     const bool shown = !fFolders.empty();
     if (shown == IsHidden(this)) { if (shown) Show(); else Hide(); }
     // Only what is shown decides whether the rows are made again, so that
     // the selection and the scroll position stay.
     std::string key;
     for (const auto& folder : fFolders) {
-        const auto state = All().Of(folder.id);
-        key += folder.id + folder.name + live::DefaultName(folder) + char('0' + folder.collapsed) + Note(folder, state) + std::to_string(state.more);
+        const auto state = StateOf(folder, *fProfile);
+        key += folder.id + NameOf(folder, *fProfile) + char('0' + folder.collapsed) + Note(folder, state) + std::to_string(state.more);
         for (const auto& row : state.rows)
             key += row.url + row.title + row.place + std::to_string(row.comments) + char('0' + int(row.state));
         key += '\n';
@@ -308,18 +332,20 @@ void LiveFoldersView::Refresh()
     fFilling = true;
     fList->Clear();
     for (const auto& folder : fFolders) {
-        const auto state = All().Of(folder.id);
-        auto* parent = new Item(Item::Kind::Folder, folder.id, folder.name.empty() ? live::DefaultName(folder) : folder.name, "", "",
+        const auto state = StateOf(folder, *fProfile);
+        auto* parent = new Item(Item::Kind::Folder, folder.id, NameOf(folder, *fProfile), "", "",
             live::Row::State::Open, !folder.collapsed);
         fList->AddItem(parent);
         auto add = [&](Item::Kind kind, const std::string& title, const std::string& detail, const std::string& url, live::Row::State state) {
             fList->AddUnder(new Item(kind, folder.id, title, detail, url, state, false), parent);
         };
         // AddUnder puts items right below their superitem: from the last up.
-        if (state.more) add(Item::Kind::Note, std::to_string(state.more) + " more on the site", "", "", live::Row::State::Open);
+        if (state.more) add(Item::Kind::Note, std::to_string(state.more) + (folder.service == live::Service::Feed ? " more in the feed" : " more on the site"), "", "", live::Row::State::Open);
         for (auto row = state.rows.rbegin(); row != state.rows.rend(); ++row) {
             // The state first: a narrow column cuts off the end.
-            std::string detail = live::StateName(row->state) + std::string(" · ") + row->place;
+            std::string detail = live::StateName(row->state);
+            if (!detail.empty() && !row->place.empty()) detail += " · ";
+            detail += row->place;
             if (row->comments) detail += " · " + std::to_string(row->comments) + (row->comments == 1 ? " comment" : " comments");
             add(Item::Kind::Row, row->title, detail, row->url, row->state);
         }
@@ -368,7 +394,7 @@ void LiveFoldersView::Ask(bool manual, const std::string& only)
     auto& all = All();
     for (const auto& folder : fFolders) {
         if (!only.empty() && folder.id != only) continue;
-        if (folder.collapsed && !manual) continue;
+        if (folder.service == live::Service::Feed || (folder.collapsed && !manual)) continue;
         {
             std::lock_guard lock(all.lock);
             if (all.asking.count(folder.id) || !live::Due(all.states[folder.id], visible, now, manual)) continue;
@@ -407,7 +433,8 @@ void LiveFoldersView::ShowFolderMenu(BPoint screen, const std::string& folder)
     };
     if (!folder.empty()) {
         add("Refresh", "refresh");
-        add("Open list on the site", "page");
+        const auto found = std::find_if(fFolders.begin(), fFolders.end(), [&](const auto& one) { return one.id == folder; });
+        add(found != fFolders.end() && found->service == live::Service::Feed ? "Show in feeds" : "Open list on the site", "page");
         menu->AddSeparatorItem();
         add("Edit live folder…", "edit");
         add("Remove live folder…", "remove");
@@ -425,17 +452,21 @@ void LiveFoldersView::Command(const std::string& action, const std::string& id)
     if (action == "new") EditLiveFolder(fProfile, Window()->Frame(), {}, fSpace);
     else if (found == fFolders.end()) return;
     else if (action == "edit") EditLiveFolder(fProfile, Window()->Frame(), *found, fSpace);
-    else if (action == "refresh") Ask(true, id);
+    else if (action == "refresh") {
+        if (found->service == live::Service::Feed) FeedService::For(fProfile->Path().parent_path()).Refresh(found->query);
+        else Ask(true, id);
+    }
     else if (action == "page") {
         BMessage open(kLiveFolderCommand);
         open.AddString("action", "open");
         open.AddString("url", live::PageURL(*found).c_str());
+        if (found->service == live::Service::Feed) open.AddString("feed", found->query.c_str());
         Window()->PostMessage(&open);
     } else if (action == "remove") {
         auto* confirmed = new BMessage(kRemoveConfirmed);
         confirmed->AddString("id", id.c_str());
-        auto* alert = new BAlert("remove live folder", ("Remove the live folder “" + (found->name.empty() ? live::DefaultName(*found) : found->name)
-            + "”? Nothing changes on the site.").c_str(), "Cancel", "Remove");
+        auto* alert = new BAlert("remove live folder", ("Remove the live folder “" + NameOf(*found, *fProfile)
+            + (found->service == live::Service::Feed ? "”? Summit keeps following the feed." : "”? Nothing changes on the site.")).c_str(), "Cancel", "Remove");
         alert->SetShortcut(0, B_ESCAPE);
         alert->Go(new BInvoker(confirmed, this));
     }
@@ -449,7 +480,7 @@ void LiveFoldersView::MessageReceived(BMessage* message)
         Refresh();
         Ask();
         break;
-    case kStatesChanged: Refresh(); break;
+    case kStatesChanged: case FeedService::kFeedsChanged: Refresh(); break;
     case kTick: Ask(); break;
     case kRemoveConfirmed:
         if (message->GetInt32("which", 0) != 1) break;
@@ -486,13 +517,30 @@ public:
             BLayoutBuilder::Grid<>(grid).AddTextControl(control, 0, row);
             return control;
         };
-        fService = menu("live-service", "Site:", {"GitHub", "GitLab"}, int(fFolder.service), 0);
+        fService = menu("live-service", "From:", {"GitHub", "GitLab", "A feed"}, int(fFolder.service), 0);
         fHost = text("live-host", "Server:", fFolder.host, 1);
         fHost->SetToolTip("Your GitLab server, such as gitlab.example.com. Empty: gitlab.com.");
         fKind = menu("live-kind", "Show:", {"Pull requests", "Issues"}, int(fFolder.kind), 2);
         fListed = menu("live-list", "Which:", {"Mine", "Waiting for my review", "Assigned to me", "Matching a search"}, int(fFolder.list), 3);
         fQuery = text("live-query", "Search:", fFolder.query, 4);
-        fName = text("live-name", "Name:", fFolder.name, 5);
+        // The feeds that Summit follows (#1368).
+        auto* feeds = new BPopUpMenu("live-feed");
+        for (const auto& feed : FeedsOf(*fProfile)->Feeds()) {
+            auto* chosen = new BMessage(kFormChanged);
+            chosen->AddString("feed", feed.id.c_str());
+            auto* item = new BMenuItem((feed.title.empty() ? feed.url : feed.title).c_str(), chosen);
+            feeds->AddItem(item);
+            item->SetMarked(feed.id == fFolder.query || feeds->CountItems() == 1);
+        }
+        if (!feeds->CountItems()) {
+            feeds->AddItem(new BMenuItem("None followed", nullptr));
+            feeds->ItemAt(0)->SetMarked(true);
+        }
+        fFeed = new BMenuField("live-feed", "Feed:", feeds);
+        BLayoutBuilder::Grid<>(grid).AddMenuField(fFeed, 0, 5);
+        fName = text("live-name", "Name:", fFolder.name, 6);
+        fHideDrafts = new BCheckBox("live-drafts", "Hide drafts", nullptr);
+        fHideDrafts->SetValue(fFolder.hideDrafts ? B_CONTROL_ON : B_CONTROL_OFF);
         fOnlyHere = new BCheckBox("live-space", "Only in this space", nullptr);
         fOnlyHere->SetValue(fFolder.space.empty() ? B_CONTROL_OFF : B_CONTROL_ON);
         fNote = new BStringView("live-note", "");
@@ -501,6 +549,7 @@ public:
         BLayoutBuilder::Group<>(this, B_VERTICAL, B_USE_DEFAULT_SPACING)
             .SetInsets(B_USE_WINDOW_SPACING)
             .Add(grid)
+            .Add(fHideDrafts)
             .Add(fOnlyHere)
             .Add(fNote)
             .AddGroup(B_HORIZONTAL)
@@ -561,6 +610,12 @@ private:
         folder.kind = live::Kind(Chosen(fKind));
         folder.list = live::List(Chosen(fListed));
         folder.query = folder.list == live::List::Query ? fQuery->Text() : "";
+        folder.hideDrafts = fHideDrafts->Value() == B_CONTROL_ON;
+        if (folder.service == live::Service::Feed) {
+            folder.list = live::List::Query;
+            auto* feed = fFeed->Menu()->FindMarked();
+            folder.query = feed && feed->Message() ? feed->Message()->GetString("feed", "") : "";
+        }
         folder.name = fName->Text();
         folder.space = fOnlyHere->Value() == B_CONTROL_ON ? (fFolder.space.empty() ? fThisSpace : fFolder.space) : "";
         if (folder.id.empty()) {
@@ -573,8 +628,13 @@ private:
     void ShowFields()
     {
         const bool gitlab = Chosen(fService) == int(live::Service::GitLab), query = Chosen(fListed) == int(live::List::Query);
+        const bool feed = Chosen(fService) == int(live::Service::Feed);
         fHost->SetEnabled(gitlab);
-        fQuery->SetEnabled(query);
+        fKind->SetEnabled(!feed);
+        fListed->SetEnabled(!feed);
+        fQuery->SetEnabled(query && !feed);
+        fFeed->SetEnabled(feed && fFeed->Menu()->ItemAt(0)->Message());
+        fHideDrafts->SetEnabled(!feed && Chosen(fKind) == int(live::Kind::Pulls));
         fQuery->SetLabel(gitlab ? "Project:" : "Search:");
         // The closed menu shows the marked item's label as it was.
         auto label = [](BMenuField* field, int32 index, const char* text) {
@@ -584,16 +644,18 @@ private:
         };
         label(fKind, 0, gitlab ? "Merge requests" : "Pull requests");
         label(fListed, 3, gitlab ? "Of one project" : "Matching a search");
-        fNote->SetText(!query ? "The site is asked with the sign-in you have there in this browser."
+        fNote->SetText(feed ? (fFeed->Menu()->ItemAt(0)->Message() ? "Its newest posts. The site is not asked for anything more." : "Follow a feed first: the button in the address field of a site that has one.")
+            : !query ? "The site is asked with the sign-in you have there in this browser."
             : gitlab ? "Such as group/name: its open ones." : "GitHub's own search language, such as repo:owner/name label:bug");
         auto folder = Entered();
         folder.name.clear();
-        fName->TextView()->SetToolTip(("Empty: " + live::DefaultName(folder)).c_str());
+        fName->TextView()->SetToolTip(("Empty: " + NameOf(folder, *fProfile)).c_str());
     }
     std::shared_ptr<SharedProfile> fProfile;
     live::Folder fFolder;
     std::string fThisSpace;
-    BMenuField *fService, *fKind, *fListed;
+    BMenuField *fService, *fKind, *fListed, *fFeed;
+    BCheckBox* fHideDrafts;
     BTextControl *fHost, *fQuery, *fName;
     BCheckBox* fOnlyHere;
     BStringView* fNote;
