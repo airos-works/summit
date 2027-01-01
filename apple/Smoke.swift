@@ -6,16 +6,27 @@ import CryptoKit
 import Combine
 import SwiftUI
 
-// Locate the label in the live strip without assuming a sidebar width,
-// title bar height or screen scale. The button handles both events.
-struct TabButtonProbe: NSViewRepresentable {
+// Locate a control without assuming a sidebar width, title bar height
+// or screen scale. Leave events to the actual control or page.
+struct TabProbe: NSViewRepresentable {
+    enum Part { case button, meter }
     final class Marker: NSView {
         weak var tab: Tab?
+        var part: Part = .button
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
     let tab: Tab
+    let part: Part
     func makeNSView(context: Context) -> Marker { Marker() }
-    func updateNSView(_ view: Marker, context: Context) { view.tab = tab }
+    func updateNSView(_ view: Marker, context: Context) { view.tab = tab; view.part = part }
+
+    func find(_ view: NSView) -> NSView? {
+        if let marker = view as? Marker, marker.tab === tab, marker.part == part { return marker }
+        for child in view.subviews {
+            if let result = find(child) { return result }
+        }
+        return nil
+    }
 }
 #endif
 
@@ -332,17 +343,45 @@ extension Browser {
         print("Compact and Focus modes resized four live panes and revealed the correct address field")
     }
 
-    private func clickStripButton(_ tab: Tab, modifiers: NSEvent.ModifierFlags, expecting selected: [Tab]) async throws {
-        func find(_ view: NSView) -> NSView? {
-            if let marker = view as? TabButtonProbe.Marker, marker.tab === tab { return marker }
-            for child in view.subviews {
-                if let result = find(child) { return result }
+    private func checkMeter(_ page: Tab, panes: [Tab]) async throws {
+        guard let root = page.view.window?.contentView else { throw CocoaError(.fileReadUnknown) }
+        let probe = TabProbe(tab: page, part: .meter)
+        let views = panes.map(\.view)
+        func frames() -> [CGRect] { views.map { $0.convert($0.bounds, to: nil) } }
+        let initial = frames()
+        let progress = page.progress
+        defer { page.loading = false; page.progress = progress }
+        for value in [0.25, 0.8, 1.0] {
+            page.progress = value
+            page.loading = value < 1
+            for _ in 0..<60 {
+                if (probe.find(root)?.visibleRect.isEmpty == false) == page.loading { break }
+                try await Task.sleep(for: .milliseconds(30))
             }
-            return nil
+            try await Task.sleep(for: .milliseconds(80))
+            let marker = probe.find(root)
+            guard frames() == initial, (marker != nil) == (value < 1) else {
+                print("Loading meter changed the viewport or failed to toggle", value, initial, frames())
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            if let marker {
+                let rect = marker.convert(marker.bounds, to: page.view)
+                guard page.view.bounds.contains(rect), rect.height == 3,
+                      abs(rect.width - page.view.bounds.width) < 1,
+                      (page.view.isFlipped ? rect.minY : page.view.bounds.maxY - rect.maxY) <= 2.5 else {
+                    print("Meter outside the top of its own page", rect, page.view.bounds)
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+            }
         }
+        print("Loading meter overlaid its page without moving", panes.count, "web views")
+    }
+
+    private func clickStripButton(_ tab: Tab, modifiers: NSEvent.ModifierFlags, expecting selected: [Tab]) async throws {
+        let probe = TabProbe(tab: tab, part: .button)
         guard let window = nativeWindow, let root = window.contentView else { throw CocoaError(.fileReadUnknown) }
         for _ in 0..<60 {
-            if let marker = find(root), !marker.visibleRect.isEmpty {
+            if let marker = probe.find(root), !marker.visibleRect.isEmpty {
                 let point = marker.convert(CGPoint(x: marker.bounds.midX, y: marker.bounds.midY), to: nil)
                 for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                     guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: modifiers,
@@ -1233,6 +1272,9 @@ extension Browser {
         // Switching between progress and a divider must not reflow the
         // document during navigation or session restoration.
         try await Task.sleep(for: .milliseconds(250))
+        #if os(macOS)
+        try await checkMeter(page, panes: [page])
+        #else
         let idle = page.view.convert(page.view.bounds, to: nil)
         page.loading = true
         try await Task.sleep(for: .milliseconds(250))
@@ -1242,6 +1284,7 @@ extension Browser {
             print("Progress changed the page frame from \(idle) to \(busy)")
             throw CocoaError(.fileReadCorruptFile)
         }
+        #endif
         _ = try await page.view.evaluateJavaScript("scrollTo(0, 712)")
         try await Task.sleep(for: .milliseconds(350))
         guard let savedY = try await page.view.evaluateJavaScript("window.scrollY") as? NSNumber,
@@ -1534,6 +1577,7 @@ extension Browser {
         }
         print("Four live WebKit panes: \(frames)")
         #if os(macOS)
+        try await checkMeter(pages[0], panes: pages)
         try await checkChrome(pages: pages, original: frames)
         #endif
         selectPane(previous: false)

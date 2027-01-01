@@ -269,14 +269,16 @@ private struct Chrome: View {
             #endif
             if let prompt = tab.fieldPrompt { FieldBar(browser: browser, prompt: prompt) }
             if showTop {
-                // A progress bar and a divider have different intrinsic
-                // heights. Keep the WebKit viewport fixed while loading.
+                #if os(macOS)
+                Divider()
+                #else
                 Divider().overlay(alignment: .bottom) {
                     if tab.loading {
                         ProgressView(value: tab.progress).progressViewStyle(.linear)
                             .fixedSize(horizontal: false, vertical: true).allowsHitTesting(false)
                     }
                 }
+                #endif
             }
             #if os(iOS)
             if !compact { strip }
@@ -739,7 +741,26 @@ private struct PageContent: View {
             }
         } else if !tab.address.isEmpty || tab.existingView != nil {
             WebSurface(web: tab.view, pane: tiled ? tab : nil)
-                #if os(iOS)
+                #if os(macOS)
+                // Each web view owns its meter, even in a split or with
+                // the toolbar hidden. Never reserve space in the stack.
+                .overlay(alignment: .top) {
+                    if tab.loading {
+                        Rectangle()
+                            .fill(tab.hidden ? Color.indigo : Color.accentColor)
+                            .scaleEffect(x: tab.progress, y: 1, anchor: .leading)
+                            .background(Color.secondary.opacity(0.18))
+                            .frame(height: 3)
+                            .opacity(0.8)
+                            #if DEBUG
+                            .background(TabProbe(tab: tab, part: .meter))
+                            #endif
+                            .padding(.top, tiled ? 2 : 0)
+                            .allowsHitTesting(false)
+                            .accessibilityRepresentation { ProgressView("Loading page", value: tab.progress) }
+                    }
+                }
+                #else
                 .simultaneousGesture(TapGesture().onEnded { if tiled && browser.active !== tab { browser.select(tab) } })
                 #endif
         } else {
@@ -957,7 +978,7 @@ struct TabChip: View {
             }.accessibilityLabel(item.label)
                 .accessibilityAddTraits(browser.stripSelection(item) ? .isSelected : [])
                 #if DEBUG && os(macOS)
-                .background(TabButtonProbe(tab: item).allowsHitTesting(false))
+                .background(TabProbe(tab: item, part: .button).allowsHitTesting(false))
                 #endif
             if !collapsed {
                 #if os(macOS)
