@@ -4,6 +4,7 @@
 #include "MenuLook.h"
 #include "core/SiteDefaults.h"
 #include "core/TabOrganizer.h"
+#include "core/PlaceLinks.h"
 #include <algorithm>
 
 // The menus of the profile's pinned tabs and of their folders (#1030). Every
@@ -152,6 +153,8 @@ void Window::pinFolderMenu(const std::string& id, POINT screen)
     const bool favorite = place->space == kFavorites, panel = pinPanel(key);
     PopupMenu menu;
     if (panel) menu.add(L"&Show tabs", [this, key] { openPanel(key, true); }, !pinsInFolder(id).empty());
+    menu.add(L"Open &all", [this, id] { openPinsIn(id); }, !pinsInFolder(id).empty());
+    menu.add(L"Cop&y links", [this, id, space = place->space] { copyLinks(PinLinks(app.profile, space, id)); }, !pinsInFolder(id).empty());
     if (vertical() && !favorite) menu.add(closedPins.contains(id) ? L"E&xpand" : L"C&ollapse", [this, id] { closePinFolder(id, !closedPins.contains(id)); });
     menu.separator();
     menu.add(L"Re&name\tF2", [this, id, key] { if (!nameRow(key, false)) namePinFolder(id); });

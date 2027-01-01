@@ -1,6 +1,7 @@
 #include "SinceLastVisit.h"
 #include "Script.h"
 #include "DialogLook.h"
+#include "PageWatches.h"
 
 #include <WebKit/WKFrameInfoRef.h>
 #include <WebKit/WKScriptMessageRef.h>
@@ -102,6 +103,8 @@ void WinSinceLastVisit::pageItem(HMENU menu, Tab& tab)
         AppendMenuW(menu, MF_STRING, SinceLastVisitUntrack, L"Stop &tracking changes");
     else
         AppendMenuW(menu, MF_STRING, SinceLastVisitTrack, L"&Track changes");
+    if (app.pageWatches && app.pageWatches->can(tab))
+        AppendMenuW(menu, MF_STRING | (app.pageWatches->watched(tab) ? MF_CHECKED : 0), WatchPage, L"&Notify me when this page changes…");
 }
 
 void WinSinceLastVisit::track(Tab& tab)

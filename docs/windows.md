@@ -464,11 +464,29 @@ the panel of "More pinned tabs".
 - Import from another browser can read another browser's sidebar from its file
   (#1039). `windows/SidebarFile.{h,cpp}` reads it in a thread, applies
   `src/core/SidebarImport` and keeps what Undo needs; `Import.cpp` has the page.
-  Selecting StorableSidebar.json from **Import from a file** opens the same
+  Arc's list of links, "Arc Data Export.md", is read too; it doesn't tell
+  pinned and open tabs apart, so the window offers **As open tabs** (#1364).
+  Selecting either file from **Import from a file** opens the same
   preview as the Arc entry or dropping the file. Importing bookmarks skips the sidebar. An open tab
   that came with it is closed by Undo until its page is loaded.
 - To a screen reader a folder is a group that is open or closed, and a pin says
   "pinned" or "favorite", its folder, and "not loaded" while it has no tab.
+- **Open all** in a folder's menu loads its pages and shows the first; it asks
+  before more than ten. **Copy links** there, in the menu of a space and of a
+  group puts a list in Markdown on the clipboard, and **Export spaces…** in the
+  Spaces menu writes a file of bookmarks (#1363, `windows/PlaceLinks.cpp`).
+
+## Locked spaces (#1377)
+
+**Lock this space…** in a space's menu gives it a lock; [spaces.md](spaces.md#locked-spaces-1377) has the rules. Windows
+Hello or the Windows password opens it (`windows/IdentityCheck.cpp`), never a click alone: an account without a password
+can lock nothing. Settings → Privacy has when it locks.
+
+- `windows/SpaceLocks.cpp`: a window never shows a locked space. When the lock falls shut it goes to another one, sound in
+  the locked tabs is paused and Picture in Picture ends. One space always stays without a lock.
+- `Tab::lockedAway()` is what every list of tabs asks, and `Window::select()` refuses such a tab with a message that offers
+  to unlock. So the title of the window, its preview in the taskbar and Alt+Tab never have a page of a locked space.
+- A start shows another space before anything loads.
 
 ## Busy tabs
 
@@ -658,6 +676,8 @@ folder of GitHub or GitLab pull requests or issues below the vertical tabs (#737
 * Click a row to go to its tab or open one. Ctrl+click, the middle button and Ctrl+Enter open it in the background.
 * From the tabs, Tab goes to the folders; the arrow keys, Enter, Left and Right work there, and Esc goes to the page.
 * The menu of a row or folder refreshes, edits and removes it.
+* **Hide drafts** leaves out pull requests that are drafts. A folder can also show the newest entries of a feed that
+  Summit follows; it asks nothing of the site (#1368).
 
 The code is `windows/LiveFolders.cpp`: `LiveFolders` makes the requests for the whole application, and `LiveList` is
 one window's list, a tree view so that screen readers know it. A folder counts as hidden while its window is
@@ -781,6 +801,15 @@ then: the menu itself must fit on a small laptop's screen at 150 %.
   pictures and to pages that take pasted files, as `image.png`. HTML on the clipboard goes before it.
 * **Reader view** (Ctrl+Alt+R, or the book at the end of the address field) shows an article without the rest of its
   page: [reader-mode.md](reader-mode.md).
+  A right click on the book has its colors, font, width and text size (#1366); Settings → Browsing has them too. They
+  are for all articles, also those that are open.
+* **Page Tweaks** (#637, `windows/PageTweaks.cpp`): **Use the tweaks of this site** turns them off and keeps them.
+  Besides the font and the text size there are letter case, tint, contrast, brightness and saturation (#1362).
+  **Export…** writes a site's tweaks to a file, **Import…** reads one for the site of the window; a script in it stays
+  off until **Run on this device** is ticked and applied.
+* **Notify me when this page changes…** (#1376, `windows/PageWatches.cpp`) in the page's menu asks how often and for
+  what. The page is loaded in a window that is never shown, without sound, and the answer is a notification of Windows.
+  Settings → Browsing lists the pages with the last result. [since-last-visit.md](since-last-visit.md) has the rules.
 * **Picture in Picture** (Ctrl+Shift+P, the button on a video, its context menu, or the page's own button) shows a
   video in a small window above all others. The page moves there with it, so its tab shows a note until the video is
   back: [picture-in-picture.md](picture-in-picture.md#on-windows-745).
@@ -814,6 +843,7 @@ then: the menu itself must fit on a small laptop's screen at 150 %.
   one is.
 * A toolbar menu opens at its button. Each letter is underlined once in a menu (`src/core/AccessKeys.h`), and menus and
   tips show the keys chosen under Settings → Shortcuts (`windows/MenuLook.cpp`).
+  **Use Arc’s shortcuts…** there lists the keys that would change and those that are left out before it changes any (#1373).
 
 ### Touch (#906, #910)
 

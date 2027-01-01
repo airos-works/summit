@@ -186,6 +186,7 @@ void Window::spaceMenu(PopupMenu& menu, const std::string& id)
     menu.separator();
     if (pinsOn()) menu.add(L"Re&turn all pinned tabs to their pages", [this, id] { returnPins(id); }, !locked && !pinsAway(id).empty());
     menu.add(L"Close &unpinned tabs", [this, id] { clearSpace(id); }, !locked && !clearable(id).empty());
+    menu.add(L"Cop&y links", [this, id = entry.id] { copySpaceLinks(id); }, !locked);
     menu.separator();
     menu.add(locked ? L"&Delete space…" : L"&Delete space", [this, id] { deleteSpace(id); }, all.size() > 1);
 }
@@ -206,6 +207,7 @@ void Window::spacesMenu(PopupMenu& menu)
     menu.separator();
     if (!app.profile.spaceLocks.open.empty()) menu.add(keyed(L"Loc&k all spaces that have a lock", "lock-spaces"), [this] { app.lockSpaces(); });
     if (!spacelock::GoneSpaces(app.profile).empty()) menu.add(L"&Unlock the tabs of a deleted space…", [this] { unlockGone(); });
+    menu.add(L"E&xport spaces…", [this] { exportSpaces(); });
     auto current = menu.sub(L"&Current space");
     spaceMenu(current, shown);
 }

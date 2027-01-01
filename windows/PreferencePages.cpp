@@ -38,6 +38,8 @@
 #include "core/UserAgent.h"
 #include "core/Zoom.h"
 #include "core/SpaceLock.h"
+#include "core/ReaderLook.h"
+#include "PageWatches.h"
 #include <map>
 #include <mutex>
 #include <shellapi.h>
@@ -557,6 +559,42 @@ PreferencePage browsing(Application& app)
         { L"Open", [&app, ids](int item) { app.webApps->open(ids[size_t(item)]); }, true },
         { L"Remove", [&app, ids](int item) { app.webApps->remove(ids[size_t(item)]); }, true } }));
     rows.back().empty = L"No site is installed as an app";
+    rows.push_back(heading(L"Reader view"));
+    const auto option = [&](const char* id, const wchar_t* title, const auto& all, std::string ReaderLook::* part, const wchar_t* detail = L"") {
+        std::vector<std::wstring> labels;
+        int at = 0;
+        for (const auto& each : all) {
+            if (profile.readerLook.*part == each.id) at = int(labels.size());
+            labels.push_back(wide(each.label));
+        }
+        rows.push_back(choice(id, title, labels, at, [&app, &all, part](int index) { app.setReaderLook([&](ReaderLook& look) { look.*part = all[index].id; }); }, detail));
+    };
+    option("reader-look", L"Reader appearance", kReaderThemes, &ReaderLook::theme, L"For all articles in Reader view. Also in the menu of its button in the address field.");
+    option("reader-font", L"Reader font", kReaderFonts, &ReaderLook::font);
+    std::vector<std::wstring> readerSizes;
+    for (int size : kReaderSizes) readerSizes.push_back(std::to_wstring(size) + L" %");
+    rows.push_back(choice("reader-size", L"Reader text size", readerSizes, int(std::ranges::find(kReaderSizes, profile.readerLook.size) - std::begin(kReaderSizes)), [&app](int index) {
+        app.setReaderLook([&](ReaderLook& look) { look.size = kReaderSizes[index]; });
+    }));
+    option("reader-width", L"Reader text width", kReaderWidths, &ReaderLook::width);
+    if (app.pageWatches) {
+        const auto watched = app.pageWatches->list();
+        std::vector<std::wstring> items;
+        for (const auto& watch : watched) {
+            auto text = wide(DisplayText(watch.Address(), 200)) + L"\t" + wide(pagewatch::ResultText(watch));
+            if (watch.checked && !watch.result.empty()) {
+                const time_t at = watch.checked;
+                tm local {};
+                wchar_t when[80] {};
+                if (!localtime_s(&local, &at) && std::wcsftime(when, std::size(when), L"%x %H:%M", &local)) text += L", " + std::wstring(when);
+            }
+            text += L". " + wide(pagewatch::HoursLabel(watch.hours)) + L", " + wide(pagewatch::ConditionLabel(watch.condition));
+            items.push_back(std::move(text));
+        }
+        rows.push_back(list("page-watches", L"Pages you hear about when they change", L"Chosen in a page’s menu. Summit loads them out of sight at the chosen times.", items, {
+            { L"Open", [&app, watched](int item) { app.pageWatches->open(watched[size_t(item)]); }, true },
+            { L"Stop", [&app, watched](int item) { app.pageWatches->stop(watched[size_t(item)].key); }, true } }));
+    }
     rows.push_back(heading(L"Spelling"));
     rows.push_back(toggle(app, "spell-checking", L"Check spelling while typing", profile.spellChecking,
         L"Windows checks words on this computer.", &Application::applyPreferences));
@@ -1101,7 +1139,8 @@ PreferencePage shortcutsPage(Application& app)
         }, true },
         { L"Remove keys", [&app, ids](int item) { shortcuts::Assign(app.profile.shortcuts, ids[size_t(item)], ""); keysChanged(app); }, true },
         { L"Reset", [&app, ids](int item) { shortcuts::Reset(app.profile.shortcuts, ids[size_t(item)]); keysChanged(app); }, true },
-        { L"Reset all", [&app](int) { shortcuts::ResetAll(app.profile.shortcuts); keysChanged(app); } } }));
+        { L"Reset all", [&app](int) { shortcuts::ResetAll(app.profile.shortcuts); keysChanged(app); } },
+        { L"Use Arc’s shortcuts…", [&app](int) { if (askArcShortcuts(app, owner())) keysChanged(app); } } }));
     if (auto* commands = app.extensions ? app.extensions->commands() : nullptr; commands && !commands->keys().empty()) {
         // As they are now: the list may change while a dialog is open.
         const auto keys = commands->keys();

@@ -519,7 +519,7 @@ static std::string_view rowOf(std::string_view id)
 {
     // "sync:provider": Sync has its own dialog.
     if (id.starts_with("sync:")) return "sync-settings";
-    if (id == "shortcuts-reset-all") return "shortcuts-search";
+    if (id == "shortcuts-reset-all" || id == "shortcuts-arc") return "shortcuts-search";
     if (id == "proxy-none" || id == "proxy-system") return "proxy-manual";
     return id;
 }

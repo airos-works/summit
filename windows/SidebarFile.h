@@ -17,15 +17,16 @@
 
 namespace summit::win {
 
-class Application;
+struct Application;
 
 class SidebarFile {
 public:
-    static constexpr const char* kNone = "This is no sidebar file of Arc’s, or there is nothing in it. Nothing was changed.";
     // Reads in a thread of its own; ready() says when that is over.
     explicit SidebarFile(const std::filesystem::path&);
     bool ready();
     bool good() const { return !names.empty(); }
+    const std::string& problem() const { return wrong; } // why it is not
+    bool list() const { return sidebar.list; } // the list of links, which has no kinds
 
     // A box for each of Arc's profiles, none when there is only one. What is
     // left of a long list is the last one's.
@@ -34,11 +35,15 @@ public:
     struct Choice {
         std::vector<bool> profiles; // empty: all
         std::array<bool, kParts> parts { true, true, true };
+        bool asOpen = false; // list()
+        bool containers = false; // one for each of newContainers()
     };
     static const char* partName(size_t part);
     size_t count(size_t part, const Choice&) const;
     // What would come over, a line for each thing.
     std::string text(const Application&, const Choice&) const;
+    // Arc's profiles whose new spaces can have a container each (#1364).
+    std::vector<std::string> newContainers(const Application&, const Choice&) const;
     std::string summary() const; // of the whole file, to say it
 
     // Stores the choice. The open tabs go into that window if it is an
@@ -57,13 +62,15 @@ private:
     struct Reading {
         std::atomic<bool> over = false;
         std::optional<importing::Sidebar> sidebar; // the thread's until then
+        std::string error;
     };
     std::shared_ptr<Reading> reading;
     importing::Sidebar sidebar;
     std::vector<std::string> names; // Arc's folders
     importing::StoredSidebar done;
+    importing::ProfileContainers made;
     uint64_t mark = 0;
-    std::string result;
+    std::string wrong, result;
 };
 
 } // namespace summit::win

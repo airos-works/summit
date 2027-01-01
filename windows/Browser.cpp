@@ -39,6 +39,7 @@
 #include "GroupPanel.h"
 #include "DownloadPanel.h"
 #include "TabCards.h"
+#include "PageWatches.h"
 #include <commctrl.h>
 #include <ctime>
 #include <dxgi1_2.h>
@@ -340,6 +341,7 @@ Application::Application()
         if (list && profile.ForgetContainers([&](uint32_t id) { return list->Gone(id); })) schedule();
         sinceLastVisit = std::make_unique<WinSinceLastVisit>(*this, std::move(list));
     }
+    if (sinceLastVisit) pageWatches = std::make_unique<PageWatches>(*this, sinceLastVisit->kept());
     tools = std::make_unique<PageTools>(*this);
     if (writable) sync = std::make_unique<WinSync>(*this);
     if (writable) extensions = std::make_unique<WinExtensions>(*this);
@@ -386,6 +388,7 @@ Application::~Application()
     extensions.reset();
     containers.reset();
     sync.reset();
+    pageWatches.reset();
     sinceLastVisit.reset();
     if (auto error = writer.Flush(); !error.empty())
         MessageBoxW(nullptr, (L"Summit couldn’t save your last changes.\n\n" + wide(error)).c_str(), L"Summit", MB_ICONWARNING);

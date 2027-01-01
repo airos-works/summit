@@ -37,6 +37,7 @@ public:
     // The tracked pages' keys, for Preferences.
     std::vector<std::string> tracked() const;
     void stop(const std::string& key) { store->Untrack(key); }
+    sincelastvisit::Store& kept() { return *store; }
 
 private:
     static void message(WKScriptMessageRef, WKCompletionListenerRef, const void*);

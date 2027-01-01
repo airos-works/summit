@@ -151,7 +151,7 @@ enum Command : unsigned {
     NewSmallWindow = 303, OpenInSmallWindow = 304, OpenInMainWindow = 305, // Links.cpp
     ShowBookmarks = 321, EditBookmark = 322, BookmarkTabs = 323, NewBookmarkFolder = 324, // Bookmarks.cpp
     BookmarksBar = 325, BarMore = 326, BarEntry = 400, BarEntryEnd = 800, // BookmarkBar.cpp
-    GoToSpace = 810, MoveToSpace = 819, ClearSpace, FavoriteTab, NewPinFolderHere, BackToPin, ReturnPins, UnloadTab, PaneLeft, PaneRight, PaneUp, PaneDown, MuteAllTabs, PauseAllMedia, SidebarSide, LockSpace, LockSpaces, // TabCommands.cpp
+    GoToSpace = 810, MoveToSpace = 819, ClearSpace, FavoriteTab, NewPinFolderHere, BackToPin, ReturnPins, UnloadTab, PaneLeft, PaneRight, PaneUp, PaneDown, MuteAllTabs, PauseAllMedia, SidebarSide, LockSpace, LockSpaces, CopySpaceLinks, ExportSpaces, WatchPage, // TabCommands.cpp
     SpaceItem = 1520, // and the numbers after it: the menu Spaces (SpaceMenus.cpp)
     SpaceButton = 1660, MoreSpaces = 1692, AddSpaceButton = 1693, // the marks at the sidebar's foot (SpaceFoot.cpp)
     MediaCard = 1650, MediaCardPrevious, MediaCardPlay, MediaCardNext, MediaCardMute, MediaCardPicture, MediaCardClose, // SideMedia.cpp
@@ -168,6 +168,7 @@ class PrivacyReport;
 class Feeds;
 class WinSync;
 class WinSinceLastVisit;
+class PageWatches;
 class WinExtensions;
 class Containers;
 class McpService;
@@ -692,6 +693,12 @@ struct Window {
     void shareLink(const std::string& url, const std::string& title);
     void shareSelection();
     void exportBookmarks();
+    // PlaceLinks.cpp (#1363)
+    void exportSpaces();
+    void copyLinks(const std::vector<BookmarkNode>&);
+    void copySpaceLinks(const std::string& space);
+    void openPinsIn(const std::string& folder);
+    void saveLinksFile(const std::wstring& title, const std::wstring& name, std::function<std::string()> html, const std::wstring& saved);
     // Bookmarks.cpp (#936): the page of all bookmarks, and menus of folders.
     void showBookmarks();
     void bookmarkItems(HMENU, const BookmarkNode& folder);
@@ -1380,6 +1387,7 @@ struct Application {
     void newTorConnection(Tab&);
     HttpsOnly httpsOnly;
     std::unique_ptr<WinSinceLastVisit> sinceLastVisit;
+    std::unique_ptr<PageWatches> pageWatches; // #1376
     std::unique_ptr<WinSync> sync;
     std::unique_ptr<WinExtensions> extensions;
     std::unique_ptr<Containers> containers; // null: the engine has none
@@ -1498,6 +1506,8 @@ struct Application {
     // Only asks the page; null when something would be lost with it.
     void ifIdle(int64_t tab, std::function<void(Tab*)> done);
     energy::Tab energyTab(const Tab&) const;
+    void setReaderLook(const std::function<void(ReaderLook&)>& change); // Reader.cpp
+    std::map<std::string, std::vector<PageRecord>> openInSpaces() const; // PlaceLinks.cpp (#1363)
     // SpaceLocks.cpp (#1377)
     UINT_PTR spaceTimer = 0;
     std::string openSpace();

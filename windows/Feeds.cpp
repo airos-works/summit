@@ -9,6 +9,7 @@
 #include "core/OwnConnections.h"
 #include "core/OwnRequest.h"
 #include "core/Tor.h"
+#include "LiveFolders.h"
 #include <WebKit/WKPage.h>
 #include <ctime>
 #include <fstream>
@@ -276,6 +277,7 @@ void Feeds::previewed(const std::string& url, Response& response)
 
 void Feeds::changed(bool posts)
 {
+    if (fApp.live) fApp.live->tell();
     for (auto& window : fApp.windows)
         for (auto& tab : window->tabs) {
             if (!tab->page || tab->loading) continue;

@@ -256,7 +256,7 @@ int main(int argc, char** argv)
         for (std::sregex_iterator it(rowsSource.begin(), rowsSource.end(), byID), end; it != end; ++it) made.insert((*it)[1]);
         Expect(made.size() > 60, "Windows' rows are read from its sources");
         // Shown by another row (rowOf in windows/Preferences.cpp).
-        const std::set<std::string_view> others{"shortcuts-reset-all", "proxy-none", "proxy-system"};
+        const std::set<std::string_view> others{"shortcuts-reset-all", "shortcuts-arc", "proxy-none", "proxy-system"};
         for (const auto& setting : si::All()) {
             const std::string id(setting.id);
             Expect(!(setting.platforms & si::kWindows) || id.starts_with("sync:") || others.contains(setting.id) || made.contains(id),

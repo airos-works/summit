@@ -118,6 +118,9 @@ public:
     // The tab's page has loaded: the feeds it lists, or the feed it is.
     void loaded(Tab&);
     void removed(int64_t tab);
+    // For the live folders of a feed (#1368).
+    const FeedStore& store() const { return *fStore; }
+    void refresh(const std::string& id) { tick(true, id); }
     // The address field's button: its text, empty when there is none.
     std::wstring button(const Tab&) const;
     bool follows(const Tab&) const;

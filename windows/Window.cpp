@@ -47,6 +47,7 @@
 #include "SignIn.h"
 #include "core/PageAddress.h"
 #include "MainThread.h"
+#include "PageWatches.h"
 #include <WebKit/WKFindOptions.h>
 #include <WebKit/WKInspector.h>
 
@@ -806,6 +807,15 @@ void Window::command(unsigned id)
     case PreviousTab: step(-1); break;
     case NewSpace: newSpace(); break;
     case LockSpace: lockSpace(activeSpace().id); break;
+    case CopySpaceLinks: copySpaceLinks(activeSpace().id); break;
+    case ExportSpaces: exportSpaces(); break;
+    case WatchPage:
+        // The menu's or the page's own message ends first.
+        if (app.pageWatches) onMain([key = tab()->id] {
+            for (const auto& window : Application::shared->windows)
+                if (auto* item = window->findTab(key); item && !window->closing) return Application::shared->pageWatches->edit(*item);
+        });
+        break;
     case LockSpaces:
         if (profile.spaceLocks.spaces.empty()) showToast(L"No space has a lock. Lock this space… in the menu of a space gives it one.");
         else app.lockSpaces();

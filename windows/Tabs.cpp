@@ -11,6 +11,7 @@
 #include "Menu.h"
 #include "core/SiteDefaults.h"
 #include "core/TabOrganizer.h"
+#include "core/PlaceLinks.h"
 #include <WebKit/WKBackForwardListItemRef.h>
 #include <WebKit/WKBackForwardListRef.h>
 #include <WebKit/WKData.h>
@@ -1180,6 +1181,12 @@ void Window::groupMenu(int64_t id, POINT screen)
         open();
         strip.Drop(tab()->id, strip.Index(members.back()) + 1, id);
         follow();
+    });
+    menu.add(L"Cop&y links", [this, id] {
+        std::vector<PageRecord> pages;
+        for (const auto member : strip.Members(id)) if (const auto* item = findTab(member); item && !item->lockedAway()) pages.push_back(item->answeredPage());
+        const auto* named = strip.FindGroup(id);
+        copyLinks(TabLinks(pages, named ? named->title : std::string()));
     });
     menu.add(L"&Ungroup", [this, id] {
         changing("Ungroup tabs");

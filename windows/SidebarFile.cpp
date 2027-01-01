@@ -1,5 +1,6 @@
 #include "SidebarFile.h"
 #include "Browser.h"
+#include "Containers.h"
 #include "core/Pins.h"
 #include <algorithm>
 #include <ranges>
@@ -11,7 +12,7 @@ using namespace importing;
 SidebarFile::SidebarFile(const fs::path& path) : reading(std::make_shared<Reading>())
 {
     std::thread([reading = reading, path] {
-        reading->sidebar = ReadSidebarFile(path);
+        reading->sidebar = ReadSidebarFile(path, &reading->error);
         reading->over = true;
     }).detach();
 }
@@ -25,6 +26,7 @@ bool SidebarFile::ready()
         sidebar = std::move(*read->sidebar);
         for (const auto& part : ListSidebar(sidebar, {}).parts) names.push_back(part.profile);
     }
+    if (!good()) wrong = (read->error.empty() ? "There is nothing in this file that Summit can bring over." : read->error) + " Nothing was changed.";
     return true;
 }
 
@@ -45,7 +47,7 @@ const char* SidebarFile::partName(size_t part)
 
 Sidebar SidebarFile::chosen(const Choice& choice) const
 {
-    SidebarChoice only { {}, choice.parts[0], choice.parts[1], choice.parts[2] };
+    SidebarChoice only { {}, choice.parts[0], choice.parts[1], choice.parts[2], sidebar.list && choice.asOpen };
     for (size_t i = 0; i < names.size(); ++i)
         if (choice.profiles.empty() || choice.profiles[std::min(i, choice.profiles.size() - 1)]) only.profiles.insert(names[i]);
     return ChooseSidebar(sidebar, only);
@@ -60,7 +62,12 @@ size_t SidebarFile::count(size_t part, const Choice& choice) const
 std::string SidebarFile::text(const Application& app, const Choice& choice) const
 {
     const auto text = ListSidebar(chosen(choice), app.profile.spaces).Text();
-    return text.empty() ? "Nothing is chosen." : text;
+    return (text.empty() ? "Nothing is chosen." : text) + (sidebar.list ? std::string("\n") + kListNote : std::string());
+}
+
+std::vector<std::string> SidebarFile::newContainers(const Application& app, const Choice& choice) const
+{
+    return app.containers ? ProfilesForContainers(chosen(choice), app.profile.spaces) : std::vector<std::string>();
 }
 
 std::string SidebarFile::summary() const { return ListSidebar(sidebar, {}).SpacesText(); }
@@ -79,7 +86,12 @@ void SidebarFile::store(Application& app, int64_t window, const Choice& choice)
     for (const auto& each : app.windows)
         if (each->spacesOn() && !each->closing) now.windows.push_back(each->session());
     const bool kept = app.profile.pinsKept;
-    done = StoreSidebar(app.profile, bring, TabsOpenIn(now), into ? into->activeSpace().id : std::string());
+    if (kept && choice.containers) {
+        const auto colors = containerColors();
+        for (const auto& name : newContainers(app, choice))
+            if (const auto id = app.containers->create("Arc: " + name, colors[made.size() % colors.size()].value, "fingerprint")) made[name] = id;
+    }
+    done = StoreSidebar(app.profile, bring, TabsOpenIn(now), into ? into->activeSpace().id : std::string(), kMaxSidebarTabs, made);
     static uint64_t marks = 0;
     mark = ++marks;
     app.refreshSpaces();
@@ -95,6 +107,12 @@ std::string SidebarFile::undo(Application& app)
     if (!mark) return {};
     for (size_t i = 0; i < app.windows.size(); ++i) app.windows[i]->closeImported(mark);
     UndoSidebar(app.profile, done);
+    // Those it made, unless a space or a tab has one still.
+    for (const auto& [name, id] : std::exchange(made, {})) {
+        const bool used = std::ranges::any_of(app.profile.spaceContainers, [id](const auto& space) { return space.second == id; })
+            || std::ranges::any_of(app.windows, [id](const auto& window) { return std::ranges::any_of(window->tabs, [id](const auto& tab) { return tab->container == id; }); });
+        if (!used && app.containers) app.containers->remove(id);
+    }
     const auto& profile = app.profile;
     const bool kept = std::ranges::any_of(done.pins, [&](const auto& pin) { return profile.pins.contains(pin.first); })
         || std::ranges::any_of(done.spaces, [&](const auto& space) { return space.first != kDefaultSpaceID && profile.spaces.contains(space.first); });

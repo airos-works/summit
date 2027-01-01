@@ -11,6 +11,7 @@
 #include "SinceLastVisit.h"
 #include "Sync.h"
 #include "core/CloudSync.h"
+#include "PageWatches.h"
 #include <WebKit/WKArray.h>
 #include <WebKit/WKContextMenuItem.h>
 #include <WebKit/WKHitTestResultRef.h>
@@ -163,6 +164,8 @@ void Tab::configureMenu()
                     changes.add(*tracked ? L"Stop Tracking Changes" : L"Track Changes", [tracked = *tracked](Tab& tab) {
                         tab.window.app.sinceLastVisit->command(tracked ? SinceLastVisitUntrack : SinceLastVisitTrack, &tab);
                     });
+                    if (auto* watches = tab.window.app.pageWatches.get(); watches && watches->can(tab))
+                        changes.add(L"Notify Me When This Page Changes…", [](Tab& tab) { tab.window.command(WatchPage); });
                     append(changes.list);
                 }
             }
