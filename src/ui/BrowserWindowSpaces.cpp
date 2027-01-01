@@ -14,6 +14,7 @@
 #include "SpaceThemes.h"
 #include "core/Profile.h"
 #include "core/Spaces.h"
+#include "core/TabHygiene.h"
 #include <Button.h>
 #include <LayoutBuilder.h>
 #include <MenuItem.h>
@@ -311,9 +312,40 @@ void BrowserWindow::FillSpaceMenu(BMenu* menu, const std::string& id)
     menu->AddItem(earlier);
     menu->AddItem(later);
     menu->AddSeparatorItem();
+    auto* clear = action("Close unpinned tabs", "clear");
+    clear->SetEnabled(!TabsToClear(HygieneTabs(), entry.id).empty());
+    menu->AddItem(clear);
+    if (PinsOn() && entry.id == ActiveSpace().id) {
+        auto* back = new BMessage(kTabCommand);
+        back->AddString("action", "return-pins");
+        auto* pins = new BMenuItem("Return all pinned tabs to their pages", back);
+        pins->SetEnabled(!LeftPins().empty());
+        menu->AddItem(pins);
+    }
+    menu->AddSeparatorItem();
     auto* remove = action("Delete space", "delete");
     remove->SetEnabled(fSpaceList.size() > 1);
     menu->AddItem(remove);
+}
+
+// The other spaces, or a new one, for a tab.
+void BrowserWindow::FillMoveToSpaceMenu(BMenu* spaces, int64 id)
+{
+    const auto* clicked = FindTabByID(id);
+    const auto& current = clicked ? ResolveSpace(fSpaceList, clicked->space) : ActiveSpace();
+    for (const auto& entry : fSpaceList) {
+        if (entry.id == current.id && !(clicked && clicked->space == kFavorites)) continue;
+        auto* move = new BMessage(kMoveTabToSpace);
+        move->AddInt64("id", id);
+        move->AddString("space", entry.id.c_str());
+        spaces->AddItem(new BMenuItem((SpaceMark(entry.space) + "  " + entry.space.name).c_str(), move));
+    }
+    if (spaces->CountItems()) spaces->AddSeparatorItem();
+    auto* fresh = new BMessage(kMoveTabToSpace);
+    fresh->AddInt64("id", id);
+    fresh->AddBool("new", true);
+    spaces->AddItem(new BMenuItem("New space…", fresh));
+    spaces->SetTargetForItems(this);
 }
 
 void BrowserWindow::ShowSpaceMenu(const BMessage& message)
@@ -447,6 +479,7 @@ void BrowserWindow::SpaceMessage(BMessage* message)
                 } else (new SpaceNameWindow(this, entry.id, entry.space, 0))->Show();
                 return;
             }
+            if (action == "clear") { ClearSpace(ResolveSpace(fSpaceList, id).id); return; }
             if (action == "edit-theme") {
                 const auto& entry = ResolveSpace(fSpaceList, id);
                 ShowSpaceThemeWindow(this, entry.id.empty() ? kDefaultSpaceID : entry.id, entry.space.name, entry.space.color, entry.space.theme);

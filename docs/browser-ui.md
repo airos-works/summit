@@ -320,6 +320,10 @@ below (#1358). The rules are shared in `src/core/TabHygiene.*` and `src/core/Lin
   click) opens a preview over the tab, or a tab next to it when a preview is
   already open. Links within the site stay in the tab. Private windows do
   not apply this.
+- A pinned tab that is at another page than its pin has a slash after its
+  icon and "not on its pinned page" in its description (#1357, air/OS). A
+  click on the icon takes it back; **Return all pinned tabs to their pages**
+  in the space's menu does that for all that are shown.
 - **Edit Pin…** in a pinned tab's menu gives it its own name and changes its
   page. **Separate from Pin** moves the page it has wandered to, with its
   back list, into an ordinary tab after the pins and takes the pin back to
@@ -537,6 +541,12 @@ command bars), on air/OS, GNOME and KDE:
   (`AddPlaces`, three at most). Not in private and Tor windows, and not the
   folders of a locked space. "Go to Space 1" to 9 are commands for keys; typing
   offers them only with their number.
+- **Spaces, pins, tabs and tiles** (#1354, air/OS): New Space, Move Tab to
+  Space (a menu at the tab), Close Unpinned Tabs of the space, Pin Tab, Add to
+  Favorites, Back to Pinned Page, Return Pinned Tabs, New Pin Folder, Unload
+  Tab (the next tab is shown), Close Other and Duplicate Tabs, Sort Tabs by
+  Site or Title, and the tile to the left, right, above or below. One that has
+  nothing to do now is not offered (`BrowserWindow::TabCommandFits`).
 - **Learning.** The command chosen for a text is remembered with that text
   (lower case, at most 24 characters, 16 texts per command), weighing half as
   much after 30 days. A command chosen for exactly this text within the last

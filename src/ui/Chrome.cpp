@@ -2783,9 +2783,13 @@ void TabStripView::DrawHaiku(BRect update)
             FillEllipse(icon + BPoint(1, 15), 3, 3);
         }
         DrawAudio(AudioRect(i), fTabs[i].audio, selected ? selectedText : Mix(text, base, 0.25f));
+        if (fTabs[i].leftPin) {
+            SetHighColor(selected ? selectedText : text);
+            DrawString("/", BPoint(icon.x + 19, std::floor(icon.y + 8 + (metrics.ascent - metrics.descent) / 2)));
+        }
         if (pinned) continue;
         BString title(fCollapsed ? "" : fTabs[i].title.empty() ? "New tab" : fTabs[i].title.c_str());
-        const float textLeft = content.left + 22 + (fTabs[i].audio != TabAudio::None ? 18 : 0);
+        const float textLeft = content.left + 22 + (fTabs[i].audio != TabAudio::None ? 18 : 0) + (fTabs[i].leftPin ? StringWidth("/") + 4 : 0);
         TruncateString(&title, B_TRUNCATE_END, std::max(0.0f, content.right - textLeft));
         // An unloaded tab's title is dimmed too (#632), as far as it stays readable.
         const auto accent = ui_color(B_CONTROL_HIGHLIGHT_COLOR);
@@ -3226,7 +3230,9 @@ void TabStripView::MouseUp(BPoint where)
         const bool pin = dragged && (dragged->favorite || dragged->pinRow);
         if (!fDragging && (pin || fDragFolder)) {
             // A click.
-            BMessage open(pin ? kSelectTab : PinRowOf(id) >= 0 ? kTogglePinFolder : kShowGroupPanel);
+            const int32 row = pin ? TabAt(where) : -1;
+            const bool back = row >= 0 && fTabs[row].id == id && fTabs[row].pinRow && fTabs[row].leftPin && PinIconRect(row).Contains(where);
+            BMessage open(back ? kBackToPin : pin ? kSelectTab : PinRowOf(id) >= 0 ? kTogglePinFolder : kShowGroupPanel);
             open.AddInt64(pin ? "id" : "folder", id);
             open.AddPoint("where", ConvertToScreen(where));
             Window()->PostMessage(&open);
@@ -3991,6 +3997,23 @@ void TabStripView::FrameResized(float, float)
 }
 
 // ---- A name edited in its row (#1359) ----
+BRect TabStripView::PinIconRect(int32 index) const
+{
+    BRect row = TabRect(ComputeLayout(), index);
+    if (!fCollapsed) row.right = row.left + 27 + StringWidth("/");
+    return row;
+}
+
+bool TabStripView::ShowPinFolder(int64 folder)
+{
+    if (!fVertical || fCollapsed || PinRowOf(folder) < 0) return false;
+    MakeFocus(true);
+    const auto stops = Stops();
+    for (size_t i = 0; i < stops.size(); ++i)
+        if (stops[i].kind == StopKind::Folder && stops[i].id == folder) FocusStop(stops, int32(i));
+    return true;
+}
+
 BRect TabStripView::NameRect(const Stop& stop) const
 {
     if (fCollapsed) return BRect();
@@ -4485,6 +4508,7 @@ std::vector<AccessItem> TabStripView::AccessItems()
             if (tab.audio == TabAudio::Muted) add("muted");
             else if (tab.audio != TabAudio::None) add("plays sound");
             if (tab.unloaded) add("not loaded");
+            if (tab.leftPin) add("not on its pinned page");
             break;
         }
         case StopKind::Group:

@@ -71,6 +71,9 @@ On [Android](android.md#spaces-and-pins), open the tab screen.
   Right) takes only the tabs on show in the strip: those of other spaces and
   those an extension has hidden stay (#766). Undo puts a closed tab back in
   the space it was in.
+- **Close unpinned tabs** in a space's menu (#1356) closes its tabs but
+  the pinned ones and those that play or capture, with Undo; they are under
+  Recently Cleaned.
 - **Pinned tabs** belong to a space. Mark one as a favourite to see it in every space.
   The same pins appear in each ordinary window. Folders may contain other
   folders. Existing pins become favourites unless their container already

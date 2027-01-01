@@ -4741,6 +4741,13 @@ bool BrowserWindow::ChooseAddressAction(int32 index)
         return true;
     }
 #if SUMMIT_MODERN_WEBKIT
+    if (row.kind == SuggestionRow::Kind::Space || row.kind == SuggestionRow::Kind::PinFolder) {
+        const std::string id = row.command;
+        const bool folder = row.kind == SuggestionRow::Kind::PinFolder;
+        RevertAddress();
+        GoToPlace(id, folder);
+        return true;
+    }
     // The command palette (#631): a command runs; the calculator's result
     // goes to the clipboard.
     if (row.kind == SuggestionRow::Kind::Command) {
@@ -4802,6 +4809,10 @@ void BrowserWindow::ShowSuggestions(const std::string& typed, bool complete)
         AddEmailSite(matches, typed, 8);
         const auto tabs = SuggestibleTabs();
         AddOpenTabs(matches, tabs, typed, 8);
+#if SUMMIT_MODERN_WEBKIT
+        if (SpacesOn() && !fMobile && !Unrecorded(ActiveTab()))
+            fShared->Read([&](const Profile& profile) { AddPlaces(matches, profile, typed, 8, ActiveSpace().id); });
+#endif
         if (openTabFirst) PreferOpenTab(matches, tabs, typed, 8);
     }
     if (!matches.fill.Empty()) {
@@ -4870,6 +4881,14 @@ void BrowserWindow::ShowSuggestions(const std::string& typed, bool complete)
             row.url = entry.engine.URL(page.title);
             break;
         case What::Page:
+            if (page.kind == Suggestion::Kind::Space || page.kind == Suggestion::Kind::PinFolder) {
+                const bool folder = page.kind == Suggestion::Kind::PinFolder;
+                row.kind = folder ? SuggestionRow::Kind::PinFolder : SuggestionRow::Kind::Space;
+                row.title = "Go to " + page.title;
+                row.detail = !folder ? "Space" : "Folder of pinned tabs · " + (page.label.empty() ? "Favorites" : page.label);
+                row.command = page.command;
+                break;
+            }
             row.kind = page.kind == Suggestion::Kind::Bookmark ? SuggestionRow::Kind::Bookmark : SuggestionRow::Kind::History;
             row.title = page.title.empty() ? ShortAddress(page.url) : page.title;
             row.detail = ShortAddress(page.url);
@@ -7001,20 +7020,7 @@ void BrowserWindow::ShowTabMenu(const BMessage& message, const BMessage* items)
     // their container instead.
     if (SpacesOn()) {
         auto* spaces = new BMenu("To space");
-        const auto& current = clicked ? ResolveSpace(fSpaceList, clicked->space) : ActiveSpace();
-        for (const auto& entry : fSpaceList) {
-            if (entry.id == current.id && !(clicked && clicked->space == kFavorites)) continue;
-            auto* move = new BMessage(kMoveTabToSpace);
-            move->AddInt64("id", id);
-            move->AddString("space", entry.id.c_str());
-            spaces->AddItem(new BMenuItem((SpaceMark(entry.space) + "  " + entry.space.name).c_str(), move));
-        }
-        if (spaces->CountItems()) spaces->AddSeparatorItem();
-        auto* fresh = new BMessage(kMoveTabToSpace);
-        fresh->AddInt64("id", id);
-        fresh->AddBool("new", true);
-        spaces->AddItem(new BMenuItem("New space…", fresh));
-        spaces->SetTargetForItems(this);
+        FillMoveToSpaceMenu(spaces, id);
         auto* moveToSpace = new BMenuItem(spaces);
         moveToSpace->SetEnabled(clicked && (!clicked->pinned || pins));
         moves->AddItem(moveToSpace);

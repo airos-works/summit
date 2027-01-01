@@ -468,6 +468,7 @@ void BrowserWindow::LabelPins(std::vector<StripTab>& labels)
         if (!place) continue;
         label.favorite = place->space == kFavorites;
         label.pinRow = !label.favorite;
+        label.leftPin = !tab->offTheRecord && LeftPin(tab->pinTarget, tab->url);
         // A favorite in folders in folders is in the tile of the outermost.
         label.pinFolder = 0;
         around(tab->pinID, [&](const std::string& folder) {

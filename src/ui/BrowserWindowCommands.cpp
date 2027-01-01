@@ -72,6 +72,16 @@ constexpr Binding kBindings[] = {
     {"import-browser", kImportFromBrowser}, {"media-controls", kMediaMenu}, {"add-search-engine", kAddSearchEngine},
     {"redo-tabs", kRedoTabChange},
     {"mute-all-tabs", kTabCommand, false, "mute-all-tabs"}, {"pause-all-media", kTabCommand, false, "pause-all-media"},
+    {"new-space", kTabCommand, false, "new-space"}, {"move-to-space", kTabCommand, false, "move-to-space"}, {"clear-space", kTabCommand, false, "clear-space"},
+    {"space-1", kTabCommand, false, "space-1"}, {"space-2", kTabCommand, false, "space-2"}, {"space-3", kTabCommand, false, "space-3"},
+    {"space-4", kTabCommand, false, "space-4"}, {"space-5", kTabCommand, false, "space-5"}, {"space-6", kTabCommand, false, "space-6"},
+    {"space-7", kTabCommand, false, "space-7"}, {"space-8", kTabCommand, false, "space-8"}, {"space-9", kTabCommand, false, "space-9"},
+    {"pin-tab", kTabCommand, false, "pin-tab"}, {"favorite-tab", kTabCommand, false, "favorite-tab"}, {"back-to-pin", kTabCommand, false, "back-to-pin"},
+    {"return-pins", kTabCommand, false, "return-pins"}, {"new-pin-folder", kTabCommand, false, "new-pin-folder"}, {"unload-tab", kTabCommand, false, "unload-tab"},
+    {"close-other-tabs", kTabCommand, false, "close-other-tabs"}, {"close-duplicate-tabs", kTabCommand, false, "close-duplicate-tabs"},
+    {"sort-tabs-site", kTabCommand, false, "sort-tabs-site"}, {"sort-tabs-title", kTabCommand, false, "sort-tabs-title"},
+    {"pane-left", kTabCommand, false, "pane-left"}, {"pane-right", kTabCommand, false, "pane-right"},
+    {"pane-up", kTabCommand, false, "pane-up"}, {"pane-down", kTabCommand, false, "pane-down"},
     {"lock-private-windows", kLockPrivateWindows}, {"preferences", kShowPreferences},
 };
 
@@ -425,9 +435,14 @@ bool BrowserWindow::RunCommand(const std::string& id, const std::string& typed)
             commands::RecordPick(profile.commandPicks, typed, id, std::time(nullptr));
             return SharedProfile::kCommandPicksChanged;
         }, BMessenger(), false, true);
+    RevertAddress();
+    return PerformCommand(id);
+}
+
+void BrowserWindow::RevertAddress()
+{
     HideSuggestions();
-    // The field shows the page's address again, and the page has the focus,
-    // as after Escape.
+    // As after Escape.
     fAddressTyped.clear();
     fAutofill = { };
     if (auto* tab = ActiveTab()) {
@@ -435,7 +450,6 @@ bool BrowserWindow::RunCommand(const std::string& id, const std::string& typed)
         fAddress->SetText(fAddressShown.c_str());
         FocusShown(*tab);
     }
-    return PerformCommand(id);
 }
 
 bool BrowserWindow::PerformCommand(const std::string& id)

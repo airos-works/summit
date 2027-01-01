@@ -13,7 +13,7 @@ namespace summit {
 // One line of the list under the address field.
 struct SuggestionRow {
     // Command and Calculator: the command palette (#631, core/Commands.h).
-    enum class Kind { Visit, Search, History, Bookmark, Extension, Command, Calculator, Site };
+    enum class Kind { Visit, Search, History, Bookmark, Extension, Command, Calculator, Site, Space, PinFolder };
     Kind kind = Kind::History;
     std::string title;
     // Dimmer text after the title: the short address, or "Search with …".

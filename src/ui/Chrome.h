@@ -265,6 +265,9 @@ struct StripTab {
     // The profile's pins (#1030): a favorite, or a pin of the space, which in
     // the sidebar is a row (PinRowLabel).
     bool favorite = false, pinRow = false;
+    // At another page than its pin's: a "/" after its icon, and a click on the
+    // icon of a row goes back (#1357).
+    bool leftPin = false;
     // Off the record: it cannot become one of them.
     bool visit = false;
     // The tiling it is a tile of (#336), 0 for none, and whether that tiling
@@ -294,7 +297,7 @@ struct StripTab {
             && cellBottom == other.cellBottom && cellRows == other.cellRows
             && capturing == other.capturing && dialog == other.dialog && pinned == other.pinned && audio == other.audio && url == other.url
             && container == other.container && containerName == other.containerName && group == other.group && pinFolder == other.pinFolder
-            && favorite == other.favorite && pinRow == other.pinRow
+            && favorite == other.favorite && pinRow == other.pinRow && leftPin == other.leftPin
             && containerColor.red == other.containerColor.red && containerColor.green == other.containerColor.green
             && containerColor.blue == other.containerColor.blue && containerColor.alpha == other.containerColor.alpha;
     }
@@ -464,6 +467,9 @@ public:
     // A tab's place in the strip (its cell in a tiling's entry), invalid
     // when it is not in sight. For testing drags (MCP strip_drag).
     BRect TabFrame(int64 id) const;
+    // The row of a folder of pins, brought into sight with the focus on it.
+    // False when the strip shows no rows.
+    bool ShowPinFolder(int64 folder);
     bool Vertical() const { return fVertical; }
     // The window shows a card for the tab under the pointer (#713).
     void SetHoverCards(bool on) { fHoverCards = on; }
@@ -718,6 +724,8 @@ private:
     NameEditor* fEditor = nullptr;
     // Where the row shows its name; invalid where there is no room for one.
     BRect NameRect(const Stop&) const;
+    // Where a click on a pin's icon counts, in its row.
+    BRect PinIconRect(int32 index) const;
     // In a dialog where there is no room in the row.
     void Rename(const Stop&, bool keys);
     void PlaceEditor();

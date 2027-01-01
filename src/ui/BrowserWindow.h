@@ -2004,7 +2004,15 @@ private:
     void ShowRenameTab(int64 id, bool icon);
     void TabNamed(const BMessage& message);
     void TabCommand(const std::string& id);
-    bool TabCommandFits(const std::string& id) const;
+    bool TabCommandFits(const std::string& id);
+    int64 NeighbourTab(int64 id) const;
+    std::vector<int64> LeftPins() const;
+    void ReturnPins();
+    void ClearSpace(const std::string& space);
+    void GoToPlace(const std::string& id, bool folder);
+    // The field shows the page's address again, and the page has the focus.
+    void RevertAddress();
+    void FillMoveToSpaceMenu(BMenu*, int64 tab);
     bool NamePin(int64 id, const std::string& name);
     void TidyTabs();
     // Tidy Tabs, Undo and Redo of the last change, for a menu; without all
