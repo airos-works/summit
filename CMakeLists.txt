@@ -7,6 +7,7 @@ option(SUMMIT_MODERN_WEBKIT "Build Summit with the native multiprocess WebKit AP
 # Clang): .github/workflows/unit-tests.yml.
 option(SUMMIT_TESTS_ONLY "On Haiku: the shared core and its tests, without the engine and the browser" OFF)
 option(SUMMIT_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+option(SUMMIT_COVERAGE "Measure shared core coverage with GCC" OFF)
 option(SUMMIT_FUZZ "Build summit_fuzz with libFuzzer (Clang)" OFF)
 if(SUMMIT_FUZZ)
     set(SUMMIT_SANITIZE ON)
@@ -40,6 +41,13 @@ add_library(summit_core src/core/SavedDetails.cpp src/core/LocalSignIns.cpp src/
     src/core/AutoPictureInPicture.cpp src/core/DarkPages.cpp src/core/PageCapture.cpp src/core/PageSelection.cpp src/core/ScrollChrome.cpp src/core/SelectionSearch.cpp src/core/VideoCodecHelp.cpp
     src/core/CertificateRevocations.cpp src/core/ContainerRules.cpp src/core/EnergySaver.cpp)
 target_compile_features(summit_core PUBLIC cxx_std_20)
+if(SUMMIT_COVERAGE)
+    if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        message(FATAL_ERROR "SUMMIT_COVERAGE requires GCC")
+    endif()
+    target_compile_options(summit_core PRIVATE --coverage "-fprofile-filter-files=src/core/.*")
+    target_link_options(summit_core INTERFACE --coverage)
+endif()
 target_link_libraries(summit_core PUBLIC OpenSSL::Crypto Threads::Threads ${CMAKE_DL_LIBS})
 target_link_libraries(summit_core PRIVATE summit_cld2)
 if(CMAKE_SYSTEM_NAME STREQUAL "Haiku")
@@ -175,6 +183,32 @@ add_test(NAME summit_session_state COMMAND summit_session_state_tests)
 add_executable(summit_browser_workflow_tests tests/BrowserWorkflowTests.cpp)
 target_link_libraries(summit_browser_workflow_tests PRIVATE summit_core)
 add_test(NAME summit_browser_workflows COMMAND summit_browser_workflow_tests)
+
+# Register individual cases without running a target binary on the build host.
+set(scenario_sources
+    tests/scenarios/Extensions.cpp
+    tests/scenarios/Navigation.cpp
+    tests/scenarios/Profiles.cpp
+    tests/scenarios/Sync.cpp
+    tests/scenarios/Inspector.cpp
+    tests/scenarios/Blocking.cpp
+    tests/scenarios/SmartFolders.cpp
+)
+add_executable(summit_scenarios tests/scenarios/Main.cpp ${scenario_sources})
+target_link_libraries(summit_scenarios PRIVATE summit_core)
+foreach(source IN LISTS scenario_sources)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/${source}")
+    file(STRINGS "${source}" cases REGEX "^SCENARIO\\(")
+    foreach(declaration IN LISTS cases)
+        if(NOT declaration MATCHES "^SCENARIO\\(([a-z0-9_]+)\\)$")
+            message(FATAL_ERROR "Invalid scenario in ${source}: ${declaration}")
+        endif()
+        set(case_name "${CMAKE_MATCH_1}")
+        add_test(NAME summit_case_${case_name} COMMAND summit_scenarios ${case_name} "${CMAKE_SOURCE_DIR}/tests/fixtures")
+        set_tests_properties(summit_case_${case_name} PROPERTIES LABELS scenarios)
+    endforeach()
+endforeach()
+
 add_executable(summit_history_page_tests tests/HistoryPageTests.cpp)
 target_link_libraries(summit_history_page_tests PRIVATE summit_core)
 add_test(NAME summit_history_page COMMAND summit_history_page_tests)

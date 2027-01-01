@@ -1,0 +1,41 @@
+name: Shared core coverage
+
+on:
+  schedule:
+    - cron: '25 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  coverage:
+    runs-on: ubuntu-24.04
+    container: ubuntu:26.04
+    timeout-minutes: 60
+    steps:
+      - name: Install the compiler and coverage tools
+        run: |
+          apt-get update -q
+          apt-get install -qy --no-install-recommends ca-certificates cmake g++ git libssl-dev ninja-build nodejs patch python3-venv util-linux
+          python3 -m venv "$RUNNER_TEMP/coverage"
+          "$RUNNER_TEMP/coverage/bin/pip" install gcovr==8.9
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: '1.26.x'
+          cache: false
+      - name: Build the sync transport and local WebDAV fixture
+        env:
+          SUMMIT_SYNC_TESTS: '1'
+        run: tools/sync/build-rclone.sh linux x86_64 "$PWD/build-sync/summit-rclone"
+      - name: Run the tests and check shared core line coverage
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          PATH="$RUNNER_TEMP/coverage/bin:$PATH" tools/ci/core-coverage.sh build-coverage -DSUMMIT_SYNC_BIN="$PWD/build-sync"
+      - name: Save the annotated sources and JSON summary
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: shared-core-coverage
+          path: build-coverage/coverage/

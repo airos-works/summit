@@ -8,6 +8,7 @@
     <img src="/tile.svg" alt="Blue">
     <canvas width="100" height="60"></canvas>
     <div></div>
+    <i></i><b></b>
 </div>
 <pre id="results">Running…</pre>
 <main id="stage">
@@ -339,10 +340,15 @@ await check('translation', async () => {
     equal(emphasis.textContent, 'old stone', 'original text');
     equal(heading.textContent, 'Updated by the site', 'site edits survive restoration');
 });
+const {interactions} = await import('/interactions.js');
+await interactions(check, equal, frame);
 await frame();
 await frame();
 $('#results').textContent = JSON.stringify(results, null, 2);
 document.title = Object.values(results).every(value => value === true) ? 'PASS' : 'FAIL';
-$('#tiles button').onclick = event => { event.currentTarget.style.background = '#f0b020'; };
+$('#tiles button').onclick = event => {
+    event.currentTarget.style.background = '#f0b020';
+    $('#tiles').classList.add('pressed');
+};
 await fetch('/report', {method:'POST', body:JSON.stringify(results)});
 </script>

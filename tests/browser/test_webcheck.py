@@ -41,6 +41,30 @@ class ReportTests(unittest.TestCase):
 
         webcheck.run(visit, timeout=5)
 
+    def test_file_upload(self):
+        def visit(url):
+            connection = http.client.HTTPConnection(urlsplit(url).netloc, timeout=5)
+            try:
+                note = b'--batch\r\nContent-Disposition: form-data; name="note"\r\n\r\n'
+                photo = (b'--batch\r\nContent-Disposition: form-data; name="photo"; filename="tile.bin"\r\n'
+                         b'Content-Type: application/octet-stream\r\n\r\n\x00\xffA\r\n--batch--\r\n')
+                first, second = note + b'first\r\n', note + b'second\r\n'
+                headers = {'Content-Type': 'multipart/form-data; boundary=batch'}
+                for body in (first + photo, second + first + photo, first + second + photo.replace(b'\xff', b'?')):
+                    connection.request('POST', '/upload', body, headers)
+                    with connection.getresponse() as response:
+                        self.assertEqual(response.status, 400)
+                connection.request('POST', '/upload', first + second + photo, headers)
+                with connection.getresponse() as response:
+                    self.assertEqual(response.status, 200)
+                    self.assertEqual(response.read(), b'OK')
+                connection.request('POST', '/report', json.dumps(dict.fromkeys(webcheck.CHECKS, True)))
+                self.assertEqual(connection.getresponse().status, 200)
+            finally:
+                connection.close()
+
+        webcheck.run(visit, timeout=5)
+
     def test_failed_page(self):
         def visit(url):
             connection = http.client.HTTPConnection(urlsplit(url).netloc, timeout=5)
@@ -70,7 +94,14 @@ class PaintTests(unittest.TestCase):
         rgb = white * (scale * 10)
         for row in (first, second):
             rgb += (run('ffffff', 14) + row + run('ffffff', 16)) * (scale * 60)
-        return 230 * scale, 130 * scale, rgb
+        gradient = run('006080', 25) + run('dda030', 40) + run('304060', 35)
+        if pressed:
+            gradient = run('304060', 35) + run('dda030', 40) + run('006080', 25)
+        edge = run('184878', 10)
+        for y in range(60):
+            middle = '184878' if y < 10 or y >= 50 else ('f8c858' if pressed else '888868')
+            rgb += (run('ffffff', 14) + gradient + edge + run(middle, 80) + edge + run('ffffff', 16)) * scale
+        return 230 * scale, 190 * scale, rgb
 
     @patch.object(paint.time, 'sleep', lambda seconds: None)
     def test_activation(self):
@@ -86,6 +117,7 @@ class PaintTests(unittest.TestCase):
         w, h, rgb = self.picture()
         for frame, pressed in [(bytes(len(rgb)), False), (rgb, True),
                                (rgb.replace(bytes.fromhex('1464c8'), bytes.fromhex('ffffff')), False),
+                               (rgb.replace(bytes.fromhex('888868'), bytes.fromhex('f8c858')), False),
                                (rgb.replace(bytes.fromhex('e08040'), bytes.fromhex('18ac60')), False)]:
             with self.assertRaises(ValueError):
                 paint.samples(w, h, frame, pressed)

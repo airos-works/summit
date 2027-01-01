@@ -19,3 +19,8 @@ body { margin: 0; background: white; color: black; }
 #scroll header { position: sticky; top: 0; height: 20px; }
 #scroll footer { height: 240px; }
 iframe { width: 160px; height: 40px; border: 0; }
+#tiles i { background: linear-gradient(to right, #006080 25%, #dda030 25% 65%, #304060 65%); }
+#tiles.pressed i { transform: scaleX(-1); }
+#tiles b { background: #184878; }
+#tiles b::after { content: ''; display: block; margin: 10px; height: 40px; background: #f8c858; opacity: .5; }
+#tiles.pressed b::after { opacity: 1; }

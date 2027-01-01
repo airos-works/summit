@@ -1,6 +1,8 @@
 """Run the same local website in a real Summit tab on each port."""
 import argparse
 import http.server
+from email.parser import BytesParser
+from email.policy import default
 import io
 import json
 import os
@@ -17,6 +19,12 @@ CHECKS = (
     'grid', 'flex', 'cascade', 'text', 'scroll', 'hit testing', 'shadow DOM',
     'editing', 'animation', 'module', 'form', 'storage', 'fetch', 'worker',
     'database', 'image', 'canvas', 'history',
+    'aspect ratio', 'logical edges', 'table', 'float clearance',
+    'columns', 'absolute inset', 'resize observer', 'stylesheet',
+    'disclosure', 'inert focus', 'dialog', 'radio group',
+    'multiple select', 'number step', 'event delegation', 'mutation records',
+    'editable range', 'file upload', 'blob URL', 'stream',
+    'channel', 'canvas compositing',
     'article', 'highlight', 'reader', 'translation',
 )
 
@@ -64,8 +72,8 @@ class Site(http.server.BaseHTTPRequestHandler):
             self.reply('text/javascript; charset=utf-8', prefix.encode() + (HERE.parents[1] / 'resources' / script).read_bytes())
         elif path == '/style.css':
             self.reply('text/css', (HERE / 'style.css').read_bytes())
-        elif path == '/component.js':
-            self.reply('text/javascript', (HERE / 'component.js').read_bytes())
+        elif path in ('/component.js', '/interactions.js'):
+            self.reply('text/javascript', (HERE / path[1:]).read_bytes())
         elif path == '/worker.js':
             self.reply('text/javascript', b'onmessage = e => postMessage(new Uint8Array(e.data).reverse())')
         elif path == '/redirect':
@@ -88,6 +96,16 @@ class Site(http.server.BaseHTTPRequestHandler):
             if fields != {'item': ['café & tea'], 'extra': ['milk'], 'submit': ['send']}:
                 return self.send_error(400)
             self.reply('text/html', b'<!doctype html><title>Order received</title>')
+        elif self.path == '/upload':
+            mime = self.headers.get('Content-Type', '')
+            message = BytesParser(policy=default).parsebytes(
+                f'Content-Type: {mime}\r\n\r\n'.encode() + data)
+            parts = [(part.get_param('name', header='content-disposition'), part.get_filename(),
+                      part.get_payload(decode=True)) for part in message.iter_parts()]
+            if message.get_content_type() != 'multipart/form-data' or parts != [
+                    ('note', None, b'first'), ('note', None, b'second'), ('photo', 'tile.bin', bytes([0, 255, 65]))]:
+                return self.send_error(400)
+            self.reply('text/plain', b'OK')
         elif self.path == '/report':
             self.reply('text/plain', b'OK', headers=[('Set-Cookie', 'server=; Max-Age=0; Path=/; HttpOnly')])
             self.server.results.put(data)

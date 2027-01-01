@@ -32,8 +32,12 @@ def samples(width, height, rgb, pressed):
     scale = (rows[-1][0] - top + 1) / 60
     # CSS pixel centres inside the button, SVG, canvas, its translated
     # stripe, the clipped area, and the tile that moved after hit testing.
+    left, right = ('304060', '006080') if pressed else ('006080', '304060')
+    overlay = 'f8c858' if pressed else '888868'
     for dx, dy, color in [(25, 20, button.hex()), (150, 30, '1464c8'), (50, 90, '18ac60'),
-                          (95, 90, 'e08040'), (105, 90, 'ffffff'), (150, 90, '9030c0'), (195, 90, '9030c0')]:
+                          (95, 90, 'e08040'), (105, 90, 'ffffff'), (150, 90, '9030c0'), (195, 90, '9030c0'),
+                          (10, 150, left), (50, 150, 'dda030'), (90, 150, right),
+                          (105, 150, '184878'), (120, 150, overlay), (180, 150, overlay), (195, 150, '184878')]:
         px, py = x + round(dx * scale), top + round(dy * scale)
         offset = py * stride + px * 3
         actual = rgb[offset:offset + 3]
