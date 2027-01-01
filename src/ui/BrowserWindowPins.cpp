@@ -45,7 +45,7 @@ std::vector<const BrowserWindow::Tab*> BrowserWindow::ListedTabs(bool here) cons
 {
     std::vector<const Tab*> tabs;
     if (!PinsOn()) {
-        for (const auto& tab : fTabs) if (!here || InStrip(tab)) tabs.push_back(&tab);
+        for (const auto& tab : fTabs) if (here ? InStrip(tab) : MayShow(tab)) tabs.push_back(&tab);
         return tabs;
     }
     std::map<std::string, const Tab*> pins;
@@ -55,9 +55,9 @@ std::vector<const BrowserWindow::Tab*> BrowserWindow::ListedTabs(bool here) cons
     for (const auto& placed : fPlacedPins)
         if (const auto found = pins.find(placed.id); found != pins.end()) {
             listed.insert(found->second);
-            if (!here || InStrip(*found->second)) tabs.push_back(found->second);
+            if (here ? InStrip(*found->second) : MayShow(*found->second)) tabs.push_back(found->second);
         }
-    for (const auto& tab : fTabs) if (!listed.contains(&tab) && (!here || InStrip(tab))) tabs.push_back(&tab);
+    for (const auto& tab : fTabs) if (!listed.contains(&tab) && (here ? InStrip(tab) : MayShow(tab))) tabs.push_back(&tab);
     return tabs;
 }
 

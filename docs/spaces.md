@@ -220,7 +220,20 @@ the profile's files and its history like all others.
   is locked, and for what belongs to a locked space that was deleted on another
   device (`GoneSpaces`), which would otherwise show in the first space.
 - A name and a mark of a locked space stay, also in the address field. Its pin
-  folders and open tabs don't show there. Pages in the history do.
+  folders and open tabs don't show there. Pages in the history do. Favorites are not
+  a space's own and stay, with their pages.
+- On air/OS (`BrowserWindowSpaceLock.cpp`) "Lock this space…" is in the space's
+  menu, and Lock This Space and Lock All Spaces are commands. A lock needs the
+  primary password (Settings › Passwords), which can't be removed while there is
+  one; the fingerprint reader unlocks too. A window that shows a locked space has
+  no tab selected, so that no command finds a page, and a button to unlock it
+  stands in the page's place. Media pauses, and developer tools, a preview and
+  picture in picture close. A sized pop-up of such a page hides with it. A new tab
+  waits for the password; a link from another application opens in a space that is
+  not locked. A notification of such a page doesn't name it. For MCP clients the
+  space has no tabs, and the engine's report and the log come without addresses
+  while any space is locked. The settings (Privacy, "Locked spaces") have the time
+  without input and the screen saver.
 - A version of Summit without locks shows such a space like any other. It
   carries the setting along, and the lock is back in the next version that
   knows it.

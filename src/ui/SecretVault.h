@@ -66,6 +66,15 @@ void NoteConfirmed();
 // only a locked vault asks.
 void RunWhenAllowed(BMessenger target, const BMessage& then, const BMessage& cancel, const std::string& reason, bool confirmUser);
 
+// Asks for the user now, also when that was done a moment ago: the fingerprint
+// reader or the primary password, whichever comes first. Invalid when no
+// primary password is set; a reader alone could go missing and leave no way in.
+BMessenger AskForUser(BMessenger target, const BMessage& then, const std::string& reason);
+// Brings that window to the front.
+constexpr uint32 kShowQuestion = 'vtsq';
+// What needs a primary password says so, or nothing: it can't be removed then.
+void KeepPasswordFor(std::function<std::string()> why);
+
 // Preferences › Passwords › Primary Password…
 void ShowPrimaryPasswordWindow();
 }

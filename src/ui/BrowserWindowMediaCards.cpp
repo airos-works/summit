@@ -153,7 +153,7 @@ void BrowserWindow::UpdateMediaCards()
 {
     const bigtime_t now = system_time();
     auto usable = [&](const Tab& tab) {
-        return tab.view && !tab.processExited && tab.deferredURL.empty() && tab.id != fSelected && !tab.hidden && fPictureInPictureTab != tab.id
+        return tab.view && !tab.processExited && tab.deferredURL.empty() && tab.id != fSelected && !tab.hidden && MayShow(tab) && fPictureInPictureTab != tab.id
             && fFullScreenTab != tab.id;
     };
     // The card's tab keeps it while it has media, paused or not; else the
@@ -216,7 +216,7 @@ void BrowserWindow::UpdateMediaCards()
     bool button = any;
     bool hasMedia = false;
     for (const auto& tab : fTabs) {
-        if (!tab.view || tab.processExited || tab.hidden || !tab.deferredURL.empty()) continue;
+        if (!tab.view || tab.processExited || tab.hidden || !tab.deferredURL.empty() || !MayShow(tab)) continue;
         if (tab.mediaVolume >= 0 || tab.playingAudio) hasMedia = true;
         if (onCall(tab) || tab.mediaVolume >= 0) button = true;
         if (!tab.playingAudio) continue;

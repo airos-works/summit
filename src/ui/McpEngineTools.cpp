@@ -32,7 +32,7 @@ const char* kTabArgument = "Tab as the tabs tool names it (\"WINDOW.TAB\", or TA
 Json Parse(const std::string& text, const char* what)
 {
     if (text.empty()) throw ToolError(std::string(what) + " gave no answer (not an engine process, or it is gone)");
-    Json value = Json::parse(text, nullptr, false);
+    Json value = Json::parse(McpWithoutAddresses(text), nullptr, false);
     if (value.is_discarded()) throw ToolError(std::string(what) + " answered something that is not JSON");
     return value;
 }

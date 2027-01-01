@@ -36,6 +36,7 @@
 #include "DirectWindowRescue.h"
 #include "Messages.h"
 #include "TorService.h"
+#include "SecretVault.h"
 #include "SharedProfile.h"
 #include "LinkPrivacyService.h"
 #include "BookmarkEditor.h"
@@ -1606,6 +1607,8 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     fPopup = options.popup || options.extensionPopup || options.smallWindow;
     fExtensionPopup = options.extensionPopup;
     fSmall = options.smallWindow;
+    fOwnerSpace = options.ownerSpace;
+    ReadSpaceLocks();
     // windows.create({focused: false}): shown behind the active window
     // (OpenTabsForCommand lets it take the focus again).
     if (!options.focused) SetFlags(Flags() | B_AVOID_FOCUS);
@@ -3787,6 +3790,15 @@ void BrowserWindow::SelectTab(int64 id, bool forClose, const std::set<int64>& hi
         return;
     }
     if (!UsePin(id)) return;
+    // One of a locked space (#1377): the window goes there, and asks.
+    if (const auto* tab = FindTabByID(id); tab && !fOwnerSpace && !MayShow(*tab)) {
+        FollowTabToSpace(*tab);
+        if (SpaceShut(ActiveSpace().id)) {
+            fCoveredTab = id;
+            CoverLockedSpace();
+        } else if (!fSelected || fSelected == id) ShowTabOfSpace(); // its space was deleted on another device
+        return;
+    }
     if (fPreviewPage && id != fPreview.page && FindTabByID(id))
         FinishLinkPreview(fPreview.page, false, false);
     if (fFullScreenTab && fFullScreenTab != id) ExitPageFullScreen();
@@ -3840,6 +3852,9 @@ void BrowserWindow::SelectTab(int64 id, bool forClose, const std::set<int64>& hi
         // Tabs can be reordered (tabs.move) without moving their views, so
         // find the tab's own card rather than assuming the same position.
         ShowCard(fTabs[i].view);
+#if SUMMIT_MODERN_WEBKIT
+        RemoveSpaceCover();
+#endif
 #if SUMMIT_MODERN_WEBKIT
         // A page whose process ended while the tab was behind loads again;
         // the one that ended in front says what happened, and so does one
@@ -4544,6 +4559,12 @@ void BrowserWindow::Navigate(const std::string& text, bool resolved)
     if (Unrecorded(ActiveTab()) && address.search) address.url = SearchURL(address.terms.empty() ? Trim(text) : address.terms, true);
     if (keyword && IsBookmarkletURL(address.url)) { RunBookmarklet(address.url); return; }
 #if SUMMIT_MODERN_WEBKIT
+    if (fSpaceCover && !fSelected) {
+        BMessage open(kNewTab);
+        open.AddString("url", address.url.c_str());
+        PostMessage(&open);
+        return;
+    }
     std::string httpOffer;
     address.url = TypedAddressToLoad(address, httpOffer);
 #endif
@@ -6482,7 +6503,7 @@ BRect BrowserWindow::TranslateButtonFrame()
 
 void BrowserWindow::SetLocked(bool locked)
 {
-    if ((!fPrivate && !fTor) || fLocked == locked) return;
+    if ((!fPrivate && !fTor && !fOwnerSpace) || fLocked == locked) return;
     fLocked = locked;
     if (locked) {
         if (fMediaPanel.IsValid()) fMediaPanel.SendMessage(B_QUIT_REQUESTED);
@@ -6505,6 +6526,7 @@ void BrowserWindow::RefreshChrome()
     if (fManyTabs) return;
     PublishSharedTabs();
     PublishOpenTabs();
+    PublishHiddenViews();
     PlaceLiveFolders();
     if (fPreviewPage) {
         const auto& url = fPreviewPage->ShownURL();
@@ -6660,7 +6682,7 @@ void BrowserWindow::RefreshChrome()
 #else
         const std::string& shown = tab->ShownTitle();
 #endif
-        const std::string title = fLocked ? std::string(fTor ? "Summit private browsing with Tor (locked)" : "Summit private browsing (locked)") :
+        const std::string title = fLocked ? std::string(fTor ? "Summit private browsing with Tor (locked)" : fPrivate ? "Summit private browsing (locked)" : "Locked space — Summit") :
 #if SUMMIT_MODERN_WEBKIT
             (fWindowAttention ? "● " : "") + fTitlePreface + // Firefox's windows.update({titlePreface}).
 #endif
@@ -6677,6 +6699,7 @@ void BrowserWindow::RefreshChrome()
                 : fTor ? shown + " (Tor)" : fPrivate ? shown + " (Private)" : shown;
         }
         fBack->SetEnabled(tab->back || (tab->errorView && tab->errorBack) || tab->safetyView); fForward->SetEnabled(tab->forward);
+        fReload->SetEnabled(true);
         fReload->SetIcon(tab->loading ? Icon::Stop : Icon::Reload);
         fProgress->SetProgress(tab->loading ? std::max(0.03f, tab->progress) : 0);
         if (fMobile) RefreshMobileChrome();
@@ -6687,6 +6710,25 @@ void BrowserWindow::RefreshChrome()
             if (fStatusProgress->IsHidden(fStatusProgress)) fStatusProgress->Show();
         } else if (!fStatusProgress->IsHidden(fStatusProgress)) fStatusProgress->Hide();
     }
+#if SUMMIT_MODERN_WEBKIT
+    else if (fSpaceCover) {
+        const std::string space = SpaceLabelText(ActiveSpace()), title = space + " — Summit" + fProfileTitle;
+        if (title != Title()) {
+            SetTitle(title.c_str());
+            std::lock_guard lock(sWindowListLock);
+            for (auto& entry : sWindowList) if (entry.key == fKey) entry.title = space;
+        }
+        fBookmarkButton->SetEnabled(false);
+        fBookmarkButton->SetIcon(Icon::Bookmark);
+        fBack->SetEnabled(false);
+        fForward->SetEnabled(false);
+        fReload->SetIcon(Icon::Reload);
+        fReload->SetEnabled(false);
+        fProgress->SetProgress(0);
+        if (!fStatusProgress->IsHidden(fStatusProgress)) fStatusProgress->Hide();
+        if (fMobile) RefreshMobileChrome();
+    }
+#endif
     ShowZoom();
 }
 
@@ -6878,6 +6920,7 @@ void BrowserWindow::ProfileChanged(const BMessage& message)
             RefreshChrome();
             SaveSession();
         }
+        SpaceLocksChanged();
 #endif
     }
     // The mobile lists show bookmarks, the Reading List and history as they are now.
@@ -8795,7 +8838,8 @@ void BrowserWindow::SaveSession()
     // windows (#716).
     if (fPrivate || !fWebApp.empty() || fExtensionPopup || fSmall) return;
     WindowSession session;
-    const int64 selected = SelectedTabID();
+    // Behind a locked space's cover: the one that it opens with.
+    const int64 selected = SelectedTabID() ? SelectedTabID() : fCoveredTab;
     for (size_t i = 0; i < fTabs.size(); ++i) {
         // An onion address a normal window refused (#331) is not written
         // into the session: its tab reopens on the home page.
@@ -9326,6 +9370,16 @@ void BrowserWindow::MessageReceived(BMessage* message)
             // In the container Preferences › Containers name (#634); the
             // message comes back with it.
             if (OpenNewTabInDefaultContainer(*message)) break;
+            // In a locked space (#1377): once it is unlocked, or a link from
+            // another application in a space that is not locked.
+            if (SpacesKept() && !message->HasString("space") && SpaceShut(ActiveSpace().id)) {
+                const auto open = std::find_if(fSpaceList.begin(), fSpaceList.end(), [&](const SpaceEntry& entry) { return !SpaceShut(entry.id); });
+                if (!message->GetBool("external", false) || open == fSpaceList.end()) {
+                    AskForSpace(ActiveSpace().id.empty() ? kDefaultSpaceID : ActiveSpace().id, *message);
+                    break;
+                }
+                message->AddString("space", open->id.c_str());
+            }
             // A link from another application whose page is open (#731).
             if (message->GetBool("external", false) && GoToOpenTab(message->GetString("url", ""), message->GetUInt32("container", 0))) break;
 #endif
@@ -9855,6 +9909,10 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kMemorySaverUnload: MemorySaverUnload(message->GetInt64("id", 0)); break;
         case kBusyNoticeAnswer: BusyNoticeAnswer(*message); break;
         case kShowTaskManager: be_app->PostMessage(kShowTaskManager); break;
+        case kSpaceUnlocked: SpaceUnlocked(*message); break;
+        case kSetPrimaryPassword:
+            if (message->GetInt32("which", 0) == 1) vault::ShowPrimaryPasswordWindow();
+            break;
         case kTaskManagerTabs: {
             BMessage reply(B_REPLY);
             reply.AddString("tabs", TaskManagerTabs().dump(-1, ' ', false, nlohmann::json::error_handler_t::replace).c_str());
@@ -10673,6 +10731,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             if (ReplaceBarShown()) fReplace.view->Hide();
             PageToolsLeavePage();
 #endif
+            if (!ActiveTab()) break;
             if (fFindBar->IsHidden(fFindBar)) fFindBar->Show(); fFindText->MakeFocus(); fFindText->TextView()->SelectAll(); break;
         case kCloseFind:
             if (!fFindBar->IsHidden(fFindBar)) fFindBar->Hide();
@@ -10721,9 +10780,9 @@ void BrowserWindow::MessageReceived(BMessage* message)
                 }
             break;
         case kReopenTab:
-            if (!fClosedTabs.empty()) {
-                auto closed = fClosedTabs.back();
-                fClosedTabs.pop_back();
+            if (const auto last = LastClosedTab(); last != fClosedTabs.rend()) {
+                auto closed = std::move(*last);
+                fClosedTabs.erase(std::next(last).base());
                 const auto& page = closed.page;
 #if SUMMIT_MODERN_WEBKIT
                 ForgetClosedSessionTab(page.url, closed.container);
@@ -10733,6 +10792,8 @@ void BrowserWindow::MessageReceived(BMessage* message)
                 const int64 before = fNextID;
                 CreateTab(page.url, true, nullptr, -1, 0, 0, 0, closed.container);
                 RestoreCreatedTab(before, page, closed.index);
+                // From behind a locked space to its own.
+                if (!fSelected && fNextID != before) SelectTab(fNextID - 1);
                 // Undo Tab Change knows it as the tab it was.
                 if (closed.id && fNextID != before) fReopenedTabs[closed.id] = fNextID - 1;
 #else
@@ -12210,6 +12271,8 @@ void BrowserWindow::NewPageRequested(const BMessage& message)
         }
         request.AddRect("frame", frame);
         request.AddBool("popup", sized);
+        if (fOwnerSpace) request.AddString("owner_space", fOwnerSpace->c_str());
+        else if (SpacesKept() && !fSmall) request.AddString("owner_space", opener->space.c_str());
         request.AddBool("small", fSmall && !sized);
         if (be_app->PostMessage(&request) != B_OK) BWebKitView::DeclineNewPage(identifier);
         return;

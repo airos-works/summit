@@ -73,6 +73,7 @@ constexpr Binding kBindings[] = {
     {"redo-tabs", kRedoTabChange},
     {"mute-all-tabs", kTabCommand, false, "mute-all-tabs"}, {"pause-all-media", kTabCommand, false, "pause-all-media"},
     {"new-space", kTabCommand, false, "new-space"}, {"move-to-space", kTabCommand, false, "move-to-space"}, {"clear-space", kTabCommand, false, "clear-space"},
+    {"lock-space", kTabCommand, false, "lock-space"}, {"lock-spaces", kTabCommand, false, "lock-spaces"},
     {"space-1", kTabCommand, false, "space-1"}, {"space-2", kTabCommand, false, "space-2"}, {"space-3", kTabCommand, false, "space-3"},
     {"space-4", kTabCommand, false, "space-4"}, {"space-5", kTabCommand, false, "space-5"}, {"space-6", kTabCommand, false, "space-6"},
     {"space-7", kTabCommand, false, "space-7"}, {"space-8", kTabCommand, false, "space-8"}, {"space-9", kTabCommand, false, "space-9"},

@@ -160,7 +160,7 @@ int main(int argc, char** argv)
     // Parts of a row, found with it.
     const std::map<std::string, std::string> parts{{"filter-list-address", "content-blocking-lists"},
         {"embeds", "content-blocking-embeds"},
-        {"reader-theme", "reader-look"}, {"reader-font", "reader-look"}, {"reader-size", "reader-look"}, {"reader-width", "reader-look"},
+        {"space-locks-saver", "space-locks"}, {"reader-theme", "reader-look"}, {"reader-font", "reader-look"}, {"reader-size", "reader-look"}, {"reader-width", "reader-look"},
         {"proxy-http", "proxy-manual"}, {"proxy-https", "proxy-manual"}, {"proxy-socks", "proxy-manual"}, {"proxy-exit", "proxy-check"}};
     // Fields of the editors for one container, profile, link rule, site name,
     // search engine, gesture or site; the menu of sections itself, and

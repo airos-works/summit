@@ -143,6 +143,8 @@ struct BrowserWindowOptions {
     // A pop-up a page opened with a size (window.open() with width and
     // height): it may be small, and has no bookmarks bar (#95).
     bool popup = false;
+    // The space of the page that opened it (#1377).
+    std::optional<std::string> ownerSpace;
     // The container (Containers.h) newPage's page is in, 0 for none.
     uint32 container = 0;
     // An extension's windows.create({type: "popup"}): popup, and without
@@ -161,6 +163,12 @@ using BrowserWebView = BWebKitView;
 #else
 using BrowserWindowBase = BWebWindow;
 using BrowserWebView = BWebView;
+#endif
+#if SUMMIT_MODERN_WEBKIT
+// Whether a space is locked now, and whether a page's view belongs to one
+// (#1377). From any thread.
+bool AnySpaceShut();
+bool InLockedSpace(const BMessenger& view);
 #endif
 // Whether Summit has the command (core/Commands.h) on this system.
 bool HasCommand(std::string_view id);
@@ -2078,6 +2086,33 @@ private:
     // The tab is in the strip: not hidden by an extension, and in the
     // window's space (the selected tab always is).
     bool InStrip(const Tab&) const;
+    // Locked spaces (#1377, BrowserWindowSpaceLock.cpp).
+    bool SpaceShut(const std::string& space) const;
+    bool MayShow(const Tab&) const;
+    bool ReadSpaceLocks(); // false: as before
+    void SpaceLocksChanged();
+    void CoverLockedSpace();
+    void RemoveSpaceCover();
+    void PublishHiddenViews();
+    void AskForSpace(const std::string& space, const BMessage& then);
+    void AskForPrimaryPassword(const char* title, const char* text);
+    void SpaceUnlocked(const BMessage& message);
+    void LockSpaceNow(const std::string& space); // empty: all
+    void AskToLockSpace(const std::string& space);
+    bool SpaceLockAction(const BMessage& message, const std::string& space, const std::string& action);
+    void AddSpaceLockItems(BMenu* menu, const std::string& space);
+    void AddGoneSpaceItems(BMenu* menu);
+    std::string SpaceLabelText(const SpaceEntry&) const;
+    void ShowTabOfSpace();
+    std::set<std::string> fShutSpaces, fLockableSpaces;
+    std::optional<std::string> fOwnerSpace;
+    BView* fSpaceCover = nullptr;
+    // The tab that shows once the window's space is unlocked.
+    int64 fCoveredTab = 0;
+    BMessenger fSpaceQuestion;
+    std::string fAskedSpace;
+    std::vector<BMessage> fAfterUnlock;
+    int32 fSpaceQuestionNumber = 0;
     const summit::SpaceEntry& ActiveSpace() const;
     // Shows a space: its last selected tab, or a new tab when it has none.
     void SelectSpace(const std::string& id);
@@ -2190,7 +2225,7 @@ private:
     size_t TabIndexForStrip(size_t stripIndex, int64 id) const;
     // Remembers a closed tab, or a closed window's tabs, for
     // sessions.getRecentlyClosed (not of private windows).
-    bool HasClosedTab() const;
+    bool HasClosedTab();
     void ReopenProfileTab();
     void RecordClosedSession(const std::vector<PageRecord>& tabs, bool window, size_t index, uint64_t* batch = nullptr);
     // Reopen Closed Tab took url back.
@@ -2880,6 +2915,7 @@ private:
     void RefreshMobileChrome();
     void RefreshMobileEditing();
     void RefreshMobileTabs();
+    std::vector<int64> ClosableTabs() const;
     void RefreshMobileList();
     void RefreshMobileSettings();
     void AskMobileClearHistory();
@@ -2921,6 +2957,7 @@ private:
         size_t index = 0;
     };
     std::vector<ClosedTab> fClosedTabs;
+    std::vector<ClosedTab>::reverse_iterator LastClosedTab();
     // The tabs an extension closes with one call are one close.
     std::map<int64, std::shared_ptr<uint64_t>> fCommandCloses;
     // Temporary containers (#634): a closed tab of one stays in Reopen

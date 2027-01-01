@@ -21,6 +21,7 @@
 #include "FingerprintingPreferences.h"
 #include "ForgettingPreferences.h"
 #include "NeverSuggestPreferences.h"
+#include "SpaceLockPreferences.h"
 #include "TorPreferences.h"
 #include "TorService.h"
 #include "LinkPrivacyPreferences.h"
@@ -911,6 +912,11 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
         .Add(SectionTitle("never-suggest-title", "Sites never suggested"))
         .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
             .Add(new NeverSuggestPreferences(state.profile))
+        .End()
+        .AddStrut(6)
+        .Add(SectionTitle("space-locks-title", "Locked spaces"))
+        .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
+            .Add(new SpaceLockPreferences(state.profile))
         .End()
         .AddStrut(6)
         .Add(SectionTitle("own-connections-title", "Summit's own connections"))

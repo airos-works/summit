@@ -129,6 +129,7 @@ std::string BrowserWindow::McpRequest(const std::string& text)
     const bool hideOffTheRecord = !McpPrivateWindowsAllowed();
     if (tab && tab->offTheRecord && hideOffTheRecord && action != "summary" && action != "tabs")
         return fail("off-the-record tabs are not open to MCP clients (Settings › Developer)");
+    if (tab && !MayShow(*tab)) return fail("the tab's space is locked");
     if (action == "summary") {
         json ids = json::array();
         for (const auto* item : ListedTabs(false)) ids.push_back(item->id);
@@ -220,7 +221,7 @@ std::string BrowserWindow::McpRequest(const std::string& text)
             json spaces = json::array();
             for (const auto& entry : fSpaceList)
                 spaces.push_back({{"id", entry.id}, {"name", entry.space.name}, {"color", entry.space.color},
-                    {"container", entry.container}, {"active", entry.id == ActiveSpace().id}});
+                    {"container", entry.container}, {"active", entry.id == ActiveSpace().id}, {"locked", SpaceShut(entry.id)}});
             window["spaces"] = std::move(spaces);
         }
         window["chrome"] = {{"compact", fCompact}, {"focus", fFocus}, {"revealedTop", fRevealTop}, {"revealedSide", fRevealSide},
@@ -246,6 +247,7 @@ std::string BrowserWindow::McpRequest(const std::string& text)
         return window.dump();
     }
     if (action == "open") {
+        if (SpacesKept() && SpaceShut(ActiveSpace().id)) return fail("the window's space is locked");
         const std::string url = request.value("url", "");
         CreateTab(url.empty() ? NewTabAddress() : url, request.value("select", true), nullptr, -1, 0, 0, 0,
             request.value("container", uint32(0)));
@@ -258,6 +260,7 @@ std::string BrowserWindow::McpRequest(const std::string& text)
         return opened.dump();
     }
     if (!tab) return fail(tabID ? "This window has no tab " + std::to_string(tabID) : "This window has no tab");
+    if (action == "allowed") return json{{"ok", true}}.dump();
     if (action == "frames") return json{{"tab", tabName(*tab)}, {"frames", FrameReport(tab->frames,
         std::clamp(request.value("seconds", 5.0), 0.1, 60.0))}}.dump();
     if (action == "protections") {
@@ -651,7 +654,7 @@ bool BrowserWindow::McpWithView(int64 id, const std::function<void(BWebKitView&)
 {
     if (id) UsePin(id);
     Tab* tab = id ? FindTabByID(id) : ActiveTab();
-    if (!tab || !tab->view) return false;
+    if (!tab || !tab->view || !MayShow(*tab)) return false;
     function(*tab->view);
     return true;
 }

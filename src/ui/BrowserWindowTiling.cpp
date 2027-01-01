@@ -244,7 +244,7 @@ std::optional<BRect> BrowserWindow::FocusedTileFrame()
 void BrowserWindow::ApplyTiling()
 {
     auto* active = ActiveTab();
-    BView* focusCard = active ? TabCard(*active) : nullptr;
+    BView* focusCard = active ? TabCard(*active) : fSpaceCover;
     const BRect area = fCards->LayoutArea();
     const bool laidOut = area.IsValid() && area.Width() > 1 && area.Height() > 1;
     const auto tiles = TileCardFrames(area);

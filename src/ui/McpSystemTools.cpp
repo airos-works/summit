@@ -590,7 +590,7 @@ void RegisterMcpSystemTools(mcp::Server& server, const std::shared_ptr<McpContex
             }
             if (!mcplog::Capturing()) text = "The log is not being captured.\n";
             else if (lines.empty()) text = "No matching lines.\n";
-            return ToolResult::Text(mcp::Truncate(text, 400000) + "last=" + std::to_string(last) + " (pass as since for newer lines)");
+            return ToolResult::Text(mcp::Truncate(McpWithoutAddresses(text), 400000) + "last=" + std::to_string(last) + " (pass as since for newer lines)");
         }});
 
     server.Add({"syslog",

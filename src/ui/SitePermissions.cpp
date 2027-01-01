@@ -1,5 +1,6 @@
 #include "SitePermissions.h"
 #include "AppNetwork.h"
+#include "BrowserWindow.h"
 #include "core/Address.h"
 #include "core/ExtensionShortcut.h"
 #include "core/Profile.h"
@@ -761,13 +762,17 @@ void SitePermissionService::ShowNotification(const BMessage& message)
     const std::string title = DisplayText(message.GetString("title", ""), 100);
     const std::string body = DisplayText(message.GetString("body", ""), 300);
     if (!identifier) return;
+    BMessenger view;
+    message.FindMessenger("view", &view);
+    // Nothing of a page whose space is locked (#1377).
+    const bool locked = InLockedSpace(view);
     BNotification notification(B_INFORMATION_NOTIFICATION);
     notification.SetGroup("Summit");
-    notification.SetTitle(HostOf(origin).c_str());
-    notification.SetContent((title.empty() ? body : body.empty() ? title : title + "\n" + body).c_str());
+    notification.SetTitle(locked ? "Locked space" : HostOf(origin).c_str());
+    notification.SetContent((locked ? std::string("A page there has a message for you.") : title.empty() ? body : body.empty() ? title : title + "\n" + body).c_str());
     // A notification with the tag of an earlier one replaces it.
     notification.SetMessageID((tag.empty() ? "summit:" + std::to_string(identifier) : "summit:" + origin + "#" + tag).c_str());
-    if (auto icon = fFavicons->Icon(origin + "/")) notification.SetIcon(icon.get());
+    if (auto icon = locked ? nullptr : fFavicons->Icon(origin + "/")) notification.SetIcon(icon.get());
     // A click starts this executable with the identifier; as Summit is
     // running, the system hands the arguments to it (ArgvReceived).
     app_info info;
@@ -781,8 +786,6 @@ void SitePermissionService::ShowNotification(const BMessage& message)
         notification.AddOnClickArg("--profile");
         notification.AddOnClickArg(ProfileDirectory(CurrentProfileID()).c_str());
     }
-    BMessenger view;
-    message.FindMessenger("view", &view);
     fNotifications[identifier] = {view};
     if (Tracing())
         std::fprintf(stderr, "Summit permissions: notification %llu shown for %s (%s)\n",

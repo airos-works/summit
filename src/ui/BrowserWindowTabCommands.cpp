@@ -55,6 +55,10 @@ bool BrowserWindow::TabCommandFits(const std::string& id)
     if (id == "mute-all-tabs" || id == "pause-all-media") return true;
     if (id == "close-duplicate-tabs") return !DuplicateTabs(HygieneTabs()).empty();
     if (id == "sort-tabs-site" || id == "sort-tabs-title") return fTabs.size() > 1;
+    if (id == "lock-space") return SpacesOn() && !SpaceShut(ActiveSpace().id);
+    if (id == "lock-spaces") return !fPrivate && fShutSpaces != fLockableSpaces;
+    if (const size_t space = SpaceNumber(id)) return SpacesOn() && space <= fSpaceList.size();
+    if (id == "new-space" || id == "export-spaces") return SpacesOn();
     const auto* tab = ActiveTab();
     if (!tab) return false;
     if (id == "close-other-tabs")
@@ -70,8 +74,7 @@ bool BrowserWindow::TabCommandFits(const std::string& id)
     if (id == "new-pin-folder") return PinsOn();
     if (id == "favorite-tab") return PinsOn() && (!tab->offTheRecord || !tab->pinID.empty());
     if (!SpacesOn()) return false;
-    if (const size_t space = SpaceNumber(id)) return space <= fSpaceList.size();
-    if (id == "new-space" || id == "copy-space-links" || id == "export-spaces") return true;
+    if (id == "copy-space-links") return true;
     if (id == "move-to-space") return !tab->pinned || PinsOn();
     if (id == "clear-space") return !TabsToClear(HygieneTabs(), ActiveSpace().id).empty();
     return false;
@@ -206,7 +209,13 @@ void BrowserWindow::TabCommand(const std::string& id)
     } else if (id == "back-to-pin") PostMessage(kBackToPin);
     else if (id == "return-pins") ReturnPins();
     else if (id == "new-space") PostMessage(kNewSpace);
-    else if (id == "clear-space") ClearSpace(ActiveSpace().id);
+    else if (id == "lock-space" || id == "lock-spaces") {
+        BMessage lock(kSpaceAction);
+        lock.AddString("space", ActiveSpace().id.empty() ? kDefaultSpaceID : ActiveSpace().id.c_str());
+        lock.AddString("action", "lock");
+        if (id == "lock-space") PostMessage(&lock);
+        else LockSpaceNow("");
+    } else if (id == "clear-space") ClearSpace(ActiveSpace().id);
     else if (id == "copy-space-links") CopySpaceLinks(ActiveSpace().id);
     else if (id == "export-spaces") ExportSpaces();
     else if (id == "move-to-space") {

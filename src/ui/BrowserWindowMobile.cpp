@@ -710,6 +710,11 @@ void BrowserWindow::RefreshMobileChrome()
         Say(ui.reload, tab->loading ? "Stop" : "Reload");
         ui.top->SetProgress(tab->loading ? std::max(0.05f, tab->progress) : -1);
         ui.action->SetEnabled(!tab->url.empty());
+        ui.reload->SetEnabled(true);
+    } else {
+        // A locked space (#1377).
+        for (auto* button : { ui.back, ui.forward, ui.reload, ui.action }) button->SetEnabled(false);
+        ui.top->SetProgress(-1);
     }
     const size_t open = ListedTabs(false).size();
     const std::string count = open > 99 ? ":)" : std::to_string(open);
@@ -751,6 +756,19 @@ void BrowserWindow::RefreshMobileEditing()
         ui.editingAddress = editing;
         fAddress->Invalidate();
     }
+}
+
+// The tabs Close All closes: not those of a locked space.
+std::vector<int64> BrowserWindow::ClosableTabs() const
+{
+    std::vector<int64> ids;
+    for (const auto& tab : fTabs) {
+#if SUMMIT_MODERN_WEBKIT
+        if (!MayShow(tab)) continue;
+#endif
+        ids.push_back(tab.id);
+    }
+    return ids;
 }
 
 void BrowserWindow::RefreshMobileTabs()
@@ -802,7 +820,7 @@ void BrowserWindow::RefreshMobileTabs()
         ui.iconChanges = fFavicons->Changes();
     }
     ui.grid->SetSelected(SelectedTabID());
-    ui.closeAll->SetEnabled(!fTabs.empty());
+    ui.closeAll->SetEnabled(!listed.empty());
 }
 
 // The rows of the list on show: a bookmarks folder, the Reading List or
@@ -1284,7 +1302,8 @@ bool BrowserWindow::MobileMessage(BMessage& message)
             } else RequestNewWindow({ }, true);
             return true;
         case kMobileCloseAll: {
-            const std::string question = fTabs.size() == 1 ? "Close the tab?" : "Close all " + std::to_string(fTabs.size()) + " tabs?";
+            const auto count = ClosableTabs().size();
+            const std::string question = count == 1 ? "Close the tab?" : "Close all " + std::to_string(count) + " tabs?";
             auto* alert = new BAlert("Close all", question.c_str(), "Cancel", "Close all", nullptr,
                 B_WIDTH_AS_USUAL, B_WARNING_ALERT);
             alert->SetShortcut(0, B_ESCAPE);
@@ -1303,10 +1322,10 @@ bool BrowserWindow::MobileMessage(BMessage& message)
                 return true;
             }
             {
-                // A new tab first, so the window stays open.
-                std::vector<int64> old;
-                for (const auto& tab : fTabs) old.push_back(tab.id);
-                CreateTab(HomeAddress());
+                // A new tab first, so the window stays open. Behind a locked
+                // space's cover its tabs do that.
+                const auto old = ClosableTabs();
+                if (ActiveTab()) CreateTab(HomeAddress());
                 for (int64 id : old) CloseTab(id);
                 ShowMobilePanel(kPagePanel);
             }

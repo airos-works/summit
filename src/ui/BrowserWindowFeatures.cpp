@@ -4,6 +4,7 @@
 // pop-ups (#73), app links from redirects (#64), Picture in Picture (#74),
 // spelling (#66), saved passwords (#67) and printing (#65).
 #include "BrowserWindow.h"
+#include "core/SpaceLock.h"
 #include "core/SharedTabs.h"
 #include <Bitmap.h>
 #include "PageCover.h"
@@ -1405,6 +1406,7 @@ bool BrowserWindow::CaptureNotice(const Tab& selected)
     const bool here = tab == &selected;
     const std::string site = DisplayText(HostOf(tab->url), 80);
     const std::string text = here ? site + " is using your " + list + "."
+        : !MayShow(*tab) ? "A page in a locked space is using your " + list + "."
         : "Another tab (" + DisplayText(tab->ShownTitle(), 40) + ", " + site + ") is using your " + list + ".";
     auto action = [&](const char* name) {
         auto* message = new BMessage(kCaptureControl);
@@ -1415,7 +1417,7 @@ bool BrowserWindow::CaptureNotice(const Tab& selected)
     const bool paused = (!tab->capturingCamera || tab->cameraMuted) && (!tab->capturingMicrophone || tab->microphoneMuted)
         && (!tab->capturingScreen || tab->screenMuted);
     std::vector<std::pair<std::string, BMessage*>> buttons;
-    if (!here) buttons.emplace_back("Show tab", action("show"));
+    if (!here && MayShow(*tab)) buttons.emplace_back("Show tab", action("show"));
     buttons.emplace_back(paused ? "Resume" : "Pause", action(paused ? "resume" : "pause"));
     buttons.emplace_back(tab->capturingScreen && !tab->capturingCamera && !tab->capturingMicrophone ? "Stop sharing" : "Stop", action("stop"));
     fNoticeBar->SetNotice(text, std::move(buttons));
@@ -1433,7 +1435,8 @@ void BrowserWindow::ReportCaptureTabs()
         if (!tab.capturingCamera && !tab.capturingMicrophone && !tab.capturingScreen) return;
         const bool paused = (!tab.capturingCamera || tab.cameraMuted) && (!tab.capturingMicrophone || tab.microphoneMuted)
             && (!tab.capturingScreen || tab.screenMuted);
-        const std::string title = DisplayText(tab.ShownTitle(), 60), site = DisplayText(HostOf(tab.url), 60);
+        const bool shown = MayShow(tab);
+        const std::string title = shown ? DisplayText(tab.ShownTitle(), 60) : "A page in a locked space", site = shown ? DisplayText(HostOf(tab.url), 60) : "";
         BMessage entry;
         entry.AddInt64("id", tab.id);
         entry.AddString("title", title.c_str());
@@ -2284,11 +2287,19 @@ void BrowserWindow::RecordClosedSession(const std::vector<PageRecord>& tabs, boo
 
 // The window's own closed tabs come first. Then those of the profile: of a
 // window that closed with its last tab, or from before Summit was started.
-bool BrowserWindow::HasClosedTab() const
+// The last one that may show.
+std::vector<BrowserWindow::ClosedTab>::reverse_iterator BrowserWindow::LastClosedTab()
 {
-    if (!fClosedTabs.empty()) return true;
+    return fShared->Read([&](const Profile& profile) {
+        return std::find_if(fClosedTabs.rbegin(), fClosedTabs.rend(), [&](const ClosedTab& closed) { return fPrivate || spacelock::MayShow(profile, closed.page); });
+    });
+}
+
+bool BrowserWindow::HasClosedTab()
+{
+    if (LastClosedTab() != fClosedTabs.rend()) return true;
     return !fPrivate && !fPopup && fShared->Read([](const Profile& profile) {
-        return std::any_of(profile.closedSessions.begin(), profile.closedSessions.end(), [](const auto& closed) { return !closed.window; });
+        return std::any_of(profile.closedSessions.begin(), profile.closedSessions.end(), [&](const auto& closed) { return !closed.window && spacelock::MayShow(profile, closed); });
     });
 }
 
@@ -2299,7 +2310,9 @@ void BrowserWindow::ReopenProfileTab()
     size_t index = 0;
     fShared->Change([&](Profile& profile) -> uint32 {
         auto& closed = profile.closedSessions;
-        const auto last = std::find_if(closed.rbegin(), closed.rend(), [](const auto& session) { return !session.window && !session.tabs.empty(); });
+        const auto last = std::find_if(closed.rbegin(), closed.rend(), [&](const auto& session) {
+            return !session.window && !session.tabs.empty() && spacelock::MayShow(profile, session);
+        });
         if (last == closed.rend()) return 0;
         page = std::move(last->tabs.front());
         index = last->index;
@@ -2312,6 +2325,7 @@ void BrowserWindow::ReopenProfileTab()
     // In its container again.
     CreateTab(page->url, true, nullptr, -1, 0, 0, 0, ContainerOf(*page));
     RestoreCreatedTab(before, *page, index);
+    if (!fSelected && fNextID != before) SelectTab(fNextID - 1);
     fWebKitContext->NotifySessionsChanged();
 }
 

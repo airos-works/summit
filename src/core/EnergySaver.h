@@ -186,6 +186,7 @@ struct TaskTab {
     std::string title, url;
     int pid = 0;
     bool shown = false, unloaded = false, privateWindow = false;
+    bool locked = false; // of a locked space (#1377): has no name
 };
 // A page of the engine that is not a tab's: an extension's background page
 // or popup, a service worker's.

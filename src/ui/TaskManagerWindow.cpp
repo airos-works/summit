@@ -3,6 +3,7 @@
 #include "TaskManagerWindow.h"
 #include "FontSize.h"
 #include "FeatureMessages.h"
+#include "BrowserWindow.h"
 #include "McpService.h"
 #include <Application.h>
 #include <Button.h>
@@ -61,6 +62,7 @@ TaskSnapshot TakeTaskSnapshot()
             tab.shown = item.value("shown", false);
             tab.unloaded = item.value("unloaded", false);
             tab.privateWindow = item.value("private", false);
+            tab.locked = item.value("locked", false);
             snapshot.tabTargets[tab.id] = { window.messenger, item.value("tab", int64(0)) };
             snapshot.tabs.push_back(std::move(tab));
         }
@@ -75,8 +77,9 @@ TaskSnapshot TakeTaskSnapshot()
                 const std::string url = page.value("url", "");
                 if (url.empty() || url == "(private window)" || url == "about:blank") continue;
                 const bool tabPage = std::any_of(snapshot.tabs.begin(), snapshot.tabs.end(),
-                    [&](const energy::TaskTab& tab) { return tab.pid == team && (tab.url == url || tab.privateWindow); });
-                if (!tabPage) snapshot.pages.push_back({ team, url });
+                    [&](const energy::TaskTab& tab) { return tab.pid == team && (tab.url == url || tab.privateWindow || tab.locked); });
+                // A watched page out of sight can be of a locked space (#1377).
+                if (!tabPage) snapshot.pages.push_back({ team, AnySpaceShut() && !summit::IsExtensionPageURL(url) ? "A page out of sight" : url });
             }
         }
     }

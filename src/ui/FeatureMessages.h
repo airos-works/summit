@@ -247,6 +247,9 @@ constexpr uint32 kSelectTabNumber = 'stnb';
 }
 namespace summit {
 // The tab menu's Bookmark All Tabs: a new folder in Other Bookmarks.
+// Locked spaces (#1377): the person was asked; no password is set yet.
+constexpr uint32 kSpaceUnlocked = 'spul';
+constexpr uint32 kSetPrimaryPassword = 'sppw';
 constexpr uint32 kBookmarkAllTabs = 'bkat';
 }
 namespace summit {

@@ -84,6 +84,7 @@
 #include "core/Protocol.h"
 #include "core/ExtensionProxyStart.h"
 #include "core/QuitClearing.h"
+#include "core/SpaceLock.h"
 #include "core/Spelling.h"
 #include "core/TestingSwitches.h"
 #include "ui/Vpn.h"
@@ -613,6 +614,10 @@ public:
             }
             ScheduleSync();
         }
+        summit::vault::KeepPasswordFor([shared = fShared] {
+            return shared->Read([](const summit::Profile& profile) { return profile.spaceLocks.spaces.empty(); }) ? std::string()
+                : std::string("Turn off the locks of your spaces first.");
+        });
         // Install the route before any subscription worker can run. No
         // direct fallback, even while Tor is starting or missing (#417).
         fUpdatesThroughTor = TorSettings().updatesThroughTor;
@@ -1420,6 +1425,7 @@ public:
             options.newPageURL = message->GetString("new_page_url", "about:blank");
             options.container = message->GetUInt32("container", 0);
             options.popup = options.newPage && message->GetBool("popup", false);
+            if (const char* space = nullptr; message->FindString("owner_space", &space) == B_OK) options.ownerSpace = space;
             options.smallWindow = message->GetBool("small", false);
             if (options.smallWindow && !options.frame.IsValid()) options.frame = summit::SmallWindowFrame();
             if (fQuitting) {
@@ -1437,7 +1443,7 @@ public:
             summit::BrowserWindowOptions options;
             fShared->Change([&](summit::Profile& profile) -> uint32 {
                 auto& closed = profile.closedSessions;
-                auto last = std::find_if(closed.rbegin(), closed.rend(), [](const auto& session) { return session.window; });
+                auto last = std::find_if(closed.rbegin(), closed.rend(), [&](const auto& session) { return session.window && summit::spacelock::MayShow(profile, session); });
                 if (last == closed.rend()) return 0;
                 // Not outside a container that is gone.
                 std::erase_if(last->tabs, [](const auto& page) { return summit::ContainerOf(page) && !summit::Containers::Shared().Context(summit::ContainerOf(page)); });
@@ -2246,6 +2252,11 @@ public:
             return;
         }
         if (message->what == B_SOME_APP_LAUNCHED) {
+            // Locked spaces (#1377) too.
+            if (!strcasecmp(message->GetString("be:signature", ""), "application/x-vnd.Haiku.screenblanker") && fShared)
+                fShared->Change([](summit::Profile& profile) -> uint32 {
+                    return profile.spaceLocks.withScreen && summit::spacelock::LockAll(profile) ? summit::SharedProfile::kSettingsChanged : 0;
+                });
             if (const char* signature = message->GetString("be:signature", "");
                 !strcasecmp(signature, "application/x-vnd.Haiku.screenblanker")
                 && fShared->Read([](const summit::Profile& profile) { return profile.lockPrivateWindowsOnScreenSaver; })
@@ -2461,7 +2472,11 @@ public:
         }
         if (message->what == summit::kProfileChanged) {
 #if SUMMIT_MODERN_WEBKIT
-            if (message->GetUInt32("changes", 0) & summit::SharedProfile::kSettingsChanged) ApplyMcpSettings();
+            if (message->GetUInt32("changes", 0) & summit::SharedProfile::kSettingsChanged) {
+                ApplyMcpSettings();
+                // An unlocked space (#1377) falls shut by the same timer.
+                ScheduleForgetting();
+            }
             // readingList.onEntryAdded, ... (#394), for every change to the Reading List.
             if ((message->GetUInt32("changes", 0) & summit::SharedProfile::kReadingListChanged) && fNamespaces) fNamespaces->ReadingListChanged();
             if ((message->GetUInt32("changes", 0) & (summit::SharedProfile::kSettingsChanged | summit::SharedProfile::kShieldsChanged))
@@ -5053,6 +5068,8 @@ private:
             return std::tuple { profile.lockPrivateWindowsMinutes, profile.closePrivateWindowsMinutes, end };
         });
         if (permissionsEnd) due = std::min(due, permissionsEnd);
+        // Locked spaces (#1377), by the system's time without input.
+        if (const int64 lock = LockUnusedSpaces()) due = std::min(due, std::max(lock, now + 5));
         // "This visit" answers end 10 s after their site's last tab closes.
         const std::pair<summit::SitePermissionService*, int> visits[] = {
             { fSitePermissions.get(), 0 }, { fPrivateSitePermissions.get(), 1 }, { fTorSitePermissions.get(), 2 } };
@@ -5071,6 +5088,20 @@ private:
         BMessage pulse(kForgettingPulse);
         fForgettingRunner = std::make_unique<BMessageRunner>(BMessenger(this), &pulse, bigtime_t(due - now) * 1000000, 1);
         fForgettingDue = due;
+    }
+    // When to look again, 0 without one that is unlocked.
+    int64 LockUnusedSpaces()
+    {
+        int64 next = 0;
+        fShared->Change([&](summit::Profile& profile) -> uint32 {
+            const int64 now = std::time(nullptr);
+            if (!summit::spacelock::NextLock(profile)) return 0;
+            summit::spacelock::Used(profile, now - idle_time() / 1000000);
+            const bool locked = summit::spacelock::LockUnused(profile, now);
+            next = summit::spacelock::NextLock(profile);
+            return locked ? summit::SharedProfile::kSettingsChanged : 0;
+        });
+        return next;
     }
     // Sync is serviced when its worker asks (Stores::wake, also when it
     // finishes) or its next automatic sync is due; every second only while

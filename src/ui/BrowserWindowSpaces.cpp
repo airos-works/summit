@@ -15,6 +15,7 @@
 #include "core/Profile.h"
 #include "core/Spaces.h"
 #include "core/TabHygiene.h"
+#include "core/SpaceLock.h"
 #include <Button.h>
 #include <LayoutBuilder.h>
 #include <MenuItem.h>
@@ -119,6 +120,7 @@ const SpaceEntry& BrowserWindow::ActiveSpace() const
 bool BrowserWindow::InStrip(const Tab& tab) const
 {
     if (tab.id == fSelected) return true;
+    if (!MayShow(tab)) return false;
     if (tab.hidden || tab.imported < 0) return false;
     if (!SpacesKept() || fSpaceList.size() < 2) return true;
     if (!tab.pinID.empty() && PinsOn()) return tab.space == kFavorites || tab.space == ActiveSpace().id;
@@ -153,12 +155,27 @@ void BrowserWindow::SelectSpace(const std::string& id)
 {
     if (!SpacesOn() || IsClosing()) return;
     const auto& entry = ResolveSpace(fSpaceList, id);
-    if (entry.id == fSpace) return;
+    const bool shut = SpaceShut(entry.id);
+    // A favorite that is on show makes way for the space's lock.
+    if (entry.id == fSpace && !(shut && fSelected)) return;
     fSpace = entry.id;
-    // Its tab selected last, else its first.
+    if (shut) {
+        fCoveredTab = 0;
+        RefreshSpacesMenu();
+        CoverLockedSpace();
+        SaveSession();
+        return;
+    }
+    ShowTabOfSpace();
+}
+
+// The tab of the window's space that was selected last, else its first.
+void BrowserWindow::ShowTabOfSpace()
+{
     const Tab* best = nullptr;
     for (const auto& tab : fTabs) {
         if (tab.hidden || tab.closeQueued || tab.closeRequested) continue;
+        if (!SpaceShut(fSpace) && !MayShow(tab)) continue;
         if (!tab.pinID.empty() && PinsOn() ? tab.space != kFavorites && tab.space != fSpace
             : !TabInSpace(fSpaceList, fSpace, tab.space, tab.pinned, tab.container)) continue;
         // Its own tabs before the pinned tiles it shares.
@@ -236,17 +253,22 @@ void BrowserWindow::DropInSpace(int64 id, const BMessage& message)
     }
 }
 
+std::string BrowserWindow::SpaceLabelText(const SpaceEntry& entry) const
+{
+    return entry.space.name + (fShutSpaces.contains(entry.id.empty() ? kDefaultSpaceID : entry.id) ? " (locked)" : "");
+}
+
 void BrowserWindow::UpdateSpaceFoot()
 {
     std::vector<SpaceLabel> labels;
     auto SpaceColor = [](const std::string& color) { return color.empty() ? rgb_color {0, 0, 0, 0} : TabGroupColor(color); };
     if (SpacesOn() && fSpaceList.size() > 1) {
         for (const auto& entry : fSpaceList)
-            labels.push_back({entry.id, entry.space.name, SpaceMark(entry.space), SpaceColor(entry.space.color), entry.id == fSpace, entry.space.theme});
+            labels.push_back({entry.id, SpaceLabelText(entry), SpaceMark(entry.space), SpaceColor(entry.space.color), entry.id == fSpace, entry.space.theme});
     } else if (SpacesOn()) {
         // One space: the foot only offers New Space.
         const auto& only = ActiveSpace();
-        labels.push_back({only.id, only.space.name, SpaceMark(only.space), SpaceColor(only.space.color), true, only.space.theme});
+        labels.push_back({only.id, SpaceLabelText(only), SpaceMark(only.space), SpaceColor(only.space.color), true, only.space.theme});
     }
     fTabStrip->SetSpaces(std::move(labels));
 #if SUMMIT_MODERN_WEBKIT
@@ -332,7 +354,7 @@ void BrowserWindow::FillSpaceMenu(BMenu* menu, const std::string& id)
     menu->AddSeparatorItem();
     menu->AddItem(action("Copy links", "copy-links"));
     auto* clear = action("Close unpinned tabs", "clear");
-    clear->SetEnabled(!TabsToClear(HygieneTabs(), entry.id).empty());
+    clear->SetEnabled(SpaceShut(entry.id) || !TabsToClear(HygieneTabs(), entry.id).empty());
     menu->AddItem(clear);
     if (PinsOn() && entry.id == ActiveSpace().id) {
         auto* back = new BMessage(kTabCommand);
@@ -341,6 +363,8 @@ void BrowserWindow::FillSpaceMenu(BMenu* menu, const std::string& id)
         pins->SetEnabled(!LeftPins().empty());
         menu->AddItem(pins);
     }
+    menu->AddSeparatorItem();
+    AddSpaceLockItems(menu, key);
     menu->AddSeparatorItem();
     auto* remove = action("Delete space", "delete");
     remove->SetEnabled(fSpaceList.size() > 1);
@@ -357,7 +381,7 @@ void BrowserWindow::FillMoveToSpaceMenu(BMenu* spaces, int64 id)
         auto* move = new BMessage(kMoveTabToSpace);
         move->AddInt64("id", id);
         move->AddString("space", entry.id.c_str());
-        spaces->AddItem(new BMenuItem((SpaceMark(entry.space) + "  " + entry.space.name).c_str(), move));
+        spaces->AddItem(new BMenuItem((SpaceMark(entry.space) + "  " + SpaceLabelText(entry)).c_str(), move));
     }
     if (spaces->CountItems()) spaces->AddSeparatorItem();
     auto* fresh = new BMessage(kMoveTabToSpace);
@@ -377,7 +401,7 @@ void BrowserWindow::ShowSpaceMenu(const BMessage& message)
         for (const auto& entry : fSpaceList) {
             auto* select = new BMessage(kSelectSpace);
             select->AddString("space", entry.id.c_str());
-            auto* item = new BMenuItem((SpaceMark(entry.space) + "  " + entry.space.name).c_str(), select);
+            auto* item = new BMenuItem((SpaceMark(entry.space) + "  " + SpaceLabelText(entry)).c_str(), select);
             item->SetMarked(entry.id == fSpace);
             menu->AddItem(item);
         }
@@ -399,7 +423,7 @@ void BrowserWindow::RefreshSpacesMenu()
     for (const auto& entry : fSpaceList) {
         auto* select = new BMessage(kSelectSpace);
         select->AddString("space", entry.id.c_str());
-        auto* item = new BMenuItem((SpaceMark(entry.space) + "  " + entry.space.name).c_str(), select);
+        auto* item = new BMenuItem((SpaceMark(entry.space) + "  " + SpaceLabelText(entry)).c_str(), select);
         item->SetMarked(entry.id == fSpace || (fSpaceList.size() == 1));
         fSpacesMenu->AddItem(item);
     }
@@ -420,6 +444,12 @@ void BrowserWindow::RefreshSpacesMenu()
     fSpacesMenu->AddItem(previousItem);
     fSpacesMenu->AddSeparatorItem();
     fSpacesMenu->AddItem(new BMenuItem("New space…", new BMessage(kNewSpace)));
+    auto* lock = new BMessage(kTabCommand);
+    lock->AddString("action", "lock-spaces");
+    auto* lockItem = new BMenuItem("Lock all spaces", lock);
+    lockItem->SetEnabled(fShutSpaces != fLockableSpaces);
+    fSpacesMenu->AddItem(lockItem);
+    AddGoneSpaceItems(fSpacesMenu);
     auto* current = new BMenu("Current space");
     FillSpaceMenu(current, fSpace);
     current->SetTargetForItems(this);
@@ -490,6 +520,7 @@ void BrowserWindow::SpaceMessage(BMessage* message)
         case kSpaceAction: {
             const std::string id = message->GetString("space", "");
             const std::string action = message->GetString("action", "");
+            if (SpaceLockAction(*message, id, action)) return;
             if (action == "edit") {
                 const auto& entry = ResolveSpace(fSpaceList, id);
                 if (entry.id.empty()) {
@@ -533,7 +564,11 @@ void BrowserWindow::SpaceMessage(BMessage* message)
                 } else if (action == "hours") changed = SetSpaceHours(profile.spaces, id, message->GetInt32("hours", -1));
                 else if (action == "earlier" || action == "later")
                     changed = MoveSpace(profile.spaces, id, action == "earlier" ? -1 : 1);
-                else if (action == "delete") changed = RemoveSpace(profile.spaces, profile.spaceContainers, id);
+                else if (action == "delete") {
+                    changed = RemoveSpace(profile.spaces, profile.spaceContainers, id);
+                    // Its tabs are the first space's now: nothing stays hidden.
+                    if (changed) spacelock::RemoveLock(profile, id);
+                }
                 return changed ? SharedProfile::kSettingsChanged : 0;
             });
             if (action == "delete" && fSpace == id) fSpace.clear();

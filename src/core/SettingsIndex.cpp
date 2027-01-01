@@ -78,7 +78,7 @@ const std::vector<Setting> kSettings {
     {"reader-look", "Reader appearance", "general", "reader mode, article, sepia, colors, font, text size, width, lines, theme", A | L, "", "", "", "", "appearance"},
     {"never-suggest", "Sites never suggested", "privacy", "address field, suggestions, hide site, autocomplete", A | L},
     {"page-watches", "Pages you hear about when they change", "general", "watched pages, watch page, notify, price, monitor, changes", L, "", "", "", "", "browsing"},
-    {"space-locks", "Lock spaces", "privacy", "locked space, password, hide space, screen lock, minutes without input", L},
+    {"space-locks", "Lock spaces", "privacy", "locked space, locked spaces, password, hide space, screen lock, lock when the screen saver starts, minutes without input", A | L},
     {"space-locks-screen", "Lock those spaces with the screen", "privacy", "locked space, screen lock, lock screen", L, "", "", "Also with the screen"},
     {"links-outside", "Open links from other applications in", "general", "external links, new window, private window, small window, mini window", L | W, "", "", "", "", "tabs"},
     {"mouse-gestures", "Mouse gestures", "shortcuts", "gestures, right button, draw, strokes, rocker, mouse buttons, back button, side buttons", All4,
