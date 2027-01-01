@@ -35,6 +35,9 @@ final class Tab: NSObject, ObservableObject, Identifiable {
     private(set) var postPage = false
     private var loadStart: SummitLoadStart = .page
     fileprivate var refusedResend = false
+    #if os(macOS) && DEBUG
+    var inspectLinkMenu: ((NSMenu) -> Void)?
+    #endif
     var use = TabUse()
     #if os(iOS)
     private(set) var pull: PullToReload?
@@ -256,6 +259,17 @@ final class Tab: NSObject, ObservableObject, Identifiable {
         }
         routed = false
         if let url = request.url, request.httpMethod == "GET", let destination = destination(url) {
+            #if os(macOS)
+            // A new small window has no committed store yet. Choose the
+            // destination before attaching the view or showing the window.
+            if browser?.smallWindow == true && address.isEmpty && existingView == nil {
+                space = destination.identifier
+                container = destination.container
+                routed = true
+                load(URLRequest(url: url))
+                return
+            }
+            #endif
             move(url, to: destination)
         } else {
             load(request)
@@ -725,6 +739,11 @@ extension Tab: WKUIDelegate {
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         guard action.targetFrame == nil else { return nil }
+        #if os(macOS)
+        if let browser, browser.smallWindow && !action.openLinkedTab {
+            return browser.openSmallWindow(configuration: configuration).active.view
+        }
+        #endif
         // Leave scripted windows, modified clicks and submissions alone.
         if action.ordinaryLink, action.sourceFrame.isMainFrame, let url = action.request.url,
            let next = browser?.core.navigation(url.absoluteString, from: address),

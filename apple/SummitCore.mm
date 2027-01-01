@@ -1841,6 +1841,8 @@ static memory::Budget DeviceBudget(const Profile& profile)
 + (double)pullSign:(double)distance { return PullSign(distance); }
 + (BOOL)pullReloads:(double)distance { return PullReloads(distance); }
 - (BOOL)newTabsNextToCurrent { return _profile.tabPreferences.newTabsNextToCurrent; }
+- (BOOL)smallWindowsAbove { return _profile.smallWindowsAbove; }
+- (void)setSmallWindowsAbove:(BOOL)value { _profile.smallWindowsAbove = value; [self save]; }
 - (void)setNewTabsNextToCurrent:(BOOL)value { _profile.tabPreferences.newTabsNextToCurrent = value; [self save]; }
 - (BOOL)returnToOpener { return _profile.tabPreferences.returnToOpener; }
 - (void)setReturnToOpener:(BOOL)value { _profile.tabPreferences.returnToOpener = value; [self save]; }

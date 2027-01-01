@@ -13,6 +13,19 @@
 - (NSInteger)_systemAudioCaptureState NS_SWIFT_NAME(summitSystemAudioCapture());
 @end
 
+// The bundled engine supplies _WKContextMenuElementInfo and its hit
+// test result. Describe just their selectors without linking the hosted
+// SDK checks to the engine's concrete classes.
+@protocol SummitLinkHit <NSObject>
+@property(nonatomic, readonly, nullable) NSURL *absoluteLinkURL;
+@property(nonatomic, readonly, nullable) NSString *linkLabel;
+@end
+
+@protocol SummitMenuElement <NSObject>
+@property(nonatomic, readonly) BOOL allowsFollowingLink;
+@property(nonatomic, readonly, nonnull) id<SummitLinkHit> hitTestResult;
+@end
+
 // Implemented by the matching Summit build of WebKit.
 @interface WKPreferences (Summit)
 - (void)summitApplyPreferences;

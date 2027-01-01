@@ -246,7 +246,7 @@ private struct Chrome: View {
         VStack(spacing: 0) {
             #if os(macOS)
             if browser.focusMode && !showTop { Color.secondary.opacity(0.35).frame(height: 3) }
-            if showTop && !browser.verticalTabs { strip }
+            if showTop && !browser.smallWindow && !browser.verticalTabs { strip }
             #endif
             if showTop && !sidebarAddress {
                 HStack(spacing: 10) {
@@ -263,7 +263,7 @@ private struct Chrome: View {
                 .background(tab.hidden ? Color.indigo.opacity(0.16) : .clear)
             }
             #if os(macOS)
-            if showTop && !browser.verticalTabs && browser.barVisible {
+            if showTop && !browser.smallWindow && !browser.verticalTabs && browser.barVisible {
                 BookmarkBar(browser: browser)
             }
             #endif
@@ -381,7 +381,9 @@ private struct Chrome: View {
 
     @ViewBuilder private var controls: some View {
         #if os(macOS)
-        tool(browser.verticalTabs ? "Use Horizontal Tabs" : "Use Vertical Tabs", "sidebar.leading") { browser.verticalTabs.toggle() }
+        if !browser.smallWindow {
+            tool(browser.verticalTabs ? "Use Horizontal Tabs" : "Use Vertical Tabs", "sidebar.leading") { browser.verticalTabs.toggle() }
+        }
         #endif
         tool("Back", "chevron.left") { tab.backOrForward(false) }.disabled(!tab.back).contextMenu { historyMenu(true) }
         if compact { Spacer(minLength: 0) }
@@ -395,9 +397,17 @@ private struct Chrome: View {
             Spacer(minLength: 0)
         }
         #else
-        tool("New Tab", "plus") { browser.newBlankTab(hidden: tab.hidden) }
+        if browser.smallWindow {
+            tool("Open in Main Window", "arrow.up.forward.app") { browser.smallWindowCommand() }
+            tool(browser.keptAbove ? "Stop Keeping Above Other Windows" : "Keep Above Other Windows",
+                 browser.keptAbove ? "pin.fill" : "pin") { browser.keptAbove.toggle() }
+        } else {
+            tool("New Tab", "plus") { browser.newBlankTab(hidden: tab.hidden) }
+        }
         #endif
-        tool("Tabs (\(browser.visibleTabs.count))", "square.on.square") { browser.panel = .tabs }
+        if !browser.smallWindow {
+            tool("Tabs (\(browser.visibleTabs.count))", "square.on.square") { browser.panel = .tabs }
+        }
     }
 
     private var addressBar: some View {
@@ -451,12 +461,17 @@ private struct Chrome: View {
     private var addressCommands: [SummitCommand] {
         #if os(macOS)
         guard !text.isEmpty else { return [] }
-        var available = ["vertical-tabs", "rename-tab", "tab-icon", "tidy-tabs", "new-tab",
+        var available = ["new-tab", "new-small-window", "clear-history",
                          "reload", "reader", "find", "show-bookmarks", "show-history", "downloads",
                          "show-reading-list", "media-controls", "zoom-in", "zoom-out", "actual-size"]
         available += ["preferences", "new-window", "new-private-window", "close-tab", "focus-address", "scroll-top", "scroll-bottom"]
-        available += ["compact-mode", "focus-mode", "bookmarks-bar", "clear-history"]
+        if !browser.smallWindow {
+            available += ["vertical-tabs", "rename-tab", "tab-icon", "tidy-tabs", "compact-mode", "focus-mode", "bookmarks-bar"]
+            if !browser.peers(for: tab).isEmpty { available.append("merge-windows") }
+            if browser.core.spaces.count > 1 { available += ["next-space", "previous-space"] }
+        }
         if let page = tab.page, !SummitCore.isSyncAuthorization(page.address) {
+            if !browser.smallWindow { available.append("small-window") }
             if !tab.loading && tab.failure == nil { available += ["find-selection", "jump-to-selection", "find-replace"] }
             if tab.canExport { available += ["save-page", "save-pdf"] }
             if tab.canExport && browser.captureMode == nil { available += ["capture-visible", "capture-page", "capture-area"] }
@@ -465,10 +480,8 @@ private struct Chrome: View {
             if !core.bookmarked(page.address) { available.append("bookmark") }
             if !tab.reader && !tab.loading && tab.failure == nil { available.append("copy-highlight-link") }
         }
-        if !browser.peers(for: tab).isEmpty { available.append("merge-windows") }
         if tab.back { available.append("back") }
         if tab.forward { available.append("forward") }
-        if browser.core.spaces.count > 1 { available += ["next-space", "previous-space"] }
         if browser.matching(tab).count > 1 { available += ["split-view", "next-tab", "previous-tab"] }
         if !browser.paneTabs.isEmpty { available += ["next-pane", "previous-pane"] }
         if !browser.layout.undoName.isEmpty { available.append("undo-tabs") }
@@ -493,6 +506,8 @@ private struct Chrome: View {
         #if os(macOS)
         case "new-window", "new-private-window":
             browser.requestWindow?(WindowRequest(hidden: command.identifier == "new-private-window"))
+        case "new-small-window": browser.openSmallWindow()
+        case "small-window": browser.smallWindowCommand()
         case "preferences": browser.panel = .settings
         case "bookmarks-bar": browser.barVisible.toggle()
         case "compact-mode": browser.compactMode.toggle()
@@ -686,7 +701,9 @@ private struct Chrome: View {
             if #available(macOS 15.4, iOS 18.4, *), !tab.hidden {
                 ExtensionActions(extensions: browser.extensions, tab: tab)
             }
-            ForEach(Panel.allCases.filter { $0 != .tabs && (!tab.hidden || ($0 != .sync && $0 != .savedDetails)) }) { panel in
+            ForEach(Panel.allCases.filter {
+                $0 != .tabs && (!browser.smallWindow || $0 != .spaces) && (!tab.hidden || ($0 != .sync && $0 != .savedDetails))
+            }) { panel in
                 Button(panel.rawValue, systemImage: panel.icon) { browser.panel = panel }
             }
             Divider()
@@ -1284,6 +1301,7 @@ private struct LibraryPanel: View {
                 Toggle("Show tab cards when holding Control-Tab", isOn: preference(\.switcherCards))
                 Toggle("Cycle through recently used tabs with Control-Tab", isOn: preference(\.recentTabOrder))
                 Toggle("Open new tabs next to the current tab", isOn: preference(\.newTabsNextToCurrent))
+                Toggle("Keep small windows above other windows", isOn: preference(\.smallWindowsAbove))
                 Toggle("Return to the opening tab on close", isOn: preference(\.returnToOpener))
                 Picker("Switch to an open page", selection: preference(\.switchToOpen)) {
                     Text("Off").tag("off")
@@ -1360,6 +1378,17 @@ struct BrowserCommands: Commands {
             Button("New Window") { openWindow(id: "browser", value: WindowRequest()) }.keyboardShortcut("n")
             Button("New Private Window") { openWindow(id: "browser", value: WindowRequest(hidden: true)) }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
+            if let browser, browser.smallWindow {
+                Button("Open in Main Window") { browser.smallWindowCommand() }
+                    .keyboardShortcut("n", modifiers: [.command, .option])
+            } else {
+                Button("New Small Window") {
+                    if let browser { browser.openSmallWindow() }
+                    else { openWindow(id: "browser", value: WindowRequest(small: true, focusAddress: true)) }
+                }.keyboardShortcut("n", modifiers: [.command, .option])
+                Button("Open in Small Window") { browser?.smallWindowCommand() }
+                    .disabled(browser == nil)
+            }
             #endif
             Button("New Tab") { browser?.newBlankTab() }.keyboardShortcut("t")
             #if os(macOS)
@@ -1373,7 +1402,9 @@ struct BrowserCommands: Commands {
         }
         #if os(macOS)
         CommandGroup(after: .sidebar) {
-            if let browser {
+            if let browser, browser.smallWindow {
+                Toggle("Keep Above Other Windows", isOn: Binding(get: { browser.keptAbove }, set: { browser.keptAbove = $0 }))
+            } else if let browser {
                 Toggle("Vertical Tabs", isOn: Binding(get: { browser.verticalTabs }, set: { browser.verticalTabs = $0 }))
                     .keyboardShortcut("v", modifiers: [.command, .option])
                 Button(browser.core.verticalTabsCollapsed ? "Expand Sidebar" : "Collapse Sidebar") {
@@ -1388,7 +1419,7 @@ struct BrowserCommands: Commands {
             }
         }
         CommandMenu("Tabs") {
-            if let browser {
+            if let browser, !browser.smallWindow {
                 Button("Manage Tabs…") { browser.panel = .tabs }
                 Button("Show Tab Details") { browser.cards.show(browser.active) }
                 TabBatchMenu(browser: browser, tab: browser.active)
@@ -1410,7 +1441,7 @@ struct BrowserCommands: Commands {
             }
         }
         CommandGroup(after: .windowArrangement) {
-            if let browser {
+            if let browser, !browser.smallWindow {
                 MoveTabActions(browser: browser, tab: browser.active)
                 Button("Merge All Windows") { browser.mergeWindows() }
                     .disabled(browser.peers(for: browser.active).isEmpty)

@@ -65,6 +65,27 @@ struct WindowRequest: Codable, Hashable {
     var id = UUID()
     var tab: UUID?
     var hidden = false
+    var small = false
+    var focusAddress = false
+
+    #if os(macOS)
+    // WebKit needs the configured child view synchronously, before
+    // SwiftUI attaches the window. Keep it out of the Codable request.
+    @MainActor private static var pending = [UUID: Browser]()
+
+    @MainActor func stage(_ browser: Browser) {
+        Self.pending[id] = browser
+        Task { @MainActor [id] in
+            try? await Task.sleep(for: .seconds(30))
+            Self.pending.removeValue(forKey: id)?.detach()
+        }
+    }
+
+    @MainActor static func browser(for request: WindowRequest?) -> Browser {
+        if let request, let browser = pending.removeValue(forKey: request.id) { return browser }
+        return Browser(restore: request == nil, hidden: request?.hidden ?? false, small: request?.small ?? false)
+    }
+    #endif
 }
 
 private struct BrowserScene: View {
@@ -72,7 +93,11 @@ private struct BrowserScene: View {
     @StateObject private var browser: Browser
     init(request: WindowRequest? = nil) {
         self.request = request
-        _browser = StateObject(wrappedValue: Browser(restore: request == nil, hidden: request?.hidden ?? false))
+        #if os(macOS)
+        _browser = StateObject(wrappedValue: WindowRequest.browser(for: request))
+        #else
+        _browser = StateObject(wrappedValue: Browser(restore: true, hidden: false))
+        #endif
     }
     @Environment(\.scenePhase) private var phase
     @Environment(\.openWindow) private var openWindow
@@ -80,12 +105,16 @@ private struct BrowserScene: View {
         BrowserView(browser: browser)
             .focusedSceneObject(browser)
             #if os(macOS)
-            .frame(minWidth: 690, minHeight: 430)
+            .frame(minWidth: browser.smallWindow ? 480 : 690, minHeight: browser.smallWindow ? 300 : 430)
             .background(WindowAnchor(browser: browser, request: request).frame(width: 0, height: 0))
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
+                if browser.smallWindow { browser.applyWindowLevel() }
                 if let window = note.object as? NSWindow, window === browser.nativeWindow {
                     browser.objectWillChange.send()
                 }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+                if browser.smallWindow { browser.applyWindowLevel() }
             }
             .onAppear {
                 browser.requestWindow = { [openWindow] request in openWindow(id: "browser", value: request) }

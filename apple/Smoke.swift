@@ -535,6 +535,208 @@ extension Browser {
         print("Page capture verified PNG, visible and offscreen colors, dragged area, cancellation and scroll restoration")
     }
 
+    private func linkMenu(in web: WKWebView) async throws -> [NSMenuItem] {
+        guard let window = web.window else { throw CocoaError(.fileReadUnknown) }
+        window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(web)
+        // Wait for the frame tree and any new split to be presented
+        // before using view coordinates for the next mouse event.
+        try await Task.sleep(for: .milliseconds(350))
+        guard let tab = web.uiDelegate as? Tab else { throw CocoaError(.fileReadUnknown) }
+        var items: [NSMenuItem]?
+        tab.inspectLinkMenu = { items = $0.items }
+        defer { tab.inspectLinkMenu = nil }
+        let point = web.convert(CGPoint(x: web.bounds.midX, y: web.bounds.midY), to: nil)
+        for type in [NSEvent.EventType.rightMouseDown, .rightMouseUp] {
+            guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: type == .rightMouseDown ? 1 : 0)
+                else { throw CocoaError(.fileReadUnknown) }
+            if type == .rightMouseDown { web.rightMouseDown(with: event) }
+            else { web.rightMouseUp(with: event) }
+            try await Task.sleep(for: .milliseconds(120))
+        }
+        for _ in 0..<100 {
+            if let items { return items }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        print("No native context menu for the test link", web.bounds, web.title ?? "", window.isKeyWindow)
+        throw CocoaError(.fileReadUnknown)
+    }
+
+    private func checkSmallWindows(port: UInt16) async throws {
+        func failure(_ line: Int = #line) -> CocoaError {
+            print("Unexpected small window state at line", line)
+            return CocoaError(.fileReadUnknown)
+        }
+        func wait(_ label: String, _ condition: () -> Bool) async throws {
+            for _ in 0..<240 {
+                if condition() { return }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            print("Small window timeout at " + label)
+            throw failure()
+        }
+        func address(_ index: Int) -> URL { URL(string: "http://127.0.0.1:\(port)/tile/\(index)")! }
+        let start = active!
+        let prior = core.smallWindowsAbove
+        defer { core.smallWindowsAbove = prior }
+        core.smallWindowsAbove = true
+        let small = openSmallWindow()
+        let page = small.active!
+        try await wait("window attachment") { small.nativeWindow != nil }
+        guard let window = small.nativeWindow else { throw failure() }
+        small.bringForward()
+        try await wait("empty address field") {
+            (window.firstResponder as? NSTextView)?.isFieldEditor == true
+        }
+        guard small.keptAbove, window.level == .floating,
+              window.collectionBehavior.contains(.canJoinAllSpaces), !small.verticalTabs, !small.autoHide,
+              small.tabs == [page], !peers(for: start).contains(small) else {
+            print("Small window", small.keptAbove, window.level.rawValue, window.collectionBehavior.rawValue,
+                  window.isKeyWindow, NSApp.isActive, small.verticalTabs, small.autoHide)
+            throw failure()
+        }
+        small.keptAbove = false
+        guard window.level == .normal, !window.collectionBehavior.contains(.canJoinAllSpaces),
+              core.smallWindowsAbove else { throw failure() }
+        core.smallWindowsAbove = false
+        small.submitAddress(address(1).absoluteString)
+        let web = page.view
+        try await wait("first page") { web.window === window && web.title == "Page 1" && !web.isLoading }
+        small.save()
+        mergeWindows()
+        guard core.windows.isEmpty, small.tabs == [page], tabs == [start], small.nativeWindow === window,
+              !transfer([start], to: small) else { throw failure() }
+        small.openExternal(address(2))
+        try await wait("external link") { self.active.existingView?.title == "Page 2" }
+        guard small.active === page, tabs.count == 2 else { throw failure() }
+        close(active)
+        small.bringForward()
+        _ = try await web.evaluateJavaScript("""
+            document.body.innerHTML = '<a target="_blank" href="/tile/3" style="position:fixed;inset:0">Child</a>';
+            true
+            """)
+        try await clickLink(in: web)
+        let windows = BrowserProfile.shared
+        try await wait("new small browsing context") {
+            windows.browsers.contains { $0.smallWindow && $0 !== small && $0.nativeWindow != nil
+                && $0.active.existingView?.title == "Page 3" }
+        }
+        guard let child = windows.browsers.first(where: { $0.smallWindow && $0 !== small }),
+              child.tabs.count == 1, !child.keptAbove, core.windows.isEmpty, tabs == [start] else {
+            throw failure()
+        }
+        child.close(child.active)
+        try await wait("child close") { child.nativeWindow == nil }
+        small.bringForward()
+        page.open(address(4).absoluteString)
+        try await wait("back history") { web.title == "Page 4" && web.canGoBack && !web.isLoading }
+        _ = try await web.evaluateJavaScript("document.body.dataset.unsaved = 'small draft'")
+        let document = page.document
+        small.smallWindowCommand()
+        try await wait("move to main") { small.nativeWindow == nil && web.window === self.nativeWindow }
+        guard active === page, page.document == document, page.existingView === web, core.windows.count == 1,
+              try await web.evaluateJavaScript("document.body.dataset.unsaved") as? String == "small draft",
+              web.goBack() != nil else { throw CocoaError(.fileReadCorruptFile) }
+        try await wait("Back after moving") { web.title == "Page 1" && !web.isLoading }
+        close(page)
+        let leader = newTab()
+        leader.open(address(1).absoluteString)
+        let host = leader.view
+        try await wait("context menu page") { host.window != nil && host.title == "Page 1" && !host.isLoading }
+        _ = try await host.evaluateJavaScript("""
+            const frame = document.createElement('iframe');
+            frame.style = 'position:fixed;inset:0;width:100%;height:100%;border:0';
+            frame.srcdoc = '<a href="/tile/2" style="position:fixed;inset:0">First link</a>';
+            document.body.replaceChildren(frame);
+            true
+            """)
+        for _ in 0..<60 {
+            if try await host.evaluateJavaScript("!!document.querySelector('iframe').contentDocument.links.length") as? Bool == true { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        func invoke(_ title: String, in items: [NSMenuItem]) throws {
+            guard let item = items.first(where: { $0.title == title }), item.isEnabled,
+                  let action = item.action, item.target != nil,
+                  NSApp.sendAction(action, to: item.target, from: item) else {
+                print("Missing link action", title, items.map(\.title))
+                throw failure()
+            }
+        }
+        print("Testing framed link menu")
+        let first = try await linkMenu(in: host)
+        guard first.filter({ $0.title == "Open Link in New Window" }).count == 1,
+              first.contains(where: { $0.title == "Copy Link" }) else {
+            print("Native menu conflict", first.map(\.title))
+            throw failure()
+        }
+        try invoke("Open Link in Tiled Follower Tab", in: first)
+        try await wait("new follower") { self.follower(of: leader)?.existingView?.title == "Page 2" }
+        guard let target = follower(of: leader), active === leader, paneTabs.count == 2 else {
+            throw failure()
+        }
+        _ = try await host.evaluateJavaScript("document.querySelector('iframe').contentDocument.links[0].href = '/tile/3'")
+        print("Testing follower menu")
+        let second = try await linkMenu(in: host)
+        try invoke("Open Link in Follower Tile", in: second)
+        try await wait("reuse follower") { target.existingView?.title == "Page 3" }
+        leader.open(address(4).absoluteString)
+        try await wait("menu invalidation") { host.title == "Page 4" && !host.isLoading }
+        try invoke("Open Link in New Tab", in: second)
+        guard active === leader, tabs.count == 3, follower(of: leader) === target else {
+            throw failure()
+        }
+        close(target)
+        close(leader)
+        print("Native link menu verified frame target, follower creation and reuse, and stale action rejection")
+        let origin = newTab(hidden: true)
+        let secret = openSmallWindow(url: address(1))
+        let privatePage = secret.active!
+        let privateWeb = privatePage.view
+        try await wait("private window") { privateWeb.window != nil && privateWeb.title == "Page 1" && !privateWeb.isLoading }
+        _ = try await privateWeb.evaluateJavaScript("""
+            document.body.innerHTML = '<a href="/tile/2" style="position:fixed;inset:0">Open in main</a>';
+            true
+            """)
+        try await clickLink(in: privateWeb, modifiers: .command)
+        try await wait("private background link") { self.tabs.last?.existingView?.title == "Page 2" }
+        guard active === origin, tabs.count == 3, let linked = tabs.last, linked.hidden,
+              linked.view.configuration.websiteDataStore === privateWeb.configuration.websiteDataStore,
+              secret.tabs == [privatePage], privatePage.hidden, core.windows.isEmpty else {
+            throw CocoaError(.fileReadNoPermission)
+        }
+        close(linked)
+        print("Testing private link menu")
+        let commands = try await linkMenu(in: privateWeb)
+        guard commands.contains(where: { $0.title == "Open Link in Small Window" }),
+              commands.contains(where: { $0.title == "Open Link in New Private Window" }),
+              !commands.contains(where: { $0.title == "Open Link in New Window" || $0.title == "Open Link in Tiled Tab" }) else {
+            print("Missing small-window commands in", commands.map(\.title))
+            throw failure()
+        }
+        try invoke("Open Link in New Tab", in: commands)
+        try await wait("private context link") { self.tabs.last?.existingView?.title == "Page 2" }
+        guard active === origin, tabs.count == 3, let contextTab = tabs.last, contextTab.hidden,
+              contextTab.view.configuration.websiteDataStore === privateWeb.configuration.websiteDataStore else {
+            throw CocoaError(.fileReadNoPermission)
+        }
+        close(contextTab)
+        close(origin)
+        guard !active.hidden, !secret.transfer([privatePage], to: self) else { throw CocoaError(.fileReadNoPermission) }
+        secret.smallWindowCommand()
+        try await wait("new private main") {
+            secret.nativeWindow == nil && privatePage.browser?.nativeWindow != nil &&
+                privateWeb.window === privatePage.browser?.nativeWindow
+        }
+        guard let main = privatePage.browser, main.privateWindow, !main.smallWindow, main.tabs == [privatePage],
+              tabs == [start], core.windows.isEmpty else { throw CocoaError(.fileReadNoPermission) }
+        main.nativeWindow?.close()
+        try await wait("private main close") { main.nativeWindow == nil }
+        bringForward()
+        print("Small windows verified focus, pin, session exclusion, new contexts, live move, history and private routing")
+    }
+
     private func checkWindowTransfers(port: UInt16) async throws {
         func waitFor(_ label: String, _ condition: () -> Bool) async throws {
             for _ in 0..<300 {
@@ -1474,6 +1676,10 @@ extension Browser {
         second.view.configuration.preferences.isFraudulentWebsiteWarningEnabled = false
         #endif
         guard await load("check", in: second, expecting: "Present") else { return false }
+        #if os(iOS)
+        guard Self.downloadTooLarge(1025, available: 1024), !Self.downloadTooLarge(1024, available: 1024),
+              !Self.downloadTooLarge(-1, available: 0), !Self.downloadTooLarge(1025, available: nil) else { return false }
+        #endif
         // The navigation must become a download even for displayable HTML.
         let attachment = URL(string: "http://127.0.0.1:\(port)/download")!
         second.load(URLRequest(url: attachment))
@@ -1805,6 +2011,7 @@ extension Browser {
             try await checkTabLayouts(port: port)
             #if os(macOS)
             try await checkWindowTransfers(port: port)
+            try await checkSmallWindows(port: port)
             #endif
         }
         catch {

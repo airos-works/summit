@@ -42,6 +42,8 @@ int main()
             core.switcherCards = NO;
             core.recentTabOrder = YES;
             CHECK(!core.newTabsNextToCurrent && !core.returnToOpener);
+            CHECK(!core.smallWindowsAbove);
+            core.smallWindowsAbove = YES;
             CHECK([core.switchToOpen isEqual:@"off"]);
             core.switchToOpen = @"unknown";
             CHECK([core.switchToOpen isEqual:@"off"]);
@@ -126,6 +128,10 @@ int main()
             CHECK(commands.count == 1 && [commands[0].identifier isEqual:@"split-view"]);
             CHECK(![core commands:@"next pane" available:@[] page:YES privateMode:NO].count);
             CHECK([layout tile:ids arrangement:@"grid"]);
+            [layout follow:ids[0].longLongValue withPage:ids[3].longLongValue];
+            [layout follow:ids[0].longLongValue withPage:ids[0].longLongValue];
+            [layout follow:ids[0].longLongValue withPage:0];
+            CHECK([layout follower:ids[0].longLongValue] == ids[3].longLongValue);
             [layout follow:ids[1].longLongValue];
             [layout resize:ids[0].longLongValue splitter:-1 position:260 size:CGSizeMake(1000, 750)];
             [core saveWindows:@[snapshot, secondWindow]];
@@ -136,6 +142,7 @@ int main()
             CHECK(!core.pullToReload);
             CHECK(!core.hoverCards && !core.switcherCards && core.recentTabOrder);
             CHECK(core.newTabsNextToCurrent && core.returnToOpener);
+            CHECK(core.smallWindowsAbove);
             CHECK([core.switchToOpen isEqual:@"all"]);
             CHECK(core.verticalTabs && core.verticalTabsCollapsed && core.verticalTabsWidth == 228);
             auto restored = core.windows.firstObject;

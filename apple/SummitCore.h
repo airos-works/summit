@@ -281,6 +281,7 @@ typedef NS_ENUM(NSInteger, SummitEditAction) {
 + (uint64_t)footprint:(int32_t)process;
 #endif
 @property(nonatomic) BOOL newTabsNextToCurrent;
+@property(nonatomic) BOOL smallWindowsAbove;
 @property(nonatomic) BOOL returnToOpener;
 @property(nonatomic, copy) NSString *switchToOpen;
 @property(nonatomic) BOOL hoverCards;

@@ -73,7 +73,7 @@ final class BrowserProfile {
             browser.newTab().load(URLRequest(url: url))
             authorizing = nil
         }
-        if let browser = browsers.first(where: { $0.active != nil && !$0.active.hidden }) {
+        if let browser = browsers.first(where: { !$0.smallWindow && $0.active != nil && !$0.active.hidden }) {
             let notice = core.openArrivals { page in
                 page.space = browser.active.space
                 let tab = Tab(browser, hidden: false, restored: page)
@@ -108,7 +108,7 @@ final class BrowserProfile {
     }
 
     func save() {
-        core.saveWindows(browsers.map { $0.snapshot } + pending)
+        core.saveWindows(browsers.filter { !$0.smallWindow }.map { $0.snapshot } + pending)
     }
 
     func detach(_ browser: Browser) {
@@ -221,7 +221,7 @@ final class Browser: NSObject, ObservableObject {
     @Published var compactMode = false {
         didSet {
             guard active != nil, oldValue != compactMode else { return }
-            if !privateWindow { core.compactMode = compactMode }
+            if !privateWindow && !smallWindow { core.compactMode = compactMode }
             resetChrome()
             save()
         }
@@ -400,7 +400,7 @@ final class Browser: NSObject, ObservableObject {
     }
     @Published var closingGroup: SummitTabRow?
     var verticalTabs: Bool {
-        get { core.verticalTabs }
+        get { !smallWindow && core.verticalTabs }
         set {
             core.verticalTabs = newValue
             for window in profile.browsers { window.objectWillChange.send() }
@@ -634,14 +634,22 @@ final class Browser: NSObject, ObservableObject {
     @Published var paused: [Paused] = []
 
     let privateWindow: Bool
+    let smallWindow: Bool
+    #if os(macOS)
+    @Published var keptAbove = false {
+        didSet { applyWindowLevel() }
+    }
+    #endif
 
-    init(restore: Bool, hidden: Bool) {
+    init(restore: Bool, hidden: Bool, small: Bool = false, configuration: WKWebViewConfiguration? = nil) {
         privateWindow = hidden
+        smallWindow = small
         super.init()
         if !core.warning.isEmpty { notice = core.warning }
-        let session = profile.attach(self, restore: restore && !hidden)
+        let session = profile.attach(self, restore: restore && !hidden && !small)
         #if os(macOS)
-        compactMode = session?.compact ?? core.compactMode
+        compactMode = !small && (session?.compact ?? core.compactMode)
+        keptAbove = small && core.smallWindowsAbove
         focusMode = session?.focus ?? false
         #endif
         savedDownloads = core.downloadNames().compactMap { name in
@@ -658,7 +666,7 @@ final class Browser: NSObject, ObservableObject {
             }
             layout = session.layout
         }
-        if tabs.isEmpty { tabs.append(Tab(self, hidden: hidden)) }
+        if tabs.isEmpty { tabs.append(Tab(self, hidden: hidden, configuration: configuration)) }
         let selected = Int(session?.selected ?? 0)
         active = tabs.indices.contains(selected) ? tabs[selected] : tabs[0]
         if session != nil && layout.order.count == tabs.count {
@@ -749,6 +757,17 @@ final class Browser: NSObject, ObservableObject {
 
     func openExternal(_ url: URL) {
         guard url.isWeb else { return }
+        #if os(macOS)
+        if smallWindow {
+            if let main = mainWindow(hidden: false) {
+                main.openExternal(url)
+                main.bringForward()
+            } else {
+                launchWindow(small: false, hidden: false).active.load(URLRequest(url: url))
+            }
+            return
+        }
+        #endif
         if !goToOpenTab(url, container: activeSpace.container) {
             newTab().load(URLRequest(url: url))
         }
@@ -758,7 +777,7 @@ final class Browser: NSObject, ObservableObject {
     // the user following a link can bring a different window forward.
     func goToOpenTab(_ url: URL, container: UInt32, from source: Tab? = nil) -> Bool {
         let scope = core.switchToOpen
-        guard scope != "off", !privateWindow, !active.hidden, url.isWeb,
+        guard scope != "off", !smallWindow, !privateWindow, !active.hidden, url.isWeb,
               source == nil || (source === active && source?.hidden == false),
               !SummitCore.isSyncAuthorization(url.absoluteString),
               core.route(url.absoluteString, current: container, privateMode: false, routed: false, form: false) == 0
@@ -795,6 +814,7 @@ final class Browser: NSObject, ObservableObject {
 
     func newBlankTab(hidden: Bool = false) {
         #if os(macOS)
+        if smallWindow { newTab(hidden: hidden); return }
         let opener = active!
         let tab = newTab(hidden: hidden, after: core.newTabsNextToCurrent ? opener : nil)
         if opener.hidden == tab.hidden { layout.opened(tab.number, from: opener.number) }
@@ -806,6 +826,9 @@ final class Browser: NSObject, ObservableObject {
     #if os(macOS)
     func linkedTab(from opener: Tab, url: URL?, background: Bool,
                    configuration: WKWebViewConfiguration? = nil) -> Tab {
+        if smallWindow {
+            return newTab(hidden: opener.hidden, configuration: configuration, source: opener, background: background)
+        }
         // Keep a run of background links in click order. A reference also
         // survives insertions or removals earlier in the same strip.
         var anchor = opener
@@ -830,9 +853,25 @@ final class Browser: NSObject, ObservableObject {
                 in space: SummitSpace? = nil, source: Tab? = nil, reopening page: SummitPage? = nil,
                 background: Bool = false, after anchor: Tab? = nil) -> Tab {
         let hidden = privateWindow || hidden
+        func configure(_ tab: Tab) {
+            tab.space = page.map { core.resolvedSpace($0.space) } ?? source?.space ?? space?.identifier ?? active.space
+            tab.container = hidden ? 0 : page?.container ?? source?.container ?? space?.container ?? activeSpace.container
+        }
+        #if os(macOS)
+        if smallWindow {
+            if let main = mainWindow(hidden: hidden) {
+                let incoming = main.newTab(hidden: hidden, configuration: configuration, in: space,
+                                           source: source, reopening: page, background: background)
+                if !background { main.bringForward() }
+                return incoming
+            }
+            let main = launchWindow(small: false, hidden: hidden, configuration: configuration)
+            configure(main.active)
+            return main.active
+        }
+        #endif
         let tab = Tab(self, hidden: hidden, configuration: configuration)
-        tab.space = page.map { core.resolvedSpace($0.space) } ?? source?.space ?? space?.identifier ?? active.space
-        tab.container = hidden ? 0 : page?.container ?? source?.container ?? space?.container ?? activeSpace.container
+        configure(tab)
         if let anchor, let index = tabs.firstIndex(of: anchor) {
             let panes = Set(layout.tiles(anchor.number).map(\.int64Value))
             var next = index + 1
@@ -906,6 +945,12 @@ final class Browser: NSObject, ObservableObject {
 
     func close(_ tab: Tab, saveAfter: Bool = true) {
         guard let index = tabs.firstIndex(where: { $0 === tab }) else { return }
+        #if os(macOS)
+        if smallWindow {
+            nativeWindow?.close()
+            return
+        }
+        #endif
         if recentClose != nil { recentClose = nil }
         if !tab.hidden, let page = tab.page, !SummitCore.isSyncAuthorization(page.address) {
             closed = Array(([page] + closed).prefix(20))
@@ -1186,11 +1231,26 @@ extension Browser: WKDownloadDelegate {
         download.delegate = self
     }
 
+    #if os(iOS)
+    static func downloadTooLarge(_ size: Int64, available: Int64?) -> Bool {
+        guard size > 0, let available, available >= 0 else { return false }
+        return size > available
+    }
+    #endif
+
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
                   suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
         let directory = Self.downloadDirectory
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            #if os(iOS)
+            // Include purgeable space. An unknown length or unavailable
+            // volume estimate should never prevent a download.
+            let capacity = try? directory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+            if Self.downloadTooLarge(response.expectedContentLength, available: capacity?.volumeAvailableCapacityForImportantUsage) {
+                throw CocoaError(.fileWriteOutOfSpace)
+            }
+            #endif
             let filename = (suggestedFilename as NSString).lastPathComponent
             guard !filename.isEmpty, !filename.hasPrefix("."), !filename.contains(":"),
                   !filename.contains("\\"), !filename.contains("\0") else { throw CocoaError(.fileWriteInvalidFileName) }
@@ -1282,11 +1342,13 @@ extension Browser {
     // browsing mode participates in a move or merge.
     func peers(for tab: Tab) -> [Browser] {
         profile.browsers.filter {
-            $0 !== self && $0.nativeWindow != nil && $0.active?.hidden == tab.hidden && !$0.tabs.isEmpty
+            $0 !== self && !$0.smallWindow && $0.nativeWindow != nil && $0.active?.hidden == tab.hidden && !$0.tabs.isEmpty
         }
     }
 
     func windowReady(_ request: WindowRequest?) {
+        if smallWindow { positionSmallWindow() }
+        if request?.focusAddress == true && active.address.isEmpty && active.existingView == nil { focusAddress = true }
         if let dragID = request?.tab, tabs.count == 1, active.existingView == nil, active.address.isEmpty,
            let source = profile.browsers.first(where: { $0 !== self && $0.tabs.contains { $0.dragID == dragID } }),
            let page = source.tabs.first(where: { $0.dragID == dragID }) {
@@ -1308,6 +1370,7 @@ extension Browser {
     }
 
     func mergeWindows() {
+        guard !smallWindow else { return }
         for other in peers(for: active) {
             let pages = other.tabs.filter { $0.hidden == active.hidden }
             if !other.transfer(pages, to: self, merging: true) {

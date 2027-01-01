@@ -123,14 +123,51 @@ video in full screen. Check that ordinary scrolling and pinch zoom still
 work. The simulator smoke test calls the release handler on a real page.
 It does not simulate the finger movement.
 
-After Apple Developer enrollment, open
-`build-apple/iphoneos-arm64/Summit.xcodeproj` in Xcode, choose the
-`SummitBrowser` scheme and select a team in Signing & Capabilities.
-Confirm the bundle identifier (`works.airos.summit`) belongs to the team
-before provisioning. Build from Xcode for a connected device. The scripts
-disable signing only for command-line builds. For distribution choose a
-generic iOS device in Xcode, increment the build number and make a new
-signed archive with **Product → Archive**. No workflow uploads to TestFlight.
+### Signing and TestFlight for iPhone and iPad
+
+CI builds an unsigned archive. Keep signing local. Once the paid membership
+is active, sign in under **Xcode → Settings → Accounts** and check the
+team. Confirm the explicit identifier `works.airos.summit` belongs to
+that team and matches the iOS app record in App Store Connect. Check for
+an existing record before creating one. For a connected device, open
+`build-apple/iphoneos-arm64/Summit.xcodeproj`, choose **SummitBrowser**,
+select the team under **Signing & Capabilities** and run on the device.
+
+For TestFlight, supply the 10-character team ID and an unused, increasing
+build number. The signed command allows Xcode to manage signing assets
+in that team. It never uploads or invites testers.
+
+```sh
+tools/apple/archive.sh --signed "$TEAM_ID" "$BUILD_NUMBER"
+```
+
+Keep the printed archive with its debug symbols. The command checks the
+version, signature, team, application identifier, profile presence, app
+resources, architecture, system WebKit dependency and matching dSYM.
+To repeat the local checks use
+`tools/apple/verify-signed.sh "$ARCHIVE" "$TEAM_ID"`. A successful local
+check still requires Apple's validation.
+
+Double-click the signed archive and use **Validate App** in Organizer.
+Check the team, version, build number, privacy report and export compliance
+for the cryptography used by Summit and Sync. The iOS manifest covers
+file metadata, elapsed time, local preferences and free space for
+downloads. Review the linked libraries and App Store privacy responses
+before distributing. After approval to upload, choose **Distribute App →
+App Store Connect**. Check the processed build in TestFlight, add testing
+notes and start with an internal test group. External testing needs
+separate tester and review setup.
+
+* [Apple's signing guidance](https://developer.apple.com/help/account/provisioning-profiles/create-an-app-store-provisioning-profile/)
+* [Upload builds](https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds/)
+* [TestFlight](https://developer.apple.com/help/app-store-connect/test-a-beta-version/testflight-overview/)
+* [Required reason APIs](https://developer.apple.com/documentation/bundleresources/describing-use-of-required-reason-api)
+
+The Mac package remains a development build. Its patched engine, process
+entitlements, ICU linkage and launcher need a distribution review against
+[Apple’s guidelines](https://developer.apple.com/app-store/review/guidelines/)
+before attempting a Mac TestFlight upload. The iOS archive command never
+packages the Mac engine.
 
 ## Comparing Speedometer with Safari
 
@@ -312,6 +349,10 @@ for a grid. Drag a divider to resize the panes. Switch panes with
 ⌘⌥[ and ⌘⌥]. Type **Split View** in the address field to tile the
 previous tab or separate a layout. Drag a tab over a page to preview a
 split. The nearest edge is measured relative to the pane's size.
+
+On Mac, try [small windows and the link menu](apple-parity.md#small-windows-and-links).
+Press ⌘⌥N in a normal window to open a small one. Press the same keys
+there to move the live page back into a main window.
 
 On Mac, ⌘-click links to open them in the background in click order.
 Shift-⌘-click selects the new page. In Settings try **Open new tabs next

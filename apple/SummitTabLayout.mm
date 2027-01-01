@@ -303,6 +303,15 @@ CGRect Bounds(TileRect r) { return CGRectMake(r.left, r.top, r.Width(), r.Height
         layout->follower = layout->leader ? NextTile(*layout, tab) : 0;
     }
 }
+- (void)follow:(int64_t)tab withPage:(int64_t)page
+{
+    auto* layout = _model.TilingOf(tab);
+    if (!layout || tab == page || !layout->Contains(page)) return;
+    [self noteChange:@"Follower Mode"];
+    layout->leader = tab;
+    layout->follower = page;
+    NormalizeTiling(*layout);
+}
 - (NSArray<SummitPane *> *)cells:(int64_t)tab
 {
     auto* layout = _model.TilingOf(tab);

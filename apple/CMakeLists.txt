@@ -55,8 +55,9 @@ list(APPEND resources
     ../resources/reader/NOTICE-Readability)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
-    list(APPEND interface PageCapture.swift PageEditing.swift PageExport.swift WindowChrome.swift)
+    list(APPEND interface LinkMenu.swift PageCapture.swift PageEditing.swift PageExport.swift SmallWindow.swift WindowChrome.swift)
 else()
+    list(APPEND resources PrivacyInfo.xcprivacy)
     list(APPEND interface PullToReload.swift)
 endif()
 set_source_files_properties(${resources} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)

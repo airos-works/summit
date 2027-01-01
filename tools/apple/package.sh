@@ -12,7 +12,8 @@ suffix=""
 if [[ "$sdk" != macosx ]]; then suffix="-$sdk"; fi
 app="build-apple/$sdk-arm64/apple/${CONFIGURATION:-Debug}$suffix/Summit.app"
 if [[ $# -gt 1 ]]; then
-    [[ $sdk == iphoneos && $# == 2 && $2 == *.xcarchive ]] || exit 2
+    [[ $sdk == iphoneos && $2 == *.xcarchive ]] || exit 2
+    [[ $# == 2 || ( $# == 3 && $3 == --verify-only ) ]] || exit 2
     archive=$2
     app="$archive/Products/Applications/Summit.app"
     path=$(plutil -extract ApplicationProperties.ApplicationPath raw "$archive/Info.plist")
@@ -72,12 +73,19 @@ if [[ $sdk == macosx ]]; then
 else
     executable="$bundle/Summit.app/Summit"
     test -s "$bundle/Summit.app/libsummit-sync.a.notices.txt"
-    python3 - "$bundle/Summit.app/Info.plist" <<'VERIFY'
+    python3 - "$bundle/Summit.app/Info.plist" "$bundle/Summit.app/PrivacyInfo.xcprivacy" <<'VERIFY'
 import plistlib
 import sys
 
 with open(sys.argv[1], 'rb') as file:
     info = plistlib.load(file)
+with open(sys.argv[2], 'rb') as file:
+    manifest = plistlib.load(file)
+with open('apple/PrivacyInfo.xcprivacy', 'rb') as file:
+    if manifest != plistlib.load(file) or not manifest.get('NSPrivacyAccessedAPITypes'):
+        raise SystemExit('Missing or unexpected Summit privacy manifest')
+if info.get('CFBundleIdentifier') != 'works.airos.summit':
+    raise SystemExit('Unexpected Summit bundle ID')
 if set(info['UIDeviceFamily']) != {1, 2} or info['MinimumOSVersion'] != '17.0':
     raise SystemExit('Expected an iOS 17.0 build for both iPhone and iPad')
 VERIFY
@@ -86,10 +94,11 @@ VERIFY
     grep -Fq '/System/Library/Frameworks/WebKit.framework/WebKit ' <<< "$dependencies"
     if [[ -e "$bundle/Summit.app/Frameworks/WebKit.framework" ]] ||
         grep -Eq 'PrivateFrameworks|@rpath/WebKit.framework' <<< "$dependencies" ||
-        strings "$executable" | grep -E 'summitApplyPreferences|summitExcludeRuleLists|summitEngineIdentity|^(_webProcessIdentifier|_isPlayingAudio|_isPictureInPictureActive|_displayCaptureState|_systemAudioCaptureState)$'; then
+        strings "$executable" | grep -E 'summitApplyPreferences|summitExcludeRuleLists|summitEngineIdentity|^(_webView:getContextMenuFromProposedMenu:forElement:userInfo:completionHandler:|_webProcessIdentifier|_isPlayingAudio|_isPictureInPictureActive|_displayCaptureState|_systemAudioCaptureState)$'; then
         echo "Unexpected private dependency in $sdk" >&2
         exit 1
     fi
 fi
+if [[ ${3:-} == --verify-only ]]; then exit 0; fi
 tar -C "$work" -czf "$work/$name.tar.gz" "$name"
 mv "$work/$name.tar.gz" "build-apple/$name.tar.gz"

@@ -63,7 +63,17 @@ jobs:
           tools/apple/engine.sh macosx --check
       - name: Archive and verify the unsigned iPhone and iPad app
         if: matrix.sdk == 'iphoneos'
-        run: tools/apple/archive.sh
+        run: |
+          set -o pipefail
+          tools/apple/archive.sh | tee "$RUNNER_TEMP/summit-archive.log"
+          archive=$(tail -1 "$RUNNER_TEMP/summit-archive.log")
+          test -d "$archive/Products/Applications/Summit.app"
+          test -z "$(plutil -extract ApplicationProperties.SigningIdentity raw "$archive/Info.plist")"
+          if tools/apple/verify-signed.sh "$archive" 0000000000 2>"$RUNNER_TEMP/signing-check.log"; then
+            echo "Unsigned archive passed signed-build verification" >&2
+            exit 1
+          fi
+          grep -F 'Expected a signed Summit archive' "$RUNNER_TEMP/signing-check.log"
       - name: Compile and link without developer signing
         if: matrix.sdk != 'iphoneos'
         run: tools/apple/build.sh "$SDK"

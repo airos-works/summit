@@ -24,10 +24,37 @@ companion files. See [the desktop interface](browser-ui.md),
 | Cleanup and undo | **Tabs → Tidy Tabs** uses the shared website and title rules. Undo and redo cover grouping, sorting and tiling changes. A 20-second Undo notice reopens a regular group or batch. Reopen Closed Tab is separate. | Compare undo of pins, individual names, multiple changes and redo of close operations with `BrowserWindowTabChanges.cpp`. |
 | Two or four pages | **Window → Tiling → Tile With** adds a page. **Tile Four Tabs** makes a grid of four consecutive tabs. On a group header choose **Tile Group** for its first four members. Switch between grid, stacked and side by side. | Core tests cover up to sixteen pages. Four is the largest live layout in the automated Mac test. |
 | Split entries and custom arrangements | Adjacent tiles in one group share a strip entry. Drag onto the center of another tab to join, or to its leading or trailing quarter to reorder. Drop on a page edge to split there. Drag the gap to resize. | Verify actual pointer targets, edge preview, pinned tabs, nested groups and full-screen transitions. The preview and drop share the air/OS relative edge calculation. |
-| Focus, follower and restoration | Click a pane or press ⌘⌥[ or ⌘⌥]. **Follower Mode** routes ordinary link clicks to the next pane. Regular sessions save groups, splits, proportions and the leader and follower. | Verify modifier keys, fragments and download links. Compare the page context menu for opening a link in a new tiled or follower tab. |
+| Focus, follower and restoration | Click a pane or press ⌘⌥[ or ⌘⌥]. **Follower Mode** routes ordinary link clicks to the next pane. Regular sessions save groups, splits, proportions and the leader and follower. | Verify modifier keys, fragments and download links. Right-click a link to open it in a tiled tab or create or reuse a follower. Compare a full layout and links with custom site menus. |
 | Spaces, windows and pins | Separate windows, named spaces, container routing, persistent pins, favorites and pin folders. Layouts stay within a window, space and privacy mode. | Compare shared tabs in every window, pin indicators and reset policies. |
-| Moving and merging windows | Move a live tab via **Window**, its context menu, or a drop on another window's tab strip. Merge windows showing the same browsing mode. Private windows keep new tabs private. | A merge moves all tabs of the matching mode into the current space. Source splits dissolve. Check mixed windows, full screen, download pause and resume, and closed-window restoration. Cross-profile moves and small windows remain open. |
+| Moving and merging windows | Move a live tab via **Window**, its context menu, or a drop on another window's tab strip. Merge windows showing the same browsing mode. Private windows keep new tabs private. | A merge moves all tabs of the matching mode into the current space. Source splits dissolve. Check mixed windows, full screen, download pause and resume, and closed-window restoration. Cross-profile moves remain open. |
+| Small windows | **File → New Small Window** (⌘⌥N), **Open in Small Window**, **Open in Main Window** and the pin in the address bar. | Compare Spaces, full screen, other apps, placement and file panels across displays. |
 | Memory use | **Settings → Memory Saver** uses shared limits and keep-awake sites. Group and tab menus unload idle pages. Reselecting a tab restores its in-memory WebKit history when available. | Check sustained real pressure, screen sharing, wake locks, open inspectors, fields inside frames and pages with application-specific drafts. GPU and networking processes are outside the footprint total. Compare automatic freezing separately. |
+
+### Small windows and links
+
+Compare [the air/OS small window](browser-windows.md#the-small-window-716-airos)
+and `BrowserWindow::OpenLinkInTiledTab`. Press ⌘⌥N to open a small window
+with its address field focused. The toolbar pin applies to this window.
+**Settings → Keep small windows above other windows** sets the default for
+new ones. When pinned, the window joins all macOS Spaces. The window
+temporarily lowers for Summit panels. Check switching to another app and
+back with a panel open.
+
+Use **File → Open in Small Window** to open a copy of the active address.
+Type a draft there and press ⌘⌥N again. **Open in Main Window** moves
+the live page into a regular tab in a window in the same browsing mode.
+Check the draft and Back. A link asking for a new window stays small.
+⌘-click opens a tab in the main window. Small windows stay out of merges,
+external link destinations and saved sessions.
+
+Right-click a web link, including one inside a frame. Choose **Open Link
+in Tiled Follower Tab**. The originating page should stay selected.
+Right-click another link there and choose **Open Link in Follower Tile**.
+The same second pane should navigate. **Open Link in Tiled Tab** creates
+a split without assigning a follower. Small windows omit the tiling commands.
+Private links keep their browsing mode. The Mac gets the link and link
+policy from the bundled WebKit menu delegate. Check extensions' menu
+actions, download links and custom site menus separately.
 
 ### Tab context menu
 
@@ -175,19 +202,23 @@ and links targeting a new window. The test checks the order of opened
 tabs, the shared private store, a background notice, ⇧⌘-click selection,
 return on close and exclusion from the saved session. It also sends mouse
 events directly to the leader web view and checks that only the follower
-navigates. The
-switcher checks cover deferred selection, cancel, recency, background
+navigates. The switcher checks cover deferred selection, cancel, recency, background
 previews and clearing the cache. The window test moves a live document
 between native windows, checks a DOM edit and Back, merges nested groups,
-and completes a private download after moving the tab. The tab layout
+and completes a private download after moving the tab. The small-window
+test checks focus, floating level, a new browsing context, session
+exclusion, private links and a live move to the main window. It sends
+right-clicks to WebKit, reads the proposed native menu before AppKit
+starts tracking and invokes the follower actions on a framed link.
+Check actual pointer selection and dismissal separately. The tab layout
 test sends modifier clicks to the strip. The area capture check sends
-a drag to the web view. Menus, keyboard shortcuts and dragging tabs
+a drag to the web view. Other menus, keyboard shortcuts and dragging tabs
 between windows still need separate checks.
 
 ## Address field commands
 
 Of the 80 browser commands in `src/core/Commands.cpp` referenced by
-`src/ui/BrowserWindowCommands.cpp`, 60 have an address field entry and
+`src/ui/BrowserWindowCommands.cpp`, 62 have an address field entry and
 handler on Mac. This count includes Settings, whose title comes from a
 macro. It excludes settings subpages, calculations and quick-create
 addresses. It measures source coverage. Availability depends on the
@@ -200,11 +231,11 @@ selection on a loaded document without overwriting the system clipboard.
 
 Clear History in the address field asks before clearing the profile's
 history and recently closed tabs. Test cancellation first. The remaining
-20 command IDs fall into these groups.
+18 command IDs fall into these groups.
 
 | Area | Missing from the address field |
 | --- | --- |
-| Windows and tabs | New Small Window, Open in Small Window, New Live Folder |
+| Windows and tabs | New Live Folder |
 | Privacy and routing | New Private Window with Tor, New Tor Connection for This Site, Lock Private Windows, Privacy Report |
 | Page actions | Mute Site, Picture in Picture, Translate Page, Read Aloud, Page Tweaks |
 | Development | View Page Source, Developer Tools, Responsive Design Mode, Task Manager |

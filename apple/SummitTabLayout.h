@@ -78,6 +78,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (int64_t)neighbor:(int64_t)tab previous:(BOOL)previous;
 - (int64_t)follower:(int64_t)tab;
 - (void)follow:(int64_t)tab;
+- (void)follow:(int64_t)tab withPage:(int64_t)page;
 - (NSArray<SummitPane *> *)cells:(int64_t)tab;
 - (NSArray<SummitPane *> *)panes:(int64_t)tab size:(CGSize)size;
 - (void)resize:(int64_t)tab splitter:(int64_t)splitter position:(CGFloat)position size:(CGSize)size;
