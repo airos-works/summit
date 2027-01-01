@@ -2,6 +2,9 @@ package works.airos.summit.browser
 
 import android.content.Context
 import android.util.Log
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import org.json.JSONObject
 import org.json.JSONTokener
 import org.wpewebkit.wpeview.WebPage
@@ -48,6 +51,16 @@ internal class Reader(private val browser: Browser, private val context: Context
     else if (tab.readerAvailable) show(tab, page) { android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_SHORT).show() }
   }
 
+  /** The look sheet (ReaderLook.kt) is open. */
+  var choosing by mutableStateOf(false)
+
+  /** Changes a part of how articles look (#1366), at once in those that are open. */
+  fun setLook(part: String, value: Any) {
+    val script = SummitCore.setReaderLook(JSONObject(SummitCore.readerLook()).put(part, value).toString())
+    SummitCore.save()
+    for (tab in browser.tabs) if (tab.readerActive) tab.page?.evaluateJavascriptInWorld(WORLD, script) { }
+  }
+
   fun leave(tab: Tab) {
     tab.page?.loadUrl(tab.readerShown)
   }
@@ -67,7 +80,7 @@ internal class Reader(private val browser: Browser, private val context: Context
       tab.readerShown = url
       tab.readerComing = true
       tab.readerState = runCatching { page.saveState() }.getOrNull()
-      page.loadAlternateHtml(html, url, url)
+      page.loadAlternateHtml(SummitCore.withReaderLook(html), url, url)
     }
   }
 

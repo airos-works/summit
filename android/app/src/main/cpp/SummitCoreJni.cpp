@@ -35,6 +35,7 @@
 #include "core/Commands.h"
 #include "core/MemorySaver.h"
 #include "core/SidebarImport.h"
+#include "core/ReaderLook.h"
 #include "core/ReaderScripts.h"
 #include "core/LinkPrivacy.h"
 #include "core/ExtensionPrivacy.h"
@@ -672,6 +673,39 @@ SUMMIT_JNI(jlong, stepRecentTab)(JNIEnv* env, jclass, jlongArray order, jlongArr
         return result;
     };
     return summit::StepRecentTab(ids(order), ids(eligible), current, reverse);
+}
+
+// How Reader shows an article (#1366, core ReaderLook.h): the look with its choices; "larger" and "smaller" are the steps
+// of the size from there.
+SUMMIT_JNI(jstring, readerLook)(JNIEnv* env, jclass)
+{
+    const auto list = [](const auto& choices) {
+        json result = json::array();
+        for (const auto& choice : choices) result.push_back({ { "id", choice.id }, { "label", choice.label } });
+        return result;
+    };
+    std::lock_guard lock(gLock);
+    auto look = summit::ReaderLookJson(gProfile.readerLook);
+    look["themes"] = list(summit::kReaderThemes);
+    look["fonts"] = list(summit::kReaderFonts);
+    look["widths"] = list(summit::kReaderWidths);
+    look["larger"] = summit::ReaderSizeStep(gProfile.readerLook.size, true);
+    look["smaller"] = summit::ReaderSizeStep(gProfile.readerLook.size, false);
+    return ToJava(env, look.dump());
+}
+
+// The script that changes the articles that are open.
+SUMMIT_JNI(jstring, setReaderLook)(JNIEnv* env, jclass, jstring look)
+{
+    std::lock_guard lock(gLock);
+    gProfile.readerLook = summit::ReaderLookFromJson(json::parse(ToString(env, look), nullptr, false));
+    return ToJava(env, summit::ReaderLookScript(gProfile.readerLook));
+}
+
+SUMMIT_JNI(jstring, withReaderLook)(JNIEnv* env, jclass, jstring html)
+{
+    std::lock_guard lock(gLock);
+    return ToJava(env, summit::WithReaderLook(ToString(env, html), gProfile.readerLook));
 }
 
 // Keep the address, pages and commands in one snapshot. Android shows

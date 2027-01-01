@@ -505,6 +505,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
         CaptureDialogs(browser)
         TabGroupDialogs(browser)
         EngineDialog(browser)
+        ReaderLookSheet(browser)
         browser.formPicker?.let { FormPickerDialog(browser, it) }
         ExtensionApprovalDialog(browser.extensions)
         ExtensionRemovalDialog(browser.extensions)

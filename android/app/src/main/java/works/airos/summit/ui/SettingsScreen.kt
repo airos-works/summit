@@ -141,6 +141,7 @@ private fun SettingsContent(browser: Browser, page: SettingsPage, onFilterLists:
         SummitCore.save()
         for (tab in browser.tabs) browser.applySettings(tab)
       }
+      SettingsLink("Reader appearance", "Colors, font, text size and width of articles in Reader view") { browser.reader.choosing = true }
       HorizontalDivider(Modifier.padding(vertical = 8.dp))
       Heading("Tab behavior")
       Toggle("Reopen tabs at start", "restoreSession")

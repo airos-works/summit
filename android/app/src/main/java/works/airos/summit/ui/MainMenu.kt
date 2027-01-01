@@ -186,6 +186,7 @@ private fun PageItems(browser: Browser, tab: Tab, context: Context, onDismiss: (
       MenuRow(if (bookmarked) SummitIcons.Star else SummitIcons.StarOutline, if (bookmarked) "Edit Bookmark…" else "Add Bookmark",
         onClick = run { browser.bookmarkEdit.star(tab) })
     }
+    if (tab.readerActive) MenuRow(SummitIcons.Article, "Reader Appearance…", onClick = run { browser.reader.choosing = true })
     MenuRow(SummitIcons.Search, "Find on Page", onClick = run { browser.startFind() })
     translations.firstOrNull()?.let { (label, action) -> MenuRow(SummitIcons.Translate, label, onClick = run(action)) }
     MenuSwitchRow(SummitIcons.Desktop, "Desktop Site", tab.desktopSite) {

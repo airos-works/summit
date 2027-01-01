@@ -729,7 +729,10 @@ profile format matches the compiler's.
   [Copy Address, Copy as Markdown, Copy Link with Highlight](link-and-network-privacy.md).
 - **Reader view** (#639, #694). The article button in the address field shows
   an article alone; the button or Back returns to the page. *Always use
-  Reader on this site* is in the shield. See [Reader mode](reader-mode.md).
+  Reader on this site* is in the shield. **Reader
+  Appearance…** in the menu, and in Settings › Tabs and appearance, has colors,
+  font, text size and width (#1366); open articles change at once. See [Reader
+  mode](reader-mode.md).
 - **A site's own settings** (#639, #694). The shield's *Advanced* section has
   web fonts, the user agent and Reader view beside the blocking level, in
   normal tabs. Settings › Trackers and ads has web fonts for every site.
