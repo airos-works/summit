@@ -69,6 +69,7 @@
 #include <sys/stat.h>
 #include <sys/utsname.h>
 #include <unistd.h>
+#include <fcntl.h>
 
 #include <nlohmann/json.hpp>
 
@@ -2680,6 +2681,8 @@ std::string Browser::open(WPEDisplay* display)
     webkit_web_context_set_spell_checking_enabled(fContext, fProfile.spellChecking);
     webkit_web_context_set_preferred_languages(fContext, systemLanguages().data());
 
+    if (fProfileWritable)
+        setAsideUnreadableContainers();
     loadContainers();
     // What containers left that were deleted by an older version.
     if (const auto list = fProfileWritable ? sincelastvisit::ReadContainerList(fDataDir / "containers" / "containers.json") : std::nullopt)
@@ -2727,6 +2730,18 @@ std::string Browser::open(WPEDisplay* display)
     if (!fGivenUpText.empty() && !fAutomation)
         g_timeout_add_seconds(3, [](gpointer) -> gboolean {
             return sShared && !sShared->sayWhatWasGivenUp() ? G_SOURCE_CONTINUE : G_SOURCE_REMOVE;
+        }, nullptr);
+    // Once: the next start finds a list that can be read.
+    if (!fContainersKeptAs.empty())
+        g_timeout_add_seconds(3, [](gpointer) -> gboolean {
+            if (!sShared)
+                return G_SOURCE_REMOVE;
+            for (auto& window : sShared->fWindows)
+                if (window->delegate() && window->delegate()->windowIsActive() && !window->pageFullscreen()) {
+                    window->delegate()->notice("The list of containers could not be read; the file is kept as " + std::exchange(sShared->fContainersKeptAs, { }));
+                    return G_SOURCE_REMOVE;
+                }
+            return G_SOURCE_CONTINUE;
         }, nullptr);
     // Not over a test's or a script's pages.
     if (!fAutomation)
@@ -3159,6 +3174,35 @@ std::string Browser::containerColorCode(const std::string& color)
     return found != codes.end() ? found->second : "#37adff";
 }
 
+void Browser::setAsideUnreadableContainers()
+{
+    const auto unreadable = [](const std::filesystem::path& path) {
+        const int file = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+        if (file < 0)
+            return errno != ENOENT;
+        char part[4096];
+        ssize_t count;
+        while ((count = ::read(file, part, sizeof(part))) > 0 || (count < 0 && errno == EINTR)) { }
+        ::close(file);
+        return count < 0;
+    };
+    for (const char* name : { "containers.json.good", "containers.json" }) {
+        const auto path = fDataDir / "containers" / name;
+        if (!unreadable(path))
+            continue;
+        auto aside = path;
+        aside += ".unreadable";
+        // Not over one from before.
+        std::error_code error;
+        for (int i = 2; i < 100 && std::filesystem::exists(std::filesystem::symlink_status(aside, error)); ++i)
+            aside = path.string() + ".unreadable-" + std::to_string(i);
+        std::filesystem::rename(path, aside, error);
+        g_warning("Summit: containers: could not read %s%s", log::Plain(name), error ? ", nor give it another name" : "");
+        if (!error && !std::strcmp(name, "containers.json"))
+            fContainersKeptAs = aside.filename().string();
+    }
+}
+
 void Browser::loadContainers()
 {
     // air/OS's list format (ContextualIdentitiesHaiku): {"next", "identities":
@@ -3168,10 +3212,11 @@ void Browser::loadContainers()
     if (const char* off = g_getenv("SUMMIT_CONTAINERS"); off && !strcmp(off, "0"))
         return;
     const auto read = [](const std::filesystem::path& path) {
-        std::string text;
+        // Unlike an iterator, << does not throw where reading fails (#1381).
+        std::ostringstream text;
         if (std::ifstream in(path, std::ios::binary); in)
-            text.assign(std::istreambuf_iterator<char>(in), { });
-        auto list = nlohmann::json::parse(text, nullptr, false);
+            text << in.rdbuf();
+        auto list = nlohmann::json::parse(text.str(), nullptr, false);
         return list.is_object() && list.contains("identities") && list["identities"].is_array() ? list : nlohmann::json();
     };
     // The engine keeps the last good list beside it (#1056). It alone writes

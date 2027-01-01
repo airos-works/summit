@@ -2990,6 +2990,10 @@ private:
     std::unique_ptr<summit::ContainerHistories> fContainerHistories;
     void openContainerHistories();
     std::map<uint32_t, WebKitNetworkSession*> fContainerSessions;
+    // A list that can't be read (#1381) gets another name at start, before the
+    // engine writes a new one in its place; which, for the notice.
+    void setAsideUnreadableContainers();
+    std::string fContainersKeptAs;
     void loadContainers();
     // Tor windows (#556): the session, its pages' settings, tor's settings
     // given to the engine (port 0 until tor is ready: nothing loads), and

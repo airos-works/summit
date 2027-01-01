@@ -789,7 +789,9 @@ certificate exceptions and bounce tracking protection.
   - **In the code.** `Browser::session(isPrivate, tor, container)` makes a
     persistent `WebKitNetworkSession` for each container on first use, in
     `<data>/containers/<id>` (cache in `<cache>/containers/<id>`). The list
-    is `<data>/containers/containers.json`, in air/OS's format.
+    is `<data>/containers/containers.json`, in air/OS's format. One that can't
+    be read (#1381) is kept as `containers.json.unreadable`, a notice says so
+    once, and Summit goes on with its last copy or the containers it begins with.
     `profileSessions()` (the normal session and each open container's) is what
     settings, the content blocker's and fingerprinting's site table
     (Protections), hardened mode, cross-site cookie sites, the proxy,
