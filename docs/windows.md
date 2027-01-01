@@ -218,9 +218,11 @@ the strip is `src/core/TabStrip`.
   take back moves, pins, groups, names and icons too. Undo leaves out a tab that was off the record, and the message
   counts those that it can bring back. Ctrl+Z and Ctrl+Shift+Z (or Ctrl+Y) do it where no text field
   has the focus and the page does not use the keys itself (#724).
-  The tabs that **Close tabs not used for** closed, the latest 100, are kept in **History → Recently cleaned**
-  (`windows/RecentlyCleaned.cpp`, #1041), which lists 40: choose one, or **Reopen all**. They open as new pages, without
-  their back list. **Clear this list** takes them out of the profile and its copies; so does clearing the history.
+  The tabs that **Close tabs not used for** closed, the latest 2000, are kept in **History → Recently cleaned**
+  (`windows/RecentlyCleaned.cpp`, #1041), which lists 40. **Show all** opens the page with all of them by day, their time
+  and space, and a search field (#1355). They open as new pages, without their back list, in the space they were in.
+  **Clear this list** takes them out of the profile and its copies; so does clearing the history.
+  A space's menu has **Close tabs not used for** too: a time of its own, never, or as in Settings (#1361).
 * **Unload tab**, here, in Task Manager and in the notice about a busy tab, says what would end with the page (typed
   text, a call, sound) and asks first. **Unload other tabs** and a group's **Unload tabs** leave such tabs awake and say
   how many (#919, `windows/Unloading.cpp`).
@@ -536,7 +538,8 @@ The list under the field has the rows of the other desktops, from the same rules
 ([browser-ui.md](browser-ui.md), #742): visited pages and bookmarks with their site icons, open tabs (**Switch to
 Tab 3**), a sum's result (Enter copies it), commands with their shortcuts, **New Google Doc** and the other quick
 create rows, [!bangs](bangs.md), and last a search with another engine for once. A command chosen for some text before
-is first the next time, and Enter runs it. With **Show suggestions from the search engine** on (Settings, Search; off
+is first the next time, and Enter runs it. Shift+Delete on a page of the history removes it there; a right click also has
+**Never suggest this site** (#1365), which Settings → Privacy → **Sites never suggested** lists and takes back. With **Show suggestions from the search engine** on (Settings, Search; off
 at first), the engine's own suggestions come at the end ([the rules](browser-ui.md), #825;
 `windows/SearchSuggestions.cpp`).
 

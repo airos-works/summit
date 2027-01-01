@@ -1,4 +1,5 @@
 #include "Containers.h"
+#include "OwnPages.h"
 #include "Clearing.h"
 #include "Downloads.h"
 #include "ExtensionsWin.h"
@@ -327,6 +328,7 @@ void Containers::forget(uint32_t id)
     madeAt.erase(id);
     closedAt.erase(id);
     if (changed) app.schedule();
+    if (app.cleanedPage) app.cleanedPage->changed();
 }
 
 // ---- Tabs ----

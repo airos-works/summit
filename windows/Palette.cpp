@@ -162,8 +162,8 @@ void Palette::build(bool complete)
         return;
     }
     const auto keyword = profile.bookmarks.ResolveKeyword(trimmed);
-    auto matches = MatchAddress(history, profile.bookmarks.Pages(), text, now, kPages, complete && !keyword);
-    if (!window.unrecorded() && !keyword) AddTypedRedirects(matches, profile.typedRedirects, text, kPages, complete);
+    auto matches = MatchAddress(history, profile.bookmarks.Pages(), text, now, kPages, complete && !keyword, profile.neverSuggest);
+    if (!window.unrecorded() && !keyword) AddTypedRedirects(matches, profile.typedRedirects, text, kPages, complete, profile.neverSuggest);
     const auto provider = SuggestionSearchEngine(window.tor, window.unrecorded());
     if (!keyword) {
         AddEmailSite(matches, trimmed, kPages);
@@ -381,6 +381,49 @@ bool Palette::move(unsigned key)
     }
     select(next);
     return true;
+}
+
+// What can be done with a suggested page (#1365): Shift+Delete, or its menu.
+bool Palette::removePage(int index)
+{
+    if (!visible() || index < 0 || size_t(index) >= rows.size() || window.privateMode) return false;
+    const auto& row = rows[size_t(index)];
+    if (!row.page() || !window.app.profile.RemoveSuggestion(row.text)) return false;
+    window.announce(L"Removed from history");
+    rebuild();
+    window.app.schedule();
+    return true;
+}
+
+// The list again for what was typed, without completing it: the page that went
+// may be what the field was filled with.
+void Palette::rebuild()
+{
+    const auto typed = text;
+    window.fillAddress(wide(typed));
+    const auto end = GetWindowTextLengthW(window.address);
+    SendMessageW(window.address, EM_SETSEL, end, end);
+    text = typed;
+    build(false);
+}
+
+void Palette::rowMenu(int index, POINT screen)
+{
+    if (index < 0 || size_t(index) >= rows.size() || window.privateMode || !rows[size_t(index)].page()) return;
+    const auto url = rows[size_t(index)].text;
+    auto& profile = window.app.profile;
+    const auto host = AddressHost(url);
+    PopupMenu menu;
+    menu.add(L"&Remove from history\tShift+Del", [this, index, url] {
+        if (size_t(index) < rows.size() && rows[size_t(index)].text == url) removePage(index);
+    }, std::ranges::any_of(profile.history, [&](const auto& page) { return page.url == url; }));
+    menu.add(L"&Never suggest this site", [this, url] {
+        if (!window.app.profile.NeverSuggest(url)) return;
+        window.announce(L"This site is no longer suggested");
+        rebuild();
+        window.app.schedule();
+    }, !host.empty());
+    menu.show(window.hwnd, screen);
 }
 
 bool Palette::escape()
@@ -723,6 +766,13 @@ LRESULT CALLBACK Palette::listProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l, UINT
     case WM_LBUTTONUP: case WM_MBUTTONUP: {
         const bool behind = msg == WM_MBUTTONUP || GetKeyState(VK_CONTROL) < 0;
         self.choose(rowAt(), behind ? GetKeyState(VK_SHIFT) < 0 ? Where::NewTab : Where::Behind : Where::Here);
+        return 0;
+    }
+    case WM_RBUTTONDOWN: case WM_RBUTTONDBLCLK: return 0;
+    case WM_RBUTTONUP: {
+        POINT at { GET_X_LPARAM(l), GET_Y_LPARAM(l) };
+        ClientToScreen(hwnd, &at);
+        self.rowMenu(rowAt(), at);
         return 0;
     }
     case WM_NCPAINT: {

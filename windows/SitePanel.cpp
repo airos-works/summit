@@ -601,6 +601,7 @@ void Application::forgetSiteRecords(const std::string& site)
     }
     if (sinceLastVisit) sinceLastVisit->forgetSite(site);
     if (privacyReport) privacyReport->forgetSite(site);
+    if (cleanedPage) cleanedPage->changed();
     std::vector<uint64_t> gone;
     for (const auto& one : downloads->items())
         if (!one->active() && !one->isPrivate && (ofSite(CrossSiteCookieSite(one->record.url)) || ofSite(CrossSiteCookieSite(one->record.requestURL)))) gone.push_back(one->id);

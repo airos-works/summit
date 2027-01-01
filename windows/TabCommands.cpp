@@ -2,6 +2,7 @@
 #include "MediaPanel.h"
 #include "Menu.h"
 #include "Script.h"
+#include "OwnPages.h"
 #include "core/TabOrganizer.h"
 #include <algorithm>
 
@@ -71,6 +72,7 @@ void Window::recordCleaned(const std::vector<int64_t>& ids)
             pages.emplace_back(std::move(page.url), std::move(page.title), old->space, old->container, old->mayRecord());
         }
     app.profile.RecordCleanedTabs(std::move(pages), TabUseNow());
+    app.cleanedPage->changed();
 }
 
 std::vector<int64_t> Window::clearable(const std::string& id) const

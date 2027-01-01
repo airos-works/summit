@@ -689,6 +689,17 @@ PreferencePage privacy(Application& app)
             app.schedule();
         }, true } }));
     rows.back().words = L"third-party cookies, cookie exceptions";
+    std::vector<std::string> silent(profile.neverSuggest.begin(), profile.neverSuggest.end());
+    items.clear();
+    for (const auto& site : silent) items.push_back(wide(site));
+    rows.push_back(list("never-suggest", L"Sites never suggested", L"The address field does not offer or complete them. Their history stays.", items, {
+        { L"Add…", [&app](int) {
+            if (const auto site = askSite(L"Never suggest a site"); !site.empty() && app.profile.NeverSuggest(site)) app.schedule();
+        } },
+        { L"Remove", [&app, silent](int item) {
+            if (app.profile.neverSuggest.erase(silent[size_t(item)])) app.schedule();
+        }, true } }));
+    rows.back().words = L"address field, suggestions, hide site, autocomplete";
     rows.push_back(toggle(app, "fingerprinting-protection", L"Protect against fingerprinting", profile.fingerprintingProtection,
         L"Pages read canvas, WebGL and audio with a little noise, and see fewer details of this computer. Always on in private windows.", &Application::applyFingerprinting));
     rows.push_back(toggle(app, "fingerprinting-blend-in", L"Blend in: tell protected sites this is Safari on a Mac", profile.fingerprintingBlendIn,

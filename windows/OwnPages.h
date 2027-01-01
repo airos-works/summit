@@ -37,6 +37,26 @@ private:
     std::map<int64_t, std::string> fWaiting; // a tab, and the item whose page it loads
 };
 
+// Recently Cleaned (#1355, RecentlyCleaned.cpp): the tabs that were closed for
+// the person, by day.
+class CleanedPage final : public OwnPage {
+public:
+    explicit CleanedPage(Application&);
+    bool is(const std::string& url) const override { return url == kArchivePage; }
+    const char* scheme() const override { return kArchivePageScheme; }
+    std::string name(const std::string&) const override { return "archive.html"; }
+    std::string address(std::string_view name) const override { return name == "archive.html" ? kArchivePage : std::string(); }
+    std::string render(const std::string&) override;
+    void act(Tab&, const std::string& link) override;
+    // After every change of the list.
+    void changed();
+    void clear();
+
+private:
+    Application& fApp;
+    const std::string fToken;
+};
+
 // The copies for reading offline (OfflineCopies.cpp), which ask nothing.
 class OfflineCopies final : public OwnPage {
 public:

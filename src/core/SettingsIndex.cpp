@@ -75,7 +75,7 @@ const std::vector<Setting> kSettings {
     {"small-windows-above", "Keep small windows above other windows", "general", "always on top, stay on top, float, mini window, pin window", All4, "", "", "", "", "tabs"},
     {"small-window-hours", "Close small windows not used for", "general", "mini window, little window, auto close", A | L | W, "", "", "", "", "tabs"},
     {"reader-look", "Reader appearance", "general", "reader mode, article, sepia, colors, font, text size, width, lines, theme", A | L, "", "", "", "", "appearance"},
-    {"never-suggest", "Sites never suggested", "privacy", "address field, suggestions, hide site, autocomplete", A | L},
+    {"never-suggest", "Sites never suggested", "privacy", "address field, suggestions, hide site, autocomplete", A | L | W},
     {"page-watches", "Pages you hear about when they change", "general", "watched pages, watch page, notify, price, monitor, changes", A | L, "", "", "", "", "browsing"},
     {"space-locks", "Lock spaces", "privacy", "locked space, locked spaces, password, hide space, screen lock, lock when the screen saver starts, minutes without input", A | L},
     {"space-locks-screen", "Lock those spaces with the screen", "privacy", "locked space, screen lock, lock screen", L, "", "", "Also with the screen"},

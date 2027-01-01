@@ -478,6 +478,7 @@ void Window::navigate(std::string url)
 {
     dismiss();
     closeFind();
+    if (url == kArchivePage && privateMode) return showToast(L"Recently cleaned tabs are in ordinary windows.");
     if (url == "summit:history") { showHistory(); return; }
     if (url.starts_with("summit:") && url != "summit:home" && !BookmarkPages::is(url) && !pagesource::is(url)) {
         showMessage(hwnd, L"This Summit page is unavailable on Windows.", L"Summit", MB_ICONINFORMATION);
@@ -1177,6 +1178,9 @@ bool Window::handle(MSG& msg)
             break;
         case VK_DOWN: case VK_UP: case VK_NEXT: case VK_PRIOR:
             if (msg.hwnd == address && palette->move(key)) return true;
+            break;
+        case VK_DELETE:
+            if (msg.hwnd == address && shift && palette->removePage()) return true;
             break;
         case VK_BACK:
             if (msg.hwnd == address && palette->backspace()) return true;

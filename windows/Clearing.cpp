@@ -314,6 +314,7 @@ bool Application::forgetHistory(int64_t since)
     if (sinceLastVisit) sinceLastVisit->forgetSince(since);
     if (privacyReport) privacyReport->forget(since);
     if (!writable) return false;
+    if (cleanedPage) cleanedPage->changed();
     if (windows.empty()) writer.Schedule(profile, path);
     else save();
     const auto error = writer.Flush();

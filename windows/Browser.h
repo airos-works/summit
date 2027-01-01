@@ -156,12 +156,13 @@ enum Command : unsigned {
     SpaceButton = 1660, MoreSpaces = 1692, AddSpaceButton = 1693, // the marks at the sidebar's foot (SpaceFoot.cpp)
     MediaCard = 1650, MediaCardPrevious, MediaCardPlay, MediaCardNext, MediaCardMute, MediaCardPicture, MediaCardClose, // SideMedia.cpp
     ContainerChip = 393, ContainerTab = 1950, ContainerTabLimit = 50, // ContainerMenus.cpp
-    CleanedTab = 1600, CleanedTabLimit = 40, CleanedAll = 1640, CleanedClear = 1641, // RecentlyCleaned.cpp
+    CleanedTab = 1600, CleanedTabLimit = 40, CleanedAll = 1640, CleanedClear = 1641, ShowCleaned, // RecentlyCleaned.cpp
     ChooseTab = 2000,
     ChoosePage = 10000
 };
 class BookmarkPages;
 class ReadingList;
+class CleanedPage;
 class OfflineCopies;
 class PrivacyReport;
 class Feeds;
@@ -1198,9 +1199,10 @@ struct Window {
     void scheduleCleanUp();
     void cleanUp();
     // RecentlyCleaned.cpp (#1041)
-    std::vector<PageRecord> cleanedShown;
+    std::vector<std::string> cleanedShown; // ArchiveID
     void cleanedMenu(HMENU history);
     bool cleanedCommand(unsigned);
+    bool openCleaned(PageRecord, bool select); // false: its container is gone
     void cleanedReturned(const std::string& url, uint32_t container);
     void showToast(const std::wstring& text, const std::wstring& button = {}, std::function<void()> action = {});
     void hideToast();
@@ -1340,6 +1342,7 @@ struct Application {
     // read-only profile), by PageKind.
     Owned<WKUserContentControllerRef> pageScripts[3];
     std::unique_ptr<PageTools> tools;
+    std::unique_ptr<CleanedPage> cleanedPage;
     std::unique_ptr<win::ReadingList> readingList; // OwnPages.h (#945)
     std::unique_ptr<OfflineCopies> offlineCopies;
     std::unique_ptr<PrivacyReport> privacyReport;

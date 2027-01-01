@@ -620,7 +620,7 @@ void Window::sort(TabSort by)
 void Window::scheduleCleanUp()
 {
     const auto hours = CloseUnusedHours(app.profile.tabPreferences.closeUnusedHours);
-    const auto due = privateMode || closing || !hours ? 0 : NextCleanUpTime(hygieneTabs(), int64_t(hours) * 3600);
+    const auto due = privateMode || closing ? 0 : NextCleanUpTime(hygieneTabs(), hours, app.profile.spaces);
     if (due == cleanUpDue) return;
     cleanUpDue = due;
     KillTimer(hwnd, cleanUpTimer);
@@ -632,8 +632,8 @@ void Window::cleanUp()
     KillTimer(hwnd, cleanUpTimer);
     cleanUpDue = 0;
     const auto hours = CloseUnusedHours(app.profile.tabPreferences.closeUnusedHours);
-    if (!privateMode && !closing && hours) {
-        const auto ids = TabsToCleanUp(hygieneTabs(), TabUseNow(), int64_t(hours) * 3600);
+    if (!privateMode && !closing) {
+        const auto ids = TabsToCleanUp(hygieneTabs(), TabUseNow(), hours, app.profile.spaces);
         if (!ids.empty()) {
             recordCleaned(ids);
             closeTogether(ids, L"Closed " + closedTabs(ids) + L" you had not used for a while.", true);

@@ -45,6 +45,8 @@ public:
     void hide();
     // Up, Down, Page Up and Page Down.
     bool move(unsigned key);
+    // Shift+Delete on a row of the history.
+    bool removePage() { return removePage(selected); }
     // Escape: whether the list was there to be closed.
     bool escape();
     // Enter in the field.
@@ -90,6 +92,9 @@ private:
     void open(const std::string& url, Where, bool typed, const std::string& title = {}, const std::string& http = {});
     void run(const std::string& command);
     void fieldMenu(POINT screen);
+    bool removePage(int row);
+    void rebuild();
+    void rowMenu(int row, POINT screen);
 
     Window& window;
     std::string text; // as typed, without the completion

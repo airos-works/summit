@@ -16,6 +16,12 @@ std::wstring itemOf(const SpaceEntry& entry)
     return PopupMenu::plain((entry.space.icon.empty() ? L"" : wide(entry.space.icon) + L"  ") + nameOf(entry));
 }
 
+std::wstring hoursLabel(int hours)
+{
+    if (!hours) return L"Never";
+    return std::to_wstring(hours < 24 ? hours : hours / 24) + (hours < 24 ? L" hours" : hours == 24 ? L" day" : L" days");
+}
+
 HBITMAP dotOf(const std::string& color, int side, bool ticked = false)
 {
     // Without a color a gray ring: the rows of a list are alike.
@@ -156,6 +162,14 @@ void Window::spaceMenu(PopupMenu& menu, const std::string& id)
     colors.separator();
     color(L"&None", {});
     menu.add(L"&Theme…", [this, id] { themeSpace(id); });
+    // A time of its own for the tabs that are closed for not being used (#1361).
+    auto unused = menu.sub(L"Close tabs not &used for");
+    const auto after = [&](const std::wstring& label, int hours) {
+        unused.add(label, [this, id, hours] { app.editSpace(id, [&](const std::string& key) { return SetSpaceHours(app.profile.spaces, key, hours); }); }, true, entry.space.hours == hours, true);
+    };
+    after(L"&As in Settings (" + hoursLabel(CloseUnusedHours(app.profile.tabPreferences.closeUnusedHours)) + L")", -1);
+    unused.separator();
+    for (int hours : kCloseUnusedChoices) after(hoursLabel(hours), hours);
     menu.separator();
     const auto move = [this, id](int by) { return [this, id, by] { app.editSpace(id, [&](const std::string& key) { return MoveSpace(app.profile.spaces, key, by); }); }; };
     menu.add(L"Move &earlier", move(-1), all.front().id != entry.id);

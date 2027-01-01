@@ -322,10 +322,11 @@ Application::Application()
     downloads = std::make_unique<DownloadList>(*this);
     bookmarkPages = std::make_unique<BookmarkPages>(*this);
     readingList = std::make_unique<win::ReadingList>(*this);
+    cleanedPage = std::make_unique<CleanedPage>(*this);
     offlineCopies = std::make_unique<OfflineCopies>(*this);
     privacyReport = std::make_unique<PrivacyReport>(*this);
     feeds = std::make_unique<Feeds>(*this);
-    for (OwnPage* page : { static_cast<OwnPage*>(readingList.get()), static_cast<OwnPage*>(offlineCopies.get()), static_cast<OwnPage*>(privacyReport.get()), static_cast<OwnPage*>(feeds.get()) }) bookmarkPages->add(*page);
+    for (OwnPage* page : { static_cast<OwnPage*>(readingList.get()), static_cast<OwnPage*>(cleanedPage.get()), static_cast<OwnPage*>(offlineCopies.get()), static_cast<OwnPage*>(privacyReport.get()), static_cast<OwnPage*>(feeds.get()) }) bookmarkPages->add(*page);
     takeProxy();
     watchProxy();
     removeProtectedStores();
