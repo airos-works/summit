@@ -122,6 +122,7 @@ find_program(SUMMIT_NODE node)
 if(SUMMIT_NODE AND NOT CMAKE_CROSSCOMPILING)
     add_test(NAME summit_saved_details_focus COMMAND ${SUMMIT_NODE}
         ${CMAKE_SOURCE_DIR}/tests/sync/focus.js $<TARGET_FILE:summit_saved_detail_tests>)
+    add_test(NAME summit_page_watch_script COMMAND ${SUMMIT_NODE} ${CMAKE_SOURCE_DIR}/tests/page-watch.mjs $<TARGET_FILE:summit_page_watch_tests>)
     add_test(NAME summit_translation_order COMMAND ${SUMMIT_NODE}
         ${CMAKE_SOURCE_DIR}/tests/translation/order.js ${CMAKE_SOURCE_DIR}/resources/translation/document.js)
     add_test(NAME summit_picture_window COMMAND ${SUMMIT_NODE}
@@ -490,7 +491,6 @@ add_test(NAME summit_page_links COMMAND summit_page_links_tests)
 find_program(SUMMIT_NODE node)
 if(SUMMIT_NODE)
     add_test(NAME summit_print_paper COMMAND ${SUMMIT_NODE} ${CMAKE_SOURCE_DIR}/tests/PrintPaper.mjs)
-    add_test(NAME summit_page_watch_script COMMAND ${SUMMIT_NODE} ${CMAKE_SOURCE_DIR}/tests/page-watch.mjs $<TARGET_FILE:summit_page_watch_tests>)
     add_test(NAME summit_text_fragment COMMAND ${SUMMIT_NODE} ${CMAKE_SOURCE_DIR}/tools/test-text-fragment.mjs)
     add_test(NAME summit_media_controls COMMAND ${SUMMIT_NODE} ${CMAKE_SOURCE_DIR}/tools/test-media-controls.mjs)
     add_test(NAME summit_auto_picture_script COMMAND ${SUMMIT_NODE} ${CMAKE_SOURCE_DIR}/tools/test-auto-picture.mjs)

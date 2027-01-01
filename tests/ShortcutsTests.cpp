@@ -272,7 +272,13 @@ int main()
         for (const auto& each : plan.changes) Equal(sc::ShortcutFor(plan.settings, each.id), each.to, "as listed: " + each.id);
         for (const auto* command : sc::Editable())
             if (change(command->id).empty()) Equal(sc::ShortcutFor(plan.settings, command->id), sc::ShortcutFor(before, command->id), "not listed, not changed: " + std::string(command->id));
+#if defined(__HAIKU__)
+        // Control is not the command key there, so none of these can be given.
+        Expect(plan.left.size() == 12 && plan.left[0].id == "split-view" && plan.left[11].id == "space-9", "those with Control are left");
+        for (const auto& each : plan.left) Equal(each.why, "Summit’s shortcuts need the Command key.", "and say why: " + each.id);
+#else
         Expect(plan.left.size() == 9 && plan.left[0].id == "space-1" && plan.left[0].why == "These keys are kept for Switching Tabs.", "kept keys are named");
+#endif
         auto clean = plan.settings;
         sc::Sanitize(clean);
         Expect(clean == plan.settings && sc::PlanArcPreset(clean, {}).changes.size() == 1, "survives a load; only the one that was left out is new");
