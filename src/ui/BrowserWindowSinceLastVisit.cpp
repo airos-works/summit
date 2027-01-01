@@ -65,12 +65,12 @@ bool BrowserWindow::CanTrackChanges(const Tab& tab) const
 {
     const auto preferences = fShared->Read([](const Profile& profile) { return profile.sinceLastVisit; });
     return tab.view && !tab.readerActive && !tab.errorView && !tab.safetyView
-        && sincelastvisit::CanTrack(preferences, tab.url, Unrecorded(tab));
+        && sincelastvisit::CanTrack(preferences, tab.PageOnShow(), Unrecorded(tab));
 }
 
 bool BrowserWindow::ChangesTracked(const Tab& tab) const
 {
-    return sincelastvisit::IsTracked(fShared->SinceLastVisit(), tab.url, sincelastvisit::ContainerPartition(tab.container));
+    return sincelastvisit::IsTracked(fShared->SinceLastVisit(), tab.PageOnShow(), sincelastvisit::ContainerPartition(tab.container));
 }
 
 void BrowserWindow::TrackChanges(Tab* tab, bool track)
@@ -78,7 +78,7 @@ void BrowserWindow::TrackChanges(Tab* tab, bool track)
     if (!tab || !tab->view) return;
     const std::string partition = sincelastvisit::ContainerPartition(tab->container);
     if (!track) {
-        std::thread([shared = fShared, url = tab->url, partition, window = BMessenger(this)] {
+        std::thread([shared = fShared, url = tab->PageOnShow(), partition, window = BMessenger(this)] {
             sincelastvisit::UntrackPage(shared->SinceLastVisit(), url, partition);
             Status(window, "Stopped tracking changes on this page.");
         }).detach();
@@ -109,7 +109,7 @@ bool BrowserWindow::TrackChangesResult(const BMessage& message)
         return true;
     }
     const auto preferences = fShared->Read([](const Profile& profile) { return profile.sinceLastVisit; });
-    std::thread([shared = fShared, preferences, url = tab->url, result, unrecorded = Unrecorded(*tab),
+    std::thread([shared = fShared, preferences, url = tab->PageOnShow(), result, unrecorded = Unrecorded(*tab),
                     partition = sincelastvisit::ContainerPartition(tab->container), window = BMessenger(this)] {
         const bool tracked = sincelastvisit::TrackPage(shared->SinceLastVisit(), preferences, url, result, sincelastvisit::Now(),
             unrecorded, partition);

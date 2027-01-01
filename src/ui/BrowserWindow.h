@@ -367,6 +367,9 @@ private:
         // The last web page that its site answered with, also before a restart
         // (ListedPage).
         std::string answeredURL { }, answeredTitle { };
+        // The address of the page on show; url is one that was entered at once.
+        std::string shownPage { };
+        const std::string& PageOnShow() const { return hasPage && !shownPage.empty() ? shownPage : url; }
         std::string askedURL { };
         // Typed without a scheme and loaded over https, because the host has had
         // it: the http address its error page offers (#1016).

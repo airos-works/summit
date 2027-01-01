@@ -12549,6 +12549,7 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
     if (const bool shown = tab->loading ? tab->progress > 0.11f : tab->loadOutcome == "succeeded" || tab->loadOutcome == "idle";
         shown && *message.GetString("url", "")) {
         tab->hasPage = true;
+        tab->shownPage = tab->url;
         if ((tab->loading || tab->loadOutcome == "succeeded") && tab->url.starts_with("http")) {
             tab->answeredURL = tab->url;
             tab->answeredTitle = tab->title;
