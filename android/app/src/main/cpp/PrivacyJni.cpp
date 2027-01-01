@@ -203,6 +203,8 @@ SUMMIT_PRIVACY_JNI(jboolean, setSetting)(JNIEnv* env, jclass, jstring keyString,
 // closed tabs of that time. Returns how many pages went.
 SUMMIT_PRIVACY_JNI(jint, forgetHistorySince)(JNIEnv*, jclass, jlong since, jlong until, jboolean includeContainers)
 {
+    // The tracked and the watched pages are a history too.
+    summit::android::ForgetSinceLastVisitBetween(since, until);
     std::lock_guard lock(gLock);
     // A clearing resumed on the next start still has its original end time.
     if (includeContainers)

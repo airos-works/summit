@@ -84,6 +84,19 @@ void ForgetSinceLastVisit(int64_t since)
     }).detach();
 }
 
+// Before it returns: Summit may quit next.
+void ForgetSinceLastVisitBetween(int64_t since, int64_t until)
+{
+    auto store = Store();
+    if (!store)
+        return;
+    constexpr auto kLast = std::numeric_limits<int64_t>::max();
+    if (since <= 0 && until == kLast)
+        store->ForgetAll();
+    else
+        store->ForgetVisitedBetween(since > 0 ? since * 1000 : 0, until > kLast / 1000 ? kLast : until * 1000);
+}
+
 void ForgetSinceLastVisitSite(const std::string& site)
 {
     if (auto store = Store())
