@@ -28,6 +28,7 @@ std::unique_ptr<Tab> Tab::moved(Window& to)
 {
     auto next = std::make_unique<Tab>(to, record, id);
     next->lastUsed = lastUsed;
+    next->answeredURL = answeredURL;
     next->pinTarget = pinTarget;
     next->pinTitle = pinTitle;
     next->space = space;
@@ -473,6 +474,7 @@ void copySharedRow(Tab& target, const Tab& owner)
     target.pinTitle = owner.pinTitle;
     target.space = owner.space;
     target.lastUsed = owner.lastUsed;
+    target.answeredURL = owner.unrecorded() ? std::string() : owner.answeredURL;
 }
 }
 

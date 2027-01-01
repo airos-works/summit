@@ -399,6 +399,13 @@ struct Tab {
     bool apart() const;
     BrowsingKind kind() const; // a visit counts as private
     bool unrecorded() const;
+    // The last address here that its site answered, also before a restart. A
+    // site can ask to be left out of the records as it answers: until then
+    // nothing that is written down or sent has the address.
+    std::string answeredURL;
+    bool unanswered() const;
+    // What the closed tabs and the other devices get, empty for nothing.
+    PageRecord answeredPage() const;
     summit::TabRecord mayRecord() const; // for the clean-up
     bool canGoOffTheRecord() const;
     void visitOffTheRecord(const std::string& url);
@@ -499,6 +506,7 @@ struct StripState {
         bool muted = false;
         std::string space, pin;
         bool closing = false; // by the change itself
+        std::string answeredURL;
     };
     TabStrip strip;
     std::vector<TabTiling> tilings;

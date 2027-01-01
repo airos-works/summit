@@ -33,7 +33,11 @@ Summit way.
     that answered before in the tab (`BrowserWindow::ListedPage`). A tab
     without one, also one that failed, was stopped or has not loaded since a
     restart, is left out, and Summit doesn't close it for its age. The session
-    file marks it by an empty title.
+    file marks it by an empty title. Windows (`Tab::answeredPage`) has the same
+    rule also for http, marks it by a last use of 0 as well, and takes the
+    address of the page on its way out of the back list that a closed tab
+    keeps. Undo still brings such a tab back while Summit runs. A pin's own
+    address counts as answered.
 - **Reload Off the Record** in the tab's menu and in the page's context menu
   starts a visit for any http(s) page, asked or not. In an off-the-record tab
   both menus offer **End Off-the-Record Visit** instead.

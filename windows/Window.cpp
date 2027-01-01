@@ -203,6 +203,9 @@ bool Window::create(const WindowSession* session)
             added->pinTarget = session->PinTarget(i);
             added->pinTitle = session->PinTitle(i);
             if (i < session->lastUsed.size() && session->lastUsed[i] > 0) added->lastUsed = session->lastUsed[i];
+            // Without a last use and a title (session()): its site had not answered.
+            if ((i < session->lastUsed.size() && session->lastUsed[i] > 0) || !added->record.title.empty() || added->record.closedPlace)
+                added->answeredURL = added->record.url;
             ids.push_back(added->id);
         }
         strip.Load(*session, ids);
@@ -244,8 +247,11 @@ WindowSession Window::session() const
         // A pin that went off the record is at its own page again.
         if (value.url.empty() && !item->pin.empty() && pinsOn()) value.url = item->pinTarget;
         if (value.url.empty()) value.url = "summit:home";
+        // create() reads these as: its site has not answered.
+        const bool waits = owner && !owner->unrecorded() && owner->answeredPage().url != owner->record.url;
+        if (waits) value.title.clear();
         result.tabs.push_back(std::move(value));
-        result.lastUsed.push_back(item->lastUsed);
+        result.lastUsed.push_back(waits ? 0 : item->lastUsed);
         if (result.pinTargets.size() < result.pinned) {
             result.pinTargets.push_back(item->unrecorded() && !privateMode ? std::string() : item->pinTarget);
             result.pinTitles.push_back(item->pinTitle);
@@ -323,6 +329,9 @@ Tab* Window::open(PageRecord data, bool activate, WKPageConfigurationRef config,
     }
     auto created = std::make_unique<Tab>(*this, std::move(data));
     auto* added = created.get();
+    // A closed tab, or a copy of another.
+    if (added->record.closedPlace) added->answeredURL = added->record.url;
+    else if (opener && !added->record.sessionState.empty()) added->answeredURL = opener->answeredURL;
     insertTab(std::move(created), opener);
     if (opener) added->joinVisit(*opener, added->record.url, config);
     if (config) added->create(config);
@@ -1678,6 +1687,11 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         if (!retain && !privateMode && std::ranges::any_of(app.windows, [this](auto& other) { return other.get() != this && !other->privateMode && !other->closing; })) {
             auto closed = session().tabs;
             for (size_t i = 0; i < closed.size() && i < tabs.size(); ++i) {
+                const auto* owner = tabs[i]->mirror ? app.findTab(tabs[i]->id) : tabs[i].get();
+                auto page = owner ? owner->answeredPage() : PageRecord {};
+                closed[i].url = std::move(page.url);
+                closed[i].title = std::move(page.title);
+                closed[i].sessionState = std::move(page.sessionState);
                 auto place = *closedPlace(*tabs[i]);
                 place.selected = i == active;
                 closed[i].closedPlace = std::make_shared<const ClosedPlace>(std::move(place));

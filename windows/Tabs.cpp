@@ -212,13 +212,14 @@ StripState Window::snapshot(const std::vector<int64_t>& closing) const
         const bool goes = std::ranges::find(closing, item->id) != closing.end();
         // Only a tab about to close needs its back list.
         if (goes) item->keepSession();
-        StripState::Entry entry { item->record, item->pinTarget, item->pinTitle, item->lastUsed, item->muted, item->space, item->pin, goes };
+        StripState::Entry entry { item->record, item->pinTarget, item->pinTitle, item->lastUsed, item->muted, item->space, item->pin, goes, item->answeredURL };
         if (!goes) entry.record.sessionState.clear();
         // Undo would bring it back in the ordinary session.
         if (!privateMode && item->unrecorded()) {
             auto& kept = entry.record;
             kept.url = kept.title = kept.sessionState = {};
             entry.pinTarget.clear();
+            entry.answeredURL.clear();
         }
         state.tabs.emplace(item->id, std::move(entry));
     }
@@ -304,17 +305,19 @@ void Window::apply(const StripState& state, bool redo)
         added->space = SpaceAfterChange(app.spaces(), entry.space);
         added->muted = entry.muted;
         added->lastUsed = TabUseNow();
+        added->answeredURL = entry.answeredURL;
         back.push_back(id);
         // Out of the closed tabs, where the close put it.
+        const auto listed = added->answeredPage().url;
         auto& closed = app.profile.closedSessions;
-        bool found = privateMode;
+        bool found = privateMode || listed.empty();
         for (auto it = closed.rbegin(); !found && it != closed.rend(); ++it)
-            if (!it->window && it->tabs.size() == 1 && it->tabs.front().url == entry.record.url) {
+            if (!it->window && it->tabs.size() == 1 && it->tabs.front().url == listed) {
                 closed.erase(std::next(it).base());
                 found = true;
                 break;
             }
-        if (!found) cleanedReturned(entry.record.url);
+        if (!found) cleanedReturned(listed);
     }
     std::vector<int64_t> gone;
     for (auto id : state.gone) if (findTab(id)) gone.push_back(id);
@@ -370,9 +373,8 @@ void Window::remove(const std::vector<int64_t>& ids, bool record)
         auto* target = tabs[index].get();
         if (fullscreenTab == target) toggleFullscreen();
         dropSiteQuestions(*target, {}); // refused, with the tab
-        if (record && !target->unrecorded() && !target->record.url.empty() && target->record.url != "summit:home") {
-            target->keepSession();
-            auto page = target->record;
+        if (record && !target->unrecorded()) target->keepSession();
+        if (auto page = record ? target->answeredPage() : PageRecord {}; !page.url.empty() && page.url != "summit:home") {
             page.closedPlace = closedPlace(*target);
             app.profile.RecordClosedSession({ std::move(page) }, false, index, ids.size() > 1 ? &batch : nullptr);
         }
@@ -593,7 +595,10 @@ void Window::cleanUp()
         const auto ids = TabsToCleanUp(hygieneTabs(), now, int64_t(hours) * 3600);
         std::vector<summit::CleanedTab> pages;
         for (auto id : ids)
-            if (auto* old = findTab(id)) pages.emplace_back(old->record.url, old->record.title, old->space, 0, old->mayRecord());
+            if (auto* old = findTab(id)) {
+                auto page = old->answeredPage();
+                pages.emplace_back(std::move(page.url), std::move(page.title), old->space, 0, old->mayRecord());
+            }
         if (!ids.empty()) {
             app.profile.RecordCleanedTabs(std::move(pages), now);
             closeTogether(ids, L"Closed " + (ids.size() == 1 ? std::wstring(L"1 tab") : std::to_wstring(ids.size()) + L" tabs")

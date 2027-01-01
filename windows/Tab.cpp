@@ -884,7 +884,11 @@ void Tab::stopped()
 void Tab::addressChanged()
 {
     if (failed) return;
-    if (auto url = arrivedURL(); !url.empty()) record.url = std::move(url);
+    if (auto url = arrivedURL(); !url.empty()) {
+        record.url = std::move(url);
+        // From now on the clean-up counts it.
+        if (!unrecorded() && std::exchange(answeredURL, record.url).empty()) window.scheduleCleanUp();
+    }
     // A window that a page opened, before it has a page.
     else if (asked.empty() && (loading || record.url.empty())) record.url = "about:blank";
 }

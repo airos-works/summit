@@ -1,4 +1,5 @@
 #include "FuzzTargets.h"
+#include "../../windows/PendingPage.h"
 #include "core/Address.h"
 #include "core/BookmarkIO.h"
 #include "core/BrowserImportParts.h"
@@ -311,6 +312,16 @@ void SourceMaps(std::string_view input)
     std::string error;
     devtools::ParseSourceMap(input, kBase, map, error);
 }
+
+void PendingPage(std::string_view input)
+{
+    const auto listed = SessionStateWithoutPendingPage(std::string(input));
+    if (listed.empty()) return;
+    if (!listed.ends_with("\xff\xff\xff\xff") || !input.starts_with(std::string_view(listed).substr(0, listed.size() - 4)))
+        Broken("a saved back list only loses its end");
+    if (SessionStateWithoutPendingPage(listed) != listed)
+        Broken("a saved back list without a page on its way stays as it is");
+}
 }
 
 const std::vector<Target>& Targets()
@@ -321,6 +332,7 @@ const std::vector<Target>& Targets()
         { "svg", Svg }, { "web-app", WebApp }, { "urls", URLs }, { "print-paper", PrintPaper }, { "mcp", McpRequest }, { "signed", Signed },
         { "sync-record", SyncRecord }, { "translation-models", Models }, { "format", Format }, { "source-map", SourceMaps },
         { "updates", Updates }, { "page-tweaks", PageTweakFile }, { "live-folder", LiveFolder }, { "arc-sidebar", ArcSidebar }, { "calculator", Calculator },
+        { "pending-page", PendingPage },
     };
     return targets;
 }
