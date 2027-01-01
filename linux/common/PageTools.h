@@ -84,6 +84,7 @@ private:
     PagePictures fPagePictures;
     DarkGroup fDark[2]; // the ordinary tabs', and those that are not recorded
     bool fDesktopDark = false;
+    bool fMinimap = false;
 };
 
 } // namespace summit::desktop

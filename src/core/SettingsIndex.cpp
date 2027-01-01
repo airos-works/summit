@@ -315,6 +315,9 @@ const std::vector<Setting> kSettings {
         "Allow remote automation (WebDriver) of this profile"},
     {"extension-developer-mode", "Extension developer mode", "developer", "unpacked extension, sideload, unsigned extension", D,
         "Extension developer mode: install extensions no store has signed"},
+
+    // Experimental.
+    {"page-minimap", "Show a page minimap while scrolling", "experimental", "mini map, page overview, scroll position", All4},
 };
 
 // Below a word's start a name counts (commands::Score's classes); less is

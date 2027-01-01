@@ -11,6 +11,7 @@
 #include "core/AutoPictureInPicture.h"
 #include "core/DarkPages.h"
 #include "core/Profile.h"
+#include "core/PageMinimap.h"
 #include "core/ScrollChrome.h"
 #include "core/SelectionSearch.h"
 #include <Button.h>
@@ -83,17 +84,31 @@ void BrowserWindow::AddPageToolScripts(Tab& tab)
 
 void BrowserWindow::ReadPageToolPreferences()
 {
+    const bool hadMinimap = fPageMinimap;
     fShared->Read([&](const Profile& profile) {
         fSelectionSearch = profile.selectionSearchButton;
         fScrollHides = profile.hideToolbarWhileScrolling;
+        fPageMinimap = profile.pageMinimap;
         fAutoPip = profile.autoPictureInPicture.enabled;
         return 0;
     });
     RefreshDarkPages();
-    // Pages that are open have it from their next load on.
-    for (auto& tab : fTabs) AddPageToolScripts(tab);
+    // The minimap can also be changed in the current document.
+    for (auto& tab : fTabs) {
+        AddPageToolScripts(tab);
+        if (hadMinimap != fPageMinimap && !fMobile) ApplyPageMinimap(tab);
+    }
     if (!fSelectionSearch) HideSearchButton();
     if (!fScrollHides) ShowScrolledToolbar();
+}
+
+// Use the retained world so turning the preference off can remove the
+// listener from an open page as well as prevent it on subsequent loads.
+void BrowserWindow::ApplyPageMinimap(Tab& tab)
+{
+    if (!tab.view || tab.processExited || !tab.extensionViewOrigin.empty() || fTor) return;
+    tab.view->EvaluateJavaScriptIsolated(fPageMinimap && !fMobile ? minimap::kScript : minimap::kStopScript,
+        BMessenger(), 0, tab.loadGeneration, true);
 }
 
 // True when the message was one of these.

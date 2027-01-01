@@ -1242,6 +1242,8 @@ private:
     // The Search button beside selected text (#720) and the toolbar that goes while scrolling down (#732).
     void AddPageToolScripts(Tab&);
     void ReadPageToolPreferences();
+    void ApplyPageMinimap(Tab&);
+    bool fPageMinimap = false;
     bool PageToolMessage(Tab*, const std::string& name, const BMessage&);
     void ShowSearchButton(Tab&, const selectionsearch::Selection&);
     void HideSearchButton();

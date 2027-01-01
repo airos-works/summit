@@ -978,6 +978,17 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
     // Keyboard shortcuts (#642).
     summit::gnome::AddShortcutsPage(dialog);
     summit::gnome::AddDeveloperPreferences(addPage("developer", "Developer", "applications-engineering-symbolic"));
+    auto* experimental = adw_preferences_group_new();
+    auto* minimap = adw_switch_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(minimap), "Show a page minimap while scrolling");
+    adw_switch_row_set_active(ADW_SWITCH_ROW(minimap), Browser::shared().profile().pageMinimap);
+    g_signal_connect(minimap, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer) {
+        Browser::shared().profile().pageMinimap = adw_switch_row_get_active(row);
+        Browser::shared().applySettings();
+        Browser::shared().saveSoon();
+    }), nullptr);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(experimental), minimap);
+    adw_preferences_page_add(addPage("experimental", "Experimental", "applications-science-symbolic"), ADW_PREFERENCES_GROUP(experimental));
     summit::gnome::AddPreferencesSearch(dialog);
     // A section the address field's settings rows name (#631).
     const bool one = page.starts_with("setting:");

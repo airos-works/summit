@@ -5,6 +5,7 @@
 #include "VideoCodecs.h"
 #include "WorldScripts.h"
 
+#include "core/PageMinimap.h"
 #include "core/ScrollChrome.h"
 
 namespace summit::desktop {
@@ -28,6 +29,7 @@ void SetBackground(WebKitWebView* view, bool dark)
 PageTools::PageTools(Browser& browser)
     : fBrowser(browser)
     , fPagePictures(browser)
+    , fMinimap(browser.profile().pageMinimap)
 {
 }
 
@@ -77,6 +79,13 @@ void PageTools::videoCodecsChanged()
 
 void PageTools::settingsChanged()
 {
+    if (fMinimap != fBrowser.profile().pageMinimap) {
+        fMinimap = fBrowser.profile().pageMinimap;
+        eachPage([this](Tab& tab) {
+            if (!tab.isTor())
+                EvaluateText(tab.view(), fMinimap ? minimap::kScript : minimap::kStopScript, minimap::kWorldName);
+        });
+    }
     rebuildDark(false);
     rebuildDark(true);
     eachPage([this](Tab& tab) {
@@ -107,6 +116,8 @@ void PageTools::pageStarting(Tab& tab)
 
 void PageTools::pageCommitted(Tab& tab)
 {
+    if (fMinimap && !tab.isTor())
+        EvaluateText(tab.view(), minimap::kScript, minimap::kWorldName);
     fPictures.PageGone(tab.id());
     applyBackground(tab);
 }
