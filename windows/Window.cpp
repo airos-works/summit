@@ -215,6 +215,8 @@ bool Window::create(const WindowSession* session)
                 // Kept where there are no containers: its page does not come with other cookies (withoutContainer).
                 // Also where it is missing from the list (containerMissing).
                 added->container = id;
+                // (An older version opened a pin without its container.)
+                if (app.containers) added->container = app.containers->ofPinTab(*added);
                 if (app.containers && !app.containers->find(id) && !added->containerMissing()) added->container = 0;
                 // A page that comes back is not moved by a site's rule.
                 added->placed = place || !added->record.sessionState.empty();

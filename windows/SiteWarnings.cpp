@@ -146,7 +146,8 @@ void Tab::warn(const SiteWarning& found)
     }
     if (found.missingContainer) {
         text.title = record.title.empty() ? host : record.title;
-        text.explanation = MissingContainerText();
+        const auto pin = window.app.profile.pins.find(this->pin);
+        text.explanation = MissingContainerText(pin == window.app.profile.pins.end() ? std::string() : pin->second.container);
         text.advice.clear();
     }
     errorTitle = wide(text.title);
@@ -170,10 +171,26 @@ void Tab::askAboutContainer()
     warn(found);
 }
 
-// The person's answer: the page with its back list, as of a restored tab.
+bool Tab::containerAgain()
+{
+    const auto now = window.app.containers ? window.app.containers->ofPinTab(*this) : container;
+    if (now == container || (now && !window.app.containers->find(now))) return false;
+    container = now;
+    return true;
+}
+
+// The person's answer. For a pin it is kept, on this device alone.
 void Tab::openWithoutContainer()
 {
+    if (!pin.empty() && window.mayPin(*this)) OpenPinWithoutContainer(window.app.profile, pin);
     container = 0;
+    leaveQuestion();
+    if (window.app.containers) window.app.containers->findAgain();
+}
+
+// The page with its back list, as of a restored tab.
+void Tab::leaveQuestion()
+{
     warning.reset();
     failed = false;
     error.clear();

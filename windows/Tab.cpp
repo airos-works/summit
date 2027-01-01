@@ -469,8 +469,13 @@ void Tab::navigate(std::string url, bool forPage)
     PageRecord next { std::move(url) };
     next.tabName = record.tabName;
     next.tabIcon = record.tabIcon;
-    if (containerMissing()) {
+    if (containerMissing() && !(next.url == record.url && containerAgain())) {
         if (next.url == record.url) return askAboutContainer();
+        // A pin keeps its question, so that it never goes back to its page unasked.
+        if (!pin.empty() && window.tabOfPin(pin) == this) {
+            window.open({ next.url }, true);
+            return;
+        }
         // Another address is a page of no container.
         container = 0;
     }

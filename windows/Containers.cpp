@@ -7,6 +7,7 @@
 #include "PictureInPicture.h"
 #include "Preferences.h"
 #include "SinceLastVisit.h"
+#include "SiteWarnings.h"
 #include "core/ContainerRules.h"
 #include "core/Pins.h"
 #include <WebKit/WKPagePrivate.h>
@@ -163,13 +164,40 @@ std::string Containers::pinName(uint32_t id) const
 
 uint32_t Containers::pinNumber(const std::string& name) const
 {
+    return ContainerNamed(name, lasting(), app.profile.earlierContainerNames);
+}
+
+ContainerNames Containers::lasting() const
+{
+    ContainerNames names;
     for (const auto& one : list)
-        if (!name.empty() && one.name == name && !temporary(one.id)) return one.id;
-    return 0;
+        if (!temporary(one.id)) names[one.id] = one.name;
+    return names;
+}
+
+uint32_t Containers::ofPin(const std::string& id) const
+{
+    const auto pin = app.profile.pins.find(id);
+    return pin == app.profile.pins.end() ? 0 : ContainerOfPin(id, pin->second, app.profile.pinsWithoutContainer, [this](const std::string& name) { return pinNumber(name); });
+}
+
+uint32_t Containers::ofPinTab(const Tab& tab) const
+{
+    const auto pin = app.profile.pins.find(tab.pin);
+    return tab.pin.empty() || pin == app.profile.pins.end() || !tab.window.mayPin(tab) ? tab.container
+        : ContainerOfPinTab(tab.container, tab.containerMissing(), pin->second, ofPin(tab.pin));
+}
+
+void Containers::findAgain()
+{
+    for (size_t i = 0; i < app.windows.size(); ++i)
+        for (size_t at = 0; at < app.windows[i]->tabs.size(); ++at)
+            if (auto& tab = *app.windows[i]->tabs[at]; tab.containerMissing() && tab.containerAgain() && tab.warning && tab.warning->missingContainer) tab.leaveQuestion();
 }
 
 std::string Application::containerName(uint32_t id) const { return containers ? containers->pinName(id) : std::string(); }
 uint32_t Application::containerNumber(const std::string& name) const { return containers ? containers->pinNumber(name) : 0; }
+uint32_t Application::containerOfPin(const std::string& id) const { return containers ? containers->ofPin(id) : 0; }
 
 // ---- Stores ----
 
@@ -282,7 +310,9 @@ void Containers::remove(uint32_t id)
 void Containers::changed(const std::string& event, uint32_t id)
 {
     const bool known = find(id);
+    const auto before = lasting();
     load();
+    if (NoteContainerNames(app.profile.earlierContainerNames, before, lasting())) app.schedule();
     // Its number can have been another's. create() tells before the event does.
     if (event == "created" && !known) {
         if (app.sinceLastVisit) app.sinceLastVisit->forgetContainer(id);
@@ -305,6 +335,7 @@ void Containers::changed(const std::string& event, uint32_t id)
         forget(id);
     }
     resolveRules();
+    findAgain();
     for (const auto& window : app.windows) {
         if (window->closing || !ordinary(*window)) continue;
         window->layout();
@@ -400,7 +431,11 @@ void Containers::reopen(Tab& tab, int64_t choice)
     // this tab's alone.
     const auto pin = tab.pin;
     const bool keeps = !pin.empty() && tab.window.mayPin(tab) && tab.window.tabOfPin(pin) == &tab && !temporary(id);
+    // Out of one that this device does not have: an answer for it alone.
+    const bool answer = !id && tab.containerMissing();
+    if (keeps && (answer ? OpenPinWithoutContainer(app.profile, pin) : ForgetPinAnswer(app.profile, pin))) app.schedule();
     put(tab, id, tab.record.url);
+    if (answer) return findAgain();
     if (keeps && tab.window.changePins([&](PinMap& pins, const auto&) {
             const auto found = pins.find(pin);
             if (found == pins.end()) return false;

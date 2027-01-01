@@ -1,7 +1,12 @@
 #include "Browser.h"
+#include "Containers.h"
+#include "DialogLook.h"
 #include "Menu.h"
+#include "core/ContainerHistory.h"
 #include "core/PlaceLinks.h"
 #include "core/SpaceLock.h"
+#include <algorithm>
+#include <commctrl.h>
 
 // The links of a space, a folder of pins or a group of tabs (#1363). What is
 // in them is core/PlaceLinks.h's.
@@ -56,14 +61,44 @@ void Window::openPinsIn(const std::string& folder)
 {
     const auto pins = PinsIn(app.profile, folder);
     if (pins.empty()) return;
-    if (pins.size() > kOpenAllAsks && !askQuestion(hwnd, L"Open all", L"Open all " + std::to_wstring(pins.size()) + L" pages of this folder?", L"Open all")) return;
+    // One question for all whose container is missing, not for each.
+    const auto asks = [&](const PlacedPin& pin) { return app.containerOfPin(pin.id) == kUnknownContainer; };
+    const auto missing = size_t(std::ranges::count_if(pins, asks));
+    bool without = false;
+    if (missing) {
+        const auto text = wide(MissingContainersText(missing, pins.size()));
+        const auto yes = wide(kOpenWithoutContainer);
+        const TASKDIALOG_BUTTON buttons[] { { IDYES, yes.c_str() }, { IDNO, L"Leave closed" } };
+        TASKDIALOGCONFIG config { sizeof(config) };
+        config.hwndParent = hwnd;
+        config.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW;
+        config.dwCommonButtons = TDCBF_CANCEL_BUTTON;
+        config.pszWindowTitle = L"Summit";
+        config.pszMainInstruction = L"Open all";
+        config.pszContent = text.c_str();
+        config.cButtons = missing < pins.size() ? 2 : 1;
+        config.pButtons = buttons;
+        config.nDefaultButton = IDCANCEL;
+        int answer = 0;
+        const auto owner = id;
+        auto& all = app;
+        if (FAILED(showTaskDialog(&config, &answer, nullptr, nullptr)) || (answer != IDYES && answer != IDNO)
+            || std::ranges::none_of(all.windows, [owner](const auto& each) { return each->id == owner && !each->closing; })) return;
+        without = answer == IDYES;
+    } else if (pins.size() > kOpenAllAsks && !askQuestion(hwnd, L"Open all", L"Open all " + std::to_wstring(pins.size()) + L" pages of this folder?", L"Open all")) return;
     int64_t first = 0;
     for (const auto& pin : pins) {
+        if (asks(pin)) {
+            if (!without) continue;
+            OpenPinWithoutContainer(app.profile, pin.id);
+            app.schedule();
+        }
         auto* made = usePin(pin.id);
         if (!made) continue;
         if (!first) first = made->id;
         if (made->unloaded()) made->load();
     }
+    if (app.containers) app.containers->findAgain();
     if (first) selectTab(first);
 }
 }

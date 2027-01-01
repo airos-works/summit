@@ -66,7 +66,7 @@ such a tab without its container. (A container that is deleted closes its tabs.)
 A pin has its container's name, and another device, or this one after the
 container was lost or deleted, can have none of that name. Opening such
 a pin asks the same question before anything is loaded; **Open all** of a folder
-of pins asks once for all of them (air/OS). The answer is kept for the pin on
+of pins asks once for all of them (air/OS and Windows). The answer is kept for the pin on
 this device alone, so it asks once; the pin itself and the other devices stay as
 they are. Without an answer the pin opens in its container as soon as there is
 one of that name. **Reopen in Container** chooses one for the pin everywhere.

@@ -65,7 +65,7 @@ void Tab::load()
 {
     if (mirror) return;
     if (page || record.url.empty() || record.url == "summit:home") return;
-    if (containerMissing()) return askAboutContainer();
+    if (containerMissing() && !containerAgain()) return askAboutContainer();
     const auto saved = record;
     const bool again = loadStart == LoadStart::Person;
     // Needed again soon after it went: Memory Saver leaves it for a while.

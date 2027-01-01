@@ -629,7 +629,7 @@ A container's tabs keep cookies, site storage, the HTTP cache and connections of
 * **Temporary containers** have a random name and colour. They go with their data a few seconds after their last tab; a
   closed tab keeps its for two minutes, for **Reopen closed tab** and Undo, and a running download keeps it too. At the next start
   those of the last run are deleted, and the tabs of a restored session get new, empty ones.
-* **Reopen in container** in a tab's menu loads the page's address again with the other container's cookies. The list
+* **Reopen in container** in a tab's or a pin's menu loads the page's address again with the other container's cookies. The list
   behind Back does not go along.
 * **Always open this site in** keeps a site and its subdomains in one container, with the rules of
   `src/core/ContainerRules.h`. A page of the site that would load elsewhere opens in a tab of its container, once: that

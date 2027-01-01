@@ -381,7 +381,9 @@ struct Tab {
     // answer (SiteWarnings.cpp).
     bool containerMissing() const;
     void askAboutContainer();
+    bool containerAgain(); // of its pin; also true when it opens without one
     void openWithoutContainer();
+    void leaveQuestion();
     // HttpsOnly.cpp. HTTPS-Only: httpsSent is the https address that loads in
     // place of an http one, and since when. httpOffer: the http address that
     // the failure page lets a person go on to. typedHttp: that of a name typed
@@ -1458,6 +1460,7 @@ struct Application {
     // A lasting container's name, which pins keep, and its number here.
     std::string containerName(uint32_t id) const;
     uint32_t containerNumber(const std::string& name) const;
+    uint32_t containerOfPin(const std::string& id) const; // kUnknownContainer: asks first
     void lightPins();
     void fitPins();
     // Startup.cpp (#728).

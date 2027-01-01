@@ -1,4 +1,5 @@
 #include "Browser.h"
+#include "Containers.h"
 #include "DeviceTabs.h"
 #include "Menu.h"
 #include "MenuLook.h"
@@ -100,13 +101,14 @@ void Window::pinMenu(Tab& target, POINT screen)
         invalidate();
         app.schedule();
     }, !host.empty() && profile.tabPreferences.unreadBadges, !profile.tabPreferences.unreadBadgesOff.contains(host));
-    auto move = menu.sub(L"M&ove");
+    auto move = menu.sub(L"Mo&ve");
     if (may) {
         pinPlacesMenu(move, pin);
         move.separator();
     }
     moveMenu(move, target);
-    auto split = menu.sub(L"Split &view");
+    if (app.containers) app.containers->tabMenu(menu, target);
+    auto split = menu.sub(L"&Split view");
     splitMenu(split, target);
     menu.separator();
     menu.add(L"Show &tab details", on([this](Tab& t) { showDetails(t); }), !fullscreen);

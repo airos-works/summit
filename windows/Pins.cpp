@@ -1,4 +1,5 @@
 #include "Browser.h"
+#include "Containers.h"
 #include "MainThread.h"
 #include "core/SpaceLock.h"
 #include "core/Pins.h"
@@ -74,6 +75,7 @@ void Application::pinsChanged()
     if (!PinsWanted()) return;
     placed.reset();
     pinSpaces.reset();
+    if (containers) containers->findAgain();
     if (profile.pins == pinsShown && placedPins() == placedShown) return;
     pinsShown = profile.pins;
     placedShown = placedPins();
@@ -275,7 +277,7 @@ Tab* Window::makePinTab(const std::string& id)
     pinNumbers.erase(id);
     auto& added = tabs.emplace_back(std::make_unique<Tab>(*this, PageRecord { pin.url, pin.pageTitle.empty() ? PinLabel(pin) : pin.pageTitle }, number));
     added->pin = id;
-    added->container = app.containerNumber(pin.container);
+    added->container = app.containerOfPin(id);
     added->placed = true;
     added->pinTarget = pin.url;
     added->pinTitle = pin.title;
@@ -345,7 +347,7 @@ std::vector<Window::PinRow> Window::pinRowsOf(const std::string& space, const st
         row.icon = pin.icon;
         row.color = pin.color;
         row.url = pin.url;
-        row.container = app.containerNumber(pin.container);
+        row.container = app.containerOfPin(each.id);
         row.title = wide(PinLabel(pin));
         if (const auto found = open.find(each.id); found != open.end()) {
             row.tab = found->second;
@@ -437,6 +439,10 @@ bool Window::pinTab(Tab& target, bool on, const std::string& where)
     }
     if (!may) {
         showToast(L"A tab off the record can’t be pinned.");
+        return false;
+    }
+    if (target.containerMissing()) {
+        showToast(L"A tab whose container is missing can’t be pinned.");
         return false;
     }
     Pin pin;

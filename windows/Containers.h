@@ -39,7 +39,16 @@ public:
     // For the profile's pins, which keep a container by its name and have
     // nothing of temporary ones.
     std::string pinName(uint32_t id) const;
+    // Also by an earlier name.
     uint32_t pinNumber(const std::string& name) const;
+    // Where the pin opens; kUnknownContainer: this device has none of its
+    // name, and the person is asked before anything is loaded (Pins.h).
+    uint32_t ofPin(const std::string& id) const;
+    // The same for a tab, which keeps its own where that is there.
+    uint32_t ofPinTab(const Tab&) const;
+    // Questions that need no answer any more: the container is there again, or
+    // the pin was answered in another window.
+    void findAgain();
 
     // Its store, made on first use; null when there is no such container.
     WKWebsiteDataStoreRef store(uint32_t id);
@@ -100,6 +109,7 @@ public:
 private:
     explicit Containers(Application&);
     void load();
+    std::map<uint32_t, std::string> lasting() const; // the names, without temporary ones
     void forget(uint32_t id);
     void later(unsigned seconds);
     void dropClosed(const std::function<bool(uint32_t id)>&);
