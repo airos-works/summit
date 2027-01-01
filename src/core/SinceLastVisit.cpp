@@ -250,6 +250,9 @@ void Store::ScanLocked(const std::function<bool(const Entry&)>& remove, size_t* 
         // An unreadable file (or one of the first version's) is no tracked page's.
         if (!Read(path, entry, true) || (remove && remove(entry))) {
             if (fs::remove(path, removal) && removed) ++*removed;
+            // Its watch has the address and the words that were typed: not left
+            // for the next time the watches are read.
+            if (!entry.key.empty()) fs::remove(WatchFile(fDirectory, entry.key), removal);
             continue;
         }
         fTracked.insert(entry.key);
@@ -294,6 +297,7 @@ bool Store::Untrack(const std::string& key)
     LoadLocked();
     std::error_code error;
     const bool removed = fs::remove(PathOf(key), error);
+    if (std::error_code none; removed) fs::remove(WatchFile(fDirectory, key), none);
     return fTracked.erase(key) > 0 || removed;
 }
 

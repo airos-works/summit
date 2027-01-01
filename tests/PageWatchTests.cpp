@@ -226,6 +226,8 @@ static void Ends()
         Check(place.watches.List().size() == 1, "listed");
     };
     const auto gone = [](Place& place, const std::string& what) {
+        // At once, not when the list is read next.
+        Check(Files(place.root).find("shop.test") == std::string::npos, what + ", on the disk");
         Check(place.watches.List().empty() && !place.watches.NextDue() && Files(place.root).find("shop.test") == std::string::npos, what);
     };
     { Place place; watched(place); place.pages.ForgetAll(); gone(place, "the history cleared"); }
