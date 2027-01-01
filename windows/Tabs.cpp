@@ -592,7 +592,7 @@ void Window::cleanUp()
         const auto ids = TabsToCleanUp(hygieneTabs(), now, int64_t(hours) * 3600);
         std::vector<PageRecord> pages;
         for (auto id : ids)
-            if (auto* old = findTab(id); old && !old->record.url.empty()) pages.push_back({ old->record.url, old->record.title });
+            if (auto* old = findTab(id); old && !old->unrecorded() && !old->record.url.empty()) pages.push_back({ old->record.url, old->record.title });
         if (!ids.empty()) {
             app.profile.RecordCleanedTabs(std::move(pages), now);
             closeTogether(ids, L"Closed " + (ids.size() == 1 ? std::wstring(L"1 tab") : std::to_wstring(ids.size()) + L" tabs")
