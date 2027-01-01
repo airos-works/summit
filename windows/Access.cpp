@@ -583,6 +583,22 @@ void sayProblem(HWND control, const std::wstring& text)
 
 // ---- The keyboard in the chrome ----
 
+void Window::revealRow(int64_t key)
+{
+    for (const auto& item : stripItems) {
+        if (item.key != key) continue;
+        const bool side = vertical();
+        const int start = side ? item.rect.top : item.rect.left, end = side ? item.rect.bottom : item.rect.right;
+        const int low = side ? stripRect.top : stripRect.left, high = side ? stripRect.bottom : stripRect.right;
+        const int by = start < low ? start - low : end > high ? end - high : 0;
+        if (by) {
+            stripScroll += by;
+            layoutStrip();
+        }
+        break;
+    }
+}
+
 void Window::focusChrome(bool inStrip, int64_t key)
 {
     if (fullscreen) return;
@@ -592,21 +608,7 @@ void Window::focusChrome(bool inStrip, int64_t key)
     focusInStrip = inStrip;
     focusKey = key;
     if (GetFocus() != hwnd) SetFocus(hwnd);
-    if (inStrip) {
-        // Bring it into view.
-        for (const auto& item : stripItems) {
-            if (item.key != key) continue;
-            const bool side = vertical();
-            const int start = side ? item.rect.top : item.rect.left, end = side ? item.rect.bottom : item.rect.right;
-            const int low = side ? stripRect.top : stripRect.left, high = side ? stripRect.bottom : stripRect.right;
-            const int by = start < low ? start - low : end > high ? end - high : 0;
-            if (by) {
-                stripScroll += by;
-                layoutStrip();
-            }
-            break;
-        }
-    }
+    if (inStrip) revealRow(key);
     invalidate();
     if (accessNamed) raise(new Node(hwnd, inStrip ? Node::Item : Node::Command, key), UIA_AutomationFocusChangedEventId);
 }
@@ -672,7 +674,7 @@ bool Window::chromeKey(unsigned key, bool shift)
         return true;
     }
     case VK_F2:
-        if (!focusInStrip) return true;
+        if (!focusInStrip || nameRow(focusKey, true)) return true;
         if (group) nameGroup(-focusKey);
         else if (const auto pin = pinAt(focusKey); !pin.empty()) {
             if (folder) namePinFolder(pin);

@@ -10,6 +10,8 @@
 #include "Menu.h"
 #include "core/SiteDefaults.h"
 #include "core/TabOrganizer.h"
+#include <WebKit/WKBackForwardListItemRef.h>
+#include <WebKit/WKBackForwardListRef.h>
 #include <WebKit/WKData.h>
 #include <WebKit/WKPage.h>
 #include <WebKit/WKPagePrivate.h>
@@ -655,6 +657,7 @@ void Window::editPin(Tab& target)
 
 void Window::renameTab(Tab& target)
 {
+    if (nameRow(target.id, false)) return;
     if (!target.pin.empty() && mayPin(target)) return editPin(target);
     const auto id = target.id;
     auto record = target.record;
@@ -662,11 +665,15 @@ void Window::renameTab(Tab& target)
     auto answer = askForm(hwnd, L"Rename tab", { { L"Name", wide(target.record.tabName), label(record), kMaxTabName } }, L"Rename", L"Leave it empty for the page’s title.");
     auto* tab = findTab(id);
     if (!answer || !tab) return;
-    const auto name = CleanTabName(utf8(answer->front()));
-    if (name == tab->record.tabName) return;
+    setTabName(*tab, CleanTabName(utf8(answer->front())));
+}
+
+void Window::setTabName(Tab& target, const std::string& name)
+{
+    if (name == target.record.tabName) return;
     changing("Rename tab");
-    tab->record.tabName = name;
-    tab->changed();
+    target.record.tabName = name;
+    target.changed();
     layout();
     invalidate();
     if (!privateMode) app.schedule();
@@ -810,13 +817,34 @@ void Window::collapse(int64_t id, bool on)
     accessCollapsed(id, on);
 }
 
-void Window::duplicate(Tab& target)
+void Window::duplicate(Tab& target, bool show)
 {
     target.sessionChanged |= !!target.page;
     target.keepSession();
     const auto id = target.id;
     auto copy = target.record;
-    open(std::move(copy), true, nullptr, findTab(id));
+    open(std::move(copy), show, nullptr, findTab(id));
+}
+
+// Back, Forward or Reload with the middle button or Ctrl (#1370): the page in
+// a tab beside this one.
+bool Window::openBeside(unsigned button, bool show)
+{
+    auto* from = tab();
+    if (!from || (button != Back && button != Forward && button != Reload)) return false;
+    if (button == Reload) {
+        if (from->loading || from->record.url.empty()) return false; // it is Stop
+        duplicate(*from, show);
+        return true;
+    }
+    PageRecord page;
+    if (button == Back && from->coversPage()) page.url = from->arrivedURL();
+    else if (const auto item = from->page ? WKBackForwardListGetItemAtIndex(WKPageGetBackForwardList(from->page), button == Back ? -1 : 1) : nullptr) {
+        page.url = app.bookmarkPages->address(urlString(adopt(WKBackForwardListItemCopyURL(item)).get()));
+        page.title = utf8(string(adopt(WKBackForwardListItemCopyTitle(item)).get()));
+    }
+    if (!page.url.empty()) open(std::move(page), show, nullptr, from);
+    return true;
 }
 
 void Window::moveBy(Tab& target, int by)
@@ -982,7 +1010,7 @@ void Window::tabMenu(Tab& target, POINT screen)
     menu.separator();
     menu.add(entry.pinned ? L"Un&pin tab" : L"&Pin tab", on([this, pinned = entry.pinned](Tab& t) { pin(t, !pinned); }), !pinsOn() || mayPin(target));
     if (pinsOn()) menu.add(L"Add to favorites", [this, id] { pinCommand({ .what = PinCommand::Do::Favorite, .tab = id }); }, mayPin(target));
-    menu.add(L"Rename tab…\tF2", on([this](Tab& t) { renameTab(t); }));
+    menu.add(L"Rename tab\tF2", on([this](Tab& t) { renameTab(t); }));
     menu.add(L"Change icon…", on([this](Tab& t) { chooseTabIcon(t); }));
     if (entry.pinned) {
         menu.add(L"&Edit pin…", on([this](Tab& t) { editPin(t); }));

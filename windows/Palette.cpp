@@ -1,5 +1,6 @@
 #include "Palette.h"
 #include "DialogLook.h"
+#include "Menu.h"
 #include "core/AddressField.h"
 #include "core/Bangs.h"
 #include "core/Commands.h"
@@ -504,6 +505,55 @@ void Palette::go(const std::string& value, Where where)
     else showMessage(window.hwnd, wide(result.error).c_str(), L"Summit", MB_ICONWARNING);
 }
 
+bool Palette::wouldSearch(const std::string& value) const
+{
+    const auto trimmed = Trim(value);
+    if (fs::path(wide(trimmed)).is_absolute() || window.app.profile.bookmarks.ResolveKeyword(trimmed) || summit::tor::OnionAddress(trimmed)) return false;
+    const auto result = window.resolve(trimmed);
+    return result.error.empty() && (result.search || !result.bang.empty());
+}
+
+// The field's menu: what Windows' own has for text, and Paste and go (#1370).
+void Palette::fieldMenu(POINT screen)
+{
+    const auto field = window.address;
+    SetFocus(field);
+    if (screen.x == -1 && screen.y == -1) {
+        RECT area;
+        GetWindowRect(field, &area);
+        screen = { area.left, area.bottom };
+    }
+    DWORD start = 0, end = 0;
+    SendMessageW(field, EM_GETSEL, WPARAM(&start), LPARAM(&end));
+    const auto length = GetWindowTextLengthW(field);
+    // One line: an address that was broken into several is joined, words are not.
+    const auto copied = clipboardText(field);
+    std::wstring joined, spaced;
+    for (const auto c : copied) {
+        if (c != L'\r' && c != L'\n') joined += c, spaced += c;
+        else if (!spaced.empty() && spaced.back() != L' ') spaced += L' ';
+    }
+    const bool usable = !Trim(utf8(joined)).empty() && joined.size() <= 65536;
+    const bool search = usable && wouldSearch(utf8(joined));
+    const auto text = utf8(search ? spaced : joined);
+    const auto send = [field](UINT message, WPARAM w = 0, LPARAM l = 0) { return [=] { SendMessageW(field, message, w, l); }; };
+    PopupMenu menu;
+    menu.add(L"&Undo\tCtrl+Z", send(EM_UNDO), SendMessageW(field, EM_CANUNDO, 0, 0));
+    menu.separator();
+    menu.add(L"Cu&t\tCtrl+X", send(WM_CUT), start != end);
+    menu.add(L"&Copy\tCtrl+C", send(WM_COPY), start != end);
+    menu.add(L"&Paste\tCtrl+V", send(WM_PASTE), !copied.empty());
+    menu.add(search ? L"Paste and &search" : L"Paste and &go", [this, text] {
+        leaveSite();
+        go(text, Where::Here);
+    }, usable);
+    menu.add(L"&Delete\tDel", send(WM_CLEAR), start != end);
+    menu.separator();
+    menu.add(L"Select &all\tCtrl+A", send(EM_SETSEL, 0, -1), length && (start || int(end) < length));
+    hide();
+    menu.show(window.hwnd, screen);
+}
+
 void Palette::open(const std::string& url, Where where, bool typed, const std::string& title, const std::string& http)
 {
     if (url.empty()) return;
@@ -689,6 +739,7 @@ LRESULT CALLBACK Palette::fieldProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l, UIN
         EndPaint(hwnd, &ps);
         return 0;
     }
+    if (msg == WM_CONTEXTMENU) return self.fieldMenu({ GET_X_LPARAM(l), GET_Y_LPARAM(l) }), 0;
     if (msg == WM_SETFOCUS && !drawn.empty()) InvalidateRect(hwnd, nullptr, TRUE);
     if (msg == WM_IME_STARTCOMPOSITION) self.composing = true;
     else if (msg == WM_IME_ENDCOMPOSITION) self.composing = false;

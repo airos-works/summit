@@ -3,6 +3,7 @@
 #include "Palette.h"
 #include "PictureInPicture.h"
 #include "Script.h"
+#include "TabCards.h"
 #include "core/MediaControls.h"
 #include <commctrl.h>
 #include <dwmapi.h>
@@ -16,6 +17,7 @@ constexpr size_t kMost = 6;
 constexpr UINT_PTR kPoll = 1, kLeft = 2;
 // Closed by a click on its own button, which must not open it again.
 ULONGLONG closedAt = 0;
+}
 
 std::wstring clockText(double seconds)
 {
@@ -24,7 +26,6 @@ std::wstring clockText(double seconds)
     if (all >= 3600) swprintf(text, 32, L"%lld:%02lld:%02lld", all / 3600, all / 60 % 60, all % 60);
     else swprintf(text, 32, L"%lld:%02lld", all / 60, all % 60);
     return text;
-}
 }
 
 void Window::toggleMedia()
@@ -62,6 +63,7 @@ void Window::mediaChanged()
     invalidate();
     sideMediaChanged();
     if (media) media->refresh();
+    if (card) card->refresh();
     systemMediaChanged();
 }
 

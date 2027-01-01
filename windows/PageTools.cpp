@@ -261,7 +261,7 @@ bool Window::barsHeld() const
 {
     if (finding || replacing || editing || drag.key || drag.resizing || media || panel || asking || (palette && palette->visible())) return true;
     const auto focus = GetFocus();
-    if (focus == address || focus == find || (focus == hwnd && focusKey)) return true;
+    if (focus == address || focus == find || (rowName && focus == rowName) || (focus == hwnd && focusKey)) return true;
     GUITHREADINFO thread { sizeof(thread) };
     if (GetGUIThreadInfo(GetCurrentThreadId(), &thread) && (thread.flags & (GUI_INMENUMODE | GUI_POPUPMENUMODE | GUI_SYSTEMMENUMODE))) return true;
     return false;

@@ -1,9 +1,11 @@
 #include "TabCards.h"
 #include "GroupPanel.h"
+#include "MediaPanel.h"
 #include "Menu.h"
 #include "Paint.h"
 #include "core/EnergySaver.h"
 #include "core/Shortcuts.h"
+#include <commctrl.h>
 #include <dwmapi.h>
 #include <oleacc.h>
 #include <windowsx.h>
@@ -187,6 +189,10 @@ TabCard::TabCard(Window& window, Tab& tab, bool focus) : fWindow(window), fTab(t
     auto button = [&](Part part) {
         return CreateWindowExW(0, L"BUTTON", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, fHwnd, HMENU(INT_PTR(part)), GetModuleHandleW(nullptr), nullptr);
     };
+    fPlay = button(Play);
+    fTime = CreateWindowExW(0, TRACKBAR_CLASSW, L"", WS_CHILD | WS_TABSTOP | TBS_HORZ | TBS_NOTICKS | TBS_BOTH, 0, 0, 0, 0, fHwnd, HMENU(INT_PTR(Time)), GetModuleHandleW(nullptr), nullptr);
+    SendMessageW(fTime, TBM_SETRANGE, FALSE, MAKELPARAM(0, 1000));
+    SendMessageW(fTime, TBM_SETPAGESIZE, 0, 50);
     fPin = button(Pin);
     fMute = button(Mute);
     show(tab);
@@ -221,7 +227,17 @@ void TabCard::show(Tab& tab)
     if (fWindow.app.pictures && !fWindow.onScreen(tab)) fWindow.app.pictures->ask(tab);
     refresh();
     SetTimer(fHwnd, 1, 2000, nullptr); // the memory
+    SetTimer(fHwnd, 3, 1000, nullptr); // the player
+    if (plays(tab)) MediaPanel::ask(tab);
     ShowWindow(fHwnd, fFocus ? SW_SHOW : SW_SHOWNOACTIVATE);
+}
+
+bool TabCard::plays(const Tab& tab) { return tab.page && !tab.failed && (tab.audible || tab.media.known); }
+
+// A click on the card of a tab under the pointer leaves the keyboard where it was.
+void TabCard::backToPage()
+{
+    if (!fFocus && fWindow.tab()) SetFocus(fWindow.tab()->child ? fWindow.tab()->keys() : fWindow.hwnd);
 }
 
 std::wstring TabCard::state(const Tab& tab) const
@@ -250,18 +266,25 @@ void TabCard::refresh()
     if (!tab || !fHwnd) return;
     const auto* place = fWindow.strip.Find(fTab);
     auto name = [](HWND button, const wchar_t* text) {
-        wchar_t now[32] {};
-        GetWindowTextW(button, now, 32);
-        if (std::wstring_view(now) != text) SetWindowTextW(button, text);
+        if (windowText(button) == text) return;
+        SetWindowTextW(button, text);
+        InvalidateRect(button, nullptr, FALSE);
     };
     name(fPin, place && place->pinned ? L"Unpin tab" : L"Pin tab");
     name(fMute, tab->muted ? L"Unmute tab" : L"Mute tab");
+    const auto& media = tab->media;
+    const auto title = media.title.empty() ? label(*tab) : media.title;
+    name(fPlay, ((media.paused ? L"Play " : L"Pause ") + title).c_str());
+    name(fTime, (L"Position in " + title).c_str());
+    EnableWindow(fPlay, media.known);
+    // Not under a hand that moves it.
+    if (GetCapture() != fTime && media.duration > 0) SendMessageW(fTime, TBM_SETPOS, TRUE, LPARAM(1000 * std::clamp(media.time / media.duration, 0., 1.)));
     // Its name is all it says, for a screen reader.
     const auto address = wide(DisplayAddress(tab->record.url)), more = state(*tab);
-    auto title = label(*tab);
-    if (!address.empty()) title += L", " + address;
-    if (!more.empty()) title += L", " + more;
-    SetWindowTextW(fHwnd, title.c_str());
+    auto all = label(*tab);
+    if (!address.empty()) all += L", " + address;
+    if (!more.empty()) all += L", " + more;
+    SetWindowTextW(fHwnd, all.c_str());
     layout();
 }
 
@@ -284,6 +307,20 @@ void TabCard::layout()
         fState = { edge, y, width - edge, y + px(20) };
         y = fState.bottom + px(6);
     }
+    const bool player = plays(*tab), moves = player && tab->media.seekable && tab->media.duration > 0;
+    fClock = {};
+    if (player) {
+        MoveWindow(fPlay, edge, y, px(32), px(30), TRUE);
+        fClock = { edge + px(40), y, width - edge, y + px(30) };
+        if (moves) {
+            const int clock = px(tab->media.duration >= 3600 ? 104 : 78);
+            fClock.left = width - edge - clock;
+            MoveWindow(fTime, edge + px(36), y + px(3), fClock.left - edge - px(36), px(24), TRUE);
+        }
+        y += px(36);
+    }
+    for (const auto& [part, shown] : { std::pair { fPlay, player }, { fTime, moves } })
+        if (bool(GetWindowLongPtrW(part, GWL_STYLE) & WS_VISIBLE) != shown) ShowWindow(part, shown ? SW_SHOWNA : SW_HIDE);
     const int half = (width - 2 * edge - px(6)) / 2;
     MoveWindow(fPin, edge, y, half, px(30), TRUE);
     MoveWindow(fMute, edge + half + px(6), y, half, px(30), TRUE);
@@ -303,6 +340,10 @@ void TabCard::paint()
             painter.text({ edge, px(33), client.right - edge, px(52) }, fWindow.smallFont, color.soft, wide(DisplayAddress(tab->record.url)).c_str(), DT_LEFT);
             if (!IsRectEmpty(&fPicture)) drawPage(painter, fWindow, *tab, fPicture);
             if (!IsRectEmpty(&fState)) painter.text(fState, fWindow.smallFont, color.soft, state(*tab).c_str(), DT_LEFT);
+            if (const auto& media = tab->media; !IsRectEmpty(&fClock) && media.known) {
+                const bool moves = media.seekable && media.duration > 0;
+                painter.text(fClock, fWindow.smallFont, color.soft, moves ? (clockText(media.time) + L" / " + clockText(media.duration)).c_str() : media.duration < 0 ? L"Live" : L"", moves ? DT_RIGHT : DT_LEFT);
+            }
         }
         painter.frame(client, mix(color.bar, color.ink, 22), 1);
     });
@@ -317,10 +358,10 @@ void TabCard::paintButton(const DRAWITEMSTRUCT& item)
     const bool over = WindowFromPoint(point) == item.hwndItem, down = item.itemState & ODS_SELECTED;
     painter.fill(item.rcItem, color.bar);
     painter.fill(item.rcItem, down ? mix(color.bar, color.ink, 20) : over ? color.over : color.input, px(5));
-    wchar_t text[32];
-    GetWindowTextW(item.hwndItem, text, 32);
     SetBkMode(item.hDC, TRANSPARENT);
-    painter.text(item.rcItem, fWindow.font, color.ink, text);
+    const auto* tab = fWindow.findTab(fTab);
+    if (item.CtlID == Play) painter.text(item.rcItem, fWindow.icons, item.itemState & ODS_DISABLED ? color.faint : color.accent, tab && tab->media.paused ? L"\uE768" : L"\uE769");
+    else painter.text(item.rcItem, fWindow.font, color.ink, windowText(item.hwndItem).c_str());
     if ((item.itemState & ODS_FOCUS) && !(item.itemState & ODS_NOFOCUSRECT)) painter.frame(item.rcItem, color.accent, px(2));
 }
 
@@ -343,11 +384,24 @@ LRESULT TabCard::handle(UINT msg, WPARAM w, LPARAM l)
     case WM_SETCURSOR:
         InvalidateRect(fPin, nullptr, FALSE);
         InvalidateRect(fMute, nullptr, FALSE);
+        InvalidateRect(fPlay, nullptr, FALSE);
         break;
+    case WM_CTLCOLORSTATIC:
+        SetDCBrushColor(HDC(w), window.colors().bar);
+        return LRESULT(GetStockObject(DC_BRUSH));
+    case WM_HSCROLL:
+        // A seek waits for the end of the drag.
+        if (auto* tab = window.findTab(fTab); tab && HWND(l) == fTime) {
+            if (LOWORD(w) != TB_THUMBTRACK && LOWORD(w) != TB_ENDTRACK) MediaPanel::ask(*tab, "seek", int(SendMessageW(fTime, TBM_GETPOS, 0, 0)) * 10);
+            if (LOWORD(w) == TB_ENDTRACK) backToPage();
+        }
+        return 0;
     case WM_TIMER:
         if (w == 2) {
             KillTimer(fHwnd, 2);
             if (GetActiveWindow() != fHwnd) PostMessageW(fHwnd, WM_CLOSE, 0, 0);
+        } else if (w == 3) {
+            if (auto* tab = window.findTab(fTab); tab && plays(*tab)) MediaPanel::ask(*tab);
         } else refresh();
         return 0;
     case WM_COMMAND: {
@@ -360,7 +414,10 @@ LRESULT TabCard::handle(UINT msg, WPARAM w, LPARAM l)
         if (LOWORD(w) == Mute) {
             window.mute(*tab, !tab->muted);
             refresh();
-            if (!fFocus && window.tab()) SetFocus(window.tab()->child ? window.tab()->keys() : window.hwnd);
+            backToPage();
+        } else if (LOWORD(w) == Play) {
+            MediaPanel::ask(*tab, tab->media.paused ? "play" : "pause");
+            backToPage();
         } else if (LOWORD(w) == Pin) {
             const auto* place = window.strip.Find(fTab);
             const auto id = fTab;

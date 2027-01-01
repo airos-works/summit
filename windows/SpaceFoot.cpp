@@ -67,15 +67,15 @@ void Window::paintSpace(const Painter& paint, const Colors& color, const Button&
     const size_t i = button.id - SpaceButton;
     if (i >= all.size()) return;
     const auto& space = all[i].space;
-    const bool here = all[i].id == activeSpace().id, hot = hover == button.id;
+    const bool here = all[i].id == activeSpace().id, drops = drag.mark == button.id, hot = drops || hover == button.id;
     const auto tint = highContrast ? color.ink : edgeOf(space.color.empty() ? color.soft : tintOf(space.color), color.ink, color.strip);
     // Its letter stays readable on a theme's colors too.
     int share = here ? 35 : hot ? 18 : 0;
     while (share > 0 && ColorContrast(rgbOf(color.ink), rgbOf(mix(color.strip, tint, share))) < 4.5) share -= 5;
     share = std::max(share, 0);
     const auto within = highContrast ? here ? color.accent : hot ? color.over : color.strip : mix(color.strip, tint, share);
-    const int line = px(here ? 2 : 1);
-    paint.fill(button.rect, tint, px(8));
+    const int line = px(here || drops ? 2 : 1);
+    paint.fill(button.rect, drops ? color.accent : tint, px(8));
     RECT inside = button.rect;
     InflateRect(&inside, -line, -line);
     paint.fill(inside, within, px(8) - line);
@@ -139,6 +139,47 @@ bool Window::spaceContextMenu(POINT client, bool keyboard)
         return true;
     }
     return false;
+}
+
+// A tab or a pin is dragged over a mark (#1360). Resting there shows the space.
+bool Window::overSpace(POINT point)
+{
+    const auto& all = app.spaces();
+    const auto* held = findTab(drag.key);
+    unsigned mark = 0;
+    if (spaceFoot() && (held ? pinAt(drag.key).empty() || mayPin(*held) : pinFolderAt(drag.key)))
+        for (const auto& button : buttons)
+            if (button.id >= SpaceButton && button.id - SpaceButton < all.size() && button.id < MoreSpaces && PtInRect(&button.rect, point)) mark = button.id;
+    if (mark != drag.mark) {
+        KillTimer(hwnd, joinTimer);
+        drag.mark = mark;
+        if (mark && all[mark - SpaceButton].id != activeSpace().id) SetTimer(hwnd, joinTimer, 600, nullptr);
+    }
+    return mark;
+}
+
+void Window::showMarkedSpace()
+{
+    if (const auto& all = app.spaces(); drag.mark && drag.mark - SpaceButton < all.size()) selectSpace(std::string(all[drag.mark - SpaceButton].id));
+}
+
+bool Window::dropOnSpace(int64_t key, unsigned mark)
+{
+    const auto& all = app.spaces();
+    if (mark - SpaceButton >= all.size()) return false;
+    const auto to = all[mark - SpaceButton];
+    const auto pin = pinAt(key);
+    if (pin.empty()) {
+        auto* item = findTab(key);
+        if (item) moveTabToSpace(*item, to.id);
+        return item;
+    }
+    const auto* place = app.placeOfPin(pin);
+    if (!place || place->space == to.id || !canPlacePin(pin, to.id, {})) return false;
+    const bool folder = place->pin.folder;
+    if (!pinCommand({ .what = PinCommand::Do::Space, .pin = pin, .space = to.id })) return false;
+    showToast((folder ? L"Moved the folder to " : L"Moved the pinned tab to ") + wide(DisplayText(to.space.name, 60)) + L".", L"Undo", [this] { undoTabs(false); });
+    return true;
 }
 
 // WM_MOUSEHWHEEL over the sidebar. Whole notches are a tilted wheel's, less is

@@ -66,6 +66,7 @@ void Window::theme()
         return CreateFontW(-px(height), 0, 0, 0, weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
             OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, name);
     };
+    endRowName(true);
     auto old = font;
     font = make(15, FW_NORMAL, L"Segoe UI");
     for (auto control : { address, find, palette->list })

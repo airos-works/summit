@@ -173,6 +173,19 @@ void copyText(HWND owner, const std::wstring& text)
     CloseClipboard();
 }
 
+std::wstring clipboardText(HWND owner)
+{
+    std::wstring text;
+    if (!IsClipboardFormatAvailable(CF_UNICODETEXT) || !OpenClipboard(owner)) return text;
+    if (const auto memory = GetClipboardData(CF_UNICODETEXT))
+        if (const auto* data = static_cast<const wchar_t*>(GlobalLock(memory))) {
+            text.assign(data, wcsnlen(data, GlobalSize(memory) / sizeof(wchar_t)));
+            GlobalUnlock(memory);
+        }
+    CloseClipboard();
+    return text;
+}
+
 void Window::runScript(const char* script)
 {
     if (tab()) askWorld(*tab(), L"summit-scroll", script, {});

@@ -356,6 +356,7 @@ struct Tab {
     bool toOpenTab(WKNavigationActionRef);
     bool routed(WKNavigationActionRef);
     bool rewritten(WKNavigationActionRef);
+    bool leavesPin(WKNavigationActionRef);
     // HttpsOnly.cpp. HTTPS-Only: httpsSent is the https address that loads in
     // place of an http one, and since when. httpOffer: the http address that
     // the failure page lets a person go on to. typedHttp: that of a name typed
@@ -588,6 +589,7 @@ struct Window {
         // Resting on another tab, or over a pane of the page: a split view.
         int64_t join = 0, tile = 0, before = 0;
         std::optional<PinCommand> pin; // what a drop does with a pin
+        unsigned mark = 0; // the button of a space at the sidebar's foot (#1360)
         TileSide side = TileSide::Right;
     } drag;
     static constexpr UINT_PTR joinTimer = 5, dragScrollTimer = 15;
@@ -950,7 +952,8 @@ struct Window {
     void pin(Tab&, bool);
     void editPin(Tab&);
     void separateFromPin(Tab&);
-    void duplicate(Tab&);
+    void duplicate(Tab&, bool show = true);
+    bool openBeside(unsigned button, bool show);
     void group(Tab&, int64_t group = 0, int64_t parent = 0);
     void nameGroup(int64_t);
     std::wstring groupName(int64_t) const; // "Outer / Inner"
@@ -1079,6 +1082,9 @@ struct Window {
     bool staysPut = false; // the tabs change, but the strip does not scroll to the selected one
     // SpaceFoot.cpp
     int spaceFoot() const; // the height of the marks' row
+    bool overSpace(POINT); // a drag, in drag.mark
+    void showMarkedSpace();
+    bool dropOnSpace(int64_t key, unsigned mark);
     void layoutSpaces(RECT, bool narrow, const std::function<void(Button)>& place);
     void paintSpace(const Painter&, const Colors&, const Button&);
     // At the middle of `where`: a theme's colors differ from place to place.
@@ -1114,6 +1120,18 @@ struct Window {
     std::string copied(const std::string& url) const;
     // Names and icons of tabs (#712), and Tidy Tabs (#723): core/TabOrganizer.h.
     void renameTab(Tab&);
+    void setTabName(Tab&, const std::string& name);
+    // RowNames.cpp: a name that is typed in its row (#1359). nameRow is false
+    // where the row has no room for it: a dialog asks then.
+    HWND rowName = nullptr;
+    int64_t rowNamed = 0;
+    bool rowNameKeys = false; // from the keyboard, where the focus goes back to
+    RECT nameRect(const StripItem&) const;
+    bool nameRow(int64_t key, bool keyboard);
+    bool rowNameKey(const MSG&);
+    void placeRowName();
+    void endRowName(bool keep);
+    void setRowName(int64_t key, const std::wstring& typed);
     void chooseTabIcon(Tab&);
     void tidyTabs();
     void scheduleCleanUp();
@@ -1227,6 +1245,7 @@ struct Window {
     void accessCollapsed(int64_t group, bool on);
     void announce(const std::wstring&);
     void focusChrome(bool strip, int64_t key);
+    void revealRow(int64_t key);
     bool chromeKey(unsigned key, bool shift);
     void paintFocus(const Painter&, const Colors&);
 };
@@ -1602,6 +1621,7 @@ std::string pressedKeys(const MSG&);
 // is no shortcut.
 bool typesCharacter(const MSG&);
 void copyText(HWND owner, const std::wstring&);
+std::wstring clipboardText(HWND owner);
 // Data.rc: a file built into Summit.exe.
 std::string builtIn(const wchar_t* name);
 bool readsAloud(); // SmallCommands.cpp

@@ -49,6 +49,8 @@ public:
     // Enter in the field.
     // word: www. and .com around one word (Ctrl+Enter).
     void accept(Where, bool word = false);
+    // Whether go() would search for it.
+    bool wouldSearch(const std::string& text) const;
     void draw(const DRAWITEMSTRUCT&);
     int rowHeight() const;
 
@@ -86,6 +88,7 @@ private:
     void go(const std::string& text, Where);
     void open(const std::string& url, Where, bool typed, const std::string& title = {}, const std::string& http = {});
     void run(const std::string& command);
+    void fieldMenu(POINT screen);
 
     Window& window;
     std::string text; // as typed, without the completion

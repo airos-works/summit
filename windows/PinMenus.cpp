@@ -88,7 +88,8 @@ void Window::pinMenu(Tab& target, POINT screen)
         if (&t != tab()) selectTab(t.id);
         t.navigate(t.pinTarget);
     }), away);
-    menu.add(L"&Edit pin…\tF2", on([this](Tab& t) { editPin(t); }), may);
+    menu.add(L"Rena&me\tF2", on([this](Tab& t) { renameTab(t); }), may);
+    menu.add(L"&Edit pin…", on([this](Tab& t) { editPin(t); }), may);
     auto page = menu.sub(L"&Page");
     page.add(L"&Use current page as pin", on([this](Tab& t) { changePin(t, "Use current page as pin", t.record.url, nullptr, t.record.title); }), may && away);
     page.add(L"&Separate from pin", on([this](Tab& t) { separateFromPin(t); }), away);
@@ -156,7 +157,7 @@ void Window::pinFolderMenu(const std::string& id, POINT screen)
     if (panel) menu.add(L"&Show tabs", [this, key] { openPanel(key, true); }, !pinsInFolder(id).empty());
     if (vertical() && !favorite) menu.add(closedPins.contains(id) ? L"E&xpand" : L"C&ollapse", [this, id] { closePinFolder(id, !closedPins.contains(id)); });
     menu.separator();
-    menu.add(L"&Name folder…\tF2", [this, id] { namePinFolder(id); });
+    menu.add(L"Re&name\tF2", [this, id, key] { if (!nameRow(key, false)) namePinFolder(id); });
     menu.add(L"Change &icon…", [this, id] { choosePinFolderIcon(id); });
     auto colors = menu.sub(L"&Color");
     const auto color = [&](const std::wstring& label, const std::string& name) {

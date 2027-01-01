@@ -283,7 +283,7 @@ void Window::dragScroll(bool due)
 {
     const int edge = px(24), room = stripRect.bottom - stripRect.top;
     const bool up = drag.now.y < stripRect.top + edge && stripScroll > 0, down = drag.now.y > stripRect.bottom - edge && stripScroll < stripLength - room;
-    if (!drag.moving || !pinsOn() || !vertical() || drag.now.x < stripRect.left || drag.now.x >= stripRect.right || (!up && !down)) {
+    if (!drag.moving || drag.mark || !pinsOn() || !vertical() || drag.now.x < stripRect.left || drag.now.x >= stripRect.right || (!up && !down)) {
         if (std::exchange(dragScrolling, false)) KillTimer(hwnd, dragScrollTimer);
         return;
     }

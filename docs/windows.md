@@ -189,8 +189,10 @@ the strip is `src/core/TabStrip`.
   vertical tabs; the pinned tabs of the space on show are rows below them, in folders that can hold folders. Across the
   top all are icons, in at most half of the row; the others are behind **More pinned tabs**. A pin has a tab only once
   it is used in a window. Closing one (Ctrl+W, the middle button) ends or unloads its tab and keeps the pin; only
-  **Unpin tab** removes it. **Edit pin…** (F2) changes its name and page, **Page → Separate from pin** moves the page it
-  has wandered to into a tab of its own. The number a mail or chat page puts in its title shows as a badge. Tabs of
+  **Unpin tab** removes it. **Edit pin…** changes its name and page, **Page → Separate from pin** moves the page it
+  has wandered to into a tab of its own. A plain click on a link to another site leaves the pinned page where it is
+  (#1358, `Tab::leavesPin`): the tab that shows that page comes forward, else the link opens in a preview, or in a tab
+  after the pins when there can be none. Links in the site, forms, redirects and a script's own steps stay. The number a mail or chat page puts in its title shows as a badge. Tabs of
   private and Tor windows are pinned in that window only, and a tab that is off the record can't be pinned.
 * **Groups** have a name and one of nine colors. Click the header to collapse or expand; drag a tab in or out, or
   drag the header to move all of it. A closed group shows its header and, when one of its tabs is selected, that tab.
@@ -204,8 +206,10 @@ the strip is `src/core/TabStrip`.
 * Rest the pointer on a closed group's header or a folder's tile for a panel of its tabs with a filter
   (`windows/GroupPanel.cpp`). Clicking a folder, or Enter on it, opens it with the keyboard in the filter: the arrow
   keys choose, Enter opens the tab, Shift+F10 has its menu.
-* **Rename tab…** (F2 in the tab strip) and **Change icon…** in a tab's menu give it a name and an emoji or one or two
-  letters (#712). They stay with the tab when it goes to other pages and over a restart, the address field finds the tab
+* **Rename tab** (F2 in the tab strip) and **Change icon…** in a tab's menu give it a name and an emoji or one or two
+  letters (#712). The name is typed in the tab's row (#1359, `windows/RowNames.cpp`), also that of a pin, a folder or a
+  group: F2, or a double click on the name of one of those three. Enter and leaving the field keep it, Escape doesn't.
+  Where a row has no room for a name, as an icon, a dialog asks. They stay with the tab when it goes to other pages and over a restart, the address field finds the tab
   by its name, and an empty field goes back to the page's title or the site's icon.
 * **Tidy tabs** puts loose tabs of the same site into groups with a name from what they share (#723). Pinned and
   playing tabs and split views stay.
@@ -230,6 +234,8 @@ the strip is `src/core/TabStrip`.
   The foot of the vertical tabs has a mark for each space (its icon or first letter) and a **+** for another one; the
   **New tab** button below it has its name. A click shows the space, a right click opens its menu, and where there
   isn't room for all of them **All spaces** lists them. Showing icons only, there is one mark, which opens the list.
+  A tab, a pin or a folder of pins dropped on a mark goes to that space, and **Undo** brings it back (#1360). Resting on
+  the mark for 0.6 s while dragging shows the space, so that it can be dropped at a place in it.
   The space's color tints the sidebar, except in high contrast. A sideways swipe or a tilted wheel over the sidebar
   goes to the next space. Still missing here: a container for a space's new tabs. **Theme…** in a space's menu gives
   its sidebar a gradient of up to three colors, with an angle, a strength and a grain; the dialog shows it in light and
@@ -265,6 +271,7 @@ the strip is `src/core/TabStrip`.
   ([browser-ui.md](browser-ui.md)): `TabCards.cpp`. **Show tab details** in a tab's menu opens the card with the focus.
   Pictures of pages come from the engine's `WKSummitTakeSnapshot` when a card needs one, 480 x 300 pixels, 8 MB in all,
   in memory only; with an engine that lacks it the cards show the site's icon.
+  The card of a tab that plays has Play or Pause, and a slider for the position where the page lets it move (#1367).
 * **Settings → Shortcuts → Mouse** has mouse gestures (off by default), what each gesture and the two side buttons
   do, zooming with Ctrl and the wheel (#717, #740), and scrolling by pressing the middle button on a page (#718, on by
   default: [scrolling.md](scrolling.md)). While the right button is held the page gets nothing; a plain click is passed
@@ -525,6 +532,10 @@ at first), the engine's own suggestions come at the end ([the rules](browser-ui.
 * F5 and Ctrl+R reload also while the tab loads: the address in the field. The button is Stop then, as is Escape, also
   while a page waits for the blocking lists. A new tab stopped before its first page came keeps the address, and
   Reload loads it. One that a page opened and can write into stays `about:blank` until its page is there.
+* Back, Forward and Reload with the middle button or Ctrl+click open that page, or a copy of the tab with its history, in
+  a tab behind this one; with Shift too, in front (#1370). While the page loads the last button is Stop.
+* The field's menu has **Paste and go**, or **Paste and search** when the clipboard has no address. Line breaks in a
+  copied address are left out.
 * A site being typed is completed in the field while typing forward, not after deleting, pasting or during an input
   method's composition.
 * When the text is a site that can be searched ("youtube.com") or an engine's keyword, the field says

@@ -174,7 +174,7 @@ target_sources(Summit PRIVATE BusyTabs.cpp)
 target_sources(Summit PRIVATE Clearing.cpp)
 target_sources(Summit PRIVATE Fingerprinting.cpp Hardened.cpp)
 target_sources(Summit PRIVATE FocusMode.cpp EnergySaver.cpp WebsiteColors.cpp PrivateLock.cpp)
-target_sources(Summit PRIVATE SmallCommands.cpp TaskManager.cpp Processes.cpp)
+target_sources(Summit PRIVATE RowNames.cpp SmallCommands.cpp TaskManager.cpp Processes.cpp)
 target_sources(Summit PRIVATE PageTweaks.cpp)
 # What extensions ask of the browser (#946).
 target_sources(Summit PRIVATE ExtensionCommands.cpp ExtensionAccess.cpp ExtensionDesk.cpp ExtensionSidebar.cpp "${core}/ExtensionBrowserData.cpp" "${core}/ExtensionShortcut.cpp")

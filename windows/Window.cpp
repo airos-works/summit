@@ -983,6 +983,7 @@ bool Window::handle(MSG& msg)
 {
     if (!tab() || closing) return false;
     if (app.sync && app.sync->handle(msg)) return true;
+    if (rowName && msg.hwnd == rowName) return rowNameKey(msg);
     if (lift) barsPointer(msg);
     if (msg.message == WM_MOUSEMOVE || msg.message == WM_NCMOUSEMOVE) modesPointer();
     if (searchButton && msg.hwnd != searchButton) {
@@ -1328,7 +1329,8 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         }
         if (w == joinTimer) {
             KillTimer(hwnd, joinTimer);
-            if (drag.moving) dropPlace(drag.now, true);
+            if (drag.moving && drag.mark) showMarkedSpace();
+            else if (drag.moving) dropPlace(drag.now, true);
             invalidate();
         }
         if (w == dragScrollTimer) dragScroll(true);
@@ -1586,6 +1588,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         // Caption commands require a press on the same button. A client
         // drag ending over Close must never close the window.
         if (id == CloseFrame || id == ZoomFrame || id == MinimizeFrame) return 0;
+        if ((msg == WM_MBUTTONUP || (msg == WM_LBUTTONUP && w & MK_CONTROL)) && openBeside(id, w & MK_SHIFT)) return 0;
         if (msg == WM_LBUTTONUP && id) command(commandOf(id));
         else if (id == ReaderView) {
             ClientToScreen(hwnd, &point);

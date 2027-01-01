@@ -238,6 +238,8 @@ void Tab::connect()
             from(info).refuse(action, listener);
         } else if (from(info).routed(action)) {
             from(info).refuse(action, listener);
+        } else if (from(info).leavesPin(action)) {
+            from(info).refuse(action, listener);
         } else if (from(info).rewritten(action)) {
             WKFramePolicyListenerIgnore(listener); // the other address comes
         } else if (auto* follower = from(info).followerFor(action)) {
@@ -688,6 +690,26 @@ bool Tab::routed(WKNavigationActionRef action)
         || (provisional && window.lastInput < provisional) || window.preview.tab.get() == this) return false;
     const auto url = mainAddress(action);
     return !url.empty() && (window.leavesApp(url) || window.app.routeFollowed(*this, url, !window.backgroundClick(action)));
+}
+
+// A pinned tab's plain click to another site (#632, #1358): the pinned page
+// stays, and the link opens in the tab that shows it already, in a preview, or
+// in a tab after the pinned ones. Not a form, a redirect or a script's step.
+bool Tab::leavesPin(WKNavigationActionRef action)
+{
+    const auto* entry = window.strip.Find(id);
+    if (!entry || !entry->pinned || offTheRecord || failed || arrivedURL().empty() || followerFor(action)
+        || WKNavigationActionGetNavigationType(action) != kWKFrameNavigationTypeLinkClicked || !WKNavigationActionHasUnconsumedUserGesture(action)
+        || (provisional && window.lastInput < provisional)) return false;
+    const auto click = window.clickOf(action);
+    if (!click.time || click.middle || click.ctrl || click.shift || click.alt || !adopt(WKNavigationActionCopyTargetFrameInfo(action))) return false;
+    if (const auto method = adopt(WKURLRequestCopyHTTPMethod(adopt(WKNavigationActionCopyRequest(action)).get())); method && string(method.get()) != L"GET") return false;
+    const auto url = mainAddress(action);
+    if (url.empty() || !LeavesPinnedSite(record.url, url)) return false;
+    if (toOpenTab(action)) return true;
+    window.lastClick = {};
+    if (!window.previewLink(*this, url)) window.open({ url }, true, nullptr, this);
+    return true;
 }
 
 // A site that another one replaces (#715).

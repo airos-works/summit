@@ -235,7 +235,7 @@ void Window::tidyPins()
             if (window->hwnd != hwnd) continue;
             window->tidyingPins = false;
             GUITHREADINFO state { sizeof(state) };
-            const bool busy = window->drag.key || !IsWindowEnabled(hwnd)
+            const bool busy = window->drag.key || window->rowName || !IsWindowEnabled(hwnd)
                 || (GetGUIThreadInfo(GetCurrentThreadId(), &state) && state.flags & (GUI_INMENUMODE | GUI_POPUPMENUMODE));
             if (busy || window->closing || window->tabs.empty()) return;
             std::vector<int64_t> unused;
@@ -521,6 +521,8 @@ bool Window::pinCommand(const PinCommand& command)
         if (pin.empty() || !(target = usePin(pin))) return false;
         const auto id = target->id;
         pinTab(*target, false);
+        // The drag may have come from the sidebar of another space (#1360).
+        if (auto* moved = findTab(id)) moved->space = here;
         const auto* before = strip.Find(command.beforeTab);
         strip.Drop(id, before ? strip.Index(before->id) : strip.tabs.size(), before ? before->group : 0);
         follow();
