@@ -34,6 +34,9 @@ struct OpenTab {
     int64_t id;
     std::string url, title, label;
     std::string space = {}; // the tab's space id, for DropLockedTabs
+    // In another container than the tab typed in, and label names it. Only a
+    // row to choose: it is not what Return does, and the page's row stays.
+    bool elsewhere = false;
 };
 
 struct Suggestion {

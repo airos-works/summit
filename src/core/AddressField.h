@@ -112,7 +112,7 @@ void AddEmailSite(AddressMatches&, std::string_view typed, size_t limit);
 
 // Marks (and puts first) the open tab Return should go to instead of loading
 // its address again: the same page, or for a site's front page a tab on that
-// site. False when there is none.
+// site, in the same container. False when there is none.
 bool PreferOpenTab(AddressMatches&, const std::vector<OpenTab>&, std::string_view typed, size_t limit);
 
 // The rows to show when `next` replaces `shown` for the same text: the rows

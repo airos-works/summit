@@ -383,6 +383,19 @@ void Tabs()
     Expect(PreferOpenTab(matches, tabs, "news.example/today", 8), "a page, whatever its fragment");
     Expect(!PreferOpenTab(matches, tabs, "github.com/a", 8) && !PreferOpenTab(matches, tabs, "github", 8) && !PreferOpenTab(matches, tabs, "", 8)
         && !PreferOpenTab(matches, tabs, "!gh a", 8) && !PreferOpenTab(matches, {}, "github.com", 8), "no tab");
+    // In another container: a row to choose, beside the page's own.
+    auto other = tabs[1];
+    other.elsewhere = true;
+    matches = {};
+    Suggestion page = Row("a");
+    page.url = DisplayAddress(other.url);
+    matches.pages = {page};
+    AddOpenTabs(matches, {other}, "github", 8);
+    Expect(matches.pages.size() == 2 && matches.pages[0].tabID == 4 && !matches.pages[1].tabID, "the page's row stays");
+    Expect(!PreferOpenTab(matches, {other}, "github.com", 8) && PreferOpenTab(matches, {other, tabs[1]}, "github.com", 8), "Return stays in the container");
+    matches.pages = {page};
+    AddOpenTabs(matches, {tabs[1]}, "github", 8);
+    Expect(matches.pages.size() == 1 && matches.pages[0].tabID == 4, "in the same one the tab's row stands for it");
 }
 
 void Hold()

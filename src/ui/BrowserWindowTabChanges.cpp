@@ -433,7 +433,7 @@ int64 BrowserWindow::ReopenForUndo(const ClosedForUndo& closed)
     if (closed.id) {
         fReopenedTabs[closed.id] = tab->id;
         // It is open again: not for Reopen Closed Tab any more.
-        if (std::erase_if(fClosedTabs, [&](const ClosedTab& entry) { return entry.id == closed.id; })) ForgetClosedSessionTab(closed.url);
+        if (std::erase_if(fClosedTabs, [&](const ClosedTab& entry) { return entry.id == closed.id; })) ForgetClosedSessionTab(closed.url, closed.container);
     }
     return tab->id;
 }

@@ -829,6 +829,7 @@ std::vector<summit::HygieneTab> Window::hygieneTabs() const
         entry.capturing = tab->capturing();
         entry.shown = onScreen(*tab);
         entry.space = spaceOf(*tab).id;
+        entry.container = tab->fContainer;
         list.push_back(std::move(entry));
     }
     return list;
@@ -1984,14 +1985,15 @@ std::vector<OpenTab> Window::suggestibleTabs() const
         // Found by its own name (#712), or its pin's, and by the page's title.
         const auto name = tab->name().empty() && tab->fPinned && pinsOn() && tab->displayTitle() != tab->title() ? tab->displayTitle() : tab->name();
         result.push_back({static_cast<int64_t>(tab->id()), tab->url(), name.empty() ? tab->title()
-                : tab->title().empty() ? name : name + " — " + tab->title(), std::move(label)});
+                : tab->title().empty() ? name : name + " — " + tab->title(), std::move(label), {}, tab->container() != fSelected->container()});
     }
     // The pins that no tab here has yet (#1030).
     if (fSelected && !fSelected->offTheRecord() && pinsOn())
         for (const auto& listed : listedTabs(false))
             if (!listed.tab) {
                 const auto* container = fBrowser->findContainer(listed.container);
-                result.push_back({ static_cast<int64_t>(listed.id), listed.url, listed.title, container ? "Pinned · " + container->name : "Pinned" });
+                result.push_back({ static_cast<int64_t>(listed.id), listed.url, listed.title, container ? "Pinned · " + container->name : "Pinned", {},
+                    listed.container != fSelected->container() });
             }
     return result;
 }

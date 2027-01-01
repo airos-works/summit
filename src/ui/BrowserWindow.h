@@ -2191,7 +2191,7 @@ private:
     void ReopenProfileTab();
     void RecordClosedSession(const std::vector<PageRecord>& tabs, bool window, size_t index, uint64_t* batch = nullptr);
     // Reopen Closed Tab took url back.
-    void ForgetClosedSessionTab(const std::string& url);
+    void ForgetClosedSessionTab(const std::string& url, uint32 container);
     // Tells extensions how the bookmarks changed since the last report
     // (bookmarks.onCreated and the rest), whoever changed them. Windows call
     // it when the bookmarks change; the first report only remembers them.

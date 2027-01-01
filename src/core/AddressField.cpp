@@ -274,10 +274,10 @@ bool PreferOpenTab(AddressMatches& matches, const std::vector<OpenTab>& tabs, st
         url = address.url;
     }
     const auto page = Page(url);
-    auto tab = std::find_if(tabs.begin(), tabs.end(), [&](const auto& open) { return Page(open.url) == page; });
+    auto tab = std::find_if(tabs.begin(), tabs.end(), [&](const auto& open) { return !open.elsewhere && Page(open.url) == page; });
     if (tab == tabs.end() && FrontPage(url)) {
         const auto site = page.substr(0, page.find('/') + 1);
-        tab = std::find_if(tabs.begin(), tabs.end(), [&](const auto& open) { return Web(open.url) && Page(open.url).starts_with(site); });
+        tab = std::find_if(tabs.begin(), tabs.end(), [&](const auto& open) { return !open.elsewhere && Web(open.url) && Page(open.url).starts_with(site); });
     }
     if (tab == tabs.end()) return false;
     auto& rows = matches.pages;

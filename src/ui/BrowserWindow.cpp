@@ -4738,7 +4738,7 @@ std::vector<OpenTab> BrowserWindow::SuggestibleTabs()
         if (const auto group = groups::FullTitle(CoreGroups(), tab.group); !group.empty()) label += " · " + group;
         // Its own name (#712), findable by the page's title too.
         if (!tab.name.empty() && !tab.ShownTitle().empty() && tab.name != tab.ShownTitle()) label += " · " + tab.ShownTitle();
-        tabs.push_back({tab.id, tab.ShownURL(), TabListTitle(tab), std::move(label)});
+        tabs.push_back({tab.id, tab.ShownURL(), TabListTitle(tab), std::move(label), {}, tab.container != current->container});
 #else
         tabs.push_back({tab.id, tab.url, tab.title, std::move(label)});
 #endif
@@ -10704,7 +10704,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
                 fClosedTabs.pop_back();
                 const auto& page = closed.page;
 #if SUMMIT_MODERN_WEBKIT
-                ForgetClosedSessionTab(page.url);
+                ForgetClosedSessionTab(page.url, closed.container);
                 fRestoringState = page.sessionState;
                 // In its container (#634).
                 if (GoneContainer(closed.container)) break;

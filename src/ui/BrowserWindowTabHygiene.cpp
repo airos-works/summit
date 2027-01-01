@@ -195,6 +195,7 @@ std::vector<HygieneTab> BrowserWindow::HygieneTabs() const
         entry.lastUsed = tab.lastUsed;
         entry.pinned = tab.pinned;
         entry.space = ResolveSpace(fSpaceList, tab.space).id;
+        entry.container = tab.container;
         entry.group = tab.group;
         entry.grouped = tab.group != 0;
         if (const auto* tiling = TilingOf(tab.id)) {

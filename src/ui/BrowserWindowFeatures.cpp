@@ -2315,13 +2315,13 @@ void BrowserWindow::ReopenProfileTab()
     fWebKitContext->NotifySessionsChanged();
 }
 
-void BrowserWindow::ForgetClosedSessionTab(const std::string& url)
+void BrowserWindow::ForgetClosedSessionTab(const std::string& url, uint32 container)
 {
     bool removed = false;
     fShared->Change([&](Profile& profile) -> uint32 {
         auto& sessions = profile.closedSessions;
         auto found = std::find_if(sessions.rbegin(), sessions.rend(), [&](const ClosedSession& session) {
-            return !session.window && session.tabs.front().url == url;
+            return !session.window && session.tabs.front().url == url && ContainerOf(session.tabs.front()) == container;
         });
         if (found == sessions.rend()) return 0;
         sessions.erase(std::next(found).base());
@@ -2376,8 +2376,10 @@ void BrowserWindow::SessionsCommand(const BMessage& message, uint64 identifier)
         if (be_app->PostMessage(&open) != B_OK) RespondToCommand(identifier, B_ERROR);
         return;
     }
-    const auto& url = taken->tabs.front().url;
-    auto reopen = std::find_if(fClosedTabs.rbegin(), fClosedTabs.rend(), [&](const ClosedTab& closed) { return closed.page.url == url; });
+    const auto& front = taken->tabs.front();
+    auto reopen = std::find_if(fClosedTabs.rbegin(), fClosedTabs.rend(), [&](const ClosedTab& closed) {
+        return closed.page.url == front.url && closed.container == ContainerOf(front);
+    });
     if (reopen != fClosedTabs.rend()) fClosedTabs.erase(std::next(reopen).base());
     const auto& page = taken->tabs.front();
     if (ContainerOf(page)) open.AddUInt32("container", ContainerOf(page));

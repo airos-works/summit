@@ -325,11 +325,12 @@ std::vector<int64_t> DuplicateTabs(const std::vector<HygieneTab>& tabs)
     auto rank = [](const HygieneTab& tab) {
         return std::make_tuple(!tab.pinned, !tab.tiled, !(tab.audible || tab.capturing), !tab.shown, -tab.lastUsed);
     };
-    std::map<std::string, std::vector<const HygieneTab*>> sets;
-    std::vector<std::string> order;
+    using Key = std::tuple<std::string, uint32_t, bool>;
+    std::map<Key, std::vector<const HygieneTab*>> sets;
+    std::vector<Key> order;
     for (const auto& tab : tabs) {
-        auto key = DuplicateKey(tab.url);
-        if (key.empty()) continue;
+        const Key key { DuplicateKey(tab.url), tab.container, tab.record == TabRecord::Never };
+        if (std::get<0>(key).empty()) continue;
         auto& set = sets[key];
         if (set.empty()) order.push_back(key);
         set.push_back(&tab);

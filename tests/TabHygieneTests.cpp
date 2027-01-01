@@ -107,6 +107,11 @@ int main()
         tabs[1].audible = true;
         closing = DuplicateTabs(tabs);
         Expect(closing == std::vector<int64_t>({ 3, 4 }), "DuplicateTabs never closes audible or shown tabs");
+        // The same page in two containers, or off the record, can have another sign-in.
+        std::vector<HygieneTab> apart { Tab(1, "https://a.test/"), Tab(2, "https://a.test/", 3000), Tab(3, "https://a.test/"), Tab(4, "https://a.test/", 2000), Tab(5, "https://a.test/") };
+        apart[2].container = apart[3].container = 2;
+        apart[4].record = TabRecord::Never;
+        Expect(DuplicateTabs(apart) == std::vector<int64_t>({ 1, 3 }), "only in the same container, and not one off the record");
     }
 
     // Clean-up candidates and the timer (#633).

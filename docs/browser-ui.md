@@ -238,7 +238,8 @@ page is there.
 - Type part of a title or address and choose **Switch to Tab** to return to
   an open page. The tab number distinguishes copies of the same document.
   Group and container names appear where available. Enter on the original
-  input keeps its usual behaviour.
+  input keeps its usual behaviour. A tab in another container is only offered:
+  Return never goes to it, and the page itself stays in the list, to open here.
 - For a single query, choose another provider under **Search with**. The
   next search uses your usual engine. Tor windows keep their onion search.
 - Type a **!bang** (`!w summit`, `summit !gh`): the site's own search opens
@@ -409,6 +410,8 @@ that page (`BrowserWindow::NewTabIndex`, `JoinGroup`).
 - Duplicates have the same address once the fragment (kept when it is a
   route, `#/…` or `#!/…`) and a trailing slash are left out. The tab kept is
   the pinned, tiled, playing or shown one, else the most recently used.
+  The same page in two containers, or off the record and in an ordinary tab,
+  is no duplicate: it can have another sign-in there.
 - Sorting keeps pinned tabs and tiles in their places; group members sort
   within their group, ungrouped tabs among themselves.
 - **Close Other Tabs**, **Close Tabs to the Left/Right** and **Close

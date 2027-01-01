@@ -108,6 +108,7 @@ struct HygieneTab {
     int64_t group = 0, tiling = 0;
     // Its space's id as the list of spaces has it (ResolveSpace).
     std::string space {};
+    uint32_t container = 0; // 0 for none
 };
 
 // A tab for Profile::RecordCleanedTabs. Nothing has a default: no front end can
@@ -170,7 +171,9 @@ int64_t NextSmallWindowClose(const std::vector<HygieneTab>&, int hours); // with
 // with the scheme and host in lower case and without a trailing "/".
 // Empty for a tab without an address.
 std::string DuplicateKey(std::string_view url);
-// The tabs Close Duplicate Tabs closes. Of each set of duplicates the tab
+// The tabs Close Duplicate Tabs closes. Duplicates are in the same container:
+// in another one a page can have another sign-in. Nor is a tab off the record
+// one of an ordinary tab. Of each set of duplicates the tab
 // kept is the first of: pinned, tiled, audible or capturing, shown, the
 // most recently used; pinned, tiled, audible, capturing and shown tabs are
 // never closed.
