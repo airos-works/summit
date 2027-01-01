@@ -12,7 +12,17 @@ final class Tab: NSObject, ObservableObject, Identifiable {
     @Published var pinID = ""
     @Published var tabName = ""
     @Published var tabIcon = ""
-    @Published var address = ""
+    @Published var address = "" {
+        didSet {
+            #if os(macOS)
+            if address != oldValue { updateSiteSound() }
+            #endif
+        }
+    }
+    #if os(macOS)
+    @Published var sound = TabSound()
+    var soundRetry: Task<Void, Never>?
+    #endif
     @Published var title = ""
     @Published var findText = ""
     @Published var loading = false
@@ -64,6 +74,9 @@ final class Tab: NSObject, ObservableObject, Identifiable {
             tabIcon = restored.tabIcon
             address = restored.address
             title = restored.title
+            #if os(macOS)
+            updateSiteSound()
+            #endif
         }
     }
 
@@ -140,6 +153,12 @@ final class Tab: NSObject, ObservableObject, Identifiable {
         }
         observations = [observe(\.url), observe(\.title), observe(\.estimatedProgress),
                         observe(\.isLoading), observe(\.canGoBack), observe(\.canGoForward)]
+        #if os(macOS)
+        observations.append(web.observe(\.summitAudible, options: [.new]) { [weak self] _, _ in
+            Task { @MainActor in self?.updateAudible() }
+        })
+        applyTabSound()
+        #endif
         return web
     }
 
@@ -250,6 +269,10 @@ final class Tab: NSObject, ObservableObject, Identifiable {
         existingView?.navigationDelegate = nil
         existingView?.uiDelegate = nil
         existingView = nil
+        #if os(macOS)
+        if soundRetry != nil { applyTabSound() }
+        updateAudible()
+        #endif
     }
 
     func open(_ text: String) {
@@ -608,6 +631,9 @@ extension Tab: WKNavigationDelegate {
             webView.pageZoom = zoom
         }
         refresh()
+        #if os(macOS)
+        applyTabSound()
+        #endif
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

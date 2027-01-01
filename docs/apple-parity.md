@@ -19,7 +19,7 @@ companion files. See [the desktop interface](browser-ui.md),
 | Opening links | ⌘-click opens links in the background beside the opener in click order. Add Shift to select the new page. Settings can put a new blank tab next to the current tab and return to the opening tab on close. | Compare physical middle-click, link previews, pop-up sizing, cross-site routing and pin boundaries. |
 | Switching to an open page | **Settings → Switch to an open page** defaults to Off. Choose the current window or any ordinary window in this profile. Try a primary click on a link that opens a new tab and a web address from another app. | Compare links inside frames and minimized windows. A destination in another container follows its routing rule. |
 | Tab selection | Control-Tab and Control-Shift-Tab cycle through shown tabs. ⌘1 to ⌘8 select by number and ⌘9 selects the last. Search in the address field to switch to an open tab. | Check shortcut dispatch while typing in a web page. |
-| Tab cards | Hover or choose **Show Tab Details**. Hold Control-Tab for a switcher with optional most-recently-used order. In-memory previews exclude private and visible pages. The details card shows a web process's footprint when available. | Check the shared-process count with multiple windows. Mute applies to a supported media player. Verify pointer transitions between tabs and cards, and keyboard focus. |
+| Tab cards | Hover or choose **Show Tab Details**. Hold Control-Tab for a switcher with optional most-recently-used order. In-memory previews exclude private and visible pages. The details card shows a web process's footprint when available. | Check the shared-process count with multiple windows. Mute Tab silences the entire WebKit page. Verify pointer transitions between tabs and cards, and keyboard focus. |
 | Names, icons and groups | Use **Tabs → Rename Tab and Change Icon** or **Add Tab to Group**. Group headers collapse, retain the selection, and offer color, name, nesting, sorting, ungroup and close actions. Drag a tab to a group header to add it. | Compare group movement by dragging, keyboard actions and close/reopen of whole groups. |
 | Cleanup and undo | **Tabs → Tidy Tabs** uses the shared website and title rules. Undo and redo cover grouping, sorting and tiling changes. A 20-second Undo notice reopens a regular group or batch. Reopen Closed Tab is separate. | Compare undo of pins, individual names, multiple changes and redo of close operations with `BrowserWindowTabChanges.cpp`. |
 | Two or four pages | **Window → Tiling → Tile With** adds a page. **Tile Four Tabs** makes a grid of four consecutive tabs. On a group header choose **Tile Group** for its first four members. Switch between grid, stacked and side by side. | Core tests cover up to sixteen pages. Four is the largest live layout in the automated Mac test. |
@@ -69,7 +69,7 @@ affected should be the one under the pointer.
 | Group, move between windows and tile | Available. Moving an arbitrary tab between spaces, temporary containers and reopening in another container need comparison. |
 | Reload, copy, send to device, sort, tidy and reopen closed | Reload targets the clicked tab. Copy Addresses uses the selected tabs in strip order when the clicked tab belongs to the selection. Sort by Website, Sort by Title and Tidy Tabs apply to the active space and browsing mode. Reopen Closed Tab keeps up to 20 regular pages. Compare send to device. |
 | Unload and close | **Tabs → Close Tabs** and the tab menu offer other tabs, either side and duplicates. Vertical tabs use Above and Below. **Unload Other Tabs** skips visible panes. Mac asks for confirmation. **Undo Closing Tabs** restores positions, groups and splits for the last batch, with in-memory history when available. Check timed cleanup of unused tabs separately. |
-| This Site and media commands | Compare site-wide mute, forgetting a site, tab mute, the active player, and page-specific playback controls. |
+| This Site and media commands | Mute Tab and Mute Site are in the tab menu. The View menu also offers Picture in Picture. Compare automatic picture in picture, forgetting a site and page-specific playback controls. |
 
 Bulk close and unload stay in the clicked tab's space and privacy mode.
 Side and other-tab closes keep pins. Duplicate cleanup uses the shared
@@ -218,7 +218,7 @@ between windows still need separate checks.
 ## Address field commands
 
 Of the 80 browser commands in `src/core/Commands.cpp` referenced by
-`src/ui/BrowserWindowCommands.cpp`, 62 have an address field entry and
+`src/ui/BrowserWindowCommands.cpp`, 64 have an address field entry and
 handler on Mac. This count includes Settings, whose title comes from a
 macro. It excludes settings subpages, calculations and quick-create
 addresses. It measures source coverage. Availability depends on the
@@ -231,13 +231,13 @@ selection on a loaded document without overwriting the system clipboard.
 
 Clear History in the address field asks before clearing the profile's
 history and recently closed tabs. Test cancellation first. The remaining
-18 command IDs fall into these groups.
+16 command IDs fall into these groups.
 
 | Area | Missing from the address field |
 | --- | --- |
 | Windows and tabs | New Live Folder |
 | Privacy and routing | New Private Window with Tor, New Tor Connection for This Site, Lock Private Windows, Privacy Report |
-| Page actions | Mute Site, Picture in Picture, Translate Page, Read Aloud, Page Tweaks |
+| Page actions | Translate Page, Read Aloud, Page Tweaks |
 | Development | View Page Source, Developer Tools, Responsive Design Mode, Task Manager |
 | Data and sites | Import from Another Browser, Add Search Engine, Show Feeds, Install as App |
 

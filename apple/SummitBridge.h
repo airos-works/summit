@@ -7,7 +7,9 @@
 // access to process IDs, so it uses the mobile budget and OS warnings.
 @interface WKWebView (SummitMemory)
 - (pid_t)_webProcessIdentifier NS_SWIFT_NAME(summitProcessID());
-- (BOOL)_isPlayingAudio NS_SWIFT_NAME(summitPlayingAudio());
+@property(nonatomic, readonly) BOOL _isPlayingAudio NS_SWIFT_NAME(summitAudible);
+- (NSUInteger)_mediaMutedState NS_SWIFT_NAME(summitMutedState());
+- (void)_setPageMuted:(NSUInteger)state NS_SWIFT_NAME(summitSetPageMuted(_:));
 - (BOOL)_isPictureInPictureActive NS_SWIFT_NAME(summitPictureInPicture());
 - (NSInteger)_displayCaptureState NS_SWIFT_NAME(summitDisplayCapture());
 - (NSInteger)_systemAudioCaptureState NS_SWIFT_NAME(summitSystemAudioCapture());

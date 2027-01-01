@@ -46,6 +46,19 @@ extension Tab {
     private static let playerWorld = WKContentWorld.world(name: "works.airos.summit.media")
     private static let playerScript = SummitCore.mediaScript()
 
+    #if os(macOS)
+    func togglePicture() {
+        let expected = document
+        Task {
+            guard let browser, browser.active === self, let web = existingView, document == expected else { return }
+            let result = try? await web.callAsyncJavaScript(SummitCore.pictureScript(), arguments: [:],
+                                                           in: nil, contentWorld: Self.playerWorld)
+            guard document == expected, existingView === web, browser.active === self else { return }
+            if result as? Bool != true { browser.notice = "No video is available for Picture in Picture on this page." }
+        }
+    }
+    #endif
+
     func player(_ command: PlayerCommand, document expected: UUID, value: Int = 0) async throws -> PlayerState? {
         guard let web = existingView, document == expected, failure == nil, !Task.isCancelled,
               let browser, browser.active.hidden == hidden, browser.tabs.contains(where: { $0 === self }) else { return nil }

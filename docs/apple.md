@@ -409,6 +409,21 @@ closes. On HTTPS
 pages, Settings stores camera and microphone choices for the exact origin.
 Private tabs keep saved refusals and always ask before granting access.
 
+On Mac, right-click a tab and choose **Mute Tab** to silence its whole
+page. **Mute Site** applies to all windows and survives a restart. It
+matches the host, including its www variant. Try **Unmute Tab** on one
+page, follow a link on the same site, then leave and return. Sound should
+return only for that tab until it leaves the site. Private tabs respect
+the list and can change their own sound. Use **Settings → Muted sites**
+in a regular tab to remove an entry. During camera, microphone or screen
+capture, Summit delays site changes until capture ends to preserve each
+capture setting.
+
+Use **View → Picture in Picture** (⇧⌘P) on Mac to float a video or
+bring it back. Summit uses the air/OS picker in the main document.
+It ranks playing video ahead of a paused video up to four times its area
+and skips players that disable Picture in Picture.
+
 Open **More → Media and Graphics** to see the main audio or video player
 in each loaded tab in the current window and browsing mode. Pause or
 resume, mute or unmute, change player volume or choose **Show Tab**.

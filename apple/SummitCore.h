@@ -279,6 +279,12 @@ typedef NS_ENUM(NSInteger, SummitEditAction) {
     used:(uint64_t)used warning:(NSInteger)warning;
 #if TARGET_OS_OSX
 + (uint64_t)footprint:(int32_t)process;
++ (NSString *)pictureScript;
++ (NSString *)soundSite:(NSString *)address;
+@property(nonatomic, readonly) NSArray<NSString *> *mutedSites;
+- (BOOL)siteMuted:(NSString *)address;
+- (BOOL)muteSite:(NSString *)address muted:(BOOL)muted privateMode:(BOOL)hidden;
+- (BOOL)unmuteHost:(NSString *)host privateMode:(BOOL)hidden;
 #endif
 @property(nonatomic) BOOL newTabsNextToCurrent;
 @property(nonatomic) BOOL smallWindowsAbove;

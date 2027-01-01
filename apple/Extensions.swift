@@ -395,6 +395,16 @@ extension Tab: WKWebExtensionTab {
     func zoomFactor(for context: WKWebExtensionContext) -> Double { zoom }
 
     #if os(macOS)
+    func isPlayingAudio(for context: WKWebExtensionContext) -> Bool { !hidden && sound.audible }
+    func isMuted(for context: WKWebExtensionContext) -> Bool { !hidden && sound.muted }
+    func setMuted(_ muted: Bool, for context: WKWebExtensionContext, completionHandler: @escaping (Error?) -> Void) {
+        guard !hidden, browser?.tabs.contains(self) == true, setTabMuted(muted) else {
+            completionHandler(CocoaError(.featureUnsupported))
+            return
+        }
+        completionHandler(nil)
+    }
+
     func isSelected(for context: WKWebExtensionContext) -> Bool {
         !hidden && browser?.stripSelection(self) == true
     }

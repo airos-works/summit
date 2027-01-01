@@ -425,6 +425,9 @@ private struct PaneChip: View {
                     .contentShape(Rectangle())
             }.accessibilityLabel(item.label)
                 .accessibilityAddTraits(browser.stripSelection(item) ? .isSelected : [])
+            #if os(macOS)
+            if width >= 92 { TabSpeaker(tab: item) }
+            #endif
             if width > 100 || (width > 52 && active) {
                 Button("Close", systemImage: "xmark") { browser.close(item) }
                     .labelStyle(.iconOnly)

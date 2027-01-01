@@ -176,7 +176,7 @@ final class MemorySaver {
             }
             #if os(macOS)
             if let web = tab.existingView {
-                if web.summitPlayingAudio() { tab.use.audibleUntil = now }
+                if web.summitAudible { tab.use.audibleUntil = now }
                 page.bytes = sizes[web.summitProcessID()] ?? 0
             }
             #endif

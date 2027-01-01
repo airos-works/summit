@@ -44,6 +44,16 @@ int main()
             CHECK(!core.newTabsNextToCurrent && !core.returnToOpener);
             CHECK(!core.smallWindowsAbove);
             core.smallWindowsAbove = YES;
+#if TARGET_OS_OSX
+            CHECK([SummitCore soundSite:@"file:///tmp/file"].length == 0);
+            CHECK(![core muteSite:@"data:text/plain,x" muted:YES privateMode:NO]);
+            CHECK(![core muteSite:@"https://example.org" muted:YES privateMode:YES]);
+            CHECK(!core.mutedSites.count);
+            CHECK([core muteSite:@"https://www.example.org:8443/path" muted:YES privateMode:NO]);
+            CHECK([core siteMuted:@"http://example.org/other"]);
+            CHECK(![core siteMuted:@"https://video.example.org/"]);
+            CHECK([core.mutedSites isEqual:@[@"example.org"]]);
+#endif
             CHECK([core.switchToOpen isEqual:@"off"]);
             core.switchToOpen = @"unknown";
             CHECK([core.switchToOpen isEqual:@"off"]);
@@ -143,6 +153,15 @@ int main()
             CHECK(!core.hoverCards && !core.switcherCards && core.recentTabOrder);
             CHECK(core.newTabsNextToCurrent && core.returnToOpener);
             CHECK(core.smallWindowsAbove);
+#if TARGET_OS_OSX
+            CHECK([core siteMuted:@"https://www.example.org/"]);
+            CHECK(![core unmuteHost:@"example.org" privateMode:YES]);
+            CHECK([core unmuteHost:@"example.org" privateMode:NO]);
+            CHECK(![core siteMuted:@"https://example.org/"]);
+            CHECK([core muteSite:@"https://a.example.org" muted:YES privateMode:NO]);
+            CHECK([core muteSite:@"https://a.example.org" muted:NO privateMode:NO]);
+            CHECK(!core.mutedSites.count);
+#endif
             CHECK([core.switchToOpen isEqual:@"all"]);
             CHECK(core.verticalTabs && core.verticalTabsCollapsed && core.verticalTabsWidth == 228);
             auto restored = core.windows.firstObject;

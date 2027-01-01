@@ -5,6 +5,7 @@
 #include "core/Address.h"
 #include "core/Commands.h"
 #include "core/MediaControls.h"
+#include "core/SiteDefaults.h"
 #include "core/MemorySaver.h"
 #include "core/FormResend.h"
 #include "core/PullToReload.h"
@@ -848,6 +849,66 @@ static memory::Budget DeviceBudget(const Profile& profile)
     const auto status = _sync->GetStatus();
     return !status.connected || !status.locked;
 }
+
+#if TARGET_OS_OSX
++ (NSString *)soundSite:(NSString *)address { return String(MuteSiteName(Native(address))); }
+- (BOOL)siteMuted:(NSString *)address { return SiteMuted(_profile.mutedSites, Native(address)); }
+
+- (NSArray<NSString *> *)mutedSites
+{
+    auto sites = [NSMutableArray array];
+    for (const auto& site : _profile.mutedSites) [sites addObject:String(site)];
+    return sites;
+}
+
+- (BOOL)muteSite:(NSString *)address muted:(BOOL)muted privateMode:(BOOL)hidden
+{
+    if (hidden || !_writable || SyncAuthorizationURL(Native(address))
+        || !SetSiteMuted(_profile.mutedSites, Native(address), muted)) return NO;
+    [self save];
+    return YES;
+}
+
+- (BOOL)unmuteHost:(NSString *)host privateMode:(BOOL)hidden
+{
+    if (hidden || !_writable || !_profile.mutedSites.erase(Native(host))) return NO;
+    [self save];
+    return YES;
+}
+
++ (NSString *)pictureScript
+{
+    // Run the desktop video picker in the isolated player world. Cocoa
+    // can present the chosen DOM element directly, without a DOM attribute
+    // or a cross-process token shared with the page.
+    return String(std::string(R"JS(
+const mode = 'picture-in-picture';
+if (document.pictureInPictureElement) {
+    await document.exitPictureInPicture();
+    return true;
+}
+for (const video of document.querySelectorAll('video')) {
+    if (video.webkitPresentationMode === mode) {
+        video.webkitSetPresentationMode('inline');
+        return true;
+    }
+}
+let selected;
+const globalThis = { summitVideoMarks: {
+    get(video) { selected = video; return 'selected'; }
+} };
+)JS") + kLargestVideoScript + R"JS(;
+if (!selected) return false;
+if (document.pictureInPictureEnabled && selected.requestPictureInPicture) {
+    await selected.requestPictureInPicture();
+    return true;
+}
+if (!selected.webkitSupportsPresentationMode?.(mode)) return false;
+selected.webkitSetPresentationMode(mode);
+return true;
+)JS");
+}
+#endif
 
 + (NSString *)mediaScript
 {

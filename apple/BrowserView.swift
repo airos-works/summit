@@ -472,6 +472,8 @@ private struct Chrome: View {
         }
         if let page = tab.page, !SummitCore.isSyncAuthorization(page.address) {
             if !browser.smallWindow { available.append("small-window") }
+            if !tab.hidden && !tab.sound.site.isEmpty { available.append("mute-site") }
+            if tab.existingView != nil && tab.failure == nil { available.append("picture-in-picture") }
             if !tab.loading && tab.failure == nil { available += ["find-selection", "jump-to-selection", "find-replace"] }
             if tab.canExport { available += ["save-page", "save-pdf"] }
             if tab.canExport && browser.captureMode == nil { available += ["capture-visible", "capture-page", "capture-area"] }
@@ -506,6 +508,8 @@ private struct Chrome: View {
         #if os(macOS)
         case "new-window", "new-private-window":
             browser.requestWindow?(WindowRequest(hidden: command.identifier == "new-private-window"))
+        case "mute-site": tab.toggleSiteMute()
+        case "picture-in-picture": tab.togglePicture()
         case "new-small-window": browser.openSmallWindow()
         case "small-window": browser.smallWindowCommand()
         case "preferences": browser.panel = .settings
@@ -888,6 +892,7 @@ struct TabActions: View {
                 browser.cards.show(item)
             }
         }
+        SoundCommands(tab: item)
         MoveTabActions(browser: browser, tab: item)
         TilingMenu(browser: browser, tab: item)
         #else
@@ -955,6 +960,9 @@ struct TabChip: View {
                 .background(TabButtonProbe(tab: item).allowsHitTesting(false))
                 #endif
             if !collapsed {
+                #if os(macOS)
+                TabSpeaker(tab: item)
+                #endif
                 Button { browser.close(item) } label: { Image(systemName: "xmark").frame(width: 22, height: 24) }
                     .accessibilityLabel("Close \(item.label)")
             }
@@ -1317,6 +1325,9 @@ private struct LibraryPanel: View {
                 Toggle("Restore tabs at launch", isOn: preference(\.restoreSession))
                 Toggle("Allow audible autoplay in new tabs", isOn: preference(\.allowAutoplay))
             }
+            #if os(macOS)
+            SoundSettings(browser: browser)
+            #endif
             MemorySettings(browser: browser)
             let origin = SummitCore.permissionOrigin(tab.address)
             if !tab.hidden && origin.hasPrefix("https://") {
@@ -1402,6 +1413,13 @@ struct BrowserCommands: Commands {
         }
         #if os(macOS)
         CommandGroup(after: .sidebar) {
+            if let browser {
+                Button("Picture in Picture") { browser.active.togglePicture() }
+                    .keyboardShortcut("p", modifiers: [.command, .shift])
+                    .disabled(browser.active.existingView == nil || browser.active.failure != nil)
+                SoundCommands(tab: browser.active)
+                Divider()
+            }
             if let browser, browser.smallWindow {
                 Toggle("Keep Above Other Windows", isOn: Binding(get: { browser.keptAbove }, set: { browser.keptAbove = $0 }))
             } else if let browser {

@@ -611,6 +611,32 @@ extension Browser {
         small.openExternal(address(2))
         try await wait("external link") { self.active.existingView?.title == "Page 2" }
         guard small.active === page, tabs.count == 2 else { throw failure() }
+        let mainPage = active!
+        page.toggleSiteMute()
+        guard web.summitMutedState() & 1 != 0, mainPage.view.summitMutedState() & 1 != 0,
+              mainPage.sound.siteMuted, mainPage.setTabMuted(false) else { throw failure() }
+        mainPage.open(address(3).absoluteString)
+        try await wait("site mute exception") { mainPage.view.title == "Page 3" && !mainPage.view.isLoading }
+        guard mainPage.sound.siteMuted, !mainPage.sound.muted, mainPage.view.summitMutedState() & 1 == 0,
+              page.sound.muted, web.summitMutedState() & 1 != 0 else { throw failure() }
+        let privateAudioTab = newTab(hidden: true)
+        privateAudioTab.open(address(2).absoluteString)
+        try await wait("private site mute") { privateAudioTab.view.title == "Page 2" && !privateAudioTab.view.isLoading }
+        privateAudioTab.toggleSiteMute()
+        guard privateAudioTab.sound.siteMuted, privateAudioTab.view.summitMutedState() & 1 != 0,
+              privateAudioTab.setTabMuted(false), core.siteMuted(page.address), page.sound.muted else { throw failure() }
+        close(privateAudioTab)
+        select(mainPage)
+        let unloaded = Tab(self, hidden: false)
+        unloaded.address = page.address
+        guard unloaded.sound.muted, unloaded.setTabMuted(false) else { throw failure() }
+        unloaded.address = "https://example.org/"
+        unloaded.address = page.address
+        guard unloaded.sound.muted, core.unmuteHost("127.0.0.1", privateMode: false) else { throw failure() }
+        BrowserProfile.shared.soundRulesChanged()
+        guard !page.sound.siteMuted, !mainPage.sound.siteMuted, web.summitMutedState() & 1 == 0,
+              !page.sound.muted, !mainPage.sound.muted else { throw failure() }
+        print("Site mute verified across windows, navigation, private tabs and unloaded tabs")
         close(active)
         small.bringForward()
         _ = try await web.evaluateJavaScript("""
@@ -1761,6 +1787,28 @@ extension Browser {
             print("Bulk cleanup did not recognize a playing video")
             throw CocoaError(.fileReadCorruptFile)
         }
+        // Exercise the shared picker on real video, intercepting only
+        // presentation so a floating window cannot disrupt other tests.
+        let picture = try await tab.view.callAsyncJavaScript("""
+            const toggle = async () => { \(SummitCore.pictureScript()) };
+            const video = document.querySelector('video');
+            let current = null;
+            Object.defineProperties(document, {
+                pictureInPictureEnabled: { value: true },
+                pictureInPictureElement: { get() { return current; } },
+                exitPictureInPicture: { value: async () => { current = null; } }
+            });
+            video.requestPictureInPicture = async () => { current = video; };
+            video.setAttribute('disablepictureinpicture', '');
+            try { if (await toggle()) return false; }
+            finally { video.removeAttribute('disablepictureinpicture'); }
+            return await toggle() && current === video && await toggle() && current === null
+                && !video.hasAttribute('data-summit-pip');
+            """, arguments: [:], in: nil, contentWorld: .world(name: "works.airos.summit.testVideo"))
+        guard picture as? Bool == true, tab.setTabMuted(true), tab.view.summitMutedState() & 1 != 0 else {
+            print("Could not pick the playing video or mute its tab", picture as Any)
+            throw CocoaError(.fileReadCorruptFile)
+        }
         #endif
         let expected = tab.document
         guard mediaTabs.contains(tab), mediaTabs.allSatisfy(\.hidden),
@@ -1821,7 +1869,16 @@ extension Browser {
                 throw CocoaError(.fileReadCorruptFile)
             }
             try await verify(command.rawValue)
+            #if os(macOS)
+            guard tab.view.summitMutedState() & 1 != 0 else { throw CocoaError(.fileReadCorruptFile) }
+            #endif
         }
+        #if os(macOS)
+        guard tab.setTabMuted(false), tab.view.summitMutedState() & 1 == 0 else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        print("Picture in Picture selection and independent tab and player mute verified")
+        #endif
         guard try await tab.player(.status, document: expected) == nil else { throw CocoaError(.fileReadCorruptFile) }
         print("Media controls verified selection, stale command refusal, pause, seek, mute and resume")
         fflush(stdout)

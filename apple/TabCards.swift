@@ -231,7 +231,6 @@ private struct CardPage: View {
 private struct DetailsCard: View {
     @ObservedObject var browser: Browser
     @ObservedObject var tab: Tab
-    @State private var player: PlayerState?
     @State private var memory: String?
     @FocusState private var focused: Bool
     var body: some View {
@@ -255,18 +254,13 @@ private struct DetailsCard: View {
                         else { browser.pinChanged(browser.core.unpin(tab.pinID)) }
                     }
                 }
-                if let state = player, state.document == tab.document {
-                    Button(state.muted ? "Unmute" : "Mute") {
-                        Task { player = try? await tab.player(state.muted ? .unmute : .mute, document: state.document) }
-                    }
-                }
+                Button(tab.sound.muted ? "Unmute Tab" : "Mute Tab") { tab.setTabMuted(!tab.sound.muted) }
                 Spacer()
                 Button("Dismiss", systemImage: "xmark") { browser.cards.dismissDetail() }
                     .labelStyle(.iconOnly).focused($focused)
                     .onAppear { if browser.cards.locked { focused = true } }
             }
         }
-        .task(id: tab.document) { player = try? await tab.player(.status, document: tab.document) }
         .task(id: tab.document) { memory = await browser.cards.memoryText(tab) }
         .padding(14).frame(width: 274)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
