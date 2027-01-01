@@ -130,15 +130,17 @@ TABS_JNI(jboolean, leftPin)(JNIEnv* env, jclass, jstring pin, jstring page)
 TABS_JNI(jstring, archiveDue)(JNIEnv* env, jclass, jstring list)
 {
     auto tabs = HygieneTabs(ToString(env, list));
-    int64_t age;
+    int hours;
+    summit::SpaceMap spaces;
     {
         std::lock_guard lock(gLock);
-        age = int64_t { 3600 } * summit::CloseUnusedHours(gProfile.tabPreferences.closeUnusedHours);
+        hours = summit::CloseUnusedHours(gProfile.tabPreferences.closeUnusedHours);
+        spaces = gProfile.spaces;
     }
     const auto now = summit::TabUseNow();
-    const auto due = summit::TabsToCleanUp(tabs, now, age);
+    const auto due = summit::TabsToCleanUp(tabs, now, hours, spaces);
     std::erase_if(tabs, [&](const auto& tab) { return std::find(due.begin(), due.end(), tab.id) != due.end(); });
-    return ToJava(env, { { "due", due }, { "delay", summit::CleanUpDelay(summit::NextCleanUpTime(tabs, age), now) } });
+    return ToJava(env, { { "due", due }, { "delay", summit::CleanUpDelay(summit::NextCleanUpTime(tabs, hours, spaces), now) } });
 }
 
 TABS_JNI(void, recordArchived)(JNIEnv* env, jclass, jstring list)

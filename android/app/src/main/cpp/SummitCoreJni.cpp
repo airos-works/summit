@@ -918,7 +918,7 @@ SUMMIT_JNI(jstring, sidebar)(JNIEnv* env, jclass)
         std::lock_guard lock(gLock);
         const auto ordered = summit::OrderedSpaces(gProfile.spaces, gProfile.spaceContainers);
         for (const auto& entry : ordered)
-            spaces.push_back({{"id", entry.id}, {"name", entry.space.name}, {"icon", entry.space.icon}, {"color", entry.space.color}});
+            spaces.push_back({{"id", entry.id}, {"name", entry.space.name}, {"icon", entry.space.icon}, {"color", entry.space.color}, {"hours", entry.space.hours}});
         for (const auto& row : summit::PlacePins(gProfile.pins, ordered)) {
             const auto& pin = row.pin;
             pins.push_back({{"id", row.id}, {"space", row.space}, {"folder", pin.folder}, {"parent", row.parent},
@@ -947,12 +947,14 @@ SUMMIT_JNI(jstring, editSidebar)(JNIEnv* env, jclass, jbyteArray request)
     const auto ordered = summit::OrderedSpaces(spaces, gProfile.spaceContainers);
     if (action == "newSpace")
         return ToJava(env, summit::AddSpace(spaces, name, "", ""));
-    if (action == "renameSpace") {
+    if (action == "renameSpace" || action == "spaceHours") {
         if (spaces.empty() && id.empty()) {
             id = summit::kDefaultSpaceID;
             spaces.emplace(id, summit::Space{summit::kDefaultSpaceName, "", "", 0});
         }
-        return ToJava(env, summit::RenameSpace(spaces, id, name) ? id : "");
+        const bool done = action == "renameSpace" ? summit::RenameSpace(spaces, id, name)
+            : summit::SetSpaceHours(spaces, id, std::atoi(name.c_str()));
+        return ToJava(env, done ? id : "");
     }
     if (action == "deleteSpace")
         return ToJava(env, summit::RemoveSpace(spaces, gProfile.spaceContainers, id) ? id : "");

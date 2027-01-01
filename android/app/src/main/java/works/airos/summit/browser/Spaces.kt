@@ -8,7 +8,8 @@ import works.airos.summit.core.SummitCore
 
 /** A view of the shared profile. Only tabs that have been opened have a Tab. */
 class Spaces(private val browser: Browser) {
-  data class Space(val id: String, val name: String, val icon: String, val color: String)
+  /** hours: after how long its unused tabs are archived (#1361); -1 as in Settings. */
+  data class Space(val id: String, val name: String, val icon: String, val color: String, val hours: Int = -1)
   data class Pin(val id: String, val space: String, val parent: String, val folder: Boolean,
     val title: String, val name: String, val url: String, val container: String)
   var list by mutableStateOf(listOf(Space("", "Home", "", "")))
@@ -24,12 +25,20 @@ class Spaces(private val browser: Browser) {
 
   private fun resolve(id: String) = list.firstOrNull { it.id == id.ifEmpty { "home" } }?.id ?: list.first().id
 
+  internal fun spaceOf(tab: Tab) = resolve(tab.space)
+
+  /** "Archive tabs not used for" of one space; goes with the space to other devices. */
+  fun setHours(id: String, hours: Int) {
+    change("spaceHours", id, hours.toString())
+    browser.archive.run()
+  }
+
   fun refresh(shown: String = active) {
     val data = JSONObject(SummitCore.sidebar())
     val spaces = data.getJSONArray("spaces")
     list = List(spaces.length()) {
       val s = spaces.getJSONObject(it)
-      Space(s.getString("id"), s.getString("name"), s.getString("icon"), s.getString("color"))
+      Space(s.getString("id"), s.getString("name"), s.getString("icon"), s.getString("color"), s.getInt("hours"))
     }
     active = resolve(shown)
     val rows = data.getJSONArray("pins")

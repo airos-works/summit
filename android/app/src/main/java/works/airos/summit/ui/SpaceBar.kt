@@ -74,6 +74,7 @@ internal fun SpaceBar(browser: Browser, onDone: () -> Unit) {
           menu = false
           spaces.returnPins()
         })
+        DropdownMenuItem(text = { Text("Archive unused tabs") }, onClick = { choose("Hours", current.id) })
         DropdownMenuItem(text = { Text("Delete space") }, enabled = spaces.list.size > 1,
           onClick = { choose("Delete space", current.id) })
         DropdownMenuItem(text = { Text("New folder") }, onClick = { choose("New folder", folder?.id ?: "") })
@@ -120,6 +121,7 @@ internal fun SpaceBar(browser: Browser, onDone: () -> Unit) {
   val dismiss = { action = "" }
   if (action == "Options" && pin != null)
     PinOptions(browser, pin, dismiss) { choose("Rename", pin.id) }
+  else if (action == "Hours") SpaceHoursDialog(browser, current, dismiss)
   else if (action == "Delete space") {
     AlertDialog(onDismissRequest = dismiss, title = { Text("Delete " + current.name + "?") },
       text = { Text("Its tabs and pins will appear in the first remaining space.") },

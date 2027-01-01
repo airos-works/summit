@@ -27,7 +27,7 @@ class TabArchive(private val browser: Browser, private val handler: Handler) {
     val tabs = browser.tabs.filter { !it.private && !it.isolated }
     val result = JSONObject(TabRules.archiveDue(JSONArray(tabs.map {
       JSONObject().put("id", it.id).put("record", browser.tabRecord(it)).put("lastUsed", it.lastUsed).put("pinned", it.pinned).put("grouped", it.group != null)
-        .put("audible", it.playingAudio)
+        .put("space", browser.spaces.spaceOf(it)).put("audible", it.playingAudio)
         .put("shown", it === browser.selected || it.activeInWindow || it.extensionWindow != 0L || !it.autoDiscardable)
     }).toString()))
     val ids = result.getJSONArray("due")

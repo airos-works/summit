@@ -2,6 +2,8 @@ package works.airos.summit.ui
 
 import android.text.format.DateUtils
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,6 +23,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -30,6 +33,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import works.airos.summit.browser.Browser
+import works.airos.summit.browser.Spaces
 import works.airos.summit.core.SummitCore
 
 private fun archivedAgo(time: Long): String =
@@ -86,40 +90,59 @@ internal fun ArchivedTabsScreen(browser: Browser, onOpen: () -> Unit, onDone: ()
   )
 }
 
+/** core/TabHygiene's kCloseUnusedChoices, in hours. */
+private val UNUSED_CHOICES = listOf(0 to "Never", 8 to "8 hours", 12 to "12 hours", 24 to "1 day", 168 to "7 days", 720 to "30 days")
+private fun unusedLabel(hours: Int) = UNUSED_CHOICES.firstOrNull { it.first == hours }?.second ?: "Never"
+
 /** Settings › Tabs and appearance: when tabs are archived, and the way to them. */
 @Composable
 internal fun ArchiveSettings(browser: Browser) {
-  var hours by remember { mutableStateOf(SummitCore.setting("closeUnusedHours")) }
+  var hours by remember { mutableIntStateOf(SummitCore.setting("closeUnusedHours").toIntOrNull() ?: 0) }
   var choosing by remember { mutableStateOf(false) }
-  // The times are core/TabHygiene's kCloseUnusedChoices.
-  val choices = listOf("0" to "Never", "8" to "8 hours", "12" to "12 hours", "24" to "1 day", "168" to "7 days", "720" to "30 days")
-  SettingsLink("Archive tabs not used for", choices.firstOrNull { it.first == hours }?.second ?: "Never") { choosing = true }
+  SettingsLink("Archive tabs not used for", unusedLabel(hours)) { choosing = true }
   val count = remember(browser.archive.version) { browser.archive.pages().size }
   SettingsLink("Archived tabs", if (count == 0) "None" else "$count") { browser.showArchivedTabs?.invoke() }
-  if (choosing) AlertDialog(
-    onDismissRequest = { choosing = false },
-    title = { Text("Archive tabs not used for") },
+  if (choosing) UnusedDialog("Archive tabs not used for", UNUSED_CHOICES, hours,
+    "They go to the archived tabs. Pinned tabs, tabs in groups and playing tabs stay. A space can have a time of its own.",
+    { choosing = false }) {
+    hours = it
+    SummitCore.setSetting("closeUnusedHours", it.toString())
+    SummitCore.save()
+    browser.archive.run()
+  }
+}
+
+/** A space's own time (#1361). */
+@Composable
+internal fun SpaceHoursDialog(browser: Browser, space: Spaces.Space, dismiss: () -> Unit) {
+  val general = unusedLabel(SummitCore.setting("closeUnusedHours").toIntOrNull() ?: 0)
+  UnusedDialog("Archive tabs not used for in " + space.name, listOf(-1 to "As in Settings ($general)") + UNUSED_CHOICES, space.hours,
+    "Pinned tabs, tabs in groups and playing tabs stay. The choice goes with the space to your other devices.", dismiss) {
+    browser.spaces.setHours(space.id, it)
+  }
+}
+
+@Composable
+private fun UnusedDialog(title: String, choices: List<Pair<Int, String>>, chosen: Int, note: String, dismiss: () -> Unit, choose: (Int) -> Unit) =
+  AlertDialog(
+    onDismissRequest = dismiss,
+    title = { Text(title) },
     text = {
-      Column(Modifier.selectableGroup()) {
+      Column(Modifier.verticalScroll(rememberScrollState()).selectableGroup()) {
         for ((id, label) in choices) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
-          .selectable(selected = hours == id, role = Role.RadioButton) {
-            hours = id
-            choosing = false
-            SummitCore.setSetting("closeUnusedHours", id)
-            SummitCore.save()
-            browser.archive.run()
+          .selectable(selected = chosen == id, role = Role.RadioButton) {
+            dismiss()
+            choose(id)
           }, verticalAlignment = Alignment.CenterVertically) {
-          RadioButton(selected = hours == id, onClick = null, modifier = Modifier.padding(end = 12.dp))
+          RadioButton(selected = chosen == id, onClick = null, modifier = Modifier.padding(end = 12.dp))
           Text(label)
         }
-        Text("They go to the archived tabs. Pinned tabs, tabs in groups and playing tabs stay.",
-          style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
           modifier = Modifier.padding(top = 8.dp))
       }
     },
-    confirmButton = { TextButton(onClick = { choosing = false }) { Text("Cancel") } },
+    confirmButton = { TextButton(onClick = dismiss) { Text("Cancel") } },
   )
-}
 
 /** A setting that opens something: its name, and what it is now. */
 @Composable

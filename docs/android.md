@@ -596,7 +596,9 @@ profile format matches the compiler's.
 - **Archived tabs** (#741). *Archive tabs not used for* in Settings › Tabs
   and appearance (off, 8 hours to 30 days) closes tabs by the shared rules
   ([tab discarding](tab-discarding.md)); pinned, playing and private tabs and
-  tabs in containers stay. The message offers Undo, and the last 100 are in
+  tabs in containers stay. A space can have a time of its own (#1361): **Archive
+  unused tabs** in its **Space options**. It goes with the space to the
+  other devices. The message offers Undo, and the last 100 are in
   **Archived tabs**, there and at the top of History. Summit looks when it
   starts, when it comes back and at the time the next one is due.
 - **Go to a page that is already open** (#731, off), in the same place. It
